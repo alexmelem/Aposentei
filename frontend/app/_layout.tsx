@@ -1,35 +1,56 @@
-import { QueryClientProvider } from "@tanstack/react-query";
-import { Stack } from "expo-router";
-import { LogBox, StyleSheet } from "react-native";
+import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
+import { Stack, useRouter, useSegments } from "expo-router";
+import { ActivityIndicator, LogBox, StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { useEffect } from "react";
+import { AuthProvider, useAuth } from "@/src/utils/auth";
+import { colors } from "@/src/theme";
 
-import { ErrorBoundary } from "@/src/components/error-boundary";
-import { queryClient } from "@/src/query-client";
+LogBox.ignoreAllLogs(true);
 
-// Disable logbox errors etc so that users can see the app
-// and agent works as expected.
-LogBox.ignoreAllLogs(true)
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } } });
+
+function Gate() {
+  const { user, loading } = useAuth();
+  const router = useRouter();
+  const segments = useSegments();
+
+  useEffect(() => {
+    if (loading) return;
+    const inAuth = segments[0] === "(auth)";
+    if (!user && !inAuth) router.replace("/(auth)/login");
+    else if (user && inAuth) router.replace("/(tabs)");
+  }, [user, loading, segments]);
+
+  if (loading) {
+    return (
+      <View style={styles.loading} testID="splash">
+        <ActivityIndicator size="large" color={colors.brandPrimary} />
+      </View>
+    );
+  }
+  return <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }} />;
+}
 
 export default function RootLayout() {
-  // One app level ErrorBoundary; a render crash shows a reload screen
-  // instead of a blank app. GestureHandlerRootView must wrap the whole tree
-  // or any gesture/swipe/drawer screen crashes in Expo Go.
   return (
     <GestureHandlerRootView style={styles.root}>
-      <ErrorBoundary>
+      <SafeAreaProvider>
         <QueryClientProvider client={queryClient}>
           <KeyboardProvider>
-            <Stack screenOptions={{ headerShown: false }} />
+            <AuthProvider>
+              <Gate />
+            </AuthProvider>
           </KeyboardProvider>
         </QueryClientProvider>
-      </ErrorBoundary>
+      </SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
+  root: { flex: 1 },
+  loading: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface },
 });

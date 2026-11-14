@@ -1,22 +1,31 @@
 {
   "expo": {
-    "name": "frontend",
+    "name": "INSS Fácil",
     "slug": "frontend",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "frontend",
-    "userInterfaceStyle": "automatic",
+    "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.emergent.inssfacil.tzyj0l"
+      "bundleIdentifier": "com.emergent.inssfacil.tzyj0l",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Fotografe seus documentos para o pedido",
+        "NSPhotoLibraryUsageDescription": "Envie fotos dos seus documentos",
+        "NSMicrophoneUsageDescription": "Fale seu caso para o atendente virtual"
+      }
     },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#000000"
+        "backgroundColor": "#0F4C25"
       },
-      "package": "com.emergent.inssfacil.tzyj0l"
+      "package": "com.emergent.inssfacil.tzyj0l",
+      "permissions": [
+        "CAMERA",
+        "RECORD_AUDIO"
+      ]
     },
     "web": {
       "bundler": "metro",
@@ -38,7 +47,21 @@
       "expo-image",
       "expo-secure-store",
       "expo-web-browser",
-      "expo-status-bar"
+      "expo-status-bar",
+      "@react-native-vector-icons/material-design-icons",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Fale seu caso para o atendente virtual"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Fotografe seus documentos para o pedido",
+          "photosPermission": "Envie fotos dos seus documentos"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

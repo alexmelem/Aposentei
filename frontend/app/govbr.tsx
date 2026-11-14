@@ -1,0 +1,59 @@
+import { Linking, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { ScreenHeader } from "@/src/components/ScreenHeader";
+import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { ListenButton } from "@/src/components/ListenButton";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+
+const STEPS = [
+  { icon: "cellphone-arrow-down", title: "Baixe o app Meu INSS", text: "Procure 'Meu INSS' na loja do seu celular (Play Store ou App Store) e instale. É grátis." },
+  { icon: "account-key", title: "Entre com a conta gov.br", text: "Toque em 'Entrar com gov.br'. Digite seu CPF e toque em 'Continuar'." },
+  { icon: "lock-reset", title: "Não tem senha? Crie uma", text: "Toque em 'Criar conta gov.br'. Responda as perguntas ou use o reconhecimento do rosto (selfie)." },
+  { icon: "shield-star", title: "Aumente o nível da conta", text: "Para pedir benefícios, sua conta precisa ser Prata ou Ouro. Use o app gov.br e faça a validação facial." },
+  { icon: "file-plus", title: "Faça o pedido", text: "No Meu INSS, toque em 'Pedir benefício', procure o nome do benefício e siga as perguntas." },
+  { icon: "paperclip", title: "Anexe os documentos", text: "Envie fotos dos documentos que separamos para você aqui no app (laudos, RG, CPF, etc.)." },
+  { icon: "bell-ring", title: "Acompanhe o pedido", text: "Em 'Consultar pedidos' você vê se foi aprovado ou se o INSS pediu mais documentos." },
+];
+
+export default function GovBr() {
+  const insets = useSafeAreaInsets();
+  const all = STEPS.map((s, i) => `Passo ${i + 1}. ${s.title}. ${s.text}`).join(" ");
+  return (
+    <View style={styles.root}>
+      <ScreenHeader title="Como usar o gov.br e Meu INSS" />
+      <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
+        <View style={styles.intro}>
+          <Text style={styles.introText}>Siga os passos abaixo com calma. Se precisar, peça ajuda a um familiar ou fale com um advogado.</Text>
+          <ListenButton text={all} testID="govbr-listen" />
+        </View>
+        {STEPS.map((s, i) => (
+          <View key={i} style={styles.step} testID={`govbr-step-${i + 1}`}>
+            <View style={styles.num}><Text style={styles.numText}>{i + 1}</Text></View>
+            <View style={{ flex: 1, gap: 4 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <MaterialCommunityIcons name={s.icon as any} size={26} color={colors.brandPrimary} />
+                <Text style={styles.stepTitle}>{s.title}</Text>
+              </View>
+              <Text style={styles.stepText}>{s.text}</Text>
+            </View>
+          </View>
+        ))}
+        <PrimaryButton testID="govbr-open-meuinss" title="Abrir Meu INSS" onPress={() => Linking.openURL("https://meu.inss.gov.br")}
+          icon={<MaterialCommunityIcons name="open-in-new" size={24} color="#FFFFFF" />} />
+        <PrimaryButton testID="govbr-open-govbr" title="Abrir gov.br" variant="outline" onPress={() => Linking.openURL("https://sso.acesso.gov.br")} />
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.surface },
+  intro: { backgroundColor: colors.brandTertiary, padding: spacing.md, borderRadius: radius.md, gap: spacing.sm, alignItems: "flex-start" },
+  introText: { fontSize: fontSize.base, color: colors.onBrandTertiary, lineHeight: 28, fontWeight: "600" },
+  step: { flexDirection: "row", gap: spacing.md, padding: spacing.md, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md },
+  num: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  numText: { color: colors.onBrandPrimary, fontSize: fontSize.lg, fontWeight: "800" },
+  stepTitle: { flex: 1, fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  stepText: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 28 },
+});

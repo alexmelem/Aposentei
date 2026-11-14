@@ -1,0 +1,102 @@
+import { useState } from "react";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useRouter } from "expo-router";
+import * as Linking from "expo-linking";
+import * as WebBrowser from "expo-web-browser";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { Logo } from "@/src/components/Logo";
+import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { useAuth } from "@/src/utils/auth";
+import { api } from "@/src/utils/api";
+
+WebBrowser.maybeCompleteAuthSession();
+
+export default function LoginScreen() {
+  const insets = useSafeAreaInsets();
+  const { signIn } = useAuth();
+  const router = useRouter();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const emailLogin = async () => {
+    setError(null); setLoading(true);
+    try {
+      const res = await api<{ session_token: string; user: any }>("/auth/login", {
+        method: "POST", body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
+      });
+      await signIn(res.session_token, res.user);
+    } catch (e: any) {
+      setError("E-mail ou senha incorretos.");
+    } finally { setLoading(false); }
+  };
+
+  const googleLogin = async () => {
+    const redirectUrl = Platform.OS === "web" ? window.location.origin + "/" : Linking.createURL("");
+    const authUrl = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
+    if (Platform.OS === "web") {
+      window.location.href = authUrl;
+      return;
+    }
+    const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl);
+    const url = (result as any)?.url || (await Linking.getInitialURL()) || "";
+    const m = url.match(/[?#&]session_id=([^&#]+)/);
+    if (!m) { setError("Login com Google cancelado."); return; }
+    try {
+      const res = await api<{ session_token: string; user: any }>("/auth/session", {
+        method: "POST", body: JSON.stringify({ session_id: m[1] }),
+      });
+      await signIn(res.session_token, res.user);
+    } catch { setError("Falha no login com Google."); }
+  };
+
+  return (
+    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.root}>
+      <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
+        <View style={styles.logoWrap}><Logo size={92} /></View>
+        <Text style={styles.heading}>Bem-vindo</Text>
+        <Text style={styles.sub}>Entre para começar o seu pedido no INSS com apoio.</Text>
+
+        <View style={styles.field}>
+          <Text style={styles.label}>E-mail</Text>
+          <TextInput testID="login-email" style={styles.input} value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" placeholder="voce@exemplo.com" placeholderTextColor={colors.muted} />
+        </View>
+        <View style={styles.field}>
+          <Text style={styles.label}>Senha</Text>
+          <TextInput testID="login-password" style={styles.input} value={password} onChangeText={setPassword} secureTextEntry placeholder="Sua senha" placeholderTextColor={colors.muted} />
+        </View>
+
+        {error ? <Text style={styles.error} testID="login-error">{error}</Text> : null}
+
+        <PrimaryButton testID="login-submit" title="Entrar" onPress={emailLogin} loading={loading} />
+        <View style={styles.divider}><View style={styles.line} /><Text style={styles.orText}>ou</Text><View style={styles.line} /></View>
+        <PrimaryButton testID="login-google" title="Entrar com Google" variant="outline" onPress={googleLogin}
+          icon={<MaterialCommunityIcons name="google" size={24} color={colors.brandPrimary} />} />
+        <Pressable testID="go-signup" onPress={() => router.push("/(auth)/signup")} style={styles.signupLink}>
+          <Text style={styles.signupText}>Ainda não tem conta? <Text style={styles.signupTextBold}>Criar conta</Text></Text>
+        </Pressable>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.surface },
+  scroll: { paddingHorizontal: spacing.lg, gap: spacing.md },
+  logoWrap: { alignItems: "center", marginBottom: spacing.md },
+  heading: { fontSize: fontSize.xxl, fontWeight: "800", color: colors.onSurface, textAlign: "center" },
+  sub: { fontSize: fontSize.base, color: colors.muted, textAlign: "center", marginBottom: spacing.md },
+  field: { gap: 6 },
+  label: { fontSize: fontSize.base, fontWeight: "600", color: colors.onSurface },
+  input: { backgroundColor: colors.surfaceSecondary, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, minHeight: 60, paddingHorizontal: spacing.md, fontSize: fontSize.lg, color: colors.onSurface },
+  error: { fontSize: fontSize.base, color: colors.error, textAlign: "center", fontWeight: "600" },
+  divider: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginVertical: spacing.sm },
+  line: { flex: 1, height: 1, backgroundColor: colors.border },
+  orText: { color: colors.muted, fontSize: fontSize.base },
+  signupLink: { padding: spacing.md, alignItems: "center" },
+  signupText: { fontSize: fontSize.base, color: colors.muted },
+  signupTextBold: { color: colors.brandPrimary, fontWeight: "700" },
+});

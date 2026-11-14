@@ -1,0 +1,80 @@
+import { useEffect, useState } from "react";
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useRouter } from "expo-router";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { ScreenHeader } from "@/src/components/ScreenHeader";
+import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { ListenButton } from "@/src/components/ListenButton";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { api } from "@/src/utils/api";
+import { streamSSE } from "@/src/utils/stream";
+
+export default function Result() {
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const [triage, setTriage] = useState<any>(null);
+  const [text, setText] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const t = await api("/triage/latest");
+        if (!alive) return;
+        setTriage(t);
+        await streamSSE("/ai/triage-analysis", {}, (d) => alive && setText((p) => p + d));
+      } catch { setError("Não foi possível gerar a orientação agora."); }
+      finally { alive && setLoading(false); }
+    })();
+    return () => { alive = false; };
+  }, []);
+
+  const clean = text.replace(/\*\*/g, "").replace(/^#+\s*/gm, "");
+
+  return (
+    <View style={styles.root}>
+      <ScreenHeader title="Seu resultado" onBack={() => router.replace("/(tabs)")} />
+      <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
+        <View style={styles.benefit} testID="result-benefit">
+          <MaterialCommunityIcons name="star-circle" size={40} color={colors.onBrandPrimary} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.benefitLabel}>Benefício indicado</Text>
+            <Text style={styles.benefitName}>{triage?.benefit_name || (triage ? "Precisamos conversar melhor" : "...")}</Text>
+          </View>
+        </View>
+
+        <View style={styles.card}>
+          <View style={styles.cardHead}>
+            <Text style={styles.cardTitle}>Orientação</Text>
+            {!loading && clean ? <ListenButton text={clean} testID="result-listen" /> : null}
+          </View>
+          {clean ? <Text style={styles.body} testID="result-text">{clean}</Text> : null}
+          {loading && !clean ? <View style={styles.loadingRow}><ActivityIndicator color={colors.brandPrimary} /><Text style={styles.body}>Analisando suas respostas...</Text></View> : null}
+          {error ? <Text style={styles.err}>{error}</Text> : null}
+        </View>
+
+        <Text style={styles.note}>Esta é uma orientação inicial. Quem decide é o INSS.</Text>
+
+        <PrimaryButton testID="result-adhesion" title="Ver valores e continuar" onPress={() => router.push("/(onboarding)/adhesion")} />
+        <PrimaryButton testID="result-documents" title="Enviar documentos" variant="outline" onPress={() => router.push("/documents")} />
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.surface },
+  benefit: { flexDirection: "row", gap: spacing.md, alignItems: "center", backgroundColor: colors.brandPrimary, padding: spacing.lg, borderRadius: radius.lg },
+  benefitLabel: { color: colors.brandTertiary, fontSize: fontSize.sm, fontWeight: "600" },
+  benefitName: { color: colors.onBrandPrimary, fontSize: fontSize.lg, fontWeight: "800" },
+  card: { padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, gap: spacing.sm },
+  cardHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  cardTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  body: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 28 },
+  loadingRow: { flexDirection: "row", gap: spacing.sm, alignItems: "center" },
+  err: { color: colors.error, fontSize: fontSize.base, fontWeight: "600" },
+  note: { fontSize: fontSize.sm, color: colors.muted, textAlign: "center" },
+});

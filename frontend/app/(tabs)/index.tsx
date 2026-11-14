@@ -1,0 +1,148 @@
+import { useCallback, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, View, RefreshControl } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useFocusEffect, useRouter } from "expo-router";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { Logo } from "@/src/components/Logo";
+import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { useAuth } from "@/src/utils/auth";
+import { api } from "@/src/utils/api";
+
+type TriageOut = { triage_id: string; recommended_benefit?: string | null; benefit_name?: string | null; created_at: string };
+type Adhesion = { adhesion_id: string; with_lawyer: boolean; percentage: number; installments: number } | null;
+
+export default function Home() {
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const { user } = useAuth();
+  const [triage, setTriage] = useState<TriageOut | null>(null);
+  const [adhesion, setAdhesion] = useState<Adhesion>(null);
+  const [docsCount, setDocsCount] = useState(0);
+  const [apptsCount, setApptsCount] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const [t, a, d, ap] = await Promise.all([
+        api<TriageOut | null>("/triage/latest").catch(() => null),
+        api<Adhesion>("/adhesion").catch(() => null),
+        api<any[]>("/documents").catch(() => []),
+        api<any[]>("/appointments").catch(() => []),
+      ]);
+      setTriage(t); setAdhesion(a); setDocsCount(d?.length || 0); setApptsCount(ap?.length || 0);
+    } finally { setRefreshing(false); }
+  }, []);
+
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  const step = triage ? (adhesion ? (docsCount > 0 ? 3 : 2) : 1) : 0;
+
+  return (
+    <View style={styles.root} testID="home-screen">
+      <ScrollView
+        contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.lg, paddingBottom: spacing.xxl }]}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} tintColor={colors.brandPrimary} />}
+      >
+        <View style={styles.header}>
+          <Logo size={52} showText={false} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.hello}>Olá, {user?.name?.split(" ")[0] || "amigo(a)"}</Text>
+            <Text style={styles.subHello}>INSS Fácil</Text>
+          </View>
+        </View>
+
+        {/* Big CTA voice */}
+        <Pressable testID="home-voice-ask" style={styles.heroCard} onPress={() => router.push("/voice")}>
+          <View style={styles.heroIcon}><MaterialCommunityIcons name="microphone" size={46} color="#FFFFFF" /></View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.heroTitle}>Falar com o atendente</Text>
+            <Text style={styles.heroSub}>Toque, fale o que está acontecendo e nós te ajudamos</Text>
+          </View>
+          <MaterialCommunityIcons name="chevron-right" size={32} color="#FFFFFF" />
+        </Pressable>
+
+        {/* Progress tracker */}
+        <View style={styles.progressCard}>
+          <Text style={styles.sectionTitle}>Como está seu pedido</Text>
+          <Step n={1} label="Fazer a triagem" done={step >= 1} active={step === 0} />
+          <Step n={2} label="Aceitar os termos" done={step >= 2} active={step === 1} />
+          <Step n={3} label="Enviar seus documentos" done={step >= 3} active={step === 2} />
+          <Step n={4} label="Pedido pronto para o INSS" done={false} active={step >= 3} />
+        </View>
+
+        <Text style={styles.sectionTitle}>O que você quer fazer</Text>
+
+        <ActionCard testID="go-triage" icon="clipboard-list" color={colors.brandPrimary}
+          title={triage ? "Refazer triagem" : "Começar triagem"}
+          subtitle={triage ? (triage.benefit_name || "Ver resultado") : "Perguntas simples (sim ou não)"}
+          onPress={() => router.push("/(onboarding)/triage")} />
+
+        <ActionCard testID="go-documents" icon="file-document-multiple" color={colors.brandSecondary}
+          title="Enviar documentos" subtitle={`${docsCount} documento(s) enviados`}
+          onPress={() => router.push("/documents")} />
+
+        <ActionCard testID="go-lawyers" icon="scale-balance" color={colors.success}
+          title="Falar com advogado" subtitle="Reunião pelo Google Meet"
+          onPress={() => router.push("/(tabs)/lawyers")} />
+
+        <ActionCard testID="go-govbr" icon="shield-account" color={colors.warning}
+          title="Como entrar no Meu INSS" subtitle="Passo-a-passo didático"
+          onPress={() => router.push("/govbr")} />
+
+        <ActionCard testID="go-appointments" icon="calendar-clock" color={colors.brandSecondary}
+          title="Minhas reuniões" subtitle={`${apptsCount} agendada(s)`}
+          onPress={() => router.push("/appointments")} />
+      </ScrollView>
+    </View>
+  );
+}
+
+function Step({ n, label, done, active }: { n: number; label: string; done: boolean; active: boolean }) {
+  return (
+    <View style={styles.stepRow}>
+      <View style={[styles.stepBullet, done && { backgroundColor: colors.success }, active && !done && { backgroundColor: colors.brandPrimary }]}>
+        {done ? <MaterialCommunityIcons name="check" size={22} color="#FFFFFF" /> : <Text style={styles.stepNum}>{n}</Text>}
+      </View>
+      <Text style={[styles.stepLabel, (done || active) && { color: colors.onSurface, fontWeight: "700" }]}>{label}</Text>
+    </View>
+  );
+}
+
+function ActionCard({ title, subtitle, icon, color, onPress, testID }: { title: string; subtitle: string; icon: any; color: string; onPress: () => void; testID?: string }) {
+  return (
+    <Pressable testID={testID} onPress={onPress} style={({ pressed }) => [styles.action, { opacity: pressed ? 0.85 : 1 }]}>
+      <View style={[styles.actionIcon, { backgroundColor: color }]}>
+        <MaterialCommunityIcons name={icon} size={32} color="#FFFFFF" />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.actionTitle}>{title}</Text>
+        <Text style={styles.actionSub}>{subtitle}</Text>
+      </View>
+      <MaterialCommunityIcons name="chevron-right" size={28} color={colors.muted} />
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.surface },
+  scroll: { paddingHorizontal: spacing.md, gap: spacing.md },
+  header: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginBottom: spacing.sm },
+  hello: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface },
+  subHello: { fontSize: fontSize.sm, color: colors.muted, fontWeight: "600" },
+  heroCard: { backgroundColor: colors.brandPrimary, borderRadius: radius.lg, padding: spacing.lg, flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 110 },
+  heroIcon: { width: 68, height: 68, borderRadius: 34, backgroundColor: "rgba(255,255,255,0.18)", alignItems: "center", justifyContent: "center" },
+  heroTitle: { color: "#FFFFFF", fontSize: fontSize.lg, fontWeight: "800" },
+  heroSub: { color: "#E6F3EB", fontSize: fontSize.sm, marginTop: 2 },
+  progressCard: { backgroundColor: colors.surfaceSecondary, borderRadius: radius.md, padding: spacing.md, gap: spacing.sm },
+  sectionTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface, marginTop: spacing.sm },
+  stepRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, paddingVertical: 6 },
+  stepBullet: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.border, alignItems: "center", justifyContent: "center" },
+  stepNum: { color: colors.onSurface, fontWeight: "800", fontSize: 16 },
+  stepLabel: { flex: 1, fontSize: fontSize.base, color: colors.muted },
+  action: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md, backgroundColor: colors.surface, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, minHeight: 84 },
+  actionIcon: { width: 56, height: 56, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+  actionTitle: { fontSize: fontSize.lg, fontWeight: "700", color: colors.onSurface },
+  actionSub: { fontSize: fontSize.sm, color: colors.muted, marginTop: 2 },
+});

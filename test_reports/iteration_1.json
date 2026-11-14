@@ -1,0 +1,44 @@
+{
+  "summary": "First full test of INSS Fácil. Backend: 14/15 pytest pass (auth, triage rules, Claude SSE triage-analysis, voice analyze/TTS/transcribe, upload + Gemini doc analysis + owner check, lawyers, appointments, adhesion 15/30%, chat). Only failure: logout does not invalidate the JWT. Frontend (390x844): login→home, full one-question-per-screen triage (12 questions)→result with streamed AI text (Aposentadoria por Idade), signup, adhesion validation + submit→adhesion-done (30%/12x), lawyers list→detail→day/hour→booking-confirmed with Meet button, chat send + canned reply, voice text fallback→voice-result (Aposentadoria por Idade, TTS autoplay), govbr 7 steps, documents list, messages threads, billing, profile logout. All passed. No deprecated Expo packages (uses expo-audio, expo-image-picker). No SafeAreaView issues (uses useSafeAreaInsets).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/auth/logout", "issue": "Only deletes from user_sessions. Email/password login returns a stateless 30-day JWT, so after logout the same token still works (GET /api/auth/me returns 200). Add a token denylist, or store the JWT jti in user_sessions and check it in get_user."},
+      {"endpoint": "triage _recommend_benefit (server.py:407)", "issue": "aposentadoria_idade only checks age and trabalhou_com_carteira. It ignores the 15-year minimum contribution (carência), so a 66-year-old man with 2 years of contribution is still recommended aposentadoria_idade."},
+      {"endpoint": "POST /api/chat", "issue": "Does not check that lawyer_id exists and accepts empty text. Messages to unknown lawyers are saved but never appear in the /api/chat threads list."},
+      {"endpoint": "POST /api/documents/{id}/analyze", "issue": "_get_object_sync is called outside try/except, so a storage failure gives an unhandled 500 instead of a clear error."},
+      {"endpoint": "GET /api/voice/tts", "issue": "Auth token and user text are passed in the query string, so they can end up in proxy/access logs. Acceptable for the web audio player, but worth noting."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Triage counter", "issue": "The total jumps as conditional questions appear (\"Pergunta 5 de 9\" then \"Pergunta 6 de 12\"), which can confuse elderly users. Consider showing progress without a fixed total, or computing the maximum total.", "testID": "triage-counter", "priority": "low"},
+      {"component": "Adhesion screen", "issue": "Once an adhesion exists the screen is locked (options/agree disabled). A user who picked 15% cannot switch to 30% with a lawyer, even though recurso/judicial requires one.", "testID": "adhesion-option-lawyer", "priority": "medium"}
+    ],
+    "integration_issues": [
+      {"flow": "Logout", "issue": "The console shows 401s for /api/adhesion, /api/appointments, /api/documents and /api/triage/latest around logout. Queries still fire after the token is cleared. Harmless, but add enabled: !!user or clear the queries on signOut.", "affected_testIDs": ["logout-button"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_inss_api.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "Invalidate the JWT on logout (denylist, or session-backed tokens checked in get_user).",
+    "Add the minimum contribution check (>=15 years) to aposentadoria_idade in _recommend_benefit.",
+    "Validate lawyer_id and non-empty text in POST /api/chat.",
+    "Allow changing an accepted adhesion from 15% to 30% (with lawyer).",
+    "Split server.py (1009 lines) into modules (auth, triage/ai, documents, lawyers, voice).",
+    "Optional: stable triage progress counter; stop authenticated queries after logout."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 1009 lines (>700). Split it into routers.",
+    "Frontend correctly uses process.env.EXPO_PUBLIC_BACKEND_URL. No HTML tags or className found. testIDs are present on all tested interactive elements (tab bar buttons have none; tested via URL).",
+    "MOCKED: Google Meet link is random (meet.google.com/inss-xxxx-xxxx), lawyer chat reply is canned, Asaas boletos not integrated (billing is informational only)."
+  ],
+  "updated_files": ["/app/backend/tests/test_inss_api.py"],
+  "success_rate": {"backend": "93% (14/15)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Created TEST_ signup users (test_*@example.com, test_ui_*@example.com). The teste@inssfacil.com account now has extra test triages (its latest is aposentadoria_idade), adhesions (latest with_lawyer=true 30%), a TEST_consulta appointment, TEST_olá chat messages and a TEST_laudo.png document. These were not cleaned up because their IDs were not captured.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: EXPO_PUBLIC_BACKEND_URL=<frontend/.env value> pytest /app/backend/tests/test_inss_api.py. Expo web routes: /adhesion, /lawyers, /govbr, /documents, /messages, /profile, /billing. The adhesion screen locks if the user already has an adhesion, so sign up a new TEST user to test submit. The camera, mic and Google login can't be automated."
+}

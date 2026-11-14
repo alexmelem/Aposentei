@@ -1,0 +1,72 @@
+import { useState } from "react";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useRouter } from "expo-router";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { Logo } from "@/src/components/Logo";
+import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { useAuth } from "@/src/utils/auth";
+import { api } from "@/src/utils/api";
+
+export default function SignupScreen() {
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const { signIn } = useAuth();
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    setError(null);
+    if (name.trim().length < 2) return setError("Diga seu nome.");
+    if (password.length < 6) return setError("Senha deve ter 6 letras ou mais.");
+    setLoading(true);
+    try {
+      const res = await api<{ session_token: string; user: any }>("/auth/signup", {
+        method: "POST", body: JSON.stringify({ name: name.trim(), email: email.trim().toLowerCase(), password }),
+      });
+      await signIn(res.session_token, res.user);
+    } catch (e: any) {
+      setError(String(e.message || "").includes("email_already") ? "Este e-mail já tem conta." : "Não foi possível criar conta.");
+    } finally { setLoading(false); }
+  };
+
+  return (
+    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.root}>
+      <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
+        <Pressable onPress={() => router.back()} style={styles.back} testID="signup-back">
+          <MaterialCommunityIcons name="arrow-left" size={28} color={colors.onSurface} />
+          <Text style={styles.backText}>Voltar</Text>
+        </Pressable>
+        <View style={styles.logoWrap}><Logo size={72} /></View>
+        <Text style={styles.heading}>Criar sua conta</Text>
+        <Text style={styles.sub}>É rápido. Vamos cuidar do seu pedido com você.</Text>
+        <View style={styles.field}><Text style={styles.label}>Seu nome</Text>
+          <TextInput testID="signup-name" style={styles.input} value={name} onChangeText={setName} placeholder="Como quer ser chamado" placeholderTextColor={colors.muted} /></View>
+        <View style={styles.field}><Text style={styles.label}>E-mail</Text>
+          <TextInput testID="signup-email" style={styles.input} value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" placeholder="voce@exemplo.com" placeholderTextColor={colors.muted} /></View>
+        <View style={styles.field}><Text style={styles.label}>Senha (6+ letras)</Text>
+          <TextInput testID="signup-password" style={styles.input} value={password} onChangeText={setPassword} secureTextEntry placeholder="Sua senha" placeholderTextColor={colors.muted} /></View>
+        {error ? <Text style={styles.error} testID="signup-error">{error}</Text> : null}
+        <PrimaryButton testID="signup-submit" title="Criar conta" onPress={submit} loading={loading} />
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.surface },
+  scroll: { paddingHorizontal: spacing.lg, gap: spacing.md },
+  back: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: spacing.sm },
+  backText: { fontSize: fontSize.base, color: colors.onSurface, fontWeight: "600" },
+  logoWrap: { alignItems: "center", marginBottom: spacing.sm },
+  heading: { fontSize: fontSize.xxl, fontWeight: "800", color: colors.onSurface, textAlign: "center" },
+  sub: { fontSize: fontSize.base, color: colors.muted, textAlign: "center", marginBottom: spacing.md },
+  field: { gap: 6 },
+  label: { fontSize: fontSize.base, fontWeight: "600", color: colors.onSurface },
+  input: { backgroundColor: colors.surfaceSecondary, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, minHeight: 60, paddingHorizontal: spacing.md, fontSize: fontSize.lg, color: colors.onSurface },
+  error: { fontSize: fontSize.base, color: colors.error, textAlign: "center", fontWeight: "600" },
+});

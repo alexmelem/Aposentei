@@ -1,0 +1,155 @@
+{
+  "app_name": "INSS Fácil",
+  "personality": "1 iOS-Native Clean (Accessibility Modified)",
+  "personality_one_liner": "Accessible, trustworthy, and highly legible institutional design focused on senior users and low literacy.",
+  "color": {
+    "surface": "#FFFFFF",
+    "onSurface": "#0A1929",
+    "surfaceSecondary": "#F0F4F8",
+    "onSurfaceSecondary": "#0A1929",
+    "surfaceTertiary": "#E0E8F0",
+    "onSurfaceTertiary": "#0A1929",
+    "surfaceInverse": "#0A1929",
+    "onSurfaceInverse": "#FFFFFF",
+    "brand": "#0F4C25",
+    "brandPrimary": "#0F4C25",
+    "onBrandPrimary": "#FFFFFF",
+    "brandSecondary": "#0B3A5A",
+    "onBrandSecondary": "#FFFFFF",
+    "brandTertiary": "#E6F3EB",
+    "onBrandTertiary": "#0F4C25",
+    "success": "#0B421E",
+    "onSuccess": "#FFFFFF",
+    "warning": "#704700",
+    "onWarning": "#FFFFFF",
+    "error": "#990000",
+    "onError": "#FFFFFF",
+    "border": "#D1D9E0",
+    "borderStrong": "#0A1929",
+    "muted": "#3B4D5C"
+  },
+  "typography": {
+    "displayFontFamily": "DM Sans",
+    "textFontFamily": "DM Sans",
+    "scale": {
+      "sm": 16,
+      "base": 18,
+      "lg": 22,
+      "xl": 28,
+      "2xl": 34
+    }
+  },
+  "spacing": {
+    "rule": "Generous spacing to prevent accidental mis-taps. Padding and margins must be large to support senior accessibility.",
+    "xs": 8,
+    "sm": 12,
+    "md": 16,
+    "lg": 24,
+    "xl": 32,
+    "2xl": 48,
+    "3xl": 64
+  },
+  "radius_tokens": {
+    "sm": 8,
+    "md": 16,
+    "lg": 24,
+    "pill": 999
+  },
+  "shadow_tier": "1",
+  "navigation": "bottom_tabs",
+  "icon_set": "MaterialCommunityIcons",
+  "glassmorphism": {
+    "enabled": false,
+    "do's": ["Avoid glassmorphism to preserve absolute clarity and high contrast."],
+    "dont's": ["Do not use blur or translucent backgrounds. Use solid colors (surfaceSecondary/surfaceTertiary) for elevation."]
+  },
+  "platform_libraries": {
+    "glass": {
+      "ios": "solid surfaceSecondary",
+      "android": "solid surfaceSecondary",
+      "low_end_android_fallback": "solid surfaceSecondary"
+    },
+    "image": "expo-image",
+    "blur": "expo-blur",
+    "bottom_sheet": "@gorhom/bottom-sheet",
+    "animation": "react-native-reanimated",
+    "gesture": "react-native-gesture-handler"
+  },
+  "screens": [
+    {
+      "name": "Onboarding & Triage",
+      "purpose": "Step-by-step triage asking simple Yes/No questions to identify the user's situation.",
+      "states": {
+        "loading": "Centered large spinner with text 'Carregando...'",
+        "empty": "N/A",
+        "error": "Large red icon with clear text 'Erro de conexão' and a giant 'Tentar Novamente' button."
+      },
+      "layout": "One question per screen. Massive typography for the question at the top. Two giant pill buttons (Sim / Não) occupying the lower half, sticky above safe area. Audio dictation icon visible at top right."
+    },
+    {
+      "name": "Início (Dashboard)",
+      "purpose": "Show the status of the INSS request and guide the user on next steps.",
+      "states": {
+        "loading": "Large skeleton cards.",
+        "empty": "Illustration of a smiling elderly person with a clear 'Começar meu pedido' button.",
+        "error": "Clear error message with 'Tentar Novamente' button."
+      },
+      "layout": "Vertical scroll layout. Top header with 'Olá, [Nome]' and Gov.br connection status. A large visual progress tracker for the INSS claim. A prominent call-to-action to upload documents or schedule a meeting. High-contrast cards for each action."
+    },
+    {
+      "name": "Advogados (Marketplace)",
+      "purpose": "List available lawyers for consultation and facilitate Google Meet scheduling.",
+      "states": {
+        "loading": "Skeleton list items.",
+        "empty": "No lawyers available message with a clear retry button.",
+        "error": "Standard AAA error state."
+      },
+      "layout": "Single-column list of lawyer profiles. Each card has a large profile photo, name, rating, and a massive 'Agendar Reunião' button. No complex filters, just a simple chronological or recommended list."
+    },
+    {
+      "name": "Mensagens / Chat",
+      "purpose": "Simple communication channel with the assigned lawyer.",
+      "states": {
+        "loading": "Skeleton messages.",
+        "empty": "Large icon and text saying 'Nenhuma mensagem ainda'.",
+        "error": "Clear error message."
+      },
+      "layout": "Standard chat interface but scaled up. Large text bubbles, massive input field, and clearly labeled 'Enviar' button."
+    },
+    {
+      "name": "Upload de Documentos",
+      "purpose": "Allow users to take pictures of their IDs and medical reports easily.",
+      "states": {
+        "loading": "Spinner reading 'Analisando documento...'",
+        "empty": "N/A",
+        "error": "Clear text 'Não foi possível ler o documento' and 'Tirar foto novamente' button."
+      },
+      "layout": "Full-screen camera viewfinder with a massive capture button, followed by a confirmation screen with giant 'Ficou boa' and 'Tirar de novo' buttons. Focus on direct, literal language."
+    }
+  ],
+  "images": {
+    "hero_onboarding": {
+      "url": "https://images.unsplash.com/photo-1758691031979-6128d4029604?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA0MTJ8MHwxfHNlYXJjaHwxfHxzbWlsaW5nJTIwc2VuaW9yJTIwd29tYW4lMjB1c2luZyUyMG1vYmlsZSUyMHBob25lfGVufDB8fHx8MTc5NDY4ODM5NHww&ixlib=rb-4.1.0&q=85",
+      "alt": "Elderly woman smiling while looking at smartphone"
+    },
+    "lawyer_consultation": {
+      "url": "https://images.unsplash.com/photo-1672380135241-c024f7fbfa13?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDk1ODF8MHwxfHNlYXJjaHwxfHxsYXd5ZXIlMjBzaGFraW5nJTIwaGFuZHMlMjB3aXRoJTIwY2xpZW50fGVufDB8fHx8MTc5NDY4ODM5NHww&ixlib=rb-4.1.0&q=85",
+      "alt": "Lawyer and client shaking hands"
+    },
+    "google_meet_logo": {
+      "url": "https://images.unsplash.com/photo-1704642526738-fc66db024fd1?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NDh8MHwxfHNlYXJjaHwxfHxHb29nbGUlMjBNZWV0JTIwbG9nbyUyMHRyYW5zcGFyZW50fGVufDB8fHx8MTc5NDY4ODM4NHww&ixlib=rb-4.1.0&q=85",
+      "alt": "Google Meet 3D Logo"
+    }
+  },
+  "instructions_to_main_agent": [
+    "ACCESSIBILITY MANDATE: The target audience is elderly and low-education. Text sizes start at 16pt (sm) and go up. Never use text below 16pt.",
+    "CONTRAST MANDATE (WCAG AAA): Use the specific darkened colors (brandPrimary, success, warning, error) over the #FFFFFF surface. Do not lighten them, as they must pass AAA contrast standards.",
+    "INTERACTION MANDATE: Button height MUST be a minimum of 64pt. Do not use 44pt standard sizing.",
+    "LANGUAGE MANDATE: Use simple, literal, non-jargon Portuguese. Instead of 'Submit', use 'Enviar'. Instead of 'Upload', use 'Enviar Foto'.",
+    "ICON MANDATE: Every icon must have a visible text label next to or below it. Do not rely on icons alone for meaning.",
+    "LAYOUT MANDATE: Keep navigation simple and linear. Avoid nested menus. Limit bottom tabs to 4 items (Início, Advogados, Mensagens, Perfil).",
+    "ONBOARDING MANDATE: Structure the triage onboarding as one question per screen with massive 'Sim' and 'Não' buttons.",
+    "NO GLASSMORPHISM: Due to the need for absolute clarity, avoid blurs and translucent effects. Use solid background colors and clear borders for elevation.",
+    "AUDIO INDICATORS: Add visual icons indicating a 'Read Aloud' (Ouvir) functionality on key text blocks to reinforce the accessible nature of the app (even if mocked)."
+  ]
+}

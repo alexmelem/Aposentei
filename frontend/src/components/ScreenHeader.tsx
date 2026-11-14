@@ -1,0 +1,27 @@
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useRouter } from "expo-router";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { colors, fontSize, spacing } from "@/src/theme";
+
+export function ScreenHeader({ title, onBack }: { title: string; onBack?: () => void }) {
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const back = onBack || (() => (router.canGoBack() ? router.back() : router.replace("/(tabs)")));
+  return (
+    <View style={[styles.wrap, { paddingTop: insets.top + spacing.xs }]}>
+      <Pressable testID="header-back" onPress={back} style={styles.back} hitSlop={10}>
+        <MaterialCommunityIcons name="arrow-left" size={30} color={colors.onSurface} />
+        <Text style={styles.backText}>Voltar</Text>
+      </Pressable>
+      <Text style={styles.title} numberOfLines={2}>{title}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: { paddingHorizontal: spacing.md, paddingBottom: spacing.sm, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
+  back: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 48, alignSelf: "flex-start" },
+  backText: { fontSize: fontSize.base, fontWeight: "600", color: colors.onSurface },
+  title: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface },
+});
