@@ -1,0 +1,41 @@
+{
+  "summary": "Iteration 9 tested the choice shown after the analysis, the 'Como funciona' screen and the process_video_url setting. Backend: 9/9 pytest passed. POST /api/path-choice returns 200 for 'app' and 'sozinho', 400 opcao_invalida for other values, 401 without a token and 422 for an empty body. The admin client summary shows 'Escolha após a análise' with the right text, and the line updates when the client switches option. GET /api/config returns process_video_url as an empty string; PUT /api/admin/config saves and clears it, and a client token gets 401/403. Frontend (375x667): the AI quiz reached a result after 8-10 Yes answers (Auxílio-Acidente). The result shows quiz-path-choice with quiz-path-app and quiz-path-self. quiz-gov-skip turns quiz-gov-ask into quiz-gov-pending and the choice block stays. quiz-path-self sends {path:'sozinho'} and opens /govbr; govbr-want-app opens /how-it-works. quiz-path-app sends {path:'app'} and opens /how-it-works. On /how-it-works the 5-scene hiw-animation works: auto-advance every 5s, next/prev (stopping at the first and last scene), pause/play, and replay from the last scene. hiw-listen is present. Plans show 10% (R$ 600 + 12x R$ 150) and 30% (R$ 1.800 + 12x R$ 450). hiw-choose-lawyer opens adhesion?lawyer=1 with the lawyer option selected. BUG: hiw-choose-self opens adhesion?lawyer=0 with NO option selected. Admin: cfg-video-url saves a YouTube link; /how-it-works on web then shows hiw-open-video instead of the animation. The field was cleared afterwards and the API shows ''. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/admin/config", "issue": "process_video_url is saved with no check that it is an https link. The value is passed to Linking.openURL on web and loaded in a WebView on native."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Adhesion via hiw-choose-self", "issue": "/adhesion?lawyer=0 does not select the 'Fazer sozinho com o app (10%)' option. Both options stay unselected and tapping submit shows 'Escolha uma das opções.' Root cause: adhesion.tsx:28 only handles lawyerParam==='1'; there is no else-if for '0' that calls setWithLawyer(false).", "testID": "hiw-choose-self / adhesion-option-self", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "govbr-want-app (changed mind)", "issue": "Tapping 'Mudei de ideia: quero a ajuda do App' on /govbr opens /how-it-works but does not POST /api/path-choice {path:'app'}. The admin summary keeps saying 'continuar sozinho no Meu INSS' until the client picks a plan. Reference: app/govbr.tsx:57", "affected_testIDs": ["govbr-want-app"]}
+    ],
+    "design_issues": [
+      {"screen": "admin/settings", "issues": ["The cfg-video-url field sits between '% sem advogado' and '% com advogado' in the Honorários card. It should go after the fee fields or in its own card."]},
+      {"screen": "how-it-works", "issues": ["The hiw-play aria-label says 'Assistir de novo' when paused mid-video; it should say 'Continuar' and keep 'Assistir de novo' for the last scene.", "Tapping next/prev during auto-play does not restart the 5s timer, so the next scene can come right after a manual skip.", "Plan names differ between screens: how-it-works says 'Com a ajuda do App', adhesion says 'Fazer sozinho com o app'. Seniors may be confused."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration9_path_choice_video.py", "/app/backend/tests/seed_ui_users_iter9.py", "/app/backend/tests/cleanup_ui_users_iter9.py", "/app/test_reports/pytest/pytest_iter9.xml"],
+  "action_items": [
+    "adhesion.tsx:28 – add `else if (lawyerParam === '0') setWithLawyer(false)` so hiw-choose-self selects the 10% option",
+    "govbr.tsx:57 – POST /api/path-choice {path:'app'} before opening how-it-works",
+    "Optional: check that process_video_url starts with https:// in PUT /api/admin/config",
+    "Optional: move cfg-video-url out of the middle of the fee fields; fix the hiw-play label when paused"
+  ],
+  "critical_code_review_comments": [
+    "how-it-works.tsx:36 calls setPlaying(false) inside a setI updater function. This side effect inside an updater works, but React may run the updater twice in StrictMode. Stop the timer in a useEffect on i instead.",
+    "quiz.tsx:161/164 – the path-choice POST is fire-and-forget with .catch(()=>{}). A failure is silent; acceptable, but the choice may then be missing in the admin summary.",
+    "server.py is 3117 lines (well over 700); it should be split into modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration9_path_choice_video.py", "/app/backend/tests/seed_ui_users_iter9.py", "/app/backend/tests/cleanup_ui_users_iter9.py"],
+  "success_rate": {"backend": "100% (9/9)", "frontend": "~90% (1 functional bug: self-plan not preselected; 1 integration gap)"},
+  "seed_data_creation": "2 TEST_UI9 users were created via signup and deleted by user_id afterwards. process_video_url was set to a YouTube link and then cleared back to ''.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "The AI quiz reaches a result after about 8-10 Yes answers, including 2 photo steps where quiz-skip-photo was used. Admin login page: /admin-login. Config page: /admin/settings (cfg-save). Adhesion route: /adhesion?lawyer=0|1.",
+  "rca_of_issue": "hiw-choose-self: adhesion.tsx useEffect -> if there is no existing adhesion and lawyerParam !== '1', withLawyer stays null. Reproduce: as a new user, open /how-it-works, tap hiw-choose-self; neither option is selected."
+}

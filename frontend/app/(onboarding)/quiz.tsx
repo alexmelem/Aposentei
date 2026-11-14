@@ -13,7 +13,6 @@ import { UnderstandTools } from "@/src/components/UnderstandTools";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
-import { useConfig } from "@/src/utils/config";
 
 type Step =
   | { tipo: "pergunta"; texto: string; ajuda?: string }
@@ -30,7 +29,6 @@ export default function Quiz() {
   const [error, setError] = useState<string | null>(null);
   const [camDenied, setCamDenied] = useState(false);
   const [govStep, setGovStep] = useState<"ask" | "skipped" | "done">("done");
-  const cfg = useConfig();
   useEffect(() => {
     if (step?.tipo === "resultado") api<any>("/gov-credentials").then((g) => setGovStep((s) => (g?.saved ? "done" : s === "skipped" ? "skipped" : "ask"))).catch(() => {});
   }, [step?.tipo]);
@@ -158,12 +156,13 @@ export default function Quiz() {
                 <Text style={styles.rowText}>Pendente: login do Meu INSS. Toque para informar quando puder.</Text>
               </Pressable>
             ) : null}
-            <View style={styles.legal} testID="quiz-legal-offer">
-              <Text style={styles.cardTitle}>Como você quer seguir?</Text>
-              <PrimaryButton testID="quiz-hire-legal" title={`Contratar apoio jurídico (${cfg?.fee_lawyer_pct ?? 30}%)`} onPress={() => router.push({ pathname: "/(onboarding)/adhesion", params: { lawyer: "1" } })}
-                icon={<MaterialCommunityIcons name="scale-balance" size={26} color={colors.onBrandPrimary} />} />
-              <Text style={styles.note}>Um advogado cuida de tudo e marca uma reunião com você pelo Google Meet.</Text>
-              <PrimaryButton testID="quiz-go-adhesion" title={`Seguir sozinho com o app (${cfg?.fee_self_pct ?? 10}%)`} variant="outline" onPress={() => router.push("/(onboarding)/adhesion")} />
+            <View style={styles.legal} testID="quiz-path-choice">
+              <Text style={styles.cardTitle}>Como você quer continuar?</Text>
+              <PrimaryButton testID="quiz-path-app" title="Continuar com a ajuda do App" onPress={() => { api("/path-choice", { method: "POST", body: JSON.stringify({ path: "app" }) }).catch(() => {}); router.push("/(onboarding)/how-it-works"); }}
+                icon={<MaterialCommunityIcons name="hand-heart" size={26} color={colors.onBrandPrimary} />} />
+              <Text style={styles.note}>Mostramos como funciona e os valores, com e sem advogado.</Text>
+              <PrimaryButton testID="quiz-path-self" title="Continuar sozinho no Meu INSS" variant="outline" onPress={() => { api("/path-choice", { method: "POST", body: JSON.stringify({ path: "sozinho" }) }).catch(() => {}); router.push("/govbr"); }} />
+              <Text style={styles.note}>Grátis. Você faz o pedido direto no Meu INSS com nosso passo a passo.</Text>
             </View>
             <PrimaryButton testID="quiz-go-docs" title="Enviar documentos" variant="secondary" onPress={() => router.push("/documents")} />
             <PrimaryButton testID="quiz-go-govbr" title="Como fazer no Meu INSS" variant="outline" onPress={() => router.push("/govbr")} />

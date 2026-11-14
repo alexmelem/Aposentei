@@ -8,6 +8,7 @@ import { HelpButton } from "@/src/components/HelpButton";
 import { LegalOfferBubble } from "@/src/components/LegalOfferBubble";
 import { useRouter } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { api } from "@/src/utils/api";
 import { useConfig } from "@/src/utils/config";
 
 const DEFAULT_STEPS = [
@@ -54,6 +55,7 @@ export default function GovBr() {
         <PrimaryButton testID="govbr-open-meuinss" title="Abrir Meu INSS" onPress={() => Linking.openURL("https://meu.inss.gov.br")}
           icon={<MaterialCommunityIcons name="open-in-new" size={24} color="#FFFFFF" />} />
         <PrimaryButton testID="govbr-open-govbr" title="Abrir gov.br" variant="outline" onPress={() => Linking.openURL("https://sso.acesso.gov.br")} />
+        <PrimaryButton testID="govbr-want-app" title="Mudei de ideia: quero a ajuda do App" variant="secondary" onPress={() => { api("/path-choice", { method: "POST", body: JSON.stringify({ path: "app" }) }).catch(() => {}); router.push("/(onboarding)/how-it-works"); }} />
       </ScrollView>
       <LegalOfferBubble />
     </View>

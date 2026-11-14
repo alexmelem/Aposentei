@@ -1526,6 +1526,8 @@ class HelpRequestIn(BaseModel):
 async def _client_summary(user: dict) -> str:
     lines = [f"Cliente: {user.get('name')} | E-mail: {user.get('email')} | Tel: {user.get('phone') or '-'} | CPF: {user.get('cpf') or '-'}"]
     lines.append(f"WhatsApp: {user.get('whatsapp') or '-'} | Melhor horário: {user.get('best_time') or '-'} | Origem: {user.get('source') or 'direto'}")
+    if user.get("path_choice"):
+        lines.append("Escolha após a análise: " + ("continuar sozinho no Meu INSS" if user["path_choice"] == "sozinho" else "continuar com a ajuda do app"))
     if user.get("endereco"):
         lines.append(f"Endereço: {user['endereco']}")
     t = await db.triages.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)])
@@ -2053,6 +2055,19 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)):
 
 
 
+class PathIn(BaseModel):
+    path: str
+
+
+@api.post("/path-choice")
+async def path_choice(body: PathIn, user=Depends(get_user)):
+    if body.path not in ("sozinho", "app"):
+        raise HTTPException(status_code=400, detail="opcao_invalida")
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"path_choice": body.path, "path_choice_at": now_utc()}})
+    _emit_bg("client.path_choice", {"user_id": user["user_id"], "path": body.path})
+    return {"ok": True, "path": body.path}
+
+
 # ---------------------------------------------------------------- Acessibilidade: explicar de outro jeito
 class ExplainIn(BaseModel):
     text: str = Field(min_length=2, max_length=600)
@@ -2124,6 +2139,7 @@ DEFAULT_CONFIG = {
     "attendant_webhook_url": "",
     "webhook_secret": "",
     "drive_folder_id": "",
+    "process_video_url": "",
     "help_message": "Todas as suas informações e documentos serão encaminhados para um advogado da nossa equipe. Ele vai entrar em contato com você no dia e horário que você escolher, pelo Google Meet.",
     "govbr_steps": [
         {"title": "Baixe o app Meu INSS", "text": "Procure 'Meu INSS' na loja do seu celular (Play Store ou App Store) e instale. É grátis."},
@@ -2169,6 +2185,11 @@ async def admin_update_config(body: dict, admin=Depends(require_admin)):
                 raise HTTPException(status_code=400, detail=f"{k}_invalido")
             if not (1 <= allowed[k] <= 100):
                 raise HTTPException(status_code=400, detail=f"{k}_invalido")
+    if "process_video_url" in allowed:
+        v = str(allowed["process_video_url"] or "").strip()
+        if v and not v.startswith("https://"):
+            raise HTTPException(status_code=400, detail="video_url_invalida")
+        allowed["process_video_url"] = v[:300]
     if "drive_folder_id" in allowed:
         m = re.search(r"folders/([A-Za-z0-9_-]+)", str(allowed["drive_folder_id"] or ""))
         allowed["drive_folder_id"] = m.group(1) if m else re.sub(r"[^A-Za-z0-9_-]", "", str(allowed["drive_folder_id"] or ""))

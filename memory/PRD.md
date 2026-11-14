@@ -57,3 +57,7 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Resultado da análise: oferta de apoio jurídico (30%) x sozinho (10%), pedido do login Meu INSS com "Pular" e alerta "Informação pendente" na Home.
 - Reunião com advogado só após análise + apoio jurídico aceito (backend 403 falta_analise/falta_apoio_juridico; /api/meeting-eligibility). Após aceite com advogado, abre a escolha de datas.
 - Admin: aba "Reuniões agendadas" com resumo e documentos; aba Financeiro com inadimplentes; /api/ai/explain (explicar mais fácil/exemplo) no quiz.
+
+## Iteração 9 — Escolha após a análise
+- Resultado: 2 opções — "Continuar sozinho no Meu INSS" (/govbr passo a passo, grátis) ou "Continuar com a ajuda do App" (/(onboarding)/how-it-works). Escolha salva em user.path_choice (POST /api/path-choice) e aparece no resumo.
+- how-it-works: vídeo (config process_video_url YouTube, editável no admin) ou animação narrada de 5 cenas; tabela de valores 10% x 30%; escolha → adesão.

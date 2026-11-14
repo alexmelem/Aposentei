@@ -17,6 +17,7 @@ export type AppConfig = {
   attendant_webhook_url?: string;
   webhook_secret?: string;
   help_message: string;
+  process_video_url?: string;
   govbr_steps: { title: string; text: string }[];
 };
 

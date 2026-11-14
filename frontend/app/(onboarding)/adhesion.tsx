@@ -25,7 +25,7 @@ export default function Adhesion() {
   const n = cfg?.installments ?? 12;
   const money = (v: number) => v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-  useEffect(() => { api("/adhesion").then((a: any) => { if (a && !(lawyerParam === "1" && !a.with_lawyer)) { setDone(a); setWithLawyer(a.with_lawyer); setAgree(true); setAuthDiscount(true); } else if (lawyerParam === "1") setWithLawyer(true); }).catch(() => {}); }, [lawyerParam]);
+  useEffect(() => { api("/adhesion").then((a: any) => { if (a && !(lawyerParam === "1" && !a.with_lawyer)) { setDone(a); setWithLawyer(a.with_lawyer); setAgree(true); setAuthDiscount(true); } else if (lawyerParam === "1") setWithLawyer(true); else if (lawyerParam === "0") setWithLawyer(false); }).catch(() => {}); }, [lawyerParam]);
 
   const submit = async () => {
     if (withLawyer === null) return setError("Escolha uma das opções.");
@@ -50,7 +50,7 @@ export default function Adhesion() {
         <Text style={styles.section}>Escolha como quer seguir:</Text>
 
         <Option testID="adhesion-option-self" selected={withLawyer === false} onPress={() => !done && setWithLawyer(false)}
-          title="Fazer sozinho com o app" pct={`${ps}%`}
+          title="Com a ajuda do App" pct={`${ps}%`}
           lines={["O app te guia passo a passo", `${ps}% do valor atrasado (retroativo)`, `${ps}% das ${n} mensalidades seguintes`]} />
         <Option testID="adhesion-option-lawyer" selected={withLawyer === true} onPress={() => !done && setWithLawyer(true)}
           title="Com apoio de advogado" pct={`${pl}%`}
