@@ -103,6 +103,10 @@ export default function Home() {
           title="Andamento do pedido" subtitle="Avisos semanais da equipe"
           onPress={() => router.push("/notifications")} />
 
+        <ActionCard testID="go-billing" icon="cash-multiple" color={colors.success}
+          title="Meu financeiro" subtitle="Boletos e desconto automático"
+          onPress={() => router.push("/billing")} />
+
         <ActionCard testID="go-govaccount" icon="account-lock" color={colors.brandPrimary}
           title="Minha conta gov.br" subtitle="Guardar acesso para a equipe"
           onPress={() => router.push("/govbr-account")} />

@@ -1,4 +1,6 @@
 import asyncio
+import hmac as _hmac
+import hashlib as _hashlib
 import os
 import logging
 import uuid
@@ -197,6 +199,7 @@ class TriageOut(BaseModel):
 class AdhesionIn(BaseModel):
     with_lawyer: bool
     accepted: bool
+    authorize_discount: bool = False
     notes: Optional[str] = None
 
 
@@ -1436,8 +1439,20 @@ async def _asaas(method: str, path: str, body: Optional[dict] = None, params: Op
     return r.json() if r.content else {}
 
 
-class ApproveIn(BaseModel):
+class RetroIn(BaseModel):
     retroativo_value: float = Field(gt=0)
+
+
+class MonthlyIn(BaseModel):
+    monthly_value: float = Field(gt=0)
+
+
+def _asaas_on() -> bool:
+    return bool(os.environ.get("ASAAS_API_KEY"))
+
+
+def _slip_sig(payment_id: str) -> str:
+    return _hmac.new(JWT_SECRET.encode(), f"slip:{payment_id}".encode(), _hashlib.sha256).hexdigest()[:32]
 
 
 def _payment_row(p: dict) -> dict:
@@ -1447,61 +1462,120 @@ def _payment_row(p: dict) -> dict:
     }
 
 
-@api.post("/admin/clients/{user_id}/approve")
-async def admin_approve_benefit(user_id: str, body: ApproveIn, admin=Depends(require_admin)):
-    """Benefício deferido e valor recebido pelo cliente → gera 12 boletos no Asaas."""
-    if not os.environ.get("ASAAS_API_KEY"):
-        raise HTTPException(status_code=503, detail="asaas_not_configured")
+def _due_in_months(months: int, day: int = 10) -> str:
+    d = datetime.now(TZ).date()
+    y, m = d.year + (d.month - 1 + months) // 12, (d.month - 1 + months) % 12 + 1
+    return d.replace(year=y, month=m, day=day).isoformat()
+
+
+async def _billing_ready(user_id: str) -> tuple[dict, dict]:
     u = await db.users.find_one({"user_id": user_id}, {"_id": 0})
     if not u:
         raise HTTPException(status_code=404, detail="not_found")
-    if not u.get("cpf"):
-        raise HTTPException(status_code=400, detail="cliente_sem_cpf")
     adh = await db.adhesions.find_one({"user_id": user_id}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
     if not adh:
         raise HTTPException(status_code=400, detail="cliente_sem_adesao")
-    existing = await db.billings.find_one({"user_id": user_id}, {"_id": 0})
-    if existing and existing.get("asaas_installment_id"):
-        return existing
-    lock = await db.billings.find_one_and_update(
-        {"user_id": user_id, "status": {"$ne": "criando"}, "asaas_installment_id": None},
-        {"$set": {"user_id": user_id, "status": "criando", "asaas_installment_id": None}},
-        upsert=True, return_document=True,
-    ) if not existing else await db.billings.find_one_and_update({"user_id": user_id, "status": {"$ne": "criando"}}, {"$set": {"status": "criando"}})
-    if lock is None:
-        raise HTTPException(status_code=409, detail="em_processamento")
+    if _asaas_on() and not u.get("cpf"):
+        raise HTTPException(status_code=400, detail="cliente_sem_cpf")
+    return u, adh
+
+
+async def _asaas_customer(u: dict) -> str:
+    found = await _asaas("GET", "/customers", params={"cpfCnpj": u["cpf"]})
+    if found.get("data"):
+        return found["data"][0]["id"]
+    return (await _asaas("POST", "/customers", {"name": u["name"], "cpfCnpj": u["cpf"], "email": u["email"], "mobilePhone": u.get("phone") or None, "externalReference": u["user_id"]}))["id"]
+
+
+async def _make_charge(u: dict, customer_id: Optional[str], kind: str, number: int, value: float, due: str, desc: str, base: str) -> dict:
+    if customer_id:
+        p = await _asaas("POST", "/payments", {"customer": customer_id, "billingType": "BOLETO", "value": value, "dueDate": due, "description": desc, "externalReference": u["user_id"]})
+        row = _payment_row(p)
+        with suppress(Exception):
+            row["digitable_line"] = (await _asaas("GET", f"/payments/{p['id']}/identificationField")).get("identificationField")
+    else:
+        pid = f"demo_{uuid.uuid4().hex[:12]}"
+        digits = "".join(str(int(c, 16) % 10) for c in uuid.uuid4().hex + uuid.uuid4().hex)[:47]
+        row = {"asaas_payment_id": pid, "value": value, "due_date": due, "status": "PENDING", "invoice_url": None,
+               "digitable_line": f"{digits[:5]}.{digits[5:10]} {digits[10:15]}.{digits[15:21]} {digits[21:26]}.{digits[26:32]} {digits[32]} {digits[33:47]}"}
+        row["bank_slip_url"] = f"{base}/api/billing/slip/{pid}?s={_slip_sig(pid)}"
+    row.update({"kind": kind, "installment_number": number, "description": desc, "value": round(value, 2)})
+    return row
+
+
+async def _save_charges(user_id: str, rows: list, extra: dict):
+    await db.billings.update_one(
+        {"user_id": user_id},
+        {"$set": {"user_id": user_id, "mode": "asaas" if _asaas_on() else "demo", "updated_at": now_utc(), **extra},
+         "$push": {"payments": {"$each": rows}}, "$setOnInsert": {"created_at": now_utc()}},
+        upsert=True,
+    )
+    return await db.billings.find_one({"user_id": user_id}, {"_id": 0})
+
+
+async def _bill_lock(user_id: str, kind: str):
+    from pymongo.errors import DuplicateKeyError
     try:
-        found = await _asaas("GET", "/customers", params={"cpfCnpj": u["cpf"]})
-        if found.get("data"):
-            customer_id = found["data"][0]["id"]
-        else:
-            customer_id = (await _asaas("POST", "/customers", {"name": u["name"], "cpfCnpj": u["cpf"], "email": u["email"], "mobilePhone": u.get("phone") or None, "externalReference": user_id}))["id"]
-        total = round(body.retroativo_value * adh["percentage"] / 100, 2)
-        first_due = (datetime.now(TZ).date() + timedelta(days=10)).isoformat()
-        pay = await _asaas("POST", "/payments", {
-            "customer": customer_id, "billingType": "BOLETO", "installmentCount": adh["installments"], "totalValue": total,
-            "dueDate": first_due, "description": f"Honorários INSS Fácil ({adh['percentage']}% do retroativo)", "externalReference": user_id,
-        })
-        inst_id = pay["installment"]
-        allp = await _asaas("GET", f"/installments/{inst_id}/payments")
-        rows = [_payment_row(p) for p in allp.get("data", [])]
-        rows.sort(key=lambda x: x.get("installment_number") or 0)
-        doc = {
-            "user_id": user_id, "status": "boletos_gerados", "asaas_customer_id": customer_id, "asaas_installment_id": inst_id,
-            "retroativo_value": body.retroativo_value, "percentage": adh["percentage"], "total": total, "installments": adh["installments"],
-            "payments": rows, "created_at": now_utc(),
-        }
-        await db.billings.update_one({"user_id": user_id}, {"$set": doc}, upsert=True)
-        return doc
-    except Exception:
-        await db.billings.update_one({"user_id": user_id, "asaas_installment_id": None}, {"$set": {"status": "erro"}})
-        raise
+        await db.billing_locks.insert_one({"_id": f"{user_id}:{kind}", "at": now_utc()})
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail="em_processamento")
+    b = await db.billings.find_one({"user_id": user_id}, {"_id": 0, "payments.kind": 1}) or {}
+    if any(p.get("kind") == kind for p in b.get("payments", [])):
+        await db.billing_locks.delete_one({"_id": f"{user_id}:{kind}"})
+        raise HTTPException(status_code=409, detail="retroativo_ja_cobrado" if kind == "retroativo" else "mensalidades_ja_cobradas")
+
+
+def _brl(v: float) -> str:
+    return "R$ " + f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+@api.post("/admin/clients/{user_id}/retroativo")
+async def admin_bill_retroativo(user_id: str, body: RetroIn, req: Request, admin=Depends(require_admin)):
+    """Crédito do retroativo apareceu no Meu INSS → 1 boleto com o % do contrato."""
+    u, adh = await _billing_ready(user_id)
+    b = await db.billings.find_one({"user_id": user_id}, {"_id": 0}) or {}
+    if any(p.get("kind") == "retroativo" for p in b.get("payments", [])):
+        raise HTTPException(status_code=409, detail="retroativo_ja_cobrado")
+    await _bill_lock(user_id, "retroativo")
+    try:
+        cust = b.get("asaas_customer_id") or (await _asaas_customer(u) if _asaas_on() else None)
+        value = round(body.retroativo_value * adh["percentage"] / 100, 2)
+        row = await _make_charge(u, cust, "retroativo", 1, value, (datetime.now(TZ).date() + timedelta(days=10)).isoformat(),
+                                 f"Honorários INSS Fácil — {adh['percentage']}% do valor atrasado (retroativo)", _public_base(req))
+        doc = await _save_charges(user_id, [row], {"percentage": adh["percentage"], "retroativo_value": body.retroativo_value, "asaas_customer_id": cust})
+    finally:
+        await db.billing_locks.delete_one({"_id": f"{user_id}:retroativo"})
+    await _notify(user_id, "Boleto do valor atrasado disponível", f"O INSS pagou seus atrasados. O boleto dos honorários ({adh['percentage']}%) é de {_brl(value)} e vence em {row['due_date'][8:]}/{row['due_date'][5:7]}. Veja em Meu financeiro.", "billing")
+    _emit_bg("billing.retroativo", {"user_id": user_id, "value": value, "retroativo_value": body.retroativo_value})
+    return doc
+
+
+@api.post("/admin/clients/{user_id}/mensalidades")
+async def admin_bill_monthly(user_id: str, body: MonthlyIn, req: Request, admin=Depends(require_admin)):
+    """Valor mensal deferido → 12 boletos com o % do contrato sobre cada mensalidade."""
+    u, adh = await _billing_ready(user_id)
+    b = await db.billings.find_one({"user_id": user_id}, {"_id": 0}) or {}
+    if any(p.get("kind") == "mensal" for p in b.get("payments", [])):
+        raise HTTPException(status_code=409, detail="mensalidades_ja_cobradas")
+    await _bill_lock(user_id, "mensal")
+    try:
+        cust = b.get("asaas_customer_id") or (await _asaas_customer(u) if _asaas_on() else None)
+        value = round(body.monthly_value * adh["percentage"] / 100, 2)
+        n = adh.get("installments") or 12
+        rows = [await _make_charge(u, cust, "mensal", i + 1, value, _due_in_months(i + 1),
+                                   f"Honorários INSS Fácil — parcela {i + 1}/{n} ({adh['percentage']}% da mensalidade)", _public_base(req)) for i in range(n)]
+        doc = await _save_charges(user_id, rows, {"percentage": adh["percentage"], "monthly_value": body.monthly_value, "asaas_customer_id": cust})
+    finally:
+        await db.billing_locks.delete_one({"_id": f"{user_id}:mensal"})
+    await _notify(user_id, f"{n} boletos mensais disponíveis", f"Seu benefício mensal é de {_brl(body.monthly_value)}. Os honorários são {n} boletos de {_brl(value)} ({adh['percentage']}%). Veja em Meu financeiro.", "billing")
+    _emit_bg("billing.mensalidades", {"user_id": user_id, "monthly_value": body.monthly_value, "installment_value": value, "count": n})
+    return doc
 
 
 @api.get("/billing")
 async def my_billing(user=Depends(get_user)):
-    b = await db.billings.find_one({"user_id": user["user_id"]}, {"_id": 0})
-    return b if b and b.get("asaas_installment_id") else None
+    b = await db.billings.find_one({"user_id": user["user_id"]}, {"_id": 0, "asaas_customer_id": 0})
+    return b if b and b.get("payments") else None
 
 
 @api.get("/billing/{payment_id}/pix")
@@ -1509,8 +1583,40 @@ async def my_pix(payment_id: str, user=Depends(get_user)):
     b = await db.billings.find_one({"user_id": user["user_id"], "payments.asaas_payment_id": payment_id}, {"_id": 0})
     if not b:
         raise HTTPException(status_code=404, detail="not_found")
+    if payment_id.startswith("demo_"):
+        return {"payload": f"00020126DEMONSTRACAO-INSSFACIL-{payment_id}", "encodedImage": None, "expirationDate": None}
     r = await _asaas("GET", f"/payments/{payment_id}/pixQrCode")
     return {"payload": r.get("payload"), "encodedImage": r.get("encodedImage"), "expirationDate": r.get("expirationDate")}
+
+
+@api.get("/billing/slip/{payment_id}")
+async def billing_slip(payment_id: str, s: str = ""):
+    """Página do boleto de demonstração (pode imprimir/compartilhar)."""
+    from fastapi.responses import HTMLResponse
+    if not _hmac.compare_digest(s, _slip_sig(payment_id)):
+        raise HTTPException(status_code=404, detail="not_found")
+    b = await db.billings.find_one({"payments.asaas_payment_id": payment_id}, {"_id": 0})
+    if not b:
+        raise HTTPException(status_code=404, detail="not_found")
+    p = next(x for x in b["payments"] if x["asaas_payment_id"] == payment_id)
+    u = await db.users.find_one({"user_id": b["user_id"]}, {"_id": 0, "name": 1, "cpf": 1})
+    cfg = await _get_config()
+    due = "/".join(reversed(p["due_date"].split("-")))
+    html = (
+        "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>Boleto INSS Fácil</title><style>body{font-family:Arial,sans-serif;color:#13233F;max-width:720px;margin:auto;padding:16px}"
+        ".box{border:2px solid #13233F;border-radius:8px;padding:16px;margin:12px 0}.demo{background:#FFF4D6;padding:10px;border-radius:8px;font-weight:700}"
+        ".line{font-family:monospace;font-size:18px;word-break:break-all}.bar{height:60px;background:repeating-linear-gradient(90deg,#000 0 2px,#fff 2px 4px,#000 4px 7px,#fff 7px 9px)}"
+        "button{font-size:18px;padding:12px 20px;margin-top:12px}@media print{button,.demo{display:none}}</style></head><body>"
+        "<div class='demo'>BOLETO DE DEMONSTRAÇÃO — não pague. O boleto real será emitido pelo Asaas.</div>"
+        f"<h2>{_esc(cfg.get('office_name') or 'INSS Fácil')}</h2>"
+        f"<div class='box'><p><b>Pagador:</b> {_esc((u or {}).get('name') or '')} — CPF {_fmt_cpf((u or {}).get('cpf'))}</p>"
+        f"<p><b>Descrição:</b> {_esc(p.get('description') or '')}</p>"
+        f"<p><b>Vencimento:</b> {due} &nbsp; <b>Valor:</b> R$ {p['value']:.2f}</p>"
+        f"<p class='line'>{_esc(p.get('digitable_line') or '')}</p><div class='bar'></div></div>"
+        "<button onclick='window.print()'>Imprimir</button></body></html>"
+    )
+    return HTMLResponse(html)
 
 
 @api.post("/webhooks/asaas")
@@ -1786,7 +1892,9 @@ async def admin_client_detail(user_id: str, admin=Depends(require_admin)):
     appts = await db.appointments.find({"user_id": user_id}, {"_id": 0}).sort("scheduled_at", DESCENDING).to_list(50)
     adh = await db.adhesions.find_one({"user_id": user_id}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
     bill = await db.billings.find_one({"user_id": user_id}, {"_id": 0})
-    return {"user": u, "summary": await _client_summary(u), "documents": docs, "appointments": [_appt_out(a) for a in appts], "adhesion": adh, "billing": bill}
+    debit = await db.debit_auth.find_one({"user_id": user_id}, {"_id": 0})
+    return {"user": u, "summary": await _client_summary(u), "documents": docs, "appointments": [_appt_out(a) for a in appts], "adhesion": adh, "billing": bill,
+            "debit": debit, "debit_statuses": DEBIT_STATUS}
 
 
 @api.get("/admin/files/{doc_id}")
@@ -1814,8 +1922,6 @@ async def admin_appt_status(appt_id: str, body: StatusIn, admin=Depends(require_
 
 
 # ---------------------------------------------------------------- Outbound webhooks (CRM / IA de atendimento)
-import hmac as _hmac
-import hashlib as _hashlib
 
 
 async def _emit(event: str, payload: dict):
@@ -1932,7 +2038,12 @@ def _legal_texts(u: dict, cfg: dict, benefit: str) -> list:
             f"interpor recursos administrativos ao Conselho de Recursos da Previdência Social, solicitar cópias de processos, CNIS e demais informações previdenciárias, "
             f"cumprir exigências e praticar todos os atos necessários ao bom andamento do requerimento, nos termos da Instrução Normativa PRES/INSS nº 128/2022 e da legislação aplicável. "
             f"Também confere os poderes da cláusula ad judicia et extra para o foro em geral.",
-            "Esta procuração não confere poderes para receber valores do benefício em nome do(a) OUTORGANTE.",
+            f"AUTORIZAÇÃO DE DESCONTO DE HONORÁRIOS: o(a) OUTORGANTE autoriza expressamente o desconto/débito direto, pela contratada "
+            f"{_blank(cfg.get('office_name') or cfg.get('office_lawyer_name'))}, dos honorários contratuais ajustados ({_blank(str(cfg.get('fee_lawyer_pct')), 3)}% do valor atrasado "
+            f"e {_blank(str(cfg.get('fee_lawyer_pct')), 3)}% das {_blank(str(cfg.get('installments')), 2)} mensalidades seguintes do benefício), na conta bancária de sua titularidade "
+            "em que o benefício for creditado, inclusive por débito automático autorizado (PrevSempre / Banco Mercantil), ou, na falta deste, por boleto bancário. "
+            "Declara que o desconto não compromete a sua subsistência nem a de sua família.",
+            "Esta procuração não confere poderes para sacar ou receber valores do benefício em nome do(a) OUTORGANTE, além do desconto de honorários aqui autorizado.",
             city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – OUTORGANTE",
         ]),
         ("termo_representacao", "TERMO DE REPRESENTAÇÃO E AUTORIZAÇÃO DE ACESSO A INFORMAÇÕES PREVIDENCIÁRIAS", [
@@ -1945,8 +2056,9 @@ def _legal_texts(u: dict, cfg: dict, benefit: str) -> list:
         ]),
         ("declaracao", "DECLARAÇÃO DE CIÊNCIA E CONTRATAÇÃO DE APOIO JURÍDICO", [
             f"Eu, {outorgante}, declaro que contratei o apoio jurídico do INSS Fácil para o requerimento de {benefit}.",
-            f"Os honorários correspondem a {cfg.get('fee_lawyer_pct')}% do valor retroativo efetivamente recebido, pagos em {cfg.get('installments')} parcelas, "
-            "devidos somente em caso de deferimento do benefício e efetivo recebimento dos valores.",
+            f"Os honorários correspondem a {cfg.get('fee_lawyer_pct')}% do valor retroativo efetivamente recebido (cobrado em uma vez) e a {cfg.get('fee_lawyer_pct')}% "
+            f"de cada uma das {cfg.get('installments')} mensalidades seguintes do benefício, devidos somente em caso de deferimento do benefício e efetivo recebimento dos valores.",
+            "Autorizo o desconto direto desses honorários no benefício, em conta de minha titularidade, e declaro que esse desconto não prejudica a minha subsistência.",
             "Estou ciente de que, havendo necessidade de recurso administrativo ou ação judicial, o apoio jurídico é obrigatório.",
             city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Contratante",
         ]),
@@ -2167,9 +2279,92 @@ async def admin_case_update(user_id: str, body: CaseUpdateIn, admin=Depends(requ
         upd["protocolo"] = body.protocolo.strip()
     entry = {"status": body.status, "label": CASE_STATUS[body.status], "text": body.text.strip(), "at": now_utc(), "by": admin["email"]}
     await db.cases.update_one({"user_id": user_id}, {"$set": upd, "$push": {"updates": entry}}, upsert=True)
-    await _notify(user_id, CASE_STATUS[body.status], body.text.strip() or "O andamento do seu pedido foi atualizado.", "case")
+    granted = body.status == "deferido"
+    msg = body.text.strip() or ("Parabéns! O INSS aprovou o seu benefício. Assim que o pagamento aparecer no Meu INSS, avisaremos sobre os próximos passos." if granted else "O andamento do seu pedido foi atualizado.")
+    await _notify(user_id, "🎉 Benefício aprovado!" if granted else CASE_STATUS[body.status], msg, "granted" if granted else "case")
+    if granted:
+        u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "email": 1, "name": 1})
+        if u:
+            html = (f"<table role='presentation' width='100%'><tr><td style='padding:24px;font-family:Arial,sans-serif;color:#13233F;font-size:17px'>"
+                    f"<h2 style='color:#1F7A4D'>Seu benefício foi aprovado!</h2><p>Olá, {_esc(u.get('name') or '')}.</p><p>{_esc(msg)}</p>"
+                    "<p>Abra o app INSS Fácil para acompanhar. Nunca pedimos sua senha por e-mail.</p></td></tr></table>")
+            with suppress(Exception):
+                await send_email(to=u["email"], subject="INSS Fácil: benefício aprovado", html=html)
     _emit_bg("case.updated", {"user_id": user_id, **{k: v for k, v in entry.items() if k != "by"}})
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- Débito automático (PrevSempre / Banco Mercantil)
+PREVSEMPRE_BLOCKED_UF = {"AC", "RO", "TO"}
+DEBIT_STATUS = {
+    "pendente": "Aguardando abrir a conta no Banco Mercantil",
+    "conta_aberta": "Conta aberta — falta confirmar a autorização",
+    "ativo": "Desconto automático ativo",
+    "recusado": "Não foi possível ativar — pagamento por boleto",
+    "boleto": "Pagamento por boleto",
+}
+
+
+class DebitAuthIn(BaseModel):
+    method: str  # prevsempre | boleto
+    uf: str = Field(min_length=2, max_length=2)
+    own_account: bool
+    legal_rep: bool = False
+    bank_name: str = ""
+    agency: str = ""
+    account: str = ""
+    subsistence_ok: bool
+    authorize: bool
+
+
+@api.get("/debit-authorization")
+async def my_debit_auth(user=Depends(get_user)):
+    d = await db.debit_auth.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    if d:
+        d["status_label"] = DEBIT_STATUS.get(d.get("status"), d.get("status"))
+    return d
+
+
+@api.post("/debit-authorization")
+async def save_debit_auth(body: DebitAuthIn, req: Request, user=Depends(get_user)):
+    uf = body.uf.upper()
+    if body.method not in ("prevsempre", "boleto"):
+        raise HTTPException(status_code=400, detail="metodo_invalido")
+    if not (body.authorize and body.subsistence_ok):
+        raise HTTPException(status_code=400, detail="precisa_autorizar")
+    if not body.own_account:
+        raise HTTPException(status_code=400, detail="conta_deve_ser_do_titular")
+    if body.method == "prevsempre":
+        if uf in PREVSEMPRE_BLOCKED_UF:
+            raise HTTPException(status_code=400, detail="estado_nao_atendido")
+        if body.legal_rep:
+            raise HTTPException(status_code=400, detail="representante_legal_nao_atendido")
+    doc = {
+        "user_id": user["user_id"], "method": body.method, "uf": uf, "own_account": True, "legal_rep": body.legal_rep,
+        "bank_name": "Banco Mercantil" if body.method == "prevsempre" else body.bank_name.strip()[:60],
+        "agency": re.sub(r"[^\d-]", "", body.agency)[:10], "account": re.sub(r"[^\dXx-]", "", body.account)[:20],
+        "subsistence_ok": True, "authorized_at": now_utc(), "ip": (req.headers.get("x-forwarded-for") or "").split(",")[0].strip() or None,
+        "status": "pendente" if body.method == "prevsempre" else "boleto",
+    }
+    await db.debit_auth.update_one({"user_id": user["user_id"]}, {"$set": doc}, upsert=True)
+    _emit_bg("debit.authorized", {k: v for k, v in doc.items() if k not in ("ip",)})
+    doc["status_label"] = DEBIT_STATUS[doc["status"]]
+    return doc
+
+
+class DebitStatusIn(BaseModel):
+    status: str
+
+
+@api.put("/admin/clients/{user_id}/debit-authorization")
+async def admin_debit_status(user_id: str, body: DebitStatusIn, admin=Depends(require_admin)):
+    if body.status not in DEBIT_STATUS:
+        raise HTTPException(status_code=400, detail="status_invalido")
+    r = await db.debit_auth.update_one({"user_id": user_id}, {"$set": {"status": body.status, "status_by": admin["email"], "status_at": now_utc()}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    await _notify(user_id, "Pagamento dos honorários", DEBIT_STATUS[body.status], "billing")
+    return {"ok": True, "status": body.status, "status_label": DEBIT_STATUS[body.status]}
 
 
 @api.get("/case")
@@ -2242,6 +2437,8 @@ async def admin_run_weekly(admin=Depends(require_admin)):
 async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
     if not body.accepted:
         raise HTTPException(status_code=400, detail="must_accept_terms")
+    if not body.authorize_discount:
+        raise HTTPException(status_code=400, detail="must_authorize_discount")
     adh_id = f"adh_{uuid.uuid4().hex[:12]}"
     cfg = await _get_config()
     pct = cfg["fee_lawyer_pct"] if body.with_lawyer else cfg["fee_self_pct"]
@@ -2253,6 +2450,8 @@ async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
         "installments": cfg["installments"],
         "accepted": True,
         "accepted_at": now_utc(),
+        "discount_authorized": True,
+        "discount_authorized_at": now_utc(),
         "notes": body.notes,
     }
     await db.adhesions.insert_one(doc)

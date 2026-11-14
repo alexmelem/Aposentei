@@ -1,0 +1,42 @@
+{
+  "summary": "Iteration 5 tested the concessão→billing→débito automático feature end to end. Backend: 24/24 pytest pass in tests/test_iteration5_billing_debit.py. Covered: adhesion must_authorize_discount, a deferido case-update creating a 'granted' notification, retroativo 30% = 3000 in demo mode (digitable_line, signed bank_slip_url, 409 on second call, 400 cliente_sem_adesao, 403 for non-admin, 422 for value 0), mensalidades 12x450 due on day 10 of each following month with 409 on repeat, client /billing, demo PIX, slip HTML (wrong signature returns 404, another user's PIX returns 404), all debit-authorization validations, admin debit status PUT with notification, and the admin client detail containing debit and debit_statuses. A concurrency check (4 parallel calls to retro and monthly) created exactly 1 retro and 12 monthly boletos. The procuração clause is in the generator code and legal-docs/generate returns 200; I did not open the PDF to read the text. Frontend (375x667): Home go-billing → Meu financeiro works (demo banner, summary R$ 8.400,00 for 13 boletos, retro and mensal sections, copy code and copy PIX buttons give feedback, open boleto shows the demo slip page, share does not crash, go-debit navigates). The /debit flow works: AC shows the warning, AC submit and legal-rep submit show friendly errors, a valid SP submit shows 'Aguardando abrir a conta no Banco Mercantil', state persists after reload, and changing to boleto works. Adhesion blocks submit until adhesion-authorize-discount is checked, then shows adhesion-go-debit. Admin client screen: debit chips update the status, case-update deferido works, retro '10.000,00' issues R$3000, monthly '1500' issues 12 boletos and the input fields hide afterwards. Notifications screen shows granted and billing items without crashing. No deprecated Expo packages found and no SafeAreaView imported from react-native.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/admin/clients/{id}/retroativo", "issue": "No lock or atomic guard. It uses check-then-push, so concurrent calls could in theory create 2 retroativo boletos. A 4-way parallel test did not reproduce it. The mensalidades lock is also skipped when no billing doc exists yet (find_one_and_update with upsert=False returns None and `and b` is falsy). Consider a unique atomic guard such as find_one_and_update with upsert on a 'retro_lock'/'monthly_lock' field."},
+      {"endpoint": "_notify texts for billing", "issue": "Money is formatted as 'R$ 1500.00' / 'R$ 3000.00' instead of pt-BR 'R$ 1.500,00'. The text also says 'Veja em Pagamentos' but the screen is titled 'Meu financeiro'."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "admin/client/[id].tsx debit status chips", "issue": "Long chip labels ('Aguardando abrir a conta no Banco Mercantil', 'Não foi possível ativar — pagamento por boleto') do not wrap. The chips are 375–391px wide inside a 343px card, so the text is clipped and the whole screen gets horizontal scroll (scrollWidth 423 > 375). This also shifts the Financeiro card. Fix: add maxWidth:'100%' (or flexShrink:1) to styles.chip so chipText wraps.", "testID": "debit-status-pendente / debit-status-recusado", "priority": "MEDIUM"},
+      {"component": "admin/client/[id].tsx bill()", "issue": "The value parser does raw.replace(/\\./g,'') and then ','→'.'. If the admin types '1500.50' (the decimal-pad on an en-locale iOS/Android keyboard gives '.') the value becomes 150050, a 100x overcharge on real boletos. Fix: treat a single '.' followed by 1–2 digits as the decimal separator, or show a confirmation with the computed boleto value before issuing.", "testID": "admin-client-retro / admin-client-monthly", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "admin/client/[id] Financeiro", "issues": ["Payment lines show raw ISO dates (2026-12-10), the English status 'PENDING' and 'R$ 3000.00'. Use dd/mm/yyyy, pt-BR currency and the labels 'Em aberto'/'Pago'."]},
+      {"screen": "billing.tsx", "issues": ["Share on web/desktop silently does nothing when navigator.share is unavailable. Consider falling back to copying the message and showing feedback."]},
+      {"screen": "debit.tsx", "issues": ["The 'Saiba mais sobre a PrevSempre' link has no testID and is a Text with onPress (small touch target).", "debit-submit is not disabled when the prevsempre UF is blocked (AC/RO/TO). The backend error is shown correctly, though."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration5_billing_debit.py", "/app/backend/tests/race_pdf_check_iter5.py", "/app/backend/tests/seed_ui_users_iter5.py", "/app/test_reports/pytest/pytest_iteration5.xml"],
+  "action_items": [
+    "HIGH: Fix the admin value parsing in admin/client/[id].tsx bill() so '1500.50' is not read as 150050. Optionally confirm the computed boleto value before issuing.",
+    "MEDIUM: Add maxWidth:'100%' (or flexShrink:1) to styles.chip in admin/client/[id].tsx so the long debit-status labels wrap and the screen has no horizontal overflow.",
+    "LOW: Make the retroativo issuance atomic (lock or unique guard), and acquire the mensalidades lock even when no billing doc exists.",
+    "LOW: Format money pt-BR in the billing notifications and say 'Meu financeiro' instead of 'Pagamentos'. Format dates and statuses in the admin Financeiro list."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 2727 lines; consider splitting billing, debit and legal docs into modules.",
+    "Demo slip HMAC signature (32 hex chars of a sha256 over JWT_SECRET) is fine. The slip endpoint is public by design.",
+    "GET /debit-authorization returns the stored client IP to the client. This is harmless, but the field could be excluded."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (24/24)", "frontend": "~95% (all requested flows work; 1 layout overflow bug + 1 input parsing risk)"},
+  "seed_data_creation": "Created TEST_ users via /api/auth/signup (emails test_*@example.com, e.g. test_uibill_a4c7a9, test_uifresh_2760a8, test_uiadmin_49a0f4, plus per-run pytest users) with adhesions, cases, demo billings and debit_auth. There is no user delete endpoint, so they were not removed. Seeded and user data were not modified.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with '-n 0' (xdist is enabled by default and these tests depend on order). The backend URL env var is EXPO_PUBLIC_BACKEND_URL in frontend/.env. With adhesion with_lawyer=true the fee is 30%; with_lawyer=false gives 15%. The old /approve endpoint is gone.",
+  "rca_of_issue": ""
+}

@@ -37,7 +37,7 @@ export default function Notifications() {
         ListEmptyComponent={<Text style={styles.empty} testID="notifications-empty">Nenhum aviso ainda.</Text>}
         renderItem={({ item }) => (
           <View style={[styles.item, !item.read && styles.unread]} testID={`notification-${item.notification_id}`}>
-            <MaterialCommunityIcons name={item.kind === "weekly" ? "calendar-week" : "bell-ring"} size={28} color={colors.brandPrimary} />
+            <MaterialCommunityIcons name={item.kind === "weekly" ? "calendar-week" : item.kind === "granted" ? "party-popper" : item.kind === "billing" ? "cash-multiple" : "bell-ring"} size={28} color={colors.brandPrimary} />
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={styles.title}>{item.title}</Text>
               <Text style={styles.body}>{item.body}</Text>

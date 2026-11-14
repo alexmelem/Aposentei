@@ -1,63 +1,119 @@
 import { useCallback, useState } from "react";
-import { Linking, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Linking, Platform, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
-import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
+const money = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const date = (d?: string) => (d ? d.split("-").reverse().join("/") : "");
+const PAID = ["RECEIVED", "CONFIRMED", "RECEIVED_IN_CASH"];
+
 export default function Billing() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const [adh, setAdh] = useState<any>(null);
   const [bill, setBill] = useState<any>(null);
+  const [debit, setDebit] = useState<any>(null);
   const [copied, setCopied] = useState<string | null>(null);
-  useFocusEffect(useCallback(() => {
-    api("/adhesion").then(setAdh).catch(() => {});
-    api("/billing").then(setBill).catch(() => {});
-  }, []));
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = useCallback(async () => {
+    setRefreshing(true);
+    const [a, b, d] = await Promise.all([api("/adhesion").catch(() => null), api("/billing").catch(() => null), api("/debit-authorization").catch(() => null)]);
+    setAdh(a); setBill(b); setDebit(d); setRefreshing(false);
+  }, []);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  const copy = async (key: string, text: string) => { await Clipboard.setStringAsync(text); setCopied(key); };
   const copyPix = async (id: string) => {
-    try { const r = await api<any>(`/billing/${id}/pix`); if (r.payload) { await Clipboard.setStringAsync(r.payload); setCopied(id); } } catch {}
+    try { const r = await api<any>(`/billing/${id}/pix`); if (r.payload) copy(`pix-${id}`, r.payload); } catch {}
   };
-  if (bill?.payments?.length) {
+  const share = async (p: any) => {
+    const msg = `Boleto INSS Fácil — ${p.description}\nValor: ${money(p.value)} · Vence: ${date(p.due_date)}\n${p.digitable_line ? `Linha digitável: ${p.digitable_line}\n` : ""}${p.bank_slip_url || p.invoice_url || ""}`;
+    try {
+      if (Platform.OS === "web" && !(globalThis as any).navigator?.share) { await copy(`share-${p.asaas_payment_id}`, msg); return; }
+      await Share.share(Platform.OS === "ios" ? { message: msg, url: p.bank_slip_url } : { message: msg, title: "Boleto INSS Fácil" });
+    } catch {}
+  };
+
+  const pays: any[] = bill?.payments || [];
+  const retro = pays.filter((p) => p.kind === "retroativo" || !p.kind);
+  const monthly = pays.filter((p) => p.kind === "mensal");
+  const paid = pays.filter((p) => PAID.includes(p.status));
+  const total = pays.reduce((s, p) => s + Number(p.value || 0), 0);
+  const paidTotal = paid.reduce((s, p) => s + Number(p.value || 0), 0);
+
+  const renderPay = (p: any, label: string) => {
+    const isPaid = PAID.includes(p.status);
+    const overdue = p.status === "OVERDUE";
     return (
-      <View style={styles.root}>
-        <ScreenHeader title="Pagamentos e boletos" />
-        <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
-          <View style={styles.info} testID="billing-summary">
-            <Text style={styles.infoTitle}>Parabéns! Seu benefício foi aprovado.</Text>
-            <Text style={styles.text}>Total: R$ {bill.total.toFixed(2)} em {bill.payments.length} boletos.</Text>
+      <View key={p.asaas_payment_id} style={styles.pay} testID={`billing-payment-${p.kind || "x"}-${p.installment_number}`}>
+        <View style={styles.payHead}>
+          <Text style={styles.payTitle}>{label}</Text>
+          <View style={[styles.badge, { backgroundColor: isPaid ? colors.success : overdue ? colors.error : colors.warning }]}>
+            <Text style={styles.badgeText}>{isPaid ? "Pago" : overdue ? "Vencido" : "Em aberto"}</Text>
           </View>
-          {bill.payments.map((p: any) => (
-            <View key={p.asaas_payment_id} style={styles.pay} testID={`billing-payment-${p.installment_number}`}>
-              <Text style={styles.infoTitle}>Parcela {p.installment_number} — R$ {Number(p.value).toFixed(2)}</Text>
-              <Text style={styles.text}>Vence em {p.due_date?.split("-").reverse().join("/")} · {p.status === "RECEIVED" || p.status === "CONFIRMED" ? "Pago" : "Em aberto"}</Text>
-              {p.bank_slip_url ? <PrimaryButton testID={`billing-open-${p.installment_number}`} title="Abrir boleto" onPress={() => Linking.openURL(p.bank_slip_url)} /> : null}
-              <PrimaryButton testID={`billing-pix-${p.installment_number}`} title={copied === p.asaas_payment_id ? "Código PIX copiado!" : "Copiar código PIX"} variant="outline" onPress={() => copyPix(p.asaas_payment_id)} />
-            </View>
-          ))}
-        </ScrollView>
+        </View>
+        <Text style={styles.payValue}>{money(p.value)}</Text>
+        <Text style={styles.text}>Vence em {date(p.due_date)}</Text>
+        {!isPaid ? (
+          <>
+            {p.bank_slip_url || p.invoice_url ? <PrimaryButton testID={`billing-open-${p.kind}-${p.installment_number}`} title="Ver e imprimir boleto" onPress={() => Linking.openURL(p.bank_slip_url || p.invoice_url)} /> : null}
+            <PrimaryButton testID={`billing-share-${p.kind}-${p.installment_number}`} title={copied === `share-${p.asaas_payment_id}` ? "Boleto copiado para enviar!" : "Compartilhar boleto"} variant="secondary" onPress={() => share(p)} />
+            {p.digitable_line ? <PrimaryButton testID={`billing-line-${p.kind}-${p.installment_number}`} title={copied === `line-${p.asaas_payment_id}` ? "Código copiado!" : "Copiar código de barras"} variant="outline" onPress={() => copy(`line-${p.asaas_payment_id}`, p.digitable_line)} /> : null}
+            <PrimaryButton testID={`billing-pix-${p.kind}-${p.installment_number}`} title={copied === `pix-${p.asaas_payment_id}` ? "Código PIX copiado!" : "Copiar código PIX"} variant="outline" onPress={() => copyPix(p.asaas_payment_id)} />
+          </>
+        ) : null}
       </View>
     );
-  }
+  };
+
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Pagamentos e boletos" />
-      <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
-        <View style={styles.card} testID="billing-status">
-          <MaterialCommunityIcons name="cash-lock" size={48} color={colors.brandPrimary} />
-          <Text style={styles.title}>Nenhum boleto por enquanto</Text>
-          <Text style={styles.text}>Os boletos só são gerados depois que o INSS aprovar o seu benefício e você receber os valores atrasados.</Text>
+      <ScreenHeader title="Meu financeiro" />
+      <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} tintColor={colors.brandPrimary} />}>
+        {bill?.mode === "demo" ? (
+          <View style={styles.demo} testID="billing-demo"><MaterialCommunityIcons name="information" size={24} color={colors.warning} /><Text style={styles.demoText}>Boletos de demonstração. Não pague ainda.</Text></View>
+        ) : null}
+
+        {pays.length ? (
+          <View style={styles.summary} testID="billing-summary">
+            <Text style={styles.sumLabel}>Honorários ({bill.percentage}%)</Text>
+            <Text style={styles.sumValue}>{money(total)}</Text>
+            <Text style={styles.sumSub}>Pago: {money(paidTotal)} · {paid.length} de {pays.length} boletos</Text>
+            <View style={styles.progress}><View style={[styles.progressFill, { width: `${total ? Math.round((paidTotal / total) * 100) : 0}%` }]} /></View>
+          </View>
+        ) : (
+          <View style={styles.card} testID="billing-status">
+            <MaterialCommunityIcons name="cash-lock" size={48} color={colors.brandPrimary} />
+            <Text style={styles.title}>Nenhum boleto por enquanto</Text>
+            <Text style={[styles.text, { textAlign: "center" }]}>Você só paga depois que o INSS aprovar e você receber. Primeiro vem 1 boleto do valor atrasado e depois {adh?.installments || 12} boletos mensais.</Text>
+          </View>
+        )}
+
+        <View style={styles.info} testID="billing-debit">
+          <Text style={styles.infoTitle}>Desconto automático no benefício</Text>
+          <Text style={styles.text}>{debit ? debit.status_label : "Ainda não autorizado. Com o desconto automático você não precisa pagar boletos."}</Text>
+          <PrimaryButton testID="billing-go-debit" title={debit ? "Ver autorização" : "Autorizar desconto automático"} variant="outline" onPress={() => router.push("/debit")} />
         </View>
-        {adh ? (
+
+        {retro.length ? <Text style={styles.section}>Valor atrasado (retroativo)</Text> : null}
+        {retro.map((p) => renderPay(p, `${bill.percentage}% do valor atrasado`))}
+        {monthly.length ? <Text style={styles.section}>Mensalidades ({monthly.length}x)</Text> : null}
+        {monthly.map((p) => renderPay(p, `Parcela ${p.installment_number} de ${monthly.length}`))}
+
+        {adh && !pays.length ? (
           <View style={styles.info}>
             <Text style={styles.infoTitle}>Seu contrato</Text>
-            <Text style={styles.text}>{adh.percentage}% do valor atrasado, dividido em {adh.installments} boletos mensais.</Text>
+            <Text style={styles.text}>{adh.percentage}% do valor atrasado e {adh.percentage}% de cada uma das {adh.installments} mensalidades seguintes.</Text>
           </View>
         ) : null}
-        <Text style={styles.note}>Os boletos serão enviados pelo Asaas, por e-mail e aqui no app.</Text>
       </ScrollView>
     </View>
   );
@@ -67,9 +123,22 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
   card: { alignItems: "center", gap: spacing.sm, padding: spacing.lg, borderRadius: radius.lg, backgroundColor: colors.surfaceSecondary },
   title: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface, textAlign: "center" },
-  text: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 28, textAlign: "center" },
-  info: { padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border, gap: 4 },
+  text: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
+  demo: { flexDirection: "row", gap: spacing.sm, alignItems: "center", padding: spacing.sm, borderRadius: radius.md, borderWidth: 2, borderColor: colors.warning },
+  demoText: { flex: 1, fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
+  summary: { padding: spacing.lg, borderRadius: radius.lg, backgroundColor: colors.brandPrimary, gap: 4 },
+  sumLabel: { color: colors.brandTertiary, fontSize: fontSize.sm, fontWeight: "700" },
+  sumValue: { color: colors.onBrandPrimary, fontSize: fontSize.xl, fontWeight: "800" },
+  sumSub: { color: colors.onBrandPrimary, fontSize: fontSize.sm },
+  progress: { height: 10, borderRadius: 5, backgroundColor: colors.brandTertiary, marginTop: spacing.sm, overflow: "hidden" },
+  progressFill: { height: 10, backgroundColor: colors.success },
+  section: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface, marginTop: spacing.sm },
+  info: { padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border, gap: spacing.sm },
   infoTitle: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   pay: { padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, gap: spacing.sm },
-  note: { fontSize: fontSize.sm, color: colors.muted, textAlign: "center" },
+  payHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  payTitle: { flex: 1, fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
+  payValue: { fontSize: fontSize.xl, fontWeight: "800", color: colors.brandPrimary },
+  badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.sm },
+  badgeText: { color: colors.onBrandPrimary, fontSize: fontSize.sm, fontWeight: "800" },
 });

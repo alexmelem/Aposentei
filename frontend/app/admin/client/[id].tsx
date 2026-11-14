@@ -13,6 +13,8 @@ const ERR: Record<string, string> = {
   cliente_sem_cpf: "Cadastre o CPF do cliente antes.",
   cliente_sem_adesao: "O cliente ainda não aceitou o termo de adesão.",
   asaas_not_configured: "Asaas não está configurado (falta a chave).",
+  retroativo_ja_cobrado: "O boleto do retroativo já foi emitido.",
+  mensalidades_ja_cobradas: "Os boletos mensais já foram emitidos.",
 };
 
 export default function AdminClient() {
@@ -24,6 +26,7 @@ export default function AdminClient() {
   const [phone, setPhone] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
   const [value, setValue] = useState("");
+  const [monthly, setMonthly] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [gov, setGov] = useState<any>(null);
@@ -63,12 +66,19 @@ export default function AdminClient() {
     catch (e: any) { setMsg({ ok: false, text: e.message === "cpf_invalido" ? "CPF inválido (11 números)." : e.message === "ultimo_admin" ? "Precisa existir pelo menos um administrador." : "Erro ao salvar." }); } finally { setBusy(false); }
   };
 
-  const approve = async () => {
-    const v = parseFloat(value.replace(/\./g, "").replace(",", "."));
-    if (!v || v <= 0) return setMsg({ ok: false, text: "Digite o valor do retroativo recebido." });
+  const bill = async (kind: "retroativo" | "mensalidades", raw: string) => {
+    const v = raw.includes(",") ? parseFloat(raw.replace(/\./g, "").replace(",", ".")) : parseFloat(raw);
+    if (!v || v <= 0) return setMsg({ ok: false, text: kind === "retroativo" ? "Digite o valor do retroativo creditado." : "Digite o valor mensal deferido." });
     setBusy(true); setMsg(null);
-    try { await api(`/admin/clients/${id}/approve`, { method: "POST", body: JSON.stringify({ retroativo_value: v }) }); setMsg({ ok: true, text: "Boletos gerados no Asaas." }); await load(); }
-    catch (e: any) { setMsg({ ok: false, text: ERR[e.message] || `Erro: ${e.message}` }); } finally { setBusy(false); }
+    try {
+      await api(`/admin/clients/${id}/${kind}`, { method: "POST", body: JSON.stringify(kind === "retroativo" ? { retroativo_value: v } : { monthly_value: v }) });
+      setMsg({ ok: true, text: kind === "retroativo" ? "Boleto do retroativo emitido. Cliente avisado." : "12 boletos mensais emitidos. Cliente avisado." }); await load();
+    } catch (e: any) { setMsg({ ok: false, text: ERR[e.message] || `Erro: ${e.message}` }); } finally { setBusy(false); }
+  };
+  const setDebitStatus = async (s: string) => {
+    setBusy(true); setMsg(null);
+    try { await api(`/admin/clients/${id}/debit-authorization`, { method: "PUT", body: JSON.stringify({ status: s }) }); setMsg({ ok: true, text: "Situação do desconto atualizada." }); await load(); }
+    catch { setMsg({ ok: false, text: "Erro ao atualizar." }); } finally { setBusy(false); }
   };
 
   const openDoc = async (docId: string) => {
@@ -143,20 +153,44 @@ export default function AdminClient() {
             ))}
           </View>
 
-          <View style={styles.card}>
-            <Text style={styles.h}>Benefício deferido → gerar boletos</Text>
-            {d.billing?.asaas_installment_id ? (
-              <View style={{ gap: 6 }} testID="admin-client-billing">
-                <Text style={styles.line}>Total: R$ {d.billing.total.toFixed(2)} ({d.billing.percentage}% de R$ {d.billing.retroativo_value.toFixed(2)})</Text>
-                {d.billing.payments.map((p: any) => <Text key={p.asaas_payment_id} style={styles.muted}>Parcela {p.installment_number}: R$ {p.value?.toFixed(2)} · vence {p.due_date} · {p.status}</Text>)}
-              </View>
-            ) : (
+          <View style={styles.card} testID="admin-client-debit">
+            <Text style={styles.h}>Desconto no benefício (PrevSempre)</Text>
+            {d.debit ? (
               <>
-                <Text style={styles.muted}>Use só depois que o INSS aprovar e o cliente receber os atrasados. {d.adhesion ? `Contrato: ${d.adhesion.percentage}% em ${d.adhesion.installments}x.` : "Sem adesão."}</Text>
-                <TextInput testID="admin-client-retro" style={styles.input} value={value} onChangeText={setValue} placeholder="Valor do retroativo (R$)" keyboardType="decimal-pad" placeholderTextColor={colors.muted} />
-                <PrimaryButton testID="admin-client-approve" title="Gerar 12 boletos (Asaas)" variant="secondary" onPress={approve} loading={busy} />
+                <Text style={styles.line}>{d.debit.method === "prevsempre" ? "Débito automático — Banco Mercantil" : `Boleto · ${d.debit.bank_name || "-"} ag. ${d.debit.agency || "-"} c/c ${d.debit.account || "-"}`} · UF {d.debit.uf}</Text>
+                <Text style={styles.muted}>Autorizado em {new Date(d.debit.authorized_at).toLocaleString("pt-BR")} · titular da conta · sem prejuízo à subsistência</Text>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                  {Object.entries(d.debit_statuses || {}).map(([k, v]: any) => (
+                    <Pressable key={k} testID={`debit-status-${k}`} onPress={() => setDebitStatus(k)} style={[styles.chip, d.debit.status === k && styles.chipOn]}>
+                      <Text style={[styles.chipText, d.debit.status === k && { color: colors.onBrandPrimary }]}>{v}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+                {d.debit.method === "prevsempre" ? <PrimaryButton testID="admin-open-prevsempre" title="Abrir PrevSempre (cadastrar cliente)" variant="outline" onPress={() => Linking.openURL("https://app.prevsempre.com.br/login")} /> : null}
               </>
-            )}
+            ) : <Text style={styles.muted}>O cliente ainda não escolheu a forma de pagamento.</Text>}
+          </View>
+
+          <View style={styles.card}>
+            <Text style={styles.h}>Financeiro (boletos)</Text>
+            <Text style={styles.muted}>{d.adhesion ? `Contrato: ${d.adhesion.percentage}% do retroativo + ${d.adhesion.percentage}% de ${d.adhesion.installments} mensalidades.` : "Sem adesão."} {d.billing?.mode === "demo" ? "Modo demonstração (sem chave Asaas)." : ""}</Text>
+            {(d.billing?.payments || []).map((p: any) => (
+              <Text key={p.asaas_payment_id} style={styles.muted} testID="admin-client-billing">{p.kind === "mensal" ? `Mensal ${p.installment_number}` : "Retroativo"}: R$ {Number(p.value).toLocaleString("pt-BR", { minimumFractionDigits: 2 })} · vence {p.due_date?.split("-").reverse().join("/")} · {({ PENDING: "em aberto", RECEIVED: "pago", CONFIRMED: "pago", OVERDUE: "vencido" } as any)[p.status] || p.status}</Text>
+            ))}
+            {!(d.billing?.payments || []).some((p: any) => p.kind === "retroativo") ? (
+              <>
+                <Text style={styles.label}>1) Crédito do retroativo apareceu no Meu INSS</Text>
+                <TextInput testID="admin-client-retro" style={styles.input} value={value} onChangeText={setValue} placeholder="Valor do retroativo creditado (R$)" keyboardType="decimal-pad" placeholderTextColor={colors.muted} />
+                <PrimaryButton testID="admin-client-bill-retro" title={`Emitir boleto de ${d.adhesion?.percentage ?? 30}% do retroativo`} variant="secondary" onPress={() => bill("retroativo", value)} loading={busy} />
+              </>
+            ) : null}
+            {!(d.billing?.payments || []).some((p: any) => p.kind === "mensal") ? (
+              <>
+                <Text style={styles.label}>2) Valor mensal deferido</Text>
+                <TextInput testID="admin-client-monthly" style={styles.input} value={monthly} onChangeText={setMonthly} placeholder="Valor mensal do benefício (R$)" keyboardType="decimal-pad" placeholderTextColor={colors.muted} />
+                <PrimaryButton testID="admin-client-bill-monthly" title={`Emitir ${d.adhesion?.installments ?? 12} boletos mensais`} variant="secondary" onPress={() => bill("mensalidades", monthly)} loading={busy} />
+              </>
+            ) : null}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -171,11 +205,12 @@ const styles = StyleSheet.create({
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   line: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26, flexShrink: 1 },
   muted: { fontSize: fontSize.sm, color: colors.muted },
+  label: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface, marginTop: spacing.sm },
   input: { minHeight: 56, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surface },
   check: { flexDirection: "row", gap: spacing.sm, alignItems: "center", minHeight: 48 },
   docRow: { flexDirection: "row", gap: spacing.sm, alignItems: "center", minHeight: 48 },
   msg: { fontSize: fontSize.base, fontWeight: "700", textAlign: "center" },
-  chip: { minHeight: 44, paddingHorizontal: 12, justifyContent: "center", borderRadius: radius.md, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.surface },
+  chip: { minHeight: 44, maxWidth: "100%", paddingHorizontal: 12, paddingVertical: 6, justifyContent: "center", borderRadius: radius.md, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.surface },
   chipOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
   chipText: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
 });

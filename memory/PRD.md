@@ -35,3 +35,10 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Google Drive: conta de serviço (secret GOOGLE_SERVICE_ACCOUNT_JSON_B64 + pasta em Integrações; exige Drive compartilhado) OU login Google do admin; botão "Enviar arquivo de teste".
 - Admin extra: alexmelem@hotmail.com.
 - Validado: Claude/ChatGPT ok, /api/config sem segredos, notificações ligadas à Home.
+
+## Iteração 5 — Concessão, financeiro e desconto
+- Admin marca "Benefício aprovado" (case-update deferido) → notificação "granted" + e-mail.
+- POST /admin/clients/{id}/retroativo {retroativo_value} → 1 boleto (% contrato). POST /admin/clients/{id}/mensalidades {monthly_value} → 12 boletos (% sobre cada mensalidade, venc. dia 10). Sem ASAAS_API_KEY = modo demonstração (página /api/billing/slip/{id}?s=assinatura imprimível).
+- App: /billing "Meu financeiro" (resumo, imprimir/compartilhar, copiar código/PIX); /debit autorização de desconto (PrevSempre/Banco Mercantil ou boleto; titularidade, sem representante legal, UF≠AC/RO/TO, declaração de subsistência).
+- Adesão exige authorize_discount; procuração e declaração com cláusula de desconto de honorários.
+- PrevSempre sem API pública: integração manual (admin muda status e abre app.prevsempre.com.br).
