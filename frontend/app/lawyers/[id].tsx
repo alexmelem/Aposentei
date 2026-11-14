@@ -1,34 +1,21 @@
-import { useEffect, useMemo, useState } from "react";
-import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, View, ActivityIndicator } from "react-native";
+import { useEffect, useState } from "react";
+import { Image, Linking, ScrollView, StyleSheet, Text, View, ActivityIndicator } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { SlotPicker, PickedSlot } from "@/src/components/SlotPicker";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
-
-const HOURS = [9, 10, 11, 14, 15, 16];
-
-function nextDays(n: number) {
-  const out: Date[] = [];
-  const d = new Date();
-  while (out.length < n) {
-    d.setDate(d.getDate() + 1);
-    if (d.getDay() !== 0 && d.getDay() !== 6) out.push(new Date(d));
-  }
-  return out;
-}
-const WEEK = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 
 export default function LawyerDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const [lw, setLw] = useState<any>(null);
-  const days = useMemo(() => nextDays(6), []);
-  const [day, setDay] = useState(0);
-  const [hour, setHour] = useState<number | null>(null);
+  const [slot, setSlot] = useState<PickedSlot>(null);
+  const [reload, setReload] = useState(0);
   const [saving, setSaving] = useState(false);
   const [booked, setBooked] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
@@ -36,13 +23,15 @@ export default function LawyerDetail() {
   useEffect(() => { api(`/lawyers/${id}`).then(setLw).catch(() => setError("Não foi possível carregar.")); }, [id]);
 
   const book = async () => {
-    if (hour === null) return setError("Escolha um horário.");
+    if (!slot) return setError("Escolha o dia e o horário.");
     setError(null); setSaving(true);
-    const dt = new Date(days[day]); dt.setHours(hour, 0, 0, 0);
     try {
-      const r = await api("/appointments", { method: "POST", body: JSON.stringify({ lawyer_id: id, scheduled_at: dt.toISOString(), topic: "Consulta sobre benefício do INSS" }) });
-      setBooked(r);
-    } catch { setError("Não foi possível agendar. Tente de novo."); } finally { setSaving(false); }
+      const r: any = await api("/appointments", { method: "POST", body: JSON.stringify({ lawyer_id: id, scheduled_at: slot.start, topic: "Consulta sobre benefício do INSS" }) });
+      setBooked({ ...r, label: slot.label });
+    } catch (e: any) {
+      if (String(e.message).includes("horario_indisponivel")) { setError("Esse horário acabou de ser ocupado. Escolha outro."); setReload((x) => x + 1); }
+      else setError("Não foi possível agendar. Tente de novo.");
+    } finally { setSaving(false); }
   };
 
   if (!lw) return <View style={styles.root}><ScreenHeader title="Advogado" /><View style={styles.center}>{error ? <Text style={styles.err}>{error}</Text> : <ActivityIndicator size="large" color={colors.brandPrimary} />}</View></View>;
@@ -72,30 +61,14 @@ export default function LawyerDetail() {
           <View style={styles.booked} testID="booking-confirmed">
             <MaterialCommunityIcons name="check-circle" size={48} color={colors.success} />
             <Text style={styles.bookedTitle}>Reunião marcada!</Text>
-            <Text style={styles.bookedText}>{new Date(booked.scheduled_at).toLocaleString("pt-BR", { weekday: "long", day: "2-digit", month: "long", hour: "2-digit", minute: "2-digit" })}</Text>
-            <PrimaryButton testID="open-meet" title="Abrir Google Meet" onPress={() => Linking.openURL(booked.meet_link)}
-              icon={<MaterialCommunityIcons name="video" size={24} color="#FFFFFF" />} />
+            <Text style={styles.bookedText}>{booked.label}</Text>
+            {booked.meet_link ? <PrimaryButton testID="open-meet" title="Abrir Google Meet" onPress={() => Linking.openURL(booked.meet_link)}
+              icon={<MaterialCommunityIcons name="video" size={24} color="#FFFFFF" />} /> : <Text style={styles.bookedText}>O link do Google Meet será enviado antes da reunião.</Text>}
           </View>
         ) : (
           <>
             <Text style={styles.section}>Marcar reunião pelo Google Meet</Text>
-            <Text style={styles.label}>1. Escolha o dia</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }}>
-              {days.map((d, i) => (
-                <Pressable key={i} testID={`day-${i}`} onPress={() => setDay(i)} style={[styles.dayChip, day === i && styles.chipOn]}>
-                  <Text style={[styles.dayWeek, day === i && styles.chipTextOn]}>{WEEK[d.getDay()]}</Text>
-                  <Text style={[styles.dayNum, day === i && styles.chipTextOn]}>{d.getDate()}/{d.getMonth() + 1}</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-            <Text style={styles.label}>2. Escolha o horário</Text>
-            <View style={styles.hours}>
-              {HOURS.map((h) => (
-                <Pressable key={h} testID={`hour-${h}`} onPress={() => setHour(h)} style={[styles.hourChip, hour === h && styles.chipOn]}>
-                  <Text style={[styles.hourText, hour === h && styles.chipTextOn]}>{h}:00</Text>
-                </Pressable>
-              ))}
-            </View>
+            <SlotPicker value={slot} onChange={setSlot} reloadKey={reload} />
             {error ? <Text style={styles.err} testID="booking-error">{error}</Text> : null}
             <PrimaryButton testID="book-appointment" title="Confirmar reunião" onPress={book} loading={saving}
               icon={<MaterialCommunityIcons name="calendar-check" size={24} color="#FFFFFF" />} />

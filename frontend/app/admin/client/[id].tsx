@@ -1,0 +1,181 @@
+import { useCallback, useState } from "react";
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { ScreenHeader } from "@/src/components/ScreenHeader";
+import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { api, API_URL, getToken } from "@/src/utils/api";
+
+const ERR: Record<string, string> = {
+  cliente_sem_cpf: "Cadastre o CPF do cliente antes.",
+  cliente_sem_adesao: "O cliente ainda não aceitou o termo de adesão.",
+  asaas_not_configured: "Asaas não está configurado (falta a chave).",
+};
+
+export default function AdminClient() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const insets = useSafeAreaInsets();
+  const [d, setD] = useState<any>(null);
+  const [name, setName] = useState("");
+  const [cpf, setCpf] = useState("");
+  const [phone, setPhone] = useState("");
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [gov, setGov] = useState<any>(null);
+  const [caseInfo, setCaseInfo] = useState<any>(null);
+  const [caseStatus, setCaseStatus] = useState<string | null>(null);
+  const [caseText, setCaseText] = useState("");
+  const [protocolo, setProtocolo] = useState("");
+  useFocusEffect(useCallback(() => { api<any>(`/admin/clients/${id}/case`).then((c) => { setCaseInfo(c); setProtocolo(c.case?.protocolo || ""); }).catch(() => {}); }, [id]));
+  const saveCase = async () => {
+    if (!caseStatus) return;
+    setBusy(true); setMsg(null);
+    try {
+      await api(`/admin/clients/${id}/case-update`, { method: "POST", body: JSON.stringify({ status: caseStatus, text: caseText, protocolo }) });
+      setMsg({ ok: true, text: "Andamento atualizado. Cliente avisado." }); setCaseText("");
+      setCaseInfo(await api(`/admin/clients/${id}/case`));
+    } catch { setMsg({ ok: false, text: "Erro ao atualizar andamento." }); } finally { setBusy(false); }
+  };
+
+  const showGov = async () => {
+    try { setGov(await api(`/admin/clients/${id}/gov-credentials`)); } catch { setMsg({ ok: false, text: "O cliente ainda não cadastrou o acesso gov.br." }); }
+  };
+  const genDocs = async () => {
+    setBusy(true); setMsg(null);
+    try { await api(`/admin/clients/${id}/legal-docs`, { method: "POST" }); setMsg({ ok: true, text: "Documentos gerados e salvos." }); await load(); }
+    catch { setMsg({ ok: false, text: "Erro ao gerar documentos." }); } finally { setBusy(false); }
+  };
+
+  const load = useCallback(async () => {
+    const r = await api<any>(`/admin/clients/${id}`);
+    setD(r); setName(r.user.name || ""); setCpf(r.user.cpf || ""); setPhone(r.user.phone || ""); setIsAdmin(r.user.role === "admin");
+  }, [id]);
+  useFocusEffect(useCallback(() => { load().catch(() => {}); }, [load]));
+
+  const save = async () => {
+    setBusy(true); setMsg(null);
+    try { await api(`/admin/clients/${id}`, { method: "PUT", body: JSON.stringify({ name, cpf, phone, role: isAdmin ? "admin" : "user" }) }); setMsg({ ok: true, text: "Dados salvos." }); await load(); }
+    catch (e: any) { setMsg({ ok: false, text: e.message === "cpf_invalido" ? "CPF inválido (11 números)." : e.message === "ultimo_admin" ? "Precisa existir pelo menos um administrador." : "Erro ao salvar." }); } finally { setBusy(false); }
+  };
+
+  const approve = async () => {
+    const v = parseFloat(value.replace(/\./g, "").replace(",", "."));
+    if (!v || v <= 0) return setMsg({ ok: false, text: "Digite o valor do retroativo recebido." });
+    setBusy(true); setMsg(null);
+    try { await api(`/admin/clients/${id}/approve`, { method: "POST", body: JSON.stringify({ retroativo_value: v }) }); setMsg({ ok: true, text: "Boletos gerados no Asaas." }); await load(); }
+    catch (e: any) { setMsg({ ok: false, text: ERR[e.message] || `Erro: ${e.message}` }); } finally { setBusy(false); }
+  };
+
+  const openDoc = async (docId: string) => {
+    const t = await getToken();
+    Linking.openURL(`${API_URL}/api/admin/files/${docId}?token=${encodeURIComponent(t || "")}`);
+  };
+
+  if (!d) return <View style={styles.root}><ScreenHeader title="Cliente" /><View style={styles.center}><ActivityIndicator size="large" color={colors.brandPrimary} /></View></View>;
+
+  return (
+    <View style={styles.root}>
+      <ScreenHeader title={d.user.name} />
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+        <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
+          {msg ? <Text style={[styles.msg, { color: msg.ok ? colors.success : colors.error }]} testID="admin-client-msg">{msg.text}</Text> : null}
+          <View style={styles.card}>
+            <Text style={styles.h}>Dados do cliente</Text>
+            <Text style={styles.muted}>{d.user.email}</Text>
+            <TextInput testID="admin-client-name" style={styles.input} value={name} onChangeText={setName} placeholder="Nome" placeholderTextColor={colors.muted} />
+            <TextInput testID="admin-client-cpf" style={styles.input} value={cpf} onChangeText={setCpf} placeholder="CPF" keyboardType="number-pad" placeholderTextColor={colors.muted} />
+            <TextInput testID="admin-client-phone" style={styles.input} value={phone} onChangeText={setPhone} placeholder="Telefone" keyboardType="phone-pad" placeholderTextColor={colors.muted} />
+            <Pressable testID="admin-client-role" onPress={() => setIsAdmin(!isAdmin)} style={styles.check}>
+              <MaterialCommunityIcons name={isAdmin ? "checkbox-marked" : "checkbox-blank-outline"} size={28} color={colors.brandPrimary} />
+              <Text style={styles.line}>Faz parte da equipe (administrador)</Text>
+            </Pressable>
+            <PrimaryButton testID="admin-client-save" title="Salvar dados" onPress={save} loading={busy} />
+          </View>
+
+          <View style={styles.card}><Text style={styles.h}>Resumo</Text><Text style={styles.line} selectable>{d.summary}</Text></View>
+
+          <View style={styles.card}>
+            <Text style={styles.h}>Andamento do processo (avisa o cliente)</Text>
+            {caseInfo?.case ? <Text style={styles.muted} testID="admin-case-current">Atual: {caseInfo.statuses[caseInfo.case.status]}{caseInfo.case.protocolo ? ` · Protocolo ${caseInfo.case.protocolo}` : ""}</Text> : null}
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {Object.entries(caseInfo?.statuses || {}).map(([k, v]: any) => (
+                <Pressable key={k} testID={`case-status-${k}`} onPress={() => setCaseStatus(k)} style={[styles.chip, caseStatus === k && styles.chipOn]}>
+                  <Text style={[styles.chipText, caseStatus === k && { color: colors.onBrandPrimary }]}>{v}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <TextInput testID="admin-case-protocolo" style={styles.input} value={protocolo} onChangeText={setProtocolo} placeholder="Nº do protocolo no INSS (opcional)" placeholderTextColor={colors.muted} />
+            <TextInput testID="admin-case-text" style={[styles.input, { minHeight: 80, textAlignVertical: "top", paddingTop: 8 }]} multiline value={caseText} onChangeText={setCaseText} placeholder="Mensagem simples para o cliente" placeholderTextColor={colors.muted} />
+            <PrimaryButton testID="admin-case-save" title="Atualizar e avisar cliente" onPress={saveCase} loading={busy} disabled={!caseStatus} />
+          </View>
+
+          <View style={styles.card}>
+            <Text style={styles.h}>Acesso gov.br do cliente</Text>
+            {gov ? (
+              <View style={{ gap: 4 }} testID="admin-gov-creds">
+                <Text style={styles.line} selectable>Login: {gov.login}</Text>
+                <Text style={styles.line} selectable>Senha: {gov.password}</Text>
+                <Text style={[styles.line, gov.has_2fa && { color: colors.warning, fontWeight: "700" }]}>{gov.has_2fa ? "Tem verificação em 2 etapas: ligue para o cliente pedir o código." : "Sem verificação em 2 etapas."}</Text>
+              </View>
+            ) : (
+              <PrimaryButton testID="admin-show-gov" title="Ver acesso gov.br" variant="outline" onPress={showGov} />
+            )}
+          </View>
+
+          <View style={styles.card}>
+            <Text style={styles.h}>Procuração e documentos (IN 128/2022)</Text>
+            <Text style={styles.muted}>Gera procuração, termo de representação e declaração de contratação com os dados do cliente e do escritório (Ajustes).</Text>
+            <PrimaryButton testID="admin-gen-docs" title="Gerar documentos agora" variant="outline" onPress={genDocs} loading={busy} />
+          </View>
+
+          <View style={styles.card}>
+            <Text style={styles.h}>Documentos ({d.documents.length})</Text>
+            {d.documents.map((doc: any) => (
+              <Pressable key={doc.doc_id} testID={`admin-doc-${doc.doc_id}`} onPress={() => openDoc(doc.doc_id)} style={styles.docRow}>
+                <MaterialCommunityIcons name="file-eye" size={24} color={colors.brandSecondary} />
+                <Text style={styles.line}>{doc.detected_type || doc.kind} · {new Date(doc.created_at).toLocaleDateString("pt-BR")}</Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <View style={styles.card}>
+            <Text style={styles.h}>Benefício deferido → gerar boletos</Text>
+            {d.billing?.asaas_installment_id ? (
+              <View style={{ gap: 6 }} testID="admin-client-billing">
+                <Text style={styles.line}>Total: R$ {d.billing.total.toFixed(2)} ({d.billing.percentage}% de R$ {d.billing.retroativo_value.toFixed(2)})</Text>
+                {d.billing.payments.map((p: any) => <Text key={p.asaas_payment_id} style={styles.muted}>Parcela {p.installment_number}: R$ {p.value?.toFixed(2)} · vence {p.due_date} · {p.status}</Text>)}
+              </View>
+            ) : (
+              <>
+                <Text style={styles.muted}>Use só depois que o INSS aprovar e o cliente receber os atrasados. {d.adhesion ? `Contrato: ${d.adhesion.percentage}% em ${d.adhesion.installments}x.` : "Sem adesão."}</Text>
+                <TextInput testID="admin-client-retro" style={styles.input} value={value} onChangeText={setValue} placeholder="Valor do retroativo (R$)" keyboardType="decimal-pad" placeholderTextColor={colors.muted} />
+                <PrimaryButton testID="admin-client-approve" title="Gerar 12 boletos (Asaas)" variant="secondary" onPress={approve} loading={busy} />
+              </>
+            )}
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.surface },
+  center: { flex: 1, alignItems: "center", justifyContent: "center" },
+  card: { padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, gap: spacing.sm },
+  h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  line: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26, flexShrink: 1 },
+  muted: { fontSize: fontSize.sm, color: colors.muted },
+  input: { minHeight: 56, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surface },
+  check: { flexDirection: "row", gap: spacing.sm, alignItems: "center", minHeight: 48 },
+  docRow: { flexDirection: "row", gap: spacing.sm, alignItems: "center", minHeight: 48 },
+  msg: { fontSize: fontSize.base, fontWeight: "700", textAlign: "center" },
+  chip: { minHeight: 44, paddingHorizontal: 12, justifyContent: "center", borderRadius: radius.md, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.surface },
+  chipOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
+  chipText: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
+});

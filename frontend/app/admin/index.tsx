@@ -1,0 +1,160 @@
+import { useCallback, useState } from "react";
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useFocusEffect, useRouter } from "expo-router";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { Logo } from "@/src/components/Logo";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { api } from "@/src/utils/api";
+import { useAuth } from "@/src/utils/auth";
+import { fmtDate } from "@/src/utils/format";
+
+type Tab = "pedidos" | "clientes" | "advogados" | "ajustes";
+const TABS: { key: Tab; label: string; icon: any }[] = [
+  { key: "pedidos", label: "Pedidos de ajuda", icon: "lifebuoy" },
+  { key: "clientes", label: "Clientes", icon: "account-group" },
+  { key: "advogados", label: "Advogados", icon: "scale-balance" },
+  { key: "ajustes", label: "Ajustes do app", icon: "cog" },
+];
+const STATUS: Record<string, { label: string; color: string }> = {
+  aguardando_advogado: { label: "Aguardando advogado", color: colors.warning },
+  confirmado: { label: "Confirmado", color: colors.success },
+  concluido: { label: "Concluído", color: colors.info },
+  cancelado: { label: "Cancelado", color: colors.error },
+};
+
+
+
+export default function AdminHome() {
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const { signOut, user } = useAuth();
+  const [tab, setTab] = useState<Tab>("pedidos");
+  const [data, setData] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async (t: Tab) => {
+    setLoading(true);
+    try {
+      if (t === "pedidos") setData(await api("/admin/requests"));
+      else if (t === "clientes") setData(await api("/admin/clients"));
+      else if (t === "advogados") setData(await api("/admin/lawyers"));
+      else setData([]);
+    } catch { setData([]); } finally { setLoading(false); }
+  }, []);
+  useFocusEffect(useCallback(() => { load(tab); }, [tab, load]));
+
+  const renderItem = ({ item }: any) => {
+    if (tab === "pedidos") {
+      const st = STATUS[item.status] || { label: item.status, color: colors.muted };
+      return (
+        <Pressable testID={`admin-request-${item.appointment_id}`} style={styles.card} onPress={() => router.push(`/admin/request/${item.appointment_id}`)}>
+          <View style={styles.cardHead}>
+            <Text style={styles.cardTitle}>{item.client?.name || "Cliente"}</Text>
+            <View style={[styles.pill, { backgroundColor: st.color }]}><Text style={styles.pillText}>{st.label}</Text></View>
+          </View>
+          <Text style={styles.cardLine}>{fmtDate(item.scheduled_at)} · {item.step || item.topic}</Text>
+          <Text style={styles.cardSub}>Advogado: {item.lawyer_name}</Text>
+        </Pressable>
+      );
+    }
+    if (tab === "clientes") {
+      return (
+        <Pressable testID={`admin-client-${item.user_id}`} style={styles.card} onPress={() => router.push(`/admin/client/${item.user_id}`)}>
+          <Text style={styles.cardTitle}>{item.name}</Text>
+          <Text style={styles.cardLine}>{item.email}</Text>
+          <Text style={styles.cardSub}>{item.benefit_name || "Sem triagem"} · {item.documents} doc(s) · {item.adhesion ? `${item.adhesion.percentage}%` : "sem adesão"}{item.billing_status ? ` · ${item.billing_status}` : ""}</Text>
+        </Pressable>
+      );
+    }
+    return (
+      <Pressable testID={`admin-lawyer-${item.lawyer_id}`} style={styles.card} onPress={() => router.push({ pathname: "/admin/lawyer", params: { id: item.lawyer_id } })}>
+        <Text style={styles.cardTitle}>{item.name}</Text>
+        <Text style={styles.cardLine}>{item.specialty} · {item.oab}</Text>
+        <Text style={styles.cardSub}>{item.email || "sem e-mail (não recebe convite do Google Agenda)"}</Text>
+      </Pressable>
+    );
+  };
+
+  return (
+    <View style={styles.root} testID="admin-home">
+      <View style={[styles.header, { paddingTop: insets.top + spacing.sm }]}>
+        <Logo size={44} showText={false} />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.title}>Painel da equipe</Text>
+          <Text style={styles.sub}>{user?.email}</Text>
+        </View>
+        <Pressable testID="admin-logout" onPress={signOut} style={styles.iconBtn}><MaterialCommunityIcons name="logout" size={26} color={colors.error} /></Pressable>
+      </View>
+      <View style={styles.tabsRow}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm, paddingHorizontal: spacing.md, alignItems: "center" }}>
+          {TABS.map((t) => (
+            <Pressable key={t.key} testID={`admin-tab-${t.key}`} onPress={() => setTab(t.key)} style={[styles.chip, tab === t.key && styles.chipOn]}>
+              <MaterialCommunityIcons name={t.icon} size={18} color={tab === t.key ? colors.onBrandPrimary : colors.onSurface} />
+              <Text style={[styles.chipText, tab === t.key && { color: colors.onBrandPrimary }]}>{t.label}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      </View>
+
+      {tab === "ajustes" ? (
+        <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xl }}>
+          <Item testID="admin-open-settings" icon="tune" label="Valores, textos e tutorial" onPress={() => router.push("/admin/settings")} />
+          <Item testID="admin-open-integrations" icon="google" label="Google Agenda e Asaas" onPress={() => router.push({ pathname: "/admin/settings", params: { section: "integracoes" } })} />
+          <Item testID="admin-open-client-app" icon="cellphone" label="Ver o app como cliente" onPress={() => router.push("/(tabs)")} />
+        </ScrollView>
+      ) : loading ? (
+        <View style={styles.center}><ActivityIndicator size="large" color={colors.brandPrimary} /></View>
+      ) : (
+        <FlatList
+          data={data}
+          keyExtractor={(i) => i.appointment_id || i.user_id || i.lawyer_id}
+          renderItem={renderItem}
+          refreshControl={<RefreshControl refreshing={false} onRefresh={() => load(tab)} />}
+          contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xxl, flexGrow: 1 }}
+          ListHeaderComponent={tab === "advogados" ? (
+            <Pressable testID="admin-add-lawyer" style={styles.addBtn} onPress={() => router.push("/admin/lawyer")}>
+              <MaterialCommunityIcons name="plus-circle" size={26} color={colors.onBrandSecondary} /><Text style={styles.addText}>Cadastrar advogado</Text>
+            </Pressable>
+          ) : null}
+          ListEmptyComponent={<Text style={styles.empty} testID="admin-empty">Nada por aqui ainda.</Text>}
+        />
+      )}
+    </View>
+  );
+}
+
+function Item({ icon, label, onPress, testID }: { icon: any; label: string; onPress: () => void; testID: string }) {
+  return (
+    <Pressable testID={testID} onPress={onPress} style={styles.item}>
+      <MaterialCommunityIcons name={icon} size={28} color={colors.brandPrimary} />
+      <Text style={styles.itemText}>{label}</Text>
+      <MaterialCommunityIcons name="chevron-right" size={26} color={colors.muted} />
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.surface },
+  header: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.md, paddingBottom: spacing.sm },
+  title: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface },
+  sub: { fontSize: fontSize.sm, color: colors.muted },
+  iconBtn: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
+  tabsRow: { height: 56, borderBottomWidth: 1, borderBottomColor: colors.border },
+  chip: { height: 44, flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  chipOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
+  chipText: { fontSize: 15, fontWeight: "700", color: colors.onSurface },
+  center: { flex: 1, alignItems: "center", justifyContent: "center" },
+  card: { padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, gap: 4, borderWidth: 1, borderColor: colors.border },
+  cardHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  cardTitle: { flex: 1, fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  cardLine: { fontSize: fontSize.base, color: colors.onSurface },
+  cardSub: { fontSize: fontSize.sm, color: colors.muted },
+  pill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill },
+  pillText: { color: colors.onSuccess, fontSize: 13, fontWeight: "700" },
+  addBtn: { flexDirection: "row", gap: spacing.sm, alignItems: "center", justifyContent: "center", minHeight: 56, borderRadius: radius.md, backgroundColor: colors.brandSecondary, marginBottom: spacing.sm },
+  addText: { color: colors.onBrandSecondary, fontSize: fontSize.lg, fontWeight: "800" },
+  empty: { textAlign: "center", color: colors.muted, fontSize: fontSize.base, marginTop: spacing.xl },
+  item: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md, minHeight: 68, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },
+  itemText: { flex: 1, fontSize: fontSize.lg, fontWeight: "700", color: colors.onSurface },
+});

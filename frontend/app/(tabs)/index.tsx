@@ -4,7 +4,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { Logo } from "@/src/components/Logo";
-import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { HelpButton } from "@/src/components/HelpButton";
+import { useConfig } from "@/src/utils/config";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
 import { api } from "@/src/utils/api";
@@ -16,6 +17,7 @@ export default function Home() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { user } = useAuth();
+  const cfg = useConfig();
   const [triage, setTriage] = useState<TriageOut | null>(null);
   const [adhesion, setAdhesion] = useState<Adhesion>(null);
   const [docsCount, setDocsCount] = useState(0);
@@ -57,11 +59,13 @@ export default function Home() {
         <Pressable testID="home-voice-ask" style={styles.heroCard} onPress={() => router.push("/voice")}>
           <View style={styles.heroIcon}><MaterialCommunityIcons name="microphone" size={46} color="#FFFFFF" /></View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.heroTitle}>Falar com o atendente</Text>
-            <Text style={styles.heroSub}>Toque, fale o que está acontecendo e nós te ajudamos</Text>
+            <Text style={styles.heroTitle}>{cfg?.welcome_title || "Falar com o atendente"}</Text>
+            <Text style={styles.heroSub}>{cfg?.welcome_text || "Toque, fale o que está acontecendo e nós te ajudamos"}</Text>
           </View>
           <MaterialCommunityIcons name="chevron-right" size={32} color="#FFFFFF" />
         </Pressable>
+
+        <HelpButton step="Início" testID="home-help" />
 
         {/* Progress tracker */}
         <View style={styles.progressCard}>
@@ -74,10 +78,14 @@ export default function Home() {
 
         <Text style={styles.sectionTitle}>O que você quer fazer</Text>
 
+        <ActionCard testID="go-support" icon="robot-happy" color={colors.success}
+          title="Tirar dúvidas por escrito" subtitle="Atendente virtual responde na hora"
+          onPress={() => router.push("/support")} />
+
         <ActionCard testID="go-triage" icon="clipboard-list" color={colors.brandPrimary}
-          title={triage ? "Refazer triagem" : "Começar triagem"}
-          subtitle={triage ? (triage.benefit_name || "Ver resultado") : "Perguntas simples (sim ou não)"}
-          onPress={() => router.push("/(onboarding)/triage")} />
+          title={triage ? "Descobrir de novo" : "Descobrir meu pedido"}
+          subtitle={triage ? (triage.benefit_name || "Ver resultado") : "Perguntas de Sim ou Não"}
+          onPress={() => router.push("/(onboarding)/quiz")} />
 
         <ActionCard testID="go-documents" icon="file-document-multiple" color={colors.brandSecondary}
           title="Enviar documentos" subtitle={`${docsCount} documento(s) enviados`}
@@ -90,6 +98,14 @@ export default function Home() {
         <ActionCard testID="go-govbr" icon="shield-account" color={colors.warning}
           title="Como entrar no Meu INSS" subtitle="Passo-a-passo didático"
           onPress={() => router.push("/govbr")} />
+
+        <ActionCard testID="go-notifications" icon="bell-ring" color={colors.brandSecondary}
+          title="Andamento do pedido" subtitle="Avisos semanais da equipe"
+          onPress={() => router.push("/notifications")} />
+
+        <ActionCard testID="go-govaccount" icon="account-lock" color={colors.brandPrimary}
+          title="Minha conta gov.br" subtitle="Guardar acesso para a equipe"
+          onPress={() => router.push("/govbr-account")} />
 
         <ActionCard testID="go-appointments" icon="calendar-clock" color={colors.brandSecondary}
           title="Minhas reuniões" subtitle={`${apptsCount} agendada(s)`}

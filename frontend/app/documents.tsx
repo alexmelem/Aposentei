@@ -1,13 +1,15 @@
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
+import { HelpButton } from "@/src/components/HelpButton";
+import { LegalOfferBubble } from "@/src/components/LegalOfferBubble";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
@@ -20,10 +22,12 @@ const KINDS = [
   { key: "comprovante", label: "Comprovante" },
   { key: "outros", label: "Outro" },
 ];
+const GENERATED: Record<string, string> = { procuracao: "Procuração (gerada)", termo_representacao: "Termo de Representação (gerado)", declaracao: "Declaração de contratação (gerada)" };
 
 type Doc = { doc_id: string; kind: string; filename: string; created_at: string; analysis?: string | null; detected_type?: string | null; content_type: string };
 
 export default function Documents() {
+  const router = useRouter();
   const insets = useSafeAreaInsets();
   const [kind, setKind] = useState("laudo");
   const [docs, setDocs] = useState<Doc[]>([]);
@@ -108,17 +112,23 @@ export default function Documents() {
           </View>
         ) : null}
         {error ? <Text style={styles.err} testID="doc-error">{error}</Text> : null}
+        <HelpButton step="Anexar documentos" testID="documents-help" />
 
         <Text style={styles.label}>Documentos enviados ({docs.length})</Text>
         {docs.length === 0 ? <Text style={styles.empty} testID="docs-empty">Nenhum documento ainda.</Text> : null}
+        {docs.some((d) => GENERATED[d.kind]) ? (
+          <PrimaryButton testID="docs-go-sign" title="Ler e assinar procuração e documentos" variant="secondary" onPress={() => router.push("/sign")}
+            icon={<MaterialCommunityIcons name="draw-pen" size={26} color={colors.onBrandSecondary} />} />
+        ) : null}
         {docs.map((d) => <DocCard key={d.doc_id} d={d} />)}
       </ScrollView>
+      <LegalOfferBubble />
     </View>
   );
 }
 
 function DocCard({ d }: { d: Doc }) {
-  const label = KINDS.find((k) => k.key === d.kind)?.label || d.kind;
+  const label = GENERATED[d.kind] || KINDS.find((k) => k.key === d.kind)?.label || d.kind;
   const analysis = (d.analysis || "").replace(/\*\*/g, "");
   const resumo = analysis.match(/RESUMO:\s*([\s\S]*?)(\n[A-Z]+:|$)/)?.[1]?.trim();
   const beneficio = analysis.match(/BENEFICIO:\s*(.*)/)?.[1]?.trim();
@@ -138,6 +148,9 @@ function DocCard({ d }: { d: Doc }) {
       {beneficio ? <Text style={styles.docBen}>Ajuda no pedido de: {beneficio}</Text> : null}
       {bad ? <Text style={styles.docBad}>A foto não ficou boa. Tire outra com mais luz.</Text> : null}
       {resumo ? <ListenButton text={`${resumo}. ${beneficio ? "Ajuda no pedido de " + beneficio : ""}`} testID={`doc-listen-${d.doc_id}`} /> : null}
+      <Pressable testID={`doc-open-${d.doc_id}`} onPress={async () => { const t = await getToken(); Linking.openURL(`${API_URL}/api/files/${d.doc_id}?token=${encodeURIComponent(t || "")}`); }} style={styles.openBtn}>
+        <MaterialCommunityIcons name="eye" size={22} color={colors.brandPrimary} /><Text style={styles.openText}>Abrir</Text>
+      </Pressable>
     </View>
   );
 }
@@ -163,4 +176,6 @@ const styles = StyleSheet.create({
   docText: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
   docBen: { fontSize: fontSize.base, color: colors.brandPrimary, fontWeight: "700" },
   docBad: { fontSize: fontSize.base, color: colors.warning, fontWeight: "700" },
+  openBtn: { flexDirection: "row", gap: 6, alignItems: "center", minHeight: 48, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 2, borderColor: colors.brandPrimary },
+  openText: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary },
 });

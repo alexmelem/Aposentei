@@ -7,6 +7,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { fmtDate } from "@/src/utils/format";
 
 export default function Appointments() {
   const insets = useSafeAreaInsets();
@@ -33,9 +34,10 @@ export default function Appointments() {
           renderItem={({ item }) => (
             <View style={styles.card} testID={`appointment-${item.appointment_id}`}>
               <Text style={styles.name}>{item.lawyer_name}</Text>
-              <Text style={styles.date}>{new Date(item.scheduled_at).toLocaleString("pt-BR", { weekday: "long", day: "2-digit", month: "long", hour: "2-digit", minute: "2-digit" })}</Text>
-              <PrimaryButton testID={`appointment-meet-${item.appointment_id}`} title="Entrar no Google Meet" onPress={() => Linking.openURL(item.meet_link)}
-                icon={<MaterialCommunityIcons name="video" size={24} color="#FFFFFF" />} />
+              <Text style={styles.date}>{fmtDate(item.scheduled_at)}</Text>
+              <Text style={styles.status}>{item.status === "aguardando_advogado" ? "Nossa equipe vai escolher o advogado e te avisar" : item.status === "cancelado" ? "Cancelada" : "Confirmada"}</Text>
+              {item.meet_link ? <PrimaryButton testID={`appointment-meet-${item.appointment_id}`} title="Entrar no Google Meet" onPress={() => Linking.openURL(item.meet_link)}
+                icon={<MaterialCommunityIcons name="video" size={24} color="#FFFFFF" />} /> : <Text style={styles.status}>O link do Google Meet será enviado antes da reunião.</Text>}
             </View>
           )}
         />
@@ -51,4 +53,5 @@ const styles = StyleSheet.create({
   card: { padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, gap: spacing.sm },
   name: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   date: { fontSize: fontSize.base, color: colors.onSurface, textTransform: "capitalize" },
+  status: { fontSize: fontSize.sm, color: colors.muted },
 });

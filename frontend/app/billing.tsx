@@ -1,5 +1,7 @@
 import { useCallback, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { Linking, ScrollView, StyleSheet, Text, View } from "react-native";
+import * as Clipboard from "expo-clipboard";
+import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -10,7 +12,36 @@ import { api } from "@/src/utils/api";
 export default function Billing() {
   const insets = useSafeAreaInsets();
   const [adh, setAdh] = useState<any>(null);
-  useFocusEffect(useCallback(() => { api("/adhesion").then(setAdh).catch(() => {}); }, []));
+  const [bill, setBill] = useState<any>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+  useFocusEffect(useCallback(() => {
+    api("/adhesion").then(setAdh).catch(() => {});
+    api("/billing").then(setBill).catch(() => {});
+  }, []));
+  const copyPix = async (id: string) => {
+    try { const r = await api<any>(`/billing/${id}/pix`); if (r.payload) { await Clipboard.setStringAsync(r.payload); setCopied(id); } } catch {}
+  };
+  if (bill?.payments?.length) {
+    return (
+      <View style={styles.root}>
+        <ScreenHeader title="Pagamentos e boletos" />
+        <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
+          <View style={styles.info} testID="billing-summary">
+            <Text style={styles.infoTitle}>Parabéns! Seu benefício foi aprovado.</Text>
+            <Text style={styles.text}>Total: R$ {bill.total.toFixed(2)} em {bill.payments.length} boletos.</Text>
+          </View>
+          {bill.payments.map((p: any) => (
+            <View key={p.asaas_payment_id} style={styles.pay} testID={`billing-payment-${p.installment_number}`}>
+              <Text style={styles.infoTitle}>Parcela {p.installment_number} — R$ {Number(p.value).toFixed(2)}</Text>
+              <Text style={styles.text}>Vence em {p.due_date?.split("-").reverse().join("/")} · {p.status === "RECEIVED" || p.status === "CONFIRMED" ? "Pago" : "Em aberto"}</Text>
+              {p.bank_slip_url ? <PrimaryButton testID={`billing-open-${p.installment_number}`} title="Abrir boleto" onPress={() => Linking.openURL(p.bank_slip_url)} /> : null}
+              <PrimaryButton testID={`billing-pix-${p.installment_number}`} title={copied === p.asaas_payment_id ? "Código PIX copiado!" : "Copiar código PIX"} variant="outline" onPress={() => copyPix(p.asaas_payment_id)} />
+            </View>
+          ))}
+        </ScrollView>
+      </View>
+    );
+  }
   return (
     <View style={styles.root}>
       <ScreenHeader title="Pagamentos e boletos" />
@@ -39,5 +70,6 @@ const styles = StyleSheet.create({
   text: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 28, textAlign: "center" },
   info: { padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border, gap: 4 },
   infoTitle: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
+  pay: { padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, gap: spacing.sm },
   note: { fontSize: fontSize.sm, color: colors.muted, textAlign: "center" },
 });

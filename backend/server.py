@@ -3,6 +3,10 @@ import os
 import logging
 import uuid
 import base64
+import json
+import re
+from zoneinfo import ZoneInfo
+import holidays as pyholidays
 import secrets as pysecrets
 from contextlib import suppress
 from pathlib import Path
@@ -131,6 +135,15 @@ class UserOut(BaseModel):
     name: str
     picture: Optional[str] = None
     provider: str = "email"
+    role: str = "user"
+    cpf: Optional[str] = None
+    phone: Optional[str] = None
+    rg: Optional[str] = None
+    endereco: Optional[str] = None
+    cidade: Optional[str] = None
+    estado_civil: Optional[str] = None
+    profissao: Optional[str] = None
+    nacionalidade: Optional[str] = None
     created_at: datetime
 
 
@@ -211,7 +224,7 @@ class LawyerOut(BaseModel):
 class AppointmentIn(BaseModel):
     lawyer_id: str
     scheduled_at: datetime
-    topic: str
+    topic: Optional[str] = None
 
 
 class AppointmentOut(BaseModel):
@@ -314,6 +327,7 @@ async def signup(body: SignupIn):
         "created_at": now_utc(),
     }
     await db.users.insert_one(user)
+    _emit_bg("client.created", {"user_id": user_id, "name": user["name"], "email": user["email"]})
     token = make_jwt(user_id)
     user_out = {k: v for k, v in user.items() if k != "password_hash"}
     return {"session_token": token, "user": UserOut(**user_out)}
@@ -602,6 +616,8 @@ async def upload_document(
         "detected_type": None,
     }
     await db.documents.insert_one(doc)
+    asyncio.create_task(_drive_save_document(user, dict(doc), data))
+    _emit_bg("document.uploaded", {"user_id": user["user_id"], "doc_id": doc_id, "kind": kind})
     return DocumentOut(**{k: doc[k] for k in ["doc_id", "kind", "filename", "storage_path", "size", "content_type", "created_at", "analysis", "detected_type"]})
 
 
@@ -721,8 +737,11 @@ LAWYER_SEED = [
 
 
 async def _seed_lawyers():
+    deleted = set(((await db.app_settings.find_one({"key": "deleted_lawyers"})) or {}).get("ids", []))
     for lw in LAWYER_SEED:
-        await db.lawyers.update_one({"lawyer_id": lw["lawyer_id"]}, {"$set": lw}, upsert=True)
+        if lw["lawyer_id"] in deleted:
+            continue
+        await db.lawyers.update_one({"lawyer_id": lw["lawyer_id"]}, {"$setOnInsert": lw}, upsert=True)
 
 
 @api.get("/lawyers", response_model=List[LawyerOut])
@@ -740,39 +759,1482 @@ async def get_lawyer(lawyer_id: str, user=Depends(get_user)):
     return LawyerOut(**r)
 
 
-# ---------------------------------------------------------------- Appointments
-def _fake_meet_link() -> str:
-    code = pysecrets.token_hex(4)
-    return f"https://meet.google.com/inss-{code[:4]}-{code[4:]}"
+# ---------------------------------------------------------------- Admin / roles
+async def require_admin(user=Depends(get_user)) -> dict:
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="admin_only")
+    return user
 
 
-@api.post("/appointments", response_model=AppointmentOut)
-async def create_appointment(body: AppointmentIn, user=Depends(get_user)):
-    lw = await db.lawyers.find_one({"lawyer_id": body.lawyer_id}, {"_id": 0})
-    if not lw:
-        raise HTTPException(status_code=404, detail="lawyer_not_found")
+async def _seed_admin():
+    email = (os.environ.get("ADMIN_EMAIL") or "").strip().lower()
+    password = os.environ.get("ADMIN_PASSWORD") or ""
+    if not email or not password:
+        return
+    await db.users.update_one(
+        {"email": email},
+        {
+            "$set": {"role": "admin"},
+            "$setOnInsert": {
+                "user_id": f"user_{uuid.uuid4().hex[:12]}",
+                "email": email,
+                "name": "Equipe INSS Fácil",
+                "picture": None,
+                "provider": "email",
+                "password_hash": hash_password(password),
+                "created_at": now_utc(),
+            },
+        },
+        upsert=True,
+    )
+
+
+class ProfileIn(BaseModel):
+    rg: Optional[str] = None
+    endereco: Optional[str] = None
+    cidade: Optional[str] = None
+    estado_civil: Optional[str] = None
+    profissao: Optional[str] = None
+    nacionalidade: Optional[str] = None
+    name: Optional[str] = None
+    cpf: Optional[str] = None
+    phone: Optional[str] = None
+
+
+@api.put("/profile", response_model=UserOut)
+async def update_profile(body: ProfileIn, user=Depends(get_user)):
+    upd = {}
+    if body.name is not None and body.name.strip():
+        upd["name"] = body.name.strip()
+    if body.cpf is not None:
+        cpf = re.sub(r"\D", "", body.cpf)
+        if cpf and len(cpf) != 11:
+            raise HTTPException(status_code=400, detail="cpf_invalido")
+        upd["cpf"] = cpf
+    if body.phone is not None:
+        upd["phone"] = re.sub(r"\D", "", body.phone)
+    for k in ("rg", "endereco", "cidade", "estado_civil", "profissao", "nacionalidade"):
+        v = getattr(body, k)
+        if v is not None:
+            upd[k] = v.strip()[:200]
+    if upd:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": upd})
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "password_hash": 0})
+    if upd and await db.documents.count_documents({"user_id": user["user_id"], "generated": True}) and not await db.documents.count_documents({"user_id": user["user_id"], "generated": True, "signed": True}):
+        try:
+            await _generate_legal_docs(u)
+        except Exception as e:
+            logger.error("regen legal docs failed: %s", e)
+    return UserOut(**u)
+
+
+# ---------------------------------------------------------------- Google Calendar (team account)
+GOOGLE_SCOPES = "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.freebusy https://www.googleapis.com/auth/drive.file"
+TZ_NAME = "America/Sao_Paulo"
+TZ = ZoneInfo(TZ_NAME)
+
+
+def _public_base(req: Request) -> str:
+    proto = req.headers.get("x-forwarded-proto") or "https"
+    host = req.headers.get("x-forwarded-host") or req.headers.get("host") or ""
+    return f"{proto.split(',')[0]}://{host.split(',')[0]}"
+
+
+async def _google_settings() -> Optional[dict]:
+    return await db.app_settings.find_one({"key": "google"}, {"_id": 0})
+
+
+def _google_creds(refresh_token: str):
+    from google.oauth2.credentials import Credentials
+    return Credentials(
+        token=None,
+        refresh_token=refresh_token,
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=os.environ.get("GOOGLE_CLIENT_ID"),
+        client_secret=os.environ.get("GOOGLE_CLIENT_SECRET"),
+        scopes=GOOGLE_SCOPES.split(" "),
+    )
+
+
+def _calendar_service(refresh_token: str):
+    from googleapiclient.discovery import build
+    return build("calendar", "v3", credentials=_google_creds(refresh_token), cache_discovery=False)
+
+
+# ---------------------------------------------------------------- Google Drive (team folder)
+DRIVE_ROOT = "INSS Fácil - Clientes"
+
+
+def _drive_service(refresh_token: str):
+    from googleapiclient.discovery import build
+    return build("drive", "v3", credentials=_google_creds(refresh_token), cache_discovery=False)
+
+
+def _sa_info() -> Optional[dict]:
+    """Conta de serviço do Google (GOOGLE_SERVICE_ACCOUNT_JSON_B64 ou GOOGLE_SERVICE_ACCOUNT_JSON com o JSON puro)."""
+    raw = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON_B64") or ""
+    try:
+        info = json.loads(base64.b64decode(raw)) if raw else json.loads(os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON") or "null")
+    except Exception:
+        return None
+    return info if isinstance(info, dict) and info.get("type") == "service_account" else None
+
+
+def _sa_drive_service(info: dict):
+    from google.oauth2 import service_account
+    from googleapiclient.discovery import build
+    creds = service_account.Credentials.from_service_account_info(info, scopes=["https://www.googleapis.com/auth/drive"])
+    return build("drive", "v3", credentials=creds, cache_discovery=False)
+
+
+def _drive_folder_sync(svc, name: str, parent: Optional[str]) -> str:
+    safe = name.replace("\\", "\\\\").replace("'", "\\'")
+    q = f"name = '{safe}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+    if parent:
+        q += f" and '{parent}' in parents"
+    r = svc.files().list(q=q, fields="files(id)", pageSize=1, supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
+    if r.get("files"):
+        return r["files"][0]["id"]
+    body = {"name": name, "mimeType": "application/vnd.google-apps.folder"}
+    if parent:
+        body["parents"] = [parent]
+    return svc.files().create(body=body, fields="id", supportsAllDrives=True).execute()["id"]
+
+
+def _drive_upload_sync(svc, root: Optional[str], client_folder: str, filename: str, data: bytes, mime: str) -> dict:
+    from googleapiclient.http import MediaInMemoryUpload
+    root = root or _drive_folder_sync(svc, DRIVE_ROOT, None)
+    folder = _drive_folder_sync(svc, client_folder, root)
+    f = svc.files().create(body={"name": filename, "parents": [folder]}, media_body=MediaInMemoryUpload(data, mimetype=mime),
+                           fields="id, webViewLink", supportsAllDrives=True).execute()
+    return {"file_id": f["id"], "link": f.get("webViewLink"), "root_id": root}
+
+
+def _client_folder_name(user: dict) -> str:
+    return f"{user.get('name') or 'Cliente'} ({user.get('email')})"
+
+
+async def _drive_mode() -> tuple[Optional[str], Optional[str]]:
+    """Retorna (modo, pasta_raiz). Conta de serviço tem prioridade; senão usa o login Google do admin."""
+    cfg = await _get_config()
+    if _sa_info() and cfg.get("drive_folder_id"):
+        return "service_account", cfg["drive_folder_id"]
+    g = await _google_settings()
+    if g and g.get("refresh_token"):
+        return "oauth", g.get("drive_root_id")
+    return None, None
+
+
+async def _drive_save(user: dict, filename: str, data: bytes, mime: str) -> Optional[dict]:
+    mode, root = await _drive_mode()
+    if not mode:
+        return None
+    try:
+        if mode == "service_account":
+            svc = await run_in_threadpool(_sa_drive_service, _sa_info())
+        else:
+            svc = await run_in_threadpool(_drive_service, (await _google_settings())["refresh_token"])
+        res = await run_in_threadpool(_drive_upload_sync, svc, root, _client_folder_name(user), filename, data, mime)
+        if mode == "oauth" and not root:
+            await db.app_settings.update_one({"key": "google"}, {"$set": {"drive_root_id": res["root_id"]}})
+        await db.app_settings.update_one({"key": "drive_status"}, {"$set": {"key": "drive_status", "last_error": None, "last_ok": now_utc()}}, upsert=True)
+        return res
+    except Exception as e:
+        logger.error("drive upload failed: %s", e)
+        await db.app_settings.update_one({"key": "drive_status"}, {"$set": {"key": "drive_status", "last_error": str(e)[:160]}}, upsert=True)
+        return None
+
+
+async def _drive_save_document(user: dict, doc: dict, data: bytes):
+    res = await _drive_save(user, f"{doc['kind']} - {doc['created_at'].strftime('%Y-%m-%d %H%M')} - {doc['filename']}", data, doc["content_type"])
+    if res:
+        await db.documents.update_one({"doc_id": doc["doc_id"]}, {"$set": {"drive_file_id": res["file_id"], "drive_link": res["link"]}})
+
+
+# ---------------------------------------------------------------- Email (Emergent managed)
+from html import escape as _esc
+from html.parser import HTMLParser as _HTMLParser
+from urllib.parse import urlparse as _urlparse
+import ipaddress as _ipaddress
+
+EMAIL_BASE_URL = "https://integrations.emergentagent.com"
+_SHORTENERS = ("bit.ly", "tinyurl.com", "t.co", "is.gd", "cutt.ly", "goo.gl", "rebrand.ly")
+_CRED_ASK = ("reply with your password", "reply with the code", "send your password", "cvv",
+             "send us your password", "enter your password below", "confirm your card number",
+             "your full card number", "seed phrase", "recovery phrase", "verify your card",
+             "social security number", "confirm your bank details")
+_HOSTISH = re.compile(r"\b(?:https?://)?((?:[a-z0-9-]+\.)+[a-z]{2,})", re.I)
+
+
+def _host_ok(host: str) -> bool:
+    if not host or "xn--" in host:
+        return False
+    try:
+        _ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        pass
+    return not any(host == s or host.endswith("." + s) for s in _SHORTENERS)
+
+
+def _same_site(shown: str, real: str) -> bool:
+    return shown == real or real.endswith("." + shown) or shown.endswith("." + real)
+
+
+class _EmailScan(_HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.tags, self.urls, self.anchors = set(), [], []
+        self._href, self._text = None, []
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.add(tag.lower())
+        self.urls += [v for k, v in attrs if k.lower() in ("href", "src") and v]
+        if tag.lower() == "a":
+            self._href = dict((k.lower(), v) for k, v in attrs).get("href")
+            self._text = []
+
+    def handle_data(self, data):
+        if self._href is not None:
+            self._text.append(data)
+
+    def handle_endtag(self, tag):
+        if tag.lower() == "a" and self._href is not None:
+            self.anchors.append((self._href, "".join(self._text)))
+            self._href, self._text = None, []
+
+
+def _assert_safe_email(subject: str, html: str) -> None:
+    scan = _EmailScan(); scan.feed(html)
+    if scan.tags & {"form", "input", "textarea", "select"}:
+        raise ValueError("No forms or input fields in email (G2)")
+    body = f"{subject}\n{html}".lower()
+    for p in _CRED_ASK:
+        if p in body:
+            raise ValueError(f"Email asks the recipient for credentials: {p!r} (G2)")
+    for url in scan.urls:
+        low = url.strip().lower()
+        if low.startswith(("mailto:", "tel:", "cid:", "#")):
+            continue
+        if not low.startswith("https://"):
+            raise ValueError(f"Email links/assets must be absolute https: {url!r} (G3)")
+        host = _urlparse(low).hostname or ""
+        if not _host_ok(host) or _urlparse(low).username is not None:
+            raise ValueError(f"Shortened, numeric-host or credential-bearing URL: {url!r} (G3)")
+    for href, text in scan.anchors:
+        real = _urlparse(href.strip().lower()).hostname or ""
+        if not real:
+            continue
+        for m in _HOSTISH.finditer(text):
+            if not _same_site(m.group(1).lower(), real):
+                raise ValueError(f"Anchor text {m.group(1)!r} != real link host {real!r} (G3)")
+
+
+async def send_email(*, to: str, subject: str, html: str) -> Optional[str]:
+    _assert_safe_email(subject, html)
+    payload = {"to": [to], "subject": subject, "html": html, "from_name": os.environ["EMAIL_FROM_NAME"]}
+    async with httpx.AsyncClient(timeout=30) as hc:
+        resp = await hc.post(f"{EMAIL_BASE_URL}/api/v1/email/send", headers={"X-Email-Key": os.environ["EMERGENT_EMAIL_KEY"]}, json=payload)
+    if resp.status_code >= 400:
+        try:
+            code = resp.json().get("code", "")
+            msg = resp.json().get("message", "")
+        except Exception:
+            code, msg = "", resp.text[:200]
+        logger.warning("email send failed %s %s %s", resp.status_code, code, msg)
+        await db.app_settings.update_one({"key": "email_status"}, {"$set": {"key": "email_status", "last_error": f"{code} {msg}".strip(), "at": now_utc()}}, upsert=True)
+        return None
+    await db.app_settings.update_one({"key": "email_status"}, {"$set": {"key": "email_status", "last_error": None, "last_ok_at": now_utc()}}, upsert=True)
+    return resp.json().get("id")
+
+
+async def _after_new_request(doc: dict, user: dict):
+    """Notify the internal team by e-mail and save the request summary to Google Drive."""
+    when = doc["scheduled_at"].astimezone(TZ).strftime("%d/%m/%Y às %H:%M")
+    summary = doc.get("summary") or ""
+    try:
+        res = await _drive_save(user, f"Pedido de ajuda - {doc['created_at'].astimezone(TZ).strftime('%Y-%m-%d %H%M')}.txt",
+                                (f"Reunião: {when}\nEtapa: {doc.get('step')}\nObservação: {doc.get('note') or '-'}\nMeet: {doc.get('meet_link') or '-'}\n\n{summary}").encode("utf-8"), "text/plain")
+    except Exception as e:
+        logger.error("drive summary failed: %s", e)
+        res = None
+    cfg = await _get_config()
+    to = (cfg.get("notify_email") or "").strip()
+    if not to:
+        return
+    rows = "".join(f"<p style='margin:4px 0'>{_esc(line)}</p>" for line in summary.split("\n"))
+    links = ""
+    if doc.get("meet_link", "") and str(doc["meet_link"]).startswith("https://"):
+        links += f"<p><a href='{_esc(doc['meet_link'])}'>Abrir reunião no Google Meet</a></p>"
+    if res and res.get("link"):
+        links += f"<p><a href='{_esc(res['link'])}'>Ver no Google Drive</a></p>"
+    html = (f"<table role='presentation' width='100%'><tr><td style='padding:24px;font-family:Arial,sans-serif;color:#13233F'>"
+            f"<h2 style='color:#1F3A68'>Novo pedido de ajuda</h2>"
+            f"<p><strong>Cliente:</strong> {_esc(user.get('name') or '')} ({_esc(user.get('email') or '')})</p>"
+            f"<p><strong>Reunião:</strong> {_esc(when)}</p>"
+            f"<p><strong>Etapa:</strong> {_esc(doc.get('step') or '')}</p>"
+            f"<p><strong>Observação:</strong> {_esc(doc.get('note') or '-')}</p>"
+            f"<p><strong>Advogado:</strong> {_esc(doc.get('lawyer_name') or '')}</p>"
+            f"<hr/>{rows}{links}"
+            f"<p style='font-size:12px;color:#888'>Enviado automaticamente pelo INSS Fácil. Acesse o painel da equipe para encaminhar a um advogado.</p>"
+            f"</td></tr></table>")
+    try:
+        await send_email(to=to, subject=f"Novo pedido de ajuda: {user.get('name')} — {when}", html=html)
+    except Exception as e:
+        logger.error("notify email failed: %s", e)
+
+
+def _gcal_busy_sync(refresh_token: str, tmin: datetime, tmax: datetime) -> list:
+    svc = _calendar_service(refresh_token)
+    r = svc.freebusy().query(body={"timeMin": tmin.isoformat(), "timeMax": tmax.isoformat(), "timeZone": TZ_NAME, "items": [{"id": "primary"}]}).execute()
+    out = []
+    for cal in r.get("calendars", {}).values():
+        for b in cal.get("busy", []):
+            out.append((datetime.fromisoformat(b["start"].replace("Z", "+00:00")), datetime.fromisoformat(b["end"].replace("Z", "+00:00"))))
+    return out
+
+
+def _gcal_create_sync(refresh_token: str, title: str, description: str, start: datetime, attendees: list[str], booking_id: str) -> dict:
+    svc = _calendar_service(refresh_token)
+    body = {
+        "summary": title,
+        "description": description,
+        "start": {"dateTime": start.astimezone(TZ).isoformat(), "timeZone": TZ_NAME},
+        "end": {"dateTime": (start + timedelta(hours=1)).astimezone(TZ).isoformat(), "timeZone": TZ_NAME},
+        "attendees": [{"email": a} for a in attendees if a],
+        "conferenceData": {"createRequest": {"requestId": f"{booking_id}-{uuid.uuid4().hex[:8]}", "conferenceSolutionKey": {"type": "hangoutsMeet"}}},
+        "guestsCanInviteOthers": False,
+    }
+    ev = svc.events().insert(calendarId="primary", body=body, conferenceDataVersion=1, sendUpdates="all").execute()
+    meet = ev.get("hangoutLink") or next((x.get("uri") for x in ev.get("conferenceData", {}).get("entryPoints", []) if x.get("entryPointType") == "video"), None)
+    return {"event_id": ev["id"], "meet_url": meet, "html_link": ev.get("htmlLink")}
+
+
+def _gcal_add_attendee_sync(refresh_token: str, event_id: str, email: str, extra_desc: str) -> dict:
+    svc = _calendar_service(refresh_token)
+    ev = svc.events().get(calendarId="primary", eventId=event_id).execute()
+    att = ev.get("attendees", [])
+    if email and not any(a.get("email") == email for a in att):
+        att.append({"email": email})
+    ev2 = svc.events().patch(calendarId="primary", eventId=event_id, body={"attendees": att, "description": (ev.get("description") or "") + "\n\n" + extra_desc}, sendUpdates="all").execute()
+    return {"meet_url": ev2.get("hangoutLink")}
+
+
+@api.get("/admin/google/status")
+async def google_status(req: Request, admin=Depends(require_admin)):
+    s = await _google_settings()
+    mode, root = await _drive_mode()
+    sa = _sa_info()
+    return {
+        "configured": bool(os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET")),
+        "connected": bool(s and s.get("refresh_token")),
+        "redirect_uri": f"{_public_base(req)}/api/google/callback",
+        "asaas_configured": bool(os.environ.get("ASAAS_API_KEY")),
+        "drive_mode": mode,
+        "service_account_email": sa.get("client_email") if sa else None,
+        "drive_error": ((await db.app_settings.find_one({"key": "drive_status"})) or {}).get("last_error"),
+        "drive_folder_url": f"https://drive.google.com/drive/folders/{root}" if root else None,
+        "email_error": ((await db.app_settings.find_one({"key": "email_status"})) or {}).get("last_error"),
+        "asaas_env": os.environ.get("ASAAS_ENV", "sandbox"),
+    }
+
+
+@api.post("/admin/drive/test")
+async def admin_drive_test(admin=Depends(require_admin)):
+    mode, _ = await _drive_mode()
+    if not mode:
+        raise HTTPException(status_code=400, detail="drive_nao_configurado")
+    res = await _drive_save({"name": "Teste", "email": "equipe"}, f"Teste INSS Fácil {now_utc().strftime('%Y-%m-%d %H%M')}.txt", "Arquivo de teste do INSS Fácil.".encode(), "text/plain")
+    if not res:
+        raise HTTPException(status_code=502, detail="drive_falhou")
+    return {"ok": True, "mode": mode, "link": res.get("link")}
+
+
+@api.get("/admin/google/connect-url")
+async def google_connect_url(req: Request, admin=Depends(require_admin)):
+    cid = os.environ.get("GOOGLE_CLIENT_ID")
+    if not cid:
+        raise HTTPException(status_code=503, detail="google_not_configured")
+    state = pysecrets.token_urlsafe(24)
+    redirect_uri = f"{_public_base(req)}/api/google/callback"
+    await db.oauth_states.insert_one({"state": state, "redirect_uri": redirect_uri, "created_at": now_utc()})
+    from urllib.parse import urlencode
+    q = urlencode({"client_id": cid, "redirect_uri": redirect_uri, "response_type": "code", "scope": GOOGLE_SCOPES, "access_type": "offline", "prompt": "consent", "state": state})
+    return {"url": f"https://accounts.google.com/o/oauth2/v2/auth?{q}"}
+
+
+@api.get("/google/callback")
+async def google_callback(code: str = "", state: str = "", error: str = ""):
+    from fastapi.responses import HTMLResponse
+    st = await db.oauth_states.find_one_and_delete({"state": state})
+    if error or not code or not st:
+        return HTMLResponse("<h2>Não foi possível conectar o Google Agenda. Tente de novo pelo app.</h2>", status_code=400)
+    async with httpx.AsyncClient(timeout=20) as hc:
+        r = await hc.post("https://oauth2.googleapis.com/token", data={
+            "code": code, "client_id": os.environ.get("GOOGLE_CLIENT_ID"), "client_secret": os.environ.get("GOOGLE_CLIENT_SECRET"),
+            "redirect_uri": st["redirect_uri"], "grant_type": "authorization_code",
+        })
+    data = r.json() if r.content else {}
+    if r.status_code != 200 or not data.get("refresh_token"):
+        logger.error("google token exchange failed: %s %s", r.status_code, str(data)[:300])
+        return HTMLResponse("<h2>Falha ao conectar. Remova o acesso do app na sua conta Google e tente de novo.</h2>", status_code=400)
+    await db.app_settings.update_one({"key": "google"}, {"$set": {"key": "google", "refresh_token": data["refresh_token"], "connected_at": now_utc()}}, upsert=True)
+    return HTMLResponse("<h2 style='font-family:sans-serif'>Google Agenda conectado com sucesso! Pode fechar esta janela e voltar ao app.</h2>")
+
+
+# ---------------------------------------------------------------- Business-hour slots (BR holidays excluded)
+WEEK_PT = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
+
+
+def _candidate_days(n: int = 7) -> list:
+    today = datetime.now(TZ).date()
+    br = pyholidays.Brazil(years=[today.year, today.year + 1])
+    out, d = [], today
+    while len(out) < n:
+        d = d + timedelta(days=1)
+        if d.weekday() < 5 and d not in br:
+            out.append(d)
+    return out
+
+
+async def _available_slots(n_days: int = 7) -> list:
+    days = _candidate_days(n_days)
+    start = datetime(days[0].year, days[0].month, days[0].day, 0, 0, tzinfo=TZ)
+    end = datetime(days[-1].year, days[-1].month, days[-1].day, 23, 59, tzinfo=TZ)
+    booked = set()
+    async for a in db.appointments.find({"scheduled_at": {"$gte": start.astimezone(timezone.utc), "$lte": end.astimezone(timezone.utc)}, "status": {"$ne": "cancelado"}}, {"_id": 0, "scheduled_at": 1}):
+        s = a["scheduled_at"]
+        if s.tzinfo is None:
+            s = s.replace(tzinfo=timezone.utc)
+        booked.add(s.astimezone(timezone.utc).replace(second=0, microsecond=0))
+    busy = []
+    g = await _google_settings()
+    if g and g.get("refresh_token"):
+        try:
+            busy = await run_in_threadpool(_gcal_busy_sync, g["refresh_token"], start, end)
+        except Exception as e:
+            logger.warning("freebusy failed: %s", e)
+    out = []
+    for d in days:
+        slots = []
+        for h in range(9, 18):  # 09:00 .. 17:00 start, meeting ends by 18:00
+            s = datetime(d.year, d.month, d.day, h, 0, tzinfo=TZ)
+            e = s + timedelta(hours=1)
+            if s.astimezone(timezone.utc) in booked:
+                continue
+            if any(s < be and e > bs for bs, be in busy):
+                continue
+            slots.append({"start": s.isoformat(), "label": f"{h:02d}:00"})
+        if slots:
+            out.append({"date": d.isoformat(), "label": f"{WEEK_PT[d.weekday()]}, {d.day:02d}/{d.month:02d}", "slots": slots})
+    return out
+
+
+@api.get("/slots")
+async def get_slots(user=Depends(get_user)):
+    return await _available_slots()
+
+
+# ---------------------------------------------------------------- Meetings (help requests + lawyer bookings)
+class HelpRequestIn(BaseModel):
+    step: str
+    slot_start: datetime
+    note: Optional[str] = None
+    lawyer_id: Optional[str] = None
+
+
+async def _client_summary(user: dict) -> str:
+    lines = [f"Cliente: {user.get('name')} | E-mail: {user.get('email')} | Tel: {user.get('phone') or '-'} | CPF: {user.get('cpf') or '-'}"]
+    t = await db.triages.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)])
+    if t:
+        lines.append(f"Benefício indicado: {BENEFIT_INFO.get(t.get('recommended_benefit') or '', 'a definir')}")
+        if t.get("ai_explanation"):
+            lines.append(f"Resumo da IA: {t['ai_explanation']}")
+        if t.get("qa"):
+            lines.append("Respostas: " + "; ".join(f"{x['q']} -> {x['a']}" for x in t["qa"][:15]))
+    adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
+    if adh:
+        lines.append(f"Adesão: {adh['percentage']}% em {adh['installments']} parcelas ({'com' if adh['with_lawyer'] else 'sem'} advogado)")
+    docs = await db.documents.find({"user_id": user["user_id"]}, {"_id": 0, "kind": 1, "detected_type": 1}).to_list(50)
+    if docs:
+        lines.append("Documentos enviados: " + ", ".join(d.get("detected_type") or d["kind"] for d in docs))
+    return "\n".join(lines)
+
+
+def _appt_out(r: dict) -> dict:
+    r = dict(r)
+    for k in ("scheduled_at", "created_at"):
+        if isinstance(r.get(k), datetime) and r[k].tzinfo is None:
+            r[k] = r[k].replace(tzinfo=timezone.utc)
+    return {k: r.get(k) for k in ["appointment_id", "user_id", "lawyer_id", "lawyer_name", "scheduled_at", "topic", "meet_link", "status", "created_at", "step", "note", "source"]}
+
+
+async def _create_meeting(user: dict, slot_start: datetime, step: str, note: Optional[str], lawyer_id: Optional[str], source: str) -> dict:
+    if slot_start.tzinfo is None:
+        slot_start = slot_start.replace(tzinfo=TZ)
+    slot_utc = slot_start.astimezone(timezone.utc).replace(second=0, microsecond=0)
+    valid = {datetime.fromisoformat(s["start"]).astimezone(timezone.utc) for d in await _available_slots() for s in d["slots"]}
+    if slot_utc not in valid:
+        raise HTTPException(status_code=409, detail="horario_indisponivel")
+    lw = None
+    if lawyer_id:
+        lw = await db.lawyers.find_one({"lawyer_id": lawyer_id}, {"_id": 0})
+        if not lw:
+            raise HTTPException(status_code=404, detail="lawyer_not_found")
     appt_id = f"apt_{uuid.uuid4().hex[:12]}"
-    meet_link = _fake_meet_link()
+    summary = await _client_summary(user)
     doc = {
         "appointment_id": appt_id,
         "user_id": user["user_id"],
-        "lawyer_id": body.lawyer_id,
-        "lawyer_name": lw["name"],
-        "scheduled_at": body.scheduled_at,
-        "topic": body.topic,
-        "meet_link": meet_link,
-        "status": "confirmado",
+        "lawyer_id": lawyer_id,
+        "lawyer_name": lw["name"] if lw else "Advogado da equipe (a definir)",
+        "scheduled_at": slot_utc,
+        "topic": f"Ajuda INSS — {step}",
+        "step": step,
+        "note": note,
+        "source": source,
+        "summary": summary,
+        "meet_link": None,
+        "google_event_id": None,
+        "status": "aguardando_advogado" if not lw else "confirmado",
         "created_at": now_utc(),
     }
+    g = await _google_settings()
+    if g and g.get("refresh_token"):
+        try:
+            desc = f"Etapa: {step}\nObservação do cliente: {note or '-'}\n\n{summary}"
+            res = await run_in_threadpool(_gcal_create_sync, g["refresh_token"], f"INSS Fácil: {user.get('name')} — {step}", desc, slot_utc, [user.get("email"), (lw or {}).get("email")], appt_id)
+            doc["google_event_id"] = res["event_id"]
+            doc["meet_link"] = res.get("meet_url")
+        except Exception as e:
+            logger.error("gcal create failed: %s", e)
     await db.appointments.insert_one(doc)
-    return AppointmentOut(**{k: doc[k] for k in ["appointment_id", "lawyer_id", "lawyer_name", "scheduled_at", "topic", "meet_link", "status", "created_at"]})
+    asyncio.create_task(_after_new_request(dict(doc), user))
+    _emit_bg("help_request.created", {**_appt_out(doc), "client": {"name": user.get("name"), "email": user.get("email"), "phone": user.get("phone")}, "summary": doc.get("summary")})
+    return _appt_out(doc)
 
 
-@api.get("/appointments", response_model=List[AppointmentOut])
+@api.post("/help-requests")
+async def create_help_request(body: HelpRequestIn, user=Depends(get_user)):
+    return await _create_meeting(user, body.slot_start, body.step, body.note, body.lawyer_id, "help")
+
+
+@api.post("/appointments")
+async def create_appointment(body: AppointmentIn, user=Depends(get_user)):
+    return await _create_meeting(user, body.scheduled_at, body.topic or "Consulta", None, body.lawyer_id, "lawyer")
+
+
+@api.get("/appointments")
 async def list_appointments(user=Depends(get_user)):
-    cur = db.appointments.find({"user_id": user["user_id"]}, {"_id": 0}).sort("scheduled_at", ASCENDING)
-    rows = await cur.to_list(50)
-    return [AppointmentOut(**{k: r[k] for k in ["appointment_id", "lawyer_id", "lawyer_name", "scheduled_at", "topic", "meet_link", "status", "created_at"]}) for r in rows]
+    rows = await db.appointments.find({"user_id": user["user_id"]}, {"_id": 0}).sort("scheduled_at", ASCENDING).to_list(50)
+    return [_appt_out(r) for r in rows]
+
+
+# ---------------------------------------------------------------- Admin panel
+class AssignIn(BaseModel):
+    lawyer_id: str
+
+
+class LawyerIn(BaseModel):
+    name: str
+    email: EmailStr
+    specialty: str
+    oab: str
+    bio: Optional[str] = ""
+    photo_url: Optional[str] = None
+
+
+@api.get("/admin/requests")
+async def admin_requests(admin=Depends(require_admin)):
+    rows = await db.appointments.find({}, {"_id": 0}).sort("scheduled_at", ASCENDING).to_list(300)
+    out = []
+    for r in rows:
+        u = await db.users.find_one({"user_id": r["user_id"]}, {"_id": 0, "name": 1, "email": 1, "phone": 1})
+        o = _appt_out(r)
+        o["summary"] = r.get("summary")
+        o["client"] = u
+        out.append(o)
+    return out
+
+
+@api.post("/admin/appointments/{appt_id}/assign")
+async def admin_assign(appt_id: str, body: AssignIn, admin=Depends(require_admin)):
+    r = await db.appointments.find_one({"appointment_id": appt_id}, {"_id": 0})
+    if not r:
+        raise HTTPException(status_code=404, detail="not_found")
+    lw = await db.lawyers.find_one({"lawyer_id": body.lawyer_id}, {"_id": 0})
+    if not lw:
+        raise HTTPException(status_code=404, detail="lawyer_not_found")
+    upd = {"lawyer_id": lw["lawyer_id"], "lawyer_name": lw["name"], "status": "confirmado"}
+    g = await _google_settings()
+    if g and g.get("refresh_token") and r.get("google_event_id") and lw.get("email"):
+        try:
+            res = await run_in_threadpool(_gcal_add_attendee_sync, g["refresh_token"], r["google_event_id"], lw["email"], f"Advogado responsável: {lw['name']} ({lw['oab']})")
+            if res.get("meet_url"):
+                upd["meet_link"] = res["meet_url"]
+        except Exception as e:
+            logger.error("gcal patch failed: %s", e)
+    await db.appointments.update_one({"appointment_id": appt_id}, {"$set": upd})
+    r.update(upd)
+    return _appt_out(r)
+
+
+@api.post("/admin/lawyers", response_model=LawyerOut)
+async def admin_add_lawyer(body: LawyerIn, admin=Depends(require_admin)):
+    doc = {
+        "lawyer_id": f"lw_{uuid.uuid4().hex[:10]}",
+        "name": body.name.strip(),
+        "email": body.email.lower(),
+        "specialty": body.specialty.strip(),
+        "oab": body.oab.strip(),
+        "bio": body.bio or "",
+        "photo_url": body.photo_url or "https://images.unsplash.com/photo-1589829545856-d10d557cf95f?w=400",
+        "rating": 5.0,
+        "reviews_count": 0,
+        "price_consultation": 0.0,
+    }
+    await db.lawyers.insert_one(doc)
+    return LawyerOut(**doc)
+
+
+@api.get("/admin/clients")
+async def admin_clients(admin=Depends(require_admin)):
+    out = []
+    async for u in db.users.find({"role": {"$ne": "admin"}}, {"_id": 0, "password_hash": 0}).sort("created_at", DESCENDING).limit(300):
+        t = await db.triages.find_one({"user_id": u["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)])
+        adh = await db.adhesions.find_one({"user_id": u["user_id"]}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
+        bill = await db.billings.find_one({"user_id": u["user_id"]}, {"_id": 0})
+        ndocs = await db.documents.count_documents({"user_id": u["user_id"]})
+        out.append({
+            "user_id": u["user_id"], "name": u.get("name"), "email": u.get("email"), "cpf": u.get("cpf"), "phone": u.get("phone"),
+            "benefit_name": BENEFIT_INFO.get((t or {}).get("recommended_benefit") or "", None),
+            "adhesion": {"percentage": adh["percentage"], "with_lawyer": adh["with_lawyer"]} if adh else None,
+            "billing_status": (bill or {}).get("status"), "documents": ndocs,
+        })
+    return out
+
+
+# ---------------------------------------------------------------- Asaas billing
+def _asaas_base() -> str:
+    return "https://api.asaas.com/v3" if os.environ.get("ASAAS_ENV", "sandbox") == "production" else "https://api-sandbox.asaas.com/v3"
+
+
+async def _asaas(method: str, path: str, body: Optional[dict] = None, params: Optional[dict] = None) -> dict:
+    key = os.environ.get("ASAAS_API_KEY")
+    if not key:
+        raise HTTPException(status_code=503, detail="asaas_not_configured")
+    async with httpx.AsyncClient(timeout=30) as hc:
+        r = await hc.request(method, _asaas_base() + path, json=body, params=params, headers={"access_token": key, "Content-Type": "application/json", "User-Agent": "inss-facil/1.0"})
+    if r.is_error:
+        logger.error("asaas %s %s -> %s %s", method, path, r.status_code, r.text[:400])
+        detail = "asaas_error"
+        try:
+            detail = r.json().get("errors", [{}])[0].get("description") or detail
+        except Exception:
+            pass
+        raise HTTPException(status_code=502, detail=detail)
+    return r.json() if r.content else {}
+
+
+class ApproveIn(BaseModel):
+    retroativo_value: float = Field(gt=0)
+
+
+def _payment_row(p: dict) -> dict:
+    return {
+        "asaas_payment_id": p["id"], "installment_number": p.get("installmentNumber"), "value": p.get("value"),
+        "due_date": p.get("dueDate"), "status": p.get("status"), "invoice_url": p.get("invoiceUrl"), "bank_slip_url": p.get("bankSlipUrl"),
+    }
+
+
+@api.post("/admin/clients/{user_id}/approve")
+async def admin_approve_benefit(user_id: str, body: ApproveIn, admin=Depends(require_admin)):
+    """Benefício deferido e valor recebido pelo cliente → gera 12 boletos no Asaas."""
+    if not os.environ.get("ASAAS_API_KEY"):
+        raise HTTPException(status_code=503, detail="asaas_not_configured")
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    if not u:
+        raise HTTPException(status_code=404, detail="not_found")
+    if not u.get("cpf"):
+        raise HTTPException(status_code=400, detail="cliente_sem_cpf")
+    adh = await db.adhesions.find_one({"user_id": user_id}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
+    if not adh:
+        raise HTTPException(status_code=400, detail="cliente_sem_adesao")
+    existing = await db.billings.find_one({"user_id": user_id}, {"_id": 0})
+    if existing and existing.get("asaas_installment_id"):
+        return existing
+    lock = await db.billings.find_one_and_update(
+        {"user_id": user_id, "status": {"$ne": "criando"}, "asaas_installment_id": None},
+        {"$set": {"user_id": user_id, "status": "criando", "asaas_installment_id": None}},
+        upsert=True, return_document=True,
+    ) if not existing else await db.billings.find_one_and_update({"user_id": user_id, "status": {"$ne": "criando"}}, {"$set": {"status": "criando"}})
+    if lock is None:
+        raise HTTPException(status_code=409, detail="em_processamento")
+    try:
+        found = await _asaas("GET", "/customers", params={"cpfCnpj": u["cpf"]})
+        if found.get("data"):
+            customer_id = found["data"][0]["id"]
+        else:
+            customer_id = (await _asaas("POST", "/customers", {"name": u["name"], "cpfCnpj": u["cpf"], "email": u["email"], "mobilePhone": u.get("phone") or None, "externalReference": user_id}))["id"]
+        total = round(body.retroativo_value * adh["percentage"] / 100, 2)
+        first_due = (datetime.now(TZ).date() + timedelta(days=10)).isoformat()
+        pay = await _asaas("POST", "/payments", {
+            "customer": customer_id, "billingType": "BOLETO", "installmentCount": adh["installments"], "totalValue": total,
+            "dueDate": first_due, "description": f"Honorários INSS Fácil ({adh['percentage']}% do retroativo)", "externalReference": user_id,
+        })
+        inst_id = pay["installment"]
+        allp = await _asaas("GET", f"/installments/{inst_id}/payments")
+        rows = [_payment_row(p) for p in allp.get("data", [])]
+        rows.sort(key=lambda x: x.get("installment_number") or 0)
+        doc = {
+            "user_id": user_id, "status": "boletos_gerados", "asaas_customer_id": customer_id, "asaas_installment_id": inst_id,
+            "retroativo_value": body.retroativo_value, "percentage": adh["percentage"], "total": total, "installments": adh["installments"],
+            "payments": rows, "created_at": now_utc(),
+        }
+        await db.billings.update_one({"user_id": user_id}, {"$set": doc}, upsert=True)
+        return doc
+    except Exception:
+        await db.billings.update_one({"user_id": user_id, "asaas_installment_id": None}, {"$set": {"status": "erro"}})
+        raise
+
+
+@api.get("/billing")
+async def my_billing(user=Depends(get_user)):
+    b = await db.billings.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    return b if b and b.get("asaas_installment_id") else None
+
+
+@api.get("/billing/{payment_id}/pix")
+async def my_pix(payment_id: str, user=Depends(get_user)):
+    b = await db.billings.find_one({"user_id": user["user_id"], "payments.asaas_payment_id": payment_id}, {"_id": 0})
+    if not b:
+        raise HTTPException(status_code=404, detail="not_found")
+    r = await _asaas("GET", f"/payments/{payment_id}/pixQrCode")
+    return {"payload": r.get("payload"), "encodedImage": r.get("encodedImage"), "expirationDate": r.get("expirationDate")}
+
+
+@api.post("/webhooks/asaas")
+async def asaas_webhook(req: Request):
+    if req.headers.get("asaas-access-token") != os.environ.get("ASAAS_WEBHOOK_TOKEN"):
+        raise HTTPException(status_code=401, detail="invalid_token")
+    ev = await req.json()
+    ev_id = ev.get("id")
+    if not ev_id:
+        raise HTTPException(status_code=400, detail="missing_id")
+    try:
+        await db.asaas_events.insert_one({"event_id": ev_id, "received_at": now_utc()})
+    except Exception:
+        return {"ok": True}
+    p = ev.get("payment") or {}
+    if p.get("id"):
+        await db.billings.update_one({"payments.asaas_payment_id": p["id"]}, {"$set": {"payments.$.status": p.get("status")}})
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- AI yes/no triage (quiz)
+QUIZ_PROMPT = (
+    "Você está identificando qual benefício do INSS o cliente deve pedir. O cliente é idoso e tem baixa escolaridade. "
+    "Faça UMA pergunta por vez, curta, que possa ser respondida SOMENTE com SIM ou NÃO. Nunca faça perguntas com 'ou' entre opções, nem perguntas abertas (quanto, qual, quando). Use palavras muito simples. "
+    "Benefícios possíveis: auxilio_doenca, auxilio_acidente, aposentadoria_invalidez, bpc, pensao_morte, aposentadoria_idade, "
+    "aposentadoria_tempo, aposentadoria_especial, aposentadoria_pcd, aposentadoria_professor, aposentadoria_rural. "
+    "Quando uma foto de documento ajudar muito a confirmar (ex.: laudo médico, certidão de óbito, carteira de trabalho, CNIS, comprovante de deficiência), "
+    "peça a foto. Peça no máximo 2 fotos. Depois de no máximo 10 perguntas, dê o resultado.\n"
+    "Responda SOMENTE com JSON válido, sem markdown, em um destes formatos:\n"
+    '{"tipo":"pergunta","texto":"...","ajuda":"explicação curta opcional"}\n'
+    '{"tipo":"foto","texto":"Tire uma foto do seu ...","documento":"laudo|rg|cpf|cnis|comprovante|outros"}\n'
+    '{"tipo":"resultado","benefit_key":"...","benefit_name":"...","explicacao":"2 ou 3 frases simples","documentos":["..."],"proximos_passos":["..."]}'
+)
+
+
+class QuizAnswerIn(BaseModel):
+    answer: str  # sim | nao | nao_sei | foto | pular_foto
+    doc_id: Optional[str] = None
+
+
+def _parse_json(raw: str) -> dict:
+    m = re.search(r"\{[\s\S]*\}", raw or "")
+    try:
+        return json.loads(m.group(0) if m else raw)
+    except Exception:
+        return {"tipo": "pergunta", "texto": "Desculpe, pode repetir? Você tem alguma doença que te impede de trabalhar?"}
+
+
+
+async def _llm_send(system: str, text: str) -> str:
+    """Envia para a IA principal (config ai_provider) e usa a outra como reserva automática."""
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    cfg = await _get_config()
+    order = [("openai", "gpt-5.2"), ("anthropic", "claude-sonnet-5")] if cfg.get("ai_provider") == "gpt" else [("anthropic", "claude-sonnet-5"), ("openai", "gpt-5.2")]
+    last = None
+    for prov, model in order:
+        try:
+            chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"llm_{uuid.uuid4().hex[:8]}", system_message=system).with_model(prov, model)
+            resp = await chat.send_message(UserMessage(text=text))
+            out = resp.text if hasattr(resp, "text") else str(resp)
+            if out and out.strip():
+                return out
+        except Exception as e:
+            last = e
+            logger.warning("llm %s failed: %s", prov, e)
+    raise RuntimeError(f"all_llms_failed: {last}")
+
+
+@api.post("/admin/ai/test")
+async def admin_ai_test(admin=Depends(require_admin)):
+    out = {}
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    for prov, model in [("anthropic", "claude-sonnet-5"), ("openai", "gpt-5.2")]:
+        try:
+            r = await LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"t_{uuid.uuid4().hex[:6]}", system_message="Responda só OK").with_model(prov, model).send_message(UserMessage(text="teste"))
+            out[prov] = "ok" if (r.text if hasattr(r, "text") else str(r)) else "vazio"
+        except Exception as e:
+            out[prov] = f"erro: {str(e)[:80]}"
+    return out
+
+
+async def _quiz_next(history: list) -> dict:
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    convo = "\n".join(f"{i+1}. {h['q']} => {h['a']}" for i, h in enumerate(history)) or "(nenhuma ainda — comece)"
+    step = _parse_json(await _llm_send(QUIZ_PROMPT, f"Perguntas e respostas até agora:\n{convo}\n\nQual o próximo passo? (JSON)"))
+    if len(history) >= 14 and step.get("tipo") != "resultado":
+        step = {"tipo": "resultado", "benefit_key": "indefinido", "benefit_name": "Precisamos conversar melhor", "explicacao": "Com as respostas não deu para ter certeza. Nossa equipe pode te ajudar.", "documentos": [], "proximos_passos": []}
+    return step
+
+
+@api.post("/ai/quiz/start")
+async def quiz_start(user=Depends(get_user)):
+    try:
+        step = await _quiz_next([])
+    except Exception as e:
+        logger.error("quiz start: %s", e)
+        raise HTTPException(status_code=500, detail="ai_failed")
+    quiz_id = f"qz_{uuid.uuid4().hex[:12]}"
+    await db.quizzes.insert_one({"quiz_id": quiz_id, "user_id": user["user_id"], "history": [], "current": step, "created_at": now_utc()})
+    return {"quiz_id": quiz_id, "step": step, "count": 0}
+
+
+@api.post("/ai/quiz/{quiz_id}/answer")
+async def quiz_answer(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)):
+    qz = await db.quizzes.find_one({"quiz_id": quiz_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not qz:
+        raise HTTPException(status_code=404, detail="not_found")
+    cur = qz.get("current") or {}
+    if cur.get("tipo") == "resultado":
+        return {"quiz_id": quiz_id, "step": cur, "count": len(qz["history"])}
+    labels = {"sim": "Sim", "nao": "Não", "nao_sei": "Não sei", "pular_foto": "Não tenho esse documento agora"}
+    a = labels.get(body.answer, body.answer)
+    if body.answer == "foto" and body.doc_id:
+        d = await db.documents.find_one({"doc_id": body.doc_id, "user_id": user["user_id"]}, {"_id": 0})
+        a = f"Enviou foto. Leitura da IA: {(d or {}).get('analysis') or 'não foi possível ler'}"
+    history = qz["history"] + [{"q": cur.get("texto", ""), "a": a}]
+    try:
+        step = await _quiz_next(history)
+    except Exception as e:
+        logger.error("quiz answer: %s", e)
+        raise HTTPException(status_code=500, detail="ai_failed")
+    await db.quizzes.update_one({"quiz_id": quiz_id}, {"$set": {"history": history, "current": step}})
+    if step.get("tipo") == "resultado":
+        _emit_bg("quiz.result", {"user_id": user["user_id"], "benefit_key": step.get("benefit_key"), "benefit_name": step.get("benefit_name")})
+        key = step.get("benefit_key") if step.get("benefit_key") in BENEFIT_INFO else None
+        await db.triages.insert_one({
+            "triage_id": f"tri_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], "answers": {"quiz_id": quiz_id},
+            "qa": history, "recommended_benefit": key, "ai_explanation": step.get("explicacao"), "ai_result": step, "created_at": now_utc(),
+        })
+    return {"quiz_id": quiz_id, "step": step, "count": len(history)}
+
+
+
+# ---------------------------------------------------------------- App config (editable by admin)
+DEFAULT_CONFIG = {
+    "fee_self_pct": 15,
+    "fee_lawyer_pct": 30,
+    "installments": 12,
+    "welcome_title": "Falar com o atendente",
+    "welcome_text": "Toque, fale o que está acontecendo e nós te ajudamos",
+    "support_phone": "",
+    "notify_email": "",
+    "ai_provider": "claude",
+    "office_name": "",
+    "office_lawyer_name": "",
+    "office_oab": "",
+    "office_address": "",
+    "crm_webhook_url": "",
+    "attendant_webhook_url": "",
+    "webhook_secret": "",
+    "drive_folder_id": "",
+    "help_message": "Todas as suas informações e documentos serão encaminhados para um advogado da nossa equipe. Ele vai entrar em contato com você no dia e horário que você escolher, pelo Google Meet.",
+    "govbr_steps": [
+        {"title": "Baixe o app Meu INSS", "text": "Procure 'Meu INSS' na loja do seu celular (Play Store ou App Store) e instale. É grátis."},
+        {"title": "Entre com a conta gov.br", "text": "Toque em 'Entrar com gov.br'. Digite seu CPF e toque em 'Continuar'."},
+        {"title": "Não tem senha? Crie uma", "text": "Toque em 'Criar conta gov.br'. Responda as perguntas ou use o reconhecimento do rosto (selfie)."},
+        {"title": "Aumente o nível da conta", "text": "Para pedir benefícios, sua conta precisa ser Prata ou Ouro. Use o app gov.br e faça a validação facial."},
+        {"title": "Escolha o pedido certo", "text": "No Meu INSS, toque em 'Pedir benefício' e procure o nome do benefício que o app indicou para você."},
+        {"title": "Anexe os documentos", "text": "Toque em 'Anexar' e escolha as fotos dos documentos que você já separou aqui no app."},
+        {"title": "Acompanhe o pedido", "text": "Em 'Consultar pedidos' você vê se foi aprovado ou se o INSS pediu mais documentos."},
+    ],
+}
+
+
+async def _get_config() -> dict:
+    c = await db.app_settings.find_one({"key": "config"}, {"_id": 0, "key": 0}) or {}
+    return {**DEFAULT_CONFIG, **c}
+
+
+PRIVATE_CONFIG_KEYS = ("crm_webhook_url", "attendant_webhook_url", "webhook_secret", "notify_email", "drive_folder_id")
+
+
+@api.get("/config")
+async def public_config():
+    c = await _get_config()
+    return {k: v for k, v in c.items() if k not in PRIVATE_CONFIG_KEYS}
+
+
+@api.get("/admin/config")
+async def admin_get_config(admin=Depends(require_admin)):
+    return await _get_config()
+
+
+@api.put("/admin/config")
+async def admin_update_config(body: dict, admin=Depends(require_admin)):
+    allowed = {k: v for k, v in body.items() if k in DEFAULT_CONFIG}
+    if "ai_provider" in allowed and allowed["ai_provider"] not in ("claude", "gpt"):
+        raise HTTPException(status_code=400, detail="ai_provider_invalido")
+    for k in ("fee_self_pct", "fee_lawyer_pct", "installments"):
+        if k in allowed:
+            try:
+                allowed[k] = int(allowed[k])
+            except Exception:
+                raise HTTPException(status_code=400, detail=f"{k}_invalido")
+            if not (1 <= allowed[k] <= 100):
+                raise HTTPException(status_code=400, detail=f"{k}_invalido")
+    if "drive_folder_id" in allowed:
+        m = re.search(r"folders/([A-Za-z0-9_-]+)", str(allowed["drive_folder_id"] or ""))
+        allowed["drive_folder_id"] = m.group(1) if m else re.sub(r"[^A-Za-z0-9_-]", "", str(allowed["drive_folder_id"] or ""))
+    if "govbr_steps" in allowed and not isinstance(allowed["govbr_steps"], list):
+        raise HTTPException(status_code=400, detail="govbr_steps_invalido")
+    await db.app_settings.update_one({"key": "config"}, {"$set": {"key": "config", **allowed}}, upsert=True)
+    return await _get_config()
+
+
+class LawyerUpdateIn(BaseModel):
+    name: Optional[str] = None
+    email: Optional[EmailStr] = None
+    specialty: Optional[str] = None
+    oab: Optional[str] = None
+    bio: Optional[str] = None
+    photo_url: Optional[str] = None
+
+
+@api.put("/admin/lawyers/{lawyer_id}", response_model=LawyerOut)
+async def admin_update_lawyer(lawyer_id: str, body: LawyerUpdateIn, admin=Depends(require_admin)):
+    upd = {k: v for k, v in body.dict(exclude_none=True).items()}
+    if upd:
+        await db.lawyers.update_one({"lawyer_id": lawyer_id}, {"$set": upd})
+    r = await db.lawyers.find_one({"lawyer_id": lawyer_id}, {"_id": 0})
+    if not r:
+        raise HTTPException(status_code=404, detail="not_found")
+    return LawyerOut(**r)
+
+
+@api.delete("/admin/lawyers/{lawyer_id}")
+async def admin_delete_lawyer(lawyer_id: str, admin=Depends(require_admin)):
+    res = await db.lawyers.delete_one({"lawyer_id": lawyer_id})
+    if not res.deleted_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    await db.app_settings.update_one({"key": "deleted_lawyers"}, {"$addToSet": {"ids": lawyer_id}}, upsert=True)
+    return {"ok": True}
+
+
+class ClientUpdateIn(BaseModel):
+    name: Optional[str] = None
+    cpf: Optional[str] = None
+    phone: Optional[str] = None
+    role: Optional[str] = None
+
+
+@api.put("/admin/clients/{user_id}")
+async def admin_update_client(user_id: str, body: ClientUpdateIn, admin=Depends(require_admin)):
+    upd = {}
+    if body.name:
+        upd["name"] = body.name.strip()
+    if body.cpf is not None:
+        cpf = re.sub(r"\D", "", body.cpf)
+        if cpf and len(cpf) != 11:
+            raise HTTPException(status_code=400, detail="cpf_invalido")
+        upd["cpf"] = cpf
+    if body.phone is not None:
+        upd["phone"] = re.sub(r"\D", "", body.phone)
+    if body.role == "user":
+        target = await db.users.find_one({"user_id": user_id}, {"_id": 0, "role": 1})
+        if (target or {}).get("role") == "admin" and await db.users.count_documents({"role": "admin"}) <= 1:
+            raise HTTPException(status_code=400, detail="ultimo_admin")
+    if body.role in ("user", "admin"):
+        upd["role"] = body.role
+    res = await db.users.update_one({"user_id": user_id}, {"$set": upd}) if upd else None
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "password_hash": 0})
+    if not u:
+        raise HTTPException(status_code=404, detail="not_found")
+    return u
+
+
+@api.get("/admin/clients/{user_id}")
+async def admin_client_detail(user_id: str, admin=Depends(require_admin)):
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "password_hash": 0})
+    if not u:
+        raise HTTPException(status_code=404, detail="not_found")
+    docs = await db.documents.find({"user_id": user_id}, {"_id": 0}).sort("created_at", DESCENDING).to_list(100)
+    appts = await db.appointments.find({"user_id": user_id}, {"_id": 0}).sort("scheduled_at", DESCENDING).to_list(50)
+    adh = await db.adhesions.find_one({"user_id": user_id}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
+    bill = await db.billings.find_one({"user_id": user_id}, {"_id": 0})
+    return {"user": u, "summary": await _client_summary(u), "documents": docs, "appointments": [_appt_out(a) for a in appts], "adhesion": adh, "billing": bill}
+
+
+@api.get("/admin/files/{doc_id}")
+async def admin_download(doc_id: str, admin=Depends(require_admin)):
+    doc = await db.documents.find_one({"doc_id": doc_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="not_found")
+    content, ctype = await run_in_threadpool(_get_object_sync, doc["storage_path"])
+    return Response(content=content, media_type=ctype)
+
+
+class StatusIn(BaseModel):
+    status: str
+
+
+@api.post("/admin/appointments/{appt_id}/status")
+async def admin_appt_status(appt_id: str, body: StatusIn, admin=Depends(require_admin)):
+    if body.status not in ("aguardando_advogado", "confirmado", "concluido", "cancelado"):
+        raise HTTPException(status_code=400, detail="status_invalido")
+    res = await db.appointments.update_one({"appointment_id": appt_id}, {"$set": {"status": body.status}})
+    if not res.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True, "status": body.status}
+
+
+
+# ---------------------------------------------------------------- Outbound webhooks (CRM / IA de atendimento)
+import hmac as _hmac
+import hashlib as _hashlib
+
+
+async def _emit(event: str, payload: dict):
+    try:
+        cfg = await _get_config()
+        urls = [u for u in [cfg.get("crm_webhook_url"), cfg.get("attendant_webhook_url")] if u and str(u).startswith("https://")]
+        if not urls:
+            return
+        body = json.dumps({"event": event, "at": now_utc().isoformat(), "data": payload}, default=str, ensure_ascii=False).encode()
+        sig = _hmac.new((cfg.get("webhook_secret") or "").encode(), body, _hashlib.sha256).hexdigest()
+        async with httpx.AsyncClient(timeout=15) as hc:
+            for u in urls:
+                try:
+                    await hc.post(u, content=body, headers={"Content-Type": "application/json", "X-INSS-Facil-Event": event, "X-INSS-Facil-Signature": sig})
+                except Exception as e:
+                    logger.warning("webhook %s failed: %s", u, e)
+    except Exception as e:
+        logger.warning("emit failed: %s", e)
+
+
+def _emit_bg(event: str, payload: dict):
+    asyncio.create_task(_emit(event, payload))
+
+
+@api.post("/admin/integrations/test-webhook")
+async def admin_test_webhook(admin=Depends(require_admin)):
+    cfg = await _get_config()
+    urls = [u for u in [cfg.get("crm_webhook_url"), cfg.get("attendant_webhook_url")] if u]
+    if not urls or not all(str(u).startswith("https://") for u in urls):
+        raise HTTPException(status_code=400, detail="webhook_url_invalida")
+    results = []
+    async with httpx.AsyncClient(timeout=15) as hc:
+        for u in urls:
+            try:
+                r = await hc.post(u, json={"event": "test.ping", "data": {"message": "Teste do INSS Fácil"}})
+                results.append({"url": u, "status": r.status_code})
+            except Exception as e:
+                results.append({"url": u, "status": 0, "error": str(e)[:100]})
+    if not all(200 <= x["status"] < 300 for x in results):
+        raise HTTPException(status_code=502, detail="webhook_falhou")
+    return {"ok": True, "results": results}
+
+
+# ---------------------------------------------------------------- gov.br credentials (encrypted)
+from cryptography.fernet import Fernet as _Fernet
+
+
+def _fernet():
+    return _Fernet(os.environ["GOV_CRED_KEY"].encode())
+
+
+class GovCredIn(BaseModel):
+    login: str
+    password: str = Field(min_length=1)
+    has_2fa: bool = False
+    consent: bool
+
+
+@api.post("/gov-credentials")
+async def save_gov_credentials(body: GovCredIn, user=Depends(get_user)):
+    if not body.consent:
+        raise HTTPException(status_code=400, detail="consentimento_obrigatorio")
+    login = body.login.strip()
+    await db.gov_credentials.update_one({"user_id": user["user_id"]}, {"$set": {
+        "user_id": user["user_id"], "login": login, "password_enc": _fernet().encrypt(body.password.encode()).decode(),
+        "has_2fa": body.has_2fa, "consent_at": now_utc(), "updated_at": now_utc(),
+    }}, upsert=True)
+    note = (f"Acesso gov.br do cliente\nLogin (CPF): {login}\nVerificação em duas etapas: {'SIM - ligar para o cliente pedir o código' if body.has_2fa else 'não'}\n"
+            f"Senha: guardada com criptografia no Painel da equipe (Clientes > {user.get('name')} > Ver acesso gov.br).\nAtualizado em: {now_utc().astimezone(TZ).strftime('%d/%m/%Y %H:%M')}")
+    asyncio.create_task(_drive_save(user, "Acesso gov.br.txt", note.encode("utf-8"), "text/plain"))
+    _emit_bg("govbr.credentials_saved", {"user_id": user["user_id"], "has_2fa": body.has_2fa})
+    return {"saved": True, "login": login, "has_2fa": body.has_2fa}
+
+
+@api.get("/gov-credentials")
+async def get_gov_credentials(user=Depends(get_user)):
+    c = await db.gov_credentials.find_one({"user_id": user["user_id"]}, {"_id": 0, "password_enc": 0})
+    return {"saved": bool(c), "login": (c or {}).get("login"), "has_2fa": (c or {}).get("has_2fa", False)}
+
+
+@api.get("/admin/clients/{user_id}/gov-credentials")
+async def admin_gov_credentials(user_id: str, admin=Depends(require_admin)):
+    c = await db.gov_credentials.find_one({"user_id": user_id}, {"_id": 0})
+    if not c:
+        raise HTTPException(status_code=404, detail="not_found")
+    await db.audit_log.insert_one({"action": "view_gov_credentials", "admin": admin["email"], "user_id": user_id, "at": now_utc()})
+    return {"login": c["login"], "password": _fernet().decrypt(c["password_enc"].encode()).decode(), "has_2fa": c.get("has_2fa", False)}
+
+
+# ---------------------------------------------------------------- Legal documents (IN PRES/INSS 128/2022)
+def _blank(v: Optional[str], n: int = 30) -> str:
+    return v.strip() if v and str(v).strip() else "_" * n
+
+
+def _fmt_cpf(c: Optional[str]) -> str:
+    c = re.sub(r"\D", "", c or "")
+    return f"{c[:3]}.{c[3:6]}.{c[6:9]}-{c[9:]}" if len(c) == 11 else _blank(None, 14)
+
+
+def _legal_texts(u: dict, cfg: dict, benefit: str) -> list:
+    city_date = f"{_blank(u.get('cidade'), 20)}, {datetime.now(TZ).strftime('%d/%m/%Y')}"
+    outorgante = (f"{_blank(u.get('name'))}, {_blank(u.get('nacionalidade') or 'brasileiro(a)', 12)}, {_blank(u.get('estado_civil'), 12)}, "
+                  f"{_blank(u.get('profissao'), 15)}, portador(a) do RG nº {_blank(u.get('rg'), 12)}, inscrito(a) no CPF sob o nº {_fmt_cpf(u.get('cpf'))}, "
+                  f"residente e domiciliado(a) em {_blank(u.get('endereco'), 40)}")
+    outorgado = (f"{_blank(cfg.get('office_lawyer_name'))}, advogado(a) inscrito(a) na {_blank(cfg.get('office_oab'), 15)}, "
+                 f"com escritório em {_blank(cfg.get('office_address'), 40)}" + (f" ({cfg.get('office_name')})" if cfg.get("office_name") else ""))
+    return [
+        ("procuracao", "PROCURAÇÃO", [
+            f"OUTORGANTE: {outorgante}.",
+            f"OUTORGADO(A): {outorgado}.",
+            f"PODERES: por este instrumento, o(a) OUTORGANTE nomeia o(a) OUTORGADO(A) seu(sua) procurador(a) para representá-lo(a) perante o Instituto Nacional do Seguro Social – INSS, "
+            f"em todas as suas unidades e canais de atendimento, inclusive o Meu INSS, com poderes para requerer benefícios (especialmente: {benefit}), "
+            f"apresentar e retirar documentos, prestar declarações, acompanhar processos, agendar e acompanhar perícias e avaliações, tomar ciência de decisões, "
+            f"interpor recursos administrativos ao Conselho de Recursos da Previdência Social, solicitar cópias de processos, CNIS e demais informações previdenciárias, "
+            f"cumprir exigências e praticar todos os atos necessários ao bom andamento do requerimento, nos termos da Instrução Normativa PRES/INSS nº 128/2022 e da legislação aplicável. "
+            f"Também confere os poderes da cláusula ad judicia et extra para o foro em geral.",
+            "Esta procuração não confere poderes para receber valores do benefício em nome do(a) OUTORGANTE.",
+            city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – OUTORGANTE",
+        ]),
+        ("termo_representacao", "TERMO DE REPRESENTAÇÃO E AUTORIZAÇÃO DE ACESSO A INFORMAÇÕES PREVIDENCIÁRIAS", [
+            f"Eu, {outorgante}, autorizo o(a) representante {outorgado} a me representar perante o INSS e a ter acesso às minhas informações previdenciárias "
+            f"(CNIS, processos administrativos, laudos periciais e demais dados), exclusivamente para fins do requerimento de {benefit} e eventuais recursos.",
+            "Declaro estar ciente de que posso revogar esta autorização a qualquer momento e de que a responsabilidade pelas informações prestadas é minha.",
+            "Declaro, sob as penas da lei, que as informações e documentos apresentados são verdadeiros.",
+            city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Requerente",
+            "", "_________________________________________", f"{_blank(cfg.get('office_lawyer_name'))} – Representante",
+        ]),
+        ("declaracao", "DECLARAÇÃO DE CIÊNCIA E CONTRATAÇÃO DE APOIO JURÍDICO", [
+            f"Eu, {outorgante}, declaro que contratei o apoio jurídico do INSS Fácil para o requerimento de {benefit}.",
+            f"Os honorários correspondem a {cfg.get('fee_lawyer_pct')}% do valor retroativo efetivamente recebido, pagos em {cfg.get('installments')} parcelas, "
+            "devidos somente em caso de deferimento do benefício e efetivo recebimento dos valores.",
+            "Estou ciente de que, havendo necessidade de recurso administrativo ou ação judicial, o apoio jurídico é obrigatório.",
+            city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Contratante",
+        ]),
+    ]
+
+
+def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None) -> bytes:
+    from io import BytesIO
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
+    buf = BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=56, rightMargin=56, topMargin=56, bottomMargin=56, title=title)
+    ss = getSampleStyleSheet()
+    body = ParagraphStyle("b", parent=ss["Normal"], fontSize=11.5, leading=17, alignment=4)
+    story = [Paragraph(f"<b>{_esc(title)}</b>", ParagraphStyle("t", parent=ss["Title"], fontSize=14)), Spacer(1, 14)]
+    for p in paragraphs:
+        story += [Paragraph(_esc(p) if p else "&nbsp;", body), Spacer(1, 8)]
+    if sig:
+        from reportlab.platypus import Image as RLImage, Table, TableStyle
+        from reportlab.lib import colors as rlc
+        small = ParagraphStyle("s", parent=ss["Normal"], fontSize=9, leading=13)
+        info = Paragraph(
+            f"<b>ASSINADO ELETRONICAMENTE</b> (Lei nº 14.063/2020 e MP 2.200-2/2001, art. 10, §2º)<br/>"
+            f"Signatário: {_esc(sig['name'])} – CPF {_esc(sig['cpf'])} – {_esc(sig.get('email') or '')}<br/>"
+            f"Data/hora: {_esc(sig['when'])} – IP: {_esc(sig['ip'])}<br/>"
+            f"Código de verificação: {_esc(sig['code'])}<br/>Hash SHA-256 do documento original: {_esc(sig['hash'])}<br/>"
+            f"Identificação por selfie capturada no aplicativo INSS Fácil.", small)
+        img = RLImage(BytesIO(sig["selfie"]), width=80, height=100, kind="proportional")
+        t = Table([[img, info]], colWidths=[90, 390])
+        t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.8, rlc.HexColor("#1F3A68")), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("BACKGROUND", (0, 0), (-1, -1), rlc.HexColor("#F2F6F9"))]))
+        story += [Spacer(1, 16), t]
+    doc.build(story)
+    return buf.getvalue()
+
+
+async def _generate_legal_docs(user: dict) -> list:
+    cfg = await _get_config()
+    t = await db.triages.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)])
+    benefit = BENEFIT_INFO.get((t or {}).get("recommended_benefit") or "", "benefício previdenciário ou assistencial")
+    out = []
+    for kind, title, paras in _legal_texts(user, cfg, benefit):
+        pdf = await run_in_threadpool(_render_pdf, title, paras)
+        doc_id = f"doc_{uuid.uuid4().hex[:12]}"
+        path = f"{APP_NAME}/uploads/{user['user_id']}/{doc_id}.pdf"
+        res = await run_in_threadpool(_put_object_sync, path, pdf, "application/pdf")
+        await db.documents.delete_many({"user_id": user["user_id"], "kind": kind, "generated": True})  # novo documento substitui (inclusive assinado)
+        doc = {"doc_id": doc_id, "user_id": user["user_id"], "kind": kind, "filename": f"{title.title()}.pdf", "storage_path": res["path"], "size": len(pdf),
+               "content_type": "application/pdf", "created_at": now_utc(), "analysis": None, "detected_type": kind, "generated": True}
+        await db.documents.insert_one(doc)
+        asyncio.create_task(_drive_save_document(user, dict(doc), pdf))
+        out.append({"doc_id": doc_id, "kind": kind, "filename": doc["filename"]})
+    return out
+
+
+@api.post("/legal-docs/generate")
+async def generate_legal_docs(user=Depends(get_user)):
+    adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
+    if not adh or not adh.get("with_lawyer"):
+        raise HTTPException(status_code=400, detail="apoio_juridico_nao_contratado")
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    return {"documents": await _generate_legal_docs(u)}
+
+
+@api.post("/admin/clients/{user_id}/legal-docs")
+async def admin_generate_legal_docs(user_id: str, admin=Depends(require_admin)):
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    if not u:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"documents": await _generate_legal_docs(u)}
+
+
+@api.get("/admin/lawyers")
+async def admin_list_lawyers(admin=Depends(require_admin)):
+    return await db.lawyers.find({}, {"_id": 0}).sort("name", ASCENDING).to_list(200)
+
+
+
+# ---------------------------------------------------------------- Electronic signature (in-app) + Autentique
+LEGAL_KINDS = ("procuracao", "termo_representacao", "declaracao")
+
+
+@api.get("/legal-docs/status")
+async def legal_docs_status(user=Depends(get_user)):
+    docs = await db.documents.find({"user_id": user["user_id"], "kind": {"$in": list(LEGAL_KINDS)}, "generated": True}, {"_id": 0}).to_list(10)
+    return {
+        "documents": [{k: d.get(k) for k in ("doc_id", "kind", "filename", "signed", "signed_at", "autentique_link", "autentique_status")} for d in docs],
+        "autentique_available": bool(os.environ.get("AUTENTIQUE_API_TOKEN")),
+    }
+
+
+@api.post("/legal-docs/sign")
+async def sign_legal_docs(req: Request, selfie: UploadFile = File(...), full_name: str = Form(...), consent: str = Form("false"), user=Depends(get_user)):
+    if consent.lower() not in ("true", "1", "sim"):
+        raise HTTPException(status_code=400, detail="consentimento_obrigatorio")
+    if len(full_name.strip()) < 5:
+        raise HTTPException(status_code=400, detail="nome_invalido")
+    img = await selfie.read()
+    if len(img) < 2000:
+        raise HTTPException(status_code=400, detail="selfie_invalida")
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    docs = await db.documents.find({"user_id": user["user_id"], "kind": {"$in": list(LEGAL_KINDS)}, "generated": True}, {"_id": 0}).to_list(10)
+    if not docs:
+        raise HTTPException(status_code=404, detail="sem_documentos")
+    sid = f"sig_{uuid.uuid4().hex[:10]}"
+    spath = f"{APP_NAME}/uploads/{user['user_id']}/{sid}_selfie.jpg"
+    await run_in_threadpool(_put_object_sync, spath, img, selfie.content_type or "image/jpeg")
+    ip = (req.headers.get("x-forwarded-for") or (req.client.host if req.client else "")).split(",")[0].strip()
+    when = now_utc()
+    cfg = await _get_config()
+    t = await db.triages.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)])
+    benefit = BENEFIT_INFO.get((t or {}).get("recommended_benefit") or "", "benefício previdenciário ou assistencial")
+    texts = {k: (title, paras) for k, title, paras in _legal_texts(u, cfg, benefit)}
+    out = []
+    for d in docs:
+        title, paras = texts[d["kind"]]
+        original, _ = await run_in_threadpool(_get_object_sync, d["storage_path"])
+        digest = _hashlib.sha256(original).hexdigest()
+        sig = {"name": full_name.strip(), "cpf": _fmt_cpf(u.get("cpf")), "when": when.astimezone(TZ).strftime("%d/%m/%Y %H:%M:%S (Brasília)"),
+               "ip": ip or "-", "hash": digest, "code": sid.upper(), "selfie": img, "email": u.get("email")}
+        pdf = await run_in_threadpool(_render_pdf, title, paras, sig)
+        path = f"{APP_NAME}/uploads/{user['user_id']}/{d['doc_id']}_assinado.pdf"
+        res = await run_in_threadpool(_put_object_sync, path, pdf, "application/pdf")
+        await db.documents.update_one({"doc_id": d["doc_id"]}, {"$set": {"storage_path": res["path"], "size": len(pdf), "signed": True, "signed_at": when,
+                                       "signature": {k: v for k, v in sig.items() if k != "selfie"} | {"selfie_path": spath}, "filename": d["filename"].replace(".pdf", " - assinado.pdf")}})
+        d2 = {**d, "filename": d["filename"].replace(".pdf", " - assinado.pdf"), "created_at": when}
+        asyncio.create_task(_drive_save_document(u, d2, pdf))
+        out.append(d["doc_id"])
+    asyncio.create_task(_drive_save(u, f"Selfie da assinatura {sid}.jpg", img, selfie.content_type or "image/jpeg"))
+    await db.audit_log.insert_one({"action": "sign_legal_docs", "user_id": user["user_id"], "ip": ip, "at": when, "code": sid, "docs": out})
+    _emit_bg("legal_docs.signed", {"user_id": user["user_id"], "code": sid, "documents": out})
+    return {"signed": out, "code": sid.upper()}
+
+
+AUTENTIQUE_API = "https://api.autentique.com.br/v2/graphql"
+AUTENTIQUE_CREATE = """
+mutation Create($document: DocumentInput!, $signers: [SignerInput!]!, $file: Upload!, $sandbox: Boolean!) {
+  createDocument(sandbox: $sandbox, document: $document, signers: $signers, file: $file) {
+    id name signatures { public_id name email link { short_link } }
+  }
+}"""
+
+
+@api.post("/legal-docs/autentique")
+async def send_to_autentique(user=Depends(get_user)):
+    token = os.environ.get("AUTENTIQUE_API_TOKEN")
+    if not token:
+        raise HTTPException(status_code=503, detail="autentique_not_configured")
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    docs = await db.documents.find({"user_id": user["user_id"], "kind": {"$in": list(LEGAL_KINDS)}, "generated": True}, {"_id": 0}).to_list(10)
+    if not docs:
+        raise HTTPException(status_code=404, detail="sem_documentos")
+    sandbox = os.environ.get("AUTENTIQUE_SANDBOX", "true").lower() == "true"
+    out = []
+    async with httpx.AsyncClient(timeout=60) as hc:
+        for d in docs:
+            if d.get("autentique_id"):
+                out.append({"doc_id": d["doc_id"], "link": d.get("autentique_link")})
+                continue
+            pdf, _ = await run_in_threadpool(_get_object_sync, d["storage_path"])
+            ops = {"query": AUTENTIQUE_CREATE, "variables": {"document": {"name": d["filename"]}, "signers": [{"email": u["email"], "action": "SIGN"}], "file": None, "sandbox": sandbox}}
+            r = await hc.post(AUTENTIQUE_API, headers={"Authorization": f"Bearer {token}"}, files={
+                "operations": (None, json.dumps(ops), "application/json"),
+                "map": (None, json.dumps({"file": ["variables.file"]}), "application/json"),
+                "file": (d["filename"], pdf, "application/pdf")})
+            data = r.json() if r.content else {}
+            if r.status_code >= 400 or data.get("errors"):
+                logger.error("autentique error %s %s", r.status_code, str(data)[:300])
+                raise HTTPException(status_code=502, detail="autentique_error")
+            doc = data["data"]["createDocument"]
+            link = ((doc.get("signatures") or [{}])[0].get("link") or {}).get("short_link")
+            await db.documents.update_one({"doc_id": d["doc_id"]}, {"$set": {"autentique_id": doc["id"], "autentique_link": link, "autentique_status": "enviado"}})
+            out.append({"doc_id": d["doc_id"], "link": link})
+    return {"documents": out}
+
+
+@api.post("/webhooks/autentique")
+async def autentique_webhook(req: Request):
+    ev = await req.json()
+    e = ev.get("event", ev)
+    obj = (e.get("data") or {}).get("object") or {}
+    if obj.get("id"):
+        status = "assinado" if e.get("type") == "document.finished" else e.get("type")
+        await db.documents.update_one({"autentique_id": obj["id"]}, {"$set": {"autentique_status": status}})
+    return {"ok": True}
+
+
+
+# ---------------------------------------------------------------- Case progress + weekly notifications
+CASE_STATUS = {
+    "em_preparacao": "Preparando o pedido",
+    "protocolado": "Pedido feito no INSS",
+    "em_analise": "INSS está analisando",
+    "exigencia": "INSS pediu mais documentos",
+    "pericia_agendada": "Perícia marcada",
+    "deferido": "Benefício aprovado",
+    "indeferido": "Benefício negado (vamos avaliar recurso)",
+    "recurso": "Recurso em andamento",
+}
+
+
+class CaseUpdateIn(BaseModel):
+    status: str
+    text: str = ""
+    protocolo: Optional[str] = None
+
+
+async def _notify(user_id: str, title: str, body: str, kind: str = "info"):
+    await db.notifications.insert_one({"notification_id": f"ntf_{uuid.uuid4().hex[:10]}", "user_id": user_id, "title": title, "body": body, "kind": kind, "read": False, "created_at": now_utc()})
+
+
+@api.post("/admin/clients/{user_id}/case-update")
+async def admin_case_update(user_id: str, body: CaseUpdateIn, admin=Depends(require_admin)):
+    if body.status not in CASE_STATUS:
+        raise HTTPException(status_code=400, detail="status_invalido")
+    upd = {"user_id": user_id, "status": body.status, "updated_at": now_utc()}
+    if body.protocolo is not None:
+        upd["protocolo"] = body.protocolo.strip()
+    entry = {"status": body.status, "label": CASE_STATUS[body.status], "text": body.text.strip(), "at": now_utc(), "by": admin["email"]}
+    await db.cases.update_one({"user_id": user_id}, {"$set": upd, "$push": {"updates": entry}}, upsert=True)
+    await _notify(user_id, CASE_STATUS[body.status], body.text.strip() or "O andamento do seu pedido foi atualizado.", "case")
+    _emit_bg("case.updated", {"user_id": user_id, **{k: v for k, v in entry.items() if k != "by"}})
+    return {"ok": True}
+
+
+@api.get("/case")
+async def my_case(user=Depends(get_user)):
+    c = await db.cases.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    if not c:
+        return None
+    c["status_label"] = CASE_STATUS.get(c.get("status"), c.get("status"))
+    c["updates"] = list(reversed(c.get("updates", [])))[:20]
+    return c
+
+
+@api.get("/admin/clients/{user_id}/case")
+async def admin_case(user_id: str, admin=Depends(require_admin)):
+    return {"case": await db.cases.find_one({"user_id": user_id}, {"_id": 0}), "statuses": CASE_STATUS}
+
+
+@api.get("/notifications")
+async def my_notifications(user=Depends(get_user)):
+    return await db.notifications.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(50)
+
+
+@api.post("/notifications/read-all")
+async def read_all_notifications(user=Depends(get_user)):
+    await db.notifications.update_many({"user_id": user["user_id"], "read": False}, {"$set": {"read": True}})
+    return {"ok": True}
+
+
+async def _weekly_digest_once():
+    cutoff = now_utc() - timedelta(days=7)
+    async for c in db.cases.find({"$or": [{"last_weekly_at": {"$lt": cutoff}}, {"last_weekly_at": {"$exists": False}}]}, {"_id": 0}):
+        u = await db.users.find_one({"user_id": c["user_id"]}, {"_id": 0})
+        if not u:
+            continue
+        label = CASE_STATUS.get(c.get("status"), "Em andamento")
+        last = (c.get("updates") or [{}])[-1]
+        body = f"Situação atual: {label}." + (f" Última novidade: {last.get('text')}" if last.get("text") else "") + " Qualquer dúvida, toque em 'Preciso de ajuda' no app."
+        await _notify(c["user_id"], "Resumo semanal do seu pedido", body, "weekly")
+        html = (f"<table role='presentation' width='100%'><tr><td style='padding:24px;font-family:Arial,sans-serif;color:#13233F;font-size:17px'>"
+                f"<h2 style='color:#1F3A68'>Resumo semanal do seu pedido</h2><p>Olá, {_esc(u.get('name') or '')}.</p>"
+                f"<p><strong>Situação atual:</strong> {_esc(label)}</p>"
+                + (f"<p><strong>Última novidade:</strong> {_esc(last.get('text') or '')}</p>" if last.get("text") else "")
+                + (f"<p><strong>Protocolo:</strong> {_esc(c.get('protocolo') or '')}</p>" if c.get("protocolo") else "")
+                + "<p>Abra o app INSS Fácil para ver os detalhes. Nunca pedimos sua senha por e-mail.</p>"
+                  "<p style='font-size:12px;color:#888'>Enviado pelo INSS Fácil.</p></td></tr></table>")
+        try:
+            await send_email(to=u["email"], subject=f"INSS Fácil: {label}", html=html)
+        except Exception as e:
+            logger.warning("weekly email failed: %s", e)
+        await db.cases.update_one({"user_id": c["user_id"]}, {"$set": {"last_weekly_at": now_utc()}})
+
+
+async def _weekly_loop():
+    while True:
+        try:
+            await _weekly_digest_once()
+        except Exception as e:
+            logger.error("weekly digest error: %s", e)
+        await asyncio.sleep(3600)
+
+
+@api.post("/admin/notifications/run-weekly")
+async def admin_run_weekly(admin=Depends(require_admin)):
+    await _weekly_digest_once()
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------- Adhesion
@@ -781,18 +2243,26 @@ async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
     if not body.accepted:
         raise HTTPException(status_code=400, detail="must_accept_terms")
     adh_id = f"adh_{uuid.uuid4().hex[:12]}"
-    pct = 30 if body.with_lawyer else 15
+    cfg = await _get_config()
+    pct = cfg["fee_lawyer_pct"] if body.with_lawyer else cfg["fee_self_pct"]
     doc = {
         "adhesion_id": adh_id,
         "user_id": user["user_id"],
         "with_lawyer": body.with_lawyer,
         "percentage": pct,
-        "installments": 12,
+        "installments": cfg["installments"],
         "accepted": True,
         "accepted_at": now_utc(),
         "notes": body.notes,
     }
     await db.adhesions.insert_one(doc)
+    _emit_bg("adhesion.accepted", {"user_id": user["user_id"], "with_lawyer": body.with_lawyer, "percentage": pct})
+    if body.with_lawyer:
+        try:
+            u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+            await _generate_legal_docs(u)
+        except Exception as e:
+            logger.error("legal docs generation failed: %s", e)
     return AdhesionOut(**{k: doc[k] for k in ["adhesion_id", "with_lawyer", "percentage", "installments", "accepted", "accepted_at"]})
 
 
@@ -912,15 +2382,8 @@ async def voice_analyze(body: VoiceAnalyzeIn, user=Depends(get_user)):
         "}\n"
         "Use linguagem simples. Nunca prometa aprovação."
     )
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
-    chat = LlmChat(
-        api_key=EMERGENT_LLM_KEY,
-        session_id=f"voice_{user['user_id']}_{uuid.uuid4().hex[:6]}",
-        system_message=SYSTEM_PROMPT,
-    ).with_model("anthropic", "claude-sonnet-5")
     try:
-        resp = await chat.send_message(UserMessage(text=prompt))
-        raw = resp.text if hasattr(resp, "text") else str(resp)
+        raw = await _llm_send(SYSTEM_PROMPT, prompt)
     except Exception as e:
         logger.error("voice analyze error: %s", e)
         raise HTTPException(status_code=500, detail="ai_failed")
@@ -941,6 +2404,57 @@ async def voice_analyze(body: VoiceAnalyzeIn, user=Depends(get_user)):
         }
     parsed["transcricao"] = body.text
     return parsed
+
+
+# ---------------------------------------------------------------- IA de atendimento (chat com o cliente)
+SUPPORT_PROMPT = (
+    "Você é a atendente virtual do INSS Fácil, um app que ajuda pessoas simples (muitas idosas) a pedir benefícios no INSS: "
+    "auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte e aposentadorias. Fale em português do Brasil, "
+    "com frases curtas e muito simples, com carinho. Responda em no máximo 4 frases. Nunca prometa aprovação, nunca peça senha. "
+    "Explique como usar o app (triagem por perguntas, envio de documentos, assinatura da procuração, reunião com advogado). "
+    "Só termine a resposta com a marca [ADVOGADO] quando a pessoa pedir claramente para falar com uma pessoa/advogado, "
+    "ou citar negativa do INSS, recurso, processo na justiça ou benefício cortado. Para dúvidas comuns (qual benefício, documentos, "
+    "como usar o app) NÃO use a marca. Responda APENAS o texto para o cliente."
+)
+
+
+class SupportIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
+@api.get("/support/chat")
+async def support_history(user=Depends(get_user)):
+    rows = await db.support_messages.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(200)
+    return list(reversed(rows))
+
+
+@api.post("/support/chat")
+async def support_chat(body: SupportIn, user=Depends(get_user)):
+    text = body.text.strip()
+    if await db.support_messages.count_documents({"user_id": user["user_id"], "sender": "user", "created_at": {"$gte": now_utc() - timedelta(minutes=1)}}) >= 8:
+        raise HTTPException(status_code=429, detail="muitas_mensagens")
+    hist = await db.support_messages.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(12)
+    convo = "\n".join(f"{'Cliente' if m['sender'] == 'user' else 'Atendente'}: {m['text']}" for m in reversed(hist))
+    ctx = await _client_summary(user)
+    try:
+        raw = await _llm_send(SUPPORT_PROMPT, f"Dados do cliente:\n{ctx}\n\nConversa até agora:\n{convo or '(início)'}\n\nCliente: {text}\nAtendente:")
+    except Exception as e:
+        logger.error("support chat: %s", e)
+        raise HTTPException(status_code=500, detail="ai_failed")
+    handoff = bool(re.search(r"advogad|falar com (uma )?pessoa|humano|atendente de verdade|neg(ou|ad|ativ)|indefer|recurso|cort(ou|ad)|cancel(ou|ad)|justi[çc]a|processo judicial", text, re.I))
+    reply = raw.replace("[ADVOGADO]", "").strip()
+    t = now_utc()
+    mine = {"message_id": f"sm_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], "sender": "user", "text": text, "created_at": t}
+    bot = {"message_id": f"sm_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], "sender": "ai", "text": reply, "handoff": handoff, "created_at": t + timedelta(milliseconds=1)}
+    await db.support_messages.insert_many([dict(mine), dict(bot)])
+    _emit_bg("support.message", {"user_id": user["user_id"], "client": {"name": user.get("name"), "email": user.get("email"), "phone": user.get("phone")},
+                                 "question": text, "answer": reply, "needs_lawyer": handoff})
+    return {"user": {k: v for k, v in mine.items() if k != "user_id"}, "reply": {k: v for k, v in bot.items() if k != "user_id"}}
+
+
+@api.get("/admin/clients/{user_id}/support")
+async def admin_support_history(user_id: str, admin=Depends(require_admin)):
+    return await db.support_messages.find({"user_id": user_id}, {"_id": 0}).sort("created_at", ASCENDING).to_list(500)
 
 
 @api.get("/voice/tts")
@@ -985,6 +2499,13 @@ INDEXES: dict[str, list[IndexModel]] = {
     "adhesions": [IndexModel([("user_id", ASCENDING), ("accepted_at", DESCENDING)], name="user_date")],
     "chat_messages": [IndexModel([("user_id", ASCENDING), ("lawyer_id", ASCENDING), ("created_at", ASCENDING)], name="thread")],
     "lawyers": [IndexModel([("lawyer_id", ASCENDING)], name="lawyer_id", unique=True)],
+    "quizzes": [IndexModel([("quiz_id", ASCENDING)], name="quiz_id", unique=True)],
+    "notifications": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_date")],
+    "cases": [IndexModel([("user_id", ASCENDING)], name="user_id", unique=True)],
+    "gov_credentials": [IndexModel([("user_id", ASCENDING)], name="user_id", unique=True)],
+    "billings": [IndexModel([("user_id", ASCENDING)], name="user_id", unique=True)],
+    "asaas_events": [IndexModel([("event_id", ASCENDING)], name="event_id", unique=True)],
+    "oauth_states": [IndexModel([("created_at", ASCENDING)], name="ttl", expireAfterSeconds=900)],
     "revoked_tokens": [
         IndexModel([("token", ASCENDING)], name="token", unique=True),
         IndexModel([("expires_at", ASCENDING)], name="ttl", expireAfterSeconds=0),
@@ -1004,8 +2525,10 @@ async def ensure_indexes() -> None:
 @app.on_event("startup")
 async def startup():
     app.state.index_task = asyncio.create_task(ensure_indexes())
+    app.state.weekly_task = asyncio.create_task(_weekly_loop())
     try:
         await _seed_lawyers()
+        await _seed_admin()
     except Exception as e:
         logger.error("lawyer seed failed: %s", e)
     try:

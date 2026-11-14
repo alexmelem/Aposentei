@@ -7,6 +7,9 @@ export type AuthUser = {
   name: string;
   picture?: string | null;
   provider?: string;
+  role?: "user" | "admin";
+  cpf?: string | null;
+  phone?: string | null;
 };
 
 type Ctx = {
@@ -15,6 +18,7 @@ type Ctx = {
   signIn: (token: string, user: AuthUser) => Promise<void>;
   signOut: () => Promise<void>;
   refresh: () => Promise<void>;
+  setUser?: (u: AuthUser) => void;
 };
 
 const AuthCtx = createContext<Ctx>({
@@ -51,7 +55,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
   };
 
-  return <AuthCtx.Provider value={{ user, loading, signIn, signOut, refresh }}>{children}</AuthCtx.Provider>;
+  return <AuthCtx.Provider value={{ user, loading, signIn, signOut, refresh, setUser }}>{children}</AuthCtx.Provider>;
 }
 
 export function useAuth() { return useContext(AuthCtx); }

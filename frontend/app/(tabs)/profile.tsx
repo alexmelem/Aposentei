@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { ScrollView, StyleSheet, Text, View, Pressable } from "react-native";
+import { ScrollView, StyleSheet, Text, View, Pressable, TextInput } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -8,11 +8,31 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
 import { api } from "@/src/utils/api";
 
+const PFIELDS = [
+  { key: "cpf", label: "CPF", ph: "Só números", kb: "number-pad" },
+  { key: "phone", label: "Telefone com DDD", ph: "(11) 99999-9999", kb: "phone-pad" },
+  { key: "rg", label: "RG", ph: "Número do RG", kb: "default" },
+  { key: "estado_civil", label: "Estado civil", ph: "Ex: casado(a)", kb: "default" },
+  { key: "profissao", label: "Profissão", ph: "Ex: aposentado, pedreiro", kb: "default" },
+  { key: "endereco", label: "Endereço completo", ph: "Rua, número, bairro, CEP", kb: "default" },
+  { key: "cidade", label: "Cidade", ph: "Ex: São Paulo - SP", kb: "default" },
+];
+
 export default function Profile() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { user, signOut } = useAuth();
+  const { user, signOut, setUser } = useAuth();
   const [adhesion, setAdhesion] = useState<any>(null);
+  const [pf, setPf] = useState<Record<string, string>>(() => Object.fromEntries(PFIELDS.map((f) => [f.key, ((user as any)?.[f.key] as string) || ""])));
+  const [saving, setSaving] = useState(false);
+  const [pmsg, setPmsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const saveProfile = async () => {
+    setSaving(true); setPmsg(null);
+    try { const u = await api("/profile", { method: "PUT", body: JSON.stringify(pf) }); setUser?.(u); setPmsg({ ok: true, text: "Dados salvos!" }); }
+    catch (e: any) { setPmsg({ ok: false, text: e.message === "cpf_invalido" ? "CPF precisa ter 11 números." : "Não foi possível salvar." }); }
+    finally { setSaving(false); }
+  };
 
   useFocusEffect(useCallback(() => { api("/adhesion").then(setAdhesion).catch(() => {}); }, []));
 
@@ -43,6 +63,20 @@ export default function Profile() {
       <Item icon="cash-multiple" label="Pagamentos e boletos" onPress={() => router.push("/billing")} testID="profile-billing" />
       <Item icon="shield-account" label="Como usar o Meu INSS" onPress={() => router.push("/govbr")} testID="profile-govbr" />
       <Item icon="calendar-clock" label="Minhas reuniões" onPress={() => router.push("/appointments")} testID="profile-appointments" />
+      {user?.role === "admin" ? <Item icon="shield-lock" label="Painel da equipe" onPress={() => router.push("/admin")} testID="profile-admin" /> : null}
+
+      <View style={styles.box}>
+        <Text style={styles.boxTitle}>Meus dados</Text>
+        <Text style={styles.boxText}>Precisamos destes dados para o advogado falar com você, para a procuração e para os boletos.</Text>
+        {PFIELDS.map((f) => (
+          <View key={f.key} style={{ gap: 4 }}>
+            <Text style={styles.fieldLabel}>{f.label}</Text>
+            <TextInput testID={`profile-${f.key}`} style={styles.input} value={pf[f.key] || ""} onChangeText={(v) => setPf({ ...pf, [f.key]: v })} placeholder={f.ph} keyboardType={f.kb as any} placeholderTextColor={colors.muted} />
+          </View>
+        ))}
+        {pmsg ? <Text style={[styles.boxText, { color: pmsg.ok ? colors.success : colors.error, fontWeight: "700" }]} testID="profile-save-msg">{pmsg.text}</Text> : null}
+        <PrimaryButton testID="profile-save" title="Salvar meus dados" onPress={saveProfile} loading={saving} />
+      </View>
 
       <PrimaryButton testID="logout-button" title="Sair da conta" variant="danger" onPress={signOut}
         icon={<MaterialCommunityIcons name="logout" size={24} color="#FFFFFF" />} />
@@ -73,4 +107,6 @@ const styles = StyleSheet.create({
   boxText: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
   item: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md, minHeight: 72, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },
   itemText: { flex: 1, fontSize: fontSize.lg, fontWeight: "600", color: colors.onSurface },
+  input: { minHeight: 56, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: fontSize.lg, color: colors.onSurface, backgroundColor: colors.surfaceSecondary },
+  fieldLabel: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
 });

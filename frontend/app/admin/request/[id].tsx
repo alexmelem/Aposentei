@@ -1,0 +1,100 @@
+import { useCallback, useState } from "react";
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { ScreenHeader } from "@/src/components/ScreenHeader";
+import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { api } from "@/src/utils/api";
+import { fmtDate } from "@/src/utils/format";
+
+const STATUSES = [
+  { key: "aguardando_advogado", label: "Aguardando" },
+  { key: "confirmado", label: "Confirmado" },
+  { key: "concluido", label: "Concluído" },
+  { key: "cancelado", label: "Cancelado" },
+];
+
+export default function AdminRequest() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const [req, setReq] = useState<any>(null);
+  const [lawyers, setLawyers] = useState<any[]>([]);
+  const [lawyerId, setLawyerId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const [rows, lws] = await Promise.all([api<any[]>("/admin/requests"), api<any[]>("/lawyers")]);
+    const r = rows.find((x) => x.appointment_id === id);
+    setReq(r); setLawyers(lws); setLawyerId(r?.lawyer_id || null);
+  }, [id]);
+  useFocusEffect(useCallback(() => { load().catch(() => {}); }, [load]));
+
+  const assign = async () => {
+    if (!lawyerId) return;
+    setSaving(true); setMsg(null);
+    try { await api(`/admin/appointments/${id}/assign`, { method: "POST", body: JSON.stringify({ lawyer_id: lawyerId }) }); setMsg("Advogado encaminhado. Convite enviado pelo Google Agenda (se conectado)."); await load(); }
+    catch { setMsg("Erro ao encaminhar."); } finally { setSaving(false); }
+  };
+  const setStatus = async (s: string) => {
+    setMsg(null);
+    try { await api(`/admin/appointments/${id}/status`, { method: "POST", body: JSON.stringify({ status: s }) }); setMsg("Situação atualizada."); await load(); } catch { setMsg("Erro ao mudar a situação."); }
+  };
+
+  if (!req) return <View style={styles.root}><ScreenHeader title="Pedido de ajuda" /><View style={styles.center}><ActivityIndicator size="large" color={colors.brandPrimary} /></View></View>;
+
+  return (
+    <View style={styles.root}>
+      <ScreenHeader title={req.client?.name || "Pedido de ajuda"} />
+      <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
+        <View style={styles.card}>
+          <Text style={styles.big} testID="admin-req-date">{fmtDate(req.scheduled_at)}</Text>
+          <Text style={styles.line}>Etapa: {req.step || req.topic}</Text>
+          {req.note ? <Text style={styles.line}>Observação: {req.note}</Text> : null}
+          <Text style={styles.line}>Cliente: {req.client?.email} {req.client?.phone ? `· ${req.client.phone}` : ""}</Text>
+          {req.meet_link ? <PrimaryButton testID="admin-req-meet" title="Abrir Google Meet" variant="outline" onPress={() => Linking.openURL(req.meet_link)} /> : <Text style={styles.muted}>Sem link do Meet (Google Agenda não conectado).</Text>}
+          <PrimaryButton testID="admin-req-client" title="Ver ficha do cliente" variant="outline" onPress={() => router.push(`/admin/client/${req.user_id}`)} />
+        </View>
+        {req.summary ? <View style={styles.card}><Text style={styles.h}>Informações encaminhadas</Text><Text style={styles.line} selectable>{req.summary}</Text></View> : null}
+
+        <Text style={styles.h}>Encaminhar para advogado</Text>
+        <View style={styles.wrap}>
+          {lawyers.map((l) => (
+            <Pressable key={l.lawyer_id} testID={`assign-${l.lawyer_id}`} onPress={() => setLawyerId(l.lawyer_id)} style={[styles.opt, lawyerId === l.lawyer_id && styles.on]}>
+              <Text style={[styles.optText, lawyerId === l.lawyer_id && styles.onText]}>{l.name}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {msg ? <Text style={styles.msg} testID="admin-req-msg">{msg}</Text> : null}
+        <PrimaryButton testID="admin-req-assign" title="Encaminhar" onPress={assign} loading={saving} disabled={!lawyerId} />
+
+        <Text style={styles.h}>Situação</Text>
+        <View style={styles.wrap}>
+          {STATUSES.map((s) => (
+            <Pressable key={s.key} testID={`status-${s.key}`} onPress={() => setStatus(s.key)} style={[styles.opt, req.status === s.key && styles.on]}>
+              <Text style={[styles.optText, req.status === s.key && styles.onText]}>{s.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.surface },
+  center: { flex: 1, alignItems: "center", justifyContent: "center" },
+  card: { padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, gap: spacing.sm },
+  big: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface, textTransform: "capitalize" },
+  h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  line: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
+  muted: { fontSize: fontSize.sm, color: colors.muted },
+  wrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  opt: { minHeight: 48, paddingHorizontal: spacing.md, justifyContent: "center", borderRadius: radius.md, borderWidth: 2, borderColor: colors.border },
+  on: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
+  optText: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
+  onText: { color: colors.onBrandPrimary },
+  msg: { fontSize: fontSize.base, color: colors.success, fontWeight: "700" },
+});

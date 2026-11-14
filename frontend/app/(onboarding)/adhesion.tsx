@@ -1,23 +1,30 @@
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { useConfig } from "@/src/utils/config";
 
 export default function Adhesion() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { lawyer: lawyerParam } = useLocalSearchParams<{ lawyer?: string }>();
   const [withLawyer, setWithLawyer] = useState<boolean | null>(null);
   const [agree, setAgree] = useState(false);
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
+  const cfg = useConfig();
+  const ps = cfg?.fee_self_pct ?? 15;
+  const pl = cfg?.fee_lawyer_pct ?? 30;
+  const n = cfg?.installments ?? 12;
+  const money = (v: number) => v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-  useEffect(() => { api("/adhesion").then((a: any) => { if (a) { setDone(a); setWithLawyer(a.with_lawyer); setAgree(true); } }).catch(() => {}); }, []);
+  useEffect(() => { api("/adhesion").then((a: any) => { if (a) { setDone(a); setWithLawyer(a.with_lawyer); setAgree(true); } else if (lawyerParam === "1") setWithLawyer(true); }).catch(() => {}); }, [lawyerParam]);
 
   const submit = async () => {
     if (withLawyer === null) return setError("Escolha uma das opções.");
@@ -38,22 +45,22 @@ export default function Adhesion() {
         <Text style={styles.section}>Escolha como quer seguir:</Text>
 
         <Option testID="adhesion-option-self" selected={withLawyer === false} onPress={() => !done && setWithLawyer(false)}
-          title="Fazer sozinho com o app" pct="15%"
-          lines={["O app te guia passo a passo", "15% do valor atrasado (retroativo)", "Pago em 12 parcelas"]} />
+          title="Fazer sozinho com o app" pct={`${ps}%`}
+          lines={["O app te guia passo a passo", `${ps}% do valor atrasado (retroativo)`, `Pago em ${n} parcelas`]} />
         <Option testID="adhesion-option-lawyer" selected={withLawyer === true} onPress={() => !done && setWithLawyer(true)}
-          title="Com apoio de advogado" pct="30%"
-          lines={["Advogado cuida do seu pedido", "Reunião pelo Google Meet", "30% do valor atrasado (retroativo)", "Pago em 12 parcelas"]} />
+          title="Com apoio de advogado" pct={`${pl}%`}
+          lines={["Advogado cuida do seu pedido", "Reunião pelo Google Meet", `${pl}% do valor atrasado (retroativo)`, `Pago em ${n} parcelas`]} />
 
         <View style={styles.warn}>
           <MaterialCommunityIcons name="alert-circle" size={28} color={colors.warning} />
-          <Text style={styles.warnText}>Se o pedido for negado e for preciso fazer recurso ou entrar na Justiça, o apoio do advogado é obrigatório (30%).</Text>
+          <Text style={styles.warnText}>Se o pedido for negado e for preciso fazer recurso ou entrar na Justiça, o apoio do advogado é obrigatório ({pl}%).</Text>
         </View>
 
         <View style={styles.example}>
           <Text style={styles.exTitle}>Exemplo</Text>
           <Text style={styles.exText}>Se você receber R$ 6.000 de atrasados:</Text>
-          <Text style={styles.exText}>• Sozinho: R$ 900 (12x de R$ 75)</Text>
-          <Text style={styles.exText}>• Com advogado: R$ 1.800 (12x de R$ 150)</Text>
+          <Text style={styles.exText}>• Sozinho: R$ {money(6000 * ps / 100)} ({n}x de R$ {money(6000 * ps / 100 / n)})</Text>
+          <Text style={styles.exText}>• Com advogado: R$ {money(6000 * pl / 100)} ({n}x de R$ {money(6000 * pl / 100 / n)})</Text>
         </View>
 
         <Pressable testID="adhesion-agree" onPress={() => !done && setAgree(!agree)} style={styles.checkRow}>
@@ -67,6 +74,9 @@ export default function Adhesion() {
           <View style={styles.doneBox} testID="adhesion-done">
             <MaterialCommunityIcons name="check-circle" size={44} color={colors.success} />
             <Text style={styles.doneText}>Termo aceito: {done.percentage}% em {done.installments} parcelas.</Text>
+            {done.with_lawyer ? <Text style={styles.exText} testID="adhesion-docs-note">Criamos sua procuração e os documentos do INSS. Eles estão em “Meus documentos”. Complete seus dados no Perfil para preencher tudo.</Text> : null}
+            <Text style={styles.exText}>Nossa equipe dará um retorno em até 2 dias úteis.</Text>
+            {done.with_lawyer ? <PrimaryButton testID="adhesion-go-sign" title="Assinar procuração e documentos" variant="secondary" onPress={() => router.push("/sign")} /> : null}
             <PrimaryButton testID="adhesion-next-docs" title="Enviar documentos" onPress={() => router.replace("/documents")} />
             {!done.with_lawyer ? (
               <PrimaryButton testID="adhesion-upgrade-lawyer" title="Quero apoio de advogado (30%)" variant="outline"

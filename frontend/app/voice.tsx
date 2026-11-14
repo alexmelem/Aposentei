@@ -11,6 +11,8 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
+import { HelpButton } from "@/src/components/HelpButton";
+import { LegalOfferBubble } from "@/src/components/LegalOfferBubble";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
@@ -115,6 +117,7 @@ export default function Voice() {
               <Text style={styles.or}>ou escreva aqui:</Text>
               <TextInput testID="voice-text-input" style={styles.input} value={typed} onChangeText={setTyped} multiline placeholder="Conte o que está acontecendo..." placeholderTextColor={colors.muted} />
               <PrimaryButton testID="voice-text-send" title="Enviar" disabled={!typed.trim() || phase === "thinking"} onPress={() => analyze(typed.trim())} />
+              <HelpButton step="Atendimento por voz" testID="voice-help" />
             </>
           )}
 
@@ -146,10 +149,12 @@ export default function Voice() {
               ) : null}
               <PrimaryButton testID="voice-adhesion" title="Ver valores e continuar" variant="secondary" onPress={() => router.push("/(onboarding)/adhesion")} />
               <PrimaryButton testID="voice-again" title="Falar de novo" variant="outline" onPress={() => { setResult(null); setPhase("idle"); setTyped(""); }} />
+              <HelpButton step={`Resultado por voz: ${result.benefit_name}`} testID="voice-result-help" />
             </View>
           )}
         </ScrollView>
       </KeyboardAvoidingView>
+      {!result ? <LegalOfferBubble /> : null}
     </View>
   );
 }

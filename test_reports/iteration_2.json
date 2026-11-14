@@ -1,0 +1,52 @@
+{
+  "summary": "Iteration 2 covered the help-request scheduling, admin panel, config, profile, the AI Yes/No quiz and the Asaas/Google not-configured paths. Backend: 16/16 pytest pass (tests/test_iteration2_help_admin.py). Checked: /slots returns only business days with no BR holidays, 09..17 slots and -03:00 offset; help-request gets status aguardando_advogado; a duplicate or invalid slot (including Saturday) returns 409 horario_indisponivel; lawyer appointment gets confirmado; admin assign/status/clients/lawyers CRUD work; a normal user gets 403 on /admin/*; config accepts only 1..100 and adhesion follows fee_self_pct (20, then restored to 15); profile rejects bad CPF with cpf_invalido; approve returns cliente_sem_cpf without CPF and asaas_not_configured with CPF and adhesion; google connect-url returns 503 google_not_configured; quiz with sim/nao/pular_foto reached a result in about 8 questions and saved the triage. Frontend (390x844): admin login, admin-home, all 4 tabs, request detail with assign and status, settings save (invalid value shows an error, valid value saves), integrations show 'Faltam as chaves', create lawyer and delete lawyer (two-tap confirm) all work. The client flow also works: home-help, govbr-help-1..7, /help with SlotPicker and help-confirm leading to help-done, the quiz (go-triage, quiz-yes/no, skip photo) reaching quiz-result, profile CPF validation and save, adhesion showing 20% from config, and lawyer booking through SlotPicker. One HIGH bug: you cannot edit a lawyer from the admin panel because the e-mail never loads. No deprecated Expo packages detected (no expo-av, expo-barcode-scanner or expo-background-fetch). No SafeAreaView issues (the app uses useSafeAreaInsets).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/lawyers, GET /api/lawyers/{id} (LawyerOut server.py:206)", "issue": "LawyerOut has no 'email' field. The admin edit form (app/admin/lawyer.tsx:29) loads the lawyer from /lawyers/{id}, so the email field is always empty. Saving fails with 'Preencha nome, e-mail, especialidade e OAB.', so an admin cannot edit any lawyer without retyping the e-mail. The admin Advogados tab also shows 'sem e-mail' for every lawyer. Fix: add an admin endpoint (GET /api/admin/lawyers[/{id}]) that returns email, or add email to the output for admins.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/admin/clients/{id}/approve", "issue": "When ASAAS_API_KEY is missing, the endpoint still upserts a billings doc with status 'erro' before failing with 503. Clients then show billing_status 'erro' in the admin list. Check whether the Asaas key exists before taking the lock or writing anything."},
+      {"endpoint": "PUT /api/admin/clients/{id}", "issue": "An admin can demote itself or the last remaining admin (role='user') and lose panel access. Add a guard."},
+      {"endpoint": "POST /api/ai/quiz/*", "issue": "The AI sometimes asks questions that are not Yes/No, e.g. 'Você acha que esse problema pode melhorar um dia, ou é para sempre?'. Sim/Não does not answer that. Tighten QUIZ_PROMPT."},
+      {"endpoint": "GET /api/admin/requests", "issue": "Returns scheduled_at as a naive ISO string with no Z or offset, while POST returns +00:00. The frontend handles this today, but the format is inconsistent. It also runs one users query per row (N+1)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "admin/lawyer.tsx edit", "issue": "The email field is empty when editing an existing lawyer, so save fails (see the backend critical issue).", "testID": "lawyer-field-email", "priority": "HIGH"},
+      {"component": "admin/lawyer.tsx save/delete", "issue": "router.back() runs without a canGoBack() fallback. On a deep link or web refresh, an error toast appears: \"The action 'GO_BACK' was not handled\". Use router.canGoBack() ? back() : replace('/admin').", "testID": "lawyer-form-save", "priority": "LOW"},
+      {"component": "admin/request/[id].tsx status", "issue": "Changing the status (status-*) gives no feedback message. The old 'Advogado encaminhado' message stays on screen.", "testID": "admin-req-msg", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Profile (Meus dados)", "issues": ["The CPF and Telefone inputs only have placeholders and no visible labels. Once filled, elderly users cannot tell which field is which. Add labels and CPF/phone masks."]},
+      {"screen": "help-done", "issues": ["'Pronto!' appears twice: in the title and again at the start of the body text."]},
+      {"screen": "Admin tabs", "issues": ["The tab chips (admin-tab-*) are 40px tall, below the 44px minimum touch target."]},
+      {"screen": "Home", "issues": ["The home-help button is below the fold at 390x844. Consider placing it higher for elderly users."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration2_help_admin.py", "/app/test_reports/pytest/pytest_iter2.xml"],
+  "action_items": [
+    "HIGH: return the lawyer email to admins (new GET /api/admin/lawyers/{id} or an admin variant of LawyerOut) and use it in app/admin/lawyer.tsx and the admin Advogados tab",
+    "Do not write a billings 'erro' doc when Asaas is not configured: check ASAAS_API_KEY at the start of approve",
+    "Stop admins from demoting themselves or the last admin",
+    "Tighten QUIZ_PROMPT so every question can be answered with Sim/Não",
+    "Add a canGoBack fallback in the admin lawyer form; show feedback after status changes",
+    "Add visible labels to the profile CPF/phone fields; remove the duplicate 'Pronto!' on help-done",
+    "server.py is 1928 lines (>700): split it into routers (admin, meetings, quiz, google, asaas)"
+  ],
+  "critical_code_review_comments": [
+    "server.py is 1928 lines: monolith, should be split into modules",
+    "The admin_requests N+1 user lookup could be replaced with a $lookup or a batch query",
+    "notify_email is empty in config, so the new-request e-mail path was NOT exercised (returns early). Google Drive/Calendar is not connected, so those paths are untested",
+    "uvicorn WatchFiles reloads when files in backend/tests change, which can cause transient failures while tests run"
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration2_help_admin.py"],
+  "success_rate": {"backend": "100% (16/16)", "frontend": "~95% (one HIGH bug: lawyer edit)"},
+  "seed_data_creation": "Created TEST_ users test_<hex>@example.com via signup (there is no delete endpoint, so they remain; they also have a billings 'erro' doc and adhesion/triage). All test appointments were cancelled through the admin status endpoint. The TEST lawyers were deleted. fee_self_pct was restored to 15. Maria Teste's cpf/phone were reset to '' (originally null). Maria's latest triage/quiz is now an 'Aposentadoria por Invalidez' quiz result created during the UI test.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the backend tests with: export EXPO_PUBLIC_BACKEND_URL from frontend/.env; pytest tests/test_iteration2_help_admin.py (pytest.ini uses xdist; add -n 0 -s to see prints). The admin login link is go-admin-login, which routes to /(auth)/admin-login. Admin lawyers: seed ids are lw_ana_silva, lw_mariana_costa, lw_carlos_mendes, lw_roberto_alves. Legacy appointments from iteration 1 at odd hours (07:00, Feb) exist in the DB.",
+  "rca_of_issue": "Lawyer edit: app/admin/lawyer.tsx:29 fetches /api/lawyers/{id}, whose response_model LawyerOut (server.py:206) leaves out email. f.email becomes '' and the save validation (line 32) blocks saving. Reproduce: admin, Advogados tab, open any lawyer, change bio, Salvar, and the error shows."
+}

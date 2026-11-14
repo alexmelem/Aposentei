@@ -29,7 +29,7 @@ export default function LoginScreen() {
         method: "POST", body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
       });
       await signIn(res.session_token, res.user);
-    } catch (e: any) {
+    } catch {
       setError("E-mail ou senha incorretos.");
     } finally { setLoading(false); }
   };
@@ -78,6 +78,10 @@ export default function LoginScreen() {
         <Pressable testID="go-signup" onPress={() => router.push("/(auth)/signup")} style={styles.signupLink}>
           <Text style={styles.signupText}>Ainda não tem conta? <Text style={styles.signupTextBold}>Criar conta</Text></Text>
         </Pressable>
+        <Pressable testID="go-admin-login" onPress={() => router.push("/(auth)/admin-login")} style={styles.adminLink}>
+          <MaterialCommunityIcons name="shield-lock" size={20} color={colors.muted} />
+          <Text style={styles.adminText}>Acesso da equipe</Text>
+        </Pressable>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -99,4 +103,6 @@ const styles = StyleSheet.create({
   signupLink: { padding: spacing.md, alignItems: "center" },
   signupText: { fontSize: fontSize.base, color: colors.muted },
   signupTextBold: { color: colors.brandPrimary, fontWeight: "700" },
+  adminLink: { flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", minHeight: 48 },
+  adminText: { fontSize: fontSize.sm, color: colors.muted, fontWeight: "600", textDecorationLine: "underline" },
 });

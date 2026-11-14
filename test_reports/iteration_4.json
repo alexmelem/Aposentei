@@ -1,0 +1,40 @@
+{
+  "summary": "Iteration 4 testing covered the AI test (Claude and ChatGPT), the quiz and voice AI, hiding private config keys, parsing of the Drive folder link, Google/Drive status, the Drive test endpoint, the support chat (IA de atendimento) with history for clients and admins, and the owner admin login. Backend: 15/15 pytest tests passed. The LLM showed no errors or fallbacks in the logs. Frontend at a 375x667 mobile viewport: the Home cards go-support and go-notifications navigate correctly. The Atendimento screen shows the empty state with 3 suggestion chips, sends messages, shows AI replies, keeps history after a reload, and the handoff button opens /help?step=Atendimento. Notifications shows case-card with the status and protocol, the weekly summary list, and the empty state for a new user. Admin integracoes shows cfg-drive-folder, cfg-drive-save and admin-drive-test. Saving a folder link turns it into the ID, and the Drive test shows the 'not configured' message. No deprecated Expo packages were found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/support/chat", "issue": "The AI often adds the [ADVOGADO] tag (handoff=true) to simple questions. For example, the suggestion 'Qual benefício eu tenho direito?' returned handoff=true for a new user. The prompt makes the 'Falar com advogado' button appear too often."},
+      {"endpoint": "Email (Resend) notify", "issue": "admin google/status email_error shows 'undeliverable_recipient ... For testing, send to delivered@resend.dev'. Resend is in test mode or the domain is not verified, so team and weekly emails are not being delivered."},
+      {"endpoint": "POST /api/support/chat", "issue": "There is no rate limit or per-user message cap on an endpoint that calls the LLM, so cost abuse is possible. GET /support/chat returns only the oldest 200 messages (sorted ASC with to_list(200)), so the newest messages disappear for long chats."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "admin/settings integracoes", "issue": "admin-settings-msg is drawn at the top of the ScrollView. When the admin taps admin-drive-test or cfg-drive-save lower on the screen, the success or error message is out of view, so there is no visible feedback.", "testID": "admin-settings-msg", "priority": "medium"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "support", "issues": ["Suggestion chips appear only in the empty state. Users who already have history get no quick suggestions."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration4_ai_drive_support.py", "/app/test_reports/pytest/pytest_it4.xml"],
+  "action_items": [
+    "Tune SUPPORT_PROMPT so that [ADVOGADO] is added only for an explicit request for a person, a denial or appeal (negativa/recurso), or a complex case, and not for general eligibility questions.",
+    "Move or duplicate admin-settings-msg near the Drive buttons, or scroll to the top or show a toast after drive test and save.",
+    "Add a simple rate limit to POST /support/chat. Fix the GET history query to return the latest N messages (sort DESC, limit, then reverse).",
+    "Resend: verify the sending domain or use a valid recipient so that notify and weekly emails are delivered."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 2543 lines. Split it into routers (ai, drive/google, support, admin config).",
+    "The model names ('claude-sonnet-5', 'gpt-5.2') are hardcoded in both _llm_send and admin_ai_test. Extract them into one constant.",
+    "The admin_drive_test path needs Service Account info and drive_folder_id, or OAuth. The no-credentials case works as expected (drive_mode null, 400 drive_nao_configurado)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration4_ai_drive_support.py"],
+  "success_rate": {"backend": "100% (15/15)", "frontend": "100% of the requested flows work; 1 medium UX issue (feedback message out of view)"},
+  "seed_data_creation": "Created TEST users test_it4_<hex>@example.com (pytest) and test_it4ui_<hex>@example.com (UI) with support messages. There is no user delete endpoint, so they remain. Side effect on seeded data: during UI testing, 1 support exchange ('Quais documentos preciso?' plus the AI reply) was added to teste@inssfacil.com's support history. drive_folder_id was temporarily changed and restored to ''.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: export EXPO_PUBLIC_BACKEND_URL from frontend/.env; pytest backend/tests/test_iteration4_ai_drive_support.py. Support chat replies take about 5-10 s. The empty state with support-suggestion-* shows only for users with no history, so use a newly signed-up user. Admin owner alexmelem@hotmail.com logs in via /admin-login (testIDs admin-login-email/password/submit) and lands on /admin.",
+  "rca_of_issue": ""
+}

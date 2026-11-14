@@ -4,9 +4,13 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
+import { HelpButton } from "@/src/components/HelpButton";
+import { LegalOfferBubble } from "@/src/components/LegalOfferBubble";
+import { useRouter } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { useConfig } from "@/src/utils/config";
 
-const STEPS = [
+const DEFAULT_STEPS = [
   { icon: "cellphone-arrow-down", title: "Baixe o app Meu INSS", text: "Procure 'Meu INSS' na loja do seu celular (Play Store ou App Store) e instale. É grátis." },
   { icon: "account-key", title: "Entre com a conta gov.br", text: "Toque em 'Entrar com gov.br'. Digite seu CPF e toque em 'Continuar'." },
   { icon: "lock-reset", title: "Não tem senha? Crie uma", text: "Toque em 'Criar conta gov.br'. Responda as perguntas ou use o reconhecimento do rosto (selfie)." },
@@ -16,8 +20,13 @@ const STEPS = [
   { icon: "bell-ring", title: "Acompanhe o pedido", text: "Em 'Consultar pedidos' você vê se foi aprovado ou se o INSS pediu mais documentos." },
 ];
 
+const ICONS = ["cellphone-arrow-down", "account-key", "lock-reset", "shield-star", "file-plus", "paperclip", "bell-ring"];
+
 export default function GovBr() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const cfg = useConfig();
+  const STEPS = (cfg?.govbr_steps?.length ? cfg.govbr_steps : DEFAULT_STEPS).map((s, i) => ({ ...s, icon: ICONS[i] || "check-circle" }));
   const all = STEPS.map((s, i) => `Passo ${i + 1}. ${s.title}. ${s.text}`).join(" ");
   return (
     <View style={styles.root}>
@@ -27,15 +36,18 @@ export default function GovBr() {
           <Text style={styles.introText}>Siga os passos abaixo com calma. Se precisar, peça ajuda a um familiar ou fale com um advogado.</Text>
           <ListenButton text={all} testID="govbr-listen" />
         </View>
+        <PrimaryButton testID="govbr-go-account" title="Cadastrar minha conta gov.br no app" variant="secondary" onPress={() => router.push("/govbr-account")}
+          icon={<MaterialCommunityIcons name="account-lock" size={24} color={colors.onBrandSecondary} />} />
         {STEPS.map((s, i) => (
           <View key={i} style={styles.step} testID={`govbr-step-${i + 1}`}>
             <View style={styles.num}><Text style={styles.numText}>{i + 1}</Text></View>
-            <View style={{ flex: 1, gap: 4 }}>
+            <View style={{ flex: 1, gap: 8 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <MaterialCommunityIcons name={s.icon as any} size={26} color={colors.brandPrimary} />
                 <Text style={styles.stepTitle}>{s.title}</Text>
               </View>
               <Text style={styles.stepText}>{s.text}</Text>
+              <HelpButton step={`Meu INSS — Passo ${i + 1}: ${s.title}`} testID={`govbr-help-${i + 1}`} compact />
             </View>
           </View>
         ))}
@@ -43,6 +55,7 @@ export default function GovBr() {
           icon={<MaterialCommunityIcons name="open-in-new" size={24} color="#FFFFFF" />} />
         <PrimaryButton testID="govbr-open-govbr" title="Abrir gov.br" variant="outline" onPress={() => Linking.openURL("https://sso.acesso.gov.br")} />
       </ScrollView>
+      <LegalOfferBubble />
     </View>
   );
 }

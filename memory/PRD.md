@@ -29,3 +29,9 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - P1: Painel do advogado (login de advogado, ver clientes/documentos, responder chat)
 - P1: Status do pedido no INSS (protocolo manual) e lembretes
 - P2: Aumentar tamanho da fonte no app; dividir server.py
+
+## Iteração 4 (jun/2026)
+- Atendimento por IA (app/support.tsx + /api/support/chat): Claude com reserva ChatGPT, histórico salvo, botão "Falar com advogado" em negativa/recurso/pedido explícito; eventos "support.message" enviados ao CRM (webhook genérico já existente).
+- Google Drive: conta de serviço (secret GOOGLE_SERVICE_ACCOUNT_JSON_B64 + pasta em Integrações; exige Drive compartilhado) OU login Google do admin; botão "Enviar arquivo de teste".
+- Admin extra: alexmelem@hotmail.com.
+- Validado: Claude/ChatGPT ok, /api/config sem segredos, notificações ligadas à Home.

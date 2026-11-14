@@ -1,0 +1,58 @@
+{
+  "summary": "Iteration 3 full test (backend + Expo web at 375x667). Backend: 31 of 32 pytest pass across the iteration 2 and 3 suites. The one failure is a security issue: the public GET /api/config returns webhook_secret and the CRM/attendant webhook URLs. All new features work end to end. gov.br credentials are saved encrypted, consent is enforced, the client GET does not return the password, the admin sees it (a common user gets 403) and the view is written to the audit log. Legal PDFs (procuração, termo de representação, declaração) are generated automatically on adhesion with_lawyer=true, contain the profile data (RG, CPF, address, marital status, profession) and are served as application/pdf. Profile extra fields work. Approve returns 503 without Asaas and creates no billing. Demoting the last admin returns 400. Config office_* and webhooks save, and test-webhook returns 200. Lawyer edit retest PASSES: the email loads (from the list and when the page is opened directly), save works, and Back with no history does not crash. UI: the gov.br account flow works (validation errors, 2FA info, consent, done screen with '2 dias úteis', saved state). Help confirmation shows '2 dias úteis' with only one 'Pronto!'. The quiz result shows quiz-feedback-note. legal-offer-bubble appears between 53 and 65 s on /documents, and legal-offer-accept opens the adhesion screen with the lawyer option preselected. The 3 generated docs show in Meus documentos. Profile labels are visible and save works. Admin: admin-show-gov shows login, password and the 2FA warning; admin-gen-docs gives the message 'Documentos gerados e salvos.'; settings has all cfg-office-*/webhook fields and the test webhook works. Deprecated packages detected: none (uses expo-audio). SafeAreaView issues detected: none.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/config (public, no auth)", "issue": "Returns webhook_secret, crm_webhook_url and attendant_webhook_url (all of DEFAULT_CONFIG). Anyone can read the HMAC secret and forge X-INSS-Facil-Signature webhooks to the CRM or AI. Strip these keys (and any other internal keys) from public_config. Reference: server.py:1595", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/admin/integrations/test-webhook", "issue": "Always returns {ok:true}, even when no URL is configured, when the URL is http:// (silently ignored by _emit) or when delivery fails. Return per-URL delivery status (HTTP code or error) so the admin knows whether the test worked. Reference: server.py:1741"},
+      {"endpoint": "PUT /api/admin/config", "issue": "crm_webhook_url/attendant_webhook_url are not validated. http:// URLs are accepted but silently never called, and there is no SSRF guard (admin only)."},
+      {"endpoint": "_emit_bg / _drive_save tasks", "issue": "asyncio.create_task results are not kept, so tasks can be garbage-collected before they finish. Keep a set of references."},
+      {"endpoint": "_generate_legal_docs", "issue": "Regenerating removes the old DB docs (delete_many) but leaves the old PDF objects in storage."},
+      {"endpoint": "Legal docs data freshness", "issue": "Docs are generated at adhesion time, often before the client fills in RG/address, so the PDFs have blank lines. Nothing regenerates them when the profile is saved, and the frontend never calls POST /api/legal-docs/generate. Only the admin button does."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Adhesion lawyer preselect", "issue": "Preselection runs only after the async GET /adhesion resolves. If the user taps Concordo quickly, they get 'Escolha uma das opções.' Initialize withLawyer from lawyerParam right away. Reference: app/(onboarding)/adhesion.tsx:16,27", "testID": "adhesion-submit", "priority": "low"},
+      {"component": "GovAccount error", "issue": "A validation error (e.g. 'Marque que você autoriza...') stays on screen after the user fixes it, until the next save tap. Clear the error when the field changes.", "testID": "gov-error", "priority": "low"},
+      {"component": "gov-go-home / router.replace('/(tabs)')", "issue": "After the gov-done screen, router.replace leaves 2 home screens in the DOM (go-govaccount matches 2 elements), so the stack grows. Use router.dismissAll() or a back-to-root action.", "testID": "gov-go-home", "priority": "low"},
+      {"component": "Admin lawyer form Back without history", "issue": "No crash, but the fallback goes to '/', which shows the client home (home-screen) for the admin instead of /admin.", "testID": "lawyer-form-save", "priority": "low"}
+    ],
+    "integration_issues": [
+      {"flow": "Client access to generated PDFs", "issue": "Meus documentos lists Procuração/Termo/Declaração (gerada), but the client has no way to open, download or share the PDF to print and sign it. There is no use of /api/files/{doc_id} in documents.tsx.", "affected_testIDs": ["doc-doc_*"]}
+    ],
+    "design_issues": [
+      {"screen": "Home", "issues": ["go-govaccount is the LAST action card (y≈1228 at 375x667), below go-govbr, not near the main button. Only home-help is right below home-voice-ask. If the requirement meant both, move the gov account card up."]},
+      {"screen": "Documents / forms with LegalOfferBubble", "issues": ["The bubble is absolutely positioned and covers the 'galeria' upload button until it is closed. Acceptable because it can be dismissed (close button is 44x44, accept button is 48 px tall)."]},
+      {"screen": "Admin settings", "issues": ["The Google redirect URL text overflows the card horizontally.", "The cfg-webhook-secret input is plain text, not secureTextEntry."]},
+      {"screen": "Admin client detail", "issues": ["The summary shows raw kind keys: 'Documentos enviados: declaracao, termo_representacao, procuracao'. Use friendly labels."]},
+      {"screen": "Adhesion", "issues": ["Option cards have no accessibilityRole='radio' or accessibilityState for screen readers (aria-checked is null)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration3_govcred_legal_webhooks.py", "/app/backend/tests/test_iteration2_help_admin.py", "/app/test_reports/pytest/pytest_it3.xml"],
+  "action_items": [
+    "HIGH: remove webhook_secret, crm_webhook_url and attendant_webhook_url from the public GET /api/config response (server.py:1595).",
+    "Let the client open or download the generated PDFs in Meus documentos (e.g. fetch /api/files/{doc_id} with auth and open or share it).",
+    "Regenerate the legal docs automatically when the profile is saved (if the adhesion is with_lawyer), or add a client-side 'Atualizar documentos' button that calls POST /api/legal-docs/generate.",
+    "test-webhook: return real delivery results and validate that webhook URLs are https.",
+    "Adhesion: initialize withLawyer from the lawyer=1 param synchronously.",
+    "Minor: clear gov-error when inputs change; when there is no history, send the admin Back to /admin; use friendly labels for doc kinds in the admin summary; mask the webhook secret input; fix the stack growth after gov-go-home; decide where go-govaccount goes on the home screen.",
+    "Code size: server.py is 2158 lines. Split it into routers/modules (gov credentials, legal docs, webhooks, admin, billing)."
+  ],
+  "critical_code_review_comments": [
+    "Public /api/config returns the whole DEFAULT_CONFIG, including secrets (webhook_secret).",
+    "server.py is over 2100 lines and should be split.",
+    "Fire-and-forget asyncio.create_task calls do not keep references.",
+    "Gov credential decryption has no handling for an invalid token (InvalidToken gives a 500 if GOV_CRED_KEY is rotated).",
+    "Good: the password is never returned to the client, admin views are audit-logged, and the Drive note carries only the login."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration3_govcred_legal_webhooks.py (new)", "/app/backend/tests/test_iteration2_help_admin.py (approve test updated to expect 503 asaas_not_configured first)"],
+  "success_rate": {"backend": "97% (31/32; the 1 failure is the security leak)", "frontend": "100% of requested flows pass functionally; minor UX issues listed"},
+  "seed_data_creation": "Created TEST users via signup: test_it3_*@example.com ('TEST_ It3 User', from pytest; a new one per run) and test_it3ui_1794692871@example.com ('TEST_ UI It3', user_acedd7ccd6f1) with a with_lawyer adhesion, gov creds, 3 generated docs, a quiz triage and 1 help appointment (cancelled). There is no user delete endpoint, so these remain. A TEST lawyer was created and deleted (lw_7f6047c469 and pytest ones). Config office/webhook fields were restored to empty strings (verified). Seed lawyers and teste@ / equipe@ accounts were not modified.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: export EXPO_PUBLIC_BACKEND_URL from frontend/.env; pytest tests/test_iteration3_govcred_legal_webhooks.py tests/test_iteration2_help_admin.py -n 0. The DB has exactly 1 admin (equipe@), so the ultimo_admin test is safe; it restores the role if demotion ever succeeds. Admin tabs testIDs: admin-tab-pedidos/clientes/advogados/ajustes. The LegalOfferBubble delay is 60 s (wait about 65 s). The backend uses WatchFiles, which reloads when files in backend/tests change.",
+  "rca_of_issue": "Config leak: public_config() returns _get_config(), which merges every DEFAULT_CONFIG key, and the new webhook keys were added to DEFAULT_CONFIG. Mitigation: filter with an allow-list or a deny-list of secret keys in public_config."
+}
