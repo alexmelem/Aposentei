@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
@@ -9,9 +9,11 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
 import { HelpButton } from "@/src/components/HelpButton";
 import { LegalOfferBubble } from "@/src/components/LegalOfferBubble";
+import { UnderstandTools } from "@/src/components/UnderstandTools";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
+import { useConfig } from "@/src/utils/config";
 
 type Step =
   | { tipo: "pergunta"; texto: string; ajuda?: string }
@@ -27,6 +29,14 @@ export default function Quiz() {
   const [busy, setBusy] = useState<string | null>("Preparando as perguntas...");
   const [error, setError] = useState<string | null>(null);
   const [camDenied, setCamDenied] = useState(false);
+  const [govStep, setGovStep] = useState<"ask" | "skipped" | "done">("done");
+  const cfg = useConfig();
+  useEffect(() => {
+    if (step?.tipo === "resultado") api<any>("/gov-credentials").then((g) => setGovStep((s) => (g?.saved ? "done" : s === "skipped" ? "skipped" : "ask"))).catch(() => {});
+  }, [step?.tipo]);
+  useFocusEffect(useCallback(() => {
+    api<any>("/gov-credentials").then((g) => { if (g?.saved) setGovStep("done"); }).catch(() => {});
+  }, []));
 
   const start = useCallback(async () => {
     setError(null); setBusy("Preparando as perguntas...");
@@ -82,16 +92,16 @@ export default function Quiz() {
           <View style={styles.busy} testID="quiz-busy"><ActivityIndicator size="large" color={colors.brandPrimary} /><Text style={styles.busyText}>{busy}</Text></View>
         ) : step?.tipo === "pergunta" ? (
           <View style={{ gap: spacing.md }}>
-            <Text style={styles.question} testID="quiz-question">{step.texto}</Text>
+            <Text style={styles.question} testID="quiz-question" accessibilityRole="header">{step.texto}</Text>
             {step.ajuda ? <Text style={styles.help}>{step.ajuda}</Text> : null}
-            <ListenButton text={step.texto + (step.ajuda ? ". " + step.ajuda : "")} testID="quiz-listen" />
-            <Pressable testID="quiz-yes" style={[styles.bigBtn, { backgroundColor: colors.brandSecondary }]} onPress={() => answer("sim")}>
+            <Pressable testID="quiz-yes" accessibilityRole="button" accessibilityLabel="Responder sim" style={[styles.bigBtn, { backgroundColor: colors.brandSecondary }]} onPress={() => answer("sim")}>
               <MaterialCommunityIcons name="check-bold" size={36} color={colors.onBrandSecondary} /><Text style={styles.bigText}>Sim</Text>
             </Pressable>
-            <Pressable testID="quiz-no" style={[styles.bigBtn, { backgroundColor: colors.brandPrimary }]} onPress={() => answer("nao")}>
+            <Pressable testID="quiz-no" accessibilityRole="button" accessibilityLabel="Responder não" style={[styles.bigBtn, { backgroundColor: colors.brandPrimary }]} onPress={() => answer("nao")}>
               <MaterialCommunityIcons name="close-thick" size={36} color={colors.onBrandPrimary} /><Text style={styles.bigText}>Não</Text>
             </Pressable>
-            <Pressable testID="quiz-dont-know" style={styles.smallBtn} onPress={() => answer("nao_sei")}><Text style={styles.smallText}>Não sei</Text></Pressable>
+            <Pressable testID="quiz-dont-know" accessibilityRole="button" style={styles.smallBtn} onPress={() => answer("nao_sei")}><Text style={styles.smallText}>Não sei</Text></Pressable>
+            <UnderstandTools key={step.texto} text={step.texto} extra={step.ajuda} helpStep={step.texto} testID="quiz-understand" />
           </View>
         ) : step?.tipo === "foto" ? (
           <View style={{ gap: spacing.md }}>
@@ -100,6 +110,7 @@ export default function Quiz() {
             <PrimaryButton testID="quiz-take-photo" title="Tirar foto" onPress={() => sendPhoto(true)} icon={<MaterialCommunityIcons name="camera" size={28} color={colors.onBrandPrimary} />} />
             <PrimaryButton testID="quiz-pick-photo" title="Escolher da galeria" variant="secondary" onPress={() => sendPhoto(false)} icon={<MaterialCommunityIcons name="image" size={28} color={colors.onBrandSecondary} />} />
             <Pressable testID="quiz-skip-photo" style={styles.smallBtn} onPress={() => answer("pular_foto")}><Text style={styles.smallText}>Não tenho esse documento agora</Text></Pressable>
+            <UnderstandTools key={step.texto} text={step.texto} helpStep={step.texto} testID="quiz-photo-understand" />
             {camDenied ? (
               <View style={styles.perm} testID="quiz-camera-denied">
                 <Text style={styles.permText}>Precisamos da câmera para fotografar o documento. Libere nas configurações ou escolha da galeria.</Text>
@@ -134,9 +145,27 @@ export default function Quiz() {
             ) : null}
             <Text style={styles.note}>É uma orientação. Quem decide é o INSS.</Text>
             <View style={styles.card} testID="quiz-feedback-note"><Text style={styles.rowText}>Pronto! Nossa equipe vai analisar suas respostas e dará um retorno em até 2 dias úteis.</Text></View>
-            <PrimaryButton testID="quiz-go-govaccount" title="Cadastrar minha conta gov.br" variant="secondary" onPress={() => router.push("/govbr-account")} />
-            <PrimaryButton testID="quiz-go-adhesion" title="Ver valores e continuar" onPress={() => router.push("/(onboarding)/adhesion")} />
-            <PrimaryButton testID="quiz-go-docs" title="Enviar documentos" variant="outline" onPress={() => router.push("/documents")} />
+            {govStep === "ask" ? (
+              <View style={styles.govCard} testID="quiz-gov-ask">
+                <View style={styles.row}><MaterialCommunityIcons name="shield-account" size={32} color={colors.brandPrimary} /><Text style={styles.cardTitle}>Login do Meu INSS (gov.br)</Text></View>
+                <Text style={styles.rowText}>Para acompanharmos seu pedido no Meu INSS, informe seu login do gov.br. Fica guardado com segurança.</Text>
+                <PrimaryButton testID="quiz-gov-provide" title="Informar meu login agora" onPress={() => router.push("/govbr-account")} />
+                <Pressable testID="quiz-gov-skip" style={styles.smallBtn} onPress={() => setGovStep("skipped")}><Text style={styles.smallText}>Pular por agora</Text></Pressable>
+              </View>
+            ) : govStep === "skipped" ? (
+              <Pressable testID="quiz-gov-pending" style={styles.pending} onPress={() => router.push("/govbr-account")}>
+                <MaterialCommunityIcons name="alert-circle" size={26} color={colors.warning} />
+                <Text style={styles.rowText}>Pendente: login do Meu INSS. Toque para informar quando puder.</Text>
+              </Pressable>
+            ) : null}
+            <View style={styles.legal} testID="quiz-legal-offer">
+              <Text style={styles.cardTitle}>Como você quer seguir?</Text>
+              <PrimaryButton testID="quiz-hire-legal" title={`Contratar apoio jurídico (${cfg?.fee_lawyer_pct ?? 30}%)`} onPress={() => router.push({ pathname: "/(onboarding)/adhesion", params: { lawyer: "1" } })}
+                icon={<MaterialCommunityIcons name="scale-balance" size={26} color={colors.onBrandPrimary} />} />
+              <Text style={styles.note}>Um advogado cuida de tudo e marca uma reunião com você pelo Google Meet.</Text>
+              <PrimaryButton testID="quiz-go-adhesion" title={`Seguir sozinho com o app (${cfg?.fee_self_pct ?? 10}%)`} variant="outline" onPress={() => router.push("/(onboarding)/adhesion")} />
+            </View>
+            <PrimaryButton testID="quiz-go-docs" title="Enviar documentos" variant="secondary" onPress={() => router.push("/documents")} />
             <PrimaryButton testID="quiz-go-govbr" title="Como fazer no Meu INSS" variant="outline" onPress={() => router.push("/govbr")} />
           </View>
         ) : null}
@@ -179,4 +208,7 @@ const styles = StyleSheet.create({
   rowText: { flex: 1, fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
   note: { fontSize: fontSize.sm, color: colors.muted, textAlign: "center" },
   err: { color: colors.error, fontSize: fontSize.base, fontWeight: "600", textAlign: "center" },
+  govCard: { padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, gap: spacing.sm },
+  pending: { flexDirection: "row", gap: spacing.sm, alignItems: "center", padding: spacing.md, minHeight: 56, borderRadius: radius.md, borderWidth: 2, borderColor: colors.warning },
+  legal: { padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.brandTertiary, gap: spacing.sm },
 });

@@ -20,18 +20,22 @@ export default function Adhesion() {
   const [done, setDone] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const cfg = useConfig();
-  const ps = cfg?.fee_self_pct ?? 15;
+  const ps = cfg?.fee_self_pct ?? 10;
   const pl = cfg?.fee_lawyer_pct ?? 30;
   const n = cfg?.installments ?? 12;
   const money = (v: number) => v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-  useEffect(() => { api("/adhesion").then((a: any) => { if (a) { setDone(a); setWithLawyer(a.with_lawyer); setAgree(true); setAuthDiscount(true); } else if (lawyerParam === "1") setWithLawyer(true); }).catch(() => {}); }, [lawyerParam]);
+  useEffect(() => { api("/adhesion").then((a: any) => { if (a && !(lawyerParam === "1" && !a.with_lawyer)) { setDone(a); setWithLawyer(a.with_lawyer); setAgree(true); setAuthDiscount(true); } else if (lawyerParam === "1") setWithLawyer(true); }).catch(() => {}); }, [lawyerParam]);
 
   const submit = async () => {
     if (withLawyer === null) return setError("Escolha uma das opções.");
     if (!agree || !authDiscount) return setError("Marque as duas confirmações para continuar.");
     setError(null); setSaving(true);
-    try { setDone(await api("/adhesion", { method: "POST", body: JSON.stringify({ with_lawyer: withLawyer, accepted: true, authorize_discount: true }) })); }
+    try {
+      const a = await api<any>("/adhesion", { method: "POST", body: JSON.stringify({ with_lawyer: withLawyer, accepted: true, authorize_discount: true }) });
+      setDone(a);
+      if (a.with_lawyer) router.push({ pathname: "/help", params: { step: "Apoio jurídico contratado" } });
+    }
     catch { setError("Não foi possível salvar."); } finally { setSaving(false); }
   };
 
@@ -82,10 +86,11 @@ export default function Adhesion() {
             <PrimaryButton testID="adhesion-go-debit" title="Escolher como pagar (desconto automático)" variant="outline" onPress={() => router.push("/debit")} />
             {done.with_lawyer ? <Text style={styles.exText} testID="adhesion-docs-note">Criamos sua procuração e os documentos do INSS. Eles estão em “Meus documentos”. Complete seus dados no Perfil para preencher tudo.</Text> : null}
             <Text style={styles.exText}>Nossa equipe dará um retorno em até 2 dias úteis.</Text>
+            {done.with_lawyer ? <PrimaryButton testID="adhesion-schedule" title="Escolher data da reunião com advogado" onPress={() => router.push({ pathname: "/help", params: { step: "Apoio jurídico contratado" } })} /> : null}
             {done.with_lawyer ? <PrimaryButton testID="adhesion-go-sign" title="Assinar procuração e documentos" variant="secondary" onPress={() => router.push("/sign")} /> : null}
             <PrimaryButton testID="adhesion-next-docs" title="Enviar documentos" onPress={() => router.replace("/documents")} />
             {!done.with_lawyer ? (
-              <PrimaryButton testID="adhesion-upgrade-lawyer" title="Quero apoio de advogado (30%)" variant="outline"
+              <PrimaryButton testID="adhesion-upgrade-lawyer" title={`Quero apoio jurídico (${pl}%)`} variant="outline"
                 onPress={() => { setDone(null); setWithLawyer(true); setAgree(false); }} />
             ) : null}
           </View>

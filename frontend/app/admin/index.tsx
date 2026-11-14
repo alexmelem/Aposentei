@@ -8,11 +8,13 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { useAuth } from "@/src/utils/auth";
 import { fmtDate } from "@/src/utils/format";
+import { FinancePanel } from "@/src/components/admin/FinancePanel";
 
-type Tab = "pedidos" | "clientes" | "advogados" | "ajustes";
+type Tab = "pedidos" | "clientes" | "financeiro" | "advogados" | "ajustes";
 const TABS: { key: Tab; label: string; icon: any }[] = [
-  { key: "pedidos", label: "Pedidos de ajuda", icon: "lifebuoy" },
+  { key: "pedidos", label: "Reuniões agendadas", icon: "calendar-account" },
   { key: "clientes", label: "Clientes", icon: "account-group" },
+  { key: "financeiro", label: "Financeiro", icon: "cash-multiple" },
   { key: "advogados", label: "Advogados", icon: "scale-balance" },
   { key: "ajustes", label: "Ajustes do app", icon: "cog" },
 ];
@@ -32,6 +34,7 @@ export default function AdminHome() {
   const [tab, setTab] = useState<Tab>("pedidos");
   const [data, setData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [late, setLate] = useState(0);
 
   const load = useCallback(async (t: Tab) => {
     setLoading(true);
@@ -40,6 +43,7 @@ export default function AdminHome() {
       else if (t === "clientes") setData(await api("/admin/clients"));
       else if (t === "advogados") setData(await api("/admin/lawyers"));
       else setData([]);
+      api<any>("/admin/finance").then((f) => setLate(f.delinquent_count || 0)).catch(() => {});
     } catch { setData([]); } finally { setLoading(false); }
   }, []);
   useFocusEffect(useCallback(() => { load(tab); }, [tab, load]));
@@ -54,7 +58,8 @@ export default function AdminHome() {
             <View style={[styles.pill, { backgroundColor: st.color }]}><Text style={styles.pillText}>{st.label}</Text></View>
           </View>
           <Text style={styles.cardLine}>{fmtDate(item.scheduled_at)} · {item.step || item.topic}</Text>
-          <Text style={styles.cardSub}>Advogado: {item.lawyer_name}</Text>
+          <Text style={styles.cardSub}>Advogado: {item.lawyer_name} · {item.documents?.length || 0} documento(s)</Text>
+          {item.summary ? <Text style={styles.cardSub} numberOfLines={3}>{item.summary}</Text> : null}
         </Pressable>
       );
     }
@@ -92,15 +97,25 @@ export default function AdminHome() {
             <Pressable key={t.key} testID={`admin-tab-${t.key}`} onPress={() => setTab(t.key)} style={[styles.chip, tab === t.key && styles.chipOn]}>
               <MaterialCommunityIcons name={t.icon} size={18} color={tab === t.key ? colors.onBrandPrimary : colors.onSurface} />
               <Text style={[styles.chipText, tab === t.key && { color: colors.onBrandPrimary }]}>{t.label}</Text>
+              {t.key === "financeiro" && late ? <View style={styles.badge} testID="admin-late-badge"><Text style={styles.badgeText}>{late}</Text></View> : null}
             </Pressable>
           ))}
         </ScrollView>
       </View>
+      {late && tab !== "financeiro" ? (
+        <Pressable testID="admin-late-banner" style={styles.lateBanner} onPress={() => setTab("financeiro")}>
+          <MaterialCommunityIcons name="alert-octagon" size={24} color={colors.error} />
+          <Text style={styles.lateText}>{late} cliente(s) com pagamento em atraso. Ver financeiro</Text>
+        </Pressable>
+      ) : null}
 
-      {tab === "ajustes" ? (
+      {tab === "financeiro" ? (
+        <FinancePanel bottom={insets.bottom} />
+      ) : tab === "ajustes" ? (
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xl }}>
           <Item testID="admin-open-settings" icon="tune" label="Valores, textos e tutorial" onPress={() => router.push("/admin/settings")} />
           <Item testID="admin-open-integrations" icon="google" label="Google Agenda e Asaas" onPress={() => router.push({ pathname: "/admin/settings", params: { section: "integracoes" } })} />
+          <Item testID="admin-open-leads" icon="account-multiple-plus" label="Captação: Instagram, Facebook e links" onPress={() => router.push("/admin/leads")} />
           <Item testID="admin-open-client-app" icon="cellphone" label="Ver o app como cliente" onPress={() => router.push("/(tabs)")} />
         </ScrollView>
       ) : loading ? (
@@ -157,4 +172,8 @@ const styles = StyleSheet.create({
   empty: { textAlign: "center", color: colors.muted, fontSize: fontSize.base, marginTop: spacing.xl },
   item: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md, minHeight: 68, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },
   itemText: { flex: 1, fontSize: fontSize.lg, fontWeight: "700", color: colors.onSurface },
+  badge: { minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 6, backgroundColor: colors.error, alignItems: "center", justifyContent: "center" },
+  badgeText: { color: colors.onBrandPrimary, fontSize: 12, fontWeight: "800" },
+  lateBanner: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginHorizontal: spacing.md, marginTop: spacing.sm, padding: spacing.sm, minHeight: 48, borderRadius: radius.md, borderWidth: 2, borderColor: colors.error },
+  lateText: { flex: 1, fontSize: fontSize.base, fontWeight: "700", color: colors.error },
 });

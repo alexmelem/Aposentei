@@ -8,6 +8,7 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
 import { api } from "@/src/utils/api";
+import { getSource, clearSource } from "@/src/utils/source";
 
 export default function SignupScreen() {
   const insets = useSafeAreaInsets();
@@ -26,9 +27,10 @@ export default function SignupScreen() {
     setLoading(true);
     try {
       const res = await api<{ session_token: string; user: any }>("/auth/signup", {
-        method: "POST", body: JSON.stringify({ name: name.trim(), email: email.trim().toLowerCase(), password }),
+        method: "POST", body: JSON.stringify({ name: name.trim(), email: email.trim().toLowerCase(), password, source: await getSource() }),
       });
       await signIn(res.session_token, res.user);
+      clearSource();
     } catch (e: any) {
       setError(String(e.message || "").includes("email_already") ? "Este e-mail já tem conta." : "Não foi possível criar conta.");
     } finally { setLoading(false); }

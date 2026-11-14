@@ -5,6 +5,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { Logo } from "@/src/components/Logo";
 import { HelpButton } from "@/src/components/HelpButton";
+import { AnalysisBubble } from "@/src/components/AnalysisBubble";
 import { useConfig } from "@/src/utils/config";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
@@ -23,17 +24,19 @@ export default function Home() {
   const [docsCount, setDocsCount] = useState(0);
   const [apptsCount, setApptsCount] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [govPending, setGovPending] = useState(false);
 
   const load = useCallback(async () => {
     setRefreshing(true);
     try {
-      const [t, a, d, ap] = await Promise.all([
+      const [t, a, d, ap, g] = await Promise.all([
         api<TriageOut | null>("/triage/latest").catch(() => null),
         api<Adhesion>("/adhesion").catch(() => null),
         api<any[]>("/documents").catch(() => []),
         api<any[]>("/appointments").catch(() => []),
+        api<any>("/gov-credentials").catch(() => null),
       ]);
-      setTriage(t); setAdhesion(a); setDocsCount(d?.length || 0); setApptsCount(ap?.length || 0);
+      setTriage(t); setAdhesion(a); setDocsCount(d?.length || 0); setApptsCount(ap?.length || 0); setGovPending(!!g && !g.saved);
     } finally { setRefreshing(false); }
   }, []);
 
@@ -54,6 +57,19 @@ export default function Home() {
             <Text style={styles.subHello}>INSS Fácil</Text>
           </View>
         </View>
+
+        <AnalysisBubble />
+
+        {triage && govPending ? (
+          <Pressable testID="home-gov-pending" style={styles.pending} onPress={() => router.push("/govbr-account")} accessibilityRole="button">
+            <MaterialCommunityIcons name="alert-circle" size={32} color={colors.warning} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.pendingTitle}>Informação pendente</Text>
+              <Text style={styles.actionSub}>Falta o seu login do Meu INSS (gov.br). Toque para informar.</Text>
+            </View>
+            <MaterialCommunityIcons name="chevron-right" size={28} color={colors.muted} />
+          </Pressable>
+        ) : null}
 
         {/* Big CTA voice */}
         <Pressable testID="home-voice-ask" style={styles.heroCard} onPress={() => router.push("/voice")}>
@@ -91,10 +107,6 @@ export default function Home() {
           title="Enviar documentos" subtitle={`${docsCount} documento(s) enviados`}
           onPress={() => router.push("/documents")} />
 
-        <ActionCard testID="go-lawyers" icon="scale-balance" color={colors.success}
-          title="Falar com advogado" subtitle="Reunião pelo Google Meet"
-          onPress={() => router.push("/(tabs)/lawyers")} />
-
         <ActionCard testID="go-govbr" icon="shield-account" color={colors.warning}
           title="Como entrar no Meu INSS" subtitle="Passo-a-passo didático"
           onPress={() => router.push("/govbr")} />
@@ -107,13 +119,11 @@ export default function Home() {
           title="Meu financeiro" subtitle="Boletos e desconto automático"
           onPress={() => router.push("/billing")} />
 
-        <ActionCard testID="go-govaccount" icon="account-lock" color={colors.brandPrimary}
-          title="Minha conta gov.br" subtitle="Guardar acesso para a equipe"
-          onPress={() => router.push("/govbr-account")} />
-
-        <ActionCard testID="go-appointments" icon="calendar-clock" color={colors.brandSecondary}
-          title="Minhas reuniões" subtitle={`${apptsCount} agendada(s)`}
-          onPress={() => router.push("/appointments")} />
+        {apptsCount > 0 ? (
+          <ActionCard testID="go-appointments" icon="calendar-clock" color={colors.brandSecondary}
+            title="Minhas reuniões" subtitle={`${apptsCount} agendada(s)`}
+            onPress={() => router.push("/appointments")} />
+        ) : null}
       </ScrollView>
     </View>
   );
@@ -165,4 +175,6 @@ const styles = StyleSheet.create({
   actionIcon: { width: 56, height: 56, borderRadius: 16, alignItems: "center", justifyContent: "center" },
   actionTitle: { fontSize: fontSize.lg, fontWeight: "700", color: colors.onSurface },
   actionSub: { fontSize: fontSize.sm, color: colors.muted, marginTop: 2 },
+  pending: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md, minHeight: 72, borderRadius: radius.md, borderWidth: 2, borderColor: colors.warning, backgroundColor: colors.surface },
+  pendingTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
 });

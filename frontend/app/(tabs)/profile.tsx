@@ -14,8 +14,6 @@ const PFIELDS = [
   { key: "rg", label: "RG", ph: "Número do RG", kb: "default" },
   { key: "estado_civil", label: "Estado civil", ph: "Ex: casado(a)", kb: "default" },
   { key: "profissao", label: "Profissão", ph: "Ex: aposentado, pedreiro", kb: "default" },
-  { key: "endereco", label: "Endereço completo", ph: "Rua, número, bairro, CEP", kb: "default" },
-  { key: "cidade", label: "Cidade", ph: "Ex: São Paulo - SP", kb: "default" },
 ];
 
 export default function Profile() {
@@ -51,7 +49,7 @@ export default function Profile() {
         <Text style={styles.boxTitle}>Meu contrato</Text>
         {adhesion ? (
           <Text style={styles.boxText} testID="profile-adhesion">
-            {adhesion.with_lawyer ? "Com apoio jurídico" : "Sem apoio jurídico"}: {adhesion.percentage}% do valor atrasado, em {adhesion.installments} parcelas. Só paga se o benefício for aprovado e você receber.
+            {adhesion.with_lawyer ? "Com apoio jurídico" : "Sem apoio jurídico"}: {adhesion.percentage}% do valor atrasado e {adhesion.percentage}% das {adhesion.installments} mensalidades seguintes. Só paga se o benefício for aprovado e você receber.
           </Text>
         ) : (
           <Text style={styles.boxText}>Você ainda não aceitou os termos.</Text>
@@ -59,6 +57,7 @@ export default function Profile() {
         <PrimaryButton testID="profile-open-adhesion" title={adhesion ? "Ver termos" : "Ver valores e aceitar"} variant="outline" onPress={() => router.push("/(onboarding)/adhesion")} />
       </View>
 
+      <Item icon="card-account-phone" label="Meus contatos e endereço" onPress={() => router.push("/contact")} testID="profile-contact" />
       <Item icon="file-document-multiple" label="Meus documentos" onPress={() => router.push("/documents")} testID="profile-docs" />
       <Item icon="cash-multiple" label="Pagamentos e boletos" onPress={() => router.push("/billing")} testID="profile-billing" />
       <Item icon="shield-account" label="Como usar o Meu INSS" onPress={() => router.push("/govbr")} testID="profile-govbr" />

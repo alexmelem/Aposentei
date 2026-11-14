@@ -1,0 +1,49 @@
+{
+  "summary": "Iteration 7 covered the requested items only. Backend: 21 of 21 pytest tests passed. They cover /ai/explain (simples and exemplo modes, 401 without a token, 422 for short text), /admin/finance (structure, totals, statuses, alerts sorted by days_late, Maria is inadimplente with the 2026-10-01 boleto, 403 for clients, 401 without a token) and isolation between clients (files, analyze, documents, pix, billing, case, chat, support, debit and quiz are all scoped to the owner; a client gets 403 on every /api/admin/* route tested). Frontend at 375x667: admin login lands on /admin. The finance badge, the banner on the other tabs, the banner switching to the finance tab, finance-totals, finance-alerts, the WhatsApp button (wa.me/5511... opens) and finance-client-{id} opening /admin/client/{id} all work. Client login lands on /(tabs); a client opening /admin or /admin/client/... is redirected to /. In the quiz, the quiz-understand block shows on each question; listen, simple and example produce quiz-understand-answer (which has its own listen button); the answer resets on the next question; quiz-understand-help opens /help with 'Etapa: Pergunta: <question>'; the yes and no buttons advance the quiz. Contact: an unknown CEP clears rua, bairro, cidade and uf and shows the error right below the CEP field; 'Outro telefone' is not prefilled when phone equals whatsapp. No deprecated Expo packages were found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/ai/explain (mode=exemplo)", "issue": "The LLM sometimes answers the question for the user ('Nesse caso, ela responderia que sim'), even though the prompt says 'Não responda a pergunta pela pessoa'. Its answers are also often longer than '3 frases curtas'. Make the prompt stricter or cap the output length."},
+      {"endpoint": "GET /api/admin/finance", "issue": "Edge case: r['next_due'] = min(filter(None, [...])) raises ValueError if an open payment has no due_date and next_due is still None, which would make the whole endpoint return 500. Guard it, e.g. min(..., default=None)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Client opens /admin", "issue": "Before the redirect, the admin screens mount for a moment and call /api/admin/requests, /api/admin/clients/{id} and /api/admin/clients/{id}/case, which return 403 (seen in the console). The backend blocks the data correctly, but the admin layout should not render its children unless user.role === 'admin'.", "affected_testIDs": ["admin-home"]},
+      {"flow": "Contact save", "issue": "contact.tsx:48 still sends phone = digits(f.whatsapp) when 'Outro telefone' is empty, so the DB saves phone equal to the WhatsApp number. The UI hides it on reload, but the admin side sees the same number twice.", "affected_testIDs": ["contact-phone", "contact-save"]}
+    ],
+    "design_issues": [
+      {"screen": "admin/index", "issues": [
+        "At 375px wide, the 'Financeiro' tab and its admin-late-badge are off-screen to the right when the page first loads. Choosing the tab through the banner does not scroll the chip row to show the active tab. Add scrollTo for the active tab, or shorten the labels.",
+        "On the quiz, the quiz-understand block starts below the fold (y about 607 of 667) under the yes, no and 'não sei' buttons. That is acceptable, but a small hint near the question could help."
+      ]},
+      {"screen": "contact", "issues": ["The error text is rendered twice, once below the CEP and once above the save button. Validation errors such as 'Digite seu WhatsApp com DDD' also show next to the CEP field, which can confuse the user."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration7_explain_finance_isolation.py",
+    "/app/backend/tests/seed_wa_overdue_iter7.py",
+    "/app/test_reports/pytest/pytest_iter7.xml"
+  ],
+  "action_items": [
+    "(Minor) Guard admin/_layout so it renders nothing until user.role === 'admin', which stops the 403 calls before the redirect.",
+    "(Minor) contact.tsx:48: send phone: digits(f.phone) only, and do not fall back to the WhatsApp number.",
+    "(Minor) Tighten the /ai/explain 'exemplo' prompt so the example never says what the answer should be, and limit the length.",
+    "(Minor) admin_finance next_due: use min(..., default=None) to avoid a possible 500.",
+    "(Minor) Admin tabs: scroll the active or 'financeiro' chip into view on 375px screens."
+  ],
+  "critical_code_review_comments": [
+    "Every client-scoped query filters by user_id from the session token, so isolation is correct. Admin routes use Depends(require_admin).",
+    "server.py is now about 3080 lines and should be split into routers.",
+    "AdminHome calls /admin/finance on every tab focus just for the badge. This is fine at the current scale."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration7_explain_finance_isolation.py", "/app/backend/tests/seed_wa_overdue_iter7.py"],
+  "success_rate": {"backend": "100% (21/21)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Created three TEST users: test_iter7_* (pytest client B), test_wa7_* (user_a1e06e42c6ba, with a demo overdue billing inserted to test the WhatsApp button) and test_ct7_* (user_4affd8f0ef61, contact test). All were deleted by user_id afterwards. Maria's profile was not modified. A quiz session was started for Maria but not finished, so no triage was created. Older TEST_ users from earlier iterations (TEST_bill, TEST_uibill, TEST_uiadmin...) still have billings and appear in the admin finance list.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with '-n 0'. The server date is 2026-11-14. Maria (user_94386dca59e2) has a demo retroativo boleto of R$3000 due 2026-10-01 and no WhatsApp number, so no WA button shows for her. Use tests/seed_wa_overdue_iter7.py create/clean <uid> to test the WA button. AI quiz and explain responses take about 5-10s.",
+  "rca_of_issue": ""
+}

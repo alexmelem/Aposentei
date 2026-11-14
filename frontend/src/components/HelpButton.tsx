@@ -3,13 +3,13 @@ import { useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 
-/** "Preciso de ajuda": abre o agendamento com a equipe para a etapa informada. */
+/** "Preciso de ajuda": abre a atendente virtual sobre a etapa informada. */
 export function HelpButton({ step, testID, compact }: { step: string; testID?: string; compact?: boolean }) {
   const router = useRouter();
   return (
     <Pressable
       testID={testID || "help-button"}
-      onPress={() => router.push({ pathname: "/help", params: { step } })}
+      onPress={() => router.push({ pathname: "/support", params: { step } })}
       style={({ pressed }) => [styles.btn, compact && styles.compact, { opacity: pressed ? 0.85 : 1 }]}
       accessibilityLabel="Preciso de ajuda"
     >

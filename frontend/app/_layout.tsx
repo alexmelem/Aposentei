@@ -6,6 +6,7 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useEffect } from "react";
 import { AuthProvider, useAuth } from "@/src/utils/auth";
+import "@/src/utils/source";
 import { colors } from "@/src/theme";
 
 LogBox.ignoreAllLogs(true);

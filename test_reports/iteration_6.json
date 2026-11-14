@@ -1,0 +1,43 @@
+{
+  "summary": "Iteration 6: contact data (WhatsApp/CEP/address/best time), source tracking (?origem=), Meta (Facebook login gating, leadgen webhook) and admin Captação screen. Backend 22/22 pytest passed. Frontend (375x667) checked end to end: /?origem=facebook stored 'facebook' and the new signup got source=facebook, shown in admin. login-facebook is hidden (no keys). Home shows analysis-bubble 'Quero Análise!'. For a new user it goes to /contact?next=analysis. The CEP auto-fills rua/bairro/cidade/UF from ViaCEP, contact-save goes to /quiz, and endereco is built correctly. A user whose contact is complete goes straight to /quiz. profile-contact opens /contact with saved data, and saving from there goes back. Admin Ajustes -> admin-open-leads -> /admin/leads shows marketing-links (4 ?origem= links with counts), meta-setup and leads-empty. No page errors. Only minor issues were found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/admin/leads clients_by_source", "issue": "Users who opened the ?origem=facebook link and users who used Facebook login are both saved as source 'facebook' (facebook_callback falls back to 'facebook'). The admin UI shows the same count on 'Facebook (página e posts)' and on 'Facebook login', so the two can't be told apart. Use a distinct source such as 'facebook_login', or store the provider separately."},
+      {"endpoint": "_drive_save / Drive client folder", "issue": "When Drive is not configured, _drive_save just returns None and nothing is queued. Documents and client sheets saved before the Google keys are added will never be synced to the client folders. There is no backfill or 'sync pending' routine, although documents.drive_file_id could be used to find what is missing."},
+      {"endpoint": "GET /api/admin/leads clients_by_source", "issue": "Custom ?origem= values (for example tiktok, or anything passed via utm_source) are counted by the backend, but the UI only shows instagram/facebook/whatsapp/anuncio/direto. Other origins are invisible to the admin."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "contact.tsx CEP lookup error", "issue": "The 'Não achamos esse CEP' error (contact-error) is shown only at the bottom, next to the save button. On a 375x667 screen it is below the fold, so the user doesn't see it while typing the CEP. Show it inline under the CEP field.", "testID": "contact-error", "priority": "low"},
+      {"component": "contact.tsx stale address", "issue": "If the user types a new CEP that is not found, the old street/bairro/cidade stay filled. The saved address can then mix a new CEP with an old street.", "testID": "contact-cep", "priority": "low"},
+      {"component": "contact.tsx phone field", "issue": "On save, phone is set to the WhatsApp number when left empty. When the screen is opened again, 'Outro telefone (opcional)' shows the WhatsApp number, which looks like duplicated data.", "testID": "contact-phone", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Home", "issues": ["The analysis-bubble pulse animation scales to 1.04, so the bubble grows past the 16px side padding (rendered x≈11px) and looks off-grid next to the other cards."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration6_contact_meta_leads.py", "/app/test_reports/pytest/pytest_iter6.xml"],
+  "action_items": [
+    "(Minor) Give Facebook-login signups their own source (e.g. 'facebook_login') so they are not mixed with ?origem=facebook link clicks in clients_by_source and on the admin Captação screen.",
+    "(Minor) Add a Drive backfill to run once Google keys are configured: upload documents with no drive_file_id and regenerate the client sheets.",
+    "(Minor) contact.tsx: show the CEP error inline under the CEP field, and clear rua/bairro/cidade/uf when the CEP changes and the lookup fails.",
+    "(Minor) contact.tsx: don't copy the WhatsApp number into phone when phone is empty, or don't prefill it.",
+    "(Optional) admin/leads: list counts for other origins coming from clients_by_source."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 3000+ lines and should be split into routers (auth, meta, admin, billing, drive).",
+    "The Meta webhook correctly refuses every POST when META_APP_SECRET is missing (HMAC check) and is idempotent through the $setOnInsert upsert. This is good.",
+    "The AsyncStorage key 'inss_source' is never cleared after signup, so later signups on the same device inherit the old origin."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration6_contact_meta_leads.py"],
+  "success_rate": {"backend": "100% (22/22)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Created test_iter6_<hex>@example.com (pytest) and test_ui6_361168@example.com (UI). Both were deleted afterwards by user_id. No seed or real data was changed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with '-n 0'. The backend URL is EXPO_PUBLIC_BACKEND_URL in frontend/.env. On the admin panel the 'admin-open-leads' item is under the tab admin-tab-ajustes. The Meta verify_token comes from GET /api/admin/marketing. There is no user-delete API, so clean up test users in mongo by user_id. ViaCEP is real (01310100 -> Avenida Paulista; 99999999 -> 404).",
+  "rca_of_issue": ""
+}

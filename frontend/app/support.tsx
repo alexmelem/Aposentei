@@ -66,9 +66,9 @@ export default function Support() {
               <Text style={[styles.bubbleText, item.sender === "user" && { color: colors.onBrandPrimary }]}>{item.text}</Text>
               {item.sender === "ai" ? <ListenButton text={item.text} testID={`support-listen-${item.message_id}`} /> : null}
               {item.handoff ? (
-                <Pressable testID="support-handoff" style={styles.handoff} onPress={() => router.push({ pathname: "/help", params: { step: "Atendimento" } })}>
+                <Pressable testID="support-handoff" style={styles.handoff} onPress={() => router.push({ pathname: "/(onboarding)/adhesion", params: { lawyer: "1" } })}>
                   <MaterialCommunityIcons name="scale-balance" size={22} color={colors.onBrandPrimary} />
-                  <Text style={styles.handoffText}>Falar com advogado</Text>
+                  <Text style={styles.handoffText}>Quero apoio jurídico</Text>
                 </Pressable>
               ) : null}
             </View>

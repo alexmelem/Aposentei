@@ -42,3 +42,18 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - App: /billing "Meu financeiro" (resumo, imprimir/compartilhar, copiar código/PIX); /debit autorização de desconto (PrevSempre/Banco Mercantil ou boleto; titularidade, sem representante legal, UF≠AC/RO/TO, declaração de subsistência).
 - Adesão exige authorize_discount; procuração e declaração com cláusula de desconto de honorários.
 - PrevSempre sem API pública: integração manual (admin muda status e abre app.prevsempre.com.br).
+
+## Iteração 6 — Contatos, pasta por cliente, Facebook/Instagram
+- Contatos: /contact (WhatsApp, telefone, CEP com ViaCEP /api/cep/{cep}, endereço estruturado, melhor horário); user.contact_complete.
+- Balão "Quero Análise!" na Home → /contact?next=analysis (se faltar contato) → quiz → documentos.
+- Pasta individual por cliente no Drive (id salvo no usuário: drive_folder_service_account/oauth) + "Ficha do cliente.txt" atualizada a cada mudança de dados.
+- Login com Facebook (OAuth no backend, ticket de uso único; botão só aparece com META_APP_ID/META_APP_SECRET).
+- Leads de anúncios Meta: /api/webhooks/meta (verify token + assinatura X-Hub-Signature-256), busca lead com META_PAGE_ACCESS_TOKEN, /admin/leads (status, WhatsApp), e-mail à equipe, evento CRM lead.created.
+- Links de divulgação ?origem=instagram|facebook|whatsapp|anuncio → user.source, contagem por origem no painel.
+- Pendente: usuário criar app na Meta e cadastrar chaves.
+
+## Iteração 8 — Acesso reduzido e fluxo jurídico
+- Cliente: abas Advogados/Mensagens ocultas; "Falar com advogado" removido; "Preciso de ajuda" abre a atendente virtual.
+- Resultado da análise: oferta de apoio jurídico (30%) x sozinho (10%), pedido do login Meu INSS com "Pular" e alerta "Informação pendente" na Home.
+- Reunião com advogado só após análise + apoio jurídico aceito (backend 403 falta_analise/falta_apoio_juridico; /api/meeting-eligibility). Após aceite com advogado, abre a escolha de datas.
+- Admin: aba "Reuniões agendadas" com resumo e documentos; aba Financeiro com inadimplentes; /api/ai/explain (explicar mais fácil/exemplo) no quiz.

@@ -146,6 +146,16 @@ class UserOut(BaseModel):
     estado_civil: Optional[str] = None
     profissao: Optional[str] = None
     nacionalidade: Optional[str] = None
+    whatsapp: Optional[str] = None
+    cep: Optional[str] = None
+    logradouro: Optional[str] = None
+    numero: Optional[str] = None
+    complemento: Optional[str] = None
+    bairro: Optional[str] = None
+    uf: Optional[str] = None
+    best_time: Optional[str] = None
+    source: Optional[str] = None
+    contact_complete: bool = False
     created_at: datetime
 
 
@@ -153,6 +163,12 @@ class SignupIn(BaseModel):
     email: EmailStr
     password: str = Field(min_length=6)
     name: str
+    source: Optional[str] = None
+
+
+def _clean_source(v: Optional[str]) -> Optional[str]:
+    v = re.sub(r"[^a-z0-9_-]", "", (v or "").lower())[:40]
+    return v or None
 
 
 class LoginIn(BaseModel):
@@ -162,6 +178,7 @@ class LoginIn(BaseModel):
 
 class SessionIn(BaseModel):
     session_id: str
+    source: Optional[str] = None
 
 
 class AuthOut(BaseModel):
@@ -327,10 +344,11 @@ async def signup(body: SignupIn):
         "picture": None,
         "provider": "email",
         "password_hash": hash_password(body.password),
+        "source": _clean_source(body.source) or "direto",
         "created_at": now_utc(),
     }
     await db.users.insert_one(user)
-    _emit_bg("client.created", {"user_id": user_id, "name": user["name"], "email": user["email"]})
+    _emit_bg("client.created", {"user_id": user_id, "name": user["name"], "email": user["email"], "source": user["source"]})
     token = make_jwt(user_id)
     user_out = {k: v for k, v in user.items() if k != "password_hash"}
     return {"session_token": token, "user": UserOut(**user_out)}
@@ -343,6 +361,7 @@ async def login(body: LoginIn):
         raise HTTPException(status_code=401, detail="invalid_credentials")
     token = make_jwt(user["user_id"])
     user_out = {k: v for k, v in user.items() if k != "password_hash"}
+    user_out["contact_complete"] = _contact_complete(user)
     return {"session_token": token, "user": UserOut(**user_out)}
 
 
@@ -378,6 +397,7 @@ async def auth_session(body: SessionIn):
             "name": name,
             "picture": picture,
             "provider": "google",
+            "source": _clean_source(body.source) or "direto",
             "created_at": now_utc(),
         })
     expires_at = now_utc() + timedelta(days=7)
@@ -388,12 +408,14 @@ async def auth_session(body: SessionIn):
         "created_at": now_utc(),
     })
     user_doc = await db.users.find_one({"user_id": user_id}, {"_id": 0, "password_hash": 0})
+    user_doc["contact_complete"] = _contact_complete(user_doc)
     return {"session_token": session_token, "user": UserOut(**user_doc)}
 
 
 @api.get("/auth/me", response_model=UserOut)
 async def me(user=Depends(get_user)):
     clean = {k: v for k, v in user.items() if k != "password_hash"}
+    clean["contact_complete"] = _contact_complete(user)
     return UserOut(**clean)
 
 
@@ -802,6 +824,21 @@ class ProfileIn(BaseModel):
     name: Optional[str] = None
     cpf: Optional[str] = None
     phone: Optional[str] = None
+    whatsapp: Optional[str] = None
+    cep: Optional[str] = None
+    logradouro: Optional[str] = None
+    numero: Optional[str] = None
+    complemento: Optional[str] = None
+    bairro: Optional[str] = None
+    uf: Optional[str] = None
+    best_time: Optional[str] = None
+
+
+CONTACT_REQUIRED = ("whatsapp", "cep", "logradouro", "numero", "bairro", "cidade", "uf")
+
+
+def _contact_complete(u: dict) -> bool:
+    return all(u.get(k) for k in CONTACT_REQUIRED)
 
 
 @api.put("/profile", response_model=UserOut)
@@ -816,19 +853,256 @@ async def update_profile(body: ProfileIn, user=Depends(get_user)):
         upd["cpf"] = cpf
     if body.phone is not None:
         upd["phone"] = re.sub(r"\D", "", body.phone)
-    for k in ("rg", "endereco", "cidade", "estado_civil", "profissao", "nacionalidade"):
+    for k in ("whatsapp", "cep"):
+        v = getattr(body, k)
+        if v is not None:
+            digits = re.sub(r"\D", "", v)
+            if digits and ((k == "cep" and len(digits) != 8) or (k == "whatsapp" and len(digits) not in (10, 11))):
+                raise HTTPException(status_code=400, detail=f"{k}_invalido")
+            upd[k] = digits
+    if body.uf is not None:
+        upd["uf"] = re.sub(r"[^A-Za-z]", "", body.uf).upper()[:2]
+    for k in ("rg", "endereco", "cidade", "estado_civil", "profissao", "nacionalidade", "logradouro", "numero", "complemento", "bairro", "best_time"):
         v = getattr(body, k)
         if v is not None:
             upd[k] = v.strip()[:200]
+    addr_keys = ("logradouro", "numero", "complemento", "bairro", "cidade", "uf", "cep")
+    if any(k in upd for k in addr_keys):
+        merged = {**user, **upd}
+        parts = [merged.get("logradouro"), merged.get("numero"), merged.get("complemento"), merged.get("bairro"),
+                 f"{merged.get('cidade') or ''}{'/' + merged['uf'] if merged.get('uf') else ''}", f"CEP {merged['cep'][:5]}-{merged['cep'][5:]}" if merged.get("cep") else None]
+        upd["endereco"] = ", ".join(x for x in parts if x)
     if upd:
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": upd})
     u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "password_hash": 0})
+    u["contact_complete"] = _contact_complete(u)
+    if upd:
+        asyncio.create_task(_save_client_sheet(u))
+        _emit_bg("client.updated", {"user_id": u["user_id"], "name": u.get("name"), "email": u.get("email"), "whatsapp": u.get("whatsapp"),
+                                    "phone": u.get("phone"), "endereco": u.get("endereco"), "best_time": u.get("best_time"), "source": u.get("source")})
     if upd and await db.documents.count_documents({"user_id": user["user_id"], "generated": True}) and not await db.documents.count_documents({"user_id": user["user_id"], "generated": True, "signed": True}):
         try:
             await _generate_legal_docs(u)
         except Exception as e:
             logger.error("regen legal docs failed: %s", e)
     return UserOut(**u)
+
+
+async def _save_client_sheet(u: dict):
+    """Ficha do cliente (dados e contatos) salva na pasta individual do cliente no Drive."""
+    try:
+        lines = [
+            f"FICHA DO CLIENTE — {u.get('name')}", f"Atualizada em {datetime.now(TZ).strftime('%d/%m/%Y %H:%M')}", "",
+            f"E-mail: {u.get('email')}", f"WhatsApp: {u.get('whatsapp') or '-'}", f"Telefone: {u.get('phone') or '-'}",
+            f"Melhor horário para contato: {u.get('best_time') or '-'}", f"Endereço: {u.get('endereco') or '-'}",
+            f"CPF: {_fmt_cpf(u.get('cpf'))}", f"RG: {u.get('rg') or '-'}", f"Estado civil: {u.get('estado_civil') or '-'}",
+            f"Profissão: {u.get('profissao') or '-'}", f"Origem: {u.get('source') or '-'}", "", await _client_summary(u),
+        ]
+        await _drive_save(u, "Ficha do cliente.txt", "\n".join(lines).encode("utf-8"), "text/plain")
+    except Exception as e:
+        logger.warning("client sheet failed: %s", e)
+
+
+@api.get("/cep/{cep}")
+async def lookup_cep(cep: str, user=Depends(get_user)):
+    c = re.sub(r"\D", "", cep)
+    if len(c) != 8:
+        raise HTTPException(status_code=400, detail="cep_invalido")
+    try:
+        async with httpx.AsyncClient(timeout=10) as hc:
+            r = await hc.get(f"https://viacep.com.br/ws/{c}/json/")
+        d = r.json()
+    except Exception:
+        raise HTTPException(status_code=502, detail="cep_indisponivel")
+    if d.get("erro"):
+        raise HTTPException(status_code=404, detail="cep_nao_encontrado")
+    return {"cep": c, "logradouro": d.get("logradouro"), "bairro": d.get("bairro"), "cidade": d.get("localidade"), "uf": d.get("uf")}
+
+
+# ---------------------------------------------------------------- Meta: login com Facebook + leads de anúncios
+META_GRAPH = "https://graph.facebook.com/v21.0"
+
+
+def _meta_verify_token() -> str:
+    return os.environ.get("META_WEBHOOK_VERIFY_TOKEN") or _hashlib.sha256(f"meta-verify:{JWT_SECRET}".encode()).hexdigest()[:24]
+
+
+def _meta_ready() -> bool:
+    return bool(os.environ.get("META_APP_ID") and os.environ.get("META_APP_SECRET"))
+
+
+def _return_ok(url: str, base: str) -> bool:
+    return url.startswith(base + "/") or bool(re.match(r"^(frontend|exp|exps)://", url))
+
+
+@api.get("/auth/facebook/start")
+async def facebook_start(req: Request, return_to: str, source: str = ""):
+    from fastapi.responses import RedirectResponse
+    from urllib.parse import urlencode
+    if not _meta_ready():
+        raise HTTPException(status_code=503, detail="facebook_nao_configurado")
+    base = _public_base(req)
+    if not _return_ok(return_to, base):
+        raise HTTPException(status_code=400, detail="retorno_invalido")
+    state = pysecrets.token_urlsafe(24)
+    redirect_uri = f"{base}/api/auth/facebook/callback"
+    await db.oauth_states.insert_one({"state": state, "return_to": return_to, "redirect_uri": redirect_uri, "source": _clean_source(source), "created_at": now_utc()})
+    q = urlencode({"client_id": os.environ["META_APP_ID"], "redirect_uri": redirect_uri, "state": state, "response_type": "code", "scope": "public_profile,email"})
+    return RedirectResponse(f"https://www.facebook.com/dialog/oauth?{q}")
+
+
+@api.get("/auth/facebook/callback")
+async def facebook_callback(code: str = "", state: str = "", error: str = ""):
+    from fastapi.responses import RedirectResponse
+    st = await db.oauth_states.find_one_and_delete({"state": state}) if state else None
+    if not st or st["created_at"].replace(tzinfo=timezone.utc) < now_utc() - timedelta(minutes=10):
+        raise HTTPException(status_code=400, detail="state_invalido")
+    sep = "&" if "?" in st["return_to"] else "?"
+    if error or not code:
+        return RedirectResponse(f"{st['return_to']}{sep}fb_error=cancelado")
+    try:
+        async with httpx.AsyncClient(timeout=15) as hc:
+            t = await hc.get(f"{META_GRAPH}/oauth/access_token", params={"client_id": os.environ["META_APP_ID"], "client_secret": os.environ["META_APP_SECRET"], "redirect_uri": st["redirect_uri"], "code": code})
+            t.raise_for_status()
+            me = await hc.get(f"{META_GRAPH}/me", params={"fields": "id,name,email,picture.type(large)", "access_token": t.json()["access_token"]})
+            me.raise_for_status()
+        prof = me.json()
+    except Exception as e:
+        logger.error("facebook login failed: %s", e)
+        return RedirectResponse(f"{st['return_to']}{sep}fb_error=falha")
+    fb_id = str(prof["id"])
+    email = (prof.get("email") or f"fb_{fb_id}@facebook.local").lower()
+    pic = ((prof.get("picture") or {}).get("data") or {}).get("url")
+    u = await db.users.find_one({"$or": [{"facebook_id": fb_id}, {"email": email}]}, {"_id": 0})
+    if u:
+        await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"facebook_id": fb_id, "picture": u.get("picture") or pic}})
+        user_id = u["user_id"]
+    else:
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        await db.users.insert_one({"user_id": user_id, "email": email, "name": prof.get("name") or "Cliente", "picture": pic, "provider": "facebook",
+                                   "facebook_id": fb_id, "source": st.get("source") or "facebook_login", "created_at": now_utc()})
+        _emit_bg("client.created", {"user_id": user_id, "name": prof.get("name"), "email": email, "source": st.get("source") or "facebook_login"})
+    ticket = pysecrets.token_urlsafe(32)
+    await db.oauth_tickets.insert_one({"ticket": ticket, "user_id": user_id, "created_at": now_utc()})
+    return RedirectResponse(f"{st['return_to']}{sep}fb_ticket={ticket}")
+
+
+class TicketIn(BaseModel):
+    ticket: str
+
+
+@api.post("/auth/facebook/exchange", response_model=AuthOut)
+async def facebook_exchange(body: TicketIn):
+    t = await db.oauth_tickets.find_one_and_delete({"ticket": body.ticket})
+    if not t or t["created_at"].replace(tzinfo=timezone.utc) < now_utc() - timedelta(minutes=3):
+        raise HTTPException(status_code=401, detail="ticket_invalido")
+    u = await db.users.find_one({"user_id": t["user_id"]}, {"_id": 0, "password_hash": 0})
+    u["contact_complete"] = _contact_complete(u)
+    return {"session_token": make_jwt(u["user_id"]), "user": UserOut(**u)}
+
+
+@api.get("/auth/providers")
+async def auth_providers():
+    return {"facebook": _meta_ready()}
+
+
+@api.get("/webhooks/meta")
+async def meta_verify(req: Request):
+    from fastapi.responses import PlainTextResponse
+    q = req.query_params
+    if q.get("hub.mode") == "subscribe" and _hmac.compare_digest(q.get("hub.verify_token", ""), _meta_verify_token()):
+        return PlainTextResponse(q.get("hub.challenge", ""))
+    raise HTTPException(status_code=403, detail="verificacao_falhou")
+
+
+def _lead_fields(field_data: list) -> dict:
+    f = {x.get("name"): (x.get("values") or [""])[0] for x in field_data or []}
+    pick = lambda *keys: next((f[k] for k in keys if f.get(k)), None)
+    return {"name": pick("full_name", "nome_completo", "nome", "first_name"), "email": pick("email", "e-mail"),
+            "phone": re.sub(r"\D", "", pick("phone_number", "telefone", "whatsapp") or "") or None, "raw": f}
+
+
+async def _process_lead(lead_id: str, page_id: str):
+    token = os.environ.get("META_PAGE_ACCESS_TOKEN")
+    if not token:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=15) as hc:
+            r = await hc.get(f"{META_GRAPH}/{lead_id}", params={"fields": "created_time,id,ad_id,ad_name,form_id,platform,field_data", "access_token": token})
+            r.raise_for_status()
+        d = r.json()
+    except Exception as e:
+        logger.error("meta lead fetch %s failed: %s", lead_id, e)
+        await db.leads.update_one({"leadgen_id": lead_id}, {"$set": {"error": str(e)[:160]}})
+        return
+    info = _lead_fields(d.get("field_data"))
+    src = "instagram_anuncio" if (d.get("platform") or "").lower() in ("ig", "instagram") else "facebook_anuncio"
+    await db.leads.update_one({"leadgen_id": lead_id}, {"$set": {**{k: v for k, v in info.items()}, "source": src, "ad_name": d.get("ad_name"),
+                                                                "form_id": d.get("form_id"), "error": None}})
+    _emit_bg("lead.created", {"leadgen_id": lead_id, "source": src, **{k: v for k, v in info.items() if k != "raw"}})
+    cfg = await _get_config()
+    if cfg.get("notify_email"):
+        with suppress(Exception):
+            await send_email(to=cfg["notify_email"], subject=f"Novo contato pelo {'Instagram' if src.startswith('instagram') else 'Facebook'}",
+                             html=f"<p>Novo interessado no anúncio <b>{_esc(d.get('ad_name') or '')}</b>:</p><p>{_esc(info.get('name') or '-')}<br>{_esc(info.get('phone') or '-')}<br>{_esc(info.get('email') or '-')}</p>")
+
+
+@api.post("/webhooks/meta")
+async def meta_webhook(req: Request):
+    raw = await req.body()
+    secret = os.environ.get("META_APP_SECRET") or ""
+    sig = req.headers.get("x-hub-signature-256") or ""
+    if not secret or not _hmac.compare_digest(sig, "sha256=" + _hmac.new(secret.encode(), raw, _hashlib.sha256).hexdigest()):
+        raise HTTPException(status_code=403, detail="assinatura_invalida")
+    payload = json.loads(raw or b"{}")
+    for entry in payload.get("entry", []) if payload.get("object") == "page" else []:
+        for ch in entry.get("changes", []):
+            v = ch.get("value") or {}
+            lid = str(v.get("leadgen_id") or "")
+            if ch.get("field") != "leadgen" or not lid:
+                continue
+            res = await db.leads.update_one({"leadgen_id": lid}, {"$setOnInsert": {"leadgen_id": lid, "lead_id": f"lead_{uuid.uuid4().hex[:10]}", "page_id": str(entry.get("id")),
+                                                                                  "status": "novo", "source": "facebook_anuncio", "created_at": now_utc()}}, upsert=True)
+            if res.upserted_id:
+                asyncio.create_task(_process_lead(lid, str(entry.get("id"))))
+    return {"ok": True}
+
+
+LEAD_STATUS = {"novo": "Novo", "contatado": "Já contatado", "virou_cliente": "Virou cliente", "descartado": "Descartado"}
+
+
+@api.get("/admin/leads")
+async def admin_leads(admin=Depends(require_admin)):
+    rows = await db.leads.find({}, {"_id": 0, "raw": 0}).sort("created_at", DESCENDING).to_list(300)
+    counts = {}
+    async for x in db.users.aggregate([{"$match": {"role": {"$ne": "admin"}}}, {"$group": {"_id": {"$ifNull": ["$source", "direto"]}, "n": {"$sum": 1}}}]):
+        counts[x["_id"]] = x["n"]
+    return {"leads": rows, "statuses": LEAD_STATUS, "clients_by_source": counts}
+
+
+class LeadStatusIn(BaseModel):
+    status: str
+
+
+@api.put("/admin/leads/{lead_id}")
+async def admin_lead_status(lead_id: str, body: LeadStatusIn, admin=Depends(require_admin)):
+    if body.status not in LEAD_STATUS:
+        raise HTTPException(status_code=400, detail="status_invalido")
+    r = await db.leads.update_one({"lead_id": lead_id}, {"$set": {"status": body.status, "status_by": admin["email"]}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
+@api.get("/admin/marketing")
+async def admin_marketing(req: Request, admin=Depends(require_admin)):
+    base = _public_base(req)
+    return {
+        "links": [{"label": n, "source": s, "url": f"{base}/?origem={s}"} for n, s in
+                  [("Instagram (bio e stories)", "instagram"), ("Facebook (página e posts)", "facebook"), ("WhatsApp", "whatsapp"), ("Anúncios", "anuncio")]],
+        "facebook_login": _meta_ready(), "lead_ads": bool(_meta_ready() and os.environ.get("META_PAGE_ACCESS_TOKEN")),
+        "oauth_redirect": f"{base}/api/auth/facebook/callback", "webhook_url": f"{base}/api/webhooks/meta", "verify_token": _meta_verify_token(),
+    }
 
 
 # ---------------------------------------------------------------- Google Calendar (team account)
@@ -904,13 +1178,13 @@ def _drive_folder_sync(svc, name: str, parent: Optional[str]) -> str:
     return svc.files().create(body=body, fields="id", supportsAllDrives=True).execute()["id"]
 
 
-def _drive_upload_sync(svc, root: Optional[str], client_folder: str, filename: str, data: bytes, mime: str) -> dict:
+def _drive_upload_sync(svc, root: Optional[str], client_folder: str, filename: str, data: bytes, mime: str, folder: Optional[str] = None) -> dict:
     from googleapiclient.http import MediaInMemoryUpload
     root = root or _drive_folder_sync(svc, DRIVE_ROOT, None)
-    folder = _drive_folder_sync(svc, client_folder, root)
+    folder = folder or _drive_folder_sync(svc, client_folder, root)
     f = svc.files().create(body={"name": filename, "parents": [folder]}, media_body=MediaInMemoryUpload(data, mimetype=mime),
                            fields="id, webViewLink", supportsAllDrives=True).execute()
-    return {"file_id": f["id"], "link": f.get("webViewLink"), "root_id": root}
+    return {"file_id": f["id"], "link": f.get("webViewLink"), "root_id": root, "folder_id": folder}
 
 
 def _client_folder_name(user: dict) -> str:
@@ -937,7 +1211,10 @@ async def _drive_save(user: dict, filename: str, data: bytes, mime: str) -> Opti
             svc = await run_in_threadpool(_sa_drive_service, _sa_info())
         else:
             svc = await run_in_threadpool(_drive_service, (await _google_settings())["refresh_token"])
-        res = await run_in_threadpool(_drive_upload_sync, svc, root, _client_folder_name(user), filename, data, mime)
+        key = f"drive_folder_{mode}"
+        res = await run_in_threadpool(_drive_upload_sync, svc, root, _client_folder_name(user), filename, data, mime, user.get(key))
+        if user.get("user_id") and user.get(key) != res["folder_id"]:
+            await db.users.update_one({"user_id": user["user_id"]}, {"$set": {key: res["folder_id"]}})
         if mode == "oauth" and not root:
             await db.app_settings.update_one({"key": "google"}, {"$set": {"drive_root_id": res["root_id"]}})
         await db.app_settings.update_one({"key": "drive_status"}, {"$set": {"key": "drive_status", "last_error": None, "last_ok": now_utc()}}, upsert=True)
@@ -1248,6 +1525,9 @@ class HelpRequestIn(BaseModel):
 
 async def _client_summary(user: dict) -> str:
     lines = [f"Cliente: {user.get('name')} | E-mail: {user.get('email')} | Tel: {user.get('phone') or '-'} | CPF: {user.get('cpf') or '-'}"]
+    lines.append(f"WhatsApp: {user.get('whatsapp') or '-'} | Melhor horário: {user.get('best_time') or '-'} | Origem: {user.get('source') or 'direto'}")
+    if user.get("endereco"):
+        lines.append(f"Endereço: {user['endereco']}")
     t = await db.triages.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)])
     if t:
         lines.append(f"Benefício indicado: {BENEFIT_INFO.get(t.get('recommended_benefit') or '', 'a definir')}")
@@ -1272,7 +1552,26 @@ def _appt_out(r: dict) -> dict:
     return {k: r.get(k) for k in ["appointment_id", "user_id", "lawyer_id", "lawyer_name", "scheduled_at", "topic", "meet_link", "status", "created_at", "step", "note", "source"]}
 
 
+async def _meeting_eligibility(user_id: str) -> dict:
+    has_triage = bool(await db.triages.find_one({"user_id": user_id}, {"_id": 1}))
+    adh = await db.adhesions.find_one({"user_id": user_id}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
+    with_lawyer = bool(adh and adh.get("with_lawyer"))
+    reason = None if (has_triage and with_lawyer) else ("falta_analise" if not has_triage else "falta_apoio_juridico")
+    return {"eligible": reason is None, "reason": reason, "has_triage": has_triage, "with_lawyer": with_lawyer}
+
+
+@api.get("/meeting-eligibility")
+async def meeting_eligibility(user=Depends(get_user)):
+    e = await _meeting_eligibility(user["user_id"])
+    e["gov_pending"] = not await db.gov_credentials.find_one({"user_id": user["user_id"]}, {"_id": 1})
+    return e
+
+
 async def _create_meeting(user: dict, slot_start: datetime, step: str, note: Optional[str], lawyer_id: Optional[str], source: str) -> dict:
+    if user.get("role") != "admin":
+        e = await _meeting_eligibility(user["user_id"])
+        if not e["eligible"]:
+            raise HTTPException(status_code=403, detail=e["reason"])
     if slot_start.tzinfo is None:
         slot_start = slot_start.replace(tzinfo=TZ)
     slot_utc = slot_start.astimezone(timezone.utc).replace(second=0, microsecond=0)
@@ -1352,11 +1651,14 @@ async def admin_requests(admin=Depends(require_admin)):
     rows = await db.appointments.find({}, {"_id": 0}).sort("scheduled_at", ASCENDING).to_list(300)
     out = []
     for r in rows:
-        u = await db.users.find_one({"user_id": r["user_id"]}, {"_id": 0, "name": 1, "email": 1, "phone": 1})
+        u = await db.users.find_one({"user_id": r["user_id"]}, {"_id": 0, "name": 1, "email": 1, "phone": 1, "whatsapp": 1})
         o = _appt_out(r)
         o["summary"] = r.get("summary")
         o["client"] = u
+        o["documents"] = await db.documents.find({"user_id": r["user_id"]}, {"_id": 0, "doc_id": 1, "kind": 1, "detected_type": 1, "filename": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(30)
         out.append(o)
+    now = now_utc().isoformat()
+    out.sort(key=lambda o: (o.get("status") == "cancelado", str(o.get("scheduled_at") or "") < now, str(o.get("scheduled_at") or "")))
     return out
 
 
@@ -1412,7 +1714,7 @@ async def admin_clients(admin=Depends(require_admin)):
             "user_id": u["user_id"], "name": u.get("name"), "email": u.get("email"), "cpf": u.get("cpf"), "phone": u.get("phone"),
             "benefit_name": BENEFIT_INFO.get((t or {}).get("recommended_benefit") or "", None),
             "adhesion": {"percentage": adh["percentage"], "with_lawyer": adh["with_lawyer"]} if adh else None,
-            "billing_status": (bill or {}).get("status"), "documents": ndocs,
+            "billing_status": (bill or {}).get("status"), "documents": ndocs, "source": u.get("source") or "direto", "whatsapp": u.get("whatsapp"),
         })
     return out
 
@@ -1750,9 +2052,63 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)):
 
 
 
+
+# ---------------------------------------------------------------- Acessibilidade: explicar de outro jeito
+class ExplainIn(BaseModel):
+    text: str = Field(min_length=2, max_length=600)
+    mode: str = "simples"  # simples | exemplo
+
+
+@api.post("/ai/explain")
+async def ai_explain(body: ExplainIn, user=Depends(get_user)):
+    how = ("Reescreva com palavras ainda mais simples, como se falasse com uma pessoa idosa que lê pouco. Explique as palavras difíceis."
+           if body.mode != "exemplo" else "Dê UM exemplo curto do dia a dia (com uma pessoa fictícia, ex.: 'Dona Maria...') que ajude a entender a pergunta.")
+    try:
+        out = await _llm_send("Você ajuda pessoas simples a entenderem perguntas sobre benefícios do INSS. Responda em português do Brasil, no máximo 3 frases curtas, sem markdown. Não responda a pergunta pela pessoa.",
+                              f"Pergunta: \"{body.text}\"\n{how}")
+    except Exception as e:
+        logger.error("explain: %s", e)
+        raise HTTPException(status_code=500, detail="ai_failed")
+    return {"texto": out.strip().replace("**", "")}
+
+
+# ---------------------------------------------------------------- Financeiro da equipe (por cliente + inadimplência)
+PAID_STATUS = ("RECEIVED", "CONFIRMED", "RECEIVED_IN_CASH")
+
+
+@api.get("/admin/finance")
+async def admin_finance(admin=Depends(require_admin)):
+    today = datetime.now(TZ).date().isoformat()
+    rows, alerts = [], []
+    tot = {"total": 0.0, "paid": 0.0, "open": 0.0, "overdue": 0.0}
+    async for b in db.billings.find({"payments.0": {"$exists": True}}, {"_id": 0}):
+        u = await db.users.find_one({"user_id": b["user_id"]}, {"_id": 0, "name": 1, "email": 1, "whatsapp": 1, "phone": 1}) or {}
+        r = {"user_id": b["user_id"], "name": u.get("name"), "email": u.get("email"), "whatsapp": u.get("whatsapp") or u.get("phone"),
+             "mode": b.get("mode"), "percentage": b.get("percentage"), "total": 0.0, "paid": 0.0, "open": 0.0, "overdue": 0.0, "overdue_count": 0, "next_due": None, "count": len(b["payments"])}
+        for p in b["payments"]:
+            v = float(p.get("value") or 0)
+            r["total"] += v
+            if p.get("status") in PAID_STATUS:
+                r["paid"] += v
+            elif p.get("status") == "OVERDUE" or (p.get("due_date") or "9999") < today:
+                r["overdue"] += v; r["overdue_count"] += 1
+                alerts.append({"user_id": b["user_id"], "name": u.get("name"), "whatsapp": r["whatsapp"], "value": v, "due_date": p.get("due_date"),
+                               "description": p.get("description"), "days_late": (datetime.fromisoformat(today) - datetime.fromisoformat(p["due_date"])).days if p.get("due_date") else None})
+            else:
+                r["open"] += v
+                r["next_due"] = min(filter(None, [r["next_due"], p.get("due_date")]), default=None)
+        for k in tot:
+            tot[k] += r[k]
+        r = {k: (round(v, 2) if isinstance(v, float) else v) for k, v in r.items()}
+        r["status"] = "inadimplente" if r["overdue_count"] else ("quitado" if r["paid"] >= r["total"] else "em_dia")
+        rows.append(r)
+    rows.sort(key=lambda x: (-x["overdue"], -(x["open"])))
+    alerts.sort(key=lambda x: -(x["days_late"] or 0))
+    return {"totals": {k: round(v, 2) for k, v in tot.items()}, "clients": rows, "alerts": alerts, "delinquent_count": sum(1 for r in rows if r["overdue_count"])}
+
 # ---------------------------------------------------------------- App config (editable by admin)
 DEFAULT_CONFIG = {
-    "fee_self_pct": 15,
+    "fee_self_pct": 10,
     "fee_lawyer_pct": 30,
     "installments": 12,
     "welcome_title": "Falar com o atendente",

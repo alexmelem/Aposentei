@@ -5,7 +5,8 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { api } from "@/src/utils/api";
+import { api, API_URL, getToken } from "@/src/utils/api";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { fmtDate } from "@/src/utils/format";
 
 const STATUSES = [
@@ -58,6 +59,16 @@ export default function AdminRequest() {
           <PrimaryButton testID="admin-req-client" title="Ver ficha do cliente" variant="outline" onPress={() => router.push(`/admin/client/${req.user_id}`)} />
         </View>
         {req.summary ? <View style={styles.card}><Text style={styles.h}>Informações encaminhadas</Text><Text style={styles.line} selectable>{req.summary}</Text></View> : null}
+        <View style={styles.card} testID="admin-req-docs">
+          <Text style={styles.h}>Documentos enviados ({req.documents?.length || 0})</Text>
+          {(req.documents || []).map((d: any) => (
+            <Pressable key={d.doc_id} testID={`admin-req-doc-${d.doc_id}`} style={styles.docRow} onPress={async () => { const t = await getToken(); Linking.openURL(`${API_URL}/api/admin/files/${d.doc_id}?token=${encodeURIComponent(t || "")}`); }}>
+              <MaterialCommunityIcons name="file-eye" size={24} color={colors.brandSecondary} />
+              <Text style={styles.line}>{d.detected_type || d.kind} · {new Date(d.created_at).toLocaleDateString("pt-BR")}</Text>
+            </Pressable>
+          ))}
+          {!req.documents?.length ? <Text style={styles.muted}>Nenhum documento enviado ainda.</Text> : null}
+        </View>
 
         <Text style={styles.h}>Encaminhar para advogado</Text>
         <View style={styles.wrap}>
@@ -97,4 +108,5 @@ const styles = StyleSheet.create({
   optText: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
   onText: { color: colors.onBrandPrimary },
   msg: { fontSize: fontSize.base, color: colors.success, fontWeight: "700" },
+  docRow: { flexDirection: "row", gap: spacing.sm, alignItems: "center", minHeight: 48 },
 });

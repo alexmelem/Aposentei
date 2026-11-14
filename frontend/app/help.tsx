@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
@@ -23,6 +23,8 @@ export default function Help() {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const [elig, setElig] = useState<any>(null);
+  useEffect(() => { api("/meeting-eligibility").then(setElig).catch(() => setElig({ eligible: false, reason: "erro" })); }, []);
   const msg = cfg?.help_message || "Todas as suas informações e documentos serão encaminhados para um advogado da nossa equipe. Ele vai entrar em contato com você no dia e horário que você escolher.";
 
   const confirm = async () => {
@@ -36,6 +38,31 @@ export default function Help() {
       else setError("Não foi possível agendar. Tente de novo.");
     } finally { setSaving(false); }
   };
+
+  if (!elig) return <View style={styles.root}><ScreenHeader title="Reunião com advogado" /></View>;
+
+  if (!elig.eligible) {
+    const needAnalysis = elig.reason === "falta_analise";
+    const t = needAnalysis
+      ? "A reunião com advogado é marcada depois da análise do seu benefício. Faça a análise primeiro."
+      : "A reunião com advogado faz parte do apoio jurídico. Contrate o apoio jurídico e aceite os termos para escolher a data.";
+    return (
+      <View style={styles.root}>
+        <ScreenHeader title="Reunião com advogado" />
+        <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
+          <View style={styles.doneBox} testID="help-locked">
+            <MaterialCommunityIcons name="lock-clock" size={56} color={colors.brandPrimary} />
+            <Text style={styles.doneText}>{t}</Text>
+            <ListenButton text={t} testID="help-locked-listen" />
+          </View>
+          {needAnalysis
+            ? <PrimaryButton testID="help-go-analysis" title="Fazer a análise" onPress={() => router.replace("/(onboarding)/quiz")} />
+            : <PrimaryButton testID="help-go-legal" title="Contratar apoio jurídico" onPress={() => router.replace({ pathname: "/(onboarding)/adhesion", params: { lawyer: "1" } })} />}
+          <PrimaryButton testID="help-go-support" title="Tirar dúvidas com a atendente" variant="outline" onPress={() => router.replace("/support")} />
+        </ScrollView>
+      </View>
+    );
+  }
 
   if (done) {
     const text = `Recebemos o seu pedido de ajuda. Todas as suas informações foram encaminhadas para o advogado. Ele vai falar com você na ${done}, pelo Google Meet. Nossa equipe dará um retorno em até 2 dias úteis.`;
@@ -59,7 +86,7 @@ export default function Help() {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Preciso de ajuda" />
+      <ScreenHeader title="Agendar reunião com advogado" />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
           {step ? <View style={styles.stepTag}><Text style={styles.stepTagText} testID="help-step">Etapa: {step}</Text></View> : null}

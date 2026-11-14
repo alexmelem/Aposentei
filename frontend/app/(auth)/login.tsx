@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -9,7 +9,8 @@ import { Logo } from "@/src/components/Logo";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
-import { api } from "@/src/utils/api";
+import { api, API_URL } from "@/src/utils/api";
+import { getSource, takeFacebookReturn } from "@/src/utils/source";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -21,6 +22,34 @@ export default function LoginScreen() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fbOn, setFbOn] = useState(false);
+
+  const fbExchange = useCallback(async (ticket: string) => {
+    try {
+      const res = await api<{ session_token: string; user: any }>("/auth/facebook/exchange", { method: "POST", body: JSON.stringify({ ticket }) });
+      await signIn(res.session_token, res.user);
+    } catch { setError("Falha no login com Facebook."); }
+  }, [signIn]);
+
+  useEffect(() => {
+    api<{ facebook: boolean }>("/auth/providers").then((p) => setFbOn(!!p.facebook)).catch(() => {});
+    const r = takeFacebookReturn();
+    if (r.ticket) fbExchange(r.ticket);
+    else if (r.error) setError("Login com Facebook cancelado.");
+  }, [fbExchange]);
+
+  const facebookLogin = async () => {
+    setError(null);
+    const src = (await getSource()) || "";
+    const back = Platform.OS === "web" ? window.location.origin + "/" : Linking.createURL("");
+    const start = `${API_URL}/api/auth/facebook/start?return_to=${encodeURIComponent(back)}&source=${encodeURIComponent(src)}`;
+    if (Platform.OS === "web") { window.location.href = start; return; }
+    const result = await WebBrowser.openAuthSessionAsync(start, back);
+    const url = (result as any)?.url || "";
+    const m = url.match(/[?&]fb_ticket=([^&#]+)/);
+    if (m) fbExchange(decodeURIComponent(m[1]));
+    else setError("Login com Facebook cancelado.");
+  };
 
   const emailLogin = async () => {
     setError(null); setLoading(true);
@@ -47,7 +76,7 @@ export default function LoginScreen() {
     if (!m) { setError("Login com Google cancelado."); return; }
     try {
       const res = await api<{ session_token: string; user: any }>("/auth/session", {
-        method: "POST", body: JSON.stringify({ session_id: m[1] }),
+        method: "POST", body: JSON.stringify({ session_id: m[1], source: await getSource() }),
       });
       await signIn(res.session_token, res.user);
     } catch { setError("Falha no login com Google."); }
@@ -75,6 +104,10 @@ export default function LoginScreen() {
         <View style={styles.divider}><View style={styles.line} /><Text style={styles.orText}>ou</Text><View style={styles.line} /></View>
         <PrimaryButton testID="login-google" title="Entrar com Google" variant="outline" onPress={googleLogin}
           icon={<MaterialCommunityIcons name="google" size={24} color={colors.brandPrimary} />} />
+        {fbOn ? (
+          <PrimaryButton testID="login-facebook" title="Entrar com Facebook" variant="outline" onPress={facebookLogin}
+            icon={<MaterialCommunityIcons name="facebook" size={24} color="#1877F2" />} />
+        ) : null}
         <Pressable testID="go-signup" onPress={() => router.push("/(auth)/signup")} style={styles.signupLink}>
           <Text style={styles.signupText}>Ainda não tem conta? <Text style={styles.signupTextBold}>Criar conta</Text></Text>
         </Pressable>

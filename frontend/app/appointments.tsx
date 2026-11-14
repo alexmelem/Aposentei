@@ -28,7 +28,7 @@ export default function Appointments() {
             <View style={styles.center} testID="appointments-empty">
               <MaterialCommunityIcons name="calendar-blank" size={72} color={colors.muted} />
               <Text style={styles.empty}>Nenhuma reunião marcada</Text>
-              <PrimaryButton testID="appointments-go-lawyers" title="Escolher advogado" onPress={() => router.push("/(tabs)/lawyers")} />
+              <PrimaryButton testID="appointments-go-lawyers" title="Agendar reunião" onPress={() => router.push("/help")} />
             </View>
           }
           renderItem={({ item }) => (

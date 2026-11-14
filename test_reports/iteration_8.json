@@ -1,0 +1,39 @@
+{
+  "summary": "Iteration 8 tested the meeting-gating, fee and legal-support changes. Backend: 6/6 pytest passed. Eligibility comes back as falta_analise for a new user, falta_apoio_juridico after triage plus a self adhesion, and eligible after triage plus an adhesion with lawyer. gov_pending flips once gov.br credentials are saved. /help-requests and /appointments return 403 with the right reason, and booking works once eligible. /config fees are 10/30, and /admin/requests includes summary and documents[]. Frontend (375x667): the client tab bar shows only Início and Perfil. Home has no go-lawyers or go-govaccount, and go-appointments shows only once a meeting exists. home-gov-pending appears after triage and opens /govbr-account. HelpButton opens /support. support-handoff 'Quero apoio jurídico' opens /adhesion?lawyer=1 with the lawyer option preselected. /help shows help-locked with help-go-analysis (no triage) or help-go-legal (triage, no lawyer). Accepting the adhesion with lawyer opens /help with the SlotPicker, and booking reaches help-done. adhesion-schedule works. The real AI quiz reached a result after 10 answers (21s), with gov ask/skip/pending and the legal offer at 30%/10%. Admin 'Reuniões agendadas' cards show the summary and document count. The detail screen lists the documents, and the file URLs serve PDFs (200). No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/admin/requests", "issue": "Returns every appointment, including cancelled and past ones, oldest first. 'Reuniões agendadas' therefore mixes many 'cancelado' rows with real upcoming meetings. Consider filtering by status or date, or sorting upcoming first."},
+      {"endpoint": "POST /api/help-requests", "issue": "There is no limit per user: an eligible client can book any number of meetings (adhesion-schedule stays visible after booking)."},
+      {"endpoint": "GET /api/admin/files/{doc_id}?token=", "issue": "The admin JWT goes in the query string, so it can leak into proxy/access logs and browser history. Consider a short-lived download token."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "help.tsx", "issue": "While /meeting-eligibility is still loading (elig null), the full scheduling form and SlotPicker render briefly before switching to help-locked. On a network error (reason 'erro') it shows the 'Contratar apoio jurídico' message instead of a retry.", "testID": "help-locked", "priority": "low"},
+      {"component": "adhesion.tsx", "issue": "If the user already has a self (10%) adhesion and taps quiz-hire-legal or support-handoff (lawyer=1), the screen shows the existing 10% 'Termo aceito' and ignores the lawyer param. The user must find adhesion-upgrade-lawyer themselves.", "testID": "adhesion-upgrade-lawyer", "priority": "low"},
+      {"component": "quiz.tsx", "issue": "govStep is computed only when the result first appears. After the user taps quiz-gov-provide, saves the login and comes back, the quiz-gov-ask card still shows.", "testID": "quiz-gov-ask", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration8_meeting_eligibility.py", "/app/backend/tests/seed_ui_users_iter8.py", "/app/backend/tests/cleanup_ui_users_iter8.py", "/app/test_reports/pytest/pytest_iter8.xml"],
+  "action_items": [
+    "(Optional) In admin 'Reuniões agendadas', hide or sort cancelled and past meetings so upcoming ones come first.",
+    "(Optional) In help.tsx, show a loader while eligibility loads and a retry option on error.",
+    "(Optional) In adhesion.tsx, when lawyer=1 and the existing adhesion is self, open directly in upgrade mode.",
+    "(Optional) In quiz.tsx, re-check /gov-credentials on focus so the gov ask card hides after the login is provided."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 3100 lines and should be split into routers (meetings, admin, billing, ai).",
+    "admin_requests runs 2 queries per appointment (N+1) over up to 300 rows. Batch the user and document lookups with $in."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration8_meeting_eligibility.py", "/app/backend/tests/seed_ui_users_iter8.py", "/app/backend/tests/cleanup_ui_users_iter8.py"],
+  "success_rate": {"backend": "100%", "frontend": "100% of requested flows (3 low-priority UX issues)"},
+  "seed_data_creation": "TEST_ users were created via signup for pytest and UI runs. All were removed by user_id, together with their triages, adhesions, documents, appointments, quizzes and messages. The seeded accounts were not modified.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "teste@inssfacil.com has eligibility true (triage + lawyer adhesion + gov creds). For the gating scenarios, create users with seed_ui_users_iter8.py (A = new, B = triage only) and remove them with cleanup_ui_users_iter8.py. The AI quiz reaches a result in about 10 answers / 20s. Opening admin documents in headless Playwright times out because of the PDF viewer, so check the file endpoint with curl instead (it returns 200 application/pdf).",
+  "rca_of_issue": ""
+}

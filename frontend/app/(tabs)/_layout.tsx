@@ -15,8 +15,8 @@ export default function TabsLayout() {
       }}
     >
       <Tabs.Screen name="index" options={{ title: "Início", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="home-variant" size={size + 4} color={color} /> }} />
-      <Tabs.Screen name="lawyers" options={{ title: "Advogados", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="scale-balance" size={size + 4} color={color} /> }} />
-      <Tabs.Screen name="messages" options={{ title: "Mensagens", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="message-text" size={size + 4} color={color} /> }} />
+      <Tabs.Screen name="lawyers" options={{ href: null }} />
+      <Tabs.Screen name="messages" options={{ href: null }} />
       <Tabs.Screen name="profile" options={{ title: "Perfil", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="account-circle" size={size + 4} color={color} /> }} />
     </Tabs>
   );
