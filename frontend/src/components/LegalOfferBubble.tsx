@@ -29,7 +29,7 @@ export function LegalOfferBubble({ delayMs = 60000 }: { delayMs?: number }) {
     <Animated.View entering={FadeInDown} exiting={FadeOutDown} style={[styles.wrap, { bottom: insets.bottom + spacing.md }]} testID="legal-offer-bubble">
       <View style={styles.icon}><MaterialCommunityIcons name="account-tie" size={30} color={colors.onBrandSecondary} /></View>
       <View style={{ flex: 1, gap: 6 }}>
-        <Text style={styles.title}>Está difícil? Um advogado pode fazer tudo por você.</Text>
+        <Text style={styles.title}>Travou em alguma etapa? Um advogado resolve tudo para você!</Text>
         <Pressable testID="legal-offer-accept" onPress={() => { setShow(false); router.push({ pathname: "/(onboarding)/adhesion", params: { lawyer: "1" } }); }} style={styles.btn}>
           <Text style={styles.btnText}>Quero apoio jurídico</Text>
         </Pressable>

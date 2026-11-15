@@ -13,8 +13,8 @@ const ERR: Record<string, string> = {
   cliente_sem_cpf: "Cadastre o CPF do cliente antes.",
   cliente_sem_adesao: "O cliente ainda não aceitou o termo de adesão.",
   asaas_not_configured: "Asaas não está configurado (falta a chave).",
-  retroativo_ja_cobrado: "O boleto do retroativo já foi emitido.",
-  mensalidades_ja_cobradas: "Os boletos mensais já foram emitidos.",
+  ja_cobrado: "Todas as parcelas do plano já foram emitidas.",
+  beneficio_nao_concedido: "Marque primeiro o andamento como \"Benefício aprovado\".",
 };
 
 export default function AdminClient() {
@@ -25,8 +25,6 @@ export default function AdminClient() {
   const [cpf, setCpf] = useState("");
   const [phone, setPhone] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
-  const [value, setValue] = useState("");
-  const [monthly, setMonthly] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [gov, setGov] = useState<any>(null);
@@ -66,14 +64,10 @@ export default function AdminClient() {
     catch (e: any) { setMsg({ ok: false, text: e.message === "cpf_invalido" ? "CPF inválido (11 números)." : e.message === "ultimo_admin" ? "Precisa existir pelo menos um administrador." : "Erro ao salvar." }); } finally { setBusy(false); }
   };
 
-  const bill = async (kind: "retroativo" | "mensalidades", raw: string) => {
-    const v = raw.includes(",") ? parseFloat(raw.replace(/\./g, "").replace(",", ".")) : parseFloat(raw);
-    if (!v || v <= 0) return setMsg({ ok: false, text: kind === "retroativo" ? "Digite o valor do retroativo creditado." : "Digite o valor mensal deferido." });
+  const bill = async () => {
     setBusy(true); setMsg(null);
-    try {
-      await api(`/admin/clients/${id}/${kind}`, { method: "POST", body: JSON.stringify(kind === "retroativo" ? { retroativo_value: v } : { monthly_value: v }) });
-      setMsg({ ok: true, text: kind === "retroativo" ? "Boleto do retroativo emitido. Cliente avisado." : "12 boletos mensais emitidos. Cliente avisado." }); await load();
-    } catch (e: any) { setMsg({ ok: false, text: ERR[e.message] || `Erro: ${e.message}` }); } finally { setBusy(false); }
+    try { await api(`/admin/clients/${id}/cobrar`, { method: "POST" }); setMsg({ ok: true, text: "Parcelas emitidas. Cliente avisado." }); await load(); }
+    catch (e: any) { setMsg({ ok: false, text: ERR[e.message] || `Erro: ${e.message}` }); } finally { setBusy(false); }
   };
   const setDebitStatus = async (s: string) => {
     setBusy(true); setMsg(null);
@@ -173,24 +167,13 @@ export default function AdminClient() {
 
           <View style={styles.card}>
             <Text style={styles.h}>Financeiro (boletos)</Text>
-            <Text style={styles.muted}>{d.adhesion ? `Contrato: ${d.adhesion.percentage}% do retroativo + ${d.adhesion.percentage}% de ${d.adhesion.installments} mensalidades.` : "Sem adesão."} {d.billing?.mode === "demo" ? "Modo demonstração (sem chave Asaas)." : ""}</Text>
-            {(d.billing?.payments || []).map((p: any) => (
-              <Text key={p.asaas_payment_id} style={styles.muted} testID="admin-client-billing">{p.kind === "mensal" ? `Mensal ${p.installment_number}` : "Retroativo"}: R$ {Number(p.value).toLocaleString("pt-BR", { minimumFractionDigits: 2 })} · vence {p.due_date?.split("-").reverse().join("/")} · {({ PENDING: "em aberto", RECEIVED: "pago", CONFIRMED: "pago", OVERDUE: "vencido" } as any)[p.status] || p.status}</Text>
+            <Text style={styles.muted}>{d.adhesion ? `Plano: ${d.adhesion.with_lawyer ? "Apoio jurídico" : "Uso guiado"}${d.adhesion.upgraded ? " (upgrade)" : ""} — ${d.adhesion.installments}x de R$ ${Number(d.adhesion.installment_value || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}` : "Sem plano."} {d.billing?.mode === "demo" ? "Modo demonstração (sem chave Asaas)." : ""}</Text>
+            {(d.billing?.payments || []).map((p: any, i: number) => (
+              <Text key={p.asaas_payment_id} style={styles.muted} testID="admin-client-billing">Parcela {i + 1}: R$ {Number(p.value).toLocaleString("pt-BR", { minimumFractionDigits: 2 })} · vence {p.due_date?.split("-").reverse().join("/")} · {({ PENDING: "em aberto", RECEIVED: "pago", CONFIRMED: "pago", OVERDUE: "vencido" } as any)[p.status] || p.status}</Text>
             ))}
-            {!(d.billing?.payments || []).some((p: any) => p.kind === "retroativo") ? (
-              <>
-                <Text style={styles.label}>1) Crédito do retroativo apareceu no Meu INSS</Text>
-                <TextInput testID="admin-client-retro" style={styles.input} value={value} onChangeText={setValue} placeholder="Valor do retroativo creditado (R$)" keyboardType="decimal-pad" placeholderTextColor={colors.muted} />
-                <PrimaryButton testID="admin-client-bill-retro" title={`Emitir boleto de ${d.adhesion?.percentage ?? 30}% do retroativo`} variant="secondary" onPress={() => bill("retroativo", value)} loading={busy} />
-              </>
-            ) : null}
-            {!(d.billing?.payments || []).some((p: any) => p.kind === "mensal") ? (
-              <>
-                <Text style={styles.label}>2) Valor mensal deferido</Text>
-                <TextInput testID="admin-client-monthly" style={styles.input} value={monthly} onChangeText={setMonthly} placeholder="Valor mensal do benefício (R$)" keyboardType="decimal-pad" placeholderTextColor={colors.muted} />
-                <PrimaryButton testID="admin-client-bill-monthly" title={`Emitir ${d.adhesion?.installments ?? 12} boletos mensais`} variant="secondary" onPress={() => bill("mensalidades", monthly)} loading={busy} />
-              </>
-            ) : null}
+            <Text style={styles.label}>Benefício concedido? Emita as parcelas do plano (inclui o upgrade, se houver).</Text>
+            <PrimaryButton testID="admin-client-bill" title="Emitir parcelas do plano" variant="secondary" onPress={bill} loading={busy} />
+            {msg ? <Text style={[styles.muted, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]} testID="admin-client-bill-msg">{msg.text}</Text> : null}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

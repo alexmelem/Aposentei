@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 
 export type AppConfig = {
-  fee_self_pct: number;
-  fee_lawyer_pct: number;
+  price_self: number;
+  price_lawyer: number;
+  price_upgrade: number;
   installments: number;
   welcome_title: string;
   welcome_text: string;
@@ -24,6 +25,19 @@ export type AppConfig = {
 let cache: AppConfig | null = null;
 
 export function setConfigCache(c: AppConfig) { cache = c; }
+
+const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+
+/** Valores dos planos: só parcela e quantidade (nunca o total). */
+export function plans(cfg: AppConfig | null) {
+  const n = cfg?.installments || 12;
+  return {
+    n,
+    self: brl((cfg?.price_self ?? 2500) / n),
+    lawyer: brl((cfg?.price_lawyer ?? 6000) / n),
+    upgrade: brl((cfg?.price_upgrade ?? 3000) / n),
+  };
+}
 
 export function useConfig(): AppConfig | null {
   const [cfg, setCfg] = useState<AppConfig | null>(cache);

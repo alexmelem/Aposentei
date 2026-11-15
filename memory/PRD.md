@@ -61,3 +61,9 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 ## Iteração 9 — Escolha após a análise
 - Resultado: 2 opções — "Continuar sozinho no Meu INSS" (/govbr passo a passo, grátis) ou "Continuar com a ajuda do App" (/(onboarding)/how-it-works). Escolha salva em user.path_choice (POST /api/path-choice) e aparece no resumo.
 - how-it-works: vídeo (config process_video_url YouTube, editável no admin) ou animação narrada de 5 cenas; tabela de valores 10% x 30%; escolha → adesão.
+
+## Iteração 10 — Planos com valor fixo
+- Config: price_self 2500, price_lawyer 6000, price_upgrade 3000, installments 12 (fee_*_pct removidos).
+- Adesão: plan guiado|juridico, price, installment_value; upgrade guiado→jurídico soma R$3.000 (total 5.500); rebaixar dá 400 ja_no_plano_completo.
+- Cobrança: POST /admin/clients/{id}/cobrar (exige caso "deferido") emite 12 parcelas iguais do valor ainda não cobrado (1ª em 10 dias, depois dia 10). Upgrade após cobrança → +12 parcelas de R$250. Endpoints /retroativo e /mensalidades removidos.
+- Cliente vê só parcela x quantidade (nunca total). Balão NoPayBubble "Não recebeu? Não paga!". Aviso: recurso CRPS/judicial só no plano jurídico.

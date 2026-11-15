@@ -6,6 +6,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
+import { NoPayBubble } from "@/src/components/NoPayBubble";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
@@ -42,11 +43,14 @@ export default function Billing() {
   };
 
   const pays: any[] = bill?.payments || [];
-  const retro = pays.filter((p) => p.kind === "retroativo" || !p.kind);
-  const monthly = pays.filter((p) => p.kind === "mensal");
   const paid = pays.filter((p) => PAID.includes(p.status));
-  const total = pays.reduce((s, p) => s + Number(p.value || 0), 0);
-  const paidTotal = paid.reduce((s, p) => s + Number(p.value || 0), 0);
+  const nextOpen = pays.find((p) => !PAID.includes(p.status));
+  const groups: { title: string; items: any[] }[] = [];
+  pays.forEach((p) => {
+    const title = (p.description || "Parcelas").split(" — parcela")[0].replace("INSS Fácil — ", "");
+    const g = groups.find((x) => x.title === title);
+    if (g) g.items.push(p); else groups.push({ title, items: [p] });
+  });
 
   const renderPay = (p: any, label: string) => {
     const isPaid = PAID.includes(p.status);
@@ -84,18 +88,20 @@ export default function Billing() {
 
         {pays.length ? (
           <View style={styles.summary} testID="billing-summary">
-            <Text style={styles.sumLabel}>Honorários ({bill.percentage}%)</Text>
-            <Text style={styles.sumValue}>{money(total)}</Text>
-            <Text style={styles.sumSub}>Pago: {money(paidTotal)} · {paid.length} de {pays.length} boletos</Text>
-            <View style={styles.progress}><View style={[styles.progressFill, { width: `${total ? Math.round((paidTotal / total) * 100) : 0}%` }]} /></View>
+            <Text style={styles.sumLabel}>{adh?.with_lawyer ? "Apoio Jurídico Completo" : "Uso Guiado do App"}</Text>
+            {groups.map((g) => <Text key={g.title} style={styles.sumValue}>{g.items.length}x de {money(g.items[0]?.value)}</Text>)}
+            {groups.length > 1 ? <Text style={styles.sumSub}>{groups.map((g) => g.title).join(" + ")}</Text> : null}
+            <Text style={styles.sumSub}>{paid.length} de {pays.length} parcelas pagas{nextOpen ? ` · próxima vence ${date(nextOpen.due_date)}` : ""}</Text>
+            <View style={styles.progress}><View style={[styles.progressFill, { width: `${Math.round((paid.length / pays.length) * 100)}%` }]} /></View>
           </View>
         ) : (
           <View style={styles.card} testID="billing-status">
             <MaterialCommunityIcons name="cash-lock" size={48} color={colors.brandPrimary} />
             <Text style={styles.title}>Nenhum boleto por enquanto</Text>
-            <Text style={[styles.text, { textAlign: "center" }]}>Você só paga depois que o INSS aprovar e você receber. Primeiro vem 1 boleto do valor atrasado e depois {adh?.installments || 12} boletos mensais.</Text>
+            <Text style={[styles.text, { textAlign: "center" }]}>As parcelas só aparecem aqui quando o seu benefício for concedido.</Text>
           </View>
         )}
+        {!pays.length ? <NoPayBubble testID="billing-no-pay" /> : null}
 
         <View style={styles.info} testID="billing-debit">
           <Text style={styles.infoTitle}>Desconto automático no benefício</Text>
@@ -103,15 +109,17 @@ export default function Billing() {
           <PrimaryButton testID="billing-go-debit" title={debit ? "Ver autorização" : "Autorizar desconto automático"} variant="outline" onPress={() => router.push("/debit")} />
         </View>
 
-        {retro.length ? <Text style={styles.section}>Valor atrasado (retroativo)</Text> : null}
-        {retro.map((p) => renderPay(p, `${bill.percentage}% do valor atrasado`))}
-        {monthly.length ? <Text style={styles.section}>Mensalidades ({monthly.length}x)</Text> : null}
-        {monthly.map((p) => renderPay(p, `Parcela ${p.installment_number} de ${monthly.length}`))}
+        {groups.map((g) => (
+          <View key={g.title} style={{ gap: spacing.md }}>
+            <Text style={styles.section}>{groups.length > 1 ? g.title : "Parcelas"}</Text>
+            {g.items.map((p, i) => renderPay(p, `Parcela ${i + 1} de ${g.items.length}`))}
+          </View>
+        ))}
 
         {adh && !pays.length ? (
           <View style={styles.info}>
-            <Text style={styles.infoTitle}>Seu contrato</Text>
-            <Text style={styles.text}>{adh.percentage}% do valor atrasado e {adh.percentage}% de cada uma das {adh.installments} mensalidades seguintes.</Text>
+            <Text style={styles.infoTitle}>Seu plano: {adh.with_lawyer ? "Apoio Jurídico Completo" : "Uso Guiado do App"}</Text>
+            <Text style={styles.text}>{adh.installments}x de {money(adh.installment_value)} — só depois da concessão do benefício.</Text>
           </View>
         ) : null}
       </ScrollView>

@@ -80,10 +80,11 @@ export default function AdminSettings() {
             <>
               <View style={styles.card}>
                 <Text style={styles.h}>Honorários</Text>
-                <Row label="% sem advogado" testID="cfg-fee-self" value={String(cfg.fee_self_pct)} onChange={(v) => set("fee_self_pct", v.replace(/\D/g, ""))} numeric />
-                <Row label="Link do vídeo 'Como funciona' (YouTube, opcional)" testID="cfg-video-url" value={(cfg as any).process_video_url || ""} onChange={(v) => set("process_video_url" as any, v.trim())} />
-                <Row label="% com advogado" testID="cfg-fee-lawyer" value={String(cfg.fee_lawyer_pct)} onChange={(v) => set("fee_lawyer_pct", v.replace(/\D/g, ""))} numeric />
+                <Row label="Plano guiado — valor total (R$)" testID="cfg-price-self" value={String(cfg.price_self ?? "")} onChange={(v) => set("price_self", v.replace(/[^\d.,]/g, ""))} numeric />
+                <Row label="Plano apoio jurídico — valor total (R$)" testID="cfg-price-lawyer" value={String(cfg.price_lawyer ?? "")} onChange={(v) => set("price_lawyer", v.replace(/[^\d.,]/g, ""))} numeric />
+                <Row label="Upgrade guiado → jurídico (R$)" testID="cfg-price-upgrade" value={String(cfg.price_upgrade ?? "")} onChange={(v) => set("price_upgrade", v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Número de parcelas" testID="cfg-installments" value={String(cfg.installments)} onChange={(v) => set("installments", v.replace(/\D/g, ""))} numeric />
+                <Row label="Link do vídeo 'Como funciona' (YouTube, opcional)" testID="cfg-video-url" value={(cfg as any).process_video_url || ""} onChange={(v) => set("process_video_url" as any, v.trim())} />
               </View>
               <View style={styles.card}>
                 <Text style={styles.h}>Textos</Text>

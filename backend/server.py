@@ -223,8 +223,12 @@ class AdhesionIn(BaseModel):
 class AdhesionOut(BaseModel):
     adhesion_id: str
     with_lawyer: bool
-    percentage: int
+    plan: str = "guiado"
+    price: float = 0
     installments: int
+    installment_value: float = 0
+    upgraded: bool = False
+    upgrade_installment_value: float = 0
     accepted: bool
     accepted_at: Optional[datetime] = None
 
@@ -1539,7 +1543,8 @@ async def _client_summary(user: dict) -> str:
             lines.append("Respostas: " + "; ".join(f"{x['q']} -> {x['a']}" for x in t["qa"][:15]))
     adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
     if adh:
-        lines.append(f"Adesão: {adh['percentage']}% em {adh['installments']} parcelas ({'com' if adh['with_lawyer'] else 'sem'} advogado)")
+        n = adh.get("installments") or 12
+        lines.append(f"Plano: {'Apoio jurídico' if adh['with_lawyer'] else 'Uso guiado do App'} — {n}x de {_brl(float(adh.get('price') or 0) / n)}{' (mudou de plano)' if adh.get('upgraded') else ''}")
     docs = await db.documents.find({"user_id": user["user_id"]}, {"_id": 0, "kind": 1, "detected_type": 1}).to_list(50)
     if docs:
         lines.append("Documentos enviados: " + ", ".join(d.get("detected_type") or d["kind"] for d in docs))
@@ -1715,7 +1720,7 @@ async def admin_clients(admin=Depends(require_admin)):
         out.append({
             "user_id": u["user_id"], "name": u.get("name"), "email": u.get("email"), "cpf": u.get("cpf"), "phone": u.get("phone"),
             "benefit_name": BENEFIT_INFO.get((t or {}).get("recommended_benefit") or "", None),
-            "adhesion": {"percentage": adh["percentage"], "with_lawyer": adh["with_lawyer"]} if adh else None,
+            "adhesion": {"plan": adh.get("plan"), "with_lawyer": adh["with_lawyer"]} if adh else None,
             "billing_status": (bill or {}).get("status"), "documents": ndocs, "source": u.get("source") or "direto", "whatsapp": u.get("whatsapp"),
         })
     return out
@@ -1741,14 +1746,6 @@ async def _asaas(method: str, path: str, body: Optional[dict] = None, params: Op
             pass
         raise HTTPException(status_code=502, detail=detail)
     return r.json() if r.content else {}
-
-
-class RetroIn(BaseModel):
-    retroativo_value: float = Field(gt=0)
-
-
-class MonthlyIn(BaseModel):
-    monthly_value: float = Field(gt=0)
 
 
 def _asaas_on() -> bool:
@@ -1826,53 +1823,44 @@ async def _bill_lock(user_id: str, kind: str):
     b = await db.billings.find_one({"user_id": user_id}, {"_id": 0, "payments.kind": 1}) or {}
     if any(p.get("kind") == kind for p in b.get("payments", [])):
         await db.billing_locks.delete_one({"_id": f"{user_id}:{kind}"})
-        raise HTTPException(status_code=409, detail="retroativo_ja_cobrado" if kind == "retroativo" else "mensalidades_ja_cobradas")
+        raise HTTPException(status_code=409, detail="ja_cobrado")
 
 
 def _brl(v: float) -> str:
     return "R$ " + f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
-@api.post("/admin/clients/{user_id}/retroativo")
-async def admin_bill_retroativo(user_id: str, body: RetroIn, req: Request, admin=Depends(require_admin)):
-    """Crédito do retroativo apareceu no Meu INSS → 1 boleto com o % do contrato."""
+@api.post("/admin/clients/{user_id}/cobrar")
+async def admin_bill_plan(user_id: str, req: Request, admin=Depends(require_admin)):
+    """Benefício concedido → parcelas mensais iguais do valor contratado ainda não cobrado (inclui mudança de plano)."""
     u, adh = await _billing_ready(user_id)
-    b = await db.billings.find_one({"user_id": user_id}, {"_id": 0}) or {}
-    if any(p.get("kind") == "retroativo" for p in b.get("payments", [])):
-        raise HTTPException(status_code=409, detail="retroativo_ja_cobrado")
-    await _bill_lock(user_id, "retroativo")
+    case = await db.cases.find_one({"user_id": user_id}, {"_id": 0, "status": 1})
+    if not case or case.get("status") != "deferido":
+        raise HTTPException(status_code=400, detail="beneficio_nao_concedido")
+    await _bill_lock(user_id, "plano")
     try:
+        b = await db.billings.find_one({"user_id": user_id}, {"_id": 0}) or {}
+        billed = round(sum(float(p.get("value") or 0) for p in b.get("payments", [])), 2)
+        due = round(float(adh.get("price") or 0) - billed, 2)
+        if due <= 0:
+            raise HTTPException(status_code=409, detail="ja_cobrado")
+        n = int(adh.get("installments") or 12)
+        part = round(due / n, 2)
+        start = len(b.get("payments", []))
         cust = b.get("asaas_customer_id") or (await _asaas_customer(u) if _asaas_on() else None)
-        value = round(body.retroativo_value * adh["percentage"] / 100, 2)
-        row = await _make_charge(u, cust, "retroativo", 1, value, (datetime.now(TZ).date() + timedelta(days=10)).isoformat(),
-                                 f"Honorários INSS Fácil — {adh['percentage']}% do valor atrasado (retroativo)", _public_base(req))
-        doc = await _save_charges(user_id, [row], {"percentage": adh["percentage"], "retroativo_value": body.retroativo_value, "asaas_customer_id": cust})
+        label = "Apoio jurídico" if adh.get("with_lawyer") else "Uso guiado do App"
+        if billed > 0:
+            label = "Mudança para o plano com apoio jurídico"
+        rows = []
+        for i in range(n):
+            v = part if i < n - 1 else round(due - part * (n - 1), 2)
+            due_date = (datetime.now(TZ).date() + timedelta(days=10)).isoformat() if i == 0 else _due_in_months(i)
+            rows.append(await _make_charge(u, cust, "parcela", start + i + 1, v, due_date, f"INSS Fácil — {label} — parcela {i + 1}/{n}", _public_base(req)))
+        doc = await _save_charges(user_id, rows, {"plan": adh.get("plan"), "price": adh.get("price"), "asaas_customer_id": cust})
     finally:
-        await db.billing_locks.delete_one({"_id": f"{user_id}:retroativo"})
-    await _notify(user_id, "Boleto do valor atrasado disponível", f"O INSS pagou seus atrasados. O boleto dos honorários ({adh['percentage']}%) é de {_brl(value)} e vence em {row['due_date'][8:]}/{row['due_date'][5:7]}. Veja em Meu financeiro.", "billing")
-    _emit_bg("billing.retroativo", {"user_id": user_id, "value": value, "retroativo_value": body.retroativo_value})
-    return doc
-
-
-@api.post("/admin/clients/{user_id}/mensalidades")
-async def admin_bill_monthly(user_id: str, body: MonthlyIn, req: Request, admin=Depends(require_admin)):
-    """Valor mensal deferido → 12 boletos com o % do contrato sobre cada mensalidade."""
-    u, adh = await _billing_ready(user_id)
-    b = await db.billings.find_one({"user_id": user_id}, {"_id": 0}) or {}
-    if any(p.get("kind") == "mensal" for p in b.get("payments", [])):
-        raise HTTPException(status_code=409, detail="mensalidades_ja_cobradas")
-    await _bill_lock(user_id, "mensal")
-    try:
-        cust = b.get("asaas_customer_id") or (await _asaas_customer(u) if _asaas_on() else None)
-        value = round(body.monthly_value * adh["percentage"] / 100, 2)
-        n = adh.get("installments") or 12
-        rows = [await _make_charge(u, cust, "mensal", i + 1, value, _due_in_months(i + 1),
-                                   f"Honorários INSS Fácil — parcela {i + 1}/{n} ({adh['percentage']}% da mensalidade)", _public_base(req)) for i in range(n)]
-        doc = await _save_charges(user_id, rows, {"percentage": adh["percentage"], "monthly_value": body.monthly_value, "asaas_customer_id": cust})
-    finally:
-        await db.billing_locks.delete_one({"_id": f"{user_id}:mensal"})
-    await _notify(user_id, f"{n} boletos mensais disponíveis", f"Seu benefício mensal é de {_brl(body.monthly_value)}. Os honorários são {n} boletos de {_brl(value)} ({adh['percentage']}%). Veja em Meu financeiro.", "billing")
-    _emit_bg("billing.mensalidades", {"user_id": user_id, "monthly_value": body.monthly_value, "installment_value": value, "count": n})
+        await db.billing_locks.delete_one({"_id": f"{user_id}:plano"})
+    await _notify(user_id, "Seus boletos estão disponíveis", f"Como seu benefício foi concedido, as {n} parcelas de {_brl(part)} já estão em Meu financeiro. A primeira vence em 10 dias.", "billing")
+    _emit_bg("billing.created", {"user_id": user_id, "installments": n, "installment_value": part})
     return doc
 
 
@@ -2099,7 +2087,7 @@ async def admin_finance(admin=Depends(require_admin)):
     async for b in db.billings.find({"payments.0": {"$exists": True}}, {"_id": 0}):
         u = await db.users.find_one({"user_id": b["user_id"]}, {"_id": 0, "name": 1, "email": 1, "whatsapp": 1, "phone": 1}) or {}
         r = {"user_id": b["user_id"], "name": u.get("name"), "email": u.get("email"), "whatsapp": u.get("whatsapp") or u.get("phone"),
-             "mode": b.get("mode"), "percentage": b.get("percentage"), "total": 0.0, "paid": 0.0, "open": 0.0, "overdue": 0.0, "overdue_count": 0, "next_due": None, "count": len(b["payments"])}
+             "mode": b.get("mode"), "plan": b.get("plan"), "total": 0.0, "paid": 0.0, "open": 0.0, "overdue": 0.0, "overdue_count": 0, "next_due": None, "count": len(b["payments"])}
         for p in b["payments"]:
             v = float(p.get("value") or 0)
             r["total"] += v
@@ -2123,8 +2111,9 @@ async def admin_finance(admin=Depends(require_admin)):
 
 # ---------------------------------------------------------------- App config (editable by admin)
 DEFAULT_CONFIG = {
-    "fee_self_pct": 10,
-    "fee_lawyer_pct": 30,
+    "price_self": 2500,
+    "price_lawyer": 6000,
+    "price_upgrade": 3000,
     "installments": 12,
     "welcome_title": "Falar com o atendente",
     "welcome_text": "Toque, fale o que está acontecendo e nós te ajudamos",
@@ -2177,13 +2166,13 @@ async def admin_update_config(body: dict, admin=Depends(require_admin)):
     allowed = {k: v for k, v in body.items() if k in DEFAULT_CONFIG}
     if "ai_provider" in allowed and allowed["ai_provider"] not in ("claude", "gpt"):
         raise HTTPException(status_code=400, detail="ai_provider_invalido")
-    for k in ("fee_self_pct", "fee_lawyer_pct", "installments"):
+    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60)):
         if k in allowed:
             try:
-                allowed[k] = int(allowed[k])
+                allowed[k] = round(float(str(allowed[k]).replace(",", ".")), 2) if k != "installments" else int(allowed[k])
             except Exception:
                 raise HTTPException(status_code=400, detail=f"{k}_invalido")
-            if not (1 <= allowed[k] <= 100):
+            if not (lo <= allowed[k] <= hi):
                 raise HTTPException(status_code=400, detail=f"{k}_invalido")
     if "process_video_url" in allowed:
         v = str(allowed["process_video_url"] or "").strip()
@@ -2416,8 +2405,8 @@ def _legal_texts(u: dict, cfg: dict, benefit: str) -> list:
             f"cumprir exigências e praticar todos os atos necessários ao bom andamento do requerimento, nos termos da Instrução Normativa PRES/INSS nº 128/2022 e da legislação aplicável. "
             f"Também confere os poderes da cláusula ad judicia et extra para o foro em geral.",
             f"AUTORIZAÇÃO DE DESCONTO DE HONORÁRIOS: o(a) OUTORGANTE autoriza expressamente o desconto/débito direto, pela contratada "
-            f"{_blank(cfg.get('office_name') or cfg.get('office_lawyer_name'))}, dos honorários contratuais ajustados ({_blank(str(cfg.get('fee_lawyer_pct')), 3)}% do valor atrasado "
-            f"e {_blank(str(cfg.get('fee_lawyer_pct')), 3)}% das {_blank(str(cfg.get('installments')), 2)} mensalidades seguintes do benefício), na conta bancária de sua titularidade "
+            f"{_blank(cfg.get('office_name') or cfg.get('office_lawyer_name'))}, dos honorários contratuais ajustados no termo de adesão ({cfg.get('installments')} parcelas mensais de "
+            f"{_brl(float(cfg.get('_price') or cfg.get('price_lawyer') or 0) / int(cfg.get('installments') or 12))}, devidas somente após a concessão do benefício), na conta bancária de sua titularidade "
             "em que o benefício for creditado, inclusive por débito automático autorizado (PrevSempre / Banco Mercantil), ou, na falta deste, por boleto bancário. "
             "Declara que o desconto não compromete a sua subsistência nem a de sua família.",
             "Esta procuração não confere poderes para sacar ou receber valores do benefício em nome do(a) OUTORGANTE, além do desconto de honorários aqui autorizado.",
@@ -2433,8 +2422,9 @@ def _legal_texts(u: dict, cfg: dict, benefit: str) -> list:
         ]),
         ("declaracao", "DECLARAÇÃO DE CIÊNCIA E CONTRATAÇÃO DE APOIO JURÍDICO", [
             f"Eu, {outorgante}, declaro que contratei o apoio jurídico do INSS Fácil para o requerimento de {benefit}.",
-            f"Os honorários correspondem a {cfg.get('fee_lawyer_pct')}% do valor retroativo efetivamente recebido (cobrado em uma vez) e a {cfg.get('fee_lawyer_pct')}% "
-            f"de cada uma das {cfg.get('installments')} mensalidades seguintes do benefício, devidos somente em caso de deferimento do benefício e efetivo recebimento dos valores.",
+            f"Os honorários do plano com apoio jurídico são pagos em {cfg.get('installments')} parcelas mensais de "
+            f"{_brl(float(cfg.get('_price') or cfg.get('price_lawyer') or 0) / int(cfg.get('installments') or 12))}, devidas e cobradas somente após a concessão do benefício. "
+            "Se o benefício não for concedido, nada é devido. O plano inclui recurso ao CRPS e processo judicial, se necessários.",
             "Autorizo o desconto direto desses honorários no benefício, em conta de minha titularidade, e declaro que esse desconto não prejudica a minha subsistência.",
             "Estou ciente de que, havendo necessidade de recurso administrativo ou ação judicial, o apoio jurídico é obrigatório.",
             city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Contratante",
@@ -2474,6 +2464,8 @@ def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None) -> byt
 
 async def _generate_legal_docs(user: dict) -> list:
     cfg = await _get_config()
+    _adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0, "price": 1}, sort=[("accepted_at", DESCENDING)])
+    cfg["_price"] = (_adh or {}).get("price")
     t = await db.triages.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)])
     benefit = BENEFIT_INFO.get((t or {}).get("recommended_benefit") or "", "benefício previdenciário ou assistencial")
     out = []
@@ -2810,44 +2802,67 @@ async def admin_run_weekly(admin=Depends(require_admin)):
 
 
 # ---------------------------------------------------------------- Adhesion
+ADH_FIELDS = ["adhesion_id", "with_lawyer", "plan", "price", "installments", "installment_value", "upgraded", "upgrade_installment_value", "accepted", "accepted_at"]
+
+
+def _adh_out(doc: dict) -> AdhesionOut:
+    d = dict(doc)
+    d.setdefault("plan", "juridico" if d.get("with_lawyer") else "guiado")
+    d.setdefault("price", 0)
+    n = d.get("installments") or 12
+    d.setdefault("installment_value", round(d["price"] / n, 2))
+    return AdhesionOut(**{k: d[k] for k in ADH_FIELDS if k in d})
+
+
 @api.post("/adhesion", response_model=AdhesionOut)
 async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
     if not body.accepted:
         raise HTTPException(status_code=400, detail="must_accept_terms")
     if not body.authorize_discount:
         raise HTTPException(status_code=400, detail="must_authorize_discount")
-    adh_id = f"adh_{uuid.uuid4().hex[:12]}"
     cfg = await _get_config()
-    pct = cfg["fee_lawyer_pct"] if body.with_lawyer else cfg["fee_self_pct"]
+    n = int(cfg["installments"])
+    prev = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
+    if prev and prev.get("with_lawyer") and not body.with_lawyer:
+        raise HTTPException(status_code=400, detail="ja_no_plano_completo")
+    upgraded = bool(prev and not prev.get("with_lawyer") and body.with_lawyer)
+    if prev and bool(prev.get("with_lawyer")) == body.with_lawyer:
+        return _adh_out(prev)
+    if upgraded:
+        price = round(float(prev.get("price") or cfg["price_self"]) + float(cfg["price_upgrade"]), 2)
+    else:
+        price = float(cfg["price_lawyer"] if body.with_lawyer else cfg["price_self"])
     doc = {
-        "adhesion_id": adh_id,
+        "adhesion_id": f"adh_{uuid.uuid4().hex[:12]}",
         "user_id": user["user_id"],
         "with_lawyer": body.with_lawyer,
-        "percentage": pct,
-        "installments": cfg["installments"],
+        "plan": "juridico" if body.with_lawyer else "guiado",
+        "price": price,
+        "installments": n,
+        "installment_value": round(price / n, 2),
+        "upgraded": upgraded,
+        "upgrade_installment_value": round(float(cfg["price_upgrade"]) / n, 2) if upgraded else 0,
         "accepted": True,
         "accepted_at": now_utc(),
         "discount_authorized": True,
         "discount_authorized_at": now_utc(),
         "notes": body.notes,
     }
-    await db.adhesions.insert_one(doc)
-    _emit_bg("adhesion.accepted", {"user_id": user["user_id"], "with_lawyer": body.with_lawyer, "percentage": pct})
+    await db.adhesions.insert_one(dict(doc))
+    _emit_bg("adhesion.accepted", {"user_id": user["user_id"], "plan": doc["plan"], "price": price, "installments": n, "upgraded": upgraded})
     if body.with_lawyer:
         try:
             u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
             await _generate_legal_docs(u)
         except Exception as e:
             logger.error("legal docs generation failed: %s", e)
-    return AdhesionOut(**{k: doc[k] for k in ["adhesion_id", "with_lawyer", "percentage", "installments", "accepted", "accepted_at"]})
+    return _adh_out(doc)
 
 
 @api.get("/adhesion", response_model=Optional[AdhesionOut])
 async def get_adhesion(user=Depends(get_user)):
     doc = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
-    if not doc:
-        return None
-    return AdhesionOut(**{k: doc[k] for k in ["adhesion_id", "with_lawyer", "percentage", "installments", "accepted", "accepted_at"]})
+    return _adh_out(doc) if doc else None
 
 
 # ---------------------------------------------------------------- Chat
@@ -2988,6 +3003,9 @@ SUPPORT_PROMPT = (
     "auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte e aposentadorias. Fale em português do Brasil, "
     "com frases curtas e muito simples, com carinho. Responda em no máximo 4 frases. Nunca prometa aprovação, nunca peça senha. "
     "Explique como usar o app (triagem por perguntas, envio de documentos, assinatura da procuração, reunião com advogado). "
+    "Planos: Uso Guiado do App (12x de R$ 208,33) ou Apoio Jurídico Completo (12x de R$ 500,00), com upgrade depois por + 12x de R$ 250,00. "
+    "Nunca diga o valor total, só parcela e quantidade. Só paga quando o benefício for concedido; se não receber, não paga. "
+    "Recurso no CRPS e processo judicial só no plano com Apoio Jurídico. "
     "Só termine a resposta com a marca [ADVOGADO] quando a pessoa pedir claramente para falar com uma pessoa/advogado, "
     "ou citar negativa do INSS, recurso, processo na justiça ou benefício cortado. Para dúvidas comuns (qual benefício, documentos, "
     "como usar o app) NÃO use a marca. Responda APENAS o texto para o cliente."

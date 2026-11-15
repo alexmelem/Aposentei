@@ -12,7 +12,7 @@ import { useAuth } from "@/src/utils/auth";
 import { api } from "@/src/utils/api";
 
 type TriageOut = { triage_id: string; recommended_benefit?: string | null; benefit_name?: string | null; created_at: string };
-type Adhesion = { adhesion_id: string; with_lawyer: boolean; percentage: number; installments: number } | null;
+type Adhesion = { adhesion_id: string; with_lawyer: boolean; installments: number; installment_value?: number } | null;
 
 export default function Home() {
   const insets = useSafeAreaInsets();

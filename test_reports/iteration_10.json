@@ -1,0 +1,41 @@
+{
+  "summary": "Iteration 10 tested the fixed-price plans (Uso Guiado R$2.500 / Apoio Jurídico R$6.000 / upgrade +R$3.000, each in 12x), with charges issued only after the benefit is granted. Backend: 10/10 pytest passed. GET /api/config returns 2500/6000/3000/12 and has no fee_*_pct keys. Adhesion: guiado gives 208.33; upgrading gives upgraded=true, price 5500, 458.33 per installment and upgrade_installment_value 250; going back to guiado gives 400 ja_no_plano_completo; choosing jurídico directly gives 500.00; repeating the same plan returns the same adhesion. /cobrar: before the benefit is granted it returns 400 beneficio_nao_concedido; a client token gets 403; with no adhesion it returns 400 cliente_sem_adesao. After case-update to deferido it creates 12 installments that add up to exactly 2500, and a repeat returns 409 ja_cobrado. After the upgrade it adds 12 x 250 (numbers 13-24, total 5500), then 409 again. Jurídico gives 12 x 500. GET /api/admin/finance and /api/admin/clients/{id} work. PUT /api/admin/config rejects 0, 'abc' and -5 with 400 and accepts '2600,50'. /retroativo and /mensalidades return 404/405. Frontend (375x667): /how-it-works shows hiw-no-pay, hiw-plan-self '12x de R$ 208,33', hiw-plan-lawyer '12x de R$ 500,00', and hiw-crps-note with '+ 12x de R$ 250,00'; no total or % appears. Adhesion: adhesion-no-pay, the options with installment values and the CRPS note are shown. A guiado client tapping adhesion-upgrade-lawyer sees adhesion-option-upgrade '+ 12x de R$ 250,00' and 'Quero o upgrade'. Without the checkboxes it shows an error; with them it saves, opens /help, and the confirmation shows 12x de R$ 458,33. /billing with no charges shows billing-status and billing-no-pay; with charges it shows billing-summary '12x de R$ 500,00' and 'Parcela i de 12', with no total. BUG: an upgraded client who already had charges sees '24x de R$ 208,33' while installments 13-24 are R$ 250. Admin: admin-client-bill shows a friendly error when the benefit is not granted, then issues 12 parcelas, then shows 'já emitidas'. The admin-client-msg feedback is drawn at the top of the ScrollView (off-screen). Settings cfg-price-self/lawyer/upgrade load, save and were restored. Financeiro panel totals are correct (5.500 / 6.000 / 2.500). Deprecated packages detected: none (no expo-av, expo-barcode-scanner or expo-background-fetch).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_bill_lock (server.py ~1825)", "issue": "The duplicate check compares p.kind == 'plano', but saved rows have kind 'parcela', so it never matches. Repeats are only blocked by the due<=0 check. Harmless but misleading dead logic."},
+      {"endpoint": "GET /api/adhesion", "issue": "Returns the total 'price' (2500/6000/5500) to the client app. The UI does not show it, but the total is still exposed to the client."},
+      {"endpoint": "legal docs text (server.py ~2416/2434)", "issue": "For a client who upgraded after the guiado charges were issued, the contract says 12 parcelas of R$ 458,33 (5500/12). Billing actually has 12 x 208,33 plus 12 x 250, possibly with different due dates."},
+      {"endpoint": "server.py:1751-1756", "issue": "Dead models RetroIn/MonthlyIn remain from the removed percentage model."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "billing.tsx summary", "issue": "The summary uses pays.length and pays[0].value. An upgraded client who was already billed sees '24x de R$ 208,33' and 'Parcela 13 de 24' for an R$ 250 boleto. This is wrong, and it contradicts the '12 parcelas' promise. Fix: group by month or show '12x de R$ 208,33 + 12x de R$ 250,00' (or 12x de R$ 458,33 per month). Reference: app/billing.tsx:86,106", "testID": "billing-summary", "priority": "MEDIUM"},
+      {"component": "admin client feedback", "issue": "admin-client-msg is drawn at the top of the ScrollView (measured top=-1741px when admin-client-bill was tapped). The admin does not see the success or error message after tapping 'Emitir parcelas do plano' at the bottom. Reference: app/admin/client/[id].tsx:90", "testID": "admin-client-msg", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "admin/settings", "issues": ["The 'Link do vídeo Como funciona' field (cfg-video-url) sits between cfg-price-self and cfg-price-lawyer inside the Honorários card. Move it out of the pricing block. Reference: app/admin/settings.tsx:84"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration10_fixed_price_billing.py", "/app/backend/tests/seed_ui_users_iter10.py", "/app/backend/tests/cleanup_ui_users_iter10.py", "/app/test_reports/pytest/pytest_iter10.xml"],
+  "action_items": [
+    "billing.tsx: fix the summary after an upgrade, which now shows '24x de R$ 208,33'. Show per-month value or plan + upgrade installments separately, and number parcelas per series.",
+    "admin/client/[id].tsx: show the admin-client-msg feedback next to admin-client-bill (or scroll to the top / use a toast) so the admin sees the result.",
+    "admin/settings.tsx: move cfg-video-url out of the Honorários card.",
+    "Optional: remove dead RetroIn/MonthlyIn and fix the _bill_lock kind check; consider leaving 'price' out of GET /api/adhesion for clients; make the contract text match the upgrade billing."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 3148 lines; it should be split into routers (billing, adhesion, admin, config).",
+    "Upgrade billing creates a second set of 12 charges starting at the upgrade billing date, so the client may get 2 boletos per month. This matches the spec (+3.000 in 12x), but the client UI should explain it."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration10_fixed_price_billing.py", "/app/backend/tests/seed_ui_users_iter10.py", "/app/backend/tests/cleanup_ui_users_iter10.py"],
+  "success_rate": {"backend": "100%", "frontend": "90%"},
+  "seed_data_creation": "Created TEST_UI10A-D users via signup (adhesions, cases, billings) and deleted them by user_id afterwards. The pytest users were cleaned up by the fixture. Admin config price_self and price_upgrade were changed temporarily and restored to 2500/3000.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "The server date is in Nov 2026. Admin financeiro is a tab in /admin (admin-tab-financeiro), not a route. Admin login is at /admin-login and client login at /login. /cobrar requires cases.status=='deferido' (POST /api/admin/clients/{id}/case-update {status:'deferido'}). Billing mode is demo (no Asaas key).",
+  "rca_of_issue": "billing.tsx builds the summary from pays.length and pays[0].value, so it assumes one uniform series of installments. After an upgrade, /cobrar appends a second series of 12 x 250, so the summary shows 24x and the first series' value."
+}

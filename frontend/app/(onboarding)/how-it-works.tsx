@@ -10,7 +10,8 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
 import { HelpButton } from "@/src/components/HelpButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { useConfig } from "@/src/utils/config";
+import { plans, useConfig } from "@/src/utils/config";
+import { NoPayBubble } from "@/src/components/NoPayBubble";
 
 const SCENES = [
   { icon: "account-check", title: "1. Você se cadastra", text: "Responde as perguntas e já sabe qual benefício pedir." },
@@ -73,10 +74,7 @@ export default function HowItWorks() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const cfg = useConfig();
-  const ps = cfg?.fee_self_pct ?? 10;
-  const pl = cfg?.fee_lawyer_pct ?? 30;
-  const n = cfg?.installments ?? 12;
-  const money = (v: number) => v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const p = plans(cfg);
 
   return (
     <View style={styles.root}>
@@ -85,37 +83,36 @@ export default function HowItWorks() {
         <Text style={styles.h}>Veja como seu pedido anda</Text>
         <ProcessVideo url={cfg?.process_video_url || undefined} />
 
-        <Text style={styles.h}>Quanto custa</Text>
-        <Text style={styles.text}>Você só paga se o benefício for aprovado e você receber.</Text>
-        <Plan testID="hiw-plan-self" icon="cellphone-check" title="Com a ajuda do App" pct={ps} n={n}
-          items={["O app te guia em cada passo", "Conferimos seus documentos", "Avisos do andamento toda semana"]}
-          example={`R$ ${money(6000 * ps / 100)} + ${n}x de R$ ${money(1500 * ps / 100)}`} />
-        <Plan testID="hiw-plan-lawyer" icon="scale-balance" title="App + apoio jurídico" pct={pl} n={n} highlight
-          items={["Tudo do plano anterior", "Advogado cuida do seu pedido", "Reunião pelo Google Meet", "Recurso se o INSS negar"]}
-          example={`R$ ${money(6000 * pl / 100)} + ${n}x de R$ ${money(1500 * pl / 100)}`} />
-        <Text style={styles.small}>Exemplo: atrasados de R$ 6.000 e benefício de R$ 1.500 por mês.</Text>
+        <Text style={styles.h}>Escolha o seu plano</Text>
+        <NoPayBubble testID="hiw-no-pay" />
+        <Plan testID="hiw-plan-self" icon="cellphone-check" title="Uso Guiado do App" price={`${p.n}x de ${p.self}`}
+          items={["Passo a passo simples, no seu ritmo", "Conferência dos seus documentos", "Acompanhamento semanal no Meu INSS"]} />
+        <Plan testID="hiw-plan-lawyer" icon="scale-balance" title="Apoio Jurídico Completo" price={`${p.n}x de ${p.lawyer}`} highlight
+          items={["Tudo do plano guiado", "Advogado especialista cuida de tudo", "Reunião por vídeo com o advogado", "Recurso no CRPS e ação na Justiça incluídos"]} />
+        <View style={styles.warn} testID="hiw-crps-note">
+          <MaterialCommunityIcons name="gavel" size={26} color={colors.warning} />
+          <Text style={styles.text}>Recurso no CRPS ou processo judicial: só no plano com Apoio Jurídico. Começou no guiado? Faça o upgrade quando quiser por + {p.n}x de {p.upgrade}.</Text>
+        </View>
 
-        <Text style={styles.h}>Qual você escolhe?</Text>
-        <PrimaryButton testID="hiw-choose-lawyer" title={`Quero apoio jurídico (${pl}%)`} onPress={() => router.push({ pathname: "/(onboarding)/adhesion", params: { lawyer: "1" } })}
+        <Text style={styles.h}>Bora começar?</Text>
+        <PrimaryButton testID="hiw-choose-lawyer" title="Quero o Apoio Jurídico Completo" onPress={() => router.push({ pathname: "/(onboarding)/adhesion", params: { lawyer: "1" } })}
           icon={<MaterialCommunityIcons name="scale-balance" size={26} color={colors.onBrandPrimary} />} />
-        <PrimaryButton testID="hiw-choose-self" title={`Só a ajuda do App (${ps}%)`} variant="secondary" onPress={() => router.push({ pathname: "/(onboarding)/adhesion", params: { lawyer: "0" } })} />
+        <PrimaryButton testID="hiw-choose-self" title="Quero o Uso Guiado do App" variant="secondary" onPress={() => router.push({ pathname: "/(onboarding)/adhesion", params: { lawyer: "0" } })} />
         <HelpButton step="Escolha do plano" compact testID="hiw-help" />
       </ScrollView>
     </View>
   );
 }
 
-function Plan({ icon, title, pct, n, items, example, highlight, testID }: { icon: any; title: string; pct: number; n: number; items: string[]; example: string; highlight?: boolean; testID: string }) {
+function Plan({ icon, title, price, items, highlight, testID }: { icon: any; title: string; price: string; items: string[]; highlight?: boolean; testID: string }) {
   return (
     <View style={[styles.plan, highlight && styles.planOn]} testID={testID}>
       <View style={styles.row}>
         <MaterialCommunityIcons name={icon} size={32} color={colors.brandPrimary} />
         <Text style={styles.planTitle}>{title}</Text>
-        <Text style={styles.pct}>{pct}%</Text>
       </View>
-      <Text style={styles.text}>{pct}% dos atrasados + {pct}% de {n} mensalidades</Text>
+      <Text style={styles.pct}>{price}</Text>
       {items.map((t) => <View key={t} style={styles.row}><MaterialCommunityIcons name="check" size={22} color={colors.success} /><Text style={styles.text}>{t}</Text></View>)}
-      <Text style={styles.example}>Exemplo: {example}</Text>
     </View>
   );
 }
@@ -139,5 +136,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   planTitle: { flex: 1, fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   pct: { fontSize: fontSize.xl, fontWeight: "800", color: colors.brandPrimary },
+  warn: { flexDirection: "row", gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.warning },
   example: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
 });

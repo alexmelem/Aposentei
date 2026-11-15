@@ -49,7 +49,7 @@ export default function Profile() {
         <Text style={styles.boxTitle}>Meu contrato</Text>
         {adhesion ? (
           <Text style={styles.boxText} testID="profile-adhesion">
-            {adhesion.with_lawyer ? "Com apoio jurídico" : "Sem apoio jurídico"}: {adhesion.percentage}% do valor atrasado e {adhesion.percentage}% das {adhesion.installments} mensalidades seguintes. Só paga se o benefício for aprovado e você receber.
+            {adhesion.with_lawyer ? "Apoio Jurídico Completo" : "Uso Guiado do App"}: {adhesion.installments}x de {Number(adhesion.installment_value || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}. Só paga quando o benefício for concedido.
           </Text>
         ) : (
           <Text style={styles.boxText}>Você ainda não aceitou os termos.</Text>
