@@ -115,3 +115,12 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Limpeza: boletos de demonstração antigos apagados (db.billings mode=demo).
 - Tela de resultado: AskBox (src/components/AskBox.tsx) — cliente responde/pergunta à IA (/api/ai/ask com contexto da orientação).
 - Remarcar no app: botão "Remarcar" em Minhas reuniões → /help?reschedule=ID → POST /api/appointments/{id}/reschedule (valida horário, move evento Google se conectado, reseta lembrete, avisa cliente e equipe). Link do e-mail "Preciso remarcar" orienta a usar esse botão.
+- Planos pós-análise: NoPayBubble no topo ("INSS negou? Você não paga nada!"), cartões "Faça você mesmo" (grátis), "Plano de Apoio do App" (guiado + protocolo pela equipe), "Apoio Jurídico" (análise jurídica, INSS até Justiça), selo "Só paga se o INSS aprovar".
+- Responder falando: MicButton (src/components/MicButton.tsx) no AskBox; webm no web, m4a no celular; fluxo de permissão com Abrir configurações.
+- Cancelar reunião: POST /api/appointments/{id}/cancel (dono; libera horário; remove evento Google; avisa equipe). Cartão cancelado esconde "Entrar na reunião".
+- Drive: GOOGLE_SERVICE_ACCOUNT_JSON válido (inss-facil-google-drive@project-30d6ae0b-...). Pasta "INSS Facil - Clientes" (1tU13j8KGRqYmDOmxBgm2W6zmiLLBTNjz) é do Gmail pessoal alexmelem@gmail.com → upload falha: "Service Accounts do not have storage quota". Precisa Drive compartilhado (Workspace) OU OAuth do admin. drive_folder_id já salvo na config.
+- Armazenamento: usuário escolheu Emergent Object Storage (já em uso). Admin > cliente: "Baixar pasta do cliente (ZIP)" → GET /api/admin/clients/{id}/pasta.zip (pasta "Nome - CPF" com ficha + todos os documentos). Drive fica opcional (exige Drive compartilhado Workspace).
+- PlanChooser: nos planos pagos, tocar no cartão abre as 2 confirmações + "Quero este plano" dentro do próprio cartão (POST /adhesion). Letra pequena: "Análise preliminar. Documentos adicionais podem ser solicitados." Quem já tem plano é levado à tela do plano.
+- Upgrade p/ Apoio Jurídico: só aparece para quem tem Plano de Apoio do App (tela do plano / analysis / LegalOfferBubble com oferta "Quero migrar"). Textos de upgrade removidos para quem não tem plano.
+- Agendamento (/help): botão "Mandar áudio" (MicButton) — grava, salva o áudio no armazenamento (documento kind=audio_agendamento, visível ao advogado) e escreve a transcrição na observação.
+- Drive desligado (drive_folder_id vazio) — arquivos ficam no armazenamento Emergent + ZIP por cliente no admin.

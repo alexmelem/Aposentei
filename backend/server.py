@@ -1448,7 +1448,9 @@ async def admin_drive_test(admin=Depends(require_admin)):
         raise HTTPException(status_code=400, detail="drive_nao_configurado")
     res = await _drive_save({"name": "Teste", "email": "equipe"}, f"Teste INSS Fácil {now_utc().strftime('%Y-%m-%d %H%M')}.txt", "Arquivo de teste do INSS Fácil.".encode(), "text/plain")
     if not res:
-        raise HTTPException(status_code=502, detail="drive_falhou")
+        st = (await db.app_settings.find_one({"key": "drive_status"})) or {}
+        quota = "storage quota" in (st.get("last_error") or "")
+        raise HTTPException(status_code=400, detail="drive_sem_espaco" if quota else "drive_falhou")
     return {"ok": True, "mode": mode, "link": res.get("link")}
 
 
@@ -1651,6 +1653,28 @@ async def create_help_request(body: HelpRequestIn, user=Depends(get_user)):
 @api.post("/appointments")
 async def create_appointment(body: AppointmentIn, user=Depends(get_user)):
     return await _create_meeting(user, body.scheduled_at, body.topic or "Consulta", None, body.lawyer_id, "lawyer")
+
+
+@api.post("/appointments/{appt_id}/cancel")
+async def cancel_appointment(appt_id: str, user=Depends(get_user)):
+    r = await db.appointments.find_one_and_update({"appointment_id": appt_id, "user_id": user["user_id"], "status": {"$nin": ["cancelado", "concluido"]}},
+                                                  {"$set": {"status": "cancelado", "cancelled_by": "cliente", "cancelled_at": now_utc()}})
+    if not r:
+        raise HTTPException(status_code=404, detail="not_found")
+    g = await _google_settings()
+    if g and g.get("refresh_token") and r.get("google_event_id"):
+        try:
+            await run_in_threadpool(lambda: _calendar_service(g["refresh_token"]).events().delete(calendarId="primary", eventId=r["google_event_id"], sendUpdates="all").execute())
+        except Exception as e:
+            logger.error("gcal delete failed: %s", e)
+    when = (r["scheduled_at"].replace(tzinfo=timezone.utc) if r["scheduled_at"].tzinfo is None else r["scheduled_at"]).astimezone(TZ).strftime("%d/%m às %H:%M")
+    await _notify(user["user_id"], "Reunião cancelada", f"Sua reunião de {when} foi cancelada. Quando quiser, marque outra em Minhas reuniões.", "meeting")
+    cfg = await _get_config()
+    if cfg.get("notify_email"):
+        with suppress(Exception):
+            await send_email(to=cfg["notify_email"], subject=f"Cliente cancelou a reunião — {user.get('name') or ''}",
+                             html=f"<p><b>{_esc(user.get('name') or '')}</b> cancelou a reunião de {when}. O horário ficou livre na agenda.</p>")
+    return {"ok": True}
 
 
 class RescheduleIn(BaseModel):
@@ -2483,6 +2507,34 @@ async def admin_client_detail(user_id: str, admin=Depends(require_admin)):
     debit = await db.debit_auth.find_one({"user_id": user_id}, {"_id": 0})
     return {"user": u, "summary": await _client_summary(u), "documents": docs, "appointments": [_appt_out(a) for a in appts], "adhesion": adh, "billing": bill,
             "debit": debit, "debit_statuses": DEBIT_STATUS}
+
+
+@api.get("/admin/clients/{user_id}/pasta.zip")
+async def admin_client_folder_zip(user_id: str, admin=Depends(require_admin)):
+    """Pasta do cliente (Nome - CPF) com todos os documentos e procurações guardados no armazenamento do app."""
+    import io, zipfile
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "password_hash": 0})
+    if not u:
+        raise HTTPException(status_code=404, detail="not_found")
+    folder = re.sub(r'[\\/:*?"<>|]', "", _client_folder_name(u))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(f"{folder}/Ficha do cliente.txt", (await _client_summary(u)).encode("utf-8"))
+        used = set()
+        async for d in db.documents.find({"user_id": user_id}, {"_id": 0}).sort("created_at", ASCENDING):
+            try:
+                content, _ = await run_in_threadpool(_get_object_sync, d["storage_path"])
+            except Exception as e:
+                logger.error("zip get %s: %s", d.get("doc_id"), e)
+                continue
+            when = d["created_at"].strftime("%Y-%m-%d") if isinstance(d.get("created_at"), datetime) else ""
+            name = re.sub(r'[\\/:*?"<>|]', "", f"{when} - {d.get('detected_type') or d.get('kind')} - {d.get('filename') or d['doc_id']}")
+            while name in used:
+                name = "_" + name
+            used.add(name)
+            z.writestr(f"{folder}/{name}", content)
+    from urllib.parse import quote
+    return Response(buf.getvalue(), media_type="application/zip", headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(folder)}.zip"})
 
 
 @api.get("/admin/files/{doc_id}")

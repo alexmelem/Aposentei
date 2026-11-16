@@ -147,6 +147,8 @@ export default function AdminClient() {
 
           <View style={styles.card}>
             <Text style={styles.h}>Documentos ({d.documents.length})</Text>
+            <PrimaryButton testID="admin-client-zip" title="Baixar pasta do cliente (ZIP)" variant="outline" onPress={async () => { const t = await getToken(); Linking.openURL(`${API_URL}/api/admin/clients/${d.user.user_id}/pasta.zip?token=${encodeURIComponent(t || "")}`); }}
+              icon={<MaterialCommunityIcons name="folder-zip" size={24} color={colors.brandPrimary} />} />
             {d.documents.map((doc: any) => (
               <Pressable key={doc.doc_id} testID={`admin-doc-${doc.doc_id}`} onPress={() => openDoc(doc.doc_id)} style={styles.docRow}>
                 <MaterialCommunityIcons name="file-eye" size={24} color={colors.brandSecondary} />

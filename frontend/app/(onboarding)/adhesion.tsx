@@ -69,7 +69,7 @@ export default function Adhesion() {
         {withLawyer === false && !upgrading ? (
           <View style={styles.warn} testID="adhesion-crps-note">
             <MaterialCommunityIcons name="gavel" size={28} color={colors.warning} />
-            <Text style={styles.warnText}>Recurso ou ação na Justiça só no Apoio Jurídico. Dá para mudar depois por + {p.n}x de {p.upgrade}.</Text>
+            <Text style={styles.warnText}>Recurso ou ação na Justiça só no plano Apoio Jurídico.</Text>
           </View>
         ) : null}
 

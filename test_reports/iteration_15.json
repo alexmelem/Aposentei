@@ -1,0 +1,34 @@
+{
+  "summary": "FRONTEND ONLY, viewport 390x844. Everything requested PASSES. (1) PlanChooser on /how-it-works with a new TEST user that has no plan: plan-no-pay ('INSS negou? Você não paga nada!') is above the 3 cards. plan-choose-self shows 'Faça você mesmo / Grátis' with no seal and no small print. plan-choose-app (12x R$ 208,33) and plan-choose-lawyer (12x R$ 500,00) both show 'Só paga se o INSS aprovar' and 'Análise preliminar. Documentos adicionais podem ser solicitados.' (2) Tapping plan-choose-app opens plan-form-app inside the card (agree, auth and confirm buttons), and the URL does not change. Tapping it again closes the form. Confirming with nothing checked shows plan-error-app 'Marque as duas confirmações para continuar.' Tapping lawyer opens plan-form-lawyer and closes the app form. Confirming with only one box checked also shows the error. (3) Lawyer with both boxes: POST /api/adhesion returns 200 in 1.1s, then the app goes to /help?step=Apoio jurídico contratado. After that, plan-choose-app goes to /adhesion?lawyer=0 and plan-choose-lawyer goes to /adhesion?lawyer=1; neither opens the form. (4) plan-choose-self goes to /govbr. (5) Iteration 14 retest, result-ask on /result: the input (258w) and send button (52x52, x=304..356) share one row and the mic (322x56) is full width below. In the recording state ('Parar e enviar', red) and the error state ('Não ouvi direito...') the message appears under the mic. The input and send button do not move, and there is no horizontal scroll (scrollWidth 390). FIXED. (6) /appointments: all 12 cancelled cards show 'Cancelada' with no appointment-meet button. FIXED. No page errors. The test users were deleted at the end. No Asaas charge was triggered.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PlanChooser error message", "issue": "The error 'Marque as duas confirmações para continuar.' stays visible after the user checks both boxes. It only clears when the button is tapped again. This can confuse elderly users. Fix: call setError(null) inside the Check onPress toggles. Reference: /app/frontend/src/components/PlanChooser.tsx:76-78", "testID": "plan-error-lawyer", "priority": "LOW"},
+      {"component": "PlanChooser checkboxes a11y", "issue": "Check uses accessibilityRole='checkbox' with accessibilityState={{checked}}, but on web the element has no aria-checked (the value read back was null). Screen readers cannot tell whether the box is checked. Consider using the aria-checked / role props. Reference: PlanChooser.tsx:91", "testID": "plan-agree-app", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "PlanChooser race", "issue": "current starts as undefined until GET /adhesion returns. If a user who already has a plan taps a paid card before the request resolves, the inline form opens instead of going to /adhesion. Then a second POST /adhesion would happen. Consider disabling the paid cards while current === undefined.", "affected_testIDs": ["plan-choose-app", "plan-choose-lawyer"]}
+    ],
+    "design_issues": [
+      {"screen": "/help after plan-confirm-lawyer (new user without triage)", "issues": ["A brand-new user without an analysis who picks Apoio Jurídico on /how-it-works lands on /help and sees 'A reunião com advogado é marcada depois da análise…' with no slot picker. This is expected because of the meeting-eligibility rule, but it is a dead end right after contracting. Optional: hide or disable the paid plans on /how-it-works when there is no triage, or send these users to the analysis."]},
+      {"screen": "/appointments", "issues": ["A card with status aguardando_advogado ('Nossa equipe vai escolher o advogado…') still shows 'Entrar na reunião' when it has a meet_link (apt_a85c607462a2). This is existing data and is minor."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/cleanup_iter15_users.py"],
+  "action_items": [
+    "PlanChooser: clear the error when a checkbox is toggled (LOW)",
+    "PlanChooser: block taps on the paid cards until GET /adhesion resolves (LOW)",
+    "Optional: expose aria-checked on the Check component for accessibility"
+  ],
+  "critical_code_review_comments": [
+    "PlanChooser.tsx: path() calls POST /path-choice before the POST /adhesion and does not wait for it. That is fine, but if the adhesion fails the path is still saved.",
+    "No deprecated Expo packages in the reviewed files (expo-audio is used)."
+  ],
+  "updated_files": ["/app/backend/tests/cleanup_iter15_users.py (new, cleanup only)"],
+  "success_rate": {"backend": "N/A", "frontend": "100% of requested checks (2 low-priority UX notes)"},
+  "seed_data_creation": "Created TEST_plan1794861792@teste.com and TEST_plan21794861939@teste.com, each with a lawyer adhesion. Both were deleted at the end by user_id: users, adhesions and documents (4 each, auto-created).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Container date is Nov 2026. On /result, result-ask appears after the triage stream; wait up to 100s. Headless Chromium grants the mic: the first tap records and the second gives 'Não ouvi direito'. Do not touch teste@inssfacil.com's appointments. To test the plan flow, sign up a new TEST user and go to /how-it-works. POST /adhesion does not call Asaas."
+}

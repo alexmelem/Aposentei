@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -9,7 +9,9 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
 import { SlotPicker, PickedSlot } from "@/src/components/SlotPicker";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { api } from "@/src/utils/api";
+import { api, API_URL, getToken } from "@/src/utils/api";
+import { uploadForm } from "@/src/utils/upload";
+import { MicButton } from "@/src/components/MicButton";
 import { useConfig } from "@/src/utils/config";
 
 export default function Help() {
@@ -19,6 +21,16 @@ export default function Help() {
   const cfg = useConfig();
   const [slot, setSlot] = useState<PickedSlot>(null);
   const [note, setNote] = useState("");
+  const [audioSent, setAudioSent] = useState(false);
+  const sendAudio = async (uri: string) => {
+    try {
+      const t = await getToken();
+      const web = Platform.OS === "web";
+      const r = await uploadForm(`${API_URL}/api/upload`, { headers: { Authorization: `Bearer ${t}` }, fields: { kind: "audio_agendamento" },
+        files: { file: { uri, name: web ? "audio-agendamento.webm" : "audio-agendamento.m4a", mimeType: web ? "audio/webm" : "audio/m4a" } } });
+      if (r.ok) setAudioSent(true);
+    } catch {}
+  };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -79,7 +91,7 @@ export default function Help() {
           </View>
           <View style={styles.tip}><MaterialCommunityIcons name="bell-ring" size={26} color={colors.brandPrimary} /><Text style={styles.tipText}>Você também verá a reunião em “Minhas reuniões”. Não precisa fazer mais nada agora.</Text></View>
           <PrimaryButton testID="help-go-home" title="Voltar ao início" onPress={() => router.replace("/(tabs)")} />
-          <PrimaryButton testID="help-go-appointments" title="Minhas reuniões" variant="outline" onPress={() => router.replace("/appointments")} />
+          <PrimaryButton testID="help-go-appointments" title="Minhas reuniões" variant="outline" onPress={() => (reschedule && router.canGoBack() ? router.back() : router.replace("/appointments"))} />
         </ScrollView>
       </View>
     );
@@ -100,6 +112,8 @@ export default function Help() {
           {!reschedule ? <>
             <Text style={styles.label}>Quer contar algo? (opcional)</Text>
             <TextInput testID="help-note" style={styles.input} value={note} onChangeText={setNote} multiline placeholder="Ex: não consegui anexar o laudo" placeholderTextColor={colors.muted} />
+            <MicButton testID="help-mic" label="Mandar áudio" onRecorded={sendAudio} onText={(t) => setNote((n) => (n ? `${n} ${t}` : t))} />
+            {audioSent ? <Text style={styles.chosen} testID="help-audio-sent">Áudio enviado para o advogado. O texto do que você falou aparece acima.</Text> : null}
           </> : null}
           {slot ? <Text style={styles.chosen} testID="help-chosen">Escolhido: {slot.label}</Text> : null}
           {error ? <Text style={styles.err} testID="help-error">{error}</Text> : null}

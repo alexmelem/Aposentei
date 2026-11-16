@@ -1,0 +1,40 @@
+{
+  "summary": "FRONTEND ONLY, viewport 390x844, client teste@inssfacil.com. All 3 requested flows work. (1) Created a test appointment through /help (apt_a779ab68aee9, Thu 19/11 09:00). (2) In /appointments the future appointment shows appointment-reschedule-<id> ('Remarcar', 326x64) and appointment-cancel-<id> ('Cancelar reunião', 44px tall). Past or cancelled appointments do not show them. Remarcar opens /help?reschedule=<id> with the title 'Remarcar reunião', no help-note and the button 'Confirmar novo horário'. I picked Mon 23/11 14:00 and got 'Reunião remarcada' / 'Reunião remarcada para Segunda, 23/11 às 14:00'. Minhas reuniões and the API both show the new date. (3) Cancelar opens appointment-cancel-confirm-<id> with 'Sim, cancelar' and 'Não, manter'. 'Não, manter' closes it. 'Sim, cancelar' changes the card to 'Cancelada' and removes Remarcar/Cancelar. The API shows status cancelado, the 23/11 14:00 slot is back in /api/slots, and a second cancel returns 404. (4) /result: result-ask appears only after the stream ends. It shows 'Quer responder ou perguntar algo?', the mic, input and send buttons (52x52). Send is disabled when empty. Sending 'Tenho laudo médico, sim' shows 'Você: Tenho laudo médico, sim', clears the input and streams a relevant answer in result-ask-answer-0. Tapping the mic does not crash and there are no page errors. BUT there is a layout bug in the mic states (see ui_bugs). No horizontal scroll on these screens. No deprecated Expo packages (expo-audio is used, no expo-av).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/voice/transcribe (web)", "issue": "On web, expo-audio records webm/opus, but MicButton uploads it as name 'resposta.m4a' / mimeType 'audio/m4a'. The backend saves it with a .m4a suffix and STT fails: backend.err.log shows 'stt error: Audio file might be corrupted or unsupported (gpt-4o-mini-transcribe)'. The endpoint still returns empty text, so the UI shows the misleading 'Não ouvi direito. Fale mais perto do celular.' Native (m4a) is probably fine. This was seen with the headless fake mic, so please confirm on a real browser."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MicButton inside AskBox row", "issue": "MicButton puts its status texts ('Ouvindo… toque para enviar', the err text, and the why/blocked boxes) inside its own wrapper View. That wrapper is a child of AskBox's flexDirection:'row'. The text widens the mic column and squeezes the TextInput. While recording, result-ask-input shrinks to 41px wide (placeholder shows as 'E s c' stacked vertically). After the error 'Não ouvi direito...', the input sits at x=353 (36px wide) and result-ask-send moves to x=401, off-screen on a 390px viewport. The user cannot type or send any more. The same will happen with the permission 'why' and 'blocked' boxes on native. Fix: render the mic messages below the row (e.g. pass them up to AskBox or wrap them in a full-width element outside the row), or give the mic wrapper a fixed width of 52. Reference: /app/frontend/src/components/MicButton.tsx:53-71, /app/frontend/src/components/AskBox.tsx:39-47", "testID": "result-ask-mic / result-ask-input / result-ask-send", "priority": "HIGH"},
+      {"component": "Appointments card (cancelled)", "issue": "Cancelled appointments (status 'Cancelada') still show the big blue 'Entrar na reunião' button (appointment-meet-<id>). This is confusing for elderly users. Hide the meet button (and the 'link will be sent' text) when status is cancelado or concluido. Reference: /app/frontend/app/appointments.tsx:46-47", "testID": "appointment-meet-<id>", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/help (done, reschedule mode)", "issues": ["help-go-appointments uses router.replace('/appointments'). When the user came from Minhas reuniões → Remarcar, this leaves two /appointments screens in the stack (Playwright found 2 instances, one hidden), so pressing Voltar returns to Minhas reuniões again. Use router.back() or dismissTo when reschedule is set."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [
+    "HIGH: Fix the MicButton/AskBox layout. Move 'Ouvindo…', the err text and the why/blocked boxes out of the row (or give the mic column a fixed width of 52) so the input and send button keep their size and stay on-screen in every mic state.",
+    "MEDIUM: In appointments.tsx, hide the 'Entrar na reunião' button for cancelado/concluido appointments.",
+    "MINOR: In MicButton, use Platform.OS==='web' ? {name:'resposta.webm', mimeType:'audio/webm'} : m4a so web transcription works. Show a different error when STT fails (backend error) instead of 'Não ouvi direito'.",
+    "MINOR: In appointments.tsx, cancel() and load() swallow errors silently (catch {}). Show an error message if the cancel fails.",
+    "MINOR: In help.tsx, after a reschedule, help-go-appointments should use router.back()/dismissTo instead of replace to avoid duplicate screens in the stack."
+  ],
+  "critical_code_review_comments": [
+    "appointments.tsx:23: cancel() has catch {}, so the user gets no feedback if the API fails. load() also ignores errors.",
+    "help.tsx:38-39: when a reschedule fails with 404 (appointment already cancelled), the generic 'Não foi possível agendar' is shown.",
+    "MicButton.tsx:46: the hard-coded m4a name/mime does not match what web records (webm)."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "90% - all requested flows pass; 1 high-priority layout bug in mic states, 1 medium UI bug"},
+  "seed_data_creation": "Created 1 appointment for teste@inssfacil.com via the UI (apt_a779ab68aee9), rescheduled it to 23/11 14:00 BRT and then cancelled it via the UI, so its slot is free. No other data was changed. No charges were triggered.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Container date is Nov 16 2026, so slots are in Nov 2026. teste@inssfacil.com has 2 non-cancelled appointments that belong to other data (apt_65ee447fa9ce in the past, apt_a85c607462a2 today 12:00 UTC, already past). Do not touch them. SlotPicker testIDs: slot-day-<i>, slot-hour-<HH>. On /result, wait up to 90s for result-ask (it appears after the triage stream). In headless Chromium the mic permission is granted with a fake device: the first tap records, the second tap stops and the error 'Não ouvi direito...' appears (STT rejects the webm-named-m4a file). Use this to reproduce the layout bug.",
+  "rca_of_issue": "Mic layout: MicButton returns <View style={{gap}}> containing the 52px button plus the status Text/boxes. In AskBox's row, this View has no fixed width, so its width becomes the text's natural width (~200px+). The flex:1 TextInput shrinks to near zero and the 52px send button overflows. Repro: /result → tap result-ask-mic → read the bounding boxes of the input and send buttons."
+}
