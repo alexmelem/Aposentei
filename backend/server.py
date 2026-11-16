@@ -1415,6 +1415,13 @@ def _gcal_add_attendee_sync(refresh_token: str, event_id: str, email: str, extra
     return {"meet_url": ev2.get("hangoutLink")}
 
 
+def _gcal_move_sync(refresh_token: str, event_id: str, start: datetime) -> None:
+    svc = _calendar_service(refresh_token)
+    svc.events().patch(calendarId="primary", eventId=event_id, sendUpdates="all", body={
+        "start": {"dateTime": start.astimezone(TZ).isoformat(), "timeZone": TZ_NAME},
+        "end": {"dateTime": (start + timedelta(hours=1)).astimezone(TZ).isoformat(), "timeZone": TZ_NAME}}).execute()
+
+
 @api.get("/admin/google/status")
 async def google_status(req: Request, admin=Depends(require_admin)):
     s = await _google_settings()
@@ -1644,6 +1651,39 @@ async def create_help_request(body: HelpRequestIn, user=Depends(get_user)):
 @api.post("/appointments")
 async def create_appointment(body: AppointmentIn, user=Depends(get_user)):
     return await _create_meeting(user, body.scheduled_at, body.topic or "Consulta", None, body.lawyer_id, "lawyer")
+
+
+class RescheduleIn(BaseModel):
+    slot_start: datetime
+
+
+@api.post("/appointments/{appt_id}/reschedule")
+async def reschedule_appointment(appt_id: str, body: RescheduleIn, user=Depends(get_user)):
+    r = await db.appointments.find_one({"appointment_id": appt_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not r or r.get("status") in ("cancelado", "concluido"):
+        raise HTTPException(status_code=404, detail="not_found")
+    s = body.slot_start if body.slot_start.tzinfo else body.slot_start.replace(tzinfo=TZ)
+    slot_utc = s.astimezone(timezone.utc).replace(second=0, microsecond=0)
+    valid = {datetime.fromisoformat(x["start"]).astimezone(timezone.utc) for d in await _available_slots() for x in d["slots"]}
+    if slot_utc not in valid:
+        raise HTTPException(status_code=409, detail="horario_indisponivel")
+    old = r["scheduled_at"].replace(tzinfo=timezone.utc) if r["scheduled_at"].tzinfo is None else r["scheduled_at"]
+    await db.appointments.update_one({"appointment_id": appt_id}, {"$set": {"scheduled_at": slot_utc, "reminder_sent_at": None, "client_response": None, "rescheduled_from": old}})
+    g = await _google_settings()
+    if g and g.get("refresh_token") and r.get("google_event_id"):
+        try:
+            await run_in_threadpool(_gcal_move_sync, g["refresh_token"], r["google_event_id"], slot_utc)
+        except Exception as e:
+            logger.error("gcal move failed: %s", e)
+    when_old, when_new = old.astimezone(TZ).strftime("%d/%m às %H:%M"), slot_utc.astimezone(TZ).strftime("%d/%m às %H:%M")
+    await _notify(user["user_id"], "Reunião remarcada", f"Sua reunião passou para {when_new}. O link para entrar continua o mesmo.", "meeting")
+    cfg = await _get_config()
+    if cfg.get("notify_email"):
+        with suppress(Exception):
+            await send_email(to=cfg["notify_email"], subject=f"Reunião remarcada — {user.get('name') or ''}",
+                             html=f"<p><b>{_esc(user.get('name') or '')}</b> remarcou a reunião de {when_old} para <b>{when_new}</b>.</p><p>Advogado: {_esc(r.get('lawyer_name') or '-')}</p>")
+    r.update({"scheduled_at": slot_utc, "client_response": None})
+    return _appt_out(r)
 
 
 @api.get("/appointments")
@@ -3139,7 +3179,7 @@ async def appointment_rsvp(appt_id: str, a: str = "", s: str = ""):
         raise HTTPException(status_code=404, detail="not_found")
     if a == "confirm":
         return HTMLResponse(_RsvpPage.html("Presença confirmada!", "Obrigado. Na hora marcada, entre pelo link do e-mail ou pelo app, em Minhas reuniões."))
-    await _notify(r["user_id"], "Pedido de remarcação recebido", "Nossa equipe vai combinar um novo horário com você. Você também pode escolher outro horário no app.", "meeting")
+    await _notify(r["user_id"], "Pedido de remarcação recebido", "Escolha um novo horário no app: Minhas reuniões > Remarcar.", "meeting")
     cfg = await _get_config()
     if cfg.get("notify_email"):
         u = await db.users.find_one({"user_id": r["user_id"]}, {"_id": 0, "name": 1, "phone": 1, "email": 1}) or {}
@@ -3147,7 +3187,7 @@ async def appointment_rsvp(appt_id: str, a: str = "", s: str = ""):
         with suppress(Exception):
             await send_email(to=cfg["notify_email"], subject=f"Cliente pediu para remarcar — {u.get('name') or ''}",
                              html=f"<p><b>{_esc(u.get('name') or '')}</b> pediu para remarcar a reunião de {when}.</p><p>{_esc(u.get('phone') or '')} · {_esc(u.get('email') or '')}</p>")
-    return HTMLResponse(_RsvpPage.html("Pedido de remarcação enviado", "Tudo bem! Nossa equipe vai entrar em contato para combinar um novo horário."))
+    return HTMLResponse(_RsvpPage.html("Vamos remarcar", "Abra o app INSS Fácil, toque em Minhas reuniões e depois em Remarcar para escolher o novo dia e horário."))
 
 
 async def _reminder_loop():

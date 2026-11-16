@@ -38,6 +38,10 @@ export default function Appointments() {
               <Text style={styles.status}>{item.status === "aguardando_advogado" ? "Nossa equipe vai escolher o advogado e te avisar" : item.status === "cancelado" ? "Cancelada" : "Confirmada"}</Text>
               {item.meet_link ? <PrimaryButton testID={`appointment-meet-${item.appointment_id}`} title="Entrar na reunião" onPress={() => Linking.openURL(item.meet_link)}
                 icon={<MaterialCommunityIcons name="video" size={24} color="#FFFFFF" />} /> : <Text style={styles.status}>O link do Google Meet será enviado antes da reunião.</Text>}
+              {item.status !== "cancelado" && item.status !== "concluido" && new Date(item.scheduled_at) > new Date() ? (
+                <PrimaryButton testID={`appointment-reschedule-${item.appointment_id}`} title="Remarcar" variant="outline" onPress={() => router.push({ pathname: "/help", params: { reschedule: item.appointment_id } })}
+                  icon={<MaterialCommunityIcons name="calendar-edit" size={24} color={colors.brandPrimary} />} />
+              ) : null}
             </View>
           )}
         />

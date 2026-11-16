@@ -6,6 +6,8 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { ListenButton } from "@/src/components/ListenButton";
 import { PlanChooser } from "@/src/components/PlanChooser";
+import { AskBox } from "@/src/components/AskBox";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { streamSSE } from "@/src/utils/stream";
@@ -37,7 +39,8 @@ export default function Result() {
   return (
     <View style={styles.root}>
       <ScreenHeader title="Seu resultado" onBack={() => router.replace("/(tabs)")} />
-      <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
         <View style={styles.benefit} testID="result-benefit">
           <MaterialCommunityIcons name="star-circle" size={40} color={colors.onBrandPrimary} />
           <View style={{ flex: 1 }}>
@@ -56,10 +59,12 @@ export default function Result() {
           {error ? <Text style={styles.err}>{error}</Text> : null}
         </View>
 
+        {!loading && clean ? <AskBox context={clean} testID="result-ask" /> : null}
         <Text style={styles.note}>Esta é uma orientação inicial. Quem decide é o INSS.</Text>
 
         <PlanChooser />
       </ScrollView>
+      </KeyboardAvoidingView>
     </View>
   );
 }

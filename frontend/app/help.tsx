@@ -13,7 +13,7 @@ import { api } from "@/src/utils/api";
 import { useConfig } from "@/src/utils/config";
 
 export default function Help() {
-  const { step } = useLocalSearchParams<{ step?: string }>();
+  const { step, reschedule } = useLocalSearchParams<{ step?: string; reschedule?: string }>();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const cfg = useConfig();
@@ -31,7 +31,8 @@ export default function Help() {
     if (!slot) return setError("Escolha o dia e o horário.");
     setError(null); setSaving(true);
     try {
-      await api("/help-requests", { method: "POST", body: JSON.stringify({ step: step || "Pedido no INSS", slot_start: slot.start, note: note.trim() || undefined }) });
+      if (reschedule) await api(`/appointments/${reschedule}/reschedule`, { method: "POST", body: JSON.stringify({ slot_start: slot.start }) });
+      else await api("/help-requests", { method: "POST", body: JSON.stringify({ step: step || "Pedido no INSS", slot_start: slot.start, note: note.trim() || undefined }) });
       setDone(slot.label);
     } catch (e: any) {
       if (String(e.message).includes("horario_indisponivel")) { setError("Esse horário acabou de ser ocupado. Escolha outro."); setReload((r) => r + 1); }
@@ -65,10 +66,10 @@ export default function Help() {
   }
 
   if (done) {
-    const text = `Recebemos o seu pedido de ajuda. Todas as suas informações foram encaminhadas para o advogado. Ele vai falar com você na ${done}, pelo Google Meet. Nossa equipe dará um retorno em até 2 dias úteis.`;
+    const text = reschedule ? `Reunião remarcada para ${done}. O link para entrar continua o mesmo.` : `Recebemos o seu pedido de ajuda. Todas as suas informações foram encaminhadas para o advogado. Ele vai falar com você na ${done}, pelo Google Meet. Nossa equipe dará um retorno em até 2 dias úteis.`;
     return (
       <View style={styles.root}>
-        <ScreenHeader title="Ajuda agendada" />
+        <ScreenHeader title={reschedule ? "Reunião remarcada" : "Ajuda agendada"} />
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
           <View style={styles.doneBox} testID="help-done">
             <MaterialCommunityIcons name="check-circle" size={64} color={colors.success} />
@@ -86,7 +87,7 @@ export default function Help() {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Agendar reunião com advogado" />
+      <ScreenHeader title={reschedule ? "Remarcar reunião" : "Agendar reunião com advogado"} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
           {step ? <View style={styles.stepTag}><Text style={styles.stepTagText} testID="help-step">Etapa: {step}</Text></View> : null}
@@ -96,11 +97,13 @@ export default function Help() {
           </View>
           <ListenButton text={msg + " Escolha abaixo o melhor dia e horário para você."} testID="help-listen" />
           <SlotPicker value={slot} onChange={setSlot} reloadKey={reload} />
-          <Text style={styles.label}>Quer contar algo? (opcional)</Text>
-          <TextInput testID="help-note" style={styles.input} value={note} onChangeText={setNote} multiline placeholder="Ex: não consegui anexar o laudo" placeholderTextColor={colors.muted} />
+          {!reschedule ? <>
+            <Text style={styles.label}>Quer contar algo? (opcional)</Text>
+            <TextInput testID="help-note" style={styles.input} value={note} onChangeText={setNote} multiline placeholder="Ex: não consegui anexar o laudo" placeholderTextColor={colors.muted} />
+          </> : null}
           {slot ? <Text style={styles.chosen} testID="help-chosen">Escolhido: {slot.label}</Text> : null}
           {error ? <Text style={styles.err} testID="help-error">{error}</Text> : null}
-          <PrimaryButton testID="help-confirm" title="Confirmar horário" onPress={confirm} loading={saving} disabled={!slot}
+          <PrimaryButton testID="help-confirm" title={reschedule ? "Confirmar novo horário" : "Confirmar horário"} onPress={confirm} loading={saving} disabled={!slot}
             icon={<MaterialCommunityIcons name="calendar-check" size={26} color={colors.onBrandPrimary} />} />
         </ScrollView>
       </KeyboardAvoidingView>

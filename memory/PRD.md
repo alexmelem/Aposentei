@@ -112,3 +112,6 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Confirmar/remarcar reunião pelos links do e-mail de lembrete: GET /api/appointments/{id}/rsvp?a=confirm|reschedule&s=; admin vê a resposta; remarcação avisa e-mail da equipe.
 - Login Google (Emergent): troca do session_id centralizada no AuthProvider (web: lê #session_id ao abrir e limpa a URL; celular: listener de deep link + getInitialURL; guarda contra envio duplo). Backend /api/auth/session conforme playbook.
 - Claude atualizado para claude-sonnet-5-5 (fallback gpt-5.2). Testado: ambos "ok".
+- Limpeza: boletos de demonstração antigos apagados (db.billings mode=demo).
+- Tela de resultado: AskBox (src/components/AskBox.tsx) — cliente responde/pergunta à IA (/api/ai/ask com contexto da orientação).
+- Remarcar no app: botão "Remarcar" em Minhas reuniões → /help?reschedule=ID → POST /api/appointments/{id}/reschedule (valida horário, move evento Google se conectado, reseta lembrete, avisa cliente e equipe). Link do e-mail "Preciso remarcar" orienta a usar esse botão.
