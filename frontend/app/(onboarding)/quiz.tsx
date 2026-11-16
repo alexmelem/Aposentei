@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { PlanChooser } from "@/src/components/PlanChooser";
 import { ListenButton } from "@/src/components/ListenButton";
 import { HelpButton } from "@/src/components/HelpButton";
 import { LegalOfferBubble } from "@/src/components/LegalOfferBubble";
@@ -21,7 +21,6 @@ type Step =
 
 export default function Quiz() {
   const insets = useSafeAreaInsets();
-  const router = useRouter();
   const [quizId, setQuizId] = useState<string | null>(null);
   const [step, setStep] = useState<Step | null>(null);
   const [count, setCount] = useState(0);
@@ -133,18 +132,8 @@ export default function Quiz() {
                 {step.proximos_passos.map((p, i) => <Text key={i} style={styles.rowText}>{i + 1}. {p}</Text>)}
               </View>
             ) : null}
-            <Text style={styles.note}>É uma orientação. Quem decide é o INSS.</Text>
-            <View style={styles.card} testID="quiz-feedback-note"><Text style={styles.rowText}>Pronto! Nossa equipe vai analisar suas respostas e dará um retorno em até 2 dias úteis.</Text></View>
-            <View style={styles.legal} testID="quiz-path-choice">
-              <Text style={styles.cardTitle}>Como você quer continuar?</Text>
-              <PrimaryButton testID="quiz-path-app" title="Continuar com a ajuda do App" onPress={() => { api("/path-choice", { method: "POST", body: JSON.stringify({ path: "app" }) }).catch(() => {}); router.push("/(onboarding)/how-it-works"); }}
-                icon={<MaterialCommunityIcons name="hand-heart" size={26} color={colors.onBrandPrimary} />} />
-              <Text style={styles.note}>Mostramos como funciona e os valores, com e sem advogado.</Text>
-              <PrimaryButton testID="quiz-path-self" title="Continuar sozinho no Meu INSS" variant="outline" onPress={() => { api("/path-choice", { method: "POST", body: JSON.stringify({ path: "sozinho" }) }).catch(() => {}); router.push("/govbr"); }} />
-              <Text style={styles.note}>Grátis. Você faz o pedido direto no Meu INSS com nosso passo a passo.</Text>
-            </View>
-            <PrimaryButton testID="quiz-go-docs" title="Enviar documentos" variant="secondary" onPress={() => router.push("/documents")} />
-            <PrimaryButton testID="quiz-go-govbr" title="Como fazer no Meu INSS" variant="outline" onPress={() => router.push("/govbr")} />
+            <Text style={styles.note}>É uma orientação. Quem decide é o INSS. Nossa equipe revisa suas respostas em até 2 dias úteis.</Text>
+            <PlanChooser />
           </View>
         ) : null}
 

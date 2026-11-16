@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
 import { WebView } from "react-native-webview";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -10,8 +9,8 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
 import { HelpButton } from "@/src/components/HelpButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { plans, useConfig } from "@/src/utils/config";
-import { NoPayBubble } from "@/src/components/NoPayBubble";
+import { useConfig } from "@/src/utils/config";
+import { PlanChooser } from "@/src/components/PlanChooser";
 
 const SCENES = [
   { icon: "account-check", title: "1. Você se cadastra", text: "Responde as perguntas e já sabe qual benefício pedir." },
@@ -72,9 +71,7 @@ function ProcessVideo({ url }: { url?: string }) {
 
 export default function HowItWorks() {
   const insets = useSafeAreaInsets();
-  const router = useRouter();
   const cfg = useConfig();
-  const p = plans(cfg);
 
   return (
     <View style={styles.root}>
@@ -82,37 +79,9 @@ export default function HowItWorks() {
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
         <Text style={styles.h}>Veja como seu pedido anda</Text>
         <ProcessVideo url={cfg?.process_video_url || undefined} />
-
-        <Text style={styles.h}>Escolha o seu plano</Text>
-        <NoPayBubble testID="hiw-no-pay" />
-        <Plan testID="hiw-plan-self" icon="cellphone-check" title="Uso Guiado do App" price={`${p.n}x de ${p.self}`}
-          items={["Passo a passo simples, no seu ritmo", "Conferência dos seus documentos", "Acompanhamento semanal no Meu INSS"]} />
-        <Plan testID="hiw-plan-lawyer" icon="scale-balance" title="Apoio Jurídico Completo" price={`${p.n}x de ${p.lawyer}`} highlight
-          items={["Tudo do plano guiado", "Advogado especialista cuida de tudo", "Reunião por vídeo com o advogado", "Recurso no CRPS e ação na Justiça incluídos"]} />
-        <View style={styles.warn} testID="hiw-crps-note">
-          <MaterialCommunityIcons name="gavel" size={26} color={colors.warning} />
-          <Text style={styles.text}>Recurso no CRPS ou processo judicial: só no plano com Apoio Jurídico. Começou no guiado? Faça o upgrade quando quiser por + {p.n}x de {p.upgrade}.</Text>
-        </View>
-
-        <Text style={styles.h}>Bora começar?</Text>
-        <PrimaryButton testID="hiw-choose-lawyer" title="Quero o Apoio Jurídico Completo" onPress={() => router.push({ pathname: "/(onboarding)/adhesion", params: { lawyer: "1" } })}
-          icon={<MaterialCommunityIcons name="scale-balance" size={26} color={colors.onBrandPrimary} />} />
-        <PrimaryButton testID="hiw-choose-self" title="Quero o Uso Guiado do App" variant="secondary" onPress={() => router.push({ pathname: "/(onboarding)/adhesion", params: { lawyer: "0" } })} />
+        <PlanChooser title="Escolha como seguir" />
         <HelpButton step="Escolha do plano" compact testID="hiw-help" />
       </ScrollView>
-    </View>
-  );
-}
-
-function Plan({ icon, title, price, items, highlight, testID }: { icon: any; title: string; price: string; items: string[]; highlight?: boolean; testID: string }) {
-  return (
-    <View style={[styles.plan, highlight && styles.planOn]} testID={testID}>
-      <View style={styles.row}>
-        <MaterialCommunityIcons name={icon} size={32} color={colors.brandPrimary} />
-        <Text style={styles.planTitle}>{title}</Text>
-      </View>
-      <Text style={styles.pct}>{price}</Text>
-      {items.map((t) => <View key={t} style={styles.row}><MaterialCommunityIcons name="check" size={22} color={colors.success} /><Text style={styles.text}>{t}</Text></View>)}
     </View>
   );
 }
@@ -120,8 +89,6 @@ function Plan({ icon, title, price, items, highlight, testID }: { icon: any; tit
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
-  text: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26, flexShrink: 1 },
-  small: { fontSize: fontSize.sm, color: colors.muted },
   video: { height: 240, borderRadius: radius.lg, overflow: "hidden", backgroundColor: colors.brandPrimary },
   scene: { flex: 1, alignItems: "center", justifyContent: "center", gap: spacing.sm, padding: spacing.lg },
   sceneTitle: { color: colors.onBrandPrimary, fontSize: fontSize.xl, fontWeight: "800", textAlign: "center" },
@@ -131,11 +98,4 @@ const styles = StyleSheet.create({
   dotOn: { opacity: 1 },
   controls: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   ctrl: { width: 52, height: 52, borderRadius: 26, borderWidth: 2, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
-  plan: { padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border, gap: 6 },
-  planOn: { borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
-  row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  planTitle: { flex: 1, fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
-  pct: { fontSize: fontSize.xl, fontWeight: "800", color: colors.brandPrimary },
-  warn: { flexDirection: "row", gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.warning },
-  example: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
 });

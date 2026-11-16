@@ -47,6 +47,15 @@ APP_NAME = "inss-facil"
 # ---------------------------------------------------------------- App
 app = FastAPI(title="INSS Fácil API")
 api = APIRouter(prefix="/api")
+PUBLIC_BASE = {"url": None}  # último endereço público visto (para links em e-mails enviados em segundo plano)
+
+
+@app.middleware("http")
+async def _remember_base(request, call_next):
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+    if host and "localhost" not in host and not host.startswith(("127.", "0.0.0.0")):
+        PUBLIC_BASE["url"] = f"https://{host.split(',')[0]}"
+    return await call_next(request)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -518,7 +527,7 @@ async def _stream_claude(session_id: str, text: str):
         api_key=EMERGENT_LLM_KEY,
         session_id=session_id,
         system_message=SYSTEM_PROMPT,
-    ).with_model("anthropic", "claude-sonnet-5")
+    ).with_model("anthropic", "claude-sonnet-5-5")
     try:
         async for ev in chat.stream_message(UserMessage(text=text)):
             if isinstance(ev, TextDelta):
@@ -1546,7 +1555,7 @@ async def _client_summary(user: dict) -> str:
     adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
     if adh:
         n = adh.get("installments") or 12
-        lines.append(f"Plano: {'Apoio jurídico' if adh['with_lawyer'] else 'Uso guiado do App'} — {n}x de {_brl(float(adh.get('price') or 0) / n)}{' (mudou de plano)' if adh.get('upgraded') else ''}")
+        lines.append(f"Plano: {'Apoio jurídico' if adh['with_lawyer'] else 'Plano de Apoio do App'} — {n}x de {_brl(float(adh.get('price') or 0) / n)}{' (mudou de plano)' if adh.get('upgraded') else ''}")
     docs = await db.documents.find({"user_id": user["user_id"]}, {"_id": 0, "kind": 1, "detected_type": 1}).to_list(50)
     if docs:
         lines.append("Documentos enviados: " + ", ".join(d.get("detected_type") or d["kind"] for d in docs))
@@ -1558,7 +1567,7 @@ def _appt_out(r: dict) -> dict:
     for k in ("scheduled_at", "created_at"):
         if isinstance(r.get(k), datetime) and r[k].tzinfo is None:
             r[k] = r[k].replace(tzinfo=timezone.utc)
-    return {k: r.get(k) for k in ["appointment_id", "user_id", "lawyer_id", "lawyer_name", "scheduled_at", "topic", "meet_link", "status", "created_at", "step", "note", "source"]}
+    return {k: r.get(k) for k in ["appointment_id", "user_id", "lawyer_id", "lawyer_name", "scheduled_at", "topic", "meet_link", "status", "created_at", "step", "note", "source", "client_response"]}
 
 
 async def _meeting_eligibility(user_id: str) -> dict:
@@ -1862,7 +1871,7 @@ async def admin_bill_plan(user_id: str, req: Request, admin=Depends(require_admi
         part = round(due / n, 2)
         start = len(b.get("payments", []))
         cust = b.get("asaas_customer_id") or (await _asaas_customer(u) if _asaas_on() else None)
-        label = "Apoio jurídico" if adh.get("with_lawyer") else "Uso guiado do App"
+        label = "Apoio jurídico" if adh.get("with_lawyer") else "Plano de Apoio do App"
         if billed > 0:
             label = "Mudança para o plano com apoio jurídico"
         rows = []
@@ -1881,7 +1890,71 @@ async def admin_bill_plan(user_id: str, req: Request, admin=Depends(require_admi
 @api.get("/billing")
 async def my_billing(user=Depends(get_user)):
     b = await db.billings.find_one({"user_id": user["user_id"]}, {"_id": 0, "asaas_customer_id": 0})
-    return b if b and b.get("payments") else None
+    if not (b and b.get("payments")):
+        return None
+    base = PUBLIC_BASE["url"] or ""
+    for p in b["payments"]:
+        if p.get("status") in PAID_STATUSES:
+            p["receipt_url"] = _receipt_url(p["asaas_payment_id"], base)
+    return b
+
+
+PAID_STATUSES = ("CONFIRMED", "RECEIVED", "RECEIVED_IN_CASH")
+
+
+def _rsig(kind: str, ref: str) -> str:
+    return _hmac.new(JWT_SECRET.encode(), f"{kind}:{ref}".encode(), _hashlib.sha256).hexdigest()[:32]
+
+
+def _receipt_url(payment_id: str, base: str) -> str:
+    return f"{base}/api/billing/receipt/{payment_id}?s={_rsig('rcpt', payment_id)}"
+
+
+def _receipt_pdf(user: dict, p: dict, total: int, office: str) -> bytes:
+    from io import BytesIO
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib import colors as rlc
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image as RLImage
+    buf = BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=56, rightMargin=56, topMargin=48, bottomMargin=48, title="Recibo INSS Fácil")
+    ss = getSampleStyleSheet()
+    body = ParagraphStyle("b", parent=ss["Normal"], fontSize=12, leading=18)
+    brand = Paragraph("<font size=22><b>INSS <font color='#1F5FD6'>Fácil</font></b></font>", body)
+    head = Table([[RLImage(str(ROOT_DIR / "assets" / "logo-mark.png"), width=54, height=54), brand]], colWidths=[66, 420])
+    head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    n = p.get("installment_number")
+    paid_on = (p.get("paid_at") or now_utc()).astimezone(TZ).strftime("%d/%m/%Y")
+    rows = [["Recebemos de", f"{user.get('name') or ''} — CPF {_fmt_cpf(user.get('cpf'))}"],
+            ["Referente a", p.get("description") or "Honorários INSS Fácil"],
+            ["Parcela", f"{n} de {total}" if n else "-"],
+            ["Valor", _brl(float(p.get("value") or 0))],
+            ["Pago em", paid_on],
+            ["Código", p["asaas_payment_id"]]]
+    t = Table(rows, colWidths=[110, 376])
+    t.setStyle(TableStyle([("FONTSIZE", (0, 0), (-1, -1), 11.5), ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
+                           ("BACKGROUND", (0, 0), (0, -1), rlc.HexColor("#FFF4CC")), ("BOX", (0, 0), (-1, -1), 1, rlc.HexColor("#111318")),
+                           ("INNERGRID", (0, 0), (-1, -1), 0.4, rlc.HexColor("#DDE3EC")), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                           ("TOPPADDING", (0, 0), (-1, -1), 8), ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
+    story = [head, Spacer(1, 18), Paragraph("<b>RECIBO DE PAGAMENTO</b>", ParagraphStyle("t", parent=ss["Title"], fontSize=16)), Spacer(1, 10), t, Spacer(1, 18),
+             Paragraph(f"Damos plena quitação do valor acima. Obrigado pela confiança!<br/><br/>{_esc(office)}", body)]
+    doc.build(story)
+    return buf.getvalue()
+
+
+@api.get("/billing/receipt/{payment_id}")
+async def billing_receipt(payment_id: str, s: str = ""):
+    from fastapi.responses import Response
+    if not _hmac.compare_digest(s, _rsig("rcpt", payment_id)):
+        raise HTTPException(status_code=404, detail="not_found")
+    b = await db.billings.find_one({"payments.asaas_payment_id": payment_id}, {"_id": 0})
+    p = next((x for x in (b or {}).get("payments", []) if x["asaas_payment_id"] == payment_id), None)
+    if not p or p.get("status") not in PAID_STATUSES:
+        raise HTTPException(status_code=404, detail="not_found")
+    u = await db.users.find_one({"user_id": b["user_id"]}, {"_id": 0, "name": 1, "cpf": 1}) or {}
+    cfg = await _get_config()
+    pdf = await run_in_threadpool(_receipt_pdf, u, p, len(b["payments"]), cfg.get("office_name") or "Equipe INSS Fácil")
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f"inline; filename=recibo-{payment_id}.pdf"})
 
 
 @api.get("/billing/{payment_id}/pix")
@@ -1943,21 +2016,23 @@ async def asaas_webhook(req: Request):
         await db.billings.update_one({"payments.asaas_payment_id": p["id"]}, {"$set": {"payments.$.status": p.get("status")}})
         if b and ev.get("event") in ("PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"):
             row = next((x for x in b["payments"] if x["asaas_payment_id"] == p["id"]), {})
-            if row.get("status") not in ("CONFIRMED", "RECEIVED", "RECEIVED_IN_CASH"):
-                await _thank_payment(b["user_id"], row, len(b["payments"]))
+            if row.get("status") not in PAID_STATUSES:
+                await db.billings.update_one({"payments.asaas_payment_id": p["id"]}, {"$set": {"payments.$.paid_at": now_utc()}})
+                await _thank_payment(b["user_id"], row, len(b["payments"]), _public_base(req))
     return {"ok": True}
 
 
-async def _thank_payment(user_id: str, row: dict, total: int):
+async def _thank_payment(user_id: str, row: dict, total: int, base: str):
     n = row.get("installment_number")
     paid = f"a parcela {n} de {total}" if n else "seu pagamento"
-    body = f"Recebemos {paid} ({_brl(float(row.get('value') or 0))}). Obrigado pela confiança! Você pode ver todas as parcelas em Meu financeiro."
+    body = f"Recebemos {paid} ({_brl(float(row.get('value') or 0))}). Obrigado pela confiança! O recibo está em Meu financeiro."
     await _notify(user_id, "💛 Pagamento recebido, obrigado!", body, "billing")
     u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "email": 1, "name": 1})
     if u and u.get("email"):
         with suppress(Exception):
             await send_email(to=u["email"], subject="Pagamento recebido — obrigado!",
-                             html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Equipe INSS Fácil</p>")
+                             html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p>"
+                                  f"<p><a href='{_esc(_receipt_url(row['asaas_payment_id'], base))}'>Baixar recibo em PDF</a></p><p>Equipe INSS Fácil</p>")
 
 
 # ---------------------------------------------------------------- AI yes/no triage (quiz)
@@ -1993,7 +2068,7 @@ async def _llm_send(system: str, text: str) -> str:
     """Envia para a IA principal (config ai_provider) e usa a outra como reserva automática."""
     from emergentintegrations.llm.chat import LlmChat, UserMessage
     cfg = await _get_config()
-    order = [("openai", "gpt-5.2"), ("anthropic", "claude-sonnet-5")] if cfg.get("ai_provider") == "gpt" else [("anthropic", "claude-sonnet-5"), ("openai", "gpt-5.2")]
+    order = [("openai", "gpt-5.2"), ("anthropic", "claude-sonnet-5-5")] if cfg.get("ai_provider") == "gpt" else [("anthropic", "claude-sonnet-5-5"), ("openai", "gpt-5.2")]
     last = None
     for prov, model in order:
         try:
@@ -2012,7 +2087,7 @@ async def _llm_send(system: str, text: str) -> str:
 async def admin_ai_test(admin=Depends(require_admin)):
     out = {}
     from emergentintegrations.llm.chat import LlmChat, UserMessage
-    for prov, model in [("anthropic", "claude-sonnet-5"), ("openai", "gpt-5.2")]:
+    for prov, model in [("anthropic", "claude-sonnet-5-5"), ("openai", "gpt-5.2")]:
         try:
             r = await LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"t_{uuid.uuid4().hex[:6]}", system_message="Responda só OK").with_model(prov, model).send_message(UserMessage(text="teste"))
             out[prov] = "ok" if (r.text if hasattr(r, "text") else str(r)) else "vazio"
@@ -2082,7 +2157,7 @@ class PathIn(BaseModel):
 
 @api.post("/path-choice")
 async def path_choice(body: PathIn, user=Depends(get_user)):
-    if body.path not in ("sozinho", "app"):
+    if body.path not in ("sozinho", "app", "advogado"):
         raise HTTPException(status_code=400, detail="opcao_invalida")
     await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"path_choice": body.path, "path_choice_at": now_utc()}})
     _emit_bg("client.path_choice", {"user_id": user["user_id"], "path": body.path})
@@ -2541,7 +2616,7 @@ def _guided_texts(u: dict, cfg: dict, benefit: str, outorgante: str, city_date: 
             "e praticar os demais atos necessários ao andamento do pedido na esfera administrativa (IN PRES/INSS nº 128/2022).",
             "LIMITES: esta procuração NÃO abrange recurso ao Conselho de Recursos da Previdência Social (CRPS) nem processo judicial, que dependem de contratação do plano com apoio jurídico. "
             "Não confere poderes para sacar ou receber valores do benefício em nome do(a) OUTORGANTE.",
-            f"AUTORIZAÇÃO DE DESCONTO: o(a) OUTORGANTE autoriza a OUTORGADA a descontar/debitar diretamente os valores contratados do plano Uso Guiado do App "
+            f"AUTORIZAÇÃO DE DESCONTO: o(a) OUTORGANTE autoriza a OUTORGADA a descontar/debitar diretamente os valores contratados do plano Plano de Apoio do App "
             f"({n} parcelas de {parc}, devidas somente após a concessão do benefício) na conta de sua titularidade em que o benefício for creditado, "
             "inclusive por débito automático (PrevSempre / Banco Mercantil), declarando que o desconto não compromete sua subsistência.",
             "Validade: até a conclusão do requerimento administrativo, podendo ser revogada a qualquer tempo.",
@@ -2553,8 +2628,8 @@ def _guided_texts(u: dict, cfg: dict, benefit: str, outorgante: str, city_date: 
             "Posso revogar esta autorização a qualquer momento. Declaro, sob as penas da lei, que as informações e documentos apresentados são verdadeiros.",
             city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Requerente",
         ]),
-        ("declaracao", "DECLARAÇÃO DE CIÊNCIA E CONTRATAÇÃO DO PLANO USO GUIADO DO APP", [
-            f"Eu, {outorgante}, declaro que contratei o plano Uso Guiado do App do INSS Fácil para o requerimento de {benefit}.",
+        ("declaracao", "DECLARAÇÃO DE CIÊNCIA E CONTRATAÇÃO DO PLANO DE APOIO DO APP", [
+            f"Eu, {outorgante}, declaro que contratei o Plano de Apoio do App do INSS Fácil para o requerimento de {benefit}.",
             f"O valor é pago em {n} parcelas mensais de {parc}, devidas e cobradas somente após a concessão do benefício. Se o benefício não for concedido, nada é devido.",
             "Estou ciente de que recurso ao CRPS ou processo judicial só podem ser feitos no plano com apoio jurídico, mediante upgrade.",
             city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Contratante",
@@ -3007,17 +3082,79 @@ async def _meeting_reminders_once():
         if not (u and u.get("email")):
             continue
         btn = f"<p><a href='{_esc(link)}'>Entrar na reunião</a></p>" if link.startswith("https://") else "<p>O link estará no app, em Minhas reuniões.</p>"
+        base = PUBLIC_BASE["url"]
+        rsvp = ""
+        if base:
+            aid = r["appointment_id"]
+            ok_url = f"{base}/api/appointments/{aid}/rsvp?a=confirm&s={_rsig('rconfirm', aid)}"
+            re_url = f"{base}/api/appointments/{aid}/rsvp?a=reschedule&s={_rsig('rreschedule', aid)}"
+            rsvp = f"<p><a href='{_esc(ok_url)}'>Confirmar presença</a> &nbsp;·&nbsp; <a href='{_esc(re_url)}'>Preciso remarcar</a></p>"
         try:
             await send_email(to=u["email"], subject=f"Lembrete: sua reunião é hoje às {when}",
-                             html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Sua reunião com {_esc(r.get('lawyer_name') or 'a equipe INSS Fácil')} começa às <b>{when}</b> (horário de Brasília).</p>{btn}<p>Tenha em mãos seus documentos. Até já!</p><p>Equipe INSS Fácil</p>")
+                             html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Sua reunião com {_esc(r.get('lawyer_name') or 'a equipe INSS Fácil')} começa às <b>{when}</b> (horário de Brasília).</p>{btn}{rsvp}<p>Tenha em mãos seus documentos. Até já!</p><p>Equipe INSS Fácil</p>")
         except Exception as e:
             logger.error("reminder email failed: %s", e)
+
+
+async def _due_reminders_once():
+    """E-mail 3 dias antes do vencimento de cada boleto em aberto (uma vez por boleto)."""
+    target = (datetime.now(TZ).date() + timedelta(days=3)).isoformat()
+    async for b in db.billings.find({"payments": {"$elemMatch": {"due_date": target, "status": "PENDING", "due_reminded": {"$ne": True}}}}, {"_id": 0, "user_id": 1, "payments": 1}):
+        u = await db.users.find_one({"user_id": b["user_id"]}, {"_id": 0, "email": 1, "name": 1})
+        for p in b["payments"]:
+            if p.get("due_date") != target or p.get("status") != "PENDING" or p.get("due_reminded"):
+                continue
+            res = await db.billings.update_one({"user_id": b["user_id"], "payments": {"$elemMatch": {"asaas_payment_id": p["asaas_payment_id"], "due_reminded": {"$ne": True}}}},
+                                               {"$set": {"payments.$.due_reminded": True}})
+            if not res.modified_count:
+                continue
+            due = "/".join(reversed(target.split("-")))
+            await _notify(b["user_id"], "Seu boleto vence em 3 dias", f"A parcela {p.get('installment_number') or ''} de {_brl(float(p.get('value') or 0))} vence em {due}. Veja em Meu financeiro.", "billing")
+            if not (u and u.get("email")):
+                continue
+            link = p.get("bank_slip_url") or p.get("invoice_url") or ""
+            btn = f"<p><a href='{_esc(link)}'>Ver e imprimir boleto</a></p>" if link.startswith("https://") else ""
+            line = f"<p>Código de barras:<br><b>{_esc(p['digitable_line'])}</b></p>" if p.get("digitable_line") else ""
+            with suppress(Exception):
+                await send_email(to=u["email"], subject=f"Seu boleto vence em {due}",
+                                 html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Lembrete: a parcela {p.get('installment_number') or ''} de <b>{_brl(float(p.get('value') or 0))}</b> vence em <b>{due}</b>.</p>{line}{btn}<p>Se já pagou, desconsidere. Equipe INSS Fácil</p>")
+
+
+class _RsvpPage:
+    @staticmethod
+    def html(title: str, text: str) -> str:
+        return ("<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                f"<title>{_esc(title)}</title><style>body{{font-family:Arial,sans-serif;color:#111318;max-width:520px;margin:auto;padding:24px;text-align:center}}"
+                "h1{font-size:26px}p{font-size:19px;line-height:1.5}.b{display:inline-block;background:#FFC928;border:3px solid #111318;border-radius:16px;padding:8px 14px;font-weight:900}</style></head>"
+                f"<body><p class='b'>✔ INSS <span style='color:#1F5FD6'>Fácil</span></p><h1>{_esc(title)}</h1><p>{_esc(text)}</p></body></html>")
+
+
+@api.get("/appointments/{appt_id}/rsvp")
+async def appointment_rsvp(appt_id: str, a: str = "", s: str = ""):
+    from fastapi.responses import HTMLResponse
+    if a not in ("confirm", "reschedule") or not _hmac.compare_digest(s, _rsig("r" + a, appt_id)):
+        raise HTTPException(status_code=404, detail="not_found")
+    r = await db.appointments.find_one_and_update({"appointment_id": appt_id}, {"$set": {"client_response": "confirmado" if a == "confirm" else "remarcar", "client_response_at": now_utc()}})
+    if not r:
+        raise HTTPException(status_code=404, detail="not_found")
+    if a == "confirm":
+        return HTMLResponse(_RsvpPage.html("Presença confirmada!", "Obrigado. Na hora marcada, entre pelo link do e-mail ou pelo app, em Minhas reuniões."))
+    await _notify(r["user_id"], "Pedido de remarcação recebido", "Nossa equipe vai combinar um novo horário com você. Você também pode escolher outro horário no app.", "meeting")
+    cfg = await _get_config()
+    if cfg.get("notify_email"):
+        u = await db.users.find_one({"user_id": r["user_id"]}, {"_id": 0, "name": 1, "phone": 1, "email": 1}) or {}
+        when = r["scheduled_at"].replace(tzinfo=timezone.utc).astimezone(TZ).strftime("%d/%m às %H:%M")
+        with suppress(Exception):
+            await send_email(to=cfg["notify_email"], subject=f"Cliente pediu para remarcar — {u.get('name') or ''}",
+                             html=f"<p><b>{_esc(u.get('name') or '')}</b> pediu para remarcar a reunião de {when}.</p><p>{_esc(u.get('phone') or '')} · {_esc(u.get('email') or '')}</p>")
+    return HTMLResponse(_RsvpPage.html("Pedido de remarcação enviado", "Tudo bem! Nossa equipe vai entrar em contato para combinar um novo horário."))
 
 
 async def _reminder_loop():
     while True:
         try:
             await _meeting_reminders_once()
+            await _due_reminders_once()
         except Exception as e:
             logger.error("reminder loop error: %s", e)
         await asyncio.sleep(300)
@@ -3279,7 +3416,7 @@ SUPPORT_PROMPT = (
     "auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte e aposentadorias. Fale em português do Brasil, "
     "com frases curtas e muito simples, com carinho. Responda em no máximo 4 frases. Nunca prometa aprovação, nunca peça senha. "
     "Explique como usar o app (triagem por perguntas, envio de documentos, assinatura da procuração, reunião com advogado). "
-    "Planos: Uso Guiado do App (12x de R$ 208,33) ou Apoio Jurídico Completo (12x de R$ 500,00), com upgrade depois por + 12x de R$ 250,00. "
+    "Planos: Plano de Apoio do App (12x de R$ 208,33) ou Apoio Jurídico Completo (12x de R$ 500,00), com upgrade depois por + 12x de R$ 250,00. "
     "Nunca diga o valor total, só parcela e quantidade. Só paga quando o benefício for concedido; se não receber, não paga. "
     "Recurso no CRPS e processo judicial só no plano com Apoio Jurídico. "
     "Só termine a resposta com a marca [ADVOGADO] quando a pessoa pedir claramente para falar com uma pessoa/advogado, "

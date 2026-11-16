@@ -27,10 +27,11 @@ export default function AdminRequest() {
   const [msg, setMsg] = useState<string | null>(null);
   const [link, setLink] = useState("");
   const [savingLink, setSavingLink] = useState(false);
+  const [linkMsg, setLinkMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const saveLink = async () => {
-    setSavingLink(true); setMsg(null);
-    try { await api(`/admin/appointments/${id}/meet-link`, { method: "POST", body: JSON.stringify({ url: link.trim() }) }); setMsg("Novo link enviado. O cliente foi avisado."); setLink(""); await load(); }
-    catch (e: any) { setMsg(e.message === "link_invalido" ? "Link inválido. Ele precisa começar com https://" : "Erro ao salvar o link."); } finally { setSavingLink(false); }
+    setSavingLink(true); setLinkMsg(null);
+    try { await api(`/admin/appointments/${id}/meet-link`, { method: "POST", body: JSON.stringify({ url: link.trim() }) }); setLinkMsg({ ok: true, text: "Novo link enviado. O cliente foi avisado." }); setLink(""); await load(); }
+    catch (e: any) { setLinkMsg({ ok: false, text: e.message === "link_invalido" ? "Link inválido. Ele precisa começar com https://" : "Erro ao salvar o link." }); } finally { setSavingLink(false); }
   };
 
   const load = useCallback(async () => {
@@ -62,10 +63,12 @@ export default function AdminRequest() {
           <Text style={styles.line}>Etapa: {req.step || req.topic}</Text>
           {req.note ? <Text style={styles.line}>Observação: {req.note}</Text> : null}
           <Text style={styles.line}>Cliente: {req.client?.email} {req.client?.phone ? `· ${req.client.phone}` : ""}</Text>
+          {req.client_response ? <Text style={[styles.line, { fontWeight: "800", color: req.client_response === "remarcar" ? colors.error : colors.success }]} testID="admin-req-rsvp">{req.client_response === "remarcar" ? "Cliente pediu para remarcar" : "Cliente confirmou presença"}</Text> : null}
           {req.meet_link ? <PrimaryButton testID="admin-req-meet" title={req.meet_link.includes("meet.google.com") ? "Abrir Google Meet" : "Abrir sala da reunião"} variant="outline" onPress={() => Linking.openURL(req.meet_link)} /> : <Text style={styles.muted}>Ainda sem link da reunião.</Text>}
           <Text style={styles.label}>Enviar novo link (se precisar trocar)</Text>
           <TextInput testID="admin-req-link-input" style={styles.input} value={link} onChangeText={setLink} placeholder="https://meet.google.com/..." placeholderTextColor={colors.muted} autoCapitalize="none" keyboardType="url" />
           <PrimaryButton testID="admin-req-link-save" title="Enviar novo link ao cliente" variant="secondary" onPress={saveLink} loading={savingLink} disabled={!link.trim()} />
+          {linkMsg ? <Text style={[styles.msg, { color: linkMsg.ok ? colors.success : colors.error }]} testID="admin-req-link-msg">{linkMsg.text}</Text> : null}
           <PrimaryButton testID="admin-req-client" title="Ver ficha do cliente" variant="outline" onPress={() => router.push(`/admin/client/${req.user_id}`)} />
         </View>
         {req.summary ? <View style={styles.card}><Text style={styles.h}>Informações encaminhadas</Text><Text style={styles.line} selectable>{req.summary}</Text></View> : null}

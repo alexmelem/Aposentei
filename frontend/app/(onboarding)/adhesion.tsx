@@ -5,7 +5,6 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
-import { NoPayBubble } from "@/src/components/NoPayBubble";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { plans, useConfig } from "@/src/utils/config";
@@ -50,7 +49,6 @@ export default function Adhesion() {
     <View style={styles.root}>
       <ScreenHeader title={upgrading ? "Turbinar meu plano" : "Escolha seu plano"} />
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
-        <NoPayBubble testID="adhesion-no-pay" />
 
         {upgrading ? (
           <Option testID="adhesion-option-upgrade" selected onPress={() => {}} icon="rocket-launch"
@@ -60,7 +58,7 @@ export default function Adhesion() {
           <>
             <Text style={styles.section}>Qual plano combina com você?</Text>
             <Option testID="adhesion-option-self" selected={withLawyer === false} onPress={() => !done && setWithLawyer(false)} icon="cellphone-check"
-              title="Uso Guiado do App" price={`${p.n}x de ${p.self}`}
+              title="Plano de Apoio do App" price={`${p.n}x de ${p.self}`}
               lines={["Passo a passo simples, no seu ritmo", "Conferência dos seus documentos", "Acompanhamento semanal no Meu INSS"]} />
             <Option testID="adhesion-option-lawyer" selected={withLawyer === true} onPress={() => !done && setWithLawyer(true)} icon="scale-balance" badge="MAIS COMPLETO"
               title="Apoio Jurídico Completo" price={`${p.n}x de ${p.lawyer}`}
@@ -68,10 +66,12 @@ export default function Adhesion() {
           </>
         )}
 
-        <View style={styles.warn} testID="adhesion-crps-note">
-          <MaterialCommunityIcons name="gavel" size={28} color={colors.warning} />
-          <Text style={styles.warnText}>Recurso no CRPS ou processo na Justiça só podem ser feitos no plano com Apoio Jurídico.{!upgrading ? ` Começou no plano guiado? Você pode fazer o upgrade depois por + ${p.n}x de ${p.upgrade}.` : ""}</Text>
-        </View>
+        {withLawyer === false && !upgrading ? (
+          <View style={styles.warn} testID="adhesion-crps-note">
+            <MaterialCommunityIcons name="gavel" size={28} color={colors.warning} />
+            <Text style={styles.warnText}>Recurso ou ação na Justiça só no Apoio Jurídico. Dá para mudar depois por + {p.n}x de {p.upgrade}.</Text>
+          </View>
+        ) : null}
 
         <Pressable testID="adhesion-agree" onPress={() => !done && setAgree(!agree)} style={styles.checkRow}>
           <View style={[styles.box, agree && styles.boxOn]}>{agree && <MaterialCommunityIcons name="check-bold" size={28} color={colors.onBrandPrimary} />}</View>
@@ -93,7 +93,7 @@ export default function Adhesion() {
                 <Text style={styles.checkText}>Agora informe seu login e senha do Meu INSS para acompanharmos seu pedido. Toque aqui.</Text>
               </Pressable>
             ) : null}
-            <Text style={styles.doneText}>Plano {done.with_lawyer ? "Apoio Jurídico Completo" : "Uso Guiado do App"} confirmado!</Text>
+            <Text style={styles.doneText}>Plano {done.with_lawyer ? "Apoio Jurídico Completo" : "Plano de Apoio do App"} confirmado!</Text>
             <Text style={styles.exText}>Parcelas: {done.installments}x de {Number(done.installment_value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} — só depois da concessão.</Text>
             {done.with_lawyer ? <PrimaryButton testID="adhesion-schedule" title="Escolher data da reunião com advogado" onPress={() => router.push({ pathname: "/help", params: { step: "Apoio jurídico contratado" } })} /> : null}
             <PrimaryButton testID="adhesion-go-sign" title="Assinar procuração e documentos" variant="secondary" onPress={() => router.push("/sign")} />
@@ -115,7 +115,7 @@ export default function Adhesion() {
 
 function Option({ title, price, lines, selected, onPress, testID, icon, badge }: { title: string; price: string; lines: string[]; selected: boolean; onPress: () => void; testID: string; icon: any; badge?: string }) {
   return (
-    <Pressable testID={testID} onPress={onPress} style={[styles.opt, selected && styles.optOn]} accessibilityRole="radio" accessibilityState={{ selected }}>
+    <Pressable testID={testID} onPress={onPress} style={[styles.opt, selected && styles.optOn]} accessibilityRole="radio" accessibilityState={{ checked: selected, selected }}>
       {badge ? <View style={styles.badge}><Text style={styles.badgeText}>{badge}</Text></View> : null}
       <View style={styles.optHead}>
         <MaterialCommunityIcons name={selected ? "radiobox-marked" : "radiobox-blank"} size={32} color={selected ? colors.brandPrimary : colors.muted} />

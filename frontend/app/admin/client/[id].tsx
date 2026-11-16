@@ -175,7 +175,7 @@ export default function AdminClient() {
 
           <View style={styles.card}>
             <Text style={styles.h}>Financeiro (boletos)</Text>
-            <Text style={styles.muted}>{d.adhesion ? `Plano: ${d.adhesion.with_lawyer ? "Apoio jurídico" : "Uso guiado"}${d.adhesion.upgraded ? " (upgrade)" : ""} — ${d.adhesion.installments}x de R$ ${Number(d.adhesion.installment_value || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}` : "Sem plano."} {d.billing?.mode === "demo" ? "Modo demonstração (sem chave Asaas)." : ""}</Text>
+            <Text style={styles.muted}>{d.adhesion ? `Plano: ${d.adhesion.with_lawyer ? "Apoio jurídico" : "Plano de Apoio do App"}${d.adhesion.upgraded ? " (upgrade)" : ""} — ${d.adhesion.installments}x de R$ ${Number(d.adhesion.installment_value || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}` : "Sem plano."} {d.billing?.mode === "demo" ? "Modo demonstração (sem chave Asaas)." : ""}</Text>
             {(d.billing?.payments || []).map((p: any, i: number) => (
               <Text key={p.asaas_payment_id} style={styles.muted} testID="admin-client-billing">Parcela {i + 1}: R$ {Number(p.value).toLocaleString("pt-BR", { minimumFractionDigits: 2 })} · vence {p.due_date?.split("-").reverse().join("/")} · {({ PENDING: "em aberto", RECEIVED: "pago", CONFIRMED: "pago", OVERDUE: "vencido" } as any)[p.status] || p.status}</Text>
             ))}

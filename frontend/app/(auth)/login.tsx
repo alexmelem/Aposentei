@@ -16,7 +16,7 @@ WebBrowser.maybeCompleteAuthSession();
 
 export default function LoginScreen() {
   const insets = useSafeAreaInsets();
-  const { signIn } = useAuth();
+  const { signIn, exchangeGoogle } = useAuth();
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -70,16 +70,12 @@ export default function LoginScreen() {
       window.location.href = authUrl;
       return;
     }
+    setError(null);
     const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl);
     const url = (result as any)?.url || (await Linking.getInitialURL()) || "";
-    const m = url.match(/[?#&]session_id=([^&#]+)/);
-    if (!m) { setError("Login com Google cancelado."); return; }
-    try {
-      const res = await api<{ session_token: string; user: any }>("/auth/session", {
-        method: "POST", body: JSON.stringify({ session_id: m[1], source: await getSource() }),
-      });
-      await signIn(res.session_token, res.user);
-    } catch { setError("Falha no login com Google."); }
+    if (/[?#&]session_id=/.test(url)) {
+      if (!(await exchangeGoogle(url))) setError("Falha no login com Google.");
+    } else if (result.type === "cancel") setError("Login com Google cancelado.");
   };
 
   return (

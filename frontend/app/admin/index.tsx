@@ -73,7 +73,7 @@ export default function AdminHome() {
         <Pressable testID={`admin-client-${item.user_id}`} style={styles.card} onPress={() => router.push(`/admin/client/${item.user_id}`)}>
           <Text style={styles.cardTitle}>{item.name}</Text>
           <Text style={styles.cardLine}>{item.email}</Text>
-          <Text style={styles.cardSub}>{item.benefit_name || "Sem triagem"} · {item.documents} doc(s) · {item.adhesion ? (item.adhesion.with_lawyer ? "Apoio jurídico" : "Guiado") : "sem plano"}{item.billing_status ? ` · ${item.billing_status}` : ""}</Text>
+          <Text style={styles.cardSub}>{item.benefit_name || "Sem triagem"} · {item.documents} doc(s) · {item.adhesion ? (item.adhesion.with_lawyer ? "Apoio jurídico" : "Apoio do App") : "sem plano"}{item.billing_status ? ` · ${item.billing_status}` : ""}</Text>
         </Pressable>
       );
     }

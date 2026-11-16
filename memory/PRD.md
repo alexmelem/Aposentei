@@ -103,3 +103,12 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Asaas produção: definir no slot LIVE ASAAS_API_KEY (chave real) e ASAAS_ENV=production; depois publicar e clicar "Ativar aviso de pagamento".
 - Asaas: ambiente agora detectado pelo prefixo da chave ($aact_prod → produção). Chave de produção validada (leitura). ASAAS_API_KEY é "shared" → preview e publicado usam a mesma chave real. Usuário colocou a chave sandbox no campo ASAAS_ENV por engano (corrigir para "production").
 - GOOGLE_SERVICE_ACCOUNT_JSON continua inválido (não foi atualizado).
+
+## Escolha pós-análise (novo)
+- Componente PlanChooser (src/components/PlanChooser.tsx) com 3 opções: Guia grátis (→ /govbr), Plano de Apoio do App (R$2.500, → adhesion lawyer=0), Apoio Jurídico (R$6.000, → adhesion lawyer=1). Usado em quiz (resultado), result, analysis, how-it-works. Telas encurtadas, sem repetição.
+- "Uso Guiado do App" renomeado para "Plano de Apoio do App" (app + documentos).
+- Recibo PDF com logo: GET /api/billing/receipt/{id}?s= (só parcelas pagas), botão em Meu financeiro, link no e-mail de agradecimento.
+- Lembrete de vencimento 3 dias antes (e-mail + aviso), uma vez por boleto.
+- Confirmar/remarcar reunião pelos links do e-mail de lembrete: GET /api/appointments/{id}/rsvp?a=confirm|reschedule&s=; admin vê a resposta; remarcação avisa e-mail da equipe.
+- Login Google (Emergent): troca do session_id centralizada no AuthProvider (web: lê #session_id ao abrir e limpa a URL; celular: listener de deep link + getInitialURL; guarda contra envio duplo). Backend /api/auth/session conforme playbook.
+- Claude atualizado para claude-sonnet-5-5 (fallback gpt-5.2). Testado: ambos "ok".

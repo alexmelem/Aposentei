@@ -6,7 +6,7 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
-import { NoPayBubble } from "@/src/components/NoPayBubble";
+import { PlanChooser } from "@/src/components/PlanChooser";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
@@ -52,17 +52,11 @@ export default function Analysis() {
 
             {adh ? (
               <View style={styles.card} testID="analysis-plan">
-                <Text style={styles.h}>Seu plano: {adh.with_lawyer ? "Apoio Jurídico Completo" : "Uso Guiado do App"}</Text>
+                <Text style={styles.h}>Seu plano: {adh.with_lawyer ? "Apoio Jurídico Completo" : "Plano de Apoio do App"}</Text>
                 {!adh.with_lawyer ? <PrimaryButton testID="analysis-upgrade" title="Quero o Apoio Jurídico" variant="outline" onPress={() => router.push({ pathname: "/(onboarding)/adhesion", params: { lawyer: "1" } })} /> : null}
               </View>
             ) : (
-              <>
-                <NoPayBubble testID="analysis-no-pay" />
-                <Text style={styles.h}>Mudou de ideia? Ainda dá tempo!</Text>
-                <PrimaryButton testID="analysis-hire" title="Quero a ajuda do App" onPress={() => router.push("/(onboarding)/how-it-works")}
-                  icon={<MaterialCommunityIcons name="hand-heart" size={26} color={colors.onBrandPrimary} />} />
-                <PrimaryButton testID="analysis-self" title="Ver passo a passo para fazer sozinho" variant="outline" onPress={() => router.push("/govbr")} />
-              </>
+              <PlanChooser title="Escolha como seguir" />
             )}
 
             {last.qa?.length ? (

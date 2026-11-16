@@ -4,8 +4,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
-import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
+import { PlanChooser } from "@/src/components/PlanChooser";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { streamSSE } from "@/src/utils/stream";
@@ -58,8 +58,7 @@ export default function Result() {
 
         <Text style={styles.note}>Esta é uma orientação inicial. Quem decide é o INSS.</Text>
 
-        <PrimaryButton testID="result-adhesion" title="Ver valores e continuar" onPress={() => router.push("/(onboarding)/adhesion")} />
-        <PrimaryButton testID="result-documents" title="Enviar documentos" variant="outline" onPress={() => router.push("/documents")} />
+        <PlanChooser />
       </ScrollView>
     </View>
   );

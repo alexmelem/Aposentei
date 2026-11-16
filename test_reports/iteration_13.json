@@ -1,0 +1,42 @@
+{
+  "summary": "FRONTEND ONLY, viewport 390x844. Every requested flow PASSED. The client teste@inssfacil.com already has an adhesion (Apoio Jurídico), so /analysis shows analysis-plan 'Seu plano: Apoio Jurídico Completo' and that is correct. To check the plan chooser without changing her data, a temporary TEST_ user was created (signup + 1 triage via API) and then deleted with the admin endpoint. With that user: /analysis, /how-it-works and /result all show plan-chooser with 3 cards and the correct texts and prices ('Guia para fazer sozinho'/'Grátis', 'Plano de Apoio do App'/'12x de R$ 208,33', 'Apoio Jurídico'/'12x de R$ 500,00') plus the note 'Nos planos pagos, você só paga se o benefício sair.' The old test IDs (hiw-plan-self, hiw-plan-lawyer, hiw-no-pay, hiw-crps-note, result-adhesion, result-documents) are gone. On /result the plan-chooser is the last block. plan-choose-self goes to /govbr. plan-choose-app goes to /adhesion?lawyer=0 with the App plan selected and adhesion-crps-note visible. plan-choose-lawyer (from /how-it-works and /result) goes to /adhesion?lawyer=1 with Apoio Jurídico Completo selected and no crps note. Toggling the options inside adhesion shows and hides the note correctly. No horizontal scroll (scrollWidth 390) and no off-screen elements on any of these screens. 'Uso Guiado' does not appear in any of the tested UI. /billing loads without errors. Admin /admin/request/apt_65ee447fa9ce: the input and save button are present, the button is disabled when the field is empty, an invalid link shows 'Link inválido...', and a valid link shows 'Novo link enviado. O cliente foi avisado.' and clears the field. No adhesion was created and 'Quero este plano' was never tapped. No cobrança was triggered.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "server.py:1874 (admin cobrar label), server.py:1558 (summary for the lawyer), server.py:2631 (title of the declaração PDF)", "issue": "The old name is still in backend text: 'Uso guiado do App' and 'DECLARAÇÃO ... PLANO USO GUIADO DO APP'. The client sees it on the Asaas boleto description and on the signed PDF."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "admin/request/[id].tsx feedback", "issue": "After tapping admin-req-link-save, the message admin-req-msg ('Novo link enviado' or 'Link inválido') appears near the Encaminhar button (y≈1263px), outside the 844px viewport. The admin gets no visible feedback next to the input.", "testID": "admin-req-msg", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "admin screens", "issues": ["admin/client/[id].tsx:178 shows 'Uso guiado' and admin/index.tsx:76 shows 'Guiado'. These are not renamed to 'Plano de Apoio do App' (admin only)."]},
+      {"screen": "/adhesion", "issues": ["The 'só paga se o benefício sair' message is still repeated: the NoPayBubble, the plan-chooser note on the previous screen and the adhesion-agree text. The user asked not to repeat information. Consider removing NoPayBubble from adhesion."]},
+      {"screen": "/result", "issues": ["The AI orientation ends with a question ('Posso te perguntar mais um pouco?'), but this screen has no way to answer. It is a dead end, so adjust the prompt to not ask questions."]},
+      {"screen": "/billing", "issues": ["For teste@inssfacil.com the banner says 'Boletos de demonstração' (mode=demo), although the note says the Asaas key is now production. The parcels are 1x R$3.000 + 12x R$450, which differs from the plan's 12x R$500 (probably custom cobrança data). The first parcel is due 01/10/2026 and is still 'Em aberto', not 'Vencido' (server date is Nov 2026)."]},
+      {"screen": "/adhesion Option", "issues": ["accessibilityRole='radio' with accessibilityState.selected does not output aria-checked on web. Use { checked: selected } for screen readers."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [
+    "Rename the leftover 'Uso guiado do App' strings in server.py (lines 1558 and 1874, and the PDF title at 2631) and in the admin screens (admin/client/[id].tsx:178, admin/index.tsx:76) to 'Plano de Apoio do App'.",
+    "admin/request/[id].tsx: show the link save feedback right below admin-req-link-save (use a separate state, or move the msg into the first card).",
+    "Optional: remove the repeated NoPayBubble on /adhesion, since the plan-chooser already shows the 'só paga se sair' note.",
+    "Optional: change the /result AI prompt so it does not end with a question to the user.",
+    "Check that billing mode=demo for teste@inssfacil.com is expected now that the Asaas key is production."
+  ],
+  "critical_code_review_comments": [
+    "PlanChooser.pick sends POST /path-choice as fire-and-forget with a swallowed error. That is fine for analytics.",
+    "how-it-works.tsx keeps unused styles (plan, planOn, warn, example, pct, row, planTitle, text, small). They are dead code left from removed cards.",
+    "No deprecated Expo packages found (expo-av, expo-barcode-scanner and expo-background-fetch are not present)."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (not requested)", "frontend": "100% of requested flows pass; 1 MEDIUM UX issue (admin feedback off-screen)"},
+  "seed_data_creation": "Temporary user test_plan_1794860231@example.com (user_26c6b4914f48) with 1 triage and path-choice events. It was deleted via DELETE /api/admin/clients/user_26c6b4914f48 (login now returns 401). The admin meet link for apt_65ee447fa9ce was resubmitted with the same value it already had (https://meet.google.com/abc-defg-hij). This sent one more 'novo link' notification to teste@inssfacil.com.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "teste@inssfacil.com already has a juridico adhesion, so /analysis shows analysis-plan, not the chooser. To test the chooser, sign up a TEST_ user via POST /api/auth/signup (returns session_token), POST /api/triage {tem_doenca_ou_acidente:true}, log in via UI, then delete with admin DELETE /api/admin/clients/{user_id}. The login response key is session_token. /how-it-works and /result are routes inside the (onboarding) group. Do NOT call /admin/clients/*/cobrar (production Asaas)."
+}

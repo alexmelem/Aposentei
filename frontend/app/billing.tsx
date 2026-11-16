@@ -73,6 +73,7 @@ export default function Billing() {
             <PrimaryButton testID={`billing-pix-${p.kind}-${p.installment_number}`} title={copied === `pix-${p.asaas_payment_id}` ? "Código PIX copiado!" : "Copiar código PIX"} variant="outline" onPress={() => copyPix(p.asaas_payment_id)} />
           </>
         ) : null}
+        {isPaid && p.receipt_url ? <PrimaryButton testID={`billing-receipt-${p.kind}-${p.installment_number}`} title="Baixar recibo (PDF)" variant="outline" onPress={() => Linking.openURL(p.receipt_url)} /> : null}
       </View>
     );
   };
@@ -88,7 +89,7 @@ export default function Billing() {
 
         {pays.length ? (
           <View style={styles.summary} testID="billing-summary">
-            <Text style={styles.sumLabel}>{adh?.with_lawyer ? "Apoio Jurídico Completo" : "Uso Guiado do App"}</Text>
+            <Text style={styles.sumLabel}>{adh?.with_lawyer ? "Apoio Jurídico Completo" : "Plano de Apoio do App"}</Text>
             {groups.map((g) => <Text key={g.title} style={styles.sumValue}>{g.items.length}x de {money(g.items[0]?.value)}</Text>)}
             {groups.length > 1 ? <Text style={styles.sumSub}>{groups.map((g) => g.title).join(" + ")}</Text> : null}
             <Text style={styles.sumSub}>{paid.length} de {pays.length} parcelas pagas{nextOpen ? ` · próxima vence ${date(nextOpen.due_date)}` : ""}</Text>
@@ -118,7 +119,7 @@ export default function Billing() {
 
         {adh && !pays.length ? (
           <View style={styles.info}>
-            <Text style={styles.infoTitle}>Seu plano: {adh.with_lawyer ? "Apoio Jurídico Completo" : "Uso Guiado do App"}</Text>
+            <Text style={styles.infoTitle}>Seu plano: {adh.with_lawyer ? "Apoio Jurídico Completo" : "Plano de Apoio do App"}</Text>
             <Text style={styles.text}>{adh.installments}x de {money(adh.installment_value)} — só depois da concessão do benefício.</Text>
           </View>
         ) : null}
