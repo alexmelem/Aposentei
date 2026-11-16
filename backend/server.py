@@ -1421,7 +1421,7 @@ async def google_status(req: Request, admin=Depends(require_admin)):
         "drive_error": ((await db.app_settings.find_one({"key": "drive_status"})) or {}).get("last_error"),
         "drive_folder_url": f"https://drive.google.com/drive/folders/{root}" if root else None,
         "email_error": ((await db.app_settings.find_one({"key": "email_status"})) or {}).get("last_error"),
-        "asaas_env": os.environ.get("ASAAS_ENV", "sandbox"),
+        "asaas_env": _asaas_env(),
     }
 
 
@@ -1731,8 +1731,18 @@ async def admin_clients(admin=Depends(require_admin)):
 
 
 # ---------------------------------------------------------------- Asaas billing
+def _asaas_env() -> str:
+    """O ambiente vem do tipo da chave ($aact_prod = produção, $aact_hmlg = testes); ASAAS_ENV só vale se a chave não indicar."""
+    key = os.environ.get("ASAAS_API_KEY") or ""
+    if key.startswith("$aact_prod"):
+        return "production"
+    if key.startswith("$aact_hmlg"):
+        return "sandbox"
+    return "production" if os.environ.get("ASAAS_ENV") == "production" else "sandbox"
+
+
 def _asaas_base() -> str:
-    return "https://api.asaas.com/v3" if os.environ.get("ASAAS_ENV", "sandbox") == "production" else "https://api-sandbox.asaas.com/v3"
+    return "https://api.asaas.com/v3" if _asaas_env() == "production" else "https://api-sandbox.asaas.com/v3"
 
 
 async def _asaas(method: str, path: str, body: Optional[dict] = None, params: Optional[dict] = None) -> dict:
@@ -1929,8 +1939,25 @@ async def asaas_webhook(req: Request):
         return {"ok": True}
     p = ev.get("payment") or {}
     if p.get("id"):
+        b = await db.billings.find_one({"payments.asaas_payment_id": p["id"]}, {"_id": 0, "user_id": 1, "payments": 1})
         await db.billings.update_one({"payments.asaas_payment_id": p["id"]}, {"$set": {"payments.$.status": p.get("status")}})
+        if b and ev.get("event") in ("PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"):
+            row = next((x for x in b["payments"] if x["asaas_payment_id"] == p["id"]), {})
+            if row.get("status") not in ("CONFIRMED", "RECEIVED", "RECEIVED_IN_CASH"):
+                await _thank_payment(b["user_id"], row, len(b["payments"]))
     return {"ok": True}
+
+
+async def _thank_payment(user_id: str, row: dict, total: int):
+    n = row.get("installment_number")
+    paid = f"a parcela {n} de {total}" if n else "seu pagamento"
+    body = f"Recebemos {paid} ({_brl(float(row.get('value') or 0))}). Obrigado pela confiança! Você pode ver todas as parcelas em Meu financeiro."
+    await _notify(user_id, "💛 Pagamento recebido, obrigado!", body, "billing")
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "email": 1, "name": 1})
+    if u and u.get("email"):
+        with suppress(Exception):
+            await send_email(to=u["email"], subject="Pagamento recebido — obrigado!",
+                             html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Equipe INSS Fácil</p>")
 
 
 # ---------------------------------------------------------------- AI yes/no triage (quiz)
@@ -2965,6 +2992,37 @@ async def _weekly_loop():
         await asyncio.sleep(3600)
 
 
+async def _meeting_reminders_once():
+    """E-mail + aviso no app ~1 hora antes de cada reunião, com o link para entrar (uma vez por reunião)."""
+    now = now_utc()
+    q = {"status": {"$nin": ["cancelado", "concluido"]}, "reminder_sent_at": None, "scheduled_at": {"$gt": now, "$lte": now + timedelta(minutes=65)}}
+    while True:
+        r = await db.appointments.find_one_and_update(q, {"$set": {"reminder_sent_at": now}})
+        if not r:
+            return
+        when = r["scheduled_at"].replace(tzinfo=timezone.utc).astimezone(TZ).strftime("%H:%M")
+        link = r.get("meet_link") or ""
+        await _notify(r["user_id"], "Sua reunião começa em 1 hora", f"Às {when} você conversa com {r.get('lawyer_name') or 'nossa equipe'}. Toque em Minhas reuniões para entrar.", "meeting")
+        u = await db.users.find_one({"user_id": r["user_id"]}, {"_id": 0, "email": 1, "name": 1})
+        if not (u and u.get("email")):
+            continue
+        btn = f"<p><a href='{_esc(link)}'>Entrar na reunião</a></p>" if link.startswith("https://") else "<p>O link estará no app, em Minhas reuniões.</p>"
+        try:
+            await send_email(to=u["email"], subject=f"Lembrete: sua reunião é hoje às {when}",
+                             html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Sua reunião com {_esc(r.get('lawyer_name') or 'a equipe INSS Fácil')} começa às <b>{when}</b> (horário de Brasília).</p>{btn}<p>Tenha em mãos seus documentos. Até já!</p><p>Equipe INSS Fácil</p>")
+        except Exception as e:
+            logger.error("reminder email failed: %s", e)
+
+
+async def _reminder_loop():
+    while True:
+        try:
+            await _meeting_reminders_once()
+        except Exception as e:
+            logger.error("reminder loop error: %s", e)
+        await asyncio.sleep(300)
+
+
 NUDGE_TEXTS = [
     ("Seu direito está esperando por você", "Sua análise mostrou que você pode ter direito a {b}. Que tal dar o próximo passo? Veja os planos — e lembre: só paga se receber."),
     ("Ainda pensando? A gente te ajuda", "Muita gente desiste por achar complicado. Com o app é passo a passo, e se o benefício não sair, você não paga nada."),
@@ -3361,6 +3419,7 @@ async def ensure_indexes() -> None:
 async def startup():
     app.state.index_task = asyncio.create_task(ensure_indexes())
     app.state.weekly_task = asyncio.create_task(_weekly_loop())
+    app.state.reminder_task = asyncio.create_task(_reminder_loop())
     try:
         await _seed_lawyers()
         await _seed_admin()

@@ -98,3 +98,8 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Toda reunião recebe link automático: Google Meet se o Google Agenda estiver conectado; senão sala Jitsi (meet.jit.si/INSSFacil-...). Reuniões antigas sem link foram preenchidas.
 - Admin/advogado pode trocar o link: POST /api/admin/appointments/{id}/meet-link (tela admin/request/[id]) — cliente é notificado.
 - Aviso de pagamento Asaas: POST /api/admin/asaas/webhook-setup (botão em Integrações). Já registrado para o preview; no app publicado, clicar o botão uma vez.
+- Lembrete de reunião: _reminder_loop (a cada 5 min) envia e-mail + aviso no app ~1h antes, uma vez por reunião (reminder_sent_at). Testado (tests/reminder_payment_check.py).
+- Agradecimento de parcela paga: webhook Asaas PAYMENT_CONFIRMED/RECEIVED → aviso no app + e-mail, sem duplicar. Testado.
+- Asaas produção: definir no slot LIVE ASAAS_API_KEY (chave real) e ASAAS_ENV=production; depois publicar e clicar "Ativar aviso de pagamento".
+- Asaas: ambiente agora detectado pelo prefixo da chave ($aact_prod → produção). Chave de produção validada (leitura). ASAAS_API_KEY é "shared" → preview e publicado usam a mesma chave real. Usuário colocou a chave sandbox no campo ASAAS_ENV por engano (corrigir para "production").
+- GOOGLE_SERVICE_ACCOUNT_JSON continua inválido (não foi atualizado).
