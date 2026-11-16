@@ -1,0 +1,34 @@
+{
+  "summary": "FRONTEND ONLY, viewport 390x844, using a new TEST user with no plan. Almost all requested checks PASS. (1) /how-it-works: plan-chooser has only 2 options. plan-choose-self 'Faça você mesmo' has a white background. plan-choose-help 'Quero ajuda' has a yellow background, rgb(255,201,40), with a black border and shadow. plan-choose-app, plan-choose-lawyer and plan-no-pay do not appear on this screen. (2) plan-choose-self goes to /govbr. plan-choose-help goes to /plans, titled 'Escolha sua ajuda', which shows plan-no-pay plus the plan-choose-app and plan-choose-lawyer cards. Tapping a card opens plan-form-<id> inside the card, with the agree box, the auth box and plan-confirm. Tapping the other card closes the first form. (3) Both boxes plus plan-confirm-app: POST /path-choice and POST /adhesion, then the app goes to /adhesion. The header says 'Meu plano' and adhesion-done shows. There are no adhesion-agree or adhesion-authorize-discount boxes, no option cards, no adhesion-submit and no 'Escolher como pagar' button. adhesion-upgrade-lawyer shows 'Migrar para Apoio Jurídico (+ 12x de R$ 250,00)'. Tapping it shows the upgrade form with a single upgrade card and the 2 boxes (not submitted). (4) /billing: a single billing-status card with the plan, 12x R$ 208,33, and the text 'Se o INSS negar, você não paga nada'. billing-debit is present. There is no billing-no-pay and no billing-summary, and 'Seu plano:' appears only once, inside billing-status. (5) header-back works from /plans to /how-it-works and from /adhesion to /plans. Browser back from /govbr also works. scrollWidth is 390 on every screen, and there are no page errors. /analysis could not be tested with the plan chooser because the new user has no triage, so it shows 'Você ainda não fez a análise'. Problems found: one MEDIUM price inconsistency on /plans for users who already have the App plan, and one LOW duplicated word on /adhesion. No Asaas call was made, and the test user was deleted.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Adhesion done text", "issue": "The text shows the word twice: 'Plano Plano de Apoio do App confirmado!'. This is exactly the kind of repeated info the user complained about. Fix: drop the literal 'Plano ' prefix, or change the label to 'Apoio do App'. Reference: /app/frontend/app/(onboarding)/adhesion.tsx:98", "testID": "adhesion-done", "priority": "LOW"},
+      {"component": "Adhesion done buttons", "issue": "'Enviar documentos' (outline) does not fill the full width, while the other two buttons in adhesion-done do. The layout looks uneven because doneBox uses alignItems:center. Reference: adhesion.tsx:102 and styles.doneBox", "testID": "adhesion-next-docs", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "/plans for a user who already has the App plan, tapping Apoio Jurídico", "issue": "PaidPlans.tap() opens the inline plan-form-lawyer, which shows '12x de R$ 500,00'. On confirm, the backend applies the upgrade price instead: price_self + price_upgrade, which is 12x R$ 458,33 (server.py:3333-3337). /adhesion shows the correct '+ 12x de R$ 250,00'. So the elderly user sees one price and is charged another. Fix: in tap(), when current exists, current.with_lawyer is false and id is 'lawyer', route to /(onboarding)/adhesion?lawyer=1 (the upgrade screen). Alternatively, show the upgrade price inside the card. Reference: /app/frontend/src/components/PlanChooser.tsx:35", "affected_testIDs": ["plan-choose-lawyer", "plan-form-lawyer", "plan-confirm-lawyer"]}
+    ],
+    "design_issues": [
+      {"screen": "/how-it-works", "issues": ["The floating 'Preciso de ajuda' pill sits right below the 'Quero ajuda' bubble at the bottom of the viewport. It can be confused with 'Quero ajuda' because the two labels are similar. Optional: rename one of them, or keep the pill from overlapping the chooser."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/cleanup_iter16_users.py"],
+  "action_items": [
+    "MEDIUM: PlanChooser.tsx:35. For a user with the App plan, plan-choose-lawyer should go to /adhesion?lawyer=1 (upgrade, +12x R$ 250). It should not open the inline form showing 12x R$ 500, because the price shown does not match the price charged.",
+    "LOW: adhesion.tsx:98. Remove the duplicated 'Plano Plano de Apoio do App'.",
+    "LOW: adhesion.tsx:102. Make 'Enviar documentos' full width, like the other buttons."
+  ],
+  "critical_code_review_comments": [
+    "PaidPlans still returns early while current === undefined, so taps are ignored until GET /adhesion resolves. There is no visual loading state, so the first tap may look dead on slow networks.",
+    "PlanChooser 'Quero ajuda' records path 'app' before the user picks a plan, so the path-choice analytics will not tell app and lawyer apart until confirm.",
+    "No deprecated Expo packages in the reviewed files."
+  ],
+  "updated_files": ["/app/backend/tests/cleanup_iter16_users.py (new, cleanup only)"],
+  "success_rate": {"backend": "N/A", "frontend": "~92%. All requested checks pass. There is 1 MEDIUM price-mismatch edge case and 2 LOW cosmetic issues."},
+  "seed_data_creation": "Created TEST_plan16_1794864951@teste.com with an App adhesion. It was deleted by user_id at the end: the user, 1 adhesion and 4 auto-created documents.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Sign up a TEST user, then go to /how-it-works to reach the plan chooser. /analysis shows the chooser only after a triage. POST /adhesion does not call Asaas. The browser session does not persist between runs, so log in again with login-email / login-password / login-submit."
+}

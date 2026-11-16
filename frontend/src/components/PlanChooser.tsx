@@ -9,10 +9,10 @@ import { plans, useConfig } from "@/src/utils/config";
 import { NoPayBubble } from "./NoPayBubble";
 import { PrimaryButton } from "./PrimaryButton";
 
-type PlanId = "self" | "app" | "lawyer";
+type PlanId = "app" | "lawyer";
 
-/** Escolha única após a análise. Nos planos pagos, as confirmações aparecem dentro do próprio cartão. */
-export function PlanChooser({ title = "Como você quer seguir?" }: { title?: string }) {
+/** Planos pagos: as confirmações aparecem dentro do próprio cartão. */
+export function PaidPlans() {
   const router = useRouter();
   const p = plans(useConfig());
   const [open, setOpen] = useState<PlanId | null>(null);
@@ -25,16 +25,14 @@ export function PlanChooser({ title = "Como você quer seguir?" }: { title?: str
 
   const path = (v: string) => api("/path-choice", { method: "POST", body: JSON.stringify({ path: v }) }).catch(() => {});
   const opts: { id: PlanId; icon: string; title: string; price: string; text: string }[] = [
-    { id: "self", icon: "map-marker-path", title: "Faça você mesmo", price: "Grátis", text: "Versão gratuita com passo a passo para você fazer o seu pedido direto no Meu INSS." },
     { id: "app", icon: "cellphone-check", title: "Plano de Apoio do App", price: `${p.n}x de ${p.self}`, text: "Você é guiado e orientado em todo o pedido. O protocolo no INSS é feito pela nossa equipe." },
     { id: "lawyer", icon: "scale-balance", title: "Apoio Jurídico", price: `${p.n}x de ${p.lawyer}`, text: "Nossa equipe jurídica analisa seus documentos e seu direito, e acompanha você do INSS até a Justiça, se for preciso." },
   ];
 
   const tap = (id: PlanId) => {
-    if (current === undefined && id !== "self") return;
-    if (id === "self") { path("sozinho"); router.push("/govbr"); return; }
+    if (current === undefined) return;
     // Já tem plano: mostra o plano atual (ou o upgrade) na tela do plano.
-    if (current && (current.with_lawyer || id === "app")) { router.push({ pathname: "/(onboarding)/adhesion", params: { lawyer: id === "lawyer" ? "1" : "0" } }); return; }
+    if (current) { router.push({ pathname: "/(onboarding)/adhesion", params: { lawyer: id === "lawyer" ? "1" : "0" } }); return; }
     setError(null); setAgree(false); setAuth(false);
     setOpen(open === id ? null : id);
   };
@@ -52,9 +50,8 @@ export function PlanChooser({ title = "Como você quer seguir?" }: { title?: str
   };
 
   return (
-    <View style={styles.wrap} testID="plan-chooser">
+    <View style={styles.wrap} testID="paid-plans">
       <NoPayBubble testID="plan-no-pay" />
-      <Text style={styles.h}>{title}</Text>
       {opts.map((o) => {
         const isOpen = open === o.id;
         return (
@@ -65,11 +62,11 @@ export function PlanChooser({ title = "Como você quer seguir?" }: { title?: str
               <View style={styles.body}>
                 <Text style={styles.title}>{o.title}</Text>
                 <Text style={styles.price}>{o.price}</Text>
-                {o.id !== "self" ? <Text style={styles.tag}>Só paga se o INSS aprovar</Text> : null}
+                <Text style={styles.tag}>Só paga se o INSS aprovar</Text>
                 <Text style={styles.text}>{o.text}</Text>
-                {o.id !== "self" ? <Text style={styles.fine}>Análise preliminar. Documentos adicionais podem ser solicitados.</Text> : null}
+                <Text style={styles.fine}>Análise preliminar. Documentos adicionais podem ser solicitados.</Text>
               </View>
-              <MaterialCommunityIcons name={o.id === "self" ? "chevron-right" : isOpen ? "chevron-up" : "chevron-down"} size={28} color={colors.muted} />
+              <MaterialCommunityIcons name={isOpen ? "chevron-up" : "chevron-down"} size={28} color={colors.muted} />
             </Pressable>
             {isOpen ? (
               <Animated.View entering={FadeIn.duration(200)} style={styles.form} testID={`plan-form-${o.id}`}>
@@ -87,6 +84,35 @@ export function PlanChooser({ title = "Como você quer seguir?" }: { title?: str
   );
 }
 
+/** Depois da análise: só duas opções — fazer sozinho (guia grátis) ou pedir ajuda (planos pagos em outra tela). */
+export function PlanChooser({ title = "Como você quer seguir?" }: { title?: string }) {
+  const router = useRouter();
+  const go = (path: string, to: any) => { api("/path-choice", { method: "POST", body: JSON.stringify({ path }) }).catch(() => {}); router.push(to); };
+  return (
+    <View style={styles.wrap} testID="plan-chooser">
+      <Text style={styles.h}>{title}</Text>
+      <Pressable testID="plan-choose-self" onPress={() => go("sozinho", "/govbr")} accessibilityRole="button"
+        style={({ pressed }) => [styles.bubble, pressed && { opacity: 0.85 }]}>
+        <View style={styles.icon}><MaterialCommunityIcons name="map-marker-path" size={30} color={colors.brandPrimary} /></View>
+        <View style={styles.body}>
+          <Text style={styles.bTitle}>Faça você mesmo</Text>
+          <Text style={styles.text}>Grátis. Guia com o passo a passo para pedir direto no Meu INSS.</Text>
+        </View>
+        <MaterialCommunityIcons name="chevron-right" size={30} color={colors.muted} />
+      </Pressable>
+      <Pressable testID="plan-choose-help" onPress={() => go("app", "/plans")} accessibilityRole="button"
+        style={({ pressed }) => [styles.bubble, styles.bubbleHot, pressed && { opacity: 0.9 }]}>
+        <View style={[styles.icon, { backgroundColor: colors.surface }]}><MaterialCommunityIcons name="hand-heart" size={30} color={colors.onAccent} /></View>
+        <View style={styles.body}>
+          <Text style={[styles.bTitle, { color: colors.onAccent, fontSize: fontSize.lg }]}>Quero ajuda</Text>
+          <Text style={[styles.text, { color: colors.onAccent }]}>Nossa equipe faz com você. Só paga se o INSS aprovar.</Text>
+        </View>
+        <MaterialCommunityIcons name="chevron-right" size={30} color={colors.onAccent} />
+      </Pressable>
+    </View>
+  );
+}
+
 function Check({ on, onPress, text, testID }: { on: boolean; onPress: () => void; text: string; testID: string }) {
   return (
     <Pressable testID={testID} onPress={onPress} style={styles.checkRow} accessibilityRole="checkbox" accessibilityState={{ checked: on }}>
@@ -98,6 +124,9 @@ function Check({ on, onPress, text, testID }: { on: boolean; onPress: () => void
 
 const styles = StyleSheet.create({
   wrap: { gap: spacing.md },
+  bubble: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.md, minHeight: 96, borderRadius: 24, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.surface },
+  bubbleHot: { backgroundColor: colors.accent, borderColor: colors.onAccent, borderWidth: 3, shadowColor: colors.onAccent, shadowOffset: { width: -4, height: 4 }, shadowOpacity: 1, shadowRadius: 0, elevation: 4 },
+  bTitle: { fontSize: fontSize.base, fontWeight: "900", color: colors.onSurface },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   card: { borderRadius: radius.md, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.surface, overflow: "hidden" },
   cardStrong: { borderColor: colors.brandPrimary },

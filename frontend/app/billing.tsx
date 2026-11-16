@@ -1,12 +1,12 @@
 import { useCallback, useState } from "react";
-import { Linking, Platform, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { Linking, Platform, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
-import { NoPayBubble } from "@/src/components/NoPayBubble";
+import { StoryVideo, PAYMENT_SCENES } from "@/src/components/StoryVideo";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
@@ -22,6 +22,7 @@ export default function Billing() {
   const [debit, setDebit] = useState<any>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [more, setMore] = useState(false);
 
   const load = useCallback(async () => {
     setRefreshing(true);
@@ -55,6 +56,7 @@ export default function Billing() {
   const renderPay = (p: any, label: string) => {
     const isPaid = PAID.includes(p.status);
     const overdue = p.status === "OVERDUE";
+    const isNext = nextOpen?.asaas_payment_id === p.asaas_payment_id;
     return (
       <View key={p.asaas_payment_id} style={styles.pay} testID={`billing-payment-${p.kind || "x"}-${p.installment_number}`}>
         <View style={styles.payHead}>
@@ -65,12 +67,18 @@ export default function Billing() {
         </View>
         <Text style={styles.payValue}>{money(p.value)}</Text>
         <Text style={styles.text}>Vence em {date(p.due_date)}</Text>
-        {!isPaid ? (
+        {isNext ? (
           <>
             {p.bank_slip_url || p.invoice_url ? <PrimaryButton testID={`billing-open-${p.kind}-${p.installment_number}`} title="Ver e imprimir boleto" onPress={() => Linking.openURL(p.bank_slip_url || p.invoice_url)} /> : null}
-            <PrimaryButton testID={`billing-share-${p.kind}-${p.installment_number}`} title={copied === `share-${p.asaas_payment_id}` ? "Boleto copiado para enviar!" : "Compartilhar boleto"} variant="secondary" onPress={() => share(p)} />
-            {p.digitable_line ? <PrimaryButton testID={`billing-line-${p.kind}-${p.installment_number}`} title={copied === `line-${p.asaas_payment_id}` ? "Código copiado!" : "Copiar código de barras"} variant="outline" onPress={() => copy(`line-${p.asaas_payment_id}`, p.digitable_line)} /> : null}
             <PrimaryButton testID={`billing-pix-${p.kind}-${p.installment_number}`} title={copied === `pix-${p.asaas_payment_id}` ? "Código PIX copiado!" : "Copiar código PIX"} variant="outline" onPress={() => copyPix(p.asaas_payment_id)} />
+            {more ? (
+              <>
+                <PrimaryButton testID={`billing-share-${p.kind}-${p.installment_number}`} title={copied === `share-${p.asaas_payment_id}` ? "Boleto copiado para enviar!" : "Compartilhar boleto"} variant="outline" onPress={() => share(p)} />
+                {p.digitable_line ? <PrimaryButton testID={`billing-line-${p.kind}-${p.installment_number}`} title={copied === `line-${p.asaas_payment_id}` ? "Código copiado!" : "Copiar código de barras"} variant="outline" onPress={() => copy(`line-${p.asaas_payment_id}`, p.digitable_line)} /> : null}
+              </>
+            ) : (
+              <Pressable testID="billing-more" onPress={() => setMore(true)} style={styles.moreBtn}><Text style={styles.moreText}>Mais opções de pagamento</Text></Pressable>
+            )}
           </>
         ) : null}
         {isPaid && p.receipt_url ? <PrimaryButton testID={`billing-receipt-${p.kind}-${p.installment_number}`} title="Baixar recibo (PDF)" variant="outline" onPress={() => Linking.openURL(p.receipt_url)} /> : null}
@@ -99,14 +107,16 @@ export default function Billing() {
           <View style={styles.card} testID="billing-status">
             <MaterialCommunityIcons name="cash-lock" size={48} color={colors.brandPrimary} />
             <Text style={styles.title}>Nenhum boleto por enquanto</Text>
-            <Text style={[styles.text, { textAlign: "center" }]}>As parcelas só aparecem aqui quando o seu benefício for concedido.</Text>
+            <Text style={[styles.text, { textAlign: "center" }]}>{adh ? `Seu plano: ${adh.with_lawyer ? "Apoio Jurídico Completo" : "Plano de Apoio do App"} — ${adh.installments}x de ${money(adh.installment_value)}. ` : ""}As parcelas só aparecem quando o INSS conceder o seu benefício. Se o INSS negar, você não paga nada.</Text>
           </View>
         )}
-        {!pays.length ? <NoPayBubble testID="billing-no-pay" /> : null}
+
+        <Text style={styles.section}>Como funciona o pagamento</Text>
+        <StoryVideo scenes={PAYMENT_SCENES} testID="pay-video" variant="yellow" />
 
         <View style={styles.info} testID="billing-debit">
           <Text style={styles.infoTitle}>Desconto automático no benefício</Text>
-          <Text style={styles.text}>{debit ? debit.status_label : "Ainda não autorizado. Com o desconto automático você não precisa pagar boletos."}</Text>
+          <Text style={styles.text}>{debit ? debit.status_label : "Com o desconto automático, você não precisa pagar boletos."}</Text>
           <PrimaryButton testID="billing-go-debit" title={debit ? "Ver autorização" : "Autorizar desconto automático"} variant="outline" onPress={() => router.push("/debit")} />
         </View>
 
@@ -117,12 +127,6 @@ export default function Billing() {
           </View>
         ))}
 
-        {adh && !pays.length ? (
-          <View style={styles.info}>
-            <Text style={styles.infoTitle}>Seu plano: {adh.with_lawyer ? "Apoio Jurídico Completo" : "Plano de Apoio do App"}</Text>
-            <Text style={styles.text}>{adh.installments}x de {money(adh.installment_value)} — só depois da concessão do benefício.</Text>
-          </View>
-        ) : null}
       </ScrollView>
     </View>
   );
@@ -150,4 +154,6 @@ const styles = StyleSheet.create({
   payValue: { fontSize: fontSize.xl, fontWeight: "800", color: colors.brandPrimary },
   badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.sm },
   badgeText: { color: colors.onBrandPrimary, fontSize: fontSize.sm, fontWeight: "800" },
+  moreBtn: { minHeight: 48, alignItems: "center", justifyContent: "center" },
+  moreText: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary, textDecorationLine: "underline" },
 });

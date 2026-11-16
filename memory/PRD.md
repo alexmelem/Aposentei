@@ -124,3 +124,7 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Upgrade p/ Apoio Jurídico: só aparece para quem tem Plano de Apoio do App (tela do plano / analysis / LegalOfferBubble com oferta "Quero migrar"). Textos de upgrade removidos para quem não tem plano.
 - Agendamento (/help): botão "Mandar áudio" (MicButton) — grava, salva o áudio no armazenamento (documento kind=audio_agendamento, visível ao advogado) e escreve a transcrição na observação.
 - Drive desligado (drive_folder_id vazio) — arquivos ficam no armazenamento Emergent + ZIP por cliente no admin.
+- Pós-análise agora tem SÓ 2 balões (PlanChooser): "Faça você mesmo" (→ /govbr) e balão amarelo "Quero ajuda" (→ nova tela /plans com PaidPlans: Apoio do App e Apoio Jurídico, confirmações dentro do cartão).
+- Telas de pagamento simplificadas: adhesion (plano já contratado mostra só "Meu plano" + próximos passos, sem caixas repetidas e sem botão de débito duplicado); billing (só a próxima parcela em aberto tem botões: boleto + PIX + "Mais opções"; demais parcelas compactas; sem plano repetido).
+- Vídeo animado "Como funciona o pagamento" (StoryVideo + PAYMENT_SCENES, amarelo, com narração "Ouvir") em Meu financeiro (/billing) e na tela de planos (/plans). StoryVideo é reutilizado em "Como funciona".
+- Correções it.16: quem já tem plano e toca num plano em /plans vai para a tela do plano (preço de upgrade correto); "Plano Plano" corrigido; botões de "Meu plano" com largura igual.

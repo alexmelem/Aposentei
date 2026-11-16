@@ -47,9 +47,10 @@ export default function Adhesion() {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title={upgrading ? "Turbinar meu plano" : "Escolha seu plano"} />
+      <ScreenHeader title={done ? "Meu plano" : upgrading ? "Migrar para Apoio Jurídico" : "Escolha seu plano"} />
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
 
+        {!done ? (<>
         {upgrading ? (
           <Option testID="adhesion-option-upgrade" selected onPress={() => {}} icon="rocket-launch"
             title="Upgrade para Apoio Jurídico" price={`+ ${p.n}x de ${p.upgrade}`}
@@ -83,25 +84,24 @@ export default function Adhesion() {
         </Pressable>
 
         {error ? <Text style={styles.err} testID="adhesion-error">{error}</Text> : null}
+        </>) : null}
 
         {done ? (
           <View style={styles.doneBox} testID="adhesion-done">
-            <MaterialCommunityIcons name="party-popper" size={44} color={colors.success} />
+            <MaterialCommunityIcons name="party-popper" size={44} color={colors.success} style={{ alignSelf: "center" }} />
             {govPending ? (
               <Pressable testID="adhesion-gov-ask" style={styles.gov} onPress={() => router.push("/govbr-account")}>
                 <MaterialCommunityIcons name="shield-account" size={30} color={colors.warning} />
                 <Text style={styles.checkText}>Agora informe seu login e senha do Meu INSS para acompanharmos seu pedido. Toque aqui.</Text>
               </Pressable>
             ) : null}
-            <Text style={styles.doneText}>Plano {done.with_lawyer ? "Apoio Jurídico Completo" : "Plano de Apoio do App"} confirmado!</Text>
+            <Text style={styles.doneText}>{done.with_lawyer ? "Apoio Jurídico Completo" : "Plano de Apoio do App"} confirmado!</Text>
             <Text style={styles.exText}>Parcelas: {done.installments}x de {Number(done.installment_value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} — só depois da concessão.</Text>
             {done.with_lawyer ? <PrimaryButton testID="adhesion-schedule" title="Escolher data da reunião com advogado" onPress={() => router.push({ pathname: "/help", params: { step: "Apoio jurídico contratado" } })} /> : null}
             <PrimaryButton testID="adhesion-go-sign" title="Assinar procuração e documentos" variant="secondary" onPress={() => router.push("/sign")} />
-            <PrimaryButton testID="adhesion-next-docs" title="Enviar documentos" onPress={() => router.replace("/documents")} />
-            <PrimaryButton testID="adhesion-go-debit" title="Escolher como pagar (desconto automático)" variant="outline" onPress={() => router.push("/debit")} />
-            <Text style={styles.exText} testID="adhesion-docs-note">Sua procuração, o termo de débito PrevSempre e os documentos do INSS já estão em “Meus documentos”.</Text>
+            <PrimaryButton testID="adhesion-next-docs" title="Enviar documentos" variant="outline" onPress={() => router.replace("/documents")} />
             {!done.with_lawyer ? (
-              <PrimaryButton testID="adhesion-upgrade-lawyer" title={`Fazer upgrade: Apoio Jurídico (+ ${p.n}x de ${p.upgrade})`} variant="outline"
+              <PrimaryButton testID="adhesion-upgrade-lawyer" title={`Migrar para Apoio Jurídico (+ ${p.n}x de ${p.upgrade})`} variant="outline"
                 onPress={() => { setDone(null); setWithLawyer(true); setAgree(false); setAuthDiscount(false); }} />
             ) : null}
           </View>
@@ -148,7 +148,7 @@ const styles = StyleSheet.create({
   boxOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
   checkText: { flex: 1, fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
   err: { color: colors.error, fontSize: fontSize.base, fontWeight: "600", textAlign: "center" },
-  doneBox: { alignItems: "center", gap: spacing.sm, padding: spacing.md, backgroundColor: colors.brandTertiary, borderRadius: radius.md },
+  doneBox: { alignItems: "stretch", gap: spacing.sm, padding: spacing.md, backgroundColor: colors.brandTertiary, borderRadius: radius.md },
   gov: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.warning, backgroundColor: colors.surface, alignSelf: "stretch" },
   doneText: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface, textAlign: "center" },
 });
