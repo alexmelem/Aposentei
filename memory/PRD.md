@@ -84,6 +84,12 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Status das integrações: ativas = IA (Emergent key), e-mail (Emergent managed), ViaCEP, storage. Sem chave = Asaas (demo), Google Agenda/Meet/Drive, Autentique, Meta. PrevSempre manual. gov.br simulado.
 
 ## Status integrações (verificado)
-- Asaas: código pronto, ASAAS_API_KEY ausente → boletos em modo demonstração.
+- Asaas: ATIVO (sandbox), testado: cliente + 12 boletos reais criados (tests/asaas_sandbox_check.py).
 - Google Agenda/Drive: código pronto (OAuth admin ou conta de serviço), GOOGLE_CLIENT_ID/SECRET ausentes → não conectado.
 - Drive: pasta por cliente agora "Nome - CPF 000.000.000-00" (fallback nome+email); envio automático em upload, assinatura, selfie, gov.br e resumo.
+
+## Identidade visual (nova)
+- Logo vetorial (react-native-svg) em src/components/LogoMark.tsx + Logo.tsx: quadrado amarelo #FFC928 com sombra/contorno preto e check; "INSS" preto, "Fácil" azul.
+- Paleta: primária azul #1F5FD6, secundária preta #111318, terciária amarelo claro #FFF4CC, accent amarelo #FFC928.
+- Ícones do app/splash/favicon gerados por frontend/scripts/render_icons.py.
+- Pendente: GOOGLE_SERVICE_ACCOUNT_JSON salvo incorretamente (só o ID da chave) — reenviar JSON completo + link da pasta em Admin > Configurações.

@@ -9,39 +9,41 @@ export type ColorScheme = "light" | "dark";
 const light = {
   // Surfaces
   surface: "#FFFFFF",
-  onSurface: "#13233F",
-  surfaceSecondary: "#F2F6F9",
-  onSurfaceSecondary: "#13233F",
-  surfaceTertiary: "#E4ECF2",
-  onSurfaceTertiary: "#13233F",
-  surfaceInverse: "#13233F",
+  onSurface: "#111318",
+  surfaceSecondary: "#F5F7FB",
+  onSurfaceSecondary: "#111318",
+  surfaceTertiary: "#E8EDF6",
+  onSurfaceTertiary: "#111318",
+  surfaceInverse: "#111318",
   onSurfaceInverse: "#FFFFFF",
-  muted: "#4A5B6E",
+  muted: "#4B5563",
 
-  // Brand (from approved logo: navy + teal + mint + gold)
-  brand: "#1F3A68",
+  // Brand (logo: amarelo + preto + azul)
+  brand: "#1F5FD6",
   onBrand: "#FFFFFF",
-  brandPrimary: "#1F3A68",
+  brandPrimary: "#1F5FD6",
   onBrandPrimary: "#FFFFFF",
-  brandSecondary: "#2C7A6B",
+  brandSecondary: "#111318",
   onBrandSecondary: "#FFFFFF",
-  brandTertiary: "#E3F3EC",
-  onBrandTertiary: "#1B4D43",
+  brandTertiary: "#FFF4CC",
+  onBrandTertiary: "#5C4300",
+  accent: "#FFC928",
+  onAccent: "#111318",
 
   // Status
   success: "#1E6B47",
   onSuccess: "#FFFFFF",
   warning: "#8A5A00",
   onWarning: "#FFFFFF",
-  error: "#A61B1B",
+  error: "#B42318",
   onError: "#FFFFFF",
-  info: "#1F3A68",
+  info: "#1F5FD6",
   onInfo: "#FFFFFF",
 
   // Lines
-  border: "#D3DEE7",
-  borderStrong: "#13233F",
-  divider: "#D3DEE7",
+  border: "#DDE3EC",
+  borderStrong: "#111318",
+  divider: "#DDE3EC",
 };
 
 export type ThemeColors = typeof light;

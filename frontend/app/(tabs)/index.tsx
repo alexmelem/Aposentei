@@ -169,7 +169,7 @@ const styles = StyleSheet.create({
   heroCard: { backgroundColor: colors.brandPrimary, borderRadius: radius.lg, padding: spacing.lg, flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 110 },
   heroIcon: { width: 68, height: 68, borderRadius: 34, backgroundColor: "rgba(255,255,255,0.18)", alignItems: "center", justifyContent: "center" },
   heroTitle: { color: "#FFFFFF", fontSize: fontSize.lg, fontWeight: "800" },
-  heroSub: { color: "#E6F3EB", fontSize: fontSize.sm, marginTop: 2 },
+  heroSub: { color: "#E3ECFF", fontSize: fontSize.sm, marginTop: 2 },
   progressCard: { backgroundColor: colors.surfaceSecondary, borderRadius: radius.md, padding: spacing.md, gap: spacing.sm },
   sectionTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface, marginTop: spacing.sm },
   stepRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, paddingVertical: 6 },
