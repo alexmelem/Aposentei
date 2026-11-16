@@ -79,6 +79,6 @@ export const PAYMENT_SCENES: Scene[] = [
   { icon: "cash-remove", title: "Hoje: R$ 0", text: "Você não paga nada para começar. Nem taxa, nem entrada." },
   { icon: "send-clock", title: "O INSS analisa", text: "Enquanto o INSS decide, você também não paga nada." },
   { icon: "close-circle", title: "INSS negou?", text: "Você não paga nada. Fica isento de qualquer custo." },
-  { icon: "check-decagram", title: "INSS aprovou!", text: "Só então começam as parcelas, em 12 vezes, por boleto ou PIX." },
-  { icon: "bank-transfer", title: "Sem boleto, se quiser", text: "Pode autorizar o desconto automático direto no benefício." },
+  { icon: "check-decagram", title: "INSS aprovou!", text: "Só então começa o pagamento combinado, por boleto ou PIX." },
+  { icon: "sale", title: "Desconto extra", text: "Autorize o desconto automático no benefício: sem boletos e parcelas 10% mais baratas." },
 ];

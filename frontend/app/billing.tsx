@@ -9,6 +9,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { StoryVideo, PAYMENT_SCENES } from "@/src/components/StoryVideo";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { planName } from "@/src/utils/config";
 
 const money = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const date = (d?: string) => (d ? d.split("-").reverse().join("/") : "");
@@ -97,7 +98,7 @@ export default function Billing() {
 
         {pays.length ? (
           <View style={styles.summary} testID="billing-summary">
-            <Text style={styles.sumLabel}>{adh?.with_lawyer ? "Apoio Jurídico Completo" : "Plano de Apoio do App"}</Text>
+            <Text style={styles.sumLabel}>{planName(adh)}</Text>
             {groups.map((g) => <Text key={g.title} style={styles.sumValue}>{g.items.length}x de {money(g.items[0]?.value)}</Text>)}
             {groups.length > 1 ? <Text style={styles.sumSub}>{groups.map((g) => g.title).join(" + ")}</Text> : null}
             <Text style={styles.sumSub}>{paid.length} de {pays.length} parcelas pagas{nextOpen ? ` · próxima vence ${date(nextOpen.due_date)}` : ""}</Text>
@@ -107,7 +108,7 @@ export default function Billing() {
           <View style={styles.card} testID="billing-status">
             <MaterialCommunityIcons name="cash-lock" size={48} color={colors.brandPrimary} />
             <Text style={styles.title}>Nenhum boleto por enquanto</Text>
-            <Text style={[styles.text, { textAlign: "center" }]}>{adh ? `Seu plano: ${adh.with_lawyer ? "Apoio Jurídico Completo" : "Plano de Apoio do App"} — ${adh.installments}x de ${money(adh.installment_value)}. ` : ""}As parcelas só aparecem quando o INSS conceder o seu benefício. Se o INSS negar, você não paga nada.</Text>
+            <Text style={[styles.text, { textAlign: "center" }]}>{adh ? `Seu plano: ${planName(adh)} — ${adh.installments}x de ${money(adh.installment_value)}. ` : ""}As parcelas só aparecem quando o INSS conceder o seu benefício. Se o INSS negar, você não paga nada.</Text>
           </View>
         )}
 
@@ -116,7 +117,7 @@ export default function Billing() {
 
         <View style={styles.info} testID="billing-debit">
           <Text style={styles.infoTitle}>Desconto automático no benefício</Text>
-          <Text style={styles.text}>{debit ? debit.status_label : "Com o desconto automático, você não precisa pagar boletos."}</Text>
+          <Text style={styles.text}>{debit ? debit.status_label : "Com o desconto automático você não precisa pagar boletos e ganha desconto nas parcelas."}</Text>
           <PrimaryButton testID="billing-go-debit" title={debit ? "Ver autorização" : "Autorizar desconto automático"} variant="outline" onPress={() => router.push("/debit")} />
         </View>
 

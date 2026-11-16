@@ -7,6 +7,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
 import { PlanChooser } from "@/src/components/PlanChooser";
+import { planName } from "@/src/utils/config";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
@@ -52,8 +53,8 @@ export default function Analysis() {
 
             {adh ? (
               <View style={styles.card} testID="analysis-plan">
-                <Text style={styles.h}>Seu plano: {adh.with_lawyer ? "Apoio Jurídico Completo" : "Plano de Apoio do App"}</Text>
-                {!adh.with_lawyer ? <PrimaryButton testID="analysis-upgrade" title="Quero o Apoio Jurídico" variant="outline" onPress={() => router.push({ pathname: "/(onboarding)/adhesion", params: { lawyer: "1" } })} /> : null}
+                <Text style={styles.h}>Seu plano: {planName(adh)}</Text>
+                {!adh.with_lawyer && adh.plan !== "maternidade" ? <PrimaryButton testID="analysis-upgrade" title="Quero o Apoio Jurídico" variant="outline" onPress={() => router.push({ pathname: "/(onboarding)/adhesion", params: { lawyer: "1" } })} /> : null}
               </View>
             ) : (
               <PlanChooser title="Escolha como seguir" />

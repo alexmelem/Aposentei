@@ -9,10 +9,10 @@ import { plans, useConfig } from "@/src/utils/config";
 import { NoPayBubble } from "./NoPayBubble";
 import { PrimaryButton } from "./PrimaryButton";
 
-type PlanId = "app" | "lawyer";
+type PlanId = "app" | "lawyer" | "maternity";
 
 /** Planos pagos: as confirmações aparecem dentro do próprio cartão. */
-export function PaidPlans() {
+export function PaidPlans({ maternity = false }: { maternity?: boolean }) {
   const router = useRouter();
   const p = plans(useConfig());
   const [open, setOpen] = useState<PlanId | null>(null);
@@ -24,10 +24,12 @@ export function PaidPlans() {
   useEffect(() => { api("/adhesion").then(setCurrent).catch(() => setCurrent(null)); }, []);
 
   const path = (v: string) => api("/path-choice", { method: "POST", body: JSON.stringify({ path: v }) }).catch(() => {});
-  const opts: { id: PlanId; icon: string; title: string; price: string; text: string }[] = [
+  const all: { id: PlanId; icon: string; title: string; price: string; text: string }[] = [
+    { id: "maternity", icon: "baby-carriage", title: "Apoio no Salário-Maternidade", price: p.mn > 1 ? `${p.mn}x — total de ${p.maternity}` : `${p.maternity} (1 salário mínimo)`, text: "Nossa equipe confere seus documentos, faz o pedido no INSS e acompanha até o benefício sair." },
     { id: "app", icon: "cellphone-check", title: "Plano de Apoio do App", price: `${p.n}x de ${p.self}`, text: "Você é guiado e orientado em todo o pedido. O protocolo no INSS é feito pela nossa equipe." },
     { id: "lawyer", icon: "scale-balance", title: "Apoio Jurídico", price: `${p.n}x de ${p.lawyer}`, text: "Nossa equipe jurídica analisa seus documentos e seu direito, e acompanha você do INSS até a Justiça, se for preciso." },
   ];
+  const opts = all.filter((o) => (maternity ? o.id === "maternity" : o.id !== "maternity"));
 
   const tap = (id: PlanId) => {
     if (current === undefined) return;
@@ -41,8 +43,8 @@ export function PaidPlans() {
     if (!agree || !auth) return setError("Marque as duas confirmações para continuar.");
     setSaving(true); setError(null);
     try {
-      path(id === "lawyer" ? "advogado" : "app");
-      const a = await api<any>("/adhesion", { method: "POST", body: JSON.stringify({ with_lawyer: id === "lawyer", accepted: true, authorize_discount: true }) });
+      path(id === "lawyer" ? "advogado" : id === "maternity" ? "maternidade" : "app");
+      const a = await api<any>("/adhesion", { method: "POST", body: JSON.stringify({ with_lawyer: id === "lawyer", plan: id === "maternity" ? "maternidade" : undefined, accepted: true, authorize_discount: true }) });
       setCurrent(a);
       if (a.with_lawyer) router.push({ pathname: "/help", params: { step: "Apoio jurídico contratado" } });
       else router.push("/(onboarding)/adhesion");
@@ -87,6 +89,9 @@ export function PaidPlans() {
 /** Depois da análise: só duas opções — fazer sozinho (guia grátis) ou pedir ajuda (planos pagos em outra tela). */
 export function PlanChooser({ title = "Como você quer seguir?" }: { title?: string }) {
   const router = useRouter();
+  const p = plans(useConfig());
+  const [maternity, setMaternity] = useState(false);
+  useEffect(() => { api<any>("/triage/latest").then((t) => setMaternity(t?.recommended_benefit === "salario_maternidade")).catch(() => {}); }, []);
   const go = (path: string, to: any) => { api("/path-choice", { method: "POST", body: JSON.stringify({ path }) }).catch(() => {}); router.push(to); };
   return (
     <View style={styles.wrap} testID="plan-chooser">
@@ -100,12 +105,12 @@ export function PlanChooser({ title = "Como você quer seguir?" }: { title?: str
         </View>
         <MaterialCommunityIcons name="chevron-right" size={30} color={colors.muted} />
       </Pressable>
-      <Pressable testID="plan-choose-help" onPress={() => go("app", "/plans")} accessibilityRole="button"
+      <Pressable testID="plan-choose-help" onPress={() => (maternity ? go("maternidade", { pathname: "/plans", params: { kind: "maternidade" } }) : go("app", "/plans"))} accessibilityRole="button"
         style={({ pressed }) => [styles.bubble, styles.bubbleHot, pressed && { opacity: 0.9 }]}>
         <View style={[styles.icon, { backgroundColor: colors.surface }]}><MaterialCommunityIcons name="hand-heart" size={30} color={colors.onAccent} /></View>
         <View style={styles.body}>
-          <Text style={[styles.bTitle, { color: colors.onAccent, fontSize: fontSize.lg }]}>Quero ajuda</Text>
-          <Text style={[styles.text, { color: colors.onAccent }]}>Nossa equipe faz com você. Só paga se o INSS aprovar.</Text>
+          <Text style={[styles.bTitle, { color: colors.onAccent, fontSize: fontSize.lg }]}>{maternity ? "Quero ajuda no Salário-Maternidade" : "Quero ajuda"}</Text>
+          <Text style={[styles.text, { color: colors.onAccent }]}>{maternity ? `${p.maternity} (1 salário mínimo), só se o INSS aprovar.` : "Nossa equipe faz com você. Só paga se o INSS aprovar."}</Text>
         </View>
         <MaterialCommunityIcons name="chevron-right" size={30} color={colors.onAccent} />
       </Pressable>

@@ -7,6 +7,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { plans, useConfig } from "@/src/utils/config";
 
 const BLOCKED = ["AC", "RO", "TO"];
 const ERR: Record<string, string> = {
@@ -17,6 +18,7 @@ const ERR: Record<string, string> = {
 };
 
 export default function Debit() {
+  const p = plans(useConfig());
   const insets = useSafeAreaInsets();
   const [cur, setCur] = useState<any>(null);
   const [method, setMethod] = useState<"prevsempre" | "boleto">("prevsempre");
@@ -53,7 +55,7 @@ export default function Debit() {
             <MaterialCommunityIcons name="check-decagram" size={48} color={colors.success} />
             <Text style={styles.title}>Autorização registrada</Text>
             <Text style={styles.text} testID="debit-status">{cur.status_label}</Text>
-            <Text style={styles.muted}>{cur.method === "prevsempre" ? "Desconto automático pelo Banco Mercantil (PrevSempre)" : `Boleto · ${cur.bank_name || "conta própria"}`}</Text>
+            <Text style={styles.muted}>{cur.method === "prevsempre" ? `Desconto automático pelo Banco Mercantil (PrevSempre) · ${p.disc}% de desconto nas parcelas` : `Boleto · ${cur.bank_name || "conta própria"}`}</Text>
           </View>
           {cur.method === "prevsempre" && cur.status !== "ativo" ? (
             <View style={styles.card}>
@@ -74,8 +76,8 @@ export default function Debit() {
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
           <Text style={styles.text}>Escolha como os honorários serão pagos quando o benefício começar a cair na sua conta.</Text>
 
-          <Option testID="debit-method-prevsempre" on={method === "prevsempre"} onPress={() => setMethod("prevsempre")} icon="bank-transfer" title="Desconto automático (recomendado)"
-            lines={["Conta grátis no Banco Mercantil, aberta pelo WhatsApp", "O valor é descontado sozinho, sem boletos", "Parceria PrevSempre"]} />
+          <Option testID="debit-method-prevsempre" on={method === "prevsempre"} onPress={() => setMethod("prevsempre")} icon="bank-transfer" title={`Desconto automático: ${p.disc}% mais barato`}
+            lines={[`Você ganha ${p.disc}% de desconto em todas as parcelas`, "Conta grátis no Banco Mercantil, aberta pelo WhatsApp", "O valor é descontado sozinho, sem boletos", "Parceria PrevSempre"]} />
           <Option testID="debit-method-boleto" on={method === "boleto"} onPress={() => setMethod("boleto")} icon="barcode" title="Pagar por boleto"
             lines={["Você recebe os boletos aqui no app", "Pode imprimir ou compartilhar"]} />
 

@@ -21,7 +21,8 @@ export function LegalOfferBubble({ delayMs = 60000 }: { delayMs?: number }) {
     const t = setTimeout(async () => {
       try {
         const a: any = await api("/adhesion");
-        if (alive && !a?.with_lawyer) { setGuided(!!a); setShow(true); }
+        const t: any = await api("/triage/latest").catch(() => null);
+        if (alive && !a?.with_lawyer && a?.plan !== "maternidade" && t?.recommended_benefit !== "salario_maternidade") { setGuided(!!a); setShow(true); }
       } catch { if (alive) setShow(true); }
     }, delayMs);
     return () => { alive = false; clearTimeout(t); };

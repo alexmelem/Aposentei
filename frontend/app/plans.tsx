@@ -1,21 +1,29 @@
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useLocalSearchParams } from "expo-router";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PaidPlans } from "@/src/components/PlanChooser";
 import { StoryVideo, PAYMENT_SCENES } from "@/src/components/StoryVideo";
+import { InstallmentSimulator } from "@/src/components/InstallmentSimulator";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { colors, fontSize, spacing } from "@/src/theme";
 
 /** Tela "Quero ajuda": só os planos pagos. */
 export default function Plans() {
   const insets = useSafeAreaInsets();
+  const { kind } = useLocalSearchParams<{ kind?: string }>();
+  const maternity = kind === "maternidade";
   return (
     <View style={styles.root}>
       <ScreenHeader title="Escolha sua ajuda" />
-      <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
         <StoryVideo scenes={PAYMENT_SCENES} testID="pay-video" variant="yellow" />
         <Text style={styles.lead}>Toque no plano para ver e confirmar.</Text>
-        <PaidPlans />
+        <PaidPlans maternity={maternity} />
+        {!maternity ? <InstallmentSimulator /> : null}
       </ScrollView>
+      </KeyboardAvoidingView>
     </View>
   );
 }

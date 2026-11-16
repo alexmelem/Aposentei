@@ -137,6 +137,7 @@ BENEFIT_INFO = {
     "aposentadoria_pcd": "Aposentadoria da Pessoa com Deficiência",
     "aposentadoria_professor": "Aposentadoria do Professor",
     "aposentadoria_rural": "Aposentadoria Rural (trabalhador rural)",
+    "salario_maternidade": "Salário-Maternidade",
 }
 
 # ---------------------------------------------------------------- Models
@@ -226,6 +227,7 @@ class AdhesionIn(BaseModel):
     with_lawyer: bool
     accepted: bool
     authorize_discount: bool = False
+    plan: Optional[str] = None  # "maternidade" para o plano do salário-maternidade
     notes: Optional[str] = None
 
 
@@ -449,6 +451,8 @@ def _recommend_benefit(a: dict) -> Optional[str]:
 
     if a.get("familiar_faleceu"):
         return "pensao_morte"
+    if a.get("gestante_ou_teve_filho") or a.get("adotou_crianca"):
+        return "salario_maternidade"
     if a.get("incapacidade_permanente") and a.get("trabalhou_com_carteira"):
         return "aposentadoria_invalidez"
     if a.get("trabalho_rural") and idade >= (55 if sexo == "F" else 60):
@@ -1928,16 +1932,23 @@ async def admin_bill_plan(user_id: str, req: Request, admin=Depends(require_admi
     try:
         b = await db.billings.find_one({"user_id": user_id}, {"_id": 0}) or {}
         billed = round(sum(float(p.get("value") or 0) for p in b.get("payments", [])), 2)
-        due = round(float(adh.get("price") or 0) - billed, 2)
+        price = float(adh.get("price") or 0)
+        dbt = await db.debit_auth.find_one({"user_id": user_id}, {"_id": 0, "method": 1, "status": 1})
+        pct = float((await _get_config()).get("debit_discount_pct") or 0) if dbt and dbt.get("method") == "prevsempre" and dbt.get("status") != "recusado" else 0
+        if pct:
+            price = round(price * (1 - pct / 100), 2)
+        due = round(price - billed, 2)
         if due <= 0:
             raise HTTPException(status_code=409, detail="ja_cobrado")
         n = int(adh.get("installments") or 12)
         part = round(due / n, 2)
         start = len(b.get("payments", []))
         cust = b.get("asaas_customer_id") or (await _asaas_customer(u) if _asaas_on() else None)
-        label = "Apoio jurídico" if adh.get("with_lawyer") else "Plano de Apoio do App"
+        label = "Apoio jurídico" if adh.get("with_lawyer") else "Apoio no Salário-Maternidade" if adh.get("plan") == "maternidade" else "Plano de Apoio do App"
         if billed > 0:
             label = "Mudança para o plano com apoio jurídico"
+        if pct:
+            label += f" (com {pct:g}% de desconto automático)"
         rows = []
         for i in range(n):
             v = part if i < n - 1 else round(due - part * (n - 1), 2)
@@ -2104,7 +2115,7 @@ QUIZ_PROMPT = (
     "Você está identificando qual benefício do INSS o cliente deve pedir. O cliente é idoso e tem baixa escolaridade. "
     "Faça UMA pergunta por vez, curta, que possa ser respondida SOMENTE com SIM ou NÃO. Nunca faça perguntas com 'ou' entre opções, nem perguntas abertas (quanto, qual, quando). Use palavras muito simples. "
     "Benefícios possíveis: auxilio_doenca, auxilio_acidente, aposentadoria_invalidez, bpc, pensao_morte, aposentadoria_idade, "
-    "aposentadoria_tempo, aposentadoria_especial, aposentadoria_pcd, aposentadoria_professor, aposentadoria_rural. "
+    "aposentadoria_tempo, aposentadoria_especial, aposentadoria_pcd, aposentadoria_professor, aposentadoria_rural, salario_maternidade (gravidez, parto, adoção ou guarda de criança). "
     "Quando uma foto de documento ajudar muito a confirmar (ex.: laudo médico, certidão de óbito, carteira de trabalho, CNIS, comprovante de deficiência), "
     "peça a foto. Peça no máximo 2 fotos. Depois de no máximo 10 perguntas, dê o resultado.\n"
     "Responda SOMENTE com JSON válido, sem markdown, em um destes formatos:\n"
@@ -2360,6 +2371,9 @@ DEFAULT_CONFIG = {
     "price_lawyer": 6000,
     "price_upgrade": 3000,
     "installments": 12,
+    "debit_discount_pct": 10,
+    "price_maternity": 1621,  # 1 salário mínimo (2026)
+    "maternity_installments": 1,
     "welcome_title": "Falar com o atendente",
     "welcome_text": "Toque, fale o que está acontecendo e nós te ajudamos",
     "support_phone": "",
@@ -2412,7 +2426,7 @@ async def admin_update_config(body: dict, admin=Depends(require_admin)):
     allowed = {k: v for k, v in body.items() if k in DEFAULT_CONFIG}
     if "ai_provider" in allowed and allowed["ai_provider"] not in ("claude", "gpt"):
         raise HTTPException(status_code=400, detail="ai_provider_invalido")
-    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60)):
+    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60)):
         if k in allowed:
             try:
                 allowed[k] = round(float(str(allowed[k]).replace(",", ".")), 2) if k != "installments" else int(allowed[k])
@@ -3002,6 +3016,33 @@ async def _notify(user_id: str, title: str, body: str, kind: str = "info"):
     await db.notifications.insert_one({"notification_id": f"ntf_{uuid.uuid4().hex[:10]}", "user_id": user_id, "title": title, "body": body, "kind": kind, "read": False, "created_at": now_utc()})
 
 
+async def _send_upgrade_offer(user_id: str, status: str):
+    """INSS pediu documentos ou negou: oferece o Apoio Jurídico (uma vez por situação) a quem ainda não tem advogado."""
+    adh = await db.adhesions.find_one({"user_id": user_id}, {"_id": 0, "with_lawyer": 1, "plan": 1})
+    t = await db.triages.find_one({"user_id": user_id}, {"_id": 0, "recommended_benefit": 1}, sort=[("created_at", DESCENDING)])
+    if (adh and (adh.get("with_lawyer") or adh.get("plan") == "maternidade")) or (t or {}).get("recommended_benefit") == "salario_maternidade":
+        return
+    r = await db.cases.update_one({"user_id": user_id, "offers_sent": {"$ne": status}}, {"$addToSet": {"offers_sent": status}})
+    if not r.modified_count:
+        return
+    cfg = await _get_config()
+    n = int(cfg.get("installments") or 12)
+    price = float(cfg["price_upgrade"] if adh else cfg["price_lawyer"])
+    offer = f"{'+ ' if adh else ''}{n}x de {_brl(price / n)}"
+    why = "O INSS pediu mais documentos." if status == "exigencia" else "O INSS negou o seu pedido, mas ainda dá para recorrer."
+    body = f"{why} Com o Apoio Jurídico, um advogado cuida de tudo para você, do INSS até a Justiça, por {offer}. E você só paga se o benefício sair."
+    await _notify(user_id, "Um advogado pode te ajudar agora", body, "offer")
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "email": 1, "name": 1})
+    if u and u.get("email"):
+        with suppress(Exception):
+            await send_email(to=u["email"], subject="INSS Fácil: um advogado pode te ajudar agora",
+                             html=f"<table role='presentation' width='100%'><tr><td style='padding:24px;font-family:Arial,sans-serif;color:#111318;font-size:17px'>"
+                                  f"<h2 style='color:#1F5FD6'>Não desanime, {_esc(u.get('name') or '')}!</h2><p>{_esc(why)}</p>"
+                                  f"<p>Com o <b>Apoio Jurídico</b>, nossa equipe jurídica analisa seus documentos e acompanha você do INSS até a Justiça, se for preciso.</p>"
+                                  f"<p style='font-size:20px'><b>{_esc(offer)}</b> — só paga se o benefício for concedido.</p>"
+                                  "<p>Para contratar, abra o app INSS Fácil e toque em <b>Quero ajuda</b>.</p><p>Equipe INSS Fácil</p></td></tr></table>")
+
+
 @api.post("/admin/clients/{user_id}/case-update")
 async def admin_case_update(user_id: str, body: CaseUpdateIn, admin=Depends(require_admin)):
     if body.status not in CASE_STATUS:
@@ -3012,6 +3053,8 @@ async def admin_case_update(user_id: str, body: CaseUpdateIn, admin=Depends(requ
     entry = {"status": body.status, "label": CASE_STATUS[body.status], "text": body.text.strip(), "at": now_utc(), "by": admin["email"]}
     await db.cases.update_one({"user_id": user_id}, {"$set": upd, "$push": {"updates": entry}}, upsert=True)
     granted = body.status == "deferido"
+    if body.status in ("exigencia", "indeferido"):
+        await _send_upgrade_offer(user_id, body.status)
     msg = body.text.strip() or ("Parabéns! O INSS aprovou o seu benefício. Assim que o pagamento aparecer no Meu INSS, avisaremos sobre os próximos passos." if granted else "O andamento do seu pedido foi atualizado.")
     await _notify(user_id, "🎉 Benefício aprovado!" if granted else CASE_STATUS[body.status], msg, "granted" if granted else "case")
     if granted:
@@ -3328,6 +3371,12 @@ async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
     cfg = await _get_config()
     n = int(cfg["installments"])
     prev = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
+    maternity = body.plan == "maternidade"
+    if prev and (maternity or prev.get("plan") == "maternidade"):
+        return _adh_out(prev)
+    if maternity:
+        body.with_lawyer = False
+        n = int(cfg.get("maternity_installments") or 1)
     if prev and prev.get("with_lawyer") and not body.with_lawyer:
         raise HTTPException(status_code=400, detail="ja_no_plano_completo")
     upgraded = bool(prev and not prev.get("with_lawyer") and body.with_lawyer)
@@ -3335,13 +3384,15 @@ async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
         return _adh_out(prev)
     if upgraded:
         price = round(float(prev.get("price") or cfg["price_self"]) + float(cfg["price_upgrade"]), 2)
+    elif maternity:
+        price = float(cfg.get("price_maternity") or 1621)
     else:
         price = float(cfg["price_lawyer"] if body.with_lawyer else cfg["price_self"])
     doc = {
         "adhesion_id": f"adh_{uuid.uuid4().hex[:12]}",
         "user_id": user["user_id"],
         "with_lawyer": body.with_lawyer,
-        "plan": "juridico" if body.with_lawyer else "guiado",
+        "plan": "maternidade" if maternity else "juridico" if body.with_lawyer else "guiado",
         "price": price,
         "installments": n,
         "installment_value": round(price / n, 2),
@@ -3467,7 +3518,7 @@ async def voice_analyze(body: VoiceAnalyzeIn, user=Depends(get_user)):
         "Você é especialista em INSS. Identifique de qual benefício o cliente provavelmente precisa, "
         "entre: auxilio_doenca, auxilio_acidente, aposentadoria_invalidez, bpc, pensao_morte, "
         "aposentadoria_idade, aposentadoria_tempo, aposentadoria_especial, aposentadoria_pcd, "
-        "aposentadoria_professor, aposentadoria_rural, ou indefinido.\n\n"
+        "aposentadoria_professor, aposentadoria_rural, salario_maternidade, ou indefinido.\n\n"
         "Responda APENAS em JSON válido (sem markdown), com as chaves:\n"
         "{\n"
         '  "benefit_key": "<chave>",\n'

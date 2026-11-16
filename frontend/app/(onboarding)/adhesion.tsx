@@ -7,7 +7,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
-import { plans, useConfig } from "@/src/utils/config";
+import { planName, plans, useConfig } from "@/src/utils/config";
 
 export default function Adhesion() {
   const insets = useSafeAreaInsets();
@@ -28,7 +28,7 @@ export default function Adhesion() {
   useEffect(() => {
     api("/adhesion").then((a: any) => {
       setCurrent(a);
-      if (a && !(lawyerParam === "1" && !a.with_lawyer)) { setDone(a); setWithLawyer(a.with_lawyer); setAgree(true); setAuthDiscount(true); }
+      if (a && !(lawyerParam === "1" && !a.with_lawyer && a.plan !== "maternidade")) { setDone(a); setWithLawyer(a.with_lawyer); setAgree(true); setAuthDiscount(true); }
       else if (lawyerParam === "1") setWithLawyer(true);
       else if (lawyerParam === "0") setWithLawyer(false);
     }).catch(() => {});
@@ -95,12 +95,12 @@ export default function Adhesion() {
                 <Text style={styles.checkText}>Agora informe seu login e senha do Meu INSS para acompanharmos seu pedido. Toque aqui.</Text>
               </Pressable>
             ) : null}
-            <Text style={styles.doneText}>{done.with_lawyer ? "Apoio Jurídico Completo" : "Plano de Apoio do App"} confirmado!</Text>
-            <Text style={styles.exText}>Parcelas: {done.installments}x de {Number(done.installment_value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} — só depois da concessão.</Text>
+            <Text style={styles.doneText}>{planName(done)} confirmado!</Text>
+            <Text style={styles.exText}>{done.installments > 1 ? `Parcelas: ${done.installments}x de` : "Pagamento único de"} {Number(done.installment_value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} — só depois da concessão.</Text>
             {done.with_lawyer ? <PrimaryButton testID="adhesion-schedule" title="Escolher data da reunião com advogado" onPress={() => router.push({ pathname: "/help", params: { step: "Apoio jurídico contratado" } })} /> : null}
             <PrimaryButton testID="adhesion-go-sign" title="Assinar procuração e documentos" variant="secondary" onPress={() => router.push("/sign")} />
             <PrimaryButton testID="adhesion-next-docs" title="Enviar documentos" variant="outline" onPress={() => router.replace("/documents")} />
-            {!done.with_lawyer ? (
+            {!done.with_lawyer && done.plan !== "maternidade" ? (
               <PrimaryButton testID="adhesion-upgrade-lawyer" title={`Migrar para Apoio Jurídico (+ ${p.n}x de ${p.upgrade})`} variant="outline"
                 onPress={() => { setDone(null); setWithLawyer(true); setAgree(false); setAuthDiscount(false); }} />
             ) : null}

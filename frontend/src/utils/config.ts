@@ -5,6 +5,9 @@ export type AppConfig = {
   price_self: number;
   price_lawyer: number;
   price_upgrade: number;
+  debit_discount_pct?: number;
+  price_maternity?: number;
+  maternity_installments?: number;
   installments: number;
   welcome_title: string;
   welcome_text: string;
@@ -36,7 +39,15 @@ export function plans(cfg: AppConfig | null) {
     self: brl((cfg?.price_self ?? 2500) / n),
     lawyer: brl((cfg?.price_lawyer ?? 6000) / n),
     upgrade: brl((cfg?.price_upgrade ?? 3000) / n),
+    disc: cfg?.debit_discount_pct ?? 10,
+    maternity: brl(cfg?.price_maternity ?? 1621),
+    mn: cfg?.maternity_installments ?? 1,
   };
+}
+
+/** Nome do plano contratado. */
+export function planName(a: any) {
+  return a?.plan === "maternidade" ? "Apoio no Salário-Maternidade" : a?.with_lawyer ? "Apoio Jurídico Completo" : "Plano de Apoio do App";
 }
 
 export function useConfig(): AppConfig | null {

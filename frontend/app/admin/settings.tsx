@@ -84,6 +84,9 @@ export default function AdminSettings() {
                 <Row label="Plano de Apoio do App — valor total (R$)" testID="cfg-price-self" value={String(cfg.price_self ?? "")} onChange={(v) => set("price_self", v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Plano apoio jurídico — valor total (R$)" testID="cfg-price-lawyer" value={String(cfg.price_lawyer ?? "")} onChange={(v) => set("price_lawyer", v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Mudança Apoio do App → Jurídico (R$)" testID="cfg-price-upgrade" value={String(cfg.price_upgrade ?? "")} onChange={(v) => set("price_upgrade", v.replace(/[^\d.,]/g, ""))} numeric />
+                <Row label="Salário-Maternidade — valor (R$)" testID="cfg-price-maternity" value={String(cfg.price_maternity ?? 1621)} onChange={(v) => set("price_maternity", v.replace(/[^\d.,]/g, ""))} numeric />
+                <Row label="Salário-Maternidade — nº de parcelas" testID="cfg-maternity-installments" value={String(cfg.maternity_installments ?? 1)} onChange={(v) => set("maternity_installments", v.replace(/[^\d]/g, ""))} numeric />
+                <Row label="Desconto no débito automático (%)" testID="cfg-debit-discount" value={String(cfg.debit_discount_pct ?? 10)} onChange={(v) => set("debit_discount_pct", v.replace(/[^\d]/g, ""))} numeric />
                 <Row label="Número de parcelas" testID="cfg-installments" value={String(cfg.installments)} onChange={(v) => set("installments", v.replace(/\D/g, ""))} numeric />
                 <Row label="Link do vídeo 'Como funciona' (YouTube, opcional)" testID="cfg-video-url" value={(cfg as any).process_video_url || ""} onChange={(v) => set("process_video_url" as any, v.trim())} />
               </View>
