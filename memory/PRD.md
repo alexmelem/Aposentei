@@ -132,3 +132,11 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Simulador de parcelas (InstallmentSimulator) na tela /plans: valor do benefício → parcela, % do benefício, quanto sobra, valor com desconto automático.
 - Oferta de Apoio Jurídico: ao mudar o caso para "exigencia" ou "indeferido", quem não tem advogado recebe aviso no app + e-mail (1 vez por situação; preço de mudança para quem tem Plano de Apoio do App, preço cheio para quem não tem plano).
 - Salário-Maternidade: novo benefício (salario_maternidade) no catálogo, na triagem e nas IAs. Quando a análise indica esse benefício, aparecem só 2 opções: "Faça você mesmo" e balão amarelo "Quero ajuda no Salário-Maternidade" → /plans?kind=maternidade com um único plano (1 salário mínimo = R$ 1.621, pagamento único; config price_maternity / maternity_installments em Ajustes). Sem simulador, sem Apoio Jurídico/upgrade e sem ofertas de migração. Testado (tests/maternity_check.py).
+- Mostrar senha: PasswordInput (olho) em login, cadastro, admin-login e gov.br.
+- Admin > cliente > Andamento: novos status "Avaliação social marcada"; para perícia/avaliação aparecem campos Data/hora e Local → aviso no app + e-mail. Resultado (deferido/indeferido) também envia e-mail.
+- Indeferido: oferta de Apoio Jurídico (inclusive Salário-Maternidade) com pagamento complementar = preço do Apoio Jurídico do benefício − valor já contratado. GET /api/plan-options centraliza preços por benefício, flag denied e upgrade {label, allowed}.
+- Auxílio-Doença: Apoio do App = 1 salário mínimo (R$ 1.621, parcela única); Apoio Jurídico = 2 salários mínimos (R$ 3.242 em 2x). Configs price_ad_self, price_ad_lawyer, ad_lawyer_installments. Simulador oculto.
+- Contrato de Adesão — Termos Gerais (contrato_adesao) gerado em toda contratação paga junto com os demais documentos, assinado com selfie.
+- Salário-Maternidade: lista de documentos própria (certidão de nascimento/guarda/adoção, RG, CPF, carteira/CNIS, comprovante de residência, atestado).
+- Lembrete do desconto: quem escolheu boleto recebe aviso + e-mail "Pague 10% menos" a cada 30 dias (até 3x).
+- Testado: tests/iter_ad_case_contract_check.py.

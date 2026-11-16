@@ -9,6 +9,7 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
 import { HelpButton } from "@/src/components/HelpButton";
 import { LegalOfferBubble } from "@/src/components/LegalOfferBubble";
+import { PasswordInput } from "@/src/components/PasswordInput";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
@@ -67,7 +68,7 @@ export default function GovAccount() {
           <Text style={styles.label}>CPF (login do gov.br)</Text>
           <TextInput testID="gov-login" style={styles.input} value={login} onChangeText={(v) => { setLogin(v); setError(null); }} keyboardType="number-pad" placeholder="000.000.000-00" placeholderTextColor={colors.muted} />
           <Text style={styles.label}>Senha do gov.br</Text>
-          <TextInput testID="gov-password" style={styles.input} value={password} onChangeText={(v) => { setPassword(v); setError(null); }} secureTextEntry placeholder="Sua senha" placeholderTextColor={colors.muted} />
+          <PasswordInput testID="gov-password" style={styles.input} value={password} onChangeText={(v) => { setPassword(v); setError(null); }} placeholder="Sua senha" placeholderTextColor={colors.muted} />
           <Text style={styles.label}>Sua conta pede um código no celular para entrar? (verificação em duas etapas)</Text>
           <View style={styles.row}>
             {[{ v: true, l: "Sim" }, { v: false, l: "Não" }].map((o) => (

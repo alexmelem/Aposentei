@@ -15,7 +15,7 @@ import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { useAuth } from "@/src/utils/auth";
 
-const NAMES: Record<string, string> = { procuracao: "Procuração", termo_representacao: "Termo de Representação", declaracao: "Declaração de contratação", autorizacao_desconto: "Autorização de débito (PrevSempre)" };
+const NAMES: Record<string, string> = { procuracao: "Procuração", termo_representacao: "Termo de Representação", declaracao: "Declaração de contratação", autorizacao_desconto: "Autorização de débito (PrevSempre)", contrato_adesao: "Contrato de adesão (Termos Gerais)" };
 
 export default function Sign() {
   const insets = useSafeAreaInsets();

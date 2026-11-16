@@ -7,6 +7,7 @@ import * as WebBrowser from "expo-web-browser";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { Logo } from "@/src/components/Logo";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { PasswordInput } from "@/src/components/PasswordInput";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
 import { api, API_URL } from "@/src/utils/api";
@@ -91,7 +92,7 @@ export default function LoginScreen() {
         </View>
         <View style={styles.field}>
           <Text style={styles.label}>Senha</Text>
-          <TextInput testID="login-password" style={styles.input} value={password} onChangeText={setPassword} secureTextEntry placeholder="Sua senha" placeholderTextColor={colors.muted} />
+          <PasswordInput testID="login-password" style={styles.input} value={password} onChangeText={setPassword} placeholder="Sua senha" placeholderTextColor={colors.muted} />
         </View>
 
         {error ? <Text style={styles.error} testID="login-error">{error}</Text> : null}

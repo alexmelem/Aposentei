@@ -5,6 +5,7 @@ import { useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { Logo } from "@/src/components/Logo";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { PasswordInput } from "@/src/components/PasswordInput";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
 import { api } from "@/src/utils/api";
@@ -51,7 +52,7 @@ export default function SignupScreen() {
         <View style={styles.field}><Text style={styles.label}>E-mail</Text>
           <TextInput testID="signup-email" style={styles.input} value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" placeholder="voce@exemplo.com" placeholderTextColor={colors.muted} /></View>
         <View style={styles.field}><Text style={styles.label}>Senha (6+ letras)</Text>
-          <TextInput testID="signup-password" style={styles.input} value={password} onChangeText={setPassword} secureTextEntry placeholder="Sua senha" placeholderTextColor={colors.muted} /></View>
+          <PasswordInput testID="signup-password" style={styles.input} value={password} onChangeText={setPassword} placeholder="Sua senha" placeholderTextColor={colors.muted} /></View>
         {error ? <Text style={styles.error} testID="signup-error">{error}</Text> : null}
         <PrimaryButton testID="signup-submit" title="Criar conta" onPress={submit} loading={loading} />
       </ScrollView>

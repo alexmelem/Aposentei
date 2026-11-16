@@ -40,15 +40,19 @@ export default function AdminClient() {
   };
   const [caseText, setCaseText] = useState("");
   const [protocolo, setProtocolo] = useState("");
-  useFocusEffect(useCallback(() => { api<any>(`/admin/clients/${id}/case`).then((c) => { setCaseInfo(c); setProtocolo(c.case?.protocolo || ""); }).catch(() => {}); }, [id]));
+  const [caseWhen, setCaseWhen] = useState("");
+  const [caseMsg, setCaseMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [casePlace, setCasePlace] = useState("");
+  useFocusEffect(useCallback(() => { api<any>(`/admin/clients/${id}/case`).then((c) => { setCaseInfo(c); setProtocolo(c.case?.protocolo || ""); setCaseStatus((s) => s ?? c.case?.status ?? null); }).catch(() => {}); }, [id]));
   const saveCase = async () => {
     if (!caseStatus) return;
-    setBusy(true); setMsg(null);
+    setBusy(true); setCaseMsg(null);
     try {
-      await api(`/admin/clients/${id}/case-update`, { method: "POST", body: JSON.stringify({ status: caseStatus, text: caseText, protocolo }) });
-      setMsg({ ok: true, text: "Andamento atualizado. Cliente avisado." }); setCaseText("");
+      await api(`/admin/clients/${id}/case-update`, { method: "POST", body: JSON.stringify({ status: caseStatus, text: caseText, protocolo, when: caseWhen || undefined, place: casePlace || undefined }) });
+      const mail = ["deferido", "indeferido", "pericia_agendada", "avaliacao_social_agendada"].includes(caseStatus);
+      setCaseMsg({ ok: true, text: mail ? "Andamento atualizado. Cliente avisado no app e por e-mail." : "Andamento atualizado. Cliente avisado no app." }); setCaseText(""); setCaseWhen(""); setCasePlace("");
       setCaseInfo(await api(`/admin/clients/${id}/case`));
-    } catch { setMsg({ ok: false, text: "Erro ao atualizar andamento." }); } finally { setBusy(false); }
+    } catch { setCaseMsg({ ok: false, text: "Erro ao atualizar andamento." }); } finally { setBusy(false); }
   };
 
   const showGov = async () => {
@@ -122,8 +126,15 @@ export default function AdminClient() {
               ))}
             </View>
             <TextInput testID="admin-case-protocolo" style={styles.input} value={protocolo} onChangeText={setProtocolo} placeholder="Nº do protocolo no INSS (opcional)" placeholderTextColor={colors.muted} />
+            {caseStatus === "pericia_agendada" || caseStatus === "avaliacao_social_agendada" ? (
+              <>
+                <TextInput testID="admin-case-when" style={styles.input} value={caseWhen} onChangeText={setCaseWhen} placeholder="Data e hora (ex.: 25/11 às 9h)" placeholderTextColor={colors.muted} />
+                <TextInput testID="admin-case-place" style={styles.input} value={casePlace} onChangeText={setCasePlace} placeholder="Local (agência do INSS e endereço)" placeholderTextColor={colors.muted} />
+              </>
+            ) : null}
             <TextInput testID="admin-case-text" style={[styles.input, { minHeight: 80, textAlignVertical: "top", paddingTop: 8 }]} multiline value={caseText} onChangeText={setCaseText} placeholder="Mensagem simples para o cliente" placeholderTextColor={colors.muted} />
             <PrimaryButton testID="admin-case-save" title="Atualizar e avisar cliente" onPress={saveCase} loading={busy} disabled={!caseStatus} />
+            {caseMsg ? <Text testID="admin-case-msg" style={{ fontSize: 16, fontWeight: "700", color: caseMsg.ok ? colors.success : colors.error }}>{caseMsg.text}</Text> : null}
           </View>
 
           <View style={styles.card}>

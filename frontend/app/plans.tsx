@@ -1,6 +1,8 @@
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams } from "expo-router";
+import { useEffect, useState } from "react";
+import { api } from "@/src/utils/api";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PaidPlans } from "@/src/components/PlanChooser";
 import { StoryVideo, PAYMENT_SCENES } from "@/src/components/StoryVideo";
@@ -13,6 +15,8 @@ export default function Plans() {
   const insets = useSafeAreaInsets();
   const { kind } = useLocalSearchParams<{ kind?: string }>();
   const maternity = kind === "maternidade";
+  const [fixed, setFixed] = useState(false);
+  useEffect(() => { api<any>("/plan-options").then((o) => setFixed(o?.benefit === "auxilio_doenca")).catch(() => {}); }, []);
   return (
     <View style={styles.root}>
       <ScreenHeader title="Escolha sua ajuda" />
@@ -21,7 +25,7 @@ export default function Plans() {
         <StoryVideo scenes={PAYMENT_SCENES} testID="pay-video" variant="yellow" />
         <Text style={styles.lead}>Toque no plano para ver e confirmar.</Text>
         <PaidPlans maternity={maternity} />
-        {!maternity ? <InstallmentSimulator /> : null}
+        {!maternity && !fixed ? <InstallmentSimulator /> : null}
       </ScrollView>
       </KeyboardAvoidingView>
     </View>

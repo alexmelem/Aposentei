@@ -2374,6 +2374,9 @@ DEFAULT_CONFIG = {
     "debit_discount_pct": 10,
     "price_maternity": 1621,  # 1 salário mínimo (2026)
     "maternity_installments": 1,
+    "price_ad_self": 1621,  # auxílio-doença: Apoio do App = 1 salário mínimo, parcela única
+    "price_ad_lawyer": 3242,  # auxílio-doença: Apoio Jurídico = 2 salários mínimos
+    "ad_lawyer_installments": 2,
     "welcome_title": "Falar com o atendente",
     "welcome_text": "Toque, fale o que está acontecendo e nós te ajudamos",
     "support_phone": "",
@@ -2426,7 +2429,7 @@ async def admin_update_config(body: dict, admin=Depends(require_admin)):
     allowed = {k: v for k, v in body.items() if k in DEFAULT_CONFIG}
     if "ai_provider" in allowed and allowed["ai_provider"] not in ("claude", "gpt"):
         raise HTTPException(status_code=400, detail="ai_provider_invalido")
-    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60)):
+    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60)):
         if k in allowed:
             try:
                 allowed[k] = round(float(str(allowed[k]).replace(",", ".")), 2) if k != "installments" else int(allowed[k])
@@ -2760,6 +2763,34 @@ def _prevsempre_text(u: dict, cfg: dict, outorgante: str, city_date: str, with_l
 
 
 def _legal_texts(u: dict, cfg: dict, benefit: str, with_lawyer: bool = True) -> list:
+    return _legal_texts_base(u, cfg, benefit, with_lawyer) + [_contract_text(u, cfg, benefit, with_lawyer)]
+
+
+def _contract_text(u: dict, cfg: dict, benefit: str, with_lawyer: bool) -> tuple:
+    empresa = cfg.get("office_name") or "INSS Fácil"
+    plano = {"maternidade": "Apoio no Salário-Maternidade", "juridico": "Apoio Jurídico Completo"}.get(cfg.get("_plan") or "", "Apoio Jurídico Completo" if with_lawyer else "Plano de Apoio do App")
+    price, n = float(cfg.get("_price") or 0), int(cfg.get("_n") or 1)
+    pay = f"{_brl(price)} em pagamento único" if n == 1 else f"{_brl(price)} em {n} parcelas mensais de {_brl(price / n)}"
+    city_date = f"{_blank(u.get('cidade'), 20)}, {datetime.now(TZ).strftime('%d/%m/%Y')}"
+    return ("contrato_adesao", "CONTRATO DE ADESÃO — TERMOS GERAIS", [
+        f"CONTRATANTE: {_blank(u.get('name'))}, CPF {_fmt_cpf(u.get('cpf'))}, residente em {_blank(u.get('endereco'), 40)}.",
+        f"CONTRATADA: {empresa}" + (f", representada por {cfg['office_lawyer_name']} ({cfg.get('office_oab') or 'OAB'})" if cfg.get("office_lawyer_name") else "") + ".",
+        f"1. OBJETO. Prestação de serviço de apoio ao requerimento de {benefit} junto ao INSS, no plano {plano}"
+        + (", incluindo análise jurídica, acompanhamento do processo administrativo, recurso ao CRPS e, se necessário, ação judicial." if with_lawyer else ", com orientação passo a passo, conferência de documentos, protocolo do pedido pela equipe e acompanhamento no Meu INSS."),
+        "2. ANÁLISE PRELIMINAR. A análise feita no aplicativo é preliminar e não garante a concessão. Quem decide é o INSS (ou a Justiça). Documentos adicionais podem ser solicitados a qualquer momento.",
+        f"3. PREÇO E PAGAMENTO. Valor de {pay}, devido SOMENTE se o benefício for concedido. A cobrança começa após a concessão, por boleto, PIX ou desconto automático autorizado no benefício.",
+        "4. BENEFÍCIO NEGADO. Se o INSS negar o benefício, o(a) CONTRATANTE fica isento(a) de qualquer pagamento referente a este plano. A contratação posterior do Apoio Jurídico para recurso é opcional e cobra apenas a diferença entre os planos.",
+        f"5. DESCONTO AUTOMÁTICO. Ao autorizar o débito automático no benefício, o(a) CONTRATANTE recebe {cfg.get('debit_discount_pct', 10)}% de desconto sobre o valor das parcelas.",
+        "6. OBRIGAÇÕES DO(A) CONTRATANTE. Fornecer informações verdadeiras e documentos legíveis, comparecer a perícias e avaliações marcadas e manter seus dados de contato atualizados.",
+        "7. OBRIGAÇÕES DA CONTRATADA. Atuar com diligência, sigilo e respeito à LGPD (Lei 13.709/2018), usando os dados apenas para este serviço, e manter o(a) CONTRATANTE informado(a) sobre o andamento.",
+        "8. DESISTÊNCIA. O(A) CONTRATANTE pode desistir em até 7 dias da contratação, sem custo (art. 49 do CDC). Após o protocolo, a desistência não gera cobrança se o benefício não tiver sido concedido.",
+        "9. ASSINATURA ELETRÔNICA. As partes reconhecem a validade da assinatura eletrônica com selfie feita no aplicativo (MP 2.200-2/2001 e Lei 14.063/2020).",
+        "10. FORO. Fica eleito o foro do domicílio do(a) CONTRATANTE.",
+        city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Contratante",
+    ])
+
+
+def _legal_texts_base(u: dict, cfg: dict, benefit: str, with_lawyer: bool = True) -> list:
     city_date = f"{_blank(u.get('cidade'), 20)}, {datetime.now(TZ).strftime('%d/%m/%Y')}"
     outorgante = (f"{_blank(u.get('name'))}, {_blank(u.get('nacionalidade') or 'brasileiro(a)', 12)}, {_blank(u.get('estado_civil'), 12)}, "
                   f"{_blank(u.get('profissao'), 15)}, portador(a) do RG nº {_blank(u.get('rg'), 12)}, inscrito(a) no CPF sob o nº {_fmt_cpf(u.get('cpf'))}, "
@@ -2838,8 +2869,9 @@ def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None) -> byt
 
 async def _generate_legal_docs(user: dict) -> list:
     cfg = await _get_config()
-    _adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0, "price": 1, "with_lawyer": 1}, sort=[("accepted_at", DESCENDING)])
+    _adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0, "price": 1, "with_lawyer": 1, "installments": 1, "plan": 1}, sort=[("accepted_at", DESCENDING)])
     cfg["_price"] = (_adh or {}).get("price")
+    cfg["_n"], cfg["_plan"] = (_adh or {}).get("installments"), (_adh or {}).get("plan")
     with_lawyer = bool((_adh or {}).get("with_lawyer"))
     t = await db.triages.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)])
     benefit = BENEFIT_INFO.get((t or {}).get("recommended_benefit") or "", "benefício previdenciário ou assistencial")
@@ -3000,6 +3032,7 @@ CASE_STATUS = {
     "em_analise": "INSS está analisando",
     "exigencia": "INSS pediu mais documentos",
     "pericia_agendada": "Perícia marcada",
+    "avaliacao_social_agendada": "Avaliação social marcada",
     "deferido": "Benefício aprovado",
     "indeferido": "Benefício negado (vamos avaliar recurso)",
     "recurso": "Recurso em andamento",
@@ -3010,6 +3043,8 @@ class CaseUpdateIn(BaseModel):
     status: str
     text: str = ""
     protocolo: Optional[str] = None
+    when: Optional[str] = None  # data e hora (texto livre, ex.: 25/11 às 9h)
+    place: Optional[str] = None  # local da perícia/avaliação
 
 
 async def _notify(user_id: str, title: str, body: str, kind: str = "info"):
@@ -3018,17 +3053,23 @@ async def _notify(user_id: str, title: str, body: str, kind: str = "info"):
 
 async def _send_upgrade_offer(user_id: str, status: str):
     """INSS pediu documentos ou negou: oferece o Apoio Jurídico (uma vez por situação) a quem ainda não tem advogado."""
-    adh = await db.adhesions.find_one({"user_id": user_id}, {"_id": 0, "with_lawyer": 1, "plan": 1})
+    adh = await db.adhesions.find_one({"user_id": user_id}, {"_id": 0, "with_lawyer": 1, "plan": 1, "price": 1}, sort=[("accepted_at", DESCENDING)])
     t = await db.triages.find_one({"user_id": user_id}, {"_id": 0, "recommended_benefit": 1}, sort=[("created_at", DESCENDING)])
-    if (adh and (adh.get("with_lawyer") or adh.get("plan") == "maternidade")) or (t or {}).get("recommended_benefit") == "salario_maternidade":
+    is_mat = (adh or {}).get("plan") == "maternidade" or (t or {}).get("recommended_benefit") == "salario_maternidade"
+    if (adh and adh.get("with_lawyer")) or (is_mat and status != "indeferido"):
         return
     r = await db.cases.update_one({"user_id": user_id, "offers_sent": {"$ne": status}}, {"$addToSet": {"offers_sent": status}})
     if not r.modified_count:
         return
     cfg = await _get_config()
-    n = int(cfg.get("installments") or 12)
-    price = float(cfg["price_upgrade"] if adh else cfg["price_lawyer"])
-    offer = f"{'+ ' if adh else ''}{n}x de {_brl(price / n)}"
+    full, n = _plan_terms(cfg, (t or {}).get("recommended_benefit") or "", True)
+    if adh and status == "indeferido":
+        price = max(0.0, full - float(adh.get("price") or 0))
+    elif adh:
+        price, n = float(cfg["price_upgrade"]), int(cfg["installments"])
+    else:
+        price = full
+    offer = (f"+ {_brl(price)} (complemento)" if n == 1 else f"+ {n}x de {_brl(price / n)} (complemento)") if adh else (f"{_brl(price)}" if n == 1 else f"{n}x de {_brl(price / n)}")
     why = "O INSS pediu mais documentos." if status == "exigencia" else "O INSS negou o seu pedido, mas ainda dá para recorrer."
     body = f"{why} Com o Apoio Jurídico, um advogado cuida de tudo para você, do INSS até a Justiça, por {offer}. E você só paga se o benefício sair."
     await _notify(user_id, "Um advogado pode te ajudar agora", body, "offer")
@@ -3051,20 +3092,33 @@ async def admin_case_update(user_id: str, body: CaseUpdateIn, admin=Depends(requ
     if body.protocolo is not None:
         upd["protocolo"] = body.protocolo.strip()
     entry = {"status": body.status, "label": CASE_STATUS[body.status], "text": body.text.strip(), "at": now_utc(), "by": admin["email"]}
+    sched = body.status in ("pericia_agendada", "avaliacao_social_agendada")
+    if sched and (body.when or body.place):
+        entry["when"], entry["place"] = (body.when or "").strip(), (body.place or "").strip()
+        upd["next_appointment"] = {"type": body.status, "when": entry["when"], "place": entry["place"]}
+    elif not sched:
+        upd["next_appointment"] = None
     await db.cases.update_one({"user_id": user_id}, {"$set": upd, "$push": {"updates": entry}}, upsert=True)
     granted = body.status == "deferido"
     if body.status in ("exigencia", "indeferido"):
         await _send_upgrade_offer(user_id, body.status)
-    msg = body.text.strip() or ("Parabéns! O INSS aprovou o seu benefício. Assim que o pagamento aparecer no Meu INSS, avisaremos sobre os próximos passos." if granted else "O andamento do seu pedido foi atualizado.")
+    what = "perícia médica" if body.status == "pericia_agendada" else "avaliação social"
+    default = {
+        "deferido": "Parabéns! O INSS aprovou o seu benefício. Assim que o pagamento aparecer no Meu INSS, avisaremos sobre os próximos passos.",
+        "indeferido": "O INSS negou o seu pedido. Não desanime: ainda é possível recorrer, e nossa equipe jurídica pode cuidar disso para você.",
+    }.get(body.status) or (f"Sua {what} foi marcada" + (f" para {body.when.strip()}" if body.when else "") + (f", em {body.place.strip()}" if body.place else "") + ". Leve documento com foto e todos os laudos e exames." if sched else "O andamento do seu pedido foi atualizado.")
+    msg = body.text.strip() or default
     await _notify(user_id, "🎉 Benefício aprovado!" if granted else CASE_STATUS[body.status], msg, "granted" if granted else "case")
-    if granted:
+    if granted or sched or body.status == "indeferido":
         u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "email": 1, "name": 1})
         if u:
-            html = (f"<table role='presentation' width='100%'><tr><td style='padding:24px;font-family:Arial,sans-serif;color:#13233F;font-size:17px'>"
-                    f"<h2 style='color:#1F7A4D'>Seu benefício foi aprovado!</h2><p>Olá, {_esc(u.get('name') or '')}.</p><p>{_esc(msg)}</p>"
+            head = "Seu benefício foi aprovado!" if granted else "Resultado do seu pedido" if body.status == "indeferido" else f"Sua {what} foi marcada"
+            extra = "".join(f"<p><b>{k}:</b> {_esc(v.strip())}</p>" for k, v in (("Quando", body.when or ""), ("Onde", body.place or "")) if sched and v.strip())
+            html = (f"<table role='presentation' width='100%'><tr><td style='padding:24px;font-family:Arial,sans-serif;color:#111318;font-size:17px'>"
+                    f"<h2 style='color:#1F5FD6'>{_esc(head)}</h2><p>Olá, {_esc(u.get('name') or '')}.</p><p>{_esc(msg)}</p>{extra}"
                     "<p>Abra o app INSS Fácil para acompanhar. Nunca pedimos sua senha por e-mail.</p></td></tr></table>")
             with suppress(Exception):
-                await send_email(to=u["email"], subject="INSS Fácil: benefício aprovado", html=html)
+                await send_email(to=u["email"], subject=f"INSS Fácil: {head}", html=html)
     _emit_bg("case.updated", {"user_id": user_id, **{k: v for k, v in entry.items() if k != "by"}})
     return {"ok": True}
 
@@ -3197,6 +3251,7 @@ async def _weekly_loop():
         try:
             await _weekly_digest_once()
             await _nudge_once()
+            await _debit_nudge_once()
         except Exception as e:
             logger.error("weekly digest error: %s", e)
         await asyncio.sleep(3600)
@@ -3302,6 +3357,29 @@ NUDGE_TEXTS = [
 ]
 
 
+async def _debit_nudge_once():
+    """Quem escolheu boleto: lembrar que o desconto automático é 10% mais barato (a cada 30 dias, até 3 vezes)."""
+    now = now_utc()
+    cfg = await _get_config()
+    pct = cfg.get("debit_discount_pct") or 0
+    if not pct:
+        return
+    async for d in db.debit_auth.find({"method": "boleto", "nudges": {"$not": {"$gte": 3}}}, {"_id": 0}):
+        last = d.get("nudge_at")
+        if last and last.replace(tzinfo=timezone.utc) > now - timedelta(days=30):
+            continue
+        r = await db.debit_auth.update_one({"user_id": d["user_id"], "method": "boleto", "nudge_at": last}, {"$set": {"nudge_at": now}, "$inc": {"nudges": 1}})
+        if not r.modified_count:
+            continue
+        body = f"Sabia que pode pagar {pct}% menos? Troque o boleto pelo desconto automático no benefício e esqueça os boletos. Toque em Meu financeiro > Desconto automático."
+        await _notify(d["user_id"], f"Pague {pct}% menos nas parcelas", body, "billing")
+        u = await db.users.find_one({"user_id": d["user_id"]}, {"_id": 0, "email": 1, "name": 1})
+        if u and u.get("email"):
+            with suppress(Exception):
+                await send_email(to=u["email"], subject=f"INSS Fácil: pague {pct}% menos nas parcelas",
+                                 html=f"<div style='font-family:Arial,sans-serif;font-size:17px;color:#111318;padding:20px'><h2 style='color:#1F5FD6'>Pague {pct}% menos</h2><p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p></div>")
+
+
 async def _nudge_once():
     """Chamadas para quem teve análise positiva e ainda não contratou (até 3, a cada 4 dias)."""
     now = now_utc()
@@ -3362,6 +3440,51 @@ def _adh_out(doc: dict) -> AdhesionOut:
     return AdhesionOut(**{k: d[k] for k in ADH_FIELDS if k in d})
 
 
+def _plan_terms(cfg: dict, benefit: str, lawyer: bool, maternity: bool = False) -> tuple:
+    """(valor total, nº de parcelas) conforme o plano e o benefício."""
+    if maternity:
+        return float(cfg.get("price_maternity") or 1621), int(cfg.get("maternity_installments") or 1)
+    if benefit == "auxilio_doenca":
+        return (float(cfg.get("price_ad_lawyer") or 3242), int(cfg.get("ad_lawyer_installments") or 2)) if lawyer else (float(cfg.get("price_ad_self") or 1621), 1)
+    return float(cfg["price_lawyer"] if lawyer else cfg["price_self"]), int(cfg["installments"])
+
+
+async def _user_benefit(user_id: str) -> str:
+    t = await db.triages.find_one({"user_id": user_id}, {"_id": 0, "recommended_benefit": 1}, sort=[("created_at", DESCENDING)])
+    return (t or {}).get("recommended_benefit") or ""
+
+
+async def _is_denied(user_id: str) -> bool:
+    return bool(await db.cases.find_one({"user_id": user_id, "status": "indeferido"}, {"_id": 1}))
+
+
+@api.get("/plan-options")
+async def plan_options(user=Depends(get_user)):
+    """Preços certos para este cliente (por benefício) e se cabe a mudança para o Apoio Jurídico."""
+    cfg = await _get_config()
+    benefit = await _user_benefit(user["user_id"])
+    denied = await _is_denied(user["user_id"])
+    prev = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
+
+    def label(total: float, n: int) -> str:
+        return f"{_brl(total)} (pagamento único)" if n == 1 else f"{n}x de {_brl(total / n)}"
+    sm = float(cfg.get("price_maternity") or 1621)
+    out = {"benefit": benefit, "denied": denied, "current_plan": (prev or {}).get("plan"), "options": {}}
+    for pid, lawyer, mat in (("app", False, False), ("lawyer", True, False), ("maternity", False, True)):
+        total, n = _plan_terms(cfg, benefit, lawyer, mat)
+        lab = label(total, n)
+        if benefit == "auxilio_doenca" and not mat:
+            lab += f" — {'2 salários mínimos' if lawyer else '1 salário mínimo'}"
+        elif mat:
+            lab = f"{_brl(sm)} (1 salário mínimo)" if n == 1 else label(total, n)
+        out["options"][pid] = {"total": total, "n": n, "label": lab}
+    if prev and not prev.get("with_lawyer"):
+        full, n = _plan_terms(cfg, benefit, True)
+        extra, n = (max(0.0, full - float(prev.get("price") or 0)), n) if denied else (float(cfg["price_upgrade"]), int(cfg["installments"]))
+        out["upgrade"] = {"extra": extra, "n": n, "label": f"+ {label(extra, n)}", "allowed": prev.get("plan") != "maternidade" or denied}
+    return out
+
+
 @api.post("/adhesion", response_model=AdhesionOut)
 async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
     if not body.accepted:
@@ -3369,25 +3492,28 @@ async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
     if not body.authorize_discount:
         raise HTTPException(status_code=400, detail="must_authorize_discount")
     cfg = await _get_config()
-    n = int(cfg["installments"])
     prev = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
     maternity = body.plan == "maternidade"
-    if prev and (maternity or prev.get("plan") == "maternidade"):
+    denied = await _is_denied(user["user_id"])
+    if prev and (maternity or (prev.get("plan") == "maternidade" and not (denied and body.with_lawyer))):
         return _adh_out(prev)
     if maternity:
         body.with_lawyer = False
-        n = int(cfg.get("maternity_installments") or 1)
+    benefit = await _user_benefit(user["user_id"])
+    price, n = _plan_terms(cfg, benefit, body.with_lawyer, maternity)
     if prev and prev.get("with_lawyer") and not body.with_lawyer:
         raise HTTPException(status_code=400, detail="ja_no_plano_completo")
     upgraded = bool(prev and not prev.get("with_lawyer") and body.with_lawyer)
     if prev and bool(prev.get("with_lawyer")) == body.with_lawyer:
         return _adh_out(prev)
+    extra = 0.0
     if upgraded:
-        price = round(float(prev.get("price") or cfg["price_self"]) + float(cfg["price_upgrade"]), 2)
-    elif maternity:
-        price = float(cfg.get("price_maternity") or 1621)
-    else:
-        price = float(cfg["price_lawyer"] if body.with_lawyer else cfg["price_self"])
+        paid_before = float(prev.get("price") or 0)
+        # Benefício negado: complemento = Apoio Jurídico menos o que já foi contratado. Senão: valor de mudança cadastrado.
+        extra = max(0.0, round(price - paid_before, 2)) if denied else float(cfg["price_upgrade"])
+        if not denied:
+            n = int(cfg["installments"])
+        price = round(paid_before + extra, 2)
     doc = {
         "adhesion_id": f"adh_{uuid.uuid4().hex[:12]}",
         "user_id": user["user_id"],
@@ -3397,7 +3523,9 @@ async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
         "installments": n,
         "installment_value": round(price / n, 2),
         "upgraded": upgraded,
-        "upgrade_installment_value": round(float(cfg["price_upgrade"]) / n, 2) if upgraded else 0,
+        "upgrade_installment_value": round(extra / n, 2) if upgraded else 0,
+        "upgrade_extra": extra,
+        "benefit": benefit,
         "accepted": True,
         "accepted_at": now_utc(),
         "discount_authorized": True,

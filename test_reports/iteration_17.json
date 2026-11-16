@@ -1,0 +1,40 @@
+{
+  "summary": "FRONTEND ONLY, viewport 390x844. All requested checks PASS. (1) Show password: on /login, /signup and /admin-login, the <id>-toggle button flips the field from type=password to text and back. The value is kept and the aria-label changes ('Mostrar senha' / 'Ocultar senha'). The 48x48 icon sits fully inside the 342x60 input, and paddingRight is 56px, so a long password is cut off before the icon and never overlaps it. There are no page errors. (2) Admin alexmelem logs in via /admin-login, then opens /admin/client/user_94386dca59e2 (Maria Teste). admin-case-current showed 'Benefício aprovado · Protocolo 123456789'. admin-case-when and admin-case-place are hidden at first. They appear after tapping case-status-pericia_agendada and also after case-status-avaliacao_social_agendada, and disappear again after case-status-em_analise. Saving a perícia with a date and place showed 'Andamento atualizado. Cliente avisado no app e por e-mail.' admin-case-current changed to 'Perícia marcada'. The client received the notification 'Sua perícia médica foi marcada para ..., em ...'. The status was then reverted to deferido, the protocolo was kept, and I confirmed this via the API. (3) A new TEST user's /documents shows doc-kind-laudo 'Laudo médico' plus RG, CPF, CNIS, Comprovante and Outro. (4) teste@inssfacil.com's /documents lists 5 docs: procuração, termo, declaração and 2 laudos. There is no contrato_adesao doc, which is acceptable: the adhesion is a legacy juridico one created before this feature. There are no Asaas calls.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/admin/clients/{id}/case-update", "issue": "Changing the status away from pericia_agendada or avaliacao_social_agendada does not clear cases.next_appointment, so a stale appointment stays on the case. I removed the one I created with tests/cleanup_iter17_case.py. Reference: server.py:3101-3103"},
+      {"endpoint": "POST /api/admin/clients/{id}/case-update", "issue": "entry['when'] and entry['place'] are set after the $push into updates. As a result, the case history (updates[]) never stores the date and place; only next_appointment and the webhook payload have them. Fix: set them before update_one. Reference: server.py:3094-3102"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Admin client: case save feedback", "issue": "After tapping admin-case-save, the success or error message is rendered only at the top of the ScrollView (admin-client-msg, y=-2148) and inside the billing card (admin-client-bill-msg, y=2206). It does not appear near the 'Andamento do processo' card. The admin sees no feedback in the viewport, and the same msg state also shows up in the billing card. Fix: use a dedicated caseMsg rendered under admin-case-save, or scroll to the top. Reference: /app/frontend/app/admin/client/[id].tsx:51,100,194", "testID": "admin-case-save", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/admin/client/[id]", "issues": [
+        "The current status chip is not preselected (caseStatus starts as null), so the admin cannot see which chip matches the current status. Consider initializing caseStatus from caseInfo.case.status.",
+        "The success text always says 'avisado ... por e-mail', but the backend sends an e-mail only for deferido, indeferido, perícia and avaliação social. Other statuses get only an in-app notification."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/cleanup_iter17_case.py"],
+  "action_items": [
+    "MEDIUM: admin/client/[id].tsx: show the case-update result message next to admin-case-save, not only at the top and inside the billing card.",
+    "LOW: server.py case-update: $unset next_appointment when the status is not a scheduling status, and move the entry['when'] and entry['place'] assignment before the $push so the history keeps them.",
+    "LOW: Preselect the current status chip, and make the 'por e-mail' wording conditional."
+  ],
+  "critical_code_review_comments": [
+    "PasswordInput forces autoCapitalize='none' and autoCorrect=false, which is good. On web the toggle uses hitSlop, so the 48x48 target meets 44pt.",
+    "documents.tsx: the maternity detection runs only on mount (useEffect), not on focus. If the triage changes while the screen is mounted, the document types list will not refresh. This is minor.",
+    "No deprecated Expo packages in the reviewed files."
+  ],
+  "updated_files": ["/app/backend/tests/cleanup_iter17_case.py (new, cleanup only)"],
+  "success_rate": {"backend": "N/A", "frontend": "100% of requested checks pass (1 MEDIUM UX feedback issue)"},
+  "seed_data_creation": "Created test_docs17_1794870581@teste.com via the UI and deleted it by user_id (GET then returned 404). On Maria Teste, 2 case updates were added (perícia, then deferido) and the final status was restored to deferido with protocolo 123456789. The stale next_appointment I created was removed. 2 notifications and 2 e-mails were sent to the test client (perícia and aprovado).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Maria Teste user_id is user_94386dca59e2, and the case status is deferido. The auth login response key is session_token. The browser tool rewrites screenshot paths, so use plain filenames."
+}

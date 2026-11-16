@@ -21,13 +21,15 @@ export function PaidPlans({ maternity = false }: { maternity?: boolean }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [current, setCurrent] = useState<any>(undefined);
-  useEffect(() => { api("/adhesion").then(setCurrent).catch(() => setCurrent(null)); }, []);
+  const [po, setPo] = useState<any>(null);
+  useEffect(() => { api("/adhesion").then(setCurrent).catch(() => setCurrent(null)); api("/plan-options").then(setPo).catch(() => {}); }, []);
+  const lab = (id: string, fallback: string) => po?.options?.[id]?.label || fallback;
 
   const path = (v: string) => api("/path-choice", { method: "POST", body: JSON.stringify({ path: v }) }).catch(() => {});
   const all: { id: PlanId; icon: string; title: string; price: string; text: string }[] = [
-    { id: "maternity", icon: "baby-carriage", title: "Apoio no Salário-Maternidade", price: p.mn > 1 ? `${p.mn}x — total de ${p.maternity}` : `${p.maternity} (1 salário mínimo)`, text: "Nossa equipe confere seus documentos, faz o pedido no INSS e acompanha até o benefício sair." },
-    { id: "app", icon: "cellphone-check", title: "Plano de Apoio do App", price: `${p.n}x de ${p.self}`, text: "Você é guiado e orientado em todo o pedido. O protocolo no INSS é feito pela nossa equipe." },
-    { id: "lawyer", icon: "scale-balance", title: "Apoio Jurídico", price: `${p.n}x de ${p.lawyer}`, text: "Nossa equipe jurídica analisa seus documentos e seu direito, e acompanha você do INSS até a Justiça, se for preciso." },
+    { id: "maternity", icon: "baby-carriage", title: "Apoio no Salário-Maternidade", price: lab("maternity", `${p.maternity} (1 salário mínimo)`), text: "Nossa equipe confere seus documentos, faz o pedido no INSS e acompanha até o benefício sair." },
+    { id: "app", icon: "cellphone-check", title: "Plano de Apoio do App", price: lab("app", `${p.n}x de ${p.self}`), text: "Você é guiado e orientado em todo o pedido. O protocolo no INSS é feito pela nossa equipe." },
+    { id: "lawyer", icon: "scale-balance", title: "Apoio Jurídico", price: lab("lawyer", `${p.n}x de ${p.lawyer}`), text: "Nossa equipe jurídica analisa seus documentos e seu direito, e acompanha você do INSS até a Justiça, se for preciso." },
   ];
   const opts = all.filter((o) => (maternity ? o.id === "maternity" : o.id !== "maternity"));
 
@@ -91,7 +93,7 @@ export function PlanChooser({ title = "Como você quer seguir?" }: { title?: str
   const router = useRouter();
   const p = plans(useConfig());
   const [maternity, setMaternity] = useState(false);
-  useEffect(() => { api<any>("/triage/latest").then((t) => setMaternity(t?.recommended_benefit === "salario_maternidade")).catch(() => {}); }, []);
+  useEffect(() => { api<any>("/plan-options").then((o) => setMaternity(o?.benefit === "salario_maternidade")).catch(() => {}); }, []);
   const go = (path: string, to: any) => { api("/path-choice", { method: "POST", body: JSON.stringify({ path }) }).catch(() => {}); router.push(to); };
   return (
     <View style={styles.wrap} testID="plan-chooser">

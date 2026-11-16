@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -22,7 +22,17 @@ const KINDS = [
   { key: "comprovante", label: "Comprovante" },
   { key: "outros", label: "Outro" },
 ];
-const GENERATED: Record<string, string> = { procuracao: "Procuração (gerada)", termo_representacao: "Termo de Representação (gerado)", declaracao: "Declaração de contratação (gerada)", autorizacao_desconto: "Autorização de débito PrevSempre (gerada)" };
+// Salário-Maternidade: documentos certos para o pedido.
+const MAT_KINDS = [
+  { key: "certidao_nascimento", label: "Certidão de nascimento (ou termo de guarda/adoção)" },
+  { key: "rg", label: "RG ou CNH" },
+  { key: "cpf", label: "CPF" },
+  { key: "cnis", label: "Carteira de trabalho / CNIS" },
+  { key: "comprovante", label: "Comprovante de residência" },
+  { key: "atestado", label: "Atestado médico (se afastou antes do parto)" },
+  { key: "outros", label: "Outro" },
+];
+const GENERATED: Record<string, string> = { procuracao: "Procuração (gerada)", termo_representacao: "Termo de Representação (gerado)", declaracao: "Declaração de contratação (gerada)", autorizacao_desconto: "Autorização de débito PrevSempre (gerada)", contrato_adesao: "Contrato de adesão — Termos Gerais (gerado)" };
 
 type Doc = { doc_id: string; kind: string; filename: string; created_at: string; analysis?: string | null; detected_type?: string | null; content_type: string };
 
@@ -30,6 +40,9 @@ export default function Documents() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [kind, setKind] = useState("laudo");
+  const [maternity, setMaternity] = useState(false);
+  useEffect(() => { api<any>("/triage/latest").then((t) => { if (t?.recommended_benefit === "salario_maternidade") { setMaternity(true); setKind("certidao_nascimento"); } }).catch(() => {}); }, []);
+  const kinds = maternity ? MAT_KINDS : KINDS;
   const [docs, setDocs] = useState<Doc[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -89,7 +102,7 @@ export default function Documents() {
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
         <Text style={styles.label}>1. Que documento é?</Text>
         <View style={styles.kinds}>
-          {KINDS.map((k) => (
+          {kinds.map((k) => (
             <Pressable key={k.key} testID={`doc-kind-${k.key}`} onPress={() => setKind(k.key)} style={[styles.kind, kind === k.key && styles.kindOn]}>
               <Text style={[styles.kindText, kind === k.key && styles.kindTextOn]}>{k.label}</Text>
             </Pressable>
@@ -128,7 +141,7 @@ export default function Documents() {
 }
 
 function DocCard({ d }: { d: Doc }) {
-  const label = GENERATED[d.kind] || KINDS.find((k) => k.key === d.kind)?.label || d.kind;
+  const label = GENERATED[d.kind] || [...KINDS, ...MAT_KINDS].find((k) => k.key === d.kind)?.label || d.kind;
   const analysis = (d.analysis || "").replace(/\*\*/g, "");
   const resumo = analysis.match(/RESUMO:\s*([\s\S]*?)(\n[A-Z]+:|$)/)?.[1]?.trim();
   const beneficio = analysis.match(/BENEFICIO:\s*(.*)/)?.[1]?.trim();

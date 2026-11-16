@@ -6,6 +6,7 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { Logo } from "@/src/components/Logo";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { PasswordInput } from "@/src/components/PasswordInput";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
 import { api } from "@/src/utils/api";
@@ -37,7 +38,7 @@ export default function AdminLogin() {
           <Text style={styles.label}>E-mail</Text>
           <TextInput testID="admin-login-email" style={styles.input} value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" placeholder="equipe@..." placeholderTextColor={colors.muted} />
           <Text style={styles.label}>Senha</Text>
-          <TextInput testID="admin-login-password" style={styles.input} value={password} onChangeText={setPassword} secureTextEntry placeholder="Senha" placeholderTextColor={colors.muted} onSubmitEditing={submit} />
+          <PasswordInput testID="admin-login-password" style={styles.input} value={password} onChangeText={setPassword} placeholder="Senha" placeholderTextColor={colors.muted} onSubmitEditing={submit} />
           {error ? <Text style={styles.err} testID="admin-login-error">{error}</Text> : null}
           <PrimaryButton testID="admin-login-submit" title="Entrar no painel" onPress={submit} loading={loading} />
         </ScrollView>

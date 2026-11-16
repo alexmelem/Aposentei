@@ -14,6 +14,7 @@ export function LegalOfferBubble({ delayMs = 60000 }: { delayMs?: number }) {
   const router = useRouter();
   const [show, setShow] = useState(false);
   const [guided, setGuided] = useState(false);
+  const [up, setUp] = useState("");
   const p = plans(useConfig());
 
   useEffect(() => {
@@ -21,8 +22,9 @@ export function LegalOfferBubble({ delayMs = 60000 }: { delayMs?: number }) {
     const t = setTimeout(async () => {
       try {
         const a: any = await api("/adhesion");
-        const t: any = await api("/triage/latest").catch(() => null);
-        if (alive && !a?.with_lawyer && a?.plan !== "maternidade" && t?.recommended_benefit !== "salario_maternidade") { setGuided(!!a); setShow(true); }
+        const o: any = await api("/plan-options").catch(() => null);
+        const mat = a?.plan === "maternidade" || o?.benefit === "salario_maternidade";
+        if (alive && !a?.with_lawyer && (!mat || o?.denied)) { setGuided(!!a); setUp(o?.upgrade?.label || ""); setShow(true); }
       } catch { if (alive) setShow(true); }
     }, delayMs);
     return () => { alive = false; clearTimeout(t); };
@@ -33,7 +35,7 @@ export function LegalOfferBubble({ delayMs = 60000 }: { delayMs?: number }) {
     <Animated.View entering={FadeInDown} exiting={FadeOutDown} style={[styles.wrap, { bottom: insets.bottom + spacing.md }]} testID="legal-offer-bubble">
       <View style={styles.icon}><MaterialCommunityIcons name="account-tie" size={30} color={colors.onBrandSecondary} /></View>
       <View style={{ flex: 1, gap: 6 }}>
-        <Text style={styles.title}>{guided ? `Quer mais segurança? Migre para o Apoio Jurídico por + ${p.n}x de ${p.upgrade}. Um advogado cuida de tudo, até na Justiça.` : "Travou em alguma etapa? Um advogado resolve tudo para você!"}</Text>
+        <Text style={styles.title}>{guided ? `Quer mais segurança? Migre para o Apoio Jurídico por ${up || `+ ${p.n}x de ${p.upgrade}`}. Um advogado cuida de tudo, até na Justiça.` : "Travou em alguma etapa? Um advogado resolve tudo para você!"}</Text>
         <Pressable testID="legal-offer-accept" onPress={() => { setShow(false); router.push({ pathname: "/(onboarding)/adhesion", params: { lawyer: "1" } }); }} style={styles.btn}>
           <Text style={styles.btnText}>{guided ? "Quero migrar" : "Quero apoio jurídico"}</Text>
         </Pressable>

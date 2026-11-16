@@ -23,12 +23,15 @@ export default function Adhesion() {
   useEffect(() => { if (done) api<any>("/gov-credentials").then((g) => setGovPending(!g?.saved)).catch(() => {}); }, [done]);
   const [error, setError] = useState<string | null>(null);
   const p = plans(useConfig());
+  const [po, setPo] = useState<any>(null);
+  useEffect(() => { api<any>("/plan-options").then(setPo).catch(() => {}); }, [done]);
+  const upLabel = po?.upgrade?.label || `+ ${p.n}x de ${p.upgrade}`;
   const upgrading = !!current && !current.with_lawyer && withLawyer === true && !done;
 
   useEffect(() => {
     api("/adhesion").then((a: any) => {
       setCurrent(a);
-      if (a && !(lawyerParam === "1" && !a.with_lawyer && a.plan !== "maternidade")) { setDone(a); setWithLawyer(a.with_lawyer); setAgree(true); setAuthDiscount(true); }
+      if (a && !(lawyerParam === "1" && !a.with_lawyer)) { setDone(a); setWithLawyer(a.with_lawyer); setAgree(true); setAuthDiscount(true); }
       else if (lawyerParam === "1") setWithLawyer(true);
       else if (lawyerParam === "0") setWithLawyer(false);
     }).catch(() => {});
@@ -53,7 +56,7 @@ export default function Adhesion() {
         {!done ? (<>
         {upgrading ? (
           <Option testID="adhesion-option-upgrade" selected onPress={() => {}} icon="rocket-launch"
-            title="Upgrade para Apoio Jurídico" price={`+ ${p.n}x de ${p.upgrade}`}
+            title="Upgrade para Apoio Jurídico" price={upLabel}
             lines={["Um advogado assume o seu caso", "Recurso no CRPS e ação na Justiça, se precisar", "Reunião por vídeo com o advogado", "Somado ao seu plano atual"]} />
         ) : (
           <>
@@ -100,8 +103,8 @@ export default function Adhesion() {
             {done.with_lawyer ? <PrimaryButton testID="adhesion-schedule" title="Escolher data da reunião com advogado" onPress={() => router.push({ pathname: "/help", params: { step: "Apoio jurídico contratado" } })} /> : null}
             <PrimaryButton testID="adhesion-go-sign" title="Assinar procuração e documentos" variant="secondary" onPress={() => router.push("/sign")} />
             <PrimaryButton testID="adhesion-next-docs" title="Enviar documentos" variant="outline" onPress={() => router.replace("/documents")} />
-            {!done.with_lawyer && done.plan !== "maternidade" ? (
-              <PrimaryButton testID="adhesion-upgrade-lawyer" title={`Migrar para Apoio Jurídico (+ ${p.n}x de ${p.upgrade})`} variant="outline"
+            {!done.with_lawyer && (done.plan !== "maternidade" || po?.upgrade?.allowed) ? (
+              <PrimaryButton testID="adhesion-upgrade-lawyer" title={`Migrar para Apoio Jurídico (${upLabel})`} variant="outline"
                 onPress={() => { setDone(null); setWithLawyer(true); setAgree(false); setAuthDiscount(false); }} />
             ) : null}
           </View>
