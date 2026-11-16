@@ -1,0 +1,43 @@
+{
+  "summary": "Iteration 11: tested triage history, nudge calls, AI Studio (backend + admin UI), quiz result path choice without gov ask, adhesion gov-ask, Home cards (Atendimento e Suporte / Minha análise / go-triage / home-gov-pending), AnalysisBubble and /analysis screen. Backend 11/11 pytest passed (real LLM for textos/perguntas/melhoria). Frontend: every requested flow passed on a 375x667 viewport, including a live AI quiz answered Sim until the result (Aposentadoria por Idade). No regressions found. No deprecated Expo packages were detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_nudge_once / POST /api/admin/notifications/run-nudges", "issue": "Users cannot opt out of nudges. The code checks `nudge_off`, but nothing ever sets it. The loop also runs one triage query and one adhesion query per non-admin user every hour (N+1 queries). This is fine at the current scale (37 users) but will get slow as the user base grows."},
+      {"endpoint": "_nudge_once", "issue": "Users who chose path_choice='sozinho' (doing it alone) still get nudged to hire. This may be intended, but confirm it with the product owner."},
+      {"endpoint": "POST /api/admin/ai-studio/drafts/{id}/publicar (perguntas)", "issue": "Publishing fully overwrites quiz_guidance. No history is kept, so a bad publish cannot be rolled back."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/analysis", "issues": ["If /triage/history fails, the screen shows the 'analysis-empty' state ('Você ainda não fez a análise') instead of an error/retry, which misleads the user. If /adhesion fails, the screen silently shows the hire buttons.", "analysis-start goes straight to /quiz without the contact_complete check that AnalysisBubble does."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration11_analysis_nudges_studio.py",
+    "/app/backend/tests/seed_ui_users_iter11.py",
+    "/app/backend/tests/cleanup_ui_users_iter11.py",
+    "/app/backend/tests/nudge_eligibility_check_iter11.py",
+    "/app/test_reports/pytest/pytest_iter11.xml"
+  ],
+  "action_items": [
+    "Optional: add a nudge opt-out (set users.nudge_off) and consider skipping users who chose path 'sozinho'.",
+    "Optional: give /analysis an error/retry state instead of falling back to the empty state when an API call fails.",
+    "Optional: keep a history of earlier quiz_guidance versions before a Studio 'perguntas' publish overwrites it."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 3265 lines and should be split into routers (studio, nudges, triage, billing, admin).",
+    "_nudge_once queries per user; an aggregation over triages joined with adhesions would scale better.",
+    "Studio publish 'textos' truncates values to 300 characters, but the LLM's 40/90/160-character limits are never enforced server-side."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (11/11)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Four TEST_UI11 users (N, P, G, Q), with triage inserted via Mongo and adhesion via the API, plus pytest TEST_ users and drafts. All were deleted by id afterwards. Config welcome_title, welcome_text, help_message and quiz_guidance were restored to their originals. The existing published 'perguntas' draft drf_42c2e398ca was kept.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Before running run-nudges, run nudge_eligibility_check_iter11.py to make sure no real users are eligible; it was 0 at the time of testing. The nudge test ages triage created_at and nudge_at in Mongo. The AI quiz reached a result in about 5 Sim answers plus a photo skip. hiw-plan-self is an info card; the buttons are hiw-choose-self and hiw-choose-lawyer.",
+  "rca_of_issue": ""
+}

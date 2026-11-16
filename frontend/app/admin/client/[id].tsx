@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import { useFocusEffect, useLocalSearchParams } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
@@ -30,6 +30,14 @@ export default function AdminClient() {
   const [gov, setGov] = useState<any>(null);
   const [caseInfo, setCaseInfo] = useState<any>(null);
   const [caseStatus, setCaseStatus] = useState<string | null>(null);
+  const [confirmDel, setConfirmDel] = useState(false);
+  const router = useRouter();
+  const removeClient = async () => {
+    setBusy(true);
+    try { await api(`/admin/clients/${id}`, { method: "DELETE" }); router.replace({ pathname: "/admin", params: { tab: "clientes" } }); }
+    catch (e: any) { setMsg({ ok: false, text: e.message === "nao_pode_excluir_admin" ? "Administradores não podem ser excluídos aqui." : "Não foi possível excluir." }); setConfirmDel(false); }
+    finally { setBusy(false); }
+  };
   const [caseText, setCaseText] = useState("");
   const [protocolo, setProtocolo] = useState("");
   useFocusEffect(useCallback(() => { api<any>(`/admin/clients/${id}/case`).then((c) => { setCaseInfo(c); setProtocolo(c.case?.protocolo || ""); }).catch(() => {}); }, [id]));
@@ -175,6 +183,18 @@ export default function AdminClient() {
             <PrimaryButton testID="admin-client-bill" title="Emitir parcelas do plano" variant="secondary" onPress={bill} loading={busy} />
             {msg ? <Text style={[styles.muted, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]} testID="admin-client-bill-msg">{msg.text}</Text> : null}
           </View>
+          <View style={styles.danger} testID="admin-client-delete-box">
+            {!confirmDel ? (
+              <PrimaryButton testID="admin-client-delete" title="Excluir cliente" variant="outline" onPress={() => setConfirmDel(true)}
+                icon={<MaterialCommunityIcons name="delete" size={22} color={colors.error} />} />
+            ) : (
+              <>
+                <Text style={[styles.line, { color: colors.error, fontWeight: "800" }]}>Excluir {d.user.name}? Todos os dados, documentos, boletos e reuniões serão apagados. Não dá para desfazer.</Text>
+                <PrimaryButton testID="admin-client-delete-confirm" title="Sim, excluir definitivamente" onPress={removeClient} loading={busy} />
+                <PrimaryButton testID="admin-client-delete-cancel" title="Cancelar" variant="outline" onPress={() => setConfirmDel(false)} />
+              </>
+            )}
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
     </View>
@@ -189,6 +209,7 @@ const styles = StyleSheet.create({
   line: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26, flexShrink: 1 },
   muted: { fontSize: fontSize.sm, color: colors.muted },
   label: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface, marginTop: spacing.sm },
+  danger: { padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.error, gap: spacing.sm },
   input: { minHeight: 56, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surface },
   check: { flexDirection: "row", gap: spacing.sm, alignItems: "center", minHeight: 48 },
   docRow: { flexDirection: "row", gap: spacing.sm, alignItems: "center", minHeight: 48 },

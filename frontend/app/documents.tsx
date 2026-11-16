@@ -22,7 +22,7 @@ const KINDS = [
   { key: "comprovante", label: "Comprovante" },
   { key: "outros", label: "Outro" },
 ];
-const GENERATED: Record<string, string> = { procuracao: "Procuração (gerada)", termo_representacao: "Termo de Representação (gerado)", declaracao: "Declaração de contratação (gerada)" };
+const GENERATED: Record<string, string> = { procuracao: "Procuração (gerada)", termo_representacao: "Termo de Representação (gerado)", declaracao: "Declaração de contratação (gerada)", autorizacao_desconto: "Autorização de débito PrevSempre (gerada)" };
 
 type Doc = { doc_id: string; kind: string; filename: string; created_at: string; analysis?: string | null; detected_type?: string | null; content_type: string };
 

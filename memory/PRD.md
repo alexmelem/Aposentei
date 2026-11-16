@@ -67,3 +67,23 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Adesão: plan guiado|juridico, price, installment_value; upgrade guiado→jurídico soma R$3.000 (total 5.500); rebaixar dá 400 ja_no_plano_completo.
 - Cobrança: POST /admin/clients/{id}/cobrar (exige caso "deferido") emite 12 parcelas iguais do valor ainda não cobrado (1ª em 10 dias, depois dia 10). Upgrade após cobrança → +12 parcelas de R$250. Endpoints /retroativo e /mensalidades removidos.
 - Cliente vê só parcela x quantidade (nunca total). Balão NoPayBubble "Não recebeu? Não paga!". Aviso: recurso CRPS/judicial só no plano jurídico.
+
+## Iteração 11
+- Login Meu INSS só pedido após contratar (card na adesão concluída; alerta na Home só com adesão).
+- "Tirar dúvidas por escrito" → "Atendimento e Suporte". "Descobrir de novo" removido; /analysis mostra resultado salvo (GET /api/triage/history) e permite mudar de ideia.
+- Chamadas automáticas (_nudge_once no loop horário): análise positiva, sem adesão, triagem >2 dias → até 3 avisos (app+e-mail) a cada 4 dias. POST /api/admin/notifications/run-nudges.
+- Estúdio IA (admin, aba "Estúdio IA"): gera rascunhos de textos do app, orientações/perguntas da análise (config quiz_guidance, privado, injetado no QUIZ_PROMPT) e pedidos de melhoria com especificação + prompt para o Emergent + como aplicar. Publicar/Descartar; nada muda até publicar. Endpoints /api/admin/ai-studio/*.
+
+## Iteração 12
+- DELETE /api/admin/clients/{id} (apaga usuário e dados relacionados; admin não pode ser excluído) + botão "Excluir cliente" com confirmação.
+- Cadastros de teste (@example.com) removidos do banco de preview (33). Produção é outro banco.
+- Aba "Reuniões agendadas": alternância Calendário/Lista com calendário mensal e marcações (MeetingsCalendar).
+- Pendente: chaves ASAAS_API_KEY, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET.
+- Plano guiado agora também gera documentos para assinar: Procuração para requerimento administrativo (empresa como outorgada, sem CRPS/judicial, com autorização de desconto), Termo de representação, Declaração do plano guiado e Termo de autorização de débito PrevSempre (kind autorizacao_desconto, também gerado no plano jurídico).
+- Fix: assinatura (POST /api/legal-docs/sign) usa plano/valor da adesão (guiado ou jurídico). Status ordenado; nomes de arquivo com INSS/PrevSempre.
+- Status das integrações: ativas = IA (Emergent key), e-mail (Emergent managed), ViaCEP, storage. Sem chave = Asaas (demo), Google Agenda/Meet/Drive, Autentique, Meta. PrevSempre manual. gov.br simulado.
+
+## Status integrações (verificado)
+- Asaas: código pronto, ASAAS_API_KEY ausente → boletos em modo demonstração.
+- Google Agenda/Drive: código pronto (OAuth admin ou conta de serviço), GOOGLE_CLIENT_ID/SECRET ausentes → não conectado.
+- Drive: pasta por cliente agora "Nome - CPF 000.000.000-00" (fallback nome+email); envio automático em upload, assinatura, selfie, gov.br e resumo.

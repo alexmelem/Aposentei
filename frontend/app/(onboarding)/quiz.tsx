@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
@@ -28,14 +28,6 @@ export default function Quiz() {
   const [busy, setBusy] = useState<string | null>("Preparando as perguntas...");
   const [error, setError] = useState<string | null>(null);
   const [camDenied, setCamDenied] = useState(false);
-  const [govStep, setGovStep] = useState<"ask" | "skipped" | "done">("done");
-  useEffect(() => {
-    if (step?.tipo === "resultado") api<any>("/gov-credentials").then((g) => setGovStep((s) => (g?.saved ? "done" : s === "skipped" ? "skipped" : "ask"))).catch(() => {});
-  }, [step?.tipo]);
-  useFocusEffect(useCallback(() => {
-    api<any>("/gov-credentials").then((g) => { if (g?.saved) setGovStep("done"); }).catch(() => {});
-  }, []));
-
   const start = useCallback(async () => {
     setError(null); setBusy("Preparando as perguntas...");
     try {
@@ -143,19 +135,6 @@ export default function Quiz() {
             ) : null}
             <Text style={styles.note}>É uma orientação. Quem decide é o INSS.</Text>
             <View style={styles.card} testID="quiz-feedback-note"><Text style={styles.rowText}>Pronto! Nossa equipe vai analisar suas respostas e dará um retorno em até 2 dias úteis.</Text></View>
-            {govStep === "ask" ? (
-              <View style={styles.govCard} testID="quiz-gov-ask">
-                <View style={styles.row}><MaterialCommunityIcons name="shield-account" size={32} color={colors.brandPrimary} /><Text style={styles.cardTitle}>Login do Meu INSS (gov.br)</Text></View>
-                <Text style={styles.rowText}>Para acompanharmos seu pedido no Meu INSS, informe seu login do gov.br. Fica guardado com segurança.</Text>
-                <PrimaryButton testID="quiz-gov-provide" title="Informar meu login agora" onPress={() => router.push("/govbr-account")} />
-                <Pressable testID="quiz-gov-skip" style={styles.smallBtn} onPress={() => setGovStep("skipped")}><Text style={styles.smallText}>Pular por agora</Text></Pressable>
-              </View>
-            ) : govStep === "skipped" ? (
-              <Pressable testID="quiz-gov-pending" style={styles.pending} onPress={() => router.push("/govbr-account")}>
-                <MaterialCommunityIcons name="alert-circle" size={26} color={colors.warning} />
-                <Text style={styles.rowText}>Pendente: login do Meu INSS. Toque para informar quando puder.</Text>
-              </Pressable>
-            ) : null}
             <View style={styles.legal} testID="quiz-path-choice">
               <Text style={styles.cardTitle}>Como você quer continuar?</Text>
               <PrimaryButton testID="quiz-path-app" title="Continuar com a ajuda do App" onPress={() => { api("/path-choice", { method: "POST", body: JSON.stringify({ path: "app" }) }).catch(() => {}); router.push("/(onboarding)/how-it-works"); }}

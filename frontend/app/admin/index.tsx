@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useRouter, useLocalSearchParams } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { Logo } from "@/src/components/Logo";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -9,12 +9,15 @@ import { api } from "@/src/utils/api";
 import { useAuth } from "@/src/utils/auth";
 import { fmtDate } from "@/src/utils/format";
 import { FinancePanel } from "@/src/components/admin/FinancePanel";
+import { AiStudioPanel } from "@/src/components/admin/AiStudioPanel";
+import { MeetingsCalendar } from "@/src/components/admin/MeetingsCalendar";
 
-type Tab = "pedidos" | "clientes" | "financeiro" | "advogados" | "ajustes";
+type Tab = "pedidos" | "clientes" | "financeiro" | "estudio" | "advogados" | "ajustes";
 const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: "pedidos", label: "Reuniões agendadas", icon: "calendar-account" },
   { key: "clientes", label: "Clientes", icon: "account-group" },
   { key: "financeiro", label: "Financeiro", icon: "cash-multiple" },
+  { key: "estudio", label: "Estúdio IA", icon: "robot" },
   { key: "advogados", label: "Advogados", icon: "scale-balance" },
   { key: "ajustes", label: "Ajustes do app", icon: "cog" },
 ];
@@ -31,10 +34,12 @@ export default function AdminHome() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { signOut, user } = useAuth();
-  const [tab, setTab] = useState<Tab>("pedidos");
+  const { tab: tabParam } = useLocalSearchParams<{ tab?: string }>();
+  const [tab, setTab] = useState<Tab>((tabParam as Tab) || "pedidos");
   const [data, setData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [late, setLate] = useState(0);
+  const [view, setView] = useState<"calendario" | "lista">("calendario");
 
   const load = useCallback(async (t: Tab) => {
     setLoading(true);
@@ -111,6 +116,8 @@ export default function AdminHome() {
 
       {tab === "financeiro" ? (
         <FinancePanel bottom={insets.bottom} />
+      ) : tab === "estudio" ? (
+        <AiStudioPanel bottom={insets.bottom} />
       ) : tab === "ajustes" ? (
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xl }}>
           <Item testID="admin-open-settings" icon="tune" label="Valores, textos e tutorial" onPress={() => router.push("/admin/settings")} />
@@ -122,7 +129,7 @@ export default function AdminHome() {
         <View style={styles.center}><ActivityIndicator size="large" color={colors.brandPrimary} /></View>
       ) : (
         <FlatList
-          data={data}
+          data={tab === "pedidos" && view === "calendario" ? [] : data}
           keyExtractor={(i) => i.appointment_id || i.user_id || i.lawyer_id}
           renderItem={renderItem}
           refreshControl={<RefreshControl refreshing={false} onRefresh={() => load(tab)} />}
@@ -131,8 +138,20 @@ export default function AdminHome() {
             <Pressable testID="admin-add-lawyer" style={styles.addBtn} onPress={() => router.push("/admin/lawyer")}>
               <MaterialCommunityIcons name="plus-circle" size={26} color={colors.onBrandSecondary} /><Text style={styles.addText}>Cadastrar advogado</Text>
             </Pressable>
+          ) : tab === "pedidos" ? (
+            <View>
+              <View style={styles.viewToggle}>
+                {(["calendario", "lista"] as const).map((v) => (
+                  <Pressable key={v} testID={`admin-view-${v}`} onPress={() => setView(v)} style={[styles.chip, view === v && styles.chipOn]}>
+                    <MaterialCommunityIcons name={v === "calendario" ? "calendar-month" : "format-list-bulleted"} size={20} color={view === v ? colors.onBrandPrimary : colors.brandPrimary} />
+                    <Text style={[styles.chipText, view === v && { color: colors.onBrandPrimary }]}>{v === "calendario" ? "Calendário" : "Lista"}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              {view === "calendario" ? <MeetingsCalendar items={data} /> : null}
+            </View>
           ) : null}
-          ListEmptyComponent={<Text style={styles.empty} testID="admin-empty">Nada por aqui ainda.</Text>}
+          ListEmptyComponent={tab === "pedidos" && view === "calendario" ? null : <Text style={styles.empty} testID="admin-empty">Nada por aqui ainda.</Text>}
         />
       )}
     </View>
@@ -176,4 +195,5 @@ const styles = StyleSheet.create({
   badgeText: { color: colors.onBrandPrimary, fontSize: 12, fontWeight: "800" },
   lateBanner: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginHorizontal: spacing.md, marginTop: spacing.sm, padding: spacing.sm, minHeight: 48, borderRadius: radius.md, borderWidth: 2, borderColor: colors.error },
   lateText: { flex: 1, fontSize: fontSize.base, fontWeight: "700", color: colors.error },
+  viewToggle: { flexDirection: "row", gap: spacing.sm, marginBottom: spacing.sm },
 });

@@ -58,9 +58,9 @@ export default function Home() {
           </View>
         </View>
 
-        <AnalysisBubble />
+        <AnalysisBubble hasTriage={!!triage} />
 
-        {triage && govPending ? (
+        {adhesion && govPending ? (
           <Pressable testID="home-gov-pending" style={styles.pending} onPress={() => router.push("/govbr-account")} accessibilityRole="button">
             <MaterialCommunityIcons name="alert-circle" size={32} color={colors.warning} />
             <View style={{ flex: 1 }}>
@@ -94,14 +94,19 @@ export default function Home() {
 
         <Text style={styles.sectionTitle}>O que você quer fazer</Text>
 
-        <ActionCard testID="go-support" icon="robot-happy" color={colors.success}
-          title="Tirar dúvidas por escrito" subtitle="Atendente virtual responde na hora"
+        <ActionCard testID="go-support" icon="headset" color={colors.success}
+          title="Atendimento e Suporte" subtitle="Tire suas dúvidas na hora"
           onPress={() => router.push("/support")} />
 
-        <ActionCard testID="go-triage" icon="clipboard-list" color={colors.brandPrimary}
-          title={triage ? "Descobrir de novo" : "Descobrir meu pedido"}
-          subtitle={triage ? (triage.benefit_name || "Ver resultado") : "Perguntas de Sim ou Não"}
-          onPress={() => router.push("/(onboarding)/quiz")} />
+        {!triage ? (
+          <ActionCard testID="go-triage" icon="clipboard-list" color={colors.brandPrimary}
+            title="Descobrir meu pedido" subtitle="Perguntas de Sim ou Não"
+            onPress={() => router.push("/(onboarding)/quiz")} />
+        ) : (
+          <ActionCard testID="go-analysis" icon="clipboard-check" color={colors.brandPrimary}
+            title="Minha análise" subtitle={triage.benefit_name || "Ver resultado"}
+            onPress={() => router.push("/analysis")} />
+        )}
 
         <ActionCard testID="go-documents" icon="file-document-multiple" color={colors.brandSecondary}
           title="Enviar documentos" subtitle={`${docsCount} documento(s) enviados`}

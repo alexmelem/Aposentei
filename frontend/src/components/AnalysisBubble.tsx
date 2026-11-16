@@ -7,21 +7,21 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
 
 /** Balão "Quero Análise!": leva aos contatos (se faltar) e depois às perguntas e documentos. */
-export function AnalysisBubble() {
+export function AnalysisBubble({ hasTriage = false }: { hasTriage?: boolean }) {
   const router = useRouter();
   const { user } = useAuth();
   const scale = useSharedValue(1);
   useEffect(() => { scale.value = withRepeat(withSequence(withTiming(1.04, { duration: 700 }), withTiming(1, { duration: 700 })), -1); }, [scale]);
   const anim = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
-  const go = () => router.push((user as any)?.contact_complete ? "/(onboarding)/quiz" : { pathname: "/contact", params: { next: "analysis" } });
+  const go = () => router.push(hasTriage ? "/analysis" : (user as any)?.contact_complete ? "/(onboarding)/quiz" : { pathname: "/contact", params: { next: "analysis" } });
 
   return (
     <Animated.View style={anim}>
       <Pressable testID="analysis-bubble" onPress={go} style={styles.bubble}>
         <View style={styles.icon}><MaterialCommunityIcons name="file-search" size={34} color={colors.brandSecondary} /></View>
         <View style={{ flex: 1 }}>
-          <Text style={styles.title}>Quero Análise!</Text>
-          <Text style={styles.sub}>Descubra seu direito e envie seus documentos</Text>
+          <Text style={styles.title}>{hasTriage ? "Minha Análise" : "Quero Análise!"}</Text>
+          <Text style={styles.sub}>{hasTriage ? "Veja seu resultado e escolha como seguir" : "Descubra seu direito e envie seus documentos"}</Text>
         </View>
         <MaterialCommunityIcons name="chevron-right" size={32} color={colors.onBrandSecondary} />
       </Pressable>

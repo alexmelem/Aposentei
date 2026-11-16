@@ -1,0 +1,56 @@
+{
+  "summary": "Iteration 12 tested admin client deletion (API and UI), the admin meetings calendar, the 4 legal documents for the guided and jurídico plans, POST /legal-docs/generate, the guided adhesion → /sign selfie flow, and the empty state of /sign. Backend pytest: 10 of 11 passed. Frontend: every requested UI flow passed on a 375x667 viewport. One HIGH bug was found: POST /api/legal-docs/sign always re-renders the signed PDFs with the jurídico (lawyer) plan texts and price. A guided-plan client therefore signs a lawyer procuração (with ad judicia powers and a blank OAB lawyer) and a 'CONTRATAÇÃO DE APOIO JURÍDICO' declaração. The signed PrevSempre term says R$ 500,00 per installment instead of R$ 208,33. This was confirmed through both the API and the UI flow. No deprecated Expo packages were detected.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/legal-docs/sign", "issue": "server.py:2671-2674 calls `_legal_texts(u, cfg, benefit)` without `with_lawyer` (the default is True) and never sets `cfg['_price']`. As a result, the signed PDFs of a guided-plan client get the lawyer texts. The signed 'Procuração Para Requerimento Administrativo No Inss - assinado.pdf' is titled 'PROCURAÇÃO', grants ad judicia powers and names a blank OAB lawyer. The declaração becomes 'CONTRATAÇÃO DE APOIO JURÍDICO'. The PrevSempre and procuração amounts are R$ 500,00 (price_lawyer/12) instead of the contracted R$ 208,33. The SHA-256 hash refers to the original guided PDF, which does not match the signed content. Jurídico clients are also affected: the price always comes from config instead of the adhesion price, which is wrong for upgrades or after a price change.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "DELETE /api/admin/clients/{id}", "issue": "Only Mongo data is purged. Uploaded or signed PDFs and selfies in object storage, Drive copies and Google Calendar events are not removed (LGPD exposure). There is also no cancellation notice for future meetings."},
+      {"endpoint": "_generate_legal_docs", "issue": "The filename comes from title.title(), so it reads 'Procuração Para Requerimento Administrativo No Inss.pdf' (INSS → Inss) and '(Prevsempre)'. This is cosmetic."},
+      {"endpoint": "GET /api/legal-docs/status", "issue": "The documents are not sorted, so /sign lists PrevSempre first and Procuração last. Sort them by LEGAL_KINDS order."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MeetingsCalendar", "issue": "The day grouping and the cal-item hour use the device timezone (new Date + toLocaleTimeString with no timeZone). With a UTC browser, the cal-item shows 13:00 while the list view and the request detail show 10:00 (Brasília). Meetings near midnight can also land on the wrong day. Use the America/Sao_Paulo timezone, as the list view does.", "testID": "cal-item-*", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Guided adhesion → /sign → selfie signature", "issue": "The UI flow succeeds (sign-done with code), but the resulting signed documents contain lawyer-plan content (see the backend critical issue).", "affected_testIDs": ["sign-submit", "sign-done"]}
+    ],
+    "design_issues": [
+      {"screen": "/admin/client/[id]", "issues": ["The destructive confirm button 'Sim, excluir definitivamente' uses the primary navy style. It should use a red/error style to signal danger."]},
+      {"screen": "/adhesion (done)", "issues": ["The 'Enviar documentos' button is narrower than the sibling full-width buttons."]},
+      {"screen": "MeetingsCalendar", "issues": ["The list under the grid says 'N reunião(ões) neste dia' but does not show which date is selected."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration12_delete_calendar_guided_docs.py",
+    "/app/backend/tests/seed_ui_users_iter12.py",
+    "/app/backend/tests/cleanup_ui_users_iter12.py",
+    "/app/test_reports/pytest/pytest_iter12.xml"
+  ],
+  "action_items": [
+    "HIGH: In sign_legal_docs (server.py ~2671), load the latest adhesion. Set cfg['_price'] = adh.price and call `_legal_texts(u, cfg, benefit, bool(adh.get('with_lawyer')))`, using the same logic as `_generate_legal_docs`. Better: extract a shared helper so generate and sign cannot diverge. Then regenerate or resign the docs already signed by guided users.",
+    "LOW: MeetingsCalendar should group by day and format hours in America/Sao_Paulo.",
+    "Optional: on client delete, also delete object-storage files (documents/selfies) and cancel future Google Calendar events.",
+    "Optional: sort /legal-docs/status by LEGAL_KINDS order (procuração first). Keep 'INSS' and 'PrevSempre' casing in filenames.",
+    "Optional: give the delete confirm button a red/danger style."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 3343 lines and should be split into routers (auth, legal docs, admin, billing, meetings).",
+    "The `_legal_texts` jurídico branch duplicates the price formula 3 times. Compute `parc` once, as `_guided_texts` does.",
+    "`if True:` in POST /adhesion (server.py ~3033) is leftover dead logic."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration12_delete_calendar_guided_docs.py",
+    "/app/backend/tests/seed_ui_users_iter12.py",
+    "/app/backend/tests/cleanup_ui_users_iter12.py"
+  ],
+  "success_rate": {"backend": "91% (10/11)", "frontend": "100% of UI flows functional (signed content bug is backend)"},
+  "seed_data_creation": "TEST_IT12*/TEST_UI12* @example.com users were created by pytest and the seed script. All were deleted by user_id via DELETE /api/admin/clients (0 left over). The protected accounts are intact. A pre-existing Maria Teste meeting was observed and left untouched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with -n 0 (pytest.ini adds xdist -n with loadscope, which breaks class-attribute sharing). pypdf was pip-installed for PDF text checks (it is not in requirements). The server and browser clocks read Nov 2026. Selfie on web: page.expect_file_chooser on sign-take-selfie works. The guided-plan signed-PDF test (test_sign_guided_keeps_guided_content) is the regression check for the HIGH bug.",
+  "rca_of_issue": "sign_legal_docs rebuilds the PDF texts to stamp the signature, but it calls _legal_texts with the default with_lawyer=True and without the adhesion price. _generate_legal_docs passes both. Repro: sign up, triage, POST /adhesion with_lawyer=false, POST /legal-docs/sign with a selfie, then GET /files/{procuracao doc_id}. The first line reads 'PROCURAÇÃO' and the text contains 'ad judicia' and R$ 500,00. Mitigation: pass with_lawyer and _price from the latest adhesion."
+}

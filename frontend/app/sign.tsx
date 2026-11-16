@@ -15,7 +15,7 @@ import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { useAuth } from "@/src/utils/auth";
 
-const NAMES: Record<string, string> = { procuracao: "Procuração", termo_representacao: "Termo de Representação", declaracao: "Declaração de contratação" };
+const NAMES: Record<string, string> = { procuracao: "Procuração", termo_representacao: "Termo de Representação", declaracao: "Declaração de contratação", autorizacao_desconto: "Autorização de débito (PrevSempre)" };
 
 export default function Sign() {
   const insets = useSafeAreaInsets();
@@ -74,8 +74,8 @@ export default function Sign() {
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
           {docs.length === 0 ? (
-            <View style={styles.card} testID="sign-empty"><Text style={styles.line}>Os documentos são criados quando você contrata o apoio jurídico.</Text>
-              <PrimaryButton testID="sign-go-adhesion" title="Ver apoio jurídico" onPress={() => router.push({ pathname: "/(onboarding)/adhesion", params: { lawyer: "1" } })} /></View>
+            <View style={styles.card} testID="sign-empty"><Text style={styles.line}>Os documentos para assinar são criados assim que você escolhe um plano.</Text>
+              <PrimaryButton testID="sign-go-adhesion" title="Escolher meu plano" onPress={() => router.push("/(onboarding)/adhesion")} /></View>
           ) : (
             <>
               <View style={styles.card}>

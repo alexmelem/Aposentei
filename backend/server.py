@@ -1192,7 +1192,9 @@ def _drive_upload_sync(svc, root: Optional[str], client_folder: str, filename: s
 
 
 def _client_folder_name(user: dict) -> str:
-    return f"{user.get('name') or 'Cliente'} ({user.get('email')})"
+    cpf = re.sub(r"\D", "", str(user.get("cpf") or ""))
+    cpf = f"{cpf[:3]}.{cpf[3:6]}.{cpf[6:9]}-{cpf[9:]}" if len(cpf) == 11 else ""
+    return f"{user.get('name') or 'Cliente'} - CPF {cpf}" if cpf else f"{user.get('name') or 'Cliente'} ({user.get('email')})"
 
 
 async def _drive_mode() -> tuple[Optional[str], Optional[str]]:
@@ -1993,7 +1995,9 @@ async def admin_ai_test(admin=Depends(require_admin)):
 async def _quiz_next(history: list) -> dict:
     from emergentintegrations.llm.chat import LlmChat, UserMessage
     convo = "\n".join(f"{i+1}. {h['q']} => {h['a']}" for i, h in enumerate(history)) or "(nenhuma ainda — comece)"
-    step = _parse_json(await _llm_send(QUIZ_PROMPT, f"Perguntas e respostas até agora:\n{convo}\n\nQual o próximo passo? (JSON)"))
+    guide = (await _get_config()).get("quiz_guidance") or ""
+    system = QUIZ_PROMPT + (f"\n\nORIENTAÇÕES EXTRAS DA EQUIPE (siga sempre):\n{guide}" if guide else "")
+    step = _parse_json(await _llm_send(system, f"Perguntas e respostas até agora:\n{convo}\n\nQual o próximo passo? (JSON)"))
     if len(history) >= 14 and step.get("tipo") != "resultado":
         step = {"tipo": "resultado", "benefit_key": "indefinido", "benefit_name": "Precisamos conversar melhor", "explicacao": "Com as respostas não deu para ter certeza. Nossa equipe pode te ajudar.", "documentos": [], "proximos_passos": []}
     return step
@@ -2054,6 +2058,79 @@ async def path_choice(body: PathIn, user=Depends(get_user)):
     await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"path_choice": body.path, "path_choice_at": now_utc()}})
     _emit_bg("client.path_choice", {"user_id": user["user_id"], "path": body.path})
     return {"ok": True, "path": body.path}
+
+
+# ---------------------------------------------------------------- Estúdio IA (rascunhos gerados por IA, aprovados pelo admin)
+STUDIO_PROMPTS = {
+    "textos": ("Você é redator(a) comercial de um app que ajuda pessoas simples e idosas a pedir benefícios do INSS. Escreva em português do Brasil, "
+               "tom acolhedor, dinâmico e comercial, frases curtas. Nunca prometa aprovação. Responda SOMENTE JSON: "
+               '{"welcome_title": "até 40 caracteres", "welcome_text": "até 90 caracteres", "help_message": "até 160 caracteres", "resumo": "o que mudou"}'),
+    "perguntas": ("Você é especialista em direito previdenciário (INSS: auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte). "
+                  "Gere ORIENTAÇÕES para a IA que faz a triagem por perguntas de Sim/Não: novas perguntas importantes, ordem, regras de decisão por benefício "
+                  "e cuidados (carência, qualidade de segurado, renda per capita do BPC, dependentes na pensão). Responda SOMENTE JSON: "
+                  '{"orientacoes": "texto em tópicos, até 1500 caracteres", "perguntas_sugeridas": ["..."], "resumo": "o que mudou"}'),
+    "melhoria": ("Você é product manager de um app Expo/React Native + FastAPI chamado INSS Fácil. O admin descreve uma melhoria. "
+                 "Gere a especificação e um PROMPT pronto para colar no agente de desenvolvimento (Emergent) aplicar a mudança. Responda SOMENTE JSON: "
+                 '{"titulo": "...", "especificacao": "o que fazer, telas afetadas, regras, critérios de aceite", '
+                 '"prompt": "prompt completo e objetivo em português para o agente de desenvolvimento", '
+                 '"como_aplicar": ["passo 1: copie o prompt", "passo 2: cole no chat do Emergent", "..."], "riscos": "cuidados"}'),
+}
+
+
+class StudioIn(BaseModel):
+    kind: str
+    instruction: str = Field(min_length=3, max_length=2000)
+
+
+@api.post("/admin/ai-studio/generate")
+async def studio_generate(body: StudioIn, admin=Depends(require_admin)):
+    if body.kind not in STUDIO_PROMPTS:
+        raise HTTPException(status_code=400, detail="tipo_invalido")
+    cfg = await _get_config()
+    ctx = {"textos": f"Textos atuais: {json.dumps({k: cfg.get(k) for k in ('welcome_title', 'welcome_text', 'help_message')}, ensure_ascii=False)}",
+           "perguntas": f"Orientações atuais: {cfg.get('quiz_guidance') or '(nenhuma)'}",
+           "melhoria": "Funcionalidades atuais: triagem por IA, planos (guiado 12x / jurídico 12x), documentos, assinatura, reunião com advogado, financeiro Asaas, desconto PrevSempre, atendimento IA, leads Meta, painel admin."}[body.kind]
+    try:
+        out = _parse_json(await _llm_send(STUDIO_PROMPTS[body.kind], f"{ctx}\n\nPedido do administrador: {body.instruction}"))
+    except Exception as e:
+        logger.error("studio: %s", e)
+        raise HTTPException(status_code=500, detail="ai_failed")
+    if not isinstance(out, dict) or not out:
+        raise HTTPException(status_code=500, detail="ai_failed")
+    doc = {"draft_id": f"drf_{uuid.uuid4().hex[:10]}", "kind": body.kind, "instruction": body.instruction, "output": out,
+           "status": "rascunho", "by": admin["email"], "created_at": now_utc()}
+    await db.ai_drafts.insert_one(dict(doc))
+    return doc
+
+
+@api.get("/admin/ai-studio/drafts")
+async def studio_drafts(admin=Depends(require_admin)):
+    return await db.ai_drafts.find({}, {"_id": 0}).sort("created_at", DESCENDING).to_list(50)
+
+
+@api.post("/admin/ai-studio/drafts/{draft_id}/{action}")
+async def studio_action(draft_id: str, action: str, admin=Depends(require_admin)):
+    if action not in ("publicar", "descartar"):
+        raise HTTPException(status_code=400, detail="acao_invalida")
+    d = await db.ai_drafts.find_one({"draft_id": draft_id}, {"_id": 0})
+    if not d:
+        raise HTTPException(status_code=404, detail="not_found")
+    if d["status"] != "rascunho":
+        raise HTTPException(status_code=409, detail="ja_finalizado")
+    if action == "publicar":
+        o = d["output"]
+        if d["kind"] == "textos":
+            upd = {k: str(o[k])[:300] for k in ("welcome_title", "welcome_text", "help_message") if o.get(k)}
+        elif d["kind"] == "perguntas":
+            sug = "\n".join(f"- {q}" for q in (o.get("perguntas_sugeridas") or [])[:15])
+            upd = {"quiz_guidance": (str(o.get("orientacoes") or "") + (f"\nPerguntas sugeridas:\n{sug}" if sug else ""))[:3000]}
+        else:
+            upd = {}
+        if upd:
+            await db.app_settings.update_one({"key": "config"}, {"$set": {"key": "config", **upd}}, upsert=True)
+    status = ("publicado" if d["kind"] != "melhoria" else "aprovado") if action == "publicar" else "descartado"
+    await db.ai_drafts.update_one({"draft_id": draft_id}, {"$set": {"status": status, "decided_by": admin["email"], "decided_at": now_utc()}})
+    return {"ok": True, "status": status}
 
 
 # ---------------------------------------------------------------- Acessibilidade: explicar de outro jeito
@@ -2129,6 +2206,7 @@ DEFAULT_CONFIG = {
     "webhook_secret": "",
     "drive_folder_id": "",
     "process_video_url": "",
+    "quiz_guidance": "",
     "help_message": "Todas as suas informações e documentos serão encaminhados para um advogado da nossa equipe. Ele vai entrar em contato com você no dia e horário que você escolher, pelo Google Meet.",
     "govbr_steps": [
         {"title": "Baixe o app Meu INSS", "text": "Procure 'Meu INSS' na loja do seu celular (Play Store ou App Store) e instale. É grátis."},
@@ -2147,7 +2225,7 @@ async def _get_config() -> dict:
     return {**DEFAULT_CONFIG, **c}
 
 
-PRIVATE_CONFIG_KEYS = ("crm_webhook_url", "attendant_webhook_url", "webhook_secret", "notify_email", "drive_folder_id")
+PRIVATE_CONFIG_KEYS = ("crm_webhook_url", "attendant_webhook_url", "webhook_secret", "notify_email", "drive_folder_id", "quiz_guidance")
 
 
 @api.get("/config")
@@ -2387,14 +2465,68 @@ def _fmt_cpf(c: Optional[str]) -> str:
     return f"{c[:3]}.{c[3:6]}.{c[6:9]}-{c[9:]}" if len(c) == 11 else _blank(None, 14)
 
 
-def _legal_texts(u: dict, cfg: dict, benefit: str) -> list:
+def _guided_texts(u: dict, cfg: dict, benefit: str, outorgante: str, city_date: str) -> list:
+    empresa = (f"{_blank(cfg.get('office_name') or 'INSS Fácil')}, com sede em {_blank(cfg.get('office_address'), 40)}"
+               + (f", por meio de seu responsável {cfg.get('office_lawyer_name')}" if cfg.get("office_lawyer_name") else ""))
+    n = int(cfg.get("installments") or 12)
+    parc = _brl(float(cfg.get("_price") or cfg.get("price_self") or 0) / n)
+    return [
+        ("procuracao", "PROCURAÇÃO PARA REQUERIMENTO ADMINISTRATIVO NO INSS", [
+            f"OUTORGANTE: {outorgante}.",
+            f"OUTORGADA: {empresa}.",
+            f"PODERES: o(a) OUTORGANTE nomeia a OUTORGADA sua procuradora para, em seu nome, requerer perante o Instituto Nacional do Seguro Social – INSS, "
+            f"inclusive pelo Meu INSS e pela Central 135, o benefício de {benefit}, podendo: protocolar o requerimento administrativo; juntar e retirar documentos; "
+            "agendar, remarcar e acompanhar perícias e avaliações; cumprir exigências; consultar o andamento, o CNIS e extratos; receber comunicações e notificações; "
+            "e praticar os demais atos necessários ao andamento do pedido na esfera administrativa (IN PRES/INSS nº 128/2022).",
+            "LIMITES: esta procuração NÃO abrange recurso ao Conselho de Recursos da Previdência Social (CRPS) nem processo judicial, que dependem de contratação do plano com apoio jurídico. "
+            "Não confere poderes para sacar ou receber valores do benefício em nome do(a) OUTORGANTE.",
+            f"AUTORIZAÇÃO DE DESCONTO: o(a) OUTORGANTE autoriza a OUTORGADA a descontar/debitar diretamente os valores contratados do plano Uso Guiado do App "
+            f"({n} parcelas de {parc}, devidas somente após a concessão do benefício) na conta de sua titularidade em que o benefício for creditado, "
+            "inclusive por débito automático (PrevSempre / Banco Mercantil), declarando que o desconto não compromete sua subsistência.",
+            "Validade: até a conclusão do requerimento administrativo, podendo ser revogada a qualquer tempo.",
+            city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Outorgante",
+        ]),
+        ("termo_representacao", "TERMO DE REPRESENTAÇÃO E AUTORIZAÇÃO DE ACESSO A INFORMAÇÕES PREVIDENCIÁRIAS", [
+            f"Eu, {outorgante}, autorizo {empresa} a me representar perante o INSS e a acessar minhas informações previdenciárias (CNIS, requerimentos, "
+            f"perícias e comunicações), exclusivamente para o requerimento administrativo de {benefit}.",
+            "Posso revogar esta autorização a qualquer momento. Declaro, sob as penas da lei, que as informações e documentos apresentados são verdadeiros.",
+            city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Requerente",
+        ]),
+        ("declaracao", "DECLARAÇÃO DE CIÊNCIA E CONTRATAÇÃO DO PLANO USO GUIADO DO APP", [
+            f"Eu, {outorgante}, declaro que contratei o plano Uso Guiado do App do INSS Fácil para o requerimento de {benefit}.",
+            f"O valor é pago em {n} parcelas mensais de {parc}, devidas e cobradas somente após a concessão do benefício. Se o benefício não for concedido, nada é devido.",
+            "Estou ciente de que recurso ao CRPS ou processo judicial só podem ser feitos no plano com apoio jurídico, mediante upgrade.",
+            city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Contratante",
+        ]),
+    ]
+
+
+def _prevsempre_text(u: dict, cfg: dict, outorgante: str, city_date: str, with_lawyer: bool) -> tuple:
+    n = int(cfg.get("installments") or 12)
+    parc = _brl(float(cfg.get("_price") or cfg.get("price_lawyer" if with_lawyer else "price_self") or 0) / n)
+    return ("autorizacao_desconto", "TERMO DE AUTORIZAÇÃO DE DÉBITO AUTOMÁTICO EM CONTA (PREVSEMPRE)", [
+        f"Eu, {outorgante}, AUTORIZO o débito automático, na conta de minha titularidade aberta no Banco Mercantil por meio da PrevSempre (ou outra conta própria em que "
+        f"meu benefício for creditado), dos valores devidos a {_blank(cfg.get('office_name') or 'INSS Fácil')}: {n} parcelas mensais de {parc}, "
+        "que somente serão cobradas após a concessão do benefício.",
+        "DECLARO: (i) ser o(a) titular da conta indicada; (ii) não possuir representante legal (curador ou tutor); (iii) residir em estado atendido pela PrevSempre; "
+        "(iv) que o desconto não compromete a minha subsistência nem a de minha família.",
+        "Estou ciente de que a conta e o débito automático seguem os termos de uso e a política de privacidade da PrevSempre e do Banco Mercantil, "
+        "que posso consultar em prevsempre.com.br, e de que, não havendo débito, as parcelas poderão ser pagas por boleto.",
+        "Esta autorização vale até a quitação das parcelas contratadas.",
+        city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Titular da conta",
+    ])
+
+
+def _legal_texts(u: dict, cfg: dict, benefit: str, with_lawyer: bool = True) -> list:
     city_date = f"{_blank(u.get('cidade'), 20)}, {datetime.now(TZ).strftime('%d/%m/%Y')}"
     outorgante = (f"{_blank(u.get('name'))}, {_blank(u.get('nacionalidade') or 'brasileiro(a)', 12)}, {_blank(u.get('estado_civil'), 12)}, "
                   f"{_blank(u.get('profissao'), 15)}, portador(a) do RG nº {_blank(u.get('rg'), 12)}, inscrito(a) no CPF sob o nº {_fmt_cpf(u.get('cpf'))}, "
                   f"residente e domiciliado(a) em {_blank(u.get('endereco'), 40)}")
     outorgado = (f"{_blank(cfg.get('office_lawyer_name'))}, advogado(a) inscrito(a) na {_blank(cfg.get('office_oab'), 15)}, "
                  f"com escritório em {_blank(cfg.get('office_address'), 40)}" + (f" ({cfg.get('office_name')})" if cfg.get("office_name") else ""))
-    return [
+    if not with_lawyer:
+        return _guided_texts(u, cfg, benefit, outorgante, city_date) + [_prevsempre_text(u, cfg, outorgante, city_date, False)]
+    return [_prevsempre_text(u, cfg, outorgante, city_date, True)] + [
         ("procuracao", "PROCURAÇÃO", [
             f"OUTORGANTE: {outorgante}.",
             f"OUTORGADO(A): {outorgado}.",
@@ -2464,18 +2596,19 @@ def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None) -> byt
 
 async def _generate_legal_docs(user: dict) -> list:
     cfg = await _get_config()
-    _adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0, "price": 1}, sort=[("accepted_at", DESCENDING)])
+    _adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0, "price": 1, "with_lawyer": 1}, sort=[("accepted_at", DESCENDING)])
     cfg["_price"] = (_adh or {}).get("price")
+    with_lawyer = bool((_adh or {}).get("with_lawyer"))
     t = await db.triages.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)])
     benefit = BENEFIT_INFO.get((t or {}).get("recommended_benefit") or "", "benefício previdenciário ou assistencial")
     out = []
-    for kind, title, paras in _legal_texts(user, cfg, benefit):
+    for kind, title, paras in _legal_texts(user, cfg, benefit, with_lawyer):
         pdf = await run_in_threadpool(_render_pdf, title, paras)
         doc_id = f"doc_{uuid.uuid4().hex[:12]}"
         path = f"{APP_NAME}/uploads/{user['user_id']}/{doc_id}.pdf"
         res = await run_in_threadpool(_put_object_sync, path, pdf, "application/pdf")
         await db.documents.delete_many({"user_id": user["user_id"], "kind": kind, "generated": True})  # novo documento substitui (inclusive assinado)
-        doc = {"doc_id": doc_id, "user_id": user["user_id"], "kind": kind, "filename": f"{title.title()}.pdf", "storage_path": res["path"], "size": len(pdf),
+        doc = {"doc_id": doc_id, "user_id": user["user_id"], "kind": kind, "filename": f"{title.title().replace('Inss', 'INSS').replace('Prevsempre', 'PrevSempre')}.pdf", "storage_path": res["path"], "size": len(pdf),
                "content_type": "application/pdf", "created_at": now_utc(), "analysis": None, "detected_type": kind, "generated": True}
         await db.documents.insert_one(doc)
         asyncio.create_task(_drive_save_document(user, dict(doc), pdf))
@@ -2486,8 +2619,8 @@ async def _generate_legal_docs(user: dict) -> list:
 @api.post("/legal-docs/generate")
 async def generate_legal_docs(user=Depends(get_user)):
     adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
-    if not adh or not adh.get("with_lawyer"):
-        raise HTTPException(status_code=400, detail="apoio_juridico_nao_contratado")
+    if not adh:
+        raise HTTPException(status_code=400, detail="plano_nao_contratado")
     u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
     return {"documents": await _generate_legal_docs(u)}
 
@@ -2507,14 +2640,14 @@ async def admin_list_lawyers(admin=Depends(require_admin)):
 
 
 # ---------------------------------------------------------------- Electronic signature (in-app) + Autentique
-LEGAL_KINDS = ("procuracao", "termo_representacao", "declaracao")
+LEGAL_KINDS = ("procuracao", "termo_representacao", "declaracao", "autorizacao_desconto")
 
 
 @api.get("/legal-docs/status")
 async def legal_docs_status(user=Depends(get_user)):
     docs = await db.documents.find({"user_id": user["user_id"], "kind": {"$in": list(LEGAL_KINDS)}, "generated": True}, {"_id": 0}).to_list(10)
     return {
-        "documents": [{k: d.get(k) for k in ("doc_id", "kind", "filename", "signed", "signed_at", "autentique_link", "autentique_status")} for d in docs],
+        "documents": sorted([{k: d.get(k) for k in ("doc_id", "kind", "filename", "signed", "signed_at", "autentique_link", "autentique_status")} for d in docs], key=lambda d: LEGAL_KINDS.index(d["kind"]) if d["kind"] in LEGAL_KINDS else 9),
         "autentique_available": bool(os.environ.get("AUTENTIQUE_API_TOKEN")),
     }
 
@@ -2540,7 +2673,9 @@ async def sign_legal_docs(req: Request, selfie: UploadFile = File(...), full_nam
     cfg = await _get_config()
     t = await db.triages.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)])
     benefit = BENEFIT_INFO.get((t or {}).get("recommended_benefit") or "", "benefício previdenciário ou assistencial")
-    texts = {k: (title, paras) for k, title, paras in _legal_texts(u, cfg, benefit)}
+    _adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0, "price": 1, "with_lawyer": 1}, sort=[("accepted_at", DESCENDING)]) or {}
+    cfg["_price"] = _adh.get("price")
+    texts = {k: (title, paras) for k, title, paras in _legal_texts(u, cfg, benefit, bool(_adh.get("with_lawyer")))}
     out = []
     for d in docs:
         title, paras = texts[d["kind"]]
@@ -2790,9 +2925,58 @@ async def _weekly_loop():
     while True:
         try:
             await _weekly_digest_once()
+            await _nudge_once()
         except Exception as e:
             logger.error("weekly digest error: %s", e)
         await asyncio.sleep(3600)
+
+
+NUDGE_TEXTS = [
+    ("Seu direito está esperando por você", "Sua análise mostrou que você pode ter direito a {b}. Que tal dar o próximo passo? Veja os planos — e lembre: só paga se receber."),
+    ("Ainda pensando? A gente te ajuda", "Muita gente desiste por achar complicado. Com o app é passo a passo, e se o benefício não sair, você não paga nada."),
+    ("Última chamada da sua análise", "Seu resultado para {b} continua salvo. Toque para escolher seu plano ou falar com o Atendimento e Suporte."),
+]
+
+
+async def _nudge_once():
+    """Chamadas para quem teve análise positiva e ainda não contratou (até 3, a cada 4 dias)."""
+    now = now_utc()
+    async for u in db.users.find({"role": {"$ne": "admin"}, "nudge_count": {"$not": {"$gte": len(NUDGE_TEXTS)}}}, {"_id": 0, "user_id": 1, "email": 1, "name": 1, "nudge_count": 1, "nudge_at": 1, "nudge_off": 1}):
+        if u.get("nudge_off"):
+            continue
+        last = u.get("nudge_at")
+        if last and last.replace(tzinfo=timezone.utc) > now - timedelta(days=4):
+            continue
+        t = await db.triages.find_one({"user_id": u["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)])
+        if not t or not t.get("recommended_benefit") or t["created_at"].replace(tzinfo=timezone.utc) > now - timedelta(days=2):
+            continue
+        if await db.adhesions.find_one({"user_id": u["user_id"]}, {"_id": 1}):
+            continue
+        i = int(u.get("nudge_count") or 0)
+        b = BENEFIT_INFO.get(t["recommended_benefit"], "um benefício do INSS")
+        title, body = NUDGE_TEXTS[i][0], NUDGE_TEXTS[i][1].format(b=b)
+        await _notify(u["user_id"], title, body, "nudge")
+        with suppress(Exception):
+            await send_email(to=u["email"], subject=f"INSS Fácil: {title}",
+                             html=f"<div style='font-family:Arial,sans-serif;font-size:17px;color:#13233F;padding:20px'><h2>{_esc(title)}</h2><p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Abra o app INSS Fácil e veja sua análise.</p></div>")
+        await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"nudge_count": i + 1, "nudge_at": now}})
+        _emit_bg("client.nudge", {"user_id": u["user_id"], "count": i + 1, "benefit": b})
+
+
+@api.post("/admin/notifications/run-nudges")
+async def admin_run_nudges(admin=Depends(require_admin)):
+    await _nudge_once()
+    return {"ok": True}
+
+
+@api.get("/triage/history")
+async def triage_history(user=Depends(get_user)):
+    rows = await db.triages.find({"user_id": user["user_id"]}, {"_id": 0, "triage_id": 1, "recommended_benefit": 1, "ai_explanation": 1, "ai_result": 1, "qa": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(20)
+    for r in rows:
+        r["benefit_name"] = BENEFIT_INFO.get(r.get("recommended_benefit") or "") or (r.get("ai_result") or {}).get("benefit_name")
+        r["positive"] = bool(r.get("recommended_benefit"))
+        r.pop("ai_result", None)
+    return rows
 
 
 @api.post("/admin/notifications/run-weekly")
@@ -2850,7 +3034,7 @@ async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
     }
     await db.adhesions.insert_one(dict(doc))
     _emit_bg("adhesion.accepted", {"user_id": user["user_id"], "plan": doc["plan"], "price": price, "installments": n, "upgraded": upgraded})
-    if body.with_lawyer:
+    if True:
         try:
             u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
             await _generate_legal_docs(u)
@@ -3044,6 +3228,29 @@ async def support_chat(body: SupportIn, user=Depends(get_user)):
     _emit_bg("support.message", {"user_id": user["user_id"], "client": {"name": user.get("name"), "email": user.get("email"), "phone": user.get("phone")},
                                  "question": text, "answer": reply, "needs_lawyer": handoff})
     return {"user": {k: v for k, v in mine.items() if k != "user_id"}, "reply": {k: v for k, v in bot.items() if k != "user_id"}}
+
+
+USER_COLLECTIONS = ("documents", "user_sessions", "chat_messages", "debit_auth", "adhesions", "cases", "triages", "billing_locks", "quizzes",
+                    "billings", "notifications", "support_messages", "gov_credentials", "appointments")
+
+
+async def _purge_user(user_id: str):
+    for c in USER_COLLECTIONS:
+        await db[c].delete_many({"user_id": user_id})
+    await db.billing_locks.delete_many({"_id": {"$regex": f"^{re.escape(user_id)}:"}})
+    await db.users.delete_one({"user_id": user_id})
+
+
+@api.delete("/admin/clients/{user_id}")
+async def admin_delete_client(user_id: str, admin=Depends(require_admin)):
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "role": 1, "email": 1})
+    if not u:
+        raise HTTPException(status_code=404, detail="not_found")
+    if u.get("role") == "admin":
+        raise HTTPException(status_code=400, detail="nao_pode_excluir_admin")
+    await _purge_user(user_id)
+    await db.audit_log.insert_one({"action": "client.deleted", "user_id": user_id, "email": u.get("email"), "by": admin["email"], "at": now_utc()})
+    return {"ok": True}
 
 
 @api.get("/admin/clients/{user_id}/support")
