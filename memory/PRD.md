@@ -93,3 +93,8 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Paleta: primária azul #1F5FD6, secundária preta #111318, terciária amarelo claro #FFF4CC, accent amarelo #FFC928.
 - Ícones do app/splash/favicon gerados por frontend/scripts/render_icons.py.
 - Pendente: GOOGLE_SERVICE_ACCOUNT_JSON salvo incorretamente (só o ID da chave) — reenviar JSON completo + link da pasta em Admin > Configurações.
+
+## Reuniões e Asaas (novo)
+- Toda reunião recebe link automático: Google Meet se o Google Agenda estiver conectado; senão sala Jitsi (meet.jit.si/INSSFacil-...). Reuniões antigas sem link foram preenchidas.
+- Admin/advogado pode trocar o link: POST /api/admin/appointments/{id}/meet-link (tela admin/request/[id]) — cliente é notificado.
+- Aviso de pagamento Asaas: POST /api/admin/asaas/webhook-setup (botão em Integrações). Já registrado para o preview; no app publicado, clicar o botão uma vez.

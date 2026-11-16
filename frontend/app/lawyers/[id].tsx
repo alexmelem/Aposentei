@@ -62,7 +62,7 @@ export default function LawyerDetail() {
             <MaterialCommunityIcons name="check-circle" size={48} color={colors.success} />
             <Text style={styles.bookedTitle}>Reunião marcada!</Text>
             <Text style={styles.bookedText}>{booked.label}</Text>
-            {booked.meet_link ? <PrimaryButton testID="open-meet" title="Abrir Google Meet" onPress={() => Linking.openURL(booked.meet_link)}
+            {booked.meet_link ? <PrimaryButton testID="open-meet" title="Entrar na reunião" onPress={() => Linking.openURL(booked.meet_link)}
               icon={<MaterialCommunityIcons name="video" size={24} color="#FFFFFF" />} /> : <Text style={styles.bookedText}>O link do Google Meet será enviado antes da reunião.</Text>}
           </View>
         ) : (

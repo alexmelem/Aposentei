@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
@@ -25,6 +25,13 @@ export default function AdminRequest() {
   const [lawyerId, setLawyerId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [link, setLink] = useState("");
+  const [savingLink, setSavingLink] = useState(false);
+  const saveLink = async () => {
+    setSavingLink(true); setMsg(null);
+    try { await api(`/admin/appointments/${id}/meet-link`, { method: "POST", body: JSON.stringify({ url: link.trim() }) }); setMsg("Novo link enviado. O cliente foi avisado."); setLink(""); await load(); }
+    catch (e: any) { setMsg(e.message === "link_invalido" ? "Link inválido. Ele precisa começar com https://" : "Erro ao salvar o link."); } finally { setSavingLink(false); }
+  };
 
   const load = useCallback(async () => {
     const [rows, lws] = await Promise.all([api<any[]>("/admin/requests"), api<any[]>("/lawyers")]);
@@ -55,7 +62,10 @@ export default function AdminRequest() {
           <Text style={styles.line}>Etapa: {req.step || req.topic}</Text>
           {req.note ? <Text style={styles.line}>Observação: {req.note}</Text> : null}
           <Text style={styles.line}>Cliente: {req.client?.email} {req.client?.phone ? `· ${req.client.phone}` : ""}</Text>
-          {req.meet_link ? <PrimaryButton testID="admin-req-meet" title="Abrir Google Meet" variant="outline" onPress={() => Linking.openURL(req.meet_link)} /> : <Text style={styles.muted}>Sem link do Meet (Google Agenda não conectado).</Text>}
+          {req.meet_link ? <PrimaryButton testID="admin-req-meet" title={req.meet_link.includes("meet.google.com") ? "Abrir Google Meet" : "Abrir sala da reunião"} variant="outline" onPress={() => Linking.openURL(req.meet_link)} /> : <Text style={styles.muted}>Ainda sem link da reunião.</Text>}
+          <Text style={styles.label}>Enviar novo link (se precisar trocar)</Text>
+          <TextInput testID="admin-req-link-input" style={styles.input} value={link} onChangeText={setLink} placeholder="https://meet.google.com/..." placeholderTextColor={colors.muted} autoCapitalize="none" keyboardType="url" />
+          <PrimaryButton testID="admin-req-link-save" title="Enviar novo link ao cliente" variant="secondary" onPress={saveLink} loading={savingLink} disabled={!link.trim()} />
           <PrimaryButton testID="admin-req-client" title="Ver ficha do cliente" variant="outline" onPress={() => router.push(`/admin/client/${req.user_id}`)} />
         </View>
         {req.summary ? <View style={styles.card}><Text style={styles.h}>Informações encaminhadas</Text><Text style={styles.line} selectable>{req.summary}</Text></View> : null}
@@ -102,6 +112,8 @@ const styles = StyleSheet.create({
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   line: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
   muted: { fontSize: fontSize.sm, color: colors.muted },
+  label: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface, marginTop: spacing.xs },
+  input: { minHeight: 52, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surface },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   opt: { minHeight: 48, paddingHorizontal: spacing.md, justifyContent: "center", borderRadius: radius.md, borderWidth: 2, borderColor: colors.border },
   on: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },

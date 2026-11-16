@@ -1619,6 +1619,8 @@ async def _create_meeting(user: dict, slot_start: datetime, step: str, note: Opt
             doc["meet_link"] = res.get("meet_url")
         except Exception as e:
             logger.error("gcal create failed: %s", e)
+    if not doc["meet_link"]:
+        doc["meet_link"] = f"https://meet.jit.si/INSSFacil-{appt_id}-{pysecrets.token_hex(4)}"
     await db.appointments.insert_one(doc)
     asyncio.create_task(_after_new_request(dict(doc), user))
     _emit_bg("help_request.created", {**_appt_out(doc), "client": {"name": user.get("name"), "email": user.get("email"), "phone": user.get("phone")}, "summary": doc.get("summary")})
@@ -2352,6 +2354,38 @@ async def admin_download(doc_id: str, admin=Depends(require_admin)):
 
 class StatusIn(BaseModel):
     status: str
+
+
+class MeetLinkIn(BaseModel):
+    url: str
+
+
+@api.post("/admin/appointments/{appt_id}/meet-link")
+async def admin_appt_meet_link(appt_id: str, body: MeetLinkIn, admin=Depends(require_admin)):
+    url = body.url.strip()
+    if not re.match(r"^https://[^\s/]+\.[^\s]+$", url):
+        raise HTTPException(status_code=400, detail="link_invalido")
+    r = await db.appointments.find_one_and_update({"appointment_id": appt_id}, {"$set": {"meet_link": url, "meet_link_by": admin.get("name") or admin.get("email")}})
+    if not r:
+        raise HTTPException(status_code=404, detail="not_found")
+    when = r["scheduled_at"].astimezone(TZ).strftime("%d/%m às %H:%M") if r.get("scheduled_at") else ""
+    await _notify(r["user_id"], "Novo link da sua reunião", f"O advogado enviou um novo link para a reunião {when}. Toque em Minhas reuniões para entrar.", "meeting")
+    return {"ok": True, "meet_link": url}
+
+
+@api.post("/admin/asaas/webhook-setup")
+async def admin_asaas_webhook_setup(req: Request, admin=Depends(require_admin)):
+    """Cadastra no Asaas o aviso automático de pagamentos apontando para este servidor."""
+    url = f"{_public_base(req)}/api/webhooks/asaas"
+    found = await _asaas("GET", "/webhooks", params={"limit": 100})
+    if any(w.get("url") == url for w in found.get("data", [])):
+        return {"ok": True, "url": url, "already": True}
+    await _asaas("POST", "/webhooks", {
+        "name": "INSS Fácil", "url": url, "email": admin.get("email"), "enabled": True, "interrupted": False,
+        "authToken": os.environ.get("ASAAS_WEBHOOK_TOKEN"), "sendType": "SEQUENTIALLY",
+        "events": ["PAYMENT_CREATED", "PAYMENT_UPDATED", "PAYMENT_CONFIRMED", "PAYMENT_RECEIVED", "PAYMENT_OVERDUE", "PAYMENT_DELETED", "PAYMENT_REFUNDED"],
+    })
+    return {"ok": True, "url": url, "already": False}
 
 
 @api.post("/admin/appointments/{appt_id}/status")

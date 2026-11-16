@@ -67,6 +67,7 @@ export default function AdminSettings() {
       <Status ok={!!cfg?.notify_email && !g?.email_error} text={g?.email_error ? `Falha no último envio: ${g.email_error}` : cfg?.notify_email ? `Enviando para ${cfg.notify_email}` : "Informe o e-mail da equipe em Ajustes do app"} />
       <Text style={styles.h}>Asaas (boletos)</Text>
       <Status ok={g?.asaas_configured} text={g?.asaas_configured ? `Configurado (${g?.asaas_env})` : "Falta a chave do Asaas"} />
+      {g?.asaas_configured ? <PrimaryButton testID="admin-asaas-webhook" title="Ativar aviso de pagamento" variant="outline" onPress={async () => { try { const r: any = await api("/admin/asaas/webhook-setup", { method: "POST" }); setMsg({ ok: true, text: r.already ? "O aviso de pagamento já estava ativo." : "Aviso de pagamento ativado no Asaas." }); } catch (e: any) { setMsg({ ok: false, text: `O Asaas recusou: ${e.message}` }); } }} /> : null}
     </View>
   );
 

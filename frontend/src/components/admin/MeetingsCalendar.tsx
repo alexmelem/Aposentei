@@ -57,7 +57,7 @@ export function MeetingsCalendar({ items }: { items: any[] }) {
           <Text style={styles.hour}>{new Date(i.scheduled_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</Text>
           <View style={{ flex: 1 }}>
             <Text style={styles.name}>{i.client?.name || "Cliente"}</Text>
-            <Text style={styles.muted}>{i.lawyer_name || "Equipe"}{i.meet_link ? " · Google Meet" : ""}</Text>
+            <Text style={styles.muted}>{i.lawyer_name || "Equipe"}{i.meet_link ? " · Link da reunião ok" : ""}</Text>
           </View>
           <MaterialCommunityIcons name="chevron-right" size={24} color={colors.muted} />
         </Pressable>
