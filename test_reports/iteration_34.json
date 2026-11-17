@@ -1,0 +1,40 @@
+{
+  "summary": "Retest of the iteration 33 fixes. Backend: 33/33 pytest pass (-n 0): the new iteration34 suite (8 tests) plus the iteration33 and iteration33b suites. DELETE /api/testimonial works. It returns 401 when not logged in, is idempotent (returns 200 when there is no testimonial), removes the row and keeps eligible=true, removes the testimonial from /api/conheca and from the admin list, and makes admin status changes on the removed id return 404. A resubmit creates a new dep_ id. A client can only delete their own testimonial. Admin recusado -> aprovado with the correct status_label works. Landing has --wa:#0B7A33 and .deps padding-bottom:64px on mobile. Frontend (375x667): home shows go-testimonial only when eligible with no testimonial. After submitting, go-testimonial-status 'Meu depoimento' shows 'Aguardando aprovação' and then 'Publicado na nossa página', and opens /testimonial. The stale error clears when the user types or ticks consent. The approved warning text shows. testimonial-delete appears only when a testimonial exists. Tapping it shows 'Depoimento retirado.', clears the form, removes it from the landing and brings back the go-testimonial card. Admin Depoimentos: Publicar, Retirar da página and Publicar again all update the pill. On a forced 500 the state stays unchanged. Referral: the WhatsApp button is rgb(11,122,51) and 60px tall, white-on-green contrast is about 5.6:1, and it opens api.whatsapp.com with the message. The share fallback works on web (navigator.share is undefined): it copies the link and shows 'Link copiado!'. Two bugs remain: (1) on web the copy error message never appears; (2) admin failure feedback via Alert is a no-op on web. No page errors. No deprecated Expo packages.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Referral copyLink (web)", "issue": "expo-clipboard on web never throws on failure. setStringAsync catches the navigator.clipboard error, falls back to execCommand, and resolves false when that fails too (node_modules/expo-clipboard/build/web/ClipboardModule.js:70-81,177-190). So the catch in referral.tsx:30-33 is unreachable, and the button shows 'Link copiado!' even when nothing was copied. Reproduced by making clipboard.writeText reject and execCommand throw: the label was 'Link copiado!' and referral-msg was absent. Fix: const ok = await Clipboard.setStringAsync(r.link); if (!ok) throw new Error(). The share() fallback has the same issue.", "testID": "referral-copy", "priority": "MEDIUM"},
+      {"component": "Admin Depoimentos error feedback (web)", "issue": "reviewTestimonial uses Alert.alert in its catch (admin/index.tsx:81). react-native-web's Alert.alert is an empty function, so on a forced 500 nothing appears and no dialog fires. The state correctly stays unchanged, but the team (likely on web) gets no feedback. Use an inline message or toast, or window.alert on web.", "testID": "admin-testimonial-approve-0", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/api/conheca landing (375px)", "issues": ["On the first view, the floating WhatsApp FAB (60x60 at bottom-right) still covers the last character of the referral code in the .ref box ('H2QWN' then the 'J' is hidden). That code is the key information for an invited friend. Add padding-right of at least 76px on .ref for mobile, or move the code to its own line. The 64px padding below .deps does clear the last testimonial card."]},
+      {"screen": "/testimonial", "issues": ["'Retirar meu depoimento' deletes a published testimonial with one tap and no confirmation. For elderly users, add a confirm step.", "Success and error messages (testimonial-msg) render at the very bottom, below the buttons. After send or delete they can be off screen on small devices. Consider showing them near the buttons or scrolling to them."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration34_testimonial_delete.py",
+    "/app/backend/tests/test_iteration33_testimonials.py",
+    "/app/backend/tests/test_iteration33b_testimonials_extra.py",
+    "/app/test_reports/pytest/pytest_iter34.xml"
+  ],
+  "action_items": [
+    "referral.tsx copyLink: check the boolean returned by Clipboard.setStringAsync and show the error message when it is false, because expo-clipboard on web resolves false instead of throwing.",
+    "admin/index.tsx reviewTestimonial: replace Alert.alert (a no-op on web) with inline or toast feedback, or use window.alert on Platform.OS === 'web'.",
+    "Landing: give .ref enough right padding on mobile so the WhatsApp FAB doesn't cover the referral code.",
+    "Optional: confirm before 'Retirar meu depoimento'; place testimonial-msg near the buttons."
+  ],
+  "critical_code_review_comments": [
+    "DELETE /api/testimonial is scoped by user_id and idempotent. The landing is rendered per request from the DB, so deleting the testimonial removes it right away (verified).",
+    "Home loads /testimonial outside Promise.all and swallows errors silently. That's fine for an optional card.",
+    "testimonials still has no unique index on user_id (noted in iteration 33)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration34_testimonial_delete.py (new)"],
+  "success_rate": {"backend": "100% (33/33, -n 0)", "frontend": "~90%: all requested flows work; the web copy-failure message and the admin web error feedback don't show"},
+  "seed_data_creation": "Created TEST_ clients test_dep34_* (pytest) and test_depui_956626@example.com (seed_ui_users_iter33.py, uid user_9e15bfc0167e) and their testimonials. All were cleaned up by user_id, and no leftovers were verified. Maria Teste's testimonial dep_0e4041948d is unchanged (still recusado).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the testimonial suites with -n 0. In the admin Depoimentos list, index 0 is the most recently updated. To simulate a web copy failure, override navigator.clipboard via Object.defineProperty and make document.execCommand throw. Playwright's page.evaluate calls a bare assignment that returns a function, so wrap it in () => {}.",
+  "rca_of_issue": "Copy error not shown on web: expo-clipboard's web setStringAsync wraps navigator.clipboard.writeText in try/catch, falls back to legacySetString (execCommand), and returns its boolean. It never rejects, so the try/catch in referral.tsx can't detect the failure."
+}

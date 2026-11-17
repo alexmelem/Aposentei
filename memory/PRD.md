@@ -200,3 +200,9 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Chamadas: "Só paga se o benefício sair" + "Descubra seu direito em 2 minutos". Público 50+ (fontes ≥19px, botões ≥56px).
 - WhatsApp 5591988065060 (config `whatsapp_number` opcional), botão flutuante + CTAs. Mantém ?ref= de indicação.
 - Revisão Play Store feita (relatório entregue ao usuário). Pendências: aviso "não é órgão do governo" dentro do app; URL web de exclusão de conta.
+
+## Jun/2026 — Depoimentos + compartilhamento da Indicação
+- Coleção `testimonials` (1 por cliente). Cliente com caso `deferido` escreve em /testimonial (nota, texto 20-600, consentimento); status pendente→aprovado/recusado pela aba Admin "Depoimentos". Cliente pode retirar (DELETE /api/testimonial).
+- Landing /api/conheca mostra até 6 aprovados ("Quem usou, aprovou") com nome completo, cidade/UF e benefício.
+- /referral: Enviar pelo WhatsApp, link visível, Copiar link, Outras formas.
+- Testes: iteration_33 e 34 (backend 33/33).

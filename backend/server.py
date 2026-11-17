@@ -2612,7 +2612,8 @@ async def landing_page(req: Request):
             .replace("{{RETRO}}", f"{float(cfg.get('retro_pct', 10) or 0):g}")
             .replace("{{EMPRESA}}", _esc(_empresa(cfg)))
             .replace("{{CNPJ}}", _esc(cfg.get("company_cnpj") or "29.242.165/0001-51"))
-            .replace("{{BASE}}", base))
+            .replace("{{BASE}}", base)
+            .replace("{{DEPOIMENTOS}}", await _testimonials_html()))
     from fastapi.responses import HTMLResponse
     return HTMLResponse(html)
 
@@ -4761,7 +4762,7 @@ async def support_chat(body: SupportIn, user=Depends(get_user)):
 
 
 USER_COLLECTIONS = ("chat_reports", "chat_blocks", "rescissions", "cnis_support", "retirement_alerts", "documents", "user_sessions", "chat_messages", "debit_auth", "adhesions", "cases", "triages", "billing_locks", "quizzes",
-                    "billings", "notifications", "support_messages", "gov_credentials", "appointments")
+                    "billings", "notifications", "support_messages", "gov_credentials", "appointments", "testimonials")
 
 
 async def _purge_user(user_id: str):
@@ -4808,6 +4809,87 @@ async def list_benefits(user=Depends(get_user)):
 
 
 # ---------------------------------------------------------------- Mount
+# ---------------------------------------------------------------- Depoimentos (cliente escreve após a concessão; equipe aprova)
+TESTIMONIAL_STATUS = {"pendente": "Aguardando aprovação", "aprovado": "Publicado", "recusado": "Não publicado"}
+
+
+async def _granted(user_id: str) -> bool:
+    return bool(await db.cases.find_one({"user_id": user_id, "status": "deferido"}, {"_id": 1}))
+
+
+async def _benefit_label(user_id: str) -> str:
+    t = await db.triages.find_one({"user_id": user_id}, {"_id": 0, "ai_result": 1, "recommended_benefit": 1}, sort=[("created_at", DESCENDING)]) or {}
+    return (t.get("ai_result") or {}).get("benefit_name") or BENEFIT_INFO.get(t.get("recommended_benefit") or "", "") or ""
+
+
+@api.get("/testimonial")
+async def my_testimonial(user=Depends(get_user)):
+    t = await db.testimonials.find_one({"user_id": user["user_id"]}, {"_id": 0, "user_id": 0})
+    return {"eligible": await _granted(user["user_id"]), "testimonial": t}
+
+
+class TestimonialIn(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    text: str
+    consent: bool
+
+
+@api.post("/testimonial")
+async def save_testimonial(body: TestimonialIn, user=Depends(get_user)):
+    if not await _granted(user["user_id"]):
+        raise HTTPException(status_code=400, detail="beneficio_nao_concedido")
+    if not body.consent:
+        raise HTTPException(status_code=400, detail="sem_autorizacao")
+    text = re.sub(r"\s+", " ", body.text).strip()
+    if not 20 <= len(text) <= 600:
+        raise HTTPException(status_code=400, detail="texto_tamanho")
+    city = "/".join(x for x in (user.get("cidade") or "", user.get("uf") or "") if x)
+    doc = {"user_id": user["user_id"], "name": user.get("name") or "Cliente", "city": city, "benefit": await _benefit_label(user["user_id"]),
+           "rating": body.rating, "text": text, "status": "pendente", "consent_at": now_utc(), "updated_at": now_utc()}
+    await db.testimonials.update_one({"user_id": user["user_id"]}, {"$set": doc, "$setOnInsert": {"testimonial_id": f"dep_{uuid.uuid4().hex[:10]}", "created_at": now_utc()}}, upsert=True)
+    return {"ok": True, "status": "pendente"}
+
+
+@api.delete("/testimonial")
+async def delete_testimonial(user=Depends(get_user)):
+    await db.testimonials.delete_one({"user_id": user["user_id"]})
+    return {"ok": True}
+
+
+@api.get("/admin/testimonials")
+async def admin_testimonials(admin=Depends(require_admin)):
+    rows = await db.testimonials.find({}, {"_id": 0}).sort("updated_at", DESCENDING).to_list(300)
+    for r in rows:
+        r["status_label"] = TESTIMONIAL_STATUS.get(r.get("status"), r.get("status"))
+    return rows
+
+
+class TestimonialStatusIn(BaseModel):
+    status: str
+
+
+@api.post("/admin/testimonials/{testimonial_id}/status")
+async def admin_testimonial_status(testimonial_id: str, body: TestimonialStatusIn, admin=Depends(require_admin)):
+    if body.status not in ("aprovado", "recusado"):
+        raise HTTPException(status_code=400, detail="status_invalido")
+    r = await db.testimonials.update_one({"testimonial_id": testimonial_id}, {"$set": {"status": body.status, "reviewed_by": admin["email"], "reviewed_at": now_utc()}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
+async def _testimonials_html() -> str:
+    rows = await db.testimonials.find({"status": "aprovado"}, {"_id": 0}).sort("reviewed_at", DESCENDING).to_list(6)
+    if not rows:
+        return ""
+    cards = "".join(
+        f"<div class='dep'><div class='stars' aria-label='{r['rating']} de 5 estrelas'>{'★' * r['rating']}{'☆' * (5 - r['rating'])}</div>"
+        f"<p>“{_esc(r['text'])}”</p><b>{_esc(r['name'])}</b><span>{_esc(r.get('city') or '')}{' · ' if r.get('city') and r.get('benefit') else ''}{_esc(r.get('benefit') or '')}</span></div>"
+        for r in rows)
+    return ("<section><div class='w'><h2>Quem usou, aprovou</h2><p class='sub'>Histórias reais de clientes que tiveram o benefício concedido.</p>"
+            f"<div class='deps'>{cards}</div></div></section>")
+
+
 app.include_router(api)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 

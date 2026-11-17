@@ -24,11 +24,13 @@ export default function Home() {
   const [docsCount, setDocsCount] = useState(0);
   const [apptsCount, setApptsCount] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [story, setStory] = useState<string | null>(null);
   const [pending, setPending] = useState<{ key: string; title: string; text: string; route: string }[]>([]);
 
   const load = useCallback(async () => {
     setRefreshing(true);
     try {
+      api<any>("/testimonial").then((r) => setStory(r.eligible ? (r.testimonial?.status || "novo") : null)).catch(() => {});
       const [t, a, d, ap, g] = await Promise.all([
         api<TriageOut | null>("/triage/latest").catch(() => null),
         api<Adhesion>("/adhesion").catch(() => null),
@@ -70,6 +72,12 @@ export default function Home() {
             <MaterialCommunityIcons name="chevron-right" size={28} color={colors.muted} />
           </Pressable>
         ))}
+
+        {story === "novo" ? (
+          <ActionCard testID="go-testimonial" icon="star-circle" color={colors.success}
+            title="Conte sua história" subtitle="Seu benefício saiu! Deixe seu depoimento"
+            onPress={() => router.push("/testimonial")} />
+        ) : null}
 
         {/* Big CTA voice */}
         <Pressable testID="home-voice-ask" style={styles.heroCard} onPress={() => router.push("/voice")}>
@@ -133,6 +141,12 @@ export default function Home() {
         <ActionCard testID="go-billing" icon="cash-multiple" color={colors.success}
           title="Meu financeiro" subtitle="Boletos e desconto automático"
           onPress={() => router.push("/billing")} />
+
+        {story && story !== "novo" ? (
+          <ActionCard testID="go-testimonial-status" icon="star-circle" color={colors.success}
+            title="Meu depoimento" subtitle={story === "aprovado" ? "Publicado na nossa página" : story === "recusado" ? "Não publicado — escreva de novo" : "Aguardando aprovação"}
+            onPress={() => router.push("/testimonial")} />
+        ) : null}
 
         {apptsCount > 0 ? (
           <ActionCard testID="go-appointments" icon="calendar-clock" color={colors.brandSecondary}

@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, FlatList, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter, useLocalSearchParams } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -18,12 +18,13 @@ const CFILTERS = [
   { k: "em_preparacao", l: "Preparando" }, { k: "protocolado", l: "Protocolado" }, { k: "em_analise", l: "Em análise" }, { k: "exigencia", l: "Exigência" }, { k: "pericia_agendada", l: "Perícia" }, { k: "avaliacao_social_agendada", l: "Avaliação social" },
   { k: "deferido", l: "Aprovado" }, { k: "indeferido", l: "Negado" }, { k: "recurso", l: "Recurso" }, { k: "judicial", l: "Na Justiça" }, { k: "rescindido", l: "Rescindido" },
 ];
-type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "financeiro" | "estudio" | "advogados" | "ajustes";
+type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "depoimentos" | "financeiro" | "estudio" | "advogados" | "ajustes";
 const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: "tarefas", label: "Tarefas pendentes", icon: "clipboard-check-multiple" },
   { key: "pedidos", label: "Reuniões agendadas", icon: "calendar-account" },
   { key: "clientes", label: "Clientes", icon: "account-group" },
   { key: "cnis", label: "Pedidos CNIS", icon: "file-search" },
+  { key: "depoimentos", label: "Depoimentos", icon: "star-circle" },
   { key: "financeiro", label: "Financeiro", icon: "cash-multiple" },
   { key: "estudio", label: "Estúdio IA", icon: "robot" },
   { key: "advogados", label: "Advogados", icon: "scale-balance" },
@@ -55,7 +56,7 @@ export default function AdminHome() {
     const my = ++reqId.current; // ignora respostas atrasadas de uma aba anterior
     setLoading(true); setData([]);
     try {
-      const path = t === "tarefas" ? "/admin/tasks" : t === "pedidos" ? "/admin/requests" : t === "clientes" ? "/admin/clients" : t === "advogados" ? "/admin/lawyers" : t === "cnis" ? "/admin/cnis-support" : null;
+      const path = t === "tarefas" ? "/admin/tasks" : t === "pedidos" ? "/admin/requests" : t === "clientes" ? "/admin/clients" : t === "advogados" ? "/admin/lawyers" : t === "cnis" ? "/admin/cnis-support" : t === "depoimentos" ? "/admin/testimonials" : null;
       const rows = path ? await api<any[]>(path) : [];
       if (my === reqId.current) setData(rows);
       api<any>("/admin/finance").then((f) => setLate(f.delinquent_count || 0)).catch(() => {});
@@ -73,7 +74,43 @@ export default function AdminHome() {
     try { await api(`/admin/tasks/${encodeURIComponent(id)}/done`, { method: "POST" }); setData((d) => d.filter((x) => x.task_id !== id)); } catch {}
   };
 
+  const reviewTestimonial = async (id: string, status: "aprovado" | "recusado") => {
+    try {
+      await api(`/admin/testimonials/${encodeURIComponent(id)}/status`, { method: "POST", body: JSON.stringify({ status }) });
+      setData((d) => d.map((x) => x.testimonial_id === id ? { ...x, status, status_label: status === "aprovado" ? "Publicado" : "Não publicado" } : x));
+    } catch {
+      if (Platform.OS === "web") window.alert("Não foi possível salvar. Tente de novo em instantes.");
+      else Alert.alert("Não foi possível salvar", "Tente de novo em instantes.");
+    }
+  };
+
   const renderItem = ({ item, index }: any) => {
+    if (tab === "depoimentos") {
+      const c = item.status === "aprovado" ? colors.success : item.status === "recusado" ? colors.error : colors.warning;
+      return (
+        <View testID={`admin-testimonial-${index}`} style={styles.card}>
+          <View style={styles.cardHead}>
+            <Text style={styles.cardTitle}>{item.name}</Text>
+            <View style={[styles.pill, { backgroundColor: c }]}><Text style={styles.pillText}>{item.status_label}</Text></View>
+          </View>
+          <Text style={styles.cardSub}>{[item.city, item.benefit].filter(Boolean).join(" · ") || "-"}</Text>
+          <Text style={[styles.cardLine, { color: colors.warning }]}>{"★".repeat(item.rating)}{"☆".repeat(5 - item.rating)}</Text>
+          <Text style={styles.cardLine}>“{item.text}”</Text>
+          <View style={{ flexDirection: "row", gap: spacing.md }}>
+            {item.status !== "aprovado" ? (
+              <Pressable testID={`admin-testimonial-approve-${index}`} onPress={() => reviewTestimonial(item.testimonial_id, "aprovado")} style={styles.doneBtn} accessibilityRole="button">
+                <MaterialCommunityIcons name="check-circle" size={22} color={colors.success} /><Text style={styles.doneBtnText}>Publicar</Text>
+              </Pressable>
+            ) : null}
+            {item.status !== "recusado" ? (
+              <Pressable testID={`admin-testimonial-reject-${index}`} onPress={() => reviewTestimonial(item.testimonial_id, "recusado")} style={styles.doneBtn} accessibilityRole="button">
+                <MaterialCommunityIcons name="close-circle" size={22} color={colors.error} /><Text style={[styles.doneBtnText, { color: colors.error }]}>{item.status === "aprovado" ? "Retirar da página" : "Não publicar"}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      );
+    }
     if (tab === "tarefas") {
       return (
         <View testID={`admin-task-${index}`} style={styles.card}>
@@ -181,7 +218,7 @@ export default function AdminHome() {
       ) : (
         <FlatList
           data={tab === "pedidos" && view === "calendario" ? [] : tab === "clientes" ? data.filter((c) => cfilter === "todos" || (cfilter === "atraso" ? c.overdue > 0 : cfilter === "sem_plano" ? !c.adhesion : cfilter === "rescindido" ? c.rescinded : (c.case_status || "sem_pedido") === cfilter)) : data}
-          keyExtractor={(i) => i.task_id || i.appointment_id || i.asaas_payment_id || i.user_id || i.lawyer_id}
+          keyExtractor={(i) => i.testimonial_id || i.task_id || i.appointment_id || i.asaas_payment_id || i.user_id || i.lawyer_id}
           renderItem={renderItem}
           refreshControl={<RefreshControl refreshing={false} onRefresh={() => load(tab)} />}
           contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xxl, flexGrow: 1 }}

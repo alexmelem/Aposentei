@@ -1,0 +1,54 @@
+{
+  "summary": "Tested Depoimentos (testimonials) end to end and the new Referral share screen. Backend: 25/25 pytest pass when run serially (-n 0). The existing iteration33 file plus a new 33b file cover: GET/POST /testimonial (eligibility, beneficio_nao_concedido, sem_autorizacao, texto_tamanho at <20 and >600, 20 and 600 boundaries accepted, rating 0/6 -> 422, upsert back to pendente), admin list/status (403 for client, 401 unauth, 400 status_invalido, 404), landing section shown only when approved, HTML escaping of text and of an injected <img onerror> name, section removed after recusado, and the testimonial purged when an admin deletes the client (_purge_user). /api/conheca?ref= returns 200 with no {{ placeholders, the WhatsApp number 5591988065060 and the uppercased ref code. Frontend (375x667): the home card go-testimonial appears only for an eligible client with no testimonial and hides after submitting. The /testimonial client-side validations (short text, missing consent), star selection, submit -> 'Recebemos! Aguardando aprovação', and the 'Enviar de novo' label all work. Admin tab Depoimentos lists items, Publicar changes the item to Publicado and the landing shows it. /referral: the link has /api/conheca?ref=CODE, Copiar link writes the clipboard and the label changes to 'Link copiado!' then reverts after 2.5s, and the WhatsApp button opens wa.me -> api.whatsapp.com with the message and link. No page errors. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/testimonial", "issue": "Name, city and benefit are snapshotted when the testimonial is submitted. If the client edits the name or city later, the landing keeps the old values. benefit is '' when the client has no triage."},
+      {"endpoint": "(missing) client withdrawal", "issue": "The consent text says 'Posso pedir para retirar quando quiser', but the client has no endpoint to withdraw or delete their own testimonial. Only an admin can do it, via recusado."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Home card go-testimonial", "issue": "/testimonial is reachable only from the home card, and the card hides once any testimonial exists. A client whose testimonial was recusado (the screen says 'Você pode escrever de novo') or who wants to check status or rewrite has no way back to the screen. Add an entry in Perfil, or keep the card when status is recusado.", "testID": "go-testimonial", "priority": "MEDIUM"},
+      {"component": "Referral share (web)", "issue": "On web without navigator.share, Share.share rejects and the .catch(() => {}) swallows it, so 'Outras formas de compartilhar' does nothing and gives no feedback. copyLink has no try/catch, so if clipboard fails the user gets no feedback either.", "testID": "referral-share", "priority": "LOW"},
+      {"component": "Testimonial validation message", "issue": "A stale error ('Marque a autorização...') stays visible after the user ticks consent or fixes the text, until they press send again. Clear msg on change.", "testID": "testimonial-msg", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/referral", "issues": ["The WhatsApp button has white text on #1FAF38, a contrast ratio of about 2.9:1. That fails WCAG AA even for large text (3:1), and this app's audience is elderly. Use a darker green such as #128C4A or #0E7A3A."]},
+      {"screen": "/api/conheca landing (mobile 375px)", "issues": ["The floating WhatsApp FAB overlaps the end of the hero referral text ('e ganhe desconto') and the testimonial cards' name line. Add bottom padding or margin on the content to clear the FAB."]},
+      {"screen": "/admin Depoimentos", "issues": ["Approve and reject errors are swallowed silently (catch {}). There is no feedback when the request fails."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration33_testimonials.py",
+    "/app/backend/tests/test_iteration33b_testimonials_extra.py",
+    "/app/backend/tests/seed_ui_users_iter33.py",
+    "/app/test_reports/pytest/pytest_iter33.xml"
+  ],
+  "action_items": [
+    "Give clients a route back to /testimonial after submitting (Perfil item, or keep the home card when status is recusado or pendente) so they can rewrite or check status.",
+    "Optional: let the client withdraw their own testimonial (DELETE /api/testimonial) to match the 'retirar quando quiser' consent text.",
+    "Darken the WhatsApp button green on /referral to reach at least 4.5:1 contrast with white text.",
+    "Add bottom padding on the landing page so the WhatsApp FAB doesn't cover content.",
+    "Referral: fall back to copyLink when Share.share fails on web, and wrap copyLink in try/catch with feedback.",
+    "Clear the testimonial error message when the text or consent changes."
+  ],
+  "critical_code_review_comments": [
+    "Landing escapes testimonial text, name, city and benefit with _esc, and {{DEPOIMENTOS}} is replaced last, so placeholder injection isn't possible. Verified with <script> and <img onerror> payloads.",
+    "Resubmitting an approved testimonial sets it back to pendente, which unpublishes it, but the client UI gives no warning before 'Enviar de novo' does this.",
+    "testimonials has no index on user_id or testimonial_id. Low volume makes this fine for now, but consider a unique user_id index so the upsert can't race into duplicates.",
+    "pytest.ini runs 2 xdist workers. test_conheca_no_section_before_approval is racy when another class approves a testimonial at the same moment: it failed once in a parallel run and passed serially. Run the testimonial suites with -n 0."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration33b_testimonials_extra.py (new)",
+    "/app/backend/tests/seed_ui_users_iter33.py (new)"
+  ],
+  "success_rate": {"backend": "100% (25/25 serial)", "frontend": "100% of tested flows functional; design and UX issues listed"},
+  "seed_data_creation": "Created TEST_ clients (test_dep_*, test_dep2_*, test_depui_5aceed@example.com) with a deferido case. All were cleaned up by user_id. teste@inssfacil.com was not modified: it already had a deferido case and a recusado testimonial (dep_0e4041948d) before this run.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use seed_ui_users_iter33.py create to get an eligible client, and cleanup UID afterwards. Run testimonial pytest with -n 0. Admin Depoimentos list is sorted by updated_at desc, so index 0 is the most recent. Landing template is cached in memory.",
+  "rca_of_issue": ""
+}

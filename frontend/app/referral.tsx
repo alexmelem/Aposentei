@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
+import * as Clipboard from "expo-clipboard";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useFocusEffect } from "expo-router";
@@ -18,11 +19,21 @@ export default function Referral() {
   const [code, setCode] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   const load = useCallback(() => { api<any>("/referral").then(setR).catch(() => setMsg({ ok: false, text: "Não foi possível carregar agora." })); }, []);
   useFocusEffect(load);
 
-  const share = () => Share.share({ message: `Use o meu código ${r.code} no INSS Fácil e ganhe ${money(r.bonus)} de desconto para pedir seu benefício no INSS: ${r.link}` }).catch(() => {});
+  const shareText = () => `Use o meu código ${r.code} no INSS Fácil e ganhe ${money(r.bonus)} de desconto para pedir seu benefício no INSS: ${r.link}`;
+  const share = () => Share.share({ message: shareText() }).catch(() => copyLink());
+  const sendWhatsApp = () => Linking.openURL(`https://wa.me/?text=${encodeURIComponent(shareText())}`).catch(() => share());
+  const copyLink = async () => {
+    try {
+      if ((await Clipboard.setStringAsync(r.link)) === false) throw new Error("copy");
+      setCopied(true); setTimeout(() => setCopied(false), 2500);
+    }
+    catch { setMsg({ ok: false, text: "Não foi possível copiar. Toque e segure o link acima para copiar." }); }
+  };
 
   const apply = async () => {
     if (!code.trim()) return setMsg({ ok: false, text: "Digite o código de quem indicou você." });
@@ -47,8 +58,17 @@ export default function Referral() {
               <View style={styles.card}>
                 <Text style={styles.label}>Seu código</Text>
                 <Text style={styles.code} testID="referral-code" selectable>{r.code}</Text>
-                <PrimaryButton testID="referral-share" title="Compartilhar com amigos" onPress={share}
-                  icon={<MaterialCommunityIcons name="share-variant" size={24} color={colors.onBrandPrimary} />} />
+                <Pressable testID="referral-whatsapp" onPress={sendWhatsApp} style={styles.wa} accessibilityRole="button">
+                  <MaterialCommunityIcons name="whatsapp" size={28} color="#FFFFFF" />
+                  <Text style={styles.waText}>Enviar pelo WhatsApp</Text>
+                </Pressable>
+                <Text style={styles.label}>Seu link</Text>
+                <Text style={styles.link} testID="referral-link" selectable>{r.link}</Text>
+                <PrimaryButton testID="referral-copy" title={copied ? "Link copiado!" : "Copiar link"} variant="outline" onPress={copyLink}
+                  icon={<MaterialCommunityIcons name={copied ? "check" : "content-copy"} size={24} color={colors.brandPrimary} />} />
+                <PrimaryButton testID="referral-share" title="Outras formas de compartilhar" variant="outline" onPress={share}
+                  icon={<MaterialCommunityIcons name="share-variant" size={24} color={colors.brandPrimary} />} />
+                <Text style={styles.muted}>O link abre a nossa página com vídeo explicativo e o seu código já aparece para o amigo.</Text>
               </View>
               <View style={styles.card} testID="referral-credit">
                 <Text style={styles.label}>Seu desconto acumulado</Text>
@@ -86,4 +106,8 @@ const styles = StyleSheet.create({
   muted: { fontSize: fontSize.sm, color: colors.muted },
   input: { minHeight: 56, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: fontSize.lg, color: colors.onSurface, backgroundColor: colors.surface },
   msg: { fontSize: fontSize.base, fontWeight: "700", textAlign: "center" },
+  // Verde oficial do WhatsApp: cor de marca de terceiro, igual em qualquer tema.
+  wa: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm, minHeight: 60, borderRadius: radius.md, backgroundColor: "#0B7A33" },
+  waText: { color: "#FFFFFF", fontSize: fontSize.lg, fontWeight: "800" },
+  link: { fontSize: fontSize.sm, color: colors.brandPrimary, backgroundColor: colors.surface, borderRadius: radius.sm, padding: spacing.sm },
 });

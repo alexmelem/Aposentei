@@ -8,7 +8,7 @@
 <meta property="og:title" content="INSS Fácil — Só paga se o benefício sair">
 <meta property="og:description" content="Descubra seu direito em 2 minutos. Auxílio-doença, BPC, pensão, salário-maternidade e aposentadorias.">
 <style>
-:root{--brand:#1F5FD6;--ink:#111318;--muted:#4B5563;--bg:#F5F7FB;--soft:#E8EDF6;--yellow:#FFC928;--cream:#FFF4CC;--ok:#1E6B47;--line:#DDE3EC;--wa:#1FAF38}
+:root{--brand:#1F5FD6;--ink:#111318;--muted:#4B5563;--bg:#F5F7FB;--soft:#E8EDF6;--yellow:#FFC928;--cream:#FFF4CC;--ok:#1E6B47;--line:#DDE3EC;--wa:#0B7A33}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
 body{margin:0;font-family:Arial,Helvetica,sans-serif;color:var(--ink);background:#fff;font-size:20px;line-height:1.55}
@@ -108,6 +108,12 @@ section{padding:56px 0}
 .t .i{font-size:40px}
 .t h3{margin:6px 0;font-size:21px}
 .t p{margin:0;color:var(--muted);font-size:18px}
+.deps{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.dep{background:var(--bg);border-radius:20px;padding:24px;display:flex;flex-direction:column;gap:6px}
+.dep .stars{color:#B8860B;font-size:26px;letter-spacing:2px}
+.dep p{margin:0 0 8px;font-size:19px}
+.dep span{color:var(--muted);font-size:17px}
+@media (max-width:860px){.deps{grid-template-columns:1fr;padding-bottom:64px}.ref{padding-right:76px}}
 details{background:#fff;border:2px solid var(--line);border-radius:16px;padding:0 20px;margin:12px 0}
 summary{font-weight:800;font-size:21px;padding:18px 0;cursor:pointer;list-style:none}
 summary::-webkit-details-marker{display:none}
@@ -268,6 +274,8 @@ footer{padding:28px 20px 110px;text-align:center;font-size:16px;color:var(--mute
     <p class="sub" style="margin-top:24px">Pague do seu jeito: PIX, boleto, cartão à vista com 10% de desconto, cartão em até 3x ou desconto no benefício.</p>
   </div>
 </section>
+
+{{DEPOIMENTOS}}
 
 <section class="alt">
   <div class="w">
