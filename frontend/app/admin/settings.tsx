@@ -29,7 +29,7 @@ export default function AdminSettings() {
     if (!cfg) return;
     setBusy(true); setMsg(null);
     try { const c = await api<AppConfig>("/admin/config", { method: "PUT", body: JSON.stringify(cfg) }); setCfg(c); setConfigCache(c); setMsg({ ok: true, text: "Alterações salvas no app." }); }
-    catch { setMsg({ ok: false, text: "Erro ao salvar. Confira os números (1 a 100)." }); } finally { setBusy(false); }
+    catch (e: any) { setMsg({ ok: false, text: e.message === "link_invalido" ? "O link da loja precisa começar com https://" : "Erro ao salvar. Confira os números (1 a 100)." }); } finally { setBusy(false); }
   };
 
   const connectGoogle = async () => {
@@ -92,6 +92,8 @@ export default function AdminSettings() {
                 <Row label="Desconto no cartão de crédito (%)" testID="cfg-card-discount" value={String(cfg.card_discount_pct ?? 10)} onChange={(v) => set("card_discount_pct", v.replace(/[^\d]/g, ""))} numeric />
                 <Row label="Cartão parcelado — máximo de parcelas" testID="cfg-card-max" value={String((cfg as any).card_max_installments ?? 3)} onChange={(v) => set("card_max_installments" as any, v.replace(/[^\d]/g, ""))} numeric />
                 <Row label="Cartão parcelado — juros ao mês repassados (%)" testID="cfg-card-interest" value={String((cfg as any).card_interest_pct ?? 2.99)} onChange={(v) => set("card_interest_pct" as any, v.replace(/[^\d.,]/g, ""))} numeric />
+                <Row label="Link do app na Google Play (https://...)" testID="cfg-play-url" value={(cfg as any).play_store_url || ""} onChange={(v) => set("play_store_url" as any, v.trim())} />
+                <Row label="Link do app na App Store (https://...)" testID="cfg-ios-url" value={(cfg as any).app_store_url || ""} onChange={(v) => set("app_store_url" as any, v.trim())} />
                 <Row label="Apoio para emitir o CNIS (R$)" testID="cfg-price-cnis" value={String((cfg as any).price_cnis_support ?? 100)} onChange={(v) => set("price_cnis_support" as any, v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Desconto no débito automático (%)" testID="cfg-debit-discount" value={String(cfg.debit_discount_pct ?? 10)} onChange={(v) => set("debit_discount_pct", v.replace(/[^\d]/g, ""))} numeric />
                 <Row label="Número de parcelas" testID="cfg-installments" value={String(cfg.installments)} onChange={(v) => set("installments", v.replace(/\D/g, ""))} numeric />

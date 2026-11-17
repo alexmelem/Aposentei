@@ -194,6 +194,16 @@ export default function AdminClient() {
             ))}
           </View>
 
+          {d.user?.deletion_requested_at ? (
+            <View style={styles.danger} testID="admin-client-deletion">
+              <Text style={styles.h}>Cliente excluiu a conta</Text>
+              <Text style={styles.line}>Em {new Date(d.user.deletion_requested_at).toLocaleString("pt-BR")}. O cliente já não acessa o app nem recebe e-mails.</Text>
+              <Text style={styles.muted}>Confira pendências (pagamentos, processo). Para concluir, use “Excluir cliente” abaixo; se foi engano, desfaça.</Text>
+              <PrimaryButton testID="admin-client-restore" title="Desfazer exclusão (reativar conta)" variant="outline" loading={busy}
+                onPress={async () => { setBusy(true); try { await api(`/admin/clients/${id}/restore-account`, { method: "POST" }); await load(); } finally { setBusy(false); } }} />
+            </View>
+          ) : null}
+
           {d.rescission ? (
             <View style={styles.danger} testID="admin-client-rescission">
               <Text style={styles.h}>Contrato rescindido pelo cliente</Text>

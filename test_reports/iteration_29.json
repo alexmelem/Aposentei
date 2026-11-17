@@ -1,0 +1,40 @@
+{
+  "summary": "Iteration 29 tested the privacy policy, the landing page, the store-link settings, the AI notice, and account deletion with admin restore. Backend: 12/12 pytest tests passed, and an in-process check passed (send_email skips users who asked to delete their account; no real e-mail was sent). Frontend (375x667): all requested flows passed. The privacy links on login, signup and profile open /api/privacidade. ai-notice shows on /quiz, /documents, /analysis, /fill-data and /cnis, and its 'Saiba mais' link opens the privacy page. Deleting the account from the profile goes back to the login screen, and logging in again shows 'E-mail ou senha incorretos.'. The admin client page shows admin-client-deletion, and admin-client-restore reactivates login. Found 2 minor issues and no critical ones.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/account/delete", "issue": "The revoked token is saved with an 'at' field but no 'expires_at'. The revoked_tokens TTL index uses expires_at (server.py:4539), so these rows never expire (logout sets expires_at at line 450). Fix: add expires_at = now+31d at server.py:2891."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "admin/settings.tsx save()", "issue": "Saving with play_store_url='http://x' returns 400 link_invalido, but the screen shows the generic 'Erro ao salvar. Confira os números (1 a 100).' It should say the store link must start with https://. Reference: /app/frontend/app/admin/settings.tsx:32", "testID": "cfg-save", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration29_privacy_landing_delete.py",
+    "/app/backend/tests/iter29_inproc.py",
+    "/app/test_reports/pytest/pytest_iter29.xml"
+  ],
+  "action_items": [
+    "LOW: in admin/settings.tsx save(), read e.message === 'link_invalido' and show 'O link da loja precisa começar com https://'.",
+    "LOW: in request_account_deletion, insert revoked_tokens with expires_at (as logout does) so the TTL index removes them."
+  ],
+  "critical_code_review_comments": [
+    "After account deletion, the frontend signOut() calls /auth/logout, which returns 401 because the token is already revoked. The error is caught, so it does no harm.",
+    "Admins can see 'Excluir minha conta' in their profile. The backend rejects it with 400, but the UI only shows a generic error. Consider hiding it for role=admin.",
+    "The delete box says 'Não dá para desfazer', but the team can restore the account and the policy says data is erased within 15 days. Consider making the text consistent.",
+    "Signing up again with the e-mail of a deletion-pending account returns 409 email_already_exists, which shows the account still exists (acceptable for now).",
+    "server.py is about 4576 lines and should be split into modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration29_privacy_landing_delete.py", "/app/backend/tests/iter29_inproc.py"],
+  "success_rate": {"backend": "100% (12/12 plus the in-process check)", "frontend": "100% of requested flows (1 low-priority error-message issue)"},
+  "seed_data_creation": "Temporary users: test_iter29_* (API) and test_iter29ui_896a4d (UI, user_766b91b892e1). All were deleted through DELETE /api/admin/clients/{id}, and 0 remain. The in-process user was removed by user_id. play_store_url and app_store_url are back to ''. No pending deletion requests remain, no Asaas calls were made, and teste@ and the admin accounts were not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use pytest -n 0 and export EXPO_PUBLIC_BACKEND_URL (frontend/.env uses EXPO_PUBLIC_BACKEND_URL, not EXPO_BACKEND_URL). The admin UI login is at /admin-login. AI notice screens open directly by URL after login. After a restore, the token revoked by the delete request stays revoked; a new login works.",
+  "rca_of_issue": ""
+}

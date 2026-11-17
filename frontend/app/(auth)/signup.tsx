@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PrivacyLink } from "@/src/components/AiNotice";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -55,6 +56,7 @@ export default function SignupScreen() {
           <PasswordInput testID="signup-password" style={styles.input} value={password} onChangeText={setPassword} placeholder="Sua senha" placeholderTextColor={colors.muted} /></View>
         {error ? <Text style={styles.error} testID="signup-error">{error}</Text> : null}
         <PrimaryButton testID="signup-submit" title="Criar conta" onPress={submit} loading={loading} />
+        <PrivacyLink testID="signup-privacy" prefix="Ao criar a conta, você concorda com a nossa " />
       </ScrollView>
     </KeyboardAvoidingView>
   );

@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { AiNotice } from "@/src/components/AiNotice";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
@@ -123,6 +124,7 @@ export default function Cnis() {
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
         <Text style={styles.lead}>Envie o seu CNIS (extrato do INSS). O app calcula seu tempo de contribuição, verifica tempo especial pela sua profissão e mostra a regra de aposentadoria mais perto para você.</Text>
+        <AiNotice />
 
         {sup?.status === "cnis_anexado" && sup.doc_id && !vinculos ? (
           <View style={styles.okBox} testID="cnis-team-ready">

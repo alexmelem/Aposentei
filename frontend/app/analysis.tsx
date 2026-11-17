@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { AiNotice } from "@/src/components/AiNotice";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -31,6 +32,7 @@ export default function Analysis() {
     <View style={styles.root}>
       <ScreenHeader title="Minha análise" />
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
+        <AiNotice />
         {!last ? (
           <View style={styles.card} testID="analysis-empty">
             <Text style={styles.text}>Você ainda não fez a análise.</Text>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { AiNotice } from "@/src/components/AiNotice";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as ImagePicker from "expo-image-picker";
@@ -75,6 +76,7 @@ export default function Quiz() {
     <View style={styles.root}>
       <ScreenHeader title={step?.tipo === "resultado" ? "Seu resultado" : "Descobrir meu pedido"} />
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl, flexGrow: 1 }}>
+        <AiNotice />
         {step && step.tipo !== "resultado" ? <Text style={styles.counter} testID="quiz-counter">Pergunta {count + 1}</Text> : null}
 
         {busy ? (

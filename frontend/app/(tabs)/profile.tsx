@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { PrivacyLink } from "@/src/components/AiNotice";
 import { ScrollView, StyleSheet, Text, View, Pressable, TextInput } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -33,6 +34,15 @@ export default function Profile() {
   };
 
   useFocusEffect(useCallback(() => { api("/adhesion").then(setAdhesion).catch(() => {}); }, []));
+
+  const [delAsk, setDelAsk] = useState(false);
+  const [delBusy, setDelBusy] = useState(false);
+  const [delErr, setDelErr] = useState<string | null>(null);
+  const deleteAccount = async () => {
+    setDelBusy(true); setDelErr(null);
+    try { await api("/account/delete", { method: "POST", body: JSON.stringify({ confirm: true }) }); await signOut(); }
+    catch { setDelErr("Não foi possível excluir agora. Tente de novo."); setDelBusy(false); }
+  };
 
   return (
     <ScrollView style={styles.root} contentContainerStyle={{ padding: spacing.md, paddingTop: insets.top + spacing.md, gap: spacing.md, paddingBottom: spacing.xxl }}>
@@ -77,8 +87,23 @@ export default function Profile() {
         <PrimaryButton testID="profile-save" title="Salvar meus dados" onPress={saveProfile} loading={saving} />
       </View>
 
+      <PrivacyLink testID="profile-privacy" />
       <PrimaryButton testID="logout-button" title="Sair da conta" variant="danger" onPress={signOut}
         icon={<MaterialCommunityIcons name="logout" size={24} color="#FFFFFF" />} />
+
+      {user?.role !== "admin" && !delAsk ? (
+        <Pressable testID="profile-delete-account" onPress={() => setDelAsk(true)} style={styles.delLink} accessibilityRole="button">
+          <Text style={styles.delText}>Excluir minha conta</Text>
+        </Pressable>
+      ) : user?.role !== "admin" ? (
+        <View style={[styles.box, { borderColor: colors.error }]} testID="profile-delete-box">
+          <Text style={styles.boxTitle}>Excluir sua conta?</Text>
+          <Text style={styles.boxText}>Você perde o acesso ao app, aos documentos e ao acompanhamento do pedido.</Text>
+          {delErr ? <Text style={[styles.boxText, { color: colors.error, fontWeight: "700" }]}>{delErr}</Text> : null}
+          <PrimaryButton testID="profile-delete-confirm" title="Sim, excluir minha conta" variant="danger" loading={delBusy} onPress={deleteAccount} />
+          <PrimaryButton testID="profile-delete-cancel" title="Cancelar" variant="outline" onPress={() => setDelAsk(false)} />
+        </View>
+      ) : null}
     </ScrollView>
   );
 }
@@ -108,4 +133,6 @@ const styles = StyleSheet.create({
   itemText: { flex: 1, fontSize: fontSize.lg, fontWeight: "600", color: colors.onSurface },
   input: { minHeight: 56, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: fontSize.lg, color: colors.onSurface, backgroundColor: colors.surfaceSecondary },
   fieldLabel: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
+  delLink: { minHeight: 48, alignItems: "center", justifyContent: "center" },
+  delText: { fontSize: fontSize.base, color: colors.error, fontWeight: "700", textDecorationLine: "underline" },
 });

@@ -321,8 +321,12 @@ async def get_user(req: Request) -> dict:
         user_id = payload.get("sub")
         if user_id:
             user = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+            if user and user.get("deletion_requested_at"):
+                raise HTTPException(status_code=401, detail="invalid_token")
             if user:
                 return user
+    except HTTPException:
+        raise
     except Exception:
         pass
     session = await db.user_sessions.find_one({"session_token": token}, {"_id": 0})
@@ -335,7 +339,7 @@ async def get_user(req: Request) -> dict:
         if expires < now_utc():
             raise HTTPException(status_code=401, detail="expired")
     user = await db.users.find_one({"user_id": session["user_id"]}, {"_id": 0})
-    if not user:
+    if not user or user.get("deletion_requested_at"):
         raise HTTPException(status_code=401, detail="user_not_found")
     return user
 
@@ -374,7 +378,7 @@ async def signup(body: SignupIn):
 @api.post("/auth/login", response_model=AuthOut)
 async def login(body: LoginIn):
     user = await db.users.find_one({"email": body.email.lower()}, {"_id": 0})
-    if not user or not user.get("password_hash") or not verify_password(body.password, user["password_hash"]):
+    if not user or user.get("deletion_requested_at") or not user.get("password_hash") or not verify_password(body.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="invalid_credentials")
     token = make_jwt(user["user_id"])
     user_out = {k: v for k, v in user.items() if k != "password_hash"}
@@ -403,6 +407,8 @@ async def auth_session(body: SessionIn):
     if not email or not session_token:
         raise HTTPException(status_code=401, detail="invalid_session_payload")
     existing = await db.users.find_one({"email": email}, {"_id": 0})
+    if existing and existing.get("deletion_requested_at"):
+        raise HTTPException(status_code=401, detail="invalid_session_id")
     if existing:
         user_id = existing["user_id"]
         await db.users.update_one({"user_id": user_id}, {"$set": {"name": name, "picture": picture, "provider": "google"}})
@@ -1393,6 +1399,8 @@ def _assert_safe_email(subject: str, html: str) -> None:
 
 async def send_email(*, to: str, subject: str, html: str) -> Optional[str]:
     _assert_safe_email(subject, html)
+    if await db.users.find_one({"email": (to or "").lower(), "deletion_requested_at": {"$ne": None}}, {"_id": 1}):
+        return None  # conta excluída pelo cliente: não envia mais nada
     payload = {"to": [to], "subject": subject, "html": html, "from_name": os.environ["EMAIL_FROM_NAME"]}
     async with httpx.AsyncClient(timeout=30) as hc:
         resp = await hc.post(f"{EMAIL_BASE_URL}/api/v1/email/send", headers={"X-Email-Key": os.environ["EMERGENT_EMAIL_KEY"]}, json=payload)
@@ -2443,6 +2451,8 @@ DEFAULT_CONFIG = {
     "card_max_installments": 3,
     "card_interest_pct": 2.99,  # juros ao mês repassados no cartão parcelado (2x ou 3x)
     "price_cnis_support": 100,
+    "play_store_url": "",
+    "app_store_url": "",
     "company_cnpj": "29.242.165/0001-51",
     "company_rep_name": "Alex Albuquerque Jorge Melem",
     "company_rep_cpf": "003.670.292-78",
@@ -2487,6 +2497,95 @@ async def _get_config() -> dict:
 PRIVATE_CONFIG_KEYS = ("crm_webhook_url", "attendant_webhook_url", "webhook_secret", "notify_email", "drive_folder_id", "quiz_guidance")
 
 
+_PAGE_CSS = ("body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#1f2937;background:#f8fafc;line-height:1.6;font-size:18px}"
+             ".w{max-width:760px;margin:0 auto;padding:24px}h1{color:#0b5394;font-size:32px;margin:8px 0}h2{color:#0b5394;font-size:22px;margin-top:28px}"
+             ".card{background:#fff;border-radius:16px;padding:20px;margin:16px 0;box-shadow:0 2px 8px rgba(0,0,0,.06)}"
+             ".btn{display:block;text-align:center;padding:18px;border-radius:14px;font-weight:700;font-size:20px;text-decoration:none;margin:12px 0}"
+             ".p{background:#0b5394;color:#fff}.s{background:#fff;color:#0b5394;border:2px solid #0b5394}.muted{color:#6b7280;font-size:15px}"
+             "li{margin:8px 0}.hero{background:#0b5394;color:#fff;padding:32px 24px;border-radius:0 0 28px 28px}.hero h1{color:#fff}")
+
+
+def _page(title: str, body: str):
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse(f"<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                        f"<title>{_esc(title)}</title><style>{_PAGE_CSS}</style></head><body>{body}</body></html>")
+
+
+@api.get("/privacidade")
+async def privacy_page(req: Request):
+    """Política de Privacidade pública (LGPD) — link usado no app, no cadastro e na Play Console."""
+    cfg = await _get_config()
+    emp, cnpj = _empresa(cfg), cfg.get("company_cnpj") or "29.242.165/0001-51"
+    contato = cfg.get("notify_email") or "contato pelo app (Perfil > Preciso de ajuda)"
+    base = _public_base(req)
+    return _page("Política de Privacidade — INSS Fácil", f"""<div class='w'><h1>Política de Privacidade</h1>
+<p class='muted'>Última atualização: {datetime.now(TZ).strftime('%m/%Y')}</p>
+<div class='card'><p>Esta política explica como o app <b>INSS Fácil</b>, mantido por <b>{_esc(emp)}</b>, empresa de apoio administrativo, CNPJ {_esc(cnpj)} (“nós”), coleta, usa, guarda e protege os seus dados pessoais, conforme a Lei Geral de Proteção de Dados (Lei 13.709/2018 – LGPD).</p></div>
+<h2>1. Quais dados coletamos</h2><ul>
+<li><b>Cadastro:</b> nome, e-mail, telefone, CPF, RG, data de nascimento, estado civil, profissão e endereço.</li>
+<li><b>Documentos que você envia:</b> fotos ou PDF de RG/CNH, CPF, comprovante de residência, carteira de trabalho, CNIS, certidões e laudos médicos (dados de saúde — dado sensível).</li>
+<li><b>Respostas da triagem</b>, mensagens, áudios que você grava para o atendente virtual e a selfie da assinatura eletrônica.</li>
+<li><b>Acesso ao Meu INSS (gov.br):</b> CPF e senha, somente se você escolher informar, guardados com criptografia.</li>
+<li><b>Dados de pagamento:</b> cobranças, boletos e PIX gerados pelo Asaas. Não guardamos o número do seu cartão.</li></ul>
+<h2>2. Para que usamos</h2><ul>
+<li>Indicar o benefício adequado, conferir documentos e preparar, protocolar e acompanhar o seu pedido no INSS.</li>
+<li>Gerar procuração, termo de representação e contrato com os seus dados.</li>
+<li>Avisar sobre perícias, exigências, resultados, reuniões e pagamentos (no app e por e-mail).</li>
+<li>Cobrar os valores contratados e cumprir obrigações legais.</li></ul>
+<p>Bases legais (LGPD, arts. 7º e 11): execução do contrato, seu consentimento (dados de saúde e acesso ao Meu INSS), cumprimento de obrigação legal e exercício regular de direitos.</p>
+<h2>3. Inteligência artificial de outras empresas</h2>
+<div class='card'><p>Para analisar documentos, laudos, o CNIS e as suas respostas, o app envia esse conteúdo a serviços de <b>inteligência artificial de outras empresas</b> (Anthropic – Claude, Google – Gemini e OpenAI). O envio é feito apenas para gerar a análise do seu caso; essas empresas atuam como operadoras e não usam os seus dados para outros fins sob os nossos contratos. A análise da IA é preliminar e sempre pode ser revista pela nossa equipe.</p></div>
+<h2>4. Com quem compartilhamos</h2><ul>
+<li><b>INSS / Meu INSS</b>, para fazer e acompanhar o seu pedido;</li>
+<li><b>Advogados conveniados</b>, somente se você contratar o Apoio Jurídico;</li>
+<li><b>Asaas</b> (pagamentos), <b>Resend</b> (envio de e-mails), <b>Google</b> (agenda e videochamada da reunião) e os provedores de IA acima;</li>
+<li><b>PrevSempre / Banco Mercantil</b>, somente se você autorizar o débito automático.</li></ul>
+<p>Nunca vendemos seus dados. Seus dados de acesso ao Meu INSS <b>não são disponibilizados a terceiros</b>.</p>
+<h2>5. Por quanto tempo guardamos</h2><p>Você pode excluir a sua conta a qualquer momento em Perfil &gt; Excluir minha conta: o acesso é encerrado na hora e os dados são apagados após conferência interna, em até 15 dias, exceto o que a lei obriga a guardar. Guardamos os dados enquanto a sua conta estiver ativa e pelo tempo necessário para concluir o pedido, cobranças e obrigações legais (por exemplo, prazos fiscais e de defesa em processos). Você pode excluir o login do Meu INSS a qualquer momento no app.</p>
+<h2>6. Segurança</h2><p>Usamos conexão criptografada (HTTPS), senhas protegidas, criptografia da senha do Meu INSS e acesso restrito da equipe.</p>
+<h2>7. Seus direitos</h2><p>Você pode pedir confirmação, acesso, correção, portabilidade, informação sobre compartilhamento, revogação do consentimento e <b>exclusão dos seus dados</b>. Peça pelo app (Perfil &gt; Preciso de ajuda) ou pelo contato abaixo. Responderemos em até 15 dias.</p>
+<h2>8. Crianças</h2><p>O app é destinado a maiores de 18 anos. Dados de menores (por exemplo, filhos no salário-maternidade ou dependentes na pensão) são tratados apenas pelo responsável legal e para o pedido.</p>
+<h2>9. Contato do encarregado (DPO)</h2><p>{_esc(emp)} — CNPJ {_esc(cnpj)}<br>Responsável: {_esc(cfg.get('company_rep_name') or 'Alex Albuquerque Jorge Melem')}<br>Contato: {_esc(contato)}</p>
+<p class='muted'><a href='{base}/api/conheca'>Conheça o INSS Fácil</a></p></div>""")
+
+
+@api.get("/conheca")
+async def landing_page(req: Request):
+    """Página pública de divulgação com botão para baixar o app."""
+    cfg = await _get_config()
+    base = _public_base(req)
+    ua = (req.headers.get("user-agent") or "").lower()
+    play, ios = cfg.get("play_store_url") or "", cfg.get("app_store_url") or ""
+    btns = []
+    order = [("ios", ios, "Baixar na App Store"), ("android", play, "Baixar no Google Play")]
+    if "android" in ua:
+        order.reverse()
+    for _, url, label in order:
+        if url:
+            btns.append(f"<a class='btn p' href='{_esc(url)}'>{label}</a>")
+    if not btns:
+        btns.append("<div class='btn s' style='cursor:default'>Em breve na Google Play e na App Store</div>")
+    btns.append(f"<a class='btn {'s' if play or ios else 'p'}' href='{base}/'>Usar agora pelo navegador</a>")
+    feats = [
+        ("Descubra seu direito em minutos", "Perguntas simples de Sim ou Não (ou fale por voz) e a nossa inteligência artificial indica o benefício certo: auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte, salário-maternidade e aposentadorias."),
+        ("Calcule sua aposentadoria pelo CNIS", "Veja seu tempo de contribuição, o tempo especial pela sua profissão e a regra mais próxima. No dia em que você completar a regra, o app te avisa. Não consegue emitir o CNIS? Nossa equipe emite para você."),
+        ("Documentos sem complicação", "Um espaço para cada documento, com explicação de como conseguir. A IA confere tudo e já preenche a procuração e o contrato."),
+        ("Você escolhe como quer ser ajudado", "<b>Faça você mesmo</b> com o Apoio do App, ou <b>Quero ajuda</b> com o Apoio Jurídico: um advogado conveniado cuida do seu caso, do recurso até a Justiça, com reunião por vídeo."),
+        ("Acompanhe tudo em tempo real", "Avisos no app e por e-mail sobre perícia marcada, avaliação social, pedidos de documento e o resultado do benefício."),
+        ("Pague do seu jeito", "Boleto, PIX, cartão à vista com 10% de desconto, cartão em até 3x ou desconto automático no benefício."),
+        ("Assine pelo celular", "Procuração e contrato assinados com uma selfie, sem sair de casa."),
+        ("Seus dados protegidos", "Login do Meu INSS guardado com criptografia, usado só para o seu pedido e nunca repassado a terceiros. Você pode apagar quando quiser."),
+        ("Atendimento humano sempre por perto", "Botão “Preciso de ajuda” e atendimento por voz para tirar qualquer dúvida."),
+    ]
+    cards = "".join(f"<div class='card'><h2 style='margin-top:0'>{t}</h2><p>{d}</p></div>" for t, d in feats)
+    return _page("INSS Fácil — Seu direito, simples", f"""<div class='hero'><div class='w' style='padding:0'>
+<h1>INSS Fácil — Seu direito, simples</h1><p style='font-size:20px'>Peça seu benefício no INSS pelo celular, no seu ritmo, com apoio de verdade — e <b>só pague se o benefício for concedido</b>.</p>
+{''.join(btns)}</div></div><div class='w'>{cards}
+<div class='card' style='text-align:center'><p><b>✔ Só paga se o benefício sair · ✔ Linguagem simples · ✔ Equipe e advogados conveniados · ✔ Proteção total dos seus dados (LGPD)</b></p></div>
+<h2 style='text-align:center'>Dê o primeiro passo para garantir o seu direito</h2>{''.join(btns)}
+<p class='muted' style='text-align:center'><a href='{base}/api/privacidade'>Política de Privacidade</a> · {_esc(_empresa(cfg))} — CNPJ {_esc(cfg.get('company_cnpj') or '29.242.165/0001-51')}</p></div>""")
+
+
 @api.get("/config")
 async def public_config():
     c = await _get_config()
@@ -2501,6 +2600,11 @@ async def admin_get_config(admin=Depends(require_admin)):
 @api.put("/admin/config")
 async def admin_update_config(body: dict, admin=Depends(require_admin)):
     allowed = {k: v for k, v in body.items() if k in DEFAULT_CONFIG}
+    for k in ("play_store_url", "app_store_url"):
+        if k in allowed:
+            allowed[k] = str(allowed[k] or "").strip()
+            if allowed[k] and not allowed[k].startswith("https://"):
+                raise HTTPException(status_code=400, detail="link_invalido")
     if "ai_provider" in allowed and allowed["ai_provider"] not in ("claude", "gpt"):
         raise HTTPException(status_code=400, detail="ai_provider_invalido")
     for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("card_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60), ("card_max_installments", 1, 3), ("card_interest_pct", 0, 20), ("price_cnis_support", 5, 100_000)):
@@ -2766,6 +2870,42 @@ async def save_gov_credentials(body: GovCredIn, user=Depends(get_user)):
 async def get_gov_credentials(user=Depends(get_user)):
     c = await db.gov_credentials.find_one({"user_id": user["user_id"]}, {"_id": 0, "password_enc": 0})
     return {"saved": bool(c), "login": (c or {}).get("login"), "has_2fa": (c or {}).get("has_2fa", False)}
+
+
+class DeleteAccountIn(BaseModel):
+    confirm: bool
+
+
+@api.post("/account/delete")
+async def request_account_deletion(body: DeleteAccountIn, req: Request, user=Depends(get_user)):
+    """Cliente exclui a própria conta: o acesso é encerrado na hora; a exclusão definitiva dos dados é validada pela equipe (Tarefas)."""
+    if not body.confirm:
+        raise HTTPException(status_code=400, detail="confirmacao_obrigatoria")
+    if user.get("role") == "admin":
+        raise HTTPException(status_code=400, detail="admin_nao_pode")
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"deletion_requested_at": now_utc()}})
+    await db.gov_credentials.delete_one({"user_id": user["user_id"]})
+    await db.user_sessions.delete_many({"user_id": user["user_id"]})
+    token = (req.headers.get("Authorization") or "").replace("Bearer ", "").strip()
+    if token:
+        await db.revoked_tokens.insert_one({"token": token, "at": now_utc(), "expires_at": now_utc() + timedelta(days=31)})
+    await db.audit_log.insert_one({"action": "account_deletion_requested", "user_id": user["user_id"], "at": now_utc()})
+    cfg = await _get_config()
+    if cfg.get("notify_email"):
+        with suppress(Exception):
+            await send_email(to=cfg["notify_email"], subject=f"Exclusão de conta para validar — {user.get('name') or ''}",
+                             html=f"<p>{_esc(user.get('name') or '')} ({_esc(user.get('email') or '')}) excluiu a conta no app. Valide em Painel &gt; Tarefas pendentes.</p>")
+    return {"ok": True}
+
+
+@api.post("/admin/clients/{user_id}/restore-account")
+async def admin_restore_account(user_id: str, admin=Depends(require_admin)):
+    """Equipe desfaz o pedido de exclusão (ex.: pedido por engano); o cliente volta a entrar normalmente."""
+    r = await db.users.update_one({"user_id": user_id}, {"$unset": {"deletion_requested_at": ""}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    await db.audit_log.insert_one({"action": "account_restored", "user_id": user_id, "by": admin["email"], "at": now_utc()})
+    return {"ok": True}
 
 
 @api.delete("/gov-credentials")
@@ -3819,7 +3959,7 @@ async def cnis_support(req: Request, user=Depends(get_user)):
     return doc
 
 
-TASK_LABELS = {"protocolo": "Protocolar o pedido no INSS", "cnis": "Emitir o CNIS no Meu INSS e anexar", "rescisao": "Cancelar/desistir do pedido no INSS (rescisão)",
+TASK_LABELS = {"exclusao": "Validar exclusão de conta (o cliente já não acessa)", "protocolo": "Protocolar o pedido no INSS", "cnis": "Emitir o CNIS no Meu INSS e anexar", "rescisao": "Cancelar/desistir do pedido no INSS (rescisão)",
                "reuniao": "Confirmar advogado da reunião", "debito": "Cadastrar desconto automático na PrevSempre"}
 
 
@@ -3841,6 +3981,9 @@ async def admin_tasks(admin=Depends(require_admin)):
         out.append({"task_id": f"reuniao:{ap['appointment_id']}", "type": "reuniao", "user_id": ap["user_id"], "at": ap.get("created_at") or ap.get("scheduled_at"), "detail": f"Reunião — {ap.get('step') or 'sem assunto'}"})
     async for d in db.debit_auth.find({"method": "prevsempre", "status": {"$in": [None, "pendente", "conta_aberta"]}}, {"_id": 0}):
         out.append({"task_id": f"debito:{d['user_id']}", "type": "debito", "user_id": d["user_id"], "at": d.get("authorized_at"), "detail": "Débito automático autorizado"})
+    async for u in db.users.find({"deletion_requested_at": {"$ne": None}}, {"_id": 0, "user_id": 1, "deletion_requested_at": 1}):
+        out.append({"task_id": f"exclusao:{u['user_id']}", "type": "exclusao", "user_id": u["user_id"], "at": u["deletion_requested_at"],
+                    "detail": "Confira pendências (pagamentos, processo) e exclua os dados na ficha do cliente, ou desfaça o pedido."})
     out = [t for t in out if t["task_id"] not in done]
     names = {u["user_id"]: u.get("name") for u in await db.users.find({"user_id": {"$in": list({t["user_id"] for t in out})}}, {"_id": 0, "user_id": 1, "name": 1}).to_list(5000)}
     for t in out:

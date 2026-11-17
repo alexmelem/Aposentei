@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { AiNotice } from "@/src/components/AiNotice";
 import * as DocumentPicker from "expo-document-picker";
 import { ActivityIndicator, Linking, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -118,6 +119,7 @@ export default function FillData() {
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView ref={scroll} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
           <Text style={styles.lead}>Envie cada documento no seu espaço. A IA lê os dados e preenche a procuração, o termo e o contrato para você. Depois é só conferir.</Text>
+          <AiNotice />
           {err ? <Text style={styles.err} testID="fill-error">{err}</Text> : null}
           {!form ? (
             <>

@@ -173,3 +173,8 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - "Preciso de ajuda" único por página (govbr, quiz).
 - Admin: aba "Tarefas pendentes" (padrão), da mais antiga para a mais nova, com "Marcar como feita".
 - Texto de marketing: /app/memory/marketing_texto_app.md
+
+## Iteração 29 (Jun/2026)
+- Política de Privacidade pública: /api/privacidade (links no login, cadastro e perfil). Página de divulgação: /api/conheca (links das lojas em Ajustes).
+- Aviso de IA (AiNotice) em quiz, documentos, análise, fill-data e CNIS.
+- Excluir minha conta (Perfil): acesso encerrado na hora; equipe valida em Tarefas ("Validar exclusão de conta"), pode restaurar ou excluir definitivamente. Cliente não é avisado sobre a validação; e-mails param.
