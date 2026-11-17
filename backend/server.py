@@ -12,7 +12,7 @@ import holidays as pyholidays
 import secrets as pysecrets
 from contextlib import suppress
 from pathlib import Path
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from typing import List, Optional
 
 import bcrypt
@@ -857,6 +857,7 @@ class ProfileIn(BaseModel):
     bairro: Optional[str] = None
     uf: Optional[str] = None
     best_time: Optional[str] = None
+    nascimento: Optional[str] = None
 
 
 CONTACT_REQUIRED = ("whatsapp", "cep", "logradouro", "numero", "bairro", "cidade", "uf")
@@ -864,6 +865,53 @@ CONTACT_REQUIRED = ("whatsapp", "cep", "logradouro", "numero", "bairro", "cidade
 
 def _contact_complete(u: dict) -> bool:
     return all(u.get(k) for k in CONTACT_REQUIRED)
+
+
+EXTRACT_PROMPT = (
+    "Leia esta foto de documento brasileiro (RG, CNH, CPF, certidão ou comprovante de residência). Extraia SOMENTE o que estiver legível. "
+    'Responda SOMENTE JSON: {"tipo":"rg|cnh|cpf|certidao|comprovante|outro","name":"","cpf":"","rg":"","nascimento":"dd/mm/aaaa","nacionalidade":"",'
+    '"estado_civil":"","cep":"","logradouro":"","numero":"","complemento":"","bairro":"","cidade":"","uf":""}. '
+    "Para comprovante de residência, preencha só o endereço (o nome no comprovante pode ser de outra pessoa: não use em name). Deixe vazio o que não aparecer."
+)
+EXTRACT_FIELDS = ("name", "cpf", "rg", "nascimento", "nacionalidade", "estado_civil", "cep", "logradouro", "numero", "complemento", "bairro", "cidade", "uf")
+
+
+class ExtractIn(BaseModel):
+    doc_ids: List[str]
+
+
+@api.post("/profile/extract")
+async def profile_extract(body: ExtractIn, user=Depends(get_user)):
+    """IA lê as fotos dos documentos e sugere os dados para preencher contratos, procuração e termos (o cliente confere antes de salvar)."""
+    out: dict = {}
+    for doc_id in body.doc_ids[:4]:
+        d = await db.documents.find_one({"doc_id": doc_id, "user_id": user["user_id"]}, {"_id": 0})
+        if not d:
+            continue
+        try:
+            content, ctype = await run_in_threadpool(_get_object_sync, d["storage_path"])
+            raw = await _analyze_image_gemini(content, d.get("content_type") or ctype, EXTRACT_PROMPT)
+            m = re.search(r"\{[\s\S]*\}", raw or "")
+            data = json.loads(m.group(0)) if m else {}
+        except Exception as e:
+            logger.warning("extract failed %s: %s", doc_id, e)
+            continue
+        addr_doc = data.get("tipo") == "comprovante"
+        for k in EXTRACT_FIELDS:
+            v = str(data.get(k) or "").strip()
+            if not v or (addr_doc and k == "name"):
+                continue
+            if addr_doc and k in ("cep", "logradouro", "numero", "complemento", "bairro", "cidade", "uf"):
+                out[k] = v  # endereço do comprovante tem prioridade
+            else:
+                out.setdefault(k, v)
+        await db.documents.update_one({"doc_id": doc_id}, {"$set": {"detected_type": data.get("tipo") or d.get("kind")}})
+    for k in ("cpf", "cep"):
+        if k in out:
+            out[k] = re.sub(r"\D", "", out[k])
+    if out.get("uf"):
+        out["uf"] = re.sub(r"[^A-Za-z]", "", out["uf"]).upper()[:2]
+    return {"fields": out}
 
 
 @api.put("/profile", response_model=UserOut)
@@ -887,7 +935,7 @@ async def update_profile(body: ProfileIn, user=Depends(get_user)):
             upd[k] = digits
     if body.uf is not None:
         upd["uf"] = re.sub(r"[^A-Za-z]", "", body.uf).upper()[:2]
-    for k in ("rg", "endereco", "cidade", "estado_civil", "profissao", "nacionalidade", "logradouro", "numero", "complemento", "bairro", "best_time"):
+    for k in ("rg", "endereco", "cidade", "estado_civil", "profissao", "nacionalidade", "logradouro", "numero", "complemento", "bairro", "best_time", "nascimento"):
         v = getattr(body, k)
         if v is not None:
             upd[k] = v.strip()[:200]
@@ -2103,9 +2151,7 @@ async def asaas_webhook(req: Request):
                 await db.billings.update_one({"payments.asaas_payment_id": p["id"]}, {"$set": {"payments.$.paid_at": now_utc()}})
                 await _thank_payment(b["user_id"], row, len(b["payments"]), _public_base(req))
         if ev.get("event") in ("PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"):
-            c = await db.cnis_support.find_one_and_update({"asaas_payment_id": p["id"], "status": "aguardando_pagamento"}, {"$set": {"status": "pago", "paid_at": now_utc()}})
-            if c:
-                await _notify(c["user_id"], "💛 Pagamento do apoio CNIS recebido", "Obrigado! Nossa equipe vai emitir o seu CNIS no Meu INSS e avisar você aqui no app.", "billing")
+            await _cnis_mark_paid(p["id"])
     return {"ok": True}
 
 
@@ -2386,6 +2432,9 @@ DEFAULT_CONFIG = {
     "installments": 12,
     "debit_discount_pct": 10,
     "card_discount_pct": 10,
+    "card_max_installments": 3,
+    "card_interest_pct": 2.99,  # juros ao mês repassados no cartão parcelado (2x ou 3x)
+    "price_cnis_support": 100,
     "company_cnpj": "29.242.165/0001-51",
     "company_rep_name": "Alex Albuquerque Jorge Melem",
     "company_rep_cpf": "003.670.292-78",
@@ -2446,10 +2495,10 @@ async def admin_update_config(body: dict, admin=Depends(require_admin)):
     allowed = {k: v for k, v in body.items() if k in DEFAULT_CONFIG}
     if "ai_provider" in allowed and allowed["ai_provider"] not in ("claude", "gpt"):
         raise HTTPException(status_code=400, detail="ai_provider_invalido")
-    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("card_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60)):
+    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("card_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60), ("card_max_installments", 1, 3), ("card_interest_pct", 0, 20), ("price_cnis_support", 5, 100_000)):
         if k in allowed:
             try:
-                allowed[k] = round(float(str(allowed[k]).replace(",", ".")), 2) if k != "installments" else int(allowed[k])
+                allowed[k] = round(float(str(allowed[k]).replace(",", ".")), 2) if k not in ("installments", "card_max_installments") else int(allowed[k])
             except Exception:
                 raise HTTPException(status_code=400, detail=f"{k}_invalido")
             if not (lo <= allowed[k] <= hi):
@@ -2738,53 +2787,64 @@ def _fmt_cpf(c: Optional[str]) -> str:
     return f"{c[:3]}.{c[3:6]}.{c[6:9]}-{c[9:]}" if len(c) == 11 else _blank(None, 14)
 
 
-def _guided_texts(u: dict, cfg: dict, benefit: str, outorgante: str, city_date: str) -> list:
-    empresa = (f"{_blank(cfg.get('office_name') or 'INSS Fácil')}, com sede em {_blank(cfg.get('office_address'), 40)}"
-               + (f", por meio de seu responsável {cfg.get('office_lawyer_name')}" if cfg.get("office_lawyer_name") else ""))
-    n = int(cfg.get("installments") or 12)
-    parc = _brl(float(cfg.get("_price") or cfg.get("price_self") or 0) / n)
-    return [
-        ("procuracao", "PROCURAÇÃO PARA REQUERIMENTO ADMINISTRATIVO NO INSS", [
-            f"OUTORGANTE: {outorgante}.",
-            f"OUTORGADA: {empresa}.",
-            f"PODERES: o(a) OUTORGANTE nomeia a OUTORGADA sua procuradora para, em seu nome, requerer perante o Instituto Nacional do Seguro Social – INSS, "
-            f"inclusive pelo Meu INSS e pela Central 135, o benefício de {benefit}, podendo: protocolar o requerimento administrativo; juntar e retirar documentos; "
-            "agendar, remarcar e acompanhar perícias e avaliações; cumprir exigências; consultar o andamento, o CNIS e extratos; receber comunicações e notificações; "
-            "e praticar os demais atos necessários ao andamento do pedido na esfera administrativa (IN PRES/INSS nº 128/2022).",
-            "LIMITES: esta procuração NÃO abrange recurso ao Conselho de Recursos da Previdência Social (CRPS) nem processo judicial, que dependem de contratação do plano com apoio jurídico. "
-            "Não confere poderes para sacar ou receber valores do benefício em nome do(a) OUTORGANTE.",
-            f"AUTORIZAÇÃO DE DESCONTO: o(a) OUTORGANTE autoriza a OUTORGADA a descontar/debitar diretamente os valores contratados do plano Plano de Apoio do App "
-            f"({n} parcelas de {parc}, devidas somente após a concessão do benefício) na conta de sua titularidade em que o benefício for creditado, "
-            "inclusive por débito automático (PrevSempre / Banco Mercantil), declarando que o desconto não compromete sua subsistência.",
-            "Validade: até a conclusão do requerimento administrativo, podendo ser revogada a qualquer tempo.",
-            city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Outorgante",
-        ]),
-        ("termo_representacao", "TERMO DE REPRESENTAÇÃO E AUTORIZAÇÃO DE ACESSO A INFORMAÇÕES PREVIDENCIÁRIAS", [
-            f"Eu, {outorgante}, autorizo {empresa} a me representar perante o INSS e a acessar minhas informações previdenciárias (CNIS, requerimentos, "
-            f"perícias e comunicações), exclusivamente para o requerimento administrativo de {benefit}.",
-            "Posso revogar esta autorização a qualquer momento. Declaro, sob as penas da lei, que as informações e documentos apresentados são verdadeiros.",
-            city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Requerente",
-        ]),
-        ("declaracao", "DECLARAÇÃO DE CIÊNCIA E CONTRATAÇÃO DO PLANO DE APOIO DO APP", [
-            f"Eu, {outorgante}, declaro que contratei o Plano de Apoio do App do INSS Fácil para o requerimento de {benefit}.",
-            f"O valor é pago em {n} parcelas mensais de {parc}, devidas e cobradas somente após a concessão do benefício. Se o benefício não for concedido, nada é devido.",
-            "Estou ciente de que recurso ao CRPS ou processo judicial só podem ser feitos no plano com apoio jurídico, mediante upgrade.",
-            city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Contratante",
-        ]),
-    ]
+def _contratada(cfg: dict) -> str:
+    """A contratada é a empresa de apoio administrativo, representada pelo seu único sócio (não é escritório de advocacia)."""
+    return (f"{cfg.get('office_name') or 'INSS Fácil'}, empresa de apoio administrativo, inscrita no CNPJ sob o nº {cfg.get('company_cnpj') or '29.242.165/0001-51'}"
+            + (f", com sede em {cfg['office_address']}" if cfg.get("office_address") else "")
+            + f", neste ato representada por seu único sócio e representante legal, {cfg.get('company_rep_name') or 'Alex Albuquerque Jorge Melem'}, CPF {cfg.get('company_rep_cpf') or '003.670.292-78'}")
+
+
+def _empresa(cfg: dict) -> str:
+    return cfg.get("office_name") or "INSS Fácil"
+
+
+def _pay_text(cfg: dict, with_lawyer: bool) -> str:
+    price = float(cfg.get("_price") or cfg.get("price_lawyer" if with_lawyer else "price_self") or 0)
+    n = int(cfg.get("_n") or cfg.get("installments") or 1)
+    return f"{_brl(price)} em pagamento único" if n == 1 else f"{_brl(price)} em {n} parcelas mensais de {_brl(price / n)}"
+
+
+def _company_sig(cfg: dict) -> list:
+    return ["", "_________________________________________", f"{_empresa(cfg)} – Contratada, por seu sócio {cfg.get('company_rep_name') or 'Alex Albuquerque Jorge Melem'}"]
+
+
+def _procuracao_text(u: dict, cfg: dict, benefit: str, outorgante: str, city_date: str, with_lawyer: bool) -> tuple:
+    return ("procuracao", "PROCURAÇÃO PARA REPRESENTAÇÃO ADMINISTRATIVA NO INSS", [
+        f"OUTORGANTE: {outorgante}.",
+        f"OUTORGADA: {_contratada(cfg)}.",
+        f"PODERES: o(a) OUTORGANTE nomeia a OUTORGADA sua procuradora para, em seu nome, representá-lo(a) perante o Instituto Nacional do Seguro Social – INSS, "
+        f"inclusive pelo Meu INSS e pela Central 135, no requerimento de {benefit}, podendo: acessar, consultar, movimentar e alterar seus dados e requerimentos no Meu INSS; "
+        "protocolar o requerimento administrativo; juntar e retirar documentos; agendar, remarcar e acompanhar perícias e avaliações; cumprir exigências; consultar o andamento, "
+        "o CNIS e extratos; receber comunicações e notificações; desistir ou pedir o cancelamento do requerimento em caso de rescisão do contrato"
+        + ("; interpor recurso ao Conselho de Recursos da Previdência Social (CRPS)" if with_lawyer else "")
+        + "; e praticar os demais atos necessários na esfera administrativa (IN PRES/INSS nº 128/2022).",
+        "LIMITES: esta procuração não confere poderes judiciais. Havendo necessidade de ação judicial, a procuração será outorgada diretamente ao(à) advogado(a) conveniado(a) "
+        "cadastrado(a) na plataforma. Não confere poderes para sacar ou receber valores do benefício em nome do(a) OUTORGANTE.",
+        "Validade: até a conclusão do requerimento e de seus recursos administrativos, podendo ser revogada a qualquer tempo.",
+        city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Outorgante",
+    ])
+
+
+def _termo_text(u: dict, cfg: dict, benefit: str, outorgante: str, city_date: str) -> tuple:
+    return ("termo_representacao", "TERMO DE REPRESENTAÇÃO E AUTORIZAÇÃO DE ACESSO A INFORMAÇÕES PREVIDENCIÁRIAS", [
+        f"Eu, {outorgante}, autorizo {_contratada(cfg)}, a me representar perante o INSS e a acessar e alterar minhas informações no Meu INSS "
+        f"(CNIS, requerimentos, perícias e comunicações), exclusivamente para o requerimento de {benefit} e seus recursos administrativos.",
+        "Os dados de acesso ao Meu INSS ficam guardados com criptografia, são usados estritamente para os serviços do App e não podem ser repassados a terceiros (Lei 13.709/2018 – LGPD). "
+        "Posso excluí-los e revogar esta autorização a qualquer momento.",
+        "Declaro, sob as penas da lei, que as informações e documentos apresentados são verdadeiros.",
+        city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Requerente",
+    ] + _company_sig(cfg))
 
 
 def _prevsempre_text(u: dict, cfg: dict, outorgante: str, city_date: str, with_lawyer: bool) -> tuple:
-    n = int(cfg.get("installments") or 12)
-    parc = _brl(float(cfg.get("_price") or cfg.get("price_lawyer" if with_lawyer else "price_self") or 0) / n)
     return ("autorizacao_desconto", "TERMO DE AUTORIZAÇÃO DE DÉBITO AUTOMÁTICO EM CONTA (PREVSEMPRE)", [
         f"Eu, {outorgante}, AUTORIZO o débito automático, na conta de minha titularidade aberta no Banco Mercantil por meio da PrevSempre (ou outra conta própria em que "
-        f"meu benefício for creditado), dos valores devidos a {_blank(cfg.get('office_name') or 'INSS Fácil')}: {n} parcelas mensais de {parc}, "
-        "que somente serão cobradas após a concessão do benefício.",
+        f"meu benefício for creditado), dos valores devidos a {_empresa(cfg)} (CNPJ {cfg.get('company_cnpj') or '29.242.165/0001-51'}): {_pay_text(cfg, with_lawyer)}, "
+        "que somente serão cobrados após a concessão do benefício.",
         "DECLARO: (i) ser o(a) titular da conta indicada; (ii) não possuir representante legal (curador ou tutor); (iii) residir em estado atendido pela PrevSempre; "
         "(iv) que o desconto não compromete a minha subsistência nem a de minha família.",
         "Estou ciente de que a conta e o débito automático seguem os termos de uso e a política de privacidade da PrevSempre e do Banco Mercantil, "
-        "que posso consultar em prevsempre.com.br, e de que, não havendo débito, as parcelas poderão ser pagas por boleto.",
+        "que posso consultar em prevsempre.com.br, e de que, não havendo débito, as parcelas poderão ser pagas por boleto, PIX ou cartão de crédito.",
         "Esta autorização vale até a quitação das parcelas contratadas.",
         city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Titular da conta",
     ])
@@ -2795,29 +2855,40 @@ def _legal_texts(u: dict, cfg: dict, benefit: str, with_lawyer: bool = True) -> 
 
 
 def _contract_text(u: dict, cfg: dict, benefit: str, with_lawyer: bool) -> tuple:
-    empresa = cfg.get("office_name") or "INSS Fácil"
-    plano = {"maternidade": "Apoio no Salário-Maternidade", "juridico": "Apoio Jurídico Completo"}.get(cfg.get("_plan") or "", "Apoio Jurídico Completo" if with_lawyer else "Plano de Apoio do App")
-    price, n = float(cfg.get("_price") or 0), int(cfg.get("_n") or 1)
-    pay = f"{_brl(price)} em pagamento único" if n == 1 else f"{_brl(price)} em {n} parcelas mensais de {_brl(price / n)}"
+    """Contrato genérico gerado pelo sistema (sem modelo próprio)."""
+    plano = {"maternidade": "Apoio no Salário-Maternidade", "juridico": "Apoio Jurídico"}.get(cfg.get("_plan") or "", "Apoio Jurídico" if with_lawyer else "Apoio do App")
     city_date = f"{_blank(u.get('cidade'), 20)}, {datetime.now(TZ).strftime('%d/%m/%Y')}"
-    return ("contrato_adesao", "CONTRATO DE ADESÃO — TERMOS GERAIS", [
+    card_n = int(cfg.get("card_max_installments") or 3)
+    return ("contrato_adesao", "CONTRATO DE PRESTAÇÃO DE SERVIÇOS DE APOIO ADMINISTRATIVO PREVIDENCIÁRIO", [
         f"CONTRATANTE: {_blank(u.get('name'))}, CPF {_fmt_cpf(u.get('cpf'))}, residente em {_blank(u.get('endereco'), 40)}.",
-        f"CONTRATADA: {empresa}, inscrita no CNPJ sob o nº {cfg.get('company_cnpj') or '29.242.165/0001-51'}, neste ato representada por "
-        f"{cfg.get('company_rep_name') or 'Alex Albuquerque Jorge Melem'}, CPF {cfg.get('company_rep_cpf') or '003.670.292-78'}.",
-        f"1. OBJETO. Prestação de serviço de apoio ao requerimento de {benefit} junto ao INSS, no plano {plano}"
-        + (", incluindo análise jurídica, acompanhamento do processo administrativo, recurso ao CRPS e, se necessário, ação judicial." if with_lawyer else ", com orientação passo a passo, conferência de documentos, protocolo do pedido pela equipe e acompanhamento no Meu INSS."),
-        "2. ANÁLISE PRELIMINAR. A análise feita no aplicativo é preliminar e não garante a concessão. Quem decide é o INSS (ou a Justiça). Documentos adicionais podem ser solicitados a qualquer momento.",
-        f"3. PREÇO E PAGAMENTO. Valor de {pay}, devido SOMENTE se o benefício for concedido. A cobrança começa após a concessão, por boleto, PIX ou desconto automático autorizado no benefício.",
-        "4. BENEFÍCIO NEGADO. Se o INSS negar o benefício, o(a) CONTRATANTE fica isento(a) de qualquer pagamento referente a este plano. A contratação posterior do Apoio Jurídico para recurso é opcional e cobra apenas a diferença entre os planos.",
-        f"5. DESCONTO AUTOMÁTICO. Ao autorizar o débito automático no benefício, o(a) CONTRATANTE recebe {cfg.get('debit_discount_pct', 10)}% de desconto sobre o valor das parcelas.",
-        "6. OBRIGAÇÕES DO(A) CONTRATANTE. Fornecer informações verdadeiras e documentos legíveis, comparecer a perícias e avaliações marcadas e manter seus dados de contato atualizados.",
-        "7. OBRIGAÇÕES DA CONTRATADA. Atuar com diligência, sigilo e respeito à LGPD (Lei 13.709/2018), usando os dados apenas para este serviço, e manter o(a) CONTRATANTE informado(a) sobre o andamento.",
-        "8. DESISTÊNCIA. O(A) CONTRATANTE pode desistir em até 7 dias da contratação, sem custo (art. 49 do CDC). Após o protocolo, a desistência não gera cobrança se o benefício não tiver sido concedido.",
-        "9. ASSINATURA ELETRÔNICA. As partes reconhecem a validade da assinatura eletrônica com selfie feita no aplicativo (MP 2.200-2/2001 e Lei 14.063/2020).",
-        "10. FORO. Fica eleito o foro do domicílio do(a) CONTRATANTE.",
+        f"CONTRATADA: {_contratada(cfg)}.",
+        f"1. OBJETO. Prestação de serviço de apoio administrativo ao requerimento de {benefit} junto ao INSS, no plano {plano}"
+        + (": orientação, conferência de documentos, protocolo e acompanhamento do pedido e, por meio de advogados conveniados cadastrados na plataforma, análise jurídica, recurso ao CRPS e, se necessário, ação judicial."
+           if with_lawyer else ": orientação passo a passo, conferência de documentos, protocolo do pedido pela equipe e acompanhamento no Meu INSS."),
+        "2. NATUREZA DO SERVIÇO. A CONTRATADA é empresa de apoio administrativo e não presta serviços advocatícios. Quando contratado, o apoio jurídico é prestado por advogados parceiros "
+        "cadastrados na plataforma, que atuam com independência técnica e, se houver ação judicial, recebem procuração própria do(a) CONTRATANTE.",
+        "3. AUTORIZAÇÃO DE ACESSO AO MEU INSS. O(A) CONTRATANTE autoriza a CONTRATADA a acessar, consultar, movimentar e alterar sua conta no Meu INSS (gov.br) com os dados de acesso "
+        "informados no aplicativo, para protocolar, acompanhar, cumprir exigências e, em caso de rescisão, desistir ou cancelar o pedido. Os dados são guardados com criptografia, "
+        "usados estritamente para os serviços do App e é vedada a sua disponibilização a terceiros. O(A) CONTRATANTE pode excluí-los a qualquer momento.",
+        "4. ANÁLISE PRELIMINAR. A análise feita no aplicativo é preliminar e não garante a concessão. Quem decide é o INSS (ou a Justiça).",
+        f"5. PREÇO. Valor de {_pay_text(cfg, with_lawyer)}, devido SOMENTE se o benefício for concedido. A cobrança começa após a concessão.",
+        f"6. FORMAS DE PAGAMENTO. Boleto, PIX, desconto automático autorizado no benefício ({cfg.get('debit_discount_pct', 10)}% de desconto), cartão de crédito à vista "
+        f"({cfg.get('card_discount_pct', 10)}% de desconto) ou cartão de crédito parcelado em até {card_n}x, sem desconto e com os juros do parcelamento a cargo do(a) CONTRATANTE, "
+        "informados antes do pagamento.",
+        "7. BENEFÍCIO NEGADO. Se o INSS negar o benefício, nada é devido por este plano. A contratação posterior do Apoio Jurídico para recurso é opcional e cobra apenas a diferença entre os planos.",
+        "8. INADIMPLEMENTO E VENCIMENTO ANTECIPADO. O atraso de qualquer parcela por mais de 30 (trinta) dias autoriza a CONTRATADA a considerar vencidas antecipadamente todas as parcelas "
+        "restantes, que poderão ser cobradas de uma só vez, com multa de 2% e juros de 1% ao mês sobre o valor em atraso.",
+        "9. RESCISÃO E CANCELAMENTO DO PEDIDO. O contrato pode ser rescindido por qualquer das partes, mediante aviso pelo aplicativo ou por escrito. Com a rescisão, a CONTRATADA poderá "
+        "desistir ou pedir o cancelamento do requerimento junto ao INSS e deixará de acompanhá-lo.",
+        "10. MULTA RESCISÓRIA. Se a rescisão ocorrer por iniciativa ou culpa do(a) CONTRATANTE antes do deferimento do benefício, será devida, de forma única, multa de 30% (trinta por cento) "
+        "do valor contratado. Se o processo já estiver na esfera judicial, a multa será de 50% (cinquenta por cento) do valor contratado.",
+        "11. DIREITO DE ARREPENDIMENTO. O(A) CONTRATANTE pode desistir em até 7 dias da contratação, sem multa (art. 49 do CDC).",
+        "12. OBRIGAÇÕES DO(A) CONTRATANTE. Fornecer informações verdadeiras e documentos legíveis, comparecer a perícias e avaliações marcadas e manter seus dados de contato e de acesso atualizados.",
+        "13. OBRIGAÇÕES DA CONTRATADA. Atuar com diligência e sigilo, respeitar a LGPD (Lei 13.709/2018), usar os dados apenas para este serviço e manter o(a) CONTRATANTE informado(a) sobre o andamento.",
+        "14. ASSINATURA ELETRÔNICA. As partes reconhecem a validade da assinatura eletrônica com selfie feita no aplicativo (MP 2.200-2/2001 e Lei 14.063/2020).",
+        "15. FORO. Fica eleito o foro do domicílio do(a) CONTRATANTE.",
         city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Contratante",
-        "", "_________________________________________", f"{empresa} – Contratada (CNPJ {cfg.get('company_cnpj') or '29.242.165/0001-51'})",
-    ])
+    ] + _company_sig(cfg))
 
 
 def _legal_texts_base(u: dict, cfg: dict, benefit: str, with_lawyer: bool = True) -> list:
@@ -2825,45 +2896,10 @@ def _legal_texts_base(u: dict, cfg: dict, benefit: str, with_lawyer: bool = True
     outorgante = (f"{_blank(u.get('name'))}, {_blank(u.get('nacionalidade') or 'brasileiro(a)', 12)}, {_blank(u.get('estado_civil'), 12)}, "
                   f"{_blank(u.get('profissao'), 15)}, portador(a) do RG nº {_blank(u.get('rg'), 12)}, inscrito(a) no CPF sob o nº {_fmt_cpf(u.get('cpf'))}, "
                   f"residente e domiciliado(a) em {_blank(u.get('endereco'), 40)}")
-    outorgado = (f"{_blank(cfg.get('office_lawyer_name'))}, advogado(a) inscrito(a) na {_blank(cfg.get('office_oab'), 15)}, "
-                 f"com escritório em {_blank(cfg.get('office_address'), 40)}" + (f" ({cfg.get('office_name')})" if cfg.get("office_name") else ""))
-    if not with_lawyer:
-        return _guided_texts(u, cfg, benefit, outorgante, city_date) + [_prevsempre_text(u, cfg, outorgante, city_date, False)]
-    return [_prevsempre_text(u, cfg, outorgante, city_date, True)] + [
-        ("procuracao", "PROCURAÇÃO", [
-            f"OUTORGANTE: {outorgante}.",
-            f"OUTORGADO(A): {outorgado}.",
-            f"PODERES: por este instrumento, o(a) OUTORGANTE nomeia o(a) OUTORGADO(A) seu(sua) procurador(a) para representá-lo(a) perante o Instituto Nacional do Seguro Social – INSS, "
-            f"em todas as suas unidades e canais de atendimento, inclusive o Meu INSS, com poderes para requerer benefícios (especialmente: {benefit}), "
-            f"apresentar e retirar documentos, prestar declarações, acompanhar processos, agendar e acompanhar perícias e avaliações, tomar ciência de decisões, "
-            f"interpor recursos administrativos ao Conselho de Recursos da Previdência Social, solicitar cópias de processos, CNIS e demais informações previdenciárias, "
-            f"cumprir exigências e praticar todos os atos necessários ao bom andamento do requerimento, nos termos da Instrução Normativa PRES/INSS nº 128/2022 e da legislação aplicável. "
-            f"Também confere os poderes da cláusula ad judicia et extra para o foro em geral.",
-            f"AUTORIZAÇÃO DE DESCONTO DE HONORÁRIOS: o(a) OUTORGANTE autoriza expressamente o desconto/débito direto, pela contratada "
-            f"{_blank(cfg.get('office_name') or cfg.get('office_lawyer_name'))}, dos honorários contratuais ajustados no termo de adesão ({cfg.get('installments')} parcelas mensais de "
-            f"{_brl(float(cfg.get('_price') or cfg.get('price_lawyer') or 0) / int(cfg.get('installments') or 12))}, devidas somente após a concessão do benefício), na conta bancária de sua titularidade "
-            "em que o benefício for creditado, inclusive por débito automático autorizado (PrevSempre / Banco Mercantil), ou, na falta deste, por boleto bancário. "
-            "Declara que o desconto não compromete a sua subsistência nem a de sua família.",
-            "Esta procuração não confere poderes para sacar ou receber valores do benefício em nome do(a) OUTORGANTE, além do desconto de honorários aqui autorizado.",
-            city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – OUTORGANTE",
-        ]),
-        ("termo_representacao", "TERMO DE REPRESENTAÇÃO E AUTORIZAÇÃO DE ACESSO A INFORMAÇÕES PREVIDENCIÁRIAS", [
-            f"Eu, {outorgante}, autorizo o(a) representante {outorgado} a me representar perante o INSS e a ter acesso às minhas informações previdenciárias "
-            f"(CNIS, processos administrativos, laudos periciais e demais dados), exclusivamente para fins do requerimento de {benefit} e eventuais recursos.",
-            "Declaro estar ciente de que posso revogar esta autorização a qualquer momento e de que a responsabilidade pelas informações prestadas é minha.",
-            "Declaro, sob as penas da lei, que as informações e documentos apresentados são verdadeiros.",
-            city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Requerente",
-            "", "_________________________________________", f"{_blank(cfg.get('office_lawyer_name'))} – Representante",
-        ]),
-        ("declaracao", "DECLARAÇÃO DE CIÊNCIA E CONTRATAÇÃO DE APOIO JURÍDICO", [
-            f"Eu, {outorgante}, declaro que contratei o apoio jurídico do INSS Fácil para o requerimento de {benefit}.",
-            f"Os honorários do plano com apoio jurídico são pagos em {cfg.get('installments')} parcelas mensais de "
-            f"{_brl(float(cfg.get('_price') or cfg.get('price_lawyer') or 0) / int(cfg.get('installments') or 12))}, devidas e cobradas somente após a concessão do benefício. "
-            "Se o benefício não for concedido, nada é devido. O plano inclui recurso ao CRPS e processo judicial, se necessários.",
-            "Autorizo o desconto direto desses honorários no benefício, em conta de minha titularidade, e declaro que esse desconto não prejudica a minha subsistência.",
-            "Estou ciente de que, havendo necessidade de recurso administrativo ou ação judicial, o apoio jurídico é obrigatório.",
-            city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Contratante",
-        ]),
+    return [
+        _procuracao_text(u, cfg, benefit, outorgante, city_date, with_lawyer),
+        _termo_text(u, cfg, benefit, outorgante, city_date),
+        _prevsempre_text(u, cfg, outorgante, city_date, with_lawyer),
     ]
 
 
@@ -3375,6 +3411,7 @@ async def _reminder_loop():
         try:
             await _meeting_reminders_once()
             await _due_reminders_once()
+            await _retirement_alerts_once()
         except Exception as e:
             logger.error("reminder loop error: %s", e)
         await asyncio.sleep(300)
@@ -3519,27 +3556,65 @@ async def pending_items(user=Depends(get_user)):
     return out
 
 
-@api.post("/billing/card/{payment_id}")
-async def pay_with_card(payment_id: str, req: Request, user=Depends(get_user)):
-    """Troca o boleto em aberto por um link de cartão de crédito com desconto (cancela o boleto)."""
-    b = await db.billings.find_one({"user_id": user["user_id"], "payments.asaas_payment_id": payment_id}, {"_id": 0})
+def _card_options(value: float, cfg: dict) -> list:
+    """1x com desconto; 2x/3x sem desconto e com juros do parcelamento (tabela Price) repassados ao cliente."""
+    pct = float(cfg.get("card_discount_pct") or 0)
+    rate = float(cfg.get("card_interest_pct") or 0) / 100
+    out = [{"n": 1, "total": round(value * (1 - pct / 100), 2), "installment": round(value * (1 - pct / 100), 2), "interest": 0.0, "discount_pct": pct}]
+    for n in range(2, int(cfg.get("card_max_installments") or 3) + 1):
+        pmt = value / n if rate <= 0 else value * rate / (1 - (1 + rate) ** -n)
+        pmt = round(pmt, 2)
+        out.append({"n": n, "total": round(pmt * n, 2), "installment": pmt, "interest": round(pmt * n - value, 2), "discount_pct": 0})
+    return out
+
+
+async def _open_payment(user_id: str, payment_id: str) -> tuple:
+    b = await db.billings.find_one({"user_id": user_id, "payments.asaas_payment_id": payment_id}, {"_id": 0})
     row = next((p for p in (b or {}).get("payments", []) if p["asaas_payment_id"] == payment_id), None)
     if not row or row.get("status") not in ("PENDING", "OVERDUE"):
         raise HTTPException(status_code=404, detail="not_found")
+    return b, row
+
+
+@api.get("/billing/card/{payment_id}/options")
+async def card_options(payment_id: str, user=Depends(get_user)):
+    """Mostra antes de pagar: total no cartão à vista (com desconto) e parcelado (com juros)."""
+    _, row = await _open_payment(user["user_id"], payment_id)
+    base = float(row.get("original_value") or row["value"])
+    return {"value": base, "options": _card_options(base, await _get_config())}
+
+
+class CardPayIn(BaseModel):
+    installments: int = 1
+
+
+@api.post("/billing/card/{payment_id}")
+async def pay_with_card(payment_id: str, req: Request, body: Optional[CardPayIn] = None, user=Depends(get_user)):
+    """Troca o boleto em aberto por um link de cartão de crédito: 1x com desconto ou 2x/3x com juros (cancela o boleto)."""
+    b, row = await _open_payment(user["user_id"], payment_id)
     if row.get("billing_type") == "CREDIT_CARD":
         return {"url": row.get("invoice_url"), "value": row["value"]}
     if not (_asaas_on() and b.get("asaas_customer_id")):
         raise HTTPException(status_code=400, detail="cartao_indisponivel")
-    pct = float((await _get_config()).get("card_discount_pct") or 0)
-    value = round(float(row["value"]) * (1 - pct / 100), 2)
+    cfg = await _get_config()
+    opts = _card_options(float(row["value"]), cfg)
+    opt = next((o for o in opts if o["n"] == (body.installments if body else 1)), None)
+    if not opt:
+        raise HTTPException(status_code=400, detail="parcelas_invalidas")
     due = max(row.get("due_date") or "", datetime.now(TZ).date().isoformat())
-    p = await _asaas("POST", "/payments", {"customer": b["asaas_customer_id"], "billingType": "CREDIT_CARD", "value": value, "dueDate": due,
-                                           "description": f"{row.get('description') or 'INSS Fácil'} (cartão, {pct:g}% de desconto)", "externalReference": user["user_id"]})
+    desc = row.get("description") or "INSS Fácil"
+    payload = {"customer": b["asaas_customer_id"], "billingType": "CREDIT_CARD", "dueDate": due, "externalReference": user["user_id"]}
+    if opt["n"] == 1:
+        payload.update({"value": opt["total"], "description": f"{desc} (cartão à vista, {opt['discount_pct']:g}% de desconto)"})
+    else:
+        payload.update({"installmentCount": opt["n"], "totalValue": opt["total"], "description": f"{desc} (cartão em {opt['n']}x de {_brl(opt['installment'])}, com juros)"})
+    p = await _asaas("POST", "/payments", payload)
     with suppress(Exception):
         await _asaas("DELETE", f"/payments/{payment_id}")
-    new = {**row, **{k: v for k, v in _payment_row(p).items() if k != "installment_number"}, "value": value, "billing_type": "CREDIT_CARD", "replaced": payment_id, "digitable_line": None, "bank_slip_url": None}
+    new = {**row, **{k: v for k, v in _payment_row(p).items() if k != "installment_number"}, "value": opt["total"], "original_value": float(row["value"]),
+           "card_installments": opt["n"], "billing_type": "CREDIT_CARD", "replaced": payment_id, "digitable_line": None, "bank_slip_url": None}
     await db.billings.update_one({"user_id": user["user_id"], "payments.asaas_payment_id": payment_id}, {"$set": {"payments.$": new}})
-    return {"url": new.get("invoice_url"), "value": value}
+    return {"url": new.get("invoice_url"), "value": opt["total"], "installments": opt["n"]}
 
 
 CNIS_RULES = (
@@ -3556,7 +3631,8 @@ CNIS_RULES = (
     "e) Pedágio 50% (só para quem em 13/11/2019 faltavam até 2 anos para 35/30; cumpre o tempo que faltava + 50% dele; sem idade mínima; com fator previdenciário); "
     "f) Pedágio 100% (60 anos homem / 57 mulher + 35/30 anos + 100% do tempo que faltava em 13/11/2019); "
     "g) Aposentadoria por idade de transição (mulher 62 anos / homem 65, 15 anos de contribuição). "
-    "4) No fim, diga em linguagem MUITO simples qual regra é a melhor ou a mais perto e quanto tempo falta. Nunca prometa aprovação. Máximo 350 palavras, sem tabelas."
+    "4) No fim, diga em linguagem MUITO simples qual regra é a melhor ou a mais perto e quanto tempo falta. Nunca prometa aprovação. Máximo 350 palavras, sem tabelas. "
+    "5) Na ÚLTIMA linha escreva exatamente: DATA_REGRA: dd/mm/aaaa | nome da regra — com a data em que o cliente completa a regra mais próxima (se já cumpre, use a data de hoje)."
 )
 
 
@@ -3636,12 +3712,43 @@ async def cnis_analyze(doc_id: str, body: Optional[CnisAnalyzeIn] = None, user=D
     sexo_txt = {"M": "masculino", "F": "feminino"}.get(sexo or "", "não informado (mostre as regras para homem e para mulher)")
     funcs = "\n".join(f"- {v.empresa} ({v.inicio} a {v.fim or 'hoje'}): função '{v.funcao or 'não informada'}' — {'CONFIRMADO pelo cliente' if v.confirmado else 'não confirmado (não considerar especial)'}"
                       for v in body.vinculos[:80]) or "O cliente não informou funções (não considere tempo especial)."
-    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "birth_date": 1})
-    prompt = (f"{CNIS_RULES}\n\nSexo do cliente: {sexo_txt}. Data de nascimento (se houver no CNIS ou aqui): {(u or {}).get('birth_date') or 'veja no CNIS'}. "
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "birth_date": 1, "nascimento": 1})
+    prompt = (f"{CNIS_RULES}\n\nSexo do cliente: {sexo_txt}. Data de nascimento (se houver no CNIS ou aqui): {(u or {}).get('nascimento') or (u or {}).get('birth_date') or 'veja no CNIS'}. "
               f"Data de hoje: {datetime.now(TZ).strftime('%d/%m/%Y')}.\n\nFunções informadas pelo cliente:\n{funcs}\n\nCNIS:\n{text}")
     await db.documents.update_one({"doc_id": doc_id}, {"$set": {"detected_type": "cnis", "cnis_functions": [v.model_dump() for v in body.vinculos[:80]]}})
-    gen = _stream_claude(f"cnis_{doc_id}_{uuid.uuid4().hex[:6]}", prompt)
+    gen = _cnis_stream(user["user_id"], f"cnis_{doc_id}_{uuid.uuid4().hex[:6]}", prompt)
     return StreamingResponse(gen, media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+async def _cnis_stream(user_id: str, session_id: str, prompt: str):
+    """Repassa o texto da IA e guarda a data em que o cliente completa a regra mais próxima (aviso no dia)."""
+    buf = ""
+    async for chunk in _stream_claude(session_id, prompt):
+        if chunk.startswith("data: ") and "[DONE]" not in chunk:
+            buf += chunk[6:].rstrip("\n").replace("\\n", "\n")
+        yield chunk
+    m = re.search(r"DATA_REGRA:\s*(\d{2})/(\d{2})/(\d{4})\s*\|?\s*([^\n]*)", buf)
+    if not m:
+        return
+    with suppress(Exception):
+        d = date(int(m.group(3)), int(m.group(2)), int(m.group(1))).isoformat()
+        today = datetime.now(TZ).date().isoformat()
+        await db.retirement_alerts.update_one({"user_id": user_id}, {"$set": {"user_id": user_id, "date": d, "rule": m.group(4).strip()[:120],
+                                              "notified": d <= today, "updated_at": now_utc()}}, upsert=True)
+
+
+async def _retirement_alerts_once():
+    today = datetime.now(TZ).date().isoformat()
+    async for a in db.retirement_alerts.find({"notified": False, "date": {"$lte": today}}, {"_id": 0}):
+        r = await db.retirement_alerts.update_one({"user_id": a["user_id"], "notified": False}, {"$set": {"notified": True, "notified_at": now_utc()}})
+        if not r.modified_count:
+            continue
+        body = f"Pelas contas do seu CNIS, hoje você completa a regra “{a.get('rule') or 'de aposentadoria'}”. Já dá para pedir a sua aposentadoria! Abra o app para dar o próximo passo."
+        await _notify(a["user_id"], "🎉 Chegou o dia da sua aposentadoria", body, "info")
+        u = await db.users.find_one({"user_id": a["user_id"]}, {"_id": 0, "email": 1, "name": 1})
+        if u and u.get("email"):
+            with suppress(Exception):
+                await send_email(to=u["email"], subject="Hoje você pode pedir a sua aposentadoria", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Equipe INSS Fácil</p>")
 
 
 CNIS_SUPPORT_STATUS = {"aguardando_pagamento": "Aguardando pagamento", "pago": "Pago — equipe vai emitir", "cnis_anexado": "CNIS anexado pela equipe", "cancelado": "Cancelado"}
@@ -3650,8 +3757,21 @@ CNIS_SUPPORT_STATUS = {"aguardando_pagamento": "Aguardando pagamento", "pago": "
 @api.get("/cnis/support")
 async def cnis_support_status(user=Depends(get_user)):
     s = await db.cnis_support.find_one({"user_id": user["user_id"], "status": {"$ne": "cancelado"}}, {"_id": 0}, sort=[("created_at", DESCENDING)])
+    if s and s["status"] == "aguardando_pagamento" and _asaas_on():
+        with suppress(Exception):  # baixa automática mesmo sem o aviso (webhook) do Asaas
+            p = await _asaas("GET", f"/payments/{s['asaas_payment_id']}")
+            if p.get("status") in PAID_STATUSES:
+                await _cnis_mark_paid(s["asaas_payment_id"])
+                s["status"] = "pago"
+    alert = await db.retirement_alerts.find_one({"user_id": user["user_id"]}, {"_id": 0, "date": 1, "rule": 1, "notified": 1})
     gov = await db.gov_credentials.find_one({"user_id": user["user_id"]}, {"_id": 0, "login": 1})
-    return {"support": s, "gov_saved": bool(gov), "gov_login": (gov or {}).get("login"), "sexo": await _user_sexo(user["user_id"])}
+    return {"support": s, "gov_saved": bool(gov), "gov_login": (gov or {}).get("login"), "sexo": await _user_sexo(user["user_id"]), "alert": alert}
+
+
+async def _cnis_mark_paid(payment_id: str):
+    c = await db.cnis_support.find_one_and_update({"asaas_payment_id": payment_id, "status": "aguardando_pagamento"}, {"$set": {"status": "pago", "paid_at": now_utc()}})
+    if c:
+        await _notify(c["user_id"], "💛 Pagamento do apoio CNIS recebido", "Obrigado! Nossa equipe vai emitir o seu CNIS no Meu INSS e avisar você aqui no app.", "billing")
 
 
 @api.post("/cnis/support")

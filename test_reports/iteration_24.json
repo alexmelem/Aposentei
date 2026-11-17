@@ -1,0 +1,38 @@
+{
+  "summary": "Tested the iteration-24 features on backend and frontend at 390x844. Backend: 11/11 pass (test_iteration24_card_contract_fill.py, run with -n 0). Covered: card options for a TEST PENDING payment of R$1000 (1x R$900 with 10% off; 2x 522,54 = 1045,08 with 45,08 interest; 3x 353,46 = 1060,38 with 60,38 interest, which matches the Price table at 2.99%), 404 for an unknown payment, and POST installments=9 returning 400 parcelas_invalidas before any Asaas call (the boleto row was unchanged). POST /profile/extract on a generated RG image returned name JOSE TESTE and cpf 52998224725. PUT /profile saves nascimento. plan-options for auxílio-doença shows app 1621 in 1x and lawyer 3242 in 2x. POST /adhesion plus /legal-docs/generate: the contrato_adesao PDF contains apoio administrativo, 30%, 50%, vencidas antecipadamente, Meu INSS, CNPJ 29.242.165/0001-51 and Alex Albuquerque Jorge Melem, with no OAB and no escritório. The procuração's OUTORGADA is the company (CNPJ). GET /admin/cnis-support works for admin and returns 403 for a client. PUT /admin/config rejects card_max_installments 0/13 and card_interest_pct 25/'abc'. The CNIS analyze stream saves retirement_alerts and /cnis/support returns 'alert'. _retirement_alerts_once sets notified=true and creates the notification. Frontend: adhesion-done -> adhesion-fill-data -> /fill-data works. Reading without photos shows an error. Uploading an RG and a comprovante through the gallery buttons shows '1 foto(s) enviada(s)'. fill-read fills fill-form correctly: the name comes from the RG (the comprovante holder name was ignored) and the address from the comprovante. fill-save -> fill-done, and the contract PDF then has the name and the built endereco. /billing: billing-card-parcela-1 opens billing-card-options with opt-1/2/3 showing totals and interest; Voltar closes it; only GET options was called. Admin: the admin-tab-cnis list shows admin-cnis-{user_id} items with status and value, and tapping one opens /admin/client/{id}. Settings shows cfg-company-cnpj/rep/rep-cpf, cfg-card-max, cfg-card-interest and cfg-price-cnis (=5, not changed). /cnis end to end: upload -> periods -> Homem -> calc. The result does not show DATA_REGRA, and cnis-alert shows 'no dia 05/09/2042'. Mongo has rule 'Regra de transição por pontos' with notified=false. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "fill-data save flow (PUT /api/profile + POST /api/legal-docs/generate)", "issue": "The legal docs are generated twice per save. PUT /profile already regenerates them (server.py ~956: when generated docs exist and none are signed), and fill-data.tsx:78 then calls /legal-docs/generate again. That means 2x PDF rendering and 2x Drive uploads. Also, /legal-docs/generate deletes signed docs (server.py:2950), so a client who already signed and reopens /fill-data silently loses the signatures with no warning."},
+      {"endpoint": "POST /api/cnis/analyze/{doc_id}", "issue": "The prompt uses users.birth_date (server.py:3715), but the new fill-data/profile field is 'nascimento'. The birth date the client confirmed is never sent to the AI; it falls back to 'veja no CNIS'."},
+      {"endpoint": "POST /api/billing/card/{payment_id}", "issue": "The old boleto DELETE is wrapped in suppress(). If it fails, the client has an open boleto and a card charge for the same parcela. For installmentCount>1, only the first installment's payment id is stored; check that webhooks and status sync work for the parent installment (not tested, since no real Asaas calls were made)."},
+      {"endpoint": "PUT /api/admin/config", "issue": "card_max_installments accepts up to 12, but the business rule is 'até 3x'. Contract clause 6 prints whatever value is set."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/billing", "issues": ["Tapping billing-card-opt-N immediately creates the Asaas card charge and cancels the boleto, with no confirmation step. A 'Confirmar pagamento de R$ X em Nx' step would help elderly users avoid accidental taps."]},
+      {"screen": "/cnis", "issues": ["The cnis-alert text gives the date but not the rule name (rule is saved, e.g. 'Regra de transição por pontos'). Showing the rule would make the alert clearer."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration24_card_contract_fill.py", "/app/backend/tests/cleanup_iter24_users.py", "/app/test_reports/pytest/pytest_iter24.xml"],
+  "action_items": [
+    "fill-data.tsx: drop the extra POST /legal-docs/generate (PUT /profile already regenerates), or make PUT skip regeneration. Warn the client before regenerating documents they already signed.",
+    "cnis_analyze: also read users.nascimento (the new field) for the birth date.",
+    "Optional: add a confirm step before creating the card charge; show the rule name in cnis-alert; cap card_max_installments at 3 if that is the rule."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 4230 lines. Billing/card, CNIS and legal docs should be split into routers.",
+    "_cnis_stream writes retirement_alerts after the last [DONE] chunk. The client refetches /cnis/support in finally; it worked in testing, but if streamSSE resolves on [DONE] before the HTTP body ends there is a small race.",
+    "backend/pytest.ini forces xdist (-n). Module-scoped fixtures then run once per worker and create duplicate TEST users, so run this suite with -n 0."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration24_card_contract_fill.py", "/app/backend/tests/cleanup_iter24_users.py"],
+  "success_rate": {"backend": "100% (11/11)", "frontend": "100% of the requested flows working; minor UX notes only"},
+  "seed_data_creation": "TEST_Iter24 users (signup) with an auxilio_doenca triage and a billing doc {asaas_customer_id:'cus_fake', payments:[pay_TEST_...] PENDING 1000}. One TEST cnis_support row (pay_TEST_iter24cnis) was inserted for the admin tab check and then deleted. All iter24 users were deleted by id via cleanup_iter24_users.py (0 left). No real Asaas charge was created. teste@inssfacil.com's cnis_support (pay_fi24opngkpmvzvu9, aguardando_pagamento) and price_cnis_support=5 were not touched. The config PUT only re-sent the existing values.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Never tap billing-card-opt-N or POST /billing/card with valid installments (Asaas is in PRODUCTION). Use installments=9 for a safe 400. The app TZ is America/Sao_Paulo: when the UTC date is ahead, use datetime.now(server.TZ) for 'today'. Upload in Playwright with page.expect_file_chooser on fill-gallery-* / cnis-send. Gemini reads PIL images drawn with ImageFont.load_default(size=34) (DejaVu is not installed)."
+}

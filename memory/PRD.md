@@ -154,3 +154,11 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Apoio R$ 100 (Asaas, Pix/Boleto/Cartão) exige login do Meu INSS (CPF+senha) com consentimento LGPD; equipe anexa o CNIS em Admin > Cliente; cliente avisado no app e por e-mail. Webhook marca "pago".
 - Consentimento LGPD obrigatório (GovConsent) e exclusão do login a qualquer momento (DELETE /api/gov-credentials) em /govbr-account e /cnis.
 - Atalho na Home e no Resultado quando o benefício é aposentadoria_tempo.
+
+## Iteração 24 (Jun/2026)
+- Contrato genérico: contratada = empresa de apoio administrativo (razão social/CNPJ, assinada só pelo sócio), advogados conveniados; cláusulas Meu INSS, vencimento antecipado, cancelamento na rescisão, multa 30% (antes do deferimento) / 50% (judicial). Sem "escritório"/OAB.
+- Cartão Asaas: à vista 10% desc.; parcelado até 3x com juros (card_interest_pct, tabela Price) mostrados antes de pagar, com confirmação.
+- Auxílio-doença: App 1 SM único; Jurídico 2 SM em até 2x; complemento = diferença.
+- /fill-data: fotos RG/CNH + comprovante → IA preenche dados → documentos regenerados.
+- Admin: aba "Pedidos CNIS"; preço do apoio CNIS configurável (100). Baixa automática por consulta ao Asaas (testado com Pix real de R$5 em produção — OK).
+- Alerta de aposentadoria: data da regra mais próxima salva da análise do CNIS; aviso no app + e-mail no dia.

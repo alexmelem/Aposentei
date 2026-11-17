@@ -177,7 +177,7 @@ export default function AdminClient() {
 
           <View style={styles.card}>
             <Text style={styles.h}>Procuração e documentos (IN 128/2022)</Text>
-            <Text style={styles.muted}>Gera procuração, termo de representação e declaração de contratação com os dados do cliente e do escritório (Ajustes).</Text>
+            <Text style={styles.muted}>Gera procuração, termo de representação e declaração de contratação com os dados do cliente e da empresa contratada (Ajustes).</Text>
             <PrimaryButton testID="admin-gen-docs" title="Gerar documentos agora" variant="outline" onPress={genDocs} loading={busy} />
           </View>
 

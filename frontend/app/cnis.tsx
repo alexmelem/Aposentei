@@ -12,6 +12,7 @@ import { PasswordInput } from "@/src/components/PasswordInput";
 import { GovConsent } from "@/src/components/GovConsent";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
+import { useConfig } from "@/src/utils/config";
 import { uploadForm } from "@/src/utils/upload";
 import { streamSSE } from "@/src/utils/stream";
 
@@ -40,6 +41,7 @@ export default function Cnis() {
   const [has2fa, setHas2fa] = useState<boolean | null>(null);
   const [consent, setConsent] = useState(false);
   const [confirmDel, setConfirmDel] = useState(false);
+  const cnisPrice = Number(useConfig()?.price_cnis_support ?? 100).toFixed(2).replace(".", ",");
 
   useFocusEffect(useCallback(() => {
     api<any>("/cnis/support").then((s) => { setStatus(s); setSexo((x) => x ?? s.sexo); if (s.gov_login) setLogin(s.gov_login); }).catch(() => {});
@@ -78,7 +80,7 @@ export default function Cnis() {
     try {
       await streamSSE(`/cnis/analyze/${docId}`, { sexo, vinculos: (vinculos || []).map(({ empresa, inicio, fim, funcao, confirmado }) => ({ empresa, inicio, fim, funcao, confirmado })) }, (d) => setText((x) => x + d));
     } catch { setErr("Não foi possível calcular agora. Tente de novo."); }
-    finally { setBusy(null); }
+    finally { setBusy(null); api<any>("/cnis/support").then(setStatus).catch(() => {}); }
   };
 
   const upd = (i: number, p: Partial<Vinculo>) => setVinculos((vs) => (vs || []).map((v, j) => (j === i ? { ...v, ...p } : v)));
@@ -114,7 +116,7 @@ export default function Cnis() {
   };
 
   const sup = status?.support;
-  const clean = text.replace(/\*\*/g, "").replace(/^#+\s*/gm, "");
+  const clean = text.replace(/\*\*/g, "").replace(/^#+\s*/gm, "").replace(/DATA_REGRA:.*$/m, "").trim();
   return (
     <View style={styles.root}>
       <ScreenHeader title="Aposentadoria por tempo" />
@@ -180,6 +182,12 @@ export default function Cnis() {
             <Text style={styles.h}>Resultado (prévia)</Text>
             <Text style={styles.t}>{clean}</Text>
             {!busy ? <ListenButton text={clean} testID="cnis-listen" /> : null}
+            {!busy && status?.alert?.date && !status.alert.notified ? (
+              <View style={styles.row} testID="cnis-alert">
+                <MaterialCommunityIcons name="bell-ring" size={26} color={colors.brandPrimary} />
+                <Text style={styles.t}>Vamos te avisar no app e por e-mail no dia {status.alert.date.split("-").reverse().join("/")}, quando você completar a regra{status.alert.rule ? ` “${status.alert.rule}”` : ""}.</Text>
+              </View>
+            ) : null}
             <Text style={styles.fine}>Análise preliminar. Tempo especial considerado só por enquadramento da profissão (Decretos 53.831/64 e 83.080/79). Quem decide é o INSS.</Text>
           </View>
         ) : null}
@@ -189,11 +197,11 @@ export default function Cnis() {
           {sup ? (
             <>
               <Text style={styles.t} testID="cnis-support-status">Pedido de apoio: {({ aguardando_pagamento: "aguardando pagamento", pago: "pago — nossa equipe vai emitir seu CNIS", cnis_anexado: "CNIS já emitido pela equipe" } as any)[sup.status] || sup.status}.</Text>
-              {sup.status === "aguardando_pagamento" && sup.invoice_url ? <PrimaryButton testID="cnis-support-pay" title="Abrir pagamento (R$ 100)" variant="secondary" onPress={() => Linking.openURL(sup.invoice_url)} /> : null}
+              {sup.status === "aguardando_pagamento" && sup.invoice_url ? <PrimaryButton testID="cnis-support-pay" title={`Abrir pagamento (R$ ${cnisPrice})`} variant="secondary" onPress={() => Linking.openURL(sup.invoice_url)} /> : null}
             </>
           ) : (
             <>
-              <Text style={styles.t}>Nossa equipe entra no seu Meu INSS, emite e analisa o CNIS para você por R$ 100,00 — pague por boleto, cartão ou PIX.</Text>
+              <Text style={styles.t}>Nossa equipe entra no seu Meu INSS, emite e analisa o CNIS para você por R$ {cnisPrice} — pague por boleto, cartão ou PIX.</Text>
               {showGov && !status?.gov_saved ? (
                 <View style={{ gap: spacing.sm }} testID="cnis-gov-form">
                   <Text style={styles.label}>CPF (login do Meu INSS / gov.br)</Text>
@@ -218,7 +226,7 @@ export default function Cnis() {
                   <Pressable testID="cnis-gov-delete" onPress={removeGov} style={styles.link} accessibilityRole="button"><Text style={styles.linkT}>{confirmDel ? "Confirmar exclusão" : "Excluir"}</Text></Pressable>
                 </View>
               ) : null}
-              <PrimaryButton testID="cnis-support" title={showGov || status?.gov_saved ? "Pagar R$ 100 e pedir o apoio" : "Quero o apoio do App (R$ 100)"} variant="secondary" loading={busy === "pay"}
+              <PrimaryButton testID="cnis-support" title={showGov || status?.gov_saved ? `Pagar R$ ${cnisPrice} e pedir o apoio` : `Quero o apoio do App (R$ ${cnisPrice})`} variant="secondary" loading={busy === "pay"}
                 onPress={() => (showGov || status?.gov_saved ? support() : setShowGov(true))} />
             </>
           )}

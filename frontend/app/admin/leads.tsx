@@ -9,11 +9,11 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
 const STEPS = [
-  "Entre em developers.facebook.com com o Facebook do escritório e toque em 'Meus apps' → 'Criar app'.",
+  "Entre em developers.facebook.com com o Facebook da empresa e toque em 'Meus apps' → 'Criar app'.",
   "Escolha os casos de uso 'Login do Facebook' e 'Capturar e gerenciar leads de anúncios'.",
   "Em Login do Facebook → Configurações, cole o endereço de retorno abaixo.",
   "Em Webhooks → Página, cole o endereço do webhook e o código de verificação abaixo e assine o campo 'leadgen'.",
-  "Gere um token de acesso da Página do escritório (com leads_retrieval e pages_manage_metadata).",
+  "Gere um token de acesso da Página da empresa (com leads_retrieval e pages_manage_metadata).",
   "Envie para nós: ID do app, chave secreta do app e token da Página. Nós ativamos tudo.",
 ];
 

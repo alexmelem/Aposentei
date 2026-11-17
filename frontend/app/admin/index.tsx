@@ -12,10 +12,11 @@ import { FinancePanel } from "@/src/components/admin/FinancePanel";
 import { AiStudioPanel } from "@/src/components/admin/AiStudioPanel";
 import { MeetingsCalendar } from "@/src/components/admin/MeetingsCalendar";
 
-type Tab = "pedidos" | "clientes" | "financeiro" | "estudio" | "advogados" | "ajustes";
+type Tab = "pedidos" | "clientes" | "cnis" | "financeiro" | "estudio" | "advogados" | "ajustes";
 const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: "pedidos", label: "Reuniões agendadas", icon: "calendar-account" },
   { key: "clientes", label: "Clientes", icon: "account-group" },
+  { key: "cnis", label: "Pedidos CNIS", icon: "file-search" },
   { key: "financeiro", label: "Financeiro", icon: "cash-multiple" },
   { key: "estudio", label: "Estúdio IA", icon: "robot" },
   { key: "advogados", label: "Advogados", icon: "scale-balance" },
@@ -46,7 +47,7 @@ export default function AdminHome() {
     const my = ++reqId.current; // ignora respostas atrasadas de uma aba anterior
     setLoading(true); setData([]);
     try {
-      const path = t === "pedidos" ? "/admin/requests" : t === "clientes" ? "/admin/clients" : t === "advogados" ? "/admin/lawyers" : null;
+      const path = t === "pedidos" ? "/admin/requests" : t === "clientes" ? "/admin/clients" : t === "advogados" ? "/admin/lawyers" : t === "cnis" ? "/admin/cnis-support" : null;
       const rows = path ? await api<any[]>(path) : [];
       if (my === reqId.current) setData(rows);
       api<any>("/admin/finance").then((f) => setLate(f.delinquent_count || 0)).catch(() => {});
@@ -68,6 +69,19 @@ export default function AdminHome() {
           <Text style={styles.cardLine}>{fmtDate(item.scheduled_at)} · {item.step || item.topic}</Text>
           <Text style={styles.cardSub}>Advogado: {item.lawyer_name} · {item.documents?.length || 0} documento(s)</Text>
           {item.summary ? <Text style={styles.cardSub} numberOfLines={3}>{item.summary}</Text> : null}
+        </Pressable>
+      );
+    }
+    if (tab === "cnis") {
+      const c = item.status === "pago" ? colors.error : item.status === "aguardando_pagamento" ? colors.warning : colors.success;
+      return (
+        <Pressable testID={`admin-cnis-${item.user_id}`} style={styles.card} onPress={() => router.push(`/admin/client/${item.user_id}`)}>
+          <View style={styles.cardHead}>
+            <Text style={styles.cardTitle}>{item.name || "Cliente"}</Text>
+            <View style={[styles.pill, { backgroundColor: c }]}><Text style={styles.pillText}>{item.status_label}</Text></View>
+          </View>
+          <Text style={styles.cardLine}>Pedido em {fmtDate(item.created_at)} · R$ {Number(item.value || 0).toFixed(2).replace(".", ",")}</Text>
+          <Text style={styles.cardSub}>{item.status === "pago" ? "Emitir o CNIS no Meu INSS e anexar na ficha do cliente." : item.status === "aguardando_pagamento" ? "Aguardando o cliente pagar." : "Concluído."}</Text>
         </Pressable>
       );
     }
@@ -133,7 +147,7 @@ export default function AdminHome() {
       ) : (
         <FlatList
           data={tab === "pedidos" && view === "calendario" ? [] : data}
-          keyExtractor={(i) => i.appointment_id || i.user_id || i.lawyer_id}
+          keyExtractor={(i) => i.appointment_id || i.asaas_payment_id || i.user_id || i.lawyer_id}
           renderItem={renderItem}
           refreshControl={<RefreshControl refreshing={false} onRefresh={() => load(tab)} />}
           contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xxl, flexGrow: 1 }}

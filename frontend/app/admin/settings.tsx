@@ -90,6 +90,9 @@ export default function AdminSettings() {
                 <Row label="Auxílio-Doença — Apoio Jurídico (R$)" testID="cfg-price-ad-lawyer" value={String(cfg.price_ad_lawyer ?? 3242)} onChange={(v) => set("price_ad_lawyer", v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Auxílio-Doença — Apoio Jurídico (nº de parcelas)" testID="cfg-ad-lawyer-installments" value={String(cfg.ad_lawyer_installments ?? 2)} onChange={(v) => set("ad_lawyer_installments", v.replace(/[^\d]/g, ""))} numeric />
                 <Row label="Desconto no cartão de crédito (%)" testID="cfg-card-discount" value={String(cfg.card_discount_pct ?? 10)} onChange={(v) => set("card_discount_pct", v.replace(/[^\d]/g, ""))} numeric />
+                <Row label="Cartão parcelado — máximo de parcelas" testID="cfg-card-max" value={String((cfg as any).card_max_installments ?? 3)} onChange={(v) => set("card_max_installments" as any, v.replace(/[^\d]/g, ""))} numeric />
+                <Row label="Cartão parcelado — juros ao mês repassados (%)" testID="cfg-card-interest" value={String((cfg as any).card_interest_pct ?? 2.99)} onChange={(v) => set("card_interest_pct" as any, v.replace(/[^\d.,]/g, ""))} numeric />
+                <Row label="Apoio para emitir o CNIS (R$)" testID="cfg-price-cnis" value={String((cfg as any).price_cnis_support ?? 100)} onChange={(v) => set("price_cnis_support" as any, v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Desconto no débito automático (%)" testID="cfg-debit-discount" value={String(cfg.debit_discount_pct ?? 10)} onChange={(v) => set("debit_discount_pct", v.replace(/[^\d]/g, ""))} numeric />
                 <Row label="Número de parcelas" testID="cfg-installments" value={String(cfg.installments)} onChange={(v) => set("installments", v.replace(/\D/g, ""))} numeric />
                 <Row label="Link do vídeo 'Como funciona' (YouTube, opcional)" testID="cfg-video-url" value={(cfg as any).process_video_url || ""} onChange={(v) => set("process_video_url" as any, v.trim())} />
@@ -117,11 +120,13 @@ export default function AdminSettings() {
                 <PrimaryButton testID="cfg-step-add" title="Adicionar passo" variant="outline" onPress={() => set("govbr_steps", [...steps, { title: "", text: "" }])} />
               </View>
               <View style={styles.card}>
-                <Text style={styles.h}>Escritório (aparece na procuração)</Text>
-                <Row label="Nome do escritório" testID="cfg-office-name" value={cfg.office_name || ""} onChange={(v) => set("office_name" as any, v)} />
-                <Row label="Advogado(a) responsável" testID="cfg-office-lawyer" value={cfg.office_lawyer_name || ""} onChange={(v) => set("office_lawyer_name" as any, v)} />
-                <Row label="OAB (ex: OAB/SP 123.456)" testID="cfg-office-oab" value={cfg.office_oab || ""} onChange={(v) => set("office_oab" as any, v)} />
-                <Row label="Endereço do escritório" testID="cfg-office-address" value={cfg.office_address || ""} onChange={(v) => set("office_address" as any, v)} multiline />
+                <Text style={styles.h}>Empresa contratada (aparece nos contratos)</Text>
+                <Text style={styles.muted}>Empresa de apoio administrativo. O apoio jurídico é feito pelos advogados conveniados cadastrados.</Text>
+                <Row label="Razão social" testID="cfg-office-name" value={cfg.office_name || ""} onChange={(v) => set("office_name" as any, v)} />
+                <Row label="CNPJ" testID="cfg-company-cnpj" value={(cfg as any).company_cnpj || ""} onChange={(v) => set("company_cnpj" as any, v)} />
+                <Row label="Sócio / representante (único signatário)" testID="cfg-company-rep" value={(cfg as any).company_rep_name || ""} onChange={(v) => set("company_rep_name" as any, v)} />
+                <Row label="CPF do sócio" testID="cfg-company-rep-cpf" value={(cfg as any).company_rep_cpf || ""} onChange={(v) => set("company_rep_cpf" as any, v)} />
+                <Row label="Endereço da empresa" testID="cfg-office-address" value={cfg.office_address || ""} onChange={(v) => set("office_address" as any, v)} multiline />
               </View>
               <View style={styles.card}>
                 <Text style={styles.h}>CRM e IA de atendimento</Text>

@@ -7,6 +7,9 @@ export type AppConfig = {
   price_upgrade: number;
   debit_discount_pct?: number;
   card_discount_pct?: number;
+  card_max_installments?: number;
+  card_interest_pct?: number;
+  price_cnis_support?: number;
   price_maternity?: number;
   maternity_installments?: number;
   installments: number;

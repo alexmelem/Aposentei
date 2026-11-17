@@ -36,9 +36,16 @@ export default function Billing() {
   const cardPct = useConfig()?.card_discount_pct ?? 10;
   const [cardBusy, setCardBusy] = useState<string | null>(null);
   const [cardErr, setCardErr] = useState<string | null>(null);
-  const payCard = async (id: string) => {
+  const [cardOpts, setCardOpts] = useState<{ id: string; options: any[] } | null>(null);
+  const [cardPick, setCardPick] = useState<number | null>(null);
+  const showCard = async (id: string) => {
     setCardBusy(id); setCardErr(null);
-    try { const r = await api<any>(`/billing/card/${id}`, { method: "POST" }); if (r.url) Linking.openURL(r.url); load(); }
+    try { const r = await api<any>(`/billing/card/${id}/options`); setCardOpts({ id, options: r.options }); setCardPick(null); }
+    catch { setCardErr(id); } finally { setCardBusy(null); }
+  };
+  const payCard = async (id: string, n: number) => {
+    setCardBusy(id); setCardErr(null);
+    try { const r = await api<any>(`/billing/card/${id}`, { method: "POST", body: JSON.stringify({ installments: n }) }); setCardOpts(null); if (r.url) Linking.openURL(r.url); load(); }
     catch { setCardErr(id); } finally { setCardBusy(null); }
   };
   const copyPix = async (id: string) => {
@@ -79,7 +86,20 @@ export default function Billing() {
         {isNext ? (
           <>
             {p.bank_slip_url || p.invoice_url ? <PrimaryButton testID={`billing-open-${p.kind}-${p.installment_number}`} title="Ver e imprimir boleto" onPress={() => Linking.openURL(p.bank_slip_url || p.invoice_url)} /> : null}
-            {p.billing_type !== "CREDIT_CARD" ? <PrimaryButton testID={`billing-card-${p.kind}-${p.installment_number}`} title={`Pagar com cartão (${cardPct}% de desconto)`} variant="secondary" loading={cardBusy === p.asaas_payment_id} onPress={() => payCard(p.asaas_payment_id)} /> : null}
+            {p.billing_type !== "CREDIT_CARD" && cardOpts?.id !== p.asaas_payment_id ? <PrimaryButton testID={`billing-card-${p.kind}-${p.installment_number}`} title={`Pagar com cartão (à vista ${cardPct}% de desconto ou parcelado)`} variant="secondary" loading={cardBusy === p.asaas_payment_id} onPress={() => showCard(p.asaas_payment_id)} /> : null}
+            {cardOpts?.id === p.asaas_payment_id ? (
+              <View style={styles.cardBox} testID="billing-card-options">
+                <Text style={styles.infoTitle}>Escolha como pagar no cartão</Text>
+                {cardOpts.options.map((o) => (
+                  <Pressable key={o.n} testID={`billing-card-opt-${o.n}`} style={[styles.cardOpt, cardPick === o.n && styles.cardOptOn]} onPress={() => setCardPick(o.n)} accessibilityRole="radio" accessibilityState={{ checked: cardPick === o.n }}>
+                    <Text style={styles.cardOptTitle}>{o.n === 1 ? `À vista: ${money(o.total)}` : `${o.n}x de ${money(o.installment)}`}</Text>
+                    <Text style={styles.text}>{o.n === 1 ? `Com ${o.discount_pct}% de desconto` : `Total ${money(o.total)} (inclui ${money(o.interest)} de juros do parcelamento)`}</Text>
+                  </Pressable>
+                ))}
+                {cardPick ? <PrimaryButton testID="billing-card-confirm" title={`Pagar ${money(cardOpts.options.find((o) => o.n === cardPick)?.total)} no cartão`} loading={cardBusy === p.asaas_payment_id} onPress={() => payCard(p.asaas_payment_id, cardPick)} /> : null}
+                <Pressable testID="billing-card-cancel" onPress={() => setCardOpts(null)} style={styles.moreBtn}><Text style={styles.moreText}>Voltar</Text></Pressable>
+              </View>
+            ) : null}
             {cardErr === p.asaas_payment_id ? <Text style={[styles.text, { color: colors.error }]} testID="billing-card-error">Pagamento com cartão indisponível agora. Use boleto ou PIX.</Text> : null}
             <PrimaryButton testID={`billing-pix-${p.kind}-${p.installment_number}`} title={copied === `pix-${p.asaas_payment_id}` ? "Código PIX copiado!" : "Copiar código PIX"} variant="outline" onPress={() => copyPix(p.asaas_payment_id)} />
             {more ? (
@@ -165,6 +185,10 @@ const styles = StyleSheet.create({
   payValue: { fontSize: fontSize.xl, fontWeight: "800", color: colors.brandPrimary },
   badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.sm },
   badgeText: { color: colors.onBrandPrimary, fontSize: fontSize.sm, fontWeight: "800" },
+  cardBox: { gap: spacing.sm, padding: spacing.sm, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.surface },
+  cardOpt: { minHeight: 56, padding: spacing.sm, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border, gap: 2 },
+  cardOptOn: { borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
+  cardOptTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.brandPrimary },
   moreBtn: { minHeight: 48, alignItems: "center", justifyContent: "center" },
   moreText: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary, textDecorationLine: "underline" },
 });
