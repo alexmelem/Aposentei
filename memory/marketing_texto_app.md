@@ -10,6 +10,7 @@
 - **Você escolhe como quer ser ajudado:**
   - *Faça você mesmo* com o **Apoio do App**: orientação, conferência de documentos e acompanhamento do pedido.
   - *Quero ajuda* com o **Apoio Jurídico**: além do apoio do app, um advogado conveniado cuida do seu caso, do recurso no INSS até a Justiça, com reunião por vídeo.
+    <sub>No Apoio Jurídico, além do valor do plano, há 10% sobre o valor retroativo (atrasados) recebido, no INSS ou na Justiça.</sub>
 - **Acompanhe tudo em tempo real** — avisos no app e por e-mail sobre perícia marcada, avaliação social, pedidos de documento e o resultado do seu benefício.
 - **Pague do seu jeito** — boleto, PIX, cartão à vista com 10% de desconto, cartão em até 3x ou desconto automático no benefício. Tudo transparente, sem surpresas.
 - **Assinatura pelo celular** — assine a procuração e o contrato com uma selfie, sem sair de casa.

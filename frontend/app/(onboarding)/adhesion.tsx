@@ -22,7 +22,8 @@ export default function Adhesion() {
   const [govPending, setGovPending] = useState(false);
   useEffect(() => { if (done) api<any>("/gov-credentials").then((g) => setGovPending(!g?.saved)).catch(() => {}); }, [done]);
   const [error, setError] = useState<string | null>(null);
-  const p = plans(useConfig());
+  const cfg = useConfig();
+  const p = plans(cfg);
   const [po, setPo] = useState<any>(null);
   useEffect(() => { api<any>("/plan-options").then(setPo).catch(() => {}); }, [done]);
   const upLabel = po?.upgrade?.label || `+ ${p.n}x de ${p.upgrade}`;
@@ -57,7 +58,8 @@ export default function Adhesion() {
         {upgrading ? (
           <Option testID="adhesion-option-upgrade" selected onPress={() => {}} icon="rocket-launch"
             title="Upgrade para Apoio Jurídico" price={upLabel}
-            lines={["Um advogado assume o seu caso", "Recurso no CRPS e ação na Justiça, se precisar", "Reunião por vídeo com o advogado", "Somado ao seu plano atual"]} />
+            lines={["Um advogado assume o seu caso", "Recurso no CRPS e ação na Justiça, se precisar", "Reunião por vídeo com o advogado", "Somado ao seu plano atual"]}
+            note={`+ ${cfg?.retro_pct ?? 10}% sobre o valor retroativo (atrasados) recebido, no INSS ou na Justiça.`} />
         ) : (
           <>
             <Text style={styles.section}>Qual plano combina com você?</Text>
@@ -66,7 +68,8 @@ export default function Adhesion() {
               lines={["Passo a passo simples, no seu ritmo", "Conferência dos seus documentos", "Acompanhamento semanal no Meu INSS"]} />
             <Option testID="adhesion-option-lawyer" selected={withLawyer === true} onPress={() => !done && setWithLawyer(true)} icon="scale-balance" badge="MAIS COMPLETO"
               title="Apoio Jurídico Completo" price={`${p.n}x de ${p.lawyer}`}
-              lines={["Apoio do App + advogado conveniado", "Reunião por vídeo com o advogado", "Recurso no CRPS e ação na Justiça incluídos"]} />
+              lines={["Apoio do App + advogado conveniado", "Reunião por vídeo com o advogado", "Recurso no CRPS e ação na Justiça incluídos"]}
+              note={`+ ${cfg?.retro_pct ?? 10}% sobre o valor retroativo (atrasados) recebido, no INSS ou na Justiça.`} />
           </>
         )}
 
@@ -123,7 +126,7 @@ export default function Adhesion() {
   );
 }
 
-function Option({ title, price, lines, selected, onPress, testID, icon, badge }: { title: string; price: string; lines: string[]; selected: boolean; onPress: () => void; testID: string; icon: any; badge?: string }) {
+function Option({ title, price, lines, selected, onPress, testID, icon, badge, note }: { title: string; price: string; lines: string[]; selected: boolean; onPress: () => void; testID: string; icon: any; badge?: string; note?: string }) {
   return (
     <Pressable testID={testID} onPress={onPress} style={[styles.opt, selected && styles.optOn]} accessibilityRole="radio" accessibilityState={{ checked: selected, selected }}>
       {badge ? <View style={styles.badge}><Text style={styles.badgeText}>{badge}</Text></View> : null}
@@ -134,11 +137,13 @@ function Option({ title, price, lines, selected, onPress, testID, icon, badge }:
       </View>
       <Text style={styles.optPrice}>{price}</Text>
       {lines.map((l) => <View key={l} style={styles.lineRow}><MaterialCommunityIcons name="check" size={22} color={colors.success} /><Text style={styles.optLine}>{l}</Text></View>)}
+      {note ? <Text style={styles.optNote} testID={`${testID}-note`}>{note}</Text> : null}
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
+  optNote: { fontSize: 12, color: colors.muted, fontStyle: "italic", lineHeight: 17 },
   root: { flex: 1, backgroundColor: colors.surface },
   section: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface, marginTop: spacing.sm },
   opt: { borderWidth: 3, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, gap: 6 },

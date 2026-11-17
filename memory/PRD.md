@@ -185,3 +185,7 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Procuração com poderes para constituir/substabelecer advogados conveniados (ad judicia et extra + especiais INSS/CRPS/Justiça Federal).
 - ErrorBoundary global; chat com denunciar/bloquear (tarefa "denuncia").
 - Exclusão de conta: equipe tem 7 dias para contestar; sem contestação exclusão automática + e-mail ao cliente; contestação avisa o motivo.
+
+## Iteração 31 (Jun/2026)
+- Apoio Jurídico: + retro_pct (10%) sobre o valor retroativo (INSS ou Justiça): no contrato, nota pequena nos planos/adesão/upgrade, /api/conheca e marketing. Admin cobra na ficha (valor retroativo + confirmação), cobrança única (lock).
+- Admin: exportar planilha (CSV) das tarefas pendentes via link de uso único.

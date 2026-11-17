@@ -1,0 +1,46 @@
+{
+  "summary": "Iteration 31: tested the Apoio Jurídico retroativo fee (10%) and the pending-tasks spreadsheet export. Backend: 17/17 pytest passed. Contract clause 5 shows the 10%/retroativo/RPV/precatório text only when with_lawyer is set. /api/conheca shows the note. All retroativo errors behave as specified (403 client, 400 valor_invalido, 422 non-numeric, 400 sem_apoio_juridico, 400 cpf_obrigatorio with Asaas on). The success path and the 409 were run in-process with _asaas_on mocked to False (demo charge = 10%, notification sent). retro_pct 50/-1 return 400 and 12 is accepted; it was reset to 10. The export link is single-use (CSV with BOM and the exact header, row count matches /admin/tasks, reuse/invalid/expired key return 403, client 403). Frontend: plan-retro-note on /plans and adhesion-option-lawyer-note show the note in 12px italic grey; the self plan has no note. admin-tasks-export downloads the CSV (GET tasks.csv 200). admin-retro-box shows only for a with_lawyer client and shows 'Cadastre o CPF do cliente antes.'. cfg-retro-pct shows 10. No real Asaas charge was created. All TEST_ users were deleted and teste@inssfacil.com was not touched.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/admin/clients/{id}/retroativo", "issue": "pct = float(cfg.get('retro_pct') or 10): retro_pct=0 (allowed by the 0-30 range) is charged as 10%, while the contract shows 0%. Use `cfg.get('retro_pct', 10)` and reject or skip when it is 0."},
+      {"endpoint": "POST /api/admin/clients/{id}/retroativo", "issue": "The 409 check (any retroativo in payments) is not atomic. Two concurrent requests can both pass and create two charges. Use a conditional update or a lock flag (e.g. billings.retro_billed_at set via update_one with a filter) before calling Asaas."},
+      {"endpoint": "GET /api/conheca", "issue": "The landing note hardcodes '10%' and ignores cfg.retro_pct (PlanChooser, adhesion and the contract use the config). If the team changes the % in Ajustes, the landing page becomes inconsistent."},
+      {"endpoint": "POST /api/admin/clients/{id}/retroativo", "issue": "An unknown user_id returns 400 sem_apoio_juridico instead of 404."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "admin/client/[id].tsx billRetro", "issue": "HIGH: the value is parsed with Number(retro.replace(/\\./g,'').replace(',','.')). Input typed with a dot as decimal separator (common on decimal-pad keyboards with en locale and on web), e.g. '1500.75', becomes 150075, which issues a REAL charge 100x too large. Parse robustly: if the input has a comma, strip dots and convert the comma; otherwise keep the dot as decimal. Or use a currency mask.", "testID": "admin-retro-valor", "priority": "HIGH"},
+      {"component": "admin/client/[id].tsx billRetro", "issue": "There is no confirmation before issuing an irreversible real charge. Show 'Cobrar X% de R$ Y = R$ Z?' with Alert/confirm before POST (also catches typos).", "testID": "admin-retro-bill", "priority": "MEDIUM"},
+      {"component": "admin/client/[id].tsx billing list", "issue": "The retroativo charge is listed as 'Parcela N' (the label ignores p.kind). Show 'Retroativo (10%)' for kind=='retroativo'.", "testID": "admin-client-billing", "priority": "LOW"},
+      {"component": "admin/client/[id].tsx error map", "issue": "valor_invalido is not mapped, so the generic 'Erro ao emitir a cobrança.' is shown for values over 10,000,000.", "testID": "admin-client-bill-msg", "priority": "LOW"},
+      {"component": "admin/index.tsx exportTasks", "issue": "catch {} swallows errors silently and there is no loading state, so a failed export gives the user no feedback.", "testID": "admin-tasks-export", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "(onboarding)/adhesion.tsx upgrade option", "issues": ["The 'Upgrade para Apoio Jurídico' option has no retroativo note. Users upgrading to Apoio Jurídico are not told about the 10% retroativo fee (disclosure gap)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration31_retro_tasks_export.py", "/app/backend/tests/iter31_ui_seed.py", "/app/test_reports/pytest/iteration31.xml"],
+  "action_items": [
+    "HIGH: Fix the retro value parsing in admin/client/[id].tsx (a dot as decimal separator gives 100x the value and a real Asaas charge)",
+    "Add a confirmation dialog with the computed % value before POST /retroativo",
+    "Backend: respect retro_pct=0 (no `or 10`) and make the retroativo de-duplication atomic",
+    "Use cfg.retro_pct in the /conheca landing note",
+    "Add the retroativo note to the 'Upgrade para Apoio Jurídico' option in adhesion.tsx",
+    "Label kind=='retroativo' payments properly in the admin billing list; map valor_invalido; give export errors some feedback"
+  ],
+  "critical_code_review_comments": [
+    "server.py is 4,738 lines and should be split into modules (billing, admin, legal docs, landing)",
+    "ASAAS_API_KEY comes from the process environment (supervisor), not backend/.env, so Asaas is ON in preview. Tests must never give TEST users a CPF and also call /retroativo or /bill."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration31_retro_tasks_export.py (new)", "/app/backend/tests/iter31_ui_seed.py (new helper)"],
+  "success_rate": {"backend": "100% (17/17)", "frontend": "100% of requested flows; 1 high-priority input parsing bug found by code review"},
+  "seed_data_creation": "TEST_Iter31 users (3 for pytest, 3 for the UI) were created and then deleted via DELETE /api/admin/clients/{id}. One export_links TEST_ key was inserted and deleted. retro_pct left at 10.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Asaas is ON in the backend process (env var, not in .env). Without a CPF, /retroativo returns cpf_obrigatorio before any Asaas call; test success only in-process with mock.patch.object(server,'_asaas_on',return_value=False). Run pytest with -n 0. The export CSV link is single-use and the UI button opens it via Linking.openURL (it downloads in a new tab).",
+  "rca_of_issue": "Parsing bug: `retro.replace(/\\./g, '')` assumes pt-BR thousand separators, but keyboardType='decimal-pad' can produce '.' as the decimal separator, so '1500.75' becomes 150075."
+}

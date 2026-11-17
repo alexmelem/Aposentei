@@ -14,7 +14,8 @@ type PlanId = "app" | "lawyer" | "maternity";
 /** Planos pagos: as confirmações aparecem dentro do próprio cartão. */
 export function PaidPlans({ maternity = false }: { maternity?: boolean }) {
   const router = useRouter();
-  const p = plans(useConfig());
+  const cfg = useConfig();
+  const p = plans(cfg);
   const [open, setOpen] = useState<PlanId | null>(null);
   const [agree, setAgree] = useState(false);
   const [auth, setAuth] = useState(false);
@@ -68,6 +69,7 @@ export function PaidPlans({ maternity = false }: { maternity?: boolean }) {
                 <Text style={styles.price}>{o.price}</Text>
                 <Text style={styles.tag}>Só paga se o INSS aprovar</Text>
                 <Text style={styles.text}>{o.text}</Text>
+                {o.id === "lawyer" ? <Text style={styles.fine} testID="plan-retro-note">+ {cfg?.retro_pct ?? 10}% sobre o valor retroativo (atrasados) recebido, no INSS ou na Justiça.</Text> : null}
                 <Text style={styles.fine}>Análise preliminar. Documentos adicionais podem ser solicitados.</Text>
               </View>
               <MaterialCommunityIcons name={isOpen ? "chevron-up" : "chevron-down"} size={28} color={colors.muted} />

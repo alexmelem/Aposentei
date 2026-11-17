@@ -1,11 +1,11 @@
 import { useCallback, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, FlatList, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter, useLocalSearchParams } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { Logo } from "@/src/components/Logo";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { api } from "@/src/utils/api";
+import { api, API_URL } from "@/src/utils/api";
 import { useAuth } from "@/src/utils/auth";
 import { fmtDate } from "@/src/utils/format";
 import { FinancePanel } from "@/src/components/admin/FinancePanel";
@@ -65,6 +65,9 @@ export default function AdminHome() {
   // Limpa os dados no mesmo render da troca de aba, para a lista nova nunca receber linhas da aba anterior.
   const selectTab = (t: Tab) => { if (t !== tab) { setData([]); setLoading(true); } setTab(t); };
 
+  const exportTasks = async () => {
+    try { const r = await api<any>("/admin/tasks/export-link", { method: "POST" }); Linking.openURL(`${API_URL}${r.url}`); } catch {}
+  };
   const finishTask = async (id: string) => {
     try { await api(`/admin/tasks/${encodeURIComponent(id)}/done`, { method: "POST" }); setData((d) => d.filter((x) => x.task_id !== id)); } catch {}
   };
@@ -181,7 +184,11 @@ export default function AdminHome() {
           renderItem={renderItem}
           refreshControl={<RefreshControl refreshing={false} onRefresh={() => load(tab)} />}
           contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xxl, flexGrow: 1 }}
-          ListHeaderComponent={tab === "clientes" ? (
+          ListHeaderComponent={tab === "tarefas" ? (
+            <Pressable testID="admin-tasks-export" style={styles.addBtn} onPress={exportTasks} accessibilityRole="button">
+              <MaterialCommunityIcons name="microsoft-excel" size={26} color={colors.onBrandSecondary} /><Text style={styles.addText}>Exportar planilha</Text>
+            </Pressable>
+          ) : tab === "clientes" ? (
             <View style={{ gap: spacing.sm }}>
               <Text style={styles.sub} testID="admin-clients-count">{data.length} clientes ativos · pago {money(data.reduce((a, c) => a + (c.paid || 0), 0))} · em atraso {money(data.reduce((a, c) => a + (c.overdue || 0), 0))}</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }}>

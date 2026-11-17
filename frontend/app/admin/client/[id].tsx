@@ -8,6 +8,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
+import { useConfig } from "@/src/utils/config";
 import { uploadForm } from "@/src/utils/upload";
 import * as DocumentPicker from "expo-document-picker";
 
@@ -30,6 +31,20 @@ export default function AdminClient() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [busy, setBusy] = useState(false);
   const [contest, setContest] = useState("");
+  const [retro, setRetro] = useState("");
+  const [retroOk, setRetroOk] = useState(false);
+  const retroValue = (() => { const t = retro.trim(); const n = Number(t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t); return Number.isFinite(n) ? n : 0; })();
+  const retroPct = Number(useConfig()?.retro_pct ?? 10);
+  const billRetro = async () => {
+    const v = retroValue;
+    if (!v || v <= 0) return setMsg({ ok: false, text: "Digite o valor retroativo recebido pelo cliente." });
+    if (!retroOk) return setRetroOk(true);
+    setRetroOk(false);
+    setBusy(true); setMsg(null);
+    try { const r = await api<any>(`/admin/clients/${id}/retroativo`, { method: "POST", body: JSON.stringify({ valor: v }) }); setRetro(""); setMsg({ ok: true, text: `Cobrança de R$ ${Number(r.value).toFixed(2).replace(".", ",")} emitida e cliente avisado.` }); await load(); }
+    catch (e: any) { setMsg({ ok: false, text: ({ valor_invalido: "Valor inválido.", percentual_zero: "O percentual do retroativo está em 0% nos Ajustes.", sem_apoio_juridico: "Só para clientes do Apoio Jurídico.", retroativo_ja_cobrado: "O percentual do retroativo já foi cobrado.", cpf_obrigatorio: "Cadastre o CPF do cliente antes." } as any)[e.message] || "Erro ao emitir a cobrança." }); }
+    finally { setBusy(false); }
+  };
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [gov, setGov] = useState<any>(null);
   const [caseInfo, setCaseInfo] = useState<any>(null);
@@ -248,6 +263,14 @@ export default function AdminClient() {
             ))}
             <Text style={styles.label}>Benefício concedido? Emita as parcelas do plano (inclui o upgrade, se houver).</Text>
             <PrimaryButton testID="admin-client-bill" title="Emitir parcelas do plano" variant="secondary" onPress={bill} loading={busy} />
+            {d.adhesion?.with_lawyer ? (
+              <View style={{ gap: spacing.sm }} testID="admin-retro-box">
+                <Text style={styles.line}>Percentual sobre os atrasados (Apoio Jurídico)</Text>
+                <TextInput testID="admin-retro-valor" style={styles.input} value={retro} onChangeText={(v) => { setRetro(v); setRetroOk(false); }} keyboardType="decimal-pad" placeholder="Valor retroativo recebido (R$)" placeholderTextColor={colors.muted} />
+                {retroOk ? <Text style={styles.line} testID="admin-retro-confirm-text">Confirma cobrar R$ {(retroValue * retroPct / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ({retroPct}% de R$ {retroValue.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })})?</Text> : null}
+                <PrimaryButton testID="admin-retro-bill" title={retroOk ? "Sim, emitir a cobrança" : "Cobrar percentual do retroativo"} variant={retroOk ? "secondary" : "outline"} onPress={billRetro} loading={busy} />
+              </View>
+            ) : null}
             {msg ? <Text style={[styles.muted, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]} testID="admin-client-bill-msg">{msg.text}</Text> : null}
           </View>
           <View style={styles.danger} testID="admin-client-delete-box">

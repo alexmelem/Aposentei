@@ -2456,6 +2456,7 @@ DEFAULT_CONFIG = {
     "card_max_installments": 3,
     "card_interest_pct": 2.99,  # juros ao mês repassados no cartão parcelado (2x ou 3x)
     "price_cnis_support": 100,
+    "retro_pct": 10,  # Apoio Jurídico: % sobre o valor retroativo (INSS ou Justiça)
     "play_store_url": "",
     "app_store_url": "",
     "company_cnpj": "29.242.165/0001-51",
@@ -2571,11 +2572,12 @@ async def landing_page(req: Request):
     if not btns:
         btns.append("<div class='btn s' style='cursor:default'>Em breve na Google Play e na App Store</div>")
     btns.append(f"<a class='btn {'s' if play or ios else 'p'}' href='{base}/'>Usar agora pelo navegador</a>")
+    retro = float(cfg.get("retro_pct", 10) or 0)
     feats = [
         ("Descubra seu direito em minutos", "Perguntas simples de Sim ou Não (ou fale por voz) e a nossa inteligência artificial indica o benefício certo: auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte, salário-maternidade e aposentadorias."),
         ("Calcule sua aposentadoria pelo CNIS", "Veja seu tempo de contribuição, o tempo especial pela sua profissão e a regra mais próxima. No dia em que você completar a regra, o app te avisa. Não consegue emitir o CNIS? Nossa equipe emite para você."),
         ("Documentos sem complicação", "Um espaço para cada documento, com explicação de como conseguir. A IA confere tudo e já preenche a procuração e o contrato."),
-        ("Você escolhe como quer ser ajudado", "<b>Faça você mesmo</b> com o Apoio do App, ou <b>Quero ajuda</b> com o Apoio Jurídico: um advogado conveniado cuida do seu caso, do recurso até a Justiça, com reunião por vídeo."),
+        ("Você escolhe como quer ser ajudado", f"<b>Faça você mesmo</b> com o Apoio do App, ou <b>Quero ajuda</b> com o Apoio Jurídico: um advogado conveniado cuida do seu caso, do recurso até a Justiça, com reunião por vídeo.<br><small class='muted'>No Apoio Jurídico, além do valor do plano, há {retro:g}% sobre o valor retroativo (atrasados) recebido, no INSS ou na Justiça.</small>"),
         ("Acompanhe tudo em tempo real", "Avisos no app e por e-mail sobre perícia marcada, avaliação social, pedidos de documento e o resultado do benefício."),
         ("Pague do seu jeito", "Boleto, PIX, cartão à vista com 10% de desconto, cartão em até 3x ou desconto automático no benefício."),
         ("Assine pelo celular", "Procuração e contrato assinados com uma selfie, sem sair de casa."),
@@ -2612,7 +2614,7 @@ async def admin_update_config(body: dict, admin=Depends(require_admin)):
                 raise HTTPException(status_code=400, detail="link_invalido")
     if "ai_provider" in allowed and allowed["ai_provider"] not in ("claude", "gpt"):
         raise HTTPException(status_code=400, detail="ai_provider_invalido")
-    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("card_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60), ("card_max_installments", 1, 3), ("card_interest_pct", 0, 20), ("price_cnis_support", 5, 100_000)):
+    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("card_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60), ("card_max_installments", 1, 3), ("card_interest_pct", 0, 20), ("price_cnis_support", 5, 100_000), ("retro_pct", 0, 30)):
         if k in allowed:
             try:
                 allowed[k] = round(float(str(allowed[k]).replace(",", ".")), 2) if k not in ("installments", "card_max_installments") else int(allowed[k])
@@ -2941,6 +2943,85 @@ async def _deletion_once():
             logger.error("auto deletion %s failed: %s", u["user_id"], e)
 
 
+class RetroIn(BaseModel):
+    valor: float
+
+
+@api.post("/admin/clients/{user_id}/retroativo")
+async def admin_bill_retro(user_id: str, body: RetroIn, req: Request, admin=Depends(require_admin)):
+    """Apoio Jurídico: equipe informa o valor retroativo recebido e o app cobra o percentual (padrão 10%)."""
+    if body.valor <= 0 or body.valor > 10_000_000:
+        raise HTTPException(status_code=400, detail="valor_invalido")
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    if u is None:
+        raise HTTPException(status_code=404, detail="not_found")
+    adh = await db.adhesions.find_one({"user_id": user_id}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
+    if not adh or not adh.get("with_lawyer"):
+        raise HTTPException(status_code=400, detail="sem_apoio_juridico")
+    b = await db.billings.find_one({"user_id": user_id}, {"_id": 0}) or {}
+    if any(p.get("kind") == "retroativo" for p in b.get("payments", [])):
+        raise HTTPException(status_code=409, detail="retroativo_ja_cobrado")
+    cfg = await _get_config()
+    pct = float(cfg.get("retro_pct", 10) or 0)
+    value = round(body.valor * pct / 100, 2)
+    if value <= 0:
+        raise HTTPException(status_code=400, detail="percentual_zero")
+    if _asaas_on() and not u.get("cpf"):
+        raise HTTPException(status_code=400, detail="cpf_obrigatorio")
+    from pymongo.errors import DuplicateKeyError
+    try:
+        await db.retro_locks.insert_one({"_id": user_id, "at": now_utc()})
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail="retroativo_ja_cobrado")
+    try:
+        cust = b.get("asaas_customer_id") or (await _asaas_customer(u) if _asaas_on() else None)
+        row = await _make_charge(u, cust, "retroativo", 1, value, (datetime.now(TZ).date() + timedelta(days=5)).isoformat(),
+                                 f"INSS Fácil — {pct:g}% do retroativo ({_brl(body.valor)})", _public_base(req))
+        row["retro_base"] = body.valor
+        await _save_charges(user_id, [row], {"asaas_customer_id": cust} if cust else {})
+    except Exception:
+        await db.retro_locks.delete_one({"_id": user_id})
+        raise
+    await _notify(user_id, "Cobrança dos atrasados", f"Conforme o contrato do Apoio Jurídico, {pct:g}% do valor retroativo de {_brl(body.valor)} = {_brl(value)}. Pague em Meu financeiro.", "billing")
+    if u.get("email"):
+        with suppress(Exception):
+            await send_email(to=u["email"], subject="Cobrança do percentual sobre os atrasados", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Conforme o contrato do Apoio Jurídico, "
+                             f"{pct:g}% do valor retroativo recebido ({_esc(_brl(body.valor))}) = <b>{_esc(_brl(value))}</b>. Pague em até 5 dias em Meu financeiro (boleto, PIX ou cartão).</p><p>Equipe INSS Fácil</p>")
+    return {"value": value, "payment_id": row["asaas_payment_id"]}
+
+
+@api.post("/admin/tasks/export-link")
+async def admin_tasks_export_link(admin=Depends(require_admin)):
+    """Link de uso único (5 min) para baixar a planilha de tarefas sem expor o token de login."""
+    k = uuid.uuid4().hex
+    await db.export_links.insert_one({"key": k, "by": admin["email"], "expires_at": now_utc() + timedelta(minutes=5)})
+    return {"url": f"/api/admin/tasks.csv?k={k}"}
+
+
+@api.get("/admin/tasks.csv")
+async def admin_tasks_csv(k: str):
+    from fastapi.responses import Response
+    link = await db.export_links.find_one_and_delete({"key": k})
+    exp = (link or {}).get("expires_at")
+    if exp and exp.tzinfo is None:
+        exp = exp.replace(tzinfo=timezone.utc)
+    if not link or exp < now_utc():
+        raise HTTPException(status_code=403, detail="link_expirado")
+    admin = await db.users.find_one({"email": link["by"], "role": "admin"}, {"_id": 0})
+    if not admin:
+        raise HTTPException(status_code=403, detail="forbidden")
+    rows = await admin_tasks(admin)
+    def cell(v):
+        v = str(v if v is not None else "").replace('"', '""')
+        return f'"{v}"'
+    lines = ["Nº;Tarefa;Cliente;Desde;Detalhe;ID do cliente"]
+    for i, t in enumerate(rows, 1):
+        at = t["at"].astimezone(TZ).strftime("%d/%m/%Y %H:%M") if isinstance(t["at"], datetime) else ""
+        lines.append(";".join(cell(x) for x in (i, t["label"], t["name"], at, t["detail"], t["user_id"])))
+    fname = f"tarefas_pendentes_{datetime.now(TZ).strftime('%Y-%m-%d')}.csv"
+    return Response("\ufeff" + "\r\n".join(lines), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
 @api.post("/admin/clients/{user_id}/restore-account")
 async def admin_restore_account(user_id: str, admin=Depends(require_admin)):
     """Equipe desfaz o pedido de exclusão (ex.: pedido por engano); o cliente volta a entrar normalmente."""
@@ -3067,7 +3148,9 @@ def _contract_text(u: dict, cfg: dict, benefit: str, with_lawyer: bool) -> tuple
         "informados no aplicativo, para protocolar, acompanhar, cumprir exigências e, em caso de rescisão, desistir ou cancelar o pedido. Os dados são guardados com criptografia, "
         "usados estritamente para os serviços do App e é vedada a sua disponibilização a terceiros. O(A) CONTRATANTE pode excluí-los a qualquer momento.",
         "4. ANÁLISE PRELIMINAR. A análise feita no aplicativo é preliminar e não garante a concessão. Quem decide é o INSS (ou a Justiça).",
-        f"5. PREÇO. Valor de {_pay_text(cfg, with_lawyer)}, devido SOMENTE se o benefício for concedido. A cobrança começa após a concessão.",
+        f"5. PREÇO. Valor de {_pay_text(cfg, with_lawyer)}, devido SOMENTE se o benefício for concedido. A cobrança começa após a concessão."
+        + (f" Além disso, no plano Apoio Jurídico, é devido o percentual de {cfg.get('retro_pct', 10):g}% (por cento) sobre o valor retroativo (atrasados) recebido pelo(a) CONTRATANTE, "
+           "seja pago pelo INSS na via administrativa, seja na Justiça (RPV ou precatório), cobrado uma única vez após o recebimento." if with_lawyer else ""),
         f"6. FORMAS DE PAGAMENTO. Boleto, PIX, desconto automático autorizado no benefício ({cfg.get('debit_discount_pct', 10)}% de desconto), cartão de crédito à vista "
         f"({cfg.get('card_discount_pct', 10)}% de desconto) ou cartão de crédito parcelado em até {card_n}x, sem desconto e com os juros do parcelamento a cargo do(a) CONTRATANTE, "
         "informados antes do pagamento.",
