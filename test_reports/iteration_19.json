@@ -1,0 +1,66 @@
+{
+  "summary": "Iteration 19 tested backend and frontend at 390x844 on the public URL. NEW 'Fazer nova análise' works end to end. A TEST_ user with one quiz result tapped analysis-new on /analysis, the quiz opened, 10 AI questions were answered and a result was shown. Back on /analysis the newest result (Aposentadoria por Idade) is on top and the older one (Salário-Maternidade) is listed under analysis-history. GET /api/triage/history returned 2 rows, newest first, and /triage/latest matches row 0. Answering a quiz that is already finished does not add a 3rd triage. Backend smoke: 19/19 pytest passed, no 500s on login, triage latest/history, plan-options, pending, benefit-docs, billing, appointments, documents, notifications, config, adhesion, auth/me, admin/clients, admin/google/status and admin/leads. Dead-button sweep: every tappable testID on 21 client screens and 9 admin screens was tapped, except payment, save, delete and other data-changing buttons. Almost all buttons navigate, open a popup or change state. Many sweep flags were false positives (Ouvir, chips, checkboxes) and each was checked by hand. Real problems found: (1) CRITICAL red-screen crash when an admin taps the 'Clientes' tab from 'Reuniões agendadas'. (2) The /analysis header says 'Boa notícia! Você pode ter direito a:' even when the AI says the person does not qualify yet. (3) The 'Seus resultados anteriores ficam salvos abaixo.' text is nearly invisible. (4) On admin sub-screens opened directly or after a refresh, 'Voltar' sends the admin to the CLIENT home. (5) /result's AI text says 'Não recebi nenhuma resposta da triagem' for quiz users. (6) Several minor problems with no feedback or no effect. Deprecated packages detected: none. SafeAreaView issues detected: none.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/ai/triage-analysis (server.py:589-616)", "issue": "The prompt only reads the old form fields (triage.answers.idade, sexo, ...). Triages created by the AI quiz only have answers={quiz_id} plus 'qa', so every field is None and the AI writes 'Não recebi nenhuma resposta da triagem, então ainda não dá para dizer...'. /result shows this for every quiz user. Use triage.qa or triage.ai_explanation when it exists."},
+      {"endpoint": "GET /api/triage/history (server.py:3417-3424)", "issue": "positive=bool(recommended_benefit), and benefit_name comes from BENEFIT_INFO, which overrides the AI's name. If the AI returns benefit_key='aposentadoria_idade' with the name 'Aposentadoria por idade (ainda não é possível pedir)' and an explanation that the person does not qualify yet, the API still sends positive=true and the name 'Aposentadoria por Idade'."},
+      {"endpoint": "_llm_send / admin_ai_test (server.py:2143,2162)", "issue": "Model id 'claude-sonnet-5-5' looks wrong. LiteLLM logs show 'model= claude-sonnet-5-5; provider = openai'. The quiz still works, probably because of the GPT fallback or proxy routing. Check that the intended Claude model is actually used."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Admin home: Clientes tab (app/admin/index.tsx:44-54, 71-76)", "issue": "RED SCREEN 'Objects are not valid as a React child (found: object with keys {doc_id, kind, filename, created_at, detected_type})' when tapping admin-tab-clientes while 'Reuniões agendadas' is open (the default). setTab runs right away, but `data` still holds the /admin/requests rows until the clients fetch finishes. The clientes renderItem then renders item.documents, which is an array of objects, inside <Text>. Fix: call setData([]) when the tab changes or at the start of load(), or keep data separate per tab. /admin?tab=clientes on a fresh load works.", "testID": "admin-tab-clientes", "priority": "CRITICAL"},
+      {"component": "ScreenHeader back fallback (src/components/ScreenHeader.tsx:10)", "issue": "When there is no history (deep link, web refresh, opened from a notification), back runs router.replace('/(tabs)'). On /admin/client/<id>, /admin/request/<id>, /admin/settings, /admin/leads and /admin/lawyer this sends the ADMIN to the client home ('Olá, Alex ... Minha Análise'). For admin routes the fallback should be /admin.", "testID": "header-back", "priority": "HIGH"},
+      {"component": "Minha análise header card (app/analysis.tsx:40-44)", "issue": "It shows 'Boa notícia! Você pode ter direito a: Aposentadoria por Idade' with a star, while 'Por quê?' just below says 'ainda não se encaixa em nenhum benefício agora'. This mixed message is confusing for elderly users. Use the AI's benefit_name and decide 'positive' from the AI result.", "testID": "analysis-result", "priority": "HIGH"},
+      {"component": "Minha análise hint (app/analysis.tsx:77)", "issue": "The text 'Seus resultados anteriores ficam salvos abaixo.' uses styles.date (color brandTertiary rgb(255,244,204)) on a white background. Contrast is about 1.1:1, so it is effectively invisible. It also shows when there is no history below it.", "testID": "analysis-new", "priority": "MEDIUM"},
+      {"component": "Admin settings copy buttons (app/admin/settings.tsx:49,57)", "issue": "admin-copy-redirect and admin-copy-sa copy to the clipboard with no feedback (no 'Copiado!'), so the tap looks like it does nothing. leads.tsx already uses a setCopied pattern.", "testID": "admin-copy-redirect, admin-copy-sa", "priority": "LOW"},
+      {"component": "How it works video (hiw-prev / pay-video-prev)", "issue": "The 'previous' button on the first scene looks enabled (opacity 1, no aria-disabled) but does nothing.", "testID": "hiw-prev", "priority": "LOW"},
+      {"component": "Adhesion upgrade option (app/(onboarding)/adhesion.tsx:58)", "issue": "Known: adhesion-option-upgrade has onPress={() => {}}. It is an informational card that is already selected, so it is acceptable. Better to render it as a non-Pressable View so it is not announced as a button.", "testID": "adhesion-option-upgrade", "priority": "LOW"},
+      {"component": "Unknown routes", "issue": "There is no app/+not-found.tsx, so bad URLs show Expo's English 'Unmatched Route / Page could not be found' dev page with no way back.", "testID": "-", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Session restore (src/utils/auth.tsx:42-47)", "issue": "refresh() calls clearToken() on ANY error from /auth/me: network glitch, abort, timeout or 5xx, not only 401. During the admin sweep the session was lost once with no logout call: the server sent /auth/me 200, then the login screen appeared and later requests had no token (401). This is the likely cause. Elderly users on weak mobile data would be logged out at random. Only clear the token on 401/revoked.", "affected_testIDs": ["login-email"]},
+      {"flow": "Analysis history detail", "issue": "Rows in analysis-history (analysis-history-<id>) only show date and benefit and cannot be tapped. Users cannot reopen an earlier result's explanation or answers, although the API already returns qa and ai_explanation for every row.", "affected_testIDs": ["analysis-history"]}
+    ],
+    "design_issues": [
+      {"screen": "/admin/settings", "issues": ["cfg-step-remove-* touch targets are 24x24, below the 44x44 minimum"]},
+      {"screen": "/admin/leads", "issues": ["Some testIDs contain spaces and accents (e.g. 'meta-copy-Endereço de retorno'). Use slugs."]},
+      {"screen": "Orphan screens (no visible entry point)", "issues": ["(tabs)/lawyers and (tabs)/messages are hidden with href:null; the web URLs /lawyers and /messages redirect to /", "lawyers/[id] and chat/[id] can only be reached from those hidden screens", "(onboarding)/triage (old form) and (onboarding)/result can only be reached by URL. Remove them or link them, and fix /result's AI text (see backend minor issue)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration19_new_analysis_smoke.py",
+    "/app/backend/tests/seed_ui_user_iter19.py",
+    "/app/test_reports/pytest/iter19.xml"
+  ],
+  "action_items": [
+    "CRITICAL: Fix the admin 'Clientes' tab crash in app/admin/index.tsx. Clear data (setData([])) when the tab changes or at the start of load(), or keep data per tab, so the clientes renderItem never receives /admin/requests rows.",
+    "HIGH: ScreenHeader fallback. If the route starts with /admin (or user.role==='admin'), router.replace('/admin') instead of '/(tabs)'.",
+    "HIGH: /analysis and /api/triage/history. Use ai_result.benefit_name and a real eligibility flag (e.g. ai_result.elegivel or benefit_key not in [indefinido], plus a check for 'ainda não') instead of bool(recommended_benefit), so 'Boa notícia!' is not shown when the AI says the person does not qualify.",
+    "MEDIUM: In src/utils/auth.tsx refresh(), only clearToken() on 401. Keep the user signed in on network or 5xx errors.",
+    "MEDIUM: /api/ai/triage-analysis must use triage.qa (quiz answers) or ai_explanation for quiz triages. Today it says 'Não recebi nenhuma resposta da triagem'.",
+    "MEDIUM: Fix the analysis.tsx:77 hint color (use colors.muted) and only show it when rows.length > 1. Consider making history rows tappable to show that result's ai_explanation and qa.",
+    "LOW: Add 'Copiado!' feedback to admin-copy-redirect and admin-copy-sa. Disable or dim the hiw-prev and pay-video-prev buttons on the first scene. Make adhesion-option-upgrade a View. Add app/+not-found.tsx in PT-BR. Make cfg-step-remove-* at least 44x44. Use slug testIDs on leads.",
+    "LOW: Check the model id 'claude-sonnet-5-5' in _llm_send and admin_ai_test.",
+    "Cleanup: remove the orphan screens (tabs)/lawyers, (tabs)/messages, lawyers/[id], chat/[id] and (onboarding)/triage, or link them from the UI."
+  ],
+  "critical_code_review_comments": [
+    "app/admin/index.tsx shares one `data` state across tabs with different row shapes, which causes stale-render crashes.",
+    "JWTs are passed in URL query strings (?token=) for TTS, files and admin files, and appear in plain text in backend access logs (backend.out.log). Prefer short-lived signed URLs.",
+    "make_jwt uses only sub+iat in seconds, so two logins by the same user in the same second get identical tokens, and logging out one session revokes the other.",
+    "server.py is 3904 lines. Split it into routers (auth, triage/quiz, admin, billing, ai).",
+    "triage_history: the `positive` flag ignores the AI verdict (see the backend minor issue)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration19_new_analysis_smoke.py (new)",
+    "/app/backend/tests/seed_ui_user_iter19.py (new)"
+  ],
+  "success_rate": {"backend": "100% (19/19 pytest)", "frontend": "~85%: new-analysis flow passes; 1 crash (admin Clientes tab), 2 HIGH logic/navigation issues, several minor issues"},
+  "seed_data_creation": "Created 2 TEST_ users (test_iter19_*@example.com via pytest and test_iter19ui_*@example.com via the seed script), both with AI quiz triages. Both were deleted via DELETE /api/admin/clients/{id} (0 left). DATA CHANGE ON THE CREDENTIALS ACCOUNT: during the sweep, tapping govbr-want-app on /govbr as teste@inssfacil.com called POST /api/path-choice {path:'app'}. Maria's users.path_choice is now 'app' (path_choice_at 2026-11-16T23:43Z) and a client.path_choice webhook was sent. The previous value is unknown (possibly 'sozinho' or 'advogado'). It only affects the admin summary text. No charges, deletions, saves or Asaas calls were made.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run the sweep helper with: exec(open('/tmp/sweep_core.py').read(), ns); await ns['sweep'](page, base, routes, allow=REGEX). It may not persist; it lives in /tmp. The sweep signature compares only innerText length plus the first 200 chars, so style-only toggles (chips, checkboxes, Ouvir/Parar) show up as false 'NO EFFECT'. Check those by hand. The admin tab crash only happens when switching tabs in-app; /admin?tab=X loads cleanly. Maria has 5 docs, 12 appointments, an Apoio Jurídico adhesion and no boletos. Never tap plan-choose-*, govbr-want-app, support-suggestion-*, sign-*, cobrar or card buttons as Maria. Env var name is EXPO_PUBLIC_BACKEND_URL.",
+  "rca_of_issue": "Admin Clientes crash: tab state changes synchronously while data keeps the previous tab's rows until `await api('/admin/clients')` resolves. The clientes renderItem uses item.documents (an array of objects in /admin/requests rows) inside <Text>, so React throws. To reproduce: log in at /admin-login, open /admin (Reuniões agendadas), tap 'Clientes'. To fix: reset data on tab change. Admin 'Voltar' to the client home: ScreenHeader's fallback is router.replace('/(tabs)'), and the root layout only blocks non-admins from /admin, not admins from client screens."
+}

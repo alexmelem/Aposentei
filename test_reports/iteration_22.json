@@ -1,0 +1,23 @@
+{
+  "summary": "Final small retest at 390x844, frontend and backend. Backend: 13/13 pytest pass. /triage/latest returns eligible as a bool: false for the TEST_ non-eligible triage (recommended_benefit null, ai_result.elegivel false), true for teste@inssfacil.com, 401 without a token. Frontend: for the non-eligible TEST_ user, /result shows a dark card (#111318) with the mdi information icon (U+F02FC) and the label 'Resultado da análise (ainda sem direito)' over 'Aposentadoria por Idade'. There is no star. The AI guidance explains that the user is not yet eligible (52 years old, 10 years of contribution). For teste@inssfacil.com, /result shows the blue card with the star-circle icon (U+F04CF), 'Benefício indicado' and 'Aposentadoria por Invalidez'. Regression passes. Client login goes to home ('Olá, Maria'). /analysis, /plans, /billing and /govbr all load with no 404 and no page errors. Reloading with /auth/me forced to 503 stays on home-screen, so the signIn fix from iteration 21 still works. Admin alexmelem logged in and switched through all 6 tabs 3 times with no red screen and no page errors. No charges were triggered. The TEST_ user and triage were deleted (0 left). No deprecated Expo packages were found.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration22_retest.py", "/app/backend/tests/seed_iter22_user.py", "/app/test_reports/pytest/pytest_iter22.xml"],
+  "action_items": [
+    "INFO (optional): the admin Clientes card for a non-eligible client shows 'Aposentadoria por Idade' the same way as an indicated benefit. Consider adding '(sem direito ainda)' there as well."
+  ],
+  "critical_code_review_comments": [
+    "In /triage/latest, eligible = bool(recommended_benefit) and ai_result.elegivel is not False. A quiz triage with an eligible AI result but no recommended_benefit would show as non-eligible. That is acceptable if recommended_benefit is always set when the result is eligible."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration22_retest.py", "/app/backend/tests/seed_iter22_user.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "One TEST_Iter22 user and one TEST_tri_ triage were created and deleted by id at the end (verified 0 left).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run 'python backend/tests/seed_iter22_user.py seed', then pytest test_iteration22_retest.py, then the script again with 'cleanup'. The real routes are /billing, /plan-options and /adhesion (not /billing/me or /plans). Admin login is at /admin-login."
+}

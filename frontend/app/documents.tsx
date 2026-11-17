@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -20,6 +20,7 @@ const KINDS = [
   { key: "cpf", label: "CPF" },
   { key: "cnis", label: "CNIS / Carteira" },
   { key: "comprovante", label: "Comprovante" },
+  { key: "cadunico", label: "CadÚnico (Folha Resumo)" },
   { key: "outros", label: "Outro" },
 ];
 // Salário-Maternidade: documentos certos para o pedido.
@@ -39,9 +40,10 @@ type Doc = { doc_id: string; kind: string; filename: string; created_at: string;
 export default function Documents() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [kind, setKind] = useState("laudo");
+  const { kind: qKind } = useLocalSearchParams<{ kind?: string }>();
+  const [kind, setKind] = useState(qKind || "laudo");
   const [maternity, setMaternity] = useState(false);
-  useEffect(() => { api<any>("/triage/latest").then((t) => { if (t?.recommended_benefit === "salario_maternidade") { setMaternity(true); setKind("certidao_nascimento"); } }).catch(() => {}); }, []);
+  useEffect(() => { api<any>("/triage/latest").then((t) => { if (t?.recommended_benefit === "salario_maternidade") { setMaternity(true); setKind(qKind || "certidao_nascimento"); } }).catch(() => {}); }, [qKind]);
   const kinds = maternity ? MAT_KINDS : KINDS;
   const [docs, setDocs] = useState<Doc[]>([]);
   const [busy, setBusy] = useState<string | null>(null);

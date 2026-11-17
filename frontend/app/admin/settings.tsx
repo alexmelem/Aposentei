@@ -89,6 +89,7 @@ export default function AdminSettings() {
                 <Row label="Auxílio-Doença — Apoio do App (R$, parcela única)" testID="cfg-price-ad-self" value={String(cfg.price_ad_self ?? 1621)} onChange={(v) => set("price_ad_self", v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Auxílio-Doença — Apoio Jurídico (R$)" testID="cfg-price-ad-lawyer" value={String(cfg.price_ad_lawyer ?? 3242)} onChange={(v) => set("price_ad_lawyer", v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Auxílio-Doença — Apoio Jurídico (nº de parcelas)" testID="cfg-ad-lawyer-installments" value={String(cfg.ad_lawyer_installments ?? 2)} onChange={(v) => set("ad_lawyer_installments", v.replace(/[^\d]/g, ""))} numeric />
+                <Row label="Desconto no cartão de crédito (%)" testID="cfg-card-discount" value={String(cfg.card_discount_pct ?? 10)} onChange={(v) => set("card_discount_pct", v.replace(/[^\d]/g, ""))} numeric />
                 <Row label="Desconto no débito automático (%)" testID="cfg-debit-discount" value={String(cfg.debit_discount_pct ?? 10)} onChange={(v) => set("debit_discount_pct", v.replace(/[^\d]/g, ""))} numeric />
                 <Row label="Número de parcelas" testID="cfg-installments" value={String(cfg.installments)} onChange={(v) => set("installments", v.replace(/\D/g, ""))} numeric />
                 <Row label="Link do vídeo 'Como funciona' (YouTube, opcional)" testID="cfg-video-url" value={(cfg as any).process_video_url || ""} onChange={(v) => set("process_video_url" as any, v.trim())} />

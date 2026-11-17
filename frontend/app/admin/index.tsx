@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter, useLocalSearchParams } from "expo-router";
@@ -41,17 +41,20 @@ export default function AdminHome() {
   const [late, setLate] = useState(0);
   const [view, setView] = useState<"calendario" | "lista">("calendario");
 
+  const reqId = useRef(0);
   const load = useCallback(async (t: Tab) => {
-    setLoading(true);
+    const my = ++reqId.current; // ignora respostas atrasadas de uma aba anterior
+    setLoading(true); setData([]);
     try {
-      if (t === "pedidos") setData(await api("/admin/requests"));
-      else if (t === "clientes") setData(await api("/admin/clients"));
-      else if (t === "advogados") setData(await api("/admin/lawyers"));
-      else setData([]);
+      const path = t === "pedidos" ? "/admin/requests" : t === "clientes" ? "/admin/clients" : t === "advogados" ? "/admin/lawyers" : null;
+      const rows = path ? await api<any[]>(path) : [];
+      if (my === reqId.current) setData(rows);
       api<any>("/admin/finance").then((f) => setLate(f.delinquent_count || 0)).catch(() => {});
-    } catch { setData([]); } finally { setLoading(false); }
+    } catch { if (my === reqId.current) setData([]); } finally { if (my === reqId.current) setLoading(false); }
   }, []);
   useFocusEffect(useCallback(() => { load(tab); }, [tab, load]));
+  // Limpa os dados no mesmo render da troca de aba, para a lista nova nunca receber linhas da aba anterior.
+  const selectTab = (t: Tab) => { if (t !== tab) { setData([]); setLoading(true); } setTab(t); };
 
   const renderItem = ({ item }: any) => {
     if (tab === "pedidos") {
@@ -99,7 +102,7 @@ export default function AdminHome() {
       <View style={styles.tabsRow}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm, paddingHorizontal: spacing.md, alignItems: "center" }}>
           {TABS.map((t) => (
-            <Pressable key={t.key} testID={`admin-tab-${t.key}`} onPress={() => setTab(t.key)} style={[styles.chip, tab === t.key && styles.chipOn]}>
+            <Pressable key={t.key} testID={`admin-tab-${t.key}`} onPress={() => selectTab(t.key)} style={[styles.chip, tab === t.key && styles.chipOn]}>
               <MaterialCommunityIcons name={t.icon} size={18} color={tab === t.key ? colors.onBrandPrimary : colors.onSurface} />
               <Text style={[styles.chipText, tab === t.key && { color: colors.onBrandPrimary }]}>{t.label}</Text>
               {t.key === "financeiro" && late ? <View style={styles.badge} testID="admin-late-badge"><Text style={styles.badgeText}>{late}</Text></View> : null}
@@ -108,7 +111,7 @@ export default function AdminHome() {
         </ScrollView>
       </View>
       {late && tab !== "financeiro" ? (
-        <Pressable testID="admin-late-banner" style={styles.lateBanner} onPress={() => setTab("financeiro")}>
+        <Pressable testID="admin-late-banner" style={styles.lateBanner} onPress={() => selectTab("financeiro")}>
           <MaterialCommunityIcons name="alert-octagon" size={24} color={colors.error} />
           <Text style={styles.lateText}>{late} cliente(s) com pagamento em atraso. Ver financeiro</Text>
         </Pressable>

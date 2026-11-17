@@ -1,0 +1,38 @@
+{
+  "summary": "Retest of the iteration 19 fixes at 390x844, covering frontend and backend. Backend: 8/8 pytest pass. /triage/history returns positive=false with benefit_name taken from ai_result when the triage is not eligible. /ai/triage-analysis writes its text from the quiz qa answers. The admin endpoints work. Frontend: item 1 (admin crash when switching tabs from 'Reuniões agendadas' to 'Clientes') was STILL REPRODUCING. The red screen was 'Objects are not valid as a React child (doc_id, kind...)'. T1 applied a minimal fix in admin/index.tsx and verified it: many switches across all tabs, including fast switching, give no errors. Items 2 to 8 pass. Header-back from a direct /admin/settings or /admin/client/<id> URL goes to /admin. In /analysis, a non-eligible result shows 'Resultado da sua análise' and not 'Boa notícia!'. The history list shows and a tapped row opens its explanation. The hint is hidden when there are 2+ analyses. /result writes text from the quiz answers. /xyz shows 'Página não encontrada' and not-found-home returns to the start page. On /billing, pay-video-prev is disabled (aria-disabled, opacity 0.35) on the first scene and enabled after next. No deprecated Expo packages were found in the reviewed files.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/triage/latest", "issue": "benefit_name does not fall back to ai_result.benefit_name. /result shows 'Benefício indicado: Precisamos conversar melhor' while the AI text talks about 'Aposentadoria por Idade' (non-eligible). The label 'Benefício indicado' and the star icon are also shown for a non-eligible result."},
+      {"endpoint": "GET /api/admin/clients", "issue": "benefit_name only uses recommended_benefit. A client whose quiz result is ai_result-only (recommended_benefit null) shows as 'Sem triagem' in the admin Clientes tab."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "admin/index.tsx Clientes tab", "issue": "FIXED BY T1. Root cause: setTab ran first, and setData([]) only ran later inside useFocusEffect. So the first render with tab='clientes' still had the /admin/requests rows, and clientes renderItem drew item.documents (an array of objects) as a child. There was also a race: a slower earlier load() could resolve after the tab switch. Fix: selectTab() clears data and sets loading in the same batch as setTab, and a reqId ref drops responses from an earlier tab.", "testID": "admin-tab-clientes", "priority": "CRITICAL"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/result", "issues": ["A non-eligible result still uses the blue 'Benefício indicado' card with a star icon. It should use neutral styling, as /analysis does."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration20_retest.py", "/app/backend/tests/seed_iter20_user.py", "/app/test_reports/pytest/pytest_iter20.xml"],
+  "action_items": [
+    "Review T1's fix in app/admin/index.tsx (selectTab + reqId guard) and keep it.",
+    "MEDIUM: In src/utils/auth.tsx, on a cold start with a network or 5xx error, the token is kept but user stays null. _layout.tsx then redirects to /(auth)/login, so the user still sees the login screen. Fix this, for example: keep a cached user, retry, or show an offline or retry state instead of redirecting to login when a token exists.",
+    "LOW: /triage/latest should use ai_result.benefit_name and eligibility. /result should show neutral styling when the result is not eligible.",
+    "LOW: /admin/clients benefit_name should fall back to the latest triage's ai_result.benefit_name."
+  ],
+  "critical_code_review_comments": [
+    "auth.tsx refresh(): signs the user out only on 401-style messages. This is correct, but see the cold-start item in action_items.",
+    "ScreenHeader fallback to /admin depends on user.role being loaded. This works in practice."
+  ],
+  "updated_files": ["/app/frontend/app/admin/index.tsx", "/app/backend/tests/test_iteration20_retest.py", "/app/backend/tests/seed_iter20_user.py"],
+  "success_rate": {"backend": "100%", "frontend": "100% after T1 fix (item 1 failed before the fix)"},
+  "seed_data_creation": "Created 1 TEST_ user (test_iter20_*@example.com) and 2 TEST_tri_* triages in Mongo. All were deleted by id at the end (verified 0 left). teste@inssfacil.com was not touched. No charges were triggered.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run 'python backend/tests/seed_iter20_user.py seed', then run pytest on test_iteration20_retest.py, then run the script again with 'cleanup'. The admin tab crash fix is in admin/index.tsx selectTab/reqId.",
+  "rca_of_issue": "Admin crash: the state reset happened in an effect after the render where tab had already changed. Reproduce: log in as admin, open Lista, then tap Clientes. Mitigation: reset data in the same state batch as the tab change, and guard against stale async responses."
+}

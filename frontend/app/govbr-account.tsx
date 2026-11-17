@@ -10,6 +10,7 @@ import { ListenButton } from "@/src/components/ListenButton";
 import { HelpButton } from "@/src/components/HelpButton";
 import { LegalOfferBubble } from "@/src/components/LegalOfferBubble";
 import { PasswordInput } from "@/src/components/PasswordInput";
+import { GovConsent } from "@/src/components/GovConsent";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
@@ -26,13 +27,21 @@ export default function GovAccount() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const [confirmDel, setConfirmDel] = useState(false);
+  const [deleted, setDeleted] = useState(false);
+
+  const remove = async () => {
+    setBusy(true); setError(null);
+    try { await api("/gov-credentials", { method: "DELETE" }); setSaved(null); setLogin(""); setPassword(""); setHas2fa(null); setConsent(false); setConfirmDel(false); setDeleted(true); }
+    catch { setError("Não foi possível excluir. Tente de novo."); } finally { setBusy(false); }
+  };
 
   useEffect(() => { api("/gov-credentials").then((c: any) => { if (c.saved) { setSaved(c); setLogin(c.login || ""); setHas2fa(c.has_2fa); } }).catch(() => {}); }, []);
 
   const save = async () => {
     if (!login.trim() || !password) return setError("Digite o CPF e a senha do gov.br.");
     if (has2fa === null) return setError("Responda se tem verificação em duas etapas.");
-    if (!consent) return setError("Marque que você autoriza a equipe a acessar sua conta.");
+    if (!consent) return setError("Marque que você concorda com a guarda e o uso dos seus dados.");
     setError(null); setBusy(true);
     try { await api("/gov-credentials", { method: "POST", body: JSON.stringify({ login: login.trim(), password, has_2fa: has2fa, consent }) }); setDone(true); setPassword(""); }
     catch { setError("Não foi possível salvar. Tente de novo."); } finally { setBusy(false); }
@@ -78,12 +87,22 @@ export default function GovAccount() {
             ))}
           </View>
           {has2fa ? <View style={styles.warn} testID="gov-2fa-info"><MaterialCommunityIcons name="cellphone-message" size={28} color={colors.warning} /><Text style={styles.warnText}>{TWO_FA_MSG}</Text></View> : null}
-          <Pressable testID="gov-consent" onPress={() => { setConsent(!consent); setError(null); }} style={styles.check}>
-            <MaterialCommunityIcons name={consent ? "checkbox-marked" : "checkbox-blank-outline"} size={36} color={colors.brandPrimary} />
-            <Text style={styles.checkText}>Autorizo a equipe do INSS Fácil a acessar minha conta gov.br e o Meu INSS somente para cuidar do meu pedido.</Text>
-          </Pressable>
+          <GovConsent testID="gov-consent" value={consent} onChange={(v) => { setConsent(v); setError(null); }} />
           {error ? <Text style={styles.err} testID="gov-error">{error}</Text> : null}
           <PrimaryButton testID="gov-save" title="Guardar com segurança" onPress={save} loading={busy} icon={<MaterialCommunityIcons name="shield-lock" size={24} color={colors.onBrandPrimary} />} />
+          {saved ? (
+            !confirmDel ? (
+              <PrimaryButton testID="gov-delete" title="Excluir meu login do Meu INSS" variant="outline" onPress={() => setConfirmDel(true)}
+                icon={<MaterialCommunityIcons name="delete" size={24} color={colors.error} />} />
+            ) : (
+              <View style={styles.warn} testID="gov-delete-box">
+                <Text style={styles.warnText}>Apagar seu login e senha do app? A equipe não poderá mais fazer pedidos por você até você cadastrar de novo.</Text>
+                <PrimaryButton testID="gov-delete-confirm" title="Sim, excluir" onPress={remove} loading={busy} />
+                <PrimaryButton testID="gov-delete-cancel" title="Cancelar" variant="outline" onPress={() => setConfirmDel(false)} />
+              </View>
+            )
+          ) : null}
+          {deleted ? <Text style={styles.saved} testID="gov-deleted">Seu login do Meu INSS foi excluído do app.</Text> : null}
           <HelpButton step="Cadastrar conta gov.br" testID="gov-help" />
         </ScrollView>
       </KeyboardAvoidingView>

@@ -49,7 +49,7 @@ export function StoryVideo({ scenes, url, testID = "hiw", variant = "blue" }: { 
         </View>
       </View>
       <View style={styles.controls}>
-        <Pressable testID={`${testID}-prev`} accessibilityLabel="Voltar cena" style={styles.ctrl} onPress={() => setI((x) => Math.max(0, x - 1))}><MaterialCommunityIcons name="skip-previous" size={30} color={colors.brandPrimary} /></Pressable>
+        <Pressable testID={`${testID}-prev`} accessibilityLabel="Voltar cena" disabled={i === 0} style={[styles.ctrl, i === 0 && { opacity: 0.35 }]} onPress={() => setI((x) => Math.max(0, x - 1))}><MaterialCommunityIcons name="skip-previous" size={30} color={colors.brandPrimary} /></Pressable>
         <Pressable testID={`${testID}-play`} accessibilityLabel={playing ? "Pausar" : i === scenes.length - 1 ? "Assistir de novo" : "Continuar"} style={styles.ctrl}
           onPress={() => { if (!playing && i === scenes.length - 1) setI(0); setPlaying(!playing); }}>
           <MaterialCommunityIcons name={playing ? "pause" : "play"} size={30} color={colors.brandPrimary} />

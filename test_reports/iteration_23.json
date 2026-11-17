@@ -1,0 +1,46 @@
+{
+  "summary": "Tested the CNIS module (aposentadoria por tempo) and the gov.br consent/delete flow on backend and frontend at 390x844. Backend: 16/16 pytest pass (test_iteration23_cnis.py). Covered: periods (AI flags Motorista de ônibus 1985-1994 as possivel_especial), cnis_ilegivel 400, 404 for another user's doc, 401 without a token, SSE analyze (the sexo is saved and cnis_functions persisted), DELETE gov-credentials with GET saved=false, gov_obrigatorio, consentimento_obrigatorio, consent_text stored, admin list with 403 for the client token, idempotent POST /cnis/support returning the existing row, webhook PAYMENT_RECEIVED setting status to pago with a notification, admin attach (kind cnis, status cnis_anexado, notification, appears in /documents and in admin client detail) and attach errors (403/404/empty_file). No real Asaas charge was created: the support rows were inserted directly with TEST payment ids. Frontend: everything listed in the request works end to end, including real PDF uploads through the web file chooser. On /cnis: 4-step guide, upload, 'Confirme suas funções' with 3 vínculos and ⚠️ on the bus driver, Mulher/Homem choice, function input and confirm checkbox, then cnis-calc streams a full cnis-result covering rules a) to g) with the correct decree codes and x1.2 conversion. The support form validates in order (credentials, 2FA, consent) and shows the LGPD consent text; the Excluir link works. On /govbr-account: delete, cancel and confirm work and gov-deleted appears; saving without consent is blocked, saving with consent shows gov-done. On /result: the result-cnis card shows and result-go-cnis opens /cnis. On admin /admin/client/[id]: the admin-cnis-support card shows and admin-cnis-attach uploads the PDF and changes the status. The client then sees cnis-team-ready and the notification, and cnis-team-analyze loads the vínculos. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "DELETE /api/gov-credentials", "issue": "Only the Mongo record is deleted. The 'Acesso gov.br.txt' note uploaded to Google Drive by save_gov_credentials (server.py:2705, holds the CPF login and 2FA info) is not removed, which conflicts with the promise 'posso excluir essas informações a qualquer momento' (LGPD). Drive uploads are currently failing with 403 storageQuotaExceeded (service account without a shared drive), so nothing leaks today, but it will once Drive works."},
+      {"endpoint": "POST /api/admin/clients/{user_id}/cnis", "issue": "No check that the file is a PDF (any bytes are stored as .pdf/application/pdf). update_one with status != cancelado also overwrites a row still in 'aguardando_pagamento' (unpaid) to cnis_anexado."},
+      {"endpoint": "POST /api/cnis/support", "issue": "Once a row reaches cnis_anexado it is returned forever (prev check only excludes 'cancelado'), so a client can never ask for a second CNIS emission. Confirm this is intended."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "cnis.tsx support()", "issue": "If POST /gov-credentials succeeds but POST /cnis/support fails (e.g. pagamento_indisponivel), status.gov_saved stays false and the password is cleared. Retrying asks for the password again and re-posts the credentials. Refresh the status (GET /cnis/support) in the catch block.", "testID": "cnis-support", "priority": "low"},
+      {"component": "GovConsent", "issue": "Pressable with accessibilityRole=checkbox renders no aria-checked on web (the attribute is null in both checked and unchecked states). Screen readers cannot tell whether it is checked.", "testID": "gov-consent / cnis-gov-consent", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/cnis", "issues": [
+        "The cnis-gov-delete 'Excluir' link deletes the credentials immediately, with no confirmation. /govbr-account asks for confirmation; this is inconsistent and risky for elderly users.",
+        "The cnis-team-ready box stays visible above the periods/result after 'Analisar meu CNIS' is tapped, and its button is not full width (okBox alignItems flex-start), unlike the other buttons.",
+        "/cnis can only be reached from the result screen (result-go-cnis). There is no entry from home/tabs or documents, so a user who leaves the screen cannot find it again."
+      ]},
+      {"screen": "/admin/client/[id]", "issues": ["After the attach, the success message ('CNIS anexado. Cliente avisado...') is not shown near the admin-cnis-support card, so it is out of view when the admin is scrolled down."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration23_cnis.py", "/app/backend/tests/seed_iter23_cnis_user.py", "/app/test_reports/pytest/pytest_iter23.xml"],
+  "action_items": [
+    "DELETE /api/gov-credentials should also delete or overwrite the 'Acesso gov.br.txt' Drive file (store its file id when uploading) to honor the LGPD consent text.",
+    "Add a confirmation step to cnis-gov-delete, as on /govbr-account.",
+    "In cnis.tsx support() catch, refresh /cnis/support so gov_saved reflects credentials that were already saved.",
+    "Validate PDF content-type/magic bytes in admin_attach_cnis.",
+    "Consider an entry point to /cnis from home or documents.",
+    "Drive uploads fail with 403 storageQuotaExceeded (service account has no shared drive). This is pre-existing and not CNIS-specific."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 4100+ lines; the CNIS module should be split into its own router file.",
+    "cnis_analyze runs _cnis_text (PDF parse) and the LLM prompt with up to 60k chars of CNIS text; fine, but there is no rate limit on repeated analyze calls (LLM cost)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration23_cnis.py", "/app/backend/tests/seed_iter23_cnis_user.py"],
+  "success_rate": {"backend": "100% (16/16)", "frontend": "100% of the requested flows working; minor UX issues only"},
+  "seed_data_creation": "TEST_Iter23 user with an aposentadoria_tempo triage and a 'pago' cnis_support row (seed_iter23_cnis_user.py), cleaned up afterwards (user deleted). The CNIS docs and support rows created for teste@inssfacil.com were deleted by id. Its sexo was restored to M and its gov.br credentials restored with login 52998224725 (has_2fa=false), as requested.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Never call POST /cnis/support for real (ASAAS_API_KEY is set, likely production). Insert cnis_support rows with pay_TEST_ ids directly instead. Uploads work in Playwright via page.expect_file_chooser on cnis-send / admin-cnis-attach. The PDF generator is in test_iteration23_cnis.py (CNIS_LINES). For the admin client page, use the equipe@inssfacil.com login at /admin-login."
+}

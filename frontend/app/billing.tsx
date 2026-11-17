@@ -9,7 +9,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { StoryVideo, PAYMENT_SCENES } from "@/src/components/StoryVideo";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
-import { planName } from "@/src/utils/config";
+import { planName, useConfig } from "@/src/utils/config";
 
 const money = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const date = (d?: string) => (d ? d.split("-").reverse().join("/") : "");
@@ -33,6 +33,14 @@ export default function Billing() {
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const copy = async (key: string, text: string) => { await Clipboard.setStringAsync(text); setCopied(key); };
+  const cardPct = useConfig()?.card_discount_pct ?? 10;
+  const [cardBusy, setCardBusy] = useState<string | null>(null);
+  const [cardErr, setCardErr] = useState<string | null>(null);
+  const payCard = async (id: string) => {
+    setCardBusy(id); setCardErr(null);
+    try { const r = await api<any>(`/billing/card/${id}`, { method: "POST" }); if (r.url) Linking.openURL(r.url); load(); }
+    catch { setCardErr(id); } finally { setCardBusy(null); }
+  };
   const copyPix = async (id: string) => {
     try { const r = await api<any>(`/billing/${id}/pix`); if (r.payload) copy(`pix-${id}`, r.payload); } catch {}
   };
@@ -71,6 +79,8 @@ export default function Billing() {
         {isNext ? (
           <>
             {p.bank_slip_url || p.invoice_url ? <PrimaryButton testID={`billing-open-${p.kind}-${p.installment_number}`} title="Ver e imprimir boleto" onPress={() => Linking.openURL(p.bank_slip_url || p.invoice_url)} /> : null}
+            {p.billing_type !== "CREDIT_CARD" ? <PrimaryButton testID={`billing-card-${p.kind}-${p.installment_number}`} title={`Pagar com cartão (${cardPct}% de desconto)`} variant="secondary" loading={cardBusy === p.asaas_payment_id} onPress={() => payCard(p.asaas_payment_id)} /> : null}
+            {cardErr === p.asaas_payment_id ? <Text style={[styles.text, { color: colors.error }]} testID="billing-card-error">Pagamento com cartão indisponível agora. Use boleto ou PIX.</Text> : null}
             <PrimaryButton testID={`billing-pix-${p.kind}-${p.installment_number}`} title={copied === `pix-${p.asaas_payment_id}` ? "Código PIX copiado!" : "Copiar código PIX"} variant="outline" onPress={() => copyPix(p.asaas_payment_id)} />
             {more ? (
               <>

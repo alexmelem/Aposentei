@@ -1,0 +1,256 @@
+import { useCallback, useState } from "react";
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { useFocusEffect } from "expo-router";
+import * as DocumentPicker from "expo-document-picker";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { ScreenHeader } from "@/src/components/ScreenHeader";
+import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { ListenButton } from "@/src/components/ListenButton";
+import { PasswordInput } from "@/src/components/PasswordInput";
+import { GovConsent } from "@/src/components/GovConsent";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { api, API_URL, getToken } from "@/src/utils/api";
+import { uploadForm } from "@/src/utils/upload";
+import { streamSSE } from "@/src/utils/stream";
+
+const STEPS = [
+  "Abra o app ou site Meu INSS e entre com sua conta gov.br.",
+  "Na tela inicial, toque em “Extrato de Contribuição (CNIS)”.",
+  "Toque em “Baixar PDF” (ou “Relações Previdenciárias e Remunerações”).",
+  "O arquivo PDF fica salvo no celular. Volte aqui e toque em “Enviar meu CNIS”.",
+];
+
+type Vinculo = { empresa: string; inicio: string; fim: string; ocupacao: string; possivel_especial: boolean; motivo: string; funcao: string; confirmado: boolean };
+
+/** Aposentadoria por tempo de contribuição: envio do CNIS, confirmação das funções e análise das regras. */
+export default function Cnis() {
+  const insets = useSafeAreaInsets();
+  const [busy, setBusy] = useState<"up" | "calc" | "pay" | null>(null);
+  const [status, setStatus] = useState<any>(null);
+  const [docId, setDocId] = useState<string | null>(null);
+  const [vinculos, setVinculos] = useState<Vinculo[] | null>(null);
+  const [sexo, setSexo] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [showGov, setShowGov] = useState(false);
+  const [login, setLogin] = useState("");
+  const [password, setPassword] = useState("");
+  const [has2fa, setHas2fa] = useState<boolean | null>(null);
+  const [consent, setConsent] = useState(false);
+  const [confirmDel, setConfirmDel] = useState(false);
+
+  useFocusEffect(useCallback(() => {
+    api<any>("/cnis/support").then((s) => { setStatus(s); setSexo((x) => x ?? s.sexo); if (s.gov_login) setLogin(s.gov_login); }).catch(() => {});
+  }, []));
+
+  const readPeriods = async (id: string) => {
+    setBusy("up"); setErr(null); setText(""); setVinculos(null); setDocId(id);
+    try {
+      const r = await api<any>(`/cnis/periods/${id}`, { method: "POST" });
+      setSexo((x) => x ?? r.sexo);
+      setVinculos(r.vinculos.map((v: any) => ({ ...v, funcao: v.ocupacao || "", confirmado: false })));
+    } catch (e: any) {
+      setErr(e.message === "cnis_ilegivel" ? "Não consegui ler esse PDF. Envie o CNIS baixado do Meu INSS (não foto)." : "Não foi possível ler o CNIS agora. Tente de novo.");
+    } finally { setBusy(null); }
+  };
+
+  const send = async () => {
+    setErr(null);
+    const r = await DocumentPicker.getDocumentAsync({ type: "application/pdf", copyToCacheDirectory: true });
+    if (r.canceled || !r.assets?.[0]) return;
+    const f = r.assets[0];
+    setBusy("up");
+    try {
+      const t = await getToken();
+      const res = await uploadForm(`${API_URL}/api/upload`, { headers: { Authorization: `Bearer ${t}` }, fields: { kind: "cnis" }, files: { file: { uri: f.uri, name: f.name || "cnis.pdf", mimeType: "application/pdf" } } });
+      const doc = await res.json();
+      if (!res.ok) throw new Error();
+      await readPeriods(doc.doc_id);
+    } catch { setErr("Não foi possível enviar o arquivo. Tente de novo."); setBusy(null); }
+  };
+
+  const calc = async () => {
+    if (!docId) return;
+    if (!sexo) return setErr("Escolha se você é homem ou mulher — as regras mudam.");
+    setBusy("calc"); setErr(null); setText("");
+    try {
+      await streamSSE(`/cnis/analyze/${docId}`, { sexo, vinculos: (vinculos || []).map(({ empresa, inicio, fim, funcao, confirmado }) => ({ empresa, inicio, fim, funcao, confirmado })) }, (d) => setText((x) => x + d));
+    } catch { setErr("Não foi possível calcular agora. Tente de novo."); }
+    finally { setBusy(null); }
+  };
+
+  const upd = (i: number, p: Partial<Vinculo>) => setVinculos((vs) => (vs || []).map((v, j) => (j === i ? { ...v, ...p } : v)));
+
+  const support = async () => {
+    setErr(null);
+    if (!status?.gov_saved) {
+      if (!login.trim() || !password) return setErr("Digite o CPF e a senha do Meu INSS (gov.br).");
+      if (has2fa === null) return setErr("Responda se sua conta pede código no celular.");
+      if (!consent) return setErr("Marque que você concorda com a guarda e o uso dos seus dados.");
+    }
+    setBusy("pay");
+    try {
+      if (!status?.gov_saved) {
+        await api("/gov-credentials", { method: "POST", body: JSON.stringify({ login: login.trim(), password, has_2fa: has2fa, consent }) });
+        setPassword("");
+        setStatus((s: any) => ({ ...s, gov_saved: true, gov_login: login.trim() }));
+      }
+      const r = await api<any>("/cnis/support", { method: "POST" });
+      setStatus((s: any) => ({ ...s, gov_saved: true, support: r }));
+      setShowGov(false);
+      if (r.invoice_url) Linking.openURL(r.invoice_url);
+    } catch (e: any) {
+      setErr(({ cpf_obrigatorio: "Cadastre seu CPF no Perfil antes de pedir o apoio.", gov_obrigatorio: "Informe o login do Meu INSS." } as any)[e.message] || "Pagamento indisponível agora. Tente mais tarde.");
+    } finally { setBusy(null); }
+  };
+
+  const removeGov = async () => {
+    if (!confirmDel) return setConfirmDel(true);
+    setErr(null); setConfirmDel(false);
+    try { await api("/gov-credentials", { method: "DELETE" }); setStatus((s: any) => ({ ...s, gov_saved: false, gov_login: null })); setLogin(""); setConsent(false); setShowGov(true); }
+    catch { setErr("Não foi possível excluir. Tente de novo."); }
+  };
+
+  const sup = status?.support;
+  const clean = text.replace(/\*\*/g, "").replace(/^#+\s*/gm, "");
+  return (
+    <View style={styles.root}>
+      <ScreenHeader title="Aposentadoria por tempo" />
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
+        <Text style={styles.lead}>Envie o seu CNIS (extrato do INSS). O app calcula seu tempo de contribuição, verifica tempo especial pela sua profissão e mostra a regra de aposentadoria mais perto para você.</Text>
+
+        {sup?.status === "cnis_anexado" && sup.doc_id && !vinculos ? (
+          <View style={styles.okBox} testID="cnis-team-ready">
+            <MaterialCommunityIcons name="file-check" size={32} color={colors.success} />
+            <Text style={styles.t}>Nossa equipe emitiu o seu CNIS.</Text>
+            <PrimaryButton testID="cnis-team-analyze" title="Analisar meu CNIS" loading={busy === "up"} onPress={() => readPeriods(sup.doc_id)} />
+          </View>
+        ) : null}
+
+        {!vinculos ? (
+          <>
+            <View style={styles.card} testID="cnis-guide">
+              <Text style={styles.h}>Como emitir o CNIS no Meu INSS</Text>
+              {STEPS.map((s, i) => (
+                <View key={i} style={styles.row}><View style={styles.num}><Text style={styles.numT}>{i + 1}</Text></View><Text style={styles.t}>{s}</Text></View>
+              ))}
+              <PrimaryButton testID="cnis-open-meuinss" title="Abrir Meu INSS" variant="outline" onPress={() => Linking.openURL("https://meu.inss.gov.br")} />
+            </View>
+            <PrimaryButton testID="cnis-send" title="Enviar meu CNIS (PDF)" loading={busy === "up"} onPress={send}
+              icon={<MaterialCommunityIcons name="file-upload" size={26} color={colors.onBrandPrimary} />} />
+            {busy === "up" ? <View style={styles.row}><ActivityIndicator color={colors.brandPrimary} /><Text style={styles.t}>Lendo seus vínculos no CNIS...</Text></View> : null}
+          </>
+        ) : (
+          <View style={styles.card} testID="cnis-periods">
+            <Text style={styles.h}>Confirme suas funções</Text>
+            <Text style={styles.t}>Escreva a função que você fazia em cada trabalho. Nos marcados com ⚠️, a profissão pode dar tempo especial (até 28/04/1995). Confirme só se você exercia mesmo essa função.</Text>
+            <Text style={styles.label}>Você é:</Text>
+            <View style={styles.row}>
+              {[{ v: "F", l: "Mulher" }, { v: "M", l: "Homem" }].map((o) => (
+                <Pressable key={o.v} testID={`cnis-sexo-${o.v}`} onPress={() => setSexo(o.v)} style={[styles.opt, sexo === o.v && styles.optOn]}>
+                  <Text style={[styles.optText, sexo === o.v && { color: colors.onBrandPrimary }]}>{o.l}</Text>
+                </Pressable>
+              ))}
+            </View>
+            {vinculos.length === 0 ? <Text style={styles.t}>Não consegui separar os vínculos, mas posso calcular mesmo assim.</Text> : null}
+            {vinculos.map((v, i) => (
+              <View key={i} style={[styles.vinc, v.possivel_especial && { borderColor: colors.warning }]} testID={`cnis-vinculo-${i}`}>
+                <Text style={styles.vt}>{v.possivel_especial ? "⚠️ " : ""}{v.empresa || "Vínculo"}</Text>
+                <Text style={styles.fine2}>{v.inicio || "?"} até {v.fim || "hoje"}{v.possivel_especial && v.motivo ? ` · ${v.motivo}` : ""}</Text>
+                <TextInput testID={`cnis-funcao-${i}`} style={styles.input} value={v.funcao} onChangeText={(x) => upd(i, { funcao: x })} placeholder="Sua função (ex.: motorista de ônibus)" placeholderTextColor={colors.muted} />
+                <Pressable testID={`cnis-confirm-${i}`} onPress={() => upd(i, { confirmado: !v.confirmado })} style={styles.check}>
+                  <MaterialCommunityIcons name={v.confirmado ? "checkbox-marked" : "checkbox-blank-outline"} size={32} color={colors.brandPrimary} />
+                  <Text style={styles.t}>Confirmo que exercia essa função</Text>
+                </Pressable>
+              </View>
+            ))}
+            <PrimaryButton testID="cnis-calc" title="Calcular minha aposentadoria" loading={busy === "calc"} onPress={calc}
+              icon={<MaterialCommunityIcons name="calculator" size={26} color={colors.onBrandPrimary} />} />
+            <PrimaryButton testID="cnis-restart" title="Enviar outro CNIS" variant="outline" onPress={() => { setVinculos(null); setText(""); setDocId(null); }} />
+          </View>
+        )}
+
+        {err ? <Text style={styles.err} testID="cnis-error">{err}</Text> : null}
+        {busy === "calc" && !clean ? <View style={styles.row}><ActivityIndicator color={colors.brandPrimary} /><Text style={styles.t}>Calculando todas as regras...</Text></View> : null}
+        {clean ? (
+          <View style={styles.card} testID="cnis-result">
+            <Text style={styles.h}>Resultado (prévia)</Text>
+            <Text style={styles.t}>{clean}</Text>
+            {!busy ? <ListenButton text={clean} testID="cnis-listen" /> : null}
+            <Text style={styles.fine}>Análise preliminar. Tempo especial considerado só por enquadramento da profissão (Decretos 53.831/64 e 83.080/79). Quem decide é o INSS.</Text>
+          </View>
+        ) : null}
+
+        <View style={styles.help} testID="cnis-help">
+          <Text style={styles.h}>Não conseguiu emitir o CNIS?</Text>
+          {sup ? (
+            <>
+              <Text style={styles.t} testID="cnis-support-status">Pedido de apoio: {({ aguardando_pagamento: "aguardando pagamento", pago: "pago — nossa equipe vai emitir seu CNIS", cnis_anexado: "CNIS já emitido pela equipe" } as any)[sup.status] || sup.status}.</Text>
+              {sup.status === "aguardando_pagamento" && sup.invoice_url ? <PrimaryButton testID="cnis-support-pay" title="Abrir pagamento (R$ 100)" variant="secondary" onPress={() => Linking.openURL(sup.invoice_url)} /> : null}
+            </>
+          ) : (
+            <>
+              <Text style={styles.t}>Nossa equipe entra no seu Meu INSS, emite e analisa o CNIS para você por R$ 100,00 — pague por boleto, cartão ou PIX.</Text>
+              {showGov && !status?.gov_saved ? (
+                <View style={{ gap: spacing.sm }} testID="cnis-gov-form">
+                  <Text style={styles.label}>CPF (login do Meu INSS / gov.br)</Text>
+                  <TextInput testID="cnis-gov-login" style={styles.input} value={login} onChangeText={setLogin} keyboardType="number-pad" placeholder="000.000.000-00" placeholderTextColor={colors.muted} />
+                  <Text style={styles.label}>Senha do Meu INSS (gov.br)</Text>
+                  <PasswordInput testID="cnis-gov-password" style={styles.input} value={password} onChangeText={setPassword} placeholder="Sua senha" placeholderTextColor={colors.muted} />
+                  <Text style={styles.label}>Sua conta pede um código no celular para entrar?</Text>
+                  <View style={styles.row}>
+                    {[{ v: true, l: "Sim" }, { v: false, l: "Não" }].map((o) => (
+                      <Pressable key={o.l} testID={`cnis-2fa-${o.v ? "yes" : "no"}`} onPress={() => setHas2fa(o.v)} style={[styles.opt, has2fa === o.v && styles.optOn]}>
+                        <Text style={[styles.optText, has2fa === o.v && { color: colors.onBrandPrimary }]}>{o.l}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  <GovConsent testID="cnis-gov-consent" value={consent} onChange={setConsent} />
+                  <Text style={styles.fine}>Guardado com criptografia. Só a equipe vê.</Text>
+                </View>
+              ) : null}
+              {status?.gov_saved ? (
+                <View style={styles.row}>
+                  <Text style={styles.fine2}>Login do Meu INSS já cadastrado ({status.gov_login}).</Text>
+                  <Pressable testID="cnis-gov-delete" onPress={removeGov} style={styles.link} accessibilityRole="button"><Text style={styles.linkT}>{confirmDel ? "Confirmar exclusão" : "Excluir"}</Text></Pressable>
+                </View>
+              ) : null}
+              <PrimaryButton testID="cnis-support" title={showGov || status?.gov_saved ? "Pagar R$ 100 e pedir o apoio" : "Quero o apoio do App (R$ 100)"} variant="secondary" loading={busy === "pay"}
+                onPress={() => (showGov || status?.gov_saved ? support() : setShowGov(true))} />
+            </>
+          )}
+        </View>
+      </ScrollView>
+      </KeyboardAvoidingView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.surface },
+  lead: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
+  card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border },
+  okBox: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.success },
+  help: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.brandTertiary },
+  h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  label: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
+  row: { flexDirection: "row", gap: spacing.sm, alignItems: "center" },
+  num: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  numT: { color: colors.onBrandPrimary, fontWeight: "800" },
+  t: { flex: 1, fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
+  vinc: { gap: 6, padding: spacing.sm, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
+  vt: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
+  input: { minHeight: 56, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surface },
+  check: { flexDirection: "row", gap: spacing.sm, alignItems: "center", minHeight: 48 },
+  opt: { flex: 1, minHeight: 56, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface },
+  optOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
+  optText: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  fine: { fontSize: 12, color: colors.muted, fontStyle: "italic" },
+  fine2: { flex: 1, fontSize: fontSize.sm, color: colors.muted },
+  link: { minHeight: 44, paddingHorizontal: spacing.sm, justifyContent: "center" },
+  linkT: { color: colors.error, fontWeight: "800", fontSize: fontSize.base, textDecorationLine: "underline" },
+  err: { color: colors.error, fontSize: fontSize.base, fontWeight: "700" },
+});

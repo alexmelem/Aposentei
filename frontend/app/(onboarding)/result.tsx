@@ -5,6 +5,7 @@ import { useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { ListenButton } from "@/src/components/ListenButton";
+import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { PlanChooser } from "@/src/components/PlanChooser";
 import { AskBox } from "@/src/components/AskBox";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
@@ -41,10 +42,10 @@ export default function Result() {
       <ScreenHeader title="Seu resultado" onBack={() => router.replace("/(tabs)")} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
-        <View style={styles.benefit} testID="result-benefit">
-          <MaterialCommunityIcons name="star-circle" size={40} color={colors.onBrandPrimary} />
+        <View style={[styles.benefit, triage && triage.eligible === false && { backgroundColor: colors.surfaceInverse }]} testID="result-benefit">
+          <MaterialCommunityIcons name={triage && triage.eligible === false ? "information" : "star-circle"} size={40} color={colors.onBrandPrimary} />
           <View style={{ flex: 1 }}>
-            <Text style={styles.benefitLabel}>Benefício indicado</Text>
+            <Text style={styles.benefitLabel}>{triage && triage.eligible === false ? "Resultado da análise (ainda sem direito)" : "Benefício indicado"}</Text>
             <Text style={styles.benefitName}>{triage?.benefit_name || (triage ? "Precisamos conversar melhor" : "...")}</Text>
           </View>
         </View>
@@ -61,6 +62,15 @@ export default function Result() {
 
         {!loading && clean ? <AskBox context={clean} testID="result-ask" /> : null}
         <Text style={styles.note}>Esta é uma orientação inicial. Quem decide é o INSS.</Text>
+
+        {triage?.recommended_benefit === "aposentadoria_tempo" ? (
+          <View style={styles.cnis} testID="result-cnis">
+            <Text style={styles.cardTitle}>Próximo passo: seu CNIS</Text>
+            <Text style={styles.body}>Para calcular seu tempo de contribuição e a melhor regra de aposentadoria, envie o seu CNIS (extrato do INSS).</Text>
+            <PrimaryButton testID="result-go-cnis" title="Enviar meu CNIS" onPress={() => router.push("/cnis")}
+              icon={<MaterialCommunityIcons name="file-upload" size={26} color={colors.onBrandPrimary} />} />
+          </View>
+        ) : null}
 
         <PlanChooser />
       </ScrollView>
@@ -81,4 +91,5 @@ const styles = StyleSheet.create({
   loadingRow: { flexDirection: "row", gap: spacing.sm, alignItems: "center" },
   err: { color: colors.error, fontSize: fontSize.base, fontWeight: "600" },
   note: { fontSize: fontSize.sm, color: colors.muted, textAlign: "center" },
+  cnis: { padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, gap: spacing.sm },
 });

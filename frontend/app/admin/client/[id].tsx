@@ -8,6 +8,8 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
+import { uploadForm } from "@/src/utils/upload";
+import * as DocumentPicker from "expo-document-picker";
 
 const ERR: Record<string, string> = {
   cliente_sem_cpf: "Cadastre o CPF do cliente antes.",
@@ -87,6 +89,19 @@ export default function AdminClient() {
     catch { setMsg({ ok: false, text: "Erro ao atualizar." }); } finally { setBusy(false); }
   };
 
+  const attachCnis = async () => {
+    const r = await DocumentPicker.getDocumentAsync({ type: "application/pdf", copyToCacheDirectory: true });
+    if (r.canceled || !r.assets?.[0]) return;
+    const f = r.assets[0];
+    setBusy(true); setMsg(null);
+    try {
+      const t = await getToken();
+      const res = await uploadForm(`${API_URL}/api/admin/clients/${id}/cnis`, { headers: { Authorization: `Bearer ${t}` }, files: { file: { uri: f.uri, name: f.name || "cnis.pdf", mimeType: "application/pdf" } } });
+      if (!res.ok) throw new Error();
+      setMsg({ ok: true, text: "CNIS anexado. Cliente avisado no app e por e-mail." }); await load();
+    } catch { setMsg({ ok: false, text: "Erro ao anexar o CNIS." }); } finally { setBusy(false); }
+  };
+
   const openDoc = async (docId: string) => {
     const t = await getToken();
     Linking.openURL(`${API_URL}/api/admin/files/${docId}?token=${encodeURIComponent(t || "")}`);
@@ -149,6 +164,16 @@ export default function AdminClient() {
               <PrimaryButton testID="admin-show-gov" title="Ver acesso gov.br" variant="outline" onPress={showGov} />
             )}
           </View>
+
+          {d.cnis_support ? (
+            <View style={styles.card} testID="admin-cnis-support">
+              <Text style={styles.h}>Apoio para emitir o CNIS (R$ {Number(d.cnis_support.value || 100).toFixed(2).replace(".", ",")})</Text>
+              <Text style={styles.line} testID="admin-cnis-status">Situação: {({ aguardando_pagamento: "Aguardando pagamento", pago: "Pago — emitir o CNIS no Meu INSS", cnis_anexado: "CNIS anexado e cliente avisado" } as any)[d.cnis_support.status] || d.cnis_support.status}</Text>
+              <Text style={styles.muted}>Use o “Acesso gov.br do cliente” acima para entrar no Meu INSS, baixe o CNIS em PDF e anexe aqui.</Text>
+              <PrimaryButton testID="admin-cnis-attach" title="Anexar CNIS (PDF) e avisar cliente" variant="secondary" onPress={attachCnis} loading={busy}
+                icon={<MaterialCommunityIcons name="file-upload" size={24} color={colors.brandPrimary} />} />
+            </View>
+          ) : null}
 
           <View style={styles.card}>
             <Text style={styles.h}>Procuração e documentos (IN 128/2022)</Text>

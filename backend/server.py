@@ -220,6 +220,7 @@ class TriageOut(BaseModel):
     answers: dict
     recommended_benefit: Optional[str] = None
     benefit_name: Optional[str] = None
+    eligible: bool = True
     created_at: datetime
 
 
@@ -507,7 +508,8 @@ async def get_latest_triage(user=Depends(get_user)):
         triage_id=doc["triage_id"],
         answers=doc["answers"],
         recommended_benefit=doc.get("recommended_benefit"),
-        benefit_name=BENEFIT_INFO.get(doc.get("recommended_benefit") or "", None),
+        benefit_name=(doc.get("ai_result") or {}).get("benefit_name") or BENEFIT_INFO.get(doc.get("recommended_benefit") or "", None),
+        eligible=bool(doc.get("recommended_benefit")) and (doc.get("ai_result") or {}).get("elegivel") is not False,
         created_at=doc["created_at"],
     )
 
@@ -594,6 +596,15 @@ async def ai_triage_analysis(user=Depends(get_user)):
     ans = triage.get("answers", {})
     rec = triage.get("recommended_benefit")
     benefit_name = BENEFIT_INFO.get(rec or "", "Benefício a ser avaliado")
+    if triage.get("qa"):
+        qa = "\n".join(f"- {x.get('q')}: {x.get('a')}" for x in triage["qa"] if isinstance(x, dict))
+        ai = triage.get("ai_result") or {}
+        prompt = (f"O cliente fez a análise por perguntas. Respostas:\n{qa}\n\nConclusão da análise: {ai.get('benefit_name') or benefit_name}"
+                  f" ({'tem chance de direito' if ai.get('elegivel') is not False else 'ainda não cumpre os requisitos'}). {ai.get('explicacao') or ''}\n\n"
+                  "Escreva só o RESULTADO DA ANÁLISE, curto e em português bem simples: o que a pessoa provavelmente tem direito e por quê (3 a 5 frases). "
+                  "NÃO liste documentos nem passo a passo. Não use títulos. Nunca prometa aprovação. Máximo 120 palavras.")
+        gen = _stream_claude(f"triage_{triage['triage_id']}", prompt)
+        return StreamingResponse(gen, media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
     prompt = (
         f"O cliente respondeu a triagem:\n"
         f"- Idade: {ans.get('idade')} | Sexo: {ans.get('sexo')}\n"
@@ -612,11 +623,8 @@ async def ai_triage_analysis(user=Depends(get_user)):
         f"- Acidente no trabalho: {ans.get('acidente_no_trabalho')}\n"
         f"- Sintomas: {ans.get('sintomas')}\n\n"
         f"Benefício sugerido pelo sistema: {benefit_name}.\n\n"
-        f"Escreva uma resposta curta em português bem simples, em 3 partes:\n"
-        f"1) 'O que você provavelmente tem direito' (2 frases).\n"
-        f"2) 'Documentos que você vai precisar' (lista com bullets).\n"
-        f"3) 'Próximos passos' (3 passos numerados).\n"
-        f"Nunca prometa aprovação. Use palavras simples. Máximo 350 palavras."
+        f"Escreva só o RESULTADO DA ANÁLISE, curto e em português bem simples: o que a pessoa provavelmente tem direito e por quê (3 a 5 frases). "
+        f"NÃO liste documentos nem passo a passo (isso fica no guia). Nunca prometa aprovação. Máximo 120 palavras."
     )
     session_id = f"triage_{triage['triage_id']}"
     gen = _stream_claude(session_id, prompt)
@@ -1800,7 +1808,7 @@ async def admin_clients(admin=Depends(require_admin)):
         ndocs = await db.documents.count_documents({"user_id": u["user_id"]})
         out.append({
             "user_id": u["user_id"], "name": u.get("name"), "email": u.get("email"), "cpf": u.get("cpf"), "phone": u.get("phone"),
-            "benefit_name": BENEFIT_INFO.get((t or {}).get("recommended_benefit") or "", None),
+            "benefit_name": ((t or {}).get("ai_result") or {}).get("benefit_name") or BENEFIT_INFO.get((t or {}).get("recommended_benefit") or "", None),
             "adhesion": {"plan": adh.get("plan"), "with_lawyer": adh["with_lawyer"]} if adh else None,
             "billing_status": (bill or {}).get("status"), "documents": ndocs, "source": u.get("source") or "direto", "whatsapp": u.get("whatsapp"),
         })
@@ -2094,6 +2102,10 @@ async def asaas_webhook(req: Request):
             if row.get("status") not in PAID_STATUSES:
                 await db.billings.update_one({"payments.asaas_payment_id": p["id"]}, {"$set": {"payments.$.paid_at": now_utc()}})
                 await _thank_payment(b["user_id"], row, len(b["payments"]), _public_base(req))
+        if ev.get("event") in ("PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"):
+            c = await db.cnis_support.find_one_and_update({"asaas_payment_id": p["id"], "status": "aguardando_pagamento"}, {"$set": {"status": "pago", "paid_at": now_utc()}})
+            if c:
+                await _notify(c["user_id"], "💛 Pagamento do apoio CNIS recebido", "Obrigado! Nossa equipe vai emitir o seu CNIS no Meu INSS e avisar você aqui no app.", "billing")
     return {"ok": True}
 
 
@@ -2121,7 +2133,8 @@ QUIZ_PROMPT = (
     "Responda SOMENTE com JSON válido, sem markdown, em um destes formatos:\n"
     '{"tipo":"pergunta","texto":"...","ajuda":"explicação curta opcional"}\n'
     '{"tipo":"foto","texto":"Tire uma foto do seu ...","documento":"laudo|rg|cpf|cnis|comprovante|outros"}\n'
-    '{"tipo":"resultado","benefit_key":"...","benefit_name":"...","explicacao":"2 ou 3 frases simples","documentos":["..."],"proximos_passos":["..."]}'
+    '{"tipo":"resultado","benefit_key":"...","benefit_name":"...","elegivel":true,"explicacao":"2 ou 3 frases simples","documentos":["..."],"proximos_passos":["..."]}\n'
+    'Use "elegivel":false quando a pessoa ainda NÃO cumpre os requisitos do benefício citado.'
 )
 
 
@@ -2216,7 +2229,7 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)):
     await db.quizzes.update_one({"quiz_id": quiz_id}, {"$set": {"history": history, "current": step}})
     if step.get("tipo") == "resultado":
         _emit_bg("quiz.result", {"user_id": user["user_id"], "benefit_key": step.get("benefit_key"), "benefit_name": step.get("benefit_name")})
-        key = step.get("benefit_key") if step.get("benefit_key") in BENEFIT_INFO else None
+        key = step.get("benefit_key") if step.get("benefit_key") in BENEFIT_INFO and step.get("elegivel") is not False else None
         await db.triages.insert_one({
             "triage_id": f"tri_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], "answers": {"quiz_id": quiz_id},
             "qa": history, "recommended_benefit": key, "ai_explanation": step.get("explicacao"), "ai_result": step, "created_at": now_utc(),
@@ -2372,6 +2385,10 @@ DEFAULT_CONFIG = {
     "price_upgrade": 3000,
     "installments": 12,
     "debit_discount_pct": 10,
+    "card_discount_pct": 10,
+    "company_cnpj": "29.242.165/0001-51",
+    "company_rep_name": "Alex Albuquerque Jorge Melem",
+    "company_rep_cpf": "003.670.292-78",
     "price_maternity": 1621,  # 1 salário mínimo (2026)
     "maternity_installments": 1,
     "price_ad_self": 1621,  # auxílio-doença: Apoio do App = 1 salário mínimo, parcela única
@@ -2429,7 +2446,7 @@ async def admin_update_config(body: dict, admin=Depends(require_admin)):
     allowed = {k: v for k, v in body.items() if k in DEFAULT_CONFIG}
     if "ai_provider" in allowed and allowed["ai_provider"] not in ("claude", "gpt"):
         raise HTTPException(status_code=400, detail="ai_provider_invalido")
-    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60)):
+    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("card_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60)):
         if k in allowed:
             try:
                 allowed[k] = round(float(str(allowed[k]).replace(",", ".")), 2) if k != "installments" else int(allowed[k])
@@ -2523,7 +2540,8 @@ async def admin_client_detail(user_id: str, admin=Depends(require_admin)):
     bill = await db.billings.find_one({"user_id": user_id}, {"_id": 0})
     debit = await db.debit_auth.find_one({"user_id": user_id}, {"_id": 0})
     return {"user": u, "summary": await _client_summary(u), "documents": docs, "appointments": [_appt_out(a) for a in appts], "adhesion": adh, "billing": bill,
-            "debit": debit, "debit_statuses": DEBIT_STATUS}
+            "debit": debit, "debit_statuses": DEBIT_STATUS,
+            "cnis_support": await db.cnis_support.find_one({"user_id": user_id, "status": {"$ne": "cancelado"}}, {"_id": 0}, sort=[("created_at", DESCENDING)])}
 
 
 @api.get("/admin/clients/{user_id}/pasta.zip")
@@ -2662,6 +2680,10 @@ def _fernet():
     return _Fernet(os.environ["GOV_CRED_KEY"].encode())
 
 
+GOV_CONSENT_TEXT = ("Concordo com a disponibilização e a guarda dos meus dados de acesso ao Meu INSS (gov.br), que serão usados estritamente para os serviços "
+                    "oferecidos no App INSS Fácil, sendo vedada a disponibilização a terceiros. Sei que posso excluir essas informações a qualquer momento.")
+
+
 class GovCredIn(BaseModel):
     login: str
     password: str = Field(min_length=1)
@@ -2676,11 +2698,8 @@ async def save_gov_credentials(body: GovCredIn, user=Depends(get_user)):
     login = body.login.strip()
     await db.gov_credentials.update_one({"user_id": user["user_id"]}, {"$set": {
         "user_id": user["user_id"], "login": login, "password_enc": _fernet().encrypt(body.password.encode()).decode(),
-        "has_2fa": body.has_2fa, "consent_at": now_utc(), "updated_at": now_utc(),
+        "has_2fa": body.has_2fa, "consent_at": now_utc(), "consent_text": GOV_CONSENT_TEXT, "updated_at": now_utc(),
     }}, upsert=True)
-    note = (f"Acesso gov.br do cliente\nLogin (CPF): {login}\nVerificação em duas etapas: {'SIM - ligar para o cliente pedir o código' if body.has_2fa else 'não'}\n"
-            f"Senha: guardada com criptografia no Painel da equipe (Clientes > {user.get('name')} > Ver acesso gov.br).\nAtualizado em: {now_utc().astimezone(TZ).strftime('%d/%m/%Y %H:%M')}")
-    asyncio.create_task(_drive_save(user, "Acesso gov.br.txt", note.encode("utf-8"), "text/plain"))
     _emit_bg("govbr.credentials_saved", {"user_id": user["user_id"], "has_2fa": body.has_2fa})
     return {"saved": True, "login": login, "has_2fa": body.has_2fa}
 
@@ -2689,6 +2708,15 @@ async def save_gov_credentials(body: GovCredIn, user=Depends(get_user)):
 async def get_gov_credentials(user=Depends(get_user)):
     c = await db.gov_credentials.find_one({"user_id": user["user_id"]}, {"_id": 0, "password_enc": 0})
     return {"saved": bool(c), "login": (c or {}).get("login"), "has_2fa": (c or {}).get("has_2fa", False)}
+
+
+@api.delete("/gov-credentials")
+async def delete_gov_credentials(user=Depends(get_user)):
+    """O cliente pode apagar o login/senha do Meu INSS a qualquer momento (LGPD)."""
+    r = await db.gov_credentials.delete_one({"user_id": user["user_id"]})
+    await db.audit_log.insert_one({"action": "delete_gov_credentials", "user_id": user["user_id"], "at": now_utc()})
+    _emit_bg("govbr.credentials_deleted", {"user_id": user["user_id"]})
+    return {"deleted": bool(r.deleted_count)}
 
 
 @api.get("/admin/clients/{user_id}/gov-credentials")
@@ -2774,7 +2802,8 @@ def _contract_text(u: dict, cfg: dict, benefit: str, with_lawyer: bool) -> tuple
     city_date = f"{_blank(u.get('cidade'), 20)}, {datetime.now(TZ).strftime('%d/%m/%Y')}"
     return ("contrato_adesao", "CONTRATO DE ADESÃO — TERMOS GERAIS", [
         f"CONTRATANTE: {_blank(u.get('name'))}, CPF {_fmt_cpf(u.get('cpf'))}, residente em {_blank(u.get('endereco'), 40)}.",
-        f"CONTRATADA: {empresa}" + (f", representada por {cfg['office_lawyer_name']} ({cfg.get('office_oab') or 'OAB'})" if cfg.get("office_lawyer_name") else "") + ".",
+        f"CONTRATADA: {empresa}, inscrita no CNPJ sob o nº {cfg.get('company_cnpj') or '29.242.165/0001-51'}, neste ato representada por "
+        f"{cfg.get('company_rep_name') or 'Alex Albuquerque Jorge Melem'}, CPF {cfg.get('company_rep_cpf') or '003.670.292-78'}.",
         f"1. OBJETO. Prestação de serviço de apoio ao requerimento de {benefit} junto ao INSS, no plano {plano}"
         + (", incluindo análise jurídica, acompanhamento do processo administrativo, recurso ao CRPS e, se necessário, ação judicial." if with_lawyer else ", com orientação passo a passo, conferência de documentos, protocolo do pedido pela equipe e acompanhamento no Meu INSS."),
         "2. ANÁLISE PRELIMINAR. A análise feita no aplicativo é preliminar e não garante a concessão. Quem decide é o INSS (ou a Justiça). Documentos adicionais podem ser solicitados a qualquer momento.",
@@ -2787,6 +2816,7 @@ def _contract_text(u: dict, cfg: dict, benefit: str, with_lawyer: bool) -> tuple
         "9. ASSINATURA ELETRÔNICA. As partes reconhecem a validade da assinatura eletrônica com selfie feita no aplicativo (MP 2.200-2/2001 e Lei 14.063/2020).",
         "10. FORO. Fica eleito o foro do domicílio do(a) CONTRATANTE.",
         city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Contratante",
+        "", "_________________________________________", f"{empresa} – Contratada (CNPJ {cfg.get('company_cnpj') or '29.242.165/0001-51'})",
     ])
 
 
@@ -3415,8 +3445,9 @@ async def admin_run_nudges(admin=Depends(require_admin)):
 async def triage_history(user=Depends(get_user)):
     rows = await db.triages.find({"user_id": user["user_id"]}, {"_id": 0, "triage_id": 1, "recommended_benefit": 1, "ai_explanation": 1, "ai_result": 1, "qa": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(20)
     for r in rows:
-        r["benefit_name"] = BENEFIT_INFO.get(r.get("recommended_benefit") or "") or (r.get("ai_result") or {}).get("benefit_name")
-        r["positive"] = bool(r.get("recommended_benefit"))
+        ai = r.get("ai_result") or {}
+        r["benefit_name"] = ai.get("benefit_name") or BENEFIT_INFO.get(r.get("recommended_benefit") or "")
+        r["positive"] = bool(r.get("recommended_benefit")) and ai.get("elegivel") is not False
         r.pop("ai_result", None)
     return rows
 
@@ -3456,6 +3487,237 @@ async def _user_benefit(user_id: str) -> str:
 
 async def _is_denied(user_id: str) -> bool:
     return bool(await db.cases.find_one({"user_id": user_id, "status": "indeferido"}, {"_id": 1}))
+
+
+BENEFIT_DOCS = {
+    "bpc": ["Login do Meu INSS (gov.br)", "CadÚnico atualizado (Folha Resumo do CRAS)", "RG ou CNH e CPF de todos da família", "Comprovante de residência", "Laudos médicos (se for por deficiência)"],
+    "salario_maternidade": ["Certidão de nascimento (ou termo de guarda/adoção)", "RG ou CNH e CPF", "Carteira de trabalho ou CNIS", "Comprovante de residência", "Atestado médico (se afastou antes do parto)"],
+    "pensao_morte": ["Certidão de óbito", "Certidão de casamento/união estável ou nascimento dos filhos", "RG ou CNH e CPF", "Documentos do falecido (CPF, carteira de trabalho)", "Comprovante de residência"],
+    "auxilio_doenca": ["Laudo e atestado médico recentes (com CID)", "Exames e receitas", "RG ou CNH e CPF", "Carteira de trabalho ou CNIS", "Comprovante de residência"],
+    "auxilio_acidente": ["Laudos e exames do acidente", "CAT (se foi no trabalho)", "RG ou CNH e CPF", "Carteira de trabalho ou CNIS"],
+}
+DEFAULT_DOCS = ["RG ou CNH e CPF", "Carteira de trabalho ou CNIS", "Comprovante de residência", "Laudos médicos (se tiver)"]
+
+
+@api.get("/benefit-docs")
+async def benefit_docs(user=Depends(get_user)):
+    b = await _user_benefit(user["user_id"])
+    return {"benefit": b, "benefit_name": BENEFIT_INFO.get(b, ""), "documents": BENEFIT_DOCS.get(b, DEFAULT_DOCS)}
+
+
+@api.get("/pending")
+async def pending_items(user=Depends(get_user)):
+    """Pendências do cliente para mostrar na tela inicial."""
+    b = await _user_benefit(user["user_id"])
+    adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 1})
+    gov = await db.gov_credentials.find_one({"user_id": user["user_id"]}, {"_id": 1})
+    out = []
+    if (adh or b == "bpc") and not gov:
+        out.append({"key": "gov", "title": "Login do Meu INSS", "text": "Falta o seu login do Meu INSS (gov.br). Toque para informar.", "route": "/govbr-account"})
+    if b == "bpc" and not await db.documents.find_one({"user_id": user["user_id"], "kind": "cadunico"}, {"_id": 1}):
+        out.append({"key": "cadunico", "title": "CadÚnico atualizado", "text": "Para o BPC, envie a Folha Resumo do CadÚnico atualizada (pegue no CRAS).", "route": "/documents?kind=cadunico"})
+    return out
+
+
+@api.post("/billing/card/{payment_id}")
+async def pay_with_card(payment_id: str, req: Request, user=Depends(get_user)):
+    """Troca o boleto em aberto por um link de cartão de crédito com desconto (cancela o boleto)."""
+    b = await db.billings.find_one({"user_id": user["user_id"], "payments.asaas_payment_id": payment_id}, {"_id": 0})
+    row = next((p for p in (b or {}).get("payments", []) if p["asaas_payment_id"] == payment_id), None)
+    if not row or row.get("status") not in ("PENDING", "OVERDUE"):
+        raise HTTPException(status_code=404, detail="not_found")
+    if row.get("billing_type") == "CREDIT_CARD":
+        return {"url": row.get("invoice_url"), "value": row["value"]}
+    if not (_asaas_on() and b.get("asaas_customer_id")):
+        raise HTTPException(status_code=400, detail="cartao_indisponivel")
+    pct = float((await _get_config()).get("card_discount_pct") or 0)
+    value = round(float(row["value"]) * (1 - pct / 100), 2)
+    due = max(row.get("due_date") or "", datetime.now(TZ).date().isoformat())
+    p = await _asaas("POST", "/payments", {"customer": b["asaas_customer_id"], "billingType": "CREDIT_CARD", "value": value, "dueDate": due,
+                                           "description": f"{row.get('description') or 'INSS Fácil'} (cartão, {pct:g}% de desconto)", "externalReference": user["user_id"]})
+    with suppress(Exception):
+        await _asaas("DELETE", f"/payments/{payment_id}")
+    new = {**row, **{k: v for k, v in _payment_row(p).items() if k != "installment_number"}, "value": value, "billing_type": "CREDIT_CARD", "replaced": payment_id, "digitable_line": None, "bank_slip_url": None}
+    await db.billings.update_one({"user_id": user["user_id"], "payments.asaas_payment_id": payment_id}, {"$set": {"payments.$": new}})
+    return {"url": new.get("invoice_url"), "value": value}
+
+
+CNIS_RULES = (
+    "Você é especialista em aposentadoria do INSS. Analise o CNIS do cliente e as funções que ele informou. "
+    "1) Some o tempo de contribuição comum (anos, meses e dias), sem contar períodos repetidos (concomitantes), e calcule o tempo até 13/11/2019 e até hoje. "
+    "2) TEMPO ESPECIAL: considere SOMENTE o enquadramento por CATEGORIA PROFISSIONAL dos Decretos 53.831/1964 (Quadro Anexo, item 2.0.0) e 83.080/1979 (Anexo II), "
+    "e SOMENTE para períodos trabalhados até 28/04/1995 (Lei 9.032/95). Use apenas os vínculos que o cliente CONFIRMOU, comparando a função informada com a lista dos decretos "
+    "(diga o código do decreto quando enquadrar). NÃO considere agentes nocivos, PPP ou LTCAT. Converta em tempo comum: homem x1,4; mulher x1,2. Se a função não estiver nos decretos, diga que não enquadra. "
+    "3) Considerando o sexo, verifique TODAS as regras e diga se cumpre cada uma ou quanto falta: "
+    "a) Direito adquirido até 13/11/2019 (35 anos homem / 30 anos mulher, sem idade mínima); "
+    "b) Regra geral atual da EC 103/2019 (65 anos homem com 20 anos de contribuição — 15 se filiado antes da reforma; 62 anos mulher com 15 anos); "
+    "c) Transição por pontos (idade + tempo; em 2026: 103 homem / 93 mulher, +1 por ano; mínimo 35/30 anos de contribuição); "
+    "d) Transição idade mínima progressiva (em 2026: 64,5 homem / 59,5 mulher, +0,5 por ano; mínimo 35/30 anos); "
+    "e) Pedágio 50% (só para quem em 13/11/2019 faltavam até 2 anos para 35/30; cumpre o tempo que faltava + 50% dele; sem idade mínima; com fator previdenciário); "
+    "f) Pedágio 100% (60 anos homem / 57 mulher + 35/30 anos + 100% do tempo que faltava em 13/11/2019); "
+    "g) Aposentadoria por idade de transição (mulher 62 anos / homem 65, 15 anos de contribuição). "
+    "4) No fim, diga em linguagem MUITO simples qual regra é a melhor ou a mais perto e quanto tempo falta. Nunca prometa aprovação. Máximo 350 palavras, sem tabelas."
+)
+
+
+async def _cnis_text(doc_id: str, user_id: str) -> str:
+    import io
+    from pypdf import PdfReader
+    d = await db.documents.find_one({"doc_id": doc_id, "user_id": user_id}, {"_id": 0})
+    if not d:
+        raise HTTPException(status_code=404, detail="not_found")
+    content, _ = await run_in_threadpool(_get_object_sync, d["storage_path"])
+    try:
+        text = "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(content)).pages)[:60000]
+    except Exception:
+        text = ""
+    if len(text.strip()) < 200:
+        raise HTTPException(status_code=400, detail="cnis_ilegivel")
+    return text
+
+
+async def _user_sexo(user_id: str) -> Optional[str]:
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "sexo": 1})
+    t = await db.triages.find_one({"user_id": user_id}, {"_id": 0, "answers": 1}, sort=[("created_at", DESCENDING)])
+    s = ((u or {}).get("sexo") or ((t or {}).get("answers") or {}).get("sexo") or "").upper()[:1]
+    return s if s in ("M", "F") else None
+
+
+CNIS_PERIODS_PROMPT = (
+    "Você lê o CNIS (extrato do INSS). Liste cada vínculo/período de contribuição. Para cada um, informe empresa (ou 'Contribuinte individual'), "
+    "início e fim (dd/mm/aaaa; fim vazio se em aberto), a ocupação/CBO se aparecer, e marque possivel_especial=true quando o período tiver dias até 28/04/1995 "
+    "E a empresa ou ocupação sugerir uma categoria profissional dos Decretos 53.831/64 ou 83.080/79 (ex.: motorista de ônibus/caminhão, vigilante armado, eletricista, "
+    "soldador, metalúrgico, mineiro, enfermagem, médico, dentista, tratorista, telefonista, bombeiro, ferroviário, químico, engenheiro). Diga o motivo em poucas palavras. "
+    'Responda SOMENTE JSON: {"vinculos":[{"empresa":"","inicio":"","fim":"","ocupacao":"","possivel_especial":false,"motivo":""}]}'
+)
+
+
+@api.post("/cnis/periods/{doc_id}")
+async def cnis_periods(doc_id: str, user=Depends(get_user)):
+    """1ª etapa: IA lê os vínculos do CNIS e aponta os que podem ser tempo especial (para o cliente confirmar a função)."""
+    text = await _cnis_text(doc_id, user["user_id"])
+    try:
+        raw = await _llm_send(CNIS_PERIODS_PROMPT, text)
+        m = re.search(r"\{[\s\S]*\}", raw or "")
+        vinculos = (json.loads(m.group(0)) if m else {}).get("vinculos") or []
+    except Exception as e:
+        logger.warning("cnis periods failed: %s", e)
+        vinculos = []
+    vinculos = [{k: (v.get(k) if k == "possivel_especial" else str(v.get(k) or "")) for k in ("empresa", "inicio", "fim", "ocupacao", "possivel_especial", "motivo")} for v in vinculos if isinstance(v, dict)][:80]
+    for v in vinculos:
+        v["possivel_especial"] = bool(v["possivel_especial"])
+    await db.documents.update_one({"doc_id": doc_id}, {"$set": {"detected_type": "cnis", "cnis_periods": vinculos}})
+    return {"doc_id": doc_id, "vinculos": vinculos, "sexo": await _user_sexo(user["user_id"])}
+
+
+class CnisVinculoIn(BaseModel):
+    empresa: str = ""
+    inicio: str = ""
+    fim: str = ""
+    funcao: str = ""
+    confirmado: bool = False
+
+
+class CnisAnalyzeIn(BaseModel):
+    sexo: Optional[str] = None
+    vinculos: List[CnisVinculoIn] = []
+
+
+@api.post("/cnis/analyze/{doc_id}")
+async def cnis_analyze(doc_id: str, body: Optional[CnisAnalyzeIn] = None, user=Depends(get_user)):
+    """2ª etapa: calcula tempo de contribuição e todas as regras de aposentadoria (tempo especial só por enquadramento)."""
+    body = body or CnisAnalyzeIn()
+    text = await _cnis_text(doc_id, user["user_id"])
+    sexo = (body.sexo or "").upper()[:1]
+    if sexo in ("M", "F"):
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"sexo": sexo}})
+    else:
+        sexo = await _user_sexo(user["user_id"])
+    sexo_txt = {"M": "masculino", "F": "feminino"}.get(sexo or "", "não informado (mostre as regras para homem e para mulher)")
+    funcs = "\n".join(f"- {v.empresa} ({v.inicio} a {v.fim or 'hoje'}): função '{v.funcao or 'não informada'}' — {'CONFIRMADO pelo cliente' if v.confirmado else 'não confirmado (não considerar especial)'}"
+                      for v in body.vinculos[:80]) or "O cliente não informou funções (não considere tempo especial)."
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "birth_date": 1})
+    prompt = (f"{CNIS_RULES}\n\nSexo do cliente: {sexo_txt}. Data de nascimento (se houver no CNIS ou aqui): {(u or {}).get('birth_date') or 'veja no CNIS'}. "
+              f"Data de hoje: {datetime.now(TZ).strftime('%d/%m/%Y')}.\n\nFunções informadas pelo cliente:\n{funcs}\n\nCNIS:\n{text}")
+    await db.documents.update_one({"doc_id": doc_id}, {"$set": {"detected_type": "cnis", "cnis_functions": [v.model_dump() for v in body.vinculos[:80]]}})
+    gen = _stream_claude(f"cnis_{doc_id}_{uuid.uuid4().hex[:6]}", prompt)
+    return StreamingResponse(gen, media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+CNIS_SUPPORT_STATUS = {"aguardando_pagamento": "Aguardando pagamento", "pago": "Pago — equipe vai emitir", "cnis_anexado": "CNIS anexado pela equipe", "cancelado": "Cancelado"}
+
+
+@api.get("/cnis/support")
+async def cnis_support_status(user=Depends(get_user)):
+    s = await db.cnis_support.find_one({"user_id": user["user_id"], "status": {"$ne": "cancelado"}}, {"_id": 0}, sort=[("created_at", DESCENDING)])
+    gov = await db.gov_credentials.find_one({"user_id": user["user_id"]}, {"_id": 0, "login": 1})
+    return {"support": s, "gov_saved": bool(gov), "gov_login": (gov or {}).get("login"), "sexo": await _user_sexo(user["user_id"])}
+
+
+@api.post("/cnis/support")
+async def cnis_support(req: Request, user=Depends(get_user)):
+    """Cliente não conseguiu emitir o CNIS: cobrança de R$ 100 (boleto, cartão ou PIX) para a equipe emitir com o login do Meu INSS."""
+    cfg = await _get_config()
+    value = float(cfg.get("price_cnis_support") or 100)
+    gov = await db.gov_credentials.find_one({"user_id": user["user_id"]}, {"_id": 0, "login": 1})
+    if not gov:
+        raise HTTPException(status_code=400, detail="gov_obrigatorio")
+    prev = await db.cnis_support.find_one({"user_id": user["user_id"], "status": {"$in": ["aguardando_pagamento", "pago"]}}, {"_id": 0})
+    if prev:
+        return prev
+    if not _asaas_on():
+        raise HTTPException(status_code=400, detail="pagamento_indisponivel")
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    if not u.get("cpf"):
+        digits = re.sub(r"\D", "", gov.get("login") or "")
+        if len(digits) != 11:
+            raise HTTPException(status_code=400, detail="cpf_obrigatorio")
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"cpf": digits}})
+        u["cpf"] = digits
+    cust = await _asaas_customer(u)
+    p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "UNDEFINED", "value": value, "dueDate": (datetime.now(TZ).date() + timedelta(days=3)).isoformat(),
+                                           "description": "INSS Fácil — Apoio para emitir o CNIS", "externalReference": user["user_id"]})
+    doc = {"user_id": user["user_id"], "asaas_payment_id": p["id"], "value": value, "invoice_url": p.get("invoiceUrl"), "status": "aguardando_pagamento", "created_at": now_utc()}
+    await db.cnis_support.insert_one(dict(doc))
+    await _notify(user["user_id"], "Pedido de apoio para o CNIS", "Assim que o pagamento for confirmado, nossa equipe entra no Meu INSS, emite o seu CNIS e coloca aqui no app.", "billing")
+    if cfg.get("notify_email"):
+        with suppress(Exception):
+            await send_email(to=cfg["notify_email"], subject=f"Apoio CNIS solicitado — {u.get('name') or ''}", html=f"<p>{_esc(u.get('name') or '')} pediu apoio para emitir o CNIS (R$ {value:.2f}). Login do Meu INSS já cadastrado no painel.</p>")
+    doc.pop("_id", None)
+    return doc
+
+
+@api.get("/admin/cnis-support")
+async def admin_cnis_support_list(admin=Depends(require_admin)):
+    rows = await db.cnis_support.find({"status": {"$ne": "cancelado"}}, {"_id": 0}).sort("created_at", DESCENDING).to_list(200)
+    names = {u["user_id"]: u.get("name") for u in await db.users.find({"user_id": {"$in": [r["user_id"] for r in rows]}}, {"_id": 0, "user_id": 1, "name": 1}).to_list(200)}
+    return [{**r, "name": names.get(r["user_id"]), "status_label": CNIS_SUPPORT_STATUS.get(r["status"], r["status"])} for r in rows]
+
+
+@api.post("/admin/clients/{user_id}/cnis")
+async def admin_attach_cnis(user_id: str, file: UploadFile = File(...), admin=Depends(require_admin)):
+    """Equipe anexa o CNIS emitido no Meu INSS; o cliente é avisado para ver a análise no app."""
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    if not u:
+        raise HTTPException(status_code=404, detail="not_found")
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="empty_file")
+    if not data.startswith(b"%PDF"):
+        raise HTTPException(status_code=400, detail="pdf_obrigatorio")
+    doc_id = f"doc_{uuid.uuid4().hex[:12]}"
+    result = await run_in_threadpool(_put_object_sync, f"{APP_NAME}/uploads/{user_id}/{doc_id}.pdf", data, "application/pdf")
+    doc = {"doc_id": doc_id, "user_id": user_id, "kind": "cnis", "filename": file.filename or "cnis.pdf", "storage_path": result["path"], "size": len(data),
+           "content_type": "application/pdf", "created_at": now_utc(), "analysis": None, "detected_type": "cnis", "uploaded_by": admin["email"]}
+    await db.documents.insert_one(dict(doc))
+    asyncio.create_task(_drive_save_document(u, dict(doc), data))
+    await db.cnis_support.update_one({"user_id": user_id, "status": "pago"}, {"$set": {"status": "cnis_anexado", "doc_id": doc_id, "attached_at": now_utc()}})
+    body = "Nossa equipe emitiu o seu CNIS e colocou no app. Abra “Aposentadoria por tempo” para ver o cálculo do seu tempo de contribuição."
+    await _notify(user_id, "📄 Seu CNIS chegou", body, "info")
+    if u.get("email"):
+        with suppress(Exception):
+            await send_email(to=u["email"], subject="Seu CNIS está pronto no INSS Fácil", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Equipe INSS Fácil</p>")
+    return {"doc_id": doc_id}
 
 
 @api.get("/plan-options")

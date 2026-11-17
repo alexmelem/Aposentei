@@ -6,6 +6,7 @@ export type AppConfig = {
   price_lawyer: number;
   price_upgrade: number;
   debit_discount_pct?: number;
+  card_discount_pct?: number;
   price_maternity?: number;
   maternity_installments?: number;
   installments: number;

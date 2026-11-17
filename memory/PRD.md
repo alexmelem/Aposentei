@@ -140,3 +140,17 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Salário-Maternidade: lista de documentos própria (certidão de nascimento/guarda/adoção, RG, CPF, carteira/CNIS, comprovante de residência, atestado).
 - Lembrete do desconto: quem escolheu boleto recebe aviso + e-mail "Pague 10% menos" a cada 30 dias (até 3x).
 - Testado: tests/iter_ad_case_contract_check.py.
+- Resultado da análise (quiz e /result): só o resultado + 2 balões (Faça você mesmo / Quero ajuda). Prompt da IA não lista documentos/passos. Documentos ficam no guia /govbr (GET /api/benefit-docs, lista por benefício).
+- BPC: GET /api/pending → avisos na tela inicial (home-pending-gov, home-pending-cadunico) pedindo login do Meu INSS e CadÚnico atualizado; /documents?kind=cadunico.
+- Cartão de crédito: POST /api/billing/card/{payment_id} cria cobrança CREDIT_CARD com card_discount_pct (10%) e cancela o boleto; botão "Pagar com cartão (10% de desconto)" na próxima parcela.
+- Contrato: CONTRATADA com CNPJ 29.242.165/0001-51, representada por Alex Albuquerque Jorge Melem, CPF 003.670.292-78 (configs company_cnpj/company_rep_name/company_rep_cpf).
+- Nova análise: botão "Fazer nova análise" (analysis-new) em Minha análise; análises anteriores listadas (analysis-history) — cada quiz cria nova triagem, as antigas ficam salvas.
+- Cartão: estado de carregando/erro por parcela.
+- It.19 correções: aba Clientes do admin não quebra (dados limpos ao trocar aba); "Voltar" de admin cai em /admin; resultado não-elegível não aparece como "Boa notícia" (campo elegivel no resultado do quiz); /result usa as respostas do quiz; app não desloga em falha de internet (só 401/sessão inválida); análises anteriores tocáveis; página 404 em PT-BR; botão "voltar cena" desabilitado na 1ª cena.
+- Login mantido sem internet (usuário salvo em AsyncStorage inss_facil_user); /triage/latest e admin usam benefit_name do resultado da IA.
+
+## CNIS – Aposentadoria por tempo de contribuição (Jun/2026, iteração 23)
+- /cnis: guia de emissão, envio do PDF (pypdf), IA lista vínculos e marca possíveis tempos especiais; usuário informa função + confirma; cálculo com todas as regras (direito adquirido, regra geral EC 103, pontos, idade progressiva, pedágio 50%/100%, idade de transição). Tempo especial só por enquadramento profissional (Dec. 53.831/64 e 83.080/79, até 28/04/1995).
+- Apoio R$ 100 (Asaas, Pix/Boleto/Cartão) exige login do Meu INSS (CPF+senha) com consentimento LGPD; equipe anexa o CNIS em Admin > Cliente; cliente avisado no app e por e-mail. Webhook marca "pago".
+- Consentimento LGPD obrigatório (GovConsent) e exclusão do login a qualquer momento (DELETE /api/gov-credentials) em /govbr-account e /cnis.
+- Atalho na Home e no Resultado quando o benefício é aposentadoria_tempo.

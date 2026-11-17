@@ -3,11 +3,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, spacing } from "@/src/theme";
+import { useAuth } from "@/src/utils/auth";
 
 export function ScreenHeader({ title, onBack }: { title: string; onBack?: () => void }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const back = onBack || (() => (router.canGoBack() ? router.back() : router.replace("/(tabs)")));
+  const { user } = useAuth();
+  const back = onBack || (() => (router.canGoBack() ? router.back() : router.replace(user?.role === "admin" ? "/admin" : "/(tabs)")));
   return (
     <View style={[styles.wrap, { paddingTop: insets.top + spacing.xs }]}>
       <Pressable testID="header-back" onPress={back} style={styles.back} hitSlop={10}>

@@ -1,0 +1,33 @@
+{
+  "summary": "Short retest of the 3 items left from iteration 20, covering frontend and backend at 390x844. Backend: 11/11 pytest pass. /triage/latest and /admin/clients now take benefit_name from ai_result. /auth/me with a bad token returns 401. Item 1 (stay logged in without internet) FAILED at first. Right after a login, a reload with /auth/me returning 503 or a network abort went to /login. Root cause: signIn() never wrote inss_facil_user to AsyncStorage. Only refresh() wrote it, after a successful cold-start /auth/me. T1 added a one-line fix in signIn and checked it: 503 right after login stays on home, 401 invalid_token goes to /login and clears both keys, and logout clears both keys. Item 2 PASS: /result shows 'Aposentadoria por Idade' from ai_result, and the AI text is based on the quiz answers. Item 3 PASS: the admin Clientes tab shows the AI benefit name for a quiz-only client. After about 28 fast tab switches plus a slow pass through all 6 tabs, there was no red screen and no page errors. Regression: /analysis (new analysis button and previous analyses list), /plans, /billing and /govbr all open with no errors. No deprecated Expo packages were found in the reviewed files. No charges were triggered.",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "GET /api/triage/latest", "issue": "TriageOut has no eligibility field, so /result cannot tell a non-eligible result from an eligible one."}
+  ]},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "src/utils/auth.tsx signIn", "issue": "FIXED BY T1. signIn did not cache the user. The first offline or 5xx reload after a login redirected to /login.", "testID": "home-screen", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/result", "issues": ["A non-eligible result still shows the blue 'Benefício indicado' card with a star icon. Reference: app/(onboarding)/result.tsx:44-47. /analysis already uses neutral styling ('Resultado da sua análise' with an info icon)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration21_retest.py", "/app/backend/tests/seed_iter20_user.py", "/app/test_reports/pytest/pytest_iter21.xml"],
+  "action_items": [
+    "Keep T1's one-line fix in auth.tsx signIn: AsyncStorage.setItem(USER_KEY, ...).",
+    "LOW: The setUser exposed by the context (used by the profile save) does not update the cached inss_facil_user. An offline cold start would show the old name or phone. Wrap setUser so it also writes the cache.",
+    "LOW: Return elegivel or positive in /triage/latest and use neutral styling on /result when it is false.",
+    "INFO: There is a leftover user from a past run: 'TEST_Plano Temp' (test_plan_89023@teste.com). It was not created by this run and was not deleted. Remove it manually if you want."
+  ],
+  "critical_code_review_comments": [
+    "auth.tsx refresh(): logout is decided by a regex on the error message (401|invalid_token|...). This works, but it is fragile. Checking res.status would be more reliable."
+  ],
+  "updated_files": ["/app/frontend/src/utils/auth.tsx", "/app/backend/tests/test_iteration21_retest.py"],
+  "success_rate": {"backend": "100%", "frontend": "100% after T1 fix (item 1 failed before the fix)"},
+  "seed_data_creation": "Created 1 TEST_ user (test_iter20_c4fb06@example.com) and 2 TEST_tri_ triages using seed_iter20_user.py. All were deleted by id (verified 0 left). teste@inssfacil.com was only logged in and out.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run 'python backend/tests/seed_iter20_user.py seed', then pytest on test_iteration21_retest.py, then the script again with 'cleanup'. To test offline login: log in, page.route('**/api/auth/me') -> 503, then reload. The user should stay on home-screen.",
+  "rca_of_issue": "Offline session: the user cache was only written in refresh() after /auth/me succeeded, and was never written on signIn. Reproduce: log in, block /auth/me with a 503, reload, and you land on /login. Mitigation: write the cache in signIn (applied)."
+}

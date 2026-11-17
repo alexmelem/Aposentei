@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { Linking, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -28,6 +29,8 @@ export default function GovBr() {
   const router = useRouter();
   const cfg = useConfig();
   const STEPS = (cfg?.govbr_steps?.length ? cfg.govbr_steps : DEFAULT_STEPS).map((s, i) => ({ ...s, icon: ICONS[i] || "check-circle" }));
+  const [docs, setDocs] = useState<{ benefit_name: string; documents: string[] } | null>(null);
+  useEffect(() => { api<any>("/benefit-docs").then(setDocs).catch(() => {}); }, []);
   const all = STEPS.map((s, i) => `Passo ${i + 1}. ${s.title}. ${s.text}`).join(" ");
   return (
     <View style={styles.root}>
@@ -37,6 +40,20 @@ export default function GovBr() {
           <Text style={styles.introText}>Siga os passos abaixo com calma. Se precisar, peça ajuda a um familiar ou fale com um advogado.</Text>
           <ListenButton text={all} testID="govbr-listen" />
         </View>
+        {docs?.documents?.length ? (
+          <View style={styles.step} testID="govbr-docs">
+            <View style={{ flex: 1, gap: 8 }}>
+              <Text style={styles.stepTitle}>Documentos que você vai precisar{docs.benefit_name ? ` (${docs.benefit_name})` : ""}</Text>
+              {docs.documents.map((d, i) => (
+                <View key={i} style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+                  <MaterialCommunityIcons name="file-document-outline" size={24} color={colors.brandPrimary} />
+                  <Text style={[styles.stepText, { flex: 1 }]}>{d}</Text>
+                </View>
+              ))}
+              <PrimaryButton testID="govbr-send-docs" title="Enviar documentos" variant="outline" onPress={() => router.push("/documents")} />
+            </View>
+          </View>
+        ) : null}
         <PrimaryButton testID="govbr-go-account" title="Cadastrar minha conta gov.br no app" variant="secondary" onPress={() => router.push("/govbr-account")}
           icon={<MaterialCommunityIcons name="account-lock" size={24} color={colors.onBrandSecondary} />} />
         {STEPS.map((s, i) => (

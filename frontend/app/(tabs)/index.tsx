@@ -24,7 +24,7 @@ export default function Home() {
   const [docsCount, setDocsCount] = useState(0);
   const [apptsCount, setApptsCount] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
-  const [govPending, setGovPending] = useState(false);
+  const [pending, setPending] = useState<{ key: string; title: string; text: string; route: string }[]>([]);
 
   const load = useCallback(async () => {
     setRefreshing(true);
@@ -34,9 +34,9 @@ export default function Home() {
         api<Adhesion>("/adhesion").catch(() => null),
         api<any[]>("/documents").catch(() => []),
         api<any[]>("/appointments").catch(() => []),
-        api<any>("/gov-credentials").catch(() => null),
+        api<any[]>("/pending").catch(() => []),
       ]);
-      setTriage(t); setAdhesion(a); setDocsCount(d?.length || 0); setApptsCount(ap?.length || 0); setGovPending(!!g && !g.saved);
+      setTriage(t); setAdhesion(a); setDocsCount(d?.length || 0); setApptsCount(ap?.length || 0); setPending(g || []);
     } finally { setRefreshing(false); }
   }, []);
 
@@ -60,16 +60,16 @@ export default function Home() {
 
         <AnalysisBubble hasTriage={!!triage} />
 
-        {adhesion && govPending ? (
-          <Pressable testID="home-gov-pending" style={styles.pending} onPress={() => router.push("/govbr-account")} accessibilityRole="button">
+        {pending.map((it) => (
+          <Pressable key={it.key} testID={`home-pending-${it.key}`} style={styles.pending} onPress={() => router.push(it.route as any)} accessibilityRole="button">
             <MaterialCommunityIcons name="alert-circle" size={32} color={colors.warning} />
             <View style={{ flex: 1 }}>
-              <Text style={styles.pendingTitle}>Informação pendente</Text>
-              <Text style={styles.actionSub}>Falta o seu login do Meu INSS (gov.br). Toque para informar.</Text>
+              <Text style={styles.pendingTitle}>Pendente: {it.title}</Text>
+              <Text style={styles.actionSub}>{it.text}</Text>
             </View>
             <MaterialCommunityIcons name="chevron-right" size={28} color={colors.muted} />
           </Pressable>
-        ) : null}
+        ))}
 
         {/* Big CTA voice */}
         <Pressable testID="home-voice-ask" style={styles.heroCard} onPress={() => router.push("/voice")}>
@@ -107,6 +107,12 @@ export default function Home() {
             title="Minha análise" subtitle={triage.benefit_name || "Ver resultado"}
             onPress={() => router.push("/analysis")} />
         )}
+
+        {triage?.recommended_benefit === "aposentadoria_tempo" ? (
+          <ActionCard testID="go-cnis" icon="calculator" color={colors.brandPrimary}
+            title="Meu tempo de contribuição" subtitle="Enviar CNIS e calcular"
+            onPress={() => router.push("/cnis")} />
+        ) : null}
 
         <ActionCard testID="go-documents" icon="file-document-multiple" color={colors.brandSecondary}
           title="Enviar documentos" subtitle={`${docsCount} documento(s) enviados`}

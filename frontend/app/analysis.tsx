@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -17,6 +17,7 @@ export default function Analysis() {
   const router = useRouter();
   const [rows, setRows] = useState<any[] | null>(null);
   const [adh, setAdh] = useState<any>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
 
   useFocusEffect(useCallback(() => {
     api<any[]>("/triage/history").then(setRows).catch(() => setRows([]));
@@ -71,6 +72,23 @@ export default function Analysis() {
                 ))}
               </View>
             ) : null}
+
+            <PrimaryButton testID="analysis-new" title="Fazer nova análise" variant="secondary" onPress={() => router.push("/(onboarding)/quiz")}
+              icon={<MaterialCommunityIcons name="refresh" size={24} color={colors.onBrandSecondary} />} />
+            {rows.length > 1 ? null : <Text style={styles.hint}>Ao fazer uma nova análise, esta continua salva.</Text>}
+
+            {rows.length > 1 ? (
+              <View style={styles.card} testID="analysis-history">
+                <Text style={styles.h}>Análises anteriores</Text>
+                {rows.slice(1).map((r: any) => (
+                  <Pressable key={r.triage_id} style={styles.qa} testID={`analysis-history-${r.triage_id}`} onPress={() => setOpenId(openId === r.triage_id ? null : r.triage_id)} accessibilityRole="button">
+                    <Text style={styles.q}>{new Date(r.created_at).toLocaleDateString("pt-BR")} · {openId === r.triage_id ? "toque para fechar" : "toque para ver"}</Text>
+                    <Text style={styles.a}>{r.benefit_name || "Precisamos de mais informações"}</Text>
+                    {openId === r.triage_id && r.ai_explanation ? <Text style={styles.text}>{r.ai_explanation}</Text> : null}
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
           </>
         )}
       </ScrollView>
@@ -84,6 +102,7 @@ const styles = StyleSheet.create({
   resultLabel: { color: colors.brandTertiary, fontSize: fontSize.base, fontWeight: "700", textAlign: "center" },
   resultTitle: { color: colors.onBrandPrimary, fontSize: fontSize.xl, fontWeight: "900", textAlign: "center" },
   date: { color: colors.brandTertiary, fontSize: fontSize.sm },
+  hint: { color: colors.muted, fontSize: fontSize.sm, textAlign: "center" },
   card: { padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, gap: spacing.sm, alignItems: "flex-start" },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   text: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },

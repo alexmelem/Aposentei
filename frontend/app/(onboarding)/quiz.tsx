@@ -120,18 +120,6 @@ export default function Quiz() {
               <Text style={styles.body}>{step.explicacao}</Text>
               <ListenButton text={`${step.benefit_name}. ${step.explicacao}`} autoPlay testID="quiz-result-listen" />
             </View>
-            {step.documentos?.length ? (
-              <View style={styles.card}>
-                <Text style={styles.cardTitle}>Documentos que você vai precisar</Text>
-                {step.documentos.map((d, i) => <View key={i} style={styles.row}><MaterialCommunityIcons name="file-document-outline" size={24} color={colors.brandSecondary} /><Text style={styles.rowText}>{d}</Text></View>)}
-              </View>
-            ) : null}
-            {step.proximos_passos?.length ? (
-              <View style={styles.card}>
-                <Text style={styles.cardTitle}>Próximos passos</Text>
-                {step.proximos_passos.map((p, i) => <Text key={i} style={styles.rowText}>{i + 1}. {p}</Text>)}
-              </View>
-            ) : null}
             <Text style={styles.note}>É uma orientação. Quem decide é o INSS. Nossa equipe revisa suas respostas em até 2 dias úteis.</Text>
             <PlanChooser />
           </View>

@@ -1,0 +1,26 @@
+{
+  "summary": "Frontend tested at 390x844 via Playwright on the public URL. Result: 4/4 requested flows passed. (1) /result for teste@inssfacil.com shows result-benefit, a short AI text (~106 words) with no 'Documentos que você vai precisar' or 'Próximos passos', plus result-ask, plan-choose-self and plan-choose-help. No document list card. (2) /govbr shows govbr-docs with the user's benefit documents, and govbr-send-docs goes to /documents. (3) BPC: a TEST_ user created via the /signup UI, with a bpc triage inserted through motor, sees home-pending-gov ('Pendente: Login do Meu INSS') and home-pending-cadunico ('Pendente: CadÚnico atualizado'). Tapping CadÚnico opens /documents?kind=cadunico with doc-kind-cadunico selected. Tapping gov opens /govbr-account. The BPC /result also has no docs section, plan-choose-self goes to /govbr, and govbr-docs lists Login do Meu INSS and CadÚnico. (4) /billing for Maria loads with no errors ('Nenhum boleto por enquanto'). The card button was not tested because there is no open installment. No real charges were made.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "billing", "issues": ["cardBusy and cardErr are single shared states. With more than one open installment, tapping 'Pagar com cartão' on one shows a spinner on every card button and shows the error under every installment (billing.tsx:37-38, 82-83). Key them by payment_id."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/bpc_pending_iter18.py"],
+  "action_items": [
+    "Optional: key cardBusy/cardErr by asaas_payment_id in billing.tsx so the loading and error states apply only to the tapped installment."
+  ],
+  "critical_code_review_comments": [
+    "The AI output starts with a 'Resultado da análise' heading line and says that no answers were received for users whose triage answers are empty (Maria, and test users with answers:{}). This is acceptable, but it is worth confirming that real quiz triages always carry answers.",
+    "/pending logic is correct: gov is pending when (adhesion or bpc) and there are no gov_credentials; cadunico is pending when bpc and there is no cadunico document."
+  ],
+  "updated_files": ["/app/backend/tests/bpc_pending_iter18.py (new helper: insert/cleanup)"],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "100%"},
+  "seed_data_creation": "Created test_bpc_iter18@example.com (TEST_Bpc Iter18) via UI and triage tri_iter18_bpc. Both were deleted afterwards by user_id (triages 1, users 1). Maria's data was not modified.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Maria (teste@inssfacil.com) has no home pending items (she has gov credentials) and no boletos. Her benefit is Aposentadoria por Incapacidade Permanente. To reproduce the BPC flow, run: python /app/backend/tests/bpc_pending_iter18.py insert|cleanup after signing up test_bpc_iter18@example.com. Screenshot paths must be plain filenames."
+}

@@ -1,10 +1,12 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { Platform } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Linking from "expo-linking";
 import { api, clearToken, getToken, saveToken } from "./api";
 import { getSource } from "./source";
 
 const sentIds = new Set<string>();
+const USER_KEY = "inss_facil_user";
 
 export type AuthUser = {
   user_id: string;
@@ -42,14 +44,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const u = await api<AuthUser>("/auth/me");
       setUser(u);
-    } catch {
-      await clearToken();
-      setUser(null);
+      AsyncStorage.setItem(USER_KEY, JSON.stringify(u)).catch(() => {});
+    } catch (e: any) {
+      // Só sai da conta se o servidor disser que a sessão não vale mais (401); falha de internet usa os dados guardados.
+      if (/401|invalid_token|missing_token|expired|revoked|user_not_found/i.test(String(e?.message || ""))) { await clearToken(); AsyncStorage.removeItem(USER_KEY).catch(() => {}); setUser(null); }
+      else { const c = await AsyncStorage.getItem(USER_KEY).catch(() => null); if (c) setUser(JSON.parse(c)); }
     } finally { setLoading(false); }
   }, []);
 
   const signIn = useCallback(async (token: string, u: AuthUser) => {
     await saveToken(token);
+    AsyncStorage.setItem(USER_KEY, JSON.stringify(u)).catch(() => {});
     setUser(u);
   }, []);
 
@@ -94,6 +99,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signOut = async () => {
     try { await api("/auth/logout", { method: "POST" }); } catch {}
     await clearToken();
+    AsyncStorage.removeItem(USER_KEY).catch(() => {});
     setUser(null);
   };
 
