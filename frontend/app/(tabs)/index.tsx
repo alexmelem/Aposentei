@@ -114,6 +114,10 @@ export default function Home() {
             onPress={() => router.push("/cnis")} />
         ) : null}
 
+        <ActionCard testID="go-referral" icon="gift" color={colors.brandPrimary}
+          title="Indique e ganhe" subtitle="Desconto para você e seu amigo"
+          onPress={() => router.push("/referral")} />
+
         <ActionCard testID="go-documents" icon="file-document-multiple" color={colors.brandSecondary}
           title="Enviar documentos" subtitle={`${docsCount} documento(s) enviados`}
           onPress={() => router.push("/documents")} />

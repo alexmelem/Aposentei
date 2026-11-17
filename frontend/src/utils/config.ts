@@ -11,6 +11,7 @@ export type AppConfig = {
   card_interest_pct?: number;
   price_cnis_support?: number;
   retro_pct?: number;
+  referral_bonus?: number;
   price_maternity?: number;
   maternity_installments?: number;
   installments: number;

@@ -87,6 +87,8 @@ export default function Profile() {
         <PrimaryButton testID="profile-save" title="Salvar meus dados" onPress={saveProfile} loading={saving} />
       </View>
 
+      <PrimaryButton testID="profile-referral" title="Indique e ganhe desconto" variant="outline" onPress={() => router.push("/referral")}
+        icon={<MaterialCommunityIcons name="gift" size={24} color={colors.brandPrimary} />} />
       <PrivacyLink testID="profile-privacy" />
       <PrimaryButton testID="logout-button" title="Sair da conta" variant="danger" onPress={signOut}
         icon={<MaterialCommunityIcons name="logout" size={24} color="#FFFFFF" />} />

@@ -19,6 +19,7 @@ export default function SignupScreen() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [refCode, setRefCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -29,7 +30,7 @@ export default function SignupScreen() {
     setLoading(true);
     try {
       const res = await api<{ session_token: string; user: any }>("/auth/signup", {
-        method: "POST", body: JSON.stringify({ name: name.trim(), email: email.trim().toLowerCase(), password, source: await getSource() }),
+        method: "POST", body: JSON.stringify({ name: name.trim(), email: email.trim().toLowerCase(), password, source: await getSource(), referral_code: refCode.trim() || undefined }),
       });
       await signIn(res.session_token, res.user);
       clearSource();
@@ -55,6 +56,7 @@ export default function SignupScreen() {
         <View style={styles.field}><Text style={styles.label}>Senha (6+ letras)</Text>
           <PasswordInput testID="signup-password" style={styles.input} value={password} onChangeText={setPassword} placeholder="Sua senha" placeholderTextColor={colors.muted} /></View>
         {error ? <Text style={styles.error} testID="signup-error">{error}</Text> : null}
+        <TextInput testID="signup-referral" style={styles.input} value={refCode} onChangeText={(v) => setRefCode(v.toUpperCase())} autoCapitalize="characters" placeholder="Código de indicação (opcional)" placeholderTextColor={colors.muted} />
         <PrimaryButton testID="signup-submit" title="Criar conta" onPress={submit} loading={loading} />
         <PrivacyLink testID="signup-privacy" prefix="Ao criar a conta, você concorda com a nossa " />
       </ScrollView>

@@ -65,9 +65,10 @@ export default function AdminHome() {
   // Limpa os dados no mesmo render da troca de aba, para a lista nova nunca receber linhas da aba anterior.
   const selectTab = (t: Tab) => { if (t !== tab) { setData([]); setLoading(true); } setTab(t); };
 
-  const exportTasks = async () => {
-    try { const r = await api<any>("/admin/tasks/export-link", { method: "POST" }); Linking.openURL(`${API_URL}${r.url}`); } catch {}
+  const exportCsv = async (kind: "tasks" | "clients") => {
+    try { const r = await api<any>(`/admin/${kind}/export-link`, { method: "POST" }); Linking.openURL(`${API_URL}${r.url}`); } catch {}
   };
+  const exportTasks = () => exportCsv("tasks");
   const finishTask = async (id: string) => {
     try { await api(`/admin/tasks/${encodeURIComponent(id)}/done`, { method: "POST" }); setData((d) => d.filter((x) => x.task_id !== id)); } catch {}
   };
@@ -190,6 +191,9 @@ export default function AdminHome() {
             </Pressable>
           ) : tab === "clientes" ? (
             <View style={{ gap: spacing.sm }}>
+              <Pressable testID="admin-clients-export" style={styles.addBtn} onPress={() => exportCsv("clients")} accessibilityRole="button">
+                <MaterialCommunityIcons name="microsoft-excel" size={26} color={colors.onBrandSecondary} /><Text style={styles.addText}>Exportar planilha de clientes</Text>
+              </Pressable>
               <Text style={styles.sub} testID="admin-clients-count">{data.length} clientes ativos · pago {money(data.reduce((a, c) => a + (c.paid || 0), 0))} · em atraso {money(data.reduce((a, c) => a + (c.overdue || 0), 0))}</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }}>
                 {CFILTERS.map((f) => (

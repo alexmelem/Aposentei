@@ -1,0 +1,44 @@
+{
+  "summary": "Iteration 32: Indicação Premiada and the active-clients spreadsheet. Backend: 23/23 pytest passed. Covered: GET /referral (6-char code that stays the same, link /api/conheca?ref=CODE, credit, bonus 100, can_apply, referred), signup with referral_code (an invalid code is silently ignored), and the reward on POST /adhesion (A and B each get referral_credit=100, one notification each, A's friends list shows the friend). Repeating the adhesion or upgrading does not pay the bonus twice. /referral/apply returns codigo_invalido for an unknown or own code, ja_contratou, 200 then 409 ja_indicado, and 401 without auth. _make_charge was run in-process with _asaas_on mocked off: 300->200 with credit 0; 50->5 with 55 left; 'multa' not reduced; a 5.00 charge not touched. clients.csv and tasks.csv: 200, BOM, exact headers, row count matches /admin/clients, reuse 403, swapped kind 403 both ways, client 403. referral_bonus=-1 returns 400 and the value stays 100. Frontend at 375x667: the go-referral and profile-referral shortcuts open /referral, which shows the hero, code, share button and credit card. The apply box handles empty, own and invalid codes and turns input to upper case. Signup with signup-referral sets referred_by, and that user sees referral-referred instead of the apply box. The admin-clients-export button opens a new tab with the download, admin-tasks-export is still there, and cfg-referral-bonus shows 100. NEW BUG found by code review and reproduced in-process: the referral discount is taken back by later billing.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/admin/clients/{id}/cobrar (admin_bill_plan) + _make_charge", "issue": "Referral discount is taken back. admin_bill_plan works out billed = sum(payment values), and those values already have the discount removed, so due = price - billed is still > 0 after billing. Reproduced (tests/iter32_clawback_inproc.py, Asaas mocked off): with price 1200 and credit 100, the 1st /cobrar makes 12 parcels totaling 1100. The 2nd /cobrar is ACCEPTED and makes 12 more parcels totaling 100 (total 1200), so the discount is gone. The same thing happens on a plan upgrade (the extra charge includes the discounted 100), and an admin double-click/retry creates duplicate small boletos. _bill_lock(user,'plano') does not stop this because payments have kind 'parcela', not 'plano'.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "_make_charge", "issue": "Credit is subtracted BEFORE the Asaas POST /payments. If Asaas fails, or the loop in admin_bill_plan fails partway (rows are saved only after the loop), the credit is lost with no charge saved. Nothing gives the credit back if a charge is cancelled."},
+      {"endpoint": "POST /api/referral/apply", "issue": "Circular referral is allowed: B signed up with A's code, then A (no plan yet) applied B's code and got 200. When both sign up for a plan, each gets 2x the bonus. Block it when ref.referred_by == current user."},
+      {"endpoint": "POST /api/referral/apply", "issue": "Own code and unknown code both return codigo_invalido, so the UI says 'Código não encontrado.' when the user types their own code. A separate code such as 'proprio_codigo' would be clearer."},
+      {"endpoint": "POST /api/auth/signup", "issue": "An invalid referral_code is silently ignored. The user believes the code was applied but gets no discount."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Admin export", "issue": "exportCsv has an empty catch {}, so a failed export-link call gives the user no feedback.", "affected_testIDs": ["admin-clients-export", "admin-tasks-export"]},
+      {"flow": "Share on web", "issue": "Share.share errors are swallowed. On desktop web without navigator.share, tapping referral-share does nothing. Consider copying the code/link to the clipboard as a fallback.", "affected_testIDs": ["referral-share"]}
+    ],
+    "design_issues": [
+      {"screen": "(auth)/signup", "issues": ["signup-referral has no label Text, while the other fields have one ('Seu nome', 'E-mail', 'Senha'). It is also placed AFTER signup-error, so an error appears between the password and code fields. Wrap it in styles.field with a label such as 'Código de indicação (opcional)'.", "The /api/conheca?ref=CODE link does not fill in the code at signup; the user has to type it."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration32_referral_clients_export.py", "/app/backend/tests/iter32_clawback_inproc.py", "/app/backend/tests/iter32_ui_seed.py", "/app/test_reports/pytest/pytest_iter32.xml"],
+  "action_items": [
+    "HIGH: Fix the discount being taken back in admin_bill_plan. Store the discount on each row (e.g. row['referral_discount']=use in _make_charge) and count it in billed (billed = sum(value + referral_discount)). Also use it in the upgrade/extra calculation. Re-run tests/iter32_clawback_inproc.py: the 2nd /cobrar should return 409 ja_cobrado.",
+    "Subtract the credit only after the Asaas charge succeeds, or give it back on exception and for rows not saved in admin_bill_plan.",
+    "Block circular referrals in /referral/apply (and in signup if needed): reject when the referrer's referred_by is the current user.",
+    "Optional UX: a separate error for own code; tell the user at signup when the code is invalid; add a label to signup-referral and move it above signup-error; fill in the code from ?ref; show an error toast in exportCsv; add a clipboard fallback for Share on web."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 4868 lines and should be split into routers (referral, billing, admin export).",
+    "_reward_referral sets referral_rewarded before reading the bonus. If bonus is 0 at that moment, the friend is marked rewarded forever and never gets the bonus, even after the bonus is raised again. That may be intended.",
+    "_consume_export accepts kind None only for tasks (old links), which is correct. _csv quotes every cell, but cells starting with '=', '+', '-' or '@' (names, notes) are not escaped against CSV formula injection when opened in Excel."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration32_referral_clients_export.py", "/app/backend/tests/iter32_clawback_inproc.py", "/app/backend/tests/iter32_ui_seed.py"],
+  "success_rate": {"backend": "23/23 pytest passed (100%); 1 HIGH bug found by in-process repro", "frontend": "100% of tested flows work; minor UX issues"},
+  "seed_data_creation": "Only TEST_Iter32* users were created (API + 1 UI signup). All were deleted through the owner DELETE /admin/clients/{id}, together with their notifications and referrals by friend_id. In-process users/adhesions/cases/billings were deleted by user_id. referral_bonus left at 100. teste@inssfacil.com was not touched. No real Asaas charges were made.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Asaas is ON (production). Test _make_charge and admin_bill_plan only in-process with mock.patch.object(server,'_asaas_on',return_value=False) and run all motor calls in one asyncio.run (see the charges fixture). Run pytest with -n 0. tests/iter32_clawback_inproc.py prints '2nd billing ACCEPTED' while the bug is present; after the fix it should print 'blocked: 409 ja_cobrado'.",
+  "rca_of_issue": "Discount taken back: admin_bill_plan's due = price(after debit pct) - sum(existing payment values). _make_charge lowers the row value by the referral credit but does not record that amount anywhere billed is counted, so the discounted amount looks unbilled and is charged again on the next /cobrar or upgrade."
+}

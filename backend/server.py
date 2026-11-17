@@ -174,6 +174,7 @@ class SignupIn(BaseModel):
     password: str = Field(min_length=6)
     name: str
     source: Optional[str] = None
+    referral_code: Optional[str] = None
 
 
 def _clean_source(v: Optional[str]) -> Optional[str]:
@@ -368,6 +369,10 @@ async def signup(body: SignupIn):
         "source": _clean_source(body.source) or "direto",
         "created_at": now_utc(),
     }
+    if body.referral_code:
+        ref = await db.users.find_one({"referral_code": body.referral_code.strip().upper()}, {"_id": 0, "user_id": 1})
+        if ref:
+            user["referred_by"] = ref["user_id"]
     await db.users.insert_one(user)
     _emit_bg("client.created", {"user_id": user_id, "name": user["name"], "email": user["email"], "source": user["source"]})
     token = make_jwt(user_id)
@@ -1955,8 +1960,24 @@ async def _asaas_customer(u: dict) -> str:
 
 
 async def _make_charge(u: dict, customer_id: Optional[str], kind: str, number: int, value: float, due: str, desc: str, base: str) -> dict:
+    used = 0.0
+    if kind == "parcela" and value > 5:
+        fresh = await db.users.find_one({"user_id": u["user_id"]}, {"_id": 0, "referral_credit": 1})
+        credit = float((fresh or {}).get("referral_credit") or 0)
+        use = round(min(credit, value - 5), 2)  # Asaas: cobrança mínima de R$ 5
+        if use > 0:
+            r = await db.users.update_one({"user_id": u["user_id"], "referral_credit": {"$gte": use}}, {"$inc": {"referral_credit": -use}})
+            if r.modified_count:
+                value = round(value - use, 2)
+                used = use
+                desc = f"{desc} (desconto indicação {_brl(use)})"
     if customer_id:
-        p = await _asaas("POST", "/payments", {"customer": customer_id, "billingType": "BOLETO", "value": value, "dueDate": due, "description": desc, "externalReference": u["user_id"]})
+        try:
+            p = await _asaas("POST", "/payments", {"customer": customer_id, "billingType": "BOLETO", "value": value, "dueDate": due, "description": desc, "externalReference": u["user_id"]})
+        except Exception:
+            if used:
+                await db.users.update_one({"user_id": u["user_id"]}, {"$inc": {"referral_credit": used}})
+            raise
         row = _payment_row(p)
         with suppress(Exception):
             row["digitable_line"] = (await _asaas("GET", f"/payments/{p['id']}/identificationField")).get("identificationField")
@@ -1967,6 +1988,8 @@ async def _make_charge(u: dict, customer_id: Optional[str], kind: str, number: i
                "digitable_line": f"{digits[:5]}.{digits[5:10]} {digits[10:15]}.{digits[15:21]} {digits[21:26]}.{digits[26:32]} {digits[32]} {digits[33:47]}"}
         row["bank_slip_url"] = f"{base}/api/billing/slip/{pid}?s={_slip_sig(pid)}"
     row.update({"kind": kind, "installment_number": number, "description": desc, "value": round(value, 2)})
+    if used:
+        row["referral_discount"] = used
     return row
 
 
@@ -2008,7 +2031,7 @@ async def admin_bill_plan(user_id: str, req: Request, admin=Depends(require_admi
     await _bill_lock(user_id, "plano")
     try:
         b = await db.billings.find_one({"user_id": user_id}, {"_id": 0}) or {}
-        billed = round(sum(float(p.get("value") or 0) for p in b.get("payments", [])), 2)
+        billed = round(sum(float(p.get("value") or 0) + float(p.get("referral_discount") or 0) for p in b.get("payments", []) if p.get("kind") in (None, "parcela")), 2)
         price = float(adh.get("price") or 0)
         dbt = await db.debit_auth.find_one({"user_id": user_id}, {"_id": 0, "method": 1, "status": 1})
         pct = float((await _get_config()).get("debit_discount_pct") or 0) if dbt and dbt.get("method") == "prevsempre" and dbt.get("status") != "recusado" else 0
@@ -2456,7 +2479,8 @@ DEFAULT_CONFIG = {
     "card_max_installments": 3,
     "card_interest_pct": 2.99,  # juros ao mês repassados no cartão parcelado (2x ou 3x)
     "price_cnis_support": 100,
-    "retro_pct": 10,  # Apoio Jurídico: % sobre o valor retroativo (INSS ou Justiça)
+    "retro_pct": 10,
+    "referral_bonus": 100,  # Indicação Premiada: R$ de desconto para quem indica e para o amigo  # Apoio Jurídico: % sobre o valor retroativo (INSS ou Justiça)
     "play_store_url": "",
     "app_store_url": "",
     "company_cnpj": "29.242.165/0001-51",
@@ -2568,29 +2592,32 @@ async def landing_page(req: Request):
         order.reverse()
     for _, url, label in order:
         if url:
-            btns.append(f"<a class='btn p' href='{_esc(url)}'>{label}</a>")
-    if not btns:
-        btns.append("<div class='btn s' style='cursor:default'>Em breve na Google Play e na App Store</div>")
-    btns.append(f"<a class='btn {'s' if play or ios else 'p'}' href='{base}/'>Usar agora pelo navegador</a>")
-    retro = float(cfg.get("retro_pct", 10) or 0)
-    feats = [
-        ("Descubra seu direito em minutos", "Perguntas simples de Sim ou Não (ou fale por voz) e a nossa inteligência artificial indica o benefício certo: auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte, salário-maternidade e aposentadorias."),
-        ("Calcule sua aposentadoria pelo CNIS", "Veja seu tempo de contribuição, o tempo especial pela sua profissão e a regra mais próxima. No dia em que você completar a regra, o app te avisa. Não consegue emitir o CNIS? Nossa equipe emite para você."),
-        ("Documentos sem complicação", "Um espaço para cada documento, com explicação de como conseguir. A IA confere tudo e já preenche a procuração e o contrato."),
-        ("Você escolhe como quer ser ajudado", f"<b>Faça você mesmo</b> com o Apoio do App, ou <b>Quero ajuda</b> com o Apoio Jurídico: um advogado conveniado cuida do seu caso, do recurso até a Justiça, com reunião por vídeo.<br><small class='muted'>No Apoio Jurídico, além do valor do plano, há {retro:g}% sobre o valor retroativo (atrasados) recebido, no INSS ou na Justiça.</small>"),
-        ("Acompanhe tudo em tempo real", "Avisos no app e por e-mail sobre perícia marcada, avaliação social, pedidos de documento e o resultado do benefício."),
-        ("Pague do seu jeito", "Boleto, PIX, cartão à vista com 10% de desconto, cartão em até 3x ou desconto automático no benefício."),
-        ("Assine pelo celular", "Procuração e contrato assinados com uma selfie, sem sair de casa."),
-        ("Seus dados protegidos", "Login do Meu INSS guardado com criptografia, usado só para o seu pedido e nunca repassado a terceiros. Você pode apagar quando quiser."),
-        ("Atendimento humano sempre por perto", "Botão “Preciso de ajuda” e atendimento por voz para tirar qualquer dúvida."),
-    ]
-    cards = "".join(f"<div class='card'><h2 style='margin-top:0'>{t}</h2><p>{d}</p></div>" for t, d in feats)
-    return _page("INSS Fácil — Seu direito, simples", f"""<div class='hero'><div class='w' style='padding:0'>
-<h1>INSS Fácil — Seu direito, simples</h1><p style='font-size:20px'>Peça seu benefício no INSS pelo celular, no seu ritmo, com apoio de verdade — e <b>só pague se o benefício for concedido</b>.</p>
-{''.join(btns)}</div></div><div class='w'>{cards}
-<div class='card' style='text-align:center'><p><b>✔ Só paga se o benefício sair · ✔ Linguagem simples · ✔ Equipe e advogados conveniados · ✔ Proteção total dos seus dados (LGPD)</b></p></div>
-<h2 style='text-align:center'>Dê o primeiro passo para garantir o seu direito</h2>{''.join(btns)}
-<p class='muted' style='text-align:center'><a href='{base}/api/privacidade'>Política de Privacidade</a> · {_esc(_empresa(cfg))} — CNPJ {_esc(cfg.get('company_cnpj') or '29.242.165/0001-51')}</p></div>""")
+            btns.append((f"<a class='btn p' href='{_esc(url)}'>{label}</a>", f"<a class='btn p' href='{_esc(url)}'>{label}</a>"))
+    web = f"{base}/"
+    btns.append((f"<a class='btn {'s' if btns else 'p'}' href='{web}'>{'Usar pelo navegador' if btns else 'Fazer minha triagem grátis'}</a>",
+                 f"<a class='btn {'o' if btns else 'p'}' href='{web}'>{'Usar pelo navegador' if btns else 'Fazer minha triagem grátis'}</a>"))
+    ref = re.sub(r"[^A-Z0-9]", "", (req.query_params.get("ref") or "").upper())[:8]
+    ref_html = (f"<div class='ref'>🎁 Você foi indicado! Ao criar a conta, use o código <b>{ref}</b> e ganhe desconto.</div>" if ref else "")
+    wa = re.sub(r"\D", "", cfg.get("whatsapp_number") or "5591988065060")
+    wa_label = f"({wa[2:4]}) {wa[4:9]}-{wa[9:]}" if len(wa) == 13 else wa
+    from urllib.parse import quote as _q
+    wa_url = f"https://wa.me/{wa}?text=" + _q("Olá! Vi a página do INSS Fácil e quero saber se tenho direito a um benefício.")
+    global _LANDING_TPL
+    if _LANDING_TPL is None:
+        _LANDING_TPL = (ROOT_DIR / "landing_template.html").read_text(encoding="utf-8")
+    html = (_LANDING_TPL.replace("{{REF}}", ref_html)
+            .replace("{{BTNS_HERO}}", "".join(h for h, _ in btns))
+            .replace("{{BTNS_FINAL}}", "".join(f for _, f in btns))
+            .replace("{{WA_URL}}", _esc(wa_url)).replace("{{WA_LABEL}}", wa_label)
+            .replace("{{RETRO}}", f"{float(cfg.get('retro_pct', 10) or 0):g}")
+            .replace("{{EMPRESA}}", _esc(_empresa(cfg)))
+            .replace("{{CNPJ}}", _esc(cfg.get("company_cnpj") or "29.242.165/0001-51"))
+            .replace("{{BASE}}", base))
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse(html)
+
+
+_LANDING_TPL: Optional[str] = None
 
 
 @api.get("/config")
@@ -2614,7 +2641,7 @@ async def admin_update_config(body: dict, admin=Depends(require_admin)):
                 raise HTTPException(status_code=400, detail="link_invalido")
     if "ai_provider" in allowed and allowed["ai_provider"] not in ("claude", "gpt"):
         raise HTTPException(status_code=400, detail="ai_provider_invalido")
-    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("card_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60), ("card_max_installments", 1, 3), ("card_interest_pct", 0, 20), ("price_cnis_support", 5, 100_000), ("retro_pct", 0, 30)):
+    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("card_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60), ("card_max_installments", 1, 3), ("card_interest_pct", 0, 20), ("price_cnis_support", 5, 100_000), ("retro_pct", 0, 30), ("referral_bonus", 0, 10_000)):
         if k in allowed:
             try:
                 allowed[k] = round(float(str(allowed[k]).replace(",", ".")), 2) if k not in ("installments", "card_max_installments") else int(allowed[k])
@@ -2990,18 +3017,82 @@ async def admin_bill_retro(user_id: str, body: RetroIn, req: Request, admin=Depe
     return {"value": value, "payment_id": row["asaas_payment_id"]}
 
 
-@api.post("/admin/tasks/export-link")
-async def admin_tasks_export_link(admin=Depends(require_admin)):
-    """Link de uso único (5 min) para baixar a planilha de tarefas sem expor o token de login."""
+# ---------------------------------------------------------------- Indicação Premiada
+async def _reward_referral(user_id: str):
+    """Amigo indicado contratou um plano: os dois ganham o desconto (uma vez por amigo)."""
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    if not u or not u.get("referred_by") or u.get("referral_rewarded"):
+        return
+    r = await db.users.update_one({"user_id": user_id, "referral_rewarded": None}, {"$set": {"referral_rewarded": now_utc()}})
+    if not r.modified_count:
+        return
+    bonus = float((await _get_config()).get("referral_bonus") or 0)
+    if bonus <= 0:
+        return
+    for uid in (u["referred_by"], user_id):
+        await db.users.update_one({"user_id": uid}, {"$inc": {"referral_credit": bonus}})
+    await db.referrals.insert_one({"referrer_id": u["referred_by"], "friend_id": user_id, "friend_name": u.get("name"), "bonus": bonus, "at": now_utc()})
+    await _notify(u["referred_by"], "🎁 Você ganhou um desconto!", f"{(u.get('name') or 'Seu amigo').split(' ')[0]} contratou um plano com a sua indicação. Você ganhou {_brl(bonus)} de desconto nas suas próximas parcelas.", "billing")
+    await _notify(user_id, "🎁 Desconto de indicação", f"Você ganhou {_brl(bonus)} de desconto nas suas parcelas por ter sido indicado(a).", "billing")
+
+
+async def _my_code(user_id: str) -> str:
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "referral_code": 1})
+    if u and u.get("referral_code"):
+        return u["referral_code"]
+    from pymongo.errors import DuplicateKeyError
+    while True:
+        code = "".join(pysecrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
+        try:
+            await db.users.update_one({"user_id": user_id}, {"$set": {"referral_code": code}})
+            return code
+        except DuplicateKeyError:
+            continue
+
+
+@api.get("/referral")
+async def referral_info(req: Request, user=Depends(get_user)):
+    code = await _my_code(user["user_id"])
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "referral_credit": 1, "referred_by": 1})
+    friends = await db.referrals.find({"referrer_id": user["user_id"]}, {"_id": 0, "friend_name": 1, "bonus": 1, "at": 1}).sort("at", DESCENDING).to_list(100)
+    has_plan = bool(await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 1}))
+    bonus = float((await _get_config()).get("referral_bonus") or 0)
+    return {"code": code, "link": f"{_public_base(req)}/api/conheca?ref={code}", "credit": round(float(u.get("referral_credit") or 0), 2), "bonus": bonus,
+            "friends": [{"name": (f.get("friend_name") or "Amigo").split(" ")[0], "bonus": f["bonus"], "at": f["at"]} for f in friends],
+            "can_apply": not u.get("referred_by") and not has_plan, "referred": bool(u.get("referred_by"))}
+
+
+class ReferralApplyIn(BaseModel):
+    code: str
+
+
+@api.post("/referral/apply")
+async def referral_apply(body: ReferralApplyIn, user=Depends(get_user)):
+    """Cliente que ainda não contratou informa o código de quem indicou."""
+    code = body.code.strip().upper()
+    ref = await db.users.find_one({"referral_code": code}, {"_id": 0, "user_id": 1})
+    if not ref:
+        raise HTTPException(status_code=400, detail="codigo_invalido")
+    if ref["user_id"] == user["user_id"]:
+        raise HTTPException(status_code=400, detail="codigo_proprio")
+    if await db.users.find_one({"user_id": ref["user_id"], "referred_by": user["user_id"]}, {"_id": 1}):
+        raise HTTPException(status_code=400, detail="indicacao_circular")
+    if await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 1}):
+        raise HTTPException(status_code=400, detail="ja_contratou")
+    r = await db.users.update_one({"user_id": user["user_id"], "referred_by": None}, {"$set": {"referred_by": ref["user_id"]}})
+    if not r.modified_count:
+        raise HTTPException(status_code=409, detail="ja_indicado")
+    return {"ok": True}
+
+
+async def _export_link(admin: dict, kind: str) -> dict:
     k = uuid.uuid4().hex
-    await db.export_links.insert_one({"key": k, "by": admin["email"], "expires_at": now_utc() + timedelta(minutes=5)})
-    return {"url": f"/api/admin/tasks.csv?k={k}"}
+    await db.export_links.insert_one({"key": k, "by": admin["email"], "kind": kind, "expires_at": now_utc() + timedelta(minutes=5)})
+    return {"url": f"/api/admin/{kind}.csv?k={k}"}
 
 
-@api.get("/admin/tasks.csv")
-async def admin_tasks_csv(k: str):
-    from fastapi.responses import Response
-    link = await db.export_links.find_one_and_delete({"key": k})
+async def _consume_export(k: str, kind: str) -> dict:
+    link = await db.export_links.find_one_and_delete({"key": k, "kind": {"$in": [kind, None]} if kind == "tasks" else kind})
     exp = (link or {}).get("expires_at")
     if exp and exp.tzinfo is None:
         exp = exp.replace(tzinfo=timezone.utc)
@@ -3010,16 +3101,52 @@ async def admin_tasks_csv(k: str):
     admin = await db.users.find_one({"email": link["by"], "role": "admin"}, {"_id": 0})
     if not admin:
         raise HTTPException(status_code=403, detail="forbidden")
-    rows = await admin_tasks(admin)
+    return admin
+
+
+def _csv(lines: list, name: str):
+    from fastapi.responses import Response
     def cell(v):
         v = str(v if v is not None else "").replace('"', '""')
         return f'"{v}"'
-    lines = ["Nº;Tarefa;Cliente;Desde;Detalhe;ID do cliente"]
+    body = "\r\n".join(";".join(cell(x) for x in row) for row in lines)
+    fname = f"{name}_{datetime.now(TZ).strftime('%Y-%m-%d')}.csv"
+    return Response("\ufeff" + body, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+@api.post("/admin/clients/export-link")
+async def admin_clients_export_link(admin=Depends(require_admin)):
+    return await _export_link(admin, "clients")
+
+
+@api.get("/admin/clients.csv")
+async def admin_clients_csv(k: str):
+    admin = await _consume_export(k, "clients")
+    rows = await admin_clients(admin)
+    fmt = lambda v: f"{float(v or 0):.2f}".replace(".", ",")
+    lines = [["Nome", "E-mail", "CPF", "Telefone", "Benefício", "Plano", "Situação", "Valor pago (R$)", "Em atraso (R$)", "Documentos", "Origem", "ID"]]
+    for c in rows:
+        plano = ("Apoio Jurídico" if c["adhesion"]["with_lawyer"] else "Apoio do App") if c.get("adhesion") else "Sem plano"
+        lines.append([c.get("name"), c.get("email"), c.get("cpf"), c.get("phone") or c.get("whatsapp"), c.get("benefit_name"), plano,
+                      "Rescindido" if c.get("rescinded") else c.get("case_label"), fmt(c.get("paid")), fmt(c.get("overdue")), c.get("documents"), c.get("source"), c.get("user_id")])
+    return _csv(lines, "clientes_ativos")
+
+
+@api.post("/admin/tasks/export-link")
+async def admin_tasks_export_link(admin=Depends(require_admin)):
+    """Link de uso único (5 min) para baixar a planilha de tarefas sem expor o token de login."""
+    return await _export_link(admin, "tasks")
+
+
+@api.get("/admin/tasks.csv")
+async def admin_tasks_csv(k: str):
+    admin = await _consume_export(k, "tasks")
+    rows = await admin_tasks(admin)
+    lines = [["Nº", "Tarefa", "Cliente", "Desde", "Detalhe", "ID do cliente"]]
     for i, t in enumerate(rows, 1):
         at = t["at"].astimezone(TZ).strftime("%d/%m/%Y %H:%M") if isinstance(t["at"], datetime) else ""
-        lines.append(";".join(cell(x) for x in (i, t["label"], t["name"], at, t["detail"], t["user_id"])))
-    fname = f"tarefas_pendentes_{datetime.now(TZ).strftime('%Y-%m-%d')}.csv"
-    return Response("\ufeff" + "\r\n".join(lines), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+        lines.append([i, t["label"], t["name"], at, t["detail"], t["user_id"]])
+    return _csv(lines, "tarefas_pendentes")
 
 
 @api.post("/admin/clients/{user_id}/restore-account")
@@ -4394,6 +4521,7 @@ async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
         "notes": body.notes,
     }
     await db.adhesions.insert_one(dict(doc))
+    await _reward_referral(user["user_id"])
     _emit_bg("adhesion.accepted", {"user_id": user["user_id"], "plan": doc["plan"], "price": price, "installments": n, "upgraded": upgraded})
     if True:
         try:
@@ -4685,9 +4813,11 @@ app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=["*"], 
 
 INDEXES: dict[str, list[IndexModel]] = {
     "rescissions": [IndexModel([("user_id", ASCENDING)], name="rescission_user", unique=True)],
+    "referrals": [IndexModel([("friend_id", ASCENDING)], name="referral_friend", unique=True)],
     "users": [
         IndexModel([("user_id", ASCENDING)], name="user_id", unique=True),
         IndexModel([("email", ASCENDING)], name="email", unique=True),
+        IndexModel([("referral_code", ASCENDING)], name="referral_code", unique=True, partialFilterExpression={"referral_code": {"$type": "string"}}),
     ],
     "user_sessions": [
         IndexModel([("session_token", ASCENDING)], name="session_token", unique=True),

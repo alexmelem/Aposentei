@@ -189,3 +189,14 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 ## Iteração 31 (Jun/2026)
 - Apoio Jurídico: + retro_pct (10%) sobre o valor retroativo (INSS ou Justiça): no contrato, nota pequena nos planos/adesão/upgrade, /api/conheca e marketing. Admin cobra na ficha (valor retroativo + confirmação), cobrança única (lock).
 - Admin: exportar planilha (CSV) das tarefas pendentes via link de uso único.
+
+## Iteração 32 (Jun/2026)
+- Indicação Premiada: código por cliente (/referral), referral_bonus R$100 para quem indica e para o amigo assim que o amigo contrata; crédito abatido nas parcelas (mínimo R$5; conta no total cobrado). Campo no cadastro e /api/conheca?ref=.
+- Admin: planilha CSV de clientes ativos (pago/em atraso) e de tarefas.
+
+## Jun/2026 — Nova Landing Page (/api/conheca)
+- Template em /app/backend/landing_template.html (cache em memória: reiniciar backend após editar).
+- Vídeo animado (6 cenas em HTML/CSS: triagem, resultado, documentos, selfie, avisos, concedido) com pausar/avançar/voltar.
+- Chamadas: "Só paga se o benefício sair" + "Descubra seu direito em 2 minutos". Público 50+ (fontes ≥19px, botões ≥56px).
+- WhatsApp 5591988065060 (config `whatsapp_number` opcional), botão flutuante + CTAs. Mantém ?ref= de indicação.
+- Revisão Play Store feita (relatório entregue ao usuário). Pendências: aviso "não é órgão do governo" dentro do app; URL web de exclusão de conta.
