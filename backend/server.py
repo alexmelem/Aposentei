@@ -2576,7 +2576,7 @@ async def privacy_page(req: Request):
 <h2>7. Seus direitos</h2><p>Você pode pedir confirmação, acesso, correção, portabilidade, informação sobre compartilhamento, revogação do consentimento e <b>exclusão dos seus dados</b>. Peça pelo app (Perfil &gt; Preciso de ajuda) ou pelo contato abaixo. Responderemos em até 15 dias.</p>
 <h2>8. Crianças</h2><p>O app é destinado a maiores de 18 anos. Dados de menores (por exemplo, filhos no salário-maternidade ou dependentes na pensão) são tratados apenas pelo responsável legal e para o pedido.</p>
 <h2>9. Contato do encarregado (DPO)</h2><p>{_esc(emp)} — CNPJ {_esc(cnpj)}<br>Responsável: {_esc(cfg.get('company_rep_name') or 'Alex Albuquerque Jorge Melem')}<br>Contato: {_esc(contato)}</p>
-<p class='muted'><a href='{base}/api/conheca'>Conheça o INSS Fácil</a></p></div>""")
+<p class='muted'><a href='{base}/api/excluir-conta'>Excluir minha conta pela internet</a> · <a href='{base}/api/conheca'>Conheça o INSS Fácil</a></p></div>""")
 
 
 @api.get("/conheca")
@@ -2586,16 +2586,14 @@ async def landing_page(req: Request):
     base = _public_base(req)
     ua = (req.headers.get("user-agent") or "").lower()
     play, ios = cfg.get("play_store_url") or "", cfg.get("app_store_url") or ""
-    btns = []
-    order = [("ios", ios, "Baixar na App Store"), ("android", play, "Baixar no Google Play")]
-    if "android" in ua:
-        order.reverse()
-    for _, url, label in order:
-        if url:
-            btns.append((f"<a class='btn p' href='{_esc(url)}'>{label}</a>", f"<a class='btn p' href='{_esc(url)}'>{label}</a>"))
     web = f"{base}/"
-    btns.append((f"<a class='btn {'s' if btns else 'p'}' href='{web}'>{'Usar pelo navegador' if btns else 'Fazer minha triagem grátis'}</a>",
-                 f"<a class='btn {'o' if btns else 'p'}' href='{web}'>{'Usar pelo navegador' if btns else 'Fazer minha triagem grátis'}</a>"))
+    # Selos das lojas sempre visíveis: enquanto o link da loja não for cadastrado no painel, levam ao app pelo navegador.
+    badges = [("android", play or web, _GPLAY_SVG, "DISPONÍVEL NO", "Google Play"), ("ios", ios or web, _APPLE_SVG, "BAIXAR NA", "App Store")]
+    if "iphone" in ua or "ipad" in ua:
+        badges.reverse()
+    store = "<div class='stores'>" + "".join(
+        f"<a class='store' href='{_esc(u)}' data-store='{k}'>{svg}<span><small>{a}</small>{b}</span></a>" for k, u, svg, a, b in badges) + "</div>"
+    btns = [(f"<a class='btn p' href='{web}'>Fazer minha análise grátis</a>{store}", f"<a class='btn p' href='{web}'>Fazer minha análise grátis</a>{store}")]
     ref = re.sub(r"[^A-Z0-9]", "", (req.query_params.get("ref") or "").upper())[:8]
     ref_html = (f"<div class='ref'>🎁 Você foi indicado! Ao criar a conta, use o código <b>{ref}</b> e ganhe desconto.</div>" if ref else "")
     wa = re.sub(r"\D", "", cfg.get("whatsapp_number") or "5591988065060")
@@ -2613,12 +2611,31 @@ async def landing_page(req: Request):
             .replace("{{EMPRESA}}", _esc(_empresa(cfg)))
             .replace("{{CNPJ}}", _esc(cfg.get("company_cnpj") or "29.242.165/0001-51"))
             .replace("{{BASE}}", base)
-            .replace("{{DEPOIMENTOS}}", await _testimonials_html()))
+            .replace("{{DEPOIMENTOS}}", await _testimonials_html())
+            .replace("{{GALLERY}}", "".join(
+                f"<figure class='shot'><div class='fr'><img src='{base}/api/landing-img/{n}.jpg' alt='Tela do app: {t}' loading='lazy' width='390' height='780'></div><figcaption>{t}<small>{d}</small></figcaption></figure>"
+                for n, t, d in _GALLERY)))
     from fastapi.responses import HTMLResponse
     return HTMLResponse(html)
 
 
 _LANDING_TPL: Optional[str] = None
+_GALLERY = [("analise", "Análise grátis", "Perguntas de Sim ou Não"), ("inicio", "Tudo em um lugar", "Seu pedido passo a passo"),
+            ("documentos", "Envie pela câmera", "Um espaço para cada documento"), ("andamento", "Acompanhe o resultado", "Avisos no app e por e-mail"),
+            ("financeiro", "Só paga se sair", "Hoje: R$ 0 para começar")]
+_LANDING_IMG_DIR = ROOT_DIR / "static" / "landing"
+
+
+@api.get("/landing-img/{name}")
+async def landing_img(name: str):
+    from fastapi.responses import FileResponse
+    if not re.fullmatch(r"[a-z]+\.jpg", name) or not (_LANDING_IMG_DIR / name).is_file():
+        raise HTTPException(status_code=404, detail="not_found")
+    return FileResponse(_LANDING_IMG_DIR / name, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
+_GPLAY_SVG = ("<svg width='30' height='32' viewBox='0 0 30 32' aria-hidden='true'><path d='M1.5.6 17 16 1.5 31.4c-.6-.3-1-1-1-1.8V2.4c0-.8.4-1.5 1-1.8z' fill='#00D7FE'/>"
+              "<path d='M22.3 10.7 17 16 1.5.6c.2-.1.5-.1.8-.1.4 0 .8.1 1.1.3z' fill='#00F076'/><path d='M22.3 21.3 3.4 31.3c-.3.2-.7.3-1.1.3-.3 0-.6 0-.8-.2L17 16z' fill='#FF3A44'/>"
+              "<path d='m28.4 14.2-6.1-3.5L17 16l5.3 5.3 6.1-3.5c1.3-.8 1.3-2.8 0-3.6z' fill='#FFD500'/></svg>")
+_APPLE_SVG = ("<svg width='28' height='32' viewBox='0 0 384 512' aria-hidden='true'><path fill='#fff' d='M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z'/></svg>")
 
 
 @api.get("/config")
@@ -2918,19 +2935,22 @@ async def request_account_deletion(body: DeleteAccountIn, req: Request, user=Dep
         raise HTTPException(status_code=400, detail="confirmacao_obrigatoria")
     if user.get("role") == "admin":
         raise HTTPException(status_code=400, detail="admin_nao_pode")
+    await _start_deletion(user, (req.headers.get("Authorization") or "").replace("Bearer ", "").strip(), "app")
+    return {"ok": True}
+
+
+async def _start_deletion(user: dict, token: str = "", via: str = "app"):
     await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"deletion_requested_at": now_utc()}})
     await db.gov_credentials.delete_one({"user_id": user["user_id"]})
     await db.user_sessions.delete_many({"user_id": user["user_id"]})
-    token = (req.headers.get("Authorization") or "").replace("Bearer ", "").strip()
     if token:
         await db.revoked_tokens.insert_one({"token": token, "at": now_utc(), "expires_at": now_utc() + timedelta(days=31)})
-    await db.audit_log.insert_one({"action": "account_deletion_requested", "user_id": user["user_id"], "at": now_utc()})
+    await db.audit_log.insert_one({"action": "account_deletion_requested", "user_id": user["user_id"], "via": via, "at": now_utc()})
     cfg = await _get_config()
     if cfg.get("notify_email"):
         with suppress(Exception):
             await send_email(to=cfg["notify_email"], subject=f"Exclusão de conta para validar — {user.get('name') or ''}",
-                             html=f"<p>{_esc(user.get('name') or '')} ({_esc(user.get('email') or '')}) excluiu a conta no app. Valide em Painel &gt; Tarefas pendentes.</p>")
-    return {"ok": True}
+                             html=f"<p>{_esc(user.get('name') or '')} ({_esc(user.get('email') or '')}) excluiu a conta {'pela página da internet' if via == 'web' else 'no app'}. Valide em Painel &gt; Tarefas pendentes.</p>")
 
 
 class ContestIn(BaseModel):
@@ -3559,7 +3579,7 @@ async def _send_upgrade_offer(user_id: str, status: str):
 
 
 @api.post("/admin/clients/{user_id}/case-update")
-async def admin_case_update(user_id: str, body: CaseUpdateIn, admin=Depends(require_admin)):
+async def admin_case_update(user_id: str, body: CaseUpdateIn, req: Request, admin=Depends(require_admin)):
     if body.status not in CASE_STATUS:
         raise HTTPException(status_code=400, detail="status_invalido")
     upd = {"user_id": user_id, "status": body.status, "updated_at": now_utc()}
@@ -3588,6 +3608,12 @@ async def admin_case_update(user_id: str, body: CaseUpdateIn, admin=Depends(requ
         if u:
             head = "Seu benefício foi aprovado!" if granted else "Resultado do seu pedido" if body.status == "indeferido" else f"Sua {what} foi marcada"
             extra = "".join(f"<p><b>{k}:</b> {_esc(v.strip())}</p>" for k, v in (("Quando", body.when or ""), ("Onde", body.place or "")) if sched and v.strip())
+            pub = PUBLIC_BASE["url"] or _public_base(req)
+            if granted and pub.startswith("https://") and not await db.testimonials.find_one({"user_id": user_id}, {"_id": 1}):
+                link = f"{pub}/api/depoimento?t={_testimonial_token(user_id)}"
+                extra += ("<div style='background:#FFF4CC;border-radius:14px;padding:18px;margin:20px 0;text-align:center'>"
+                          "<p style='font-size:19px;margin:0 0 12px'><b>⭐ Conte como foi a sua experiência</b><br>A sua história ajuda outras pessoas a buscarem o direito delas.</p>"
+                          f"<a href='{_esc(link)}' style='display:inline-block;background:#1F5FD6;color:#ffffff;text-decoration:none;font-weight:bold;font-size:19px;padding:16px 28px;border-radius:12px'>Deixar meu depoimento</a></div>")
             html = (f"<table role='presentation' width='100%'><tr><td style='padding:24px;font-family:Arial,sans-serif;color:#111318;font-size:17px'>"
                     f"<h2 style='color:#1F5FD6'>{_esc(head)}</h2><p>Olá, {_esc(u.get('name') or '')}.</p><p>{_esc(msg)}</p>{extra}"
                     "<p>Abra o app INSS Fácil para acompanhar. Nunca pedimos sua senha por e-mail.</p></td></tr></table>")
@@ -4836,18 +4862,129 @@ class TestimonialIn(BaseModel):
 
 @api.post("/testimonial")
 async def save_testimonial(body: TestimonialIn, user=Depends(get_user)):
-    if not await _granted(user["user_id"]):
-        raise HTTPException(status_code=400, detail="beneficio_nao_concedido")
     if not body.consent:
         raise HTTPException(status_code=400, detail="sem_autorizacao")
-    text = re.sub(r"\s+", " ", body.text).strip()
+    await _save_testimonial(user, body.rating, body.text)
+    return {"ok": True, "status": "pendente"}
+
+
+async def _save_testimonial(user: dict, rating: int, raw_text: str):
+    if not await _granted(user["user_id"]):
+        raise HTTPException(status_code=400, detail="beneficio_nao_concedido")
+    text = re.sub(r"\s+", " ", raw_text).strip()
     if not 20 <= len(text) <= 600:
         raise HTTPException(status_code=400, detail="texto_tamanho")
     city = "/".join(x for x in (user.get("cidade") or "", user.get("uf") or "") if x)
     doc = {"user_id": user["user_id"], "name": user.get("name") or "Cliente", "city": city, "benefit": await _benefit_label(user["user_id"]),
-           "rating": body.rating, "text": text, "status": "pendente", "consent_at": now_utc(), "updated_at": now_utc()}
+           "rating": rating, "text": text, "status": "pendente", "consent_at": now_utc(), "updated_at": now_utc()}
     await db.testimonials.update_one({"user_id": user["user_id"]}, {"$set": doc, "$setOnInsert": {"testimonial_id": f"dep_{uuid.uuid4().hex[:10]}", "created_at": now_utc()}}, upsert=True)
-    return {"ok": True, "status": "pendente"}
+
+
+def _testimonial_token(user_id: str) -> str:
+    return jwt.encode({"sub": user_id, "purpose": "testimonial", "exp": int((now_utc() + timedelta(days=60)).timestamp())}, JWT_SECRET, algorithm=JWT_ALG)
+
+
+async def _user_from_testimonial_token(t: str) -> Optional[dict]:
+    try:
+        p = jwt.decode(t, JWT_SECRET, algorithms=[JWT_ALG])
+    except Exception:
+        return None
+    if p.get("purpose") != "testimonial":
+        return None
+    return await db.users.find_one({"user_id": p.get("sub"), "deletion_requested_at": None}, {"_id": 0, "password_hash": 0})
+
+
+_WEB_FORM_CSS = ("label{display:block;font-weight:700;margin:16px 0 6px}input[type=email],input[type=password],textarea{width:100%;box-sizing:border-box;font-size:19px;padding:14px;border:2px solid #DDE3EC;border-radius:12px;font-family:inherit}"
+                 "textarea{min-height:150px}button{width:100%;border:0;cursor:pointer;font-family:inherit}.stars{display:flex;gap:8px;flex-direction:row-reverse;justify-content:flex-end}"
+                 ".stars input{display:none}.stars label{font-size:44px;color:#C9CED8;margin:0;cursor:pointer}.stars input:checked~label,.stars label:hover,.stars label:hover~label{color:#E0A800}"
+                 ".chk{display:flex;gap:12px;align-items:flex-start;font-weight:400}.chk input{width:28px;height:28px;flex-shrink:0}.err{color:#B42318;font-weight:700}.ok{color:#1E6B47;font-weight:700}")
+_EXPIRED = "<div class='w'><h1>Link expirado</h1><p>Abra o app INSS Fácil e toque em <b>Conte sua história</b> na tela inicial.</p></div>"
+
+
+def _testimonial_page(t: str, user: dict, err: str = "", text: str = "", rating: int = 5):
+    stars = "".join(f"<input type='radio' id='s{n}' name='rating' value='{n}'{' checked' if n == rating else ''}><label for='s{n}' aria-label='{n} estrelas'>★</label>" for n in range(5, 0, -1))
+    err_html = f"<p class='err'>{_esc(err)}</p>" if err else ""
+    return _page("Deixe seu depoimento — INSS Fácil", f"""<style>{_WEB_FORM_CSS}</style><div class='hero'><div class='w' style='padding:0'><h1>Seu benefício saiu! 🎉</h1>
+<p>Olá, {_esc((user.get('name') or '').split(' ')[0])}. Conte como foi: a sua história ajuda outras pessoas a buscarem o direito delas.</p></div></div>
+<div class='w'><form method='post' action='/api/depoimento' class='card'><input type='hidden' name='t' value='{_esc(t)}'>
+{err_html}<label>Sua nota</label><div class='stars'>{stars}</div>
+<label for='txt'>Seu depoimento</label><textarea id='txt' name='text' maxlength='600' required minlength='20' placeholder='Ex.: Consegui meu benefício sem sair de casa. A equipe me ajudou em tudo.'>{_esc(text)}</textarea>
+<label class='chk'><input type='checkbox' name='consent' value='1' required> Autorizo publicar este depoimento com o meu nome completo, cidade e benefício na página de divulgação do INSS Fácil. Posso pedir para retirar quando quiser.</label>
+<button class='btn p' type='submit'>Enviar depoimento</button></form></div>""")
+
+
+@api.get("/depoimento")
+async def testimonial_web(t: str = ""):
+    user = await _user_from_testimonial_token(t)
+    if not user:
+        return _page("Link expirado — INSS Fácil", _EXPIRED)
+    if not await _granted(user["user_id"]):
+        return _page("INSS Fácil", "<div class='w'><h1>Ainda não disponível</h1><p>O depoimento fica disponível depois que o benefício for concedido.</p></div>")
+    return _testimonial_page(t, user)
+
+
+@api.post("/depoimento")
+async def testimonial_web_send(t: str = Form(""), rating: str = Form("5"), text: str = Form(""), consent: str = Form("")):
+    user = await _user_from_testimonial_token(t)
+    if not user:
+        return _page("Link expirado — INSS Fácil", _EXPIRED)
+    rating = min(5, max(1, int(rating) if rating.isdigit() else 5))
+    if not consent:
+        return _testimonial_page(t, user, "Marque a autorização para publicarmos.", text, rating)
+    try:
+        await _save_testimonial(user, rating, text)
+    except HTTPException as e:
+        msg = {"texto_tamanho": "Escreva pelo menos 20 letras (até 600).", "beneficio_nao_concedido": "O depoimento fica disponível depois que o benefício for concedido."}.get(e.detail, "Não foi possível enviar.")
+        return _testimonial_page(t, user, msg, text, rating)
+    return _page("Obrigado! — INSS Fácil", "<div class='w'><h1>Obrigado! 💙</h1><div class='card'><p class='ok'>Recebemos o seu depoimento.</p><p>A equipe vai conferir e publicar na nossa página. Você acompanha e pode retirar quando quiser pelo app, em <b>Meu depoimento</b>.</p></div></div>")
+
+
+# ---------------------------------------------------------------- Exclusão de conta pela internet (exigência da Google Play)
+def _delete_page(msg: str = "", ok: bool = False):
+    err_html = f"<p class='err'>{_esc(msg)}</p>" if msg else ""
+    body = (f"<div class='card'><p class='ok'>{_esc(msg)}</p></div>" if ok else
+            f"""<form method='post' action='/api/excluir-conta' class='card'>{err_html}
+<p>Informe o e-mail e a senha da sua conta. Se você entra com Google ou Facebook, deixe a senha em branco: vamos confirmar o pedido pelo seu e-mail.</p>
+<label for='em'>E-mail da conta</label><input id='em' type='email' name='email' required autocomplete='email'>
+<label for='pw'>Senha</label><input id='pw' type='password' name='password' autocomplete='current-password'>
+<label class='chk'><input type='checkbox' name='confirm' value='1' required> Quero excluir a minha conta e os meus dados.</label>
+<button class='btn p' type='submit' style='background:#B42318'>Excluir minha conta</button></form>""")
+    return _page("Excluir conta — INSS Fácil", f"""<style>{_WEB_FORM_CSS}</style><div class='w'><h1>Excluir minha conta</h1>
+<div class='card'><p><b>Como funciona:</b> o acesso é encerrado na hora e o login do Meu INSS é apagado. A equipe valida o pedido em até 7 dias; sem pendências (pagamentos ou processos em andamento), a conta e os dados são apagados e você recebe um e-mail com o resultado. Guardamos apenas o que a lei obriga (por exemplo, dados fiscais).</p>
+<p>Também é possível excluir pelo app: <b>Perfil &gt; Excluir minha conta</b>.</p></div>{body}
+<p class='muted'><a href='/api/privacidade'>Política de Privacidade</a></p></div>""")
+
+
+@api.get("/excluir-conta")
+async def delete_account_web():
+    return _delete_page()
+
+
+@api.post("/excluir-conta")
+async def delete_account_web_send(email: str = Form(""), password: str = Form(""), confirm: str = Form("")):
+    if not confirm:
+        return _delete_page("Marque a confirmação para continuar.")
+    email = email.strip().lower()
+    u = await db.users.find_one({"email": email, "deletion_requested_at": None}, {"_id": 0}) if email else None
+    if u and u.get("role") == "admin":
+        u = None
+    if password:
+        since = now_utc() - timedelta(minutes=15)
+        if await db.web_delete_attempts.count_documents({"email": email, "at": {"$gte": since}}) >= 5:
+            return _delete_page("Muitas tentativas. Aguarde 15 minutos e tente de novo, ou exclua pelo app em Perfil > Excluir minha conta.")
+        if not u or not u.get("password_hash") or not verify_password(password, u["password_hash"]):
+            await db.web_delete_attempts.insert_one({"email": email, "at": now_utc()})
+            return _delete_page("E-mail ou senha incorretos.")
+        await _start_deletion(u, via="web")
+        return _delete_page("Pedido recebido. O acesso à conta foi encerrado e a equipe vai concluir a exclusão em até 7 dias. Você receberá um e-mail com o resultado.", ok=True)
+    if u:
+        await db.deletion_requests.insert_one({"user_id": u["user_id"], "email": email, "at": now_utc(), "status": "confirmar_por_email"})
+        cfg = await _get_config()
+        if cfg.get("notify_email"):
+            with suppress(Exception):
+                await send_email(to=cfg["notify_email"], subject=f"Pedido de exclusão pela internet — {u.get('name') or ''}",
+                                 html=f"<p>{_esc(u.get('name') or '')} ({_esc(email)}) pediu a exclusão da conta pela página da internet, sem senha (login Google/Facebook). Confirme com o cliente por e-mail antes de excluir.</p>")
+    return _delete_page("Pedido recebido. Se existir uma conta com esse e-mail, vamos confirmar a exclusão pelo próprio e-mail em até 7 dias.", ok=True)
 
 
 @api.delete("/testimonial")
@@ -4895,6 +5032,7 @@ app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=["*"], 
 
 INDEXES: dict[str, list[IndexModel]] = {
     "rescissions": [IndexModel([("user_id", ASCENDING)], name="rescission_user", unique=True)],
+    "web_delete_attempts": [IndexModel([("at", ASCENDING)], name="attempt_ttl", expireAfterSeconds=3600)],
     "referrals": [IndexModel([("friend_id", ASCENDING)], name="referral_friend", unique=True)],
     "users": [
         IndexModel([("user_id", ASCENDING)], name="user_id", unique=True),

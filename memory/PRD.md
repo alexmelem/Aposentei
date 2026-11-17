@@ -206,3 +206,10 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Landing /api/conheca mostra até 6 aprovados ("Quem usou, aprovou") com nome completo, cidade/UF e benefício.
 - /referral: Enviar pelo WhatsApp, link visível, Copiar link, Outras formas.
 - Testes: iteration_33 e 34 (backend 33/33).
+
+## Jun/2026 — Play Store compliance + landing "app publicado"
+- Componente OfficialNotice ("não somos órgão do governo") no login, início e perfil.
+- Página pública /api/excluir-conta (GET/POST, e-mail+senha → _start_deletion via web; sem senha → db.deletion_requests + e-mail para equipe). Link na privacidade e no rodapé da landing. Usar essa URL na Play Console (Data safety).
+- Convite de depoimento no e-mail de "deferido" com link assinado /api/depoimento?t=JWT(purpose=testimonial, 60 dias) → formulário web.
+- AnalysisBubble: "Iniciar minha Análise" + selo GRÁTIS.
+- Landing: selos Google Play/App Store sempre visíveis (sem link cadastrado → levam ao app web), selo "App disponível", galeria "Veja o app por dentro" com telas reais em /app/backend/static/landing (servidas por /api/landing-img/{nome}.jpg). Recapturar com /tmp/shots.py (playwright) se as telas mudarem.

@@ -6,7 +6,7 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
 
-/** Balão "Quero Análise!": leva aos contatos (se faltar) e depois às perguntas e documentos. */
+/** Balão "Iniciar minha Análise" (grátis): leva aos contatos (se faltar) e depois às perguntas e documentos. */
 export function AnalysisBubble({ hasTriage = false }: { hasTriage?: boolean }) {
   const router = useRouter();
   const { user } = useAuth();
@@ -20,8 +20,9 @@ export function AnalysisBubble({ hasTriage = false }: { hasTriage?: boolean }) {
       <Pressable testID="analysis-bubble" onPress={go} style={styles.bubble}>
         <View style={styles.icon}><MaterialCommunityIcons name="file-search" size={34} color={colors.brandSecondary} /></View>
         <View style={{ flex: 1 }}>
-          <Text style={styles.title}>{hasTriage ? "Minha Análise" : "Quero Análise!"}</Text>
-          <Text style={styles.sub}>{hasTriage ? "Veja seu resultado e escolha como seguir" : "Descubra seu direito e envie seus documentos"}</Text>
+          {hasTriage ? null : <View style={styles.free}><Text style={styles.freeText}>GRÁTIS</Text></View>}
+          <Text style={styles.title}>{hasTriage ? "Minha Análise" : "Iniciar minha Análise"}</Text>
+          <Text style={styles.sub}>{hasTriage ? "Veja seu resultado e escolha como seguir" : "É grátis e sem compromisso. Descubra seu direito em 2 minutos"}</Text>
         </View>
         <MaterialCommunityIcons name="chevron-right" size={32} color={colors.onBrandSecondary} />
       </Pressable>
@@ -35,5 +36,7 @@ const styles = StyleSheet.create({
   icon: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.onBrandSecondary, alignItems: "center", justifyContent: "center" },
   title: { color: colors.onBrandSecondary, fontSize: fontSize.xl, fontWeight: "800" },
   sub: { color: colors.onBrandSecondary, fontSize: fontSize.sm, marginTop: 2 },
+  free: { alignSelf: "flex-start", backgroundColor: colors.accent, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 2, marginBottom: 4 },
+  freeText: { color: colors.onAccent, fontSize: 14, fontWeight: "900", letterSpacing: 1 },
   tail: { position: "absolute", bottom: -10, left: 40, width: 0, height: 0, borderLeftWidth: 12, borderRightWidth: 12, borderTopWidth: 12, borderLeftColor: "transparent", borderRightColor: "transparent", borderTopColor: colors.brandSecondary },
 });

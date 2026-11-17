@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { PrivacyLink } from "@/src/components/AiNotice";
+import { OfficialNotice } from "@/src/components/OfficialNotice";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -109,6 +110,7 @@ export default function LoginScreen() {
         <Pressable testID="go-signup" onPress={() => router.push("/(auth)/signup")} style={styles.signupLink}>
           <Text style={styles.signupText}>Ainda não tem conta? <Text style={styles.signupTextBold}>Criar conta</Text></Text>
         </Pressable>
+        <OfficialNotice testID="login-official-notice" />
         <PrivacyLink testID="login-privacy" />
         <Pressable testID="go-admin-login" onPress={() => router.push("/(auth)/admin-login")} style={styles.adminLink}>
           <MaterialCommunityIcons name="shield-lock" size={20} color={colors.muted} />

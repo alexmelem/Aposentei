@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { PrivacyLink } from "@/src/components/AiNotice";
+import { OfficialNotice } from "@/src/components/OfficialNotice";
 import { ScrollView, StyleSheet, Text, View, Pressable, TextInput } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -92,6 +93,8 @@ export default function Profile() {
       <PrivacyLink testID="profile-privacy" />
       <PrimaryButton testID="logout-button" title="Sair da conta" variant="danger" onPress={signOut}
         icon={<MaterialCommunityIcons name="logout" size={24} color="#FFFFFF" />} />
+
+      {user?.role !== "admin" ? <OfficialNotice testID="profile-official-notice" /> : null}
 
       {user?.role !== "admin" && !delAsk ? (
         <Pressable testID="profile-delete-account" onPress={() => setDelAsk(true)} style={styles.delLink} accessibilityRole="button">

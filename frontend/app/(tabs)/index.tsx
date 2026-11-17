@@ -6,6 +6,7 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { Logo } from "@/src/components/Logo";
 import { HelpButton } from "@/src/components/HelpButton";
 import { AnalysisBubble } from "@/src/components/AnalysisBubble";
+import { OfficialNotice } from "@/src/components/OfficialNotice";
 import { useConfig } from "@/src/utils/config";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
@@ -153,6 +154,8 @@ export default function Home() {
             title="Minhas reuniões" subtitle={`${apptsCount} agendada(s)`}
             onPress={() => router.push("/appointments")} />
         ) : null}
+
+        <OfficialNotice testID="home-official-notice" />
       </ScrollView>
     </View>
   );

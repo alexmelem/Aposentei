@@ -1,0 +1,36 @@
+{
+  "summary": "Iteration 35 tested 6 features: the 'not a government body' OfficialNotice, the 'Iniciar minha Análise' bubble, the web account-deletion page (/api/excluir-conta), the testimonial link in the approval e-mail plus the /api/depoimento web form, the landing page (/api/conheca) with store badges and gallery, and a regression of /api/account/delete. Backend: 15/15 pytest pass. The approval e-mail was checked in-process by capturing the send_email call: the 'Deixar meu depoimento' button is present, the JWT has purpose=testimonial and sub=user_id, and the e-mail passes _assert_safe_email. Frontend: all checks pass at 375x667. The notice shows on login, on the client home and on the client profile, and not on the admin profile. The bubble shows 'GRÁTIS' and 'Iniciar minha Análise' for a client without triage and opens /contact?next=analysis; for teste@ (has triage) it shows 'Minha Análise'. The landing badges point to base/ while no store link is set, all 5 gallery images load (naturalWidth 780), there is no horizontal overflow and no leftover {{...}} placeholders. The web testimonial form (stars, text, consent) submitted from the browser saves a pending testimonial with rating 3. No deprecated Expo packages were found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/excluir-conta", "issue": "No rate limit or lockout. Anyone can try e-mail and password pairs here, and a correct guess immediately ends the client's access. This is a weak point for guessing passwords and for blocking someone else's account. Consider the same throttling used elsewhere (e.g. per IP or per e-mail)."},
+      {"endpoint": "POST /api/depoimento", "issue": "rating is declared as int = Form(5). A tampered or non-numeric value returns FastAPI's raw 422 JSON instead of the friendly HTML page. Low impact."},
+      {"endpoint": "POST /admin/clients/{id}/case-update (deferido)", "issue": "The testimonial button is only added when PUBLIC_BASE['url'] is set, and that value is only filled after the first HTTP request following a backend restart. If the first action after a restart triggers the e-mail from the background, the button is silently left out. Edge case."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/api/conheca (mobile 375px)", "issues": ["The floating WhatsApp button (.wa-float, bottom-right) covers the end of the hero CTA 'Fazer minha análise grátis' on the first screen: the word 'grátis' is hidden behind it. Add bottom padding or margin to the hero, or move/shrink the floating button on small screens."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration35_delete_web_testimonial_landing.py", "/app/test_reports/pytest/iteration35.xml"],
+  "action_items": [
+    "Optional: add rate limiting to POST /api/excluir-conta.",
+    "Optional: fix the floating WhatsApp button covering the hero CTA on the mobile landing page.",
+    "Optional: accept rating as str in POST /api/depoimento and parse it safely, so a bad value shows the HTML page instead of a 422."
+  ],
+  "critical_code_review_comments": [
+    "server.py is still more than 5000 lines and should be split into modules (landing, web pages, testimonials, billing).",
+    "Web deletion and app deletion both use _start_deletion correctly. Existing JWTs stop working because get_user checks deletion_requested_at, so not revoking the token in the web flow is acceptable.",
+    "Admin accounts are correctly protected: with a password, the page answers 'E-mail ou senha incorretos.'; without a password, nothing is recorded."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration35_delete_web_testimonial_landing.py"],
+  "success_rate": {"backend": "100% (15/15)", "frontend": "100%"},
+  "seed_data_creation": "Created TEST_ users through /api/auth/signup (test_it35_*, test_it35ui_*, test_depui_*). All were removed by user_id, together with their cases, testimonials, notifications, sessions, deletion_requests and audit_log entries. teste@ and the admin accounts were not changed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with -n 0. TestApprovalEmail imports server.py in-process and replaces send_email to capture the deferido e-mail. To test the web testimonial flow, generate tokens with JWT_SECRET from backend/.env and purpose=testimonial. Admin login in the UI uses the admin-login-email, admin-login-password and admin-login-submit testIDs at /admin-login."
+}

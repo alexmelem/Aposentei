@@ -30,6 +30,20 @@ h2{font-size:34px;line-height:1.2;margin:0 0 12px;text-align:center}
 .btn.b{background:var(--brand);color:#fff}
 .btn.o{background:#fff;color:var(--brand);border:3px solid var(--brand)}
 .btn.wa{background:var(--wa);color:#fff}
+.stores{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}
+.store{flex:1;min-width:200px;display:flex;align-items:center;gap:12px;background:var(--ink);color:#fff;text-decoration:none;border-radius:14px;padding:12px 18px;min-height:64px;border:2px solid #fff}
+.store span{display:flex;flex-direction:column;font-size:22px;font-weight:800;line-height:1.1}
+.store small{font-size:12px;font-weight:700;letter-spacing:1px;opacity:.85}
+.final .store{border-color:#4B5563}
+.live{display:inline-flex;align-items:center;gap:8px;background:rgba(255,255,255,.16);border-radius:999px;padding:6px 14px;font-weight:700;font-size:17px;margin:8px 0 0 8px;vertical-align:middle}
+.live i{width:10px;height:10px;border-radius:50%;background:#3DDC84;display:inline-block}
+.gal{display:flex;gap:20px;overflow-x:auto;scroll-snap-type:x mandatory;padding:8px 4px 20px;-webkit-overflow-scrolling:touch}
+.shot{flex:0 0 240px;scroll-snap-align:center;margin:0;text-align:center}
+.shot .fr{background:var(--ink);border-radius:34px;padding:10px;box-shadow:0 14px 34px rgba(17,19,24,.25)}
+.shot img{display:block;width:100%;height:auto;border-radius:26px;aspect-ratio:1/2;object-fit:cover;object-position:top;background:#fff}
+.shot figcaption{margin-top:14px;font-weight:800;font-size:20px}
+.shot figcaption small{display:block;font-weight:400;color:var(--muted);font-size:17px}
+.hint{text-align:center;color:var(--muted);font-size:17px;margin:0}
 .checks{list-style:none;padding:0;margin:20px 0 0}
 .checks li{margin:8px 0;font-size:20px}
 .checks li:before{content:"✔";color:var(--yellow);font-weight:900;margin-right:10px}
@@ -144,7 +158,7 @@ footer{padding:28px 20px 110px;text-align:center;font-size:16px;color:var(--mute
 <header class="hero">
   <div class="w hero-grid">
     <div>
-      <span class="pill">✔ Só paga se o benefício sair</span>
+      <span class="pill">✔ Só paga se o benefício sair</span><span class="live"><i></i> App disponível</span>
       <h1>Descubra seu direito no INSS em 2 minutos</h1>
       <p class="lead">Peça seu benefício pelo celular, com explicação simples e uma equipe de verdade ao seu lado. <b>Se o benefício não for concedido, você não paga nada.</b></p>
       {{REF}}
@@ -233,6 +247,15 @@ footer{padding:28px 20px 110px;text-align:center;font-size:16px;color:var(--mute
   </div>
 </section>
 
+<section class="alt" id="fotos">
+  <div class="w">
+    <h2>Veja o app por dentro</h2>
+    <p class="sub">Telas reais do INSS Fácil. Letras grandes, botões fáceis e tudo explicado passo a passo.</p>
+    <div class="gal">{{GALLERY}}</div>
+    <p class="hint">Arraste para o lado para ver mais telas ➜</p>
+  </div>
+</section>
+
 <section class="alt">
   <div class="w">
     <h2>Benefícios que você pode pedir</h2>
@@ -312,7 +335,7 @@ footer{padding:28px 20px 110px;text-align:center;font-size:16px;color:var(--mute
 </section>
 
 <footer>
-  <a href="{{BASE}}/api/privacidade">Política de Privacidade</a> · {{EMPRESA}} — CNPJ {{CNPJ}}<br>
+  <a href="{{BASE}}/api/privacidade">Política de Privacidade</a> · <a href="{{BASE}}/api/excluir-conta">Excluir conta</a> · {{EMPRESA}} — CNPJ {{CNPJ}}<br>
   O INSS Fácil não é um órgão do governo nem tem vínculo com o INSS.
 </footer>
 
@@ -346,6 +369,9 @@ footer{padding:28px 20px 110px;text-align:center;font-size:16px;color:var(--mute
   document.getElementById('next').onclick=function(){show(i+1);};
   document.getElementById('prev').onclick=function(){show(i-1);};
   show(0);raf=requestAnimationFrame(tick);
+  var wa=document.querySelector('.wa-float');
+  function waVis(){wa.style.display=window.scrollY>420?'flex':'none';}
+  window.addEventListener('scroll',waVis,{passive:true});waVis();
 })();
 </script>
 </body>
