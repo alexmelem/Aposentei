@@ -102,7 +102,7 @@ export default function Adhesion() {
             {!done.rescinded_at ? <Text style={styles.exText}>{done.installments > 1 ? `Parcelas: ${done.installments}x de` : "Pagamento único de"} {Number(done.installment_value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} — só depois da concessão.</Text> : null}
             {done.with_lawyer ? <PrimaryButton testID="adhesion-schedule" title="Escolher data da reunião com advogado" onPress={() => router.push({ pathname: "/help", params: { step: "Apoio jurídico contratado" } })} /> : null}
             {!done.rescinded_at ? (<>
-            <PrimaryButton testID="adhesion-fill-data" title="Enviar fotos dos documentos (a IA preenche o contrato)" onPress={() => router.push("/fill-data")}
+            <PrimaryButton testID="adhesion-fill-data" title="Enviar meus documentos (a IA preenche o contrato)" onPress={() => router.push("/fill-data")}
               icon={<MaterialCommunityIcons name="camera" size={26} color={colors.onBrandPrimary} />} />
             <PrimaryButton testID="adhesion-go-sign" title="Assinar procuração e documentos" variant="secondary" onPress={() => router.push("/sign")} />
             <PrimaryButton testID="adhesion-next-docs" title="Enviar documentos" variant="outline" onPress={() => router.replace("/documents")} />

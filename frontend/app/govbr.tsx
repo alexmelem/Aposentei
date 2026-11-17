@@ -65,10 +65,10 @@ export default function GovBr() {
                 <Text style={styles.stepTitle}>{s.title}</Text>
               </View>
               <Text style={styles.stepText}>{s.text}</Text>
-              <HelpButton step={`Meu INSS — Passo ${i + 1}: ${s.title}`} testID={`govbr-help-${i + 1}`} compact />
             </View>
           </View>
         ))}
+        <HelpButton step="Como entrar no Meu INSS" testID="govbr-help" />
         <PrimaryButton testID="govbr-open-meuinss" title="Abrir Meu INSS" onPress={() => Linking.openURL("https://meu.inss.gov.br")}
           icon={<MaterialCommunityIcons name="open-in-new" size={24} color="#FFFFFF" />} />
         <PrimaryButton testID="govbr-open-govbr" title="Abrir gov.br" variant="outline" onPress={() => Linking.openURL("https://sso.acesso.gov.br")} />

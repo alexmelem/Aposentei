@@ -12,8 +12,9 @@ import { FinancePanel } from "@/src/components/admin/FinancePanel";
 import { AiStudioPanel } from "@/src/components/admin/AiStudioPanel";
 import { MeetingsCalendar } from "@/src/components/admin/MeetingsCalendar";
 
-type Tab = "pedidos" | "clientes" | "cnis" | "financeiro" | "estudio" | "advogados" | "ajustes";
+type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "financeiro" | "estudio" | "advogados" | "ajustes";
 const TABS: { key: Tab; label: string; icon: any }[] = [
+  { key: "tarefas", label: "Tarefas pendentes", icon: "clipboard-check-multiple" },
   { key: "pedidos", label: "Reuniões agendadas", icon: "calendar-account" },
   { key: "clientes", label: "Clientes", icon: "account-group" },
   { key: "cnis", label: "Pedidos CNIS", icon: "file-search" },
@@ -36,7 +37,7 @@ export default function AdminHome() {
   const router = useRouter();
   const { signOut, user } = useAuth();
   const { tab: tabParam } = useLocalSearchParams<{ tab?: string }>();
-  const [tab, setTab] = useState<Tab>((tabParam as Tab) || "pedidos");
+  const [tab, setTab] = useState<Tab>((tabParam as Tab) || "tarefas");
   const [data, setData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [late, setLate] = useState(0);
@@ -47,7 +48,7 @@ export default function AdminHome() {
     const my = ++reqId.current; // ignora respostas atrasadas de uma aba anterior
     setLoading(true); setData([]);
     try {
-      const path = t === "pedidos" ? "/admin/requests" : t === "clientes" ? "/admin/clients" : t === "advogados" ? "/admin/lawyers" : t === "cnis" ? "/admin/cnis-support" : null;
+      const path = t === "tarefas" ? "/admin/tasks" : t === "pedidos" ? "/admin/requests" : t === "clientes" ? "/admin/clients" : t === "advogados" ? "/admin/lawyers" : t === "cnis" ? "/admin/cnis-support" : null;
       const rows = path ? await api<any[]>(path) : [];
       if (my === reqId.current) setData(rows);
       api<any>("/admin/finance").then((f) => setLate(f.delinquent_count || 0)).catch(() => {});
@@ -57,7 +58,27 @@ export default function AdminHome() {
   // Limpa os dados no mesmo render da troca de aba, para a lista nova nunca receber linhas da aba anterior.
   const selectTab = (t: Tab) => { if (t !== tab) { setData([]); setLoading(true); } setTab(t); };
 
-  const renderItem = ({ item }: any) => {
+  const finishTask = async (id: string) => {
+    try { await api(`/admin/tasks/${encodeURIComponent(id)}/done`, { method: "POST" }); setData((d) => d.filter((x) => x.task_id !== id)); } catch {}
+  };
+
+  const renderItem = ({ item, index }: any) => {
+    if (tab === "tarefas") {
+      return (
+        <View testID={`admin-task-${index}`} style={styles.card}>
+          <Pressable onPress={() => router.push(`/admin/client/${item.user_id}`)} accessibilityRole="button">
+            <View style={styles.cardHead}>
+              <Text style={styles.cardTitle}>{index + 1}. {item.label}</Text>
+            </View>
+            <Text style={styles.cardLine}>{item.name} · desde {item.at ? new Date(item.at).toLocaleDateString("pt-BR") : "-"}</Text>
+            <Text style={styles.cardSub}>{item.detail}</Text>
+          </Pressable>
+          <Pressable testID={`admin-task-done-${index}`} onPress={() => finishTask(item.task_id)} style={styles.doneBtn} accessibilityRole="button">
+            <MaterialCommunityIcons name="check-circle" size={22} color={colors.success} /><Text style={styles.doneBtnText}>Marcar como feita</Text>
+          </Pressable>
+        </View>
+      );
+    }
     if (tab === "pedidos") {
       const st = STATUS[item.status] || { label: item.status, color: colors.muted };
       return (
@@ -147,7 +168,7 @@ export default function AdminHome() {
       ) : (
         <FlatList
           data={tab === "pedidos" && view === "calendario" ? [] : data}
-          keyExtractor={(i) => i.appointment_id || i.asaas_payment_id || i.user_id || i.lawyer_id}
+          keyExtractor={(i) => i.task_id || i.appointment_id || i.asaas_payment_id || i.user_id || i.lawyer_id}
           renderItem={renderItem}
           refreshControl={<RefreshControl refreshing={false} onRefresh={() => load(tab)} />}
           contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xxl, flexGrow: 1 }}
@@ -186,6 +207,8 @@ function Item({ icon, label, onPress, testID }: { icon: any; label: string; onPr
 }
 
 const styles = StyleSheet.create({
+  doneBtn: { flexDirection: "row", gap: 6, alignItems: "center", minHeight: 44, alignSelf: "flex-start" },
+  doneBtnText: { fontSize: fontSize.base, fontWeight: "700", color: colors.success },
   root: { flex: 1, backgroundColor: colors.surface },
   header: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.md, paddingBottom: spacing.sm },
   title: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface },

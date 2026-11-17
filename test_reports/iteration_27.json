@@ -1,0 +1,50 @@
+{
+  "summary": "Tested the /fill-data document slots, POST /api/profile/extract (with CTPS) and _late_warning_once on backend and frontend at 390x844. Backend: 5 of 5 tests pass in test_iteration27_fill_late_warning.py (-n 0). (1) Extract with a fictitious PIL CTPS image ('Cargo: AUXILIAR DE PRODUCAO') returns profissao='AUXILIAR DE PRODUCAO' and sets detected_type to ctps. (2) The 8-id cap holds: a document at position 9 is ignored and one at position 8 is read. (3) Another user's doc_id is ignored. (4) RG plus comprovante returns the name from the RG (not the bill holder), CPF 52998224725, CEP 13010100, Campinas/SP. PUT /profile saves the data, and when generated docs exist it regenerates procuração, termo, autorização and contrato (new doc_ids, and the PDFs contain the new profissão and CPF). (5) _late_warning_once, run in process with e-mail captured: 21 days late gives one '⚠️ Parcela atrasada' notification (kind billing), late_warned_at, and exactly one e-mail whose body has the deadline (first due date + 30) and R$ 135,08. Exactly 20 days late also warns. 19 days late does not warn. accelerated_at set does not warn. A 25-day-late 'multa' row (not a parcela) does not warn. A second run does not duplicate. When the 19-day billing is moved to 21 days, it warns on the next run. Frontend: adhesion-fill-data opens /fill-data. It shows fill-slot-rg, fill-slot-cpf, fill-slot-comprovante and fill-slot-ctps, plus fill-slot-extra0/extra1 ('Laudo e atestado médico recentes (com CID)' and 'Exames e receitas' for auxilio_doenca); the RG/CPF, CTPS/CNIS and residência items are correctly filtered out. Each slot has camera and gallery buttons; ctps and the extras also have pdf (accept=application/pdf). Gallery uploads show fill-count-* and a green border (rgb(30,107,71)). rg, ctps and extra0 keep their buttons with 'Mais uma página' (rg went to '2 arquivos enviados'). cpf hides its buttons after 1 upload. fill-read leads to fill-form prefilled with name, CPF, RG, nascimento and profissao 'AUXILIAR DE PRODUCAO'. fill-save leads to fill-done. With no docs, fill-read shows 'Envie pelo menos a foto do RG ou da CNH.'. All touch targets are 64px tall. No functional bugs. There is one logic concern: the AI reads only the FIRST 2 CTPS pages.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_late_warning_once", "issue": "The deadline is off by one. The text says 'Pague até {first+30}', but _accelerate_once fires when due_date <= today-30, which is ON first+30, in the first 5-minute loop after midnight. A client who pays on the stated day is already accelerated. Show first+29, or change the acceleration to < today-30."},
+      {"endpoint": "_late_warning_once", "issue": "late_warned_at is never reset. If the client pays the late parcel and later falls 20 days behind on another one, no new warning is sent before acceleration. Consider resetting late_warned_at when the OVERDUE parcel is RECEIVED/CONFIRMED in the webhook."},
+      {"endpoint": "POST /api/profile/extract", "issue": "Docs are analysed sequentially, about 5–10 s each. With 8 docs, the request can take 60 s or more and risks an ingress or client timeout. Consider asyncio.gather with a small semaphore."},
+      {"endpoint": "PUT /api/profile", "issue": "Regeneration is skipped when no generated docs exist or when ANY generated doc is signed. In that case the fill-done screen still says 'A procuração, o termo e o contrato já foram preenchidos', which is misleading."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "fill-read CTPS pages", "issue": "read() sends (docs.ctps||[]).slice(0,2), the FIRST two CTPS pages. The slot hint tells the user to send them in the order photo, qualificação civil, then each contract. So with a real CTPS, the first 2 pages are the photo and qualification pages, and the most recent contract (the cargo) is never read. Use slice(-2), or send the qualification page plus the last page. Also, many rg photos plus cpf and comprovante can push the CTPS ids past the 8-id backend cap because they are appended last.", "affected_testIDs": ["fill-read", "fill-slot-ctps", "fill-profissao"]}
+    ],
+    "design_issues": [
+      {"screen": "/fill-data", "issues": [
+        "fill-error is rendered at the very bottom of the long ScrollView. An upload error on the RG slot ('Não foi possível enviar a foto') appears off-screen. The empty-read error appeared at y=828 of 844 and was cut off. Show the error inside the slot, or scroll to it.",
+        "The gallery picker allows one file per tap (multiple=false). For a multi-page CTPS, consider allowsMultipleSelection.",
+        "Upload state is local only. Leaving and re-entering /fill-data shows every slot empty even though the docs are already in /documents."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration27_fill_late_warning.py",
+    "/app/backend/tests/iter27_inproc.py",
+    "/app/backend/tests/seed_iter27_ui_user.py",
+    "/app/test_reports/pytest/pytest_iter27.xml"
+  ],
+  "action_items": [
+    "fill-data.tsx read(): send the LAST CTPS pages (slice(-2)) so the most recent contract's cargo is read. Optionally put the CTPS ids before the extra rg pages so the 8-id cap does not drop them.",
+    "_late_warning_once: make the deadline first_due + 29 days (or align with the _accelerate_once boundary), and reset late_warned_at once the overdue parcel is paid.",
+    "Optional: run profile_extract analyses in parallel (with a semaphore), show slot-level errors on /fill-data, and adjust the fill-done text when the docs were not regenerated."
+  ],
+  "critical_code_review_comments": [
+    "The late-warning claim (update_one with late_warned_at None, then modified_count) is atomic, so concurrent loops will not double-notify.",
+    "The 'accelerated_at': None filter also matches a missing field, which is correct. The late list includes every OVERDUE parcel (including ones under 20 days) in the count and sum, which is acceptable.",
+    "The CTPS slot uploads with kind 'cnis', which is the same kind as CNIS extracts. Admin and CNIS tooling cannot tell a CTPS photo from a CNIS PDF unless it reads detected_type.",
+    "server.py is 4390 lines and should be split into modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration27_fill_late_warning.py", "/app/backend/tests/iter27_inproc.py", "/app/backend/tests/seed_iter27_ui_user.py"],
+  "success_rate": {"backend": "100% (5/5)", "frontend": "100% of the requested UI checks"},
+  "seed_data_creation": "Temporary TEST_ users (test_iter27_*, test_iter27ui_*) with DB-inserted adhesions, triages and billings (demo_TEST payment ids). All were deleted by user_id; 0 remain. Before running _late_warning_once, 0 real billings matched the warning query. No Asaas call was made and no real e-mail was sent (send_email was captured in process). teste@inssfacil.com was not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use pytest -n 0. iter27_inproc.py runs _late_warning_once with send_email captured, and the test skips if any real billing matches. Web gallery upload: wrap the fill-gallery-* click in page.expect_file_chooser and call set_files. The environment date is Nov 2026 (America/Sao_Paulo). Note that PUT /profile with a name renames the user, so cleanup checks the email prefix, not the name.",
+  "rca_of_issue": "CTPS profession: fill-data.tsx:76 uses slice(0,2) on the ordered CTPS uploads, so only the photo and qualification pages reach EXTRACT_PROMPT. Deadline: the _late_warning_once deadline is first+30 days, which is the same day _accelerate_once triggers (due_date <= today-30)."
+}

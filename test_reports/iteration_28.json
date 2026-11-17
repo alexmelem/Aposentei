@@ -1,0 +1,51 @@
+{
+  "summary": "Iteration 28. Backend: 9 of 9 tests pass in test_iteration28_admin_tasks_docs.py (-n 0). GET /api/admin/tasks returns 403 for a client and 401 without a token. The list includes the seeded TEST_ data: an adhesion with no case, an adhesion with case em_preparacao (shows 'Apoio Jurídico'), a paid cnis_support, a rescission, an appointment in aguardando_advogado and a prevsempre debit in pendente. It correctly excludes an adhesion whose case is em_analise, a rescinded adhesion and a cnis_support in aguardando_pagamento. The list is sorted by 'at' ascending, and our 6 seeded items come back in the exact expected relative order. label, name and detail are correct. The real paid cnis_support of teste@ appears as 'Emitir o CNIS no Meu INSS e anexar'. It was NOT marked done. POST done returns {ok:true}, the task disappears, the task_done.by field is the admin email, the call is idempotent (only 1 doc) and the other tasks remain. GET /api/benefit-docs (auxilio_doenca, salario_maternidade, auxilio_acidente, default) lists 'Carteira de trabalho (todas as páginas anotadas)' and 'CNIS (extrato do Meu INSS)' as separate items, and no item mentions both. POST /upload with kind=ctps persists kind ctps. Frontend (390x844): /fill-data shows exactly the 5 fixed slots rg, cpf, comprovante, ctps and cnis, each with a 'Como obter' text. The extras for auxilio_doenca are only 'Laudo e atestado médico recentes (com CID)' and 'Exames e receitas', with no CTPS/CNIS repeated. fill-slot-cnis has fill-pdf-cnis and fill-cnis-paid/fill-cnis-support, and fill-cnis-support navigates to /cnis. A gallery upload in the CTPS slot saved a doc with kind 'ctps', and a PDF upload in the CNIS slot saved a doc with kind 'cnis'. /documents lists them as 'Carteira de trabalho' and 'CNIS (extrato INSS)'. On /documents the chips doc-kind-ctps and doc-kind-cnis are separate. /govbr has exactly 1 'Preciso de ajuda' (govbr-help). The quiz has only quiz-help, there is no quiz-understand-help, and UnderstandTools no longer renders HelpButton. Admin: admin-tab-tarefas is selected by default (blue background). admin-task-{i} items show the number, label, name, 'desde <date>' and detail. admin-task-done-0 removed the TEST_ task from the UI (44px tall). Tapping a task card opened /admin/client/{user_id}. One UX bug: the fill-error banner, now at the top, is off-screen when the error comes from the bottom 'Ler meus dados com IA' button. The page does not scroll up, so the user sees nothing.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/admin/tasks", "issue": "The endpoint loads ALL cases into a dict with to_list(5000). With more than 5000 cases, users whose case is not loaded are wrongly listed as 'Protocolar' tasks. A user with more than one case (for example an old indeferido and a new one) gets an arbitrary status, because the last one wins. Better: query the cases for the adhesion user_ids only, sorted by created_at, or use $lookup."},
+      {"endpoint": "GET /api/admin/tasks", "issue": "The debito task_id is 'debito:{user_id}'. If it is marked done and the same user later re-authorizes PrevSempre (the status goes back to pendente), the task never reappears. Include authorized_at in the id, for example."},
+      {"endpoint": "GET /api/admin/tasks", "issue": "The sort mixes values from several collections. If any 'at' is ever stored as a string (not a datetime), sorting raises TypeError and returns a 500. Currently all values are datetimes, so this is a latent risk. Normalize or parse the values before sorting."},
+      {"endpoint": "POST /api/admin/tasks/{task_id}/done", "issue": "Any arbitrary task_id is accepted and persisted, with no format or existence check. There is no undo endpoint either, so a task marked done by mistake cannot be restored without DB access."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "/fill-data error banner", "issue": "fill-error is now rendered at the top of the ScrollView. When you tap fill-read with no docs, the error ('Envie pelo menos a foto do RG ou da CNH.') appears at y=-1616, off-screen. The ScrollView does not scroll to the top, so the user gets no visible feedback. The same applies to upload errors from the lower slots (ctps/cnis/extras). Fix: keep a ScrollView ref and call scrollTo({y:0}) when err is set, or also show the error next to the read button or slot. Reference: /app/frontend/app/fill-data.tsx:119", "testID": "fill-error", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/admin Tarefas pendentes", "issues": [
+        "'desde quarta-feira, 01/01, 21:00' uses the meeting date format, which has no year. For a backlog of old tasks the year matters, so use dd/mm/yyyy.",
+        "admin-task-done removes the task immediately, with no confirmation or undo. The error is also silently swallowed (catch {}).",
+        "The reunião detail reads 'Reunião Anexar documentos'. It needs a separator, for example 'Reunião: Anexar documentos'."
+      ]},
+      {"screen": "/fill-data extras", "issues": ["The SKIP regex /\\b(rg|cnh|cpf|resid[eê]ncia|carteira de trabalho|cnis)\\b/i also drops 'RG ou CNH e CPF de todos da família' (BPC) and 'Documentos do falecido (CPF, carteira de trabalho)' (pensão por morte). Those benefit-specific docs never get a slot in /fill-data. Use an exact-match list instead of a substring regex. Reference: /app/frontend/app/fill-data.tsx:23"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration28_admin_tasks_docs.py",
+    "/app/backend/tests/seed_iter28_ui.py",
+    "/app/test_reports/pytest/pytest_iter28.xml"
+  ],
+  "action_items": [
+    "fill-data.tsx: scroll the ScrollView to the top (ref.scrollTo({y:0})) whenever err is set, or render the error next to fill-read and the slot, so the error is visible.",
+    "fill-data.tsx SKIP regex: do not filter out 'RG ou CNH e CPF de todos da família' (BPC) or 'Documentos do falecido (CPF, carteira de trabalho)' (pensão).",
+    "admin_tasks: query cases only for the relevant users (and handle multiple cases per user). Make the debito task_id include authorized_at. Normalize 'at' before sorting.",
+    "Optional: add confirmation and undo for admin-task-done, show the year in the task date, and add a separator in the reunião detail."
+  ],
+  "critical_code_review_comments": [
+    "admin_tasks performs 6 full collection scans on every load (task_done, cases, adhesions, cnis_support, rescissions, appointments, debit_auth). This is acceptable now but will not scale. Indexes on status fields, or a materialized tasks collection, would help.",
+    "UnderstandTools still accepts the helpStep prop but no longer uses it (dead prop). Its error text still says 'Use o botão “Preciso de ajuda” abaixo', which is correct now that quiz-help sits below it.",
+    "The quiz prompt now forbids asking for CTPS and CNIS together (server.py:2186). This was verified by reading the code only; the LLM's compliance was not exhaustively tested (the first quiz question was 'Você tem 65 anos ou mais?').",
+    "server.py is about 4430 lines and should be split into modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration28_admin_tasks_docs.py", "/app/backend/tests/seed_iter28_ui.py"],
+  "success_rate": {"backend": "100% (9/9)", "frontend": "95% (all requested checks pass; 1 UX bug with the fill-error visibility)"},
+  "seed_data_creation": "Temporary TEST_ users (test_iter28_*, test_iter28ui_*) with DB-inserted adhesions, cases, rescission, cnis_support (TEST_pay_ ids), appointment and debit_auth. All were deleted by user_id, including 1 quizzes doc. The task_done entries we created were deleted by task_id; task_done now has 0 docs, as before. No Asaas call was made. teste@inssfacil.com was not modified: its CNIS task was only read, and its client page was only opened, not saved.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use pytest -n 0. To make a TEST_ adhesion show up as admin-task-0, give it an accepted_at in 2020. seed_iter28_ui.py 'cleanup <uid>' also removes the task_done entry. The quiz creates a 'quizzes' doc per user, so delete it in cleanup. Real tasks exist for teste@ (reunião, débito, CNIS R$5) and for alex users: never mark them done.",
+  "rca_of_issue": "fill-error invisible: the iteration 27 fix moved {err} to the top of the ScrollView content but did not add a scroll. Errors triggered from the bottom of a page about 2400px long are rendered off-screen."
+}

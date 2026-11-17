@@ -166,3 +166,10 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 ## Iteração 25-26 (Jun/2026)
 - Rescisão pelo app (/rescission): multa automática 0% (7 dias) / 0% deferido / 30% antes do deferimento / 50% status "judicial" (novo: Processo na Justiça). Cobrança da multa (Asaas) em Meu financeiro, e-mail à equipe para cancelar no INSS. Bloqueia upgrade e cobrança do plano após rescisão.
 - Vencimento antecipado automático: parcela >30 dias vencida → cobrança única (restantes + 2% multa + 1% a.m. juros), parcelas antigas ANTECIPADA (webhook não sobrescreve).
+
+## Iteração 27-28 (Jun/2026)
+- /fill-data: balão individual por documento (RG/CNH, CPF, comprovante, CTPS todas as páginas, CNIS com opção paga) + extras do benefício; CTPS e CNIS sempre separados (inclusive no quiz e em /documents).
+- Aviso aos 20 dias de atraso antes do vencimento antecipado.
+- "Preciso de ajuda" único por página (govbr, quiz).
+- Admin: aba "Tarefas pendentes" (padrão), da mais antiga para a mais nova, com "Marcar como feita".
+- Texto de marketing: /app/memory/marketing_texto_app.md

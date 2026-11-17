@@ -869,12 +869,12 @@ def _contact_complete(u: dict) -> bool:
 
 
 EXTRACT_PROMPT = (
-    "Leia esta foto de documento brasileiro (RG, CNH, CPF, certidão ou comprovante de residência). Extraia SOMENTE o que estiver legível. "
-    'Responda SOMENTE JSON: {"tipo":"rg|cnh|cpf|certidao|comprovante|outro","name":"","cpf":"","rg":"","nascimento":"dd/mm/aaaa","nacionalidade":"",'
+    "Leia esta foto de documento brasileiro (RG, CNH, CPF, certidão, comprovante de residência ou carteira de trabalho). Extraia SOMENTE o que estiver legível. "
+    'Responda SOMENTE JSON: {"tipo":"rg|cnh|cpf|certidao|comprovante|ctps|outro","profissao":"","name":"","cpf":"","rg":"","nascimento":"dd/mm/aaaa","nacionalidade":"",'
     '"estado_civil":"","cep":"","logradouro":"","numero":"","complemento":"","bairro":"","cidade":"","uf":""}. '
-    "Para comprovante de residência, preencha só o endereço (o nome no comprovante pode ser de outra pessoa: não use em name). Deixe vazio o que não aparecer."
+    "Para comprovante de residência, preencha só o endereço (o nome no comprovante pode ser de outra pessoa: não use em name). Na carteira de trabalho, use em profissao o cargo do contrato mais recente. Deixe vazio o que não aparecer."
 )
-EXTRACT_FIELDS = ("name", "cpf", "rg", "nascimento", "nacionalidade", "estado_civil", "cep", "logradouro", "numero", "complemento", "bairro", "cidade", "uf")
+EXTRACT_FIELDS = ("profissao", "name", "cpf", "rg", "nascimento", "nacionalidade", "estado_civil", "cep", "logradouro", "numero", "complemento", "bairro", "cidade", "uf")
 
 
 class ExtractIn(BaseModel):
@@ -885,18 +885,23 @@ class ExtractIn(BaseModel):
 async def profile_extract(body: ExtractIn, user=Depends(get_user)):
     """IA lê as fotos dos documentos e sugere os dados para preencher contratos, procuração e termos (o cliente confere antes de salvar)."""
     out: dict = {}
-    for doc_id in body.doc_ids[:4]:
+    async def _read(doc_id: str):
         d = await db.documents.find_one({"doc_id": doc_id, "user_id": user["user_id"]}, {"_id": 0})
         if not d:
-            continue
+            return None
         try:
             content, ctype = await run_in_threadpool(_get_object_sync, d["storage_path"])
             raw = await _analyze_image_gemini(content, d.get("content_type") or ctype, EXTRACT_PROMPT)
             m = re.search(r"\{[\s\S]*\}", raw or "")
-            data = json.loads(m.group(0)) if m else {}
+            return d, (json.loads(m.group(0)) if m else {})
         except Exception as e:
             logger.warning("extract failed %s: %s", doc_id, e)
+            return None
+    for res in await asyncio.gather(*[_read(i) for i in body.doc_ids[:8]]):
+        if not res:
             continue
+        d, data = res
+        doc_id = d["doc_id"]
         addr_doc = data.get("tipo") == "comprovante"
         for k in EXTRACT_FIELDS:
             v = str(data.get(k) or "").strip()
@@ -2178,10 +2183,10 @@ QUIZ_PROMPT = (
     "Benefícios possíveis: auxilio_doenca, auxilio_acidente, aposentadoria_invalidez, bpc, pensao_morte, aposentadoria_idade, "
     "aposentadoria_tempo, aposentadoria_especial, aposentadoria_pcd, aposentadoria_professor, aposentadoria_rural, salario_maternidade (gravidez, parto, adoção ou guarda de criança). "
     "Quando uma foto de documento ajudar muito a confirmar (ex.: laudo médico, certidão de óbito, carteira de trabalho, CNIS, comprovante de deficiência), "
-    "peça a foto. Peça no máximo 2 fotos. Depois de no máximo 10 perguntas, dê o resultado.\n"
+    "peça a foto. Nunca peça carteira de trabalho e CNIS na mesma pergunta: são documentos diferentes (peça um de cada vez e explique como obter). Peça no máximo 2 fotos. Depois de no máximo 10 perguntas, dê o resultado.\n"
     "Responda SOMENTE com JSON válido, sem markdown, em um destes formatos:\n"
     '{"tipo":"pergunta","texto":"...","ajuda":"explicação curta opcional"}\n'
-    '{"tipo":"foto","texto":"Tire uma foto do seu ...","documento":"laudo|rg|cpf|cnis|comprovante|outros"}\n'
+    '{"tipo":"foto","texto":"Tire uma foto do seu ...","documento":"laudo|rg|cpf|ctps|cnis|comprovante|outros"}\n'
     '{"tipo":"resultado","benefit_key":"...","benefit_name":"...","elegivel":true,"explicacao":"2 ou 3 frases simples","documentos":["..."],"proximos_passos":["..."]}\n'
     'Use "elegivel":false quando a pessoa ainda NÃO cumpre os requisitos do benefício citado.'
 )
@@ -3417,6 +3422,7 @@ async def _reminder_loop():
             await _meeting_reminders_once()
             await _due_reminders_once()
             await _retirement_alerts_once()
+            await _late_warning_once()
             await _accelerate_once()
         except Exception as e:
             logger.error("reminder loop error: %s", e)
@@ -3534,12 +3540,12 @@ async def _is_denied(user_id: str) -> bool:
 
 BENEFIT_DOCS = {
     "bpc": ["Login do Meu INSS (gov.br)", "CadÚnico atualizado (Folha Resumo do CRAS)", "RG ou CNH e CPF de todos da família", "Comprovante de residência", "Laudos médicos (se for por deficiência)"],
-    "salario_maternidade": ["Certidão de nascimento (ou termo de guarda/adoção)", "RG ou CNH e CPF", "Carteira de trabalho ou CNIS", "Comprovante de residência", "Atestado médico (se afastou antes do parto)"],
+    "salario_maternidade": ["Certidão de nascimento (ou termo de guarda/adoção)", "RG ou CNH e CPF", "Carteira de trabalho (todas as páginas anotadas)", "CNIS (extrato do Meu INSS)", "Comprovante de residência", "Atestado médico (se afastou antes do parto)"],
     "pensao_morte": ["Certidão de óbito", "Certidão de casamento/união estável ou nascimento dos filhos", "RG ou CNH e CPF", "Documentos do falecido (CPF, carteira de trabalho)", "Comprovante de residência"],
-    "auxilio_doenca": ["Laudo e atestado médico recentes (com CID)", "Exames e receitas", "RG ou CNH e CPF", "Carteira de trabalho ou CNIS", "Comprovante de residência"],
-    "auxilio_acidente": ["Laudos e exames do acidente", "CAT (se foi no trabalho)", "RG ou CNH e CPF", "Carteira de trabalho ou CNIS"],
+    "auxilio_doenca": ["Laudo e atestado médico recentes (com CID)", "Exames e receitas", "RG ou CNH e CPF", "Carteira de trabalho (todas as páginas anotadas)", "CNIS (extrato do Meu INSS)", "Comprovante de residência"],
+    "auxilio_acidente": ["Laudos e exames do acidente", "CAT (se foi no trabalho)", "RG ou CNH e CPF", "Carteira de trabalho (todas as páginas anotadas)", "CNIS (extrato do Meu INSS)"],
 }
-DEFAULT_DOCS = ["RG ou CNH e CPF", "Carteira de trabalho ou CNIS", "Comprovante de residência", "Laudos médicos (se tiver)"]
+DEFAULT_DOCS = ["RG ou CNH e CPF", "Carteira de trabalho (todas as páginas anotadas)", "CNIS (extrato do Meu INSS)", "Comprovante de residência", "Laudos médicos (se tiver)"]
 
 
 @api.get("/benefit-docs")
@@ -3813,6 +3819,44 @@ async def cnis_support(req: Request, user=Depends(get_user)):
     return doc
 
 
+TASK_LABELS = {"protocolo": "Protocolar o pedido no INSS", "cnis": "Emitir o CNIS no Meu INSS e anexar", "rescisao": "Cancelar/desistir do pedido no INSS (rescisão)",
+               "reuniao": "Confirmar advogado da reunião", "debito": "Cadastrar desconto automático na PrevSempre"}
+
+
+@api.get("/admin/tasks")
+async def admin_tasks(admin=Depends(require_admin)):
+    """Tarefas compradas e pendentes, da mais antiga para a mais nova."""
+    done = {t["task_id"] for t in await db.task_done.find({}, {"_id": 0, "task_id": 1}).to_list(5000)}
+    out = []
+    cases = {c["user_id"]: c.get("status") for c in await db.cases.find({}, {"_id": 0, "user_id": 1, "status": 1}).to_list(5000)}
+    async for a in db.adhesions.find({"rescinded_at": None}, {"_id": 0}).sort("accepted_at", ASCENDING):
+        if cases.get(a["user_id"]) in (None, "em_preparacao"):
+            out.append({"task_id": f"protocolo:{a['adhesion_id']}", "type": "protocolo", "user_id": a["user_id"], "at": a.get("accepted_at"),
+                        "detail": "Apoio Jurídico" if a.get("with_lawyer") else "Salário-Maternidade" if a.get("plan") == "maternidade" else "Apoio do App"})
+    async for c in db.cnis_support.find({"status": "pago"}, {"_id": 0}):
+        out.append({"task_id": f"cnis:{c['asaas_payment_id']}", "type": "cnis", "user_id": c["user_id"], "at": c.get("paid_at") or c.get("created_at"), "detail": f"Pago {_brl(float(c.get('value') or 0))}"})
+    async for r in db.rescissions.find({}, {"_id": 0}):
+        out.append({"task_id": f"rescisao:{r['rescission_id']}", "type": "rescisao", "user_id": r["user_id"], "at": r.get("created_at"), "detail": f"Multa {r.get('pct')}% = {_brl(float(r.get('fine') or 0))}"})
+    async for ap in db.appointments.find({"status": "aguardando_advogado"}, {"_id": 0}):
+        out.append({"task_id": f"reuniao:{ap['appointment_id']}", "type": "reuniao", "user_id": ap["user_id"], "at": ap.get("created_at") or ap.get("scheduled_at"), "detail": f"Reunião — {ap.get('step') or 'sem assunto'}"})
+    async for d in db.debit_auth.find({"method": "prevsempre", "status": {"$in": [None, "pendente", "conta_aberta"]}}, {"_id": 0}):
+        out.append({"task_id": f"debito:{d['user_id']}", "type": "debito", "user_id": d["user_id"], "at": d.get("authorized_at"), "detail": "Débito automático autorizado"})
+    out = [t for t in out if t["task_id"] not in done]
+    names = {u["user_id"]: u.get("name") for u in await db.users.find({"user_id": {"$in": list({t["user_id"] for t in out})}}, {"_id": 0, "user_id": 1, "name": 1}).to_list(5000)}
+    for t in out:
+        t["name"], t["label"] = names.get(t["user_id"]) or "Cliente", TASK_LABELS[t["type"]]
+        if isinstance(t["at"], datetime) and t["at"].tzinfo is None:
+            t["at"] = t["at"].replace(tzinfo=timezone.utc)
+    out.sort(key=lambda t: t["at"] or datetime.max.replace(tzinfo=timezone.utc))
+    return out
+
+
+@api.post("/admin/tasks/{task_id}/done")
+async def admin_task_done(task_id: str, admin=Depends(require_admin)):
+    await db.task_done.update_one({"task_id": task_id}, {"$set": {"task_id": task_id, "by": admin["email"], "at": now_utc()}}, upsert=True)
+    return {"ok": True}
+
+
 @api.get("/admin/cnis-support")
 async def admin_cnis_support_list(admin=Depends(require_admin)):
     rows = await db.cnis_support.find({"status": {"$ne": "cancelado"}}, {"_id": 0}).sort("created_at", DESCENDING).to_list(200)
@@ -3928,6 +3972,25 @@ async def request_rescission(body: RescissionIn, req: Request, user=Depends(get_
             await send_email(to=u["email"], subject="Sua rescisão foi registrada", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Recebemos o seu pedido de rescisão.{_esc(fine_txt)}</p><p>Equipe INSS Fácil</p>")
     _emit_bg("contract.rescinded", {"user_id": user["user_id"], "fine": q["fine"], "pct": q["pct"]})
     return doc
+
+
+async def _late_warning_once():
+    """Aos 20 dias de atraso: avisa que, aos 30 dias, todas as parcelas vencem de uma vez (uma vez por cliente)."""
+    limit = (datetime.now(TZ).date() - timedelta(days=20)).isoformat()
+    async for b in db.billings.find({"accelerated_at": None, "late_warned_at": None, "payments": {"$elemMatch": {"kind": "parcela", "status": "OVERDUE", "due_date": {"$lte": limit}}}}, {"_id": 0}):
+        r = await db.billings.update_one({"user_id": b["user_id"], "late_warned_at": None}, {"$set": {"late_warned_at": now_utc()}})
+        if not r.modified_count:
+            continue
+        late = [p for p in b["payments"] if p.get("kind") == "parcela" and p.get("status") == "OVERDUE"]
+        first = min(p["due_date"] for p in late)
+        deadline = (date.fromisoformat(first) + timedelta(days=29)).strftime("%d/%m/%Y")
+        body = (f"Você tem {len(late)} parcela(s) em atraso ({_brl(sum(float(p.get('value') or 0) for p in late))}). Pague até {deadline} para evitar que, pelo contrato, "
+                "todas as parcelas restantes vençam de uma só vez, com multa de 2% e juros. É só abrir Meu financeiro.")
+        await _notify(b["user_id"], "⚠️ Parcela atrasada: evite o vencimento antecipado", body, "billing")
+        u = await db.users.find_one({"user_id": b["user_id"]}, {"_id": 0, "email": 1, "name": 1})
+        if u and u.get("email"):
+            with suppress(Exception):
+                await send_email(to=u["email"], subject="Parcela em atraso — evite o vencimento antecipado", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Equipe INSS Fácil</p>")
 
 
 async def _accelerate_once():

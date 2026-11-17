@@ -2,7 +2,6 @@ import { useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ListenButton } from "@/src/components/ListenButton";
-import { HelpButton } from "@/src/components/HelpButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
@@ -33,8 +32,7 @@ export function UnderstandTools({ text, extra, helpStep, testID = "understand" }
           <ListenButton text={out.texto} testID={`${testID}-answer-listen`} />
         </View>
       ) : null}
-      {err ? <Text style={styles.err}>Não consegui explicar agora. Toque em “Preciso de ajuda”.</Text> : null}
-      <HelpButton step={`Pergunta: ${helpStep}`} compact testID={`${testID}-help`} />
+      {err ? <Text style={styles.err}>Não consegui explicar agora. Use o botão “Preciso de ajuda” abaixo.</Text> : null}
     </View>
   );
 }
