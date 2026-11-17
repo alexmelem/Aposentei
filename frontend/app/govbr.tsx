@@ -6,6 +6,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
 import { HelpButton } from "@/src/components/HelpButton";
+import { DiyHelpReminder } from "@/src/components/DiyHelpReminder";
 import { LegalOfferBubble } from "@/src/components/LegalOfferBubble";
 import { useRouter } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -36,6 +37,7 @@ export default function GovBr() {
     <View style={styles.root}>
       <ScreenHeader title="Como usar o gov.br e Meu INSS" />
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
+        <DiyHelpReminder />
         <View style={styles.intro}>
           <Text style={styles.introText}>Siga os passos abaixo com calma. Se precisar, peça ajuda a um familiar ou fale com um advogado.</Text>
           <ListenButton text={all} testID="govbr-listen" />

@@ -1397,9 +1397,9 @@ def _assert_safe_email(subject: str, html: str) -> None:
                 raise ValueError(f"Anchor text {m.group(1)!r} != real link host {real!r} (G3)")
 
 
-async def send_email(*, to: str, subject: str, html: str) -> Optional[str]:
+async def send_email(*, to: str, subject: str, html: str, force: bool = False) -> Optional[str]:
     _assert_safe_email(subject, html)
-    if await db.users.find_one({"email": (to or "").lower(), "deletion_requested_at": {"$ne": None}}, {"_id": 1}):
+    if not force and await db.users.find_one({"email": (to or "").lower(), "deletion_requested_at": {"$ne": None}}, {"_id": 1}):
         return None  # conta excluída pelo cliente: não envia mais nada
     payload = {"to": [to], "subject": subject, "html": html, "from_name": os.environ["EMAIL_FROM_NAME"]}
     async with httpx.AsyncClient(timeout=30) as hc:
@@ -1863,7 +1863,8 @@ async def admin_add_lawyer(body: LawyerIn, admin=Depends(require_admin)):
 @api.get("/admin/clients")
 async def admin_clients(admin=Depends(require_admin)):
     out = []
-    async for u in db.users.find({"role": {"$ne": "admin"}}, {"_id": 0, "password_hash": 0}).sort("created_at", DESCENDING).limit(300):
+    cases = {c["user_id"]: c.get("status") for c in await db.cases.find({}, {"_id": 0, "user_id": 1, "status": 1}).to_list(10000)}
+    async for u in db.users.find({"role": {"$ne": "admin"}, "deletion_requested_at": None}, {"_id": 0, "password_hash": 0}).sort("created_at", DESCENDING).limit(1000):
         t = await db.triages.find_one({"user_id": u["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)])
         adh = await db.adhesions.find_one({"user_id": u["user_id"]}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
         bill = await db.billings.find_one({"user_id": u["user_id"]}, {"_id": 0})
@@ -1873,6 +1874,10 @@ async def admin_clients(admin=Depends(require_admin)):
             "benefit_name": ((t or {}).get("ai_result") or {}).get("benefit_name") or BENEFIT_INFO.get((t or {}).get("recommended_benefit") or "", None),
             "adhesion": {"plan": adh.get("plan"), "with_lawyer": adh["with_lawyer"]} if adh else None,
             "billing_status": (bill or {}).get("status"), "documents": ndocs, "source": u.get("source") or "direto", "whatsapp": u.get("whatsapp"),
+            "case_status": cases.get(u["user_id"]), "case_label": CASE_STATUS.get(cases.get(u["user_id"]) or "", "Sem pedido"),
+            "paid": round(sum(float(p.get("value") or 0) for p in (bill or {}).get("payments", []) if p.get("status") in PAID_STATUSES), 2),
+            "overdue": round(sum(float(p.get("value") or 0) for p in (bill or {}).get("payments", []) if p.get("status") == "OVERDUE"), 2),
+            "rescinded": bool(adh and adh.get("rescinded_at")),
         })
     return out
 
@@ -2541,7 +2546,7 @@ async def privacy_page(req: Request):
 <li><b>Asaas</b> (pagamentos), <b>Resend</b> (envio de e-mails), <b>Google</b> (agenda e videochamada da reunião) e os provedores de IA acima;</li>
 <li><b>PrevSempre / Banco Mercantil</b>, somente se você autorizar o débito automático.</li></ul>
 <p>Nunca vendemos seus dados. Seus dados de acesso ao Meu INSS <b>não são disponibilizados a terceiros</b>.</p>
-<h2>5. Por quanto tempo guardamos</h2><p>Você pode excluir a sua conta a qualquer momento em Perfil &gt; Excluir minha conta: o acesso é encerrado na hora e os dados são apagados após conferência interna, em até 15 dias, exceto o que a lei obriga a guardar. Guardamos os dados enquanto a sua conta estiver ativa e pelo tempo necessário para concluir o pedido, cobranças e obrigações legais (por exemplo, prazos fiscais e de defesa em processos). Você pode excluir o login do Meu INSS a qualquer momento no app.</p>
+<h2>5. Por quanto tempo guardamos</h2><p>Você pode excluir a sua conta a qualquer momento em Perfil &gt; Excluir minha conta: o acesso é encerrado na hora e a equipe valida o pedido em até 7 dias; sem pendências, a conta e os dados são apagados e você recebe um e-mail com o resultado (exceto o que a lei obriga a guardar). Guardamos os dados enquanto a sua conta estiver ativa e pelo tempo necessário para concluir o pedido, cobranças e obrigações legais (por exemplo, prazos fiscais e de defesa em processos). Você pode excluir o login do Meu INSS a qualquer momento no app.</p>
 <h2>6. Segurança</h2><p>Usamos conexão criptografada (HTTPS), senhas protegidas, criptografia da senha do Meu INSS e acesso restrito da equipe.</p>
 <h2>7. Seus direitos</h2><p>Você pode pedir confirmação, acesso, correção, portabilidade, informação sobre compartilhamento, revogação do consentimento e <b>exclusão dos seus dados</b>. Peça pelo app (Perfil &gt; Preciso de ajuda) ou pelo contato abaixo. Responderemos em até 15 dias.</p>
 <h2>8. Crianças</h2><p>O app é destinado a maiores de 18 anos. Dados de menores (por exemplo, filhos no salário-maternidade ou dependentes na pensão) são tratados apenas pelo responsável legal e para o pedido.</p>
@@ -2898,10 +2903,48 @@ async def request_account_deletion(body: DeleteAccountIn, req: Request, user=Dep
     return {"ok": True}
 
 
+class ContestIn(BaseModel):
+    motivo: str
+
+
+@api.post("/admin/clients/{user_id}/contest-deletion")
+async def admin_contest_deletion(user_id: str, body: ContestIn, admin=Depends(require_admin)):
+    """Equipe contesta a exclusão no prazo de 7 dias (ex.: pagamento ou processo pendente); os dados ficam guardados e o cliente é avisado do resultado."""
+    motivo = body.motivo.strip()
+    if not motivo:
+        raise HTTPException(status_code=400, detail="motivo_obrigatorio")
+    u = await db.users.find_one({"user_id": user_id, "deletion_requested_at": {"$ne": None}}, {"_id": 0})
+    if not u:
+        raise HTTPException(status_code=404, detail="not_found")
+    await db.users.update_one({"user_id": user_id}, {"$set": {"deletion_contested_at": now_utc(), "deletion_contest_reason": motivo[:500]}})
+    await db.audit_log.insert_one({"action": "account_deletion_contested", "user_id": user_id, "by": admin["email"], "motivo": motivo, "at": now_utc()})
+    if u.get("email"):
+        with suppress(Exception):
+            await send_email(to=u["email"], subject="Resultado do seu pedido de exclusão de conta", force=True,
+                             html=f"<p>Olá, {_esc(u.get('name') or '')}.</p><p>Analisamos o seu pedido de exclusão de conta. Por enquanto, alguns dados precisam ser mantidos pelo seguinte motivo: "
+                                  f"<b>{_esc(motivo)}</b>.</p><p>Seu acesso continua encerrado. Assim que a pendência for resolvida, concluiremos a exclusão. Dúvidas: responda este e-mail.</p><p>Equipe INSS Fácil</p>")
+    return {"ok": True}
+
+
+async def _deletion_once():
+    """Após 7 dias sem contestação da equipe, exclui conta e dados e avisa o cliente."""
+    limit = now_utc() - timedelta(days=7)
+    async for u in db.users.find({"deletion_requested_at": {"$ne": None, "$lte": limit}, "deletion_contested_at": None, "role": {"$ne": "admin"}}, {"_id": 0}):
+        try:
+            if u.get("email"):
+                with suppress(Exception):
+                    await send_email(to=u["email"], subject="Sua conta no INSS Fácil foi excluída", force=True,
+                                     html=f"<p>Olá, {_esc(u.get('name') or '')}.</p><p>Concluímos o seu pedido: a sua conta e os seus dados foram excluídos do INSS Fácil.</p><p>Obrigado por ter usado o app. Equipe INSS Fácil</p>")
+            await _purge_user(u["user_id"])
+            await db.audit_log.insert_one({"action": "account_deleted_auto", "user_id": u["user_id"], "email": u.get("email"), "at": now_utc()})
+        except Exception as e:
+            logger.error("auto deletion %s failed: %s", u["user_id"], e)
+
+
 @api.post("/admin/clients/{user_id}/restore-account")
 async def admin_restore_account(user_id: str, admin=Depends(require_admin)):
     """Equipe desfaz o pedido de exclusão (ex.: pedido por engano); o cliente volta a entrar normalmente."""
-    r = await db.users.update_one({"user_id": user_id}, {"$unset": {"deletion_requested_at": ""}})
+    r = await db.users.update_one({"user_id": user_id}, {"$unset": {"deletion_requested_at": "", "deletion_contested_at": "", "deletion_contest_reason": ""}})
     if not r.matched_count:
         raise HTTPException(status_code=404, detail="not_found")
     await db.audit_log.insert_one({"action": "account_restored", "user_id": user_id, "by": admin["email"], "at": now_utc()})
@@ -2958,18 +3001,22 @@ def _company_sig(cfg: dict) -> list:
 
 
 def _procuracao_text(u: dict, cfg: dict, benefit: str, outorgante: str, city_date: str, with_lawyer: bool) -> tuple:
-    return ("procuracao", "PROCURAÇÃO PARA REPRESENTAÇÃO ADMINISTRATIVA NO INSS", [
+    return ("procuracao", "PROCURAÇÃO — REPRESENTAÇÃO NO INSS E PODERES PARA CONSTITUIR ADVOGADO", [
         f"OUTORGANTE: {outorgante}.",
         f"OUTORGADA: {_contratada(cfg)}.",
         f"PODERES: o(a) OUTORGANTE nomeia a OUTORGADA sua procuradora para, em seu nome, representá-lo(a) perante o Instituto Nacional do Seguro Social – INSS, "
         f"inclusive pelo Meu INSS e pela Central 135, no requerimento de {benefit}, podendo: acessar, consultar, movimentar e alterar seus dados e requerimentos no Meu INSS; "
         "protocolar o requerimento administrativo; juntar e retirar documentos; agendar, remarcar e acompanhar perícias e avaliações; cumprir exigências; consultar o andamento, "
         "o CNIS e extratos; receber comunicações e notificações; desistir ou pedir o cancelamento do requerimento em caso de rescisão do contrato"
-        + ("; interpor recurso ao Conselho de Recursos da Previdência Social (CRPS)" if with_lawyer else "")
-        + "; e praticar os demais atos necessários na esfera administrativa (IN PRES/INSS nº 128/2022).",
-        "LIMITES: esta procuração não confere poderes judiciais. Havendo necessidade de ação judicial, a procuração será outorgada diretamente ao(à) advogado(a) conveniado(a) "
-        "cadastrado(a) na plataforma. Não confere poderes para sacar ou receber valores do benefício em nome do(a) OUTORGANTE.",
-        "Validade: até a conclusão do requerimento e de seus recursos administrativos, podendo ser revogada a qualquer tempo.",
+        + "; interpor recurso ao Conselho de Recursos da Previdência Social (CRPS); e praticar os demais atos necessários na esfera administrativa (IN PRES/INSS nº 128/2022).",
+        "PODERES PARA CONSTITUIR ADVOGADO: a OUTORGADA poderá constituir advogado(s), e substabelecer, com ou sem reserva de iguais poderes, a advogado(s) regularmente inscrito(s) "
+        "na OAB e conveniado(s) à plataforma, outorgando-lhes, em nome do(a) OUTORGANTE, os poderes da cláusula ad judicia et extra para o foro em geral e os PODERES ESPECIAIS para atuar "
+        "perante o INSS, o CRPS e a Justiça Federal (inclusive Juizados Especiais Federais e Turmas Recursais), em qualquer instância, podendo propor ação, contestar, recorrer, "
+        "confessar, reconhecer a procedência do pedido, transigir, desistir, renunciar ao direito sobre o qual se funda a ação, firmar acordo e compromisso, receber intimações, "
+        "requerer e acompanhar perícias e assinar declaração de hipossuficiência econômica (art. 105 do CPC).",
+        "LIMITES: a OUTORGADA, por ser empresa de apoio administrativo, não pratica atos privativos da advocacia, que serão sempre praticados pelo(a) advogado(a) constituído(a). "
+        "Esta procuração não confere poderes para sacar ou receber valores do benefício em nome do(a) OUTORGANTE.",
+        "Validade: até a conclusão do requerimento, de seus recursos e de eventual processo judicial, podendo ser revogada a qualquer tempo.",
         city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Outorgante",
     ])
 
@@ -3564,6 +3611,7 @@ async def _reminder_loop():
             await _retirement_alerts_once()
             await _late_warning_once()
             await _accelerate_once()
+            await _deletion_once()
         except Exception as e:
             logger.error("reminder loop error: %s", e)
         await asyncio.sleep(300)
@@ -3959,7 +4007,7 @@ async def cnis_support(req: Request, user=Depends(get_user)):
     return doc
 
 
-TASK_LABELS = {"exclusao": "Validar exclusão de conta (o cliente já não acessa)", "protocolo": "Protocolar o pedido no INSS", "cnis": "Emitir o CNIS no Meu INSS e anexar", "rescisao": "Cancelar/desistir do pedido no INSS (rescisão)",
+TASK_LABELS = {"denuncia": "Analisar denúncia no chat", "exclusao": "Validar exclusão de conta (prazo de 7 dias)", "protocolo": "Protocolar o pedido no INSS", "cnis": "Emitir o CNIS no Meu INSS e anexar", "rescisao": "Cancelar/desistir do pedido no INSS (rescisão)",
                "reuniao": "Confirmar advogado da reunião", "debito": "Cadastrar desconto automático na PrevSempre"}
 
 
@@ -3981,9 +4029,13 @@ async def admin_tasks(admin=Depends(require_admin)):
         out.append({"task_id": f"reuniao:{ap['appointment_id']}", "type": "reuniao", "user_id": ap["user_id"], "at": ap.get("created_at") or ap.get("scheduled_at"), "detail": f"Reunião — {ap.get('step') or 'sem assunto'}"})
     async for d in db.debit_auth.find({"method": "prevsempre", "status": {"$in": [None, "pendente", "conta_aberta"]}}, {"_id": 0}):
         out.append({"task_id": f"debito:{d['user_id']}", "type": "debito", "user_id": d["user_id"], "at": d.get("authorized_at"), "detail": "Débito automático autorizado"})
-    async for u in db.users.find({"deletion_requested_at": {"$ne": None}}, {"_id": 0, "user_id": 1, "deletion_requested_at": 1}):
-        out.append({"task_id": f"exclusao:{u['user_id']}", "type": "exclusao", "user_id": u["user_id"], "at": u["deletion_requested_at"],
-                    "detail": "Confira pendências (pagamentos, processo) e exclua os dados na ficha do cliente, ou desfaça o pedido."})
+    async for u in db.users.find({"deletion_requested_at": {"$ne": None}, "deletion_contested_at": None}, {"_id": 0, "user_id": 1, "deletion_requested_at": 1}):
+        d = u["deletion_requested_at"]
+        d = d.replace(tzinfo=timezone.utc) if d.tzinfo is None else d
+        out.append({"task_id": f"exclusao:{u['user_id']}", "type": "exclusao", "user_id": u["user_id"], "at": d,
+                    "detail": f"Sem contestação, a conta e os dados serão excluídos automaticamente em {(d + timedelta(days=7)).astimezone(TZ).strftime('%d/%m/%Y')}. Para manter (ex.: pagamento ou processo pendente), conteste na ficha do cliente."})
+    async for r in db.chat_reports.find({}, {"_id": 0}):
+        out.append({"task_id": f"denuncia:{r['report_id']}", "type": "denuncia", "user_id": r["user_id"], "at": r["created_at"], "detail": f"Advogado {r['lawyer_id']} — {r.get('motivo') or 'sem motivo'}"})
     out = [t for t in out if t["task_id"] not in done]
     names = {u["user_id"]: u.get("name") for u in await db.users.find({"user_id": {"$in": list({t["user_id"] for t in out})}}, {"_id": 0, "user_id": 1, "name": 1}).to_list(5000)}
     for t in out:
@@ -4276,10 +4328,51 @@ async def get_adhesion(user=Depends(get_user)):
 
 
 # ---------------------------------------------------------------- Chat
+class ChatReportIn(BaseModel):
+    motivo: str = ""
+
+
+@api.get("/chat/{lawyer_id}/status")
+async def chat_status(lawyer_id: str, user=Depends(get_user)):
+    b = await db.chat_blocks.find_one({"user_id": user["user_id"], "lawyer_id": lawyer_id}, {"_id": 1})
+    return {"blocked": bool(b)}
+
+
+@api.post("/chat/{lawyer_id}/report")
+async def chat_report(lawyer_id: str, body: ChatReportIn, user=Depends(get_user)):
+    if not await db.lawyers.find_one({"lawyer_id": lawyer_id}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="lawyer_not_found")
+    """Cliente denuncia a conversa; a equipe recebe uma tarefa e um e-mail."""
+    rid = f"rep_{uuid.uuid4().hex[:10]}"
+    await db.chat_reports.insert_one({"report_id": rid, "user_id": user["user_id"], "lawyer_id": lawyer_id, "motivo": body.motivo.strip()[:500], "created_at": now_utc()})
+    cfg = await _get_config()
+    if cfg.get("notify_email"):
+        with suppress(Exception):
+            await send_email(to=cfg["notify_email"], subject=f"Denúncia no chat — {user.get('name') or ''}",
+                             html=f"<p>{_esc(user.get('name') or '')} denunciou a conversa com o advogado {_esc(lawyer_id)}.</p><p>Motivo: {_esc(body.motivo or '-')}</p>")
+    return {"ok": True, "report_id": rid}
+
+
+@api.post("/chat/{lawyer_id}/block")
+async def chat_block(lawyer_id: str, user=Depends(get_user)):
+    if not await db.lawyers.find_one({"lawyer_id": lawyer_id}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="lawyer_not_found")
+    await db.chat_blocks.update_one({"user_id": user["user_id"], "lawyer_id": lawyer_id}, {"$set": {"user_id": user["user_id"], "lawyer_id": lawyer_id, "at": now_utc()}}, upsert=True)
+    return {"blocked": True}
+
+
+@api.delete("/chat/{lawyer_id}/block")
+async def chat_unblock(lawyer_id: str, user=Depends(get_user)):
+    await db.chat_blocks.delete_one({"user_id": user["user_id"], "lawyer_id": lawyer_id})
+    return {"blocked": False}
+
+
 @api.post("/chat", response_model=ChatMessageOut)
 async def send_message(body: ChatMessageIn, user=Depends(get_user)):
     if not body.text.strip():
         raise HTTPException(status_code=400, detail="empty_message")
+    if await db.chat_blocks.find_one({"user_id": user["user_id"], "lawyer_id": body.lawyer_id}, {"_id": 1}):
+        raise HTTPException(status_code=403, detail="bloqueado")
     if not await db.lawyers.find_one({"lawyer_id": body.lawyer_id}, {"_id": 1}):
         raise HTTPException(status_code=404, detail="lawyer_not_found")
     msg_id = f"msg_{uuid.uuid4().hex[:12]}"
@@ -4456,7 +4549,7 @@ async def support_chat(body: SupportIn, user=Depends(get_user)):
     return {"user": {k: v for k, v in mine.items() if k != "user_id"}, "reply": {k: v for k, v in bot.items() if k != "user_id"}}
 
 
-USER_COLLECTIONS = ("documents", "user_sessions", "chat_messages", "debit_auth", "adhesions", "cases", "triages", "billing_locks", "quizzes",
+USER_COLLECTIONS = ("chat_reports", "chat_blocks", "rescissions", "cnis_support", "retirement_alerts", "documents", "user_sessions", "chat_messages", "debit_auth", "adhesions", "cases", "triages", "billing_locks", "quizzes",
                     "billings", "notifications", "support_messages", "gov_credentials", "appointments")
 
 
@@ -4469,8 +4562,8 @@ async def _purge_user(user_id: str):
 
 @api.delete("/admin/clients/{user_id}")
 async def admin_delete_client(user_id: str, admin=Depends(require_admin)):
-    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "role": 1, "email": 1})
-    if not u:
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "user_id": 1, "role": 1, "email": 1})
+    if u is None:
         raise HTTPException(status_code=404, detail="not_found")
     if u.get("role") == "admin":
         raise HTTPException(status_code=400, detail="nao_pode_excluir_admin")

@@ -12,6 +12,12 @@ import { FinancePanel } from "@/src/components/admin/FinancePanel";
 import { AiStudioPanel } from "@/src/components/admin/AiStudioPanel";
 import { MeetingsCalendar } from "@/src/components/admin/MeetingsCalendar";
 
+const money = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const CFILTERS = [
+  { k: "todos", l: "Todos" }, { k: "atraso", l: "Em atraso" }, { k: "sem_plano", l: "Sem plano" }, { k: "sem_pedido", l: "Sem pedido" },
+  { k: "em_preparacao", l: "Preparando" }, { k: "protocolado", l: "Protocolado" }, { k: "em_analise", l: "Em análise" }, { k: "exigencia", l: "Exigência" }, { k: "pericia_agendada", l: "Perícia" }, { k: "avaliacao_social_agendada", l: "Avaliação social" },
+  { k: "deferido", l: "Aprovado" }, { k: "indeferido", l: "Negado" }, { k: "recurso", l: "Recurso" }, { k: "judicial", l: "Na Justiça" }, { k: "rescindido", l: "Rescindido" },
+];
 type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "financeiro" | "estudio" | "advogados" | "ajustes";
 const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: "tarefas", label: "Tarefas pendentes", icon: "clipboard-check-multiple" },
@@ -39,6 +45,7 @@ export default function AdminHome() {
   const { tab: tabParam } = useLocalSearchParams<{ tab?: string }>();
   const [tab, setTab] = useState<Tab>((tabParam as Tab) || "tarefas");
   const [data, setData] = useState<any[]>([]);
+  const [cfilter, setCfilter] = useState("todos");
   const [loading, setLoading] = useState(true);
   const [late, setLate] = useState(0);
   const [view, setView] = useState<"calendario" | "lista">("calendario");
@@ -111,7 +118,9 @@ export default function AdminHome() {
         <Pressable testID={`admin-client-${item.user_id}`} style={styles.card} onPress={() => router.push(`/admin/client/${item.user_id}`)}>
           <Text style={styles.cardTitle}>{item.name}</Text>
           <Text style={styles.cardLine}>{item.email}</Text>
-          <Text style={styles.cardSub}>{item.benefit_name || "Sem triagem"} · {item.documents} doc(s) · {item.adhesion ? (item.adhesion.with_lawyer ? "Apoio jurídico" : "Apoio do App") : "sem plano"}{item.billing_status ? ` · ${item.billing_status}` : ""}</Text>
+          <Text style={styles.cardSub}>{item.benefit_name || "Sem triagem"} · {item.documents} doc(s) · {item.adhesion ? (item.adhesion.with_lawyer ? "Apoio jurídico" : "Apoio do App") : "sem plano"}</Text>
+          <Text style={styles.cardLine} testID={`admin-client-status-${item.user_id}`}>{item.rescinded ? "Rescindido" : item.case_label}</Text>
+          <Text style={styles.cardLine}>Pago: <Text style={{ color: colors.success, fontWeight: "800" }}>{money(item.paid)}</Text> · Em atraso: <Text style={{ color: item.overdue > 0 ? colors.error : colors.muted, fontWeight: "800" }}>{money(item.overdue)}</Text></Text>
         </Pressable>
       );
     }
@@ -167,12 +176,23 @@ export default function AdminHome() {
         <View style={styles.center}><ActivityIndicator size="large" color={colors.brandPrimary} /></View>
       ) : (
         <FlatList
-          data={tab === "pedidos" && view === "calendario" ? [] : data}
+          data={tab === "pedidos" && view === "calendario" ? [] : tab === "clientes" ? data.filter((c) => cfilter === "todos" || (cfilter === "atraso" ? c.overdue > 0 : cfilter === "sem_plano" ? !c.adhesion : cfilter === "rescindido" ? c.rescinded : (c.case_status || "sem_pedido") === cfilter)) : data}
           keyExtractor={(i) => i.task_id || i.appointment_id || i.asaas_payment_id || i.user_id || i.lawyer_id}
           renderItem={renderItem}
           refreshControl={<RefreshControl refreshing={false} onRefresh={() => load(tab)} />}
           contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xxl, flexGrow: 1 }}
-          ListHeaderComponent={tab === "advogados" ? (
+          ListHeaderComponent={tab === "clientes" ? (
+            <View style={{ gap: spacing.sm }}>
+              <Text style={styles.sub} testID="admin-clients-count">{data.length} clientes ativos · pago {money(data.reduce((a, c) => a + (c.paid || 0), 0))} · em atraso {money(data.reduce((a, c) => a + (c.overdue || 0), 0))}</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }}>
+                {CFILTERS.map((f) => (
+                  <Pressable key={f.k} testID={`admin-cfilter-${f.k}`} onPress={() => setCfilter(f.k)} style={[styles.chip, cfilter === f.k && styles.chipOn]}>
+                    <Text style={[styles.chipText, cfilter === f.k && { color: colors.onBrandPrimary }]}>{f.l}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>
+          ) : tab === "advogados" ? (
             <Pressable testID="admin-add-lawyer" style={styles.addBtn} onPress={() => router.push("/admin/lawyer")}>
               <MaterialCommunityIcons name="plus-circle" size={26} color={colors.onBrandSecondary} /><Text style={styles.addText}>Cadastrar advogado</Text>
             </Pressable>

@@ -1,6 +1,6 @@
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 import { Stack, useRouter, useSegments } from "expo-router";
-import { ActivityIndicator, LogBox, StyleSheet, View } from "react-native";
+import { ActivityIndicator, LogBox, Pressable, StyleSheet, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -37,6 +37,19 @@ function Gate() {
   return <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }} />;
 }
 
+/** Tela de erro global: evita que o app feche sozinho se uma tela quebrar. */
+export function ErrorBoundary({ retry }: { error: Error; retry: () => Promise<void> }) {
+  return (
+    <View style={styles.err} testID="error-boundary">
+      <Text style={styles.errTitle}>Algo deu errado</Text>
+      <Text style={styles.errText}>Desculpe! Tivemos um problema nesta tela. Seus dados estão seguros.</Text>
+      <Pressable testID="error-retry" onPress={retry} style={styles.errBtn} accessibilityRole="button">
+        <Text style={styles.errBtnText}>Tentar de novo</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={styles.root}>
@@ -56,4 +69,9 @@ export default function RootLayout() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   loading: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface },
+  err: { flex: 1, alignItems: "center", justifyContent: "center", gap: 16, padding: 24, backgroundColor: colors.surface },
+  errTitle: { fontSize: 28, fontWeight: "800", color: colors.onSurface, textAlign: "center" },
+  errText: { fontSize: 18, color: colors.onSurface, textAlign: "center", lineHeight: 26 },
+  errBtn: { minHeight: 56, paddingHorizontal: 32, borderRadius: 14, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  errBtnText: { fontSize: 18, fontWeight: "800", color: colors.onBrandPrimary },
 });

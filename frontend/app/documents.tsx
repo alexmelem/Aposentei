@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { AiNotice } from "@/src/components/AiNotice";
+import { DiyHelpReminder } from "@/src/components/DiyHelpReminder";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -105,6 +106,7 @@ export default function Documents() {
     <View style={styles.root}>
       <ScreenHeader title="Meus documentos" />
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
+        <DiyHelpReminder />
         <AiNotice />
         <Text style={styles.label}>1. Que documento é?</Text>
         <View style={styles.kinds}>

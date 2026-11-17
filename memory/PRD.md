@@ -178,3 +178,10 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Política de Privacidade pública: /api/privacidade (links no login, cadastro e perfil). Página de divulgação: /api/conheca (links das lojas em Ajustes).
 - Aviso de IA (AiNotice) em quiz, documentos, análise, fill-data e CNIS.
 - Excluir minha conta (Perfil): acesso encerrado na hora; equipe valida em Tarefas ("Validar exclusão de conta"), pode restaurar ou excluir definitivamente. Cliente não é avisado sobre a validação; e-mails param.
+
+## Iteração 30 (Jun/2026)
+- Lembrete "Está difícil fazer sozinho?" (DiyHelpReminder) em /govbr e /documents → /plans.
+- Admin clientes: só ativos, filtros por situação, totais e valor pago/em atraso por cliente.
+- Procuração com poderes para constituir/substabelecer advogados conveniados (ad judicia et extra + especiais INSS/CRPS/Justiça Federal).
+- ErrorBoundary global; chat com denunciar/bloquear (tarefa "denuncia").
+- Exclusão de conta: equipe tem 7 dias para contestar; sem contestação exclusão automática + e-mail ao cliente; contestação avisa o motivo.
