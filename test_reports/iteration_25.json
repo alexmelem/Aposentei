@@ -1,0 +1,56 @@
+{
+  "summary": "Tested iteration 25 (rescission through the app and automatic early maturity) on backend and frontend at 390x844. Backend: 11/11 tests pass (test_iteration25_rescission_acceleration.py, -n 0). Rescission quotes: no adhesion gives 400 sem_contrato. Adhesion 1 day old gives 0% with within_7_days true. 10 days with no case gives 30% (486.30 on 1621). Admin case-update to 'judicial' works and the statuses list includes judicial; this gives 50% (810.50). 'deferido' gives 0% with a 'parcelas continuam devidas' reason. Within 7 days wins over judicial. confirm:false gives 400 confirmacao_obrigatoria. A user with no CPF and a fine above 0 (Asaas on) gets 400 cpf_obrigatorio with no rescission or billing created. With a 0% fine, the rescission is created with payment_id null and no billing; a second POST returns the same rescission_id; GET returns done; rescinded_at is set; the notification is created; the admin client detail includes the rescission. 6 concurrent POSTs created only 1 rescission. The fine above 0 was tested in process with Asaas monkeypatched OFF: a 'multa' row for 486.30 (PENDING, demo_) was saved, its payment_id was linked to the rescission, the notification included 'R$ 486,30', and GET /billing returned the row. _accelerate_once was tested in process with Asaas OFF: RECEIVED stays, 2 OVERDUE (65 and 35 days late) and 1 PENDING parcel become ANTECIPADA, the 'multa' row is untouched, and one 'antecipada' row is created for 1228.00 (1200 plus 4% plus 3%), due today+5. The notification was created once; a 29-day overdue billing is not accelerated; a second run does not duplicate. Before the run I checked that no real billing matched the acceleration query (0 matches). Frontend: adhesion-rescind leads to /rescission. The quote shows 'Multa: R$ 750,00' (30% of 2500). Submitting without the checkbox shows an error; with the checkbox it shows 'Cadastre seu CPF no Perfil antes.' A 0% user gets rescission-done with 'Não há multa a pagar', which survives a reload. The fine user's done screen goes to /billing through rescission-go-billing, and the multa row shows. /billing hides ANTECIPADA rows and shows the antecipada row for R$ 1.228,00. Admin sees admin-client-rescission (date, %, fine, motivo) only for rescinded clients. Main bug found: the Asaas webhook overwrites ANTECIPADA status (reproduced). All TEST_ users were removed; teste@inssfacil.com was not touched; no real Asaas charge was created.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/webhooks/asaas + _accelerate_once", "issue": "Reproduced. _accelerate_once DELETEs the real Asaas payments, and Asaas then sends PAYMENT_DELETED. The webhook does an unconditional $set payments.$.status = p.status (server.py:2147). The deleted payment's status (OVERDUE/PENDING) therefore overwrites ANTECIPADA. A simulated PAYMENT_DELETED with status OVERDUE turned the row back to OVERDUE. The client then sees the cancelled parcel again as 'Vencido' next to the antecipada charge, and the due reminders and acceleration logic see it again. Fix: in the webhook, skip the status update when the row status is ANTECIPADA or when the event is PAYMENT_DELETED (or store DELETED separately).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "_accelerate_once", "issue": "accelerated_at is set and the Asaas payments are deleted and marked ANTECIPADA before the new charge is created. If _make_charge fails (Asaas error), the exception is only logged. The billing is never retried, so the client has no open charge and the debt disappears silently. Create the antecipada charge first, or store the failure and retry (for example accelerated_at plus an accel_charge_id check)."},
+      {"endpoint": "POST /api/rescission", "issue": "The rescission doc is inserted before the multa charge. If _asaas_customer or _make_charge raises, the user gets a 500 but the rescission persists with payment_id null. The next POST returns prev, so the fine is never charged. Charge first, or retry the charge when prev.payment_id is null and prev.fine > 0."},
+      {"endpoint": "POST /api/rescission", "issue": "There is no unique index or lock on rescissions.user_id. 6 concurrent requests created only 1 rescission in testing, but a find-then-insert race can still create two rescissions and two real multa charges. Add a unique index on rescissions.user_id or use a _bill_lock(user,'multa')."},
+      {"endpoint": "adhesions.rescinded_at", "issue": "rescinded_at is written but never read anywhere in the backend or frontend. After rescission the client can still upgrade (POST /adhesion). The admin can still bill plan parcels at deferido (admin_bill_plan), and nudges and reminders continue. Block or adjust these flows for rescinded contracts."},
+      {"endpoint": "_accelerate_once", "issue": "bank_slip_url for the demo antecipada row uses PUBLIC_BASE['url'] or ''. If the loop runs before any HTTP request after a restart, the URL is relative ('/api/billing/slip/...'), which breaks in the email and the native app. Also, update_one with payments.asaas_payment_id plus $ only updates the first match per id, which is fine since ids are unique."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "rescission error text", "issue": "rescission-error is rendered at the very bottom, below 'Voltar, quero continuar'. At 390x844 it is below the fold, so after tapping Confirmar the user does not see the 'Marque que você está ciente' or 'Cadastre seu CPF' message without scrolling. Move it above the submit button. The cpf_obrigatorio message could also include a button to /profile.", "testID": "rescission-error", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "After rescission", "issue": "The adhesion screen still shows 'Plano ... confirmado!' with the upgrade button and the adhesion-rescind link, even though rescinded_at is set.", "affected_testIDs": ["adhesion-upgrade-lawyer", "adhesion-rescind"]}
+    ],
+    "design_issues": [
+      {"screen": "/billing (multa / antecipada)", "issues": ["The multa row appears as 'Parcela 1 de 1', and the summary card title is the plan name ('Plano de Apoio do App 1x de R$ 486,30'). It should say 'Multa rescisória' or 'Vencimento antecipado'.", "The 'Hoje: R$ 0 — Você não paga nada para começar' carousel still shows to a rescinded client who owes a fine or an accelerated balance."]},
+      {"screen": "/rescission", "issues": ["The 30% reason text repeats 'cobrada uma única vez' twice (once in the pct line and once in the reason)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration25_rescission_acceleration.py",
+    "/app/backend/tests/iter25_inproc.py",
+    "/app/backend/tests/seed_iter25_ui_users.py",
+    "/app/backend/tests/iter25_race_check.py",
+    "/app/backend/tests/cleanup_iter25_users.py",
+    "/app/test_reports/pytest/pytest_iter25.xml"
+  ],
+  "action_items": [
+    "HIGH: In the Asaas webhook (server.py:2147), do not overwrite status ANTECIPADA, and ignore or store PAYMENT_DELETED separately. Otherwise the cancelled parcels reappear as Vencido after _accelerate_once deletes them in Asaas.",
+    "Make _accelerate_once failure-safe: if the antecipada charge creation fails after the parcels were cancelled, keep a retry marker instead of leaving no open charge.",
+    "POST /rescission: create the multa charge before persisting (or retry when payment_id is null and fine > 0), and add a unique index or lock on rescissions.user_id.",
+    "Use adhesions.rescinded_at: hide the upgrade and rescind options and show a 'contrato rescindido' state on adhesion.tsx; block admin 'cobrar' plano and the reminders and nudges for rescinded clients.",
+    "Move rescission-error above the submit button (it is below the fold now).",
+    "Label multa and antecipada rows and the summary card properly in billing.tsx instead of 'Parcela 1 de 1' and the plan name."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 4349 lines and should be split into modules (billing, rescission, admin, cnis).",
+    "send_email to notify_email and to the client is wrapped in suppress(Exception), which is fine; _emit_bg contract.rescinded is fired.",
+    "The acceleration math is right: months = max(1, days//30) and extra = v*(2% + 1%*months) on OVERDUE only; total = all open parcels (PENDING + OVERDUE)."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (11/11) — 1 HIGH webhook interaction bug found via a separate simulation", "frontend": "100% of the requested flows work; 1 medium UX issue"},
+  "seed_data_creation": "Temporary TEST_ users (test_iter25_*@example.com) with DB-inserted adhesions, cases and billings; all deleted by user_id via cleanup_iter25_users.py. A simulated asaas_events record was removed. No real Asaas charges were created.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with -n 0. Fine > 0 and acceleration are tested in process via tests/iter25_inproc.py, which monkeypatches server._asaas_on=False and send_email=noop (Asaas is PRODUCTION). Before running _accelerate_once in process, check that no real billing matches {accelerated_at:null, payments elemMatch kind parcela OVERDUE due<=today-30}; there were 0 at this iteration. Use KEEP_ITER25=1 to keep users for UI tests, then run cleanup_iter25_users.py <uids>. Admin UI login: go-admin-login, then admin-login-email/password/submit. The environment date is Nov 2026.",
+  "rca_of_issue": "Webhook overwrite: asaas_webhook updates payments.$.status from the event payload for every event, including PAYMENT_DELETED, which Asaas sends after our own DELETE /payments/{id} in _accelerate_once. Reproduced by POST /api/webhooks/asaas {event: PAYMENT_DELETED, payment: {id: <ANTECIPADA row id>, status: OVERDUE, deleted: true}}: the row went from ANTECIPADA to OVERDUE. Mitigation: guard the update with the filter 'payments.status' != 'ANTECIPADA' (use an arrayFilters condition) or skip PAYMENT_DELETED."
+}

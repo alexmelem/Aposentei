@@ -91,24 +91,29 @@ export default function Adhesion() {
 
         {done ? (
           <View style={styles.doneBox} testID="adhesion-done">
-            <MaterialCommunityIcons name="party-popper" size={44} color={colors.success} style={{ alignSelf: "center" }} />
-            {govPending ? (
+            <MaterialCommunityIcons name={done.rescinded_at ? "file-cancel" : "party-popper"} size={44} color={colors.success} style={{ alignSelf: "center" }} />
+            {govPending && !done.rescinded_at ? (
               <Pressable testID="adhesion-gov-ask" style={styles.gov} onPress={() => router.push("/govbr-account")}>
                 <MaterialCommunityIcons name="shield-account" size={30} color={colors.warning} />
                 <Text style={styles.checkText}>Agora informe seu login e senha do Meu INSS para acompanharmos seu pedido. Toque aqui.</Text>
               </Pressable>
             ) : null}
-            <Text style={styles.doneText}>{planName(done)} confirmado!</Text>
-            <Text style={styles.exText}>{done.installments > 1 ? `Parcelas: ${done.installments}x de` : "Pagamento único de"} {Number(done.installment_value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} — só depois da concessão.</Text>
+            <Text style={styles.doneText} testID="adhesion-status">{done.rescinded_at ? `${planName(done)} — contrato rescindido` : `${planName(done)} confirmado!`}</Text>
+            {!done.rescinded_at ? <Text style={styles.exText}>{done.installments > 1 ? `Parcelas: ${done.installments}x de` : "Pagamento único de"} {Number(done.installment_value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} — só depois da concessão.</Text> : null}
             {done.with_lawyer ? <PrimaryButton testID="adhesion-schedule" title="Escolher data da reunião com advogado" onPress={() => router.push({ pathname: "/help", params: { step: "Apoio jurídico contratado" } })} /> : null}
+            {!done.rescinded_at ? (<>
             <PrimaryButton testID="adhesion-fill-data" title="Enviar fotos dos documentos (a IA preenche o contrato)" onPress={() => router.push("/fill-data")}
               icon={<MaterialCommunityIcons name="camera" size={26} color={colors.onBrandPrimary} />} />
             <PrimaryButton testID="adhesion-go-sign" title="Assinar procuração e documentos" variant="secondary" onPress={() => router.push("/sign")} />
             <PrimaryButton testID="adhesion-next-docs" title="Enviar documentos" variant="outline" onPress={() => router.replace("/documents")} />
-            {!done.with_lawyer && (done.plan !== "maternidade" || po?.upgrade?.allowed) ? (
+            </>) : null}
+            {!done.rescinded_at && !done.with_lawyer && (done.plan !== "maternidade" || po?.upgrade?.allowed) ? (
               <PrimaryButton testID="adhesion-upgrade-lawyer" title={`Migrar para Apoio Jurídico (${upLabel})`} variant="outline"
                 onPress={() => { setDone(null); setWithLawyer(true); setAgree(false); setAuthDiscount(false); }} />
             ) : null}
+            <Pressable testID="adhesion-rescind" onPress={() => router.push("/rescission")} style={styles.link} accessibilityRole="button">
+              <Text style={styles.linkText}>{done.rescinded_at ? "Ver minha rescisão" : "Quero rescindir o contrato"}</Text>
+            </Pressable>
           </View>
         ) : (
           <PrimaryButton testID="adhesion-submit" title={upgrading ? "Quero o upgrade" : "Quero este plano"} onPress={submit} loading={saving} />
@@ -155,5 +160,7 @@ const styles = StyleSheet.create({
   err: { color: colors.error, fontSize: fontSize.base, fontWeight: "600", textAlign: "center" },
   doneBox: { alignItems: "stretch", gap: spacing.sm, padding: spacing.md, backgroundColor: colors.brandTertiary, borderRadius: radius.md },
   gov: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.warning, backgroundColor: colors.surface, alignSelf: "stretch" },
+  link: { minHeight: 48, alignItems: "center", justifyContent: "center" },
+  linkText: { fontSize: fontSize.base, color: colors.error, fontWeight: "700", textDecorationLine: "underline" },
   doneText: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface, textAlign: "center" },
 });

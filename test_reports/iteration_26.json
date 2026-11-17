@@ -1,0 +1,44 @@
+{
+  "summary": "Retested the iteration 25 fixes on backend and frontend at 390x844. Backend: 8 of 9 new tests pass (test_iteration26_retest.py, -n 0), and the iteration 25 regression suite still passes 11/11. All 5 requested fixes are verified. (1) Webhook: a PAYMENT_DELETED event with status OVERDUE, sent over HTTP with the real ASAAS_WEBHOOK_TOKEN, leaves the ANTECIPADA row as ANTECIPADA. A normal PENDING row in the same billing is still updated to OVERDUE, and a wrong token returns 401. (2) _accelerate_once with _make_charge monkeypatched to fail: accelerated_at goes back to None, no parcel is cancelled, no antecipada row is created and no notification is sent. On the next cycle without the failure, the parcels become ANTECIPADA and one antecipada row of 816.00 is created (800 + 400*4%). (3) Rescission: the unique index rescission_user exists. If the multa charge fails, the API returns 502 cobranca_indisponivel, the rescission is deleted, no rescinded_at is set, there is no notification or multa row, and the quote is offered again. A simulated race gives DuplicateKeyError, which returns the existing rescission (count 1). (4) GET /api/adhesion returns rescinded_at. POST /admin/clients/{id}/cobrar returns 400 contrato_rescindido for a client who is rescinded and not deferido, and no billing is created. Rescinded plus deferido is not blocked (checked in process). (5) UI: adhesion-status shows 'Plano de Apoio do App — contrato rescindido', there is no adhesion-upgrade-lawyer, and adhesion-rescind says 'Ver minha rescisão' and opens /rescission with rescission-done. On /rescission, rescission-error ('Marque que você está ciente…' or 'Cadastre seu CPF no Perfil antes.') appears right above rescission-submit and inside the viewport. On /billing, the multa and antecipada rows show 'Pagamento único' and 'Parcela 1 de' no longer appears. New bug: POST /api/adhesion still accepts an upgrade after rescission. It creates a new adhesion with rescinded_at null, which undoes the rescission. All TEST_ data was cleaned up, no real Asaas charges were created, and teste@inssfacil.com was not touched.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/adhesion", "issue": "Reproduced. It is not guarded against rescinded contracts: after a rescission, POST {accepted, authorize_discount, with_lawyer:true} returns 200 and inserts a new 'juridico' adhesion (4621, upgraded). GET /adhesion now returns rescinded_at null, so the screen shows 'confirmado!' again and admin 'cobrar' is no longer blocked. The UI hides the button, but the API (or a stale screen) still allows it. Fix: in save_adhesion, if prev.rescinded_at is set, return 400 contrato_rescindido (server.py ~4006)."},
+      {"endpoint": "POST /api/webhooks/asaas", "issue": "If PAYMENT_RECEIVED or PAYMENT_CONFIRMED arrives for an ANTECIPADA row (the client paid the old boleto before the DELETE), the status stays ANTECIPADA, but paid_at is set and the thank-you is sent. The payment is not reflected in the antecipada balance, so it needs manual reconciliation. This is an edge case. Consider flagging it for the team."},
+      {"endpoint": "_accelerate_once / POST /rescission", "issue": "If _make_charge succeeds in Asaas but _save_charges or a later step raises, the rollback leaves an orphan Asaas charge. This is low probability."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "(onboarding)/adhesion.tsx (rescinded)", "issues": ["It still shows the party-popper icon, the 'Agora informe seu login do Meu INSS' prompt, 'Parcelas: 12x de R$ 135,08 — só depois da concessão' and the 'Enviar fotos', 'Assinar procuração' and 'Enviar documentos' CTAs. These are misleading for a rescinded contract. Hide them or replace them with a short rescission note."]},
+      {"screen": "/billing (rescinded with multa/antecipada)", "issues": ["The summary card title is still the plan name ('Plano de Apoio do App') with '1x de R$ 486,30 / 1x de R$ 1.228,00' and '0 de 2 parcelas pagas'. The 'Hoje: R$ 0 — Você não paga nada para começar' carousel is still shown to a client who owes money."]},
+      {"screen": "/rescission", "issues": ["The text 'cobrada uma única vez' is repeated in the pct line and again in the reason."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration26_retest.py",
+    "/app/backend/tests/iter26_inproc.py",
+    "/app/backend/tests/seed_iter26_ui_users.py",
+    "/app/test_reports/pytest/pytest_iter26.xml"
+  ],
+  "action_items": [
+    "Block POST /api/adhesion when the latest adhesion has rescinded_at (return 400 contrato_rescindido), so a rescission cannot be silently undone by an upgrade.",
+    "Optional UX: on the rescinded adhesion screen, hide the celebration icon, the gov prompt, the parcel text and the docs/sign CTAs. On /billing, retitle the summary for multa/antecipada and hide the 'Hoje: R$ 0' carousel for rescinded clients. Remove the duplicate 'cobrada uma única vez'."
+  ],
+  "critical_code_review_comments": [
+    "The webhook filter $elemMatch {asaas_payment_id, status $ne ANTECIPADA} combined with the positional $ is correct.",
+    "In _accelerate_once, the charge is now created first and the rollback sets accelerated_at back to None on failure. The 'value <= 0: continue' path leaves accelerated_at set, which is fine because there is nothing to charge.",
+    "request_rescission inserts first and relies on the unique index to guard concurrent requests. A concurrent request during the charge window gets the existing doc with payment_id null. This is acceptable because it is transient.",
+    "server.py is 4368 lines and should be split into modules."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "89% (8/9 new; 11/11 iter25 regression) — the failure is the new unguarded POST /adhesion bug", "frontend": "100% of the requested UI checks"},
+  "seed_data_creation": "Temporary TEST_ users (test_iter26_*, test_iter26ui_*) with DB-inserted adhesions, cases and billings, plus evt_TEST_ asaas_events. All were deleted by id. Billing locks for those uids were removed. No real Asaas charge was created, and there were 0 real billings matching the acceleration query before the run.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use pytest -n 0. iter26_inproc.py monkeypatches _asaas_on=False and send_email (modes: accel_fail, accel_ok, multa_fail <uid>, dup <uid>, cobrar_deferido <uid>). The test_iteration26_retest fixture aborts if any real billing would match _accelerate_once. The webhook token is in backend/.env ASAAS_WEBHOOK_TOKEN. The environment date is Nov 2026.",
+  "rca_of_issue": "Upgrade after rescission: save_adhesion only checks prev.plan and with_lawyer. It never checks prev.rescinded_at and inserts a fresh adhesion doc without rescinded_at. Because every reader uses the latest adhesion by accepted_at, the rescission flag is lost."
+}

@@ -59,7 +59,7 @@ export default function Billing() {
     } catch {}
   };
 
-  const pays: any[] = bill?.payments || [];
+  const pays: any[] = (bill?.payments || []).filter((p: any) => p.status !== "ANTECIPADA");
   const paid = pays.filter((p) => PAID.includes(p.status));
   const nextOpen = pays.find((p) => !PAID.includes(p.status));
   const groups: { title: string; items: any[] }[] = [];
@@ -154,7 +154,7 @@ export default function Billing() {
         {groups.map((g) => (
           <View key={g.title} style={{ gap: spacing.md }}>
             <Text style={styles.section}>{groups.length > 1 ? g.title : "Parcelas"}</Text>
-            {g.items.map((p, i) => renderPay(p, `Parcela ${i + 1} de ${g.items.length}`))}
+            {g.items.map((p, i) => renderPay(p, p.kind === "multa" || p.kind === "antecipada" ? "Pagamento único" : `Parcela ${i + 1} de ${g.items.length}`))}
           </View>
         ))}
 

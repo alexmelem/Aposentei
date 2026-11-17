@@ -243,6 +243,7 @@ class AdhesionOut(BaseModel):
     upgrade_installment_value: float = 0
     accepted: bool
     accepted_at: Optional[datetime] = None
+    rescinded_at: Optional[datetime] = None
 
 
 class LawyerOut(BaseModel):
@@ -1981,6 +1982,8 @@ def _brl(v: float) -> str:
 async def admin_bill_plan(user_id: str, req: Request, admin=Depends(require_admin)):
     """Benefício concedido → parcelas mensais iguais do valor contratado ainda não cobrado (inclui mudança de plano)."""
     u, adh = await _billing_ready(user_id)
+    if adh.get("rescinded_at") and not await db.cases.find_one({"user_id": user_id, "status": "deferido"}, {"_id": 1}):
+        raise HTTPException(status_code=400, detail="contrato_rescindido")
     case = await db.cases.find_one({"user_id": user_id}, {"_id": 0, "status": 1})
     if not case or case.get("status") != "deferido":
         raise HTTPException(status_code=400, detail="beneficio_nao_concedido")
@@ -2144,7 +2147,7 @@ async def asaas_webhook(req: Request):
     p = ev.get("payment") or {}
     if p.get("id"):
         b = await db.billings.find_one({"payments.asaas_payment_id": p["id"]}, {"_id": 0, "user_id": 1, "payments": 1})
-        await db.billings.update_one({"payments.asaas_payment_id": p["id"]}, {"$set": {"payments.$.status": p.get("status")}})
+        await db.billings.update_one({"payments": {"$elemMatch": {"asaas_payment_id": p["id"], "status": {"$ne": "ANTECIPADA"}}}}, {"$set": {"payments.$.status": p.get("status")}})
         if b and ev.get("event") in ("PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"):
             row = next((x for x in b["payments"] if x["asaas_payment_id"] == p["id"]), {})
             if row.get("status") not in PAID_STATUSES:
@@ -2590,6 +2593,7 @@ async def admin_client_detail(user_id: str, admin=Depends(require_admin)):
     debit = await db.debit_auth.find_one({"user_id": user_id}, {"_id": 0})
     return {"user": u, "summary": await _client_summary(u), "documents": docs, "appointments": [_appt_out(a) for a in appts], "adhesion": adh, "billing": bill,
             "debit": debit, "debit_statuses": DEBIT_STATUS,
+            "rescission": await db.rescissions.find_one({"user_id": user_id}, {"_id": 0}),
             "cnis_support": await db.cnis_support.find_one({"user_id": user_id, "status": {"$ne": "cancelado"}}, {"_id": 0}, sort=[("created_at", DESCENDING)])}
 
 
@@ -3102,6 +3106,7 @@ CASE_STATUS = {
     "deferido": "Benefício aprovado",
     "indeferido": "Benefício negado (vamos avaliar recurso)",
     "recurso": "Recurso em andamento",
+    "judicial": "Processo na Justiça",
 }
 
 
@@ -3412,6 +3417,7 @@ async def _reminder_loop():
             await _meeting_reminders_once()
             await _due_reminders_once()
             await _retirement_alerts_once()
+            await _accelerate_once()
         except Exception as e:
             logger.error("reminder loop error: %s", e)
         await asyncio.sleep(300)
@@ -3496,7 +3502,7 @@ async def admin_run_weekly(admin=Depends(require_admin)):
 
 
 # ---------------------------------------------------------------- Adhesion
-ADH_FIELDS = ["adhesion_id", "with_lawyer", "plan", "price", "installments", "installment_value", "upgraded", "upgrade_installment_value", "accepted", "accepted_at"]
+ADH_FIELDS = ["rescinded_at", "adhesion_id", "with_lawyer", "plan", "price", "installments", "installment_value", "upgraded", "upgrade_installment_value", "accepted", "accepted_at"]
 
 
 def _adh_out(doc: dict) -> AdhesionOut:
@@ -3840,6 +3846,136 @@ async def admin_attach_cnis(user_id: str, file: UploadFile = File(...), admin=De
     return {"doc_id": doc_id}
 
 
+# ---------------------------------------------------------------- Rescisão e vencimento antecipado
+async def _rescission_quote(user_id: str) -> dict:
+    adh = await db.adhesions.find_one({"user_id": user_id}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
+    if not adh:
+        raise HTTPException(status_code=400, detail="sem_contrato")
+    case = await db.cases.find_one({"user_id": user_id}, {"_id": 0, "status": 1}) or {}
+    st = case.get("status")
+    base = float(adh.get("price") or 0)
+    acc = adh.get("accepted_at")
+    if isinstance(acc, datetime) and acc.tzinfo is None:
+        acc = acc.replace(tzinfo=timezone.utc)
+    within7 = bool(acc and now_utc() - acc <= timedelta(days=7))
+    if within7:
+        pct, why = 0, "Você está dentro dos 7 dias de arrependimento: não há multa."
+    elif st == "deferido":
+        pct, why = 0, "Seu benefício já foi aprovado: não há multa, mas as parcelas do plano continuam devidas."
+    elif st == "judicial":
+        pct, why = 50, "Seu processo já está na Justiça: a multa é de 50% do valor contratado, cobrada uma única vez."
+    else:
+        pct, why = 30, "A rescisão antes da aprovação do benefício tem multa de 30% do valor contratado, cobrada uma única vez."
+    return {"base": base, "pct": pct, "fine": round(base * pct / 100, 2), "reason": why, "within_7_days": within7, "case_status": st, "plan": adh.get("plan")}
+
+
+@api.get("/rescission")
+async def rescission_info(user=Depends(get_user)):
+    r = await db.rescissions.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)])
+    if r:
+        return {"done": r}
+    return {"quote": await _rescission_quote(user["user_id"])}
+
+
+class RescissionIn(BaseModel):
+    confirm: bool
+    motivo: Optional[str] = None
+
+
+@api.post("/rescission")
+async def request_rescission(body: RescissionIn, req: Request, user=Depends(get_user)):
+    """Cliente pede a rescisão: multa automática (30% antes do deferimento, 50% na Justiça, 0 nos 7 dias) e aviso à equipe para cancelar o pedido no INSS."""
+    if not body.confirm:
+        raise HTTPException(status_code=400, detail="confirmacao_obrigatoria")
+    prev = await db.rescissions.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    if prev:
+        return prev
+    q = await _rescission_quote(user["user_id"])
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    if q["fine"] > 0 and _asaas_on() and not u.get("cpf"):
+        raise HTTPException(status_code=400, detail="cpf_obrigatorio")
+    from pymongo.errors import DuplicateKeyError
+    doc = {"rescission_id": f"res_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], **q, "motivo": (body.motivo or "").strip()[:500], "created_at": now_utc(), "payment_id": None}
+    try:
+        await db.rescissions.insert_one(dict(doc))
+    except DuplicateKeyError:
+        return await db.rescissions.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    if q["fine"] > 0:
+        try:
+            b = await db.billings.find_one({"user_id": user["user_id"]}, {"_id": 0}) or {}
+            cust = b.get("asaas_customer_id") or (await _asaas_customer(u) if _asaas_on() else None)
+            row = await _make_charge(u, cust, "multa", 1, q["fine"], (datetime.now(TZ).date() + timedelta(days=5)).isoformat(),
+                                     f"INSS Fácil — Multa rescisória ({q['pct']}%)", _public_base(req))
+            await _save_charges(user["user_id"], [row], {"asaas_customer_id": cust} if cust else {})
+        except Exception as e:
+            logger.error("rescission charge failed: %s", e)
+            await db.rescissions.delete_one({"rescission_id": doc["rescission_id"]})
+            raise HTTPException(status_code=502, detail="cobranca_indisponivel")
+        doc["payment_id"] = row["asaas_payment_id"]
+        await db.rescissions.update_one({"rescission_id": doc["rescission_id"]}, {"$set": {"payment_id": row["asaas_payment_id"]}})
+    await db.adhesions.update_one({"user_id": user["user_id"]}, {"$set": {"rescinded_at": now_utc()}})
+    await db.cases.update_one({"user_id": user["user_id"]}, {"$push": {"history": {"status": "rescisao", "text": "Contrato rescindido a pedido do cliente.", "at": now_utc()}}})
+    fine_txt = f" A multa de {_brl(q['fine'])} já está em Meu financeiro (boleto, PIX ou cartão)." if q["fine"] > 0 else ""
+    await _notify(user["user_id"], "Rescisão registrada", f"Recebemos o seu pedido de rescisão. Nossa equipe vai cancelar o pedido no INSS.{fine_txt}", "billing")
+    cfg = await _get_config()
+    if cfg.get("notify_email"):
+        with suppress(Exception):
+            await send_email(to=cfg["notify_email"], subject=f"Rescisão — {u.get('name') or ''}",
+                             html=f"<p>{_esc(u.get('name') or '')} pediu a rescisão do contrato. Multa: {_esc(_brl(q['fine']))} ({q['pct']}%).</p>"
+                                  f"<p>Motivo: {_esc(doc['motivo'] or '-')}</p><p>Cancele/desista do pedido no Meu INSS.</p>")
+    if u.get("email"):
+        with suppress(Exception):
+            await send_email(to=u["email"], subject="Sua rescisão foi registrada", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Recebemos o seu pedido de rescisão.{_esc(fine_txt)}</p><p>Equipe INSS Fácil</p>")
+    _emit_bg("contract.rescinded", {"user_id": user["user_id"], "fine": q["fine"], "pct": q["pct"]})
+    return doc
+
+
+async def _accelerate_once():
+    """Vencimento antecipado: parcela com mais de 30 dias de atraso → cancela as demais e emite cobrança única (multa 2% + juros 1% a.m. sobre o atrasado)."""
+    today = datetime.now(TZ).date()
+    limit = (today - timedelta(days=30)).isoformat()
+    async for b in db.billings.find({"accelerated_at": None, "payments": {"$elemMatch": {"kind": "parcela", "status": "OVERDUE", "due_date": {"$lte": limit}}}}, {"_id": 0}):
+        r = await db.billings.update_one({"user_id": b["user_id"], "accelerated_at": None}, {"$set": {"accelerated_at": now_utc()}})
+        if not r.modified_count:
+            continue
+        try:
+            u = await db.users.find_one({"user_id": b["user_id"]}, {"_id": 0})
+            open_rows = [p for p in b["payments"] if p.get("kind") == "parcela" and p.get("status") in ("PENDING", "OVERDUE")]
+            total, late, extra = 0.0, 0.0, 0.0
+            for p in open_rows:
+                v = float(p.get("value") or 0)
+                total += v
+                if p.get("status") == "OVERDUE":
+                    late += v
+                    months = max(1, (today - date.fromisoformat(p["due_date"])).days // 30)
+                    extra += v * (0.02 + 0.01 * months)
+            value = round(total + extra, 2)
+            if value <= 0:
+                continue
+            row = await _make_charge(u, b.get("asaas_customer_id"), "antecipada", 1, value, (today + timedelta(days=5)).isoformat(),
+                                     f"INSS Fácil — Vencimento antecipado ({len(open_rows)} parcelas + multa e juros)", PUBLIC_BASE["url"] or "")
+            await _save_charges(b["user_id"], [row], {})
+        except Exception as e:
+            logger.error("accelerate %s failed: %s", b["user_id"], e)
+            await db.billings.update_one({"user_id": b["user_id"]}, {"$set": {"accelerated_at": None}})  # tenta de novo no próximo ciclo
+            continue
+        for p in open_rows:
+            await db.billings.update_one({"user_id": b["user_id"], "payments.asaas_payment_id": p["asaas_payment_id"]},
+                                         {"$set": {"payments.$.status": "ANTECIPADA", "payments.$.accelerated": True}})
+            if _asaas_on() and not str(p["asaas_payment_id"]).startswith("demo_"):
+                with suppress(Exception):
+                    await _asaas("DELETE", f"/payments/{p['asaas_payment_id']}")
+        try:
+            body = (f"Uma parcela passou de 30 dias de atraso. Pelo contrato, as {len(open_rows)} parcelas restantes venceram antecipadamente: "
+                    f"{_brl(total)} + {_brl(extra)} de multa (2%) e juros (1% ao mês) sobre {_brl(late)} em atraso = {_brl(value)}. Pague em até 5 dias em Meu financeiro.")
+            await _notify(b["user_id"], "⚠️ Parcelas vencidas antecipadamente", body, "billing")
+            if u and u.get("email"):
+                with suppress(Exception):
+                    await send_email(to=u["email"], subject="Aviso: parcelas vencidas antecipadamente", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Equipe INSS Fácil</p>")
+        except Exception as e:
+            logger.error("accelerate %s failed: %s", b["user_id"], e)
+
+
 @api.get("/plan-options")
 async def plan_options(user=Depends(get_user)):
     """Preços certos para este cliente (por benefício) e se cabe a mudança para o Apoio Jurídico."""
@@ -3875,6 +4011,8 @@ async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
         raise HTTPException(status_code=400, detail="must_authorize_discount")
     cfg = await _get_config()
     prev = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
+    if prev and prev.get("rescinded_at"):
+        raise HTTPException(status_code=400, detail="contrato_rescindido")
     maternity = body.plan == "maternidade"
     denied = await _is_denied(user["user_id"])
     if prev and (maternity or (prev.get("plan") == "maternidade" and not (denied and body.with_lawyer))):
@@ -4164,6 +4302,7 @@ app.include_router(api)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 INDEXES: dict[str, list[IndexModel]] = {
+    "rescissions": [IndexModel([("user_id", ASCENDING)], name="rescission_user", unique=True)],
     "users": [
         IndexModel([("user_id", ASCENDING)], name="user_id", unique=True),
         IndexModel([("email", ASCENDING)], name="email", unique=True),

@@ -17,6 +17,7 @@ const ERR: Record<string, string> = {
   asaas_not_configured: "Asaas não está configurado (falta a chave).",
   ja_cobrado: "Todas as parcelas do plano já foram emitidas.",
   beneficio_nao_concedido: "Marque primeiro o andamento como \"Benefício aprovado\".",
+  contrato_rescindido: "O cliente rescindiu o contrato antes da aprovação: não há parcelas do plano a emitir.",
 };
 
 export default function AdminClient() {
@@ -192,6 +193,15 @@ export default function AdminClient() {
               </Pressable>
             ))}
           </View>
+
+          {d.rescission ? (
+            <View style={styles.danger} testID="admin-client-rescission">
+              <Text style={styles.h}>Contrato rescindido pelo cliente</Text>
+              <Text style={styles.line}>Em {new Date(d.rescission.created_at).toLocaleString("pt-BR")} · multa {d.rescission.pct}% = R$ {Number(d.rescission.fine || 0).toFixed(2).replace(".", ",")}</Text>
+              {d.rescission.motivo ? <Text style={styles.muted}>Motivo: {d.rescission.motivo}</Text> : null}
+              <Text style={styles.muted}>Desista/cancele o pedido no Meu INSS usando o acesso gov.br do cliente.</Text>
+            </View>
+          ) : null}
 
           <View style={styles.card} testID="admin-client-debit">
             <Text style={styles.h}>Desconto no benefício (PrevSempre)</Text>

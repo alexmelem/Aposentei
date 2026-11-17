@@ -162,3 +162,7 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - /fill-data: fotos RG/CNH + comprovante → IA preenche dados → documentos regenerados.
 - Admin: aba "Pedidos CNIS"; preço do apoio CNIS configurável (100). Baixa automática por consulta ao Asaas (testado com Pix real de R$5 em produção — OK).
 - Alerta de aposentadoria: data da regra mais próxima salva da análise do CNIS; aviso no app + e-mail no dia.
+
+## Iteração 25-26 (Jun/2026)
+- Rescisão pelo app (/rescission): multa automática 0% (7 dias) / 0% deferido / 30% antes do deferimento / 50% status "judicial" (novo: Processo na Justiça). Cobrança da multa (Asaas) em Meu financeiro, e-mail à equipe para cancelar no INSS. Bloqueia upgrade e cobrança do plano após rescisão.
+- Vencimento antecipado automático: parcela >30 dias vencida → cobrança única (restantes + 2% multa + 1% a.m. juros), parcelas antigas ANTECIPADA (webhook não sobrescreve).
