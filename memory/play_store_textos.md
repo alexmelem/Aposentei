@@ -1,7 +1,7 @@
-# Textos da Play Store — INSS Fácil
+# Textos da Play Store — Aposentei!
 
 ## Nome do app (máx. 30)
-INSS Fácil: Seu Benefício
+Aposentei!: Seu Benefício
 
 ## Descrição curta (máx. 80)
 Descubra seu direito no INSS em 2 minutos. Análise grátis e só paga se sair.
@@ -49,7 +49,7 @@ Letras grandes, botões fáceis, linguagem simples, atendimento por voz e o bot�
 Seguimos a LGPD. Conexão segura, senha do Meu INSS guardada com criptografia e nunca repassada a terceiros. Você pode apagar seus dados e excluir sua conta quando quiser.
 
 ℹ️ AVISO IMPORTANTE
-O INSS Fácil é um serviço privado de apoio administrativo. Não somos órgão do governo e não temos vínculo com o INSS. Você também pode fazer seu pedido de graça pelo Meu INSS (gov.br) ou pelo telefone 135. Usamos inteligência artificial para analisar respostas e documentos, sempre com revisão da nossa equipe. A concessão do benefício depende da análise do INSS.
+O Aposentei! é um serviço privado de apoio administrativo. Não somos órgão do governo e não temos vínculo com o INSS. Você também pode fazer seu pedido de graça pelo Meu INSS (gov.br) ou pelo telefone 135. Usamos inteligência artificial para analisar respostas e documentos, sempre com revisão da nossa equipe. A concessão do benefício depende da análise do INSS.
 
 Baixe agora e faça sua análise grátis!
 

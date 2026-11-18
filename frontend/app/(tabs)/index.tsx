@@ -4,7 +4,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { Logo } from "@/src/components/Logo";
-import { HelpButton } from "@/src/components/HelpButton";
 import { AnalysisBubble } from "@/src/components/AnalysisBubble";
 import { OfficialNotice } from "@/src/components/OfficialNotice";
 import { useConfig } from "@/src/utils/config";
@@ -13,7 +12,6 @@ import { useAuth } from "@/src/utils/auth";
 import { api } from "@/src/utils/api";
 
 type TriageOut = { triage_id: string; recommended_benefit?: string | null; benefit_name?: string | null; created_at: string };
-type Adhesion = { adhesion_id: string; with_lawyer: boolean; installments: number; installment_value?: number } | null;
 
 export default function Home() {
   const insets = useSafeAreaInsets();
@@ -21,12 +19,12 @@ export default function Home() {
   const { user } = useAuth();
   const cfg = useConfig();
   const [triage, setTriage] = useState<TriageOut | null>(null);
-  const [adhesion, setAdhesion] = useState<Adhesion>(null);
   const [docsCount, setDocsCount] = useState(0);
   const [apptsCount, setApptsCount] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [story, setStory] = useState<string | null>(null);
-  const [pending, setPending] = useState<{ key: string; title: string; text: string; route: string }[]>([]);
+  const [check, setCheck] = useState<{ total: number; done: number; pending: number; ready: boolean; items: { key: string; title: string; done: boolean }[] } | null>(null);
+  const [more, setMore] = useState(false);
   const [retire, setRetire] = useState<{ date: string; rule?: string; future: boolean; today: string; prebooked?: boolean } | null>(null);
 
   const load = useCallback(async () => {
@@ -34,20 +32,19 @@ export default function Home() {
     try {
       api<any>("/retirement").then(setRetire).catch(() => {});
       api<any>("/testimonial").then((r) => setStory(r.eligible ? (r.testimonial?.status || "novo") : null)).catch(() => {});
-      const [t, a, d, ap, g] = await Promise.all([
+      const [t, d, ap, g] = await Promise.all([
         api<TriageOut | null>("/triage/latest").catch(() => null),
-        api<Adhesion>("/adhesion").catch(() => null),
         api<any[]>("/documents").catch(() => []),
         api<any[]>("/appointments").catch(() => []),
-        api<any[]>("/pending").catch(() => []),
+        api<any>("/checklist").catch(() => null),
       ]);
-      setTriage(t); setAdhesion(a); setDocsCount(d?.length || 0); setApptsCount(ap?.length || 0); setPending(g || []);
+      setTriage(t); setDocsCount(d?.length || 0); setApptsCount(ap?.length || 0); setCheck(g);
     } finally { setRefreshing(false); }
   }, []);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  const step = triage ? (adhesion ? (docsCount > 0 ? 3 : 2) : 1) : 0;
+  const nextTodo = check?.items.find((i) => !i.done);
 
   return (
     <View style={styles.root} testID="home-screen">
@@ -65,28 +62,33 @@ export default function Home() {
 
         <AnalysisBubble hasTriage={!!triage} />
 
+        {triage && check && check.pending > 0 ? (
+          <Pressable testID="home-pending" style={styles.pending} onPress={() => router.push("/checklist")} accessibilityRole="button">
+            <View style={styles.pendingBadge}><Text style={styles.pendingNum} testID="home-pending-count">{check.pending}</Text></View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.pendingTitle}>{check.pending === 1 ? "Falta 1 coisa para o seu pedido" : `Faltam ${check.pending} coisas para o seu pedido`}</Text>
+              <Text style={styles.pendingSub}>{nextTodo ? `Próximo passo: ${nextTodo.title}. ` : ""}Toque para ver.</Text>
+            </View>
+            <MaterialCommunityIcons name="chevron-right" size={32} color={colors.onBrandTertiary} />
+          </Pressable>
+        ) : null}
+
+        {triage && check?.ready ? (
+          <ActionCard testID="home-ready" icon="check-decagram" color={colors.success}
+            title="Tudo entregue" subtitle="Nossa equipe vai apresentar o seu pedido"
+            onPress={() => router.push("/checklist")} />
+        ) : null}
+
         {retire?.future ? (
           <Pressable testID="home-countdown" style={styles.countdown} onPress={() => router.push("/cnis")} accessibilityRole="button">
             <MaterialCommunityIcons name="calendar-clock" size={40} color={colors.accent} />
             <View style={{ flex: 1 }}>
               <Text style={styles.countLabel}>Falta para a sua aposentadoria</Text>
               <Text style={styles.countValue} testID="home-countdown-value">{countdown(retire.today, retire.date)}</Text>
-              <Text style={styles.countSub}>Data provável: {retire.date.split("-").reverse().join("/")}{retire.prebooked ? " · pedido já contratado" : ""}. Previsão sujeita à documentação.</Text>
             </View>
             <MaterialCommunityIcons name="chevron-right" size={28} color={colors.onBrandSecondary} />
           </Pressable>
         ) : null}
-
-        {pending.map((it) => (
-          <Pressable key={it.key} testID={`home-pending-${it.key}`} style={styles.pending} onPress={() => router.push(it.route as any)} accessibilityRole="button">
-            <MaterialCommunityIcons name="alert-circle" size={32} color={colors.warning} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.pendingTitle}>Pendente: {it.title}</Text>
-              <Text style={styles.actionSub}>{it.text}</Text>
-            </View>
-            <MaterialCommunityIcons name="chevron-right" size={28} color={colors.muted} />
-          </Pressable>
-        ))}
 
         {story === "novo" ? (
           <ActionCard testID="go-testimonial" icon="star-circle" color={colors.success}
@@ -94,79 +96,70 @@ export default function Home() {
             onPress={() => router.push("/testimonial")} />
         ) : null}
 
-        {/* Big CTA voice */}
         <Pressable testID="home-voice-ask" style={styles.heroCard} onPress={() => router.push("/voice")}>
-          <View style={styles.heroIcon}><MaterialCommunityIcons name="microphone" size={46} color="#FFFFFF" /></View>
+          <View style={styles.heroIcon}><MaterialCommunityIcons name="microphone" size={40} color={colors.onBrandPrimary} /></View>
           <View style={{ flex: 1 }}>
             <Text style={styles.heroTitle}>{cfg?.welcome_title || "Falar com o atendente"}</Text>
             <Text style={styles.heroSub}>{cfg?.welcome_text || "Toque, fale o que está acontecendo e nós te ajudamos"}</Text>
           </View>
-          <MaterialCommunityIcons name="chevron-right" size={32} color="#FFFFFF" />
+          <MaterialCommunityIcons name="chevron-right" size={32} color={colors.onBrandPrimary} />
         </Pressable>
 
-        <HelpButton step="Início" testID="home-help" />
-
-        {/* Progress tracker */}
-        <View style={styles.progressCard}>
-          <Text style={styles.sectionTitle}>Como está seu pedido</Text>
-          <Step n={1} label="Fazer a triagem" done={step >= 1} active={step === 0} />
-          <Step n={2} label="Aceitar os termos" done={step >= 2} active={step === 1} />
-          <Step n={3} label="Enviar seus documentos" done={step >= 3} active={step === 2} />
-          <Step n={4} label="Pedido pronto para o INSS" done={false} active={step >= 3} />
-        </View>
-
-        <Text style={styles.sectionTitle}>O que você quer fazer</Text>
-
-        <ActionCard testID="go-support" icon="headset" color={colors.success}
-          title="Atendimento e Suporte" subtitle="Tire suas dúvidas na hora"
-          onPress={() => router.push("/support")} />
-
-        {!triage ? (
-          <ActionCard testID="go-triage" icon="clipboard-list" color={colors.brandPrimary}
-            title="Descobrir meu pedido" subtitle="Perguntas de Sim ou Não"
-            onPress={() => router.push("/(onboarding)/quiz")} />
-        ) : (
-          <ActionCard testID="go-analysis" icon="clipboard-check" color={colors.brandPrimary}
-            title="Minha análise" subtitle={triage.benefit_name || "Ver resultado"}
-            onPress={() => router.push("/analysis")} />
-        )}
-
-        {String(triage?.recommended_benefit || "").startsWith("aposentadoria") ? (
-          <ActionCard testID="go-cnis" icon="calculator" color={colors.brandPrimary}
-            title="Quando vou me aposentar?" subtitle="Enviar CNIS e ver a data provável"
-            onPress={() => router.push("/cnis")} />
+        {triage ? (
+          <ActionCard testID="go-checklist" icon="clipboard-check" color={colors.brandPrimary}
+            title="Meu pedido" subtitle={check ? `${check.done} de ${check.total} prontos` : "O que já foi entregue e o que falta"}
+            onPress={() => router.push("/checklist")} />
         ) : null}
-
-        <ActionCard testID="go-referral" icon="gift" color={colors.brandPrimary}
-          title="Indique e ganhe" subtitle="Desconto para você e seu amigo"
-          onPress={() => router.push("/referral")} />
 
         <ActionCard testID="go-documents" icon="file-document-multiple" color={colors.brandSecondary}
           title="Enviar documentos" subtitle={`${docsCount} documento(s) enviados`}
           onPress={() => router.push("/documents")} />
 
-        <ActionCard testID="go-govbr" icon="shield-account" color={colors.warning}
-          title="Como entrar no Meu INSS" subtitle="Passo-a-passo didático"
-          onPress={() => router.push("/govbr")} />
+        <ActionCard testID="go-support" icon="headset" color={colors.success}
+          title="Atendimento e Suporte" subtitle="Tire suas dúvidas na hora"
+          onPress={() => router.push("/support")} />
 
-        <ActionCard testID="go-notifications" icon="bell-ring" color={colors.brandSecondary}
-          title="Andamento do pedido" subtitle="Avisos semanais da equipe"
-          onPress={() => router.push("/notifications")} />
+        <Pressable testID="home-more" onPress={() => setMore(!more)} style={styles.more} accessibilityRole="button" accessibilityState={{ expanded: more }}>
+          <Text style={styles.moreT}>{more ? "Mostrar menos" : "Mais opções"}</Text>
+          <MaterialCommunityIcons name={more ? "chevron-up" : "chevron-down"} size={28} color={colors.brandPrimary} />
+        </Pressable>
 
-        <ActionCard testID="go-billing" icon="cash-multiple" color={colors.success}
-          title="Meu financeiro" subtitle="Boletos e desconto automático"
-          onPress={() => router.push("/billing")} />
+        {more ? (
+          <>
+            {String(triage?.recommended_benefit || "").startsWith("aposentadoria") ? (
+              <ActionCard testID="go-cnis" icon="calculator" color={colors.brandPrimary}
+                title="Quando vou me aposentar?" subtitle="Enviar CNIS e ver a data provável"
+                onPress={() => router.push("/cnis")} />
+            ) : null}
 
-        {story && story !== "novo" ? (
-          <ActionCard testID="go-testimonial-status" icon="star-circle" color={colors.success}
-            title="Meu depoimento" subtitle={story === "aprovado" ? "Publicado na nossa página" : story === "recusado" ? "Não publicado — escreva de novo" : "Aguardando aprovação"}
-            onPress={() => router.push("/testimonial")} />
-        ) : null}
+            <ActionCard testID="go-notifications" icon="bell-ring" color={colors.brandSecondary}
+              title="Andamento do pedido" subtitle="Avisos semanais da equipe"
+              onPress={() => router.push("/notifications")} />
 
-        {apptsCount > 0 ? (
-          <ActionCard testID="go-appointments" icon="calendar-clock" color={colors.brandSecondary}
-            title="Minhas reuniões" subtitle={`${apptsCount} agendada(s)`}
-            onPress={() => router.push("/appointments")} />
+            <ActionCard testID="go-billing" icon="cash-multiple" color={colors.success}
+              title="Meu financeiro" subtitle="Boletos e desconto automático"
+              onPress={() => router.push("/billing")} />
+
+            <ActionCard testID="go-govbr" icon="shield-account" color={colors.warning}
+              title="Como entrar no Meu INSS" subtitle="Passo-a-passo didático"
+              onPress={() => router.push("/govbr")} />
+
+            <ActionCard testID="go-referral" icon="gift" color={colors.brandPrimary}
+              title="Indique e ganhe" subtitle="Desconto para você e seu amigo"
+              onPress={() => router.push("/referral")} />
+
+            {story && story !== "novo" ? (
+              <ActionCard testID="go-testimonial-status" icon="star-circle" color={colors.success}
+                title="Meu depoimento" subtitle={story === "aprovado" ? "Publicado na nossa página" : story === "recusado" ? "Não publicado — escreva de novo" : "Aguardando aprovação"}
+                onPress={() => router.push("/testimonial")} />
+            ) : null}
+
+            {apptsCount > 0 ? (
+              <ActionCard testID="go-appointments" icon="calendar-clock" color={colors.brandSecondary}
+                title="Minhas reuniões" subtitle={`${apptsCount} agendada(s)`}
+                onPress={() => router.push("/appointments")} />
+            ) : null}
+          </>
         ) : null}
 
         <OfficialNotice testID="home-official-notice" />
@@ -187,22 +180,11 @@ function countdown(from: string, to: string) {
   return mm ? `${mm} e ${dd}` : dd;
 }
 
-function Step({ n, label, done, active }: { n: number; label: string; done: boolean; active: boolean }) {
-  return (
-    <View style={styles.stepRow}>
-      <View style={[styles.stepBullet, done && { backgroundColor: colors.success }, active && !done && { backgroundColor: colors.brandPrimary }]}>
-        {done ? <MaterialCommunityIcons name="check" size={22} color="#FFFFFF" /> : <Text style={styles.stepNum}>{n}</Text>}
-      </View>
-      <Text style={[styles.stepLabel, (done || active) && { color: colors.onSurface, fontWeight: "700" }]}>{label}</Text>
-    </View>
-  );
-}
-
 function ActionCard({ title, subtitle, icon, color, onPress, testID }: { title: string; subtitle: string; icon: any; color: string; onPress: () => void; testID?: string }) {
   return (
     <Pressable testID={testID} onPress={onPress} style={({ pressed }) => [styles.action, { opacity: pressed ? 0.85 : 1 }]}>
       <View style={[styles.actionIcon, { backgroundColor: color }]}>
-        <MaterialCommunityIcons name={icon} size={32} color="#FFFFFF" />
+        <MaterialCommunityIcons name={icon} size={32} color={colors.onBrandPrimary} />
       </View>
       <View style={{ flex: 1 }}>
         <Text style={styles.actionTitle}>{title}</Text>
@@ -217,26 +199,24 @@ const styles = StyleSheet.create({
   countdown: { flexDirection: "row", gap: spacing.md, alignItems: "center", padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.brandSecondary },
   countLabel: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onBrandSecondary },
   countValue: { fontSize: fontSize.xl, fontWeight: "900", color: colors.accent },
-  countSub: { fontSize: fontSize.sm, color: colors.onBrandSecondary, lineHeight: 22 },
   root: { flex: 1, backgroundColor: colors.surface },
   scroll: { paddingHorizontal: spacing.md, gap: spacing.md },
   header: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginBottom: spacing.sm },
   hello: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface },
   subHello: { fontSize: fontSize.sm, color: colors.muted, fontWeight: "600" },
-  heroCard: { backgroundColor: colors.brandPrimary, borderRadius: radius.lg, padding: spacing.lg, flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 110 },
-  heroIcon: { width: 68, height: 68, borderRadius: 34, backgroundColor: "rgba(255,255,255,0.18)", alignItems: "center", justifyContent: "center" },
-  heroTitle: { color: "#FFFFFF", fontSize: fontSize.lg, fontWeight: "800" },
-  heroSub: { color: "#E3ECFF", fontSize: fontSize.sm, marginTop: 2 },
-  progressCard: { backgroundColor: colors.surfaceSecondary, borderRadius: radius.md, padding: spacing.md, gap: spacing.sm },
-  sectionTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface, marginTop: spacing.sm },
-  stepRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, paddingVertical: 6 },
-  stepBullet: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.border, alignItems: "center", justifyContent: "center" },
-  stepNum: { color: colors.onSurface, fontWeight: "800", fontSize: 16 },
-  stepLabel: { flex: 1, fontSize: fontSize.base, color: colors.muted },
+  heroCard: { backgroundColor: colors.brandPrimary, borderRadius: radius.lg, padding: spacing.lg, flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 96 },
+  heroIcon: { width: 60, height: 60, borderRadius: 30, backgroundColor: "rgba(255,255,255,0.18)", alignItems: "center", justifyContent: "center" },
+  heroTitle: { color: colors.onBrandPrimary, fontSize: fontSize.lg, fontWeight: "800" },
+  heroSub: { color: colors.onBrandPrimary, fontSize: fontSize.sm, marginTop: 2 },
   action: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md, backgroundColor: colors.surface, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, minHeight: 84 },
   actionIcon: { width: 56, height: 56, borderRadius: 16, alignItems: "center", justifyContent: "center" },
   actionTitle: { fontSize: fontSize.lg, fontWeight: "700", color: colors.onSurface },
   actionSub: { fontSize: fontSize.sm, color: colors.muted, marginTop: 2 },
-  pending: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md, minHeight: 72, borderRadius: radius.md, borderWidth: 2, borderColor: colors.warning, backgroundColor: colors.surface },
-  pendingTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  pending: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md, minHeight: 96, borderRadius: radius.lg, borderWidth: 3, borderColor: colors.warning, backgroundColor: colors.brandTertiary },
+  pendingBadge: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.warning, alignItems: "center", justifyContent: "center" },
+  pendingNum: { color: colors.surface, fontSize: fontSize.xl, fontWeight: "900" },
+  pendingTitle: { fontSize: fontSize.lg, fontWeight: "900", color: colors.onBrandTertiary },
+  pendingSub: { fontSize: fontSize.base, color: colors.onBrandTertiary, marginTop: 2, lineHeight: 24 },
+  more: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, minHeight: 56, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },
+  moreT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.brandPrimary },
 });

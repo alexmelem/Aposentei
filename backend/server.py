@@ -5637,6 +5637,62 @@ async def ppp_letter_pdf(doc_id: str, s: str = ""):
     return Response(content=content, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="carta-pedido-ppp.pdf"'})
 
 
+# ---------------------------------------------------------------- Checklist do pedido (cliente) e painel de assinaturas (equipe)
+@api.get("/checklist")
+async def my_checklist(user=Depends(get_user)):
+    """Tudo o que já foi entregue e o que ainda falta para o pedido ir ao INSS, item por item."""
+    uid = user["user_id"]
+    b = await _user_benefit(uid)
+    u = await db.users.find_one({"user_id": uid}, {"_id": 0}) or {}
+    triage = await db.triages.find_one({"user_id": uid}, {"_id": 1})
+    adh = await db.adhesions.find_one({"user_id": uid, "rescinded_at": None}, {"_id": 1})
+    pend = {p["key"]: p for p in await pending_items(user=user)}
+    items = []
+
+    def add(key, title, done, text, route):
+        items.append({"key": key, "title": title, "done": bool(done), "text": text, "route": route})
+
+    add("triagem", "Responder as perguntas", triage, "Perguntas de Sim ou Não para descobrir o seu pedido.", "/(onboarding)/quiz")
+    add("contato", "Seus dados de contato", _contact_complete(u), "Telefone e dados para a equipe falar com você.", "/contact")
+    add("plano", "Escolher o plano e aceitar o contrato", adh, "Escolha fazer sozinho ou com a nossa ajuda.", "/plans")
+    if adh:
+        uploaded = await db.documents.count_documents({"user_id": uid, "generated": {"$ne": True}, "kind": {"$nin": ["carta_ppp", "contrato_adesao"] + list(SIGN_KINDS)}})
+        add("documentos", "Enviar seus documentos", uploaded > 0, f"{uploaded} documento(s) enviado(s)." if uploaded else "Foto do RG ou CNH, CPF e os documentos do seu caso.", "/documents")
+        add("gov", "Login do Meu INSS", "gov" not in pend, pend.get("gov", {}).get("text") or "Login informado.", "/govbr-account")
+        if _decl_needed(b):
+            add("declaracoes", "Declarações para o INSS", "declaracoes" not in pend, pend.get("declaracoes", {}).get("text") or "Perguntas respondidas.", "/declarations")
+        has_sign = await db.documents.find_one({"user_id": uid, "kind": {"$in": list(SIGN_KINDS)}, "generated": True}, {"_id": 1})
+        add("assinar", "Assinar os documentos", has_sign and "assinar" not in pend, pend.get("assinar", {}).get("text") or ("Documentos assinados." if has_sign else "Os documentos ainda serão preparados."), "/sign")
+    known = {i["key"] for i in items}
+    for k, pnd in pend.items():  # demais pendências (CadÚnico, certidão, documentos pedidos pelo advogado)
+        if k not in known:
+            add(k, pnd["title"], False, pnd["text"], pnd["route"])
+    todo = [i for i in items if not i["done"]]
+    return {"benefit_name": BENEFIT_INFO.get(b, ""), "items": items, "total": len(items), "done": len(items) - len(todo), "pending": len(todo), "ready": bool(adh) and not todo}
+
+
+@api.get("/admin/signatures")
+async def admin_signatures(admin=Depends(require_admin)):
+    """Clientes com documentos gerados e ainda sem assinatura, com os dias de espera."""
+    now = now_utc()
+    rows = {}
+    async for d in db.documents.find({"kind": {"$in": list(SIGN_KINDS)}, "generated": True, "signed": {"$ne": True}}, {"_id": 0, "user_id": 1, "kind": 1, "filename": 1, "created_at": 1}):
+        r = rows.setdefault(d["user_id"], {"user_id": d["user_id"], "count": 0, "since": d["created_at"], "documents": []})
+        r["count"] += 1
+        r["since"] = min(r["since"], d["created_at"])
+        r["documents"].append((d.get("filename") or d["kind"]).replace(".pdf", ""))
+    out = []
+    users = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": list(rows)}}, {"_id": 0, "user_id": 1, "name": 1, "phone": 1, "sign_reminder": 1, "deletion_requested_at": 1})}
+    for uid, r in rows.items():
+        u = users.get(uid)
+        if not u or u.get("deletion_requested_at"):
+            continue
+        since = r["since"].replace(tzinfo=timezone.utc) if r["since"].tzinfo is None else r["since"]
+        out.append({**r, "name": u.get("name"), "phone": u.get("phone"), "days": max(0, (now - since).days), "reminders": int((u.get("sign_reminder") or {}).get("count") or 0),
+                    "active": bool(await db.adhesions.find_one({"user_id": uid, "rescinded_at": None}, {"_id": 1}))})
+    return sorted(out, key=lambda x: -x["days"])
+
+
 app.include_router(api)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 

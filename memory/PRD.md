@@ -235,3 +235,8 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - _sign_reminder_once (laço de lembretes + run-nudges): documentos SIGN_KINDS sem assinatura há >3 dias → aviso no app + e-mail; repete a cada 7 dias, máx. 3 (users.sign_reminder). Ignora sem adesão ativa e contas em exclusão.
 - BPC: declaracao_grupo_familiar (users.declarations.grupo_familiar {renda_propria, membros[]}) com total e renda por pessoa; formulário em /declarations.
 - Remetente dos e-mails fixado em "Aposentei!" (antes vinha de EMAIL_FROM_NAME = nome antigo).
+
+## Iteração 39 — Home limpa, checklist, painel de assinaturas, revisão de lojas
+- Home: um único cartão destacado de pendências (home-pending) → /checklist ("Meu pedido": falta fazer / já entregue). Ações secundárias atrás de "Mais opções". Removidos bloco de etapas e botão de ajuda duplicado.
+- GET /api/checklist; GET /api/admin/signatures + aba admin "Assinaturas".
+- Revisão de lojas (somente relatório): bloqueador iOS = falta "Entrar com a Apple" (há login Google/Facebook). Avisos: coleta de senha gov.br, consentimento explícito p/ IA de terceiros (Apple 5.1.2), pagamento externo do parecer PPP, usesNonExemptEncryption ausente.
