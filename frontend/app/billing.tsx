@@ -52,10 +52,10 @@ export default function Billing() {
     try { const r = await api<any>(`/billing/${id}/pix`); if (r.payload) copy(`pix-${id}`, r.payload); } catch {}
   };
   const share = async (p: any) => {
-    const msg = `Boleto INSS Fácil — ${p.description}\nValor: ${money(p.value)} · Vence: ${date(p.due_date)}\n${p.digitable_line ? `Linha digitável: ${p.digitable_line}\n` : ""}${p.bank_slip_url || p.invoice_url || ""}`;
+    const msg = `Boleto Aposentei! — ${p.description}\nValor: ${money(p.value)} · Vence: ${date(p.due_date)}\n${p.digitable_line ? `Linha digitável: ${p.digitable_line}\n` : ""}${p.bank_slip_url || p.invoice_url || ""}`;
     try {
       if (Platform.OS === "web" && !(globalThis as any).navigator?.share) { await copy(`share-${p.asaas_payment_id}`, msg); return; }
-      await Share.share(Platform.OS === "ios" ? { message: msg, url: p.bank_slip_url } : { message: msg, title: "Boleto INSS Fácil" });
+      await Share.share(Platform.OS === "ios" ? { message: msg, url: p.bank_slip_url } : { message: msg, title: "Boleto Aposentei!" });
     } catch {}
   };
 
@@ -64,7 +64,7 @@ export default function Billing() {
   const nextOpen = pays.find((p) => !PAID.includes(p.status));
   const groups: { title: string; items: any[] }[] = [];
   pays.forEach((p) => {
-    const title = (p.description || "Parcelas").split(" — parcela")[0].replace("INSS Fácil — ", "");
+    const title = (p.description || "Parcelas").split(" — parcela")[0].replace(/^(INSS Fácil|Aposentei!) — /, "");
     const g = groups.find((x) => x.title === title);
     if (g) g.items.push(p); else groups.push({ title, items: [p] });
   });

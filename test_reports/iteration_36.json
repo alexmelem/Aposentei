@@ -1,0 +1,30 @@
+{
+  "summary": "Iteration 36 testing complete. Backend: 21/21 pytest cases PASSED covering (1) Analise PPP client flow (GET /api/ppp shape with price=300, declaration, notice; POST validations: declaracao_obrigatoria, ppp_obrigatorio for empty/non-ppp kinds; idempotency when order already open); (2) Admin PPP lifecycle: ONE real Asaas charge created and immediately cancelled via admin confirm-payment (second confirm returns 400 nao_esta_aguardando_pagamento, client role 403, tasks show type=ppp while status=pago and disappear after release, IA draft generated in <90s with name in admin list, release 422 for parecer<50, 400 nao_pago when not paid, PREVIEW_NOTICE auto-appended on release, client sees parecer only after release); (3) Apoio Juridico doc-request: 400 sem_apoio_juridico for user without with_lawyer, 400 itens_invalidos, full flow on Maria Teste with /pending req_ppp+req_contrato_trabalho (route /documents?kind=...), upload clears pending, doc-requests marks received, admin client card has doc_requests, both received => docs_pedidos task; (4) Data provavel: 400 sem_data_futura, prebook returns {date,rule,has_adhesion}, adhesion writes scheduled_for, admin task 'protocolo' contains AGENDADO and 10/05/2030, _contract_text includes PEDIDO AGENDADO, 4.ANALISE PREVIA/sujeita a modificacoes, 12.OBRIGACOES with 'obrigacao exclusiva' and 'verdadeiros e fieis a realidade'; (5) Public pages /api/conheca, /api/privacidade, /api/excluir-conta contain 'Aposentei!' and NO 'INSS Facil'; (6) GET /api/config has price_ppp_analysis=300 and admin PUT/POST /admin/config accepts it. Frontend smoke test (Expo web, 390x844): login shows 'Aposentei!'; login-official-notice has 'Nao somos orgao do governo' and NO 'de graca' / '135'; 3 tabs (Inicio, Analise PPP, Perfil); ppp-screen shows R$300,00, ppp-preview-notice present, ppp-parecer-* from earlier seed visible, ppp-new opens ppp-form with ppp-upload/ppp-declare/ppp-order; tapping ppp-order without file shows ppp-error 'Envie o seu PPP antes de pedir a analise.' Only ONE real Asaas charge was created in the full run and cancelled via confirm-payment; DB verified clean (no 'aguardando_pagamento' nor 'pago' ppp_analyses leftover).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration36_ppp_rename_prebook.py",
+    "/app/test_reports/pytest/pytest_iter36.xml"
+  ],
+  "action_items": [
+    "None blocking. Backend and frontend acceptance criteria for iteration 36 all pass. If the main agent wants to demo /pending with req_ppp/req_contrato_trabalho for Maria Teste in the UI, re-seed Maria's doc_request AFTER her latest ppp+contrato_trabalho uploads (the pre-existing request became 'complete' because the test uploaded both kinds on her account to validate the received=true flow)."
+  ],
+  "critical_code_review_comments": [
+    "server.py at ~5400 lines is large; consider splitting by domain (PPP, adhesion, contracts) in a future refactor but not blocking.",
+    "POST /ppp returns the existing order both for 'aguardando_pagamento' AND 'pago' states (idempotent) which matches the spec; status-code 200 instead of 201 is acceptable for this idempotent behaviour."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration36_ppp_rename_prebook.py (created)"
+  ],
+  "success_rate": {"backend": "100% (21/21)", "frontend": "100% (smoke test flows verified)"},
+  "seed_data_creation": "Created several TEST_iter36_*@example.com users via /api/auth/signup (with CPF seeded via Mongo to avoid real-cpf validation). Inserted a retirement_alerts {date:2030-05-10, rule:Pontos} for one TEST user and cleaned it up. Created and deleted a single doc_request on Maria Teste during the happy-path flow. Uploaded 1 PPP + 1 contrato_trabalho + 1 CNIS document for Maria (left in place; filenames prefixed are internal UUIDs). One real Asaas charge (R$300) was created for a TEST_ user and then cancelled through POST /api/admin/ppp/{id}/confirm-payment (admin manual payment confirmation performs DELETE /payments/{id} in Asaas).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Maria Teste had a pre-existing doc_request req_7eebf54fe147 which is now 'complete' because the test uploaded ppp + contrato_trabalho for her to validate the received=true transition. If future iterations need to see pending req_ppp/req_contrato_trabalho for Maria in the UI, create a NEW doc_request with created_at later than her latest uploads. Asaas on this environment is PRODUCTION REAL - absolute max 1 successful POST /api/ppp per test run and always cancel via admin confirm-payment.",
+  "rca_of_issue": "n/a - no bugs found"
+}

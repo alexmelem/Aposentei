@@ -1,4 +1,4 @@
-// Design tokens for INSS Fácil. Light-only theme optimized for elderly / low-literacy users.
+// Design tokens for Aposentei!. Light-only theme optimized for elderly / low-literacy users.
 // Colors match /app/design_guidelines.json exactly.
 
 import { useMemo } from "react";

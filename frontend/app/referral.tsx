@@ -24,7 +24,7 @@ export default function Referral() {
   const load = useCallback(() => { api<any>("/referral").then(setR).catch(() => setMsg({ ok: false, text: "Não foi possível carregar agora." })); }, []);
   useFocusEffect(load);
 
-  const shareText = () => `Use o meu código ${r.code} no INSS Fácil e ganhe ${money(r.bonus)} de desconto para pedir seu benefício no INSS: ${r.link}`;
+  const shareText = () => `Use o meu código ${r.code} no Aposentei! e ganhe ${money(r.bonus)} de desconto para pedir seu benefício no INSS: ${r.link}`;
   const share = () => Share.share({ message: shareText() }).catch(() => copyLink());
   const sendWhatsApp = () => Linking.openURL(`https://wa.me/?text=${encodeURIComponent(shareText())}`).catch(() => share());
   const copyLink = async () => {

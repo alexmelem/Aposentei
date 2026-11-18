@@ -3,7 +3,7 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { colors, fontSize, spacing } from "@/src/theme";
 
 export const GOV_CONSENT_TEXT =
-  "Concordo com a disponibilização e a guarda dos meus dados de acesso ao Meu INSS (gov.br), que serão usados estritamente para os serviços oferecidos no App INSS Fácil, sendo vedada a disponibilização a terceiros. Sei que posso excluir essas informações a qualquer momento.";
+  "Concordo com a disponibilização e a guarda dos meus dados de acesso ao Meu INSS (gov.br), que serão usados estritamente para os serviços oferecidos no App Aposentei!, sendo vedada a disponibilização a terceiros. Sei que posso excluir essas informações a qualquer momento.";
 
 /** Balão de marcar obrigatório antes de guardar o login do Meu INSS (LGPD). */
 export function GovConsent({ value, onChange, testID }: { value: boolean; onChange: (v: boolean) => void; testID?: string }) {

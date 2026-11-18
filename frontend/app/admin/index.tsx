@@ -18,12 +18,13 @@ const CFILTERS = [
   { k: "em_preparacao", l: "Preparando" }, { k: "protocolado", l: "Protocolado" }, { k: "em_analise", l: "Em análise" }, { k: "exigencia", l: "Exigência" }, { k: "pericia_agendada", l: "Perícia" }, { k: "avaliacao_social_agendada", l: "Avaliação social" },
   { k: "deferido", l: "Aprovado" }, { k: "indeferido", l: "Negado" }, { k: "recurso", l: "Recurso" }, { k: "judicial", l: "Na Justiça" }, { k: "rescindido", l: "Rescindido" },
 ];
-type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "depoimentos" | "financeiro" | "estudio" | "advogados" | "ajustes";
+type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "ppp" | "depoimentos" | "financeiro" | "estudio" | "advogados" | "ajustes";
 const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: "tarefas", label: "Tarefas pendentes", icon: "clipboard-check-multiple" },
   { key: "pedidos", label: "Reuniões agendadas", icon: "calendar-account" },
   { key: "clientes", label: "Clientes", icon: "account-group" },
   { key: "cnis", label: "Pedidos CNIS", icon: "file-search" },
+  { key: "ppp", label: "Pareceres PPP", icon: "file-certificate" },
   { key: "depoimentos", label: "Depoimentos", icon: "star-circle" },
   { key: "financeiro", label: "Financeiro", icon: "cash-multiple" },
   { key: "estudio", label: "Estúdio IA", icon: "robot" },
@@ -56,7 +57,7 @@ export default function AdminHome() {
     const my = ++reqId.current; // ignora respostas atrasadas de uma aba anterior
     setLoading(true); setData([]);
     try {
-      const path = t === "tarefas" ? "/admin/tasks" : t === "pedidos" ? "/admin/requests" : t === "clientes" ? "/admin/clients" : t === "advogados" ? "/admin/lawyers" : t === "cnis" ? "/admin/cnis-support" : t === "depoimentos" ? "/admin/testimonials" : null;
+      const path = t === "tarefas" ? "/admin/tasks" : t === "pedidos" ? "/admin/requests" : t === "clientes" ? "/admin/clients" : t === "advogados" ? "/admin/lawyers" : t === "cnis" ? "/admin/cnis-support" : t === "ppp" ? "/admin/ppp" : t === "depoimentos" ? "/admin/testimonials" : null;
       const rows = path ? await api<any[]>(path) : [];
       if (my === reqId.current) setData(rows);
       api<any>("/admin/finance").then((f) => setLate(f.delinquent_count || 0)).catch(() => {});
@@ -151,6 +152,19 @@ export default function AdminHome() {
           </View>
           <Text style={styles.cardLine}>Pedido em {fmtDate(item.created_at)} · R$ {Number(item.value || 0).toFixed(2).replace(".", ",")}</Text>
           <Text style={styles.cardSub}>{item.status === "pago" ? "Emitir o CNIS no Meu INSS e anexar na ficha do cliente." : item.status === "aguardando_pagamento" ? "Aguardando o cliente pagar." : "Concluído."}</Text>
+        </Pressable>
+      );
+    }
+    if (tab === "ppp") {
+      const c = item.status === "pago" ? colors.error : item.status === "aguardando_pagamento" ? colors.warning : colors.success;
+      return (
+        <Pressable testID={`admin-ppp-${item.ppp_id}`} style={styles.card} onPress={() => router.push(`/admin/client/${item.user_id}`)}>
+          <View style={styles.cardHead}>
+            <Text style={styles.cardTitle}>{item.name || "Cliente"}</Text>
+            <View style={[styles.pill, { backgroundColor: c }]}><Text style={styles.pillText}>{item.status_label}</Text></View>
+          </View>
+          <Text style={styles.cardLine}>Pedido em {fmtDate(item.created_at)} · R$ {Number(item.value || 0).toFixed(2).replace(".", ",")}</Text>
+          <Text style={styles.cardSub}>{item.status === "pago" ? "Revisar o rascunho da IA e liberar o parecer na ficha do cliente." : item.status === "aguardando_pagamento" ? "Aguardando o cliente pagar." : "Parecer liberado."}</Text>
         </Pressable>
       );
     }

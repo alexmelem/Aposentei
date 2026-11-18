@@ -15,6 +15,7 @@ import { LegalOfferBubble } from "@/src/components/LegalOfferBubble";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
+import { DocsResponsibility } from "@/src/components/PreviewNotice";
 
 const KINDS = [
   { key: "laudo", label: "Laudo médico" },
@@ -22,6 +23,8 @@ const KINDS = [
   { key: "cpf", label: "CPF" },
   { key: "ctps", label: "Carteira de trabalho" },
   { key: "cnis", label: "CNIS (extrato INSS)" },
+  { key: "ppp", label: "PPP (da empresa)" },
+  { key: "contrato_trabalho", label: "Contrato de trabalho (prefeitura, órgão público)" },
   { key: "comprovante", label: "Comprovante" },
   { key: "cadunico", label: "CadÚnico (Folha Resumo)" },
   { key: "outros", label: "Outro" },
@@ -108,6 +111,7 @@ export default function Documents() {
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
         <DiyHelpReminder />
         <AiNotice />
+        <DocsResponsibility testID="documents-responsibility" />
         <Text style={styles.label}>1. Que documento é?</Text>
         <View style={styles.kinds}>
           {kinds.map((k) => (

@@ -93,7 +93,7 @@ export default function Testimonial() {
               <Text style={styles.muted}>{text.trim().length}/600</Text>
               <Pressable testID="testimonial-consent" onPress={() => { setConsent(!consent); setMsg(null); }} style={styles.consent} accessibilityRole="checkbox" accessibilityState={{ checked: consent }}>
                 <MaterialCommunityIcons name={consent ? "checkbox-marked" : "checkbox-blank-outline"} size={32} color={colors.brandPrimary} />
-                <Text style={[styles.t, { flex: 1 }]}>Autorizo publicar este depoimento com o meu nome completo, cidade e benefício na página de divulgação do INSS Fácil. Posso pedir para retirar quando quiser.</Text>
+                <Text style={[styles.t, { flex: 1 }]}>Autorizo publicar este depoimento com o meu nome completo, cidade e benefício na página de divulgação do Aposentei!. Posso pedir para retirar quando quiser.</Text>
               </Pressable>
               <PrimaryButton testID="testimonial-send" title={data.testimonial ? "Enviar de novo" : "Enviar depoimento"} loading={busy} onPress={send} />
               {data.testimonial?.status === "aprovado" ? <Text style={styles.muted}>Ao enviar de novo, o depoimento sai da página até a equipe aprovar a nova versão.</Text> : null}

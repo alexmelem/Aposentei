@@ -8,7 +8,7 @@ export function OfficialNotice({ testID = "official-notice" }: { testID?: string
     <View style={styles.box} testID={testID} accessibilityRole="text">
       <MaterialCommunityIcons name="information" size={24} color={colors.muted} />
       <Text style={styles.t}>
-        O INSS Fácil é um serviço privado de apoio. <Text style={styles.b}>Não somos órgão do governo</Text> e não temos vínculo com o INSS. Você também pode pedir de graça pelo Meu INSS (gov.br) ou pelo telefone 135.
+        O Aposentei! é um serviço privado de apoio. <Text style={styles.b}>Não somos órgão do governo</Text> e não temos vínculo com o INSS.
       </Text>
     </View>
   );

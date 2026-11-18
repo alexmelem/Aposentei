@@ -96,6 +96,7 @@ export default function AdminSettings() {
                 <Row label="Link do app na App Store (https://...)" testID="cfg-ios-url" value={(cfg as any).app_store_url || ""} onChange={(v) => set("app_store_url" as any, v.trim())} />
                 <Row label="Indicação Premiada — desconto por amigo (R$)" testID="cfg-referral-bonus" value={String((cfg as any).referral_bonus ?? 100)} onChange={(v) => set("referral_bonus" as any, v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Apoio Jurídico — % sobre o retroativo" testID="cfg-retro-pct" value={String((cfg as any).retro_pct ?? 10)} onChange={(v) => set("retro_pct" as any, v.replace(/[^\d.,]/g, ""))} numeric />
+                <Row label="Análise do PPP com parecer (R$)" testID="cfg-price-ppp" value={String((cfg as any).price_ppp_analysis ?? 300)} onChange={(v) => set("price_ppp_analysis" as any, v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Apoio para emitir o CNIS (R$)" testID="cfg-price-cnis" value={String((cfg as any).price_cnis_support ?? 100)} onChange={(v) => set("price_cnis_support" as any, v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Desconto no débito automático (%)" testID="cfg-debit-discount" value={String(cfg.debit_discount_pct ?? 10)} onChange={(v) => set("debit_discount_pct", v.replace(/[^\d]/g, ""))} numeric />
                 <Row label="Número de parcelas" testID="cfg-installments" value={String(cfg.installments)} onChange={(v) => set("installments", v.replace(/\D/g, ""))} numeric />

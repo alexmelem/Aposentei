@@ -11,6 +11,7 @@ import { PlanChooser } from "@/src/components/PlanChooser";
 import { planName } from "@/src/utils/config";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { PreviewNotice } from "@/src/components/PreviewNotice";
 
 /** Resultado salvo da análise: o cliente consulta e pode mudar de ideia sobre a contratação. */
 export default function Analysis() {
@@ -33,6 +34,7 @@ export default function Analysis() {
       <ScreenHeader title="Minha análise" />
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
         <AiNotice />
+        <PreviewNotice testID="analysis-preview-notice" />
         {!last ? (
           <View style={styles.card} testID="analysis-empty">
             <Text style={styles.text}>Você ainda não fez a análise.</Text>

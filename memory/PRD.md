@@ -1,4 +1,4 @@
-# INSS Fácil — PRD
+# Aposentei! (antigo INSS Fácil) — PRD
 
 ## Problema original
 App para ajudar pessoas (idosos, baixa escolaridade) a fazer pedido no INSS sozinhas ou com advogado. Integração (simulada) com gov.br / Meu INSS; perguntar o que a pessoa tem, se tem laudo, orientar didaticamente; ajuda jurídica com análise online de documentos e reunião Google Meet. Benefícios: auxílio-doença, auxílio-acidente, BPC, pensão por morte e todas as aposentadorias. Tipo de pedido identificado por perguntas simples e análise de documentos (foto). Envio e resposta por áudio. Logo parecido com o Meu INSS. Cobrança: só se deferido e recebido; 15% (sem advogado) / 30% (com advogado) sobre retroativo em 12 parcelas; recurso/judicial exige advogado; formulário de adesão com aceite. Asaas para boletos. Armazenar documentos.
@@ -213,3 +213,12 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Convite de depoimento no e-mail de "deferido" com link assinado /api/depoimento?t=JWT(purpose=testimonial, 60 dias) → formulário web.
 - AnalysisBubble: "Iniciar minha Análise" + selo GRÁTIS.
 - Landing: selos Google Play/App Store sempre visíveis (sem link cadastrado → levam ao app web), selo "App disponível", galeria "Veja o app por dentro" com telas reais em /app/backend/static/landing (servidas por /api/landing-img/{nome}.jpg). Recapturar com /tmp/shots.py (playwright) se as telas mudarem.
+
+## Iteração 36 — Aposentei!, parecer do PPP, requisição de documentos e data provável
+- App renomeado para "Aposentei!" (telas, e-mails, landing, contrato, app.json name). Mantidos: paleta, bundle/package id, pasta raiz do Drive, prefixo de storage e cabeçalhos X-INSS-Facil-* do webhook (para não quebrar integrações).
+- Aba "Análise PPP" ((tabs)/ppp.tsx): cliente envia PPP (kind=ppp), marca declaração de veracidade, POST /api/ppp gera cobrança Asaas UNDEFINED (boleto/PIX/cartão) de config.price_ppp_analysis (300). Pago (webhook, consulta ou baixa manual do admin) → IA escreve rascunho (_ppp_draft) → equipe revisa na ficha do cliente e libera (POST /admin/ppp/{id}/release). Cliente só vê o parecer liberado. Coleção ppp_analyses; aba admin "Pareceres PPP"; tarefa "ppp".
+- Apoio Jurídico: POST /admin/clients/{id}/doc-request (PPP e contratos de trabalho de prefeitura/órgãos públicos) → aviso + e-mail + pendência na Home (/pending); item "recebido" quando o cliente envia documento daquele tipo. Coleção doc_requests; GET /api/doc-requests.
+- Contrato: cláusula 4 (análise prévia sujeita a modificações), cláusula 12 (documentação é obrigação do contratante; declara veracidade e se responsabiliza), termo de representação idem. No app: componentes PreviewNotice e DocsResponsibility (resultado, análise, CNIS, adesão, documentos, PPP).
+- Data provável: CNIS mostra cartão com a data (retirement_alerts) quando futura; POST /api/retirement/prebook reserva o pedido; adesão guarda scheduled_for; contrato ganha "PEDIDO AGENDADO"; tarefa de protocolo mostra a data; no dia o cliente é avisado.
+- Aviso "não somos órgão do governo" sem a frase do Meu INSS gratuito.
+- ATENÇÃO: o Asaas do preview aponta para PRODUÇÃO — POST /api/ppp cria cobrança real. A baixa manual do admin cancela a cobrança no Asaas.

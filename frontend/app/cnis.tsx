@@ -3,7 +3,7 @@ import { AiNotice } from "@/src/components/AiNotice";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
@@ -16,6 +16,7 @@ import { api, API_URL, getToken } from "@/src/utils/api";
 import { useConfig } from "@/src/utils/config";
 import { uploadForm } from "@/src/utils/upload";
 import { streamSSE } from "@/src/utils/stream";
+import { PreviewNotice } from "@/src/components/PreviewNotice";
 
 const STEPS = [
   "Abra o app ou site Meu INSS e entre com sua conta gov.br.",
@@ -29,7 +30,8 @@ type Vinculo = { empresa: string; inicio: string; fim: string; ocupacao: string;
 /** Aposentadoria por tempo de contribuição: envio do CNIS, confirmação das funções e análise das regras. */
 export default function Cnis() {
   const insets = useSafeAreaInsets();
-  const [busy, setBusy] = useState<"up" | "calc" | "pay" | null>(null);
+  const router = useRouter();
+  const [busy, setBusy] = useState<"up" | "calc" | "pay" | "book" | null>(null);
   const [status, setStatus] = useState<any>(null);
   const [docId, setDocId] = useState<string | null>(null);
   const [vinculos, setVinculos] = useState<Vinculo[] | null>(null);
@@ -116,7 +118,19 @@ export default function Cnis() {
     catch { setErr("Não foi possível excluir. Tente de novo."); }
   };
 
+  const prebook = async () => {
+    setErr(null); setBusy("book");
+    try {
+      const r = await api<any>("/retirement/prebook", { method: "POST" });
+      setStatus((s: any) => ({ ...s, alert: { ...s.alert, prebooked: true, has_adhesion: r.has_adhesion } }));
+      if (!r.has_adhesion) router.push("/plans");
+    } catch { setErr("Não foi possível reservar agora. Tente de novo."); }
+    finally { setBusy(null); }
+  };
+
   const sup = status?.support;
+  const alert = status?.alert;
+  const alertDate = alert?.date ? alert.date.split("-").reverse().join("/") : "";
   const clean = text.replace(/\*\*/g, "").replace(/^#+\s*/gm, "").replace(/DATA_REGRA:.*$/m, "").trim();
   return (
     <View style={styles.root}>
@@ -125,6 +139,30 @@ export default function Cnis() {
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
         <Text style={styles.lead}>Envie o seu CNIS (extrato do INSS). O app calcula seu tempo de contribuição, verifica tempo especial pela sua profissão e mostra a regra de aposentadoria mais perto para você.</Text>
         <AiNotice />
+
+        {alert?.future && busy !== "calc" ? (
+          <View style={styles.dateBox} testID="cnis-probable-date">
+            <MaterialCommunityIcons name="calendar-star" size={36} color={colors.onBrandPrimary} />
+            <Text style={styles.dateLabel}>Data provável da sua aposentadoria</Text>
+            <Text style={styles.dateValue} testID="cnis-probable-date-value">{alertDate}</Text>
+            {alert.rule ? <Text style={styles.dateLabel}>Regra: {alert.rule}</Text> : null}
+            <Text style={styles.dateFine}>Você ainda não completou a regra. Esta data é uma previsão, contando que você continue contribuindo, e pode mudar conforme a documentação.</Text>
+            {!alert.prebooked ? (
+              <>
+                <Text style={styles.dateFine}>Quer deixar tudo pronto? Contrate agora e nossa equipe apresenta o seu pedido no dia em que você completar. Você só paga se o benefício sair.</Text>
+                <Pressable testID="cnis-prebook" onPress={prebook} disabled={busy === "book"} style={styles.dateBtn} accessibilityRole="button">
+                  {busy === "book" ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={styles.dateBtnT}>Deixar meu pedido contratado para {alertDate}</Text>}
+                </Pressable>
+              </>
+            ) : alert.has_adhesion ? (
+              <Text style={styles.dateOk} testID="cnis-prebooked">✅ Pedido contratado. No dia {alertDate} vamos avisar você e apresentar o seu pedido.</Text>
+            ) : (
+              <Pressable testID="cnis-prebook-plan" onPress={() => router.push("/plans")} style={styles.dateBtn} accessibilityRole="button">
+                <Text style={styles.dateBtnT}>Falta escolher o plano e assinar o contrato</Text>
+              </Pressable>
+            )}
+          </View>
+        ) : null}
 
         {sup?.status === "cnis_anexado" && sup.doc_id && !vinculos ? (
           <View style={styles.okBox} testID="cnis-team-ready">
@@ -185,12 +223,13 @@ export default function Cnis() {
             <Text style={styles.t}>{clean}</Text>
             {!busy ? <ListenButton text={clean} testID="cnis-listen" /> : null}
             {!busy && status?.alert?.date && !status.alert.notified ? (
-              <View style={styles.row} testID="cnis-alert">
+              <View style={[styles.row, { alignItems: "flex-start" }]} testID="cnis-alert">
                 <MaterialCommunityIcons name="bell-ring" size={26} color={colors.brandPrimary} />
                 <Text style={styles.t}>Vamos te avisar no app e por e-mail no dia {status.alert.date.split("-").reverse().join("/")}, quando você completar a regra{status.alert.rule ? ` “${status.alert.rule}”` : ""}.</Text>
               </View>
             ) : null}
-            <Text style={styles.fine}>Análise preliminar. Tempo especial considerado só por enquadramento da profissão (Decretos 53.831/64 e 83.080/79). Quem decide é o INSS.</Text>
+            <PreviewNotice testID="cnis-preview-notice" />
+            <Text style={styles.fine}>Tempo especial considerado só por enquadramento da profissão (Decretos 53.831/64 e 83.080/79). Para agentes nocivos (ruído, químicos etc.), peça a análise do seu PPP na aba “Análise PPP”.</Text>
           </View>
         ) : null}
 
@@ -263,4 +302,11 @@ const styles = StyleSheet.create({
   link: { minHeight: 44, paddingHorizontal: spacing.sm, justifyContent: "center" },
   linkT: { color: colors.error, fontWeight: "800", fontSize: fontSize.base, textDecorationLine: "underline" },
   err: { color: colors.error, fontSize: fontSize.base, fontWeight: "700" },
+  dateBox: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center" },
+  dateLabel: { fontSize: fontSize.base, fontWeight: "700", color: colors.onBrandPrimary, textAlign: "center" },
+  dateValue: { fontSize: fontSize.xxl, fontWeight: "900", color: colors.accent },
+  dateFine: { fontSize: fontSize.sm, color: colors.onBrandPrimary, lineHeight: 22, textAlign: "center" },
+  dateOk: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary, textAlign: "center", lineHeight: 26 },
+  dateBtn: { alignSelf: "stretch", minHeight: 56, borderRadius: radius.md, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  dateBtnT: { fontSize: fontSize.base, fontWeight: "800", color: colors.brandPrimary, textAlign: "center" },
 });

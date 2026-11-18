@@ -8,6 +8,7 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { planName, plans, useConfig } from "@/src/utils/config";
+import { PreviewNotice } from "@/src/components/PreviewNotice";
 
 export default function Adhesion() {
   const insets = useSafeAreaInsets();
@@ -82,8 +83,9 @@ export default function Adhesion() {
 
         <Pressable testID="adhesion-agree" onPress={() => !done && setAgree(!agree)} style={styles.checkRow}>
           <View style={[styles.box, agree && styles.boxOn]}>{agree && <MaterialCommunityIcons name="check-bold" size={28} color={colors.onBrandPrimary} />}</View>
-          <Text style={styles.checkText}>Li e concordo com o plano. Sei que só pago se o benefício for concedido.</Text>
+          <Text style={styles.checkText}>Li e concordo com o plano. Sei que só pago se o benefício for concedido. Sei também que a obrigação de apresentar a documentação é minha e declaro que todas as informações e documentos que apresento são verdadeiros e fiéis à realidade, responsabilizando-me por eles.</Text>
         </Pressable>
+        <PreviewNotice testID="adhesion-preview-notice" />
         <Pressable testID="adhesion-authorize-discount" onPress={() => !done && setAuthDiscount(!authDiscount)} style={styles.checkRow}>
           <View style={[styles.box, authDiscount && styles.boxOn]}>{authDiscount && <MaterialCommunityIcons name="check-bold" size={28} color={colors.onBrandPrimary} />}</View>
           <Text style={styles.checkText}>Autorizo o desconto das parcelas direto no meu benefício, caso eu não pague, e declaro que isso não prejudica o meu sustento.</Text>

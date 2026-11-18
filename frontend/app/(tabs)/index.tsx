@@ -57,7 +57,7 @@ export default function Home() {
           <Logo size={52} showText={false} />
           <View style={{ flex: 1 }}>
             <Text style={styles.hello}>Olá, {user?.name?.split(" ")[0] || "amigo(a)"}</Text>
-            <Text style={styles.subHello}>INSS Fácil</Text>
+            <Text style={styles.subHello}>Aposentei!</Text>
           </View>
         </View>
 
@@ -117,9 +117,9 @@ export default function Home() {
             onPress={() => router.push("/analysis")} />
         )}
 
-        {triage?.recommended_benefit === "aposentadoria_tempo" ? (
+        {String(triage?.recommended_benefit || "").startsWith("aposentadoria") ? (
           <ActionCard testID="go-cnis" icon="calculator" color={colors.brandPrimary}
-            title="Meu tempo de contribuição" subtitle="Enviar CNIS e calcular"
+            title="Quando vou me aposentar?" subtitle="Enviar CNIS e ver a data provável"
             onPress={() => router.push("/cnis")} />
         ) : null}
 

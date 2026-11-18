@@ -31,6 +31,10 @@ export default function AdminClient() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [busy, setBusy] = useState(false);
   const [contest, setContest] = useState("");
+  const [pppText, setPppText] = useState("");
+  const [pppConfirm, setPppConfirm] = useState(false);
+  const [reqItems, setReqItems] = useState<string[]>(["ppp", "contrato_trabalho"]);
+  const [reqNote, setReqNote] = useState("");
   const [retro, setRetro] = useState("");
   const [retroOk, setRetroOk] = useState(false);
   const retroValue = (() => { const t = retro.trim(); const n = Number(t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t); return Number.isFinite(n) ? n : 0; })();
@@ -86,7 +90,25 @@ export default function AdminClient() {
   const load = useCallback(async () => {
     const r = await api<any>(`/admin/clients/${id}`);
     setD(r); setName(r.user.name || ""); setCpf(r.user.cpf || ""); setPhone(r.user.phone || ""); setIsAdmin(r.user.role === "admin");
+    setPppText((t) => t || (r.ppp?.[0]?.status === "pago" ? r.ppp[0].draft || "" : ""));
   }, [id]);
+  const pppAct = async (path: string, body: any, okText: string) => {
+    setBusy(true); setMsg(null);
+    try {
+      const r = await api<any>(`/admin/ppp/${d.ppp[0].ppp_id}/${path}`, { method: "POST", body: body ? JSON.stringify(body) : undefined });
+      if (r?.draft) setPppText(r.draft);
+      if (path === "release") setPppText("");
+      setMsg({ ok: true, text: okText }); await load();
+    } catch (e: any) { setMsg({ ok: false, text: ({ nao_pago: "Este pedido não está pago.", ia_indisponivel: "A IA não conseguiu ler o PPP agora. Tente de novo ou escreva o parecer.", nao_esta_aguardando_pagamento: "Este pedido já não está aguardando pagamento." } as any)[e.message] || "O parecer precisa ter pelo menos 50 letras." }); }
+    finally { setBusy(false); setPppConfirm(false); }
+  };
+  const requestDocs = async () => {
+    if (reqItems.length === 0) return setMsg({ ok: false, text: "Marque pelo menos um documento." });
+    setBusy(true); setMsg(null);
+    try { await api(`/admin/clients/${id}/doc-request`, { method: "POST", body: JSON.stringify({ items: reqItems, note: reqNote }) }); setReqNote(""); setMsg({ ok: true, text: "Documentos requisitados. Cliente avisado no app e por e-mail." }); await load(); }
+    catch (e: any) { setMsg({ ok: false, text: e.message === "sem_apoio_juridico" ? "Só para clientes do Apoio Jurídico." : "Erro ao requisitar." }); }
+    finally { setBusy(false); }
+  };
   useFocusEffect(useCallback(() => { load().catch(() => {}); }, [load]));
 
   const save = async () => {
@@ -189,6 +211,65 @@ export default function AdminClient() {
               <Text style={styles.muted}>Use o “Acesso gov.br do cliente” acima para entrar no Meu INSS, baixe o CNIS em PDF e anexe aqui.</Text>
               <PrimaryButton testID="admin-cnis-attach" title="Anexar CNIS (PDF) e avisar cliente" variant="secondary" onPress={attachCnis} loading={busy}
                 icon={<MaterialCommunityIcons name="file-upload" size={24} color={colors.brandPrimary} />} />
+            </View>
+          ) : null}
+
+          {d.retirement ? (
+            <View style={styles.card} testID="admin-retirement">
+              <Text style={styles.h}>Data provável da aposentadoria</Text>
+              <Text style={styles.line}>{d.retirement.date.split("-").reverse().join("/")}{d.retirement.rule ? ` · ${d.retirement.rule}` : ""}</Text>
+              <Text style={[styles.line, d.retirement.prebooked && { color: colors.success, fontWeight: "700" }]}>{d.retirement.prebooked ? `Cliente deixou o pedido contratado para essa data${d.adhesion ? "" : " (ainda sem plano assinado)"}.` : "Cliente não reservou o pedido para a data."}</Text>
+              <Text style={styles.muted}>Previsão calculada pela IA no CNIS. Confira a documentação antes de protocolar.</Text>
+            </View>
+          ) : null}
+
+          {d.ppp?.[0] ? (
+            <View style={styles.card} testID="admin-ppp">
+              <Text style={styles.h}>Análise do PPP (R$ {Number(d.ppp[0].value || 300).toFixed(2).replace(".", ",")})</Text>
+              <Text style={styles.line} testID="admin-ppp-status">Situação: {d.ppp[0].status_label}{d.ppp[0].paid_manually_by ? ` · baixa manual por ${d.ppp[0].paid_manually_by}` : ""}</Text>
+              {(d.ppp[0].doc_ids || []).map((docId: string, i: number) => (
+                <Pressable key={docId} testID={`admin-ppp-doc-${i}`} onPress={() => openDoc(docId)} style={styles.docRow}>
+                  <MaterialCommunityIcons name="file-eye" size={24} color={colors.brandSecondary} />
+                  <Text style={styles.line}>Abrir PPP: {d.ppp[0].files?.[i] || `arquivo ${i + 1}`}</Text>
+                </Pressable>
+              ))}
+              {d.ppp[0].status === "aguardando_pagamento" ? (
+                <>
+                  <Text style={styles.muted}>{d.ppp[0].invoice_url ? "O cliente recebeu a cobrança (boleto, PIX ou cartão). A baixa é automática." : "Sem cobrança on-line (Asaas não configurado). Combine o pagamento com o cliente."} Use a baixa manual só se o valor foi recebido por fora.</Text>
+                  <PrimaryButton testID="admin-ppp-confirm" title={pppConfirm ? "Confirmar: o pagamento foi recebido" : "Dar baixa manual no pagamento"} variant={pppConfirm ? "danger" : "outline"} loading={busy}
+                    onPress={() => (pppConfirm ? pppAct("confirm-payment", null, "Pagamento confirmado. A IA está preparando o rascunho do parecer.") : setPppConfirm(true))} />
+                </>
+              ) : null}
+              {d.ppp[0].status === "pago" ? (
+                <>
+                  <Text style={styles.muted}>{d.ppp[0].draft ? "Rascunho escrito pela IA. Leia o PPP, corrija o texto e só então libere: o cliente recebe exatamente o que estiver abaixo." : d.ppp[0].draft_error ? "A IA não conseguiu ler o PPP. Gere de novo ou escreva o parecer." : "A IA ainda está preparando o rascunho. Toque em “Gerar rascunho com IA” ou escreva o parecer."}</Text>
+                  <TextInput testID="admin-ppp-text" style={[styles.input, { minHeight: 260, textAlignVertical: "top", paddingTop: 8 }]} multiline value={pppText} onChangeText={setPppText} placeholder="Texto do parecer" placeholderTextColor={colors.muted} />
+                  <PrimaryButton testID="admin-ppp-redraft" title="Gerar rascunho com IA" variant="outline" loading={busy} onPress={() => pppAct("draft", null, "Rascunho gerado. Revise antes de liberar.")} />
+                  <PrimaryButton testID="admin-ppp-release" title="Liberar parecer para o cliente" loading={busy} disabled={pppText.trim().length < 50} onPress={() => pppAct("release", { parecer: pppText }, "Parecer liberado. Cliente avisado no app e por e-mail.")} />
+                </>
+              ) : null}
+              {d.ppp[0].status === "liberado" ? <Text style={styles.line} selectable testID="admin-ppp-parecer">{d.ppp[0].parecer}</Text> : null}
+            </View>
+          ) : null}
+
+          {d.adhesion?.with_lawyer && !d.adhesion?.rescinded_at ? (
+            <View style={styles.card} testID="admin-doc-request">
+              <Text style={styles.h}>Requisitar documentos (Apoio Jurídico)</Text>
+              <Text style={styles.muted}>O cliente é avisado no app e por e-mail e vê a pendência na tela inicial.</Text>
+              {[{ k: "ppp", l: "PPP (Perfil Profissiográfico Previdenciário)" }, { k: "contrato_trabalho", l: "Contratos de trabalho (prefeitura, órgãos públicos e afins)" }].map((o) => (
+                <Pressable key={o.k} testID={`admin-req-${o.k}`} onPress={() => setReqItems((s) => (s.includes(o.k) ? s.filter((x) => x !== o.k) : [...s, o.k]))} style={styles.check}>
+                  <MaterialCommunityIcons name={reqItems.includes(o.k) ? "checkbox-marked" : "checkbox-blank-outline"} size={28} color={colors.brandPrimary} />
+                  <Text style={styles.line}>{o.l}</Text>
+                </Pressable>
+              ))}
+              <TextInput testID="admin-req-note" style={styles.input} value={reqNote} onChangeText={setReqNote} placeholder="Observação (ex.: Prefeitura de Belém, 1998 a 2005)" placeholderTextColor={colors.muted} />
+              <PrimaryButton testID="admin-req-send" title="Requisitar do cliente" variant="secondary" loading={busy} onPress={requestDocs} />
+              {(d.doc_requests || []).map((r: any) => (
+                <View key={r.request_id} testID={`admin-req-row-${r.request_id}`} style={{ gap: 2 }}>
+                  <Text style={styles.muted}>Pedido em {new Date(r.created_at).toLocaleDateString("pt-BR")}{r.note ? ` · ${r.note}` : ""}</Text>
+                  {r.items.map((i: any) => <Text key={i.kind} style={[styles.line, { color: i.received ? colors.success : colors.warning }]}>{i.received ? "✔ Recebido" : "⏳ Aguardando"}: {i.label}</Text>)}
+                </View>
+              ))}
             </View>
           ) : null}
 

@@ -3,7 +3,7 @@ import { View, Text, StyleSheet } from "react-native";
 import { colors } from "@/src/theme";
 import { LogoMark } from "./LogoMark";
 
-/** Logo "INSS Fácil": marca amarela com check + "INSS" em preto e "Fácil" em azul. */
+/** Logo "Aposentei!": marca amarela com check + "Aposentei" em preto e "!" em azul. */
 export function Logo({ size = 72, showText = true, horizontal = false }: { size?: number; showText?: boolean; horizontal?: boolean }) {
   const fs = horizontal ? size * 0.5 : Math.min(32, size * 0.4);
   return (
@@ -12,7 +12,7 @@ export function Logo({ size = 72, showText = true, horizontal = false }: { size?
       {showText && (
         <View style={horizontal ? styles.textRow : styles.textCol}>
           <Text style={[styles.title, { fontSize: fs }]}>
-            INSS <Text style={styles.accent}>Fácil</Text>
+            Aposentei<Text style={styles.accent}>!</Text>
           </Text>
           {!horizontal && <Text style={styles.subtitle}>Seu direito, simples</Text>}
         </View>

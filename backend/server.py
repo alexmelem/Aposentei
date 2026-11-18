@@ -45,7 +45,7 @@ STORAGE_URL = STORAGE_BASE.rstrip("/") + "/objstore/api/v1/storage"
 APP_NAME = "inss-facil"
 
 # ---------------------------------------------------------------- App
-app = FastAPI(title="INSS Fácil API")
+app = FastAPI(title="Aposentei! API")
 api = APIRouter(prefix="/api")
 PUBLIC_BASE = {"url": None}  # último endereço público visto (para links em e-mails enviados em segundo plano)
 
@@ -840,7 +840,7 @@ async def _seed_admin():
             "$setOnInsert": {
                 "user_id": f"user_{uuid.uuid4().hex[:12]}",
                 "email": email,
-                "name": "Equipe INSS Fácil",
+                "name": "Equipe Aposentei!",
                 "picture": None,
                 "provider": "email",
                 "password_hash": hash_password(password),
@@ -1450,7 +1450,7 @@ async def _after_new_request(doc: dict, user: dict):
             f"<p><strong>Observação:</strong> {_esc(doc.get('note') or '-')}</p>"
             f"<p><strong>Advogado:</strong> {_esc(doc.get('lawyer_name') or '')}</p>"
             f"<hr/>{rows}{links}"
-            f"<p style='font-size:12px;color:#888'>Enviado automaticamente pelo INSS Fácil. Acesse o painel da equipe para encaminhar a um advogado.</p>"
+            f"<p style='font-size:12px;color:#888'>Enviado automaticamente pelo Aposentei!. Acesse o painel da equipe para encaminhar a um advogado.</p>"
             f"</td></tr></table>")
     try:
         await send_email(to=to, subject=f"Novo pedido de ajuda: {user.get('name')} — {when}", html=html)
@@ -1525,7 +1525,7 @@ async def admin_drive_test(admin=Depends(require_admin)):
     mode, _ = await _drive_mode()
     if not mode:
         raise HTTPException(status_code=400, detail="drive_nao_configurado")
-    res = await _drive_save({"name": "Teste", "email": "equipe"}, f"Teste INSS Fácil {now_utc().strftime('%Y-%m-%d %H%M')}.txt", "Arquivo de teste do INSS Fácil.".encode(), "text/plain")
+    res = await _drive_save({"name": "Teste", "email": "equipe"}, f"Teste Aposentei! {now_utc().strftime('%Y-%m-%d %H%M')}.txt", "Arquivo de teste do Aposentei!.".encode(), "text/plain")
     if not res:
         st = (await db.app_settings.find_one({"key": "drive_status"})) or {}
         quota = "storage quota" in (st.get("last_error") or "")
@@ -1711,13 +1711,13 @@ async def _create_meeting(user: dict, slot_start: datetime, step: str, note: Opt
     if g and g.get("refresh_token"):
         try:
             desc = f"Etapa: {step}\nObservação do cliente: {note or '-'}\n\n{summary}"
-            res = await run_in_threadpool(_gcal_create_sync, g["refresh_token"], f"INSS Fácil: {user.get('name')} — {step}", desc, slot_utc, [user.get("email"), (lw or {}).get("email")], appt_id)
+            res = await run_in_threadpool(_gcal_create_sync, g["refresh_token"], f"Aposentei! — {user.get('name')} — {step}", desc, slot_utc, [user.get("email"), (lw or {}).get("email")], appt_id)
             doc["google_event_id"] = res["event_id"]
             doc["meet_link"] = res.get("meet_url")
         except Exception as e:
             logger.error("gcal create failed: %s", e)
     if not doc["meet_link"]:
-        doc["meet_link"] = f"https://meet.jit.si/INSSFacil-{appt_id}-{pysecrets.token_hex(4)}"
+        doc["meet_link"] = f"https://meet.jit.si/Aposentei-{appt_id}-{pysecrets.token_hex(4)}"
     await db.appointments.insert_one(doc)
     asyncio.create_task(_after_new_request(dict(doc), user))
     _emit_bg("help_request.created", {**_appt_out(doc), "client": {"name": user.get("name"), "email": user.get("email"), "phone": user.get("phone")}, "summary": doc.get("summary")})
@@ -2053,7 +2053,7 @@ async def admin_bill_plan(user_id: str, req: Request, admin=Depends(require_admi
         for i in range(n):
             v = part if i < n - 1 else round(due - part * (n - 1), 2)
             due_date = (datetime.now(TZ).date() + timedelta(days=10)).isoformat() if i == 0 else _due_in_months(i)
-            rows.append(await _make_charge(u, cust, "parcela", start + i + 1, v, due_date, f"INSS Fácil — {label} — parcela {i + 1}/{n}", _public_base(req)))
+            rows.append(await _make_charge(u, cust, "parcela", start + i + 1, v, due_date, f"Aposentei! — {label} — parcela {i + 1}/{n}", _public_base(req)))
         doc = await _save_charges(user_id, rows, {"plan": adh.get("plan"), "price": adh.get("price"), "asaas_customer_id": cust})
     finally:
         await db.billing_locks.delete_one({"_id": f"{user_id}:plano"})
@@ -2092,7 +2092,7 @@ def _receipt_pdf(user: dict, p: dict, total: int, office: str) -> bytes:
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image as RLImage
     buf = BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=56, rightMargin=56, topMargin=48, bottomMargin=48, title="Recibo INSS Fácil")
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=56, rightMargin=56, topMargin=48, bottomMargin=48, title="Recibo Aposentei!")
     ss = getSampleStyleSheet()
     body = ParagraphStyle("b", parent=ss["Normal"], fontSize=12, leading=18)
     brand = Paragraph("<font size=22><b>INSS <font color='#1F5FD6'>Fácil</font></b></font>", body)
@@ -2101,7 +2101,7 @@ def _receipt_pdf(user: dict, p: dict, total: int, office: str) -> bytes:
     n = p.get("installment_number")
     paid_on = (p.get("paid_at") or now_utc()).astimezone(TZ).strftime("%d/%m/%Y")
     rows = [["Recebemos de", f"{user.get('name') or ''} — CPF {_fmt_cpf(user.get('cpf'))}"],
-            ["Referente a", p.get("description") or "Honorários INSS Fácil"],
+            ["Referente a", p.get("description") or "Honorários Aposentei!"],
             ["Parcela", f"{n} de {total}" if n else "-"],
             ["Valor", _brl(float(p.get("value") or 0))],
             ["Pago em", paid_on],
@@ -2128,7 +2128,7 @@ async def billing_receipt(payment_id: str, s: str = ""):
         raise HTTPException(status_code=404, detail="not_found")
     u = await db.users.find_one({"user_id": b["user_id"]}, {"_id": 0, "name": 1, "cpf": 1}) or {}
     cfg = await _get_config()
-    pdf = await run_in_threadpool(_receipt_pdf, u, p, len(b["payments"]), cfg.get("office_name") or "Equipe INSS Fácil")
+    pdf = await run_in_threadpool(_receipt_pdf, u, p, len(b["payments"]), cfg.get("office_name") or "Equipe Aposentei!")
     return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f"inline; filename=recibo-{payment_id}.pdf"})
 
 
@@ -2158,12 +2158,12 @@ async def billing_slip(payment_id: str, s: str = ""):
     due = "/".join(reversed(p["due_date"].split("-")))
     html = (
         "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-        "<title>Boleto INSS Fácil</title><style>body{font-family:Arial,sans-serif;color:#13233F;max-width:720px;margin:auto;padding:16px}"
+        "<title>Boleto Aposentei!</title><style>body{font-family:Arial,sans-serif;color:#13233F;max-width:720px;margin:auto;padding:16px}"
         ".box{border:2px solid #13233F;border-radius:8px;padding:16px;margin:12px 0}.demo{background:#FFF4D6;padding:10px;border-radius:8px;font-weight:700}"
         ".line{font-family:monospace;font-size:18px;word-break:break-all}.bar{height:60px;background:repeating-linear-gradient(90deg,#000 0 2px,#fff 2px 4px,#000 4px 7px,#fff 7px 9px)}"
         "button{font-size:18px;padding:12px 20px;margin-top:12px}@media print{button,.demo{display:none}}</style></head><body>"
         "<div class='demo'>BOLETO DE DEMONSTRAÇÃO — não pague. O boleto real será emitido pelo Asaas.</div>"
-        f"<h2>{_esc(cfg.get('office_name') or 'INSS Fácil')}</h2>"
+        f"<h2>{_esc(cfg.get('office_name') or 'Aposentei!')}</h2>"
         f"<div class='box'><p><b>Pagador:</b> {_esc((u or {}).get('name') or '')} — CPF {_fmt_cpf((u or {}).get('cpf'))}</p>"
         f"<p><b>Descrição:</b> {_esc(p.get('description') or '')}</p>"
         f"<p><b>Vencimento:</b> {due} &nbsp; <b>Valor:</b> R$ {p['value']:.2f}</p>"
@@ -2196,6 +2196,7 @@ async def asaas_webhook(req: Request):
                 await _thank_payment(b["user_id"], row, len(b["payments"]), _public_base(req))
         if ev.get("event") in ("PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"):
             await _cnis_mark_paid(p["id"])
+            await _ppp_mark_paid(p["id"])
     return {"ok": True}
 
 
@@ -2209,7 +2210,7 @@ async def _thank_payment(user_id: str, row: dict, total: int, base: str):
         with suppress(Exception):
             await send_email(to=u["email"], subject="Pagamento recebido — obrigado!",
                              html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p>"
-                                  f"<p><a href='{_esc(_receipt_url(row['asaas_payment_id'], base))}'>Baixar recibo em PDF</a></p><p>Equipe INSS Fácil</p>")
+                                  f"<p><a href='{_esc(_receipt_url(row['asaas_payment_id'], base))}'>Baixar recibo em PDF</a></p><p>Equipe Aposentei!</p>")
 
 
 # ---------------------------------------------------------------- AI yes/no triage (quiz)
@@ -2351,7 +2352,7 @@ STUDIO_PROMPTS = {
                   "Gere ORIENTAÇÕES para a IA que faz a triagem por perguntas de Sim/Não: novas perguntas importantes, ordem, regras de decisão por benefício "
                   "e cuidados (carência, qualidade de segurado, renda per capita do BPC, dependentes na pensão). Responda SOMENTE JSON: "
                   '{"orientacoes": "texto em tópicos, até 1500 caracteres", "perguntas_sugeridas": ["..."], "resumo": "o que mudou"}'),
-    "melhoria": ("Você é product manager de um app Expo/React Native + FastAPI chamado INSS Fácil. O admin descreve uma melhoria. "
+    "melhoria": ("Você é product manager de um app Expo/React Native + FastAPI chamado Aposentei!. O admin descreve uma melhoria. "
                  "Gere a especificação e um PROMPT pronto para colar no agente de desenvolvimento (Emergent) aplicar a mudança. Responda SOMENTE JSON: "
                  '{"titulo": "...", "especificacao": "o que fazer, telas afetadas, regras, critérios de aceite", '
                  '"prompt": "prompt completo e objetivo em português para o agente de desenvolvimento", '
@@ -2479,6 +2480,7 @@ DEFAULT_CONFIG = {
     "card_max_installments": 3,
     "card_interest_pct": 2.99,  # juros ao mês repassados no cartão parcelado (2x ou 3x)
     "price_cnis_support": 100,
+    "price_ppp_analysis": 300,  # análise do PPP com parecer
     "retro_pct": 10,
     "referral_bonus": 100,  # Indicação Premiada: R$ de desconto para quem indica e para o amigo  # Apoio Jurídico: % sobre o valor retroativo (INSS ou Justiça)
     "play_store_url": "",
@@ -2548,9 +2550,9 @@ async def privacy_page(req: Request):
     emp, cnpj = _empresa(cfg), cfg.get("company_cnpj") or "29.242.165/0001-51"
     contato = cfg.get("notify_email") or "contato pelo app (Perfil > Preciso de ajuda)"
     base = _public_base(req)
-    return _page("Política de Privacidade — INSS Fácil", f"""<div class='w'><h1>Política de Privacidade</h1>
+    return _page("Política de Privacidade — Aposentei!", f"""<div class='w'><h1>Política de Privacidade</h1>
 <p class='muted'>Última atualização: {datetime.now(TZ).strftime('%m/%Y')}</p>
-<div class='card'><p>Esta política explica como o app <b>INSS Fácil</b>, mantido por <b>{_esc(emp)}</b>, empresa de apoio administrativo, CNPJ {_esc(cnpj)} (“nós”), coleta, usa, guarda e protege os seus dados pessoais, conforme a Lei Geral de Proteção de Dados (Lei 13.709/2018 – LGPD).</p></div>
+<div class='card'><p>Esta política explica como o app <b>Aposentei!</b>, mantido por <b>{_esc(emp)}</b>, empresa de apoio administrativo, CNPJ {_esc(cnpj)} (“nós”), coleta, usa, guarda e protege os seus dados pessoais, conforme a Lei Geral de Proteção de Dados (Lei 13.709/2018 – LGPD).</p></div>
 <h2>1. Quais dados coletamos</h2><ul>
 <li><b>Cadastro:</b> nome, e-mail, telefone, CPF, RG, data de nascimento, estado civil, profissão e endereço.</li>
 <li><b>Documentos que você envia:</b> fotos ou PDF de RG/CNH, CPF, comprovante de residência, carteira de trabalho, CNIS, certidões e laudos médicos (dados de saúde — dado sensível).</li>
@@ -2576,7 +2578,7 @@ async def privacy_page(req: Request):
 <h2>7. Seus direitos</h2><p>Você pode pedir confirmação, acesso, correção, portabilidade, informação sobre compartilhamento, revogação do consentimento e <b>exclusão dos seus dados</b>. Peça pelo app (Perfil &gt; Preciso de ajuda) ou pelo contato abaixo. Responderemos em até 15 dias.</p>
 <h2>8. Crianças</h2><p>O app é destinado a maiores de 18 anos. Dados de menores (por exemplo, filhos no salário-maternidade ou dependentes na pensão) são tratados apenas pelo responsável legal e para o pedido.</p>
 <h2>9. Contato do encarregado (DPO)</h2><p>{_esc(emp)} — CNPJ {_esc(cnpj)}<br>Responsável: {_esc(cfg.get('company_rep_name') or 'Alex Albuquerque Jorge Melem')}<br>Contato: {_esc(contato)}</p>
-<p class='muted'><a href='{base}/api/excluir-conta'>Excluir minha conta pela internet</a> · <a href='{base}/api/conheca'>Conheça o INSS Fácil</a></p></div>""")
+<p class='muted'><a href='{base}/api/excluir-conta'>Excluir minha conta pela internet</a> · <a href='{base}/api/conheca'>Conheça o Aposentei!</a></p></div>""")
 
 
 @api.get("/conheca")
@@ -2599,7 +2601,7 @@ async def landing_page(req: Request):
     wa = re.sub(r"\D", "", cfg.get("whatsapp_number") or "5591988065060")
     wa_label = f"({wa[2:4]}) {wa[4:9]}-{wa[9:]}" if len(wa) == 13 else wa
     from urllib.parse import quote as _q
-    wa_url = f"https://wa.me/{wa}?text=" + _q("Olá! Vi a página do INSS Fácil e quero saber se tenho direito a um benefício.")
+    wa_url = f"https://wa.me/{wa}?text=" + _q("Olá! Vi a página do Aposentei! e quero saber se tenho direito a um benefício.")
     global _LANDING_TPL
     if _LANDING_TPL is None:
         _LANDING_TPL = (ROOT_DIR / "landing_template.html").read_text(encoding="utf-8")
@@ -2659,7 +2661,7 @@ async def admin_update_config(body: dict, admin=Depends(require_admin)):
                 raise HTTPException(status_code=400, detail="link_invalido")
     if "ai_provider" in allowed and allowed["ai_provider"] not in ("claude", "gpt"):
         raise HTTPException(status_code=400, detail="ai_provider_invalido")
-    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("card_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60), ("card_max_installments", 1, 3), ("card_interest_pct", 0, 20), ("price_cnis_support", 5, 100_000), ("retro_pct", 0, 30), ("referral_bonus", 0, 10_000)):
+    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("card_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60), ("card_max_installments", 1, 3), ("card_interest_pct", 0, 20), ("price_cnis_support", 5, 100_000), ("price_ppp_analysis", 5, 100_000), ("retro_pct", 0, 30), ("referral_bonus", 0, 10_000)):
         if k in allowed:
             try:
                 allowed[k] = round(float(str(allowed[k]).replace(",", ".")), 2) if k not in ("installments", "card_max_installments") else int(allowed[k])
@@ -2755,7 +2757,10 @@ async def admin_client_detail(user_id: str, admin=Depends(require_admin)):
     return {"user": u, "summary": await _client_summary(u), "documents": docs, "appointments": [_appt_out(a) for a in appts], "adhesion": adh, "billing": bill,
             "debit": debit, "debit_statuses": DEBIT_STATUS,
             "rescission": await db.rescissions.find_one({"user_id": user_id}, {"_id": 0}),
-            "cnis_support": await db.cnis_support.find_one({"user_id": user_id, "status": {"$ne": "cancelado"}}, {"_id": 0}, sort=[("created_at", DESCENDING)])}
+            "cnis_support": await db.cnis_support.find_one({"user_id": user_id, "status": {"$ne": "cancelado"}}, {"_id": 0}, sort=[("created_at", DESCENDING)]),
+            "ppp": [_ppp_out(o, True) for o in await db.ppp_analyses.find({"user_id": user_id, "status": {"$ne": "cancelado"}}, {"_id": 0}).sort("created_at", DESCENDING).to_list(10)],
+            "doc_requests": [await _doc_request_state(r) for r in await db.doc_requests.find({"user_id": user_id}, {"_id": 0}).sort("created_at", DESCENDING).to_list(10)],
+            "retirement": await db.retirement_alerts.find_one({"user_id": user_id}, {"_id": 0})}
 
 
 @api.get("/admin/clients/{user_id}/pasta.zip")
@@ -2824,7 +2829,7 @@ async def admin_asaas_webhook_setup(req: Request, admin=Depends(require_admin)):
     if any(w.get("url") == url for w in found.get("data", [])):
         return {"ok": True, "url": url, "already": True}
     await _asaas("POST", "/webhooks", {
-        "name": "INSS Fácil", "url": url, "email": admin.get("email"), "enabled": True, "interrupted": False,
+        "name": "Aposentei!", "url": url, "email": admin.get("email"), "enabled": True, "interrupted": False,
         "authToken": os.environ.get("ASAAS_WEBHOOK_TOKEN"), "sendType": "SEQUENTIALLY",
         "events": ["PAYMENT_CREATED", "PAYMENT_UPDATED", "PAYMENT_CONFIRMED", "PAYMENT_RECEIVED", "PAYMENT_OVERDUE", "PAYMENT_DELETED", "PAYMENT_REFUNDED"],
     })
@@ -2877,7 +2882,7 @@ async def admin_test_webhook(admin=Depends(require_admin)):
     async with httpx.AsyncClient(timeout=15) as hc:
         for u in urls:
             try:
-                r = await hc.post(u, json={"event": "test.ping", "data": {"message": "Teste do INSS Fácil"}})
+                r = await hc.post(u, json={"event": "test.ping", "data": {"message": "Teste do Aposentei!"}})
                 results.append({"url": u, "status": r.status_code})
             except Exception as e:
                 results.append({"url": u, "status": 0, "error": str(e)[:100]})
@@ -2895,7 +2900,7 @@ def _fernet():
 
 
 GOV_CONSENT_TEXT = ("Concordo com a disponibilização e a guarda dos meus dados de acesso ao Meu INSS (gov.br), que serão usados estritamente para os serviços "
-                    "oferecidos no App INSS Fácil, sendo vedada a disponibilização a terceiros. Sei que posso excluir essas informações a qualquer momento.")
+                    "oferecidos no App Aposentei!, sendo vedada a disponibilização a terceiros. Sei que posso excluir essas informações a qualquer momento.")
 
 
 class GovCredIn(BaseModel):
@@ -2972,7 +2977,7 @@ async def admin_contest_deletion(user_id: str, body: ContestIn, admin=Depends(re
         with suppress(Exception):
             await send_email(to=u["email"], subject="Resultado do seu pedido de exclusão de conta", force=True,
                              html=f"<p>Olá, {_esc(u.get('name') or '')}.</p><p>Analisamos o seu pedido de exclusão de conta. Por enquanto, alguns dados precisam ser mantidos pelo seguinte motivo: "
-                                  f"<b>{_esc(motivo)}</b>.</p><p>Seu acesso continua encerrado. Assim que a pendência for resolvida, concluiremos a exclusão. Dúvidas: responda este e-mail.</p><p>Equipe INSS Fácil</p>")
+                                  f"<b>{_esc(motivo)}</b>.</p><p>Seu acesso continua encerrado. Assim que a pendência for resolvida, concluiremos a exclusão. Dúvidas: responda este e-mail.</p><p>Equipe Aposentei!</p>")
     return {"ok": True}
 
 
@@ -2983,8 +2988,8 @@ async def _deletion_once():
         try:
             if u.get("email"):
                 with suppress(Exception):
-                    await send_email(to=u["email"], subject="Sua conta no INSS Fácil foi excluída", force=True,
-                                     html=f"<p>Olá, {_esc(u.get('name') or '')}.</p><p>Concluímos o seu pedido: a sua conta e os seus dados foram excluídos do INSS Fácil.</p><p>Obrigado por ter usado o app. Equipe INSS Fácil</p>")
+                    await send_email(to=u["email"], subject="Sua conta no Aposentei! foi excluída", force=True,
+                                     html=f"<p>Olá, {_esc(u.get('name') or '')}.</p><p>Concluímos o seu pedido: a sua conta e os seus dados foram excluídos do Aposentei!.</p><p>Obrigado por ter usado o app. Equipe Aposentei!</p>")
             await _purge_user(u["user_id"])
             await db.audit_log.insert_one({"action": "account_deleted_auto", "user_id": u["user_id"], "email": u.get("email"), "at": now_utc()})
         except Exception as e:
@@ -3024,7 +3029,7 @@ async def admin_bill_retro(user_id: str, body: RetroIn, req: Request, admin=Depe
     try:
         cust = b.get("asaas_customer_id") or (await _asaas_customer(u) if _asaas_on() else None)
         row = await _make_charge(u, cust, "retroativo", 1, value, (datetime.now(TZ).date() + timedelta(days=5)).isoformat(),
-                                 f"INSS Fácil — {pct:g}% do retroativo ({_brl(body.valor)})", _public_base(req))
+                                 f"Aposentei! — {pct:g}% do retroativo ({_brl(body.valor)})", _public_base(req))
         row["retro_base"] = body.valor
         await _save_charges(user_id, [row], {"asaas_customer_id": cust} if cust else {})
     except Exception:
@@ -3034,7 +3039,7 @@ async def admin_bill_retro(user_id: str, body: RetroIn, req: Request, admin=Depe
     if u.get("email"):
         with suppress(Exception):
             await send_email(to=u["email"], subject="Cobrança do percentual sobre os atrasados", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Conforme o contrato do Apoio Jurídico, "
-                             f"{pct:g}% do valor retroativo recebido ({_esc(_brl(body.valor))}) = <b>{_esc(_brl(value))}</b>. Pague em até 5 dias em Meu financeiro (boleto, PIX ou cartão).</p><p>Equipe INSS Fácil</p>")
+                             f"{pct:g}% do valor retroativo recebido ({_esc(_brl(body.valor))}) = <b>{_esc(_brl(value))}</b>. Pague em até 5 dias em Meu financeiro (boleto, PIX ou cartão).</p><p>Equipe Aposentei!</p>")
     return {"value": value, "payment_id": row["asaas_payment_id"]}
 
 
@@ -3199,6 +3204,11 @@ async def admin_gov_credentials(user_id: str, admin=Depends(require_admin)):
 
 
 # ---------------------------------------------------------------- Legal documents (IN PRES/INSS 128/2022)
+PREVIEW_NOTICE = "Esta é uma análise prévia, sujeita a modificações a depender da documentação apresentada. Quem decide é o INSS (ou a Justiça)."
+DOCS_DECLARATION = ("Sei que a obrigação de apresentar a documentação é minha e declaro que todas as informações e documentos que apresento "
+                    "são verdadeiros e fiéis à realidade, responsabilizando-me por eles.")
+
+
 def _blank(v: Optional[str], n: int = 30) -> str:
     return v.strip() if v and str(v).strip() else "_" * n
 
@@ -3210,13 +3220,13 @@ def _fmt_cpf(c: Optional[str]) -> str:
 
 def _contratada(cfg: dict) -> str:
     """A contratada é a empresa de apoio administrativo, representada pelo seu único sócio (não é escritório de advocacia)."""
-    return (f"{cfg.get('office_name') or 'INSS Fácil'}, empresa de apoio administrativo, inscrita no CNPJ sob o nº {cfg.get('company_cnpj') or '29.242.165/0001-51'}"
+    return (f"{cfg.get('office_name') or 'Aposentei!'}, empresa de apoio administrativo, inscrita no CNPJ sob o nº {cfg.get('company_cnpj') or '29.242.165/0001-51'}"
             + (f", com sede em {cfg['office_address']}" if cfg.get("office_address") else "")
             + f", neste ato representada por seu único sócio e representante legal, {cfg.get('company_rep_name') or 'Alex Albuquerque Jorge Melem'}, CPF {cfg.get('company_rep_cpf') or '003.670.292-78'}")
 
 
 def _empresa(cfg: dict) -> str:
-    return cfg.get("office_name") or "INSS Fácil"
+    return cfg.get("office_name") or "Aposentei!"
 
 
 def _pay_text(cfg: dict, with_lawyer: bool) -> str:
@@ -3256,7 +3266,7 @@ def _termo_text(u: dict, cfg: dict, benefit: str, outorgante: str, city_date: st
         f"(CNIS, requerimentos, perícias e comunicações), exclusivamente para o requerimento de {benefit} e seus recursos administrativos.",
         "Os dados de acesso ao Meu INSS ficam guardados com criptografia, são usados estritamente para os serviços do App e não podem ser repassados a terceiros (Lei 13.709/2018 – LGPD). "
         "Posso excluí-los e revogar esta autorização a qualquer momento.",
-        "Declaro, sob as penas da lei, que as informações e documentos apresentados são verdadeiros.",
+        "Reconheço que a obrigação de apresentar a documentação é minha e declaro, sob as penas da lei, que todas as informações e documentos apresentados são verdadeiros e fiéis à realidade, responsabilizando-me por eles.",
         city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Requerente",
     ] + _company_sig(cfg))
 
@@ -3289,13 +3299,14 @@ def _contract_text(u: dict, cfg: dict, benefit: str, with_lawyer: bool) -> tuple
         f"CONTRATADA: {_contratada(cfg)}.",
         f"1. OBJETO. Prestação de serviço de apoio administrativo ao requerimento de {benefit} junto ao INSS, no plano {plano}"
         + (": orientação, conferência de documentos, protocolo e acompanhamento do pedido e, por meio de advogados conveniados cadastrados na plataforma, análise jurídica, recurso ao CRPS e, se necessário, ação judicial."
-           if with_lawyer else ": orientação passo a passo, conferência de documentos, protocolo do pedido pela equipe e acompanhamento no Meu INSS."),
+           if with_lawyer else ": orientação passo a passo, conferência de documentos, protocolo do pedido pela equipe e acompanhamento no Meu INSS.")
+        + (f" PEDIDO AGENDADO: o(a) CONTRATANTE ainda não cumpre os requisitos; o requerimento será apresentado a partir de {'/'.join(reversed(cfg['_scheduled_for'].split('-')))}, data provável em que os completa, sujeita a confirmação pela documentação apresentada." if cfg.get("_scheduled_for") else ""),
         "2. NATUREZA DO SERVIÇO. A CONTRATADA é empresa de apoio administrativo e não presta serviços advocatícios. Quando contratado, o apoio jurídico é prestado por advogados parceiros "
         "cadastrados na plataforma, que atuam com independência técnica e, se houver ação judicial, recebem procuração própria do(a) CONTRATANTE.",
         "3. AUTORIZAÇÃO DE ACESSO AO MEU INSS. O(A) CONTRATANTE autoriza a CONTRATADA a acessar, consultar, movimentar e alterar sua conta no Meu INSS (gov.br) com os dados de acesso "
         "informados no aplicativo, para protocolar, acompanhar, cumprir exigências e, em caso de rescisão, desistir ou cancelar o pedido. Os dados são guardados com criptografia, "
         "usados estritamente para os serviços do App e é vedada a sua disponibilização a terceiros. O(A) CONTRATANTE pode excluí-los a qualquer momento.",
-        "4. ANÁLISE PRELIMINAR. A análise feita no aplicativo é preliminar e não garante a concessão. Quem decide é o INSS (ou a Justiça).",
+        "4. ANÁLISE PRÉVIA. A análise feita no aplicativo, inclusive a do CNIS, a do PPP e a data provável de aposentadoria, é uma análise prévia: está sujeita a modificações, a depender da documentação apresentada, e não garante a concessão. Quem decide é o INSS (ou a Justiça).",
         f"5. PREÇO. Valor de {_pay_text(cfg, with_lawyer)}, devido SOMENTE se o benefício for concedido. A cobrança começa após a concessão."
         + (f" Além disso, no plano Apoio Jurídico, é devido o percentual de {cfg.get('retro_pct', 10):g}% (por cento) sobre o valor retroativo (atrasados) recebido pelo(a) CONTRATANTE, "
            "seja pago pelo INSS na via administrativa, seja na Justiça (RPV ou precatório), cobrado uma única vez após o recebimento." if with_lawyer else ""),
@@ -3310,7 +3321,7 @@ def _contract_text(u: dict, cfg: dict, benefit: str, with_lawyer: bool) -> tuple
         "10. MULTA RESCISÓRIA. Se a rescisão ocorrer por iniciativa ou culpa do(a) CONTRATANTE antes do deferimento do benefício, será devida, de forma única, multa de 30% (trinta por cento) "
         "do valor contratado. Se o processo já estiver na esfera judicial, a multa será de 50% (cinquenta por cento) do valor contratado.",
         "11. DIREITO DE ARREPENDIMENTO. O(A) CONTRATANTE pode desistir em até 7 dias da contratação, sem multa (art. 49 do CDC).",
-        "12. OBRIGAÇÕES DO(A) CONTRATANTE. Fornecer informações verdadeiras e documentos legíveis, comparecer a perícias e avaliações marcadas e manter seus dados de contato e de acesso atualizados.",
+        "12. OBRIGAÇÕES E DECLARAÇÕES DO(A) CONTRATANTE. É obrigação exclusiva do(a) CONTRATANTE apresentar toda a documentação necessária ao pedido (inclusive PPP, contratos de trabalho, certidões e laudos), de forma legível e nos prazos pedidos. O(A) CONTRATANTE reconhece e declara que todas as informações e documentos apresentados são verdadeiros e fiéis à realidade, responsabilizando-se integralmente por eles, civil e criminalmente, e isentando a CONTRATADA e os advogados parceiros de responsabilidade por dados falsos, incompletos ou omitidos. Deve ainda comparecer a perícias e avaliações marcadas e manter seus dados de contato e de acesso atualizados.",
         "13. OBRIGAÇÕES DA CONTRATADA. Atuar com diligência e sigilo, respeitar a LGPD (Lei 13.709/2018), usar os dados apenas para este serviço e manter o(a) CONTRATANTE informado(a) sobre o andamento.",
         "14. ASSINATURA ELETRÔNICA. As partes reconhecem a validade da assinatura eletrônica com selfie feita no aplicativo (MP 2.200-2/2001 e Lei 14.063/2020).",
         "15. FORO. Fica eleito o foro do domicílio do(a) CONTRATANTE.",
@@ -3351,7 +3362,7 @@ def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None) -> byt
             f"Signatário: {_esc(sig['name'])} – CPF {_esc(sig['cpf'])} – {_esc(sig.get('email') or '')}<br/>"
             f"Data/hora: {_esc(sig['when'])} – IP: {_esc(sig['ip'])}<br/>"
             f"Código de verificação: {_esc(sig['code'])}<br/>Hash SHA-256 do documento original: {_esc(sig['hash'])}<br/>"
-            f"Identificação por selfie capturada no aplicativo INSS Fácil.", small)
+            f"Identificação por selfie capturada no aplicativo Aposentei!.", small)
         img = RLImage(BytesIO(sig["selfie"]), width=80, height=100, kind="proportional")
         t = Table([[img, info]], colWidths=[90, 390])
         t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.8, rlc.HexColor("#1F3A68")), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("BACKGROUND", (0, 0), (-1, -1), rlc.HexColor("#F2F6F9"))]))
@@ -3362,7 +3373,8 @@ def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None) -> byt
 
 async def _generate_legal_docs(user: dict) -> list:
     cfg = await _get_config()
-    _adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0, "price": 1, "with_lawyer": 1, "installments": 1, "plan": 1}, sort=[("accepted_at", DESCENDING)])
+    _adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0, "price": 1, "with_lawyer": 1, "installments": 1, "plan": 1, "scheduled_for": 1}, sort=[("accepted_at", DESCENDING)])
+    cfg["_scheduled_for"] = (_adh or {}).get("scheduled_for") if ((_adh or {}).get("scheduled_for") or "") > datetime.now(TZ).date().isoformat() else None
     cfg["_price"] = (_adh or {}).get("price")
     cfg["_n"], cfg["_plan"] = (_adh or {}).get("installments"), (_adh or {}).get("plan")
     with_lawyer = bool((_adh or {}).get("with_lawyer"))
@@ -3570,12 +3582,12 @@ async def _send_upgrade_offer(user_id: str, status: str):
     u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "email": 1, "name": 1})
     if u and u.get("email"):
         with suppress(Exception):
-            await send_email(to=u["email"], subject="INSS Fácil: um advogado pode te ajudar agora",
+            await send_email(to=u["email"], subject="Aposentei! — um advogado pode te ajudar agora",
                              html=f"<table role='presentation' width='100%'><tr><td style='padding:24px;font-family:Arial,sans-serif;color:#111318;font-size:17px'>"
                                   f"<h2 style='color:#1F5FD6'>Não desanime, {_esc(u.get('name') or '')}!</h2><p>{_esc(why)}</p>"
                                   f"<p>Com o <b>Apoio Jurídico</b>, nossa equipe jurídica analisa seus documentos e acompanha você do INSS até a Justiça, se for preciso.</p>"
                                   f"<p style='font-size:20px'><b>{_esc(offer)}</b> — só paga se o benefício for concedido.</p>"
-                                  "<p>Para contratar, abra o app INSS Fácil e toque em <b>Quero ajuda</b>.</p><p>Equipe INSS Fácil</p></td></tr></table>")
+                                  "<p>Para contratar, abra o app Aposentei! e toque em <b>Quero ajuda</b>.</p><p>Equipe Aposentei!</p></td></tr></table>")
 
 
 @api.post("/admin/clients/{user_id}/case-update")
@@ -3616,9 +3628,9 @@ async def admin_case_update(user_id: str, body: CaseUpdateIn, req: Request, admi
                           f"<a href='{_esc(link)}' style='display:inline-block;background:#1F5FD6;color:#ffffff;text-decoration:none;font-weight:bold;font-size:19px;padding:16px 28px;border-radius:12px'>Deixar meu depoimento</a></div>")
             html = (f"<table role='presentation' width='100%'><tr><td style='padding:24px;font-family:Arial,sans-serif;color:#111318;font-size:17px'>"
                     f"<h2 style='color:#1F5FD6'>{_esc(head)}</h2><p>Olá, {_esc(u.get('name') or '')}.</p><p>{_esc(msg)}</p>{extra}"
-                    "<p>Abra o app INSS Fácil para acompanhar. Nunca pedimos sua senha por e-mail.</p></td></tr></table>")
+                    "<p>Abra o app Aposentei! para acompanhar. Nunca pedimos sua senha por e-mail.</p></td></tr></table>")
             with suppress(Exception):
-                await send_email(to=u["email"], subject=f"INSS Fácil: {head}", html=html)
+                await send_email(to=u["email"], subject=f"Aposentei! — {head}", html=html)
     _emit_bg("case.updated", {"user_id": user_id, **{k: v for k, v in entry.items() if k != "by"}})
     return {"ok": True}
 
@@ -3737,10 +3749,10 @@ async def _weekly_digest_once():
                 f"<p><strong>Situação atual:</strong> {_esc(label)}</p>"
                 + (f"<p><strong>Última novidade:</strong> {_esc(last.get('text') or '')}</p>" if last.get("text") else "")
                 + (f"<p><strong>Protocolo:</strong> {_esc(c.get('protocolo') or '')}</p>" if c.get("protocolo") else "")
-                + "<p>Abra o app INSS Fácil para ver os detalhes. Nunca pedimos sua senha por e-mail.</p>"
-                  "<p style='font-size:12px;color:#888'>Enviado pelo INSS Fácil.</p></td></tr></table>")
+                + "<p>Abra o app Aposentei! para ver os detalhes. Nunca pedimos sua senha por e-mail.</p>"
+                  "<p style='font-size:12px;color:#888'>Enviado pelo Aposentei!.</p></td></tr></table>")
         try:
-            await send_email(to=u["email"], subject=f"INSS Fácil: {label}", html=html)
+            await send_email(to=u["email"], subject=f"Aposentei! — {label}", html=html)
         except Exception as e:
             logger.warning("weekly email failed: %s", e)
         await db.cases.update_one({"user_id": c["user_id"]}, {"$set": {"last_weekly_at": now_utc()}})
@@ -3781,7 +3793,7 @@ async def _meeting_reminders_once():
             rsvp = f"<p><a href='{_esc(ok_url)}'>Confirmar presença</a> &nbsp;·&nbsp; <a href='{_esc(re_url)}'>Preciso remarcar</a></p>"
         try:
             await send_email(to=u["email"], subject=f"Lembrete: sua reunião é hoje às {when}",
-                             html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Sua reunião com {_esc(r.get('lawyer_name') or 'a equipe INSS Fácil')} começa às <b>{when}</b> (horário de Brasília).</p>{btn}{rsvp}<p>Tenha em mãos seus documentos. Até já!</p><p>Equipe INSS Fácil</p>")
+                             html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Sua reunião com {_esc(r.get('lawyer_name') or 'a equipe Aposentei!')} começa às <b>{when}</b> (horário de Brasília).</p>{btn}{rsvp}<p>Tenha em mãos seus documentos. Até já!</p><p>Equipe Aposentei!</p>")
         except Exception as e:
             logger.error("reminder email failed: %s", e)
 
@@ -3807,7 +3819,7 @@ async def _due_reminders_once():
             line = f"<p>Código de barras:<br><b>{_esc(p['digitable_line'])}</b></p>" if p.get("digitable_line") else ""
             with suppress(Exception):
                 await send_email(to=u["email"], subject=f"Seu boleto vence em {due}",
-                                 html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Lembrete: a parcela {p.get('installment_number') or ''} de <b>{_brl(float(p.get('value') or 0))}</b> vence em <b>{due}</b>.</p>{line}{btn}<p>Se já pagou, desconsidere. Equipe INSS Fácil</p>")
+                                 html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Lembrete: a parcela {p.get('installment_number') or ''} de <b>{_brl(float(p.get('value') or 0))}</b> vence em <b>{due}</b>.</p>{line}{btn}<p>Se já pagou, desconsidere. Equipe Aposentei!</p>")
 
 
 class _RsvpPage:
@@ -3837,7 +3849,7 @@ async def appointment_rsvp(appt_id: str, a: str = "", s: str = ""):
         with suppress(Exception):
             await send_email(to=cfg["notify_email"], subject=f"Cliente pediu para remarcar — {u.get('name') or ''}",
                              html=f"<p><b>{_esc(u.get('name') or '')}</b> pediu para remarcar a reunião de {when}.</p><p>{_esc(u.get('phone') or '')} · {_esc(u.get('email') or '')}</p>")
-    return HTMLResponse(_RsvpPage.html("Vamos remarcar", "Abra o app INSS Fácil, toque em Minhas reuniões e depois em Remarcar para escolher o novo dia e horário."))
+    return HTMLResponse(_RsvpPage.html("Vamos remarcar", "Abra o app Aposentei!, toque em Minhas reuniões e depois em Remarcar para escolher o novo dia e horário."))
 
 
 async def _reminder_loop():
@@ -3880,7 +3892,7 @@ async def _debit_nudge_once():
         u = await db.users.find_one({"user_id": d["user_id"]}, {"_id": 0, "email": 1, "name": 1})
         if u and u.get("email"):
             with suppress(Exception):
-                await send_email(to=u["email"], subject=f"INSS Fácil: pague {pct}% menos nas parcelas",
+                await send_email(to=u["email"], subject=f"Aposentei! — pague {pct}% menos nas parcelas",
                                  html=f"<div style='font-family:Arial,sans-serif;font-size:17px;color:#111318;padding:20px'><h2 style='color:#1F5FD6'>Pague {pct}% menos</h2><p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p></div>")
 
 
@@ -3903,8 +3915,8 @@ async def _nudge_once():
         title, body = NUDGE_TEXTS[i][0], NUDGE_TEXTS[i][1].format(b=b)
         await _notify(u["user_id"], title, body, "nudge")
         with suppress(Exception):
-            await send_email(to=u["email"], subject=f"INSS Fácil: {title}",
-                             html=f"<div style='font-family:Arial,sans-serif;font-size:17px;color:#13233F;padding:20px'><h2>{_esc(title)}</h2><p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Abra o app INSS Fácil e veja sua análise.</p></div>")
+            await send_email(to=u["email"], subject=f"Aposentei! — {title}",
+                             html=f"<div style='font-family:Arial,sans-serif;font-size:17px;color:#13233F;padding:20px'><h2>{_esc(title)}</h2><p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Abra o app Aposentei! e veja sua análise.</p></div>")
         await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"nudge_count": i + 1, "nudge_at": now}})
         _emit_bg("client.nudge", {"user_id": u["user_id"], "count": i + 1, "benefit": b})
 
@@ -3990,6 +4002,12 @@ async def pending_items(user=Depends(get_user)):
         out.append({"key": "gov", "title": "Login do Meu INSS", "text": "Falta o seu login do Meu INSS (gov.br). Toque para informar.", "route": "/govbr-account"})
     if b == "bpc" and not await db.documents.find_one({"user_id": user["user_id"], "kind": "cadunico"}, {"_id": 1}):
         out.append({"key": "cadunico", "title": "CadÚnico atualizado", "text": "Para o BPC, envie a Folha Resumo do CadÚnico atualizada (pegue no CRAS).", "route": "/documents?kind=cadunico"})
+    seen = set()
+    async for r in db.doc_requests.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).limit(10):
+        for i in (await _doc_request_state(r))["items"]:
+            if not i["received"] and i["kind"] not in seen:
+                seen.add(i["kind"])
+                out.append({"key": f"req_{i['kind']}", "title": i["label"], "text": "O advogado do seu caso pediu este documento. Toque para enviar.", "route": f"/documents?kind={i['kind']}"})
     return out
 
 
@@ -4039,7 +4057,7 @@ async def pay_with_card(payment_id: str, req: Request, body: Optional[CardPayIn]
     if not opt:
         raise HTTPException(status_code=400, detail="parcelas_invalidas")
     due = max(row.get("due_date") or "", datetime.now(TZ).date().isoformat())
-    desc = row.get("description") or "INSS Fácil"
+    desc = row.get("description") or "Aposentei!"
     payload = {"customer": b["asaas_customer_id"], "billingType": "CREDIT_CARD", "dueDate": due, "externalReference": user["user_id"]}
     if opt["n"] == 1:
         payload.update({"value": opt["total"], "description": f"{desc} (cartão à vista, {opt['discount_pct']:g}% de desconto)"})
@@ -4068,7 +4086,7 @@ CNIS_RULES = (
     "e) Pedágio 50% (só para quem em 13/11/2019 faltavam até 2 anos para 35/30; cumpre o tempo que faltava + 50% dele; sem idade mínima; com fator previdenciário); "
     "f) Pedágio 100% (60 anos homem / 57 mulher + 35/30 anos + 100% do tempo que faltava em 13/11/2019); "
     "g) Aposentadoria por idade de transição (mulher 62 anos / homem 65, 15 anos de contribuição). "
-    "4) No fim, diga em linguagem MUITO simples qual regra é a melhor ou a mais perto e quanto tempo falta. Nunca prometa aprovação. Máximo 350 palavras, sem tabelas. "
+    "4) No fim, diga em linguagem MUITO simples qual regra é a melhor ou a mais perto e quanto tempo falta. Se o cliente ainda NÃO cumpre nenhuma regra, escreva claramente a DATA PROVÁVEL (dd/mm/aaaa) em que vai conseguir se aposentar e por qual regra, supondo que continue contribuindo sem parar. Nunca prometa aprovação. Máximo 350 palavras, sem tabelas. "
     "5) Na ÚLTIMA linha escreva exatamente: DATA_REGRA: dd/mm/aaaa | nome da regra — com a data em que o cliente completa a regra mais próxima (se já cumpre, use a data de hoje)."
 )
 
@@ -4172,6 +4190,7 @@ async def _cnis_stream(user_id: str, session_id: str, prompt: str):
         today = datetime.now(TZ).date().isoformat()
         await db.retirement_alerts.update_one({"user_id": user_id}, {"$set": {"user_id": user_id, "date": d, "rule": m.group(4).strip()[:120],
                                               "notified": d <= today, "updated_at": now_utc()}}, upsert=True)
+        await db.adhesions.update_many({"user_id": user_id, "rescinded_at": None, "scheduled_for": {"$ne": None}}, {"$set": {"scheduled_for": d}})
 
 
 async def _retirement_alerts_once():
@@ -4180,12 +4199,14 @@ async def _retirement_alerts_once():
         r = await db.retirement_alerts.update_one({"user_id": a["user_id"], "notified": False}, {"$set": {"notified": True, "notified_at": now_utc()}})
         if not r.modified_count:
             continue
-        body = f"Pelas contas do seu CNIS, hoje você completa a regra “{a.get('rule') or 'de aposentadoria'}”. Já dá para pedir a sua aposentadoria! Abra o app para dar o próximo passo."
+        body = f"Pelas contas do seu CNIS, hoje você completa a regra “{a.get('rule') or 'de aposentadoria'}”. " + (
+            "Como você deixou contratado, nossa equipe vai conferir a documentação e apresentar o seu pedido. Acompanhe pelo app." if a.get("prebooked")
+            else "Já dá para pedir a sua aposentadoria! Abra o app para dar o próximo passo.")
         await _notify(a["user_id"], "🎉 Chegou o dia da sua aposentadoria", body, "info")
         u = await db.users.find_one({"user_id": a["user_id"]}, {"_id": 0, "email": 1, "name": 1})
         if u and u.get("email"):
             with suppress(Exception):
-                await send_email(to=u["email"], subject="Hoje você pode pedir a sua aposentadoria", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Equipe INSS Fácil</p>")
+                await send_email(to=u["email"], subject="Hoje você pode pedir a sua aposentadoria", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Equipe Aposentei!</p>")
 
 
 CNIS_SUPPORT_STATUS = {"aguardando_pagamento": "Aguardando pagamento", "pago": "Pago — equipe vai emitir", "cnis_anexado": "CNIS anexado pela equipe", "cancelado": "Cancelado"}
@@ -4200,7 +4221,10 @@ async def cnis_support_status(user=Depends(get_user)):
             if p.get("status") in PAID_STATUSES:
                 await _cnis_mark_paid(s["asaas_payment_id"])
                 s["status"] = "pago"
-    alert = await db.retirement_alerts.find_one({"user_id": user["user_id"]}, {"_id": 0, "date": 1, "rule": 1, "notified": 1})
+    alert = await db.retirement_alerts.find_one({"user_id": user["user_id"]}, {"_id": 0, "date": 1, "rule": 1, "notified": 1, "prebooked": 1})
+    if alert:
+        alert["future"] = alert["date"] > datetime.now(TZ).date().isoformat()
+        alert["has_adhesion"] = bool(await db.adhesions.find_one({"user_id": user["user_id"], "rescinded_at": None}, {"_id": 1}))
     gov = await db.gov_credentials.find_one({"user_id": user["user_id"]}, {"_id": 0, "login": 1})
     return {"support": s, "gov_saved": bool(gov), "gov_login": (gov or {}).get("login"), "sexo": await _user_sexo(user["user_id"]), "alert": alert}
 
@@ -4233,7 +4257,7 @@ async def cnis_support(req: Request, user=Depends(get_user)):
         u["cpf"] = digits
     cust = await _asaas_customer(u)
     p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "UNDEFINED", "value": value, "dueDate": (datetime.now(TZ).date() + timedelta(days=3)).isoformat(),
-                                           "description": "INSS Fácil — Apoio para emitir o CNIS", "externalReference": user["user_id"]})
+                                           "description": "Aposentei! — Apoio para emitir o CNIS", "externalReference": user["user_id"]})
     doc = {"user_id": user["user_id"], "asaas_payment_id": p["id"], "value": value, "invoice_url": p.get("invoiceUrl"), "status": "aguardando_pagamento", "created_at": now_utc()}
     await db.cnis_support.insert_one(dict(doc))
     await _notify(user["user_id"], "Pedido de apoio para o CNIS", "Assim que o pagamento for confirmado, nossa equipe entra no Meu INSS, emite o seu CNIS e coloca aqui no app.", "billing")
@@ -4245,7 +4269,8 @@ async def cnis_support(req: Request, user=Depends(get_user)):
 
 
 TASK_LABELS = {"denuncia": "Analisar denúncia no chat", "exclusao": "Validar exclusão de conta (prazo de 7 dias)", "protocolo": "Protocolar o pedido no INSS", "cnis": "Emitir o CNIS no Meu INSS e anexar", "rescisao": "Cancelar/desistir do pedido no INSS (rescisão)",
-               "reuniao": "Confirmar advogado da reunião", "debito": "Cadastrar desconto automático na PrevSempre"}
+               "reuniao": "Confirmar advogado da reunião", "debito": "Cadastrar desconto automático na PrevSempre",
+               "ppp": "Revisar e liberar o parecer do PPP", "docs_pedidos": "Analisar documentos pedidos pelo advogado (PPP/contratos)"}
 
 
 @api.get("/admin/tasks")
@@ -4256,8 +4281,17 @@ async def admin_tasks(admin=Depends(require_admin)):
     cases = {c["user_id"]: c.get("status") for c in await db.cases.find({}, {"_id": 0, "user_id": 1, "status": 1}).to_list(5000)}
     async for a in db.adhesions.find({"rescinded_at": None}, {"_id": 0}).sort("accepted_at", ASCENDING):
         if cases.get(a["user_id"]) in (None, "em_preparacao"):
-            out.append({"task_id": f"protocolo:{a['adhesion_id']}", "type": "protocolo", "user_id": a["user_id"], "at": a.get("accepted_at"),
-                        "detail": "Apoio Jurídico" if a.get("with_lawyer") else "Salário-Maternidade" if a.get("plan") == "maternidade" else "Apoio do App"})
+            sched = a.get("scheduled_for") if (a.get("scheduled_for") or "") > datetime.now(TZ).date().isoformat() else None
+            out.append({"task_id": f"protocolo:{a['adhesion_id']}", "type": "protocolo", "user_id": a["user_id"],
+                        "at": datetime.fromisoformat(sched).replace(tzinfo=TZ) if sched else a.get("accepted_at"),
+                        "detail": ("Apoio Jurídico" if a.get("with_lawyer") else "Salário-Maternidade" if a.get("plan") == "maternidade" else "Apoio do App")
+                        + (f" — AGENDADO: protocolar a partir de {'/'.join(reversed(sched.split('-')))} (data provável da aposentadoria)" if sched else "")})
+    async for o in db.ppp_analyses.find({"status": "pago"}, {"_id": 0}):
+        out.append({"task_id": f"ppp:{o['ppp_id']}", "type": "ppp", "user_id": o["user_id"], "at": o.get("paid_at") or o.get("created_at"), "detail": f"Pago {_brl(float(o.get('value') or 0))} — rascunho da IA {'pronto' if o.get('draft') else 'em preparo'}"})
+    async for r in db.doc_requests.find({}, {"_id": 0}).sort("created_at", DESCENDING).limit(300):
+        st = await _doc_request_state(r)
+        if st["complete"]:
+            out.append({"task_id": f"docs_pedidos:{r['request_id']}", "type": "docs_pedidos", "user_id": r["user_id"], "at": r["created_at"], "detail": "Cliente enviou: " + ", ".join(i["label"] for i in st["items"])})
     async for c in db.cnis_support.find({"status": "pago"}, {"_id": 0}):
         out.append({"task_id": f"cnis:{c['asaas_payment_id']}", "type": "cnis", "user_id": c["user_id"], "at": c.get("paid_at") or c.get("created_at"), "detail": f"Pago {_brl(float(c.get('value') or 0))}"})
     async for r in db.rescissions.find({}, {"_id": 0}):
@@ -4318,7 +4352,7 @@ async def admin_attach_cnis(user_id: str, file: UploadFile = File(...), admin=De
     await _notify(user_id, "📄 Seu CNIS chegou", body, "info")
     if u.get("email"):
         with suppress(Exception):
-            await send_email(to=u["email"], subject="Seu CNIS está pronto no INSS Fácil", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Equipe INSS Fácil</p>")
+            await send_email(to=u["email"], subject="Seu CNIS está pronto no Aposentei!", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Equipe Aposentei!</p>")
     return {"doc_id": doc_id}
 
 
@@ -4381,7 +4415,7 @@ async def request_rescission(body: RescissionIn, req: Request, user=Depends(get_
             b = await db.billings.find_one({"user_id": user["user_id"]}, {"_id": 0}) or {}
             cust = b.get("asaas_customer_id") or (await _asaas_customer(u) if _asaas_on() else None)
             row = await _make_charge(u, cust, "multa", 1, q["fine"], (datetime.now(TZ).date() + timedelta(days=5)).isoformat(),
-                                     f"INSS Fácil — Multa rescisória ({q['pct']}%)", _public_base(req))
+                                     f"Aposentei! — Multa rescisória ({q['pct']}%)", _public_base(req))
             await _save_charges(user["user_id"], [row], {"asaas_customer_id": cust} if cust else {})
         except Exception as e:
             logger.error("rescission charge failed: %s", e)
@@ -4401,7 +4435,7 @@ async def request_rescission(body: RescissionIn, req: Request, user=Depends(get_
                                   f"<p>Motivo: {_esc(doc['motivo'] or '-')}</p><p>Cancele/desista do pedido no Meu INSS.</p>")
     if u.get("email"):
         with suppress(Exception):
-            await send_email(to=u["email"], subject="Sua rescisão foi registrada", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Recebemos o seu pedido de rescisão.{_esc(fine_txt)}</p><p>Equipe INSS Fácil</p>")
+            await send_email(to=u["email"], subject="Sua rescisão foi registrada", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Recebemos o seu pedido de rescisão.{_esc(fine_txt)}</p><p>Equipe Aposentei!</p>")
     _emit_bg("contract.rescinded", {"user_id": user["user_id"], "fine": q["fine"], "pct": q["pct"]})
     return doc
 
@@ -4422,7 +4456,7 @@ async def _late_warning_once():
         u = await db.users.find_one({"user_id": b["user_id"]}, {"_id": 0, "email": 1, "name": 1})
         if u and u.get("email"):
             with suppress(Exception):
-                await send_email(to=u["email"], subject="Parcela em atraso — evite o vencimento antecipado", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Equipe INSS Fácil</p>")
+                await send_email(to=u["email"], subject="Parcela em atraso — evite o vencimento antecipado", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Equipe Aposentei!</p>")
 
 
 async def _accelerate_once():
@@ -4448,7 +4482,7 @@ async def _accelerate_once():
             if value <= 0:
                 continue
             row = await _make_charge(u, b.get("asaas_customer_id"), "antecipada", 1, value, (today + timedelta(days=5)).isoformat(),
-                                     f"INSS Fácil — Vencimento antecipado ({len(open_rows)} parcelas + multa e juros)", PUBLIC_BASE["url"] or "")
+                                     f"Aposentei! — Vencimento antecipado ({len(open_rows)} parcelas + multa e juros)", PUBLIC_BASE["url"] or "")
             await _save_charges(b["user_id"], [row], {})
         except Exception as e:
             logger.error("accelerate %s failed: %s", b["user_id"], e)
@@ -4466,7 +4500,7 @@ async def _accelerate_once():
             await _notify(b["user_id"], "⚠️ Parcelas vencidas antecipadamente", body, "billing")
             if u and u.get("email"):
                 with suppress(Exception):
-                    await send_email(to=u["email"], subject="Aviso: parcelas vencidas antecipadamente", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Equipe INSS Fácil</p>")
+                    await send_email(to=u["email"], subject="Aviso: parcelas vencidas antecipadamente", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Equipe Aposentei!</p>")
         except Exception as e:
             logger.error("accelerate %s failed: %s", b["user_id"], e)
 
@@ -4547,6 +4581,9 @@ async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
         "discount_authorized_at": now_utc(),
         "notes": body.notes,
     }
+    _alert = await db.retirement_alerts.find_one({"user_id": user["user_id"], "prebooked": True}, {"_id": 0, "date": 1})
+    if _alert and _alert["date"] > datetime.now(TZ).date().isoformat():
+        doc["scheduled_for"] = _alert["date"]  # pedido só será apresentado na data provável da aposentadoria
     await db.adhesions.insert_one(dict(doc))
     await _reward_referral(user["user_id"])
     _emit_bg("adhesion.accepted", {"user_id": user["user_id"], "plan": doc["plan"], "price": price, "installments": n, "upgraded": upgraded})
@@ -4740,7 +4777,7 @@ async def voice_analyze(body: VoiceAnalyzeIn, user=Depends(get_user)):
 
 # ---------------------------------------------------------------- IA de atendimento (chat com o cliente)
 SUPPORT_PROMPT = (
-    "Você é a atendente virtual do INSS Fácil, um app que ajuda pessoas simples (muitas idosas) a pedir benefícios no INSS: "
+    "Você é a atendente virtual do Aposentei!, um app que ajuda pessoas simples (muitas idosas) a pedir benefícios no INSS: "
     "auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte e aposentadorias. Fale em português do Brasil, "
     "com frases curtas e muito simples, com carinho. Responda em no máximo 4 frases. Nunca prometa aprovação, nunca peça senha. "
     "Explique como usar o app (triagem por perguntas, envio de documentos, assinatura da procuração, reunião com advogado). "
@@ -4787,7 +4824,7 @@ async def support_chat(body: SupportIn, user=Depends(get_user)):
     return {"user": {k: v for k, v in mine.items() if k != "user_id"}, "reply": {k: v for k, v in bot.items() if k != "user_id"}}
 
 
-USER_COLLECTIONS = ("chat_reports", "chat_blocks", "rescissions", "cnis_support", "retirement_alerts", "documents", "user_sessions", "chat_messages", "debit_auth", "adhesions", "cases", "triages", "billing_locks", "quizzes",
+USER_COLLECTIONS = ("chat_reports", "ppp_analyses", "doc_requests", "chat_blocks", "rescissions", "cnis_support", "retirement_alerts", "documents", "user_sessions", "chat_messages", "debit_auth", "adhesions", "cases", "triages", "billing_locks", "quizzes",
                     "billings", "notifications", "support_messages", "gov_credentials", "appointments", "testimonials")
 
 
@@ -4898,18 +4935,18 @@ _WEB_FORM_CSS = ("label{display:block;font-weight:700;margin:16px 0 6px}input[ty
                  "textarea{min-height:150px}button{width:100%;border:0;cursor:pointer;font-family:inherit}.stars{display:flex;gap:8px;flex-direction:row-reverse;justify-content:flex-end}"
                  ".stars input{display:none}.stars label{font-size:44px;color:#C9CED8;margin:0;cursor:pointer}.stars input:checked~label,.stars label:hover,.stars label:hover~label{color:#E0A800}"
                  ".chk{display:flex;gap:12px;align-items:flex-start;font-weight:400}.chk input{width:28px;height:28px;flex-shrink:0}.err{color:#B42318;font-weight:700}.ok{color:#1E6B47;font-weight:700}")
-_EXPIRED = "<div class='w'><h1>Link expirado</h1><p>Abra o app INSS Fácil e toque em <b>Conte sua história</b> na tela inicial.</p></div>"
+_EXPIRED = "<div class='w'><h1>Link expirado</h1><p>Abra o app Aposentei! e toque em <b>Conte sua história</b> na tela inicial.</p></div>"
 
 
 def _testimonial_page(t: str, user: dict, err: str = "", text: str = "", rating: int = 5):
     stars = "".join(f"<input type='radio' id='s{n}' name='rating' value='{n}'{' checked' if n == rating else ''}><label for='s{n}' aria-label='{n} estrelas'>★</label>" for n in range(5, 0, -1))
     err_html = f"<p class='err'>{_esc(err)}</p>" if err else ""
-    return _page("Deixe seu depoimento — INSS Fácil", f"""<style>{_WEB_FORM_CSS}</style><div class='hero'><div class='w' style='padding:0'><h1>Seu benefício saiu! 🎉</h1>
+    return _page("Deixe seu depoimento — Aposentei!", f"""<style>{_WEB_FORM_CSS}</style><div class='hero'><div class='w' style='padding:0'><h1>Seu benefício saiu! 🎉</h1>
 <p>Olá, {_esc((user.get('name') or '').split(' ')[0])}. Conte como foi: a sua história ajuda outras pessoas a buscarem o direito delas.</p></div></div>
 <div class='w'><form method='post' action='/api/depoimento' class='card'><input type='hidden' name='t' value='{_esc(t)}'>
 {err_html}<label>Sua nota</label><div class='stars'>{stars}</div>
 <label for='txt'>Seu depoimento</label><textarea id='txt' name='text' maxlength='600' required minlength='20' placeholder='Ex.: Consegui meu benefício sem sair de casa. A equipe me ajudou em tudo.'>{_esc(text)}</textarea>
-<label class='chk'><input type='checkbox' name='consent' value='1' required> Autorizo publicar este depoimento com o meu nome completo, cidade e benefício na página de divulgação do INSS Fácil. Posso pedir para retirar quando quiser.</label>
+<label class='chk'><input type='checkbox' name='consent' value='1' required> Autorizo publicar este depoimento com o meu nome completo, cidade e benefício na página de divulgação do Aposentei!. Posso pedir para retirar quando quiser.</label>
 <button class='btn p' type='submit'>Enviar depoimento</button></form></div>""")
 
 
@@ -4917,9 +4954,9 @@ def _testimonial_page(t: str, user: dict, err: str = "", text: str = "", rating:
 async def testimonial_web(t: str = ""):
     user = await _user_from_testimonial_token(t)
     if not user:
-        return _page("Link expirado — INSS Fácil", _EXPIRED)
+        return _page("Link expirado — Aposentei!", _EXPIRED)
     if not await _granted(user["user_id"]):
-        return _page("INSS Fácil", "<div class='w'><h1>Ainda não disponível</h1><p>O depoimento fica disponível depois que o benefício for concedido.</p></div>")
+        return _page("Aposentei!", "<div class='w'><h1>Ainda não disponível</h1><p>O depoimento fica disponível depois que o benefício for concedido.</p></div>")
     return _testimonial_page(t, user)
 
 
@@ -4927,7 +4964,7 @@ async def testimonial_web(t: str = ""):
 async def testimonial_web_send(t: str = Form(""), rating: str = Form("5"), text: str = Form(""), consent: str = Form("")):
     user = await _user_from_testimonial_token(t)
     if not user:
-        return _page("Link expirado — INSS Fácil", _EXPIRED)
+        return _page("Link expirado — Aposentei!", _EXPIRED)
     rating = min(5, max(1, int(rating) if rating.isdigit() else 5))
     if not consent:
         return _testimonial_page(t, user, "Marque a autorização para publicarmos.", text, rating)
@@ -4936,7 +4973,7 @@ async def testimonial_web_send(t: str = Form(""), rating: str = Form("5"), text:
     except HTTPException as e:
         msg = {"texto_tamanho": "Escreva pelo menos 20 letras (até 600).", "beneficio_nao_concedido": "O depoimento fica disponível depois que o benefício for concedido."}.get(e.detail, "Não foi possível enviar.")
         return _testimonial_page(t, user, msg, text, rating)
-    return _page("Obrigado! — INSS Fácil", "<div class='w'><h1>Obrigado! 💙</h1><div class='card'><p class='ok'>Recebemos o seu depoimento.</p><p>A equipe vai conferir e publicar na nossa página. Você acompanha e pode retirar quando quiser pelo app, em <b>Meu depoimento</b>.</p></div></div>")
+    return _page("Obrigado! — Aposentei!", "<div class='w'><h1>Obrigado! 💙</h1><div class='card'><p class='ok'>Recebemos o seu depoimento.</p><p>A equipe vai conferir e publicar na nossa página. Você acompanha e pode retirar quando quiser pelo app, em <b>Meu depoimento</b>.</p></div></div>")
 
 
 # ---------------------------------------------------------------- Exclusão de conta pela internet (exigência da Google Play)
@@ -4949,7 +4986,7 @@ def _delete_page(msg: str = "", ok: bool = False):
 <label for='pw'>Senha</label><input id='pw' type='password' name='password' autocomplete='current-password'>
 <label class='chk'><input type='checkbox' name='confirm' value='1' required> Quero excluir a minha conta e os meus dados.</label>
 <button class='btn p' type='submit' style='background:#B42318'>Excluir minha conta</button></form>""")
-    return _page("Excluir conta — INSS Fácil", f"""<style>{_WEB_FORM_CSS}</style><div class='w'><h1>Excluir minha conta</h1>
+    return _page("Excluir conta — Aposentei!", f"""<style>{_WEB_FORM_CSS}</style><div class='w'><h1>Excluir minha conta</h1>
 <div class='card'><p><b>Como funciona:</b> o acesso é encerrado na hora e o login do Meu INSS é apagado. A equipe valida o pedido em até 7 dias; sem pendências (pagamentos ou processos em andamento), a conta e os dados são apagados e você recebe um e-mail com o resultado. Guardamos apenas o que a lei obriga (por exemplo, dados fiscais).</p>
 <p>Também é possível excluir pelo app: <b>Perfil &gt; Excluir minha conta</b>.</p></div>{body}
 <p class='muted'><a href='/api/privacidade'>Política de Privacidade</a></p></div>""")
@@ -5025,6 +5062,267 @@ async def _testimonials_html() -> str:
         for r in rows)
     return ("<section><div class='w'><h2>Quem usou, aprovou</h2><p class='sub'>Histórias reais de clientes que tiveram o benefício concedido.</p>"
             f"<div class='deps'>{cards}</div></div></section>")
+
+
+# ---------------------------------------------------------------- Análise do PPP (parecer pago) e documentos pedidos pelo advogado
+PPP_STATUS = {"aguardando_pagamento": "Aguardando pagamento", "pago": "Pago — parecer em elaboração", "liberado": "Parecer liberado", "cancelado": "Cancelado"}
+PPP_PROMPT = (
+    "Você é advogado(a) previdenciarista e elabora um PARECER sobre o PPP (Perfil Profissiográfico Previdenciário) de um cliente, para saber se os períodos "
+    "podem ser reconhecidos como TEMPO ESPECIAL no INSS. Use somente o que está no documento; quando um dado não aparecer ou estiver ilegível, diga isso (não invente). "
+    "Estrutura do parecer, em linguagem simples:\n"
+    "1) IDENTIFICAÇÃO: trabalhador, empresa (CNPJ) e data de emissão do PPP.\n"
+    "2) PERÍODOS E FUNÇÕES: cada período, cargo/função, setor e CBO.\n"
+    "3) AGENTES NOCIVOS: para cada período, o agente (ruído em dB(A), calor, químicos, biológicos, eletricidade, etc.), intensidade/concentração, técnica usada "
+    "e se o EPI/EPC consta como eficaz.\n"
+    "4) ENQUADRAMENTO: diga, período a período, se há chance de reconhecimento como especial e por quê. Considere: até 28/04/1995 vale o enquadramento por categoria "
+    "profissional (Decretos 53.831/64 e 83.080/79); depois exige prova da exposição habitual e permanente; ruído acima de 80 dB(A) até 05/03/1997, acima de 90 dB(A) "
+    "de 06/03/1997 a 18/11/2003 e acima de 85 dB(A) a partir de 19/11/2003; EPI eficaz não afasta o ruído (STF, Tema 555); conversão de tempo especial em comum "
+    "(homem x1,4; mulher x1,2) só para períodos até 13/11/2019 (EC 103/2019).\n"
+    "5) FALHAS FORMAIS DO PPP: falta de responsável técnico pelos registros ambientais no período, de assinatura/carimbo do representante da empresa, de NIT, "
+    "campos em branco ou incoerências — e o que pedir à empresa para corrigir (PPP retificado, LTCAT).\n"
+    "6) CONCLUSÃO E PRÓXIMOS PASSOS: resumo do que pode ser aproveitado, documentos complementares recomendados e a orientação prática ao cliente.\n"
+    "Nunca prometa a concessão. Sem tabelas e sem markdown. Máximo de 600 palavras."
+)
+PPP_READ_PROMPT = ("Transcreva fielmente todo o conteúdo deste PPP (Perfil Profissiográfico Previdenciário): identificação, períodos, cargos, setores, CBO, "
+                   "fatores de risco com intensidade, técnica, EPI/EPC eficaz, responsáveis pelos registros e assinaturas. Indique 'ilegível' onde não der para ler.")
+DOC_REQUEST_ITEMS = {"ppp": "PPP (Perfil Profissiográfico Previdenciário)", "contrato_trabalho": "Contratos de trabalho (prefeitura, órgãos públicos e afins)"}
+
+
+def _ppp_out(o: dict, full: bool = False) -> dict:
+    out = {k: o.get(k) for k in ("ppp_id", "status", "value", "invoice_url", "doc_ids", "files", "created_at", "paid_at", "released_at")}
+    out["status_label"] = PPP_STATUS.get(o.get("status"), o.get("status"))
+    out["parecer"] = o.get("parecer") if (full or o.get("status") == "liberado") else None
+    if full:
+        out.update({k: o.get(k) for k in ("user_id", "draft", "draft_error", "paid_manually_by", "released_by")})
+    return out
+
+
+async def _ppp_mark_paid(payment_id: Optional[str] = None, ppp_id: Optional[str] = None, by: Optional[str] = None) -> bool:
+    q = {"status": "aguardando_pagamento", **({"ppp_id": ppp_id} if ppp_id else {"asaas_payment_id": payment_id})}
+    o = await db.ppp_analyses.find_one_and_update(q, {"$set": {"status": "pago", "paid_at": now_utc(), "paid_manually_by": by}})
+    if not o:
+        return False
+    await _notify(o["user_id"], "💛 Pagamento da análise do PPP recebido", "Obrigado! O parecer do seu PPP está sendo elaborado e será revisado por um advogado. Avisaremos aqui quando estiver pronto.", "billing")
+    cfg = await _get_config()
+    if cfg.get("notify_email"):
+        u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "name": 1})
+        with suppress(Exception):
+            await send_email(to=cfg["notify_email"], subject=f"Análise de PPP paga — {(u or {}).get('name') or ''}",
+                             html=f"<p>{_esc((u or {}).get('name') or 'Cliente')} pagou a análise do PPP. Revise o rascunho do parecer e libere no painel (aba Pareceres PPP).</p>")
+    asyncio.create_task(_ppp_draft(o["ppp_id"]))
+    return True
+
+
+async def _ppp_draft(ppp_id: str) -> Optional[str]:
+    """IA lê o(s) PPP(s) e escreve o rascunho do parecer; só chega ao cliente depois da revisão da equipe."""
+    o = await db.ppp_analyses.find_one({"ppp_id": ppp_id}, {"_id": 0})
+    if not o:
+        return None
+    try:
+        import io
+        from pypdf import PdfReader
+        parts = []
+        for d in await db.documents.find({"doc_id": {"$in": o.get("doc_ids") or []}, "user_id": o["user_id"]}, {"_id": 0}).to_list(10):
+            content, ctype = await run_in_threadpool(_get_object_sync, d["storage_path"])
+            ctype = d.get("content_type") or ctype
+            text = ""
+            if content.startswith(b"%PDF"):
+                ctype = "application/pdf"
+                with suppress(Exception):
+                    text = "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(content)).pages)
+            if len(text.strip()) < 200:
+                text = await _analyze_image_gemini(content, ctype, PPP_READ_PROMPT)
+            parts.append(f"--- Arquivo: {d.get('filename')} ---\n{text[:30000]}")
+        if not parts:
+            raise RuntimeError("sem_documentos")
+        sexo = {"M": "masculino", "F": "feminino"}.get(await _user_sexo(o["user_id"]) or "", "não informado")
+        draft = (await _llm_send(PPP_PROMPT, f"Sexo do cliente: {sexo}. Data de hoje: {datetime.now(TZ).strftime('%d/%m/%Y')}.\n\n" + "\n\n".join(parts))).strip()
+        await db.ppp_analyses.update_one({"ppp_id": ppp_id}, {"$set": {"draft": draft, "draft_at": now_utc(), "draft_error": None}})
+        return draft
+    except Exception as e:
+        logger.error("ppp draft failed: %s", e)
+        await db.ppp_analyses.update_one({"ppp_id": ppp_id}, {"$set": {"draft_error": str(e)[:200]}})
+        return None
+
+
+@api.get("/ppp")
+async def ppp_status(user=Depends(get_user)):
+    cfg = await _get_config()
+    orders = await db.ppp_analyses.find({"user_id": user["user_id"], "status": {"$ne": "cancelado"}}, {"_id": 0}).sort("created_at", DESCENDING).to_list(20)
+    for o in orders:
+        if o["status"] == "aguardando_pagamento" and o.get("asaas_payment_id") and _asaas_on():
+            with suppress(Exception):  # baixa automática mesmo sem o aviso (webhook) do Asaas
+                p = await _asaas("GET", f"/payments/{o['asaas_payment_id']}")
+                if p.get("status") in PAID_STATUSES and await _ppp_mark_paid(o["asaas_payment_id"]):
+                    o["status"], o["paid_at"] = "pago", now_utc()
+    docs = await db.documents.find({"user_id": user["user_id"], "kind": "ppp"}, {"_id": 0, "doc_id": 1, "filename": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(20)
+    return {"price": float(cfg.get("price_ppp_analysis") or 300), "declaration": DOCS_DECLARATION, "notice": PREVIEW_NOTICE,
+            "orders": [_ppp_out(o) for o in orders], "documents": docs}
+
+
+class PppIn(BaseModel):
+    doc_ids: List[str] = []
+    declared: bool = False
+
+
+@api.post("/ppp")
+async def ppp_order(body: PppIn, user=Depends(get_user)):
+    """Cliente envia o PPP, declara a veracidade e recebe a cobrança (boleto, PIX ou cartão). O parecer só é feito depois do pagamento."""
+    if not body.declared:
+        raise HTTPException(status_code=400, detail="declaracao_obrigatoria")
+    docs = await db.documents.find({"doc_id": {"$in": body.doc_ids[:6]}, "user_id": user["user_id"], "kind": "ppp"}, {"_id": 0, "doc_id": 1, "filename": 1}).to_list(6)
+    if not docs:
+        raise HTTPException(status_code=400, detail="ppp_obrigatorio")
+    files = {"doc_ids": [d["doc_id"] for d in docs], "files": [d["filename"] for d in docs]}
+    prev = await db.ppp_analyses.find_one({"user_id": user["user_id"], "status": {"$in": ["aguardando_pagamento", "pago"]}}, {"_id": 0})
+    if prev:
+        if prev["status"] == "aguardando_pagamento":
+            await db.ppp_analyses.update_one({"ppp_id": prev["ppp_id"]}, {"$set": files})
+            prev.update(files)
+        return _ppp_out(prev)
+    cfg = await _get_config()
+    value = float(cfg.get("price_ppp_analysis") or 300)
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    pay = {}
+    if _asaas_on():
+        if not u.get("cpf"):
+            raise HTTPException(status_code=400, detail="cpf_obrigatorio")
+        p = await _asaas("POST", "/payments", {"customer": await _asaas_customer(u), "billingType": "UNDEFINED", "value": value,
+                                               "dueDate": (datetime.now(TZ).date() + timedelta(days=3)).isoformat(),
+                                               "description": "Aposentei! — Análise do PPP com parecer", "externalReference": user["user_id"]})
+        pay = {"asaas_payment_id": p["id"], "invoice_url": p.get("invoiceUrl")}
+    doc = {"ppp_id": f"ppp_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], **files, "value": value, "status": "aguardando_pagamento",
+           "asaas_payment_id": None, "invoice_url": None, **pay, "declared": True, "declared_at": now_utc(), "declaration": DOCS_DECLARATION, "created_at": now_utc()}
+    await db.ppp_analyses.insert_one(dict(doc))
+    await _notify(user["user_id"], "Análise do PPP pedida", f"Assim que o pagamento de {_brl(value)} for confirmado, o parecer do seu PPP será elaborado e revisado por um advogado.", "billing")
+    if cfg.get("notify_email"):
+        with suppress(Exception):
+            await send_email(to=cfg["notify_email"], subject=f"Análise de PPP solicitada — {u.get('name') or ''}",
+                             html=f"<p>{_esc(u.get('name') or '')} pediu a análise do PPP ({_esc(_brl(value))}). "
+                                  + ("Aguardando o pagamento on-line.</p>" if pay else "O pagamento on-line (Asaas) não está configurado: combine o pagamento e confirme no painel.</p>"))
+    return _ppp_out(doc)
+
+
+@api.get("/admin/ppp")
+async def admin_ppp_list(admin=Depends(require_admin)):
+    rows = await db.ppp_analyses.find({"status": {"$ne": "cancelado"}}, {"_id": 0}).sort("created_at", DESCENDING).to_list(300)
+    names = {u["user_id"]: u.get("name") for u in await db.users.find({"user_id": {"$in": [r["user_id"] for r in rows]}}, {"_id": 0, "user_id": 1, "name": 1}).to_list(300)}
+    return [{**_ppp_out(r, True), "name": names.get(r["user_id"])} for r in rows]
+
+
+@api.post("/admin/ppp/{ppp_id}/confirm-payment")
+async def admin_ppp_confirm(ppp_id: str, admin=Depends(require_admin)):
+    """Baixa manual (pagamento recebido fora do Asaas)."""
+    o = await db.ppp_analyses.find_one({"ppp_id": ppp_id}, {"_id": 0, "asaas_payment_id": 1})
+    if not await _ppp_mark_paid(ppp_id=ppp_id, by=admin["email"]):
+        raise HTTPException(status_code=400, detail="nao_esta_aguardando_pagamento")
+    if o.get("asaas_payment_id") and _asaas_on():
+        with suppress(Exception):  # evita que o cliente pague de novo pela cobrança on-line
+            await _asaas("DELETE", f"/payments/{o['asaas_payment_id']}")
+    return {"ok": True}
+
+
+@api.post("/admin/ppp/{ppp_id}/draft")
+async def admin_ppp_redraft(ppp_id: str, admin=Depends(require_admin)):
+    o = await db.ppp_analyses.find_one({"ppp_id": ppp_id}, {"_id": 0, "status": 1})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    if o["status"] != "pago":
+        raise HTTPException(status_code=400, detail="nao_pago")
+    draft = await _ppp_draft(ppp_id)
+    if not draft:
+        raise HTTPException(status_code=502, detail="ia_indisponivel")
+    return {"draft": draft}
+
+
+class PppReleaseIn(BaseModel):
+    parecer: str = Field(min_length=50, max_length=20000)
+
+
+@api.post("/admin/ppp/{ppp_id}/release")
+async def admin_ppp_release(ppp_id: str, body: PppReleaseIn, admin=Depends(require_admin)):
+    """Advogado/equipe revisa o texto e libera o parecer para o cliente."""
+    text = body.parecer.strip()
+    if PREVIEW_NOTICE not in text:
+        text += "\n\n" + PREVIEW_NOTICE
+    o = await db.ppp_analyses.find_one_and_update({"ppp_id": ppp_id, "status": "pago"},
+                                                  {"$set": {"status": "liberado", "parecer": text, "released_at": now_utc(), "released_by": admin["email"]}})
+    if not o:
+        raise HTTPException(status_code=400, detail="nao_pago")
+    body_txt = "O parecer do seu PPP está pronto. Abra o app e toque na aba PPP para ler."
+    await _notify(o["user_id"], "📄 Parecer do seu PPP liberado", body_txt, "info")
+    u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "email": 1, "name": 1})
+    if u and u.get("email"):
+        with suppress(Exception):
+            await send_email(to=u["email"], subject="O parecer do seu PPP está pronto", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body_txt)}</p><p>Equipe Aposentei!</p>")
+    return {"ok": True}
+
+
+async def _doc_request_state(r: dict) -> dict:
+    """Marca cada item pedido como recebido quando o cliente envia um documento daquele tipo depois do pedido."""
+    items = []
+    for k in r.get("items") or []:
+        got = await db.documents.find_one({"user_id": r["user_id"], "kind": k, "created_at": {"$gte": r["created_at"]}}, {"_id": 1})
+        items.append({"kind": k, "label": DOC_REQUEST_ITEMS.get(k, k), "received": bool(got)})
+    return {"request_id": r["request_id"], "user_id": r["user_id"], "note": r.get("note") or "", "created_at": r["created_at"], "by": r.get("by"),
+            "items": items, "complete": all(i["received"] for i in items)}
+
+
+class DocRequestIn(BaseModel):
+    items: List[str] = ["ppp", "contrato_trabalho"]
+    note: str = Field(default="", max_length=600)
+
+
+@api.post("/admin/clients/{user_id}/doc-request")
+async def admin_doc_request(user_id: str, body: DocRequestIn, admin=Depends(require_admin)):
+    """Apoio Jurídico: o advogado requisita do cliente o PPP e os contratos de trabalho (prefeitura, órgãos públicos e afins)."""
+    items = [k for k in dict.fromkeys(body.items) if k in DOC_REQUEST_ITEMS]
+    if not items:
+        raise HTTPException(status_code=400, detail="itens_invalidos")
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "email": 1, "name": 1})
+    if not u:
+        raise HTTPException(status_code=404, detail="not_found")
+    adh = await db.adhesions.find_one({"user_id": user_id}, {"_id": 0, "with_lawyer": 1, "rescinded_at": 1}, sort=[("accepted_at", DESCENDING)])
+    if not adh or not adh.get("with_lawyer") or adh.get("rescinded_at"):
+        raise HTTPException(status_code=400, detail="sem_apoio_juridico")
+    r = {"request_id": f"req_{uuid.uuid4().hex[:12]}", "user_id": user_id, "items": items, "note": body.note.strip(), "created_at": now_utc(), "by": admin["email"]}
+    await db.doc_requests.insert_one(dict(r))
+    names = " e ".join(DOC_REQUEST_ITEMS[k] for k in items)
+    txt = (f"O advogado do seu caso pediu: {names}. " + (f"Observação: {r['note']} " if r["note"] else "")
+           + "Peça na empresa ou no órgão onde trabalhou e envie pelo app em Enviar documentos. " + DOCS_DECLARATION)
+    await _notify(user_id, "📎 O advogado pediu documentos", txt, "info")
+    if u.get("email"):
+        with suppress(Exception):
+            await send_email(to=u["email"], subject="O advogado pediu documentos para o seu caso", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(txt)}</p><p>Equipe Aposentei!</p>")
+    return await _doc_request_state(r)
+
+
+@api.get("/doc-requests")
+async def my_doc_requests(user=Depends(get_user)):
+    rows = await db.doc_requests.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(20)
+    return [await _doc_request_state(r) for r in rows]
+
+
+# ---------------------------------------------------------------- Data provável da aposentadoria: deixar o pedido contratado
+@api.post("/retirement/prebook")
+async def retirement_prebook(user=Depends(get_user)):
+    """Cliente ainda não cumpre a regra: deixa contratado para a equipe apresentar o pedido no dia em que completar."""
+    a = await db.retirement_alerts.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    if not a or a["date"] <= datetime.now(TZ).date().isoformat():
+        raise HTTPException(status_code=400, detail="sem_data_futura")
+    await db.retirement_alerts.update_one({"user_id": user["user_id"]}, {"$set": {"prebooked": True, "prebooked_at": now_utc()}})
+    adh = await db.adhesions.find_one_and_update({"user_id": user["user_id"], "rescinded_at": None}, {"$set": {"scheduled_for": a["date"]}}, sort=[("accepted_at", DESCENDING)])
+    when = "/".join(reversed(a["date"].split("-")))
+    if not a.get("prebooked"):
+        await _notify(user["user_id"], "📅 Pedido de aposentadoria reservado", f"Combinado! Quando chegar o dia {when}, vamos avisar você e apresentar o seu pedido."
+                      + ("" if adh else " Falta só escolher o plano e assinar o contrato."), "info")
+        cfg = await _get_config()
+        if cfg.get("notify_email"):
+            u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "name": 1})
+            with suppress(Exception):
+                await send_email(to=cfg["notify_email"], subject=f"Pedido de aposentadoria agendado — {(u or {}).get('name') or ''}",
+                                 html=f"<p>{_esc((u or {}).get('name') or 'Cliente')} deixou contratado o pedido de aposentadoria para {when} (regra: {_esc(a.get('rule') or '-')}).</p>")
+    return {"date": a["date"], "rule": a.get("rule"), "has_adhesion": bool(adh)}
 
 
 app.include_router(api)
