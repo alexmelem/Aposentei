@@ -5682,13 +5682,13 @@ async def admin_signatures(admin=Depends(require_admin)):
         r["since"] = min(r["since"], d["created_at"])
         r["documents"].append((d.get("filename") or d["kind"]).replace(".pdf", ""))
     out = []
-    users = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": list(rows)}}, {"_id": 0, "user_id": 1, "name": 1, "phone": 1, "sign_reminder": 1, "deletion_requested_at": 1})}
+    users = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": list(rows)}}, {"_id": 0, "user_id": 1, "name": 1, "phone": 1, "whatsapp": 1, "sign_reminder": 1, "deletion_requested_at": 1})}
     for uid, r in rows.items():
         u = users.get(uid)
         if not u or u.get("deletion_requested_at"):
             continue
         since = r["since"].replace(tzinfo=timezone.utc) if r["since"].tzinfo is None else r["since"]
-        out.append({**r, "name": u.get("name"), "phone": u.get("phone"), "days": max(0, (now - since).days), "reminders": int((u.get("sign_reminder") or {}).get("count") or 0),
+        out.append({**r, "name": u.get("name"), "phone": u.get("whatsapp") or u.get("phone"), "days": max(0, (now - since).days), "reminders": int((u.get("sign_reminder") or {}).get("count") or 0),
                     "active": bool(await db.adhesions.find_one({"user_id": uid, "rescinded_at": None}, {"_id": 1}))})
     return sorted(out, key=lambda x: -x["days"])
 

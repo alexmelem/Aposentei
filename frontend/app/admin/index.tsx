@@ -41,6 +41,16 @@ const STATUS: Record<string, { label: string; color: string }> = {
 
 
 
+/** Número com DDI 55 para o link wa.me (aceita 10 ou 11 dígitos, com ou sem 55). */
+const waDigits = (phone?: string | null) => {
+  const d = (phone || "").replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
+  return d.length === 10 || d.length === 11 ? `55${d}` : "";
+};
+const signMessage = (item: any) =>
+  `Olá, ${(item.name || "").split(" ")[0] || "tudo bem"}! Aqui é da equipe Aposentei! ` +
+  `${item.count === 1 ? "Falta 1 documento do seu pedido esperando" : `Faltam ${item.count} documentos do seu pedido esperando`} a sua assinatura. ` +
+  "Sem a assinatura não conseguimos apresentar o pedido ao INSS. Abra o app, toque em “Meu pedido” e depois em “Assinar os documentos”. É só tirar uma selfie e confirmar, leva 2 minutos. Se precisar de ajuda, é só responder aqui.";
+
 export default function AdminHome() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -167,6 +177,13 @@ export default function AdminHome() {
           <Text style={styles.cardLine}>{item.count} documento(s) sem assinar{item.phone ? ` · ${item.phone}` : ""}</Text>
           <Text style={styles.cardSub} numberOfLines={3}>{item.documents.join(" · ")}</Text>
           <Text style={styles.cardSub}>{item.active ? `Lembretes enviados: ${item.reminders} de 3` : "Sem plano ativo (não recebe lembrete)"}</Text>
+          {waDigits(item.phone) ? (
+            <Pressable testID={`admin-sign-whatsapp-${item.user_id}`} style={styles.waBtn} accessibilityRole="button"
+              onPress={() => Linking.openURL(`https://wa.me/${waDigits(item.phone)}?text=${encodeURIComponent(signMessage(item))}`)}>
+              <MaterialCommunityIcons name="whatsapp" size={24} color={colors.surface} />
+              <Text style={styles.waText}>Chamar no WhatsApp</Text>
+            </Pressable>
+          ) : <Text style={styles.cardSub} testID={`admin-sign-nophone-${item.user_id}`}>Sem WhatsApp cadastrado.</Text>}
         </Pressable>
       );
     }
@@ -304,6 +321,8 @@ function Item({ icon, label, onPress, testID }: { icon: any; label: string; onPr
 }
 
 const styles = StyleSheet.create({
+  waBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, minHeight: 48, borderRadius: radius.md, backgroundColor: colors.success, marginTop: spacing.xs },
+  waText: { color: colors.surface, fontSize: fontSize.base, fontWeight: "800" },
   doneBtn: { flexDirection: "row", gap: 6, alignItems: "center", minHeight: 44, alignSelf: "flex-start" },
   doneBtnText: { fontSize: fontSize.base, fontWeight: "700", color: colors.success },
   root: { flex: 1, backgroundColor: colors.surface },
