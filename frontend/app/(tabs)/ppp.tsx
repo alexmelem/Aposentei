@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
@@ -37,6 +38,21 @@ export default function Ppp() {
   const [data, setData] = useState<{ price: number; orders: Order[]; documents: PppDoc[]; special_work?: SpecialWork | null } | null>(null);
   const [editSw, setEditSw] = useState(false);
   const [guide, setGuide] = useState(false);
+  const [letter, setLetter] = useState({ empresa: "", funcao: "", periodo: "", empregado_atual: false });
+  const [letterBusy, setLetterBusy] = useState(false);
+  const [letterErr, setLetterErr] = useState<string | null>(null);
+  const [letterUrl, setLetterUrl] = useState<string | null>(null);
+  const makeLetter = async () => {
+    if (letter.empresa.trim().length < 3) return setLetterErr("Escreva o nome da empresa.");
+    setLetterErr(null); setLetterBusy(true);
+    try {
+      const r = await api<any>("/ppp/letter", { method: "POST", body: JSON.stringify(letter) });
+      const url = r.url.startsWith("/") ? `${API_URL}${r.url}` : r.url;
+      setLetterUrl(url); Linking.openURL(url);
+    } catch { setLetterErr("Não foi possível gerar a carta agora. Tente de novo."); }
+    finally { setLetterBusy(false); }
+  };
+  const shareLetter = async () => { try { await Share.share({ message: `Solicitação do meu PPP — ${letter.empresa.trim()}\n${letterUrl}` }); } catch {} };
   const [selected, setSelected] = useState<string[]>([]);
   const [declared, setDeclared] = useState(false);
   const [busy, setBusy] = useState<"up" | "order" | "load" | null>(null);
@@ -106,7 +122,8 @@ export default function Ppp() {
 
   return (
     <View style={styles.root} testID="ppp-screen">
-      <ScrollView contentContainerStyle={{ padding: spacing.md, paddingTop: insets.top + spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl }}
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: spacing.md, paddingTop: insets.top + spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl }}
         refreshControl={<RefreshControl refreshing={busy === "load"} onRefresh={load} tintColor={colors.brandPrimary} />}>
         <Text style={styles.title}>Análise do PPP</Text>
         <Text style={styles.lead}>O PPP é o documento que a empresa entrega mostrando se você trabalhou com barulho, calor, produtos químicos ou outros riscos. Com ele, esse tempo pode valer mais para a sua aposentadoria.</Text>
@@ -125,6 +142,25 @@ export default function Ppp() {
               </View>
             ))}
             <PrimaryButton testID="ppp-open-meuinss" title="Abrir Meu INSS (PPP eletrônico)" variant="outline" onPress={() => Linking.openURL("https://meu.inss.gov.br")} />
+          </View>
+        ) : null}
+
+        {guide ? (
+          <View style={styles.card} testID="ppp-letter">
+            <Text style={styles.h}>Carta pronta para a empresa</Text>
+            <Text style={styles.t}>Preencha e nós montamos a carta pedindo o PPP. Imprima e entregue no RH (peça para assinarem o recebido) ou envie por e-mail ou WhatsApp.</Text>
+            <TextInput testID="ppp-letter-empresa" style={styles.input} value={letter.empresa} onChangeText={(v) => { setLetter({ ...letter, empresa: v }); setLetterUrl(null); }} placeholder="Nome da empresa" placeholderTextColor={colors.muted} />
+            <TextInput testID="ppp-letter-funcao" style={styles.input} value={letter.funcao} onChangeText={(v) => { setLetter({ ...letter, funcao: v }); setLetterUrl(null); }} placeholder="Sua função (ex.: soldador)" placeholderTextColor={colors.muted} />
+            <TextInput testID="ppp-letter-periodo" style={styles.input} value={letter.periodo} onChangeText={(v) => { setLetter({ ...letter, periodo: v }); setLetterUrl(null); }} placeholder="Período (ex.: 03/1990 a 06/2004)" placeholderTextColor={colors.muted} />
+            <Pressable testID="ppp-letter-atual" onPress={() => { setLetter({ ...letter, empregado_atual: !letter.empregado_atual }); setLetterUrl(null); }} style={styles.check} accessibilityRole="checkbox" accessibilityState={{ checked: letter.empregado_atual }}>
+              <MaterialCommunityIcons name={letter.empregado_atual ? "checkbox-marked" : "checkbox-blank-outline"} size={32} color={colors.brandPrimary} />
+              <Text style={styles.t}>Ainda trabalho nesta empresa</Text>
+            </Pressable>
+            {letterErr ? <Text style={styles.err} testID="ppp-letter-error">{letterErr}</Text> : null}
+            <PrimaryButton testID="ppp-letter-make" title={letterUrl ? "Abrir a carta de novo" : "Gerar carta em PDF"} loading={letterBusy} onPress={() => (letterUrl ? Linking.openURL(letterUrl) : makeLetter())}
+              icon={<MaterialCommunityIcons name="email-edit-outline" size={26} color={colors.onBrandPrimary} />} />
+            {letterUrl ? <PrimaryButton testID="ppp-letter-share" title="Enviar por WhatsApp ou e-mail" variant="outline" onPress={shareLetter} icon={<MaterialCommunityIcons name="share-variant" size={24} color={colors.brandPrimary} />} /> : null}
+            <Text style={styles.fine}>A carta usa seu nome, CPF e contatos do cadastro e fica guardada nos seus documentos.</Text>
           </View>
         ) : null}
 
@@ -231,6 +267,7 @@ export default function Ppp() {
         <PreviewNotice testID="ppp-preview-notice" />
         <AiNotice testID="ppp-ai-notice" />
       </ScrollView>
+      </KeyboardAvoidingView>
     </View>
   );
 }
@@ -246,6 +283,7 @@ const styles = StyleSheet.create({
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   t: { flexShrink: 1, fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
   check: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start", minHeight: 48 },
+  input: { minHeight: 56, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surface },
   guideHead: { flexDirection: "row", gap: spacing.sm, alignItems: "center", minHeight: 56, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },
   step: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start" },
   num: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },

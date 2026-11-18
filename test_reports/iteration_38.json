@@ -1,0 +1,17 @@
+{
+  "summary": "Iteration 38 fully passed. Backend: 14/14 pytest tests green in /app/backend/tests/test_iteration38_ppp_letter_bpc_decl_nudge.py covering (a) POST /api/ppp/letter 422/401/success + signed PDF retrieval with correct content (empresa, CPF, 'Perfil Profissiográfico Previdenciário', 'Lei nº 8.213', 'ex-empregado(a)' vs 'empregado(a)', recebido line), bad signature -> 403, carta_ppp visible in GET /api/documents; (b) BPC flow: triage {idade:67, renda_familiar_baixa:true} -> recommended_benefit 'bpc', /declarations needs ['grupo_familiar'], POST /declarations with {} -> 400 faltam_respostas, short name/negative renda/>15 membros -> 422, success returns kinds termo_responsabilidade + declaracao_grupo_familiar with correct per-capita math (R$ 500 for 1500/3) and 'composto somente por mim' for zero members; legal-docs/status lists both; (c) pending flow: with adhesion /api/pending shows 'declaracoes' before and 'assinar' after; (d) _sign_reminder_once / POST /api/admin/notifications/run-nudges: <3 day docs not reminded, aging to 4d sends 1 reminder with 'Falta a sua assinatura' notification and users.sign_reminder {at,count:1}, immediate re-run is a no-op, backing sign_reminder.at 8 days reaches count 3 and caps there, user without active adhesion is not reminded. Frontend: PPP tab guide toggle opens ppp-guide and ppp-letter card, empty empresa shows ppp-letter-error, successful generation triggers window.open with the signed PDF URL, button text becomes 'Abrir a carta de novo' and ppp-letter-share appears. /declarations for BPC user shows decl-grupo, decl-membro-add creates decl-membro-0 with remove, empty nome/parentesco triggers decl-error, decl-save navigates to /sign and sign-doc-declaracao_grupo_familiar is visible with 'Falta assinar'. No deprecated expo-av/barcode-scanner/background-fetch issues observed in the files under test.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": [], "react_native_issues": []},
+  "test_report_links": ["/app/backend/tests/test_iteration38_ppp_letter_bpc_decl_nudge.py", "/app/test_reports/pytest/iter38.xml"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py now 5712 lines; iteration 38 continues to grow a single-module monolith - splitting signing/declarations/PDF/admin routes into separate modules would improve maintainability (not blocking).",
+    "sign_reminder update uses {sign_reminder.at: last} as filter: works for both unset (last=None) and existing timestamp; verified by tests. Good."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Created a handful of TEST_ users via POST /api/auth/signup (prefixed emails TEST_bpc_*@example.com and TEST_ui_bpc_*@example.com) plus TEST_ carta_ppp documents for Maria Teste. Nothing was deleted; no production data mutated. Admin run-nudges was invoked but never a real payment endpoint.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Iteration 38 features ready. Reuse /app/backend/tests/test_iteration38_ppp_letter_bpc_decl_nudge.py for regression. Test uses EXPO_PUBLIC_BACKEND_URL and reads MONGO_URL/DB_NAME from /app/backend/.env; run with `pytest -n 1`. All pytest Section C (BpcPendingFlow) executes POST /api/adhesion but never POST /api/ppp or admin billing endpoints, so it is safe against production Asaas."
+}

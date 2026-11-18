@@ -229,3 +229,9 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - GET /api/retirement → cartão "Falta para a sua aposentadoria: X meses e Y dias" na Home (home-countdown).
 - Tempo especial: POST /api/special-work {has, professions, other} (users.special_work). CNIS: uma pergunta Sim/Não + profissões + (só se >1 vínculo) em qual trabalho; não pede mais função por vínculo. Aba PPP só oferece a análise se has=true (ou se já houver pedido); guia "Como conseguir o seu PPP"; resposta pode ser mudada a qualquer momento.
 - Declarações IN 128 (/declarations + GET/POST /api/declarations; users.declarations): termo_responsabilidade (todos), declaracao_outro_regime (aposentadorias e pensão), autodeclaracao_rural (rural), declaracao_uniao_dependentes (pensão). Entram em SIGN_KINDS; /legal-docs/sign assina só os não assinados; versões antigas ficam como substituídas (sem apagar). Pendências na Home: declaracoes, assinar, certidao_casamento (pensão por morte; dispensada se declarou união estável).
+
+## Iteração 38 — Carta do PPP, lembrete de assinatura, declaração do BPC
+- POST /api/ppp/letter {empresa, funcao, periodo, empregado_atual} → PDF "Solicitação de PPP" (documento kind carta_ppp) + link assinado /api/ppp/letter/{doc}.pdf; formulário no guia da aba PPP (abrir/compartilhar).
+- _sign_reminder_once (laço de lembretes + run-nudges): documentos SIGN_KINDS sem assinatura há >3 dias → aviso no app + e-mail; repete a cada 7 dias, máx. 3 (users.sign_reminder). Ignora sem adesão ativa e contas em exclusão.
+- BPC: declaracao_grupo_familiar (users.declarations.grupo_familiar {renda_propria, membros[]}) com total e renda por pessoa; formulário em /declarations.
+- Remetente dos e-mails fixado em "Aposentei!" (antes vinha de EMAIL_FROM_NAME = nome antigo).

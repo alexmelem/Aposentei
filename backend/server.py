@@ -1406,7 +1406,7 @@ async def send_email(*, to: str, subject: str, html: str, force: bool = False) -
     _assert_safe_email(subject, html)
     if not force and await db.users.find_one({"email": (to or "").lower(), "deletion_requested_at": {"$ne": None}}, {"_id": 1}):
         return None  # conta excluída pelo cliente: não envia mais nada
-    payload = {"to": [to], "subject": subject, "html": html, "from_name": os.environ["EMAIL_FROM_NAME"]}
+    payload = {"to": [to], "subject": subject, "html": html, "from_name": "Aposentei!"}
     async with httpx.AsyncClient(timeout=30) as hc:
         resp = await hc.post(f"{EMAIL_BASE_URL}/api/v1/email/send", headers={"X-Email-Key": os.environ["EMERGENT_EMAIL_KEY"]}, json=payload)
     if resp.status_code >= 400:
@@ -3350,6 +3350,8 @@ def _decl_needed(benefit_key: str) -> list:
         out.append("rural")
     if benefit_key == "pensao_morte":
         out.append("uniao")
+    if benefit_key == "bpc":
+        out.append("grupo_familiar")
     return out
 
 
@@ -3394,6 +3396,22 @@ def _declaration_texts(u: dict, benefit_key: str) -> list:
             f"Pessoas do grupo familiar que trabalhavam comigo: {_blank(r.get('grupo'), 40)}.",
             "Declaro que a atividade rural era indispensável ao sustento da família e que apresentarei os documentos que tiver como início de prova material "
             "(notas de produtor, contratos, certidões, cadastros e afins).", penal] + sign))
+    g = d.get("grupo_familiar")
+    if "grupo_familiar" in needed and g:
+        membros = g.get("membros") or []
+        propria = float(g.get("renda_propria") or 0)
+        total = propria + sum(float(m.get("renda") or 0) for m in membros)
+        n = len(membros) + 1
+        out.append(("declaracao_grupo_familiar", "DECLARAÇÃO DE COMPOSIÇÃO E RENDA DO GRUPO FAMILIAR", [
+            f"{eu}, DECLARO, para fins de requerimento do Benefício de Prestação Continuada (BPC/LOAS) junto ao INSS, que o grupo familiar que vive comigo sob o mesmo teto "
+            + ("é composto somente por mim." if not membros else f"é composto por {n} pessoas, conforme abaixo:"),
+            f"1. {_blank(u.get('name'))} (requerente) – renda mensal: {_brl(propria)}."]
+            + [f"{i}. {m.get('nome')} – {m.get('parentesco')}" + (f" – nascimento: {m['nascimento']}" if m.get("nascimento") else "") + f" – renda mensal: {_brl(float(m.get('renda') or 0))}."
+               for i, m in enumerate(membros, 2)]
+            + [f"Renda mensal total do grupo familiar: {_brl(total)}. Renda mensal por pessoa: {_brl(total / n)}.",
+               "Declaro que informei todas as pessoas que moram comigo e todas as rendas (salários, aposentadorias, pensões, benefícios, trabalho informal e outras), "
+               "que estes dados conferem com o meu Cadastro Único (CadÚnico) atualizado e que comunicarei ao INSS qualquer mudança na composição ou na renda da família.",
+               penal] + sign))
     un = d.get("uniao")
     if "uniao" in needed and un:
         rel = ("era casado(a) com" if un.get("relacao") == "casamento" else "vivia em união estável, pública, contínua e duradoura, com o objetivo de constituir família, com")
@@ -3487,7 +3505,7 @@ async def admin_list_lawyers(admin=Depends(require_admin)):
 
 # ---------------------------------------------------------------- Electronic signature (in-app) + Autentique
 LEGAL_KINDS = ("procuracao", "termo_representacao", "declaracao", "autorizacao_desconto")
-DECL_KINDS = ("termo_responsabilidade", "declaracao_outro_regime", "autodeclaracao_rural", "declaracao_uniao_dependentes")
+DECL_KINDS = ("termo_responsabilidade", "declaracao_outro_regime", "autodeclaracao_rural", "declaracao_uniao_dependentes", "declaracao_grupo_familiar")
 SIGN_KINDS = LEGAL_KINDS + DECL_KINDS
 
 
@@ -3930,6 +3948,7 @@ async def _reminder_loop():
             await _meeting_reminders_once()
             await _due_reminders_once()
             await _retirement_alerts_once()
+            await _sign_reminder_once()
             await _late_warning_once()
             await _accelerate_once()
             await _deletion_once()
@@ -3996,7 +4015,7 @@ async def _nudge_once():
 @api.post("/admin/notifications/run-nudges")
 async def admin_run_nudges(admin=Depends(require_admin)):
     await _nudge_once()
-    return {"ok": True}
+    return {"ok": True, "sign_reminders": await _sign_reminder_once()}
 
 
 @api.get("/triage/history")
@@ -5494,7 +5513,20 @@ class DeclUniao(BaseModel):
     dependentes: str = Field(default="", max_length=400)
 
 
+class DeclMembro(BaseModel):
+    nome: str = Field(min_length=3, max_length=100)
+    parentesco: str = Field(min_length=2, max_length=40)
+    nascimento: str = Field(default="", max_length=12)
+    renda: float = Field(default=0, ge=0, le=1_000_000)
+
+
+class DeclGrupo(BaseModel):
+    renda_propria: float = Field(default=0, ge=0, le=1_000_000)
+    membros: List[DeclMembro] = Field(default=[], max_length=15)
+
+
 class DeclarationsIn(BaseModel):
+    grupo_familiar: Optional[DeclGrupo] = None
     outro_regime: Optional[DeclOutroRegime] = None
     rural: Optional[DeclRural] = None
     uniao: Optional[DeclUniao] = None
@@ -5521,6 +5553,88 @@ async def save_declarations(body: DeclarationsIn, user=Depends(get_user)):
         raise HTTPException(status_code=400, detail="detalhe_obrigatorio")
     await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"declarations": {**{k: data[k] for k in needed}, "at": now_utc()}}})
     return {"documents": await _generate_declarations(user)}
+
+
+# ---------------------------------------------------------------- Lembrete de assinatura e carta para pedir o PPP à empresa
+async def _sign_reminder_once() -> int:
+    """Documentos esperando assinatura há mais de 3 dias: avisa no app e por e-mail (repete a cada 7 dias, no máximo 3 vezes)."""
+    now = now_utc()
+    sent = 0
+    pend = {}
+    async for d in db.documents.find({"kind": {"$in": list(SIGN_KINDS)}, "generated": True, "signed": {"$ne": True}, "created_at": {"$lte": now - timedelta(days=3)}}, {"_id": 0, "user_id": 1}):
+        pend[d["user_id"]] = pend.get(d["user_id"], 0) + 1
+    for user_id, n in pend.items():
+        u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "email": 1, "name": 1, "sign_reminder": 1, "deletion_requested_at": 1})
+        if not u or u.get("deletion_requested_at") or not await db.adhesions.find_one({"user_id": user_id, "rescinded_at": None}, {"_id": 1}):
+            continue
+        sr = u.get("sign_reminder") or {}
+        last = sr.get("at")
+        if int(sr.get("count") or 0) >= 3 or (last and last.replace(tzinfo=timezone.utc) > now - timedelta(days=7)):
+            continue
+        r = await db.users.update_one({"user_id": user_id, "sign_reminder.at": last}, {"$set": {"sign_reminder.at": now}, "$inc": {"sign_reminder.count": 1}})
+        if not r.modified_count:
+            continue
+        body = (f"Há {n} documento{'s' if n > 1 else ''} do seu pedido esperando a sua assinatura. Sem a assinatura não conseguimos apresentar o pedido ao INSS. "
+                "Abra o app, toque em “Assinar documentos”, tire uma selfie e confirme. Leva 2 minutos.")
+        await _notify(user_id, "✍️ Falta a sua assinatura", body, "info")
+        if u.get("email"):
+            with suppress(Exception):
+                await send_email(to=u["email"], subject="Aposentei! — falta a sua assinatura",
+                                 html=f"<div style='font-family:Arial,sans-serif;font-size:17px;color:#111318;padding:20px'><h2 style='color:#1F5FD6'>Falta a sua assinatura</h2>"
+                                      f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Equipe Aposentei!</p></div>")
+        sent += 1
+    return sent
+
+
+class PppLetterIn(BaseModel):
+    empresa: str = Field(min_length=3, max_length=120)
+    funcao: str = Field(default="", max_length=80)
+    periodo: str = Field(default="", max_length=60)
+    empregado_atual: bool = False
+
+
+@api.post("/ppp/letter")
+async def ppp_letter(body: PppLetterIn, user=Depends(get_user)):
+    """Carta pronta para o cliente entregar ou enviar ao RH pedindo o PPP."""
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    hoje = datetime.now(TZ).strftime("%d/%m/%Y")
+    vinc = "empregado(a)" if body.empregado_atual else "ex-empregado(a)"
+    paras = [
+        f"{_blank(u.get('cidade'), 20)}, {hoje}.",
+        f"À {body.empresa.strip()}", "A/C Setor de Recursos Humanos / Departamento Pessoal",
+        "Assunto: Solicitação do Perfil Profissiográfico Previdenciário (PPP)",
+        f"Eu, {_blank(u.get('name'))}, inscrito(a) no CPF sob o nº {_fmt_cpf(u.get('cpf'))}, {vinc} desta empresa"
+        + (f", na função de {body.funcao.strip()}" if body.funcao.strip() else "") + (f", no período de {body.periodo.strip()}" if body.periodo.strip() else "")
+        + ", venho solicitar o fornecimento do meu Perfil Profissiográfico Previdenciário (PPP), para apresentação ao INSS.",
+        "Peço que o documento seja emitido com todos os campos preenchidos, em especial: todos os períodos e funções exercidas; os fatores de risco a que estive exposto(a) "
+        "(ruído, calor, agentes químicos, biológicos e outros), com intensidade ou concentração e técnica utilizada; a informação sobre EPI e EPC; o nome e o registro profissional "
+        "do responsável pelos registros ambientais em cada período; e a assinatura do representante legal da empresa, com carimbo ou identificação.",
+        "Para os períodos a partir de 1º de janeiro de 2023, peço a confirmação de que as informações foram enviadas ao eSocial, para emissão do PPP eletrônico. "
+        "Se possível, peço também cópia do Laudo Técnico das Condições Ambientais do Trabalho (LTCAT) que serviu de base ao PPP.",
+        "O pedido tem fundamento no art. 58, § 4º, da Lei nº 8.213/1991, e no art. 68 do Decreto nº 3.048/1999, que obrigam a empresa a elaborar e manter atualizado o PPP "
+        "e a fornecê-lo ao trabalhador. Solicito a entrega em até 30 (trinta) dias, em papel ou em PDF, pelos contatos abaixo.",
+        f"Telefone: {_blank(u.get('phone') or u.get('whatsapp'), 15)}  –  E-mail: {u.get('email') or ''}",
+        "Atenciosamente,", "", "_________________________________________", f"{_blank(u.get('name'))}", "",
+        "Recebido pela empresa em ____/____/______  –  Nome e assinatura de quem recebeu: ______________________________",
+    ]
+    pdf = await run_in_threadpool(_render_pdf, "SOLICITAÇÃO DE PPP", paras)
+    doc_id = f"doc_{uuid.uuid4().hex[:12]}"
+    res = await run_in_threadpool(_put_object_sync, f"{APP_NAME}/uploads/{user['user_id']}/{doc_id}.pdf", pdf, "application/pdf")
+    doc = {"doc_id": doc_id, "user_id": user["user_id"], "kind": "carta_ppp", "filename": f"Carta pedido de PPP - {body.empresa.strip()[:40]}.pdf", "storage_path": res["path"], "size": len(pdf),
+           "content_type": "application/pdf", "created_at": now_utc(), "analysis": None, "detected_type": "carta_ppp"}
+    await db.documents.insert_one(dict(doc))
+    return {"doc_id": doc_id, "filename": doc["filename"], "url": f"{PUBLIC_BASE['url'] or ''}/api/ppp/letter/{doc_id}.pdf?s={_rsig('carta', doc_id)}"}
+
+
+@api.get("/ppp/letter/{doc_id}.pdf")
+async def ppp_letter_pdf(doc_id: str, s: str = ""):
+    if not _hmac.compare_digest(s, _rsig("carta", doc_id)):
+        raise HTTPException(status_code=403, detail="forbidden")
+    d = await db.documents.find_one({"doc_id": doc_id, "kind": "carta_ppp"}, {"_id": 0, "storage_path": 1})
+    if not d:
+        raise HTTPException(status_code=404, detail="not_found")
+    content, _ = await run_in_threadpool(_get_object_sync, d["storage_path"])
+    return Response(content=content, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="carta-pedido-ppp.pdf"'})
 
 
 app.include_router(api)

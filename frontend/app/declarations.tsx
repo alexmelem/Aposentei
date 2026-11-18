@@ -20,6 +20,10 @@ export default function Declarations() {
   const [detalhe, setDetalhe] = useState("");
   const [rural, setRural] = useState({ periodos: "", local: "", condicao: "", grupo: "" });
   const [uniao, setUniao] = useState({ falecido: "", relacao: "", desde: "", dependentes: "" });
+  const [propria, setPropria] = useState("");
+  const [membros, setMembros] = useState<{ nome: string; parentesco: string; nascimento: string; renda: string }[]>([]);
+  const updM = (i: number, k: string, v: string) => setMembros((ms) => ms.map((m, j) => (j === i ? { ...m, [k]: v } : m)));
+  const num = (t: string) => { const n = Number(t.trim().includes(",") ? t.replace(/\./g, "").replace(",", ".") : t.trim()); return Number.isFinite(n) && n >= 0 ? n : NaN; };
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -30,6 +34,7 @@ export default function Declarations() {
       if (a.outro_regime) { setRecebe(a.outro_regime.recebe); setDetalhe(a.outro_regime.detalhe || ""); }
       if (a.rural) setRural({ grupo: "", ...a.rural });
       if (a.uniao) setUniao({ dependentes: "", ...a.uniao });
+      if (a.grupo_familiar) { setPropria(String(a.grupo_familiar.renda_propria ?? "").replace(".", ",")); setMembros((a.grupo_familiar.membros || []).map((m: any) => ({ nome: m.nome, parentesco: m.parentesco, nascimento: m.nascimento || "", renda: String(m.renda ?? "").replace(".", ",") }))); }
     }).catch(() => setErr("Não foi possível carregar. Tente de novo."));
   }, []));
 
@@ -50,6 +55,18 @@ export default function Declarations() {
     if (needs("uniao")) {
       if (uniao.falecido.trim().length < 5 || !uniao.relacao || uniao.desde.trim().length < 4) return setErr("Preencha o nome de quem faleceu, se eram casados e desde quando.");
       body.uniao = uniao;
+    }
+    if (needs("grupo_familiar")) {
+      const own = propria.trim() === "" ? 0 : num(propria);
+      if (Number.isNaN(own)) return setErr("Confira o valor da sua renda (use só números).");
+      const ms = [];
+      for (const m of membros) {
+        const r = m.renda.trim() === "" ? 0 : num(m.renda);
+        if (m.nome.trim().length < 3 || m.parentesco.trim().length < 2) return setErr("Preencha o nome e o parentesco de cada pessoa da casa.");
+        if (Number.isNaN(r)) return setErr(`Confira a renda de ${m.nome} (use só números).`);
+        ms.push({ nome: m.nome.trim(), parentesco: m.parentesco.trim(), nascimento: m.nascimento.trim(), renda: r });
+      }
+      body.grupo_familiar = { renda_propria: own, membros: ms };
     }
     setBusy(true);
     try { await api("/declarations", { method: "POST", body: JSON.stringify(body) }); router.replace("/sign"); }
@@ -92,6 +109,29 @@ export default function Declarations() {
               <Choice testID="decl-rural-condicao" wrap value={rural.condicao} options={CONDICOES.map((c) => ({ v: c, l: c }))} onChange={(v) => setRural({ ...rural, condicao: v })} />
               <Text style={styles.label}>Quem da família trabalhava com você? (opcional)</Text>
               <TextInput testID="decl-rural-grupo" style={styles.input} value={rural.grupo} onChangeText={(v) => setRural({ ...rural, grupo: v })} placeholder="Ex.: esposa e dois filhos" placeholderTextColor={colors.muted} />
+            </View>
+          ) : null}
+
+          {needs("grupo_familiar") ? (
+            <View style={styles.card} testID="decl-grupo">
+              <Text style={styles.h}>Quem mora com você e quanto ganha</Text>
+              <Text style={styles.t}>Conte todas as pessoas que moram na mesma casa e toda renda: salário, aposentadoria, pensão, bico. Tem que ser igual ao seu CadÚnico.</Text>
+              <Text style={styles.label}>Quanto você ganha por mês? (R$)</Text>
+              <TextInput testID="decl-grupo-propria" style={styles.input} value={propria} onChangeText={setPropria} keyboardType="decimal-pad" placeholder="0 se não tem renda" placeholderTextColor={colors.muted} />
+              {membros.map((m, i) => (
+                <View key={i} style={styles.member} testID={`decl-membro-${i}`}>
+                  <View style={styles.row}>
+                    <Text style={[styles.label, { flex: 1 }]}>Pessoa {i + 2}</Text>
+                    <Pressable testID={`decl-membro-remove-${i}`} onPress={() => setMembros((ms) => ms.filter((_, j) => j !== i))} style={styles.remove} accessibilityRole="button"><Text style={styles.removeT}>Remover</Text></Pressable>
+                  </View>
+                  <TextInput testID={`decl-membro-nome-${i}`} style={styles.input} value={m.nome} onChangeText={(v) => updM(i, "nome", v)} placeholder="Nome completo" placeholderTextColor={colors.muted} />
+                  <TextInput testID={`decl-membro-parentesco-${i}`} style={styles.input} value={m.parentesco} onChangeText={(v) => updM(i, "parentesco", v)} placeholder="Parentesco (ex.: filho, esposa, mãe)" placeholderTextColor={colors.muted} />
+                  <TextInput testID={`decl-membro-nascimento-${i}`} style={styles.input} value={m.nascimento} onChangeText={(v) => updM(i, "nascimento", v)} placeholder="Nascimento (dd/mm/aaaa) — opcional" placeholderTextColor={colors.muted} />
+                  <TextInput testID={`decl-membro-renda-${i}`} style={styles.input} value={m.renda} onChangeText={(v) => updM(i, "renda", v)} keyboardType="decimal-pad" placeholder="Renda por mês em R$ (0 se não tem)" placeholderTextColor={colors.muted} />
+                </View>
+              ))}
+              {membros.length < 15 ? <PrimaryButton testID="decl-membro-add" title={membros.length === 0 ? "Adicionar pessoa que mora comigo" : "Adicionar outra pessoa"} variant="outline" onPress={() => setMembros((ms) => [...ms, { nome: "", parentesco: "", nascimento: "", renda: "" }])} /> : null}
+              <Text style={styles.fine}>Mora sozinho(a)? Não adicione ninguém e toque em gerar.</Text>
             </View>
           ) : null}
 
@@ -146,4 +186,7 @@ const styles = StyleSheet.create({
   optT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface, textAlign: "center" },
   input: { minHeight: 56, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surface },
   err: { color: colors.error, fontSize: fontSize.base, fontWeight: "700" },
+  member: { gap: spacing.xs, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },
+  remove: { minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.sm },
+  removeT: { color: colors.error, fontWeight: "800", fontSize: fontSize.base, textDecorationLine: "underline" },
 });
