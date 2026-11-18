@@ -17,6 +17,7 @@ import { useConfig } from "@/src/utils/config";
 import { uploadForm } from "@/src/utils/upload";
 import { streamSSE } from "@/src/utils/stream";
 import { PreviewNotice } from "@/src/components/PreviewNotice";
+import { SpecialWorkQuestion, SpecialWork } from "@/src/components/SpecialWorkQuestion";
 
 const STEPS = [
   "Abra o app ou site Meu INSS e entre com sua conta gov.br.",
@@ -44,10 +45,12 @@ export default function Cnis() {
   const [has2fa, setHas2fa] = useState<boolean | null>(null);
   const [consent, setConsent] = useState(false);
   const [confirmDel, setConfirmDel] = useState(false);
+  const [special, setSpecial] = useState<SpecialWork | null>(null);
+  const saveSpecial = (v: SpecialWork) => { setSpecial(v); setErr(null); api("/special-work", { method: "POST", body: JSON.stringify(v) }).catch(() => {}); };
   const cnisPrice = Number(useConfig()?.price_cnis_support ?? 100).toFixed(2).replace(".", ",");
 
   useFocusEffect(useCallback(() => {
-    api<any>("/cnis/support").then((s) => { setStatus(s); setSexo((x) => x ?? s.sexo); if (s.gov_login) setLogin(s.gov_login); }).catch(() => {});
+    api<any>("/cnis/support").then((s) => { setStatus(s); setSexo((x) => x ?? s.sexo); setSpecial((x) => x ?? s.special_work ?? null); if (s.gov_login) setLogin(s.gov_login); }).catch(() => {});
   }, []));
 
   const readPeriods = async (id: string) => {
@@ -79,9 +82,13 @@ export default function Cnis() {
   const calc = async () => {
     if (!docId) return;
     if (!sexo) return setErr("Escolha se você é homem ou mulher — as regras mudam.");
+    if (!special) return setErr("Responda se você já trabalhou com risco à saúde (Sim ou Não).");
+    const vs = vinculos || [];
+    if (special.has && vs.length > 1 && !vs.some((v) => v.confirmado)) return setErr("Toque em qual trabalho foi com risco à saúde.");
+    const funcao = special.has ? [...special.professions, special.other].filter(Boolean).join("; ") : "";
     setBusy("calc"); setErr(null); setText("");
     try {
-      await streamSSE(`/cnis/analyze/${docId}`, { sexo, vinculos: (vinculos || []).map(({ empresa, inicio, fim, funcao, confirmado }) => ({ empresa, inicio, fim, funcao, confirmado })) }, (d) => setText((x) => x + d));
+      await streamSSE(`/cnis/analyze/${docId}`, { sexo, vinculos: vs.map(({ empresa, inicio, fim, confirmado }) => { const on = special.has && (vs.length === 1 || confirmado); return { empresa, inicio, fim, funcao: on ? funcao : "", confirmado: on }; }) }, (d) => setText((x) => x + d));
     } catch { setErr("Não foi possível calcular agora. Tente de novo."); }
     finally { setBusy(null); api<any>("/cnis/support").then(setStatus).catch(() => {}); }
   };
@@ -187,8 +194,8 @@ export default function Cnis() {
           </>
         ) : (
           <View style={styles.card} testID="cnis-periods">
-            <Text style={styles.h}>Confirme suas funções</Text>
-            <Text style={styles.t}>Escreva a função que você fazia em cada trabalho. Nos marcados com ⚠️, a profissão pode dar tempo especial (até 28/04/1995). Confirme só se você exercia mesmo essa função.</Text>
+            <Text style={styles.h}>Só mais um pouco</Text>
+            <Text style={styles.t}>Lemos {vinculos.length} trabalho(s) no seu CNIS. O CNIS não mostra qual era a sua profissão, por isso precisamos perguntar.</Text>
             <Text style={styles.label}>Você é:</Text>
             <View style={styles.row}>
               {[{ v: "F", l: "Mulher" }, { v: "M", l: "Homem" }].map((o) => (
@@ -197,18 +204,21 @@ export default function Cnis() {
                 </Pressable>
               ))}
             </View>
-            {vinculos.length === 0 ? <Text style={styles.t}>Não consegui separar os vínculos, mas posso calcular mesmo assim.</Text> : null}
-            {vinculos.map((v, i) => (
-              <View key={i} style={[styles.vinc, v.possivel_especial && { borderColor: colors.warning }]} testID={`cnis-vinculo-${i}`}>
-                <Text style={styles.vt}>{v.possivel_especial ? "⚠️ " : ""}{v.empresa || "Vínculo"}</Text>
-                <Text style={styles.fine2}>{v.inicio || "?"} até {v.fim || "hoje"}{v.possivel_especial && v.motivo ? ` · ${v.motivo}` : ""}</Text>
-                <TextInput testID={`cnis-funcao-${i}`} style={styles.input} value={v.funcao} onChangeText={(x) => upd(i, { funcao: x })} placeholder="Sua função (ex.: motorista de ônibus)" placeholderTextColor={colors.muted} />
-                <Pressable testID={`cnis-confirm-${i}`} onPress={() => upd(i, { confirmado: !v.confirmado })} style={styles.check}>
-                  <MaterialCommunityIcons name={v.confirmado ? "checkbox-marked" : "checkbox-blank-outline"} size={32} color={colors.brandPrimary} />
-                  <Text style={styles.t}>Confirmo que exercia essa função</Text>
-                </Pressable>
-              </View>
-            ))}
+            <SpecialWorkQuestion testID="cnis-special" initial={special} onDone={saveSpecial} />
+            {special?.has && vinculos.length > 1 ? (
+              <>
+                <Text style={styles.label}>Em qual trabalho foi isso? Toque em um ou mais.</Text>
+                {vinculos.map((v, i) => (
+                  <Pressable key={i} testID={`cnis-vinculo-${i}`} onPress={() => upd(i, { confirmado: !v.confirmado })} style={[styles.vinc, styles.check, v.confirmado && { borderColor: colors.brandPrimary }]} accessibilityRole="checkbox" accessibilityState={{ checked: v.confirmado }}>
+                    <MaterialCommunityIcons name={v.confirmado ? "checkbox-marked" : "checkbox-blank-outline"} size={32} color={colors.brandPrimary} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.vt}>{v.empresa || "Trabalho"}</Text>
+                      <Text style={styles.fine2}>{v.inicio || "?"} até {v.fim || "hoje"}</Text>
+                    </View>
+                  </Pressable>
+                ))}
+              </>
+            ) : null}
             <PrimaryButton testID="cnis-calc" title="Calcular minha aposentadoria" loading={busy === "calc"} onPress={calc}
               icon={<MaterialCommunityIcons name="calculator" size={26} color={colors.onBrandPrimary} />} />
             <PrimaryButton testID="cnis-restart" title="Enviar outro CNIS" variant="outline" onPress={() => { setVinculos(null); setText(""); setDocId(null); }} />
@@ -229,7 +239,14 @@ export default function Cnis() {
               </View>
             ) : null}
             <PreviewNotice testID="cnis-preview-notice" />
-            <Text style={styles.fine}>Tempo especial considerado só por enquadramento da profissão (Decretos 53.831/64 e 83.080/79). Para agentes nocivos (ruído, químicos etc.), peça a análise do seu PPP na aba “Análise PPP”.</Text>
+            <Text style={styles.fine}>Tempo especial considerado só pela profissão que você informou (Decretos 53.831/64 e 83.080/79), para períodos até 28/04/1995.</Text>
+            {!busy && special?.has ? (
+              <View style={styles.help} testID="cnis-ppp-offer">
+                <Text style={styles.h}>Seu trabalho pode valer mais tempo</Text>
+                <Text style={styles.t}>Você informou trabalho com risco à saúde. Com o PPP (documento da empresa) dá para saber se esse tempo conta a mais, inclusive depois de 1995.</Text>
+                <PrimaryButton testID="cnis-go-ppp" title="Ver a análise do PPP" variant="secondary" onPress={() => router.push("/(tabs)/ppp")} />
+              </View>
+            ) : null}
           </View>
         ) : null}
 

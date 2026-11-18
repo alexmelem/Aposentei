@@ -1450,7 +1450,7 @@ async def _after_new_request(doc: dict, user: dict):
             f"<p><strong>Observação:</strong> {_esc(doc.get('note') or '-')}</p>"
             f"<p><strong>Advogado:</strong> {_esc(doc.get('lawyer_name') or '')}</p>"
             f"<hr/>{rows}{links}"
-            f"<p style='font-size:12px;color:#888'>Enviado automaticamente pelo Aposentei!. Acesse o painel da equipe para encaminhar a um advogado.</p>"
+            f"<p style='font-size:12px;color:#888'>Enviado automaticamente pelo Aposentei! Acesse o painel da equipe para encaminhar a um advogado.</p>"
             f"</td></tr></table>")
     try:
         await send_email(to=to, subject=f"Novo pedido de ajuda: {user.get('name')} — {when}", html=html)
@@ -1525,7 +1525,7 @@ async def admin_drive_test(admin=Depends(require_admin)):
     mode, _ = await _drive_mode()
     if not mode:
         raise HTTPException(status_code=400, detail="drive_nao_configurado")
-    res = await _drive_save({"name": "Teste", "email": "equipe"}, f"Teste Aposentei! {now_utc().strftime('%Y-%m-%d %H%M')}.txt", "Arquivo de teste do Aposentei!.".encode(), "text/plain")
+    res = await _drive_save({"name": "Teste", "email": "equipe"}, f"Teste Aposentei! {now_utc().strftime('%Y-%m-%d %H%M')}.txt", "Arquivo de teste do Aposentei!".encode(), "text/plain")
     if not res:
         st = (await db.app_settings.find_one({"key": "drive_status"})) or {}
         quota = "storage quota" in (st.get("last_error") or "")
@@ -2352,7 +2352,7 @@ STUDIO_PROMPTS = {
                   "Gere ORIENTAÇÕES para a IA que faz a triagem por perguntas de Sim/Não: novas perguntas importantes, ordem, regras de decisão por benefício "
                   "e cuidados (carência, qualidade de segurado, renda per capita do BPC, dependentes na pensão). Responda SOMENTE JSON: "
                   '{"orientacoes": "texto em tópicos, até 1500 caracteres", "perguntas_sugeridas": ["..."], "resumo": "o que mudou"}'),
-    "melhoria": ("Você é product manager de um app Expo/React Native + FastAPI chamado Aposentei!. O admin descreve uma melhoria. "
+    "melhoria": ("Você é product manager de um app Expo/React Native + FastAPI chamado Aposentei! O admin descreve uma melhoria. "
                  "Gere a especificação e um PROMPT pronto para colar no agente de desenvolvimento (Emergent) aplicar a mudança. Responda SOMENTE JSON: "
                  '{"titulo": "...", "especificacao": "o que fazer, telas afetadas, regras, critérios de aceite", '
                  '"prompt": "prompt completo e objetivo em português para o agente de desenvolvimento", '
@@ -2989,7 +2989,7 @@ async def _deletion_once():
             if u.get("email"):
                 with suppress(Exception):
                     await send_email(to=u["email"], subject="Sua conta no Aposentei! foi excluída", force=True,
-                                     html=f"<p>Olá, {_esc(u.get('name') or '')}.</p><p>Concluímos o seu pedido: a sua conta e os seus dados foram excluídos do Aposentei!.</p><p>Obrigado por ter usado o app. Equipe Aposentei!</p>")
+                                     html=f"<p>Olá, {_esc(u.get('name') or '')}.</p><p>Concluímos o seu pedido: a sua conta e os seus dados foram excluídos do Aposentei!</p><p>Obrigado por ter usado o app. Equipe Aposentei!</p>")
             await _purge_user(u["user_id"])
             await db.audit_log.insert_one({"action": "account_deleted_auto", "user_id": u["user_id"], "email": u.get("email"), "at": now_utc()})
         except Exception as e:
@@ -3341,6 +3341,73 @@ def _legal_texts_base(u: dict, cfg: dict, benefit: str, with_lawyer: bool = True
     ]
 
 
+def _decl_needed(benefit_key: str) -> list:
+    """Quais perguntas o cliente precisa responder para gerarmos as declarações do pedido."""
+    out = []
+    if benefit_key.startswith("aposentadoria") or benefit_key == "pensao_morte":
+        out.append("outro_regime")
+    if benefit_key == "aposentadoria_rural":
+        out.append("rural")
+    if benefit_key == "pensao_morte":
+        out.append("uniao")
+    return out
+
+
+def _declaration_texts(u: dict, benefit_key: str) -> list:
+    """Declarações e termos que acompanham o requerimento (IN PRES/INSS nº 128/2022), além da procuração e do termo de representação."""
+    d = u.get("declarations") or {}
+    needed = _decl_needed(benefit_key)
+    city_date = f"{_blank(u.get('cidade'), 20)}, {datetime.now(TZ).strftime('%d/%m/%Y')}"
+    eu = (f"Eu, {_blank(u.get('name'))}, portador(a) do RG nº {_blank(u.get('rg'), 12)}, inscrito(a) no CPF sob o nº {_fmt_cpf(u.get('cpf'))}, "
+          f"residente e domiciliado(a) em {_blank(u.get('endereco'), 40)}")
+    penal = ("Declaro, sob as penas do art. 299 do Código Penal (falsidade ideológica), que as informações acima são verdadeiras e fiéis à realidade, "
+             "e estou ciente de que a declaração falsa pode levar ao cancelamento do benefício e à devolução dos valores recebidos.")
+    sign = [city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Declarante"]
+    out = [("termo_responsabilidade", "TERMO DE RESPONSABILIDADE", [
+        f"{eu}, requerente de {BENEFIT_INFO.get(benefit_key, 'benefício previdenciário ou assistencial')} junto ao INSS, assumo as seguintes responsabilidades:",
+        "1. É minha a obrigação de apresentar os documentos necessários ao pedido, e respondo pela veracidade e autenticidade de todos os documentos e informações que apresentei, "
+        "inclusive das cópias e fotos enviadas pelo aplicativo, comprometendo-me a exibir os originais sempre que o INSS solicitar.",
+        "2. Comprometo-me a comunicar ao INSS e à minha procuradora, no prazo de até 30 (trinta) dias, qualquer fato que possa alterar o direito ao benefício ou o seu valor, tais como: "
+        "volta ao trabalho, recebimento de outro benefício ou de renda, mudança de endereço, de estado civil ou na composição da família, e óbito de dependente.",
+        "3. Estou ciente de que a procuração outorgada perde a validade com a minha morte, a revogação ou a conclusão do pedido, e de que a análise feita no aplicativo é prévia e pode mudar "
+        "conforme a documentação apresentada.",
+        penal] + sign)]
+    o = d.get("outro_regime")
+    if "outro_regime" in needed and o:
+        recebe = (f"RECEBO aposentadoria e/ou pensão de outro regime de previdência: {_blank(o.get('detalhe'), 40)}." if o.get("recebe")
+                  else "NÃO RECEBO aposentadoria nem pensão de outro regime de previdência.")
+        out.append(("declaracao_outro_regime", "DECLARAÇÃO DE RECEBIMENTO DE PENSÃO OU APOSENTADORIA EM OUTRO REGIME DE PREVIDÊNCIA", [
+            f"{eu}, DECLARO, para fins de requerimento de {BENEFIT_INFO.get(benefit_key, 'benefício')} junto ao INSS e em atenção às regras de acumulação de benefícios "
+            "(art. 24 da Emenda Constitucional nº 103/2019), que:",
+            recebe,
+            "Entende-se por outro regime de previdência o regime próprio de servidores públicos da União, dos Estados, do Distrito Federal e dos Municípios, "
+            "bem como o sistema de proteção social dos militares.",
+            "Comprometo-me a informar ao INSS qualquer alteração nessa situação.", penal] + sign))
+    r = d.get("rural")
+    if "rural" in needed and r:
+        out.append(("autodeclaracao_rural", "AUTODECLARAÇÃO DO SEGURADO ESPECIAL – RURAL", [
+            f"{eu}, DECLARO, para fins de comprovação da atividade rural junto ao INSS, que exerci atividade rural em regime de economia familiar, "
+            "sem empregados permanentes, conforme abaixo:",
+            f"Período(s) de atividade rural: {_blank(r.get('periodos'), 40)}.",
+            f"Local (nome do imóvel, município e UF): {_blank(r.get('local'), 40)}.",
+            f"Condição em relação à terra: {_blank(r.get('condicao'), 25)}.",
+            f"Pessoas do grupo familiar que trabalhavam comigo: {_blank(r.get('grupo'), 40)}.",
+            "Declaro que a atividade rural era indispensável ao sustento da família e que apresentarei os documentos que tiver como início de prova material "
+            "(notas de produtor, contratos, certidões, cadastros e afins).", penal] + sign))
+    un = d.get("uniao")
+    if "uniao" in needed and un:
+        rel = ("era casado(a) com" if un.get("relacao") == "casamento" else "vivia em união estável, pública, contínua e duradoura, com o objetivo de constituir família, com")
+        out.append(("declaracao_uniao_dependentes", "DECLARAÇÃO DE CASAMENTO OU UNIÃO ESTÁVEL E DE DEPENDENTES", [
+            f"{eu}, DECLARO, para fins de requerimento de Pensão por Morte junto ao INSS, que {rel} {_blank(un.get('falecido'))}, "
+            f"desde {_blank(un.get('desde'), 12)} até a data do óbito, e que não estávamos separados.",
+            f"Dependentes do(a) falecido(a) (nome, parentesco e data de nascimento): {_blank(un.get('dependentes'), 40)}.",
+            ("Apresentarei a certidão de casamento atualizada." if un.get("relacao") == "casamento" else
+             "Apresentarei documentos que comprovem a união estável (por exemplo: certidão de nascimento de filhos em comum, comprovantes do mesmo endereço, "
+             "conta conjunta, plano de saúde, declaração de imposto de renda), sendo ao menos um deles dos 24 meses anteriores ao óbito."),
+            penal] + sign))
+    return out
+
+
 def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None) -> bytes:
     from io import BytesIO
     from reportlab.lib.pagesizes import A4
@@ -3362,7 +3429,7 @@ def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None) -> byt
             f"Signatário: {_esc(sig['name'])} – CPF {_esc(sig['cpf'])} – {_esc(sig.get('email') or '')}<br/>"
             f"Data/hora: {_esc(sig['when'])} – IP: {_esc(sig['ip'])}<br/>"
             f"Código de verificação: {_esc(sig['code'])}<br/>Hash SHA-256 do documento original: {_esc(sig['hash'])}<br/>"
-            f"Identificação por selfie capturada no aplicativo Aposentei!.", small)
+            f"Identificação por selfie capturada no aplicativo Aposentei!", small)
         img = RLImage(BytesIO(sig["selfie"]), width=80, height=100, kind="proportional")
         t = Table([[img, info]], colWidths=[90, 390])
         t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.8, rlc.HexColor("#1F3A68")), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("BACKGROUND", (0, 0), (-1, -1), rlc.HexColor("#F2F6F9"))]))
@@ -3392,7 +3459,7 @@ async def _generate_legal_docs(user: dict) -> list:
         await db.documents.insert_one(doc)
         asyncio.create_task(_drive_save_document(user, dict(doc), pdf))
         out.append({"doc_id": doc_id, "kind": kind, "filename": doc["filename"]})
-    return out
+    return out + await _generate_declarations(user)
 
 
 @api.post("/legal-docs/generate")
@@ -3420,13 +3487,15 @@ async def admin_list_lawyers(admin=Depends(require_admin)):
 
 # ---------------------------------------------------------------- Electronic signature (in-app) + Autentique
 LEGAL_KINDS = ("procuracao", "termo_representacao", "declaracao", "autorizacao_desconto")
+DECL_KINDS = ("termo_responsabilidade", "declaracao_outro_regime", "autodeclaracao_rural", "declaracao_uniao_dependentes")
+SIGN_KINDS = LEGAL_KINDS + DECL_KINDS
 
 
 @api.get("/legal-docs/status")
 async def legal_docs_status(user=Depends(get_user)):
-    docs = await db.documents.find({"user_id": user["user_id"], "kind": {"$in": list(LEGAL_KINDS)}, "generated": True}, {"_id": 0}).to_list(10)
+    docs = await db.documents.find({"user_id": user["user_id"], "kind": {"$in": list(SIGN_KINDS)}, "generated": True}, {"_id": 0}).to_list(20)
     return {
-        "documents": sorted([{k: d.get(k) for k in ("doc_id", "kind", "filename", "signed", "signed_at", "autentique_link", "autentique_status")} for d in docs], key=lambda d: LEGAL_KINDS.index(d["kind"]) if d["kind"] in LEGAL_KINDS else 9),
+        "documents": sorted([{k: d.get(k) for k in ("doc_id", "kind", "filename", "signed", "signed_at", "autentique_link", "autentique_status")} for d in docs], key=lambda d: SIGN_KINDS.index(d["kind"]) if d["kind"] in SIGN_KINDS else 9),
         "autentique_available": bool(os.environ.get("AUTENTIQUE_API_TOKEN")),
     }
 
@@ -3441,9 +3510,10 @@ async def sign_legal_docs(req: Request, selfie: UploadFile = File(...), full_nam
     if len(img) < 2000:
         raise HTTPException(status_code=400, detail="selfie_invalida")
     u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
-    docs = await db.documents.find({"user_id": user["user_id"], "kind": {"$in": list(LEGAL_KINDS)}, "generated": True}, {"_id": 0}).to_list(10)
+    docs = await db.documents.find({"user_id": user["user_id"], "kind": {"$in": list(SIGN_KINDS)}, "generated": True}, {"_id": 0}).to_list(20)
     if not docs:
         raise HTTPException(status_code=404, detail="sem_documentos")
+    docs = [d for d in docs if not d.get("signed")] or docs  # documentos novos (ex.: declarações) não obrigam a assinar de novo os já assinados
     sid = f"sig_{uuid.uuid4().hex[:10]}"
     spath = f"{APP_NAME}/uploads/{user['user_id']}/{sid}_selfie.jpg"
     await run_in_threadpool(_put_object_sync, spath, img, selfie.content_type or "image/jpeg")
@@ -3454,9 +3524,11 @@ async def sign_legal_docs(req: Request, selfie: UploadFile = File(...), full_nam
     benefit = BENEFIT_INFO.get((t or {}).get("recommended_benefit") or "", "benefício previdenciário ou assistencial")
     _adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0, "price": 1, "with_lawyer": 1}, sort=[("accepted_at", DESCENDING)]) or {}
     cfg["_price"] = _adh.get("price")
-    texts = {k: (title, paras) for k, title, paras in _legal_texts(u, cfg, benefit, bool(_adh.get("with_lawyer")))}
+    texts = {k: (title, paras) for k, title, paras in _legal_texts(u, cfg, benefit, bool(_adh.get("with_lawyer"))) + _declaration_texts(u, (t or {}).get("recommended_benefit") or "")}
     out = []
     for d in docs:
+        if d["kind"] not in texts:
+            continue
         title, paras = texts[d["kind"]]
         original, _ = await run_in_threadpool(_get_object_sync, d["storage_path"])
         digest = _hashlib.sha256(original).hexdigest()
@@ -3750,7 +3822,7 @@ async def _weekly_digest_once():
                 + (f"<p><strong>Última novidade:</strong> {_esc(last.get('text') or '')}</p>" if last.get("text") else "")
                 + (f"<p><strong>Protocolo:</strong> {_esc(c.get('protocolo') or '')}</p>" if c.get("protocolo") else "")
                 + "<p>Abra o app Aposentei! para ver os detalhes. Nunca pedimos sua senha por e-mail.</p>"
-                  "<p style='font-size:12px;color:#888'>Enviado pelo Aposentei!.</p></td></tr></table>")
+                  "<p style='font-size:12px;color:#888'>Enviado pelo Aposentei!</p></td></tr></table>")
         try:
             await send_email(to=u["email"], subject=f"Aposentei! — {label}", html=html)
         except Exception as e:
@@ -4002,6 +4074,15 @@ async def pending_items(user=Depends(get_user)):
         out.append({"key": "gov", "title": "Login do Meu INSS", "text": "Falta o seu login do Meu INSS (gov.br). Toque para informar.", "route": "/govbr-account"})
     if b == "bpc" and not await db.documents.find_one({"user_id": user["user_id"], "kind": "cadunico"}, {"_id": 1}):
         out.append({"key": "cadunico", "title": "CadÚnico atualizado", "text": "Para o BPC, envie a Folha Resumo do CadÚnico atualizada (pegue no CRAS).", "route": "/documents?kind=cadunico"})
+    if adh:
+        u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "declarations": 1})
+        decl = (u or {}).get("declarations") or {}
+        if any(k not in decl for k in _decl_needed(b)):
+            out.append({"key": "declaracoes", "title": "Declarações para o INSS", "text": "Responda poucas perguntas para gerarmos as declarações que o INSS exige no seu pedido.", "route": "/declarations"})
+        if b == "pensao_morte" and (decl.get("uniao") or {}).get("relacao") != "uniao_estavel" and not await db.documents.find_one({"user_id": user["user_id"], "kind": "certidao_casamento"}, {"_id": 1}):
+            out.append({"key": "certidao_casamento", "title": "Certidão de casamento ou união estável", "text": "Envie a certidão de casamento. Se vivia em união estável, preencha a declaração em “Declarações para o INSS”.", "route": "/documents?kind=certidao_casamento"})
+        if await db.documents.find_one({"user_id": user["user_id"], "kind": {"$in": list(SIGN_KINDS)}, "generated": True, "signed": {"$ne": True}}, {"_id": 1}):
+            out.append({"key": "assinar", "title": "Assinar documentos", "text": "Há documentos do seu pedido esperando a sua assinatura. Toque para ler e assinar.", "route": "/sign"})
     seen = set()
     async for r in db.doc_requests.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).limit(10):
         for i in (await _doc_request_state(r))["items"]:
@@ -4226,7 +4307,8 @@ async def cnis_support_status(user=Depends(get_user)):
         alert["future"] = alert["date"] > datetime.now(TZ).date().isoformat()
         alert["has_adhesion"] = bool(await db.adhesions.find_one({"user_id": user["user_id"], "rescinded_at": None}, {"_id": 1}))
     gov = await db.gov_credentials.find_one({"user_id": user["user_id"]}, {"_id": 0, "login": 1})
-    return {"support": s, "gov_saved": bool(gov), "gov_login": (gov or {}).get("login"), "sexo": await _user_sexo(user["user_id"]), "alert": alert}
+    _sw = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "special_work": 1})
+    return {"support": s, "gov_saved": bool(gov), "gov_login": (gov or {}).get("login"), "sexo": await _user_sexo(user["user_id"]), "alert": alert, "special_work": (_sw or {}).get("special_work")}
 
 
 async def _cnis_mark_paid(payment_id: str):
@@ -4946,7 +5028,7 @@ def _testimonial_page(t: str, user: dict, err: str = "", text: str = "", rating:
 <div class='w'><form method='post' action='/api/depoimento' class='card'><input type='hidden' name='t' value='{_esc(t)}'>
 {err_html}<label>Sua nota</label><div class='stars'>{stars}</div>
 <label for='txt'>Seu depoimento</label><textarea id='txt' name='text' maxlength='600' required minlength='20' placeholder='Ex.: Consegui meu benefício sem sair de casa. A equipe me ajudou em tudo.'>{_esc(text)}</textarea>
-<label class='chk'><input type='checkbox' name='consent' value='1' required> Autorizo publicar este depoimento com o meu nome completo, cidade e benefício na página de divulgação do Aposentei!. Posso pedir para retirar quando quiser.</label>
+<label class='chk'><input type='checkbox' name='consent' value='1' required> Autorizo publicar este depoimento com o meu nome completo, cidade e benefício na página de divulgação do Aposentei! Posso pedir para retirar quando quiser.</label>
 <button class='btn p' type='submit'>Enviar depoimento</button></form></div>""")
 
 
@@ -5089,7 +5171,8 @@ DOC_REQUEST_ITEMS = {"ppp": "PPP (Perfil Profissiográfico Previdenciário)", "c
 
 
 def _ppp_out(o: dict, full: bool = False) -> dict:
-    out = {k: o.get(k) for k in ("ppp_id", "status", "value", "invoice_url", "doc_ids", "files", "created_at", "paid_at", "released_at")}
+    out = {k: o.get(k) for k in ("ppp_id", "status", "value", "invoice_url", "doc_ids", "files", "created_at", "paid_at", "released_at", "lawyer_name", "lawyer_oab")}
+    out["pdf_url"] = f"{PUBLIC_BASE['url'] or ''}/api/ppp/{o['ppp_id']}/parecer.pdf?s={_rsig('ppp', o['ppp_id'])}" if o.get("status") == "liberado" else None
     out["status_label"] = PPP_STATUS.get(o.get("status"), o.get("status"))
     out["parecer"] = o.get("parecer") if (full or o.get("status") == "liberado") else None
     if full:
@@ -5156,8 +5239,52 @@ async def ppp_status(user=Depends(get_user)):
                 if p.get("status") in PAID_STATUSES and await _ppp_mark_paid(o["asaas_payment_id"]):
                     o["status"], o["paid_at"] = "pago", now_utc()
     docs = await db.documents.find({"user_id": user["user_id"], "kind": "ppp"}, {"_id": 0, "doc_id": 1, "filename": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(20)
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "special_work": 1})
     return {"price": float(cfg.get("price_ppp_analysis") or 300), "declaration": DOCS_DECLARATION, "notice": PREVIEW_NOTICE,
-            "orders": [_ppp_out(o) for o in orders], "documents": docs}
+            "orders": [_ppp_out(o) for o in orders], "documents": docs, "special_work": (u or {}).get("special_work")}
+
+
+class SpecialWorkIn(BaseModel):
+    has: bool
+    professions: List[str] = []
+    other: str = Field(default="", max_length=120)
+
+
+@api.post("/special-work")
+async def save_special_work(body: SpecialWorkIn, user=Depends(get_user)):
+    """O CNIS não traz o cargo: o cliente diz se já trabalhou em profissão que pode dar tempo especial (define se oferecemos a análise do PPP)."""
+    sw = {"has": body.has, "professions": [str(x)[:60] for x in body.professions[:12]] if body.has else [], "other": body.other.strip() if body.has else "", "at": now_utc()}
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"special_work": sw}})
+    return sw
+
+
+@api.get("/retirement")
+async def my_retirement(user=Depends(get_user)):
+    """Data provável da aposentadoria (para a contagem regressiva da tela inicial)."""
+    a = await db.retirement_alerts.find_one({"user_id": user["user_id"]}, {"_id": 0, "date": 1, "rule": 1, "prebooked": 1})
+    if not a:
+        return None
+    return {**a, "future": a["date"] > datetime.now(TZ).date().isoformat(), "today": datetime.now(TZ).date().isoformat()}
+
+
+@api.get("/ppp/{ppp_id}/parecer.pdf")
+async def ppp_pdf(ppp_id: str, s: str = ""):
+    """PDF do parecer liberado (link assinado, para baixar e compartilhar)."""
+    if not _hmac.compare_digest(s, _rsig("ppp", ppp_id)):
+        raise HTTPException(status_code=403, detail="forbidden")
+    o = await db.ppp_analyses.find_one({"ppp_id": ppp_id, "status": "liberado"}, {"_id": 0})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "name": 1, "cpf": 1}) or {}
+    cfg = await _get_config()
+    rel = o["released_at"].replace(tzinfo=timezone.utc) if o["released_at"].tzinfo is None else o["released_at"]
+    paras = [f"Cliente: {u.get('name') or '-'} – CPF {_fmt_cpf(u.get('cpf'))}", f"Documento(s) analisado(s): {', '.join(o.get('files') or []) or '-'}",
+             f"Data do parecer: {rel.astimezone(TZ).strftime('%d/%m/%Y')}", ""]
+    paras += [ln.strip() for ln in (o.get("parecer") or "").splitlines() if ln.strip()]
+    paras += ["", "_________________________________________", f"{o.get('lawyer_name') or _empresa(cfg)}" + (f" – {o['lawyer_oab']}" if o.get("lawyer_oab") else ""),
+              "Advogado(a) responsável pela revisão do parecer", f"Emitido pelo aplicativo {_empresa(cfg)}."]
+    pdf = await run_in_threadpool(_render_pdf, "PARECER SOBRE O PPP – PERFIL PROFISSIOGRÁFICO PREVIDENCIÁRIO", paras)
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="parecer-ppp.pdf"'})
 
 
 class PppIn(BaseModel):
@@ -5237,6 +5364,7 @@ async def admin_ppp_redraft(ppp_id: str, admin=Depends(require_admin)):
 
 class PppReleaseIn(BaseModel):
     parecer: str = Field(min_length=50, max_length=20000)
+    lawyer_id: str = ""
 
 
 @api.post("/admin/ppp/{ppp_id}/release")
@@ -5245,8 +5373,12 @@ async def admin_ppp_release(ppp_id: str, body: PppReleaseIn, admin=Depends(requi
     text = body.parecer.strip()
     if PREVIEW_NOTICE not in text:
         text += "\n\n" + PREVIEW_NOTICE
+    lw = await db.lawyers.find_one({"lawyer_id": body.lawyer_id}, {"_id": 0, "name": 1, "oab": 1}) if body.lawyer_id else None
+    if not lw:
+        raise HTTPException(status_code=400, detail="advogado_obrigatorio")
     o = await db.ppp_analyses.find_one_and_update({"ppp_id": ppp_id, "status": "pago"},
-                                                  {"$set": {"status": "liberado", "parecer": text, "released_at": now_utc(), "released_by": admin["email"]}})
+                                                  {"$set": {"status": "liberado", "parecer": text, "released_at": now_utc(), "released_by": admin["email"],
+                                                            "lawyer_id": body.lawyer_id, "lawyer_name": lw.get("name"), "lawyer_oab": lw.get("oab")}})
     if not o:
         raise HTTPException(status_code=400, detail="nao_pago")
     body_txt = "O parecer do seu PPP está pronto. Abra o app e toque na aba PPP para ler."
@@ -5323,6 +5455,72 @@ async def retirement_prebook(user=Depends(get_user)):
                 await send_email(to=cfg["notify_email"], subject=f"Pedido de aposentadoria agendado — {(u or {}).get('name') or ''}",
                                  html=f"<p>{_esc((u or {}).get('name') or 'Cliente')} deixou contratado o pedido de aposentadoria para {when} (regra: {_esc(a.get('rule') or '-')}).</p>")
     return {"date": a["date"], "rule": a.get("rule"), "has_adhesion": bool(adh)}
+
+
+# ---------------------------------------------------------------- Declarações da IN 128 (respostas do cliente → documentos para assinar)
+async def _generate_declarations(user: dict) -> list:
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0}) or user
+    out = []
+    for kind, title, paras in _declaration_texts(u, await _user_benefit(u["user_id"])):
+        pdf = await run_in_threadpool(_render_pdf, title, paras)
+        doc_id = f"doc_{uuid.uuid4().hex[:12]}"
+        res = await run_in_threadpool(_put_object_sync, f"{APP_NAME}/uploads/{u['user_id']}/{doc_id}.pdf", pdf, "application/pdf")
+        # versão anterior não é apagada: fica guardada como substituída (pode estar assinada)
+        await db.documents.update_many({"user_id": u["user_id"], "kind": kind, "generated": True}, {"$set": {"generated": False, "superseded_at": now_utc()}})
+        doc = {"doc_id": doc_id, "user_id": u["user_id"], "kind": kind, "filename": f"{title.capitalize()}.pdf", "storage_path": res["path"], "size": len(pdf),
+               "content_type": "application/pdf", "created_at": now_utc(), "analysis": None, "detected_type": kind, "generated": True}
+        await db.documents.insert_one(dict(doc))
+        asyncio.create_task(_drive_save_document(u, dict(doc), pdf))
+        out.append({"doc_id": doc_id, "kind": kind, "filename": doc["filename"]})
+    return out
+
+
+class DeclOutroRegime(BaseModel):
+    recebe: bool
+    detalhe: str = Field(default="", max_length=200)
+
+
+class DeclRural(BaseModel):
+    periodos: str = Field(min_length=4, max_length=300)
+    local: str = Field(min_length=3, max_length=200)
+    condicao: str = Field(min_length=3, max_length=60)
+    grupo: str = Field(default="", max_length=300)
+
+
+class DeclUniao(BaseModel):
+    falecido: str = Field(min_length=5, max_length=120)
+    relacao: str = Field(pattern="^(casamento|uniao_estavel)$")
+    desde: str = Field(min_length=4, max_length=20)
+    dependentes: str = Field(default="", max_length=400)
+
+
+class DeclarationsIn(BaseModel):
+    outro_regime: Optional[DeclOutroRegime] = None
+    rural: Optional[DeclRural] = None
+    uniao: Optional[DeclUniao] = None
+
+
+@api.get("/declarations")
+async def get_declarations(user=Depends(get_user)):
+    b = await _user_benefit(user["user_id"])
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "declarations": 1})
+    d = (u or {}).get("declarations") or {}
+    needed = _decl_needed(b)
+    return {"benefit": b, "benefit_name": BENEFIT_INFO.get(b, ""), "needed": needed, "answers": d, "complete": all(k in d for k in needed)}
+
+
+@api.post("/declarations")
+async def save_declarations(body: DeclarationsIn, user=Depends(get_user)):
+    """Guarda as respostas e emite as declarações exigidas para o pedido; o cliente assina em seguida."""
+    needed = _decl_needed(await _user_benefit(user["user_id"]))
+    data = body.model_dump(exclude_none=True)
+    missing = [k for k in needed if k not in data]
+    if missing:
+        raise HTTPException(status_code=400, detail="faltam_respostas")
+    if "outro_regime" in data and data["outro_regime"]["recebe"] and len(data["outro_regime"]["detalhe"].strip()) < 3:
+        raise HTTPException(status_code=400, detail="detalhe_obrigatorio")
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"declarations": {**{k: data[k] for k in needed}, "at": now_utc()}}})
+    return {"documents": await _generate_declarations(user)}
 
 
 app.include_router(api)

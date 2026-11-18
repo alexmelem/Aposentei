@@ -15,7 +15,7 @@ import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { useAuth } from "@/src/utils/auth";
 
-const NAMES: Record<string, string> = { procuracao: "Procuração", termo_representacao: "Termo de Representação", declaracao: "Declaração de contratação", autorizacao_desconto: "Autorização de débito (PrevSempre)", contrato_adesao: "Contrato de adesão (Termos Gerais)" };
+const NAMES: Record<string, string> = { procuracao: "Procuração", termo_representacao: "Termo de Representação", declaracao: "Declaração de contratação", autorizacao_desconto: "Autorização de débito (PrevSempre)", contrato_adesao: "Contrato de adesão (Termos Gerais)", termo_responsabilidade: "Termo de responsabilidade", declaracao_outro_regime: "Declaração de benefício em outro regime", autodeclaracao_rural: "Autodeclaração do segurado especial rural", declaracao_uniao_dependentes: "Declaração de casamento/união estável e dependentes" };
 
 export default function Sign() {
   const insets = useSafeAreaInsets();

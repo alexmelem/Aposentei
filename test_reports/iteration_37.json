@@ -1,0 +1,29 @@
+{
+  "summary": "Iteration 37 testing complete. Backend: 19/19 pytest PASSED covering (1) POST /api/admin/ppp/{id}/release validation: 400 advogado_obrigatorio when lawyer_id omitted OR nonexistent; with a valid lawyer_id from GET /api/admin/lawyers it succeeds, writes lawyer_name/lawyer_oab/lawyer_id in Mongo, exposes pdf_url + lawyer_name + lawyer_oab in GET /api/ppp; (2) GET /api/ppp/{id}/parecer.pdf?s=<sig> returns 200 application/pdf starting with %PDF, pypdf extracts text containing lawyer name, OAB, client name and 'análise prévia'; wrong signature -> 403; (3) POST /api/special-work saves users.special_work, reflected in /api/ppp.special_work AND /api/cnis/support.special_work; has=false clears professions/other; (4) GET /api/retirement returns null without alert; with retirement_alerts future date returns {date, rule, future:true, today}; (5) GET /api/declarations returns 'needed' per benefício (pensao_morte=outro_regime+uniao; aposentadoria_rural=outro_regime+rural; auxilio_doenca=[]); POST /api/declarations returns 400 faltam_respostas / 400 detalhe_obrigatorio / 422 invalid relacao; success writes termo_responsabilidade + applicable declarations; PDF of declaracao_uniao_dependentes contains 'era casado(a)' for casamento and 'união estável' + no 'certidão de casamento atualizada' for uniao_estavel; /api/legal-docs/status lists the new kinds; (6) /api/pending for user with_lawyer=False+accepted adhesion: 'declaracoes' + 'certidao_casamento' present for pensao_morte; after answering with uniao_estavel both disappear; user without adhesion sees none of those keys; (7) Rename verified: /api/conheca, /api/privacidade, /api/excluir-conta have no 'INSS Fácil' and no 'Aposentei!.' double-period. Generated _legal_texts (contract + procuração) contain no 'INSS Fácil'. Frontend (Expo web, 390x844) validated: Login logo 'Aposentei!' and no 'INSS Fácil'; Maria Teste Home shows home-countdown with '27 meses e 25 dias' (home-countdown-value) and tap navigates to /cnis; home-pending-declaracoes + home-pending-assinar visible. PPP tab for Maria (special_work=sim, parecer liberado): ppp-price + ppp-guide + ppp-pdf-* + ppp-share-* buttons visible (no ppp-special-question). For a NEW signup user: ppp-special-question shown (no ppp-price/ppp-form); NO -> ppp-not-needed with ppp-reanswer (reopens question); YES without profession + ppp-special-confirm -> ppp-special-error; after picking ppp-special-job-0 + confirm -> ppp-price + ppp-form (ppp-upload, ppp-declare, ppp-order) + ppp-change-answer; tapping ppp-order without file shows ppp-error 'Envie o seu PPP antes de pedir a análise.' (no real Asaas charge attempted). /declarations for Maria (invalidez) shows only decl-outro-regime (no decl-uniao / decl-rural). /sign shows sign-doc-procuracao (termo_responsabilidade appears only after /declarations is saved). /documents has doc-kind-certidao_casamento. Admin client card for a fresh TEST user with ppp 'pago' inserted in Mongo shows 4 admin-ppp-lawyer-* chips, 'Dr. Carlos Mendes · OAB/RJ 234.567' first; admin-ppp-release aria-disabled=true when text is short or no lawyer picked; becomes enabled only with text >=50 chars AND a lawyer chip selected (we did NOT click release to avoid state change). NO successful POST /api/ppp and NO POST /api/cnis/support were called. Inserted test ppp_analyses rows (status 'pago'/'liberado') were marked 'cancelado' at the end.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration37_ppp_declarations_rename.py",
+    "/app/test_reports/pytest/pytest_iter37.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py is ~5600 lines; splitting by domain (ppp, declarations, admin_ppp) would help maintainability — not blocking.",
+    "/api/ppp/{id}/parecer.pdf relies on HMAC via query string 's='; good. Confirmed 403 on wrong signature.",
+    "admin_ppp_release correctly requires a valid lawyer_id in the DB (returns 400 advogado_obrigatorio for both missing and unknown ids)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration37_ppp_declarations_rename.py (created)"
+  ],
+  "success_rate": {"backend": "100% (19/19)", "frontend": "100% (smoke flows verified)"},
+  "seed_data_creation": "Created ~16 TEST_iter37_* / TEST_ui37_* / TEST_uiadm_* users via /api/auth/signup with cpf seeded via Mongo (52998224725). Inserted ppp_analyses documents directly in Mongo with ppp_id prefix 'ppp_test_' (status 'pago') for release/PDF testing; one was released and shows status 'liberado' (lawyer_id lw_carlos_mendes). All inserted ppp_analyses for TEST_* users set to status 'cancelado' at teardown (no deletions). Inserted a short-lived retirement_alerts {2029-03-15, Pontos} for one TEST user and deleted it on teardown. Did NOT touch Maria Teste (teste@inssfacil.com) data, did NOT POST /api/ppp (production Asaas), did NOT POST /api/cnis/support.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Iteration 37 acceptance criteria fully pass. Note for release testing: must send lawyer_id from GET /api/admin/lawyers (seeded: lw_ana_silva, lw_carlos_mendes, lw_mariana_costa, lw_roberto_alves). To check parecer PDF content: pdf_url is '/api/ppp/{ppp_id}/parecer.pdf?s=<HMAC>' and prepend EXPO_PUBLIC_BACKEND_URL when relative. For user flows, sign up new users (TEST_* / @example.com) and seed CPF via Mongo to avoid real-CPF frontend validation. Never POST /api/ppp (Asaas is PRODUCTION).",
+  "rca_of_issue": "n/a - no bugs found"
+}

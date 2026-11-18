@@ -25,6 +25,7 @@ const KINDS = [
   { key: "cnis", label: "CNIS (extrato INSS)" },
   { key: "ppp", label: "PPP (da empresa)" },
   { key: "contrato_trabalho", label: "Contrato de trabalho (prefeitura, órgão público)" },
+  { key: "certidao_casamento", label: "Certidão de casamento" },
   { key: "comprovante", label: "Comprovante" },
   { key: "cadunico", label: "CadÚnico (Folha Resumo)" },
   { key: "outros", label: "Outro" },

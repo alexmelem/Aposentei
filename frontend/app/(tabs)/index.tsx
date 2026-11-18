@@ -27,10 +27,12 @@ export default function Home() {
   const [refreshing, setRefreshing] = useState(false);
   const [story, setStory] = useState<string | null>(null);
   const [pending, setPending] = useState<{ key: string; title: string; text: string; route: string }[]>([]);
+  const [retire, setRetire] = useState<{ date: string; rule?: string; future: boolean; today: string; prebooked?: boolean } | null>(null);
 
   const load = useCallback(async () => {
     setRefreshing(true);
     try {
+      api<any>("/retirement").then(setRetire).catch(() => {});
       api<any>("/testimonial").then((r) => setStory(r.eligible ? (r.testimonial?.status || "novo") : null)).catch(() => {});
       const [t, a, d, ap, g] = await Promise.all([
         api<TriageOut | null>("/triage/latest").catch(() => null),
@@ -62,6 +64,18 @@ export default function Home() {
         </View>
 
         <AnalysisBubble hasTriage={!!triage} />
+
+        {retire?.future ? (
+          <Pressable testID="home-countdown" style={styles.countdown} onPress={() => router.push("/cnis")} accessibilityRole="button">
+            <MaterialCommunityIcons name="calendar-clock" size={40} color={colors.accent} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.countLabel}>Falta para a sua aposentadoria</Text>
+              <Text style={styles.countValue} testID="home-countdown-value">{countdown(retire.today, retire.date)}</Text>
+              <Text style={styles.countSub}>Data provável: {retire.date.split("-").reverse().join("/")}{retire.prebooked ? " · pedido já contratado" : ""}. Previsão sujeita à documentação.</Text>
+            </View>
+            <MaterialCommunityIcons name="chevron-right" size={28} color={colors.onBrandSecondary} />
+          </Pressable>
+        ) : null}
 
         {pending.map((it) => (
           <Pressable key={it.key} testID={`home-pending-${it.key}`} style={styles.pending} onPress={() => router.push(it.route as any)} accessibilityRole="button">
@@ -161,6 +175,18 @@ export default function Home() {
   );
 }
 
+/** "27 meses e 12 dias" entre duas datas ISO (aaaa-mm-dd). */
+function countdown(from: string, to: string) {
+  const [y1, m1, d1] = from.split("-").map(Number);
+  const [y2, m2, d2] = to.split("-").map(Number);
+  let months = (y2 - y1) * 12 + (m2 - m1);
+  let days = d2 - d1;
+  if (days < 0) { months -= 1; days += new Date(y2, m2 - 1, 0).getDate(); }
+  const mm = months > 0 ? `${months} ${months === 1 ? "mês" : "meses"}` : "";
+  const dd = `${days} ${days === 1 ? "dia" : "dias"}`;
+  return mm ? `${mm} e ${dd}` : dd;
+}
+
 function Step({ n, label, done, active }: { n: number; label: string; done: boolean; active: boolean }) {
   return (
     <View style={styles.stepRow}>
@@ -188,6 +214,10 @@ function ActionCard({ title, subtitle, icon, color, onPress, testID }: { title: 
 }
 
 const styles = StyleSheet.create({
+  countdown: { flexDirection: "row", gap: spacing.md, alignItems: "center", padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.brandSecondary },
+  countLabel: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onBrandSecondary },
+  countValue: { fontSize: fontSize.xl, fontWeight: "900", color: colors.accent },
+  countSub: { fontSize: fontSize.sm, color: colors.onBrandSecondary, lineHeight: 22 },
   root: { flex: 1, backgroundColor: colors.surface },
   scroll: { paddingHorizontal: spacing.md, gap: spacing.md },
   header: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginBottom: spacing.sm },

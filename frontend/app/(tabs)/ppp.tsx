@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
@@ -11,8 +11,9 @@ import { PreviewNotice, DOCS_DECLARATION } from "@/src/components/PreviewNotice"
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
+import { SpecialWorkQuestion, SpecialWork } from "@/src/components/SpecialWorkQuestion";
 
-type Order = { ppp_id: string; status: "aguardando_pagamento" | "pago" | "liberado"; status_label: string; value: number; invoice_url?: string | null; files?: string[]; created_at: string; released_at?: string | null; parecer?: string | null };
+type Order = { ppp_id: string; status: "aguardando_pagamento" | "pago" | "liberado"; status_label: string; value: number; invoice_url?: string | null; files?: string[]; created_at: string; released_at?: string | null; parecer?: string | null; pdf_url?: string | null; lawyer_name?: string | null; lawyer_oab?: string | null };
 type PppDoc = { doc_id: string; filename: string; created_at: string };
 
 const ERR: Record<string, string> = {
@@ -20,13 +21,22 @@ const ERR: Record<string, string> = {
   ppp_obrigatorio: "Envie o seu PPP antes de pedir a análise.",
   declaracao_obrigatoria: "Marque a declaração para continuar.",
 };
+const GUIDE = [
+  { t: "Peça no RH da empresa", d: "Ligue, mande e-mail ou vá ao setor de Recursos Humanos (ou Departamento Pessoal) de cada empresa onde trabalhou com risco e peça o seu PPP. A empresa é obrigada a entregar, sem cobrar nada." },
+  { t: "Trabalhou depois de 2023?", d: "Para períodos a partir de janeiro de 2023 o PPP é eletrônico: entre no Meu INSS, procure por “PPP Eletrônico” e baixe o PDF." },
+  { t: "A empresa fechou?", d: "Procure o sindicato da sua categoria, o antigo dono, o contador ou o administrador da falência. Guarde também carteira de trabalho, holerites e laudos que tiver." },
+  { t: "Confira antes de enviar", d: "O PPP precisa ter seu nome, os períodos, a função, os riscos (barulho, calor, químicos), o nome do responsável técnico e a assinatura da empresa." },
+  { t: "Envie aqui", d: "Mande o PDF ou uma foto bem nítida de todas as páginas. Você pode pedir a análise quando quiser." },
+];
 const brl = (v: number) => Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 /** Aba "Análise PPP": o cliente envia o PPP, paga (boleto, PIX ou cartão) e recebe um parecer revisado por advogado. */
 export default function Ppp() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const [data, setData] = useState<{ price: number; orders: Order[]; documents: PppDoc[] } | null>(null);
+  const [data, setData] = useState<{ price: number; orders: Order[]; documents: PppDoc[]; special_work?: SpecialWork | null } | null>(null);
+  const [editSw, setEditSw] = useState(false);
+  const [guide, setGuide] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [declared, setDeclared] = useState(false);
   const [busy, setBusy] = useState<"up" | "order" | "load" | null>(null);
@@ -35,7 +45,11 @@ export default function Ppp() {
 
   const load = useCallback(async () => {
     setBusy((b) => b ?? "load");
-    try { setData(await api<any>("/ppp")); } catch { setErr("Não foi possível carregar. Puxe a tela para baixo para tentar de novo."); }
+    try {
+      const r = await api<any>("/ppp");
+      r.orders = r.orders.map((o: Order) => ({ ...o, pdf_url: o.pdf_url?.startsWith("/") ? `${API_URL}${o.pdf_url}` : o.pdf_url }));
+      setData(r);
+    } catch { setErr("Não foi possível carregar. Puxe a tela para baixo para tentar de novo."); }
     finally { setBusy((b) => (b === "load" ? null : b)); }
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -43,7 +57,19 @@ export default function Ppp() {
   const price = brl(data?.price ?? 300);
   const open = data?.orders.find((o) => o.status !== "liberado");
   const released = (data?.orders || []).filter((o) => o.status === "liberado");
-  const showForm = !!data && !open && (released.length === 0 || again);
+  const sw = data?.special_work;
+  const eligible = !!sw?.has || (data?.orders.length ?? 0) > 0; // só oferece a análise a quem informou trabalho com risco (ou já pediu antes)
+  const asking = !!data && (!sw || editSw);
+  const showForm = !!data && !asking && eligible && !open && (released.length === 0 || again);
+  const saveSw = async (v: SpecialWork) => {
+    setErr(null);
+    try { await api("/special-work", { method: "POST", body: JSON.stringify(v) }); setEditSw(false); await load(); }
+    catch { setErr("Não foi possível salvar a resposta. Tente de novo."); }
+  };
+  const sharePdf = async (o: Order) => {
+    if (!o.pdf_url) return;
+    try { await Share.share({ message: `Parecer do meu PPP — Aposentei!\n${o.pdf_url}` }); } catch {}
+  };
 
   const upload = async () => {
     setErr(null);
@@ -85,6 +111,35 @@ export default function Ppp() {
         <Text style={styles.title}>Análise do PPP</Text>
         <Text style={styles.lead}>O PPP é o documento que a empresa entrega mostrando se você trabalhou com barulho, calor, produtos químicos ou outros riscos. Com ele, esse tempo pode valer mais para a sua aposentadoria.</Text>
 
+        <Pressable testID="ppp-guide-toggle" onPress={() => setGuide(!guide)} style={styles.guideHead} accessibilityRole="button" accessibilityState={{ expanded: guide }}>
+          <MaterialCommunityIcons name="map-marker-path" size={28} color={colors.brandPrimary} />
+          <Text style={[styles.h, { flex: 1 }]}>Como conseguir o seu PPP</Text>
+          <MaterialCommunityIcons name={guide ? "chevron-up" : "chevron-down"} size={30} color={colors.muted} />
+        </Pressable>
+        {guide ? (
+          <View style={styles.card} testID="ppp-guide">
+            {GUIDE.map((g, i) => (
+              <View key={i} style={styles.step}>
+                <View style={styles.num}><Text style={styles.numT}>{i + 1}</Text></View>
+                <View style={{ flex: 1 }}><Text style={styles.stepT}>{g.t}</Text><Text style={styles.t}>{g.d}</Text></View>
+              </View>
+            ))}
+            <PrimaryButton testID="ppp-open-meuinss" title="Abrir Meu INSS (PPP eletrônico)" variant="outline" onPress={() => Linking.openURL("https://meu.inss.gov.br")} />
+          </View>
+        ) : null}
+
+        {asking ? <SpecialWorkQuestion testID="ppp-special" initial={sw} onDone={saveSw} /> : null}
+
+        {!asking && !eligible ? (
+          <View style={styles.card} testID="ppp-not-needed">
+            <MaterialCommunityIcons name="check-circle-outline" size={36} color={colors.success} />
+            <Text style={styles.h}>Você não precisa do PPP agora</Text>
+            <Text style={styles.t}>Você informou que não trabalhou com risco à saúde. Nesse caso, a análise do PPP não muda a sua aposentadoria.</Text>
+            <PrimaryButton testID="ppp-reanswer" title="Lembrei de um trabalho com risco" variant="outline" onPress={() => setEditSw(true)} />
+          </View>
+        ) : null}
+
+        {!asking && eligible ? (<>
         <View style={styles.price} testID="ppp-price">
           <MaterialCommunityIcons name="file-certificate" size={40} color={colors.onBrandPrimary} />
           <View style={{ flex: 1 }}>
@@ -92,6 +147,13 @@ export default function Ppp() {
             <Text style={styles.priceS}>Revisado por advogado. Pague por boleto, PIX ou cartão.</Text>
           </View>
         </View>
+
+        {sw?.has && !open ? (
+          <Pressable testID="ppp-change-answer" onPress={() => setEditSw(true)} style={styles.link} accessibilityRole="button">
+            <Text style={styles.linkT}>Mudar minha resposta sobre o trabalho</Text>
+          </Pressable>
+        ) : null}
+        </>) : null}
 
         {!data && busy === "load" ? <ActivityIndicator size="large" color={colors.brandPrimary} /> : null}
 
@@ -152,10 +214,17 @@ export default function Ppp() {
             <Text style={styles.h}>Parecer do seu PPP</Text>
             {o.released_at ? <Text style={styles.fine}>Liberado em {new Date(o.released_at).toLocaleDateString("pt-BR")}</Text> : null}
             <Text style={styles.t} selectable>{o.parecer}</Text>
+            {o.lawyer_name ? <Text style={styles.fine} testID={`ppp-lawyer-${o.ppp_id}`}>Revisado por {o.lawyer_name}{o.lawyer_oab ? ` — ${o.lawyer_oab}` : ""}</Text> : null}
             {o.parecer ? <ListenButton text={o.parecer} testID={`ppp-listen-${o.ppp_id}`} /> : null}
+            {o.pdf_url ? (
+              <>
+                <PrimaryButton testID={`ppp-pdf-${o.ppp_id}`} title="Baixar parecer em PDF" onPress={() => Linking.openURL(o.pdf_url!)} icon={<MaterialCommunityIcons name="file-pdf-box" size={26} color={colors.onBrandPrimary} />} />
+                <PrimaryButton testID={`ppp-share-${o.ppp_id}`} title="Compartilhar parecer" variant="outline" onPress={() => sharePdf(o)} icon={<MaterialCommunityIcons name="share-variant" size={24} color={colors.brandPrimary} />} />
+              </>
+            ) : null}
           </View>
         ))}
-        {released.length > 0 && !open && !again ? (
+        {released.length > 0 && !open && !again && !asking ? (
           <PrimaryButton testID="ppp-new" title={`Pedir análise de outro PPP (${price})`} variant="outline" onPress={() => setAgain(true)} />
         ) : null}
 
@@ -175,8 +244,13 @@ const styles = StyleSheet.create({
   priceS: { fontSize: fontSize.sm, color: colors.onBrandPrimary, lineHeight: 22 },
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
-  t: { flex: 1, fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
+  t: { flexShrink: 1, fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
   check: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start", minHeight: 48 },
+  guideHead: { flexDirection: "row", gap: spacing.sm, alignItems: "center", minHeight: 56, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },
+  step: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start" },
+  num: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  numT: { color: colors.onBrandPrimary, fontWeight: "800" },
+  stepT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   link: { minHeight: 48, justifyContent: "center", alignItems: "center" },
   linkT: { color: colors.brandPrimary, fontWeight: "800", fontSize: fontSize.base, textDecorationLine: "underline" },
   warn: { fontSize: fontSize.base, color: colors.warning, fontWeight: "700", lineHeight: 26 },

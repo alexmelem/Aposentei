@@ -222,3 +222,10 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Data provável: CNIS mostra cartão com a data (retirement_alerts) quando futura; POST /api/retirement/prebook reserva o pedido; adesão guarda scheduled_for; contrato ganha "PEDIDO AGENDADO"; tarefa de protocolo mostra a data; no dia o cliente é avisado.
 - Aviso "não somos órgão do governo" sem a frase do Meu INSS gratuito.
 - ATENÇÃO: o Asaas do preview aponta para PRODUÇÃO — POST /api/ppp cria cobrança real. A baixa manual do admin cancela a cobrança no Asaas.
+
+## Iteração 37 — Ícone, PDF do parecer, contagem regressiva, pergunta de tempo especial, declarações IN 128
+- Ícone/splash/adaptive/favicon novos com a marca "Aposentei!" (gerados por PIL; adaptive bg #1F5FD6). Landing: inicio.jpg corrigido; pontuação "Aposentei!." removida.
+- Parecer PPP: liberação exige lawyer_id (nome + OAB gravados); GET /api/ppp/{id}/parecer.pdf?s=assinatura (link assinado) → botões Baixar/Compartilhar no app.
+- GET /api/retirement → cartão "Falta para a sua aposentadoria: X meses e Y dias" na Home (home-countdown).
+- Tempo especial: POST /api/special-work {has, professions, other} (users.special_work). CNIS: uma pergunta Sim/Não + profissões + (só se >1 vínculo) em qual trabalho; não pede mais função por vínculo. Aba PPP só oferece a análise se has=true (ou se já houver pedido); guia "Como conseguir o seu PPP"; resposta pode ser mudada a qualquer momento.
+- Declarações IN 128 (/declarations + GET/POST /api/declarations; users.declarations): termo_responsabilidade (todos), declaracao_outro_regime (aposentadorias e pensão), autodeclaracao_rural (rural), declaracao_uniao_dependentes (pensão). Entram em SIGN_KINDS; /legal-docs/sign assina só os não assinados; versões antigas ficam como substituídas (sem apagar). Pendências na Home: declaracoes, assinar, certidao_casamento (pensão por morte; dispensada se declarou união estável).

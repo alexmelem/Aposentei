@@ -19,7 +19,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#FFFFFF"
+        "backgroundColor": "#1F5FD6"
       },
       "package": "com.emergent.inssfacil.tzyj0l",
       "permissions": [

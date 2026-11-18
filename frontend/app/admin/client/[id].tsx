@@ -33,6 +33,9 @@ export default function AdminClient() {
   const [contest, setContest] = useState("");
   const [pppText, setPppText] = useState("");
   const [pppConfirm, setPppConfirm] = useState(false);
+  const [lawyers, setLawyers] = useState<any[]>([]);
+  const [pppLawyer, setPppLawyer] = useState("");
+  useFocusEffect(useCallback(() => { api<any[]>("/admin/lawyers").then(setLawyers).catch(() => {}); }, []));
   const [reqItems, setReqItems] = useState<string[]>(["ppp", "contrato_trabalho"]);
   const [reqNote, setReqNote] = useState("");
   const [retro, setRetro] = useState("");
@@ -99,7 +102,7 @@ export default function AdminClient() {
       if (r?.draft) setPppText(r.draft);
       if (path === "release") setPppText("");
       setMsg({ ok: true, text: okText }); await load();
-    } catch (e: any) { setMsg({ ok: false, text: ({ nao_pago: "Este pedido não está pago.", ia_indisponivel: "A IA não conseguiu ler o PPP agora. Tente de novo ou escreva o parecer.", nao_esta_aguardando_pagamento: "Este pedido já não está aguardando pagamento." } as any)[e.message] || "O parecer precisa ter pelo menos 50 letras." }); }
+    } catch (e: any) { setMsg({ ok: false, text: ({ nao_pago: "Este pedido não está pago.", ia_indisponivel: "A IA não conseguiu ler o PPP agora. Tente de novo ou escreva o parecer.", nao_esta_aguardando_pagamento: "Este pedido já não está aguardando pagamento.", advogado_obrigatorio: "Escolha o advogado que revisou o parecer." } as any)[e.message] || "O parecer precisa ter pelo menos 50 letras." }); }
     finally { setBusy(false); setPppConfirm(false); }
   };
   const requestDocs = async () => {
@@ -245,10 +248,23 @@ export default function AdminClient() {
                   <Text style={styles.muted}>{d.ppp[0].draft ? "Rascunho escrito pela IA. Leia o PPP, corrija o texto e só então libere: o cliente recebe exatamente o que estiver abaixo." : d.ppp[0].draft_error ? "A IA não conseguiu ler o PPP. Gere de novo ou escreva o parecer." : "A IA ainda está preparando o rascunho. Toque em “Gerar rascunho com IA” ou escreva o parecer."}</Text>
                   <TextInput testID="admin-ppp-text" style={[styles.input, { minHeight: 260, textAlignVertical: "top", paddingTop: 8 }]} multiline value={pppText} onChangeText={setPppText} placeholder="Texto do parecer" placeholderTextColor={colors.muted} />
                   <PrimaryButton testID="admin-ppp-redraft" title="Gerar rascunho com IA" variant="outline" loading={busy} onPress={() => pppAct("draft", null, "Rascunho gerado. Revise antes de liberar.")} />
-                  <PrimaryButton testID="admin-ppp-release" title="Liberar parecer para o cliente" loading={busy} disabled={pppText.trim().length < 50} onPress={() => pppAct("release", { parecer: pppText }, "Parecer liberado. Cliente avisado no app e por e-mail.")} />
+                  <Text style={styles.line}>Advogado que revisou (sai no PDF do parecer):</Text>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                    {lawyers.map((l) => (
+                      <Pressable key={l.lawyer_id} testID={`admin-ppp-lawyer-${l.lawyer_id}`} onPress={() => setPppLawyer(l.lawyer_id)} style={[styles.chip, pppLawyer === l.lawyer_id && styles.chipOn]}>
+                        <Text style={[styles.chipText, pppLawyer === l.lawyer_id && { color: colors.onBrandPrimary }]}>{l.name}{l.oab ? ` · ${l.oab}` : ""}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  {lawyers.length === 0 ? <Text style={styles.muted}>Cadastre um advogado na aba Advogados para liberar o parecer.</Text> : null}
+                  <PrimaryButton testID="admin-ppp-release" title="Liberar parecer para o cliente" loading={busy} disabled={pppText.trim().length < 50 || !pppLawyer} onPress={() => pppAct("release", { parecer: pppText, lawyer_id: pppLawyer }, "Parecer liberado. Cliente avisado no app e por e-mail.")} />
                 </>
               ) : null}
-              {d.ppp[0].status === "liberado" ? <Text style={styles.line} selectable testID="admin-ppp-parecer">{d.ppp[0].parecer}</Text> : null}
+              {d.ppp[0].status === "liberado" ? (<>
+                <Text style={styles.muted}>Revisado por {d.ppp[0].lawyer_name || "—"}{d.ppp[0].lawyer_oab ? ` · ${d.ppp[0].lawyer_oab}` : ""}</Text>
+                {d.ppp[0].pdf_url ? <PrimaryButton testID="admin-ppp-pdf" title="Abrir PDF do parecer" variant="outline" onPress={() => Linking.openURL(d.ppp[0].pdf_url.startsWith("/") ? `${API_URL}${d.ppp[0].pdf_url}` : d.ppp[0].pdf_url)} /> : null}
+                <Text style={styles.line} selectable testID="admin-ppp-parecer">{d.ppp[0].parecer}</Text>
+              </>) : null}
             </View>
           ) : null}
 
