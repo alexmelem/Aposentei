@@ -46,10 +46,13 @@ const waDigits = (phone?: string | null) => {
   const d = (phone || "").replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
   return d.length === 10 || d.length === 11 ? `55${d}` : "";
 };
-const signMessage = (item: any) =>
-  `Olá, ${(item.name || "").split(" ")[0] || "tudo bem"}! Aqui é da equipe Aposentei! ` +
-  `${item.count === 1 ? "Falta 1 documento do seu pedido esperando" : `Faltam ${item.count} documentos do seu pedido esperando`} a sua assinatura. ` +
-  "Sem a assinatura não conseguimos apresentar o pedido ao INSS. Abra o app, toque em “Meu pedido” e depois em “Assinar os documentos”. É só tirar uma selfie e confirmar, leva 2 minutos. Se precisar de ajuda, é só responder aqui.";
+const signMessage = (item: any) => {
+  const docs: string[] = item.documents || [];
+  return `Olá, ${(item.name || "").split(" ")[0] || "tudo bem"}! Aqui é da equipe Aposentei! ` +
+    `${docs.length === 1 ? "Falta 1 documento do seu pedido esperando" : `Faltam ${docs.length} documentos do seu pedido esperando`} a sua assinatura:\n` +
+    docs.map((d) => `• ${d}`).join("\n") +
+    "\n\nSem a assinatura não conseguimos apresentar o pedido ao INSS. Abra o app, toque em “Meu pedido” e depois em “Assinar os documentos”. É só tirar uma selfie e confirmar, leva 2 minutos. Se precisar de ajuda, é só responder aqui.";
+};
 
 export default function AdminHome() {
   const insets = useSafeAreaInsets();
