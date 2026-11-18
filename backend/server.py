@@ -2224,8 +2224,9 @@ QUIZ_PROMPT = (
     "Responda SOMENTE com JSON válido, sem markdown, em um destes formatos:\n"
     '{"tipo":"pergunta","texto":"...","ajuda":"explicação curta opcional"}\n'
     '{"tipo":"foto","texto":"Tire uma foto do seu ...","documento":"laudo|rg|cpf|ctps|cnis|comprovante|outros"}\n'
-    '{"tipo":"resultado","benefit_key":"...","benefit_name":"...","elegivel":true,"explicacao":"2 ou 3 frases simples","documentos":["..."],"proximos_passos":["..."]}\n'
-    'Use "elegivel":false quando a pessoa ainda NÃO cumpre os requisitos do benefício citado.'
+    '{"tipo":"resultado","benefit_key":"...","benefit_name":"...","elegivel":true,"ja_trabalhou":true,"explicacao":"2 ou 3 frases simples","documentos":["..."],"proximos_passos":["..."]}\n'
+    'Use "elegivel":false quando a pessoa ainda NÃO cumpre os requisitos do benefício citado. '
+    'Use "ja_trabalhou":true se a pessoa disse que já trabalhou com carteira assinada ou já contribuiu/pagou o INSS alguma vez; false se disse que nunca; se ainda não souber, pergunte antes do resultado.'
 )
 
 
@@ -2322,7 +2323,7 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)):
         _emit_bg("quiz.result", {"user_id": user["user_id"], "benefit_key": step.get("benefit_key"), "benefit_name": step.get("benefit_name")})
         key = step.get("benefit_key") if step.get("benefit_key") in BENEFIT_INFO and step.get("elegivel") is not False else None
         await db.triages.insert_one({
-            "triage_id": f"tri_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], "answers": {"quiz_id": quiz_id},
+            "triage_id": f"tri_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], "answers": {"quiz_id": quiz_id, "trabalhou_com_carteira": step.get("ja_trabalhou") is True},
             "qa": history, "recommended_benefit": key, "ai_explanation": step.get("explicacao"), "ai_result": step, "created_at": now_utc(),
         })
     return {"quiz_id": quiz_id, "step": step, "count": len(history)}
@@ -4082,6 +4083,17 @@ async def benefit_docs(user=Depends(get_user)):
     return {"benefit": b, "benefit_name": BENEFIT_INFO.get(b, ""), "documents": BENEFIT_DOCS.get(b, DEFAULT_DOCS)}
 
 
+async def _worked(user_id: str) -> bool:
+    """Cliente disse na análise que já trabalhou com carteira ou contribuiu para o INSS."""
+    t = await db.triages.find_one({"user_id": user_id}, {"_id": 0, "answers": 1}, sort=[("created_at", DESCENDING)])
+    a = (t or {}).get("answers") or {}
+    return bool(a.get("trabalhou_com_carteira")) or (a.get("anos_contribuicao") or 0) > 0
+
+
+async def _needs_cnis(user_id: str) -> bool:
+    return await _worked(user_id) and not await db.documents.find_one({"user_id": user_id, "kind": "cnis"}, {"_id": 1})
+
+
 @api.get("/pending")
 async def pending_items(user=Depends(get_user)):
     """Pendências do cliente para mostrar na tela inicial."""
@@ -4091,6 +4103,8 @@ async def pending_items(user=Depends(get_user)):
     out = []
     if (adh or b == "bpc") and not gov:
         out.append({"key": "gov", "title": "Login do Meu INSS", "text": "Falta o seu login do Meu INSS (gov.br). Toque para informar.", "route": "/govbr-account"})
+    if await _needs_cnis(user["user_id"]):
+        out.append({"key": "cnis", "title": "Anexar o CNIS", "text": "Você informou que já trabalhou ou contribuiu. Envie o seu CNIS (extrato do INSS) para conferirmos o seu tempo.", "route": "/cnis"})
     if b == "bpc" and not await db.documents.find_one({"user_id": user["user_id"], "kind": "cadunico"}, {"_id": 1}):
         out.append({"key": "cadunico", "title": "CadÚnico atualizado", "text": "Para o BPC, envie a Folha Resumo do CadÚnico atualizada (pegue no CRAS).", "route": "/documents?kind=cadunico"})
     if adh:
@@ -5654,6 +5668,8 @@ async def my_checklist(user=Depends(get_user)):
 
     add("triagem", "Responder as perguntas", triage, "Perguntas de Sim ou Não para descobrir o seu pedido.", "/(onboarding)/quiz")
     add("contato", "Seus dados de contato", _contact_complete(u), "Telefone e dados para a equipe falar com você.", "/contact")
+    if await _worked(uid):
+        add("cnis", "Anexar o CNIS", not await _needs_cnis(uid), "Você informou que já trabalhou ou contribuiu. Envie o seu CNIS (extrato do INSS).", "/cnis")
     add("plano", "Escolher o plano e aceitar o contrato", adh, "Escolha fazer sozinho ou com a nossa ajuda.", "/plans")
     if adh:
         uploaded = await db.documents.count_documents({"user_id": uid, "generated": {"$ne": True}, "kind": {"$nin": ["carta_ppp", "contrato_adesao"] + list(SIGN_KINDS)}})

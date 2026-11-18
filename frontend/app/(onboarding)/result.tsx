@@ -38,6 +38,8 @@ export default function Result() {
 
   const clean = text.replace(/\*\*/g, "").replace(/^#+\s*/gm, "");
 
+  const isRetire = String(triage?.recommended_benefit || "").startsWith("aposentadoria");
+
   return (
     <View style={styles.root}>
       <ScreenHeader title="Seu resultado" onBack={() => router.replace("/(tabs)")} />
@@ -64,10 +66,10 @@ export default function Result() {
         {!loading && clean ? <AskBox context={clean} testID="result-ask" /> : null}
         <PreviewNotice testID="result-preview-notice" />
 
-        {triage?.recommended_benefit === "aposentadoria_tempo" || (triage?.eligible === false && String(triage?.recommended_benefit || "").startsWith("aposentadoria")) ? (
+        {triage?.recommended_benefit === "aposentadoria_tempo" || (triage?.eligible === false && String(triage?.recommended_benefit || "").startsWith("aposentadoria")) || (triage?.answers as any)?.trabalhou_com_carteira || Number((triage?.answers as any)?.anos_contribuicao) > 0 ? (
           <View style={styles.cnis} testID="result-cnis">
-            <Text style={styles.cardTitle}>{triage?.eligible === false ? "Quando vou me aposentar?" : "Próximo passo: seu CNIS"}</Text>
-            <Text style={styles.body}>{triage?.eligible === false ? "Envie o seu CNIS (extrato do INSS) e veja a data provável em que você vai conseguir se aposentar. Se quiser, já deixa o pedido contratado para esse dia." : "Para calcular seu tempo de contribuição e a melhor regra de aposentadoria, envie o seu CNIS (extrato do INSS)."}</Text>
+            <Text style={styles.cardTitle}>{isRetire ? (triage?.eligible === false ? "Quando vou me aposentar?" : "Próximo passo: seu CNIS") : "Anexe o seu CNIS"}</Text>
+            <Text style={styles.body}>{!isRetire ? "Você informou que já trabalhou ou contribuiu para o INSS. Anexe o seu CNIS (extrato do INSS) para conferirmos o seu tempo de contribuição." : triage?.eligible === false ? "Envie o seu CNIS (extrato do INSS) e veja a data provável em que você vai conseguir se aposentar. Se quiser, já deixa o pedido contratado para esse dia." : "Para calcular seu tempo de contribuição e a melhor regra de aposentadoria, envie o seu CNIS (extrato do INSS)."}</Text>
             <PrimaryButton testID="result-go-cnis" title="Enviar meu CNIS" onPress={() => router.push("/cnis")}
               icon={<MaterialCommunityIcons name="file-upload" size={26} color={colors.onBrandPrimary} />} />
           </View>
