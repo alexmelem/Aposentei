@@ -2095,7 +2095,7 @@ def _receipt_pdf(user: dict, p: dict, total: int, office: str) -> bytes:
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=56, rightMargin=56, topMargin=48, bottomMargin=48, title="Recibo Aposentei!")
     ss = getSampleStyleSheet()
     body = ParagraphStyle("b", parent=ss["Normal"], fontSize=12, leading=18)
-    brand = Paragraph("<font size=22><b>INSS <font color='#1F5FD6'>Fácil</font></b></font>", body)
+    brand = Paragraph("<font size=22><b>Aposent<font color='#1F5FD6'>ei!</font></b></font>", body)
     head = Table([[RLImage(str(ROOT_DIR / "assets" / "logo-mark.png"), width=54, height=54), brand]], colWidths=[66, 420])
     head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
     n = p.get("installment_number")
@@ -3918,7 +3918,7 @@ class _RsvpPage:
         return ("<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
                 f"<title>{_esc(title)}</title><style>body{{font-family:Arial,sans-serif;color:#111318;max-width:520px;margin:auto;padding:24px;text-align:center}}"
                 "h1{font-size:26px}p{font-size:19px;line-height:1.5}.b{display:inline-block;background:#FFC928;border:3px solid #111318;border-radius:16px;padding:8px 14px;font-weight:900}</style></head>"
-                f"<body><p class='b'>✔ INSS <span style='color:#1F5FD6'>Fácil</span></p><h1>{_esc(title)}</h1><p>{_esc(text)}</p></body></html>")
+                f"<body><p class='b'>✔ Aposent<span style='color:#1F5FD6'>ei!</span></p><h1>{_esc(title)}</h1><p>{_esc(text)}</p></body></html>")
 
 
 @api.get("/appointments/{appt_id}/rsvp")
