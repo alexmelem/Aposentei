@@ -13,6 +13,7 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
 import { HelpButton } from "@/src/components/HelpButton";
 import { LegalOfferBubble } from "@/src/components/LegalOfferBubble";
+import { ReportAnswer } from "@/src/components/ReportAnswer";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
@@ -131,6 +132,7 @@ export default function Voice() {
               <View style={styles.card}>
                 <Text style={styles.reply}>{result.resposta_falada}</Text>
                 <ListenButton text={`${result.resposta_falada} Você vai precisar enviar: ${result.documentos_necessarios.join(", ")}.`} autoPlay testID="voice-listen" />
+                <ReportAnswer screen="Atendente por voz" content={`${result.resposta_falada}\nPassos: ${(result.proximos_passos || []).join(" | ")}`} testID="voice-report" />
               </View>
               {result.documentos_necessarios?.length ? (
                 <View style={styles.card}>

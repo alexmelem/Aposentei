@@ -1,0 +1,30 @@
+{
+  "summary": "Iteration 40: tested 'Denunciar resposta' (backend POST /api/ai/report + admin task 'denuncia_ia') and the OPTIONAL gov.br gate. Backend 9/9 pytest pass. Frontend (390x844): /govbr-account gate (warning, consent checkbox, accept-without-consent error, accept->form with consent pre-checked, diy->/govbr, gate hidden when creds saved), /cnis cnis-support reveals cnis-gov-form with cnis-gov-warning, ReportAnswer on documents, analysis and quiz (motivo error, cancel, send->sent message, state resets on next quiz question), /adhesion optional text. Reports created from the UI appear in admin tasks with the correct label and details. All requested flows work. Only minor UX issues found.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "govbr-account gate", "issue": "The 'Não quero informar agora' button calls router.back() with no canGoBack() fallback. When the page is opened directly (deep link/web refresh) the tap does nothing, and on native it can raise 'GO_BACK was not handled'. Fallback suggestion: router.canGoBack() ? router.back() : router.dismissTo('/(tabs)'). Reference: /app/frontend/app/govbr-account.tsx:79", "testID": "gov-gate-skip", "priority": "low"},
+      {"component": "govbr-account gate", "issue": "There is no loading state while GET /gov-credentials runs (saved starts as null), so a client who already saved credentials briefly sees the gate before the form appears. If the GET fails, the gate is shown even though credentials exist. Reference: /app/frontend/app/govbr-account.tsx:41,69", "testID": "gov-gate", "priority": "low"},
+      {"component": "ReportAnswer", "issue": "The error text ('Escolha um motivo.' / send failure) has no testID. Suggest testID={`${testID}-error`}. Reference: /app/frontend/src/components/ReportAnswer.tsx:53", "testID": "<id>-send", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration40_ai_report_gov_gate.py", "/app/test_reports/pytest/iteration40.xml"],
+  "action_items": [
+    "Optional: add a canGoBack() fallback to gov-gate-skip (govbr-account.tsx:79)",
+    "Optional: add a loading state to /govbr-account so the gate does not flash for clients with saved credentials",
+    "Optional: add a testID to the ReportAnswer error text"
+  ],
+  "critical_code_review_comments": [
+    "POST /api/ai/report has no rate limit or dedup, so one client can create unlimited admin tasks and notification e-mails. Consider a per-user throttle.",
+    "There is no endpoint to delete ai_reports. Admins can only mark the task done (task_done)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration40_ai_report_gov_gate.py"],
+  "success_rate": {"backend": "100% (9/9)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Created TEST user test_iter40_cnis@example.com (user_a154d1bb9429) for /cnis and quiz, then deleted it via DELETE /api/admin/clients. My reports on Maria Teste (air_5dd2b00e7f, air_0fd90dd5fc, plus the pytest report) were marked done in admin tasks. DATA CHANGE ON TEST ACCOUNT: as instructed, gov credentials of teste@inssfacil.com were deleted and then re-saved through the UI with the same login 52998224725 and has_2fa=false, but the password is now 'TEST_senha40' (the original password was unknown). Report air_b7da7205bf ('Teste / resposta x') was not created by me and was left untouched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "teste@inssfacil.com has cnis_support status 'pago', so cnis-support is hidden for that user. Use a fresh TEST_ user (POST /api/auth/signup) to test the /cnis gov form. Do NOT tap cnis-support a second time (it triggers an Asaas payment). Admin tasks: GET /api/admin/tasks returns a list; mark done with POST /api/admin/tasks/{task_id}/done. Python urllib gets a 403 from the ingress, so use requests or curl."
+}

@@ -13,6 +13,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { SpecialWorkQuestion, SpecialWork } from "@/src/components/SpecialWorkQuestion";
+import { ReportAnswer } from "@/src/components/ReportAnswer";
 
 type Order = { ppp_id: string; status: "aguardando_pagamento" | "pago" | "liberado"; status_label: string; value: number; invoice_url?: string | null; files?: string[]; created_at: string; released_at?: string | null; parecer?: string | null; pdf_url?: string | null; lawyer_name?: string | null; lawyer_oab?: string | null };
 type PppDoc = { doc_id: string; filename: string; created_at: string };
@@ -252,6 +253,7 @@ export default function Ppp() {
             <Text style={styles.t} selectable>{o.parecer}</Text>
             {o.lawyer_name ? <Text style={styles.fine} testID={`ppp-lawyer-${o.ppp_id}`}>Revisado por {o.lawyer_name}{o.lawyer_oab ? ` — ${o.lawyer_oab}` : ""}</Text> : null}
             {o.parecer ? <ListenButton text={o.parecer} testID={`ppp-listen-${o.ppp_id}`} /> : null}
+            {o.parecer ? <ReportAnswer screen="Parecer do PPP" content={o.parecer} testID={`ppp-report-${o.ppp_id}`} /> : null}
             {o.pdf_url ? (
               <>
                 <PrimaryButton testID={`ppp-pdf-${o.ppp_id}`} title="Baixar parecer em PDF" onPress={() => Linking.openURL(o.pdf_url!)} icon={<MaterialCommunityIcons name="file-pdf-box" size={26} color={colors.onBrandPrimary} />} />

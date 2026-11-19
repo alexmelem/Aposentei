@@ -16,6 +16,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { DocsResponsibility } from "@/src/components/PreviewNotice";
+import { ReportAnswer } from "@/src/components/ReportAnswer";
 
 const KINDS = [
   { key: "laudo", label: "Laudo médico" },
@@ -171,6 +172,7 @@ function DocCard({ d }: { d: Doc }) {
         {analysis ? <MaterialCommunityIcons name={bad ? "alert-circle" : "check-circle"} size={30} color={bad ? colors.warning : colors.success} /> : null}
       </View>
       {resumo ? <Text style={styles.docText}>{resumo}</Text> : analysis ? <Text style={styles.docText}>{analysis}</Text> : null}
+      {resumo || analysis ? <ReportAnswer screen="Análise de documento" content={resumo || analysis} testID={`doc-report-${d.doc_id}`} /> : null}
       {beneficio ? <Text style={styles.docBen}>Ajuda no pedido de: {beneficio}</Text> : null}
       {bad ? <Text style={styles.docBad}>A foto não ficou boa. Tire outra com mais luz.</Text> : null}
       {resumo ? <ListenButton text={`${resumo}. ${beneficio ? "Ajuda no pedido de " + beneficio : ""}`} testID={`doc-listen-${d.doc_id}`} /> : null}

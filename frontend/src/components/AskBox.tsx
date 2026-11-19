@@ -4,6 +4,7 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { streamSSE } from "@/src/utils/stream";
 import { MicButton } from "./MicButton";
+import { ReportAnswer } from "./ReportAnswer";
 
 /** Caixa para o cliente responder/perguntar à IA sobre a orientação mostrada. */
 export function AskBox({ context, testID = "ask-box" }: { context: string; testID?: string }) {
@@ -34,6 +35,7 @@ export function AskBox({ context, testID = "ask-box" }: { context: string; testI
         <View key={i} style={{ gap: 6 }}>
           <Text style={styles.q}>Você: {it.q}</Text>
           {it.a ? <Text style={styles.a} testID={`${testID}-answer-${i}`}>{it.a.replace(/\*\*/g, "")}</Text> : <ActivityIndicator color={colors.brandPrimary} />}
+          {it.a && !(busy && i === items.length - 1) ? <ReportAnswer screen="Perguntas sobre a orientação" content={`Pergunta: ${it.q}\nResposta: ${it.a}`} testID={`${testID}-report-${i}`} /> : null}
         </View>
       ))}
       <View style={styles.row}>

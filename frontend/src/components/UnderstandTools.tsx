@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ListenButton } from "@/src/components/ListenButton";
+import { ReportAnswer } from "@/src/components/ReportAnswer";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
@@ -29,6 +30,7 @@ export function UnderstandTools({ text, extra, helpStep, testID = "understand" }
         <View style={styles.answer} testID={`${testID}-answer`} accessibilityLiveRegion="polite">
           <Text style={styles.answerLabel}>{out.mode === "exemplo" ? "Exemplo" : "Explicando de outro jeito"}</Text>
           <Text style={styles.answerText}>{out.texto}</Text>
+          <ReportAnswer screen="Explicação" content={out.texto} testID="understand-report" />
           <ListenButton text={out.texto} testID={`${testID}-answer-listen`} />
         </View>
       ) : null}

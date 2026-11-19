@@ -13,6 +13,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { streamSSE } from "@/src/utils/stream";
 import { PreviewNotice } from "@/src/components/PreviewNotice";
+import { ReportAnswer } from "@/src/components/ReportAnswer";
 
 export default function Result() {
   const insets = useSafeAreaInsets();
@@ -59,6 +60,7 @@ export default function Result() {
             {!loading && clean ? <ListenButton text={clean} testID="result-listen" /> : null}
           </View>
           {clean ? <Text style={styles.body} testID="result-text">{clean}</Text> : null}
+          {!loading && clean ? <ReportAnswer screen="Resultado da análise" content={clean} testID="result-report" /> : null}
           {loading && !clean ? <View style={styles.loadingRow}><ActivityIndicator color={colors.brandPrimary} /><Text style={styles.body}>Analisando suas respostas...</Text></View> : null}
           {error ? <Text style={styles.err}>{error}</Text> : null}
         </View>

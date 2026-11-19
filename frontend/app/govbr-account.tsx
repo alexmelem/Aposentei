@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useRouter } from "expo-router";
@@ -11,6 +11,7 @@ import { HelpButton } from "@/src/components/HelpButton";
 import { LegalOfferBubble } from "@/src/components/LegalOfferBubble";
 import { PasswordInput } from "@/src/components/PasswordInput";
 import { GovConsent } from "@/src/components/GovConsent";
+import { GovWarning } from "@/src/components/GovWarning";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
@@ -29,6 +30,7 @@ export default function GovAccount() {
   const [done, setDone] = useState(false);
   const [confirmDel, setConfirmDel] = useState(false);
   const [deleted, setDeleted] = useState(false);
+  const [accepted, setAccepted] = useState(false);
 
   const remove = async () => {
     setBusy(true); setError(null);
@@ -36,7 +38,8 @@ export default function GovAccount() {
     catch { setError("Não foi possível excluir. Tente de novo."); } finally { setBusy(false); }
   };
 
-  useEffect(() => { api("/gov-credentials").then((c: any) => { if (c.saved) { setSaved(c); setLogin(c.login || ""); setHas2fa(c.has_2fa); } }).catch(() => {}); }, []);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => { api("/gov-credentials").then((c: any) => { if (c.saved) { setSaved(c); setLogin(c.login || ""); setHas2fa(c.has_2fa); } }).catch(() => {}).finally(() => setLoaded(true)); }, []);
 
   const save = async () => {
     if (!login.trim() || !password) return setError("Digite o CPF e a senha do gov.br.");
@@ -64,6 +67,33 @@ export default function GovAccount() {
     );
   }
 
+  if (!loaded) {
+    return (
+      <View style={styles.root}>
+        <ScreenHeader title="Minha conta gov.br" />
+        <ActivityIndicator style={{ marginTop: spacing.xl }} color={colors.brandPrimary} testID="gov-loading" />
+      </View>
+    );
+  }
+
+  if (!saved && !accepted) {
+    return (
+      <View style={styles.root}>
+        <ScreenHeader title="Minha conta gov.br" />
+        <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + 140 }} testID="gov-gate">
+          <GovWarning />
+          <GovConsent testID="gov-gate-consent" value={consent} onChange={(v) => { setConsent(v); setError(null); }} />
+          {error ? <Text style={styles.err} testID="gov-gate-error">{error}</Text> : null}
+          <PrimaryButton testID="gov-gate-accept" title="Concordo e quero informar" onPress={() => (consent ? setAccepted(true) : setError("Para continuar, marque que você concorda."))}
+            icon={<MaterialCommunityIcons name="shield-check" size={24} color={colors.onBrandPrimary} />} />
+          <PrimaryButton testID="gov-gate-skip" title="Não quero informar agora" variant="outline" onPress={() => (router.canGoBack() ? router.back() : router.dismissTo("/(tabs)"))} />
+          <PrimaryButton testID="gov-gate-diy" title="Ver o passo a passo para fazer sozinho" variant="outline" onPress={() => router.push("/govbr")} />
+        </ScrollView>
+        <LegalOfferBubble />
+      </View>
+    );
+  }
+
   return (
     <View style={styles.root}>
       <ScreenHeader title="Minha conta gov.br" />
@@ -71,7 +101,7 @@ export default function GovAccount() {
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + 140 }} keyboardShouldPersistTaps="handled">
           <View style={styles.info}>
             <MaterialCommunityIcons name="lock" size={32} color={colors.onBrandPrimary} />
-            <Text style={styles.infoText}>Para a nossa equipe fazer o pedido no Meu INSS por você, precisamos do acesso da sua conta gov.br. Ele fica guardado de forma protegida (criptografado) e só a equipe vê.</Text>
+            <Text style={styles.infoText}>Opcional: se você quiser, a nossa equipe faz o pedido no Meu INSS por você. Para isso, precisa do acesso da sua conta gov.br. Ele fica guardado de forma protegida (criptografado) e só a equipe vê.</Text>
           </View>
           {saved ? <Text style={styles.saved} testID="gov-saved">Acesso já cadastrado ({saved.login}). Você pode atualizar abaixo.</Text> : null}
           <Text style={styles.label}>CPF (login do gov.br)</Text>

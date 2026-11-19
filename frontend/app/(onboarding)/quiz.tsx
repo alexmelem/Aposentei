@@ -11,6 +11,7 @@ import { ListenButton } from "@/src/components/ListenButton";
 import { HelpButton } from "@/src/components/HelpButton";
 import { LegalOfferBubble } from "@/src/components/LegalOfferBubble";
 import { UnderstandTools } from "@/src/components/UnderstandTools";
+import { ReportAnswer } from "@/src/components/ReportAnswer";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
@@ -85,6 +86,7 @@ export default function Quiz() {
           <View style={{ gap: spacing.md }}>
             <Text style={styles.question} testID="quiz-question" accessibilityRole="header">{step.texto}</Text>
             {step.ajuda ? <Text style={styles.help}>{step.ajuda}</Text> : null}
+            <ReportAnswer screen="Perguntas da triagem" content={`${step.texto}${step.ajuda ? "\n" + step.ajuda : ""}`} testID={`quiz-report-${count}`} />
             <Pressable testID="quiz-yes" accessibilityRole="button" accessibilityLabel="Responder sim" style={[styles.bigBtn, { backgroundColor: colors.brandSecondary }]} onPress={() => answer("sim")}>
               <MaterialCommunityIcons name="check-bold" size={36} color={colors.onBrandSecondary} /><Text style={styles.bigText}>Sim</Text>
             </Pressable>

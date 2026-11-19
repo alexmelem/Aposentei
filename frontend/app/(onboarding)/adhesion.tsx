@@ -100,7 +100,7 @@ export default function Adhesion() {
             {govPending && !done.rescinded_at ? (
               <Pressable testID="adhesion-gov-ask" style={styles.gov} onPress={() => router.push("/govbr-account")}>
                 <MaterialCommunityIcons name="shield-account" size={30} color={colors.warning} />
-                <Text style={styles.checkText}>Agora informe seu login e senha do Meu INSS para acompanharmos seu pedido. Toque aqui.</Text>
+                <Text style={styles.checkText}>Opcional: se quiser que a nossa equipe faça o pedido no Meu INSS por você, informe seu login. Toque aqui.</Text>
               </Pressable>
             ) : null}
             <Text style={styles.doneText} testID="adhesion-status">{done.rescinded_at ? `${planName(done)} — contrato rescindido` : `${planName(done)} confirmado!`}</Text>

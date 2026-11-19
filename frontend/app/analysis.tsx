@@ -12,6 +12,7 @@ import { planName } from "@/src/utils/config";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { PreviewNotice } from "@/src/components/PreviewNotice";
+import { ReportAnswer } from "@/src/components/ReportAnswer";
 
 /** Resultado salvo da análise: o cliente consulta e pode mudar de ideia sobre a contratação. */
 export default function Analysis() {
@@ -53,6 +54,7 @@ export default function Analysis() {
                 <Text style={styles.h}>Por quê?</Text>
                 <Text style={styles.text}>{last.ai_explanation}</Text>
                 <ListenButton text={`${last.benefit_name || ""}. ${last.ai_explanation}`} testID="analysis-listen" />
+                <ReportAnswer screen="Minha análise" content={last.ai_explanation} testID="analysis-report" />
               </View>
             ) : null}
 
@@ -89,6 +91,7 @@ export default function Analysis() {
                     <Text style={styles.q}>{new Date(r.created_at).toLocaleDateString("pt-BR")} · {openId === r.triage_id ? "toque para fechar" : "toque para ver"}</Text>
                     <Text style={styles.a}>{r.benefit_name || "Precisamos de mais informações"}</Text>
                     {openId === r.triage_id && r.ai_explanation ? <Text style={styles.text}>{r.ai_explanation}</Text> : null}
+                    {openId === r.triage_id && r.ai_explanation ? <ReportAnswer screen="Histórico de análises" content={r.ai_explanation} testID={`analysis-history-report-${r.triage_id}`} /> : null}
                   </Pressable>
                 ))}
               </View>

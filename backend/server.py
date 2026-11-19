@@ -4491,7 +4491,8 @@ async def cnis_support(req: Request, user=Depends(get_user)):
 
 TASK_LABELS = {"denuncia": "Analisar denúncia no chat", "exclusao": "Concluir exclusão de conta pedida pelo cliente (prazo de 7 dias)", "protocolo": "Protocolar o pedido no INSS", "cnis": "Emitir o CNIS no Meu INSS e anexar", "rescisao": "Cancelar/desistir do pedido no INSS (rescisão)",
                "reuniao": "Confirmar advogado da reunião", "debito": "Cadastrar desconto automático na PrevSempre",
-               "ppp": "Revisar e liberar o parecer do PPP", "docs_pedidos": "Analisar documentos pedidos pelo advogado (PPP/contratos)"}
+               "ppp": "Revisar e liberar o parecer do PPP", "docs_pedidos": "Analisar documentos pedidos pelo advogado (PPP/contratos)",
+               "denuncia_ia": "Analisar resposta denunciada pelo cliente"}
 
 
 @api.get("/admin/tasks")
@@ -4529,6 +4530,9 @@ async def admin_tasks(admin=Depends(require_admin)):
                                + "Confira pendências e toque em “Excluir cliente” na ficha para concluir. Para manter os dados (ex.: pagamento ou processo pendente), conteste na ficha.")})
     async for r in db.chat_reports.find({}, {"_id": 0}):
         out.append({"task_id": f"denuncia:{r['report_id']}", "type": "denuncia", "user_id": r["user_id"], "at": r["created_at"], "detail": f"Advogado {r['lawyer_id']} — {r.get('motivo') or 'sem motivo'}"})
+    async for r in db.ai_reports.find({}, {"_id": 0}).sort("created_at", DESCENDING).limit(300):
+        out.append({"task_id": f"denuncia_ia:{r['report_id']}", "type": "denuncia_ia", "user_id": r["user_id"], "at": r["created_at"],
+                    "detail": f"Tela: {r.get('screen')} — Motivo: {r.get('motivo') or '-'} — Resposta: “{(r.get('content') or '')[:300]}”"})
     out = [t for t in out if t["task_id"] not in done]
     names = {u["user_id"]: u.get("name") for u in await db.users.find({"user_id": {"$in": list({t["user_id"] for t in out})}}, {"_id": 0, "user_id": 1, "name": 1}).to_list(5000)}
     for t in out:
@@ -4850,6 +4854,27 @@ async def chat_report(lawyer_id: str, body: ChatReportIn, user=Depends(get_user)
     return {"ok": True, "report_id": rid}
 
 
+class AiReportIn(BaseModel):
+    screen: str = Field(max_length=60)
+    content: str = Field(default="", max_length=4000)
+    motivo: str = Field(default="", max_length=500)
+
+
+@api.post("/ai/report")
+async def ai_report(body: AiReportIn, user=Depends(get_user)):
+    """Cliente denuncia uma resposta gerada automaticamente; a equipe recebe uma tarefa e um e-mail."""
+    rid = f"air_{uuid.uuid4().hex[:10]}"
+    await db.ai_reports.insert_one({"report_id": rid, "user_id": user["user_id"], "screen": body.screen.strip(), "content": body.content.strip(),
+                                    "motivo": body.motivo.strip(), "created_at": now_utc()})
+    cfg = await _get_config()
+    if cfg.get("notify_email"):
+        with suppress(Exception):
+            await send_email(to=cfg["notify_email"], subject=f"Resposta denunciada — {user.get('name') or ''}",
+                             html=f"<p>{_esc(user.get('name') or '')} denunciou uma resposta na tela <b>{_esc(body.screen)}</b>.</p>"
+                                  f"<p>Motivo: {_esc(body.motivo or '-')}</p><p>Resposta:</p><blockquote>{_esc(body.content[:2000])}</blockquote>")
+    return {"ok": True, "report_id": rid}
+
+
 @api.post("/chat/{lawyer_id}/block")
 async def chat_block(lawyer_id: str, user=Depends(get_user)):
     if not await db.lawyers.find_one({"lawyer_id": lawyer_id}, {"_id": 1}):
@@ -5046,7 +5071,7 @@ async def support_chat(body: SupportIn, user=Depends(get_user)):
     return {"user": {k: v for k, v in mine.items() if k != "user_id"}, "reply": {k: v for k, v in bot.items() if k != "user_id"}}
 
 
-USER_COLLECTIONS = ("chat_reports", "ppp_analyses", "doc_requests", "chat_blocks", "rescissions", "cnis_support", "retirement_alerts", "documents", "user_sessions", "chat_messages", "debit_auth", "adhesions", "cases", "triages", "billing_locks", "quizzes",
+USER_COLLECTIONS = ("chat_reports", "ai_reports", "ppp_analyses", "doc_requests", "chat_blocks", "rescissions", "cnis_support", "retirement_alerts", "documents", "user_sessions", "chat_messages", "debit_auth", "adhesions", "cases", "triages", "billing_locks", "quizzes",
                     "billings", "notifications", "support_messages", "gov_credentials", "appointments", "testimonials")
 
 

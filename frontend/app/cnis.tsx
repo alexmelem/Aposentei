@@ -18,6 +18,8 @@ import { uploadForm } from "@/src/utils/upload";
 import { streamSSE } from "@/src/utils/stream";
 import { PreviewNotice } from "@/src/components/PreviewNotice";
 import { SpecialWorkQuestion, SpecialWork } from "@/src/components/SpecialWorkQuestion";
+import { ReportAnswer } from "@/src/components/ReportAnswer";
+import { GovWarning } from "@/src/components/GovWarning";
 
 const STEPS = [
   "Abra o aplicativo ou o site Meu INSS (meu.inss.gov.br).",
@@ -236,6 +238,7 @@ export default function Cnis() {
             <Text style={styles.h}>Resultado (prévia)</Text>
             <Text style={styles.t}>{clean}</Text>
             {!busy ? <ListenButton text={clean} testID="cnis-listen" /> : null}
+            {!busy ? <ReportAnswer screen="Resultado do CNIS" content={clean} testID="cnis-report" /> : null}
             {!busy && status?.alert?.date && !status.alert.notified ? (
               <View style={[styles.row, { alignItems: "flex-start" }]} testID="cnis-alert">
                 <MaterialCommunityIcons name="bell-ring" size={26} color={colors.brandPrimary} />
@@ -266,6 +269,7 @@ export default function Cnis() {
               <Text style={styles.t}>Nossa equipe entra no seu Meu INSS, emite e analisa o CNIS para você por R$ {cnisPrice} — pague por boleto, cartão ou PIX.</Text>
               {showGov && !status?.gov_saved ? (
                 <View style={{ gap: spacing.sm }} testID="cnis-gov-form">
+                  <GovWarning testID="cnis-gov-warning" />
                   <Text style={styles.label}>CPF (login do Meu INSS / gov.br)</Text>
                   <TextInput testID="cnis-gov-login" style={styles.input} value={login} onChangeText={setLogin} keyboardType="number-pad" placeholder="000.000.000-00" placeholderTextColor={colors.muted} />
                   <Text style={styles.label}>Senha do Meu INSS (gov.br)</Text>
