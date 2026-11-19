@@ -21,7 +21,7 @@ import jwt
 import requests
 from dotenv import load_dotenv
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, Response
 from fastapi.concurrency import run_in_threadpool
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -2703,6 +2703,13 @@ _GALLERY = [("analise", "Análise grátis", "Perguntas de Sim ou Não"), ("inici
             ("documentos", "Envie pela câmera", "Um espaço para cada documento"), ("andamento", "Acompanhe o resultado", "Avisos no app e por e-mail"),
             ("financeiro", "Só paga se sair", "Hoje: R$ 0 para começar")]
 _LANDING_IMG_DIR = ROOT_DIR / "static" / "landing"
+
+
+@api.get("/google5fc9cf810ccc4964.html")
+async def google_site_verification():
+    """Arquivo de verificação do Google Search Console."""
+    return Response("google-site-verification: google5fc9cf810ccc4964.html", media_type="text/html")
+
 
 
 @api.get("/logo.png")
