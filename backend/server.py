@@ -2705,6 +2705,13 @@ _GALLERY = [("analise", "Análise grátis", "Perguntas de Sim ou Não"), ("inici
 _LANDING_IMG_DIR = ROOT_DIR / "static" / "landing"
 
 
+@api.get("/media/aposentei_reels_30s.mp4")
+async def promo_video():
+    """Vídeo comercial (Reels/Stories) para download."""
+    from fastapi.responses import FileResponse
+    return FileResponse(ROOT_DIR / "media" / "aposentei_reels_30s.mp4", media_type="video/mp4", filename="aposentei_reels_30s.mp4")
+
+
 @api.get("/google5fc9cf810ccc4964.html")
 async def google_site_verification():
     """Arquivo de verificação do Google Search Console."""
