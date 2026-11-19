@@ -28,6 +28,11 @@
         "CAMERA",
         "RECORD_AUDIO"
       ],
+      "blockedPermissions": [
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.FOREGROUND_SERVICE_MICROPHONE"
+      ],
       "versionCode": 1
     },
     "web": {
@@ -55,7 +60,9 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Fale seu caso para o atendente virtual"
+          "microphonePermission": "Fale seu caso para o atendente virtual",
+          "enableBackgroundPlayback": false,
+          "enableBackgroundRecording": false
         }
       ],
       [
