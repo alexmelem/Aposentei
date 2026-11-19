@@ -11,6 +11,16 @@ import { api, API_URL, getToken } from "@/src/utils/api";
 import { useConfig } from "@/src/utils/config";
 import { uploadForm } from "@/src/utils/upload";
 import * as DocumentPicker from "expo-document-picker";
+import { waDigits, waLink } from "@/src/utils/whatsapp";
+
+/** Mensagem simples (frases curtas) pedindo os documentos que o advogado requisitou e ainda não chegaram. */
+const reqMessage = (name: string | undefined, r: any) => {
+  const docs: string[] = r.items.filter((i: any) => !i.received).map((i: any) => i.label);
+  return `Olá, ${(name || "").split(" ")[0] || "tudo bem"}! Aqui é da equipe Aposentei!\n\n` +
+    `O advogado do seu caso precisa ${docs.length === 1 ? "deste documento" : "destes documentos"}:\n` + docs.map((x) => `• ${x}`).join("\n") +
+    (r.note ? `\n\nObservação: ${r.note}` : "") +
+    "\n\nPeça na empresa ou no órgão onde você trabalhou.\n\nDepois, é fácil enviar:\n1. Abra o aplicativo.\n2. Toque em “Meu pedido”.\n3. Toque no documento que falta.\n4. Tire uma foto ou escolha o arquivo.\n\nPrecisa de ajuda? Responda esta mensagem.";
+};
 
 const ERR: Record<string, string> = {
   cliente_sem_cpf: "Cadastre o CPF do cliente antes.",
@@ -284,6 +294,13 @@ export default function AdminClient() {
                 <View key={r.request_id} testID={`admin-req-row-${r.request_id}`} style={{ gap: 2 }}>
                   <Text style={styles.muted}>Pedido em {new Date(r.created_at).toLocaleDateString("pt-BR")}{r.note ? ` · ${r.note}` : ""}</Text>
                   {r.items.map((i: any) => <Text key={i.kind} style={[styles.line, { color: i.received ? colors.success : colors.warning }]}>{i.received ? "✔ Recebido" : "⏳ Aguardando"}: {i.label}</Text>)}
+                  {r.complete ? null : waDigits(d.user.whatsapp || d.user.phone) ? (
+                    <Pressable testID={`admin-req-whatsapp-${r.request_id}`} accessibilityRole="button" style={styles.waBtn}
+                      onPress={() => Linking.openURL(waLink(d.user.whatsapp || d.user.phone, reqMessage(d.user.name, r)))}>
+                      <MaterialCommunityIcons name="whatsapp" size={24} color={colors.surface} />
+                      <Text style={styles.waText}>Chamar no WhatsApp</Text>
+                    </Pressable>
+                  ) : <Text style={styles.muted} testID={`admin-req-nophone-${r.request_id}`}>Sem WhatsApp cadastrado.</Text>}
                 </View>
               ))}
             </View>
@@ -389,6 +406,8 @@ export default function AdminClient() {
 }
 
 const styles = StyleSheet.create({
+  waBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, minHeight: 48, borderRadius: radius.md, backgroundColor: colors.success, marginTop: spacing.xs },
+  waText: { color: colors.surface, fontSize: fontSize.base, fontWeight: "800" },
   root: { flex: 1, backgroundColor: colors.surface },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
   card: { padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, gap: spacing.sm },

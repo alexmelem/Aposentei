@@ -47,6 +47,8 @@ APP_NAME = "inss-facil"
 # ---------------------------------------------------------------- App
 app = FastAPI(title="Aposentei! API")
 api = APIRouter(prefix="/api")
+from logo_data import LOGO_PNG
+from io import BytesIO as _io_bytes
 PUBLIC_BASE = {"url": None}  # último endereço público visto (para links em e-mails enviados em segundo plano)
 
 
@@ -2139,7 +2141,7 @@ def _receipt_pdf(user: dict, p: dict, total: int, office: str) -> bytes:
     ss = getSampleStyleSheet()
     body = ParagraphStyle("b", parent=ss["Normal"], fontSize=12, leading=18)
     brand = Paragraph("<font size=22><b>Aposent<font color='#1F5FD6'>ei!</font></b></font>", body)
-    head = Table([[RLImage(str(ROOT_DIR / "assets" / "logo-mark.png"), width=54, height=54), brand]], colWidths=[66, 420])
+    head = Table([[RLImage(_io_bytes(LOGO_PNG), width=54, height=54), brand]], colWidths=[66, 420])
     head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
     n = p.get("installment_number")
     paid_on = (p.get("paid_at") or now_utc()).astimezone(TZ).strftime("%d/%m/%Y")
@@ -2675,8 +2677,7 @@ _LANDING_IMG_DIR = ROOT_DIR / "static" / "landing"
 
 @api.get("/logo.png")
 async def logo_png():
-    from fastapi.responses import FileResponse
-    return FileResponse(_LANDING_IMG_DIR / "logo.png", media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+    return Response(content=LOGO_PNG, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
 
 def _logo_html(dark_bg: bool = False, size: int = 40, base: str = "") -> str:
@@ -3495,7 +3496,7 @@ def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None) -> byt
     ss = getSampleStyleSheet()
     body = ParagraphStyle("b", parent=ss["Normal"], fontSize=11.5, leading=17, alignment=4)
     from reportlab.platypus import Image as _RLI, Table as _RLT, TableStyle as _RLTS
-    _head = _RLT([[_RLI(str(ROOT_DIR / "assets" / "logo-mark.png"), width=30, height=30),
+    _head = _RLT([[_RLI(_io_bytes(LOGO_PNG), width=30, height=30),
                    Paragraph("<font size=16><b>Aposent<font color='#1F5FD6'>ei!</font></b></font>", ss["Normal"])]], colWidths=[38, 440])
     _head.setStyle(_RLTS([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
     story = [_head, Spacer(1, 14), Paragraph(f"<b>{_esc(title)}</b>", ParagraphStyle("t", parent=ss["Title"], fontSize=14)), Spacer(1, 14)]

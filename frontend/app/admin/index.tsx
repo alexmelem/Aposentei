@@ -11,6 +11,7 @@ import { fmtDate } from "@/src/utils/format";
 import { FinancePanel } from "@/src/components/admin/FinancePanel";
 import { AiStudioPanel } from "@/src/components/admin/AiStudioPanel";
 import { MeetingsCalendar } from "@/src/components/admin/MeetingsCalendar";
+import { waDigits } from "@/src/utils/whatsapp";
 
 const money = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const CFILTERS = [
@@ -41,11 +42,6 @@ const STATUS: Record<string, { label: string; color: string }> = {
 
 
 
-/** Número com DDI 55 para o link wa.me (aceita 10 ou 11 dígitos, com ou sem 55). */
-const waDigits = (phone?: string | null) => {
-  const d = (phone || "").replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
-  return d.length === 10 || d.length === 11 ? `55${d}` : "";
-};
 const signMessage = (item: any) => {
   const docs: string[] = item.documents || [];
   return `Olá, ${(item.name || "").split(" ")[0] || "tudo bem"}! Aqui é da equipe Aposentei!\n\n` +
