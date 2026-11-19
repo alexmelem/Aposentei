@@ -2599,7 +2599,8 @@ async def terms_page(req: Request):
     base = _public_base(req)
     return _page("Termos de Uso — Aposentei!", f"""<div class='w'><h1>Termos de Uso</h1>
 <p class='muted'>Última atualização: {datetime.now(TZ).strftime('%m/%Y')}</p>
-<div class='card'><p>Estes termos regem o uso do app <b>Aposentei!</b>, mantido por <b>{_esc(emp)}</b>, empresa de apoio administrativo, CNPJ {_esc(cnpj)} (“nós”). Ao criar a conta, você declara que leu e concorda com estes termos e com a <a href='{base}/api/privacidade'>Política de Privacidade</a>.</p></div>
+<div class='card'><p>Estes termos regem o uso do app <b>Aposentei!</b>, mantido por <b>{_esc(emp)}</b>, empresa de apoio administrativo, CNPJ {_esc(cnpj)} (“nós”). Ao criar a conta, você declara que leu e concorda com estes termos e com a <a href='{base}/api/privacidade'>Política de Privacidade</a>.</p>
+<p><b>Aceite tácito:</b> o simples uso do aplicativo — inclusive navegar, fazer a triagem, enviar documentos ou conversar com o atendente virtual — é entendido como aceite tácito e integral destes Termos de Uso. Se você não concordar, não utilize o app.</p></div>
 <h2>1. O que o app faz</h2><p>O Aposentei! ajuda você a organizar documentos, entender o benefício adequado e fazer o seu pedido no INSS (auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte, salário-maternidade e aposentadorias), sozinho (“Faça você mesmo” / Apoio do App) ou com apoio de advogado conveniado (Apoio Jurídico).</p>
 <div class='card'><p><b>O Aposentei! não é um app do governo</b> e não tem ligação com o INSS, o Meu INSS ou o gov.br. A decisão sobre o benefício é sempre do INSS; não garantimos a concessão nem prazos.</p></div>
 <h2>2. Quem pode usar</h2><p>Maiores de 18 anos, ou o responsável legal em nome de menor ou dependente. Você deve informar dados verdadeiros e enviar documentos autênticos; informações falsas podem causar o indeferimento do pedido e responsabilidade legal.</p>
@@ -2613,7 +2614,7 @@ async def terms_page(req: Request):
 <h2>7. Uso proibido</h2><p>É proibido usar o app para fraudes, enviar documentos de terceiros sem autorização, ofender a equipe ou advogados, ou tentar acessar dados de outras pessoas. Podemos suspender contas que descumprirem estes termos.</p>
 <h2>8. Cancelamento e exclusão</h2><p>Você pode excluir sua conta a qualquer momento em Perfil &gt; Excluir minha conta ou <a href='{base}/api/excluir-conta'>pela internet</a>. Valores de serviços já prestados continuam devidos conforme o contrato.</p>
 <h2>9. Responsabilidade</h2><p>Não respondemos por decisões do INSS, instabilidade dos sistemas do governo, nem por informações ou documentos incorretos enviados por você.</p>
-<h2>10. Alterações e foro</h2><p>Podemos atualizar estes termos e avisaremos no app. Vale a lei brasileira; fica eleito o foro do domicílio do consumidor.</p>
+<h2>10. Alterações e foro</h2><p>Podemos atualizar estes termos e avisaremos no app; continuar usando o app após a atualização é entendido como aceite tácito da nova versão. Vale a lei brasileira; fica eleito o foro do domicílio do consumidor.</p>
 <h2>11. Contato</h2><p>{_esc(emp)} — CNPJ {_esc(cnpj)}<br>Contato: {_esc(contato)}</p>
 <p class='muted'><a href='{base}/api/privacidade'>Política de Privacidade</a> · <a href='{base}/api/conheca'>Conheça o Aposentei!</a></p></div>""")
 
