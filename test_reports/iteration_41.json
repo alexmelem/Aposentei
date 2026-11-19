@@ -1,0 +1,31 @@
+{
+  "summary": "Frontend E2E (viewport 390x844) of the new order: paid plan -> list of required documents (/fill-data) -> sign -> schedule lawyer meeting (/help). 3 fresh TEST_ users (signup + triage via API). All requested flows PASS: (1) /plans -> plan-choose-lawyer -> agree+auth -> plan-confirm-lawyer goes straight to /fill-data with fill-title 'Documentos necessários para preencher o seu contrato', slots rg/cpf/comprovante/ctps/cnis + extra0 ('Laudos médicos (se tiver)'), fill-camera-* and fill-gallery-* under each slot, fill-pdf-* only on ctps/cnis/extras as designed. It no longer goes to /help, and the error shows when the checkboxes are not ticked. (2) /plans -> Apoio do App -> /fill-data. (3) /adhesion: adhesion-submit with no plan shows 'Escolha um dos planos.'. With option-self + both checks it goes to /fill-data, and Back shows adhesion-done. (4) Real UI signature on web: the selfie was set through the file chooser of sign-take-selfie, then name, consent and submit. Lawyer plan -> router.replace to /help?step=Contrato assinado — reunião com advogado, with help-step text exact, help-confirm present and help-locked absent. App plan -> stays on sign-done with code SIG_..., no sign-schedule. (5) /sign as an already-signed lawyer user shows sign-done and sign-schedule, and the button opens /help with the correct step. Gallery upload on fill-gallery-rg works (fill-count-rg '1 arquivo enviado'). No deprecated Expo packages and no SafeAreaView issues found.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "sign.tsx docs list after signing", "issue": "FLAKY (1 of 3 signings, App plan user): right after a successful sign, sign-done showed but the 'Seus documentos' rows still said 'Falta assinar'. The backend had all 4 docs signed=true. Could not reproduce in the next run, where network showed GET /legal-docs/status returning 4 signed and the rows updated.", "testID": "sign-doc-*", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "sign -> help (Apoio Jurídico)", "issues": ["After signing, router.replace('/help') runs at once. The user never sees the signature confirmation (code SIG_... and doneText, plus its auto-play audio). Consider showing the code or a short 'Contrato assinado' message on /help, or navigating after a short confirmation."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/seed_iter41_ui.py", "/app/backend/tests/cleanup_iter41_users.py"],
+  "action_items": [
+    "Optional/business decision: adhesion.tsx:108 still shows the 'adhesion-schedule' button (Escolher data da reunião) right after hiring the lawyer plan, before the contract is signed. The backend /meeting-eligibility (server.py:1706) also does not require signed legal docs. If the meeting must come only AFTER signing (as the user asked), hide adhesion-schedule until the docs are signed and/or add a signed-docs check to _meeting_eligibility.",
+    "sign.tsx:57-59: consider showing the signature code before redirecting to /help, or passing it to /help.",
+    "Low: check the occasional stale doc list on /sign after signing (sign.tsx:57 load())."
+  ],
+  "critical_code_review_comments": [
+    "PlanChooser.confirm and adhesion.submit both push to /fill-data. The maternity plan also goes to /fill-data, which matches the requirement.",
+    "fill-data.tsx: all extra slots upload with kind 'outros', so a document cannot be told apart from the others in the backend (pre-existing).",
+    "help.tsx is gated only by triage + with_lawyer, not by signature (see action item)."
+  ],
+  "updated_files": ["/app/backend/tests/seed_iter41_ui.py", "/app/backend/tests/cleanup_iter41_users.py"],
+  "success_rate": {"backend": "N/A (frontend-only request)", "frontend": "100% of requested flows (5/5)"},
+  "seed_data_creation": "Created 3 TEST users through the public API (test_iter41_lawyer_*/app_*/adh_*@example.com, user_cf985146a892, user_fda9329f798f, user_61ade7048285), each with an aposentadoria_idade triage. Their adhesions were made through the UI and their docs signed through the UI. All 3 were deleted by user_id with DELETE /api/admin/clients/{id}, and re-login now returns 401. No real payments were made. Seeded and real accounts were not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "On web, the selfie for /sign can be simulated with page.expect_file_chooser() around a click on sign-take-selfie (launchCameraAsync opens a file input), then set_files with an image of at least 2KB. The same works for fill-gallery-*. The login response key is 'session_token', not 'token'. The adhesion screen route is /adhesion. Use DELETE /api/admin/clients/{user_id} (admin equipe@inssfacil.com) for cleanup."
+}

@@ -49,8 +49,7 @@ export function PaidPlans({ maternity = false }: { maternity?: boolean }) {
       path(id === "lawyer" ? "advogado" : id === "maternity" ? "maternidade" : "app");
       const a = await api<any>("/adhesion", { method: "POST", body: JSON.stringify({ with_lawyer: id === "lawyer", plan: id === "maternity" ? "maternidade" : undefined, accepted: true, authorize_discount: true }) });
       setCurrent(a);
-      if (a.with_lawyer) router.push({ pathname: "/help", params: { step: "Apoio jurídico contratado" } });
-      else router.push("/(onboarding)/adhesion");
+      router.push("/fill-data");
     } catch { setError("Não foi possível salvar. Tente de novo."); } finally { setSaving(false); }
   };
 

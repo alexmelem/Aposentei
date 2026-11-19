@@ -29,8 +29,9 @@ export default function Sign() {
   const [error, setError] = useState<string | null>(null);
   const [code, setCode] = useState<string | null>(null);
   const [camDenied, setCamDenied] = useState(false);
+  const [lawyerPlan, setLawyerPlan] = useState(false);
 
-  const load = useCallback(async () => { try { setSt(await api("/legal-docs/status")); } catch {} }, []);
+  const load = useCallback(async () => { try { setSt(await api("/legal-docs/status")); } catch {} api<any>("/adhesion").then((a) => setLawyerPlan(!!a?.with_lawyer && !a.rescinded_at)).catch(() => {}); }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const open = async (id: string) => { const t = await getToken(); Linking.openURL(`${API_URL}/api/files/${id}?token=${encodeURIComponent(t || "")}`); };
@@ -54,6 +55,8 @@ export default function Sign() {
       const res = await uploadForm(`${API_URL}/api/legal-docs/sign`, { headers: { Authorization: `Bearer ${t}` }, fields: { full_name: name.trim(), consent: "true" }, files: { selfie: { uri: selfie.uri, name: "selfie.jpg", mimeType: selfie.mime } } });
       if (!res.ok) throw new Error();
       setCode((await res.json()).code); await load();
+      const a = await api<any>("/adhesion").catch(() => null);
+      if (a?.with_lawyer && !a.rescinded_at) setTimeout(() => router.replace({ pathname: "/help", params: { step: "Contrato assinado — reunião com advogado" } }), 4000);
     } catch { setError("Não foi possível assinar. Tente de novo."); } finally { setBusy(false); }
   };
 
@@ -92,6 +95,8 @@ export default function Sign() {
                   <MaterialCommunityIcons name="check-decagram" size={56} color={colors.success} />
                   <Text style={styles.doneText}>{code ? doneText : "Seus documentos já estão assinados. Nossa equipe dará um retorno em até 2 dias úteis."}</Text>
                   {code ? <ListenButton text={doneText} autoPlay testID="sign-done-listen" /> : null}
+                  {lawyerPlan ? <PrimaryButton testID="sign-schedule" title="Escolher data da reunião com advogado" onPress={() => router.push({ pathname: "/help", params: { step: "Contrato assinado — reunião com advogado" } })}
+                    icon={<MaterialCommunityIcons name="calendar-clock" size={26} color={colors.onBrandPrimary} />} /> : null}
                 </View>
               ) : (
                 <>

@@ -118,7 +118,8 @@ export default function FillData() {
       <ScreenHeader title="Meus documentos" />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView ref={scroll} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
-          <Text style={styles.lead}>Envie cada documento no seu espaço. A IA lê os dados e preenche a procuração, o termo e o contrato para você. Depois é só conferir.</Text>
+          <Text style={styles.h} testID="fill-title">Documentos necessários para preencher o seu contrato</Text>
+          <Text style={styles.lead}>Envie cada documento no espaço dele, logo abaixo do nome. Os dados são lidos e a procuração, o termo e o contrato são preenchidos para você. Depois é só conferir e assinar.</Text>
           <AiNotice />
           {err ? <Text style={styles.err} testID="fill-error">{err}</Text> : null}
           {!form ? (

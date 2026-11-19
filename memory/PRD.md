@@ -251,3 +251,4 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Adicionado expo-asset (peer do expo-audio) e versões alinhadas ao SDK 58; expo-doctor 20/20.
 - Página pública Termos de Uso em /api/termos; links no cadastro, login, perfil e na Política de Privacidade.
 - Senha gov.br opcional com tela de aviso (GovWarning) + Concordo; botão Denunciar resposta (ReportAnswer, POST /api/ai/report, tarefa denuncia_ia).
+- Fluxo plano pago: escolher plano -> /fill-data (documentos p/ contrato) -> /sign -> (Apoio Jurídico) /help agendar reunião.
