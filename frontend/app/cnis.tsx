@@ -20,10 +20,12 @@ import { PreviewNotice } from "@/src/components/PreviewNotice";
 import { SpecialWorkQuestion, SpecialWork } from "@/src/components/SpecialWorkQuestion";
 
 const STEPS = [
-  "Abra o app ou site Meu INSS e entre com sua conta gov.br.",
-  "Na tela inicial, toque em “Extrato de Contribuição (CNIS)”.",
-  "Toque em “Baixar PDF” (ou “Relações Previdenciárias e Remunerações”).",
-  "O arquivo PDF fica salvo no celular. Volte aqui e toque em “Enviar meu CNIS”.",
+  "Abra o aplicativo ou o site Meu INSS (meu.inss.gov.br).",
+  "Toque em “Entrar com gov.br” e digite o seu CPF e a sua senha. Não tem senha? Toque em “Criar conta” e siga as instruções.",
+  "Na tela inicial, toque em “Extrato de Contribuição (CNIS)”. Se não achar, escreva “CNIS” na busca.",
+  "Escolha “Relações Previdenciárias e Remunerações” — é a versão completa, com todos os seus trabalhos e salários.",
+  "Toque em “Baixar PDF”. O arquivo fica guardado no seu celular, na pasta Downloads (ou Arquivos, no iPhone).",
+  "Volte aqui e toque em “Enviar meu CNIS”. Escolha o arquivo que você acabou de baixar.",
 ];
 
 type Vinculo = { empresa: string; inicio: string; fim: string; ocupacao: string; possivel_especial: boolean; motivo: string; funcao: string; confirmado: boolean };
@@ -182,12 +184,14 @@ export default function Cnis() {
         {!vinculos ? (
           <>
             <View style={styles.card} testID="cnis-guide">
-              <Text style={styles.h}>Como emitir o CNIS no Meu INSS</Text>
+              <Text style={styles.h}>Como baixar o seu CNIS, passo a passo</Text>
+              <Text style={[styles.t, { flex: 0 }]}>O CNIS é o extrato do INSS com todos os seus trabalhos e contribuições. É de graça e leva uns 5 minutos.</Text>
               {STEPS.map((s, i) => (
-                <View key={i} style={styles.row}><View style={styles.num}><Text style={styles.numT}>{i + 1}</Text></View><Text style={styles.t}>{s}</Text></View>
+                <View key={i} style={[styles.row, { alignItems: "flex-start" }]}><View style={styles.num}><Text style={styles.numT}>{i + 1}</Text></View><Text style={styles.t}>{s}</Text></View>
               ))}
               <PrimaryButton testID="cnis-open-meuinss" title="Abrir Meu INSS" variant="outline" onPress={() => Linking.openURL("https://meu.inss.gov.br")} />
             </View>
+            <Text style={styles.h}>Já baixou? Envie aqui</Text>
             <PrimaryButton testID="cnis-send" title="Enviar meu CNIS (PDF)" loading={busy === "up"} onPress={send}
               icon={<MaterialCommunityIcons name="file-upload" size={26} color={colors.onBrandPrimary} />} />
             {busy === "up" ? <View style={styles.row}><ActivityIndicator color={colors.brandPrimary} /><Text style={styles.t}>Lendo seus vínculos no CNIS...</Text></View> : null}

@@ -1091,6 +1091,44 @@ async def facebook_exchange(body: TicketIn):
     return {"session_token": make_jwt(u["user_id"]), "user": UserOut(**u)}
 
 
+class AppleIn(BaseModel):
+    identity_token: str
+    name: Optional[str] = None
+    source: Optional[str] = None
+
+
+_apple_jwks = jwt.PyJWKClient("https://appleid.apple.com/auth/keys")
+
+
+@api.post("/auth/apple", response_model=AuthOut)
+async def auth_apple(body: AppleIn):
+    """Entrar com a Apple (iOS): confere o token de identidade nas chaves públicas da Apple e cria/entra na conta."""
+    auds = [a.strip() for a in os.environ.get("APPLE_AUDIENCES", "com.emergent.inssfacil.tzyj0l,host.exp.Exponent").split(",") if a.strip()]
+    try:
+        key = await run_in_threadpool(_apple_jwks.get_signing_key_from_jwt, body.identity_token)
+        claims = jwt.decode(body.identity_token, key.key, algorithms=["RS256"], audience=auds, issuer="https://appleid.apple.com")
+    except Exception as e:
+        logger.warning("apple login failed: %s", e)
+        raise HTTPException(status_code=401, detail="token_apple_invalido")
+    sub = claims["sub"]
+    email = (claims.get("email") or f"apple_{sub}@apple.local").lower()
+    u = await db.users.find_one({"apple_sub": sub}, {"_id": 0}) or await db.users.find_one({"email": email}, {"_id": 0})
+    if u and u.get("deletion_requested_at"):
+        raise HTTPException(status_code=401, detail="token_apple_invalido")
+    if u:
+        user_id = u["user_id"]
+        await db.users.update_one({"user_id": user_id}, {"$set": {"apple_sub": sub}})
+    else:
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        name = (body.name or "").strip()[:120] or "Cliente"
+        src = _clean_source(body.source) or "direto"
+        await db.users.insert_one({"user_id": user_id, "email": email, "name": name, "picture": None, "provider": "apple", "apple_sub": sub, "source": src, "created_at": now_utc()})
+        _emit_bg("client.created", {"user_id": user_id, "name": name, "email": email, "source": src})
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "password_hash": 0})
+    u["contact_complete"] = _contact_complete(u)
+    return {"session_token": make_jwt(user_id), "user": UserOut(**u)}
+
+
 @api.get("/auth/providers")
 async def auth_providers():
     return {"facebook": _meta_ready()}

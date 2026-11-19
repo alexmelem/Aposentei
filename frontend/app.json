@@ -2,7 +2,7 @@
   "expo": {
     "name": "Aposentei!",
     "slug": "frontend",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "frontend",
@@ -14,7 +14,9 @@
         "NSCameraUsageDescription": "Fotografe seus documentos para o pedido",
         "NSPhotoLibraryUsageDescription": "Envie fotos dos seus documentos",
         "NSMicrophoneUsageDescription": "Fale seu caso para o atendente virtual"
-      }
+      },
+      "usesAppleSignIn": true,
+      "buildNumber": "2"
     },
     "android": {
       "adaptiveIcon": {
@@ -25,7 +27,8 @@
       "permissions": [
         "CAMERA",
         "RECORD_AUDIO"
-      ]
+      ],
+      "versionCode": 2
     },
     "web": {
       "bundler": "metro",
@@ -61,7 +64,8 @@
           "cameraPermission": "Fotografe seus documentos para o pedido",
           "photosPermission": "Envie fotos dos seus documentos"
         }
-      ]
+      ],
+      "expo-apple-authentication"
     ],
     "experiments": {
       "typedRoutes": true

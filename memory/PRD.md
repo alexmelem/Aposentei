@@ -242,3 +242,4 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Revisão de lojas (somente relatório): bloqueador iOS = falta "Entrar com a Apple" (há login Google/Facebook). Avisos: coleta de senha gov.br, consentimento explícito p/ IA de terceiros (Apple 5.1.2), pagamento externo do parecer PPP, usesNonExemptEncryption ausente.
 - Iteração 40: aba admin Assinaturas ganhou botão 'Chamar no WhatsApp' (wa.me com mensagem pronta; usa users.whatsapp ou phone).
 - Iteração 41: logo 'Aposent'+'ei!' azul (ícone com 'ei!' amarelo); quem informa que já trabalhou/contribuiu (triagem ou quiz IA: ja_trabalhou) recebe pendência/checklist 'Anexar o CNIS' e cartão no resultado.
+- Iteração 42: Entrar com a Apple (POST /api/auth/apple, expo-apple-authentication, só iOS; APPLE_AUDIENCES no .env); guia do CNIS em 6 passos.

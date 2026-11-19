@@ -14,6 +14,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
 import { api, API_URL } from "@/src/utils/api";
 import { getSource, takeFacebookReturn } from "@/src/utils/source";
+import * as AppleAuthentication from "expo-apple-authentication";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -26,6 +27,17 @@ export default function LoginScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fbOn, setFbOn] = useState(false);
+  const [appleOn, setAppleOn] = useState(false);
+  useEffect(() => { if (Platform.OS === "ios") AppleAuthentication.isAvailableAsync().then(setAppleOn).catch(() => {}); }, []);
+  const appleLogin = async () => {
+    setError(null);
+    try {
+      const c = await AppleAuthentication.signInAsync({ requestedScopes: [AppleAuthentication.AppleAuthenticationScope.FULL_NAME, AppleAuthentication.AppleAuthenticationScope.EMAIL] });
+      const name = [c.fullName?.givenName, c.fullName?.familyName].filter(Boolean).join(" ");
+      const res = await api<{ session_token: string; user: any }>("/auth/apple", { method: "POST", body: JSON.stringify({ identity_token: c.identityToken, name: name || null, source: await getSource() }) });
+      await signIn(res.session_token, res.user);
+    } catch (e: any) { if (e?.code !== "ERR_REQUEST_CANCELED") setError("Falha no login com a Apple."); }
+  };
 
   const fbExchange = useCallback(async (ticket: string) => {
     try {
@@ -101,6 +113,10 @@ export default function LoginScreen() {
 
         <PrimaryButton testID="login-submit" title="Entrar" onPress={emailLogin} loading={loading} />
         <View style={styles.divider}><View style={styles.line} /><Text style={styles.orText}>ou</Text><View style={styles.line} /></View>
+        {appleOn ? (
+          <AppleAuthentication.AppleAuthenticationButton testID="login-apple" buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
+            buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK} cornerRadius={12} style={{ height: 56, alignSelf: "stretch" }} onPress={appleLogin} />
+        ) : null}
         <PrimaryButton testID="login-google" title="Entrar com Google" variant="outline" onPress={googleLogin}
           icon={<MaterialCommunityIcons name="google" size={24} color={colors.brandPrimary} />} />
         {fbOn ? (
