@@ -2,7 +2,7 @@
   "expo": {
     "name": "Aposentei!",
     "slug": "frontend",
-    "version": "1.0.1",
+    "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "aposentei",
@@ -16,7 +16,7 @@
         "NSMicrophoneUsageDescription": "Fale seu caso para o atendente virtual"
       },
       "usesAppleSignIn": true,
-      "buildNumber": "2"
+      "buildNumber": "1"
     },
     "android": {
       "adaptiveIcon": {
@@ -28,7 +28,7 @@
         "CAMERA",
         "RECORD_AUDIO"
       ],
-      "versionCode": 2
+      "versionCode": 1
     },
     "web": {
       "bundler": "metro",
