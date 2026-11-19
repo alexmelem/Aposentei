@@ -1105,7 +1105,7 @@ _apple_jwks = jwt.PyJWKClient("https://appleid.apple.com/auth/keys")
 @api.post("/auth/apple", response_model=AuthOut)
 async def auth_apple(body: AppleIn):
     """Entrar com a Apple (iOS): confere o token de identidade nas chaves públicas da Apple e cria/entra na conta."""
-    auds = [a.strip() for a in os.environ.get("APPLE_AUDIENCES", "com.emergent.inssfacil.tzyj0l,host.exp.Exponent").split(",") if a.strip()]
+    auds = [a.strip() for a in os.environ.get("APPLE_AUDIENCES", "com.aposentei,com.emergent.inssfacil.tzyj0l,host.exp.Exponent").split(",") if a.strip()]
     try:
         key = await run_in_threadpool(_apple_jwks.get_signing_key_from_jwt, body.identity_token)
         claims = jwt.decode(body.identity_token, key.key, algorithms=["RS256"], audience=auds, issuer="https://appleid.apple.com")

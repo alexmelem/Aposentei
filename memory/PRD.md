@@ -245,3 +245,7 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Iteração 42: Entrar com a Apple (POST /api/auth/apple, expo-apple-authentication, só iOS; APPLE_AUDIENCES no .env); guia do CNIS em 6 passos.
 - Iteração 43: logo completo (selo + nome) em landing (barra azul), _page (privacidade/excluir-conta/depoimento), e-mails (cabeçalho em send_email), PDFs (_render_pdf); favicon /api/logo.png; mensagem WhatsApp simplificada.
 - Iteração 44: logo embutido (backend/logo_data.py) servido em /api/logo.png e usado nos PDFs; botão WhatsApp nos pedidos de documentos do advogado (ficha do cliente; util src/utils/whatsapp.ts).
+
+## Jun 2026
+- Identificador Android/iOS alterado para com.aposentei; scheme 'aposentei'; APPLE_AUDIENCES inclui com.aposentei.
+- Adicionado expo-asset (peer do expo-audio) e versões alinhadas ao SDK 58; expo-doctor 20/20.

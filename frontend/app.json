@@ -5,11 +5,11 @@
     "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "frontend",
+    "scheme": "aposentei",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.emergent.inssfacil.tzyj0l",
+      "bundleIdentifier": "com.aposentei",
       "infoPlist": {
         "NSCameraUsageDescription": "Fotografe seus documentos para o pedido",
         "NSPhotoLibraryUsageDescription": "Envie fotos dos seus documentos",
@@ -23,7 +23,7 @@
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#1F5FD6"
       },
-      "package": "com.emergent.inssfacil.tzyj0l",
+      "package": "com.aposentei",
       "permissions": [
         "CAMERA",
         "RECORD_AUDIO"
@@ -65,7 +65,8 @@
           "photosPermission": "Envie fotos dos seus documentos"
         }
       ],
-      "expo-apple-authentication"
+      "expo-apple-authentication",
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true
