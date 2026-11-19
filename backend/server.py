@@ -1444,6 +1444,11 @@ async def send_email(*, to: str, subject: str, html: str, force: bool = False) -
     _assert_safe_email(subject, html)
     if not force and await db.users.find_one({"email": (to or "").lower(), "deletion_requested_at": {"$ne": None}}, {"_id": 1}):
         return None  # conta excluída pelo cliente: não envia mais nada
+    if PUBLIC_BASE["url"]:  # cabeçalho com o logo completo em todos os e-mails
+        html = (f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='background:#1F5FD6'><tr><td style='padding:14px 20px'>"
+                f"<table role='presentation' cellpadding='0' cellspacing='0'><tr><td><img src='{PUBLIC_BASE['url']}/api/logo.png' width='40' height='40' alt='' style='display:block'></td>"
+                "<td style='padding-left:10px;font-family:Arial,sans-serif;font-weight:800;font-size:24px;color:#FFFFFF'>Aposent<span style='color:#FFC928'>ei!</span></td></tr></table>"
+                f"</td></tr></table>{html}")
     payload = {"to": [to], "subject": subject, "html": html, "from_name": "Aposentei!"}
     async with httpx.AsyncClient(timeout=30) as hc:
         resp = await hc.post(f"{EMAIL_BASE_URL}/api/v1/email/send", headers={"X-Email-Key": os.environ["EMERGENT_EMAIL_KEY"]}, json=payload)
@@ -2579,7 +2584,8 @@ _PAGE_CSS = ("body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#1f2937
 def _page(title: str, body: str):
     from fastapi.responses import HTMLResponse
     return HTMLResponse(f"<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-                        f"<title>{_esc(title)}</title><style>{_PAGE_CSS}</style></head><body>{body}</body></html>")
+                        f"<title>{_esc(title)}</title><link rel='icon' type='image/png' href='/api/logo.png'><style>{_PAGE_CSS}</style></head>"
+                        f"<body><div style='background:#1F5FD6;padding:14px 24px'>{_logo_html(True)}</div>{body}</body></html>")
 
 
 @api.get("/privacidade")
@@ -2665,6 +2671,20 @@ _GALLERY = [("analise", "Análise grátis", "Perguntas de Sim ou Não"), ("inici
             ("documentos", "Envie pela câmera", "Um espaço para cada documento"), ("andamento", "Acompanhe o resultado", "Avisos no app e por e-mail"),
             ("financeiro", "Só paga se sair", "Hoje: R$ 0 para começar")]
 _LANDING_IMG_DIR = ROOT_DIR / "static" / "landing"
+
+
+@api.get("/logo.png")
+async def logo_png():
+    from fastapi.responses import FileResponse
+    return FileResponse(_LANDING_IMG_DIR / "logo.png", media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+def _logo_html(dark_bg: bool = False, size: int = 40, base: str = "") -> str:
+    """Logo completo: selo amarelo + nome. Em fundo escuro: 'Aposent' branco e 'ei!' amarelo; em fundo claro: preto e azul."""
+    c1, c2 = ("#FFFFFF", "#FFC928") if dark_bg else ("#111318", "#1F5FD6")
+    return (f"<span style='display:inline-flex;align-items:center;gap:10px;font-family:Arial,sans-serif;font-weight:800;font-size:{int(size * .65)}px;color:{c1};text-decoration:none'>"
+            f"<img src='{base}/api/logo.png' alt='' width='{size}' height='{size}' style='display:block'>"
+            f"<span>Aposent<span style='color:{c2}'>ei!</span></span></span>")
 
 
 @api.get("/landing-img/{name}")
@@ -3474,7 +3494,11 @@ def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None) -> byt
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=56, rightMargin=56, topMargin=56, bottomMargin=56, title=title)
     ss = getSampleStyleSheet()
     body = ParagraphStyle("b", parent=ss["Normal"], fontSize=11.5, leading=17, alignment=4)
-    story = [Paragraph(f"<b>{_esc(title)}</b>", ParagraphStyle("t", parent=ss["Title"], fontSize=14)), Spacer(1, 14)]
+    from reportlab.platypus import Image as _RLI, Table as _RLT, TableStyle as _RLTS
+    _head = _RLT([[_RLI(str(ROOT_DIR / "assets" / "logo-mark.png"), width=30, height=30),
+                   Paragraph("<font size=16><b>Aposent<font color='#1F5FD6'>ei!</font></b></font>", ss["Normal"])]], colWidths=[38, 440])
+    _head.setStyle(_RLTS([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
+    story = [_head, Spacer(1, 14), Paragraph(f"<b>{_esc(title)}</b>", ParagraphStyle("t", parent=ss["Title"], fontSize=14)), Spacer(1, 14)]
     for p in paragraphs:
         story += [Paragraph(_esc(p) if p else "&nbsp;", body), Spacer(1, 8)]
     if sig:
@@ -3957,7 +3981,7 @@ class _RsvpPage:
         return ("<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
                 f"<title>{_esc(title)}</title><style>body{{font-family:Arial,sans-serif;color:#111318;max-width:520px;margin:auto;padding:24px;text-align:center}}"
                 "h1{font-size:26px}p{font-size:19px;line-height:1.5}.b{display:inline-block;background:#FFC928;border:3px solid #111318;border-radius:16px;padding:8px 14px;font-weight:900}</style></head>"
-                f"<body><p class='b'>✔ Aposent<span style='color:#1F5FD6'>ei!</span></p><h1>{_esc(title)}</h1><p>{_esc(text)}</p></body></html>")
+                f"<body><p>{_logo_html(False, 44)}</p><h1>{_esc(title)}</h1><p>{_esc(text)}</p></body></html>")
 
 
 @api.get("/appointments/{appt_id}/rsvp")

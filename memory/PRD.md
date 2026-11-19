@@ -243,3 +243,4 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Iteração 40: aba admin Assinaturas ganhou botão 'Chamar no WhatsApp' (wa.me com mensagem pronta; usa users.whatsapp ou phone).
 - Iteração 41: logo 'Aposent'+'ei!' azul (ícone com 'ei!' amarelo); quem informa que já trabalhou/contribuiu (triagem ou quiz IA: ja_trabalhou) recebe pendência/checklist 'Anexar o CNIS' e cartão no resultado.
 - Iteração 42: Entrar com a Apple (POST /api/auth/apple, expo-apple-authentication, só iOS; APPLE_AUDIENCES no .env); guia do CNIS em 6 passos.
+- Iteração 43: logo completo (selo + nome) em landing (barra azul), _page (privacidade/excluir-conta/depoimento), e-mails (cabeçalho em send_email), PDFs (_render_pdf); favicon /api/logo.png; mensagem WhatsApp simplificada.

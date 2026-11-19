@@ -48,10 +48,10 @@ const waDigits = (phone?: string | null) => {
 };
 const signMessage = (item: any) => {
   const docs: string[] = item.documents || [];
-  return `Olá, ${(item.name || "").split(" ")[0] || "tudo bem"}! Aqui é da equipe Aposentei! ` +
-    `${docs.length === 1 ? "Falta 1 documento do seu pedido esperando" : `Faltam ${docs.length} documentos do seu pedido esperando`} a sua assinatura:\n` +
+  return `Olá, ${(item.name || "").split(" ")[0] || "tudo bem"}! Aqui é da equipe Aposentei!\n\n` +
+    `${docs.length === 1 ? "Falta você assinar 1 documento:" : `Falta você assinar ${docs.length} documentos:`}\n` +
     docs.map((d) => `• ${d}`).join("\n") +
-    "\n\nSem a assinatura não conseguimos apresentar o pedido ao INSS. Abra o app, toque em “Meu pedido” e depois em “Assinar os documentos”. É só tirar uma selfie e confirmar, leva 2 minutos. Se precisar de ajuda, é só responder aqui.";
+    "\n\nSem a sua assinatura, não podemos enviar o pedido ao INSS.\n\nÉ fácil:\n1. Abra o aplicativo.\n2. Toque em “Meu pedido”.\n3. Toque em “Assinar os documentos”.\n4. Tire uma foto do seu rosto e confirme.\n\nLeva 2 minutos. Precisa de ajuda? Responda esta mensagem.";
 };
 
 export default function AdminHome() {
