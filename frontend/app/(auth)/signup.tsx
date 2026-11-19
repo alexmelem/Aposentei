@@ -58,7 +58,7 @@ export default function SignupScreen() {
         {error ? <Text style={styles.error} testID="signup-error">{error}</Text> : null}
         <TextInput testID="signup-referral" style={styles.input} value={refCode} onChangeText={(v) => setRefCode(v.toUpperCase())} autoCapitalize="characters" placeholder="Código de indicação (opcional)" placeholderTextColor={colors.muted} />
         <PrimaryButton testID="signup-submit" title="Criar conta" onPress={submit} loading={loading} />
-        <PrivacyLink testID="signup-privacy" prefix="Ao criar a conta, você concorda com a nossa " />
+        <PrivacyLink testID="signup-privacy" prefix="Ao criar a conta, você concorda com os " />
       </ScrollView>
     </KeyboardAvoidingView>
   );

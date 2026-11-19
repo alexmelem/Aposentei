@@ -2590,6 +2590,35 @@ def _page(title: str, body: str):
                         f"<body><div style='background:#1F5FD6;padding:14px 24px'>{_logo_html(True)}</div>{body}</body></html>")
 
 
+@api.get("/termos")
+async def terms_page(req: Request):
+    """Termos de Uso públicos — link usado no app, no cadastro e nas lojas."""
+    cfg = await _get_config()
+    emp, cnpj = _empresa(cfg), cfg.get("company_cnpj") or "29.242.165/0001-51"
+    contato = cfg.get("notify_email") or "contato pelo app (Perfil > Preciso de ajuda)"
+    base = _public_base(req)
+    return _page("Termos de Uso — Aposentei!", f"""<div class='w'><h1>Termos de Uso</h1>
+<p class='muted'>Última atualização: {datetime.now(TZ).strftime('%m/%Y')}</p>
+<div class='card'><p>Estes termos regem o uso do app <b>Aposentei!</b>, mantido por <b>{_esc(emp)}</b>, empresa de apoio administrativo, CNPJ {_esc(cnpj)} (“nós”). Ao criar a conta, você declara que leu e concorda com estes termos e com a <a href='{base}/api/privacidade'>Política de Privacidade</a>.</p></div>
+<h2>1. O que o app faz</h2><p>O Aposentei! ajuda você a organizar documentos, entender o benefício adequado e fazer o seu pedido no INSS (auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte, salário-maternidade e aposentadorias), sozinho (“Faça você mesmo” / Apoio do App) ou com apoio de advogado conveniado (Apoio Jurídico).</p>
+<div class='card'><p><b>O Aposentei! não é um app do governo</b> e não tem ligação com o INSS, o Meu INSS ou o gov.br. A decisão sobre o benefício é sempre do INSS; não garantimos a concessão nem prazos.</p></div>
+<h2>2. Quem pode usar</h2><p>Maiores de 18 anos, ou o responsável legal em nome de menor ou dependente. Você deve informar dados verdadeiros e enviar documentos autênticos; informações falsas podem causar o indeferimento do pedido e responsabilidade legal.</p>
+<h2>3. Sua conta</h2><p>Você é responsável por guardar sua senha e pelo uso da sua conta. Se informar o acesso ao Meu INSS, ele é guardado com criptografia e usado somente para o seu pedido.</p>
+<h2>4. Inteligência artificial</h2><p>A triagem, o atendente virtual e a análise de documentos usam inteligência artificial de outras empresas. As respostas da IA são orientações e podem conter erros; elas não substituem a análise da equipe nem o parecer de um advogado.</p>
+<h2>5. Apoio jurídico</h2><p>Quando você contrata o Apoio Jurídico, o atendimento é prestado por advogado(a) conveniado(a), com procuração e contrato próprios gerados no app. A relação entre você e o advogado segue o Estatuto da OAB.</p>
+<h2>6. Preços e pagamentos</h2><ul>
+<li>Os valores, parcelas e descontos de cada plano aparecem no app <b>antes</b> de você contratar e constam do contrato assinado eletronicamente.</li>
+<li>Os pagamentos (PIX, boleto ou cartão) são processados pelo Asaas. Atrasos podem gerar multa e juros conforme o contrato.</li>
+<li>Você pode desistir em até 7 dias após a contratação (art. 49 do Código de Defesa do Consumidor), com devolução integral do que pagou.</li></ul>
+<h2>7. Uso proibido</h2><p>É proibido usar o app para fraudes, enviar documentos de terceiros sem autorização, ofender a equipe ou advogados, ou tentar acessar dados de outras pessoas. Podemos suspender contas que descumprirem estes termos.</p>
+<h2>8. Cancelamento e exclusão</h2><p>Você pode excluir sua conta a qualquer momento em Perfil &gt; Excluir minha conta ou <a href='{base}/api/excluir-conta'>pela internet</a>. Valores de serviços já prestados continuam devidos conforme o contrato.</p>
+<h2>9. Responsabilidade</h2><p>Não respondemos por decisões do INSS, instabilidade dos sistemas do governo, nem por informações ou documentos incorretos enviados por você.</p>
+<h2>10. Alterações e foro</h2><p>Podemos atualizar estes termos e avisaremos no app. Vale a lei brasileira; fica eleito o foro do domicílio do consumidor.</p>
+<h2>11. Contato</h2><p>{_esc(emp)} — CNPJ {_esc(cnpj)}<br>Contato: {_esc(contato)}</p>
+<p class='muted'><a href='{base}/api/privacidade'>Política de Privacidade</a> · <a href='{base}/api/conheca'>Conheça o Aposentei!</a></p></div>""")
+
+
+
 @api.get("/privacidade")
 async def privacy_page(req: Request):
     """Política de Privacidade pública (LGPD) — link usado no app, no cadastro e na Play Console."""
@@ -2625,7 +2654,7 @@ async def privacy_page(req: Request):
 <h2>7. Seus direitos</h2><p>Você pode pedir confirmação, acesso, correção, portabilidade, informação sobre compartilhamento, revogação do consentimento e <b>exclusão dos seus dados</b>. Peça pelo app (Perfil &gt; Preciso de ajuda) ou pelo contato abaixo. Responderemos em até 15 dias.</p>
 <h2>8. Crianças</h2><p>O app é destinado a maiores de 18 anos. Dados de menores (por exemplo, filhos no salário-maternidade ou dependentes na pensão) são tratados apenas pelo responsável legal e para o pedido.</p>
 <h2>9. Contato do encarregado (DPO)</h2><p>{_esc(emp)} — CNPJ {_esc(cnpj)}<br>Responsável: {_esc(cfg.get('company_rep_name') or 'Alex Albuquerque Jorge Melem')}<br>Contato: {_esc(contato)}</p>
-<p class='muted'><a href='{base}/api/excluir-conta'>Excluir minha conta pela internet</a> · <a href='{base}/api/conheca'>Conheça o Aposentei!</a></p></div>""")
+<p class='muted'><a href='{base}/api/termos'>Termos de Uso</a> · <a href='{base}/api/excluir-conta'>Excluir minha conta pela internet</a> · <a href='{base}/api/conheca'>Conheça o Aposentei!</a></p></div>""")
 
 
 @api.get("/conheca")

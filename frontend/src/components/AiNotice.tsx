@@ -1,10 +1,12 @@
-import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import { Linking, StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { API_URL } from "@/src/utils/api";
 
 export const PRIVACY_URL = `${API_URL}/api/privacidade`;
 export const openPrivacy = () => Linking.openURL(PRIVACY_URL);
+export const TERMS_URL = `${API_URL}/api/termos`;
+const openTerms = () => Linking.openURL(TERMS_URL);
 
 /** Aviso de que documentos e respostas são analisados por IA de outras empresas (exigência Play Store / LGPD). */
 export function AiNotice({ testID = "ai-notice" }: { testID?: string }) {
@@ -19,12 +21,17 @@ export function AiNotice({ testID = "ai-notice" }: { testID?: string }) {
   );
 }
 
-/** Link para a Política de Privacidade. */
+/** Links para os Termos de Uso e a Política de Privacidade. */
 export function PrivacyLink({ testID = "privacy-link", prefix = "" }: { testID?: string; prefix?: string }) {
   return (
-    <Pressable testID={testID} onPress={openPrivacy} style={styles.plink} accessibilityRole="link">
-      <Text style={styles.ptext}>{prefix}<Text style={styles.link}>Política de Privacidade</Text></Text>
-    </Pressable>
+    <View style={styles.plink}>
+      <Text style={styles.ptext}>
+        {prefix}
+        <Text testID={`${testID}-terms`} style={styles.link} onPress={openTerms} accessibilityRole="link">Termos de Uso</Text>
+        {" e "}
+        <Text testID={testID} style={styles.link} onPress={openPrivacy} accessibilityRole="link">Política de Privacidade</Text>
+      </Text>
+    </View>
   );
 }
 
