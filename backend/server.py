@@ -37,7 +37,7 @@ client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ["DB_NAME"]]
 
 # ---------------------------------------------------------------- Env
-JWT_SECRET = os.environ.get("JWT_SECRET", "dev-secret")
+JWT_SECRET = os.environ["JWT_SECRET"]
 JWT_ALG = "HS256"
 EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY", "")
 STORAGE_BASE = (os.environ.get("INTEGRATION_PROXY_URL") or "").strip() or "https://integrations.emergentagent.com"
@@ -3042,18 +3042,17 @@ async def admin_contest_deletion(user_id: str, body: ContestIn, admin=Depends(re
 
 
 async def _deletion_once():
-    """Após 7 dias sem contestação da equipe, exclui conta e dados e avisa o cliente."""
+    """Após 7 dias sem contestação, avisa a equipe (uma vez) de que a exclusão pode ser concluída. Nada é apagado aqui: a exclusão é confirmada pela equipe no painel."""
     limit = now_utc() - timedelta(days=7)
-    async for u in db.users.find({"deletion_requested_at": {"$ne": None, "$lte": limit}, "deletion_contested_at": None, "role": {"$ne": "admin"}}, {"_id": 0}):
-        try:
-            if u.get("email"):
-                with suppress(Exception):
-                    await send_email(to=u["email"], subject="Sua conta no Aposentei! foi excluída", force=True,
-                                     html=f"<p>Olá, {_esc(u.get('name') or '')}.</p><p>Concluímos o seu pedido: a sua conta e os seus dados foram excluídos do Aposentei!</p><p>Obrigado por ter usado o app. Equipe Aposentei!</p>")
-            await _purge_user(u["user_id"])
-            await db.audit_log.insert_one({"action": "account_deleted_auto", "user_id": u["user_id"], "email": u.get("email"), "at": now_utc()})
-        except Exception as e:
-            logger.error("auto deletion %s failed: %s", u["user_id"], e)
+    cfg = await _get_config()
+    async for u in db.users.find({"deletion_requested_at": {"$ne": None, "$lte": limit}, "deletion_contested_at": None, "deletion_ready_notified": {"$ne": True}, "role": {"$ne": "admin"}},
+                                 {"_id": 0, "user_id": 1, "name": 1, "email": 1}):
+        await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"deletion_ready_notified": True}})
+        if cfg.get("notify_email"):
+            with suppress(Exception):
+                await send_email(to=cfg["notify_email"], subject=f"Exclusão de conta aguardando confirmação — {u.get('name') or ''}",
+                                 html=f"<p>O prazo de 7 dias do pedido de exclusão de {_esc(u.get('name') or 'cliente')} ({_esc(u.get('email') or '')}) terminou sem contestação.</p>"
+                                      "<p>Abra o painel, aba Tarefas, confira se não há pendências e toque em <b>Excluir cliente</b> na ficha para concluir.</p>")
 
 
 class RetroIn(BaseModel):
@@ -4446,7 +4445,7 @@ async def cnis_support(req: Request, user=Depends(get_user)):
     return doc
 
 
-TASK_LABELS = {"denuncia": "Analisar denúncia no chat", "exclusao": "Validar exclusão de conta (prazo de 7 dias)", "protocolo": "Protocolar o pedido no INSS", "cnis": "Emitir o CNIS no Meu INSS e anexar", "rescisao": "Cancelar/desistir do pedido no INSS (rescisão)",
+TASK_LABELS = {"denuncia": "Analisar denúncia no chat", "exclusao": "Concluir exclusão de conta pedida pelo cliente (prazo de 7 dias)", "protocolo": "Protocolar o pedido no INSS", "cnis": "Emitir o CNIS no Meu INSS e anexar", "rescisao": "Cancelar/desistir do pedido no INSS (rescisão)",
                "reuniao": "Confirmar advogado da reunião", "debito": "Cadastrar desconto automático na PrevSempre",
                "ppp": "Revisar e liberar o parecer do PPP", "docs_pedidos": "Analisar documentos pedidos pelo advogado (PPP/contratos)"}
 
@@ -4482,7 +4481,8 @@ async def admin_tasks(admin=Depends(require_admin)):
         d = u["deletion_requested_at"]
         d = d.replace(tzinfo=timezone.utc) if d.tzinfo is None else d
         out.append({"task_id": f"exclusao:{u['user_id']}", "type": "exclusao", "user_id": u["user_id"], "at": d,
-                    "detail": f"Sem contestação, a conta e os dados serão excluídos automaticamente em {(d + timedelta(days=7)).astimezone(TZ).strftime('%d/%m/%Y')}. Para manter (ex.: pagamento ou processo pendente), conteste na ficha do cliente."})
+                    "detail": (f"Prazo até {(d + timedelta(days=7)).astimezone(TZ).strftime('%d/%m/%Y')}. " + ("PRAZO VENCIDO: " if d + timedelta(days=7) <= now_utc() else "")
+                               + "Confira pendências e toque em “Excluir cliente” na ficha para concluir. Para manter os dados (ex.: pagamento ou processo pendente), conteste na ficha.")})
     async for r in db.chat_reports.find({}, {"_id": 0}):
         out.append({"task_id": f"denuncia:{r['report_id']}", "type": "denuncia", "user_id": r["user_id"], "at": r["created_at"], "detail": f"Advogado {r['lawyer_id']} — {r.get('motivo') or 'sem motivo'}"})
     out = [t for t in out if t["task_id"] not in done]
@@ -5015,11 +5015,15 @@ async def _purge_user(user_id: str):
 
 @api.delete("/admin/clients/{user_id}")
 async def admin_delete_client(user_id: str, admin=Depends(require_admin)):
-    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "user_id": 1, "role": 1, "email": 1})
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "user_id": 1, "role": 1, "email": 1, "name": 1, "deletion_requested_at": 1})
     if u is None:
         raise HTTPException(status_code=404, detail="not_found")
     if u.get("role") == "admin":
         raise HTTPException(status_code=400, detail="nao_pode_excluir_admin")
+    if u.get("deletion_requested_at") and u.get("email"):  # exclusão pedida pelo próprio cliente: avisa o resultado
+        with suppress(Exception):
+            await send_email(to=u["email"], subject="Sua conta no Aposentei! foi excluída", force=True,
+                             html=f"<p>Olá, {_esc(u.get('name') or '')}.</p><p>Concluímos o seu pedido: a sua conta e os seus dados foram excluídos do Aposentei!</p><p>Obrigado por ter usado o app. Equipe Aposentei!</p>")
     await _purge_user(user_id)
     await db.audit_log.insert_one({"action": "client.deleted", "user_id": user_id, "email": u.get("email"), "by": admin["email"], "at": now_utc()})
     return {"ok": True}

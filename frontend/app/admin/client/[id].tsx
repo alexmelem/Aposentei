@@ -331,7 +331,7 @@ export default function AdminClient() {
               <Text style={styles.muted}>Confira pendências (pagamentos, processo). Para concluir, use “Excluir cliente” abaixo; se foi engano, desfaça.</Text>
               {d.user.deletion_contested_at ? <Text style={styles.line} testID="admin-client-contested">Contestada: {d.user.deletion_contest_reason}</Text> : (
                 <>
-                  <Text style={styles.muted}>Sem contestação, a conta e os dados são excluídos automaticamente em {new Date(new Date(d.user.deletion_requested_at).getTime() + 7 * 864e5).toLocaleDateString("pt-BR")} e o cliente recebe o resultado por e-mail.</Text>
+                  <Text style={styles.muted}>Prazo para concluir: {new Date(new Date(d.user.deletion_requested_at).getTime() + 7 * 864e5).toLocaleDateString("pt-BR")}. Nada é apagado sozinho: toque em “Excluir cliente” abaixo para concluir, e o cliente recebe o resultado por e-mail.</Text>
                   <TextInput testID="admin-contest-motivo" style={styles.input} value={contest} onChangeText={setContest} placeholder="Motivo para manter os dados (ex.: parcelas em aberto)" placeholderTextColor={colors.muted} multiline />
                   <PrimaryButton testID="admin-contest" title="Contestar exclusão e avisar cliente" variant="secondary" loading={busy}
                     onPress={async () => { if (!contest.trim()) return; setBusy(true); try { await api(`/admin/clients/${id}/contest-deletion`, { method: "POST", body: JSON.stringify({ motivo: contest }) }); setContest(""); await load(); } finally { setBusy(false); } }} />
