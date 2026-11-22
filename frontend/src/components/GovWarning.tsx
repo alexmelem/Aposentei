@@ -1,6 +1,7 @@
 import { StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { OfficialLinks } from "./OfficialNotice";
 
 const ITEMS = [
   "Informar a senha do gov.br é OPCIONAL. Você pode usar o app sem ela.",
@@ -24,6 +25,7 @@ export function GovWarning({ testID = "gov-warning" }: { testID?: string }) {
           <Text style={styles.t}>{t}</Text>
         </View>
       ))}
+      <OfficialLinks testID={`${testID}-links`} />
     </View>
   );
 }

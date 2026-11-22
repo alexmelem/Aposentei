@@ -8,6 +8,7 @@ import { useEffect } from "react";
 import { AuthProvider, useAuth } from "@/src/utils/auth";
 import "@/src/utils/source";
 import { colors } from "@/src/theme";
+import { PrivateAppAck } from "@/src/components/PrivateAppAck";
 
 LogBox.ignoreAllLogs(true);
 
@@ -34,7 +35,12 @@ function Gate() {
       </View>
     );
   }
-  return <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }} />;
+  return (
+    <>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }} />
+      {user && user.role !== "admin" && segments[0] !== "(auth)" ? <PrivateAppAck userId={user.user_id} /> : null}
+    </>
+  );
 }
 
 /** Tela de erro global: evita que o app feche sozinho se uma tela quebrar. */

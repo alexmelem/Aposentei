@@ -51,7 +51,7 @@ export default function AdminClient() {
   const [retro, setRetro] = useState("");
   const [retroOk, setRetroOk] = useState(false);
   const retroValue = (() => { const t = retro.trim(); const n = Number(t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t); return Number.isFinite(n) ? n : 0; })();
-  const retroPct = Number(useConfig()?.retro_pct ?? 10);
+  const retroPct = Number(useConfig()?.retro_pct ?? 20);
   const billRetro = async () => {
     const v = retroValue;
     if (!v || v <= 0) return setMsg({ ok: false, text: "Digite o valor retroativo recebido pelo cliente." });

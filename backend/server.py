@@ -2527,7 +2527,7 @@ DEFAULT_CONFIG = {
     "card_interest_pct": 2.99,  # juros ao mês repassados no cartão parcelado (2x ou 3x)
     "price_cnis_support": 100,
     "price_ppp_analysis": 300,  # análise do PPP com parecer
-    "retro_pct": 10,
+    "retro_pct": 20,
     "referral_bonus": 100,  # Indicação Premiada: R$ de desconto para quem indica e para o amigo  # Apoio Jurídico: % sobre o valor retroativo (INSS ou Justiça)
     "play_store_url": "",
     "app_store_url": "",
@@ -2686,7 +2686,7 @@ async def landing_page(req: Request):
             .replace("{{BTNS_HERO}}", "".join(h for h, _ in btns))
             .replace("{{BTNS_FINAL}}", "".join(f for _, f in btns))
             .replace("{{WA_URL}}", _esc(wa_url)).replace("{{WA_LABEL}}", wa_label)
-            .replace("{{RETRO}}", f"{float(cfg.get('retro_pct', 10) or 0):g}")
+            .replace("{{RETRO}}", f"{float(cfg.get('retro_pct', 20) or 0):g}")
             .replace("{{EMPRESA}}", _esc(_empresa(cfg)))
             .replace("{{CNPJ}}", _esc(cfg.get("company_cnpj") or "29.242.165/0001-51"))
             .replace("{{BASE}}", base)
@@ -2710,6 +2710,25 @@ async def promo_video():
     """Vídeo comercial (Reels/Stories) para download."""
     from fastapi.responses import FileResponse
     return FileResponse(ROOT_DIR / "media" / "aposentei_reels_30s.mp4", media_type="video/mp4", filename="aposentei_reels_30s.mp4")
+
+
+@api.get("/me/private-ack")
+async def get_private_ack(user=Depends(get_user)):
+    """Se o cliente já marcou que sabe que o app é privado (não governamental)."""
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "private_app_ack_at": 1})
+    return {"acked": bool((u or {}).get("private_app_ack_at")), "at": (u or {}).get("private_app_ack_at")}
+
+
+@api.post("/me/private-ack")
+async def set_private_ack(user=Depends(get_user)):
+    """Registra o aceite: 'estou ciente de que é um app privado de apoio administrativo e acessibilidade'."""
+    at = now_utc()
+    r = await db.users.update_one({"user_id": user["user_id"], "private_app_ack_at": {"$exists": False}}, {"$set": {"private_app_ack_at": at}})
+    if r.modified_count:
+        await db.audit_log.insert_one({"action": "private_app_ack", "user_id": user["user_id"], "created_at": at})
+    else:
+        at = ((await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "private_app_ack_at": 1})) or {}).get("private_app_ack_at") or at
+    return {"acked": True, "at": at}
 
 
 @api.get("/google5fc9cf810ccc4964.html")
@@ -3105,7 +3124,7 @@ class RetroIn(BaseModel):
 
 @api.post("/admin/clients/{user_id}/retroativo")
 async def admin_bill_retro(user_id: str, body: RetroIn, req: Request, admin=Depends(require_admin)):
-    """Apoio Jurídico: equipe informa o valor retroativo recebido e o app cobra o percentual (padrão 10%)."""
+    """Apoio Jurídico: equipe informa o valor retroativo recebido e o app cobra o percentual (padrão 20%)."""
     if body.valor <= 0 or body.valor > 10_000_000:
         raise HTTPException(status_code=400, detail="valor_invalido")
     u = await db.users.find_one({"user_id": user_id}, {"_id": 0})
@@ -3118,7 +3137,7 @@ async def admin_bill_retro(user_id: str, body: RetroIn, req: Request, admin=Depe
     if any(p.get("kind") == "retroativo" for p in b.get("payments", [])):
         raise HTTPException(status_code=409, detail="retroativo_ja_cobrado")
     cfg = await _get_config()
-    pct = float(cfg.get("retro_pct", 10) or 0)
+    pct = float(adh["retro_pct"] if adh.get("retro_pct") is not None else (cfg.get("retro_pct", 20) or 0))
     value = round(body.valor * pct / 100, 2)
     if value <= 0:
         raise HTTPException(status_code=400, detail="percentual_zero")
@@ -3411,7 +3430,7 @@ def _contract_text(u: dict, cfg: dict, benefit: str, with_lawyer: bool) -> tuple
         "usados estritamente para os serviços do App e é vedada a sua disponibilização a terceiros. O(A) CONTRATANTE pode excluí-los a qualquer momento.",
         "4. ANÁLISE PRÉVIA. A análise feita no aplicativo, inclusive a do CNIS, a do PPP e a data provável de aposentadoria, é uma análise prévia: está sujeita a modificações, a depender da documentação apresentada, e não garante a concessão. Quem decide é o INSS (ou a Justiça).",
         f"5. PREÇO. Valor de {_pay_text(cfg, with_lawyer)}, devido SOMENTE se o benefício for concedido. A cobrança começa após a concessão."
-        + (f" Além disso, no plano Apoio Jurídico, é devido o percentual de {cfg.get('retro_pct', 10):g}% (por cento) sobre o valor retroativo (atrasados) recebido pelo(a) CONTRATANTE, "
+        + (f" Além disso, no plano Apoio Jurídico, é devido o percentual de {cfg.get('retro_pct', 20):g}% (por cento) sobre o valor retroativo (atrasados) recebido pelo(a) CONTRATANTE, "
            "seja pago pelo INSS na via administrativa, seja na Justiça (RPV ou precatório), cobrado uma única vez após o recebimento." if with_lawyer else ""),
         f"6. FORMAS DE PAGAMENTO. Boleto, PIX, desconto automático autorizado no benefício ({cfg.get('debit_discount_pct', 10)}% de desconto), cartão de crédito à vista "
         f"({cfg.get('card_discount_pct', 10)}% de desconto) ou cartão de crédito parcelado em até {card_n}x, sem desconto e com os juros do parcelamento a cargo do(a) CONTRATANTE, "
@@ -3565,7 +3584,9 @@ def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None) -> byt
 
 async def _generate_legal_docs(user: dict) -> list:
     cfg = await _get_config()
-    _adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0, "price": 1, "with_lawyer": 1, "installments": 1, "plan": 1, "scheduled_for": 1}, sort=[("accepted_at", DESCENDING)])
+    _adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0, "price": 1, "with_lawyer": 1, "installments": 1, "plan": 1, "scheduled_for": 1, "retro_pct": 1}, sort=[("accepted_at", DESCENDING)])
+    if (_adh or {}).get("retro_pct") is not None:
+        cfg["retro_pct"] = _adh["retro_pct"]
     cfg["_scheduled_for"] = (_adh or {}).get("scheduled_for") if ((_adh or {}).get("scheduled_for") or "") > datetime.now(TZ).date().isoformat() else None
     cfg["_price"] = (_adh or {}).get("price")
     cfg["_n"], cfg["_plan"] = (_adh or {}).get("installments"), (_adh or {}).get("plan")
@@ -3647,8 +3668,10 @@ async def sign_legal_docs(req: Request, selfie: UploadFile = File(...), full_nam
     cfg = await _get_config()
     t = await db.triages.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)])
     benefit = BENEFIT_INFO.get((t or {}).get("recommended_benefit") or "", "benefício previdenciário ou assistencial")
-    _adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0, "price": 1, "with_lawyer": 1}, sort=[("accepted_at", DESCENDING)]) or {}
+    _adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0, "price": 1, "with_lawyer": 1, "retro_pct": 1}, sort=[("accepted_at", DESCENDING)]) or {}
     cfg["_price"] = _adh.get("price")
+    if _adh.get("retro_pct") is not None:
+        cfg["retro_pct"] = _adh["retro_pct"]
     texts = {k: (title, paras) for k, title, paras in _legal_texts(u, cfg, benefit, bool(_adh.get("with_lawyer"))) + _declaration_texts(u, (t or {}).get("recommended_benefit") or "")}
     out = []
     for d in docs:
@@ -4810,6 +4833,8 @@ async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
     _alert = await db.retirement_alerts.find_one({"user_id": user["user_id"], "prebooked": True}, {"_id": 0, "date": 1})
     if _alert and _alert["date"] > datetime.now(TZ).date().isoformat():
         doc["scheduled_for"] = _alert["date"]  # pedido só será apresentado na data provável da aposentadoria
+    if doc.get("with_lawyer"):
+        doc["retro_pct"] = float((await _get_config()).get("retro_pct", 20) or 0)  # percentual contratado fica gravado no plano
     await db.adhesions.insert_one(dict(doc))
     await _reward_referral(user["user_id"])
     _emit_bg("adhesion.accepted", {"user_id": user["user_id"], "plan": doc["plan"], "price": price, "installments": n, "upgraded": upgraded})
@@ -5847,6 +5872,8 @@ async def admin_signatures(admin=Depends(require_admin)):
 
 app.include_router(api)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+from starlette.middleware.gzip import GZipMiddleware  # noqa: E402
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 INDEXES: dict[str, list[IndexModel]] = {
     "rescissions": [IndexModel([("user_id", ASCENDING)], name="rescission_user", unique=True)],
@@ -5877,6 +5904,12 @@ INDEXES: dict[str, list[IndexModel]] = {
     "gov_credentials": [IndexModel([("user_id", ASCENDING)], name="user_id", unique=True)],
     "billings": [IndexModel([("user_id", ASCENDING)], name="user_id", unique=True)],
     "asaas_events": [IndexModel([("event_id", ASCENDING)], name="event_id", unique=True)],
+    "ppp_analyses": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_date"), IndexModel([("status", ASCENDING)], name="status")],
+    "doc_requests": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_date")],
+    "cnis_support": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_date"), IndexModel([("status", ASCENDING)], name="status")],
+    "support_messages": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_date")],
+    "ai_reports": [IndexModel([("created_at", DESCENDING)], name="date")],
+    "audit_log": [IndexModel([("created_at", DESCENDING)], name="date")],
     "oauth_states": [IndexModel([("created_at", ASCENDING)], name="ttl", expireAfterSeconds=900)],
     "revoked_tokens": [
         IndexModel([("token", ASCENDING)], name="token", unique=True),
@@ -5886,6 +5919,15 @@ INDEXES: dict[str, list[IndexModel]] = {
 
 
 async def ensure_indexes() -> None:
+    # Migração única: percentual do Apoio Jurídico sobre o retroativo passa de 10% para 20%.
+    with suppress(Exception):
+        if not await db.app_settings.find_one({"key": "migr_retro20"}):
+            await db.app_settings.update_one({"key": "config", "retro_pct": 10}, {"$set": {"retro_pct": 20}})
+            await db.app_settings.insert_one({"key": "migr_retro20", "at": now_utc()})
+        if not await db.app_settings.find_one({"key": "migr_retro_adh"}):
+            # Planos jurídicos aceitos antes da mudança mantêm os 10% que o cliente assinou.
+            await db.adhesions.update_many({"with_lawyer": True, "retro_pct": {"$exists": False}}, {"$set": {"retro_pct": 10.0}})
+            await db.app_settings.insert_one({"key": "migr_retro_adh", "at": now_utc()})
     for collection, models in INDEXES.items():
         for model in models:
             try:

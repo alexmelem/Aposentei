@@ -68,7 +68,7 @@ export function PaidPlans({ maternity = false }: { maternity?: boolean }) {
                 <Text style={styles.price}>{o.price}</Text>
                 <Text style={styles.tag}>Só paga se o INSS aprovar</Text>
                 <Text style={styles.text}>{o.text}</Text>
-                {o.id === "lawyer" ? <Text style={styles.fine} testID="plan-retro-note">+ {cfg?.retro_pct ?? 10}% sobre o valor retroativo (atrasados) recebido, no INSS ou na Justiça.</Text> : null}
+                {o.id === "lawyer" ? <Text style={styles.fine} testID="plan-retro-note">+ {cfg?.retro_pct ?? 20}% sobre o valor retroativo (atrasados) recebido, no INSS ou na Justiça.</Text> : null}
                 <Text style={styles.fine}>Análise preliminar. Documentos adicionais podem ser solicitados.</Text>
               </View>
               <MaterialCommunityIcons name={isOpen ? "chevron-up" : "chevron-down"} size={28} color={colors.muted} />
@@ -145,7 +145,7 @@ const styles = StyleSheet.create({
   title: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   price: { fontSize: fontSize.base, fontWeight: "800", color: colors.brandPrimary },
   text: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22 },
-  fine: { fontSize: 12, color: colors.muted, lineHeight: 17, fontStyle: "italic" },
+  fine: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 24, fontWeight: "700" },
   tag: { alignSelf: "flex-start", fontSize: 13, fontWeight: "800", color: colors.success, backgroundColor: colors.surfaceSecondary, paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.sm, overflow: "hidden" },
   form: { gap: spacing.sm, paddingHorizontal: spacing.md, paddingBottom: spacing.md, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm },
   checkRow: { flexDirection: "row", gap: spacing.sm, alignItems: "center", minHeight: 56 },

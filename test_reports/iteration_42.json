@@ -1,0 +1,45 @@
+{
+  "summary": "Iteration 42: tested private-app acknowledgement (backend + modal), official INSS links in OfficialNotice/GovWarning, retro_pct 10->20 (config, admin, contract text, plans/adhesion/landing), GZip middleware and core-route regression, and slide tutorials (how-it-works, plans, billing). Backend 11/11 pytest passed. Frontend: all requested flows passed at 390x844. One HIGH business/legal risk found in code review: retroactive billing uses the current global retro_pct (20%) even for clients who signed their contract at 10%.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/admin/clients/{user_id}/retroativo", "issue": "Uses the current cfg.retro_pct (now 20) for every client. Adhesions do not save the percentage that was agreed. Clients whose signed contract says 10% would be billed 20%, which breaks their contract. Fix: save retro_pct on the adhesion/legal docs at signing time and bill using that saved value (and backfill 10 for adhesions accepted before the migration).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/me/private-ack", "issue": "Not idempotent: every call overwrites private_app_ack_at and inserts a new audit_log row, so the original acceptance time is lost. Consider $setOnInsert-style logic (only set if missing)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/adhesion and /plans (Apoio Jurídico card)", "issues": ["The '+ 20% sobre o valor retroativo' note is small, italic, muted fine print. It is a significant cost for an elderly audience and should be at least base size and not italic."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration42_private_ack_retro20_gzip.py",
+    "/app/backend/tests/cleanup_iter42_users.py",
+    "/app/test_reports/pytest/pytest_iter42.xml"
+  ],
+  "action_items": [
+    "HIGH: Save retro_pct on each adhesion (and in the generated contract metadata) when the client accepts. Use the saved value in admin_bill_retro instead of the global config. Backfill retro_pct=10 for adhesions accepted before the migr_retro20 migration.",
+    "Minor: make POST /api/me/private-ack keep the first acceptance timestamp (only set if missing) to avoid duplicate audit rows.",
+    "Minor: make the retro note on the Apoio Jurídico plan (PlanChooser styles.fine / adhesion styles.optNote) more readable."
+  ],
+  "critical_code_review_comments": [
+    "PrivateAppAck fails open: if GET /me/private-ack fails (network/5xx), the modal is never shown and nothing is cached, so it shows again on the next launch. Acceptable, but compliance relies on the network call succeeding.",
+    "GZipMiddleware(minimum_size=1024) works: /api/conheca is 30.6KB plain vs 9.2KB gzipped. /api/config gzipped and decodes fine. No gzip when the client sends identity.",
+    "The migr_retro20 migration only changes config when retro_pct==10, so a custom admin value is kept. It runs once (marker doc).",
+    "server.py is about 5,950 lines; it should be split into routers/modules."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration42_private_ack_retro20_gzip.py (new)",
+    "/app/backend/tests/cleanup_iter42_users.py (new)"
+  ],
+  "success_rate": {"backend": "100% (11/11)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Created 2 TEST_ users (one by API signup in pytest, one by UI signup test_iter42ui_7918df@example.com). Both deleted by user_id through admin DELETE, and re-login returns 401. teste@inssfacil.com now has private_app_ack_at set (expected, requested).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Verified: private-ack modal (signup -> modal -> error without check -> check+confirm -> gone after reload, after clearing localStorage, and after a fresh-context login). Admin sees no modal. OfficialNotice links on login, home and profile; INSS link opens https://www.gov.br/inss/pt-br. GovWarning links show on /govbr-account only for users without saved gov creds (gov-gate). teste@inssfacil.com has saved creds, so the gate is skipped. Slides hiw-* and pay-video-* (5 steps): do not auto-advance in 7s, no play/pause, Next/Back work, last step shows 'Ver de novo' and returns to 1. The /adhesion note testID is adhesion-option-lawyer-note (plan-retro-note is only in PlanChooser on /plans). process_video_url is empty, so slides render instead of the video button.",
+  "rca_of_issue": "Retro billing risk: _contract_text and admin_bill_retro both read cfg.retro_pct live, and the adhesions collection has no retro_pct field. Any change to the global percentage applies to past contracts after the fact."
+}

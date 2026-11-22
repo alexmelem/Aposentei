@@ -252,3 +252,7 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Página pública Termos de Uso em /api/termos; links no cadastro, login, perfil e na Política de Privacidade.
 - Senha gov.br opcional com tela de aviso (GovWarning) + Concordo; botão Denunciar resposta (ReportAnswer, POST /api/ai/report, tarefa denuncia_ia).
 - Fluxo plano pago: escolher plano -> /fill-data (documentos p/ contrato) -> /sign -> (Apoio Jurídico) /help agendar reunião.
+- Aviso app privado: modal PrivateAppAck (POST/GET /api/me/private-ack) + links gov.br/inss e Meu INSS no OfficialNotice/GovWarning.
+- Tutoriais StoryVideo em slides (Voltar/Próximo, arrastar, Etapa X de Y).
+- Desempenho: GZip + índices extras.
+- retro_pct Apoio Jurídico 20% (migração única migr_retro20).
