@@ -1,6 +1,8 @@
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { useEffect, useState } from "react";
 import { api } from "@/src/utils/api";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
@@ -13,6 +15,7 @@ import { colors, fontSize, spacing } from "@/src/theme";
 /** Tela "Quero ajuda": só os planos pagos. */
 export default function Plans() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const { kind } = useLocalSearchParams<{ kind?: string }>();
   const maternity = kind === "maternidade";
   const [fixed, setFixed] = useState(false);
@@ -26,6 +29,9 @@ export default function Plans() {
         <Text style={styles.lead}>Toque no plano para ver e confirmar.</Text>
         <PaidPlans maternity={maternity} />
         {!maternity && !fixed ? <InstallmentSimulator /> : null}
+        <PrimaryButton testID="plans-doubts" title="Tirar dúvidas sobre a contratação" variant="outline" onPress={() => router.push({ pathname: "/help", params: { purpose: "duvidas" } })}
+          icon={<MaterialCommunityIcons name="account-question" size={26} color={colors.brandPrimary} />} />
+        <Text style={styles.lead}>Converse por vídeo com a nossa equipe, sem compromisso.</Text>
       </ScrollView>
       </KeyboardAvoidingView>
     </View>

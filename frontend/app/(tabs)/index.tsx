@@ -25,6 +25,7 @@ export default function Home() {
   const [story, setStory] = useState<string | null>(null);
   const [check, setCheck] = useState<{ total: number; done: number; pending: number; ready: boolean; items: { key: string; title: string; done: boolean }[] } | null>(null);
   const [more, setMore] = useState(false);
+  const [hasPlan, setHasPlan] = useState<boolean | null>(null);
   const [retire, setRetire] = useState<{ date: string; rule?: string; future: boolean; today: string; prebooked?: boolean } | null>(null);
 
   const load = useCallback(async () => {
@@ -38,6 +39,7 @@ export default function Home() {
         api<any[]>("/appointments").catch(() => []),
         api<any>("/checklist").catch(() => null),
       ]);
+      api<any>("/adhesion").then((a) => setHasPlan(!!a && !a.rescinded_at)).catch(() => {});
       setTriage(t); setDocsCount(d?.length || 0); setApptsCount(ap?.length || 0); setCheck(g);
     } finally { setRefreshing(false); }
   }, []);
@@ -61,6 +63,26 @@ export default function Home() {
         </View>
 
         <AnalysisBubble hasTriage={!!triage} />
+
+        {hasPlan === false ? (
+          <View style={styles.planBanner} testID="home-plan-banner">
+            <View style={styles.planHead}>
+              <MaterialCommunityIcons name="hand-heart" size={40} color={colors.onAccent} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.planTitle}>Quer ajuda com o seu pedido?</Text>
+                <Text style={styles.planSub}>Nossa equipe ou um advogado cuida de tudo. Você só paga se o benefício sair.</Text>
+              </View>
+            </View>
+            <Pressable testID="home-plan-see" style={styles.planBtn} onPress={() => router.push("/plans")} accessibilityRole="button">
+              <Text style={styles.planBtnT}>Ver os planos</Text>
+              <MaterialCommunityIcons name="chevron-right" size={26} color={colors.onBrandPrimary} />
+            </Pressable>
+            <Pressable testID="home-plan-doubts" style={styles.planLink} onPress={() => router.push({ pathname: "/help", params: { purpose: "duvidas" } })} accessibilityRole="button">
+              <MaterialCommunityIcons name="account-question" size={24} color={colors.onAccent} />
+              <Text style={styles.planLinkT}>Tirar dúvidas com a equipe</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         {triage && check && check.pending > 0 ? (
           <Pressable testID="home-pending" style={styles.pending} onPress={() => router.push("/checklist")} accessibilityRole="button">
@@ -196,6 +218,14 @@ function ActionCard({ title, subtitle, icon, color, onPress, testID }: { title: 
 }
 
 const styles = StyleSheet.create({
+  planBanner: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.accent, borderWidth: 3, borderColor: colors.onAccent },
+  planHead: { flexDirection: "row", gap: spacing.sm, alignItems: "center" },
+  planTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onAccent },
+  planSub: { fontSize: fontSize.base, color: colors.onAccent, lineHeight: 24 },
+  planBtn: { minHeight: 56, borderRadius: radius.md, backgroundColor: colors.brandPrimary, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4 },
+  planBtnT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onBrandPrimary },
+  planLink: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
+  planLinkT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onAccent, textDecorationLine: "underline" },
   countdown: { flexDirection: "row", gap: spacing.md, alignItems: "center", padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.brandSecondary },
   countLabel: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onBrandSecondary },
   countValue: { fontSize: fontSize.xl, fontWeight: "900", color: colors.accent },

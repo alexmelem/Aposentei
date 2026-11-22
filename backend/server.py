@@ -1669,6 +1669,7 @@ class HelpRequestIn(BaseModel):
     slot_start: datetime
     note: Optional[str] = None
     lawyer_id: Optional[str] = None
+    purpose: Optional[str] = None  # "duvidas" = tirar dúvidas sobre a contratação com a equipe
 
 
 async def _client_summary(user: dict) -> str:
@@ -1706,9 +1707,13 @@ def _appt_out(r: dict) -> dict:
 async def _meeting_eligibility(user_id: str) -> dict:
     has_triage = bool(await db.triages.find_one({"user_id": user_id}, {"_id": 1}))
     adh = await db.adhesions.find_one({"user_id": user_id}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
-    with_lawyer = bool(adh and adh.get("with_lawyer"))
-    reason = None if (has_triage and with_lawyer) else ("falta_analise" if not has_triage else "falta_apoio_juridico")
-    return {"eligible": reason is None, "reason": reason, "has_triage": has_triage, "with_lawyer": with_lawyer}
+    with_lawyer = bool(adh and adh.get("with_lawyer") and not adh.get("rescinded_at"))
+    sdocs = await db.documents.find({"user_id": user_id, "kind": {"$in": ["procuracao", "termo_representacao", "contrato_adesao"]}, "generated": True}, {"_id": 0, "signed": 1}).to_list(10)
+    signed = bool(sdocs) and all(d.get("signed") for d in sdocs)
+    if not signed and with_lawyer and await db.appointments.find_one({"user_id": user_id, "source": {"$ne": "duvidas"}}, {"_id": 1}):
+        signed = True  # clientes antigos que já tinham reunião com advogado antes da regra continuam podendo marcar
+    reason = ("falta_analise" if not has_triage else "falta_apoio_juridico" if not with_lawyer else "falta_assinatura" if not signed else None)
+    return {"eligible": reason is None, "reason": reason, "has_triage": has_triage, "with_lawyer": with_lawyer, "signed": signed}
 
 
 @api.get("/meeting-eligibility")
@@ -1719,7 +1724,12 @@ async def meeting_eligibility(user=Depends(get_user)):
 
 
 async def _create_meeting(user: dict, slot_start: datetime, step: str, note: Optional[str], lawyer_id: Optional[str], source: str) -> dict:
-    if user.get("role") != "admin":
+    duvidas = source == "duvidas"
+    if duvidas:
+        lawyer_id = None  # reunião de dúvidas sobre a contratação: atendida pela equipe, sem exigir plano nem assinatura
+        if await db.appointments.find_one({"user_id": user["user_id"], "source": "duvidas", "status": {"$nin": ["cancelado", "concluido"]}, "scheduled_at": {"$gt": now_utc()}}, {"_id": 1}):
+            raise HTTPException(status_code=409, detail="duvidas_ja_agendada")
+    elif user.get("role") != "admin":
         e = await _meeting_eligibility(user["user_id"])
         if not e["eligible"]:
             raise HTTPException(status_code=403, detail=e["reason"])
@@ -1740,16 +1750,16 @@ async def _create_meeting(user: dict, slot_start: datetime, step: str, note: Opt
         "appointment_id": appt_id,
         "user_id": user["user_id"],
         "lawyer_id": lawyer_id,
-        "lawyer_name": lw["name"] if lw else "Advogado da equipe (a definir)",
+        "lawyer_name": lw["name"] if lw else ("Equipe Aposentei!" if duvidas else "Advogado da equipe (a definir)"),
         "scheduled_at": slot_utc,
-        "topic": f"Ajuda INSS — {step}",
+        "topic": "Dúvidas sobre a contratação" if duvidas else f"Ajuda INSS — {step}",
         "step": step,
         "note": note,
         "source": source,
         "summary": summary,
         "meet_link": None,
         "google_event_id": None,
-        "status": "aguardando_advogado" if not lw else "confirmado",
+        "status": "confirmado" if (lw or duvidas) else "aguardando_advogado",
         "created_at": now_utc(),
     }
     g = await _google_settings()
@@ -1771,7 +1781,7 @@ async def _create_meeting(user: dict, slot_start: datetime, step: str, note: Opt
 
 @api.post("/help-requests")
 async def create_help_request(body: HelpRequestIn, user=Depends(get_user)):
-    return await _create_meeting(user, body.slot_start, body.step, body.note, body.lawyer_id, "help")
+    return await _create_meeting(user, body.slot_start, body.step, body.note, body.lawyer_id, "duvidas" if body.purpose == "duvidas" else "help")
 
 
 @api.post("/appointments")
@@ -3632,7 +3642,7 @@ async def admin_list_lawyers(admin=Depends(require_admin)):
 
 
 # ---------------------------------------------------------------- Electronic signature (in-app) + Autentique
-LEGAL_KINDS = ("procuracao", "termo_representacao", "declaracao", "autorizacao_desconto")
+LEGAL_KINDS = ("procuracao", "termo_representacao", "declaracao", "autorizacao_desconto", "contrato_adesao")
 DECL_KINDS = ("termo_responsabilidade", "declaracao_outro_regime", "autodeclaracao_rural", "declaracao_uniao_dependentes", "declaracao_grupo_familiar")
 SIGN_KINDS = LEGAL_KINDS + DECL_KINDS
 
@@ -3983,6 +3993,7 @@ async def _weekly_loop():
         try:
             await _weekly_digest_once()
             await _nudge_once()
+            await _plan_reminder_once()
             await _debit_nudge_once()
         except Exception as e:
             logger.error("weekly digest error: %s", e)
@@ -4117,6 +4128,28 @@ async def _debit_nudge_once():
                                  html=f"<div style='font-family:Arial,sans-serif;font-size:17px;color:#111318;padding:20px'><h2 style='color:#1F5FD6'>Pague {pct}% menos</h2><p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p></div>")
 
 
+PLAN_REMINDERS = [
+    ("Conheça os planos do Aposentei!", "Você pode fazer seu pedido com o apoio da nossa equipe ou de advogados — e só paga se o benefício sair. Toque para ver os planos."),
+    ("Ainda com dúvidas sobre os planos?", "Marque uma conversa rápida com a nossa equipe para tirar dúvidas sobre a contratação. Toque para ver os planos."),
+    ("Seu pedido pode começar hoje", "Escolha um plano, envie seus documentos pelo celular e deixe o resto com a gente. Hoje: R$ 0."),
+]
+
+
+async def _plan_reminder_once():
+    """Aviso no app (sininho) a cada 3 dias, no máximo 3 vezes, para quem ainda não contratou um plano."""
+    now = now_utc()
+    async for u in db.users.find({"role": {"$ne": "admin"}, "plan_reminder_count": {"$not": {"$gte": len(PLAN_REMINDERS)}}, "created_at": {"$lte": now - timedelta(days=1)}},
+                                 {"_id": 0, "user_id": 1, "plan_reminder_count": 1, "plan_reminder_at": 1}):
+        last = u.get("plan_reminder_at")
+        if last and last.replace(tzinfo=timezone.utc) > now - timedelta(days=3):
+            continue
+        if await db.adhesions.find_one({"user_id": u["user_id"]}, {"_id": 1}):
+            continue
+        i = int(u.get("plan_reminder_count") or 0)
+        await _notify(u["user_id"], PLAN_REMINDERS[i][0], PLAN_REMINDERS[i][1], "plans")
+        await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"plan_reminder_count": i + 1, "plan_reminder_at": now}})
+
+
 async def _nudge_once():
     """Chamadas para quem teve análise positiva e ainda não contratou (até 3, a cada 4 dias)."""
     now = now_utc()
@@ -4145,6 +4178,7 @@ async def _nudge_once():
 @api.post("/admin/notifications/run-nudges")
 async def admin_run_nudges(admin=Depends(require_admin)):
     await _nudge_once()
+    await _plan_reminder_once()
     return {"ok": True, "sign_reminders": await _sign_reminder_once()}
 
 

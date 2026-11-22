@@ -15,7 +15,8 @@ import { MicButton } from "@/src/components/MicButton";
 import { useConfig } from "@/src/utils/config";
 
 export default function Help() {
-  const { step, reschedule } = useLocalSearchParams<{ step?: string; reschedule?: string }>();
+  const { step, reschedule, purpose } = useLocalSearchParams<{ step?: string; reschedule?: string; purpose?: string }>();
+  const duvidas = purpose === "duvidas" && !reschedule;
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const cfg = useConfig();
@@ -36,18 +37,25 @@ export default function Help() {
   const [done, setDone] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [elig, setElig] = useState<any>(null);
-  useEffect(() => { api("/meeting-eligibility").then(setElig).catch(() => setElig({ eligible: false, reason: "erro" })); }, []);
-  const msg = cfg?.help_message || "Todas as suas informações e documentos serão encaminhados para um advogado da nossa equipe. Ele vai entrar em contato com você no dia e horário que você escolher.";
+  useEffect(() => {
+    if (duvidas) { setElig({ eligible: true }); return; }
+    api("/meeting-eligibility").then(setElig).catch(() => setElig({ eligible: false, reason: "erro" }));
+  }, [duvidas]);
+  const msg = duvidas
+    ? "Converse com a nossa equipe por vídeo e tire todas as suas dúvidas sobre os planos e a contratação, sem compromisso. Escolha o melhor dia e horário."
+    : cfg?.help_message || "Todas as suas informações e documentos serão encaminhados para um advogado da nossa equipe. Ele vai entrar em contato com você no dia e horário que você escolher.";
 
   const confirm = async () => {
     if (!slot) return setError("Escolha o dia e o horário.");
     setError(null); setSaving(true);
     try {
       if (reschedule) await api(`/appointments/${reschedule}/reschedule`, { method: "POST", body: JSON.stringify({ slot_start: slot.start }) });
-      else await api("/help-requests", { method: "POST", body: JSON.stringify({ step: step || "Pedido no INSS", slot_start: slot.start, note: note.trim() || undefined }) });
+      else await api("/help-requests", { method: "POST", body: JSON.stringify({ step: duvidas ? "Dúvidas sobre a contratação" : step || "Pedido no INSS", slot_start: slot.start, note: note.trim() || undefined, purpose: duvidas ? "duvidas" : undefined }) });
       setDone(slot.label);
     } catch (e: any) {
       if (String(e.message).includes("horario_indisponivel")) { setError("Esse horário acabou de ser ocupado. Escolha outro."); setReload((r) => r + 1); }
+      else if (String(e.message).includes("duvidas_ja_agendada")) setError("Você já tem uma conversa marcada para tirar dúvidas. Veja em Minhas reuniões.");
+      else if (String(e.message).includes("falta_assinatura")) setError("Assine o contrato antes de marcar a reunião com advogado.");
       else setError("Não foi possível agendar. Tente de novo.");
     } finally { setSaving(false); }
   };
@@ -56,9 +64,12 @@ export default function Help() {
 
   if (!elig.eligible) {
     const needAnalysis = elig.reason === "falta_analise";
+    const needSign = elig.reason === "falta_assinatura";
     const t = needAnalysis
       ? "A reunião com advogado é marcada depois da análise do seu benefício. Faça a análise primeiro."
-      : "A reunião com advogado faz parte do apoio jurídico. Contrate o apoio jurídico e aceite os termos para escolher a data.";
+      : needSign
+        ? "Falta pouco! Envie seus documentos e assine o contrato. Logo depois da assinatura você escolhe a data da reunião com o advogado."
+        : "A reunião com advogado faz parte do apoio jurídico. Contrate o apoio jurídico e aceite os termos para escolher a data.";
     return (
       <View style={styles.root}>
         <ScreenHeader title="Reunião com advogado" />
@@ -70,7 +81,10 @@ export default function Help() {
           </View>
           {needAnalysis
             ? <PrimaryButton testID="help-go-analysis" title="Fazer a análise" onPress={() => router.replace("/(onboarding)/quiz")} />
-            : <PrimaryButton testID="help-go-legal" title="Contratar apoio jurídico" onPress={() => router.replace({ pathname: "/(onboarding)/adhesion", params: { lawyer: "1" } })} />}
+            : needSign
+              ? <PrimaryButton testID="help-go-sign" title="Enviar documentos e assinar" onPress={() => router.replace("/fill-data")} />
+              : <PrimaryButton testID="help-go-legal" title="Contratar apoio jurídico" onPress={() => router.replace({ pathname: "/(onboarding)/adhesion", params: { lawyer: "1" } })} />}
+          {!needSign ? <PrimaryButton testID="help-go-doubts" title="Tirar dúvidas sobre a contratação" variant="outline" onPress={() => router.replace({ pathname: "/help", params: { purpose: "duvidas" } })} /> : null}
           <PrimaryButton testID="help-go-support" title="Tirar dúvidas com a atendente" variant="outline" onPress={() => router.replace("/support")} />
         </ScrollView>
       </View>
@@ -78,10 +92,12 @@ export default function Help() {
   }
 
   if (done) {
-    const text = reschedule ? `Reunião remarcada para ${done}. O link para entrar continua o mesmo.` : `Recebemos o seu pedido de ajuda. Todas as suas informações foram encaminhadas para o advogado. Ele vai falar com você na ${done}, pelo Google Meet. Nossa equipe dará um retorno em até 2 dias úteis.`;
+    const text = reschedule ? `Reunião remarcada para ${done}. O link para entrar continua o mesmo.`
+      : duvidas ? `Conversa marcada para ${done}. Nossa equipe vai tirar suas dúvidas sobre os planos e a contratação. O link para entrar fica em Minhas reuniões.`
+      : `Recebemos o seu pedido de ajuda. Todas as suas informações foram encaminhadas para o advogado. Ele vai falar com você na ${done}, pelo Google Meet. Nossa equipe dará um retorno em até 2 dias úteis.`;
     return (
       <View style={styles.root}>
-        <ScreenHeader title={reschedule ? "Reunião remarcada" : "Ajuda agendada"} />
+        <ScreenHeader title={reschedule ? "Reunião remarcada" : duvidas ? "Conversa marcada" : "Ajuda agendada"} />
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
           <View style={styles.doneBox} testID="help-done">
             <MaterialCommunityIcons name="check-circle" size={64} color={colors.success} />
@@ -99,12 +115,12 @@ export default function Help() {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title={reschedule ? "Remarcar reunião" : "Agendar reunião com advogado"} />
+      <ScreenHeader title={reschedule ? "Remarcar reunião" : duvidas ? "Tirar dúvidas sobre a contratação" : "Agendar reunião com advogado"} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
           {step ? <View style={styles.stepTag}><Text style={styles.stepTagText} testID="help-step">Etapa: {step}</Text></View> : null}
           <View style={styles.info}>
-            <MaterialCommunityIcons name="account-tie" size={40} color={colors.onBrandPrimary} />
+            <MaterialCommunityIcons name={duvidas ? "account-question" : "account-tie"} size={40} color={colors.onBrandPrimary} />
             <Text style={styles.infoText} testID="help-message">{msg}</Text>
           </View>
           <ListenButton text={msg + " Escolha abaixo o melhor dia e horário para você."} testID="help-listen" />

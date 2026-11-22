@@ -256,3 +256,4 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Tutoriais StoryVideo em slides (Voltar/Próximo, arrastar, Etapa X de Y).
 - Desempenho: GZip + índices extras.
 - retro_pct Apoio Jurídico 20% (migração única migr_retro20).
+- Reunião com advogado exige contrato assinado (falta_assinatura); reunião 'duvidas' com equipe sem exigir plano; faixa de planos na home; lembrete de planos no sininho a cada 3 dias (máx 3).

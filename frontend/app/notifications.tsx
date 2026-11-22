@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
-import { FlatList, StyleSheet, Text, View } from "react-native";
+import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { ListenButton } from "@/src/components/ListenButton";
@@ -11,6 +11,7 @@ import { fmtDate } from "@/src/utils/format";
 
 export default function Notifications() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const [rows, setRows] = useState<any[]>([]);
   const [kase, setKase] = useState<any>(null);
   useFocusEffect(useCallback(() => {
@@ -36,14 +37,14 @@ export default function Notifications() {
         }
         ListEmptyComponent={<Text style={styles.empty} testID="notifications-empty">Nenhum aviso ainda.</Text>}
         renderItem={({ item }) => (
-          <View style={[styles.item, !item.read && styles.unread]} testID={`notification-${item.notification_id}`}>
-            <MaterialCommunityIcons name={item.kind === "weekly" ? "calendar-week" : item.kind === "granted" ? "party-popper" : item.kind === "billing" ? "cash-multiple" : item.kind === "nudge" ? "star-circle" : "bell-ring"} size={28} color={colors.brandPrimary} />
+          <Pressable disabled={item.kind !== "plans"} onPress={() => router.push("/plans")} style={[styles.item, !item.read && styles.unread]} testID={`notification-${item.notification_id}`}>
+            <MaterialCommunityIcons name={item.kind === "plans" ? "hand-heart" : item.kind === "weekly" ? "calendar-week" : item.kind === "granted" ? "party-popper" : item.kind === "billing" ? "cash-multiple" : item.kind === "nudge" ? "star-circle" : "bell-ring"} size={28} color={colors.brandPrimary} />
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={styles.title}>{item.title}</Text>
               <Text style={styles.body}>{item.body}</Text>
               <Text style={styles.date}>{fmtDate(item.created_at)}</Text>
             </View>
-          </View>
+          </Pressable>
         )}
       />
     </View>

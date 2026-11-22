@@ -1,0 +1,41 @@
+{
+  "summary": "Tested the meeting block until the contract is signed, the 'dúvidas sobre a contratação' meeting, plan reminders, the home plan banner, /plans, /help and /notifications. Backend: 5 of 6 pytest pass. One CRITICAL bug: the contract (contrato_adesao) can never be signed, because SIGN_KINDS does not include it. So every client with the legal plan stays blocked with 'falta_assinatura' forever, even after signing everything on /sign. This includes the demo client teste@inssfacil.com, who has no contract document at all. Everything else worked: the duvidas meeting (no plan needed, 409 on a second booking, can book again after cancelling), plan reminders (kind 'plans', not repeated before 3 days, max 3, skipped for clients with a plan and for accounts created less than 1 day ago), and all frontend flows tested at 390x844.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/meeting-eligibility, POST /api/help-requests, POST /api/appointments (via _meeting_eligibility)", "issue": "The contract can never be signed, so the gate never opens. SIGN_KINDS = LEGAL_KINDS + DECL_KINDS (server.py:3643-3645) does not include 'contrato_adesao'. As a result GET /api/legal-docs, POST /api/legal-docs/sign and the /sign screen never list or sign it. Reproduced: triage, then adhesion with_lawyer=true, then POST /legal-docs/sign returned 200 and signed 4 documents, but contrato_adesao stayed signed=None. Eligibility still said falta_assinatura. In the DB, 10 contracts were generated and 0 are signed.", "priority": "CRITICAL"},
+      {"endpoint": "_meeting_eligibility (server.py:1711-1712)", "issue": "Older clients are blocked too. The rule is signed = bool(sdocs) and all(signed), so a legal-plan client with no generated contrato_adesao document gets 'falta_assinatura'. This covers clients whose adhesion is older than contract generation, such as teste@inssfacil.com (has procuracao, termo_representacao and declaracao, all unsigned, and no contract). They cannot book a lawyer meeting and cannot fix it. Decide on a fallback: regenerate the contract, or check the other SIGN_KINDS documents.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/admin/notifications/run-nudges", "issue": "The first run sends a plan reminder at once to every existing client without a plan (41 users got one in this run). That matches the intended scheduler behaviour, but be aware that legacy users are included."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Legal plan, then /sign, then /help", "issue": "After signing everything on /sign, /help still shows help-locked ('Falta pouco! ... assine o contrato'), because the contract is never offered for signing. This comes from the backend SIGN_KINDS bug.", "affected_testIDs": ["help-locked", "help-go-sign"]}
+    ],
+    "design_issues": [
+      {"screen": "/help?purpose=duvidas (done state)", "issues": ["The header still says 'Ajuda agendada'. Something like 'Conversa marcada' would fit better.", "The ListenButton text repeats the instruction: the message already ends with 'Escolha o melhor dia e horário.' and then ' Escolha abaixo o melhor dia e horário para você.' is added."]},
+      {"screen": "/help locked", "issues": ["The outline button 'Tirar dúvidas com a atendente' wraps onto two lines and is left-aligned, while the primary button above it is centred."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration43_sign_gate_duvidas_plan_reminders.py", "/app/test_reports/pytest/pytest_iter43.xml"],
+  "action_items": [
+    "CRITICAL: Add 'contrato_adesao' to the signable kinds (SIGN_KINDS, or a separate list used by GET /legal-docs, POST /legal-docs/sign, sign reminders and admin signatures) so the contract is listed and signed on /sign. Then check that _render_pdf/_legal_texts give it the right title and text. _legal_texts already includes _contract_text, so adding it to SIGN_KINDS should be enough.",
+    "HIGH: Handle legal-plan clients with no contrato_adesao document, for example teste@inssfacil.com and older adhesions. Either generate the contract for them, or make _meeting_eligibility fall back to the other signed documents.",
+    "Update the old test_iteration8_meeting_eligibility.py::test_eligible_with_lawyer_and_create. It expects eligible=true right after a lawyer adhesion, which is no longer valid.",
+    "Minor: on the duvidas done screen, change the header to 'Conversa marcada' and remove the duplicated phrase in the listen text."
+  ],
+  "critical_code_review_comments": [
+    "server.py has over 5800 lines and should be split into modules.",
+    "_create_meeting with source='duvidas' silently ignores lawyer_id, which is fine. The only way to stop a client from booking duvidas meetings over and over is the 'one future open meeting' check, which is acceptable."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration43_sign_gate_duvidas_plan_reminders.py (new)"],
+  "success_rate": {"backend": "83% (5/6; the failing test is the contract-signature bug)", "frontend": "100% of requested UI flows (9/9)"},
+  "seed_data_creation": "Only TEST_ users were created (signup, then triage/adhesion as needed), plus one inserted 'plans' notification. All of them, with their appointments, documents, notifications and sessions, were deleted by user_id afterwards. Side effect: run-nudges was run 5 times. It created plan reminders for about 41 existing users without a plan (count 1 each), the same as the daily scheduler would do.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Use EXPO_PUBLIC_BACKEND_URL from frontend/.env. Run pytest with -n 0 (pytest.ini uses xdist). The private-ack modal appears for new clients. SlotPicker testIDs are slot-day-{i} and slot-hour-{HH}. After the fix, rerun TestSignatureGate.",
+  "rca_of_issue": "Cause: SIGN_KINDS (server.py:3645) leaves out 'contrato_adesao', while _meeting_eligibility requires all contrato_adesao documents to be signed. /legal-docs/sign filters documents by SIGN_KINDS, so the contract is never touched. Steps to reproduce: signup, POST /triage, POST /adhesion with_lawyer=true, POST /legal-docs/sign, then GET /meeting-eligibility returns {eligible:false, reason:'falta_assinatura'}. Fix: include contrato_adesao in the signable kinds."
+}
