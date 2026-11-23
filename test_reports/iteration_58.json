@@ -1,0 +1,44 @@
+{
+  "summary": "Tested landing /api/conheca (2027 store notice, CTA links to /api/web/, ?ref propagation, canonical/robots/og:url/JSON-LD), sitemap.xml + robots.txt, static web app /api/web (signup TEST_ account, login teste@inssfacil.com, 4 tabs, deep links /plans /laudo /quiz, analysis flow), static caching, path traversal, promo video, launch cleanup marker and kept accounts. Backend 17/17 pass (cache-header test fails only through the preview ingress, which rewrites Cache-Control; the backend itself sends max-age=31536000 immutable). Frontend core flows all work, with no console errors, no 4xx/5xx, and all API calls going to same-origin /api. Main gap: the ?ref=ABC code from the landing is lost once /api/web redirects to /signup, so the referral field stays empty. No deprecated Expo packages were checked or changed in this iteration.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/media/aposentei_comercial_30s.mp4", "issue": "No HTTP Range support (Starlette 0.37.2 FileResponse returns 200 full body for 'Range: bytes=0-100' instead of 206). iOS Safari / some players need 206 to stream/seek the video inline. Video itself OK: 30.27s, 1080x1920, has audio, moov before mdat (faststart)."},
+      {"endpoint": "HEAD /api/conheca, /api/web/*", "issue": "HEAD returns 405 (GET-only routes). Googlebot uses GET so indexing works, but some SEO/link checkers use HEAD. Consider @api.api_route(methods=['GET','HEAD'])."},
+      {"endpoint": "GET /api/web/{path}", "issue": "Traversal safe (..%2Fserver.py, %2E%2E/server.py, ..%2F.env all return index.html). Minor: str(f).startswith(str(_WEBAPP_DIR)) prefix check would also accept a sibling dir like 'webapp2'. Prefer f.is_relative_to(_WEBAPP_DIR.resolve())."},
+      {"endpoint": "preview ingress", "issue": "Preview adds 'X-Robots-Tag: noindex, nofollow' and 'Cache-Control: no-store' to every response, overriding backend headers. This comes from the environment, not the app. Production headers could not be checked because production was out of scope."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Landing ?ref=ABC -> /api/web/?ref=ABC -> signup", "issue": "The query param is dropped: /api/web/?ref=ABC redirects (index.tsx Redirect to /(tabs), then the auth guard sends to /signup) and the referral field shows ''. The landing tells the user 'use o código ABC', but the code is not prefilled, so referral links from /me/referral (/api/conheca?ref=CODE) lose attribution unless typed by hand. Fix: read ref in app/(auth)/signup.tsx (useLocalSearchParams or window.location.search, or keep it in storage before the redirect) and prefill signup-referral.", "affected_testIDs": ["signup-referral"]}
+    ],
+    "design_issues": [
+      {"screen": "/api/conheca (375px)", "issues": ["Header link '▶ Ver como funciona' wraps onto 2 lines and sits cramped next to the logo", "The 'Use agora pelo site' pill is indented compared with the 'Só paga se o benefício sair' pill above it"]},
+      {"screen": "/api/web index.html (SEO)", "issues": ["webapp/index.html has lang=\"en\" (should be pt-BR) and no meta description/canonical (from app/+html.tsx). If /api/web/ stays in the sitemap, Google gets a JS-only page with an English lang tag and no description."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter58_site_web_seo.py", "/app/test_reports/pytest/iter58.xml"],
+  "action_items": [
+    "Keep the ?ref code through /api/web redirects and prefill signup-referral (app/(auth)/signup.tsx).",
+    "app/+html.tsx: set lang='pt-BR' and add a meta description (and optionally canonical) for the web build, then re-export the webapp.",
+    "Optional: add HEAD to the landing, web and media routes, and Range (206) support for the promo mp4 (e.g. upgrade Starlette to >=0.39 or add a custom range handler).",
+    "Optional: replace the startswith() path check in web_app with is_relative_to().",
+    "Note: on its first start in a fresh/prod DB, _launch_cleanup_once deletes ALL users without the admin/doctor/lawyer role who are not is_demo, including any real client who signed up before that deploy. This is intended, but confirm the timing with the owner."
+  ],
+  "critical_code_review_comments": [
+    "_launch_cleanup_once inserts the marker before deleting, so a failure partway never retries. That is acceptable for a one-time job, but the report would stay without done_at.",
+    "The cleanup runs in the same try as the seeds. If _seed_lawyers/_seed_admin/_seed_demo raises, the cleanup is skipped silently (logged as 'lawyer seed failed').",
+    "audit_log is kept, so entries for deleted users keep their user_ids (LGPD: consider anonymizing them).",
+    "server.py is 7054 lines and should be split into modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter58_site_web_seo.py (new)"],
+  "success_rate": {"backend": "100% (16/16 functional; 1 cache test fails only through the preview ingress)", "frontend": "92% (all flows pass except ref prefill)"},
+  "seed_data_creation": "Created TEST_Web Site / test_web_22456@example.com (user_2ccec21c75d1) through the site and deleted it afterwards by user_id (users, quizzes, audit_log). The cleanup was not run. teste@inssfacil.com was only logged in; no data was changed (the private-ack modal was not accepted).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login response key is session_token (not token). Web build is served at /api/web (static, baseUrl /api/web), and the home analysis-bubble is animated, so click it with force=True. The private-ack modal needs both private-ack-check and private-ack-terms before private-ack-confirm. The launch_cleanups marker 'lancamento_2026_12' exists in preview (it ran once and removed 56 users). Only 5 users remain: equipe (admin), alexmelem (admin), medico (doctor), revisao (demo), teste.",
+  "rca_of_issue": "ref loss: app/index.tsx does <Redirect href='/(tabs)'/>, and the auth guard then routes to /signup without forwarding search params. signup.tsx never reads a 'ref' param."
+}

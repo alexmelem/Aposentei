@@ -288,3 +288,10 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Termos/Privacidade/Conheça atualizados (telemedicina CFM 2.314/2022, app só agenda a consulta, cancelamento 2 dias úteis, esqueci senha, médicos parceiros, Autentique)
 - Médico aceita termo de telemedicina no portal antes de abrir agenda
 - Rodapé do cliente: Início, PPP e CNIS (duas análises na mesma aba), Consulta, Perfil
+
+## Iteração 58 (lançamento)
+- Site Conheça: app nas lojas a partir de jan/2027; botões levam à versão web completa em /api/web (mesma conta do app)
+- Versão web: build estático do Expo em backend/webapp. REFAZER após mudar o frontend: cd frontend && EXPO_WEB_BASE=/api/web EXPO_PUBLIC_BACKEND_URL= npx expo export -p web --output-dir /tmp/webapp && rm -rf ../backend/webapp && cp -r /tmp/webapp ../backend/webapp (app.config.js só muda baseUrl quando EXPO_WEB_BASE está definido)
+- SEO: canonical, robots meta, JSON-LD, /api/sitemap.xml, /api/robots.txt (Search Console: enviar sitemap)
+- Limpeza única de clientes para lançamento (_launch_cleanup_once, marcador launch_cleanups "lancamento_2026_12"); mantém equipe, médicos, advogados, demo, depoimentos, ajustes. Rodou no preview por engano (56 clientes de teste apagados); teste@inssfacil.com recriado
+- Vídeo comercial 30s vertical com narração: backend/scripts/make_ad.py -> media/aposentei_comercial_30s.mp4 (/api/media/aposentei_comercial_30s.mp4)

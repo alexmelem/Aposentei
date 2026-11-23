@@ -2821,23 +2821,18 @@ async def landing_page(req: Request):
     ua = (req.headers.get("user-agent") or "").lower()
     play, ios = cfg.get("play_store_url") or "", cfg.get("app_store_url") or ""
     wa = re.sub(r"\D", "", cfg.get("whatsapp_number") or "5591988065060")
-    from urllib.parse import quote as _q
-    wa_go = f"https://wa.me/{wa}?text=" + _q("Olá! Quero fazer minha análise grátis no Aposentei!.")
-    # O app publicado roda nas lojas (não há versão web no endereço do servidor): o botão leva à loja do aparelho;
-    # sem link de loja cadastrado no painel, leva ao WhatsApp da equipe para começar a análise.
-    is_ios = "iphone" in ua or "ipad" in ua
-    web = (ios if is_ios else play) or wa_go
-    badges = [(k, u, svg, a, b) for k, u, svg, a, b in
-              [("android", play, _GPLAY_SVG, "DISPONÍVEL NO", "Google Play"), ("ios", ios, _APPLE_SVG, "BAIXAR NA", "App Store")] if u]
-    if is_ios:
-        badges.reverse()
-    store = ("<div class='stores'>" + "".join(
-        f"<a class='store' href='{_esc(u)}' data-store='{k}'>{svg}<span><small>{a}</small>{b}</span></a>" for k, u, svg, a, b in badges) + "</div>") if badges else ""
-    tgt = "" if web.startswith(base) else " target='_blank' rel='noopener'"
-    btns = [(f"<a class='btn p' href='{_esc(web)}'{tgt}>Fazer minha análise grátis</a>{store}", f"<a class='btn p' href='{_esc(web)}'{tgt}>Fazer minha análise grátis</a>{store}")]
+    # O app chega às lojas em janeiro de 2027; até lá (e depois também) dá para usar tudo pelo site, na versão web em /api/web.
+    web = f"{base}/api/web/"
+    store = ("<div class='soon' style='margin-top:12px;padding:12px 16px;border-radius:14px;background:#FFF4CC;color:#111318;font-weight:800;font-size:18px'>"
+             "📱 O app estará disponível na Google Play e na App Store a partir de janeiro de 2027. Enquanto isso, use tudo pelo site — "
+             "a mesma conta funciona no app depois.</div>")
+    btns = [(f"<a class='btn p' href='{web}'>Fazer minha análise grátis pelo site</a>{store}", f"<a class='btn p' href='{web}'>Começar agora pelo site</a>{store}")]
     ref = re.sub(r"[^A-Z0-9]", "", (req.query_params.get("ref") or "").upper())[:8]
+    if ref:
+        btns = [(h.replace(web, f"{web}?ref={ref}"), f.replace(web, f"{web}?ref={ref}")) for h, f in btns]
     ref_html = (f"<div class='ref'>🎁 Você foi indicado! Ao criar a conta, use o código <b>{ref}</b> e ganhe desconto.</div>" if ref else "")
     wa_label = f"({wa[2:4]}) {wa[4:9]}-{wa[9:]}" if len(wa) == 13 else wa
+    from urllib.parse import quote as _q
     wa_url = f"https://wa.me/{wa}?text=" + _q("Olá! Vi a página do Aposentei! e quero saber se tenho direito a um benefício.")
     global _LANDING_TPL
     if _LANDING_TPL is None:
@@ -2859,17 +2854,47 @@ async def landing_page(req: Request):
 
 
 _LANDING_TPL: Optional[str] = None
+_WEBAPP_DIR = ROOT_DIR / "webapp"
+
+
+@api.get("/web")
+@api.get("/web/{path:path}")
+async def web_app(path: str = ""):
+    """Versão web completa do app (mesma conta e mesmos dados do app de celular)."""
+    from fastapi.responses import FileResponse
+    f = (_WEBAPP_DIR / path).resolve()
+    if path and f.is_file() and f.is_relative_to(_WEBAPP_DIR.resolve()):
+        cache = "public, max-age=31536000, immutable" if "/_expo/" in f"/{path}" or path.startswith("assets/") else "no-cache"
+        return FileResponse(f, headers={"Cache-Control": cache})
+    idx = _WEBAPP_DIR / "index.html"
+    if not idx.is_file():
+        raise HTTPException(status_code=404, detail="web_indisponivel")
+    return FileResponse(idx, media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+
+@api.get("/sitemap.xml")
+async def sitemap(req: Request):
+    base = _public_base(req)
+    urls = [("/api/conheca", "1.0", "weekly"), ("/api/web/", "0.9", "weekly"), ("/api/termos", "0.3", "monthly"), ("/api/privacidade", "0.3", "monthly")]
+    body = "".join(f"<url><loc>{base}{u}</loc><changefreq>{c}</changefreq><priority>{p}</priority></url>" for u, p, c in urls)
+    return Response(f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{body}</urlset>', media_type="application/xml")
+
+
+@api.get("/robots.txt")
+async def robots(req: Request):
+    return Response(f"User-agent: *\nAllow: /api/conheca\nAllow: /api/web/\nAllow: /api/termos\nAllow: /api/privacidade\nDisallow: /api/admin\nSitemap: {_public_base(req)}/api/sitemap.xml\n", media_type="text/plain")
 _GALLERY = [("analise", "Análise grátis", "Perguntas de Sim ou Não"), ("inicio", "Tudo em um lugar", "Seu pedido passo a passo"),
             ("documentos", "Envie pela câmera", "Um espaço para cada documento"), ("andamento", "Acompanhe o resultado", "Avisos no app e por e-mail"),
             ("financeiro", "Só paga se sair", "Hoje: R$ 0 para começar")]
 _LANDING_IMG_DIR = ROOT_DIR / "static" / "landing"
 
 
+@api.get("/media/aposentei_comercial_30s.mp4")
 @api.get("/media/aposentei_reels_30s.mp4")
 async def promo_video():
-    """Vídeo comercial (Reels/Stories) para download."""
+    """Vídeo comercial vertical (Reels/Stories/Status), 30s com narração — gerado por scripts/make_ad.py."""
     from fastapi.responses import FileResponse
-    return FileResponse(ROOT_DIR / "media" / "aposentei_reels_30s.mp4", media_type="video/mp4", filename="aposentei_reels_30s.mp4")
+    return FileResponse(ROOT_DIR / "media" / "aposentei_comercial_30s.mp4", media_type="video/mp4", filename="aposentei_comercial_30s.mp4")
 
 
 @api.get("/me/private-ack")
@@ -6974,6 +6999,33 @@ async def ensure_indexes() -> None:
                 logger.error("ensure_indexes(%s.%s): %s", collection, model.document["name"], exc)
 
 
+# ---------------------------------------------------------------- Limpeza única para o lançamento (pedido do dono do app)
+_KEEP_COLLECTIONS = {"app_settings", "lawyers", "doctors", "testimonials", "users", "audit_log", "launch_cleanups"}
+LAUNCH_CLEANUP_ID = "lancamento_2026_12"
+
+
+async def _launch_cleanup_once():
+    """Apaga UMA única vez os clientes de teste e tudo que é deles (pedidos, pagamentos, documentos...).
+    Mantém equipe, médicos, advogados, conta demo das lojas, depoimentos e ajustes. Registro em launch_cleanups impede repetir."""
+    try:
+        await db.launch_cleanups.insert_one({"_id": LAUNCH_CLEANUP_ID, "started_at": now_utc()})
+    except Exception:
+        return  # já foi feita (neste banco)
+    q = {"role": {"$nin": ["admin", "doctor", "lawyer"]}, "is_demo": {"$ne": True}}
+    ids = [u["user_id"] async for u in db.users.find(q, {"_id": 0, "user_id": 1}) if u.get("user_id")]
+    report = {"users": len(ids)}
+    if ids:
+        for name in await db.list_collection_names():
+            if name in _KEEP_COLLECTIONS or name.startswith("system."):
+                continue
+            r = await db[name].delete_many({"user_id": {"$in": ids}})
+            if r.deleted_count:
+                report[name] = r.deleted_count
+        await db.users.delete_many({"user_id": {"$in": ids}, **q})
+    await db.launch_cleanups.update_one({"_id": LAUNCH_CLEANUP_ID}, {"$set": {"done_at": now_utc(), "report": report}})
+    logger.warning("launch cleanup done: %s", report)
+
+
 @app.on_event("startup")
 async def startup():
     app.state.index_task = asyncio.create_task(ensure_indexes())
@@ -6985,6 +7037,10 @@ async def startup():
         await _seed_demo()
     except Exception as e:
         logger.error("lawyer seed failed: %s", e)
+    try:
+        await _launch_cleanup_once()
+    except Exception as e:
+        logger.error("launch cleanup failed: %s", e)
     try:
         await run_in_threadpool(_init_storage_sync)
         logger.info("Object storage initialized")

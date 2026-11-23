@@ -7,7 +7,7 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
-import { api, API_URL } from "@/src/utils/api";
+import { api, API_URL, WEB_BASE } from "@/src/utils/api";
 import { getSource, takeFacebookReturn } from "@/src/utils/source";
 
 WebBrowser.maybeCompleteAuthSession();
@@ -43,7 +43,7 @@ export function SocialLogin({ onError }: { onError: (m: string | null) => void }
   };
 
   const googleLogin = async () => {
-    const redirectUrl = Platform.OS === "web" ? window.location.origin + "/" : Linking.createURL("");
+    const redirectUrl = Platform.OS === "web" ? window.location.origin + WEB_BASE + "/" : Linking.createURL("");
     const authUrl = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
     if (Platform.OS === "web") { window.location.href = authUrl; return; }
     onError(null);
@@ -57,7 +57,7 @@ export function SocialLogin({ onError }: { onError: (m: string | null) => void }
   const facebookLogin = async () => {
     onError(null);
     const src = (await getSource()) || "";
-    const back = Platform.OS === "web" ? window.location.origin + "/" : Linking.createURL("");
+    const back = Platform.OS === "web" ? window.location.origin + WEB_BASE + "/" : Linking.createURL("");
     const start = `${API_URL}/api/auth/facebook/start?return_to=${encodeURIComponent(back)}&source=${encodeURIComponent(src)}`;
     if (Platform.OS === "web") { window.location.href = start; return; }
     const result = await WebBrowser.openAuthSessionAsync(start, back);

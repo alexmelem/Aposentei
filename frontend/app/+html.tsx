@@ -4,8 +4,10 @@ import type { PropsWithChildren } from "react";
 
 export default function Root({ children }: PropsWithChildren) {
   return (
-    <html lang="en" style={{ height: "100%" }}>
+    <html lang="pt-BR" style={{ height: "100%" }}>
       <head>
+        <title>Aposentei! — Peça seu benefício do INSS pelo site ou pelo celular</title>
+        <meta name="description" content="Análise grátis do seu direito no INSS em 2 minutos: auxílio-doença, BPC, pensão por morte, salário-maternidade e aposentadorias. Você só paga depois de receber." />
         <meta charSet="utf-8" />
         <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
         <meta

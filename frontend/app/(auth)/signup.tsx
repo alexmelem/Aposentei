@@ -11,7 +11,7 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { PasswordInput } from "@/src/components/PasswordInput";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
-import { api } from "@/src/utils/api";
+import { api, savedRef } from "@/src/utils/api";
 import { getSource, clearSource } from "@/src/utils/source";
 
 export default function SignupScreen() {
@@ -21,7 +21,7 @@ export default function SignupScreen() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [refCode, setRefCode] = useState("");
+  const [refCode, setRefCode] = useState(savedRef);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const onSocialError = useCallback((m: string | null) => setError(m), []);

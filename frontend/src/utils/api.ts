@@ -20,7 +20,16 @@ export async function clearToken() {
   await storage.secureRemove(KEY);
 }
 
-export const API_URL = (process.env.EXPO_PUBLIC_BACKEND_URL || "").replace(/\/+$/, "");
+/** Versão web publicada pelo servidor em /api/web (site): usa o mesmo endereço do site para a API. */
+export const WEB_BASE = typeof window !== "undefined" && window.location?.pathname?.startsWith("/api/web") ? "/api/web" : "";
+export const API_URL = (WEB_BASE ? window.location.origin : (process.env.EXPO_PUBLIC_BACKEND_URL || "")).replace(/\/+$/, "");
+
+// Link de indicação no site (?ref=CODIGO): guarda antes do redirecionamento para o cadastro, que perde a query.
+if (typeof window !== "undefined" && window.location?.search) {
+  const r = new URLSearchParams(window.location.search).get("ref");
+  if (r) try { window.sessionStorage.setItem("aposentei_ref", r.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8)); } catch {}
+}
+export const savedRef = (): string => { try { return (typeof window !== "undefined" && window.sessionStorage?.getItem("aposentei_ref")) || ""; } catch { return ""; } };
 
 export async function api<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
   const token = await getToken();
