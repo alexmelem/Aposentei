@@ -10,7 +10,7 @@ export function NoPayBubble({ testID = "no-pay-bubble" }: { testID?: string }) {
         <MaterialCommunityIcons name="piggy-bank" size={44} color={colors.onSuccess} />
         <View style={{ flex: 1 }}>
           <Text style={styles.big}>INSS negou? Você não paga nada!</Text>
-          <Text style={styles.text}>Todo pagamento só acontece depois que o INSS conceder o seu benefício. Se o INSS recusar, você fica isento de qualquer custo.</Text>
+          <Text style={styles.text}>Você só paga depois que o INSS conceder o seu benefício e você começar a receber. Se o INSS recusar, você fica isento de qualquer custo.</Text>
         </View>
       </View>
       <View style={styles.tail} />

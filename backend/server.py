@@ -2492,7 +2492,8 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)):
     cur = qz.get("current") or {}
     if cur.get("tipo") == "resultado":
         return {"quiz_id": quiz_id, "step": cur, "count": len(qz["history"])}
-    labels = {"sim": "Sim", "nao": "Não", "nao_sei": "Não sei", "pular_foto": "Não tenho esse documento agora"}
+    labels = {"sim": "Sim", "nao": "Não", "nao_sei": "Não sei", "pular_foto": "Não tenho esse documento agora",
+              "sem_laudo": "Não tenho laudo médico (fui avisado de que o INSS exige laudo e que posso consultar um médico parceiro pelo app)"}
     a = labels.get(body.answer, body.answer)
     if body.answer == "foto" and body.doc_id:
         d = await db.documents.find_one({"doc_id": body.doc_id, "user_id": user["user_id"]}, {"_id": 0})
@@ -3167,6 +3168,52 @@ async def _payout_on_paid(user_id: str, row: dict):
 @api.get("/admin/lawyer-payouts")
 async def admin_lawyer_payouts(admin=Depends(require_admin)):
     return await db.lawyer_payouts.find({}, {"_id": 0}).sort("created_at", DESCENDING).to_list(500)
+
+
+@api.get("/admin/finance/split-report")
+async def admin_split_report(months: int = 12, admin=Depends(require_admin)):
+    """Por mês (horário de Brasília): quanto entrou, quanto foi pago a médicos e a advogados e quanto ficou com o app."""
+    months = max(1, min(int(months), 36))
+    now_br = datetime.now(TZ)
+    idx = now_br.year * 12 + now_br.month - 1 - (months - 1)
+    start = datetime(idx // 12, idx % 12 + 1, 1, tzinfo=TZ)
+    since = start.astimezone(timezone.utc)
+    rows: dict = {}
+
+    def add(t, field, v):
+        if not t or not v:
+            return
+        t = _aware(t)
+        if t < since:
+            return
+        k = t.astimezone(TZ).strftime("%Y-%m")
+        r = rows.setdefault(k, {"month": k, "revenue": 0.0, "doctors": 0.0, "lawyers": 0.0})
+        r[field] += float(v)
+
+    async for b in db.billings.find({"payments.paid_at": {"$gte": since}}, {"_id": 0, "payments": 1}):
+        for p in b.get("payments") or []:
+            if p.get("status") in ("RECEIVED", "CONFIRMED", "RECEIVED_IN_CASH"):
+                add(p.get("paid_at"), "revenue", p.get("value"))
+    async for o in db.laudo_orders.find({"paid_at": {"$gte": since}, "status": {"$nin": ["reembolsado", "reembolsando"]}}, {"_id": 0, "paid_at": 1, "price": 1}):
+        add(o.get("paid_at"), "revenue", o.get("price"))
+    for coll in ("ppp_analyses", "cnis_support"):
+        async for o in db[coll].find({"paid_at": {"$gte": since}}, {"_id": 0, "paid_at": 1, "value": 1}):
+            add(o.get("paid_at"), "revenue", o.get("value"))
+    async for o in db.laudo_orders.find({"status": "medico_pago", "doctor_paid_at": {"$gte": since}}, {"_id": 0, "doctor_paid_at": 1, "doctor_fee": 1}):
+        add(o.get("doctor_paid_at"), "doctors", o.get("doctor_fee"))
+    async for p in db.lawyer_payouts.find({"status": "pago", "paid_at": {"$gte": since}}, {"_id": 0, "paid_at": 1, "value": 1}):
+        add(p.get("paid_at"), "lawyers", p.get("value"))
+
+    out = []
+    for k in sorted(rows, reverse=True):
+        r = rows[k]
+        r = {**r, **{f: round(r[f], 2) for f in ("revenue", "doctors", "lawyers")}}
+        r["app"] = round(r["revenue"] - r["doctors"] - r["lawyers"], 2)
+        out.append(r)
+    pend_doc = sum(float(o.get("doctor_fee") or 0) for o in await db.laudo_orders.find({"status": "laudo_enviado"}, {"_id": 0, "doctor_fee": 1}).to_list(5000))
+    pend_law = sum(float(p.get("value") or 0) for p in await db.lawyer_payouts.find({"status": {"$in": ["a_pagar", "verificar"]}}, {"_id": 0, "value": 1}).to_list(5000))
+    tot = {f: round(sum(r[f] for r in out), 2) for f in ("revenue", "doctors", "lawyers", "app")}
+    return {"months": out, "totals": tot, "pending": {"doctors": round(pend_doc, 2), "lawyers": round(pend_law, 2)}}
 
 
 @api.post("/admin/lawyer-payouts/{payout_id}/pay")
@@ -4402,9 +4449,9 @@ async def _debit_nudge_once():
 
 
 PLAN_REMINDERS = [
-    ("Conheça os planos do Aposentei!", "Você pode fazer seu pedido com o apoio da nossa equipe ou de advogados — e só paga se o benefício sair. Toque para ver os planos."),
-    ("Ainda com dúvidas sobre os planos?", "Marque uma conversa rápida com a nossa equipe para tirar dúvidas sobre a contratação. Toque para ver os planos."),
-    ("Seu pedido pode começar hoje", "Escolha um plano, envie seus documentos pelo celular e deixe o resto com a gente. Hoje: R$ 0."),
+    ("Conheça os planos do Aposentei!", "Você pode fazer seu pedido com o apoio da nossa equipe ou de advogados. E só paga depois que o INSS conceder o benefício e você começar a receber. Toque para ver os planos."),
+    ("Ainda com dúvidas sobre os planos?", "Marque uma conversa rápida com a nossa equipe para tirar dúvidas. Lembre: você só paga depois que estiver recebendo do INSS. Toque para ver os planos."),
+    ("Seu pedido pode começar hoje", "Escolha um plano, envie seus documentos pelo celular e deixe o resto com a gente. Hoje: R$ 0 — você só paga depois que o benefício for concedido e estiver recebendo."),
 ]
 
 

@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/src/utils/api";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PaidPlans } from "@/src/components/PlanChooser";
+import { PlanCompare } from "@/src/components/PlanCompare";
 import { StoryVideo, PAYMENT_SCENES } from "@/src/components/StoryVideo";
 import { InstallmentSimulator } from "@/src/components/InstallmentSimulator";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
@@ -28,6 +29,7 @@ export default function Plans() {
         <StoryVideo scenes={PAYMENT_SCENES} testID="pay-video" variant="yellow" />
         <Text style={styles.lead}>Toque no plano para ver e confirmar.</Text>
         <PaidPlans maternity={maternity} />
+        {!maternity ? <PlanCompare /> : null}
         {!maternity && !fixed ? <InstallmentSimulator /> : null}
         <PrimaryButton testID="plans-doubts" title="Tirar dúvidas sobre a contratação" variant="outline" onPress={() => router.push({ pathname: "/help", params: { purpose: "duvidas" } })}
           icon={<MaterialCommunityIcons name="account-question" size={26} color={colors.brandPrimary} />} />

@@ -1,0 +1,19 @@
+{
+  "summary": "Iteration 54: tested the 'Não tenho laudo médico!' option in the quiz and the exact N-month window of the split report. Backend: 17/17 pass (6 new in test_iteration54 + 11 in test_iteration53). The 'sem_laudo' answer was sent with the real LLM; it returned 200, count went up and the history saved the label 'Não tenho laudo médico (fui avisado de que o INSS exige laudo...)'. Answering a quiz id that does not exist returns 404. Answering without login returns 401. Split report: a record at 00:30 BRT on the 1st day of the month 11 months back is counted. A record at 23:30 BRT on the last day of the month 12 months back is not. With months=3 the window is exactly 3 months. Frontend (375x667, quiz start/answer intercepted with page.route): on the laudo photo step the button quiz-no-laudo shows. Tapping it shows quiz-no-laudo-info, which says the INSS requires a laudo with the CID and that the user can see a partner doctor through the app. quiz-no-laudo-book opens /medico ('Área médica'). quiz-no-laudo-continue sends {answer:'sem_laudo'} and the quiz moves on (Pergunta 5). On the RG photo step the quiz-no-laudo button does not show, and quiz-skip-photo sends 'pular_foto'. The regex fallback (text with 'atestado/laudo' but no documento field) also shows the button. Deprecated packages: none found in quiz.tsx.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [{"screen": "quiz (laudo photo step)", "issues": ["Two similar skip options appear together ('Não tenho esse documento agora' and 'Não tenho laudo médico!'). Elderly users may pick the generic skip and never see the INSS warning. Consider hiding quiz-skip-photo when isLaudo is true, or merging the two.", "The 'Não tenho esse documento agora' text wraps to 2 lines and is not centered (smallText has no textAlign center and the button has no horizontal padding), so the text touches the border at 375px."]}],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration54_no_laudo_split_window.py", "/app/backend/tests/test_iteration53_split_report_paylater.py", "/app/test_reports/pytest/pytest_iter54.xml"],
+  "action_items": ["Optional UX: on the laudo step, hide or merge quiz-skip-photo so users always see the INSS laudo warning", "Optional: add textAlign:'center' and paddingHorizontal to styles.smallText/smallBtn in quiz.tsx"],
+  "critical_code_review_comments": ["quiz.tsx isLaudo uses documento==='laudo' or a regex on the text (/laudo|atestado/i). Good fallback.", "Backend sem_laudo label is correct. Any unknown answer string is still stored verbatim (pre-existing, low risk)."],
+  "updated_files": ["/app/backend/tests/test_iteration54_no_laudo_split_window.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Temporary TEST_ users (test_it54_*, test_it54ui@example.com), one TEST_ quiz and TEST_lo54_* laudo_orders. All deleted by id.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "To log in on the web after signup, accept the private-ack modal first (private-ack-check, private-ack-terms, private-ack-confirm). The quiz can be mocked through page.route on **/api/ai/quiz/start and **/api/ai/quiz/*/answer."
+}

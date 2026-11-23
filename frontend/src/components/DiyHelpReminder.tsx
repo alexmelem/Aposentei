@@ -16,7 +16,8 @@ export function DiyHelpReminder({ testID = "diy-help-reminder" }: { testID?: str
       <MaterialCommunityIcons name="hand-heart" size={32} color={colors.brandPrimary} />
       <View style={{ flex: 1 }}>
         <Text style={styles.title}>Está difícil fazer sozinho?</Text>
-        <Text style={styles.text}>Nossa equipe pode fazer o pedido por você. Toque para conhecer os planos — só paga se o benefício sair.</Text>
+        <Text style={styles.text}>Nossa equipe pode fazer o pedido por você. Toque para conhecer os planos.</Text>
+        <Text style={styles.pay} testID={`${testID}-paylater`}>Você só paga depois que o benefício for concedido e você estiver recebendo do INSS.</Text>
       </View>
       <MaterialCommunityIcons name="chevron-right" size={28} color={colors.brandPrimary} />
     </Pressable>
@@ -27,4 +28,5 @@ const styles = StyleSheet.create({
   box: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary, minHeight: 72 },
   title: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   text: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 24 },
+  pay: { fontSize: fontSize.base, color: colors.success, fontWeight: "800", lineHeight: 24, marginTop: 4 },
 });

@@ -4,6 +4,7 @@ import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, Vi
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as ImagePicker from "expo-image-picker";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { useRouter } from "expo-router";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { PlanChooser } from "@/src/components/PlanChooser";
@@ -29,6 +30,10 @@ export default function Quiz() {
   const [busy, setBusy] = useState<string | null>("Preparando as perguntas...");
   const [error, setError] = useState<string | null>(null);
   const [camDenied, setCamDenied] = useState(false);
+  const [noLaudo, setNoLaudo] = useState(false);
+  const router = useRouter();
+  const isLaudo = step?.tipo === "foto" && (step.documento === "laudo" || /laudo|atestado/i.test(step.texto));
+  useEffect(() => { setNoLaudo(false); }, [step]);
   const start = useCallback(async () => {
     setError(null); setBusy("Preparando as perguntas...");
     try {
@@ -102,7 +107,23 @@ export default function Quiz() {
             <ListenButton text={step.texto} testID="quiz-photo-listen" />
             <PrimaryButton testID="quiz-take-photo" title="Tirar foto" onPress={() => sendPhoto(true)} icon={<MaterialCommunityIcons name="camera" size={28} color={colors.onBrandPrimary} />} />
             <PrimaryButton testID="quiz-pick-photo" title="Escolher da galeria" variant="secondary" onPress={() => sendPhoto(false)} icon={<MaterialCommunityIcons name="image" size={28} color={colors.onBrandSecondary} />} />
-            <Pressable testID="quiz-skip-photo" style={styles.smallBtn} onPress={() => answer("pular_foto")}><Text style={styles.smallText}>Não tenho esse documento agora</Text></Pressable>
+            {isLaudo ? null : <Pressable testID="quiz-skip-photo" style={styles.smallBtn} onPress={() => answer("pular_foto")}><Text style={styles.smallText}>Não tenho esse documento agora</Text></Pressable>}
+            {isLaudo ? (
+              noLaudo ? (
+                <View style={styles.noLaudo} testID="quiz-no-laudo-info">
+                  <View style={styles.photoHead}><MaterialCommunityIcons name="stethoscope" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>O INSS exige laudo médico</Text></View>
+                  <Text style={styles.noLaudoT}>Para auxílio-doença, auxílio-acidente, aposentadoria por invalidez e BPC por deficiência, o INSS pede um laudo médico recente, com o CID da doença, assinado pelo médico. Sem laudo, o pedido costuma ser negado.</Text>
+                  <Text style={styles.noLaudoT}>Você pode marcar pelo app uma consulta com um médico parceiro, que avalia o seu caso e, se for o caso, emite o laudo.</Text>
+                  <ListenButton text="O INSS exige laudo médico. Você pode marcar pelo app uma consulta com um médico parceiro." testID="quiz-no-laudo-listen" />
+                  <PrimaryButton testID="quiz-no-laudo-book" title="Consultar médico pelo app" onPress={() => router.push("/(tabs)/medico")}
+                    icon={<MaterialCommunityIcons name="calendar-plus" size={26} color={colors.onBrandPrimary} />} />
+                  <PrimaryButton testID="quiz-no-laudo-continue" title="Continuar as perguntas" variant="outline" onPress={() => answer("sem_laudo")} />
+                </View>
+              ) : (
+                <PrimaryButton testID="quiz-no-laudo" title="Não tenho laudo médico!" variant="outline" onPress={() => setNoLaudo(true)}
+                  icon={<MaterialCommunityIcons name="file-question" size={26} color={colors.brandPrimary} />} />
+              )
+            ) : null}
             <UnderstandTools key={step.texto} text={step.texto} helpStep={step.texto} testID="quiz-photo-understand" />
             {camDenied ? (
               <View style={styles.perm} testID="quiz-camera-denied">
@@ -155,6 +176,9 @@ const styles = StyleSheet.create({
   smallBtn: { minHeight: 56, alignItems: "center", justifyContent: "center", borderRadius: radius.md, borderWidth: 2, borderColor: colors.border },
   smallText: { fontSize: fontSize.lg, fontWeight: "700", color: colors.onSurface },
   photoHead: { flexDirection: "row", gap: spacing.md, alignItems: "center" },
+  noLaudo: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
+  noLaudoH: { flex: 1, fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  noLaudoT: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
   perm: { padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.warning, gap: spacing.sm },
   permText: { fontSize: fontSize.base, color: colors.onSurface },
   benefit: { flexDirection: "row", gap: spacing.md, alignItems: "center", backgroundColor: colors.brandPrimary, padding: spacing.lg, borderRadius: radius.lg },

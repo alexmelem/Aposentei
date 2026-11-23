@@ -1,0 +1,31 @@
+{
+  "summary": "Iteration 53: tested the Relatório de Repasses (GET /api/admin/finance/split-report + SplitReport UI in admin Financeiro) and the 'só paga depois de receber do INSS' copy (home banner, DiyHelpReminder, NoPayBubble, PLAN_REMINDERS). Backend 10/11 pass. Seeded TEST_ data (laudo_orders pago/medico_pago/reembolsado/reembolsando/laudo_enviado, lawyer_payouts pago/a_pagar/verificar/pagando, billings RECEIVED/RECEIVED_IN_CASH/PENDING/REFUNDED, ppp_analyses, cnis_support). Every sum matches: revenue, doctors, lawyers, app = revenue - doctors - lawyers, totals and pending. Refunded and refunding orders, PENDING/REFUNDED payments and 'pagando' payouts are left out as they should be. Months are bucketed by Brasília time (a payment at 02:00 UTC on the 1st lands in the previous month). Cliente gets 403 and an anonymous call gets 401/403. One failure: the 'last 12 months' window actually covers 13 months, see rca. Frontend 100% pass at 375x667: admin Financeiro shows split-report, split-totals with all 4 labels, split-pending ('médicos R$ 150,00 • advogados R$ 80,00') and split-month-2026-11. New signup client: home-plan-paylater exact text OK, diy-help-reminder-paylater shows on /documents and /govbr and tapping it opens /plans, plan-no-pay text OK. All TEST_ data was deleted by id. Deprecated packages: none detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/admin/finance/split-report", "issue": "The month window is computed as now.replace(day=1) - timedelta(days=31*(months-1)), then .replace(day=1). This overshoots by about 1 day per month. months=12 on 2026-11-23 starts at 2025-11-01, so 13 months are covered, and months=6 gives 7 months. A TEST_ laudo paid on 2025-11-15 was counted, and the UI title says 'últimos 12 meses'. Reference: /app/backend/server.py:3176"},
+      {"endpoint": "GET /api/admin/finance/split-report", "issue": "Plan revenue counts only billing payments that have payments[].paid_at. paid_at is set only in the Asaas webhook for PAYMENT_CONFIRMED/RECEIVED (server.py:2375). A payment whose status changes any other way (manual, or ANTECIPADA rows) never gets into 'Entrou'. Worth confirming this is intended."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration53_split_report_paylater.py", "/app/backend/tests/ui_setup_iter53.py", "/app/test_reports/pytest/pytest_iter53.xml"],
+  "action_items": [
+    "Fix the split-report start month with month arithmetic, e.g. now=datetime.now(TZ); idx=now.year*12+now.month-1-(months-1); start=datetime(idx//12, idx%12+1, 1, tzinfo=TZ). Then months=12 gives exactly 12 months including the current one (server.py:3176)."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 6960 lines; split the admin finance routes into their own module.",
+    "SplitReport returns null while loading (no spinner) and shows a plain error text with no retry. This is acceptable but differs from the rest of the app."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration53_split_report_paylater.py", "/app/backend/tests/ui_setup_iter53.py"],
+  "success_rate": {"backend": "91% (10/11; the failure is the 13-month window bug, and the totals assert is off by the +13 from the 13th-month record)", "frontend": "100%"},
+  "seed_data_creation": "TEST_ laudo_orders, lawyer_payouts (kind=TEST_manual, ref=payout_id, needed for the unique payout_ref index), billings, ppp_analyses, cnis_support and test_*@example.com users. All deleted by id afterwards. One leftover user from an aborted first run (user_4ded38a16709) was deleted by id.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Server date is 2026-11. lawyer_payouts has a unique index on (kind, ref), so inserted test payouts need unique kind/ref values. New client users see the PrivateAppAck modal (private-ack-check, private-ack-terms, private-ack-confirm) after login. Run pytest with -n 0 (pytest.ini enables xdist). After the window fix, test_window_12_months_count and test_totals_deltas should pass.",
+  "rca_of_issue": "With months=12 on 2026-11-23: 2026-11-01 minus 341 days = 2025-11-25, and replace(day=1) gives 2025-11-01, so the window is 13 months. Real 11-month spans are 334-337 days, so 31-day steps overshoot into an extra month. To reproduce: insert a paid laudo dated the 15th of the same month one year ago; it appears in the months=12 report."
+}

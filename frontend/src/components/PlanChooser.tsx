@@ -11,6 +11,13 @@ import { PrimaryButton } from "./PrimaryButton";
 
 type PlanId = "app" | "lawyer" | "maternity";
 
+export const PLAN_STEPS: Record<PlanId, string[]> = {
+  maternity: ["Recebimento dos documentos", "Análise pela equipe", "Organização e verificação de todos os documentos", "Protocolo do pedido no INSS", "Acompanhamento até o benefício sair"],
+  app: ["Recebimento dos documentos", "Análise pela equipe", "Organização e verificação de todos os documentos", "Protocolo do pedido no INSS"],
+  lawyer: ["Reunião e análise do caso por advogado", "Análise e organização dos documentos", "Verificação de requisitos que faltam e orientação jurídica", "Elaboração do requerimento do pedido",
+    "Acompanhamento na Junta de Recursos do INSS", "Acompanhamento na Justiça Federal"],
+};
+
 /** Planos pagos: as confirmações aparecem dentro do próprio cartão. */
 export function PaidPlans({ maternity = false }: { maternity?: boolean }) {
   const router = useRouter();
@@ -73,6 +80,15 @@ export function PaidPlans({ maternity = false }: { maternity?: boolean }) {
               </View>
               <MaterialCommunityIcons name={isOpen ? "chevron-up" : "chevron-down"} size={28} color={colors.muted} />
             </Pressable>
+            <View style={styles.steps} testID={`plan-steps-${o.id}`}>
+              <Text style={styles.stepsH}>Etapas deste plano</Text>
+              {PLAN_STEPS[o.id].map((s, i) => (
+                <View key={s} style={styles.stepRow}>
+                  <View style={styles.stepNum}><Text style={styles.stepNumT}>{i + 1}</Text></View>
+                  <Text style={styles.stepT}>{s}</Text>
+                </View>
+              ))}
+            </View>
             {isOpen ? (
               <Animated.View entering={FadeIn.duration(200)} style={styles.form} testID={`plan-form-${o.id}`}>
                 {o.id === "app" ? <Text style={styles.fine}>Recurso ou ação na Justiça só no plano Apoio Jurídico.</Text> : null}
@@ -153,4 +169,10 @@ const styles = StyleSheet.create({
   boxOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
   checkText: { flex: 1, fontSize: fontSize.sm, color: colors.onSurface, lineHeight: 22 },
   err: { color: colors.error, fontSize: fontSize.sm, fontWeight: "700" },
+  steps: { gap: 6, paddingHorizontal: spacing.md, paddingBottom: spacing.md },
+  stepsH: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
+  stepRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  stepNum: { width: 30, height: 30, borderRadius: 15, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  stepNumT: { color: colors.onBrandPrimary, fontWeight: "800", fontSize: fontSize.sm },
+  stepT: { flex: 1, fontSize: fontSize.base, color: colors.onSurface, lineHeight: 24 },
 });

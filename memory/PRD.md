@@ -275,3 +275,9 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 ## Iteração 51-52
 - Tela inicial deslogada = criar conta (link "Já tem conta? Entrar"); login com "Esqueci minha senha" (código de 6 números por e-mail, 15 min, máx 3 pedidos/15 min, 5 tentativas; tokens antigos invalidados)
 - Aba "Médico" no app do cliente, card na home e cartão de consulta médica na análise/resultado para benefícios por incapacidade/BPC
+
+## Iteração 53-55
+- Financeiro: relatório de repasses por mês (entrou, médicos, advogados, ficou com o app, a pagar)
+- Balões de planos destacam "só paga depois de estar recebendo do INSS"
+- Quiz: botão "Não tenho laudo médico!" com aviso do INSS e atalho para consulta pelo app
+- Planos: etapas numeradas de cada plano e tabela comparativa Apoio do App x Apoio Jurídico

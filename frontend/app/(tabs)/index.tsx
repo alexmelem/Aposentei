@@ -78,8 +78,12 @@ export default function Home() {
               <MaterialCommunityIcons name="hand-heart" size={40} color={colors.onAccent} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.planTitle}>Quer ajuda com o seu pedido?</Text>
-                <Text style={styles.planSub}>Nossa equipe ou um advogado cuida de tudo. Você só paga se o benefício sair.</Text>
+                <Text style={styles.planSub}>Nossa equipe ou um advogado cuida de tudo.</Text>
               </View>
+            </View>
+            <View style={styles.payBadge} testID="home-plan-paylater">
+              <MaterialCommunityIcons name="cash-clock" size={28} color={colors.success} />
+              <Text style={styles.payBadgeT}>Você só paga depois que o INSS conceder o benefício e você começar a receber. Hoje: R$ 0.</Text>
             </View>
             <Pressable testID="home-plan-see" style={styles.planBtn} onPress={() => router.push("/plans")} accessibilityRole="button">
               <Text style={styles.planBtnT}>Ver os planos</Text>
@@ -234,6 +238,8 @@ const styles = StyleSheet.create({
   planHead: { flexDirection: "row", gap: spacing.sm, alignItems: "center" },
   planTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onAccent },
   planSub: { fontSize: fontSize.base, color: colors.onAccent, lineHeight: 24 },
+  payBadge: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 2, borderColor: colors.success },
+  payBadgeT: { flex: 1, fontSize: fontSize.base, fontWeight: "800", color: colors.success, lineHeight: 24 },
   planBtn: { minHeight: 56, borderRadius: radius.md, backgroundColor: colors.brandPrimary, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4 },
   planBtnT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onBrandPrimary },
   planLink: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
