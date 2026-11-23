@@ -1334,9 +1334,12 @@ TZ = ZoneInfo(TZ_NAME)
 
 
 def _public_base(req: Request) -> str:
-    proto = req.headers.get("x-forwarded-proto") or "https"
-    host = req.headers.get("x-forwarded-host") or req.headers.get("host") or ""
-    return f"{proto.split(',')[0]}://{host.split(',')[0]}"
+    host = (req.headers.get("x-forwarded-host") or req.headers.get("host") or "").split(",")[0].strip()
+    proto = (req.headers.get("x-forwarded-proto") or "https").split(",")[0].strip()
+    # Fora do localhost o app é sempre servido em HTTPS (o Google exige o endereço de retorno idêntico ao cadastrado).
+    if not host.startswith(("localhost", "127.0.0.1")):
+        proto = "https"
+    return f"{proto}://{host}"
 
 
 async def _google_settings() -> Optional[dict]:
@@ -2805,11 +2808,45 @@ async def privacy_page(req: Request):
 <li><b>Asaas</b> (pagamentos e nota fiscal), <b>Autentique</b> (assinatura eletrônica de documentos), <b>Resend</b> (envio de e-mails), <b>Google</b> (agenda e videochamada de reuniões e consultas) e os provedores de IA acima;</li>
 <li><b>PrevSempre / Banco Mercantil</b>, somente se você autorizar o débito automático.</li></ul>
 <p>Nunca vendemos seus dados. Seus dados de acesso ao Meu INSS <b>não são disponibilizados a terceiros</b>.</p>
-<h2>5. Por quanto tempo guardamos</h2><p>Você pode excluir a sua conta a qualquer momento em Perfil &gt; Excluir minha conta: o acesso é encerrado na hora e a equipe valida o pedido em até 7 dias; sem pendências, a conta e os dados são apagados e você recebe um e-mail com o resultado (exceto o que a lei obriga a guardar). Guardamos os dados enquanto a sua conta estiver ativa e pelo tempo necessário para concluir o pedido, cobranças e obrigações legais (por exemplo, prazos fiscais e de defesa em processos). Você pode excluir o login do Meu INSS a qualquer momento no app.</p>
-<h2>6. Segurança</h2><p>Usamos conexão criptografada (HTTPS), senhas protegidas, criptografia da senha do Meu INSS e acesso restrito da equipe.</p>
-<h2>7. Seus direitos</h2><p>Você pode pedir confirmação, acesso, correção, portabilidade, informação sobre compartilhamento, revogação do consentimento e <b>exclusão dos seus dados</b>. Peça pelo app (Perfil &gt; Preciso de ajuda) ou pelo contato abaixo. Responderemos em até 15 dias.</p>
-<h2>8. Crianças</h2><p>O app é destinado a maiores de 18 anos. Dados de menores (por exemplo, filhos no salário-maternidade ou dependentes na pensão) são tratados apenas pelo responsável legal e para o pedido.</p>
-<h2>9. Contato do encarregado (DPO)</h2><p>{_esc(emp)} — CNPJ {_esc(cnpj)}<br>Responsável: {_esc(cfg.get('company_rep_name') or 'Alex Albuquerque Jorge Melem')}<br>Contato: {_esc(contato)}</p>
+<h2>5. Por quanto tempo guardamos</h2>
+<p>Guardamos os dados enquanto a sua conta estiver ativa e pelo tempo necessário para concluir o pedido. Depois que o pedido termina ou a conta é excluída, seguimos os prazos da lei:</p><ul>
+<li><b>Contratos, procurações, cobranças e comprovantes de pagamento:</b> 5 anos (Código Civil e Código de Defesa do Consumidor), para eventual defesa em processos.</li>
+<li><b>Notas fiscais e dados fiscais:</b> até 10 anos, conforme a legislação tributária.</li>
+<li><b>Registros de acesso ao app (data, hora e IP):</b> 6 meses (Marco Civil da Internet, art. 15).</li>
+<li><b>Documentos, laudos, respostas da triagem, mensagens, áudios e selfie:</b> apagados logo após a exclusão da conta, salvo se fizerem parte de um processo em andamento.</li>
+<li><b>Login do Meu INSS (gov.br):</b> apagado na hora em que você remove no app ou exclui a conta.</li></ul>
+<p>Você pode excluir a sua conta a qualquer momento em Perfil &gt; Excluir minha conta ou <a href='{base}/api/excluir-conta'>pela internet</a>: o acesso é encerrado na hora e a equipe valida o pedido em até 7 dias; sem pendências, a conta e os dados são apagados e você recebe um e-mail com o resultado. Ao fim dos prazos acima, os dados guardados também são apagados ou anonimizados.</p>
+<h2>6. Dados enviados para fora do Brasil</h2>
+<p>Alguns parceiros guardam ou processam dados em servidores no exterior (principalmente Estados Unidos e União Europeia):</p><ul>
+<li><b>Inteligência artificial</b> (Anthropic, Google e OpenAI): documentos, laudos e respostas enviados para gerar a análise;</li>
+<li><b>Google</b> (agenda, videochamada e Drive da equipe): nome, e-mail, data das reuniões e consultas e cópia dos documentos do pedido;</li>
+<li><b>Resend</b> (e-mails): nome, e-mail e o conteúdo dos avisos;</li>
+<li><b>Hospedagem do app em nuvem</b>: todos os dados do app.</li></ul>
+<p>Essa transferência é feita conforme o art. 33 da LGPD, com empresas que adotam cláusulas contratuais e padrões de proteção compatíveis com a lei brasileira, e somente para os fins descritos nesta política. Asaas e Autentique tratam os dados no Brasil.</p>
+<h2>7. Cookies e dados guardados no seu aparelho</h2>
+<ul>
+<li><b>No app:</b> guardamos no próprio celular, de forma protegida, a sua sessão (para você não precisar entrar toda vez) e preferências como o tema e o tamanho das letras.</li>
+<li><b>No site (versão web):</b> usamos o armazenamento do navegador para manter você conectado, lembrar o código de indicação e o andamento do cadastro. São dados <b>estritamente necessários</b> para o funcionamento.</li>
+<li><b>Não usamos</b> cookies de publicidade, nem rastreadores de outras empresas para anúncios, nem vendemos dados de navegação.</li>
+<li>Ao sair da conta, a sessão é apagada do aparelho. Você também pode limpar esses dados nas configurações do navegador ou desinstalando o app.</li>
+<li>O vídeo e as imagens da página “Conheça o Aposentei!” são servidos pelo nosso próprio servidor, sem cookies de terceiros.</li></ul>
+<h2>8. Segurança</h2><ul>
+<li>Conexão sempre criptografada (HTTPS) entre o app, o site e os nossos servidores.</li>
+<li>Senhas guardadas de forma irreversível (hash) — nem a equipe consegue vê-las.</li>
+<li>Senha do Meu INSS guardada com criptografia, usada apenas para o seu pedido.</li>
+<li>Documentos guardados em armazenamento privado, abertos só por quem está logado e tem permissão.</li>
+<li>Acesso da equipe, médicos e advogados limitado ao necessário para cada atendimento, com registro das ações importantes.</li>
+<li>Bloqueio de tentativas repetidas de login e sessões que expiram.</li></ul>
+<h2>9. Em caso de vazamento ou incidente</h2>
+<p>Se acontecer um incidente de segurança que possa trazer risco ou dano relevante a você (por exemplo, acesso indevido aos seus documentos), nós vamos:</p><ol>
+<li>agir imediatamente para conter o problema e proteger os dados;</li>
+<li>avisar você pelo app e por e-mail, em linguagem simples, dizendo quais dados foram afetados, os riscos e o que fazer;</li>
+<li>comunicar a <b>Autoridade Nacional de Proteção de Dados (ANPD)</b> no prazo de 3 dias úteis, conforme o art. 48 da LGPD e a Resolução CD/ANPD nº 15/2024;</li>
+<li>registrar o ocorrido e as medidas tomadas para evitar que se repita.</li></ol>
+<h2>10. Seus direitos</h2><p>Você pode pedir confirmação, acesso, correção, anonimização, portabilidade, informação sobre compartilhamento, revogação do consentimento e <b>exclusão dos seus dados</b> (LGPD, art. 18). Você também pode pedir que uma pessoa da equipe <b>revise qualquer análise feita pela inteligência artificial</b> (art. 20). Peça pelo app (Perfil &gt; Preciso de ajuda) ou pelo contato abaixo. Responderemos em até 15 dias. Se não ficar satisfeito, você pode reclamar à ANPD em <a href='https://www.gov.br/anpd'>gov.br/anpd</a>.</p>
+<h2>11. Crianças</h2><p>O app é destinado a maiores de 18 anos. Dados de menores (por exemplo, filhos no salário-maternidade ou dependentes na pensão) são tratados apenas pelo responsável legal e para o pedido.</p>
+<h2>12. Mudanças nesta política</h2><p>Se mudarmos algo importante, avisaremos no app e por e-mail antes de valer. A data da última atualização fica no topo desta página.</p>
+<h2>13. Contato do encarregado (DPO)</h2><p>{_esc(emp)} — CNPJ {_esc(cnpj)}<br>Responsável: {_esc(cfg.get('company_rep_name') or 'Alex Albuquerque Jorge Melem')}<br>Contato: {_esc(contato)}</p>
 <p class='muted'><a href='{base}/api/termos'>Termos de Uso</a> · <a href='{base}/api/excluir-conta'>Excluir minha conta pela internet</a> · <a href='{base}/api/conheca'>Conheça o Aposentei!</a></p></div>""")
 
 

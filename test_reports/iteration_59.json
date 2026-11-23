@@ -1,0 +1,33 @@
+{
+  "summary": "Tested the web build (/api/web) at 1366x800, 1920x1080 and 390x844, plus /api/privacidade, /api/conheca and video Range. The centring works: the client and login screens sit in a 640px column and /admin in a 1200px column, with the grey-blue background on the sides. On mobile everything fills the screen with no horizontal overflow. CRITICAL: on desktop (>=768px) the admin tab bar is broken. Only 'Tarefas pendentes' is visible, and the other 11 tabs stack vertically and are clipped by the 56px row, so they cannot be clicked. On mobile the tabs scroll horizontally and all tested tabs work. The secondary admin screens (doctors, lawyer, lawyer-payouts, leads, settings) render fine on desktop and mobile. Client login and the 4 bottom tabs work on desktop and mobile. The privacy page has all 13 sections and the required terms. /api/conheca has the video section with controlslist nodownload and no download button. The video returns 206 for Range requests. No console errors and no 4xx/5xx responses were seen.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Admin tab bar on desktop (>=768px)", "issue": "Only the first tab ('Tarefas pendentes') is visible on desktop. Cause in frontend/app/admin/index.tsx:236 and :345: when wide=true the ScrollView is vertical (horizontal={!wide}), so its contentContainer uses flexDirection 'column'. flexWrap therefore stacks the chips one per row (y=74,130,186...690, measured). The parent tabsRow has a fixed height of 56 and the ScrollView has overflow:hidden, so 11 of the 12 tabs are clipped. elementFromPoint confirms that Reuniões, Clientes, CNIS, PPP, Assinaturas, Depoimentos, Financeiro, Estúdio IA, Advogados, Médicos and Ajustes cannot be clicked at 1366 or 1920. Fix: for wide screens, render a plain <View style={{flexDirection:'row', flexWrap:'wrap', gap, paddingHorizontal, paddingVertical: spacing.sm}}> instead of the ScrollView, or add flexDirection:'row' to the contentContainerStyle. Also change tabsRow height:56 to minHeight:56 (no fixed height) when wide. Then re-export the web build to /app/backend/webapp.", "testID": "admin-tab-*", "priority": "CRITICAL"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "PrivateAppAck modal (client first login, desktop)", "issues": ["The modal card spans almost the full viewport (about 1334px wide at 1366) instead of matching the 640px column, because it is rendered outside webInner. Add maxWidth: 640 and alignSelf: 'center' to the card on web. Reference: frontend/src/components/PrivateAppAck.tsx"]},
+      {"screen": "Admin secondary forms on desktop (/admin/doctors, /admin/settings, /admin/lawyer)", "issues": ["Text inputs stretch to the full 1200px, which is hard to read on desktop. Consider maxWidth of about 720px for the form column. This is minor and optional."]},
+      {"screen": "Admin > Clientes on desktop", "issues": ["The status filter chips (CFILTERS) stay in a horizontal ScrollView on desktop, and the chips from 'Aprovado' onward are hidden past the right edge. Mouse users can only reach them with shift+wheel. Apply the same wide-screen wrap to these chips (admin/index.tsx:288)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [
+    "CRITICAL: fix the admin tab bar on desktop in frontend/app/admin/index.tsx:236/345. Use a row + wrap container for wide screens and make tabsRow height auto (minHeight 56) when wide. Then re-export the web build to /app/backend/webapp and check that all 12 admin-tab-* are visible and clickable at 1366x800.",
+    "Make the Clientes filter chips (admin/index.tsx:288) wrap on wide screens as well.",
+    "Limit the PrivateAppAck modal card to maxWidth 640 on web."
+  ],
+  "critical_code_review_comments": [
+    "admin/index.tsx: with horizontal={!wide}, the ScrollView becomes vertical on desktop, so flexWrap has no effect without flexDirection:'row'. The fixed height 56 on tabsRow then hides the overflow.",
+    "controlslist='nodownload' only hides the download button in Chromium. Safari and Firefox ignore it, and the MP4 URL stays publicly reachable. This is acceptable as a deterrent and no action is required."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (page and Range checks passed)", "frontend": "about 85% (all flows pass except the desktop admin tab bar, which is critical)"},
+  "seed_data_creation": "None. The test client teste@inssfacil.com confirmed the 'Antes de começar' private-app notice (POST /me/private-ack) during the desktop client test.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "The web build is a static export in /app/backend/webapp served at /api/web. The admin tabs on desktop could only be reached through the /api/web/admin?tab=<key> query param. Re-check that all admin-tab-* are clickable at 1366 and 1920 (use elementFromPoint), and check the cfilter chips on desktop.",
+  "rca_of_issue": "Reproduction: at viewport 1366x800, log in at /api/web/login > 'Acesso da equipe' > equipe@inssfacil.com and open /api/web/admin. Only one chip is visible. The measured chip y positions are 74 to 690 inside a tabsRow container 56px tall with overflow hidden. Root cause: the ScrollView is vertical on wide screens, so its content is a column, and the parent has a fixed height."
+}

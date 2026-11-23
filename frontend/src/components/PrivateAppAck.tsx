@@ -77,7 +77,7 @@ export function PrivateAppAck({ userId }: { userId: string }) {
 
 const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", paddingHorizontal: spacing.md },
-  card: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.lg, gap: spacing.md },
+  card: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: 640, alignSelf: "center" },
   h: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface, textAlign: "center" },
   t: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
   b: { fontWeight: "800" },

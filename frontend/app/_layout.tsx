@@ -1,6 +1,6 @@
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 import { Stack, useRouter, useSegments } from "expo-router";
-import { ActivityIndicator, LogBox, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, LogBox, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -38,10 +38,12 @@ function Gate() {
     );
   }
   return (
-    <>
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }} />
+    <View style={styles.webOuter}>
+      <View style={[styles.webInner, Platform.OS === "web" && { maxWidth: segments[0] === "admin" ? 1200 : 640 }]}>
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }} />
+      </View>
       {user && user.role !== "admin" && user.role !== "doctor" && segments[0] !== "(auth)" ? <PrivateAppAck userId={user.user_id} /> : null}
-    </>
+    </View>
   );
 }
 
@@ -77,6 +79,8 @@ export default function RootLayout() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   loading: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface },
+  webOuter: { flex: 1, backgroundColor: Platform.OS === "web" ? colors.surfaceTertiary : colors.surface },
+  webInner: { flex: 1, width: "100%", alignSelf: "center", backgroundColor: colors.surface, overflow: "hidden" },
   err: { flex: 1, alignItems: "center", justifyContent: "center", gap: 16, padding: 24, backgroundColor: colors.surface },
   errTitle: { fontSize: 28, fontWeight: "800", color: colors.onSurface, textAlign: "center" },
   errText: { fontSize: 18, color: colors.onSurface, textAlign: "center", lineHeight: 26 },

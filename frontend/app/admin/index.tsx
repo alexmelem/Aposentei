@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, FlatList, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter, useLocalSearchParams } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -53,6 +53,7 @@ const signMessage = (item: any) => {
 
 export default function AdminHome() {
   const insets = useSafeAreaInsets();
+  const wide = useWindowDimensions().width >= 768;
   const router = useRouter();
   const { signOut, user } = useAuth();
   const { tab: tabParam } = useLocalSearchParams<{ tab?: string }>();
@@ -232,6 +233,17 @@ export default function AdminHome() {
         <Pressable testID="admin-logout" onPress={signOut} style={styles.iconBtn}><MaterialCommunityIcons name="logout" size={26} color={colors.error} /></Pressable>
       </View>
       <View style={styles.tabsRow}>
+        {wide ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.xs }}>
+            {TABS.map((t) => (
+              <Pressable key={t.key} testID={`admin-tab-${t.key}`} onPress={() => selectTab(t.key)} style={[styles.chip, tab === t.key && styles.chipOn]}>
+                <MaterialCommunityIcons name={t.icon} size={18} color={tab === t.key ? colors.onBrandPrimary : colors.onSurface} />
+                <Text style={[styles.chipText, tab === t.key && { color: colors.onBrandPrimary }]}>{t.label}</Text>
+                {t.key === "financeiro" && late ? <View style={styles.badge} testID="admin-late-badge"><Text style={styles.badgeText}>{late}</Text></View> : null}
+              </Pressable>
+            ))}
+          </View>
+        ) : (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm, paddingHorizontal: spacing.md, alignItems: "center" }}>
           {TABS.map((t) => (
             <Pressable key={t.key} testID={`admin-tab-${t.key}`} onPress={() => selectTab(t.key)} style={[styles.chip, tab === t.key && styles.chipOn]}>
@@ -241,6 +253,7 @@ export default function AdminHome() {
             </Pressable>
           ))}
         </ScrollView>
+        )}
       </View>
       {late && tab !== "financeiro" ? (
         <Pressable testID="admin-late-banner" style={styles.lateBanner} onPress={() => selectTab("financeiro")}>
@@ -284,7 +297,7 @@ export default function AdminHome() {
                 <MaterialCommunityIcons name="microsoft-excel" size={26} color={colors.onBrandSecondary} /><Text style={styles.addText}>Exportar planilha de clientes</Text>
               </Pressable>
               <Text style={styles.sub} testID="admin-clients-count">{data.length} clientes ativos · pago {money(data.reduce((a, c) => a + (c.paid || 0), 0))} · em atraso {money(data.reduce((a, c) => a + (c.overdue || 0), 0))}</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }}>
+              <ScrollView horizontal={!wide} scrollEnabled={!wide} showsHorizontalScrollIndicator={false} contentContainerStyle={[{ gap: spacing.sm }, wide && { flexDirection: "row", flexWrap: "wrap" }]}>
                 {CFILTERS.map((f) => (
                   <Pressable key={f.k} testID={`admin-cfilter-${f.k}`} onPress={() => setCfilter(f.k)} style={[styles.chip, cfilter === f.k && styles.chipOn]}>
                     <Text style={[styles.chipText, cfilter === f.k && { color: colors.onBrandPrimary }]}>{f.l}</Text>
@@ -341,7 +354,7 @@ const styles = StyleSheet.create({
   title: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface },
   sub: { fontSize: fontSize.sm, color: colors.muted },
   iconBtn: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
-  tabsRow: { height: 56, borderBottomWidth: 1, borderBottomColor: colors.border },
+  tabsRow: { minHeight: 56, justifyContent: "center", borderBottomWidth: 1, borderBottomColor: colors.border },
   chip: { height: 44, flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   chipOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
   chipText: { fontSize: 15, fontWeight: "700", color: colors.onSurface },
