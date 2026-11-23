@@ -2900,7 +2900,7 @@ async def promo_video(request: Request):
     data = (ROOT_DIR / "media" / "aposentei_comercial_30s.mp4").read_bytes()
     size = len(data)
     head = {"Accept-Ranges": "bytes", "Content-Type": "video/mp4", "Cache-Control": "public, max-age=86400",
-            "Content-Disposition": 'inline; filename="aposentei_comercial_30s.mp4"'}
+            "Content-Disposition": ('attachment' if request.query_params.get("baixar") else 'inline') + '; filename="aposentei_comercial_30s.mp4"'}
     rng = request.headers.get("range", "")
     m = re.match(r"bytes=(\d*)-(\d*)$", rng.strip())
     if m and (m.group(1) or m.group(2)):
