@@ -1665,6 +1665,99 @@ async def google_status(req: Request, admin=Depends(require_admin)):
     }
 
 
+def _gsv_value() -> str:
+    v = os.environ.get("GOOGLE_SITE_VERIFICATION", "").strip()
+    m = re.search(r'content\s*=\s*["\']([^"\']+)["\']', v)
+    v = (m.group(1) if m else v).strip()
+    return v if re.fullmatch(r"[A-Za-z0-9_\-]{20,80}", v) else ""
+
+
+@api.get("/admin/integrations/health")
+async def integrations_health(admin=Depends(require_admin)):
+    """Teste ao vivo (somente leitura) de cada integração — quadro verde/vermelho em Ajustes."""
+    async def asaas():
+        key = os.environ.get("ASAAS_API_KEY")
+        if not key:
+            return False, "Falta a chave do Asaas"
+        base = "https://api.asaas.com/v3" if _asaas_env() == "production" else "https://api-sandbox.asaas.com/v3"
+        h = {"access_token": key, "User-Agent": "Aposentei"}
+        async with httpx.AsyncClient(timeout=15) as hc:
+            r = await hc.get(f"{base}/finance/balance", headers=h)
+            if r.status_code != 200:
+                return False, f"O Asaas recusou a chave (erro {r.status_code})"
+            w = await hc.get(f"{base}/webhooks", headers=h)
+        hooks = (w.json() or {}).get("data", []) if w.status_code == 200 else []
+        active = any(x.get("enabled") and not x.get("interrupted") for x in hooks)
+        env = "produção (cobrança real)" if _asaas_env() == "production" else "teste (sandbox)"
+        return active, f"Conta em {env}" + ("; aviso de pagamento ativo" if active else "; aviso de pagamento DESLIGADO — toque em Ativar aviso de pagamento")
+
+    async def autentique():
+        tok = os.environ.get("AUTENTIQUE_API_TOKEN")
+        if not tok:
+            return False, "Falta a chave da Autentique"
+        async with httpx.AsyncClient(timeout=15) as hc:
+            r = await hc.post("https://api.autentique.com.br/v2/graphql", headers={"Authorization": f"Bearer {tok}"}, json={"query": "{ me { email } }"})
+        me = ((r.json() or {}).get("data") or {}).get("me") if r.status_code == 200 else None
+        return (True, f"Conectada à conta {me.get('email')}") if me else (False, f"A Autentique recusou a chave (erro {r.status_code})")
+
+    async def google():
+        if not (os.environ.get("GOOGLE_CLIENT_ID") or "").strip().endswith(".apps.googleusercontent.com"):
+            return False, "Faltam as chaves do Google"
+        g = await _google_settings()
+        if not (g and g.get("refresh_token")):
+            return False, "Chaves ok — falta tocar em Conectar Google"
+        try:
+            creds = _google_creds(g["refresh_token"])
+            from google.auth.transport.requests import Request as GReq
+            await run_in_threadpool(creds.refresh, GReq())
+            return True, "Conectado — consultas e reuniões entram na agenda"
+        except Exception as e:
+            return False, f"Conexão expirou ou foi revogada — toque em Reconectar Google ({str(e)[:60]})"
+
+    async def drive():
+        mode, root = await _drive_mode()
+        st = (await db.app_settings.find_one({"key": "drive_status"})) or {}
+        if not mode:
+            return False, "Conecte o Google para salvar os documentos no Drive"
+        if st.get("last_error"):
+            return False, f"Falha no último envio: {str(st['last_error'])[:90]}"
+        return True, "Salvando os documentos no Drive da conta conectada" if mode == "oauth" else "Salvando pela conta de serviço"
+
+    async def email():
+        cfg = await _get_config()
+        st = (await db.app_settings.find_one({"key": "email_status"})) or {}
+        if not os.environ.get("EMERGENT_EMAIL_KEY"):
+            return False, "Envio de e-mail não configurado"
+        if not cfg.get("notify_email"):
+            return False, "Informe o e-mail da equipe em Valores, textos e tutorial"
+        err_newer = st.get("last_error") and (not st.get("last_ok_at") or (st.get("at") and st["at"] > st["last_ok_at"]))
+        return (False, f"Falha no último envio: {st['last_error']}") if err_newer else (True, f"Enviando avisos para {cfg['notify_email']}")
+
+    async def ai():
+        return (True, "Análises, triagem e atendente com IA ativos") if os.environ.get("EMERGENT_LLM_KEY") else (False, "Falta a chave de IA")
+
+    async def apple():
+        return (True, "Entrar com Apple ativo") if os.environ.get("APPLE_AUDIENCES") else (False, "Entrar com Apple não configurado")
+
+    async def search_console():
+        return (True, "Código de verificação publicado na página Conheça") if _gsv_value() else (False, "Falta o código da Tag HTML do Search Console")
+
+    checks = [("asaas", "Asaas — pagamentos", asaas), ("autentique", "Autentique — assinaturas", autentique),
+              ("google", "Google Agenda", google), ("drive", "Google Drive", drive), ("email", "E-mails", email),
+              ("ai", "Inteligência artificial", ai), ("apple", "Login com Apple", apple), ("search", "Google Search Console", search_console)]
+
+    async def run(k, n, f):
+        try:
+            ok, detail = await f()
+        except Exception as e:
+            ok, detail = False, f"Não foi possível testar ({str(e)[:80]})"
+        return {"key": k, "name": n, "ok": bool(ok), "detail": detail}
+
+    items = await asyncio.gather(*(run(k, n, f) for k, n, f in checks))
+    return {"items": items, "ok": all(i["ok"] for i in items), "checked_at": now_utc().isoformat()}
+
+
+
 @api.post("/admin/drive/test")
 async def admin_drive_test(admin=Depends(require_admin)):
     mode, _ = await _drive_mode()

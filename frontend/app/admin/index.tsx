@@ -10,6 +10,7 @@ import { useAuth } from "@/src/utils/auth";
 import { fmtDate } from "@/src/utils/format";
 import { FinancePanel } from "@/src/components/admin/FinancePanel";
 import { AiStudioPanel } from "@/src/components/admin/AiStudioPanel";
+import { IntegrationHealth } from "@/src/components/admin/IntegrationHealth";
 import { MeetingsCalendar } from "@/src/components/admin/MeetingsCalendar";
 import { waDigits } from "@/src/utils/whatsapp";
 
@@ -272,6 +273,7 @@ export default function AdminHome() {
         </ScrollView>
       ) : tab === "ajustes" ? (
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xl }}>
+          <IntegrationHealth />
           <Item testID="admin-open-settings" icon="tune" label="Valores, textos e tutorial" onPress={() => router.push("/admin/settings")} />
           <Item testID="admin-open-integrations" icon="google" label="Google Agenda e Asaas" onPress={() => router.push({ pathname: "/admin/settings", params: { section: "integracoes" } })} />
           <Item testID="admin-open-leads" icon="account-multiple-plus" label="Captação: Instagram, Facebook e links" onPress={() => router.push("/admin/leads")} />

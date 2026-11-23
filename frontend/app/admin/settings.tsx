@@ -8,6 +8,7 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { InvoiceList } from "@/src/components/InvoiceList";
+import { IntegrationHealth } from "@/src/components/admin/IntegrationHealth";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { AppConfig, setConfigCache } from "@/src/utils/config";
@@ -43,6 +44,8 @@ export default function AdminSettings() {
   const steps = cfg.govbr_steps || [];
 
   const integrations = (
+    <View style={{ gap: spacing.md }}>
+    <IntegrationHealth />
     <View style={styles.card} testID="admin-integrations">
       <Text style={styles.h}>Google Agenda</Text>
       <Status ok={g?.connected} text={g?.connected ? "Conectado — reuniões criam link do Meet e avisam a equipe" : g?.configured ? "Chaves ok — falta conectar a conta da equipe" : "Faltam as chaves do Google"} />
@@ -69,6 +72,7 @@ export default function AdminSettings() {
       <Text style={styles.h}>Asaas (boletos)</Text>
       <Status ok={g?.asaas_configured} text={g?.asaas_configured ? `Configurado (${g?.asaas_env})` : "Falta a chave do Asaas"} />
       {g?.asaas_configured ? <PrimaryButton testID="admin-asaas-webhook" title="Ativar aviso de pagamento" variant="outline" onPress={async () => { try { const r: any = await api("/admin/asaas/webhook-setup", { method: "POST" }); setMsg({ ok: true, text: r.already ? "O aviso de pagamento já estava ativo." : "Aviso de pagamento ativado no Asaas." }); } catch (e: any) { setMsg({ ok: false, text: `O Asaas recusou: ${e.message}` }); } }} /> : null}
+    </View>
     </View>
   );
 
