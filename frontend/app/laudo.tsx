@@ -9,12 +9,12 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
 type Doctor = { doctor_id: string; name: string; crm: string; specialty?: string; clinic?: string; city?: string };
-type Order = { order_id: string; doctor_name: string; status: string; invoice_url?: string; scheduled_at?: string | null };
-type Offer = { doctors: Doctor[]; price: number; partners: { name: string; url: string }[]; disclaimer: string; partner_disclaimer: string; has_laudo: boolean; orders: Order[] };
+type Order = { order_id: string; doctor_name: string; status: string; invoice_url?: string; scheduled_at?: string | null; meet_url?: string | null; google_event_id?: string | null };
+type Offer = { doctors: Doctor[]; price: number; partners: { name: string; url: string }[]; disclaimer: string; partner_disclaimer: string; doctor_disclaimer: string; has_laudo: boolean; orders: Order[] };
 type Slot = { start: string; label: string };
 
 const STATUS: Record<string, string> = {
-  aguardando_pagamento: "Aguardando o pagamento", pago: "Pago — escolha a data da consulta", agendado: "Consulta agendada",
+  aguardando_pagamento: "Aguardando o pagamento (cancela sozinho em 3 dias se não for pago)", pago: "Pago — escolha a data da consulta", agendado: "Consulta agendada",
   laudo_enviado: "Laudo enviado", medico_pago: "Concluído",
 };
 
@@ -31,7 +31,8 @@ export default function LaudoScreen() {
     try {
       const o = await api<Offer>("/laudo/offer");
       setOffer(o);
-      if (o.orders.some((x) => x.status === "pago")) setSlots((await api<any[]>("/slots").catch(() => [])).flatMap((d: any) => (d.slots || []).map((s: any) => ({ start: s.start, label: `${d.label} — ${s.label}` }))));
+      const paid = o.orders.find((x) => x.status === "pago");
+      if (paid) setSlots((await api<any[]>(`/laudo/orders/${paid.order_id}/slots`).catch(() => [])).flatMap((d: any) => (d.slots || []).map((s: any) => ({ start: s.start, label: `${d.label} — ${s.label}` }))));
     } catch { setErr("Não foi possível carregar. Tente de novo."); }
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -70,10 +71,13 @@ export default function LaudoScreen() {
 
             {open ? (
               <View style={styles.order} testID="laudo-order">
-                <Text style={styles.h2}>Seu pedido de laudo — {open.doctor_name}</Text>
-                <Text style={styles.t} testID="laudo-order-status">{STATUS[open.status] || open.status}{open.scheduled_at ? `: ${new Date(open.scheduled_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}` : ""}</Text>
+                <Text style={styles.h2}>Sua consulta médica — {open.doctor_name}</Text>
+                <Text style={styles.t} testID="laudo-order-status">{STATUS[open.status] || open.status}{open.scheduled_at ? `: ${new Date(open.scheduled_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" })}` : ""}</Text>
+                {open.status === "agendado" && open.google_event_id ? <Text style={styles.t} testID="laudo-invite-note">Você vai receber o convite da consulta no seu e-mail (Google Agenda).</Text> : null}
+                {open.status === "agendado" && open.meet_url ? <PrimaryButton testID="laudo-meet" title="Entrar na consulta por vídeo" variant="secondary" onPress={() => Linking.openURL(open.meet_url!)} /> : null}
                 {open.status === "aguardando_pagamento" && open.invoice_url ? <PrimaryButton testID="laudo-pay" title="Pagar R$ 150,00" onPress={() => Linking.openURL(open.invoice_url!)} /> : null}
-                {open.status === "pago" ? slots.slice(0, 12).map((s) => (
+                {open.status === "pago" && !slots.length ? <Text style={styles.t} testID="laudo-no-slots">O médico ainda não abriu horários. Nossa equipe vai avisar você assim que houver datas.</Text> : null}
+                {open.status === "pago" ? slots.slice(0, 16).map((s) => (
                   <Pressable key={s.start} testID={`laudo-slot-${s.start}`} disabled={busy} onPress={() => schedule(open.order_id, s)} style={styles.slot}><Text style={styles.slotT}>{s.label}</Text></Pressable>
                 )) : null}
               </View>
@@ -82,12 +86,13 @@ export default function LaudoScreen() {
             <Text style={styles.h2}>Não tem laudo?</Text>
             {offer.doctors.length ? (
               <>
-                <Text style={styles.t}>Faça uma consulta com um médico cadastrado no Aposentei! e receba o laudo aqui no app por <Text style={styles.b}>R$ 150,00</Text>. Depois do pagamento, você escolhe a data da consulta.</Text>
+                <Text style={styles.t}>Faça uma consulta médica com um profissional parceiro e, se o médico avaliar que é o caso, receba o laudo aqui no app. Valor: <Text style={styles.b}>R$ 150,00</Text>. Depois do pagamento, você escolhe a data da consulta.</Text>
+                <View style={styles.warn} testID="laudo-doctor-disclaimer"><MaterialCommunityIcons name="alert-circle" size={26} color={colors.warning} /><Text style={styles.warnT}>{offer.doctor_disclaimer}</Text></View>
                 {offer.doctors.map((d) => (
                   <View key={d.doctor_id} style={styles.doctor} testID={`laudo-doctor-${d.doctor_id}`}>
-                    <Text style={styles.h2}>{d.name}</Text>
+                    <Text style={styles.h2}>{d.name} <Text style={styles.note}>(profissional parceiro)</Text></Text>
                     <Text style={styles.t}>CRM {d.crm}{d.specialty ? ` • ${d.specialty}` : ""}{d.clinic ? `\n${d.clinic}` : ""}{d.city ? ` — ${d.city}` : ""}</Text>
-                    {!open ? <PrimaryButton testID={`laudo-buy-${d.doctor_id}`} title="Contratar emissão do laudo — R$ 150,00" loading={busy} onPress={() => buy(d.doctor_id)} /> : null}
+                    {!open ? <PrimaryButton testID={`laudo-buy-${d.doctor_id}`} title="Contratar consulta médica — R$ 150,00" loading={busy} onPress={() => buy(d.doctor_id)} /> : null}
                   </View>
                 ))}
               </>
@@ -123,4 +128,6 @@ const styles = StyleSheet.create({
   err: { color: colors.error, fontSize: fontSize.base, fontWeight: "700" },
   slot: { minHeight: 52, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, justifyContent: "center", paddingHorizontal: spacing.md },
   slotT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary },
+  warn: { flexDirection: "row", gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.warning },
+  warnT: { flex: 1, fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface, lineHeight: 24 },
 });

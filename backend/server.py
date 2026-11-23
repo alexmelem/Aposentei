@@ -1484,6 +1484,8 @@ async def send_email(*, to: str, subject: str, html: str, force: bool = False) -
     _assert_safe_email(subject, html)
     if not force and await db.users.find_one({"email": (to or "").lower(), "deletion_requested_at": {"$ne": None}}, {"_id": 1}):
         return None  # conta excluída pelo cliente: não envia mais nada
+    if await db.users.find_one({"email": (to or "").lower(), "is_demo": True}, {"_id": 1}):
+        return None  # conta de demonstração (revisores das lojas): não envia e-mail real
     if PUBLIC_BASE["url"]:  # cabeçalho com o logo completo em todos os e-mails
         html = (f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='background:#1F5FD6'><tr><td style='padding:14px 20px'>"
                 f"<table role='presentation' cellpadding='0' cellspacing='0'><tr><td><img src='{PUBLIC_BASE['url']}/api/logo.png' width='40' height='40' alt='' style='display:block'></td>"
@@ -1551,17 +1553,19 @@ def _gcal_busy_sync(refresh_token: str, tmin: datetime, tmax: datetime) -> list:
     return out
 
 
-def _gcal_create_sync(refresh_token: str, title: str, description: str, start: datetime, attendees: list[str], booking_id: str) -> dict:
+def _gcal_create_sync(refresh_token: str, title: str, description: str, start: datetime, attendees: list[str], booking_id: str, minutes: int = 60, location: str = "") -> dict:
     svc = _calendar_service(refresh_token)
     body = {
         "summary": title,
         "description": description,
         "start": {"dateTime": start.astimezone(TZ).isoformat(), "timeZone": TZ_NAME},
-        "end": {"dateTime": (start + timedelta(hours=1)).astimezone(TZ).isoformat(), "timeZone": TZ_NAME},
+        "end": {"dateTime": (start + timedelta(minutes=minutes)).astimezone(TZ).isoformat(), "timeZone": TZ_NAME},
         "attendees": [{"email": a} for a in attendees if a],
         "conferenceData": {"createRequest": {"requestId": f"{booking_id}-{uuid.uuid4().hex[:8]}", "conferenceSolutionKey": {"type": "hangoutsMeet"}}},
         "guestsCanInviteOthers": False,
     }
+    if location:
+        body["location"] = location
     ev = svc.events().insert(calendarId="primary", body=body, conferenceDataVersion=1, sendUpdates="all").execute()
     meet = ev.get("hangoutLink") or next((x.get("uri") for x in ev.get("conferenceData", {}).get("entryPoints", []) if x.get("entryPointType") == "video"), None)
     return {"event_id": ev["id"], "meet_url": meet, "html_link": ev.get("htmlLink")}
@@ -1577,11 +1581,11 @@ def _gcal_add_attendee_sync(refresh_token: str, event_id: str, email: str, extra
     return {"meet_url": ev2.get("hangoutLink")}
 
 
-def _gcal_move_sync(refresh_token: str, event_id: str, start: datetime) -> None:
+def _gcal_move_sync(refresh_token: str, event_id: str, start: datetime, minutes: int = 60) -> None:
     svc = _calendar_service(refresh_token)
     svc.events().patch(calendarId="primary", eventId=event_id, sendUpdates="all", body={
         "start": {"dateTime": start.astimezone(TZ).isoformat(), "timeZone": TZ_NAME},
-        "end": {"dateTime": (start + timedelta(hours=1)).astimezone(TZ).isoformat(), "timeZone": TZ_NAME}}).execute()
+        "end": {"dateTime": (start + timedelta(minutes=minutes)).astimezone(TZ).isoformat(), "timeZone": TZ_NAME}}).execute()
 
 
 @api.get("/admin/google/status")
@@ -2278,6 +2282,10 @@ async def asaas_webhook(req: Request):
         await db.asaas_events.insert_one({"event_id": ev_id, "received_at": now_utc()})
     except Exception:
         return {"ok": True}
+    inv = ev.get("invoice") or {}
+    if inv.get("id"):
+        await db.invoices.update_one({"invoice_id": inv["id"]}, {"$set": {"status": inv.get("status"), "pdf_url": inv.get("pdfUrl"), "number": inv.get("number"),
+                                                                       "error": inv.get("statusDescription") if ev.get("event") == "INVOICE_ERROR" else None, "updated_at": now_utc()}})
     p = ev.get("payment") or {}
     if p.get("id"):
         b = await db.billings.find_one({"payments.asaas_payment_id": p["id"]}, {"_id": 0, "user_id": 1, "payments": 1})
@@ -2841,7 +2849,7 @@ async def admin_update_config(body: dict, admin=Depends(require_admin)):
                 raise HTTPException(status_code=400, detail="link_invalido")
     if "ai_provider" in allowed and allowed["ai_provider"] not in ("claude", "gpt"):
         raise HTTPException(status_code=400, detail="ai_provider_invalido")
-    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("card_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60), ("card_max_installments", 1, 3), ("card_interest_pct", 0, 20), ("price_cnis_support", 5, 100_000), ("price_ppp_analysis", 5, 100_000), ("retro_pct", 0, 30), ("referral_bonus", 0, 10_000)):
+    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("card_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60), ("card_max_installments", 1, 3), ("card_interest_pct", 0, 20), ("price_cnis_support", 5, 100_000), ("price_ppp_analysis", 5, 100_000), ("retro_pct", 0, 30), ("referral_bonus", 0, 10_000), ("nf_iss_pct", 0, 10)):
         if k in allowed:
             try:
                 allowed[k] = round(float(str(allowed[k]).replace(",", ".")), 2) if k not in ("installments", "card_max_installments") else int(allowed[k])
@@ -2849,6 +2857,12 @@ async def admin_update_config(body: dict, admin=Depends(require_admin)):
                 raise HTTPException(status_code=400, detail=f"{k}_invalido")
             if not (lo <= allowed[k] <= hi):
                 raise HTTPException(status_code=400, detail=f"{k}_invalido")
+    if "nf_enabled" in allowed:
+        v = allowed["nf_enabled"]
+        allowed["nf_enabled"] = v is True or str(v).strip().lower() in ("true", "1", "sim")
+    for k in ("nf_service_code", "nf_service_name"):
+        if k in allowed:
+            allowed[k] = str(allowed[k] or "").strip()[:120]
     if "process_video_url" in allowed:
         v = str(allowed["process_video_url"] or "").strip()
         if v and not v.startswith("https://"):
@@ -3011,7 +3025,8 @@ async def admin_asaas_webhook_setup(req: Request, admin=Depends(require_admin)):
     await _asaas("POST", "/webhooks", {
         "name": "Aposentei!", "url": url, "email": admin.get("email"), "enabled": True, "interrupted": False,
         "authToken": os.environ.get("ASAAS_WEBHOOK_TOKEN"), "sendType": "SEQUENTIALLY",
-        "events": ["PAYMENT_CREATED", "PAYMENT_UPDATED", "PAYMENT_CONFIRMED", "PAYMENT_RECEIVED", "PAYMENT_OVERDUE", "PAYMENT_DELETED", "PAYMENT_REFUNDED"],
+        "events": ["PAYMENT_CREATED", "PAYMENT_UPDATED", "PAYMENT_CONFIRMED", "PAYMENT_RECEIVED", "PAYMENT_OVERDUE", "PAYMENT_DELETED", "PAYMENT_REFUNDED",
+                   "INVOICE_CREATED", "INVOICE_UPDATED", "INVOICE_SYNCHRONIZED", "INVOICE_AUTHORIZED", "INVOICE_CANCELED", "INVOICE_ERROR"],
     })
     return {"ok": True, "url": url, "already": False}
 
@@ -4083,7 +4098,7 @@ async def _weekly_loop():
             await _weekly_digest_once()
             await _nudge_once()
             await _plan_reminder_once()
-            await _debit_nudge_once()
+            await _laudo_expire_once()
         except Exception as e:
             logger.error("weekly digest error: %s", e)
         await asyncio.sleep(3600)
@@ -6058,13 +6073,100 @@ LAUDO_DISCLAIMER = ("O Aposentei! não se responsabiliza pelo resultado da avali
                     "O laudo é feito pelo médico, com total independência.")
 PARTNER_DISCLAIMER = ("Estas empresas foram indicadas a partir de uma busca no Google. Não temos qualquer relação comercial com elas, "
                       "nem gerência ou qualquer relação com os médicos que atendem por lá.")
-MEDICAL_BENEFITS = ("auxilio_doenca", "aposentadoria_invalidez", "auxilio_acidente", "aposentadoria_pcd", "bpc")
+DOCTOR_DISCLAIMER = ("O médico não faz parte do Aposentei!: é um profissional parceiro e independente. "
+                     "O Aposentei! não se responsabiliza pelos atos, condutas ou opiniões do médico.")
+LAUDO_EXPIRE_DAYS = 3
+SLOT_MINUTES = 30
+WEEKDAYS = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
 
 
 async def require_doctor(user=Depends(get_user)) -> dict:
     if user.get("role") != "doctor":
         raise HTTPException(status_code=403, detail="doctor_only")
     return user
+
+
+async def _laudo_expire_once(user_id: Optional[str] = None) -> int:
+    """Cancela pedidos de consulta não pagos depois de 3 dias (libera um novo pedido)."""
+    q = {"status": "aguardando_pagamento", "created_at": {"$lt": now_utc() - timedelta(days=LAUDO_EXPIRE_DAYS)}}
+    if user_id:
+        q["user_id"] = user_id
+    n = 0
+    async for o in db.laudo_orders.find(q, {"_id": 0, "order_id": 1, "asaas_payment_id": 1, "user_id": 1}):
+        with suppress(Exception):
+            await _asaas("DELETE", f"/payments/{o['asaas_payment_id']}")
+        await db.laudo_orders.update_one({"order_id": o["order_id"]}, {"$set": {"status": "expirado", "expired_at": now_utc()}})
+        n += 1
+    return n
+
+
+def _parse_hm(s: str) -> Optional[int]:
+    m = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*", s or "")
+    return int(m.group(1)) * 60 + int(m.group(2)) if m and int(m.group(1)) < 24 and int(m.group(2)) < 60 else None
+
+
+async def _doctor_slots(doctor_id: str, days: int = 21) -> list:
+    """Horários livres do médico (agenda própria), em blocos de 30 minutos."""
+    d = await db.doctors.find_one({"doctor_id": doctor_id}, {"_id": 0, "availability": 1})
+    av = (d or {}).get("availability") or []
+    booked = {o["scheduled_at"].replace(tzinfo=timezone.utc) if o["scheduled_at"].tzinfo is None else o["scheduled_at"]
+              async for o in db.laudo_orders.find({"doctor_id": doctor_id, "status": "agendado", "scheduled_at": {"$ne": None}}, {"_id": 0, "scheduled_at": 1})}
+    out, today, limit = [], datetime.now(TZ).date(), now_utc() + timedelta(hours=2)
+    for i in range(days):
+        day = today + timedelta(days=i)
+        times = []
+        for r in av:
+            if int(r.get("weekday", -1)) != day.weekday():
+                continue
+            a, b = _parse_hm(r.get("start")), _parse_hm(r.get("end"))
+            if a is None or b is None:
+                continue
+            for m in range(a, b - SLOT_MINUTES + 1, SLOT_MINUTES):
+                st = datetime(day.year, day.month, day.day, m // 60, m % 60, tzinfo=TZ).astimezone(timezone.utc)
+                if st > limit and st not in booked:
+                    times.append({"start": st.isoformat(), "label": f"{m // 60:02d}:{m % 60:02d}"})
+        if times:
+            out.append({"date": day.isoformat(), "label": f"{WEEKDAYS[day.weekday()]}, {day.strftime('%d/%m')}", "slots": sorted(times, key=lambda x: x["start"])})
+    return out
+
+
+class AvailabilityIn(BaseModel):
+    availability: list = Field(default_factory=list, max_length=40)  # [{weekday:0-6 (0=segunda), start:"08:00", end:"12:00"}]
+
+
+@api.get("/doctor/availability")
+async def doctor_get_availability(user=Depends(require_doctor)):
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "doctor_id": 1})
+    d = await db.doctors.find_one({"doctor_id": (u or {}).get("doctor_id")}, {"_id": 0, "availability": 1})
+    return {"availability": (d or {}).get("availability") or []}
+
+
+@api.put("/doctor/availability")
+async def doctor_set_availability(body: AvailabilityIn, user=Depends(require_doctor)):
+    rows = []
+    for r in body.availability:
+        try:
+            wd, a, b = int(r.get("weekday")), _parse_hm(str(r.get("start"))), _parse_hm(str(r.get("end")))
+        except Exception:
+            raise HTTPException(status_code=400, detail="horario_invalido")
+        if not (0 <= wd <= 6) or a is None or b is None or b - a < SLOT_MINUTES:
+            raise HTTPException(status_code=400, detail="horario_invalido")
+        if any(x["weekday"] == wd and a < x["_b"] and x["_a"] < b for x in rows):
+            raise HTTPException(status_code=400, detail="horario_sobreposto")
+        rows.append({"weekday": wd, "start": str(r["start"]).strip(), "end": str(r["end"]).strip(), "_a": a, "_b": b})
+    rows = [{k: v for k, v in x.items() if not k.startswith("_")} for x in rows]
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "doctor_id": 1})
+    await db.doctors.update_one({"doctor_id": (u or {}).get("doctor_id")}, {"$set": {"availability": rows}})
+    return {"availability": rows}
+
+
+@api.get("/laudo/orders/{order_id}/slots")
+async def laudo_order_slots(order_id: str, user=Depends(get_user)):
+    o = await db.laudo_orders.find_one({"order_id": order_id, "user_id": user["user_id"]}, {"_id": 0, "doctor_id": 1})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    return await _doctor_slots(o["doctor_id"])
+MEDICAL_BENEFITS = ("auxilio_doenca", "aposentadoria_invalidez", "auxilio_acidente", "aposentadoria_pcd", "bpc")
 
 
 def _doctor_public(d: dict) -> dict:
@@ -6144,11 +6246,12 @@ async def admin_doctor_update(doctor_id: str, body: DoctorPatch, admin=Depends(r
 @api.get("/laudo/offer")
 async def laudo_offer(user=Depends(get_user)):
     """Oferta para quem precisa de laudo: primeiro os médicos cadastrados; sem médicos, os parceiros indicados."""
+    await _laudo_expire_once(user["user_id"])
     doctors = [_doctor_public(d) async for d in db.doctors.find({"active": True}, {"_id": 0}).sort("name", ASCENDING)]
     has_laudo = bool(await db.documents.find_one({"user_id": user["user_id"], "kind": {"$in": ["laudo", "atestado"]}}, {"_id": 1}))
     orders = await db.laudo_orders.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(10)
     return {"doctors": doctors, "price": LAUDO_PRICE, "partners": [] if doctors else LAUDO_PARTNERS, "disclaimer": LAUDO_DISCLAIMER,
-            "partner_disclaimer": PARTNER_DISCLAIMER, "has_laudo": has_laudo, "orders": orders}
+            "partner_disclaimer": PARTNER_DISCLAIMER, "doctor_disclaimer": DOCTOR_DISCLAIMER, "has_laudo": has_laudo, "orders": orders}
 
 
 class LaudoOrderIn(BaseModel):
@@ -6160,6 +6263,7 @@ async def laudo_order_create(body: LaudoOrderIn, user=Depends(get_user)):
     d = await db.doctors.find_one({"doctor_id": body.doctor_id, "active": True}, {"_id": 0})
     if not d:
         raise HTTPException(status_code=404, detail="medico_nao_encontrado")
+    await _laudo_expire_once(user["user_id"])
     if await db.laudo_orders.find_one({"user_id": user["user_id"], "status": {"$in": ["aguardando_pagamento", "pago", "agendado"]}}, {"_id": 1}):
         raise HTTPException(status_code=409, detail="pedido_em_aberto")
     u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
@@ -6168,7 +6272,7 @@ async def laudo_order_create(body: LaudoOrderIn, user=Depends(get_user)):
     cust = await _asaas_customer(u)
     p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "UNDEFINED", "value": LAUDO_PRICE,
                                            "dueDate": (datetime.now(TZ).date() + timedelta(days=3)).isoformat(),
-                                           "description": f"Aposentei! — Emissão de laudo médico ({d['name']})", "externalReference": user["user_id"]})
+                                           "description": f"Aposentei! — Consulta médica com profissional parceiro ({d['name']})", "externalReference": user["user_id"]})
     order = {"order_id": f"ld_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "client_name": u.get("name"), "doctor_id": d["doctor_id"], "doctor_name": d["name"],
              "price": LAUDO_PRICE, "doctor_fee": float(d.get("fee") or 0), "asaas_payment_id": p["id"], "invoice_url": p.get("invoiceUrl"),
              "status": "aguardando_pagamento", "scheduled_at": None, "created_at": now_utc()}
@@ -6198,13 +6302,43 @@ async def laudo_schedule(order_id: str, body: LaudoScheduleIn, user=Depends(get_
     when = body.slot_start if body.slot_start.tzinfo else body.slot_start.replace(tzinfo=timezone.utc)
     if when <= now_utc():
         raise HTTPException(status_code=409, detail="horario_passado")
+    free = {s["start"] for day in await _doctor_slots(o["doctor_id"]) for s in day["slots"]}
+    if when.astimezone(timezone.utc).isoformat() not in free:
+        raise HTTPException(status_code=409, detail="horario_indisponivel")
     if await db.laudo_orders.find_one({"doctor_id": o["doctor_id"], "scheduled_at": when, "order_id": {"$ne": order_id}, "status": {"$in": ["agendado"]}}, {"_id": 1}):
         raise HTTPException(status_code=409, detail="horario_indisponivel")
     await db.laudo_orders.update_one({"order_id": order_id}, {"$set": {"status": "agendado", "scheduled_at": when}})
-    d = await db.doctors.find_one({"doctor_id": o["doctor_id"]}, {"_id": 0, "user_id": 1})
+    d = await db.doctors.find_one({"doctor_id": o["doctor_id"]}, {"_id": 0, "user_id": 1, "email": 1, "name": 1, "clinic": 1, "address": 1, "city": 1})
     if d:
         await _notify(d["user_id"], "Nova consulta agendada", f"{o.get('client_name') or 'Cliente'} — {when.astimezone(TZ).strftime('%d/%m/%Y %H:%M')}", "laudo")
-    return {**o, "status": "agendado", "scheduled_at": when}
+    gc = await _laudo_gcal_sync({**o, "scheduled_at": when}, d or {}, user)
+    return {**o, "status": "agendado", "scheduled_at": when, **gc}
+
+
+async def _laudo_gcal_sync(o: dict, d: dict, client: dict) -> dict:
+    """Consulta médica na agenda Google da equipe: cria (ou move) o evento e manda convite por e-mail ao médico e ao cliente."""
+    g = await _google_settings()
+    if not (g and g.get("refresh_token")):
+        return {}
+    when = o["scheduled_at"]
+    try:
+        if o.get("google_event_id"):
+            try:
+                await run_in_threadpool(_gcal_move_sync, g["refresh_token"], o["google_event_id"], when, SLOT_MINUTES)
+                return {"google_event_id": o["google_event_id"], "meet_url": o.get("meet_url")}
+            except Exception as e:
+                logger.warning("gcal move failed, creating new event: %s", e)  # evento apagado no Google: cria outro
+        loc = ", ".join(x for x in (d.get("clinic"), d.get("address"), d.get("city")) if x)
+        desc = (f"Consulta médica marcada pelo app Aposentei!\nMédico(a): {o.get('doctor_name') or d.get('name') or ''}\nCliente: {o.get('client_name') or client.get('name') or ''}\n\n"
+                "O médico é profissional parceiro e independente. O laudo é feito com total independência.")
+        ev = await run_in_threadpool(_gcal_create_sync, g["refresh_token"], f"Consulta médica — {o.get('client_name') or client.get('name') or 'Cliente'}", desc, when,
+                                     [d.get("email"), None if client.get("is_demo") else client.get("email")], o["order_id"], SLOT_MINUTES, loc)
+        upd = {"google_event_id": ev["event_id"], "meet_url": ev.get("meet_url")}
+        await db.laudo_orders.update_one({"order_id": o["order_id"]}, {"$set": upd})
+        return upd
+    except Exception as e:
+        logger.error("gcal laudo sync failed: %s", e)
+        return {}
 
 
 @api.get("/doctor/orders")
@@ -6263,19 +6397,92 @@ async def admin_pay_doctor(order_id: str, admin=Depends(require_admin)):
 
 
 # ---------------------------------------------------------------- Nota Fiscal (módulo pronto, desligado)
+def _nf_retryable(i: Optional[dict]) -> bool:
+    """Pode reenviar: deu erro, ou ficou 'enviando' por mais de 10 min (servidor caiu no meio do envio)."""
+    if not i:
+        return False
+    if i.get("status") == "ERRO_ENVIO":
+        return True
+    t = i.get("updated_at") or i.get("created_at")
+    if t and t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return i.get("status") == "ENVIANDO" and bool(t) and t < now_utc() - timedelta(minutes=10)
+
+
 async def _nf_issue(payment_id: str, description: str, value: float) -> Optional[dict]:
     """Emite NFS-e pelo Asaas para um pagamento recebido, se ativado nos Ajustes (nf_enabled + código do serviço municipal)."""
     cfg = await _get_config()
-    if not cfg.get("nf_enabled") or not cfg.get("nf_service_code"):
+    if not cfg.get("nf_enabled") or not cfg.get("nf_service_code") or not _asaas_on() or str(payment_id).startswith("demo_"):
         return None
-    with suppress(Exception):
+    # uma nota por pagamento (o Asaas manda CONFIRMED e depois RECEIVED para o mesmo pagamento)
+    try:
+        await db.invoices.insert_one({"payment_id": payment_id, "invoice_id": None, "status": "ENVIANDO", "value": value, "description": description, "created_at": now_utc()})
+    except Exception:
+        old = await db.invoices.find_one({"payment_id": payment_id}, {"_id": 0, "status": 1, "created_at": 1, "updated_at": 1})
+        if not _nf_retryable(old):
+            return None
+        await db.invoices.update_one({"payment_id": payment_id}, {"$set": {"status": "ENVIANDO", "error": None, "updated_at": now_utc()}})
+    try:
         inv = await _asaas("POST", "/invoices", {"payment": payment_id, "serviceDescription": description, "observations": "Aposentei! — apoio administrativo previdenciário",
                                                  "value": value, "deductions": 0, "effectiveDate": datetime.now(TZ).date().isoformat(),
                                                  "municipalServiceCode": cfg["nf_service_code"], "municipalServiceName": cfg.get("nf_service_name") or description,
                                                  "taxes": {"retainIss": False, "iss": float(cfg.get("nf_iss_pct") or 0), "cofins": 0, "csll": 0, "inss": 0, "ir": 0, "pis": 0}})
-        await db.invoices.insert_one({"payment_id": payment_id, "invoice_id": inv.get("id"), "status": inv.get("status"), "value": value, "created_at": now_utc()})
+        await db.invoices.update_one({"payment_id": payment_id}, {"$set": {"invoice_id": inv.get("id"), "status": inv.get("status") or "SCHEDULED", "updated_at": now_utc()}})
         return inv
-    return None
+    except Exception as e:
+        msg = getattr(e, "detail", None) or str(e)
+        logger.error("nf issue %s failed: %s", payment_id, msg)
+        await db.invoices.update_one({"payment_id": payment_id}, {"$set": {"status": "ERRO_ENVIO", "error": str(msg)[:200], "updated_at": now_utc()}})
+        return None
+
+
+@api.get("/admin/invoices")
+async def admin_invoices(admin=Depends(require_admin)):
+    return await db.invoices.find({}, {"_id": 0}).sort("created_at", DESCENDING).to_list(100)
+
+
+@api.post("/admin/invoices/{payment_id}/retry")
+async def admin_invoice_retry(payment_id: str, admin=Depends(require_admin)):
+    i = await db.invoices.find_one({"payment_id": payment_id}, {"_id": 0})
+    if not i:
+        raise HTTPException(status_code=404, detail="not_found")
+    if not _nf_retryable(i):
+        raise HTTPException(status_code=409, detail="nota_ja_enviada")
+    await _nf_issue(payment_id, i.get("description") or "Serviço Aposentei!", float(i.get("value") or 0))
+    return await db.invoices.find_one({"payment_id": payment_id}, {"_id": 0})
+
+
+# ---------------------------------------------------------------- Conta de demonstração (revisores da App Store / Google Play)
+async def _seed_demo():
+    email = (os.environ.get("DEMO_EMAIL") or "").strip().lower()
+    password = os.environ.get("DEMO_PASSWORD") or ""
+    if not email or not password:
+        return
+    now = now_utc()
+    await db.users.update_one({"email": email}, {
+        "$set": {"password_hash": hash_password(password), "role": "user", "is_demo": True},
+        "$unset": {"deletion_requested_at": ""},
+        "$setOnInsert": {"user_id": "user_demo_revisao", "email": email, "name": "Cliente Demonstração", "picture": None, "provider": "email", "source": "demo",
+                         "cpf": "52998224725", "whatsapp": "11999990000", "cep": "01310100", "logradouro": "Avenida Paulista", "numero": "1000",
+                         "bairro": "Bela Vista", "cidade": "São Paulo", "uf": "SP", "nascimento": "10/03/1965", "estado_civil": "casado(a)",
+                         "profissao": "Motorista", "nacionalidade": "brasileira", "sexo": "M",
+                         "endereco": "Avenida Paulista, 1000, Bela Vista, São Paulo/SP, CEP 01310-100",
+                         "private_app_ack_at": now, "terms_ack_at": now, "terms_ack_version": "2026-06", "created_at": now}}, upsert=True)
+    uid = (await db.users.find_one({"email": email}, {"_id": 0, "user_id": 1}))["user_id"]
+    if not await db.triages.find_one({"user_id": uid}, {"_id": 1}):
+        await db.triages.insert_one({"triage_id": "tri_demo_revisao", "user_id": uid, "answers": {}, "recommended_benefit": "auxilio_doenca", "created_at": now,
+                                     "qa": [{"q": "Você está doente ou se machucou e por isso não consegue trabalhar agora?", "a": "Sim"},
+                                            {"q": "Você tem laudo médico?", "a": "Sim"}, {"q": "Você trabalhou com carteira assinada no último ano?", "a": "Sim"}],
+                                     "ai_explanation": "Pelas respostas, você pode ter direito ao auxílio por incapacidade temporária.",
+                                     "ai_result": {"elegivel": True, "benefit_name": BENEFIT_INFO["auxilio_doenca"],
+                                                   "explicacao": "Pelas respostas, você pode ter direito ao auxílio por incapacidade temporária (antigo auxílio-doença)."}})
+    if not await db.cases.find_one({"user_id": uid}, {"_id": 1}):
+        await db.cases.insert_one({"user_id": uid, "protocolo": "000000000 (demonstração)", "status": "em_analise", "updated_at": now, "updates": [
+            {"status": "protocolado", "label": CASE_STATUS["protocolado"], "text": "Pedido de demonstração feito no Meu INSS.", "at": now - timedelta(days=5), "by": "demo"},
+            {"status": "em_analise", "label": CASE_STATUS["em_analise"], "text": "", "at": now - timedelta(days=2), "by": "demo"}]})
+    if not await db.notifications.find_one({"user_id": uid}, {"_id": 1}):
+        await db.notifications.insert_one({"notification_id": "ntf_demo_revisao", "user_id": uid, "title": "Bem-vindo à conta de demonstração",
+                                           "body": "Esta conta tem dados de exemplo para conhecer o app. Nenhum pedido real é feito no INSS.", "kind": "info", "read": False, "created_at": now})
 
 
 app.include_router(api)
@@ -6285,6 +6492,7 @@ app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 INDEXES: dict[str, list[IndexModel]] = {
     "rescissions": [IndexModel([("user_id", ASCENDING)], name="rescission_user", unique=True)],
+    "invoices": [IndexModel([("payment_id", ASCENDING)], name="invoice_payment", unique=True)],
     "web_delete_attempts": [IndexModel([("at", ASCENDING)], name="attempt_ttl", expireAfterSeconds=3600)],
     "referrals": [IndexModel([("friend_id", ASCENDING)], name="referral_friend", unique=True)],
     "users": [
@@ -6352,6 +6560,7 @@ async def startup():
     try:
         await _seed_lawyers()
         await _seed_admin()
+        await _seed_demo()
     except Exception as e:
         logger.error("lawyer seed failed: %s", e)
     try:

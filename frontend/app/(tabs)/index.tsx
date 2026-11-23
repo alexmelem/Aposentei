@@ -26,6 +26,7 @@ export default function Home() {
   const [check, setCheck] = useState<{ total: number; done: number; pending: number; ready: boolean; items: { key: string; title: string; done: boolean }[] } | null>(null);
   const [more, setMore] = useState(false);
   const [hasPlan, setHasPlan] = useState<boolean | null>(null);
+  const [caseInfo, setCaseInfo] = useState<{ status_label?: string; protocolo?: string } | null>(null);
   const [retire, setRetire] = useState<{ date: string; rule?: string; future: boolean; today: string; prebooked?: boolean } | null>(null);
 
   const load = useCallback(async () => {
@@ -40,6 +41,7 @@ export default function Home() {
         api<any>("/checklist").catch(() => null),
       ]);
       api<any>("/adhesion").then((a) => setHasPlan(!!a && !a.rescinded_at)).catch(() => {});
+      api<any>("/case").then(setCaseInfo).catch(() => {});
       setTriage(t); setDocsCount(d?.length || 0); setApptsCount(ap?.length || 0); setCheck(g);
     } finally { setRefreshing(false); }
   }, []);
@@ -64,7 +66,13 @@ export default function Home() {
 
         <AnalysisBubble hasTriage={!!triage} />
 
-        {hasPlan === false ? (
+        {caseInfo?.status_label ? (
+          <ActionCard testID="home-case-status" icon="file-check" color={colors.brandPrimary}
+            title={`Seu pedido: ${caseInfo.status_label}`} subtitle={caseInfo.protocolo ? `Protocolo ${caseInfo.protocolo}. Toque para ver o andamento.` : "Toque para ver o andamento."}
+            onPress={() => router.push("/notifications")} />
+        ) : null}
+
+        {hasPlan === false && !caseInfo ? (
           <View style={styles.planBanner} testID="home-plan-banner">
             <View style={styles.planHead}>
               <MaterialCommunityIcons name="hand-heart" size={40} color={colors.onAccent} />
@@ -84,7 +92,7 @@ export default function Home() {
           </View>
         ) : null}
 
-        {triage && check && check.pending > 0 ? (
+        {triage && check && check.pending > 0 && !caseInfo ? (
           <Pressable testID="home-pending" style={styles.pending} onPress={() => router.push("/checklist")} accessibilityRole="button">
             <View style={styles.pendingBadge}><Text style={styles.pendingNum} testID="home-pending-count">{check.pending}</Text></View>
             <View style={{ flex: 1 }}>

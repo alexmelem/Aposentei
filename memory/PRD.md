@@ -260,3 +260,9 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Fase 1: áudio só no play; aceite Termos/LGPD no modal; documentos por categoria + obrigatórios/opcionais (/api/doc-requirements); leitura automática c/ dados, dica de foto e reorganização de tópico; selfie analisada (rosto + semelhança RG); fix selfie pendente; DIY sem pedir docs/senha; Mudei de ideia destacado; quiz BPC pergunta casados.
 - Fase 2: médicos (/admin/doctors), laudo R$150 (/laudo), área do médico (/doctor), PIX automático Asaas ao médico, parceiros PrevDoc/Previdas sem médico cadastrado; módulo NF (Asaas /invoices) desligado (nf_enabled).
 - Autentique: AUTENTIQUE_API_TOKEN válido; sandbox padrão false; webhook /api/webhooks/autentique marca signed.
+
+## Iteração 46-47 (jun/2026)
+- Agenda do médico: sem horários sobrepostos, layout corrigido, erro em vermelho
+- Nota Fiscal automática no Asaas a cada pagamento confirmado (1 nota por pagamento, status por webhook INVOICE_*, lista e "tentar de novo" em Ajustes)
+- Conta demo para lojas: revisao@aposentei.com / Revisao2026 (seed automático, sem e-mails reais, home mostra situação do pedido)
+- Consultas médicas no Google Calendar da equipe: evento de 30 min com Meet, convite por e-mail ao médico e cliente, remarcação move o evento

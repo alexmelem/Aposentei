@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
@@ -9,8 +10,9 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { useAuth } from "@/src/utils/auth";
+import { DoctorAgenda } from "@/src/components/DoctorAgenda";
 
-type Order = { order_id: string; client_name?: string; status: string; scheduled_at?: string | null };
+type Order = { order_id: string; client_name?: string; status: string; scheduled_at?: string | null; meet_url?: string | null };
 const STATUS: Record<string, string> = { pago: "Paga — aguardando o cliente escolher a data", agendado: "Consulta agendada", laudo_enviado: "Laudo enviado — pagamento liberado", medico_pago: "Pago ao médico" };
 
 /** Área do médico: consultas agendadas, informar realização e enviar o laudo. */
@@ -39,17 +41,19 @@ export default function DoctorScreen() {
   return (
     <View style={styles.root}>
       <ScreenHeader title="Minhas consultas" />
-      <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="doctor-screen">
+      <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="doctor-screen">
         {!orders ? <ActivityIndicator size="large" color={colors.brandPrimary} /> : orders.length === 0 ? <Text style={styles.t} testID="doctor-empty">Nenhuma consulta por enquanto.</Text> : orders.map((o) => (
           <View key={o.order_id} style={styles.card} testID={`doctor-order-${o.order_id}`}>
             <Text style={styles.h}>{o.client_name || "Cliente"}</Text>
-            <Text style={styles.t}>{STATUS[o.status] || o.status}{o.scheduled_at ? `: ${new Date(o.scheduled_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}` : ""}</Text>
+            <Text style={styles.t}>{STATUS[o.status] || o.status}{o.scheduled_at ? `: ${new Date(o.scheduled_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" })}` : ""}</Text>
+            {o.status === "agendado" && o.meet_url ? <PrimaryButton testID={`doctor-meet-${o.order_id}`} title="Entrar na consulta por vídeo" variant="secondary" onPress={() => Linking.openURL(o.meet_url!)} /> : null}
             {["agendado", "pago"].includes(o.status) ? <PrimaryButton testID={`doctor-done-${o.order_id}`} title="Consulta realizada: enviar laudo" loading={busy === o.order_id} onPress={() => done(o)} /> : null}
           </View>
         ))}
         {err ? <Text style={styles.err}>{err}</Text> : null}
+        <DoctorAgenda />
         <PrimaryButton testID="doctor-logout" title="Sair" variant="outline" onPress={signOut} />
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </View>
   );
 }

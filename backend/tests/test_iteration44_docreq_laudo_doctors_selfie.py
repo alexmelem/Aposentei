@@ -260,7 +260,7 @@ class TestDoctorsLaudo:
         CREATED_ORDERS.append(o["order_id"])
         assert o["price"] == 150 and o["status"] == "aguardando_pagamento" and o["asaas_payment_id"] and o["invoice_url"]
         assert requests.post(f"{BASE}/api/laudo/orders", headers=_h(tok), json={"doctor_id": dr["doctor_id"]}, timeout=30).status_code == 409
-        slots = [s for day in requests.get(f"{BASE}/api/slots", headers=_h(tok), timeout=30).json() for s in day["slots"]]
+        slots = [s for day in requests.get(f"{BASE}/api/laudo/orders/{o['order_id']}/slots", headers=_h(tok), timeout=30).json() for s in day["slots"]]  # iteration46: laudo slots come from doctor agenda
         rs0 = requests.post(f"{BASE}/api/laudo/orders/{o['order_id']}/schedule", headers=_h(tok), json={"slot_start": slots[-1]["start"]}, timeout=30)
         assert rs0.status_code == 409 and rs0.json()["detail"] == "pagamento_pendente"
         DB.laudo_orders.update_one({"order_id": o["order_id"]}, {"$set": {"status": "pago"}})

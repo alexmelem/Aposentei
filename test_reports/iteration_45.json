@@ -1,0 +1,40 @@
+{
+  "summary": "Tested the doctor agenda (backend and UI), slots built from the doctor's own agenda, booking checks, the 3-day expiry of unpaid orders, the new consultation and disclaimer texts on /laudo, and the admin Nota Fiscal settings (backend and UI). Backend: 14/14 pytest tests pass. Frontend: all requested flows pass at 390x844 (doctor-agenda load/invalid/save/reload, laudo-buy text, laudo-doctor-disclaimer, '(profissional parceiro)', laudo-slot-* from the agenda, booking a slot, laudo-no-slots, cfg-nf-card on/off plus code/name/ISS saved and still there after reload). Issues found are minor: the booked time is shown in device timezone, the agenda row layout wraps on mobile, and the iteration-44 regression test is now out of date.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/doctor/availability", "issue": "Overlapping or duplicate ranges on the same weekday are accepted. _doctor_slots would then list the same slot twice (and the UI would have a duplicate React key)."},
+      {"endpoint": "PUT /api/admin/config", "issue": "nf_enabled uses bool(value), so the string 'false' is saved as True. The UI always sends a real boolean, so only a raw API caller would hit this."},
+      {"endpoint": "POST /api/laudo/orders/{id}/schedule", "issue": "Double-booking check is find-then-update with no unique index on (doctor_id, scheduled_at, status=agendado). Two clients picking the same slot at the same moment could both succeed."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "laudo.tsx:75 / doctor.tsx:48", "issue": "The booked time is formatted with toLocaleString and no timeZone. The slot reads 'Quarta, 25/11 — 14:00' (Brasília time) but after booking the status reads '25/11/2026, 17:00' on a device set to UTC. Any client or doctor whose device is not on BRT sees a different time than the slot label. Add timeZone: 'America/Sao_Paulo'.", "testID": "laudo-order-status", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/doctor DoctorAgenda", "issues": ["At 390px wide the 'end' time field wraps onto its own line below the start field ('08:00 às' / '10:00'), so the row reads badly. Shrink the day label width (130px) or put the day on one line and the start/end fields on the next.", "When a weekday has more than one range, the UI loads only the first one (availability.find) and drops the others on the next save."]},
+      {"screen": "admin/settings cfg-nf-enabled", "issues": ["accessibilityRole='switch' with accessibilityState.checked does not output aria-checked on web (it read None). Minor accessibility gap."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration45_doctor_agenda_expiry_nf.py", "/app/backend/tests/iter45_ui_setup.py", "/app/test_reports/pytest/pytest_iteration45.xml"],
+  "action_items": [
+    "Pass timeZone: 'America/Sao_Paulo' to toLocaleString for scheduled_at in laudo.tsx:75 and doctor.tsx:48.",
+    "Fix the DoctorAgenda row layout at 390px so the start and end fields stay on one line.",
+    "Optional: reject overlapping ranges in PUT /doctor/availability (or dedupe slots), and parse nf_enabled strictly.",
+    "Update test_iteration44 test_full_laudo_flow: it books with /api/slots, which now fails with 409 horario_indisponivel. It should use /api/laudo/orders/{id}/slots."
+  ],
+  "critical_code_review_comments": [
+    "_laudo_expire_once runs on GET /laudo/offer, on POST /laudo/orders and in the hourly _weekly_loop. It also cancels the Asaas payment (errors ignored). Correct.",
+    "Slot validation compares isoformat strings in UTC. Inputs ending in Z and in +00:00 both work (tested).",
+    "server.py is about 6,460 lines and should be split into modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration45_doctor_agenda_expiry_nf.py (new)", "/app/backend/tests/iter45_ui_setup.py (new UI helper)"],
+  "success_rate": {"backend": "100% (14/14)", "frontend": "100% of requested flows (one medium display bug)"},
+  "seed_data_creation": "TEST_ clients and laudo orders (Asaas sandbox payments) were created and then deleted by id. The doctor agenda was put back to Monday 08:00-10:00 and Wednesday 14:00-16:00, and the doctor is active. nf_enabled=false, nf_service_code='', nf_service_name='', nf_iss_pct=0 were restored. Ten older 'TEST_BPC User' accounts from earlier runs remain; they are not from this run.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with: pytest tests/test_iteration45_doctor_agenda_expiry_nf.py -n 0. Use -n 0 because the classes share the doctor's agenda. The public URL is EXPO_PUBLIC_BACKEND_URL in frontend/.env (there is no EXPO_BACKEND_URL key). New TEST_ users get an 'Antes de começar' ack modal; set private_app_ack_at and terms_ack_at in Mongo to skip it. Doctor login goes through /login and redirects to /doctor. Admin path: /admin-login -> admin-tab-ajustes -> admin-open-settings -> cfg-nf-card, saved with cfg-save."
+}

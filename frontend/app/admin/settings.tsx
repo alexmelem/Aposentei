@@ -7,6 +7,7 @@ import * as Clipboard from "expo-clipboard";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { InvoiceList } from "@/src/components/InvoiceList";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { AppConfig, setConfigCache } from "@/src/utils/config";
@@ -102,6 +103,18 @@ export default function AdminSettings() {
                 <Row label="Número de parcelas" testID="cfg-installments" value={String(cfg.installments)} onChange={(v) => set("installments", v.replace(/\D/g, ""))} numeric />
                 <Row label="Link do vídeo 'Como funciona' (YouTube, opcional)" testID="cfg-video-url" value={(cfg as any).process_video_url || ""} onChange={(v) => set("process_video_url" as any, v.trim())} />
               </View>
+              <View style={styles.card} testID="cfg-nf-card">
+                <Text style={styles.h}>Nota Fiscal (pelo Asaas)</Text>
+                <Pressable testID="cfg-nf-enabled" onPress={() => set("nf_enabled" as any, !(cfg as any).nf_enabled)} style={styles.nfToggle} accessibilityRole="switch" accessibilityState={{ checked: !!(cfg as any).nf_enabled }}>
+                  <MaterialCommunityIcons name={(cfg as any).nf_enabled ? "toggle-switch" : "toggle-switch-off-outline"} size={44} color={(cfg as any).nf_enabled ? colors.success : colors.muted} />
+                  <Text style={styles.nfT}>{(cfg as any).nf_enabled ? "Emissão automática LIGADA" : "Emissão automática desligada"}</Text>
+                </Pressable>
+                <Row label="Código do serviço municipal (da sua prefeitura)" testID="cfg-nf-code" value={(cfg as any).nf_service_code || ""} onChange={(v) => set("nf_service_code" as any, v)} />
+                <Row label="Descrição do serviço na nota (opcional)" testID="cfg-nf-name" value={(cfg as any).nf_service_name || ""} onChange={(v) => set("nf_service_name" as any, v)} />
+                <Row label="ISS (%)" testID="cfg-nf-iss" value={String((cfg as any).nf_iss_pct ?? 0)} onChange={(v) => set("nf_iss_pct" as any, v.replace(/[^\d.,]/g, ""))} numeric />
+                <Text style={styles.nfHint}>Com a emissão ligada e o código preenchido, a nota é emitida sozinha a cada pagamento confirmado. Antes, faça o cadastro fiscal da empresa no Asaas (Notas Fiscais → Configurações).</Text>
+                <InvoiceList />
+              </View>
               <View style={styles.card}>
                 <Text style={styles.h}>Textos</Text>
                 <Row label="Título do botão principal" testID="cfg-welcome-title" value={cfg.welcome_title} onChange={(v) => set("welcome_title", v)} />
@@ -183,6 +196,9 @@ function Status({ ok, text }: { ok?: boolean; text: string }) {
 }
 
 const styles = StyleSheet.create({
+  nfToggle: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 56 },
+  nfT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
+  nfHint: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22 },
   root: { flex: 1, backgroundColor: colors.surface },
   card: { padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, gap: spacing.sm },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },

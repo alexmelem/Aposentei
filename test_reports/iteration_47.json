@@ -1,0 +1,43 @@
+{
+  "summary": "Iteration 47: Google Calendar sync for laudo consultations + iteration_46 follow-ups. Backend 6/6 pytest passed (in-process mocks of _google_settings/_gcal_create_sync/_gcal_move_sync via httpx ASGITransport + public-URL tests). Verified: create event with 30 min, attendees [doctor email, client email], location 'Consultório Exemplo, São Paulo', booking_id=order_id, google_event_id+meet_url saved to laudo_orders and returned; reschedule calls move (30 min) without re-create and keeps meet_url; demo client (is_demo) not invited; Google exception is swallowed and schedule still returns 200 agendado; without Google (preview) schedule + reschedule work and no google fields are returned. send_email returns None and does not call the e-mail API for revisao@aposentei.com (also upper-case variant), normal user sends. _nf_retryable unit cases + /admin/invoices/{id}/retry: stale ENVIANDO (15 min) 200, recent ENVIANDO 409, ERRO_ENVIO 200. Frontend (390x844): demo home shows home-case-status 'Seu pedido: INSS está analisando', no home-plan-banner/home-pending (no flash observed); new TEST_ user without case sees home-plan-banner; /laudo agendado shows laudo-invite-note and laudo-meet (opens meet URL in new tab); /doctor shows doctor-meet-{order_id} (opens meet URL); DoctorAgenda error message rgb(180,35,24)=colors.error, success rgb(31,95,214)=brand blue. All 100% passing; only minor UX/code-review notes.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/laudo/orders/{id}/schedule (_laudo_gcal_sync)", "issue": "On reschedule, if _gcal_move_sync fails (e.g., event deleted in Google), error is only logged and the stale google_event_id is kept; no new event/invite is created, so doctor/client keep the old time in their calendar. Consider falling back to create a new event when move raises (404/410)."},
+      {"endpoint": "laudo order lifecycle", "issue": "No Google event cancel/delete when an agendado consultation is cancelled/expired/refunded (no delete path found)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "/laudo agendado", "issue": "laudo-invite-note ('Você vai receber o convite ... Google Agenda') is shown for every agendado order even when no Google event exists (Google not connected / sync failed) and for the demo account that is intentionally not invited. Condition it on open.google_event_id (backend already stores it; add to Order type). Reference: /app/frontend/app/laudo.tsx:76", "affected_testIDs": ["laudo-invite-note"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration47_laudo_gcal_demo_email_nfretry.py",
+    "/app/backend/tests/ui_setup_iter47.py",
+    "/app/test_reports/pytest/pytest_iter47.xml"
+  ],
+  "action_items": [
+    "Show laudo-invite-note only when the order has google_event_id (laudo.tsx:76).",
+    "(Optional) In _laudo_gcal_sync, if _gcal_move_sync raises, create a new event and update google_event_id/meet_url.",
+    "(Optional) Delete/cancel Google event (sendUpdates=all) when a scheduled laudo order is cancelled."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 6576 lines – should be split into modules (laudo/doctor, nf, google, email).",
+    "Double-booking check in laudo_schedule is find_one then update (non-atomic); a unique partial index on (doctor_id, scheduled_at, status=agendado) would close the race (pre-existing).",
+    "Google event creation runs inline in the schedule request (threadpool); slow Google responses delay the client response – acceptable but could be background with later meet_url fetch."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration47_laudo_gcal_demo_email_nfretry.py (new)",
+    "/app/backend/tests/ui_setup_iter47.py (new)"
+  ],
+  "success_rate": {"backend": "100% (6/6)", "frontend": "100% (5/5 flows)"},
+  "seed_data_creation": "Temporary TEST_ users (signup) and ld_TEST_* laudo_orders, pay_TEST_* invoices – all deleted by id after tests. Doctor agenda restored (Seg 08-10, Qua 14-16) and verified in DB; nf_enabled remains false; laudo_orders collection back to 0 docs.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Google not connected in preview (app_settings key=google has no refresh_token). In-process tests import server and must create a fresh AsyncIOMotorClient per asyncio.run (helper _fresh_db) because motor binds to the first event loop. pytest runs with xdist (-n auto by default config). Doctor dr_c51d8b2a49 availability Mon 08-10 / Wed 14-16. UI data helper: python /app/backend/tests/ui_setup_iter47.py setup|cleanup.",
+  "rca_of_issue": ""
+}

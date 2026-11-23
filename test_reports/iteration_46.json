@@ -1,0 +1,38 @@
+{
+  "summary": "Ran 15 backend pytest cases and all passed (100%). Covered: agenda overlap rejected with 400 horario_sobreposto, while ranges that only touch, two ranges on one day, and different days are accepted; nf_enabled strict parse (string 'false'/'0'/'no' saved as False; true/'sim' saved as True); demo account login, case em_analise, auxílio-doença triage and welcome notification; demo seed still has exactly one user/triage/case/notification after a real backend restart; GET /admin/invoices works for admin and returns 403 for a client; retry returns 404 for an unknown id and 409 for a non-error invoice; with NF off a payment webhook creates no invoice; with NF on, CONFIRMED + RECEIVED for the same payment create exactly one invoice, saved as ERRO_ENVIO with the Asaas sandbox error 'invalid_fiscal_info'; manual retry keeps a single record; INVOICE_AUTHORIZED and INVOICE_ERROR webhooks update status, pdf_url, number and error; a wrong webhook token returns 401. The old iteration44 test_full_laudo_flow now uses /laudo/orders/{id}/slots and passes. Frontend at 390x844: on the doctor agenda the start and end times sit on the same line for every enabled day, there is no horizontal overflow, saving persists after reload, and an invalid range shows a message. Admin Ajustes shows nf-list inside cfg-nf-card with 'Últimas notas / Nenhuma nota emitida ainda.'. The demo login opens the home with no console or page errors. The order status ('INSS está analisando', demo protocol number) only shows after tapping Mais opções → Andamento do pedido. The home itself says the reviewer still has to choose a plan and accept the contract.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_seed_demo", "issue": "The demo user has a case 'em_analise' but no adhesion/plan. The home therefore shows the 'Quer ajuda… Ver os planos' banner and 'Faltam 2 coisas… Escolher o plano e aceitar o contrato', which contradicts an order that is already with the INSS."},
+      {"endpoint": "_weekly_loop / weekly digest", "issue": "The demo account receives the weekly digest (a notification was created on startup) and, per the screen text, also an e-mail sent to revisao@aposentei.com. Consider skipping users with is_demo=True for e-mails and WhatsApp."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Demo account home", "issue": "The home never calls /api/case, so the order status is hidden behind Mais opções → Andamento do pedido. A store reviewer sees an 'incomplete' account (plan banner and 2 pending items) instead of the order status.", "affected_testIDs": ["home-screen", "home-plan-banner", "home-pending", "go-notifications"]}
+    ],
+    "design_issues": [
+      {"screen": "/doctor DoctorAgenda", "issues": ["agenda-msg uses the same blue color for success and error ('Confira os horários…'). Use colors.error for errors."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration46_overlap_nfparse_demo_invoices.py", "/app/test_reports/pytest/pytest_iter46.xml"],
+  "action_items": [
+    "Seed an adhesion (and signed contract, if the pending list needs it) for the demo account so the home is consistent with a case 'em_analise'. Or show the case status card on the home when a case exists.",
+    "Optional: skip e-mails and WhatsApp to is_demo users in the weekly digest, nudges and plan reminders.",
+    "Optional: show agenda-msg in red when the save fails.",
+    "Optional: DoctorAgenda supports only one range per weekday, while the backend accepts several. If a doctor has two ranges on one day (saved through the API), saving from the UI silently drops the second one."
+  ],
+  "critical_code_review_comments": [
+    "_nf_issue dedupe is solid: a unique index on payment_id plus an insert-first claim. A second webhook only re-tries when the status is ERRO_ENVIO.",
+    "If the process dies between the insert (ENVIANDO) and the Asaas call, the invoice stays ENVIANDO forever, and retry is refused with 409 because it only allows ERRO_ENVIO. Consider letting retry also handle a stale ENVIANDO.",
+    "The Asaas sandbox account has no fiscal info (invalid_fiscal_info), so a real NFS-e cannot be issued until the company fiscal setup is done in Asaas."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration44_docreq_laudo_doctors_selfie.py (test_full_laudo_flow now uses /api/laudo/orders/{id}/slots)", "/app/backend/tests/test_iteration46_overlap_nfparse_demo_invoices.py (new)"],
+  "success_rate": {"backend": "100%", "frontend": "100% of the requested checks passed (UX inconsistency on the demo home reported)"},
+  "seed_data_creation": "Created TEST_ invoices and asaas_events (pay_TEST_*, evt_TEST_*) and deleted them by id; none remain. The doctor agenda was restored to Mon 08:00-10:00 and Wed 14:00-16:00, also after the UI save test. The NF config was restored: nf_enabled=false, nf_service_code='', nf_service_name='', nf_iss_pct=0. The backend was restarted once to check seed idempotency.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with pytest tests/test_iteration46_overlap_nfparse_demo_invoices.py -n 0. xdist (-n auto is the default) makes the nf_enabled toggles race. That suite restarts the backend once. The public URL is EXPO_PUBLIC_BACKEND_URL. The order status for clients is on /notifications (home-more → go-notifications)."
+}
