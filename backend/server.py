@@ -1419,13 +1419,14 @@ def _client_folder_name(user: dict) -> str:
 
 
 async def _drive_mode() -> tuple[Optional[str], Optional[str]]:
-    """Retorna (modo, pasta_raiz). Conta de serviço tem prioridade; senão usa o login Google do admin."""
+    """Retorna (modo, pasta_raiz). Login Google do admin tem prioridade; senão usa a conta de serviço."""
     cfg = await _get_config()
-    if _sa_info() and cfg.get("drive_folder_id"):
-        return "service_account", cfg["drive_folder_id"]
     g = await _google_settings()
+    # Login Google (OAuth) tem prioridade: a conta de serviço não tem espaço no "Meu Drive" (erro storageQuotaExceeded).
     if g and g.get("refresh_token"):
         return "oauth", g.get("drive_root_id")
+    if _sa_info() and cfg.get("drive_folder_id"):
+        return "service_account", cfg["drive_folder_id"]
     return None, None
 
 

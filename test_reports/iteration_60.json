@@ -1,0 +1,38 @@
+{
+  "summary": "Tested the web app (/api/web/) at 1366x800 and 390x844 with Playwright, checked GET /api/conheca, and reviewed _drive_mode in the code. Logged-in flows pass: the client home banner (home-official-banner), the home and Perfil notices with gov.br links, and the 'Ver aviso legal' link all open /fontes. The /fontes screen shows its title, the 'NÃO é um app do governo' notice and fonte-0..fonte-8 with visible URLs, and Voltar returns to home. Home, PPP and CNIS cards line up in the 640px column on desktop and in 358px cards on mobile. Admin Financeiro shows 4 totals in one row on desktop (283px each) and 2 per row on mobile. The Repasses report is empty in preview, so no chart was drawn; the empty state renders and nothing breaks. /api/conheca has the disclaimer and the official links. CRITICAL FAILURE: logged-out users cannot open /fontes. Tapping signup-official-banner on signup, or going directly to /api/web/fontes, sends them back to /signup. The disclaimer page added for the Google Play rejection is therefore unreachable before login, and that is the state a Play reviewer or new user is in.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_drive_mode (server.py:1421-1430)", "issue": "Logic is correct: OAuth (refresh_token) is checked before the service account. The docstring on line 1422 still says 'Conta de serviço tem prioridade', which is outdated and contradicts the code."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "OfficialBanner / OfficialNotice 'Ver aviso legal' link on signup and login (logged out)", "issue": "Tapping it calls router.push('/fontes'), but the auth Gate in app/_layout.tsx:27 immediately runs router.replace('/(auth)/signup') because /fontes is not inside the (auth) group. The URL stays /signup and fontes-screen never renders. Opening /api/web/fontes directly also redirects to /signup.", "testID": "signup-official-banner, signup-official-notice-fontes, login-official-notice-fontes", "priority": "CRITICAL"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Home / Perfil / Signup / Login OfficialNotice", "issues": ["The 'Ver aviso legal e todas as fontes oficiais' link (and the inline www.gov.br/inss and meu.inss.gov.br links) is only about 16-20px tall, below the 44px minimum touch target. These links matter for compliance, so consider making them a Pressable row with minHeight 44."]},
+      {"screen": "/fontes", "issues": ["fonte-7 (portal.cfm.org.br) is not a .gov.br domain, although the subtitle says the sources are official government ones. This is acceptable as a regulator, but consider labelling it as a professional council."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [
+    "CRITICAL: in app/_layout.tsx Gate, let logged-out users reach /fontes. Add const isPublic = segments[0] === 'fontes'; and change the redirect to: if (!user && !inAuth && !isPublic) router.replace('/(auth)/signup'). Also skip the doctor redirect when isPublic, then re-export the web build to /app/backend/webapp. After the fix, check that the signup banner opens /fontes while logged out and that Voltar falls back correctly (router.canGoBack(), otherwise replace('/(tabs)'); when logged out the Gate would then bounce to signup, which is acceptable).",
+    "Update the outdated _drive_mode docstring at server.py:1422.",
+    "Optional: give the notice text links at least a 44px touch target."
+  ],
+  "critical_code_review_comments": [
+    "fontes.tsx 'Voltar' button: when logged out and opened via a deep link, there is no history, so it falls back to replace('/(tabs)'). That works only because the Gate then sends the user to signup. A cleaner fallback when there is no user is to replace('/(auth)/signup').",
+    "SplitReport Chart: bar width = (doctors + lawyers + max(app, 0)) / max. For a month where app < 0 (payouts larger than revenue), the bar is wider than its revenue label suggests. Acceptable, but the label shows revenue and not the bar total.",
+    "FinancePanel Box uses flexBasis 160: 4 per row inside the 1200px admin container and 2 per row on mobile, as verified. In any container narrower than 664px (for example a tablet around 640px) it would wrap to 3+1."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (code review only; /api/conheca OK)", "frontend": "~90% (all logged-in checks pass; logged-out /fontes access fails)"},
+  "seed_data_creation": "None. No data was created or deleted. The client test account saw the private-ack modal: not shown (already acknowledged).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "The web build is a static export at /app/backend/webapp, served at /api/web/. The /fontes route exists in the export. Retest: logged out, open /api/web/signup, tap signup-official-banner and expect fontes-screen. The split chart (split-chart) could not be verified because the preview has no monthly data.",
+  "rca_of_issue": "Reproduction: log out, open /api/web/signup and tap 'App privado...' (or open /api/web/fontes); the URL stays at /signup. Root cause: in app/_layout.tsx, the Gate useEffect treats every segment outside '(auth)' as protected (if (!user && !inAuth) router.replace('/(auth)/signup')), and app/fontes.tsx sits at the root. Fix: whitelist the 'fontes' segment (or move the screen to a public group) and re-export the web build."
+}

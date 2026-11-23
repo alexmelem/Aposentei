@@ -22,8 +22,10 @@ function Gate() {
   useEffect(() => {
     if (loading) return;
     const inAuth = segments[0] === "(auth)";
+    const isPublic = segments[0] === "fontes";
     const inAdmin = segments[0] === "admin";
     const home = user?.role === "admin" ? "/admin" : user?.role === "doctor" ? "/doctor" : "/(tabs)";
+    if (isPublic) return;
     if (!user && !inAuth) router.replace("/(auth)/signup");
     else if (user && inAuth) router.replace(home as any);
     else if (user && inAdmin && user.role !== "admin") router.replace(home as any);

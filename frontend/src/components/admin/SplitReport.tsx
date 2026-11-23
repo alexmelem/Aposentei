@@ -31,6 +31,7 @@ export function SplitReport() {
       {r.pending.doctors || r.pending.lawyers ? (
         <Text style={styles.pend} testID="split-pending">Ainda a pagar: médicos {brl(r.pending.doctors)} • advogados {brl(r.pending.lawyers)}</Text>
       ) : null}
+      {r.months.length ? <Chart months={r.months} /> : null}
       {r.months.length === 0 ? <Text style={styles.t} testID="split-empty">Nenhum valor recebido ou repassado nos últimos 12 meses.</Text> : r.months.map((m) => (
         <View key={m.month} style={styles.month} testID={`split-month-${m.month}`}>
           <Text style={styles.mh}>{label(m.month)}</Text>
@@ -41,6 +42,43 @@ export function SplitReport() {
         </View>
       ))}
       <Text style={styles.note}>{"“Entrou” soma"} parcelas dos planos, boletos do êxito, consultas médicas (sem as devolvidas), análises de PPP e apoio no CNIS, pelo dia do pagamento. Repasses contam pelo dia em que o PIX foi feito.</Text>
+    </View>
+  );
+}
+
+const SEG = [
+  { k: "doctors" as const, l: "Médicos", c: colors.info },
+  { k: "lawyers" as const, l: "Advogados", c: colors.warning },
+  { k: "app" as const, l: "Ficou com o app", c: colors.success },
+];
+
+/** Gráfico de barras: cada mês é uma barra do tamanho do que entrou, dividida entre médicos, advogados e app. */
+function Chart({ months }: { months: Row[] }) {
+  const max = Math.max(1, ...months.map((m) => Math.max(m.revenue, m.doctors + m.lawyers + Math.max(m.app, 0))));
+  return (
+    <View style={styles.chart} testID="split-chart">
+      <View style={styles.legend}>
+        {SEG.map((s) => (
+          <View key={s.k} style={styles.legItem}><View style={[styles.dot, { backgroundColor: s.c }]} /><Text style={styles.legT}>{s.l}</Text></View>
+        ))}
+      </View>
+      {months.map((m) => {
+        const total = m.doctors + m.lawyers + Math.max(m.app, 0);
+        return (
+          <View key={m.month} style={styles.barRow} testID={`split-bar-${m.month}`}>
+            <Text style={styles.barL}>{label(m.month)}</Text>
+            <View style={styles.track}>
+              <View style={[styles.bar, { width: `${(total / max) * 100}%` }]}>
+                {SEG.map((s) => {
+                  const v = s.k === "app" ? Math.max(m.app, 0) : m[s.k];
+                  return v > 0 ? <View key={s.k} style={{ flex: v, backgroundColor: s.c }} /> : null;
+                })}
+              </View>
+            </View>
+            <Text style={styles.barV}>{brl(m.revenue)}</Text>
+          </View>
+        );
+      })}
     </View>
   );
 }
@@ -65,4 +103,14 @@ const styles = StyleSheet.create({
   b: { fontWeight: "800" },
   pend: { fontSize: fontSize.base, fontWeight: "700", color: colors.warning },
   note: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22 },
+  chart: { gap: spacing.xs, paddingVertical: spacing.sm },
+  legend: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md, marginBottom: spacing.xs },
+  legItem: { flexDirection: "row", alignItems: "center", gap: 6 },
+  dot: { width: 14, height: 14, borderRadius: 7 },
+  legT: { fontSize: fontSize.sm, color: colors.onSurface },
+  barRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  barL: { width: 72, fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface, textTransform: "capitalize" },
+  track: { flex: 1, height: 22, borderRadius: 6, backgroundColor: colors.surfaceSecondary, overflow: "hidden" },
+  bar: { height: "100%", flexDirection: "row", borderRadius: 6, overflow: "hidden" },
+  barV: { minWidth: 96, textAlign: "right", fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
 });

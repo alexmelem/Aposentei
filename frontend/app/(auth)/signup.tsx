@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { PrivacyLink } from "@/src/components/AiNotice";
-import { OfficialNotice } from "@/src/components/OfficialNotice";
+import { OfficialBanner, OfficialNotice } from "@/src/components/OfficialNotice";
 import { SocialLogin } from "@/src/components/SocialLogin";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -46,6 +46,7 @@ export default function SignupScreen() {
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.root}>
       <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
         <View style={styles.logoWrap}><Logo size={80} /></View>
+        <OfficialBanner testID="signup-official-banner" />
         <Text style={styles.heading}>Criar sua conta</Text>
         <Text style={styles.sub}>É rápido. Vamos cuidar do seu pedido no INSS com você.</Text>
         <View style={styles.field}><Text style={styles.label}>Seu nome</Text>

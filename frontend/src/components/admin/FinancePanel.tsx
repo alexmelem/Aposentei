@@ -84,7 +84,7 @@ function Box({ label, value, color }: { label: string; value: string; color: str
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  box: { flexGrow: 1, flexBasis: "45%", padding: spacing.sm, borderRadius: radius.md, borderWidth: 2, backgroundColor: colors.surface },
+  box: { flexGrow: 1, flexBasis: 160, padding: spacing.sm, borderRadius: radius.md, borderWidth: 2, backgroundColor: colors.surface },
   boxValue: { fontSize: fontSize.lg, fontWeight: "800" },
   alert: { padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.error, gap: spacing.sm },
   alertTitle: { flex: 1, fontSize: fontSize.lg, fontWeight: "800", color: colors.error },

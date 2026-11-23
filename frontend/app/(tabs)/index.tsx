@@ -5,7 +5,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { Logo } from "@/src/components/Logo";
 import { AnalysisBubble } from "@/src/components/AnalysisBubble";
-import { OfficialNotice } from "@/src/components/OfficialNotice";
+import { OfficialBanner, OfficialNotice } from "@/src/components/OfficialNotice";
 import { useConfig } from "@/src/utils/config";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
@@ -63,6 +63,8 @@ export default function Home() {
             <Text style={styles.subHello}>Aposentei!</Text>
           </View>
         </View>
+
+        <OfficialBanner testID="home-official-banner" />
 
         <AnalysisBubble hasTriage={!!triage} />
 
