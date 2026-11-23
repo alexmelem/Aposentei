@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -13,7 +13,7 @@ import { uploadForm } from "@/src/utils/upload";
 import { useAuth } from "@/src/utils/auth";
 import { DoctorAgenda } from "@/src/components/DoctorAgenda";
 
-type Order = { order_id: string; client_name?: string; status: string; scheduled_at?: string | null; meet_url?: string | null; doctor_fee?: number };
+type Order = { order_id: string; client_name?: string; status: string; scheduled_at?: string | null; meet_url?: string | null; doctor_fee?: number; exam_requests?: { request_id: string; text: string; created_at: string }[] };
 type Exam = { doc_id: string; kind: string; filename: string; created_at?: string };
 const STATUS: Record<string, string> = { pago: "Paga — aguardando o cliente escolher a data", agendado: "Consulta agendada", laudo_enviado: "Laudo enviado — pagamento liberado", medico_pago: "Pago ao médico", reembolsado: "Cancelada — valor devolvido ao cliente" };
 
@@ -37,6 +37,15 @@ export default function DoctorScreen() {
   const openExam = async (o: Order, d: Exam) => {
     try { const r = await api<{ url: string }>(`/doctor/orders/${o.order_id}/exams/${d.doc_id}/link`, { method: "POST" }); Linking.openURL(r.url); }
     catch { setErr("Não foi possível abrir o exame."); }
+  };
+  const [reqText, setReqText] = useState<Record<string, string>>({});
+  const [reqOk, setReqOk] = useState<string | null>(null);
+  const requestExam = async (o: Order) => {
+    const text = (reqText[o.order_id] || "").trim();
+    if (text.length < 3) { setErr("Escreva qual exame o paciente deve enviar."); return; }
+    setBusy(o.order_id); setErr(null); setReqOk(null);
+    try { await api(`/doctor/orders/${o.order_id}/exam-requests`, { method: "POST", body: JSON.stringify({ text }) }); setReqText((r) => ({ ...r, [o.order_id]: "" })); setReqOk(o.order_id); await load(); }
+    catch { setErr("Não foi possível enviar o pedido de exame."); } finally { setBusy(null); }
   };
   const load = useCallback(async () => { try { setOrders((await api<Order[]>("/doctor/orders")).filter((o) => !["expirado", "aguardando_pagamento"].includes(o.status))); } catch { setErr("Não foi possível carregar."); } }, []);
   useFocusEffect(useCallback(() => { load(); api<any>("/doctor/terms").then(setTerm).catch(() => setErr("Não foi possível carregar o termo de telemedicina. Puxe a tela para baixo para tentar de novo.")); }, [load]));
@@ -83,6 +92,16 @@ export default function DoctorScreen() {
                 <MaterialCommunityIcons name="open-in-new" size={20} color={colors.muted} />
               </Pressable>
             ))) : null}
+            {["agendado", "pago", "laudo_enviado"].includes(o.status) ? (
+              <View style={{ gap: spacing.xs }} testID={`doctor-exam-request-${o.order_id}`}>
+                <Text style={styles.label}>Pedir um exame ao paciente</Text>
+                {(o.exam_requests || []).map((r) => <Text key={r.request_id} style={styles.t} testID={`doctor-exam-requested-${r.request_id}`}>• Pedido: {r.text}</Text>)}
+                <TextInput testID={`doctor-exam-request-input-${o.order_id}`} style={styles.input} value={reqText[o.order_id] || ""} onChangeText={(v) => setReqText((r) => ({ ...r, [o.order_id]: v }))}
+                  placeholder="Ex.: Ressonância da coluna lombar" placeholderTextColor={colors.muted} maxLength={300} />
+                <PrimaryButton testID={`doctor-exam-request-send-${o.order_id}`} title="Pedir exame ao paciente" variant="outline" loading={busy === o.order_id} onPress={() => requestExam(o)} />
+                {reqOk === o.order_id ? <Text style={[styles.t, { color: colors.success, fontWeight: "700" }]} testID={`doctor-exam-request-ok-${o.order_id}`}>Pedido enviado. O paciente recebeu aviso no app e por e-mail.</Text> : null}
+              </View>
+            ) : null}
             {["agendado", "pago"].includes(o.status) ? <PrimaryButton testID={`doctor-done-${o.order_id}`} title="Consulta realizada: enviar laudo" loading={busy === o.order_id} onPress={() => done(o)} /> : null}
             {o.status === "agendado" ? <PrimaryButton testID={`doctor-cancel-${o.order_id}`} title={confirmId === o.order_id ? "Toque de novo para confirmar o cancelamento" : "Não posso atender: cancelar consulta"} variant="outline" loading={busy === o.order_id} onPress={() => cancel(o)} /> : null}
           </View>
@@ -116,4 +135,6 @@ const styles = StyleSheet.create({
   checkRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 56 },
   err: { color: colors.error, fontSize: fontSize.base, fontWeight: "700" },
   exam: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 52, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
+  label: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
+  input: { minHeight: 52, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surface },
 });

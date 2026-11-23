@@ -9,7 +9,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
 type Doctor = { doctor_id: string; name: string; crm: string; specialty?: string; clinic?: string; city?: string };
-type Order = { order_id: string; doctor_name: string; status: string; invoice_url?: string; scheduled_at?: string | null; meet_url?: string | null; google_event_id?: string | null; can_change?: boolean; change_deadline?: string; refund_allowed?: boolean };
+type Order = { order_id: string; doctor_name: string; status: string; invoice_url?: string; scheduled_at?: string | null; meet_url?: string | null; google_event_id?: string | null; can_change?: boolean; change_deadline?: string; refund_allowed?: boolean; exam_requests?: { request_id: string; text: string }[] };
 type Offer = { doctors: Doctor[]; price: number; partners: { name: string; url: string }[]; disclaimer: string; partner_disclaimer: string; doctor_disclaimer: string; has_laudo: boolean; orders: Order[] };
 type Slot = { start: string; label: string };
 
@@ -96,6 +96,13 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
                 <Text style={styles.h2}>Sua consulta médica — {open.doctor_name}</Text>
                 <Text style={styles.t} testID="laudo-order-status">{STATUS[open.status] || open.status}{open.scheduled_at ? `: ${new Date(open.scheduled_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" })}` : ""}</Text>
                 {open.status === "agendado" && open.google_event_id ? <Text style={styles.t} testID="laudo-invite-note">Você vai receber o convite da consulta no seu e-mail (Google Agenda).</Text> : null}
+                {(open.exam_requests || []).length ? (
+                  <View style={styles.examReq} testID="laudo-exam-requests">
+                    <Text style={styles.h2}>O médico pediu estes exames</Text>
+                    {open.exam_requests!.map((r) => <Text key={r.request_id} style={styles.t} testID={`laudo-exam-request-${r.request_id}`}>• {r.text}</Text>)}
+                    <PrimaryButton testID="laudo-exam-send" title="Enviar exames" variant="secondary" onPress={() => router.push({ pathname: "/documents", params: { kind: "exame" } })} />
+                  </View>
+                ) : null}
                 {open.status === "agendado" && open.meet_url ? <PrimaryButton testID="laudo-meet" title="Entrar na consulta por vídeo" variant="secondary" onPress={() => Linking.openURL(open.meet_url!)} /> : null}
                 {open.status === "aguardando_pagamento" && open.invoice_url ? <PrimaryButton testID="laudo-pay" title="Pagar R$ 150,00" onPress={() => Linking.openURL(open.invoice_url!)} /> : null}
                 {open.status === "pago" && !slots.length ? <Text style={styles.t} testID="laudo-no-slots">O médico ainda não abriu horários. Nossa equipe vai avisar você assim que houver datas.</Text> : null}
@@ -170,6 +177,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
   box: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surfaceSecondary },
   order: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 2, borderColor: colors.brandPrimary },
+  examReq: { gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.warning, backgroundColor: colors.surfaceSecondary },
   doctor: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border },
   h: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface },
   h2: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },

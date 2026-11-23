@@ -6998,6 +6998,31 @@ async def _laudo_reminders_once():
                 await send_email(to=u["email"], subject="Lembrete: sua consulta médica é amanhã",
                                  html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(txt)}</p>{extra}<p>Leve documento com foto, exames e receitas.</p><p>Equipe Aposentei!</p>")
 
+class ExamRequestIn(BaseModel):
+    text: str = Field(min_length=3, max_length=300)
+
+
+@api.post("/doctor/orders/{order_id}/exam-requests")
+async def doctor_request_exam(order_id: str, body: ExamRequestIn, user=Depends(require_doctor)):
+    """Médico pede um exame específico ao paciente: aviso no app + e-mail."""
+    o = await _doctor_order(order_id, user)
+    if o["status"] not in ("agendado", "pago", "laudo_enviado"):
+        raise HTTPException(status_code=409, detail="status_invalido")
+    req = {"request_id": f"exr_{uuid.uuid4().hex[:10]}", "text": body.text.strip(), "created_at": now_utc()}
+    await db.laudo_orders.update_one({"order_id": order_id}, {"$push": {"exam_requests": req}})
+    dr = o.get("doctor_name") or "O médico"
+    msg = f"{dr} pediu: {req['text']}. Envie em Meus documentos, na opção Exames."
+    await _notify(o["user_id"], "O médico pediu um exame", msg, "laudo")
+    u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "email": 1, "name": 1})
+    if u and u.get("email"):
+        with suppress(Exception):
+            await send_email(to=u["email"], subject="O médico pediu um exame — Aposentei!",
+                             html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(dr)} pediu o seguinte exame para a sua consulta:</p><p><b>{_esc(req['text'])}</b></p>"
+                                  "<p>Quando tiver o resultado, envie no app em <b>Meus documentos &gt; Enviar documento &gt; Exames</b>. O médico verá na hora.</p><p>Equipe Aposentei!</p>")
+    return {**req, "created_at": req["created_at"].isoformat()}
+
+
+
 
 MED_EXAM_KINDS = ["exame", "laudo", "receita", "atestado"]
 
