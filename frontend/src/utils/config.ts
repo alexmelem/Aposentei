@@ -12,6 +12,7 @@ export type AppConfig = {
   price_cnis_support?: number;
   price_ppp_analysis?: number;
   retro_pct?: number;
+  retro_pct_self?: number;
   referral_bonus?: number;
   price_maternity?: number;
   maternity_installments?: number;

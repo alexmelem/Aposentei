@@ -1,3 +1,4 @@
+import { trackSignUp } from "@/src/utils/analytics";
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -68,6 +69,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         method: "POST", body: JSON.stringify({ session_id: decodeURIComponent(m[1]), source: await getSource() }),
       });
       await signIn(res.session_token, res.user);
+      trackSignUp("google", res.user as any);
       setLoading(false);
       return true;
     } catch { return false; }

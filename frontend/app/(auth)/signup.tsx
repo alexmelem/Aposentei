@@ -13,6 +13,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
 import { api, savedRef } from "@/src/utils/api";
 import { getSource, clearSource } from "@/src/utils/source";
+import { trackSignUp } from "@/src/utils/analytics";
 
 export default function SignupScreen() {
   const insets = useSafeAreaInsets();
@@ -36,6 +37,7 @@ export default function SignupScreen() {
         method: "POST", body: JSON.stringify({ name: name.trim(), email: email.trim().toLowerCase(), password, source: await getSource(), referral_code: refCode.trim() || undefined }),
       });
       await signIn(res.session_token, res.user);
+      trackSignUp("email");
       clearSource();
     } catch (e: any) {
       setError(String(e.message || "").includes("email_already") ? "Este e-mail já tem conta." : "Não foi possível criar conta.");

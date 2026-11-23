@@ -68,7 +68,8 @@ export default function Adhesion() {
             <Text style={styles.section}>Qual plano combina com você?</Text>
             <Option testID="adhesion-option-self" selected={withLawyer === false} onPress={() => !done && setWithLawyer(false)} icon="cellphone-check"
               title="Plano de Apoio do App" price={`${p.n}x de ${p.self}`}
-              lines={["Passo a passo simples, no seu ritmo", "Conferência dos seus documentos", "Acompanhamento semanal no Meu INSS"]} />
+              lines={["Passo a passo simples, no seu ritmo", "Conferência dos seus documentos", "Acompanhamento semanal no Meu INSS"]}
+              note={`+ ${cfg?.retro_pct_self ?? 10}% sobre o valor retroativo (atrasados) recebido.`} />
             <Option testID="adhesion-option-lawyer" selected={withLawyer === true} onPress={() => !done && setWithLawyer(true)} icon="scale-balance" badge="MAIS COMPLETO"
               title="Apoio Jurídico Completo" price={`${p.n}x de ${p.lawyer}`}
               lines={["Apoio do App + advogado conveniado", "Reunião por vídeo com o advogado", "Junta de Recursos do INSS e Justiça Federal incluídos"]}

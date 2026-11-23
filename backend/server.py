@@ -164,6 +164,7 @@ class UserOut(BaseModel):
     numero: Optional[str] = None
     complemento: Optional[str] = None
     bairro: Optional[str] = None
+    created_at: Optional[datetime] = None
     uf: Optional[str] = None
     best_time: Optional[str] = None
     source: Optional[str] = None
@@ -2769,6 +2770,7 @@ DEFAULT_CONFIG = {
     "price_cnis_support": 100,
     "price_ppp_analysis": 300,  # análise do PPP com parecer
     "retro_pct": 20,
+    "retro_pct_self": 10,  # Apoio do App: % sobre o valor retroativo recebido (vale para todos os clientes do plano)
     "referral_bonus": 100,  # Indicação Premiada: R$ de desconto para quem indica e para o amigo  # Apoio Jurídico: % sobre o valor retroativo (INSS ou Justiça)
     "play_store_url": "",
     "app_store_url": "",
@@ -3023,6 +3025,7 @@ async def landing_page(req: Request):
             .replace("{{BTNS_FINAL}}", "".join(f for _, f in btns))
             .replace("{{WA_URL}}", _esc(wa_url)).replace("{{WA_LABEL}}", wa_label)
             .replace("{{RETRO}}", f"{float(cfg.get('retro_pct', 20) or 0):g}")
+            .replace("{{RETRO_SELF}}", f"{float(cfg.get('retro_pct_self', 10) or 0):g}")
             .replace("{{EMPRESA}}", _esc(_empresa(cfg)))
             .replace("{{CNPJ}}", _esc(cfg.get("company_cnpj") or "29.242.165/0001-51"))
             .replace("{{BASE}}", base)
@@ -3173,7 +3176,7 @@ async def admin_update_config(body: dict, admin=Depends(require_admin)):
                 raise HTTPException(status_code=400, detail="link_invalido")
     if "ai_provider" in allowed and allowed["ai_provider"] not in ("claude", "gpt"):
         raise HTTPException(status_code=400, detail="ai_provider_invalido")
-    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("card_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60), ("card_max_installments", 1, 3), ("card_interest_pct", 0, 20), ("price_cnis_support", 5, 100_000), ("price_ppp_analysis", 5, 100_000), ("retro_pct", 0, 30), ("referral_bonus", 0, 10_000), ("nf_iss_pct", 0, 10)):
+    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("card_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60), ("card_max_installments", 1, 3), ("card_interest_pct", 0, 20), ("price_cnis_support", 5, 100_000), ("price_ppp_analysis", 5, 100_000), ("retro_pct", 0, 30), ("retro_pct_self", 0, 30), ("referral_bonus", 0, 10_000), ("nf_iss_pct", 0, 10)):
         if k in allowed:
             try:
                 allowed[k] = round(float(str(allowed[k]).replace(",", ".")), 2) if k not in ("installments", "card_max_installments") else int(allowed[k])
@@ -3654,20 +3657,24 @@ class RetroIn(BaseModel):
 
 @api.post("/admin/clients/{user_id}/retroativo")
 async def admin_bill_retro(user_id: str, body: RetroIn, req: Request, admin=Depends(require_admin)):
-    """Apoio Jurídico: equipe informa o valor retroativo recebido e o app cobra o percentual (padrão 20%)."""
+    """Equipe informa o valor retroativo recebido e o app cobra o percentual (Apoio Jurídico 20%, Apoio do App 10%)."""
     if body.valor <= 0 or body.valor > 10_000_000:
         raise HTTPException(status_code=400, detail="valor_invalido")
     u = await db.users.find_one({"user_id": user_id}, {"_id": 0})
     if u is None:
         raise HTTPException(status_code=404, detail="not_found")
     adh = await db.adhesions.find_one({"user_id": user_id}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
-    if not adh or not adh.get("with_lawyer"):
-        raise HTTPException(status_code=400, detail="sem_apoio_juridico")
+    if not adh or (not adh.get("with_lawyer") and adh.get("plan") == "maternidade"):
+        raise HTTPException(status_code=400, detail="sem_plano_retroativo")
     b = await db.billings.find_one({"user_id": user_id}, {"_id": 0}) or {}
     if any(p.get("kind") == "retroativo" for p in b.get("payments", [])):
         raise HTTPException(status_code=409, detail="retroativo_ja_cobrado")
     cfg = await _get_config()
-    pct = float(adh["retro_pct"] if adh.get("retro_pct") is not None else (cfg.get("retro_pct", 20) or 0))
+    if adh.get("with_lawyer"):
+        pct = float(adh["retro_pct"] if adh.get("retro_pct") is not None else (cfg.get("retro_pct", 20) or 0))
+    else:
+        pct = float(cfg.get("retro_pct_self", 10) or 0)
+    plano_nome = "Apoio Jurídico" if adh.get("with_lawyer") else "Plano de Apoio do App"
     value = round(body.valor * pct / 100, 2)
     if value <= 0:
         raise HTTPException(status_code=400, detail="percentual_zero")
@@ -3687,10 +3694,10 @@ async def admin_bill_retro(user_id: str, body: RetroIn, req: Request, admin=Depe
     except Exception:
         await db.retro_locks.delete_one({"_id": user_id})
         raise
-    await _notify(user_id, "Cobrança dos atrasados", f"Conforme o contrato do Apoio Jurídico, {pct:g}% do valor retroativo de {_brl(body.valor)} = {_brl(value)}. Pague em Meu financeiro.", "billing")
+    await _notify(user_id, "Cobrança dos atrasados", f"Conforme o contrato do {plano_nome}, {pct:g}% do valor retroativo de {_brl(body.valor)} = {_brl(value)}. Pague em Meu financeiro.", "billing")
     if u.get("email"):
         with suppress(Exception):
-            await send_email(to=u["email"], subject="Cobrança do percentual sobre os atrasados", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Conforme o contrato do Apoio Jurídico, "
+            await send_email(to=u["email"], subject="Cobrança do percentual sobre os atrasados", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Conforme o contrato do {_esc(plano_nome)}, "
                              f"{pct:g}% do valor retroativo recebido ({_esc(_brl(body.valor))}) = <b>{_esc(_brl(value))}</b>. Pague em até 5 dias em Meu financeiro (boleto, PIX ou cartão).</p><p>Equipe Aposentei!</p>")
     return {"value": value, "payment_id": row["asaas_payment_id"]}
 
@@ -3961,7 +3968,9 @@ def _contract_text(u: dict, cfg: dict, benefit: str, with_lawyer: bool) -> tuple
         "4. ANÁLISE PRÉVIA. A análise feita no aplicativo, inclusive a do CNIS, a do PPP e a data provável de aposentadoria, é uma análise prévia: está sujeita a modificações, a depender da documentação apresentada, e não garante a concessão. Quem decide é o INSS (ou a Justiça).",
         f"5. PREÇO. Valor de {_pay_text(cfg, with_lawyer)}, devido SOMENTE se o benefício for concedido. A cobrança começa após a concessão."
         + (f" Além disso, no plano Apoio Jurídico, é devido o percentual de {cfg.get('retro_pct', 20):g}% (por cento) sobre o valor retroativo (atrasados) recebido pelo(a) CONTRATANTE, "
-           "seja pago pelo INSS na via administrativa, seja na Justiça (RPV ou precatório), cobrado uma única vez após o recebimento." if with_lawyer else ""),
+           "seja pago pelo INSS na via administrativa, seja na Justiça (RPV ou precatório), cobrado uma única vez após o recebimento." if with_lawyer else
+           (f" Além disso, no Plano de Apoio do App, é devido o percentual de {cfg.get('retro_pct_self', 10):g}% (por cento) sobre o valor retroativo (atrasados) recebido pelo(a) CONTRATANTE "
+            "em razão do benefício concedido, cobrado uma única vez após o recebimento." if cfg.get("_plan") != "maternidade" and float(cfg.get("retro_pct_self", 10) or 0) > 0 else "")),
         f"6. FORMAS DE PAGAMENTO. Boleto, PIX, desconto automático autorizado no benefício ({cfg.get('debit_discount_pct', 10)}% de desconto), cartão de crédito à vista "
         f"({cfg.get('card_discount_pct', 10)}% de desconto) ou cartão de crédito parcelado em até {card_n}x, sem desconto e com os juros do parcelamento a cargo do(a) CONTRATANTE, "
         "informados antes do pagamento.",
@@ -4650,6 +4659,7 @@ async def _reminder_loop():
         try:
             await _meeting_reminders_once()
             await _laudo_reminders_once()
+            await _exam_reminders_once()
             await _due_reminders_once()
             await _retirement_alerts_once()
             await _sign_reminder_once()
@@ -6885,7 +6895,7 @@ async def _laudo_cancel(o: dict, by: str, refund: bool) -> dict:
         upd = {"status": "reembolsado", "refunded_at": now_utc()}
     else:
         upd = {"status": "pago", "scheduled_at": None}
-    upd.update({"cancelled_by": by, "cancelled_at": now_utc(), "google_event_id": None, "meet_url": None, "reminder_day_sent_at": None})
+    upd.update({"cancelled_by": by, "cancelled_at": now_utc(), "google_event_id": None, "meet_url": None, "reminder_day_sent_at": None, "exam_reminder_sent_at": None})
     r = await db.laudo_orders.update_one({"order_id": o["order_id"], "status": o["status"]}, {"$set": upd})
     if not r.modified_count:
         raise HTTPException(status_code=409, detail="pedido_alterado")
@@ -6987,6 +6997,72 @@ async def _laudo_reminders_once():
             with suppress(Exception):
                 await send_email(to=u["email"], subject="Lembrete: sua consulta médica é amanhã",
                                  html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(txt)}</p>{extra}<p>Leve documento com foto, exames e receitas.</p><p>Equipe Aposentei!</p>")
+
+
+MED_EXAM_KINDS = ["exame", "laudo", "receita", "atestado"]
+
+
+async def _exam_reminders_once():
+    """2 dias antes da consulta médica: lembra o cliente (app + e-mail) de enviar os exames para o médico analisar."""
+    now = now_utc()
+    q = {"status": "agendado", "exam_reminder_sent_at": None, "scheduled_at": {"$gt": now + timedelta(hours=24), "$lte": now + timedelta(hours=48)}}
+    while True:
+        o = await db.laudo_orders.find_one_and_update(q, {"$set": {"exam_reminder_sent_at": now}})
+        if not o:
+            return
+        when = _aware(o["scheduled_at"]).astimezone(TZ)
+        txt = (f"Sua consulta com {o.get('doctor_name') or 'o médico'} é em {when.strftime('%d/%m')} às {when.strftime('%H:%M')} (horário de Brasília). "
+               "Envie agora seus exames, laudos e receitas em Meus documentos para o médico analisar antes da consulta.")
+        await _notify(o["user_id"], "Envie seus exames para o médico", txt, "laudo")
+        u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "email": 1, "name": 1})
+        if u and u.get("email"):
+            with suppress(Exception):
+                await send_email(to=u["email"], subject="Envie seus exames antes da consulta médica",
+                                 html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(txt)}</p>"
+                                      "<p>No app: <b>Meus documentos &gt; Enviar documento</b> e escolha <b>Exames</b> (ou Laudo/Receita). Quanto antes você enviar, melhor o médico consegue avaliar o seu caso.</p><p>Equipe Aposentei!</p>")
+
+
+async def _doctor_order(order_id: str, user: dict) -> dict:
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "doctor_id": 1})
+    o = await db.laudo_orders.find_one({"order_id": order_id, "doctor_id": (u or {}).get("doctor_id")}, {"_id": 0})
+    if not o or o["status"] in ("aguardando_pagamento", "expirado", "reembolsado", "reembolsando"):
+        raise HTTPException(status_code=404, detail="not_found")
+    return o
+
+
+@api.get("/doctor/orders/{order_id}/exams")
+async def doctor_order_exams(order_id: str, user=Depends(require_doctor)):
+    """Exames, laudos e receitas que o paciente enviou (somente do paciente desta consulta)."""
+    o = await _doctor_order(order_id, user)
+    docs = await db.documents.find({"user_id": o["user_id"], "kind": {"$in": MED_EXAM_KINDS}, "from_doctor": None, "deleted_at": None},
+                                   {"_id": 0, "doc_id": 1, "kind": 1, "filename": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(50)
+    return docs
+
+
+@api.post("/doctor/orders/{order_id}/exams/{doc_id}/link")
+async def doctor_exam_link(order_id: str, doc_id: str, req: Request, user=Depends(require_doctor)):
+    """Link temporário (10 min) para o médico abrir o exame no navegador."""
+    o = await _doctor_order(order_id, user)
+    d = await db.documents.find_one({"doc_id": doc_id, "user_id": o["user_id"], "kind": {"$in": MED_EXAM_KINDS}}, {"_id": 0, "doc_id": 1})
+    if not d:
+        raise HTTPException(status_code=404, detail="not_found")
+    tok = pysecrets.token_urlsafe(24)
+    await db.exam_links.insert_one({"token": tok, "doc_id": doc_id, "doctor_user_id": user["user_id"], "expires_at": now_utc() + timedelta(minutes=10)})
+    return {"url": f"{_public_base(req)}/api/doctor/exam-file/{tok}"}
+
+
+@api.get("/doctor/exam-file/{token}")
+async def doctor_exam_file(token: str):
+    from fastapi.responses import Response as _R
+    lk = await db.exam_links.find_one({"token": token})
+    if not lk or _aware(lk["expires_at"]) < now_utc():
+        raise HTTPException(status_code=404, detail="link_expirado")
+    d = await db.documents.find_one({"doc_id": lk["doc_id"]}, {"_id": 0, "storage_path": 1, "filename": 1, "content_type": 1})
+    if not d or not d.get("storage_path"):
+        raise HTTPException(status_code=404, detail="not_found")
+    data, ct = await run_in_threadpool(_get_object_sync, d["storage_path"])
+    return _R(content=data, media_type=d.get("content_type") or ct, headers={"Content-Disposition": "inline", "Cache-Control": "no-store"})
+
 
 
 @api.get("/doctor/orders")

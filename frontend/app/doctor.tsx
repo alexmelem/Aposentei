@@ -14,6 +14,7 @@ import { useAuth } from "@/src/utils/auth";
 import { DoctorAgenda } from "@/src/components/DoctorAgenda";
 
 type Order = { order_id: string; client_name?: string; status: string; scheduled_at?: string | null; meet_url?: string | null; doctor_fee?: number };
+type Exam = { doc_id: string; kind: string; filename: string; created_at?: string };
 const STATUS: Record<string, string> = { pago: "Paga — aguardando o cliente escolher a data", agendado: "Consulta agendada", laudo_enviado: "Laudo enviado — pagamento liberado", medico_pago: "Pago ao médico", reembolsado: "Cancelada — valor devolvido ao cliente" };
 
 /** Área do médico: consultas agendadas, informar realização e enviar o laudo. */
@@ -26,6 +27,17 @@ export default function DoctorScreen() {
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [term, setTerm] = useState<{ text: string; accepted_at?: string | null } | null>(null);
   const [termOk, setTermOk] = useState(false);
+  const [exams, setExams] = useState<Record<string, Exam[]>>({});
+  const showExams = async (o: Order) => {
+    if (exams[o.order_id]) { const n = { ...exams }; delete n[o.order_id]; setExams(n); return; }
+    setBusy(o.order_id); setErr(null);
+    try { const list = await api<Exam[]>(`/doctor/orders/${o.order_id}/exams`); setExams((e) => ({ ...e, [o.order_id]: list })); }
+    catch { setErr("Não foi possível carregar os exames."); } finally { setBusy(null); }
+  };
+  const openExam = async (o: Order, d: Exam) => {
+    try { const r = await api<{ url: string }>(`/doctor/orders/${o.order_id}/exams/${d.doc_id}/link`, { method: "POST" }); Linking.openURL(r.url); }
+    catch { setErr("Não foi possível abrir o exame."); }
+  };
   const load = useCallback(async () => { try { setOrders((await api<Order[]>("/doctor/orders")).filter((o) => !["expirado", "aguardando_pagamento"].includes(o.status))); } catch { setErr("Não foi possível carregar."); } }, []);
   useFocusEffect(useCallback(() => { load(); api<any>("/doctor/terms").then(setTerm).catch(() => setErr("Não foi possível carregar o termo de telemedicina. Puxe a tela para baixo para tentar de novo.")); }, [load]));
   const acceptTerm = async () => {
@@ -63,6 +75,14 @@ export default function DoctorScreen() {
             <Text style={styles.t}>{STATUS[o.status] || o.status}{o.scheduled_at ? `: ${new Date(o.scheduled_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" })}` : ""}</Text>
             {o.doctor_fee != null && o.status !== "reembolsado" ? <Text style={styles.t} testID={`doctor-fee-${o.order_id}`}>Você recebe: R$ {Number(o.doctor_fee).toFixed(2).replace(".", ",")}</Text> : null}
             {o.status === "agendado" && o.meet_url ? <PrimaryButton testID={`doctor-meet-${o.order_id}`} title="Entrar na consulta por vídeo" variant="secondary" onPress={() => Linking.openURL(o.meet_url!)} /> : null}
+            {["agendado", "pago", "laudo_enviado"].includes(o.status) ? <PrimaryButton testID={`doctor-exams-${o.order_id}`} title={exams[o.order_id] ? "Esconder exames do paciente" : "Ver exames do paciente"} variant="outline" loading={busy === o.order_id && !exams[o.order_id]} onPress={() => showExams(o)} /> : null}
+            {exams[o.order_id] ? (exams[o.order_id].length === 0 ? <Text style={styles.t} testID={`doctor-exams-empty-${o.order_id}`}>O paciente ainda não enviou exames. Ele recebe um lembrete 2 dias antes da consulta.</Text> : exams[o.order_id].map((d) => (
+              <Pressable key={d.doc_id} onPress={() => openExam(o, d)} style={styles.exam} accessibilityRole="link" testID={`doctor-exam-${d.doc_id}`}>
+                <MaterialCommunityIcons name="file-document-outline" size={24} color={colors.brandPrimary} />
+                <Text style={[styles.t, { flex: 1 }]} numberOfLines={2}>{d.filename}</Text>
+                <MaterialCommunityIcons name="open-in-new" size={20} color={colors.muted} />
+              </Pressable>
+            ))) : null}
             {["agendado", "pago"].includes(o.status) ? <PrimaryButton testID={`doctor-done-${o.order_id}`} title="Consulta realizada: enviar laudo" loading={busy === o.order_id} onPress={() => done(o)} /> : null}
             {o.status === "agendado" ? <PrimaryButton testID={`doctor-cancel-${o.order_id}`} title={confirmId === o.order_id ? "Toque de novo para confirmar o cancelamento" : "Não posso atender: cancelar consulta"} variant="outline" loading={busy === o.order_id} onPress={() => cancel(o)} /> : null}
           </View>
@@ -95,4 +115,5 @@ const styles = StyleSheet.create({
   termH: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   checkRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 56 },
   err: { color: colors.error, fontSize: fontSize.base, fontWeight: "700" },
+  exam: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 52, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
 });
