@@ -53,7 +53,12 @@ export default function Sign() {
     try {
       const t = await getToken();
       const res = await uploadForm(`${API_URL}/api/legal-docs/sign`, { headers: { Authorization: `Bearer ${t}` }, fields: { full_name: name.trim(), consent: "true" }, files: { selfie: { uri: selfie.uri, name: "selfie.jpg", mimeType: selfie.mime } } });
-      if (!res.ok) throw new Error();
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        const det = String(j?.detail || "");
+        if (det.startsWith("selfie_ruim:")) { setSelfie(null); return setError("Não conseguimos ver bem o seu rosto. " + det.slice(12)); }
+        throw new Error();
+      }
       setCode((await res.json()).code); await load();
       const a = await api<any>("/adhesion").catch(() => null);
       if (a?.with_lawyer && !a.rescinded_at) setTimeout(() => router.replace({ pathname: "/help", params: { step: "Contrato assinado — reunião com advogado" } }), 4000);

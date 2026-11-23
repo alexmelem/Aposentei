@@ -257,3 +257,6 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Desempenho: GZip + índices extras.
 - retro_pct Apoio Jurídico 20% (migração única migr_retro20).
 - Reunião com advogado exige contrato assinado (falta_assinatura); reunião 'duvidas' com equipe sem exigir plano; faixa de planos na home; lembrete de planos no sininho a cada 3 dias (máx 3).
+- Fase 1: áudio só no play; aceite Termos/LGPD no modal; documentos por categoria + obrigatórios/opcionais (/api/doc-requirements); leitura automática c/ dados, dica de foto e reorganização de tópico; selfie analisada (rosto + semelhança RG); fix selfie pendente; DIY sem pedir docs/senha; Mudei de ideia destacado; quiz BPC pergunta casados.
+- Fase 2: médicos (/admin/doctors), laudo R$150 (/laudo), área do médico (/doctor), PIX automático Asaas ao médico, parceiros PrevDoc/Previdas sem médico cadastrado; módulo NF (Asaas /invoices) desligado (nf_enabled).
+- Autentique: AUTENTIQUE_API_TOKEN válido; sandbox padrão false; webhook /api/webhooks/autentique marca signed.

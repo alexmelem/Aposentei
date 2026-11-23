@@ -1,0 +1,51 @@
+{
+  "summary": "Iteration 44 tested backend + frontend at 390x844: doc-requirements, pending/DIY/checklist, analyze reorganization (real RG-like image), selfie check + signing all generated docs, private-ack (2 checkboxes), doctors CRUD, laudo offer/partners, laudo order (Asaas sandbox R$150), schedule, doctor done, pay-doctor, admin doctors UI, documents categories, govbr change box, no audio autoplay. Backend: 9/9 pytest pass after T1 fixed one 500 (missing BytesIO import in _merge_pdfs made /legal-docs/sign crash when an orphan declaration existed). Frontend: CRITICAL bug: on /laudo the client cannot book the consult after paying, because /slots is read as a flat list. Everything else works.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/legal-docs/sign", "issue": "FIXED BY T1: _merge_pdfs used BytesIO without importing it (NameError -> 500) whenever a generated doc had no current text (e.g. a declaration that no longer applies). The loop is also non-atomic: docs before the crash were already marked signed. Added `from io import BytesIO` inside _merge_pdfs (server.py ~3698).", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "PATCH /api/admin/doctors/{id}", "issue": "Uses the full DoctorIn model, so {active:false} alone returns 422 (name/crm/email required). Any field left out is reset to its default (pix_key='', fee=100, clinic='', etc.) because model_dump() includes defaults. Use an all-Optional update model + model_dump(exclude_unset=True)."},
+      {"endpoint": "POST /api/admin/laudo-orders/{id}/pay-doctor", "issue": "409 laudo_nao_enviado works. After the laudo is sent, Asaas sandbox replies 403 insufficient_permission ('A chave de API não possui permissão para saque via API'). _asaas raises 502, and the ingress replaces 502 bodies with an HTML page, so the JSON detail is lost. Return 400/424 with the Asaas description instead. Order status stays laudo_enviado (correct). The production key needs transfer permission."},
+      {"endpoint": "POST /api/laudo/orders", "issue": "An unpaid order stays 'aguardando_pagamento' forever and blocks new orders (409 pedido_em_aberto). There is no cancel/expire path (overdue/deleted payment webhook is not handled for laudo_orders)."},
+      {"endpoint": "POST /api/laudo/orders/{id}/schedule", "issue": "Accepts any future datetime (not checked against /slots). Doctor availability is not modeled: it uses the generic team slots, and the conflict check is exact-equality only."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/laudo.tsx load() / slot list", "issue": "GET /slots returns days [{date,label,slots:[{start,label}]}] but the screen casts it to Slot[]. After payment (status 'pago') it shows 7 day buttons ('Terça, 24/11') with testID laudo-slot-undefined. Tapping one sends slot_start undefined -> 422, and the UI shows 'Esse horário não está disponível. Escolha outro.' The client can NEVER book the consult. React also warns 'Each child in a list should have a unique key'. Fix: flatten days.flatMap(d => d.slots.map(s => ({start: s.start, label: `${d.label} ${s.label}`}))), or group by day.", "testID": "laudo-slot-*", "priority": "CRITICAL"},
+      {"component": "app/documents.tsx GENERATED map (line 48)", "issue": "Only the LEGAL_KINDS are mapped, not the DECL_KINDS (termo_responsabilidade, declaracao_outro_regime, autodeclaracao_rural, declaracao_uniao_dependentes, declaracao_grupo_familiar). So generated declarations appear under 'Outros' with the raw snake_case title 'termo_responsabilidade', and the count 'Documentos enviados (7)' mixes them in. Reuse the NAMES map from sign.tsx.", "testID": "docs-cat-outros", "priority": "MEDIUM"},
+      {"component": "app/admin/doctors.tsx save()", "issue": "Always sends active:true and has no active toggle. The admin cannot deactivate a doctor from the UI (so the PrevDoc/Previdas fallback can only be reached via the API), and editing an inactive doctor silently reactivates them.", "testID": "doctor-save", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Laudo: pay -> schedule", "issue": "Blocked by the slot-shape bug above. The rest of the flow passes: offer, buy (cpf_obrigatorio message), doctor list, partners + Google disclaimer, doctor 'done' via API.", "affected_testIDs": ["laudo-slot-*", "laudo-order-status"]}
+    ],
+    "design_issues": [
+      {"screen": "/documents", "issues": ["The kind chip 'Contrato de trabalho (prefeitura, órgão público…)' is wider than the 390px screen and its text is cut off. Allow wrapping or shorten the label.", "The 'Lendo o documento...' spinner is still visible while the doc-notice is shown."]},
+      {"screen": "/doctor", "issues": ["The root screen shows a 'Voltar' back arrow that has nowhere to go.", "The doctor sees only the client name and status: no phone, address or meeting link to actually hold the consult. 'pago' orders without a date can already be marked done."]},
+      {"screen": "/admin/doctors", "issues": ["The form uses placeholders only. Once filled (e.g. fee '100', pix type 'CPF') the fields have no visible label."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration44_docreq_laudo_doctors_selfie.py", "/app/backend/tests/ui_setup_iter44.py", "/app/backend/tests/fixtures/rg.jpg", "/app/backend/tests/fixtures/face.jpg", "/app/test_reports/pytest/pytest_iteration44.xml"],
+  "action_items": [
+    "CRITICAL: fix app/laudo.tsx so it flattens or groups the /slots day structure (s.start, unique keys). Retest that a paid order gets scheduled.",
+    "Make PATCH /api/admin/doctors/{id} a true partial update (Optional fields + exclude_unset) and add an active toggle in admin/doctors.tsx instead of always sending active:true.",
+    "pay-doctor / _asaas: return a non-502 status (e.g. 400/424) carrying the Asaas description so the ingress does not swap it for HTML. Configure the Asaas key with transfer (saque) permission.",
+    "Add the DECL_KINDS labels to the GENERATED map in documents.tsx (reuse sign.tsx NAMES).",
+    "Add a cancel/expiry path for laudo orders stuck in aguardando_pagamento.",
+    "Optional: validate schedule slot_start against the available slots; give the doctor client contact/meeting info; remove 'Voltar' on /doctor; let the long doc-kind chip wrap."
+  ],
+  "critical_code_review_comments": [
+    "sign_legal_docs signs docs one by one with DB updates inside the loop. Any exception midway leaves a partially signed set (seen before the BytesIO fix). Consider rendering everything first and then updating.",
+    "ListenButton accepts an autoPlay prop but ignores it (audio plays only on press). This matches the requirement, but the prop is dead code at 5 call sites.",
+    "server.py is 6300+ lines. The doctors/laudo, legal docs and NF modules should be split out."
+  ],
+  "updated_files": ["/app/backend/server.py (_merge_pdfs: added local `from io import BytesIO`)", "/app/backend/tests/test_iteration44_docreq_laudo_doctors_selfie.py (new)", "/app/backend/tests/ui_setup_iter44.py (new)", "/app/backend/tests/fixtures/rg.jpg, face.jpg (new)"],
+  "success_rate": {"backend": "100% (9/9) after T1 fix; 89% (8/9) before", "frontend": "92% (11/12 flows; laudo scheduling broken)"},
+  "seed_data_creation": "Only TEST_ users, orders and docs, all cleaned up by id. For the UI partner check, Dr. Teste Médico was set inactive for a moment, then restored to active=True (fee 100, PIX medico@aposentei.com). Asaas sandbox customers/payments created by the tests cannot be deleted.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend regression: pytest tests/test_iteration44_docreq_laudo_doctors_selfie.py -n 0 (pytest.ini sets -n/xdist, so use -n 0 to see prints). The tests insert triages straight into Mongo to set recommended_benefit. On web, the selfie and gallery pickers work via page.expect_file_chooser on sign-take-selfie / doc-pick-gallery. Admin: /admin-login, then admin-tab-ajustes -> admin-open-doctors. A real-looking RG image is in tests/fixtures/rg.jpg; Gemini reads it as 'rg' and moves it out of 'laudo'. A plain image is rejected with selfie_ruim; face.jpg passes.",
+  "rca_of_issue": "Sign 500: server.py imports BytesIO only as the alias _io_bytes (line 51), while _merge_pdfs used the bare name BytesIO. It is only reached for generated docs whose current text is missing, so earlier tests never hit it. Laudo slots: the frontend type Slot[] does not match the backend _available_slots(), which returns per-day groups."
+}

@@ -288,7 +288,32 @@ class DocumentOut(BaseModel):
     created_at: datetime
     analysis: Optional[str] = None
     detected_type: Optional[str] = None
+    category: Optional[str] = None
+    notice: Optional[str] = None
 
+
+DOC_CATEGORY = {
+    "rg": "pessoais", "cnh": "pessoais", "cpf": "pessoais", "comprovante": "pessoais", "certidao_casamento": "pessoais",
+    "certidao_nascimento": "pessoais", "certidao_obito": "pessoais",
+    "laudo": "medicos", "atestado": "medicos", "exame": "medicos", "receita": "medicos",
+    "cnis": "comprovacao", "ctps": "comprovacao", "ppp": "comprovacao", "cadunico": "comprovacao", "cat": "comprovacao", "contrato_trabalho": "comprovacao",
+}
+# tipo identificado pela leitura automática -> tópico (kind) do app
+DETECTED_KIND = {"laudo_medico": "laudo", "laudo": "laudo", "rg": "rg", "cnh": "rg", "cpf": "cpf", "cnis": "cnis", "comprovante_residencia": "comprovante",
+                 "comprovante": "comprovante", "carteira_trabalho": "ctps", "ctps": "ctps", "certidao_obito": "certidao_obito", "atestado": "atestado",
+                 "receita": "receita", "exame": "exame", "ppp": "ppp", "cadunico": "cadunico", "certidao_nascimento": "certidao_nascimento",
+                 "certidao_casamento": "certidao_casamento", "cat": "cat"}
+KIND_LABEL = {"rg": "RG ou CNH", "cpf": "CPF", "comprovante": "Comprovante de residência", "laudo": "Laudo médico", "atestado": "Atestado médico",
+              "exame": "Exames", "receita": "Receitas", "cnis": "CNIS (extrato do INSS)", "ctps": "Carteira de Trabalho", "ppp": "PPP (da empresa)",
+              "cadunico": "CadÚnico (Folha Resumo)", "cat": "CAT (acidente de trabalho)", "contrato_trabalho": "Contrato de trabalho",
+              "certidao_obito": "Certidão de óbito", "certidao_nascimento": "Certidão de nascimento (ou termo de guarda/adoção)",
+              "certidao_casamento": "Certidão de casamento", "outros": "Outro documento"}
+SAME_KIND = {"laudo": ("laudo", "atestado"), "rg": ("rg", "cnh")}
+
+
+def _doc_out(d: dict, notice: Optional[str] = None) -> "DocumentOut":
+    return DocumentOut(**{k: d.get(k) for k in ["doc_id", "kind", "filename", "storage_path", "size", "content_type", "created_at", "analysis", "detected_type"]},
+                       category=DOC_CATEGORY.get(d.get("kind"), "outros"), notice=notice)
 
 class ChatMessageIn(BaseModel):
     lawyer_id: str
@@ -561,35 +586,38 @@ async def _stream_claude(session_id: str, text: str):
     yield "data: [DONE]\n\n"
 
 
-async def _analyze_image_gemini(image_bytes: bytes, mime: str, prompt: str) -> str:
-    """Use Gemini (via emergentintegrations) for vision analysis of document photos."""
+async def _analyze_image_gemini(image_bytes: bytes, mime: str, prompt: str, extra: Optional[list] = None) -> str:
+    """Use Gemini (via emergentintegrations) for vision analysis of document photos. extra = [(bytes, mime)] para comparar imagens."""
     from emergentintegrations.llm.chat import LlmChat, UserMessage, FileContentWithMimeType, TextDelta, StreamDone
     import tempfile
     ext_map = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf"}
-    ext = ext_map.get(mime, "bin")
-    tmp = tempfile.NamedTemporaryFile(suffix=f".{ext}", delete=False)
-    tmp.write(image_bytes)
-    tmp.flush()
-    tmp.close()
+    tmps = []
+    for b, m in [(image_bytes, mime)] + list(extra or []):
+        tmp = tempfile.NamedTemporaryFile(suffix=f".{ext_map.get(m, 'bin')}", delete=False)
+        tmp.write(b)
+        tmp.flush()
+        tmp.close()
+        tmps.append((tmp.name, m))
     try:
         chat = LlmChat(
             api_key=EMERGENT_LLM_KEY,
             session_id=f"vision_{uuid.uuid4().hex[:8]}",
             system_message=SYSTEM_PROMPT,
         ).with_model("gemini", "gemini-2.5-flash")
-        fc = FileContentWithMimeType(file_path=tmp.name, mime_type=mime)
+        fcs = [FileContentWithMimeType(file_path=p, mime_type=m) for p, m in tmps]
         out = []
-        async for ev in chat.stream_message(UserMessage(text=prompt, file_contents=[fc])):
+        async for ev in chat.stream_message(UserMessage(text=prompt, file_contents=fcs)):
             if isinstance(ev, TextDelta):
                 out.append(ev.content)
             elif isinstance(ev, StreamDone):
                 break
         return "".join(out).strip()
     finally:
-        try:
-            os.unlink(tmp.name)
-        except Exception:
-            pass
+        for p, _ in tmps:
+            try:
+                os.unlink(p)
+            except Exception:
+                pass
 
 
 @api.post("/ai/ask")
@@ -689,7 +717,7 @@ async def upload_document(
 async def list_documents(user=Depends(get_user)):
     cur = db.documents.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING)
     docs = await cur.to_list(200)
-    return [DocumentOut(**{k: d[k] for k in ["doc_id", "kind", "filename", "storage_path", "size", "content_type", "created_at", "analysis", "detected_type"]}) for d in docs]
+    return [_doc_out(d) for d in docs]
 
 
 @api.get("/files/{doc_id}")
@@ -718,17 +746,21 @@ async def analyze_document(doc_id: str, user=Depends(get_user)):
     prompt = (
         "Analise este documento enviado pelo cliente (pode ser laudo médico, RG, CPF, CNIS, "
         "comprovante, ou outro). Em português simples para idoso:\n"
-        "1) Identifique o tipo do documento em UMA palavra (laudo_medico, rg, cpf, cnis, "
-        "comprovante_residencia, carteira_trabalho, certidao_obito, atestado, receita, outros).\n"
+        "1) Identifique o tipo do documento em UMA palavra (laudo_medico, rg, cnh, cpf, cnis, "
+        "comprovante_residencia, carteira_trabalho, certidao_obito, certidao_nascimento, certidao_casamento, atestado, receita, exame, ppp, cadunico, cat, outros).\n"
         "2) Diga o que você entendeu dele em até 3 frases curtas.\n"
         "3) Diga qual benefício do INSS esse documento ajuda a pedir (auxílio-doença, "
         "aposentadoria por invalidez, BPC, pensão por morte, aposentadoria por idade, etc.).\n"
-        "4) Diga se está legível ou se precisa tirar outra foto.\n\n"
+        "4) Diga se está legível ou se precisa tirar outra foto.\n"
+        "5) Extraia os dados principais que aparecem (nome, CPF, datas, CID, empresa, valores), em uma linha.\n"
+        "6) Se a foto estiver ruim, explique em 1 frase simples como tirar uma foto melhor (luz, foco, documento inteiro, sem reflexo).\n\n"
         "Responda no formato EXATO:\n"
         "TIPO: <uma_palavra>\n"
         "RESUMO: <texto curto>\n"
         "BENEFICIO: <nome do benefício>\n"
-        "QUALIDADE: <boa|ruim> - <motivo>"
+        "QUALIDADE: <boa|ruim> - <motivo>\n"
+        "DADOS: <dados extraídos ou '-'>\n"
+        "DICA_FOTO: <como tirar uma foto melhor, ou '-'>"
     )
     try:
         text = await _analyze_image_gemini(content, ctype, prompt)
@@ -742,13 +774,19 @@ async def analyze_document(doc_id: str, user=Depends(get_user)):
             detected = line.split(":", 1)[1].strip().lower().replace(" ", "_")
             break
 
-    await db.documents.update_one(
-        {"doc_id": doc_id, "user_id": user["user_id"]},
-        {"$set": {"analysis": text, "detected_type": detected}},
-    )
+    upd = {"analysis": text, "detected_type": detected}
+    notice = None
+    new_kind = DETECTED_KIND.get(detected or "")
+    if new_kind and doc["kind"] not in SIGN_KINDS and new_kind not in SAME_KIND.get(doc["kind"], (doc["kind"],)):
+        # o arquivo parece ser de outro tópico: avisa e organiza no lugar certo
+        notice = (f"Este arquivo foi enviado em “{KIND_LABEL.get(doc['kind'], doc['kind'])}”, mas parece ser “{KIND_LABEL.get(new_kind, new_kind)}”. "
+                  f"Nós o guardamos em “{KIND_LABEL.get(new_kind, new_kind)}”. Se o tópico “{KIND_LABEL.get(doc['kind'], doc['kind'])}” for obrigatório, envie o documento certo.")
+        upd.update({"kind": new_kind, "moved_from": doc["kind"]})
+        doc["kind"] = new_kind
+    await db.documents.update_one({"doc_id": doc_id, "user_id": user["user_id"]}, {"$set": upd})
     doc["analysis"] = text
     doc["detected_type"] = detected
-    return DocumentOut(**{k: doc[k] for k in ["doc_id", "kind", "filename", "storage_path", "size", "content_type", "created_at", "analysis", "detected_type"]})
+    return _doc_out(doc, notice)
 
 
 # ---------------------------------------------------------------- Lawyers
@@ -2252,6 +2290,8 @@ async def asaas_webhook(req: Request):
         if ev.get("event") in ("PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"):
             await _cnis_mark_paid(p["id"])
             await _ppp_mark_paid(p["id"])
+            await _laudo_mark_paid(p["id"])
+            asyncio.create_task(_nf_issue(p["id"], p.get("description") or "Serviço Aposentei!", float(p.get("value") or 0)))
     return {"ok": True}
 
 
@@ -2281,7 +2321,9 @@ QUIZ_PROMPT = (
     '{"tipo":"foto","texto":"Tire uma foto do seu ...","documento":"laudo|rg|cpf|ctps|cnis|comprovante|outros"}\n'
     '{"tipo":"resultado","benefit_key":"...","benefit_name":"...","elegivel":true,"ja_trabalhou":true,"explicacao":"2 ou 3 frases simples","documentos":["..."],"proximos_passos":["..."]}\n'
     'Use "elegivel":false quando a pessoa ainda NÃO cumpre os requisitos do benefício citado. '
-    'Use "ja_trabalhou":true se a pessoa disse que já trabalhou com carteira assinada ou já contribuiu/pagou o INSS alguma vez; false se disse que nunca; se ainda não souber, pergunte antes do resultado.'
+    'Use "ja_trabalhou":true se a pessoa disse que já trabalhou com carteira assinada ou já contribuiu/pagou o INSS alguma vez; false se disse que nunca; se ainda não souber, pergunte antes do resultado. '
+    'No BPC/LOAS (renda baixa, idoso ou pessoa com deficiência), pergunte se mora com outras pessoas e, se sim, pergunte se é casado(a) ou vive junto (união estável) com alguém que mora na casa, '
+    'e se alguma das pessoas que moram na casa é casada ou vive junto com outra pessoa da casa — isso muda o cálculo da renda da família.'
 )
 
 
@@ -2553,6 +2595,10 @@ DEFAULT_CONFIG = {
     "welcome_text": "Toque, fale o que está acontecendo e nós te ajudamos",
     "support_phone": "",
     "notify_email": "",
+    "nf_enabled": False,  # Nota Fiscal (NFS-e pelo Asaas): ligar quando o cadastro fiscal estiver pronto no Asaas
+    "nf_service_code": "",
+    "nf_service_name": "",
+    "nf_iss_pct": 0,
     "ai_provider": "claude",
     "office_name": "",
     "office_lawyer_name": "",
@@ -2725,19 +2771,20 @@ async def promo_video():
 @api.get("/me/private-ack")
 async def get_private_ack(user=Depends(get_user)):
     """Se o cliente já marcou que sabe que o app é privado (não governamental)."""
-    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "private_app_ack_at": 1})
-    return {"acked": bool((u or {}).get("private_app_ack_at")), "at": (u or {}).get("private_app_ack_at")}
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "private_app_ack_at": 1, "terms_ack_at": 1})
+    return {"acked": bool((u or {}).get("private_app_ack_at") and (u or {}).get("terms_ack_at")), "at": (u or {}).get("terms_ack_at")}
 
 
 @api.post("/me/private-ack")
 async def set_private_ack(user=Depends(get_user)):
-    """Registra o aceite: 'estou ciente de que é um app privado de apoio administrativo e acessibilidade'."""
+    """Registra os aceites: app privado (não governamental) + Termos de Uso, Política de Privacidade e guarda/envio dos documentos (LGPD)."""
     at = now_utc()
-    r = await db.users.update_one({"user_id": user["user_id"], "private_app_ack_at": {"$exists": False}}, {"$set": {"private_app_ack_at": at}})
+    await db.users.update_one({"user_id": user["user_id"], "private_app_ack_at": {"$exists": False}}, {"$set": {"private_app_ack_at": at}})
+    r = await db.users.update_one({"user_id": user["user_id"], "terms_ack_at": {"$exists": False}}, {"$set": {"terms_ack_at": at, "terms_ack_version": "2026-06"}})
     if r.modified_count:
-        await db.audit_log.insert_one({"action": "private_app_ack", "user_id": user["user_id"], "created_at": at})
+        await db.audit_log.insert_one({"action": "private_app_ack", "user_id": user["user_id"], "created_at": at, "terms_version": "2026-06"})
     else:
-        at = ((await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "private_app_ack_at": 1})) or {}).get("private_app_ack_at") or at
+        at = ((await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "terms_ack_at": 1})) or {}).get("terms_ack_at") or at
     return {"acked": True, "at": at}
 
 
@@ -3647,6 +3694,37 @@ DECL_KINDS = ("termo_responsabilidade", "declaracao_outro_regime", "autodeclarac
 SIGN_KINDS = LEGAL_KINDS + DECL_KINDS
 
 
+def _merge_pdfs(first: bytes, second: bytes) -> bytes:
+    from io import BytesIO
+    from pypdf import PdfReader, PdfWriter
+    w = PdfWriter()
+    for b in (first, second):
+        for p in PdfReader(BytesIO(b)).pages:
+            w.add_page(p)
+    buf = BytesIO()
+    w.write(buf)
+    return buf.getvalue()
+
+
+async def _check_selfie(user_id: str, img: bytes, mime: str) -> dict:
+    """Confere se o rosto está visível e se parece com a foto do RG/CNH enviado. Em caso de falha da leitura, não bloqueia."""
+    extra = []
+    rg = await db.documents.find_one({"user_id": user_id, "kind": {"$in": ["rg", "cnh"]}, "content_type": {"$regex": "^image/"}}, {"_id": 0, "storage_path": 1, "content_type": 1}, sort=[("created_at", DESCENDING)])
+    if rg:
+        with suppress(Exception):
+            b, ct = await run_in_threadpool(_get_object_sync, rg["storage_path"])
+            extra = [(b, ct or rg["content_type"])]
+    prompt = ("A PRIMEIRA imagem é uma selfie para assinatura eletrônica." + (" A SEGUNDA é a foto do documento de identidade (RG ou CNH) da mesma pessoa." if extra else "") +
+              " Responda SOMENTE JSON: {\"rosto\": true|false (há um rosto humano visível, nítido e identificável, de frente?), "
+              "\"semelhante\": true|false|null (o rosto da selfie parece ser a mesma pessoa da foto do documento? null se não houver documento ou não der para comparar), "
+              "\"motivo\": \"frase curta\", \"dica\": \"se o rosto não estiver visível, como tirar uma selfie melhor, em português simples\"}")
+    try:
+        return _parse_json(await _analyze_image_gemini(img, mime, prompt, extra)) or {}
+    except Exception as e:
+        logger.warning("selfie check failed: %s", e)
+        return {}
+
+
 @api.get("/legal-docs/status")
 async def legal_docs_status(user=Depends(get_user)):
     docs = await db.documents.find({"user_id": user["user_id"], "kind": {"$in": list(SIGN_KINDS)}, "generated": True}, {"_id": 0}).to_list(20)
@@ -3669,6 +3747,9 @@ async def sign_legal_docs(req: Request, selfie: UploadFile = File(...), full_nam
     docs = await db.documents.find({"user_id": user["user_id"], "kind": {"$in": list(SIGN_KINDS)}, "generated": True}, {"_id": 0}).to_list(20)
     if not docs:
         raise HTTPException(status_code=404, detail="sem_documentos")
+    selfie_check = await _check_selfie(user["user_id"], img, selfie.content_type or "image/jpeg")
+    if selfie_check.get("rosto") is False:
+        raise HTTPException(status_code=400, detail="selfie_ruim:" + (selfie_check.get("dica") or "Tire a selfie de frente, com boa luz, sem óculos escuros, boné ou máscara, mostrando o rosto inteiro."))
     docs = [d for d in docs if not d.get("signed")] or docs  # documentos novos (ex.: declarações) não obrigam a assinar de novo os já assinados
     sid = f"sig_{uuid.uuid4().hex[:10]}"
     spath = f"{APP_NAME}/uploads/{user['user_id']}/{sid}_selfie.jpg"
@@ -3685,14 +3766,17 @@ async def sign_legal_docs(req: Request, selfie: UploadFile = File(...), full_nam
     texts = {k: (title, paras) for k, title, paras in _legal_texts(u, cfg, benefit, bool(_adh.get("with_lawyer"))) + _declaration_texts(u, (t or {}).get("recommended_benefit") or "")}
     out = []
     for d in docs:
-        if d["kind"] not in texts:
-            continue
-        title, paras = texts[d["kind"]]
+        title, paras = texts.get(d["kind"]) or (None, None)
         original, _ = await run_in_threadpool(_get_object_sync, d["storage_path"])
         digest = _hashlib.sha256(original).hexdigest()
         sig = {"name": full_name.strip(), "cpf": _fmt_cpf(u.get("cpf")), "when": when.astimezone(TZ).strftime("%d/%m/%Y %H:%M:%S (Brasília)"),
                "ip": ip or "-", "hash": digest, "code": sid.upper(), "selfie": img, "email": u.get("email")}
-        pdf = await run_in_threadpool(_render_pdf, title, paras, sig)
+        if title:
+            pdf = await run_in_threadpool(_render_pdf, title, paras, sig)
+        else:  # documento sem texto atual (ex.: declaração que não se aplica mais): anexa a folha de assinatura ao PDF original
+            page = await run_in_threadpool(_render_pdf, f"Folha de assinatura — {d['filename'].replace('.pdf', '')}",
+                                           ["Esta folha certifica a assinatura eletrônica do documento anterior, cujo código de verificação (hash) consta abaixo."], sig)
+            pdf = await run_in_threadpool(_merge_pdfs, original, page)
         path = f"{APP_NAME}/uploads/{user['user_id']}/{d['doc_id']}_assinado.pdf"
         res = await run_in_threadpool(_put_object_sync, path, pdf, "application/pdf")
         await db.documents.update_one({"doc_id": d["doc_id"]}, {"$set": {"storage_path": res["path"], "size": len(pdf), "signed": True, "signed_at": when,
@@ -3701,7 +3785,9 @@ async def sign_legal_docs(req: Request, selfie: UploadFile = File(...), full_nam
         asyncio.create_task(_drive_save_document(u, d2, pdf))
         out.append(d["doc_id"])
     asyncio.create_task(_drive_save(u, f"Selfie da assinatura {sid}.jpg", img, selfie.content_type or "image/jpeg"))
-    await db.audit_log.insert_one({"action": "sign_legal_docs", "user_id": user["user_id"], "ip": ip, "at": when, "code": sid, "docs": out})
+    await db.audit_log.insert_one({"action": "sign_legal_docs", "user_id": user["user_id"], "ip": ip, "at": when, "code": sid, "docs": out, "selfie_check": selfie_check})
+    if selfie_check.get("semelhante") is False:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"selfie_alert": {"at": when, "code": sid, "motivo": selfie_check.get("motivo")}}})
     _emit_bg("legal_docs.signed", {"user_id": user["user_id"], "code": sid, "documents": out})
     return {"signed": out, "code": sid.upper()}
 
@@ -3724,7 +3810,7 @@ async def send_to_autentique(user=Depends(get_user)):
     docs = await db.documents.find({"user_id": user["user_id"], "kind": {"$in": list(LEGAL_KINDS)}, "generated": True}, {"_id": 0}).to_list(10)
     if not docs:
         raise HTTPException(status_code=404, detail="sem_documentos")
-    sandbox = os.environ.get("AUTENTIQUE_SANDBOX", "true").lower() == "true"
+    sandbox = os.environ.get("AUTENTIQUE_SANDBOX", "false").lower() == "true"
     out = []
     async with httpx.AsyncClient(timeout=60) as hc:
         for d in docs:
@@ -3755,7 +3841,10 @@ async def autentique_webhook(req: Request):
     obj = (e.get("data") or {}).get("object") or {}
     if obj.get("id"):
         status = "assinado" if e.get("type") == "document.finished" else e.get("type")
-        await db.documents.update_one({"autentique_id": obj["id"]}, {"$set": {"autentique_status": status}})
+        upd = {"autentique_status": status}
+        if status == "assinado":  # assinatura digital concluída no Autentique: conta como documento assinado no app
+            upd.update({"signed": True, "signed_at": now_utc(), "signature_method": "autentique"})
+        await db.documents.update_one({"autentique_id": obj["id"]}, {"$set": upd})
     return {"ok": True}
 
 
@@ -4257,15 +4346,64 @@ async def _needs_cnis(user_id: str) -> bool:
     return await _worked(user_id) and not await db.documents.find_one({"user_id": user_id, "kind": "cnis"}, {"_id": 1})
 
 
+async def _is_diy(user_id: str) -> bool:
+    """'Faça você mesmo': escolheu seguir sozinho e não contratou plano — só recebe o guia dos sites oficiais."""
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "path_choice": 1})
+    return (u or {}).get("path_choice") == "sozinho" and not await db.adhesions.find_one({"user_id": user_id, "rescinded_at": None}, {"_id": 1})
+
+
+async def _doc_requirements(user_id: str) -> dict:
+    """Documentos do pedido, separados em obrigatórios e opcionais, com o que já foi enviado."""
+    b = await _user_benefit(user_id)
+    worked = await _worked(user_id)
+    req = ["rg", "comprovante"] + (["ctps", "cnis"] if worked else [])
+    opt = ["cpf"]
+    if b in ("auxilio_doenca", "aposentadoria_invalidez", "auxilio_acidente", "aposentadoria_pcd"):
+        req.append("laudo"); opt += ["exame", "receita"]
+    if b == "auxilio_acidente":
+        opt.append("cat")
+    if b == "bpc":
+        req.append("cadunico"); opt += ["laudo", "exame"]
+    if b == "pensao_morte":
+        req.append("certidao_obito"); opt.append("certidao_casamento")
+    if b == "salario_maternidade":
+        req.append("certidao_nascimento"); opt.append("atestado")
+    if b == "aposentadoria_especial":
+        req.append("ppp")
+    elif worked:
+        opt.append("ppp")
+    have = set(await db.documents.distinct("kind", {"user_id": user_id, "generated": {"$ne": True}}))
+
+    def row(k, required):
+        return {"kind": k, "title": KIND_LABEL.get(k, k), "required": required, "category": DOC_CATEGORY.get(k, "outros"),
+                "done": any(x in have for x in SAME_KIND.get(k, (k,)))}
+    required = [row(k, True) for k in dict.fromkeys(req)]
+    optional = [row(k, False) for k in dict.fromkeys(opt) if k not in req]
+    return {"benefit": b, "required": required, "optional": optional, "missing": [r["title"] for r in required if not r["done"]]}
+
+
+@api.get("/doc-requirements")
+async def doc_requirements(user=Depends(get_user)):
+    return await _doc_requirements(user["user_id"])
+
+
 @api.get("/pending")
 async def pending_items(user=Depends(get_user)):
     """Pendências do cliente para mostrar na tela inicial."""
+    if await _is_diy(user["user_id"]):
+        return []  # "Faça você mesmo": sem pedido de documentos nem de senha, só o guia
     b = await _user_benefit(user["user_id"])
     adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 1})
     gov = await db.gov_credentials.find_one({"user_id": user["user_id"]}, {"_id": 1})
     out = []
-    if (adh or b == "bpc") and not gov:
-        out.append({"key": "gov", "title": "Login do Meu INSS", "text": "Falta o seu login do Meu INSS (gov.br). Toque para informar.", "route": "/govbr-account"})
+    if adh and not gov:
+        out.append({"key": "gov", "title": "Login do Meu INSS (opcional)", "text": "Se quiser que a nossa equipe faça o pedido por você, informe o seu login do Meu INSS (gov.br).", "route": "/govbr-account"})
+    if adh:
+        dr = await _doc_requirements(user["user_id"])
+        if dr["missing"]:
+            out.append({"key": "documentos", "title": "Documentos obrigatórios", "text": "Faltam: " + ", ".join(dr["missing"]) + ".", "route": "/documents"})
+    if b in MEDICAL_BENEFITS and not await db.documents.find_one({"user_id": user["user_id"], "kind": {"$in": ["laudo", "atestado"]}}, {"_id": 1}):
+        out.append({"key": "laudo", "title": "Enviar o laudo médico", "text": "Para analisar a doença, o acidente ou a deficiência, envie o laudo médico. Não tem laudo? Veja como conseguir.", "route": "/laudo"})
     if await _needs_cnis(user["user_id"]):
         out.append({"key": "cnis", "title": "Anexar o CNIS", "text": "Você informou que já trabalhou ou contribuiu. Envie o seu CNIS (extrato do INSS) para conferirmos o seu tempo.", "route": "/cnis"})
     if b == "bpc" and not await db.documents.find_one({"user_id": user["user_id"], "kind": "cadunico"}, {"_id": 1}):
@@ -5862,14 +6000,20 @@ async def my_checklist(user=Depends(get_user)):
         items.append({"key": key, "title": title, "done": bool(done), "text": text, "route": route})
 
     add("triagem", "Responder as perguntas", triage, "Perguntas de Sim ou Não para descobrir o seu pedido.", "/(onboarding)/quiz")
+    if await _is_diy(uid):
+        add("guia", "Seguir o guia nos sites oficiais", False, "Você escolheu fazer sozinho: siga o passo a passo para pedir no Meu INSS. Se mudar de ideia, nossa equipe ajuda.", "/govbr")
+        todo = [i for i in items if not i["done"]]
+        return {"benefit_name": BENEFIT_INFO.get(b, ""), "items": items, "total": len(items), "done": len(items) - len(todo), "pending": len(todo), "ready": False, "diy": True}
     add("contato", "Seus dados de contato", _contact_complete(u), "Telefone e dados para a equipe falar com você.", "/contact")
     if await _worked(uid):
         add("cnis", "Anexar o CNIS", not await _needs_cnis(uid), "Você informou que já trabalhou ou contribuiu. Envie o seu CNIS (extrato do INSS).", "/cnis")
     add("plano", "Escolher o plano e aceitar o contrato", adh, "Escolha fazer sozinho ou com a nossa ajuda.", "/plans")
     if adh:
-        uploaded = await db.documents.count_documents({"user_id": uid, "generated": {"$ne": True}, "kind": {"$nin": ["carta_ppp", "contrato_adesao"] + list(SIGN_KINDS)}})
-        add("documentos", "Enviar seus documentos", uploaded > 0, f"{uploaded} documento(s) enviado(s)." if uploaded else "Foto do RG ou CNH, CPF e os documentos do seu caso.", "/documents")
-        add("gov", "Login do Meu INSS", "gov" not in pend, pend.get("gov", {}).get("text") or "Login informado.", "/govbr-account")
+        dr = await _doc_requirements(uid)
+        sent = sum(1 for r in dr["required"] if r["done"])
+        add("documentos", "Enviar os documentos obrigatórios", not dr["missing"],
+            f"{sent} de {len(dr['required'])} obrigatórios enviados. Faltam: {', '.join(dr['missing'])}." if dr["missing"] else "Todos os documentos obrigatórios foram enviados.", "/documents")
+        add("gov", "Login do Meu INSS (opcional)", True if "gov" not in pend else False, pend.get("gov", {}).get("text") or "Login informado.", "/govbr-account")
         if _decl_needed(b):
             add("declaracoes", "Declarações para o INSS", "declaracoes" not in pend, pend.get("declaracoes", {}).get("text") or "Perguntas respondidas.", "/declarations")
         has_sign = await db.documents.find_one({"user_id": uid, "kind": {"$in": list(SIGN_KINDS)}, "generated": True}, {"_id": 1})
@@ -5902,6 +6046,236 @@ async def admin_signatures(admin=Depends(require_admin)):
         out.append({**r, "name": u.get("name"), "phone": u.get("whatsapp") or u.get("phone"), "days": max(0, (now - since).days), "reminders": int((u.get("sign_reminder") or {}).get("count") or 0),
                     "active": bool(await db.adhesions.find_one({"user_id": uid, "rescinded_at": None}, {"_id": 1}))})
     return sorted(out, key=lambda x: -x["days"])
+
+
+# ---------------------------------------------------------------- Médicos parceiros e laudos
+LAUDO_PRICE = 150.0
+LAUDO_PARTNERS = [
+    {"name": "PrevDoc", "url": "https://www.prevdoc.com.br/"},
+    {"name": "Previdas", "url": "https://www.previdas.com.br/"},
+]
+LAUDO_DISCLAIMER = ("O Aposentei! não se responsabiliza pelo resultado da avaliação médica e não garante a existência de doença ou deficiência. "
+                    "O laudo é feito pelo médico, com total independência.")
+PARTNER_DISCLAIMER = ("Estas empresas foram indicadas a partir de uma busca no Google. Não temos qualquer relação comercial com elas, "
+                      "nem gerência ou qualquer relação com os médicos que atendem por lá.")
+MEDICAL_BENEFITS = ("auxilio_doenca", "aposentadoria_invalidez", "auxilio_acidente", "aposentadoria_pcd", "bpc")
+
+
+async def require_doctor(user=Depends(get_user)) -> dict:
+    if user.get("role") != "doctor":
+        raise HTTPException(status_code=403, detail="doctor_only")
+    return user
+
+
+def _doctor_public(d: dict) -> dict:
+    return {k: d.get(k) for k in ("doctor_id", "name", "crm", "specialty", "clinic", "city")}
+
+
+class DoctorIn(BaseModel):
+    name: str = Field(min_length=3, max_length=120)
+    crm: str = Field(min_length=3, max_length=30)
+    specialty: str = Field(default="", max_length=80)
+    clinic: str = Field(default="", max_length=120)
+    address: str = Field(default="", max_length=200)
+    city: str = Field(default="", max_length=80)
+    phone: str = Field(default="", max_length=30)
+    email: str = Field(min_length=5, max_length=120)
+    password: Optional[str] = Field(default=None, min_length=6, max_length=60)
+    pix_key: str = Field(default="", max_length=120)
+    pix_key_type: str = Field(default="CPF", max_length=10)  # CPF | CNPJ | EMAIL | PHONE | EVP
+    fee: float = Field(default=100.0, ge=0, le=LAUDO_PRICE)  # valor repassado ao médico por laudo
+    active: bool = True
+
+
+@api.get("/admin/doctors")
+async def admin_doctors(admin=Depends(require_admin)):
+    return await db.doctors.find({}, {"_id": 0}).sort("name", ASCENDING).to_list(200)
+
+
+@api.post("/admin/doctors")
+async def admin_doctor_create(body: DoctorIn, admin=Depends(require_admin)):
+    email = body.email.strip().lower()
+    if await db.users.find_one({"email": email}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="email_em_uso")
+    if not body.password:
+        raise HTTPException(status_code=400, detail="senha_obrigatoria")
+    did, uid = f"dr_{uuid.uuid4().hex[:10]}", f"user_{uuid.uuid4().hex[:12]}"
+    await db.users.insert_one({"user_id": uid, "email": email, "name": body.name.strip(), "role": "doctor", "doctor_id": did,
+                               "password_hash": hash_password(body.password), "created_at": now_utc(), "private_app_ack_at": now_utc(), "terms_ack_at": now_utc()})
+    doc = body.model_dump(exclude={"password"}) | {"email": email, "doctor_id": did, "user_id": uid, "created_at": now_utc()}
+    await db.doctors.insert_one(dict(doc))
+    doc.pop("_id", None)
+    return doc
+
+
+class DoctorPatch(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=3, max_length=120)
+    crm: Optional[str] = Field(default=None, min_length=3, max_length=30)
+    specialty: Optional[str] = Field(default=None, max_length=80)
+    clinic: Optional[str] = Field(default=None, max_length=120)
+    address: Optional[str] = Field(default=None, max_length=200)
+    city: Optional[str] = Field(default=None, max_length=80)
+    phone: Optional[str] = Field(default=None, max_length=30)
+    password: Optional[str] = Field(default=None, min_length=6, max_length=60)
+    pix_key: Optional[str] = Field(default=None, max_length=120)
+    pix_key_type: Optional[str] = Field(default=None, max_length=10)
+    fee: Optional[float] = Field(default=None, ge=0, le=LAUDO_PRICE)
+    active: Optional[bool] = None
+
+
+@api.patch("/admin/doctors/{doctor_id}")
+async def admin_doctor_update(doctor_id: str, body: DoctorPatch, admin=Depends(require_admin)):
+    d = await db.doctors.find_one({"doctor_id": doctor_id}, {"_id": 0})
+    if not d:
+        raise HTTPException(status_code=404, detail="not_found")
+    changes = {k: v for k, v in body.model_dump(exclude_unset=True, exclude={"password"}).items() if v is not None}
+    if changes:
+        await db.doctors.update_one({"doctor_id": doctor_id}, {"$set": changes})
+    upd = {}
+    if changes.get("name"):
+        upd["name"] = changes["name"].strip()
+    if body.password:
+        upd["password_hash"] = hash_password(body.password)
+    if upd:
+        await db.users.update_one({"user_id": d["user_id"]}, {"$set": upd})
+    return {**d, **changes}
+
+
+@api.get("/laudo/offer")
+async def laudo_offer(user=Depends(get_user)):
+    """Oferta para quem precisa de laudo: primeiro os médicos cadastrados; sem médicos, os parceiros indicados."""
+    doctors = [_doctor_public(d) async for d in db.doctors.find({"active": True}, {"_id": 0}).sort("name", ASCENDING)]
+    has_laudo = bool(await db.documents.find_one({"user_id": user["user_id"], "kind": {"$in": ["laudo", "atestado"]}}, {"_id": 1}))
+    orders = await db.laudo_orders.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(10)
+    return {"doctors": doctors, "price": LAUDO_PRICE, "partners": [] if doctors else LAUDO_PARTNERS, "disclaimer": LAUDO_DISCLAIMER,
+            "partner_disclaimer": PARTNER_DISCLAIMER, "has_laudo": has_laudo, "orders": orders}
+
+
+class LaudoOrderIn(BaseModel):
+    doctor_id: str
+
+
+@api.post("/laudo/orders")
+async def laudo_order_create(body: LaudoOrderIn, user=Depends(get_user)):
+    d = await db.doctors.find_one({"doctor_id": body.doctor_id, "active": True}, {"_id": 0})
+    if not d:
+        raise HTTPException(status_code=404, detail="medico_nao_encontrado")
+    if await db.laudo_orders.find_one({"user_id": user["user_id"], "status": {"$in": ["aguardando_pagamento", "pago", "agendado"]}}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="pedido_em_aberto")
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    if not u.get("cpf"):
+        raise HTTPException(status_code=400, detail="cpf_obrigatorio")
+    cust = await _asaas_customer(u)
+    p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "UNDEFINED", "value": LAUDO_PRICE,
+                                           "dueDate": (datetime.now(TZ).date() + timedelta(days=3)).isoformat(),
+                                           "description": f"Aposentei! — Emissão de laudo médico ({d['name']})", "externalReference": user["user_id"]})
+    order = {"order_id": f"ld_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "client_name": u.get("name"), "doctor_id": d["doctor_id"], "doctor_name": d["name"],
+             "price": LAUDO_PRICE, "doctor_fee": float(d.get("fee") or 0), "asaas_payment_id": p["id"], "invoice_url": p.get("invoiceUrl"),
+             "status": "aguardando_pagamento", "scheduled_at": None, "created_at": now_utc()}
+    await db.laudo_orders.insert_one(dict(order))
+    order.pop("_id", None)
+    return order
+
+
+async def _laudo_mark_paid(payment_id: str):
+    o = await db.laudo_orders.find_one({"asaas_payment_id": payment_id, "status": "aguardando_pagamento"}, {"_id": 0})
+    if o:
+        await db.laudo_orders.update_one({"order_id": o["order_id"]}, {"$set": {"status": "pago", "paid_at": now_utc()}})
+        await _notify(o["user_id"], "Pagamento do laudo confirmado", "Agora escolha o dia e o horário da sua consulta com o médico.", "laudo")
+
+
+class LaudoScheduleIn(BaseModel):
+    slot_start: datetime
+
+
+@api.post("/laudo/orders/{order_id}/schedule")
+async def laudo_schedule(order_id: str, body: LaudoScheduleIn, user=Depends(get_user)):
+    o = await db.laudo_orders.find_one({"order_id": order_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    if o["status"] not in ("pago", "agendado"):
+        raise HTTPException(status_code=409, detail="pagamento_pendente")
+    when = body.slot_start if body.slot_start.tzinfo else body.slot_start.replace(tzinfo=timezone.utc)
+    if when <= now_utc():
+        raise HTTPException(status_code=409, detail="horario_passado")
+    if await db.laudo_orders.find_one({"doctor_id": o["doctor_id"], "scheduled_at": when, "order_id": {"$ne": order_id}, "status": {"$in": ["agendado"]}}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="horario_indisponivel")
+    await db.laudo_orders.update_one({"order_id": order_id}, {"$set": {"status": "agendado", "scheduled_at": when}})
+    d = await db.doctors.find_one({"doctor_id": o["doctor_id"]}, {"_id": 0, "user_id": 1})
+    if d:
+        await _notify(d["user_id"], "Nova consulta agendada", f"{o.get('client_name') or 'Cliente'} — {when.astimezone(TZ).strftime('%d/%m/%Y %H:%M')}", "laudo")
+    return {**o, "status": "agendado", "scheduled_at": when}
+
+
+@api.get("/doctor/orders")
+async def doctor_orders(user=Depends(require_doctor)):
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "doctor_id": 1})
+    return await db.laudo_orders.find({"doctor_id": (u or {}).get("doctor_id"), "status": {"$ne": "aguardando_pagamento"}}, {"_id": 0}).sort("scheduled_at", ASCENDING).to_list(300)
+
+
+@api.post("/doctor/orders/{order_id}/done")
+async def doctor_order_done(order_id: str, file: UploadFile = File(...), user=Depends(require_doctor)):
+    """Médico informa que a consulta foi realizada e envia o laudo; o pagamento ao médico fica liberado."""
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "doctor_id": 1})
+    o = await db.laudo_orders.find_one({"order_id": order_id, "doctor_id": (u or {}).get("doctor_id")}, {"_id": 0})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    if o["status"] not in ("agendado", "pago"):
+        raise HTTPException(status_code=409, detail="status_invalido")
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="empty_file")
+    ext = (file.filename or "laudo.pdf").rsplit(".", 1)[-1].lower()
+    doc_id = f"doc_{uuid.uuid4().hex[:12]}"
+    res = await run_in_threadpool(_put_object_sync, f"{APP_NAME}/uploads/{o['user_id']}/{doc_id}.{ext}", data, file.content_type or "application/pdf")
+    await db.documents.insert_one({"doc_id": doc_id, "user_id": o["user_id"], "kind": "laudo", "filename": f"Laudo médico — {o['doctor_name']}.{ext}",
+                                   "storage_path": res["path"], "size": len(data), "content_type": file.content_type or "application/pdf",
+                                   "created_at": now_utc(), "analysis": None, "detected_type": "laudo_medico", "from_doctor": o["doctor_id"]})
+    await db.laudo_orders.update_one({"order_id": order_id}, {"$set": {"status": "laudo_enviado", "done_at": now_utc(), "laudo_doc_id": doc_id}})
+    await _notify(o["user_id"], "Seu laudo médico chegou", "O médico enviou o seu laudo. Ele já está em Meus documentos, na pasta Documentos médicos.", "laudo")
+    return {"ok": True, "doc_id": doc_id}
+
+
+@api.get("/admin/laudo-orders")
+async def admin_laudo_orders(admin=Depends(require_admin)):
+    return await db.laudo_orders.find({}, {"_id": 0}).sort([("scheduled_at", DESCENDING), ("created_at", DESCENDING)]).to_list(500)
+
+
+@api.post("/admin/laudo-orders/{order_id}/pay-doctor")
+async def admin_pay_doctor(order_id: str, admin=Depends(require_admin)):
+    """Paga o médico por PIX automático (transferência Asaas) depois que o laudo foi enviado."""
+    o = await db.laudo_orders.find_one({"order_id": order_id}, {"_id": 0})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    if o["status"] != "laudo_enviado":
+        raise HTTPException(status_code=409, detail="laudo_nao_enviado" if o["status"] != "medico_pago" else "ja_pago")
+    d = await db.doctors.find_one({"doctor_id": o["doctor_id"]}, {"_id": 0})
+    if not d or not d.get("pix_key"):
+        raise HTTPException(status_code=400, detail="medico_sem_pix")
+    try:
+        t = await _asaas("POST", "/transfers", {"value": float(o.get("doctor_fee") or d.get("fee") or 0), "pixAddressKey": d["pix_key"],
+                                                "pixAddressKeyType": (d.get("pix_key_type") or "CPF").upper(), "description": f"Laudo {order_id} — Aposentei!"})
+    except HTTPException as e:
+        raise HTTPException(status_code=400, detail=f"asaas_recusou: {e.detail}")
+    await db.laudo_orders.update_one({"order_id": order_id}, {"$set": {"status": "medico_pago", "doctor_paid_at": now_utc(), "transfer_id": t.get("id"), "transfer_status": t.get("status")}})
+    await db.audit_log.insert_one({"action": "pay_doctor", "order_id": order_id, "admin": admin["user_id"], "transfer_id": t.get("id"), "created_at": now_utc()})
+    return {"ok": True, "transfer_id": t.get("id"), "transfer_status": t.get("status")}
+
+
+# ---------------------------------------------------------------- Nota Fiscal (módulo pronto, desligado)
+async def _nf_issue(payment_id: str, description: str, value: float) -> Optional[dict]:
+    """Emite NFS-e pelo Asaas para um pagamento recebido, se ativado nos Ajustes (nf_enabled + código do serviço municipal)."""
+    cfg = await _get_config()
+    if not cfg.get("nf_enabled") or not cfg.get("nf_service_code"):
+        return None
+    with suppress(Exception):
+        inv = await _asaas("POST", "/invoices", {"payment": payment_id, "serviceDescription": description, "observations": "Aposentei! — apoio administrativo previdenciário",
+                                                 "value": value, "deductions": 0, "effectiveDate": datetime.now(TZ).date().isoformat(),
+                                                 "municipalServiceCode": cfg["nf_service_code"], "municipalServiceName": cfg.get("nf_service_name") or description,
+                                                 "taxes": {"retainIss": False, "iss": float(cfg.get("nf_iss_pct") or 0), "cofins": 0, "csll": 0, "inss": 0, "ir": 0, "pis": 0}})
+        await db.invoices.insert_one({"payment_id": payment_id, "invoice_id": inv.get("id"), "status": inv.get("status"), "value": value, "created_at": now_utc()})
+        return inv
+    return None
 
 
 app.include_router(api)

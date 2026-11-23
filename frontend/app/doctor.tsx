@@ -1,0 +1,63 @@
+import { useCallback, useState } from "react";
+import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useFocusEffect } from "expo-router";
+import * as DocumentPicker from "expo-document-picker";
+import { ScreenHeader } from "@/src/components/ScreenHeader";
+import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { api, API_URL, getToken } from "@/src/utils/api";
+import { uploadForm } from "@/src/utils/upload";
+import { useAuth } from "@/src/utils/auth";
+
+type Order = { order_id: string; client_name?: string; status: string; scheduled_at?: string | null };
+const STATUS: Record<string, string> = { pago: "Paga — aguardando o cliente escolher a data", agendado: "Consulta agendada", laudo_enviado: "Laudo enviado — pagamento liberado", medico_pago: "Pago ao médico" };
+
+/** Área do médico: consultas agendadas, informar realização e enviar o laudo. */
+export default function DoctorScreen() {
+  const insets = useSafeAreaInsets();
+  const { signOut } = useAuth();
+  const [orders, setOrders] = useState<Order[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const load = useCallback(async () => { try { setOrders(await api<Order[]>("/doctor/orders")); } catch { setErr("Não foi possível carregar."); } }, []);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  const done = async (o: Order) => {
+    const r = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"], copyToCacheDirectory: true });
+    if (r.canceled || !r.assets?.[0]) return;
+    const a = r.assets[0];
+    setBusy(o.order_id); setErr(null);
+    try {
+      const t = await getToken();
+      const res = await uploadForm(`${API_URL}/api/doctor/orders/${o.order_id}/done`, { headers: { Authorization: `Bearer ${t}` }, fields: {}, files: { file: { uri: a.uri, name: a.name || "laudo.pdf", mimeType: a.mimeType || "application/pdf" } } });
+      if (!res.ok) throw new Error();
+      await load();
+    } catch { setErr("Não foi possível enviar o laudo. Tente de novo."); } finally { setBusy(null); }
+  };
+
+  return (
+    <View style={styles.root}>
+      <ScreenHeader title="Minhas consultas" />
+      <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="doctor-screen">
+        {!orders ? <ActivityIndicator size="large" color={colors.brandPrimary} /> : orders.length === 0 ? <Text style={styles.t} testID="doctor-empty">Nenhuma consulta por enquanto.</Text> : orders.map((o) => (
+          <View key={o.order_id} style={styles.card} testID={`doctor-order-${o.order_id}`}>
+            <Text style={styles.h}>{o.client_name || "Cliente"}</Text>
+            <Text style={styles.t}>{STATUS[o.status] || o.status}{o.scheduled_at ? `: ${new Date(o.scheduled_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}` : ""}</Text>
+            {["agendado", "pago"].includes(o.status) ? <PrimaryButton testID={`doctor-done-${o.order_id}`} title="Consulta realizada: enviar laudo" loading={busy === o.order_id} onPress={() => done(o)} /> : null}
+          </View>
+        ))}
+        {err ? <Text style={styles.err}>{err}</Text> : null}
+        <PrimaryButton testID="doctor-logout" title="Sair" variant="outline" onPress={signOut} />
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.surface },
+  card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border },
+  h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  t: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
+  err: { color: colors.error, fontSize: fontSize.base, fontWeight: "700" },
+});

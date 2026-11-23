@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { PRIVACY_URL, TERMS_URL } from "./AiNotice";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -11,9 +12,10 @@ import { api } from "@/src/utils/api";
 /** Aviso obrigatório (uma vez por conta): o cliente marca que sabe que o app é privado, não governamental. */
 export function PrivateAppAck({ userId }: { userId: string }) {
   const insets = useSafeAreaInsets();
-  const key = `private_ack_${userId}`;
+  const key = `private_ack_v2_${userId}`;
   const [show, setShow] = useState(false);
   const [checked, setChecked] = useState(false);
+  const [terms, setTerms] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -31,7 +33,7 @@ export function PrivateAppAck({ userId }: { userId: string }) {
   }, [key]);
 
   const confirm = async () => {
-    if (!checked) return setErr("Marque a caixa para continuar.");
+    if (!checked || !terms) return setErr("Marque as duas caixas para continuar.");
     setBusy(true); setErr(null);
     try {
       await api("/me/private-ack", { method: "POST" });
@@ -55,6 +57,16 @@ export function PrivateAppAck({ userId }: { userId: string }) {
             <MaterialCommunityIcons name={checked ? "checkbox-marked" : "checkbox-blank-outline"} size={32} color={colors.brandPrimary} />
             <Text style={styles.checkT}>Estou ciente de que este não é um app governamental, e sim um app privado de apoio administrativo e acessibilidade.</Text>
           </Pressable>
+          <Text style={styles.t}>
+            Para fazer o seu pedido, guardamos com segurança (criptografia) os dados e documentos que você enviar e os compartilhamos só com quem participa do seu atendimento (equipe, advogado, médico parceiro e o INSS). Você pode pedir a exclusão a qualquer momento em Perfil.
+          </Text>
+          <Pressable testID="private-ack-terms" onPress={() => { setTerms(!terms); setErr(null); }} style={[styles.check, terms && styles.checkOn]} accessibilityRole="checkbox" accessibilityState={{ checked: terms }}>
+            <MaterialCommunityIcons name={terms ? "checkbox-marked" : "checkbox-blank-outline"} size={32} color={colors.brandPrimary} />
+            <Text style={styles.checkT}>
+              Li e aceito os <Text style={styles.link} onPress={() => Linking.openURL(TERMS_URL)} testID="private-ack-terms-link">Termos de Uso</Text> e a{" "}
+              <Text style={styles.link} onPress={() => Linking.openURL(PRIVACY_URL)} testID="private-ack-privacy-link">Política de Privacidade</Text>, e autorizo a guarda e o envio dos meus documentos e dados para o meu pedido (LGPD).
+            </Text>
+          </Pressable>
           {err ? <Text style={styles.err} testID="private-ack-error">{err}</Text> : null}
           <PrimaryButton testID="private-ack-confirm" title="Continuar" onPress={confirm} loading={busy} />
         </ScrollView>
@@ -73,4 +85,5 @@ const styles = StyleSheet.create({
   checkOn: { borderColor: colors.brandPrimary, backgroundColor: colors.surfaceSecondary },
   checkT: { flex: 1, fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface, lineHeight: 24 },
   err: { color: colors.error, fontSize: fontSize.base, fontWeight: "600" },
+  link: { color: colors.brandPrimary, textDecorationLine: "underline", fontWeight: "800" },
 });

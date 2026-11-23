@@ -23,9 +23,11 @@ function Gate() {
     if (loading) return;
     const inAuth = segments[0] === "(auth)";
     const inAdmin = segments[0] === "admin";
+    const home = user?.role === "admin" ? "/admin" : user?.role === "doctor" ? "/doctor" : "/(tabs)";
     if (!user && !inAuth) router.replace("/(auth)/login");
-    else if (user && inAuth) router.replace(user.role === "admin" ? "/admin" : "/(tabs)");
-    else if (user && inAdmin && user.role !== "admin") router.replace("/(tabs)");
+    else if (user && inAuth) router.replace(home as any);
+    else if (user && inAdmin && user.role !== "admin") router.replace(home as any);
+    else if (user?.role === "doctor" && segments[0] !== "doctor") router.replace("/doctor");
   }, [user, loading, segments]);
 
   if (loading) {
@@ -38,7 +40,7 @@ function Gate() {
   return (
     <>
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }} />
-      {user && user.role !== "admin" && segments[0] !== "(auth)" ? <PrivateAppAck userId={user.user_id} /> : null}
+      {user && user.role !== "admin" && user.role !== "doctor" && segments[0] !== "(auth)" ? <PrivateAppAck userId={user.user_id} /> : null}
     </>
   );
 }

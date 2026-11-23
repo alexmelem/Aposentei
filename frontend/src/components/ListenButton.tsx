@@ -6,7 +6,7 @@ import { colors, radius } from "@/src/theme";
 import { API_URL, getToken } from "@/src/utils/api";
 
 /** "Ouvir" button: plays the text aloud using AI voice (TTS). */
-export function ListenButton({ text, testID, autoPlay }: { text: string; testID?: string; autoPlay?: boolean }) {
+export function ListenButton({ text, testID }: { text: string; testID?: string; autoPlay?: boolean }) {
   const [state, setState] = useState<"idle" | "loading" | "playing">("idle");
   const player = useRef<AudioPlayer | null>(null);
 
@@ -33,7 +33,7 @@ export function ListenButton({ text, testID, autoPlay }: { text: string; testID?
     } catch { stop(); }
   };
 
-  useEffect(() => { if (autoPlay && text) play(); return () => stop(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => stop(), []);
 
   return (
     <Pressable testID={testID} onPress={play} style={styles.btn} accessibilityLabel="Ouvir">

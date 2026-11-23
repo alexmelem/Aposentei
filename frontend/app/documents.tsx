@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { AiNotice } from "@/src/components/AiNotice";
 import { DiyHelpReminder } from "@/src/components/DiyHelpReminder";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -19,30 +19,35 @@ import { DocsResponsibility } from "@/src/components/PreviewNotice";
 import { ReportAnswer } from "@/src/components/ReportAnswer";
 
 const KINDS = [
-  { key: "laudo", label: "Laudo médico" },
-  { key: "rg", label: "RG ou CNH" },
-  { key: "cpf", label: "CPF" },
-  { key: "ctps", label: "Carteira de trabalho" },
-  { key: "cnis", label: "CNIS (extrato INSS)" },
-  { key: "ppp", label: "PPP (da empresa)" },
-  { key: "contrato_trabalho", label: "Contrato de trabalho (prefeitura, órgão público)" },
-  { key: "certidao_casamento", label: "Certidão de casamento" },
-  { key: "comprovante", label: "Comprovante" },
-  { key: "cadunico", label: "CadÚnico (Folha Resumo)" },
-  { key: "outros", label: "Outro" },
+  { key: "rg", label: "RG ou CNH", cat: "pessoais" },
+  { key: "cpf", label: "CPF", cat: "pessoais" },
+  { key: "comprovante", label: "Comprovante de residência", cat: "pessoais" },
+  { key: "certidao_casamento", label: "Certidão de casamento", cat: "pessoais" },
+  { key: "certidao_nascimento", label: "Certidão de nascimento (ou termo de guarda/adoção)", cat: "pessoais" },
+  { key: "certidao_obito", label: "Certidão de óbito", cat: "pessoais" },
+  { key: "laudo", label: "Laudo médico", cat: "medicos" },
+  { key: "exame", label: "Exames", cat: "medicos" },
+  { key: "receita", label: "Receitas", cat: "medicos" },
+  { key: "atestado", label: "Atestado médico", cat: "medicos" },
+  { key: "cnis", label: "CNIS (extrato INSS)", cat: "comprovacao" },
+  { key: "ctps", label: "Carteira de trabalho", cat: "comprovacao" },
+  { key: "ppp", label: "PPP (da empresa)", cat: "comprovacao" },
+  { key: "cadunico", label: "CadÚnico (Folha Resumo)", cat: "comprovacao" },
+  { key: "cat", label: "CAT (acidente de trabalho)", cat: "comprovacao" },
+  { key: "contrato_trabalho", label: "Contrato de trabalho (prefeitura, órgão público)", cat: "comprovacao" },
+  { key: "outros", label: "Outro", cat: "outros" },
 ];
-// Salário-Maternidade: documentos certos para o pedido.
-const MAT_KINDS = [
-  { key: "certidao_nascimento", label: "Certidão de nascimento (ou termo de guarda/adoção)" },
-  { key: "rg", label: "RG ou CNH" },
-  { key: "cpf", label: "CPF" },
-  { key: "ctps", label: "Carteira de trabalho" },
-  { key: "cnis", label: "CNIS (extrato INSS)" },
-  { key: "comprovante", label: "Comprovante de residência" },
-  { key: "atestado", label: "Atestado médico (se afastou antes do parto)" },
-  { key: "outros", label: "Outro" },
+const CATS = [
+  { key: "pessoais", label: "Documentos pessoais", icon: "card-account-details" },
+  { key: "medicos", label: "Documentos médicos", icon: "medical-bag" },
+  { key: "comprovacao", label: "Documentos de comprovação", icon: "file-certificate" },
+  { key: "outros", label: "Outros", icon: "folder" },
 ];
-const GENERATED: Record<string, string> = { procuracao: "Procuração (gerada)", termo_representacao: "Termo de Representação (gerado)", declaracao: "Declaração de contratação (gerada)", autorizacao_desconto: "Autorização de débito PrevSempre (gerada)", contrato_adesao: "Contrato de adesão — Termos Gerais (gerado)" };
+const catOf = (k: string) => KINDS.find((x) => x.key === k)?.cat || "outros";
+type Req = { kind: string; title: string; required: boolean; done: boolean };
+const GENERATED: Record<string, string> = { procuracao: "Procuração (gerada)", termo_representacao: "Termo de Representação (gerado)", declaracao: "Declaração de contratação (gerada)", autorizacao_desconto: "Autorização de débito PrevSempre (gerada)", contrato_adesao: "Contrato de adesão — Termos Gerais (gerado)",
+  termo_responsabilidade: "Termo de responsabilidade (gerado)", declaracao_outro_regime: "Declaração de outro regime (gerada)", autodeclaracao_rural: "Autodeclaração rural (gerada)",
+  declaracao_uniao_dependentes: "Declaração de união/dependentes (gerada)", declaracao_grupo_familiar: "Declaração do grupo familiar (gerada)", carta_ppp: "Carta para a empresa pedir o PPP (gerada)" };
 
 type Doc = { doc_id: string; kind: string; filename: string; created_at: string; analysis?: string | null; detected_type?: string | null; content_type: string };
 
@@ -50,20 +55,22 @@ export default function Documents() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { kind: qKind } = useLocalSearchParams<{ kind?: string }>();
-  const [kind, setKind] = useState(qKind || "laudo");
-  const [maternity, setMaternity] = useState(false);
-  useEffect(() => { api<any>("/triage/latest").then((t) => { if (t?.recommended_benefit === "salario_maternidade") { setMaternity(true); setKind(qKind || "certidao_nascimento"); } }).catch(() => {}); }, [qKind]);
-  const kinds = maternity ? MAT_KINDS : KINDS;
+  const [kind, setKind] = useState(qKind || "rg");
+  const [reqs, setReqs] = useState<{ required: Req[]; optional: Req[] }>({ required: [], optional: [] });
+  const [notice, setNotice] = useState<string | null>(null);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [camDenied, setCamDenied] = useState(false);
 
-  const load = useCallback(async () => { try { setDocs(await api<Doc[]>("/documents")); } catch {} }, []);
+  const load = useCallback(async () => {
+    try { setDocs(await api<Doc[]>("/documents")); } catch {}
+    api<any>("/doc-requirements").then((r) => setReqs({ required: r.required || [], optional: r.optional || [] })).catch(() => {});
+  }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const sendFile = async (uri: string, name: string, mimeType: string) => {
-    setError(null); setBusy("Enviando documento...");
+    setError(null); setNotice(null); setBusy("Enviando documento...");
     try {
       const token = await getToken();
       const res = await uploadForm(`${API_URL}/api/upload`, {
@@ -74,8 +81,8 @@ export default function Documents() {
       if (!res.ok) throw new Error(String(res.status));
       const doc = await res.json();
       if (mimeType.startsWith("image/") || mimeType === "application/pdf") {
-        setBusy("A IA está lendo o documento...");
-        try { await api(`/documents/${doc.doc_id}/analyze`, { method: "POST" }); } catch { setError("Documento salvo, mas a leitura automática falhou."); }
+        setBusy("Lendo o documento...");
+        try { const a = await api<any>(`/documents/${doc.doc_id}/analyze`, { method: "POST" }); if (a?.notice) setNotice(a.notice); } catch { setError("Documento salvo, mas a leitura automática falhou."); }
       }
       await load();
     } catch { setError("Não foi possível enviar. Tente de novo."); }
@@ -115,13 +122,28 @@ export default function Documents() {
         <AiNotice />
         <DocsResponsibility testID="documents-responsibility" />
         <Text style={styles.label}>1. Que documento é?</Text>
-        <View style={styles.kinds}>
-          {kinds.map((k) => (
-            <Pressable key={k.key} testID={`doc-kind-${k.key}`} onPress={() => setKind(k.key)} style={[styles.kind, kind === k.key && styles.kindOn]}>
-              <Text style={[styles.kindText, kind === k.key && styles.kindTextOn]}>{k.label}</Text>
-            </Pressable>
-          ))}
-        </View>
+        {[["Obrigatórios para o seu pedido", reqs.required], ["Opcionais (ajudam o pedido)", reqs.optional]].map(([title, list]: any) => list.length ? (
+          <View key={title} style={{ gap: spacing.sm }} testID={title.startsWith("Obr") ? "docs-required" : "docs-optional"}>
+            <Text style={styles.sub}>{title}</Text>
+            <View style={styles.kinds}>
+              {list.map((r: Req) => (
+                <Pressable key={r.kind} testID={`doc-req-${r.kind}`} onPress={() => setKind(r.kind)} style={[styles.kind, kind === r.kind && styles.kindOn, r.done && kind !== r.kind && styles.kindDone]}>
+                  <Text style={[styles.kindText, kind === r.kind && styles.kindTextOn]}>{r.done ? "✔ " : ""}{r.title}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        ) : null)}
+        <Text style={styles.sub}>Todos os tipos</Text>
+        {CATS.map((c) => (
+          <View key={c.key} style={styles.kinds}>
+            {KINDS.filter((k) => k.cat === c.key).map((k) => (
+              <Pressable key={k.key} testID={`doc-kind-${k.key}`} onPress={() => setKind(k.key)} style={[styles.kind, kind === k.key && styles.kindOn]}>
+                <Text style={[styles.kindText, kind === k.key && styles.kindTextOn]}>{k.label}</Text>
+              </Pressable>
+            ))}
+          </View>
+        ))}
         <Text style={styles.label}>2. Envie o documento</Text>
         {busy ? (
           <View style={styles.busy} testID="doc-busy"><ActivityIndicator size="large" color={colors.brandPrimary} /><Text style={styles.busyText}>{busy}</Text></View>
@@ -139,6 +161,7 @@ export default function Documents() {
           </View>
         ) : null}
         {error ? <Text style={styles.err} testID="doc-error">{error}</Text> : null}
+        {notice ? <View style={styles.notice} testID="doc-notice"><MaterialCommunityIcons name="folder-move" size={28} color={colors.warning} /><Text style={styles.noticeT}>{notice}</Text></View> : null}
         <HelpButton step="Anexar documentos" testID="documents-help" />
 
         <Text style={styles.label}>Documentos enviados ({docs.length})</Text>
@@ -147,7 +170,16 @@ export default function Documents() {
           <PrimaryButton testID="docs-go-sign" title="Ler e assinar procuração e documentos" variant="secondary" onPress={() => router.push("/sign")}
             icon={<MaterialCommunityIcons name="draw-pen" size={26} color={colors.onBrandSecondary} />} />
         ) : null}
-        {docs.map((d) => <DocCard key={d.doc_id} d={d} />)}
+        {CATS.map((c) => {
+          const list = docs.filter((d) => !GENERATED[d.kind] && catOf(d.kind) === c.key);
+          return list.length ? (
+            <View key={c.key} style={{ gap: spacing.sm }} testID={`docs-cat-${c.key}`}>
+              <View style={styles.catHead}><MaterialCommunityIcons name={c.icon as any} size={26} color={colors.brandPrimary} /><Text style={styles.sub}>{c.label} ({list.length})</Text></View>
+              {list.map((d) => <DocCard key={d.doc_id} d={d} />)}
+            </View>
+          ) : null;
+        })}
+        {docs.filter((d) => GENERATED[d.kind]).map((d) => <DocCard key={d.doc_id} d={d} />)}
       </ScrollView>
       <LegalOfferBubble />
     </View>
@@ -155,11 +187,13 @@ export default function Documents() {
 }
 
 function DocCard({ d }: { d: Doc }) {
-  const label = GENERATED[d.kind] || [...KINDS, ...MAT_KINDS].find((k) => k.key === d.kind)?.label || d.kind;
+  const label = GENERATED[d.kind] || KINDS.find((k) => k.key === d.kind)?.label || d.kind;
   const analysis = (d.analysis || "").replace(/\*\*/g, "");
-  const resumo = analysis.match(/RESUMO:\s*([\s\S]*?)(\n[A-Z]+:|$)/)?.[1]?.trim();
+  const resumo = analysis.match(/RESUMO:\s*([\s\S]*?)(\n[A-Z_]+:|$)/)?.[1]?.trim();
   const beneficio = analysis.match(/BENEFICIO:\s*(.*)/)?.[1]?.trim();
   const qualidade = analysis.match(/QUALIDADE:\s*(.*)/)?.[1]?.trim();
+  const dados = analysis.match(/DADOS:\s*(.*)/)?.[1]?.trim();
+  const dica = analysis.match(/DICA_FOTO:\s*(.*)/)?.[1]?.trim();
   const bad = qualidade?.toLowerCase().startsWith("ruim");
   return (
     <View style={styles.doc} testID={`doc-${d.doc_id}`}>
@@ -174,7 +208,8 @@ function DocCard({ d }: { d: Doc }) {
       {resumo ? <Text style={styles.docText}>{resumo}</Text> : analysis ? <Text style={styles.docText}>{analysis}</Text> : null}
       {resumo || analysis ? <ReportAnswer screen="Análise de documento" content={resumo || analysis} testID={`doc-report-${d.doc_id}`} /> : null}
       {beneficio ? <Text style={styles.docBen}>Ajuda no pedido de: {beneficio}</Text> : null}
-      {bad ? <Text style={styles.docBad}>A foto não ficou boa. Tire outra com mais luz.</Text> : null}
+      {dados && dados !== "-" ? <Text style={styles.docText} testID={`doc-data-${d.doc_id}`}>Dados lidos: {dados}</Text> : null}
+      {bad ? <Text style={styles.docBad} testID={`doc-photo-tip-${d.doc_id}`}>A foto não ficou boa. {dica && dica !== "-" ? dica : "Tire outra com mais luz, sem reflexo, com o documento inteiro e em foco."}</Text> : null}
       {resumo ? <ListenButton text={`${resumo}. ${beneficio ? "Ajuda no pedido de " + beneficio : ""}`} testID={`doc-listen-${d.doc_id}`} /> : null}
       <Pressable testID={`doc-open-${d.doc_id}`} onPress={async () => { const t = await getToken(); Linking.openURL(`${API_URL}/api/files/${d.doc_id}?token=${encodeURIComponent(t || "")}`); }} style={styles.openBtn}>
         <MaterialCommunityIcons name="eye" size={22} color={colors.brandPrimary} /><Text style={styles.openText}>Abrir</Text>
@@ -186,6 +221,11 @@ function DocCard({ d }: { d: Doc }) {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
   label: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  sub: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
+  catHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  kindDone: { borderColor: colors.success },
+  notice: { flexDirection: "row", gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.warning },
+  noticeT: { flex: 1, fontSize: fontSize.base, color: colors.onSurface, lineHeight: 24, fontWeight: "600" },
   kinds: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   kind: { minHeight: 56, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border, justifyContent: "center" },
   kindOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },

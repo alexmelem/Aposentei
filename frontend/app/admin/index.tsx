@@ -256,6 +256,7 @@ export default function AdminHome() {
           <Item testID="admin-open-settings" icon="tune" label="Valores, textos e tutorial" onPress={() => router.push("/admin/settings")} />
           <Item testID="admin-open-integrations" icon="google" label="Google Agenda e Asaas" onPress={() => router.push({ pathname: "/admin/settings", params: { section: "integracoes" } })} />
           <Item testID="admin-open-leads" icon="account-multiple-plus" label="Captação: Instagram, Facebook e links" onPress={() => router.push("/admin/leads")} />
+          <Item testID="admin-open-doctors" icon="stethoscope" label="Médicos, consultas e laudos" onPress={() => router.push("/admin/doctors")} />
           <Item testID="admin-open-client-app" icon="cellphone" label="Ver o app como cliente" onPress={() => router.push("/(tabs)")} />
         </ScrollView>
       ) : loading ? (
