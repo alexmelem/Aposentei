@@ -1648,7 +1648,7 @@ async def google_status(req: Request, admin=Depends(require_admin)):
     mode, root = await _drive_mode()
     sa = _sa_info()
     return {
-        "configured": bool(os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET")),
+        "configured": bool((os.environ.get("GOOGLE_CLIENT_ID") or "").strip().endswith(".apps.googleusercontent.com") and os.environ.get("GOOGLE_CLIENT_SECRET")),
         "connected": bool(s and s.get("refresh_token")),
         "redirect_uri": f"{_public_base(req)}/api/google/callback",
         "asaas_configured": bool(os.environ.get("ASAAS_API_KEY")),
@@ -1676,8 +1676,8 @@ async def admin_drive_test(admin=Depends(require_admin)):
 
 @api.get("/admin/google/connect-url")
 async def google_connect_url(req: Request, admin=Depends(require_admin)):
-    cid = os.environ.get("GOOGLE_CLIENT_ID")
-    if not cid:
+    cid = (os.environ.get("GOOGLE_CLIENT_ID") or "").strip()
+    if not cid.endswith(".apps.googleusercontent.com"):
         raise HTTPException(status_code=503, detail="google_not_configured")
     state = pysecrets.token_urlsafe(24)
     redirect_uri = f"{_public_base(req)}/api/google/callback"
@@ -2838,6 +2838,8 @@ async def landing_page(req: Request):
     if _LANDING_TPL is None:
         _LANDING_TPL = (ROOT_DIR / "landing_template.html").read_text(encoding="utf-8")
     html = (_LANDING_TPL.replace("{{REF}}", ref_html)
+            .replace("</head>", (f'<meta name="google-site-verification" content="{_esc(os.environ["GOOGLE_SITE_VERIFICATION"].strip())}"></head>'
+                                 if re.fullmatch(r"[A-Za-z0-9_\-]{20,80}", os.environ.get("GOOGLE_SITE_VERIFICATION", "").strip()) else "</head>"), 1)
             .replace("{{BTNS_HERO}}", "".join(h for h, _ in btns))
             .replace("{{BTNS_FINAL}}", "".join(f for _, f in btns))
             .replace("{{WA_URL}}", _esc(wa_url)).replace("{{WA_LABEL}}", wa_label)
@@ -2891,10 +2893,32 @@ _LANDING_IMG_DIR = ROOT_DIR / "static" / "landing"
 
 @api.get("/media/aposentei_comercial_30s.mp4")
 @api.get("/media/aposentei_reels_30s.mp4")
-async def promo_video():
-    """Vídeo comercial vertical (Reels/Stories/Status), 30s com narração — gerado por scripts/make_ad.py."""
+async def promo_video(request: Request):
+    """Vídeo comercial vertical (Reels/Stories/Status), 30s com narração — gerado por scripts/make_ad.py.
+    Suporta Range (necessário para o player do iPhone/Safari avançar e voltar)."""
+    from fastapi.responses import Response as _R
+    data = (ROOT_DIR / "media" / "aposentei_comercial_30s.mp4").read_bytes()
+    size = len(data)
+    head = {"Accept-Ranges": "bytes", "Content-Type": "video/mp4", "Cache-Control": "public, max-age=86400",
+            "Content-Disposition": 'inline; filename="aposentei_comercial_30s.mp4"'}
+    rng = request.headers.get("range", "")
+    m = re.match(r"bytes=(\d*)-(\d*)$", rng.strip())
+    if m and (m.group(1) or m.group(2)):
+        if m.group(1):
+            start = int(m.group(1)); end = min(int(m.group(2)) if m.group(2) else size - 1, size - 1)
+        else:
+            start = max(size - int(m.group(2)), 0); end = size - 1
+        if start > end:
+            return _R(status_code=416, headers={"Content-Range": f"bytes */{size}"})
+        return _R(content=data[start:end + 1], status_code=206,
+                  headers={**head, "Content-Range": f"bytes {start}-{end}/{size}"})
+    return _R(content=data, headers=head)
+
+
+@api.get("/media/comercial_poster.jpg")
+async def promo_video_poster():
     from fastapi.responses import FileResponse
-    return FileResponse(ROOT_DIR / "media" / "aposentei_comercial_30s.mp4", media_type="video/mp4", filename="aposentei_comercial_30s.mp4")
+    return FileResponse(ROOT_DIR / "media" / "comercial_poster.jpg", media_type="image/jpeg")
 
 
 @api.get("/me/private-ack")

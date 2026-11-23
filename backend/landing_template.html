@@ -61,6 +61,14 @@ section{padding:56px 0}
 .ref b{font-size:26px;letter-spacing:3px}
 /* ---------- vídeo animado ---------- */
 .player{max-width:340px;margin:0 auto;width:100%}
+.promo{background:#FFF6D6;border-top:6px solid #FFC928;border-bottom:6px solid #FFC928}
+.promo-grid{display:grid;grid-template-columns:.8fr 1.2fr;gap:40px;align-items:center}
+.promo-vid video{display:block;width:100%;max-width:360px;aspect-ratio:9/16;margin:0 auto;border-radius:24px;background:#000;box-shadow:0 18px 40px rgba(0,0,0,.25)}
+.promo .pill{background:#1F5FD6;color:#fff}
+.promo h2{margin-top:12px}
+.promo h2,.promo .sub{text-align:left}
+.promo .checks li{color:#1B1B1B}
+@media (max-width:860px){.promo-grid{grid-template-columns:1fr;gap:24px}.promo-vid{order:-1}.promo-vid video{max-width:300px}}
 .phone{position:relative;width:100%;aspect-ratio:9/17.5;background:var(--ink);border-radius:44px;padding:14px;box-shadow:0 24px 60px rgba(17,19,24,.35)}
 .screen{position:relative;width:100%;height:100%;background:#fff;border-radius:32px;overflow:hidden}
 .notch{position:absolute;top:8px;left:50%;transform:translateX(-50%);width:90px;height:22px;background:var(--ink);border-radius:12px;z-index:5}
@@ -162,7 +170,7 @@ footer{padding:28px 20px 110px;text-align:center;font-size:16px;color:var(--mute
 <link rel="icon" type="image/png" href="/api/logo.png">
 </head>
 <body>
-<div class="topbar"><div class="top"><a class="logo" href="#"><img src="/api/logo.png" alt="" width="44" height="44"><span>Aposent<i>ei!</i></span></a><a href="#video" style="font-weight:800;font-size:18px;color:#fff">▶ Ver como funciona</a></div></div>
+<div class="topbar"><div class="top"><a class="logo" href="#"><img src="/api/logo.png" alt="" width="44" height="44"><span>Aposent<i>ei!</i></span></a><a href="#comercial" style="font-weight:800;font-size:18px;color:#fff;white-space:nowrap">▶ Ver vídeo</a></div></div>
 
 <header class="hero">
   <div class="w hero-grid">
@@ -242,6 +250,27 @@ footer{padding:28px 20px 110px;text-align:center;font-size:16px;color:var(--mute
     </div>
   </div>
 </header>
+
+<section class="promo" id="comercial">
+  <div class="w promo-grid">
+    <div class="promo-vid">
+      <video controls controlslist="nodownload noplaybackrate" disablepictureinpicture oncontextmenu="return false" playsinline preload="metadata" poster="/api/media/comercial_poster.jpg" aria-label="Vídeo comercial do Aposentei!, 30 segundos, com narração">
+        <source src="/api/media/aposentei_comercial_30s.mp4" type="video/mp4">
+        Seu navegador não reproduz este vídeo.
+      </video>
+    </div>
+    <div>
+      <span class="pill">▶ Assista em 30 segundos</span>
+      <h2>Conheça o Aposentei! em 30 segundos</h2>
+      <p class="sub">Veja como é fácil descobrir seu direito, enviar os documentos e acompanhar o pedido no INSS. <b>Você só paga depois de receber.</b></p>
+      <ul class="checks">
+        <li>Análise grátis em 2 minutos</li>
+        <li>Consulta médica para o laudo pelo app</li>
+        <li>Use agora pelo site · Google Play e App Store em janeiro de 2027</li>
+      </ul>
+    </div>
+  </div>
+</section>
 
 <section>
   <div class="w">

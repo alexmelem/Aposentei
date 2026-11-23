@@ -48,10 +48,16 @@ p{font-size:48px;line-height:1.3;text-align:center;margin-top:36px;color:#FFF4CC
 """
 
 
+def _uri(name):
+    import base64
+    mime = "image/png" if name.endswith(".png") else "image/jpeg"
+    return f"data:{mime};base64," + base64.b64encode((IMG / name).read_bytes()).decode()
+
+
 def scene_html(title, sub, img, last):
-    logo = f"<div class='logo'><img src='file://{IMG}/logo.png'><span>Aposent<i>ei!</i></span></div>"
+    logo = f"<div class='logo'><img src='{_uri('logo.png')}'><span>Aposent<i>ei!</i></span></div>"
     if img:
-        body = f"{logo}<h1>{title}</h1><p>{sub}</p><div class='phone'><img src='file://{IMG}/{img}'></div>"
+        body = f"{logo}<h1>{title}</h1><p>{sub}</p><div class='phone'><img src='{_uri(img)}'></div>"
     else:
         extra = "<div class='badge'>Só paga se o benefício sair</div><div class='url'>Use agora pelo site • App em janeiro de 2027</div>" if last else ""
         body = f"<div class='big'>{logo.replace('110px', '220px')}<h1>{title}</h1><p>{sub}</p>{extra}</div>"
