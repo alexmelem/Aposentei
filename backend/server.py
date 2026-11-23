@@ -2828,9 +2828,13 @@ _PAGE_CSS = ("body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#1f2937
              "li{margin:8px 0}.hero{background:#0b5394;color:#fff;padding:32px 24px;border-radius:0 0 28px 28px}.hero h1{color:#fff}")
 
 
+GTM_TAG = ("<script async src=\"https://www.googletagmanager.com/gtm.js?id=GTM-PC5PPXT9\"></script>"
+           "<script>window.dataLayer = window.dataLayer || [];function gtag(){dataLayer.push(arguments);}gtag('js', new Date());</script>")
+
+
 def _page(title: str, body: str):
     from fastapi.responses import HTMLResponse
-    return HTMLResponse(f"<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+    return HTMLResponse(f"<!doctype html><html lang='pt-BR'><head>{GTM_TAG}<meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
                         f"<title>{_esc(title)}</title><link rel='icon' type='image/png' href='/api/logo.png'><style>{_PAGE_CSS}</style></head>"
                         f"<body><div style='background:#1F5FD6;padding:14px 24px'>{_logo_html(True)}</div>{body}</body></html>")
 
@@ -2961,9 +2965,10 @@ async def privacy_page(req: Request):
 <ul>
 <li><b>No app:</b> guardamos no próprio celular, de forma protegida, a sua sessão (para você não precisar entrar toda vez) e preferências como o tema e o tamanho das letras.</li>
 <li><b>No site (versão web):</b> usamos o armazenamento do navegador para manter você conectado, lembrar o código de indicação e o andamento do cadastro. São dados <b>estritamente necessários</b> para o funcionamento.</li>
-<li><b>Não usamos</b> cookies de publicidade, nem rastreadores de outras empresas para anúncios, nem vendemos dados de navegação.</li>
+<li><b>Ferramentas do Google (Google Tag Manager e Google Ads):</b> no site, usamos cookies e identificadores do Google para medir visitas e a eficácia dos nossos anúncios (por exemplo, saber se alguém chegou pelo anúncio e se cadastrou). Esses dados são de navegação (páginas vistas, aparelho, origem do acesso) e <b>não incluem</b> seus documentos, laudos, CPF ou dados do pedido. Base legal: legítimo interesse (art. 7º, IX, da LGPD). Você pode recusar ou apagar esses cookies nas configurações do navegador e desativar anúncios personalizados em <a href='https://adssettings.google.com'>adssettings.google.com</a>. Mais detalhes: <a href='https://policies.google.com/technologies/partner-sites?hl=pt-BR'>como o Google usa dados de sites parceiros</a>.</li>
+<li><b>Não vendemos</b> dados de navegação nem dados pessoais.</li>
 <li>Ao sair da conta, a sessão é apagada do aparelho. Você também pode limpar esses dados nas configurações do navegador ou desinstalando o app.</li>
-<li>O vídeo e as imagens da página “Conheça o Aposentei!” são servidos pelo nosso próprio servidor, sem cookies de terceiros.</li></ul>
+<li>O vídeo e as imagens da página “Conheça o Aposentei!” são servidos pelo nosso próprio servidor.</li></ul>
 <h2>8. Segurança</h2><ul>
 <li>Conexão sempre criptografada (HTTPS) entre o app, o site e os nossos servidores.</li>
 <li>Senhas guardadas de forma irreversível (hash) — nem a equipe consegue vê-las.</li>

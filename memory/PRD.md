@@ -295,3 +295,6 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - SEO: canonical, robots meta, JSON-LD, /api/sitemap.xml, /api/robots.txt (Search Console: enviar sitemap)
 - Limpeza única de clientes para lançamento (_launch_cleanup_once, marcador launch_cleanups "lancamento_2026_12"); mantém equipe, médicos, advogados, demo, depoimentos, ajustes. Rodou no preview por engano (56 clientes de teste apagados); teste@inssfacil.com recriado
 - Vídeo comercial 30s vertical com narração: backend/scripts/make_ad.py -> media/aposentei_comercial_30s.mp4 (/api/media/aposentei_comercial_30s.mp4)
+
+- Web: rodar /app/scripts/build_web.sh após mudanças no frontend (inclui GTM-PC5PPXT9, lang pt-BR e meta).
+- Google Tag Manager GTM-PC5PPXT9 em todas as páginas (landing, _page, web app).
