@@ -764,6 +764,8 @@ async def upload_document(
     }
     await db.documents.insert_one(doc)
     asyncio.create_task(_drive_save_document(user, dict(doc), data))
+    if kind in MED_EXAM_KINDS:
+        asyncio.create_task(_notify_doctor_exam(user, doc["filename"]))
     _emit_bg("document.uploaded", {"user_id": user["user_id"], "doc_id": doc_id, "kind": kind})
     return DocumentOut(**{k: doc[k] for k in ["doc_id", "kind", "filename", "storage_path", "size", "content_type", "created_at", "analysis", "detected_type"]})
 
@@ -7025,6 +7027,32 @@ async def doctor_request_exam(order_id: str, body: ExamRequestIn, user=Depends(r
 
 
 MED_EXAM_KINDS = ["exame", "laudo", "receita", "atestado"]
+
+
+async def _notify_doctor_exam(user: dict, filename: str):
+    """Paciente enviou exame/laudo/receita: avisa (app + e-mail) o médico de cada consulta em aberto. No máximo 1 aviso a cada 10 min por consulta."""
+    try:
+        now = now_utc()
+        async for o in db.laudo_orders.find({"user_id": user["user_id"], "status": {"$in": ["agendado", "pago"]}}, {"_id": 0}):
+            last = o.get("exam_doctor_notified_at")
+            if last and _aware(last) > now - timedelta(minutes=10):
+                continue
+            await db.laudo_orders.update_one({"order_id": o["order_id"]}, {"$set": {"exam_doctor_notified_at": now}})
+            d = await db.doctors.find_one({"doctor_id": o["doctor_id"]}, {"_id": 0, "user_id": 1, "email": 1, "name": 1})
+            if not d:
+                continue
+            pac = o.get("client_name") or user.get("name") or "Seu paciente"
+            pedido = " (exame que você pediu)" if o.get("exam_requests") else ""
+            when = _aware(o["scheduled_at"]).astimezone(TZ).strftime("%d/%m às %H:%M") if o.get("scheduled_at") else "a agendar"
+            if d.get("user_id"):
+                await _notify(d["user_id"], "Paciente enviou exame", f"{pac} enviou {filename}{pedido}. Consulta: {when}. Abra Ver exames do paciente.", "laudo")
+            if d.get("email"):
+                with suppress(Exception):
+                    await send_email(to=d["email"], subject=f"{pac} enviou um exame — Aposentei!",
+                                     html=f"<p>Olá, {_esc(d.get('name') or 'Dr(a).')}!</p><p><b>{_esc(pac)}</b> enviou o arquivo <b>{_esc(filename)}</b>{_esc(pedido)} para a consulta de {_esc(when)} (horário de Brasília).</p>"
+                                          "<p>Para ver, entre no app Aposentei! &gt; Minhas consultas &gt; <b>Ver exames do paciente</b>.</p><p>Equipe Aposentei!</p>")
+    except Exception as e:
+        logger.error("notify doctor exam failed: %s", e)
 
 
 async def _exam_reminders_once():
