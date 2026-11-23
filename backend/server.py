@@ -2742,6 +2742,46 @@ def _page(title: str, body: str):
                         f"<body><div style='background:#1F5FD6;padding:14px 24px'>{_logo_html(True)}</div>{body}</body></html>")
 
 
+@api.get("/isencao")
+async def disclaimer_page(req: Request):
+    """Termo jurídico autônomo de isenção de vínculo governamental e limitação de responsabilidade (link próprio, app e site)."""
+    cfg = await _get_config()
+    emp, cnpj = _empresa(cfg), cfg.get("company_cnpj") or "29.242.165/0001-51"
+    contato = cfg.get("notify_email") or "contato pelo app (Perfil > Preciso de ajuda)"
+    base = _public_base(req)
+    return _page("Termo de Isenção de Vínculo Governamental — Aposentei!", f"""<div class='w'><h1>Termo de Isenção de Vínculo Governamental e Limitação de Responsabilidade</h1>
+<p class='muted'>Última atualização: {datetime.now(TZ).strftime('%m/%Y')}</p>
+<div class='card'><p><b>{_esc(emp)}</b>, inscrita no CNPJ sob o nº {_esc(cnpj)}, mantenedora do aplicativo e do site <b>Aposentei!</b> (“EMPRESA”), apresenta este Termo, que integra os <a href='{base}/api/termos'>Termos de Uso</a> e a <a href='{base}/api/privacidade'>Política de Privacidade</a>. Ao usar o app ou o site, o usuário declara ter lido, compreendido e aceitado este Termo.</p></div>
+
+<h2>Cláusula 1ª — Natureza privada e ausência de vínculo com o governo</h2>
+<p>1.1. A EMPRESA é pessoa jurídica de direito <b>privado</b>, que presta exclusivamente serviços de <b>apoio administrativo</b>, organização documental e acessibilidade a pessoas que desejam requerer benefícios previdenciários e assistenciais.</p>
+<p>1.2. A EMPRESA <b>não é órgão público</b>, não representa, não integra, não é credenciada, conveniada, autorizada nem patrocinada pelo Instituto Nacional do Seguro Social (INSS), pelo Ministério da Previdência Social, pela plataforma gov.br, pelo Governo Federal ou por qualquer outro ente ou entidade da Administração Pública, direta ou indireta.</p>
+<p>1.3. Os nomes “INSS”, “Meu INSS” e “gov.br” são citados apenas para identificar os órgãos e canais oficiais em que os pedidos são feitos, sem qualquer indicação de parceria, aprovação ou relação institucional.</p>
+<p>1.4. Todos os serviços oferecidos pelo INSS podem ser solicitados <b>gratuitamente</b> pelo próprio cidadão nos canais oficiais: <a href='https://www.gov.br/inss/pt-br' rel='noopener'>www.gov.br/inss</a>, <a href='https://meu.inss.gov.br' rel='noopener'>meu.inss.gov.br</a> ou telefone 135. A contratação da EMPRESA é facultativa e se refere unicamente ao apoio administrativo prestado.</p>
+
+<h2>Cláusula 2ª — Do objeto: apoio administrativo, sem garantia de resultado</h2>
+<p>2.1. O serviço é <b>obrigação de meio</b>, e não de resultado. A EMPRESA não concede, não analisa com caráter decisório e não garante a concessão de qualquer benefício, o seu valor, a data de início ou o prazo de análise, que dependem exclusivamente do INSS ou, se for o caso, do Poder Judiciário.</p>
+<p>2.2. As análises prévias, simulações, triagens e respostas geradas por inteligência artificial têm caráter meramente informativo e orientativo, não constituindo parecer jurídico, decisão administrativa ou promessa de direito.</p>
+<p>2.3. A EMPRESA não presta serviços advocatícios. Quando contratado o Apoio Jurídico, a atuação jurídica é realizada por advogado(a) inscrito(a) na OAB, de forma independente e sob sua responsabilidade técnica e ética, nos termos da Lei 8.906/1994. Da mesma forma, as consultas médicas são realizadas por médicos parceiros, que respondem pelo ato médico conforme as normas do Conselho Federal de Medicina; o app apenas faz o agendamento.</p>
+
+<h2>Cláusula 3ª — Isenção quanto aos sistemas e sites do governo</h2>
+<p>3.1. A EMPRESA <b>não se responsabiliza</b> por falhas, instabilidades, indisponibilidades, lentidão, erros de processamento, perda de dados, alterações de regras, de layout ou de procedimentos, exigências, indeferimentos, atrasos, greves ou quaisquer outros eventos ocorridos nos sistemas, sites, aplicativos, agências ou atendimentos do INSS, do Meu INSS, do gov.br, do CNIS, da Receita Federal, da Justiça ou de qualquer outro órgão público.</p>
+<p>3.2. Prazos e resultados que dependam de atos de órgãos públicos não podem ser imputados à EMPRESA, por se tratarem de fato de terceiro e de caso fortuito ou força maior (art. 393 do Código Civil e art. 14, § 3º, II, do Código de Defesa do Consumidor).</p>
+<p>3.3. O conteúdo exibido de fontes oficiais é reproduzido para fins informativos; em caso de divergência, prevalece sempre a informação publicada pelo órgão oficial.</p>
+
+<h2>Cláusula 4ª — Colaboradores, parceiros e informações do usuário</h2>
+<p>4.1. Médicos, advogados e demais profissionais parceiros atuam com autonomia técnica e respondem pessoalmente pelos atos privativos de suas profissões, nos termos das respectivas leis e códigos de ética.</p>
+<p>4.2. A EMPRESA não responde por prejuízos decorrentes de informações incompletas, inexatas ou falsas, de documentos não enviados ou enviados fora do prazo, de dados de acesso incorretos, ou do descumprimento, pelo usuário, de exigências e orientações recebidas (culpa exclusiva do consumidor — art. 14, § 3º, II, do CDC).</p>
+<p>4.3. Quanto aos atos de seus colaboradores, a responsabilidade da EMPRESA fica limitada, na <b>máxima extensão permitida pela legislação</b>, aos danos diretos comprovadamente causados por falha na prestação do serviço administrativo contratado, excluídos lucros cessantes, valores de benefício não concedido e danos indiretos, e limitada ao valor efetivamente pago pelo usuário pelo serviço específico em que ocorreu a falha.</p>
+<p>4.4. Nada neste Termo afasta direitos que a lei considera irrenunciáveis, em especial os previstos no Código de Defesa do Consumidor (arts. 25 e 51, I). Caso alguma cláusula seja considerada inválida, as demais permanecem válidas.</p>
+
+<h2>Cláusula 5ª — Disposições finais</h2>
+<p>5.1. Este Termo pode ser atualizado a qualquer momento; a versão vigente estará sempre disponível em <a href='{base}/api/isencao'>{base}/api/isencao</a>, no app (Perfil e “Ver fontes oficiais”) e no site.</p>
+<p>5.2. Dúvidas: {_esc(contato)}. Fica eleito o foro do domicílio do consumidor, nos termos do CDC.</p>
+<p class='muted'><a href='{base}/api/termos'>Termos de Uso</a> · <a href='{base}/api/privacidade'>Política de Privacidade</a> · <a href='{base}/api/conheca'>Conheça o Aposentei!</a></p></div>""")
+
+
+
 @api.get("/termos")
 async def terms_page(req: Request):
     """Termos de Uso públicos — link usado no app, no cadastro e nas lojas."""
@@ -2754,7 +2794,7 @@ async def terms_page(req: Request):
 <div class='card'><p>Estes termos regem o uso do app <b>Aposentei!</b>, mantido por <b>{_esc(emp)}</b>, empresa de apoio administrativo, CNPJ {_esc(cnpj)} (“nós”). Ao criar a conta, você declara que leu e concorda com estes termos e com a <a href='{base}/api/privacidade'>Política de Privacidade</a>.</p>
 <p><b>Aceite tácito:</b> o simples uso do aplicativo — inclusive navegar, fazer a triagem, enviar documentos ou conversar com o atendente virtual — é entendido como aceite tácito e integral destes Termos de Uso. Se você não concordar, não utilize o app.</p></div>
 <h2>1. O que o app faz</h2><p>O Aposentei! ajuda você a organizar documentos, entender o benefício adequado e fazer o seu pedido no INSS (auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte, salário-maternidade e aposentadorias), sozinho (“Faça você mesmo” / Apoio do App) ou com apoio de advogado conveniado (Apoio Jurídico).</p>
-<div class='card'><p><b>O Aposentei! não é um app do governo</b> e não tem ligação com o INSS, o Meu INSS ou o gov.br. A decisão sobre o benefício é sempre do INSS; não garantimos a concessão nem prazos.</p></div>
+<div class='card'><p><b>O Aposentei! não é um app do governo</b> e não tem ligação com o INSS, o Meu INSS ou o gov.br. A decisão sobre o benefício é sempre do INSS; não garantimos a concessão nem prazos. Veja o <a href='{base}/api/isencao'>Termo de Isenção de Vínculo Governamental e Limitação de Responsabilidade</a>.</p></div>
 <h2>2. Quem pode usar</h2><p>Maiores de 18 anos, ou o responsável legal em nome de menor ou dependente. Você deve informar dados verdadeiros e enviar documentos autênticos; informações falsas podem causar o indeferimento do pedido e responsabilidade legal.</p>
 <h2>3. Sua conta</h2><p>Você é responsável por guardar sua senha e pelo uso da sua conta. Se esquecer a senha, use “Esqueci minha senha” na tela de entrada: enviamos um código de 6 números para o seu e-mail, válido por 15 minutos. Se informar o acesso ao Meu INSS, ele é guardado com criptografia e usado somente para o seu pedido.</p>
 <h2>4. Inteligência artificial</h2><p>A triagem, o atendente virtual e a análise de documentos usam inteligência artificial de outras empresas. As respostas da IA são orientações e podem conter erros; elas não substituem a análise da equipe nem o parecer de um advogado.</p>
@@ -2875,9 +2915,12 @@ async def landing_page(req: Request):
     global _LANDING_TPL
     if _LANDING_TPL is None:
         _LANDING_TPL = (ROOT_DIR / "landing_template.html").read_text(encoding="utf-8")
+    _gsv = os.environ.get("GOOGLE_SITE_VERIFICATION", "").strip()
+    _m = re.search(r'content\s*=\s*["\']([^"\']+)["\']', _gsv)
+    _gsv = (_m.group(1) if _m else _gsv).strip()
     html = (_LANDING_TPL.replace("{{REF}}", ref_html)
-            .replace("</head>", (f'<meta name="google-site-verification" content="{_esc(os.environ["GOOGLE_SITE_VERIFICATION"].strip())}"></head>'
-                                 if re.fullmatch(r"[A-Za-z0-9_\-]{20,80}", os.environ.get("GOOGLE_SITE_VERIFICATION", "").strip()) else "</head>"), 1)
+            .replace("</head>", (f'<meta name="google-site-verification" content="{_esc(_gsv)}"></head>'
+                                 if re.fullmatch(r"[A-Za-z0-9_\-]{20,80}", _gsv) else "</head>"), 1)
             .replace("{{BTNS_HERO}}", "".join(h for h, _ in btns))
             .replace("{{BTNS_FINAL}}", "".join(f for _, f in btns))
             .replace("{{WA_URL}}", _esc(wa_url)).replace("{{WA_LABEL}}", wa_label)
@@ -2915,14 +2958,14 @@ async def web_app(path: str = ""):
 @api.get("/sitemap.xml")
 async def sitemap(req: Request):
     base = _public_base(req)
-    urls = [("/api/conheca", "1.0", "weekly"), ("/api/web/", "0.9", "weekly"), ("/api/termos", "0.3", "monthly"), ("/api/privacidade", "0.3", "monthly")]
+    urls = [("/api/conheca", "1.0", "weekly"), ("/api/web/", "0.9", "weekly"), ("/api/termos", "0.3", "monthly"), ("/api/privacidade", "0.3", "monthly"), ("/api/isencao", "0.3", "monthly")]
     body = "".join(f"<url><loc>{base}{u}</loc><changefreq>{c}</changefreq><priority>{p}</priority></url>" for u, p, c in urls)
     return Response(f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{body}</urlset>', media_type="application/xml")
 
 
 @api.get("/robots.txt")
 async def robots(req: Request):
-    return Response(f"User-agent: *\nAllow: /api/conheca\nAllow: /api/web/\nAllow: /api/termos\nAllow: /api/privacidade\nDisallow: /api/admin\nSitemap: {_public_base(req)}/api/sitemap.xml\n", media_type="text/plain")
+    return Response(f"User-agent: *\nAllow: /api/conheca\nAllow: /api/web/\nAllow: /api/termos\nAllow: /api/privacidade\nAllow: /api/isencao\nDisallow: /api/admin\nSitemap: {_public_base(req)}/api/sitemap.xml\n", media_type="text/plain")
 _GALLERY = [("analise", "Análise grátis", "Perguntas de Sim ou Não"), ("inicio", "Tudo em um lugar", "Seu pedido passo a passo"),
             ("documentos", "Envie pela câmera", "Um espaço para cada documento"), ("andamento", "Acompanhe o resultado", "Avisos no app e por e-mail"),
             ("financeiro", "Só paga se sair", "Hoje: R$ 0 para começar")]

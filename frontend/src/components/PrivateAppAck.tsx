@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { PRIVACY_URL, TERMS_URL } from "./AiNotice";
+import { DISCLAIMER_URL, PRIVACY_URL, TERMS_URL } from "./AiNotice";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -63,7 +63,8 @@ export function PrivateAppAck({ userId }: { userId: string }) {
           <Pressable testID="private-ack-terms" onPress={() => { setTerms(!terms); setErr(null); }} style={[styles.check, terms && styles.checkOn]} accessibilityRole="checkbox" accessibilityState={{ checked: terms }}>
             <MaterialCommunityIcons name={terms ? "checkbox-marked" : "checkbox-blank-outline"} size={32} color={colors.brandPrimary} />
             <Text style={styles.checkT}>
-              Li e aceito os <Text style={styles.link} onPress={() => Linking.openURL(TERMS_URL)} testID="private-ack-terms-link">Termos de Uso</Text> e a{" "}
+              Li e aceito os <Text style={styles.link} onPress={() => Linking.openURL(TERMS_URL)} testID="private-ack-terms-link">Termos de Uso</Text>, o{" "}
+              <Text style={styles.link} onPress={() => Linking.openURL(DISCLAIMER_URL)} testID="private-ack-disclaimer-link">Termo de Isenção de Vínculo com o Governo</Text> e a{" "}
               <Text style={styles.link} onPress={() => Linking.openURL(PRIVACY_URL)} testID="private-ack-privacy-link">Política de Privacidade</Text>, e autorizo a guarda e o envio dos meus documentos e dados para o meu pedido (LGPD).
             </Text>
           </Pressable>

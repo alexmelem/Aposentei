@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { OFFICIAL_SOURCES } from "@/src/components/OfficialNotice";
+import { DISCLAIMER_URL } from "@/src/components/AiNotice";
 
 /** Aviso legal (app não oficial) + lista das fontes oficiais do governo usadas nas informações do app. */
 export default function Fontes() {
@@ -26,6 +27,11 @@ export default function Fontes() {
           </Text>
         </View>
       </View>
+
+      <Pressable onPress={() => Linking.openURL(DISCLAIMER_URL)} style={styles.termBtn} accessibilityRole="link" testID="fontes-disclaimer-term">
+        <MaterialCommunityIcons name="file-document-outline" size={24} color={colors.onBrandPrimary} />
+        <Text style={styles.termT}>Ler o Termo de Isenção de Vínculo com o Governo</Text>
+      </Pressable>
 
       <Text style={styles.h2}>De onde vêm as informações do app</Text>
       <Text style={styles.t}>As regras de benefícios, documentos e prazos mostradas no app são baseadas nestas fontes oficiais. Toque para abrir:</Text>
@@ -58,4 +64,6 @@ const styles = StyleSheet.create({
   srcT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
   url: { fontSize: fontSize.sm, color: colors.brandPrimary, textDecorationLine: "underline" },
   note: { fontSize: fontSize.sm, color: colors.muted },
+  termBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm, minHeight: 56, paddingHorizontal: spacing.md, borderRadius: radius.md, backgroundColor: colors.brandPrimary },
+  termT: { flexShrink: 1, fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary, textAlign: "center" },
 });

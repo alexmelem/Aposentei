@@ -6,6 +6,7 @@ import { API_URL } from "@/src/utils/api";
 export const PRIVACY_URL = `${API_URL}/api/privacidade`;
 export const openPrivacy = () => Linking.openURL(PRIVACY_URL);
 export const TERMS_URL = `${API_URL}/api/termos`;
+export const DISCLAIMER_URL = `${API_URL}/api/isencao`;
 const openTerms = () => Linking.openURL(TERMS_URL);
 
 /** Aviso de que documentos e respostas são analisados por IA de outras empresas (exigência Play Store / LGPD). */

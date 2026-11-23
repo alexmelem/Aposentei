@@ -2,6 +2,7 @@ import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { DISCLAIMER_URL } from "./AiNotice";
 
 export const INSS_URL = "https://www.gov.br/inss/pt-br";
 export const MEU_INSS_URL = "https://meu.inss.gov.br";
@@ -53,6 +54,7 @@ export function OfficialNotice({ testID = "official-notice" }: { testID?: string
           O Aposentei! é um serviço privado de apoio administrativo e acessibilidade. <Text style={styles.b}>Não representa nenhum órgão do governo</Text> e não tem vínculo com o INSS. Quem decide os pedidos é o INSS.
         </Text>
         <OfficialLinks testID={`${testID}-links`} />
+        <Text style={styles.link} onPress={() => Linking.openURL(DISCLAIMER_URL)} accessibilityRole="link" testID={`${testID}-termo`}>Termo de Isenção de Vínculo com o Governo</Text>
         <Text style={styles.link} onPress={() => router.push("/fontes")} accessibilityRole="link" testID={`${testID}-fontes`}>Ver aviso legal e todas as fontes oficiais</Text>
       </View>
     </View>

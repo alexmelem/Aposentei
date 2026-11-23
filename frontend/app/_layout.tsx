@@ -39,9 +39,10 @@ function Gate() {
       </View>
     );
   }
-  return (
+    const isAdmin = segments[0] === "admin";
+    return (
     <View style={styles.webOuter}>
-      <View style={[styles.webInner, Platform.OS === "web" && { maxWidth: segments[0] === "admin" ? 1200 : 640 }]}>
+      <View style={[styles.webInner, Platform.OS === "web" && { maxWidth: isAdmin ? (segments.length > 1 ? 820 : 1200) : 640 }]}>
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }} />
       </View>
       {user && user.role !== "admin" && user.role !== "doctor" && segments[0] !== "(auth)" ? <PrivateAppAck userId={user.user_id} /> : null}
