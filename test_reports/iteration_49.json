@@ -1,0 +1,46 @@
+{
+  "summary": "Iteration 49: retest of the iteration_48 fixes. Backend: 6/6 new pytest pass (in-process with mocked Asaas, plus concurrent HTTP), and the iter48 regression suite still passes 15/15. Frontend: Playwright at 375x667 on client /laudo, doctor /doctor and admin /admin/doctors. All 5 requested fixes work. One new regression: an order refunded after it had a date disappears from the admin screen. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_laudo_cancel", "issue": "send_email (client + doctor) and the Google delete are awaited inside the request. When the email provider was degraded (429/503 in backend.err.log), one admin cancel took more than 3s and its UI message was lost. A later call took 2.2s. Move notifications and emails to a background task (asyncio.create_task)."},
+      {"endpoint": "GET /api/doctor/orders", "issue": "Returns 'expirado' orders (unpaid, expired). The doctor sees the raw status 'expirado' and 'Você recebe: R$ 100,00' for an order that was never paid. Exclude expirado (and the transient reembolsando) or map them."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "admin/doctors.tsx calendar / 'Sem data'", "issue": "REGRESSION: the calendar now excludes reembolsado/expirado, but 'Sem data' only lists orders where !scheduled_at. A refund on an 'agendado' order keeps scheduled_at (_laudo_cancel refund branch does not clear it). So an order refunded after it had a date is no longer shown anywhere in admin. Verified: ld_TEST_ui48b73c disappeared right after the admin refund, and ld_TEST_ui49fc3d (reembolsado with a date) was never listed. Add a 'Canceladas / encerradas' section for CLOSED orders, or change the 'Sem data' filter to (!scheduled_at || CLOSED.includes(status)).", "testID": "admin-laudo-{id}", "priority": "MEDIUM"},
+      {"component": "doctor.tsx fee/status", "issue": "doctor-fee is hidden only for 'reembolsado'. It still shows for 'expirado' and the status text shows raw 'expirado' (missing from the STATUS map).", "testID": "doctor-fee-{id}", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/admin/doctors", "issues": ["The cancel/refund buttons have no loading state. During a slow request the user gets no feedback after the second tap.", "admin-doctors-msg is at the top of the list. After cancelling from a card lower down, the message is off-screen (y=-2202 when scrolled to the form). Scroll to the top or show it next to the card."]},
+      {"screen": "/laudo", "issues": ["After a refund the order card disappears completely (pre-existing, from iter48). Only the green message stays until you leave the screen."]}
+    ],
+    "react_native_issues": []
+  },
+  "verified_fixes": [
+    "/laudo: after reschedule, laudo-info shows 'Consulta marcada para Quarta, 25/11 — 14:30.' at y=459 (in viewport). After cancel-rebook and after refund it is also visible near the top.",
+    "/laudo: laudo-refund-paid opens laudo-refund-confirm + laudo-refund-back. Back restores the button. Confirm refunds the order. laudo-slot-note is shown in both the 'pago' slot list and the 'change' slot list.",
+    "/doctor: the first tap changes the title to 'Toque de novo para confirmar o cancelamento'. Tapping another order moves the armed state to that order. The second tap cancels (status becomes pago). doctor-fee is hidden for reembolsado.",
+    "/admin/doctors: cancel shows 'Toque de novo para confirmar' and refund shows 'Toque de novo para confirmar a devolução'. Both need 2 taps. Every form field has a visible label, including 'Repasse ao médico por consulta (R$) — o cliente paga R$ 150,00'. Closed orders have no split line and are not in the calendar. Days are in ascending order (24/11 before 18/12).",
+    "Backend: the DB status is 'reembolsando' at the moment Asaas is called. When Asaas fails, the status reverts to agendado or pago with no cancelled_by or refunded_at. 2 concurrent in-process calls give 1 Asaas call and one 409 pedido_alterado. 4 concurrent HTTP calls give exactly one 200, the rest 409, and 1 notification. An order in 'reembolsando' rejects a new cancel with 409."
+  ],
+  "test_report_links": ["/app/backend/tests/test_iteration49_laudo_refund_lock.py", "/app/backend/tests/ui_setup_iter49.py", "/app/test_reports/pytest/pytest_iter49.xml"],
+  "action_items": [
+    "admin/doctors.tsx: show refunded/expired orders that have a scheduled_at (for example a 'Canceladas' section). Today they vanish from the admin screen.",
+    "doctor.tsx / GET /doctor/orders: exclude or label 'expirado' (and 'reembolsando') and hide doctor-fee for them.",
+    "_laudo_cancel: run send_email and _notify in the background so a slow email provider does not delay the response. Add a loading state to the admin cancel/refund buttons."
+  ],
+  "critical_code_review_comments": [
+    "The refund lock is correct: a conditional update_one on the current status before Asaas, revert on exception, and the final update matched on 'reembolsando'.",
+    "If the process crashes after a successful Asaas refund and before the final update, the order stays in 'reembolsando' forever. This is low risk, but consider a reconciliation job or the Asaas refund webhook.",
+    "doctor.tsx confirmId never times out. An armed button stays armed until it is tapped again. This is acceptable."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration49_laudo_refund_lock.py", "/app/backend/tests/ui_setup_iter49.py"],
+  "success_rate": {"backend": "100% (6/6 new + 15/15 iter48 regression)", "frontend": "5/5 requested fixes verified; 1 new regression (admin hides refunded dated orders)"},
+  "seed_data_creation": "Created 2 TEST_ users and 6 ld_TEST_ orders with ui_setup_iter49.py (which wraps ui_setup_iter48.py). All were deleted afterwards (laudo_orders count is 0). The test users, their sessions and notifications, and the TEST_Ui notifications for the doctor were deleted. Doctor availability was restored (Seg 08-10, Qua 14-16) and the fee is 100. Older leftovers from other runs (3 'TEST Cnis' users from 18/11, 1 TEST_ perícia notification) were left untouched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "The preview date is Mon 23/11/2026. The doctor logs in via /login (it redirects to /doctor), not /admin-login. Equipe logs in via /admin-login. The email provider rate-limits (429) in the preview, which slows cancel endpoints. Use ui_setup_iter49.py setup/show/cleanup (state in /tmp/ui49.json)."
+}

@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -9,13 +9,13 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
 type Doctor = { doctor_id: string; name: string; crm: string; specialty?: string; clinic?: string; city?: string };
-type Order = { order_id: string; doctor_name: string; status: string; invoice_url?: string; scheduled_at?: string | null; meet_url?: string | null; google_event_id?: string | null };
+type Order = { order_id: string; doctor_name: string; status: string; invoice_url?: string; scheduled_at?: string | null; meet_url?: string | null; google_event_id?: string | null; can_change?: boolean; change_deadline?: string; refund_allowed?: boolean };
 type Offer = { doctors: Doctor[]; price: number; partners: { name: string; url: string }[]; disclaimer: string; partner_disclaimer: string; doctor_disclaimer: string; has_laudo: boolean; orders: Order[] };
 type Slot = { start: string; label: string };
 
 const STATUS: Record<string, string> = {
   aguardando_pagamento: "Aguardando o pagamento (cancela sozinho em 3 dias se não for pago)", pago: "Pago — escolha a data da consulta", agendado: "Consulta agendada",
-  laudo_enviado: "Laudo enviado", medico_pago: "Concluído",
+  laudo_enviado: "Laudo enviado", medico_pago: "Concluído", reembolsado: "Cancelada — valor devolvido",
 };
 
 /** Laudo médico: enviar o laudo, ou conseguir um (médico cadastrado por R$ 150,00, ou parceiros indicados). */
@@ -24,18 +24,22 @@ export default function LaudoScreen() {
   const router = useRouter();
   const [offer, setOffer] = useState<Offer | null>(null);
   const [slots, setSlots] = useState<Slot[]>([]);
+  const scrollRef = useRef<ScrollView>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [mode, setMode] = useState<null | "change" | "cancel" | "refund">(null);
+  const [info, setInfo] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
       const o = await api<Offer>("/laudo/offer");
       setOffer(o);
-      const paid = o.orders.find((x) => x.status === "pago");
+      const paid = o.orders.find((x) => x.status === "pago" || (x.status === "agendado" && x.can_change));
       if (paid) setSlots((await api<any[]>(`/laudo/orders/${paid.order_id}/slots`).catch(() => [])).flatMap((d: any) => (d.slots || []).map((s: any) => ({ start: s.start, label: `${d.label} — ${s.label}` }))));
     } catch { setErr("Não foi possível carregar. Tente de novo."); }
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  useEffect(() => { if (info || err) scrollRef.current?.scrollTo({ y: 0, animated: true }); }, [info, err]);
 
   const buy = async (doctor_id: string) => {
     setBusy(true); setErr(null);
@@ -49,16 +53,32 @@ export default function LaudoScreen() {
     } finally { setBusy(false); }
   };
   const schedule = async (order_id: string, slot: Slot) => {
-    setBusy(true); setErr(null);
-    try { await api(`/laudo/orders/${order_id}/schedule`, { method: "POST", body: JSON.stringify({ slot_start: slot.start }) }); await load(); }
-    catch { setErr("Esse horário não está disponível. Escolha outro."); } finally { setBusy(false); }
+    setBusy(true); setErr(null); setInfo(null);
+    try { await api(`/laudo/orders/${order_id}/schedule`, { method: "POST", body: JSON.stringify({ slot_start: slot.start }) }); setMode(null); setInfo(`Consulta marcada para ${slot.label}.`); await load(); }
+    catch (e: any) { setErr(String(e.message).includes("prazo_encerrado") ? "O prazo para trocar o horário já passou (até 2 dias úteis antes da consulta)." : "Esse horário não está disponível. Escolha outro."); } finally { setBusy(false); }
   };
+  const cancel = async (order_id: string, refund: boolean) => {
+    setBusy(true); setErr(null); setInfo(null);
+    try {
+      await api(`/laudo/orders/${order_id}/cancel`, { method: "POST", body: JSON.stringify({ refund }) });
+      setMode(null);
+      setInfo(refund ? "Consulta cancelada. O valor será devolvido pelo mesmo meio de pagamento." : "Consulta cancelada. Escolha abaixo o novo horário.");
+      await load();
+    } catch (e: any) { setErr(String(e.message).includes("prazo_encerrado") ? "O prazo para cancelar já passou (até 2 dias úteis antes da consulta)." : "Não foi possível cancelar. Tente de novo."); } finally { setBusy(false); }
+  };
+
+  const slotList = (order_id: string) => [
+    <Text key="note" style={styles.note} testID="laudo-slot-note">Atenção: se você escolher um horário a menos de 2 dias úteis, não será possível trocar nem cancelar com devolução do valor.</Text>,
+    ...slots.slice(0, 16).map((s) => (
+      <Pressable key={s.start} testID={`laudo-slot-${s.start}`} disabled={busy} onPress={() => schedule(order_id, s)} style={styles.slot}><Text style={styles.slotT}>{s.label}</Text></Pressable>
+    )),
+  ];
 
   const open = offer?.orders.find((o) => ["aguardando_pagamento", "pago", "agendado"].includes(o.status));
   return (
     <View style={styles.root}>
       <ScreenHeader title="Laudo médico" />
-      <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} testID="laudo-screen">
+      <ScrollView ref={scrollRef} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} testID="laudo-screen">
         {!offer ? <ActivityIndicator size="large" color={colors.brandPrimary} /> : (
           <>
             <View style={styles.box}>
@@ -69,6 +89,8 @@ export default function LaudoScreen() {
                 icon={<MaterialCommunityIcons name="upload" size={26} color={colors.onBrandPrimary} />} />
             </View>
 
+            {info ? <Text style={styles.ok} testID="laudo-info">{info}</Text> : null}
+            {err ? <Text style={styles.err} testID="laudo-error">{err}</Text> : null}
             {open ? (
               <View style={styles.order} testID="laudo-order">
                 <Text style={styles.h2}>Sua consulta médica — {open.doctor_name}</Text>
@@ -77,16 +99,46 @@ export default function LaudoScreen() {
                 {open.status === "agendado" && open.meet_url ? <PrimaryButton testID="laudo-meet" title="Entrar na consulta por vídeo" variant="secondary" onPress={() => Linking.openURL(open.meet_url!)} /> : null}
                 {open.status === "aguardando_pagamento" && open.invoice_url ? <PrimaryButton testID="laudo-pay" title="Pagar R$ 150,00" onPress={() => Linking.openURL(open.invoice_url!)} /> : null}
                 {open.status === "pago" && !slots.length ? <Text style={styles.t} testID="laudo-no-slots">O médico ainda não abriu horários. Nossa equipe vai avisar você assim que houver datas.</Text> : null}
-                {open.status === "pago" ? slots.slice(0, 16).map((s) => (
-                  <Pressable key={s.start} testID={`laudo-slot-${s.start}`} disabled={busy} onPress={() => schedule(open.order_id, s)} style={styles.slot}><Text style={styles.slotT}>{s.label}</Text></Pressable>
-                )) : null}
+                {open.status === "pago" && slots.length ? slotList(open.order_id) : null}
+                {open.status === "pago" && open.refund_allowed ? (mode === "refund" ? (
+                  <>
+                    <Text style={styles.h2}>Tem certeza? O pedido será encerrado e o valor devolvido.</Text>
+                    <PrimaryButton testID="laudo-refund-confirm" title="Sim, devolver o dinheiro" variant="secondary" loading={busy} onPress={() => cancel(open.order_id, true)} />
+                    <PrimaryButton testID="laudo-refund-back" title="Voltar" variant="outline" onPress={() => setMode(null)} />
+                  </>
+                ) : <PrimaryButton testID="laudo-refund-paid" title="Não quero mais: pedir o dinheiro de volta" variant="outline" onPress={() => setMode("refund")} />) : null}
+                {open.status === "agendado" && open.can_change ? (
+                  <>
+                    <Text style={styles.note} testID="laudo-change-deadline">Você pode trocar o horário ou cancelar até {open.change_deadline} (2 dias úteis antes da consulta). Depois disso não há troca nem devolução do valor.</Text>
+                    {mode === null ? (
+                      <>
+                        <PrimaryButton testID="laudo-change" title="Trocar o horário" variant="secondary" onPress={() => setMode("change")} />
+                        <PrimaryButton testID="laudo-cancel" title="Cancelar a consulta" variant="outline" onPress={() => setMode("cancel")} />
+                      </>
+                    ) : mode === "change" ? (
+                      <>
+                        <Text style={styles.h2}>Escolha o novo horário</Text>
+                        {slots.length ? slotList(open.order_id) : <Text style={styles.t}>Não há outros horários livres agora.</Text>}
+                        <PrimaryButton testID="laudo-change-back" title="Voltar" variant="outline" onPress={() => setMode(null)} />
+                      </>
+                    ) : (
+                      <>
+                        <Text style={styles.h2}>Como você prefere?</Text>
+                        <PrimaryButton testID="laudo-cancel-rebook" title="Cancelar e marcar outro dia" variant="secondary" loading={busy} onPress={() => cancel(open.order_id, false)} />
+                        <PrimaryButton testID="laudo-cancel-refund" title="Cancelar e pedir o dinheiro de volta" variant="outline" loading={busy} onPress={() => cancel(open.order_id, true)} />
+                        <PrimaryButton testID="laudo-cancel-back" title="Voltar, manter a consulta" variant="outline" onPress={() => setMode(null)} />
+                      </>
+                    )}
+                  </>
+                ) : null}
+                {open.status === "agendado" && !open.can_change ? <Text style={styles.note} testID="laudo-change-closed">O prazo para trocar ou cancelar terminou em {open.change_deadline}. Se a consulta não for realizada por sua ausência, não há devolução do valor. Em caso de urgência, fale com a nossa equipe.</Text> : null}
               </View>
             ) : null}
 
             <Text style={styles.h2}>Não tem laudo?</Text>
             {offer.doctors.length ? (
               <>
-                <Text style={styles.t}>Faça uma consulta médica com um profissional parceiro e, se o médico avaliar que é o caso, receba o laudo aqui no app. Valor: <Text style={styles.b}>R$ 150,00</Text>. Depois do pagamento, você escolhe a data da consulta.</Text>
+                <Text style={styles.t}>Faça uma consulta médica com um profissional parceiro e, se o médico avaliar que é o caso, receba o laudo aqui no app. Valor: <Text style={styles.b}>R$ 150,00</Text>. Depois do pagamento, você escolhe a data da consulta. Troca de horário e cancelamento com devolução do valor só até 2 dias úteis antes da consulta; depois de realizada a consulta, não há devolução.</Text>
                 <View style={styles.warn} testID="laudo-doctor-disclaimer"><MaterialCommunityIcons name="alert-circle" size={26} color={colors.warning} /><Text style={styles.warnT}>{offer.doctor_disclaimer}</Text></View>
                 {offer.doctors.map((d) => (
                   <View key={d.doctor_id} style={styles.doctor} testID={`laudo-doctor-${d.doctor_id}`}>
@@ -106,7 +158,6 @@ export default function LaudoScreen() {
                 <Text style={styles.note} testID="laudo-partner-disclaimer">{offer.partner_disclaimer}</Text>
               </>
             )}
-            {err ? <Text style={styles.err} testID="laudo-error">{err}</Text> : null}
             <Text style={styles.note} testID="laudo-disclaimer">{offer.disclaimer}</Text>
           </>
         )}
@@ -126,6 +177,7 @@ const styles = StyleSheet.create({
   b: { fontWeight: "800" },
   note: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22 },
   err: { color: colors.error, fontSize: fontSize.base, fontWeight: "700" },
+  ok: { color: colors.success, fontSize: fontSize.base, fontWeight: "700" },
   slot: { minHeight: 52, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, justifyContent: "center", paddingHorizontal: spacing.md },
   slotT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary },
   warn: { flexDirection: "row", gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.warning },

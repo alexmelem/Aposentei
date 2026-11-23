@@ -26,7 +26,7 @@ from fastapi.concurrency import run_in_threadpool
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo import ASCENDING, DESCENDING, IndexModel
-from pydantic import BaseModel, Field, EmailStr
+from pydantic import BaseModel, Field, EmailStr, field_validator
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
@@ -1897,6 +1897,15 @@ class AssignIn(BaseModel):
     lawyer_id: str
 
 
+def _pix_type_ok(v):
+    if v is None:
+        return v
+    v = str(v).strip().upper()
+    if v not in ("CPF", "CNPJ", "EMAIL", "PHONE", "EVP"):
+        raise ValueError("tipo_pix_invalido")
+    return v
+
+
 class LawyerIn(BaseModel):
     name: str
     email: EmailStr
@@ -1904,6 +1913,15 @@ class LawyerIn(BaseModel):
     oab: str
     bio: Optional[str] = ""
     photo_url: Optional[str] = None
+    meeting_fee: float = Field(default=0, ge=0, le=100_000)
+    success_pct: float = Field(default=0, ge=0, le=100)
+    pix_key: Optional[str] = ""
+    pix_key_type: Optional[str] = "CPF"
+
+    @field_validator("pix_key_type", mode="before")
+    @classmethod
+    def _pix_type(cls, v):
+        return _pix_type_ok(v)
 
 
 @api.get("/admin/requests")
@@ -1940,6 +1958,9 @@ async def admin_assign(appt_id: str, body: AssignIn, admin=Depends(require_admin
         except Exception as e:
             logger.error("gcal patch failed: %s", e)
     await db.appointments.update_one({"appointment_id": appt_id}, {"$set": upd})
+    if r.get("source") != "duvidas":  # o advogado da reunião fica responsável pelo cliente até o final
+        await db.users.update_one({"user_id": r["user_id"], "responsible_lawyer_id": None},
+                                  {"$set": {"responsible_lawyer_id": lw["lawyer_id"], "responsible_lawyer_name": lw["name"], "responsible_since": now_utc()}})
     r.update(upd)
     return _appt_out(r)
 
@@ -1957,6 +1978,10 @@ async def admin_add_lawyer(body: LawyerIn, admin=Depends(require_admin)):
         "rating": 5.0,
         "reviews_count": 0,
         "price_consultation": 0.0,
+        "meeting_fee": round(body.meeting_fee, 2),
+        "success_pct": round(body.success_pct, 2),
+        "pix_key": (body.pix_key or "").strip(),
+        "pix_key_type": (body.pix_key_type or "CPF").strip().upper(),
     }
     await db.lawyers.insert_one(doc)
     return LawyerOut(**doc)
@@ -2295,6 +2320,7 @@ async def asaas_webhook(req: Request):
             if row.get("status") not in PAID_STATUSES:
                 await db.billings.update_one({"payments.asaas_payment_id": p["id"]}, {"$set": {"payments.$.paid_at": now_utc()}})
                 await _thank_payment(b["user_id"], row, len(b["payments"]), _public_base(req))
+                await _payout_on_paid(b["user_id"], row)
         if ev.get("event") in ("PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"):
             await _cnis_mark_paid(p["id"])
             await _ppp_mark_paid(p["id"])
@@ -2884,6 +2910,15 @@ class LawyerUpdateIn(BaseModel):
     oab: Optional[str] = None
     bio: Optional[str] = None
     photo_url: Optional[str] = None
+    meeting_fee: Optional[float] = Field(default=None, ge=0, le=100_000)
+    success_pct: Optional[float] = Field(default=None, ge=0, le=100)
+    pix_key: Optional[str] = None
+    pix_key_type: Optional[str] = None
+
+    @field_validator("pix_key_type", mode="before")
+    @classmethod
+    def _pix_type(cls, v):
+        return _pix_type_ok(v)
 
 
 @api.put("/admin/lawyers/{lawyer_id}", response_model=LawyerOut)
@@ -3038,7 +3073,86 @@ async def admin_appt_status(appt_id: str, body: StatusIn, admin=Depends(require_
     res = await db.appointments.update_one({"appointment_id": appt_id}, {"$set": {"status": body.status}})
     if not res.matched_count:
         raise HTTPException(status_code=404, detail="not_found")
+    if body.status == "cancelado":  # reunião cancelada: repasse da reunião ainda não pago deixa de valer
+        await db.lawyer_payouts.update_one({"kind": "reuniao", "ref": appt_id, "status": "a_pagar"}, {"$set": {"status": "cancelado", "cancelled_at": now_utc()}})
+    if body.status == "concluido":
+        a = await db.appointments.find_one({"appointment_id": appt_id}, {"_id": 0})
+        if a and a.get("lawyer_id"):
+            lw = await db.lawyers.find_one({"lawyer_id": a["lawyer_id"]}, {"_id": 0, "meeting_fee": 1})
+            fee = float((lw or {}).get("meeting_fee") or 0)
+            if fee > 0:
+                await _payout_add(a["lawyer_id"], "reuniao", appt_id, a.get("user_id"), fee, fee, "Reunião realizada")
     return {"ok": True, "status": body.status}
+
+
+# ---------------------------------------------------------------- Repasses aos advogados (reunião + percentual dos boletos pagos)
+async def _payout_add(lawyer_id: str, kind: str, ref: str, user_id: Optional[str], base: float, value: float, label: str):
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "name": 1}) if user_id else None
+    lw = await db.lawyers.find_one({"lawyer_id": lawyer_id}, {"_id": 0, "name": 1})
+    with suppress(Exception):  # índice único (kind, ref): nunca gera o mesmo repasse duas vezes
+        await db.lawyer_payouts.insert_one({"payout_id": f"lpo_{uuid.uuid4().hex[:10]}", "lawyer_id": lawyer_id, "lawyer_name": (lw or {}).get("name"),
+                                            "kind": kind, "ref": ref, "user_id": user_id, "client_name": (u or {}).get("name"), "label": label,
+                                            "base_value": round(base, 2), "value": round(value, 2), "status": "a_pagar", "created_at": now_utc()})
+
+
+async def _payout_on_paid(user_id: str, row: dict):
+    """Cada boleto pago pelo cliente gera o percentual do advogado responsável por ele."""
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "responsible_lawyer_id": 1})
+    if not (u and u.get("responsible_lawyer_id")):
+        return
+    lw = await db.lawyers.find_one({"lawyer_id": u["responsible_lawyer_id"]}, {"_id": 0, "success_pct": 1})
+    pct = float((lw or {}).get("success_pct") or 0)
+    base = float(row.get("value") or 0)
+    if pct <= 0 or base <= 0:
+        return
+    n = row.get("installment_number")
+    label = "Boleto do êxito (atrasados)" if row.get("kind") == "retroativo" else (f"Parcela {n} do plano" if n else "Boleto pago")
+    await _payout_add(u["responsible_lawyer_id"], "percentual", row["asaas_payment_id"], user_id, base, base * pct / 100, f"{label} — {pct:g}%")
+
+
+@api.get("/admin/lawyer-payouts")
+async def admin_lawyer_payouts(admin=Depends(require_admin)):
+    return await db.lawyer_payouts.find({}, {"_id": 0}).sort("created_at", DESCENDING).to_list(500)
+
+
+@api.post("/admin/lawyer-payouts/{payout_id}/pay")
+async def admin_pay_lawyer(payout_id: str, admin=Depends(require_admin)):
+    """Paga o advogado por PIX automático (transferência Asaas), com um toque da equipe."""
+    p = await db.lawyer_payouts.find_one_and_update({"payout_id": payout_id, "status": "a_pagar"}, {"$set": {"status": "pagando"}})
+    if not p:
+        raise HTTPException(status_code=409, detail="ja_pago_ou_inexistente")
+    lw = await db.lawyers.find_one({"lawyer_id": p["lawyer_id"]}, {"_id": 0})
+    if not lw or not lw.get("pix_key"):
+        await db.lawyer_payouts.update_one({"payout_id": payout_id}, {"$set": {"status": "a_pagar"}})
+        raise HTTPException(status_code=400, detail="advogado_sem_pix")
+    try:
+        t = await _asaas("POST", "/transfers", {"value": float(p["value"]), "pixAddressKey": lw["pix_key"], "pixAddressKeyType": (lw.get("pix_key_type") or "CPF").upper(),
+                                                "description": f"Repasse {p['label']} — Aposentei!"[:140]})
+    except HTTPException as e:
+        await db.lawyer_payouts.update_one({"payout_id": payout_id}, {"$set": {"status": "a_pagar"}})
+        raise HTTPException(status_code=400, detail=f"asaas_recusou: {e.detail}")
+    except Exception as e:
+        # rede/timeout: o Asaas pode ter feito o PIX; a equipe confere no Asaas antes de tentar de novo
+        logger.error("pay lawyer %s uncertain: %s", payout_id, e)
+        await db.lawyer_payouts.update_one({"payout_id": payout_id}, {"$set": {"status": "verificar"}})
+        raise HTTPException(status_code=502, detail="verificar_no_asaas")
+    await db.lawyer_payouts.update_one({"payout_id": payout_id}, {"$set": {"status": "pago", "paid_at": now_utc(), "transfer_id": t.get("id"), "transfer_status": t.get("status")}})
+    await db.audit_log.insert_one({"action": "pay_lawyer", "payout_id": payout_id, "admin": admin["user_id"], "transfer_id": t.get("id"), "created_at": now_utc()})
+    return {"ok": True, "transfer_id": t.get("id")}
+
+
+class PayoutResolveIn(BaseModel):
+    paid: bool
+
+
+@api.post("/admin/lawyer-payouts/{payout_id}/resolve")
+async def admin_resolve_payout(payout_id: str, body: PayoutResolveIn, admin=Depends(require_admin)):
+    """Depois de conferir no Asaas: marca como pago (o PIX saiu) ou volta para 'a pagar' (não saiu)."""
+    upd = {"status": "pago", "paid_at": now_utc(), "resolved_by": admin["user_id"]} if body.paid else {"status": "a_pagar"}
+    r = await db.lawyer_payouts.update_one({"payout_id": payout_id, "status": "verificar"}, {"$set": upd})
+    if not r.modified_count:
+        raise HTTPException(status_code=409, detail="nao_esta_em_verificacao")
+    return {"ok": True, "status": upd["status"]}
 
 
 
@@ -4191,6 +4305,7 @@ async def _reminder_loop():
     while True:
         try:
             await _meeting_reminders_once()
+            await _laudo_reminders_once()
             await _due_reminders_once()
             await _retirement_alerts_once()
             await _sign_reminder_once()
@@ -6251,7 +6366,7 @@ async def laudo_offer(user=Depends(get_user)):
     has_laudo = bool(await db.documents.find_one({"user_id": user["user_id"], "kind": {"$in": ["laudo", "atestado"]}}, {"_id": 1}))
     orders = await db.laudo_orders.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(10)
     return {"doctors": doctors, "price": LAUDO_PRICE, "partners": [] if doctors else LAUDO_PARTNERS, "disclaimer": LAUDO_DISCLAIMER,
-            "partner_disclaimer": PARTNER_DISCLAIMER, "doctor_disclaimer": DOCTOR_DISCLAIMER, "has_laudo": has_laudo, "orders": orders}
+            "partner_disclaimer": PARTNER_DISCLAIMER, "doctor_disclaimer": DOCTOR_DISCLAIMER, "has_laudo": has_laudo, "orders": [_laudo_out(o) for o in orders]}
 
 
 class LaudoOrderIn(BaseModel):
@@ -6299,6 +6414,8 @@ async def laudo_schedule(order_id: str, body: LaudoScheduleIn, user=Depends(get_
         raise HTTPException(status_code=404, detail="not_found")
     if o["status"] not in ("pago", "agendado"):
         raise HTTPException(status_code=409, detail="pagamento_pendente")
+    if o["status"] == "agendado" and not _laudo_can_change(o):
+        raise HTTPException(status_code=409, detail="prazo_encerrado")
     when = body.slot_start if body.slot_start.tzinfo else body.slot_start.replace(tzinfo=timezone.utc)
     if when <= now_utc():
         raise HTTPException(status_code=409, detail="horario_passado")
@@ -6339,6 +6456,170 @@ async def _laudo_gcal_sync(o: dict, d: dict, client: dict) -> dict:
     except Exception as e:
         logger.error("gcal laudo sync failed: %s", e)
         return {}
+
+
+# ---------------------------------------------------------------- Consulta médica: cancelar, remarcar, estornar e lembrete
+LAUDO_CHANGE_BDAYS = 2  # troca/cancelamento pelo cliente até 2 dias úteis antes da consulta
+
+
+def _laudo_deadline(when: datetime) -> date:
+    """Último dia em que o cliente pode trocar ou cancelar: 2 dias úteis antes do dia da consulta (feriados nacionais fora)."""
+    d = _aware(when).astimezone(TZ).date()
+    br = pyholidays.Brazil(years=[d.year - 1, d.year])
+    n = 0
+    while n < LAUDO_CHANGE_BDAYS:
+        d -= timedelta(days=1)
+        if d.weekday() < 5 and d not in br:
+            n += 1
+    return d
+
+
+def _aware(t: datetime) -> datetime:
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def _laudo_can_change(o: dict) -> bool:
+    return bool(o.get("scheduled_at")) and datetime.now(TZ).date() <= _laudo_deadline(o["scheduled_at"])
+
+
+def _laudo_out(o: dict) -> dict:
+    o = dict(o)
+    if o.get("status") == "agendado" and o.get("scheduled_at"):
+        o["can_change"] = _laudo_can_change(o)
+        o["change_deadline"] = _laudo_deadline(o["scheduled_at"]).strftime("%d/%m/%Y")
+    o["refund_allowed"] = o.get("status") == "pago" or (o.get("status") == "agendado" and o.get("can_change", False))
+    return o
+
+
+async def _laudo_gcal_delete(o: dict):
+    g = await _google_settings()
+    if g and g.get("refresh_token") and o.get("google_event_id"):
+        try:
+            await run_in_threadpool(lambda: _calendar_service(g["refresh_token"]).events().delete(calendarId="primary", eventId=o["google_event_id"], sendUpdates="all").execute())
+        except Exception as e:
+            logger.error("gcal laudo delete failed: %s", e)
+
+
+async def _laudo_cancel(o: dict, by: str, refund: bool) -> dict:
+    """Cancela a consulta marcada: apaga o evento no Google (o Google avisa os convidados), avisa médico e cliente no app e por e-mail.
+    refund=True devolve o dinheiro pelo Asaas; senão o pedido volta para 'pago' e o cliente escolhe outro horário."""
+    if refund:
+        # trava o pedido antes de chamar o Asaas: dois pedidos de cancelamento ao mesmo tempo não geram dois estornos
+        lock = await db.laudo_orders.update_one({"order_id": o["order_id"], "status": o["status"]}, {"$set": {"status": "reembolsando"}})
+        if not lock.modified_count:
+            raise HTTPException(status_code=409, detail="pedido_alterado")
+        try:
+            if _asaas_on() and not str(o.get("asaas_payment_id") or "").startswith("demo_"):
+                await _asaas("POST", f"/payments/{o['asaas_payment_id']}/refund", {"description": "Consulta médica cancelada — Aposentei!"})
+        except Exception:
+            await db.laudo_orders.update_one({"order_id": o["order_id"], "status": "reembolsando"}, {"$set": {"status": o["status"]}})
+            raise
+        o = {**o, "status": "reembolsando"}
+        upd = {"status": "reembolsado", "refunded_at": now_utc()}
+    else:
+        upd = {"status": "pago", "scheduled_at": None}
+    upd.update({"cancelled_by": by, "cancelled_at": now_utc(), "google_event_id": None, "meet_url": None, "reminder_day_sent_at": None})
+    r = await db.laudo_orders.update_one({"order_id": o["order_id"], "status": o["status"]}, {"$set": upd})
+    if not r.modified_count:
+        raise HTTPException(status_code=409, detail="pedido_alterado")
+    await _laudo_gcal_delete(o)
+    when = _aware(o["scheduled_at"]).astimezone(TZ).strftime("%d/%m/%Y às %H:%M") if o.get("scheduled_at") else ""
+    who = {"cliente": "o cliente", "medico": "o médico", "equipe": "a equipe Aposentei!"}[by]
+    nxt = "O valor pago será devolvido pelo mesmo meio de pagamento." if refund else "O pagamento continua valendo: escolha outro horário no app, em Laudo médico."
+    cl_body = (f"A consulta{(' de ' + when) if when else ''} com {o.get('doctor_name') or 'o médico'} foi cancelada por {who}. {nxt}")
+    await _notify(o["user_id"], "Consulta médica cancelada", cl_body, "laudo")
+    d = await db.doctors.find_one({"doctor_id": o["doctor_id"]}, {"_id": 0, "user_id": 1, "email": 1})
+    dr_body = f"A consulta{(' de ' + when) if when else ''} com {o.get('client_name') or 'o cliente'} foi cancelada por {who}. O horário ficou livre na sua agenda."
+    if d and d.get("user_id"):
+        await _notify(d["user_id"], "Consulta cancelada", dr_body, "laudo")
+    u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "email": 1, "name": 1})
+
+    async def _mail():
+        for to, body in (((u or {}).get("email"), cl_body), ((d or {}).get("email"), dr_body)):
+            if to:
+                with suppress(Exception):
+                    await send_email(to=to, subject="Consulta médica cancelada — Aposentei!", html=f"<p>{_esc(body)}</p><p>Equipe Aposentei!</p>")
+    asyncio.create_task(_mail())  # e-mails em segundo plano: o cancelamento responde na hora
+    return _laudo_out({**o, **upd})
+
+
+class LaudoCancelIn(BaseModel):
+    refund: bool = False
+
+
+class LaudoFeeIn(BaseModel):
+    doctor_fee: float = Field(ge=0)
+
+
+@api.patch("/admin/laudo-orders/{order_id}/fee")
+async def laudo_set_fee(order_id: str, body: LaudoFeeIn, admin=Depends(require_admin)):
+    """Administrador define quanto desta consulta é repassado ao médico (o resto fica com o app)."""
+    o = await db.laudo_orders.find_one({"order_id": order_id}, {"_id": 0, "price": 1, "status": 1})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    if o["status"] in ("medico_pago", "reembolsado", "expirado"):
+        raise HTTPException(status_code=409, detail="repasse_fechado")
+    if body.doctor_fee > float(o.get("price") or LAUDO_PRICE):
+        raise HTTPException(status_code=400, detail="repasse_maior_que_valor")
+    await db.laudo_orders.update_one({"order_id": order_id}, {"$set": {"doctor_fee": round(body.doctor_fee, 2), "fee_set_by": admin["email"]}})
+    return {"ok": True, "doctor_fee": round(body.doctor_fee, 2)}
+
+
+@api.post("/laudo/orders/{order_id}/cancel")
+async def laudo_cancel_client(order_id: str, body: LaudoCancelIn, user=Depends(get_user)):
+    o = await db.laudo_orders.find_one({"order_id": order_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    if o["status"] == "pago" and body.refund:
+        return await _laudo_cancel(o, "cliente", True)  # ainda sem data marcada: pode pedir o dinheiro de volta
+    if o["status"] != "agendado":
+        raise HTTPException(status_code=409, detail="nao_agendado")
+    if not _laudo_can_change(o):
+        raise HTTPException(status_code=409, detail="prazo_encerrado")
+    return await _laudo_cancel(o, "cliente", body.refund)
+
+
+@api.post("/doctor/orders/{order_id}/cancel")
+async def laudo_cancel_doctor(order_id: str, user=Depends(require_doctor)):
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "doctor_id": 1})
+    o = await db.laudo_orders.find_one({"order_id": order_id, "doctor_id": (u or {}).get("doctor_id")}, {"_id": 0})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    if o["status"] != "agendado":
+        raise HTTPException(status_code=409, detail="nao_agendado")
+    return await _laudo_cancel(o, "medico", False)
+
+
+@api.post("/admin/laudo-orders/{order_id}/cancel")
+async def laudo_cancel_admin(order_id: str, body: LaudoCancelIn, admin=Depends(require_admin)):
+    o = await db.laudo_orders.find_one({"order_id": order_id}, {"_id": 0})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    if o["status"] not in ("agendado", "pago") or (o["status"] == "pago" and not body.refund):
+        raise HTTPException(status_code=409, detail="nao_agendado")
+    return await _laudo_cancel(o, "equipe", body.refund)
+
+
+async def _laudo_reminders_once():
+    """Aviso no app + e-mail ao cliente um dia antes da consulta médica (uma vez por agendamento)."""
+    now = now_utc()
+    q = {"status": "agendado", "reminder_day_sent_at": None, "scheduled_at": {"$gt": now, "$lte": now + timedelta(hours=24)}}
+    while True:
+        o = await db.laudo_orders.find_one_and_update(q, {"$set": {"reminder_day_sent_at": now}})
+        if not o:
+            return
+        when = _aware(o["scheduled_at"]).astimezone(TZ)
+        d = await db.doctors.find_one({"doctor_id": o["doctor_id"]}, {"_id": 0, "clinic": 1, "address": 1, "city": 1})
+        loc = ", ".join(x for x in ((d or {}).get("clinic"), (d or {}).get("address"), (d or {}).get("city")) if x)
+        txt = f"Amanhã, {when.strftime('%d/%m')} às {when.strftime('%H:%M')} (horário de Brasília), você tem consulta com {o.get('doctor_name') or 'o médico'}."
+        await _notify(o["user_id"], "Lembrete: sua consulta médica é amanhã", txt + " Leve documento com foto, exames e receitas.", "laudo")
+        u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "email": 1, "name": 1})
+        if u and u.get("email"):
+            link = o.get("meet_url") or ""
+            extra = (f"<p><a href='{_esc(link)}'>Entrar na consulta por vídeo</a></p>" if link.startswith("https://") else "") + (f"<p>Local: {_esc(loc)}</p>" if loc else "")
+            with suppress(Exception):
+                await send_email(to=u["email"], subject="Lembrete: sua consulta médica é amanhã",
+                                 html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(txt)}</p>{extra}<p>Leve documento com foto, exames e receitas.</p><p>Equipe Aposentei!</p>")
 
 
 @api.get("/doctor/orders")
@@ -6493,6 +6774,7 @@ app.add_middleware(GZipMiddleware, minimum_size=1024)
 INDEXES: dict[str, list[IndexModel]] = {
     "rescissions": [IndexModel([("user_id", ASCENDING)], name="rescission_user", unique=True)],
     "invoices": [IndexModel([("payment_id", ASCENDING)], name="invoice_payment", unique=True)],
+    "lawyer_payouts": [IndexModel([("kind", ASCENDING), ("ref", ASCENDING)], name="payout_ref", unique=True)],
     "web_delete_attempts": [IndexModel([("at", ASCENDING)], name="attempt_ttl", expireAfterSeconds=3600)],
     "referrals": [IndexModel([("friend_id", ASCENDING)], name="referral_friend", unique=True)],
     "users": [

@@ -15,7 +15,12 @@ const FIELDS = [
   { key: "oab", label: "OAB" },
   { key: "photo_url", label: "Link da foto (opcional)" },
   { key: "bio", label: "Apresentação" },
+  { key: "meeting_fee", label: "Valor pago ao advogado por reunião realizada (R$)" },
+  { key: "success_pct", label: "Percentual do advogado sobre cada boleto pago pelo cliente (%)" },
+  { key: "pix_key", label: "Chave PIX do advogado" },
+  { key: "pix_key_type", label: "Tipo da chave (CPF, CNPJ, EMAIL, PHONE, EVP)" },
 ];
+const NUM = ["meeting_fee", "success_pct"];
 
 export default function AdminLawyer() {
   const { id } = useLocalSearchParams<{ id?: string }>();
@@ -26,14 +31,16 @@ export default function AdminLawyer() {
   const [err, setErr] = useState<string | null>(null);
   const [confirmDel, setConfirmDel] = useState(false);
 
-  useEffect(() => { if (id) api<any[]>("/admin/lawyers").then((rows) => { const l = rows.find((x) => x.lawyer_id === id); if (l) setF({ name: l.name, email: l.email || "", specialty: l.specialty, oab: l.oab, photo_url: l.photo_url, bio: l.bio }); }).catch(() => {}); }, [id]);
+  useEffect(() => { if (id) api<any[]>("/admin/lawyers").then((rows) => { const l = rows.find((x) => x.lawyer_id === id); if (l) setF({ name: l.name, email: l.email || "", specialty: l.specialty, oab: l.oab, photo_url: l.photo_url, bio: l.bio, meeting_fee: String(l.meeting_fee ?? 0).replace(".", ","), success_pct: String(l.success_pct ?? 0).replace(".", ","), pix_key: l.pix_key || "", pix_key_type: l.pix_key_type || "CPF" }); }).catch(() => {}); }, [id]);
   const goBack = () => (router.canGoBack() ? router.back() : router.replace("/admin"));
 
   const save = async () => {
     if (!f.name || !f.email || !f.specialty || !f.oab) return setErr("Preencha nome, e-mail, especialidade e OAB.");
+    const num = (k: string) => Number(String(f[k] || "0").replace(",", "."));
+    if (NUM.some((k) => isNaN(num(k)) || num(k) < 0) || num("success_pct") > 100) return setErr("Confira o valor da reunião e o percentual (de 0 a 100).");
     setBusy(true); setErr(null);
     try {
-      const body = JSON.stringify({ ...f, photo_url: f.photo_url || undefined });
+      const body = JSON.stringify({ ...f, photo_url: f.photo_url || undefined, meeting_fee: num("meeting_fee"), success_pct: num("success_pct"), pix_key_type: (f.pix_key_type || "CPF").toUpperCase() });
       if (id) await api(`/admin/lawyers/${id}`, { method: "PUT", body });
       else await api("/admin/lawyers", { method: "POST", body });
       goBack();
@@ -55,7 +62,7 @@ export default function AdminLawyer() {
             <View key={x.key} style={{ gap: 4 }}>
               <Text style={styles.label}>{x.label}</Text>
               <TextInput testID={`lawyer-field-${x.key}`} style={[styles.input, x.key === "bio" && { minHeight: 100, textAlignVertical: "top", paddingTop: spacing.sm }]} multiline={x.key === "bio"}
-                value={f[x.key] || ""} onChangeText={(v) => setF({ ...f, [x.key]: v })} autoCapitalize={x.key === "email" || x.key === "photo_url" ? "none" : "sentences"} />
+                value={f[x.key] || ""} onChangeText={(v) => setF({ ...f, [x.key]: v })} keyboardType={NUM.includes(x.key) ? "decimal-pad" : "default"} autoCapitalize={["email", "photo_url", "pix_key"].includes(x.key) ? "none" : "sentences"} />
             </View>
           ))}
           {err ? <Text style={styles.err} testID="lawyer-form-error">{err}</Text> : null}

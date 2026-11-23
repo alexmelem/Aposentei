@@ -12,8 +12,8 @@ import { uploadForm } from "@/src/utils/upload";
 import { useAuth } from "@/src/utils/auth";
 import { DoctorAgenda } from "@/src/components/DoctorAgenda";
 
-type Order = { order_id: string; client_name?: string; status: string; scheduled_at?: string | null; meet_url?: string | null };
-const STATUS: Record<string, string> = { pago: "Paga — aguardando o cliente escolher a data", agendado: "Consulta agendada", laudo_enviado: "Laudo enviado — pagamento liberado", medico_pago: "Pago ao médico" };
+type Order = { order_id: string; client_name?: string; status: string; scheduled_at?: string | null; meet_url?: string | null; doctor_fee?: number };
+const STATUS: Record<string, string> = { pago: "Paga — aguardando o cliente escolher a data", agendado: "Consulta agendada", laudo_enviado: "Laudo enviado — pagamento liberado", medico_pago: "Pago ao médico", reembolsado: "Cancelada — valor devolvido ao cliente" };
 
 /** Área do médico: consultas agendadas, informar realização e enviar o laudo. */
 export default function DoctorScreen() {
@@ -22,8 +22,16 @@ export default function DoctorScreen() {
   const [orders, setOrders] = useState<Order[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const load = useCallback(async () => { try { setOrders(await api<Order[]>("/doctor/orders")); } catch { setErr("Não foi possível carregar."); } }, []);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const load = useCallback(async () => { try { setOrders((await api<Order[]>("/doctor/orders")).filter((o) => !["expirado", "aguardando_pagamento"].includes(o.status))); } catch { setErr("Não foi possível carregar."); } }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  const cancel = async (o: Order) => {
+    if (confirmId !== o.order_id) { setConfirmId(o.order_id); return; }
+    setConfirmId(null); setBusy(o.order_id); setErr(null);
+    try { await api(`/doctor/orders/${o.order_id}/cancel`, { method: "POST" }); await load(); }
+    catch { setErr("Não foi possível cancelar. Tente de novo."); } finally { setBusy(null); }
+  };
 
   const done = async (o: Order) => {
     const r = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"], copyToCacheDirectory: true });
@@ -46,8 +54,10 @@ export default function DoctorScreen() {
           <View key={o.order_id} style={styles.card} testID={`doctor-order-${o.order_id}`}>
             <Text style={styles.h}>{o.client_name || "Cliente"}</Text>
             <Text style={styles.t}>{STATUS[o.status] || o.status}{o.scheduled_at ? `: ${new Date(o.scheduled_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" })}` : ""}</Text>
+            {o.doctor_fee != null && o.status !== "reembolsado" ? <Text style={styles.t} testID={`doctor-fee-${o.order_id}`}>Você recebe: R$ {Number(o.doctor_fee).toFixed(2).replace(".", ",")}</Text> : null}
             {o.status === "agendado" && o.meet_url ? <PrimaryButton testID={`doctor-meet-${o.order_id}`} title="Entrar na consulta por vídeo" variant="secondary" onPress={() => Linking.openURL(o.meet_url!)} /> : null}
             {["agendado", "pago"].includes(o.status) ? <PrimaryButton testID={`doctor-done-${o.order_id}`} title="Consulta realizada: enviar laudo" loading={busy === o.order_id} onPress={() => done(o)} /> : null}
+            {o.status === "agendado" ? <PrimaryButton testID={`doctor-cancel-${o.order_id}`} title={confirmId === o.order_id ? "Toque de novo para confirmar o cancelamento" : "Não posso atender: cancelar consulta"} variant="outline" loading={busy === o.order_id} onPress={() => cancel(o)} /> : null}
           </View>
         ))}
         {err ? <Text style={styles.err}>{err}</Text> : null}

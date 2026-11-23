@@ -19,7 +19,7 @@ const CFILTERS = [
   { k: "em_preparacao", l: "Preparando" }, { k: "protocolado", l: "Protocolado" }, { k: "em_analise", l: "Em análise" }, { k: "exigencia", l: "Exigência" }, { k: "pericia_agendada", l: "Perícia" }, { k: "avaliacao_social_agendada", l: "Avaliação social" },
   { k: "deferido", l: "Aprovado" }, { k: "indeferido", l: "Negado" }, { k: "recurso", l: "Recurso" }, { k: "judicial", l: "Na Justiça" }, { k: "rescindido", l: "Rescindido" },
 ];
-type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "ppp" | "assinaturas" | "depoimentos" | "financeiro" | "estudio" | "advogados" | "ajustes";
+type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "ppp" | "assinaturas" | "depoimentos" | "financeiro" | "estudio" | "advogados" | "medicos" | "ajustes";
 const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: "tarefas", label: "Tarefas pendentes", icon: "clipboard-check-multiple" },
   { key: "pedidos", label: "Reuniões agendadas", icon: "calendar-account" },
@@ -31,6 +31,7 @@ const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: "financeiro", label: "Financeiro", icon: "cash-multiple" },
   { key: "estudio", label: "Estúdio IA", icon: "robot" },
   { key: "advogados", label: "Advogados", icon: "scale-balance" },
+  { key: "medicos", label: "Médicos", icon: "stethoscope" },
   { key: "ajustes", label: "Ajustes do app", icon: "cog" },
 ];
 const STATUS: Record<string, { label: string; color: string }> = {
@@ -215,6 +216,7 @@ export default function AdminHome() {
         <Text style={styles.cardTitle}>{item.name}</Text>
         <Text style={styles.cardLine}>{item.specialty} · {item.oab}</Text>
         <Text style={styles.cardSub}>{item.email || "sem e-mail (não recebe convite do Google Agenda)"}</Text>
+        <Text style={styles.cardSub}>Reunião: R$ {Number(item.meeting_fee || 0).toFixed(2).replace(".", ",")} • Boletos pagos: {String(Number(item.success_pct || 0)).replace(".", ",")}% • PIX: {item.pix_key ? `cadastrado (…${String(item.pix_key).slice(-4)})` : "não cadastrado"}</Text>
       </Pressable>
     );
   };
@@ -251,6 +253,10 @@ export default function AdminHome() {
         <FinancePanel bottom={insets.bottom} />
       ) : tab === "estudio" ? (
         <AiStudioPanel bottom={insets.bottom} />
+      ) : tab === "medicos" ? (
+        <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xl }} testID="admin-medicos">
+          <Item testID="admin-medicos-list" icon="account-multiple" label="Médicos cadastrados, novos médicos e consultórios, consultas e repasse ao médico" onPress={() => router.push("/admin/doctors")} />
+        </ScrollView>
       ) : tab === "ajustes" ? (
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xl }}>
           <Item testID="admin-open-settings" icon="tune" label="Valores, textos e tutorial" onPress={() => router.push("/admin/settings")} />
@@ -287,9 +293,14 @@ export default function AdminHome() {
               </ScrollView>
             </View>
           ) : tab === "advogados" ? (
-            <Pressable testID="admin-add-lawyer" style={styles.addBtn} onPress={() => router.push("/admin/lawyer")}>
-              <MaterialCommunityIcons name="plus-circle" size={26} color={colors.onBrandSecondary} /><Text style={styles.addText}>Cadastrar advogado</Text>
-            </Pressable>
+            <View style={{ gap: spacing.sm }}>
+              <Pressable testID="admin-add-lawyer" style={styles.addBtn} onPress={() => router.push("/admin/lawyer")}>
+                <MaterialCommunityIcons name="plus-circle" size={26} color={colors.onBrandSecondary} /><Text style={styles.addText}>Cadastrar advogado</Text>
+              </Pressable>
+              <Pressable testID="admin-lawyer-payouts" style={styles.addBtn} onPress={() => router.push("/admin/lawyer-payouts")}>
+                <MaterialCommunityIcons name="cash-fast" size={26} color={colors.onBrandSecondary} /><Text style={styles.addText}>Repasses aos advogados (PIX)</Text>
+              </Pressable>
+            </View>
           ) : tab === "pedidos" ? (
             <View>
               <View style={styles.viewToggle}>

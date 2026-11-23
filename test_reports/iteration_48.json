@@ -1,0 +1,47 @@
+{
+  "summary": "Iteration 48: tested medical-consultation cancel/reschedule/refund, the 2-business-day deadline, the D-1 reminder and the admin-defined doctor fee. Backend: 15/15 pytest pass (HTTP via public URL, plus in-process tests with mocked Google Calendar, Asaas and send_email). Frontend: Playwright at 375x667 on client /laudo, doctor /doctor and admin /admin/doctors. Every requested flow works end to end. The remaining issues are UX (feedback hidden off-screen, no confirmation before irreversible actions, misleading fee/split text on refunded orders, fee label hidden). No deprecated Expo packages found (expo-av, expo-barcode-scanner and expo-background-fetch are absent).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_laudo_cancel (refund=True)", "issue": "The Asaas refund is called BEFORE the conditional DB update (status match). Two concurrent cancel requests can both call POST /payments/{id}/refund. Asaas should reject the second call, but the order of operations is not idempotent. Consider an atomic 'cancelling' status first."},
+      {"endpoint": "_laudo_cancel (refund=True)", "issue": "Refunded orders keep scheduled_at and doctor_fee, so they still appear in the admin calendar and the fee is still shown to the doctor/admin."},
+      {"endpoint": "POST /api/laudo/orders/{id}/schedule", "issue": "Client can book or reschedule into a slot that is already inside (or at) the 2-business-day window. Example: rebooked Wed 25/11 on Mon 23/11 gives deadline = today, and a slot for tomorrow would be immediately non-cancellable and non-refundable. There is no warning. This is a business decision: either warn the client or block it."},
+      {"endpoint": "POST /api/doctor/orders/{id}/done", "issue": "Pre-existing: allowed on status 'pago' (no date), so after a doctor cancels, the 'Consulta realizada: enviar laudo' button still shows for an order with no scheduled consultation."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "laudo.tsx feedback message", "issue": "laudo-info (green) is rendered near the bottom of the ScrollView (y≈1218px on a 667px viewport) after cancel/refund. The user does not see the confirmation. After a refund the order card disappears completely, so the client sees no trace of the cancelled/refunded order. Move info/err above the order card (or scroll to it) and keep a 'Cancelada — valor devolvido' card.", "testID": "laudo-info", "priority": "MEDIUM"},
+      {"component": "Irreversible actions without confirmation", "issue": "laudo-refund-paid (client refund), doctor-cancel-{id}, admin-laudo-cancel-{id} and admin-laudo-refund-{id} run immediately on a single tap, with no confirm dialog. The Asaas refund cannot be undone.", "testID": "laudo-refund-paid, doctor-cancel-{id}, admin-laudo-refund-{id}, admin-laudo-cancel-{id}", "priority": "MEDIUM"},
+      {"component": "admin/doctors.tsx doctor form", "issue": "The 'Repasse ao médico por consulta (R$) — o cliente paga R$ 150,00' label exists only as a placeholder. The form pre-fills fee='100', so the label is never visible and the admin sees a bare '100'. Add a visible Text label.", "testID": "doctor-field-fee", "priority": "LOW"},
+      {"component": "doctor.tsx / admin split on refunded orders", "issue": "Refunded orders still show 'Você recebe: R$ 100,00' to the doctor and 'Repasse ao médico R$ 100,00 • Fica com o app R$ 50,00' in admin. This is misleading. Hide or zero these for reembolsado/expirado.", "testID": "doctor-fee-{id}, admin-laudo-split-{id}", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/admin/doctors calendar", "issues": ["Cancelled/refunded orders are listed in the 'Calendário das consultas' day groups.", "Day groups are sorted descending (Quarta 25/11 shown before Terça 24/11), which is unusual for a calendar."]},
+      {"screen": "/laudo", "issues": ["No success message after rescheduling (schedule() clears info). Only the status line changes."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration48_laudo_cancel_refund_fee_reminder.py", "/app/backend/tests/ui_setup_iter48.py", "/app/test_reports/pytest/pytest_iter48.xml"],
+  "action_items": [
+    "laudo.tsx: show laudo-info/err near the top or next to the order card (or scrollTo). After a refund, keep a visible cancelled/refunded card.",
+    "Add confirmation dialogs (Alert / web confirm) before client refund (laudo-refund-paid, laudo-cancel-refund), doctor cancel and admin cancel/refund.",
+    "admin/doctors.tsx: add a visible label for the fee field (placeholder hidden by the default value '100').",
+    "Hide 'Você recebe' / split for reembolsado orders. Optionally exclude cancelled orders from the admin calendar.",
+    "Decide whether to warn or block booking slots whose change deadline has already passed (slots less than 2 business days away).",
+    "Optional: make the refund idempotent (set an intermediate status atomically before calling Asaas)."
+  ],
+  "critical_code_review_comments": [
+    "_laudo_deadline correctly uses the pyholidays Brazil years [y-1, y] (handles January consultations). Verified 26/11→24/11, 23/11→18/11 (20/11 holiday), 30/11→26/11, 04/01/2027→30/12/2026.",
+    "_laudo_cancel resets reminder_day_sent_at, google_event_id and meet_url. The Google delete uses sendUpdates='all' (verified with mocks). Emails go to both client and doctor.",
+    "_laudo_reminders_once uses find_one_and_update for an atomic once-only send. Verified 1 notification + 1 email for an order 20h ahead, a second run does not repeat, and an order 30h ahead is untouched.",
+    "pay-doctor uses order.doctor_fee (verified with a mocked _asaas: transfer value 72.0)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration48_laudo_cancel_refund_fee_reminder.py", "/app/backend/tests/ui_setup_iter48.py"],
+  "success_rate": {"backend": "100% (15/15)", "frontend": "100% of requested flows functional; 4 UX issues"},
+  "seed_data_creation": "TEST_ users and ld_TEST_ laudo_orders were inserted directly and all of them were deleted afterwards (laudo_orders count back to 0). Doctor availability was restored (Seg 08-10, Qua 14-16) and doctor fee is still 100. TEST_ notifications for the doctor were deleted.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Preview date is Mon 23/11/2026, so a consultation 'tomorrow' is already past the deadline (deadline 19/11 because 20/11 is a holiday). ASAAS_API_KEY is not set in the preview, so the HTTP refund skips Asaas. The in-process test sets the env and mocks _asaas. Use ui_setup_iter48.py setup/show/cleanup for UI data. Client login is through /login, staff through /admin-login."
+}

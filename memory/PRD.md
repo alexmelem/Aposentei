@@ -266,3 +266,8 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Nota Fiscal automática no Asaas a cada pagamento confirmado (1 nota por pagamento, status por webhook INVOICE_*, lista e "tentar de novo" em Ajustes)
 - Conta demo para lojas: revisao@aposentei.com / Revisao2026 (seed automático, sem e-mails reais, home mostra situação do pedido)
 - Consultas médicas no Google Calendar da equipe: evento de 30 min com Meet, convite por e-mail ao médico e cliente, remarcação move o evento
+
+## Iteração 48-50
+- Consulta médica: cancelar/remarcar (cliente até 2 dias úteis antes; médico e equipe a qualquer momento), estorno Asaas, apaga evento no Google, avisos e lembrete 1 dia antes
+- Repasse ao médico definido pelo admin (por médico e por consulta)
+- Aba Médicos no painel; advogados com valor por reunião, % sobre cada boleto pago e PIX; tela Repasses aos advogados (PIX Asaas com 2 toques; status verificar em falha de rede)

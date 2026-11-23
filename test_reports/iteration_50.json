@@ -1,0 +1,37 @@
+{
+  "summary": "Iteration 50: lawyer fees and payouts (meeting fee, % of each paid bill, responsible lawyer, PIX via Asaas). Backend: 15/16 new pytest pass (HTTP plus in-process with Asaas MOCKED). The iter48+49 regression suites pass 21/21. The 1 failure is a real edge-case bug: an Asaas network error leaves the payout stuck in 'pagando'. Frontend: Playwright at 375x667 tested the Médicos tab, the Advogados cards, the payouts button, the lawyer form (validation and save/reopen), /admin/lawyer-payouts (totals, 2-tap pay, no-PIX and Asaas-off messages, Já pagos) and the iter49 regressions. All requested flows work. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/admin/lawyer-payouts/{id}/pay", "issue": "The status is set to 'pagando' before the Asaas call, but only HTTPException is caught. A network error or timeout from httpx (ConnectTimeout/ReadTimeout raised inside _asaas) leaves the payout stuck in 'pagando' forever. The UI still shows the Pay button (status !== 'pago'), and tapping it returns 409, shown as 'Não foi possível fazer o PIX pelo Asaas'. Reproduced by test_pay_network_error_not_stuck. Fix: use `except Exception` to revert the status to a_pagar (or handle 'pagando' in the UI). Note: a timeout after Asaas has accepted the transfer would need reconciliation, not a blind retry."},
+      {"endpoint": "POST/PUT /api/admin/lawyers", "issue": "response_model=LawyerOut drops meeting_fee/success_pct/pix_key/pix_key_type from the response (GET /admin/lawyers does return them). pix_key_type is not validated against CPF/CNPJ/EMAIL/PHONE/EVP (free text, only uppercased)."},
+      {"endpoint": "POST /api/admin/appointments/{id}/status", "issue": "A 'concluido' then 'cancelado' change keeps the 'reuniao' payout as a_pagar. Consider removing it or flagging it when an appointment is reverted or cancelled before payment."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "admin/index.tsx Advogados tab", "issues": ["The card shows the percentage with a dot ('Boletos pagos: 25.5%') instead of the pt-BR comma.", "The full PIX key (e.g. CPF) is shown in plain text on every card. Consider masking it.", "The 'Repasses aos advogados (PIX)' button wraps to 2 lines and the icon sits tight against the left edge."]},
+      {"screen": "admin/lawyer.tsx", "issues": ["When reopened, meeting_fee shows '99.9' instead of '99,90'."]},
+      {"screen": "admin/index.tsx Médicos tab", "issues": ["admin-medicos-list and admin-medicos-fees both push the same /admin/doctors route without scrolling to a section. Works, but the second item is redundant."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration50_lawyer_fees_payouts.py", "/app/backend/tests/ui_setup_iter50.py", "/app/test_reports/pytest/pytest_iter50.xml"],
+  "action_items": [
+    "admin_pay_lawyer: catch all exceptions from _asaas (not only HTTPException) and revert status to 'a_pagar', or show 'pagando' as in progress in lawyer-payouts.tsx.",
+    "Optional: return the fee/PIX fields in the POST/PUT /admin/lawyers responses; validate pix_key_type; format % and R$ in pt-BR on the card and form; mask the PIX key on the list."
+  ],
+  "critical_code_review_comments": [
+    "_payout_add wraps insert_one in suppress(Exception). Dedup through the unique (kind, ref) index works, but any other DB error is silently swallowed (no log).",
+    "Webhook dedup is correct: the row status is read before the update, so CONFIRMED then RECEIVED does not create a second payout. The unique index also protects it.",
+    "Assign uses the filter {responsible_lawyer_id: None}, which matches both a missing and a null field. The first lawyer wins atomically and 'duvidas' meetings are skipped. Correct."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration50_lawyer_fees_payouts.py", "/app/backend/tests/ui_setup_iter50.py"],
+  "success_rate": {"backend": "94% (15/16; regression 21/21)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Only TEST_ lawyers, users, appointments, billings, events and payouts were created, and all were removed by id. The 4 seed lawyers are unchanged (no fee fields added). lawyer_payouts is back to 0 and no user has responsible_lawyer_id. The iter49 UI data was cleaned up.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "pytest.ini runs xdist -n 2 --dist loadscope, so dependent tests must sit in one class. billings has a unique user_id index ($push the payments). Asaas is not configured in preview: the HTTP pay endpoint returns 400 asaas_recusou; mock _asaas in-process for the success path. Run 'python ui_setup_iter50.py setup|cleanup' for payouts UI data."
+}
