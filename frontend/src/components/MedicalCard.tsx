@@ -16,7 +16,7 @@ export function MedicalCard({ testID = "medical-card" }: { testID?: string }) {
         <MaterialCommunityIcons name="stethoscope" size={36} color={colors.brandPrimary} />
         <Text style={styles.h}>Precisa de laudo médico?</Text>
       </View>
-      <Text style={styles.t}>Para este benefício, o INSS pede laudo médico com CID. Envie o seu laudo ou agende pelo app uma consulta com um médico parceiro.</Text>
+      <Text style={styles.t}>Para este benefício, o INSS pede laudo médico com CID. Envie o seu laudo ou agende pelo app uma consulta com um médico parceiro. O app apenas agenda a consulta e não se responsabiliza por ela.</Text>
       <PrimaryButton testID={`${testID}-go`} title="Agendar consulta médica" onPress={() => router.push("/(tabs)/medico")}
         icon={<MaterialCommunityIcons name="calendar-plus" size={26} color={colors.onBrandPrimary} />} />
     </View>

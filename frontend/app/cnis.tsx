@@ -1,9 +1,9 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AiNotice } from "@/src/components/AiNotice";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
@@ -33,7 +33,7 @@ const STEPS = [
 type Vinculo = { empresa: string; inicio: string; fim: string; ocupacao: string; possivel_especial: boolean; motivo: string; funcao: string; confirmado: boolean };
 
 /** Aposentadoria por tempo de contribuição: envio do CNIS, confirmação das funções e análise das regras. */
-export default function Cnis() {
+export default function Cnis({ embedded = false }: { embedded?: boolean }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const [busy, setBusy] = useState<"up" | "calc" | "pay" | "book" | null>(null);
@@ -52,6 +52,14 @@ export default function Cnis() {
   const [special, setSpecial] = useState<SpecialWork | null>(null);
   const saveSpecial = (v: SpecialWork) => { setSpecial(v); setErr(null); api("/special-work", { method: "POST", body: JSON.stringify(v) }).catch(() => {}); };
   const cnisPrice = Number(useConfig()?.price_cnis_support ?? 100).toFixed(2).replace(".", ",");
+  const { apoio } = useLocalSearchParams<{ apoio?: string }>();
+  const scrollRef = useRef<ScrollView>(null);
+  const [helpY, setHelpY] = useState<number | null>(null);
+  useEffect(() => { if (apoio === "1") setShowGov(true); }, [apoio]);
+  const scrolled = useRef(false);
+  useEffect(() => {
+    if (apoio === "1" && helpY != null && !scrolled.current) { scrolled.current = true; setTimeout(() => scrollRef.current?.scrollTo({ y: helpY, animated: true }), 300); }
+  }, [apoio, helpY]);
 
   useFocusEffect(useCallback(() => {
     api<any>("/cnis/support").then((s) => { setStatus(s); setSexo((x) => x ?? s.sexo); setSpecial((x) => x ?? s.special_work ?? null); if (s.gov_login) setLogin(s.gov_login); }).catch(() => {});
@@ -145,9 +153,9 @@ export default function Cnis() {
   const clean = text.replace(/\*\*/g, "").replace(/^#+\s*/gm, "").replace(/DATA_REGRA:.*$/m, "").trim();
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Aposentadoria por tempo" />
+      {embedded ? null : <ScreenHeader title="Aposentadoria por tempo" />}
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-      <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
+      <ScrollView ref={scrollRef} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
         <Text style={styles.lead}>Envie o seu CNIS (extrato do INSS). O app calcula seu tempo de contribuição, verifica tempo especial pela sua profissão e mostra a regra de aposentadoria mais perto para você.</Text>
         <AiNotice />
 
@@ -231,7 +239,7 @@ export default function Cnis() {
           </View>
         )}
 
-        {err ? <Text style={styles.err} testID="cnis-error">{err}</Text> : null}
+        {err && !(showGov || status?.gov_saved) ? <Text style={styles.err} testID="cnis-error">{err}</Text> : null}
         {busy === "calc" && !clean ? <View style={styles.row}><ActivityIndicator color={colors.brandPrimary} /><Text style={styles.t}>Calculando todas as regras...</Text></View> : null}
         {clean ? (
           <View style={styles.card} testID="cnis-result">
@@ -257,8 +265,8 @@ export default function Cnis() {
           </View>
         ) : null}
 
-        <View style={styles.help} testID="cnis-help">
-          <Text style={styles.h}>Não conseguiu emitir o CNIS?</Text>
+        <View style={[styles.help, apoio === "1" && { borderColor: colors.brandPrimary, borderWidth: 3 }]} testID="cnis-help" onLayout={(e) => setHelpY(e.nativeEvent.layout.y)}>
+          <Text style={styles.h}>{apoio === "1" ? "Nossa equipe emite o seu CNIS" : "Não conseguiu emitir o CNIS?"}</Text>
           {sup ? (
             <>
               <Text style={styles.t} testID="cnis-support-status">Pedido de apoio: {({ aguardando_pagamento: "aguardando pagamento", pago: "pago — nossa equipe vai emitir seu CNIS", cnis_anexado: "CNIS já emitido pela equipe" } as any)[sup.status] || sup.status}.</Text>
@@ -292,6 +300,7 @@ export default function Cnis() {
                   <Pressable testID="cnis-gov-delete" onPress={removeGov} style={styles.link} accessibilityRole="button"><Text style={styles.linkT}>{confirmDel ? "Confirmar exclusão" : "Excluir"}</Text></Pressable>
                 </View>
               ) : null}
+              {err && (showGov || status?.gov_saved) ? <Text style={styles.err} testID="cnis-support-error">{err}</Text> : null}
               <PrimaryButton testID="cnis-support" title={showGov || status?.gov_saved ? `Pagar R$ ${cnisPrice} e pedir o apoio` : `Quero o apoio do App (R$ ${cnisPrice})`} variant="secondary" loading={busy === "pay"}
                 onPress={() => (showGov || status?.gov_saved ? support() : setShowGov(true))} />
             </>

@@ -77,7 +77,7 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
   const open = offer?.orders.find((o) => ["aguardando_pagamento", "pago", "agendado"].includes(o.status));
   return (
     <View style={styles.root}>
-      <ScreenHeader title={inTab ? "Área médica" : "Laudo médico"} noBack={inTab} />
+      <ScreenHeader title={inTab ? "Consulta médica" : "Laudo médico"} noBack={inTab} />
       <ScrollView ref={scrollRef} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} testID="laudo-screen">
         {!offer ? <ActivityIndicator size="large" color={colors.brandPrimary} /> : (
           <>

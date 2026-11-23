@@ -61,7 +61,7 @@ export default function Adhesion() {
         {upgrading ? (
           <Option testID="adhesion-option-upgrade" selected onPress={() => {}} icon="rocket-launch"
             title="Upgrade para Apoio Jurídico" price={upLabel}
-            lines={["Um advogado assume o seu caso", "Recurso no CRPS e ação na Justiça, se precisar", "Reunião por vídeo com o advogado", "Somado ao seu plano atual"]}
+            lines={["Um advogado assume o seu caso", "Acompanhamento na Junta de Recursos do INSS e na Justiça Federal", "Reunião por vídeo com o advogado", "Somado ao seu plano atual"]}
             note={`+ ${cfg?.retro_pct ?? 20}% sobre o valor retroativo (atrasados) recebido, no INSS ou na Justiça.`} />
         ) : (
           <>
@@ -71,7 +71,7 @@ export default function Adhesion() {
               lines={["Passo a passo simples, no seu ritmo", "Conferência dos seus documentos", "Acompanhamento semanal no Meu INSS"]} />
             <Option testID="adhesion-option-lawyer" selected={withLawyer === true} onPress={() => !done && setWithLawyer(true)} icon="scale-balance" badge="MAIS COMPLETO"
               title="Apoio Jurídico Completo" price={`${p.n}x de ${p.lawyer}`}
-              lines={["Apoio do App + advogado conveniado", "Reunião por vídeo com o advogado", "Recurso no CRPS e ação na Justiça incluídos"]}
+              lines={["Apoio do App + advogado conveniado", "Reunião por vídeo com o advogado", "Junta de Recursos do INSS e Justiça Federal incluídos"]}
               note={`+ ${cfg?.retro_pct ?? 20}% sobre o valor retroativo (atrasados) recebido, no INSS ou na Justiça.`} />
           </>
         )}

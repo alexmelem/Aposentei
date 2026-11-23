@@ -15,8 +15,9 @@ export default function TabsLayout() {
       }}
     >
       <Tabs.Screen name="index" options={{ title: "Início", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="home-variant" size={size + 4} color={color} /> }} />
-      <Tabs.Screen name="ppp" options={{ title: "Análise PPP", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="file-certificate" size={size + 4} color={color} /> }} />
-      <Tabs.Screen name="medico" options={{ title: "Médico", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="stethoscope" size={size + 4} color={color} /> }} />
+      <Tabs.Screen name="ppp" options={{ href: null }} />
+      <Tabs.Screen name="analises" options={{ title: "PPP e CNIS", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="file-certificate" size={size + 4} color={color} /> }} />
+      <Tabs.Screen name="medico" options={{ title: "Consulta", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="stethoscope" size={size + 4} color={color} /> }} />
       <Tabs.Screen name="lawyers" options={{ href: null }} />
       <Tabs.Screen name="messages" options={{ href: null }} />
       <Tabs.Screen name="profile" options={{ title: "Perfil", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="account-circle" size={size + 4} color={color} /> }} />

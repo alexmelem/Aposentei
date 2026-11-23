@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Aposentei! — Só paga se o benefício sair</title>
-<meta name="description" content="Descubra seu direito no INSS em 2 minutos e peça seu benefício pelo celular. Você só paga se o benefício for concedido.">
+<meta name="description" content="Descubra seu direito no INSS em 2 minutos e peça seu benefício pelo celular. Você só paga depois que o benefício for concedido e você estiver recebendo.">
 <meta property="og:title" content="Aposentei! — Só paga se o benefício sair">
 <meta property="og:description" content="Descubra seu direito em 2 minutos. Auxílio-doença, BPC, pensão, salário-maternidade e aposentadorias.">
 <style>
@@ -130,9 +130,9 @@ section{padding:56px 0}
 .dep span{color:var(--muted);font-size:17px}
 @media (max-width:860px){.deps{grid-template-columns:1fr;padding-bottom:64px}.ref{padding-right:76px}}
 details{background:#fff;border:2px solid var(--line);border-radius:16px;padding:0 20px;margin:12px 0}
-summary{font-weight:800;font-size:21px;padding:18px 0;cursor:pointer;list-style:none}
+summary{font-weight:800;font-size:21px;padding:18px 36px 18px 0;cursor:pointer;list-style:none;position:relative}
 summary::-webkit-details-marker{display:none}
-summary:after{content:"+";float:right;color:var(--brand);font-size:26px;line-height:1}
+summary:after{content:"+";position:absolute;right:4px;top:18px;color:var(--brand);font-size:26px;line-height:1}
 details[open] summary:after{content:"–"}
 details p{margin:0 0 18px;color:var(--muted)}
 .final{background:var(--ink);color:#fff;text-align:center}
@@ -272,26 +272,27 @@ footer{padding:28px 20px 110px;text-align:center;font-size:16px;color:var(--mute
 <section>
   <div class="w">
     <h2>Você escolhe como quer ser ajudado</h2>
-    <p class="sub">Nos dois casos, <b>você só paga se o benefício for concedido</b>.</p>
+    <p class="sub">Nos dois casos, <b>você só paga depois que o INSS conceder o benefício e você começar a receber</b>.</p>
     <div class="plans">
       <div class="plan">
-        <span class="tag">Faça você mesmo</span>
+        <span class="tag">Quero ajuda</span>
         <h3>Apoio do App</h3>
         <ul>
-          <li>Triagem e indicação do benefício</li>
-          <li>Lista de documentos com explicação</li>
-          <li>Conferência dos documentos por IA</li>
-          <li>Equipe para tirar dúvidas</li>
+          <li>Recebimento dos documentos pelo app</li>
+          <li>Análise pela nossa equipe</li>
+          <li>Organização e verificação de todos os documentos</li>
+          <li>Protocolo do pedido no INSS</li>
         </ul>
       </div>
       <div class="plan hl">
-        <span class="tag">Quero ajuda</span>
+        <span class="tag">Com advogado</span>
         <h3>Apoio Jurídico</h3>
         <ul>
-          <li>Tudo do Apoio do App</li>
-          <li>Advogado conveniado cuida do seu caso</li>
-          <li>Reunião por vídeo pelo celular</li>
-          <li>Recurso e ação na Justiça, se precisar</li>
+          <li>Reunião e análise do caso por advogado</li>
+          <li>Análise e organização dos documentos</li>
+          <li>Verificação de requisitos que faltam e orientação jurídica</li>
+          <li>Elaboração do requerimento do pedido</li>
+          <li>Acompanhamento na Junta de Recursos do INSS e na Justiça Federal</li>
         </ul>
         <p class="fine">Além do valor do plano, há {{RETRO}}% sobre o valor retroativo (atrasados) recebido, no INSS ou na Justiça.</p>
       </div>
@@ -308,7 +309,7 @@ footer{padding:28px 20px 110px;text-align:center;font-size:16px;color:var(--mute
     <p class="sub">Seu pedido e seus dados em boas mãos.</p>
     <div class="trust">
       <div class="t"><div class="i">🔒</div><h3>Dados protegidos</h3><p>Conexão segura e senha do Meu INSS guardada com criptografia. Nunca repassamos a terceiros.</p></div>
-      <div class="t"><div class="i">🤝</div><h3>Pessoas de verdade</h3><p>Equipe de apoio e advogados conveniados acompanham o seu caso.</p></div>
+      <div class="t"><div class="i">🤝</div><h3>Pessoas de verdade</h3><p>Equipe de apoio, advogados conveniados e médicos parceiros acompanham o seu caso.</p></div>
       <div class="t"><div class="i">🏢</div><h3>Empresa registrada</h3><p>{{EMPRESA}}<br>CNPJ {{CNPJ}}</p></div>
     </div>
   </div>
@@ -318,7 +319,9 @@ footer{padding:28px 20px 110px;text-align:center;font-size:16px;color:var(--mute
   <div class="w" style="max-width:820px">
     <h2>Perguntas frequentes</h2>
     <details><summary>Quanto custa a triagem?</summary><p>Nada. A triagem é gratuita e sem compromisso. Você descobre seu direito antes de decidir qualquer coisa.</p></details>
-    <details><summary>Quando eu pago?</summary><p>Só depois que o benefício for concedido. Se o INSS negar, você não paga o plano.</p></details>
+    <details><summary>Quando eu pago?</summary><p>Só depois que o INSS conceder o benefício e você começar a receber. Se o INSS negar, você não paga o plano.</p></details>
+    <details><summary>Não tenho laudo médico. E agora?</summary><p>Para benefícios por doença, acidente ou deficiência, o INSS exige laudo médico. Pelo app (aba Consulta) o app agenda uma consulta com um médico parceiro independente.</p></details>
+    <details><summary>Não sei emitir o CNIS.</summary><p>Nossa equipe pode emitir e analisar o seu CNIS (extrato do INSS) para você, direto pelo app.</p></details>
     <details><summary>Não sei mexer muito no celular. Consigo usar?</summary><p>Sim. O app tem letras grandes, perguntas de Sim ou Não, atendimento por voz e o botão “Preciso de ajuda”. Se preferir, chame a gente no WhatsApp.</p></details>
     <details><summary>O Aposentei! é do governo?</summary><p>Não. Somos uma empresa privada de apoio administrativo que ajuda você a fazer e acompanhar o pedido no INSS. Você também pode pedir direto pelo Meu INSS ou pelo telefone 135.</p></details>
     <details><summary>Meus dados ficam seguros?</summary><p>Sim. Seguimos a LGPD, usamos conexão criptografada e você pode excluir sua conta quando quiser.</p></details>
@@ -337,7 +340,7 @@ footer{padding:28px 20px 110px;text-align:center;font-size:16px;color:var(--mute
 </section>
 
 <footer>
-  <a href="{{BASE}}/api/privacidade">Política de Privacidade</a> · <a href="{{BASE}}/api/excluir-conta">Excluir conta</a> · {{EMPRESA}} — CNPJ {{CNPJ}}<br>
+  <a href="{{BASE}}/api/termos">Termos de Uso</a> · <a href="{{BASE}}/api/privacidade">Política de Privacidade</a> · <a href="{{BASE}}/api/excluir-conta">Excluir conta</a> · {{EMPRESA}} — CNPJ {{CNPJ}}<br>
   O Aposentei! não é um órgão do governo nem tem vínculo com o INSS.
 </footer>
 

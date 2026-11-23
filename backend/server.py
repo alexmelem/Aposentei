@@ -1772,7 +1772,7 @@ async def _client_summary(user: dict) -> str:
     lines = [f"Cliente: {user.get('name')} | E-mail: {user.get('email')} | Tel: {user.get('phone') or '-'} | CPF: {user.get('cpf') or '-'}"]
     lines.append(f"WhatsApp: {user.get('whatsapp') or '-'} | Melhor horário: {user.get('best_time') or '-'} | Origem: {user.get('source') or 'direto'}")
     if user.get("path_choice"):
-        lines.append("Escolha após a análise: " + ("continuar sozinho no Meu INSS" if user["path_choice"] == "sozinho" else "continuar com a ajuda do app"))
+        lines.append("Escolha após a análise: " + {"sozinho": "continuar sozinho no Meu INSS", "maternidade": "ajuda no salário-maternidade", "advogado": "apoio jurídico"}.get(user["path_choice"], "continuar com a ajuda do app"))
     if user.get("endereco"):
         lines.append(f"Endereço: {user['endereco']}")
     t = await db.triages.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)])
@@ -2403,7 +2403,9 @@ QUIZ_PROMPT = (
     "Benefícios possíveis: auxilio_doenca, auxilio_acidente, aposentadoria_invalidez, bpc, pensao_morte, aposentadoria_idade, "
     "aposentadoria_tempo, aposentadoria_especial, aposentadoria_pcd, aposentadoria_professor, aposentadoria_rural, salario_maternidade (gravidez, parto, adoção ou guarda de criança). "
     "Quando uma foto de documento ajudar muito a confirmar (ex.: laudo médico, certidão de óbito, carteira de trabalho, CNIS, comprovante de deficiência), "
-    "peça a foto. Nunca peça carteira de trabalho e CNIS na mesma pergunta: são documentos diferentes (peça um de cada vez e explique como obter). Peça no máximo 2 fotos. Depois de no máximo 10 perguntas, dê o resultado.\n"
+    "peça a foto. REGRAS OBRIGATÓRIAS: (1) sempre que precisar verificar tempo de contribuição, se a pessoa pagou o INSS ou qual foi o último trabalho/vínculo, "
+    "peça a foto do CNIS (documento \"cnis\") — não confie só na resposta da pessoa; (2) sempre que for analisar doença, acidente ou deficiência, "
+    "peça a foto do laudo médico (documento \"laudo\"). Nunca peça carteira de trabalho e CNIS na mesma pergunta: são documentos diferentes (peça um de cada vez e explique como obter). Peça no máximo 3 fotos. Depois de no máximo 10 perguntas, dê o resultado.\n"
     "Responda SOMENTE com JSON válido, sem markdown, em um destes formatos:\n"
     '{"tipo":"pergunta","texto":"...","ajuda":"explicação curta opcional"}\n'
     '{"tipo":"foto","texto":"Tire uma foto do seu ...","documento":"laudo|rg|cpf|ctps|cnis|comprovante|outros"}\n'
@@ -2493,7 +2495,8 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)):
     if cur.get("tipo") == "resultado":
         return {"quiz_id": quiz_id, "step": cur, "count": len(qz["history"])}
     labels = {"sim": "Sim", "nao": "Não", "nao_sei": "Não sei", "pular_foto": "Não tenho esse documento agora",
-              "sem_laudo": "Não tenho laudo médico (fui avisado de que o INSS exige laudo e que posso consultar um médico parceiro pelo app)"}
+              "sem_laudo": "Não tenho laudo médico (fui avisado de que o INSS exige laudo e que posso consultar um médico parceiro pelo app)",
+              "sem_cnis": "Não sei emitir o CNIS (foi oferecido o apoio da equipe para emitir)"}
     a = labels.get(body.answer, body.answer)
     if body.answer == "foto" and body.doc_id:
         d = await db.documents.find_one({"doc_id": body.doc_id, "user_id": user["user_id"]}, {"_id": 0})
@@ -2523,7 +2526,7 @@ class PathIn(BaseModel):
 
 @api.post("/path-choice")
 async def path_choice(body: PathIn, user=Depends(get_user)):
-    if body.path not in ("sozinho", "app", "advogado"):
+    if body.path not in ("sozinho", "app", "advogado", "maternidade"):
         raise HTTPException(status_code=400, detail="opcao_invalida")
     await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"path_choice": body.path, "path_choice_at": now_utc()}})
     _emit_bg("client.path_choice", {"user_id": user["user_id"], "path": body.path})
@@ -2749,13 +2752,19 @@ async def terms_page(req: Request):
 <h2>1. O que o app faz</h2><p>O Aposentei! ajuda você a organizar documentos, entender o benefício adequado e fazer o seu pedido no INSS (auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte, salário-maternidade e aposentadorias), sozinho (“Faça você mesmo” / Apoio do App) ou com apoio de advogado conveniado (Apoio Jurídico).</p>
 <div class='card'><p><b>O Aposentei! não é um app do governo</b> e não tem ligação com o INSS, o Meu INSS ou o gov.br. A decisão sobre o benefício é sempre do INSS; não garantimos a concessão nem prazos.</p></div>
 <h2>2. Quem pode usar</h2><p>Maiores de 18 anos, ou o responsável legal em nome de menor ou dependente. Você deve informar dados verdadeiros e enviar documentos autênticos; informações falsas podem causar o indeferimento do pedido e responsabilidade legal.</p>
-<h2>3. Sua conta</h2><p>Você é responsável por guardar sua senha e pelo uso da sua conta. Se informar o acesso ao Meu INSS, ele é guardado com criptografia e usado somente para o seu pedido.</p>
+<h2>3. Sua conta</h2><p>Você é responsável por guardar sua senha e pelo uso da sua conta. Se esquecer a senha, use “Esqueci minha senha” na tela de entrada: enviamos um código de 6 números para o seu e-mail, válido por 15 minutos. Se informar o acesso ao Meu INSS, ele é guardado com criptografia e usado somente para o seu pedido.</p>
 <h2>4. Inteligência artificial</h2><p>A triagem, o atendente virtual e a análise de documentos usam inteligência artificial de outras empresas. As respostas da IA são orientações e podem conter erros; elas não substituem a análise da equipe nem o parecer de um advogado.</p>
 <h2>5. Apoio jurídico</h2><p>Quando você contrata o Apoio Jurídico, o atendimento é prestado por advogado(a) conveniado(a), com procuração e contrato próprios gerados no app. A relação entre você e o advogado segue o Estatuto da OAB.</p>
 <h2>6. Preços e pagamentos</h2><ul>
 <li>Os valores, parcelas e descontos de cada plano aparecem no app <b>antes</b> de você contratar e constam do contrato assinado eletronicamente.</li>
-<li>Os pagamentos (PIX, boleto ou cartão) são processados pelo Asaas. Atrasos podem gerar multa e juros conforme o contrato.</li>
+<li>Nos planos de apoio, as parcelas só começam a ser cobradas depois que o INSS conceder o benefício e você começar a receber. No Apoio Jurídico também há o percentual sobre os valores atrasados (retroativos) recebidos, informado no app e no contrato.</li>
+<li>Os pagamentos (PIX, boleto ou cartão) são processados pelo Asaas, que também emite a nota fiscal do serviço. Atrasos podem gerar multa e juros conforme o contrato.</li>
 <li>Você pode desistir em até 7 dias após a contratação (art. 49 do Código de Defesa do Consumidor), com devolução integral do que pagou.</li></ul>
+<h2>6-A. Consulta médica com médico parceiro</h2><ul>
+<li>O Aposentei! <b>apenas agenda</b> a consulta e <b>não se responsabiliza por ela</b>. Pelo app (aba Consulta) você pode agendar uma consulta com médico parceiro. Os médicos são profissionais <b>independentes</b>, não são empregados do Aposentei!, e emitem o laudo com total autonomia e de acordo com a ética médica. Não garantimos o conteúdo do laudo.</li>
+<li>Ao se cadastrar na plataforma, cada médico declara e concorda em respeitar as previsões legais da telemedicina, conforme a <b>Resolução CFM nº 2.314/2022</b> do Conselho Federal de Medicina, a Lei nº 14.510/2022 e o Código de Ética Médica.</li>
+<li>A consulta é paga antes do agendamento. Você pode trocar o horário ou cancelar até <b>2 dias úteis antes</b> da consulta, escolhendo marcar outro dia ou receber o valor de volta. Depois desse prazo, ou se a consulta já foi realizada, não há devolução.</li>
+<li>Se o médico ou a nossa equipe cancelar, você escolhe outro horário ou recebe o valor de volta. Consultas não pagas em 3 dias são canceladas automaticamente.</li></ul>
 <h2>7. Uso proibido</h2><p>É proibido usar o app para fraudes, enviar documentos de terceiros sem autorização, ofender a equipe ou advogados, ou tentar acessar dados de outras pessoas. Podemos suspender contas que descumprirem estes termos.</p>
 <h2>8. Cancelamento e exclusão</h2><p>Você pode excluir sua conta a qualquer momento em Perfil &gt; Excluir minha conta ou <a href='{base}/api/excluir-conta'>pela internet</a>. Valores de serviços já prestados continuam devidos conforme o contrato.</p>
 <h2>9. Responsabilidade</h2><p>Não respondemos por decisões do INSS, instabilidade dos sistemas do governo, nem por informações ou documentos incorretos enviados por você.</p>
@@ -2792,7 +2801,8 @@ async def privacy_page(req: Request):
 <h2>4. Com quem compartilhamos</h2><ul>
 <li><b>INSS / Meu INSS</b>, para fazer e acompanhar o seu pedido;</li>
 <li><b>Advogados conveniados</b>, somente se você contratar o Apoio Jurídico;</li>
-<li><b>Asaas</b> (pagamentos), <b>Resend</b> (envio de e-mails), <b>Google</b> (agenda e videochamada da reunião) e os provedores de IA acima;</li>
+<li><b>Médicos parceiros</b>, somente se você agendar uma consulta médica pelo app (nome, contato e dados necessários para a consulta e o laudo);</li>
+<li><b>Asaas</b> (pagamentos e nota fiscal), <b>Autentique</b> (assinatura eletrônica de documentos), <b>Resend</b> (envio de e-mails), <b>Google</b> (agenda e videochamada de reuniões e consultas) e os provedores de IA acima;</li>
 <li><b>PrevSempre / Banco Mercantil</b>, somente se você autorizar o débito automático.</li></ul>
 <p>Nunca vendemos seus dados. Seus dados de acesso ao Meu INSS <b>não são disponibilizados a terceiros</b>.</p>
 <h2>5. Por quanto tempo guardamos</h2><p>Você pode excluir a sua conta a qualquer momento em Perfil &gt; Excluir minha conta: o acesso é encerrado na hora e a equipe valida o pedido em até 7 dias; sem pendências, a conta e os dados são apagados e você recebe um e-mail com o resultado (exceto o que a lei obriga a guardar). Guardamos os dados enquanto a sua conta estiver ativa e pelo tempo necessário para concluir o pedido, cobranças e obrigações legais (por exemplo, prazos fiscais e de defesa em processos). Você pode excluir o login do Meu INSS a qualquer momento no app.</p>
@@ -6289,8 +6299,14 @@ LAUDO_DISCLAIMER = ("O Aposentei! não se responsabiliza pelo resultado da avali
                     "O laudo é feito pelo médico, com total independência.")
 PARTNER_DISCLAIMER = ("Estas empresas foram indicadas a partir de uma busca no Google. Não temos qualquer relação comercial com elas, "
                       "nem gerência ou qualquer relação com os médicos que atendem por lá.")
-DOCTOR_DISCLAIMER = ("O médico não faz parte do Aposentei!: é um profissional parceiro e independente. "
-                     "O Aposentei! não se responsabiliza pelos atos, condutas ou opiniões do médico.")
+DOCTOR_DISCLAIMER = ("O Aposentei! apenas agenda a consulta e não se responsabiliza por ela. O médico não faz parte do Aposentei!: é um profissional parceiro e independente, "
+                     "e o Aposentei! não se responsabiliza pelos atos, condutas, diagnósticos ou opiniões do médico. "
+                     "Ao se cadastrar na plataforma, o médico declarou e concordou em respeitar as regras legais da telemedicina, "
+                     "conforme a Resolução CFM nº 2.314/2022 do Conselho Federal de Medicina e demais normas do CFM.")
+DOCTOR_TELEMED_TERM = ("Declaro, para todos os fins, que conheço e vou respeitar as previsões legais da telemedicina, conforme a Resolução CFM nº 2.314/2022 "
+                       "do Conselho Federal de Medicina, a Lei nº 14.510/2022 e o Código de Ética Médica, inclusive quanto ao consentimento do paciente, ao registro "
+                       "em prontuário, ao sigilo e à emissão de laudos e documentos médicos. Declaro que atuo como profissional independente, com total autonomia "
+                       "técnica, e que o Aposentei! apenas agenda as consultas, sem interferir no atendimento nem no conteúdo dos laudos.")
 LAUDO_EXPIRE_DAYS = 3
 SLOT_MINUTES = 30
 WEEKDAYS = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
@@ -6300,6 +6316,20 @@ async def require_doctor(user=Depends(get_user)) -> dict:
     if user.get("role") != "doctor":
         raise HTTPException(status_code=403, detail="doctor_only")
     return user
+
+
+@api.get("/doctor/terms")
+async def doctor_terms(user=Depends(require_doctor)):
+    return {"text": DOCTOR_TELEMED_TERM, "accepted_at": user.get("telemed_term_at")}
+
+
+@api.post("/doctor/terms/accept")
+async def doctor_terms_accept(req: Request, user=Depends(require_doctor)):
+    """O médico declara e concorda com as regras da telemedicina (Resolução CFM nº 2.314/2022) — exigido para abrir a agenda."""
+    if not user.get("telemed_term_at"):
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"telemed_term_at": now_utc(), "telemed_term_text": DOCTOR_TELEMED_TERM,
+                                                                       "telemed_term_ip": req.client.host if req.client else None}})
+    return {"ok": True}
 
 
 async def _laudo_expire_once(user_id: Optional[str] = None) -> int:
@@ -6359,6 +6389,8 @@ async def doctor_get_availability(user=Depends(require_doctor)):
 
 @api.put("/doctor/availability")
 async def doctor_set_availability(body: AvailabilityIn, user=Depends(require_doctor)):
+    if not user.get("telemed_term_at"):
+        raise HTTPException(status_code=403, detail="termo_telemedicina_pendente")
     rows = []
     for r in body.availability:
         try:

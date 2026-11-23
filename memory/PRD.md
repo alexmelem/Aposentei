@@ -281,3 +281,10 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Balões de planos destacam "só paga depois de estar recebendo do INSS"
 - Quiz: botão "Não tenho laudo médico!" com aviso do INSS e atalho para consulta pelo app
 - Planos: etapas numeradas de cada plano e tabela comparativa Apoio do App x Apoio Jurídico
+- Quiz/resultado: "Não sei emitir este documento" no pedido do CNIS oferece o apoio pago da equipe (abre /cnis?apoio=1 com o formulário aberto)
+
+## Iteração 56-57
+- Quiz: IA sempre pede CNIS para tempo de contribuição/último trabalho e laudo para doença/deficiência
+- Termos/Privacidade/Conheça atualizados (telemedicina CFM 2.314/2022, app só agenda a consulta, cancelamento 2 dias úteis, esqueci senha, médicos parceiros, Autentique)
+- Médico aceita termo de telemedicina no portal antes de abrir agenda
+- Rodapé do cliente: Início, PPP e CNIS (duas análises na mesma aba), Consulta, Perfil

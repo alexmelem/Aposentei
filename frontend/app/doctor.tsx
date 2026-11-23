@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Linking, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect } from "expo-router";
@@ -23,8 +24,14 @@ export default function DoctorScreen() {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [term, setTerm] = useState<{ text: string; accepted_at?: string | null } | null>(null);
+  const [termOk, setTermOk] = useState(false);
   const load = useCallback(async () => { try { setOrders((await api<Order[]>("/doctor/orders")).filter((o) => !["expirado", "aguardando_pagamento"].includes(o.status))); } catch { setErr("Não foi possível carregar."); } }, []);
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  useFocusEffect(useCallback(() => { load(); api<any>("/doctor/terms").then(setTerm).catch(() => {}); }, [load]));
+  const acceptTerm = async () => {
+    try { await api("/doctor/terms/accept", { method: "POST" }); setTerm((t) => (t ? { ...t, accepted_at: new Date().toISOString() } : t)); }
+    catch { setErr("Não foi possível registrar o aceite. Tente de novo."); }
+  };
 
   const cancel = async (o: Order) => {
     if (confirmId !== o.order_id) { setConfirmId(o.order_id); return; }
@@ -61,7 +68,18 @@ export default function DoctorScreen() {
           </View>
         ))}
         {err ? <Text style={styles.err}>{err}</Text> : null}
-        <DoctorAgenda />
+        {term && !term.accepted_at ? (
+          <View style={styles.term} testID="doctor-term">
+            <Text style={styles.termH}>Termo de telemedicina (obrigatório)</Text>
+            <Text style={styles.t}>{term.text}</Text>
+            <Pressable testID="doctor-term-check" onPress={() => setTermOk(!termOk)} style={styles.checkRow} accessibilityRole="checkbox" accessibilityState={{ checked: termOk }}>
+              <MaterialCommunityIcons name={termOk ? "checkbox-marked" : "checkbox-blank-outline"} size={32} color={colors.brandPrimary} />
+              <Text style={[styles.t, { flex: 1 }]}>Li, declaro e concordo com as regras da telemedicina (Resolução CFM nº 2.314/2022).</Text>
+            </Pressable>
+            <PrimaryButton testID="doctor-term-accept" title="Aceitar e liberar minha agenda" disabled={!termOk} onPress={acceptTerm} />
+          </View>
+        ) : null}
+        {term?.accepted_at ? <DoctorAgenda /> : null}
         <PrimaryButton testID="doctor-logout" title="Sair" variant="outline" onPress={signOut} />
       </KeyboardAwareScrollView>
     </View>
@@ -73,5 +91,8 @@ const styles = StyleSheet.create({
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   t: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
+  term: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.warning, backgroundColor: colors.surface },
+  termH: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  checkRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 56 },
   err: { color: colors.error, fontSize: fontSize.base, fontWeight: "700" },
 });

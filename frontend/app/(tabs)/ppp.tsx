@@ -33,7 +33,7 @@ const GUIDE = [
 const brl = (v: number) => Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 /** Aba "Análise PPP": o cliente envia o PPP, paga (boleto, PIX ou cartão) e recebe um parecer revisado por advogado. */
-export default function Ppp() {
+export default function Ppp({ embedded = false }: { embedded?: boolean }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const [data, setData] = useState<{ price: number; orders: Order[]; documents: PppDoc[]; special_work?: SpecialWork | null } | null>(null);
@@ -124,7 +124,7 @@ export default function Ppp() {
   return (
     <View style={styles.root} testID="ppp-screen">
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: spacing.md, paddingTop: insets.top + spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl }}
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: spacing.md, paddingTop: embedded ? spacing.md : insets.top + spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl }}
         refreshControl={<RefreshControl refreshing={busy === "load"} onRefresh={load} tintColor={colors.brandPrimary} />}>
         <Text style={styles.title}>Análise do PPP</Text>
         <Text style={styles.lead}>O PPP é o documento que a empresa entrega mostrando se você trabalhou com barulho, calor, produtos químicos ou outros riscos. Com ele, esse tempo pode valer mais para a sua aposentadoria.</Text>

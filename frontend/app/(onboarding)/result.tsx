@@ -75,6 +75,8 @@ export default function Result() {
             <Text style={styles.body}>{!isRetire ? "Você informou que já trabalhou ou contribuiu para o INSS. Anexe o seu CNIS (extrato do INSS) para conferirmos o seu tempo de contribuição." : triage?.eligible === false ? "Envie o seu CNIS (extrato do INSS) e veja a data provável em que você vai conseguir se aposentar. Se quiser, já deixa o pedido contratado para esse dia." : "Para calcular seu tempo de contribuição e a melhor regra de aposentadoria, envie o seu CNIS (extrato do INSS)."}</Text>
             <PrimaryButton testID="result-go-cnis" title="Enviar meu CNIS" onPress={() => router.push("/cnis")}
               icon={<MaterialCommunityIcons name="file-upload" size={26} color={colors.onBrandPrimary} />} />
+            <PrimaryButton testID="result-cnis-help" title="Não sei emitir este documento" variant="outline" onPress={() => router.push({ pathname: "/cnis", params: { apoio: "1" } })}
+              icon={<MaterialCommunityIcons name="help-circle" size={26} color={colors.brandPrimary} />} />
           </View>
         ) : null}
 

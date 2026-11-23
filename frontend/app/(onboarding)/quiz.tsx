@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as ImagePicker from "expo-image-picker";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { useRouter } from "expo-router";
+import { useConfig } from "@/src/utils/config";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { PlanChooser } from "@/src/components/PlanChooser";
@@ -31,9 +32,12 @@ export default function Quiz() {
   const [error, setError] = useState<string | null>(null);
   const [camDenied, setCamDenied] = useState(false);
   const [noLaudo, setNoLaudo] = useState(false);
+  const [noCnis, setNoCnis] = useState(false);
+  const cnisPrice = Number(useConfig()?.price_cnis_support ?? 100).toFixed(2).replace(".", ",");
   const router = useRouter();
   const isLaudo = step?.tipo === "foto" && (step.documento === "laudo" || /laudo|atestado/i.test(step.texto));
-  useEffect(() => { setNoLaudo(false); }, [step]);
+  const isCnis = step?.tipo === "foto" && !isLaudo && (step.documento === "cnis" || /cnis/i.test(step.texto));
+  useEffect(() => { setNoLaudo(false); setNoCnis(false); }, [step]);
   const start = useCallback(async () => {
     setError(null); setBusy("Preparando as perguntas...");
     try {
@@ -122,6 +126,21 @@ export default function Quiz() {
               ) : (
                 <PrimaryButton testID="quiz-no-laudo" title="Não tenho laudo médico!" variant="outline" onPress={() => setNoLaudo(true)}
                   icon={<MaterialCommunityIcons name="file-question" size={26} color={colors.brandPrimary} />} />
+              )
+            ) : null}
+            {isCnis ? (
+              noCnis ? (
+                <View style={styles.noLaudo} testID="quiz-no-cnis-info">
+                  <View style={styles.photoHead}><MaterialCommunityIcons name="account-tie" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>A nossa equipe emite o CNIS para você</Text></View>
+                  <Text style={styles.noLaudoT}>O CNIS é o extrato do INSS com todo o seu tempo de trabalho e contribuições. Se você não sabe emitir, nossa equipe entra no seu Meu INSS, emite e analisa o CNIS para você por R$ {cnisPrice} (boleto, cartão ou PIX).</Text>
+                  <ListenButton text={`Nossa equipe pode emitir o seu CNIS por ${cnisPrice} reais.`} testID="quiz-no-cnis-listen" />
+                  <PrimaryButton testID="quiz-no-cnis-order" title="Quero que a equipe emita meu CNIS" onPress={() => router.push({ pathname: "/cnis", params: { apoio: "1" } })}
+                    icon={<MaterialCommunityIcons name="file-document-check" size={26} color={colors.onBrandPrimary} />} />
+                  <PrimaryButton testID="quiz-no-cnis-continue" title="Continuar as perguntas" variant="outline" onPress={() => answer("sem_cnis")} />
+                </View>
+              ) : (
+                <PrimaryButton testID="quiz-no-cnis" title="Não sei emitir este documento" variant="outline" onPress={() => setNoCnis(true)}
+                  icon={<MaterialCommunityIcons name="help-circle" size={26} color={colors.brandPrimary} />} />
               )
             ) : null}
             <UnderstandTools key={step.texto} text={step.texto} helpStep={step.texto} testID="quiz-photo-understand" />

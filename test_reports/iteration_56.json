@@ -1,0 +1,39 @@
+{
+  "summary": "Backend 9/9 pytest passed with the real AI, run 4 times against the preview URL. Scenario A (illness): every run, the AI asked for a photo of the 'laudo' right after the first 'sim' to a doença/deficiência question (2-3 answers in total). After 'sem_laudo' the quiz continues normally. Scenario B (worked with carteira/contribution, 'não' to illness): the AI asked for a photo of the 'cnis' with instructions for Meu INSS > Extrato de Contribuição, after 5-6 answers. That is within the 6-answer limit but only just, because the AI first asks elimination questions (60+, pension, maternity) and only then asks for the CNIS. After 'sem_cnis' the quiz continues. POST /api/path-choice {path:'maternidade'} returns 200 and is saved; an invalid value returns 400. /api/termos, /api/privacidade, /api/conheca and /api/excluir-conta all return 200 with valid HTML, have no unreplaced {{placeholders}}, have no horizontal overflow at 375px, and every link between them works. The required texts are present. Frontend /cnis?apoio=1 with a fresh TEST_ user: FAILED. On the first tap of cnis-support with an empty form, cnis-support-error does render above the button, but the screen jumps back to the top of the cnis-help block, so the error (y=1734) and the button are off-screen. Later taps work (y=486, above the button at y=540).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/ai/quiz/* (QUIZ_PROMPT)", "issue": "In the CNIS scenario the AI asks for the CNIS only 3-4 questions after the user says they worked with carteira (after the 60+/pension/maternity questions), taking 5-6 answers in total. It works, but it is close to the limit. Optional: tell the prompt to ask for the CNIS right after a 'sim' about carteira/contribution."},
+      {"endpoint": "server.py:1775 (client summary)", "issue": "path_choice 'maternidade' is shown as 'continuar com a ajuda do app', because only 'sozinho' is handled. A cosmetic label issue."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "cnis.tsx support form (apoio=1)", "issue": "The first tap on cnis-support with the form empty does not show the error on screen. RCA: setErr also renders the generic cnis-error ABOVE cnis-help (line 239), because that condition is not gated. This changes cnis-help's layout y, which fires onLayout -> setHelpY -> the useEffect at line 59 (deps [apoio, helpY]) -> scrollTo(helpY). The view goes back to the top of the help block. Measured at 375x667: cnis-support-error at y=1734 and button at y=1788, both off-screen; the viewport shows the 'Nossa equipe emite o seu CNIS' heading and the gov warning. The same message is also shown twice (cnis-error at y=43, under the header, plus cnis-support-error). Later taps work because the height of cnis-error no longer changes. Fix: render line 239 only when the error does not belong to the support form, e.g. `err && !(showGov || status?.gov_saved)`. And/or make the auto-scroll run only once, using a ref flag. References: /app/frontend/app/cnis.tsx:59, 239, 265, 300", "testID": "cnis-support-error", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/api/conheca FAQ (375px)", "issues": ["In 'O Aposentei! é do governo?' and 'Meus dados ficam seguros?' the '+' icon wraps below the question text and overflows the card's bottom edge. Use flex-shrink:0 on the icon / a gap on the summary row."]},
+      {"screen": "/api/conheca footer", "issues": ["Links to Privacidade and Excluir conta, but not to Termos de Uso. Add it, so that all 3 legal pages link to each other."]},
+      {"screen": "adhesion.tsx vs PlanChooser/conheca", "issues": ["adhesion.tsx:64,74 still say 'Recurso no CRPS e ação na Justiça', while PlanChooser and /conheca use the new 'Junta de Recursos do INSS / Justiça Federal' wording. Optional: align the wording."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration56_quiz_docs_pages.py", "/app/backend/tests/iter56_ui_user.py", "/app/test_reports/pytest/pytest_iter56.xml"],
+  "action_items": [
+    "HIGH: cnis.tsx: stop the generic cnis-error (line 239) from rendering while the support form is open (showGov || gov_saved), and/or run the apoio=1 auto-scroll only once. This makes the first-tap validation error visible above the cnis-support button.",
+    "Optional: QUIZ_PROMPT: ask for the CNIS right after a 'sim' to carteira/contribution, not after the other elimination questions.",
+    "Optional: add a Termos de Uso link to the /api/conheca footer, fix the FAQ '+' icon wrapping, align the CRPS wording in adhesion.tsx, and handle the 'maternidade' label at server.py:1775.",
+    "Remember to republish: production still has the old pages (not tested, as instructed)."
+  ],
+  "critical_code_review_comments": [
+    "cnis.tsx: the onLayout-driven scroll effect re-fires on any layout change above cnis-help in apoio=1 mode. This is the root cause of the bug above.",
+    "_LANDING_TPL is cached in a module global: changes to landing_template.html need a backend restart. That is fine for deploys, but worth knowing."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration56_quiz_docs_pages.py", "/app/backend/tests/iter56_ui_user.py"],
+  "success_rate": {"backend": "100% (9/9)", "frontend": "Public pages 100%. /cnis?apoio=1 error-visibility check FAILED on the first tap."},
+  "seed_data_creation": "Created TEST_ users test_it56_<tag>@example.com (pytest, deleted by user_id in the fixture teardown, together with their quizzes/triages) and test_it56_ui@example.com plus tri_TEST56ui (deleted with 'python iter56_ui_user.py clean'). No remaining test_it56 users.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run 'python backend/tests/iter56_ui_user.py' to create a fresh UI user (password TEST_pass123), log in at /login, then open /cnis?apoio=1. Run it with 'clean' afterwards. To reproduce, check the bounding_box of cnis-support-error after the FIRST tap on an empty form. The real-AI quiz test takes about 40-100s; run it with -n0 -s to see the question log."
+}

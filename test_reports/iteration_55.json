@@ -1,0 +1,32 @@
+{
+  "summary": "Tested the 'Não sei emitir este documento' (CNIS) flow and the /plans steps + comparison table. Backend: 11/11 pytest passed (iter55 sem_cnis + iter54 regression). The answer 'sem_cnis' is accepted and saved with the label 'Não sei emitir o CNIS (foi oferecido o apoio da equipe para emitir)'. The test also covers 404 for an unknown quiz, 401 without auth, the config price_cnis_support and the /cnis/support status for a fresh user. Frontend (375x667, quiz mocked via page.route): the CNIS photo step shows quiz-no-cnis. Tapping it shows quiz-no-cnis-info with R$ 100,00. quiz-no-cnis-continue sends {answer:'sem_cnis'}. quiz-no-cnis-order opens /cnis?apoio=1 with cnis-help highlighted (3px border), the title 'Nossa equipe emite o seu CNIS' and cnis-gov-form open, scrolled into view. On the laudo step quiz-no-laudo shows while quiz-no-cnis and quiz-skip-photo are hidden. On the RG step only quiz-skip-photo shows. On /result, result-cnis-help opens /cnis?apoio=1 with the form open. Plain /cnis keeps the default title and no form. /plans: plan-steps-app has 4 steps, plan-steps-lawyer has 6, plan-compare has 9 rows with the correct check/cross marks and the 'Apoio do App / Apoio Jurídico' header, and there is no horizontal overflow. plan-choose-app opens plan-form-app, its validation works and the accordion switches to lawyer. All requested features work. One UX issue was found in the CNIS support form error placement.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/path-choice", "issue": "Accepts only sozinho|app|advogado. The frontend sends 'maternidade' (PlanChooser.go and PaidPlans.path for the maternity plan), which gets a 400 that is silently swallowed, so the maternity path choice is never recorded. Reference: server.py:2527, PlanChooser.tsx:56,127. This is a pre-existing issue."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "cnis.tsx support form (apoio=1)", "issue": "The validation error (cnis-error, e.g. 'Digite o CPF e a senha do Meu INSS') is rendered ABOVE the cnis-help block. After tapping cnis-support at the bottom of the ~1700px form, the error sits ~1150px above the viewport (measured top=-1151, button top=540 at 375x667), so the user sees no feedback. This matters more now because 'Não sei emitir' sends users straight to this form. Fix: render the error inside cnis-help right above the cnis-support button, or scroll to it. Reference: /app/frontend/app/cnis.tsx:239,300", "testID": "cnis-error", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration55_sem_cnis.py", "/app/backend/tests/iter55_ui_user.py", "/app/test_reports/pytest/pytest_iter55.xml"],
+  "action_items": [
+    "Move or duplicate the cnis-error message next to the cnis-support button inside the cnis-help block (cnis.tsx), so CPF/senha/2FA/consent validation errors are visible on mobile.",
+    "Optional: accept 'maternidade' in POST /api/path-choice (server.py:2527), or send a valid value from PlanChooser."
+  ],
+  "critical_code_review_comments": [
+    "cnis.tsx: the auto-scroll effect depends on helpY, so any layout change above cnis-help in apoio=1 mode (error text, status load) re-scrolls to the top of the help block. That is acceptable, but together with the error placement it hides feedback.",
+    "teste@inssfacil.com already has gov_saved=true and a paid CNIS support order, so /cnis?apoio=1 for this user shows only the 'pago' status and no cnis-gov-form. This is expected and data-driven. A fresh TEST_ user was used to verify the form."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration55_sem_cnis.py", "/app/backend/tests/iter55_ui_user.py"],
+  "success_rate": {"backend": "100%", "frontend": "100% of requested checks (1 UX issue found)"},
+  "seed_data_creation": "Created TEST_ user test_it55_ui@example.com (+ triage tri_TEST55ui) for the UI checks and test_it55_<tag>@example.com for pytest. Both were deleted afterwards by user_id. No plans or CNIS payments were created.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Mock the quiz with page.route on **/api/ai/quiz/start and **/api/ai/quiz/*/answer. Use a fresh TEST_ user (python backend/tests/iter55_ui_user.py creates one, already private-acked and with a retirement triage; run it with 'clean' to delete) to see cnis-gov-form and plan-form-app. The teste user has an adhesion plus gov creds plus a paid CNIS order. URL env key is EXPO_PUBLIC_BACKEND_URL."
+}
