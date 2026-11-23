@@ -5678,7 +5678,7 @@ def _delete_page(msg: str = "", ok: bool = False):
     return _page("Excluir conta — Aposentei!", f"""<style>{_WEB_FORM_CSS}</style><div class='w'><h1>Excluir minha conta</h1>
 <div class='card'><p><b>Como funciona:</b> o acesso é encerrado na hora e o login do Meu INSS é apagado. A equipe valida o pedido em até 7 dias; sem pendências (pagamentos ou processos em andamento), a conta e os dados são apagados e você recebe um e-mail com o resultado. Guardamos apenas o que a lei obriga (por exemplo, dados fiscais).</p>
 <p>Também é possível excluir pelo app: <b>Perfil &gt; Excluir minha conta</b>.</p></div>{body}
-<p class='muted'><a href='/api/privacidade'>Política de Privacidade</a></p></div>""")
+<p class='muted'><a href='/api/termos'>Termos de Uso</a> · <a href='/api/privacidade'>Política de Privacidade</a> · <a href='/api/conheca'>Conheça o Aposentei!</a></p></div>""")
 
 
 @api.get("/excluir-conta")
@@ -6495,7 +6495,8 @@ async def admin_doctor_update(doctor_id: str, body: DoctorPatch, admin=Depends(r
 async def laudo_offer(user=Depends(get_user)):
     """Oferta para quem precisa de laudo: primeiro os médicos cadastrados; sem médicos, os parceiros indicados."""
     await _laudo_expire_once(user["user_id"])
-    doctors = [_doctor_public(d) async for d in db.doctors.find({"active": True}, {"_id": 0}).sort("name", ASCENDING)]
+    ok_users = {u["user_id"] async for u in db.users.find({"role": "doctor", "telemed_term_at": {"$ne": None}}, {"_id": 0, "user_id": 1})}
+    doctors = [_doctor_public(d) async for d in db.doctors.find({"active": True}, {"_id": 0}).sort("name", ASCENDING) if d.get("user_id") in ok_users]
     has_laudo = bool(await db.documents.find_one({"user_id": user["user_id"], "kind": {"$in": ["laudo", "atestado"]}}, {"_id": 1}))
     orders = await db.laudo_orders.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(10)
     return {"doctors": doctors, "price": LAUDO_PRICE, "partners": [] if doctors else LAUDO_PARTNERS, "disclaimer": LAUDO_DISCLAIMER,

@@ -1,0 +1,40 @@
+{
+  "summary": "General smoke/regression review on the PREVIEW. Backend: 16/16 pytest passed (tests/test_iteration57_smoke_review.py). Covered: login, wrong login, forgot; seeded doctor (term accepted, availability, orders); new TEST_ doctor gate (PUT /doctor/availability returns 403 termo_telemedicina_pendente before accepting, 200 after); admin doctors, lawyer-payouts, split-report and clients; role guards; public pages return 200 with no {{placeholders}} and their links work. Frontend at 375x667, about 95% passing. Logged out, the app opens on /signup. Login error shows. Forgot reaches forgot-sent. Client tab bar has exactly Início, PPP e CNIS, Consulta, Perfil. The analises-seg-ppp and analises-seg-cnis switches load both analyses without errors. The Consulta tab shows the 'Consulta médica' header with no Voltar, and laudo-doctor-disclaimer contains both 'apenas agenda a consulta' and 'Resolução CFM nº 2.314/2022'. home-medical opens /medico. A new TEST_ user signing up through the UI sees home-plan-banner and home-plan-paylater. /plans shows plan-steps-app, plan-steps-lawyer and plan-compare with no horizontal overflow. Admin tabs Médicos, Advogados (with 'Repasses aos advogados') and Financeiro (with split-report) load. A TEST_ doctor created at /admin/doctors through the UI sees doctor-term on first login; doctor-term-accept is aria-disabled until doctor-term-check is ticked, then the agenda appears. Seeded doctor medico@aposentei.com goes straight to the agenda. Public pages at 375px: no overflow, FAQ '+' does not overlap the text, links work. The /api/excluir-conta web flow works: it asks for the confirmation box, rejects a wrong password and accepts a correct one (tested only on my TEST_ user). No console errors on any main screen, apart from the expected 401 from auth/me while logged out. One bug: the 'Voltar' (header-back) button on /doctor does nothing.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/admin/doctors", "issue": "There is no DELETE endpoint. Doctors can only be deactivated, so test or wrong doctors stay in the DB."},
+      {"endpoint": "/api/laudo/offer", "issue": "A doctor who has not accepted the telemedicine term is still listed to clients (filter is only active=true). There are no slots without availability, but the listing is confusing. Consider also filtering on telemed_term_at."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "DoctorScreen header", "issue": "The 'Voltar' button on the doctor's root screen /doctor has no effect. ScreenHeader's back falls back to router.replace('/(tabs)') and the role guard sends the doctor straight back to /doctor. Pass noBack to ScreenHeader in app/doctor.tsx:58.", "testID": "header-back", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Admin > Financeiro", "issues": ["The FinancePanel totals ('Total cobrado R$ 0,00', 'Recebido R$ 0,00') sit directly above split-report ('Entrou R$ 2.105,00'). They cover different scopes (only success-fee boletos vs all revenue), so the screen looks contradictory. Rename the boxes to something like 'Boletos do êxito' or add a caption."]},
+      {"screen": "PPP e CNIS tab (PPP)", "issues": ["The headings repeat: the tab title 'Análise do PPP e do CNIS', the 'Análise PPP' segment and then another 'Análise do PPP' heading. Consider hiding the inner title when embedded."]},
+      {"screen": "/api/excluir-conta", "issues": ["Links only to /api/privacidade. The other pages link to all three; add Termos and Conheça for consistency."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration57_smoke_review.py", "/app/test_reports/pytest/pytest_iter57.xml"],
+  "action_items": [
+    "app/doctor.tsx:58: change to <ScreenHeader title=\"Minhas consultas\" noBack /> so the doctor does not see a Voltar button that does nothing.",
+    "Optional: in /api/laudo/offer, hide doctors with no telemed_term_at.",
+    "Optional: add DELETE /api/admin/doctors/{id}, or document that deactivating is the only way to remove a doctor.",
+    "Optional: clarify the Financeiro totals labels against split-report."
+  ],
+  "critical_code_review_comments": [
+    "backend/server.py is 6994 lines, far above the 700-line guideline. Split it into routers (auth, doctor/laudo, admin, finance, public pages).",
+    "doctor.tsx:30: a failure on /doctor/terms is swallowed (catch(() => {})). The doctor then sees neither the term nor the agenda, and no error. Set err there.",
+    "No deprecated Expo packages (expo-av, expo-barcode-scanner, expo-background-fetch) and no SafeAreaView from react-native were found."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration57_smoke_review.py"],
+  "success_rate": {"backend": "100% (16/16)", "frontend": "~95% (1 low-priority dead Voltar button on /doctor)"},
+  "seed_data_creation": "Created and then deleted by id: TEST_ user test_it57_ui@example.com (signed up through the UI, then deleted through the /api/excluir-conta web flow and a DB cleanup), TEST_ doctors created by pytest (cleaned up in the test's finally block), and TEST_ doctor test_dr57@example.com (created through the admin UI, then deleted). No seeded or real data was changed. medico@aposentei.com was only read.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Expo web keeps stacked screens in the DOM, so use '[data-testid=\"x\"]:visible' selectors. analysis-bubble is animated, so click it with force=True and skip scroll_into_view_if_needed. The private-ack modal for new users needs two checkboxes, private-ack-check and private-ack-terms, then private-ack-confirm. Public HTML pages contain '}}' in their CSS, so check for placeholders with the regex \\{\\{\\s*[\\w.]+\\s*\\}\\}. There is no API to delete a doctor; clean up through db.doctors and db.users by id."
+}

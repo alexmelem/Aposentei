@@ -126,7 +126,7 @@ export default function Ppp({ embedded = false }: { embedded?: boolean }) {
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: spacing.md, paddingTop: embedded ? spacing.md : insets.top + spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl }}
         refreshControl={<RefreshControl refreshing={busy === "load"} onRefresh={load} tintColor={colors.brandPrimary} />}>
-        <Text style={styles.title}>Análise do PPP</Text>
+        {embedded ? null : <Text style={styles.title}>Análise do PPP</Text>}
         <Text style={styles.lead}>O PPP é o documento que a empresa entrega mostrando se você trabalhou com barulho, calor, produtos químicos ou outros riscos. Com ele, esse tempo pode valer mais para a sua aposentadoria.</Text>
 
         <Pressable testID="ppp-guide-toggle" onPress={() => setGuide(!guide)} style={styles.guideHead} accessibilityRole="button" accessibilityState={{ expanded: guide }}>

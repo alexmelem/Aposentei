@@ -27,7 +27,7 @@ export default function DoctorScreen() {
   const [term, setTerm] = useState<{ text: string; accepted_at?: string | null } | null>(null);
   const [termOk, setTermOk] = useState(false);
   const load = useCallback(async () => { try { setOrders((await api<Order[]>("/doctor/orders")).filter((o) => !["expirado", "aguardando_pagamento"].includes(o.status))); } catch { setErr("Não foi possível carregar."); } }, []);
-  useFocusEffect(useCallback(() => { load(); api<any>("/doctor/terms").then(setTerm).catch(() => {}); }, [load]));
+  useFocusEffect(useCallback(() => { load(); api<any>("/doctor/terms").then(setTerm).catch(() => setErr("Não foi possível carregar o termo de telemedicina. Puxe a tela para baixo para tentar de novo.")); }, [load]));
   const acceptTerm = async () => {
     try { await api("/doctor/terms/accept", { method: "POST" }); setTerm((t) => (t ? { ...t, accepted_at: new Date().toISOString() } : t)); }
     catch { setErr("Não foi possível registrar o aceite. Tente de novo."); }
@@ -55,7 +55,7 @@ export default function DoctorScreen() {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Minhas consultas" />
+      <ScreenHeader title="Minhas consultas" noBack />
       <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="doctor-screen">
         {!orders ? <ActivityIndicator size="large" color={colors.brandPrimary} /> : orders.length === 0 ? <Text style={styles.t} testID="doctor-empty">Nenhuma consulta por enquanto.</Text> : orders.map((o) => (
           <View key={o.order_id} style={styles.card} testID={`doctor-order-${o.order_id}`}>
