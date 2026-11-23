@@ -2820,19 +2820,24 @@ async def landing_page(req: Request):
     base = _public_base(req)
     ua = (req.headers.get("user-agent") or "").lower()
     play, ios = cfg.get("play_store_url") or "", cfg.get("app_store_url") or ""
-    web = f"{base}/"
-    # Selos das lojas sempre visíveis: enquanto o link da loja não for cadastrado no painel, levam ao app pelo navegador.
-    badges = [("android", play or web, _GPLAY_SVG, "DISPONÍVEL NO", "Google Play"), ("ios", ios or web, _APPLE_SVG, "BAIXAR NA", "App Store")]
-    if "iphone" in ua or "ipad" in ua:
+    wa = re.sub(r"\D", "", cfg.get("whatsapp_number") or "5591988065060")
+    from urllib.parse import quote as _q
+    wa_go = f"https://wa.me/{wa}?text=" + _q("Olá! Quero fazer minha análise grátis no Aposentei!.")
+    # O app publicado roda nas lojas (não há versão web no endereço do servidor): o botão leva à loja do aparelho;
+    # sem link de loja cadastrado no painel, leva ao WhatsApp da equipe para começar a análise.
+    is_ios = "iphone" in ua or "ipad" in ua
+    web = (ios if is_ios else play) or wa_go
+    badges = [(k, u, svg, a, b) for k, u, svg, a, b in
+              [("android", play, _GPLAY_SVG, "DISPONÍVEL NO", "Google Play"), ("ios", ios, _APPLE_SVG, "BAIXAR NA", "App Store")] if u]
+    if is_ios:
         badges.reverse()
-    store = "<div class='stores'>" + "".join(
-        f"<a class='store' href='{_esc(u)}' data-store='{k}'>{svg}<span><small>{a}</small>{b}</span></a>" for k, u, svg, a, b in badges) + "</div>"
-    btns = [(f"<a class='btn p' href='{web}'>Fazer minha análise grátis</a>{store}", f"<a class='btn p' href='{web}'>Fazer minha análise grátis</a>{store}")]
+    store = ("<div class='stores'>" + "".join(
+        f"<a class='store' href='{_esc(u)}' data-store='{k}'>{svg}<span><small>{a}</small>{b}</span></a>" for k, u, svg, a, b in badges) + "</div>") if badges else ""
+    tgt = "" if web.startswith(base) else " target='_blank' rel='noopener'"
+    btns = [(f"<a class='btn p' href='{_esc(web)}'{tgt}>Fazer minha análise grátis</a>{store}", f"<a class='btn p' href='{_esc(web)}'{tgt}>Fazer minha análise grátis</a>{store}")]
     ref = re.sub(r"[^A-Z0-9]", "", (req.query_params.get("ref") or "").upper())[:8]
     ref_html = (f"<div class='ref'>🎁 Você foi indicado! Ao criar a conta, use o código <b>{ref}</b> e ganhe desconto.</div>" if ref else "")
-    wa = re.sub(r"\D", "", cfg.get("whatsapp_number") or "5591988065060")
     wa_label = f"({wa[2:4]}) {wa[4:9]}-{wa[9:]}" if len(wa) == 13 else wa
-    from urllib.parse import quote as _q
     wa_url = f"https://wa.me/{wa}?text=" + _q("Olá! Vi a página do Aposentei! e quero saber se tenho direito a um benefício.")
     global _LANDING_TPL
     if _LANDING_TPL is None:
