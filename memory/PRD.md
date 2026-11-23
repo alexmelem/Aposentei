@@ -271,3 +271,7 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Consulta médica: cancelar/remarcar (cliente até 2 dias úteis antes; médico e equipe a qualquer momento), estorno Asaas, apaga evento no Google, avisos e lembrete 1 dia antes
 - Repasse ao médico definido pelo admin (por médico e por consulta)
 - Aba Médicos no painel; advogados com valor por reunião, % sobre cada boleto pago e PIX; tela Repasses aos advogados (PIX Asaas com 2 toques; status verificar em falha de rede)
+
+## Iteração 51-52
+- Tela inicial deslogada = criar conta (link "Já tem conta? Entrar"); login com "Esqueci minha senha" (código de 6 números por e-mail, 15 min, máx 3 pedidos/15 min, 5 tentativas; tokens antigos invalidados)
+- Aba "Médico" no app do cliente, card na home e cartão de consulta médica na análise/resultado para benefícios por incapacidade/BPC

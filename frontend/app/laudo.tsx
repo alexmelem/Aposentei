@@ -19,7 +19,7 @@ const STATUS: Record<string, string> = {
 };
 
 /** Laudo médico: enviar o laudo, ou conseguir um (médico cadastrado por R$ 150,00, ou parceiros indicados). */
-export default function LaudoScreen() {
+export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const [offer, setOffer] = useState<Offer | null>(null);
@@ -77,7 +77,7 @@ export default function LaudoScreen() {
   const open = offer?.orders.find((o) => ["aguardando_pagamento", "pago", "agendado"].includes(o.status));
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Laudo médico" />
+      <ScreenHeader title={inTab ? "Área médica" : "Laudo médico"} noBack={inTab} />
       <ScrollView ref={scrollRef} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} testID="laudo-screen">
         {!offer ? <ActivityIndicator size="large" color={colors.brandPrimary} /> : (
           <>

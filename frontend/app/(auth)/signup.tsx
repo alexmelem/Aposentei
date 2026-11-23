@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { PrivacyLink } from "@/src/components/AiNotice";
+import { OfficialNotice } from "@/src/components/OfficialNotice";
+import { SocialLogin } from "@/src/components/SocialLogin";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -22,6 +24,7 @@ export default function SignupScreen() {
   const [refCode, setRefCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const onSocialError = useCallback((m: string | null) => setError(m), []);
 
   const submit = async () => {
     setError(null);
@@ -42,13 +45,9 @@ export default function SignupScreen() {
   return (
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.root}>
       <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
-        <Pressable onPress={() => router.back()} style={styles.back} testID="signup-back">
-          <MaterialCommunityIcons name="arrow-left" size={28} color={colors.onSurface} />
-          <Text style={styles.backText}>Voltar</Text>
-        </Pressable>
-        <View style={styles.logoWrap}><Logo size={72} /></View>
+        <View style={styles.logoWrap}><Logo size={80} /></View>
         <Text style={styles.heading}>Criar sua conta</Text>
-        <Text style={styles.sub}>É rápido. Vamos cuidar do seu pedido com você.</Text>
+        <Text style={styles.sub}>É rápido. Vamos cuidar do seu pedido no INSS com você.</Text>
         <View style={styles.field}><Text style={styles.label}>Seu nome</Text>
           <TextInput testID="signup-name" style={styles.input} value={name} onChangeText={setName} placeholder="Como quer ser chamado" placeholderTextColor={colors.muted} /></View>
         <View style={styles.field}><Text style={styles.label}>E-mail</Text>
@@ -59,6 +58,15 @@ export default function SignupScreen() {
         <TextInput testID="signup-referral" style={styles.input} value={refCode} onChangeText={(v) => setRefCode(v.toUpperCase())} autoCapitalize="characters" placeholder="Código de indicação (opcional)" placeholderTextColor={colors.muted} />
         <PrimaryButton testID="signup-submit" title="Criar conta" onPress={submit} loading={loading} />
         <PrivacyLink testID="signup-privacy" prefix="Ao criar a conta, você concorda com os " />
+        <Pressable testID="go-login" onPress={() => router.replace("/(auth)/login")} style={styles.loginLink}>
+          <Text style={styles.loginText}>Já tem conta? <Text style={styles.loginBold}>Entrar</Text></Text>
+        </Pressable>
+        <SocialLogin onError={onSocialError} />
+        <OfficialNotice testID="signup-official-notice" />
+        <Pressable testID="go-admin-login" onPress={() => router.push("/(auth)/admin-login")} style={styles.adminLink}>
+          <MaterialCommunityIcons name="shield-lock" size={20} color={colors.muted} />
+          <Text style={styles.adminText}>Acesso da equipe</Text>
+        </Pressable>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -76,4 +84,9 @@ const styles = StyleSheet.create({
   label: { fontSize: fontSize.base, fontWeight: "600", color: colors.onSurface },
   input: { backgroundColor: colors.surfaceSecondary, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, minHeight: 60, paddingHorizontal: spacing.md, fontSize: fontSize.lg, color: colors.onSurface },
   error: { fontSize: fontSize.base, color: colors.error, textAlign: "center", fontWeight: "600" },
+  loginLink: { minHeight: 56, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", padding: spacing.sm },
+  loginText: { fontSize: fontSize.lg, color: colors.onSurface },
+  loginBold: { color: colors.brandPrimary, fontWeight: "800" },
+  adminLink: { flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", minHeight: 48 },
+  adminText: { fontSize: fontSize.sm, color: colors.muted, fontWeight: "600", textDecorationLine: "underline" },
 });

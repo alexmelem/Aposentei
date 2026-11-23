@@ -351,6 +351,9 @@ async def get_user(req: Request) -> dict:
             user = await db.users.find_one({"user_id": user_id}, {"_id": 0})
             if user and user.get("deletion_requested_at"):
                 raise HTTPException(status_code=401, detail="invalid_token")
+            pr = (user or {}).get("password_reset_at")
+            if pr and int(payload.get("iat") or 0) < int((pr if pr.tzinfo else pr.replace(tzinfo=timezone.utc)).timestamp()):
+                raise HTTPException(status_code=401, detail="invalid_token")  # senha trocada: tokens antigos param de valer
             if user:
                 return user
     except HTTPException:
@@ -405,6 +408,57 @@ async def signup(body: SignupIn):
     token = make_jwt(user_id)
     user_out = {k: v for k, v in user.items() if k != "password_hash"}
     return {"session_token": token, "user": UserOut(**user_out)}
+
+
+class ForgotIn(BaseModel):
+    email: EmailStr
+
+
+class ResetIn(BaseModel):
+    email: EmailStr
+    code: str
+    password: str = Field(min_length=6, max_length=200)
+
+
+@api.post("/auth/forgot")
+async def auth_forgot(body: ForgotIn):
+    """Esqueci a senha: manda um código de 6 números por e-mail (vale 15 minutos). Responde igual exista ou não a conta."""
+    email = body.email.lower()
+    u = await db.users.find_one({"email": email, "deletion_requested_at": None}, {"_id": 0, "user_id": 1, "name": 1, "is_demo": 1, "role": 1})
+    ok = {"ok": True}
+    if not u or u.get("is_demo") or u.get("role") == "admin":
+        return ok
+    since = now_utc() - timedelta(minutes=15)
+    if await db.password_resets.count_documents({"email": email, "created_at": {"$gt": since}}) >= 3:
+        return ok  # limite de pedidos: não revela nada
+    code = f"{pysecrets.randbelow(1_000_000):06d}"
+    await db.password_resets.insert_one({"email": email, "user_id": u["user_id"], "code_hash": hash_password(code), "attempts": 0, "used": False,
+                                         "created_at": now_utc(), "expires_at": now_utc() + timedelta(minutes=15)})
+    with suppress(Exception):
+        await send_email(to=email, subject="Seu código para criar uma nova senha — Aposentei!", force=True,
+                         html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Use este código no app Aposentei! para criar uma nova senha:</p>"
+                              f"<p style='font-size:32px;font-weight:bold;letter-spacing:6px'>{code}</p><p>O código vale por 15 minutos. "
+                              f"Se não foi você que pediu, ignore este e-mail: sua senha continua a mesma.</p>"
+                              f"<p style='font-size:12px;color:#888'>Enviado pelo Aposentei!. Nunca pedimos a sua senha por e-mail.</p>")
+    return ok
+
+
+@api.post("/auth/reset")
+async def auth_reset(body: ResetIn):
+    email = body.email.lower()
+    r = await db.password_resets.find_one({"email": email, "used": False, "expires_at": {"$gt": now_utc()}}, {"_id": 1, "code_hash": 1, "attempts": 1, "user_id": 1},
+                                          sort=[("created_at", DESCENDING)])
+    if not r or r.get("attempts", 0) >= 5:
+        raise HTTPException(status_code=400, detail="codigo_invalido")
+    if not verify_password(body.code.strip(), r["code_hash"]):
+        await db.password_resets.update_one({"_id": r["_id"]}, {"$inc": {"attempts": 1}})
+        raise HTTPException(status_code=400, detail="codigo_invalido")
+    claimed = await db.password_resets.update_one({"_id": r["_id"], "used": False}, {"$set": {"used": True, "used_at": now_utc()}})
+    if not claimed.modified_count:
+        raise HTTPException(status_code=400, detail="codigo_invalido")
+    await db.users.update_one({"user_id": r["user_id"]}, {"$set": {"password_hash": hash_password(body.password), "password_reset_at": now_utc()}})
+    await db.user_sessions.delete_many({"user_id": r["user_id"]})  # sai de todos os aparelhos
+    return {"ok": True}
 
 
 @api.post("/auth/login", response_model=AuthOut)
@@ -6775,6 +6829,7 @@ INDEXES: dict[str, list[IndexModel]] = {
     "rescissions": [IndexModel([("user_id", ASCENDING)], name="rescission_user", unique=True)],
     "invoices": [IndexModel([("payment_id", ASCENDING)], name="invoice_payment", unique=True)],
     "lawyer_payouts": [IndexModel([("kind", ASCENDING), ("ref", ASCENDING)], name="payout_ref", unique=True)],
+    "password_resets": [IndexModel([("email", ASCENDING), ("created_at", DESCENDING)], name="reset_email")],
     "web_delete_attempts": [IndexModel([("at", ASCENDING)], name="attempt_ttl", expireAfterSeconds=3600)],
     "referrals": [IndexModel([("friend_id", ASCENDING)], name="referral_friend", unique=True)],
     "users": [

@@ -1,0 +1,38 @@
+{
+  "summary": "Iteration 52. Backend: 16/16 tests pass (3 new tests in test_iteration52_reset_invalidates_jwt.py plus 13 regression tests from iter51). After POST /api/auth/reset, both old JWTs (the one from signup and the one from login) get 401 invalid_token on /api/auth/me. The old password gets 401 at login, and the token from logging in with the new password works, including right after the reset. Frontend at 375x667, all passing: (1) /forgot: the email comes prefilled from the query param and the forgot-sent step shows. Typing '12ab34567' gives '123456'. A wrong code shows forgot-error. The correct code (inserted in Mongo) shows forgot-done, and forgot-go-login opens /login. Logging in with the new password works. In the DB the reset record ends with attempts=1 and used=True. (2) teste@: the tab bar shows Início, Análise PPP, Médico (/medico), Perfil. The Médico tab has the title 'Área médica' and no header-back. The home-medical card opens /medico. (3) /analysis shows analysis-medical, and analysis-medical-go ('Agendar consulta médica') opens /medico. Checked for teste@ (Aposentadoria por Invalidez) and revisao@ (auxílio-doença). /result shows result-medical for both accounts, and its button also opens /medico. (4) Regression: /laudo has a Voltar button and the title 'Laudo médico', with no tab bar. Voltar goes to home. Logging out lands on /signup, and UI signup creates the account and opens home with the PrivateAppAck modal. All TEST_ users and password_resets records were cleaned up. No deprecated Expo packages were checked or found in the files reviewed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "get_user (server.py ~L355)", "issue": "Tokens are invalidated by comparing int(iat) < int(password_reset_at.timestamp()), both in whole seconds. A JWT issued in the same second as the reset, but before it, stays valid. The edge-case test passed only because of the timing between calls. Possible fixes: put milliseconds in a custom claim, or use a token_version/pwd_epoch counter stored on the user and in the JWT."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "(auth)/forgot", "issues": ["forgot-resend gives no feedback (no info text). The backend rate limit (3 requests per 15 min) also fails silently, so the user cannot tell whether a new code was sent."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration52_reset_invalidates_jwt.py",
+    "/app/backend/tests/test_iteration51_forgot_reset_password.py",
+    "/app/backend/tests/ui_setup_iter52.py",
+    "/app/test_reports/pytest/pytest_iter52.xml"
+  ],
+  "action_items": [
+    "Optional: make JWT invalidation after a reset precise to under a second (token_version or a millisecond claim), so a token issued in the same second as the reset also stops working.",
+    "Optional: show a short confirmation after forgot-resend, e.g. 'Enviamos um novo código'."
+  ],
+  "critical_code_review_comments": [
+    "auth_reset claims the code atomically (update where used=False), sets password_reset_at and deletes user_sessions. This is correct.",
+    "MedicalCard is a single shared component used by analysis and result. MEDICAL_BENEFITS covers auxilio_doenca, auxilio_acidente, aposentadoria_invalidez, bpc and aposentadoria_pcd.",
+    "medico.tsx reuses LaudoScreen with inTab, and ScreenHeader noBack hides header-back. This is DRY."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration52_reset_invalidates_jwt.py", "/app/backend/tests/ui_setup_iter52.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Created TEST_ users test_ui52_*@example.com and test_*@example.com, plus password_resets records with a known bcrypt code. All were deleted by id or email afterwards. Note: the ui_setup_iter52.py script runs its setup/cleanup on import, so run it only as a CLI.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Logging in on web shows the PrivateAppAck modal (private-ack-check, private-ack-terms, private-ack-confirm) for new users. teste@ and revisao@ did not show it. /result streams the AI analysis; result-medical renders from /api/triage/latest. Logged-out / redirects to /signup."
+}

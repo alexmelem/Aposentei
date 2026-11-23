@@ -6,6 +6,7 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { ListenButton } from "@/src/components/ListenButton";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { MedicalCard, MEDICAL_BENEFITS } from "@/src/components/MedicalCard";
 import { PlanChooser } from "@/src/components/PlanChooser";
 import { AskBox } from "@/src/components/AskBox";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
@@ -76,6 +77,8 @@ export default function Result() {
               icon={<MaterialCommunityIcons name="file-upload" size={26} color={colors.onBrandPrimary} />} />
           </View>
         ) : null}
+
+        {MEDICAL_BENEFITS.includes(String(triage?.recommended_benefit || "")) ? <MedicalCard testID="result-medical" /> : null}
 
         <PlanChooser />
       </ScrollView>

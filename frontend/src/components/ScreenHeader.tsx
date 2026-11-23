@@ -5,17 +5,19 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { colors, fontSize, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
 
-export function ScreenHeader({ title, onBack }: { title: string; onBack?: () => void }) {
+export function ScreenHeader({ title, onBack, noBack = false }: { title: string; onBack?: () => void; noBack?: boolean }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { user } = useAuth();
   const back = onBack || (() => (router.canGoBack() ? router.back() : router.replace(user?.role === "admin" ? "/admin" : "/(tabs)")));
   return (
     <View style={[styles.wrap, { paddingTop: insets.top + spacing.xs }]}>
-      <Pressable testID="header-back" onPress={back} style={styles.back} hitSlop={10}>
-        <MaterialCommunityIcons name="arrow-left" size={30} color={colors.onSurface} />
-        <Text style={styles.backText}>Voltar</Text>
-      </Pressable>
+      {noBack ? null : (
+        <Pressable testID="header-back" onPress={back} style={styles.back} hitSlop={10}>
+          <MaterialCommunityIcons name="arrow-left" size={30} color={colors.onSurface} />
+          <Text style={styles.backText}>Voltar</Text>
+        </Pressable>
+      )}
       <Text style={styles.title} numberOfLines={2}>{title}</Text>
     </View>
   );

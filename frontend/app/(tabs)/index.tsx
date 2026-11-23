@@ -126,6 +126,10 @@ export default function Home() {
             onPress={() => router.push("/testimonial")} />
         ) : null}
 
+        <ActionCard testID="home-medical" icon="stethoscope" color={colors.brandPrimary}
+          title="Consulta médica e laudo" subtitle="Envie seu laudo ou agende consulta com médico parceiro"
+          onPress={() => router.push("/(tabs)/medico")} />
+
         <Pressable testID="home-voice-ask" style={styles.heroCard} onPress={() => router.push("/voice")}>
           <View style={styles.heroIcon}><MaterialCommunityIcons name="microphone" size={40} color={colors.onBrandPrimary} /></View>
           <View style={{ flex: 1 }}>

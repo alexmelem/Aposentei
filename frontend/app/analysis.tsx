@@ -6,6 +6,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { MedicalCard, MEDICAL_BENEFITS } from "@/src/components/MedicalCard";
 import { ListenButton } from "@/src/components/ListenButton";
 import { PlanChooser } from "@/src/components/PlanChooser";
 import { planName } from "@/src/utils/config";
@@ -57,6 +58,8 @@ export default function Analysis() {
                 <ReportAnswer screen="Minha análise" content={last.ai_explanation} testID="analysis-report" />
               </View>
             ) : null}
+
+            {MEDICAL_BENEFITS.includes(last.recommended_benefit) ? <MedicalCard testID="analysis-medical" /> : null}
 
             {adh ? (
               <View style={styles.card} testID="analysis-plan">
