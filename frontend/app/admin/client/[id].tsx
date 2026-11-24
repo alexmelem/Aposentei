@@ -12,6 +12,7 @@ import { useConfig } from "@/src/utils/config";
 import { uploadForm } from "@/src/utils/upload";
 import * as DocumentPicker from "expo-document-picker";
 import { waDigits, waLink } from "@/src/utils/whatsapp";
+import { BpcFamilyResult } from "@/src/components/BpcFamilyResult";
 
 /** Mensagem simples (frases curtas) pedindo os documentos que o advogado requisitou e ainda não chegaram. */
 const reqMessage = (name: string | undefined, r: any) => {
@@ -182,6 +183,13 @@ export default function AdminClient() {
           </View>
 
           <View style={styles.card}><Text style={styles.h}>Resumo</Text><Text style={styles.line} selectable>{d.summary}</Text></View>
+
+          {d.bpc_family ? (
+            <View style={styles.card} testID="admin-bpc-family">
+              <Text style={styles.h}>Grupo familiar (BPC)</Text>
+              <BpcFamilyResult calc={d.bpc_family} team />
+            </View>
+          ) : null}
 
           <View style={styles.card}>
             <Text style={styles.h}>Andamento do processo (avisa o cliente)</Text>

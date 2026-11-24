@@ -2511,7 +2511,7 @@ QUIZ_PROMPT = (
     "peça a foto do laudo médico (documento \"laudo\"). Nunca peça carteira de trabalho e CNIS na mesma pergunta: são documentos diferentes (peça um de cada vez e explique como obter). Peça no máximo 3 fotos. Depois de no máximo 10 perguntas, dê o resultado.\n"
     "Responda SOMENTE com JSON válido, sem markdown, em um destes formatos:\n"
     '{"tipo":"pergunta","texto":"...","ajuda":"explicação curta opcional"}\n'
-    '{"tipo":"foto","texto":"Tire uma foto do seu ...","documento":"laudo|rg|cpf|ctps|cnis|comprovante|outros"}\n'
+    '{"tipo":"foto","texto":"Tire uma foto do seu ...","documento":"laudo|cat|rg|cpf|ctps|cnis|comprovante|outros"}\n'
     '{"tipo":"resultado","benefit_key":"...","benefit_name":"...","elegivel":true,"ja_trabalhou":true,"explicacao":"2 ou 3 frases simples","documentos":["..."],"proximos_passos":["..."],"plano_ideal":"juridico (opcional)","motivo_plano":"(opcional)"}\n'
     'Use "elegivel":false quando a pessoa ainda NÃO cumpre os requisitos do benefício citado. '
     'Use "ja_trabalhou":true se a pessoa disse que já trabalhou com carteira assinada ou já contribuiu/pagou o INSS alguma vez; false se disse que nunca; se ainda não souber, pergunte antes do resultado. '
@@ -2525,6 +2525,10 @@ QUIZ_PROMPT = (
     "Se a renda da casa só fica baixa o suficiente quando essas pessoas ou benefícios são retirados da conta (exclusão pelo critério de renda), ou se a renda passa de 1/4 do salário mínimo por pessoa mas há gastos altos com remédios, tratamento ou cuidador, "
     'coloque no resultado "plano_ideal":"juridico" e "motivo_plano":"1 ou 2 frases simples explicando que o INSS costuma negar e que o advogado precisa provar quem não entra no grupo familiar". '
     "Explique isso também na explicação do resultado.\n"
+    "AUXÍLIO-ACIDENTE: peça o laudo médico deixando claro que ele precisa mostrar a ORIGEM do acidente (como, onde e quando aconteceu) e as sequelas que ficaram. "
+    "Pergunte (sim/não) se o acidente aconteceu no local de trabalho ou no caminho de ida/volta do trabalho. Se sim, pergunte se a empresa emitiu a CAT (Comunicação de Acidente de Trabalho) "
+    'e, se sim, peça a foto da CAT ({"tipo":"foto","texto":"Tire uma foto da CAT (Comunicação de Acidente de Trabalho)","documento":"cat"}). '
+    "Se não houve CAT, coloque nos próximos passos que a CAT pode ser emitida pelo próprio trabalhador, sindicato, médico ou família, no site do INSS (CAT online), mesmo depois do acidente.\n"
     'No BPC/LOAS pergunte também se a família está no CadÚnico e se ele foi atualizado nos últimos 2 anos (o INSS exige CadÚnico atualizado).\n'
     "TIPO DE DEFICIÊNCIA: quando a pessoa disser que tem deficiência (ou o caso apontar para BPC por deficiência ou aposentadoria da pessoa com deficiência), "
     'envie UMA vez o passo {"tipo":"deficiencia","texto":"Qual é o tipo da sua deficiência?"} — o app mostra a lista para tocar. '
@@ -2651,6 +2655,106 @@ async def path_choice(body: PathIn, user=Depends(get_user)):
     await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"path_choice": body.path, "path_choice_at": now_utc()}})
     _emit_bg("client.path_choice", {"user_id": user["user_id"], "path": body.path})
     return {"ok": True, "path": body.path}
+
+
+# ---------------------------------------------------------------- Grupo familiar do BPC (Lei 8.742/93, art. 20)
+BPC_RELATIONS = {
+    # chave: (rótulo, entra no grupo?, motivo quando fica fora). Filhos, irmãos e enteados dependem do estado civil.
+    "conjuge": ("Marido, esposa ou companheiro(a)", True, ""),
+    "pai_mae": ("Pai ou mãe", True, ""),
+    "padrasto_madrasta": ("Padrasto ou madrasta", True, ""),
+    "filho": ("Filho(a)", True, ""),
+    "enteado": ("Enteado(a)", True, ""),
+    "irmao": ("Irmão ou irmã", True, ""),
+    "tutelado": ("Menor sob tutela", True, ""),
+    "genro_nora": ("Genro ou nora", False, "Genro e nora não fazem parte do grupo familiar (art. 20, §1º)"),
+    "neto": ("Neto(a)", False, "Netos não fazem parte do grupo familiar (art. 20, §1º)"),
+    "avo": ("Avô ou avó", False, "Avós não fazem parte do grupo familiar (art. 20, §1º)"),
+    "tio": ("Tio(a)", False, "Tios não fazem parte do grupo familiar (art. 20, §1º)"),
+    "sobrinho": ("Sobrinho(a)", False, "Sobrinhos não fazem parte do grupo familiar (art. 20, §1º)"),
+    "primo": ("Primo(a)", False, "Primos não fazem parte do grupo familiar (art. 20, §1º)"),
+    "cunhado": ("Cunhado(a)", False, "Cunhados não fazem parte do grupo familiar (art. 20, §1º)"),
+    "outro": ("Outra pessoa (amigo, conhecido)", False, "Quem não é parente do grupo legal apenas divide a casa e não entra no cálculo (art. 20, §1º)"),
+}
+BPC_CIVIL = {"solteiro": "Solteiro(a)", "casado": "Casado(a)", "uniao_estavel": "União estável", "divorciado": "Divorciado(a)", "viuvo": "Viúvo(a)"}
+_BPC_SINGLE_ONLY = {"filho", "enteado", "irmao"}  # só entram se não forem casados nem viverem em união estável
+_BPC_OLD_KEYS = {"filho_solteiro": ("filho", "solteiro"), "filho_casado": ("filho", "casado"), "enteado_solteiro": ("enteado", "solteiro"),
+                 "enteado_casado": ("enteado", "casado"), "irmao_solteiro": ("irmao", "solteiro"), "irmao_casado": ("irmao", "casado")}
+
+
+class BpcMemberIn(BaseModel):
+    name: str
+    relation: str
+    income: float = 0
+    civil: str = ""  # solteiro | casado | uniao_estavel | divorciado | viuvo
+    min_benefit: bool = False  # recebe BPC ou benefício de até 1 salário mínimo, sendo idoso (65+) ou PcD
+
+
+class BpcFamilyIn(BaseModel):
+    own_income: float = 0
+    own_civil: str = ""
+    members: List[BpcMemberIn] = []
+
+
+async def _bpc_calc(fam: dict) -> dict:
+    cfg = await _get_config()
+    sm = float(cfg.get("salario_minimo") or cfg.get("price_maternity") or 1621)
+    limit = round(sm / 4, 2)
+    rows, counted_total, counted_n, all_total = [], float(fam.get("own_income") or 0), 1, float(fam.get("own_income") or 0)
+    for m in fam.get("members") or []:
+        rel, civil = m.get("relation"), m.get("civil") or ""
+        if rel in _BPC_OLD_KEYS:
+            rel, civil = _BPC_OLD_KEYS[rel][0], civil or _BPC_OLD_KEYS[rel][1]
+        label, in_group, why = BPC_RELATIONS.get(rel, BPC_RELATIONS["outro"])
+        if rel in _BPC_SINGLE_ONLY and civil in ("casado", "uniao_estavel"):
+            in_group, why = False, f"{label} {'casado(a)' if civil == 'casado' else 'em união estável'} não entra no grupo familiar — só filhos, enteados e irmãos solteiros, viúvos ou divorciados (art. 20, §1º)"
+        inc = max(float(m.get("income") or 0), 0)
+        all_total += inc
+        counted = in_group and not m.get("min_benefit")
+        if in_group and m.get("min_benefit"):
+            why = "Recebe BPC ou benefício de até 1 salário mínimo sendo idoso(a) ou pessoa com deficiência — fica fora da conta (art. 20, §14)"
+        if counted:
+            counted_total += inc
+            counted_n += 1
+        rows.append({"name": m.get("name"), "relation": rel, "relation_label": label, "civil": civil, "civil_label": BPC_CIVIL.get(civil, ""), "income": inc, "min_benefit": bool(m.get("min_benefit")), "counted": counted, "reason": "" if counted else why})
+    all_n = 1 + len(rows)
+    per_capita = round(counted_total / counted_n, 2)
+    per_capita_all = round(all_total / all_n, 2)
+    excluded = [r for r in rows if not r["counted"]]
+    within = per_capita <= limit
+    # Exclusão pelo critério de renda: só fica dentro do limite tirando pessoas/benefícios da conta → INSS costuma negar.
+    needs_legal = bool(excluded) and within and per_capita_all > limit
+    flex = (not within) and per_capita <= sm / 2  # até 1/2 SM: possível flexibilização (art. 20, §11-A) — depende de prova
+    return {"members": rows, "own_income": float(fam.get("own_income") or 0), "own_civil": fam.get("own_civil") or "", "own_civil_label": BPC_CIVIL.get(fam.get("own_civil") or "", ""),
+            "salario_minimo": sm, "limit": limit, "counted_n": counted_n, "counted_total": round(counted_total, 2), "per_capita": per_capita,
+            "all_n": all_n, "per_capita_all": per_capita_all, "within_limit": within, "excluded_count": len(excluded),
+            "needs_legal": needs_legal or flex, "legal_reason": ("exclusao" if needs_legal else "flexibilizacao" if flex else None),
+            "updated_at": fam.get("updated_at")}
+
+
+@api.get("/bpc-family")
+async def bpc_family_get(user=Depends(get_user)):
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "bpc_family": 1})
+    fam = (u or {}).get("bpc_family")
+    return {"relations": [{"key": k, "label": v[0], "in_group": v[1]} for k, v in BPC_RELATIONS.items()],
+            "civil": [{"key": k, "label": v} for k, v in BPC_CIVIL.items()],
+            "family": await _bpc_calc(fam) if fam else None}
+
+
+@api.put("/bpc-family")
+async def bpc_family_put(body: BpcFamilyIn, user=Depends(get_user)):
+    if len(body.members) > 30:
+        raise HTTPException(status_code=400, detail="muitas_pessoas")
+    for m in body.members:
+        if m.relation not in BPC_RELATIONS or not m.name.strip() or m.civil not in BPC_CIVIL:
+            raise HTTPException(status_code=400, detail="dados_invalidos")
+    if body.own_civil and body.own_civil not in BPC_CIVIL:
+        raise HTTPException(status_code=400, detail="dados_invalidos")
+    fam = {"own_income": max(body.own_income, 0), "own_civil": body.own_civil,
+           "members": [{"name": m.name.strip()[:80], "relation": m.relation, "civil": m.civil, "income": max(m.income, 0), "min_benefit": m.min_benefit} for m in body.members],
+           "updated_at": now_utc()}
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"bpc_family": fam}})
+    return await _bpc_calc(fam)
 
 
 # ---------------------------------------------------------------- Estúdio IA (rascunhos gerados por IA, aprovados pelo admin)
@@ -3322,7 +3426,8 @@ async def admin_client_detail(user_id: str, admin=Depends(require_admin)):
             "cnis_support": await db.cnis_support.find_one({"user_id": user_id, "status": {"$ne": "cancelado"}}, {"_id": 0}, sort=[("created_at", DESCENDING)]),
             "ppp": [_ppp_out(o, True) for o in await db.ppp_analyses.find({"user_id": user_id, "status": {"$ne": "cancelado"}}, {"_id": 0}).sort("created_at", DESCENDING).to_list(10)],
             "doc_requests": [await _doc_request_state(r) for r in await db.doc_requests.find({"user_id": user_id}, {"_id": 0}).sort("created_at", DESCENDING).to_list(10)],
-            "retirement": await db.retirement_alerts.find_one({"user_id": user_id}, {"_id": 0})}
+            "retirement": await db.retirement_alerts.find_one({"user_id": user_id}, {"_id": 0}),
+            "bpc_family": await _bpc_calc(u["bpc_family"]) if u.get("bpc_family") else None}
 
 
 @api.get("/admin/clients/{user_id}/pasta.zip")

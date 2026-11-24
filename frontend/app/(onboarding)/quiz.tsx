@@ -221,6 +221,8 @@ export default function Quiz() {
                 <Text style={styles.noLaudoT}>Para o BPC/LOAS, o INSS exige que a família esteja no CadÚnico, com o cadastro atualizado nos últimos 2 anos. Sem isso o pedido é negado.</Text>
                 {CADUNICO_STEPS.map((t, i) => <Text key={t} style={styles.noLaudoT}>{i + 1}. {t}</Text>)}
                 <ListenButton text={`Faça ou atualize o CadÚnico. ${CADUNICO_STEPS.join(" ")}`} testID="quiz-cadunico-listen" />
+                <PrimaryButton testID="quiz-family" title="Montar minha família e calcular a renda" onPress={() => router.push("/familia")}
+                  icon={<MaterialCommunityIcons name="account-group" size={26} color={colors.onBrandPrimary} />} />
                 <PrimaryButton testID="quiz-cadunico-link" title="Ver informações oficiais do CadÚnico" variant="outline" onPress={() => Linking.openURL("https://www.gov.br/mds/pt-br/acoes-e-programas/cadastro-unico")}
                   icon={<MaterialCommunityIcons name="open-in-new" size={26} color={colors.brandPrimary} />} />
               </View>

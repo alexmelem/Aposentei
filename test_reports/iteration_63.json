@@ -1,0 +1,39 @@
+{
+  "summary": "BPC family group feature tested end-to-end. Backend /api/bpc-family GET/PUT + admin client detail: 13/13 pytest pass (18 relations, limit 405.25 from SM 1621, exclusao/flexibilizacao/none cases, §14 spouse w/ min_benefit excluded, 400 on invalid relation/empty name/>30 members, negative income clamped, persistence, admin-only access). Frontend /familia (390px & 1280px): load of saved data, add/remove, 18 relation options, '800.50'->R$ 800,50 and '1.200,50'->R$ 1.200,50, min_benefit checkbox (§14 reason), family-error shown and cleared on edit (name and relation), result/per-capita/rows/legal card, family-legal-btn -> /plans, data reappears on reopen. Admin /admin/client/user_8d064c01ccbb shows admin-bpc-family with excluded member + reason and 'Caso indicado para o Apoio Jurídico' (no button). No horizontal overflow, no page errors. Only minor issues found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_bpc_calc / admin config", "issue": "salario_minimo is not in the admin config update allowlist (server.py ~line 3300), so it always falls back to price_maternity. Changing the maternity PRICE would silently change the BPC limit. Make salario_minimo editable on its own."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "familia.tsx toTxt", "issue": "When saved data is reopened, incomes show as '800,5' and '1200,5' instead of '800,50' / '1.200,50' (toTxt uses String(n)). The values are still correct, only the display looks off.", "testID": "family-income-{i}", "priority": "LOW"},
+      {"component": "familia.tsx toNum", "issue": "Edge cases: '1200.505' turns into 1200505, and US-style '1,200.50' turns into 1.2. Brazilian users rarely type these, but the input is not guarded.", "testID": "family-income-{i}", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "admin/client/[id] (team view)", "issues": ["The exclusao text inside the 'Caso indicado para o Apoio Jurídico' card still talks to the client ('Você só fica dentro do limite...'). With team=true it should use third person ('O cliente só fica...')."]},
+      {"screen": "familia", "issues": ["The min_benefit checkbox (Pressable with accessibilityRole=checkbox) has no aria-checked on web, so screen readers don't hear whether it's checked. Visual state works."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration63_bpc_family.py", "/app/test_reports/pytest/pytest_iter63.xml"],
+  "action_items": [
+    "LOW: format the income shown on reopen with 2 decimals and pt-BR thousands (e.g. reuse brl() without 'R$').",
+    "LOW: team view of BpcFamilyResult: use third person in legalText when team=true.",
+    "LOW: add salario_minimo to admin config allowlist so it doesn't depend on price_maternity.",
+    "LOW: a11y: pass aria-checked / checked state on the family-minben checkbox for web."
+  ],
+  "critical_code_review_comments": [
+    "remove(i) doesn't adjust openRel, so if the dropdown is open on a later person it moves to the wrong index after a removal. Minor.",
+    "needs_legal is also 'exclusao' when the only person left out is a §14 min_benefit member (that exclusion is legally settled). This may over-route people to legal help. This is a business decision, worth confirming."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration63_bpc_family.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "None. Only bpc_family of teste@inssfacil.com was changed during the tests and then restored to the original (Ana filho_solteiro 0, Joao genro_nora 2000, Rosa conjuge 1621 min_benefit).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login returns session_token (Bearer). Limit = SM/4 = 405.25 (SM 1621). Flex boundary is <= SM/2 (810.50 counts as flexibilizacao). The fixture in test_iteration63 restores the original family. Admin login is via go-admin-login on /login.",
+  "rca_of_issue": ""
+}
