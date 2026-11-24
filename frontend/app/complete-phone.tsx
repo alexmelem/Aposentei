@@ -7,29 +7,44 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { useAuth } from "@/src/utils/auth";
 
-/** Quem entrou com Google, Apple ou Facebook informa o telefone antes de continuar. */
-export default function CompletePhone() {
+/** Nome, e-mail e telefone são obrigatórios: quem não tiver algum deles completa aqui antes de usar o app. */
+export default function CompleteProfile() {
   const insets = useSafeAreaInsets();
-  const { setUser, signOut } = useAuth() as any;
+  const { user, setUser, signOut } = useAuth() as any;
+  const needName = !(user?.name || "").trim();
+  const needEmail = !(user?.email || "").includes("@");
+  const needPhone = !user?.phone;
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   const save = async () => {
-    const d = phone.replace(/\D/g, "");
-    if (d.length < 10 || d.length > 11) return setErr("Digite o telefone com DDD. Ex.: (91) 98888-7777");
+    const body: Record<string, string> = {};
+    if (needName) { if (name.trim().length < 3) return setErr("Digite o seu nome completo."); body.name = name.trim(); }
+    if (needEmail) { if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email.trim())) return setErr("Digite um e-mail válido."); body.email = email.trim(); }
+    if (needPhone) { const d = phone.replace(/\D/g, ""); if (d.length < 10 || d.length > 11) return setErr("Digite o telefone com DDD. Ex.: (91) 98888-7777"); body.phone = d; }
     setBusy(true); setErr(null);
-    try { const u = await api("/auth/me/phone", { method: "PUT", body: JSON.stringify({ phone: d }) }); setUser?.(u); }
-    catch { setErr("Telefone inválido. Confira o DDD e o número."); } finally { setBusy(false); }
+    try { const u = await api("/auth/me/contact", { method: "PUT", body: JSON.stringify(body) }); setUser?.(u); }
+    catch (e: any) {
+      const m = String(e?.message || "");
+      setErr(m.includes("email_em_uso") ? "Este e-mail já está em outra conta." : m.includes("telefone") ? "Telefone inválido. Confira o DDD." : m.includes("email") ? "E-mail inválido." : "Não foi possível salvar. Tente de novo.");
+    } finally { setBusy(false); }
   };
 
   return (
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.root}>
       <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + spacing.xl, paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
-        <MaterialCommunityIcons name="cellphone-message" size={56} color={colors.brandPrimary} />
-        <Text style={styles.h}>Qual é o seu telefone?</Text>
-        <Text style={styles.t}>Usamos para avisar você sobre o seu pedido no INSS.</Text>
-        <TextInput testID="complete-phone-input" style={styles.input} value={phone} onChangeText={(v) => { setPhone(v); setErr(null); }} keyboardType="phone-pad" autoComplete="tel" placeholder="(91) 98888-7777" placeholderTextColor={colors.muted} maxLength={16} />
+        <MaterialCommunityIcons name="account-check" size={56} color={colors.brandPrimary} />
+        <Text style={styles.h}>Complete o seu cadastro</Text>
+        <Text style={styles.t}>Usamos esses dados para avisar você sobre o seu pedido no INSS.</Text>
+        {needName ? (<View style={styles.field}><Text style={styles.label}>Nome completo</Text>
+          <TextInput testID="complete-name-input" style={styles.input} value={name} onChangeText={(v) => { setName(v); setErr(null); }} autoComplete="name" placeholder="Seu nome" placeholderTextColor={colors.muted} /></View>) : null}
+        {needEmail ? (<View style={styles.field}><Text style={styles.label}>E-mail</Text>
+          <TextInput testID="complete-email-input" style={styles.input} value={email} onChangeText={(v) => { setEmail(v); setErr(null); }} keyboardType="email-address" autoCapitalize="none" autoComplete="email" placeholder="voce@exemplo.com" placeholderTextColor={colors.muted} /></View>) : null}
+        {needPhone ? (<View style={styles.field}><Text style={styles.label}>Telefone com DDD</Text>
+          <TextInput testID="complete-phone-input" style={styles.input} value={phone} onChangeText={(v) => { setPhone(v); setErr(null); }} keyboardType="phone-pad" autoComplete="tel" placeholder="(91) 98888-7777" placeholderTextColor={colors.muted} maxLength={16} /></View>) : null}
         {err ? <Text style={styles.err} testID="complete-phone-error">{err}</Text> : null}
         <PrimaryButton testID="complete-phone-save" title="Continuar" onPress={save} loading={busy} />
         <PrimaryButton testID="complete-phone-logout" title="Sair" variant="outline" onPress={() => signOut?.()} />
@@ -43,6 +58,8 @@ const styles = StyleSheet.create({
   content: { padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: 520, alignSelf: "center" },
   h: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface },
   t: { fontSize: fontSize.base, color: colors.muted, lineHeight: 24 },
-  input: { minHeight: 56, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: fontSize.lg, color: colors.onSurface, backgroundColor: colors.surface },
+  field: { gap: spacing.xs },
+  label: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
+  input: { minHeight: 56, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: fontSize.lg, color: colors.onSurface, backgroundColor: colors.surface },
   err: { color: colors.error, fontSize: fontSize.base, fontWeight: "700" },
 });

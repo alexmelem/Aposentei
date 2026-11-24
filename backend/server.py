@@ -433,6 +433,42 @@ class PhoneIn(BaseModel):
     phone: str
 
 
+class ContactIn(BaseModel):
+    name: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+
+
+@api.put("/auth/me/contact", response_model=UserOut)
+async def set_my_contact(body: ContactIn, user=Depends(get_user)):
+    """Completa nome, e-mail e telefone (obrigatórios para usar o app)."""
+    upd = {}
+    if body.name is not None:
+        n = " ".join(body.name.split())
+        if len(n) < 3:
+            raise HTTPException(status_code=400, detail="nome_invalido")
+        upd["name"] = n[:120]
+    if body.email is not None:
+        e = body.email.strip().lower()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", e):
+            raise HTTPException(status_code=400, detail="email_invalido")
+        if await db.users.find_one({"email": e, "user_id": {"$ne": user["user_id"]}}, {"_id": 1}):
+            raise HTTPException(status_code=400, detail="email_em_uso")
+        upd["email"] = e
+    if body.phone is not None:
+        ph = _clean_phone(body.phone)
+        if not ph:
+            raise HTTPException(status_code=400, detail="telefone_invalido")
+        upd["phone"] = ph
+        if not user.get("whatsapp"):
+            upd["whatsapp"] = ph
+    if upd:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": upd})
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    u["contact_complete"] = _contact_complete(u)
+    return UserOut(**u)
+
+
 @api.put("/auth/me/phone", response_model=UserOut)
 async def set_my_phone(body: PhoneIn, user=Depends(get_user)):
     phone = _clean_phone(body.phone)
@@ -1542,6 +1578,47 @@ async def _drive_save_document(user: dict, doc: dict, data: bytes):
     res = await _drive_save(user, f"{doc['kind']} - {doc['created_at'].strftime('%Y-%m-%d %H%M')} - {doc['filename']}", data, doc["content_type"])
     if res:
         await db.documents.update_one({"doc_id": doc["doc_id"]}, {"$set": {"drive_file_id": res["file_id"], "drive_link": res["link"]}})
+
+
+PETITION_SYSTEM = (
+    "Você é advogado previdenciarista no Brasil. Escreva um MODELO de petição inicial contra o INSS (Justiça Federal / Juizado Especial Federal), "
+    "em português formal, com as seções: Endereçamento; Qualificação do autor (use os dados recebidos e [preencher] no que faltar); Dos fatos; "
+    "Do direito (cite a Lei 8.213/91 ou Lei 8.742/93 conforme o benefício, e jurisprudência genérica sem inventar números de processos); "
+    "Da tutela de urgência, se cabível; Dos pedidos (concessão, pagamento dos atrasados com correção, perícia se for o caso, justiça gratuita); "
+    "Do valor da causa ([preencher]); Provas; local, data e campo para assinatura do advogado (OAB [preencher]). "
+    "Texto puro, sem markdown, um parágrafo por linha. É um modelo para revisão do advogado."
+)
+
+
+async def _drive_save_analysis(user: dict, step: dict, history: list):
+    """Toda análise: salva no Google Drive do cliente o resumo e um modelo de petição inicial (PDF)."""
+    try:
+        if not (await _drive_mode())[0]:
+            return
+        u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0}) or user
+        when = datetime.now(TZ)
+        bname = step.get("benefit_name") or "Benefício"
+        paras = [f"Cliente: {u.get('name') or '-'} — CPF: {u.get('cpf') or '-'} — Telefone: {u.get('phone') or '-'} — E-mail: {u.get('email') or '-'}",
+                 f"Data da análise: {when.strftime('%d/%m/%Y %H:%M')}", f"Resultado: {bname} ({'possível direito' if step.get('elegivel') is not False else 'sem direito no momento'})",
+                 "", "Explicação:", step.get("explicacao") or "-", "", "Documentos pedidos:"] + [f"• {d}" for d in step.get("documentos") or []] + \
+                ["", "Próximos passos:"] + [f"• {d}" for d in step.get("proximos_passos") or []]
+        if step.get("atrasados"):
+            a = step["atrasados"]
+            paras += ["", f"Atrasados estimados: {_brl(a['total'])} ({a['months']} meses, cerca de {_brl(a['monthly'])}/mês)"]
+        paras += ["", "Perguntas e respostas:"] + [f"• {h.get('q')} — {h.get('a')}" for h in history]
+        stamp = when.strftime("%Y-%m-%d %H%M")
+        await _drive_save(u, f"Analise - {stamp} - {bname}.pdf", _render_pdf(f"Resumo da análise — {bname}", paras), "application/pdf")
+        if step.get("elegivel") is False:
+            return
+        facts = "\n".join([f"Benefício: {bname}", f"Nome: {u.get('name') or '[preencher]'}", f"CPF: {u.get('cpf') or '[preencher]'}",
+                            f"Endereço: {u.get('address') or '[preencher]'}", f"Explicação da análise: {step.get('explicacao') or ''}"] +
+                           [f"{h.get('q')} -> {h.get('a')}" for h in history][:40])
+        text = await _llm_send(PETITION_SYSTEM, facts)
+        lines = [ln.strip() for ln in (text or "").replace("**", "").splitlines()]
+        await _drive_save(u, f"Peticao inicial (modelo) - {stamp} - {bname}.pdf",
+                          _render_pdf(f"Modelo de petição inicial — {bname}", lines + ["", "Modelo gerado automaticamente para revisão do advogado responsável."]), "application/pdf")
+    except Exception as e:
+        logger.warning("drive analysis save failed: %s", e)
 
 
 # ---------------------------------------------------------------- Email (Emergent managed)
@@ -2790,6 +2867,7 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)):
                         "tipo_deficiencia": next((h["a"].split(": ", 1)[1] for h in history if h["a"].startswith("Tipo de deficiência informado: ")), None)},
             "qa": history, "recommended_benefit": key, "ai_explanation": step.get("explicacao"), "ai_result": step, "created_at": now_utc(),
         })
+        asyncio.create_task(_drive_save_analysis(user, step, history))
     return {"quiz_id": quiz_id, "step": step, "count": len(history)}
 
 
@@ -3365,7 +3443,7 @@ async def promo_video(request: Request):
     from fastapi.responses import Response as _R
     data = (ROOT_DIR / "media" / "aposentei_comercial_30s.mp4").read_bytes()
     size = len(data)
-    head = {"Accept-Ranges": "bytes", "Content-Type": "video/mp4", "Cache-Control": "public, max-age=86400, no-transform", "Content-Encoding": "identity",
+    head = {"Accept-Ranges": "bytes", "Content-Type": "video/mp4", "Cache-Control": "public, max-age=86400, no-transform",
             "Content-Disposition": ('attachment' if request.query_params.get("baixar") else 'inline') + '; filename="aposentei_comercial_30s.mp4"'}
     rng = request.headers.get("range", "")
     m = re.match(r"bytes=(\d*)-(\d*)$", rng.strip())
@@ -5588,11 +5666,12 @@ async def _guia_mark_paid(payment_id: str):
 
 
 @api.get("/contato/whatsapp")
-async def sales_whatsapp():
-    """Redireciona ao WhatsApp do time comercial; o número fica só no servidor (não vai no app)."""
-    from fastapi.responses import RedirectResponse
+async def sales_whatsapp(user=Depends(get_user)):
+    """Link do WhatsApp do time comercial: só para quem já fez a análise; o número não fica no app."""
+    if not await db.triages.find_one({"user_id": user["user_id"]}, {"_id": 1}):
+        raise HTTPException(status_code=403, detail="faca_a_analise")
     num = os.environ.get("SALES_WHATSAPP", "5591988065060")
-    return RedirectResponse(f"https://wa.me/{num}?text={quote('Olá! Tenho dúvidas sobre os planos do Aposentei!')}", status_code=302)
+    return {"url": f"https://wa.me/{num}?text={quote('Olá! Fiz a análise no Aposentei! e tenho dúvidas sobre os planos.')}"}
 
 
 @api.get("/guia/support")
@@ -7918,7 +7997,8 @@ class _GZipExceptMedia(GZipMiddleware):
     """Não comprime vídeos/mídia (respostas parciais Range quebram com gzip) nem arquivos já pré-comprimidos da web."""
     async def __call__(self, scope, receive, send):
         p = scope.get("path", "") if scope.get("type") == "http" else ""
-        if p.startswith("/api/media/") or p.startswith("/api/web/_expo/") or p.startswith("/api/web/assets/"):
+        has_range = any(k == b"range" for k, _ in scope.get("headers") or []) if p else False
+        if has_range or p.startswith("/api/media/") or p.endswith((".mp4", ".webm", ".mov", ".m4v")) or p.startswith("/api/web/_expo/") or p.startswith("/api/web/assets/"):
             await self.app(scope, receive, send)
             return
         await super().__call__(scope, receive, send)

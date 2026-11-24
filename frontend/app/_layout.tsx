@@ -30,8 +30,8 @@ function Gate() {
     else if (user && inAuth) router.replace(home as any);
     else if (user && inAdmin && user.role !== "admin") router.replace(home as any);
     else if (user?.role === "doctor" && segments[0] !== "doctor") router.replace("/doctor");
-    else if (user && user.role !== "admin" && user.role !== "doctor" && !user.phone && segments[0] !== "complete-phone") router.replace("/complete-phone" as any);
-    else if (user?.phone && segments[0] === "complete-phone") router.replace(home as any);
+    else if (user && user.role !== "admin" && user.role !== "doctor" && !profileOk(user) && segments[0] !== "complete-phone") router.replace("/complete-phone" as any);
+    else if (user && profileOk(user) && segments[0] === "complete-phone") router.replace(home as any);
   }, [user, loading, segments]);
 
   if (loading) {
@@ -64,6 +64,9 @@ export function ErrorBoundary({ retry }: { error: Error; retry: () => Promise<vo
     </View>
   );
 }
+
+// Nome, e-mail e telefone são obrigatórios para usar qualquer tela (app e web).
+const profileOk = (u: any) => !!(u?.name || "").trim() && (u?.email || "").includes("@") && !!u?.phone;
 
 export default function RootLayout() {
   return (
