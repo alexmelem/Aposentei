@@ -845,7 +845,10 @@ async def upload_document(
 
 @api.get("/documents", response_model=List[DocumentOut])
 async def list_documents(user=Depends(get_user)):
-    cur = db.documents.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING)
+    q = {"user_id": user["user_id"]}
+    if await _personal_docs_missing(user["user_id"]):
+        q["generated"] = {"$ne": True}  # contrato, termos e declarações só aparecem depois dos documentos pessoais
+    cur = db.documents.find(q, {"_id": 0}).sort("created_at", DESCENDING)
     docs = await cur.to_list(200)
     return [_doc_out(d) for d in docs]
 
@@ -855,6 +858,8 @@ async def download_document(doc_id: str, user=Depends(get_user)):
     doc = await db.documents.find_one({"doc_id": doc_id, "user_id": user["user_id"]}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="not_found")
+    if doc.get("generated") or doc.get("kind") == "carta_ppp":
+        await _require_personal_docs(user["user_id"])
     try:
         content, ctype = await run_in_threadpool(_get_object_sync, doc["storage_path"])
     except Exception as e:
@@ -7021,9 +7026,10 @@ async def ppp_letter(body: PppLetterIn, user=Depends(get_user)):
 async def ppp_letter_pdf(doc_id: str, s: str = ""):
     if not _hmac.compare_digest(s, _rsig("carta", doc_id)):
         raise HTTPException(status_code=403, detail="forbidden")
-    d = await db.documents.find_one({"doc_id": doc_id, "kind": "carta_ppp"}, {"_id": 0, "storage_path": 1})
+    d = await db.documents.find_one({"doc_id": doc_id, "kind": "carta_ppp"}, {"_id": 0, "storage_path": 1, "user_id": 1})
     if not d:
         raise HTTPException(status_code=404, detail="not_found")
+    await _require_personal_docs(d["user_id"])
     content, _ = await run_in_threadpool(_get_object_sync, d["storage_path"])
     return Response(content=content, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="carta-pedido-ppp.pdf"'})
 
