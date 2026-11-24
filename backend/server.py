@@ -2567,8 +2567,10 @@ QUIZ_PROMPT = (
     "AUXÍLIO-ACIDENTE: peça o laudo médico deixando claro que ele precisa mostrar a ORIGEM do acidente (como, onde e quando aconteceu) e as sequelas que ficaram. "
     "Pergunte (sim/não) se o acidente aconteceu no local de trabalho ou no caminho de ida/volta do trabalho. Se sim, pergunte se a empresa emitiu a CAT (Comunicação de Acidente de Trabalho) "
     'e, se sim, peça a foto da CAT ({"tipo":"foto","texto":"Tire uma foto da CAT (Comunicação de Acidente de Trabalho)","documento":"cat"}). '
-    "Pergunte também (sim/não) se, na época do acidente, a pessoa ficou recebendo benefício do INSS (auxílio-doença / benefício por incapacidade). "
-    "Se sim, pergunte se esse benefício já terminou. Quando já terminou, explique no resultado que o auxílio-acidente é devido desde o dia seguinte ao fim do auxílio-doença "
+    "OBRIGATÓRIO no auxílio-acidente: pergunte (sim/não) se, na época do acidente, a pessoa ficou recebendo benefício do INSS (auxílio-doença / benefício por incapacidade). "
+    "Se a resposta for sim, a PRÓXIMA pergunta tem que ser, obrigatoriamente: \"Esse auxílio-doença já terminou?\" (sim/não) — nunca pule essa pergunta. "
+    'Se terminou, envie UMA vez o passo {"tipo":"atrasados","texto":"Quando terminou o auxílio-doença e quanto você recebia?"} — o app pede o mês/ano e o valor e calcula os atrasados. '
+    "Se ainda não terminou, explique que o auxílio-acidente só começa quando o auxílio-doença acabar. Quando já terminou, explique no resultado que o auxílio-acidente é devido desde o dia seguinte ao fim do auxílio-doença "
     "e que pode haver valores atrasados (retroativo, até os últimos 5 anos); coloque nos próximos passos 'Separar a carta de concessão ou o extrato do auxílio-doença que recebeu após o acidente'. "
     "Se não recebeu benefício na época, explique que o pedido conta a partir da data do requerimento.\n"
     "Se não houve CAT, coloque nos próximos passos que a CAT pode ser emitida pelo próprio trabalhador, sindicato, médico ou família, no site do INSS (CAT online), mesmo depois do acidente.\n"
@@ -2580,6 +2582,34 @@ QUIZ_PROMPT = (
     "Se a leitura da foto do laudo trouxer CHECAGEM_LAUDO com algum item 'nao' (ou data com mais de 6 meses), coloque nos próximos passos o que falta corrigir no laudo. "
     "LAUDO: o laudo precisa ter nome do paciente, CID da doença, data recente (até 6 meses), assinatura e CRM do médico. Se a pessoa não tiver laudo, continue as perguntas e coloque nos próximos passos 'Consultar um médico parceiro pelo app para obter o laudo'."
 )
+
+
+def _aa_estimate(answer: str, sm: float) -> Optional[dict]:
+    """Estimativa dos atrasados do auxílio-acidente: 50% do salário de benefício desde o dia seguinte ao fim do auxílio-doença (até 5 anos)."""
+    m = re.search(r"fim=(\d{1,2})/(\d{4})", answer or "")
+    if not m:
+        return None
+    mo, y = int(m.group(1)), int(m.group(2))
+    today = now_utc().date()
+    if not (1 <= mo <= 12) or y < 1990 or (y, mo) > (today.year, today.month):
+        return None
+    v = re.search(r"valor=([\d.,]+)", answer or "")
+    ad = 0.0
+    if v:
+        raw = v.group(1)
+        raw = raw.replace(".", "").replace(",", ".") if "," in raw else raw
+        try:
+            ad = float(raw)
+        except ValueError:
+            ad = 0.0
+    # auxílio-doença = 91% do salário de benefício (mínimo de 1 salário mínimo); auxílio-acidente = 50% do salário de benefício.
+    monthly = round(ad / 0.91 * 0.5, 2) if ad > sm else round(sm * 0.5, 2)
+    months = (today.year - y) * 12 + (today.month - mo)
+    limited = months > 60
+    months = min(max(months, 0), 60)
+    total = round(monthly * months * 13 / 12, 2)  # inclui o 13º proporcional
+    return {"end": f"{mo:02d}/{y}", "ad_value": ad or None, "monthly": monthly, "months": months, "total": total,
+            "limited_5y": limited, "basis": "valor informado" if ad > sm else "salário mínimo (valor mínimo)"}
 
 
 class QuizAnswerIn(BaseModel):
@@ -2668,13 +2698,20 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)):
         a = f"Enviou foto. Leitura da IA: {(d or {}).get('analysis') or 'não foi possível ler'}"
     if cur.get("tipo") == "deficiencia":
         a = f"Tipo de deficiência informado: {body.answer[:200]}"
+    estimate = qz.get("atrasados")
+    if cur.get("tipo") == "atrasados":
+        estimate = _aa_estimate(body.answer, float((await _get_config()).get("salario_minimo") or (await _get_config()).get("price_maternity") or 1621))
+        a = (f"Informou o fim do auxílio-doença e o app estimou os atrasados: {estimate['months']} meses, cerca de {_brl(estimate['monthly'])} por mês, "
+             f"total estimado de {_brl(estimate['total'])} (use estes números na explicação)") if estimate else "Não lembra quando terminou o auxílio-doença"
     history = qz["history"] + [{"q": cur.get("texto", ""), "a": a}]
     try:
         step = await _quiz_next(history)
     except Exception as e:
         logger.error("quiz answer: %s", e)
         raise HTTPException(status_code=500, detail="ai_failed")
-    await db.quizzes.update_one({"quiz_id": quiz_id}, {"$set": {"history": history, "current": step}})
+    if step.get("tipo") == "resultado" and estimate and step.get("benefit_key") == "auxilio_acidente":
+        step["atrasados"] = estimate
+    await db.quizzes.update_one({"quiz_id": quiz_id}, {"$set": {"history": history, "current": step, "atrasados": estimate}})
     if step.get("tipo") == "resultado":
         _emit_bg("quiz.result", {"user_id": user["user_id"], "benefit_key": step.get("benefit_key"), "benefit_name": step.get("benefit_name")})
         key = step.get("benefit_key") if step.get("benefit_key") in BENEFIT_INFO and step.get("elegivel") is not False else None

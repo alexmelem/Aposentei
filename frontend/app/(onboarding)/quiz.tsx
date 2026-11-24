@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { AiNotice } from "@/src/components/AiNotice";
-import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as ImagePicker from "expo-image-picker";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -23,7 +23,11 @@ type Step =
   | { tipo: "pergunta"; texto: string; ajuda?: string }
   | { tipo: "foto"; texto: string; documento?: string }
   | { tipo: "deficiencia"; texto: string }
-  | { tipo: "resultado"; benefit_key: string; benefit_name: string; elegivel?: boolean; explicacao: string; documentos: string[]; proximos_passos: string[]; plano_ideal?: string; motivo_plano?: string };
+  | { tipo: "atrasados"; texto: string }
+  | { tipo: "resultado"; benefit_key: string; benefit_name: string; elegivel?: boolean; explicacao: string; documentos: string[]; proximos_passos: string[]; plano_ideal?: string; motivo_plano?: string;
+      atrasados?: { end: string; monthly: number; months: number; total: number; limited_5y: boolean; basis: string } };
+
+const brl = (n: number) => `R$ ${Number(n || 0).toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
 
 const DEF_TYPES = [
   { key: "Física", icon: "wheelchair-accessibility", desc: "Dificuldade para andar, mexer braços, pernas ou mãos" },
@@ -59,6 +63,15 @@ export default function Quiz() {
   const isCnis = step?.tipo === "foto" && !isLaudo && (step.documento === "cnis" || /cnis/i.test(step.texto));
   const [defSel, setDefSel] = useState<string[]>([]);
   const [laudoCheck, setLaudoCheck] = useState<LaudoCheckData | null>(null);
+  const [adEnd, setAdEnd] = useState("");
+  const [adValue, setAdValue] = useState("");
+  const [adErr, setAdErr] = useState<string | null>(null);
+  const sendAtrasados = () => {
+    const m = adEnd.trim().match(/^(\d{1,2})\/(\d{4})$/);
+    if (!m || Number(m[1]) < 1 || Number(m[1]) > 12) return setAdErr("Digite o mês e o ano assim: 05/2023");
+    setAdErr(null);
+    answer(`fim=${m[1]}/${m[2]};valor=${adValue.trim()}`);
+  };
   useEffect(() => { setNoLaudo(false); setNoCnis(false); setDefSel([]); }, [step]);
   const toggleDef = (k: string) => setDefSel((s) => (s.includes(k) ? s.filter((x) => x !== k) : [...s, k]));
   const start = useCallback(async () => {
@@ -152,6 +165,18 @@ export default function Quiz() {
             <PrimaryButton testID="quiz-def-continue" title="Continuar" disabled={!defSel.length} onPress={() => answer(defSel.join(", "))} />
             <Pressable testID="quiz-def-unknown" accessibilityRole="button" style={styles.smallBtn} onPress={() => answer("Não sei dizer o tipo")}><Text style={styles.smallText}>Não sei dizer</Text></Pressable>
           </View>
+        ) : step?.tipo === "atrasados" ? (
+          <View style={{ gap: spacing.md }} testID="quiz-atrasados">
+            <Text style={styles.question} accessibilityRole="header">{step.texto || "Quando terminou o auxílio-doença e quanto você recebia?"}</Text>
+            <ListenButton text="Diga o mês e o ano em que terminou o auxílio-doença e quanto você recebia por mês. Se não souber o valor, deixe vazio." testID="quiz-atrasados-listen" />
+            <Text style={styles.help}>Mês e ano em que terminou</Text>
+            <TextInput testID="quiz-ad-end" style={styles.input} value={adEnd} onChangeText={(v) => { setAdEnd(v); setAdErr(null); }} placeholder="05/2023" placeholderTextColor={colors.muted} keyboardType="numbers-and-punctuation" maxLength={7} />
+            <Text style={styles.help}>Quanto recebia por mês (R$). Se não souber, deixe vazio.</Text>
+            <TextInput testID="quiz-ad-value" style={styles.input} value={adValue} onChangeText={setAdValue} placeholder="0,00" placeholderTextColor={colors.muted} keyboardType="decimal-pad" />
+            {adErr ? <Text style={styles.err} testID="quiz-ad-error">{adErr}</Text> : null}
+            <PrimaryButton testID="quiz-ad-send" title="Calcular os atrasados" onPress={sendAtrasados} icon={<MaterialCommunityIcons name="calculator" size={26} color={colors.onBrandPrimary} />} />
+            <Pressable testID="quiz-ad-unknown" accessibilityRole="button" style={styles.smallBtn} onPress={() => answer("nao_lembra")}><Text style={styles.smallText}>Não lembro quando terminou</Text></Pressable>
+          </View>
         ) : step?.tipo === "foto" ? (
           <View style={{ gap: spacing.md }}>
             <View style={styles.photoHead}><MaterialCommunityIcons name="camera-document" size={48} color={colors.brandPrimary} /><Text style={styles.question} testID="quiz-photo-request">{step.texto}</Text></View>
@@ -219,6 +244,16 @@ export default function Quiz() {
               <Text style={styles.body}>{step.explicacao}</Text>
               <ListenButton text={`${step.benefit_name}. ${step.explicacao}`} autoPlay testID="quiz-result-listen" />
             </View>
+            {step.atrasados ? (
+              <View style={styles.legalIdeal} testID="quiz-atrasados-result">
+                <View style={styles.photoHead}><MaterialCommunityIcons name="cash-multiple" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>Atrasados estimados</Text></View>
+                <Text style={styles.atrTotal} testID="quiz-atrasados-total">{brl(step.atrasados.total)}</Text>
+                <Text style={styles.noLaudoT}>{step.atrasados.months} meses desde o fim do auxílio-doença ({step.atrasados.end}), cerca de {brl(step.atrasados.monthly)} por mês, já com o 13º.</Text>
+                {step.atrasados.limited_5y ? <Text style={styles.noLaudoT}>Contamos só os últimos 5 anos, que é o limite da lei.</Text> : null}
+                <Text style={styles.small}>Cálculo aproximado: o auxílio-acidente é metade do salário de benefício (base: {step.atrasados.basis}). O valor exato é calculado pelo INSS e pode ser corrigido.</Text>
+                <ListenButton text={`Você pode ter cerca de ${brl(step.atrasados.total)} de atrasados, de ${step.atrasados.months} meses. É um cálculo aproximado.`} testID="quiz-atrasados-result-listen" />
+              </View>
+            ) : null}
             {step.benefit_key === "bpc" ? (
               <View style={styles.govCard} testID="quiz-cadunico">
                 <View style={styles.photoHead}><MaterialCommunityIcons name="home-account" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>Faça ou atualize o CadÚnico</Text></View>
@@ -273,6 +308,9 @@ const styles = StyleSheet.create({
   noLaudo: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
   noLaudoH: { flex: 1, fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   noLaudoT: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
+  input: { minHeight: 56, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: fontSize.lg, color: colors.onSurface, backgroundColor: colors.surface },
+  atrTotal: { fontSize: fontSize.xxl, fontWeight: "800", color: colors.brandPrimary },
+  small: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22 },
   legalIdeal: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 3, borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
   defItem: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 72, padding: spacing.md, borderRadius: radius.lg, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.surface },
   defItemOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
