@@ -2551,7 +2551,7 @@ QUIZ_PROMPT = (
     "Responda SOMENTE com JSON válido, sem markdown, em um destes formatos:\n"
     '{"tipo":"pergunta","texto":"...","ajuda":"explicação curta opcional"}\n'
     '{"tipo":"foto","texto":"Tire uma foto do seu ...","documento":"laudo|cat|rg|cpf|ctps|cnis|comprovante|outros"}\n'
-    '{"tipo":"resultado","benefit_key":"...","benefit_name":"...","elegivel":true,"ja_trabalhou":true,"explicacao":"2 ou 3 frases simples","documentos":["..."],"proximos_passos":["..."],"plano_ideal":"juridico (opcional)","motivo_plano":"(opcional)"}\n'
+    '{"tipo":"resultado","benefit_key":"...","benefit_name":"...","elegivel":true,"ja_trabalhou":true,"explicacao":"2 ou 3 frases simples","documentos":["..."],"proximos_passos":["..."],"plano_ideal":"juridico (opcional)","motivo_plano":"(opcional)","orientar_contribuicao":false}\n'
     'Use "elegivel":false quando a pessoa ainda NÃO cumpre os requisitos do benefício citado. '
     'Use "ja_trabalhou":true se a pessoa disse que já trabalhou com carteira assinada ou já contribuiu/pagou o INSS alguma vez; false se disse que nunca; se ainda não souber, pergunte antes do resultado. '
     'No BPC/LOAS (renda baixa, idoso ou pessoa com deficiência), pergunte se mora com outras pessoas e, se sim, pergunte se é casado(a) ou vive junto (união estável) com alguém que mora na casa, '
@@ -2564,6 +2564,11 @@ QUIZ_PROMPT = (
     "Se a renda da casa só fica baixa o suficiente quando essas pessoas ou benefícios são retirados da conta (exclusão pelo critério de renda), ou se a renda passa de 1/4 do salário mínimo por pessoa mas há gastos altos com remédios, tratamento ou cuidador, "
     'coloque no resultado "plano_ideal":"juridico" e "motivo_plano":"1 ou 2 frases simples explicando que o INSS costuma negar e que o advogado precisa provar quem não entra no grupo familiar". '
     "Explique isso também na explicação do resultado.\n"
+    "SALÁRIO-MATERNIDADE: pergunte (sim/não) se o bebê já nasceu e se a pessoa trabalhou com carteira ou pagou o INSS nos últimos 12 meses. "
+    "Se o bebê AINDA NÃO nasceu e ela NÃO trabalhou/pagou nos últimos 12 meses, coloque no resultado \"orientar_contribuicao\":true e explique, em palavras simples, "
+    "que ela precisa voltar a ser segurada do INSS ANTES do parto, pagando pelo menos uma contribuição como segurada facultativa (ou MEI), em dia; "
+    "desde a decisão do STF (ADI 2110) não é mais exigido carência de 10 meses, basta estar segurada na data do nascimento. "
+    "Nesse caso use \"elegivel\":true com benefit_key salario_maternidade e coloque nos próximos passos: 'Pagar a contribuição do INSS antes do bebê nascer'.\n"
     "AUXÍLIO-ACIDENTE: peça o laudo médico deixando claro que ele precisa mostrar a ORIGEM do acidente (como, onde e quando aconteceu) e as sequelas que ficaram. "
     "Pergunte (sim/não) se o acidente aconteceu no local de trabalho ou no caminho de ida/volta do trabalho. Se sim, pergunte se a empresa emitiu a CAT (Comunicação de Acidente de Trabalho) "
     'e, se sim, peça a foto da CAT ({"tipo":"foto","texto":"Tire uma foto da CAT (Comunicação de Acidente de Trabalho)","documento":"cat"}). '
@@ -2709,6 +2714,10 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)):
     except Exception as e:
         logger.error("quiz answer: %s", e)
         raise HTTPException(status_code=500, detail="ai_failed")
+    if step.get("tipo") == "resultado" and step.get("orientar_contribuicao"):
+        cfg = await _get_config()
+        sm = float(cfg.get("salario_minimo") or cfg.get("price_maternity") or 1621)
+        step["contribuicao"] = {"salario_minimo": sm, "v11": round(sm * 0.11, 2), "v20": round(sm * 0.20, 2), "v5": round(sm * 0.05, 2)}
     if step.get("tipo") == "resultado" and step.get("benefit_key") == "auxilio_acidente":
         if estimate:
             step["atrasados"] = estimate

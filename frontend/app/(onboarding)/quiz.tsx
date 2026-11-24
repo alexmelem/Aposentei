@@ -25,6 +25,7 @@ type Step =
   | { tipo: "deficiencia"; texto: string }
   | { tipo: "atrasados"; texto: string }
   | { tipo: "resultado"; benefit_key: string; benefit_name: string; elegivel?: boolean; explicacao: string; documentos: string[]; proximos_passos: string[]; plano_ideal?: string; motivo_plano?: string;
+      orientar_contribuicao?: boolean; contribuicao?: { salario_minimo: number; v11: number; v20: number; v5: number };
       atrasados?: { end: string; monthly: number; months: number; total: number; limited_5y: boolean; basis: string } };
 
 const brl = (n: number) => `R$ ${Number(n || 0).toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
@@ -244,6 +245,23 @@ export default function Quiz() {
               <Text style={styles.body}>{step.explicacao}</Text>
               <ListenButton text={`${step.benefit_name}. ${step.explicacao}`} autoPlay testID="quiz-result-listen" />
             </View>
+            {step.contribuicao ? (
+              <View style={styles.legalIdeal} testID="quiz-contribuicao">
+                <View style={styles.photoHead}><MaterialCommunityIcons name="cash-check" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>Pague o INSS antes do bebê nascer</Text></View>
+                <Text style={styles.noLaudoT}>Como você não trabalhou nem pagou o INSS nos últimos 12 meses, precisa voltar a ser segurada ANTES do parto. Basta pagar uma contribuição em dia. Não é preciso ter 10 meses pagos.</Text>
+                {[
+                  `Pague como segurada facultativa (quem não trabalha fora): 11% do salário mínimo = ${brl(step.contribuicao.v11)} (código 1473).`,
+                  `Se for de família de baixa renda, sem renda própria, com CadÚnico atualizado: 5% = ${brl(step.contribuicao.v5)} (código 1929).`,
+                  "Gere a guia (GPS) no site ou app Meu INSS ou no SAL da Receita Federal e pague até o dia 15 do mês seguinte.",
+                  "Pague antes do bebê nascer. Pagamento feito depois do parto não vale para este benefício.",
+                  "Guarde o comprovante: vamos usar no pedido.",
+                ].map((t, i) => <Text key={t} style={styles.noLaudoT}>{i + 1}. {t}</Text>)}
+                <ListenButton text={`Pague o INSS antes do bebê nascer. Uma contribuição de ${brl(step.contribuicao.v11)}, como segurada facultativa, já basta. Guarde o comprovante.`} testID="quiz-contribuicao-listen" />
+                <PrimaryButton testID="quiz-contribuicao-link" title="Gerar a guia no site do governo" variant="outline" onPress={() => Linking.openURL("https://sal.rfb.gov.br/home")}
+                  icon={<MaterialCommunityIcons name="open-in-new" size={26} color={colors.brandPrimary} />} />
+                <Text style={styles.small}>Na dúvida, a nossa equipe ajuda a gerar a guia certa.</Text>
+              </View>
+            ) : null}
             {step.atrasados ? (
               <View style={styles.legalIdeal} testID="quiz-atrasados-result">
                 <View style={styles.photoHead}><MaterialCommunityIcons name="cash-multiple" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>Atrasados estimados</Text></View>
