@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useFocusEffect } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
@@ -121,6 +121,7 @@ function OrderRow({ o, onPay, onFee, onCancel, confirm, rowBusy }: { o: Order; o
           <PrimaryButton testID={`admin-laudo-fee-save-${o.order_id}`} title="Salvar repasse" variant="outline" onPress={() => onFee(o, fee)} />
         </View>
       ) : null}
+      {!["aguardando_pagamento", "expirado"].includes(o.status) ? <PrimaryButton testID={`admin-med-chat-${o.order_id}`} title="Ver conversa do atendimento" variant="outline" onPress={() => router.push(`/admin/med-chat/${o.order_id}` as any)} /> : null}
       {o.status === "laudo_enviado" ? <PrimaryButton testID={`admin-pay-doctor-${o.order_id}`} title="Pagar médico (PIX automático)" onPress={() => onPay(o)} /> : null}
       {o.status === "agendado" ? <PrimaryButton testID={`admin-laudo-cancel-${o.order_id}`} title={confirm === `${o.order_id}-false` ? "Toque de novo para confirmar" : "Cancelar (cliente escolhe outro horário)"} variant="outline" loading={rowBusy === `${o.order_id}-false`} onPress={() => onCancel(o, false)} /> : null}
       {["agendado", "pago"].includes(o.status) ? <PrimaryButton testID={`admin-laudo-refund-${o.order_id}`} title={confirm === `${o.order_id}-true` ? "Toque de novo para confirmar a devolução" : "Cancelar e devolver o dinheiro"} variant="outline" loading={rowBusy === `${o.order_id}-true`} onPress={() => onCancel(o, true)} /> : null}

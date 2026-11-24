@@ -1,0 +1,165 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import * as ImagePicker from "expo-image-picker";
+import * as DocumentPicker from "expo-document-picker";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { api, API_URL, getToken } from "@/src/utils/api";
+import { uploadForm } from "@/src/utils/upload";
+import { PrimaryButton } from "@/src/components/PrimaryButton";
+
+export type MedMsg = { msg_id: string; sender: string; sender_name?: string; text: string; created_at: string; doc_id?: string; filename?: string; content_type?: string };
+export type MedChatData = {
+  role: "paciente" | "medico" | "equipe"; active: boolean; can_send: boolean; consent_required: boolean; consent_text: string; consent_at?: string | null;
+  benefit?: string; messages: MedMsg[];
+  order: { order_id: string; client_name?: string; doctor_name?: string; status: string; laudo_conclusion?: string; laudo_text?: string; autentique_link?: string; laudo_doc_id?: string };
+};
+
+const LOAD_ERR = "Não foi possível carregar a conversa.";
+const hhmm = (d: string) => new Date(d).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" });
+
+/** Conversa do atendimento médico (paciente, médico e equipe). Atualiza sozinha a cada 6 segundos. */
+export function MedChat({ orderId, onData, reloadKey = 0 }: { orderId: string; onData?: (d: MedChatData) => void; reloadKey?: number }) {
+  const [d, setD] = useState<MedChatData | null>(null);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [agree, setAgree] = useState(false);
+  const scroll = useRef<ScrollView>(null);
+  const count = useRef(0);
+
+  const load = useCallback(async () => {
+    try {
+      const r = await api<MedChatData>(`/med-chat/${orderId}`);
+      setD(r); onData?.(r); setErr((e) => (e === LOAD_ERR ? null : e));
+      if (r.messages.length !== count.current) { count.current = r.messages.length; setTimeout(() => scroll.current?.scrollToEnd({ animated: true }), 80); }
+    } catch { setErr(LOAD_ERR); }
+  }, [orderId, onData]);
+  useEffect(() => { load(); const t = setInterval(load, 6000); return () => clearInterval(t); }, [load, reloadKey]);
+
+  const send = async () => {
+    const t = text.trim();
+    if (!t) return;
+    setBusy(true); setErr(null);
+    try { await api(`/med-chat/${orderId}/messages`, { method: "POST", body: JSON.stringify({ text: t }) }); setText(""); await load(); }
+    catch { setErr("Não foi possível enviar. Tente de novo."); } finally { setBusy(false); }
+  };
+  const upload = async (file: { uri: string; name?: string; mimeType?: string }, kind: string) => {
+    setBusy(true); setErr(null);
+    try {
+      const tok = await getToken();
+      const res = await uploadForm(`${API_URL}/api/med-chat/${orderId}/files`, { headers: { Authorization: `Bearer ${tok}` }, fields: { kind }, files: { file } });
+      if (!res.ok) throw new Error();
+      await load();
+    } catch { setErr("Não foi possível enviar o arquivo (foto ou PDF de até 20 MB)."); } finally { setBusy(false); }
+  };
+  const pickPhoto = async (camera: boolean) => {
+    const perm = camera ? await ImagePicker.getCameraPermissionsAsync() : await ImagePicker.getMediaLibraryPermissionsAsync();
+    let ok = perm.granted;
+    if (!ok && perm.canAskAgain) ok = (camera ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync()).granted;
+    if (!ok) { setErr(camera ? "Para tirar a foto, libere a câmera nos Ajustes do celular." : "Para escolher a foto, libere as fotos nos Ajustes do celular."); return; }
+    const r = camera ? await ImagePicker.launchCameraAsync({ quality: 0.7 }) : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.7 });
+    if (!r.canceled && r.assets?.[0]) upload({ uri: r.assets[0].uri, name: r.assets[0].fileName || "foto.jpg", mimeType: r.assets[0].mimeType || "image/jpeg" }, "foto_paciente");
+  };
+  const pickPdf = async () => {
+    const r = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"], copyToCacheDirectory: true });
+    if (!r.canceled && r.assets?.[0]) upload({ uri: r.assets[0].uri, name: r.assets[0].name, mimeType: r.assets[0].mimeType || "application/pdf" }, "exame");
+  };
+  const openFile = async (m: MedMsg) => {
+    try { const r = await api<{ url: string }>(`/med-chat/${orderId}/files/${m.doc_id}/link`, { method: "POST" }); Linking.openURL(r.url); }
+    catch { setErr("Não foi possível abrir o arquivo."); }
+  };
+  const consent = async () => {
+    try { await api(`/med-chat/${orderId}/consent`, { method: "POST" }); await load(); } catch { setErr("Não foi possível registrar. Tente de novo."); }
+  };
+
+  if (!d) return <View style={styles.center}>{err ? <Text style={styles.err}>{err}</Text> : <ActivityIndicator size="large" color={colors.brandPrimary} />}</View>;
+  const mine = d.role === "paciente" ? "paciente" : d.role === "medico" ? "medico" : "";
+
+  if (d.consent_required) {
+    return (
+      <ScrollView contentContainerStyle={styles.consent} testID="medchat-consent">
+        <MaterialCommunityIcons name="shield-lock" size={40} color={colors.brandPrimary} />
+        <Text style={styles.h}>Antes de conversar com o médico</Text>
+        <Text style={styles.t}>{d.consent_text}</Text>
+        <Pressable testID="medchat-consent-check" onPress={() => setAgree(!agree)} style={styles.check} accessibilityRole="checkbox" accessibilityState={{ checked: agree }}>
+          <MaterialCommunityIcons name={agree ? "checkbox-marked" : "checkbox-blank-outline"} size={32} color={colors.brandPrimary} />
+          <Text style={[styles.t, { flex: 1 }]}>Li e concordo com a teleconsulta e com o uso dos meus dados de saúde neste atendimento.</Text>
+        </Pressable>
+        <PrimaryButton testID="medchat-consent-accept" title="Concordo, abrir o chat" disabled={!agree} onPress={consent} />
+        {err ? <Text style={styles.err}>{err}</Text> : null}
+      </ScrollView>
+    );
+  }
+
+  return (
+    <View style={{ flex: 1 }} testID="medchat">
+      <ScrollView ref={scroll} contentContainerStyle={styles.list} testID="medchat-list">
+        {!d.messages.length ? <Text style={styles.empty} testID="medchat-empty">{d.role === "paciente" ? "Escreva para o médico: conte o que sente, desde quando e quais tratamentos faz. Você também pode enviar exames e fotos." : "Nenhuma mensagem ainda."}</Text> : null}
+        {d.messages.map((m) => {
+          const me = m.sender === mine;
+          const sys = m.sender === "sistema";
+          return (
+            <View key={m.msg_id} style={[styles.bubble, me ? styles.me : sys ? styles.sys : styles.other]} testID={`medchat-msg-${m.msg_id}`}>
+              {!me && !sys ? <Text style={styles.who}>{m.sender === "medico" ? m.sender_name || "Médico" : m.sender_name || "Paciente"}</Text> : null}
+              <Text style={[styles.t, me && { color: colors.onBrandPrimary }]}>{m.text}</Text>
+              {m.doc_id ? (
+                <Pressable onPress={() => openFile(m)} style={styles.file} accessibilityRole="link" testID={`medchat-file-${m.msg_id}`}>
+                  <MaterialCommunityIcons name={m.content_type?.startsWith("image/") ? "image" : "file-pdf-box"} size={24} color={colors.brandPrimary} />
+                  <Text style={[styles.small, { flex: 1, color: colors.onSurface }]} numberOfLines={1}>{m.filename || "Abrir arquivo"}</Text>
+                </Pressable>
+              ) : null}
+              <Text style={[styles.time, me && { color: colors.onBrandPrimary }]}>{hhmm(m.created_at)}</Text>
+            </View>
+          );
+        })}
+      </ScrollView>
+      {err ? <Text style={[styles.err, { paddingHorizontal: spacing.md }]} testID="medchat-error">{err}</Text> : null}
+      {d.can_send ? (
+        <View style={styles.bar}>
+          {d.role === "paciente" ? (
+            <View style={styles.attach}>
+              <Pressable testID="medchat-camera" onPress={() => pickPhoto(true)} style={styles.attachBtn} accessibilityLabel="Tirar foto"><MaterialCommunityIcons name="camera" size={24} color={colors.brandPrimary} /><Text style={styles.small}>Foto</Text></Pressable>
+              <Pressable testID="medchat-gallery" onPress={() => pickPhoto(false)} style={styles.attachBtn} accessibilityLabel="Enviar imagem da galeria"><MaterialCommunityIcons name="image-multiple" size={24} color={colors.brandPrimary} /><Text style={styles.small}>Galeria</Text></Pressable>
+              <Pressable testID="medchat-pdf" onPress={pickPdf} style={styles.attachBtn} accessibilityLabel="Enviar exame em PDF"><MaterialCommunityIcons name="file-upload" size={24} color={colors.brandPrimary} /><Text style={styles.small}>Exame</Text></Pressable>
+            </View>
+          ) : null}
+          <View style={styles.row}>
+            <TextInput testID="medchat-input" style={styles.input} value={text} onChangeText={setText} placeholder="Escreva a mensagem" placeholderTextColor={colors.muted} multiline maxLength={4000} />
+            <Pressable testID="medchat-send" onPress={send} disabled={busy || !text.trim()} style={[styles.send, (busy || !text.trim()) && { opacity: 0.5 }]} accessibilityLabel="Enviar mensagem">
+              {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <MaterialCommunityIcons name="send" size={26} color={colors.onBrandPrimary} />}
+            </Pressable>
+          </View>
+        </View>
+      ) : (
+        <Text style={styles.closed} testID="medchat-closed">{d.role === "equipe" ? "Visualização da equipe (somente leitura)." : "Atendimento encerrado com o envio do laudo. A conversa fica guardada como prontuário."}</Text>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  center: { flex: 1, alignItems: "center", justifyContent: "center", padding: spacing.lg },
+  consent: { padding: spacing.md, gap: spacing.md },
+  h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  t: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
+  small: { fontSize: 14, color: colors.brandPrimary, fontWeight: "700" },
+  check: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 56 },
+  err: { color: colors.error, fontSize: fontSize.sm, fontWeight: "700" },
+  list: { padding: spacing.md, gap: spacing.sm },
+  empty: { fontSize: fontSize.base, color: colors.muted, textAlign: "center", padding: spacing.lg },
+  bubble: { maxWidth: "86%", padding: spacing.sm, borderRadius: radius.lg, gap: 4 },
+  me: { alignSelf: "flex-end", backgroundColor: colors.brandPrimary },
+  other: { alignSelf: "flex-start", backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },
+  sys: { alignSelf: "center", backgroundColor: colors.surfaceTertiary },
+  who: { fontSize: 14, fontWeight: "800", color: colors.brandPrimary },
+  time: { fontSize: 12, color: colors.muted, alignSelf: "flex-end" },
+  file: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 44, padding: spacing.xs, borderRadius: radius.md, backgroundColor: colors.surface },
+  bar: { borderTopWidth: 1, borderColor: colors.border, padding: spacing.sm, gap: spacing.xs, backgroundColor: colors.surface },
+  attach: { flexDirection: "row", gap: spacing.sm },
+  attachBtn: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
+  row: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm },
+  input: { flex: 1, minWidth: 0, minHeight: 52, maxHeight: 140, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, fontSize: fontSize.base, color: colors.onSurface },
+  send: { width: 56, height: 52, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  closed: { padding: spacing.md, fontSize: fontSize.sm, color: colors.muted, textAlign: "center", borderTopWidth: 1, borderColor: colors.border },
+});

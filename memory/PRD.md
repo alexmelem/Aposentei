@@ -298,3 +298,13 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 
 - Web: rodar /app/scripts/build_web.sh após mudanças no frontend (inclui GTM-PC5PPXT9, lang pt-BR e meta).
 - Google Tag Manager GTM-PC5PPXT9 em todas as páginas (landing, _page, web app).
+
+## Códigos de desconto (equipe) — concluído
+- Painel Financeiro > Códigos de desconto: criar código com % próprio, validade, liga/desliga, nº de usos.
+- Cliente usa no campo do código de indicação (cadastro) ou na escolha do plano; desconto no preço do plano e no % do retroativo; não soma com outros descontos (vale o maior).
+
+## Atendimento médico por chat — concluído
+- Chat paciente↔médico liberado após pagamento da consulta, com termo de consentimento (CFM 2.314/2022 + LGPD); texto, fotos e exames (PDF/imagem).
+- Médico: abas Ativos/Inativos, não lidas, pedir documentos, link temporário (24h) da pasta de saúde, rascunho de laudo por IA ligado à análise previdenciária, parecer favorável/desfavorável, assinatura no Autentique (certificado). Ao assinar: laudo entregue, parecer gravado na análise, atendimento inativo.
+- Avisos ao médico: notificação no celular (Emergent push; só no app publicado, precisa google-services.json para Android) + e-mail + aviso no app; lembrete diário no horário de atendimento cadastrado quando há atendimentos ativos.
+- Equipe: vê todas as conversas (somente leitura); acessos de médico/equipe a dados de saúde ficam registrados (audit_log).

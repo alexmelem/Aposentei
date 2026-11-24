@@ -1,0 +1,49 @@
+{
+  "summary": "Iteration 66: tested the team discount codes feature (códigos de desconto da equipe). Backend: 15/15 pytest passed. Covered admin create, normalization, 409 for duplicates (including clashes with a user's referral code), 400 validations, list with uses/expired, PATCH and 404, non-admin 403, GET /promo-codes for active (200), expired/disabled/nonexistent (404) and unauthenticated (401), signup carrying the code into user.promo_code and /my-promo, adhesion jurídico 6000->4800 with retro 20->16, guiado plus a body code 2500->2250 with retro 10->9, upgrade guiado->jurídico reducing the extra by the code % and keeping the code, and expired/disabled codes not being applied. Frontend (390px): admin Financeiro > Códigos de desconto worked end to end: create, partial-date error, DD/MM/AAAA mask, duplicate and % error messages, edit % and clear validity, toggle off and on (checked in the DB). Client flows worked: a code typed in the signup referral field showed up prefilled with promo-ok on /adhesion, and after confirming, 12x R$ 400,00 and 'atrasados: 16%' were shown. Typing a code by hand: an invalid code showed adhesion-promo-error, a valid one showed promo-ok, and the guiado plan then showed 12x R$ 166,67 and 'atrasados: 8%'. Issues found: 1 HIGH (the Apoio do App contract states the full retro % instead of the discounted %), 2 MEDIUM UX (plan cards and the upgrade label show prices without the discount), 1 layout bug (the 'Válido até' input overflows the card at 390px), and a few minor ones. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "_generate_legal_docs / _legal_texts (server.py ~4620 and ~4769; text at ~4466)", "issue": "For the guiado (Apoio do App) plan, the contract shows cfg['retro_pct_self'] (10%), but billing (~4077) charges adhesion.retro_pct (8% with a 20% code). _generate_legal_docs and the second regeneration path only override cfg['retro_pct'], not cfg['retro_pct_self']. Confirmed in-process: guiado contract shows ['10'], jurídico shows ['16']. The signed contract does not match what gets billed.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/plan-options", "issue": "Ignores the user's promo code. Options and the upgrade label stay at full price ('+ 12x de R$ 250,00' when the real extra will be 12x R$ 200,00 with a 20% code)."},
+      {"endpoint": "POST /api/adhesion", "issue": "If body.promo_code is invalid or expired, the valid code saved at signup is not used as a fallback (`body.promo_code or user.promo_code`, then validated). Better: validate the body code first and fall back to the signup code."},
+      {"endpoint": "_make_charge (~2438)", "issue": "Any promo_pct > 0 blocks referral credit completely, even when the R$ credit would be the bigger discount. 'Vale o maior' is not really compared here. Business decision for E1 to confirm."},
+      {"endpoint": "admin_bill_plan debit discount (~2515)", "issue": "On an upgraded adhesion with a code, price_before_promo = prev discounted price + full extra. If the debit % beats the code %, the code discount on the first part stays and the debit % is applied on top. Edge case."},
+      {"endpoint": "POST /api/auth/signup (~513)", "issue": "user.promo_code is stored with strip().upper() instead of _norm_code(), so 'abc-10' is stored as 'ABC-10'. It still works because the code is normalized again on lookup, but the stored value is inconsistent."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PromoCodesPanel form row", "issue": "At 390px the 'Válido até (opcional)' TextInput overflows the card: input right edge 463px vs card 374px, so it is clipped. RN-web TextInput has an intrinsic min width; add minWidth: 0 to the inputs inside the row, or stack them on narrow screens. The edit row (promo-edit-pct / promo-edit-until) uses the same layout.", "testID": "promo-until-input", "priority": "MEDIUM"},
+      {"component": "PromoCodesPanel error", "issue": "promo-error stays on screen after the fields are edited or cleared (setError is only reset on submit).", "testID": "promo-error", "priority": "LOW"},
+      {"component": "PromoCodesPanel switch", "issue": "The Switch touch target is 40x20px (< 44pt). There is no 'Ativo/Desligado' text label, only the icon color.", "testID": "promo-toggle-{CODE}", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Adhesion plan choice with a code", "issue": "After promo-ok, the plan cards still show full prices (Jurídico '12x de R$ 500,00', App '12x de R$ 208,33') and the retro notes show 20%/10%. The client only sees the discounted value after confirming. Show the discounted installment and retro % on the cards.", "affected_testIDs": ["adhesion-option-lawyer", "adhesion-option-self", "adhesion-option-upgrade"]},
+      {"flow": "Adhesion code typed but not applied", "issue": "If the client types a code and taps Confirmar without tapping 'Aplicar', the code is silently ignored (only promoOk.code is sent). Auto-validate on submit, or send the typed code.", "affected_testIDs": ["adhesion-promo-input", "adhesion-submit"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration66_promo_codes.py", "/app/backend/tests/iter66_contract_retro_check.py", "/app/test_reports/pytest/pytest_iter66.xml"],
+  "action_items": [
+    "HIGH: in _generate_legal_docs and the regeneration path (~4769), also set cfg['retro_pct_self'] = adh['retro_pct'] for non-lawyer plans, so the Apoio do App contract shows the discounted %.",
+    "Make /plan-options (and the adhesion cards and upgrade label) show prices and retro % with the applied code; the frontend could recompute from promoOk.pct.",
+    "Adhesion: send or validate the typed code on submit when 'Aplicar' was not tapped; in the backend, fall back to the signup code when body.promo_code is invalid.",
+    "PromoCodesPanel: fix the row overflow at 390px (minWidth: 0 on the inputs, or stack them); clear promo-error on input change; make the Switch target 44px and add an Ativo/Desligado label.",
+    "Optional: decide whether referral credit should be compared with the code discount ('vale o maior') instead of always being blocked; normalize promo_code at signup with _norm_code."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 8,272 lines, well above the 700-line limit; the promo-code section should move to its own module.",
+    "There is no DELETE endpoint for promo codes (only on/off), which looks intentional because uses are counted from adhesions.",
+    "The 'uses' aggregate scans every adhesion that has a promo_code on each list call; an index on adhesions.promo_code would help.",
+    "_promo_pct_of only reads the latest adhesion, so card 1x options apply the complement correctly ((1 - (1 - max)/(1 - promo)))."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration66_promo_codes.py", "/app/backend/tests/iter66_contract_retro_check.py"],
+  "success_rate": {"backend": "100% (15/15 pytest); 1 HIGH contract-text bug found by code review and confirmed in-process", "frontend": "100% of requested flows worked; 1 layout bug and 2 UX integration gaps"},
+  "seed_data_creation": "Created TEST codes TESTP* / TESTPUI6HUOK and users test_it66_*; all deleted by id or exact code afterwards (verified 0 left). Not created by me: E1's code TESTEF27E (inactive, 1 use) is still in promo_codes.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Container clock is Nov 2026. Run: EXPO_PUBLIC_BACKEND_URL from frontend/.env, MONGO_URL=mongodb://localhost:27017 DB_NAME=test_database pytest tests/test_iteration66_promo_codes.py (it cleans up its own data). New users get a PrivateAppAck modal; in UI tests, call POST /api/me/private-ack with the token from localStorage 'inss_facil_token' (JSON string) and reload. Force-clicking the modal checkboxes can land on links. Admin subtab: admin-group-financeiro -> admin-tab-cupons. Re-run iter66_contract_retro_check.py after the fix; it should print guiado ['8'].",
+  "rca_of_issue": "Contract retro mismatch: _legal_texts reads cfg['retro_pct_self'] for the Apoio do App plan, but _generate_legal_docs only overrides cfg['retro_pct'] with adhesion.retro_pct. Before this feature both values were always equal to the config, so the gap never showed. Fix: when the plan is not jurídico, also override retro_pct_self."
+}

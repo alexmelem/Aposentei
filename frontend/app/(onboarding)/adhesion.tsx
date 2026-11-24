@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -25,10 +25,24 @@ export default function Adhesion() {
   useEffect(() => { if (done) api<any>("/legal-docs/status").then((s) => setSigned((s?.documents || []).length > 0 && s.documents.every((d: any) => d.signed))).catch(() => {}); }, [done]);
   useEffect(() => { if (done) api<any>("/gov-credentials").then((g) => setGovPending(!g?.saved)).catch(() => {}); }, [done]);
   const [error, setError] = useState<string | null>(null);
+  const [promo, setPromo] = useState("");
+  const [promoMsg, setPromoMsg] = useState<string | null>(null);
+  useEffect(() => { api<any>("/my-promo").then((m) => { if (m?.code) { setPromo(m.code); setPromoOk(m); } }).catch(() => {}); }, []);
+  const checkPromo = async () => {
+    setPromoMsg(null);
+    try { const r = await api<any>(`/promo-codes/${encodeURIComponent(promo.trim())}`); setPromoOk(r); return r; }
+    catch { setPromoOk(null); setPromoMsg("Código inválido ou vencido."); return null; }
+  };
   const cfg = useConfig();
   const p = plans(cfg);
   const [po, setPo] = useState<any>(null);
-  useEffect(() => { api<any>("/plan-options").then(setPo).catch(() => {}); }, [done]);
+  const [promoOk, setPromoOk] = useState<{ code: string; pct: number } | null>(null);
+  useEffect(() => { api<any>(`/plan-options${promoOk ? `?promo=${encodeURIComponent(promoOk.code)}` : ""}`).then(setPo).catch(() => {}); }, [done, promoOk]);
+  const pr = po?.promo;
+  const selfPrice = pr && po?.options?.app ? po.options.app.label : `${p.n}x de ${p.self}`;
+  const lawyerPrice = pr && po?.options?.lawyer ? po.options.lawyer.label : `${p.n}x de ${p.lawyer}`;
+  const retroLaw = pr ? pr.retro_pct : cfg?.retro_pct ?? 20;
+  const retroSelf = pr ? pr.retro_pct_self : cfg?.retro_pct_self ?? 10;
   const upLabel = po?.upgrade?.label || `+ ${p.n}x de ${p.upgrade}`;
   const upgrading = !!current && !current.with_lawyer && withLawyer === true && !done;
 
@@ -44,9 +58,15 @@ export default function Adhesion() {
   const submit = async () => {
     if (withLawyer === null) return setError("Escolha um dos planos.");
     if (!agree || !authDiscount) return setError("Marque as duas confirmações para continuar.");
+    let code = promoOk?.code;
+    if (promo.trim() && !promoOk) {
+      const r = await checkPromo();
+      if (!r) return setError("O código de desconto não é válido. Corrija ou apague o código para continuar.");
+      code = r.code;
+    }
     setError(null); setSaving(true);
     try {
-      const a = await api<any>("/adhesion", { method: "POST", body: JSON.stringify({ with_lawyer: withLawyer, accepted: true, authorize_discount: true }) });
+      const a = await api<any>("/adhesion", { method: "POST", body: JSON.stringify({ with_lawyer: withLawyer, accepted: true, authorize_discount: true, promo_code: code }) });
       setDone(a); setCurrent(a);
       router.push("/fill-data");
     } catch { setError("Não foi possível salvar. Tente de novo."); } finally { setSaving(false); }
@@ -62,18 +82,18 @@ export default function Adhesion() {
           <Option testID="adhesion-option-upgrade" selected onPress={() => {}} icon="rocket-launch"
             title="Upgrade para Apoio Jurídico" price={upLabel}
             lines={["Um advogado assume o seu caso", "Acompanhamento na Junta de Recursos do INSS e na Justiça Federal", "Reunião por vídeo com o advogado", "Somado ao seu plano atual"]}
-            note={`+ ${cfg?.retro_pct ?? 20}% sobre o valor retroativo (atrasados) recebido, no INSS ou na Justiça.`} />
+            note={`+ ${retroLaw}% sobre o valor retroativo (atrasados) recebido, no INSS ou na Justiça.`} />
         ) : (
           <>
             <Text style={styles.section}>Qual plano combina com você?</Text>
             <Option testID="adhesion-option-self" selected={withLawyer === false} onPress={() => !done && setWithLawyer(false)} icon="cellphone-check"
-              title="Plano de Apoio do App" price={`${p.n}x de ${p.self}`}
+              title="Plano de Apoio do App" price={selfPrice}
               lines={["Passo a passo simples, no seu ritmo", "Conferência dos seus documentos", "Acompanhamento semanal no Meu INSS"]}
-              note={`+ ${cfg?.retro_pct_self ?? 10}% sobre o valor retroativo (atrasados) recebido.`} />
+              note={`+ ${retroSelf}% sobre o valor retroativo (atrasados) recebido.`} />
             <Option testID="adhesion-option-lawyer" selected={withLawyer === true} onPress={() => !done && setWithLawyer(true)} icon="scale-balance" badge="MAIS COMPLETO"
-              title="Apoio Jurídico Completo" price={`${p.n}x de ${p.lawyer}`}
+              title="Apoio Jurídico Completo" price={lawyerPrice}
               lines={["Apoio do App + advogado conveniado", "Reunião por vídeo com o advogado", "Junta de Recursos do INSS e Justiça Federal incluídos"]}
-              note={`+ ${cfg?.retro_pct ?? 20}% sobre o valor retroativo (atrasados) recebido, no INSS ou na Justiça.`} />
+              note={`+ ${retroLaw}% sobre o valor retroativo (atrasados) recebido, no INSS ou na Justiça.`} />
           </>
         )}
 
@@ -83,6 +103,19 @@ export default function Adhesion() {
             <Text style={styles.warnText}>Recurso ou ação na Justiça só no plano Apoio Jurídico.</Text>
           </View>
         ) : null}
+
+        <View style={styles.promoBox} testID="adhesion-promo">
+          <Text style={styles.promoTitle}>Tem um código de desconto?</Text>
+          <View style={{ flexDirection: "row", gap: spacing.sm }}>
+            <TextInput testID="adhesion-promo-input" style={styles.promoInput} value={promo} onChangeText={(v) => { setPromo(v.toUpperCase().replace(/[^A-Z0-9]/g, "")); setPromoOk(null); setPromoMsg(null); }}
+              placeholder="Digite o código" placeholderTextColor={colors.muted} autoCapitalize="characters" maxLength={20} />
+            <Pressable testID="adhesion-promo-apply" style={styles.promoBtn} onPress={checkPromo} disabled={!promo.trim()}>
+              <Text style={styles.promoBtnText}>Aplicar</Text>
+            </Pressable>
+          </View>
+          {promoOk ? <Text style={styles.promoOk} testID="adhesion-promo-ok">✓ Código {promoOk.code}: {promoOk.pct}% de desconto no plano e no percentual sobre os atrasados. Não soma com outros descontos: vale sempre o maior.</Text> : null}
+          {promoMsg ? <Text style={styles.err} testID="adhesion-promo-error">{promoMsg}</Text> : null}
+        </View>
 
         <Pressable testID="adhesion-agree" onPress={() => !done && setAgree(!agree)} style={styles.checkRow}>
           <View style={[styles.box, agree && styles.boxOn]}>{agree && <MaterialCommunityIcons name="check-bold" size={28} color={colors.onBrandPrimary} />}</View>
@@ -108,6 +141,7 @@ export default function Adhesion() {
             ) : null}
             <Text style={styles.doneText} testID="adhesion-status">{done.rescinded_at ? `${planName(done)} — contrato rescindido` : `${planName(done)} confirmado!`}</Text>
             {!done.rescinded_at ? <Text style={styles.exText}>{done.installments > 1 ? `Parcelas: ${done.installments}x de` : "Pagamento único de"} {Number(done.installment_value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} — só depois da concessão.</Text> : null}
+            {!done.rescinded_at && done.promo_code ? <Text style={styles.promoOk} testID="adhesion-done-promo">Código {done.promo_code} aplicado: {done.promo_pct}% de desconto{done.retro_pct != null ? ` (atrasados: ${done.retro_pct}%)` : ""}.</Text> : null}
             {done.with_lawyer && signed ? <PrimaryButton testID="adhesion-schedule" title="Escolher data da reunião com advogado" onPress={() => router.push({ pathname: "/help", params: { step: "Apoio jurídico contratado" } })} /> : null}
             {!done.rescinded_at ? (<>
             <PrimaryButton testID="adhesion-fill-data" title="Enviar meus documentos (a IA preenche o contrato)" onPress={() => router.push("/fill-data")}
@@ -148,6 +182,12 @@ function Option({ title, price, lines, selected, onPress, testID, icon, badge, n
 }
 
 const styles = StyleSheet.create({
+  promoBox: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, padding: spacing.md, gap: spacing.sm },
+  promoTitle: { fontSize: fontSize.md, fontWeight: "800", color: colors.onSurface },
+  promoInput: { flex: 1, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, minHeight: 52, fontSize: fontSize.md, color: colors.onSurface },
+  promoBtn: { minHeight: 52, paddingHorizontal: spacing.md, borderRadius: radius.md, backgroundColor: colors.brandPrimary, justifyContent: "center" },
+  promoBtnText: { color: colors.onBrandPrimary, fontWeight: "800", fontSize: fontSize.md },
+  promoOk: { color: colors.success, fontWeight: "700", fontSize: fontSize.sm },
   optNote: { fontSize: 12, color: colors.muted, fontStyle: "italic", lineHeight: 17 },
   root: { flex: 1, backgroundColor: colors.surface },
   section: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface, marginTop: spacing.sm },

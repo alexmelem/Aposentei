@@ -1,0 +1,35 @@
+{
+  "summary": "Iteration 67: retest of the iteration 66 promo-code fixes. Backend: 21/21 pytest passed (6 new in test_iteration67_promo_retest.py plus the 15 from iter66). I checked the real PDFs from POST /legal-docs/generate, downloaded through /admin/files: the guiado contract now shows '8% (por cento)' (it used to show 10) and jurídico shows 16. /plan-options?promo=X and the signup code return discounted totals and a promo field {code,pct,retro_pct,retro_pct_self}. An invalid promo returns no discount. The upgrade label reads '+ 12x de R$ 200,00'. An invalid body code falls back to the signup code. On upgrade, price_before_promo = 2500+3000 = 5500 (base without discount), price is 4400 and retro is 16. CRITICAL frontend bug found and fixed: /adhesion crashed for every user with 'Cannot access 'po' before initialization'. pr/selfPrice/lawyerPrice/retroLaw/retroSelf were declared before cfg/p/po/promoOk, so the error boundary showed 'Algo deu errado'. I moved those 5 lines below the declarations. After the fix, at 390px: the signup code is prefilled, the cards show 12x R$ 166,67 / 12x R$ 400,00 with 8%/16%, and Aplicar updates the cards (from 208,33 / 500,00 / 10% / 20%). Done screen: 'Código ... aplicado: 20% (atrasados: 8%)'. Upgrade button and card: '+ 12x de R$ 200,00' and 16%. A typed invalid code without Aplicar shows an error and nothing is saved (checked in the DB). A typed valid code without Aplicar is applied (jurídico 4800, retro 16). Admin Cupons at 390px: the 'Válido até' input ends at 357px inside a 374px card; the toggle is 72x56 with Ligado/Desligado text, and both the label and the Switch toggle it (checked in the DB). The create-form error clears on edit. No deprecated Expo packages.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "adhesion.tsx (FIXED by T1)", "issue": "Screen crashed on render: ReferenceError 'Cannot access po before initialization' (TDZ). Lines 36-40 used po, p and cfg before they were declared. Moved below the useState/useConfig declarations. E1: please check that nothing else was reordered in this edit.", "testID": "adhesion-option-self", "priority": "CRITICAL"},
+      {"component": "PromoCodesPanel edit row", "issue": "The error from saveEdit (partial date) does not clear when promo-edit-pct/promo-edit-until change (their onChangeText does not call setError(null)). It is also shown in the top create form, far from the edit row.", "testID": "promo-edit-until-{CODE}", "priority": "LOW"},
+      {"component": "adhesion error", "issue": "adhesion-error ('O código de desconto não é válido...') stays visible after the user fixes the code in adhesion-promo-input, until the next submit. Clear the error in the input's onChangeText.", "testID": "adhesion-error", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration67_promo_retest.py", "/app/backend/tests/iter67_ui_setup.py", "/app/test_reports/pytest/pytest_iter67.xml"],
+  "action_items": [
+    "Review T1's fix in app/(onboarding)/adhesion.tsx (the derived pr/selfPrice/lawyerPrice/retroLaw/retroSelf consts were moved after the cfg/p/po/promoOk declarations). Always load the screen after editing it.",
+    "LOW: PromoCodesPanel: call setError(null) in the onChangeText of promo-edit-pct/promo-edit-until.",
+    "LOW: adhesion.tsx: clear the adhesion-error state when the promo input changes."
+  ],
+  "critical_code_review_comments": [
+    "The adhesion.tsx regression shows the iteration 66 fix was not loaded in the browser before handoff.",
+    "server.py is now 8,280 lines; the promo-code logic is spread across plan_options, save_adhesion, admin_bill_plan and _generate_legal_docs. A small promo module would make it easier to keep consistent.",
+    "iter66_contract_retro_check.py is outdated (it overrides only retro_pct). It is superseded by test_iteration67_promo_retest.py::TestContractRetro, which checks the real generated PDFs."
+  ],
+  "updated_files": ["/app/frontend/app/(onboarding)/adhesion.tsx", "/app/backend/tests/test_iteration67_promo_retest.py", "/app/backend/tests/iter67_ui_setup.py"],
+  "success_rate": {"backend": "100% (21/21)", "frontend": "100% of the requested flows after T1's TDZ crash fix (0% before the fix: /adhesion crashed)"},
+  "seed_data_creation": "Created TESTQ* and TESTUI* codes and TEST_it67* users, all deleted by id or exact code (verified 0 left). Seen but not mine: code TST8825F in the admin list.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && EXPO_PUBLIC_BACKEND_URL=<frontend/.env> MONGO_URL=mongodb://localhost:27017 DB_NAME=test_database pytest tests/test_iteration67_promo_retest.py tests/test_iteration66_promo_codes.py. For UI: python tests/iter67_ui_setup.py writes /tmp/it67_ui.json (code plus 3 user tokens, private-ack done), then set localStorage 'inss_facil_token' = JSON.stringify(token) and go to /adhesion. Clean up afterwards by user_id and exact code.",
+  "rca_of_issue": "/adhesion crash: the iteration 66 fix inserted derived consts (pr = po?.promo, selfPrice using p.n, retroLaw using cfg) above the lines declaring cfg = useConfig(), p = plans(cfg) and [po] = useState. Reading a const before its declaration throws a ReferenceError (TDZ) during render. Mitigation: declare the hooks first and the derived values after them (applied)."
+}

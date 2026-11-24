@@ -1,0 +1,119 @@
+import { useCallback, useState } from "react";
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { useFocusEffect } from "expo-router";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { api } from "@/src/utils/api";
+import { PrimaryButton } from "@/src/components/PrimaryButton";
+
+const ERR: Record<string, string> = {
+  codigo_invalido: "O código precisa ter de 3 a 20 letras ou números.",
+  percentual_invalido: "Informe um desconto entre 1% e 90%.",
+  data_invalida: "Use a data no formato DD/MM/AAAA.",
+  codigo_ja_existe: "Este código já existe. Escolha outro.",
+};
+const toIso = (d: string) => { const m = d.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : d.trim() ? "x" : ""; };
+const toBr = (d?: string) => (d ? d.split("-").reverse().join("/") : "");
+const maskDate = (v: string) => { const n = v.replace(/\D/g, "").slice(0, 8); return [n.slice(0, 2), n.slice(2, 4), n.slice(4)].filter(Boolean).join("/"); };
+const errMsg = (e: any) => { const k = String(e?.message || ""); return Object.keys(ERR).find((x) => k.includes(x)) ? ERR[Object.keys(ERR).find((x) => k.includes(x))!] : "Não foi possível salvar. Tente de novo."; };
+
+/** Equipe cria códigos de desconto, cada um com o seu percentual, validade e liga/desliga. */
+export function PromoCodesPanel({ bottom }: { bottom: number }) {
+  const [items, setItems] = useState<any[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [code, setCode] = useState("");
+  const [pct, setPct] = useState("");
+  const [until, setUntil] = useState("");
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [edPct, setEdPct] = useState("");
+  const [edUntil, setEdUntil] = useState("");
+
+  const load = useCallback(async () => { setLoading(true); try { setItems(await api("/admin/promo-codes")); } catch {} finally { setLoading(false); } }, []);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  const create = async () => {
+    const iso = toIso(until);
+    if (iso === "x") return setError(ERR.data_invalida);
+    setError(null); setSaving(true);
+    try {
+      await api("/admin/promo-codes", { method: "POST", body: JSON.stringify({ code, pct: Number(pct.replace(",", ".")), valid_until: iso || null, note }) });
+      setCode(""); setPct(""); setUntil(""); setNote(""); load();
+    } catch (e) { setError(errMsg(e)); } finally { setSaving(false); }
+  };
+  const patch = async (c: string, body: any) => {
+    try { await api(`/admin/promo-codes/${c}`, { method: "PATCH", body: JSON.stringify(body) }); setEditing(null); load(); } catch (e) { setError(errMsg(e)); }
+  };
+  const saveEdit = (c: string) => {
+    const iso = toIso(edUntil);
+    if (iso === "x") return setError(ERR.data_invalida);
+    patch(c, { pct: Number(edPct.replace(",", ".")), valid_until: iso });
+  };
+
+  return (
+    <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: bottom + spacing.xl }} keyboardShouldPersistTaps="handled"
+      refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.brandPrimary} />}>
+      <View style={styles.card} testID="promo-form">
+        <Text style={styles.title}>Novo código de desconto</Text>
+        <Text style={styles.hint}>O cliente digita no cadastro (campo do código de indicação) ou ao escolher o plano. O desconto vale no preço do plano e no % do retroativo. Não soma com outros descontos: vale o maior.</Text>
+        <TextInput testID="promo-code-input" style={styles.input} value={code} onChangeText={(v) => { setCode(v.toUpperCase().replace(/[^A-Z0-9]/g, "")); setError(null); }} placeholder="Código (ex.: SINDICATO10)" placeholderTextColor={colors.muted} autoCapitalize="characters" maxLength={20} />
+        <View style={styles.row}>
+          <TextInput testID="promo-pct-input" style={[styles.input, { flex: 1 }]} value={pct} onChangeText={(v) => { setPct(v); setError(null); }} placeholder="Desconto %" placeholderTextColor={colors.muted} keyboardType="decimal-pad" maxLength={5} />
+          <TextInput testID="promo-until-input" style={[styles.input, { flex: 1.4 }]} value={until} onChangeText={(v) => { setUntil(maskDate(v)); setError(null); }} placeholder="Válido até (opcional)" placeholderTextColor={colors.muted} keyboardType="number-pad" />
+        </View>
+        <TextInput testID="promo-note-input" style={styles.input} value={note} onChangeText={setNote} placeholder="Parceiro / observação (opcional)" placeholderTextColor={colors.muted} maxLength={120} />
+        {error ? <Text style={styles.err} testID="promo-error">{error}</Text> : null}
+        <PrimaryButton testID="promo-create" title={saving ? "Salvando..." : "Salvar código"} onPress={create} disabled={saving || !code || !pct} />
+      </View>
+
+      {!items && loading ? <ActivityIndicator color={colors.brandPrimary} /> : null}
+      {items && !items.length ? <Text style={styles.hint}>Nenhum código criado ainda.</Text> : null}
+      {(items || []).map((p) => (
+        <View key={p.code} style={styles.card} testID={`promo-item-${p.code}`}>
+          <View style={styles.row}>
+            <MaterialCommunityIcons name="ticket-percent" size={28} color={p.active && !p.expired ? colors.success : colors.muted} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.code}>{p.code}</Text>
+              <Text style={styles.line}>{p.pct}% de desconto · {p.uses} {p.uses === 1 ? "uso" : "usos"}</Text>
+              <Text style={[styles.line, p.expired && { color: colors.error }]}>{p.valid_until ? `${p.expired ? "Venceu em" : "Válido até"} ${toBr(p.valid_until)}` : "Sem data de validade"}</Text>
+              {p.note ? <Text style={styles.line}>{p.note}</Text> : null}
+            </View>
+            <Pressable testID={`promo-toggle-${p.code}`} onPress={() => patch(p.code, { active: !p.active })} style={styles.toggle} accessibilityRole="switch" accessibilityState={{ checked: !!p.active }}>
+              <Switch value={!!p.active} onValueChange={(v) => patch(p.code, { active: v })} trackColor={{ true: colors.success, false: colors.border }} />
+              <Text style={styles.line}>{p.active ? "Ligado" : "Desligado"}</Text>
+            </Pressable>
+          </View>
+          {editing === p.code ? (
+            <View style={{ gap: spacing.sm }}>
+              <View style={styles.row}>
+                <TextInput testID={`promo-edit-pct-${p.code}`} style={[styles.input, { flex: 1 }]} value={edPct} onChangeText={setEdPct} keyboardType="decimal-pad" placeholder="Desconto %" placeholderTextColor={colors.muted} />
+                <TextInput testID={`promo-edit-until-${p.code}`} style={[styles.input, { flex: 1.4 }]} value={edUntil} onChangeText={(v) => setEdUntil(maskDate(v))} keyboardType="number-pad" placeholder="Válido até (vazio = sem)" placeholderTextColor={colors.muted} />
+              </View>
+              <PrimaryButton testID={`promo-edit-save-${p.code}`} title="Salvar alterações" onPress={() => saveEdit(p.code)} />
+            </View>
+          ) : (
+            <Pressable testID={`promo-edit-${p.code}`} onPress={() => { setEditing(p.code); setEdPct(String(p.pct)); setEdUntil(toBr(p.valid_until)); }} style={styles.link}>
+              <Text style={styles.linkText}>Alterar desconto ou validade</Text>
+            </Pressable>
+          )}
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, gap: spacing.sm, borderWidth: 1, borderColor: colors.border },
+  title: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  hint: { fontSize: fontSize.sm, color: colors.muted },
+  input: { minWidth: 0, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, minHeight: 52, fontSize: fontSize.md, color: colors.onSurface, backgroundColor: colors.surfaceSecondary },
+  row: { flexDirection: "row", gap: spacing.sm, alignItems: "center" },
+  code: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface, letterSpacing: 1 },
+  line: { fontSize: fontSize.sm, color: colors.muted },
+  err: { color: colors.error, fontSize: fontSize.sm, fontWeight: "700" },
+  toggle: { minWidth: 72, minHeight: 56, alignItems: "center", justifyContent: "center", gap: 2 },
+  link: { minHeight: 44, justifyContent: "center" },
+  linkText: { color: colors.brandPrimary, fontWeight: "700", fontSize: fontSize.md },
+});

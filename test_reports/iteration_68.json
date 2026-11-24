@@ -1,0 +1,48 @@
+{
+  "summary": "Tested the medical chat service end to end. Backend: 11/11 pytest pass. They cover the access matrix (patient, doctor, admin get 200; another patient gets 404; no token gets 401), the consent gate (403 before consent, 200 after), sending messages (patient and doctor allowed, admin 403 somente_leitura, closed chat 409), multipart file upload (PNG and PDF accepted, text/plain 400, doctor 403), file link opening, the folder link HTML page listing the files with each file opening, doctor orders active/unread, an exam request creating a chat message, the AI laudo draft with sections, laudo validation (400 laudo_incompleto, 400 conclusao_invalida, 422 for short text), admin med-chats, and register-push (401 without token, 400 for the web platform; push is refused because the key is a placeholder, as expected). Frontend at 375x667: the patient flow /laudo -> laudo-chat -> consent -> chat (send text, upload PDF) works. The doctor flow works: Ativos/Inativos tabs and unread counts, opening the chat, sending a reply, opening a file, the laudo tab (folder link opens the HTML folder, document request, AI draft, conclusion choice, sign blocked by [COMPLETAR] with a clear message). The admin read-only chat works (medchat-closed, no input). I did not call the real Autentique signing, as instructed. Found 2 logic bugs and 1 privacy issue, listed below.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/doctor/orders/{id}/exam-requests", "issue": "Allowed statuses are ('agendado','pago','laudo_enviado'), which do not match MED_ACTIVE. Reproduced: a laudo_assinando order (chat still active, UI shows doctor-request-input) gets 409 status_invalido. A closed order (laudo_enviado) gets 200 and adds a message to the closed chat. Use MED_ACTIVE instead. server.py:7842"},
+      {"endpoint": "GET /api/med-chat/{id}", "issue": "The order fields are the same for every role, so the patient also receives laudo_text (an unsigned draft) and autentique_link (the doctor's personal signing link) while the status is laudo_assinando. Hide autentique_link from the patient, and hide laudo_text until the status is laudo_enviado. server.py:8227"},
+      {"endpoint": "GET /api/doctor/orders", "issue": "Only aguardando_pagamento is filtered out. Expired, refunded (reembolsado) and refunding (reembolsando) orders show up in Inativos as finished chats. _doctor_order already blocks those statuses, so 'Ver conversa' then fails with 404. server.py:7956"},
+      {"endpoint": "GET /api/med-folder/{token}/{doc_id}", "issue": "The folder page filters deleted_at=None, but the file endpoint does not check deleted_at, so a deleted document can still be opened if its id is known. server.py:8352"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "doctor/chat/[id].tsx laudo tab", "issue": "The order data (d) only refreshes through MedChat's onData, and MedChat is unmounted while the 'Documentos e laudo' tab is open. After 'Assinar no Autentique' the status stays stale, so the 'Já assinei: conferir' and 'Abrir o laudo para assinar' buttons do not appear until the doctor switches tabs. refresh() also does not reload the data, so the doctor-laudo-done state never appears in place. Reload /med-chat after sign and refresh, or keep polling in the parent.", "testID": "doctor-laudo-refresh", "priority": "MEDIUM"},
+      {"component": "MedChat load()", "issue": "The error from one failed 6-second poll ('Não foi possível carregar a conversa') is never cleared on the next successful load, because load() does not call setErr(null).", "testID": "medchat-error", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Doctor asks for a document while the laudo is waiting for signature", "issue": "The UI shows the request input when status is laudo_assinando, but the backend returns 409, so the doctor only sees the generic error 'Não foi possível concluir'.", "affected_testIDs": ["doctor-request-input", "doctor-request-send"]}
+    ],
+    "design_issues": [
+      {"screen": "doctor/index", "issues": ["A paid chat order still shows the old status text 'Paga — aguardando o cliente escolher a data' from the scheduling flow, which no longer fits a chat-only service."]},
+      {"screen": "Exam request copy", "issues": ["The chat message says 'no botão Enviar exame ou foto', but the buttons are labelled Foto, Galeria and Exame. The in-app and e-mail notice still says 'Envie em Meus documentos, na opção Exames' and does not point to the chat."]},
+      {"screen": "doctor/chat/[id] tabs", "issues": ["The 'Documentos e laudo' label fills the whole tab width at 375px and would be cut off on 320px screens."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration68_med_chat.py", "/app/backend/tests/cleanup_iter68.py", "/app/test_reports/pytest/iter68.xml"],
+  "action_items": [
+    "In exam-requests, use MED_ACTIVE for the allowed statuses, so requests work during laudo_assinando and are blocked when the chat is closed.",
+    "In GET /med-chat, when the role is paciente, do not return autentique_link, and do not return laudo_text until the status is laudo_enviado.",
+    "In doctor/chat/[id].tsx, reload the /med-chat data after sign() and refresh() and while the laudo tab is open, so the laudo_assinando and done states show up.",
+    "In GET /doctor/orders, leave out expirado, reembolsado and reembolsando, or handle them consistently with _doctor_order.",
+    "Optional: in MedChat load(), call setErr(null) on success; check deleted_at in med_folder_file; update the copy for exam requests and the paid-order status."
+  ],
+  "critical_code_review_comments": [
+    "Push key is a placeholder (EMERGENT_PUSH_KEY=placeholder). Every message logs a 401 from the push provider; the failure does not block anything, but phone notifications will not arrive until a real key is set.",
+    "send_push and send_email run inline inside the message and file endpoints, which adds latency to every send. Consider asyncio.create_task.",
+    "The gallery image picker sends kind 'exame' while the camera sends 'foto_paciente', so gallery photos are labelled as exams.",
+    "Linking.openURL is called after an await. Popups opened this way work in Chromium, but Safari on the web may block them."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration68_med_chat.py", "/app/backend/tests/cleanup_iter68.py"],
+  "success_rate": {"backend": "100% (11/11 pytest); 2 additional logic bugs confirmed by curl", "frontend": "~95% (all requested flows work; 1 medium state-refresh bug in the doctor laudo tab)"},
+  "seed_data_creation": "Created 2 TEST_ patients via signup (with private-ack), 3 laudo_orders (ld_test68*: 2 pago, 1 laudo_enviado), and their messages, documents, links and audit entries. All removed by id with tests/cleanup_iter68.py. Leftovers: a few doctor-side in-app notifications ('Nova mensagem de paciente') on medico@aposentei.com, not deleted because they have no test-specific id. ld_testbf063b (laudo_assinando) was left unchanged; my exam-request call on it returned 409 and changed nothing.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "New TEST_ users show a PrivateAppAck modal; POST /api/me/private-ack before UI tests. The pytest run uses xdist with loadscope (pytest.ini), so this module's tests stay on one worker. The backend URL is EXPO_PUBLIC_BACKEND_URL in frontend/.env. Do not call POST /doctor/med/{id}/laudo with valid text (it creates a real Autentique document).",
+  "rca_of_issue": "exam-requests bug: the hard-coded status tuple ('agendado','pago','laudo_enviado') predates the chat feature and was not updated to MED_ACTIVE. Doctor laudo tab staleness: order state lives in the parent but only updates through the onData callback of MedChat, which is unmounted on the laudo tab."
+}

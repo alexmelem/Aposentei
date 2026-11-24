@@ -4,7 +4,11 @@ import { ActivityIndicator, LogBox, Platform, Pressable, StyleSheet, Text, View 
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import * as Notifications from "expo-notifications";
+import * as Linking from "expo-linking";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { registerForPush } from "@/src/utils/push";
 import { AuthProvider, useAuth } from "@/src/utils/auth";
 import "@/src/utils/source";
 import { colors } from "@/src/theme";
@@ -12,12 +16,45 @@ import { PrivateAppAck } from "@/src/components/PrivateAppAck";
 
 LogBox.ignoreAllLogs(true);
 
+// Avisos no celular (médico: novos atendimentos e mensagens). Só no app instalado, nunca na web.
+if (Platform.OS !== "web") {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({ shouldShowAlert: true, shouldPlaySound: true, shouldSetBadge: false, shouldShowBanner: true, shouldShowList: true }),
+  });
+}
+if (Platform.OS === "android") {
+  Notifications.setNotificationChannelAsync("default", { name: "Avisos", importance: Notifications.AndroidImportance.MAX, sound: "default" });
+}
+
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } } });
 
 function Gate() {
   const { user, loading } = useAuth();
   const router = useRouter();
   const segments = useSegments();
+  const [nudge, setNudge] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    const go = (data: any) => { const url = data?.deeplink || data?.action_url; if (!url) return; url.startsWith("http") ? Linking.openURL(url) : router.push(url); };
+    const tapSub = Notifications.addNotificationResponseReceivedListener((r) => go(r.notification.request.content.data || {}));
+    Notifications.getLastNotificationResponseAsync().then((r) => { if (r) go(r.notification.request.content.data || {}); });
+    return () => tapSub.remove();
+  }, [router]);
+
+  useEffect(() => {
+    if (Platform.OS === "web" || !user) return;
+    registerForPush();
+    if (user.role !== "doctor") return;
+    (async () => {
+      const { status, canAskAgain } = await Notifications.getPermissionsAsync();
+      if (status !== "denied" || canAskAgain) return;
+      const last = await AsyncStorage.getItem("pushNudgeAt");
+      if (last && Date.now() - Number(last) <= 7 * 24 * 60 * 60 * 1000) return;
+      setNudge(true);
+    })();
+  }, [user]);
+  const closeNudge = async (open: boolean) => { await AsyncStorage.setItem("pushNudgeAt", String(Date.now())); setNudge(false); if (open) Linking.openSettings(); };
 
   useEffect(() => {
     if (loading) return;
@@ -47,6 +84,15 @@ function Gate() {
       <View style={[styles.webInner, Platform.OS === "web" && { maxWidth: isAdmin ? (segments.length > 1 ? 820 : 1200) : 640 }]}>
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }} />
       </View>
+      {nudge ? (
+        <View style={styles.nudge} testID="push-nudge">
+          <Text style={styles.nudgeT}>Ative as notificações para saber na hora quando chegar um novo atendimento.</Text>
+          <View style={{ flexDirection: "row", gap: 12 }}>
+            <Pressable testID="push-nudge-open" onPress={() => closeNudge(true)} style={styles.errBtn}><Text style={styles.errBtnText}>Abrir Ajustes</Text></Pressable>
+            <Pressable testID="push-nudge-later" onPress={() => closeNudge(false)} style={[styles.errBtn, { backgroundColor: colors.surfaceTertiary }]}><Text style={[styles.errBtnText, { color: colors.onSurface }]}>Depois</Text></Pressable>
+          </View>
+        </View>
+      ) : null}
       {user && user.role !== "admin" && user.role !== "doctor" && segments[0] !== "(auth)" ? <PrivateAppAck userId={user.user_id} /> : null}
     </View>
   );
@@ -86,6 +132,8 @@ export default function RootLayout() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  nudge: { position: "absolute", left: 16, right: 16, bottom: 32, gap: 12, padding: 16, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 2, borderColor: colors.brandPrimary },
+  nudgeT: { fontSize: 18, color: colors.onSurface, lineHeight: 26 },
   loading: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface },
   webOuter: { flex: 1, backgroundColor: Platform.OS === "web" ? colors.surfaceTertiary : colors.surface },
   webInner: { flex: 1, width: "100%", alignSelf: "center", backgroundColor: colors.surface, overflow: "hidden" },

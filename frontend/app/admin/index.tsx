@@ -9,6 +9,7 @@ import { api, API_URL } from "@/src/utils/api";
 import { useAuth } from "@/src/utils/auth";
 import { fmtDate } from "@/src/utils/format";
 import { FinancePanel } from "@/src/components/admin/FinancePanel";
+import { PromoCodesPanel } from "@/src/components/admin/PromoCodesPanel";
 import { AiStudioPanel } from "@/src/components/admin/AiStudioPanel";
 import { IntegrationHealth } from "@/src/components/admin/IntegrationHealth";
 import { MeetingsCalendar } from "@/src/components/admin/MeetingsCalendar";
@@ -20,7 +21,7 @@ const CFILTERS = [
   { k: "em_preparacao", l: "Preparando" }, { k: "protocolado", l: "Protocolado" }, { k: "em_analise", l: "Em análise" }, { k: "exigencia", l: "Exigência" }, { k: "pericia_agendada", l: "Perícia" }, { k: "avaliacao_social_agendada", l: "Avaliação social" },
   { k: "deferido", l: "Aprovado" }, { k: "indeferido", l: "Negado" }, { k: "recurso", l: "Recurso" }, { k: "judicial", l: "Na Justiça" }, { k: "rescindido", l: "Rescindido" },
 ];
-type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "ppp" | "assinaturas" | "depoimentos" | "financeiro" | "estudio" | "advogados" | "medicos" | "ajustes";
+type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "ppp" | "assinaturas" | "depoimentos" | "financeiro" | "cupons" | "estudio" | "advogados" | "medicos" | "ajustes";
 const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: "tarefas", label: "Tarefas pendentes", icon: "clipboard-check-multiple" },
   { key: "pedidos", label: "Reuniões agendadas", icon: "calendar-account" },
@@ -30,6 +31,7 @@ const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: "assinaturas", label: "Assinaturas", icon: "draw-pen" },
   { key: "depoimentos", label: "Depoimentos", icon: "star-circle" },
   { key: "financeiro", label: "Financeiro", icon: "cash-multiple" },
+  { key: "cupons", label: "Códigos de desconto", icon: "ticket-percent" },
   { key: "estudio", label: "Estúdio IA", icon: "robot" },
   { key: "advogados", label: "Advogados", icon: "scale-balance" },
   { key: "medicos", label: "Médicos", icon: "stethoscope" },
@@ -40,7 +42,7 @@ const GROUPS: { key: string; label: string; icon: any; tabs: Tab[] }[] = [
   { key: "tarefas", label: "Tarefas", icon: "clipboard-check-multiple", tabs: ["tarefas"] },
   { key: "clientes", label: "Clientes", icon: "account-group", tabs: ["clientes", "pedidos", "assinaturas"] },
   { key: "servicos", label: "Serviços", icon: "briefcase-check", tabs: ["cnis", "ppp", "depoimentos"] },
-  { key: "financeiro", label: "Financeiro", icon: "cash-multiple", tabs: ["financeiro"] },
+  { key: "financeiro", label: "Financeiro", icon: "cash-multiple", tabs: ["financeiro", "cupons"] },
   { key: "equipe", label: "Equipe", icon: "account-tie", tabs: ["advogados", "medicos"] },
   { key: "mais", label: "Mais", icon: "dots-horizontal-circle", tabs: ["estudio", "ajustes"] },
 ];
@@ -292,6 +294,8 @@ export default function AdminHome() {
 
       {tab === "financeiro" ? (
         <FinancePanel bottom={insets.bottom} />
+      ) : tab === "cupons" ? (
+        <PromoCodesPanel bottom={insets.bottom} />
       ) : tab === "estudio" ? (
         <AiStudioPanel bottom={insets.bottom} />
       ) : tab === "medicos" ? (

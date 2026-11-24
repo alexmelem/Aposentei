@@ -1,0 +1,43 @@
+{
+  "summary": "Retest of the iteration 68 fixes. All 7 requested items pass. Backend: new pytest test_iteration69_med_chat_fixes.py, 10/10 pass. Regression test_iteration68_med_chat.py, 10/10 pass (I skipped the AI draft test to save LLM calls). Item 1: exam-requests returns 200 for pago, agendado and laudo_assinando, and 409 status_invalido for laudo_enviado and medico_pago. Item 2: as a patient, laudo_text, autentique_link and laudo_conclusion are not in the response while the status is laudo_assinando. For laudo_enviado and medico_pago the patient gets laudo_conclusion only. Doctor and admin still see all three. Item 3 (UI): on the 'Documentos e laudo' tab, I changed the status to laudo_assinando in Mongo at 22:34:57. doctor-laudo-open-sign and doctor-laudo-refresh appeared by 22:35:02, without switching tabs. A document request sent during laudo_assinando succeeded in the UI. Item 4: expirado is not in the doctor list. reembolsado without messages gives 404, and with messages it opens read-only (medchat-closed). Item 5: after deleted_at is set, the med-folder file returns 404 and the folder page no longer lists it. Item 6: I aborted the polls with page.route, so medchat-error appeared, and it disappeared on the next successful poll. Item 7: the chat message and in-app notice cite Foto, Galeria ou Exame. laudo-exam-send opens /consulta/{id}. A gallery upload is saved as kind foto_paciente (checked in Mongo). The doctor list shows 'Paga — chat aberto…'. New minor issues found: 2 frontend leftovers and 3 backend gaps, listed below.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/doctor/orders", "issue": "reembolsado and reembolsando orders without messages are still listed (in Inativos, with the 'Ver conversa e laudo' button), but opening them returns 404, so the doctor sees 'Não foi possível carregar a conversa'. Exclude refunded orders with no messages (same rule as _med_access). server.py:7956"},
+      {"endpoint": "POST /api/doctor/med/{id}/laudo-draft", "issue": "There is no status check, so the doctor can generate an AI draft (an LLM call) for refunded or closed orders. Allow only MED_ACTIVE. server.py:8376"},
+      {"endpoint": "POST /api/doctor/orders/{id}/exam-requests (email)", "issue": "The chat message and in-app notice now point to the chat, but the e-mail still says 'envie no app em Meus documentos > Enviar documento > Exames'. server.py:7855"},
+      {"endpoint": "_notify_doctor_exam", "issue": "It only alerts the doctor for orders in agendado or pago, not laudo_assinando, where the chat is still active. server.py:7868"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "doctor/index.tsx order card", "issue": "The exam-request box (doctor-exam-request-input/send) and the 'Ver exames' button still use ['agendado','pago','laudo_enviado']. So the box is shown for closed laudo_enviado orders, where the backend now returns 409, and hidden for laudo_assinando. Use the order's active flag (MED_ACTIVE). doctor/index.tsx:113,121", "testID": "doctor-exam-request-input-{order_id}", "priority": "MEDIUM"},
+      {"component": "doctor/chat/[id].tsx laudo tab", "issue": "For a reembolsado order with messages (read-only chat), the laudo card still shows 'Gerar rascunho com IA', the text editor, the parecer choice and 'Assinar no Autentique'. The else branch covers every status that is not laudo_enviado or medico_pago. Show a 'cancelado/reembolsado' state instead. Sign would return 409, shown as a generic error. doctor/chat/[id].tsx:87", "testID": "doctor-laudo-draft", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "MedChat", "issues": ["load() now clears every error on success. A send or upload error ('Não foi possível enviar…') disappears within 6s on the next poll, so slower users may miss it. Consider clearing only the load error."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration69_med_chat_fixes.py", "/app/backend/tests/iter69_ui_setup.py", "/app/backend/tests/iter69_ui_flip_status.py", "/app/backend/tests/cleanup_iter69.py", "/app/test_reports/pytest/iter69.xml"],
+  "action_items": [
+    "doctor/index.tsx:113,121: show 'Ver exames' and 'Pedir exame' based on o.active (MED_ACTIVE), not ['agendado','pago','laudo_enviado'].",
+    "GET /doctor/orders: hide reembolsado and reembolsando orders without messages, since they 404 on open.",
+    "POST /doctor/med/{id}/laudo-draft: return 409 unless the status is in MED_ACTIVE.",
+    "doctor/chat/[id].tsx: hide the draft and sign editor when the status is reembolsado or reembolsando (or any status that is not MED_ACTIVE).",
+    "Update the exam-request e-mail text to point to the chat (Foto, Galeria ou Exame).",
+    "Optional: include laudo_assinando in _notify_doctor_exam."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 8,778 lines; split the med-chat, doctor and laudo routes into modules.",
+    "Status lists are duplicated across the frontend (doctor/index, doctor/chat, laudo.tsx). Use the backend 'active' flag or a shared constant, to avoid drift like doctor/index.tsx:121."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration69_med_chat_fixes.py", "/app/backend/tests/iter69_ui_setup.py", "/app/backend/tests/iter69_ui_flip_status.py", "/app/backend/tests/cleanup_iter69.py"],
+  "success_rate": {"backend": "100% (20/20 incl. iter68 regression)", "frontend": "100% of requested items (3, 4, 6, 7 verified in UI)"},
+  "seed_data_creation": "Created TEST_ patients and ld_test69* orders directly in Mongo, plus messages, documents and folder links. All were removed by id with cleanup_iter69.py and cleanup_iter68.py. Doctor and admin accounts were not modified, apart from the normal seen and audit fields of the deleted test orders.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use the private-ack endpoint (POST /api/me/private-ack) for new patients before UI tests, or the 'Antes de começar' modal blocks the UI. Token in localStorage key 'inss_facil_token' (JSON string). To test laudo_assinando, flip the status in Mongo with iter69_ui_flip_status.py; never call POST /doctor/med/{id}/laudo with valid text.",
+  "rca_of_issue": ""
+}

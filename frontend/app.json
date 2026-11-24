@@ -95,6 +95,12 @@
             "enableShrinkResourcesInReleaseBuilds": true
           }
         }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#1F5FD6"
+        }
       ]
     ],
     "experiments": {

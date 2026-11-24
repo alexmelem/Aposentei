@@ -14,8 +14,8 @@ type Offer = { doctors: Doctor[]; price: number; partners: { name: string; url: 
 type Slot = { start: string; label: string };
 
 const STATUS: Record<string, string> = {
-  aguardando_pagamento: "Aguardando o pagamento (cancela sozinho em 3 dias se não for pago)", pago: "Pago — escolha a data da consulta", agendado: "Consulta agendada",
-  laudo_enviado: "Laudo enviado", medico_pago: "Concluído", reembolsado: "Cancelada — valor devolvido",
+  aguardando_pagamento: "Aguardando o pagamento (cancela sozinho em 3 dias se não for pago)", pago: "Pago — converse com o médico pelo chat ou escolha um horário", agendado: "Consulta agendada",
+  laudo_enviado: "Laudo enviado", laudo_assinando: "O médico está assinando o seu laudo", medico_pago: "Concluído", reembolsado: "Cancelada — valor devolvido",
 };
 
 /** Laudo médico: enviar o laudo, ou conseguir um (médico cadastrado por R$ 150,00, ou parceiros indicados). */
@@ -74,7 +74,7 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
     )),
   ];
 
-  const open = offer?.orders.find((o) => ["aguardando_pagamento", "pago", "agendado"].includes(o.status));
+  const open = offer?.orders.find((o) => ["aguardando_pagamento", "pago", "agendado", "laudo_assinando"].includes(o.status));
   return (
     <View style={styles.root}>
       <ScreenHeader title={inTab ? "Consulta médica" : "Laudo médico"} noBack={inTab} />
@@ -90,17 +90,23 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
             </View>
 
             {info ? <Text style={styles.ok} testID="laudo-info">{info}</Text> : null}
+            {!open && offer.orders.find((o) => ["laudo_enviado", "medico_pago"].includes(o.status)) ? (
+              <PrimaryButton testID="laudo-chat-history" title="Ver a conversa com o médico" variant="outline"
+                onPress={() => router.push(`/consulta/${offer.orders.find((o) => ["laudo_enviado", "medico_pago"].includes(o.status))!.order_id}` as any)} />
+            ) : null}
             {err ? <Text style={styles.err} testID="laudo-error">{err}</Text> : null}
             {open ? (
               <View style={styles.order} testID="laudo-order">
                 <Text style={styles.h2}>Sua consulta médica — {open.doctor_name}</Text>
                 <Text style={styles.t} testID="laudo-order-status">{STATUS[open.status] || open.status}{open.scheduled_at ? `: ${new Date(open.scheduled_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" })}` : ""}</Text>
+                {["pago", "agendado", "laudo_assinando"].includes(open.status) ? <PrimaryButton testID="laudo-chat" title="Conversar com o médico" onPress={() => router.push(`/consulta/${open.order_id}` as any)}
+                  icon={<MaterialCommunityIcons name="chat-processing" size={26} color={colors.onBrandPrimary} />} /> : null}
                 {open.status === "agendado" && open.google_event_id ? <Text style={styles.t} testID="laudo-invite-note">Você vai receber o convite da consulta no seu e-mail (Google Agenda).</Text> : null}
                 {(open.exam_requests || []).length ? (
                   <View style={styles.examReq} testID="laudo-exam-requests">
                     <Text style={styles.h2}>O médico pediu estes exames</Text>
                     {open.exam_requests!.map((r) => <Text key={r.request_id} style={styles.t} testID={`laudo-exam-request-${r.request_id}`}>• {r.text}</Text>)}
-                    <PrimaryButton testID="laudo-exam-send" title="Enviar exames" variant="secondary" onPress={() => router.push({ pathname: "/documents", params: { kind: "exame" } })} />
+                    <PrimaryButton testID="laudo-exam-send" title="Enviar exames pelo chat" variant="secondary" onPress={() => router.push(`/consulta/${open.order_id}` as any)} />
                   </View>
                 ) : null}
                 {open.status === "agendado" && open.meet_url ? <PrimaryButton testID="laudo-meet" title="Entrar na consulta por vídeo" variant="secondary" onPress={() => Linking.openURL(open.meet_url!)} /> : null}
