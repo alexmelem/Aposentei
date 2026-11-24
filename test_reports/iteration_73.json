@@ -1,0 +1,48 @@
+{
+  "summary": "Pre-publication regression (backend + frontend at 390px). Backend: 54 of 55 pytest tests pass (tests/test_iteration73_prepublish_regression.py). The one failure: signup accepts a blank name. Tested and working: signup requires a phone (422 with no phone, 400 telefone_invalido), login, wrong password 401, logout revokes the token, PUT /auth/me/phone and /auth/me/contact. The AI quiz ran 7 steps to a BPC result; /contato/whatsapp returns 403 faca_a_analise before the analysis and the wa.me link after it. Adhesion works with and without a promo code (TEST code at 20% gives R$2000 instead of R$2500); adhesion does not create an Asaas charge. 11 admin endpoints return 200 and 4 doctor endpoints return 200. Public pages work: conheca, termos, privacidade, isencao, sitemap, robots and firebase.js; video Range returns 206. /analytics/event returns 202 with {ok:false} for a bad name or no secret, and 422 for a short client_id. Doctor reassign works: 404 for an unknown order, 400 for the same doctor, 404 for a nonexistent or inactive doctor, 409 for laudo_assinando and 403 for a patient. On success the doctor and fee change, the deadline is reset to 2 business days, the status goes back to pago, scheduled_at is cleared, overdue becomes false, a system message is added and the patient is notified. The new doctor sees the order and the chat; the old doctor gets 404 on chat, messages and exams. UI at 390px: in /admin/doctors the overdue deadline shows in red, admin-reassign opens the doctor list and the transfer works with a success message. The new doctor sees the order in /doctor and the transfer message in the chat. The patient sees the consent screen (accept enables only with both boxes), then the transfer message, and can send messages. laudo-meet is gone from both chats and from /laudo. laudo-buy is disabled until laudo-aware is checked. All 12 admin tabs and /admin/settings load with no page errors. Signup with no phone shows 'Digite o telefone com DDD.' A user with no name or phone is forced to /complete-phone even on direct URLs. Plans, documents, the doctor's Ativos/Inativos tabs and doctor finance load. Logout goes to /signup. No deprecated Expo packages found (no expo-av, expo-barcode-scanner or expo-background-fetch).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/med-chat/{id}/messages (also /files, /audio and /admin/laudo-orders/{id}/reassign)", "issue": "One message send took 36.9s (measured; the next took 0.14s). In the UI the send spinner stayed on and the input was not cleared after 3s. Likely cause: _med_after_msg is awaited inside the request and awaits _alert_doctor, which waits for _push_safe (httpx timeout 10s; the logs show 'Push failed (non-blocking):' with an empty error, which is a timeout) and send_email (timeout 30s). Push and email should run in the background (asyncio.create_task or BackgroundTasks) so the request returns right after the message is saved. The same applies to the notifications in reassign.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/admin/clients (server.py:2345) + plan reminders (5330) + nudges (5345) + marketing counts (1427)", "issue": "These use the filter role $ne admin, so doctors are treated as clients. medico@aposentei.com and every doctor created in the panel appear in the client list and count. They also get the 'choose a plan' reminders and nudges. Use role $nin [admin, doctor] (and is_demo $ne True)."},
+      {"endpoint": "POST /api/auth/signup", "issue": "SignupIn.name has no min_length, so '   ' is accepted and the user is saved with name ''. The front end then forces /complete-phone, so the impact is low, but add Field(min_length=3) with a strip."},
+      {"endpoint": "POST /api/admin/laudo-orders/{id}/reassign", "issue": "doctor_fee = float(nd.get('fee') or o.get('doctor_fee') or 0): a new doctor with fee 0 inherits the old doctor's fee. It also replaces any fee the admin set on that order."},
+      {"endpoint": "POST /api/adhesion", "issue": "An invalid promo_code is silently ignored (200, full price). Consider returning 400 codigo_invalido when an explicit code is not valid."},
+      {"endpoint": "POST /api/analytics/event", "issue": "Public endpoint with no rate limit, so it can be used to spam GA through the Measurement Protocol once GA_API_SECRET is set. Add a per-IP limit."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "admin/doctors.tsx OrderRow", "issue": "The fee input uses useState(String(o.doctor_fee)) and is never updated. After a reassign the split shows 'Repasse R$ 90,00' but the input still shows 100, so tapping 'Salvar repasse' would overwrite the new doctor's fee. The doctor picker also stays open after the transfer and now lists the old doctor. Fix: a useEffect on o.doctor_fee/o.doctor_id, plus setPick(false) after a successful reassign.", "testID": "admin-laudo-fee-{id}", "priority": "MEDIUM"},
+      {"component": "admin/doctors.tsx reassign", "issue": "One tap on a doctor transfers the order immediately and notifies the patient and both doctors, with no confirmation step (cancel already uses a confirm step). The error message is also always generic: 409, 404 and 400 are not told apart.", "testID": "admin-reassign-{id}-{doctor_id}", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Patient/doctor chat send", "issue": "The send button can spin for up to about 40s because of the inline push and email in the backend (see the backend critical issue).", "affected_testIDs": ["medchat-send", "medchat-input"]}
+    ],
+    "design_issues": [
+      {"screen": "Home (client)", "issues": ["GET /contato/whatsapp returns 403 faca_a_analise for users who have not done the analysis, which logs a 'Failed to load resource 403' console error on every home load. Return 200 {url:null} instead."]},
+      {"screen": "/doctor", "issues": ["The Ativos/Inativos tab buttons have no testID."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration73_prepublish_regression.py", "/app/backend/tests/ui_setup_iter73.py", "/app/test_reports/pytest/iter73.xml"],
+  "action_items": [
+    "HIGH: In med_chat_send, med-chat files, audio and reassign, run _med_after_msg, _alert_doctor, _push_safe and send_email in the background (asyncio.create_task) so the API returns right away.",
+    "MEDIUM: Leave doctors (and demo users) out of /admin/clients, plan reminders, nudges and marketing counts: role $nin ['admin','doctor'].",
+    "MEDIUM: In admin/doctors.tsx OrderRow, keep the fee input in sync with o.doctor_fee after load() and close the picker after a reassign. Add a confirmation step to reassign.",
+    "LOW: Add min_length to SignupIn.name; in reassign, treat a fee of 0 correctly (is not None); return 400 for an invalid explicit promo code; rate-limit /analytics/event; have /contato/whatsapp return 200 instead of 403; add testIDs to the doctor Ativos/Inativos tabs."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 9099 lines; it should be split into routers (auth, billing, med, admin, public).",
+    "Reassign has no atomic guard: two admins acting at the same time could both pass the status check. A conditional update_one({'order_id', 'status': {'$in': [...]}}) would avoid this.",
+    "contact_complete in UserOut means the address is complete, not name/email/phone. The phone gate depends only on profileOk() in _layout.tsx. This is easy to confuse, so document it or rename the field."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration73_prepublish_regression.py (new)", "/app/backend/tests/ui_setup_iter73.py (new)"],
+  "success_rate": {"backend": "98% (54/55)", "frontend": "95% (all flows work; 1 stale-input bug and slow chat send)"},
+  "seed_data_creation": "Temporary TEST_IT73 users, doctors, laudo_orders, promo code and adhesions were created and deleted by id. Nothing remains. medico@aposentei.com was not changed and stays active with fee 100. 2 orphan quizzes from 2026-11-14 (user_d84d22a365a9) are from an earlier run and were not touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Never send a valid laudo (Autentique) and never pay in Asaas. Adhesion does not create a charge. UI data for reassign: python /app/backend/tests/ui_setup_iter73.py setup|cleanup (creates a patient, a 2nd doctor and an overdue paid order; the ids go to /tmp/ui_iter73.json). For new users, the private-ack modal needs BOTH private-ack-check and private-ack-terms before private-ack-confirm, and it covers /complete-phone. The admin sub-tabs are easiest to open with /admin?tab=<key>. The pytest suite runs with xdist by default; module fixtures are created per worker and cleaned up.",
+  "rca_of_issue": "Slow chat send: med_chat_send awaits _med_after_msg, which awaits _alert_doctor, then _push_safe (httpx timeout 10s) and send_email (timeout 30s). One measured call took 36.9s. Reproduce: right after a reassign (doctor_alerted_at is reset to None), send a patient message and time it. Fix: run the alerts in the background."
+}

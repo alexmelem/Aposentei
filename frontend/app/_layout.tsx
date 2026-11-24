@@ -1,5 +1,6 @@
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
-import { Stack, useRouter, useSegments } from "expo-router";
+import { Stack, usePathname, useRouter, useSegments } from "expo-router";
+import { track } from "@/src/utils/analytics";
 import { ActivityIndicator, LogBox, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
@@ -33,6 +34,8 @@ function Gate() {
   const router = useRouter();
   const segments = useSegments();
   const [nudge, setNudge] = useState(false);
+  const pathname = usePathname();
+  useEffect(() => { if (pathname) track("screen_view", { screen_name: pathname.replace(/\/[a-z]{2,6}_[a-z0-9]{6,}/gi, "/:id").replace(/\/[0-9a-f-]{12,}/gi, "/:id") }); }, [pathname]);
 
   useEffect(() => {
     if (Platform.OS === "web") return;

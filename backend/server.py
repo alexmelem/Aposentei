@@ -8,6 +8,7 @@ import uuid
 import base64
 import json
 import re
+import time
 from zoneinfo import ZoneInfo
 import holidays as pyholidays
 import secrets as pysecrets
@@ -176,7 +177,7 @@ class UserOut(BaseModel):
 class SignupIn(BaseModel):
     email: EmailStr
     password: str = Field(min_length=6)
-    name: str
+    name: str = Field(min_length=2, max_length=120, pattern=r".*\S.*\S.*")
     phone: str
     source: Optional[str] = None
     referral_code: Optional[str] = None
@@ -1424,7 +1425,7 @@ LEAD_STATUS = {"novo": "Novo", "contatado": "Já contatado", "virou_cliente": "V
 async def admin_leads(admin=Depends(require_admin)):
     rows = await db.leads.find({}, {"_id": 0, "raw": 0}).sort("created_at", DESCENDING).to_list(300)
     counts = {}
-    async for x in db.users.aggregate([{"$match": {"role": {"$ne": "admin"}}}, {"$group": {"_id": {"$ifNull": ["$source", "direto"]}, "n": {"$sum": 1}}}]):
+    async for x in db.users.aggregate([{"$match": {"role": {"$nin": ["admin", "doctor"]}}}, {"$group": {"_id": {"$ifNull": ["$source", "direto"]}, "n": {"$sum": 1}}}]):
         counts[x["_id"]] = x["n"]
     return {"leads": rows, "statuses": LEAD_STATUS, "clients_by_source": counts}
 
@@ -2342,7 +2343,7 @@ async def admin_clients(admin=Depends(require_admin)):
         if not k & {"comprovante", "comprovante_residencia"}:
             m.append("Comprovante")
         return m
-    async for u in db.users.find({"role": {"$ne": "admin"}, "deletion_requested_at": None}, {"_id": 0, "password_hash": 0}).sort("created_at", DESCENDING).limit(1000):
+    async for u in db.users.find({"role": {"$nin": ["admin", "doctor"]}, "deletion_requested_at": None}, {"_id": 0, "password_hash": 0}).sort("created_at", DESCENDING).limit(1000):
         t = await db.triages.find_one({"user_id": u["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)])
         adh = await db.adhesions.find_one({"user_id": u["user_id"]}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
         bill = await db.billings.find_one({"user_id": u["user_id"]}, {"_id": 0})
@@ -4043,7 +4044,7 @@ async def _deletion_once():
     """Após 7 dias sem contestação, avisa a equipe (uma vez) de que a exclusão pode ser concluída. Nada é apagado aqui: a exclusão é confirmada pela equipe no painel."""
     limit = now_utc() - timedelta(days=7)
     cfg = await _get_config()
-    async for u in db.users.find({"deletion_requested_at": {"$ne": None, "$lte": limit}, "deletion_contested_at": None, "deletion_ready_notified": {"$ne": True}, "role": {"$ne": "admin"}},
+    async for u in db.users.find({"deletion_requested_at": {"$ne": None, "$lte": limit}, "deletion_contested_at": None, "deletion_ready_notified": {"$ne": True}, "role": {"$nin": ["admin", "doctor"]}},
                                  {"_id": 0, "user_id": 1, "name": 1, "email": 1}):
         await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"deletion_ready_notified": True}})
         if cfg.get("notify_email"):
@@ -5327,7 +5328,7 @@ PLAN_REMINDERS = [
 async def _plan_reminder_once():
     """Aviso no app (sininho) a cada 3 dias, no máximo 3 vezes, para quem ainda não contratou um plano."""
     now = now_utc()
-    async for u in db.users.find({"role": {"$ne": "admin"}, "plan_reminder_count": {"$not": {"$gte": len(PLAN_REMINDERS)}}, "created_at": {"$lte": now - timedelta(days=1)}},
+    async for u in db.users.find({"role": {"$nin": ["admin", "doctor"]}, "plan_reminder_count": {"$not": {"$gte": len(PLAN_REMINDERS)}}, "created_at": {"$lte": now - timedelta(days=1)}},
                                  {"_id": 0, "user_id": 1, "plan_reminder_count": 1, "plan_reminder_at": 1}):
         last = u.get("plan_reminder_at")
         if last and last.replace(tzinfo=timezone.utc) > now - timedelta(days=3):
@@ -5342,7 +5343,7 @@ async def _plan_reminder_once():
 async def _nudge_once():
     """Chamadas para quem teve análise positiva e ainda não contratou (até 3, a cada 4 dias)."""
     now = now_utc()
-    async for u in db.users.find({"role": {"$ne": "admin"}, "nudge_count": {"$not": {"$gte": len(NUDGE_TEXTS)}}}, {"_id": 0, "user_id": 1, "email": 1, "name": 1, "nudge_count": 1, "nudge_at": 1, "nudge_off": 1}):
+    async for u in db.users.find({"role": {"$nin": ["admin", "doctor"]}, "nudge_count": {"$not": {"$gte": len(NUDGE_TEXTS)}}}, {"_id": 0, "user_id": 1, "email": 1, "name": 1, "nudge_count": 1, "nudge_at": 1, "nudge_off": 1}):
         if u.get("nudge_off"):
             continue
         last = u.get("nudge_at")
@@ -8052,7 +8053,51 @@ async def doctor_order_done(order_id: str, file: UploadFile = File(...), user=De
 
 @api.get("/admin/laudo-orders")
 async def admin_laudo_orders(admin=Depends(require_admin)):
-    return await db.laudo_orders.find({}, {"_id": 0}).sort([("scheduled_at", DESCENDING), ("created_at", DESCENDING)]).to_list(500)
+    rows = await db.laudo_orders.find({}, {"_id": 0, "laudo_text": 0, "laudo_correlation": 0, "laudo_final_text": 0, "patient_consent_text": 0}).sort([("scheduled_at", DESCENDING), ("created_at", DESCENDING)]).to_list(500)
+    now = now_utc()
+    for o in rows:
+        dl = _med_deadline(o) if o["status"] in ("pago", "agendado") else None
+        o["deadline_at"] = dl.isoformat() if dl else None
+        o["overdue"] = bool(dl and dl <= now)
+    return rows
+
+
+class ReassignIn(BaseModel):
+    doctor_id: str
+
+
+@api.post("/admin/laudo-orders/{order_id}/reassign")
+async def admin_reassign_doctor(order_id: str, body: ReassignIn, admin=Depends(require_admin)):
+    """Equipe passa o atendimento (ex.: prazo vencido) para outro médico. A conversa, exames e áudios seguem junto; o prazo recomeça."""
+    o = await db.laudo_orders.find_one({"order_id": order_id}, {"_id": 0})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    if o["status"] not in ("pago", "agendado"):
+        raise HTTPException(status_code=409, detail="status_invalido")
+    if body.doctor_id == o["doctor_id"]:
+        raise HTTPException(status_code=400, detail="mesmo_medico")
+    nd = await db.doctors.find_one({"doctor_id": body.doctor_id, "active": True}, {"_id": 0})
+    if not nd:
+        raise HTTPException(status_code=404, detail="medico_indisponivel")
+    now = now_utc()
+    upd = {"doctor_id": nd["doctor_id"], "doctor_name": nd["name"], "doctor_fee": float(nd["fee"] if nd.get("fee") is not None else (o.get("doctor_fee") or 0)), "status": "pago",
+           "chat_opened_at": now, "deadline_at": _add_bdays(now, MED_DEADLINE_BDAYS), "deadline_notice": None, "doctor_seen_at": None, "doctor_alerted_at": None,
+           "reassigned_at": now}
+    await db.laudo_orders.update_one({"order_id": order_id}, {"$set": upd, "$unset": {"scheduled_at": "", "google_event_id": ""},
+                                                             "$push": {"reassign_history": {"from": o["doctor_id"], "from_name": o.get("doctor_name"), "to": nd["doctor_id"], "by": admin.get("email"), "at": now}}})
+    if o.get("google_event_id"):
+        await _laudo_gcal_delete(o)
+    o2 = {**o, **upd}
+    await _med_add_msg(o2, "sistema", "Aposentei!", f"Atendimento transferido para {nd['name']}. A conversa e os exames continuam aqui. Novo prazo: {upd['deadline_at'].astimezone(TZ).strftime('%d/%m às %H:%M')}.")
+    msg = f"Seu atendimento passou para {nd['name']}, que já pode ver a sua conversa e os seus exames. O prazo de 2 dias úteis recomeçou."
+    await _notify(o["user_id"], "Novo médico no seu atendimento", msg, "laudo")
+    asyncio.create_task(_push_safe(o["user_id"], "Novo médico no seu atendimento", msg, f"/consulta/{order_id}"))
+    asyncio.create_task(_alert_doctor(nd["doctor_id"], "Novo atendimento", f"A equipe passou para você o atendimento de {(o.get('client_name') or 'paciente').split(' ')[0]}. Prazo: 2 dias úteis.", f"/doctor/chat/{order_id}"))
+    od = await db.doctors.find_one({"doctor_id": o["doctor_id"]}, {"_id": 0, "user_id": 1})
+    if (od or {}).get("user_id"):
+        await _notify(od["user_id"], "Atendimento transferido", f"O atendimento de {(o.get('client_name') or 'paciente').split(' ')[0]} foi passado para outro médico pela equipe.", "laudo")
+    await db.audit_log.insert_one({"action": "med_reassign", "order_id": order_id, "from": o["doctor_id"], "to": nd["doctor_id"], "by": admin["user_id"], "created_at": now})
+    return {"ok": True, "doctor_name": nd["name"], "deadline_at": upd["deadline_at"].isoformat()}
 
 
 @api.post("/admin/laudo-orders/{order_id}/pay-doctor")
@@ -8281,7 +8326,7 @@ async def med_chat_send(order_id: str, body: MedMsgIn, user=Depends(get_user)):
     if role == "paciente" and not o.get("patient_consent_at"):
         raise HTTPException(status_code=403, detail="consentimento_pendente")
     m = await _med_add_msg(o, role, o.get("doctor_name") if role == "medico" else (o.get("client_name") or user.get("name")), body.text.strip())
-    await _med_after_msg(o, role)
+    asyncio.create_task(_med_after_msg(o, role))  # avisos em segundo plano: o envio responde na hora
     return _msg_out(m)
 
 
@@ -8316,7 +8361,7 @@ async def med_chat_file(order_id: str, file: UploadFile = File(...), kind: str =
     await db.documents.insert_one(dict(doc))
     asyncio.create_task(_drive_save_document(user, dict(doc), data))
     m = await _med_add_msg(o, "paciente", o.get("client_name") or user.get("name"), f"Enviou: {KIND_LABEL.get(kind, 'arquivo')}", doc_id=doc_id, filename=doc["filename"], file_kind=kind, content_type=ct)
-    await _med_after_msg(o, "paciente")
+    asyncio.create_task(_med_after_msg(o, "paciente"))
     return _msg_out(m)
 
 
@@ -8677,7 +8722,7 @@ async def med_chat_audio(order_id: str, audio: UploadFile = File(...), user=Depe
     m = await _med_add_msg(o, "paciente", o.get("client_name") or user.get("name"),
                            f"🎤 Áudio (transcrição automática): {text}" if text else "🎤 Áudio enviado (não foi possível transcrever; ouça o arquivo).",
                            doc_id=doc_id, filename="Ouvir o áudio", file_kind="audio_paciente", content_type=ct)
-    await _med_after_msg(o, "paciente")
+    asyncio.create_task(_med_after_msg(o, "paciente"))
     return _msg_out(m)
 
 
@@ -8769,6 +8814,49 @@ async def doctor_finance(user=Depends(require_doctor)):
     d = await db.doctors.find_one({"doctor_id": did}, {"_id": 0, "pix_key": 1, "pix_key_type": 1, "fee": 1})
     return {"totals": tot, "items": items, "pix_key": (d or {}).get("pix_key"), "pix_key_type": (d or {}).get("pix_key_type"), "fee": (d or {}).get("fee"),
             "note": "O pagamento é feito por PIX pela equipe depois que o laudo assinado é entregue ao paciente."}
+
+
+# ---------------------------------------------------------------- Firebase/Google Analytics do app de celular (Measurement Protocol)
+GA_MEASUREMENT_ID = "G-PSF9Z0FCVM"
+_GA_EVENT_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+_GA_RATE: dict = {}  # limite simples: 60 eventos por minuto por aparelho
+
+
+class AnalyticsIn(BaseModel):
+    client_id: str = Field(min_length=8, max_length=64)
+    name: str
+    params: dict = {}
+    platform: str = "app"
+
+
+@api.post("/analytics/event", status_code=202)
+async def analytics_event(body: AnalyticsIn, request: Request):
+    """Recebe visitas de telas e ações do app de celular e repassa ao Google Analytics do Firebase. Sem dados pessoais ou de saúde."""
+    secret = os.environ.get("GA_API_SECRET", "").strip()
+    now_m = int(time.time() // 60)
+    key = (body.client_id, now_m)
+    _GA_RATE[key] = _GA_RATE.get(key, 0) + 1
+    if len(_GA_RATE) > 5000:
+        for k in [k for k in _GA_RATE if k[1] < now_m]:
+            _GA_RATE.pop(k, None)
+    if _GA_RATE[key] > 60 or not secret or not _GA_EVENT_RE.match(body.name):
+        return {"ok": False}
+    params = {k[:40]: (v[:100] if isinstance(v, str) else v) for k, v in list(body.params.items())[:10]
+              if _GA_EVENT_RE.match(k) and isinstance(v, (str, int, float)) and not isinstance(v, bool)}
+    params.update({"platform": body.platform[:10], "engagement_time_msec": 100})
+    payload = {"client_id": body.client_id, "events": [{"name": body.name, "params": params}]}
+    uid = None
+    with suppress(Exception):
+        tok = (request.headers.get("authorization") or "").replace("Bearer ", "")
+        if tok:
+            sess = await db.user_sessions.find_one({"session_token": tok}, {"_id": 0, "user_id": 1})
+            uid = (sess or {}).get("user_id")
+    if uid:
+        payload["user_id"] = uid  # id interno, sem nome/e-mail
+    with suppress(Exception):
+        async with httpx.AsyncClient(timeout=5) as hc:
+            await hc.post(f"https://www.google-analytics.com/mp/collect?measurement_id={GA_MEASUREMENT_ID}&api_secret={secret}", json=payload)
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------- Firebase Analytics (todas as páginas web)

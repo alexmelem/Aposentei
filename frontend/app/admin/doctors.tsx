@@ -16,7 +16,7 @@ const CRM_ST: Record<string, { label: string; color: string }> = {
   confirmado: { label: "CRM conferido no CFM pela IA", color: colors.success }, confirmado_equipe: { label: "CRM confirmado pela equipe", color: colors.success },
   divergente: { label: "Atenção: dados diferentes no CFM", color: colors.error }, manual: { label: "Conferir CRM manualmente", color: colors.warning },
 };
-type Order = { order_id: string; client_name?: string; doctor_name: string; status: string; scheduled_at?: string | null; doctor_fee: number; price: number };
+type Order = { deadline_at?: string | null; overdue?: boolean; order_id: string; client_name?: string; doctor_name: string; status: string; scheduled_at?: string | null; doctor_fee: number; price: number };
 const STATUS: Record<string, string> = { aguardando_pagamento: "Aguardando pagamento", pago: "Pago — sem data", agendado: "Agendada", laudo_enviado: "Laudo enviado — pagar médico", medico_pago: "Médico pago", reembolsado: "Cancelada — dinheiro devolvido", expirado: "Expirada (não paga)" };
 const brl = (v: number) => `R$ ${Number(v || 0).toFixed(2).replace(".", ",")}`;
 const FIELDS: [string, string][] = [["name", "Nome do médico"], ["crm", "CRM (ex.: 12345/SP)"], ["specialty", "Especialidades (toque para escolher ou escreva outra)"], ["clinic", "Consultório / clínica"], ["address", "Endereço"], ["city", "Cidade"], ["phone", "Telefone"], ["email", "E-mail de acesso"], ["password", "Senha de acesso (mín. 6)"], ["pix_key", "Chave PIX do médico"], ["pix_key_type", "Tipo da chave (CPF, CNPJ, EMAIL, PHONE, EVP)"], ["fee", "Repasse ao médico por consulta (R$) — o cliente paga R$ 150,00"]];
@@ -74,7 +74,15 @@ export default function AdminDoctors() {
     try { await api(`/admin/laudo-orders/${o.order_id}/cancel`, { method: "POST", body: JSON.stringify({ refund }) }); setMsg(refund ? "Consulta cancelada e dinheiro devolvido ao cliente." : "Consulta cancelada. O cliente vai escolher outro horário."); load(); }
     catch { setMsg("Não foi possível cancelar. Tente de novo."); } finally { setRowBusy(null); }
   };
-  const rowProps = { onPay: pay, onFee: setFee, onCancel: cancel, confirm, rowBusy };
+  const reassign = async (o: Order, d: Doctor) => {
+    setRowBusy(o.order_id);
+    try { const r = await api<any>(`/admin/laudo-orders/${o.order_id}/reassign`, { method: "POST", body: JSON.stringify({ doctor_id: d.doctor_id }) }); setMsg(`Atendimento passado para ${r.doctor_name}. Novo prazo de 2 dias úteis.`); load(); }
+    catch (e: any) {
+      const m = String(e?.message || "");
+      setMsg(m.includes("status_invalido") ? "Só dá para passar atendimentos pagos ou agendados." : m.includes("medico_indisponivel") ? "Esse médico está inativo." : "Não foi possível passar o atendimento. Tente de novo.");
+    } finally { setRowBusy(null); }
+  };
+  const rowProps = { onPay: pay, onFee: setFee, onCancel: cancel, confirm, rowBusy, doctors, onReassign: reassign };
   const CLOSED = ["reembolsado", "expirado"];
   const days = orders.filter((o) => o.scheduled_at && !CLOSED.includes(o.status)).sort((a, b) => a.scheduled_at!.localeCompare(b.scheduled_at!)).reduce<Record<string, Order[]>>((acc, o) => {
     const k = new Date(o.scheduled_at!).toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" });
@@ -147,14 +155,28 @@ export default function AdminDoctors() {
   );
 }
 
-function OrderRow({ o, onPay, onFee, onCancel, confirm, rowBusy }: { o: Order; onPay: (o: Order) => void; onFee: (o: Order, v: string) => void; onCancel: (o: Order, refund: boolean) => void; confirm: string | null; rowBusy: string | null }) {
+function OrderRow({ o, onPay, onFee, onCancel, confirm, rowBusy, doctors, onReassign }: { o: Order; onPay: (o: Order) => void; onFee: (o: Order, v: string) => void; onCancel: (o: Order, refund: boolean) => void; confirm: string | null; rowBusy: string | null; doctors: Doctor[]; onReassign: (o: Order, d: Doctor) => void }) {
   const [fee, setFee] = useState(String(o.doctor_fee ?? 0));
+  const [pick, setPick] = useState(false);
+  const [sure, setSure] = useState<string | null>(null);
+  useEffect(() => { setFee(String(o.doctor_fee ?? 0)); setPick(false); setSure(null); }, [o.doctor_fee, o.doctor_id]);
+  const others = doctors.filter((d) => d.active && d.doctor_id !== o.doctor_id);
   const open = !["medico_pago", "reembolsado", "expirado"].includes(o.status);
   const closed = ["reembolsado", "expirado"].includes(o.status);
   return (
     <View style={styles.card} testID={`admin-laudo-${o.order_id}`}>
       <Text style={styles.b}>{o.scheduled_at ? new Date(o.scheduled_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }) + " — " : ""}{o.client_name || "Cliente"} com {o.doctor_name}</Text>
       <Text style={styles.t}>{STATUS[o.status] || o.status}</Text>
+      {o.deadline_at ? <Text style={[styles.t, { fontWeight: "800", color: o.overdue ? colors.error : colors.onSurface }]} testID={`admin-laudo-deadline-${o.order_id}`}>{o.overdue ? "⚠ Prazo vencido em " : "Prazo: "}{new Date(o.deadline_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" })}</Text> : null}
+      {["pago", "agendado"].includes(o.status) && others.length ? (
+        <View style={{ gap: 8 }}>
+          <PrimaryButton testID={`admin-reassign-${o.order_id}`} title={pick ? "Fechar" : "Passar para outro médico"} variant={o.overdue ? "primary" : "outline"} onPress={() => setPick(!pick)} />
+          {pick ? others.map((d) => (
+            <PrimaryButton key={d.doctor_id} testID={`admin-reassign-${o.order_id}-${d.doctor_id}`} title={sure === d.doctor_id ? `Confirmar: passar para ${d.name}` : `${d.name} — CRM ${d.crm}`} variant={sure === d.doctor_id ? "primary" : "secondary"} loading={rowBusy === o.order_id}
+              onPress={() => (sure === d.doctor_id ? onReassign(o, d) : setSure(d.doctor_id))} />
+          )) : null}
+        </View>
+      ) : null}
       {!closed ? <Text style={styles.t} testID={`admin-laudo-split-${o.order_id}`}>Cliente paga {brl(o.price)} • Repasse ao médico {brl(o.doctor_fee)} • Fica com o app {brl((o.price || 0) - (o.doctor_fee || 0))}</Text> : null}
       {open ? (
         <View style={styles.feeRow}>

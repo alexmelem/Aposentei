@@ -7,6 +7,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { track } from "@/src/utils/analytics";
 import { planName, plans, useConfig } from "@/src/utils/config";
 import { PreviewNotice } from "@/src/components/PreviewNotice";
 
@@ -67,7 +68,7 @@ export default function Adhesion() {
     setError(null); setSaving(true);
     try {
       const a = await api<any>("/adhesion", { method: "POST", body: JSON.stringify({ with_lawyer: withLawyer, accepted: true, authorize_discount: true, promo_code: code }) });
-      setDone(a); setCurrent(a);
+      setDone(a); setCurrent(a); track("purchase_plan", { plan: withLawyer ? "juridico" : "app", promo: code ? 1 : 0 });
       router.push("/fill-data");
     } catch { setError("Não foi possível salvar. Tente de novo."); } finally { setSaving(false); }
   };
