@@ -226,6 +226,11 @@ export default function AdminHome() {
           <Text style={styles.cardLine}>{item.email}</Text>
           <Text style={styles.cardSub}>{item.benefit_name || "Sem triagem"} · {item.documents} doc(s) · {item.adhesion ? (item.adhesion.with_lawyer ? "Apoio jurídico" : "Apoio do App") : "sem plano"}</Text>
           <Text style={styles.cardLine} testID={`admin-client-status-${item.user_id}`}>{item.rescinded ? "Rescindido" : item.case_label}</Text>
+          {item.docs_missing?.length ? (
+            <Text style={[styles.cardLine, { color: colors.warning, fontWeight: "800" }]} testID={`admin-client-docs-missing-${item.user_id}`}>Falta enviar: {item.docs_missing.join(", ")}</Text>
+          ) : (
+            <Text style={[styles.cardLine, { color: colors.success, fontWeight: "700" }]} testID={`admin-client-docs-ok-${item.user_id}`}>Documentos pessoais enviados</Text>
+          )}
           <Text style={styles.cardLine}>Pago: <Text style={{ color: colors.success, fontWeight: "800" }}>{money(item.paid)}</Text> · Em atraso: <Text style={{ color: item.overdue > 0 ? colors.error : colors.muted, fontWeight: "800" }}>{money(item.overdue)}</Text></Text>
         </Pressable>
       );

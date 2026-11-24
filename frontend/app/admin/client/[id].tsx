@@ -197,6 +197,18 @@ export default function AdminClient() {
 
           <View style={styles.card}><Text style={styles.h}>Resumo</Text><Text style={styles.line} selectable>{d.summary}</Text></View>
 
+          <View style={styles.card} testID="admin-drive-analyses">
+            <Text style={styles.h}>Análises e petições no Google Drive</Text>
+            {d.docs_missing?.length ? <Text style={[styles.line, { color: colors.warning, fontWeight: "800" }]} testID="admin-client-docs-missing">Falta enviar: {d.docs_missing.join(", ")}</Text> : null}
+            {d.drive_analyses?.length ? d.drive_analyses.map((a: any, i: number) => (
+              <Pressable key={`${a.file_id}-${i}`} testID={`admin-drive-link-${i}`} accessibilityRole="link" onPress={() => a.link && Linking.openURL(a.link)} style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44 }}>
+                <MaterialCommunityIcons name={a.kind === "peticao" ? "gavel" : "file-document-outline"} size={22} color={colors.brandPrimary} />
+                <Text style={[styles.line, { flex: 1, color: colors.brandPrimary, fontWeight: "700" }]}>{a.name} · {new Date(a.created_at).toLocaleDateString("pt-BR")}</Text>
+                <MaterialCommunityIcons name="open-in-new" size={18} color={colors.brandPrimary} />
+              </Pressable>
+            )) : <Text style={styles.muted}>Ainda não há análise salva no Drive. Cada nova análise salva aqui o resumo e o modelo de petição.</Text>}
+          </View>
+
           {d.bpc_family ? (
             <View style={styles.card} testID="admin-bpc-family">
               <Text style={styles.h}>Grupo familiar (BPC)</Text>

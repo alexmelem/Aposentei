@@ -1607,7 +1607,9 @@ async def _drive_save_analysis(user: dict, step: dict, history: list):
             paras += ["", f"Atrasados estimados: {_brl(a['total'])} ({a['months']} meses, cerca de {_brl(a['monthly'])}/mês)"]
         paras += ["", "Perguntas e respostas:"] + [f"• {h.get('q')} — {h.get('a')}" for h in history]
         stamp = when.strftime("%Y-%m-%d %H%M")
-        await _drive_save(u, f"Analise - {stamp} - {bname}.pdf", _render_pdf(f"Resumo da análise — {bname}", paras), "application/pdf")
+        res = await _drive_save(u, f"Analise - {stamp} - {bname}.pdf", _render_pdf(f"Resumo da análise — {bname}", paras), "application/pdf")
+        if res:
+            await db.drive_analyses.insert_one({"user_id": u["user_id"], "kind": "resumo", "name": f"Resumo da análise — {bname}", "link": res.get("link"), "file_id": res.get("file_id"), "created_at": now_utc()})
         if step.get("elegivel") is False:
             return
         facts = "\n".join([f"Benefício: {bname}", f"Nome: {u.get('name') or '[preencher]'}", f"CPF: {u.get('cpf') or '[preencher]'}",
@@ -1615,8 +1617,10 @@ async def _drive_save_analysis(user: dict, step: dict, history: list):
                            [f"{h.get('q')} -> {h.get('a')}" for h in history][:40])
         text = await _llm_send(PETITION_SYSTEM, facts)
         lines = [ln.strip() for ln in (text or "").replace("**", "").splitlines()]
-        await _drive_save(u, f"Peticao inicial (modelo) - {stamp} - {bname}.pdf",
-                          _render_pdf(f"Modelo de petição inicial — {bname}", lines + ["", "Modelo gerado automaticamente para revisão do advogado responsável."]), "application/pdf")
+        res = await _drive_save(u, f"Peticao inicial (modelo) - {stamp} - {bname}.pdf",
+                                _render_pdf(f"Modelo de petição inicial — {bname}", lines + ["", "Modelo gerado automaticamente para revisão do advogado responsável."]), "application/pdf")
+        if res:
+            await db.drive_analyses.insert_one({"user_id": u["user_id"], "kind": "peticao", "name": f"Modelo de petição inicial — {bname}", "link": res.get("link"), "file_id": res.get("file_id"), "created_at": now_utc()})
     except Exception as e:
         logger.warning("drive analysis save failed: %s", e)
 
@@ -2317,6 +2321,21 @@ async def admin_add_lawyer(body: LawyerIn, admin=Depends(require_admin)):
 async def admin_clients(admin=Depends(require_admin)):
     out = []
     cases = {c["user_id"]: c.get("status") for c in await db.cases.find({}, {"_id": 0, "user_id": 1, "status": 1}).to_list(10000)}
+    kinds_by_user: dict = {}
+    async for g in db.documents.aggregate([{"$match": {"generated": {"$ne": True}}},
+                                           {"$group": {"_id": "$user_id", "k": {"$addToSet": "$kind"}, "d": {"$addToSet": "$detected_type"}}}]):
+        kinds_by_user[g["_id"]] = {str(x).lower() for x in (g.get("k") or []) + (g.get("d") or []) if x}
+
+    def _missing(uid):
+        k = kinds_by_user.get(uid, set())
+        m = []
+        if not k & {"rg", "cnh"}:
+            m.append("RG/CNH")
+        if not k & {"cpf", "cnh"}:
+            m.append("CPF")
+        if not k & {"comprovante", "comprovante_residencia"}:
+            m.append("Comprovante")
+        return m
     async for u in db.users.find({"role": {"$ne": "admin"}, "deletion_requested_at": None}, {"_id": 0, "password_hash": 0}).sort("created_at", DESCENDING).limit(1000):
         t = await db.triages.find_one({"user_id": u["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)])
         adh = await db.adhesions.find_one({"user_id": u["user_id"]}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
@@ -2331,6 +2350,7 @@ async def admin_clients(admin=Depends(require_admin)):
             "paid": round(sum(float(p.get("value") or 0) for p in (bill or {}).get("payments", []) if p.get("status") in PAID_STATUSES), 2),
             "overdue": round(sum(float(p.get("value") or 0) for p in (bill or {}).get("payments", []) if p.get("status") == "OVERDUE"), 2),
             "rescinded": bool(adh and adh.get("rescinded_at")),
+            "docs_missing": _missing(u["user_id"]) if u.get("role") != "doctor" else [],
         })
     return out
 
@@ -3658,7 +3678,9 @@ async def admin_client_detail(user_id: str, admin=Depends(require_admin)):
             "ppp": [_ppp_out(o, True) for o in await db.ppp_analyses.find({"user_id": user_id, "status": {"$ne": "cancelado"}}, {"_id": 0}).sort("created_at", DESCENDING).to_list(10)],
             "doc_requests": [await _doc_request_state(r) for r in await db.doc_requests.find({"user_id": user_id}, {"_id": 0}).sort("created_at", DESCENDING).to_list(10)],
             "retirement": await db.retirement_alerts.find_one({"user_id": user_id}, {"_id": 0}),
-            "bpc_family": await _bpc_calc(u["bpc_family"]) if u.get("bpc_family") else None}
+            "bpc_family": await _bpc_calc(u["bpc_family"]) if u.get("bpc_family") else None,
+            "drive_analyses": await db.drive_analyses.find({"user_id": user_id}, {"_id": 0}).sort("created_at", DESCENDING).to_list(30),
+            "docs_missing": await _personal_docs_missing(user_id)}
 
 
 @api.get("/admin/clients/{user_id}/pasta.zip")
@@ -6423,7 +6445,7 @@ async def support_chat(body: SupportIn, user=Depends(get_user)):
     return {"user": {k: v for k, v in mine.items() if k != "user_id"}, "reply": {k: v for k, v in bot.items() if k != "user_id"}}
 
 
-USER_COLLECTIONS = ("chat_reports", "ai_reports", "ppp_analyses", "doc_requests", "chat_blocks", "rescissions", "cnis_support", "guia_support", "retirement_alerts", "documents", "user_sessions", "chat_messages", "debit_auth", "adhesions", "cases", "triages", "billing_locks", "quizzes",
+USER_COLLECTIONS = ("drive_analyses", "chat_reports", "ai_reports", "ppp_analyses", "doc_requests", "chat_blocks", "rescissions", "cnis_support", "guia_support", "retirement_alerts", "documents", "user_sessions", "chat_messages", "debit_auth", "adhesions", "cases", "triages", "billing_locks", "quizzes",
                     "billings", "notifications", "support_messages", "gov_credentials", "appointments", "testimonials")
 
 
