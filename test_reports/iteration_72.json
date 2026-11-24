@@ -1,0 +1,43 @@
+{
+  "summary": "Tested the laudo tutorial and purpose notice, the purpose checkbox in the patient consent, the Firebase tag, and the iteration 71 fixes. Backend: 25 of 26 pytest tests pass. The one failure: GET /med-chat/{id} for the doctor does not return laudo_ai_used, so reopening a laudo in laudo_assinando loses the 'elaborada com apoio de IA' note if the doctor submits it again. Every feature on the list works. /laudo shows laudo-tutorial (5 steps) and laudo-purpose-note. laudo-buy-{id} is disabled until laudo-aware-{id} is checked. The consent screen shows item 6 and medchat-purpose-check. medchat-consent-accept only enables with both boxes. The consent endpoint returns 400 ciencia_finalidade_pendente for no body, {} and {purpose_ack:false}; with true it saves patient_consent_at and purpose_ack_at. /api/firebase.js returns JavaScript (the 'chave não configurada' comment). The tag is in /api/web/, /api/conheca, /api/termos, /api/privacidade and /api/isencao. The 4 [COMPLETAR] variants in text, final_text and correlation return 400 laudo_incompleto even with agreed=true. laudo-draft returns 400 consideracoes_curtas for short text, whitespace or no body, and 403 for the patient. UI: doctor-laudo-placeholder appears and doctor-laudo-sign is disabled for the variants. The panel messages scroll to the top and are visible. The AI switch and the AI draft both clear the agreement. Reopening a laudo_assinando order fills considerations, correlation, result and parecer. No valid laudo was sent and nothing was created in Autentique.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/med-chat/{id} (doctor)", "issue": "laudo_ai_used is not in the returned keys (server.py:8240) and onData in doctor/chat/[id].tsx does not restore it. If the doctor reopens a laudo_assinando order and submits it again, ai_used=false and the PDF loses the 'elaborada com apoio de IA' disclosure."},
+      {"endpoint": "POST /api/doctor/med/{id}/laudo-draft", "issue": "The AI output starts with the title 'CORRELAÇÃO COM OS REQUISITOS PREVIDENCIÁRIOS', and the PDF builder adds the same title again (server.py:8467). The heading is duplicated unless the doctor deletes it."},
+      {"endpoint": "POST /api/laudo/orders", "issue": "The purpose acknowledgement is only checked in the UI. The backend does not record it at purchase. The chat consent does enforce it, so this is low risk."},
+      {"endpoint": "POST /api/med-chat/{id}/consent", "issue": "Orders whose patient consented before this change have no purpose_ack_at and are not asked again (consent_required only checks patient_consent_at)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "laudo.tsx error after buy", "issue": "After tapping laudo-buy, the scroll-to-top effect (laudo.tsx:43) moves the view to the top, but laudo-error is rendered below the tutorial and the upload box (y≈1113 on a 667px viewport). The user never sees 'Cadastre o seu CPF...'. Move err/info above the tutorial or scroll to the message.", "testID": "laudo-error", "priority": "MEDIUM"},
+      {"component": "laudo.tsx aware checkbox", "issue": "A single 'aware' state is shared by every doctor card. With more than one doctor, checking one card enables every laudo-buy button. Store it per doctor_id.", "testID": "laudo-aware-{doctor_id}", "priority": "LOW"},
+      {"component": "doctor chat request", "issue": "A request with fewer than 3 characters shows the generic 'Não foi possível concluir. Tente de novo.' instead of a validation message.", "testID": "doctor-request-send", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "web a11y", "issues": ["Checkbox, radio and switch Pressables never expose aria-checked on web (accessibilityState.checked is not mapped). Use aria-checked or role props for screen readers."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration72_purpose_firebase_laudo_fixes.py", "/app/backend/tests/ui_setup_iter72.py", "/app/test_reports/pytest/pytest_iter72.xml"],
+  "action_items": [
+    "Return laudo_ai_used in the doctor GET /med-chat/{id} and restore aiUsed from it in onData (doctor/chat/[id].tsx).",
+    "laudo.tsx: show laudo-error and laudo-info where they are visible after the scroll to top, for example above laudo-tutorial.",
+    "laudo.tsx: make 'aware' a per-doctor state.",
+    "Optional: strip the duplicated 'CORRELAÇÃO COM OS REQUISITOS PREVIDENCIÁRIOS' heading from the AI draft.",
+    "Optional: decide whether to ask for the purpose acknowledgement again on orders that were consented before this change."
+  ],
+  "critical_code_review_comments": [
+    "Firebase: app.json web.output is 'single', so app/+html.tsx is NOT used. The Expo dev preview root (/) does not contain the firebase tag. Only /api/web/ (with server-side injection at server.py:3446) and the backend HTML pages have it. Native iOS/Android builds have no Firebase Analytics at all; that would need @react-native-firebase/analytics.",
+    "FIREBASE_WEB_API_KEY is not set in backend/.env, so analytics is currently a no-op comment script.",
+    "server.py is 9000+ lines; it should be split into modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration72_purpose_firebase_laudo_fixes.py", "/app/backend/tests/ui_setup_iter72.py"],
+  "success_rate": {"backend": "96% (25/26)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Created TEST_ patients and laudo_orders (ld_test72*, ld_testui72*) and deleted them by id afterwards. Verified 0 remain. The test doctor was not modified.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Never send a valid POST /doctor/med/{id}/laudo; it creates a real Autentique document. The [COMPLETAR] regex now catches the variants, so any '[completar...' text is a safe way to test rejection. UI data: python /app/backend/tests/ui_setup_iter72.py setup|cleanup. Patient A has no order; B has a paid order; C is laudo_assinando with saved fields. Log in through /login (login-email, login-password, login-submit); the doctor lands on /doctor. On web, aria-checked is never set, so check checkbox state with screenshots or by the button's aria-disabled."
+}

@@ -20,6 +20,7 @@ export default function Root({ children }: PropsWithChildren) {
           set `overflow: auto` on the body style below.
         */}
         <ScrollViewStyleReset />
+        <script type="module" src="/api/firebase.js" />
         <style
           dangerouslySetInnerHTML={{
             __html: `

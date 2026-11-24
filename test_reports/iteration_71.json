@@ -1,0 +1,50 @@
+{
+  "summary": "Tested the optional AI in the laudo, the doctor's agreement step before signing, and the 5 fixes from iteration 70. Backend: 18 of 18 planned pytest tests pass. Three extra tests fail: the [COMPLETAR] filter only catches the exact token '[COMPLETAR]'. The AI itself writes variants like '[COMPLETAR: data do exame]' and '[COMPLETAR, se houver documentação]', and those pass the filter, so a laudo can be signed with unfilled placeholders. laudo-draft returns only the 'CORRELAÇÃO COM OS REQUISITOS PREVIDENCIÁRIOS' section, with no conclusion and no parecer. The patient gets 403 on laudo-draft. POST laudo returns 400 confirmacao_pendente without agreed, 400 laudo_incompleto for [COMPLETAR] in text, final_text or correlation, 422 for a short or missing final_text or a short text, and 400 conclusao_invalida for an invalid parecer. No valid laudo was sent and no Autentique document was created. Iteration 70 fixes: specialty accepts 300 characters (301 gives 422). Changing the CRM clears the old confirmado_equipe check and runs a new one. The new message about the CFM is honest. A web .webm audio file was transcribed correctly. The deadline is correct for a slot after the 2-day window and for a slot inside it. UI at 375px: the AI switch is off by default and doctor-laudo-draft is hidden. With the switch on, the draft button is disabled under 40 characters and enabled at 40 or more. The AI fills the correlation field. The sign button only enables with considerations of 80 or more characters, a final result of 20 or more, a parecer and the agreement box. Editing the final result or changing the parecer clears the agreement. The backend error shows as text, but at the top of the panel. The doctor banner text, centered tabs, stacked CRM buttons (no horizontal overflow) and the centered 'Abrir o chat com o médico' button are all OK. No deprecated Expo packages: the app uses expo-audio.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/doctor/med/{id}/laudo", "issue": "The placeholder check at server.py:8441 is `\"[COMPLETAR]\" in ...`, so it only catches the exact token. The AI draft (LAUDO_AI_SYSTEM) produced '[COMPLETAR, se houver documentação]' and '[COMPLETAR: data, serviço e descrição do exame; CID a critério do médico]'. With agreed=false these return confirmacao_pendente instead of laudo_incompleto, so they passed the filter; '[completar]' in lowercase also passes. A doctor who keeps the AI text can sign a laudo with placeholders through Autentique. Fix: use re.search(r'\\[\\s*COMPLETAR', text, re.I). Also add a matching check in the frontend before enabling doctor-laudo-sign.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/doctor/med/{id}/laudo-draft", "issue": "The backend does not enforce a minimum length for considerations; only the UI requires 40 characters. An empty body still calls the LLM with '[o médico ainda não escreveu]'. Consider returning 400 when considerations are under 40 characters."},
+      {"endpoint": "_verify_crm / doctors.crm_check", "issue": "The new honest message only appears after a new check. Doctors whose old crm_check is still stored keep showing the old 'proteção contra robôs' text in /admin/doctors (seen on the test doctor). This is cosmetic."},
+      {"endpoint": "_med_deadline", "issue": "Once deadline_at is saved by the reminder loop, max(deadline_at, slot + 1 business day) never lowers it. If a patient moves the slot to an earlier time, the later deadline stays. Edge case."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Doctor laudo panel feedback", "issue": "doctor-panel-error and doctor-panel-ok are drawn at the top of the ScrollView (doctor/chat/[id].tsx:84-85). After tapping 'Assinar' at the bottom, the error (for example 'O laudo ainda tem trechos [COMPLETAR]') appeared at y=-987, off screen, so the doctor sees nothing happen. Show the message next to the sign button, or scroll to the top when there is an error.", "testID": "doctor-panel-error", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "AI flag in the PDF", "issue": "ai_used is sent as `useAi && !!corr.trim()` (line 59). If the doctor generates the correlation with AI and then turns the switch off, the AI text stays in the field, but the PDF does not say 'elaborada com apoio de IA'. Track whether the correlation text came from the AI (set a flag on draft()) instead of using the switch state. Turning the switch on or off also does not clear the agreement.", "affected_testIDs": ["doctor-use-ai", "doctor-laudo-correlation", "doctor-laudo-agree"]},
+      {"flow": "Reopening a laudo while it is waiting for signature", "issue": "onData (line 42) only restores laudo_text. laudo_final_text, laudo_correlation and laudo_conclusion come back from GET /med-chat but are not loaded into the form. After a reload in the laudo_assinando status, the doctor has to type the final result, correlation and parecer again to sign again.", "affected_testIDs": ["doctor-laudo-final", "doctor-laudo-correlation", "doctor-concl-favoravel"]}
+    ],
+    "design_issues": [
+      {"screen": "/admin/doctors", "issues": ["The 'Conferi: confirmar médico' button text wraps onto 2 lines and is left-aligned, while the other stacked buttons are centered. This is a minor inconsistency."]},
+      {"screen": "doctor-laudo-agree", "issues": ["accessibilityState.checked does not produce aria-checked on web (it returns null), so screen readers and tests cannot read the state of the checkbox or the switch."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration71_laudo_ai_optional.py", "/app/backend/tests/ui_setup_iter71.py", "/app/test_reports/pytest/pytest_iter71.xml"],
+  "action_items": [
+    "HIGH: Make the [COMPLETAR] check catch variants on the backend (server.py:8441) with a regex like \\[\\s*COMPLETAR, case-insensitive. Block the same in the UI before enabling doctor-laudo-sign. The AI draft really produces '[COMPLETAR: ...]'.",
+    "Show the doctor-panel-error and doctor-panel-ok messages near the sign button, or scroll to them; at the moment they are off screen when the doctor taps 'Assinar'.",
+    "Set ai_used from whether the correlation came from the AI, not from the switch state; turning the switch off should not hide that AI was used.",
+    "In onData, restore laudo_final_text, laudo_correlation and laudo_conclusion when the status is laudo_assinando.",
+    "Optional: on the backend, return 400 from laudo-draft when considerations are under 40 characters.",
+    "Leftover data from the main agent's self-test is still on the test doctor: orders ld_test689947f9 (pago) and ld_test6822f60e (laudo_enviado), client 'TEST_Paciente0', created 22:38. It shows up in /doctor 'Ativos'. Clean it up by id."
+  ],
+  "critical_code_review_comments": [
+    "server.py:8441 – the placeholder filter does not match the AI's own output format (see critical issue).",
+    "doctor/chat/[id].tsx:59 – ai_used comes from the switch state, not from where the text came from.",
+    "doctor/chat/[id].tsx:42 – only laudo_text is rehydrated.",
+    "server.py:8466 – qualified: True is kept; no real document was sent.",
+    "MedChat.tsx:70 – on web the file is sent as audio.webm. Safari's MediaRecorder records audio/mp4, so Safari uploads would be wrongly named .webm. Detecting the format from magic bytes on the backend would be more robust (not tested on Safari)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration71_laudo_ai_optional.py (new)", "/app/backend/tests/ui_setup_iter71.py (new)"],
+  "success_rate": {"backend": "86% (18/21; the 3 failures are the [COMPLETAR] variants)", "frontend": "92%"},
+  "seed_data_creation": "Created TEST_ patients and laudo_orders (ld_testit71*, ld_testui71*) for the test doctor and deleted them by id afterwards. The test doctor's record (specialty, crm, crm_check) was restored exactly with replace_one. audit_log entries for those orders were left in place.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Never send a valid POST /doctor/med/{id}/laudo: it creates a real Autentique document. To test the UI error path, put the exact token '[COMPLETAR]' in final_text or correlation; the variants currently pass the filter and would reach Autentique. Sample webm audio: run the ffmpeg in imageio_ffmpeg/binaries on /tmp/test_audio.mp3 with libopus. pytest runs with xdist by default (-n 2), so the module fixture runs once per worker; use -p no:xdist -o addopts='' to see prints.",
+  "rca_of_issue": "Bypass of the [COMPLETAR] filter: LAUDO_AI_SYSTEM tells the AI to write [COMPLETAR], but the LLM adds context inside the brackets ('[COMPLETAR: ...]'), and the backend does an exact substring check. To reproduce, POST laudo with agreed=false and correlation='x [COMPLETAR: data]'. Expected 400 laudo_incompleto; actual 400 confirmacao_pendente. Fix with a regex on the backend."
+}

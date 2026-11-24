@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
@@ -15,7 +15,11 @@ const ERR: Record<string, string> = {
   autentique_not_configured: "A assinatura pelo Autentique ainda não está ligada. Avise a equipe.",
   medico_sem_email: "Seu cadastro está sem e-mail. Peça à equipe para completar.",
   autentique_error: "O Autentique não respondeu. Tente de novo em instantes.",
-  ia_indisponivel: "A IA não respondeu agora. Tente de novo ou escreva o laudo direto.",
+  ia_indisponivel: "A IA não respondeu agora. Tente de novo ou escreva a correlação você mesmo.",
+  pedido_curto: "Escreva qual documento ou exame o paciente deve enviar (mínimo 3 letras).",
+  consideracoes_curtas: "Escreva primeiro as suas considerações médicas (pelo menos 40 caracteres).",
+  confirmacao_pendente: "Confirme que concorda com o laudo final antes de assinar.",
+  autentique_qualificada_indisponivel: "A conta do Autentique não permite assinatura qualificada. Avise a equipe.",
 };
 const errOf = (e: any) => { const m = String(e?.message || ""); const k = Object.keys(ERR).find((x) => m.includes(x)); return k ? ERR[k] : "Não foi possível concluir. Tente de novo."; };
 
@@ -28,24 +32,46 @@ export default function DoctorChat() {
   const [d, setD] = useState<MedChatData | null>(null);
   const [req, setReq] = useState("");
   const [laudo, setLaudo] = useState<string | null>(null);
+  const [useAi, setUseAi] = useState(false);
+  const [corr, setCorr] = useState("");
+  const [finalText, setFinalText] = useState("");
+  const [agreed, setAgreed] = useState(false);
   const [concl, setConcl] = useState<"favoravel" | "desfavoravel" | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
-  const onData = useCallback((x: MedChatData) => { setD(x); setLaudo((l) => (l === null && x.order.laudo_text ? x.order.laudo_text : l)); }, []);
+  const [aiUsed, setAiUsed] = useState(false);
+  const scrollRef = useRef<ScrollView>(null);
+  const onData = useCallback((x: MedChatData) => {
+    setD(x);
+    const o: any = x.order;
+    setLaudo((l) => (l === null && o.laudo_text ? o.laudo_text : l));
+    setFinalText((v) => v || o.laudo_final_text || "");
+    setCorr((v) => v || o.laudo_correlation || "");
+    setConcl((c) => c || o.laudo_conclusion || null);
+    if (o.laudo_ai_used) { setAiUsed(true); setUseAi(true); }
+  }, []);
+  useEffect(() => { if (msg || err) scrollRef.current?.scrollTo({ y: 0, animated: true }); }, [msg, err]);
+  const hasPh = (t: string) => /\[\s*completar/i.test(t);
 
   const run = async (key: string, fn: () => Promise<void>) => { setBusy(key); setErr(null); setMsg(null); try { await fn(); } catch (e) { setErr(errOf(e)); } finally { setBusy(null); } };
   const requestDoc = () => run("req", async () => {
-    if (req.trim().length < 3) throw new Error("x");
+    if (req.trim().length < 3) throw new Error("pedido_curto");
     await api(`/doctor/orders/${orderId}/exam-requests`, { method: "POST", body: JSON.stringify({ text: req.trim() }) });
     setReq(""); setMsg("Pedido enviado no chat. O paciente recebeu aviso no app e por e-mail.");
   });
   const folder = () => run("folder", async () => { const r = await api<{ url: string }>(`/med-chat/${orderId}/folder-link`, { method: "POST" }); Linking.openURL(r.url); setMsg("Link da pasta aberto (vale 24 horas)."); });
-  const draft = () => run("draft", async () => { const r = await api<{ text: string }>(`/doctor/med/${orderId}/laudo-draft`, { method: "POST" }); setLaudo(r.text); setMsg("Rascunho pronto. Revise, complete os trechos [COMPLETAR] e escolha o parecer."); });
+  const draft = () => run("draft", async () => {
+    const r = await api<{ text: string }>(`/doctor/med/${orderId}/laudo-draft`, { method: "POST", body: JSON.stringify({ considerations: laudo || "" }) });
+    setCorr(r.text); setAiUsed(true); setAgreed(false); setMsg("Correlação previdenciária sugerida pela IA. Revise e ajuste antes de assinar.");
+  });
   const sign = () => run("sign", async () => {
     if (!concl) { setErr("Escolha o parecer: favorável ou desfavorável."); return; }
-    const r = await api<{ link?: string }>(`/doctor/med/${orderId}/laudo`, { method: "POST", body: JSON.stringify({ text: laudo || "", conclusion: concl }) });
+    if (finalText.trim().length < 20) { setErr("Escreva o resultado final (mínimo 20 caracteres)."); return; }
+    if (!agreed) { setErr("Confirme que concorda com o laudo final antes de assinar."); return; }
+    if (hasPh((laudo || "") + corr + finalText)) { setErr("Ainda há trechos [COMPLETAR] no laudo. Preencha ou apague antes de assinar."); return; }
+    const r = await api<{ link?: string }>(`/doctor/med/${orderId}/laudo`, { method: "POST", body: JSON.stringify({ text: laudo || "", conclusion: concl, final_text: finalText, correlation: corr, ai_used: aiUsed && !!corr.trim(), agreed }) });
     if (r.link) Linking.openURL(r.link);
     setReload((n) => n + 1);
     setMsg((r.link ? "Laudo aberto no Autentique." : "O Autentique enviou o laudo para o seu e-mail.") + " Assine com o seu certificado digital. Depois de assinado, o paciente recebe e o atendimento fica inativo.");
@@ -68,7 +94,7 @@ export default function DoctorChat() {
         <MedChat orderId={orderId} onData={onData} reloadKey={reload} />
       </KeyboardAvoidingView>
       {tab === "chat" ? null : (
-        <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl }} keyboardShouldPersistTaps="handled" testID="doctor-laudo-panel">
+        <ScrollView ref={scrollRef} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl }} keyboardShouldPersistTaps="handled" testID="doctor-laudo-panel">
           {d?.benefit ? <Text style={styles.t} testID="doctor-benefit">Análise previdenciária: <Text style={{ fontWeight: "800" }}>{d.benefit}</Text></Text> : null}
           {msg ? <Text style={styles.ok} testID="doctor-panel-ok">{msg}</Text> : null}
           {err ? <Text style={styles.err} testID="doctor-panel-error">{err}</Text> : null}
@@ -87,20 +113,36 @@ export default function DoctorChat() {
             {!editable ? (
               <Text style={styles.t} testID="doctor-laudo-done">{st === "laudo_enviado" || st === "medico_pago" ? `Laudo assinado e entregue. Parecer: ${d?.order.laudo_conclusion === "favoravel" ? "favorável" : "desfavorável"}. Atendimento inativo.` : "Atendimento cancelado. Não há laudo a emitir."}</Text>
             ) : (<>
-              <Text style={styles.t}>A IA sugere um rascunho com a análise previdenciária, a conversa e os exames. Você revisa, decide o parecer e assina com certificado digital no Autentique.</Text>
-              <PrimaryButton testID="doctor-laudo-draft" title={laudo ? "Gerar novo rascunho com IA" : "Gerar rascunho com IA"} variant="outline" loading={busy === "draft"} onPress={draft}
-                icon={<MaterialCommunityIcons name="robot" size={24} color={colors.brandPrimary} />} />
-              <TextInput testID="doctor-laudo-text" style={[styles.input, { minHeight: 260, textAlignVertical: "top", paddingTop: spacing.sm }]} value={laudo || ""} onChangeText={setLaudo}
-                multiline placeholder="Texto do laudo" placeholderTextColor={colors.muted} />
+              <Text style={styles.label}>1. Considerações médicas (escritas por você)</Text>
+              <TextInput testID="doctor-laudo-text" style={[styles.input, styles.area]} value={laudo || ""} onChangeText={(v) => { setLaudo(v); setAgreed(false); }}
+                multiline placeholder="História clínica, exame, exames analisados, diagnóstico (CID), limitações e capacidade para o trabalho" placeholderTextColor={colors.muted} />
+              <Text style={styles.label}>2. Correlação com os requisitos previdenciários</Text>
+              <Pressable testID="doctor-use-ai" onPress={() => { setUseAi(!useAi); setAgreed(false); }} style={styles.checkRow} accessibilityRole="switch" accessibilityState={{ checked: useAi }}>
+                <MaterialCommunityIcons name={useAi ? "toggle-switch" : "toggle-switch-off-outline"} size={40} color={useAi ? colors.brandPrimary : colors.muted} />
+                <Text style={[styles.t, { flex: 1 }]}>{useAi ? "Usar a IA para sugerir a correlação" : "Não usar IA (escrevo eu mesmo)"}</Text>
+              </Pressable>
+              {useAi ? <PrimaryButton testID="doctor-laudo-draft" title="Sugerir correlação com IA" variant="outline" loading={busy === "draft"} disabled={!laudo || laudo.trim().length < 40} onPress={draft}
+                icon={<MaterialCommunityIcons name="robot" size={24} color={colors.brandPrimary} />} /> : null}
+              {useAi ? <Text style={styles.note}>A IA só liga as suas considerações aos requisitos do benefício pedido. Ela não faz diagnóstico nem decide o resultado.</Text> : null}
+              <TextInput testID="doctor-laudo-correlation" style={[styles.input, styles.area]} value={corr} onChangeText={(v) => { setCorr(v); setAgreed(false); }}
+                multiline placeholder="Requisitos do benefício e o que os achados mostram (opcional)" placeholderTextColor={colors.muted} />
+              <Text style={styles.label}>3. Resultado final (escrito por você)</Text>
+              <TextInput testID="doctor-laudo-final" style={[styles.input, styles.area, { minHeight: 120 }]} value={finalText} onChangeText={(v) => { setFinalText(v); setAgreed(false); }}
+                multiline placeholder="Sua conclusão médica" placeholderTextColor={colors.muted} />
               <Text style={styles.label}>Parecer final</Text>
               <View style={{ flexDirection: "row", gap: spacing.sm }}>
                 {(["favoravel", "desfavoravel"] as const).map((c) => (
-                  <Pressable key={c} testID={`doctor-concl-${c}`} onPress={() => setConcl(c)} style={[styles.concl, concl === c && styles.conclOn]} accessibilityRole="radio" accessibilityState={{ checked: concl === c }}>
+                  <Pressable key={c} testID={`doctor-concl-${c}`} onPress={() => { setConcl(c); setAgreed(false); }} style={[styles.concl, concl === c && styles.conclOn]} accessibilityRole="radio" accessibilityState={{ checked: concl === c }}>
                     <Text style={[styles.tabT, concl === c && { color: colors.onBrandPrimary }]}>{c === "favoravel" ? "Favorável" : "Desfavorável"}</Text>
                   </Pressable>
                 ))}
               </View>
-              <PrimaryButton testID="doctor-laudo-sign" title="Assinar no Autentique" loading={busy === "sign"} disabled={!laudo || laudo.trim().length < 80} onPress={sign} />
+              <Pressable testID="doctor-laudo-agree" onPress={() => setAgreed(!agreed)} style={styles.checkRow} accessibilityRole="checkbox" accessibilityState={{ checked: agreed }}>
+                <MaterialCommunityIcons name={agreed ? "checkbox-marked" : "checkbox-blank-outline"} size={32} color={colors.brandPrimary} />
+                <Text style={[styles.t, { flex: 1 }]}>Revisei e concordo com o laudo final, que é de minha responsabilidade.</Text>
+              </Pressable>
+              {hasPh((laudo || "") + corr + finalText) ? <Text style={styles.err} testID="doctor-laudo-placeholder">Ainda há trechos [COMPLETAR]. Preencha antes de assinar.</Text> : null}
+              <PrimaryButton testID="doctor-laudo-sign" title="Assinar com certificado (Autentique)" loading={busy === "sign"} disabled={!laudo || laudo.trim().length < 80 || !agreed || !concl || finalText.trim().length < 20 || hasPh((laudo || "") + corr + finalText)} onPress={sign} />
               {st === "laudo_assinando" ? (<>
                 {d?.order.autentique_link ? <PrimaryButton testID="doctor-laudo-open-sign" title="Abrir o laudo para assinar" variant="secondary" onPress={() => Linking.openURL(d.order.autentique_link!)} /> : null}
                 <PrimaryButton testID="doctor-laudo-refresh" title="Já assinei: conferir" variant="outline" loading={busy === "refresh"} onPress={refresh} />
@@ -120,7 +162,9 @@ const styles = StyleSheet.create({
   tabs: { flexDirection: "row", gap: spacing.sm, paddingHorizontal: spacing.md, paddingBottom: spacing.sm },
   tab: { flex: 1, minHeight: 48, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   tabOn: { backgroundColor: colors.brandPrimary },
-  tabT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
+  tabT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary, textAlign: "center", paddingHorizontal: spacing.xs },
+  area: { minHeight: 200, textAlignVertical: "top", paddingTop: spacing.sm },
+  checkRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 56 },
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   t: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },

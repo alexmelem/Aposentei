@@ -29,6 +29,7 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
   const [err, setErr] = useState<string | null>(null);
   const [mode, setMode] = useState<null | "change" | "cancel" | "refund">(null);
   const [info, setInfo] = useState<string | null>(null);
+  const [aware, setAware] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -81,6 +82,20 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
       <ScrollView ref={scrollRef} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} testID="laudo-screen">
         {!offer ? <ActivityIndicator size="large" color={colors.brandPrimary} /> : (
           <>
+            {info ? <Text style={styles.ok} testID="laudo-info">{info}</Text> : null}
+            {err ? <Text style={styles.err} testID="laudo-error">{err}</Text> : null}
+            <View style={styles.tutorial} testID="laudo-tutorial">
+              <Text style={styles.h2}>Como funciona o laudo médico pelo app</Text>
+              {["Escolha o médico e pague a consulta (R$ 150,00).", "O chat com o médico abre na hora. A consulta é por texto ou áudio, sem vídeo.",
+                "Conte o que sente e mande fotos, exames, laudos e receitas que você já tem.", "O médico responde em até 2 dias úteis e pode pedir mais exames.",
+                "Ele emite o laudo assinado com certificado digital. O laudo chega em Meus documentos e vai para o seu pedido no INSS."].map((t, i) => (
+                <View key={i} style={styles.step}>
+                  <View style={styles.stepN}><Text style={styles.stepNT}>{i + 1}</Text></View>
+                  <Text style={[styles.t, { flex: 1 }]}>{t}</Text>
+                </View>
+              ))}
+              <Text style={styles.note} testID="laudo-purpose-note">Importante: a consulta serve só para emitir o laudo para o INSS. Não é acompanhamento médico: não há tratamento, remédios nem receitas.</Text>
+            </View>
             <View style={styles.box}>
               <MaterialCommunityIcons name="file-document-edit" size={40} color={colors.brandPrimary} />
               <Text style={styles.h}>Envie o seu laudo médico</Text>
@@ -89,18 +104,24 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
                 icon={<MaterialCommunityIcons name="upload" size={26} color={colors.onBrandPrimary} />} />
             </View>
 
-            {info ? <Text style={styles.ok} testID="laudo-info">{info}</Text> : null}
             {!open && offer.orders.find((o) => ["laudo_enviado", "medico_pago"].includes(o.status)) ? (
               <PrimaryButton testID="laudo-chat-history" title="Ver a conversa com o médico" variant="outline"
                 onPress={() => router.push(`/consulta/${offer.orders.find((o) => ["laudo_enviado", "medico_pago"].includes(o.status))!.order_id}` as any)} />
             ) : null}
-            {err ? <Text style={styles.err} testID="laudo-error">{err}</Text> : null}
             {open ? (
               <View style={styles.order} testID="laudo-order">
                 <Text style={styles.h2}>Sua consulta médica — {open.doctor_name}</Text>
                 <Text style={styles.t} testID="laudo-order-status">{STATUS[open.status] || open.status}{open.scheduled_at ? `: ${new Date(open.scheduled_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" })}` : ""}</Text>
-                {["pago", "agendado", "laudo_assinando"].includes(open.status) ? <PrimaryButton testID="laudo-chat" title="Conversar com o médico" onPress={() => router.push(`/consulta/${open.order_id}` as any)}
-                  icon={<MaterialCommunityIcons name="chat-processing" size={26} color={colors.onBrandPrimary} />} /> : null}
+                {["pago", "agendado", "laudo_assinando"].includes(open.status) ? (
+                  <View style={styles.chatCard} testID="laudo-chat-card">
+                    <MaterialCommunityIcons name="chat-processing" size={44} color={colors.onBrandPrimary} />
+                    <Text style={styles.chatH}>Sua consulta é pelo chat</Text>
+                    <Text style={styles.chatT}>Converse com o médico por texto ou áudio (sem vídeo). Mande também fotos e exames. O médico responde em até 2 dias úteis.</Text>
+                    <Pressable testID="laudo-chat" onPress={() => router.push(`/consulta/${open.order_id}` as any)} style={styles.chatBtn} accessibilityRole="button">
+                      <Text style={styles.chatBtnT}>Abrir o chat com o médico</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
                 {open.status === "agendado" && open.google_event_id ? <Text style={styles.t} testID="laudo-invite-note">Você vai receber o convite da consulta no seu e-mail (Google Agenda).</Text> : null}
                 {(open.exam_requests || []).length ? (
                   <View style={styles.examReq} testID="laudo-exam-requests">
@@ -157,7 +178,13 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
                   <View key={d.doctor_id} style={styles.doctor} testID={`laudo-doctor-${d.doctor_id}`}>
                     <Text style={styles.h2}>{d.name} <Text style={styles.note}>(profissional parceiro)</Text></Text>
                     <Text style={styles.t}>CRM {d.crm}{d.specialty ? ` • ${d.specialty}` : ""}{d.clinic ? `\n${d.clinic}` : ""}{d.city ? ` — ${d.city}` : ""}</Text>
-                    {!open ? <PrimaryButton testID={`laudo-buy-${d.doctor_id}`} title="Contratar consulta médica — R$ 150,00" loading={busy} onPress={() => buy(d.doctor_id)} /> : null}
+                    {!open ? (<>
+                      <Pressable testID={`laudo-aware-${d.doctor_id}`} onPress={() => setAware(aware === d.doctor_id ? null : d.doctor_id)} style={styles.awareRow} accessibilityRole="checkbox" accessibilityState={{ checked: aware === d.doctor_id }}>
+                        <MaterialCommunityIcons name={aware === d.doctor_id ? "checkbox-marked" : "checkbox-blank-outline"} size={30} color={colors.brandPrimary} />
+                        <Text style={[styles.t, { flex: 1 }]}>Estou ciente de que a consulta é só para o laudo do INSS, sem tratamento nem receitas.</Text>
+                      </Pressable>
+                      <PrimaryButton testID={`laudo-buy-${d.doctor_id}`} title="Contratar consulta médica — R$ 150,00" loading={busy} disabled={aware !== d.doctor_id} onPress={() => buy(d.doctor_id)} />
+                    </>) : null}
                   </View>
                 ))}
               </>
@@ -180,6 +207,16 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
 }
 
 const styles = StyleSheet.create({
+  tutorial: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 2, borderColor: colors.brandPrimary },
+  step: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start" },
+  stepN: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  stepNT: { color: colors.onBrandPrimary, fontWeight: "800", fontSize: fontSize.base },
+  awareRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 56 },
+  chatCard: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.brandPrimary, alignItems: "center" },
+  chatH: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onBrandPrimary, textAlign: "center" },
+  chatT: { fontSize: fontSize.base, color: colors.onBrandPrimary, textAlign: "center", lineHeight: 26 },
+  chatBtn: { alignSelf: "stretch", minHeight: 60, borderRadius: radius.md, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
+  chatBtnT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.brandPrimary, textAlign: "center", paddingHorizontal: spacing.sm },
   root: { flex: 1, backgroundColor: colors.surface },
   box: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surfaceSecondary },
   order: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 2, borderColor: colors.brandPrimary },

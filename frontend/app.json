@@ -13,7 +13,7 @@
       "infoPlist": {
         "NSCameraUsageDescription": "Fotografe seus documentos para o pedido",
         "NSPhotoLibraryUsageDescription": "Envie fotos dos seus documentos",
-        "NSMicrophoneUsageDescription": "Fale seu caso para o atendente virtual",
+        "NSMicrophoneUsageDescription": "Fale seu caso ao atendente e ao médico",
         "ITSAppUsesNonExemptEncryption": false
       },
       "usesAppleSignIn": true,
@@ -45,7 +45,8 @@
         "android.permission.USE_BIOMETRIC"
       ],
       "versionCode": 1,
-      "allowBackup": false
+      "allowBackup": false,
+      "googleServicesFile": "./google-services.json"
     },
     "web": {
       "bundler": "metro",
@@ -72,7 +73,7 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Fale seu caso para o atendente virtual",
+          "microphonePermission": "Fale seu caso ao atendente e ao médico",
           "enableBackgroundPlayback": false,
           "enableBackgroundRecording": false
         }

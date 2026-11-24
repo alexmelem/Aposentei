@@ -1,0 +1,45 @@
+{
+  "summary": "Tested the new doctor features: CRM check against CFM with AI, the specialty picker, patient audio with automatic transcription, the 2-business-day deadline, and the doctor finance panel. Backend: 13 of 14 pytest tests pass. The only failure is PATCH /admin/doctors with several specialties, which returns 422. The CFM call always falls back to 'manual', because the CFM endpoint returns 404. Audio upload through the API (mp3) is transcribed correctly. On web, recording works but the WebM file is sent as .m4a, so transcription always fails there. Deadline is correct (paid + 2 business days) in the patient chat, in /doctor/orders and on the /doctor card. Calling _med_deadline_once directly set the '24h' and 'vencido' notices and notified the patient. Finance totals and groups are correct. Frontend: the blue laudo-chat-card says 'texto ou áudio', the chat opens with the consent step, and the medchat-banner shows the deadline. The admin CRM buttons and specialty chips work and the doctor finance screen renders. Autentique laudo uses qualified: True (server.py:8448, code check only; no real document was created). No deprecated Expo packages: the app uses expo-audio, not expo-av.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PATCH /api/admin/doctors/{id}", "issue": "DoctorPatch.specialty has max_length=80 while DoctorIn allows 300 (server.py:7539). Editing a doctor with several specialties from the new picker returns 422 'String should have at most 80 characters'. The admin UI then shows the generic error 'Confira os campos'."},
+      {"endpoint": "POST /api/admin/doctors/{id}/verify-crm", "issue": "CFM_BUSCA (portal.cfm.org.br/api_rest_php/api/v1/medicos/buscar_medicos) returns HTTP 404 (backend log), not an anti-bot block. The AI comparison therefore never runs and the result is always 'manual'. The summary text 'proteção contra robôs' is misleading. The official route is the CFM SOAP Web Service (ws.cfm.org.br, needs a contract/key) or the TOTAL.ZIP bulk list. The manual fallback works as designed."},
+      {"endpoint": "PATCH /api/admin/doctors/{id}", "issue": "Changing the CRM does not reset crm_check and does not run the check again. A doctor stays 'confirmado_equipe' even after the CRM number changes."},
+      {"endpoint": "_med_deadline_once", "issue": "For 'agendado' orders the deadline is still paid + 2 business days. If the patient booked a slot after that, the case is marked 'vencido' and the team and patient are notified anyway. Note: the reminder loop runs every 300s, not 60s."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Patient audio on web", "issue": "MedChat.tsx:70 always uploads name 'audio.m4a' / mimeType 'audio/mp4'. On web, expo-audio records WebM (bytes start with the EBML header and contain 'webm'). The transcriber then fails with 'Audio file might be corrupted or unsupported', so the doctor gets 'não foi possível transcrever'. Sending the same file as audio.webm is accepted without error. Fix: on web (Platform.OS==='web') send audio.webm / audio/webm, or have the backend detect the format from the magic bytes. Native iOS/Android (m4a) is not affected.", "affected_testIDs": ["medchat-audio"]}
+    ],
+    "design_issues": [
+      {"screen": "/admin/doctors", "issues": ["The 'Consultar CRM no CFM (IA)' button overflows the doctor card on the right at 375px width."]},
+      {"screen": "/laudo", "issues": ["The text of the white 'Abrir o chat com o médico' button inside laudo-chat-card is left-aligned and wraps onto two lines; it should be centered."]},
+      {"screen": "/doctor/chat/{id}", "issues": ["The 'Documentos e laudo' tab label touches the button border at 375px.", "The doctor sees the patient-facing banner 'O médico responde até ...'; it should read e.g. 'Prazo para responder: ...' for the doctor."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration70_med_crm_audio_deadline_finance.py", "/app/backend/tests/run_med_deadline_once.py", "/app/backend/tests/ui_setup_iter70.py", "/app/test_reports/pytest/iter70.xml"],
+  "action_items": [
+    "Raise DoctorPatch.specialty max_length to 300, matching DoctorIn (server.py:7539).",
+    "MedChat.tsx toggleAudio: on web, upload as audio.webm / audio/webm (or detect the format in the backend) so web recordings get transcribed.",
+    "PATCH /admin/doctors: when the crm changes, reset crm_check and run _verify_crm in the background.",
+    "Update the CFM 'manual' summary text (the endpoint returns 404, not a robot block). Consider the official CFM Web Service later.",
+    "Fix the minor layout issues: CRM button overflow, alignment of the laudo-chat button text, the doctor banner wording.",
+    "Optional: for 'agendado' orders, base the deadline on scheduled_at, and show the overdue flag in the admin order list."
+  ],
+  "critical_code_review_comments": [
+    "server.py:7531 asyncio.create_task(_verify_crm(did)) keeps no reference to the task, so it can be garbage-collected. Store it in a set.",
+    "doctor_finance: if a doctor user has no doctor_id, the query matches doctor_id None.",
+    "The Autentique laudo createDocument has 'qualified': True (server.py:8448). Verified."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration70_med_crm_audio_deadline_finance.py", "/app/backend/tests/run_med_deadline_once.py", "/app/backend/tests/ui_setup_iter70.py"],
+  "success_rate": {"backend": "93% (13/14)", "frontend": "90% (all flows render and work; web audio transcription fails because of the format mislabel)"},
+  "seed_data_creation": "Created TEST_ patients, laudo_orders (ld_test70*, ld_testui70*), one TEST_ doctor, med_messages, documents and notifications. All were deleted by id. The test doctor's crm_check was restored to its original 'manual' value; verify-crm from the UI rewrote it with the same 'manual' result. One audit_log crm_confirm entry remains. Pre-existing TEST_Paciente0 orders on the test doctor (earlier iterations) were left alone.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest tests/test_iteration70_med_crm_audio_deadline_finance.py; it needs /tmp/test_audio.mp3 (create it with OpenAITextToSpeech, see /tmp/gen_audio.py). The deadline loop is tested by calling run_med_deadline_once.py, which runs it on all orders. For UI, create data with ui_setup_iter70.py setup and remove it with cleanup; log in by setting localStorage inss_facil_token=JSON.stringify(token). Fake-mic recording works on headless Chromium after grant_permissions(['microphone']).",
+  "rca_of_issue": "Web audio not transcribed: expo-audio on web uses MediaRecorder, which produces audio/webm. The client hardcodes the .m4a extension, the backend keeps that extension for the temp file, and the transcriber rejects the file as corrupted."
+}

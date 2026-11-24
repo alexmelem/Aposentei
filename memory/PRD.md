@@ -308,3 +308,13 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Médico: abas Ativos/Inativos, não lidas, pedir documentos, link temporário (24h) da pasta de saúde, rascunho de laudo por IA ligado à análise previdenciária, parecer favorável/desfavorável, assinatura no Autentique (certificado). Ao assinar: laudo entregue, parecer gravado na análise, atendimento inativo.
 - Avisos ao médico: notificação no celular (Emergent push; só no app publicado, precisa google-services.json para Android) + e-mail + aviso no app; lembrete diário no horário de atendimento cadastrado quando há atendimentos ativos.
 - Equipe: vê todas as conversas (somente leitura); acessos de médico/equipe a dados de saúde ficam registrados (audit_log).
+
+## Atendimento médico — melhorias (concluído)
+- Assinatura qualificada (ICP-Brasil) no Autentique (document.qualified=true); cada médico usa o próprio certificado.
+- Cadastro médico: seletor de especialidades; verificação do CRM (IA tenta o site do CFM; se bloqueado, a equipe confere pelo link e confirma). Serviço oficial do CFM exige chave contratada.
+- Chat bem visível (cartão azul), aviso "texto ou áudio", áudio do paciente chega transcrito ao médico.
+- Prazo de 2 dias úteis desde a abertura do chat (ou 1 dia útil após horário marcado); médico avisado 24h antes; vencido avisa equipe e paciente.
+- Painel financeiro do médico (/doctor/finance).
+- Laudo: IA opcional só para correlação com requisitos previdenciários; considerações e resultado final sempre do médico; confirmação de concordância antes de assinar; bloqueio de [COMPLETAR].
+- Tutorial do laudo em /laudo e ciência obrigatória: consulta só para laudo previdenciário, sem tratamento/receitas (na contratação e no consentimento do chat).
+- Firebase Analytics: tag /api/firebase.js em todas as páginas web (precisa FIREBASE_WEB_API_KEY). google-services.json adicionado ao app Android (push).

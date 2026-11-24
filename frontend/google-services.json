@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "9590106159",
+    "project_id": "aposentei-32aea",
+    "storage_bucket": "aposentei-32aea.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:9590106159:android:165b6a1c672cab8d97feda",
+        "android_client_info": {
+          "package_name": "com.aposentei"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCIiAXjX584_EOidTkKbrvdiwsTPd0pq2M"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

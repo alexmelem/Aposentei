@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Linking, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router, useFocusEffect } from "expo-router";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
@@ -8,11 +8,18 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
-type Doctor = { doctor_id: string; name: string; crm: string; specialty?: string; clinic?: string; city?: string; email: string; pix_key?: string; pix_key_type?: string; fee: number; active: boolean };
+type Doctor = { doctor_id: string; name: string; crm: string; specialty?: string; clinic?: string; city?: string; email: string; pix_key?: string; pix_key_type?: string; fee: number; active: boolean; crm_check?: { status: string; summary?: string; link?: string; situacao?: string; especialidades_cfm?: string } };
+const SPECIALTIES = ["Clínica Médica", "Medicina do Trabalho", "Medicina Legal e Perícia Médica", "Ortopedia e Traumatologia", "Neurologia", "Psiquiatria", "Cardiologia", "Reumatologia",
+  "Oftalmologia", "Otorrinolaringologia", "Oncologia Clínica", "Pneumologia", "Endocrinologia e Metabologia", "Nefrologia", "Medicina Física e Reabilitação", "Geriatria",
+  "Medicina de Família e Comunidade", "Pediatria", "Ginecologia e Obstetrícia", "Infectologia", "Neurocirurgia", "Cirurgia Geral"];
+const CRM_ST: Record<string, { label: string; color: string }> = {
+  confirmado: { label: "CRM conferido no CFM pela IA", color: colors.success }, confirmado_equipe: { label: "CRM confirmado pela equipe", color: colors.success },
+  divergente: { label: "Atenção: dados diferentes no CFM", color: colors.error }, manual: { label: "Conferir CRM manualmente", color: colors.warning },
+};
 type Order = { order_id: string; client_name?: string; doctor_name: string; status: string; scheduled_at?: string | null; doctor_fee: number; price: number };
 const STATUS: Record<string, string> = { aguardando_pagamento: "Aguardando pagamento", pago: "Pago — sem data", agendado: "Agendada", laudo_enviado: "Laudo enviado — pagar médico", medico_pago: "Médico pago", reembolsado: "Cancelada — dinheiro devolvido", expirado: "Expirada (não paga)" };
 const brl = (v: number) => `R$ ${Number(v || 0).toFixed(2).replace(".", ",")}`;
-const FIELDS: [string, string][] = [["name", "Nome do médico"], ["crm", "CRM (ex.: 12345/SP)"], ["specialty", "Especialidade"], ["clinic", "Consultório / clínica"], ["address", "Endereço"], ["city", "Cidade"], ["phone", "Telefone"], ["email", "E-mail de acesso"], ["password", "Senha de acesso (mín. 6)"], ["pix_key", "Chave PIX do médico"], ["pix_key_type", "Tipo da chave (CPF, CNPJ, EMAIL, PHONE, EVP)"], ["fee", "Repasse ao médico por consulta (R$) — o cliente paga R$ 150,00"]];
+const FIELDS: [string, string][] = [["name", "Nome do médico"], ["crm", "CRM (ex.: 12345/SP)"], ["specialty", "Especialidades (toque para escolher ou escreva outra)"], ["clinic", "Consultório / clínica"], ["address", "Endereço"], ["city", "Cidade"], ["phone", "Telefone"], ["email", "E-mail de acesso"], ["password", "Senha de acesso (mín. 6)"], ["pix_key", "Chave PIX do médico"], ["pix_key_type", "Tipo da chave (CPF, CNPJ, EMAIL, PHONE, EVP)"], ["fee", "Repasse ao médico por consulta (R$) — o cliente paga R$ 150,00"]];
 
 /** Painel: cadastro de médicos e consultórios, calendário das consultas e pagamento ao médico (PIX Asaas). */
 export default function AdminDoctors() {
@@ -40,6 +47,14 @@ export default function AdminDoctors() {
       await api(editId ? `/admin/doctors/${editId}` : "/admin/doctors", { method: editId ? "PATCH" : "POST", body: JSON.stringify(body) });
       setForm({ pix_key_type: "CPF", fee: "100" }); setEditId(null); setMsg("Médico salvo."); load();
     } catch (e: any) { setMsg(String(e.message).includes("email_em_uso") ? "Este e-mail já está em uso." : "Confira os campos (nome, CRM, e-mail e senha são obrigatórios)."); } finally { setBusy(false); }
+  };
+  const verifyCrm = async (d: Doctor) => {
+    setMsg("Consultando o CRM no CFM...");
+    try { const r = await api<any>(`/admin/doctors/${d.doctor_id}/verify-crm`, { method: "POST" }); setMsg((CRM_ST[r.status] || CRM_ST.manual).label + (r.summary ? `: ${r.summary}` : "")); load(); }
+    catch { setMsg("Não foi possível consultar agora."); }
+  };
+  const confirmCrm = async (d: Doctor) => {
+    try { await api(`/admin/doctors/${d.doctor_id}/crm-confirm`, { method: "POST" }); setMsg("Médico confirmado pela equipe."); load(); } catch { setMsg("Não foi possível confirmar."); }
   };
   const pay = async (o: Order) => {
     setMsg(null);
@@ -85,6 +100,19 @@ export default function AdminDoctors() {
         {doctors.map((d) => (
           <Pressable key={d.doctor_id} style={styles.card} testID={`admin-doctor-${d.doctor_id}`} onPress={() => { setEditId(d.doctor_id); setForm({ ...Object.fromEntries(Object.entries(d).map(([k, v]) => [k, String(v ?? "")])), password: "" }); }}>
             <Text style={styles.b}>{d.name} — CRM {d.crm}</Text>
+            {d.crm_check ? (
+              <View style={{ gap: 4 }} testID={`doctor-crm-check-${d.doctor_id}`}>
+                <Text style={[styles.t, { fontWeight: "800", color: (CRM_ST[d.crm_check.status] || CRM_ST.manual).color }]}>{(CRM_ST[d.crm_check.status] || CRM_ST.manual).label}</Text>
+                {d.crm_check.summary ? <Text style={styles.t}>{d.crm_check.summary}</Text> : null}
+              </View>
+            ) : null}
+            <View style={{ gap: 8 }}>
+              <PrimaryButton testID={`doctor-verify-crm-${d.doctor_id}`} title="Consultar CRM (IA)" variant="outline" onPress={() => verifyCrm(d)} />
+              {d.crm_check && !["confirmado", "confirmado_equipe"].includes(d.crm_check.status) ? (<>
+                <PrimaryButton testID={`doctor-crm-open-${d.doctor_id}`} title="Abrir busca do CFM" variant="outline" onPress={() => Linking.openURL(d.crm_check?.link || "https://portal.cfm.org.br/busca-medicos/")} />
+                <PrimaryButton testID={`doctor-crm-confirm-${d.doctor_id}`} title="Conferi: confirmar médico" variant="secondary" onPress={() => confirmCrm(d)} />
+              </>) : null}
+            </View>
             <Text style={styles.t}>{[d.specialty, d.clinic, d.city].filter(Boolean).join(" • ")}{"\n"}Repasse: R$ {Number(d.fee).toFixed(2)} • PIX: {d.pix_key || "não cadastrado"}</Text>
           </Pressable>
         ))}
@@ -92,6 +120,20 @@ export default function AdminDoctors() {
         {FIELDS.filter(([k]) => !(editId && k === "email")).map(([k, label]) => (
           <View key={k} style={{ gap: 4 }}>
           <Text style={styles.label}>{label}</Text>
+          {k === "specialty" ? (
+            <View style={styles.chips} testID="doctor-specialty-picker">
+              {SPECIALTIES.map((sp) => {
+                const cur = (form.specialty || "").split(",").map((x: string) => x.trim()).filter(Boolean);
+                const on = cur.includes(sp);
+                return (
+                  <Pressable key={sp} testID={`doctor-spec-${sp}`} onPress={() => setForm((f) => ({ ...f, specialty: (on ? cur.filter((x: string) => x !== sp) : [...cur, sp]).join(", ") }))}
+                    style={[styles.chip, on && styles.chipOn]} accessibilityRole="checkbox" accessibilityState={{ checked: on }}>
+                    <Text style={[styles.chipT, on && { color: colors.onBrandPrimary }]}>{sp}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
           <TextInput testID={`doctor-field-${k}`} style={styles.input} placeholder={label} placeholderTextColor={colors.muted} value={form[k] || ""} onChangeText={(v) => setForm((f) => ({ ...f, [k]: v }))}
             secureTextEntry={k === "password"} autoCapitalize={["email", "password", "pix_key"].includes(k) ? "none" : "sentences"} keyboardType={k === "fee" ? "decimal-pad" : k === "email" ? "email-address" : "default"} />
           </View>
@@ -130,6 +172,10 @@ function OrderRow({ o, onPay, onFee, onCancel, confirm, rowBusy }: { o: Order; o
 }
 
 const styles = StyleSheet.create({
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  chip: { minHeight: 44, paddingHorizontal: 12, borderRadius: 22, borderWidth: 2, borderColor: colors.brandPrimary, justifyContent: "center" },
+  chipOn: { backgroundColor: colors.brandPrimary },
+  chipT: { fontSize: 15, fontWeight: "700", color: colors.brandPrimary },
   root: { flex: 1, backgroundColor: colors.surface },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   day: { fontSize: fontSize.base, fontWeight: "800", color: colors.brandPrimary, textTransform: "capitalize" },

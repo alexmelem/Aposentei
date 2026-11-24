@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
+import { useAudioRecorder, useAudioRecorderState, RecordingPresets, getRecordingPermissionsAsync, requestRecordingPermissionsAsync, setAudioModeAsync } from "expo-audio";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
@@ -10,7 +11,7 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 
 export type MedMsg = { msg_id: string; sender: string; sender_name?: string; text: string; created_at: string; doc_id?: string; filename?: string; content_type?: string };
 export type MedChatData = {
-  role: "paciente" | "medico" | "equipe"; active: boolean; can_send: boolean; consent_required: boolean; consent_text: string; consent_at?: string | null;
+  role: "paciente" | "medico" | "equipe"; active: boolean; deadline_at?: string | null; can_send: boolean; consent_required: boolean; consent_text: string; consent_at?: string | null;
   benefit?: string; messages: MedMsg[];
   order: { order_id: string; client_name?: string; doctor_name?: string; status: string; laudo_conclusion?: string; laudo_text?: string; autentique_link?: string; laudo_doc_id?: string };
 };
@@ -25,8 +26,12 @@ export function MedChat({ orderId, onData, reloadKey = 0 }: { orderId: string; o
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [agree, setAgree] = useState(false);
+  const [purpose, setPurpose] = useState(false);
   const scroll = useRef<ScrollView>(null);
   const count = useRef(0);
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const rec = useAudioRecorderState(recorder, 500);
+  const [micDenied, setMicDenied] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -53,6 +58,29 @@ export function MedChat({ orderId, onData, reloadKey = 0 }: { orderId: string; o
       await load();
     } catch { setErr("Não foi possível enviar o arquivo (foto ou PDF de até 20 MB)."); } finally { setBusy(false); }
   };
+  const toggleAudio = async () => {
+    setErr(null);
+    if (rec.isRecording) {
+      try { await recorder.stop(); } catch {}
+      await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(() => {});
+      const uri = recorder.uri;
+      if (!uri) { setErr("Não gravou nada. Tente de novo."); return; }
+      setBusy(true);
+      try {
+        const tok = await getToken();
+        const res = await uploadForm(`${API_URL}/api/med-chat/${orderId}/audio`, { headers: { Authorization: `Bearer ${tok}` }, files: { audio: Platform.OS === "web" ? { uri, name: "audio.webm", mimeType: "audio/webm" } : { uri, name: "audio.m4a", mimeType: "audio/mp4" } } });
+        if (!res.ok) throw new Error();
+        await load();
+      } catch { setErr("Não foi possível enviar o áudio. Fale por pelo menos 2 segundos e tente de novo."); } finally { setBusy(false); }
+      return;
+    }
+    let perm = await getRecordingPermissionsAsync();
+    if (!perm.granted && perm.canAskAgain) perm = await requestRecordingPermissionsAsync();
+    if (!perm.granted) { setMicDenied(true); return; }
+    setMicDenied(false);
+    try { await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true }); await recorder.prepareToRecordAsync(); recorder.record(); }
+    catch { setErr("Não foi possível usar o microfone."); }
+  };
   const pickPhoto = async (camera: boolean) => {
     const perm = camera ? await ImagePicker.getCameraPermissionsAsync() : await ImagePicker.getMediaLibraryPermissionsAsync();
     let ok = perm.granted;
@@ -70,7 +98,7 @@ export function MedChat({ orderId, onData, reloadKey = 0 }: { orderId: string; o
     catch { setErr("Não foi possível abrir o arquivo."); }
   };
   const consent = async () => {
-    try { await api(`/med-chat/${orderId}/consent`, { method: "POST" }); await load(); } catch { setErr("Não foi possível registrar. Tente de novo."); }
+    try { await api(`/med-chat/${orderId}/consent`, { method: "POST", body: JSON.stringify({ purpose_ack: true }) }); await load(); } catch { setErr("Não foi possível registrar. Tente de novo."); }
   };
 
   if (!d) return <View style={styles.center}>{err ? <Text style={styles.err}>{err}</Text> : <ActivityIndicator size="large" color={colors.brandPrimary} />}</View>;
@@ -86,7 +114,11 @@ export function MedChat({ orderId, onData, reloadKey = 0 }: { orderId: string; o
           <MaterialCommunityIcons name={agree ? "checkbox-marked" : "checkbox-blank-outline"} size={32} color={colors.brandPrimary} />
           <Text style={[styles.t, { flex: 1 }]}>Li e concordo com a teleconsulta e com o uso dos meus dados de saúde neste atendimento.</Text>
         </Pressable>
-        <PrimaryButton testID="medchat-consent-accept" title="Concordo, abrir o chat" disabled={!agree} onPress={consent} />
+        <Pressable testID="medchat-purpose-check" onPress={() => setPurpose(!purpose)} style={[styles.check, styles.purpose]} accessibilityRole="checkbox" accessibilityState={{ checked: purpose }}>
+          <MaterialCommunityIcons name={purpose ? "checkbox-marked" : "checkbox-blank-outline"} size={32} color={colors.warning} />
+          <Text style={[styles.t, { flex: 1, fontWeight: "700" }]}>Estou ciente de que a consulta serve só para emitir o laudo para o INSS. Não é acompanhamento médico: não haverá tratamento, remédios nem receitas.</Text>
+        </Pressable>
+        <PrimaryButton testID="medchat-consent-accept" title="Concordo, abrir o chat" disabled={!agree || !purpose} onPress={consent} />
         {err ? <Text style={styles.err}>{err}</Text> : null}
       </ScrollView>
     );
@@ -94,6 +126,12 @@ export function MedChat({ orderId, onData, reloadKey = 0 }: { orderId: string; o
 
   return (
     <View style={{ flex: 1 }} testID="medchat">
+      {d.active ? (
+        <View style={styles.banner} testID="medchat-banner">
+          <MaterialCommunityIcons name="message-text-clock" size={22} color={colors.brandPrimary} />
+          <Text style={styles.bannerT}>{d.role === "paciente" ? `Consulta por texto ou áudio (sem vídeo).${d.deadline_at ? ` O médico responde até ${hhmm(d.deadline_at)} (2 dias úteis).` : ""}` : `Prazo para concluir: ${d.deadline_at ? hhmm(d.deadline_at) : "2 dias úteis"}. O paciente pode mandar texto, áudio (chega transcrito), fotos e exames.`}</Text>
+        </View>
+      ) : null}
       <ScrollView ref={scroll} contentContainerStyle={styles.list} testID="medchat-list">
         {!d.messages.length ? <Text style={styles.empty} testID="medchat-empty">{d.role === "paciente" ? "Escreva para o médico: conte o que sente, desde quando e quais tratamentos faz. Você também pode enviar exames e fotos." : "Nenhuma mensagem ainda."}</Text> : null}
         {d.messages.map((m) => {
@@ -105,7 +143,7 @@ export function MedChat({ orderId, onData, reloadKey = 0 }: { orderId: string; o
               <Text style={[styles.t, me && { color: colors.onBrandPrimary }]}>{m.text}</Text>
               {m.doc_id ? (
                 <Pressable onPress={() => openFile(m)} style={styles.file} accessibilityRole="link" testID={`medchat-file-${m.msg_id}`}>
-                  <MaterialCommunityIcons name={m.content_type?.startsWith("image/") ? "image" : "file-pdf-box"} size={24} color={colors.brandPrimary} />
+                  <MaterialCommunityIcons name={m.content_type?.startsWith("image/") ? "image" : m.content_type?.startsWith("audio/") ? "play-circle" : "file-pdf-box"} size={24} color={colors.brandPrimary} />
                   <Text style={[styles.small, { flex: 1, color: colors.onSurface }]} numberOfLines={1}>{m.filename || "Abrir arquivo"}</Text>
                 </Pressable>
               ) : null}
@@ -119,10 +157,20 @@ export function MedChat({ orderId, onData, reloadKey = 0 }: { orderId: string; o
         <View style={styles.bar}>
           {d.role === "paciente" ? (
             <View style={styles.attach}>
+              <Pressable testID="medchat-audio" onPress={toggleAudio} disabled={busy} style={[styles.attachBtn, rec.isRecording && styles.recOn]} accessibilityLabel={rec.isRecording ? "Parar e enviar o áudio" : "Gravar áudio"}>
+                <MaterialCommunityIcons name={rec.isRecording ? "stop-circle" : "microphone"} size={24} color={rec.isRecording ? colors.onBrandPrimary : colors.brandPrimary} />
+                <Text style={[styles.small, rec.isRecording && { color: colors.onBrandPrimary }]}>{rec.isRecording ? `Enviar ${Math.round((rec.durationMillis || 0) / 1000)}s` : "Áudio"}</Text>
+              </Pressable>
               <Pressable testID="medchat-camera" onPress={() => pickPhoto(true)} style={styles.attachBtn} accessibilityLabel="Tirar foto"><MaterialCommunityIcons name="camera" size={24} color={colors.brandPrimary} /><Text style={styles.small}>Foto</Text></Pressable>
               <Pressable testID="medchat-gallery" onPress={() => pickPhoto(false)} style={styles.attachBtn} accessibilityLabel="Enviar imagem da galeria"><MaterialCommunityIcons name="image-multiple" size={24} color={colors.brandPrimary} /><Text style={styles.small}>Galeria</Text></Pressable>
               <Pressable testID="medchat-pdf" onPress={pickPdf} style={styles.attachBtn} accessibilityLabel="Enviar exame em PDF"><MaterialCommunityIcons name="file-upload" size={24} color={colors.brandPrimary} /><Text style={styles.small}>Exame</Text></Pressable>
             </View>
+          ) : null}
+          {micDenied ? (
+            <Pressable testID="medchat-mic-settings" onPress={() => Linking.openSettings()} style={styles.file}>
+              <MaterialCommunityIcons name="microphone-off" size={22} color={colors.error} />
+              <Text style={[styles.small, { color: colors.onSurface, flex: 1 }]}>Para mandar áudio, libere o microfone. Toque para abrir os Ajustes.</Text>
+            </Pressable>
           ) : null}
           <View style={styles.row}>
             <TextInput testID="medchat-input" style={styles.input} value={text} onChangeText={setText} placeholder="Escreva a mensagem" placeholderTextColor={colors.muted} multiline maxLength={4000} />
@@ -144,6 +192,7 @@ const styles = StyleSheet.create({
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   t: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
   small: { fontSize: 14, color: colors.brandPrimary, fontWeight: "700" },
+  purpose: { padding: spacing.sm, borderRadius: radius.md, borderWidth: 2, borderColor: colors.warning },
   check: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 56 },
   err: { color: colors.error, fontSize: fontSize.sm, fontWeight: "700" },
   list: { padding: spacing.md, gap: spacing.sm },
@@ -156,7 +205,10 @@ const styles = StyleSheet.create({
   time: { fontSize: 12, color: colors.muted, alignSelf: "flex-end" },
   file: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 44, padding: spacing.xs, borderRadius: radius.md, backgroundColor: colors.surface },
   bar: { borderTopWidth: 1, borderColor: colors.border, padding: spacing.sm, gap: spacing.xs, backgroundColor: colors.surface },
-  attach: { flexDirection: "row", gap: spacing.sm },
+  attach: { flexDirection: "row", gap: spacing.xs, flexWrap: "wrap" },
+  recOn: { backgroundColor: colors.error, borderColor: colors.error },
+  banner: { flexDirection: "row", alignItems: "center", gap: spacing.xs, padding: spacing.sm, backgroundColor: colors.surfaceSecondary, borderBottomWidth: 1, borderColor: colors.border },
+  bannerT: { flex: 1, fontSize: 15, color: colors.onSurface, fontWeight: "600" },
   attachBtn: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
   row: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm },
   input: { flex: 1, minWidth: 0, minHeight: 52, maxHeight: 140, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, fontSize: fontSize.base, color: colors.onSurface },

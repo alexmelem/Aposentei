@@ -13,7 +13,7 @@ import { uploadForm } from "@/src/utils/upload";
 import { useAuth } from "@/src/utils/auth";
 import { DoctorAgenda } from "@/src/components/DoctorAgenda";
 
-type Order = { active?: boolean; unread?: number; order_id: string; client_name?: string; status: string; scheduled_at?: string | null; meet_url?: string | null; doctor_fee?: number; laudo_signer?: string | null; exam_requests?: { request_id: string; text: string; created_at: string }[] };
+type Order = { deadline_at?: string | null; active?: boolean; unread?: number; order_id: string; client_name?: string; status: string; scheduled_at?: string | null; meet_url?: string | null; doctor_fee?: number; laudo_signer?: string | null; exam_requests?: { request_id: string; text: string; created_at: string }[] };
 type Exam = { doc_id: string; kind: string; filename: string; created_at?: string };
 const STATUS: Record<string, string> = { pago: "Paga — chat aberto (o paciente pode marcar um horário)", agendado: "Consulta agendada", laudo_enviado: "Laudo enviado — pagamento liberado", laudo_assinando: "Laudo aguardando a sua assinatura no Autentique", medico_pago: "Pago ao médico", reembolsado: "Cancelada — valor devolvido ao cliente" };
 const SIGN_ERRORS: Record<string, string> = {
@@ -92,6 +92,8 @@ export default function DoctorScreen() {
     <View style={styles.root}>
       <ScreenHeader title="Meus atendimentos" noBack />
       <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="doctor-screen">
+        <PrimaryButton testID="doctor-finance" title="Meu financeiro" variant="outline" onPress={() => router.push("/doctor/finance" as any)}
+          icon={<MaterialCommunityIcons name="cash-multiple" size={24} color={colors.brandPrimary} />} />
         <View style={styles.segRow} testID="doctor-segments">
           {(["ativos", "inativos"] as const).map((k) => {
             const n = (orders || []).filter((o) => (k === "ativos") === !!o.active).length;
@@ -105,6 +107,7 @@ export default function DoctorScreen() {
         {!orders ? <ActivityIndicator size="large" color={colors.brandPrimary} /> : orders.filter((o) => (seg === "ativos") === !!o.active).length === 0 ? <Text style={styles.t} testID="doctor-empty">{seg === "ativos" ? "Nenhum atendimento ativo agora. Você recebe aviso no celular e por e-mail quando chegar um novo." : "Nenhum atendimento encerrado ainda."}</Text> : orders.filter((o) => (seg === "ativos") === !!o.active).map((o) => (
           <View key={o.order_id} style={styles.card} testID={`doctor-order-${o.order_id}`}>
             <Text style={styles.h}>{o.client_name || "Cliente"}</Text>
+            {o.deadline_at ? <Text style={[styles.t, { fontWeight: "800", color: new Date(o.deadline_at) < new Date() ? colors.error : colors.warning }]} testID={`doctor-deadline-${o.order_id}`}>Prazo: {new Date(o.deadline_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" })}{new Date(o.deadline_at) < new Date() ? " (vencido)" : ""}</Text> : null}
             <PrimaryButton testID={`doctor-open-chat-${o.order_id}`} title={o.active ? `Abrir atendimento${o.unread ? ` (${o.unread} nova${o.unread > 1 ? "s" : ""})` : ""}` : "Ver conversa e laudo"} onPress={() => router.push(`/doctor/chat/${o.order_id}` as any)}
               icon={<MaterialCommunityIcons name="chat-processing" size={24} color={colors.onBrandPrimary} />} />
             <Text style={styles.t}>{STATUS[o.status] || o.status}{o.scheduled_at ? `: ${new Date(o.scheduled_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" })}` : ""}</Text>

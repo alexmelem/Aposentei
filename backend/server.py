@@ -349,7 +349,7 @@ KIND_LABEL = {"rg": "RG ou CNH", "cpf": "CPF", "comprovante": "Comprovante de re
               "exame": "Exames", "receita": "Receitas", "cnis": "CNIS (extrato do INSS)", "ctps": "Carteira de Trabalho", "ppp": "PPP (da empresa)",
               "cadunico": "CadÚnico (Folha Resumo)", "cat": "CAT (acidente de trabalho)", "contrato_trabalho": "Contrato de trabalho",
               "certidao_obito": "Certidão de óbito", "certidao_nascimento": "Certidão de nascimento (ou termo de guarda/adoção)",
-              "certidao_casamento": "Certidão de casamento", "guia_inss": "Comprovante de pagamento do INSS (guia)", "foto_paciente": "Foto para o médico", "outros": "Outro documento"}
+              "certidao_casamento": "Certidão de casamento", "guia_inss": "Comprovante de pagamento do INSS (guia)", "foto_paciente": "Foto para o médico", "audio_paciente": "Áudio para o médico", "outros": "Outro documento"}
 SAME_KIND = {"laudo": ("laudo", "atestado"), "rg": ("rg", "cnh")}
 
 
@@ -3221,7 +3221,7 @@ GTM_TAG = ("<script async src=\"https://www.googletagmanager.com/gtm.js?id=GTM-P
 def _page(title: str, body: str):
     from fastapi.responses import HTMLResponse
     return HTMLResponse(f"<!doctype html><html lang='pt-BR'><head>{GTM_TAG}<meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-                        f"<title>{_esc(title)}</title><link rel='icon' type='image/png' href='/api/logo.png'><style>{_PAGE_CSS}</style></head>"
+                        f"<title>{_esc(title)}</title><link rel='icon' type='image/png' href='/api/logo.png'><style>{_PAGE_CSS}</style>{FIREBASE_TAG}</head>"
                         f"<body><div style='background:#1F5FD6;padding:14px 24px'>{_logo_html(True)}</div>{body}</body></html>")
 
 
@@ -3403,8 +3403,8 @@ async def landing_page(req: Request):
     _m = re.search(r'content\s*=\s*["\']([^"\']+)["\']', _gsv)
     _gsv = (_m.group(1) if _m else _gsv).strip()
     html = (_LANDING_TPL.replace("{{REF}}", ref_html)
-            .replace("</head>", (f'<meta name="google-site-verification" content="{_esc(_gsv)}"></head>'
-                                 if re.fullmatch(r"[A-Za-z0-9_\-]{20,80}", _gsv) else "</head>"), 1)
+            .replace("</head>", (f'<meta name="google-site-verification" content="{_esc(_gsv)}">{FIREBASE_TAG}</head>'
+                                 if re.fullmatch(r"[A-Za-z0-9_\-]{20,80}", _gsv) else f"{FIREBASE_TAG}</head>"), 1)
             .replace("{{BTNS_HERO}}", "".join(h for h, _ in btns))
             .replace("{{BTNS_FINAL}}", "".join(f for _, f in btns))
             .replace("{{WA_URL}}", _esc(wa_url)).replace("{{WA_LABEL}}", wa_label)
@@ -3443,7 +3443,8 @@ async def web_app(req: Request, path: str = ""):
     idx = _WEBAPP_DIR / "index.html"
     if not idx.is_file():
         raise HTTPException(status_code=404, detail="web_indisponivel")
-    return FileResponse(idx, media_type="text/html", headers={"Cache-Control": "no-cache"})
+    html = idx.read_text(encoding="utf-8").replace("</head>", f"{FIREBASE_TAG}</head>", 1)
+    return Response(content=html, media_type="text/html", headers={"Cache-Control": "no-cache"})
 
 
 @api.get("/sitemap.xml")
@@ -5178,7 +5179,7 @@ class _RsvpPage:
     def html(title: str, text: str) -> str:
         return ("<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
                 f"<title>{_esc(title)}</title><style>body{{font-family:Arial,sans-serif;color:#111318;max-width:520px;margin:auto;padding:24px;text-align:center}}"
-                "h1{font-size:26px}p{font-size:19px;line-height:1.5}.b{display:inline-block;background:#FFC928;border:3px solid #111318;border-radius:16px;padding:8px 14px;font-weight:900}</style></head>"
+                "h1{font-size:26px}p{font-size:19px;line-height:1.5}.b{display:inline-block;background:#FFC928;border:3px solid #111318;border-radius:16px;padding:8px 14px;font-weight:900}</style>" + FIREBASE_TAG + "</head>"
                 f"<body><p>{_logo_html(False, 44)}</p><h1>{_esc(title)}</h1><p>{_esc(text)}</p></body></html>")
 
 
@@ -5211,6 +5212,7 @@ async def _reminder_loop():
             await _exam_reminders_once()
             await _laudo_sign_poll_once()
             await _doctor_active_once()
+            await _med_deadline_once()
             await _due_reminders_once()
             await _retirement_alerts_once()
             await _sign_reminder_once()
@@ -7497,7 +7499,7 @@ def _doctor_public(d: dict) -> dict:
 class DoctorIn(BaseModel):
     name: str = Field(min_length=3, max_length=120)
     crm: str = Field(min_length=3, max_length=30)
-    specialty: str = Field(default="", max_length=80)
+    specialty: str = Field(default="", max_length=300)
     clinic: str = Field(default="", max_length=120)
     address: str = Field(default="", max_length=200)
     city: str = Field(default="", max_length=80)
@@ -7527,6 +7529,7 @@ async def admin_doctor_create(body: DoctorIn, admin=Depends(require_admin)):
                                "password_hash": hash_password(body.password), "created_at": now_utc(), "private_app_ack_at": now_utc(), "terms_ack_at": now_utc()})
     doc = body.model_dump(exclude={"password"}) | {"email": email, "doctor_id": did, "user_id": uid, "created_at": now_utc()}
     await db.doctors.insert_one(dict(doc))
+    asyncio.create_task(_verify_crm(did))
     doc.pop("_id", None)
     return doc
 
@@ -7534,7 +7537,7 @@ async def admin_doctor_create(body: DoctorIn, admin=Depends(require_admin)):
 class DoctorPatch(BaseModel):
     name: Optional[str] = Field(default=None, min_length=3, max_length=120)
     crm: Optional[str] = Field(default=None, min_length=3, max_length=30)
-    specialty: Optional[str] = Field(default=None, max_length=80)
+    specialty: Optional[str] = Field(default=None, max_length=300)
     clinic: Optional[str] = Field(default=None, max_length=120)
     address: Optional[str] = Field(default=None, max_length=200)
     city: Optional[str] = Field(default=None, max_length=80)
@@ -7554,6 +7557,9 @@ async def admin_doctor_update(doctor_id: str, body: DoctorPatch, admin=Depends(r
     changes = {k: v for k, v in body.model_dump(exclude_unset=True, exclude={"password"}).items() if v is not None}
     if changes:
         await db.doctors.update_one({"doctor_id": doctor_id}, {"$set": changes})
+        if "crm" in changes:  # CRM mudou: a conferência anterior não vale mais
+            await db.doctors.update_one({"doctor_id": doctor_id}, {"$unset": {"crm_check": ""}})
+            asyncio.create_task(_verify_crm(doctor_id))
     upd = {}
     if changes.get("name"):
         upd["name"] = changes["name"].strip()
@@ -7608,7 +7614,7 @@ async def laudo_order_create(body: LaudoOrderIn, user=Depends(get_user)):
 async def _laudo_mark_paid(payment_id: str):
     o = await db.laudo_orders.find_one({"asaas_payment_id": payment_id, "status": "aguardando_pagamento"}, {"_id": 0})
     if o:
-        await db.laudo_orders.update_one({"order_id": o["order_id"]}, {"$set": {"status": "pago", "paid_at": now_utc()}})
+        await db.laudo_orders.update_one({"order_id": o["order_id"]}, {"$set": {"status": "pago", "paid_at": now_utc(), "chat_opened_at": now_utc(), "deadline_at": _add_bdays(now_utc(), MED_DEADLINE_BDAYS)}})
         await _notify(o["user_id"], "Pagamento do laudo confirmado", "Agora escolha o dia e o horário da sua consulta com o médico. O chat com o médico já está liberado.", "laudo")
         await _alert_doctor(o["doctor_id"], "Novo atendimento", f"Novo atendimento pago de {(o.get('client_name') or 'paciente').split(' ')[0]}. O chat já está aberto.", f"/doctor/chat/{o['order_id']}")
 
@@ -7959,6 +7965,8 @@ async def doctor_orders(user=Depends(require_doctor)):
     rows = [o for o in rows if o["status"] not in ("reembolsado", "reembolsando") or o["order_id"] in with_msgs]
     for o in rows:
         o["active"] = o["status"] in MED_ACTIVE
+        _dl = _med_deadline(o) if o["status"] in ("pago", "agendado") else None
+        o["deadline_at"] = _dl.isoformat() if _dl else None
         q = {"order_id": o["order_id"], "sender": "paciente"}
         if o.get("doctor_seen_at"):
             q["created_at"] = {"$gt": o["doctor_seen_at"]}
@@ -8147,12 +8155,13 @@ MED_ACTIVE = ("pago", "agendado", "laudo_assinando")
 MED_CLOSED = ("laudo_enviado", "medico_pago")
 PATIENT_TELE_CONSENT = (
     "Termo de consentimento para teleconsulta (Resolução CFM nº 2.314/2022 e LGPD — Lei nº 13.709/2018). "
-    "1) Autorizo o atendimento médico a distância, por mensagens no app Aposentei!, de forma imediata ou no tempo do médico. "
+    "1) Autorizo o atendimento médico a distância, por mensagens de texto ou áudio no app Aposentei! (sem vídeo), de forma imediata ou no tempo do médico, com prazo de até 2 dias úteis a partir da abertura do chat. Meus áudios chegam transcritos ao médico. "
     "2) Sei que o médico pode concluir que não é possível avaliar a distância e pedir consulta presencial ou novos exames. "
     "3) Autorizo o médico a ver os exames, laudos, receitas e fotos que eu enviar, e os documentos da minha pasta, só para este atendimento. "
     "4) As mensagens e arquivos formam o meu prontuário, guardado com sigilo e segurança pelo prazo legal (mínimo de 20 anos), e não serão usados para outra finalidade. "
     "5) O laudo pode ser favorável ou não ao benefício: o médico é independente e decide segundo a sua avaliação clínica. "
-    "6) A equipe Aposentei! tem acesso aos dados para acompanhar o meu pedido ao INSS. Posso pedir cópia dos meus dados a qualquer momento."
+    "6) Estou ciente de que esta consulta tem como finalidade exclusiva a emissão de laudo para fins previdenciários (INSS) e NÃO é acompanhamento médico regular: não haverá tratamento, prescrição de remédios nem receitas. "
+    "7) A equipe Aposentei! tem acesso aos dados para acompanhar o meu pedido ao INSS. Posso pedir cópia dos meus dados a qualquer momento."
 )
 
 
@@ -8228,10 +8237,11 @@ async def med_chat_get(order_id: str, user=Depends(get_user)):
     t = await db.triages.find_one({"user_id": o["user_id"]}, {"_id": 0, "recommended_benefit": 1, "ai_result": 1}, sort=[("created_at", DESCENDING)]) if role != "paciente" else None
     keys = ["order_id", "client_name", "doctor_name", "status", "scheduled_at", "laudo_doc_id", "exam_requests", "laudo_signer"]
     if role != "paciente":
-        keys += ["laudo_text", "autentique_link", "laudo_conclusion"]
+        keys += ["laudo_text", "autentique_link", "laudo_conclusion", "laudo_final_text", "laudo_correlation", "laudo_ai_used"]
     elif o["status"] in MED_CLOSED:
         keys += ["laudo_conclusion"]  # paciente só vê o parecer depois do laudo assinado e entregue
-    out = {"role": role, "order": {k: o.get(k) for k in keys},
+    _dl = _med_deadline(o)
+    out = {"role": role, "deadline_at": _dl.isoformat() if _dl else None, "order": {k: o.get(k) for k in keys},
            "active": active, "consent_required": role == "paciente" and not consent, "consent_text": PATIENT_TELE_CONSENT, "consent_at": o.get("patient_consent_at"),
            "can_send": active and role in ("paciente", "medico") and (consent or role == "medico"),
            "messages": [_msg_out(m) for m in msgs]}
@@ -8240,14 +8250,20 @@ async def med_chat_get(order_id: str, user=Depends(get_user)):
     return out
 
 
+class MedConsentIn(BaseModel):
+    purpose_ack: bool = False  # ciente: consulta só para laudo previdenciário, sem tratamento nem receitas
+
+
 @api.post("/med-chat/{order_id}/consent")
-async def med_chat_consent(order_id: str, req: Request, user=Depends(get_user)):
+async def med_chat_consent(order_id: str, req: Request, body: Optional[MedConsentIn] = None, user=Depends(get_user)):
     o, role = await _med_access(order_id, user)
     if role != "paciente":
         raise HTTPException(status_code=403, detail="so_paciente")
+    if not (body and body.purpose_ack):
+        raise HTTPException(status_code=400, detail="ciencia_finalidade_pendente")
     if not o.get("patient_consent_at"):
         await db.laudo_orders.update_one({"order_id": order_id}, {"$set": {"patient_consent_at": now_utc(), "patient_consent_text": PATIENT_TELE_CONSENT,
-                                                                          "patient_consent_ip": req.client.host if req.client else None}})
+                                                                          "patient_consent_ip": req.client.host if req.client else None, "purpose_ack_at": now_utc()}})
     return {"ok": True}
 
 
@@ -8309,7 +8325,7 @@ async def med_chat_file_link(order_id: str, doc_id: str, req: Request, user=Depe
     """Link temporário (10 min) para abrir um arquivo do atendimento."""
     o, role = await _med_access(order_id, user)
     d = await db.documents.find_one({"doc_id": doc_id, "user_id": o["user_id"]}, {"_id": 0, "doc_id": 1, "kind": 1, "med_order_id": 1})
-    if not d or (role == "medico" and d.get("kind") not in MED_EXAM_KINDS + ["foto_paciente"] and d.get("med_order_id") != order_id and doc_id != o.get("laudo_doc_id")):
+    if not d or (role == "medico" and d.get("kind") not in MED_EXAM_KINDS + ["foto_paciente", "audio_paciente"] and d.get("med_order_id") != order_id and doc_id != o.get("laudo_doc_id")):
         raise HTTPException(status_code=404, detail="not_found")
     await _med_audit(o, user, role, "med_file_open")
     tok = pysecrets.token_urlsafe(24)
@@ -8341,7 +8357,7 @@ async def med_folder_page(token: str):
     from fastapi.responses import HTMLResponse
     lk = await _med_folder(token)
     o = await db.laudo_orders.find_one({"order_id": lk["order_id"]}, {"_id": 0, "client_name": 1, "doctor_name": 1})
-    docs = await db.documents.find({"user_id": lk["patient_id"], "kind": {"$in": MED_EXAM_KINDS + ["foto_paciente"]}, "deleted_at": None},
+    docs = await db.documents.find({"user_id": lk["patient_id"], "kind": {"$in": MED_EXAM_KINDS + ["foto_paciente", "audio_paciente"]}, "deleted_at": None},
                                    {"_id": 0, "doc_id": 1, "kind": 1, "filename": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(200)
     rows = "".join(f"<li><a href='/api/med-folder/{token}/{d['doc_id']}' target='_blank' rel='noopener'>{_esc(d['filename'])}</a> "
                    f"<small>({_esc(KIND_LABEL.get(d['kind'], 'Foto do paciente' if d['kind'] == 'foto_paciente' else d['kind']))} · {d['created_at'].strftime('%d/%m/%Y')})</small></li>" for d in docs) or "<li>Nenhum documento enviado ainda.</li>"
@@ -8356,7 +8372,7 @@ async def med_folder_page(token: str):
 async def med_folder_file(token: str, doc_id: str):
     from fastapi.responses import Response as _R
     lk = await _med_folder(token)
-    d = await db.documents.find_one({"doc_id": doc_id, "user_id": lk["patient_id"], "kind": {"$in": MED_EXAM_KINDS + ["foto_paciente"]}, "deleted_at": None}, {"_id": 0, "storage_path": 1, "content_type": 1})
+    d = await db.documents.find_one({"doc_id": doc_id, "user_id": lk["patient_id"], "kind": {"$in": MED_EXAM_KINDS + ["foto_paciente", "audio_paciente"]}, "deleted_at": None}, {"_id": 0, "storage_path": 1, "content_type": 1})
     if not d:
         raise HTTPException(status_code=404, detail="not_found")
     await db.audit_log.insert_one({"action": "med_folder_file", "order_id": lk["order_id"], "patient_id": lk["patient_id"], "doc_id": doc_id, "by": lk["by"], "created_at": now_utc()})
@@ -8372,19 +8388,25 @@ LAUDO_AI_SYSTEM = (
 )
 
 
+class LaudoAiIn(BaseModel):
+    considerations: str = Field(default="", max_length=8000)
+
+
 @api.post("/doctor/med/{order_id}/laudo-draft")
-async def doctor_laudo_draft(order_id: str, user=Depends(require_doctor)):
-    """IA sugere o rascunho do laudo ligando o parecer médico à análise previdenciária do cliente."""
+async def doctor_laudo_draft(order_id: str, body: Optional[LaudoAiIn] = None, user=Depends(require_doctor)):
+    """Opcional: a IA só correlaciona as considerações médicas do próprio médico aos requisitos previdenciários do pedido."""
     o, _ = await _med_access(order_id, user)
     if o["status"] not in MED_ACTIVE:
         raise HTTPException(status_code=409, detail="status_invalido")
+    if len((body.considerations if body else "").strip()) < 40:
+        raise HTTPException(status_code=400, detail="consideracoes_curtas")  # a IA parte das considerações do médico
     u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "name": 1, "cpf": 1, "nascimento": 1, "profissao": 1})
     t = await db.triages.find_one({"user_id": o["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)]) or {}
     ai = t.get("ai_result") or {}
     qa = "\n".join(f"- {x.get('q')}: {x.get('a')}" for x in (t.get("qa") or []) if isinstance(x, dict))[:3500]
     msgs = await db.med_messages.find({"order_id": order_id}, {"_id": 0, "sender": 1, "text": 1}).sort("created_at", ASCENDING).to_list(80)
     chat = "\n".join(f"{m['sender']}: {m['text']}" for m in msgs)[-5000:]
-    docs = await db.documents.find({"user_id": o["user_id"], "kind": {"$in": MED_EXAM_KINDS + ["foto_paciente"]}}, {"_id": 0, "filename": 1, "kind": 1, "analysis": 1}).to_list(30)
+    docs = await db.documents.find({"user_id": o["user_id"], "kind": {"$in": MED_EXAM_KINDS + ["foto_paciente", "audio_paciente"]}}, {"_id": 0, "filename": 1, "kind": 1, "analysis": 1}).to_list(30)
     exams = "\n".join(f"- {d['filename']} ({d['kind']}): {(d.get('analysis') or 'sem leitura automática')[:500]}" for d in docs)
     d = await db.doctors.find_one({"doctor_id": o["doctor_id"]}, {"_id": 0, "name": 1, "crm": 1, "specialty": 1})
     prompt = (f"Paciente: {u.get('name')} | Nascimento: {u.get('nascimento') or '-'} | Profissão: {u.get('profissao') or '-'}\n"
@@ -8392,10 +8414,11 @@ async def doctor_laudo_draft(order_id: str, user=Depends(require_doctor)):
               f"Explicação da análise: {ai.get('explicacao') or '-'}\nRespostas da análise:\n{qa or '-'}\n\n"
               f"Exames e documentos enviados:\n{exams or '-'}\n\nConversa do atendimento:\n{chat or '-'}\n\n"
               f"Médico: {(d or {}).get('name')} — CRM {(d or {}).get('crm')} — {(d or {}).get('specialty') or ''}\n\n"
-              "Escreva o rascunho do LAUDO MÉDICO com estas seções, cada uma começando pelo título em maiúsculas seguido de dois-pontos: "
-              "IDENTIFICAÇÃO; HISTÓRIA CLÍNICA; EXAMES ANALISADOS; DIAGNÓSTICO (com CID-10 só se constar nos documentos, senão [COMPLETAR]); "
-              "LIMITAÇÕES FUNCIONAIS E CAPACIDADE PARA O TRABALHO; RELAÇÃO COM O BENEFÍCIO PREVIDENCIÁRIO (ligue os achados aos requisitos do benefício indicado, sem prometer resultado); "
-              "CONCLUSÃO (deixe a decisão favorável/desfavorável para o médico: [COMPLETAR]). Máximo de 500 palavras.")
+              f"CONSIDERAÇÕES MÉDICAS ESCRITAS PELO MÉDICO:\n{(body.considerations if body else '').strip() or '[o médico ainda não escreveu]'}\n\n"
+              "Escreva SOMENTE a seção 'CORRELAÇÃO COM OS REQUISITOS PREVIDENCIÁRIOS': liste os requisitos legais do benefício indicado "
+              "(ex.: incapacidade, carência, qualidade de segurado, deficiência de longo prazo, sequela que reduz a capacidade) e diga, para cada um, "
+              "o que as considerações do médico e os exames mostram, ou o que ainda falta comprovar. NÃO faça diagnóstico, NÃO escreva conclusão nem parecer "
+              "(isso é do médico). Não invente dados. Máximo de 300 palavras.")
     try:
         text = await _llm_send(LAUDO_AI_SYSTEM, prompt)
     except Exception as e:
@@ -8406,8 +8429,12 @@ async def doctor_laudo_draft(order_id: str, user=Depends(require_doctor)):
 
 
 class LaudoSignIn(BaseModel):
-    text: str = Field(min_length=80, max_length=12000)
+    text: str = Field(min_length=80, max_length=12000)  # considerações médicas (sempre do médico)
     conclusion: str  # favoravel | desfavoravel
+    final_text: str = Field(min_length=20, max_length=3000)  # resultado final escrito pelo médico
+    correlation: str = Field(default="", max_length=6000)  # correlação previdenciária (IA opcional, revisada pelo médico)
+    ai_used: bool = False
+    agreed: bool = False  # médico confirma que concorda com o laudo final
 
 
 AUTENTIQUE_DOC_Q = "query Doc($id: UUID!) { document(id: $id) { id files { signed } signatures { public_id email signed { created_at } } } }"
@@ -8421,8 +8448,10 @@ async def doctor_laudo_sign(order_id: str, req: Request, body: LaudoSignIn, user
         raise HTTPException(status_code=409, detail="status_invalido")
     if body.conclusion not in ("favoravel", "desfavoravel"):
         raise HTTPException(status_code=400, detail="conclusao_invalida")
-    if "[COMPLETAR]" in body.text:
+    if re.search(r"\[\s*COMPLETAR", body.text + body.correlation + body.final_text, re.I):
         raise HTTPException(status_code=400, detail="laudo_incompleto")
+    if not body.agreed:
+        raise HTTPException(status_code=400, detail="confirmacao_pendente")
     token = os.environ.get("AUTENTIQUE_API_TOKEN")
     if not token:
         raise HTTPException(status_code=503, detail="autentique_not_configured")
@@ -8433,14 +8462,18 @@ async def doctor_laudo_sign(order_id: str, req: Request, body: LaudoSignIn, user
     concl = "FAVORÁVEL ao benefício previdenciário pretendido" if body.conclusion == "favoravel" else "DESFAVORÁVEL ao benefício previdenciário pretendido"
     paras = [f"Paciente: {p.get('name')} — CPF {_fmt_cpf(p.get('cpf'))}", f"Médico(a): {d['name']} — CRM {d.get('crm') or '-'}{' — ' + d['specialty'] if d.get('specialty') else ''}",
              f"Data: {datetime.now(TZ).strftime('%d/%m/%Y')} — Atendimento por telemedicina (Resolução CFM nº 2.314/2022)", ""]
-    paras += [ln.strip() for ln in body.text.strip().splitlines()]
-    paras += ["", f"PARECER FINAL: {concl}.", "",
-              "Documento assinado eletronicamente pelo(a) médico(a) no Autentique, com certificado digital. A validade pode ser conferida no Autentique e no validador do ITI (validar.iti.gov.br).",
+    paras += ["CONSIDERAÇÕES MÉDICAS:"] + [ln.strip() for ln in body.text.strip().splitlines()]
+    if body.correlation.strip():
+        paras += ["", "CORRELAÇÃO COM OS REQUISITOS PREVIDENCIÁRIOS" + (" (elaborada com apoio de IA e revisada pelo médico):" if body.ai_used else ":")]
+        paras += [ln.strip() for ln in re.sub(r"^\s*CORRELA[ÇC][ÃA]O COM OS REQUISITOS PREVIDENCI[ÁA]RIOS\s*:?\s*", "", body.correlation.strip(), flags=re.I).splitlines()]
+    paras += ["", "RESULTADO FINAL:"] + [ln.strip() for ln in body.final_text.strip().splitlines()]
+    paras += ["", f"PARECER FINAL: {concl}.", "Declaro que revisei e concordo integralmente com o conteúdo deste laudo, de minha exclusiva responsabilidade.", "",
+              "Documento com assinatura eletrônica qualificada do(a) médico(a) (certificado digital ICP-Brasil, Lei nº 14.063/2020), feita no Autentique. A validade pode ser conferida no Autentique e no validador do ITI (validar.iti.gov.br).",
               "Documento sob sigilo médico. Uso restrito ao paciente e ao pedido previdenciário."]
     pdf = await run_in_threadpool(_render_pdf, "Laudo médico", paras)
     path = (await run_in_threadpool(_put_object_sync, f"{APP_NAME}/laudos/{order_id}/{uuid.uuid4().hex[:8]}.pdf", pdf, "application/pdf"))["path"]
     sandbox = os.environ.get("AUTENTIQUE_SANDBOX", "false").lower() == "true"
-    ops = {"query": AUTENTIQUE_CREATE, "variables": {"document": {"name": f"Laudo médico — {p.get('name')}"}, "signers": [{"email": d["email"], "action": "SIGN"}], "file": None, "sandbox": sandbox}}
+    ops = {"query": AUTENTIQUE_CREATE, "variables": {"document": {"name": f"Laudo médico — {p.get('name')}", "qualified": True}, "signers": [{"email": d["email"], "action": "SIGN"}], "file": None, "sandbox": sandbox}}
     async with httpx.AsyncClient(timeout=60) as hc:
         r = await hc.post(AUTENTIQUE_API, headers={"Authorization": f"Bearer {token}"}, files={
             "operations": (None, json.dumps(ops), "application/json"), "map": (None, json.dumps({"file": ["variables.file"]}), "application/json"),
@@ -8448,10 +8481,13 @@ async def doctor_laudo_sign(order_id: str, req: Request, body: LaudoSignIn, user
     data = r.json() if r.content else {}
     if r.status_code >= 400 or data.get("errors"):
         logger.error("autentique laudo error %s %s", r.status_code, str(data)[:300])
+        if "qualif" in str(data).lower() or "plan" in str(data).lower():
+            raise HTTPException(status_code=502, detail="autentique_qualificada_indisponivel")
         raise HTTPException(status_code=502, detail="autentique_error")
     doc = data["data"]["createDocument"]
     link = ((doc.get("signatures") or [{}])[0].get("link") or {}).get("short_link")
-    await db.laudo_orders.update_one({"order_id": order_id}, {"$set": {"status": "laudo_assinando", "laudo_text": body.text.strip(), "laudo_conclusion": body.conclusion,
+    await db.laudo_orders.update_one({"order_id": order_id}, {"$set": {"status": "laudo_assinando", "laudo_text": body.text.strip(), "laudo_conclusion": body.conclusion, "laudo_final_text": body.final_text.strip(),
+                                                                      "laudo_correlation": body.correlation.strip(), "laudo_ai_used": body.ai_used, "laudo_agreed_at": now_utc(),
                                                                       "laudo_pdf_path": path, "autentique_id": doc["id"], "autentique_link": link, "laudo_sent_at": now_utc()}})
     await _med_audit(o, user, "medico", "laudo_sent_to_sign")
     return {"ok": True, "link": link, "status": "laudo_assinando"}
@@ -8550,6 +8586,207 @@ async def admin_med_chats(admin=Depends(require_admin)):
     for r in rows:
         r["active"] = r["status"] in MED_ACTIVE
     return rows
+
+
+# ---------------------------------------------------------------- Médico: prazo, áudio, CRM, financeiro
+MED_DEADLINE_BDAYS = 2
+
+
+def _add_bdays(start: datetime, n: int) -> datetime:
+    """Soma dias úteis (sem fins de semana e feriados nacionais), mantendo o horário."""
+    t = _aware(start).astimezone(TZ)
+    br = pyholidays.Brazil(years=[t.year, t.year + 1])
+    d, k = t, 0
+    while k < n:
+        d += timedelta(days=1)
+        if d.weekday() < 5 and d.date() not in br:
+            k += 1
+    return d.astimezone(timezone.utc)
+
+
+def _med_deadline(o: dict) -> Optional[datetime]:
+    """2 dias úteis desde a abertura do chat; se o paciente marcou horário depois disso, vale 1 dia útil após o horário."""
+    base = o.get("chat_opened_at") or o.get("paid_at")
+    dl = _aware(o["deadline_at"]) if o.get("deadline_at") else (_add_bdays(base, MED_DEADLINE_BDAYS) if base else None)
+    if o.get("scheduled_at"):
+        after = _add_bdays(o["scheduled_at"], 1)
+        dl = max(dl, after) if dl else after
+    return dl
+
+
+async def _med_deadline_once():
+    """Prazo de 2 dias úteis desde a abertura do chat: avisa o médico 1 dia antes; vencido, avisa a equipe e o paciente."""
+    now = now_utc()
+    async for o in db.laudo_orders.find({"status": {"$in": ["pago", "agendado"]}, "deadline_notice": {"$ne": "vencido"}}, {"_id": 0}).limit(200):
+        dl = _med_deadline(o)
+        if not dl:
+            continue
+        if not o.get("deadline_at"):
+            await db.laudo_orders.update_one({"order_id": o["order_id"]}, {"$set": {"deadline_at": dl}})
+        when = dl.astimezone(TZ).strftime("%d/%m às %H:%M")
+        if dl <= now:
+            r = await db.laudo_orders.update_one({"order_id": o["order_id"], "deadline_notice": {"$ne": "vencido"}}, {"$set": {"deadline_notice": "vencido"}})
+            if r.modified_count:
+                _notify_admin_bg("Prazo do atendimento médico vencido", [f"Paciente: {o.get('client_name') or '-'}", f"Médico: {o.get('doctor_name') or '-'}",
+                                                                          f"Prazo era {when}. Passe o caso para outro médico ou devolva o valor no painel Médicos."])
+                await _notify(o["user_id"], "Seu atendimento está atrasado", "O prazo de 2 dias úteis do médico venceu. Nossa equipe já foi avisada e vai resolver com você.", "laudo")
+                await _alert_doctor(o["doctor_id"], "Prazo vencido", f"O prazo do atendimento de {(o.get('client_name') or 'paciente').split(' ')[0]} venceu em {when}. A equipe foi avisada.", f"/doctor/chat/{o['order_id']}")
+        elif dl - now <= timedelta(hours=24) and o.get("deadline_notice") != "24h":
+            r = await db.laudo_orders.update_one({"order_id": o["order_id"], "deadline_notice": None}, {"$set": {"deadline_notice": "24h"}})
+            if r.modified_count:
+                await _alert_doctor(o["doctor_id"], "Prazo termina em 24 horas", f"Conclua o atendimento de {(o.get('client_name') or 'paciente').split(' ')[0]} até {when} (2 dias úteis).", f"/doctor/chat/{o['order_id']}")
+
+
+@api.post("/med-chat/{order_id}/audio")
+async def med_chat_audio(order_id: str, audio: UploadFile = File(...), user=Depends(get_user)):
+    """Paciente manda áudio: fica guardado e chega transcrito ao médico."""
+    import tempfile
+    from emergentintegrations.llm.openai import OpenAISpeechToText
+    o, role = await _med_access(order_id, user)
+    if role != "paciente":
+        raise HTTPException(status_code=403, detail="so_paciente")
+    if o["status"] not in MED_ACTIVE:
+        raise HTTPException(status_code=409, detail="atendimento_encerrado")
+    if not o.get("patient_consent_at"):
+        raise HTTPException(status_code=403, detail="consentimento_pendente")
+    data = await audio.read()
+    if len(data) < 2000:
+        raise HTTPException(status_code=400, detail="audio_too_short")
+    if len(data) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="arquivo_grande")
+    ext = (audio.filename or "rec.m4a").rsplit(".", 1)[-1].lower() if "." in (audio.filename or "") else "m4a"
+    ct = audio.content_type or "audio/mp4"
+    tmp = tempfile.NamedTemporaryFile(suffix=f".{ext}", delete=False)
+    tmp.write(data)
+    tmp.close()
+    try:
+        stt = OpenAISpeechToText(api_key=EMERGENT_LLM_KEY)
+        with open(tmp.name, "rb") as f:
+            resp = await stt.transcribe(file=f, model="gpt-4o-mini-transcribe", language="pt", response_format="json")
+        text = (getattr(resp, "text", None) or "").strip()
+    except Exception as e:
+        logger.error("med audio stt error: %s", e)
+        text = ""
+    finally:
+        with suppress(Exception):
+            os.unlink(tmp.name)
+    doc_id = f"doc_{uuid.uuid4().hex[:12]}"
+    res = await run_in_threadpool(_put_object_sync, f"{APP_NAME}/uploads/{o['user_id']}/{doc_id}.{ext}", data, ct)
+    await db.documents.insert_one({"doc_id": doc_id, "user_id": o["user_id"], "kind": "audio_paciente", "filename": f"Áudio para o médico.{ext}", "storage_path": res["path"],
+                                   "size": len(data), "content_type": ct, "created_at": now_utc(), "analysis": text or None, "detected_type": None, "med_order_id": order_id})
+    m = await _med_add_msg(o, "paciente", o.get("client_name") or user.get("name"),
+                           f"🎤 Áudio (transcrição automática): {text}" if text else "🎤 Áudio enviado (não foi possível transcrever; ouça o arquivo).",
+                           doc_id=doc_id, filename="Ouvir o áudio", file_kind="audio_paciente", content_type=ct)
+    await _med_after_msg(o, "paciente")
+    return _msg_out(m)
+
+
+CFM_BUSCA = "https://portal.cfm.org.br/api_rest_php/api/v1/medicos/buscar_medicos"
+
+
+def _crm_parts(crm: str) -> tuple:
+    num = re.sub(r"\D", "", crm or "")
+    uf = (re.findall(r"[A-Za-z]{2}", crm or "") or [""])[-1].upper()
+    return num, uf
+
+
+async def _verify_crm(doctor_id: str) -> dict:
+    """Consulta o CRM no site público do CFM e a IA confere nome, situação e especialidade. O CFM bloqueia robôs:
+    se não der para consultar, fica 'conferir manualmente' com o link oficial."""
+    d = await db.doctors.find_one({"doctor_id": doctor_id}, {"_id": 0})
+    if not d:
+        raise HTTPException(status_code=404, detail="not_found")
+    num, uf = _crm_parts(d.get("crm"))
+    link = "https://portal.cfm.org.br/busca-medicos/"
+    out = {"status": "manual", "summary": "", "link": link, "at": now_utc(), "crm": num, "uf": uf}
+    if not num or len(uf) != 2:
+        out["summary"] = "CRM sem número ou sem UF (use o formato 12345/SP)."
+    else:
+        raw = None
+        try:
+            payload = [{"useCaptchav2": True, "captcha": "", "medico": {"nome": "", "ufMedico": uf, "crmMedico": num, "municipioMedico": "", "tipoInscricaoMedico": "",
+                                                                         "situacaoMedico": "", "detalheSituacaoMedico": "", "especialidadeMedico": "", "areaAtuacaoMedico": ""},
+                        "page": 1, "pageNumber": 1, "pageSize": 10}]
+            async with httpx.AsyncClient(timeout=20, headers={"User-Agent": "Mozilla/5.0", "Content-Type": "application/json", "Origin": "https://portal.cfm.org.br",
+                                                              "Referer": link}) as hc:
+                r = await hc.post(CFM_BUSCA, json=payload)
+            j = r.json() if r.status_code == 200 and r.content else None
+            rows = ((j or [{}])[0].get("dados") if isinstance(j, list) else (j or {}).get("dados")) if j else None
+            raw = rows if rows else None
+        except Exception as e:
+            logger.info("cfm lookup blocked/failed: %s", e)
+        if raw:
+            prompt = (f"Cadastro informado: nome '{d.get('name')}', CRM {num}/{uf}, especialidade '{d.get('specialty') or '-'}'.\n"
+                      f"Resultado do site do CFM (JSON): {json.dumps(raw, ensure_ascii=False)[:3000]}\n"
+                      "Compare. Responda SOMENTE JSON: {\"confere\": true|false, \"situacao\": \"\", \"especialidades_cfm\": \"\", \"resumo\": \"1 frase em português\"}. "
+                      "confere = true só se o nome for a mesma pessoa e a inscrição estiver ativa/regular.")
+            try:
+                m = re.search(r"\{[\s\S]*\}", await _llm_send("Você confere cadastros de médicos no CFM. Seja rigoroso.", prompt) or "")
+                v = json.loads(m.group(0)) if m else {}
+                out.update({"status": "confirmado" if v.get("confere") else "divergente", "summary": v.get("resumo") or "",
+                            "situacao": v.get("situacao"), "especialidades_cfm": v.get("especialidades_cfm")})
+            except Exception as e:
+                logger.warning("crm ai compare failed: %s", e)
+                out["summary"] = "O CFM respondeu, mas a IA não conseguiu comparar. Confira pelo link."
+        elif not out["summary"]:
+            out["summary"] = ("O CFM não liberou a consulta automática (só pelo serviço oficial, com chave contratada no CFM). "
+                              "Confira nome, situação e especialidade pelo link oficial e toque em confirmar.")
+    await db.doctors.update_one({"doctor_id": doctor_id}, {"$set": {"crm_check": out}})
+    return out
+
+
+@api.post("/admin/doctors/{doctor_id}/verify-crm")
+async def admin_verify_crm(doctor_id: str, admin=Depends(require_admin)):
+    return await _verify_crm(doctor_id)
+
+
+@api.post("/admin/doctors/{doctor_id}/crm-confirm")
+async def admin_crm_confirm(doctor_id: str, admin=Depends(require_admin)):
+    """Equipe conferiu no site do CFM e confirma o médico."""
+    r = await db.doctors.update_one({"doctor_id": doctor_id}, {"$set": {"crm_check.status": "confirmado_equipe", "crm_check.confirmed_by": admin.get("email"), "crm_check.confirmed_at": now_utc()}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    await db.audit_log.insert_one({"action": "crm_confirm", "doctor_id": doctor_id, "admin": admin["user_id"], "created_at": now_utc()})
+    return {"ok": True}
+
+
+@api.get("/doctor/finance")
+async def doctor_finance(user=Depends(require_doctor)):
+    """Painel financeiro do médico: quanto recebeu, quanto tem a receber e o que está em andamento."""
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "doctor_id": 1})
+    did = (u or {}).get("doctor_id")
+    rows = await db.laudo_orders.find({"doctor_id": did, "status": {"$in": list(MED_ACTIVE) + list(MED_CLOSED)}},
+                                      {"_id": 0, "order_id": 1, "client_name": 1, "status": 1, "doctor_fee": 1, "done_at": 1, "doctor_paid_at": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(1000)
+    tot = {"recebido": 0.0, "a_receber": 0.0, "em_andamento": 0.0}
+    items = []
+    for o in rows:
+        fee = float(o.get("doctor_fee") or 0)
+        k = "recebido" if o["status"] == "medico_pago" else "a_receber" if o["status"] == "laudo_enviado" else "em_andamento"
+        tot[k] = round(tot[k] + fee, 2)
+        first = (o.get("client_name") or "Paciente").split(" ")[0]
+        items.append({"order_id": o["order_id"], "patient": first, "fee": fee, "group": k,
+                      "date": (o.get("doctor_paid_at") or o.get("done_at") or o.get("created_at")).isoformat() if (o.get("doctor_paid_at") or o.get("done_at") or o.get("created_at")) else None})
+    d = await db.doctors.find_one({"doctor_id": did}, {"_id": 0, "pix_key": 1, "pix_key_type": 1, "fee": 1})
+    return {"totals": tot, "items": items, "pix_key": (d or {}).get("pix_key"), "pix_key_type": (d or {}).get("pix_key_type"), "fee": (d or {}).get("fee"),
+            "note": "O pagamento é feito por PIX pela equipe depois que o laudo assinado é entregue ao paciente."}
+
+
+# ---------------------------------------------------------------- Firebase Analytics (todas as páginas web)
+FIREBASE_TAG = '<script type="module" src="/api/firebase.js"></script>'
+FIREBASE_WEB = {"authDomain": "aposentei-32aea.firebaseapp.com", "projectId": "aposentei-32aea", "storageBucket": "aposentei-32aea.firebasestorage.app",
+                "messagingSenderId": "9590106159", "appId": "1:9590106159:web:f8e915cd4158be8197feda", "measurementId": "G-PSF9Z0FCVM"}
+
+
+@api.get("/firebase.js")
+async def firebase_js():
+    key = os.environ.get("FIREBASE_WEB_API_KEY", "").strip()
+    if not key:
+        return Response(content="/* Firebase Analytics: chave ainda não configurada */", media_type="application/javascript")
+    cfg = json.dumps({"apiKey": key, **FIREBASE_WEB})
+    js = ('import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";\n'
+          'import { getAnalytics } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-analytics.js";\n'
+          f"const app = initializeApp({cfg});\ntry {{ getAnalytics(app); }} catch (e) {{}}\n")
+    return Response(content=js, media_type="application/javascript", headers={"Cache-Control": "public, max-age=3600"})
 
 
 # ---------------------------------------------------------------- Nota Fiscal (módulo pronto, desligado)
