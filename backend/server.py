@@ -2567,6 +2567,10 @@ QUIZ_PROMPT = (
     "AUXÍLIO-ACIDENTE: peça o laudo médico deixando claro que ele precisa mostrar a ORIGEM do acidente (como, onde e quando aconteceu) e as sequelas que ficaram. "
     "Pergunte (sim/não) se o acidente aconteceu no local de trabalho ou no caminho de ida/volta do trabalho. Se sim, pergunte se a empresa emitiu a CAT (Comunicação de Acidente de Trabalho) "
     'e, se sim, peça a foto da CAT ({"tipo":"foto","texto":"Tire uma foto da CAT (Comunicação de Acidente de Trabalho)","documento":"cat"}). '
+    "Pergunte também (sim/não) se, na época do acidente, a pessoa ficou recebendo benefício do INSS (auxílio-doença / benefício por incapacidade). "
+    "Se sim, pergunte se esse benefício já terminou. Quando já terminou, explique no resultado que o auxílio-acidente é devido desde o dia seguinte ao fim do auxílio-doença "
+    "e que pode haver valores atrasados (retroativo, até os últimos 5 anos); coloque nos próximos passos 'Separar a carta de concessão ou o extrato do auxílio-doença que recebeu após o acidente'. "
+    "Se não recebeu benefício na época, explique que o pedido conta a partir da data do requerimento.\n"
     "Se não houve CAT, coloque nos próximos passos que a CAT pode ser emitida pelo próprio trabalhador, sindicato, médico ou família, no site do INSS (CAT online), mesmo depois do acidente.\n"
     'No BPC/LOAS pergunte também se a família está no CadÚnico e se ele foi atualizado nos últimos 2 anos (o INSS exige CadÚnico atualizado).\n'
     "TIPO DE DEFICIÊNCIA: quando a pessoa disser que tem deficiência (ou o caso apontar para BPC por deficiência ou aposentadoria da pessoa com deficiência), "
