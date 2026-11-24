@@ -332,18 +332,18 @@ DOC_CATEGORY = {
     "rg": "pessoais", "cnh": "pessoais", "cpf": "pessoais", "comprovante": "pessoais", "certidao_casamento": "pessoais",
     "certidao_nascimento": "pessoais", "certidao_obito": "pessoais",
     "laudo": "medicos", "atestado": "medicos", "exame": "medicos", "receita": "medicos",
-    "cnis": "comprovacao", "ctps": "comprovacao", "ppp": "comprovacao", "cadunico": "comprovacao", "cat": "comprovacao", "contrato_trabalho": "comprovacao",
+    "cnis": "comprovacao", "ctps": "comprovacao", "ppp": "comprovacao", "cadunico": "comprovacao", "cat": "comprovacao", "guia_inss": "comprovacao", "contrato_trabalho": "comprovacao",
 }
 # tipo identificado pela leitura automática -> tópico (kind) do app
 DETECTED_KIND = {"laudo_medico": "laudo", "laudo": "laudo", "rg": "rg", "cnh": "rg", "cpf": "cpf", "cnis": "cnis", "comprovante_residencia": "comprovante",
                  "comprovante": "comprovante", "carteira_trabalho": "ctps", "ctps": "ctps", "certidao_obito": "certidao_obito", "atestado": "atestado",
                  "receita": "receita", "exame": "exame", "ppp": "ppp", "cadunico": "cadunico", "certidao_nascimento": "certidao_nascimento",
-                 "certidao_casamento": "certidao_casamento", "cat": "cat"}
+                 "certidao_casamento": "certidao_casamento", "cat": "cat", "guia_inss": "guia_inss", "gps": "guia_inss"}
 KIND_LABEL = {"rg": "RG ou CNH", "cpf": "CPF", "comprovante": "Comprovante de residência", "laudo": "Laudo médico", "atestado": "Atestado médico",
               "exame": "Exames", "receita": "Receitas", "cnis": "CNIS (extrato do INSS)", "ctps": "Carteira de Trabalho", "ppp": "PPP (da empresa)",
               "cadunico": "CadÚnico (Folha Resumo)", "cat": "CAT (acidente de trabalho)", "contrato_trabalho": "Contrato de trabalho",
               "certidao_obito": "Certidão de óbito", "certidao_nascimento": "Certidão de nascimento (ou termo de guarda/adoção)",
-              "certidao_casamento": "Certidão de casamento", "outros": "Outro documento"}
+              "certidao_casamento": "Certidão de casamento", "guia_inss": "Comprovante de pagamento do INSS (guia)", "outros": "Outro documento"}
 SAME_KIND = {"laudo": ("laudo", "atestado"), "rg": ("rg", "cnh")}
 
 
@@ -803,6 +803,12 @@ async def upload_document(
     asyncio.create_task(_drive_save_document(user, dict(doc), data))
     if kind in MED_EXAM_KINDS:
         asyncio.create_task(_notify_doctor_exam(user, doc["filename"]))
+    if kind == "guia_inss":
+        r = await db.users.update_one({"user_id": user["user_id"], "maternity_contrib.status": "pendente"},
+                                      {"$set": {"maternity_contrib.status": "enviado", "maternity_contrib.sent_at": now_utc(), "maternity_contrib.doc_id": doc_id}})
+        if r.modified_count:
+            await _notify(user["user_id"], "Comprovante recebido", "Recebemos o comprovante de pagamento do INSS. Nossa equipe vai conferir. Guarde o papel original.", "info")
+            _notify_admin_bg("Gestante enviou o comprovante do INSS", [f"Cliente: {user.get('name') or '-'} ({user.get('email') or '-'})", "Conferir se o pagamento foi feito em dia e antes do parto."])
     _emit_bg("document.uploaded", {"user_id": user["user_id"], "doc_id": doc_id, "kind": kind})
     return DocumentOut(**{k: doc[k] for k in ["doc_id", "kind", "filename", "storage_path", "size", "content_type", "created_at", "analysis", "detected_type"]})
 
@@ -841,7 +847,7 @@ async def analyze_document(doc_id: str, user=Depends(get_user)):
         "Analise este documento enviado pelo cliente (pode ser laudo médico, RG, CPF, CNIS, "
         "comprovante, ou outro). Em português simples para idoso:\n"
         "1) Identifique o tipo do documento em UMA palavra (laudo_medico, rg, cnh, cpf, cnis, "
-        "comprovante_residencia, carteira_trabalho, certidao_obito, certidao_nascimento, certidao_casamento, atestado, receita, exame, ppp, cadunico, cat, outros).\n"
+        "comprovante_residencia, carteira_trabalho, certidao_obito, certidao_nascimento, certidao_casamento, atestado, receita, exame, ppp, cadunico, cat, guia_inss (guia/comprovante de pagamento do INSS - GPS), outros).\n"
         "2) Diga o que você entendeu dele em até 3 frases curtas.\n"
         "3) Diga qual benefício do INSS esse documento ajuda a pedir (auxílio-doença, "
         "aposentadoria por invalidez, BPC, pensão por morte, aposentadoria por idade, etc.).\n"
@@ -2715,6 +2721,8 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)):
         logger.error("quiz answer: %s", e)
         raise HTTPException(status_code=500, detail="ai_failed")
     if step.get("tipo") == "resultado" and step.get("orientar_contribuicao"):
+        await db.users.update_one({"user_id": user["user_id"], "maternity_contrib.status": {"$ne": "enviado"}},
+                                  {"$set": {"maternity_contrib": {"status": "pendente", "created_at": now_utc(), "reminders": 0}}})
         cfg = await _get_config()
         sm = float(cfg.get("salario_minimo") or cfg.get("price_maternity") or 1621)
         step["contribuicao"] = {"salario_minimo": sm, "v11": round(sm * 0.11, 2), "v20": round(sm * 0.20, 2), "v5": round(sm * 0.05, 2)}
@@ -4920,9 +4928,43 @@ async def _reminder_loop():
             await _late_warning_once()
             await _accelerate_once()
             await _deletion_once()
+            await _contrib_reminders_once()
         except Exception as e:
             logger.error("reminder loop error: %s", e)
         await asyncio.sleep(300)
+
+
+CONTRIB_TEXTS = [
+    "Pague a guia do INSS antes do bebê nascer: uma contribuição como segurada facultativa (11% do salário mínimo) já basta. Depois, envie a foto do comprovante no app.",
+    "Lembrete: o pagamento do INSS precisa ser feito ANTES do parto para garantir o salário-maternidade. Já pagou? Envie a foto do comprovante em Meus documentos.",
+    "Ainda não recebemos o comprovante da guia do INSS. Se precisar de ajuda para gerar a guia, fale com a nossa equipe pelo app.",
+]
+
+
+async def _contrib_reminders_once():
+    """Gestante sem INSS nos últimos 12 meses (planos pagos): lembrar de pagar a guia e enviar o comprovante (a cada 3 dias, até 10 vezes)."""
+    now = now_utc()
+    async for u in db.users.find({"maternity_contrib.status": "pendente", "maternity_contrib.reminders": {"$lt": 10}}, {"_id": 0, "user_id": 1, "name": 1, "email": 1, "maternity_contrib": 1}):
+        mc = u["maternity_contrib"]
+        last = mc.get("last_at")
+        if last and last.replace(tzinfo=timezone.utc) > now - timedelta(days=3):
+            continue
+        adh = await db.adhesions.find_one({"user_id": u["user_id"], "accepted": True}, {"_id": 0, "adhesion_id": 1, "rescinded_at": 1}, sort=[("accepted_at", DESCENDING)])
+        if not adh or adh.get("rescinded_at"):
+            continue  # só para quem contratou um plano pago
+        if await db.documents.find_one({"user_id": u["user_id"], "kind": "guia_inss"}, {"_id": 1}):
+            await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"maternity_contrib.status": "enviado"}})
+            continue
+        n = int(mc.get("reminders") or 0)
+        r = await db.users.update_one({"user_id": u["user_id"], "maternity_contrib.reminders": n}, {"$set": {"maternity_contrib.last_at": now}, "$inc": {"maternity_contrib.reminders": 1}})
+        if not r.modified_count:
+            continue
+        body = CONTRIB_TEXTS[min(n, len(CONTRIB_TEXTS) - 1)]
+        await _notify(u["user_id"], "Pague o INSS antes do parto", body, "contrib")
+        if u.get("email"):
+            with suppress(Exception):
+                await send_email(to=u["email"], subject="Aposentei! — pague o INSS antes do bebê nascer",
+                                 html=f"<div style='font-family:Arial,sans-serif;font-size:17px;color:#111318;padding:20px'><h2 style='color:#1F5FD6'>Pague o INSS antes do parto</h2><p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Abra o app Aposentei! &gt; Meus documentos &gt; Comprovante de pagamento do INSS para enviar a foto.</p></div>")
 
 
 NUDGE_TEXTS = [

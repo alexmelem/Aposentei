@@ -36,6 +36,7 @@ const KINDS = [
   { key: "cadunico", label: "CadÚnico (Folha Resumo)", cat: "comprovacao" },
   { key: "cat", label: "CAT (acidente de trabalho)", cat: "comprovacao" },
   { key: "contrato_trabalho", label: "Contrato de trabalho (prefeitura, órgão público)", cat: "comprovacao" },
+  { key: "guia_inss", label: "Comprovante de pagamento do INSS (guia)", cat: "comprovacao" },
   { key: "outros", label: "Outro", cat: "outros" },
 ];
 const CATS = [

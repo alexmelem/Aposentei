@@ -259,6 +259,8 @@ export default function Quiz() {
                 <ListenButton text={`Pague o INSS antes do bebê nascer. Uma contribuição de ${brl(step.contribuicao.v11)}, como segurada facultativa, já basta. Guarde o comprovante.`} testID="quiz-contribuicao-listen" />
                 <PrimaryButton testID="quiz-contribuicao-link" title="Gerar a guia no site do governo" variant="outline" onPress={() => Linking.openURL("https://sal.rfb.gov.br/home")}
                   icon={<MaterialCommunityIcons name="open-in-new" size={26} color={colors.brandPrimary} />} />
+                <PrimaryButton testID="quiz-contribuicao-send" title="Já paguei: enviar o comprovante" variant="secondary" onPress={() => router.push({ pathname: "/documents", params: { kind: "guia_inss" } })}
+                  icon={<MaterialCommunityIcons name="upload" size={26} color={colors.onBrandSecondary} />} />
                 <Text style={styles.small}>Na dúvida, a nossa equipe ajuda a gerar a guia certa.</Text>
               </View>
             ) : null}
