@@ -3092,7 +3092,7 @@ async def _get_config() -> dict:
     return {**DEFAULT_CONFIG, **c}
 
 
-PRIVATE_CONFIG_KEYS = ("crm_webhook_url", "attendant_webhook_url", "webhook_secret", "notify_email", "drive_folder_id", "quiz_guidance")
+PRIVATE_CONFIG_KEYS = ("company_rep_cpf", "crm_webhook_url", "attendant_webhook_url", "webhook_secret", "notify_email", "drive_folder_id", "quiz_guidance")
 
 
 _PAGE_CSS = ("a{overflow-wrap:anywhere}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#1f2937;background:#f8fafc;line-height:1.6;font-size:18px}"
@@ -5006,6 +5006,7 @@ async def _reminder_loop():
             await _accelerate_once()
             await _deletion_once()
             await _contrib_reminders_once()
+            await _daily_summary_once()
         except Exception as e:
             logger.error("reminder loop error: %s", e)
         await asyncio.sleep(300)
@@ -5553,6 +5554,14 @@ async def _guia_mark_paid(payment_id: str):
         _notify_admin_bg("Gerar guia do INSS (paga)", [f"Cliente: {g.get('name') or '-'}", "Gerar a guia como segurada facultativa e anexar na ficha da cliente."])
 
 
+@api.get("/contato/whatsapp")
+async def sales_whatsapp():
+    """Redireciona ao WhatsApp do time comercial; o número fica só no servidor (não vai no app)."""
+    from fastapi.responses import RedirectResponse
+    num = os.environ.get("SALES_WHATSAPP", "5591988065060")
+    return RedirectResponse(f"https://wa.me/{num}?text={quote('Olá! Tenho dúvidas sobre os planos do Aposentei!')}", status_code=302)
+
+
 @api.get("/guia/support")
 async def guia_support_status(user=Depends(get_user)):
     g = await db.guia_support.find_one({"user_id": user["user_id"], "status": {"$ne": "cancelado"}}, {"_id": 0}, sort=[("created_at", DESCENDING)])
@@ -5627,6 +5636,86 @@ async def admin_attach_guia(user_id: str, file: UploadFile = File(...), admin=De
     return {"doc_id": doc_id}
 
 
+# Texto do WhatsApp por benefício: o que mais pesa em cada caso.
+BENEFIT_PITCH = {
+    "bpc": "No BPC/LOAS o INSS confere a renda da família e o CadÚnico com lupa, e muitos pedidos são negados por isso. Nós montamos o grupo familiar certo, conferimos o CadÚnico e os laudos",
+    "auxilio_doenca": "No auxílio por incapacidade tudo depende da perícia. Nós organizamos os laudos e exames, preparamos você para a perícia e acompanhamos o resultado",
+    "auxilio_acidente": "No auxílio-acidente o INSS costuma negar dizendo que não ficou sequela. O advogado junta as provas do acidente, a CAT e os laudos, e ainda cobra os atrasados",
+    "aposentadoria_invalidez": "Na aposentadoria por incapacidade a perícia é decisiva. Nós organizamos laudos e exames e acompanhamos de perto, com recurso se for preciso",
+    "aposentadoria_pcd": "Na aposentadoria da pessoa com deficiência o INSS avalia o grau da deficiência. Nós preparamos os laudos e a documentação para a avaliação médica e social",
+    "salario_maternidade": "No salário-maternidade um detalhe de data ou de contribuição faz o pedido ser negado. Nós conferimos tudo, ajudamos com a guia do INSS e pedimos no tempo certo",
+    "pensao_morte": "Na pensão por morte é preciso provar a dependência e a qualidade de segurado. Nós reunimos as provas e cuidamos do pedido",
+}
+DEFAULT_PITCH = "Na aposentadoria, cada período de trabalho conta. Nós conferimos o CNIS, corrigimos vínculos que faltam e calculamos a melhor regra para você"
+
+
+async def _followup_candidates() -> list:
+    """Fez a análise há mais de 1 dia (até 30), não contratou plano e tem telefone -> equipe chama no WhatsApp com um toque."""
+    adh_users = set(await db.adhesions.distinct("user_id"))
+    latest = {}
+    async for tr in db.triages.find({"created_at": {"$gte": now_utc() - timedelta(days=30)}}, {"_id": 0, "user_id": 1, "created_at": 1, "recommended_benefit": 1}).sort("created_at", DESCENDING).limit(3000):
+        latest.setdefault(tr["user_id"], tr)  # só a análise mais recente de cada cliente
+    cutoff = now_utc() - timedelta(days=1)
+    cand = {u: t for u, t in latest.items() if u not in adh_users and t["created_at"].replace(tzinfo=timezone.utc) <= cutoff}
+    fus = {u["user_id"]: u for u in await db.users.find({"user_id": {"$in": list(cand)}, "role": {"$nin": ["admin", "doctor"]}, "is_demo": {"$ne": True}, "deletion_requested_at": None},
+                                                         {"_id": 0, "user_id": 1, "name": 1, "phone": 1, "whatsapp": 1}).to_list(3000)}
+    out = []
+    for uid, tr in cand.items():
+        fu = fus.get(uid)
+        ph = _clean_phone((fu or {}).get("whatsapp") or (fu or {}).get("phone"))
+        if not ph:
+            continue
+        key = tr.get("recommended_benefit") or ""
+        bname = BENEFIT_INFO.get(key, "") or "o seu benefício"
+        first = ((fu.get("name") or "").split() or [""])[0]
+        pitch = BENEFIT_PITCH.get(key) or DEFAULT_PITCH
+        legal = " No Apoio Jurídico, um advogado cuida do recurso e da Justiça, se preciso." if key not in ("auxilio_acidente",) else ""
+        msg = (f"Olá, {first}! Aqui é da equipe Aposentei! Vimos que você fez a análise para {bname}. Ficou alguma dúvida? "
+               f"{pitch}.{legal} E você só paga se o benefício for concedido. Quer que eu explique como funciona o acompanhamento personalizado?")
+        out.append({"task_id": f"followup:{uid}", "type": "followup", "user_id": uid, "at": tr["created_at"], "detail": f"Fez a análise ({bname}) e não contratou plano.",
+                    "wa": f"https://wa.me/55{ph}?text={quote(msg)}", "name": fu.get("name"), "phone": ph, "benefit_name": bname})
+    return out
+
+
+async def _daily_summary_once():
+    """Às 20h (Brasília), uma vez por dia: e-mail à equipe com cadastros, análises e quem chamar no WhatsApp."""
+    now_local = datetime.now(TZ)
+    if now_local.hour < 20:
+        return
+    day = now_local.date().isoformat()
+    r = await db.app_state.update_one({"_id": "daily_summary", "day": {"$ne": day}}, {"$set": {"day": day, "at": now_utc()}}, upsert=False)
+    if not r.modified_count:
+        if await db.app_state.find_one({"_id": "daily_summary"}):
+            return
+        try:
+            await db.app_state.insert_one({"_id": "daily_summary", "day": day, "at": now_utc()})
+        except Exception:
+            return
+    cfg = await _get_config()
+    if not cfg.get("notify_email"):
+        return
+    start = datetime.combine(now_local.date(), datetime.min.time(), tzinfo=TZ).astimezone(timezone.utc)
+    q = {"created_at": {"$gte": start}}
+    users = await db.users.find({**q, "role": {"$nin": ["admin", "doctor"]}}, {"_id": 0, "name": 1, "email": 1, "phone": 1, "source": 1}).to_list(500)
+    tris = await db.triages.find(q, {"_id": 0, "user_id": 1, "recommended_benefit": 1}).to_list(500)
+    names = {u["user_id"]: u.get("name") for u in await db.users.find({"user_id": {"$in": [t["user_id"] for t in tris]}}, {"_id": 0, "user_id": 1, "name": 1}).to_list(500)}
+    adhs = await db.adhesions.count_documents({"accepted_at": {"$gte": start}})
+    done = {t["task_id"] for t in await db.task_done.find({"task_id": {"$regex": "^followup:"}}, {"_id": 0, "task_id": 1}).to_list(5000)}
+    fups = [f for f in await _followup_candidates() if f["task_id"] not in done]
+    def li(rows):
+        return "".join(f"<li>{x}</li>" for x in rows) or "<li>Nenhum</li>"
+    rows_u = [_esc(f"{u.get('name') or '-'} — {u.get('phone') or 'sem telefone'} — origem: {u.get('source') or 'direto'}") for u in users]
+    rows_t = [_esc(f"{names.get(t['user_id']) or 'Cliente'} — {BENEFIT_INFO.get(t.get('recommended_benefit') or '', '') or 'sem resultado'}") for t in tris]
+    rows_f = [f"{_esc(f.get('name') or 'Cliente')} — {_esc(f['benefit_name'])} — <a href='{f['wa']}'>abrir conversa com a mensagem pronta</a>" for f in fups[:50]]
+    html = (f"<div style='font-family:Arial,sans-serif;font-size:16px;color:#111318'><h2 style='color:#1F5FD6'>Resumo do dia — {now_local.strftime('%d/%m/%Y')}</h2>"
+            f"<p><b>{len(users)}</b> cadastro(s) · <b>{len(tris)}</b> análise(s) · <b>{adhs}</b> plano(s) contratado(s) · <b>{len(fups)}</b> para chamar no WhatsApp</p>"
+            f"<h3>Novos cadastros</h3><ul>{li(rows_u)}</ul><h3>Análises feitas hoje</h3><ul>{li(rows_t)}</ul>"
+            f"<h3>Chamar no WhatsApp (fizeram a análise e não contrataram)</h3><ul>{li(rows_f)}</ul>"
+            "<p style='color:#555'>Depois de enviar, marque a tarefa como feita no painel da equipe.</p></div>")
+    with suppress(Exception):
+        await send_email(to=cfg["notify_email"], subject=f"Aposentei! — resumo do dia {now_local.strftime('%d/%m')}", html=html)
+
+
 TASK_LABELS = {"denuncia": "Analisar denúncia no chat", "exclusao": "Concluir exclusão de conta pedida pelo cliente (prazo de 7 dias)", "protocolo": "Protocolar o pedido no INSS", "cnis": "Emitir o CNIS no Meu INSS e anexar", "guia": "Gerar a guia do INSS e enviar à cliente", "followup": "Chamar no WhatsApp: dúvidas e acompanhamento personalizado", "rescisao": "Cancelar/desistir do pedido no INSS (rescisão)",
                "reuniao": "Confirmar advogado da reunião", "debito": "Cadastrar desconto automático na PrevSempre",
                "ppp": "Revisar e liberar o parecer do PPP", "docs_pedidos": "Analisar documentos pedidos pelo advogado (PPP/contratos)",
@@ -5652,28 +5741,10 @@ async def admin_tasks(admin=Depends(require_admin)):
         st = await _doc_request_state(r)
         if st["complete"]:
             out.append({"task_id": f"docs_pedidos:{r['request_id']}", "type": "docs_pedidos", "user_id": r["user_id"], "at": r["created_at"], "detail": "Cliente enviou: " + ", ".join(i["label"] for i in st["items"])})
-    # Acompanhamento: fez a análise há mais de 1 dia (até 30 dias), não contratou plano e tem telefone -> equipe chama no WhatsApp com um toque.
-    adh_users = set(await db.adhesions.distinct("user_id"))
-    latest = {}
-    async for tr in db.triages.find({"created_at": {"$gte": now_utc() - timedelta(days=30)}}, {"_id": 0, "user_id": 1, "created_at": 1, "recommended_benefit": 1}).sort("created_at", DESCENDING).limit(3000):
-        latest.setdefault(tr["user_id"], tr)  # só a análise mais recente de cada cliente
-    cutoff = now_utc() - timedelta(days=1)
-    cand = {u: t for u, t in latest.items() if u not in adh_users and t["created_at"].replace(tzinfo=timezone.utc) <= cutoff}
-    fus = {u["user_id"]: u for u in await db.users.find({"user_id": {"$in": list(cand)}, "role": {"$nin": ["admin", "doctor"]}, "is_demo": {"$ne": True}, "deletion_requested_at": None},
-                                                         {"_id": 0, "user_id": 1, "name": 1, "phone": 1, "whatsapp": 1}).to_list(3000)}
-    for uid, tr in cand.items():
-        fu = fus.get(uid)
-        ph = _clean_phone((fu or {}).get("whatsapp") or (fu or {}).get("phone"))
-        if not ph:
-            continue
-        bname = BENEFIT_INFO.get(tr.get("recommended_benefit") or "", "") or "o seu benefício"
-        first = ((fu.get("name") or "").split() or [""])[0]
-        msg = (f"Olá, {first}! Aqui é da equipe Aposentei! Vimos que você fez a análise para {bname}. Ficou alguma dúvida? "
-               "Temos o acompanhamento personalizado: cuidamos de todo o pedido no INSS por você, conferimos os documentos para evitar negativa, "
-               "acompanhamos cada etapa e avisamos de exigências e perícias. No Apoio Jurídico, um advogado cuida do recurso e da Justiça, se preciso. "
-               "E você só paga se o benefício for concedido. Quer que eu explique como funciona?")
-        out.append({"task_id": f"followup:{uid}", "type": "followup", "user_id": uid, "at": tr["created_at"], "detail": f"Fez a análise ({bname}) e não contratou plano.",
-                    "wa": f"https://wa.me/55{ph}?text={quote(msg)}"})
+    done_fu = {t for t in done if t.startswith("followup:")}
+    for f in await _followup_candidates():
+        if f["task_id"] not in done_fu:
+            out.append(f)
     async for g in db.guia_support.find({"status": "pago"}, {"_id": 0}):
         out.append({"task_id": f"guia:{g['asaas_payment_id']}", "type": "guia", "user_id": g["user_id"], "at": g.get("paid_at") or g.get("created_at"), "detail": f"Pago {_brl(float(g.get('value') or 0))} — gerar a guia do INSS (facultativa) e anexar na ficha"})
     async for c in db.cnis_support.find({"status": "pago"}, {"_id": 0}):

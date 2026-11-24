@@ -4,13 +4,13 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { colors, fontSize, spacing } from "@/src/theme";
 import { PrimaryButton } from "./PrimaryButton";
 
-// Número do time comercial: nunca é mostrado ao cliente, só usado pelo botão.
-const SALES_WA = "5591988065060";
+import { API_URL } from "@/src/utils/api";
 
 /** Dúvidas sobre os planos: reunião com a equipe ou WhatsApp (sem exibir o número). */
 export function PlanQuestions({ testID = "plan-questions" }: { testID?: string }) {
   const router = useRouter();
-  const wa = () => Linking.openURL(`https://wa.me/${SALES_WA}?text=${encodeURIComponent("Olá! Tenho dúvidas sobre os planos do Aposentei!")}`);
+  // O número do time comercial fica só no servidor: o botão abre um link que redireciona ao WhatsApp.
+  const wa = () => Linking.openURL(`${API_URL}/api/contato/whatsapp`);
   return (
     <View style={styles.wrap} testID={testID}>
       <Text style={styles.h}>Ficou com dúvida sobre os planos?</Text>
