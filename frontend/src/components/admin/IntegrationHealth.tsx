@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -43,6 +43,7 @@ export function IntegrationHealth() {
               <Text style={styles.n}>{i.name}</Text>
               <Text style={[styles.st, { color: i.ok ? colors.success : colors.error }]}>{i.ok ? "Funcionando" : "Precisa de atenção"}</Text>
               <Text style={styles.d}>{i.detail}</Text>
+              {i.key === "email" ? <TeamEmail onSaved={load} /> : null}
             </View>
           </View>
         ))}
@@ -51,7 +52,40 @@ export function IntegrationHealth() {
   );
 }
 
+/** Campo para trocar o e-mail da equipe (avisos de novos cadastros, pedidos, exclusões e reuniões). */
+function TeamEmail({ onSaved }: { onSaved: () => void }) {
+  const [v, setV] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
+  useFocusEffect(useCallback(() => {
+    api<any>("/admin/config").then((c) => { setV(c?.notify_email || ""); setLoaded(true); }).catch(() => setLoaded(true));
+  }, []));
+  const save = async () => {
+    const e = v.trim();
+    if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) { setMsg({ ok: false, t: "Digite um e-mail válido." }); return; }
+    setBusy(true); setMsg(null);
+    try { await api("/admin/config", { method: "PUT", body: JSON.stringify({ notify_email: e }) }); setMsg({ ok: true, t: "E-mail da equipe salvo." }); onSaved(); }
+    catch { setMsg({ ok: false, t: "Não foi possível salvar. Tente de novo." }); } finally { setBusy(false); }
+  };
+  if (!loaded) return <ActivityIndicator color={colors.brandPrimary} />;
+  return (
+    <View style={{ gap: spacing.xs, marginTop: spacing.xs }}>
+      <Text style={styles.d}>E-mail da equipe (recebe avisos de novos cadastros e pedidos):</Text>
+      <TextInput testID="team-email-input" value={v} onChangeText={setV} placeholder="equipe@seudominio.com.br" placeholderTextColor={colors.muted}
+        autoCapitalize="none" keyboardType="email-address" autoCorrect={false} style={styles.input} />
+      <Pressable onPress={save} disabled={busy} style={styles.save} accessibilityRole="button" testID="team-email-save">
+        {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={styles.saveT}>Salvar e-mail da equipe</Text>}
+      </Pressable>
+      {msg ? <Text style={[styles.d, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]} testID="team-email-msg">{msg.t}</Text> : null}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  input: { minHeight: 48, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surface },
+  save: { minHeight: 48, alignItems: "center", justifyContent: "center", borderRadius: radius.md, backgroundColor: colors.brandPrimary, paddingHorizontal: spacing.md },
+  saveT: { color: colors.onBrandPrimary, fontSize: fontSize.base, fontWeight: "800" },
   box: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.surface },
   head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm, flexWrap: "wrap" },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },

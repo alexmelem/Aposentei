@@ -510,6 +510,7 @@ async def auth_session(body: SessionIn):
             "source": _clean_source(body.source) or "direto",
             "created_at": now_utc(),
         })
+        _notify_admin_bg("Novo cadastro", [f"Nome: {name or '-'}", f"E-mail: {email}", "Entrou com: Google", f"Origem: {_clean_source(body.source) or 'direto'}"])
     expires_at = now_utc() + timedelta(days=7)
     await db.user_sessions.insert_one({
         "session_token": session_token,
@@ -1732,8 +1733,9 @@ async def integrations_health(admin=Depends(require_admin)):
         if not os.environ.get("EMERGENT_EMAIL_KEY"):
             return False, "Envio de e-mail não configurado"
         if not cfg.get("notify_email"):
-            return False, "Informe o e-mail da equipe em Valores, textos e tutorial"
-        err_newer = st.get("last_error") and (not st.get("last_ok_at") or (st.get("at") and st["at"] > st["last_ok_at"]))
+            return False, "Informe abaixo o e-mail da equipe para receber os avisos"
+        err_newer = st.get("last_error") and (not st.get("last_ok_at") or (st.get("at") and st["at"] > st["last_ok_at"])) \
+            and cfg["notify_email"].lower() in str(st.get("last_error") or "").lower()
         return (False, f"Falha no último envio: {st['last_error']}") if err_newer else (True, f"Enviando avisos para {cfg['notify_email']}")
 
     async def ai():
@@ -3184,6 +3186,10 @@ async def admin_update_config(body: dict, admin=Depends(require_admin)):
                 raise HTTPException(status_code=400, detail="link_invalido")
     if "ai_provider" in allowed and allowed["ai_provider"] not in ("claude", "gpt"):
         raise HTTPException(status_code=400, detail="ai_provider_invalido")
+    if "notify_email" in allowed:
+        allowed["notify_email"] = str(allowed["notify_email"] or "").strip().lower()
+        if allowed["notify_email"] and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", allowed["notify_email"]):
+            raise HTTPException(status_code=400, detail="email_invalido")
     for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("card_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60), ("card_max_installments", 1, 3), ("card_interest_pct", 0, 20), ("price_cnis_support", 5, 100_000), ("price_ppp_analysis", 5, 100_000), ("retro_pct", 0, 30), ("retro_pct_self", 0, 30), ("referral_bonus", 0, 10_000), ("nf_iss_pct", 0, 10)):
         if k in allowed:
             try:
@@ -3534,6 +3540,9 @@ async def _emit(event: str, payload: dict):
 
 def _emit_bg(event: str, payload: dict):
     asyncio.create_task(_emit(event, payload))
+    if event == "client.created":
+        _notify_admin_bg("Novo cadastro", [f"Nome: {payload.get('name') or '-'}", f"E-mail: {payload.get('email') or '-'}",
+                                           f"Origem: {payload.get('source') or 'direto'}"])
 
 
 @api.post("/admin/integrations/test-webhook")
@@ -4360,6 +4369,25 @@ class CaseUpdateIn(BaseModel):
     protocolo: Optional[str] = None
     when: Optional[str] = None  # data e hora (texto livre, ex.: 25/11 às 9h)
     place: Optional[str] = None  # local da perícia/avaliação
+
+
+async def _notify_admin(subject: str, lines: list):
+    """Avisa a equipe (e-mail de avisos em Ajustes) sobre novos cadastros e pedidos."""
+    try:
+        cfg = await _get_config()
+        to = (cfg.get("notify_email") or "").strip()
+        if not to:
+            return
+        rows = "".join(f"<p style='margin:4px 0'>{_esc(str(x))}</p>" for x in lines if x)
+        await send_email(to=to, subject=f"{subject} — Aposentei!",
+                         html=f"<div style='font-family:Arial,sans-serif;color:#13233F'><h2 style='color:#1F3A68'>{_esc(subject)}</h2>{rows}"
+                              "<p style='margin-top:16px'>Veja os detalhes no painel da equipe.</p></div>")
+    except Exception as e:
+        logger.error("notify admin failed: %s", e)
+
+
+def _notify_admin_bg(subject: str, lines: list):
+    asyncio.create_task(_notify_admin(subject, lines))
 
 
 async def _notify(user_id: str, title: str, body: str, kind: str = "info"):
@@ -5502,6 +5530,9 @@ async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
     if doc.get("with_lawyer"):
         doc["retro_pct"] = float((await _get_config()).get("retro_pct", 20) or 0)  # percentual contratado fica gravado no plano
     await db.adhesions.insert_one(dict(doc))
+    _notify_admin_bg("Novo pedido de plano", [f"Cliente: {user.get('name') or '-'} ({user.get('email') or '-'})",
+                                              f"Plano: {'Apoio Jurídico' if doc.get('with_lawyer') else doc.get('plan') or 'Apoio do App'}",
+                                              f"Benefício: {doc.get('benefit_name') or doc.get('benefit') or '-'}"])
     await _reward_referral(user["user_id"])
     _emit_bg("adhesion.accepted", {"user_id": user["user_id"], "plan": doc["plan"], "price": price, "installments": n, "upgraded": upgraded})
     if True:
@@ -6779,6 +6810,8 @@ async def laudo_order_create(body: LaudoOrderIn, user=Depends(get_user)):
              "price": LAUDO_PRICE, "doctor_fee": float(d.get("fee") or 0), "asaas_payment_id": p["id"], "invoice_url": p.get("invoiceUrl"),
              "status": "aguardando_pagamento", "scheduled_at": None, "created_at": now_utc()}
     await db.laudo_orders.insert_one(dict(order))
+    _notify_admin_bg("Novo pedido de consulta médica", [f"Cliente: {order.get('client_name') or user.get('name') or '-'} ({user.get('email') or '-'})",
+                                                        f"Médico: {order.get('doctor_name') or '-'}", "Situação: aguardando pagamento"])
     order.pop("_id", None)
     return order
 
