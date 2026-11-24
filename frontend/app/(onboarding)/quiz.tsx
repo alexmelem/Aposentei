@@ -21,7 +21,26 @@ import { uploadForm } from "@/src/utils/upload";
 type Step =
   | { tipo: "pergunta"; texto: string; ajuda?: string }
   | { tipo: "foto"; texto: string; documento?: string }
-  | { tipo: "resultado"; benefit_key: string; benefit_name: string; explicacao: string; documentos: string[]; proximos_passos: string[] };
+  | { tipo: "deficiencia"; texto: string }
+  | { tipo: "resultado"; benefit_key: string; benefit_name: string; elegivel?: boolean; explicacao: string; documentos: string[]; proximos_passos: string[] };
+
+const DEF_TYPES = [
+  { key: "Física", icon: "wheelchair-accessibility", desc: "Dificuldade para andar, mexer braços, pernas ou mãos" },
+  { key: "Visual", icon: "eye-off", desc: "Cegueira ou enxerga muito pouco" },
+  { key: "Auditiva", icon: "ear-hearing-off", desc: "Surdez ou escuta muito pouco" },
+  { key: "Intelectual", icon: "head-cog", desc: "Dificuldade para aprender, entender ou decidir" },
+  { key: "Mental ou psicológica", icon: "head-heart", desc: "Esquizofrenia, depressão grave, bipolaridade e outras" },
+  { key: "Autismo (TEA)", icon: "puzzle", desc: "Transtorno do espectro autista" },
+  { key: "Doença grave ou crônica", icon: "hospital-box", desc: "Câncer, HIV, doença do coração, rins e outras" },
+] as const;
+
+const CADUNICO_STEPS = [
+  "Procure o CRAS ou o setor do CadÚnico da prefeitura da sua cidade.",
+  "Leve RG ou certidão e CPF de todas as pessoas que moram na casa, comprovante de endereço e comprovantes de renda.",
+  "Quem dá as informações é o responsável pela família (de preferência uma mulher, com 16 anos ou mais).",
+  "Informe que alguém da casa vai pedir o BPC/LOAS, e o tipo de deficiência, se houver.",
+  "Atualize o cadastro sempre que mudar algo na casa e, no máximo, a cada 2 anos.",
+];
 
 export default function Quiz() {
   const insets = useSafeAreaInsets();
@@ -37,7 +56,9 @@ export default function Quiz() {
   const router = useRouter();
   const isLaudo = step?.tipo === "foto" && (step.documento === "laudo" || /laudo|atestado/i.test(step.texto));
   const isCnis = step?.tipo === "foto" && !isLaudo && (step.documento === "cnis" || /cnis/i.test(step.texto));
-  useEffect(() => { setNoLaudo(false); setNoCnis(false); }, [step]);
+  const [defSel, setDefSel] = useState<string[]>([]);
+  useEffect(() => { setNoLaudo(false); setNoCnis(false); setDefSel([]); }, [step]);
+  const toggleDef = (k: string) => setDefSel((s) => (s.includes(k) ? s.filter((x) => x !== k) : [...s, k]));
   const start = useCallback(async () => {
     setError(null); setBusy("Preparando as perguntas...");
     try {
@@ -105,6 +126,28 @@ export default function Quiz() {
             <Pressable testID="quiz-dont-know" accessibilityRole="button" style={styles.smallBtn} onPress={() => answer("nao_sei")}><Text style={styles.smallText}>Não sei</Text></Pressable>
             <UnderstandTools key={step.texto} text={step.texto} extra={step.ajuda} helpStep={step.texto} testID="quiz-understand" />
           </View>
+        ) : step?.tipo === "deficiencia" ? (
+          <View style={{ gap: spacing.md }} testID="quiz-def">
+            <Text style={styles.question} testID="quiz-def-question" accessibilityRole="header">{step.texto || "Qual é o tipo da sua deficiência?"}</Text>
+            <Text style={styles.help}>Toque em um ou mais tipos e depois em Continuar.</Text>
+            <ListenButton text={`${step.texto || "Qual é o tipo da sua deficiência?"} ${DEF_TYPES.map((d) => d.key).join(", ")}.`} testID="quiz-def-listen" />
+            {DEF_TYPES.map((d) => {
+              const on = defSel.includes(d.key);
+              return (
+                <Pressable key={d.key} testID={`quiz-def-${d.key}`} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={`${d.key}. ${d.desc}`}
+                  style={[styles.defItem, on && styles.defItemOn]} onPress={() => toggleDef(d.key)}>
+                  <MaterialCommunityIcons name={d.icon as any} size={34} color={on ? colors.onBrandPrimary : colors.brandPrimary} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.defTitle, on && { color: colors.onBrandPrimary }]}>{d.key}</Text>
+                    <Text style={[styles.defDesc, on && { color: colors.onBrandPrimary }]}>{d.desc}</Text>
+                  </View>
+                  <MaterialCommunityIcons name={on ? "checkbox-marked" : "checkbox-blank-outline"} size={30} color={on ? colors.onBrandPrimary : colors.muted} />
+                </Pressable>
+              );
+            })}
+            <PrimaryButton testID="quiz-def-continue" title="Continuar" disabled={!defSel.length} onPress={() => answer(defSel.join(", "))} />
+            <Pressable testID="quiz-def-unknown" accessibilityRole="button" style={styles.smallBtn} onPress={() => answer("Não sei dizer o tipo")}><Text style={styles.smallText}>Não sei dizer</Text></Pressable>
+          </View>
         ) : step?.tipo === "foto" ? (
           <View style={{ gap: spacing.md }}>
             <View style={styles.photoHead}><MaterialCommunityIcons name="camera-document" size={48} color={colors.brandPrimary} /><Text style={styles.question} testID="quiz-photo-request">{step.texto}</Text></View>
@@ -117,6 +160,7 @@ export default function Quiz() {
                 <View style={styles.noLaudo} testID="quiz-no-laudo-info">
                   <View style={styles.photoHead}><MaterialCommunityIcons name="stethoscope" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>O INSS exige laudo médico</Text></View>
                   <Text style={styles.noLaudoT}>Para auxílio-doença, auxílio-acidente, aposentadoria por invalidez e BPC por deficiência, o INSS pede um laudo médico recente, com o CID da doença, assinado pelo médico. Sem laudo, o pedido costuma ser negado.</Text>
+                  <Text style={styles.noLaudoT}>Um bom laudo tem: seu nome, o CID da doença, como ela atrapalha o trabalho ou o dia a dia, data de até 6 meses, assinatura e CRM do médico.</Text>
                   <Text style={styles.noLaudoT}>Você pode marcar pelo app uma consulta com um médico parceiro, que avalia o seu caso e, se for o caso, emite o laudo.</Text>
                   <ListenButton text="O INSS exige laudo médico. Você pode marcar pelo app uma consulta com um médico parceiro." testID="quiz-no-laudo-listen" />
                   <PrimaryButton testID="quiz-no-laudo-book" title="Consultar médico pelo app" onPress={() => router.push("/(tabs)/medico")}
@@ -131,8 +175,15 @@ export default function Quiz() {
             {isCnis ? (
               noCnis ? (
                 <View style={styles.noLaudo} testID="quiz-no-cnis-info">
-                  <View style={styles.photoHead}><MaterialCommunityIcons name="account-tie" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>A nossa equipe emite o CNIS para você</Text></View>
-                  <Text style={styles.noLaudoT}>O CNIS é o extrato do INSS com todo o seu tempo de trabalho e contribuições. Se você não sabe emitir, nossa equipe entra no seu Meu INSS, emite e analisa o CNIS para você por R$ {cnisPrice} (boleto, cartão ou PIX).</Text>
+                  <View style={styles.photoHead}><MaterialCommunityIcons name="file-document-outline" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>Como emitir o CNIS</Text></View>
+                  <Text style={styles.noLaudoT}>O CNIS é o extrato do INSS com todo o seu tempo de trabalho e contribuições. Ele é gratuito:</Text>
+                  {["Abra o app ou o site Meu INSS (meu.inss.gov.br) e entre com a sua conta gov.br.", "Toque em \"Extrato de Contribuição (CNIS)\".", "Toque em \"Baixar PDF\" e depois tire uma foto ou um print da tela."].map((t, i) => (
+                    <Text key={t} style={styles.noLaudoT}>{i + 1}. {t}</Text>
+                  ))}
+                  <PrimaryButton testID="quiz-no-cnis-meuinss" title="Abrir o Meu INSS" variant="secondary" onPress={() => Linking.openURL("https://meu.inss.gov.br")}
+                    icon={<MaterialCommunityIcons name="open-in-new" size={26} color={colors.onBrandSecondary} />} />
+                  <View style={styles.photoHead}><MaterialCommunityIcons name="account-tie" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>Ou a nossa equipe emite para você</Text></View>
+                  <Text style={styles.noLaudoT}>Nossa equipe entra no seu Meu INSS, emite e analisa o CNIS para você por R$ {cnisPrice} (boleto, cartão ou PIX).</Text>
                   <ListenButton text={`Nossa equipe pode emitir o seu CNIS por ${cnisPrice} reais.`} testID="quiz-no-cnis-listen" />
                   <PrimaryButton testID="quiz-no-cnis-order" title="Quero que a equipe emita meu CNIS" onPress={() => router.push({ pathname: "/cnis", params: { apoio: "1" } })}
                     icon={<MaterialCommunityIcons name="file-document-check" size={26} color={colors.onBrandPrimary} />} />
@@ -164,6 +215,16 @@ export default function Quiz() {
               <Text style={styles.body}>{step.explicacao}</Text>
               <ListenButton text={`${step.benefit_name}. ${step.explicacao}`} autoPlay testID="quiz-result-listen" />
             </View>
+            {step.benefit_key === "bpc" ? (
+              <View style={styles.govCard} testID="quiz-cadunico">
+                <View style={styles.photoHead}><MaterialCommunityIcons name="home-account" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>Faça ou atualize o CadÚnico</Text></View>
+                <Text style={styles.noLaudoT}>Para o BPC/LOAS, o INSS exige que a família esteja no CadÚnico, com o cadastro atualizado nos últimos 2 anos. Sem isso o pedido é negado.</Text>
+                {CADUNICO_STEPS.map((t, i) => <Text key={t} style={styles.noLaudoT}>{i + 1}. {t}</Text>)}
+                <ListenButton text={`Faça ou atualize o CadÚnico. ${CADUNICO_STEPS.join(" ")}`} testID="quiz-cadunico-listen" />
+                <PrimaryButton testID="quiz-cadunico-link" title="Ver informações oficiais do CadÚnico" variant="outline" onPress={() => Linking.openURL("https://www.gov.br/mds/pt-br/acoes-e-programas/cadastro-unico")}
+                  icon={<MaterialCommunityIcons name="open-in-new" size={26} color={colors.brandPrimary} />} />
+              </View>
+            ) : null}
             <Text style={styles.note}>É uma orientação. Quem decide é o INSS. Nossa equipe revisa suas respostas em até 2 dias úteis.</Text>
             <PlanChooser />
           </View>
@@ -198,6 +259,10 @@ const styles = StyleSheet.create({
   noLaudo: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
   noLaudoH: { flex: 1, fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   noLaudoT: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
+  defItem: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 72, padding: spacing.md, borderRadius: radius.lg, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.surface },
+  defItemOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
+  defTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  defDesc: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22 },
   perm: { padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.warning, gap: spacing.sm },
   permText: { fontSize: fontSize.base, color: colors.onSurface },
   benefit: { flexDirection: "row", gap: spacing.md, alignItems: "center", backgroundColor: colors.brandPrimary, padding: spacing.lg, borderRadius: radius.lg },

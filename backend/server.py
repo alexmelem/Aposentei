@@ -712,6 +712,7 @@ async def ai_triage_analysis(user=Depends(get_user)):
         f"- Dias afastado do trabalho: {ans.get('tempo_afastado_dias')}\n"
         f"- Incapacidade permanente: {ans.get('incapacidade_permanente')}\n"
         f"- Contribuiu INSS (carteira assinada): {ans.get('trabalhou_com_carteira')}\n"
+        f"- Tipo de deficiência: {ans.get('tipo_deficiencia') or '-'}\n"
         f"- Trabalho perigoso/insalubre: {ans.get('trabalho_perigoso')}\n"
         f"- Trabalho rural: {ans.get('trabalho_rural')}\n"
         f"- Professor: {ans.get('professor')}\n"
@@ -2515,7 +2516,13 @@ QUIZ_PROMPT = (
     'Use "elegivel":false quando a pessoa ainda NÃO cumpre os requisitos do benefício citado. '
     'Use "ja_trabalhou":true se a pessoa disse que já trabalhou com carteira assinada ou já contribuiu/pagou o INSS alguma vez; false se disse que nunca; se ainda não souber, pergunte antes do resultado. '
     'No BPC/LOAS (renda baixa, idoso ou pessoa com deficiência), pergunte se mora com outras pessoas e, se sim, pergunte se é casado(a) ou vive junto (união estável) com alguém que mora na casa, '
-    'e se alguma das pessoas que moram na casa é casada ou vive junto com outra pessoa da casa — isso muda o cálculo da renda da família.'
+    'e se alguma das pessoas que moram na casa é casada ou vive junto com outra pessoa da casa — isso muda o cálculo da renda da família. '
+    'No BPC/LOAS pergunte também se a família está no CadÚnico e se ele foi atualizado nos últimos 2 anos (o INSS exige CadÚnico atualizado).\n'
+    "TIPO DE DEFICIÊNCIA: quando a pessoa disser que tem deficiência (ou o caso apontar para BPC por deficiência ou aposentadoria da pessoa com deficiência), "
+    'envie UMA vez o passo {"tipo":"deficiencia","texto":"Qual é o tipo da sua deficiência?"} — o app mostra a lista para tocar. '
+    "Depois pergunte (sim/não) se a deficiência dura ou vai durar mais de 2 anos e se atrapalha trabalhar ou fazer as tarefas do dia a dia, e então peça o laudo.\n"
+    "CNIS: para qualquer benefício que dependa de contribuição (todos, menos BPC/LOAS), peça a foto do CNIS antes do resultado. Se a pessoa disser que não sabe emitir, continue com as perguntas e indique nos próximos passos que a equipe pode emitir.\n"
+    "LAUDO: o laudo precisa ter nome do paciente, CID da doença, data recente (até 6 meses), assinatura e CRM do médico. Se a pessoa não tiver laudo, continue as perguntas e coloque nos próximos passos 'Consultar um médico parceiro pelo app para obter o laudo'."
 )
 
 
@@ -2603,6 +2610,8 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)):
     if body.answer == "foto" and body.doc_id:
         d = await db.documents.find_one({"doc_id": body.doc_id, "user_id": user["user_id"]}, {"_id": 0})
         a = f"Enviou foto. Leitura da IA: {(d or {}).get('analysis') or 'não foi possível ler'}"
+    if cur.get("tipo") == "deficiencia":
+        a = f"Tipo de deficiência informado: {body.answer[:200]}"
     history = qz["history"] + [{"q": cur.get("texto", ""), "a": a}]
     try:
         step = await _quiz_next(history)
@@ -2614,7 +2623,8 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)):
         _emit_bg("quiz.result", {"user_id": user["user_id"], "benefit_key": step.get("benefit_key"), "benefit_name": step.get("benefit_name")})
         key = step.get("benefit_key") if step.get("benefit_key") in BENEFIT_INFO and step.get("elegivel") is not False else None
         await db.triages.insert_one({
-            "triage_id": f"tri_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], "answers": {"quiz_id": quiz_id, "trabalhou_com_carteira": step.get("ja_trabalhou") is True},
+            "triage_id": f"tri_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], "answers": {"quiz_id": quiz_id, "trabalhou_com_carteira": step.get("ja_trabalhou") is True,
+                        "tipo_deficiencia": next((h["a"].split(": ", 1)[1] for h in history if h["a"].startswith("Tipo de deficiência informado: ")), None)},
             "qa": history, "recommended_benefit": key, "ai_explanation": step.get("explicacao"), "ai_result": step, "created_at": now_utc(),
         })
     return {"quiz_id": quiz_id, "step": step, "count": len(history)}
