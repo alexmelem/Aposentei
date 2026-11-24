@@ -2709,8 +2709,13 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)):
     except Exception as e:
         logger.error("quiz answer: %s", e)
         raise HTTPException(status_code=500, detail="ai_failed")
-    if step.get("tipo") == "resultado" and estimate and step.get("benefit_key") == "auxilio_acidente":
-        step["atrasados"] = estimate
+    if step.get("tipo") == "resultado" and step.get("benefit_key") == "auxilio_acidente":
+        if estimate:
+            step["atrasados"] = estimate
+        # Auxílio-acidente: o INSS costuma negar por "sem sequela"; indicamos sempre o Apoio Jurídico.
+        step["plano_ideal"] = "juridico"
+        step["motivo_plano"] = ("No auxílio-acidente, o INSS costuma negar dizendo que não ficou sequela. "
+                                "O advogado junta as provas do acidente e das sequelas, pede a perícia certa e cobra os atrasados, no INSS ou na Justiça.")
     await db.quizzes.update_one({"quiz_id": quiz_id}, {"$set": {"history": history, "current": step, "atrasados": estimate}})
     if step.get("tipo") == "resultado":
         _emit_bg("quiz.result", {"user_id": user["user_id"], "benefit_key": step.get("benefit_key"), "benefit_name": step.get("benefit_name")})
