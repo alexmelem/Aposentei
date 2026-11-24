@@ -22,7 +22,7 @@ type Step =
   | { tipo: "pergunta"; texto: string; ajuda?: string }
   | { tipo: "foto"; texto: string; documento?: string }
   | { tipo: "deficiencia"; texto: string }
-  | { tipo: "resultado"; benefit_key: string; benefit_name: string; elegivel?: boolean; explicacao: string; documentos: string[]; proximos_passos: string[] };
+  | { tipo: "resultado"; benefit_key: string; benefit_name: string; elegivel?: boolean; explicacao: string; documentos: string[]; proximos_passos: string[]; plano_ideal?: string; motivo_plano?: string };
 
 const DEF_TYPES = [
   { key: "Física", icon: "wheelchair-accessibility", desc: "Dificuldade para andar, mexer braços, pernas ou mãos" },
@@ -225,6 +225,14 @@ export default function Quiz() {
                   icon={<MaterialCommunityIcons name="open-in-new" size={26} color={colors.brandPrimary} />} />
               </View>
             ) : null}
+            {step.plano_ideal === "juridico" ? (
+              <View style={styles.legalIdeal} testID="quiz-legal-ideal">
+                <View style={styles.photoHead}><MaterialCommunityIcons name="scale-balance" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>Para o seu caso, o ideal é o Apoio Jurídico</Text></View>
+                <Text style={styles.noLaudoT}>{step.motivo_plano || "Na sua casa moram pessoas que não entram no grupo familiar do BPC. O INSS costuma somar a renda delas e negar o pedido. Um advogado prova quem não entra na conta, no INSS ou na Justiça."}</Text>
+                <ListenButton text={`Para o seu caso, o ideal é o Apoio Jurídico. ${step.motivo_plano || ""}`} testID="quiz-legal-ideal-listen" />
+                <Text style={styles.noLaudoT}>Escolha o Apoio Jurídico logo abaixo.</Text>
+              </View>
+            ) : null}
             <Text style={styles.note}>É uma orientação. Quem decide é o INSS. Nossa equipe revisa suas respostas em até 2 dias úteis.</Text>
             <PlanChooser />
           </View>
@@ -259,6 +267,7 @@ const styles = StyleSheet.create({
   noLaudo: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
   noLaudoH: { flex: 1, fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   noLaudoT: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
+  legalIdeal: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 3, borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
   defItem: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 72, padding: spacing.md, borderRadius: radius.lg, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.surface },
   defItemOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
   defTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },

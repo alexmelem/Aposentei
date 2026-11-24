@@ -2512,11 +2512,19 @@ QUIZ_PROMPT = (
     "Responda SOMENTE com JSON válido, sem markdown, em um destes formatos:\n"
     '{"tipo":"pergunta","texto":"...","ajuda":"explicação curta opcional"}\n'
     '{"tipo":"foto","texto":"Tire uma foto do seu ...","documento":"laudo|rg|cpf|ctps|cnis|comprovante|outros"}\n'
-    '{"tipo":"resultado","benefit_key":"...","benefit_name":"...","elegivel":true,"ja_trabalhou":true,"explicacao":"2 ou 3 frases simples","documentos":["..."],"proximos_passos":["..."]}\n'
+    '{"tipo":"resultado","benefit_key":"...","benefit_name":"...","elegivel":true,"ja_trabalhou":true,"explicacao":"2 ou 3 frases simples","documentos":["..."],"proximos_passos":["..."],"plano_ideal":"juridico (opcional)","motivo_plano":"(opcional)"}\n'
     'Use "elegivel":false quando a pessoa ainda NÃO cumpre os requisitos do benefício citado. '
     'Use "ja_trabalhou":true se a pessoa disse que já trabalhou com carteira assinada ou já contribuiu/pagou o INSS alguma vez; false se disse que nunca; se ainda não souber, pergunte antes do resultado. '
     'No BPC/LOAS (renda baixa, idoso ou pessoa com deficiência), pergunte se mora com outras pessoas e, se sim, pergunte se é casado(a) ou vive junto (união estável) com alguém que mora na casa, '
     'e se alguma das pessoas que moram na casa é casada ou vive junto com outra pessoa da casa — isso muda o cálculo da renda da família. '
+    "GRUPO FAMILIAR DO BPC (Lei 8.742, art. 20, §1º): só contam as pessoas que MORAM NA MESMA CASA e são: o próprio requerente, o marido/esposa ou companheiro(a), "
+    "os pais (ou padrasto/madrasta), irmãos solteiros, filhos e enteados solteiros e menores sob tutela. NÃO entram no grupo (nem a renda deles): avós, netos, tios, sobrinhos, primos, "
+    "genro/nora, cunhados, filhos ou irmãos casados ou que vivem junto com alguém, e amigos ou outras pessoas que só dividem a casa. Também pode ser excluído do cálculo o BPC ou "
+    "a aposentadoria/benefício de até 1 salário mínimo de outro idoso (65+) ou pessoa com deficiência da casa. "
+    "No BPC, pergunte (sim/não, uma por vez) se moram na casa pessoas que não são do grupo (ex.: netos, genro/nora, sobrinhos, avós, filho casado) e se alguém da casa já recebe BPC ou aposentadoria de 1 salário mínimo. "
+    "Se a renda da casa só fica baixa o suficiente quando essas pessoas ou benefícios são retirados da conta (exclusão pelo critério de renda), ou se a renda passa de 1/4 do salário mínimo por pessoa mas há gastos altos com remédios, tratamento ou cuidador, "
+    'coloque no resultado "plano_ideal":"juridico" e "motivo_plano":"1 ou 2 frases simples explicando que o INSS costuma negar e que o advogado precisa provar quem não entra no grupo familiar". '
+    "Explique isso também na explicação do resultado.\n"
     'No BPC/LOAS pergunte também se a família está no CadÚnico e se ele foi atualizado nos últimos 2 anos (o INSS exige CadÚnico atualizado).\n'
     "TIPO DE DEFICIÊNCIA: quando a pessoa disser que tem deficiência (ou o caso apontar para BPC por deficiência ou aposentadoria da pessoa com deficiência), "
     'envie UMA vez o passo {"tipo":"deficiencia","texto":"Qual é o tipo da sua deficiência?"} — o app mostra a lista para tocar. '
