@@ -11,4 +11,11 @@ sed -i 's#<title>[^<]*</title>#<title>Aposentei! — Peça seu benefício do INS
 sed -i 's#<head>#<head><script async src="https://www.googletagmanager.com/gtm.js?id=GTM-PC5PPXT9"></script><script>window.dataLayer = window.dataLayer || [];function gtag(){dataLayer.push(arguments);}gtag(\x27js\x27, new Date());</script>#' index.html
 rm -rf /app/backend/webapp
 cp -r /tmp/webapp /app/backend/webapp
+# A publicação descarta pastas "node_modules": move fontes/ícones para assets/vendor e corrige os caminhos
+if [ -d /app/backend/webapp/assets/node_modules ]; then
+  mv /app/backend/webapp/assets/node_modules /app/backend/webapp/assets/vendor
+  grep -rl "/assets/node_modules/" /app/backend/webapp --include=*.js --include=*.html --include=*.css | xargs -r sed -i 's#/assets/node_modules/#/assets/vendor/#g'
+fi
+# Pré-compressão (o backend envia o .gz direto: menos espera para abrir o site)
+find /app/backend/webapp -type f \( -name "*.js" -o -name "*.css" -o -name "*.ttf" \) -exec gzip -9 -k -f {} \;
 echo "web build ok"

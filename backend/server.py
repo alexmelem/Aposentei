@@ -2824,7 +2824,7 @@ async def _get_config() -> dict:
 PRIVATE_CONFIG_KEYS = ("crm_webhook_url", "attendant_webhook_url", "webhook_secret", "notify_email", "drive_folder_id", "quiz_guidance")
 
 
-_PAGE_CSS = ("body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#1f2937;background:#f8fafc;line-height:1.6;font-size:18px}"
+_PAGE_CSS = ("a{overflow-wrap:anywhere}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#1f2937;background:#f8fafc;line-height:1.6;font-size:18px}"
              ".w{max-width:760px;margin:0 auto;padding:24px}h1{color:#0b5394;font-size:32px;margin:8px 0}h2{color:#0b5394;font-size:22px;margin-top:28px}"
              ".card{background:#fff;border-radius:16px;padding:20px;margin:16px 0;box-shadow:0 2px 8px rgba(0,0,0,.06)}"
              ".btn{display:block;text-align:center;padding:18px;border-radius:14px;font-weight:700;font-size:20px;text-decoration:none;margin:12px 0}"
@@ -3045,12 +3045,18 @@ _WEBAPP_DIR = ROOT_DIR / "webapp"
 
 @api.get("/web")
 @api.get("/web/{path:path}")
-async def web_app(path: str = ""):
-    """Versão web completa do app (mesma conta e mesmos dados do app de celular)."""
+async def web_app(req: Request, path: str = ""):
+    """Versão web completa do app (mesma conta e mesmos dados do app de celular).
+    Arquivos JS/CSS são servidos já comprimidos (.gz gerado no build) e com cache longo — carrega bem mais rápido."""
     from fastapi.responses import FileResponse
     f = (_WEBAPP_DIR / path).resolve()
     if path and f.is_file() and f.is_relative_to(_WEBAPP_DIR.resolve()):
         cache = "public, max-age=31536000, immutable" if "/_expo/" in f"/{path}" or path.startswith("assets/") else "no-cache"
+        gz = f.with_name(f.name + ".gz")
+        if gz.is_file() and "gzip" in (req.headers.get("accept-encoding") or ""):
+            import mimetypes
+            return FileResponse(gz, media_type=mimetypes.guess_type(f.name)[0] or "application/javascript",
+                                headers={"Cache-Control": cache, "Content-Encoding": "gzip", "Vary": "Accept-Encoding"})
         return FileResponse(f, headers={"Cache-Control": cache})
     idx = _WEBAPP_DIR / "index.html"
     if not idx.is_file():
@@ -3083,7 +3089,7 @@ async def promo_video(request: Request):
     from fastapi.responses import Response as _R
     data = (ROOT_DIR / "media" / "aposentei_comercial_30s.mp4").read_bytes()
     size = len(data)
-    head = {"Accept-Ranges": "bytes", "Content-Type": "video/mp4", "Cache-Control": "public, max-age=86400",
+    head = {"Accept-Ranges": "bytes", "Content-Type": "video/mp4", "Cache-Control": "public, max-age=86400, no-transform", "Content-Encoding": "identity",
             "Content-Disposition": ('attachment' if request.query_params.get("baixar") else 'inline') + '; filename="aposentei_comercial_30s.mp4"'}
     rng = request.headers.get("range", "")
     m = re.match(r"bytes=(\d*)-(\d*)$", rng.strip())
@@ -5246,6 +5252,8 @@ async def admin_attach_cnis(user_id: str, file: UploadFile = File(...), admin=De
     data = await file.read()
     if not data:
         raise HTTPException(status_code=400, detail="empty_file")
+    if len(data) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="arquivo_grande")
     if not data.startswith(b"%PDF"):
         raise HTTPException(status_code=400, detail="pdf_obrigatorio")
     doc_id = f"doc_{uuid.uuid4().hex[:12]}"
@@ -7124,9 +7132,51 @@ async def doctor_orders(user=Depends(require_doctor)):
     return await db.laudo_orders.find({"doctor_id": (u or {}).get("doctor_id"), "status": {"$ne": "aguardando_pagamento"}}, {"_id": 0}).sort("scheduled_at", ASCENDING).to_list(300)
 
 
+_ICP_ROOTS: list = []
+
+
+def _icp_roots() -> list:
+    """Raízes oficiais da ICP-Brasil (ITI) guardadas em backend/certs/icp."""
+    if not _ICP_ROOTS:
+        from pyhanko.keys import load_cert_from_pemder
+        for f in sorted((ROOT_DIR / "certs" / "icp").glob("*.crt")):
+            with suppress(Exception):
+                _ICP_ROOTS.append(load_cert_from_pemder(str(f)))
+    return _ICP_ROOTS
+
+
+def _pdf_signature_info(data: bytes) -> Optional[dict]:
+    """Valida de verdade a assinatura digital do PDF (PAdES): integridade criptográfica do conteúdo e cadeia até a
+    Raiz da ICP-Brasil (ITI). Retorna None se não houver assinatura; senão {signer, icp_brasil, intact, ...}."""
+    from io import BytesIO
+    from pyhanko.pdf_utils.reader import PdfFileReader
+    from pyhanko.sign.validation import validate_pdf_signature
+    from pyhanko_certvalidator import ValidationContext
+    try:
+        sigs = PdfFileReader(BytesIO(data), strict=False).embedded_signatures
+    except Exception:
+        return None
+    if not sigs:
+        return None
+    sig = sigs[-1]
+    vc = ValidationContext(trust_roots=_icp_roots(), allow_fetching=True, revocation_mode="soft-fail")
+    try:
+        st = validate_pdf_signature(sig, vc)
+    except Exception as e:
+        logger.warning("validação de assinatura falhou: %s", e)
+        return {"signer": "", "issuer": "", "icp_brasil": False, "intact": False, "error": str(e)[:120]}
+    cert = st.signing_cert
+    signer = cert.subject.native.get("common_name", "") if cert is not None else ""
+    mod = getattr(st, "modification_level", None)
+    mod_ok = mod is None or getattr(mod, "name", "") in ("NONE", "LTA_UPDATES", "FORM_FILLING")
+    return {"signer": signer, "issuer": cert.issuer.human_friendly[:200] if cert is not None else "",
+            "icp_brasil": bool(st.trusted and st.valid), "intact": bool(st.intact and st.valid and mod_ok),
+            "valid_until": cert["tbs_certificate"]["validity"]["not_after"].native.isoformat() if cert is not None else None}
+
+
 @api.post("/doctor/orders/{order_id}/done")
 async def doctor_order_done(order_id: str, file: UploadFile = File(...), user=Depends(require_doctor)):
-    """Médico informa que a consulta foi realizada e envia o laudo; o pagamento ao médico fica liberado."""
+    """Médico informa que a consulta foi realizada e envia o laudo assinado digitalmente (ICP-Brasil, Res. CFM 2.314/2022)."""
     u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "doctor_id": 1})
     o = await db.laudo_orders.find_one({"order_id": order_id, "doctor_id": (u or {}).get("doctor_id")}, {"_id": 0})
     if not o:
@@ -7136,15 +7186,26 @@ async def doctor_order_done(order_id: str, file: UploadFile = File(...), user=De
     data = await file.read()
     if not data:
         raise HTTPException(status_code=400, detail="empty_file")
-    ext = (file.filename or "laudo.pdf").rsplit(".", 1)[-1].lower()
+    if len(data) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="arquivo_grande")
+    if not data.startswith(b"%PDF"):
+        raise HTTPException(status_code=400, detail="laudo_precisa_pdf")
+    sig = await run_in_threadpool(_pdf_signature_info, data)
+    if not sig:
+        raise HTTPException(status_code=400, detail="laudo_sem_assinatura")
+    if not sig["intact"]:
+        raise HTTPException(status_code=400, detail="laudo_alterado")
+    if not sig["icp_brasil"]:
+        raise HTTPException(status_code=400, detail="assinatura_nao_icp")
+    ext = "pdf"
     doc_id = f"doc_{uuid.uuid4().hex[:12]}"
     res = await run_in_threadpool(_put_object_sync, f"{APP_NAME}/uploads/{o['user_id']}/{doc_id}.{ext}", data, file.content_type or "application/pdf")
     await db.documents.insert_one({"doc_id": doc_id, "user_id": o["user_id"], "kind": "laudo", "filename": f"Laudo médico — {o['doctor_name']}.{ext}",
                                    "storage_path": res["path"], "size": len(data), "content_type": file.content_type or "application/pdf",
-                                   "created_at": now_utc(), "analysis": None, "detected_type": "laudo_medico", "from_doctor": o["doctor_id"]})
-    await db.laudo_orders.update_one({"order_id": order_id}, {"$set": {"status": "laudo_enviado", "done_at": now_utc(), "laudo_doc_id": doc_id}})
-    await _notify(o["user_id"], "Seu laudo médico chegou", "O médico enviou o seu laudo. Ele já está em Meus documentos, na pasta Documentos médicos.", "laudo")
-    return {"ok": True, "doc_id": doc_id}
+                                   "created_at": now_utc(), "analysis": None, "detected_type": "laudo_medico", "from_doctor": o["doctor_id"], "signature": sig})
+    await db.laudo_orders.update_one({"order_id": order_id}, {"$set": {"status": "laudo_enviado", "done_at": now_utc(), "laudo_doc_id": doc_id, "laudo_signer": sig["signer"]}})
+    await _notify(o["user_id"], "Seu laudo médico chegou", f"O médico enviou o seu laudo, assinado digitalmente (ICP-Brasil) por {sig['signer']}. Ele já está em Meus documentos, na pasta Documentos médicos.", "laudo")
+    return {"ok": True, "doc_id": doc_id, "signer": sig["signer"]}
 
 
 @api.get("/admin/laudo-orders")
@@ -7265,7 +7326,19 @@ async def _seed_demo():
 app.include_router(api)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 from starlette.middleware.gzip import GZipMiddleware  # noqa: E402
-app.add_middleware(GZipMiddleware, minimum_size=1024)
+
+
+class _GZipExceptMedia(GZipMiddleware):
+    """Não comprime vídeos/mídia (respostas parciais Range quebram com gzip) nem arquivos já pré-comprimidos da web."""
+    async def __call__(self, scope, receive, send):
+        p = scope.get("path", "") if scope.get("type") == "http" else ""
+        if p.startswith("/api/media/") or p.startswith("/api/web/_expo/") or p.startswith("/api/web/assets/"):
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
+
+
+app.add_middleware(_GZipExceptMedia, minimum_size=1024)
 
 INDEXES: dict[str, list[IndexModel]] = {
     "rescissions": [IndexModel([("user_id", ASCENDING)], name="rescission_user", unique=True)],

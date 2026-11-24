@@ -1,0 +1,52 @@
+{
+  "summary": "Tested the web build (/api/web) and the public pages with Playwright at 390x844 and 1366x800, and ran pytest on the backend (15 tests, 14 pass). Overall result: the flows work, but there is one HIGH regression: the promo video on /api/conheca does NOT play. Chromium logs net::ERR_CONTENT_DECODING_FAILED for the mp4 request; readyState stays 0 and networkState is 3. Root cause: GZipMiddleware (server.py:7327, added in iteration 61) gzips the video/mp4 206 Range responses (Content-Encoding: gzip comes back even when the request asks for Accept-Encoding: identity on the public URL). Public pages: termos, privacidade (13 sections), isencao, excluir-conta, sitemap.xml and robots.txt all return 200. GTM-PC5PPXT9 is in the <head> of every HTML page, including /api/web. The 'Fazer minha análise grátis pelo site' button goes to /api/web (it lands on /api/web/signup). The 4 footer links work, and the excluir-conta form shows 'E-mail ou senha incorretos.' for wrong credentials. /api/isencao scrolls sideways at 390px: scrollWidth is 439 because a long URL link does not wrap. New client: signup sets window.dataLayer to [{event:'sign_up', method:'email'}]. Next steps worked: 'Antes de começar' (2 checkboxes), contact form, AI quiz (8 questions), result, the 4 tabs, /fontes, Exames upload (AI analysis shown) and Planos ('+ 10% sobre o valor retroativo (atrasados) recebido.' under Apoio do App). Perfil > Excluir minha conta then logged out to /signup and the login was revoked. Problem found: when there is no eligibility, the result headline says 'O pedido que você deve fazer: BPC/LOAS' while the text says 'hoje você ainda não tem direito a nenhum benefício'. Existing client: 34 routes and 11 Home buttons open without 'Algo deu errado'. The MaterialDesignIcons font is loaded. Team: all 12 tabs open, and the 'Estado das integrações' box shows 8 cards (5 green, 3 red: Google Agenda, Drive, E-mails); 'Testar de novo' works. Doctor (with a temporary TEST_ order): an unsigned PDF shows the error inside doctor-sign-box. A PDF with a real PAdES signature from a self-signed 'ICP-Brasil' cert gets 400 assinatura_nao_icp in both the API and the UI. The 20 MB limit is NOT enforced on /doctor/orders/{id}/done. Performance at 390x844: /api/web/login first paint 520-604 ms, TTFB 76-119 ms, DCL 209-274 ms, form usable at about 1.0-1.1 s. All JS files are served with gzip.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/media/aposentei_comercial_30s.mp4 (and reels)", "issue": "The video does not play in the browser (net::ERR_CONTENT_DECODING_FAILED). GZipMiddleware (server.py:7327, minimum_size=1024) compresses the 206 video/mp4 Range response. On the public URL, Content-Encoding: gzip comes back even with Accept-Encoding: identity, so Chrome and Safari media requests fail. Regression from iteration 61 (gzip was added then).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/doctor/orders/{id}/done", "issue": "The 20 MB limit is not enforced. A 21 MB PDF returns 400 laudo_sem_assinatura instead of 413 arquivo_grande. The frontend has the arquivo_grande message, but the backend never sends it (the check only exists in the CNIS upload, server.py:5255). The file is also fully read into memory before any check."},
+      {"endpoint": "POST /api/doctor/orders/{id}/done", "issue": "Any trusted ICP-Brasil certificate is accepted (for example someone else's e-CPF or a company e-CNPJ). The signer CN/CPF is not compared with the doctor's name/CPF/CRM."},
+      {"endpoint": "_pdf_signature_info", "issue": "allow_fetching=True does OCSP/CRL network fetches with no explicit timeout, which can make real ICP uploads slow. The self-signed test responded fast."},
+      {"endpoint": "GET /api/media/*.mp4", "issue": "read_bytes() of a 5.7 MB file runs synchronously inside an async handler on every Range request, which blocks the event loop."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Landing /api/conheca video #comercial", "issue": "The video never loads or plays (readyState 0, networkState 3, ERR_CONTENT_DECODING_FAILED); root cause is the backend gzip.", "testID": "#comercial video", "priority": "HIGH"},
+      {"component": "Quiz result (no-eligibility case)", "issue": "The headline 'O pedido que você deve fazer: BPC/LOAS (Benefício Assistencial)' contradicts the explanation 'hoje você ainda não tem direito a nenhum benefício do INSS' (all answers 'Não', under 65).", "testID": "quiz-benefit", "priority": "MEDIUM"},
+      {"component": "/api/isencao", "issue": "Horizontal scroll at 390px (scrollWidth 439). A long URL link (https://.../api/isencao) does not wrap. Add overflow-wrap:anywhere / word-break:break-all to links.", "testID": "n/a (static HTML)", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Home (official notice)", "issues": ["home-official-notice-fontes is 16px tall and home-official-notice-termo is 32px tall, below the 44px minimum touch target."]},
+      {"screen": "Doctor sign box", "issues": ["The upload error shows inside the box (fixed), but it is not scrolled into view: at 390x844 it starts at y=834, right at the bottom edge."]},
+      {"screen": "Antes de começar modal", "issues": ["Tapping the middle of the private-ack-terms row opens the 'Termo de Isenção' link instead of ticking the box. Only the left area or checkbox ticks it, which can confuse elderly users."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_doctor_laudo_signature.py", "/app/backend/tests/test_laudo_real_signature_iter62.py", "/app/test_reports/pytest/iter62.xml"],
+  "action_items": [
+    "HIGH: Exclude video/audio and 206/Range responses from gzip. For example, replace app.add_middleware(GZipMiddleware) with a small wrapper middleware that skips paths starting with /api/media/ (or any response with content-type video/* or a Content-Range header). Then re-check /api/conheca: video.play() should advance currentTime.",
+    "MEDIUM: Quiz result: when the AI says there is no benefit, do not show 'O pedido que você deve fazer: <benefit>'. Show a neutral headline such as 'Hoje você ainda não tem direito'.",
+    "LOW: In doctor_order_done, add the size check len(data) > 20*1024*1024 -> 413 arquivo_grande (ideally before reading the whole file).",
+    "LOW: Optionally match the signer CN/CPF of the laudo signature to the doctor's registered name/CPF.",
+    "LOW: /api/isencao: wrap long links (overflow-wrap:anywhere).",
+    "LOW: Add the GTM <noscript> iframe right after <body> on the landing, legal and web pages (only the head script exists now).",
+    "LOW: Make the home-official-notice links at least 44px tall.",
+    "INFO: In Ajustes, 3 integrations are red: Google Agenda/Drive need 'Conectar Google', and E-mails has no team e-mail set, so account-deletion notifications to the team are not sent."
+  ],
+  "critical_code_review_comments": [
+    "server.py:7327 GZipMiddleware applies globally, including binary media and Range responses. This breaks video playback.",
+    "server.py:3090 promo_video reads the mp4 synchronously for each request. Use FileResponse or cache the bytes once.",
+    "server.py:7186 the doctor upload reads the whole file before any size or type checks, and there is no size limit.",
+    "server.py is 7448 lines, far over the 700-line guideline. It should be split into routers."
+  ],
+  "updated_files": ["/app/backend/tests/test_laudo_real_signature_iter62.py (new test file only; no app code changed)"],
+  "success_rate": {"backend": "93% (14/15; failing: doctor upload size limit)", "frontend": "~90% (all flows pass except landing video playback; one content bug in the quiz result)"},
+  "seed_data_creation": "Created and then deleted by ID: user user_3c100ff2c9b0 (webtest+1795483374@exemplo.com) with its documents, triages, quizzes and audit_log entries; laudo_order TEST_ord_ui62. The pytest fixtures delete their own TEST_ord_* orders (0 left over). No payments, boletos or PIX were generated.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with EXPO_PUBLIC_BACKEND_URL exported (pytest.ini forces -n 2). To test video playback, reload /api/conheca with a requestfailed listener, then evaluate document.querySelector('#comercial video').play() and check that currentTime > 0 (the section id is 'comercial'; the <video> is inside it). The doctor UI needs a temporary TEST_ laudo_order with doctor_id from medico@aposentei.com and status 'agendado'. The private-ack-terms checkbox must be clicked at position (20,20), otherwise the click lands on a link. A new client must fill /contact before the quiz. The quiz is AI-driven (8 questions, with a quiz-busy state between them).",
+  "rca_of_issue": "Video: Chromium requests the mp4 with Range bytes=0-. The app returns 206 and Starlette GZipMiddleware compresses it (verified locally: 206 with content-encoding gzip when Accept-Encoding: gzip). The preview ingress sends gzip even when the client asked for identity. Chromium media expects identity encoding and fails with ERR_CONTENT_DECODING_FAILED. Mitigation: skip compression for /api/media/* or video/* responses."
+}

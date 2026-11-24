@@ -13,9 +13,16 @@ import { uploadForm } from "@/src/utils/upload";
 import { useAuth } from "@/src/utils/auth";
 import { DoctorAgenda } from "@/src/components/DoctorAgenda";
 
-type Order = { order_id: string; client_name?: string; status: string; scheduled_at?: string | null; meet_url?: string | null; doctor_fee?: number; exam_requests?: { request_id: string; text: string; created_at: string }[] };
+type Order = { order_id: string; client_name?: string; status: string; scheduled_at?: string | null; meet_url?: string | null; doctor_fee?: number; laudo_signer?: string | null; exam_requests?: { request_id: string; text: string; created_at: string }[] };
 type Exam = { doc_id: string; kind: string; filename: string; created_at?: string };
 const STATUS: Record<string, string> = { pago: "Paga — aguardando o cliente escolher a data", agendado: "Consulta agendada", laudo_enviado: "Laudo enviado — pagamento liberado", medico_pago: "Pago ao médico", reembolsado: "Cancelada — valor devolvido ao cliente" };
+const SIGN_ERRORS: Record<string, string> = {
+  laudo_precisa_pdf: "Envie o laudo em PDF.",
+  laudo_sem_assinatura: "Este PDF não tem assinatura digital. Assine com o seu certificado ICP-Brasil (ex.: VIDaaS, BirdID, token) e envie de novo.",
+  assinatura_nao_icp: "A assinatura deste PDF não é de certificado ICP-Brasil. O CFM exige certificado ICP-Brasil para documentos de telemedicina.",
+  laudo_alterado: "O PDF foi alterado depois de assinado ou a assinatura não confere com o conteúdo. Assine de novo a versão final e envie.",
+  arquivo_grande: "O PDF passa de 20 MB. Envie um arquivo menor.",
+};
 
 /** Área do médico: consultas agendadas, informar realização e enviar o laudo. */
 export default function DoctorScreen() {
@@ -24,6 +31,7 @@ export default function DoctorScreen() {
   const [orders, setOrders] = useState<Order[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [signErr, setSignErr] = useState<{ id: string; text: string } | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [term, setTerm] = useState<{ text: string; accepted_at?: string | null } | null>(null);
   const [termOk, setTermOk] = useState(false);
@@ -62,14 +70,18 @@ export default function DoctorScreen() {
   };
 
   const done = async (o: Order) => {
-    const r = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"], copyToCacheDirectory: true });
+    const r = await DocumentPicker.getDocumentAsync({ type: ["application/pdf"], copyToCacheDirectory: true });
     if (r.canceled || !r.assets?.[0]) return;
     const a = r.assets[0];
     setBusy(o.order_id); setErr(null);
     try {
       const t = await getToken();
-      const res = await uploadForm(`${API_URL}/api/doctor/orders/${o.order_id}/done`, { headers: { Authorization: `Bearer ${t}` }, fields: {}, files: { file: { uri: a.uri, name: a.name || "laudo.pdf", mimeType: a.mimeType || "application/pdf" } } });
-      if (!res.ok) throw new Error();
+      const res = await uploadForm(`${API_URL}/api/doctor/orders/${o.order_id}/done`, { headers: { Authorization: `Bearer ${t}` }, fields: {}, files: { file: { uri: a.uri, name: a.name || "laudo.pdf", mimeType: "application/pdf" } } });
+      if (!res.ok) {
+        let code = ""; try { code = (await res.json())?.detail || ""; } catch { /* sem corpo */ }
+        setSignErr({ id: o.order_id, text: SIGN_ERRORS[code] || "Não foi possível enviar o laudo. Tente de novo." });
+        return;
+      }
       await load();
     } catch { setErr("Não foi possível enviar o laudo. Tente de novo."); } finally { setBusy(null); }
   };
@@ -102,7 +114,16 @@ export default function DoctorScreen() {
                 {reqOk === o.order_id ? <Text style={[styles.t, { color: colors.success, fontWeight: "700" }]} testID={`doctor-exam-request-ok-${o.order_id}`}>Pedido enviado. O paciente recebeu aviso no app e por e-mail.</Text> : null}
               </View>
             ) : null}
-            {["agendado", "pago"].includes(o.status) ? <PrimaryButton testID={`doctor-done-${o.order_id}`} title="Consulta realizada: enviar laudo" loading={busy === o.order_id} onPress={() => done(o)} /> : null}
+            {["agendado", "pago"].includes(o.status) ? (
+              <View style={styles.signBox} testID={`doctor-sign-box-${o.order_id}`}>
+                <Text style={styles.label}>Laudo assinado digitalmente (CFM)</Text>
+                <Text style={styles.t}>1. Faça o laudo em PDF com seu nome, CRM/UF, data, CID e conclusão.{"\n"}2. Assine com seu certificado ICP-Brasil (VIDaaS, BirdID, token ou cartão).{"\n"}3. Envie aqui o PDF assinado. O app confere a assinatura antes de entregar ao paciente.</Text>
+                <Text style={styles.link} onPress={() => Linking.openURL("https://validar.iti.gov.br")} accessibilityRole="link" testID={`doctor-iti-${o.order_id}`}>Conferir assinatura no validador oficial (validar.iti.gov.br)</Text>
+                <PrimaryButton testID={`doctor-done-${o.order_id}`} title="Enviar laudo assinado (PDF)" loading={busy === o.order_id} onPress={() => { setSignErr(null); done(o); }} />
+                {signErr?.id === o.order_id ? <Text style={styles.err} testID={`doctor-sign-error-${o.order_id}`}>{signErr.text}</Text> : null}
+              </View>
+            ) : null}
+            {o.laudo_signer ? <Text style={[styles.t, { color: colors.success, fontWeight: "700" }]} testID={`doctor-signed-${o.order_id}`}>Laudo assinado digitalmente por {o.laudo_signer} (ICP-Brasil).</Text> : null}
             {o.status === "agendado" ? <PrimaryButton testID={`doctor-cancel-${o.order_id}`} title={confirmId === o.order_id ? "Toque de novo para confirmar o cancelamento" : "Não posso atender: cancelar consulta"} variant="outline" loading={busy === o.order_id} onPress={() => cancel(o)} /> : null}
           </View>
         ))}
@@ -136,5 +157,7 @@ const styles = StyleSheet.create({
   err: { color: colors.error, fontSize: fontSize.base, fontWeight: "700" },
   exam: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 52, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
   label: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
+  signBox: { gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.surfaceSecondary },
+  link: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary, textDecorationLine: "underline", paddingVertical: spacing.xs },
   input: { minHeight: 52, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surface },
 });

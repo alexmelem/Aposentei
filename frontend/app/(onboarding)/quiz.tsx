@@ -156,7 +156,7 @@ export default function Quiz() {
             <View style={styles.benefit}>
               <MaterialCommunityIcons name="star-circle" size={40} color={colors.onBrandPrimary} />
               <View style={{ flex: 1 }}>
-                <Text style={styles.benefitLabel}>O pedido que você deve fazer</Text>
+                <Text style={styles.benefitLabel}>{step.elegivel === false ? "Benefício analisado (ainda sem direito hoje)" : "O pedido que você deve fazer"}</Text>
                 <Text style={styles.benefitName} testID="quiz-benefit">{step.benefit_name}</Text>
               </View>
             </View>

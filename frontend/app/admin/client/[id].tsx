@@ -34,6 +34,7 @@ const ERR: Record<string, string> = {
 export default function AdminClient() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
+  const appCfg = useConfig();
   const [d, setD] = useState<any>(null);
   const retroPct = Number(d?.adhesion?.with_lawyer ? (d?.adhesion?.retro_pct ?? appCfg?.retro_pct ?? 20) : (appCfg?.retro_pct_self ?? 10));
   const [name, setName] = useState("");
@@ -52,7 +53,6 @@ export default function AdminClient() {
   const [retro, setRetro] = useState("");
   const [retroOk, setRetroOk] = useState(false);
   const retroValue = (() => { const t = retro.trim(); const n = Number(t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t); return Number.isFinite(n) ? n : 0; })();
-  const appCfg = useConfig();
   const billRetro = async () => {
     const v = retroValue;
     if (!v || v <= 0) return setMsg({ ok: false, text: "Digite o valor retroativo recebido pelo cliente." });

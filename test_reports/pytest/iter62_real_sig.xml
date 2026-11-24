@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="2" time="7.313" timestamp="2026-11-24T01:15:32.143342+00:00" hostname="agent-env-a93e9415-a055-45ac-bd5c-7591034523ec"><testcase classname="tests.test_laudo_real_signature_iter62.TestLaudoRealSignature" name="test_valid_selfsigned_icp_named_rejected" time="1.349" /><testcase classname="tests.test_laudo_real_signature_iter62.TestLaudoRealSignature" name="test_oversize_rejected_413" time="5.824"><failure message="assert 400 == 413&#10; +  where 400 = &lt;Response [400]&gt;.status_code">tests/test_laudo_real_signature_iter62.py:101: in test_oversize_rejected_413
+    assert r.status_code == 413
+E   assert 400 == 413
+E    +  where 400 = &lt;Response [400]&gt;.status_code</failure></testcase></testsuite></testsuites>

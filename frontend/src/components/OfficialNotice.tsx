@@ -54,8 +54,8 @@ export function OfficialNotice({ testID = "official-notice" }: { testID?: string
           O Aposentei! é um serviço privado de apoio administrativo e acessibilidade. <Text style={styles.b}>Não representa nenhum órgão do governo</Text> e não tem vínculo com o INSS. Quem decide os pedidos é o INSS.
         </Text>
         <OfficialLinks testID={`${testID}-links`} />
-        <Text style={styles.link} onPress={() => Linking.openURL(DISCLAIMER_URL)} accessibilityRole="link" testID={`${testID}-termo`}>Termo de Isenção de Vínculo com o Governo</Text>
-        <Text style={styles.link} onPress={() => router.push("/fontes")} accessibilityRole="link" testID={`${testID}-fontes`}>Ver aviso legal e todas as fontes oficiais</Text>
+        <Text style={[styles.link, styles.linkBlock]} onPress={() => Linking.openURL(DISCLAIMER_URL)} accessibilityRole="link" testID={`${testID}-termo`}>Termo de Isenção de Vínculo com o Governo</Text>
+        <Text style={[styles.link, styles.linkBlock]} onPress={() => router.push("/fontes")} accessibilityRole="link" testID={`${testID}-fontes`}>Ver aviso legal e todas as fontes oficiais</Text>
       </View>
     </View>
   );
@@ -69,4 +69,5 @@ const styles = StyleSheet.create({
   t: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22 },
   b: { fontWeight: "800", color: colors.onSurface },
   link: { color: colors.brandPrimary, fontWeight: "800", textDecorationLine: "underline" },
+  linkBlock: { paddingVertical: spacing.sm, minHeight: 44 },
 });

@@ -1,0 +1,40 @@
+{
+  "summary": "Tested the web build at /api/web with Playwright at 1366x800 and 390x844, and ran a pytest suite against the backend (12 of 13 tests pass). Admin panel (equipe login): all 12 tabs open without 'Algo deu errado' and with no page errors. Tabs: Tarefas, Reuniões, Clientes, CNIS, PPP, Assinaturas, Depoimentos, Financeiro, Estúdio IA, Advogados, Médicos, Ajustes. These screens also open: /admin/client/{id} for all 3 clients (scrolled to the bottom), /admin/client from Assinaturas, /admin/lawyer?id=, /admin/lawyer (new), /admin/lawyer-payouts, /admin/doctors, /admin/settings, /admin/settings?section=integracoes and /admin/leads. The client ReferenceError is FIXED. The MaterialDesignIcons font loads from /api/web/assets/vendor/... and icons show on tabs, Voltar buttons and cards. No assets/node_modules paths remain. JS and TTF files are served with Content-Encoding: gzip. Locally the files get Cache-Control max-age=31536000 immutable, but the preview ingress rewrites this to no-store (ingress behaviour, not app code). Doctor area: login opens /doctor. With a TEST_ order (agendado) inserted temporarily, the 'Laudo assinado digitalmente (CFM)' box shows the instructions, the validar.iti.gov.br link (opens the real site) and the 'Enviar laudo assinado (PDF)' button. Uploading an unsigned PDF from the UI returns 400 laudo_sem_assinatura and the friendly message appears. However, the message is rendered at the bottom of the list, out of view. Backend: unsigned PDF, non-PDF, empty file, bogus ByteRange, unknown order and missing auth are all rejected correctly. SECURITY GAP: a PDF signed with a forged self-signed certificate whose subject is 'O=ICP-Brasil', and whose PKCS#7 signature does not even cover the PDF bytes, was ACCEPTED (200, laudo_enviado).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/doctor/orders/{id}/done (_pdf_signature_info)", "issue": "The signature check is only a heuristic. 1) It never verifies the PKCS#7 signature cryptographically, so the signed digest is not compared with the ByteRange bytes. 2) The ICP-Brasil test is a substring search for 'ICP-Brasil' in subject/issuer, so a self-signed cert with O=ICP-Brasil passes. 3) It does not validate the chain to the ICP-Brasil root CAs. Reproduced: forged cert CN=TEST_FORJADO was accepted with 200 and the order moved to laudo_enviado, which then allows doctor payment. Reference: /app/backend/server.py:7133-7168", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/doctor/orders/{id}/done", "issue": "'intact' requires the last ByteRange to cover the whole file (c+d == len). Legitimately signed PDFs with incremental updates after signing are rejected as laudo_alterado: LTV/DSS added by VIDaaS/BirdID/Adobe, or a second signature. Expect false rejections with real ICP-Brasil signers. Reference: server.py:7167"},
+      {"endpoint": "POST /api/doctor/orders/{id}/done", "issue": "Hex parsing uses .rstrip('0') and then re-pads, which can corrupt DER that legitimately ends in 0x00. There is no maximum upload size (await file.read() with no limit). Reference: server.py:7151,7180"},
+      {"endpoint": "GET /api/web/* (preview)", "issue": "The app sets Cache-Control max-age=31536000 immutable (verified on localhost:8001), but the public preview URL returns 'no-store, no-cache' because the ingress rewrites it. Check this on the production deployment."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Doctor screen error text", "issue": "The SIGN_ERRORS message (e.g. 'Este PDF não tem assinatura digital...') is rendered after all order cards (doctor.tsx:127). When the upload fails, the doctor sees nothing near the button: the error was at y=928 with a viewport of 800 on desktop and was also off-screen on mobile. Render the error inside the order's sign box, or scroll to it.", "testID": "doctor-done-{order_id}", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_doctor_laudo_signature.py", "/app/test_reports/pytest/pytest_laudo.xml"],
+  "action_items": [
+    "HIGH: Harden _pdf_signature_info. Verify the CMS signature cryptographically: compare the messageDigest signed attribute with the SHA-256 of the ByteRange bytes, and verify the signer signature with the leaf public key. Validate the cert chain against the bundled ICP-Brasil root certificates (AC Raiz v5/v10 from iti.gov.br) instead of a 'ICP-Brasil' substring match. pyHanko (pyhanko + pyhanko-certvalidator) validates PAdES and also handles incremental updates/LTV correctly.",
+    "MEDIUM: Allow incremental updates after the last signature (DSS/LTV) or use pyHanko's modification analysis, otherwise genuine VIDaaS/BirdID PDFs may be rejected as laudo_alterado.",
+    "MEDIUM: In doctor.tsx, show the upload error inside or next to doctor-sign-box-{id} (per order) instead of at the bottom of the list.",
+    "LOW: Add a max file size to doctor_order_done (e.g. 15 MB)."
+  ],
+  "critical_code_review_comments": [
+    "server.py:7165 icp_brasil = 'ICP-Brasil' in names: trivially spoofable.",
+    "server.py:7151 hex decode via rstrip('0') can drop a real trailing 0x00 byte; prefer an ASN.1 length-aware parse (load DER and ignore trailing padding).",
+    "server.py:3054 cache logic is fine; index.html is no-cache, hashed assets are immutable."
+  ],
+  "updated_files": ["/app/backend/tests/test_doctor_laudo_signature.py (new test file only; no app code changed)"],
+  "success_rate": {"backend": "92% (12/13; the failure is the forged-signature security test)", "frontend": "95% (all admin tabs/screens, icons and doctor flow pass; only the error-message placement issue)"},
+  "seed_data_creation": "Temporarily inserted laudo_orders TEST_ord_ui01 and TEST_ord_* (user TEST_user_*) for the doctor tests; deleted by id after the tests, along with the documents/notifications created for the TEST_ user. One orphan object from the forged-PDF test (doc_f956386279cf) remains in object storage; its DB record was deleted. No real data changed. No Asaas charge or PIX button was clicked.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "The web build is a static export at /app/backend/webapp, served at /api/web (rebuild with /app/scripts/build_web.sh). The preview has no laudo orders for medico@aposentei.com (doctor_id dr_c51d8b2a49). To test the sign box, insert a TEST_ laudo_order with that doctor_id and status 'agendado', then delete it by id. pytest: test_self_signed_fake_icp_cert_is_accepted_SECURITY must return 400 once signature validation is hardened. Note: if that test still passes (200), the order moves to laudo_enviado and the fixture cleans it up.",
+  "rca_of_issue": "Forged signature accepted: _pdf_signature_info only parses the PKCS#7 certificates and checks string names and ByteRange coverage. It never runs signature or digest verification and never checks trust anchors. Repro: run pytest tests/test_doctor_laudo_signature.py::TestDoctorLaudo::test_self_signed_fake_icp_cert_is_accepted_SECURITY."
+}
