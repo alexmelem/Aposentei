@@ -5012,9 +5012,37 @@ async def _reminder_loop():
             await _deletion_once()
             await _contrib_reminders_once()
             await _daily_summary_once()
+            await _docs_reminders_once()
         except Exception as e:
             logger.error("reminder loop error: %s", e)
         await asyncio.sleep(300)
+
+
+async def _docs_reminders_once():
+    """Cliente que fez a análise ou contratou plano e ainda não enviou RG/CNH, CPF e comprovante: lembrete no app e por e-mail a cada 3 dias, até 5 vezes."""
+    now = now_utc()
+    uids = set(await db.adhesions.distinct("user_id")) | set(await db.triages.distinct("user_id", {"created_at": {"$gte": now - timedelta(days=60)}}))
+    q = {"user_id": {"$in": list(uids)}, "role": {"$nin": ["admin", "doctor"]}, "is_demo": {"$ne": True}, "deletion_requested_at": None,
+         "created_at": {"$lte": now - timedelta(days=1)}, "docs_reminder.count": {"$not": {"$gte": 5}},
+         "$or": [{"docs_reminder.last_at": {"$exists": False}}, {"docs_reminder.last_at": {"$lte": now - timedelta(days=3)}}]}
+    async for u in db.users.find(q, {"_id": 0, "user_id": 1, "name": 1, "email": 1, "docs_reminder": 1}).limit(200):
+        missing = await _personal_docs_missing(u["user_id"])
+        if not missing:
+            continue
+        n = int((u.get("docs_reminder") or {}).get("count") or 0)
+        r = await db.users.update_one({"user_id": u["user_id"], "docs_reminder.count": n} if n else {"user_id": u["user_id"], "docs_reminder.count": {"$exists": False}},
+                                      {"$set": {"docs_reminder.last_at": now, "docs_reminder.count": n + 1}})
+        if not r.modified_count:
+            continue
+        falta = ", ".join(missing)
+        body = f"Para preparar o seu pedido no INSS, ainda faltam: {falta}. É só tirar uma foto em Meus documentos."
+        await _notify(u["user_id"], "📄 Faltam seus documentos", body, "docs")
+        if u.get("email"):
+            with suppress(Exception):
+                await send_email(to=u["email"], subject="Aposentei! — faltam seus documentos para o pedido",
+                                 html=f"<div style='font-family:Arial,sans-serif;font-size:17px;color:#111318;padding:20px'><h2 style='color:#1F5FD6'>Faltam seus documentos</h2>"
+                                      f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Para preparar o seu pedido no INSS, ainda precisamos de: <b>{_esc(falta)}</b>.</p>"
+                                      "<p>Abra o app Aposentei! &gt; Meus documentos e tire uma foto de cada um. Leva menos de 2 minutos.</p><p>Equipe Aposentei!</p></div>")
 
 
 CONTRIB_TEXTS = [
