@@ -35,6 +35,16 @@ const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: "medicos", label: "Médicos", icon: "stethoscope" },
   { key: "ajustes", label: "Ajustes do app", icon: "cog" },
 ];
+// Abas agrupadas: menos botões no topo; cada grupo mostra suas sub-abas.
+const GROUPS: { key: string; label: string; icon: any; tabs: Tab[] }[] = [
+  { key: "tarefas", label: "Tarefas", icon: "clipboard-check-multiple", tabs: ["tarefas"] },
+  { key: "clientes", label: "Clientes", icon: "account-group", tabs: ["clientes", "pedidos", "assinaturas"] },
+  { key: "servicos", label: "Serviços", icon: "briefcase-check", tabs: ["cnis", "ppp", "depoimentos"] },
+  { key: "financeiro", label: "Financeiro", icon: "cash-multiple", tabs: ["financeiro"] },
+  { key: "equipe", label: "Equipe", icon: "account-tie", tabs: ["advogados", "medicos"] },
+  { key: "mais", label: "Mais", icon: "dots-horizontal-circle", tabs: ["estudio", "ajustes"] },
+];
+const groupOf = (t: Tab) => GROUPS.find((g) => g.tabs.includes(t)) || GROUPS[0];
 const STATUS: Record<string, { label: string; color: string }> = {
   aguardando_advogado: { label: "Aguardando advogado", color: colors.warning },
   confirmado: { label: "Confirmado", color: colors.success },
@@ -135,6 +145,13 @@ export default function AdminHome() {
             <Text style={styles.cardLine}>{item.name} · desde {item.at ? new Date(item.at).toLocaleDateString("pt-BR") : "-"}</Text>
             <Text style={styles.cardSub}>{item.detail}</Text>
           </Pressable>
+          {item.type === "followup" && item.wa ? (
+            <Pressable testID={`admin-task-wa-${index}`} style={styles.waBtn} accessibilityRole="button"
+              onPress={() => Linking.openURL(item.wa)}>
+              <MaterialCommunityIcons name="whatsapp" size={24} color={colors.surface} />
+              <Text style={styles.waText}>Enviar mensagem no WhatsApp</Text>
+            </Pressable>
+          ) : null}
           <Pressable testID={`admin-task-done-${index}`} onPress={() => finishTask(item.task_id)} style={styles.doneBtn} accessibilityRole="button">
             <MaterialCommunityIcons name="check-circle" size={22} color={colors.success} /><Text style={styles.doneBtnText}>Marcar como feita</Text>
           </Pressable>
@@ -234,27 +251,32 @@ export default function AdminHome() {
         <Pressable testID="admin-logout" onPress={signOut} style={styles.iconBtn}><MaterialCommunityIcons name="logout" size={26} color={colors.error} /></Pressable>
       </View>
       <View style={styles.tabsRow}>
-        {wide ? (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.xs }}>
-            {TABS.map((t) => (
-              <Pressable key={t.key} testID={`admin-tab-${t.key}`} onPress={() => selectTab(t.key)} style={[styles.chip, tab === t.key && styles.chipOn]}>
-                <MaterialCommunityIcons name={t.icon} size={18} color={tab === t.key ? colors.onBrandPrimary : colors.onSurface} />
-                <Text style={[styles.chipText, tab === t.key && { color: colors.onBrandPrimary }]}>{t.label}</Text>
-                {t.key === "financeiro" && late ? <View style={styles.badge} testID="admin-late-badge"><Text style={styles.badgeText}>{late}</Text></View> : null}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm, paddingHorizontal: spacing.md, alignItems: "center", flexGrow: wide ? 1 : 0 }}>
+          {GROUPS.map((g) => {
+            const on = groupOf(tab).key === g.key;
+            return (
+              <Pressable key={g.key} testID={`admin-group-${g.key}`} onPress={() => selectTab(on ? tab : g.tabs[0])} style={[styles.chip, on && styles.chipOn]}>
+                <MaterialCommunityIcons name={g.icon} size={18} color={on ? colors.onBrandPrimary : colors.onSurface} />
+                <Text style={[styles.chipText, on && { color: colors.onBrandPrimary }]}>{g.label}</Text>
+                {g.key === "financeiro" && late ? <View style={styles.badge} testID="admin-late-badge"><Text style={styles.badgeText}>{late}</Text></View> : null}
               </Pressable>
-            ))}
-          </View>
-        ) : (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm, paddingHorizontal: spacing.md, alignItems: "center" }}>
-          {TABS.map((t) => (
-            <Pressable key={t.key} testID={`admin-tab-${t.key}`} onPress={() => selectTab(t.key)} style={[styles.chip, tab === t.key && styles.chipOn]}>
-              <MaterialCommunityIcons name={t.icon} size={18} color={tab === t.key ? colors.onBrandPrimary : colors.onSurface} />
-              <Text style={[styles.chipText, tab === t.key && { color: colors.onBrandPrimary }]}>{t.label}</Text>
-              {t.key === "financeiro" && late ? <View style={styles.badge} testID="admin-late-badge"><Text style={styles.badgeText}>{late}</Text></View> : null}
-            </Pressable>
-          ))}
+            );
+          })}
         </ScrollView>
-        )}
+        {groupOf(tab).tabs.length > 1 ? (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: spacing.xs, alignItems: "center" }}>
+            {groupOf(tab).tabs.map((k) => {
+              const t = TABS.find((x) => x.key === k)!;
+              const on = tab === k;
+              return (
+                <Pressable key={k} testID={`admin-tab-${k}`} onPress={() => selectTab(k)} style={[styles.subChip, on && styles.subChipOn]}>
+                  <MaterialCommunityIcons name={t.icon} size={16} color={on ? colors.brandPrimary : colors.muted} />
+                  <Text style={[styles.subChipText, on && { color: colors.brandPrimary }]}>{t.label}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        ) : null}
       </View>
       {late && tab !== "financeiro" ? (
         <Pressable testID="admin-late-banner" style={styles.lateBanner} onPress={() => selectTab("financeiro")}>
@@ -347,6 +369,9 @@ function Item({ icon, label, onPress, testID }: { icon: any; label: string; onPr
 }
 
 const styles = StyleSheet.create({
+  subChip: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: spacing.md, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  subChipOn: { borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
+  subChipText: { fontSize: fontSize.sm, fontWeight: "700", color: colors.muted },
   waBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, minHeight: 48, borderRadius: radius.md, backgroundColor: colors.success, marginTop: spacing.xs },
   waText: { color: colors.surface, fontSize: fontSize.base, fontWeight: "800" },
   doneBtn: { flexDirection: "row", gap: 6, alignItems: "center", minHeight: 44, alignSelf: "flex-start" },

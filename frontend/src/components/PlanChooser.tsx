@@ -4,6 +4,7 @@ import { useRouter } from "expo-router";
 import Animated, { FadeIn } from "react-native-reanimated";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { PlanQuestions } from "./PlanQuestions";
 import { api } from "@/src/utils/api";
 import { plans, useConfig } from "@/src/utils/config";
 import { NoPayBubble } from "./NoPayBubble";
@@ -101,6 +102,7 @@ export function PaidPlans({ maternity = false }: { maternity?: boolean }) {
           </View>
         );
       })}
+      <PlanQuestions testID="plans-questions" />
     </View>
   );
 }
@@ -133,6 +135,7 @@ export function PlanChooser({ title = "Como você quer seguir?" }: { title?: str
         </View>
         <MaterialCommunityIcons name="chevron-right" size={30} color={colors.onAccent} />
       </Pressable>
+      <PlanQuestions testID="chooser-questions" />
     </View>
   );
 }
@@ -148,13 +151,13 @@ function Check({ on, onPress, text, testID }: { on: boolean; onPress: () => void
 
 const styles = StyleSheet.create({
   wrap: { gap: spacing.md },
-  bubble: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.md, minHeight: 96, borderRadius: 24, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.surface },
-  bubbleHot: { backgroundColor: colors.accent, borderColor: colors.onAccent, borderWidth: 3, shadowColor: colors.onAccent, shadowOffset: { width: -4, height: 4 }, shadowOpacity: 1, shadowRadius: 0, elevation: 4 },
+  bubble: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.md, minHeight: 88, borderRadius: 20, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  bubbleHot: { backgroundColor: colors.accent, borderColor: colors.accent, borderWidth: 1 },
   bTitle: { fontSize: fontSize.base, fontWeight: "900", color: colors.onSurface },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
-  card: { borderRadius: radius.md, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.surface, overflow: "hidden" },
+  card: { borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, overflow: "hidden" },
   cardStrong: { borderColor: colors.brandPrimary },
-  cardOpen: { borderColor: colors.brandPrimary, borderWidth: 3 },
+  cardOpen: { borderColor: colors.brandPrimary, borderWidth: 2 },
   head: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.md, minHeight: 88 },
   icon: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.brandTertiary, alignItems: "center", justifyContent: "center" },
   body: { flex: 1, gap: 2 },

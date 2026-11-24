@@ -31,9 +31,7 @@ export default function Plans() {
         <PaidPlans maternity={maternity} />
         {!maternity ? <PlanCompare /> : null}
         {!maternity && !fixed ? <InstallmentSimulator /> : null}
-        <PrimaryButton testID="plans-doubts" title="Tirar dúvidas sobre a contratação" variant="outline" onPress={() => router.push({ pathname: "/help", params: { purpose: "duvidas" } })}
-          icon={<MaterialCommunityIcons name="account-question" size={26} color={colors.brandPrimary} />} />
-        <Text style={styles.lead}>Converse por vídeo com a nossa equipe, sem compromisso.</Text>
+
       </ScrollView>
       </KeyboardAvoidingView>
     </View>

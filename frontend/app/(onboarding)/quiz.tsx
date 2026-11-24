@@ -59,6 +59,7 @@ export default function Quiz() {
   const [noLaudo, setNoLaudo] = useState(false);
   const [noCnis, setNoCnis] = useState(false);
   const cnisPrice = Number(useConfig()?.price_cnis_support ?? 100).toFixed(2).replace(".", ",");
+  const guiaPrice = Number(useConfig()?.price_guia_support ?? 50).toFixed(2).replace(".", ",");
   const router = useRouter();
   const isLaudo = step?.tipo === "foto" && (step.documento === "laudo" || /laudo|atestado/i.test(step.texto));
   const isCnis = step?.tipo === "foto" && !isLaudo && (step.documento === "cnis" || /cnis/i.test(step.texto));
@@ -261,6 +262,8 @@ export default function Quiz() {
                   icon={<MaterialCommunityIcons name="open-in-new" size={26} color={colors.brandPrimary} />} />
                 <PrimaryButton testID="quiz-contribuicao-send" title="Já paguei: enviar o comprovante" variant="secondary" onPress={() => router.push({ pathname: "/documents", params: { kind: "guia_inss" } })}
                   icon={<MaterialCommunityIcons name="upload" size={26} color={colors.onBrandSecondary} />} />
+                <PrimaryButton testID="quiz-contribuicao-team" title={`Quero que a equipe gere a guia (R$ ${guiaPrice})`} variant="outline" onPress={() => router.push("/guia")}
+                  icon={<MaterialCommunityIcons name="account-tie" size={26} color={colors.brandPrimary} />} />
                 <Text style={styles.small}>Na dúvida, a nossa equipe ajuda a gerar a guia certa.</Text>
               </View>
             ) : null}
@@ -322,21 +325,21 @@ const styles = StyleSheet.create({
   help: { fontSize: fontSize.lg, color: colors.muted, lineHeight: 30 },
   bigBtn: { minHeight: 88, borderRadius: radius.lg, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm },
   bigText: { color: colors.onBrandPrimary, fontSize: fontSize.xl, fontWeight: "800" },
-  smallBtn: { minHeight: 56, alignItems: "center", justifyContent: "center", borderRadius: radius.md, borderWidth: 2, borderColor: colors.border },
+  smallBtn: { minHeight: 56, alignItems: "center", justifyContent: "center", borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
   smallText: { fontSize: fontSize.lg, fontWeight: "700", color: colors.onSurface },
   photoHead: { flexDirection: "row", gap: spacing.md, alignItems: "center" },
-  noLaudo: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
+  noLaudo: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surfaceSecondary },
   noLaudoH: { flex: 1, fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   noLaudoT: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
   input: { minHeight: 56, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: fontSize.lg, color: colors.onSurface, backgroundColor: colors.surface },
   atrTotal: { fontSize: fontSize.xxl, fontWeight: "800", color: colors.brandPrimary },
   small: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22 },
-  legalIdeal: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 3, borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
-  defItem: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 72, padding: spacing.md, borderRadius: radius.lg, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.surface },
+  legalIdeal: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
+  defItem: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 72, padding: spacing.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   defItemOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
   defTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   defDesc: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22 },
-  perm: { padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.warning, gap: spacing.sm },
+  perm: { padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.warning, gap: spacing.sm },
   permText: { fontSize: fontSize.base, color: colors.onSurface },
   benefit: { flexDirection: "row", gap: spacing.md, alignItems: "center", backgroundColor: colors.brandPrimary, padding: spacing.lg, borderRadius: radius.lg },
   benefitLabel: { color: colors.brandTertiary, fontSize: fontSize.sm, fontWeight: "600" },
@@ -348,7 +351,7 @@ const styles = StyleSheet.create({
   rowText: { flex: 1, fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
   note: { fontSize: fontSize.sm, color: colors.muted, textAlign: "center" },
   err: { color: colors.error, fontSize: fontSize.base, fontWeight: "600", textAlign: "center" },
-  govCard: { padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, gap: spacing.sm },
-  pending: { flexDirection: "row", gap: spacing.sm, alignItems: "center", padding: spacing.md, minHeight: 56, borderRadius: radius.md, borderWidth: 2, borderColor: colors.warning },
+  govCard: { padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surfaceSecondary, gap: spacing.sm },
+  pending: { flexDirection: "row", gap: spacing.sm, alignItems: "center", padding: spacing.md, minHeight: 56, borderRadius: radius.md, borderWidth: 1, borderColor: colors.warning },
   legal: { padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.brandTertiary, gap: spacing.sm },
 });

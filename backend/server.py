@@ -1,3 +1,4 @@
+from urllib.parse import quote
 import asyncio
 import hmac as _hmac
 import hashlib as _hashlib
@@ -176,6 +177,7 @@ class SignupIn(BaseModel):
     email: EmailStr
     password: str = Field(min_length=6)
     name: str
+    phone: str
     source: Optional[str] = None
     referral_code: Optional[str] = None
 
@@ -419,8 +421,34 @@ async def health():
 
 
 # ---------------------------------------------------------------- Auth
+def _clean_phone(v: Optional[str]) -> Optional[str]:
+    """Telefone brasileiro com DDD (10 ou 11 dígitos); aceita +55 na frente."""
+    d = re.sub(r"\D", "", v or "")
+    if len(d) in (12, 13) and d.startswith("55"):
+        d = d[2:]
+    return d if len(d) in (10, 11) and d[0] != "0" else None
+
+
+class PhoneIn(BaseModel):
+    phone: str
+
+
+@api.put("/auth/me/phone", response_model=UserOut)
+async def set_my_phone(body: PhoneIn, user=Depends(get_user)):
+    phone = _clean_phone(body.phone)
+    if not phone:
+        raise HTTPException(status_code=400, detail="telefone_invalido")
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"phone": phone, "whatsapp": user.get("whatsapp") or phone}})
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    u["contact_complete"] = _contact_complete(u)
+    return UserOut(**u)
+
+
 @api.post("/auth/signup", response_model=AuthOut)
 async def signup(body: SignupIn):
+    phone = _clean_phone(body.phone)
+    if not phone:
+        raise HTTPException(status_code=400, detail="telefone_invalido")
     existing = await db.users.find_one({"email": body.email.lower()}, {"_id": 0})
     if existing:
         raise HTTPException(status_code=409, detail="email_already_exists")
@@ -429,6 +457,8 @@ async def signup(body: SignupIn):
         "user_id": user_id,
         "email": body.email.lower(),
         "name": body.name.strip(),
+        "phone": phone,
+        "whatsapp": phone,
         "picture": None,
         "provider": "email",
         "password_hash": hash_password(body.password),
@@ -1760,9 +1790,21 @@ async def integrations_health(admin=Depends(require_admin)):
             creds = _google_creds(g["refresh_token"])
             from google.auth.transport.requests import Request as GReq
             await run_in_threadpool(creds.refresh, GReq())
-            return True, "Conectado — consultas e reuniões entram na agenda"
         except Exception as e:
             return False, f"Conexão expirou ou foi revogada — toque em Reconectar Google ({str(e)[:60]})"
+        try:  # chamada real à agenda: detecta a API do Google Calendar desligada no projeto
+            from googleapiclient.discovery import build as _gbuild
+            def _probe():
+                t0 = datetime.now(timezone.utc)
+                _gbuild("calendar", "v3", credentials=creds, cache_discovery=False).freebusy().query(body={
+                    "timeMin": t0.isoformat(), "timeMax": (t0 + timedelta(hours=1)).isoformat(), "items": [{"id": "primary"}]}).execute()
+            await run_in_threadpool(_probe)
+            return True, "Conectado — consultas e reuniões entram na agenda"
+        except Exception as e:
+            raw = str(e) + str(getattr(e, "content", b"") or b"")
+            if "accessNotConfigured" in raw or "has not been used" in raw or "SERVICE_DISABLED" in raw:
+                return False, "Ative a \"Google Calendar API\" no Google Cloud (APIs e serviços > Biblioteca)"
+            return False, f"Erro ao acessar a agenda ({str(e)[:80]})"
 
     async def drive():
         mode, root = await _drive_mode()
@@ -2525,6 +2567,7 @@ async def asaas_webhook(req: Request):
                 await _payout_on_paid(b["user_id"], row)
         if ev.get("event") in ("PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"):
             await _cnis_mark_paid(p["id"])
+            await _guia_mark_paid(p["id"])
             await _ppp_mark_paid(p["id"])
             await _laudo_mark_paid(p["id"])
             asyncio.create_task(_nf_issue(p["id"], p.get("description") or "Serviço Aposentei!", float(p.get("value") or 0)))
@@ -2997,6 +3040,7 @@ DEFAULT_CONFIG = {
     "card_max_installments": 3,
     "card_interest_pct": 2.99,  # juros ao mês repassados no cartão parcelado (2x ou 3x)
     "price_cnis_support": 100,
+    "price_guia_support": 50,  # equipe gera a guia do INSS (GPS) e envia pelo app
     "price_ppp_analysis": 300,  # análise do PPP com parecer
     "retro_pct": 20,
     "retro_pct_self": 10,  # Apoio do App: % sobre o valor retroativo recebido (vale para todos os clientes do plano)
@@ -3415,7 +3459,7 @@ async def admin_update_config(body: dict, admin=Depends(require_admin)):
         allowed["notify_email"] = str(allowed["notify_email"] or "").strip().lower()
         if allowed["notify_email"] and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", allowed["notify_email"]):
             raise HTTPException(status_code=400, detail="email_invalido")
-    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("card_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60), ("card_max_installments", 1, 3), ("card_interest_pct", 0, 20), ("price_cnis_support", 5, 100_000), ("price_ppp_analysis", 5, 100_000), ("retro_pct", 0, 30), ("retro_pct_self", 0, 30), ("referral_bonus", 0, 10_000), ("nf_iss_pct", 0, 10)):
+    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("card_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60), ("card_max_installments", 1, 3), ("card_interest_pct", 0, 20), ("price_cnis_support", 5, 100_000), ("price_guia_support", 5, 100_000), ("price_ppp_analysis", 5, 100_000), ("retro_pct", 0, 30), ("retro_pct_self", 0, 30), ("referral_bonus", 0, 10_000), ("nf_iss_pct", 0, 10)):
         if k in allowed:
             try:
                 allowed[k] = round(float(str(allowed[k]).replace(",", ".")), 2) if k not in ("installments", "card_max_installments") else int(allowed[k])
@@ -3527,6 +3571,7 @@ async def admin_client_detail(user_id: str, admin=Depends(require_admin)):
             "debit": debit, "debit_statuses": DEBIT_STATUS,
             "rescission": await db.rescissions.find_one({"user_id": user_id}, {"_id": 0}),
             "cnis_support": await db.cnis_support.find_one({"user_id": user_id, "status": {"$ne": "cancelado"}}, {"_id": 0}, sort=[("created_at", DESCENDING)]),
+            "guia_support": await db.guia_support.find_one({"user_id": user_id, "status": {"$ne": "cancelado"}}, {"_id": 0}, sort=[("created_at", DESCENDING)]),
             "ppp": [_ppp_out(o, True) for o in await db.ppp_analyses.find({"user_id": user_id, "status": {"$ne": "cancelado"}}, {"_id": 0}).sort("created_at", DESCENDING).to_list(10)],
             "doc_requests": [await _doc_request_state(r) for r in await db.doc_requests.find({"user_id": user_id}, {"_id": 0}).sort("created_at", DESCENDING).to_list(10)],
             "retirement": await db.retirement_alerts.find_one({"user_id": user_id}, {"_id": 0}),
@@ -4450,10 +4495,40 @@ async def _check_selfie(user_id: str, img: bytes, mime: str) -> dict:
         return {}
 
 
+async def _personal_docs_missing(user_id: str) -> list:
+    """RG ou CNH, CPF e comprovante de endereço precisam estar enviados antes de liberar contrato, declarações e formulários."""
+    kinds = set()
+    async for d in db.documents.find({"user_id": user_id, "generated": {"$ne": True}}, {"_id": 0, "kind": 1, "detected_type": 1}):
+        kinds.update({(d.get("kind") or "").lower(), (d.get("detected_type") or "").lower()})
+    has_id = bool(kinds & {"rg", "cnh"})
+    missing = []
+    if not has_id:
+        missing.append("RG ou CNH")
+    if not (kinds & {"cpf", "cnh"}):
+        missing.append("CPF")
+    if not (kinds & {"comprovante", "comprovante_residencia"}):
+        missing.append("Comprovante de endereço")
+    return missing
+
+
+async def _require_personal_docs(user_id: str):
+    missing = await _personal_docs_missing(user_id)
+    if missing:
+        raise HTTPException(status_code=400, detail="documentos_pessoais:" + ", ".join(missing))
+
+
+@api.get("/personal-docs/status")
+async def personal_docs_status(user=Depends(get_user)):
+    missing = await _personal_docs_missing(user["user_id"])
+    return {"ok": not missing, "missing": missing}
+
+
 @api.get("/legal-docs/status")
 async def legal_docs_status(user=Depends(get_user)):
-    docs = await db.documents.find({"user_id": user["user_id"], "kind": {"$in": list(SIGN_KINDS)}, "generated": True}, {"_id": 0}).to_list(20)
+    missing = await _personal_docs_missing(user["user_id"])
+    docs = [] if missing else await db.documents.find({"user_id": user["user_id"], "kind": {"$in": list(SIGN_KINDS)}, "generated": True}, {"_id": 0}).to_list(20)
     return {
+        "blocked_missing": missing,
         "documents": sorted([{k: d.get(k) for k in ("doc_id", "kind", "filename", "signed", "signed_at", "autentique_link", "autentique_status")} for d in docs], key=lambda d: SIGN_KINDS.index(d["kind"]) if d["kind"] in SIGN_KINDS else 9),
         "autentique_available": bool(os.environ.get("AUTENTIQUE_API_TOKEN")),
     }
@@ -4461,6 +4536,7 @@ async def legal_docs_status(user=Depends(get_user)):
 
 @api.post("/legal-docs/sign")
 async def sign_legal_docs(req: Request, selfie: UploadFile = File(...), full_name: str = Form(...), consent: str = Form("false"), user=Depends(get_user)):
+    await _require_personal_docs(user["user_id"])
     if consent.lower() not in ("true", "1", "sim"):
         raise HTTPException(status_code=400, detail="consentimento_obrigatorio")
     if len(full_name.strip()) < 5:
@@ -4528,6 +4604,7 @@ mutation Create($document: DocumentInput!, $signers: [SignerInput!]!, $file: Upl
 
 @api.post("/legal-docs/autentique")
 async def send_to_autentique(user=Depends(get_user)):
+    await _require_personal_docs(user["user_id"])
     token = os.environ.get("AUTENTIQUE_API_TOKEN")
     if not token:
         raise HTTPException(status_code=503, detail="autentique_not_configured")
@@ -5464,7 +5541,93 @@ async def cnis_support(req: Request, user=Depends(get_user)):
     return doc
 
 
-TASK_LABELS = {"denuncia": "Analisar denúncia no chat", "exclusao": "Concluir exclusão de conta pedida pelo cliente (prazo de 7 dias)", "protocolo": "Protocolar o pedido no INSS", "cnis": "Emitir o CNIS no Meu INSS e anexar", "rescisao": "Cancelar/desistir do pedido no INSS (rescisão)",
+# ---------------------------------------------------------------- Guia do INSS gerada pela equipe (R$ 50)
+class GuiaSupportIn(BaseModel):
+    cpf: Optional[str] = None
+
+
+async def _guia_mark_paid(payment_id: str):
+    g = await db.guia_support.find_one_and_update({"asaas_payment_id": payment_id, "status": "aguardando_pagamento"}, {"$set": {"status": "pago", "paid_at": now_utc()}})
+    if g:
+        await _notify(g["user_id"], "💛 Pagamento da guia recebido", "Obrigado! Nossa equipe vai gerar a sua guia do INSS e colocar aqui no app.", "billing")
+        _notify_admin_bg("Gerar guia do INSS (paga)", [f"Cliente: {g.get('name') or '-'}", "Gerar a guia como segurada facultativa e anexar na ficha da cliente."])
+
+
+@api.get("/guia/support")
+async def guia_support_status(user=Depends(get_user)):
+    g = await db.guia_support.find_one({"user_id": user["user_id"], "status": {"$ne": "cancelado"}}, {"_id": 0}, sort=[("created_at", DESCENDING)])
+    if g and g["status"] == "aguardando_pagamento" and _asaas_on():
+        with suppress(Exception):
+            p = await _asaas("GET", f"/payments/{g['asaas_payment_id']}")
+            if p.get("status") in PAID_STATUSES:
+                await _guia_mark_paid(g["asaas_payment_id"])
+                g["status"] = "pago"
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "cpf": 1})
+    return {"support": g, "has_cpf": bool((u or {}).get("cpf"))}
+
+
+@api.post("/guia/support")
+async def guia_support(body: GuiaSupportIn, user=Depends(get_user)):
+    """Cliente prefere que a equipe gere a guia do INSS: cobrança de R$ 50 (boleto, cartão ou PIX)."""
+    prev = await db.guia_support.find_one({"user_id": user["user_id"], "status": {"$in": ["aguardando_pagamento", "pago"]}}, {"_id": 0})
+    if prev:
+        return prev
+    if not _asaas_on():
+        raise HTTPException(status_code=400, detail="pagamento_indisponivel")
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    if not u.get("cpf"):
+        digits = re.sub(r"\D", "", body.cpf or "")
+        if len(digits) != 11:
+            raise HTTPException(status_code=400, detail="cpf_obrigatorio")
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"cpf": digits}})
+        u["cpf"] = digits
+    value = float((await _get_config()).get("price_guia_support") or 50)
+    cust = await _asaas_customer(u)
+    p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "UNDEFINED", "value": value, "dueDate": (datetime.now(TZ).date() + timedelta(days=2)).isoformat(),
+                                           "description": "Aposentei! — Guia do INSS gerada pela equipe", "externalReference": user["user_id"]})
+    doc = {"user_id": user["user_id"], "name": u.get("name"), "asaas_payment_id": p["id"], "value": value, "invoice_url": p.get("invoiceUrl"), "status": "aguardando_pagamento", "created_at": now_utc()}
+    await db.guia_support.insert_one(dict(doc))
+    await _notify(user["user_id"], "Pedido da guia do INSS", "Assim que o pagamento for confirmado, nossa equipe gera a sua guia do INSS e coloca aqui no app.", "billing")
+    doc.pop("_id", None)
+    return doc
+
+
+@api.post("/admin/clients/{user_id}/guia")
+async def admin_attach_guia(user_id: str, file: UploadFile = File(...), admin=Depends(require_admin)):
+    """Equipe anexa a guia do INSS gerada (PDF ou imagem); a cliente é avisada para pagar antes do parto."""
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    if not u:
+        raise HTTPException(status_code=404, detail="not_found")
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="empty_file")
+    if len(data) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="arquivo_grande")
+    if data.startswith(b"%PDF"):
+        ext, ctype = "pdf", "application/pdf"
+    elif data[:3] == b"\xff\xd8\xff":
+        ext, ctype = "jpg", "image/jpeg"
+    elif data[:8] == b"\x89PNG\r\n\x1a\n":
+        ext, ctype = "png", "image/png"
+    else:
+        raise HTTPException(status_code=400, detail="formato_invalido")
+    doc_id = f"doc_{uuid.uuid4().hex[:12]}"
+    result = await run_in_threadpool(_put_object_sync, f"{APP_NAME}/uploads/{user_id}/{doc_id}.{ext}", data, ctype)
+    doc = {"doc_id": doc_id, "user_id": user_id, "kind": "outros", "filename": file.filename or f"guia_inss.{ext}", "storage_path": result["path"], "size": len(data),
+           "content_type": ctype, "created_at": now_utc(), "analysis": "Guia do INSS para pagar (gerada pela equipe Aposentei!). Pague antes do bebê nascer e depois envie o comprovante.",
+           "detected_type": "guia_para_pagar", "uploaded_by": admin["email"]}
+    await db.documents.insert_one(dict(doc))
+    asyncio.create_task(_drive_save_document(u, dict(doc), data))
+    await db.guia_support.update_one({"user_id": user_id, "status": "pago"}, {"$set": {"status": "guia_anexada", "doc_id": doc_id, "attached_at": now_utc()}})
+    body = "Sua guia do INSS está pronta em Meus documentos. Pague antes do bebê nascer (até o vencimento) e depois envie a foto do comprovante no app."
+    await _notify(user_id, "🧾 Sua guia do INSS chegou", body, "contrib")
+    if u.get("email"):
+        with suppress(Exception):
+            await send_email(to=u["email"], subject="Sua guia do INSS está pronta no Aposentei!", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Equipe Aposentei!</p>")
+    return {"doc_id": doc_id}
+
+
+TASK_LABELS = {"denuncia": "Analisar denúncia no chat", "exclusao": "Concluir exclusão de conta pedida pelo cliente (prazo de 7 dias)", "protocolo": "Protocolar o pedido no INSS", "cnis": "Emitir o CNIS no Meu INSS e anexar", "guia": "Gerar a guia do INSS e enviar à cliente", "followup": "Chamar no WhatsApp: dúvidas e acompanhamento personalizado", "rescisao": "Cancelar/desistir do pedido no INSS (rescisão)",
                "reuniao": "Confirmar advogado da reunião", "debito": "Cadastrar desconto automático na PrevSempre",
                "ppp": "Revisar e liberar o parecer do PPP", "docs_pedidos": "Analisar documentos pedidos pelo advogado (PPP/contratos)",
                "denuncia_ia": "Analisar resposta denunciada pelo cliente"}
@@ -5489,6 +5652,30 @@ async def admin_tasks(admin=Depends(require_admin)):
         st = await _doc_request_state(r)
         if st["complete"]:
             out.append({"task_id": f"docs_pedidos:{r['request_id']}", "type": "docs_pedidos", "user_id": r["user_id"], "at": r["created_at"], "detail": "Cliente enviou: " + ", ".join(i["label"] for i in st["items"])})
+    # Acompanhamento: fez a análise há mais de 1 dia (até 30 dias), não contratou plano e tem telefone -> equipe chama no WhatsApp com um toque.
+    adh_users = set(await db.adhesions.distinct("user_id"))
+    latest = {}
+    async for tr in db.triages.find({"created_at": {"$gte": now_utc() - timedelta(days=30)}}, {"_id": 0, "user_id": 1, "created_at": 1, "recommended_benefit": 1}).sort("created_at", DESCENDING).limit(3000):
+        latest.setdefault(tr["user_id"], tr)  # só a análise mais recente de cada cliente
+    cutoff = now_utc() - timedelta(days=1)
+    cand = {u: t for u, t in latest.items() if u not in adh_users and t["created_at"].replace(tzinfo=timezone.utc) <= cutoff}
+    fus = {u["user_id"]: u for u in await db.users.find({"user_id": {"$in": list(cand)}, "role": {"$nin": ["admin", "doctor"]}, "is_demo": {"$ne": True}, "deletion_requested_at": None},
+                                                         {"_id": 0, "user_id": 1, "name": 1, "phone": 1, "whatsapp": 1}).to_list(3000)}
+    for uid, tr in cand.items():
+        fu = fus.get(uid)
+        ph = _clean_phone((fu or {}).get("whatsapp") or (fu or {}).get("phone"))
+        if not ph:
+            continue
+        bname = BENEFIT_INFO.get(tr.get("recommended_benefit") or "", "") or "o seu benefício"
+        first = ((fu.get("name") or "").split() or [""])[0]
+        msg = (f"Olá, {first}! Aqui é da equipe Aposentei! Vimos que você fez a análise para {bname}. Ficou alguma dúvida? "
+               "Temos o acompanhamento personalizado: cuidamos de todo o pedido no INSS por você, conferimos os documentos para evitar negativa, "
+               "acompanhamos cada etapa e avisamos de exigências e perícias. No Apoio Jurídico, um advogado cuida do recurso e da Justiça, se preciso. "
+               "E você só paga se o benefício for concedido. Quer que eu explique como funciona?")
+        out.append({"task_id": f"followup:{uid}", "type": "followup", "user_id": uid, "at": tr["created_at"], "detail": f"Fez a análise ({bname}) e não contratou plano.",
+                    "wa": f"https://wa.me/55{ph}?text={quote(msg)}"})
+    async for g in db.guia_support.find({"status": "pago"}, {"_id": 0}):
+        out.append({"task_id": f"guia:{g['asaas_payment_id']}", "type": "guia", "user_id": g["user_id"], "at": g.get("paid_at") or g.get("created_at"), "detail": f"Pago {_brl(float(g.get('value') or 0))} — gerar a guia do INSS (facultativa) e anexar na ficha"})
     async for c in db.cnis_support.find({"status": "pago"}, {"_id": 0}):
         out.append({"task_id": f"cnis:{c['asaas_payment_id']}", "type": "cnis", "user_id": c["user_id"], "at": c.get("paid_at") or c.get("created_at"), "detail": f"Pago {_brl(float(c.get('value') or 0))}"})
     async for r in db.rescissions.find({}, {"_id": 0}):
@@ -6053,7 +6240,7 @@ async def support_chat(body: SupportIn, user=Depends(get_user)):
     return {"user": {k: v for k, v in mine.items() if k != "user_id"}, "reply": {k: v for k, v in bot.items() if k != "user_id"}}
 
 
-USER_COLLECTIONS = ("chat_reports", "ai_reports", "ppp_analyses", "doc_requests", "chat_blocks", "rescissions", "cnis_support", "retirement_alerts", "documents", "user_sessions", "chat_messages", "debit_auth", "adhesions", "cases", "triages", "billing_locks", "quizzes",
+USER_COLLECTIONS = ("chat_reports", "ai_reports", "ppp_analyses", "doc_requests", "chat_blocks", "rescissions", "cnis_support", "guia_support", "retirement_alerts", "documents", "user_sessions", "chat_messages", "debit_auth", "adhesions", "cases", "triages", "billing_locks", "quizzes",
                     "billings", "notifications", "support_messages", "gov_credentials", "appointments", "testimonials")
 
 
@@ -6670,12 +6857,13 @@ async def get_declarations(user=Depends(get_user)):
     u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "declarations": 1})
     d = (u or {}).get("declarations") or {}
     needed = _decl_needed(b)
-    return {"benefit": b, "benefit_name": BENEFIT_INFO.get(b, ""), "needed": needed, "answers": d, "complete": all(k in d for k in needed)}
+    return {"blocked_missing": await _personal_docs_missing(user["user_id"]), "benefit": b, "benefit_name": BENEFIT_INFO.get(b, ""), "needed": needed, "answers": d, "complete": all(k in d for k in needed)}
 
 
 @api.post("/declarations")
 async def save_declarations(body: DeclarationsIn, user=Depends(get_user)):
     """Guarda as respostas e emite as declarações exigidas para o pedido; o cliente assina em seguida."""
+    await _require_personal_docs(user["user_id"])
     needed = _decl_needed(await _user_benefit(user["user_id"]))
     data = body.model_dump(exclude_none=True)
     missing = [k for k in needed if k not in data]
@@ -7591,7 +7779,7 @@ async def _seed_demo():
         return
     now = now_utc()
     await db.users.update_one({"email": email}, {
-        "$set": {"password_hash": hash_password(password), "role": "user", "is_demo": True},
+        "$set": {"password_hash": hash_password(password), "role": "user", "is_demo": True, "phone": "11999990000"},
         "$unset": {"deletion_requested_at": ""},
         "$setOnInsert": {"user_id": "user_demo_revisao", "email": email, "name": "Cliente Demonstração", "picture": None, "provider": "email", "source": "demo",
                          "cpf": "52998224725", "whatsapp": "11999990000", "cep": "01310100", "logradouro": "Avenida Paulista", "numero": "1000",
@@ -7668,6 +7856,7 @@ INDEXES: dict[str, list[IndexModel]] = {
     "ppp_analyses": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_date"), IndexModel([("status", ASCENDING)], name="status")],
     "doc_requests": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_date")],
     "cnis_support": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_date"), IndexModel([("status", ASCENDING)], name="status")],
+    "guia_support": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_date"), IndexModel([("status", ASCENDING)], name="status")],
     "support_messages": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_date")],
     "ai_reports": [IndexModel([("created_at", DESCENDING)], name="date")],
     "audit_log": [IndexModel([("created_at", DESCENDING)], name="date")],

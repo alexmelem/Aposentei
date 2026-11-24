@@ -1,0 +1,51 @@
+{
+  "summary": "Iteration 65: tested WhatsApp follow-up tasks (backend + admin UI), grouped admin tabs at 390px and 1280px, client home tiles/more/plan banner, PlanChooser on /analysis, /plans and the plan-question buttons, plus a regression load of /documents, /familia, /sign, /declarations, /guia, /checklist and /api/web/. Backend: 11/11 pytest passed. Frontend: all requested flows worked, with 0 console errors and 0 API responses >=400. No Asaas charges were created, and /api/path-choice was intercepted in the UI tests so teste@ data was not changed. Found 1 integration issue in backend logs: Google Calendar freeBusy returns 403 because the API is disabled, yet the admin health card shows 'Funcionando'. Also found a few minor UX and code issues.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "Google Calendar freeBusy (server.py, slot/agenda logic)", "issue": "backend.err.log repeats 'freebusy failed: HttpError 403 ... Google Calendar API has not been used in project 367681394420 before or it is disabled'. Meanwhile the admin IntegrationHealth card shows 'Google Agenda — Funcionando', so the health check does not exercise the Calendar API and gives a false positive. Busy-time checks are silently skipped."},
+      {"endpoint": "GET /api/admin/tasks (followup)", "issue": "Users who asked for account deletion (deletion_requested_at set) still get a sales follow-up task. Exclude them, plus any future opt-out flag (LGPD)."},
+      {"endpoint": "GET /api/admin/tasks (followup)", "issue": "There is one db.users.find_one per triage (up to 2000). Batch it with a single $in query, like the existing 'names' lookup."},
+      {"endpoint": "GET /api/admin/tasks (followup)", "issue": "Only triages older than 1 day are queried, so a user who redid the analysis today still gets a follow-up based on the older triage (old benefit name and date). Consider using the user's latest triage."},
+      {"endpoint": "followup WA message", "issue": "The text reads 'Aqui é da equipe Aposentei!. Vimos...' with a stray '.' after '!'. The same pattern appears in the PlanQuestions WA text: 'planos do Aposentei!.'"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "admin/index.tsx", "issues": [
+        "Sub-tab chips (admin-tab-*) are 40px tall, below the 44px touch-target minimum. The group chips are 44px.",
+        "The group chip row moves up about 6px when a group with sub-tabs is selected (y≈80 vs y≈74). This is a small layout jump.",
+        "At 390px the 6 groups overflow horizontally and 'Mais' is off-screen until the row is scrolled. Consider wrapping or a visible scroll hint.",
+        "admin-task-wa-<i> opens WhatsApp and marks the task done immediately. If the team closes WhatsApp without sending, the task is gone. Consider asking 'Mensagem enviada?' or keeping the task until 'Marcar como feita' is tapped."
+      ]},
+      {"screen": "/plans", "issues": ["plans-doubts ('Tirar dúvidas sobre a contratação') and plans-questions-meet ('Agendar conversa com a equipe') both push /help?purpose=duvidas. They are duplicate CTAs stacked together; remove one to keep the screen lighter."]},
+      {"screen": "Home (tabs)/index.tsx", "issues": [
+        "The 'Minha Análise' dark bubble (AnalysisBubble) is about 372px wide at x=9, while the other cards use a 16px margin (358px). The edges are misaligned.",
+        "The privacy disclaimer appears twice (the 'App privado' banner at the top and the 'Aviso: este não é um app do governo' card at the bottom). Keep both only if store compliance requires it."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration65_followup_tasks.py", "/app/backend/tests/iter65_ui_setup.py", "/app/test_reports/pytest/pytest_iter65.xml"],
+  "action_items": [
+    "Enable the Google Calendar API in GCP project 367681394420 (or fix the credentials), and make IntegrationHealth call freeBusy so it stops reporting 'Funcionando' while it fails.",
+    "followup tasks: exclude users with deletion_requested_at; batch the user lookup with $in; consider basing the task on the latest triage.",
+    "Fix 'Aposentei!.' in the followup message and the PlanQuestions WA message.",
+    "Admin: raise the subChip minHeight to 44, and consider not auto-marking the followup task done on the WA tap.",
+    "/plans: remove the duplicate plans-doubts or plans-questions-meet CTA."
+  ],
+  "critical_code_review_comments": [
+    "The followup logic is correct for the spec. Verified the exclusions: triage under 1 day, over 30 days, no phone, has an adhesion, is_demo, role doctor, and admins absent. wa = https://wa.me/55<digits>?text=<urlencoded msg>, the label matches TASK_LABELS, and POST done removes it.",
+    "The admin GROUPS logic is correct: re-tapping the active group keeps the current sub-tab, a new group opens its first sub-tab, and the reqId guard prevents stale lists.",
+    "server.py is 7930 lines and should be split into modules (already flagged)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration65_followup_tasks.py", "/app/backend/tests/iter65_ui_setup.py"],
+  "success_rate": {"backend": "100% (11/11)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "pytest created 7 TEST_it65_* users, each with a triage inserted in Mongo (tri_TEST_it65_*); one also had adhesion adh_TEST_it65_*. The UI test created TEST_it65ui (user_90b18afeb4ad) with a 2-day-old bpc triage. All were deleted by user_id (DELETE /api/admin/clients/{id} plus deletes of triages, task_done and the adhesion by id). The DB shows 0 left. No seed or real data was modified; /api/path-choice was stubbed in Playwright.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Container clock is Nov 2026. The production DB had no other pending admin tasks, so create a TEST_ user with a 2-day-old triage (python tests/iter65_ui_setup.py create / cleanup <uid>, using the MONGO_URL/DB_NAME and EXPO_PUBLIC_BACKEND_URL env) to see a followup card. teste@ now has a Salário-maternidade triage, so plan-choose-help goes to /plans?kind=maternidade; open /plans directly for plan-choose-app/lawyer. Stub **/api/path-choice to avoid changing teste@ data.",
+  "rca_of_issue": "Google Calendar 403: in backend.err.log, freeBusy reports accessNotConfigured for GCP project 367681394420, meaning the API is disabled in that project. The health card only checks the OAuth connection, not an actual Calendar API call."
+}

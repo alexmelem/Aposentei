@@ -22,6 +22,7 @@ export default function SignupScreen() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [phone, setPhone] = useState("");
   const [refCode, setRefCode] = useState(savedRef);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,16 +32,18 @@ export default function SignupScreen() {
     setError(null);
     if (name.trim().length < 2) return setError("Diga seu nome.");
     if (password.length < 6) return setError("Senha deve ter 6 letras ou mais.");
+    const ph = phone.replace(/\D/g, "");
+    if (ph.length < 10 || ph.length > 11) return setError("Digite o telefone com DDD.");
     setLoading(true);
     try {
       const res = await api<{ session_token: string; user: any }>("/auth/signup", {
-        method: "POST", body: JSON.stringify({ name: name.trim(), email: email.trim().toLowerCase(), password, source: await getSource(), referral_code: refCode.trim() || undefined }),
+        method: "POST", body: JSON.stringify({ name: name.trim(), email: email.trim().toLowerCase(), password, phone: ph, source: await getSource(), referral_code: refCode.trim() || undefined }),
       });
       await signIn(res.session_token, res.user);
       trackSignUp("email");
       clearSource();
     } catch (e: any) {
-      setError(String(e.message || "").includes("email_already") ? "Este e-mail já tem conta." : "Não foi possível criar conta.");
+      const m = String(e.message || ""); setError(m.includes("email_already") ? "Este e-mail já tem conta." : m.includes("telefone") ? "Telefone inválido. Confira o DDD." : "Não foi possível criar conta.");
     } finally { setLoading(false); }
   };
 
@@ -55,6 +58,8 @@ export default function SignupScreen() {
           <TextInput testID="signup-name" style={styles.input} value={name} onChangeText={setName} placeholder="Como quer ser chamado" placeholderTextColor={colors.muted} /></View>
         <View style={styles.field}><Text style={styles.label}>E-mail</Text>
           <TextInput testID="signup-email" style={styles.input} value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" placeholder="voce@exemplo.com" placeholderTextColor={colors.muted} /></View>
+        <View style={styles.field}><Text style={styles.label}>Telefone com DDD</Text>
+          <TextInput testID="signup-phone" style={styles.input} value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel" placeholder="(91) 98888-7777" placeholderTextColor={colors.muted} maxLength={16} /></View>
         <View style={styles.field}><Text style={styles.label}>Senha (6+ letras)</Text>
           <PasswordInput testID="signup-password" style={styles.input} value={password} onChangeText={setPassword} placeholder="Sua senha" placeholderTextColor={colors.muted} /></View>
         {error ? <Text style={styles.error} testID="signup-error">{error}</Text> : null}

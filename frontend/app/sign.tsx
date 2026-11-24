@@ -11,6 +11,8 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
 import { HelpButton } from "@/src/components/HelpButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { PersonalDocsGate } from "@/src/components/PersonalDocsGate";
+import { PlanQuestions } from "@/src/components/PlanQuestions";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { useAuth } from "@/src/utils/auth";
@@ -81,7 +83,7 @@ export default function Sign() {
       <ScreenHeader title="Assinar documentos" />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
-          {docs.length === 0 ? (
+          {st.blocked_missing?.length ? <PersonalDocsGate missing={st.blocked_missing} /> : docs.length === 0 ? (
             <View style={styles.card} testID="sign-empty"><Text style={styles.line}>Os documentos para assinar são criados assim que você escolhe um plano.</Text>
               <PrimaryButton testID="sign-go-adhesion" title="Escolher meu plano" onPress={() => router.push("/(onboarding)/adhesion")} /></View>
           ) : (
@@ -124,6 +126,7 @@ export default function Sign() {
             </>
           )}
           <HelpButton step="Assinar documentos" testID="sign-help" />
+          <PlanQuestions testID="sign-questions" />
         </ScrollView>
       </KeyboardAvoidingView>
     </View>

@@ -7,6 +7,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { DocsResponsibility } from "@/src/components/PreviewNotice";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { PersonalDocsGate } from "@/src/components/PersonalDocsGate";
 import { api } from "@/src/utils/api";
 
 const CONDICOES = ["Proprietário", "Arrendatário", "Meeiro ou parceiro", "Posseiro", "Com os pais ou família"];
@@ -38,7 +39,7 @@ export default function Declarations() {
     }).catch(() => setErr("Não foi possível carregar. Tente de novo."));
   }, []));
 
-  const needs = (k: string) => (info?.needed || []).includes(k);
+  const needs = (k: string) => !info?.blocked_missing?.length && (info?.needed || []).includes(k);
 
   const save = async () => {
     setErr(null);
@@ -83,7 +84,8 @@ export default function Declarations() {
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
           <Text style={styles.lead}>O INSS exige algumas declarações junto com o pedido. Responda aqui e nós preparamos os documentos para você assinar.</Text>
 
-          {info.needed.length === 0 ? (
+          {info.blocked_missing?.length ? <PersonalDocsGate missing={info.blocked_missing} /> : null}
+          {info.blocked_missing?.length ? null : info.needed.length === 0 ? (
             <View style={styles.card} testID="decl-none">
               <Text style={styles.t}>Para o seu pedido não há perguntas. Falta só ler e assinar os documentos.</Text>
               <PrimaryButton testID="decl-go-sign" title="Ler e assinar documentos" onPress={() => router.replace("/sign")} />
@@ -152,7 +154,7 @@ export default function Declarations() {
 
           <DocsResponsibility testID="decl-responsibility" />
           {err ? <Text style={styles.err} testID="decl-error">{err}</Text> : null}
-          {info.needed.length > 0 ? <PrimaryButton testID="decl-save" title="Gerar declarações e assinar" onPress={save} loading={busy} /> : null}
+          {info.needed.length > 0 && !info.blocked_missing?.length ? <PrimaryButton testID="decl-save" title="Gerar declarações e assinar" onPress={save} loading={busy} /> : null}
         </ScrollView>
       </KeyboardAvoidingView>
     </View>

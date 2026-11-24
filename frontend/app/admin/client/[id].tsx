@@ -143,6 +143,19 @@ export default function AdminClient() {
     catch { setMsg({ ok: false, text: "Erro ao atualizar." }); } finally { setBusy(false); }
   };
 
+  const attachGuia = async () => {
+    const r = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/jpeg", "image/png"], copyToCacheDirectory: true });
+    if (r.canceled || !r.assets?.[0]) return;
+    const f = r.assets[0];
+    setBusy(true); setMsg(null);
+    try {
+      const t = await getToken();
+      const res = await uploadForm(`${API_URL}/api/admin/clients/${id}/guia`, { headers: { Authorization: `Bearer ${t}` }, files: { file: { uri: f.uri, name: f.name || "guia_inss.pdf", mimeType: f.mimeType || "application/pdf" } } });
+      if (!res.ok) throw new Error();
+      setMsg({ ok: true, text: "Guia anexada. Cliente avisada no app e por e-mail." }); await load();
+    } catch { setMsg({ ok: false, text: "Erro ao anexar a guia (use PDF, JPG ou PNG)." }); } finally { setBusy(false); }
+  };
+
   const attachCnis = async () => {
     const r = await DocumentPicker.getDocumentAsync({ type: "application/pdf", copyToCacheDirectory: true });
     if (r.canceled || !r.assets?.[0]) return;
@@ -225,6 +238,16 @@ export default function AdminClient() {
               <PrimaryButton testID="admin-show-gov" title="Ver acesso gov.br" variant="outline" onPress={showGov} />
             )}
           </View>
+
+          {d.guia_support ? (
+            <View style={styles.card} testID="admin-guia-support">
+              <Text style={styles.h}>Guia do INSS pela equipe (R$ {Number(d.guia_support.value || 50).toFixed(2).replace(".", ",")})</Text>
+              <Text style={styles.line} testID="admin-guia-status">Situação: {({ aguardando_pagamento: "Aguardando pagamento", pago: "Pago — gerar a guia (facultativa, código 1473 ou 1929) e anexar", guia_anexada: "Guia anexada e cliente avisada" } as any)[d.guia_support.status] || d.guia_support.status}</Text>
+              <Text style={styles.muted}>Gere a guia no SAL da Receita Federal (sal.rfb.gov.br) com o CPF/NIT da cliente, com vencimento antes do parto, e anexe aqui.</Text>
+              <PrimaryButton testID="admin-guia-attach" title="Anexar guia e avisar cliente" variant="secondary" onPress={attachGuia} loading={busy}
+                icon={<MaterialCommunityIcons name="file-upload" size={24} color={colors.brandPrimary} />} />
+            </View>
+          ) : null}
 
           {d.cnis_support ? (
             <View style={styles.card} testID="admin-cnis-support">

@@ -13,6 +13,16 @@ import { api } from "@/src/utils/api";
 
 type TriageOut = { triage_id: string; recommended_benefit?: string | null; benefit_name?: string | null; created_at: string };
 
+function Tile({ testID, icon, color, title, sub, onPress }: { testID: string; icon: any; color: string; title: string; sub: string; onPress: () => void }) {
+  return (
+    <Pressable testID={testID} onPress={onPress} accessibilityRole="button" accessibilityLabel={`${title}. ${sub}`} style={({ pressed }) => [styles.tile, pressed && { opacity: 0.85 }]}>
+      <View style={[styles.tileIcon, { backgroundColor: color + "18" }]}><MaterialCommunityIcons name={icon} size={28} color={color} /></View>
+      <Text style={styles.tileTitle} numberOfLines={1}>{title}</Text>
+      <Text style={styles.tileSub} numberOfLines={1}>{sub}</Text>
+    </Pressable>
+  );
+}
+
 export default function Home() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -77,14 +87,14 @@ export default function Home() {
         {hasPlan === false && !caseInfo ? (
           <View style={styles.planBanner} testID="home-plan-banner">
             <View style={styles.planHead}>
-              <MaterialCommunityIcons name="hand-heart" size={40} color={colors.onAccent} />
+              <MaterialCommunityIcons name="hand-heart" size={32} color={colors.brandPrimary} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.planTitle}>Quer ajuda com o seu pedido?</Text>
                 <Text style={styles.planSub}>Nossa equipe ou um advogado cuida de tudo.</Text>
               </View>
             </View>
             <View style={styles.payBadge} testID="home-plan-paylater">
-              <MaterialCommunityIcons name="cash-clock" size={28} color={colors.success} />
+              <MaterialCommunityIcons name="cash-clock" size={22} color={colors.success} />
               <Text style={styles.payBadgeT}>Você só paga depois que o INSS conceder o benefício e você começar a receber. Hoje: R$ 0.</Text>
             </View>
             <Pressable testID="home-plan-see" style={styles.planBtn} onPress={() => router.push("/plans")} accessibilityRole="button">
@@ -92,7 +102,7 @@ export default function Home() {
               <MaterialCommunityIcons name="chevron-right" size={26} color={colors.onBrandPrimary} />
             </Pressable>
             <Pressable testID="home-plan-doubts" style={styles.planLink} onPress={() => router.push({ pathname: "/help", params: { purpose: "duvidas" } })} accessibilityRole="button">
-              <MaterialCommunityIcons name="account-question" size={24} color={colors.onAccent} />
+              <MaterialCommunityIcons name="account-question" size={22} color={colors.brandPrimary} />
               <Text style={styles.planLinkT}>Tirar dúvidas com a equipe</Text>
             </Pressable>
           </View>
@@ -132,10 +142,6 @@ export default function Home() {
             onPress={() => router.push("/testimonial")} />
         ) : null}
 
-        <ActionCard testID="home-medical" icon="stethoscope" color={colors.brandPrimary}
-          title="Consulta médica e laudo" subtitle="Envie seu laudo ou agende consulta com médico parceiro"
-          onPress={() => router.push("/(tabs)/medico")} />
-
         <Pressable testID="home-voice-ask" style={styles.heroCard} onPress={() => router.push("/voice")}>
           <View style={styles.heroIcon}><MaterialCommunityIcons name="microphone" size={40} color={colors.onBrandPrimary} /></View>
           <View style={{ flex: 1 }}>
@@ -145,19 +151,12 @@ export default function Home() {
           <MaterialCommunityIcons name="chevron-right" size={32} color={colors.onBrandPrimary} />
         </Pressable>
 
-        {triage ? (
-          <ActionCard testID="go-checklist" icon="clipboard-check" color={colors.brandPrimary}
-            title="Meu pedido" subtitle={check ? `${check.done} de ${check.total} prontos` : "O que já foi entregue e o que falta"}
-            onPress={() => router.push("/checklist")} />
-        ) : null}
-
-        <ActionCard testID="go-documents" icon="file-document-multiple" color={colors.brandSecondary}
-          title="Enviar documentos" subtitle={`${docsCount} documento(s) enviados`}
-          onPress={() => router.push("/documents")} />
-
-        <ActionCard testID="go-support" icon="headset" color={colors.success}
-          title="Atendimento e Suporte" subtitle="Tire suas dúvidas na hora"
-          onPress={() => router.push("/support")} />
+        <View style={styles.grid}>
+          {triage ? <Tile testID="go-checklist" icon="clipboard-check" color={colors.brandPrimary} title="Meu pedido" sub={check ? `${check.done} de ${check.total} prontos` : "O que falta"} onPress={() => router.push("/checklist")} /> : null}
+          <Tile testID="go-documents" icon="file-document-multiple" color={colors.brandSecondary} title="Documentos" sub={`${docsCount} enviado(s)`} onPress={() => router.push("/documents")} />
+          <Tile testID="home-medical" icon="stethoscope" color={colors.brandPrimary} title="Médico e laudo" sub="Consulta ou laudo" onPress={() => router.push("/(tabs)/medico")} />
+          <Tile testID="go-support" icon="headset" color={colors.success} title="Suporte" sub="Tire dúvidas" onPress={() => router.push("/support")} />
+        </View>
 
         <Pressable testID="home-more" onPress={() => setMore(!more)} style={styles.more} accessibilityRole="button" accessibilityState={{ expanded: more }}>
           <Text style={styles.moreT}>{more ? "Mostrar menos" : "Mais opções"}</Text>
@@ -236,21 +235,26 @@ function ActionCard({ title, subtitle, icon, color, onPress, testID }: { title: 
 }
 
 const styles = StyleSheet.create({
-  planBanner: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.accent, borderWidth: 3, borderColor: colors.onAccent },
+  planBanner: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },
   planHead: { flexDirection: "row", gap: spacing.sm, alignItems: "center" },
-  planTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onAccent },
-  planSub: { fontSize: fontSize.base, color: colors.onAccent, lineHeight: 24 },
-  payBadge: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 2, borderColor: colors.success },
-  payBadgeT: { flex: 1, fontSize: fontSize.base, fontWeight: "800", color: colors.success, lineHeight: 24 },
+  planTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  planSub: { fontSize: fontSize.base, color: colors.muted, lineHeight: 24 },
+  payBadge: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  payBadgeT: { flex: 1, fontSize: fontSize.sm, fontWeight: "700", color: colors.success, lineHeight: 22 },
   planBtn: { minHeight: 56, borderRadius: radius.md, backgroundColor: colors.brandPrimary, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4 },
   planBtnT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onBrandPrimary },
   planLink: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
-  planLinkT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onAccent, textDecorationLine: "underline" },
+  planLinkT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary },
   countdown: { flexDirection: "row", gap: spacing.md, alignItems: "center", padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.brandSecondary },
   countLabel: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onBrandSecondary },
   countValue: { fontSize: fontSize.xl, fontWeight: "900", color: colors.accent },
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { paddingHorizontal: spacing.md, gap: spacing.md },
+  scroll: { paddingHorizontal: spacing.md, gap: spacing.lg },
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  tile: { flexBasis: "47%", flexGrow: 1, gap: 4, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surfaceSecondary, minHeight: 112 },
+  tileIcon: { width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center", marginBottom: 4 },
+  tileTitle: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
+  tileSub: { fontSize: fontSize.sm, color: colors.muted },
   header: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginBottom: spacing.sm },
   hello: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface },
   subHello: { fontSize: fontSize.sm, color: colors.muted, fontWeight: "600" },
@@ -258,15 +262,15 @@ const styles = StyleSheet.create({
   heroIcon: { width: 60, height: 60, borderRadius: 30, backgroundColor: "rgba(255,255,255,0.18)", alignItems: "center", justifyContent: "center" },
   heroTitle: { color: colors.onBrandPrimary, fontSize: fontSize.lg, fontWeight: "800" },
   heroSub: { color: colors.onBrandPrimary, fontSize: fontSize.sm, marginTop: 2 },
-  action: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md, backgroundColor: colors.surface, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, minHeight: 84 },
-  actionIcon: { width: 56, height: 56, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+  action: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, minHeight: 72 },
+  actionIcon: { width: 48, height: 48, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   actionTitle: { fontSize: fontSize.lg, fontWeight: "700", color: colors.onSurface },
   actionSub: { fontSize: fontSize.sm, color: colors.muted, marginTop: 2 },
-  pending: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md, minHeight: 96, borderRadius: radius.lg, borderWidth: 3, borderColor: colors.warning, backgroundColor: colors.brandTertiary },
-  pendingBadge: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.warning, alignItems: "center", justifyContent: "center" },
+  pending: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md, minHeight: 80, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.warning, backgroundColor: colors.brandTertiary },
+  pendingBadge: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.warning, alignItems: "center", justifyContent: "center" },
   pendingNum: { color: colors.surface, fontSize: fontSize.xl, fontWeight: "900" },
   pendingTitle: { fontSize: fontSize.lg, fontWeight: "900", color: colors.onBrandTertiary },
   pendingSub: { fontSize: fontSize.base, color: colors.onBrandTertiary, marginTop: 2, lineHeight: 24 },
-  more: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, minHeight: 56, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },
-  moreT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.brandPrimary },
+  more: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, minHeight: 48 },
+  moreT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary },
 });

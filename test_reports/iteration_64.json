@@ -1,0 +1,40 @@
+{
+  "summary": "Iteration 64: tested phone required at signup and PUT /auth/me/phone, the /complete-phone gate, the personal-docs gate (legal docs, declarations, sign), the plan-questions buttons (plans, sign, PlanChooser), the /guia screen and admin cfg-price-guia / admin-guia-support. Backend: 23/23 pytest passed. Frontend: every requested flow worked in a 375x667 viewport. The sales number never appears in on-screen text, and the WhatsApp buttons open api.whatsapp.com with phone=5591988065060. No Asaas charge was created (guia-order was not clicked). Found 1 medium issue: the demo reviewer account has no phone, so it gets forced into /complete-phone. Also found a few minor code-review issues.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "seed demo (server.py ~7741-7750)", "issue": "The seed for the demo reviewer account (revisao@aposentei.com) does not set phone/whatsapp. The DB shows the user has no phone, so App Store/Google Play reviewers are now forced to /complete-phone after login."},
+      {"endpoint": "GET /api/documents + GET /api/files/{doc_id}", "issue": "These still list and download already-generated contract/declaration PDFs for users who are missing RG/CPF/comprovante. Only /legal-docs/status hides them, so the gate can be partly bypassed through 'Meus documentos'."},
+      {"endpoint": "POST /api/ppp/letter", "issue": "This route generates a document (the PPP request letter) but is not behind _require_personal_docs. Confirm whether 'formulários' should include it."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "declarations.tsx:87-157", "issue": "When blocked_missing is not empty and info.needed has items, the question cards and the decl-save button still render below the PersonalDocsGate. Tapping save gets 400 documentos_pessoais, and the UI shows the generic 'Não foi possível salvar. Confira as respostas', which is misleading. Not reproduced, because teste@ has needed=[]; found in code review.", "testID": "decl-save", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/complete-phone", "issues": ["For new or social users, the PrivateAppAck modal opens on top of /complete-phone first. That means two blocking steps in a row; it works, but think about the order."]},
+      {"screen": "/guia + admin-guia-support", "issues": ["The text is specific to maternity ('antes do bebê nascer', 'antes do parto', facultativa 1473/1929). That is fine if /guia is only offered for salário-maternidade, but the wording is wrong for anyone else."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration64_phone_personal_docs_guia.py", "/app/backend/tests/iter64_ui_user.py", "/app/test_reports/pytest/pytest_iter64.xml"],
+  "action_items": [
+    "Add a phone (e.g. 91988887777) to the demo account seed (DEMO_EMAIL) so reviewers skip /complete-phone, and backfill the existing revisao@aposentei.com user.",
+    "declarations.tsx: hide the question cards and decl-save when info.blocked_missing.length > 0. Also map the 'documentos_pessoais:' error to a clear message.",
+    "Optional: hide or block the generated SIGN_KINDS docs in GET /documents and /files while personal docs are missing. Decide whether /ppp/letter needs the gate."
+  ],
+  "critical_code_review_comments": [
+    "_clean_phone works: it accepts a +55 prefix and rejects a leading 0 and lengths other than 10/11. Signup returns 422 without phone and 400 telefone_invalido for an invalid one, and stores '91988065060'.",
+    "_personal_docs_missing: CNH counts as both RG and CPF (verified by uploading only a CNH). It ignores generated docs, which is correct.",
+    "server.py is 7900+ lines; it should be split into modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration64_phone_personal_docs_guia.py", "/app/backend/tests/iter64_ui_user.py"],
+  "success_rate": {"backend": "100% (23/23)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Created TEST_it64_* users (pytest, deleted in teardown), TEST_it64ui_34490f, TEST_it64ui_eed83f (phone unset to simulate social login) and TEST_it64signupui (UI signup). Inserted one guia_support doc (status pago, asaas_payment_id TEST_pay_it64) for TEST_it64ui_34490f. All were deleted by user_id through DELETE /api/admin/clients/{id}; the DB shows 0 left. No changes to seed or real data.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "PrivateAppAck modal appears for new users. Accept it with locator('[data-testid=private-ack-check]').click(position={x:30,y:30}), do the same for private-ack-terms, then click private-ack-confirm. Clicking the center hits the links inside. teste@inssfacil.com has needed=[] in /declarations and is missing all 3 personal docs. On web, the WA buttons open a new tab at api.whatsapp.com.",
+  "rca_of_issue": ""
+}
