@@ -17,6 +17,7 @@ import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { DocsResponsibility } from "@/src/components/PreviewNotice";
 import { ReportAnswer } from "@/src/components/ReportAnswer";
+import { LaudoCheck, type LaudoCheckData } from "@/src/components/LaudoCheck";
 
 const KINDS = [
   { key: "rg", label: "RG ou CNH", cat: "pessoais" },
@@ -49,7 +50,7 @@ const GENERATED: Record<string, string> = { procuracao: "Procuração (gerada)",
   termo_responsabilidade: "Termo de responsabilidade (gerado)", declaracao_outro_regime: "Declaração de outro regime (gerada)", autodeclaracao_rural: "Autodeclaração rural (gerada)",
   declaracao_uniao_dependentes: "Declaração de união/dependentes (gerada)", declaracao_grupo_familiar: "Declaração do grupo familiar (gerada)", carta_ppp: "Carta para a empresa pedir o PPP (gerada)" };
 
-type Doc = { doc_id: string; kind: string; filename: string; created_at: string; analysis?: string | null; detected_type?: string | null; content_type: string };
+type Doc = { doc_id: string; kind: string; filename: string; created_at: string; analysis?: string | null; detected_type?: string | null; content_type: string; laudo_check?: LaudoCheckData | null };
 
 export default function Documents() {
   const router = useRouter();
@@ -209,6 +210,7 @@ function DocCard({ d }: { d: Doc }) {
       {resumo || analysis ? <ReportAnswer screen="Análise de documento" content={resumo || analysis} testID={`doc-report-${d.doc_id}`} /> : null}
       {beneficio ? <Text style={styles.docBen}>Ajuda no pedido de: {beneficio}</Text> : null}
       {dados && dados !== "-" ? <Text style={styles.docText} testID={`doc-data-${d.doc_id}`}>Dados lidos: {dados}</Text> : null}
+      {d.laudo_check ? <LaudoCheck check={d.laudo_check} testID={`doc-laudo-check-${d.doc_id}`} /> : null}
       {bad ? <Text style={styles.docBad} testID={`doc-photo-tip-${d.doc_id}`}>A foto não ficou boa. {dica && dica !== "-" ? dica : "Tire outra com mais luz, sem reflexo, com o documento inteiro e em foco."}</Text> : null}
       {resumo ? <ListenButton text={`${resumo}. ${beneficio ? "Ajuda no pedido de " + beneficio : ""}`} testID={`doc-listen-${d.doc_id}`} /> : null}
       <Pressable testID={`doc-open-${d.doc_id}`} onPress={async () => { const t = await getToken(); Linking.openURL(`${API_URL}/api/files/${d.doc_id}?token=${encodeURIComponent(t || "")}`); }} style={styles.openBtn}>

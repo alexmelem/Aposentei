@@ -291,6 +291,41 @@ class DocumentOut(BaseModel):
     detected_type: Optional[str] = None
     category: Optional[str] = None
     notice: Optional[str] = None
+    laudo_check: Optional[dict] = None
+
+
+def _laudo_check(text: str) -> Optional[dict]:
+    """Lê a linha CHECAGEM_LAUDO da análise da IA e diz o que falta no laudo."""
+    m = re.search(r"CHECAGEM_LAUDO:\s*(.+)", (text or "").replace("*", ""))
+    if not m:
+        return None
+    vals = {k.strip().upper(): v.strip().lower() for k, v in re.findall(r"([A-Za-z_]+)\s*=\s*([^;\n]+)", m.group(1))}
+    items = []
+    def add(key, label, ok, hint):
+        items.append({"key": key, "label": label, "ok": ok, "hint": "" if ok else hint})
+    add("cid", "CID da doença", vals.get("CID", "").startswith("sim"), "Peça ao médico para escrever o CID (código da doença) no laudo.")
+    data = vals.get("DATA", "")
+    dm = re.search(r"(\d{1,2})/(\d{1,2})/(\d{2,4})", data)
+    if dm:
+        d, mo, y = int(dm.group(1)), int(dm.group(2)), int(dm.group(3))
+        y = y + 2000 if y < 100 else y
+        try:
+            age = (now_utc().date() - datetime(y, mo, d).date()).days
+        except ValueError:
+            age = None
+        if age is not None and age > 183:
+            add("data", f"Data recente (o laudo é de {d:02d}/{mo:02d}/{y})", False, "O laudo tem mais de 6 meses. Peça um laudo atualizado ao médico.")
+        else:
+            add("data", "Data de emissão", True, "")
+    else:
+        add("data", "Data de emissão", False, "O laudo precisa ter a data em que foi feito.")
+    add("assinatura", "Assinatura do médico", vals.get("ASSINATURA", "").startswith("sim"), "O laudo precisa estar assinado pelo médico.")
+    add("crm", "CRM do médico (carimbo)", vals.get("CRM", "").startswith("sim"), "O laudo precisa ter o número do CRM do médico, de preferência com carimbo.")
+    origem = vals.get("ORIGEM", "nao_se_aplica")
+    if not origem.startswith("nao_se") and not origem.startswith("não_se") and "aplica" not in origem:
+        add("origem", "Origem do acidente", origem.startswith("sim"), "Peça ao médico para escrever no laudo como, onde e quando o acidente aconteceu e as sequelas que ficaram.")
+    missing = [i["label"] for i in items if not i["ok"]]
+    return {"items": items, "missing": missing, "ok": not missing}
 
 
 DOC_CATEGORY = {
@@ -313,7 +348,7 @@ SAME_KIND = {"laudo": ("laudo", "atestado"), "rg": ("rg", "cnh")}
 
 
 def _doc_out(d: dict, notice: Optional[str] = None) -> "DocumentOut":
-    return DocumentOut(**{k: d.get(k) for k in ["doc_id", "kind", "filename", "storage_path", "size", "content_type", "created_at", "analysis", "detected_type"]},
+    return DocumentOut(**{k: d.get(k) for k in ["doc_id", "kind", "filename", "storage_path", "size", "content_type", "created_at", "analysis", "detected_type", "laudo_check"]},
                        category=DOC_CATEGORY.get(d.get("kind"), "outros"), notice=notice)
 
 class ChatMessageIn(BaseModel):
@@ -819,7 +854,10 @@ async def analyze_document(doc_id: str, user=Depends(get_user)):
         "BENEFICIO: <nome do benefício>\n"
         "QUALIDADE: <boa|ruim> - <motivo>\n"
         "DADOS: <dados extraídos ou '-'>\n"
-        "DICA_FOTO: <como tirar uma foto melhor, ou '-'>"
+        "DICA_FOTO: <como tirar uma foto melhor, ou '-'>\n"
+        "Se for laudo médico ou atestado, acrescente MAIS UMA linha, conferindo o que aparece de verdade na imagem:\n"
+        "CHECAGEM_LAUDO: CID=<sim|nao>; DATA=<dd/mm/aaaa da emissão ou nao>; ASSINATURA=<sim|nao>; CRM=<sim|nao>; ORIGEM=<sim|nao|nao_se_aplica>\n"
+        "(ORIGEM = o laudo explica como/onde/quando aconteceu o acidente; use nao_se_aplica quando a doença não tem relação com acidente.)"
     )
     try:
         text = await _analyze_image_gemini(content, ctype, prompt)
@@ -833,7 +871,7 @@ async def analyze_document(doc_id: str, user=Depends(get_user)):
             detected = line.split(":", 1)[1].strip().lower().replace(" ", "_")
             break
 
-    upd = {"analysis": text, "detected_type": detected}
+    upd = {"analysis": text, "detected_type": detected, "laudo_check": _laudo_check(text)}
     notice = None
     new_kind = DETECTED_KIND.get(detected or "")
     if new_kind and doc["kind"] not in SIGN_KINDS and new_kind not in SAME_KIND.get(doc["kind"], (doc["kind"],)):
@@ -845,6 +883,7 @@ async def analyze_document(doc_id: str, user=Depends(get_user)):
     await db.documents.update_one({"doc_id": doc_id, "user_id": user["user_id"]}, {"$set": upd})
     doc["analysis"] = text
     doc["detected_type"] = detected
+    doc["laudo_check"] = upd["laudo_check"]
     return _doc_out(doc, notice)
 
 
@@ -2534,6 +2573,7 @@ QUIZ_PROMPT = (
     'envie UMA vez o passo {"tipo":"deficiencia","texto":"Qual é o tipo da sua deficiência?"} — o app mostra a lista para tocar. '
     "Depois pergunte (sim/não) se a deficiência dura ou vai durar mais de 2 anos e se atrapalha trabalhar ou fazer as tarefas do dia a dia, e então peça o laudo.\n"
     "CNIS: para qualquer benefício que dependa de contribuição (todos, menos BPC/LOAS), peça a foto do CNIS antes do resultado. Se a pessoa disser que não sabe emitir, continue com as perguntas e indique nos próximos passos que a equipe pode emitir.\n"
+    "Se a leitura da foto do laudo trouxer CHECAGEM_LAUDO com algum item 'nao' (ou data com mais de 6 meses), coloque nos próximos passos o que falta corrigir no laudo. "
     "LAUDO: o laudo precisa ter nome do paciente, CID da doença, data recente (até 6 meses), assinatura e CRM do médico. Se a pessoa não tiver laudo, continue as perguntas e coloque nos próximos passos 'Consultar um médico parceiro pelo app para obter o laudo'."
 )
 

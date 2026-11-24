@@ -17,6 +17,7 @@ import { ReportAnswer } from "@/src/components/ReportAnswer";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
+import { LaudoCheck, type LaudoCheckData } from "@/src/components/LaudoCheck";
 
 type Step =
   | { tipo: "pergunta"; texto: string; ajuda?: string }
@@ -57,6 +58,7 @@ export default function Quiz() {
   const isLaudo = step?.tipo === "foto" && (step.documento === "laudo" || /laudo|atestado/i.test(step.texto));
   const isCnis = step?.tipo === "foto" && !isLaudo && (step.documento === "cnis" || /cnis/i.test(step.texto));
   const [defSel, setDefSel] = useState<string[]>([]);
+  const [laudoCheck, setLaudoCheck] = useState<LaudoCheckData | null>(null);
   useEffect(() => { setNoLaudo(false); setNoCnis(false); setDefSel([]); }, [step]);
   const toggleDef = (k: string) => setDefSel((s) => (s.includes(k) ? s.filter((x) => x !== k) : [...s, k]));
   const start = useCallback(async () => {
@@ -96,7 +98,8 @@ export default function Quiz() {
       const res = await uploadForm(`${API_URL}/api/upload`, { headers: { Authorization: `Bearer ${token}` }, fields: { kind }, files: { file: { uri: a.uri, name: a.fileName || "foto.jpg", mimeType: a.mimeType || "image/jpeg" } } });
       if (!res.ok) throw new Error();
       const doc = await res.json();
-      await api(`/documents/${doc.doc_id}/analyze`, { method: "POST" }).catch(() => null);
+      const an = await api<{ laudo_check?: LaudoCheckData | null }>(`/documents/${doc.doc_id}/analyze`, { method: "POST" }).catch(() => null);
+      setLaudoCheck(an?.laudo_check || null);
       await answer("foto", doc.doc_id);
     } catch { setBusy(null); setError("Não foi possível enviar a foto. Tente de novo."); }
   };
@@ -110,6 +113,7 @@ export default function Quiz() {
         <AiNotice />
         {step && step.tipo !== "resultado" ? <Text style={styles.counter} testID="quiz-counter">Pergunta {count + 1}</Text> : null}
 
+        {laudoCheck && !busy ? <LaudoCheck check={laudoCheck} testID="quiz-laudo-check" /> : null}
         {busy ? (
           <View style={styles.busy} testID="quiz-busy"><ActivityIndicator size="large" color={colors.brandPrimary} /><Text style={styles.busyText}>{busy}</Text></View>
         ) : step?.tipo === "pergunta" ? (
