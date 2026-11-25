@@ -1,0 +1,31 @@
+{
+  "summary": "Frontend-only test of Plano Jurídico features (375x667). All 4 requested flows PASS: (1) lawyer logs in via normal /login -> /lawyer 'Meus clientes'; (2) /lawyer/chat/{id}: 'Pedir reunião gratuita' loads 54 slots, toggle select/unselect works, max 5 enforced (6 taps -> 5), 'Enviar N horário(s)' sends and shows 'Horários enviados...' + system message in chat; 'Pedir documento' shows 8 ready msgs, lawyer-ready-3 sends CNIS request which appears in chat; (3) client /juridico shows legal-proposal-card with 4 slots (testIDs ...+00:00) rendered correctly in Brasília time (13:00Z -> 10:00), tapping one books the free meeting (legal_meeting agendado, appointment confirmado with Meet link, chat msg 'marcada para 26/11 às 11:00'), card disappears and stays gone after reload; (4) admin Tarefas > Chats jurídicos shows admin-legal-late-{id} 'Advogado sem responder há mais de 1 dia' (red border) for client msg 30h old; after lawyer replied, API late=false. Appointment cancel via client POST /api/appointments/{id}/cancel deleted the Google event (subsequent delete returned 410). No deprecated Expo packages.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "juridico.tsx choose() success message", "issue": "Success text 'Reunião gratuita marcada! Veja o link em Minhas reuniões.' is rendered with styles.err (red, error color) under testID legal-meet-error, so success looks like an error. Use a separate success state/style. Reference: /app/frontend/app/juridico.tsx:33,110", "testID": "legal-meet-error", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/lawyer/chat/[id]", "issues": ["Header buttons wrap to 2-3 lines with left-aligned text ('Pedir reunião gratuita' 3 lines vs 'Pedir documento' 2 lines) -> uneven heights at 375px; consider shorter labels ('Reunião grátis'/'Pedir doc.') or smaller font", "When slots list is open (maxHeight 220 + send button) the chat message area collapses to almost nothing on 667px height; only the Áudio button is visible"]},
+      {"screen": "/juridico", "issues": ["With proposal card (4 slots stacked one per row) the chat input is pushed off-screen on 375x667; slots could wrap in a row (they have flexWrap but each label is wide) or the card could be scrollable/compact"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter78.py"],
+  "action_items": [
+    "juridico.tsx: show the free-meeting booked confirmation with a success style (not colors.error) and its own testID (e.g. legal-proposal-success)",
+    "Optional: compact lawyer chat header buttons / reduce slot panel height so chat stays visible on small screens",
+    "Optional: compact proposal card on /juridico so the chat input stays visible on 667px screens"
+  ],
+  "critical_code_review_comments": [
+    "juridico.tsx choose(): any error maps to 'Esse horário não está mais livre' — past-slot/plan-inactive rejections from backend will show a misleading message; map error codes like propose() does in lawyer chat"
+  ],
+  "updated_files": ["/app/backend/tests/ui_setup_iter78.py (cleanup now tolerates 404/410 when Google event was already deleted by cancel; it previously crashed and skipped DB cleanup)"],
+  "success_rate": {"backend": "N/A (not requested)", "frontend": "100% of requested flows (4/4)"},
+  "seed_data_creation": "Created TEST client user_a56df13a0513 (test_ui78_f0cff2@example.com) via ui_setup_iter78.py setup; booked appointment apt_db54ff3872de then cancelled (Google event deleted); all records cleaned via ui_setup_iter78.py cleanup.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Lawyer slot testIDs use -03:00 offset (lawyer-slot-2026-11-26T09:00:00-03:00); client proposal testIDs use +00:00. Admin login at /admin-login; Chats jurídicos via admin-group-tarefas > admin-tab-juridico. Cancel appointment via client token POST /api/appointments/{id}/cancel deletes the Google event.",
+  "rca_of_issue": ""
+}

@@ -20,6 +20,7 @@ export default function Juridico() {
   const [d, setD] = useState<any>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
   const [opts, setOpts] = useState<any[]>([]);
   const [open, setOpen] = useState(false);
   const onData = useCallback((x: any) => setD(x), []);
@@ -27,6 +28,15 @@ export default function Juridico() {
   const ms = (d?.meetings || []).filter((m: any) => !m.free);
   const meet = ms.find((m: any) => m.status === "pago") || ms.find((m: any) => m.status === "aguardando_pagamento");
   const lw = d?.lawyer;
+  const prop = (d?.meetings || []).find((m: any) => m.status === "proposta");
+  const choose = async (start: string) => {
+    setBusy(-1); setErr(null); setOk(null);
+    try { await api(`/legal-meetings/${prop.meeting_id}/choose`, { method: "POST", body: JSON.stringify({ slot_start: start }) }); setD({ ...d, meetings: (d.meetings || []).filter((m: any) => m.meeting_id !== prop.meeting_id) }); setOk("Reunião gratuita marcada! Veja o link em Minhas reuniões."); }
+    catch (e: any) {
+      const k = String(e?.message || "");
+      setErr(k.includes("horario_expirado") ? "Esse horário já passou ou o seu plano não está ativo. Peça novos horários no chat." : k.includes("ja_escolhido") || k.includes("not_found") ? "Esses horários não valem mais. Peça novos horários no chat." : "Esse horário não está mais livre. Escolha outro ou peça novos horários no chat.");
+    } finally { setBusy(null); }
+  };
   const buy = async (n: number) => {
     setBusy(n); setErr(null);
     try {
@@ -62,7 +72,19 @@ export default function Juridico() {
       {d?.role === "paciente" && d?.active && !open ? (
         <Text style={[styles.small, { marginHorizontal: spacing.sm, marginTop: spacing.xs }]} testID="legal-free-meeting-info">Se o advogado julgar necessário, ele pode pedir uma reunião virtual gratuita, agendada com você.</Text>
       ) : null}
-      {ready ? (
+      {ready && prop ? (
+        <View style={styles.meet} testID="legal-proposal-card">
+          <Text style={styles.t}><Text style={{ fontWeight: "800" }}>Reunião gratuita:</Text> o seu advogado sugeriu estes horários. Toque no melhor para você.</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
+            {(prop.proposed_slots || []).map((x: string) => (
+              <Pressable key={x} testID={`legal-proposal-slot-${x}`} disabled={busy !== null} onPress={() => choose(x)} style={styles.slot}>
+                <Text style={styles.optT}>{new Date(x).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" })}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+          {err ? <Text style={styles.err} testID="legal-proposal-error">{err}</Text> : null}
+        </View>
+      ) : ready ? (
         <View style={styles.meet} testID="legal-meet-card">
           {meet?.status === "pago" ? (<>
             <Text style={styles.t}>Reunião paga. Escolha o dia e o horário.</Text>
@@ -93,6 +115,7 @@ export default function Juridico() {
           {err ? <Text style={styles.err} testID="legal-meet-error">{err}</Text> : null}
         </View>
       ) : null}
+      {ok ? <Text style={styles.ok} testID="legal-meet-success">{ok}</Text> : null}
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <MedChat orderId="me" base="/legal-chat" kind="legal" onData={onData} />
       </KeyboardAvoidingView>
@@ -106,10 +129,12 @@ const styles = StyleSheet.create({
   name: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   close: { position: "absolute", top: 4, right: 4, width: 44, height: 44, alignItems: "center", justifyContent: "center", zIndex: 1 },
   row: { flexDirection: "row", gap: spacing.sm },
+  slot: { minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   meet: { margin: spacing.sm, padding: spacing.sm, gap: spacing.xs, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary },
   opt: { flexDirection: "row", alignItems: "center", minHeight: 52, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, gap: spacing.sm },
   optT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
   t: { fontSize: fontSize.base, color: colors.onSurface },
   small: { fontSize: fontSize.sm, color: colors.muted },
+  ok: { marginHorizontal: spacing.sm, color: colors.success, fontSize: fontSize.sm, fontWeight: "700" },
   err: { color: colors.error, fontSize: fontSize.sm, fontWeight: "700" },
 });

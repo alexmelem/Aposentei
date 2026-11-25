@@ -35,6 +35,25 @@ def wav_bytes():
     return buf.getvalue()
 
 
+def _del_gcal(ids):
+    """Apaga da Google Agenda real os eventos das reuniões de teste (sem mandar e-mail)."""
+    if not ids:
+        return
+    try:
+        import asyncio, sys
+        sys.path.insert(0, "/app/backend")
+        import server
+        g = asyncio.new_event_loop().run_until_complete(server._google_settings())
+        svc = server._calendar_service(g["refresh_token"])
+        for i in ids:
+            try:
+                svc.events().delete(calendarId="primary", eventId=i, sendUpdates="none").execute()
+            except Exception:
+                pass
+    except Exception as e:
+        print("gcal cleanup skipped:", e)
+
+
 @pytest.fixture(scope="module")
 def ctx():
     now = datetime.now(timezone.utc)
@@ -46,6 +65,7 @@ def ctx():
     db.documents.insert_one({"doc_id": f"doc_test75{uuid.uuid4().hex[:6]}", "user_id": jur_uid, "kind": "contrato_adesao", "generated": True, "signed": True, "created_at": now})
     yield {"plain_uid": plain_uid, "plain": plain, "jur_uid": jur_uid, "jur": jur, "admin": login("equipe@inssfacil.com", "EquipeINSS2026"),
            "law": login("advogado@aposentei.com", "Advogado2026")}
+    _del_gcal([a.get("google_event_id") for uid in CREATED["users"] for a in db.appointments.find({"user_id": uid}, {"google_event_id": 1}) if a.get("google_event_id")])
     for uid in CREATED["users"]:
         for c in ("adhesions", "triages", "documents", "legal_messages", "legal_meetings", "support_messages", "notifications", "user_sessions", "appointments"):
             db[c].delete_many({"user_id": uid})

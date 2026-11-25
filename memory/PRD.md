@@ -341,3 +341,6 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Cliente só vê o próprio advogado (/lawyers, chat antigo); equipe vê todos os chats na aba Tarefas > Chats jurídicos.
 - Advogado: notificação a cada mensagem do cliente (exceto se estiver com a conversa aberta) e e-mail no máximo a cada 10 min por cliente.
 - Textos da IA e resumos sem a sigla INSS (_no_inss + NO_INSS_RULE); "Meu INSS" e links permitidos; petições, laudos e parecer de PPP podem citar o INSS (doc=True).
+- Advogado sugere até 5 horários de reunião gratuita (/lawyer/clients/{id}/meeting-proposal); cliente escolhe em /juridico (/legal-meetings/{id}/choose).
+- Advogado tem "Pedir documento" com mensagens prontas (um toque).
+- Prazo: cliente sem resposta do advogado há mais de 1 dia → equipe avisada (notificação, push, e-mail) uma vez por mensagem (_legal_sla_once no loop de 5 min); aba Chats jurídicos marca em vermelho.

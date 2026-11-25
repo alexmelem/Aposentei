@@ -5287,6 +5287,7 @@ async def _reminder_loop():
             await _contrib_reminders_once()
             await _daily_summary_once()
             await _docs_reminders_once()
+            await _legal_sla_once()
         except Exception as e:
             logger.error("reminder loop error: %s", e)
         await asyncio.sleep(300)
@@ -9109,7 +9110,10 @@ async def legal_chat_get(key: str, user=Depends(get_user)):
         await db.users.update_one({"user_id": c["user_id"]}, {"$set": {"legal_client_seen_at" if role == "paciente" else "legal_lawyer_seen_at": now_utc()}})
     active = await _legal_active(c["user_id"])
     consent = bool(c.get("legal_terms_at"))
-    meets = await db.legal_meetings.find({"user_id": c["user_id"], "status": {"$in": ["aguardando_pagamento", "pago", "agendado"]}}, {"_id": 0}).sort("created_at", DESCENDING).to_list(10)
+    meets = await db.legal_meetings.find({"user_id": c["user_id"], "status": {"$in": ["aguardando_pagamento", "pago", "agendado", "proposta"]}}, {"_id": 0}).sort("created_at", DESCENDING).to_list(10)
+    for m in meets:  # horários em UTC com fuso explícito (o app mostra no horário de Brasília)
+        if m.get("proposed_slots"):
+            m["proposed_slots"] = [_aware(x).isoformat() for x in m["proposed_slots"] if _aware(x) > now_utc()]
     return {"role": role, "active": active, "deadline_at": None, "consent_required": role == "paciente" and not consent, "consent_text": LEGAL_TERMS,
             "can_send": bool(lw) and active and role in ("paciente", "medico") and (consent or role == "medico"), "awaiting_lawyer": active and not lw,
             "order": {"order_id": c["user_id"], "client_name": c.get("name"), "doctor_name": (lw or {}).get("name"), "status": "ativo" if active else "inativo"},
@@ -9301,6 +9305,87 @@ async def lawyer_free_meeting(client_id: str, body: LawyerMeetIn, user=Depends(r
     return appt
 
 
+class LawyerProposeIn(BaseModel):
+    slots: List[datetime]
+
+
+@api.post("/lawyer/clients/{client_id}/meeting-proposal")
+async def lawyer_propose_meeting(client_id: str, body: LawyerProposeIn, user=Depends(require_lawyer)):
+    """O advogado sugere até 5 horários de reunião gratuita; o cliente escolhe o melhor."""
+    c, lw, _ = await _legal_ctx(client_id, user)
+    if not await _legal_active(c["user_id"]):
+        raise HTTPException(status_code=409, detail="plano_inativo")
+    slots = sorted({(x if x.tzinfo else x.replace(tzinfo=timezone.utc)).astimezone(timezone.utc) for x in body.slots})
+    if not 1 <= len(slots) <= 5 or slots[0] < now_utc():
+        raise HTTPException(status_code=400, detail="horarios_invalidos")
+    free = {_aware(datetime.fromisoformat(x["start"].replace("Z", "+00:00"))) for d in await _available_slots(14) for x in d.get("slots", [])}
+    if any(x not in free for x in slots):
+        raise HTTPException(status_code=409, detail="horario_ocupado")
+    await db.legal_meetings.update_many({"user_id": c["user_id"], "status": "proposta"}, {"$set": {"status": "substituida"}})
+    mid = f"lmt_{uuid.uuid4().hex[:10]}"
+    await db.legal_meetings.insert_one({"meeting_id": mid, "user_id": c["user_id"], "lawyer_id": lw["lawyer_id"], "price": 0, "free": True, "status": "proposta",
+                                        "proposed_slots": slots, "created_at": now_utc()})
+    when = ", ".join(x.astimezone(TZ).strftime("%d/%m às %H:%M") for x in slots)
+    await _legal_add(c, lw, "sistema", "Aposentei!", f"{lw['name']} pediu uma reunião virtual gratuita e sugeriu estes horários: {when}. Escolha o melhor no topo desta tela.")
+    t = f"{lw['name']} sugeriu horários para uma reunião gratuita. Abra o app e escolha o melhor."
+    await _notify(c["user_id"], "Escolha o horário da reunião", t, "agenda")
+    await _push_safe(c["user_id"], "Escolha o horário da reunião", t, "/juridico")
+    return {"ok": True, "meeting_id": mid}
+
+
+class LegalChooseIn(BaseModel):
+    slot_start: datetime
+
+
+@api.post("/legal-meetings/{meeting_id}/choose")
+async def legal_meeting_choose(meeting_id: str, body: LegalChooseIn, user=Depends(get_user)):
+    """Cliente escolhe um dos horários sugeridos pelo advogado (reunião gratuita)."""
+    m = await db.legal_meetings.find_one({"meeting_id": meeting_id, "user_id": user["user_id"], "status": "proposta"}, {"_id": 0})
+    if not m:
+        raise HTTPException(status_code=404, detail="not_found")
+    pick = body.slot_start if body.slot_start.tzinfo else body.slot_start.replace(tzinfo=timezone.utc)
+    if not any(abs((_aware(x) - pick).total_seconds()) < 60 for x in m["proposed_slots"]):
+        raise HTTPException(status_code=400, detail="horario_nao_sugerido")
+    if pick < now_utc() or not await _legal_active(user["user_id"]):
+        raise HTTPException(status_code=409, detail="horario_expirado")
+    c = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    lw = await db.lawyers.find_one({"lawyer_id": m["lawyer_id"]}, {"_id": 0})
+    if not await db.legal_meetings.find_one_and_update({"meeting_id": meeting_id, "status": "proposta"}, {"$set": {"status": "agendando"}}):
+        raise HTTPException(status_code=409, detail="ja_escolhido")
+    try:
+        appt = await _create_meeting({**c, "role": "admin"}, pick, "Reunião com o advogado (sem custo)", None, lw["lawyer_id"], "lawyer")
+    except HTTPException:
+        await db.legal_meetings.update_one({"meeting_id": meeting_id}, {"$set": {"status": "proposta"}})
+        raise
+    await db.legal_meetings.update_one({"meeting_id": meeting_id}, {"$set": {"status": "agendado", "appointment_id": appt.get("appointment_id"), "scheduled_at": now_utc()}})
+    when = pick.astimezone(TZ).strftime("%d/%m às %H:%M")
+    await _legal_add(c, lw, "sistema", "Aposentei!", f"Reunião gratuita marcada para {when}. O link aparece em Minhas reuniões.")
+    if lw.get("user_id"):
+        t = f"{(c.get('name') or 'Cliente').split(' ')[0]} escolheu {when} para a reunião gratuita."
+        await _notify(lw["user_id"], "Reunião marcada pelo cliente", t, "agenda")
+        await _push_safe(lw["user_id"], "Reunião marcada pelo cliente", t, f"/lawyer/chat/{c['user_id']}")
+    return appt
+
+
+async def _legal_sla_once():
+    """Avisa a equipe quando o cliente do Plano Jurídico espera mais de 1 dia pela resposta do advogado (um aviso por mensagem)."""
+    limit = now_utc() - timedelta(days=1)
+    rows = [r async for r in db.legal_messages.aggregate([{"$match": {"sender": {"$in": ["paciente", "medico"]}}}, {"$sort": {"created_at": -1}},
+                                                         {"$group": {"_id": "$user_id", "sender": {"$first": "$sender"}, "at": {"$first": "$created_at"}, "msg_id": {"$first": "$msg_id"}}}])]
+    for r in rows:
+        if r["sender"] != "paciente" or _aware(r["at"]) > limit or not await _legal_active(r["_id"]):
+            continue
+        c = await db.users.find_one_and_update({"user_id": r["_id"], "legal_sla_alerted_for": {"$ne": r["msg_id"]}}, {"$set": {"legal_sla_alerted_for": r["msg_id"]}})
+        if not c:
+            continue
+        who = f"{c.get('name') or 'Cliente'} ({c.get('email') or '-'})"
+        lname = c.get("responsible_lawyer_name") or "o advogado"
+        _notify_admin_bg("Advogado sem responder há mais de 1 dia", [f"Cliente: {who}", f"Advogado: {lname}", f"Mensagem do cliente em {_aware(r['at']).astimezone(TZ).strftime('%d/%m às %H:%M')}"])
+        async for a in db.users.find({"role": "admin"}, {"_id": 0, "user_id": 1}):
+            await _notify(a["user_id"], "Advogado sem responder", f"{lname} está há mais de 1 dia sem responder {who}.", "tarefa")
+            await _push_safe(a["user_id"], "Advogado sem responder", f"{lname} está há mais de 1 dia sem responder {who}.", f"/admin/legal-chat/{r['_id']}")
+
+
 @api.get("/lawyer/slots")
 async def lawyer_slots(user=Depends(require_lawyer)):
     return await _available_slots()
@@ -9363,10 +9448,13 @@ async def admin_legal_chats(admin=Depends(require_admin)):
     ids = set(await db.adhesions.distinct("user_id", {"with_lawyer": True, "rescinded_at": None})) | set(await db.legal_messages.distinct("user_id"))
     users = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": list(ids)}}, {"_id": 0, "user_id": 1, "name": 1, "email": 1, "responsible_lawyer_name": 1, "responsible_lawyer_id": 1})}
     last = {r["_id"]: r async for r in db.legal_messages.aggregate([{"$sort": {"created_at": -1}}, {"$group": {"_id": "$user_id", "text": {"$first": "$text"}, "at": {"$first": "$created_at"}, "n": {"$sum": 1}}}])}
+    lastp = {r["_id"]: r async for r in db.legal_messages.aggregate([{"$match": {"sender": {"$in": ["paciente", "medico"]}}}, {"$sort": {"created_at": -1}},
+                                                                       {"$group": {"_id": "$user_id", "sender": {"$first": "$sender"}, "at": {"$first": "$created_at"}}}])}
     active = set(await db.adhesions.distinct("user_id", {"with_lawyer": True, "rescinded_at": None}))
     out = [{"user_id": i, "name": users.get(i, {}).get("name"), "email": users.get(i, {}).get("email"), "lawyer_name": users.get(i, {}).get("responsible_lawyer_name"),
             "needs_lawyer": i in active and not users.get(i, {}).get("responsible_lawyer_id"), "active": i in active,
-            "last": (last.get(i) or {}).get("text"), "at": (last.get(i) or {}).get("at").isoformat() if last.get(i) else None, "count": (last.get(i) or {}).get("n", 0)} for i in ids if i in users]
+            "last": (last.get(i) or {}).get("text"), "at": (last.get(i) or {}).get("at").isoformat() if last.get(i) else None, "count": (last.get(i) or {}).get("n", 0),
+            "late": i in active and (lastp.get(i) or {}).get("sender") == "paciente" and _aware(lastp[i]["at"]) < now_utc() - timedelta(days=1)} for i in ids if i in users]
     out.sort(key=lambda r: r["at"] or "", reverse=True)
     out.sort(key=lambda r: not r["needs_lawyer"])
     return out
