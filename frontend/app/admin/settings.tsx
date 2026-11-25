@@ -86,12 +86,12 @@ export default function AdminSettings() {
             <>
               <View style={styles.card}>
                 <Text style={styles.h}>Honorários</Text>
-                <Row label="Plano de Apoio do App — valor total (R$)" testID="cfg-price-self" value={String(cfg.price_self ?? "")} onChange={(v) => set("price_self", v.replace(/[^\d.,]/g, ""))} numeric />
+                <Row label="Contratação da Equipe de Suporte Administrativo — valor total (R$)" testID="cfg-price-self" value={String(cfg.price_self ?? "")} onChange={(v) => set("price_self", v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Plano apoio jurídico — valor total (R$)" testID="cfg-price-lawyer" value={String(cfg.price_lawyer ?? "")} onChange={(v) => set("price_lawyer", v.replace(/[^\d.,]/g, ""))} numeric />
-                <Row label="Mudança Apoio do App → Jurídico (R$)" testID="cfg-price-upgrade" value={String(cfg.price_upgrade ?? "")} onChange={(v) => set("price_upgrade", v.replace(/[^\d.,]/g, ""))} numeric />
+                <Row label="Mudança Equipe de Suporte Administrativo → Jurídico (R$)" testID="cfg-price-upgrade" value={String(cfg.price_upgrade ?? "")} onChange={(v) => set("price_upgrade", v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Salário-Maternidade — valor (R$)" testID="cfg-price-maternity" value={String(cfg.price_maternity ?? 1621)} onChange={(v) => set("price_maternity", v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Salário-Maternidade — nº de parcelas" testID="cfg-maternity-installments" value={String(cfg.maternity_installments ?? 1)} onChange={(v) => set("maternity_installments", v.replace(/[^\d]/g, ""))} numeric />
-                <Row label="Auxílio-Doença — Apoio do App (R$, parcela única)" testID="cfg-price-ad-self" value={String(cfg.price_ad_self ?? 1621)} onChange={(v) => set("price_ad_self", v.replace(/[^\d.,]/g, ""))} numeric />
+                <Row label="Auxílio-Doença — Equipe de Suporte Administrativo (R$, parcela única)" testID="cfg-price-ad-self" value={String(cfg.price_ad_self ?? 1621)} onChange={(v) => set("price_ad_self", v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Auxílio-Doença — Apoio Jurídico (R$)" testID="cfg-price-ad-lawyer" value={String(cfg.price_ad_lawyer ?? 3242)} onChange={(v) => set("price_ad_lawyer", v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Auxílio-Doença — Apoio Jurídico (nº de parcelas)" testID="cfg-ad-lawyer-installments" value={String(cfg.ad_lawyer_installments ?? 2)} onChange={(v) => set("ad_lawyer_installments", v.replace(/[^\d]/g, ""))} numeric />
                 <Row label="Desconto no cartão de crédito (%)" testID="cfg-card-discount" value={String(cfg.card_discount_pct ?? 10)} onChange={(v) => set("card_discount_pct", v.replace(/[^\d]/g, ""))} numeric />
@@ -101,7 +101,7 @@ export default function AdminSettings() {
                 <Row label="Link do app na App Store (https://...)" testID="cfg-ios-url" value={(cfg as any).app_store_url || ""} onChange={(v) => set("app_store_url" as any, v.trim())} />
                 <Row label="Indicação Premiada — desconto por amigo (R$)" testID="cfg-referral-bonus" value={String((cfg as any).referral_bonus ?? 100)} onChange={(v) => set("referral_bonus" as any, v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Apoio Jurídico — % sobre o retroativo" testID="cfg-retro-pct" value={String((cfg as any).retro_pct ?? 20)} onChange={(v) => set("retro_pct" as any, v.replace(/[^\d.,]/g, ""))} numeric />
-                <Row label="Apoio do App — % sobre o retroativo (todos os clientes do plano)" testID="cfg-retro-pct-self" value={String(cfg.retro_pct_self ?? 10)} onChange={(v) => set("retro_pct_self", v.replace(/[^\d.,]/g, ""))} numeric />
+                <Row label="Equipe de Suporte Administrativo — % sobre o retroativo (todos os clientes do plano)" testID="cfg-retro-pct-self" value={String(cfg.retro_pct_self ?? 10)} onChange={(v) => set("retro_pct_self", v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Análise do PPP com parecer (R$)" testID="cfg-price-ppp" value={String((cfg as any).price_ppp_analysis ?? 300)} onChange={(v) => set("price_ppp_analysis" as any, v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Apoio para emitir o CNIS (R$)" testID="cfg-price-cnis" value={String((cfg as any).price_cnis_support ?? 100)} onChange={(v) => set("price_cnis_support" as any, v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Guia do INSS gerada pela equipe (R$)" testID="cfg-price-guia" value={String((cfg as any).price_guia_support ?? 50)} onChange={(v) => set("price_guia_support" as any, v.replace(/[^\d.,]/g, ""))} numeric />

@@ -112,7 +112,6 @@ export default function DoctorScreen() {
               icon={<MaterialCommunityIcons name="chat-processing" size={24} color={colors.onBrandPrimary} />} />
             <Text style={styles.t}>{STATUS[o.status] || o.status}{o.scheduled_at ? `: ${new Date(o.scheduled_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" })}` : ""}</Text>
             {o.doctor_fee != null && o.status !== "reembolsado" ? <Text style={styles.t} testID={`doctor-fee-${o.order_id}`}>Você recebe: R$ {Number(o.doctor_fee).toFixed(2).replace(".", ",")}</Text> : null}
-            {o.status === "agendado" && o.meet_url ? <PrimaryButton testID={`doctor-meet-${o.order_id}`} title="Entrar na consulta por vídeo" variant="secondary" onPress={() => Linking.openURL(o.meet_url!)} /> : null}
             {["agendado", "pago", "laudo_enviado"].includes(o.status) ? <PrimaryButton testID={`doctor-exams-${o.order_id}`} title={exams[o.order_id] ? "Esconder exames do paciente" : "Ver exames do paciente"} variant="outline" loading={busy === o.order_id && !exams[o.order_id]} onPress={() => showExams(o)} /> : null}
             {exams[o.order_id] ? (exams[o.order_id].length === 0 ? <Text style={styles.t} testID={`doctor-exams-empty-${o.order_id}`}>O paciente ainda não enviou exames. Ele recebe um lembrete 2 dias antes da consulta.</Text> : exams[o.order_id].map((d) => (
               <Pressable key={d.doc_id} onPress={() => openExam(o, d)} style={styles.exam} accessibilityRole="link" testID={`doctor-exam-${d.doc_id}`}>

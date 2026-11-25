@@ -318,3 +318,11 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Laudo: IA opcional só para correlação com requisitos previdenciários; considerações e resultado final sempre do médico; confirmação de concordância antes de assinar; bloqueio de [COMPLETAR].
 - Tutorial do laudo em /laudo e ciência obrigatória: consulta só para laudo previdenciário, sem tratamento/receitas (na contratação e no consentimento do chat).
 - Firebase Analytics: tag /api/firebase.js em todas as páginas web (precisa FIREBASE_WEB_API_KEY). google-services.json adicionado ao app Android (push).
+
+## Ajustes recentes
+- Plano renomeado: "Contratação da Equipe de Suporte Administrativo" (antes "Apoio do App") em app, web, contratos e páginas públicas.
+- Consulta médica só por chat (texto e áudio): sem Google Meet no evento, sem botão de vídeo, textos/lembretes/política atualizados.
+- Pedidos de exame prontos (8) para o médico enviar com um toque.
+- Troca de médico pela equipe; Analytics no celular via Measurement Protocol (GA_API_SECRET); Firebase web tag.
+- Landing: botões "Clique aqui" para abrir o app no site.
+- Android versionCode 10, versão 1.0.1 (iOS buildNumber 10).

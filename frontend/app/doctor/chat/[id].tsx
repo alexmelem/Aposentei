@@ -21,6 +21,8 @@ const ERR: Record<string, string> = {
   confirmacao_pendente: "Confirme que concorda com o laudo final antes de assinar.",
   autentique_qualificada_indisponivel: "A conta do Autentique não permite assinatura qualificada. Avise a equipe.",
 };
+const READY_REQUESTS = ["Laudo do seu médico (últimos 6 meses)", "Exames de imagem (raio-X, ressonância ou tomografia)", "Exames de sangue recentes",
+  "Receitas e remédios que você usa", "Atestados e afastamentos anteriores", "Relatório ou prontuário do hospital", "CAT (acidente de trabalho)", "Foto da parte do corpo afetada"];
 const errOf = (e: any) => { const m = String(e?.message || ""); const k = Object.keys(ERR).find((x) => m.includes(x)); return k ? ERR[k] : "Não foi possível concluir. Tente de novo."; };
 
 /** Médico: conversa com o paciente, pede documentos, abre a pasta, faz o laudo com ajuda da IA e assina no Autentique. */
@@ -56,10 +58,12 @@ export default function DoctorChat() {
   const hasPh = (t: string) => /\[\s*completar/i.test(t);
 
   const run = async (key: string, fn: () => Promise<void>) => { setBusy(key); setErr(null); setMsg(null); try { await fn(); } catch (e) { setErr(errOf(e)); } finally { setBusy(null); } };
-  const requestDoc = () => run("req", async () => {
-    if (req.trim().length < 3) throw new Error("pedido_curto");
-    await api(`/doctor/orders/${orderId}/exam-requests`, { method: "POST", body: JSON.stringify({ text: req.trim() }) });
-    setReq(""); setMsg("Pedido enviado no chat. O paciente recebeu aviso no app e por e-mail.");
+  const requestDoc = (preset?: string) => run(preset ? `pre-${preset}` : "req", async () => {
+    const text = (preset || req).trim();
+    if (text.length < 3) throw new Error("pedido_curto");
+    await api(`/doctor/orders/${orderId}/exam-requests`, { method: "POST", body: JSON.stringify({ text }) });
+    if (!preset) setReq("");
+    setMsg(`Pedido enviado no chat: "${text}". O paciente recebeu aviso no app e por e-mail.`);
   });
   const folder = () => run("folder", async () => { const r = await api<{ url: string }>(`/med-chat/${orderId}/folder-link`, { method: "POST" }); Linking.openURL(r.url); setMsg("Link da pasta aberto (vale 24 horas)."); });
   const draft = () => run("draft", async () => {
@@ -104,8 +108,17 @@ export default function DoctorChat() {
               icon={<MaterialCommunityIcons name="folder-account" size={24} color={colors.onBrandPrimary} />} />
             {editable ? (<>
               <Text style={styles.label}>Pedir um documento ou exame</Text>
+              <Text style={styles.note}>Pedidos prontos (um toque envia):</Text>
+              <View style={styles.presets} testID="doctor-request-presets">
+                {READY_REQUESTS.map((t, i) => (
+                  <Pressable key={t} testID={`doctor-preset-${i}`} onPress={() => requestDoc(t)} disabled={!!busy} style={[styles.preset, busy === `pre-${t}` && { opacity: 0.5 }]} accessibilityRole="button">
+                    <Text style={styles.presetT}>{t}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <Text style={styles.note}>Ou escreva outro pedido:</Text>
               <TextInput testID="doctor-request-input" style={styles.input} value={req} onChangeText={setReq} placeholder="Ex.: Ressonância da coluna lombar" placeholderTextColor={colors.muted} maxLength={300} />
-              <PrimaryButton testID="doctor-request-send" title="Pedir ao paciente" variant="outline" loading={busy === "req"} onPress={requestDoc} />
+              <PrimaryButton testID="doctor-request-send" title="Pedir ao paciente" variant="outline" loading={busy === "req"} onPress={() => requestDoc()} />
             </>) : null}
           </View>
           <View style={styles.card}>
@@ -164,6 +177,9 @@ const styles = StyleSheet.create({
   tabOn: { backgroundColor: colors.brandPrimary },
   tabT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary, textAlign: "center", paddingHorizontal: spacing.xs },
   area: { minHeight: 200, textAlignVertical: "top", paddingTop: spacing.sm },
+  presets: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
+  preset: { maxWidth: "100%", minHeight: 44, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: 22, borderWidth: 2, borderColor: colors.brandPrimary, justifyContent: "center" },
+  presetT: { flexShrink: 1, fontSize: 15, fontWeight: "700", color: colors.brandPrimary },
   checkRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 56 },
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },

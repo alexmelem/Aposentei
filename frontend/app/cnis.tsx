@@ -301,7 +301,7 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
                 </View>
               ) : null}
               {err && (showGov || status?.gov_saved) ? <Text style={styles.err} testID="cnis-support-error">{err}</Text> : null}
-              <PrimaryButton testID="cnis-support" title={showGov || status?.gov_saved ? `Pagar R$ ${cnisPrice} e pedir o apoio` : `Quero o apoio do App (R$ ${cnisPrice})`} variant="secondary" loading={busy === "pay"}
+              <PrimaryButton testID="cnis-support" title={showGov || status?.gov_saved ? `Pagar R$ ${cnisPrice} e pedir o apoio` : `Quero o apoio da Equipe de Suporte Administrativo (R$ ${cnisPrice})`} variant="secondary" loading={busy === "pay"}
                 onPress={() => (showGov || status?.gov_saved ? support() : setShowGov(true))} />
             </>
           )}

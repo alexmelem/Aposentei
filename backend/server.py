@@ -1784,7 +1784,7 @@ def _gcal_busy_sync(refresh_token: str, tmin: datetime, tmax: datetime) -> list:
     return out
 
 
-def _gcal_create_sync(refresh_token: str, title: str, description: str, start: datetime, attendees: list[str], booking_id: str, minutes: int = 60, location: str = "") -> dict:
+def _gcal_create_sync(refresh_token: str, title: str, description: str, start: datetime, attendees: list[str], booking_id: str, minutes: int = 60, location: str = "", meet: bool = True) -> dict:
     svc = _calendar_service(refresh_token)
     body = {
         "summary": title,
@@ -1792,12 +1792,13 @@ def _gcal_create_sync(refresh_token: str, title: str, description: str, start: d
         "start": {"dateTime": start.astimezone(TZ).isoformat(), "timeZone": TZ_NAME},
         "end": {"dateTime": (start + timedelta(minutes=minutes)).astimezone(TZ).isoformat(), "timeZone": TZ_NAME},
         "attendees": [{"email": a} for a in attendees if a],
-        "conferenceData": {"createRequest": {"requestId": f"{booking_id}-{uuid.uuid4().hex[:8]}", "conferenceSolutionKey": {"type": "hangoutsMeet"}}},
         "guestsCanInviteOthers": False,
     }
+    if meet:  # reuniões com advogado/equipe têm Google Meet; consulta médica é só por chat (texto e áudio)
+        body["conferenceData"] = {"createRequest": {"requestId": f"{booking_id}-{uuid.uuid4().hex[:8]}", "conferenceSolutionKey": {"type": "hangoutsMeet"}}}
     if location:
         body["location"] = location
-    ev = svc.events().insert(calendarId="primary", body=body, conferenceDataVersion=1, sendUpdates="all").execute()
+    ev = svc.events().insert(calendarId="primary", body=body, conferenceDataVersion=1 if meet else 0, sendUpdates="all").execute()
     meet = ev.get("hangoutLink") or next((x.get("uri") for x in ev.get("conferenceData", {}).get("entryPoints", []) if x.get("entryPointType") == "video"), None)
     return {"event_id": ev["id"], "meet_url": meet, "html_link": ev.get("htmlLink")}
 
@@ -2055,7 +2056,7 @@ async def _client_summary(user: dict) -> str:
     lines = [f"Cliente: {user.get('name')} | E-mail: {user.get('email')} | Tel: {user.get('phone') or '-'} | CPF: {user.get('cpf') or '-'}"]
     lines.append(f"WhatsApp: {user.get('whatsapp') or '-'} | Melhor horário: {user.get('best_time') or '-'} | Origem: {user.get('source') or 'direto'}")
     if user.get("path_choice"):
-        lines.append("Escolha após a análise: " + {"sozinho": "continuar sozinho no Meu INSS", "maternidade": "ajuda no salário-maternidade", "advogado": "apoio jurídico"}.get(user["path_choice"], "continuar com a ajuda do app"))
+        lines.append("Escolha após a análise: " + {"sozinho": "continuar sozinho no Meu INSS", "app": "Contratação da Equipe de Suporte Administrativo", "maternidade": "ajuda no salário-maternidade", "advogado": "apoio jurídico"}.get(user["path_choice"], "continuar com a ajuda do app"))
     if user.get("endereco"):
         lines.append(f"Endereço: {user['endereco']}")
     t = await db.triages.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)])
@@ -2068,7 +2069,7 @@ async def _client_summary(user: dict) -> str:
     adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
     if adh:
         n = adh.get("installments") or 12
-        lines.append(f"Plano: {'Apoio jurídico' if adh['with_lawyer'] else 'Plano de Apoio do App'} — {n}x de {_brl(float(adh.get('price') or 0) / n)}{' (mudou de plano)' if adh.get('upgraded') else ''}")
+        lines.append(f"Plano: {'Apoio jurídico' if adh['with_lawyer'] else 'Contratação da Equipe de Suporte Administrativo'} — {n}x de {_brl(float(adh.get('price') or 0) / n)}{' (mudou de plano)' if adh.get('upgraded') else ''}")
     docs = await db.documents.find({"user_id": user["user_id"]}, {"_id": 0, "kind": 1, "detected_type": 1}).to_list(50)
     if docs:
         lines.append("Documentos enviados: " + ", ".join(d.get("detected_type") or d["kind"] for d in docs))
@@ -2521,7 +2522,7 @@ async def admin_bill_plan(user_id: str, req: Request, admin=Depends(require_admi
         part = round(due / n, 2)
         start = len(b.get("payments", []))
         cust = b.get("asaas_customer_id") or (await _asaas_customer(u) if _asaas_on() else None)
-        label = "Apoio jurídico" if adh.get("with_lawyer") else "Apoio no Salário-Maternidade" if adh.get("plan") == "maternidade" else "Plano de Apoio do App"
+        label = "Apoio jurídico" if adh.get("with_lawyer") else "Apoio no Salário-Maternidade" if adh.get("plan") == "maternidade" else "Contratação da Equipe de Suporte Administrativo"
         if billed > 0:
             label = "Mudança para o plano com apoio jurídico"
         if pct:
@@ -3155,7 +3156,7 @@ DEFAULT_CONFIG = {
     "price_guia_support": 50,  # equipe gera a guia do INSS (GPS) e envia pelo app
     "price_ppp_analysis": 300,  # análise do PPP com parecer
     "retro_pct": 20,
-    "retro_pct_self": 10,  # Apoio do App: % sobre o valor retroativo recebido (vale para todos os clientes do plano)
+    "retro_pct_self": 10,  # Equipe de Suporte Administrativo: % sobre o valor retroativo recebido (vale para todos os clientes do plano)
     "referral_bonus": 100,  # Indicação Premiada: R$ de desconto para quem indica e para o amigo  # Apoio Jurídico: % sobre o valor retroativo (INSS ou Justiça)
     "play_store_url": "",
     "app_store_url": "",
@@ -3164,7 +3165,7 @@ DEFAULT_CONFIG = {
     "company_rep_cpf": "003.670.292-78",
     "price_maternity": 1621,  # 1 salário mínimo (2026)
     "maternity_installments": 1,
-    "price_ad_self": 1621,  # auxílio-doença: Apoio do App = 1 salário mínimo, parcela única
+    "price_ad_self": 1621,  # auxílio-doença: Equipe de Suporte Administrativo = 1 salário mínimo, parcela única
     "price_ad_lawyer": 3242,  # auxílio-doença: Apoio Jurídico = 2 salários mínimos
     "ad_lawyer_installments": 2,
     "welcome_title": "Falar com o atendente",
@@ -3277,7 +3278,7 @@ async def terms_page(req: Request):
 <p class='muted'>Última atualização: {datetime.now(TZ).strftime('%m/%Y')}</p>
 <div class='card'><p>Estes termos regem o uso do app <b>Aposentei!</b>, mantido por <b>{_esc(emp)}</b>, empresa de apoio administrativo, CNPJ {_esc(cnpj)} (“nós”). Ao criar a conta, você declara que leu e concorda com estes termos e com a <a href='{base}/api/privacidade'>Política de Privacidade</a>.</p>
 <p><b>Aceite tácito:</b> o simples uso do aplicativo — inclusive navegar, fazer a triagem, enviar documentos ou conversar com o atendente virtual — é entendido como aceite tácito e integral destes Termos de Uso. Se você não concordar, não utilize o app.</p></div>
-<h2>1. O que o app faz</h2><p>O Aposentei! ajuda você a organizar documentos, entender o benefício adequado e fazer o seu pedido no INSS (auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte, salário-maternidade e aposentadorias), sozinho (“Faça você mesmo” / Apoio do App) ou com apoio de advogado conveniado (Apoio Jurídico).</p>
+<h2>1. O que o app faz</h2><p>O Aposentei! ajuda você a organizar documentos, entender o benefício adequado e fazer o seu pedido no INSS (auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte, salário-maternidade e aposentadorias), com a Equipe de Suporte Administrativo do app ou com apoio de advogado conveniado (Apoio Jurídico).</p>
 <div class='card'><p><b>O Aposentei! não é um app do governo</b> e não tem ligação com o INSS, o Meu INSS ou o gov.br. A decisão sobre o benefício é sempre do INSS; não garantimos a concessão nem prazos. Veja o <a href='{base}/api/isencao'>Termo de Isenção de Vínculo Governamental e Limitação de Responsabilidade</a>.</p></div>
 <h2>2. Quem pode usar</h2><p>Maiores de 18 anos, ou o responsável legal em nome de menor ou dependente. Você deve informar dados verdadeiros e enviar documentos autênticos; informações falsas podem causar o indeferimento do pedido e responsabilidade legal.</p>
 <h2>3. Sua conta</h2><p>Você é responsável por guardar sua senha e pelo uso da sua conta. Se esquecer a senha, use “Esqueci minha senha” na tela de entrada: enviamos um código de 6 números para o seu e-mail, válido por 15 minutos. Se informar o acesso ao Meu INSS, ele é guardado com criptografia e usado somente para o seu pedido.</p>
@@ -3330,7 +3331,7 @@ async def privacy_page(req: Request):
 <li><b>INSS / Meu INSS</b>, para fazer e acompanhar o seu pedido;</li>
 <li><b>Advogados conveniados</b>, somente se você contratar o Apoio Jurídico;</li>
 <li><b>Médicos parceiros</b>, somente se você agendar uma consulta médica pelo app (nome, contato e dados necessários para a consulta e o laudo);</li>
-<li><b>Asaas</b> (pagamentos e nota fiscal), <b>Autentique</b> (assinatura eletrônica de documentos), <b>Resend</b> (envio de e-mails), <b>Google</b> (agenda e videochamada de reuniões e consultas) e os provedores de IA acima;</li>
+<li><b>Asaas</b> (pagamentos e nota fiscal), <b>Autentique</b> (assinatura eletrônica de documentos), <b>Resend</b> (envio de e-mails), <b>Google</b> (agenda das reuniões e consultas e videochamada só das reuniões com advogado e equipe; a consulta médica é por chat, texto e áudio — consultas) e os provedores de IA acima;</li>
 <li><b>PrevSempre / Banco Mercantil</b>, somente se você autorizar o débito automático.</li></ul>
 <p>Nunca vendemos seus dados. Seus dados de acesso ao Meu INSS <b>não são disponibilizados a terceiros</b>.</p>
 <h2>5. Por quanto tempo guardamos</h2>
@@ -3344,7 +3345,7 @@ async def privacy_page(req: Request):
 <h2>6. Dados enviados para fora do Brasil</h2>
 <p>Alguns parceiros guardam ou processam dados em servidores no exterior (principalmente Estados Unidos e União Europeia):</p><ul>
 <li><b>Inteligência artificial</b> (Anthropic, Google e OpenAI): documentos, laudos e respostas enviados para gerar a análise;</li>
-<li><b>Google</b> (agenda, videochamada e Drive da equipe): nome, e-mail, data das reuniões e consultas e cópia dos documentos do pedido;</li>
+<li><b>Google</b> (agenda, videochamada das reuniões com advogado e equipe, e Drive da equipe): nome, e-mail, data das reuniões e consultas e cópia dos documentos do pedido;</li>
 <li><b>Resend</b> (e-mails): nome, e-mail e o conteúdo dos avisos;</li>
 <li><b>Hospedagem do app em nuvem</b>: todos os dados do app.</li></ul>
 <p>Essa transferência é feita conforme o art. 33 da LGPD, com empresas que adotam cláusulas contratuais e padrões de proteção compatíveis com a lei brasileira, e somente para os fins descritos nesta política. Asaas e Autentique tratam os dados no Brasil.</p>
@@ -3389,7 +3390,7 @@ async def landing_page(req: Request):
     store = ("<div class='soon' style='margin-top:12px;padding:12px 16px;border-radius:14px;background:#FFF4CC;color:#111318;font-weight:800;font-size:18px'>"
              "📱 O app estará disponível na Google Play e na App Store a partir de janeiro de 2027. Enquanto isso, use tudo pelo site — "
              "a mesma conta funciona no app depois.</div>")
-    btns = [(f"<a class='btn p' href='{web}'>Fazer minha análise grátis pelo site</a>{store}", f"<a class='btn p' href='{web}'>Começar agora pelo site</a>{store}")]
+    btns = [(f"<a class='btn p' href='{web}'><b>Clique aqui</b> e faça sua análise grátis pelo site</a>{store}", f"<a class='btn p' href='{web}'><b>Clique aqui</b> e comece agora pelo site</a>{store}")]
     ref = re.sub(r"[^A-Z0-9]", "", (req.query_params.get("ref") or "").upper())[:8]
     if ref:
         btns = [(h.replace(web, f"{web}?ref={ref}"), f.replace(web, f"{web}?ref={ref}")) for h, f in btns]
@@ -4060,7 +4061,7 @@ class RetroIn(BaseModel):
 
 @api.post("/admin/clients/{user_id}/retroativo")
 async def admin_bill_retro(user_id: str, body: RetroIn, req: Request, admin=Depends(require_admin)):
-    """Equipe informa o valor retroativo recebido e o app cobra o percentual (Apoio Jurídico 20%, Apoio do App 10%)."""
+    """Equipe informa o valor retroativo recebido e o app cobra o percentual (Apoio Jurídico 20%, Equipe de Suporte Administrativo 10%)."""
     if body.valor <= 0 or body.valor > 10_000_000:
         raise HTTPException(status_code=400, detail="valor_invalido")
     u = await db.users.find_one({"user_id": user_id}, {"_id": 0})
@@ -4077,7 +4078,7 @@ async def admin_bill_retro(user_id: str, body: RetroIn, req: Request, admin=Depe
         pct = float(adh["retro_pct"] if adh.get("retro_pct") is not None else (cfg.get("retro_pct", 20) or 0))
     else:
         pct = float(adh["retro_pct"] if adh.get("retro_pct") is not None else (cfg.get("retro_pct_self", 10) or 0))
-    plano_nome = "Apoio Jurídico" if adh.get("with_lawyer") else "Plano de Apoio do App"
+    plano_nome = "Apoio Jurídico" if adh.get("with_lawyer") else "Contratação da Equipe de Suporte Administrativo"
     value = round(body.valor * pct / 100, 2)
     if value <= 0:
         raise HTTPException(status_code=400, detail="percentual_zero")
@@ -4307,7 +4308,7 @@ async def admin_clients_csv(k: str):
     fmt = lambda v: f"{float(v or 0):.2f}".replace(".", ",")
     lines = [["Nome", "E-mail", "CPF", "Telefone", "Benefício", "Plano", "Situação", "Valor pago (R$)", "Em atraso (R$)", "Documentos", "Origem", "ID"]]
     for c in rows:
-        plano = ("Apoio Jurídico" if c["adhesion"]["with_lawyer"] else "Apoio do App") if c.get("adhesion") else "Sem plano"
+        plano = ("Apoio Jurídico" if c["adhesion"]["with_lawyer"] else "Equipe de Suporte Administrativo") if c.get("adhesion") else "Sem plano"
         lines.append([c.get("name"), c.get("email"), c.get("cpf"), c.get("phone") or c.get("whatsapp"), c.get("benefit_name"), plano,
                       "Rescindido" if c.get("rescinded") else c.get("case_label"), fmt(c.get("paid")), fmt(c.get("overdue")), c.get("documents"), c.get("source"), c.get("user_id")])
     return _csv(lines, "clientes_ativos")
@@ -4446,7 +4447,7 @@ def _legal_texts(u: dict, cfg: dict, benefit: str, with_lawyer: bool = True) -> 
 
 def _contract_text(u: dict, cfg: dict, benefit: str, with_lawyer: bool) -> tuple:
     """Contrato genérico gerado pelo sistema (sem modelo próprio)."""
-    plano = {"maternidade": "Apoio no Salário-Maternidade", "juridico": "Apoio Jurídico"}.get(cfg.get("_plan") or "", "Apoio Jurídico" if with_lawyer else "Apoio do App")
+    plano = {"maternidade": "Apoio no Salário-Maternidade", "juridico": "Apoio Jurídico"}.get(cfg.get("_plan") or "", "Apoio Jurídico" if with_lawyer else "Equipe de Suporte Administrativo")
     city_date = f"{_blank(u.get('cidade'), 20)}, {datetime.now(TZ).strftime('%d/%m/%Y')}"
     card_n = int(cfg.get("card_max_installments") or 3)
     return ("contrato_adesao", "CONTRATO DE PRESTAÇÃO DE SERVIÇOS DE APOIO ADMINISTRATIVO PREVIDENCIÁRIO", [
@@ -4465,7 +4466,7 @@ def _contract_text(u: dict, cfg: dict, benefit: str, with_lawyer: bool) -> tuple
         f"5. PREÇO. Valor de {_pay_text(cfg, with_lawyer)}, devido SOMENTE se o benefício for concedido. A cobrança começa após a concessão."
         + (f" Além disso, no plano Apoio Jurídico, é devido o percentual de {cfg.get('retro_pct', 20):g}% (por cento) sobre o valor retroativo (atrasados) recebido pelo(a) CONTRATANTE, "
            "seja pago pelo INSS na via administrativa, seja na Justiça (RPV ou precatório), cobrado uma única vez após o recebimento." if with_lawyer else
-           (f" Além disso, no Plano de Apoio do App, é devido o percentual de {cfg.get('retro_pct_self', 10):g}% (por cento) sobre o valor retroativo (atrasados) recebido pelo(a) CONTRATANTE "
+           (f" Além disso, na Contratação da Equipe de Suporte Administrativo, é devido o percentual de {cfg.get('retro_pct_self', 10):g}% (por cento) sobre o valor retroativo (atrasados) recebido pelo(a) CONTRATANTE "
             "em razão do benefício concedido, cobrado uma única vez após o recebimento." if cfg.get("_plan") != "maternidade" and float(cfg.get("retro_pct_self", 10) or 0) > 0 else "")),
         f"6. FORMAS DE PAGAMENTO. Boleto, PIX, desconto automático autorizado no benefício ({cfg.get('debit_discount_pct', 10)}% de desconto), cartão de crédito à vista "
         f"({cfg.get('card_discount_pct', 10)}% de desconto) ou cartão de crédito parcelado em até {card_n}x, sem desconto e com os juros do parcelamento a cargo do(a) CONTRATANTE, "
@@ -5980,7 +5981,7 @@ async def admin_tasks(admin=Depends(require_admin)):
             sched = a.get("scheduled_for") if (a.get("scheduled_for") or "") > datetime.now(TZ).date().isoformat() else None
             out.append({"task_id": f"protocolo:{a['adhesion_id']}", "type": "protocolo", "user_id": a["user_id"],
                         "at": datetime.fromisoformat(sched).replace(tzinfo=TZ) if sched else a.get("accepted_at"),
-                        "detail": ("Apoio Jurídico" if a.get("with_lawyer") else "Salário-Maternidade" if a.get("plan") == "maternidade" else "Apoio do App")
+                        "detail": ("Apoio Jurídico" if a.get("with_lawyer") else "Salário-Maternidade" if a.get("plan") == "maternidade" else "Equipe de Suporte Administrativo")
                         + (f" — AGENDADO: protocolar a partir de {'/'.join(reversed(sched.split('-')))} (data provável da aposentadoria)" if sched else "")})
     async for o in db.ppp_analyses.find({"status": "pago"}, {"_id": 0}):
         out.append({"task_id": f"ppp:{o['ppp_id']}", "type": "ppp", "user_id": o["user_id"], "at": o.get("paid_at") or o.get("created_at"), "detail": f"Pago {_brl(float(o.get('value') or 0))} — rascunho da IA {'pronto' if o.get('draft') else 'em preparo'}"})
@@ -6321,7 +6322,7 @@ async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
         price = doc["price"]
     await db.adhesions.insert_one(dict(doc))
     _notify_admin_bg("Novo pedido de plano", [f"Cliente: {user.get('name') or '-'} ({user.get('email') or '-'})",
-                                              f"Plano: {'Apoio Jurídico' if doc.get('with_lawyer') else doc.get('plan') or 'Apoio do App'}",
+                                              f"Plano: {'Apoio Jurídico' if doc.get('with_lawyer') else doc.get('plan') or 'Equipe de Suporte Administrativo'}",
                                               f"Benefício: {doc.get('benefit_name') or doc.get('benefit') or '-'}"])
     await _reward_referral(user["user_id"])
     _emit_bg("adhesion.accepted", {"user_id": user["user_id"], "plan": doc["plan"], "price": price, "installments": n, "upgraded": upgraded})
@@ -6540,7 +6541,7 @@ SUPPORT_PROMPT = (
     "auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte e aposentadorias. Fale em português do Brasil, "
     "com frases curtas e muito simples, com carinho. Responda em no máximo 4 frases. Nunca prometa aprovação, nunca peça senha. "
     "Explique como usar o app (triagem por perguntas, envio de documentos, assinatura da procuração, reunião com advogado). "
-    "Planos: Plano de Apoio do App (12x de R$ 208,33) ou Apoio Jurídico Completo (12x de R$ 500,00), com upgrade depois por + 12x de R$ 250,00. "
+    "Planos: Contratação da Equipe de Suporte Administrativo (12x de R$ 208,33) ou Apoio Jurídico Completo (12x de R$ 500,00), com upgrade depois por + 12x de R$ 250,00. "
     "Nunca diga o valor total, só parcela e quantidade. Só paga quando o benefício for concedido; se não receber, não paga. "
     "Recurso no CRPS e processo judicial só no plano com Apoio Jurídico. "
     "Só termine a resposta com a marca [ADVOGADO] quando a pessoa pedir claramente para falar com uma pessoa/advogado, "
@@ -7664,10 +7665,11 @@ async def _laudo_gcal_sync(o: dict, d: dict, client: dict) -> dict:
                 logger.warning("gcal move failed, creating new event: %s", e)  # evento apagado no Google: cria outro
         loc = ", ".join(x for x in (d.get("clinic"), d.get("address"), d.get("city")) if x)
         desc = (f"Consulta médica marcada pelo app Aposentei!\nMédico(a): {o.get('doctor_name') or d.get('name') or ''}\nCliente: {o.get('client_name') or client.get('name') or ''}\n\n"
+                "A consulta é feita só pelo chat do app Aposentei! (texto e áudio, sem vídeo).\n"
                 "O médico é profissional parceiro e independente. O laudo é feito com total independência.")
         ev = await run_in_threadpool(_gcal_create_sync, g["refresh_token"], f"Consulta médica — {o.get('client_name') or client.get('name') or 'Cliente'}", desc, when,
-                                     [d.get("email"), None if client.get("is_demo") else client.get("email")], o["order_id"], SLOT_MINUTES, loc)
-        upd = {"google_event_id": ev["event_id"], "meet_url": ev.get("meet_url")}
+                                     [d.get("email"), None if client.get("is_demo") else client.get("email")], o["order_id"], SLOT_MINUTES, loc, False)
+        upd = {"google_event_id": ev["event_id"], "meet_url": None}
         await db.laudo_orders.update_one({"order_id": o["order_id"]}, {"$set": upd})
         return upd
     except Exception as e:
@@ -7828,15 +7830,14 @@ async def _laudo_reminders_once():
         when = _aware(o["scheduled_at"]).astimezone(TZ)
         d = await db.doctors.find_one({"doctor_id": o["doctor_id"]}, {"_id": 0, "clinic": 1, "address": 1, "city": 1})
         loc = ", ".join(x for x in ((d or {}).get("clinic"), (d or {}).get("address"), (d or {}).get("city")) if x)
-        txt = f"Amanhã, {when.strftime('%d/%m')} às {when.strftime('%H:%M')} (horário de Brasília), você tem consulta com {o.get('doctor_name') or 'o médico'}."
-        await _notify(o["user_id"], "Lembrete: sua consulta médica é amanhã", txt + " Leve documento com foto, exames e receitas.", "laudo")
+        txt = f"Amanhã, {when.strftime('%d/%m')} às {when.strftime('%H:%M')} (horário de Brasília), você tem consulta com {o.get('doctor_name') or 'o médico'}, pelo chat do app (texto e áudio, sem vídeo)."
+        await _notify(o["user_id"], "Lembrete: sua consulta médica é amanhã", txt + " Deixe à mão documento com foto, exames e receitas para enviar pelo chat.", "laudo")
         u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "email": 1, "name": 1})
         if u and u.get("email"):
-            link = o.get("meet_url") or ""
-            extra = (f"<p><a href='{_esc(link)}'>Entrar na consulta por vídeo</a></p>" if link.startswith("https://") else "") + (f"<p>Local: {_esc(loc)}</p>" if loc else "")
+            extra = "<p>A consulta é só por texto e áudio no app: abra <b>Consulta médica &gt; Abrir o chat com o médico</b>.</p>"
             with suppress(Exception):
                 await send_email(to=u["email"], subject="Lembrete: sua consulta médica é amanhã",
-                                 html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(txt)}</p>{extra}<p>Leve documento com foto, exames e receitas.</p><p>Equipe Aposentei!</p>")
+                                 html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(txt)}</p>{extra}<p>Tenha à mão documento com foto, exames e receitas para enviar pelo chat.</p><p>Equipe Aposentei!</p>")
 
 class ExamRequestIn(BaseModel):
     text: str = Field(min_length=3, max_length=300)

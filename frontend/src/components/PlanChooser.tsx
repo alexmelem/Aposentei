@@ -37,7 +37,7 @@ export function PaidPlans({ maternity = false }: { maternity?: boolean }) {
   const path = (v: string) => api("/path-choice", { method: "POST", body: JSON.stringify({ path: v }) }).catch(() => {});
   const all: { id: PlanId; icon: string; title: string; price: string; text: string }[] = [
     { id: "maternity", icon: "baby-carriage", title: "Apoio no Salário-Maternidade", price: lab("maternity", `${p.maternity} (1 salário mínimo)`), text: "Nossa equipe confere seus documentos, faz o pedido no INSS e acompanha até o benefício sair." },
-    { id: "app", icon: "cellphone-check", title: "Plano de Apoio do App", price: lab("app", `${p.n}x de ${p.self}`), text: "Você é guiado e orientado em todo o pedido. O protocolo no INSS é feito pela nossa equipe." },
+    { id: "app", icon: "cellphone-check", title: "Contratação da Equipe de Suporte Administrativo", price: lab("app", `${p.n}x de ${p.self}`), text: "Você é guiado e orientado em todo o pedido. O protocolo no INSS é feito pela nossa equipe." },
     { id: "lawyer", icon: "scale-balance", title: "Apoio Jurídico", price: lab("lawyer", `${p.n}x de ${p.lawyer}`), text: "Nossa equipe jurídica analisa seus documentos e seu direito, e acompanha você do INSS até a Justiça, se for preciso." },
   ];
   const opts = all.filter((o) => (maternity ? o.id === "maternity" : o.id !== "maternity"));

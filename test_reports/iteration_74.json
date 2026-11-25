@@ -1,0 +1,43 @@
+{
+  "summary": "Iter 74 tested 3 changes. (1) The 'Apoio do App' rename is DONE. No 'Apoio do App' text in the app (/plans PlanChooser+PlanCompare+simulator, /adhesion, /cnis, /laudo, /profile, /help, /admin list, /admin/settings, admin client file), in /api/conheca, /api/termos or /api/privacidade, in _contract_text, or in any Mongo collection. 'Contratação da Equipe de Suporte Administrativo' / 'Equipe de Suporte Administrativo' show at 390px with no cut text and no horizontal scroll (scrollWidth=390). The PlanCompare header column is tight but fits. (2) Consulta médica without video: /doctor has no doctor-meet and no 'vídeo' text. /laudo says 'texto ou áudio, sem vídeo'. The day-before reminder was CHECKED LIVE: a TEST agendado order got notification text '...pelo chat do app (texto e áudio, sem vídeo)'. BUT the Google Calendar invite for a scheduled consulta médica still creates a Google Meet video room and e-mails it to the doctor and the patient. The privacy policy also still says 'videochamada de reuniões e consultas'. (3) Pedidos prontos: doctor-request-presets shows 8 presets (doctor-preset-0..7, all 44px tall). One tap -> POST exam-requests 200 -> doctor-panel-ok shows 'Pedido enviado no chat: ...' and the bubble 'Pedido de documento: Exames de sangue recentes...' shows in the Conversa tab right away. The free-text field doctor-request-input + doctor-request-send still works and clears the input. UI bug: doctor-preset-1 'Exames de imagem (raio-X, ressonância ou tomografia)' is 424px wide in a ~322px card at 390px, so the text is cut ('...ressonância ou tom'). Backend pytest: 13/14 passed (the only failure is the privacy-policy video wording).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "_laudo_gcal_sync -> _gcal_create_sync (server.py:7668 / 1795-1800)", "issue": "Scheduling a consulta médica creates a Google Calendar event with conferenceData hangoutsMeet and sendUpdates='all'. The doctor and the patient get an invite e-mail with a 'Participar com Google Meet' video link, and meet_url is saved on laudo_orders. This contradicts 'consulta só por texto e áudio, sem vídeo'. The event description (server.py:7666) also does not say the consulta is chat-only.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/privacidade (server.py:3333, 3347)", "issue": "Says 'Google (agenda e videochamada de reuniões e consultas)' and 'agenda, videochamada ... reuniões e consultas'. This implies the consultas use video. Should say videochamada only for reuniões with advogado/equipe."},
+      {"endpoint": "GET /api/termos (server.py:3280)", "issue": "Wording: 'sozinho (“Faça você mesmo” / Equipe de Suporte Administrativo)' puts the team plan under 'sozinho' (alone). Suggest: 'sozinho (Faça você mesmo), com a Equipe de Suporte Administrativo ou com apoio de advogado conveniado (Apoio Jurídico)'."},
+      {"endpoint": "admin client summary (server.py:2058)", "issue": "Old name variant still shown in the ficha do cliente: 'Escolha após a análise: continuar com a ajuda do app'. Should be 'Equipe de Suporte Administrativo'."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "doctor/chat/[id].tsx preset chips", "issue": "At 390px, the preset 'Exames de imagem (raio-X, ressonância ou tomografia)' is 424px wide in a ~322px card. The text is cut off past the card edge. Fix: styles.preset add maxWidth:'100%' (or alignSelf/flexShrink:1) and styles.presetT add flexShrink:1 so it wraps. Reference: /app/frontend/app/doctor/chat/[id].tsx:181-182", "testID": "doctor-preset-1", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "govbr.tsx", "issues": ["Old name variant on a button: 'Mudei de ideia: quero a ajuda do App' (govbr.tsx:90). Should use 'Equipe de Suporte Administrativo'."]},
+      {"screen": "doctor/chat Documentos e laudo", "issues": ["Tapping the same preset again sends a duplicate request (no 'já pedido' state on chips). Optional UX: mark chips already sent (order.exam_requests)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration74_suporte_adm_no_video_presets.py", "/app/test_reports/pytest/pytest_iter74.xml"],
+  "action_items": [
+    "HIGH: Consulta médica Google Calendar event must not create a Meet room. Add a param (e.g. with_meet=False) to _gcal_create_sync and skip conferenceData/conferenceDataVersion for _laudo_gcal_sync. Change the event description to say 'Consulta pelo chat do app (texto e áudio, sem vídeo)'. Stop storing/returning meet_url for laudo_orders. Keep Meet for advogado/equipe meetings.",
+    "Fix preset chip overflow at 390px (doctor-preset-1): maxWidth '100%' on the chip + flexShrink 1 on the text.",
+    "Privacy policy (server.py:3333/3347): limit 'videochamada' to reuniões with advogado/equipe, and say consultas médicas are chat-only (texto e áudio).",
+    "Leftover old wording: server.py:2058 'continuar com a ajuda do app' and govbr.tsx:90 'quero a ajuda do App' -> Equipe de Suporte Administrativo. Also reword termos 3280 so the team plan is not under 'sozinho'."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 9106 lines and doctor-related code is spread across it. Splitting it into routers (laudo/doctor, admin, public pages) is overdue.",
+    "requestDoc in doctor chat shows the success message without bumping reloadKey. The message still showed in the chat right away in testing (MedChat polls every 6s and reloads when its tab mounts), so this is OK.",
+    "READY_REQUESTS is hard-coded on the frontend. Fine for now; it could come from config so the team can edit it."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration74_suporte_adm_no_video_presets.py (new test file only, no app code changed)"],
+  "success_rate": {"backend": "93% (13/14)", "frontend": "92% (all flows work; 1 layout bug on a preset chip)"},
+  "seed_data_creation": "Temporary only, all deleted by id: TEST_IT74 patients + laudo_orders ld_test74* (pago, and agendado +12h for the reminder check), ui_setup_iter73 data (patient, 2nd doctor, order), and the related med_messages, notifications and audit_log rows. 8+1 exam requests were sent only on the TEST orders. No laudo was sent to Autentique.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Doctor login medico@aposentei.com/Medico2026 -> /doctor. To get a paid order, use backend/tests/ui_setup_iter73.py setup/cleanup (it writes /tmp/ui_iter73.json). It sets deadline_at -2d, so update it if you need a non-expired order. The reminder loop runs every 300s (_reminder_loop). To check the day-before reminder, insert an agendado order with scheduled_at +12h and reminder_day_sent_at None, then wait for the notification. Run long background scripts with setsid ... & disown, or the bash tool timeout kills them. Next check: the Google Calendar event for laudo must have no Meet link (needs Google settings with refresh_token, so check it in code if not set up).",
+  "rca_of_issue": "Video link leak: _laudo_gcal_sync reuses the generic _gcal_create_sync (made for lawyer/team meetings). That function always adds conferenceData.createRequest(hangoutsMeet) with conferenceDataVersion=1 and sendUpdates='all', so Google e-mails a Meet link to the attendees. Preset overflow: in a flexWrap row, a Pressable with long single-line content has no maxWidth/flexShrink, so it grows past its container on RN-web."
+}

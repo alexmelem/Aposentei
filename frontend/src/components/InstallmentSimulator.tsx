@@ -14,7 +14,7 @@ export function InstallmentSimulator() {
   const disc = cfg?.debit_discount_pct ?? 10;
   const benefit = Number(raw.replace(/\D/g, "")) / 100;
   const rows = [
-    { id: "app", name: "Plano de Apoio do App", total: cfg?.price_self ?? 2500 },
+    { id: "app", name: "Contratação da Equipe de Suporte Administrativo", total: cfg?.price_self ?? 2500 },
     { id: "lawyer", name: "Apoio Jurídico", total: cfg?.price_lawyer ?? 6000 },
   ];
   return (

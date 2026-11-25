@@ -2,7 +2,7 @@ import { StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 
-/** Tabela comparativa: o que cada plano inclui (Apoio do App x Apoio Jurídico). */
+/** Tabela comparativa: o que cada plano inclui (Equipe de Suporte Administrativo x Apoio Jurídico). */
 const ROWS: { item: string; app: boolean; lawyer: boolean }[] = [
   { item: "Recebimento dos documentos pelo app", app: true, lawyer: true },
   { item: "Análise dos documentos pela equipe", app: true, lawyer: true },
@@ -21,13 +21,13 @@ export function PlanCompare() {
       <Text style={styles.h}>Compare os planos</Text>
       <View style={[styles.row, styles.head]}>
         <Text style={[styles.item, styles.headT]}>O que está incluído</Text>
-        <Text style={[styles.col, styles.headT]}>Apoio do App</Text>
+        <Text style={[styles.col, styles.headT]}>Equipe de Suporte Administrativo</Text>
         <Text style={[styles.col, styles.headT]}>Apoio Jurídico</Text>
       </View>
       {ROWS.map((r, i) => (
         <View key={r.item} style={[styles.row, i % 2 === 1 && styles.alt]} testID={`plan-compare-row-${i}`}>
           <Text style={styles.item}>{r.item}</Text>
-          <Mark on={r.app} label={`${r.item}: Apoio do App ${r.app ? "inclui" : "não inclui"}`} />
+          <Mark on={r.app} label={`${r.item}: Equipe de Suporte Administrativo ${r.app ? "inclui" : "não inclui"}`} />
           <Mark on={r.lawyer} label={`${r.item}: Apoio Jurídico ${r.lawyer ? "inclui" : "não inclui"}`} />
         </View>
       ))}
