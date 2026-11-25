@@ -25,8 +25,8 @@ export default function Lawyers() {
     <View style={styles.root}>
       <View style={[styles.header, { paddingTop: insets.top + spacing.md }]}>
         <MaterialCommunityIcons name="scale-balance" size={32} color={colors.brandPrimary} />
-        <Text style={styles.title}>Nossos Advogados</Text>
-        <Text style={styles.sub}>Profissionais que atendem pelo Google Meet</Text>
+        <Text style={styles.title}>Meu advogado</Text>
+        <Text style={styles.sub}>{rows.length ? "Advogado responsável pelo seu caso" : "A equipe ainda vai designar o advogado do seu caso."}</Text>
       </View>
       {loading ? (
         <View style={styles.center}><ActivityIndicator size="large" color={colors.brandPrimary} /></View>

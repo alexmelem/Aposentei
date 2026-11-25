@@ -36,6 +36,7 @@ export default function Home() {
   const [check, setCheck] = useState<{ total: number; done: number; pending: number; ready: boolean; items: { key: string; title: string; done: boolean }[] } | null>(null);
   const [more, setMore] = useState(false);
   const [hasPlan, setHasPlan] = useState<boolean | null>(null);
+  const [legal, setLegal] = useState(false);
   const [caseInfo, setCaseInfo] = useState<{ status_label?: string; protocolo?: string } | null>(null);
   const [retire, setRetire] = useState<{ date: string; rule?: string; future: boolean; today: string; prebooked?: boolean } | null>(null);
 
@@ -50,7 +51,7 @@ export default function Home() {
         api<any[]>("/appointments").catch(() => []),
         api<any>("/checklist").catch(() => null),
       ]);
-      api<any>("/adhesion").then((a) => setHasPlan(!!a && !a.rescinded_at)).catch(() => {});
+      api<any>("/adhesion").then((a) => { setHasPlan(!!a && !a.rescinded_at); setLegal(!!a && !a.rescinded_at && !!a.with_lawyer); }).catch(() => {});
       api<any>("/case").then(setCaseInfo).catch(() => {});
       setTriage(t); setDocsCount(d?.length || 0); setApptsCount(ap?.length || 0); setCheck(g);
     } finally { setRefreshing(false); }
@@ -83,6 +84,15 @@ export default function Home() {
             onPress={() => router.push("/notifications")} />
         ) : null}
 
+        {legal ? (
+          <Pressable testID="home-legal-chat" onPress={() => router.push("/juridico" as any)} style={styles.legalCard} accessibilityRole="button">
+            <MaterialCommunityIcons name="scale-balance" size={36} color={colors.onBrandPrimary} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.legalH}>Falar com o meu advogado</Text>
+              <Text style={styles.legalT}>Chat por texto e áudio, sempre aberto no seu Plano Jurídico</Text>
+            </View>
+          </Pressable>
+        ) : null}
         {hasPlan === false && !caseInfo ? (
           <View style={styles.planBanner} testID="home-plan-banner">
             <View style={styles.planHead}>
@@ -234,6 +244,9 @@ function ActionCard({ title, subtitle, icon, color, onPress, testID }: { title: 
 }
 
 const styles = StyleSheet.create({
+  legalCard: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.brandPrimary, minHeight: 72 },
+  legalH: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onBrandPrimary },
+  legalT: { fontSize: fontSize.sm, color: colors.onBrandPrimary },
   planBanner: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },
   planHead: { flexDirection: "row", gap: spacing.sm, alignItems: "center" },
   planTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },

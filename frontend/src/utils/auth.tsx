@@ -15,7 +15,7 @@ export type AuthUser = {
   name: string;
   picture?: string | null;
   provider?: string;
-  role?: "user" | "admin" | "doctor";
+  role?: "user" | "admin" | "doctor" | "lawyer";
   cpf?: string | null;
   phone?: string | null;
 };

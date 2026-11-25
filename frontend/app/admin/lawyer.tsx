@@ -34,6 +34,13 @@ export default function AdminLawyer() {
   useEffect(() => { if (id) api<any[]>("/admin/lawyers").then((rows) => { const l = rows.find((x) => x.lawyer_id === id); if (l) setF({ name: l.name, email: l.email || "", specialty: l.specialty, oab: l.oab, photo_url: l.photo_url, bio: l.bio, meeting_fee: String(l.meeting_fee ?? 0).replace(".", ","), success_pct: String(l.success_pct ?? 0).replace(".", ","), pix_key: l.pix_key || "", pix_key_type: l.pix_key_type || "CPF" }); }).catch(() => {}); }, [id]);
   const goBack = () => (router.canGoBack() ? router.back() : router.replace("/admin"));
 
+  const [pw, setPw] = useState("");
+  const [accMsg, setAccMsg] = useState<string | null>(null);
+  const account = async () => {
+    setAccMsg(null);
+    try { const r = await api<any>(`/admin/lawyers/${id}/account`, { method: "POST", body: JSON.stringify({ password: pw }) }); setPw(""); setAccMsg(r.updated ? "Senha trocada." : `Acesso criado: ${r.email}`); }
+    catch (e: any) { { const k = String(e?.message || ""); setAccMsg(k.includes("email_em_uso") ? "Este e-mail já é usado por outra conta." : k.includes("sem_email") ? "Cadastre e salve o e-mail do advogado antes." : "Não foi possível criar o acesso."); } }
+  };
   const save = async () => {
     if (!f.name || !f.email || !f.specialty || !f.oab) return setErr("Preencha nome, e-mail, especialidade e OAB.");
     const num = (k: string) => Number(String(f[k] || "0").replace(",", "."));
@@ -67,6 +74,14 @@ export default function AdminLawyer() {
           ))}
           {err ? <Text style={styles.err} testID="lawyer-form-error">{err}</Text> : null}
           <PrimaryButton testID="lawyer-form-save" title="Salvar" onPress={save} loading={busy} />
+          {id ? (
+            <View style={{ gap: 4, marginTop: spacing.md }} testID="lawyer-account-box">
+              <Text style={styles.label}>Acesso do advogado ao app (entra com o e-mail acima)</Text>
+              <TextInput testID="lawyer-account-password" style={styles.input} value={pw} onChangeText={setPw} secureTextEntry placeholder="Senha (mínimo 8 caracteres)" placeholderTextColor={colors.muted} autoCapitalize="none" />
+              <PrimaryButton testID="lawyer-account-save" title="Criar acesso / trocar senha" variant="secondary" disabled={pw.length < 8} onPress={account} />
+              {accMsg ? <Text style={styles.label} testID="lawyer-account-msg">{accMsg}</Text> : null}
+            </View>
+          ) : null}
           {id ? <PrimaryButton testID="lawyer-form-delete" title={confirmDel ? "Toque de novo para confirmar" : "Excluir advogado"} variant="danger" onPress={remove} /> : null}
         </ScrollView>
       </KeyboardAvoidingView>

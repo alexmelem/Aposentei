@@ -197,6 +197,23 @@ export default function AdminClient() {
 
           <View style={styles.card}><Text style={styles.h}>Resumo</Text><Text style={styles.line} selectable>{d.summary}</Text></View>
 
+          {d.adhesion?.with_lawyer ? (
+            <View style={styles.card} testID="admin-legal-assign">
+              <Text style={styles.h}>Advogado do Plano Jurídico</Text>
+              {d.user.responsible_lawyer_id ? <Text style={styles.line}>Responsável: {d.user.responsible_lawyer_name}{(() => { const o = lawyers.find((l: any) => l.lawyer_id === d.user.responsible_lawyer_id)?.oab; return o ? ` · ${/^oab/i.test(o) ? o : `OAB ${o}`}` : ""; })()}</Text>
+                : <Text style={[styles.line, { color: colors.warning, fontWeight: "800" }]} testID="admin-legal-need-lawyer">Sem advogado: designe um para ativar o chat do cliente.</Text>}
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
+                {lawyers.map((l: any) => (
+                  <Pressable key={l.lawyer_id} testID={`admin-legal-assign-${l.lawyer_id}`} disabled={busy}
+                    onPress={async () => { setBusy(true); try { await api(`/admin/clients/${id}/legal-lawyer`, { method: "POST", body: JSON.stringify({ lawyer_id: l.lawyer_id }) }); setMsg({ ok: true, text: `Advogado designado: ${l.name}. O cliente foi avisado.` }); await load(); } catch { setMsg({ ok: false, text: "Não foi possível designar o advogado (o cliente precisa ter o Plano Jurídico ativo)." }); } finally { setBusy(false); } }}
+                    style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: d.user.responsible_lawyer_id === l.lawyer_id ? colors.brandPrimary : "transparent" }}>
+                    <Text style={{ fontWeight: "700", color: d.user.responsible_lawyer_id === l.lawyer_id ? colors.onBrandPrimary : colors.brandPrimary }}>{l.name}{l.oab ? ` · ${/^oab/i.test(l.oab) ? l.oab : `OAB ${l.oab}`}` : ""}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <PrimaryButton testID="admin-legal-chat" title="Ver chat com o advogado" variant="outline" onPress={() => router.push(`/admin/legal-chat/${id}` as any)} />
+            </View>
+          ) : null}
           <View style={styles.card} testID="admin-drive-analyses">
             <Text style={styles.h}>Análises e petições no Google Drive</Text>
             {d.docs_missing?.length ? <Text style={[styles.line, { color: colors.warning, fontWeight: "800" }]} testID="admin-client-docs-missing">Falta enviar: {d.docs_missing.join(", ")}</Text> : null}

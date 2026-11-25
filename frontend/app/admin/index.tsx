@@ -10,6 +10,8 @@ import { useAuth } from "@/src/utils/auth";
 import { fmtDate } from "@/src/utils/format";
 import { FinancePanel } from "@/src/components/admin/FinancePanel";
 import { PromoCodesPanel } from "@/src/components/admin/PromoCodesPanel";
+import { SupportChatsPanel } from "@/src/components/admin/SupportChatsPanel";
+import { LegalChatsPanel } from "@/src/components/admin/LegalChatsPanel";
 import { AiStudioPanel } from "@/src/components/admin/AiStudioPanel";
 import { IntegrationHealth } from "@/src/components/admin/IntegrationHealth";
 import { MeetingsCalendar } from "@/src/components/admin/MeetingsCalendar";
@@ -21,9 +23,11 @@ const CFILTERS = [
   { k: "em_preparacao", l: "Preparando" }, { k: "protocolado", l: "Protocolado" }, { k: "em_analise", l: "Em análise" }, { k: "exigencia", l: "Exigência" }, { k: "pericia_agendada", l: "Perícia" }, { k: "avaliacao_social_agendada", l: "Avaliação social" },
   { k: "deferido", l: "Aprovado" }, { k: "indeferido", l: "Negado" }, { k: "recurso", l: "Recurso" }, { k: "judicial", l: "Na Justiça" }, { k: "rescindido", l: "Rescindido" },
 ];
-type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "ppp" | "assinaturas" | "depoimentos" | "financeiro" | "cupons" | "estudio" | "advogados" | "medicos" | "ajustes";
+type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "ppp" | "assinaturas" | "depoimentos" | "financeiro" | "cupons" | "duvidas" | "juridico" | "estudio" | "advogados" | "medicos" | "ajustes";
 const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: "tarefas", label: "Tarefas pendentes", icon: "clipboard-check-multiple" },
+  { key: "duvidas", label: "Dúvidas sobre planos", icon: "chat-question" },
+  { key: "juridico", label: "Chats jurídicos", icon: "scale-balance" },
   { key: "pedidos", label: "Reuniões agendadas", icon: "calendar-account" },
   { key: "clientes", label: "Clientes", icon: "account-group" },
   { key: "cnis", label: "Pedidos CNIS", icon: "file-search" },
@@ -39,7 +43,7 @@ const TABS: { key: Tab; label: string; icon: any }[] = [
 ];
 // Abas agrupadas: menos botões no topo; cada grupo mostra suas sub-abas.
 const GROUPS: { key: string; label: string; icon: any; tabs: Tab[] }[] = [
-  { key: "tarefas", label: "Tarefas", icon: "clipboard-check-multiple", tabs: ["tarefas"] },
+  { key: "tarefas", label: "Tarefas", icon: "clipboard-check-multiple", tabs: ["tarefas", "duvidas", "juridico"] },
   { key: "clientes", label: "Clientes", icon: "account-group", tabs: ["clientes", "pedidos", "assinaturas"] },
   { key: "servicos", label: "Serviços", icon: "briefcase-check", tabs: ["cnis", "ppp", "depoimentos"] },
   { key: "financeiro", label: "Financeiro", icon: "cash-multiple", tabs: ["financeiro", "cupons"] },
@@ -294,6 +298,10 @@ export default function AdminHome() {
 
       {tab === "financeiro" ? (
         <FinancePanel bottom={insets.bottom} />
+      ) : tab === "duvidas" ? (
+        <SupportChatsPanel bottom={insets.bottom} />
+      ) : tab === "juridico" ? (
+        <LegalChatsPanel bottom={insets.bottom} />
       ) : tab === "cupons" ? (
         <PromoCodesPanel bottom={insets.bottom} />
       ) : tab === "estudio" ? (

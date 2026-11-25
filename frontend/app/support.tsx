@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { ListenButton } from "@/src/components/ListenButton";
@@ -22,7 +22,13 @@ export default function Support() {
   const [error, setError] = useState<string | null>(null);
   const listRef = useRef<FlatList>(null);
 
-  useEffect(() => { api<Msg[]>("/support/chat").then(setMsgs).catch(() => {}); }, []);
+  const { topic } = useLocalSearchParams<{ topic?: string }>();
+  useEffect(() => {
+    const load = () => api<Msg[]>("/support/chat").then((r) => setMsgs((m) => (m.some((x) => x.message_id.startsWith("tmp_")) ? m : r))).catch(() => {});
+    load();
+    const t = setInterval(load, 8000);  // respostas da equipe aparecem sozinhas
+    return () => clearInterval(t);
+  }, []);
 
   const send = useCallback(async (raw?: string) => {
     const t = (raw ?? text).trim();
@@ -32,7 +38,7 @@ export default function Support() {
     setMsgs((m) => [...m, temp]);
     try {
       const r = await api<{ user: Msg; reply: Msg }>("/support/chat", { method: "POST", body: JSON.stringify({ text: t }) });
-      setMsgs((m) => [...m.filter((x) => x.message_id !== temp.message_id), r.user, r.reply]);
+      setMsgs((m) => [...m.filter((x) => x.message_id !== temp.message_id), r.user, ...(r.reply ? [r.reply] : [])]);
     } catch (e: any) {
       setMsgs((m) => m.filter((x) => x.message_id !== temp.message_id));
       setText(t); setError(e?.message === "muitas_mensagens" ? "Muitas mensagens seguidas. Espere um minutinho." : "Não consegui responder agora. Tente de novo.");
@@ -41,7 +47,7 @@ export default function Support() {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Atendimento" />
+      <ScreenHeader title={topic === "planos" ? "Dúvidas sobre os planos" : "Atendimento"} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <FlatList
           ref={listRef}
@@ -63,6 +69,7 @@ export default function Support() {
           }
           renderItem={({ item }) => (
             <View style={[styles.bubble, item.sender === "user" ? styles.mine : styles.theirs]} testID={`support-msg-${item.sender}`}>
+              {item.sender === "team" ? <Text style={styles.teamLabel}>Equipe Aposentei!</Text> : null}
               <Text style={[styles.bubbleText, item.sender === "user" && { color: colors.onBrandPrimary }]}>{item.text}</Text>
               {item.sender === "ai" ? <ListenButton text={item.text} testID={`support-listen-${item.message_id}`} /> : null}
               {item.handoff ? (
@@ -89,6 +96,7 @@ export default function Support() {
 }
 
 const styles = StyleSheet.create({
+  teamLabel: { fontSize: 14, fontWeight: "800", color: colors.brandPrimary },
   root: { flex: 1, backgroundColor: colors.surface },
   empty: { alignItems: "center", gap: spacing.sm, marginTop: spacing.lg },
   emptyTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },

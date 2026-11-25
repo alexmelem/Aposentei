@@ -7,6 +7,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { PlansVideo } from "@/src/components/PlansVideo";
 import { track } from "@/src/utils/analytics";
 import { planName, plans, useConfig } from "@/src/utils/config";
 import { PreviewNotice } from "@/src/components/PreviewNotice";
@@ -79,6 +80,9 @@ export default function Adhesion() {
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
 
         {!done ? (<>
+        <PlansVideo />
+        <PrimaryButton testID="adhesion-doubts-chat" title="Tirar dúvidas sobre os planos no chat" variant="outline" onPress={() => router.push({ pathname: "/support", params: { topic: "planos" } })}
+          icon={<MaterialCommunityIcons name="chat-question" size={24} color={colors.brandPrimary} />} />
         {upgrading ? (
           <Option testID="adhesion-option-upgrade" selected onPress={() => {}} icon="rocket-launch"
             title="Upgrade para Apoio Jurídico" price={upLabel}

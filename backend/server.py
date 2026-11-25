@@ -245,11 +245,11 @@ class AdhesionOut(BaseModel):
     with_lawyer: bool
     plan: str = "guiado"
     price: float = 0
-    installments: int
+    installments: int = 1
     installment_value: float = 0
     upgraded: bool = False
     upgrade_installment_value: float = 0
-    accepted: bool
+    accepted: bool = True
     accepted_at: Optional[datetime] = None
     rescinded_at: Optional[datetime] = None
     promo_code: Optional[str] = None
@@ -725,9 +725,35 @@ SYSTEM_PROMPT = (
     "Incapacidade Temporária (auxílio-doença), Auxílio-Acidente, Aposentadoria por Invalidez, "
     "BPC (LOAS), Pensão por Morte, Aposentadoria por Idade, por Tempo de Contribuição, "
     "Especial, da Pessoa com Deficiência, do Professor e Rural. Sempre oriente o passo-a-passo "
-    "no Meu INSS e GOV.br. Nunca prometa resultado — explique que depende da análise do INSS. "
+    "no Meu INSS e GOV.br. Nunca prometa resultado — explique que depende da análise do pedido. "
     "Seja acolhedor e paciente."
 )
+
+
+NO_INSS_RULE = (" REGRA DE TEXTO OBRIGATÓRIA: não use a sigla INSS para falar de benefícios ou serviços. Diga 'aposentadoria' ou 'benefício' "
+                "(ex.: 'seu benefício', 'pedir a aposentadoria', 'a perícia médica', 'o pedido foi negado', 'o órgão analisa o pedido'). "
+                "PODE escrever 'Meu INSS' quando se referir ao sistema/site/aplicativo do governo, e os links continuam iguais.")
+_INSS_KEEP = re.compile(r"https?://\S+|\S+\.gov\.br\S*|[Mm]eu\s+INSS|INSS\s+Digital", re.I)
+_INSS_SUBS = [(re.compile(r"\s*\(INSS\)"), ""),
+              (re.compile(r"\b(em face d[oa]|contra o|R[ée]u:|Requerido:|R[ée]: ?)\s*INSS\b", re.I), lambda m: f"{m.group(1).replace('da', 'do')} Instituto Nacional do Seguro Social" if not m.group(1).endswith(":") else f"{m.group(1)} Instituto Nacional do Seguro Social"),
+              (re.compile(r"\b(?:[Jj]unto ao|[Pp]erante o|[Pp]elo|[Dd]o|[Nn]o|[Aa]o) INSS\b"), ""),
+              (re.compile(r"\bO INSS\b"), "O órgão"), (re.compile(r"\bo INSS\b"), "o órgão"), (re.compile(r"\bINSS\b"), "Previdência Social")]
+
+
+def _no_inss(text, trim: bool = True):
+    """Tira a sigla INSS de textos gerados (IA, resumos e documentos); mantém links e o nome do site Meu INSS."""
+    if text and "eu Previdência Social" in text:
+        text = re.sub(r"\b([Mm])eu Previdência Social\b", r"\1eu INSS", text)
+    if not text or "INSS" not in text:
+        return text
+    keep = []
+    t = _INSS_KEEP.sub(lambda m: keep.append(m.group(0)) or f"\x00{len(keep) - 1}\x00", text)
+    for rx, rp in _INSS_SUBS:
+        t = rx.sub(rp, t)
+    if trim:  # no streaming os pedaços chegam com espaço nas pontas: não cortar
+        t = re.sub(r"(?m)^[ \t]+", "", re.sub(r"[ \t]+(?=\n|$)", "", t))
+    t = re.sub(r"[ \t]{2,}", " ", t).replace(" ,", ",").replace(" .", ".")
+    return re.sub(r"\x00(\d+)\x00", lambda m: keep[int(m.group(1))], t)
 
 
 async def _stream_claude(session_id: str, text: str):
@@ -735,15 +761,21 @@ async def _stream_claude(session_id: str, text: str):
     chat = LlmChat(
         api_key=EMERGENT_LLM_KEY,
         session_id=session_id,
-        system_message=SYSTEM_PROMPT,
+        system_message=SYSTEM_PROMPT + NO_INSS_RULE,
     ).with_model("anthropic", "claude-sonnet-5-5")
+    buf = ""  # junta os pedaços para não quebrar "Meu INSS" entre dois pedaços; segura as 3 últimas palavras
     try:
         async for ev in chat.stream_message(UserMessage(text=text)):
             if isinstance(ev, TextDelta):
-                content = ev.content.replace("\n", "\\n")
-                yield f"data: {content}\n\n"
+                buf += ev.content
+                cuts = [m.start() for m in re.finditer(r"\s+", buf)]
+                if len(cuts) >= 3:
+                    out, buf = buf[:cuts[-3]], buf[cuts[-3]:]
+                    yield f"data: {_no_inss(out, False).replace(chr(10), chr(92) + 'n')}\n\n"
             elif isinstance(ev, StreamDone):
                 break
+        if buf:
+            yield f"data: {_no_inss(buf, False).replace(chr(10), chr(92) + 'n')}\n\n"
     except Exception as e:
         logger.error("claude stream error: %s", e)
         yield f"data: [Erro: {str(e)}]\n\n"
@@ -1030,13 +1062,23 @@ async def _seed_lawyers():
 
 @api.get("/lawyers", response_model=List[LawyerOut])
 async def list_lawyers(user=Depends(get_user)):
-    cur = db.lawyers.find({}, {"_id": 0}).sort("rating", DESCENDING)
-    rows = await cur.to_list(50)
+    """Cliente só vê o advogado designado a ele; a equipe vê todos."""
+    q = {}
+    if user.get("role") != "admin":
+        u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "responsible_lawyer_id": 1})
+        if not (u or {}).get("responsible_lawyer_id"):
+            return []
+        q = {"lawyer_id": u["responsible_lawyer_id"]}
+    rows = await db.lawyers.find(q, {"_id": 0}).sort("rating", DESCENDING).to_list(50)
     return [LawyerOut(**r) for r in rows]
 
 
 @api.get("/lawyers/{lawyer_id}", response_model=LawyerOut)
 async def get_lawyer(lawyer_id: str, user=Depends(get_user)):
+    if user.get("role") != "admin":
+        u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "responsible_lawyer_id": 1})
+        if (u or {}).get("responsible_lawyer_id") != lawyer_id:
+            raise HTTPException(status_code=404, detail="not_found")
     r = await db.lawyers.find_one({"lawyer_id": lawyer_id}, {"_id": 0})
     if not r:
         raise HTTPException(status_code=404, detail="not_found")
@@ -1425,7 +1467,7 @@ LEAD_STATUS = {"novo": "Novo", "contatado": "Já contatado", "virou_cliente": "V
 async def admin_leads(admin=Depends(require_admin)):
     rows = await db.leads.find({}, {"_id": 0, "raw": 0}).sort("created_at", DESCENDING).to_list(300)
     counts = {}
-    async for x in db.users.aggregate([{"$match": {"role": {"$nin": ["admin", "doctor"]}}}, {"$group": {"_id": {"$ifNull": ["$source", "direto"]}, "n": {"$sum": 1}}}]):
+    async for x in db.users.aggregate([{"$match": {"role": {"$nin": ["admin", "doctor", "lawyer"]}}}, {"$group": {"_id": {"$ifNull": ["$source", "direto"]}, "n": {"$sum": 1}}}]):
         counts[x["_id"]] = x["n"]
     return {"leads": rows, "statuses": LEAD_STATUS, "clients_by_source": counts}
 
@@ -1614,6 +1656,7 @@ async def _drive_save_analysis(user: dict, step: dict, history: list):
             paras += ["", f"Atrasados estimados: {_brl(a['total'])} ({a['months']} meses, cerca de {_brl(a['monthly'])}/mês)"]
         paras += ["", "Perguntas e respostas:"] + [f"• {h.get('q')} — {h.get('a')}" for h in history]
         stamp = when.strftime("%Y-%m-%d %H%M")
+        paras = [_no_inss(x) for x in paras]
         res = await _drive_save(u, f"Analise - {stamp} - {bname}.pdf", _render_pdf(f"Resumo da análise — {bname}", paras), "application/pdf")
         if res:
             await db.drive_analyses.insert_one({"user_id": u["user_id"], "kind": "resumo", "name": f"Resumo da análise — {bname}", "link": res.get("link"), "file_id": res.get("file_id"), "created_at": now_utc()})
@@ -1622,7 +1665,7 @@ async def _drive_save_analysis(user: dict, step: dict, history: list):
         facts = "\n".join([f"Benefício: {bname}", f"Nome: {u.get('name') or '[preencher]'}", f"CPF: {u.get('cpf') or '[preencher]'}",
                             f"Endereço: {u.get('address') or '[preencher]'}", f"Explicação da análise: {step.get('explicacao') or ''}"] +
                            [f"{h.get('q')} -> {h.get('a')}" for h in history][:40])
-        text = await _llm_send(PETITION_SYSTEM, facts)
+        text = await _llm_send(PETITION_SYSTEM, facts, doc=True)
         lines = [ln.strip() for ln in (text or "").replace("**", "").splitlines()]
         res = await _drive_save(u, f"Peticao inicial (modelo) - {stamp} - {bname}.pdf",
                                 _render_pdf(f"Modelo de petição inicial — {bname}", lines + ["", "Modelo gerado automaticamente para revisão do advogado responsável."]), "application/pdf")
@@ -2073,7 +2116,7 @@ async def _client_summary(user: dict) -> str:
     docs = await db.documents.find({"user_id": user["user_id"]}, {"_id": 0, "kind": 1, "detected_type": 1}).to_list(50)
     if docs:
         lines.append("Documentos enviados: " + ", ".join(d.get("detected_type") or d["kind"] for d in docs))
-    return "\n".join(lines)
+    return _no_inss("\n".join(lines))
 
 
 def _appt_out(r: dict) -> dict:
@@ -2100,6 +2143,7 @@ async def _meeting_eligibility(user_id: str) -> dict:
 async def meeting_eligibility(user=Depends(get_user)):
     e = await _meeting_eligibility(user["user_id"])
     e["gov_pending"] = not await db.gov_credentials.find_one({"user_id": user["user_id"]}, {"_id": 1})
+    e["legal_unpaid"] = await _legal_active(user["user_id"]) and not await db.legal_meetings.find_one({"user_id": user["user_id"], "status": "pago"}, {"_id": 1})
     return e
 
 
@@ -2113,6 +2157,8 @@ async def _create_meeting(user: dict, slot_start: datetime, step: str, note: Opt
         e = await _meeting_eligibility(user["user_id"])
         if not e["eligible"]:
             raise HTTPException(status_code=403, detail=e["reason"])
+        if await _legal_active(user["user_id"]) and not await db.legal_meetings.find_one({"user_id": user["user_id"], "status": "pago"}, {"_id": 1}):
+            raise HTTPException(status_code=402, detail="reuniao_nao_paga")  # Plano Jurídico: reunião por vídeo só depois de pagar R$ 150
     if slot_start.tzinfo is None:
         slot_start = slot_start.replace(tzinfo=TZ)
     slot_utc = slot_start.astimezone(timezone.utc).replace(second=0, microsecond=0)
@@ -2161,12 +2207,23 @@ async def _create_meeting(user: dict, slot_start: datetime, step: str, note: Opt
 
 @api.post("/help-requests")
 async def create_help_request(body: HelpRequestIn, user=Depends(get_user)):
-    return await _create_meeting(user, body.slot_start, body.step, body.note, body.lawyer_id, "duvidas" if body.purpose == "duvidas" else "help")
+    r = await _create_meeting(user, body.slot_start, body.step, body.note, body.lawyer_id, "duvidas" if body.purpose == "duvidas" else "help")
+    await _legal_use_credit(user, r, body.purpose == "duvidas")
+    return r
+
+
+async def _legal_use_credit(user: dict, appt: dict, duvidas: bool = False):
+    if duvidas or user.get("role") == "admin" or not await _legal_active(user["user_id"]):
+        return
+    await db.legal_meetings.find_one_and_update({"user_id": user["user_id"], "status": "pago"}, {"$set": {"status": "agendado", "appointment_id": (appt or {}).get("appointment_id"), "scheduled_at": now_utc()}},
+                                                sort=[("paid_at", ASCENDING)])
 
 
 @api.post("/appointments")
 async def create_appointment(body: AppointmentIn, user=Depends(get_user)):
-    return await _create_meeting(user, body.scheduled_at, body.topic or "Consulta", None, body.lawyer_id, "lawyer")
+    r = await _create_meeting(user, body.scheduled_at, body.topic or "Consulta", None, body.lawyer_id, "lawyer")
+    await _legal_use_credit(user, r)
+    return r
 
 
 @api.post("/appointments/{appt_id}/cancel")
@@ -2297,8 +2354,10 @@ async def admin_assign(appt_id: str, body: AssignIn, admin=Depends(require_admin
             logger.error("gcal patch failed: %s", e)
     await db.appointments.update_one({"appointment_id": appt_id}, {"$set": upd})
     if r.get("source") != "duvidas":  # o advogado da reunião fica responsável pelo cliente até o final
-        await db.users.update_one({"user_id": r["user_id"], "responsible_lawyer_id": None},
-                                  {"$set": {"responsible_lawyer_id": lw["lawyer_id"], "responsible_lawyer_name": lw["name"], "responsible_since": now_utc()}})
+        res = await db.users.update_one({"user_id": r["user_id"], "responsible_lawyer_id": None},
+                                        {"$set": {"responsible_lawyer_id": lw["lawyer_id"], "responsible_lawyer_name": lw["name"], "responsible_since": now_utc()}})
+        if res.modified_count:
+            await _legal_assigned(r["user_id"], lw)
     r.update(upd)
     return _appt_out(r)
 
@@ -2344,7 +2403,7 @@ async def admin_clients(admin=Depends(require_admin)):
         if not k & {"comprovante", "comprovante_residencia"}:
             m.append("Comprovante")
         return m
-    async for u in db.users.find({"role": {"$nin": ["admin", "doctor"]}, "deletion_requested_at": None}, {"_id": 0, "password_hash": 0}).sort("created_at", DESCENDING).limit(1000):
+    async for u in db.users.find({"role": {"$nin": ["admin", "doctor", "lawyer"]}, "deletion_requested_at": None}, {"_id": 0, "password_hash": 0}).sort("created_at", DESCENDING).limit(1000):
         t = await db.triages.find_one({"user_id": u["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)])
         adh = await db.adhesions.find_one({"user_id": u["user_id"]}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
         bill = await db.billings.find_one({"user_id": u["user_id"]}, {"_id": 0})
@@ -2682,6 +2741,7 @@ async def asaas_webhook(req: Request):
             await _guia_mark_paid(p["id"])
             await _ppp_mark_paid(p["id"])
             await _laudo_mark_paid(p["id"])
+            await _legal_meeting_mark_paid(p)
             asyncio.create_task(_nf_issue(p["id"], p.get("description") or "Serviço Aposentei!", float(p.get("value") or 0)))
     return {"ok": True}
 
@@ -2792,7 +2852,7 @@ def _parse_json(raw: str) -> dict:
 
 
 
-async def _llm_send(system: str, text: str) -> str:
+async def _llm_send(system: str, text: str, doc: bool = False) -> str:
     """Envia para a IA principal (config ai_provider) e usa a outra como reserva automática."""
     from emergentintegrations.llm.chat import LlmChat, UserMessage
     cfg = await _get_config()
@@ -2800,9 +2860,10 @@ async def _llm_send(system: str, text: str) -> str:
     last = None
     for prov, model in order:
         try:
-            chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"llm_{uuid.uuid4().hex[:8]}", system_message=system).with_model(prov, model)
+            chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"llm_{uuid.uuid4().hex[:8]}", system_message=system if doc else system + NO_INSS_RULE).with_model(prov, model)
             resp = await chat.send_message(UserMessage(text=text))
             out = resp.text if hasattr(resp, "text") else str(resp)
+            out = out if doc else _no_inss(out)  # documentos, contratos e petições podem citar o INSS
             if out and out.strip():
                 return out
         except Exception as e:
@@ -3468,14 +3529,16 @@ _LANDING_IMG_DIR = ROOT_DIR / "static" / "landing"
 
 @api.get("/media/aposentei_comercial_30s.mp4")
 @api.get("/media/aposentei_reels_30s.mp4")
+@api.get("/media/aposentei_planos_30s.mp4")
 async def promo_video(request: Request):
     """Vídeo comercial vertical (Reels/Stories/Status), 30s com narração — gerado por scripts/make_ad.py.
     Suporta Range (necessário para o player do iPhone/Safari avançar e voltar)."""
     from fastapi.responses import Response as _R
-    data = (ROOT_DIR / "media" / "aposentei_comercial_30s.mp4").read_bytes()
+    fname = "aposentei_planos_30s.mp4" if request.url.path.endswith("planos_30s.mp4") else "aposentei_comercial_30s.mp4"
+    data = (ROOT_DIR / "media" / fname).read_bytes()
     size = len(data)
     head = {"Accept-Ranges": "bytes", "Content-Type": "video/mp4", "Cache-Control": "public, max-age=86400, no-transform",
-            "Content-Disposition": ('attachment' if request.query_params.get("baixar") else 'inline') + '; filename="aposentei_comercial_30s.mp4"'}
+            "Content-Disposition": ('attachment' if request.query_params.get("baixar") else 'inline') + f'; filename="{fname}"'}
     rng = request.headers.get("range", "")
     m = re.match(r"bytes=(\d*)-(\d*)$", rng.strip())
     if m and (m.group(1) or m.group(2)):
@@ -4045,7 +4108,7 @@ async def _deletion_once():
     """Após 7 dias sem contestação, avisa a equipe (uma vez) de que a exclusão pode ser concluída. Nada é apagado aqui: a exclusão é confirmada pela equipe no painel."""
     limit = now_utc() - timedelta(days=7)
     cfg = await _get_config()
-    async for u in db.users.find({"deletion_requested_at": {"$ne": None, "$lte": limit}, "deletion_contested_at": None, "deletion_ready_notified": {"$ne": True}, "role": {"$nin": ["admin", "doctor"]}},
+    async for u in db.users.find({"deletion_requested_at": {"$ne": None, "$lte": limit}, "deletion_contested_at": None, "deletion_ready_notified": {"$ne": True}, "role": {"$nin": ["admin", "doctor", "lawyer"]}},
                                  {"_id": 0, "user_id": 1, "name": 1, "email": 1}):
         await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"deletion_ready_notified": True}})
         if cfg.get("notify_email"):
@@ -5233,7 +5296,7 @@ async def _docs_reminders_once():
     """Cliente que fez a análise ou contratou plano e ainda não enviou RG/CNH, CPF e comprovante: lembrete no app e por e-mail a cada 3 dias, até 5 vezes."""
     now = now_utc()
     uids = set(await db.adhesions.distinct("user_id")) | set(await db.triages.distinct("user_id", {"created_at": {"$gte": now - timedelta(days=60)}}))
-    q = {"user_id": {"$in": list(uids)}, "role": {"$nin": ["admin", "doctor"]}, "is_demo": {"$ne": True}, "deletion_requested_at": None,
+    q = {"user_id": {"$in": list(uids)}, "role": {"$nin": ["admin", "doctor", "lawyer"]}, "is_demo": {"$ne": True}, "deletion_requested_at": None,
          "created_at": {"$lte": now - timedelta(days=1)}, "docs_reminder.count": {"$not": {"$gte": 5}},
          "$or": [{"docs_reminder.last_at": {"$exists": False}}, {"docs_reminder.last_at": {"$lte": now - timedelta(days=3)}}]}
     async for u in db.users.find(q, {"_id": 0, "user_id": 1, "name": 1, "email": 1, "docs_reminder": 1}).limit(200):
@@ -5329,7 +5392,7 @@ PLAN_REMINDERS = [
 async def _plan_reminder_once():
     """Aviso no app (sininho) a cada 3 dias, no máximo 3 vezes, para quem ainda não contratou um plano."""
     now = now_utc()
-    async for u in db.users.find({"role": {"$nin": ["admin", "doctor"]}, "plan_reminder_count": {"$not": {"$gte": len(PLAN_REMINDERS)}}, "created_at": {"$lte": now - timedelta(days=1)}},
+    async for u in db.users.find({"role": {"$nin": ["admin", "doctor", "lawyer"]}, "plan_reminder_count": {"$not": {"$gte": len(PLAN_REMINDERS)}}, "created_at": {"$lte": now - timedelta(days=1)}},
                                  {"_id": 0, "user_id": 1, "plan_reminder_count": 1, "plan_reminder_at": 1}):
         last = u.get("plan_reminder_at")
         if last and last.replace(tzinfo=timezone.utc) > now - timedelta(days=3):
@@ -5344,7 +5407,7 @@ async def _plan_reminder_once():
 async def _nudge_once():
     """Chamadas para quem teve análise positiva e ainda não contratou (até 3, a cada 4 dias)."""
     now = now_utc()
-    async for u in db.users.find({"role": {"$nin": ["admin", "doctor"]}, "nudge_count": {"$not": {"$gte": len(NUDGE_TEXTS)}}}, {"_id": 0, "user_id": 1, "email": 1, "name": 1, "nudge_count": 1, "nudge_at": 1, "nudge_off": 1}):
+    async for u in db.users.find({"role": {"$nin": ["admin", "doctor", "lawyer"]}, "nudge_count": {"$not": {"$gte": len(NUDGE_TEXTS)}}}, {"_id": 0, "user_id": 1, "email": 1, "name": 1, "nudge_count": 1, "nudge_at": 1, "nudge_off": 1}):
         if u.get("nudge_off"):
             continue
         last = u.get("nudge_at")
@@ -5905,7 +5968,7 @@ async def _followup_candidates() -> list:
         latest.setdefault(tr["user_id"], tr)  # só a análise mais recente de cada cliente
     cutoff = now_utc() - timedelta(days=1)
     cand = {u: t for u, t in latest.items() if u not in adh_users and t["created_at"].replace(tzinfo=timezone.utc) <= cutoff}
-    fus = {u["user_id"]: u for u in await db.users.find({"user_id": {"$in": list(cand)}, "role": {"$nin": ["admin", "doctor"]}, "is_demo": {"$ne": True}, "deletion_requested_at": None},
+    fus = {u["user_id"]: u for u in await db.users.find({"user_id": {"$in": list(cand)}, "role": {"$nin": ["admin", "doctor", "lawyer"]}, "is_demo": {"$ne": True}, "deletion_requested_at": None},
                                                          {"_id": 0, "user_id": 1, "name": 1, "phone": 1, "whatsapp": 1}).to_list(3000)}
     out = []
     for uid, tr in cand.items():
@@ -5944,7 +6007,7 @@ async def _daily_summary_once():
         return
     start = datetime.combine(now_local.date(), datetime.min.time(), tzinfo=TZ).astimezone(timezone.utc)
     q = {"created_at": {"$gte": start}}
-    users = await db.users.find({**q, "role": {"$nin": ["admin", "doctor"]}}, {"_id": 0, "name": 1, "email": 1, "phone": 1, "source": 1}).to_list(500)
+    users = await db.users.find({**q, "role": {"$nin": ["admin", "doctor", "lawyer"]}}, {"_id": 0, "name": 1, "email": 1, "phone": 1, "source": 1}).to_list(500)
     tris = await db.triages.find(q, {"_id": 0, "user_id": 1, "recommended_benefit": 1}).to_list(500)
     names = {u["user_id"]: u.get("name") for u in await db.users.find({"user_id": {"$in": [t["user_id"] for t in tris]}}, {"_id": 0, "user_id": 1, "name": 1}).to_list(500)}
     adhs = await db.adhesions.count_documents({"accepted_at": {"$gte": start}})
@@ -6325,6 +6388,8 @@ async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
                                               f"Plano: {'Apoio Jurídico' if doc.get('with_lawyer') else doc.get('plan') or 'Equipe de Suporte Administrativo'}",
                                               f"Benefício: {doc.get('benefit_name') or doc.get('benefit') or '-'}"])
     await _reward_referral(user["user_id"])
+    if doc.get("with_lawyer"):
+        asyncio.create_task(_legal_need_lawyer(user["user_id"]))
     _emit_bg("adhesion.accepted", {"user_id": user["user_id"], "plan": doc["plan"], "price": price, "installments": n, "upgraded": upgraded})
     if True:
         try:
@@ -6402,10 +6467,18 @@ async def chat_unblock(lawyer_id: str, user=Depends(get_user)):
     return {"blocked": False}
 
 
+async def _own_lawyer(user: dict, lawyer_id: str):
+    """Cliente só fala com o advogado designado a ele."""
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "responsible_lawyer_id": 1})
+    if user.get("role") != "admin" and (u or {}).get("responsible_lawyer_id") != lawyer_id:
+        raise HTTPException(status_code=403, detail="advogado_nao_designado")
+
+
 @api.post("/chat", response_model=ChatMessageOut)
 async def send_message(body: ChatMessageIn, user=Depends(get_user)):
     if not body.text.strip():
         raise HTTPException(status_code=400, detail="empty_message")
+    await _own_lawyer(user, body.lawyer_id)
     if await db.chat_blocks.find_one({"user_id": user["user_id"], "lawyer_id": body.lawyer_id}, {"_id": 1}):
         raise HTTPException(status_code=403, detail="bloqueado")
     if not await db.lawyers.find_one({"lawyer_id": body.lawyer_id}, {"_id": 1}):
@@ -6435,6 +6508,7 @@ async def send_message(body: ChatMessageIn, user=Depends(get_user)):
 
 @api.get("/chat/{lawyer_id}", response_model=List[ChatMessageOut])
 async def list_messages(lawyer_id: str, user=Depends(get_user)):
+    await _own_lawyer(user, lawyer_id)
     cur = db.chat_messages.find({"user_id": user["user_id"], "lawyer_id": lawyer_id}, {"_id": 0}).sort("created_at", ASCENDING)
     rows = await cur.to_list(500)
     return [ChatMessageOut(**{k: r[k] for k in ["message_id", "lawyer_id", "sender", "text", "created_at"]}) for r in rows]
@@ -6448,7 +6522,10 @@ async def chat_threads(user=Depends(get_user)):
         {"$group": {"_id": "$lawyer_id", "last_message": {"$first": "$text"}, "last_at": {"$first": "$created_at"}}},
     ]
     threads = []
+    mine = (await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "responsible_lawyer_id": 1}) or {}).get("responsible_lawyer_id")
     async for row in db.chat_messages.aggregate(pipeline):
+        if row["_id"] != mine:
+            continue
         lw = await db.lawyers.find_one({"lawyer_id": row["_id"]}, {"_id": 0})
         if lw:
             threads.append({
@@ -6565,8 +6642,14 @@ async def support_chat(body: SupportIn, user=Depends(get_user)):
     text = body.text.strip()
     if await db.support_messages.count_documents({"user_id": user["user_id"], "sender": "user", "created_at": {"$gte": now_utc() - timedelta(minutes=1)}}) >= 8:
         raise HTTPException(status_code=429, detail="muitas_mensagens")
+    if await db.support_messages.find_one({"user_id": user["user_id"], "sender": "team", "created_at": {"$gte": now_utc() - timedelta(minutes=30)}}, {"_id": 1}):
+        mine = {"message_id": f"sm_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], "sender": "user", "text": text, "created_at": now_utc()}
+        await db.support_messages.insert_one(dict(mine))
+        _notify_admin_bg("Nova dúvida no chat de planos", [f"Cliente: {user.get('name') or '-'} ({user.get('email') or '-'})", f"Mensagem: {text[:200]}"])
+        mine.pop("_id", None); mine.pop("user_id", None)
+        return {"user": mine, "reply": None}  # a equipe está conversando: a IA espera
     hist = await db.support_messages.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(12)
-    convo = "\n".join(f"{'Cliente' if m['sender'] == 'user' else 'Atendente'}: {m['text']}" for m in reversed(hist))
+    convo = "\n".join(f"{'Cliente' if m['sender'] == 'user' else 'Equipe' if m['sender'] == 'team' else 'Atendente'}: {m['text']}" for m in reversed(hist))
     ctx = await _client_summary(user)
     try:
         raw = await _llm_send(SUPPORT_PROMPT, f"Dados do cliente:\n{ctx}\n\nConversa até agora:\n{convo or '(início)'}\n\nCliente: {text}\nAtendente:")
@@ -6585,7 +6668,7 @@ async def support_chat(body: SupportIn, user=Depends(get_user)):
 
 
 USER_COLLECTIONS = ("drive_analyses", "chat_reports", "ai_reports", "ppp_analyses", "doc_requests", "chat_blocks", "rescissions", "cnis_support", "guia_support", "retirement_alerts", "documents", "user_sessions", "chat_messages", "debit_auth", "adhesions", "cases", "triages", "billing_locks", "quizzes",
-                    "billings", "notifications", "support_messages", "gov_credentials", "appointments", "testimonials")
+                    "billings", "notifications", "support_messages", "gov_credentials", "appointments", "testimonials", "legal_messages", "legal_meetings")
 
 
 async def _purge_user(user_id: str):
@@ -6901,7 +6984,7 @@ async def _ppp_draft(ppp_id: str) -> Optional[str]:
         if not parts:
             raise RuntimeError("sem_documentos")
         sexo = {"M": "masculino", "F": "feminino"}.get(await _user_sexo(o["user_id"]) or "", "não informado")
-        draft = (await _llm_send(PPP_PROMPT, f"Sexo do cliente: {sexo}. Data de hoje: {datetime.now(TZ).strftime('%d/%m/%Y')}.\n\n" + "\n\n".join(parts))).strip()
+        draft = (await _llm_send(PPP_PROMPT, doc=True, text=f"Sexo do cliente: {sexo}. Data de hoje: {datetime.now(TZ).strftime('%d/%m/%Y')}.\n\n" + "\n\n".join(parts))).strip()
         await db.ppp_analyses.update_one({"ppp_id": ppp_id}, {"$set": {"draft": draft, "draft_at": now_utc(), "draft_error": None}})
         return draft
     except Exception as e:
@@ -8466,7 +8549,7 @@ async def doctor_laudo_draft(order_id: str, body: Optional[LaudoAiIn] = None, us
               "o que as considerações do médico e os exames mostram, ou o que ainda falta comprovar. NÃO faça diagnóstico, NÃO escreva conclusão nem parecer "
               "(isso é do médico). Não invente dados. Máximo de 300 palavras.")
     try:
-        text = await _llm_send(LAUDO_AI_SYSTEM, prompt)
+        text = await _llm_send(LAUDO_AI_SYSTEM, prompt, doc=True)
     except Exception as e:
         logger.error("laudo draft failed: %s", e)
         raise HTTPException(status_code=502, detail="ia_indisponivel")
@@ -8876,6 +8959,432 @@ async def firebase_js():
           'import { getAnalytics } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-analytics.js";\n'
           f"const app = initializeApp({cfg});\ntry {{ getAnalytics(app); }} catch (e) {{}}\n")
     return Response(content=js, media_type="application/javascript", headers={"Cache-Control": "public, max-age=3600"})
+
+
+# ---------------------------------------------------------------- Plano jurídico: chat com advogado, reuniões pagas, acesso do advogado
+LEGAL_MEETING_PRICE = 150.0
+LEGAL_TERMS = (
+    "Termo de ciência do atendimento jurídico (Estatuto da Advocacia — Lei nº 8.906/1994, Código de Ética e Disciplina da OAB, "
+    "Provimento nº 205/2021 do Conselho Federal da OAB e normas da Seccional do Pará — OAB/PA). "
+    "1) O atendimento é feito por advogado(a) inscrito(a) na OAB, que atua com independência técnica e responde pelos atos profissionais. "
+    "2) O contato com o advogado é por mensagens de texto e áudio no app, de forma permanente enquanto o Plano Jurídico estiver ativo. Meus áudios chegam transcritos. "
+    "O atendimento por chat está de acordo com o Provimento nº 205/2021 do Conselho Federal da OAB. "
+    "3) Reuniões por vídeo pedidas por mim são cobradas à parte (R$ 150,00 cada, por PIX ou cartão à vista, ou no cartão em até 3 vezes com a taxa do parcelamento por minha conta, cobrada pelo Asaas) e só podem ser agendadas depois do pagamento. "
+    "Se o advogado julgar necessário, ele pode pedir uma reunião virtual gratuita, agendada comigo. "
+    "4) A advocacia é atividade de meio: não há garantia de resultado, de concessão do benefício nem de prazos do órgão previdenciário ou da Justiça. "
+    "5) Os honorários são os do contrato do plano (parcelas e percentual sobre os atrasados), sem outras cobranças escondidas. "
+    "6) Tudo o que eu disser e enviar fica sob sigilo profissional e é tratado conforme a LGPD, só para o meu caso. A equipe Aposentei! acompanha o atendimento para apoio administrativo. "
+    "7) Posso encerrar o plano conforme o contrato, e o advogado pode renunciar ao caso, com aviso prévio, como prevê o Código de Ética da OAB."
+)
+
+
+async def require_lawyer(user=Depends(get_user)) -> dict:
+    if user.get("role") != "lawyer":
+        raise HTTPException(status_code=403, detail="lawyer_only")
+    return user
+
+
+async def _legal_active(user_id: str) -> bool:
+    return bool(await db.adhesions.find_one({"user_id": user_id, "with_lawyer": True, "rescinded_at": None}, {"_id": 1}))
+
+
+async def _legal_lawyer_for(user_id: str) -> Optional[dict]:
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "responsible_lawyer_id": 1})
+    lw = await db.lawyers.find_one({"lawyer_id": (u or {}).get("responsible_lawyer_id")}, {"_id": 0}) if (u or {}).get("responsible_lawyer_id") else None
+    if not lw and await _legal_active(user_id):
+        await _legal_need_lawyer(user_id)
+    return lw
+
+
+async def _legal_need_lawyer(user_id: str):
+    """Plano Jurídico sem advogado: avisa a equipe (uma vez) para designar o responsável."""
+    r = await db.users.find_one_and_update({"user_id": user_id, "responsible_lawyer_id": None, "legal_assign_alerted_at": None}, {"$set": {"legal_assign_alerted_at": now_utc()}})
+    if not r:
+        return
+    who = f"{r.get('name') or 'Cliente'} ({r.get('email') or '-'})"
+    _notify_admin_bg("Designar advogado", [f"Cliente do Plano Jurídico sem advogado: {who}", "Abra a ficha do cliente no painel e toque em Designar advogado."])
+    async for a in db.users.find({"role": "admin"}, {"_id": 0, "user_id": 1}):
+        await _notify(a["user_id"], "Designar advogado", f"{who} contratou o Plano Jurídico e precisa de um advogado.", "tarefa")
+        await _push_safe(a["user_id"], "Designar advogado", f"{who} precisa de um advogado no Plano Jurídico.", f"/admin/client/{user_id}")
+
+
+def _oab_txt(oab: str) -> str:
+    oab = (oab or "").strip()
+    return oab if oab.upper().startswith("OAB") else f"OAB {oab}"
+
+
+async def _legal_assigned(user_id: str, lw: dict):
+    """Advogado designado: avisa o cliente que o chat jurídico está ativo."""
+    if not await _legal_active(user_id):
+        return
+    c = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    oab = f" ({_oab_txt(lw['oab'])})" if lw.get("oab") else ""
+    t = f"O seu chat com o advogado está ativo. Advogado responsável: {lw['name']}{oab}. Toque em Falar com o meu advogado."
+    await _legal_add(c, lw, "sistema", "Aposentei!", f"Advogado responsável designado: {lw['name']}{oab}. O chat está ativo: mande a sua mensagem por texto ou áudio.")
+    await _notify(user_id, "Chat com o advogado ativo", t, "chat")
+    await _push_safe(user_id, "Chat com o advogado ativo", t, "/juridico")
+    if c.get("email"):
+        with suppress(Exception):
+            await send_email(to=c["email"], subject="Seu chat com o advogado está ativo — Aposentei!", html=f"<p>{_esc(t)}</p>")
+
+
+class LegalAssignIn(BaseModel):
+    lawyer_id: str
+
+
+@api.post("/admin/clients/{user_id}/legal-lawyer")
+async def admin_legal_assign(user_id: str, body: LegalAssignIn, admin=Depends(require_admin)):
+    lw = await db.lawyers.find_one({"lawyer_id": body.lawyer_id}, {"_id": 0})
+    if not lw:
+        raise HTTPException(status_code=404, detail="lawyer_not_found")
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "user_id": 1, "responsible_lawyer_id": 1})
+    if not u:
+        raise HTTPException(status_code=404, detail="not_found")
+    if not await _legal_active(user_id):
+        raise HTTPException(status_code=409, detail="sem_plano_juridico")
+    if u.get("responsible_lawyer_id") == lw["lawyer_id"]:
+        return {"ok": True, "unchanged": True}
+    await db.users.update_one({"user_id": user_id}, {"$set": {"responsible_lawyer_id": lw["lawyer_id"], "responsible_lawyer_name": lw["name"], "responsible_since": now_utc()}})
+    await _legal_assigned(user_id, lw)
+    return {"ok": True}
+
+
+async def _legal_ctx(key: str, user: dict) -> tuple:
+    """key = 'me' (cliente) ou user_id do cliente (advogado/equipe). Retorna (cliente, advogado, papel)."""
+    role = user.get("role")
+    if role == "lawyer":
+        lu = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "lawyer_id": 1})
+        c = await db.users.find_one({"user_id": key, "responsible_lawyer_id": (lu or {}).get("lawyer_id")}, {"_id": 0})
+        if not c or not (lu or {}).get("lawyer_id"):
+            raise HTTPException(status_code=404, detail="not_found")
+        return c, await db.lawyers.find_one({"lawyer_id": lu["lawyer_id"]}, {"_id": 0}), "medico"
+    if role == "admin" and key != "me":
+        c = await db.users.find_one({"user_id": key}, {"_id": 0})
+        if not c:
+            raise HTTPException(status_code=404, detail="not_found")
+        return c, await db.lawyers.find_one({"lawyer_id": c.get("responsible_lawyer_id")}, {"_id": 0}), "equipe"
+    if not await _legal_active(user["user_id"]) and not await db.legal_messages.find_one({"user_id": user["user_id"]}, {"_id": 1}):
+        raise HTTPException(status_code=403, detail="sem_plano_juridico")
+    c = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    return c, await _legal_lawyer_for(user["user_id"]), "paciente"
+
+
+async def _legal_add(c: dict, lw: dict, sender: str, name: str, text: str, **extra) -> dict:
+    m = {"msg_id": f"lm_{uuid.uuid4().hex[:12]}", "user_id": c["user_id"], "lawyer_id": (lw or {}).get("lawyer_id"), "sender": sender, "sender_name": name,
+         "text": text, "created_at": now_utc(), **extra}
+    await db.legal_messages.insert_one(dict(m))
+    return m
+
+
+async def _legal_after(c: dict, lw: dict, sender: str):
+    if sender == "paciente" and lw and lw.get("user_id"):
+        # Advogado: notificação a cada mensagem do cliente (se não estiver com a conversa aberta) e e-mail no máximo a cada 10 minutos
+        seen = c.get("legal_lawyer_seen_at")
+        if seen and _aware(seen) > now_utc() - timedelta(seconds=45):
+            return
+        t = f"{(c.get('name') or 'Cliente').split(' ')[0]} mandou mensagem no chat jurídico."
+        await _notify(lw["user_id"], "Nova mensagem de cliente", t, "chat")
+        await _push_safe(lw["user_id"], "Nova mensagem de cliente", t, f"/lawyer/chat/{c['user_id']}")
+        r = await db.users.update_one({"user_id": c["user_id"], "$or": [{"lawyer_alerted_at": None}, {"lawyer_alerted_at": {"$lt": now_utc() - timedelta(minutes=10)}}]},
+                                      {"$set": {"lawyer_alerted_at": now_utc()}})
+        if r.modified_count and lw.get("email"):
+            with suppress(Exception):
+                await send_email(to=lw["email"], subject="Nova mensagem de cliente — Aposentei!", html=f"<p>{_esc(t)}</p><p>Abra o app Aposentei! &gt; <b>Meus clientes</b>.</p>")
+        return
+    key = "client_alerted_at"
+    if c.get(key) and _aware(c[key]) > now_utc() - timedelta(minutes=10):
+        return
+    await db.users.update_one({"user_id": c["user_id"]}, {"$set": {key: now_utc()}})
+    if sender == "medico":
+        t = f"{(lw or {}).get('name') or 'Seu advogado'} respondeu no chat jurídico."
+        await _notify(c["user_id"], "Mensagem do advogado", t, "chat")
+        await _push_safe(c["user_id"], "Mensagem do advogado", t, "/juridico")
+
+
+@api.get("/legal-chat/{key}")
+async def legal_chat_get(key: str, user=Depends(get_user)):
+    c, lw, role = await _legal_ctx(key, user)
+    msgs = await db.legal_messages.find({"user_id": c["user_id"]}, {"_id": 0}).sort("created_at", ASCENDING).to_list(1500)
+    if role != "equipe":
+        await db.users.update_one({"user_id": c["user_id"]}, {"$set": {"legal_client_seen_at" if role == "paciente" else "legal_lawyer_seen_at": now_utc()}})
+    active = await _legal_active(c["user_id"])
+    consent = bool(c.get("legal_terms_at"))
+    meets = await db.legal_meetings.find({"user_id": c["user_id"], "status": {"$in": ["aguardando_pagamento", "pago", "agendado"]}}, {"_id": 0}).sort("created_at", DESCENDING).to_list(10)
+    return {"role": role, "active": active, "deadline_at": None, "consent_required": role == "paciente" and not consent, "consent_text": LEGAL_TERMS,
+            "can_send": bool(lw) and active and role in ("paciente", "medico") and (consent or role == "medico"), "awaiting_lawyer": active and not lw,
+            "order": {"order_id": c["user_id"], "client_name": c.get("name"), "doctor_name": (lw or {}).get("name"), "status": "ativo" if active else "inativo"},
+            "lawyer": {k: (lw or {}).get(k) for k in ("name", "oab", "photo_url")}, "meetings": meets, "meeting_price": LEGAL_MEETING_PRICE,
+            "messages": [_msg_out(m) for m in msgs]}
+
+
+@api.post("/legal-chat/{key}/consent")
+async def legal_chat_consent(key: str, req: Request, user=Depends(get_user)):
+    c, lw, role = await _legal_ctx(key, user)
+    if role != "paciente":
+        raise HTTPException(status_code=403, detail="so_cliente")
+    await db.users.update_one({"user_id": c["user_id"], "legal_terms_at": None}, {"$set": {"legal_terms_at": now_utc(), "legal_terms_text": LEGAL_TERMS, "legal_terms_ip": req.client.host if req.client else None}})
+    return {"ok": True}
+
+
+@api.post("/legal-chat/{key}/messages")
+async def legal_chat_send(key: str, body: MedMsgIn, user=Depends(get_user)):
+    c, lw, role = await _legal_ctx(key, user)
+    if role not in ("paciente", "medico"):
+        raise HTTPException(status_code=403, detail="somente_leitura")
+    if not await _legal_active(c["user_id"]):
+        raise HTTPException(status_code=409, detail="atendimento_encerrado")
+    if role == "paciente" and not c.get("legal_terms_at"):
+        raise HTTPException(status_code=403, detail="consentimento_pendente")
+    if not lw:
+        raise HTTPException(status_code=409, detail="sem_advogado")
+    m = await _legal_add(c, lw, role, lw.get("name") if role == "medico" else c.get("name"), body.text.strip())
+    asyncio.create_task(_legal_after(c, lw, role))
+    return _msg_out(m)
+
+
+@api.post("/legal-chat/{key}/audio")
+async def legal_chat_audio(key: str, audio: UploadFile = File(...), user=Depends(get_user)):
+    import tempfile
+    from emergentintegrations.llm.openai import OpenAISpeechToText
+    c, lw, role = await _legal_ctx(key, user)
+    if not lw or role not in ("paciente", "medico") or not await _legal_active(c["user_id"]) or (role == "paciente" and not c.get("legal_terms_at")):
+        raise HTTPException(status_code=403, detail="nao_permitido")
+    data = await audio.read()
+    if len(data) < 2000:
+        raise HTTPException(status_code=400, detail="audio_too_short")
+    if len(data) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="arquivo_grande")
+    ext = (audio.filename or "rec.m4a").rsplit(".", 1)[-1].lower() if "." in (audio.filename or "") else "m4a"
+    ct = audio.content_type or "audio/mp4"
+    tmp = tempfile.NamedTemporaryFile(suffix=f".{ext}", delete=False)
+    tmp.write(data)
+    tmp.close()
+    text = ""
+    try:
+        with open(tmp.name, "rb") as f:
+            resp = await OpenAISpeechToText(api_key=EMERGENT_LLM_KEY).transcribe(file=f, model="gpt-4o-mini-transcribe", language="pt", response_format="json")
+        text = (getattr(resp, "text", None) or "").strip()
+    except Exception as e:
+        logger.error("legal audio stt: %s", e)
+    finally:
+        with suppress(Exception):
+            os.unlink(tmp.name)
+    doc_id = f"doc_{uuid.uuid4().hex[:12]}"
+    res = await run_in_threadpool(_put_object_sync, f"{APP_NAME}/uploads/{c['user_id']}/{doc_id}.{ext}", data, ct)
+    await db.documents.insert_one({"doc_id": doc_id, "user_id": c["user_id"], "kind": "audio_juridico", "filename": f"Áudio do chat jurídico.{ext}", "storage_path": res["path"],
+                                   "size": len(data), "content_type": ct, "created_at": now_utc(), "analysis": text or None, "legal_chat": True})
+    m = await _legal_add(c, lw, role, lw.get("name") if role == "medico" else c.get("name"),
+                         f"🎤 Áudio (transcrição automática): {text}" if text else "🎤 Áudio enviado (não foi possível transcrever; ouça o arquivo).",
+                         doc_id=doc_id, filename="Ouvir o áudio", content_type=ct)
+    asyncio.create_task(_legal_after(c, lw, role))
+    return _msg_out(m)
+
+
+@api.post("/legal-chat/{key}/files/{doc_id}/link")
+async def legal_chat_file_link(key: str, doc_id: str, req: Request, user=Depends(get_user)):
+    c, lw, role = await _legal_ctx(key, user)
+    if not await db.legal_messages.find_one({"user_id": c["user_id"], "doc_id": doc_id}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="not_found")
+    tok = pysecrets.token_urlsafe(24)
+    await db.exam_links.insert_one({"token": tok, "doc_id": doc_id, "doctor_user_id": user["user_id"], "expires_at": now_utc() + timedelta(minutes=10)})
+    return {"url": f"{_public_base(req)}/api/doctor/exam-file/{tok}"}
+
+
+class LegalMeetIn(BaseModel):
+    method: str = "pix_cartao"  # pix_cartao (à vista) | cartao (parcelado)
+    installments: int = 1
+
+
+async def _legal_meet_options() -> list:
+    """À vista R$ 150 (PIX ou cartão); cartão em 2x ou 3x com a taxa do parcelamento paga pelo cliente."""
+    cfg = await _get_config()
+    return _card_options(LEGAL_MEETING_PRICE, {**cfg, "card_discount_pct": 0, "card_max_installments": 3})
+
+
+@api.get("/legal-meetings/options")
+async def legal_meeting_options(user=Depends(get_user)):
+    return {"value": LEGAL_MEETING_PRICE, "options": await _legal_meet_options()}
+
+
+@api.post("/legal-meetings")
+async def legal_meeting_buy(body: LegalMeetIn, user=Depends(get_user)):
+    """Cliente do Plano Jurídico paga R$ 150 para poder agendar uma reunião por vídeo com o advogado."""
+    if not await _legal_active(user["user_id"]):
+        raise HTTPException(status_code=403, detail="sem_plano_juridico")
+    if await db.legal_meetings.find_one({"user_id": user["user_id"], "status": {"$in": ["aguardando_pagamento", "pago"]}}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="reuniao_em_aberto")
+    lw = await _legal_lawyer_for(user["user_id"])
+    if not lw:
+        raise HTTPException(status_code=409, detail="sem_advogado")
+    n = body.installments if body.method != "pix_cartao" else 1
+    opt = next((o for o in await _legal_meet_options() if o["n"] == n), None)
+    if not opt:
+        raise HTTPException(status_code=400, detail="parcelas_invalidas")
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    if not u.get("cpf"):
+        raise HTTPException(status_code=400, detail="cpf_obrigatorio")
+    cust = await _asaas_customer(u)
+    due = (datetime.now(TZ).date() + timedelta(days=3)).isoformat()
+    desc = f"Aposentei! — Reunião por vídeo com advogado ({(lw or {}).get('name') or 'Plano Jurídico'})"
+    if n > 1:
+        p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "CREDIT_CARD", "installmentCount": n, "totalValue": opt["total"], "dueDate": due,
+                                               "description": f"{desc} — cartão em {n}x de {_brl(opt['installment'])} (taxa do parcelamento incluída)", "externalReference": user["user_id"]})
+    else:
+        p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "UNDEFINED", "value": LEGAL_MEETING_PRICE, "dueDate": due,
+                                               "description": desc, "externalReference": user["user_id"]})
+    m = {"meeting_id": f"lmt_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "lawyer_id": (lw or {}).get("lawyer_id"), "price": LEGAL_MEETING_PRICE,
+         "method": body.method, "installments": n, "total_charged": opt["total"], "asaas_payment_id": p["id"], "asaas_installment_id": p.get("installment"), "invoice_url": p.get("invoiceUrl"),
+         "status": "aguardando_pagamento", "free": False, "created_at": now_utc()}
+    await db.legal_meetings.insert_one(dict(m))
+    m.pop("_id", None)
+    return m
+
+
+@api.post("/legal-meetings/{meeting_id}/cancel")
+async def legal_meeting_cancel(meeting_id: str, user=Depends(get_user)):
+    """Cliente desiste da cobrança em aberto (ex.: trocar 3x por PIX). Só antes do pagamento."""
+    m = await db.legal_meetings.find_one_and_update({"meeting_id": meeting_id, "user_id": user["user_id"], "status": "aguardando_pagamento"},
+                                                    {"$set": {"status": "cancelado", "cancelled_at": now_utc()}})
+    if not m:
+        raise HTTPException(status_code=404, detail="not_found")
+    with suppress(Exception):
+        await _asaas("DELETE", f"/installments/{m['asaas_installment_id']}" if m.get("asaas_installment_id") else f"/payments/{m['asaas_payment_id']}")
+    return {"ok": True}
+
+
+async def _legal_meeting_mark_paid(p: dict):
+    q = {"status": "aguardando_pagamento", "$or": [{"asaas_payment_id": p.get("id")}] + ([{"asaas_installment_id": p["installment"]}] if p.get("installment") else [])}
+    m = await db.legal_meetings.find_one_and_update(q, {"$set": {"status": "pago", "paid_at": now_utc()}})
+    if not m:
+        return
+    await _notify(m["user_id"], "Reunião paga", "Pagamento confirmado. Agora escolha o dia e o horário da sua reunião por vídeo com o advogado.", "agenda")
+    lw = await db.lawyers.find_one({"lawyer_id": m.get("lawyer_id")}, {"_id": 0, "success_pct": 1})
+    pct = float((lw or {}).get("success_pct") or 0)
+    if pct > 0 and m.get("lawyer_id"):
+        await _payout_add(m["lawyer_id"], "percentual", m["asaas_payment_id"], m["user_id"], LEGAL_MEETING_PRICE, LEGAL_MEETING_PRICE * pct / 100, f"Reunião por vídeo paga — {pct:g}%")
+
+
+@api.get("/lawyer/clients")
+async def lawyer_clients(user=Depends(require_lawyer)):
+    lu = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "lawyer_id": 1})
+    lid = (lu or {}).get("lawyer_id")
+    rows = await db.users.find({"responsible_lawyer_id": lid}, {"_id": 0, "user_id": 1, "name": 1, "legal_lawyer_seen_at": 1}).to_list(1000)
+    active_ids = set(await db.adhesions.distinct("user_id", {"user_id": {"$in": [r["user_id"] for r in rows]}, "with_lawyer": True, "rescinded_at": None}))
+    out = []
+    for r in rows:
+        q = {"user_id": r["user_id"], "sender": "paciente"}
+        if r.get("legal_lawyer_seen_at"):
+            q["created_at"] = {"$gt": r["legal_lawyer_seen_at"]}
+        last = await db.legal_messages.find_one({"user_id": r["user_id"]}, {"_id": 0, "created_at": 1}, sort=[("created_at", DESCENDING)])
+        out.append({"user_id": r["user_id"], "name": r.get("name"), "active": r["user_id"] in active_ids, "unread": await db.legal_messages.count_documents(q),
+                    "last_msg_at": last["created_at"].isoformat() if last else None})
+    out.sort(key=lambda x: x["last_msg_at"] or "", reverse=True)
+    out.sort(key=lambda x: not x["unread"])  # primeiro quem tem mensagem nova; depois a conversa mais recente
+    return out
+
+
+class LawyerMeetIn(BaseModel):
+    slot_start: datetime
+
+
+@api.post("/lawyer/clients/{client_id}/meeting")
+async def lawyer_free_meeting(client_id: str, body: LawyerMeetIn, user=Depends(require_lawyer)):
+    """O advogado marca reunião sem custo para o cliente quando achar necessário."""
+    c, lw, _ = await _legal_ctx(client_id, user)
+    if not await _legal_active(c["user_id"]):
+        raise HTTPException(status_code=409, detail="plano_inativo")
+    appt = await _create_meeting({**c, "role": "admin"}, body.slot_start, "Reunião com o advogado (sem custo)", None, lw["lawyer_id"], "lawyer")
+    await db.legal_meetings.insert_one({"meeting_id": f"lmt_{uuid.uuid4().hex[:10]}", "user_id": c["user_id"], "lawyer_id": lw["lawyer_id"], "price": 0, "free": True,
+                                        "status": "agendado", "appointment_id": appt.get("appointment_id"), "created_at": now_utc()})
+    await _legal_add(c, lw, "sistema", "Aposentei!", f"{lw['name']} marcou uma reunião por vídeo sem custo para {body.slot_start.astimezone(TZ).strftime('%d/%m às %H:%M')}.")
+    await _notify(c["user_id"], "Reunião marcada pelo advogado", f"{lw['name']} marcou uma reunião sem custo. Veja em Minhas reuniões.", "agenda")
+    return appt
+
+
+@api.get("/lawyer/slots")
+async def lawyer_slots(user=Depends(require_lawyer)):
+    return await _available_slots()
+
+
+@api.get("/lawyer/finance")
+async def lawyer_finance(user=Depends(require_lawyer)):
+    lu = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "lawyer_id": 1})
+    lid = (lu or {}).get("lawyer_id")
+    rows = await db.lawyer_payouts.find({"lawyer_id": lid}, {"_id": 0}).sort("created_at", DESCENDING).to_list(1000)
+    names = {u["user_id"]: (u.get("name") or "Cliente").split(" ")[0] async for u in db.users.find({"user_id": {"$in": list({r.get("user_id") for r in rows})}}, {"_id": 0, "user_id": 1, "name": 1})}
+    tot = {"recebido": 0.0, "a_receber": 0.0}
+    items = []
+    for r in rows:
+        k = "recebido" if r.get("status") == "pago" else "a_receber"
+        tot[k] = round(tot[k] + float(r.get("value") or 0), 2)
+        items.append({"id": r.get("payout_id"), "client": names.get(r.get("user_id"), "Cliente"), "label": r.get("label") or r.get("description") or "", "value": float(r.get("value") or 0),
+                      "group": k, "date": (r.get("paid_at") or r.get("created_at")).isoformat() if (r.get("paid_at") or r.get("created_at")) else None})
+    lw = await db.lawyers.find_one({"lawyer_id": lid}, {"_id": 0, "success_pct": 1, "pix_key": 1, "pix_key_type": 1})
+    return {"totals": tot, "items": items, "pct": (lw or {}).get("success_pct"), "pix_key": (lw or {}).get("pix_key"), "pix_key_type": (lw or {}).get("pix_key_type")}
+
+
+class LawyerAccountIn(BaseModel):
+    password: str = Field(min_length=8, max_length=100)
+
+
+@api.post("/admin/lawyers/{lawyer_id}/account")
+async def admin_lawyer_account(lawyer_id: str, body: LawyerAccountIn, admin=Depends(require_admin)):
+    """Cria (ou troca a senha do) acesso do advogado: ele entra com o e-mail cadastrado e esta senha."""
+    lw = await db.lawyers.find_one({"lawyer_id": lawyer_id}, {"_id": 0})
+    if not lw:
+        raise HTTPException(status_code=404, detail="not_found")
+    if not (lw.get("email") or "").strip():
+        raise HTTPException(status_code=400, detail="advogado_sem_email")
+    lw["email"] = lw["email"].strip().lower()
+    if lw.get("user_id"):
+        await db.users.update_one({"user_id": lw["user_id"]}, {"$set": {"password_hash": hash_password(body.password)}})
+        return {"ok": True, "email": lw["email"], "updated": True}
+    if await db.users.find_one({"email": lw["email"]}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="email_em_uso")
+    uid = f"user_{uuid.uuid4().hex[:12]}"
+    await db.users.insert_one({"user_id": uid, "email": lw["email"], "name": lw["name"], "role": "lawyer", "lawyer_id": lawyer_id, "password_hash": hash_password(body.password),
+                               "created_at": now_utc(), "private_app_ack_at": now_utc(), "terms_ack_at": now_utc(), "phone": "00000000000"})
+    await db.lawyers.update_one({"lawyer_id": lawyer_id}, {"$set": {"user_id": uid}})
+    return {"ok": True, "email": lw["email"], "updated": False}
+
+
+@api.get("/admin/support-chats")
+async def admin_support_chats(admin=Depends(require_admin)):
+    rows = [r async for r in db.support_messages.aggregate([{"$sort": {"created_at": -1}}, {"$group": {"_id": "$user_id", "last": {"$first": "$text"}, "at": {"$first": "$created_at"},
+                                                                                                     "by": {"$first": "$sender"}, "handoff": {"$max": "$handoff"}}}, {"$sort": {"at": -1}}, {"$limit": 200}])]
+    names = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [r["_id"] for r in rows]}}, {"_id": 0, "user_id": 1, "name": 1, "email": 1, "phone": 1})}
+    return [{"user_id": r["_id"], "name": names.get(r["_id"], {}).get("name"), "email": names.get(r["_id"], {}).get("email"), "last": r["last"], "at": r["at"].isoformat(),
+             "waiting": r["by"] == "user" or (bool(r.get("handoff")) and r["by"] == "ai")} for r in rows]
+
+
+@api.get("/admin/legal-chats")
+async def admin_legal_chats(admin=Depends(require_admin)):
+    """Equipe vê todas as conversas do chat jurídico (cliente ↔ advogado)."""
+    ids = set(await db.adhesions.distinct("user_id", {"with_lawyer": True, "rescinded_at": None})) | set(await db.legal_messages.distinct("user_id"))
+    users = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": list(ids)}}, {"_id": 0, "user_id": 1, "name": 1, "email": 1, "responsible_lawyer_name": 1, "responsible_lawyer_id": 1})}
+    last = {r["_id"]: r async for r in db.legal_messages.aggregate([{"$sort": {"created_at": -1}}, {"$group": {"_id": "$user_id", "text": {"$first": "$text"}, "at": {"$first": "$created_at"}, "n": {"$sum": 1}}}])}
+    active = set(await db.adhesions.distinct("user_id", {"with_lawyer": True, "rescinded_at": None}))
+    out = [{"user_id": i, "name": users.get(i, {}).get("name"), "email": users.get(i, {}).get("email"), "lawyer_name": users.get(i, {}).get("responsible_lawyer_name"),
+            "needs_lawyer": i in active and not users.get(i, {}).get("responsible_lawyer_id"), "active": i in active,
+            "last": (last.get(i) or {}).get("text"), "at": (last.get(i) or {}).get("at").isoformat() if last.get(i) else None, "count": (last.get(i) or {}).get("n", 0)} for i in ids if i in users]
+    out.sort(key=lambda r: r["at"] or "", reverse=True)
+    out.sort(key=lambda r: not r["needs_lawyer"])
+    return out
+
+
+@api.get("/admin/support-chats/{user_id}")
+async def admin_support_chat(user_id: str, admin=Depends(require_admin)):
+    return await db.support_messages.find({"user_id": user_id}, {"_id": 0}).sort("created_at", ASCENDING).to_list(500)
+
+
+@api.post("/admin/support-chats/{user_id}")
+async def admin_support_reply(user_id: str, body: SupportIn, admin=Depends(require_admin)):
+    m = {"message_id": f"sm_{uuid.uuid4().hex[:12]}", "user_id": user_id, "sender": "team", "sender_name": "Equipe Aposentei!", "text": body.text.strip(), "created_at": now_utc()}
+    await db.support_messages.insert_one(dict(m))
+    await _notify(user_id, "A equipe respondeu", "A equipe respondeu a sua dúvida sobre os planos. Abra Tirar dúvidas.", "chat")
+    asyncio.create_task(_push_safe(user_id, "A equipe respondeu", "A equipe respondeu a sua dúvida sobre os planos.", "/support"))
+    m.pop("_id", None)
+    return m
 
 
 # ---------------------------------------------------------------- Nota Fiscal (módulo pronto, desligado)

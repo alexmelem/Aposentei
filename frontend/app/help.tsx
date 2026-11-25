@@ -55,12 +55,26 @@ export default function Help() {
     } catch (e: any) {
       if (String(e.message).includes("horario_indisponivel")) { setError("Esse horário acabou de ser ocupado. Escolha outro."); setReload((r) => r + 1); }
       else if (String(e.message).includes("duvidas_ja_agendada")) setError("Você já tem uma conversa marcada para tirar dúvidas. Veja em Minhas reuniões.");
+      else if (String(e.message).includes("reuniao_nao_paga")) setError("No Plano Jurídico, a reunião por vídeo custa R$ 150,00. Pague em Meu advogado e depois escolha o horário.");
       else if (String(e.message).includes("falta_assinatura")) setError("Assine o contrato antes de marcar a reunião com advogado.");
       else setError("Não foi possível agendar. Tente de novo.");
     } finally { setSaving(false); }
   };
 
   if (!elig) return <View style={styles.root}><ScreenHeader title="Reunião com advogado" /></View>;
+
+  if (elig.eligible && elig.legal_unpaid && !duvidas && !reschedule) {
+    return (
+      <View style={styles.root}>
+        <ScreenHeader title="Reunião com advogado" />
+        <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} testID="help-legal-unpaid">
+          <Text style={{ fontSize: 20, fontWeight: "800", color: colors.onSurface }}>Primeiro, pague a reunião</Text>
+          <Text style={{ fontSize: 18, color: colors.onSurface, lineHeight: 26 }}>No Plano Jurídico, o chat com o advogado é sempre gratuito. A reunião por vídeo custa R$ 150,00 (PIX ou cartão em até 3 vezes). Depois do pagamento, você volta aqui e escolhe o horário.</Text>
+          <PrimaryButton testID="help-legal-pay" title="Ir para Meu advogado" onPress={() => router.replace("/juridico" as any)} />
+        </ScrollView>
+      </View>
+    );
+  }
 
   if (!elig.eligible) {
     const needAnalysis = elig.reason === "falta_analise";

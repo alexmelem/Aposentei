@@ -20,7 +20,8 @@ const LOAD_ERR = "Não foi possível carregar a conversa.";
 const hhmm = (d: string) => new Date(d).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" });
 
 /** Conversa do atendimento médico (paciente, médico e equipe). Atualiza sozinha a cada 6 segundos. */
-export function MedChat({ orderId, onData, reloadKey = 0 }: { orderId: string; onData?: (d: MedChatData) => void; reloadKey?: number }) {
+export function MedChat({ orderId, onData, reloadKey = 0, base = "/med-chat", kind = "med" }: { orderId: string; onData?: (d: MedChatData) => void; reloadKey?: number; base?: string; kind?: "med" | "legal" }) {
+  const legal = kind === "legal";
   const [d, setD] = useState<MedChatData | null>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -35,7 +36,7 @@ export function MedChat({ orderId, onData, reloadKey = 0 }: { orderId: string; o
 
   const load = useCallback(async () => {
     try {
-      const r = await api<MedChatData>(`/med-chat/${orderId}`);
+      const r = await api<MedChatData>(`${base}/${orderId}`);
       setD(r); onData?.(r); setErr((e) => (e === LOAD_ERR ? null : e));
       if (r.messages.length !== count.current) { count.current = r.messages.length; setTimeout(() => scroll.current?.scrollToEnd({ animated: true }), 80); }
     } catch { setErr(LOAD_ERR); }
@@ -46,14 +47,14 @@ export function MedChat({ orderId, onData, reloadKey = 0 }: { orderId: string; o
     const t = text.trim();
     if (!t) return;
     setBusy(true); setErr(null);
-    try { await api(`/med-chat/${orderId}/messages`, { method: "POST", body: JSON.stringify({ text: t }) }); setText(""); await load(); }
+    try { await api(`${base}/${orderId}/messages`, { method: "POST", body: JSON.stringify({ text: t }) }); setText(""); await load(); }
     catch { setErr("Não foi possível enviar. Tente de novo."); } finally { setBusy(false); }
   };
   const upload = async (file: { uri: string; name?: string; mimeType?: string }, kind: string) => {
     setBusy(true); setErr(null);
     try {
       const tok = await getToken();
-      const res = await uploadForm(`${API_URL}/api/med-chat/${orderId}/files`, { headers: { Authorization: `Bearer ${tok}` }, fields: { kind }, files: { file } });
+      const res = await uploadForm(`${API_URL}/api${base}/${orderId}/files`, { headers: { Authorization: `Bearer ${tok}` }, fields: { kind }, files: { file } });
       if (!res.ok) throw new Error();
       await load();
     } catch { setErr("Não foi possível enviar o arquivo (foto ou PDF de até 20 MB)."); } finally { setBusy(false); }
@@ -68,7 +69,7 @@ export function MedChat({ orderId, onData, reloadKey = 0 }: { orderId: string; o
       setBusy(true);
       try {
         const tok = await getToken();
-        const res = await uploadForm(`${API_URL}/api/med-chat/${orderId}/audio`, { headers: { Authorization: `Bearer ${tok}` }, files: { audio: Platform.OS === "web" ? { uri, name: "audio.webm", mimeType: "audio/webm" } : { uri, name: "audio.m4a", mimeType: "audio/mp4" } } });
+        const res = await uploadForm(`${API_URL}/api${base}/${orderId}/audio`, { headers: { Authorization: `Bearer ${tok}` }, files: { audio: Platform.OS === "web" ? { uri, name: "audio.webm", mimeType: "audio/webm" } : { uri, name: "audio.m4a", mimeType: "audio/mp4" } } });
         if (!res.ok) throw new Error();
         await load();
       } catch { setErr("Não foi possível enviar o áudio. Fale por pelo menos 2 segundos e tente de novo."); } finally { setBusy(false); }
@@ -94,11 +95,11 @@ export function MedChat({ orderId, onData, reloadKey = 0 }: { orderId: string; o
     if (!r.canceled && r.assets?.[0]) upload({ uri: r.assets[0].uri, name: r.assets[0].name, mimeType: r.assets[0].mimeType || "application/pdf" }, "exame");
   };
   const openFile = async (m: MedMsg) => {
-    try { const r = await api<{ url: string }>(`/med-chat/${orderId}/files/${m.doc_id}/link`, { method: "POST" }); Linking.openURL(r.url); }
+    try { const r = await api<{ url: string }>(`${base}/${orderId}/files/${m.doc_id}/link`, { method: "POST" }); Linking.openURL(r.url); }
     catch { setErr("Não foi possível abrir o arquivo."); }
   };
   const consent = async () => {
-    try { await api(`/med-chat/${orderId}/consent`, { method: "POST", body: JSON.stringify({ purpose_ack: true }) }); await load(); } catch { setErr("Não foi possível registrar. Tente de novo."); }
+    try { await api(`${base}/${orderId}/consent`, { method: "POST", body: JSON.stringify({ purpose_ack: true }) }); await load(); } catch { setErr("Não foi possível registrar. Tente de novo."); }
   };
 
   if (!d) return <View style={styles.center}>{err ? <Text style={styles.err}>{err}</Text> : <ActivityIndicator size="large" color={colors.brandPrimary} />}</View>;
@@ -108,15 +109,15 @@ export function MedChat({ orderId, onData, reloadKey = 0 }: { orderId: string; o
     return (
       <ScrollView contentContainerStyle={styles.consent} testID="medchat-consent">
         <MaterialCommunityIcons name="shield-lock" size={40} color={colors.brandPrimary} />
-        <Text style={styles.h}>Antes de conversar com o médico</Text>
+        <Text style={styles.h}>{legal ? "Antes de conversar com o advogado" : "Antes de conversar com o médico"}</Text>
         <Text style={styles.t}>{d.consent_text}</Text>
         <Pressable testID="medchat-consent-check" onPress={() => setAgree(!agree)} style={styles.check} accessibilityRole="checkbox" accessibilityState={{ checked: agree }}>
           <MaterialCommunityIcons name={agree ? "checkbox-marked" : "checkbox-blank-outline"} size={32} color={colors.brandPrimary} />
-          <Text style={[styles.t, { flex: 1 }]}>Li e concordo com a teleconsulta e com o uso dos meus dados de saúde neste atendimento.</Text>
+          <Text style={[styles.t, { flex: 1 }]}>{legal ? "Li e concordo com os termos do atendimento jurídico (OAB e OAB/PA) e com o uso dos meus dados neste atendimento." : "Li e concordo com a teleconsulta e com o uso dos meus dados de saúde neste atendimento."}</Text>
         </Pressable>
         <Pressable testID="medchat-purpose-check" onPress={() => setPurpose(!purpose)} style={[styles.check, styles.purpose]} accessibilityRole="checkbox" accessibilityState={{ checked: purpose }}>
           <MaterialCommunityIcons name={purpose ? "checkbox-marked" : "checkbox-blank-outline"} size={32} color={colors.warning} />
-          <Text style={[styles.t, { flex: 1, fontWeight: "700" }]}>Estou ciente de que a consulta serve só para emitir o laudo para o INSS. Não é acompanhamento médico: não haverá tratamento, remédios nem receitas.</Text>
+          <Text style={[styles.t, { flex: 1, fontWeight: "700" }]}>{legal ? "Estou ciente de que o advogado não garante resultado e de que as reuniões por vídeo pedidas por mim custam R$ 150,00 cada." : "Estou ciente de que a consulta serve só para emitir o laudo para o INSS. Não é acompanhamento médico: não haverá tratamento, remédios nem receitas."}</Text>
         </Pressable>
         <PrimaryButton testID="medchat-consent-accept" title="Concordo, abrir o chat" disabled={!agree || !purpose} onPress={consent} />
         {err ? <Text style={styles.err}>{err}</Text> : null}
@@ -129,17 +130,17 @@ export function MedChat({ orderId, onData, reloadKey = 0 }: { orderId: string; o
       {d.active ? (
         <View style={styles.banner} testID="medchat-banner">
           <MaterialCommunityIcons name="message-text-clock" size={22} color={colors.brandPrimary} />
-          <Text style={styles.bannerT}>{d.role === "paciente" ? `Consulta por texto ou áudio (sem vídeo).${d.deadline_at ? ` O médico responde até ${hhmm(d.deadline_at)} (2 dias úteis).` : ""}` : `Prazo para concluir: ${d.deadline_at ? hhmm(d.deadline_at) : "2 dias úteis"}. O paciente pode mandar texto, áudio (chega transcrito), fotos e exames.`}</Text>
+          <Text style={styles.bannerT}>{legal ? (d.role === "paciente" ? ((d as any).awaiting_lawyer ? "O chat abre assim que a equipe designar o seu advogado. Atendimento por chat conforme o Provimento nº 205/2021 da OAB." : "Fale com o seu advogado por texto ou áudio. O chat fica aberto enquanto o Plano Jurídico estiver ativo. Atendimento por chat conforme o Provimento nº 205/2021 da OAB.") : "Chat permanente com o cliente. Áudios do cliente chegam transcritos.") : d.role === "paciente" ? `Consulta por texto ou áudio (sem vídeo).${d.deadline_at ? ` O médico responde até ${hhmm(d.deadline_at)} (2 dias úteis).` : ""}` : `Prazo para concluir: ${d.deadline_at ? hhmm(d.deadline_at) : "2 dias úteis"}. O paciente pode mandar texto, áudio (chega transcrito), fotos e exames.`}</Text>
         </View>
       ) : null}
       <ScrollView ref={scroll} contentContainerStyle={styles.list} testID="medchat-list">
-        {!d.messages.length ? <Text style={styles.empty} testID="medchat-empty">{d.role === "paciente" ? "Escreva para o médico: conte o que sente, desde quando e quais tratamentos faz. Você também pode enviar exames e fotos." : "Nenhuma mensagem ainda."}</Text> : null}
+        {!d.messages.length ? <Text style={styles.empty} testID="medchat-empty">{legal && d.role === "paciente" && (d as any).awaiting_lawyer ? "Ainda não há mensagens. Avisaremos quando o advogado for designado." : legal && d.role === "paciente" ? "Escreva ou grave um áudio para o seu advogado com a sua dúvida." : d.role === "paciente" ? "Escreva para o médico: conte o que sente, desde quando e quais tratamentos faz. Você também pode enviar exames e fotos." : "Nenhuma mensagem ainda."}</Text> : null}
         {d.messages.map((m) => {
           const me = m.sender === mine;
           const sys = m.sender === "sistema";
           return (
             <View key={m.msg_id} style={[styles.bubble, me ? styles.me : sys ? styles.sys : styles.other]} testID={`medchat-msg-${m.msg_id}`}>
-              {!me && !sys ? <Text style={styles.who}>{m.sender === "medico" ? m.sender_name || "Médico" : m.sender_name || "Paciente"}</Text> : null}
+              {!me && !sys ? <Text style={styles.who}>{m.sender === "medico" ? m.sender_name || (legal ? "Advogado" : "Médico") : m.sender_name || (legal ? "Cliente" : "Paciente")}</Text> : null}
               <Text style={[styles.t, me && { color: colors.onBrandPrimary }]}>{m.text}</Text>
               {m.doc_id ? (
                 <Pressable onPress={() => openFile(m)} style={styles.file} accessibilityRole="link" testID={`medchat-file-${m.msg_id}`}>
@@ -155,15 +156,17 @@ export function MedChat({ orderId, onData, reloadKey = 0 }: { orderId: string; o
       {err ? <Text style={[styles.err, { paddingHorizontal: spacing.md }]} testID="medchat-error">{err}</Text> : null}
       {d.can_send ? (
         <View style={styles.bar}>
-          {d.role === "paciente" ? (
+          {d.role === "paciente" || legal ? (
             <View style={styles.attach}>
               <Pressable testID="medchat-audio" onPress={toggleAudio} disabled={busy} style={[styles.attachBtn, rec.isRecording && styles.recOn]} accessibilityLabel={rec.isRecording ? "Parar e enviar o áudio" : "Gravar áudio"}>
                 <MaterialCommunityIcons name={rec.isRecording ? "stop-circle" : "microphone"} size={24} color={rec.isRecording ? colors.onBrandPrimary : colors.brandPrimary} />
                 <Text style={[styles.small, rec.isRecording && { color: colors.onBrandPrimary }]}>{rec.isRecording ? `Enviar ${Math.round((rec.durationMillis || 0) / 1000)}s` : "Áudio"}</Text>
               </Pressable>
+              {legal ? null : <>
               <Pressable testID="medchat-camera" onPress={() => pickPhoto(true)} style={styles.attachBtn} accessibilityLabel="Tirar foto"><MaterialCommunityIcons name="camera" size={24} color={colors.brandPrimary} /><Text style={styles.small}>Foto</Text></Pressable>
               <Pressable testID="medchat-gallery" onPress={() => pickPhoto(false)} style={styles.attachBtn} accessibilityLabel="Enviar imagem da galeria"><MaterialCommunityIcons name="image-multiple" size={24} color={colors.brandPrimary} /><Text style={styles.small}>Galeria</Text></Pressable>
               <Pressable testID="medchat-pdf" onPress={pickPdf} style={styles.attachBtn} accessibilityLabel="Enviar exame em PDF"><MaterialCommunityIcons name="file-upload" size={24} color={colors.brandPrimary} /><Text style={styles.small}>Exame</Text></Pressable>
+              </>}
             </View>
           ) : null}
           {micDenied ? (
@@ -180,7 +183,7 @@ export function MedChat({ orderId, onData, reloadKey = 0 }: { orderId: string; o
           </View>
         </View>
       ) : (
-        <Text style={styles.closed} testID="medchat-closed">{d.role === "equipe" ? "Visualização da equipe (somente leitura)." : "Atendimento encerrado com o envio do laudo. A conversa fica guardada como prontuário."}</Text>
+        <Text style={styles.closed} testID="medchat-closed">{d.role === "equipe" ? "Visualização da equipe (somente leitura)." : (d as any).awaiting_lawyer ? "Aguardando a equipe designar o seu advogado. Você será avisado assim que o chat estiver ativo." : legal ? "Plano Jurídico encerrado. A conversa fica guardada." : "Atendimento encerrado com o envio do laudo. A conversa fica guardada como prontuário."}</Text>
       )}
     </View>
   );

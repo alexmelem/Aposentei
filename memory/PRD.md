@@ -326,3 +326,18 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Troca de médico pela equipe; Analytics no celular via Measurement Protocol (GA_API_SECRET); Firebase web tag.
 - Landing: botões "Clique aqui" para abrir o app no site.
 - Android versionCode 10, versão 1.0.1 (iOS buildNumber 10).
+
+## Plano Jurídico com advogado (concluído)
+- Chat permanente cliente↔advogado (texto e áudio transcrito) em /juridico; termo de ciência OAB/PA obrigatório.
+- Reunião por vídeo paga R$150 (PIX/cartão ou cartão 3x via Asaas); agendamento só após pagamento (402 reuniao_nao_paga); advogado marca reunião sem custo.
+- Portal do advogado (/lawyer): clientes ativos/inativos, chat, reunião sem custo, financeiro (lawyer_payouts; % = success_pct definido pelo admin, vale plano + atrasados + reuniões).
+- Admin: criar acesso do advogado (senha), ver chat jurídico na ficha do cliente, aba "Dúvidas sobre planos" (equipe responde; IA pausa 30 min).
+- Escolha do plano: vídeo comercial novo (aposentei_planos_30s.mp4, gerado por /app/scripts/make_plans_video.py) + botão de chat de dúvidas.
+
+## Ajustes do Plano Jurídico (it. 76-77)
+- Reunião R$150: à vista ou cartão em até 3x; taxa do parcelamento (card_interest_pct) paga pelo cliente, cobrança emitida pelo Asaas; cliente pode trocar a forma antes de pagar (/legal-meetings/{id}/cancel).
+- Advogado não é mais designado sozinho: a equipe recebe aviso (notificação, push e e-mail) e designa na ficha do cliente; o cliente é avisado de que o chat está ativo.
+- Chat mostra nome + OAB do advogado; avisa sobre reunião gratuita a pedido do advogado; Provimento 205/2021 no termo e no chat.
+- Cliente só vê o próprio advogado (/lawyers, chat antigo); equipe vê todos os chats na aba Tarefas > Chats jurídicos.
+- Advogado: notificação a cada mensagem do cliente (exceto se estiver com a conversa aberta) e e-mail no máximo a cada 10 min por cliente.
+- Textos da IA e resumos sem a sigla INSS (_no_inss + NO_INSS_RULE); "Meu INSS" e links permitidos; petições, laudos e parecer de PPP podem citar o INSS (doc=True).

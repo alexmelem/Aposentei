@@ -1,0 +1,50 @@
+{
+  "summary": "Tested Plano Jurídico: video meeting paid in up to 3 installments, manual lawyer assignment (team alert, then client notified), lawyer name/OAB shown in chat, free-meeting notice. Backend: 13/13 new tests pass, plus 17/17 iter75 regression tests. That is AFTER a fix: POST /api/admin/clients/{id}/legal-lawyer returned 404 not_found for any client who had never had a lawyer. Frontend: /juridico awaiting state, lawyer card with name/OAB, free-meeting info, options 1x R$150 / 2x R$156,76 / 3x R$159,06, a 2x purchase that opens the Asaas invoice, the admin legal-assign card with chips, and the need-lawyer warning all work. Main remaining issue: the OAB label shows up twice ('OAB OAB/RJ 234.567'). No deprecated Expo packages in the reviewed files.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/admin/clients/{user_id}/legal-lawyer", "issue": "FIXED by T1: the projection {'_id':0,'responsible_lawyer_id':1} returns {} (falsy) for users without that field. The check `if not u` then raised a false 404 not_found, so every new Plano Jurídico client could never get a lawyer. Added 'user_id':1 to the projection (server.py ~8978).", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/admin/clients/{user_id}/legal-lawyer", "issue": "Does not check that the client has an active Plano Jurídico. A lawyer can be silently assigned to a non-legal client. The client is not notified, but the lawyer sees them in /lawyer/clients (active false)."},
+      {"endpoint": "POST /api/legal-meetings", "issue": "A meeting in 'aguardando_pagamento' cannot be cancelled. If a client picks 3x and then wants PIX, the app returns 409 reuniao_em_aberto and the method cannot be changed. Suggest a cancel/replace endpoint that also deletes the Asaas charge."},
+      {"endpoint": "_legal_assigned / system message", "issue": "lawyers.oab already holds 'OAB/RJ 234.567', so the code builds '(OAB OAB/RJ 234.567)' in the chat system message, the notification and the e-mail."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "juridico.tsx lawyer card", "issue": "Shows 'OAB OAB/RJ 234.567'. The 'OAB ' prefix is added on top of a value that already includes it (juridico.tsx:50). Same in the admin chips '· OAB OAB/RJ ...' (admin/client/[id].tsx:210).", "testID": "legal-lawyer-oab", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/juridico (375x667)", "issues": [
+        "The lawyer card, the meeting card and the MedChat banner sit above the chat and take about 70% of the screen. Only a slice of one message is visible. When the 3 options are open the chat cannot be seen, and with the keyboard open it is fully hidden. Consider collapsing the meeting card or moving it into the scroll / chat header.",
+        "While waiting for a lawyer, the MedChat banner still says 'O chat fica aberto...' and the empty text says 'Escreva ou grave um áudio...'. This contradicts the 'aguardando advogado' state.",
+        "The free-meeting notice (legal-free-meeting-info) only appears after a lawyer is assigned and terms are accepted. It is not shown while waiting (it is only in the consent terms).",
+        "The opened payment options have no way to close/collapse them."
+      ]},
+      {"screen": "/admin/client/{id}", "issues": ["The 'Responsável' line shows only the name, not the OAB."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration76_legal_assign_meetings.py", "/app/backend/tests/ui_setup_iter76.py", "/app/test_reports/pytest/pytest_iter76.xml"],
+  "action_items": [
+    "Keep/confirm the T1 fix in admin_legal_assign (projection includes user_id).",
+    "Normalize OAB display: do not add 'OAB ' when lw.oab already starts with 'OAB' (juridico.tsx:50, admin/client/[id].tsx:210, server.py _legal_assigned ~8959).",
+    "Give the chat more room on small screens in /juridico (collapsible meeting card).",
+    "Hide or replace the 'chat fica aberto' banner and the empty-state text while awaiting_lawyer. Optionally show the free-meeting info in that state too.",
+    "Optional: allow cancelling a pending legal meeting charge so the client can switch payment method. Optional: in admin_legal_assign, check the client has an active legal plan."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 9.5k lines and should be split into modules.",
+    "_card_options is used with card_interest_pct from config (2.99%). If an admin sets the rate to 0, 2x/3x cost the same as 1x, which is acceptable.",
+    "The lawyer payout percentage uses LEGAL_MEETING_PRICE (150), not total_charged. This is correct because the installment fee belongs to the client/Asaas.",
+    "pytest-xdist is active: module fixtures run per worker, so run these files with -n0."
+  ],
+  "updated_files": ["/app/backend/server.py (admin_legal_assign projection fix)", "/app/backend/tests/test_iteration76_legal_assign_meetings.py", "/app/backend/tests/ui_setup_iter76.py"],
+  "success_rate": {"backend": "100% after fix (13/13 new + 17/17 regression); before fix 6/13", "frontend": "95% (all flows work; OAB label duplicated)"},
+  "seed_data_creation": "Temporary TEST_IT76/TEST_UI76 users with legal adhesions were created and then deleted by user_id, along with their admin 'Designar advogado' notifications and the lawyer notifications they triggered. Asaas sandbox charges (R$150 1x, 2x, 3x, and a 2x from the UI) remain in the sandbox.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with: pytest backend/tests/test_iteration76_legal_assign_meetings.py -n0. For UI: python backend/tests/ui_setup_iter76.py setup|cleanup creates a legal client without a lawyer, with terms already accepted. Web is at <EXPO_PUBLIC_BACKEND_URL>/api/web/ (login, admin-login, juridico, admin/client/{id}).",
+  "rca_of_issue": "admin_legal_assign: Motor find_one with an inclusion projection on a missing field returns {} (empty dict, falsy), so `if not u` was true and the endpoint raised 404. Reproduce: sign up a new user, add a with_lawyer adhesion, POST legal-lawyer as admin. Fixed by also projecting user_id."
+}

@@ -1,0 +1,45 @@
+{
+  "summary": "Iter 77 (backend + frontend). Backend: new suite test_iteration77_no_inss_legal_notify.py 20/22 passed; regression iter75+76 30/30 passed after fixing one outdated assertion that expected the old 'OAB OAB/RJ' text. Working: _no_inss in _llm_send (support chat reply had no INSS, Meu INSS kept), admin client summary, LEGAL_TERMS/consent_text with Provimento nº 205/2021, GET /lawyers and /lawyers/{id} limited to the assigned lawyer, /admin/legal-chats (403 for client and lawyer, needs_lawyer rows first), assign returns 409 sem_plano_juridico without the plan, no 'OAB OAB', lawyer notified on every client message and not notified while the chat is open (<45s), e-mail throttle (lawyer_alerted_at kept for 10 min, renewed after), meeting cancel (owner only, aguardando_pagamento only) and rebuy with another method. FAILED: (1) the /api/ai/ask stream runs _no_inss on each TextDelta chunk, so 'Meu' + ' INSS' becomes 'Meu Previdência Social'. This happened LIVE in 2 of 2 runs ('Entre no Meu Previdência Social'). (2) Legacy POST /api/chat still lets a client message any lawyer, which breaks requirement D. Frontend (390x844 and 375x667): /juridico waiting state works (free-meeting info, Provimento banner, no 'Escreva', no composer). After assignment the OAB shows once, legal-meet-open and legal-meet-close work, buying 3x opens the Asaas invoice, legal-meet-change cancels and reopens the options, and the client message reaches the lawyer's notifications. Admin: client page assign card and Responsável line show the OAB correctly, rows open the client page or the read-only legal chat. BUG: the 'Chats jurídicos' tab is not in any GROUPS entry, so it cannot be reached from the admin UI (only via /admin?tab=juridico). No deprecated expo packages found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/ai/ask (_stream_claude)", "issue": "_no_inss is applied per TextDelta chunk (server.py:763). Chunks split words ('1. Entre no Me' | 'u Previdência Social.'), so 'Meu INSS' turns into 'Meu Previdência Social' (seen live in 2 of 2 runs). 'do'+' INSS' gives 'do Previdência Social', and 'IN'+'SS' splits can leak the acronym. Fix: buffer the stream, hold back the trailing partial word or sentence (e.g. emit only up to the last whitespace or newline, keeping the last ~15 chars), run _no_inss on the buffered text, and flush at StreamDone.", "priority": "HIGH"},
+      {"endpoint": "POST /api/chat, GET /api/chat, GET /api/chat/{lawyer_id}", "issue": "Legacy lawyer chat does not check responsible_lawyer_id. A client with no assigned lawyer got 200 from POST /api/chat with lawyer_id=lw_carlos_mendes plus an auto-reply. GET /api/chat returns names and photos of any lawyer the client has threads with. This breaks 'client only sees and contacts the assigned lawyer'. Restrict it to the assigned lawyer (or 404), or remove the legacy chat.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "_no_inss (server.py:737-750)", "issue": "Breaks legal text and grammar. 'em face do INSS, autarquia federal' -> 'em face, autarquia federal'. 'Réu: INSS' -> 'Réu: Previdência Social'. 'Do/No/Ao INSS' (capitalized) -> 'Do/No/Ao Previdência Social' (wrong gender). 'A Agência do INSS de Belém' -> 'A Agência de Belém'. For petitions (PETITION_SYSTEM, LAUDO) replace with 'Instituto Nacional do Seguro Social', as NO_INSS_RULE asks, and make the preposition patterns case-insensitive."},
+      {"endpoint": "_legal_after e-mail throttle", "issue": "lawyer_alerted_at is stored on the client user, so the limit is 1 e-mail per 10 min per client conversation, not per lawyer. A lawyer with several active clients can get several e-mails within 10 min. Confirm this is the intended behaviour."},
+      {"endpoint": "LEGAL_TERMS", "issue": "Item 4 still says 'prazos do INSS'. The terms are static, but they are saved as legal_terms_text (the signed document). Consider rewording ('prazos do órgão')."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "admin/index.tsx GROUPS", "issue": "Tab 'juridico' (Chats jurídicos) is in TABS (line 30) but not in any GROUPS entry (lines 45-52), so no button opens it. It only works via /admin?tab=juridico, and then the 'Tarefas' group is highlighted with no matching sub-chip. Add 'juridico' to a group (e.g. tarefas: ['tarefas','duvidas','juridico'] or clientes).", "testID": "admin-tab-juridico", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/juridico (375x667)", "issues": ["With the meeting options open, the lawyer card, free-meeting text, options card and Provimento banner fill the screen. The chat composer (medchat-input) is pushed off-screen (y=769 on a 667px viewport) and the message list collapses to 0. Put the top section in a ScrollView with a max height, or show the options as a bottom sheet or modal.", "The legal-free-meeting-info text touches the chat banner with no bottom spacing in the waiting state.", "In the waiting state the same 'waiting for the team' message appears 3 times (lawyer card, empty list, closed bar). Consider keeping only one."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration77_no_inss_legal_notify.py", "/app/backend/tests/ui_setup_iter77.py", "/app/backend/tests/manual_stream_chunks_it77.py", "/app/test_reports/pytest/it77.xml", "/app/test_reports/pytest/it77_regression.xml"],
+  "action_items": [
+    "Fix the /ai/ask streaming filter: buffer the text across chunks before _no_inss (currently outputs 'Meu Previdência Social').",
+    "Add 'juridico' to admin GROUPS so the 'Chats jurídicos' tab is reachable.",
+    "Restrict legacy POST/GET /api/chat to the client's assigned lawyer (requirement D), or remove the legacy chat.",
+    "Improve _no_inss substitutions for petitions ('em face do INSS' -> 'em face do Instituto Nacional do Seguro Social'), and make 'Do/No/Ao INSS' case-insensitive.",
+    "/juridico small-screen layout: keep the composer visible when the meeting options are open."
+  ],
+  "critical_code_review_comments": [
+    "server.py:763 runs _no_inss per stream token, which is unsafe (see critical issue).",
+    "server.py:6457 legacy /chat has no responsible_lawyer_id check.",
+    "GET /lawyers returns [] for the lawyer and doctor roles (non-admin branch). That is fine for now, but note it if any lawyer or doctor screen lists lawyers.",
+    "The pytest teardown in iteration 76 deletes by the test user ids it created (good). The iteration 77 suite does the same."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration76_legal_assign_meetings.py (line 128: expected text updated to 'OAB/RJ 234.567' after the OAB-duplication fix)", "/app/backend/tests/test_iteration77_no_inss_legal_notify.py (new)", "/app/backend/tests/ui_setup_iter77.py (new)", "/app/backend/tests/manual_stream_chunks_it77.py (new)"],
+  "success_rate": {"backend": "50/52 (96%): new suite 20/22, regression 30/30", "frontend": "~85% (all /juridico and admin flows work; admin tab unreachable; small-screen composer hidden)"},
+  "seed_data_creation": "TEST users test_it77_* and test_ui77_* with their adhesions, legal messages, meetings, notifications and the lawyer notifications they triggered were created and deleted by id or body prefix. One Asaas sandbox 3x charge was created from the UI and cancelled through legal-meet-change.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run: cd /app/backend && pytest -n0 tests/test_iteration77_no_inss_legal_notify.py tests/test_iteration75_legal_chat_lawyer_support.py tests/test_iteration76_legal_assign_meetings.py. Expected to fail until fixed: test_no_inss_stream_chunk_boundaries and test_legacy_chat_blocks_unassigned_lawyer. manual_stream_chunks_it77.py prints real /ai/ask chunks; check for 'Meu Previdência'. UI: python tests/ui_setup_iter77.py setup|cleanup creates a legal client without a lawyer (terms accepted). Web is at <EXPO_PUBLIC_BACKEND_URL>/api/web/ (login, admin-login, juridico, admin?tab=juridico, admin/client/{id}, admin/legal-chat/{id}).",
+  "rca_of_issue": "Stream filter: emergentintegrations TextDelta chunks are sub-word fragments ('Me' | 'u Previdência...'), so the _INSS_KEEP 'Meu\\s+INSS' regex never sees 'Meu' and 'INSS' in the same string, and the generic \\bINSS\\b -> 'Previdência Social' rule fires. Admin tab: GROUPS was not updated when the 'juridico' Tab was added."
+}
