@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { PrimaryButton } from "./PrimaryButton";
@@ -11,6 +12,8 @@ const MOTIVOS = ["Ofensiva ou imprópria", "Informação errada", "Outro motivo"
 /** Botão "Denunciar resposta" para respostas geradas automaticamente (exigência da Play Store). */
 export function ReportAnswer({ screen, content, testID = "report-answer" }: { screen: string; content: string; testID?: string }) {
   const [open, setOpen] = useState(false);
+  const insets = useSafeAreaInsets();
+  const bottom = Math.max(insets.bottom, Platform.OS === "android" ? 56 : 0);
   const [motivo, setMotivo] = useState<string | null>(null);
   const [extra, setExtra] = useState("");
   const [busy, setBusy] = useState(false);
@@ -38,9 +41,9 @@ export function ReportAnswer({ screen, content, testID = "report-answer" }: { sc
           <Text style={styles.linkT}>Denunciar resposta</Text>
         </Pressable>
       )}
-      <Modal visible={open} transparent animationType="slide" onRequestClose={close}>
+      <Modal visible={open} transparent animationType="slide" statusBarTranslucent navigationBarTranslucent onRequestClose={close}>
         <KeyboardAvoidingView behavior="padding" style={styles.backdrop}>
-          <View style={styles.sheet} testID={`${testID}-sheet`}>
+          <View style={[styles.sheet, { paddingBottom: bottom + spacing.md }]} testID={`${testID}-sheet`}>
             <Text style={styles.h}>Denunciar resposta</Text>
             <Text style={styles.t}>Algo nesta resposta está errado ou é ofensivo? Conte para nós.</Text>
             {MOTIVOS.map((m, i) => (

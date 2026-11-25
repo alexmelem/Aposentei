@@ -1,6 +1,7 @@
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 import { Stack, usePathname, useRouter, useSegments } from "expo-router";
 import { track } from "@/src/utils/analytics";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ActivityIndicator, LogBox, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
@@ -34,12 +35,13 @@ function Gate() {
   const router = useRouter();
   const segments = useSegments();
   const [nudge, setNudge] = useState(false);
+  const insets = useSafeAreaInsets();
   const pathname = usePathname();
   useEffect(() => { if (pathname) track("screen_view", { screen_name: pathname.replace(/\/[a-z]{2,6}_[a-z0-9]{6,}/gi, "/:id").replace(/\/[0-9a-f-]{12,}/gi, "/:id") }); }, [pathname]);
 
   useEffect(() => {
     if (Platform.OS === "web") return;
-    const go = (data: any) => { const url = data?.deeplink || data?.action_url; if (!url) return; url.startsWith("http") ? Linking.openURL(url) : router.push(url); };
+    const go = (data: any) => { const url = data?.deeplink || data?.action_url; if (!url) return; if (url.startsWith("http")) Linking.openURL(url); else router.push(url); };
     const tapSub = Notifications.addNotificationResponseReceivedListener((r) => go(r.notification.request.content.data || {}));
     Notifications.getLastNotificationResponseAsync().then((r) => { if (r) go(r.notification.request.content.data || {}); });
     return () => tapSub.remove();
@@ -88,7 +90,7 @@ function Gate() {
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }} />
       </View>
       {nudge ? (
-        <View style={styles.nudge} testID="push-nudge">
+        <View style={[styles.nudge, { bottom: Math.max(insets.bottom, 56) + 16 }]} testID="push-nudge">
           <Text style={styles.nudgeT}>Ative as notificações para saber na hora quando chegar um novo atendimento.</Text>
           <View style={{ flexDirection: "row", gap: 12 }}>
             <Pressable testID="push-nudge-open" onPress={() => closeNudge(true)} style={styles.errBtn}><Text style={styles.errBtnText}>Abrir Ajustes</Text></Pressable>

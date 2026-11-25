@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { DISCLAIMER_URL, PRIVACY_URL, TERMS_URL } from "./AiNotice";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -12,6 +12,8 @@ import { api } from "@/src/utils/api";
 /** Aviso obrigatório (uma vez por conta): o cliente marca que sabe que o app é privado, não governamental. */
 export function PrivateAppAck({ userId }: { userId: string }) {
   const insets = useSafeAreaInsets();
+  // Android: o aviso abre por cima da barra de navegação (◁ ○ |||); garante espaço para o botão nunca ficar atrás dela
+  const bottom = Math.max(insets.bottom, Platform.OS === "android" ? 56 : 0);
   const key = `private_ack_v2_${userId}`;
   const [show, setShow] = useState(false);
   const [checked, setChecked] = useState(false);
@@ -43,9 +45,9 @@ export function PrivateAppAck({ userId }: { userId: string }) {
   };
 
   return (
-    <Modal visible={show} animationType="fade" transparent onRequestClose={() => {}}>
-      <View style={styles.backdrop}>
-        <ScrollView contentContainerStyle={[styles.card, { marginTop: insets.top + spacing.lg, marginBottom: insets.bottom + spacing.lg }]} testID="private-ack">
+    <Modal visible={show} animationType="fade" transparent statusBarTranslucent navigationBarTranslucent onRequestClose={() => {}}>
+      <View style={[styles.backdrop, { paddingTop: insets.top + spacing.md, paddingBottom: bottom + spacing.sm }]}>
+        <ScrollView contentContainerStyle={[styles.card, { marginBottom: spacing.lg }]} testID="private-ack">
           <MaterialCommunityIcons name="shield-account" size={56} color={colors.brandPrimary} style={{ alignSelf: "center" }} />
           <Text style={styles.h}>Antes de começar</Text>
           <Text style={styles.t}>
