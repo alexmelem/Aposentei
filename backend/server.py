@@ -908,6 +908,7 @@ async def upload_document(
     }
     await db.documents.insert_one(doc)
     asyncio.create_task(_drive_save_document(user, dict(doc), data))
+    asyncio.create_task(_legal_docs_received(user["user_id"], doc["filename"]))
     if kind in MED_EXAM_KINDS:
         asyncio.create_task(_notify_doctor_exam(user, doc["filename"]))
     if kind == "guia_inss":
@@ -5373,6 +5374,7 @@ async def _reminder_loop():
             await _daily_summary_once()
             await _docs_reminders_once()
             await _legal_sla_once()
+            await _legal_doc_reminders_once()
         except Exception as e:
             logger.error("reminder loop error: %s", e)
         await asyncio.sleep(300)
@@ -9243,6 +9245,65 @@ async def legal_chat_consent(key: str, req: Request, user=Depends(get_user)):
     return {"ok": True}
 
 
+class LegalDocReqIn(BaseModel):
+    doc: str = Field(..., min_length=2, max_length=200)
+    text: str = Field(..., min_length=5, max_length=2000)
+
+
+@api.post("/lawyer/clients/{client_id}/doc-request")
+async def lawyer_doc_request(client_id: str, body: LegalDocReqIn, user=Depends(require_lawyer)):
+    """Advogado pede um documento: vai a mensagem no chat e o cliente recebe lembrete todo dia até enviar."""
+    c, lw, _ = await _legal_ctx(client_id, user)
+    if not await _legal_active(c["user_id"]):
+        raise HTTPException(status_code=409, detail="plano_inativo")
+    m = await _legal_add(c, lw, "medico", lw["name"], body.text)
+    await db.legal_doc_requests.update_one({"user_id": c["user_id"], "doc": body.doc, "status": "pendente"},
+                                           {"$setOnInsert": {"req_id": f"ldr_{uuid.uuid4().hex[:10]}", "lawyer_id": lw["lawyer_id"], "requested_at": now_utc(), "last_reminded_at": now_utc()}}, upsert=True)
+    asyncio.create_task(_legal_after(c, lw, "medico"))
+    return _msg_out(m)
+
+
+@api.get("/lawyer/clients/{client_id}/doc-requests")
+async def lawyer_doc_requests(client_id: str, user=Depends(require_lawyer)):
+    c, lw, _ = await _legal_ctx(client_id, user)
+    rows = await db.legal_doc_requests.find({"user_id": c["user_id"]}, {"_id": 0}).sort("requested_at", DESCENDING).to_list(30)
+    return [{**r, **{k: r[k].isoformat() for k in ("requested_at", "last_reminded_at", "received_at") if r.get(k)}} for r in rows]
+
+
+async def _legal_docs_received(user_id: str, filename: str):
+    """Cliente mandou documento (chat ou tela Documentos): encerra os pedidos em aberto e avisa o advogado."""
+    r = await db.legal_doc_requests.update_many({"user_id": user_id, "status": "pendente"}, {"$set": {"status": "recebido", "received_at": now_utc(), "received_file": filename}})
+    if r.modified_count:
+        c = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+        lw = await db.lawyers.find_one({"lawyer_id": (c or {}).get("responsible_lawyer_id")}, {"_id": 0}) if c else None
+        if lw and lw.get("user_id"):
+            t = f"{(c.get('name') or 'Cliente').split(' ')[0]} enviou um documento: {filename}."
+            await _notify(lw["user_id"], "Documento recebido", t, "chat")
+            await _push_safe(lw["user_id"], "Documento recebido", t, f"/lawyer/chat/{user_id}")
+
+
+async def _legal_doc_reminders_once():
+    """Uma vez por dia: lembra o cliente dos documentos que o advogado pediu e ainda não chegaram (até 14 dias)."""
+    now = now_utc()
+    if not 9 <= now.astimezone(TZ).hour < 20:  # lembretes só entre 9h e 20h (horário de Brasília)
+        return
+    await db.legal_doc_requests.update_many({"status": "pendente", "requested_at": {"$lt": now - timedelta(days=14)}}, {"$set": {"status": "expirado"}})
+    users = await db.legal_doc_requests.distinct("user_id", {"status": "pendente", "last_reminded_at": {"$lt": now - timedelta(days=1)}})
+    for uid in users:
+        reqs = await db.legal_doc_requests.find({"user_id": uid, "status": "pendente"}, {"_id": 0, "doc": 1}).to_list(20)
+        await db.legal_doc_requests.update_many({"user_id": uid, "status": "pendente"}, {"$set": {"last_reminded_at": now}})
+        if not reqs or not await _legal_active(uid):
+            continue
+        docs = ", ".join(r["doc"] for r in reqs)
+        t = f"O seu advogado ainda espera: {docs}. Envie pelo chat (foto ou PDF) ou na tela Documentos."
+        await _notify(uid, "Documento pendente", t, "documentos")
+        await _push_safe(uid, "Documento pendente", t, "/juridico")
+        c = await db.users.find_one({"user_id": uid}, {"_id": 0, "email": 1, "name": 1})
+        if (c or {}).get("email"):
+            with suppress(Exception):
+                await send_email(to=c["email"], subject="Documento pendente para o seu advogado — Aposentei!", html=f"<p>Olá, {_esc(c.get('name') or '')}!</p><p>{_esc(t)}</p>")
+
+
 @api.post("/legal-chat/{key}/messages")
 async def legal_chat_send(key: str, body: MedMsgIn, user=Depends(get_user)):
     c, lw, role = await _legal_ctx(key, user)
@@ -9331,6 +9392,7 @@ async def legal_chat_file(key: str, file: UploadFile = File(...), kind: str = Fo
            "size": len(data), "content_type": ct, "created_at": now_utc(), "analysis": None, "detected_type": None, "legal_chat": True}
     await db.documents.insert_one(dict(doc))
     asyncio.create_task(_drive_save_document(user, dict(doc), data))
+    asyncio.create_task(_legal_docs_received(c["user_id"], doc["filename"]))
 
     async def _bg_analyze():
         with suppress(Exception):

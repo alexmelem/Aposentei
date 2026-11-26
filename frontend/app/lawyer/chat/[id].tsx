@@ -43,9 +43,11 @@ export default function LawyerChat() {
     try { const r = await api<{ url: string }>(`/legal-chat/${id}/folder-link`, { method: "POST" }); Linking.openURL(r.url); }
     catch { setMsg("Não foi possível abrir a pasta do cliente."); }
   };
+  const [reqs, setReqs] = useState<{ doc: string; status: string }[]>([]);
+  useEffect(() => { if (ready) api<any[]>(`/lawyer/clients/${id}/doc-requests`).then(setReqs).catch(() => setReqs([])); }, [ready, id]);
   const sendReady = async (doc: string) => {
     setBusy(true); setMsg(null);
-    try { await api(`/legal-chat/${id}/messages`, { method: "POST", body: JSON.stringify({ text: readyText(doc) }) }); setReady(false); setReload((n) => n + 1); setMsg(`Pedido enviado: ${doc}.`); }
+    try { await api(`/lawyer/clients/${id}/doc-request`, { method: "POST", body: JSON.stringify({ doc, text: readyText(doc) }) }); setReady(false); setReload((n) => n + 1); setMsg(`Pedido enviado: ${doc}. O cliente recebe lembrete todo dia até enviar.`); }
     catch { setMsg("Não foi possível enviar. O plano do cliente pode estar inativo."); } finally { setBusy(false); }
   };
   return (
@@ -76,6 +78,7 @@ export default function LawyerChat() {
           </View>
           {ready ? (
             <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ gap: spacing.xs }}>
+              {reqs.length ? <Text style={styles.small} testID="lawyer-doc-status">{reqs.slice(0, 6).map((r) => `${r.status === "pendente" ? "⏳" : r.status === "recebido" ? "✅" : "⌛"} ${r.doc}`).join("\n")}</Text> : null}
               {READY_MSGS.map((t, i) => (
                 <Pressable key={t} testID={`lawyer-ready-${i}`} disabled={busy} onPress={() => sendReady(t)} style={styles.readyRow} accessibilityRole="button">
                   <Text style={styles.readyT}>{t}</Text>

@@ -89,7 +89,7 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
           <>
             {info ? <Text style={styles.ok} testID="laudo-info">{info}</Text> : null}
             {err ? <Text style={styles.err} testID="laudo-error">{err}</Text> : null}
-            <View style={styles.tutorial} testID="laudo-tutorial">
+            {offer.doctors.length ? <View style={styles.tutorial} testID="laudo-tutorial">
               <Text style={styles.h2}>Como funciona o laudo médico pelo app</Text>
               {["Escolha o médico e pague a consulta (R$ 250,00, à vista ou no cartão em até 5x).", "O chat com o médico abre na hora. A consulta é por texto ou áudio, sem vídeo.",
                 "Conte o que sente e mande fotos, exames, laudos e receitas que você já tem.", "O médico responde em até 2 dias úteis e pode pedir mais exames.",
@@ -100,7 +100,7 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
                 </View>
               ))}
               <Text style={styles.note} testID="laudo-purpose-note">Importante: a consulta serve só para emitir o laudo para o INSS. Não é acompanhamento médico: não há tratamento, remédios nem receitas.</Text>
-            </View>
+            </View> : null}
             <View style={styles.box}>
               <MaterialCommunityIcons name="file-document-edit" size={40} color={colors.brandPrimary} />
               <Text style={styles.h}>Envie o seu laudo médico</Text>

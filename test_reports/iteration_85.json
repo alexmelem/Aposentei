@@ -1,0 +1,39 @@
+{
+  "summary": "Tested all 6 requested items. Backend: 13/13 pytest pass. doc-request creates a chat message and one legal_doc_requests row with status pendente. Repeating the same doc does not duplicate. The list endpoint works without _id. Validation returns 422. Client/unknown client is blocked. _legal_docs_received sets status recebido and notifies the lawyer with 'Documento recebido'. _legal_doc_reminders_once sends 'Documento pendente' naming the doc after 24h, does not duplicate on the same day, sets requests older than 14 days to expirado, and stops reminding after recebido. Frontend (375x667): /laudo with an active doctor shows laudo-tutorial and laudo-doctor-dr_c51d8b2a49 with 0 partner buttons. With the doctor deactivated through the admin (then reactivated) it shows only laudo-partner-prevdoc and laudo-partner-previdas with the partner disclaimer, and no tutorial or doctor cards. /result PlanChooser shows plan-choose-self (goes to /govbr) and plan-compare-self/lawyer (price, % of back pay, 3 items). plan-compare-diff and plan-compare-more (goes to /plans) are shown. Nothing overlaps and there is no horizontal scroll. plan-compare-lawyer opens /adhesion?lawyer=1 with Apoio Jurídico selected, and plan-compare-self opens /adhesion?lawyer=0 with Suporte Administrativo selected (crps-note shown). In the lawyer chat, lawyer-ready-2 sends the request: the message appears in the chat and lawyer-meeting-msg shows '...O cliente recebe lembrete todo dia até enviar.' No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_legal_docs_received (server.py:9273)", "issue": "Any upload by the client (any kind, via /api/documents or the chat) marks ALL of the client's pending requests as recebido. Example: the lawyer asks for the CTPS and the PPP, the client uploads only the RG, and both requests are closed. Reminders stop and the lawyer gets a 'Documento recebido' notice even though the requested document never arrived."},
+      {"endpoint": "GET /api/lawyer/clients/{id}/doc-requests", "issue": "Works, but no frontend screen uses it. The lawyer has no UI to see which requested documents are pending, received or expired."},
+      {"endpoint": "_legal_doc_reminders_once", "issue": "The reminder time follows the original request time plus 24h, and the loop runs every 5 min. A request made late at night triggers daily push and e-mail at night. There is no fixed time of day or quiet hours."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "(onboarding)/adhesion", "issues": ["When opened from plan-compare-*, the 30s video sits at the top and the preselected plan is below the fold. The user cannot see right away which plan was chosen. Consider scrolling to the options or showing a short 'Plano escolhido: ...' line at the top."]},
+      {"screen": "PlanChooser vs adhesion", "issues": ["Plan names and feature lists differ between the two screens: 'Equipe de Suporte Administrativo' vs 'Contratação da Equipe de Suporte Administrativo', and 'Apoio Jurídico (mais completo)' vs 'Apoio Jurídico Completo'. The self plan's items are also different."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration85_doc_requests.py", "/app/backend/tests/reset_iter85.py", "/app/test_reports/pytest/iter85.xml"],
+  "action_items": [
+    "Optional: in _legal_docs_received, close only the matching request (e.g., by the document kind chosen when sending in the chat), or let the lawyer confirm receipt, instead of closing all pending requests on any upload.",
+    "Optional: show the lawyer the status of requested documents (pendente/recebido/expirado) in lawyer/chat/[id] using GET /lawyer/clients/{id}/doc-requests.",
+    "Optional: send the daily document reminder at a fixed time of day (e.g., 9h in America/Sao_Paulo).",
+    "Optional: plan-compare-more calls path-choice with 'app' even though the user only opens the details. This records the path choice wrongly; consider not calling path-choice there.",
+    "Optional: PlanChooser prices come from plans(cfg) while PaidPlans uses /plan-options labels. Make sure both always show the same prices, including promo or benefit-specific pricing."
+  ],
+  "critical_code_review_comments": [
+    "server.py is ~10k lines (well over 700) and should be split into modules.",
+    "laudo.tsx: if the doctor of an open order is deactivated, the partner buttons are shown next to the open order card and the tutorial disappears. This is an edge case.",
+    "PlanChooser.tsx: the comparison cards have good touch targets (cards ~280px tall, plan-compare-more is 46px high)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration85_doc_requests.py (new)", "/app/backend/tests/reset_iter85.py (new)"],
+  "success_rate": {"backend": "100% (13/13)", "frontend": "100% (all 6 requested flows verified)"},
+  "seed_data_creation": "Used ui_setup_iter78.py to create a TEST client (user_afb7ae848557) and cleaned it up, along with its legal_doc_requests and the TEST notifications for the client and the lawyer. Doctor dr_c51d8b2a49 was set to active=false for the test and then back to active=true (checked). The path_choice that the result-screen taps wrote on teste@inssfacil.com was unset to match the state before testing (it was empty).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the backend tests with -n 0 (xdist is on by default and breaks the ordered tests): python tests/ui_setup_iter78.py setup && pytest -n0 tests/test_iteration85_doc_requests.py && python tests/reset_iter85.py && python tests/ui_setup_iter78.py cleanup. The reminder and received functions are called by importing server and replacing server.db with a fresh Motor client on the test loop. The lawyer logs in via /login and then picks profile-self on /choose-profile. Before login, set localStorage private_ack_v2_<user_id>='1' (client teste user_8d064c01ccbb, lawyer user_8c47b141f717). ui_setup_iter78 cleanup does NOT delete legal_doc_requests: run reset_iter85.py first."
+}

@@ -110,7 +110,8 @@ export function PaidPlans({ maternity = false }: { maternity?: boolean }) {
 /** Depois da análise: só duas opções — fazer sozinho (guia grátis) ou pedir ajuda (planos pagos em outra tela). */
 export function PlanChooser({ title = "Como você quer seguir?" }: { title?: string }) {
   const router = useRouter();
-  const p = plans(useConfig());
+  const cfg = useConfig();
+  const p = plans(cfg);
   const [maternity, setMaternity] = useState(false);
   useEffect(() => { api<any>("/plan-options").then((o) => setMaternity(o?.benefit === "salario_maternidade")).catch(() => {}); }, []);
   const go = (path: string, to: any) => { api("/path-choice", { method: "POST", body: JSON.stringify({ path }) }).catch(() => {}); router.push(to); };
@@ -121,12 +122,43 @@ export function PlanChooser({ title = "Como você quer seguir?" }: { title?: str
         style={({ pressed }) => [styles.bubble, pressed && { opacity: 0.85 }]}>
         <View style={styles.icon}><MaterialCommunityIcons name="map-marker-path" size={30} color={colors.brandPrimary} /></View>
         <View style={styles.body}>
-          <Text style={styles.bTitle}>Faça você mesmo</Text>
-          <Text style={styles.text}>Grátis. Guia com o passo a passo para pedir direto no Meu INSS.</Text>
+          <Text style={styles.bTitle}>Faça você mesmo — guia grátis</Text>
+          <Text style={styles.text}>Para quem já tem experiência: passo a passo para pedir direto no Meu INSS.</Text>
         </View>
         <MaterialCommunityIcons name="chevron-right" size={30} color={colors.muted} />
       </Pressable>
-      <Pressable testID="plan-choose-help" onPress={() => (maternity ? go("maternidade", { pathname: "/plans", params: { kind: "maternidade" } }) : go("app", "/plans"))} accessibilityRole="button"
+      {!maternity ? (
+        <View style={styles.cmp} testID="plan-compare">
+          <Text style={styles.h}>Ou conte com a gente — só paga se o INSS aprovar</Text>
+          {([
+            { id: "self", icon: "cellphone-check", t: "Equipe de Suporte Administrativo", price: `${p.n}x de ${p.self}`, retro: `${cfg?.retro_pct_self ?? 10}% dos atrasados`,
+              lines: ["A equipe confere e organiza os seus documentos", "A equipe faz o protocolo do pedido", "Acompanhamento do pedido toda semana"], lawyer: "0" },
+            { id: "lawyer", icon: "scale-balance", t: "Apoio Jurídico (mais completo)", price: `${p.n}x de ${p.lawyer}`, retro: `${cfg?.retro_pct ?? 20}% dos atrasados`,
+              lines: ["Tudo do Suporte Administrativo", "Advogado responsável, com chat por texto, áudio e documentos", "Recurso na Junta de Recursos e ação na Justiça Federal"], lawyer: "1" },
+          ] as const).map((o) => (
+            <Pressable key={o.id} testID={`plan-compare-${o.id}`} onPress={() => go(o.id === "lawyer" ? "advogado" : "app", { pathname: "/(onboarding)/adhesion", params: { lawyer: o.lawyer } })}
+              style={({ pressed }) => [styles.cmpCard, o.id === "lawyer" && { borderColor: colors.brandPrimary, borderWidth: 2 }, pressed && { opacity: 0.9 }]} accessibilityRole="button">
+              <View style={styles.cmpHead}>
+                <View style={styles.icon}><MaterialCommunityIcons name={o.icon as any} size={26} color={colors.brandPrimary} /></View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.title}>{o.t}</Text>
+                  <Text style={styles.price}>{o.price} <Text style={styles.text}>+ {o.retro}</Text></Text>
+                </View>
+              </View>
+              {o.lines.map((l) => (
+                <View key={l} style={styles.cmpRow}>
+                  <MaterialCommunityIcons name="check-circle" size={20} color={colors.success} />
+                  <Text style={styles.cmpT}>{l}</Text>
+                </View>
+              ))}
+              <Text style={styles.cmpCta}>Quero este plano ›</Text>
+            </Pressable>
+          ))}
+          <Text style={styles.text} testID="plan-compare-diff">Diferença: no Suporte Administrativo a equipe faz o pedido administrativo. No Apoio Jurídico um advogado assume o caso e segue com você no recurso e na Justiça, se for preciso.</Text>
+          <Pressable testID="plan-compare-more" onPress={() => router.push("/plans")} style={styles.more} accessibilityRole="button"><Text style={styles.cmpCta}>Ver vídeo e todos os detalhes dos planos</Text></Pressable>
+        </View>
+      ) : null}
+      {maternity ? <Pressable testID="plan-choose-help" onPress={() => go("maternidade", { pathname: "/plans", params: { kind: "maternidade" } })} accessibilityRole="button"
         style={({ pressed }) => [styles.bubble, styles.bubbleHot, pressed && { opacity: 0.9 }]}>
         <View style={[styles.icon, { backgroundColor: colors.surface }]}><MaterialCommunityIcons name="hand-heart" size={30} color={colors.onAccent} /></View>
         <View style={styles.body}>
@@ -134,7 +166,7 @@ export function PlanChooser({ title = "Como você quer seguir?" }: { title?: str
           <Text style={[styles.text, { color: colors.onAccent }]}>{maternity ? `${p.maternity} (1 salário mínimo), só se o INSS aprovar.` : "Nossa equipe faz com você. Só paga se o INSS aprovar."}</Text>
         </View>
         <MaterialCommunityIcons name="chevron-right" size={30} color={colors.onAccent} />
-      </Pressable>
+      </Pressable> : null}
       <PlanQuestions testID="chooser-questions" />
     </View>
   );
@@ -172,6 +204,13 @@ const styles = StyleSheet.create({
   boxOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
   checkText: { flex: 1, fontSize: fontSize.sm, color: colors.onSurface, lineHeight: 22 },
   err: { color: colors.error, fontSize: fontSize.sm, fontWeight: "700" },
+  cmp: { gap: spacing.sm },
+  cmpCard: { gap: 6, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  cmpHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginBottom: 4 },
+  cmpRow: { flexDirection: "row", alignItems: "flex-start", gap: spacing.xs },
+  cmpT: { flex: 1, fontSize: fontSize.sm, color: colors.onSurface, lineHeight: 21 },
+  cmpCta: { fontSize: fontSize.base, fontWeight: "800", color: colors.brandPrimary, marginTop: 4 },
+  more: { minHeight: 44, justifyContent: "center" },
   steps: { gap: 6, paddingHorizontal: spacing.md, paddingBottom: spacing.md },
   stepsH: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   stepRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },

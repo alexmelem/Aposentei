@@ -353,3 +353,6 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Troca de perfil: contas da equipe, de médico e de advogado escolhem depois do login (/choose-profile, GET /auth/profiles). Equipe entra como Equipe, Usuário ou qualquer médico/advogado com acesso; médico e advogado entram no próprio perfil ou como Usuário. Cabeçalho X-Act-As (_act_as no get_user); botão "Trocar perfil" no perfil do cliente, nas telas do médico e do advogado e no admin.
 - Questionário: perguntas com claude-haiku-5-5 (~2 s), resultado final com o modelo principal.
 - Equipe agindo como médico não pode aceitar o termo nem assinar/atualizar laudo (require_doctor_self, 403 so_o_proprio_medico); aviso 'Antes de começar' não aparece para contas da equipe/médico/advogado no perfil Usuário.
+- Consulta médica: com médico cadastrado mostra só a consulta no app (com tutorial); sem médico, só as empresas parceiras.
+- Resultado da análise: guia "Faça você mesmo" (para quem tem experiência) + comparação dos planos pagos (Suporte Administrativo x Apoio Jurídico) com preços, itens e diferenças, na mesma tela.
+- Lembrete de documento: advogado pede documento (/lawyer/clients/{id}/doc-request) → legal_doc_requests; cliente recebe lembrete diário (notificação, push, e-mail) até enviar (chat ou Documentos fecham o pedido e avisam o advogado), máx. 14 dias.

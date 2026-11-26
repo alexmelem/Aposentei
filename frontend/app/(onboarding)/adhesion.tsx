@@ -16,7 +16,7 @@ export default function Adhesion() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { lawyer: lawyerParam } = useLocalSearchParams<{ lawyer?: string }>();
-  const [withLawyer, setWithLawyer] = useState<boolean | null>(null);
+  const [withLawyer, setWithLawyer] = useState<boolean | null>(lawyerParam === "1" ? true : lawyerParam === "0" ? false : null);
   const [agree, setAgree] = useState(false);
   const [authDiscount, setAuthDiscount] = useState(false);
   const [saving, setSaving] = useState(false);
