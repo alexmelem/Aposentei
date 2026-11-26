@@ -3,7 +3,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Linking from "expo-linking";
-import { api, clearToken, getToken, saveToken } from "./api";
+import { api, clearToken, getToken, saveToken, setActAs } from "./api";
 import { getSource } from "./source";
 
 const sentIds = new Set<string>();
@@ -18,6 +18,8 @@ export type AuthUser = {
   role?: "user" | "admin" | "doctor" | "lawyer";
   cpf?: string | null;
   phone?: string | null;
+  real_role?: "admin" | "doctor" | "lawyer" | null;
+  acting_as?: string | null;
 };
 
 type Ctx = {
@@ -55,6 +57,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signIn = useCallback(async (token: string, u: AuthUser) => {
     await saveToken(token);
+    await setActAs(null);  // novo login: equipe, médico ou advogado escolhem o perfil de novo
     AsyncStorage.setItem(USER_KEY, JSON.stringify(u)).catch(() => {});
     setUser(u);
   }, []);
@@ -101,6 +104,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signOut = async () => {
     try { await api("/auth/logout", { method: "POST" }); } catch {}
     await clearToken();
+    await setActAs(null);
     AsyncStorage.removeItem(USER_KEY).catch(() => {});
     setUser(null);
   };

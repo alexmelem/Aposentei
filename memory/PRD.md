@@ -344,3 +344,12 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Advogado sugere até 5 horários de reunião gratuita (/lawyer/clients/{id}/meeting-proposal); cliente escolhe em /juridico (/legal-meetings/{id}/choose).
 - Advogado tem "Pedir documento" com mensagens prontas (um toque).
 - Prazo: cliente sem resposta do advogado há mais de 1 dia → equipe avisada (notificação, push, e-mail) uma vez por mensagem (_legal_sla_once no loop de 5 min); aba Chats jurídicos marca em vermelho.
+- Cliente envia foto/PDF ao advogado pelo chat (/legal-chat/{key}/files) — entra em Documentos, Drive e é lido pela IA.
+- Advogado: "Pasta do cliente" (/legal-chat/{key}/folder-link → /api/legal-folder/{token}, 24h, todos os documentos) e "Petição com IA" (/lawyer/petition/[id]; /lawyer/clients/{id}/petition-draft usa análise + conversa + leitura dos documentos; salvar PDF legal_internal, oculto do cliente, + Drive).
+- Chat com visual mais limpo (mais espaço entre mensagens, linhas maiores, aviso discreto).
+- Petições (modelo automático no Drive e petição do advogado) salvas em Word (.docx, _render_docx).
+- Consulta médica R$ 250 (LAUDO_PRICE), à vista ou cartão em até 5x com taxa do parcelamento pelo cliente (_laudo_options; estorno por /installments quando parcelado).
+- Chat do advogado: 4 botões numa linha (Reunião, Pedir doc., Pasta, Petição IA); horários e pedidos abrem em painel inferior.
+- Troca de perfil: contas da equipe, de médico e de advogado escolhem depois do login (/choose-profile, GET /auth/profiles). Equipe entra como Equipe, Usuário ou qualquer médico/advogado com acesso; médico e advogado entram no próprio perfil ou como Usuário. Cabeçalho X-Act-As (_act_as no get_user); botão "Trocar perfil" no perfil do cliente, nas telas do médico e do advogado e no admin.
+- Questionário: perguntas com claude-haiku-5-5 (~2 s), resultado final com o modelo principal.
+- Equipe agindo como médico não pode aceitar o termo nem assinar/atualizar laudo (require_doctor_self, 403 so_o_proprio_medico); aviso 'Antes de começar' não aparece para contas da equipe/médico/advogado no perfil Usuário.

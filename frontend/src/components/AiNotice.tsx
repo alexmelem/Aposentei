@@ -13,7 +13,7 @@ const openTerms = () => Linking.openURL(TERMS_URL);
 export function AiNotice({ testID = "ai-notice" }: { testID?: string }) {
   return (
     <View style={styles.box} testID={testID}>
-      <MaterialCommunityIcons name="robot-outline" size={22} color={colors.muted} />
+      <MaterialCommunityIcons name="robot-outline" size={18} color={colors.muted} />
       <Text style={styles.text}>
         Seus documentos e respostas são analisados por inteligência artificial de outras empresas (Anthropic, Google e OpenAI), só para o seu pedido.{" "}
         <Text style={styles.link} onPress={openPrivacy} accessibilityRole="link">Saiba mais</Text>
@@ -37,8 +37,8 @@ export function PrivacyLink({ testID = "privacy-link", prefix = "" }: { testID?:
 }
 
 const styles = StyleSheet.create({
-  box: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start", padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },
-  text: { flex: 1, fontSize: fontSize.sm, color: colors.muted, lineHeight: 20 },
+  box: { flexDirection: "row", gap: spacing.xs, alignItems: "flex-start", paddingVertical: spacing.xs, borderRadius: radius.md },
+  text: { flex: 1, fontSize: 13, color: colors.muted, lineHeight: 19 },
   link: { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline" },
   plink: { minHeight: 44, justifyContent: "center", alignItems: "center", paddingHorizontal: spacing.sm },
   ptext: { fontSize: fontSize.sm, color: colors.muted, textAlign: "center" },

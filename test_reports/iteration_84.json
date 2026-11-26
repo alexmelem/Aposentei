@@ -1,0 +1,25 @@
+{
+  "summary": "Retest of the iteration 83 bugs. All 7 items pass. Backend: the new test file passes 10/10 twice, and the iteration 83 regression file passes 14/14 (pytest -n0). (2) Google session tokens in db.user_sessions now work: GET /auth/profiles returns 200 with the profile list for admin and doctor, and X-Act-As works with a session token ('user' gives role user with real_role set; admin acting as lawyer gets the lawyer account and /lawyer/clients returns 200). (4) After /auth/logout, /auth/profiles returns 401 for both JWT and session tokens. (6) An admin POST while acting as lawyer or doctor writes db.audit_log {action:'act_as', as, by, target_user_id, method:POST}; a GET writes nothing. (5) Quiz final result step took 5.4 s in run 1 and 8.8 s in run 2 (was about 19 s). Questions take 2.7-6.4 s, and the result is aposentadoria_idade. Frontend at 375x667: (1) admin and doctor choosing 'Usuário' now land on '/' (tabs), not /complete-phone. On /profile, switch-profile goes back to /choose-profile, and the doctor's 'self' option opens /doctor. (3) When /auth/profiles was forced to return 500, the screen showed choose-profile-load-error and choose-profile-retry (343x48); after the endpoint was restored, retry loaded the 4 profiles and the error went away. (7) While acting as 'user', the POST /api/ai/triage-analysis SSE request sent the header X-Act-As: user. It goes through the same streamSSE function as /ai/ask; the code review of stream.ts:10 confirms actHeaders(). No deprecated Expo packages were seen in the files reviewed.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/(tabs) when staff act as 'Usuário'", "issues": ["The PrivateAppAck modal ('Antes de começar') opens on the first visit as Usuário and blocks the screen, including switch-profile on /profile. Accepting it POSTs /me/private-ack on the staff account. This may be intended; consider skipping it when real_role is set."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration84_session_actas_revoked_quiz.py", "/app/backend/tests/test_iteration83_act_as_profiles_quiz_fast.py", "/app/test_reports/pytest/pytest_iter84.xml"],
+  "action_items": ["Optional: decide whether staff acting as 'Usuário' should see the PrivateAppAck modal. It blocks the first visit and writes the ack to the staff account."],
+  "critical_code_review_comments": [
+    "server.py:1107: the audit is written in get_user before the handler runs, so failed POSTs (404/422) are also logged as act_as. Fine for audit purposes.",
+    "Still open from iteration 83 (not retested): an admin acting as a doctor can accept the CFM term or sign laudos as that doctor. These actions are only audit-logged now, not blocked."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration84_session_actas_revoked_quiz.py"],
+  "success_rate": {"backend": "100% (24/24)", "frontend": "100% (4/4 flows)"},
+  "seed_data_creation": "Temporary TEST_sess84_* user_sessions for admin and doctor were created and deleted by token; their revoked_tokens entries were deleted too. The audit_log records made by the tests were deleted by _id. The quizzes were deleted by quiz_id. The doctor JWT revoked in the logout test was removed from revoked_tokens. To avoid writing to the staff accounts, the PrivateAppAck was bypassed in the browser only, through the localStorage key private_ack_v2_<uid>.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Staff log in through /admin-login (admin only); doctor and lawyer log in through /login. Before testing as Usuário, set localStorage private_ack_v2_user_7305f0283ab7 (admin) and private_ack_v2_user_9fbdf74ced59 (doctor) to '1' to skip the ack modal. The act-as value is stored in localStorage 'aposentei_act_as'. Run the regression with: pytest -n0 backend/tests/test_iteration84_session_actas_revoked_quiz.py backend/tests/test_iteration83_act_as_profiles_quiz_fast.py",
+  "rca_of_issue": ""
+}

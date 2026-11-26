@@ -149,6 +149,8 @@ class UserOut(BaseModel):
     user_id: str
     email: str
     name: str
+    real_role: Optional[str] = None  # papel verdadeiro da conta quando ela entra em outro perfil
+    acting_as: Optional[str] = None
     picture: Optional[str] = None
     provider: str = "email"
     role: str = "user"
@@ -398,7 +400,7 @@ async def get_user(req: Request) -> dict:
             if pr and int(payload.get("iat") or 0) < int((pr if pr.tzinfo else pr.replace(tzinfo=timezone.utc)).timestamp()):
                 raise HTTPException(status_code=401, detail="invalid_token")  # senha trocada: tokens antigos param de valer
             if user:
-                return user
+                return await _act_as(user, req.headers.get("X-Act-As") or "", req.method)
     except HTTPException:
         raise
     except Exception:
@@ -415,7 +417,7 @@ async def get_user(req: Request) -> dict:
     user = await db.users.find_one({"user_id": session["user_id"]}, {"_id": 0})
     if not user or user.get("deletion_requested_at"):
         raise HTTPException(status_code=401, detail="user_not_found")
-    return user
+    return await _act_as(user, req.headers.get("X-Act-As") or "", req.method)
 
 
 # ---------------------------------------------------------------- Health
@@ -920,7 +922,7 @@ async def upload_document(
 
 @api.get("/documents", response_model=List[DocumentOut])
 async def list_documents(user=Depends(get_user)):
-    q = {"user_id": user["user_id"]}
+    q = {"user_id": user["user_id"], "legal_internal": {"$ne": True}}  # petição do advogado fica só com o advogado e a equipe
     if await _personal_docs_missing(user["user_id"]):
         q["generated"] = {"$ne": True}  # contrato, termos e declarações só aparecem depois dos documentos pessoais
     cur = db.documents.find(q, {"_id": 0}).sort("created_at", DESCENDING)
@@ -1086,6 +1088,44 @@ async def get_lawyer(lawyer_id: str, user=Depends(get_user)):
 
 
 # ---------------------------------------------------------------- Admin / roles
+async def _act_as(user: dict, act: str, method: str = "GET") -> dict:
+    """Troca de perfil: equipe, médico ou advogado podem entrar como usuário; a equipe também entra como qualquer médico ou advogado."""
+    act = (act or "").strip()
+    role = user.get("role") or "user"
+    if not act or role not in ("admin", "doctor", "lawyer"):
+        return user
+    if act == "user":
+        return {**user, "role": "user", "real_role": role, "acting_as": "user"}
+    if role != "admin":
+        return user
+    kind, _, rid = act.partition(":")
+    coll = {"doctor": db.doctors, "lawyer": db.lawyers}.get(kind)
+    rec = await coll.find_one({f"{kind}_id": rid}, {"_id": 0, "user_id": 1}) if coll is not None and rid else None
+    target = await db.users.find_one({"user_id": rec["user_id"], "role": kind}, {"_id": 0}) if rec and rec.get("user_id") else None
+    if not target:
+        raise HTTPException(status_code=409, detail="perfil_sem_acesso")
+    if method not in ("GET", "HEAD", "OPTIONS"):  # ações da equipe no perfil de médico/advogado ficam registradas
+        await db.audit_log.insert_one({"action": "act_as", "as": act, "target_user_id": target["user_id"], "by": user["user_id"], "method": method, "created_at": now_utc()})
+    return {**target, "real_role": "admin", "acting_as": act, "acting_admin_id": user["user_id"]}
+
+
+@api.get("/auth/profiles")
+async def auth_profiles(user=Depends(get_user)):
+    """Perfis em que a conta pode entrar (tela de escolha depois do login). Vale para login por senha e por Google."""
+    role = user.get("real_role") or user.get("role") or "user"
+    own = {"admin": ("", "Equipe de Suporte Administrativo", "Painel da equipe"), "doctor": ("", "Médico", "Meus atendimentos"), "lawyer": ("", "Advogado", "Meus clientes")}
+    out = []
+    if role in own:
+        out.append({"key": "", "kind": role, "title": own[role][1], "sub": own[role][2]})
+    out.append({"key": "user", "kind": "user", "title": "Usuário", "sub": "Usar o app como cliente"})
+    if role == "admin":
+        async for d in db.doctors.find({"user_id": {"$exists": True, "$ne": None}}, {"_id": 0, "doctor_id": 1, "name": 1}).sort("name", 1):
+            out.append({"key": f"doctor:{d['doctor_id']}", "kind": "doctor", "title": f"Médico — {d['name']}", "sub": "Entrar no painel deste médico"})
+        async for l in db.lawyers.find({"user_id": {"$exists": True, "$ne": None}}, {"_id": 0, "lawyer_id": 1, "name": 1}).sort("name", 1):
+            out.append({"key": f"lawyer:{l['lawyer_id']}", "kind": "lawyer", "title": f"Advogado — {l['name']}", "sub": "Entrar no painel deste advogado"})
+    return {"role": role, "profiles": out if role in own else []}
+
+
 async def require_admin(user=Depends(get_user)) -> dict:
     if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="admin_only")
@@ -1600,7 +1640,16 @@ async def _drive_mode() -> tuple[Optional[str], Optional[str]]:
     return None, None
 
 
+_DRIVE_LOCKS: dict = {}
+
+
 async def _drive_save(user: dict, filename: str, data: bytes, mime: str) -> Optional[dict]:
+    # um envio por cliente de cada vez: evita criar duas pastas com o mesmo nome em envios simultâneos
+    async with _DRIVE_LOCKS.setdefault(user.get("user_id") or "-", asyncio.Lock()):
+        return await _drive_save_locked(user, filename, data, mime)
+
+
+async def _drive_save_locked(user: dict, filename: str, data: bytes, mime: str) -> Optional[dict]:
     mode, root = await _drive_mode()
     if not mode:
         return None
@@ -1640,7 +1689,7 @@ PETITION_SYSTEM = (
 
 
 async def _drive_save_analysis(user: dict, step: dict, history: list):
-    """Toda análise: salva no Google Drive do cliente o resumo e um modelo de petição inicial (PDF)."""
+    """Toda análise: salva no Google Drive do cliente o resumo e um modelo de petição inicial (Word)."""
     try:
         if not (await _drive_mode())[0]:
             return
@@ -1667,8 +1716,8 @@ async def _drive_save_analysis(user: dict, step: dict, history: list):
                            [f"{h.get('q')} -> {h.get('a')}" for h in history][:40])
         text = await _llm_send(PETITION_SYSTEM, facts, doc=True)
         lines = [ln.strip() for ln in (text or "").replace("**", "").splitlines()]
-        res = await _drive_save(u, f"Peticao inicial (modelo) - {stamp} - {bname}.pdf",
-                                _render_pdf(f"Modelo de petição inicial — {bname}", lines + ["", "Modelo gerado automaticamente para revisão do advogado responsável."]), "application/pdf")
+        res = await _drive_save(u, f"Peticao inicial (modelo) - {stamp} - {bname}.docx",
+                                _render_docx(f"Modelo de petição inicial — {bname}", lines + ["", "Modelo gerado automaticamente para revisão do advogado responsável."]), DOCX_MIME)
         if res:
             await db.drive_analyses.insert_one({"user_id": u["user_id"], "kind": "peticao", "name": f"Modelo de petição inicial — {bname}", "link": res.get("link"), "file_id": res.get("file_id"), "created_at": now_utc()})
     except Exception as e:
@@ -2741,6 +2790,10 @@ async def asaas_webhook(req: Request):
             await _guia_mark_paid(p["id"])
             await _ppp_mark_paid(p["id"])
             await _laudo_mark_paid(p["id"])
+            if p.get("installment"):
+                lo = await db.laudo_orders.find_one({"asaas_installment_id": p["installment"], "status": "aguardando_pagamento"}, {"_id": 0, "asaas_payment_id": 1})
+                if lo:
+                    await _laudo_mark_paid(lo["asaas_payment_id"])
             await _legal_meeting_mark_paid(p)
             asyncio.create_task(_nf_issue(p["id"], p.get("description") or "Serviço Aposentei!", float(p.get("value") or 0)))
     return {"ok": True}
@@ -2852,11 +2905,14 @@ def _parse_json(raw: str) -> dict:
 
 
 
-async def _llm_send(system: str, text: str, doc: bool = False) -> str:
-    """Envia para a IA principal (config ai_provider) e usa a outra como reserva automática."""
+async def _llm_send(system: str, text: str, doc: bool = False, fast: bool = False) -> str:
+    """Envia para a IA principal (config ai_provider) e usa a outra como reserva automática.
+    fast=True: modelo rápido primeiro (perguntas do questionário), com o principal de reserva."""
     from emergentintegrations.llm.chat import LlmChat, UserMessage
     cfg = await _get_config()
     order = [("openai", "gpt-5.2"), ("anthropic", "claude-sonnet-5-5")] if cfg.get("ai_provider") == "gpt" else [("anthropic", "claude-sonnet-5-5"), ("openai", "gpt-5.2")]
+    if fast:
+        order = [("anthropic", "claude-haiku-5-5")] + order
     last = None
     for prov, model in order:
         try:
@@ -2890,7 +2946,8 @@ async def _quiz_next(history: list) -> dict:
     convo = "\n".join(f"{i+1}. {h['q']} => {h['a']}" for i, h in enumerate(history)) or "(nenhuma ainda — comece)"
     guide = (await _get_config()).get("quiz_guidance") or ""
     system = QUIZ_PROMPT + (f"\n\nORIENTAÇÕES EXTRAS DA EQUIPE (siga sempre):\n{guide}" if guide else "")
-    step = _parse_json(await _llm_send(system, f"Perguntas e respostas até agora:\n{convo}\n\nQual o próximo passo? (JSON)"))
+    ask = f"Perguntas e respostas até agora:\n{convo}\n\nQual o próximo passo? (JSON)"
+    step = _parse_json(await _llm_send(system, ask, fast=True))  # modelo rápido (~2 s em vez de ~5 s); o principal fica de reserva
     if len(history) >= 14 and step.get("tipo") != "resultado":
         step = {"tipo": "resultado", "benefit_key": "indefinido", "benefit_name": "Precisamos conversar melhor", "explicacao": "Com as respostas não deu para ter certeza. Nossa equipe pode te ajudar.", "documentos": [], "proximos_passos": []}
     return step
@@ -4647,6 +4704,34 @@ def _declaration_texts(u: dict, benefit_key: str) -> list:
     return out
 
 
+DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+def _render_docx(title: str, paragraphs: list) -> bytes:
+    """Documento Word (.docx) editável — usado nas petições, para o advogado completar e ajustar."""
+    from io import BytesIO
+    from docx import Document as _Docx
+    from docx.shared import Pt
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    d = _Docx()
+    st = d.styles["Normal"]
+    st.font.name = "Times New Roman"
+    st.font.size = Pt(12)
+    h = d.add_paragraph()
+    h.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    r = h.add_run(title)
+    r.bold = True
+    r.font.size = Pt(14)
+    for p in paragraphs:
+        para = d.add_paragraph(p or "")
+        para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+        para.paragraph_format.line_spacing = 1.5
+        para.paragraph_format.space_after = Pt(6)
+    buf = BytesIO()
+    d.save(buf)
+    return buf.getvalue()
+
+
 def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None) -> bytes:
     from io import BytesIO
     from reportlab.lib.pagesizes import A4
@@ -5460,9 +5545,11 @@ ADH_FIELDS = ["rescinded_at", "adhesion_id", "with_lawyer", "plan", "price", "in
 
 def _adh_out(doc: dict) -> AdhesionOut:
     d = dict(doc)
+    d.setdefault("adhesion_id", f"adh_{d.get('user_id', '')[-8:]}")
+    d["with_lawyer"] = bool(d.get("with_lawyer"))
     d.setdefault("plan", "juridico" if d.get("with_lawyer") else "guiado")
     d.setdefault("price", 0)
-    n = d.get("installments") or 12
+    d["installments"] = n = d.get("installments") or 12
     d.setdefault("installment_value", round(d["price"] / n, 2))
     return AdhesionOut(**{k: d[k] for k in ADH_FIELDS if k in d})
 
@@ -7451,7 +7538,8 @@ async def admin_signatures(admin=Depends(require_admin)):
 
 
 # ---------------------------------------------------------------- Médicos parceiros e laudos
-LAUDO_PRICE = 150.0
+LAUDO_PRICE = 250.0
+LAUDO_MAX_INSTALLMENTS = 5
 LAUDO_PARTNERS = [
     {"name": "PrevDoc", "url": "https://www.prevdoc.com.br/"},
     {"name": "Previdas", "url": "https://www.previdas.com.br/"},
@@ -7479,13 +7567,20 @@ async def require_doctor(user=Depends(get_user)) -> dict:
     return user
 
 
+async def require_doctor_self(user=Depends(require_doctor)) -> dict:
+    """Atos pessoais do médico (aceitar o termo, concluir e assinar o laudo): a equipe vê, mas não faz no lugar dele (CFM)."""
+    if user.get("acting_admin_id"):
+        raise HTTPException(status_code=403, detail="so_o_proprio_medico")
+    return user
+
+
 @api.get("/doctor/terms")
 async def doctor_terms(user=Depends(require_doctor)):
     return {"text": DOCTOR_TELEMED_TERM, "accepted_at": user.get("telemed_term_at")}
 
 
 @api.post("/doctor/terms/accept")
-async def doctor_terms_accept(req: Request, user=Depends(require_doctor)):
+async def doctor_terms_accept(req: Request, user=Depends(require_doctor_self)):
     """O médico declara e concorda com as regras da telemedicina (Resolução CFM nº 2.314/2022) — exigido para abrir a agenda."""
     if not user.get("telemed_term_at"):
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"telemed_term_at": now_utc(), "telemed_term_text": DOCTOR_TELEMED_TERM,
@@ -7499,9 +7594,9 @@ async def _laudo_expire_once(user_id: Optional[str] = None) -> int:
     if user_id:
         q["user_id"] = user_id
     n = 0
-    async for o in db.laudo_orders.find(q, {"_id": 0, "order_id": 1, "asaas_payment_id": 1, "user_id": 1}):
-        with suppress(Exception):
-            await _asaas("DELETE", f"/payments/{o['asaas_payment_id']}")
+    async for o in db.laudo_orders.find(q, {"_id": 0, "order_id": 1, "asaas_payment_id": 1, "asaas_installment_id": 1, "user_id": 1}):
+        with suppress(Exception):  # parcelado: apaga o parcelamento inteiro, não só a 1ª parcela
+            await _asaas("DELETE", f"/installments/{o['asaas_installment_id']}" if o.get("asaas_installment_id") else f"/payments/{o['asaas_payment_id']}")
         await db.laudo_orders.update_one({"order_id": o["order_id"]}, {"$set": {"status": "expirado", "expired_at": now_utc()}})
         n += 1
     return n
@@ -7664,12 +7759,19 @@ async def laudo_offer(user=Depends(get_user)):
     doctors = [_doctor_public(d) async for d in db.doctors.find({"active": True}, {"_id": 0}).sort("name", ASCENDING) if d.get("user_id") in ok_users]
     has_laudo = bool(await db.documents.find_one({"user_id": user["user_id"], "kind": {"$in": ["laudo", "atestado"]}}, {"_id": 1}))
     orders = await db.laudo_orders.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(10)
-    return {"doctors": doctors, "price": LAUDO_PRICE, "partners": [] if doctors else LAUDO_PARTNERS, "disclaimer": LAUDO_DISCLAIMER,
+    return {"doctors": doctors, "price": LAUDO_PRICE, "options": await _laudo_options(), "partners": [] if doctors else LAUDO_PARTNERS, "disclaimer": LAUDO_DISCLAIMER,
             "partner_disclaimer": PARTNER_DISCLAIMER, "doctor_disclaimer": DOCTOR_DISCLAIMER, "has_laudo": has_laudo, "orders": [_laudo_out(o) for o in orders]}
 
 
 class LaudoOrderIn(BaseModel):
     doctor_id: str
+    installments: int = 1
+
+
+async def _laudo_options() -> list:
+    """Consulta médica R$ 250: à vista (PIX ou cartão) ou cartão em até 5x com a taxa do parcelamento paga pelo cliente."""
+    cfg = await _get_config()
+    return _card_options(LAUDO_PRICE, {**cfg, "card_discount_pct": 0, "card_max_installments": LAUDO_MAX_INSTALLMENTS})
 
 
 @api.post("/laudo/orders")
@@ -7683,12 +7785,20 @@ async def laudo_order_create(body: LaudoOrderIn, user=Depends(get_user)):
     u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
     if not u.get("cpf"):
         raise HTTPException(status_code=400, detail="cpf_obrigatorio")
+    opt = next((o for o in await _laudo_options() if o["n"] == body.installments), None)
+    if not opt:
+        raise HTTPException(status_code=400, detail="parcelas_invalidas")
     cust = await _asaas_customer(u)
-    p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "UNDEFINED", "value": LAUDO_PRICE,
-                                           "dueDate": (datetime.now(TZ).date() + timedelta(days=3)).isoformat(),
-                                           "description": f"Aposentei! — Consulta médica com profissional parceiro ({d['name']})", "externalReference": user["user_id"]})
+    due = (datetime.now(TZ).date() + timedelta(days=3)).isoformat()
+    desc = f"Aposentei! — Consulta médica com profissional parceiro ({d['name']})"
+    if opt["n"] > 1:
+        p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "CREDIT_CARD", "installmentCount": opt["n"], "totalValue": opt["total"], "dueDate": due,
+                                               "description": f"{desc} — cartão em {opt['n']}x de {_brl(opt['installment'])} (taxa do parcelamento incluída)", "externalReference": user["user_id"]})
+    else:
+        p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "UNDEFINED", "value": LAUDO_PRICE, "dueDate": due, "description": desc, "externalReference": user["user_id"]})
     order = {"order_id": f"ld_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "client_name": u.get("name"), "doctor_id": d["doctor_id"], "doctor_name": d["name"],
-             "price": LAUDO_PRICE, "doctor_fee": float(d.get("fee") or 0), "asaas_payment_id": p["id"], "invoice_url": p.get("invoiceUrl"),
+             "price": LAUDO_PRICE, "installments": opt["n"], "total_charged": opt["total"], "asaas_installment_id": p.get("installment"),
+             "doctor_fee": float(d.get("fee") or 0), "asaas_payment_id": p["id"], "invoice_url": p.get("invoiceUrl"),
              "status": "aguardando_pagamento", "scheduled_at": None, "created_at": now_utc()}
     await db.laudo_orders.insert_one(dict(order))
     _notify_admin_bg("Novo pedido de consulta médica", [f"Cliente: {order.get('client_name') or user.get('name') or '-'} ({user.get('email') or '-'})",
@@ -7813,7 +7923,10 @@ async def _laudo_cancel(o: dict, by: str, refund: bool) -> dict:
             raise HTTPException(status_code=409, detail="pedido_alterado")
         try:
             if _asaas_on() and not str(o.get("asaas_payment_id") or "").startswith("demo_"):
-                await _asaas("POST", f"/payments/{o['asaas_payment_id']}/refund", {"description": "Consulta médica cancelada — Aposentei!"})
+                if o.get("asaas_installment_id"):
+                    await _asaas("POST", f"/installments/{o['asaas_installment_id']}/refund", {})
+                else:
+                    await _asaas("POST", f"/payments/{o['asaas_payment_id']}/refund", {"description": "Consulta médica cancelada — Aposentei!"})
         except Exception:
             await db.laudo_orders.update_one({"order_id": o["order_id"], "status": "reembolsando"}, {"$set": {"status": o["status"]}})
             raise
@@ -8038,7 +8151,7 @@ async def doctor_exam_file(token: str):
     if not d or not d.get("storage_path"):
         raise HTTPException(status_code=404, detail="not_found")
     data, ct = await run_in_threadpool(_get_object_sync, d["storage_path"])
-    return _R(content=data, media_type=d.get("content_type") or ct, headers={"Content-Disposition": "inline", "Cache-Control": "no-store"})
+    return _R(content=data, media_type=d.get("content_type") or ct, headers={"Content-Disposition": "attachment; filename=Peticao.docx" if d.get("content_type") == DOCX_MIME else "inline", "Cache-Control": "no-store"})
 
 
 
@@ -8507,7 +8620,7 @@ async def med_folder_file(token: str, doc_id: str):
         raise HTTPException(status_code=404, detail="not_found")
     await db.audit_log.insert_one({"action": "med_folder_file", "order_id": lk["order_id"], "patient_id": lk["patient_id"], "doc_id": doc_id, "by": lk["by"], "created_at": now_utc()})
     data, ct = await run_in_threadpool(_get_object_sync, d["storage_path"])
-    return _R(content=data, media_type=d.get("content_type") or ct, headers={"Content-Disposition": "inline", "Cache-Control": "no-store"})
+    return _R(content=data, media_type=d.get("content_type") or ct, headers={"Content-Disposition": "attachment; filename=Peticao.docx" if d.get("content_type") == DOCX_MIME else "inline", "Cache-Control": "no-store"})
 
 
 LAUDO_AI_SYSTEM = (
@@ -8571,7 +8684,7 @@ AUTENTIQUE_DOC_Q = "query Doc($id: UUID!) { document(id: $id) { id files { signe
 
 
 @api.post("/doctor/med/{order_id}/laudo")
-async def doctor_laudo_sign(order_id: str, req: Request, body: LaudoSignIn, user=Depends(require_doctor)):
+async def doctor_laudo_sign(order_id: str, req: Request, body: LaudoSignIn, user=Depends(require_doctor_self)):
     """Gera o PDF do laudo e envia para o médico assinar com certificado digital no Autentique."""
     o, _ = await _med_access(order_id, user)
     if o["status"] not in ("pago", "agendado", "laudo_assinando"):
@@ -8675,7 +8788,7 @@ async def _laudo_check_autentique(o: dict) -> str:
 
 
 @api.post("/doctor/med/{order_id}/laudo/refresh")
-async def doctor_laudo_refresh(order_id: str, user=Depends(require_doctor)):
+async def doctor_laudo_refresh(order_id: str, user=Depends(require_doctor_self)):
     o, _ = await _med_access(order_id, user)
     if o["status"] != "laudo_assinando":
         return {"status": o["status"]}
@@ -9020,8 +9133,8 @@ async def _legal_assigned(user_id: str, lw: dict):
         return
     c = await db.users.find_one({"user_id": user_id}, {"_id": 0})
     oab = f" ({_oab_txt(lw['oab'])})" if lw.get("oab") else ""
-    t = f"O seu chat com o advogado está ativo. Advogado responsável: {lw['name']}{oab}. Toque em Falar com o meu advogado."
-    await _legal_add(c, lw, "sistema", "Aposentei!", f"Advogado responsável designado: {lw['name']}{oab}. O chat está ativo: mande a sua mensagem por texto ou áudio.")
+    t = f"O seu chat com o advogado está ativo. Advogado responsável: {lw['name']}{oab}. Fale por texto, áudio ou documento em Falar com o meu advogado."
+    await _legal_add(c, lw, "sistema", "Aposentei!", f"Advogado responsável designado: {lw['name']}{oab}. O chat está ativo: mande a sua mensagem por texto, áudio ou documento (foto ou PDF).")
     await _notify(user_id, "Chat com o advogado ativo", t, "chat")
     await _push_safe(user_id, "Chat com o advogado ativo", t, "/juridico")
     if c.get("email"):
@@ -9192,6 +9305,143 @@ async def legal_chat_file_link(key: str, doc_id: str, req: Request, user=Depends
     tok = pysecrets.token_urlsafe(24)
     await db.exam_links.insert_one({"token": tok, "doc_id": doc_id, "doctor_user_id": user["user_id"], "expires_at": now_utc() + timedelta(minutes=10)})
     return {"url": f"{_public_base(req)}/api/doctor/exam-file/{tok}"}
+
+
+@api.post("/legal-chat/{key}/files")
+async def legal_chat_file(key: str, file: UploadFile = File(...), kind: str = Form("outros"), user=Depends(get_user)):
+    """Cliente manda foto ou PDF ao advogado pelo chat. O arquivo também entra em Documentos e na pasta do Drive."""
+    c, lw, role = await _legal_ctx(key, user)
+    if role != "paciente":
+        raise HTTPException(status_code=403, detail="so_cliente")
+    if not lw or not await _legal_active(c["user_id"]) or not c.get("legal_terms_at"):
+        raise HTTPException(status_code=403, detail="nao_permitido")
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="empty_file")
+    if len(data) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="arquivo_grande")
+    ct = file.content_type or "application/octet-stream"
+    if not (ct.startswith("image/") or ct == "application/pdf"):
+        raise HTTPException(status_code=400, detail="tipo_invalido")
+    kind = kind if kind in KIND_LABEL and kind not in ("foto_paciente", "audio_paciente") else "outros"
+    ext = (file.filename or "f").rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else ("pdf" if ct == "application/pdf" else "jpg")
+    doc_id = f"doc_{uuid.uuid4().hex[:12]}"
+    res = await run_in_threadpool(_put_object_sync, f"{APP_NAME}/uploads/{c['user_id']}/{doc_id}.{ext}", data, ct)
+    doc = {"doc_id": doc_id, "user_id": c["user_id"], "kind": kind, "filename": file.filename or f"Documento.{ext}", "storage_path": res["path"],
+           "size": len(data), "content_type": ct, "created_at": now_utc(), "analysis": None, "detected_type": None, "legal_chat": True}
+    await db.documents.insert_one(dict(doc))
+    asyncio.create_task(_drive_save_document(user, dict(doc), data))
+
+    async def _bg_analyze():
+        with suppress(Exception):
+            await analyze_document(doc_id, user)  # leitura do documento pela IA: base para a petição
+    asyncio.create_task(_bg_analyze())
+    m = await _legal_add(c, lw, "paciente", c.get("name"), "📎 Documento enviado", doc_id=doc_id, filename=doc["filename"], content_type=ct)
+    asyncio.create_task(_legal_after(c, lw, "paciente"))
+    return _msg_out(m)
+
+
+@api.post("/legal-chat/{key}/folder-link")
+async def legal_folder_link(key: str, req: Request, user=Depends(get_user)):
+    """Advogado (ou equipe) abre a pasta com todos os documentos do cliente. Link pessoal de 24 horas."""
+    c, lw, role = await _legal_ctx(key, user)
+    if role == "paciente":
+        raise HTTPException(status_code=403, detail="so_advogado")
+    tok = pysecrets.token_urlsafe(32)
+    await db.legal_folder_links.insert_one({"token": tok, "client_id": c["user_id"], "by": user["user_id"], "expires_at": now_utc() + timedelta(hours=24), "created_at": now_utc()})
+    await db.audit_log.insert_one({"action": "legal_folder_link", "patient_id": c["user_id"], "by": user["user_id"], "created_at": now_utc()})
+    return {"url": f"{_public_base(req)}/api/legal-folder/{tok}", "expires_hours": 24}
+
+
+async def _legal_folder(token: str) -> dict:
+    lk = await db.legal_folder_links.find_one({"token": token}, {"_id": 0})
+    if not lk or _aware(lk["expires_at"]) < now_utc():
+        raise HTTPException(status_code=404, detail="link_expirado")
+    return lk
+
+
+@api.get("/legal-folder/{token}")
+async def legal_folder_page(token: str):
+    from fastapi.responses import HTMLResponse
+    lk = await _legal_folder(token)
+    c = await db.users.find_one({"user_id": lk["client_id"]}, {"_id": 0, "name": 1, "drive_folder_link": 1})
+    docs = await db.documents.find({"user_id": lk["client_id"], "deleted_at": None, "storage_path": {"$exists": True}},
+                                   {"_id": 0, "doc_id": 1, "kind": 1, "filename": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(300)
+    rows = "".join(f"<li><a href='/api/legal-folder/{token}/{d['doc_id']}' target='_blank' rel='noopener'>{_esc(d.get('filename') or 'Arquivo')}</a> "
+                   f"<small>({_esc(KIND_LABEL.get(d['kind'], 'Documento'))} · {d['created_at'].strftime('%d/%m/%Y')})</small></li>" for d in docs) or "<li>Nenhum documento enviado ainda.</li>"
+    html = (f"<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><meta name='robots' content='noindex'>"
+            f"<title>Pasta do cliente</title><style>body{{font-family:system-ui;max-width:720px;margin:24px auto;padding:0 16px;color:#111;line-height:1.5}}li{{margin:14px 0;font-size:18px}}a{{color:#1F5FD6}}</style></head><body>"
+            f"<h1>Pasta do cliente — {_esc((c or {}).get('name') or 'Cliente')}</h1><p>Link pessoal e temporário (24 horas).</p>"
+            f"<ul>{rows}</ul><p style='font-size:13px;color:#666'>Documentos sob sigilo profissional (Estatuto da Advocacia) e LGPD. Não compartilhe este link. Os acessos são registrados.</p></body></html>")
+    return HTMLResponse(html, headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
+
+
+@api.get("/legal-folder/{token}/{doc_id}")
+async def legal_folder_file(token: str, doc_id: str):
+    from fastapi.responses import Response as _R
+    lk = await _legal_folder(token)
+    d = await db.documents.find_one({"doc_id": doc_id, "user_id": lk["client_id"], "deleted_at": None}, {"_id": 0, "storage_path": 1, "content_type": 1})
+    if not d or not d.get("storage_path"):
+        raise HTTPException(status_code=404, detail="not_found")
+    await db.audit_log.insert_one({"action": "legal_folder_file", "patient_id": lk["client_id"], "doc_id": doc_id, "by": lk["by"], "created_at": now_utc()})
+    data, ct = await run_in_threadpool(_get_object_sync, d["storage_path"])
+    return _R(content=data, media_type=d.get("content_type") or ct, headers={"Content-Disposition": "attachment; filename=Peticao.docx" if d.get("content_type") == DOCX_MIME else "inline", "Cache-Control": "no-store"})
+
+
+LEGAL_PETITION_SYSTEM = PETITION_SYSTEM + (
+    " Responda SOMENTE com o texto da petição, pronto para o Word: sem notas, comentários ou explicações para o advogado antes ou depois."
+    " Baseie os FATOS e as PROVAS na conversa entre o cliente e o advogado e na leitura dos documentos enviados (recebidos abaixo). "
+    "Cite cada documento que comprova um fato (ex.: 'conforme CNIS anexo'). Nunca invente datas, valores, CID ou vínculos que não estejam nas informações; "
+    "onde faltar, escreva [preencher]. Ao final, liste em 'Documentos anexos' os documentos usados.")
+
+
+async def _legal_petition_facts(c: dict) -> str:
+    t = await db.triages.find_one({"user_id": c["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)]) or {}
+    ai = t.get("ai_result") or {}
+    msgs = await db.legal_messages.find({"user_id": c["user_id"], "sender": {"$in": ["paciente", "medico"]}}, {"_id": 0, "sender": 1, "text": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(120)
+    docs = await db.documents.find({"user_id": c["user_id"], "deleted_at": None, "legal_internal": {"$ne": True}, "kind": {"$nin": ["audio_juridico", "audio_paciente"]}},
+                                   {"_id": 0, "kind": 1, "filename": 1, "analysis": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(40)
+    lines = [f"Nome: {c.get('name') or '[preencher]'}", f"CPF: {c.get('cpf') or '[preencher]'}", f"Endereço: {c.get('address') or '[preencher]'}",
+             f"Benefício indicado na análise: {ai.get('benefit_name') or t.get('recommended_benefit') or '[preencher]'}", f"Explicação da análise: {ai.get('explicacao') or '-'}", "",
+             "CONVERSA COM O ADVOGADO (mais antiga primeiro):"]
+    lines += [f"- {'Cliente' if m['sender'] == 'paciente' else 'Advogado'}: {(m.get('text') or '')[:600]}" for m in reversed(msgs)] or ["- (sem mensagens)"]
+    lines += ["", "DOCUMENTOS ENVIADOS E O QUE CADA UM MOSTRA:"]
+    for d in docs:
+        a = (d.get("analysis") or "").replace("\n", " ")[:700]
+        lines.append(f"- {d.get('filename') or 'Arquivo'} ({KIND_LABEL.get(d.get('kind'), 'Documento')}, {d['created_at'].strftime('%d/%m/%Y')}): {a or 'sem leitura automática'}")
+    return "\n".join(lines)[:24000]
+
+
+@api.post("/lawyer/clients/{client_id}/petition-draft")
+async def lawyer_petition_draft(client_id: str, user=Depends(require_lawyer)):
+    """Rascunho de petição inicial pela IA, com base na conversa e nos documentos do cliente. O advogado revisa e assina."""
+    c, lw, _ = await _legal_ctx(client_id, user)
+    text = await _llm_send(LEGAL_PETITION_SYSTEM, await _legal_petition_facts(c), doc=True)
+    if not text:
+        raise HTTPException(status_code=502, detail="ia_indisponivel")
+    return {"text": text.replace("**", "").strip()}
+
+
+class PetitionSaveIn(BaseModel):
+    text: str = Field(..., min_length=200, max_length=60000)
+
+
+@api.post("/lawyer/clients/{client_id}/petition")
+async def lawyer_petition_save(client_id: str, body: PetitionSaveIn, req: Request, user=Depends(require_lawyer)):
+    """Salva a petição revisada em Word (.docx) na pasta do cliente (só advogado e equipe veem) e no Drive."""
+    c, lw, _ = await _legal_ctx(client_id, user)
+    stamp = datetime.now(TZ).strftime("%Y-%m-%d %H%M")
+    pdf = await run_in_threadpool(_render_docx, "Petição inicial", [ln.strip() for ln in body.text.splitlines()] + ["", f"Revisada por {lw['name']}{' — ' + _oab_txt(lw['oab']) if lw.get('oab') else ''}."])
+    doc_id = f"doc_{uuid.uuid4().hex[:12]}"
+    res = await run_in_threadpool(_put_object_sync, f"{APP_NAME}/uploads/{c['user_id']}/{doc_id}.docx", pdf, DOCX_MIME)
+    await db.documents.insert_one({"doc_id": doc_id, "user_id": c["user_id"], "kind": "outros", "filename": f"Peticao inicial - {stamp}.docx", "storage_path": res["path"], "size": len(pdf),
+                                   "content_type": DOCX_MIME, "created_at": now_utc(), "analysis": None, "generated": True, "legal_internal": True, "by_lawyer": lw["lawyer_id"]})
+    drv = await _drive_save(c, f"Peticao inicial - {stamp}.docx", pdf, DOCX_MIME)
+    if drv:
+        await db.drive_analyses.insert_one({"user_id": c["user_id"], "kind": "peticao", "name": f"Petição inicial (revisada por {lw['name']})", "link": drv.get("link"), "file_id": drv.get("file_id"), "created_at": now_utc()})
+    tok = pysecrets.token_urlsafe(24)
+    await db.exam_links.insert_one({"token": tok, "doc_id": doc_id, "doctor_user_id": user["user_id"], "expires_at": now_utc() + timedelta(minutes=10)})
+    return {"ok": True, "doc_id": doc_id, "url": f"{_public_base(req)}/api/doctor/exam-file/{tok}", "drive": bool(drv)}
 
 
 class LegalMeetIn(BaseModel):

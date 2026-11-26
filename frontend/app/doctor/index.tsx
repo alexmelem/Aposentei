@@ -1,3 +1,4 @@
+import { SwitchProfile } from "@/src/components/SwitchProfile";
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -156,6 +157,7 @@ export default function DoctorScreen() {
           </View>
         ) : null}
         {term?.accepted_at ? <DoctorAgenda /> : null}
+        <SwitchProfile />
         <PrimaryButton testID="doctor-logout" title="Sair" variant="outline" onPress={signOut} />
       </KeyboardAwareScrollView>
     </View>

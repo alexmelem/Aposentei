@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -53,6 +53,7 @@ export default function Juridico() {
     catch { setErr("Não foi possível cancelar. Tente de novo."); } finally { setBusy(null); }
   };
   const ready = d?.role === "paciente" && d?.active && !d?.consent_required && !d?.awaiting_lawyer;
+  const meetLabel = meet?.status === "pago" ? "Agendar" : meet?.status === "aguardando_pagamento" ? "Pagar" : "Reunião";
   return (
     <View style={[styles.root, { paddingBottom: insets.bottom }]}>
       <ScreenHeader title="Meu advogado" />
@@ -61,20 +62,23 @@ export default function Juridico() {
           <MaterialCommunityIcons name="scale-balance" size={22} color={colors.brandPrimary} />
           {lw?.name ? (
             <View style={{ flex: 1 }}>
-              <Text style={styles.name} testID="legal-lawyer-name" numberOfLines={1}>{lw.name}</Text>
-              {lw.oab ? <Text style={styles.small} testID="legal-lawyer-oab">{oabTxt(lw.oab)}</Text> : null}
+              <Text style={styles.lname} testID="legal-lawyer-name" numberOfLines={2}>{lw.name}</Text>
+              {lw.oab ? <Text style={styles.small} testID="legal-lawyer-oab" numberOfLines={1}>{oabTxt(lw.oab)}</Text> : null}
             </View>
           ) : (
-            <Text style={[styles.t, { flex: 1 }]} testID="legal-awaiting-lawyer">A equipe está designando o seu advogado. Você será avisado quando o chat estiver ativo.</Text>
+            <Text style={[styles.small, { flex: 1 }]} testID="legal-awaiting-lawyer">A equipe está designando o seu advogado. Você será avisado quando o chat estiver ativo.</Text>
           )}
+          {ready && !prop ? (
+            <Pressable testID="legal-meet-open" onPress={() => setOpen(true)} style={styles.chip} accessibilityRole="button">
+              <MaterialCommunityIcons name="video-outline" size={18} color={colors.brandPrimary} />
+              <Text style={styles.chipT}>{meetLabel}</Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
-      {d?.role === "paciente" && d?.active && !open ? (
-        <Text style={[styles.small, { marginHorizontal: spacing.sm, marginTop: spacing.xs }]} testID="legal-free-meeting-info">Se o advogado julgar necessário, ele pode pedir uma reunião virtual gratuita, agendada com você.</Text>
-      ) : null}
       {ready && prop ? (
-        <View style={styles.meet} testID="legal-proposal-card">
-          <Text style={styles.t}><Text style={{ fontWeight: "800" }}>Reunião gratuita:</Text> o seu advogado sugeriu estes horários. Toque no melhor para você.</Text>
+        <View style={styles.prop} testID="legal-proposal-card">
+          <Text style={styles.small}><Text style={{ fontWeight: "800", color: colors.onSurface }}>Reunião gratuita:</Text> toque no melhor horário.</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
             {(prop.proposed_slots || []).map((x: string) => (
               <Pressable key={x} testID={`legal-proposal-slot-${x}`} disabled={busy !== null} onPress={() => choose(x)} style={styles.slot}>
@@ -84,41 +88,40 @@ export default function Juridico() {
           </ScrollView>
           {err ? <Text style={styles.err} testID="legal-proposal-error">{err}</Text> : null}
         </View>
-      ) : ready ? (
-        <View style={styles.meet} testID="legal-meet-card">
-          {meet?.status === "pago" ? (<>
-            <Text style={styles.t}>Reunião paga. Escolha o dia e o horário.</Text>
-            <PrimaryButton testID="legal-meet-schedule" title="Escolher horário da reunião" onPress={() => router.push("/help")} />
-          </>) : meet?.status === "aguardando_pagamento" ? (<>
-            <Text style={styles.t}>Aguardando o pagamento da reunião ({brl(meet.total_charged || meet.price)}).</Text>
-            <View style={styles.row}>
-              {meet.invoice_url ? <View style={{ flex: 1 }}><PrimaryButton testID="legal-meet-pay" title="Abrir pagamento" variant="secondary" onPress={() => Linking.openURL(meet.invoice_url)} /></View> : null}
-              <View style={{ flex: 1 }}><PrimaryButton testID="legal-meet-change" title="Trocar forma" variant="outline" loading={busy === 0} onPress={cancel} /></View>
-            </View>
-          </>) : !open ? (
-            <PrimaryButton testID="legal-meet-open" title="Quero uma reunião por vídeo (R$ 150,00)" variant="outline" onPress={() => setOpen(true)} />
-          ) : (<>
-            <Pressable testID="legal-meet-close" onPress={() => setOpen(false)} style={styles.close} accessibilityLabel="Fechar"><MaterialCommunityIcons name="close" size={22} color={colors.muted} /></Pressable>
-            <Text style={[styles.small, { paddingRight: 40 }]}>Reunião por vídeo: <Text style={{ fontWeight: "800" }}>R$ 150,00</Text>, agendada depois do pagamento. No cartão em 2x ou 3x, a taxa do parcelamento é sua e vem na cobrança do Asaas.</Text>
-            <ScrollView style={{ maxHeight: 190 }} contentContainerStyle={{ gap: spacing.xs }}>
-            {opts.map((o) => (
-              <Pressable key={o.n} testID={`legal-meet-opt-${o.n}`} disabled={busy !== null} onPress={() => buy(o.n)} style={styles.opt}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.optT}>{o.n === 1 ? "À vista — PIX ou cartão" : `Cartão em ${o.n}x de ${brl(o.installment)}`}</Text>
-                  <Text style={styles.small}>{o.n === 1 ? `Total ${brl(o.total)}` : `Total ${brl(o.total)} (taxa do parcelamento ${brl(o.interest)})`}</Text>
-                </View>
-                <MaterialCommunityIcons name={busy === o.n ? "loading" : "chevron-right"} size={24} color={colors.brandPrimary} />
-              </Pressable>
-            ))}
-            </ScrollView>
-          </>)}
-          {err ? <Text style={styles.err} testID="legal-meet-error">{err}</Text> : null}
-        </View>
       ) : null}
       {ok ? <Text style={styles.ok} testID="legal-meet-success">{ok}</Text> : null}
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <MedChat orderId="me" base="/legal-chat" kind="legal" onData={onData} />
       </KeyboardAvoidingView>
+      <Modal visible={open && !!ready} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
+        <Pressable style={styles.backdrop} onPress={() => setOpen(false)} accessibilityLabel="Fechar" />
+        <View style={[styles.sheet, { paddingBottom: insets.bottom + spacing.md }]} testID="legal-meet-card">
+          <View style={styles.sheetHead}>
+            <Text style={styles.name}>Reunião por vídeo</Text>
+            <Pressable testID="legal-meet-close" onPress={() => setOpen(false)} style={styles.close} accessibilityLabel="Fechar"><MaterialCommunityIcons name="close" size={24} color={colors.muted} /></Pressable>
+          </View>
+          {meet?.status === "pago" ? (<>
+            <Text style={styles.t}>Reunião paga. Agora escolha o dia e o horário.</Text>
+            <PrimaryButton testID="legal-meet-schedule" title="Escolher horário" onPress={() => { setOpen(false); router.push("/help"); }} />
+          </>) : meet?.status === "aguardando_pagamento" ? (<>
+            <Text style={styles.t}>Aguardando o pagamento ({brl(meet.total_charged || meet.price)}).</Text>
+            {meet.invoice_url ? <PrimaryButton testID="legal-meet-pay" title="Abrir pagamento" onPress={() => Linking.openURL(meet.invoice_url)} /> : null}
+            <PrimaryButton testID="legal-meet-change" title="Trocar forma de pagamento" variant="outline" loading={busy === 0} onPress={cancel} />
+          </>) : (<>
+            <Text style={styles.small}>Custa <Text style={{ fontWeight: "800", color: colors.onSurface }}>R$ 150,00</Text> e é agendada depois do pagamento. No cartão em 2x ou 3x, a taxa do parcelamento é sua e vem na cobrança do Asaas. Se o advogado julgar necessário, ele pode pedir uma reunião gratuita.</Text>
+            {opts.map((o) => (
+              <Pressable key={o.n} testID={`legal-meet-opt-${o.n}`} disabled={busy !== null} onPress={() => buy(o.n)} style={styles.opt}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.optT}>{o.n === 1 ? "À vista — PIX ou cartão" : `Cartão em ${o.n}x de ${brl(o.installment)}`}</Text>
+                  <Text style={styles.small}>{o.n === 1 ? `Total ${brl(o.total)}` : `Total ${brl(o.total)} (taxa ${brl(o.interest)})`}</Text>
+                </View>
+                <MaterialCommunityIcons name={busy === o.n ? "loading" : "chevron-right"} size={24} color={colors.brandPrimary} />
+              </Pressable>
+            ))}
+          </>)}
+          {err ? <Text style={styles.err} testID="legal-meet-error">{err}</Text> : null}
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -127,7 +130,14 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
   lawyer: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginHorizontal: spacing.sm, marginTop: spacing.sm, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },
   name: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
-  close: { position: "absolute", top: 4, right: 4, width: 44, height: 44, alignItems: "center", justifyContent: "center", zIndex: 1 },
+  lname: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
+  chip: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.surface },
+  chipT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary },
+  prop: { marginHorizontal: spacing.sm, marginTop: spacing.xs, gap: spacing.xs },
+  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)" },
+  sheet: { backgroundColor: colors.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: spacing.md, gap: spacing.sm },
+  sheetHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  close: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   row: { flexDirection: "row", gap: spacing.sm },
   slot: { minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   meet: { margin: spacing.sm, padding: spacing.sm, gap: spacing.xs, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary },

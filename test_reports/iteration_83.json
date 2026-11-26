@@ -1,0 +1,47 @@
+{
+  "summary": "Iteration 83 tested the backend and the frontend at 390x844 and 375x667. Backend: 14/14 new pytest tests pass. GET /auth/profiles returns the right list for every role: admin gets Equipe(''), user, doctor:dr_c51d8b2a49 and lawyer:lw_carlos_mendes; doctor and lawyer each get their own profile plus Usuário; a normal client gets []; no token gives 401. X-Act-As also works: admin+'user' and doctor/lawyer+'user' return role user with real_role set; admin+lawyer:/doctor: returns the target account and /lawyer/clients and /doctor/orders return 200; a client or doctor sending lawyer:x is ignored; a missing id, foo:bar or 'lawyer:' returns 409 perfil_sem_acesso. Quiz: the fast model (claude-haiku-5-5, no fallback seen in the logs) answers each question in 2.5-5.7 s through the API and 1.4-4.6 s in the UI. The JSON is valid (pergunta/foto/resultado) and the result is aposentadoria_idade. The final result step takes about 19 s, because it calls haiku and then sonnet. The AI petition, generated as admin acting as the lawyer, took 45 s and has no notes before or after the text. Frontend: admin login opens /choose-profile with 4 options. Equipe goes to /admin, Médico to /doctor, Advogado to /lawyer. Trocar perfil (admin-switch-profile, switch-profile) goes back to the chooser. Logging out from the chooser and logging in again shows the chooser again. The lawyer sees Advogado and Usuário; Usuário goes to /(tabs), and the profile tab has switch-profile. A normal client never sees the chooser and has no switch-profile. Two bugs: (1) admin and doctor accounts choosing 'Usuário' land on /complete-phone, not /(tabs). (2) Staff who log in with Google get a session token, so they are stuck on an empty chooser. Iteration 82 regression: /messages and /lawyers now redirect to /juridico (fixed). On /juridico the name 'Dr. Carlos Mendes' and the OAB 'OAB/RJ 234.567' show in full. The laudo-buy title fits on 1 line. The lawyer-chat message hides after 5 s (code review only). No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/auth/profiles + get_user (X-Act-As)", "issue": "auth_profiles only decodes a JWT. Google login (/auth/session) returns an Emergent session_token, so /auth/profiles returns 401 invalid_token. I checked this with a temporary session for medico. The session branch of get_user (server.py:408-420) never calls _act_as, so X-Act-As 'user' is ignored there (me.role stays doctor). A staff member who logs in with Google is sent to /choose-profile, which shows no profiles, only 'Sair da conta', and cannot get in.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/ai/quiz/{id}/answer", "issue": "When haiku returns tipo=resultado, the answer is generated again with the main model, so the final step takes about 19 s; questions take about 2-5 s. Add a 'Preparando seu resultado…' state, or reuse the haiku result when it is valid."},
+      {"endpoint": "GET /api/auth/profiles", "issue": "It skips the checks get_user does: revoked_tokens, password_reset_at and deletion_requested_at. A token that was logged out can still list profiles."},
+      {"endpoint": "X-Act-As doctor:<id>", "issue": "An admin acting as a doctor can accept the CFM telemedicine term (/doctor/terms) and do signed laudo actions as that doctor. Nothing is logged with acting_admin_id. Consider blocking term or signature endpoints when real_role is admin, or audit them."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "_layout.tsx redirect when staff choose 'Usuário'", "issue": "When admin (equipe@inssfacil.com, no phone) or doctor (medico@aposentei.com, no phone) choose profile-user, they are sent to /complete-phone, not /(tabs). _layout.tsx:83 checks profileOk(user) because the acting role is 'user', and that screen has no Trocar perfil. The lawyer has phone 00000000000, so it works for the lawyer. Fix: skip the complete-phone check when user.real_role is admin, doctor or lawyer.", "testID": "profile-user", "priority": "HIGH"},
+      {"component": "choose-profile.tsx empty or error state", "issue": "If /auth/profiles fails, the .catch sets rows to [] and the screen shows only the title and 'Sair da conta', with no error and no fallback such as 'Entrar no meu painel'.", "testID": "choose-profile", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "SSE stream while acting as another profile", "issue": "src/utils/stream.ts does not send actHeaders(), so the AskBox, CNIS and result streams go out without X-Act-As. The user_id is the same when acting as 'user', so the impact is low, but it is inconsistent.", "affected_testIDs": []}
+    ],
+    "design_issues": [
+      {"screen": "/lawyer and /doctor", "issues": ["switch-profile is at the very bottom of a long list, under all the client cards, so it is hard to find. Consider putting it in the header, as on the admin screen.", "On the client home, the lawyer acting as Usuário sees the greeting 'Olá, Dr.' because the first word of the name is used."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration83_act_as_profiles_quiz_fast.py", "/app/backend/tests/ui_setup_iter83.py", "/app/test_reports/pytest/pytest_iter83.xml"],
+  "action_items": [
+    "HIGH: In _layout.tsx:83, do not send to /complete-phone when user.real_role is admin, doctor or lawyer, so profile-user always opens /(tabs) (it fails today for equipe@inssfacil.com and medico@aposentei.com).",
+    "HIGH: Support session-token (Google) logins in auth_profiles: reuse the get_user logic, without act-as. Also apply _act_as in the user_sessions branch of get_user (server.py ~line 420).",
+    "MEDIUM: choose-profile: when the list is empty or there is an error, show an error message and a retry button, or fall back to the account's own home.",
+    "LOW: Add actHeaders() to src/utils/stream.ts.",
+    "LOW: Quiz final step takes about 19 s (haiku then sonnet). Show a loading message or skip the second call.",
+    "LOW: Check revoked or reset tokens in /auth/profiles. Audit or limit doctor term and signature actions when an admin is acting as the doctor."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 9957 lines; it should be split into modules.",
+    "_act_as is correctly restricted: only the 'user' profile for doctor or lawyer, and the doctor:/lawyer: targets only for admin, checked against users.role.",
+    "LEGAL_PETITION_SYSTEM only asks the model not to add notes; there is no post-processing to strip them. The output was clean in this run."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration83_act_as_profiles_quiz_fast.py", "/app/backend/tests/ui_setup_iter83.py"],
+  "success_rate": {"backend": "100% (14/14 pytest) - 1 HIGH code-level bug for Google session tokens found by manual probe", "frontend": "~85% (admin/lawyer/client profile flows OK; admin/doctor 'Usuário' goes to /complete-phone)"},
+  "seed_data_creation": "Temporary TEST83 client with a legal plan (user_7c2bdea5fe5d plus adhesion adh_TEST83_53a236) and a temporary session TEST83_sess_doctor_probe, both deleted by id. The quizzes created for teste@inssfacil.com were deleted by quiz_id. No meetings were created.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Doctor id with access: dr_c51d8b2a49. Lawyer: lw_carlos_mendes. Run pytest with -n 0 (pytest.ini adds xdist). The login response key is session_token. With Expo's stack, hidden screens keep duplicate testIDs (switch-profile), so use ':visible' selectors. /juridico needs an adhesion with with_lawyer True; use ui_setup_iter83.py create/delete. New users get the 'Antes de começar' PrivateAppAck modal (private-ack-check, private-ack-confirm).",
+  "rca_of_issue": "(1) The complete-phone redirect: _layout.tsx:83 only excludes staff by user.role. When acting as 'user', role is 'user', so profileOk runs, and the admin and doctor accounts have no phone. (2) The Google lock-out: auth_profiles calls jwt.decode directly, and get_user's user_sessions fallback returns the user without calling _act_as."
+}

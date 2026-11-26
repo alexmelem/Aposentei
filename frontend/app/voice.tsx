@@ -96,7 +96,7 @@ export default function Voice() {
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
           {!result && (
             <>
-              <Text style={styles.lead}>Toque no botão verde e conte o que está acontecendo. Ex: “Tenho problema na coluna e não consigo trabalhar”.</Text>
+              <Text style={styles.lead}>Toque no botão azul e conte o que está acontecendo. Ex: “Tenho problema na coluna e não consigo trabalhar”.</Text>
               <View style={styles.micWrap}>
                 {phase === "thinking" ? (
                   <View style={styles.thinking} testID="voice-thinking"><ActivityIndicator size="large" color={colors.brandPrimary} /><Text style={styles.thinkingText}>Entendendo o seu caso...</Text></View>

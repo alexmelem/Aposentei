@@ -1,0 +1,44 @@
+{
+  "summary": "Frontend retest of iteration 80 fixes at 375x667 and 390x844, plus a small backend check of GET /api/adhesion. Fixed and verified: (1) /juridico chat list is 259px at 375x667 and 436px at 390x844. medchat-input and medchat-send are fully visible (bottom 655 of 667). The lawyer card is 1 line (60px) with the legal-meet-open chip 'Reunião por vídeo'. The meeting bottom sheet (legal-meet-card, opt-1/2/3, close) opens and closes and fits the screen. The banner is limited to 3 lines. Attach row is in 1 row: Áudio, camera icon, gallery icon, PDF. Text send works. (2) The document message shows '📎 Documento enviado' and the file name only once in the chip. This was checked with a DB-inserted message that has the same shape as the server, so no Drive upload was made. (3) Documents: all 18 doc-kind chips fit inside 16..359, long labels wrap to 2 lines, scrollWidth is 375. (4) Lawyer chat: the 4 chips are visible with no horizontal scroll (2x2 at 390, 4 rows at 375). (5) Petition: the AI draft was generated in about 33s (7.9k chars, [preencher] warning shown). petition-msg-bottom shows 16px under petition-save. Save was NOT clicked, to avoid writing to Drive. (6) /lawyers/{id} and /chat/{id} redirect to /juridico. (7) The profile e-mail is on 1 line with ellipsis. Voice says 'botão azul'. AiNotice has no border or background. (8) GET /api/adhesion returns 200 for a legacy doc without adhesion_id/with_lawyer/installments/accepted (2/2). (9) Overlap sweep found no real overlaps and no horizontal page overflow on 16 client screens and on all 15 admin tabs. The only OBSCURED hits were elements scrolled under sticky headers, plus the known ppp-special-yes/no under the tab bar at the initial scroll. New problems: the /messages deep link goes to Início, not /juridico. The lawyer chat list goes to 0px at 375x667 when 'Reunião grátis' is open and to 34px when 'Pedir documento' is open. Long 'Pedir documento' chips are cut off on the right. The lawyer name in the client card is cut to 'Dr. Car…'. 'Provimento 205/2021' is cut off by the 3-line banner limit.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/adhesion (_adh_out)", "issue": "For a legacy doc without installments, installment_value is calculated with n=12 (1200/12=100), but the response returns installments=1 (model default). The values do not match. Use the same default for both: d.setdefault('installments', n)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/lawyer/chat/[id].tsx", "issue": "At 375x667 the 4 action chips take 4 rows (208px) because 165+185 > 343. medchat-list is only 140px when closed, 34px with 'Pedir documento' open, and 0px with 'Reunião grátis' open (send bottom 665, at the screen edge). The lawyer cannot see the conversation while choosing slots or document requests. Fix: use shorter chip labels or icon-over-label in 4 columns so the chips fit 2 per row at 375. Also put the slots and ready-message lists in a Modal/bottom sheet, as was done for the client.", "testID": "medchat-list, lawyer-free-meeting, lawyer-ready-toggle", "priority": "MEDIUM"},
+      {"component": "app/lawyer/chat/[id].tsx READY_MSGS chips", "issue": "lawyer-ready-2 'Carteira de trabalho (todas as páginas com registro)' runs past the right edge and the text is cut, with no right border. styles.slot has minWidth:0 but no maxWidth/flexShrink, and slotT does not wrap. Add maxWidth:'100%' to the Pressable and flexShrink:1 to the Text.", "testID": "lawyer-ready-2", "priority": "MEDIUM"},
+      {"component": "app/(tabs)/messages.tsx redirect", "issue": "Opening /messages (deep link or pushState) ends on Início '/' instead of /juridico. The Redirect inside the hidden tab (href:null) seems to be overridden by the Tabs navigator or the root auth gate. /lawyers also lands on '/'. (tabs)/lawyers.tsx still contains the old lawyer list code (not redirected). No current link points to these routes, so the impact is low.", "testID": "n/a", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/juridico client", "issues": ["At 375 the lawyer name is cut to 'Dr. Car…' and the OAB to 'OAB/RJ 2…' because the meet chip takes 186px. Shorten the chip (icon + 'Reunião') or move the OAB under the name and let the name use 2 lines. At 390 it shows 'Dr. Carl…'.", "The banner numberOfLines=3 cuts the requested 'Provimento 205/2021' text to 'Atendimento conforme o Provimento …' at both 375 and 390. Shorten the text (e.g. 'Texto, áudio ou documentos. Reunião gratuita se o advogado pedir. Prov. 205/2021 OAB.')."]},
+      {"screen": "/lawyer/chat", "issues": ["The chip row starts right at the header divider (y=101) with no top padding. Add paddingTop: spacing.sm to styles.bar."]},
+      {"screen": "/lawyer/petition", "issues": ["The 'Salvar PDF na pasta do cliente' button wraps to 2 lines (76px tall) at 375. Use a shorter title like 'Salvar PDF na pasta'."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration81_adhesion_legacy.py", "/app/test_reports/pytest/pytest_iter81.xml"],
+  "action_items": [
+    "MEDIUM: lawyer chat at 375x667: make the 4 chips fit in 2 rows and move the slot picker and 'Pedir documento' list into a bottom sheet Modal, so medchat-list never goes to 0px",
+    "MEDIUM: lawyer-ready-* chips: add maxWidth:'100%' and flexShrink:1 so long labels wrap instead of being cut",
+    "LOW: /juridico: the lawyer name is truncated ('Dr. Car…') next to the 186px meet chip. Shorten the chip label or stack name/OAB. Shorten the banner so 'Provimento 205/2021' is not cut by numberOfLines=3",
+    "LOW: /messages and /lawyers land on Início instead of /juridico. Make (tabs)/lawyers.tsx a Redirect too, and check that the Redirect works inside the hidden tab (or remove these tab files)",
+    "LOW: _adh_out: set installments to the same default (12) used for installment_value",
+    "LOW: lawyer chat bar needs top padding; the petition save button title wraps to 2 lines"
+  ],
+  "critical_code_review_comments": [
+    "MedChat.tsx load useCallback deps are still missing `base` (stale closure if base changes)",
+    "lawyer/chat: the slot and ready lists are inline in a non-scrolling header above a flex:1 chat. This is the same pattern that caused the client 0px list in iteration 80",
+    "No deprecated Expo packages (expo-audio, expo-image-picker, expo-document-picker in use)"
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration81_adhesion_legacy.py (new)"],
+  "success_rate": {"backend": "100% (2/2 adhesion legacy)", "frontend": "Requested fixes 8/9 verified OK (the /messages redirect lands on Início, not /juridico). 2 new MEDIUM lawyer-chat layout issues"},
+  "seed_data_creation": "ui_setup_iter78.py created user_1c72e9a37e51 (Plano Jurídico + lw_carlos_mendes). A fake document message lm_test81doc was inserted directly in the DB (no Drive upload). Everything was cleaned by user id with ui_setup_iter78.py cleanup. The pytest fixture created a test_it81_* user and deleted it by id. No meetings were created. No Drive writes were made: the petition was not saved and no file was uploaded. The petition draft (LLM) was generated once.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use ui_setup_iter78.py setup/cleanup (it reads EXPO_PUBLIC_BACKEND_URL). /tmp/overlap.js is the elementFromPoint overlap checker. After scroll-to-bottom it gives false positives for items under sticky headers. You can test the document bubble without Drive by inserting a legal_messages doc with doc_id/filename. The petition draft takes ~33s. Proposal-card layout on /juridico (legal-proposal-card) was not retested because it needs a lawyer proposal.",
+  "rca_of_issue": "Lawyer chat 0px list: styles.bar (chips in 4 rows at 375, plus an inline 150px slots ScrollView, the hint text and the propose button) sits above the flex:1 KeyboardAvoidingView. At 375x667 the fixed area is larger than the free height, so flex gives the list 0px. Ready chip cut: Pressable slot without maxWidth inside a flexWrap row, so the text does not wrap. /messages: Redirect inside a hidden Tabs screen. On web, the Tabs navigator resolves to the index tab instead of following the Redirect."
+}

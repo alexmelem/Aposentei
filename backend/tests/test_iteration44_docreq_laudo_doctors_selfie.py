@@ -50,7 +50,7 @@ def _cpf():
 
 def _signup(tag="Doc", benefit=None, worked=False):
     email = f"test_{uuid.uuid4().hex[:8]}@example.com"
-    r = requests.post(f"{BASE}/api/auth/signup", json={"email": email, "password": "teste123", "name": f"TEST_{tag} Silva"}, timeout=30)
+    r = requests.post(f"{BASE}/api/auth/signup", json={"email": email, "password": "teste123", "name": f"TEST_{tag} Silva", "phone": "11987654321"}, timeout=30)
     assert r.status_code == 200, r.text
     d = r.json()
     uid = d["user"]["user_id"]
@@ -224,7 +224,7 @@ class TestDoctorsLaudo:
         assert any(d["doctor_id"] == did and "_id" not in d for d in lst)
         tok, _ = _signup("Off", "auxilio_doenca")
         off = requests.get(f"{BASE}/api/laudo/offer", headers=_h(tok), timeout=30).json()
-        assert off["price"] == 150 and off["doctors"] and off["partners"] == [] and off["disclaimer"]
+        assert off["price"] == 250 and off["doctors"] and off["partners"] == [] and off["disclaimer"]
         # partial PATCH (only active) - documented behavior check
         rp = requests.patch(f"{BASE}/api/admin/doctors/{did}", headers=_h(admin_tok), json={"active": False}, timeout=30)
         print("partial PATCH status:", rp.status_code, rp.text[:200])
@@ -258,7 +258,7 @@ class TestDoctorsLaudo:
         assert r.status_code == 200, r.text
         o = r.json()
         CREATED_ORDERS.append(o["order_id"])
-        assert o["price"] == 150 and o["status"] == "aguardando_pagamento" and o["asaas_payment_id"] and o["invoice_url"]
+        assert o["price"] == 250 and o["status"] == "aguardando_pagamento" and o["asaas_payment_id"] and o["invoice_url"]
         assert requests.post(f"{BASE}/api/laudo/orders", headers=_h(tok), json={"doctor_id": dr["doctor_id"]}, timeout=30).status_code == 409
         slots = [s for day in requests.get(f"{BASE}/api/laudo/orders/{o['order_id']}/slots", headers=_h(tok), timeout=30).json() for s in day["slots"]]  # iteration46: laudo slots come from doctor agenda
         rs0 = requests.post(f"{BASE}/api/laudo/orders/{o['order_id']}/schedule", headers=_h(tok), json={"slot_start": slots[-1]["start"]}, timeout=30)

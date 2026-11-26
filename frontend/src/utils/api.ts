@@ -20,6 +20,23 @@ export async function clearToken() {
   await storage.secureRemove(KEY);
 }
 
+// Troca de perfil (equipe/médico/advogado entrando como usuário; equipe entrando como médico ou advogado).
+// null = ainda não escolheu nesta sessão; "self" = o próprio perfil da conta.
+const ACT_KEY = "aposentei_act_as";
+let memAct: string | null | undefined;
+export async function getActAs(): Promise<string | null> {
+  if (memAct === undefined) memAct = await storage.getItem<string | null>(ACT_KEY, null);
+  return memAct ?? null;
+}
+export async function setActAs(v: string | null) {
+  memAct = v;
+  if (v === null) await storage.removeItem(ACT_KEY); else await storage.setItem(ACT_KEY, v);
+}
+export async function actHeaders(): Promise<Record<string, string>> {
+  const a = await getActAs();
+  return a && a !== "self" ? { "X-Act-As": a } : {};
+}
+
 /** Versão web publicada pelo servidor em /api/web (site): usa o mesmo endereço do site para a API. */
 export const WEB_BASE = typeof window !== "undefined" && window.location?.pathname?.startsWith("/api/web") ? "/api/web" : "";
 export const API_URL = (WEB_BASE ? window.location.origin : (process.env.EXPO_PUBLIC_BACKEND_URL || "")).replace(/\/+$/, "");
@@ -35,6 +52,7 @@ export async function api<T = any>(path: string, opts: RequestInit = {}): Promis
   const token = await getToken();
   const headers: Record<string, string> = { "Content-Type": "application/json", ...(opts.headers as any) };
   if (token) headers.Authorization = `Bearer ${token}`;
+  Object.assign(headers, await actHeaders());
   const res = await fetch(`${API_URL}/api${path}`, { ...opts, headers });
   const text = await res.text();
   let data: any = null;

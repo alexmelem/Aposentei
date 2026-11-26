@@ -259,6 +259,7 @@ export default function AdminHome() {
           <Text style={styles.title}>Painel da equipe</Text>
           <Text style={styles.sub}>{user?.email}</Text>
         </View>
+        <Pressable testID="admin-switch-profile" onPress={() => router.push("/choose-profile" as any)} style={styles.iconBtn} accessibilityLabel="Trocar perfil"><MaterialCommunityIcons name="account-switch" size={26} color={colors.brandPrimary} /></Pressable>
         <Pressable testID="admin-logout" onPress={signOut} style={styles.iconBtn}><MaterialCommunityIcons name="logout" size={26} color={colors.error} /></Pressable>
       </View>
       <View style={styles.tabsRow}>

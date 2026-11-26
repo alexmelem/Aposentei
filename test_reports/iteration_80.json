@@ -1,0 +1,57 @@
+{
+  "summary": "Backend: new test file test_iteration80_legal_docs_folder_petition.py 18/18 PASS (client chat upload image/PDF, type/size validation 400/413, doc in GET /documents with legal_chat true, msg with doc_id, lawyer file link opens PDF, lawyer upload 403 so_cliente, no-terms 403, folder-link lawyer/admin OK & client 403, folder HTML lists all docs + file download, invalid token 404, petition-draft 403 for client/admin, AI draft cites the conversation fact (pedreiro/andaime) and the uploaded docs, petition save <200 chars 422, saved PDF legal_internal true, hidden from client /documents, URL opens PDF, appears in lawyer folder). Regression 75-78: 58/59 pass; test_iteration78::test_sla fails only in combined run (RuntimeError event loop) and passes alone (7/7) -> test isolation flake, not app bug. Frontend (375x667 + 390x844): client /juridico shows Áudio/Foto/Galeria/PDF, PDF and gallery uploads via web file chooser create file bubbles; text send works; uploaded file shows in Documentos; lawyer /lawyer/chat chips present, Pasta do cliente opens HTML folder listing the uploaded doc, Petição com IA opens /lawyer/petition, draft generated (9.9k chars, [preencher] warning shown), save shows 'Petição salva em PDF na pasta do cliente e no Google Drive.' Layout sweep: client home/analises/analysis/documents/plans/laudo/medico/profile/appointments/voice, lawyer list/finance/chat/petition, doctor index/finance, admin all 6 groups x 16 tabs. Main problems: /juridico chat list collapses to 0 px at 375x667 (messages invisible, input/send cut off), Documentos type chips overflow the screen, lawyer chips 'Pasta do cliente'/'Petição com IA' hidden off-screen, several outdated texts.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/register-push", "issue": "Returns 500 in logs (EMERGENT_PUSH_KEY missing/invalid -> push trigger 401). Should fail gracefully (200/204 with warning), not 500."},
+      {"endpoint": "email send", "issue": "Emails to @aposentei.com rejected (undeliverable_recipient) -> lawyer/doctor test accounts never get e-mail notices in preview."},
+      {"endpoint": "GET /api/adhesion", "issue": "500 ValidationError AdhesionOut (installments/accepted missing) when an adhesion doc lacks these fields (seen at 22:33 from older test data). Make the fields default or tolerant."},
+      {"endpoint": "POST /api/legal-chat/{key}/files + POST /api/lawyer/clients/{id}/petition", "issue": "Write to the REAL Google Drive folder (_drive_save_document / _drive_save). Test files (TEST client PDFs/petitions) remain in Drive after DB cleanup."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/juridico.tsx + MedChat", "issue": "At 375x667 medchat-list height = 0: the fixed area above the chat (lawyer card + free-meeting text + 'Quero uma reunião por vídeo' card) + MedChat banner (130px) + 2 rows of attach buttons + input exceeds the screen. The client sees NO messages and medchat-input/medchat-send go below the fold (bottom 684 > 667). At 390x844 with the meeting options open (legal-meet-open) the list is only 97px. With the keyboard open on a phone it will be 0 on any size.", "testID": "medchat-list", "priority": "HIGH"},
+      {"component": "app/documents.tsx doc-kind chips", "issue": "Long chip labels do not wrap: doc-kind-certidao_nascimento (493px), doc-kind-contrato_trabalho (442px), doc-kind-guia_inss (407px) are wider than the 343px container. The text gets cut ('Contrato de trabalho (prefeitura, órgão pú…') and the content shifts sideways, so the 16px left padding is lost. Add flexShrink:1/maxWidth:'100%' to the chip and its Text.", "testID": "doc-kind-*", "priority": "HIGH"},
+      {"component": "app/lawyer/chat/[id].tsx chips", "issue": "In the horizontal chip ScrollView, lawyer-folder (x=381) and lawyer-petition (x=565) start off-screen at 375 and 390, with no scroll indicator. The new features 'Pasta do cliente' and 'Petição com IA' are hard to find. Use a 2x2 grid or wrapped row.", "testID": "lawyer-folder, lawyer-petition", "priority": "MEDIUM"},
+      {"component": "app/lawyer/petition/[id].tsx", "issue": "After the save, the result message (petition-msg) shows at the top, but the lawyer is scrolled down at the bottom button, so the feedback is not seen. Show it near petition-save or scroll to the top.", "testID": "petition-msg", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/juridico (client chat)", "issues": ["4 attach buttons wrap to 2 rows at 375 (PDF alone on the 2nd row). Use a single row of icon+short label or a single 'Anexar' button", "130px info banner of 4 lines repeated on every visit adds visual pollution. Shorten it to 1 line or make it dismissible", "Outlined button inside outlined card (legal-meet-open) = double border", "File message repeats the filename twice ('📎 Enviou um documento: t80.pdf' + file chip 't80.pdf')"]},
+      {"screen": "Texts outdated for new functions", "issues": ["MedChat legal banner (client): 'Fale com o seu advogado por texto ou áudio' does not mention sending documents (foto/PDF)", "System message on lawyer assignment: 'mande a sua mensagem por texto ou áudio' does not mention documents", "voice.tsx:99 'Toque no botão verde' but the mic button is BLUE", "Legacy screens still routable: app/lawyers/[id].tsx ('Primeira conversa é grátis', rating, 'Mandar mensagem' -> /chat/{lawyer_id}), (tabs)/messages.tsx ('messages-go-lawyers' -> choose lawyers), (tabs)/lawyers.tsx. These are from the old 'choose a lawyer' marketplace and contradict 'a equipe designa o advogado'. Remove them or redirect to /juridico"]},
+      {"screen": "Visual pollution (Documentos, Minha análise, PPP e CNIS)", "issues": ["The same AI-disclosure box + 'Análise prévia' box + 'documentos são sua responsabilidade' box are stacked at the top of each screen, which pushes the main action below the fold on 375x667. Consider one compact line with 'Saiba mais'"]},
+      {"screen": "Perfil", "issues": ["Long e-mail breaks mid-word ('…@example.co' / 'm'). Use numberOfLines/ellipsize or a smaller font"]},
+      {"screen": "Admin", "issues": ["'Enviar mensagem no WhatsApp' text touches the button edges at 375", "'Repasses aos advogados (PIX)' button: the icon touches the left edge and the 2-line text has tight vertical padding"]},
+      {"screen": "/analises (PPP)", "issues": ["ppp-special-yes/no can sit under the bottom tab bar at the initial position (scrollable, bottom padding OK at the end)"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration80_legal_docs_folder_petition.py", "/app/test_reports/pytest/pytest_iter80.xml", "/app/test_reports/pytest/pytest_iter80_regression.xml"],
+  "action_items": [
+    "HIGH: Fix /juridico layout so that the chat list always has room on 375x667. Put the lawyer card/meeting card inside the chat scroll (or collapse them into one compact row with a 'Reunião' chip), shorten the MedChat banner and put the attach buttons in one row. Re-check with the keyboard open and with legal-meet-open expanded",
+    "HIGH: documents.tsx doc-kind chips: allow the text to wrap (flexShrink:1, maxWidth:'100%') so that long labels do not overflow on 375px",
+    "MEDIUM: lawyer chat: show the 4 actions without horizontal scroll (wrap/grid) so that 'Pasta do cliente' and 'Petição com IA' are visible",
+    "MEDIUM: Update texts: legal banner + assignment system message should mention 'envie documentos (foto ou PDF)'; voice.tsx 'botão verde' -> 'botão azul' (or 'botão do microfone'); remove or redirect the legacy app/lawyers/[id].tsx, (tabs)/lawyers.tsx, (tabs)/messages.tsx, app/chat/[id].tsx",
+    "LOW: petition screen: show the save feedback near the save button; profile e-mail wrapping; admin WhatsApp/Repasses button padding",
+    "LOW: register-push should not return 500 when EMERGENT_PUSH_KEY is invalid; make AdhesionOut fields tolerant",
+    "INFO: 6 leftover TEST78* users from earlier iterations are still in the DB (visible in the lawyer 'Meus clientes' list and in admin Chats jurídicos). They were not created by this run, so they were not deleted. Earlier runs should clean them up by id",
+    "Flaky: test_iteration78::test_sla fails with a RuntimeError (event loop) when run together with 75-77, and passes alone. Isolate its asyncio loop/motor client"
+  ],
+  "critical_code_review_comments": [
+    "server.py is 9840 lines (>700). It should be split into modules (legal, doctor, admin, payments)",
+    "MedChat.tsx load useCallback deps are missing `base` (stale closure if base changes)",
+    "legal_chat_file_link has no role check beyond _legal_ctx. That is OK for the client's own files, but it reuses exam_links/doctor/exam-file (10 min) for the lawyer and the client. Fine, but the naming is confusing",
+    "legal_folder_page lists docs without the 'legal_internal' filter (intended: lawyer sees the petition). The link is a bearer token valid for 24h with no auth, so whoever gets the link sees all client documents. Consider binding it to the session or shortening the TTL",
+    "lawyer chat folder(): Linking.openURL after await may be blocked by popup blockers on mobile web Safari",
+    "No deprecated Expo packages found (expo-audio, expo-image-picker, expo-document-picker in use)"
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration80_legal_docs_folder_petition.py (new)"],
+  "success_rate": {"backend": "100% new (18/18); regression 58/59 (1 isolation flake)", "frontend": "functional flows 100%; layout: 2 HIGH + 1 MEDIUM issues"},
+  "seed_data_creation": "pytest fixture creates test_it80_* client (Plano Jurídico + lw_carlos_mendes) and deletes it by user_id in teardown. UI used ui_setup_iter78.py (user_5306b1440b6b), cleaned up + its legal_folder_links/drive_analyses removed. Drive files from uploads and the petition remain in Google Drive.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "flaky_tests": ["tests/test_iteration78_legal_proposal_sla.py::test_sla (fails 1/2 when combined with 75-77, passes alone)"],
+  "context_for_next_testing_agent": "Client chat send endpoint is POST /api/legal-chat/me/messages. Web file chooser works for medchat-pdf/medchat-gallery via page.expect_file_chooser. Lawyer folder opens a popup (context.expect_page). The petition draft takes ~30-60s. Use /tmp/overlap.js-style elementFromPoint check for overlap. Server clock is Nov 2026.",
+  "rca_of_issue": "/juridico: the screen stacks non-scrolling blocks (legal-lawyer-card, free-meeting text, legal-meet-card, MedChat banner, attach bar 2 rows, input) above/below a flex:1 ScrollView. Their total height is about 700px, more than the 667px viewport, so flex gives the list 0px and the bar overflows. Repro: 375x667, client with lawyer -> /juridico -> medchat-list bbox height 0. Mitigation: move the header cards into the scroll content or collapse them, and compact the banner and attach row. Documents chips: the chip Pressable has no flexShrink and the Text does not wrap inside the flexWrap row, so long labels exceed the container width."
+}

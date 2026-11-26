@@ -1,3 +1,4 @@
+import { SwitchProfile } from "@/src/components/SwitchProfile";
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -44,6 +45,7 @@ export default function LawyerHome() {
               onPress={() => router.push(`/lawyer/chat/${c.user_id}` as any)} icon={<MaterialCommunityIcons name="chat-processing" size={24} color={colors.onBrandPrimary} />} />
           </View>
         ))}
+        <SwitchProfile />
         <PrimaryButton testID="lawyer-logout" title="Sair" variant="outline" onPress={signOut} />
       </ScrollView>
     </View>

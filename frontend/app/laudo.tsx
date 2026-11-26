@@ -11,7 +11,9 @@ import { track } from "@/src/utils/analytics";
 
 type Doctor = { doctor_id: string; name: string; crm: string; specialty?: string; clinic?: string; city?: string };
 type Order = { order_id: string; doctor_name: string; status: string; invoice_url?: string; scheduled_at?: string | null; meet_url?: string | null; google_event_id?: string | null; can_change?: boolean; change_deadline?: string; refund_allowed?: boolean; exam_requests?: { request_id: string; text: string }[] };
-type Offer = { doctors: Doctor[]; price: number; partners: { name: string; url: string }[]; disclaimer: string; partner_disclaimer: string; doctor_disclaimer: string; has_laudo: boolean; orders: Order[] };
+type Opt = { n: number; total: number; installment: number; interest: number };
+const brl = (v: number) => `R$ ${Number(v || 0).toFixed(2).replace(".", ",")}`;
+type Offer = { doctors: Doctor[]; price: number; options?: Opt[]; partners: { name: string; url: string }[]; disclaimer: string; partner_disclaimer: string; doctor_disclaimer: string; has_laudo: boolean; orders: Order[] };
 type Slot = { start: string; label: string };
 
 const STATUS: Record<string, string> = {
@@ -19,7 +21,7 @@ const STATUS: Record<string, string> = {
   laudo_enviado: "Laudo enviado", laudo_assinando: "O médico está assinando o seu laudo", medico_pago: "Concluído", reembolsado: "Cancelada — valor devolvido",
 };
 
-/** Laudo médico: enviar o laudo, ou conseguir um (médico cadastrado por R$ 150,00, ou parceiros indicados). */
+/** Laudo médico: enviar o laudo, ou conseguir um (médico cadastrado por R$ 250,00 em até 5x, ou parceiros indicados). */
 export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -31,6 +33,7 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
   const [mode, setMode] = useState<null | "change" | "cancel" | "refund">(null);
   const [info, setInfo] = useState<string | null>(null);
   const [aware, setAware] = useState<string | null>(null);
+  const [nInst, setNInst] = useState(1);
 
   const load = useCallback(async () => {
     try {
@@ -46,7 +49,7 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
   const buy = async (doctor_id: string) => {
     setBusy(true); setErr(null);
     try {
-      const o = await api<Order>("/laudo/orders", { method: "POST", body: JSON.stringify({ doctor_id }) });
+      const o = await api<Order>("/laudo/orders", { method: "POST", body: JSON.stringify({ doctor_id, installments: nInst }) });
       track("buy_medical_consult", {});
       if (o.invoice_url) Linking.openURL(o.invoice_url);
       await load();
@@ -88,7 +91,7 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
             {err ? <Text style={styles.err} testID="laudo-error">{err}</Text> : null}
             <View style={styles.tutorial} testID="laudo-tutorial">
               <Text style={styles.h2}>Como funciona o laudo médico pelo app</Text>
-              {["Escolha o médico e pague a consulta (R$ 150,00).", "O chat com o médico abre na hora. A consulta é por texto ou áudio, sem vídeo.",
+              {["Escolha o médico e pague a consulta (R$ 250,00, à vista ou no cartão em até 5x).", "O chat com o médico abre na hora. A consulta é por texto ou áudio, sem vídeo.",
                 "Conte o que sente e mande fotos, exames, laudos e receitas que você já tem.", "O médico responde em até 2 dias úteis e pode pedir mais exames.",
                 "Ele emite o laudo assinado com certificado digital. O laudo chega em Meus documentos e vai para o seu pedido no INSS."].map((t, i) => (
                 <View key={i} style={styles.step}>
@@ -132,7 +135,7 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
                     <PrimaryButton testID="laudo-exam-send" title="Enviar exames pelo chat" variant="secondary" onPress={() => router.push(`/consulta/${open.order_id}` as any)} />
                   </View>
                 ) : null}
-                {open.status === "aguardando_pagamento" && open.invoice_url ? <PrimaryButton testID="laudo-pay" title="Pagar R$ 150,00" onPress={() => Linking.openURL(open.invoice_url!)} /> : null}
+                {open.status === "aguardando_pagamento" && open.invoice_url ? <PrimaryButton testID="laudo-pay" title={`Pagar ${brl((open as any).total_charged || open.price || 250)}`} onPress={() => Linking.openURL(open.invoice_url!)} /> : null}
                 {open.status === "pago" && !slots.length ? <Text style={styles.t} testID="laudo-no-slots">O médico ainda não abriu horários. Nossa equipe vai avisar você assim que houver datas.</Text> : null}
                 {open.status === "pago" && slots.length ? slotList(open.order_id) : null}
                 {open.status === "pago" && open.refund_allowed ? (mode === "refund" ? (
@@ -173,7 +176,7 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
             <Text style={styles.h2}>Não tem laudo?</Text>
             {offer.doctors.length ? (
               <>
-                <Text style={styles.t}>Faça uma consulta médica com um profissional parceiro e, se o médico avaliar que é o caso, receba o laudo aqui no app. Valor: <Text style={styles.b}>R$ 150,00</Text>. Depois do pagamento, você escolhe a data da consulta. Troca de horário e cancelamento com devolução do valor só até 2 dias úteis antes da consulta; depois de realizada a consulta, não há devolução.</Text>
+                <Text style={styles.t}>Faça uma consulta médica com um profissional parceiro e, se o médico avaliar que é o caso, receba o laudo aqui no app. Valor: <Text style={styles.b}>{brl(offer?.price || 250)}</Text>, à vista (PIX ou cartão) ou no cartão em até 5x, com a taxa do parcelamento por sua conta, cobrada pelo Asaas. Depois do pagamento, você escolhe a data da consulta. Troca de horário e cancelamento com devolução do valor só até 2 dias úteis antes da consulta; depois de realizada a consulta, não há devolução.</Text>
                 <View style={styles.warn} testID="laudo-doctor-disclaimer"><MaterialCommunityIcons name="alert-circle" size={26} color={colors.warning} /><Text style={styles.warnT}>{offer.doctor_disclaimer}</Text></View>
                 {offer.doctors.map((d) => (
                   <View key={d.doctor_id} style={styles.doctor} testID={`laudo-doctor-${d.doctor_id}`}>
@@ -184,7 +187,18 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
                         <MaterialCommunityIcons name={aware === d.doctor_id ? "checkbox-marked" : "checkbox-blank-outline"} size={30} color={colors.brandPrimary} />
                         <Text style={[styles.t, { flex: 1 }]}>Estou ciente de que a consulta é só para o laudo do INSS, sem tratamento nem receitas.</Text>
                       </Pressable>
-                      <PrimaryButton testID={`laudo-buy-${d.doctor_id}`} title="Contratar consulta médica — R$ 150,00" loading={busy} disabled={aware !== d.doctor_id} onPress={() => buy(d.doctor_id)} />
+                      {aware === d.doctor_id && offer?.options?.length ? (
+                        <View style={styles.opts} testID={`laudo-opts-${d.doctor_id}`}>
+                          <Text style={styles.note}>Como você quer pagar?</Text>
+                          {offer.options.map((o) => (
+                            <Pressable key={o.n} testID={`laudo-opt-${o.n}`} onPress={() => setNInst(o.n)} style={[styles.opt, nInst === o.n && styles.optOn]} accessibilityRole="radio" accessibilityState={{ checked: nInst === o.n }}>
+                              <MaterialCommunityIcons name={nInst === o.n ? "radiobox-marked" : "radiobox-blank"} size={22} color={colors.brandPrimary} />
+                              <Text style={[styles.t, { flex: 1 }]}>{o.n === 1 ? `À vista (PIX ou cartão) — ${brl(o.total)}` : `${o.n}x de ${brl(o.installment)} no cartão — total ${brl(o.total)}`}</Text>
+                            </Pressable>
+                          ))}
+                        </View>
+                      ) : null}
+                      <PrimaryButton testID={`laudo-buy-${d.doctor_id}`} title={nInst > 1 ? `Contratar em ${nInst}x` : `Contratar — ${brl(offer?.price || 250)}`} loading={busy} disabled={aware !== d.doctor_id} onPress={() => buy(d.doctor_id)} />
                     </>) : null}
                   </View>
                 ))}
@@ -208,6 +222,9 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
 }
 
 const styles = StyleSheet.create({
+  opts: { gap: spacing.xs },
+  opt: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 48, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
+  optOn: { borderColor: colors.brandPrimary, borderWidth: 2 },
   tutorial: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 2, borderColor: colors.brandPrimary },
   step: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start" },
   stepN: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },

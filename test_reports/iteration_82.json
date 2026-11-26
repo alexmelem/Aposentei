@@ -1,0 +1,58 @@
+{
+  "summary": "Iteration 82 tested the backend and the frontend at 375x667. The new backend features pass 8/8: the R$250 consultation in up to 5x, and the petition saved as Word. Asaas sandbox was checked directly: 1x is UNDEFINED with value 250. 3x is CREDIT_CARD with installmentCount 3 and the total equal to the option total. Requests with installments 0, 6 or 12 return 400 parcelas_invalidas. The petition .docx starts with PK, is sent with Content-Disposition attachment and has the correct content-type. It is saved with legal_internal true, and the client does not see it. Legal regression (it75, it76, it80, it81) passes 50/50 after one stale test was updated from PDF to docx. Laudo/med regression passes 125/139; the 13 failures are old, stale tests that have nothing to do with the price change. Frontend: /laudo, the lawyer chat (4 buttons in 1 row, both bottom sheets, list at least 250px), 'Salvar em Word' on 1 line, /lawyers/{id} and /chat/{id} redirects, and the 'Provimento 205/2021' banner all pass. Still failing: /messages and /lawyers open Início instead of /juridico. The lawyer name in the /juridico card is still cut to 'Dr. Carlos…' and the OAB line to 'OAB/RJ 2…'. No deprecated Expo packages were found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_laudo_expire_once (server.py:7537-7539)", "issue": "When an unpaid order expires, only DELETE /payments/{asaas_payment_id} is called. For 2x-5x orders this removes only the 1st installment, so the other N-1 Asaas charges stay pending. Use DELETE /installments/{asaas_installment_id} when it is set, as _laudo_cancel already does for refunds."},
+      {"endpoint": "_drive_save / _drive_upload_sync", "issue": "Duplicate Drive client folders: every TEST80 client had 2 folders with the same name. Likely a race when several uploads run at the same time before drive_folder_{mode} is saved on the user."},
+      {"endpoint": "POST /api/lawyer/clients/{id}/petition", "issue": "Cosmetic: the docx bytes are kept in a variable named 'pdf'. Content-Disposition uses the fixed name 'Peticao.docx' instead of the stored filename with the date. drive=true is returned even when the client has no Drive of their own, because the file goes to the app-level Drive."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "(tabs)/messages.tsx and (tabs)/lawyers.tsx redirect", "issue": "/messages and /lawyers (deep link or client-side push) land on '/' (Início), not /juridico. History shows replace('/messages') twice, then replace('/'). /juridico is never reached. The hidden href:null tab screens never run their router.replace. /lawyers/{id} and /chat/{id}, which are outside (tabs), redirect correctly.", "testID": "n/a", "priority": "MEDIUM"},
+      {"component": "/juridico lawyer card", "issue": "legal-lawyer-name now takes 2 lines but is still truncated: 'Dr.' / 'Carlos…' (scrollHeight > clientHeight). legal-legal-oab is cut to 'OAB/RJ 2…'. The 'Reunião por vídeo' chip takes about half of the row at 375px.", "testID": "legal-lawyer-name", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/laudo", "issues": ["At 375px the laudo-buy button title 'Contratar em 5x no cartão' (also 2x-4x) wraps to 2 lines and is left-aligned. Shorten it (e.g. 'Contratar em 5x') or reduce the font size."]},
+      {"screen": "/lawyer/chat/{id}", "issues": ["After a status message is shown (lawyer-meeting-msg, e.g. 'Pedido enviado: …'), medchat-list drops to exactly 250px. A 2-line message ('Horários enviados…') would push it below 250px. Auto-hide the message or show it as a toast."]},
+      {"screen": "/lawyer/petition/{id}", "issues": ["The AI draft starts with meta notes ('Os trechos entre colchetes … o restante deve ser apagado'). These notes are saved into the .docx unless the lawyer deletes them."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration82_laudo250_petition_docx.py",
+    "/app/backend/tests/drive_cleanup_it82.py",
+    "/app/test_reports/pytest/it82_legal_regr.xml",
+    "/app/test_reports/pytest/it82_laudo_regr.xml"
+  ],
+  "action_items": [
+    "MEDIUM: Make /messages and /lawyers redirect to /juridico. Move the redirect screens out of the (tabs) group (app/messages.tsx, app/lawyers/index.tsx) and remove their Tabs.Screen href:null entries, or use <Redirect href='/juridico'/>. The current setTimeout router.replace never runs inside the hidden tab.",
+    "MEDIUM: In _laudo_expire_once, call DELETE /installments/{asaas_installment_id} for installment orders so pending 2nd-5th charges are not left behind. Add asaas_installment_id to the projection.",
+    "LOW: /juridico card: give legal-lawyer-name and legal-lawyer-oab more width. Use an icon-only or shorter meet chip at narrow widths, or put the chip below the name.",
+    "LOW: Shorten the laudo-buy title for 2x-5x so it fits on 1 line at 375px.",
+    "LOW: Lawyer chat: auto-dismiss lawyer-meeting-msg so medchat-list stays at least 250px.",
+    "LOW: Prevent duplicate Drive client folders (lock, or save the folder id before parallel uploads).",
+    "INFO: Old laudo/med tests are stale and fail for reasons not related to this change: it44 (doc requirements, laudo_sem_assinatura), it47 (Google connected in preview; fake_create signature now takes 9 args), it68 (consent flow, consideracoes_curtas, 422 vs 400), it70 (/tmp/test_audio.mp3 fixture missing). Update or retire them."
+  ],
+  "critical_code_review_comments": [
+    "laudo_order_create is correct: options come from the server (_laudo_options), the client cannot change the total, and installments/total_charged/asaas_installment_id are stored. 409 pedido_em_aberto still works.",
+    "_laudo_cancel correctly refunds installment orders through /installments/{id}/refund. Only the expiry path is missing the installments handling.",
+    "laudo.tsx: nInst is shared across doctors and is not reset when the aware checkbox is unchecked. Harmless today because buy is disabled until aware is checked.",
+    "Lawyer chat sheet: if /lawyer/slots returns [], the sheet shows no empty-state text, only the disabled 'Escolha os horários' button."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration82_laudo250_petition_docx.py (new)",
+    "/app/backend/tests/drive_cleanup_it82.py (new: trashes TEST Drive folders by name prefix)",
+    "/app/backend/tests/test_iteration44_docreq_laudo_doctors_selfie.py (price 150->250; signup now sends phone)",
+    "/app/backend/tests/test_iteration80_legal_docs_folder_petition.py (petition check %PDF -> PK for docx)",
+    "/app/backend/tests/test_iteration47_laudo_gcal_demo_email_nfretry.py, test_iteration48_laudo_cancel_refund_fee_reminder.py, test_iteration54_no_laudo_split_window.py (signup now sends phone)"
+  ],
+  "success_rate": {"backend": "100% of new features (8/8); legal regression 50/50; laudo/med regression 125/139 (13 stale, 1 skipped)", "frontend": "about 80% (7/9 checks pass; /messages and /lawyers redirects and the lawyer name truncation fail)"},
+  "seed_data_creation": "TEST_ users only (test_it82_*, test_ui78_263379, plus TEST80/75/76/81 users from the regression suites), all removed by id. 3 Asaas sandbox charges were created (1x, 3x, and 2x from the UI) and deleted through the Asaas API. Real Drive writes: the petition was saved to the app-level Google Drive under TEST client folders (the test client had no Drive of its own, but drive=true). Those folders were trashed with drive_cleanup_it82.py. Note: the 'TEST80' cleanup also trashed 4 leftover TEST80* client folders from earlier test runs (8 folders, all TEST-prefixed). Object-storage blobs of the TEST docx files were not removed. No meetings or Calendar events were created by my tests.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the backend with: export EXPO_PUBLIC_BACKEND_URL=<frontend/.env value>; pytest -n0 tests/test_iteration82_laudo250_petition_docx.py. It reads the Asaas key from the server:app process env (it is not in .env), checks Asaas sandbox directly and cleans up. After any petition save, run `python tests/drive_cleanup_it82.py '<client name prefix>'`, because petitions go to the app-level Drive. UI setup: tests/ui_setup_iter78.py setup|cleanup. Wait about 1s after opening lawyer sheets before tapping, because the slide animation makes Playwright report 'outside of viewport'. The petition AI draft takes about 30-40s.",
+  "rca_of_issue": "/messages and /lawyers: the root Stack sends the route into the (tabs) navigator, but the href:null tab screens never run their useEffect replace; history ends with replace('/'), so the Tabs navigator falls back to its initial route. Fix by moving the redirect routes outside (tabs). Expiry leak: _laudo_expire_once projects and deletes only asaas_payment_id."
+}

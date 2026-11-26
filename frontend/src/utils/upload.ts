@@ -47,6 +47,8 @@ export async function toFormDataPart(file: LocalFile): Promise<Blob> {
   return file.mimeType && file.mimeType !== blob.type ? new Blob([blob], { type: file.mimeType }) : blob;
 }
 
+import { actHeaders } from "@/src/utils/api";
+
 export async function uploadForm(url: string, opts: UploadOptions): Promise<Response> {
   const form = new FormData();
   for (const [k, v] of Object.entries(opts.fields ?? {})) form.append(k, v);
@@ -56,7 +58,7 @@ export async function uploadForm(url: string, opts: UploadOptions): Promise<Resp
   const init = {
     method: opts.method ?? "POST",
     body: form,
-    headers: opts.headers, // the runtime adds the multipart boundary
+    headers: { ...(opts.headers as any), ...(await actHeaders()) }, // the runtime adds the multipart boundary
     signal: opts.signal,
   };
   // Branch the call, not the function reference: the two fetches have different RequestInit types.

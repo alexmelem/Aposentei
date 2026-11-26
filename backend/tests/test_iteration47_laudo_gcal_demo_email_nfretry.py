@@ -46,7 +46,7 @@ def _login(c):
 
 def _signup():
     em = f"test_{uuid.uuid4().hex[:8]}@example.com"
-    r = requests.post(f"{BASE}/api/auth/signup", json={"email": em, "password": "TEST_pass123", "name": "TEST_Laudo Cliente"}, timeout=30)
+    r = requests.post(f"{BASE}/api/auth/signup", json={"email": em, "password": "TEST_pass123", "name": "TEST_Laudo Cliente", "phone": "11987654321"}, timeout=30)
     assert r.status_code == 200, r.text
     j = r.json()
     CREATED_USERS.append(j["user"]["user_id"])

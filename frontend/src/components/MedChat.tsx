@@ -88,11 +88,11 @@ export function MedChat({ orderId, onData, reloadKey = 0, base = "/med-chat", ki
     if (!ok && perm.canAskAgain) ok = (camera ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync()).granted;
     if (!ok) { setErr(camera ? "Para tirar a foto, libere a câmera nos Ajustes do celular." : "Para escolher a foto, libere as fotos nos Ajustes do celular."); return; }
     const r = camera ? await ImagePicker.launchCameraAsync({ quality: 0.7 }) : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.7 });
-    if (!r.canceled && r.assets?.[0]) upload({ uri: r.assets[0].uri, name: r.assets[0].fileName || "foto.jpg", mimeType: r.assets[0].mimeType || "image/jpeg" }, "foto_paciente");
+    if (!r.canceled && r.assets?.[0]) upload({ uri: r.assets[0].uri, name: r.assets[0].fileName || "foto.jpg", mimeType: r.assets[0].mimeType || "image/jpeg" }, legal ? "outros" : "foto_paciente");
   };
   const pickPdf = async () => {
     const r = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"], copyToCacheDirectory: true });
-    if (!r.canceled && r.assets?.[0]) upload({ uri: r.assets[0].uri, name: r.assets[0].name, mimeType: r.assets[0].mimeType || "application/pdf" }, "exame");
+    if (!r.canceled && r.assets?.[0]) upload({ uri: r.assets[0].uri, name: r.assets[0].name, mimeType: r.assets[0].mimeType || "application/pdf" }, legal ? "outros" : "exame");
   };
   const openFile = async (m: MedMsg) => {
     try { const r = await api<{ url: string }>(`${base}/${orderId}/files/${m.doc_id}/link`, { method: "POST" }); Linking.openURL(r.url); }
@@ -129,19 +129,19 @@ export function MedChat({ orderId, onData, reloadKey = 0, base = "/med-chat", ki
     <View style={{ flex: 1 }} testID="medchat">
       {d.active ? (
         <View style={styles.banner} testID="medchat-banner">
-          <MaterialCommunityIcons name="message-text-clock" size={22} color={colors.brandPrimary} />
-          <Text style={styles.bannerT}>{legal ? (d.role === "paciente" ? ((d as any).awaiting_lawyer ? "O chat abre assim que a equipe designar o seu advogado. Atendimento por chat conforme o Provimento nº 205/2021 da OAB." : "Fale com o seu advogado por texto ou áudio. O chat fica aberto enquanto o Plano Jurídico estiver ativo. Atendimento por chat conforme o Provimento nº 205/2021 da OAB.") : "Chat permanente com o cliente. Áudios do cliente chegam transcritos.") : d.role === "paciente" ? `Consulta por texto ou áudio (sem vídeo).${d.deadline_at ? ` O médico responde até ${hhmm(d.deadline_at)} (2 dias úteis).` : ""}` : `Prazo para concluir: ${d.deadline_at ? hhmm(d.deadline_at) : "2 dias úteis"}. O paciente pode mandar texto, áudio (chega transcrito), fotos e exames.`}</Text>
+          <MaterialCommunityIcons name="information-outline" size={20} color={colors.muted} />
+          <Text style={styles.bannerT} numberOfLines={4}>{legal ? (d.role === "paciente" ? ((d as any).awaiting_lawyer ? "O chat abre assim que a equipe designar o seu advogado. Atendimento conforme o Provimento 205/2021 da OAB." : "Texto, áudio ou documentos. Se precisar, o advogado pede uma reunião gratuita. Atendimento conforme o Provimento 205/2021 da OAB.") : "Chat permanente com o cliente. Áudios do cliente chegam transcritos.") : d.role === "paciente" ? `Consulta por texto ou áudio (sem vídeo).${d.deadline_at ? ` O médico responde até ${hhmm(d.deadline_at)} (2 dias úteis).` : ""}` : `Prazo para concluir: ${d.deadline_at ? hhmm(d.deadline_at) : "2 dias úteis"}. O paciente pode mandar texto, áudio (chega transcrito), fotos e exames.`}</Text>
         </View>
       ) : null}
       <ScrollView ref={scroll} contentContainerStyle={styles.list} testID="medchat-list">
-        {!d.messages.length ? <Text style={styles.empty} testID="medchat-empty">{legal && d.role === "paciente" && (d as any).awaiting_lawyer ? "Ainda não há mensagens. Avisaremos quando o advogado for designado." : legal && d.role === "paciente" ? "Escreva ou grave um áudio para o seu advogado com a sua dúvida." : d.role === "paciente" ? "Escreva para o médico: conte o que sente, desde quando e quais tratamentos faz. Você também pode enviar exames e fotos." : "Nenhuma mensagem ainda."}</Text> : null}
+        {!d.messages.length ? <Text style={styles.empty} testID="medchat-empty">{legal && d.role === "paciente" && (d as any).awaiting_lawyer ? "Ainda não há mensagens. Avisaremos quando o advogado for designado." : legal && d.role === "paciente" ? "Escreva, grave um áudio ou envie um documento (foto ou PDF) para o seu advogado." : d.role === "paciente" ? "Escreva para o médico: conte o que sente, desde quando e quais tratamentos faz. Você também pode enviar exames e fotos." : "Nenhuma mensagem ainda."}</Text> : null}
         {d.messages.map((m) => {
           const me = m.sender === mine;
           const sys = m.sender === "sistema";
           return (
             <View key={m.msg_id} style={[styles.bubble, me ? styles.me : sys ? styles.sys : styles.other]} testID={`medchat-msg-${m.msg_id}`}>
               {!me && !sys ? <Text style={styles.who}>{m.sender === "medico" ? m.sender_name || (legal ? "Advogado" : "Médico") : m.sender_name || (legal ? "Cliente" : "Paciente")}</Text> : null}
-              <Text style={[styles.t, me && { color: colors.onBrandPrimary }]}>{m.text}</Text>
+              <Text style={[sys ? styles.sysT : styles.t, me && { color: colors.onBrandPrimary }]}>{m.text}</Text>
               {m.doc_id ? (
                 <Pressable onPress={() => openFile(m)} style={styles.file} accessibilityRole="link" testID={`medchat-file-${m.msg_id}`}>
                   <MaterialCommunityIcons name={m.content_type?.startsWith("image/") ? "image" : m.content_type?.startsWith("audio/") ? "play-circle" : "file-pdf-box"} size={24} color={colors.brandPrimary} />
@@ -162,10 +162,10 @@ export function MedChat({ orderId, onData, reloadKey = 0, base = "/med-chat", ki
                 <MaterialCommunityIcons name={rec.isRecording ? "stop-circle" : "microphone"} size={24} color={rec.isRecording ? colors.onBrandPrimary : colors.brandPrimary} />
                 <Text style={[styles.small, rec.isRecording && { color: colors.onBrandPrimary }]}>{rec.isRecording ? `Enviar ${Math.round((rec.durationMillis || 0) / 1000)}s` : "Áudio"}</Text>
               </Pressable>
-              {legal ? null : <>
-              <Pressable testID="medchat-camera" onPress={() => pickPhoto(true)} style={styles.attachBtn} accessibilityLabel="Tirar foto"><MaterialCommunityIcons name="camera" size={24} color={colors.brandPrimary} /><Text style={styles.small}>Foto</Text></Pressable>
-              <Pressable testID="medchat-gallery" onPress={() => pickPhoto(false)} style={styles.attachBtn} accessibilityLabel="Enviar imagem da galeria"><MaterialCommunityIcons name="image-multiple" size={24} color={colors.brandPrimary} /><Text style={styles.small}>Galeria</Text></Pressable>
-              <Pressable testID="medchat-pdf" onPress={pickPdf} style={styles.attachBtn} accessibilityLabel="Enviar exame em PDF"><MaterialCommunityIcons name="file-upload" size={24} color={colors.brandPrimary} /><Text style={styles.small}>Exame</Text></Pressable>
+              {legal && d.role !== "paciente" ? null : <>
+              <Pressable testID="medchat-camera" onPress={() => pickPhoto(true)} style={styles.attachBtn} accessibilityLabel="Tirar foto"><MaterialCommunityIcons name="camera" size={24} color={colors.brandPrimary} />{legal ? null : <Text style={styles.small}>Foto</Text>}</Pressable>
+              <Pressable testID="medchat-gallery" onPress={() => pickPhoto(false)} style={styles.attachBtn} accessibilityLabel="Enviar imagem da galeria"><MaterialCommunityIcons name="image-multiple" size={24} color={colors.brandPrimary} />{legal ? null : <Text style={styles.small}>Galeria</Text>}</Pressable>
+              <Pressable testID="medchat-pdf" onPress={pickPdf} style={styles.attachBtn} accessibilityLabel={legal ? "Enviar documento em PDF" : "Enviar exame em PDF"}><MaterialCommunityIcons name="file-upload" size={24} color={colors.brandPrimary} /><Text style={styles.small}>{legal ? "PDF" : "Exame"}</Text></Pressable>
               </>}
             </View>
           ) : null}
@@ -193,26 +193,27 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: "center", justifyContent: "center", padding: spacing.lg },
   consent: { padding: spacing.md, gap: spacing.md },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
-  t: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
+  t: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 27 },
+  sysT: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22, textAlign: "center" },
   small: { fontSize: 14, color: colors.brandPrimary, fontWeight: "700" },
   purpose: { padding: spacing.sm, borderRadius: radius.md, borderWidth: 2, borderColor: colors.warning },
   check: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 56 },
   err: { color: colors.error, fontSize: fontSize.sm, fontWeight: "700" },
-  list: { padding: spacing.md, gap: spacing.sm },
+  list: { paddingHorizontal: spacing.md, paddingVertical: spacing.lg, gap: spacing.md },
   empty: { fontSize: fontSize.base, color: colors.muted, textAlign: "center", padding: spacing.lg },
-  bubble: { maxWidth: "86%", padding: spacing.sm, borderRadius: radius.lg, gap: 4 },
+  bubble: { maxWidth: "84%", paddingHorizontal: spacing.md, paddingVertical: 12, borderRadius: radius.lg, gap: 6 },
   me: { alignSelf: "flex-end", backgroundColor: colors.brandPrimary },
-  other: { alignSelf: "flex-start", backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },
-  sys: { alignSelf: "center", backgroundColor: colors.surfaceTertiary },
+  other: { alignSelf: "flex-start", backgroundColor: colors.surfaceSecondary },
+  sys: { alignSelf: "center", maxWidth: "92%", backgroundColor: "transparent", borderWidth: 1, borderColor: colors.border },
   who: { fontSize: 14, fontWeight: "800", color: colors.brandPrimary },
-  time: { fontSize: 12, color: colors.muted, alignSelf: "flex-end" },
+  time: { fontSize: 12, color: colors.muted, alignSelf: "flex-end", opacity: 0.85 },
   file: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 44, padding: spacing.xs, borderRadius: radius.md, backgroundColor: colors.surface },
   bar: { borderTopWidth: 1, borderColor: colors.border, padding: spacing.sm, gap: spacing.xs, backgroundColor: colors.surface },
-  attach: { flexDirection: "row", gap: spacing.xs, flexWrap: "wrap" },
+  attach: { flexDirection: "row", gap: spacing.xs, flexWrap: "wrap", justifyContent: "flex-start" },
   recOn: { backgroundColor: colors.error, borderColor: colors.error },
-  banner: { flexDirection: "row", alignItems: "center", gap: spacing.xs, padding: spacing.sm, backgroundColor: colors.surfaceSecondary, borderBottomWidth: 1, borderColor: colors.border },
-  bannerT: { flex: 1, fontSize: 15, color: colors.onSurface, fontWeight: "600" },
-  attachBtn: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
+  banner: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderBottomWidth: 1, borderColor: colors.border },
+  bannerT: { flex: 1, fontSize: fontSize.sm, color: colors.muted, lineHeight: 21 },
+  attachBtn: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, paddingHorizontal: 10, borderRadius: 999, backgroundColor: colors.surfaceSecondary },
   row: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm },
   input: { flex: 1, minWidth: 0, minHeight: 52, maxHeight: 140, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, fontSize: fontSize.base, color: colors.onSurface },
   send: { width: 56, height: 52, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },

@@ -21,7 +21,7 @@ def _month_start(n_back):
 @pytest.fixture(scope="module")
 def client():
     em = f"test_it54_{TAG}@example.com"
-    r = requests.post(f"{BASE}/api/auth/signup", json={"email": em, "password": "TEST_pass123", "name": "TEST_IT54"}, timeout=30)
+    r = requests.post(f"{BASE}/api/auth/signup", json={"email": em, "password": "TEST_pass123", "name": "TEST_IT54", "phone": "11987654321"}, timeout=30)
     assert r.status_code == 200, r.text
     d = r.json()
     yield d["token"] if "token" in d else d.get("session_token"), d["user"]["user_id"]

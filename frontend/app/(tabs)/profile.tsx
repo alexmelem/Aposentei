@@ -1,3 +1,4 @@
+import { SwitchProfile } from "@/src/components/SwitchProfile";
 import { useCallback, useState } from "react";
 import { PrivacyLink } from "@/src/components/AiNotice";
 import { OfficialNotice } from "@/src/components/OfficialNotice";
@@ -52,7 +53,7 @@ export default function Profile() {
         <View style={styles.avatar}><Text style={styles.avatarText}>{(user?.name || "?").charAt(0).toUpperCase()}</Text></View>
         <View style={{ flex: 1 }}>
           <Text style={styles.name} testID="profile-name">{user?.name}</Text>
-          <Text style={styles.email}>{user?.email}</Text>
+          <Text style={styles.email} numberOfLines={1} ellipsizeMode="middle">{user?.email}</Text>
         </View>
       </View>
 
@@ -91,6 +92,7 @@ export default function Profile() {
       <PrimaryButton testID="profile-referral" title="Indique e ganhe desconto" variant="outline" onPress={() => router.push("/referral")}
         icon={<MaterialCommunityIcons name="gift" size={24} color={colors.brandPrimary} />} />
       <PrivacyLink testID="profile-privacy" />
+      <SwitchProfile />
       <PrimaryButton testID="logout-button" title="Sair da conta" variant="danger" onPress={signOut}
         icon={<MaterialCommunityIcons name="logout" size={24} color="#FFFFFF" />} />
 

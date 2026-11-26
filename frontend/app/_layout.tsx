@@ -12,6 +12,7 @@ import * as Linking from "expo-linking";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { registerForPush } from "@/src/utils/push";
 import { AuthProvider, useAuth } from "@/src/utils/auth";
+import { getActAs } from "@/src/utils/api";
 import "@/src/utils/source";
 import { colors } from "@/src/theme";
 import { PrivateAppAck } from "@/src/components/PrivateAppAck";
@@ -68,12 +69,18 @@ function Gate() {
     const inAdmin = segments[0] === "admin";
     const home = user?.role === "admin" ? "/admin" : user?.role === "doctor" ? "/doctor" : user?.role === "lawyer" ? "/lawyer" : "/(tabs)";
     if (isPublic) return;
+    const staff = ["admin", "doctor", "lawyer"].includes(user?.real_role || user?.role || "");
+    if (user && staff && segments[0] !== "choose-profile") {
+      // Equipe, médico ou advogado: escolher o perfil depois do login
+      getActAs().then((a) => { if (!a) router.replace("/choose-profile" as any); });
+    }
+    if (segments[0] === "choose-profile") { if (!user) router.replace("/(auth)/signup"); return; }
     if (!user && !inAuth) router.replace("/(auth)/signup");
     else if (user && inAuth) router.replace(home as any);
     else if (user && inAdmin && user.role !== "admin") router.replace(home as any);
     else if (user?.role === "doctor" && segments[0] !== "doctor") router.replace("/doctor");
     else if (user?.role === "lawyer" && segments[0] !== "lawyer") router.replace("/lawyer" as any);
-    else if (user && !["admin", "doctor", "lawyer"].includes(user.role || "") && !profileOk(user) && segments[0] !== "complete-phone") router.replace("/complete-phone" as any);
+    else if (user && !user.real_role && !["admin", "doctor", "lawyer"].includes(user.role || "") && !profileOk(user) && segments[0] !== "complete-phone") router.replace("/complete-phone" as any);
     else if (user && profileOk(user) && segments[0] === "complete-phone") router.replace(home as any);
   }, [user, loading, segments]);
 
@@ -99,7 +106,7 @@ function Gate() {
           </View>
         </View>
       ) : null}
-      {user && !["admin", "doctor", "lawyer"].includes(user.role || "") && segments[0] !== "(auth)" ? <PrivateAppAck userId={user.user_id} /> : null}
+      {user && !user.real_role && !["admin", "doctor", "lawyer"].includes(user.role || "") && segments[0] !== "(auth)" ? <PrivateAppAck userId={user.user_id} /> : null}
     </View>
   );
 }
