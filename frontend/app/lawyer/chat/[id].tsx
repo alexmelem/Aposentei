@@ -10,6 +10,7 @@ import { MedChat } from "@/src/components/MedChat";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
+const SEEN = new Set<string>(); // resumo abre sozinho na 1ª vez que o advogado abre o chat do cliente (nesta sessão)
 const READY_MSGS = ["RG e CPF (frente e verso)", "Comprovante de residência atualizado", "Carteira de trabalho (todas as páginas com registro)", "Extrato do CNIS (Meu INSS)",
   "Carta de indeferimento do pedido", "Laudos e atestados médicos", "PPP (Perfil Profissiográfico Previdenciário)", "Certidão de nascimento, casamento ou óbito"];
 const readyText = (doc: string) => `Olá! Para seguir com o seu caso, preciso deste documento: ${doc}. Envie aqui no chat (foto ou PDF) ou na tela Documentos do app. Se tiver dúvida, me chame aqui.`;
@@ -44,6 +45,10 @@ export default function LawyerChat() {
     catch { setMsg("Não foi possível abrir a pasta do cliente."); }
   };
   const [reqs, setReqs] = useState<{ doc: string; status: string }[]>([]);
+  const [sum, setSum] = useState<any>(null);
+  const [sumOpen, setSumOpen] = useState(false);
+  useEffect(() => { if (id && !SEEN.has(String(id))) { SEEN.add(String(id)); openSummary(); } }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const openSummary = async () => { setSumOpen(true); setSum(null); try { setSum(await api(`/lawyer/clients/${id}/summary`)); } catch { setSum({ error: true }); } };
   useEffect(() => { if (ready) api<any[]>(`/lawyer/clients/${id}/doc-requests`).then(setReqs).catch(() => setReqs([])); }, [ready, id]);
   const sendReady = async (doc: string) => {
     setBusy(true); setMsg(null);
@@ -56,10 +61,11 @@ export default function LawyerChat() {
       <View style={styles.bar}>
         <View style={styles.btns}>
           {([
+            { k: "lawyer-summary", icon: "clipboard-text", t: "Resumo", fn: openSummary },
             { k: "lawyer-free-meeting", icon: "calendar-clock", t: "Reunião", fn: openSlots },
-            { k: "lawyer-ready-toggle", icon: "file-question", t: "Pedir doc.", fn: () => { setReady(true); setDays(null); setPicked([]); } },
+            { k: "lawyer-ready-toggle", icon: "file-question", t: "Pedir", fn: () => { setReady(true); setDays(null); setPicked([]); } },
             { k: "lawyer-folder", icon: "folder-account", t: "Pasta", fn: folder },
-            { k: "lawyer-petition", icon: "file-document-edit", t: "Petição IA", fn: () => router.push(`/lawyer/petition/${id}` as any) },
+            { k: "lawyer-petition", icon: "file-document-edit", t: "Petição", fn: () => router.push(`/lawyer/petition/${id}` as any) },
           ] as const).map((b) => (
             <Pressable key={b.k} testID={b.k} onPress={b.fn} style={styles.chip} accessibilityRole="button" accessibilityLabel={b.t}>
               <MaterialCommunityIcons name={b.icon as any} size={22} color={colors.brandPrimary} />
@@ -69,6 +75,36 @@ export default function LawyerChat() {
         </View>
         {msg ? <Text style={styles.msg} testID="lawyer-meeting-msg">{msg}</Text> : null}
       </View>
+      <Modal visible={sumOpen} transparent animationType="slide" onRequestClose={() => setSumOpen(false)}>
+        <Pressable style={styles.backdrop} onPress={() => setSumOpen(false)} accessibilityLabel="Fechar" />
+        <View style={[styles.sheet, { paddingBottom: insets.bottom + spacing.md, maxHeight: "85%" }]} testID="lawyer-summary-sheet">
+          <View style={styles.sheetHead}>
+            <Text style={styles.sheetT}>Resumo do caso</Text>
+            <Pressable testID="lawyer-summary-close" onPress={() => setSumOpen(false)} style={styles.close} accessibilityLabel="Fechar"><MaterialCommunityIcons name="close" size={24} color={colors.muted} /></Pressable>
+          </View>
+          {!sum ? <Text style={styles.small}>Carregando…</Text> : sum.error ? <Text style={styles.small}>Não foi possível carregar o resumo.</Text> : (
+            <ScrollView contentContainerStyle={{ gap: spacing.sm, paddingBottom: spacing.md }}>
+              <Text style={styles.readyT}><Text style={{ fontWeight: "800" }}>{sum.name || "Cliente"}</Text>{sum.cpf ? ` · CPF ${sum.cpf}` : ""}{sum.phone ? ` · ${sum.phone}` : ""}</Text>
+              <View style={styles.sumBox}>
+                <Text style={styles.sumH}>Análise</Text>
+                <Text style={styles.readyT}>{sum.benefit || "Sem análise feita"}{sum.eligible === false ? " (ainda sem direito)" : ""}</Text>
+                {sum.explanation ? <Text style={styles.small}>{sum.explanation}</Text> : null}
+                {(sum.next_steps || []).map((n: string) => <Text key={n} style={styles.small}>• {n}</Text>)}
+              </View>
+              {sum.pending?.length ? <View style={styles.sumBox}><Text style={styles.sumH}>Documentos pedidos e ainda não enviados</Text>{sum.pending.map((p: string) => <Text key={p} style={styles.small}>⏳ {p}</Text>)}</View> : null}
+              <View style={styles.sumBox}>
+                <Text style={styles.sumH}>Documentos ({sum.documents?.length || 0})</Text>
+                {(sum.documents || []).map((d: any) => (
+                  <View key={d.doc_id} style={{ gap: 2 }}>
+                    <Text style={styles.readyT}>{d.kind} · {d.date}{d.internal ? " · interno" : ""}</Text>
+                    {d.summary ? <Text style={styles.small} numberOfLines={4}>{d.summary}</Text> : <Text style={styles.small}>{d.filename}</Text>}
+                  </View>
+                ))}
+              </View>
+            </ScrollView>
+          )}
+        </View>
+      </Modal>
       <Modal visible={ready || !!days} transparent animationType="slide" onRequestClose={() => { setReady(false); setDays(null); setPicked([]); }}>
         <Pressable style={styles.backdrop} onPress={() => { setReady(false); setDays(null); setPicked([]); }} accessibilityLabel="Fechar" />
         <View style={[styles.sheet, { paddingBottom: insets.bottom + spacing.md }]} testID={ready ? "lawyer-ready-msgs" : "lawyer-slots"}>
@@ -124,6 +160,8 @@ const styles = StyleSheet.create({
   sheetT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   close: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   small: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 21 },
+  sumBox: { gap: 4, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },
+  sumH: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   readyRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 52, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
   readyT: { flex: 1, fontSize: fontSize.base, color: colors.onSurface, lineHeight: 22 },
   bar: { paddingHorizontal: spacing.md, paddingBottom: spacing.sm, gap: spacing.xs },

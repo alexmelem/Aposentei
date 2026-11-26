@@ -9230,6 +9230,7 @@ async def legal_chat_get(key: str, user=Depends(get_user)):
         if m.get("proposed_slots"):
             m["proposed_slots"] = [_aware(x).isoformat() for x in m["proposed_slots"] if _aware(x) > now_utc()]
     return {"role": role, "active": active, "deadline_at": None, "consent_required": role == "paciente" and not consent, "consent_text": LEGAL_TERMS,
+            "doc_requests": [{"req_id": r["req_id"], "doc": r["doc"]} for r in await db.legal_doc_requests.find({"user_id": c["user_id"], "status": "pendente"}, {"_id": 0, "req_id": 1, "doc": 1}).to_list(20)] if role == "paciente" else [],
             "can_send": bool(lw) and active and role in ("paciente", "medico") and (consent or role == "medico"), "awaiting_lawyer": active and not lw,
             "order": {"order_id": c["user_id"], "client_name": c.get("name"), "doctor_name": (lw or {}).get("name"), "status": "ativo" if active else "inativo"},
             "lawyer": {k: (lw or {}).get(k) for k in ("name", "oab", "photo_url")}, "meetings": meets, "meeting_price": LEGAL_MEETING_PRICE,
@@ -9263,6 +9264,34 @@ async def lawyer_doc_request(client_id: str, body: LegalDocReqIn, user=Depends(r
     return _msg_out(m)
 
 
+def _doc_resumo(a: str) -> str:
+    """Da leitura da IA, mostra só o RESUMO (sem TIPO e DICA_FOTO)."""
+    a = a.replace("**", "")
+    m = re.search(r"RESUMO:\s*(.+?)(?:\n[A-Z_]{3,}:|$)", a, re.S)
+    return (m.group(1) if m else a).strip()[:400]
+
+
+@api.get("/lawyer/clients/{client_id}/summary")
+async def lawyer_client_summary(client_id: str, user=Depends(require_lawyer)):
+    """Resumo do caso para o advogado ler antes de responder: análise, documentos e pedidos em aberto."""
+    c, lw, _ = await _legal_ctx(client_id, user)
+    t = await db.triages.find_one({"user_id": c["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)]) or {}
+    ai = t.get("ai_result") or {}
+    docs = await db.documents.find({"user_id": c["user_id"], "deleted_at": None, "kind": {"$nin": ["audio_juridico", "audio_paciente"]}},
+                                   {"_id": 0, "doc_id": 1, "kind": 1, "filename": 1, "analysis": 1, "created_at": 1, "legal_internal": 1}).sort("created_at", DESCENDING).to_list(40)
+    reqs = await db.legal_doc_requests.find({"user_id": c["user_id"], "status": "pendente"}, {"_id": 0, "doc": 1}).to_list(20)
+    born = c.get("birth_date") or c.get("data_nascimento")
+    return {
+        "name": c.get("name"), "cpf": c.get("cpf"), "phone": c.get("phone"), "birth_date": born, "city": c.get("city"),
+        "benefit": ai.get("benefit_name") or t.get("benefit_name") or t.get("recommended_benefit"), "eligible": t.get("eligible"),
+        "explanation": (ai.get("explicacao") or "")[:1200], "next_steps": (ai.get("proximos_passos") or [])[:6],
+        "analysis_at": t["created_at"].isoformat() if t.get("created_at") else None,
+        "documents": [{"doc_id": d["doc_id"], "filename": d.get("filename"), "kind": KIND_LABEL.get(d.get("kind"), "Documento"), "date": _aware(d["created_at"]).astimezone(TZ).strftime("%d/%m/%Y"),
+                       "summary": _doc_resumo(d.get("analysis") or ""), "internal": bool(d.get("legal_internal"))} for d in docs],
+        "pending": [r["doc"] for r in reqs],
+    }
+
+
 @api.get("/lawyer/clients/{client_id}/doc-requests")
 async def lawyer_doc_requests(client_id: str, user=Depends(require_lawyer)):
     c, lw, _ = await _legal_ctx(client_id, user)
@@ -9270,9 +9299,14 @@ async def lawyer_doc_requests(client_id: str, user=Depends(require_lawyer)):
     return [{**r, **{k: r[k].isoformat() for k in ("requested_at", "last_reminded_at", "received_at") if r.get(k)}} for r in rows]
 
 
-async def _legal_docs_received(user_id: str, filename: str):
-    """Cliente mandou documento (chat ou tela Documentos): encerra os pedidos em aberto e avisa o advogado."""
-    r = await db.legal_doc_requests.update_many({"user_id": user_id, "status": "pendente"}, {"$set": {"status": "recebido", "received_at": now_utc(), "received_file": filename}})
+async def _legal_docs_received(user_id: str, filename: str, req_id: str = ""):
+    """Cliente mandou documento: encerra o pedido escolhido por ele (ou o único pedido em aberto) e avisa o advogado."""
+    q = {"user_id": user_id, "status": "pendente"}
+    if req_id:
+        q["req_id"] = req_id
+    elif await db.legal_doc_requests.count_documents(q) != 1:
+        return  # vários pedidos e o cliente não disse qual: nenhum é dado como recebido
+    r = await db.legal_doc_requests.update_many(q, {"$set": {"status": "recebido", "received_at": now_utc(), "received_file": filename}})
     if r.modified_count:
         c = await db.users.find_one({"user_id": user_id}, {"_id": 0})
         lw = await db.lawyers.find_one({"lawyer_id": (c or {}).get("responsible_lawyer_id")}, {"_id": 0}) if c else None
@@ -9369,7 +9403,7 @@ async def legal_chat_file_link(key: str, doc_id: str, req: Request, user=Depends
 
 
 @api.post("/legal-chat/{key}/files")
-async def legal_chat_file(key: str, file: UploadFile = File(...), kind: str = Form("outros"), user=Depends(get_user)):
+async def legal_chat_file(key: str, file: UploadFile = File(...), kind: str = Form("outros"), req_id: str = Form(""), user=Depends(get_user)):
     """Cliente manda foto ou PDF ao advogado pelo chat. O arquivo também entra em Documentos e na pasta do Drive."""
     c, lw, role = await _legal_ctx(key, user)
     if role != "paciente":
@@ -9392,7 +9426,7 @@ async def legal_chat_file(key: str, file: UploadFile = File(...), kind: str = Fo
            "size": len(data), "content_type": ct, "created_at": now_utc(), "analysis": None, "detected_type": None, "legal_chat": True}
     await db.documents.insert_one(dict(doc))
     asyncio.create_task(_drive_save_document(user, dict(doc), data))
-    asyncio.create_task(_legal_docs_received(c["user_id"], doc["filename"]))
+    await _legal_docs_received(c["user_id"], doc["filename"], req_id)  # antes de responder: o próximo envio já não lista este pedido
 
     async def _bg_analyze():
         with suppress(Exception):

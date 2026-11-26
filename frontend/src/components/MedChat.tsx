@@ -50,11 +50,19 @@ export function MedChat({ orderId, onData, reloadKey = 0, base = "/med-chat", ki
     try { await api(`${base}/${orderId}/messages`, { method: "POST", body: JSON.stringify({ text: t }) }); setText(""); await load(); }
     catch { setErr("Não foi possível enviar. Tente de novo."); } finally { setBusy(false); }
   };
-  const upload = async (file: { uri: string; name?: string; mimeType?: string }, kind: string) => {
-    setBusy(true); setErr(null);
+  type UpFile = { uri: string; name?: string; mimeType?: string };
+  const [askReq, setAskReq] = useState<{ file: UpFile; kind: string } | null>(null);
+  const reqs: { req_id: string; doc: string }[] = (d as any)?.doc_requests || [];
+  // Plano Jurídico: se o advogado pediu documentos, o cliente diz a qual pedido o arquivo responde
+  const upload = async (file: UpFile, kind: string) => {
+    if (legal && d?.role === "paciente" && reqs.length) { setAskReq({ file, kind }); return; }
+    await doUpload(file, kind, "");
+  };
+  const doUpload = async (file: UpFile, kind: string, reqId: string) => {
+    setAskReq(null); setBusy(true); setErr(null);
     try {
       const tok = await getToken();
-      const res = await uploadForm(`${API_URL}/api${base}/${orderId}/files`, { headers: { Authorization: `Bearer ${tok}` }, fields: { kind }, files: { file } });
+      const res = await uploadForm(`${API_URL}/api${base}/${orderId}/files`, { headers: { Authorization: `Bearer ${tok}` }, fields: reqId ? { kind, req_id: reqId } : { kind }, files: { file } });
       if (!res.ok) throw new Error();
       await load();
     } catch { setErr("Não foi possível enviar o arquivo (foto ou PDF de até 20 MB)."); } finally { setBusy(false); }
@@ -169,6 +177,22 @@ export function MedChat({ orderId, onData, reloadKey = 0, base = "/med-chat", ki
               </>}
             </View>
           ) : null}
+          {askReq ? (
+            <View style={styles.reqBox} testID="medchat-req-chooser">
+              <Text style={styles.reqH}>Este documento é qual dos pedidos do advogado?</Text>
+              {reqs.map((r) => (
+                <Pressable key={r.req_id} testID={`medchat-req-${r.req_id}`} onPress={() => doUpload(askReq.file, askReq.kind, r.req_id)} style={styles.reqBtn} accessibilityRole="button">
+                  <MaterialCommunityIcons name="file-check" size={20} color={colors.brandPrimary} />
+                  <Text style={styles.reqT}>{r.doc}</Text>
+                </Pressable>
+              ))}
+              <Pressable testID="medchat-req-other" onPress={() => doUpload(askReq.file, askReq.kind, "outro")} style={styles.reqBtn} accessibilityRole="button">
+                <MaterialCommunityIcons name="file-plus" size={20} color={colors.muted} />
+                <Text style={styles.reqT}>Outro documento</Text>
+              </Pressable>
+              <Pressable testID="medchat-req-cancel" onPress={() => setAskReq(null)} style={styles.reqCancel}><Text style={styles.small}>Cancelar envio</Text></Pressable>
+            </View>
+          ) : null}
           {micDenied ? (
             <Pressable testID="medchat-mic-settings" onPress={() => Linking.openSettings()} style={styles.file}>
               <MaterialCommunityIcons name="microphone-off" size={22} color={colors.error} />
@@ -190,6 +214,11 @@ export function MedChat({ orderId, onData, reloadKey = 0, base = "/med-chat", ki
 }
 
 const styles = StyleSheet.create({
+  reqBox: { gap: spacing.xs, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },
+  reqH: { fontSize: fontSize.sm, fontWeight: "800", color: colors.onSurface },
+  reqBtn: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surface },
+  reqT: { flex: 1, fontSize: fontSize.sm, color: colors.onSurface, lineHeight: 20 },
+  reqCancel: { minHeight: 44, alignItems: "center", justifyContent: "center" },
   center: { flex: 1, alignItems: "center", justifyContent: "center", padding: spacing.lg },
   consent: { padding: spacing.md, gap: spacing.md },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },

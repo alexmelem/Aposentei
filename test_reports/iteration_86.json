@@ -1,0 +1,42 @@
+{
+  "summary": "Iteration 86: lawyer case summary and choosing which lawyer request a document answers. Backend: 15/15 pytest pass. Covered: summary fields, 403 for client, 404 for unassigned client, 401 without auth, doc_requests only for the client role, upload with req_id closes only that request, no req_id with 2+ pending closes none, no req_id with 1 pending closes it, invalid req_id closes none, 'Documento recebido' notification to the lawyer, Drive upload. Frontend (375x667): lawyer-summary-sheet opens by itself on first open with analysis, pending requests and documents. lawyer-summary-close and backdrop close it, chip lawyer-summary reopens it. Client /juridico with 2 pending requests: a real file picked via set_files shows medchat-req-chooser with medchat-req-{id} x2, medchat-req-other and medchat-req-cancel. Cancel uploads nothing. Picking a request closes only that one. Found 1 logic bug ('Outro documento' closes the only pending request) and 1 UI bug ('Pedir doc.' chip label truncated). No deprecated Expo packages (expo-audio used).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/lawyer/clients/{id}/summary", "issue": "documents[].date uses d['created_at'].strftime in UTC, not Brasília time (TZ). A doc sent at 22:39 BRT on 25/11 shows as 26/11 in the summary while the chat shows 25/11 22:39. Use d['created_at'].astimezone(TZ) or _aware(...).astimezone(TZ). server.py:9282"},
+      {"endpoint": "GET /api/lawyer/clients/{id}/summary", "issue": "documents[].summary is the raw AI analysis block ('TIPO: outros\\nRESUMO: ...\\nBENEFICIO: ...\\nQUALIDADE: ...\\nDICA_FOTO: ...'). The lawyer sees field labels and photo tips. Consider extracting only the RESUMO line."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Lawyer chat chips row", "issue": "At 375x667 all 5 chips fit in one row (y=109, right edge 359, no horizontal scroll), but the 'Pedir doc.' label is cut to 'Pedir d…' (scrollWidth 63 > clientWidth 62, numberOfLines=1). The request asked for no cut. Shorten the label (e.g. 'Pedir') or reduce chip font/padding/gap.", "testID": "lawyer-ready-toggle", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Client upload -> 'Outro documento' with exactly 1 pending request", "issue": "MedChat sends no req_id for 'Outro documento' (doUpload(file, kind, '')). The backend fallback (no req_id + 1 pending -> close) then marks that request as recebido, even though the client said it is a different document. Reproduced in the UI: with only 'TEST_Doc C Laudo' pending, choosing medchat-req-other set it to status recebido. Fix: send a sentinel req_id (e.g. 'outro'), which the backend already treats as 'close none'. Keep the no-req_id fallback only for clients that do not see the chooser.", "affected_testIDs": ["medchat-req-other"]}
+    ],
+    "design_issues": [
+      {"screen": "/juridico chooser", "issues": ["medchat-req-cancel is 40px high, below the 44px minimum touch target (styles.reqCancel minHeight 40)"]},
+      {"screen": "/lawyer/chat summary sheet", "issues": ["next_steps uses key={n}: duplicate steps would trigger React key warnings (minor)"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration86_lawyer_summary_docreq.py", "/app/backend/tests/cleanup_iter86.py", "/app/test_reports/pytest/iter86.xml"],
+  "action_items": [
+    "MedChat.tsx:189: 'Outro documento' must not close the only pending request. Send req_id='outro' (or a similar sentinel) so _legal_docs_received closes none.",
+    "lawyer/chat/[id].tsx:66: the 'Pedir doc.' chip label is truncated at 375px. Shorten the label or adjust the chip sizing.",
+    "server.py:9282: format the summary document date in Brasília time (astimezone(TZ)).",
+    "Optional: show only the RESUMO part of the document analysis in the summary.",
+    "MedChat.tsx styles.reqCancel: raise minHeight to 44."
+  ],
+  "critical_code_review_comments": [
+    "SEEN is a module-level Set, so the summary auto-opens again after a page reload or app restart. That is fine as 'first open per session'; it is not persisted.",
+    "After doUpload, load() runs right away while _legal_docs_received runs in an asyncio task. There is a small race where doc_requests in the reloaded chat still lists the just-answered request, so the next pick may show it in the chooser. Consider awaiting _legal_docs_received in legal_chat_file (it is fast) instead of create_task."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration86_lawyer_summary_docreq.py (new)", "/app/backend/tests/cleanup_iter86.py (new)"],
+  "success_rate": {"backend": "100% (15/15)", "frontend": "~85% (summary sheet and chooser flows work; 1 logic bug and 1 label truncation)"},
+  "seed_data_creation": "TEST client via ui_setup_iter78.py, plus a TEST triage, 5 TEST doc requests, 6 PNG uploads (6 Drive files and 1 Drive folder). All removed by id: cleanup_iter86.py (Drive files/folder by id, legal_doc_requests), then reset_iter85.py and ui_setup_iter78.py cleanup. The uploaded PNGs in object storage (_put_object_sync) were not removed (no delete helper).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: python tests/ui_setup_iter78.py setup && pytest -n0 tests/test_iteration86_lawyer_summary_docreq.py && python tests/cleanup_iter86.py && python tests/reset_iter85.py && python tests/ui_setup_iter78.py cleanup. UI: before login set localStorage private_ack_v2_<uid>='1' (lawyer user_8c47b141f717). The lawyer picks profile-self on /choose-profile. The client web file picker works with page.expect_file_chooser() around clicking medchat-pdf, then set_files(png).",
+  "rca_of_issue": "'Outro documento' bug: the frontend sends an empty req_id for 'other', and the backend cannot tell 'client chose other' from 'old client without chooser'. With 1 pending request, the no-req_id path closes it."
+}

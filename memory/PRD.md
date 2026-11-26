@@ -356,3 +356,4 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Consulta médica: com médico cadastrado mostra só a consulta no app (com tutorial); sem médico, só as empresas parceiras.
 - Resultado da análise: guia "Faça você mesmo" (para quem tem experiência) + comparação dos planos pagos (Suporte Administrativo x Apoio Jurídico) com preços, itens e diferenças, na mesma tela.
 - Lembrete de documento: advogado pede documento (/lawyer/clients/{id}/doc-request) → legal_doc_requests; cliente recebe lembrete diário (notificação, push, e-mail) até enviar (chat ou Documentos fecham o pedido e avisam o advogado), máx. 14 dias.
+- Advogado: 'Resumo do caso' (GET /lawyer/clients/{id}/summary: análise, documentos com leitura da IA, pedidos pendentes) abre sozinho na 1ª vez que abre o chat; botão Resumo. Cliente escolhe a qual pedido do advogado o documento responde (req_id); sem escolha só fecha se houver um único pedido.
