@@ -711,7 +711,7 @@ async def get_latest_triage(user=Depends(get_user)):
         return None
     return TriageOut(
         triage_id=doc["triage_id"],
-        answers=doc["answers"],
+        answers=doc.get("answers") or [],
         recommended_benefit=doc.get("recommended_benefit"),
         benefit_name=(doc.get("ai_result") or {}).get("benefit_name") or BENEFIT_INFO.get(doc.get("recommended_benefit") or "", None),
         eligible=bool(doc.get("recommended_benefit")) and (doc.get("ai_result") or {}).get("elegivel") is not False,
@@ -1641,13 +1641,21 @@ async def _drive_mode() -> tuple[Optional[str], Optional[str]]:
     return None, None
 
 
-_DRIVE_LOCKS: dict = {}
+_DRIVE_LOCKS: dict = {}  # user_id -> [cadeado, quantos envios usando/esperando]
 
 
 async def _drive_save(user: dict, filename: str, data: bytes, mime: str) -> Optional[dict]:
     # um envio por cliente de cada vez: evita criar duas pastas com o mesmo nome em envios simultâneos
-    async with _DRIVE_LOCKS.setdefault(user.get("user_id") or "-", asyncio.Lock()):
-        return await _drive_save_locked(user, filename, data, mime)
+    key = user.get("user_id") or "-"
+    entry = _DRIVE_LOCKS.setdefault(key, [asyncio.Lock(), 0])
+    entry[1] += 1
+    try:
+        async with entry[0]:
+            return await _drive_save_locked(user, filename, data, mime)
+    finally:
+        entry[1] -= 1
+        if entry[1] == 0 and _DRIVE_LOCKS.get(key) is entry:
+            _DRIVE_LOCKS.pop(key, None)  # só remove quando ninguém mais usa/espera (não acumula um cadeado por cliente)
 
 
 async def _drive_save_locked(user: dict, filename: str, data: bytes, mime: str) -> Optional[dict]:
@@ -2437,9 +2445,11 @@ async def admin_add_lawyer(body: LawyerIn, admin=Depends(require_admin)):
 @api.get("/admin/clients")
 async def admin_clients(admin=Depends(require_admin)):
     out = []
-    cases = {c["user_id"]: c.get("status") for c in await db.cases.find({}, {"_id": 0, "user_id": 1, "status": 1}).to_list(10000)}
+    users = await db.users.find({"role": {"$nin": ["admin", "doctor", "lawyer"]}, "deletion_requested_at": None}, {"_id": 0, "password_hash": 0}).sort("created_at", DESCENDING).limit(1000).to_list(1000)
+    uids = [u["user_id"] for u in users]
+    cases = {c["user_id"]: c.get("status") async for c in db.cases.find({"user_id": {"$in": uids}}, {"_id": 0, "user_id": 1, "status": 1})}
     kinds_by_user: dict = {}
-    async for g in db.documents.aggregate([{"$match": {"generated": {"$ne": True}}},
+    async for g in db.documents.aggregate([{"$match": {"user_id": {"$in": uids}, "generated": {"$ne": True}}},
                                            {"$group": {"_id": "$user_id", "k": {"$addToSet": "$kind"}, "d": {"$addToSet": "$detected_type"}}}]):
         kinds_by_user[g["_id"]] = {str(x).lower() for x in (g.get("k") or []) + (g.get("d") or []) if x}
 
@@ -2453,15 +2463,19 @@ async def admin_clients(admin=Depends(require_admin)):
         if not k & {"comprovante", "comprovante_residencia"}:
             m.append("Comprovante")
         return m
-    async for u in db.users.find({"role": {"$nin": ["admin", "doctor", "lawyer"]}, "deletion_requested_at": None}, {"_id": 0, "password_hash": 0}).sort("created_at", DESCENDING).limit(1000):
-        t = await db.triages.find_one({"user_id": u["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)])
-        adh = await db.adhesions.find_one({"user_id": u["user_id"]}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
-        bill = await db.billings.find_one({"user_id": u["user_id"]}, {"_id": 0})
-        ndocs = await db.documents.count_documents({"user_id": u["user_id"]})
+    # Desempenho: 4 consultas em lote em vez de 4 consultas por cliente
+    tri = {r["_id"]: r["t"] async for r in db.triages.aggregate([{"$match": {"user_id": {"$in": uids}}}, {"$sort": {"created_at": -1}},
+                                                                  {"$group": {"_id": "$user_id", "t": {"$first": {"ai_result": "$ai_result", "recommended_benefit": "$recommended_benefit"}}}}])}
+    adhs = {r["_id"]: r["a"] async for r in db.adhesions.aggregate([{"$match": {"user_id": {"$in": uids}}}, {"$sort": {"accepted_at": -1}},
+                                                                    {"$group": {"_id": "$user_id", "a": {"$first": {"plan": "$plan", "with_lawyer": "$with_lawyer", "rescinded_at": "$rescinded_at"}}}}])}
+    bills = {b["user_id"]: b async for b in db.billings.find({"user_id": {"$in": uids}}, {"_id": 0, "user_id": 1, "status": 1, "payments": 1})}
+    ndoc = {r["_id"]: r["n"] async for r in db.documents.aggregate([{"$match": {"user_id": {"$in": uids}}}, {"$group": {"_id": "$user_id", "n": {"$sum": 1}}}])}
+    for u in users:
+        t, adh, bill, ndocs = tri.get(u["user_id"]), adhs.get(u["user_id"]), bills.get(u["user_id"]), ndoc.get(u["user_id"], 0)
         out.append({
             "user_id": u["user_id"], "name": u.get("name"), "email": u.get("email"), "cpf": u.get("cpf"), "phone": u.get("phone"),
             "benefit_name": ((t or {}).get("ai_result") or {}).get("benefit_name") or BENEFIT_INFO.get((t or {}).get("recommended_benefit") or "", None),
-            "adhesion": {"plan": adh.get("plan"), "with_lawyer": adh["with_lawyer"]} if adh else None,
+            "adhesion": {"plan": adh.get("plan"), "with_lawyer": bool(adh.get("with_lawyer"))} if adh else None,
             "billing_status": (bill or {}).get("status"), "documents": ndocs, "source": u.get("source") or "direto", "whatsapp": u.get("whatsapp"),
             "case_status": cases.get(u["user_id"]), "case_label": CASE_STATUS.get(cases.get(u["user_id"]) or "", "Sem pedido"),
             "paid": round(sum(float(p.get("value") or 0) for p in (bill or {}).get("payments", []) if p.get("status") in PAID_STATUSES), 2),
@@ -9931,7 +9945,8 @@ app.add_middleware(_GZipExceptMedia, minimum_size=1024)
 INDEXES: dict[str, list[IndexModel]] = {
     "rescissions": [IndexModel([("user_id", ASCENDING)], name="rescission_user", unique=True)],
     "invoices": [IndexModel([("payment_id", ASCENDING)], name="invoice_payment", unique=True)],
-    "lawyer_payouts": [IndexModel([("kind", ASCENDING), ("ref", ASCENDING)], name="payout_ref", unique=True)],
+    "lawyer_payouts": [IndexModel([("kind", ASCENDING), ("ref", ASCENDING)], name="payout_ref", unique=True),
+                       IndexModel([("lawyer_id", ASCENDING), ("created_at", DESCENDING)], name="lawyer_date")],
     "password_resets": [IndexModel([("email", ASCENDING), ("created_at", DESCENDING)], name="reset_email")],
     "web_delete_attempts": [IndexModel([("at", ASCENDING)], name="attempt_ttl", expireAfterSeconds=3600)],
     "referrals": [IndexModel([("friend_id", ASCENDING)], name="referral_friend", unique=True)],
@@ -9967,6 +9982,15 @@ INDEXES: dict[str, list[IndexModel]] = {
     "support_messages": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_date")],
     "ai_reports": [IndexModel([("created_at", DESCENDING)], name="date")],
     "audit_log": [IndexModel([("created_at", DESCENDING)], name="date")],
+    # Desempenho: consultas que rodam a cada poucos segundos (chats) ou em toda tela do painel
+    "legal_messages": [IndexModel([("user_id", ASCENDING), ("created_at", ASCENDING)], name="user_date"), IndexModel([("sender", ASCENDING), ("created_at", DESCENDING)], name="sender_date")],
+    "med_messages": [IndexModel([("order_id", ASCENDING), ("created_at", ASCENDING)], name="order_date")],
+    "laudo_orders": [IndexModel([("order_id", ASCENDING)], name="order_id"), IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_date"),
+                     IndexModel([("doctor_id", ASCENDING), ("status", ASCENDING)], name="doctor_status"), IndexModel([("asaas_payment_id", ASCENDING)], name="asaas_pay")],
+    "legal_meetings": [IndexModel([("user_id", ASCENDING), ("status", ASCENDING)], name="user_status"), IndexModel([("asaas_payment_id", ASCENDING)], name="asaas_pay")],
+    "legal_doc_requests": [IndexModel([("user_id", ASCENDING), ("status", ASCENDING)], name="user_status"), IndexModel([("status", ASCENDING), ("last_reminded_at", ASCENDING)], name="status_remind")],
+    "legal_folder_links": [IndexModel([("token", ASCENDING)], name="token", unique=True), IndexModel([("expires_at", ASCENDING)], name="ttl", expireAfterSeconds=0)],
+    "exam_links": [IndexModel([("token", ASCENDING)], name="token"), IndexModel([("expires_at", ASCENDING)], name="ttl", expireAfterSeconds=0)],
     "oauth_states": [IndexModel([("created_at", ASCENDING)], name="ttl", expireAfterSeconds=900)],
     "revoked_tokens": [
         IndexModel([("token", ASCENDING)], name="token", unique=True),

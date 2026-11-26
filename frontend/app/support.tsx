@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View, AppState } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { ListenButton } from "@/src/components/ListenButton";
@@ -23,12 +23,12 @@ export default function Support() {
   const listRef = useRef<FlatList>(null);
 
   const { topic } = useLocalSearchParams<{ topic?: string }>();
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     const load = () => api<Msg[]>("/support/chat").then((r) => setMsgs((m) => (m.some((x) => x.message_id.startsWith("tmp_")) ? m : r))).catch(() => {});
     load();
-    const t = setInterval(load, 8000);  // respostas da equipe aparecem sozinhas
+    const t = setInterval(() => { if (AppState.currentState === "active") load(); }, 8000);  // respostas da equipe aparecem sozinhas (só com o app em uso)
     return () => clearInterval(t);
-  }, []);
+  }, []));
 
   const send = useCallback(async (raw?: string) => {
     const t = (raw ?? text).trim();

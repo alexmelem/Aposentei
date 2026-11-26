@@ -1,5 +1,6 @@
+import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, AppState, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
@@ -31,7 +32,7 @@ export function MedChat({ orderId, onData, reloadKey = 0, base = "/med-chat", ki
   const scroll = useRef<ScrollView>(null);
   const count = useRef(0);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const rec = useAudioRecorderState(recorder, 500);
+  const rec = useAudioRecorderState(recorder, 1000);
   const [micDenied, setMicDenied] = useState(false);
 
   const load = useCallback(async () => {
@@ -39,9 +40,18 @@ export function MedChat({ orderId, onData, reloadKey = 0, base = "/med-chat", ki
       const r = await api<MedChatData>(`${base}/${orderId}`);
       setD(r); onData?.(r); setErr((e) => (e === LOAD_ERR ? null : e));
       if (r.messages.length !== count.current) { count.current = r.messages.length; setTimeout(() => scroll.current?.scrollToEnd({ animated: true }), 80); }
-    } catch { setErr(LOAD_ERR); }
-  }, [orderId, onData]);
-  useEffect(() => { load(); const t = setInterval(load, 6000); return () => clearInterval(t); }, [load, reloadKey]);
+    } catch (e: any) {
+      // Plano Jurídico: quem não tem o plano vê o motivo, e não um erro genérico
+      setErr(base === "/legal-chat" && /404|not_found/.test(String(e?.message || "")) ? "O chat com o advogado faz parte do Plano Jurídico. Contrate o plano para conversar com um advogado." : LOAD_ERR);
+    }
+  }, [orderId, onData, base]);
+  // Atualiza a cada 6 s só com a tela aberta e o app em uso (economiza bateria, dados e memória)
+  useFocusEffect(useCallback(() => {
+    load();
+    const t = setInterval(() => { if (AppState.currentState === "active") load(); }, 6000);
+    const sub = AppState.addEventListener("change", (st) => { if (st === "active") load(); });
+    return () => { clearInterval(t); sub.remove(); };
+  }, [load, reloadKey]));
 
   const send = async () => {
     const t = text.trim();

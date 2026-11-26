@@ -1,0 +1,50 @@
+{
+  "summary": "Performance/memory review retest. Backend: GET /api/admin/clients batched queries return identical data to the old per-client logic for ALL 4 clients in the DB (adhesion, billing_status, documents, paid, overdue, rescinded, case_status, benefit_name; docs_missing is a list); response time ~0.13-0.18s; non-admin gets 401/403. New indexes are in Mongo with no ensure_indexes errors in the logs. Found and FIXED 2 regressions: (1) INDEXES had the key 'lawyer_payouts' TWICE, so the second entry replaced the first and the unique payout_ref (kind, ref) index was silently dropped. It still exists in the preview DB, but a fresh production DB would never get it, and _payout_add depends on it to block duplicate lawyer payouts. Merged both indexes into one entry. (2) _drive_save lock cleanup was broken: lock.locked() is False right after release, even while other uploads are still waiting, so the key was removed too early. A new upload arriving then got a new lock and ran in parallel (repro: staggered uploads reached 3 at once for the same client). Replaced with a [lock, refcount] entry that is removed only when no upload is using or waiting on it. After the fix: at most 1 upload at a time per client in every scenario, dict back to 0 after 200 clients and after an exception. Frontend (390x844): MedChat polls every 6s while open (admin med-chat, admin legal-chat, doctor chat: requests at about 6s intervals) and stops after leaving the screen (0 requests in 13-15s). A message inserted into the DB while the chat was open appeared on its own. support.tsx polls every 8s and stops on back. Main screens (client home, admin panel, doctor, lawyer, choose-profile) load with no console errors. The client /juridico screen with a real legal-plan client was NOT tested (no credentials for such a client); the same MedChat code path was checked via admin legal-chat. Regression: tests 57 + 73 passed 70/71. The 1 failure is a stale test (it signs up with name 'X', which hits the min_length=2 rule and returns 422 instead of 409); not a regression.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "ensure_indexes / INDEXES", "issue": "FIXED by T1: duplicate dict key 'lawyer_payouts' dropped the unique payout_ref index from INDEXES (risk of duplicate lawyer payouts on a fresh prod DB)", "priority": "HIGH"},
+      {"endpoint": "_drive_save", "issue": "FIXED by T1: the lock was removed from _DRIVE_LOCKS while other uploads still waited on it, so a new upload created a 2nd lock and ran in parallel (peak 3 at once in the repro). Now uses a refcount.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/triage/latest", "issue": "500 KeyError 'answers' at server.py get_latest_triage (doc['answers']) for triage docs without answers (2 stale tr_TEST86_* docs for user_809a392b0508, seeded by a previous test run). Use doc.get('answers') or {} for robustness."},
+      {"endpoint": "GET /api/admin/clients", "issue": "Still runs 2 full-collection scans not limited to the listed uids: cases.find({}).to_list(10000) and the documents $group over every document. Add $match user_id $in uids to both so it scales."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "juridico.tsx (client without legal plan)", "issue": "Opening /juridico without a legal plan shows only 'Não foi possível carregar a conversa.' (403 sem_plano_juridico). The error is generic, with no explanation or CTA. This was not introduced by this change.", "testID": "n/a", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": [
+      {"component": "support.tsx polling", "issue": "Uses useEffect instead of useFocusEffect. When support-handoff pushes /(onboarding)/adhesion, Support stays mounted and keeps polling /support/chat every 8s. Reference: /app/frontend/app/support.tsx:26"},
+      {"component": "MedChat useAudioRecorderState", "issue": "useAudioRecorderState(recorder, 500) runs a 500ms setInterval (recorder.getStatus) for the whole time any chat is mounted, even when not recording or not focused. Minor CPU/battery cost. Reference: /app/frontend/src/components/MedChat.tsx:35"},
+      {"component": "MedChat load deps", "issue": "The useCallback deps for load omit 'base' (works today because base is constant per screen). Reference: /app/frontend/src/components/MedChat.tsx:44"}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration87_perf_admin_clients.py",
+    "/app/backend/tests/iter87_drive_lock_check.py",
+    "/app/backend/tests/iter87_indexes_check.py",
+    "/app/backend/tests/iter87_poll_msg.py",
+    "/app/test_reports/pytest/iter87.xml"
+  ],
+  "action_items": [
+    "Review T1's 2 fixes in server.py (merged lawyer_payouts INDEXES entry; _drive_save refcount lock)",
+    "Optional: support.tsx -> switch to useFocusEffect so polling stops when another screen is pushed on top",
+    "Optional: limit cases/documents aggregation in admin_clients to the listed uids",
+    "Optional: get_latest_triage use doc.get('answers') to avoid a 500 on incomplete triage docs",
+    "Optional: only poll the recorder state while recording in MedChat"
+  ],
+  "critical_code_review_comments": [
+    "Duplicate dict literal keys in INDEXES are easy to miss: consider a startup assert or building INDEXES with a helper that extends lists",
+    "Batched admin_clients keeps the same semantics as the old find_one/count_documents logic, verified field by field against Mongo"
+  ],
+  "updated_files": ["/app/backend/server.py"],
+  "success_rate": {"backend": "100% (after 2 fixes; 5/5 iter87 pytest, 70/71 regression where the 1 failure is a stale test)", "frontend": "100% of tested flows"},
+  "seed_data_creation": "Temporarily inserted med_messages msg_id=mm_TEST_iter87poll into TEST order ld_test696751ab and deleted it by msg_id afterwards. No meetings created. No other data changed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Only 4 client users exist (revisao, teste, promo3e7dfd, pr447d41). The lawyer has 0 clients. The only legal-plan client is promo3e7dfd@test.com (password unknown), so test the legal chat via admin /admin/legal-chat/user_b9aac3bcbb22. The admin must pick 'profile-self' on /choose-profile; act-as testIDs are profile-doctor:dr_c51d8b2a49 and profile-lawyer:lw_carlos_mendes. test_iteration86 needs /tmp/ui78.json (missing). test_iteration73 signup-dup test uses name 'X' (min 2), which gives 422.",
+  "rca_of_issue": "_drive_save: asyncio.Lock.release() sets _locked=False before the woken waiter re-acquires, so 'if not lock.locked(): pop' ran while waiters were still pending. INDEXES: a Python dict literal with a repeated key keeps only the last value."
+}
