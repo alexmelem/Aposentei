@@ -26,6 +26,7 @@ export default function SignupScreen() {
   const [refCode, setRefCode] = useState(savedRef);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [terms, setTerms] = useState(false);
   const onSocialError = useCallback((m: string | null) => setError(m), []);
 
   const submit = async () => {
@@ -37,7 +38,7 @@ export default function SignupScreen() {
     setLoading(true);
     try {
       const res = await api<{ session_token: string; user: any }>("/auth/signup", {
-        method: "POST", body: JSON.stringify({ name: name.trim(), email: email.trim().toLowerCase(), password, phone: ph, source: await getSource(), referral_code: refCode.trim() || undefined }),
+        method: "POST", body: JSON.stringify({ name: name.trim(), email: email.trim().toLowerCase(), password, phone: ph, source: await getSource(), referral_code: refCode.trim() || undefined, accept_terms: terms }),
       });
       await signIn(res.session_token, res.user);
       trackSignUp("email");
@@ -63,7 +64,11 @@ export default function SignupScreen() {
           <PasswordInput testID="signup-password" style={styles.input} value={password} onChangeText={setPassword} placeholder="Sua senha" placeholderTextColor={colors.muted} /></View>
         {error ? <Text style={styles.error} testID="signup-error">{error}</Text> : null}
         <TextInput testID="signup-referral" style={styles.input} value={refCode} onChangeText={(v) => setRefCode(v.toUpperCase())} autoCapitalize="characters" placeholder="Código de indicação (opcional)" placeholderTextColor={colors.muted} />
-        <PrimaryButton testID="signup-submit" title="Criar conta" onPress={submit} loading={loading} />
+        <Pressable testID="signup-terms" onPress={() => setTerms(!terms)} style={styles.terms} accessibilityRole="checkbox" accessibilityState={{ checked: terms }}>
+          <MaterialCommunityIcons name={terms ? "checkbox-marked" : "checkbox-blank-outline"} size={26} color={colors.brandPrimary} />
+          <Text style={styles.termsT}>Li e aceito os Termos de Uso: o Aposentei! é um software de simulação e conferência por IA. Não presta advocacia, consulta médica nem serviço de despachante.</Text>
+        </Pressable>
+        <PrimaryButton testID="signup-submit" title="Criar conta" onPress={submit} loading={loading} disabled={!terms} />
         <PrivacyLink testID="signup-privacy" prefix="Ao criar a conta, você concorda com os " />
         <Pressable testID="go-login" onPress={() => router.replace("/(auth)/login")} style={styles.loginLink}>
           <Text style={styles.loginText}>Já tem conta? <Text style={styles.loginBold}>Entrar</Text></Text>
@@ -80,6 +85,8 @@ export default function SignupScreen() {
 }
 
 const styles = StyleSheet.create({
+  terms: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm, minHeight: 44 },
+  termsT: { flex: 1, fontSize: fontSize.sm, color: colors.onSurface, lineHeight: 21 },
   root: { flex: 1, backgroundColor: colors.surface },
   scroll: { paddingHorizontal: spacing.lg, gap: spacing.md },
   back: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: spacing.sm },

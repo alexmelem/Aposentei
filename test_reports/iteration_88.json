@@ -1,0 +1,63 @@
+{
+  "summary": "Iter88 — Dossiê de Compliance v6 (Fase 1). Backend: 15/15 pytest passaram (test_iteration88_compliance_v6.py). Signup exige accept_terms (400 aceite_termos_obrigatorio) e grava terms_accepted_at/terms_ip/terms_version=2026-11-v6. Cofre volátil gov.br OK: nada de senha/login no Mongo (gov_credentials vazio; cnis_extraction_logs com AGUARDANDO_EQUIPE, expires_at = 2 dias úteis, optin_ip, sem login/senha); admin GET devolve login+senha certos; upload kind=cnis pelo cliente (/api/upload, PNG) E pelo admin (/admin/clients/{id}/cnis, PDF) destrói a senha (admin GET 404, log CNIS_ANEXADO_EXPURGADO, notificação 'Troque a sua senha gov.br'); DELETE pelo cliente -> EXCLUIDO_PELO_USUARIO; o startup remove password_enc. Hard-delete apaga users/documents/triages/notifications/logs na hora, token revogado (401), e roles admin/doctor/lawyer -> 400 conta_profissional. Rodapé do PDF presente. Créditos: GET /credits (0, 19.9, [], []), buy sem CPF -> 400 cpf_obrigatorio, com CPF -> ledger RECARGA_B2C aguardando_pagamento + cobrança Asaas UNDEFINED; _credits_mark_paid -> +1 crédito, idempotente, notificação 'Créditos liberados'; conference: sem doc -> 400 sem_cnis_ppp, sem crédito -> 402 sem_creditos, com crédito -> itens Cumprido/Não Cumprido + sintese, crédito -1, ledger CONSUMO_CONFERENCIA. Frontend (390x844): signup-terms existe e signup-submit fica desabilitado (aria-disabled=true, nenhum request) até marcar; cadastro funciona; tile go-conferencia abre /conferencia com credits-wallet/conference-run (desabilitado com 0 crédito)/credits-buy-1/credits-buy-3; comprar sem CPF mostra 'Complete o seu CPF no Perfil'; com CPF abre a fatura do Asaas + link credits-pending; conference-run mostra o resultado item por item e o saldo cai para 0; Perfil 'Excluir Meus Dados Agora' -> confirmar -> vai para /signup, novo login falha, dados apagados no banco. O texto de consentimento gov.br fala em memória por 2 dias úteis. Regressão: login teste@inssfacil.com, Início, /analysis, /documents, /checklist, /conferencia carregam. ATENÇÃO: o preview usa o ASAAS DE PRODUÇÃO (fatura www.asaas.com); as 3 cobranças e os 3 clientes de teste criados foram cancelados/apagados no Asaas. Não há pacotes Expo deprecados (expo-av/expo-barcode-scanner/expo-background-fetch não estão no package.json).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/cnis/support + _GOV_VAULT", "issue": "O apoio CNIS pago (R$100) exige que a senha esteja no cofre, mas o cofre vence em 2 dias úteis e é apagado em qualquer reinício/deploy do servidor (chave e vault só na memória; o preview roda uvicorn --reload). Boleto/PIX pode compensar depois do vencimento -> a equipe recebe 404 em /admin/clients/{id}/gov-credentials para um cliente que já pagou. Não há aviso ao cliente nem à equipe quando a senha some por TTL/reinício.", "priority": "HIGH"},
+      {"endpoint": "_GOV_VAULT (in-process)", "issue": "Cofre é um dict por processo. Com mais de um worker/pod em produção, o POST /gov-credentials e o GET do admin podem cair em processos diferentes -> 404 aleatório. Confirmar que a produção roda 1 worker só, ou documentar a limitação.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/meeting-eligibility, checklist pending items (server.py ~2213, ~5730)", "issue": "Depois que o CNIS chega e a senha é apagada, gov_pending volta a ser true e o item 'Login do Meu INSS (opcional)' aparece de novo. O app pede a senha outra vez logo depois de dizer ao cliente para trocá-la."},
+      {"endpoint": "_gov_get TTL", "issue": "A senha vencida só sai do cofre quando alguém chama _gov_get. Sem uma varredura periódica, a senha vencida (criptografada) fica na memória e o log fica em AGUARDANDO_EQUIPE depois do prazo."},
+      {"endpoint": "POST /api/auth/google/session (server.py ~622) e POST /api/me/private-ack", "issue": "Quem se cadastra com Google não grava terms_accepted_at/terms_ip/terms_version v6. O único aceite registrado é private-ack (terms_ack_version '2026-06', sem IP). Usuários antigos nunca aceitam de novo a v6."},
+      {"endpoint": "POST /api/account/hard-delete", "issue": "O cliente e a cobrança pendente no Asaas não são cancelados (ficam o CPF e o nome no Asaas). Os registros de audit_log ficam com o user_id (aceitável, mas vale documentar)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Profile delete for doctor/lawyer", "issue": "O link 'Excluir Meus Dados Agora' só fica escondido para role admin. Médico/advogado (e admin em act-as) veem o link, o backend devolve 400 conta_profissional e a UI mostra a mensagem genérica 'Não foi possível excluir agora'.", "testID": "profile-delete-account", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Minha conta gov.br (GovWarning.tsx:9 e o texto ao redor)", "issues": ["O aviso ainda diz 'A senha fica guardada com criptografia... você pode apagá-la quando quiser' e 'Só informe se quiser que a nossa equipe faça o pedido no Meu INSS por você'. Isso contradiz o novo consentimento (só para extrair o CNIS, só na memória, 2 dias úteis). govbr-account.tsx:129 ('A equipe não poderá mais fazer pedidos por você') também é do modelo antigo."]},
+      {"screen": "Profile delete confirm", "issues": ["A caixa de confirmação diz só 'Você perde o acesso ao app...'. Não avisa que os documentos, cálculos e registros são apagados NA HORA e para sempre (botão 'Excluir Meus Dados Agora')."]},
+      {"screen": "Conferência", "issues": ["conference-run desabilitado: texto branco sobre azul claro, contraste baixo (~2:1)."]},
+      {"screen": "Signup + PrivateAppAck", "issues": ["Logo depois do cadastro, o modal 'Antes de começar' pede de novo o aceite dos Termos de Uso (aceite repetido). O aceite do modal é gravado como versão '2026-06'."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration88_compliance_v6.py",
+    "/app/backend/tests/iter88_inproc.py",
+    "/app/backend/tests/iter88_ui_setup.py",
+    "/app/backend/tests/cleanup_iter88_asaas.py",
+    "/app/backend/tests/conftest.py",
+    "/app/test_reports/pytest/iter88.xml"
+  ],
+  "action_items": [
+    "Apoio CNIS pago x cofre volátil: ou alongar/renovar o TTL enquanto cnis_support está aguardando_pagamento/pago, ou avisar cliente e equipe (notificação/tarefa) quando a senha some por TTL ou reinício, para o cliente informar de novo. Se não, o cliente paga e a equipe recebe 404.",
+    "Confirmar que o deploy de produção roda 1 processo (o vault fica na memória do processo) ou documentar a limitação.",
+    "Depois do expurgo por CNIS (status CNIS_ANEXADO_EXPURGADO), não mostrar de novo o pedido de senha gov.br (pending item 'gov' e meeting-eligibility gov_pending).",
+    "Atualizar GovWarning.tsx e govbr-account.tsx:129 para o modelo v6 (só extração do CNIS, só na memória, até 2 dias úteis).",
+    "Gravar terms_accepted_at/terms_ip/terms_version v6 no cadastro com Google (ou no private-ack com IP + TERMS_VERSION) e pedir novo aceite aos usuários antigos.",
+    "Opcional: esconder 'Excluir Meus Dados Agora' para doctor/lawyer/act-as (ou mostrar o motivo); deixar claro na confirmação que a exclusão é imediata e definitiva; cancelar a cobrança pendente/cliente no Asaas no hard-delete; varredura periódica do TTL do vault."
+  ],
+  "critical_code_review_comments": [
+    "server.py tem 10.244 linhas (muito acima de 700): o código de compliance/créditos deve ir para módulos próprios.",
+    "_gov_get usa asyncio.get_event_loop().create_task dentro de uma função síncrona. Funciona porque é chamada no loop, mas prefira asyncio.create_task/background com tratamento de erro.",
+    "conference_run debita o crédito de forma atômica e devolve se a IA falhar (bom). credits_mark_paid é idempotente via find_one_and_update (bom: PAYMENT_CONFIRMED e RECEIVED chegam os dois).",
+    "O preview usa a chave Asaas de PRODUÇÃO: testes de compra geram cobranças reais pendentes."
+  ],
+  "updated_files": [
+    "/app/backend/tests/conftest.py (novo: injeta accept_terms=True e phone nos signups dos testes antigos, quando faltam)",
+    "/app/backend/tests/test_iteration88_compliance_v6.py",
+    "/app/backend/tests/iter88_inproc.py",
+    "/app/backend/tests/iter88_ui_setup.py",
+    "/app/backend/tests/cleanup_iter88_asaas.py"
+  ],
+  "success_rate": {"backend": "100% (15/15 testes de compliance v6; regressão iter51 13/13 com o conftest)", "frontend": "100% dos fluxos pedidos funcionam; problemas de texto e UX listados"},
+  "seed_data_creation": "Só clientes TEST_ temporários (test_iter88_*@example.com), todos apagados (pela fixture e pelo hard-delete). As 3 cobranças e os 3 clientes do Asaas de produção criados pelos testes foram cancelados/apagados (cleanup_iter88_asaas.py). Nenhum dado real foi alterado. O GET /govbr-account na conta teste@inssfacil.com foi só leitura.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Rodar: cd /app/backend && python -m pytest tests/test_iteration88_compliance_v6.py. O vault fica na memória: teste o fluxo gov só via HTTP (mesmo processo); qualquer reload do backend apaga as senhas. _credits_mark_paid e _render_pdf podem ser chamados via tests/iter88_inproc.py. A compra de créditos cria cobrança no Asaas de PRODUÇÃO: rode depois o tests/cleanup_iter88_asaas.py (adapte o nome do cliente). conftest.py agora injeta accept_terms e phone nos signups antigos. Checkbox do PrivateAppAck: clique em private-ack-terms com position {x:30,y:30} (o centro cai num link).",
+  "rca_of_issue": ""
+}

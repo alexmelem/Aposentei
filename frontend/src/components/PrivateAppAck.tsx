@@ -14,7 +14,7 @@ export function PrivateAppAck({ userId }: { userId: string }) {
   const insets = useSafeAreaInsets();
   // Android: o aviso abre por cima da barra de navegação (◁ ○ |||); garante espaço para o botão nunca ficar atrás dela
   const bottom = Math.max(insets.bottom, Platform.OS === "android" ? 56 : 0);
-  const key = `private_ack_v2_${userId}`;
+  const key = `private_ack_v6_${userId}`;
   const [show, setShow] = useState(false);
   const [checked, setChecked] = useState(false);
   const [terms, setTerms] = useState(false);

@@ -126,7 +126,7 @@ export default function GovAccount() {
                 icon={<MaterialCommunityIcons name="delete" size={24} color={colors.error} />} />
             ) : (
               <View style={styles.warn} testID="gov-delete-box">
-                <Text style={styles.warnText}>Apagar seu login e senha do app? A equipe não poderá mais fazer pedidos por você até você cadastrar de novo.</Text>
+                <Text style={styles.warnText}>Apagar agora a sua senha do app? A equipe não poderá baixar o seu CNIS até você informar de novo.</Text>
                 <PrimaryButton testID="gov-delete-confirm" title="Sim, excluir" onPress={remove} loading={busy} />
                 <PrimaryButton testID="gov-delete-cancel" title="Cancelar" variant="outline" onPress={() => setConfirmDel(false)} />
               </View>

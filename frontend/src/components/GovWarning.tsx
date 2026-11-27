@@ -5,8 +5,9 @@ import { OfficialLinks } from "./OfficialNotice";
 
 const ITEMS = [
   "Informar a senha do gov.br é OPCIONAL. Você pode usar o app sem ela.",
-  "Só informe se quiser que a nossa equipe faça o pedido no Meu INSS por você.",
-  "A senha fica guardada com criptografia, só a equipe autorizada vê, nunca é repassada a terceiros e você pode apagá-la quando quiser.",
+  "Só informe se contratar o suporte técnico para baixar o seu CNIS. O guia grátis ensina a baixar sozinho.",
+  "A senha fica só na memória do sistema, criptografada, por no máximo 2 dias úteis, e é destruída quando o CNIS é anexado. Ela não vai para banco de dados nem é repassada a terceiros.",
+  "Assim que o CNIS chegar, troque a sua senha no gov.br.",
   "Prefere não informar? Faça o pedido você mesmo pelo passo a passo do app, ou cadastre um procurador direto no Meu INSS.",
   "O Aposentei! não é um app do governo e não tem ligação com o INSS ou o gov.br.",
 ];

@@ -176,6 +176,9 @@ class UserOut(BaseModel):
     created_at: datetime
 
 
+TERMS_VERSION = "2026-11-v6"  # Termos de Uso (dossiê de compliance v6): aceite gravado com IP e data/hora UTC
+
+
 class SignupIn(BaseModel):
     email: EmailStr
     password: str = Field(min_length=6)
@@ -183,6 +186,7 @@ class SignupIn(BaseModel):
     phone: str
     source: Optional[str] = None
     referral_code: Optional[str] = None
+    accept_terms: bool = False
 
 
 def _clean_source(v: Optional[str]) -> Optional[str]:
@@ -488,7 +492,9 @@ async def set_my_phone(body: PhoneIn, user=Depends(get_user)):
 
 
 @api.post("/auth/signup", response_model=AuthOut)
-async def signup(body: SignupIn):
+async def signup(body: SignupIn, req: Request):
+    if not body.accept_terms:
+        raise HTTPException(status_code=400, detail="aceite_termos_obrigatorio")
     phone = _clean_phone(body.phone)
     if not phone:
         raise HTTPException(status_code=400, detail="telefone_invalido")
@@ -514,6 +520,8 @@ async def signup(body: SignupIn):
             user["referred_by"] = ref["user_id"]
         elif await _promo_valid(body.referral_code):
             user["promo_code"] = _norm_code(body.referral_code)  # código de desconto da equipe no mesmo campo
+    user.update({"terms_accepted_at": now_utc(), "terms_version": TERMS_VERSION,
+                 "terms_ip": (req.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (req.client.host if req.client else None)})
     await db.users.insert_one(user)
     _emit_bg("client.created", {"user_id": user_id, "name": user["name"], "email": user["email"], "source": user["source"]})
     token = make_jwt(user_id)
@@ -1682,6 +1690,8 @@ async def _drive_save_locked(user: dict, filename: str, data: bytes, mime: str) 
 
 
 async def _drive_save_document(user: dict, doc: dict, data: bytes):
+    if doc.get("kind") == "cnis":
+        await _gov_purge(doc["user_id"], "cnis")  # CNIS chegou: destrói a senha gov.br do cofre na hora
     res = await _drive_save(user, f"{doc['kind']} - {doc['created_at'].strftime('%Y-%m-%d %H%M')} - {doc['filename']}", data, doc["content_type"])
     if res:
         await db.documents.update_one({"doc_id": doc["doc_id"]}, {"$set": {"drive_file_id": res["file_id"], "drive_link": res["link"]}})
@@ -2200,7 +2210,7 @@ async def _meeting_eligibility(user_id: str) -> dict:
 @api.get("/meeting-eligibility")
 async def meeting_eligibility(user=Depends(get_user)):
     e = await _meeting_eligibility(user["user_id"])
-    e["gov_pending"] = not await db.gov_credentials.find_one({"user_id": user["user_id"]}, {"_id": 1})
+    e["gov_pending"] = not _gov_get(user["user_id"]) and not await db.documents.find_one({"user_id": user["user_id"], "kind": "cnis", "deleted_at": None}, {"_id": 1})
     e["legal_unpaid"] = await _legal_active(user["user_id"]) and not await db.legal_meetings.find_one({"user_id": user["user_id"], "status": "pago"}, {"_id": 1})
     return e
 
@@ -2714,7 +2724,11 @@ def _receipt_pdf(user: dict, p: dict, total: int, office: str) -> bytes:
                            ("TOPPADDING", (0, 0), (-1, -1), 8), ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
     story = [head, Spacer(1, 18), Paragraph("<b>RECIBO DE PAGAMENTO</b>", ParagraphStyle("t", parent=ss["Title"], fontSize=16)), Spacer(1, 10), t, Spacer(1, 18),
              Paragraph(f"Damos plena quitação do valor acima. Obrigado pela confiança!<br/><br/>{_esc(office)}", body)]
-    doc.build(story)
+    def _foot(cv, _d):
+        cv.saveState(); cv.setFont("Helvetica", 7.5); cv.setFillGray(0.35)
+        cv.drawCentredString(A4[0] / 2, 30, "Estimativas matemáticas geradas por software (Aposentei!). Não são parecer jurídico e não substituem advogado.")
+        cv.restoreState()
+    doc.build(story, onFirstPage=_foot, onLaterPages=_foot)
     return buf.getvalue()
 
 
@@ -2810,6 +2824,7 @@ async def asaas_webhook(req: Request):
                 if lo:
                     await _laudo_mark_paid(lo["asaas_payment_id"])
             await _legal_meeting_mark_paid(p)
+            await _credits_mark_paid(p)
             asyncio.create_task(_nf_issue(p["id"], p.get("description") or "Serviço Aposentei!", float(p.get("value") or 0)))
     return {"ok": True}
 
@@ -3411,10 +3426,17 @@ async def terms_page(req: Request):
 <p class='muted'>Última atualização: {datetime.now(TZ).strftime('%m/%Y')}</p>
 <div class='card'><p>Estes termos regem o uso do app <b>Aposentei!</b>, mantido por <b>{_esc(emp)}</b>, empresa de apoio administrativo, CNPJ {_esc(cnpj)} (“nós”). Ao criar a conta, você declara que leu e concorda com estes termos e com a <a href='{base}/api/privacidade'>Política de Privacidade</a>.</p>
 <p><b>Aceite tácito:</b> o simples uso do aplicativo — inclusive navegar, fazer a triagem, enviar documentos ou conversar com o atendente virtual — é entendido como aceite tácito e integral destes Termos de Uso. Se você não concordar, não utilize o app.</p></div>
+<div class='card'><p><b>Cláusulas essenciais (versão 2026-11-v6)</b></p>
+<p><b>1. Natureza tecnológica:</b> o app é um software de simulação matemática e de conferência formal automatizada por IA. Não presta advocacia, consultoria jurídica, atendimento médico ou serviço de despachante.</p>
+<p><b>2. Guia grátis e cofre volátil:</b> você recebe grátis o guia para baixar o seu CNIS. Se contratar o suporte técnico de extração, a sua senha gov.br fica só na memória do sistema, criptografada (AES-256-GCM), e é destruída quando o CNIS é anexado ou em no máximo 2 dias úteis. Ela não é gravada em banco de dados, backups ou registros. Você se compromete a trocar a senha gov.br logo depois.</p>
+<p><b>3. Conferência formal por IA:</b> com créditos pré-pagos, a IA confere cada requisito objetivo da lei (Cumprido ou Não Cumprido) e mostra só o efeito matemático na simulação, sem caráter de parecer jurídico.</p>
+<p><b>4. Profissionais:</b> a relação jurídica e financeira com advogados e médicos é direta entre você e o profissional, que responde pelo próprio trabalho perante a OAB ou o CRM.</p>
+<p><b>5. Exclusão imediata (LGPD):</b> os dados são usados só para o que você pediu. Em Perfil &gt; “Excluir Meus Dados Agora” você apaga, na hora e de forma definitiva, a sua conta, documentos, análises e cálculos (art. 18, VI, da LGPD).</p>
+<p class='muted'>O seu aceite fica registrado com data, hora (UTC) e endereço IP.</p></div>
 <h2>1. O que o app faz</h2><p>O Aposentei! ajuda você a organizar documentos, entender o benefício adequado e fazer o seu pedido no INSS (auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte, salário-maternidade e aposentadorias), com a Equipe de Suporte Administrativo do app ou com apoio de advogado conveniado (Apoio Jurídico).</p>
 <div class='card'><p><b>O Aposentei! não é um app do governo</b> e não tem ligação com o INSS, o Meu INSS ou o gov.br. A decisão sobre o benefício é sempre do INSS; não garantimos a concessão nem prazos. Veja o <a href='{base}/api/isencao'>Termo de Isenção de Vínculo Governamental e Limitação de Responsabilidade</a>.</p></div>
 <h2>2. Quem pode usar</h2><p>Maiores de 18 anos, ou o responsável legal em nome de menor ou dependente. Você deve informar dados verdadeiros e enviar documentos autênticos; informações falsas podem causar o indeferimento do pedido e responsabilidade legal.</p>
-<h2>3. Sua conta</h2><p>Você é responsável por guardar sua senha e pelo uso da sua conta. Se esquecer a senha, use “Esqueci minha senha” na tela de entrada: enviamos um código de 6 números para o seu e-mail, válido por 15 minutos. Se informar o acesso ao Meu INSS, ele é guardado com criptografia e usado somente para o seu pedido.</p>
+<h2>3. Sua conta</h2><p>Você é responsável por guardar sua senha e pelo uso da sua conta. Se esquecer a senha, use “Esqueci minha senha” na tela de entrada: enviamos um código de 6 números para o seu e-mail, válido por 15 minutos. Se informar a senha do gov.br para o suporte de extração do CNIS, ela segue a regra do cofre volátil (cláusula essencial 2).</p>
 <h2>4. Inteligência artificial</h2><p>A triagem, o atendente virtual e a análise de documentos usam inteligência artificial de outras empresas. As respostas da IA são orientações e podem conter erros; elas não substituem a análise da equipe nem o parecer de um advogado.</p>
 <h2>5. Apoio jurídico</h2><p>Quando você contrata o Apoio Jurídico, o atendimento é prestado por advogado(a) conveniado(a), com procuração e contrato próprios gerados no app. A relação entre você e o advogado segue o Estatuto da OAB.</p>
 <h2>6. Preços e pagamentos</h2><ul>
@@ -3634,18 +3656,19 @@ async def promo_video_poster():
 @api.get("/me/private-ack")
 async def get_private_ack(user=Depends(get_user)):
     """Se o cliente já marcou que sabe que o app é privado (não governamental)."""
-    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "private_app_ack_at": 1, "terms_ack_at": 1})
-    return {"acked": bool((u or {}).get("private_app_ack_at") and (u or {}).get("terms_ack_at")), "at": (u or {}).get("terms_ack_at")}
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "private_app_ack_at": 1, "terms_ack_at": 1, "terms_ack_version": 1, "terms_version": 1})
+    v6 = TERMS_VERSION in ((u or {}).get("terms_ack_version"), (u or {}).get("terms_version"))  # Termos v6: todos aceitam de novo uma vez
+    return {"acked": bool((u or {}).get("private_app_ack_at") and (u or {}).get("terms_ack_at") and v6), "at": (u or {}).get("terms_ack_at")}
 
 
 @api.post("/me/private-ack")
-async def set_private_ack(user=Depends(get_user)):
+async def set_private_ack(req: Request, user=Depends(get_user)):
     """Registra os aceites: app privado (não governamental) + Termos de Uso, Política de Privacidade e guarda/envio dos documentos (LGPD)."""
     at = now_utc()
     await db.users.update_one({"user_id": user["user_id"], "private_app_ack_at": {"$exists": False}}, {"$set": {"private_app_ack_at": at}})
-    r = await db.users.update_one({"user_id": user["user_id"], "terms_ack_at": {"$exists": False}}, {"$set": {"terms_ack_at": at, "terms_ack_version": "2026-06"}})
+    r = await db.users.update_one({"user_id": user["user_id"], "terms_ack_version": {"$ne": TERMS_VERSION}}, {"$set": {"terms_ack_at": at, "terms_ack_version": TERMS_VERSION, "terms_ip": (req.headers.get("x-forwarded-for") or "").split(",")[0].strip() or None}})
     if r.modified_count:
-        await db.audit_log.insert_one({"action": "private_app_ack", "user_id": user["user_id"], "created_at": at, "terms_version": "2026-06"})
+        await db.audit_log.insert_one({"action": "private_app_ack", "user_id": user["user_id"], "created_at": at, "terms_version": TERMS_VERSION})
     else:
         at = ((await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "terms_ack_at": 1})) or {}).get("terms_ack_at") or at
     return {"acked": True, "at": at}
@@ -4087,15 +4110,53 @@ async def admin_test_webhook(admin=Depends(require_admin)):
 
 
 # ---------------------------------------------------------------- gov.br credentials (encrypted)
-from cryptography.fernet import Fernet as _Fernet
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM as _AESGCM
+
+# Cofre volátil (dossiê de compliance): a senha gov.br NUNCA vai para o banco, backups ou logs.
+# Fica só na memória do servidor, criptografada em AES-256-GCM, por até 2 dias úteis, e é destruída
+# quando a equipe anexa o CNIS (ou quando vence). Se o servidor reiniciar, a senha some (o cliente informa de novo).
+_GOV_VAULT: dict = {}
+_GOV_KEY = _AESGCM.generate_key(bit_length=256)  # chave nova a cada início do servidor, também só na memória
+_BR_HOLIDAYS = {(1, 1), (4, 21), (5, 1), (9, 7), (10, 12), (11, 2), (11, 15), (11, 20), (12, 25)}
 
 
-def _fernet():
-    return _Fernet(os.environ["GOV_CRED_KEY"].encode())
+def _add_business_days(start: datetime, days: int = 2) -> datetime:
+    t, left = start.astimezone(TZ), days
+    while left > 0:
+        t += timedelta(days=1)
+        if t.weekday() < 5 and (t.month, t.day) not in _BR_HOLIDAYS:
+            left -= 1
+    return t.astimezone(timezone.utc)
 
 
-GOV_CONSENT_TEXT = ("Concordo com a disponibilização e a guarda dos meus dados de acesso ao Meu INSS (gov.br), que serão usados estritamente para os serviços "
-                    "oferecidos no App Aposentei!, sendo vedada a disponibilização a terceiros. Sei que posso excluir essas informações a qualquer momento.")
+def _gov_get(user_id: str) -> Optional[dict]:
+    v = _GOV_VAULT.get(user_id)
+    if v and v["expires_at"] <= now_utc():
+        _GOV_VAULT.pop(user_id, None)
+        asyncio.get_event_loop().create_task(db.cnis_extraction_logs.update_many({"user_id": user_id, "status": "AGUARDANDO_EQUIPE"}, {"$set": {"status": "EXPIRADO_TTL", "purged_at": now_utc()}}))
+        return None
+    return v
+
+
+async def _gov_purge(user_id: str, reason: str):
+    """Destrói a senha do cofre. Se foi porque o CNIS chegou, avisa o cliente para trocar a senha gov.br."""
+    if not _GOV_VAULT.pop(user_id, None):
+        return
+    status = "CNIS_ANEXADO_EXPURGADO" if reason == "cnis" else ("EXPIRADO_TTL" if reason == "ttl" else "EXCLUIDO_PELO_USUARIO")
+    await db.cnis_extraction_logs.update_many({"user_id": user_id, "status": "AGUARDANDO_EQUIPE"}, {"$set": {"status": status, "purged_at": now_utc()}})
+    if reason == "cnis":
+        t = "O seu CNIS já está no app e apagamos a sua senha gov.br do nosso sistema. Por segurança, troque agora a sua senha no gov.br."
+        await _notify(user_id, "Troque a sua senha gov.br", t, "documentos")
+        await _push_safe(user_id, "Troque a sua senha gov.br", t, "/documents")
+        u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "email": 1})
+        if (u or {}).get("email"):
+            with suppress(Exception):
+                await send_email(to=u["email"], subject="CNIS anexado — troque a sua senha gov.br", html=f"<p>{_esc(t)}</p>")
+
+
+GOV_CONSENT_TEXT = ("Autorizo o suporte técnico de extração do meu CNIS. Sei que a minha senha gov.br fica só na memória do sistema, criptografada, "
+                    "por no máximo 2 dias úteis, e é destruída assim que a equipe anexar o CNIS no app (ou quando o prazo vencer). "
+                    "Ela não é gravada em banco de dados, backups ou registros, nem passada a terceiros. Comprometo-me a trocar a minha senha gov.br logo depois.")
 
 
 class GovCredIn(BaseModel):
@@ -4106,22 +4167,26 @@ class GovCredIn(BaseModel):
 
 
 @api.post("/gov-credentials")
-async def save_gov_credentials(body: GovCredIn, user=Depends(get_user)):
+async def save_gov_credentials(body: GovCredIn, req: Request, user=Depends(get_user)):
     if not body.consent:
         raise HTTPException(status_code=400, detail="consentimento_obrigatorio")
     login = body.login.strip()
-    await db.gov_credentials.update_one({"user_id": user["user_id"]}, {"$set": {
-        "user_id": user["user_id"], "login": login, "password_enc": _fernet().encrypt(body.password.encode()).decode(),
-        "has_2fa": body.has_2fa, "consent_at": now_utc(), "consent_text": GOV_CONSENT_TEXT, "updated_at": now_utc(),
-    }}, upsert=True)
+    nonce = pysecrets.token_bytes(12)
+    exp = _add_business_days(now_utc(), 2)
+    _GOV_VAULT[user["user_id"]] = {"login": login, "nonce": nonce, "ct": _AESGCM(_GOV_KEY).encrypt(nonce, body.password.encode(), None),
+                                   "has_2fa": body.has_2fa, "expires_at": exp}
+    await db.cnis_extraction_logs.update_many({"user_id": user["user_id"], "status": "AGUARDANDO_EQUIPE"}, {"$set": {"status": "SUBSTITUIDO", "purged_at": now_utc()}})
+    await db.cnis_extraction_logs.insert_one({"log_id": f"cxl_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "status": "AGUARDANDO_EQUIPE", "expires_at": exp,
+                                              "optin_ip": (req.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (req.client.host if req.client else None),
+                                              "consent_text": GOV_CONSENT_TEXT, "created_at": now_utc()})  # sem senha nem login
     _emit_bg("govbr.credentials_saved", {"user_id": user["user_id"], "has_2fa": body.has_2fa})
-    return {"saved": True, "login": login, "has_2fa": body.has_2fa}
+    return {"saved": True, "login": login, "has_2fa": body.has_2fa, "expires_at": exp.isoformat()}
 
 
 @api.get("/gov-credentials")
 async def get_gov_credentials(user=Depends(get_user)):
-    c = await db.gov_credentials.find_one({"user_id": user["user_id"]}, {"_id": 0, "password_enc": 0})
-    return {"saved": bool(c), "login": (c or {}).get("login"), "has_2fa": (c or {}).get("has_2fa", False)}
+    c = _gov_get(user["user_id"])
+    return {"saved": bool(c), "login": (c or {}).get("login"), "has_2fa": (c or {}).get("has_2fa", False), "expires_at": c["expires_at"].isoformat() if c else None}
 
 
 class DeleteAccountIn(BaseModel):
@@ -4141,7 +4206,7 @@ async def request_account_deletion(body: DeleteAccountIn, req: Request, user=Dep
 
 async def _start_deletion(user: dict, token: str = "", via: str = "app"):
     await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"deletion_requested_at": now_utc()}})
-    await db.gov_credentials.delete_one({"user_id": user["user_id"]})
+    await _gov_purge(user["user_id"], "user")
     await db.user_sessions.delete_many({"user_id": user["user_id"]})
     if token:
         await db.revoked_tokens.insert_one({"token": token, "at": now_utc(), "expires_at": now_utc() + timedelta(days=31)})
@@ -4479,7 +4544,9 @@ async def admin_restore_account(user_id: str, admin=Depends(require_admin)):
 @api.delete("/gov-credentials")
 async def delete_gov_credentials(user=Depends(get_user)):
     """O cliente pode apagar o login/senha do Meu INSS a qualquer momento (LGPD)."""
-    r = await db.gov_credentials.delete_one({"user_id": user["user_id"]})
+    had = bool(_GOV_VAULT.get(user["user_id"]))
+    await _gov_purge(user["user_id"], "user")
+    r = type("R", (), {"deleted_count": int(had)})()
     await db.audit_log.insert_one({"action": "delete_gov_credentials", "user_id": user["user_id"], "at": now_utc()})
     _emit_bg("govbr.credentials_deleted", {"user_id": user["user_id"]})
     return {"deleted": bool(r.deleted_count)}
@@ -4487,11 +4554,19 @@ async def delete_gov_credentials(user=Depends(get_user)):
 
 @api.get("/admin/clients/{user_id}/gov-credentials")
 async def admin_gov_credentials(user_id: str, admin=Depends(require_admin)):
-    c = await db.gov_credentials.find_one({"user_id": user_id}, {"_id": 0})
+    c = _gov_get(user_id)
     if not c:
-        raise HTTPException(status_code=404, detail="not_found")
+        # cofre vencido (2 dias úteis) ou servidor reiniciado: pede ao cliente que informe a senha de novo (1 aviso por dia)
+        if await db.cnis_support.find_one({"user_id": user_id}, {"_id": 1}) and not await db.documents.find_one({"user_id": user_id, "kind": "cnis", "deleted_at": None}, {"_id": 1}):
+            r = await db.users.update_one({"user_id": user_id, "$or": [{"gov_reask_at": None}, {"gov_reask_at": {"$lt": now_utc() - timedelta(days=1)}}]}, {"$set": {"gov_reask_at": now_utc()}})
+            if r.modified_count:
+                t = "Para a equipe baixar o seu CNIS, informe de novo a sua senha gov.br no app. Por segurança, ela só fica guardada por 2 dias úteis."
+                await _notify(user_id, "Informe a senha gov.br de novo", t, "documentos")
+                await _push_safe(user_id, "Informe a senha gov.br de novo", t, "/govbr-account")
+        raise HTTPException(status_code=404, detail="cofre_vencido_cliente_avisado")
     await db.audit_log.insert_one({"action": "view_gov_credentials", "admin": admin["email"], "user_id": user_id, "at": now_utc()})
-    return {"login": c["login"], "password": _fernet().decrypt(c["password_enc"].encode()).decode(), "has_2fa": c.get("has_2fa", False)}
+    return {"login": c["login"], "password": _AESGCM(_GOV_KEY).decrypt(c["nonce"], c["ct"], None).decode(), "has_2fa": c.get("has_2fa", False),
+            "expires_at": c["expires_at"].isoformat()}
 
 
 # ---------------------------------------------------------------- Legal documents (IN PRES/INSS 128/2022)
@@ -4777,7 +4852,11 @@ def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None) -> byt
         t = Table([[img, info]], colWidths=[90, 390])
         t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.8, rlc.HexColor("#1F3A68")), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("BACKGROUND", (0, 0), (-1, -1), rlc.HexColor("#F2F6F9"))]))
         story += [Spacer(1, 16), t]
-    doc.build(story)
+    def _foot(cv, _d):
+        cv.saveState(); cv.setFont("Helvetica", 7.5); cv.setFillGray(0.35)
+        cv.drawCentredString(A4[0] / 2, 30, "Estimativas matemáticas geradas por software (Aposentei!). Não são parecer jurídico e não substituem advogado.")
+        cv.restoreState()
+    doc.build(story, onFirstPage=_foot, onLaterPages=_foot)
     return buf.getvalue()
 
 
@@ -5663,9 +5742,9 @@ async def pending_items(user=Depends(get_user)):
         return []  # "Faça você mesmo": sem pedido de documentos nem de senha, só o guia
     b = await _user_benefit(user["user_id"])
     adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 1})
-    gov = await db.gov_credentials.find_one({"user_id": user["user_id"]}, {"_id": 1})
+    gov = _gov_get(user["user_id"])
     out = []
-    if adh and not gov:
+    if adh and not gov and not await db.documents.find_one({"user_id": user["user_id"], "kind": "cnis", "deleted_at": None}, {"_id": 1}):
         out.append({"key": "gov", "title": "Login do Meu INSS (opcional)", "text": "Se quiser que a nossa equipe faça o pedido por você, informe o seu login do Meu INSS (gov.br).", "route": "/govbr-account"})
     if adh:
         dr = await _doc_requirements(user["user_id"])
@@ -5912,7 +5991,7 @@ async def cnis_support_status(user=Depends(get_user)):
     if alert:
         alert["future"] = alert["date"] > datetime.now(TZ).date().isoformat()
         alert["has_adhesion"] = bool(await db.adhesions.find_one({"user_id": user["user_id"], "rescinded_at": None}, {"_id": 1}))
-    gov = await db.gov_credentials.find_one({"user_id": user["user_id"]}, {"_id": 0, "login": 1})
+    gov = _gov_get(user["user_id"])
     _sw = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "special_work": 1})
     return {"support": s, "gov_saved": bool(gov), "gov_login": (gov or {}).get("login"), "sexo": await _user_sexo(user["user_id"]), "alert": alert, "special_work": (_sw or {}).get("special_work")}
 
@@ -5928,7 +6007,7 @@ async def cnis_support(req: Request, user=Depends(get_user)):
     """Cliente não conseguiu emitir o CNIS: cobrança de R$ 100 (boleto, cartão ou PIX) para a equipe emitir com o login do Meu INSS."""
     cfg = await _get_config()
     value = float(cfg.get("price_cnis_support") or 100)
-    gov = await db.gov_credentials.find_one({"user_id": user["user_id"]}, {"_id": 0, "login": 1})
+    gov = _gov_get(user["user_id"])
     if not gov:
         raise HTTPException(status_code=400, detail="gov_obrigatorio")
     prev = await db.cnis_support.find_one({"user_id": user["user_id"], "status": {"$in": ["aguardando_pagamento", "pago"]}}, {"_id": 0})
@@ -6772,7 +6851,8 @@ async def support_chat(body: SupportIn, user=Depends(get_user)):
 
 
 USER_COLLECTIONS = ("drive_analyses", "chat_reports", "ai_reports", "ppp_analyses", "doc_requests", "chat_blocks", "rescissions", "cnis_support", "guia_support", "retirement_alerts", "documents", "user_sessions", "chat_messages", "debit_auth", "adhesions", "cases", "triages", "billing_locks", "quizzes",
-                    "billings", "notifications", "support_messages", "gov_credentials", "appointments", "testimonials", "legal_messages", "legal_meetings")
+                    "billings", "notifications", "support_messages", "gov_credentials", "appointments", "testimonials", "legal_messages", "legal_meetings",
+                    "legal_doc_requests", "cnis_extraction_logs", "conferences", "credit_ledger", "laudo_orders")
 
 
 async def _purge_user(user_id: str):
@@ -6780,6 +6860,127 @@ async def _purge_user(user_id: str):
         await db[c].delete_many({"user_id": user_id})
     await db.billing_locks.delete_many({"_id": {"$regex": f"^{re.escape(user_id)}:"}})
     await db.users.delete_one({"user_id": user_id})
+
+
+@api.post("/account/hard-delete")
+async def account_hard_delete(body: DeleteAccountIn, req: Request, user=Depends(get_user)):
+    """'Excluir Meus Dados Agora' (LGPD art. 18, VI): apaga na hora os arquivos, cálculos e registros pessoais e encerra a conta."""
+    if not body.confirm:
+        raise HTTPException(status_code=400, detail="confirmacao_obrigatoria")
+    if user.get("real_role") or user.get("role") in ("admin", "doctor", "lawyer"):
+        raise HTTPException(status_code=400, detail="conta_profissional")
+    uid = user["user_id"]
+    _GOV_VAULT.pop(uid, None)
+    async for d in db.documents.find({"user_id": uid, "storage_path": {"$exists": True}}, {"_id": 0, "storage_path": 1}):
+        with suppress(Exception):
+            await run_in_threadpool(_put_object_sync, d["storage_path"], b"", "application/octet-stream")  # sobrescreve o arquivo (o armazenamento não tem apagar)
+    tok = (req.headers.get("Authorization") or "").replace("Bearer ", "").strip()
+    if tok:
+        await db.revoked_tokens.insert_one({"token": tok, "at": now_utc(), "expires_at": now_utc() + timedelta(days=31)})
+    await db.med_messages.delete_many({"user_id": uid})
+    await _purge_user(uid)
+    await db.audit_log.insert_one({"action": "account.hard_delete", "user_id": uid, "at": now_utc()})  # sem dados pessoais
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- Conferência formal por IA (créditos pré-pagos)
+CONFERENCE_PROMPT = (
+    "Você é um software de conferência FORMAL de documentos previdenciários. Recebe o texto lido do CNIS e/ou do PPP e as respostas do cliente. "
+    "Decomponha cada requisito OBJETIVO da EC 103/2019, Lei 8.213/91 e Decreto 3.048/99 aplicável ao benefício (idade, tempo de contribuição, carência, pontos, "
+    "indicadores do CNIS como PEXT, PREC-MENOR-MIN, AEXT-VI, campos formais e limites do PPP) e classifique cada item ISOLADAMENTE como 'Cumprido' ou 'Não Cumprido'. "
+    "Ao final, faça a Síntese Matemática: SOMENTE o efeito temporal ou de exclusão dos itens 'Não Cumprido' na simulação (ex.: '-14 meses de carência'). "
+    "PROIBIDO linguagem opinativa, recomendação, parecer jurídico ou previsão de resultado. Responda SÓ JSON: "
+    '{"beneficio":"...","itens":[{"requisito":"...","situacao":"Cumprido|Não Cumprido","base_legal":"...","detalhe":"fato objetivo"}],'
+    '"sintese":[{"item":"...","efeito":"..."}]}')
+
+
+async def _credit_price() -> float:
+    return float((await _get_config()).get("price_conference") or 100.0)  # crédito: análise do CNIS/PPP e emissão do CNIS
+
+
+@api.get("/credits")
+async def credits_get(user=Depends(get_user)):
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "ai_credits": 1})
+    hist = await db.credit_ledger.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(50)
+    confs = await db.conferences.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(20)
+    iso = lambda r: {**r, **{k: r[k].isoformat() for k in ("created_at", "paid_at") if r.get(k)}}
+    return {"balance": int((u or {}).get("ai_credits") or 0), "price": await _credit_price(), "history": [iso(h) for h in hist], "conferences": [iso(c) for c in confs]}
+
+
+class CreditBuyIn(BaseModel):
+    qty: int = Field(1, ge=1, le=10)
+    installments: int = Field(1, ge=1, le=2)  # até 2x no cartão, com a taxa do parcelamento pelo cliente
+
+
+@api.post("/credits/buy")
+async def credits_buy(body: CreditBuyIn, user=Depends(get_user)):
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    if not u.get("cpf"):
+        raise HTTPException(status_code=400, detail="cpf_obrigatorio")
+    value = round(await _credit_price() * body.qty, 2)
+    cust = await _asaas_customer(u)
+    due = (datetime.now(TZ).date() + timedelta(days=2)).isoformat()
+    desc = f"Aposentei! — {body.qty} crédito(s): análise de CNIS/PPP e emissão do CNIS (software)"
+    if body.installments > 1:
+        opt = next(o for o in _card_options(value, {**(await _get_config()), "card_discount_pct": 0, "card_max_installments": 2}) if o["n"] == 2)
+        p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "CREDIT_CARD", "installmentCount": 2, "totalValue": opt["total"], "dueDate": due,
+                                               "description": f"{desc} — 2x de {_brl(opt['installment'])} (taxa incluída)", "externalReference": user["user_id"]})
+        value = opt["total"]
+    else:
+        p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "UNDEFINED", "value": value, "dueDate": due, "description": desc, "externalReference": user["user_id"]})
+    row = {"entry_id": f"cl_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "kind": "RECARGA_B2C", "qty": body.qty, "value": value,
+           "status": "aguardando_pagamento", "asaas_payment_id": p["id"], "asaas_installment_id": p.get("installment"), "installments": body.installments,
+           "invoice_url": p.get("invoiceUrl"), "created_at": now_utc()}
+    await db.credit_ledger.insert_one(dict(row))
+    return {**row, "created_at": row["created_at"].isoformat()}
+
+
+async def _credits_mark_paid(p: dict):
+    r = await db.credit_ledger.find_one_and_update({"$or": [{"asaas_payment_id": p.get("id")}, {"asaas_installment_id": p.get("installment") or "-"}], "status": "aguardando_pagamento"},
+                                                   {"$set": {"status": "pago", "paid_at": now_utc()}})
+    if r:
+        await db.users.update_one({"user_id": r["user_id"]}, {"$inc": {"ai_credits": r["qty"]}})
+        await _notify(r["user_id"], "Créditos liberados", f"{r['qty']} crédito(s) de Conferência por IA já estão na sua conta.", "pagamento")
+
+
+@api.get("/admin/credits")
+async def admin_credits(admin=Depends(require_admin)):
+    """Painel de acompanhamento de créditos: vendas, consumo e saldo de cada cliente."""
+    rows = await db.credit_ledger.find({}, {"_id": 0}).sort("created_at", DESCENDING).to_list(300)
+    names = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": list({r["user_id"] for r in rows})}}, {"_id": 0, "user_id": 1, "name": 1, "email": 1, "ai_credits": 1})}
+    paid = [r for r in rows if r["kind"] == "RECARGA_B2C" and r["status"] == "pago"]
+    return {"totals": {"vendidos": sum(r["qty"] for r in paid), "receita": round(sum(r.get("value") or 0 for r in paid), 2),
+                       "consumidos": -sum(r["qty"] for r in rows if r["kind"] == "CONSUMO_CONFERENCIA"),
+                       "pendentes": sum(1 for r in rows if r["status"] == "aguardando_pagamento"),
+                       "saldo_clientes": sum(int(u.get("ai_credits") or 0) for u in names.values())},
+            "rows": [{**r, "name": names.get(r["user_id"], {}).get("name"), "email": names.get(r["user_id"], {}).get("email"), "balance": int(names.get(r["user_id"], {}).get("ai_credits") or 0),
+                      **{k: r[k].isoformat() for k in ("created_at", "paid_at") if r.get(k)}} for r in rows]}
+
+
+@api.post("/conference")
+async def conference_run(user=Depends(get_user)):
+    """Consome 1 crédito e confere o CNIS/PPP item por item (Cumprido / Não Cumprido) com a síntese matemática. Sem parecer jurídico."""
+    docs = await db.documents.find({"user_id": user["user_id"], "kind": {"$in": ["cnis", "ppp"]}, "deleted_at": None}, {"_id": 0, "kind": 1, "analysis": 1, "filename": 1}).to_list(10)
+    docs = [d for d in docs if d.get("analysis")]
+    if not docs:
+        raise HTTPException(status_code=400, detail="sem_cnis_ppp")
+    if not await db.users.find_one_and_update({"user_id": user["user_id"], "ai_credits": {"$gte": 1}}, {"$inc": {"ai_credits": -1}}):
+        raise HTTPException(status_code=402, detail="sem_creditos")
+    t = await db.triages.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)]) or {}
+    facts = "\n".join([f"Respostas do cliente: {json.dumps(t.get('answers') or [], ensure_ascii=False, default=str)[:3000]}"] +
+                      [f"{d['kind'].upper()} ({d.get('filename')}):\n{d['analysis'][:6000]}" for d in docs])
+    try:
+        out = _parse_json(await _llm_send(CONFERENCE_PROMPT, facts))
+        if not out.get("itens"):
+            raise ValueError("vazio")
+    except Exception:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"ai_credits": 1}})  # devolve o crédito
+        raise HTTPException(status_code=502, detail="ia_indisponivel")
+    conf = {"conf_id": f"cf_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "result": out, "docs": [d["kind"] for d in docs], "created_at": now_utc()}
+    await db.conferences.insert_one(dict(conf))
+    await db.credit_ledger.insert_one({"entry_id": f"cl_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "kind": "CONSUMO_CONFERENCIA", "qty": -1, "status": "debitado",
+                                       "ref": conf["conf_id"], "created_at": now_utc()})
+    return {**conf, "created_at": conf["created_at"].isoformat()}
 
 
 @api.delete("/admin/clients/{user_id}")
@@ -10042,6 +10243,13 @@ async def _launch_cleanup_once():
         await db.users.delete_many({"user_id": {"$in": ids}, **q})
     await db.launch_cleanups.update_one({"_id": LAUNCH_CLEANUP_ID}, {"$set": {"done_at": now_utc(), "report": report}})
     logger.warning("launch cleanup done: %s", report)
+
+
+@app.on_event("startup")
+async def _compliance_purge_saved_gov_passwords():
+    # Dossiê v6: nenhuma senha gov.br gravada no banco. Remove as que foram salvas no modelo antigo.
+    with suppress(Exception):
+        await db.gov_credentials.update_many({"password_enc": {"$exists": True}}, {"$unset": {"password_enc": ""}, "$set": {"purged_at": now_utc()}})
 
 
 @app.on_event("startup")

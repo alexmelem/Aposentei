@@ -162,6 +162,7 @@ export default function Home() {
 
         <View style={styles.grid}>
           {triage ? <Tile testID="go-checklist" icon="clipboard-check" color={colors.brandPrimary} title="Meu pedido" sub={check ? `${check.done} de ${check.total} prontos` : "O que falta"} onPress={() => router.push("/checklist")} /> : null}
+          <Tile testID="go-conferencia" icon="clipboard-check-outline" color={colors.brandPrimary} title="Conferência por IA" sub="CNIS e PPP item por item" onPress={() => router.push("/conferencia" as any)} />
           <Tile testID="go-documents" icon="file-document-multiple" color={colors.brandSecondary} title="Documentos" sub={`${docsCount} enviado(s)`} onPress={() => router.push("/documents")} />
           <Tile testID="home-medical" icon="stethoscope" color={colors.brandPrimary} title="Médico e laudo" sub="Consulta ou laudo" onPress={() => router.push("/(tabs)/medico")} />
           <Tile testID="go-support" icon="headset" color={colors.success} title="Suporte" sub="Tire dúvidas" onPress={() => router.push("/support")} />

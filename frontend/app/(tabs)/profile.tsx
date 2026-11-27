@@ -42,7 +42,7 @@ export default function Profile() {
   const [delErr, setDelErr] = useState<string | null>(null);
   const deleteAccount = async () => {
     setDelBusy(true); setDelErr(null);
-    try { await api("/account/delete", { method: "POST", body: JSON.stringify({ confirm: true }) }); await signOut(); }
+    try { await api("/account/hard-delete", { method: "POST", body: JSON.stringify({ confirm: true }) }); await signOut(); }
     catch { setDelErr("Não foi possível excluir agora. Tente de novo."); setDelBusy(false); }
   };
 
@@ -98,14 +98,14 @@ export default function Profile() {
 
       {user?.role !== "admin" ? <OfficialNotice testID="profile-official-notice" /> : null}
 
-      {user?.role !== "admin" && !delAsk ? (
+      {!user?.real_role && !["admin", "doctor", "lawyer"].includes(user?.role || "") && !delAsk ? (
         <Pressable testID="profile-delete-account" onPress={() => setDelAsk(true)} style={styles.delLink} accessibilityRole="button">
-          <Text style={styles.delText}>Excluir minha conta</Text>
+          <Text style={styles.delText}>Excluir Meus Dados Agora</Text>
         </Pressable>
-      ) : user?.role !== "admin" ? (
+      ) : delAsk ? (
         <View style={[styles.box, { borderColor: colors.error }]} testID="profile-delete-box">
-          <Text style={styles.boxTitle}>Excluir sua conta?</Text>
-          <Text style={styles.boxText}>Você perde o acesso ao app, aos documentos e ao acompanhamento do pedido.</Text>
+          <Text style={styles.boxTitle}>Excluir os seus dados agora?</Text>
+          <Text style={styles.boxText}>A exclusão é imediata e definitiva: apagamos a sua conta, os seus documentos (CNIS, PPP e outros), as análises e os cálculos. Não dá para desfazer.</Text>
           {delErr ? <Text style={[styles.boxText, { color: colors.error, fontWeight: "700" }]}>{delErr}</Text> : null}
           <PrimaryButton testID="profile-delete-confirm" title="Sim, excluir minha conta" variant="danger" loading={delBusy} onPress={deleteAccount} />
           <PrimaryButton testID="profile-delete-cancel" title="Cancelar" variant="outline" onPress={() => setDelAsk(false)} />

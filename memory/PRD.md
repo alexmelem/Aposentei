@@ -358,3 +358,15 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Lembrete de documento: advogado pede documento (/lawyer/clients/{id}/doc-request) → legal_doc_requests; cliente recebe lembrete diário (notificação, push, e-mail) até enviar (chat ou Documentos fecham o pedido e avisam o advogado), máx. 14 dias.
 - Advogado: 'Resumo do caso' (GET /lawyer/clients/{id}/summary: análise, documentos com leitura da IA, pedidos pendentes) abre sozinho na 1ª vez que abre o chat; botão Resumo. Cliente escolhe a qual pedido do advogado o documento responde (req_id); sem escolha só fecha se houver um único pedido.
 - Desempenho: índices para chats/pedidos/links (TTL nos links temporários), lista de clientes do admin em lote (sem N+1), chats só atualizam com a tela aberta e o app em uso, cadeados do Drive liberados da memória.
+
+## Compliance (Dossiê v6) — fase 1 (feita)
+- Cofre volátil gov.br: senha só na memória (AES-256-GCM, _GOV_VAULT), até 2 dias úteis; destruída ao anexar CNIS (kind cnis) com aviso para trocar a senha; logs em cnis_extraction_logs sem senha; senhas antigas removidas do banco no início do servidor.
+- "Excluir Meus Dados Agora" (POST /account/hard-delete): apaga na hora arquivos (sobrescritos), registros e encerra a conta.
+- Cadastro exige aceite dos Termos de Uso (accept_terms) com IP + data/hora UTC (terms_accepted_at, terms_ip, terms_version).
+- Rodapé em todos os PDFs: estimativas matemáticas por software, não substituem advogado.
+- Conferência formal por IA com créditos pré-pagos (/conferencia; /credits, /credits/buy via Asaas, /conference; config price_conference, padrão R$ 19,90).
+## Compliance — fase 2 (aguardando confirmação do usuário)
+- Migração do modelo de negócio: diretório passivo + mural com opt-in + chatbot admin + sala privada; motor de UCs e ledger B2B; split Asaas fixedValue / boleto contra o profissional; piso mínimo de valor (R$150 advogado / R$250 médico). Funções atuais que sairiam: listar e pedir confirmação.
+- Crédito (análise CNIS/PPP + emissão do CNIS): R$ 100 (price_conference), à vista ou cartão em até 2x com taxa do cliente. Painel da equipe: Tarefas > Créditos (GET /admin/credits: vendidos, receita, usados, saldo, em aberto, movimentos).
+- Fase 2 APROVADA pelo usuário (ainda não feita): tirar planos pagos à plataforma, tirar equipe fazendo pedido no Meu INSS, tirar designação de advogado pela equipe, trocar preços fixos (valor livre do profissional, mínimo R$150 advogado / R$250 médico), trocar percentual do profissional por UCs com split Asaas; criar diretório passivo + mural com opt-in + chatbot admin (telefone fixo do sistema: campo no painel, ainda sem número) + balão de indicação + sala privada com link único; motor de UCs (pesos 0,30/0,25/0,25/0,20; bandas 20-35% consulta, 40-70% ciclo; desconto final) + Mural Financeiro Ledger B2B; boleto contra o profissional no encerramento sem boleto ao cliente.
+- ATENÇÃO: o preview usa o Asaas de PRODUÇÃO (cobranças de teste são reais).
