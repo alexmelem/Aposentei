@@ -1,23 +1,18 @@
-import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { api } from "@/src/utils/api";
 
-/** Lembrete no caminho "Faça você mesmo": se o cliente ainda não tem plano, oferece ajuda e leva aos planos pagos. */
+/** Lembrete no caminho "Faça você mesmo": quem preferir ajuda profissional encontra advogados e médicos cadastrados no diretório. */
 export function DiyHelpReminder({ testID = "diy-help-reminder" }: { testID?: string }) {
   const router = useRouter();
-  const [show, setShow] = useState(false);
-  useEffect(() => { api<any>("/adhesion").then((a) => setShow(!a)).catch(() => {}); }, []);
-  if (!show) return null;
   return (
-    <Pressable testID={testID} onPress={() => router.push("/plans")} style={styles.box} accessibilityRole="button">
+    <Pressable testID={testID} onPress={() => router.push("/profissionais" as any)} style={styles.box} accessibilityRole="button">
       <MaterialCommunityIcons name="hand-heart" size={32} color={colors.brandPrimary} />
       <View style={{ flex: 1 }}>
-        <Text style={styles.title}>Está difícil fazer sozinho?</Text>
-        <Text style={styles.text}>Nossa equipe pode fazer o pedido por você. Toque para conhecer os planos.</Text>
-        <Text style={styles.pay} testID={`${testID}-paylater`}>Você só paga depois que o benefício for concedido e você estiver recebendo do INSS.</Text>
+        <Text style={styles.title}>Prefere a ajuda de um profissional?</Text>
+        <Text style={styles.text}>Veja advogados e médicos cadastrados e peça contato pelo mural.</Text>
+        <Text style={styles.pay} testID={`${testID}-paylater`}>Você combina e paga direto ao profissional, pelo app. A plataforma não fica com percentual.</Text>
       </View>
       <MaterialCommunityIcons name="chevron-right" size={28} color={colors.brandPrimary} />
     </Pressable>

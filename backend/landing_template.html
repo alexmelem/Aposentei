@@ -9,17 +9,17 @@
 </script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Aposentei! — Peça seu benefício do INSS pelo celular ou pelo site</title>
-<meta name="description" content="Descubra seu direito no INSS em 2 minutos: auxílio-doença, BPC, pensão por morte, salário-maternidade e aposentadorias. Use pelo site agora; app na Google Play e App Store a partir de janeiro de 2027. Você só paga depois de receber.">
+<title>Aposentei! — Análise grátis do seu direito no INSS e conferência do CNIS/PPP por IA</title>
+<meta name="description" content="Descubra seu direito no INSS em 2 minutos, grátis. Confira o CNIS e o PPP item por item com IA, com base na Lei 8.213/91 e na IN 128, e fale direto com advogados e médicos cadastrados. Sem planos e sem percentual dos atrasados.">
 <meta name="robots" content="index,follow,max-image-preview:large">
 <link rel="canonical" href="{{BASE}}/api/conheca">
 <meta property="og:type" content="website">
 <meta property="og:url" content="{{BASE}}/api/conheca">
 <meta property="og:image" content="{{BASE}}/api/logo.png">
 <meta property="og:locale" content="pt_BR">
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","name":"Aposentei!","url":"{{BASE}}/api/conheca","logo":"{{BASE}}/api/logo.png"},{"@type":"WebSite","name":"Aposentei!","url":"{{BASE}}/api/conheca","inLanguage":"pt-BR"},{"@type":"WebApplication","name":"Aposentei!","url":"{{BASE}}/api/web/","applicationCategory":"FinanceApplication","operatingSystem":"Web, Android, iOS","offers":{"@type":"Offer","price":"0","priceCurrency":"BRL"}}]}</script>
-<meta property="og:title" content="Aposentei! — Só paga se o benefício sair">
-<meta property="og:description" content="Descubra seu direito em 2 minutos. Auxílio-doença, BPC, pensão, salário-maternidade e aposentadorias.">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","name":"Aposentei!","url":"{{BASE}}/api/conheca","logo":"{{BASE}}/api/logo.png"},{"@type":"WebSite","name":"Aposentei!","url":"{{BASE}}/api/conheca","inLanguage":"pt-BR"},{"@type":"WebApplication","name":"Aposentei!","url":"{{BASE}}/api/web/","applicationCategory":"FinanceApplication","operatingSystem":"Web, Android, iOS","offers":{"@type":"Offer","price":"0","priceCurrency":"BRL","description":"Análise grátis; conferência do CNIS/PPP por créditos"}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Quanto custa a análise?","acceptedAnswer":{"@type":"Answer","text":"Nada. A análise é gratuita e sem compromisso."}},{"@type":"Question","name":"Eu pago algum plano ou percentual?","acceptedAnswer":{"@type":"Answer","text":"Não. Não há planos nem percentual dos atrasados. Você paga só a Conferência por IA (créditos) ou o profissional que contratar, direto a ele."}},{"@type":"Question","name":"Preciso do CNIS e do PPP?","acceptedAnswer":{"@type":"Answer","text":"Se a análise tem contribuição ou vínculo de trabalho, o CNIS é obrigatório. Se tem tempo especial, o PPP também."}}]}]}</script>
+<meta property="og:title" content="Aposentei! — Análise grátis e conferência do CNIS/PPP por IA">
+<meta property="og:description" content="Análise grátis em 2 minutos, conferência do CNIS/PPP por IA e contato direto com advogados e médicos. Sem planos e sem percentual dos atrasados.">
 <style>
 :root{--brand:#1F5FD6;--ink:#111318;--muted:#4B5563;--bg:#F5F7FB;--soft:#E8EDF6;--yellow:#FFC928;--cream:#FFF4CC;--ok:#1E6B47;--line:#DDE3EC;--wa:#0B7A33}
 *{box-sizing:border-box}
@@ -132,7 +132,7 @@ section{padding:56px 0}
 .step p{margin:0;color:var(--muted);font-size:18px}
 .bens{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
 .bens span{background:#fff;border:2px solid var(--brand);color:var(--brand);font-weight:800;border-radius:999px;padding:12px 20px;font-size:19px}
-.plans{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:24px}
 .plan{background:#fff;border:3px solid var(--line);border-radius:24px;padding:28px}
 .plan.hl{border-color:var(--brand)}
 .plan h3{font-size:26px;margin:0 0 4px}
@@ -182,13 +182,13 @@ footer{padding:28px 20px 110px;text-align:center;font-size:16px;color:var(--mute
 <header class="hero">
   <div class="w hero-grid">
     <div>
-      <span class="pill">✔ Só paga se o benefício sair</span><span class="live"><i></i> Use agora pelo site</span>
+      <span class="pill">✔ Análise grátis · sem planos</span><span class="live"><i></i> Use agora pelo site</span>
       <h1>Descubra seu direito no INSS em 2 minutos</h1>
-      <p class="lead">Peça seu benefício pelo celular, com explicação simples e uma equipe de verdade ao seu lado. <b>Se o benefício não for concedido, você não paga nada.</b></p>
+      <p class="lead">Faça a análise grátis, confira o seu CNIS e o seu PPP com inteligência artificial e saiba exatamente o que corrigir. Se quiser, fale direto com advogados e médicos cadastrados. <b>Sem planos, sem mensalidade e sem percentual dos seus atrasados.</b></p>
       {{REF}}
       {{BTNS_HERO}}
       <ul class="checks">
-        <li>Triagem gratuita, sem compromisso</li>
+        <li>Análise gratuita, sem compromisso</li>
         <li>Letras grandes e linguagem fácil</li>
         <li>Seus dados protegidos pela LGPD</li>
       </ul>
@@ -268,10 +268,10 @@ footer{padding:28px 20px 110px;text-align:center;font-size:16px;color:var(--mute
     <div>
       <span class="pill">▶ Assista em 30 segundos</span>
       <h2>Conheça o Aposentei! em 30 segundos</h2>
-      <p class="sub">Veja como é fácil descobrir seu direito, enviar os documentos e acompanhar o pedido no INSS. <b>Você só paga depois de receber.</b></p>
+      <p class="sub">Veja como é fácil descobrir seu direito, conferir os documentos e preparar o seu pedido no INSS. <b>A análise é grátis.</b></p>
       <ul class="checks">
         <li>Análise grátis em 2 minutos</li>
-        <li>Consulta médica para o laudo pelo app</li>
+        <li>Conferência do CNIS/PPP item por item, com relatório em PDF</li>
         <li>Use agora pelo site · Google Play e App Store em janeiro de 2027</li>
       </ul>
     </div>
@@ -283,10 +283,10 @@ footer{padding:28px 20px 110px;text-align:center;font-size:16px;color:var(--mute
     <h2>Como funciona</h2>
     <p class="sub">Quatro passos simples. Você faz no seu ritmo, de casa.</p>
     <div class="steps">
-      <div class="step"><div class="n">1</div><h3>Faça a triagem</h3><p>Responda Sim ou Não. Em 2 minutos você sabe qual benefício pode pedir.</p></div>
-      <div class="step"><div class="n">2</div><h3>Envie os documentos</h3><p>Tire fotos pelo celular. O app mostra o que falta e como conseguir.</p></div>
-      <div class="step"><div class="n">3</div><h3>Assine e pronto</h3><p>Procuração e contrato prontos. Você assina com uma selfie.</p></div>
-      <div class="step"><div class="n">4</div><h3>Acompanhe</h3><p>Receba avisos de perícia, exigências e do resultado.</p></div>
+      <div class="step"><div class="n">1</div><h3>Faça a análise grátis</h3><p>Responda Sim ou Não. Em 2 minutos você sabe qual benefício pode pedir.</p></div>
+      <div class="step"><div class="n">2</div><h3>Envie CNIS e PPP</h3><p>Foto ou PDF. O app mostra como emitir o CNIS no Meu INSS e como pedir o PPP à empresa.</p></div>
+      <div class="step"><div class="n">3</div><h3>Confira com IA</h3><p>Cada requisito aparece como Cumprido ou Não Cumprido, com o que pode causar e como corrigir.</p></div>
+      <div class="step"><div class="n">4</div><h3>Siga com confiança</h3><p>Peça sozinho com o guia grátis ou contrate direto um advogado ou médico do diretório.</p></div>
     </div>
   </div>
 </section>
@@ -303,7 +303,7 @@ footer{padding:28px 20px 110px;text-align:center;font-size:16px;color:var(--mute
 <section class="alt">
   <div class="w">
     <h2>Benefícios que você pode pedir</h2>
-    <p class="sub">Ajudamos nos principais pedidos do INSS.</p>
+    <p class="sub">O app analisa e orienta os principais pedidos do INSS.</p>
     <div class="bens">
       <span>Auxílio-doença</span><span>Auxílio-acidente</span><span>BPC / LOAS</span><span>Pensão por morte</span><span>Salário-maternidade</span><span>Aposentadorias</span>
     </div>
@@ -313,34 +313,44 @@ footer{padding:28px 20px 110px;text-align:center;font-size:16px;color:var(--mute
 
 <section>
   <div class="w">
-    <h2>Você escolhe como quer ser ajudado</h2>
-    <p class="sub">Nos dois casos, <b>você só paga depois que o INSS conceder o benefício e você começar a receber</b>.</p>
+    <h2>Tecnologia ao seu lado, você no controle</h2>
+    <p class="sub">O Aposentei! é uma plataforma de tecnologia. <b>Não vendemos planos e não cobramos percentual dos atrasados.</b> Você paga só o que usar.</p>
     <div class="plans">
       <div class="plan">
-        <span class="tag">Quero ajuda</span>
-        <h3>Equipe de Suporte Administrativo</h3>
+        <span class="tag">Grátis</span>
+        <h3>Análise e guia do pedido</h3>
         <ul>
-          <li>Recebimento dos documentos pelo app</li>
-          <li>Análise pela nossa equipe</li>
-          <li>Organização e verificação de todos os documentos</li>
-          <li>Protocolo do pedido no INSS</li>
+          <li>Análise do seu direito em 2 minutos</li>
+          <li>Lista de documentos e como conseguir cada um</li>
+          <li>Passo a passo para pedir no Meu INSS</li>
+          <li>Aviso no dia em que você completar a regra da aposentadoria</li>
         </ul>
-        <p class="fine">Além do valor do plano, há {{RETRO_SELF}}% sobre o valor retroativo (atrasados) recebido.</p>
+        <p class="fine">Sem cartão e sem compromisso.</p>
       </div>
       <div class="plan hl">
-        <span class="tag">Com advogado</span>
-        <h3>Apoio Jurídico</h3>
+        <span class="tag">Créditos</span>
+        <h3>Conferência do CNIS e do PPP por IA</h3>
         <ul>
-          <li>Reunião e análise do caso por advogado</li>
-          <li>Análise e organização dos documentos</li>
-          <li>Verificação de requisitos que faltam e orientação jurídica</li>
-          <li>Elaboração do requerimento do pedido</li>
-          <li>Acompanhamento na Junta de Recursos do INSS e na Justiça Federal</li>
+          <li>Cada requisito conferido: Cumprido ou Não Cumprido</li>
+          <li>O que cada pendência pode causar e como corrigir</li>
+          <li>Base na Lei 8.213/91 e na IN PRES/INSS 128, conferida no portal do INSS</li>
+          <li>Checklist de documentos e relatório em PDF</li>
+          <li>Sua análise refeita com o que os documentos permitem usar</li>
         </ul>
-        <p class="fine">Além do valor do plano, há {{RETRO}}% sobre o valor retroativo (atrasados) recebido, no INSS ou na Justiça.</p>
+        <p class="fine">1 crédito por conferência. PIX, cartão à vista ou em até 2x.</p>
+      </div>
+      <div class="plan">
+        <span class="tag">Direto com o profissional</span>
+        <h3>Advogados e médicos cadastrados</h3>
+        <ul>
+          <li>Diretório de advogados e médicos aprovados</li>
+          <li>Mural: conte o que precisa e receba o contato</li>
+          <li>Chat com o advogado por texto, áudio e documentos</li>
+          <li>Consulta médica para o laudo pelo app</li>
+        </ul>
+        <p class="fine">Cada profissional define o seu valor e recebe direto pelo app. A plataforma não fica com percentual.</p>
       </div>
     </div>
-    <p class="sub" style="margin-top:24px">Pague do seu jeito: PIX, boleto, cartão à vista com 10% de desconto, cartão em até 3x ou desconto no benefício.</p>
   </div>
 </section>
 
@@ -351,8 +361,8 @@ footer{padding:28px 20px 110px;text-align:center;font-size:16px;color:var(--mute
     <h2>Pode confiar</h2>
     <p class="sub">Seu pedido e seus dados em boas mãos.</p>
     <div class="trust">
-      <div class="t"><div class="i">🔒</div><h3>Dados protegidos</h3><p>Conexão segura e senha do Meu INSS guardada com criptografia. Nunca repassamos a terceiros.</p></div>
-      <div class="t"><div class="i">🤝</div><h3>Pessoas de verdade</h3><p>Equipe de apoio, advogados conveniados e médicos parceiros acompanham o seu caso.</p></div>
+      <div class="t"><div class="i">🔒</div><h3>Dados protegidos</h3><p>Conexão segura e LGPD. A senha do gov.br fica só na memória por até 2 dias úteis e é apagada. Você exclui seus dados quando quiser.</p></div>
+      <div class="t"><div class="i">🤝</div><h3>Profissionais independentes</h3><p>Advogados com OAB e médicos com CRM, aprovados pela equipe. Você escolhe e contrata direto.</p></div>
       <div class="t"><div class="i">🏢</div><h3>Empresa registrada</h3><p>{{EMPRESA}}<br>CNPJ {{CNPJ}}</p></div>
     </div>
   </div>
@@ -361,12 +371,14 @@ footer{padding:28px 20px 110px;text-align:center;font-size:16px;color:var(--mute
 <section>
   <div class="w" style="max-width:820px">
     <h2>Perguntas frequentes</h2>
-    <details><summary>Quanto custa a triagem?</summary><p>Nada. A triagem é gratuita e sem compromisso. Você descobre seu direito antes de decidir qualquer coisa.</p></details>
-    <details><summary>Quando eu pago?</summary><p>Só depois que o INSS conceder o benefício e você começar a receber. Se o INSS negar, você não paga o plano.</p></details>
+    <details><summary>Quanto custa a análise?</summary><p>Nada. A análise é gratuita e sem compromisso. Você descobre seu direito antes de decidir qualquer coisa.</p></details>
+    <details><summary>Eu pago algum plano ou percentual?</summary><p>Não. Não há planos nem percentual dos atrasados. Você paga apenas os créditos da Conferência por IA que usar, ou o profissional que contratar, direto a ele pelo app.</p></details>
+    <details><summary>Preciso do CNIS e do PPP?</summary><p>Se a sua análise tem contribuição ou vínculo de trabalho, o CNIS é obrigatório. Se tem tempo especial (insalubre ou perigoso), o PPP também. O app mostra como conseguir cada um.</p></details>
+    <details><summary>A conferência por IA é parecer jurídico?</summary><p>Não. É uma conferência matemática feita por software, com base na lei e na IN 128 do INSS. Ela não substitui advogado.</p></details>
     <details><summary>Não tenho laudo médico. E agora?</summary><p>Para benefícios por doença, acidente ou deficiência, o INSS exige laudo médico. Pelo app (aba Consulta) o app agenda uma consulta com um médico parceiro independente.</p></details>
-    <details><summary>Não sei emitir o CNIS.</summary><p>Nossa equipe pode emitir e analisar o seu CNIS (extrato do INSS) para você, direto pelo app.</p></details>
+    <details><summary>Não sei emitir o CNIS.</summary><p>O app mostra o passo a passo: entre no Meu INSS, toque em “Extrato de Contribuição (CNIS)” e baixe o PDF. Depois é só enviar pelo app.</p></details>
     <details><summary>Não sei mexer muito no celular. Consigo usar?</summary><p>Sim. O app tem letras grandes, perguntas de Sim ou Não, atendimento por voz e o botão “Preciso de ajuda”. Se preferir, chame a gente no WhatsApp.</p></details>
-    <details><summary>O Aposentei! é do governo?</summary><p>Não. Somos uma empresa privada de apoio administrativo que ajuda você a fazer e acompanhar o pedido no INSS. Você também pode pedir direto pelo Meu INSS ou pelo telefone 135.</p></details>
+    <details><summary>O Aposentei! é do governo?</summary><p>Não. Somos uma plataforma privada de tecnologia que ajuda você a entender seu direito e preparar o pedido. O pedido é sempre seu, pelo Meu INSS ou pelo telefone 135.</p></details>
     <details><summary>Meus dados ficam seguros?</summary><p>Sim. Seguimos a LGPD, usamos conexão criptografada e você pode excluir sua conta quando quiser.</p></details>
   </div>
 </section>
@@ -374,7 +386,7 @@ footer{padding:28px 20px 110px;text-align:center;font-size:16px;color:var(--mute
 <section class="final">
   <div class="w">
     <h2>Dê o primeiro passo hoje</h2>
-    <p class="sub">Descubra seu direito em 2 minutos. Só paga se o benefício sair.</p>
+    <p class="sub">Descubra seu direito em 2 minutos, grátis. Sem planos e sem percentual dos atrasados.</p>
     <div class="cta">
       {{BTNS_FINAL}}
     </div>

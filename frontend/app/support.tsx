@@ -9,7 +9,7 @@ import { ListenButton } from "@/src/components/ListenButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
-type Msg = { message_id: string; sender: "user" | "ai"; text: string; handoff?: boolean; created_at: string };
+type Msg = { message_id: string; sender: "user" | "ai"; text: string; handoff?: boolean; interest?: "juridico" | "medico" | null; mode?: "chat" | "video" | null; created_at: string };
 
 const SUGGESTIONS = ["Qual benefício eu tenho direito?", "Quais documentos preciso?", "Como assino a procuração?"];
 
@@ -72,10 +72,10 @@ export default function Support() {
               {item.sender === "team" ? <Text style={styles.teamLabel}>Equipe Aposentei!</Text> : null}
               <Text style={[styles.bubbleText, item.sender === "user" && { color: colors.onBrandPrimary }]}>{item.text}</Text>
               {item.sender === "ai" ? <ListenButton text={item.text} testID={`support-listen-${item.message_id}`} /> : null}
-              {item.handoff ? (
-                <Pressable testID="support-handoff" style={styles.handoff} onPress={() => router.push({ pathname: "/(onboarding)/adhesion", params: { lawyer: "1" } })}>
-                  <MaterialCommunityIcons name="scale-balance" size={22} color={colors.onBrandPrimary} />
-                  <Text style={styles.handoffText}>Quero apoio jurídico</Text>
+              {item.interest ? (
+                <Pressable testID="support-handoff" style={styles.handoff} onPress={() => router.push("/profissionais" as any)}>
+                  <MaterialCommunityIcons name={item.interest === "medico" ? "stethoscope" : "scale-balance"} size={22} color={colors.onBrandPrimary} />
+                  <Text style={styles.handoffText}>{item.interest === "medico" ? "Ver médicos cadastrados" : "Ver advogados cadastrados"}</Text>
                 </Pressable>
               ) : null}
             </View>

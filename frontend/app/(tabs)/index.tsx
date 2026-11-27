@@ -10,6 +10,7 @@ import { useConfig } from "@/src/utils/config";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
 import { api } from "@/src/utils/api";
+import { ProBubble } from "@/src/components/ProBubble";
 
 type TriageOut = { triage_id: string; recommended_benefit?: string | null; benefit_name?: string | null; created_at: string };
 
@@ -35,7 +36,6 @@ export default function Home() {
   const [story, setStory] = useState<string | null>(null);
   const [check, setCheck] = useState<{ total: number; done: number; pending: number; ready: boolean; items: { key: string; title: string; done: boolean }[] } | null>(null);
   const [more, setMore] = useState(false);
-  const [hasPlan, setHasPlan] = useState<boolean | null>(null);
   const [legal, setLegal] = useState(false);
   const [caseInfo, setCaseInfo] = useState<{ status_label?: string; protocolo?: string } | null>(null);
   const [retire, setRetire] = useState<{ date: string; rule?: string; future: boolean; today: string; prebooked?: boolean } | null>(null);
@@ -51,7 +51,7 @@ export default function Home() {
         api<any[]>("/appointments").catch(() => []),
         api<any>("/checklist").catch(() => null),
       ]);
-      api<any>("/adhesion").then((a) => { setHasPlan(!!a && !a.rescinded_at); setLegal(!!a && !a.rescinded_at && !!a.with_lawyer); }).catch(() => {});
+      api<any>("/adhesion").then((a) => { setLegal(!!a && !a.rescinded_at && !!a.with_lawyer); }).catch(() => {});
       api<any>("/case").then(setCaseInfo).catch(() => {});
       setTriage(t); setDocsCount(d?.length || 0); setApptsCount(ap?.length || 0); setCheck(g);
     } finally { setRefreshing(false); }
@@ -89,33 +89,11 @@ export default function Home() {
             <MaterialCommunityIcons name="scale-balance" size={36} color={colors.onBrandPrimary} />
             <View style={{ flex: 1 }}>
               <Text style={styles.legalH}>Falar com o meu advogado</Text>
-              <Text style={styles.legalT}>Chat por texto e áudio, sempre aberto no seu Plano Jurídico</Text>
+              <Text style={styles.legalT}>Chat por texto e áudio com o advogado que você contratou</Text>
             </View>
           </Pressable>
         ) : null}
-        {hasPlan === false && !caseInfo ? (
-          <View style={styles.planBanner} testID="home-plan-banner">
-            <View style={styles.planHead}>
-              <MaterialCommunityIcons name="hand-heart" size={32} color={colors.brandPrimary} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.planTitle}>Quer ajuda com o seu pedido?</Text>
-                <Text style={styles.planSub}>Nossa equipe ou um advogado cuida de tudo.</Text>
-              </View>
-            </View>
-            <View style={styles.payBadge} testID="home-plan-paylater">
-              <MaterialCommunityIcons name="cash-clock" size={22} color={colors.success} />
-              <Text style={styles.payBadgeT}>Você só paga depois que o INSS conceder o benefício e você começar a receber. Hoje: R$ 0.</Text>
-            </View>
-            <Pressable testID="home-plan-see" style={styles.planBtn} onPress={() => router.push("/plans")} accessibilityRole="button">
-              <Text style={styles.planBtnT}>Ver os planos</Text>
-              <MaterialCommunityIcons name="chevron-right" size={26} color={colors.onBrandPrimary} />
-            </Pressable>
-            <Pressable testID="home-plan-doubts" style={styles.planLink} onPress={() => router.push({ pathname: "/help", params: { purpose: "duvidas" } })} accessibilityRole="button">
-              <MaterialCommunityIcons name="account-question" size={22} color={colors.brandPrimary} />
-              <Text style={styles.planLinkT}>Tirar dúvidas com a equipe</Text>
-            </Pressable>
-          </View>
-        ) : null}
+        {!caseInfo ? <ProBubble testID="home-pro-bubble" /> : null}
 
         {triage && check && check.pending > 0 && !caseInfo ? (
           <Pressable testID="home-pending" style={styles.pending} onPress={() => router.push("/checklist")} accessibilityRole="button">
@@ -248,16 +226,6 @@ const styles = StyleSheet.create({
   legalCard: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.brandPrimary, minHeight: 72 },
   legalH: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onBrandPrimary },
   legalT: { fontSize: fontSize.sm, color: colors.onBrandPrimary },
-  planBanner: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },
-  planHead: { flexDirection: "row", gap: spacing.sm, alignItems: "center" },
-  planTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
-  planSub: { fontSize: fontSize.base, color: colors.muted, lineHeight: 24 },
-  payBadge: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  payBadgeT: { flex: 1, fontSize: fontSize.sm, fontWeight: "700", color: colors.success, lineHeight: 22 },
-  planBtn: { minHeight: 56, borderRadius: radius.md, backgroundColor: colors.brandPrimary, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4 },
-  planBtnT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onBrandPrimary },
-  planLink: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
-  planLinkT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary },
   countdown: { flexDirection: "row", gap: spacing.md, alignItems: "center", padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.brandSecondary },
   countLabel: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onBrandSecondary },
   countValue: { fontSize: fontSize.xl, fontWeight: "900", color: colors.accent },

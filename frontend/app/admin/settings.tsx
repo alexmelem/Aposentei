@@ -127,6 +127,9 @@ export default function AdminSettings() {
                 <Row label="Texto do botão principal" testID="cfg-welcome-text" value={cfg.welcome_text} onChange={(v) => set("welcome_text", v)} multiline />
                 <Row label="Mensagem do 'Preciso de ajuda'" testID="cfg-help-message" value={cfg.help_message} onChange={(v) => set("help_message", v)} multiline />
                 <Row label="Telefone de atendimento" testID="cfg-support-phone" value={cfg.support_phone} onChange={(v) => set("support_phone", v)} />
+                <Row label="WhatsApp do sistema (chatbot) — vira botão no balão, o número não aparece" testID="cfg-system-phone" value={(cfg as any).system_phone || ""} onChange={(v) => set("system_phone" as any, v)} />
+                <Row label="Valor mínimo da reunião do advogado (R$)" testID="cfg-min-lawyer" value={String((cfg as any).min_price_lawyer ?? 150)} onChange={(v) => set("min_price_lawyer" as any, v.replace(/[^\d.,]/g, ""))} numeric />
+                <Row label="Valor mínimo da consulta médica (R$)" testID="cfg-min-doctor" value={String((cfg as any).min_price_doctor ?? 250)} onChange={(v) => set("min_price_doctor" as any, v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="E-mail da equipe (recebe todos os pedidos novos)" testID="cfg-notify-email" value={cfg.notify_email || ""} onChange={(v) => set("notify_email", v.trim())} />
               </View>
               <View style={styles.card}>

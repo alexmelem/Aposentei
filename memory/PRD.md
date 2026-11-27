@@ -370,3 +370,20 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Crédito (análise CNIS/PPP + emissão do CNIS): R$ 100 (price_conference), à vista ou cartão em até 2x com taxa do cliente. Painel da equipe: Tarefas > Créditos (GET /admin/credits: vendidos, receita, usados, saldo, em aberto, movimentos).
 - Fase 2 APROVADA pelo usuário (ainda não feita): tirar planos pagos à plataforma, tirar equipe fazendo pedido no Meu INSS, tirar designação de advogado pela equipe, trocar preços fixos (valor livre do profissional, mínimo R$150 advogado / R$250 médico), trocar percentual do profissional por UCs com split Asaas; criar diretório passivo + mural com opt-in + chatbot admin (telefone fixo do sistema: campo no painel, ainda sem número) + balão de indicação + sala privada com link único; motor de UCs (pesos 0,30/0,25/0,25/0,20; bandas 20-35% consulta, 40-70% ciclo; desconto final) + Mural Financeiro Ledger B2B; boleto contra o profissional no encerramento sem boleto ao cliente.
 - ATENÇÃO: o preview usa o Asaas de PRODUÇÃO (cobranças de teste são reais).
+
+## Nov 2026 — Dossiê v6 (fase 2) + IN 128 + site
+- Conferência CNIS/PPP: roda em segundo plano (POST /api/conference → 202 + conf_id; app consulta /api/credits). Itens com consequência, como corrigir, checklist de documentos (POST /api/conference/{id}/docs avisa a equipe), conclusão, reanálise (atualiza triage.ai_result), PDF (GET /api/conference/{id}/pdf).
+- IN 128: verificação no portal https://portalin.inss.gov.br/in antes da conferência (cache 6h, db.legal_sources). Portal dá 403 a partir deste servidor → usa última versão conferida (12/08/2026 — IN 212/2026). POST /api/admin/in128/check.
+- Regra: contribuição/vínculo exige CNIS; tempo especial exige PPP (GET /api/conference/requirements; componente CnisPppGuide no resultado e na conferência).
+- Diretório + mural (/profissionais, /api/directory, /api/mural, /api/pro/mural), ProBubble na home, telefone do sistema em config system_phone.
+- Planos encerrados (plans_closed); pagamento direto ao profissional com split Asaas (asaas_wallet_id), preço próprio com mínimos min_price_lawyer/min_price_doctor (PUT /api/pro/settings); admin "Encerrar todos os planos" (POST /api/admin/plans/close-all).
+- Site /api/conheca reescrito no modelo SaaS (tom comercial), FAQ schema, sitemap com lastmod (SITE_UPDATED), robots atualizado.
+
+## Iteração 92 — Dossiê v7 (nov/2026)
+- Chatbot de atendimento com Gemini 3 Flash: tira dúvidas, verifica interesse (jurídico/médico) e modalidade (chat+documentos ou vídeo pré-paga), sem consultoria
+- Agenda privada B2B do profissional (clientes de fora): boleto/PIX, link único após pagamento, UCs abatidas (fórmula do dossiê), repasse do residual sem carteira Asaas, Ledger
+- Piso OAB por UF (config oab_floor_by_uf), honorários adiantado/no resultado, sugestão só para o advogado
+- Procuração advogado↔cliente com logo, assinatura gov.br do cliente conferida (pyhanko + CPF do assinante)
+- Pedido automatizado no Meu INSS: R$1.500 até 10x (juros do cliente) ou R$2.000 10x após concessão; senha criptografada até concessão+quitação
+- Mural com UF + opt-in; termos v7; dossiê PDF em /api/dossie/{DOSSIE_LINK_TOKEN}/compliance_aposentei_v7.pdf e no painel (aba Créditos)
+- Pendente: cobrança automática contra o profissional quando o atendimento terminar sem boleto; cadeia completa de certificados ICP-Brasil; preencher a tabela de pisos OAB por UF

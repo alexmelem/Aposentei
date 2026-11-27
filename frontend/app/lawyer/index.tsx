@@ -9,6 +9,8 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { useAuth } from "@/src/utils/auth";
+import { ProMural } from "@/src/components/ProMural";
+import { ProSessions } from "@/src/components/ProSessions";
 
 type Client = { user_id: string; name?: string; active: boolean; unread: number; last_msg_at?: string | null };
 
@@ -30,6 +32,8 @@ export default function LawyerHome() {
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.brandPrimary} />}>
         <PrimaryButton testID="lawyer-finance" title="Meu financeiro" variant="outline" onPress={() => router.push("/lawyer/finance" as any)}
           icon={<MaterialCommunityIcons name="cash-multiple" size={24} color={colors.brandPrimary} />} />
+        <ProMural kind="lawyer" />
+        <ProSessions />
         <View style={styles.segRow}>
           {(["ativos", "inativos"] as const).map((k) => (
             <Pressable key={k} testID={`lawyer-seg-${k}`} onPress={() => setSeg(k)} style={[styles.seg, seg === k && styles.segOn]} accessibilityRole="tab" accessibilityState={{ selected: seg === k }}>
@@ -37,7 +41,7 @@ export default function LawyerHome() {
             </Pressable>
           ))}
         </View>
-        {!rows ? <ActivityIndicator size="large" color={colors.brandPrimary} /> : !list.length ? <Text style={styles.t} testID="lawyer-empty">{seg === "ativos" ? "Nenhum cliente ativo no Plano Jurídico agora." : "Nenhum cliente inativo."}</Text> : list.map((c) => (
+        {!rows ? <ActivityIndicator size="large" color={colors.brandPrimary} /> : !list.length ? <Text style={styles.t} testID="lawyer-empty">{seg === "ativos" ? "Nenhum cliente ativo agora. Aceite pedidos no mural acima." : "Nenhum cliente inativo."}</Text> : list.map((c) => (
           <View key={c.user_id} style={styles.card} testID={`lawyer-client-${c.user_id}`}>
             <Text style={styles.h}>{c.name || "Cliente"}</Text>
             {c.last_msg_at ? <Text style={styles.t}>Última mensagem: {new Date(c.last_msg_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" })}</Text> : null}

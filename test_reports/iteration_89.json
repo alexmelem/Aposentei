@@ -1,0 +1,53 @@
+{
+  "summary": "Iter89: tested CNIS/PPP conference (requirements, IN 128 fallback, PDF, correction checklist, reanalysis), professionals directory + mural, professional prices/settings, end of paid plans, plus UI at 390x844 for client, lawyer, doctor and admin. Backend: 13 of 14 pytest passed (test_iteration89_conference_directory_pro.py). The full conference run on a TEST_ client worked when checked by DB/API polling: falta_cnis 400 -> sem_creditos 402 -> result with 10 itens, documentos tasks, conclusao, reanalise and in128 (status indisponivel, 12/08/2026 IN 212). The triage ai_result got revised_by_docs and revised_conf_id, 1 credit was used, the checklist task was marked done and the PDF was OK. But POST /api/conference itself returned 502 from Cloudflare twice: the LLM takes about 68s and the ingress cuts at about 60s. The frontend then wrongly says the credit was refunded. Everything else passed: requirements, admin in128/check, PDF with header and ?token= (401 without token, 404 for unknown conf), directory (min_price 150/250, lw_carlos_mendes listed, doctors at 250 or more), mural (422/404/409/cancel; lawyer accept sets responsible_lawyer_id with lawyer_source=mural; doctor cannot accept a juridico post, 409), pro/settings minimums (valor_minimo_150/250, invalid wallet 400), finance price/min_price/asaas_wallet_id, laudo/offer per-doctor price and options, legal-meetings/options using the lawyer price (200), plan-options closed:true, adhesion 410, legal-lawyer 410, close-all (second call closed=0). Frontend: /conferencia shows the cnis-ppp-guide card, in128-version and conference-run aria-disabled while CNIS is missing; the cf_testpdf01 result shows conf-task-0-0 done, conference-conclusao and conference-pdf. home-pro-bubble opens /profissionais: tabs, pro-card, the short-text error, publish -> mural-open -> cancel, the doctor tab's accepted post and pro-open-chatbot -> /support all work. /plans shows plans-closed. /analysis PlanChooser shows chooser-pro-bubble and chooser-conference (goes to /conferencia). Lawyer and doctor: pro-mural is shown, the doctor accepted a TEST_ post in the UI, and pro-settings rejects prices below the minimum and saves. Admin: close-plans asks for confirmation and the Voltar button works (the real close-all was only called via API); cfg-system-phone, cfg-min-lawyer=150 and cfg-min-doctor=250 are present. No deprecated expo packages were checked or found in the files reviewed.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/conference", "issue": "The LLM call runs inside the request and takes about 68s (2 of 2 runs). The ingress/Cloudflare timeout is about 60s, so the client gets a 502 HTML page. The backend still finishes, uses 1 credit and saves the conference. The conference is only visible after reloading /credits.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/pro/mural + POST /api/pro/mural/{id}/accept", "issue": "After accept the professional never gets the client's name or phone: the response has only client_first and city, and user_id is excluded. The UI promises 'Seu nome completo e telefone só aparecem para o profissional que aceitar'. A doctor has no way to contact the accepted patient."},
+      {"endpoint": "POST /api/pro/mural/{id}/accept (lawyer)", "issue": "If the client already has a different responsible_lawyer_id, the post is still marked aceito for the new lawyer but nothing changes for him. The client is told 'Fale com ele(a) em Falar com o meu advogado', but that chat goes to the old lawyer. The request should be rejected or blocked in this case."},
+      {"endpoint": "POST /api/mural (pro_id)", "issue": "The target is not checked for being active or approved: any lawyer_id or doctor_id is accepted, even inactive ones or ones without access."},
+      {"endpoint": "GET /api/adhesion", "issue": "AdhesionOut does not expose closed_at. After /admin/plans/close-all, the frontend still treats former plan clients as hasPlan / legal (see the frontend integration issue)."},
+      {"endpoint": "_in128_check fallback", "issue": "verified_at comes back from Mongo without a timezone, so verificada_em looks like '2026-11-27T11:00:00' without an offset. Also, when the 6h cache expires, the portal check (45s httpx timeout) runs inline before the LLM, which makes the conference timeout worse."},
+      {"endpoint": "GET /api/documents", "issue": "DocumentOut requires storage_path and size, so any documents row without them makes the whole list fail with 500. A ValidationError traceback was found in backend.err.log from earlier today."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "conferencia.tsx run()", "issue": "On a 502 or network error the catch shows 'A IA não conseguiu agora. O seu crédito foi devolvido.' This is false: the backend kept the credit and created the conference.", "testID": "conference-msg", "priority": "HIGH"},
+      {"component": "conferencia.tsx in128-version", "issue": "The text always says 'IN 128 conferida no portal oficial do INSS antes de cada análise', even when status is indisponivel (portal 403). Only the result card mentions the fallback.", "testID": "in128-version", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Home pro bubble after plans closed", "issue": "In app/(tabs)/index.tsx:55, hasPlan = !!a && !a.rescinded_at ignores closed_at, and /adhesion does not return it. Clients whose plans were closed by close-all never see home-pro-bubble, and 'legal' stays true for closed lawyer plans.", "affected_testIDs": ["home-pro-bubble"]},
+      {"flow": "Doctor mural accept", "issue": "ProMural only lists aberto posts, so the accepted post disappears and the doctor has no record of or contact with the patient.", "affected_testIDs": ["pro-mural"]}
+    ],
+    "design_issues": [
+      {"screen": "PlanChooser / admin settings", "issues": ["The 'Ficou com dúvida sobre os planos?' block still appears even though plans no longer exist.", "The admin 'Mensagem do Preciso de ajuda' still says 'encaminhados para um advogado da nossa equipe'.", "The admin close-plans card stays visible even when there are no active plans."]},
+      {"screen": "profissionais.tsx", "issues": ["mural cancel uses catch {}, so errors are silently swallowed.", "The pro-call-system chip is hidden because system_phone is empty in config."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration89_conference_directory_pro.py", "/app/backend/tests/ui_setup_iter89.py", "/app/test_reports/pytest/iter89.xml"],
+  "action_items": [
+    "CRITICAL: make POST /api/conference asynchronous. Insert the conference with status 'processando', run the LLM in a background task and return 202 with conf_id. The frontend should then poll /credits or GET /conference/{id}. At minimum, on 502/504/network error the frontend should reload /credits and show the new conference instead of claiming the credit was refunded.",
+    "Expose closed_at in AdhesionOut and treat closed adhesions as no plan in the home screen (hasPlan/legal), so home-pro-bubble appears for former plan clients.",
+    "After a mural accept, give the professional the client's contact (name and phone) in /pro/mural, and show accepted posts in ProMural (doctor in particular).",
+    "Lawyer accept: reject (409) or skip when the client already has another responsible lawyer, and fix the misleading notification.",
+    "POST /mural with pro_id: check that the lawyer has active access, or that the doctor is active and has accepted the telemedicine term.",
+    "Fix the in128-version copy when status != ok. Update the leftover plan/advogado copy in PlanChooser and the admin 'Preciso de ajuda' message."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 10.7k lines; new v6 sections (directory/mural/pro settings) should be moved to their own modules.",
+    "uvicorn --reload watches /app/backend/tests, so editing any test file restarts the backend and kills requests in flight.",
+    "conference_run checks credits after _in128_check. A forced portal refresh (45s timeout) can happen even when the user has no credits.",
+    "conference_doc_sent sends an in-app notification to every admin for every document (N admins x tasks). Consider one batched task."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration89_conference_directory_pro.py", "/app/backend/tests/ui_setup_iter89.py"],
+  "success_rate": {"backend": "93% (13 of 14; the conference flow works functionally but the HTTP response times out with 502)", "frontend": "95% (all requested testIDs and flows work; 1 wrong error message on timeout, 1 home bubble visibility gap for clients with closed plans)"},
+  "seed_data_creation": "Created TEST_ clients (test_iter89_*, test_it89ui_*) with a triage, cnis/ppp docs, conferences and mural posts. All were removed by user_id (hard-delete plus targeted cleanup), including 2 orphan users from a failed first run and the orphan conference from the 502 run. Removed the one cancelled TEST_ mural post created in the UI for teste@. Lawyer price was re-saved as 200 and doctor price as 300 (unchanged). /api/admin/plans/close-all was called once as allowed (preview adhesions closed) plus a second idempotency call that closed 0.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest tests/test_iteration89_conference_directory_pro.py -n0 -v (pytest.ini forces xdist; -n0 disables it). The login token key is session_token. The conference test polls /credits when it gets a 502 and only fails on the timeout assertion at the end. Each LLM run takes about 70s. The UI needs the private-ack modal after client login: click private-ack-check and private-ack-terms with position {x:30,y:30}, then private-ack-confirm. Lawyer, doctor and admin land on /choose-profile: click profile-self. ui_setup_iter89.py create|clean <uid> creates a TEST_ client with an open medico mural post.",
+  "rca_of_issue": "502 on conference: the Claude call (LiteLLM) started at 11:18:16 and the conference was saved at 11:19:24 (about 68s), while the ingress returned 502 at about 60s. The request was synchronous, so the client was cut off but the server kept going, used the credit and saved the result. The fix is to move the work to a background job with polling."
+}

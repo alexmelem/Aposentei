@@ -5,9 +5,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { ProSettings } from "@/src/components/ProSettings";
+import { ProLedger } from "@/src/components/ProLedger";
 
 type Item = { id: string; client: string; label: string; value: number; group: "recebido" | "a_receber"; date?: string | null };
-type Fin = { totals: Record<string, number>; items: Item[]; pct?: number; pix_key?: string; pix_key_type?: string };
+type Fin = { totals: Record<string, number>; items: Item[]; pix_key?: string; pix_key_type?: string; price?: number; min_price?: number; asaas_wallet_id?: string };
 const brl = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const GROUPS = [{ key: "a_receber", label: "A receber", color: colors.warning }, { key: "recebido", label: "Recebido", color: colors.success }] as const;
 
@@ -33,9 +35,11 @@ export default function LawyerFinance() {
             ))}
           </View>
           <View style={styles.card}>
-            <Text style={styles.t}>Seu percentual: <Text style={styles.b}>{d.pct ?? 0}%</Text> sobre as parcelas do Plano Jurídico, o êxito (atrasados) e as reuniões pagas dos seus clientes.</Text>
-            <Text style={styles.t}>PIX: <Text style={styles.b}>{d.pix_key ? `${d.pix_key} (${d.pix_key_type})` : "não cadastrado — peça à equipe"}</Text></Text>
+            <Text style={styles.t}>O cliente paga pelo app. Com carteira Asaas, você recebe direto, já abatido o custo do sistema (UCs). Sem carteira, a equipe repassa o valor a você, também já abatido.</Text>
+            <Text style={styles.t}>PIX (repasse quando não há carteira Asaas): <Text style={styles.b}>{d.pix_key ? `${d.pix_key} (${d.pix_key_type})` : "não cadastrado — peça à equipe"}</Text></Text>
           </View>
+          <ProLedger />
+          <ProSettings kind="lawyer" price={d.price || 0} minPrice={d.min_price || 150} wallet={d.asaas_wallet_id || ""} onSaved={load} />
           {d.items.map((i) => (
             <View key={i.id} style={styles.row} testID={`lawyer-fin-item-${i.id}`}>
               <View style={{ flex: 1 }}>

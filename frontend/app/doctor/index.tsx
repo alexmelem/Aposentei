@@ -13,6 +13,8 @@ import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { useAuth } from "@/src/utils/auth";
 import { DoctorAgenda } from "@/src/components/DoctorAgenda";
+import { ProMural } from "@/src/components/ProMural";
+import { ProSessions } from "@/src/components/ProSessions";
 
 type Order = { deadline_at?: string | null; active?: boolean; unread?: number; order_id: string; client_name?: string; status: string; scheduled_at?: string | null; meet_url?: string | null; doctor_fee?: number; laudo_signer?: string | null; exam_requests?: { request_id: string; text: string; created_at: string }[] };
 type Exam = { doc_id: string; kind: string; filename: string; created_at?: string };
@@ -95,6 +97,8 @@ export default function DoctorScreen() {
       <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="doctor-screen">
         <PrimaryButton testID="doctor-finance" title="Meu financeiro" variant="outline" onPress={() => router.push("/doctor/finance" as any)}
           icon={<MaterialCommunityIcons name="cash-multiple" size={24} color={colors.brandPrimary} />} />
+        <ProMural kind="doctor" />
+        <ProSessions />
         <View style={styles.segRow} testID="doctor-segments">
           {(["ativos", "inativos"] as const).map((k) => {
             const n = (orders || []).filter((o) => (k === "ativos") === !!o.active).length;

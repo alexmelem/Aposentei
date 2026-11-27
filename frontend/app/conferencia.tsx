@@ -5,11 +5,17 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { api } from "@/src/utils/api";
+import * as DocumentPicker from "expo-document-picker";
+import * as ImagePicker from "expo-image-picker";
+import { api, API_URL, getToken } from "@/src/utils/api";
+import { uploadForm } from "@/src/utils/upload";
+import { CnisPppGuide, type Req } from "@/src/components/CnisPppGuide";
 
 const brl = (v: number) => `R$ ${Number(v || 0).toFixed(2).replace(".", ",")}`;
-type Item = { requisito: string; situacao: string; base_legal?: string; detalhe?: string; consequencia?: string; como_corrigir?: string };
-type Conf = { conf_id: string; created_at: string; result: { beneficio?: string; itens: Item[]; sintese?: { item: string; efeito: string }[]; conclusao?: string; normas?: string[] } };
+type Task = { tipo: string; descricao: string; done?: boolean };
+type Item = { requisito: string; situacao: string; base_legal?: string; detalhe?: string; consequencia?: string; como_corrigir?: string; documentos?: Task[] };
+type Reanalise = { beneficio?: string; elegivel?: boolean; explicacao?: string; aproveitados?: string[]; nao_aproveitados?: string[] };
+type Conf = { conf_id: string; created_at: string; result: { beneficio?: string; itens: Item[]; sintese?: { item: string; efeito: string }[]; conclusao?: string; normas?: string[]; reanalise?: Reanalise; in128?: { atualizada_em?: string; ultima_norma?: string; status?: string } } };
 
 /** Conferência formal por IA (créditos pré-pagos): cada requisito da lei como Cumprido / Não Cumprido + síntese matemática. Sem parecer jurídico. */
 export default function Conferencia() {
@@ -17,6 +23,8 @@ export default function Conferencia() {
   const [d, setD] = useState<{ balance: number; price: number; history: any[]; conferences: Conf[] } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
+  const [req, setReq] = useState<Req | null>(null);
+  const onReq = useCallback((r: Req) => setReq(r), []);
   const load = useCallback(() => { api<any>("/credits").then(setD).catch(() => setMsg({ ok: false, t: "Não foi possível carregar. Verifique a internet." })); }, []);
   useFocusEffect(load);
 
@@ -28,21 +36,61 @@ export default function Conferencia() {
   };
   const run = async () => {
     setBusy("run"); setMsg(null);
-    try { await api("/conference", { method: "POST" }); load(); setMsg({ ok: true, t: "Conferência pronta. Veja abaixo." }); }
+    try {
+      const r = await api<any>("/conference", { method: "POST" });
+      setMsg({ ok: true, t: "Conferindo os seus documentos com a IA. Leva cerca de 1 minuto — pode ficar nesta tela." });
+      for (let i = 0; i < 40; i++) {
+        await new Promise((res) => setTimeout(res, 5000));
+        const x = await api<any>("/credits").catch(() => null);
+        const c = x?.conferences?.find((k: any) => k.conf_id === r.conf_id);
+        if (c && c.status !== "processando") {
+          setD(x);
+          setMsg(c.status === "erro" ? { ok: false, t: "A IA não conseguiu agora. O seu crédito foi devolvido." } : { ok: true, t: "Conferência pronta. Veja abaixo." });
+          return;
+        }
+      }
+      setMsg({ ok: true, t: "A conferência ainda está sendo feita. Você recebe um aviso quando ficar pronta." });
+    }
     catch (e: any) {
       const k = String(e?.message || "");
-      setMsg({ ok: false, t: k.includes("sem_cnis_ppp") ? "Envie primeiro o seu CNIS ou PPP (foto ou PDF) na tela Documentos." : k.includes("sem_creditos") ? "Você não tem créditos. Compre abaixo." : "A IA não conseguiu agora. O seu crédito foi devolvido." });
+      setMsg({ ok: false, t: k.includes("falta_cnis") ? "A sua análise tem contribuição ou vínculo de trabalho: envie o CNIS antes (veja como acima)." : k.includes("falta_ppp") ? "A sua análise tem tempo especial: envie também o PPP (veja como acima)." : k.includes("sem_cnis_ppp") ? "Envie primeiro o seu CNIS ou PPP (foto ou PDF) na tela Documentos." : k.includes("sem_creditos") ? "Você não tem créditos. Compre abaixo." : "A IA não conseguiu agora. O seu crédito foi devolvido." });
     } finally { setBusy(null); }
   };
-  const last = d?.conferences?.[0];
+  const last = d?.conferences?.find((c: any) => !c.status || c.status === "pronto");
+  const pdf = async () => { const t = await getToken(); Linking.openURL(`${API_URL}/api/conference/${last!.conf_id}/pdf?token=${encodeURIComponent(t || "")}`); };
+  const sendDoc = async (i: number, j: number, task: Task, photo: boolean) => {
+    const key = `doc-${i}-${j}`;
+    let file: { uri: string; name?: string; mimeType?: string } | null = null;
+    if (photo) {
+      const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.7 });
+      if (r.canceled || !r.assets?.[0]) return;
+      file = { uri: r.assets[0].uri, name: r.assets[0].fileName || "foto.jpg", mimeType: r.assets[0].mimeType || "image/jpeg" };
+    } else {
+      const r = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"], copyToCacheDirectory: true });
+      if (r.canceled || !r.assets?.[0]) return;
+      file = { uri: r.assets[0].uri, name: r.assets[0].name, mimeType: r.assets[0].mimeType || "application/pdf" };
+    }
+    setBusy(key); setMsg(null);
+    try {
+      const t = await getToken();
+      const up = await uploadForm(`${API_URL}/api/upload`, { fields: { kind: task.tipo || "outros" }, files: { file }, headers: { Authorization: `Bearer ${t || ""}` } });
+      if (!up.ok) throw new Error("upload");
+      const doc = await up.json();
+      await api(`/conference/${last!.conf_id}/docs`, { method: "POST", body: JSON.stringify({ item: i, doc: j, doc_id: (doc as any).doc_id }) });
+      setMsg({ ok: true, t: "Documento enviado. A equipe foi avisada e ele já está em Documentos." }); load();
+    } catch { setMsg({ ok: false, t: "Não foi possível enviar o documento. Tente de novo." }); }
+    finally { setBusy(null); }
+  };
   const pending = (d?.history || []).find((h) => h.status === "aguardando_pagamento");
 
   return (
     <View style={styles.root}>
       <ScreenHeader title="Conferência por IA" />
       <ScrollView contentContainerStyle={styles.body} testID="conferencia-screen">
-        <Text style={styles.lead}>A IA confere o seu CNIS e o seu PPP item por item, conforme a EC 103/2019, a Lei 8.213/91 e o Decreto 3.048/99. Cada requisito aparece como Cumprido ou Não Cumprido, com o efeito na simulação.</Text>
+        <Text style={styles.lead}>A IA confere o seu CNIS e o seu PPP item por item, conforme a Lei 8.213/91, a IN PRES/INSS 128/2022, a EC 103/2019 e o Decreto 3.048/99. Cada requisito aparece como Cumprido ou Não Cumprido, com o que a pendência pode causar, como corrigir, a lista de documentos para enviar e um relatório em PDF.</Text>
         <Text style={styles.small}>É uma conferência matemática feita por software. Não é parecer jurídico e não substitui advogado.</Text>
+        {req?.in128 ? <Text style={styles.small} testID="in128-version">IN 128 conferida no portal oficial do INSS antes de cada análise · versão atualizada em {req.in128.atualizada_em} ({req.in128.ultima_norma})</Text> : null}
+        <CnisPppGuide onReq={onReq} />
         {!d ? <ActivityIndicator color={colors.brandPrimary} /> : (<>
           <View style={styles.wallet} testID="credits-wallet">
             <MaterialCommunityIcons name="wallet" size={26} color={colors.brandPrimary} />
@@ -51,7 +99,7 @@ export default function Conferencia() {
               <Text style={styles.small}>1 crédito = análise do CNIS/PPP e emissão do CNIS · {brl(d.price)} (PIX ou cartão, ou cartão em até 2x com a taxa do parcelamento)</Text>
             </View>
           </View>
-          <PrimaryButton testID="conference-run" title="Conferir meu CNIS/PPP (1 crédito)" loading={busy === "run"} disabled={!!busy || d.balance < 1} onPress={run} />
+          <PrimaryButton testID="conference-run" title="Conferir meu CNIS/PPP (1 crédito)" loading={busy === "run"} disabled={!!busy || d.balance < 1 || !!req?.missing?.length} onPress={run} />
           <View style={styles.row}>
             <View style={{ flex: 1 }}><PrimaryButton testID="credits-buy-1" title={`Comprar à vista (${brl(d.price)})`} variant="outline" loading={busy === "buy1"} disabled={!!busy} onPress={() => buy(1)} /></View>
             <View style={{ flex: 1 }}><PrimaryButton testID="credits-buy-2x" title="1 crédito em 2x" variant="outline" loading={busy === "buy2x"} disabled={!!busy} onPress={() => buy(1, 2)} /></View>
@@ -72,6 +120,25 @@ export default function Conferencia() {
                       {it.base_legal ? <Text style={styles.small}>{it.base_legal}</Text> : null}
                       {!ok && it.consequencia ? <Text style={styles.t} testID={`conf-item-consequencia-${i}`}><Text style={{ fontWeight: "800" }}>Pode resultar em: </Text>{it.consequencia}</Text> : null}
                       {!ok && it.como_corrigir ? <Text style={styles.t} testID={`conf-item-corrigir-${i}`}><Text style={{ fontWeight: "800" }}>Como corrigir: </Text>{it.como_corrigir}</Text> : null}
+                      {!ok && it.documentos?.length ? (
+                        <View style={styles.tasks} testID={`conf-tasks-${i}`}>
+                          <Text style={[styles.small, { fontWeight: "800" }]}>Documentos para corrigir</Text>
+                          {it.documentos.map((t, j) => (
+                            <View key={j} style={styles.task} testID={`conf-task-${i}-${j}`}>
+                              <View style={styles.taskHead}>
+                                <MaterialCommunityIcons name={t.done ? "checkbox-marked" : "checkbox-blank-outline"} size={24} color={t.done ? colors.success : colors.muted} />
+                                <Text style={[styles.t, { flex: 1 }]}>{t.descricao}{t.done ? " — enviado" : ""}</Text>
+                              </View>
+                              {!t.done ? (
+                                <View style={styles.row}>
+                                  <View style={{ flex: 1 }}><PrimaryButton testID={`conf-task-photo-${i}-${j}`} title="Foto" variant="outline" loading={busy === `doc-${i}-${j}`} disabled={!!busy} onPress={() => sendDoc(i, j, t, true)} /></View>
+                                  <View style={{ flex: 1 }}><PrimaryButton testID={`conf-task-pdf-${i}-${j}`} title="PDF" variant="outline" disabled={!!busy} onPress={() => sendDoc(i, j, t, false)} /></View>
+                                </View>
+                              ) : null}
+                            </View>
+                          ))}
+                        </View>
+                      ) : null}
                     </View>
                   </View>
                 );
@@ -80,6 +147,15 @@ export default function Conferencia() {
                 <Text style={[styles.b, { marginTop: spacing.sm }]}>Síntese matemática</Text>
                 {last.result.sintese.map((s, i) => <Text key={i} style={styles.t}>• {s.item}: <Text style={{ fontWeight: "800" }}>{s.efeito}</Text></Text>)}
               </>) : null}
+              {last.result.reanalise ? (
+                <View style={styles.conclusion} testID="conference-reanalise">
+                  <Text style={styles.b}>Nova análise com os seus documentos</Text>
+                  <Text style={styles.t}><Text style={{ fontWeight: "800" }}>{last.result.reanalise.beneficio}</Text>{last.result.reanalise.explicacao ? ` — ${last.result.reanalise.explicacao}` : ""}</Text>
+                  {last.result.reanalise.aproveitados?.length ? <Text style={styles.small}>Pode ser usado: {last.result.reanalise.aproveitados.join("; ")}</Text> : null}
+                  {last.result.reanalise.nao_aproveitados?.length ? <Text style={styles.small}>Ainda não pode ser usado: {last.result.reanalise.nao_aproveitados.join("; ")}</Text> : null}
+                </View>
+              ) : null}
+              {last.result.in128 ? <Text style={styles.small} testID="conference-in128">IN 128 usada: atualizada em {last.result.in128.atualizada_em} ({last.result.in128.ultima_norma}){last.result.in128.status === "ok" ? "" : " — portal indisponível na hora; usada a última versão conferida"}</Text> : null}
               {last.result.conclusao ? (
                 <View style={styles.conclusion} testID="conference-conclusao">
                   <Text style={styles.b}>Conclusão</Text>
@@ -87,6 +163,8 @@ export default function Conferencia() {
                   {last.result.normas?.length ? <Text style={styles.small}>Base: {last.result.normas.join(" · ")}</Text> : null}
                 </View>
               ) : null}
+              <PrimaryButton testID="conference-pdf" title="Baixar relatório em PDF" variant="secondary" onPress={pdf}
+                icon={<MaterialCommunityIcons name="file-pdf-box" size={24} color={colors.brandPrimary} />} />
               <Text style={styles.small}>Estimativas geradas por software com base na Lei 8.213/91 e na IN PRES/INSS 128/2022. Não são parecer jurídico e não substituem advogado.</Text>
             </View>
           ) : <PrimaryButton testID="conference-go-docs" title="Enviar CNIS ou PPP (foto ou PDF)" variant="secondary" onPress={() => router.push("/documents")} />}
@@ -108,5 +186,8 @@ const styles = StyleSheet.create({
   link: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary },
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
   item: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start" },
+  tasks: { gap: spacing.xs, marginTop: 4, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
+  task: { gap: 6 },
+  taskHead: { flexDirection: "row", alignItems: "flex-start", gap: 6 },
   conclusion: { gap: spacing.xs, marginTop: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },
 });

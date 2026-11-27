@@ -9,7 +9,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { track } from "@/src/utils/analytics";
 
-type Doctor = { doctor_id: string; name: string; crm: string; specialty?: string; clinic?: string; city?: string };
+type Doctor = { doctor_id: string; name: string; crm: string; specialty?: string; clinic?: string; city?: string; price?: number; options?: Opt[] };
 type Order = { order_id: string; doctor_name: string; status: string; invoice_url?: string; scheduled_at?: string | null; meet_url?: string | null; google_event_id?: string | null; can_change?: boolean; change_deadline?: string; refund_allowed?: boolean; exam_requests?: { request_id: string; text: string }[] };
 type Opt = { n: number; total: number; installment: number; interest: number };
 const brl = (v: number) => `R$ ${Number(v || 0).toFixed(2).replace(".", ",")}`;
@@ -176,21 +176,22 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
             <Text style={styles.h2}>Não tem laudo?</Text>
             {offer.doctors.length ? (
               <>
-                <Text style={styles.t}>Faça uma consulta médica com um profissional parceiro e, se o médico avaliar que é o caso, receba o laudo aqui no app. Valor: <Text style={styles.b}>{brl(offer?.price || 250)}</Text>, à vista (PIX ou cartão) ou no cartão em até 5x, com a taxa do parcelamento por sua conta, cobrada pelo Asaas. Depois do pagamento, você escolhe a data da consulta. Troca de horário e cancelamento com devolução do valor só até 2 dias úteis antes da consulta; depois de realizada a consulta, não há devolução.</Text>
+                <Text style={styles.t}>Faça uma consulta médica com um profissional parceiro e, se o médico avaliar que é o caso, receba o laudo aqui no app. Valor: definido por cada médico (a partir de <Text style={styles.b}>{brl(offer?.price || 250)}</Text>), pago pelo app direto ao médico, à vista (PIX ou cartão) ou no cartão em até 5x, com a taxa do parcelamento por sua conta, cobrada pelo Asaas. Depois do pagamento, você escolhe a data da consulta. Troca de horário e cancelamento com devolução do valor só até 2 dias úteis antes da consulta; depois de realizada a consulta, não há devolução.</Text>
                 <View style={styles.warn} testID="laudo-doctor-disclaimer"><MaterialCommunityIcons name="alert-circle" size={26} color={colors.warning} /><Text style={styles.warnT}>{offer.doctor_disclaimer}</Text></View>
                 {offer.doctors.map((d) => (
                   <View key={d.doctor_id} style={styles.doctor} testID={`laudo-doctor-${d.doctor_id}`}>
                     <Text style={styles.h2}>{d.name} <Text style={styles.note}>(profissional parceiro)</Text></Text>
+                    <Text style={styles.b} testID={`laudo-price-${d.doctor_id}`}>Consulta: {brl(d.price || offer.price)}</Text>
                     <Text style={styles.t}>CRM {d.crm}{d.specialty ? ` • ${d.specialty}` : ""}{d.clinic ? `\n${d.clinic}` : ""}{d.city ? ` — ${d.city}` : ""}</Text>
                     {!open ? (<>
                       <Pressable testID={`laudo-aware-${d.doctor_id}`} onPress={() => setAware(aware === d.doctor_id ? null : d.doctor_id)} style={styles.awareRow} accessibilityRole="checkbox" accessibilityState={{ checked: aware === d.doctor_id }}>
                         <MaterialCommunityIcons name={aware === d.doctor_id ? "checkbox-marked" : "checkbox-blank-outline"} size={30} color={colors.brandPrimary} />
                         <Text style={[styles.t, { flex: 1 }]}>Estou ciente de que a consulta é só para o laudo do INSS, sem tratamento nem receitas.</Text>
                       </Pressable>
-                      {aware === d.doctor_id && offer?.options?.length ? (
+                      {aware === d.doctor_id && (d.options || offer?.options)?.length ? (
                         <View style={styles.opts} testID={`laudo-opts-${d.doctor_id}`}>
                           <Text style={styles.note}>Como você quer pagar?</Text>
-                          {offer.options.map((o) => (
+                          {(d.options || offer.options || []).map((o) => (
                             <Pressable key={o.n} testID={`laudo-opt-${o.n}`} onPress={() => setNInst(o.n)} style={[styles.opt, nInst === o.n && styles.optOn]} accessibilityRole="radio" accessibilityState={{ checked: nInst === o.n }}>
                               <MaterialCommunityIcons name={nInst === o.n ? "radiobox-marked" : "radiobox-blank"} size={22} color={colors.brandPrimary} />
                               <Text style={[styles.t, { flex: 1 }]}>{o.n === 1 ? `À vista (PIX ou cartão) — ${brl(o.total)}` : `${o.n}x de ${brl(o.installment)} no cartão — total ${brl(o.total)}`}</Text>
@@ -198,7 +199,7 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
                           ))}
                         </View>
                       ) : null}
-                      <PrimaryButton testID={`laudo-buy-${d.doctor_id}`} title={nInst > 1 ? `Contratar em ${nInst}x` : `Contratar — ${brl(offer?.price || 250)}`} loading={busy} disabled={aware !== d.doctor_id} onPress={() => buy(d.doctor_id)} />
+                      <PrimaryButton testID={`laudo-buy-${d.doctor_id}`} title={nInst > 1 ? `Contratar em ${nInst}x` : `Contratar — ${brl(d.price || offer?.price || 250)}`} loading={busy} disabled={aware !== d.doctor_id} onPress={() => buy(d.doctor_id)} />
                     </>) : null}
                   </View>
                 ))}

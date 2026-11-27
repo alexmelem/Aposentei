@@ -15,6 +15,7 @@ import { api } from "@/src/utils/api";
 import { streamSSE } from "@/src/utils/stream";
 import { PreviewNotice } from "@/src/components/PreviewNotice";
 import { ReportAnswer } from "@/src/components/ReportAnswer";
+import { CnisPppGuide } from "@/src/components/CnisPppGuide";
 
 export default function Result() {
   const insets = useSafeAreaInsets();
@@ -82,6 +83,7 @@ export default function Result() {
 
         {MEDICAL_BENEFITS.includes(String(triage?.recommended_benefit || "")) ? <MedicalCard testID="result-medical" /> : null}
 
+        <CnisPppGuide testID="result-cnis-ppp" />
         <PlanChooser />
       </ScrollView>
       </KeyboardAvoidingView>

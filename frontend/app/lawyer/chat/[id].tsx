@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { ProcuracaoCard } from "@/src/components/ProcuracaoCard";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -58,6 +59,7 @@ export default function LawyerChat() {
   return (
     <View style={[styles.root, { paddingBottom: insets.bottom }]}>
       <ScreenHeader title="Chat com o cliente" />
+      {id ? <ProcuracaoCard clientId={String(id)} /> : null}
       <View style={styles.bar}>
         <View style={styles.btns}>
           {([

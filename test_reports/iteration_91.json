@@ -1,0 +1,59 @@
+{
+  "summary": "Iteration 91. Tested: professional signup, admin approval, user-professional consent with AI selfie check, lawyer fees (fee_mode, fee_value, private suggestion), directory and mural hiding phone numbers (WhatsApp link only), terms pages, and the compliance PDF. Backend: 24 of 26 pytest pass. signup-pro works for lawyer and doctor and creates approved=False plus the X_app consent with IP. A pending professional is not in the directory and GET /pro/mural returns []. Admin pending, aprovar and recusar work, and a client gets 403. /mural without consent returns 428. The AI rejects a photo with no face (422) and accepts a real face. resultado fee above 100 returns 400. fee-suggestion is lawyer only (doctor and client get 403). The directory has fee_mode/fee_value, no phone/email, and no suggestion. Accepted mural posts have contact.whatsapp_url (wa.me) and no phone. The terms pages contain 'título executivo' and 'software'. compliance.pdf: admin gets 200 application/pdf (19 pages), a client gets 403. Two failures: (1) a rejected professional stays in /admin/pros/pending forever; (2) an approved self-signed-up doctor does not appear in the directory, because the directory also requires users.telemed_term_at, yet the approval notice says 'Você já aparece no diretório'. Also found: one transient 500 on POST /consent/pro when object storage failed after the AI had already accepted the photo, and /lawyer/clients marks mural clients as 'Inativos'. Frontend (390x844 web): pro signup UI from the login link works end to end (validation, kind toggle, submit, then /choose-profile and /lawyer). ProSettings shows the Adiantado/No resultado toggle, the 'Sugestão (só você vê)' box, >100% validation and 'Salvo.'. Admin Tarefas > Créditos shows PendingPros and the Aprovar button works. /profissionais shows only a WhatsApp button (no number) and the lawyer's fee on cards and on accepted posts. ConsentPro appears before the mural form, a photo with no face shows the AI reason, and after consent the mural form appears and sending works. The lawyer mural shows 'Chamar no WhatsApp' and no phone. govbr and documents show DiyHelpReminder with no plan text, and help.tsx renders with no plan text in the default branch. Residual plan texts remain in help.tsx (duvidas and error branches), the home legal card, and quiz.tsx ('o ideal é o Apoio Jurídico... Escolha o Apoio Jurídico logo abaixo'). No deprecated Expo packages were found in the reviewed files.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/admin/pros/{kind}/{id}/recusar", "issue": "Rejecting sets approved=False (and active=False), so the professional matches the pending query {approved: False} and stays listed in GET /admin/pros/pending (and in the PendingPros panel) forever. It can also be rejected again (200). Fix: store status='recusado' (or rejected_at) and filter pending by approved False AND no reviewed_at.", "priority": "HIGH"},
+      {"endpoint": "GET /api/directory (doctors)", "issue": "An approved self-signed-up doctor is not listed, because the directory also requires users.telemed_term_at (CFM term), which signup-pro never sets. The approval notice says 'Seu cadastro foi aprovado. Você já aparece no diretório e no mural.', which is false for doctors. The doctor portal has no banner saying the telemedicine term must be accepted to appear. Fix: record the telemedicine term at signup (when the doctor accepts the term) or tell the doctor clearly, and fix the notice.", "priority": "HIGH"},
+      {"endpoint": "GET /api/lawyer/clients", "issue": "'active' is computed only from adhesions with with_lawyer=True (the old plan model). Clients who come from the mural or directory (responsible_lawyer_id set, no plan) always appear under 'Inativos'. Seen in the UI: after accepting, the lawyer home showed Ativos (0) / Inativos (1). Use _legal_active semantics (responsible_lawyer_id) instead.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/consent/pro", "issue": "Got one 500 Internal Server Error: _put_object_sync raised an HTTPError when the objstore PUT returned 500, after the AI had already accepted the face. It worked on retry. The storage error is not caught (no retry, no 502), so the user has to take the selfie again. The endpoint is also not idempotent: each successful POST inserts another consent document."},
+      {"endpoint": "POST /api/pro/mural/{id}/accept", "issue": "The first accept (which runs _legal_assigned) took several seconds in the UI, with the spinner still showing after 3.5s, because send_email is awaited inline. Later accepts take about 0.1s. Move the email to the background."},
+      {"endpoint": "POST /api/auth/signup-pro", "issue": "The admin email and notice say 'Aprove no painel: Tarefas > Profissionais', but the PendingPros panel is under Tarefas > Créditos (there is no 'Profissionais' sub-tab)."},
+      {"endpoint": "PUT /api/pro/settings", "issue": "fee_mode='adiantado' with fee_value=0 is accepted (ge=0). It would show 'cobra adiantado · R$ 0,00'."},
+      {"endpoint": "GET /api/admin/compliance.pdf?token=", "issue": "The frontend opens the PDF with the session JWT in the query string. It works (200), but the token ends up in browser history and logs. Consider a short-lived one-time token."},
+      {"endpoint": "Triage AI prompt (server.py:2858-2869, 3036)", "issue": "The prompt still asks the AI for 'plano_ideal':'juridico' and 'motivo_plano', and the auxílio-acidente branch forces plano_ideal. This is a leftover of plan selling, and it is reproduced in the compliance PDF."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "quiz.tsx:292-297", "issue": "When plano_ideal=='juridico', the result still shows 'Para o seu caso, o ideal é o Apoio Jurídico' and 'Escolha o Apoio Jurídico logo abaixo.', but plans are closed (plan-options closed=true) and PlanChooser no longer offers that option.", "testID": "quiz-legal-ideal", "priority": "MEDIUM"},
+      {"component": "help.tsx:45,58", "issue": "The duvidas branch text 'tire todas as suas dúvidas sobre os planos e a contratação' and the error 'No Plano Jurídico, a reunião por vídeo custa R$ 150,00...' (plus 'Assine o contrato' at line 59) still mention plans.", "testID": "help", "priority": "MEDIUM"},
+      {"component": "(tabs)/index.tsx:92", "issue": "The home legal card says 'Chat por texto e áudio, sempre aberto no seu Plano Jurídico'.", "testID": "home-legal-chat", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Pending professional portal", "issue": "A newly signed-up (pending) lawyer or doctor sees an empty 'Mural de pedidos (0)' and no 'cadastro em análise pela equipe' notice. They cannot tell they are waiting for approval.", "affected_testIDs": ["pro-mural"]},
+      {"flow": "ConsentPro", "issue": "If GET /consent/pro fails, the component returns null silently and the mural card shows only its title, with no error or retry. The user's request asked for an acceptance checkbox ('caixa de aceite'), but ConsentPro has only the button 'Aceito — tirar a foto e assinar' and no checkbox (the signup screen does have one).", "affected_testIDs": ["consent-pro", "consent-pro-photo"]}
+    ],
+    "design_issues": [
+      {"screen": "profissionais.tsx:96", "issues": ["The text 'Seu nome completo e telefone só aparecem para o profissional que aceitar' is slightly inconsistent now that the professional sees a WhatsApp button instead of the number."]},
+      {"screen": "cadastro-profissional", "issues": ["After signup, router.replace('/lawyer') is overridden and the user lands on /choose-profile (Advogado / Usuário). This is an extra step for a brand-new professional."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration91_pro_signup_consent_fees.py", "/app/backend/tests/ui_setup_iter91.py", "/app/test_reports/pytest/pytest_iter91.xml"],
+  "action_items": [
+    "Fix recusar: rejected professionals must leave /admin/pros/pending (use a status or reviewed_at field instead of approved=False).",
+    "Doctors: make approved self-signed-up doctors appear in the directory (record the telemedicine term at signup, or show a clear 'aceite o termo de telemedicina para aparecer' prompt) and fix the approval notice text.",
+    "Fix /lawyer/clients 'active': base it on responsible_lawyer_id / _legal_active, not on adhesions, so mural clients show under Ativos.",
+    "Wrap _put_object_sync in consent_accept with try/except and one retry, returning 502 instead of a raw 500. Make the consent insert idempotent (upsert per user and version).",
+    "Remove the remaining plan texts: quiz.tsx 'o ideal é o Apoio Jurídico' block, help.tsx lines 45/58/59, home card line 92, and the plano_ideal/motivo_plano parts of the triage prompt.",
+    "Add a 'cadastro em análise' banner to the lawyer and doctor portals while approved=False.",
+    "Fix the admin notice path ('Tarefas > Profissionais' should say Tarefas > Créditos, or add a dedicated sub-tab).",
+    "Optional: add an acceptance checkbox to ConsentPro, run the accept email in the background, reject fee_value=0 for adiantado."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 10.9k lines and should be split into modules (pro/mural/consent would be a natural router).",
+    "admin_pro_decide: find_one_and_update filter {approved: False} matches rejected records too, so they can be approved or rejected again indefinitely.",
+    "consent_accept: the AI check runs before storage. A storage failure throws away a valid AI-accepted selfie and gives a 500.",
+    "pro_mural_accept: _legal_assigned awaits send_email inline, which slows the request.",
+    "PendingPros: errors in act() are swallowed (catch {}), so the admin gets no feedback when an action fails."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration91_pro_signup_consent_fees.py (new)", "/app/backend/tests/ui_setup_iter91.py (new)"],
+  "success_rate": {"backend": "92% (24/26)", "frontend": "95% (all requested UI flows work; residual plan texts and missing pending notice)"},
+  "seed_data_creation": "Created TEST_ lawyers and doctors (pytest), a TEST Ui lawyer (UI signup), a TEST91 client with consent and 2 mural posts. All were removed by id, along with their consents, notifications, the admin 'Profissional para aprovar' notices, and the system legal_messages and notifications created on teste@ by the accept. lw_carlos_mendes fee fields were restored (price 200, no fee_mode). Selfie objects uploaded to object storage for the TEST91 user remain, since there is no delete API.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with -n0: /app/backend/tests/test_iteration91_pro_signup_consent_fees.py. It cleans up by id and inserts a test consent for teste@ only for the mural accept test (then removes it). New API-signup users get the 'Antes de começar' (private_app_ack) modal on web, so set private_app_ack_at in the DB for TEST users before UI tests. A real face photo (unsplash portrait) passes the AI selfie check, and a solid-color jpg gets 422. Admin login lands on /choose-profile: click 'Equipe de Suporte Administrativo'. PendingPros is under admin-group-tarefas > admin-tab-creditos.",
+  "rca_of_issue": "Rejected professionals stay pending because admin_pro_decide sets approved=(action=='aprovar'), which is False for recusar, and admin_pros_pending queries {approved: False}. Approved doctors are missing from the directory because the directory filters doctors by users.telemed_term_at != None (server.py:10529), and signup_pro never sets it. Mural clients show as Inativos because lawyer_clients (server.py:10166) derives active_ids only from adhesions with with_lawyer=True."
+}

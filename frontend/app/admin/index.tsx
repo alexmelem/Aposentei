@@ -1,3 +1,4 @@
+import { ProtocoloTaskActions } from "@/src/components/admin/ProtocoloTaskActions";
 import { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, Alert, FlatList, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -27,7 +28,7 @@ const CFILTERS = [
 type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "ppp" | "assinaturas" | "depoimentos" | "financeiro" | "cupons" | "duvidas" | "juridico" | "creditos" | "estudio" | "advogados" | "medicos" | "ajustes";
 const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: "tarefas", label: "Tarefas pendentes", icon: "clipboard-check-multiple" },
-  { key: "duvidas", label: "Dúvidas sobre planos", icon: "chat-question" },
+  { key: "duvidas", label: "Dúvidas sobre o app", icon: "chat-question" },
   { key: "juridico", label: "Chats jurídicos", icon: "scale-balance" },
   { key: "creditos", label: "Créditos", icon: "wallet" },
   { key: "pedidos", label: "Reuniões agendadas", icon: "calendar-account" },
@@ -153,6 +154,7 @@ export default function AdminHome() {
             <Text style={styles.cardLine}>{item.name} · desde {item.at ? new Date(item.at).toLocaleDateString("pt-BR") : "-"}</Text>
             <Text style={styles.cardSub}>{item.detail}</Text>
           </Pressable>
+          {item.type === "protocolo_srv" ? <ProtocoloTaskActions userId={item.user_id} /> : null}
           {item.type === "followup" && item.wa ? (
             <Pressable testID={`admin-task-wa-${index}`} style={styles.waBtn} accessibilityRole="button"
               onPress={() => Linking.openURL(item.wa)}>

@@ -1,0 +1,49 @@
+{
+  "summary": "Iter90 retest. Backend: 8 of 9 pytest passed (test_iteration90_async_conference_mural_site.py). Iter89 regression smoke: 12 of 12 passed (the old sync conference test and close-all were deselected). CRITICAL FIX VERIFIED: POST /api/conference now answers 202 {conf_id, status:'processando'} in 0.1s. The credit is debited at once, a second POST returns 402, and the background job reached 'pronto' in about 63s with itens, conclusao, reanalise and in128. The CONSUMO_CONFERENCIA ledger row and the PDF are OK. In the UI on /conferencia (teste@, 390x844), conference-run shows 'Conferindo...' and polling switches to 'Conferência pronta. Veja abaixo.' after about 48s, with conference-conclusao and conference-pdf. Also verified: /pro/mural returns contact (name/phone/email) only on accepted posts, user_id is never exposed, and the doctor UI shows pro-mural-accepted-* cards with name, phone and email. A lawyer accept returns 409 cliente_ja_tem_advogado and the post stays 'aberto' with no pro_id and the responsible lawyer unchanged. POST /mural with pro_id of an inactive lawyer, a lawyer without access or an inactive doctor returns 404 profissional_nao_encontrado. home-pro-bubble is shown on the home screen for teste@ (no case). The /conheca headline, the 3 cards (Grátis/Créditos/Direto com o profissional), the CNIS/PPP FAQ and the JSON-LD (valid JSON, FAQPage present) are correct, and the page renders well at 390 (no horizontal overflow) and at 1920. sitemap.xml is valid XML with lastmod, all 7 URLs are present and every URL returns 200. robots.txt has the Sitemap line and Disallow for /api/admin and /api/files/. FAILURES: (1) /conheca still contains 'só paga se' in the FAQ answer. (2) /api/termos still has a bullet about plan installments. Leftovers of the old directive are also in the support chatbot prompt and in the upgrade-offer and follow-up messages. Deprecated packages: none seen in the reviewed files.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/conheca", "issue": "The FAQ 'Eu pago algum plano ou percentual?' (landing_template.html:375) says 'Você só paga se usar a Conferência por IA...'. The request was no 'Só paga se' text anywhere. The meaning is different, but the literal phrase is still there; reword it to 'Você paga apenas...'."},
+      {"endpoint": "GET /api/termos", "issue": "One bullet still says 'Os valores, parcelas e descontos de cada plano aparecem no app antes de você contratar e constam do contrato assinado eletronicamente.' This contradicts the new bullet 'A plataforma não vende planos...'. Remove it."},
+      {"endpoint": "POST /api/support (SUPPORT_PROMPT server.py:6815-6822)", "issue": "The chatbot prompt still sells plans: '12x de R$ 208,33', 'Apoio Jurídico Completo (12x de R$ 500,00)', 'Só paga quando o benefício for concedido', and 'Recurso... só no plano com Apoio Jurídico'. This goes against the new SaaS directive, and users will be told about plans."},
+      {"endpoint": "_send_upgrade_offer (server.py:5164-5198, called at 5219) and follow-ups (server.py:6182)", "issue": "These still send the 'Apoio Jurídico ... por {offer}. E você só paga se o benefício sair' plan offer and pitch."},
+      {"endpoint": "POST /api/conference background job", "issue": "asyncio.create_task(...) at server.py:7094 keeps no reference to the task (it can be garbage-collected). Also, if the backend restarts or reloads mid-job, the conference stays 'processando' forever and the credit is lost, because there is no startup sweep or timeout to mark old 'processando' rows as erro and refund the credit."},
+      {"endpoint": "POST /api/mural (pro_id, area medico)", "issue": "The doctor lookup only checks active:True. It does not check user_id or telemed_term_at, which the /directory listing requires, so a doctor without access or without the telemedicine term can still be targeted."},
+      {"endpoint": "GET /api/pro/mural (lawyer)", "issue": "Open juridico posts from clients who already have another responsible lawyer are still listed to every lawyer. Each accept gets a 409 and the post stays 'aberto' forever, and the client is never told. Filter these posts out, or auto-route them to the current lawyer."},
+      {"endpoint": "GET /api/documents", "issue": "Still not fixed from iter89: DocumentOut requires storage_path and size, so one row without them makes the whole list return 500 (reproduced today with a seeded TEST_ cnis row; the row is now removed)."},
+      {"endpoint": "GET /api/robots.txt", "issue": "Crawlers only read /robots.txt at the domain root, and the root currently serves Expo HTML. /api/robots.txt will not be used by Google unless the production domain maps /robots.txt to it. Submit the sitemap in Search Console directly."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "conferencia.tsx", "issue": "While the job is running, the balance card still shows '1 crédito(s)' because there is no reload until the job finishes. If the user leaves and comes back, the 'processando' conference is not shown at all (last = first 'pronto'), so there is no in-progress state.", "testID": "conference-run", "priority": "LOW"},
+      {"component": "ProMural accepted card", "issue": "The phone is shown raw ('91988887777') and cannot be tapped. Add tel:/WhatsApp buttons (Linking) and format it as (91) 98888-7777.", "testID": "pro-mural-accepted-*", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration90_async_conference_mural_site.py", "/app/backend/tests/ui_setup_iter90.py", "/app/test_reports/pytest/iter90.xml"],
+  "action_items": [
+    "Reword the /conheca FAQ answer so it no longer contains 'só paga se' (landing_template.html:375).",
+    "Remove the /termos bullet 'Os valores, parcelas e descontos de cada plano...'.",
+    "Update SUPPORT_PROMPT, _send_upgrade_offer and the follow-up pitch (server.py ~5189, 5198, 6182, 6820-6822) to the new SaaS directive (no plans, no success fee).",
+    "Keep a reference to the conference task, and add a startup or periodic sweep: 'processando' older than about 5 minutes becomes 'erro' and the credit is refunded.",
+    "POST /mural with a doctor pro_id: also require user_id and telemed_term_at, to match /directory.",
+    "Hide or handle juridico posts in /pro/mural when the client already has another lawyer, and notify the client.",
+    "Make DocumentOut storage_path and size Optional (carried over from iter89).",
+    "Optional: show the 'processando' conference on /conferencia when the screen is reopened, and refresh the balance right after the 202."
+  ],
+  "critical_code_review_comments": [
+    "server.py is now 10.7k lines; the conference, mural and public-site sections should be split into modules.",
+    "pro_mural_accept checks responsible_lawyer_id and then updates in a separate step (a small race; acceptable).",
+    "The iter89 test test_conference_flow_test_user expects 200 or 502 from POST /conference and is now obsolete (it gets 202). Use the iter90 test instead."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration90_async_conference_mural_site.py", "/app/backend/tests/ui_setup_iter90.py"],
+  "success_rate": {"backend": "89% (8 of 9; the failure is the leftover 'só paga se' on /conheca), plus 12 of 12 in the iter89 regression; /termos still has the plan-installments bullet", "frontend": "100% of the requested UI flows (async conference polling, pro-mural-accepted cards, home-pro-bubble, /conheca at 390 and desktop)"},
+  "seed_data_creation": "TEST_ clients test_iter90_* (pytest) and test_iter90ui_* (UI) were created and removed by user_id. TEST_ lawyers lw_test90_* and doctor dr_test90_* were removed by id. For teste@: ai_credits was set to 1, then restored to unset (originally null). TEST_ cnis doc doc_test90ui_51f2b3, conference cf_e39ef6c875, 1 ledger row and 2 new notifications were removed by id. The triage tri_72157e139fbc ai_result was restored to its pre-test snapshot (the job had revised it). The medico accepted 2 TEST_ posts (both deleted). No credits were bought.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest tests/test_iteration90_async_conference_mural_site.py -n0 -v -s (takes about 70s; the conference job takes about 60-65s). UI: python tests/ui_setup_iter90.py create, then clean. It snapshots teste@ (credits, triage ai_result, notifications) to /tmp/iter90_snap.json, adds a TEST_ cnis doc and creates a TEST_ patient with a medico post accepted by the doctor. Note: the injected doc has no storage_path/size, so /documents returns 500 while it exists. Client login shows the private-ack modal; pro logins land on /choose-profile (profile-self). Wait about 6s after editing files in tests/ (uvicorn reload).",
+  "rca_of_issue": "The conference 502 is resolved by moving the LLM call to a background task (_conference_job) and returning 202. Verified: POST takes 0.1s and the job finishes in about 63s."
+}

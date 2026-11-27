@@ -9,6 +9,7 @@ import { api } from "@/src/utils/api";
 import { plans, useConfig } from "@/src/utils/config";
 import { NoPayBubble } from "./NoPayBubble";
 import { PrimaryButton } from "./PrimaryButton";
+import { ProBubble } from "./ProBubble";
 
 type PlanId = "app" | "lawyer" | "maternity";
 
@@ -113,7 +114,8 @@ export function PlanChooser({ title = "Como você quer seguir?" }: { title?: str
   const cfg = useConfig();
   const p = plans(cfg);
   const [maternity, setMaternity] = useState(false);
-  useEffect(() => { api<any>("/plan-options").then((o) => setMaternity(o?.benefit === "salario_maternidade")).catch(() => {}); }, []);
+  const [closed, setClosed] = useState(false);
+  useEffect(() => { api<any>("/plan-options").then((o) => { setMaternity(o?.benefit === "salario_maternidade"); setClosed(!!o?.closed); }).catch(() => {}); }, []);
   const go = (path: string, to: any) => { api("/path-choice", { method: "POST", body: JSON.stringify({ path }) }).catch(() => {}); router.push(to); };
   return (
     <View style={styles.wrap} testID="plan-chooser">
@@ -127,7 +129,18 @@ export function PlanChooser({ title = "Como você quer seguir?" }: { title?: str
         </View>
         <MaterialCommunityIcons name="chevron-right" size={30} color={colors.muted} />
       </Pressable>
-      {!maternity ? (
+      {closed ? (<>
+        <ProBubble testID="chooser-pro-bubble" />
+        <Pressable testID="chooser-conference" onPress={() => router.push("/conferencia" as any)} accessibilityRole="button" style={({ pressed }) => [styles.bubble, pressed && { opacity: 0.85 }]}>
+          <View style={styles.icon}><MaterialCommunityIcons name="file-check" size={30} color={colors.brandPrimary} /></View>
+          <View style={styles.body}>
+            <Text style={styles.bTitle}>Conferência do CNIS/PPP por IA</Text>
+            <Text style={styles.text}>Item por item, com o que cada pendência pode causar e como corrigir.</Text>
+          </View>
+          <MaterialCommunityIcons name="chevron-right" size={30} color={colors.muted} />
+        </Pressable>
+      </>) : null}
+      {!maternity && !closed ? (
         <View style={styles.cmp} testID="plan-compare">
           <Text style={styles.h}>Ou conte com a gente — só paga se o INSS aprovar</Text>
           {([
@@ -158,7 +171,7 @@ export function PlanChooser({ title = "Como você quer seguir?" }: { title?: str
           <Pressable testID="plan-compare-more" onPress={() => router.push("/plans")} style={styles.more} accessibilityRole="button"><Text style={styles.cmpCta}>Ver vídeo e todos os detalhes dos planos</Text></Pressable>
         </View>
       ) : null}
-      {maternity ? <Pressable testID="plan-choose-help" onPress={() => go("maternidade", { pathname: "/plans", params: { kind: "maternidade" } })} accessibilityRole="button"
+      {maternity && !closed ? <Pressable testID="plan-choose-help" onPress={() => go("maternidade", { pathname: "/plans", params: { kind: "maternidade" } })} accessibilityRole="button"
         style={({ pressed }) => [styles.bubble, styles.bubbleHot, pressed && { opacity: 0.9 }]}>
         <View style={[styles.icon, { backgroundColor: colors.surface }]}><MaterialCommunityIcons name="hand-heart" size={30} color={colors.onAccent} /></View>
         <View style={styles.body}>

@@ -6,7 +6,7 @@ import { colors, fontSize, spacing } from "@/src/theme";
 import { PrimaryButton } from "./PrimaryButton";
 import { api } from "@/src/utils/api";
 
-/** Dúvidas sobre os planos: reunião com a equipe, e WhatsApp só depois da análise (o número fica no servidor). */
+/** Dúvidas sobre o app: reunião com a equipe, e WhatsApp só depois da análise (o número fica no servidor). */
 export function PlanQuestions({ testID = "plan-questions" }: { testID?: string }) {
   const router = useRouter();
   const [waUrl, setWaUrl] = useState<string | null>(null);
@@ -15,7 +15,7 @@ export function PlanQuestions({ testID = "plan-questions" }: { testID?: string }
   }, []);
   return (
     <View style={styles.wrap} testID={testID}>
-      <Text style={styles.h}>Ficou com dúvida sobre os planos?</Text>
+      <Text style={styles.h}>Ficou com alguma dúvida sobre o app?</Text>
       <PrimaryButton testID={`${testID}-meet`} title="Agendar conversa com a equipe" variant="outline" onPress={() => router.push({ pathname: "/help", params: { purpose: "duvidas" } })}
         icon={<MaterialCommunityIcons name="calendar-account" size={24} color={colors.brandPrimary} />} />
       {waUrl ? (

@@ -65,6 +65,9 @@ export default function LoginScreen() {
         <Pressable testID="go-signup" onPress={() => router.replace("/(auth)/signup")} style={styles.signupLink}>
           <Text style={styles.signupText}>Ainda não tem conta? <Text style={styles.signupTextBold}>Criar conta</Text></Text>
         </Pressable>
+        <Pressable testID="go-pro-signup" onPress={() => router.push("/(auth)/cadastro-profissional" as any)} style={styles.signupLink}>
+          <Text style={styles.signupText}>É advogado ou médico? <Text style={styles.signupTextBold}>Cadastre-se como profissional</Text></Text>
+        </Pressable>
         <OfficialNotice testID="login-official-notice" />
         <PrivacyLink testID="login-privacy" />
         <Pressable testID="go-admin-login" onPress={() => router.push("/(auth)/admin-login")} style={styles.adminLink}>

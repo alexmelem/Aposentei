@@ -14,6 +14,31 @@ const ST: Record<string, { label: string; color: string }> = {
   quitado: { label: "Quitado", color: colors.info },
 };
 
+/** Dossiê v6: encerra todos os planos pagos à plataforma e cancela as parcelas futuras (com confirmação). */
+function ClosePlans() {
+  const [ask, setAsk] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const run = async () => {
+    setBusy(true);
+    try { const r = await api<any>("/admin/plans/close-all", { method: "POST" }); setMsg(`${r.closed} plano(s) encerrado(s) e ${r.cancelled_payments} parcela(s) cancelada(s).`); setAsk(false); }
+    catch { setMsg("Não foi possível encerrar agora."); } finally { setBusy(false); }
+  };
+  return (
+    <View style={styles.alert} testID="close-plans">
+      <Text style={{ fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface }}>Encerrar planos pagos à plataforma</Text>
+      <Text style={{ fontSize: fontSize.sm, color: colors.muted }}>Cancela as parcelas futuras de todos os planos ativos (também no Asaas) e avisa cada cliente. Não dá para desfazer.</Text>
+      {ask ? (
+        <View style={{ flexDirection: "row", gap: spacing.sm }}>
+          <Pressable testID="close-plans-confirm" onPress={run} disabled={busy} style={[styles.btn, { backgroundColor: colors.error }]}><Text style={{ color: colors.onError, fontWeight: "800" }}>{busy ? "Encerrando..." : "Sim, encerrar todos"}</Text></Pressable>
+          <Pressable testID="close-plans-no" onPress={() => setAsk(false)} style={[styles.btn, { borderWidth: 2, borderColor: colors.border }]}><Text style={{ color: colors.onSurface, fontWeight: "800" }}>Voltar</Text></Pressable>
+        </View>
+      ) : <Pressable testID="close-plans-btn" onPress={() => { setAsk(true); setMsg(null); }} style={[styles.btn, { borderWidth: 2, borderColor: colors.error }]}><Text style={{ color: colors.error, fontWeight: "800" }}>Encerrar todos os planos agora</Text></Pressable>}
+      {msg ? <Text style={{ fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface }} testID="close-plans-msg">{msg}</Text> : null}
+    </View>
+  );
+}
+
 /** Financeiro da equipe: totais, alertas de inadimplência e divisão por cliente. */
 export function FinancePanel({ bottom }: { bottom: number }) {
   const router = useRouter();
@@ -35,6 +60,8 @@ export function FinancePanel({ bottom }: { bottom: number }) {
       </View>
 
       <SplitReport />
+
+      <ClosePlans />
 
       {d?.alerts?.length ? (
         <View style={styles.alert} testID="finance-alerts">
@@ -87,6 +114,7 @@ const styles = StyleSheet.create({
   box: { flexGrow: 1, flexBasis: 160, padding: spacing.sm, borderRadius: radius.md, borderWidth: 2, backgroundColor: colors.surface },
   boxValue: { fontSize: fontSize.lg, fontWeight: "800" },
   alert: { padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.error, gap: spacing.sm },
+  btn: { flex: 1, minHeight: 48, borderRadius: radius.md, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.sm },
   alertTitle: { flex: 1, fontSize: fontSize.lg, fontWeight: "800", color: colors.error },
   alertRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 48, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm },
   waBtn: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.brandSecondary, alignItems: "center", justifyContent: "center" },

@@ -291,13 +291,13 @@ export default function Quiz() {
             ) : null}
             {step.plano_ideal === "juridico" ? (
               <View style={styles.legalIdeal} testID="quiz-legal-ideal">
-                <View style={styles.photoHead}><MaterialCommunityIcons name="scale-balance" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>Para o seu caso, o ideal é o Apoio Jurídico</Text></View>
+                <View style={styles.photoHead}><MaterialCommunityIcons name="scale-balance" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>Casos assim costumam precisar de um advogado</Text></View>
                 <Text style={styles.noLaudoT}>{step.motivo_plano || "Na sua casa moram pessoas que não entram no grupo familiar do BPC. O INSS costuma somar a renda delas e negar o pedido. Um advogado prova quem não entra na conta, no INSS ou na Justiça."}</Text>
-                <ListenButton text={`Para o seu caso, o ideal é o Apoio Jurídico. ${step.motivo_plano || ""}`} testID="quiz-legal-ideal-listen" />
-                <Text style={styles.noLaudoT}>Escolha o Apoio Jurídico logo abaixo.</Text>
+                <ListenButton text={`Casos assim costumam precisar de um advogado. ${step.motivo_plano || ""}`} testID="quiz-legal-ideal-listen" />
+                <Text style={styles.noLaudoT}>Se quiser, veja os advogados cadastrados em Advogados e médicos. A contratação é direta com o profissional.</Text>
               </View>
             ) : null}
-            <Text style={styles.note}>É uma orientação. Quem decide é o INSS. Nossa equipe revisa suas respostas em até 2 dias úteis.</Text>
+            <Text style={styles.note}>É uma orientação. Quem decide é o INSS. Simulação feita por software, sem parecer jurídico.</Text>
             <PlanChooser />
           </View>
         ) : null}

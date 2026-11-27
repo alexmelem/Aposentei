@@ -5,9 +5,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { ProSettings } from "@/src/components/ProSettings";
+import { ProLedger } from "@/src/components/ProLedger";
 
 type Item = { order_id: string; patient: string; fee: number; group: "recebido" | "a_receber" | "em_andamento"; date?: string | null };
-type Fin = { totals: Record<string, number>; items: Item[]; pix_key?: string; pix_key_type?: string; fee?: number; note: string };
+type Fin = { totals: Record<string, number>; items: Item[]; pix_key?: string; pix_key_type?: string; fee?: number; note: string; price?: number; min_price?: number; asaas_wallet_id?: string };
 const brl = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const GROUPS: { key: Item["group"]; label: string; color: string }[] = [
   { key: "a_receber", label: "A receber (laudo entregue)", color: colors.warning },
@@ -38,10 +40,11 @@ export default function DoctorFinance() {
             ))}
           </View>
           <View style={styles.card}>
-            <Text style={styles.t}>Valor por laudo: <Text style={styles.b}>{brl(d.fee || 0)}</Text></Text>
-            <Text style={styles.t}>PIX para receber: <Text style={styles.b}>{d.pix_key ? `${d.pix_key} (${d.pix_key_type})` : "não cadastrado — peça à equipe"}</Text></Text>
+            <Text style={styles.t}>PIX (repasse quando não há carteira Asaas): <Text style={styles.b}>{d.pix_key ? `${d.pix_key} (${d.pix_key_type})` : "não cadastrado — peça à equipe"}</Text></Text>
             <Text style={styles.note}>{d.note}</Text>
           </View>
+          <ProLedger />
+          <ProSettings kind="doctor" price={d.price || 0} minPrice={d.min_price || 250} wallet={d.asaas_wallet_id || ""} onSaved={load} />
           {GROUPS.map((g) => {
             const list = d.items.filter((i) => i.group === g.key);
             if (!list.length) return null;

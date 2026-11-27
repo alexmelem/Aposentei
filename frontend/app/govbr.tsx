@@ -38,6 +38,7 @@ export default function GovBr() {
       <ScreenHeader title="Como usar o gov.br e Meu INSS" />
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
         <DiyHelpReminder />
+        <PrimaryButton testID="govbr-go-protocolo" title="Prefere o pedido automatizado? Veja aqui" variant="outline" onPress={() => router.push("/protocolo" as any)} />
         <View style={styles.intro}>
           <Text style={styles.introText}>Siga os passos abaixo com calma. Se precisar, peça ajuda a um familiar ou fale com um advogado.</Text>
           <ListenButton text={all} testID="govbr-listen" />

@@ -42,20 +42,20 @@ export default function Help() {
     api("/meeting-eligibility").then(setElig).catch(() => setElig({ eligible: false, reason: "erro" }));
   }, [duvidas]);
   const msg = duvidas
-    ? "Converse com a nossa equipe por vídeo e tire todas as suas dúvidas sobre os planos e a contratação, sem compromisso. Escolha o melhor dia e horário."
-    : cfg?.help_message || "Todas as suas informações e documentos serão encaminhados para um advogado da nossa equipe. Ele vai entrar em contato com você no dia e horário que você escolher.";
+    ? "Converse com a nossa equipe por vídeo e tire as suas dúvidas sobre o uso do app, sem compromisso. Escolha o melhor dia e horário."
+    : cfg?.help_message || "As suas informações e documentos ficam disponíveis para o advogado que você contratou. Ele fala com você no dia e horário que você escolher.";
 
   const confirm = async () => {
     if (!slot) return setError("Escolha o dia e o horário.");
     setError(null); setSaving(true);
     try {
       if (reschedule) await api(`/appointments/${reschedule}/reschedule`, { method: "POST", body: JSON.stringify({ slot_start: slot.start }) });
-      else await api("/help-requests", { method: "POST", body: JSON.stringify({ step: duvidas ? "Dúvidas sobre a contratação" : step || "Pedido no INSS", slot_start: slot.start, note: note.trim() || undefined, purpose: duvidas ? "duvidas" : undefined }) });
+      else await api("/help-requests", { method: "POST", body: JSON.stringify({ step: duvidas ? "Dúvidas sobre o app" : step || "Pedido no INSS", slot_start: slot.start, note: note.trim() || undefined, purpose: duvidas ? "duvidas" : undefined }) });
       setDone(slot.label);
     } catch (e: any) {
       if (String(e.message).includes("horario_indisponivel")) { setError("Esse horário acabou de ser ocupado. Escolha outro."); setReload((r) => r + 1); }
       else if (String(e.message).includes("duvidas_ja_agendada")) setError("Você já tem uma conversa marcada para tirar dúvidas. Veja em Minhas reuniões.");
-      else if (String(e.message).includes("reuniao_nao_paga")) setError("No Plano Jurídico, a reunião por vídeo custa R$ 150,00. Pague em Meu advogado e depois escolha o horário.");
+      else if (String(e.message).includes("reuniao_nao_paga")) setError("A reunião por vídeo é paga antes, direto ao advogado. Pague em Meu advogado e depois escolha o horário.");
       else if (String(e.message).includes("falta_assinatura")) setError("Assine o contrato antes de marcar a reunião com advogado.");
       else setError("Não foi possível agendar. Tente de novo.");
     } finally { setSaving(false); }
@@ -69,7 +69,7 @@ export default function Help() {
         <ScreenHeader title="Reunião com advogado" />
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} testID="help-legal-unpaid">
           <Text style={{ fontSize: 20, fontWeight: "800", color: colors.onSurface }}>Primeiro, pague a reunião</Text>
-          <Text style={{ fontSize: 18, color: colors.onSurface, lineHeight: 26 }}>No Plano Jurídico, o chat com o advogado é sempre gratuito. A reunião por vídeo custa R$ 150,00 (PIX ou cartão em até 3 vezes). Depois do pagamento, você volta aqui e escolhe o horário.</Text>
+          <Text style={{ fontSize: 18, color: colors.onSurface, lineHeight: 26 }}>A reunião por vídeo tem o valor definido pelo seu advogado e é paga pelo app direto na conta dele. Depois do pagamento, você volta aqui e escolhe o horário.</Text>
           <PrimaryButton testID="help-legal-pay" title="Ir para Meu advogado" onPress={() => router.replace("/juridico" as any)} />
         </ScrollView>
       </View>
@@ -83,7 +83,7 @@ export default function Help() {
       ? "A reunião com advogado é marcada depois da análise do seu benefício. Faça a análise primeiro."
       : needSign
         ? "Falta pouco! Envie seus documentos e assine o contrato. Logo depois da assinatura você escolhe a data da reunião com o advogado."
-        : "A reunião com advogado faz parte do apoio jurídico. Contrate o apoio jurídico e aceite os termos para escolher a data.";
+        : "Para marcar uma reunião, escolha um advogado aprovado no diretório ou publique o seu pedido no mural. Quando ele aceitar, você contrata e paga direto a ele.";
     return (
       <View style={styles.root}>
         <ScreenHeader title="Reunião com advogado" />
@@ -97,8 +97,8 @@ export default function Help() {
             ? <PrimaryButton testID="help-go-analysis" title="Fazer a análise" onPress={() => router.replace("/(onboarding)/quiz")} />
             : needSign
               ? <PrimaryButton testID="help-go-sign" title="Enviar documentos e assinar" onPress={() => router.replace("/fill-data")} />
-              : <PrimaryButton testID="help-go-legal" title="Contratar apoio jurídico" onPress={() => router.replace({ pathname: "/(onboarding)/adhesion", params: { lawyer: "1" } })} />}
-          {!needSign ? <PrimaryButton testID="help-go-doubts" title="Tirar dúvidas sobre a contratação" variant="outline" onPress={() => router.replace({ pathname: "/help", params: { purpose: "duvidas" } })} /> : null}
+              : <PrimaryButton testID="help-go-legal" title="Ver advogados e médicos" onPress={() => router.replace("/profissionais" as any)} />}
+          {!needSign ? <PrimaryButton testID="help-go-doubts" title="Tirar dúvidas sobre o app" variant="outline" onPress={() => router.replace({ pathname: "/help", params: { purpose: "duvidas" } })} /> : null}
           <PrimaryButton testID="help-go-support" title="Tirar dúvidas com a atendente" variant="outline" onPress={() => router.replace("/support")} />
         </ScrollView>
       </View>
@@ -107,7 +107,7 @@ export default function Help() {
 
   if (done) {
     const text = reschedule ? `Reunião remarcada para ${done}. O link para entrar continua o mesmo.`
-      : duvidas ? `Conversa marcada para ${done}. Nossa equipe vai tirar suas dúvidas sobre os planos e a contratação. O link para entrar fica em Minhas reuniões.`
+      : duvidas ? `Conversa marcada para ${done}. Nossa equipe vai tirar suas dúvidas sobre o uso do app. O link para entrar fica em Minhas reuniões.`
       : `Recebemos o seu pedido de ajuda. Todas as suas informações foram encaminhadas para o advogado. Ele vai falar com você na ${done}, pelo Google Meet. Nossa equipe dará um retorno em até 2 dias úteis.`;
     return (
       <View style={styles.root}>

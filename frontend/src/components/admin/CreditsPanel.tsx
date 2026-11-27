@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { api } from "@/src/utils/api";
+import { PendingPros } from "./PendingPros";
+import { api, API_URL, getToken } from "@/src/utils/api";
+import { PrimaryButton } from "@/src/components/PrimaryButton";
 
 const brl = (v: number) => `R$ ${Number(v || 0).toFixed(2).replace(".", ",")}`;
 const KIND: Record<string, string> = { RECARGA_B2C: "Compra", CONSUMO_CONFERENCIA: "Uso na conferência" };
@@ -17,6 +19,8 @@ export function CreditsPanel({ bottom }: { bottom: number }) {
   const t = d.totals;
   return (
     <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: bottom + spacing.xl }} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="admin-credits">
+      <PendingPros />
+      <PrimaryButton testID="admin-compliance-pdf" title="Baixar dossiê de compliance (PDF)" variant="outline" onPress={async () => { const tk = await getToken(); Linking.openURL(`${API_URL}/api/admin/compliance.pdf?token=${encodeURIComponent(tk || "")}`); }} />
       <View style={styles.grid}>
         {[["Créditos vendidos", String(t.vendidos)], ["Receita", brl(t.receita)], ["Créditos usados", String(t.consumidos)], ["Saldo dos clientes", String(t.saldo_clientes)], ["Pagamentos em aberto", String(t.pendentes)]].map(([k, v]) => (
           <View key={k} style={styles.kpi}><Text style={styles.small}>{k}</Text><Text style={styles.big}>{v}</Text></View>

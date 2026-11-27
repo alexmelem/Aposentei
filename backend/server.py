@@ -176,7 +176,7 @@ class UserOut(BaseModel):
     created_at: datetime
 
 
-TERMS_VERSION = "2026-11-v6"  # Termos de Uso (dossiê de compliance v6): aceite gravado com IP e data/hora UTC
+TERMS_VERSION = "2026-11-v7"  # Termos de Uso (dossiê de compliance v7): aceite gravado com IP e data/hora UTC
 
 
 class SignupIn(BaseModel):
@@ -2824,6 +2824,8 @@ async def asaas_webhook(req: Request):
                 if lo:
                     await _laudo_mark_paid(lo["asaas_payment_id"])
             await _legal_meeting_mark_paid(p)
+            await _pro_session_mark_paid(p)
+            await _protocolo_on_paid(p)
             await _credits_mark_paid(p)
             asyncio.create_task(_nf_issue(p["id"], p.get("description") or "Serviço Aposentei!", float(p.get("value") or 0)))
     return {"ok": True}
@@ -2935,7 +2937,7 @@ def _parse_json(raw: str) -> dict:
 
 
 
-async def _llm_send(system: str, text: str, doc: bool = False, fast: bool = False) -> str:
+async def _llm_send(system: str, text: str, doc: bool = False, fast: bool = False, prefer: Optional[tuple] = None) -> str:
     """Envia para a IA principal (config ai_provider) e usa a outra como reserva automática.
     fast=True: modelo rápido primeiro (perguntas do questionário), com o principal de reserva."""
     from emergentintegrations.llm.chat import LlmChat, UserMessage
@@ -2943,6 +2945,8 @@ async def _llm_send(system: str, text: str, doc: bool = False, fast: bool = Fals
     order = [("openai", "gpt-5.2"), ("anthropic", "claude-sonnet-5-5")] if cfg.get("ai_provider") == "gpt" else [("anthropic", "claude-sonnet-5-5"), ("openai", "gpt-5.2")]
     if fast:
         order = [("anthropic", "claude-haiku-5-5")] + order
+    if prefer:
+        order = [prefer] + order
     last = None
     for prov, model in order:
         try:
@@ -3301,6 +3305,11 @@ DEFAULT_CONFIG = {
     "card_max_installments": 3,
     "card_interest_pct": 2.99,  # juros ao mês repassados no cartão parcelado (2x ou 3x)
     "price_cnis_support": 100,
+    "plans_closed": True,  # dossiê v6: a plataforma não vende planos nem cobra % dos atrasados
+    "oab_floor_by_uf": {},  # piso por UF da Tabela de Honorários da Seccional OAB (ex.: {"RJ": 500}); vazio = mínimo da plataforma
+    "min_price_lawyer": 150,  # valor mínimo da reunião definido pelo advogado (pago direto a ele)
+    "min_price_doctor": 250,  # valor mínimo da consulta definido pelo médico (pago direto a ele)
+    "system_phone": "",  # telefone fixo do sistema (atendido pelo chatbot); vazio = só o chat do app
     "price_guia_support": 50,  # equipe gera a guia do INSS (GPS) e envia pelo app
     "price_ppp_analysis": 300,  # análise do PPP com parecer
     "retro_pct": 20,
@@ -3337,13 +3346,15 @@ DEFAULT_CONFIG = {
     "quiz_guidance": "",
     "help_message": "Todas as suas informações e documentos serão encaminhados para um advogado da nossa equipe. Ele vai entrar em contato com você no dia e horário que você escolher, pelo Google Meet.",
     "govbr_steps": [
-        {"title": "Baixe o app Meu INSS", "text": "Procure 'Meu INSS' na loja do seu celular (Play Store ou App Store) e instale. É grátis."},
-        {"title": "Entre com a conta gov.br", "text": "Toque em 'Entrar com gov.br'. Digite seu CPF e toque em 'Continuar'."},
-        {"title": "Não tem senha? Crie uma", "text": "Toque em 'Criar conta gov.br'. Responda as perguntas ou use o reconhecimento do rosto (selfie)."},
-        {"title": "Aumente o nível da conta", "text": "Para pedir benefícios, sua conta precisa ser Prata ou Ouro. Use o app gov.br e faça a validação facial."},
-        {"title": "Escolha o pedido certo", "text": "No Meu INSS, toque em 'Pedir benefício' e procure o nome do benefício que o app indicou para você."},
-        {"title": "Anexe os documentos", "text": "Toque em 'Anexar' e escolha as fotos dos documentos que você já separou aqui no app."},
-        {"title": "Acompanhe o pedido", "text": "Em 'Consultar pedidos' você vê se foi aprovado ou se o INSS pediu mais documentos."},
+        {"title": "Faça a análise grátis no Aposentei!", "text": "Responda Sim ou Não. Em 2 minutos o app mostra qual benefício você pode pedir e quais documentos vai precisar."},
+        {"title": "Baixe o app Meu INSS", "text": "Procure 'Meu INSS' na loja do seu celular (Play Store ou App Store) e instale. É grátis. Também dá para usar pelo site meu.inss.gov.br."},
+        {"title": "Entre com a conta gov.br", "text": "Toque em 'Entrar com gov.br', digite o seu CPF e a senha. Não tem conta? Toque em 'Criar conta gov.br' e use a validação pelo rosto (selfie)."},
+        {"title": "Deixe a conta Prata ou Ouro", "text": "Para pedir benefícios a conta precisa ser Prata ou Ouro. No app gov.br, faça a validação facial ou entre pelo seu banco."},
+        {"title": "Emita o seu CNIS", "text": "No Meu INSS, toque em 'Extrato de Contribuição (CNIS)' e baixe o PDF. Se você trabalhou com carteira assinada ou contribuiu, o CNIS é obrigatório na análise."},
+        {"title": "Tem tempo especial? Peça o PPP", "text": "Se trabalhou exposto a ruído, calor, produtos químicos ou risco, peça o PPP ao RH de cada empresa. A partir de 2023 ele também aparece no Meu INSS."},
+        {"title": "Confira CNIS e PPP com a IA", "text": "Envie os arquivos (foto ou PDF) no Aposentei!. A Conferência por IA mostra cada requisito, o que pode dar problema e como corrigir antes de pedir."},
+        {"title": "Faça o pedido no Meu INSS", "text": "Toque em 'Pedir benefício', procure o nome do benefício indicado e anexe os documentos que você já separou no app."},
+        {"title": "Acompanhe e responda exigências", "text": "Em 'Consultar pedidos' você vê o andamento. Se o INSS pedir documentos (exigência), envie dentro do prazo. Se precisar, fale com um advogado do diretório."},
     ],
 }
 
@@ -3424,31 +3435,35 @@ async def terms_page(req: Request):
     base = _public_base(req)
     return _page("Termos de Uso — Aposentei!", f"""<div class='w'><h1>Termos de Uso</h1>
 <p class='muted'>Última atualização: {datetime.now(TZ).strftime('%m/%Y')}</p>
-<div class='card'><p>Estes termos regem o uso do app <b>Aposentei!</b>, mantido por <b>{_esc(emp)}</b>, empresa de apoio administrativo, CNPJ {_esc(cnpj)} (“nós”). Ao criar a conta, você declara que leu e concorda com estes termos e com a <a href='{base}/api/privacidade'>Política de Privacidade</a>.</p>
+<div class='card'><p>Estes termos regem o uso do app <b>Aposentei!</b>, mantido por <b>{_esc(emp)}</b>, empresa de tecnologia da informação e licenciamento de software (SaaS), CNPJ {_esc(cnpj)} (“nós”). Ao criar a conta, você declara que leu e concorda com estes termos e com a <a href='{base}/api/privacidade'>Política de Privacidade</a>.</p>
 <p><b>Aceite tácito:</b> o simples uso do aplicativo — inclusive navegar, fazer a triagem, enviar documentos ou conversar com o atendente virtual — é entendido como aceite tácito e integral destes Termos de Uso. Se você não concordar, não utilize o app.</p></div>
-<div class='card'><p><b>Cláusulas essenciais (versão 2026-11-v6)</b></p>
+<div class='card'><p><b>Cláusulas essenciais (versão 2026-11-v7)</b></p>
 <p><b>1. Natureza tecnológica:</b> o app é um software de simulação matemática e de conferência formal automatizada por IA. Não presta advocacia, consultoria jurídica, atendimento médico ou serviço de despachante.</p>
 <p><b>2. Guia grátis e cofre volátil:</b> você recebe grátis o guia para baixar o seu CNIS. Se contratar o suporte técnico de extração, a sua senha gov.br fica só na memória do sistema, criptografada (AES-256-GCM), e é destruída quando o CNIS é anexado ou em no máximo 2 dias úteis. Ela não é gravada em banco de dados, backups ou registros. Você se compromete a trocar a senha gov.br logo depois.</p>
 <p><b>3. Conferência formal por IA:</b> com créditos pré-pagos, a IA confere cada requisito objetivo da lei (Cumprido ou Não Cumprido) e mostra só o efeito matemático na simulação, sem caráter de parecer jurídico.</p>
 <p><b>4. Profissionais:</b> a relação jurídica e financeira com advogados e médicos é direta entre você e o profissional, que responde pelo próprio trabalho perante a OAB ou o CRM.</p>
 <p><b>5. Exclusão imediata (LGPD):</b> os dados são usados só para o que você pediu. Em Perfil &gt; “Excluir Meus Dados Agora” você apaga, na hora e de forma definitiva, a sua conta, documentos, análises e cálculos (art. 18, VI, da LGPD).</p>
+<p><b>6. Pedido automatizado no Meu INSS (opcional):</b> se você contratar, o software faz o pedido com os dados do app, sem análise jurídica. O pedido pode ser concluído pela automação (IA) ou, quando ela não conseguir, pela equipe de suporte técnico. Valor: R$ 1.500,00 (boleto ou cartão, até 10x, juros do parcelamento por conta do cliente) ou R$ 2.000,00 em 10x somente após a concessão. Nesse serviço, a sua senha do Meu INSS fica criptografada (AES-256-GCM) até a concessão e a quitação dos boletos, e então é apagada.</p>
+<p><b>7. Dados gov.br para emitir o CNIS:</b> ao informar seus dados gov.br para a emissão do CNIS, você aceita o termo específico exibido na tela (senha só na memória, por até 2 dias úteis, destruída quando o CNIS é anexado).</p>
+<p><b>8. Contratação eletrônica e título executivo:</b> você declara ciência e anuência com a contratação eletrônica; os aceites com data, hora, IP (e foto, quando pedida) valem como assinatura (MP 2.200-2/2001 e Lei 14.063/2020) e os instrumentos de contratação constituem título executivo extrajudicial (art. 784, III e § 4º, do CPC), podendo gerar execução em caso de inadimplemento.</p>
 <p class='muted'>O seu aceite fica registrado com data, hora (UTC) e endereço IP.</p></div>
-<h2>1. O que o app faz</h2><p>O Aposentei! ajuda você a organizar documentos, entender o benefício adequado e fazer o seu pedido no INSS (auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte, salário-maternidade e aposentadorias), com a Equipe de Suporte Administrativo do app ou com apoio de advogado conveniado (Apoio Jurídico).</p>
+<h2>1. O que o app faz</h2><p>O Aposentei! ajuda você a organizar documentos, entender o benefício adequado e fazer o seu pedido no INSS (auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte, salário-maternidade e aposentadorias), com ferramentas de software: análise grátis, guia do pedido, Conferência do CNIS/PPP por IA (créditos) e diretório de advogados e médicos independentes, que você contrata direto. O pedido é sempre feito por você ou pelo profissional que você escolher.</p>
 <div class='card'><p><b>O Aposentei! não é um app do governo</b> e não tem ligação com o INSS, o Meu INSS ou o gov.br. A decisão sobre o benefício é sempre do INSS; não garantimos a concessão nem prazos. Veja o <a href='{base}/api/isencao'>Termo de Isenção de Vínculo Governamental e Limitação de Responsabilidade</a>.</p></div>
 <h2>2. Quem pode usar</h2><p>Maiores de 18 anos, ou o responsável legal em nome de menor ou dependente. Você deve informar dados verdadeiros e enviar documentos autênticos; informações falsas podem causar o indeferimento do pedido e responsabilidade legal.</p>
 <h2>3. Sua conta</h2><p>Você é responsável por guardar sua senha e pelo uso da sua conta. Se esquecer a senha, use “Esqueci minha senha” na tela de entrada: enviamos um código de 6 números para o seu e-mail, válido por 15 minutos. Se informar a senha do gov.br para o suporte de extração do CNIS, ela segue a regra do cofre volátil (cláusula essencial 2).</p>
 <h2>4. Inteligência artificial</h2><p>A triagem, o atendente virtual e a análise de documentos usam inteligência artificial de outras empresas. As respostas da IA são orientações e podem conter erros; elas não substituem a análise da equipe nem o parecer de um advogado.</p>
-<h2>5. Apoio jurídico</h2><p>Quando você contrata o Apoio Jurídico, o atendimento é prestado por advogado(a) conveniado(a), com procuração e contrato próprios gerados no app. A relação entre você e o advogado segue o Estatuto da OAB.</p>
+<h2>5. Advogados e médicos</h2><p>Advogados (OAB) e médicos (CRM) são profissionais independentes, cadastrados e aprovados pela equipe. Eles não são empregados nem conveniados do Aposentei!. Você os escolhe no diretório ou no mural, combina o serviço e paga direto a eles pelo app. Antes do primeiro contato você assina o <a href='{base}/api/termo-profissional'>Termo de Consentimento</a> de que a plataforma apenas fornece o software.</p>
 <h2>6. Preços e pagamentos</h2><ul>
-<li>Os valores, parcelas e descontos de cada plano aparecem no app <b>antes</b> de você contratar e constam do contrato assinado eletronicamente.</li>
-<li>Nos planos de apoio, as parcelas só começam a ser cobradas depois que o INSS conceder o benefício e você começar a receber. No Apoio Jurídico também há o percentual sobre os valores atrasados (retroativos) recebidos, informado no app e no contrato.</li>
+<li>O valor dos créditos da Conferência por IA e o valor de cada profissional aparecem no app <b>antes</b> de você pagar.</li>
+<li>A plataforma não vende planos e não cobra percentual sobre os valores atrasados. Você paga só os créditos da Conferência por IA que usar, ou o profissional que contratar, direto a ele pelo app.</li>
 <li>Os pagamentos (PIX, boleto ou cartão) são processados pelo Asaas, que também emite a nota fiscal do serviço. Atrasos podem gerar multa e juros conforme o contrato.</li>
 <li>Você pode desistir em até 7 dias após a contratação (art. 49 do Código de Defesa do Consumidor), com devolução integral do que pagou.</li></ul>
-<h2>6-A. Consulta médica com médico parceiro</h2><ul>
-<li>O Aposentei! <b>apenas agenda</b> a consulta e <b>não se responsabiliza por ela</b>. Pelo app (aba Consulta) você pode agendar uma consulta com médico parceiro. Os médicos são profissionais <b>independentes</b>, não são empregados do Aposentei!, e emitem o laudo com total autonomia e de acordo com a ética médica. Não garantimos o conteúdo do laudo.</li>
+<h2>6-A. Consulta médica</h2><ul>
+<li>O Aposentei! <b>apenas fornece o software</b> para agendar e pagar a consulta e <b>não se responsabiliza por ela</b>. Pelo app (aba Consulta) você pode contratar um médico do diretório. Os médicos são profissionais <b>independentes</b>, não são empregados do Aposentei!, e emitem o laudo com total autonomia e de acordo com a ética médica. Não garantimos o conteúdo do laudo.</li>
 <li>Ao se cadastrar na plataforma, cada médico declara e concorda em respeitar as previsões legais da telemedicina, conforme a <b>Resolução CFM nº 2.314/2022</b> do Conselho Federal de Medicina, a Lei nº 14.510/2022 e o Código de Ética Médica.</li>
 <li>A consulta é paga antes do agendamento. Você pode trocar o horário ou cancelar até <b>2 dias úteis antes</b> da consulta, escolhendo marcar outro dia ou receber o valor de volta. Depois desse prazo, ou se a consulta já foi realizada, não há devolução.</li>
 <li>Se o médico ou a nossa equipe cancelar, você escolhe outro horário ou recebe o valor de volta. Consultas não pagas em 3 dias são canceladas automaticamente.</li></ul>
+<h2>6-B. Contratação eletrônica</h2><p>Você declara ciência e anuência com a contratação eletrônica: o aceite no app, com data, hora, endereço IP e foto de identificação, tem a mesma validade da assinatura (MP 2.200-2/2001, Lei 14.063/2020). O documento assinado eletronicamente é título executivo extrajudicial (art. 784, III e § 4º, do Código de Processo Civil) e, em caso de falta de pagamento, poderá ser cobrado por execução.</p>
 <h2>7. Uso proibido</h2><p>É proibido usar o app para fraudes, enviar documentos de terceiros sem autorização, ofender a equipe ou advogados, ou tentar acessar dados de outras pessoas. Podemos suspender contas que descumprirem estes termos.</p>
 <h2>8. Cancelamento e exclusão</h2><p>Você pode excluir sua conta a qualquer momento em Perfil &gt; Excluir minha conta ou <a href='{base}/api/excluir-conta'>pela internet</a>. Valores de serviços já prestados continuam devidos conforme o contrato.</p>
 <h2>9. Responsabilidade</h2><p>Não respondemos por decisões do INSS, instabilidade dos sistemas do governo, nem por informações ou documentos incorretos enviados por você.</p>
@@ -3456,6 +3471,61 @@ async def terms_page(req: Request):
 <h2>11. Contato</h2><p>{_esc(emp)} — CNPJ {_esc(cnpj)}<br>Contato: {_esc(contato)}</p>
 <p class='muted'><a href='{base}/api/privacidade'>Política de Privacidade</a> · <a href='{base}/api/conheca'>Conheça o Aposentei!</a></p></div>""")
 
+
+
+PRO_TERMS_VERSION = "2026-11-v7"
+CONSENT_TEXT = (
+    "TERMO DE CONSENTIMENTO — CONTRATAÇÃO DIRETA DE PROFISSIONAL. "
+    "1) Declaro que sei que o Aposentei! é apenas uma plataforma de software (tecnologia). Ele não presta serviços de advocacia nem de medicina, "
+    "não indica nem garante o trabalho de nenhum profissional e não participa dos honorários. "
+    "2) O advogado ou médico que eu escolher é profissional independente, responde pelo próprio trabalho perante a OAB ou o CRM, e o contrato é feito diretamente entre mim e ele. "
+    "3) Os valores são definidos pelo profissional e pagos por mim pelo app ao profissional (a chamada de vídeo é um adicional pré-pago por boleto ou PIX; o atendimento padrão é por chat e documentos). A procuração, quando houver, é firmada diretamente entre mim e o advogado. "
+    "4) Autorizo o compartilhamento do meu nome, telefone e e-mail somente com o profissional que aceitar o meu pedido. "
+    "5) Declaro ciência e anuência com a contratação eletrônica: este aceite, com data, hora, endereço IP e a minha foto de identificação, vale como assinatura (MP 2.200-2/2001 e Lei 14.063/2020). "
+    "O documento assinado eletronicamente é título executivo extrajudicial (art. 784, III e § 4º, do CPC) e, em caso de falta de pagamento, poderá gerar execução.")
+PRO_TERMS = {
+    "lawyer": ("TERMO DE USO DA PLATAFORMA — ADVOGADO(A). 1) O Aposentei! fornece apenas software: diretório, mural de pedidos, chat, agenda, cobrança pelo Asaas e ferramentas de IA. "
+               "Não há vínculo de emprego, sociedade ou convênio. 2) Atuo com independência técnica, conforme o Estatuto da Advocacia (Lei 8.906/1994), o Código de Ética e Disciplina da OAB "
+               "e o Provimento 205/2021 do CFOAB (publicidade), sem captação indevida de clientela. 3) Defino livremente os meus honorários, com trava mínima no piso da Tabela de Honorários da Seccional OAB da minha inscrição, e recebo do cliente pelo app; "
+               "a plataforma não recebe percentual dos honorários. 4) Pago à plataforma apenas o uso do software, em unidades de computação (UCs) apuradas dinamicamente por atendimento (complexidade, tempo, utilização e tratamento de dados): de 20% a 35% do valor nas consultas pontuais e de 40% a 70% nos ciclos completos, com desconto final regressivo. Autorizo o débito e a compensação do saldo líquido de UCs no ato da liquidação dos boletos/PIX emitidos pela plataforma (split fixo), recebendo o residual direto na minha conta Asaas; sem carteira Asaas, o pagamento entra na conta da plataforma, que me repassa o residual já abatido. Se o atendimento terminar sem cobrança ao cliente, a plataforma emite boleto/PIX contra o meu CPF/CNPJ pelo saldo de UCs utilizado. 4-A) Posso usar a agenda privada para atender clientes de fora da plataforma: informo os dados do cliente, o app emite a cobrança e o link único da sessão é liberado após o pagamento. "
+               "5) Trato os dados dos clientes conforme a LGPD e o sigilo profissional. 6) Só apareço no diretório e no mural depois da aprovação do meu cadastro pela equipe (conferência da OAB). "
+               "7) Declaro ciência e anuência com a contratação eletrônica; este aceite, com data, hora e IP, vale como assinatura e é título executivo extrajudicial (art. 784, III e § 4º, do CPC), podendo gerar execução em caso de inadimplemento. "
+               "8) A procuração é firmada diretamente entre mim e o cliente; o app só gera o documento (com a minha logo) e confere a assinatura gov.br do cliente."),
+    "doctor": ("TERMO DE USO DA PLATAFORMA — MÉDICO(A). 1) O Aposentei! fornece apenas software: diretório, mural de pedidos, chat, agenda, teleconsulta, cobrança pelo Asaas e ferramentas de IA. "
+               "Não há vínculo de emprego, sociedade ou convênio. 2) Atuo com autonomia, conforme o Código de Ética Médica, a Resolução CFM 2.314/2022 (telemedicina) e a Lei 14.510/2022; "
+               "o laudo é emitido só se eu avaliar que é o caso. 3) Defino o meu valor (respeitado o mínimo da plataforma) e recebo direto do paciente pelo app; a plataforma não recebe percentual. "
+               "4) Pago à plataforma apenas o uso do software, em unidades de computação (UCs) apuradas dinamicamente por atendimento (complexidade, tempo, utilização e tratamento de dados): de 20% a 35% do valor nas consultas pontuais e de 40% a 70% nos ciclos completos, com desconto final regressivo. Autorizo o débito e a compensação do saldo líquido de UCs no ato da liquidação dos boletos/PIX emitidos pela plataforma (split fixo), recebendo o residual direto na minha conta Asaas; sem carteira Asaas, o pagamento entra na conta da plataforma, que me repassa o residual já abatido. Se o atendimento terminar sem cobrança ao cliente, a plataforma emite boleto/PIX contra o meu CPF/CNPJ pelo saldo de UCs utilizado. 4-A) Posso usar a agenda privada para atender clientes de fora da plataforma: informo os dados do cliente, o app emite a cobrança e o link único da sessão é liberado após o pagamento. 5) Trato os dados de saúde conforme a LGPD e o sigilo médico. "
+               "6) Só apareço no diretório e no mural depois da aprovação do meu cadastro pela equipe (conferência do CRM). "
+               "7) Declaro ciência e anuência com a contratação eletrônica; este aceite, com data, hora e IP, vale como assinatura e é título executivo extrajudicial (art. 784, III e § 4º, do CPC), podendo gerar execução em caso de inadimplemento."),
+}
+
+
+@api.get("/dossie/{token}/compliance_aposentei_v7.pdf")
+async def dossie_link(token: str):
+    """Link direto (com código secreto) para a equipe jurídica baixar o dossiê sem login."""
+    from fastapi.responses import FileResponse
+    f = ROOT_DIR / "docs" / "compliance_aposentei.pdf"
+    if not os.environ.get("DOSSIE_LINK_TOKEN") or not pysecrets.compare_digest(token, os.environ["DOSSIE_LINK_TOKEN"]) or not f.is_file():
+        raise HTTPException(status_code=404, detail="not_found")
+    return FileResponse(f, media_type="application/pdf", filename="Dossie_Compliance_Aposentei_v7.pdf")
+
+
+@api.get("/admin/compliance.pdf")
+async def admin_compliance_pdf(user=Depends(require_admin)):
+    """Dossiê de compliance (telas, prompts e textos) gerado por scripts/compliance_pdf.py."""
+    from fastapi.responses import FileResponse
+    f = ROOT_DIR / "docs" / "compliance_aposentei.pdf"
+    if not f.is_file():
+        raise HTTPException(status_code=404, detail="dossie_nao_gerado")
+    return FileResponse(f, media_type="application/pdf", filename="compliance_aposentei.pdf")
+
+
+@api.get("/termo-profissional")
+async def consent_page(req: Request, kind: str = ""):
+    """Textos públicos: termo do advogado, termo do médico e consentimento do usuário para contratar profissional."""
+    blocks = [("Termo de Consentimento do usuário (contratação de profissional)", CONSENT_TEXT)] if kind not in PRO_TERMS else []
+    blocks += [(f"Termo de Uso — {'Advogado' if k == 'lawyer' else 'Médico'}", PRO_TERMS[k]) for k in PRO_TERMS if kind in ("", k)]
+    return _page("Termos dos profissionais — Aposentei!", "<div class='w'><h1>Termos de contratação</h1>" + "".join(f"<div class='card'><h2>{_esc(t)}</h2><p>{_esc(x)}</p></div>" for t, x in blocks) + "</div>")
 
 
 @api.get("/privacidade")
@@ -3604,20 +3674,25 @@ async def web_app(req: Request, path: str = ""):
     return Response(content=html, media_type="text/html", headers={"Cache-Control": "no-cache"})
 
 
+SITE_UPDATED = "2026-11-27"  # data da última mudança do conteúdo público (dossiê v6)
+
+
 @api.get("/sitemap.xml")
 async def sitemap(req: Request):
     base = _public_base(req)
-    urls = [("/api/conheca", "1.0", "weekly"), ("/api/web/", "0.9", "weekly"), ("/api/termos", "0.3", "monthly"), ("/api/privacidade", "0.3", "monthly"), ("/api/isencao", "0.3", "monthly")]
-    body = "".join(f"<url><loc>{base}{u}</loc><changefreq>{c}</changefreq><priority>{p}</priority></url>" for u, p, c in urls)
+    lm = SITE_UPDATED
+    urls = [("/api/conheca", "1.0", "weekly"), ("/api/web/", "0.9", "weekly"), ("/api/web/profissionais", "0.7", "weekly"), ("/api/web/conferencia", "0.7", "weekly"),
+            ("/api/termos", "0.3", "monthly"), ("/api/privacidade", "0.3", "monthly"), ("/api/isencao", "0.3", "monthly")]
+    body = "".join(f"<url><loc>{base}{u}</loc><lastmod>{lm}</lastmod><changefreq>{c}</changefreq><priority>{p}</priority></url>" for u, p, c in urls)
     return Response(f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{body}</urlset>', media_type="application/xml")
 
 
 @api.get("/robots.txt")
 async def robots(req: Request):
-    return Response(f"User-agent: *\nAllow: /api/conheca\nAllow: /api/web/\nAllow: /api/termos\nAllow: /api/privacidade\nAllow: /api/isencao\nDisallow: /api/admin\nSitemap: {_public_base(req)}/api/sitemap.xml\n", media_type="text/plain")
+    return Response(f"User-agent: *\nAllow: /api/conheca\nAllow: /api/web/\nAllow: /api/termos\nAllow: /api/privacidade\nAllow: /api/isencao\nAllow: /api/landing-img/\nDisallow: /api/admin\nDisallow: /api/files/\nSitemap: {_public_base(req)}/api/sitemap.xml\n", media_type="text/plain")
 _GALLERY = [("analise", "Análise grátis", "Perguntas de Sim ou Não"), ("inicio", "Tudo em um lugar", "Seu pedido passo a passo"),
             ("documentos", "Envie pela câmera", "Um espaço para cada documento"), ("andamento", "Acompanhe o resultado", "Avisos no app e por e-mail"),
-            ("financeiro", "Só paga se sair", "Hoje: R$ 0 para começar")]
+            ("financeiro", "Você no controle", "Análise grátis, sem planos")]
 _LANDING_IMG_DIR = ROOT_DIR / "static" / "landing"
 
 
@@ -3731,7 +3806,7 @@ async def admin_update_config(body: dict, admin=Depends(require_admin)):
         allowed["notify_email"] = str(allowed["notify_email"] or "").strip().lower()
         if allowed["notify_email"] and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", allowed["notify_email"]):
             raise HTTPException(status_code=400, detail="email_invalido")
-    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("card_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60), ("card_max_installments", 1, 3), ("card_interest_pct", 0, 20), ("price_cnis_support", 5, 100_000), ("price_guia_support", 5, 100_000), ("price_ppp_analysis", 5, 100_000), ("retro_pct", 0, 30), ("retro_pct_self", 0, 30), ("referral_bonus", 0, 10_000), ("nf_iss_pct", 0, 10)):
+    for k, lo, hi in (("price_self", 1, 1_000_000), ("price_lawyer", 1, 1_000_000), ("price_upgrade", 1, 1_000_000), ("installments", 1, 60), ("debit_discount_pct", 0, 50), ("card_discount_pct", 0, 50), ("price_maternity", 1, 1_000_000), ("maternity_installments", 1, 60), ("price_ad_self", 1, 1_000_000), ("price_ad_lawyer", 1, 1_000_000), ("ad_lawyer_installments", 1, 60), ("card_max_installments", 1, 3), ("card_interest_pct", 0, 20), ("price_cnis_support", 5, 100_000), ("price_guia_support", 5, 100_000), ("price_ppp_analysis", 5, 100_000), ("retro_pct", 0, 30), ("retro_pct_self", 0, 30), ("referral_bonus", 0, 10_000), ("nf_iss_pct", 0, 10), ("min_price_lawyer", 1, 100_000), ("min_price_doctor", 1, 100_000)):
         if k in allowed:
             try:
                 allowed[k] = round(float(str(allowed[k]).replace(",", ".")), 2) if k not in ("installments", "card_max_installments") else int(allowed[k])
@@ -4268,7 +4343,7 @@ async def admin_bill_retro(user_id: str, body: RetroIn, req: Request, admin=Depe
     if u is None:
         raise HTTPException(status_code=404, detail="not_found")
     adh = await db.adhesions.find_one({"user_id": user_id}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
-    if not adh or (not adh.get("with_lawyer") and adh.get("plan") == "maternidade"):
+    if not adh or adh.get("closed_at") or (not adh.get("with_lawyer") and adh.get("plan") == "maternidade"):
         raise HTTPException(status_code=400, detail="sem_plano_retroativo")
     b = await db.billings.find_one({"user_id": user_id}, {"_id": 0}) or {}
     if any(p.get("kind") == "retroativo" for p in b.get("payments", [])):
@@ -5154,6 +5229,11 @@ async def _notify(user_id: str, title: str, body: str, kind: str = "info"):
 
 async def _send_upgrade_offer(user_id: str, status: str):
     """INSS pediu documentos ou negou: oferece o Apoio Jurídico (uma vez por situação) a quem ainda não tem advogado."""
+    if (await _get_config()).get("plans_closed"):  # dossiê v6: indica o diretório de advogados (sem plano da plataforma)
+        if await db.users.find_one_and_update({"user_id": user_id, f"dir_offer_{status}": None, "responsible_lawyer_id": None}, {"$set": {f"dir_offer_{status}": now_utc()}}):
+            why = "O INSS pediu mais documentos." if status == "exigencia" else "O INSS negou o seu pedido, mas ainda dá para recorrer."
+            await _notify(user_id, "Um advogado pode te ajudar agora", f"{why} Veja os advogados cadastrados no app e contrate direto com o profissional, pagando pelo app.", "offer")
+        return
     adh = await db.adhesions.find_one({"user_id": user_id}, {"_id": 0, "with_lawyer": 1, "plan": 1, "price": 1}, sort=[("accepted_at", DESCENDING)])
     t = await db.triages.find_one({"user_id": user_id}, {"_id": 0, "recommended_benefit": 1}, sort=[("created_at", DESCENDING)])
     is_mat = (adh or {}).get("plan") == "maternidade" or (t or {}).get("recommended_benefit") == "salario_maternidade"
@@ -5534,9 +5614,9 @@ async def _contrib_reminders_once():
 
 
 NUDGE_TEXTS = [
-    ("Seu direito está esperando por você", "Sua análise mostrou que você pode ter direito a {b}. Que tal dar o próximo passo? Veja os planos — e lembre: só paga se receber."),
-    ("Ainda pensando? A gente te ajuda", "Muita gente desiste por achar complicado. Com o app é passo a passo, e se o benefício não sair, você não paga nada."),
-    ("Última chamada da sua análise", "Seu resultado para {b} continua salvo. Toque para escolher seu plano ou falar com o Atendimento e Suporte."),
+    ("Seu direito está esperando por você", "Sua análise mostrou que você pode ter direito a {b}. Próximo passo: envie o seu CNIS (e o PPP, se tiver tempo especial) e confira tudo com a IA."),
+    ("Ainda pensando? A gente te ajuda", "Muita gente desiste por achar complicado. Com o app é passo a passo, e a análise e o guia do pedido são grátis."),
+    ("Última chamada da sua análise", "Seu resultado para {b} continua salvo. Toque para conferir seus documentos ou falar com um advogado ou médico do diretório."),
 ]
 
 
@@ -5564,9 +5644,9 @@ async def _debit_nudge_once():
 
 
 PLAN_REMINDERS = [
-    ("Conheça os planos do Aposentei!", "Você pode fazer seu pedido com o apoio da nossa equipe ou de advogados. E só paga depois que o INSS conceder o benefício e você começar a receber. Toque para ver os planos."),
-    ("Ainda com dúvidas sobre os planos?", "Marque uma conversa rápida com a nossa equipe para tirar dúvidas. Lembre: você só paga depois que estiver recebendo do INSS. Toque para ver os planos."),
-    ("Seu pedido pode começar hoje", "Escolha um plano, envie seus documentos pelo celular e deixe o resto com a gente. Hoje: R$ 0 — você só paga depois que o benefício for concedido e estiver recebendo."),
+    ("Confira o seu CNIS e o seu PPP", "A IA confere cada requisito, mostra o que pode causar problema e como corrigir. Toque para começar."),
+    ("Precisa de advogado ou médico?", "Veja os profissionais cadastrados, peça contato no mural e contrate direto com eles, pagando pelo app."),
+    ("Seu pedido pode começar hoje", "Use o guia grátis para pedir no Meu INSS e envie seus documentos pelo celular. Sem planos e sem percentual dos atrasados."),
 ]
 
 
@@ -5695,7 +5775,7 @@ async def _needs_cnis(user_id: str) -> bool:
 
 
 async def _is_diy(user_id: str) -> bool:
-    """'Faça você mesmo': escolheu seguir sozinho e não contratou plano — só recebe o guia dos sites oficiais."""
+    """'Faça você mesmo': escolheu seguir sozinho — só recebe o guia dos sites oficiais."""
     u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "path_choice": 1})
     return (u or {}).get("path_choice") == "sozinho" and not await db.adhesions.find_one({"user_id": user_id, "rescinded_at": None}, {"_id": 1})
 
@@ -6144,7 +6224,7 @@ DEFAULT_PITCH = "Na aposentadoria, cada período de trabalho conta. Nós conferi
 
 
 async def _followup_candidates() -> list:
-    """Fez a análise há mais de 1 dia (até 30), não contratou plano e tem telefone -> equipe chama no WhatsApp com um toque."""
+    """Fez a análise há mais de 1 dia (até 30), ainda não fez o pedido e tem telefone -> equipe chama no WhatsApp com um toque."""
     adh_users = set(await db.adhesions.distinct("user_id"))
     latest = {}
     async for tr in db.triages.find({"created_at": {"$gte": now_utc() - timedelta(days=30)}}, {"_id": 0, "user_id": 1, "created_at": 1, "recommended_benefit": 1}).sort("created_at", DESCENDING).limit(3000):
@@ -6166,7 +6246,7 @@ async def _followup_candidates() -> list:
         legal = " No Apoio Jurídico, um advogado cuida do recurso e da Justiça, se preciso." if key not in ("auxilio_acidente",) else ""
         msg = (f"Olá, {first}! Aqui é da equipe Aposentei! Vimos que você fez a análise para {bname}. Ficou alguma dúvida? "
                f"{pitch}.{legal} E você só paga se o benefício for concedido. Quer que eu explique como funciona o acompanhamento personalizado?")
-        out.append({"task_id": f"followup:{uid}", "type": "followup", "user_id": uid, "at": tr["created_at"], "detail": f"Fez a análise ({bname}) e não contratou plano.",
+        out.append({"task_id": f"followup:{uid}", "type": "followup", "user_id": uid, "at": tr["created_at"], "detail": f"Fez a análise ({bname}) e ainda não fez o pedido.",
                     "wa": f"https://wa.me/55{ph}?text={quote(msg)}", "name": fu.get("name"), "phone": ph, "benefit_name": bname})
     return out
 
@@ -6210,7 +6290,7 @@ async def _daily_summary_once():
         await send_email(to=cfg["notify_email"], subject=f"Aposentei! — resumo do dia {now_local.strftime('%d/%m')}", html=html)
 
 
-TASK_LABELS = {"denuncia": "Analisar denúncia no chat", "exclusao": "Concluir exclusão de conta pedida pelo cliente (prazo de 7 dias)", "protocolo": "Protocolar o pedido no INSS", "cnis": "Emitir o CNIS no Meu INSS e anexar", "guia": "Gerar a guia do INSS e enviar à cliente", "followup": "Chamar no WhatsApp: dúvidas e acompanhamento personalizado", "rescisao": "Cancelar/desistir do pedido no INSS (rescisão)",
+TASK_LABELS = {"protocolo_srv": "Pedido automatizado no Meu INSS (apoio à automação)", "denuncia": "Analisar denúncia no chat", "exclusao": "Concluir exclusão de conta pedida pelo cliente (prazo de 7 dias)", "protocolo": "Protocolar o pedido no INSS", "cnis": "Emitir o CNIS no Meu INSS e anexar", "guia": "Gerar a guia do INSS e enviar à cliente", "followup": "Chamar no WhatsApp: dúvidas e acompanhamento personalizado", "rescisao": "Cancelar/desistir do pedido no INSS (rescisão)",
                "reuniao": "Confirmar advogado da reunião", "debito": "Cadastrar desconto automático na PrevSempre",
                "ppp": "Revisar e liberar o parecer do PPP", "docs_pedidos": "Analisar documentos pedidos pelo advogado (PPP/contratos)",
                "denuncia_ia": "Analisar resposta denunciada pelo cliente"}
@@ -6241,6 +6321,9 @@ async def admin_tasks(admin=Depends(require_admin)):
             out.append(f)
     async for g in db.guia_support.find({"status": "pago"}, {"_id": 0}):
         out.append({"task_id": f"guia:{g['asaas_payment_id']}", "type": "guia", "user_id": g["user_id"], "at": g.get("paid_at") or g.get("created_at"), "detail": f"Pago {_brl(float(g.get('value') or 0))} — gerar a guia do INSS (facultativa) e anexar na ficha"})
+    async for ps in db.protocolo_service.find({"status": "em_execucao", "protocol_done_at": None}, {"_id": 0, "vault": 0}):
+        out.append({"task_id": f"protocolo_srv:{ps['service_id']}", "type": "protocolo_srv", "user_id": ps["user_id"], "at": ps.get("paid_at") or ps.get("created_at"),
+                    "detail": f"Pedido automatizado ({'pago' if ps['modo'] == 'pre' else 'paga após a concessão'}) — se a automação não concluir, protocolar com a senha em Credenciais do serviço"})
     async for c in db.cnis_support.find({"status": "pago"}, {"_id": 0}):
         out.append({"task_id": f"cnis:{c['asaas_payment_id']}", "type": "cnis", "user_id": c["user_id"], "at": c.get("paid_at") or c.get("created_at"), "detail": f"Pago {_brl(float(c.get('value') or 0))}"})
     async for r in db.rescissions.find({}, {"_id": 0}):
@@ -6473,7 +6556,7 @@ async def plan_options(promo: Optional[str] = None, user=Depends(get_user)):
     def label(total: float, n: int) -> str:
         return f"{_brl(total)} (pagamento único)" if n == 1 else f"{n}x de {_brl(total / n)}"
     sm = float(cfg.get("price_maternity") or 1621)
-    out = {"benefit": benefit, "denied": denied, "current_plan": (prev or {}).get("plan"), "options": {}}
+    out = {"benefit": benefit, "denied": denied, "current_plan": (prev or {}).get("plan"), "options": {}, "closed": bool(cfg.get("plans_closed"))}
     for pid, lawyer, mat in (("app", False, False), ("lawyer", True, False), ("maternity", False, True)):
         total, n = _plan_terms(cfg, benefit, lawyer, mat)
         total = round(total * f, 2)
@@ -6501,6 +6584,8 @@ async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
     if not body.authorize_discount:
         raise HTTPException(status_code=400, detail="must_authorize_discount")
     cfg = await _get_config()
+    if cfg.get("plans_closed"):
+        raise HTTPException(status_code=410, detail="planos_encerrados")
     prev = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
     if prev and prev.get("rescinded_at"):
         raise HTTPException(status_code=400, detail="contrato_rescindido")
@@ -6797,16 +6882,20 @@ async def voice_analyze(body: VoiceAnalyzeIn, user=Depends(get_user)):
 
 # ---------------------------------------------------------------- IA de atendimento (chat com o cliente)
 SUPPORT_PROMPT = (
-    "Você é a atendente virtual do Aposentei!, um app que ajuda pessoas simples (muitas idosas) a pedir benefícios no INSS: "
-    "auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte e aposentadorias. Fale em português do Brasil, "
-    "com frases curtas e muito simples, com carinho. Responda em no máximo 4 frases. Nunca prometa aprovação, nunca peça senha. "
-    "Explique como usar o app (triagem por perguntas, envio de documentos, assinatura da procuração, reunião com advogado). "
-    "Planos: Contratação da Equipe de Suporte Administrativo (12x de R$ 208,33) ou Apoio Jurídico Completo (12x de R$ 500,00), com upgrade depois por + 12x de R$ 250,00. "
-    "Nunca diga o valor total, só parcela e quantidade. Só paga quando o benefício for concedido; se não receber, não paga. "
-    "Recurso no CRPS e processo judicial só no plano com Apoio Jurídico. "
-    "Só termine a resposta com a marca [ADVOGADO] quando a pessoa pedir claramente para falar com uma pessoa/advogado, "
-    "ou citar negativa do INSS, recurso, processo na justiça ou benefício cortado. Para dúvidas comuns (qual benefício, documentos, "
-    "como usar o app) NÃO use a marca. Responda APENAS o texto para o cliente."
+    "Você é a atendente virtual (IA) do Aposentei!, um software que ajuda pessoas simples (muitas idosas) com benefícios do INSS. "
+    "Fale em português do Brasil, com frases curtas, simples e com carinho. Responda em no máximo 4 frases. Nunca prometa aprovação. "
+    "O Aposentei! é só a plataforma de tecnologia (software): não presta advocacia, consultoria jurídica, atendimento médico nem serviço de despachante, "
+    "não vende planos e não cobra percentual dos atrasados. Advogados e médicos são profissionais independentes cadastrados na plataforma; "
+    "o cliente escolhe livremente no diretório ou publica um pedido no mural, e a contratação e o pagamento são feitos direto entre o cliente e o profissional, pelo app. "
+    "A plataforma não indica nem recomenda profissional. "
+    "SEU PAPEL: 1) tirar dúvidas sobre o uso do app (análise grátis, guia do Meu INSS, envio de documentos, conferência do CNIS/PPP por créditos, diretório e mural); "
+    "2) verificar se a pessoa tem interesse em contratar um advogado ou um médico; 3) se tiver, perguntar como prefere o atendimento: "
+    "(a) atendimento padrão só por chat e envio de documentos, ou (b) com chamada de vídeo, um adicional pré-pago por boleto ou PIX, com valor definido pelo profissional. "
+    "NUNCA faça consultoria: não diga se a pessoa tem direito, não analise o caso, não opine sobre prazos, recursos ou estratégias e não interprete laudos. "
+    "Se a pessoa pedir orientação jurídica ou médica sobre o caso dela, explique com gentileza que isso é feito pelo profissional e convide a escolher um no diretório. "
+    "Nunca peça a senha do gov.br no chat. "
+    "Ao FINAL da resposta, em linha separada, inclua as marcas que se aplicarem: [INTERESSE:juridico] ou [INTERESSE:medico] quando a pessoa mostrar interesse em contratar; "
+    "[MODALIDADE:chat] ou [MODALIDADE:video] quando ela disser como prefere. Não explique as marcas."
 )
 
 
@@ -6828,31 +6917,36 @@ async def support_chat(body: SupportIn, user=Depends(get_user)):
     if await db.support_messages.find_one({"user_id": user["user_id"], "sender": "team", "created_at": {"$gte": now_utc() - timedelta(minutes=30)}}, {"_id": 1}):
         mine = {"message_id": f"sm_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], "sender": "user", "text": text, "created_at": now_utc()}
         await db.support_messages.insert_one(dict(mine))
-        _notify_admin_bg("Nova dúvida no chat de planos", [f"Cliente: {user.get('name') or '-'} ({user.get('email') or '-'})", f"Mensagem: {text[:200]}"])
+        _notify_admin_bg("Nova dúvida no chat de atendimento", [f"Cliente: {user.get('name') or '-'} ({user.get('email') or '-'})", f"Mensagem: {text[:200]}"])
         mine.pop("_id", None); mine.pop("user_id", None)
         return {"user": mine, "reply": None}  # a equipe está conversando: a IA espera
     hist = await db.support_messages.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(12)
     convo = "\n".join(f"{'Cliente' if m['sender'] == 'user' else 'Equipe' if m['sender'] == 'team' else 'Atendente'}: {m['text']}" for m in reversed(hist))
     ctx = await _client_summary(user)
     try:
-        raw = await _llm_send(SUPPORT_PROMPT, f"Dados do cliente:\n{ctx}\n\nConversa até agora:\n{convo or '(início)'}\n\nCliente: {text}\nAtendente:")
+        raw = await _llm_send(SUPPORT_PROMPT, f"Dados do cliente:\n{ctx}\n\nConversa até agora:\n{convo or '(início)'}\n\nCliente: {text}\nAtendente:",
+                              prefer=("gemini", "gemini-3-flash-preview"))
     except Exception as e:
         logger.error("support chat: %s", e)
         raise HTTPException(status_code=500, detail="ai_failed")
-    handoff = bool(re.search(r"advogad|falar com (uma )?pessoa|humano|atendente de verdade|neg(ou|ad|ativ)|indefer|recurso|cort(ou|ad)|cancel(ou|ad)|justi[çc]a|processo judicial", text, re.I))
-    reply = raw.replace("[ADVOGADO]", "").strip()
+    mi, mm = re.search(r"\[INTERESSE:(juridico|medico)\]", raw), re.search(r"\[MODALIDADE:(chat|video)\]", raw)
+    interest, mode = (mi.group(1) if mi else None), (mm.group(1) if mm else None)
+    handoff = bool(re.search(r"falar com (uma )?pessoa|humano|atendente de verdade", text, re.I))
+    reply = re.sub(r"\[(INTERESSE|MODALIDADE):[a-z]+\]|\[ADVOGADO\]", "", raw).strip()
+    if interest or mode:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {k: v for k, v in (("pro_interest", interest), ("pro_interest_mode", mode)) if v} | {"pro_interest_at": now_utc()}})
     t = now_utc()
     mine = {"message_id": f"sm_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], "sender": "user", "text": text, "created_at": t}
-    bot = {"message_id": f"sm_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], "sender": "ai", "text": reply, "handoff": handoff, "created_at": t + timedelta(milliseconds=1)}
+    bot = {"message_id": f"sm_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], "sender": "ai", "text": reply, "handoff": handoff, "interest": interest, "mode": mode, "created_at": t + timedelta(milliseconds=1)}
     await db.support_messages.insert_many([dict(mine), dict(bot)])
     _emit_bg("support.message", {"user_id": user["user_id"], "client": {"name": user.get("name"), "email": user.get("email"), "phone": user.get("phone")},
-                                 "question": text, "answer": reply, "needs_lawyer": handoff})
+                                 "question": text, "answer": reply, "needs_lawyer": bool(interest == "juridico"), "interest": interest, "mode": mode})
     return {"user": {k: v for k, v in mine.items() if k != "user_id"}, "reply": {k: v for k, v in bot.items() if k != "user_id"}}
 
 
 USER_COLLECTIONS = ("drive_analyses", "chat_reports", "ai_reports", "ppp_analyses", "doc_requests", "chat_blocks", "rescissions", "cnis_support", "guia_support", "retirement_alerts", "documents", "user_sessions", "chat_messages", "debit_auth", "adhesions", "cases", "triages", "billing_locks", "quizzes",
                     "billings", "notifications", "support_messages", "gov_credentials", "appointments", "testimonials", "legal_messages", "legal_meetings",
-                    "legal_doc_requests", "cnis_extraction_logs", "conferences", "credit_ledger", "laudo_orders")
+                    "legal_doc_requests", "cnis_extraction_logs", "conferences", "credit_ledger", "laudo_orders", "procuracoes", "consents", "protocolo_service")
 
 
 async def _purge_user(user_id: str):
@@ -6898,8 +6992,100 @@ CONFERENCE_PROMPT = (
     "Ao final: 'sintese' com o efeito temporal ou de exclusão de cada item 'Não Cumprido' na simulação (ex.: '-14 meses de carência'); e 'conclusao' em texto corrido, "
     "objetivo, resumindo a situação geral, o que as pendências podem resultar e a ordem de correção sugerida pela norma. "
     "Use linguagem técnica e neutra, sem garantir resultado e sem substituir advogado. Responda SÓ JSON: "
-    '{"beneficio":"...","itens":[{"requisito":"...","situacao":"Cumprido|Não Cumprido","base_legal":"...","detalhe":"fato objetivo","consequencia":"...","como_corrigir":"..."}],'
-    '"sintese":[{"item":"...","efeito":"..."}],"conclusao":"...","normas":["Lei 8.213/91","IN PRES/INSS 128/2022","..."]}')
+    '{"beneficio":"...","itens":[{"requisito":"...","situacao":"Cumprido|Não Cumprido","base_legal":"...","detalhe":"fato objetivo","consequencia":"...","como_corrigir":"...","documentos":[{"tipo":"ctps|contrato_trabalho|ppp|cnis|guia_inss|comprovante|rg|certidao_nascimento|certidao_casamento|laudo|cat|outros","descricao":"documento exato que o cliente deve enviar"}]}],'
+    '"sintese":[{"item":"...","efeito":"..."}],"conclusao":"...","normas":["Lei 8.213/91","IN PRES/INSS 128/2022","..."],'
+    '"reanalise":{"beneficio":"benefício mais provável com os documentos","elegivel":true,"explicacao":"nova análise do cliente em 3 a 5 frases simples, usando as respostas já dadas e SÓ os períodos/itens aproveitáveis dos documentos",'
+    '"aproveitados":["período ou item que pode ser usado"],"nao_aproveitados":["período ou item que não pode ser usado ainda e por quê"]}}')
+CONFERENCE_PROMPT += (" Sempre refaça a análise do cliente no campo 'reanalise': parta das respostas já dadas e substitua o que o cliente declarou pelos dados dos documentos, "
+                      "contando só o que pode ser aproveitado (vínculos e remunerações válidos do CNIS; períodos especiais só com PPP válido). "
+                      "Quando receber trechos atualizados da IN 128 do portal oficial, eles prevalecem sobre o que você lembra.")
+
+IN128_URL = "https://portalin.inss.gov.br/in"
+IN128_KNOWN = {"atualizada_em": "12/08/2026", "ultima_norma": "Instrução Normativa nº 212, de 6 de Agosto de 2026", "verificada_em": "2026-11-27T11:00:00+00:00"}
+_IN128_LOCK = asyncio.Lock()
+
+
+async def _in128_check(force: bool = False) -> dict:
+    """Confere a atualização da IN 128 no portal oficial (no máximo a cada 6 horas) e guarda o texto consolidado.
+    Se o portal não responder, usa a última versão conferida e avisa no resultado."""
+    async with _IN128_LOCK:
+        cache = await db.legal_sources.find_one({"key": "in128"}, {"_id": 0}) or {}
+        last = cache.get("checked_at")
+        if not force and last and (now_utc() - (last if last.tzinfo else last.replace(tzinfo=timezone.utc))) < timedelta(hours=6):
+            return cache
+        import html as _html
+        try:
+            async with httpx.AsyncClient(timeout=45, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 (Aposentei! conferencia IN 128)", "Accept-Language": "pt-BR"}) as hc:
+                r = await hc.get(IN128_URL)
+            r.raise_for_status()
+            t = _html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(script|style).*?</\1>", " ", r.text)))
+            t = re.sub(r"[ \t\r\f\v]+", " ", t)
+            m = re.search(r"Atualizada em\s*(\d{2}/\d{2}/\d{4})\s*-\s*([^\n]{5,140}?\d{4})", t)
+            if not m or "Art. 1" not in t:
+                raise ValueError("conteudo_inesperado")
+            upd = {"key": "in128", "status": "ok", "atualizada_em": m.group(1), "ultima_norma": m.group(2).strip(), "text": t[:3_000_000],
+                   "hash": _hashlib.sha256(t.encode()).hexdigest(), "checked_at": now_utc(), "verified_at": now_utc(), "error": None}
+            if cache.get("hash") and cache["hash"] != upd["hash"]:
+                upd["changed_at"] = now_utc()
+                _notify_admin_bg("IN 128 atualizada no portal do INSS", [f"Atualizada em {upd['atualizada_em']} — {upd['ultima_norma']}", "As novas conferências já usam o texto novo."])
+        except Exception as e:
+            logger.warning("in128 check failed: %s", e)
+            upd = {"key": "in128", "status": "indisponivel", "checked_at": now_utc(), "error": str(e)[:200]}
+            for k in ("atualizada_em", "ultima_norma"):
+                upd[k] = cache.get(k) or IN128_KNOWN[k]
+            upd["verified_at"] = cache.get("verified_at") or datetime.fromisoformat(IN128_KNOWN["verificada_em"])
+        await db.legal_sources.update_one({"key": "in128"}, {"$set": upd}, upsert=True)
+        return {**cache, **upd}
+
+
+_IN128_TERMS = {"cnis": ("CNIS", "indicador", "pendência", "extemporâne", "acerto", "vínculo", "remuneração", "carência", "salário de contribuição"),
+                "ppp": ("PPP", "Perfil Profissiográfico", "agente nocivo", "LTCAT", "EPI", "atividade especial", "tempo especial", "exposição")}
+
+
+def _in128_excerpts(text: str, kinds: list, limit: int = 24000) -> str:
+    """Escolhe os artigos da IN 128 mais ligados ao CNIS/PPP enviados (o texto inteiro é grande demais para a IA)."""
+    if not text:
+        return ""
+    arts = re.split(r"(?=\bArt\. ?\d+[º°]?[-A-Z]*\.? )", text)
+    terms = [w.lower() for k in kinds for w in _IN128_TERMS.get(k, ())]
+    scored = sorted(((sum(a.lower().count(w) for w in terms), i, a.strip()) for i, a in enumerate(arts) if len(a) > 40), reverse=True)
+    out, n = [], 0
+    for sc, i, a in scored:
+        if sc <= 0 or n + len(a) > limit:
+            continue
+        out.append((i, a[:3000]))
+        n += len(a[:3000])
+    return "\n".join(a for _, a in sorted(out))
+
+
+CONTRIB_BENEFITS = {"aposentadoria_idade", "aposentadoria_tempo", "aposentadoria_especial", "aposentadoria_pcd", "aposentadoria_professor", "aposentadoria_invalidez",
+                    "auxilio_doenca", "auxilio_acidente", "salario_maternidade", "pensao_morte", "aposentadoria_rural"}
+
+
+async def _cnis_ppp_requirements(user_id: str) -> dict:
+    """Regra: análise com contribuição ou vínculo de trabalho exige CNIS; com tempo especial, exige também o PPP."""
+    t = await db.triages.find_one({"user_id": user_id}, {"_id": 0}, sort=[("created_at", DESCENDING)]) or {}
+    a, ben = t.get("answers") if isinstance(t.get("answers"), dict) else {}, t.get("recommended_benefit") or ""
+    qa = " ".join(f"{x.get('q')} {x.get('a')}" for x in (t.get("qa") or []) if isinstance(x, dict)).lower()
+    special = bool(a.get("trabalho_perigoso")) or ben == "aposentadoria_especial" or any(w in qa for w in ("insalubr", "periculos", "especial", "ruído", "agente nocivo"))
+    contrib = special or ben in CONTRIB_BENEFITS or bool(a.get("trabalhou_com_carteira")) or int(a.get("anos_contribuicao") or 0) > 0 or any(w in qa for w in ("carteira assinada", "contribu", "carnê", "mei"))
+    have = {d["kind"] async for d in db.documents.find({"user_id": user_id, "kind": {"$in": ["cnis", "ppp"]}, "deleted_at": None}, {"_id": 0, "kind": 1})}
+    return {"need_cnis": contrib, "need_ppp": special, "has_cnis": "cnis" in have, "has_ppp": "ppp" in have,
+            "missing": [k for k, need in (("cnis", contrib), ("ppp", special)) if need and k not in have]}
+
+
+@api.get("/conference/requirements")
+async def conference_requirements(user=Depends(get_user)):
+    r = await _cnis_ppp_requirements(user["user_id"])
+    c = await db.legal_sources.find_one({"key": "in128"}, {"_id": 0, "text": 0, "hash": 0}) or {}
+    r["in128"] = {"atualizada_em": c.get("atualizada_em") or IN128_KNOWN["atualizada_em"], "ultima_norma": c.get("ultima_norma") or IN128_KNOWN["ultima_norma"], "status": c.get("status") or "nao_verificada"}
+    return r
+
+
+@api.post("/admin/in128/check")
+async def admin_in128_check(admin=Depends(require_admin)):
+    c = await _in128_check(force=True)
+    return {k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in c.items() if k not in ("text", "hash")}
 
 
 async def _credit_price() -> float:
@@ -6972,23 +7158,159 @@ async def conference_run(user=Depends(get_user)):
     docs = [d for d in docs if d.get("analysis")]
     if not docs:
         raise HTTPException(status_code=400, detail="sem_cnis_ppp")
+    req = await _cnis_ppp_requirements(user["user_id"])
+    have = {d["kind"] for d in docs}
+    if req["need_cnis"] and "cnis" not in have:
+        raise HTTPException(status_code=400, detail="falta_cnis")
+    if req["need_ppp"] and "ppp" not in have:
+        raise HTTPException(status_code=400, detail="falta_ppp")
+    in128 = await _in128_check()  # verificação de atualização da IN 128 antes de emitir a conferência
     if not await db.users.find_one_and_update({"user_id": user["user_id"], "ai_credits": {"$gte": 1}}, {"$inc": {"ai_credits": -1}}):
         raise HTTPException(status_code=402, detail="sem_creditos")
+    conf_id = f"cf_{uuid.uuid4().hex[:10]}"
+    await db.conferences.insert_one({"conf_id": conf_id, "user_id": user["user_id"], "status": "processando", "result": {"itens": []}, "docs": sorted(have), "created_at": now_utc()})
+    asyncio.create_task(_conference_job(user, conf_id, docs, have, in128))
+    return Response(status_code=202, content=json.dumps({"conf_id": conf_id, "status": "processando"}), media_type="application/json")
+
+
+async def _conference_job(user: dict, conf_id: str, docs: list, have: set, in128: dict):
+    """Roda em segundo plano (a IA leva ~1 min, mais que o limite do gateway). O app consulta /credits até ficar pronto."""
     t = await db.triages.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)]) or {}
     facts = "\n".join([f"Respostas do cliente: {json.dumps(t.get('answers') or [], ensure_ascii=False, default=str)[:3000]}"] +
                       [f"{d['kind'].upper()} ({d.get('filename')}):\n{d['analysis'][:6000]}" for d in docs])
+    exc = _in128_excerpts(in128.get("text") or "", sorted(have))
+    facts += (f"\n\nIN PRES/INSS 128/2022 — versão consolidada atualizada em {in128.get('atualizada_em')} ({in128.get('ultima_norma')})."
+              + (f" Trechos do portal oficial:\n{exc}" if exc else " (texto do portal indisponível agora: use a versão consolidada mais recente que você conhece e cite os artigos)."))
     try:
         out = _parse_json(await _llm_send(CONFERENCE_PROMPT, facts))
         if not out.get("itens"):
             raise ValueError("vazio")
-    except Exception:
+    except Exception as e:
+        logger.error("conference %s failed: %s", conf_id, e)
         await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"ai_credits": 1}})  # devolve o crédito
-        raise HTTPException(status_code=502, detail="ia_indisponivel")
-    conf = {"conf_id": f"cf_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "result": out, "docs": [d["kind"] for d in docs], "created_at": now_utc()}
-    await db.conferences.insert_one(dict(conf))
+        await db.conferences.update_one({"conf_id": conf_id}, {"$set": {"status": "erro", "error": "ia_indisponivel"}})
+        return
+    for it in out.get("itens") or []:  # checklist de correção: só os itens "Não Cumprido" pedem documentos
+        ok = str(it.get("situacao") or "").lower().startswith("cumprido")
+        it["documentos"] = [] if ok else [{"tipo": d.get("tipo") if d.get("tipo") in KIND_LABEL else "outros", "descricao": str(d.get("descricao") or "")[:300], "done": False}
+                                           for d in (it.get("documentos") or []) if isinstance(d, dict)][:5]
+    va = in128.get("verified_at")
+    out["in128"] = {"fonte": IN128_URL, "atualizada_em": in128.get("atualizada_em"), "ultima_norma": in128.get("ultima_norma"),
+                    "status": in128.get("status"), "verificada_em": va.isoformat() if isinstance(va, datetime) else va}
+    conf = {"conf_id": conf_id}
+    ra = out.get("reanalise") if isinstance(out.get("reanalise"), dict) else None
+    if ra and t.get("triage_id"):  # refaz a análise do cliente com o que os documentos permitem usar
+        ai = {**(t.get("ai_result") or {}), "benefit_name": ra.get("beneficio") or (t.get("ai_result") or {}).get("benefit_name"),
+              "elegivel": ra.get("elegivel") is not False, "explicacao": ra.get("explicacao") or "", "revised_by_docs": True, "revised_conf_id": conf["conf_id"], "revised_at": now_utc()}
+        await db.triages.update_one({"triage_id": t["triage_id"]}, {"$set": {"ai_result": ai}})
+        await _notify(user["user_id"], "Sua análise foi refeita", "Refizemos a sua análise com o CNIS/PPP enviado, usando só o que pode ser aproveitado. Veja em Conferência por IA.", "info")
+    await db.conferences.update_one({"conf_id": conf_id}, {"$set": {"status": "pronto", "result": out, "done_at": now_utc()}})
     await db.credit_ledger.insert_one({"entry_id": f"cl_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "kind": "CONSUMO_CONFERENCIA", "qty": -1, "status": "debitado",
-                                       "ref": conf["conf_id"], "created_at": now_utc()})
-    return {**conf, "created_at": conf["created_at"].isoformat()}
+                                       "ref": conf_id, "created_at": now_utc()})
+    await _notify(user["user_id"], "Conferência pronta", "A conferência do seu CNIS/PPP está pronta. Veja em Conferência por IA.", "info")
+
+
+class ConfDocIn(BaseModel):
+    item: int = Field(ge=0, le=60)
+    doc: int = Field(ge=0, le=10)
+    doc_id: str
+
+
+@api.post("/conference/{conf_id}/docs")
+async def conference_doc_sent(conf_id: str, body: ConfDocIn, user=Depends(get_user)):
+    """Checklist de correção: liga o documento enviado à tarefa, marca como feita e avisa a equipe."""
+    c = await db.conferences.find_one({"conf_id": conf_id, "user_id": user["user_id"]}, {"_id": 0})
+    d = await db.documents.find_one({"doc_id": body.doc_id, "user_id": user["user_id"]}, {"_id": 0, "filename": 1})
+    try:
+        it = c["result"]["itens"][body.item]
+        task = it["documentos"][body.doc]
+    except (TypeError, KeyError, IndexError):
+        raise HTTPException(status_code=404, detail="not_found")
+    if not d:
+        raise HTTPException(status_code=404, detail="documento_nao_encontrado")
+    key = f"result.itens.{body.item}.documentos.{body.doc}"
+    await db.conferences.update_one({"conf_id": conf_id}, {"$set": {f"{key}.done": True, f"{key}.doc_id": body.doc_id, f"{key}.sent_at": now_utc()}})
+    who = f"{user.get('name') or 'Cliente'} ({user.get('email') or '-'})"
+    label = task.get("descricao") or KIND_LABEL.get(task.get("tipo"), "documento")
+    _notify_admin_bg("Documento enviado no checklist de correção", [f"Cliente: {who}", f"Pendência: {it.get('requisito') or '-'}", f"Documento: {label} ({d.get('filename')})"])
+    async for a in db.users.find({"role": "admin"}, {"_id": 0, "user_id": 1}):
+        await _notify(a["user_id"], "Checklist de correção", f"{who} enviou: {label}.", "tarefa")
+    c = await db.conferences.find_one({"conf_id": conf_id}, {"_id": 0})
+    return {**c, "created_at": c["created_at"].isoformat()}
+
+
+def _conference_pdf(user: dict, c: dict) -> bytes:
+    from io import BytesIO
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib import colors as rlc
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image as RLImage
+    buf = BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=48, rightMargin=48, topMargin=44, bottomMargin=54, title="Conferência do CNIS/PPP — Aposentei!")
+    ss = getSampleStyleSheet()
+    body = ParagraphStyle("b", parent=ss["Normal"], fontSize=10.5, leading=15)
+    small = ParagraphStyle("s", parent=body, fontSize=9, leading=12.5, textColor=rlc.HexColor("#4A5260"))
+    h2 = ParagraphStyle("h2", parent=body, fontSize=13, leading=18, spaceBefore=8, spaceAfter=4, fontName="Helvetica-Bold")
+    r = c.get("result") or {}
+    head = Table([[RLImage(_io_bytes(LOGO_PNG), width=44, height=44), Paragraph("<font size=18><b>Aposent<font color='#1F5FD6'>ei!</font></b></font>", body)]], colWidths=[56, 440])
+    head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    when = c["created_at"].astimezone(TZ).strftime("%d/%m/%Y %H:%M") if isinstance(c.get("created_at"), datetime) else ""
+    story = [head, Spacer(1, 10), Paragraph("<b>CONFERÊNCIA DO CNIS / PPP</b>", ParagraphStyle("t", parent=ss["Title"], fontSize=15)),
+             Paragraph(f"Cliente: {_esc(user.get('name') or '-')} — CPF {_fmt_cpf(user.get('cpf'))}<br/>Benefício: {_esc(r.get('beneficio') or '-')}<br/>"
+                       f"Documentos conferidos: {_esc(', '.join(x.upper() for x in c.get('docs') or []))} · Gerado em {when}", body), Spacer(1, 8),
+             Paragraph("Itens conferidos", h2)]
+    for i, it in enumerate(r.get("itens") or [], 1):
+        ok = str(it.get("situacao") or "").lower().startswith("cumprido")
+        cell = [Paragraph(f"<b>{i}. {_esc(it.get('requisito') or '')}</b> — <font color='{'#1E7A3C' if ok else '#B3261E'}'><b>{'Cumprido' if ok else 'Não Cumprido'}</b></font>", body)]
+        for lab, k in (("", "detalhe"), ("Base legal: ", "base_legal")):
+            if it.get(k):
+                cell.append(Paragraph(f"{lab}{_esc(it[k])}", small))
+        if not ok:
+            for lab, k in (("Pode resultar em: ", "consequencia"), ("Como corrigir: ", "como_corrigir")):
+                if it.get(k):
+                    cell.append(Paragraph(f"<b>{lab}</b>{_esc(it[k])}", body))
+            for dd in it.get("documentos") or []:
+                cell.append(Paragraph(f"{'[x]' if dd.get('done') else '[ ]'} Enviar: {_esc(dd.get('descricao') or KIND_LABEL.get(dd.get('tipo'), ''))}{' (enviado)' if dd.get('done') else ''}", small))
+        t = Table([[cell]], colWidths=[496])
+        t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.6, rlc.HexColor("#C9D1DC")), ("BACKGROUND", (0, 0), (-1, -1), rlc.HexColor("#FFFFFF" if ok else "#FFF6F5")),
+                               ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+        story += [t, Spacer(1, 5)]
+    if r.get("sintese"):
+        story.append(Paragraph("Síntese matemática", h2))
+        story += [Paragraph(f"• {_esc(s.get('item') or '')}: <b>{_esc(s.get('efeito') or '')}</b>", body) for s in r["sintese"] if isinstance(s, dict)]
+    if r.get("conclusao"):
+        story += [Paragraph("Conclusão", h2), Paragraph(_esc(r["conclusao"]), body)]
+    ra = r.get("reanalise") if isinstance(r.get("reanalise"), dict) else None
+    if ra:
+        story += [Paragraph("Nova análise com os seus documentos", h2), Paragraph(f"<b>{_esc(ra.get('beneficio') or '')}</b> — {_esc(ra.get('explicacao') or '')}", body)]
+        for lab, k in (("Pode ser usado", "aproveitados"), ("Ainda não pode ser usado", "nao_aproveitados")):
+            if ra.get(k):
+                story.append(Paragraph(f"<b>{lab}:</b> " + _esc("; ".join(map(str, ra[k]))), small))
+    if r.get("normas"):
+        story += [Spacer(1, 6), Paragraph("Base normativa: " + _esc(" · ".join(map(str, r["normas"]))), small)]
+    if r.get("in128"):
+        i1 = r["in128"]
+        story.append(Paragraph(f"IN PRES/INSS 128/2022 conferida em {IN128_URL}: atualizada em {_esc(i1.get('atualizada_em') or '-')} ({_esc(i1.get('ultima_norma') or '-')})"
+                               + ("" if i1.get("status") == "ok" else " — portal indisponível no momento; usada a última versão conferida."), small))
+
+    def _foot(cv, _d):
+        cv.saveState(); cv.setFont("Helvetica", 7.5); cv.setFillGray(0.35)
+        cv.drawCentredString(A4[0] / 2, 32, "Estimativas matemáticas geradas por software (Aposentei!) com base na Lei 8.213/91 e na IN PRES/INSS 128/2022.")
+        cv.drawCentredString(A4[0] / 2, 22, "Não são parecer jurídico e não substituem advogado.")
+        cv.restoreState()
+    doc.build(story, onFirstPage=_foot, onLaterPages=_foot)
+    return buf.getvalue()
+
+
+@api.get("/conference/{conf_id}/pdf")
+async def conference_pdf(conf_id: str, user=Depends(get_user)):
+    c = await db.conferences.find_one({"conf_id": conf_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not c:
+        raise HTTPException(status_code=404, detail="not_found")
+    if c["created_at"].tzinfo is None:
+        c["created_at"] = c["created_at"].replace(tzinfo=timezone.utc)
+    pdf = await run_in_threadpool(_conference_pdf, user, c)
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="conferencia_{conf_id}.pdf"'})
 
 
 @api.delete("/admin/clients/{user_id}")
@@ -7981,10 +8303,13 @@ async def laudo_offer(user=Depends(get_user)):
     """Oferta para quem precisa de laudo: primeiro os médicos cadastrados; sem médicos, os parceiros indicados."""
     await _laudo_expire_once(user["user_id"])
     ok_users = {u["user_id"] async for u in db.users.find({"role": "doctor", "telemed_term_at": {"$ne": None}}, {"_id": 0, "user_id": 1})}
-    doctors = [_doctor_public(d) async for d in db.doctors.find({"active": True}, {"_id": 0}).sort("name", ASCENDING) if d.get("user_id") in ok_users]
+    doctors = [{**_doctor_public(d), "price": await _pro_price("doctor", d)} async for d in db.doctors.find({"active": True}, {"_id": 0}).sort("name", ASCENDING) if d.get("user_id") in ok_users]
+    for d in doctors:
+        d["options"] = await _laudo_options(d["price"])
     has_laudo = bool(await db.documents.find_one({"user_id": user["user_id"], "kind": {"$in": ["laudo", "atestado"]}}, {"_id": 1}))
     orders = await db.laudo_orders.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(10)
-    return {"doctors": doctors, "price": LAUDO_PRICE, "options": await _laudo_options(), "partners": [] if doctors else LAUDO_PARTNERS, "disclaimer": LAUDO_DISCLAIMER,
+    base = min([d["price"] for d in doctors] or [await _pro_price("doctor", None)])
+    return {"doctors": doctors, "price": base, "options": await _laudo_options(base), "partners": [] if doctors else LAUDO_PARTNERS, "disclaimer": LAUDO_DISCLAIMER,
             "partner_disclaimer": PARTNER_DISCLAIMER, "doctor_disclaimer": DOCTOR_DISCLAIMER, "has_laudo": has_laudo, "orders": [_laudo_out(o) for o in orders]}
 
 
@@ -7993,10 +8318,10 @@ class LaudoOrderIn(BaseModel):
     installments: int = 1
 
 
-async def _laudo_options() -> list:
-    """Consulta médica R$ 250: à vista (PIX ou cartão) ou cartão em até 5x com a taxa do parcelamento paga pelo cliente."""
+async def _laudo_options(value: float) -> list:
+    """Consulta médica pelo valor do médico: à vista (PIX ou cartão) ou cartão em até 5x com a taxa do parcelamento paga pelo cliente."""
     cfg = await _get_config()
-    return _card_options(LAUDO_PRICE, {**cfg, "card_discount_pct": 0, "card_max_installments": LAUDO_MAX_INSTALLMENTS})
+    return _card_options(value, {**cfg, "card_discount_pct": 0, "card_max_installments": LAUDO_MAX_INSTALLMENTS})
 
 
 @api.post("/laudo/orders")
@@ -8010,7 +8335,8 @@ async def laudo_order_create(body: LaudoOrderIn, user=Depends(get_user)):
     u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
     if not u.get("cpf"):
         raise HTTPException(status_code=400, detail="cpf_obrigatorio")
-    opt = next((o for o in await _laudo_options() if o["n"] == body.installments), None)
+    price = await _pro_price("doctor", d)
+    opt = next((o for o in await _laudo_options(price) if o["n"] == body.installments), None)
     if not opt:
         raise HTTPException(status_code=400, detail="parcelas_invalidas")
     cust = await _asaas_customer(u)
@@ -8018,12 +8344,12 @@ async def laudo_order_create(body: LaudoOrderIn, user=Depends(get_user)):
     desc = f"Aposentei! — Consulta médica com profissional parceiro ({d['name']})"
     if opt["n"] > 1:
         p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "CREDIT_CARD", "installmentCount": opt["n"], "totalValue": opt["total"], "dueDate": due,
-                                               "description": f"{desc} — cartão em {opt['n']}x de {_brl(opt['installment'])} (taxa do parcelamento incluída)", "externalReference": user["user_id"]})
+                                               "description": f"{desc} — cartão em {opt['n']}x de {_brl(opt['installment'])} (taxa do parcelamento incluída)", "externalReference": user["user_id"], **_pro_split(d)})
     else:
-        p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "UNDEFINED", "value": LAUDO_PRICE, "dueDate": due, "description": desc, "externalReference": user["user_id"]})
+        p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "UNDEFINED", "value": price, "dueDate": due, "description": desc, "externalReference": user["user_id"], **_pro_split(d)})
     order = {"order_id": f"ld_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "client_name": u.get("name"), "doctor_id": d["doctor_id"], "doctor_name": d["name"],
-             "price": LAUDO_PRICE, "installments": opt["n"], "total_charged": opt["total"], "asaas_installment_id": p.get("installment"),
-             "doctor_fee": float(d.get("fee") or 0), "asaas_payment_id": p["id"], "invoice_url": p.get("invoiceUrl"),
+             "price": price, "installments": opt["n"], "total_charged": opt["total"], "asaas_installment_id": p.get("installment"), "direct": bool(_pro_split(d)),
+             "doctor_fee": price, "asaas_payment_id": p["id"], "invoice_url": p.get("invoiceUrl"),
              "status": "aguardando_pagamento", "scheduled_at": None, "created_at": now_utc()}
     await db.laudo_orders.insert_one(dict(order))
     _notify_admin_bg("Novo pedido de consulta médica", [f"Cliente: {order.get('client_name') or user.get('name') or '-'} ({user.get('email') or '-'})",
@@ -8531,6 +8857,8 @@ async def admin_pay_doctor(order_id: str, admin=Depends(require_admin)):
         raise HTTPException(status_code=404, detail="not_found")
     if o["status"] != "laudo_enviado":
         raise HTTPException(status_code=409, detail="laudo_nao_enviado" if o["status"] != "medico_pago" else "ja_pago")
+    if o.get("direct"):
+        raise HTTPException(status_code=409, detail="pago_direto")  # o cliente já pagou direto na conta do médico
     d = await db.doctors.find_one({"doctor_id": o["doctor_id"]}, {"_id": 0})
     if not d or not d.get("pix_key"):
         raise HTTPException(status_code=400, detail="medico_sem_pix")
@@ -9224,19 +9552,20 @@ async def doctor_finance(user=Depends(require_doctor)):
     u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "doctor_id": 1})
     did = (u or {}).get("doctor_id")
     rows = await db.laudo_orders.find({"doctor_id": did, "status": {"$in": list(MED_ACTIVE) + list(MED_CLOSED)}},
-                                      {"_id": 0, "order_id": 1, "client_name": 1, "status": 1, "doctor_fee": 1, "done_at": 1, "doctor_paid_at": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(1000)
+                                      {"_id": 0, "order_id": 1, "client_name": 1, "status": 1, "doctor_fee": 1, "done_at": 1, "doctor_paid_at": 1, "created_at": 1, "direct": 1, "paid_at": 1}).sort("created_at", DESCENDING).to_list(1000)
     tot = {"recebido": 0.0, "a_receber": 0.0, "em_andamento": 0.0}
     items = []
     for o in rows:
         fee = float(o.get("doctor_fee") or 0)
-        k = "recebido" if o["status"] == "medico_pago" else "a_receber" if o["status"] == "laudo_enviado" else "em_andamento"
+        k = "recebido" if o["status"] == "medico_pago" or o.get("direct") else "a_receber" if o["status"] == "laudo_enviado" else "em_andamento"
         tot[k] = round(tot[k] + fee, 2)
         first = (o.get("client_name") or "Paciente").split(" ")[0]
         items.append({"order_id": o["order_id"], "patient": first, "fee": fee, "group": k,
                       "date": (o.get("doctor_paid_at") or o.get("done_at") or o.get("created_at")).isoformat() if (o.get("doctor_paid_at") or o.get("done_at") or o.get("created_at")) else None})
-    d = await db.doctors.find_one({"doctor_id": did}, {"_id": 0, "pix_key": 1, "pix_key_type": 1, "fee": 1})
+    d = await db.doctors.find_one({"doctor_id": did}, {"_id": 0, "pix_key": 1, "pix_key_type": 1, "fee": 1, "price": 1, "asaas_wallet_id": 1})
     return {"totals": tot, "items": items, "pix_key": (d or {}).get("pix_key"), "pix_key_type": (d or {}).get("pix_key_type"), "fee": (d or {}).get("fee"),
-            "note": "O pagamento é feito por PIX pela equipe depois que o laudo assinado é entregue ao paciente."}
+            "price": await _pro_price("doctor", d), "min_price": float((await _get_config()).get("min_price_doctor") or 250), "asaas_wallet_id": (d or {}).get("asaas_wallet_id") or "",
+            "note": "O paciente paga a consulta pelo app direto na sua conta Asaas (pagamento direto). Sem a carteira Asaas cadastrada, a equipe repassa o valor todo por PIX depois do laudo assinado."}
 
 
 # ---------------------------------------------------------------- Firebase/Google Analytics do app de celular (Measurement Protocol)
@@ -9301,17 +9630,16 @@ async def firebase_js():
 
 
 # ---------------------------------------------------------------- Plano jurídico: chat com advogado, reuniões pagas, acesso do advogado
-LEGAL_MEETING_PRICE = 150.0
 LEGAL_TERMS = (
     "Termo de ciência do atendimento jurídico (Estatuto da Advocacia — Lei nº 8.906/1994, Código de Ética e Disciplina da OAB, "
     "Provimento nº 205/2021 do Conselho Federal da OAB e normas da Seccional do Pará — OAB/PA). "
     "1) O atendimento é feito por advogado(a) inscrito(a) na OAB, que atua com independência técnica e responde pelos atos profissionais. "
     "2) O contato com o advogado é por mensagens de texto e áudio no app, de forma permanente enquanto o Plano Jurídico estiver ativo. Meus áudios chegam transcritos. "
     "O atendimento por chat está de acordo com o Provimento nº 205/2021 do Conselho Federal da OAB. "
-    "3) Reuniões por vídeo pedidas por mim são cobradas à parte (R$ 150,00 cada, por PIX ou cartão à vista, ou no cartão em até 3 vezes com a taxa do parcelamento por minha conta, cobrada pelo Asaas) e só podem ser agendadas depois do pagamento. "
+    "3) Reuniões por vídeo pedidas por mim são cobradas pelo valor definido pelo(a) advogado(a), pagas pelo app direto na conta dele(a) (PIX ou cartão à vista, ou no cartão em até 3 vezes com a taxa do parcelamento por minha conta, cobrada pelo Asaas) e só podem ser agendadas depois do pagamento. "
     "Se o advogado julgar necessário, ele pode pedir uma reunião virtual gratuita, agendada comigo. "
     "4) A advocacia é atividade de meio: não há garantia de resultado, de concessão do benefício nem de prazos do órgão previdenciário ou da Justiça. "
-    "5) Os honorários são os do contrato do plano (parcelas e percentual sobre os atrasados), sem outras cobranças escondidas. "
+    "5) Os honorários são combinados diretamente entre mim e o(a) advogado(a). A plataforma Aposentei! é só a tecnologia: não vende planos, não recebe percentual sobre atrasados e não participa dos honorários. "
     "6) Tudo o que eu disser e enviar fica sob sigilo profissional e é tratado conforme a LGPD, só para o meu caso. A equipe Aposentei! acompanha o atendimento para apoio administrativo. "
     "7) Posso encerrar o plano conforme o contrato, e o advogado pode renunciar ao caso, com aviso prévio, como prevê o Código de Ética da OAB."
 )
@@ -9324,7 +9652,47 @@ async def require_lawyer(user=Depends(get_user)) -> dict:
 
 
 async def _legal_active(user_id: str) -> bool:
-    return bool(await db.adhesions.find_one({"user_id": user_id, "with_lawyer": True, "rescinded_at": None}, {"_id": 1}))
+    """Atendimento jurídico ativo = o cliente tem advogado que aceitou o contato (diretório/mural), ou um plano jurídico antigo ainda aberto."""
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "responsible_lawyer_id": 1})
+    if (u or {}).get("responsible_lawyer_id"):
+        return True
+    return bool(await db.adhesions.find_one({"user_id": user_id, "with_lawyer": True, "rescinded_at": None, "closed_at": None}, {"_id": 1}))
+
+
+def _pro_uf(rec: Optional[dict]) -> str:
+    """UF de inscrição (campo uf ou extraída de 'OAB/RJ 123')."""
+    uf = ((rec or {}).get("uf") or "").upper()
+    if not uf:
+        m = re.search(r"\b([A-Z]{2})\b", ((rec or {}).get("oab") or (rec or {}).get("crm") or "").upper().replace("OAB", ""))
+        uf = m.group(1) if m else ""
+    return uf
+
+
+async def _pro_min(kind: str, rec: Optional[dict]) -> float:
+    """Advogado: piso da Tabela de Honorários da Seccional OAB da UF de inscrição (tabela editável pela equipe). Médico: mínimo da plataforma."""
+    cfg = await _get_config()
+    mn = float(cfg.get(f"min_price_{kind}") or (150 if kind == "lawyer" else 250))
+    if kind == "lawyer":
+        floor = (cfg.get("oab_floor_by_uf") or {}).get(_pro_uf(rec))
+        if floor:
+            mn = float(floor)
+    return mn
+
+
+async def _pro_price(kind: str, rec: Optional[dict]) -> float:
+    """Valor definido pelo próprio profissional, nunca abaixo do piso (OAB/UF) ou do mínimo da plataforma."""
+    return round(max(await _pro_min(kind, rec), float((rec or {}).get("price") or 0)), 2)
+
+
+def _pro_split(rec: Optional[dict], value: Optional[float] = None, uc: float = 0) -> dict:
+    """Pagamento direto: com carteira Asaas, o profissional recebe o valor menos o saldo de UCs do atendimento (split fixo).
+    Sem carteira, o pagamento entra na conta do app e a equipe repassa o residual (já abatido)."""
+    w = ((rec or {}).get("asaas_wallet_id") or "").strip()
+    if not w:
+        return {}
+    if value and uc:
+        return {"split": [{"walletId": w, "fixedValue": round(max(0.0, value - uc), 2)}]}
+    return {"split": [{"walletId": w, "percentualValue": 100}]}
 
 
 async def _legal_lawyer_for(user_id: str) -> Optional[dict]:
@@ -9373,6 +9741,8 @@ class LegalAssignIn(BaseModel):
 
 @api.post("/admin/clients/{user_id}/legal-lawyer")
 async def admin_legal_assign(user_id: str, body: LegalAssignIn, admin=Depends(require_admin)):
+    """Dossiê v6: a equipe não designa mais advogado. O cliente escolhe no diretório ou no mural."""
+    raise HTTPException(status_code=410, detail="designacao_encerrada")
     lw = await db.lawyers.find_one({"lawyer_id": body.lawyer_id}, {"_id": 0})
     if not lw:
         raise HTTPException(status_code=404, detail="lawyer_not_found")
@@ -9456,7 +9826,7 @@ async def legal_chat_get(key: str, user=Depends(get_user)):
             "doc_requests": [{"req_id": r["req_id"], "doc": r["doc"]} for r in await db.legal_doc_requests.find({"user_id": c["user_id"], "status": "pendente"}, {"_id": 0, "req_id": 1, "doc": 1}).to_list(20)] if role == "paciente" else [],
             "can_send": bool(lw) and active and role in ("paciente", "medico") and (consent or role == "medico"), "awaiting_lawyer": active and not lw,
             "order": {"order_id": c["user_id"], "client_name": c.get("name"), "doctor_name": (lw or {}).get("name"), "status": "ativo" if active else "inativo"},
-            "lawyer": {k: (lw or {}).get(k) for k in ("name", "oab", "photo_url")}, "meetings": meets, "meeting_price": LEGAL_MEETING_PRICE,
+            "lawyer": {k: (lw or {}).get(k) for k in ("name", "oab", "photo_url")}, "meetings": meets, "meeting_price": await _pro_price("lawyer", lw),
             "messages": [_msg_out(m) for m in msgs]}
 
 
@@ -9768,15 +10138,16 @@ class LegalMeetIn(BaseModel):
     installments: int = 1
 
 
-async def _legal_meet_options() -> list:
-    """À vista R$ 150 (PIX ou cartão); cartão em 2x ou 3x com a taxa do parcelamento paga pelo cliente."""
+async def _legal_meet_options(value: float) -> list:
+    """À vista (PIX ou cartão) pelo valor do advogado; cartão em 2x ou 3x com a taxa do parcelamento paga pelo cliente."""
     cfg = await _get_config()
-    return _card_options(LEGAL_MEETING_PRICE, {**cfg, "card_discount_pct": 0, "card_max_installments": 3})
+    return _card_options(value, {**cfg, "card_discount_pct": 0, "card_max_installments": 3})
 
 
 @api.get("/legal-meetings/options")
 async def legal_meeting_options(user=Depends(get_user)):
-    return {"value": LEGAL_MEETING_PRICE, "options": await _legal_meet_options()}
+    value = await _pro_price("lawyer", await _legal_lawyer_for(user["user_id"]))
+    return {"value": value, "options": await _legal_meet_options(value)}
 
 
 @api.post("/legal-meetings")
@@ -9790,7 +10161,8 @@ async def legal_meeting_buy(body: LegalMeetIn, user=Depends(get_user)):
     if not lw:
         raise HTTPException(status_code=409, detail="sem_advogado")
     n = body.installments if body.method != "pix_cartao" else 1
-    opt = next((o for o in await _legal_meet_options() if o["n"] == n), None)
+    price = await _pro_price("lawyer", lw)
+    opt = next((o for o in await _legal_meet_options(price) if o["n"] == n), None)
     if not opt:
         raise HTTPException(status_code=400, detail="parcelas_invalidas")
     u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
@@ -9801,11 +10173,11 @@ async def legal_meeting_buy(body: LegalMeetIn, user=Depends(get_user)):
     desc = f"Aposentei! — Reunião por vídeo com advogado ({(lw or {}).get('name') or 'Plano Jurídico'})"
     if n > 1:
         p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "CREDIT_CARD", "installmentCount": n, "totalValue": opt["total"], "dueDate": due,
-                                               "description": f"{desc} — cartão em {n}x de {_brl(opt['installment'])} (taxa do parcelamento incluída)", "externalReference": user["user_id"]})
+                                               "description": f"{desc} — cartão em {n}x de {_brl(opt['installment'])} (taxa do parcelamento incluída)", "externalReference": user["user_id"], **_pro_split(lw)})
     else:
-        p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "UNDEFINED", "value": LEGAL_MEETING_PRICE, "dueDate": due,
-                                               "description": desc, "externalReference": user["user_id"]})
-    m = {"meeting_id": f"lmt_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "lawyer_id": (lw or {}).get("lawyer_id"), "price": LEGAL_MEETING_PRICE,
+        p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "UNDEFINED", "value": price, "dueDate": due,
+                                               "description": desc, "externalReference": user["user_id"], **_pro_split(lw)})
+    m = {"meeting_id": f"lmt_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "lawyer_id": (lw or {}).get("lawyer_id"), "price": price, "direct": bool(_pro_split(lw)),
          "method": body.method, "installments": n, "total_charged": opt["total"], "asaas_payment_id": p["id"], "asaas_installment_id": p.get("installment"), "invoice_url": p.get("invoiceUrl"),
          "status": "aguardando_pagamento", "free": False, "created_at": now_utc()}
     await db.legal_meetings.insert_one(dict(m))
@@ -9831,18 +10203,21 @@ async def _legal_meeting_mark_paid(p: dict):
     if not m:
         return
     await _notify(m["user_id"], "Reunião paga", "Pagamento confirmado. Agora escolha o dia e o horário da sua reunião por vídeo com o advogado.", "agenda")
-    lw = await db.lawyers.find_one({"lawyer_id": m.get("lawyer_id")}, {"_id": 0, "success_pct": 1})
-    pct = float((lw or {}).get("success_pct") or 0)
-    if pct > 0 and m.get("lawyer_id"):
-        await _payout_add(m["lawyer_id"], "percentual", m["asaas_payment_id"], m["user_id"], LEGAL_MEETING_PRICE, LEGAL_MEETING_PRICE * pct / 100, f"Reunião por vídeo paga — {pct:g}%")
+    if m.get("lawyer_id"):  # pagamento direto: o valor todo é do advogado (sem percentual da plataforma)
+        price = float(m.get("price") or 0)
+        await _payout_add(m["lawyer_id"], "reuniao_direta", m["asaas_payment_id"], m["user_id"], price, price,
+                          "Reunião por vídeo — paga direto na sua conta Asaas" if m.get("direct") else "Reunião por vídeo — a equipe repassa por PIX")
+        if m.get("direct"):
+            await db.lawyer_payouts.update_one({"kind": "reuniao_direta", "ref": m["asaas_payment_id"]}, {"$set": {"status": "pago", "paid_at": now_utc()}})
 
 
 @api.get("/lawyer/clients")
 async def lawyer_clients(user=Depends(require_lawyer)):
     lu = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "lawyer_id": 1})
     lid = (lu or {}).get("lawyer_id")
-    rows = await db.users.find({"responsible_lawyer_id": lid}, {"_id": 0, "user_id": 1, "name": 1, "legal_lawyer_seen_at": 1}).to_list(1000)
+    rows = await db.users.find({"responsible_lawyer_id": lid}, {"_id": 0, "user_id": 1, "name": 1, "legal_lawyer_seen_at": 1, "lawyer_source": 1}).to_list(1000)
     active_ids = set(await db.adhesions.distinct("user_id", {"user_id": {"$in": [r["user_id"] for r in rows]}, "with_lawyer": True, "rescinded_at": None}))
+    active_ids |= {r["user_id"] for r in rows if r.get("lawyer_source") in ("mural", "direto")}  # contratação direta pelo diretório/mural
     out = []
     for r in rows:
         q = {"user_id": r["user_id"], "sender": "paciente"}
@@ -9965,16 +10340,18 @@ async def lawyer_finance(user=Depends(require_lawyer)):
     lu = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "lawyer_id": 1})
     lid = (lu or {}).get("lawyer_id")
     rows = await db.lawyer_payouts.find({"lawyer_id": lid}, {"_id": 0}).sort("created_at", DESCENDING).to_list(1000)
+    rows += [{**r, "label": "Chamada pela agenda (já abatido o custo do sistema)"} for r in await db.pro_payouts.find({"pro_id": lid}, {"_id": 0}).to_list(1000)]
     names = {u["user_id"]: (u.get("name") or "Cliente").split(" ")[0] async for u in db.users.find({"user_id": {"$in": list({r.get("user_id") for r in rows})}}, {"_id": 0, "user_id": 1, "name": 1})}
     tot = {"recebido": 0.0, "a_receber": 0.0}
     items = []
     for r in rows:
         k = "recebido" if r.get("status") == "pago" else "a_receber"
         tot[k] = round(tot[k] + float(r.get("value") or 0), 2)
-        items.append({"id": r.get("payout_id"), "client": names.get(r.get("user_id"), "Cliente"), "label": r.get("label") or r.get("description") or "", "value": float(r.get("value") or 0),
+        items.append({"id": r.get("payout_id"), "client": names.get(r.get("user_id"), r.get("client_name") or "Cliente"), "label": r.get("label") or r.get("description") or "", "value": float(r.get("value") or 0),
                       "group": k, "date": (r.get("paid_at") or r.get("created_at")).isoformat() if (r.get("paid_at") or r.get("created_at")) else None})
-    lw = await db.lawyers.find_one({"lawyer_id": lid}, {"_id": 0, "success_pct": 1, "pix_key": 1, "pix_key_type": 1})
-    return {"totals": tot, "items": items, "pct": (lw or {}).get("success_pct"), "pix_key": (lw or {}).get("pix_key"), "pix_key_type": (lw or {}).get("pix_key_type")}
+    lw = await db.lawyers.find_one({"lawyer_id": lid}, {"_id": 0, "success_pct": 1, "pix_key": 1, "pix_key_type": 1, "price": 1, "asaas_wallet_id": 1})
+    return {"totals": tot, "items": items, "pix_key": (lw or {}).get("pix_key"), "pix_key_type": (lw or {}).get("pix_key_type"),
+            "price": await _pro_price("lawyer", lw), "min_price": await _pro_min("lawyer", lw), "asaas_wallet_id": (lw or {}).get("asaas_wallet_id") or ""}
 
 
 class LawyerAccountIn(BaseModel):
@@ -10133,6 +10510,783 @@ async def _seed_demo():
                                            "body": "Esta conta tem dados de exemplo para conhecer o app. Nenhum pedido real é feito no INSS.", "kind": "info", "read": False, "created_at": now})
 
 
+# ---------------------------------------------------------------- Dossiê v6: diretório de profissionais, mural de contato, valores e pagamento direto
+class ProSettingsIn(BaseModel):
+    price: float = Field(ge=0, le=100_000)
+    asaas_wallet_id: str = Field(default="", max_length=60)
+    fee_mode: Optional[str] = Field(default=None, pattern=r"^(adiantado|resultado)$")  # advogado: cobra adiantado ou só no resultado
+    fee_value: Optional[float] = Field(default=None, ge=0, le=1_000_000)  # R$ (adiantado) ou % dos atrasados (resultado)
+
+
+async def _pro_of(user: dict) -> tuple:
+    """(tipo, coleção, registro) do advogado ou médico logado."""
+    kind = user.get("role")
+    if kind not in ("lawyer", "doctor"):
+        raise HTTPException(status_code=403, detail="profissional_apenas")
+    coll = db.lawyers if kind == "lawyer" else db.doctors
+    rid = user.get(f"{kind}_id") or ((await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, f"{kind}_id": 1})) or {}).get(f"{kind}_id")
+    rec = await coll.find_one({f"{kind}_id": rid}, {"_id": 0}) if rid else None
+    if not rec:
+        raise HTTPException(status_code=404, detail="profissional_nao_encontrado")
+    return kind, coll, rec
+
+
+@api.put("/pro/settings")
+async def pro_settings(body: ProSettingsIn, user=Depends(get_user)):
+    """O próprio profissional define o valor (não pode ficar abaixo do mínimo) e a carteira Asaas que recebe direto do cliente."""
+    kind, coll, rec = await _pro_of(user)
+    mn = await _pro_min(kind, rec)
+    if body.price < mn:
+        raise HTTPException(status_code=400, detail=f"valor_minimo_{int(mn)}")
+    w = body.asaas_wallet_id.strip()
+    if w and not re.fullmatch(r"[0-9a-fA-F-]{20,60}", w):
+        raise HTTPException(status_code=400, detail="carteira_invalida")
+    upd = {"price": round(body.price, 2), "asaas_wallet_id": w}
+    if kind == "lawyer" and body.fee_mode:
+        if not body.fee_value or (body.fee_mode == "resultado" and body.fee_value > 100):
+            raise HTTPException(status_code=400, detail="honorarios_invalidos")
+        upd |= {"fee_mode": body.fee_mode, "fee_value": round(body.fee_value, 2)}
+    await coll.update_one({f"{kind}_id": rec[f"{kind}_id"]}, {"$set": upd})
+    return {"ok": True, **upd}
+
+
+@api.get("/pro/fee-suggestion")
+async def pro_fee_suggestion(user=Depends(get_user)):
+    """Honorários sugeridos: só o próprio advogado vê (nunca vão ao diretório nem ao mural do cliente)."""
+    kind, _, rec = await _pro_of(user)
+    if kind != "lawyer":
+        raise HTTPException(status_code=403, detail="advogado_apenas")
+    cfg = await _get_config()
+    return {"adiantado": float(cfg.get("fee_suggest_adiantado") or 3000), "resultado_pct": float(cfg.get("fee_suggest_resultado_pct") or 30),
+            "nota": "Referência interna (tabelas de honorários da OAB costumam indicar 20% a 30% do proveito econômico em causas previdenciárias). Você define o seu valor; o cliente vê só o que você preencher.",
+            "fee_mode": rec.get("fee_mode"), "fee_value": rec.get("fee_value")}
+
+
+def _wa_url(phone: Optional[str], text: str = "") -> Optional[str]:
+    """Link de WhatsApp (o número não é exibido na tela, só o botão)."""
+    d = re.sub(r"\D", "", phone or "")
+    if len(d) < 10:
+        return None
+    d = d if d.startswith("55") and len(d) >= 12 else "55" + d
+    return f"https://wa.me/{d}" + (f"?text={quote(text)}" if text else "")
+
+
+def _dir_lawyer(l: dict, price: float) -> dict:
+    return {"kind": "lawyer", "id": l["lawyer_id"], "name": l.get("name"), "title": l.get("oab"), "specialty": l.get("specialty"), "bio": l.get("bio") or "",
+            "photo_url": l.get("photo_url"), "price": price, "fee_mode": l.get("fee_mode"), "fee_value": l.get("fee_value")}
+
+
+@api.get("/directory")
+async def directory(user=Depends(get_user)):
+    """Diretório: todos os advogados e médicos aprovados pela equipe (com acesso ativo). O cliente escolhe e contrata direto."""
+    cfg = await _get_config()
+    lawyers = [_dir_lawyer(l, await _pro_price("lawyer", l)) async for l in db.lawyers.find({"user_id": {"$exists": True, "$ne": None}, "active": {"$ne": False}, "approved": {"$ne": False}}, {"_id": 0}).sort("name", ASCENDING)]
+    ok_users = {u["user_id"] async for u in db.users.find({"role": "doctor", "telemed_term_at": {"$ne": None}}, {"_id": 0, "user_id": 1})}
+    doctors = [{"kind": "doctor", "id": d["doctor_id"], "name": d.get("name"), "title": f"CRM {d.get('crm') or ''}".strip(), "specialty": d.get("specialty"),
+                "bio": " · ".join(x for x in (d.get("clinic"), d.get("city")) if x), "photo_url": d.get("photo_url"), "price": await _pro_price("doctor", d)}
+               async for d in db.doctors.find({"active": True, "approved": {"$ne": False}}, {"_id": 0}).sort("name", ASCENDING) if d.get("user_id") in ok_users]
+    posts = await db.mural_posts.find({"user_id": user["user_id"], "status": {"$in": ["aberto", "aceito"]}}, {"_id": 0}).sort("created_at", DESCENDING).to_list(20)
+    return {"lawyers": lawyers, "doctors": doctors, "system_whatsapp_url": _wa_url(cfg.get("system_phone") or cfg.get("support_phone"), "Olá! Vim pelo app Aposentei!."),
+            "min_price": {"lawyer": float(cfg.get("min_price_lawyer") or 150), "doctor": float(cfg.get("min_price_doctor") or 250)},
+            "posts": [{**p, **{k: p[k].isoformat() for k in ("created_at", "accepted_at") if p.get(k)}} for p in posts]}
+
+
+class MuralIn(BaseModel):
+    area: str = Field(pattern=r"^(juridico|medico)$")
+    text: str = Field(min_length=10, max_length=1000)
+    pro_id: Optional[str] = None  # contato direto com um profissional do diretório
+    uf: str = Field(min_length=2, max_length=2)
+    optin_contato: bool = False  # checkbox de opt-in para o profissional (e o chatbot interno da equipe) entrar em contato
+
+
+@api.post("/mural")
+async def mural_post(body: MuralIn, user=Depends(get_user)):
+    """Cliente publica no mural o que precisa (ou pede contato a um profissional do diretório). O profissional aceita e o contato é liberado."""
+    if not await db.consents.find_one({"user_id": user["user_id"], "kind": "usuario_profissional", "version": PRO_TERMS_VERSION}, {"_id": 1}):
+        raise HTTPException(status_code=428, detail="consentimento_obrigatorio")
+    if not body.optin_contato:
+        raise HTTPException(status_code=400, detail="optin_obrigatorio")
+    if await db.mural_posts.find_one({"user_id": user["user_id"], "area": body.area, "status": "aberto"}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="pedido_em_aberto")
+    target = None
+    if body.pro_id:
+        coll = db.lawyers if body.area == "juridico" else db.doctors
+        q = {"lawyer_id": body.pro_id, "user_id": {"$exists": True, "$ne": None}, "active": {"$ne": False}, "approved": {"$ne": False}} if body.area == "juridico" else {"doctor_id": body.pro_id, "active": True, "approved": {"$ne": False}, "user_id": {"$exists": True, "$ne": None}}
+        target = await coll.find_one(q, {"_id": 0})
+        if not target:
+            raise HTTPException(status_code=404, detail="profissional_nao_encontrado")
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "name": 1, "cidade": 1, "uf": 1})
+    p = {"post_id": f"mp_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "area": body.area, "text": " ".join(body.text.split()),
+         "client_first": ((u or {}).get("name") or "Cliente").split(" ")[0], "city": " / ".join(x for x in ((u or {}).get("cidade"), (u or {}).get("uf")) if x),
+         "target_id": body.pro_id, "target_name": (target or {}).get("name"), "status": "aberto", "uf": body.uf.upper(), "optin_contato_admin": True,
+         "status_chatbot": "PENDENTE_CONTATO", "created_at": now_utc()}
+    await db.mural_posts.insert_one(dict(p))
+    if target and target.get("user_id"):
+        msg = f"{p['client_first']} pediu contato com você no Aposentei!. Abra o mural para aceitar."
+        await _notify(target["user_id"], "Novo pedido de contato", msg, "chat")
+        await _push_safe(target["user_id"], "Novo pedido de contato", msg, "/lawyer" if body.area == "juridico" else "/doctor")
+    return {**p, "created_at": p["created_at"].isoformat()}
+
+
+@api.post("/mural/{post_id}/cancel")
+async def mural_cancel(post_id: str, user=Depends(get_user)):
+    r = await db.mural_posts.update_one({"post_id": post_id, "user_id": user["user_id"], "status": "aberto"}, {"$set": {"status": "cancelado", "cancelled_at": now_utc()}})
+    if not r.modified_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
+@api.get("/pro/status")
+async def pro_status(user=Depends(get_user)):
+    kind, _, rec = await _pro_of(user)
+    return {"kind": kind, "em_analise": rec.get("approved") is False and not rec.get("rejected_at"), "recusado": bool(rec.get("rejected_at"))}
+
+
+@api.get("/pro/mural")
+async def pro_mural(user=Depends(get_user)):
+    """Mural do profissional: pedidos abertos da sua área (sem dados de contato até aceitar) e os que ele aceitou."""
+    kind, _, rec = await _pro_of(user)
+    if rec.get("approved") is False:
+        return []  # cadastro em análise pela equipe
+    area, pid = ("juridico" if kind == "lawyer" else "medico"), rec[f"{kind}_id"]
+    q = {"area": area, "$or": [{"status": "aberto", "target_id": {"$in": [None, pid]}}, {"status": "aceito", "pro_id": pid}]}
+    rows = await db.mural_posts.find(q, {"_id": 0}).sort("created_at", DESCENDING).to_list(100)
+    out = []
+    for r in rows:
+        uid = r.pop("user_id", None)
+        if r["status"] == "aceito":  # contato liberado só para quem aceitou
+            u = await db.users.find_one({"user_id": uid}, {"_id": 0, "name": 1, "phone": 1, "whatsapp": 1, "email": 1}) or {}
+            r["contact"] = {"name": u.get("name"), "whatsapp_url": _wa_url(u.get("whatsapp") or u.get("phone"), f"Olá, {(u.get('name') or '').split(' ')[0]}! Aqui é {rec.get('name')}, vi o seu pedido no Aposentei!."), "email": u.get("email")}
+        out.append({**r, **{k: r[k].isoformat() for k in ("created_at", "accepted_at") if r.get(k)}})
+    return out
+
+
+@api.post("/pro/mural/{post_id}/accept")
+async def pro_mural_accept(post_id: str, user=Depends(get_user)):
+    kind, _, rec = await _pro_of(user)
+    if rec.get("approved") is False:
+        raise HTTPException(status_code=403, detail="cadastro_em_analise")
+    area, pid = ("juridico" if kind == "lawyer" else "medico"), rec[f"{kind}_id"]
+    if kind == "lawyer":
+        pre = await db.mural_posts.find_one({"post_id": post_id}, {"_id": 0, "user_id": 1})
+        cu = await db.users.find_one({"user_id": (pre or {}).get("user_id")}, {"_id": 0, "responsible_lawyer_id": 1}) if pre else None
+        if cu and cu.get("responsible_lawyer_id") not in (None, pid):
+            raise HTTPException(status_code=409, detail="cliente_ja_tem_advogado")
+    p = await db.mural_posts.find_one_and_update({"post_id": post_id, "area": area, "status": "aberto", "target_id": {"$in": [None, pid]}},
+                                                 {"$set": {"status": "aceito", "pro_id": pid, "pro_name": rec.get("name"), "pro_fee_mode": rec.get("fee_mode"), "pro_fee_value": rec.get("fee_value"), "accepted_at": now_utc()}})
+    if not p:
+        raise HTTPException(status_code=409, detail="pedido_indisponivel")
+    if kind == "lawyer":
+        r = await db.users.update_one({"user_id": p["user_id"], "responsible_lawyer_id": None},
+                                      {"$set": {"responsible_lawyer_id": pid, "responsible_lawyer_name": rec.get("name"), "responsible_since": now_utc(), "lawyer_source": "mural"}})
+        if r.modified_count:
+            await _legal_assigned(p["user_id"], rec)
+        else:
+            await _notify(p["user_id"], "Advogado aceitou o contato", f"{rec.get('name')} aceitou o seu pedido. Fale com ele(a) em Falar com o meu advogado.", "chat")
+    else:
+        t = f"{rec.get('name')} aceitou o seu pedido. Abra Consulta médica para pagar a consulta direto ao médico e escolher o horário."
+        await _notify(p["user_id"], "Médico aceitou o contato", t, "laudo")
+        await _push_safe(p["user_id"], "Médico aceitou o contato", t, "/laudo")
+    return {"ok": True}
+
+
+@api.post("/admin/plans/close-all")
+async def admin_close_plans(admin=Depends(require_admin)):
+    """Encerra todos os planos pagos à plataforma: cancela as parcelas futuras (e no Asaas) e avisa o cliente. Sem % sobre atrasados."""
+    closed = cancelled = 0
+    async for a in db.adhesions.find({"rescinded_at": None, "closed_at": None}, {"_id": 0, "adhesion_id": 1, "user_id": 1}):
+        await db.adhesions.update_one({"adhesion_id": a["adhesion_id"]}, {"$set": {"closed_at": now_utc(), "closed_by": admin["email"]}})
+        closed += 1
+        b = await db.billings.find_one({"user_id": a["user_id"]}, {"_id": 0, "payments": 1}) or {}
+        for p in b.get("payments", []):
+            if p.get("status") not in ("PENDING", "OVERDUE"):
+                continue
+            if _asaas_on() and not str(p["asaas_payment_id"]).startswith("demo_"):
+                with suppress(Exception):
+                    await _asaas("DELETE", f"/payments/{p['asaas_payment_id']}")
+            await db.billings.update_one({"user_id": a["user_id"], "payments.asaas_payment_id": p["asaas_payment_id"]}, {"$set": {"payments.$.status": "CANCELADA", "payments.$.cancelled_reason": "plano_encerrado"}})
+            cancelled += 1
+        await _notify(a["user_id"], "Seu plano foi encerrado", "A Aposentei! não vende mais planos nem cobra percentual dos atrasados. As parcelas futuras foram canceladas. "
+                      "Você continua usando o app, e pode contratar advogado ou médico direto pelo diretório de profissionais.", "billing")
+    await db.audit_log.insert_one({"action": "plans.close_all", "by": admin["user_id"], "closed": closed, "cancelled": cancelled, "at": now_utc()})
+    return {"closed": closed, "cancelled_payments": cancelled}
+
+
+class ProSignupIn(BaseModel):
+    kind: str = Field(pattern=r"^(lawyer|doctor)$")
+    name: str = Field(min_length=5, max_length=120)
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=100)
+    phone: str
+    registro: str = Field(min_length=3, max_length=30)  # OAB ou CRM
+    uf: str = Field(min_length=2, max_length=2)
+    specialty: str = Field(default="", max_length=200)
+    city: str = Field(default="", max_length=80)
+    bio: str = Field(default="", max_length=600)
+    accept_terms: bool = False
+
+
+@api.post("/auth/signup-pro", response_model=AuthOut)
+async def signup_pro(body: ProSignupIn, req: Request):
+    """Cadastro do advogado ou médico: entra no sistema na hora, mas só aparece no diretório e no mural depois da aprovação da equipe."""
+    if not body.accept_terms:
+        raise HTTPException(status_code=400, detail="aceite_termos_obrigatorio")
+    phone = _clean_phone(body.phone)
+    if not phone:
+        raise HTTPException(status_code=400, detail="telefone_invalido")
+    email = body.email.lower()
+    if await db.users.find_one({"email": email}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="email_already_exists")
+    ip = (req.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (req.client.host if req.client else None)
+    uf, reg = body.uf.upper(), body.registro.strip()
+    uid, at = f"user_{uuid.uuid4().hex[:12]}", now_utc()
+    rid = f"{'lw' if body.kind == 'lawyer' else 'dr'}_{uuid.uuid4().hex[:10]}"
+    common = {"name": " ".join(body.name.split()), "email": email, "user_id": uid, "phone": phone, "city": body.city.strip(), "specialty": body.specialty.strip(),
+              "bio": body.bio.strip(), "approved": False, "signup_self": True, "created_at": at, "pro_terms_version": PRO_TERMS_VERSION, "pro_terms_at": at, "pro_terms_ip": ip}
+    if body.kind == "lawyer":
+        await db.lawyers.insert_one({**common, "lawyer_id": rid, "oab": f"OAB/{uf} {reg}", "rating": 5.0, "reviews_count": 0, "price_consultation": 0.0, "active": True,
+                                     "photo_url": "https://images.unsplash.com/photo-1589829545856-d10d557cf95f?w=400"})
+    else:
+        await db.doctors.insert_one({**common, "doctor_id": rid, "crm": f"CRM/{uf} {reg}", "active": True, "clinic": "", "address": ""})
+    await db.users.insert_one({"user_id": uid, "email": email, "name": common["name"], "phone": phone, "whatsapp": phone, "role": body.kind, f"{body.kind}_id": rid,
+                               "provider": "email", "password_hash": hash_password(body.password), "created_at": at, "private_app_ack_at": at, "terms_ack_at": at,
+                               "terms_accepted_at": at, "terms_version": TERMS_VERSION, "terms_ip": ip})
+    await db.consents.insert_one({"user_id": uid, "kind": f"{body.kind}_app", "version": PRO_TERMS_VERSION, "text_hash": _hashlib.sha256(PRO_TERMS[body.kind].encode()).hexdigest(), "ip": ip, "at": at})
+    if body.kind == "doctor":
+        asyncio.create_task(_verify_crm(rid))
+    _notify_admin_bg("Novo cadastro de profissional para aprovar", [f"{'Advogado' if body.kind == 'lawyer' else 'Médico'}: {common['name']} ({email})", f"Registro: {reg} / {uf}", "Aprove no painel: aba Créditos > Profissionais para aprovar."])
+    async for a in db.users.find({"role": "admin"}, {"_id": 0, "user_id": 1}):
+        await _notify(a["user_id"], "Profissional para aprovar", f"{common['name']} se cadastrou como {'advogado' if body.kind == 'lawyer' else 'médico'}.", "tarefa")
+    u = await db.users.find_one({"user_id": uid}, {"_id": 0, "password_hash": 0})
+    return {"session_token": make_jwt(uid), "user": UserOut(**u)}
+
+
+@api.get("/admin/pros/pending")
+async def admin_pros_pending(admin=Depends(require_admin)):
+    out = []
+    for kind, coll in (("lawyer", db.lawyers), ("doctor", db.doctors)):
+        async for r in coll.find({"approved": False, "rejected_at": None}, {"_id": 0}).sort("created_at", DESCENDING):
+            out.append({"kind": kind, "id": r[f"{kind}_id"], "name": r.get("name"), "email": r.get("email"), "phone": r.get("phone"), "registro": r.get("oab") or r.get("crm"),
+                        "specialty": r.get("specialty"), "city": r.get("city"), "crm_check": r.get("crm_check"), "created_at": r["created_at"].isoformat() if r.get("created_at") else None})
+    return out
+
+
+@api.post("/admin/pros/{kind}/{rid}/{action}")
+async def admin_pro_decide(kind: str, rid: str, action: str, admin=Depends(require_admin)):
+    coll = {"lawyer": db.lawyers, "doctor": db.doctors}.get(kind)
+    if coll is None or action not in ("aprovar", "recusar"):
+        raise HTTPException(status_code=400, detail="invalido")
+    r = await coll.find_one_and_update({f"{kind}_id": rid, "approved": False, "rejected_at": None},
+                                       {"$set": {"approved": action == "aprovar", "active": action == "aprovar", "reviewed_by": admin["email"], "reviewed_at": now_utc(),
+                                                 **({"rejected_at": now_utc()} if action == "recusar" else {})}})
+    if not r:
+        raise HTTPException(status_code=404, detail="not_found")
+    t = ("Seu cadastro foi aprovado. Aceite o termo de telemedicina no seu portal para aparecer no diretório e no mural." if kind == "doctor" else
+         "Seu cadastro foi aprovado. Você já aparece no diretório e no mural.") if action == "aprovar" else "Seu cadastro não foi aprovado. Fale com a equipe pelo suporte do app."
+    await _notify(r["user_id"], "Cadastro analisado", t, "info")
+    return {"ok": True}
+
+
+CONSENT_PHOTO_PROMPT = ('Esta é uma foto de identificação (selfie) para assinatura eletrônica. Responda SÓ JSON: {"ok":true|false,"motivo":"..."}. '
+                        'ok=true só se houver UM rosto humano real, de frente, nítido, bem iluminado, sem óculos escuros e sem cobrir o rosto. Em motivo, diga em 1 frase simples o que melhorar.')
+
+
+@api.get("/consent/pro")
+async def consent_status(user=Depends(get_user)):
+    c = await db.consents.find_one({"user_id": user["user_id"], "kind": "usuario_profissional", "version": PRO_TERMS_VERSION}, {"_id": 0, "at": 1})
+    return {"accepted": bool(c), "text": CONSENT_TEXT, "version": PRO_TERMS_VERSION}
+
+
+@api.post("/consent/pro")
+async def consent_accept(req: Request, photo: UploadFile = File(...), user=Depends(get_user)):
+    """Consentimento usuário–profissional: aceite + foto de identificação conferida pela IA (qualidade), com data, hora e IP."""
+    data = await photo.read()
+    if not data or len(data) > 12_000_000:
+        raise HTTPException(status_code=400, detail="foto_invalida")
+    ct = photo.content_type or "image/jpeg"
+    try:
+        chk = _parse_json(await _analyze_image_gemini(data, ct, CONSENT_PHOTO_PROMPT))
+    except Exception:
+        raise HTTPException(status_code=502, detail="ia_indisponivel")
+    if not chk.get("ok"):
+        raise HTTPException(status_code=422, detail=str(chk.get("motivo") or "Tire outra foto, de frente e com boa luz.")[:200])
+    path = f"{APP_NAME}/consents/{user['user_id']}/{uuid.uuid4().hex[:10]}.jpg"
+    try:
+        await run_in_threadpool(_put_object_sync, path, data, ct)
+    except Exception:
+        try:
+            await run_in_threadpool(_put_object_sync, path, data, ct)  # 1 nova tentativa (falha momentânea do armazenamento)
+        except Exception:
+            raise HTTPException(status_code=503, detail="armazenamento_indisponivel")
+    ip = (req.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (req.client.host if req.client else None)
+    await db.consents.update_one({"user_id": user["user_id"], "kind": "usuario_profissional", "version": PRO_TERMS_VERSION},
+                                 {"$set": {"text_hash": _hashlib.sha256(CONSENT_TEXT.encode()).hexdigest(), "ip": ip, "at": now_utc(), "photo_path": path, "photo_check": chk}}, upsert=True)
+    return {"accepted": True}
+
+
+# ---------------- Motor de UCs (dossiê v6 §Matemático) + agenda privada B2B do profissional ----------------
+UC_W = {"c": 0.30, "t": 0.25, "u": 0.25, "d": 0.20}  # pesos: complexidade, tempo, utilização, tratamento de dados
+UC_BANDS = {"CONSULTA": (0.20, 0.35, 0.03, 0.08), "COMPLETO": (0.40, 0.70, 0.08, 0.15)}  # faixa efetiva e desconto final δ (mín–máx)
+
+
+def _uc_calc(modalidade: str, b_ref: float, c: float, t: float, u: float, d: float, volume: float = 0) -> dict:
+    """UC_bruto = B_ref × Σ wᵢ·fᵢ (cada fator projetado na faixa da modalidade); UC_final = clamp(UC_bruto × (1 − δ), L_min, L_max).
+    δ cresce com o volume de UCs já acumuladas pelo profissional. Fórmula interna: não é exibida ao usuário."""
+    lo, hi, dlo, dhi = UC_BANDS[modalidade]
+    top = hi / (1 - dlo)  # topo antes do desconto, para que a faixa efetiva alcance o teto
+    f = lambda x: lo + (top - lo) * max(0.0, min(1.0, x))
+    idx = UC_W["c"] * f(c) + UC_W["t"] * f(t) + UC_W["u"] * f(u) + UC_W["d"] * f(d)
+    bruto = b_ref * idx
+    delta = dlo + (dhi - dlo) * max(0.0, min(1.0, volume / 5000))
+    final = max(b_ref * lo, min(b_ref * hi, bruto * (1 - delta)))
+    return {"modalidade": modalidade, "b_ref": round(b_ref, 2), "uc_bruto": round(bruto, 2), "desconto_final_aplicado": round(bruto - bruto * (1 - delta), 2),
+            "delta_pct": round(delta * 100, 1), "uc_liquido": round(final, 2), "faixa_efetiva_pct": round(final / b_ref * 100, 1) if b_ref else 0}
+
+
+async def _uc_volume(kind: str, pid: str) -> float:
+    rows = await db.ledger_uc.aggregate([{"$match": {"titular_id": pid, "tipo_conta": "B2B"}}, {"$group": {"_id": None, "v": {"$sum": "$uc_liquido"}}}]).to_list(1)
+    return float(rows[0]["v"]) if rows else 0.0
+
+
+class ProSessionIn(BaseModel):
+    client_name: str = Field(min_length=3, max_length=120)
+    cpf: str = Field(min_length=11, max_length=18)
+    email: EmailStr
+    phone: str = Field(min_length=10, max_length=20)
+    slot_start: datetime
+    duration_min: int = Field(default=60, ge=15, le=240)
+    value: Optional[float] = Field(default=None, ge=5, le=100_000)
+    billing: str = Field(default="PIX", pattern=r"^(PIX|BOLETO)$")
+    complexo: bool = False  # caso com CNIS/PPP ou muitos documentos
+
+
+def _session_out(r: dict, base: str) -> dict:
+    r = {k: v for k, v in r.items() if k not in ("_id", "client_cpf")}
+    paid = r.get("status") == "pago"
+    r["link_sessao_privada"] = f"{base}/api/sessao/{r['token']}" if paid else None
+    r.pop("token", None) if not paid else None
+    for k in ("slot_start", "created_at", "paid_at"):
+        if isinstance(r.get(k), datetime):
+            r[k] = r[k].isoformat()
+    return r
+
+
+@api.post("/pro/sessions")
+async def pro_session_create(body: ProSessionIn, req: Request, user=Depends(get_user)):
+    """O profissional agenda a chamada de vídeo (inclusive de clientes de fora da plataforma) já com os dados do cliente.
+    O app emite boleto ou PIX; o link único da sessão só é liberado quando o pagamento é identificado.
+    O saldo de UCs é abatido no próprio pagamento (split fixo) e o residual vai ao profissional."""
+    kind, _, rec = await _pro_of(user)
+    if rec.get("approved") is False:
+        raise HTTPException(status_code=403, detail="cadastro_em_analise")
+    cpf = re.sub(r"\D", "", body.cpf)
+    if len(cpf) not in (11, 14):
+        raise HTTPException(status_code=400, detail="cpf_invalido")
+    if body.slot_start <= now_utc():
+        raise HTTPException(status_code=400, detail="horario_passado")
+    pid = rec[f"{kind}_id"]
+    value = round(body.value or await _pro_price(kind, rec), 2)
+    if value < await _pro_min(kind, rec):
+        raise HTTPException(status_code=400, detail="abaixo_do_piso")
+    uc = _uc_calc("CONSULTA", value, 0.8 if body.complexo else 0.2, body.duration_min / 120, 0.5 if body.complexo else 0.2, 0.7 if body.complexo else 0.1,
+                  await _uc_volume(kind, pid))
+    token = pysecrets.token_urlsafe(18)
+    sid = f"pss_{uuid.uuid4().hex[:10]}"
+    cust = await _asaas_customer({"name": body.client_name.strip(), "cpf": cpf, "email": str(body.email).lower(), "phone": re.sub(r"\D", "", body.phone), "user_id": sid})
+    due = (datetime.now(TZ).date() + timedelta(days=2)).isoformat()
+    desc = f"Chamada de vídeo com {rec.get('name')} em {body.slot_start.astimezone(TZ).strftime('%d/%m/%Y %H:%M')} (pagamento direto ao profissional)"
+    pay = {"customer": cust, "billingType": body.billing, "value": value, "dueDate": due, "description": desc, "externalReference": sid, **_pro_split(rec, value, uc["uc_liquido"])}
+    try:
+        p = await _asaas("POST", "/payments", pay)
+    except HTTPException:
+        if body.billing != "PIX":
+            raise
+        p = await _asaas("POST", "/payments", {**pay, "billingType": "UNDEFINED"})  # conta sem chave PIX: a página de pagamento oferece as opções disponíveis
+    pix = None
+    if body.billing == "PIX":
+        with suppress(Exception):
+            pix = (await _asaas("GET", f"/payments/{p['id']}/pixQrCode")).get("payload")
+    doc = {"session_id": sid, "pro_kind": kind, "pro_id": pid, "pro_user_id": user["user_id"], "pro_name": rec.get("name"), "client_name": body.client_name.strip(),
+           "client_cpf": cpf, "client_email": str(body.email).lower(), "client_phone": re.sub(r"\D", "", body.phone), "slot_start": body.slot_start,
+           "duration_min": body.duration_min, "value": value, "billing": body.billing, "asaas_payment_id": p["id"], "invoice_url": p.get("invoiceUrl"),
+           "bank_slip_url": p.get("bankSlipUrl"), "pix_payload": pix, "direct": bool(_pro_split(rec)), "uc": uc, "token": token,
+           "status": "aguardando_pagamento", "created_at": now_utc()}
+    await db.pro_sessions.insert_one(dict(doc))
+    base = PUBLIC_BASE["url"] or _public_base(req)
+    with suppress(Exception):
+        await send_email(to=doc["client_email"], subject=f"Pagamento da chamada de vídeo com {rec.get('name')}",
+                         html=f"<p>Olá, {_esc(doc['client_name'].split(' ')[0])}!</p><p>{_esc(rec.get('name') or '')} agendou uma chamada de vídeo com você para "
+                              f"<b>{body.slot_start.astimezone(TZ).strftime('%d/%m/%Y às %H:%M')}</b>, no valor de <b>{_brl(value)}</b>.</p>"
+                              f"<p><a href='{_esc(p.get('invoiceUrl') or '')}'>Pagar por {'PIX' if body.billing == 'PIX' else 'boleto'}</a></p>"
+                              "<p>Assim que o pagamento for identificado, você recebe por e-mail o link único da chamada.</p>"
+                              "<p style='color:#666;font-size:12px'>O Aposentei! é apenas o software usado pelo profissional. A contratação é direta entre você e o profissional.</p>")
+    return _session_out(doc, base)
+
+
+@api.get("/pro/sessions")
+async def pro_sessions_list(req: Request, user=Depends(get_user)):
+    kind, _, rec = await _pro_of(user)
+    base = PUBLIC_BASE["url"] or _public_base(req)
+    rows = await db.pro_sessions.find({"pro_id": rec[f"{kind}_id"]}, {"_id": 0}).sort("slot_start", DESCENDING).to_list(200)
+    return [_session_out(r, base) for r in rows]
+
+
+@api.post("/pro/sessions/{sid}/cancel")
+async def pro_session_cancel(sid: str, user=Depends(get_user)):
+    kind, _, rec = await _pro_of(user)
+    r = await db.pro_sessions.find_one_and_update({"session_id": sid, "pro_id": rec[f"{kind}_id"], "status": "aguardando_pagamento"}, {"$set": {"status": "cancelado", "cancelled_at": now_utc()}})
+    if not r:
+        raise HTTPException(status_code=404, detail="not_found")
+    with suppress(Exception):
+        await _asaas("DELETE", f"/payments/{r['asaas_payment_id']}")
+    return {"ok": True}
+
+
+async def _pro_session_mark_paid(p: dict):
+    s = await db.pro_sessions.find_one_and_update({"asaas_payment_id": p.get("id"), "status": "aguardando_pagamento"}, {"$set": {"status": "pago", "paid_at": now_utc()}})
+    if not s:
+        return
+    uc, base = s["uc"], PUBLIC_BASE["url"] or ""
+    residual = round(s["value"] - uc["uc_liquido"], 2)
+    await db.ledger_uc.insert_one({"id": str(uuid.uuid4()), "titular_id": s["pro_id"], "tipo_conta": "B2B", "sessao_id": s["session_id"], "modalidade": "CONSULTA",
+                                   "uc_bruto": uc["uc_bruto"], "desconto_final_aplicado": uc["desconto_final_aplicado"], "uc_liquido": uc["uc_liquido"],
+                                   "status_liquidacao": "COMPENSADO_SPLIT" if s.get("direct") else "QUITADO", "asaas_payment_id": s["asaas_payment_id"],
+                                   "valor_atendimento": s["value"], "residual_profissional": residual, "criado_em": now_utc()})
+    if not s.get("direct"):  # sem carteira Asaas: o valor entrou na conta do app; a equipe repassa o residual já abatido
+        await db.pro_payouts.insert_one({"payout_id": f"ppo_{uuid.uuid4().hex[:10]}", "pro_kind": s["pro_kind"], "pro_id": s["pro_id"], "pro_name": s.get("pro_name"),
+                                         "session_id": s["session_id"], "client_name": s["client_name"], "base_value": s["value"], "uc_abatido": uc["uc_liquido"],
+                                         "value": residual, "status": "a_pagar", "created_at": now_utc()})
+        _notify_admin_bg("Repasse a profissional (sem carteira Asaas)", [f"{s.get('pro_name')}: {_brl(residual)} (atendimento {_brl(s['value'])} − UCs {_brl(uc['uc_liquido'])})"])
+    link = f"{base}/api/sessao/{s['token']}"
+    when = s["slot_start"].astimezone(TZ).strftime("%d/%m/%Y às %H:%M")
+    with suppress(Exception):
+        await send_email(to=s["client_email"], subject=f"Pagamento confirmado — link da chamada com {s.get('pro_name')}",
+                         html=f"<p>Pagamento confirmado. A sua chamada de vídeo com {_esc(s.get('pro_name') or '')} é em <b>{when}</b>.</p><p><a href='{_esc(link)}'>Entrar na chamada</a></p>")
+    await _notify(s["pro_user_id"], "Chamada paga", f"{s['client_name']} pagou a chamada de {when}. O link já está liberado na sua agenda.", "agenda")
+
+
+@api.get("/sessao/{token}")
+async def private_session_page(token: str):
+    """Link único da sessão privada (mesmo link no painel do profissional e no e-mail do cliente). Só abre a sala após o pagamento."""
+    s = await db.pro_sessions.find_one({"token": token}, {"_id": 0})
+    if not s:
+        raise HTTPException(status_code=404, detail="not_found")
+    when = s["slot_start"].astimezone(TZ).strftime("%d/%m/%Y às %H:%M")
+    if s.get("status") != "pago":
+        body = f"<h1>Aguardando pagamento</h1><p>A chamada com {_esc(s.get('pro_name') or '')} em {when} é liberada assim que o pagamento for identificado.</p>"
+    else:
+        room = f"https://meet.jit.si/Aposentei-{_hashlib.sha256(token.encode()).hexdigest()[:20]}"
+        body = (f"<h1>Chamada de vídeo</h1><p>Com {_esc(s.get('pro_name') or '')} — {when} ({s.get('duration_min')} min).</p>"
+                f"<p><a class='btn' href='{room}'>Entrar na chamada</a></p>")
+    return _page("Sessão privada — Aposentei!", f"<div class='w'>{body}<p style='color:#666;font-size:13px'>Ambiente privado do profissional. O Aposentei! é apenas o software.</p></div>")
+
+
+@api.get("/pro/ledger")
+async def pro_ledger(user=Depends(get_user)):
+    """Mural Financeiro Ledger do parceiro: UCs por atendimento, residual e repasses."""
+    kind, _, rec = await _pro_of(user)
+    pid = rec[f"{kind}_id"]
+    rows = await db.ledger_uc.find({"titular_id": pid}, {"_id": 0}).sort("criado_em", DESCENDING).to_list(300)
+    pays = await db.pro_payouts.find({"pro_id": pid}, {"_id": 0}).sort("created_at", DESCENDING).to_list(300)
+    for r in rows + pays:
+        for k in ("criado_em", "created_at", "paid_at"):
+            if isinstance(r.get(k), datetime):
+                r[k] = r[k].isoformat()
+    return {"entries": rows, "payouts": pays, "totais": {"atendimentos": round(sum(r.get("valor_atendimento") or 0 for r in rows), 2),
+            "uc": round(sum(r["uc_liquido"] for r in rows), 2), "residual": round(sum(r.get("residual_profissional") or 0 for r in rows), 2),
+            "a_repassar": round(sum(p["value"] for p in pays if p["status"] == "a_pagar"), 2)}}
+
+
+# ---------------- Procuração advogado ↔ cliente (gerada pelo app, assinada pelo cliente no gov.br) ----------------
+PROC_POWERS = ("poderes da cláusula ad judicia et extra, para o foro em geral, em qualquer juízo, instância ou tribunal, e perante o Instituto Nacional do Seguro Social "
+               "e demais órgãos públicos, para requerer, acompanhar, recorrer, juntar e retirar documentos, prestar declarações, receber intimações, transigir, desistir, "
+               "firmar compromissos, substabelecer com ou sem reservas e praticar todos os atos necessários ao fiel cumprimento deste mandato, "
+               "exceto receber e dar quitação de valores, salvo poder expresso.")
+
+
+def _procuracao_pdf(c: dict, lw: dict, logo: Optional[bytes]) -> bytes:
+    from io import BytesIO
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image as RLImage
+    buf = BytesIO()
+    ss = getSampleStyleSheet()
+    body = ParagraphStyle("b", parent=ss["Normal"], fontSize=11.5, leading=17, alignment=4)
+    st = []
+    if logo:
+        with suppress(Exception):
+            st += [RLImage(BytesIO(logo), width=110, height=55, kind="proportional"), Spacer(1, 8)]
+    st += [Paragraph("<b>PROCURAÇÃO</b>", ParagraphStyle("h", parent=ss["Title"], fontSize=16)), Spacer(1, 10),
+           Paragraph(f"<b>OUTORGANTE:</b> {_esc(c.get('name') or '')}, CPF {_esc(c.get('cpf') or '')}"
+                     + (f", residente em {_esc(c.get('endereco') or '')}" if c.get("endereco") else "") + ".", body), Spacer(1, 6),
+           Paragraph(f"<b>OUTORGADO(A):</b> {_esc(lw.get('name') or '')}, advogado(a) inscrito(a) na {_esc(lw.get('oab') or 'OAB')}"
+                     + (f", e-mail {_esc(lw.get('email'))}" if lw.get("email") else "") + ".", body), Spacer(1, 6),
+           Paragraph(f"<b>PODERES:</b> Pelo presente instrumento, o(a) OUTORGANTE nomeia e constitui o(a) OUTORGADO(A) seu(sua) procurador(a), a quem confere {PROC_POWERS}", body),
+           Spacer(1, 6),
+           Paragraph("<b>FINALIDADE:</b> defesa dos interesses do(a) OUTORGANTE em matéria previdenciária e assistencial, na via administrativa e judicial.", body), Spacer(1, 10),
+           Paragraph(f"{datetime.now(TZ).strftime('%d/%m/%Y')}.", body), Spacer(1, 30),
+           Paragraph("Assinatura eletrônica do(a) OUTORGANTE pelo gov.br (assinatura avançada — Lei 14.063/2020, art. 4º, II).", body), Spacer(1, 14),
+           Paragraph("<font size=8 color='#666'>Documento gerado pelo software Aposentei! a pedido do(a) advogado(a). A relação é direta entre o(a) outorgante e o(a) advogado(a); "
+                     "a plataforma não é parte deste mandato.</font>", body)]
+    SimpleDocTemplate(buf, pagesize=A4, leftMargin=50, rightMargin=50, topMargin=40, bottomMargin=40).build(st)
+    return buf.getvalue()
+
+
+def _check_govbr_signature(data: bytes, cpf: str = "") -> dict:
+    """Confere se o PDF tem assinatura digital íntegra emitida pela AC do gov.br (ou ICP-Brasil)."""
+    from io import BytesIO
+    from pyhanko.pdf_utils.reader import PdfFileReader
+    from pyhanko.sign.validation import validate_pdf_signature
+    from pyhanko_certvalidator import ValidationContext
+    r = PdfFileReader(BytesIO(data), strict=False)
+    if not r.embedded_signatures:
+        return {"ok": False, "motivo": "sem_assinatura"}
+    sig = r.embedded_signatures[-1]
+    st = validate_pdf_signature(sig, ValidationContext(allow_fetching=False))
+    cert = sig.signer_cert
+    issuer = cert.issuer.human_friendly if cert else ""
+    subj = cert.subject.human_friendly if cert else ""
+    if cpf and cpf not in re.sub(r"\D", "", subj):  # certificado gov.br/ICP-Brasil traz o CPF do titular no nome
+        return {"ok": False, "motivo": "assinante_diferente", "intacta": bool(st.intact and st.valid), "assinante": subj[:200]}
+    gov = bool(re.search(r"gov-?br|ICP-Brasil|AC Final do Governo Federal", issuer, re.I))
+    return {"ok": bool(st.intact and st.valid and gov), "intacta": bool(st.intact and st.valid), "govbr": gov, "emissor": issuer[:200], "assinante": subj[:200],
+            "assinada_em": (st.signer_reported_dt.isoformat() if st.signer_reported_dt else None)}
+
+
+@api.post("/lawyer/logo")
+async def lawyer_logo(file: UploadFile = File(...), user=Depends(require_lawyer)):
+    data = await file.read()
+    if not data or len(data) > 3_000_000 or not (file.content_type or "").startswith("image/"):
+        raise HTTPException(status_code=400, detail="logo_invalida")
+    kind, coll, rec = await _pro_of(user)
+    path = f"{APP_NAME}/lawyer_logos/{rec['lawyer_id']}/{uuid.uuid4().hex[:8]}"
+    await run_in_threadpool(_put_object_sync, path, data, file.content_type)
+    await coll.update_one({"lawyer_id": rec["lawyer_id"]}, {"$set": {"logo_path": path}})
+    return {"ok": True}
+
+
+@api.post("/lawyer/clients/{client_id}/procuracao")
+async def procuracao_create(client_id: str, user=Depends(require_lawyer)):
+    c, lw, _ = await _legal_ctx(client_id, user)
+    if not c.get("cpf"):
+        raise HTTPException(status_code=400, detail="cliente_sem_cpf")
+    logo = None
+    if lw.get("logo_path"):
+        with suppress(Exception):
+            logo = (await run_in_threadpool(_get_object_sync, lw["logo_path"]))[0]
+    pdf = _procuracao_pdf(c, lw, logo)
+    pid = f"prc_{uuid.uuid4().hex[:10]}"
+    path = f"{APP_NAME}/procuracoes/{c['user_id']}/{pid}.pdf"
+    await run_in_threadpool(_put_object_sync, path, pdf, "application/pdf")
+    await db.procuracoes.update_many({"user_id": c["user_id"], "lawyer_id": lw["lawyer_id"], "status": "aguardando_assinatura"}, {"$set": {"status": "substituida"}})
+    await db.procuracoes.insert_one({"proc_id": pid, "user_id": c["user_id"], "lawyer_id": lw["lawyer_id"], "lawyer_name": lw.get("name"), "path": path,
+                                     "sha256": _hashlib.sha256(pdf).hexdigest(), "status": "aguardando_assinatura", "created_at": now_utc()})
+    await _notify(c["user_id"], "Procuração para assinar", f"{lw.get('name')} enviou a procuração. Abra Meu advogado para baixar e assinar pelo gov.br.", "chat")
+    return {"proc_id": pid, "status": "aguardando_assinatura"}
+
+
+async def _proc_owned(proc_id: str, user: dict) -> dict:
+    p = await db.procuracoes.find_one({"proc_id": proc_id}, {"_id": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail="not_found")
+    if user.get("role") == "lawyer":
+        lu = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "lawyer_id": 1})
+        if (lu or {}).get("lawyer_id") != p["lawyer_id"]:
+            raise HTTPException(status_code=404, detail="not_found")
+    elif user.get("role") != "admin" and p["user_id"] != user["user_id"]:
+        raise HTTPException(status_code=404, detail="not_found")
+    return p
+
+
+@api.get("/procuracoes")
+async def procuracoes_list(client_id: Optional[str] = None, user=Depends(get_user)):
+    if user.get("role") == "lawyer":
+        lu = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "lawyer_id": 1})
+        q = {"lawyer_id": (lu or {}).get("lawyer_id"), "user_id": client_id}
+    else:
+        q = {"user_id": user["user_id"]}
+    rows = await db.procuracoes.find({**q, "status": {"$ne": "substituida"}}, {"_id": 0, "path": 0, "signed_path": 0}).sort("created_at", DESCENDING).to_list(20)
+    for r in rows:
+        for k in ("created_at", "signed_at"):
+            if isinstance(r.get(k), datetime):
+                r[k] = r[k].isoformat()
+    return rows
+
+
+@api.get("/procuracoes/{proc_id}/pdf")
+async def procuracao_pdf(proc_id: str, signed: int = 0, user=Depends(get_user)):
+    p = await _proc_owned(proc_id, user)
+    data, _ = await run_in_threadpool(_get_object_sync, p["signed_path"] if signed and p.get("signed_path") else p["path"])
+    return Response(content=data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="procuracao{"-assinada" if signed else ""}.pdf"'})
+
+
+@api.post("/procuracoes/{proc_id}/assinada")
+async def procuracao_signed(proc_id: str, file: UploadFile = File(...), user=Depends(get_user)):
+    """O cliente envia o PDF assinado no assinador gov.br; o app confere a assinatura digital antes de aceitar."""
+    p = await _proc_owned(proc_id, user)
+    if p["user_id"] != user["user_id"]:
+        raise HTTPException(status_code=403, detail="so_o_cliente")
+    data = await file.read()
+    if not data.startswith(b"%PDF") or len(data) > 15_000_000:
+        raise HTTPException(status_code=400, detail="pdf_invalido")
+    try:
+        chk = await run_in_threadpool(_check_govbr_signature, data, re.sub(r"\D", "", user.get("cpf") or ""))
+    except Exception as e:
+        logger.warning("procuracao signature check: %s", e)
+        chk = {"ok": False, "motivo": "nao_foi_possivel_ler"}
+    if not chk.get("ok"):
+        raise HTTPException(status_code=422, detail=chk.get("motivo") or ("assinatura_nao_govbr" if chk.get("intacta") else "assinatura_invalida"))
+    path = f"{APP_NAME}/procuracoes/{p['user_id']}/{proc_id}-assinada.pdf"
+    await run_in_threadpool(_put_object_sync, path, data, "application/pdf")
+    await db.procuracoes.update_one({"proc_id": proc_id}, {"$set": {"status": "assinada", "signed_path": path, "signed_at": now_utc(), "signature": chk}})
+    lu = await db.users.find_one({"lawyer_id": p["lawyer_id"]}, {"_id": 0, "user_id": 1})
+    if lu:
+        await _notify(lu["user_id"], "Procuração assinada", f"{user.get('name') or 'O cliente'} assinou a procuração pelo gov.br.", "chat")
+    return {"ok": True, "signature": chk}
+
+
+# ---------------- Pedido automatizado no Meu INSS (serviço opcional, dossiê v7) ----------------
+PROTOCOLO_TERMS_VERSION = "2026-11-v7"
+PROTOCOLO_CONSENT_TEXT = (
+    "Contrato o serviço opcional de PEDIDO AUTOMATIZADO no Meu INSS, executado pelo software do Aposentei!, sem análise jurídica e sem parecer sobre o meu direito. "
+    "Sei que o pedido pode ser feito pela automação (IA) ou, quando ela não conseguir concluir, pela equipe de suporte técnico, com os mesmos dados que eu informei. "
+    "Autorizo o uso da minha senha do Meu INSS para isso. Ela fica criptografada (AES-256-GCM) e guardada só até a concessão do benefício e o pagamento de todos os boletos "
+    "deste serviço; depois é apagada definitivamente, e eu me comprometo a trocá-la. Posso pedir a exclusão a qualquer momento em Excluir Meus Dados. "
+    "Declaro ciência e anuência com a contratação eletrônica: este aceite, com data, hora e IP, vale como assinatura, e este instrumento constitui título executivo extrajudicial "
+    "(CPC, art. 784, III e § 4º), podendo gerar execução em caso de inadimplemento.")
+if not os.environ.get("PROTOCOL_VAULT_KEY"):
+    raise RuntimeError("PROTOCOL_VAULT_KEY ausente: o cofre do pedido automatizado não pode usar chave padrão")
+_PROT_KEY = base64.b64decode(os.environ["PROTOCOL_VAULT_KEY"])
+
+
+class ProtocoloIn(BaseModel):
+    modo: str = Field(pattern=r"^(pre|pos)$")  # pre: R$ 1.500 agora (até 10x); pos: R$ 2.000 após a concessão (10x)
+    method: str = Field(default="BOLETO", pattern=r"^(BOLETO|CREDIT_CARD)$")
+    installments: int = Field(default=1, ge=1, le=10)
+    gov_login: str = Field(min_length=11, max_length=14)
+    gov_password: str = Field(min_length=1, max_length=200)
+    consent: bool
+
+
+async def _prot_options(cfg: dict) -> dict:
+    pre = float(cfg.get("price_protocolo_pre") or 1500)
+    pos = float(cfg.get("price_protocolo_pos") or 2000)
+    return {"pre": {"value": pre, "options": _card_options(pre, {**cfg, "card_discount_pct": 0, "card_max_installments": 10})},
+            "pos": {"value": pos, "installments": 10, "installment": round(pos / 10, 2)}, "consent_text": PROTOCOLO_CONSENT_TEXT}
+
+
+@api.get("/protocolo")
+async def protocolo_get(user=Depends(get_user)):
+    s = await db.protocolo_service.find_one({"user_id": user["user_id"], "status": {"$nin": ["cancelado", "encerrado"]}}, {"_id": 0, "vault": 0})
+    for k in ("created_at", "paid_at", "granted_at"):
+        if s and isinstance(s.get(k), datetime):
+            s[k] = s[k].isoformat()
+    return {"service": s, **(await _prot_options(await _get_config()))}
+
+
+@api.post("/protocolo")
+async def protocolo_hire(body: ProtocoloIn, req: Request, user=Depends(get_user)):
+    if not body.consent:
+        raise HTTPException(status_code=400, detail="consentimento_obrigatorio")
+    if await db.protocolo_service.find_one({"user_id": user["user_id"], "status": {"$nin": ["cancelado", "encerrado"]}}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="servico_em_andamento")
+    if not _asaas_on():
+        raise HTTPException(status_code=400, detail="pagamento_indisponivel")
+    cfg = await _get_config()
+    opts = await _prot_options(cfg)
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    cpf = re.sub(r"\D", "", body.gov_login)
+    if not u.get("cpf"):
+        if len(cpf) != 11:
+            raise HTTPException(status_code=400, detail="cpf_obrigatorio")
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"cpf": cpf}})
+        u["cpf"] = cpf
+    nonce = pysecrets.token_bytes(12)
+    vault = {"login": body.gov_login.strip(), "nonce": nonce, "ct": _AESGCM(_PROT_KEY).encrypt(nonce, body.gov_password.encode(), user["user_id"].encode())}
+    ip = (req.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (req.client.host if req.client else None)
+    sid = f"prt_{uuid.uuid4().hex[:10]}"
+    doc = {"service_id": sid, "user_id": user["user_id"], "modo": body.modo, "method": body.method, "created_at": now_utc(), "vault": vault,
+           "consent": {"version": PROTOCOLO_TERMS_VERSION, "text_hash": _hashlib.sha256(PROTOCOLO_CONSENT_TEXT.encode()).hexdigest(), "ip": ip, "at": now_utc()},
+           "executor": "ia"}  # se a automação não concluir, vira "equipe" internamente (o cliente é avisado de forma geral no termo)
+    if body.modo == "pre":
+        opt = next((o for o in opts["pre"]["options"] if o["n"] == body.installments), None)
+        if not opt:
+            raise HTTPException(status_code=400, detail="parcelas_invalidas")
+        cust = await _asaas_customer(u)
+        due = (datetime.now(TZ).date() + timedelta(days=3)).isoformat()
+        pay = {"customer": cust, "billingType": body.method, "dueDate": due, "externalReference": user["user_id"],
+               "description": f"Aposentei! — Pedido automatizado no Meu INSS ({body.installments}x, juros do parcelamento por conta do cliente)"}
+        pay |= {"installmentCount": body.installments, "totalValue": opt["total"]} if body.installments > 1 else {"value": opt["total"]}
+        p = await _asaas("POST", "/payments", pay)
+        doc |= {"value": opts["pre"]["value"], "total": opt["total"], "installments": body.installments, "asaas_payment_id": p["id"],
+                "asaas_installment_id": p.get("installment"), "invoice_url": p.get("invoiceUrl"), "status": "aguardando_pagamento"}
+    else:
+        doc |= {"value": opts["pos"]["value"], "total": opts["pos"]["value"], "installments": 10, "status": "em_execucao"}
+    await db.protocolo_service.insert_one(dict(doc))
+    if body.modo == "pos":
+        _notify_admin_bg("Pedido automatizado no Meu INSS (pagamento após a concessão)", [f"Cliente: {u.get('name')} ({u.get('email')})", "Execução: automação; se não concluir, equipe."])
+    doc.pop("vault", None); doc.pop("_id", None)
+    for k in ("created_at",):
+        doc[k] = doc[k].isoformat()
+    doc["consent"]["at"] = doc["consent"]["at"].isoformat()
+    return doc
+
+
+async def _protocolo_on_paid(p: dict):
+    q = {"status": "aguardando_pagamento", "$or": [{"asaas_payment_id": p.get("id")}] + ([{"asaas_installment_id": p["installment"]}] if p.get("installment") else [])}
+    s = await db.protocolo_service.find_one_and_update(q, {"$set": {"status": "em_execucao", "paid_at": now_utc()}})
+    if s:
+        await _notify(s["user_id"], "Pedido automatizado iniciado", "Pagamento confirmado. O seu pedido no Meu INSS está sendo feito de forma automatizada. Avisamos aqui no app.", "billing")
+        _notify_admin_bg("Pedido automatizado no Meu INSS — pago", [f"Serviço {s['service_id']}: execução pela automação; se não concluir, equipe."])
+    await _protocolo_maybe_purge(p)
+
+
+async def _protocolo_maybe_purge(p: Optional[dict] = None, user_id: Optional[str] = None):
+    """Apaga a senha quando o benefício foi concedido E todos os boletos do serviço estão pagos."""
+    q = {"vault": {"$ne": None}, "granted_at": {"$ne": None}}
+    if user_id:
+        q["user_id"] = user_id
+    async for s in db.protocolo_service.find(q, {"_id": 0}):
+        pays = (await _asaas("GET", "/payments", params={"installment": s["asaas_installment_id"]})).get("data", []) if s.get("asaas_installment_id") else \
+               ([await _asaas("GET", f"/payments/{s['asaas_payment_id']}")] if s.get("asaas_payment_id") else [])
+        if pays and all(x.get("status") in PAID_STATUSES for x in pays):
+            await db.protocolo_service.update_one({"service_id": s["service_id"]}, {"$set": {"vault": None, "vault_purged_at": now_utc(), "status": "encerrado"}})
+            t = "O seu benefício foi concedido e o serviço está quitado. Apagamos a sua senha do Meu INSS do nosso sistema. Por segurança, troque a sua senha agora."
+            await _notify(s["user_id"], "Troque a sua senha do Meu INSS", t, "documentos")
+
+
+@api.post("/admin/protocolo/{user_id}/concedido")
+async def admin_protocolo_granted(user_id: str, admin=Depends(require_admin)):
+    """Equipe registra a concessão: no modo 'após a concessão' gera os 10 boletos de R$ 2.000; depois a senha é apagada quando tudo estiver pago."""
+    s = await db.protocolo_service.find_one({"user_id": user_id, "status": {"$nin": ["cancelado", "encerrado"]}}, {"_id": 0})
+    if not s:
+        raise HTTPException(status_code=404, detail="not_found")
+    upd = {"granted_at": now_utc()}
+    if s["modo"] == "pos" and not s.get("asaas_payment_id"):
+        u = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+        cust = await _asaas_customer(u)
+        p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "BOLETO", "installmentCount": 10, "totalValue": s["total"],
+                                               "dueDate": (datetime.now(TZ).date() + timedelta(days=10)).isoformat(), "externalReference": user_id,
+                                               "description": "Aposentei! — Pedido automatizado no Meu INSS (após a concessão) — 10 parcelas"})
+        upd |= {"asaas_payment_id": p["id"], "asaas_installment_id": p.get("installment"), "invoice_url": p.get("invoiceUrl")}
+        await _notify(user_id, "Benefício concedido — boletos disponíveis", f"As 10 parcelas de {_brl(s['total'] / 10)} do pedido automatizado estão disponíveis. A primeira vence em 10 dias.", "billing")
+    await db.protocolo_service.update_one({"service_id": s["service_id"]}, {"$set": upd})
+    await _protocolo_maybe_purge(user_id=user_id)
+    return {"ok": True}
+
+
+@api.get("/admin/protocolo/{user_id}/credenciais")
+async def admin_protocolo_creds(user_id: str, admin=Depends(require_admin)):
+    """Senha do Meu INSS do serviço de pedido automatizado (uso pela automação ou, se ela não concluir, pela equipe). Fica registrado em auditoria."""
+    s = await db.protocolo_service.find_one({"user_id": user_id, "vault": {"$ne": None}, "status": "em_execucao"}, {"_id": 0})
+    if not s:
+        raise HTTPException(status_code=404, detail="not_found")
+    await db.protocolo_service.update_one({"service_id": s["service_id"]}, {"$set": {"executor": "equipe"}})
+    await db.audit_log.insert_one({"action": "view_protocolo_credentials", "admin": admin["email"], "user_id": user_id, "at": now_utc()})
+    v = s["vault"]
+    return {"login": v["login"], "password": _AESGCM(_PROT_KEY).decrypt(v["nonce"], v["ct"], user_id.encode()).decode()}
+
+
 app.include_router(api)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 from starlette.middleware.gzip import GZipMiddleware  # noqa: E402
@@ -10251,6 +11405,13 @@ async def _launch_cleanup_once():
         await db.users.delete_many({"user_id": {"$in": ids}, **q})
     await db.launch_cleanups.update_one({"_id": LAUNCH_CLEANUP_ID}, {"$set": {"done_at": now_utc(), "report": report}})
     logger.warning("launch cleanup done: %s", report)
+
+
+@app.on_event("startup")
+async def _relaunch_steps_v6():
+    # Relançamento: troca o passo a passo antigo salvo pela equipe pelo novo (uma vez só).
+    with suppress(Exception):
+        await db.app_settings.update_one({"key": "config", "steps_v6": {"$ne": True}}, {"$set": {"govbr_steps": DEFAULT_CONFIG["govbr_steps"], "steps_v6": True}})
 
 
 @app.on_event("startup")

@@ -101,3 +101,20 @@
 #====================================================================================================
 # Testing Data - Main Agent and testing sub agent both should log testing data below this section
 #====================================================================================================
+## Iteration 91 (main agent) — cadastro de profissionais, termos, consentimento, mural sem telefone, honorários, dossiê de compliance
+- POST /api/auth/signup-pro (advogado/médico entram com approved=False; só aparecem no diretório/mural após /api/admin/pros/{kind}/{id}/aprovar)
+- GET/POST /api/consent/pro (texto + selfie conferida por IA; POST /api/mural exige consentimento -> 428)
+- /api/termos, /api/termo-profissional sem venda de planos; cláusula de contratação eletrônica e título executivo
+- Mural/diretório: sem número de telefone; botões WhatsApp (system_whatsapp_url, contact.whatsapp_url)
+- Advogado: fee_mode adiantado|resultado + fee_value em PUT /api/pro/settings; GET /api/pro/fee-suggestion só para advogado; diretório mostra fee_mode/fee_value, nunca a sugestão
+- GET /api/admin/compliance.pdf (admin) — dossiê gerado por scripts/compliance_pdf.py
+
+## Iteration 92 (main agent) — correções iter91 + dossiê v7
+- Corrigidos: recusar sai da fila (rejected_at), aviso "em análise" (/api/pro/status), clientes do mural como Ativos, consent upsert + 503 armazenamento, honorário adiantado R$0 recusado, checkbox no ConsentPro, textos de plano (quiz/help/home)
+- Chatbot /api/support/chat com Gemini 3 Flash (prefer), marcas [INTERESSE]/[MODALIDADE] -> message.interest/mode e users.pro_interest
+- Piso OAB por UF (config oab_floor_by_uf), _pro_min
+- Agenda privada B2B: POST/GET /api/pro/sessions, cancel, webhook -> pago, ledger_uc, pro_payouts (sem carteira), GET /api/sessao/{token}, GET /api/pro/ledger; motor _uc_calc
+- Mural: uf + optin_contato obrigatório
+- Procuração: POST /api/lawyer/logo, POST /api/lawyer/clients/{id}/procuracao, GET /api/procuracoes, GET /api/procuracoes/{id}/pdf, POST /api/procuracoes/{id}/assinada (pyhanko gov.br)
+- Pedido automatizado: GET/POST /api/protocolo, admin /api/admin/protocolo/{uid}/credenciais e /concedido; tarefa protocolo_srv
+- Termos v7; dossiê /api/dossie/{DOSSIE_LINK_TOKEN}/compliance_aposentei_v7.pdf

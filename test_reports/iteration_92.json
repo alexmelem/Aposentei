@@ -1,0 +1,50 @@
+{
+  "summary": "Iteration 92 tested the iter91 regressions, the support chatbot (Gemini 3 Flash) interest/mode detection and handoff, the mural UF + opt-in rules, the B2B agenda with UCs, the Asaas webhook, the ledger and payouts, the lawyer-client procuração, the automated Meu INSS request (pre/pos, vault and admin credentials), terms v7 and the v7 dossiê PDF. Backend: 16/16 pytest passed (real Asaas sandbox, real Gemini). Frontend (390x844): every flow listed in the request works end to end, with no page errors. Lawyer: ProSessions form validation, below-floor error, BOLETO charge created and cancelled, ProLedger and pro-logo. Client: /protocolo pre/pos, the 10x total with interest, agree validation and the pos contract; /govbr to /protocolo; /juridico ProcuracaoCard; /profissionais with mural-uf, mural-optin validation and publish; ConsentPro checkbox; /support handoff 'Ver advogados cadastrados' to /profissionais. Pending lawyer: the pro-em-analise banner shows. Admin: ProtocoloTaskActions reveals the decrypted credentials. Only minor UX and copy issues and some security hardening points were found. No deprecated Expo packages were detected (no expo-av, expo-barcode-scanner or expo-background-fetch).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/procuracoes/{id}/assinada", "issue": "_check_govbr_signature only checks that the signature is intact and matches an issuer-name regex (gov-br|ICP-Brasil|AC Final do Governo Federal). It builds ValidationContext without trust roots, so a self-signed certificate whose issuer CN contains 'gov-br' would pass. It should validate the chain against the ITI/gov.br roots (pyhanko ValidationContext(trust_roots=[...])) and check that the signer CPF matches the client CPF."},
+      {"endpoint": "GET /api/admin/protocolo/{uid}/credenciais", "issue": "A GET request has a side effect: it sets executor='equipe'. This is minor, but it would be better as a POST."},
+      {"endpoint": "_PROT_KEY", "issue": "PROTOCOL_VAULT_KEY falls back to a 32-byte zero key when the env var is missing. The key is present in .env, but the code should fail fast instead of silently using a weak key."},
+      {"endpoint": "GET /api/procuracoes/{id}/pdf?token=", "issue": "The full session token goes in the URL query (it can end up in logs and browser history). Consider a short-lived download token."},
+      {"endpoint": "POST /api/webhooks/asaas -> _pro_session_mark_paid", "issue": "The paid amount (payment.value) is not checked against the session value before the session is marked paid. This is low risk because the webhook token is required."},
+      {"endpoint": "admin tasks protocolo_srv", "issue": "protocol_done_at is never set anywhere. The task only leaves the list through the generic 'Marcar como feita'."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ConsentPro", "issue": "The error 'Marque a caixa \"Li e concordo\" para continuar.' stays on screen after the user ticks the checkbox. Clear msg when agree is toggled.", "testID": "consent-pro-msg", "priority": "low"},
+      {"component": "ProSessions (pending lawyer)", "issue": "A lawyer with approved=False still sees 'Agendar chamada e cobrar'. Submitting returns 403 cadastro_em_analise. The button should be hidden or disabled while pro-em-analise is shown.", "testID": "pro-session-new", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "lawyer/finance", "issues": ["The top cards show 'A receber R$ 0,00 / Recebido R$ 0,00' while ProLedger shows 'A receber da equipe R$ 153,24' (the payout a_pagar). The figures conflict.", "The copy says 'O cliente paga a reunião pelo app direto na sua conta Asaas. A plataforma não fica com percentual.' This contradicts the UC deduction and the no-wallet flow (the money goes to the app, which then pays out the residual)."]},
+      {"screen": "lawyer/index ProSessions row", "issues": ["The 'Ver cobrança' button wraps onto 2 lines at 390px width (minor)."]},
+      {"screen": "admin/Tarefas", "issues": ["There is still a 'Dúvidas sobre pl(anos)' sub-tab, and the follow-up task says 'não contratou plano'. The user asked to remove plan/contratação wording (this is on the admin side)."]},
+      {"screen": "lawyer/index (pending)", "issues": ["Under 'Ativos (0)' the text 'Aceite pedidos no mural acima' appears even while the account is in analysis."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration92_sessions_procuracao_protocolo.py", "/app/backend/tests/ui_setup_iter92.py", "/app/test_reports/pytest/pytest_iter92.xml"],
+  "action_items": [
+    "Harden the gov.br signature check: validate the certificate chain against the ITI/ICP-Brasil/gov.br trust roots, not the issuer name alone, and match the signer CPF to the client CPF.",
+    "Remove the zero-key fallback for PROTOCOL_VAULT_KEY (fail fast).",
+    "lawyer/finance: make the top 'A receber' card include pro_payouts a_pagar (or relabel it), and fix the 'direto na sua conta Asaas / não fica com percentual' copy for lawyers without a wallet.",
+    "Hide or disable pro-session-new while the account is in analysis.",
+    "ConsentPro: clear the error message when the checkbox is toggled.",
+    "Remove the remaining plan wording in admin Tarefas ('Dúvidas sobre planos' tab, 'não contratou plano').",
+    "Optional: check payment.value in _pro_session_mark_paid; make the credentials endpoint a POST."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 11,446 lines, far over the 700-line guideline. Split it into routers (pro_sessions, procuracao, protocolo, mural).",
+    "The POST /api/consent/pro upsert (update_one with upsert=True per user+version) was confirmed by code review only. It was not re-executed because it needs a real face photo and an AI check.",
+    "Protocolo: the vault is excluded from GET /api/protocolo and from the POST response. The password is stored only as AES-GCM ciphertext bound to user_id as AAD. Verified."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration92_sessions_procuracao_protocolo.py", "/app/backend/tests/ui_setup_iter92.py"],
+  "success_rate": {"backend": "100% (16/16)", "frontend": "100% of the requested flows (minor UX/copy issues only)"},
+  "seed_data_creation": "Only TEST_ users, sessions, procurações, protocolo services, mural posts and consents were created, and all were removed by id. Asaas sandbox charges were created for the TEST sessions and the protocolo pre mode; the UI-created BOLETO session was cancelled in Asaas. pss_9308c56c42 (the main agent's) was left untouched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest -n0 /app/backend/tests/test_iteration92_sessions_procuracao_protocolo.py (cleans up by id). For the UI, inject the token with localStorage.setItem('inss_facil_token', JSON.stringify(token)). New users need POST /api/me/private-ack or the 'Antes de começar' modal blocks clicks. Lawyer and admin land on /choose-profile: click 'Advogado' or 'Equipe de Suporte Administrativo'. ui_setup_iter92.py create/clean builds a client with a responsible lawyer, CPF, consent and procuração. Support chat: use the support-input and support-send testIDs (Enter does not send).",
+  "rca_of_issue": ""
+}

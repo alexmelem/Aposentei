@@ -7,6 +7,7 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { MedChat } from "@/src/components/MedChat";
+import { ProcuracaoCard } from "@/src/components/ProcuracaoCard";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
@@ -90,6 +91,7 @@ export default function Juridico() {
         </View>
       ) : null}
       {ok ? <Text style={styles.ok} testID="legal-meet-success">{ok}</Text> : null}
+      <ProcuracaoCard />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <MedChat orderId="me" base="/legal-chat" kind="legal" onData={onData} />
       </KeyboardAvoidingView>
