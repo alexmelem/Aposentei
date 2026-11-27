@@ -8,8 +8,8 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
 const brl = (v: number) => `R$ ${Number(v || 0).toFixed(2).replace(".", ",")}`;
-type Item = { requisito: string; situacao: string; base_legal?: string; detalhe?: string };
-type Conf = { conf_id: string; created_at: string; result: { beneficio?: string; itens: Item[]; sintese?: { item: string; efeito: string }[] } };
+type Item = { requisito: string; situacao: string; base_legal?: string; detalhe?: string; consequencia?: string; como_corrigir?: string };
+type Conf = { conf_id: string; created_at: string; result: { beneficio?: string; itens: Item[]; sintese?: { item: string; efeito: string }[]; conclusao?: string; normas?: string[] } };
 
 /** Conferência formal por IA (créditos pré-pagos): cada requisito da lei como Cumprido / Não Cumprido + síntese matemática. Sem parecer jurídico. */
 export default function Conferencia() {
@@ -70,6 +70,8 @@ export default function Conferencia() {
                       <Text style={styles.t}><Text style={{ fontWeight: "800" }}>{it.requisito}</Text> — {ok ? "Cumprido" : "Não Cumprido"}</Text>
                       {it.detalhe ? <Text style={styles.small}>{it.detalhe}</Text> : null}
                       {it.base_legal ? <Text style={styles.small}>{it.base_legal}</Text> : null}
+                      {!ok && it.consequencia ? <Text style={styles.t} testID={`conf-item-consequencia-${i}`}><Text style={{ fontWeight: "800" }}>Pode resultar em: </Text>{it.consequencia}</Text> : null}
+                      {!ok && it.como_corrigir ? <Text style={styles.t} testID={`conf-item-corrigir-${i}`}><Text style={{ fontWeight: "800" }}>Como corrigir: </Text>{it.como_corrigir}</Text> : null}
                     </View>
                   </View>
                 );
@@ -78,6 +80,14 @@ export default function Conferencia() {
                 <Text style={[styles.b, { marginTop: spacing.sm }]}>Síntese matemática</Text>
                 {last.result.sintese.map((s, i) => <Text key={i} style={styles.t}>• {s.item}: <Text style={{ fontWeight: "800" }}>{s.efeito}</Text></Text>)}
               </>) : null}
+              {last.result.conclusao ? (
+                <View style={styles.conclusion} testID="conference-conclusao">
+                  <Text style={styles.b}>Conclusão</Text>
+                  <Text style={styles.t}>{last.result.conclusao}</Text>
+                  {last.result.normas?.length ? <Text style={styles.small}>Base: {last.result.normas.join(" · ")}</Text> : null}
+                </View>
+              ) : null}
+              <Text style={styles.small}>Estimativas geradas por software com base na Lei 8.213/91 e na IN PRES/INSS 128/2022. Não são parecer jurídico e não substituem advogado.</Text>
             </View>
           ) : <PrimaryButton testID="conference-go-docs" title="Enviar CNIS ou PPP (foto ou PDF)" variant="secondary" onPress={() => router.push("/documents")} />}
         </>)}
@@ -98,4 +108,5 @@ const styles = StyleSheet.create({
   link: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary },
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
   item: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start" },
+  conclusion: { gap: spacing.xs, marginTop: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },
 });

@@ -6886,12 +6886,20 @@ async def account_hard_delete(body: DeleteAccountIn, req: Request, user=Depends(
 # ---------------------------------------------------------------- Conferência formal por IA (créditos pré-pagos)
 CONFERENCE_PROMPT = (
     "Você é um software de conferência FORMAL de documentos previdenciários. Recebe o texto lido do CNIS e/ou do PPP e as respostas do cliente. "
-    "Decomponha cada requisito OBJETIVO da EC 103/2019, Lei 8.213/91 e Decreto 3.048/99 aplicável ao benefício (idade, tempo de contribuição, carência, pontos, "
-    "indicadores do CNIS como PEXT, PREC-MENOR-MIN, AEXT-VI, campos formais e limites do PPP) e classifique cada item ISOLADAMENTE como 'Cumprido' ou 'Não Cumprido'. "
-    "Ao final, faça a Síntese Matemática: SOMENTE o efeito temporal ou de exclusão dos itens 'Não Cumprido' na simulação (ex.: '-14 meses de carência'). "
-    "PROIBIDO linguagem opinativa, recomendação, parecer jurídico ou previsão de resultado. Responda SÓ JSON: "
-    '{"beneficio":"...","itens":[{"requisito":"...","situacao":"Cumprido|Não Cumprido","base_legal":"...","detalhe":"fato objetivo"}],'
-    '"sintese":[{"item":"...","efeito":"..."}]}')
+    "Base normativa obrigatória: Lei 8.213/91, EC 103/2019, Decreto 3.048/99 e a Instrução Normativa PRES/INSS nº 128/2022 (cite o artigo da IN 128 sempre que houver); "
+    "pode usar normas complementares (Portarias DIRBEN/INSS 990 e 991/2022, Lei 10.666/2003, LC 123/2006, Lei 8.212/91, NR-15/NR-09, Lei 13.846/2019). "
+    "Decomponha cada requisito OBJETIVO aplicável ao benefício (idade, tempo de contribuição, carência, pontos, regras de transição, "
+    "indicadores do CNIS como PEXT, PREC-MENOR-MIN, AEXT-VI, IREM-INDPEND, vínculos sem data de saída, remunerações ausentes, e campos formais e limites do PPP: "
+    "responsável técnico, NIT, GFIP/código, agente nocivo, intensidade x limite, EPI eficaz, técnica de medição, períodos) e classifique cada item ISOLADAMENTE como 'Cumprido' ou 'Não Cumprido'. "
+    "Para CADA item 'Não Cumprido' informe: 'consequencia' (o que a pendência pode resultar no cálculo ou no requerimento, ex.: período não computado, carência menor, "
+    "exigência do INSS, indeferimento do enquadramento especial, valor menor) e 'como_corrigir' (providência documental objetiva prevista na norma, ex.: pedido de acerto "
+    "de vínculo/remuneração no Meu INSS com CTPS, holerites, termo de rescisão ou declaração do empregador; complementação de contribuição abaixo do mínimo; "
+    "solicitação ao empregador de PPP retificado com base no LTCAT; justificação administrativa), com a 'base_legal' do item. "
+    "Ao final: 'sintese' com o efeito temporal ou de exclusão de cada item 'Não Cumprido' na simulação (ex.: '-14 meses de carência'); e 'conclusao' em texto corrido, "
+    "objetivo, resumindo a situação geral, o que as pendências podem resultar e a ordem de correção sugerida pela norma. "
+    "Use linguagem técnica e neutra, sem garantir resultado e sem substituir advogado. Responda SÓ JSON: "
+    '{"beneficio":"...","itens":[{"requisito":"...","situacao":"Cumprido|Não Cumprido","base_legal":"...","detalhe":"fato objetivo","consequencia":"...","como_corrigir":"..."}],'
+    '"sintese":[{"item":"...","efeito":"..."}],"conclusao":"...","normas":["Lei 8.213/91","IN PRES/INSS 128/2022","..."]}')
 
 
 async def _credit_price() -> float:
