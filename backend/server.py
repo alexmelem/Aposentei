@@ -1679,6 +1679,8 @@ async def _drive_save_locked(user: dict, filename: str, data: bytes, mime: str) 
         res = await run_in_threadpool(_drive_upload_sync, svc, root, _client_folder_name(user), filename, data, mime, user.get(key))
         if user.get("user_id") and user.get(key) != res["folder_id"]:
             await db.users.update_one({"user_id": user["user_id"]}, {"$set": {key: res["folder_id"]}})
+        if user.get("user_id"):
+            await _drive_share_client(user["user_id"], svc)
         if mode == "oauth" and not root:
             await db.app_settings.update_one({"key": "google"}, {"$set": {"drive_root_id": res["root_id"]}})
         await db.app_settings.update_one({"key": "drive_status"}, {"$set": {"key": "drive_status", "last_error": None, "last_ok": now_utc()}}, upsert=True)
@@ -1687,6 +1689,92 @@ async def _drive_save_locked(user: dict, filename: str, data: bytes, mime: str) 
         logger.error("drive upload failed: %s", e)
         await db.app_settings.update_one({"key": "drive_status"}, {"$set": {"key": "drive_status", "last_error": str(e)[:160]}}, upsert=True)
         return None
+
+
+async def _drive_team_and_pros(user_id: str) -> set:
+    """Quem pode abrir a pasta do cliente no Drive: a equipe e o(s) profissional(is) do cliente (advogado responsável e médicos dos laudos)."""
+    emails = {a["email"].lower() for a in await db.users.find({"role": "admin", "email": {"$ne": None}}, {"_id": 0, "email": 1}).to_list(100) if a.get("email")}
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "responsible_lawyer_id": 1, "lawyer_source": 1}) or {}
+    ativo = u.get("lawyer_source") in ("mural", "direto") or bool(await db.adhesions.find_one({"user_id": user_id, "with_lawyer": True, "rescinded_at": None}, {"_id": 1}))
+    if u.get("responsible_lawyer_id") and ativo:  # cliente inativo: o advogado perde o acesso à pasta
+        lw = await db.lawyers.find_one({"lawyer_id": u["responsible_lawyer_id"]}, {"_id": 0, "email": 1}) or {}
+        if lw.get("email"):
+            emails.add(lw["email"].lower())
+    for did in await db.laudo_orders.distinct("doctor_id", {"user_id": user_id, "status": {"$in": list(MED_ACTIVE)}}):  # só médicos com atendimento em andamento
+        d = await db.doctors.find_one({"doctor_id": did}, {"_id": 0, "email": 1}) or {}
+        if d.get("email"):
+            emails.add(d["email"].lower())
+    return {e for e in emails if "@" in e and not e.endswith(("@example.com", ".local"))}
+
+
+def _drive_share_sync(svc, folder_id: str, add: set, remove: dict, quiet: set = frozenset()) -> tuple[dict, list]:
+    out, failed = {}, []
+    for e in sorted(add):
+        try:  # um e-mail sem conta Google (cannotInviteNonGoogleUser) não impede os demais
+            p = svc.permissions().create(fileId=folder_id, supportsAllDrives=True, sendNotificationEmail=e not in quiet,  # equipe sem e-mail a cada pasta nova
+                                         body={"type": "user", "role": "writer", "emailAddress": e}, fields="id").execute()
+            out[e] = p["id"]
+        except Exception as ex:
+            logger.warning("drive share %s: %s", e, str(ex)[:120])
+            failed.append(e)
+    for e, pid in remove.items():
+        with suppress(Exception):
+            svc.permissions().delete(fileId=folder_id, permissionId=pid, supportsAllDrives=True).execute()
+    return out, failed
+
+
+async def _drive_share_client(user_id: str, svc=None):
+    """Compartilha a pasta do cliente só com a equipe e com o profissional dele; tira o acesso de quem deixou de atender o cliente."""
+    mode, _ = await _drive_mode()
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, f"drive_folder_{mode}": 1, "drive_shared": 1, "drive_share_failed": 1}) if mode else None
+    folder = (u or {}).get(f"drive_folder_{mode}")
+    if not folder:
+        return
+    want, have = await _drive_team_and_pros(user_id), dict(u.get("drive_shared") or {})
+    fail = u.get("drive_share_failed") or {}
+    if any(e not in want for e in fail):  # profissional desvinculado: limpa a falha antiga (relink tenta na hora)
+        fail = {e: t for e, t in fail.items() if e in want}
+        await db.users.update_one({"user_id": user_id}, {"$set": {"drive_share_failed": fail}})
+    retry_ok = lambda e: not fail.get(e) or (now_utc() - _aware(fail[e])).total_seconds() > 86400  # e-mail sem conta Google: tenta de novo 1x por dia
+    add, remove = {e for e in want - set(have) if retry_ok(e)}, {e: p for e, p in have.items() if e not in want}
+    if not add and not remove:
+        return
+    try:
+        if svc is None:
+            svc = await run_in_threadpool(_sa_drive_service, _sa_info()) if mode == "service_account" else await run_in_threadpool(_drive_service, (await _google_settings())["refresh_token"])
+        team = {a["email"].lower() for a in await db.users.find({"role": "admin"}, {"_id": 0, "email": 1}).to_list(100) if a.get("email")}
+        new, failed = await run_in_threadpool(_drive_share_sync, svc, folder, add, remove, team)
+        have = {**{e: p for e, p in have.items() if e in want}, **new}
+        fail = {**{e: t for e, t in fail.items() if e in want and e not in new}, **{e: now_utc() for e in failed}}
+        await db.users.update_one({"user_id": user_id}, {"$set": {"drive_shared": have, "drive_share_failed": fail}})
+    except Exception as e:
+        logger.error("drive share failed: %s", e)
+
+
+async def _drive_share_once():
+    """A cada ciclo: ajusta o compartilhamento das pastas quando muda o advogado/médico do cliente ou a equipe."""
+    mode, _ = await _drive_mode()
+    if not mode:
+        return
+    async for u in db.users.find({f"drive_folder_{mode}": {"$nin": [None, ""]}}, {"_id": 0, "user_id": 1}):
+        await _drive_share_client(u["user_id"])
+
+
+async def _drive_save_for(user_id: str, doc: dict, data: bytes):
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "password_hash": 0})
+    if u:
+        await _drive_save_document(u, doc, data)
+
+
+async def _drive_save_proc(p: dict, data: bytes, signed: bool):
+    """Procurações e documentos do pedido (gerados e assinados) também vão para a pasta do cliente no Drive."""
+    u = await db.users.find_one({"user_id": p["user_id"]}, {"_id": 0, "password_hash": 0})
+    if not u:
+        return
+    nome = f"{p.get('tipo_label') or 'Procuração'}{' - ASSINADA' if signed else ''} - {now_utc().astimezone(TZ).strftime('%Y-%m-%d %H%M')} - {p.get('lawyer_name') or ''}.pdf"
+    res = await _drive_save(u, nome, data, "application/pdf")
+    if res:
+        await db.procuracoes.update_one({"proc_id": p["proc_id"]}, {"$set": {"drive_signed_id" if signed else "drive_file_id": res["file_id"]}})
 
 
 async def _drive_save_document(user: dict, doc: dict, data: bytes):
@@ -2853,11 +2941,17 @@ QUIZ_PROMPT = (
     "Quando uma foto de documento ajudar muito a confirmar (ex.: laudo médico, certidão de óbito, carteira de trabalho, CNIS, comprovante de deficiência), "
     "peça a foto. REGRAS OBRIGATÓRIAS: (1) sempre que precisar verificar tempo de contribuição, se a pessoa pagou o INSS ou qual foi o último trabalho/vínculo, "
     "peça a foto do CNIS (documento \"cnis\") — não confie só na resposta da pessoa; (2) sempre que for analisar doença, acidente ou deficiência, "
-    "peça a foto do laudo médico (documento \"laudo\"). Nunca peça carteira de trabalho e CNIS na mesma pergunta: são documentos diferentes (peça um de cada vez e explique como obter). Peça no máximo 3 fotos. Depois de no máximo 10 perguntas, dê o resultado.\n"
+    "peça a foto do laudo médico (documento \"laudo\"). Nunca peça carteira de trabalho e CNIS na mesma pergunta: são documentos diferentes (peça um de cada vez e explique como obter). Peça no máximo 3 fotos. Depois de no máximo 10 perguntas, dê o resultado. "
+    "DEFICIÊNCIA (LC 142/2013): SEMPRE que a análise envolver aposentadoria (a pessoa trabalhou/contribuiu), antes do resultado pergunte OBRIGATORIAMENTE se ela tem alguma deficiência (física, visual, auditiva, intelectual ou mental) que dificulta o dia a dia; "
+    "se SIM, peça a foto do PRIMEIRO laudo médico que mostra a deficiência (documento \"laudo\") para saber desde quando, e considere a aposentadoria da pessoa com deficiência (aposentadoria_pcd): "
+    "por idade (60 anos homem / 55 mulher, com 15 anos de contribuição na condição de deficiente) ou por tempo (25/20 anos grave, 29/24 moderada, 33/28 leve, homem/mulher), contando só o tempo desde o início da deficiência. "
+    "NO RESULTADO, mostre ao cliente: \"regras_cumpridas\" (lista curta de cada requisito: Cumprido ou Não cumprido, com o número, ex.: \"Idade: Cumprido (66 anos)\"), "
+    "\"valor_estimado\" (faixa simples do valor mensal provável, ex.: \"cerca de 1 salário mínimo\" ou \"entre R$ 2.000 e R$ 2.500\"; estime SEMPRE com os salários/contribuições informados, usando 1 salário mínimo como piso; vazio só se não houver nenhum dado) e "
+    "\"data_requisitos\" (mês/ano previsto em que cumprirá os requisitos que faltam, ex.: \"março de 2028\", calculado pela idade e pelo tempo informados; se já cumpre tudo, \"já cumpre os requisitos\"). É simulação matemática, sem parecer jurídico.\n"
     "Responda SOMENTE com JSON válido, sem markdown, em um destes formatos:\n"
     '{"tipo":"pergunta","texto":"...","ajuda":"explicação curta opcional"}\n'
     '{"tipo":"foto","texto":"Tire uma foto do seu ...","documento":"laudo|cat|rg|cpf|ctps|cnis|comprovante|outros"}\n'
-    '{"tipo":"resultado","benefit_key":"...","benefit_name":"...","elegivel":true,"ja_trabalhou":true,"explicacao":"2 ou 3 frases simples","documentos":["..."],"proximos_passos":["..."],"plano_ideal":"juridico (opcional)","motivo_plano":"(opcional)","orientar_contribuicao":false}\n'
+    '{"tipo":"resultado","benefit_key":"...","benefit_name":"...","elegivel":true,"ja_trabalhou":true,"explicacao":"2 ou 3 frases simples","documentos":["..."],"proximos_passos":["..."],"plano_ideal":"juridico (opcional)","motivo_plano":"(opcional)","orientar_contribuicao":false,"regras_cumpridas":["..."],"valor_estimado":"...","data_requisitos":"...","deficiencia_desde":"(mês/ano do 1º laudo, se houver)"}\n'
     'Use "elegivel":false quando a pessoa ainda NÃO cumpre os requisitos do benefício citado. '
     'Use "ja_trabalhou":true se a pessoa disse que já trabalhou com carteira assinada ou já contribuiu/pagou o INSS alguma vez; false se disse que nunca; se ainda não souber, pergunte antes do resultado. '
     'No BPC/LOAS (renda baixa, idoso ou pessoa com deficiência), pergunte se mora com outras pessoas e, se sim, pergunte se é casado(a) ou vive junto (união estável) com alguém que mora na casa, '
@@ -3398,25 +3492,26 @@ async def disclaimer_page(req: Request):
 <div class='card'><p><b>{_esc(emp)}</b>, inscrita no CNPJ sob o nº {_esc(cnpj)}, mantenedora do aplicativo e do site <b>Aposentei!</b> (“EMPRESA”), apresenta este Termo, que integra os <a href='{base}/api/termos'>Termos de Uso</a> e a <a href='{base}/api/privacidade'>Política de Privacidade</a>. Ao usar o app ou o site, o usuário declara ter lido, compreendido e aceitado este Termo.</p></div>
 
 <h2>Cláusula 1ª — Natureza privada e ausência de vínculo com o governo</h2>
-<p>1.1. A EMPRESA é pessoa jurídica de direito <b>privado</b>, que presta exclusivamente serviços de <b>apoio administrativo</b>, organização documental e acessibilidade a pessoas que desejam requerer benefícios previdenciários e assistenciais.</p>
+<p>1.1. A EMPRESA é pessoa jurídica de direito <b>privado</b>, constituída como empresa de <b>tecnologia da informação e licenciamento de software (SaaS)</b>. Ela fornece um software de autoatendimento (simulação matemática, conferência formal de documentos por IA e guias), um diretório informativo passivo de profissionais cadastrados e um software de gestão privada para advogados e médicos.</p>
 <p>1.2. A EMPRESA <b>não é órgão público</b>, não representa, não integra, não é credenciada, conveniada, autorizada nem patrocinada pelo Instituto Nacional do Seguro Social (INSS), pelo Ministério da Previdência Social, pela plataforma gov.br, pelo Governo Federal ou por qualquer outro ente ou entidade da Administração Pública, direta ou indireta.</p>
 <p>1.3. Os nomes “INSS”, “Meu INSS” e “gov.br” são citados apenas para identificar os órgãos e canais oficiais em que os pedidos são feitos, sem qualquer indicação de parceria, aprovação ou relação institucional.</p>
-<p>1.4. Todos os serviços oferecidos pelo INSS podem ser solicitados <b>gratuitamente</b> pelo próprio cidadão nos canais oficiais: <a href='https://www.gov.br/inss/pt-br' rel='noopener'>www.gov.br/inss</a>, <a href='https://meu.inss.gov.br' rel='noopener'>meu.inss.gov.br</a> ou telefone 135. A contratação da EMPRESA é facultativa e se refere unicamente ao apoio administrativo prestado.</p>
+<p>1.4. Todos os serviços oferecidos pelo INSS podem ser solicitados <b>gratuitamente</b> pelo próprio cidadão nos canais oficiais: <a href='https://www.gov.br/inss/pt-br' rel='noopener'>www.gov.br/inss</a>, <a href='https://meu.inss.gov.br' rel='noopener'>meu.inss.gov.br</a> ou telefone 135. O uso do software da EMPRESA é facultativo e se refere unicamente às funcionalidades tecnológicas contratadas.</p>
 
-<h2>Cláusula 2ª — Do objeto: apoio administrativo, sem garantia de resultado</h2>
+<h2>Cláusula 2ª — Do objeto: licença de uso de software, sem garantia de resultado</h2>
 <p>2.1. O serviço é <b>obrigação de meio</b>, e não de resultado. A EMPRESA não concede, não analisa com caráter decisório e não garante a concessão de qualquer benefício, o seu valor, a data de início ou o prazo de análise, que dependem exclusivamente do INSS ou, se for o caso, do Poder Judiciário.</p>
 <p>2.2. As análises prévias, simulações, triagens e respostas geradas por inteligência artificial têm caráter meramente informativo e orientativo, não constituindo parecer jurídico, decisão administrativa ou promessa de direito.</p>
-<p>2.3. A EMPRESA não presta serviços advocatícios. Quando contratado o Apoio Jurídico, a atuação jurídica é realizada por advogado(a) inscrito(a) na OAB, de forma independente e sob sua responsabilidade técnica e ética, nos termos da Lei 8.906/1994. Da mesma forma, as consultas médicas são realizadas por médicos parceiros, que respondem pelo ato médico conforme as normas do Conselho Federal de Medicina; o app apenas faz o agendamento.</p>
+<p>2.3. A EMPRESA não presta advocacia, consultoria jurídica, atendimento médico nem serviço de despachante, e não indica nem recomenda profissionais. Advogados (OAB) e médicos (CRM) são profissionais independentes cadastrados na plataforma; o usuário escolhe livremente e contrata diretamente com eles, que respondem pelos próprios atos nos termos da Lei 8.906/1994 e das normas do Conselho Federal de Medicina. A procuração, quando houver, é firmada diretamente entre o usuário e o advogado.</p>
+<p>2.4. O pedido automatizado no Meu INSS é serviço tecnológico opcional, sem análise jurídica, executado pelo software ou, quando a automação não concluir, pela equipe de suporte técnico, nas condições do termo específico.</p>
 
 <h2>Cláusula 3ª — Isenção quanto aos sistemas e sites do governo</h2>
 <p>3.1. A EMPRESA <b>não se responsabiliza</b> por falhas, instabilidades, indisponibilidades, lentidão, erros de processamento, perda de dados, alterações de regras, de layout ou de procedimentos, exigências, indeferimentos, atrasos, greves ou quaisquer outros eventos ocorridos nos sistemas, sites, aplicativos, agências ou atendimentos do INSS, do Meu INSS, do gov.br, do CNIS, da Receita Federal, da Justiça ou de qualquer outro órgão público.</p>
 <p>3.2. Prazos e resultados que dependam de atos de órgãos públicos não podem ser imputados à EMPRESA, por se tratarem de fato de terceiro e de caso fortuito ou força maior (art. 393 do Código Civil e art. 14, § 3º, II, do Código de Defesa do Consumidor).</p>
 <p>3.3. O conteúdo exibido de fontes oficiais é reproduzido para fins informativos; em caso de divergência, prevalece sempre a informação publicada pelo órgão oficial.</p>
 
-<h2>Cláusula 4ª — Colaboradores, parceiros e informações do usuário</h2>
-<p>4.1. Médicos, advogados e demais profissionais parceiros atuam com autonomia técnica e respondem pessoalmente pelos atos privativos de suas profissões, nos termos das respectivas leis e códigos de ética.</p>
+<h2>Cláusula 4ª — Profissionais independentes, fornecedores e informações do usuário</h2>
+<p>4.1. Médicos e advogados cadastrados não são empregados, sócios nem conveniados da EMPRESA; atuam com autonomia técnica e respondem pessoalmente pelos atos privativos de suas profissões e pelos valores que cobram, nos termos das respectivas leis e códigos de ética.</p>
 <p>4.2. A EMPRESA não responde por prejuízos decorrentes de informações incompletas, inexatas ou falsas, de documentos não enviados ou enviados fora do prazo, de dados de acesso incorretos, ou do descumprimento, pelo usuário, de exigências e orientações recebidas (culpa exclusiva do consumidor — art. 14, § 3º, II, do CDC).</p>
-<p>4.3. Quanto aos atos de seus colaboradores, a responsabilidade da EMPRESA fica limitada, na <b>máxima extensão permitida pela legislação</b>, aos danos diretos comprovadamente causados por falha na prestação do serviço administrativo contratado, excluídos lucros cessantes, valores de benefício não concedido e danos indiretos, e limitada ao valor efetivamente pago pelo usuário pelo serviço específico em que ocorreu a falha.</p>
+<p>4.3. Quanto aos atos de seus colaboradores, a responsabilidade da EMPRESA fica limitada, na <b>máxima extensão permitida pela legislação</b>, aos danos diretos comprovadamente causados por falha do software, excluídos lucros cessantes, valores de benefício não concedido e danos indiretos, e limitada ao valor efetivamente pago pelo usuário pela funcionalidade específica em que ocorreu a falha.</p>
 <p>4.4. Nada neste Termo afasta direitos que a lei considera irrenunciáveis, em especial os previstos no Código de Defesa do Consumidor (arts. 25 e 51, I). Caso alguma cláusula seja considerada inválida, as demais permanecem válidas.</p>
 
 <h2>Cláusula 5ª — Disposições finais</h2>
@@ -3443,16 +3538,16 @@ async def terms_page(req: Request):
 <p><b>3. Conferência formal por IA:</b> com créditos pré-pagos, a IA confere cada requisito objetivo da lei (Cumprido ou Não Cumprido) e mostra só o efeito matemático na simulação, sem caráter de parecer jurídico.</p>
 <p><b>4. Profissionais:</b> a relação jurídica e financeira com advogados e médicos é direta entre você e o profissional, que responde pelo próprio trabalho perante a OAB ou o CRM.</p>
 <p><b>5. Exclusão imediata (LGPD):</b> os dados são usados só para o que você pediu. Em Perfil &gt; “Excluir Meus Dados Agora” você apaga, na hora e de forma definitiva, a sua conta, documentos, análises e cálculos (art. 18, VI, da LGPD).</p>
-<p><b>6. Pedido automatizado no Meu INSS (opcional):</b> se você contratar, o software faz o pedido com os dados do app, sem análise jurídica. O pedido pode ser concluído pela automação (IA) ou, quando ela não conseguir, pela equipe de suporte técnico. Valor: R$ 1.500,00 (boleto ou cartão, até 10x, juros do parcelamento por conta do cliente) ou R$ 2.000,00 em 10x somente após a concessão. Nesse serviço, a sua senha do Meu INSS fica criptografada (AES-256-GCM) até a concessão e a quitação dos boletos, e então é apagada.</p>
+<p><b>6. Pedido automatizado no Meu INSS (opcional):</b> se você contratar, o software faz o pedido com os dados do app, sem análise jurídica. O pedido pode ser concluído pela automação (IA) ou, quando ela não conseguir, pela equipe de suporte técnico. Valor: 1x de R$ 1.500,00 ou até 10 parcelas no boleto ou cartão (com os juros do parcelamento por conta do cliente), ou 10 parcelas de R$ 200,00 somente após a concessão. Nesse serviço, a sua senha do Meu INSS fica criptografada (AES-256-GCM) até a concessão e a quitação dos boletos, e então é apagada.</p>
 <p><b>7. Dados gov.br para emitir o CNIS:</b> ao informar seus dados gov.br para a emissão do CNIS, você aceita o termo específico exibido na tela (senha só na memória, por até 2 dias úteis, destruída quando o CNIS é anexado).</p>
 <p><b>8. Contratação eletrônica e título executivo:</b> você declara ciência e anuência com a contratação eletrônica; os aceites com data, hora, IP (e foto, quando pedida) valem como assinatura (MP 2.200-2/2001 e Lei 14.063/2020) e os instrumentos de contratação constituem título executivo extrajudicial (art. 784, III e § 4º, do CPC), podendo gerar execução em caso de inadimplemento.</p>
 <p class='muted'>O seu aceite fica registrado com data, hora (UTC) e endereço IP.</p></div>
-<h2>1. O que o app faz</h2><p>O Aposentei! ajuda você a organizar documentos, entender o benefício adequado e fazer o seu pedido no INSS (auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte, salário-maternidade e aposentadorias), com ferramentas de software: análise grátis, guia do pedido, Conferência do CNIS/PPP por IA (créditos) e diretório de advogados e médicos independentes, que você contrata direto. O pedido é sempre feito por você ou pelo profissional que você escolher.</p>
+<h2>1. O que o app faz</h2><p>O Aposentei! é um software que ajuda você a organizar documentos, simular matematicamente os requisitos e se orientar sobre o pedido no INSS (auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte, salário-maternidade e aposentadorias), com ferramentas de software: análise grátis, guia do pedido, Conferência do CNIS/PPP por IA (créditos) e diretório de advogados e médicos independentes, que você contrata direto. O pedido é feito por você, pelo profissional que você escolher ou, se você contratar, pelo pedido automatizado (cláusula essencial 6).</p>
 <div class='card'><p><b>O Aposentei! não é um app do governo</b> e não tem ligação com o INSS, o Meu INSS ou o gov.br. A decisão sobre o benefício é sempre do INSS; não garantimos a concessão nem prazos. Veja o <a href='{base}/api/isencao'>Termo de Isenção de Vínculo Governamental e Limitação de Responsabilidade</a>.</p></div>
 <h2>2. Quem pode usar</h2><p>Maiores de 18 anos, ou o responsável legal em nome de menor ou dependente. Você deve informar dados verdadeiros e enviar documentos autênticos; informações falsas podem causar o indeferimento do pedido e responsabilidade legal.</p>
 <h2>3. Sua conta</h2><p>Você é responsável por guardar sua senha e pelo uso da sua conta. Se esquecer a senha, use “Esqueci minha senha” na tela de entrada: enviamos um código de 6 números para o seu e-mail, válido por 15 minutos. Se informar a senha do gov.br para o suporte de extração do CNIS, ela segue a regra do cofre volátil (cláusula essencial 2).</p>
-<h2>4. Inteligência artificial</h2><p>A triagem, o atendente virtual e a análise de documentos usam inteligência artificial de outras empresas. As respostas da IA são orientações e podem conter erros; elas não substituem a análise da equipe nem o parecer de um advogado.</p>
-<h2>5. Advogados e médicos</h2><p>Advogados (OAB) e médicos (CRM) são profissionais independentes, cadastrados e aprovados pela equipe. Eles não são empregados nem conveniados do Aposentei!. Você os escolhe no diretório ou no mural, combina o serviço e paga direto a eles pelo app. Antes do primeiro contato você assina o <a href='{base}/api/termo-profissional'>Termo de Consentimento</a> de que a plataforma apenas fornece o software.</p>
+<h2>4. Inteligência artificial</h2><p>A triagem, o atendente virtual e a análise de documentos usam inteligência artificial de outras empresas. As respostas da IA são simulações matemáticas e informações sobre o uso do app, podem conter erros e não são parecer jurídico nem médico; para orientação sobre o seu caso, contrate um profissional.</p>
+<h2>5. Advogados e médicos</h2><p>Advogados (OAB) e médicos (CRM) são profissionais independentes, cadastrados na plataforma. Eles não são empregados nem conveniados do Aposentei!. Você os escolhe no diretório ou no mural, combina o serviço e paga direto a eles pelo app. Antes do primeiro contato você assina o <a href='{base}/api/termo-profissional'>Termo de Consentimento</a> de que a plataforma apenas fornece o software.</p>
 <h2>6. Preços e pagamentos</h2><ul>
 <li>O valor dos créditos da Conferência por IA e o valor de cada profissional aparecem no app <b>antes</b> de você pagar.</li>
 <li>A plataforma não vende planos e não cobra percentual sobre os valores atrasados. Você paga só os créditos da Conferência por IA que usar, ou o profissional que contratar, direto a ele pelo app.</li>
@@ -3537,27 +3632,29 @@ async def privacy_page(req: Request):
     base = _public_base(req)
     return _page("Política de Privacidade — Aposentei!", f"""<div class='w'><h1>Política de Privacidade</h1>
 <p class='muted'>Última atualização: {datetime.now(TZ).strftime('%m/%Y')}</p>
-<div class='card'><p>Esta política explica como o app <b>Aposentei!</b>, mantido por <b>{_esc(emp)}</b>, empresa de apoio administrativo, CNPJ {_esc(cnpj)} (“nós”), coleta, usa, guarda e protege os seus dados pessoais, conforme a Lei Geral de Proteção de Dados (Lei 13.709/2018 – LGPD).</p></div>
+<div class='card'><p>Esta política explica como o app <b>Aposentei!</b>, mantido por <b>{_esc(emp)}</b>, empresa de tecnologia da informação e licenciamento de software (SaaS), CNPJ {_esc(cnpj)} (“nós”), coleta, usa, guarda e protege os seus dados pessoais, conforme a Lei Geral de Proteção de Dados (Lei 13.709/2018 – LGPD).</p></div>
 <h2>1. Quais dados coletamos</h2><ul>
 <li><b>Cadastro:</b> nome, e-mail, telefone, CPF, RG, data de nascimento, estado civil, profissão e endereço.</li>
 <li><b>Documentos que você envia:</b> fotos ou PDF de RG/CNH, CPF, comprovante de residência, carteira de trabalho, CNIS, certidões e laudos médicos (dados de saúde — dado sensível).</li>
 <li><b>Respostas da triagem</b>, mensagens, áudios que você grava para o atendente virtual e a selfie da assinatura eletrônica.</li>
-<li><b>Acesso ao Meu INSS (gov.br):</b> CPF e senha, somente se você escolher informar, guardados com criptografia.</li>
+<li><b>Acesso ao Meu INSS (gov.br):</b> CPF e senha, somente se você escolher informar: para emitir o CNIS, a senha fica só na memória do sistema por até 2 dias úteis; no pedido automatizado, fica criptografada até a concessão e a quitação dos boletos.</li>
+<li><b>Dados de clientes de profissionais:</b> quando um advogado ou médico usa a agenda do app para atender alguém, recebemos nome, CPF, e-mail e celular informados por ele, como operadores (LGPD, art. 39).</li>
 <li><b>Dados de pagamento:</b> cobranças, boletos e PIX gerados pelo Asaas. Não guardamos o número do seu cartão.</li></ul>
 <h2>2. Para que usamos</h2><ul>
-<li>Indicar o benefício adequado, conferir documentos e preparar, protocolar e acompanhar o seu pedido no INSS.</li>
-<li>Gerar procuração, termo de representação e contrato com os seus dados.</li>
-<li>Avisar sobre perícias, exigências, resultados, reuniões e pagamentos (no app e por e-mail).</li>
-<li>Cobrar os valores contratados e cumprir obrigações legais.</li></ul>
+<li>Fazer a simulação do seu direito, a conferência formal de documentos (CNIS/PPP) e, se você contratar, o pedido automatizado no Meu INSS.</li>
+<li>Gerar os documentos que você ou o seu advogado pedirem (por exemplo, a procuração entre você e o advogado).</li>
+<li>Mostrar o diretório e o mural e repassar o seu contato só ao profissional que aceitar o seu pedido, com a sua autorização.</li>
+<li>Avisar sobre perícias, exigências, resultados, reuniões e pagamentos (no app, por e-mail e por WhatsApp).</li>
+<li>Processar os pagamentos aos profissionais e o uso do software (créditos/UCs) e cumprir obrigações legais.</li></ul>
 <p>Bases legais (LGPD, arts. 7º e 11): execução do contrato, seu consentimento (dados de saúde e acesso ao Meu INSS), cumprimento de obrigação legal e exercício regular de direitos.</p>
 <h2>3. Inteligência artificial de outras empresas</h2>
-<div class='card'><p>Para analisar documentos, laudos, o CNIS e as suas respostas, o app envia esse conteúdo a serviços de <b>inteligência artificial de outras empresas</b> (Anthropic – Claude, Google – Gemini e OpenAI). O envio é feito apenas para gerar a análise do seu caso; essas empresas atuam como operadoras e não usam os seus dados para outros fins sob os nossos contratos. A análise da IA é preliminar e sempre pode ser revista pela nossa equipe.</p></div>
+<div class='card'><p>Para analisar documentos, laudos, o CNIS e as suas respostas, o app envia esse conteúdo a serviços de <b>inteligência artificial de outras empresas</b> (Anthropic – Claude, Google – Gemini e OpenAI). O envio é feito apenas para gerar a análise do seu caso; essas empresas atuam como operadoras e não usam os seus dados para outros fins sob os nossos contratos. A análise da IA é uma simulação matemática feita por software, sem caráter de parecer jurídico.</p></div>
 <h2>4. Com quem compartilhamos</h2><ul>
-<li><b>INSS / Meu INSS</b>, para fazer e acompanhar o seu pedido;</li>
-<li><b>Advogados conveniados</b>, somente se você contratar o Apoio Jurídico;</li>
-<li><b>Médicos parceiros</b>, somente se você agendar uma consulta médica pelo app (nome, contato e dados necessários para a consulta e o laudo);</li>
+<li><b>INSS / Meu INSS</b>, somente se você contratar o pedido automatizado;</li>
+<li><b>Advogados e médicos cadastrados</b> (profissionais independentes), somente o profissional que você escolher ou que aceitar o seu pedido no mural, com o seu consentimento;</li>
 <li><b>Asaas</b> (pagamentos e nota fiscal), <b>Autentique</b> (assinatura eletrônica de documentos), <b>Resend</b> (envio de e-mails), <b>Google</b> (agenda das reuniões e consultas e videochamada só das reuniões com advogado e equipe; a consulta médica é por chat, texto e áudio — consultas) e os provedores de IA acima;</li>
-<li><b>PrevSempre / Banco Mercantil</b>, somente se você autorizar o débito automático.</li></ul>
+<li><b>Provedor de WhatsApp</b> conectado pela equipe ou pelo profissional, para enviar links e lembretes de reuniões;</li>
+<li><b>Google Drive da plataforma</b>: seus documentos, petições e versões assinadas ficam numa pasta só sua, aberta apenas pela equipe e pelo advogado ou médico que atende você; o acesso do profissional é retirado quando ele deixa de atender você.</li></ul>
 <p>Nunca vendemos seus dados. Seus dados de acesso ao Meu INSS <b>não são disponibilizados a terceiros</b>.</p>
 <h2>5. Por quanto tempo guardamos</h2>
 <p>Guardamos os dados enquanto a sua conta estiver ativa e pelo tempo necessário para concluir o pedido. Depois que o pedido termina ou a conta é excluída, seguimos os prazos da lei:</p><ul>
@@ -3565,8 +3662,8 @@ async def privacy_page(req: Request):
 <li><b>Notas fiscais e dados fiscais:</b> até 10 anos, conforme a legislação tributária.</li>
 <li><b>Registros de acesso ao app (data, hora e IP):</b> 6 meses (Marco Civil da Internet, art. 15).</li>
 <li><b>Documentos, laudos, respostas da triagem, mensagens, áudios e selfie:</b> apagados logo após a exclusão da conta, salvo se fizerem parte de um processo em andamento.</li>
-<li><b>Login do Meu INSS (gov.br):</b> apagado na hora em que você remove no app ou exclui a conta.</li></ul>
-<p>Você pode excluir a sua conta a qualquer momento em Perfil &gt; Excluir minha conta ou <a href='{base}/api/excluir-conta'>pela internet</a>: o acesso é encerrado na hora e a equipe valida o pedido em até 7 dias; sem pendências, a conta e os dados são apagados e você recebe um e-mail com o resultado. Ao fim dos prazos acima, os dados guardados também são apagados ou anonimizados.</p>
+<li><b>Login do Meu INSS (gov.br):</b> apagado ao fim do prazo de cada serviço, ou na hora em que você usa “Excluir Meus Dados Agora”.</li></ul>
+<p>Você pode apagar tudo na hora em Perfil &gt; “Excluir Meus Dados Agora” (exclusão definitiva, LGPD art. 18, VI) ou pedir a exclusão <a href='{base}/api/excluir-conta'>pela internet</a>. Ao fim dos prazos acima, os dados guardados também são apagados ou anonimizados.</p>
 <h2>6. Dados enviados para fora do Brasil</h2>
 <p>Alguns parceiros guardam ou processam dados em servidores no exterior (principalmente Estados Unidos e União Europeia):</p><ul>
 <li><b>Inteligência artificial</b> (Anthropic, Google e OpenAI): documentos, laudos e respostas enviados para gerar a análise;</li>
@@ -3587,7 +3684,7 @@ async def privacy_page(req: Request):
 <li>Senhas guardadas de forma irreversível (hash) — nem a equipe consegue vê-las.</li>
 <li>Senha do Meu INSS guardada com criptografia, usada apenas para o seu pedido.</li>
 <li>Documentos guardados em armazenamento privado, abertos só por quem está logado e tem permissão.</li>
-<li>Acesso da equipe, médicos e advogados limitado ao necessário para cada atendimento, com registro das ações importantes.</li>
+<li>Acesso da equipe e dos profissionais limitado ao necessário, com registro em auditoria; a senha do Meu INSS só é vista pela equipe se a automação não concluir o pedido.</li>
 <li>Bloqueio de tentativas repetidas de login e sessões que expiram.</li></ul>
 <h2>9. Em caso de vazamento ou incidente</h2>
 <p>Se acontecer um incidente de segurança que possa trazer risco ou dano relevante a você (por exemplo, acesso indevido aos seus documentos), nós vamos:</p><ol>
@@ -4660,9 +4757,9 @@ def _fmt_cpf(c: Optional[str]) -> str:
 
 
 def _contratada(cfg: dict) -> str:
-    """A contratada é a empresa de apoio administrativo, representada pelo seu único sócio (não é escritório de advocacia)."""
-    return (f"{cfg.get('office_name') or 'Aposentei!'}, empresa de apoio administrativo, inscrita no CNPJ sob o nº {cfg.get('company_cnpj') or '29.242.165/0001-51'}"
-            + (f", com sede em {cfg['office_address']}" if cfg.get("office_address") else "")
+    """A contratada é a empresa de tecnologia (software), representada pelo seu único sócio (não é escritório de advocacia)."""
+    return (f"{cfg.get('office_name') or 'Aposentei!'}, empresa de tecnologia da informação e licenciamento de software (SaaS), inscrita no CNPJ sob o nº {cfg.get('company_cnpj') or '29.242.165/0001-51'}"
+            
             + f", neste ato representada por seu único sócio e representante legal, {cfg.get('company_rep_name') or 'Alex Albuquerque Jorge Melem'}, CPF {cfg.get('company_rep_cpf') or '003.670.292-78'}")
 
 
@@ -4690,11 +4787,11 @@ def _procuracao_text(u: dict, cfg: dict, benefit: str, outorgante: str, city_dat
         "o CNIS e extratos; receber comunicações e notificações; desistir ou pedir o cancelamento do requerimento em caso de rescisão do contrato"
         + "; interpor recurso ao Conselho de Recursos da Previdência Social (CRPS); e praticar os demais atos necessários na esfera administrativa (IN PRES/INSS nº 128/2022).",
         "PODERES PARA CONSTITUIR ADVOGADO: a OUTORGADA poderá constituir advogado(s), e substabelecer, com ou sem reserva de iguais poderes, a advogado(s) regularmente inscrito(s) "
-        "na OAB e conveniado(s) à plataforma, outorgando-lhes, em nome do(a) OUTORGANTE, os poderes da cláusula ad judicia et extra para o foro em geral e os PODERES ESPECIAIS para atuar "
+        "na OAB e cadastrado(s) na plataforma, outorgando-lhes, em nome do(a) OUTORGANTE, os poderes da cláusula ad judicia et extra para o foro em geral e os PODERES ESPECIAIS para atuar "
         "perante o INSS, o CRPS e a Justiça Federal (inclusive Juizados Especiais Federais e Turmas Recursais), em qualquer instância, podendo propor ação, contestar, recorrer, "
         "confessar, reconhecer a procedência do pedido, transigir, desistir, renunciar ao direito sobre o qual se funda a ação, firmar acordo e compromisso, receber intimações, "
         "requerer e acompanhar perícias e assinar declaração de hipossuficiência econômica (art. 105 do CPC).",
-        "LIMITES: a OUTORGADA, por ser empresa de apoio administrativo, não pratica atos privativos da advocacia, que serão sempre praticados pelo(a) advogado(a) constituído(a). "
+        "LIMITES: a OUTORGADA, por ser empresa de tecnologia (software), não pratica atos privativos da advocacia, que serão sempre praticados pelo(a) advogado(a) constituído(a). "
         "Esta procuração não confere poderes para sacar ou receber valores do benefício em nome do(a) OUTORGANTE.",
         "Validade: até a conclusão do requerimento, de seus recursos e de eventual processo judicial, podendo ser revogada a qualquer tempo.",
         city_date, "", "_________________________________________", f"{_blank(u.get('name'))} – Outorgante",
@@ -4738,11 +4835,11 @@ def _contract_text(u: dict, cfg: dict, benefit: str, with_lawyer: bool) -> tuple
     return ("contrato_adesao", "CONTRATO DE PRESTAÇÃO DE SERVIÇOS DE APOIO ADMINISTRATIVO PREVIDENCIÁRIO", [
         f"CONTRATANTE: {_blank(u.get('name'))}, CPF {_fmt_cpf(u.get('cpf'))}, residente em {_blank(u.get('endereco'), 40)}.",
         f"CONTRATADA: {_contratada(cfg)}.",
-        f"1. OBJETO. Prestação de serviço de apoio administrativo ao requerimento de {benefit} junto ao INSS, no plano {plano}"
-        + (": orientação, conferência de documentos, protocolo e acompanhamento do pedido e, por meio de advogados conveniados cadastrados na plataforma, análise jurídica, recurso ao CRPS e, se necessário, ação judicial."
+        f"1. OBJETO. Licença de uso de software para o requerimento de {benefit} junto ao INSS, no plano {plano}"
+        + (": orientação, conferência de documentos, protocolo e acompanhamento do pedido e, por meio de advogados independentes cadastrados na plataforma, análise jurídica, recurso ao CRPS e, se necessário, ação judicial."
            if with_lawyer else ": orientação passo a passo, conferência de documentos, protocolo do pedido pela equipe e acompanhamento no Meu INSS.")
         + (f" PEDIDO AGENDADO: o(a) CONTRATANTE ainda não cumpre os requisitos; o requerimento será apresentado a partir de {'/'.join(reversed(cfg['_scheduled_for'].split('-')))}, data provável em que os completa, sujeita a confirmação pela documentação apresentada." if cfg.get("_scheduled_for") else ""),
-        "2. NATUREZA DO SERVIÇO. A CONTRATADA é empresa de apoio administrativo e não presta serviços advocatícios. Quando contratado, o apoio jurídico é prestado por advogados parceiros "
+        "2. NATUREZA DO SERVIÇO. A CONTRATADA é empresa de tecnologia (software) e não presta serviços advocatícios. Quando contratado, o apoio jurídico é prestado por advogados parceiros "
         "cadastrados na plataforma, que atuam com independência técnica e, se houver ação judicial, recebem procuração própria do(a) CONTRATANTE.",
         "3. AUTORIZAÇÃO DE ACESSO AO MEU INSS. O(A) CONTRATANTE autoriza a CONTRATADA a acessar, consultar, movimentar e alterar sua conta no Meu INSS (gov.br) com os dados de acesso "
         "informados no aplicativo, para protocolar, acompanhar, cumprir exigências e, em caso de rescisão, desistir ou cancelar o pedido. Os dados são guardados com criptografia, "
@@ -5281,6 +5378,12 @@ async def admin_case_update(user_id: str, body: CaseUpdateIn, req: Request, admi
         upd["next_appointment"] = None
     await db.cases.update_one({"user_id": user_id}, {"$set": upd, "$push": {"updates": entry}}, upsert=True)
     granted = body.status == "deferido"
+    if granted:
+        try:
+            await _protocolo_grant(user_id)  # pedido automatizado: boletos criados na hora da concessão
+        except Exception as e:
+            logger.error("protocolo grant on case: %s", e)
+            _notify_admin_bg("Falha ao criar os boletos do pedido automatizado", [f"Cliente {user_id}: use Tarefas > Registrar benefício concedido para tentar de novo."])
     if body.status in ("exigencia", "indeferido"):
         await _send_upgrade_offer(user_id, body.status)
     what = "perícia médica" if body.status == "pericia_agendada" else "avaliação social"
@@ -5456,7 +5559,8 @@ async def _meeting_reminders_once():
         when = r["scheduled_at"].replace(tzinfo=timezone.utc).astimezone(TZ).strftime("%H:%M")
         link = r.get("meet_link") or ""
         await _notify(r["user_id"], "Sua reunião começa em 1 hora", f"Às {when} você conversa com {r.get('lawyer_name') or 'nossa equipe'}. Toque em Minhas reuniões para entrar.", "meeting")
-        u = await db.users.find_one({"user_id": r["user_id"]}, {"_id": 0, "email": 1, "name": 1})
+        u = await db.users.find_one({"user_id": r["user_id"]}, {"_id": 0, "email": 1, "name": 1, "phone": 1, "whatsapp": 1})
+        await _phone_send((u or {}).get("whatsapp") or (u or {}).get("phone"), f"Sua reunião começa em 1 hora (às {when})." + (f" Link: {link}" if link.startswith("https://") else " Entre pelo app, em Minhas reuniões."), f"appt:{r['appointment_id']}:1h")
         if not (u and u.get("email")):
             continue
         btn = f"<p><a href='{_esc(link)}'>Entrar na reunião</a></p>" if link.startswith("https://") else "<p>O link estará no app, em Minhas reuniões.</p>"
@@ -5528,10 +5632,124 @@ async def appointment_rsvp(appt_id: str, a: str = "", s: str = ""):
     return HTMLResponse(_RsvpPage.html("Vamos remarcar", "Abra o app Aposentei!, toque em Minhas reuniões e depois em Remarcar para escolher o novo dia e horário."))
 
 
+ZAPI = "https://api.z-api.io/instances/{i}/token/{t}"
+
+
+def _zapi_creds(rec: Optional[dict] = None) -> Optional[tuple]:
+    """WhatsApp sincronizado por QR code (Z-API): o do profissional, se ele conectou o dele; senão, o da equipe."""
+    if rec and rec.get("zapi_instance_id") and rec.get("zapi_instance_token"):
+        return rec["zapi_instance_id"], rec["zapi_instance_token"]
+    if os.environ.get("ZAPI_INSTANCE_ID") and os.environ.get("ZAPI_INSTANCE_TOKEN"):
+        return os.environ["ZAPI_INSTANCE_ID"], os.environ["ZAPI_INSTANCE_TOKEN"]
+    return None
+
+
+async def _zapi(method: str, path: str, creds: tuple, body: Optional[dict] = None) -> dict:
+    async with httpx.AsyncClient(timeout=20) as hc:
+        r = await hc.request(method, ZAPI.format(i=creds[0], t=creds[1]) + path, json=body, headers={"Client-Token": os.environ.get("ZAPI_CLIENT_TOKEN", "")})
+    return r.json() if r.content else {}
+
+
+async def _phone_send(phone: Optional[str], text: str, ref: str, rec: Optional[dict] = None):
+    """WhatsApp para o cliente pelo número sincronizado (profissional ou equipe). Sem WhatsApp conectado, fica na fila (phone_outbox)."""
+    d = re.sub(r"\D", "", phone or "")
+    if len(d) < 10:
+        return
+    d = d if d.startswith("55") and len(d) >= 12 else "55" + d
+    status, creds = "aguardando_whatsapp", _zapi_creds(rec)
+    if creds:
+        try:
+            r = await _zapi("POST", "/send-text", creds, {"phone": d, "message": text})
+            status = "enviado" if (r.get("zaapId") or r.get("messageId")) else "falhou"
+        except Exception as e:
+            logger.warning("zapi send: %s", e)
+            status = "falhou"
+    with suppress(Exception):
+        await db.phone_outbox.insert_one({"ref": ref, "phone": d, "text": text, "status": status, "created_at": now_utc()})
+
+
+class ZapiIn(BaseModel):
+    instance_id: str = Field(min_length=8, max_length=64)
+    instance_token: str = Field(min_length=8, max_length=64)
+
+
+async def _wa_owner(user: dict) -> tuple:
+    if user.get("role") == "admin":
+        return None, None
+    kind, coll, rec = await _pro_of(user)
+    return coll, rec
+
+
+@api.put("/whatsapp/instance")
+async def wa_set_instance(body: ZapiIn, user=Depends(get_user)):
+    """Profissional conecta o próprio WhatsApp (instância Z-API dele)."""
+    coll, rec = await _wa_owner(user)
+    if coll is None:
+        raise HTTPException(status_code=400, detail="equipe_usa_configuracao")
+    k = "lawyer_id" if "lawyer_id" in rec else "doctor_id"
+    await coll.update_one({k: rec[k]}, {"$set": {"zapi_instance_id": body.instance_id.strip(), "zapi_instance_token": body.instance_token.strip()}})
+    return {"ok": True}
+
+
+@api.get("/whatsapp/qr")
+async def wa_qr(user=Depends(get_user)):
+    """Status do WhatsApp sincronizado e, se desconectado, o QR code para escanear (WhatsApp > Aparelhos conectados)."""
+    if user.get("role") not in ("admin", "lawyer", "doctor"):
+        raise HTTPException(status_code=403, detail="forbidden")
+    _, rec = await _wa_owner(user)
+    creds = _zapi_creds(rec) if rec is None or rec.get("zapi_instance_id") else None
+    if not creds:
+        return {"configured": False, "connected": False, "qr": None}
+    try:
+        st = await _zapi("GET", "/status", creds)
+        if st.get("connected"):
+            return {"configured": True, "connected": True, "qr": None}
+        q = await _zapi("GET", "/qr-code/image", creds)
+        return {"configured": True, "connected": False, "qr": q.get("value")}
+    except Exception as e:
+        logger.warning("zapi qr: %s", e)
+        raise HTTPException(status_code=502, detail="whatsapp_indisponivel")
+
+
+REMINDER_STEPS = (("3d", timedelta(days=3), "em 3 dias", timedelta(hours=48)), ("24h", timedelta(hours=24), "amanhã", timedelta(hours=1)), ("1h", timedelta(hours=1), "em 1 hora", timedelta(0)))
+
+
+async def _session_reminders_once():
+    """Lembretes por e-mail e celular 3 dias, 24 horas e 1 hora antes (o último reenvia o link) — agenda do profissional e reuniões do app."""
+    now = now_utc()
+    base = PUBLIC_BASE["url"] or os.environ.get("PUBLIC_URL", "")
+    for key, delta, label, floor in REMINDER_STEPS:  # cada lembrete só vale dentro da sua janela (não manda os 3 juntos)
+        # agenda privada do profissional (clientes de dentro ou de fora): só sessões pagas
+        q = {"status": "pago", f"reminder_{key}_at": None, "slot_start": {"$gt": now + floor, "$lte": now + delta + timedelta(minutes=5)}}
+        while (s := await db.pro_sessions.find_one_and_update(q, {"$set": {f"reminder_{key}_at": now}})):
+            when = s["slot_start"].replace(tzinfo=timezone.utc).astimezone(TZ).strftime("%d/%m às %H:%M")
+            link = f"{base}/api/sessao/{s['token']}" if key == "1h" else ""
+            txt = f"Lembrete: a sua chamada de vídeo com {s.get('pro_name')} é {label} ({when})." + (f" Entre pelo link: {link}" if link else "")
+            with suppress(Exception):
+                await send_email(to=s["client_email"], subject=f"Lembrete: chamada com {s.get('pro_name')} {label}",
+                                 html=f"<p>{_esc(txt.split(' Entre pelo link')[0])}</p>" + (f"<p><a href='{_esc(link)}'>Entrar na chamada</a></p>" if link else ""))
+            await _phone_send(s.get("client_phone"), txt, f"pss:{s['session_id']}:{key}", await (db.lawyers if s["pro_kind"] == "lawyer" else db.doctors).find_one({f"{s['pro_kind']}_id": s["pro_id"]}, {"_id": 0}))
+        if key == "1h":
+            continue  # o lembrete de 1 hora das reuniões do app já existe (_meeting_reminders_once), com o link
+        q = {"status": {"$nin": ["cancelado", "concluido"]}, f"reminder_{key}_at": None, "scheduled_at": {"$gt": now + max(floor, timedelta(hours=2)), "$lte": now + delta + timedelta(minutes=5)}}
+        while (r := await db.appointments.find_one_and_update(q, {"$set": {f"reminder_{key}_at": now}})):
+            when = r["scheduled_at"].replace(tzinfo=timezone.utc).astimezone(TZ).strftime("%d/%m às %H:%M")
+            txt = f"Lembrete: a sua reunião com {r.get('lawyer_name') or 'o profissional'} é {label} ({when}). O link chega de novo 1 hora antes."
+            await _notify(r["user_id"], f"Reunião {label}", txt, "meeting")
+            u = await db.users.find_one({"user_id": r["user_id"]}, {"_id": 0, "email": 1, "phone": 1, "whatsapp": 1}) or {}
+            if u.get("email"):
+                with suppress(Exception):
+                    await send_email(to=u["email"], subject=f"Lembrete: reunião {label}", html=f"<p>{_esc(txt)}</p>")
+            await _phone_send(u.get("whatsapp") or u.get("phone"), txt, f"appt:{r['appointment_id']}:{key}")
+
+
 async def _reminder_loop():
     while True:
         try:
             await _meeting_reminders_once()
+            await _session_reminders_once()
+            await _proc_autentique_poll_once()
+            await _drive_share_once()
             await _laudo_reminders_once()
             await _exam_reminders_once()
             await _laudo_sign_poll_once()
@@ -8005,6 +8223,7 @@ async def ppp_letter(body: PppLetterIn, user=Depends(get_user)):
     doc = {"doc_id": doc_id, "user_id": user["user_id"], "kind": "carta_ppp", "filename": f"Carta pedido de PPP - {body.empresa.strip()[:40]}.pdf", "storage_path": res["path"], "size": len(pdf),
            "content_type": "application/pdf", "created_at": now_utc(), "analysis": None, "detected_type": "carta_ppp"}
     await db.documents.insert_one(dict(doc))
+    asyncio.create_task(_drive_save_document(user, dict(doc), pdf))
     return {"doc_id": doc_id, "filename": doc["filename"], "url": f"{PUBLIC_BASE['url'] or ''}/api/ppp/letter/{doc_id}.pdf?s={_rsig('carta', doc_id)}"}
 
 
@@ -8721,6 +8940,12 @@ async def doctor_orders(user=Depends(require_doctor)):
         if o.get("doctor_seen_at"):
             q["created_at"] = {"$gt": o["doctor_seen_at"]}
         o["unread"] = await db.med_messages.count_documents(q)
+    folders = {x["user_id"]: x.get("drive_folder_oauth") or x.get("drive_folder_service_account") for x in await db.users.find(
+        {"user_id": {"$in": list({o["user_id"] for o in rows})}}, {"_id": 0, "user_id": 1, "drive_folder_oauth": 1, "drive_folder_service_account": 1, "drive_shared": 1}).to_list(300)}
+    shared = {x["user_id"] for x in await db.users.find({"user_id": {"$in": list(folders)}}, {"_id": 0, "user_id": 1, "drive_shared": 1}).to_list(300)
+              if (user.get("email") or "").lower() in (x.get("drive_shared") or {})}
+    for o in rows:  # só mostra o botão quando a pasta foi compartilhada com este médico e o atendimento está em andamento
+        o["drive_url"] = f"https://drive.google.com/drive/folders/{folders[o['user_id']]}" if folders.get(o["user_id"]) and o["user_id"] in shared and o["active"] else None
     return rows
 
 
@@ -8792,9 +9017,11 @@ async def doctor_order_done(order_id: str, file: UploadFile = File(...), user=De
     ext = "pdf"
     doc_id = f"doc_{uuid.uuid4().hex[:12]}"
     res = await run_in_threadpool(_put_object_sync, f"{APP_NAME}/uploads/{o['user_id']}/{doc_id}.{ext}", data, file.content_type or "application/pdf")
-    await db.documents.insert_one({"doc_id": doc_id, "user_id": o["user_id"], "kind": "laudo", "filename": f"Laudo médico — {o['doctor_name']}.{ext}",
-                                   "storage_path": res["path"], "size": len(data), "content_type": file.content_type or "application/pdf",
-                                   "created_at": now_utc(), "analysis": None, "detected_type": "laudo_medico", "from_doctor": o["doctor_id"], "signature": sig})
+    ldoc = {"doc_id": doc_id, "user_id": o["user_id"], "kind": "laudo", "filename": f"Laudo médico — {o['doctor_name']}.{ext}",
+            "storage_path": res["path"], "size": len(data), "content_type": file.content_type or "application/pdf",
+            "created_at": now_utc(), "analysis": None, "detected_type": "laudo_medico", "from_doctor": o["doctor_id"], "signature": sig}
+    await db.documents.insert_one(dict(ldoc))
+    asyncio.create_task(_drive_save_for(o["user_id"], ldoc, data))
     await db.laudo_orders.update_one({"order_id": order_id}, {"$set": {"status": "laudo_enviado", "done_at": now_utc(), "laudo_doc_id": doc_id, "laudo_signer": sig["signer"]}})
     await _notify(o["user_id"], "Seu laudo médico chegou", f"O médico enviou o seu laudo, assinado digitalmente (ICP-Brasil) por {sig['signer']}. Ele já está em Meus documentos, na pasta Documentos médicos.", "laudo")
     return {"ok": True, "doc_id": doc_id, "signer": sig["signer"]}
@@ -9305,9 +9532,11 @@ async def _laudo_finish_signed(o: dict, signed_url: Optional[str]):
         data, _ = await run_in_threadpool(_get_object_sync, o["laudo_pdf_path"])
     doc_id = f"doc_{uuid.uuid4().hex[:12]}"
     res = await run_in_threadpool(_put_object_sync, f"{APP_NAME}/uploads/{o['user_id']}/{doc_id}.pdf", data, "application/pdf")
-    await db.documents.insert_one({"doc_id": doc_id, "user_id": o["user_id"], "kind": "laudo", "filename": f"Laudo médico — {o['doctor_name']}.pdf", "storage_path": res["path"],
-                                   "size": len(data), "content_type": "application/pdf", "created_at": now_utc(), "analysis": None, "detected_type": "laudo_medico",
-                                   "from_doctor": o["doctor_id"], "signature_method": "autentique", "autentique_id": o.get("autentique_id"), "signed": True, "signed_at": now_utc()})
+    ldoc = {"doc_id": doc_id, "user_id": o["user_id"], "kind": "laudo", "filename": f"Laudo médico — {o['doctor_name']}.pdf", "storage_path": res["path"],
+            "size": len(data), "content_type": "application/pdf", "created_at": now_utc(), "analysis": None, "detected_type": "laudo_medico",
+            "from_doctor": o["doctor_id"], "signature_method": "autentique", "autentique_id": o.get("autentique_id"), "signed": True, "signed_at": now_utc()}
+    await db.documents.insert_one(dict(ldoc))
+    asyncio.create_task(_drive_save_for(o["user_id"], ldoc, data))
     await db.laudo_orders.update_one({"order_id": o["order_id"]}, {"$set": {"laudo_doc_id": doc_id, "laudo_signer": o.get("doctor_name")}})
     op = {"order_id": o["order_id"], "doctor": o.get("doctor_name"), "conclusion": o.get("laudo_conclusion"), "doc_id": doc_id, "at": now_utc()}
     t = await db.triages.find_one({"user_id": o["user_id"]}, {"_id": 0, "triage_id": 1}, sort=[("created_at", DESCENDING)])
@@ -9468,8 +9697,10 @@ async def med_chat_audio(order_id: str, audio: UploadFile = File(...), user=Depe
             os.unlink(tmp.name)
     doc_id = f"doc_{uuid.uuid4().hex[:12]}"
     res = await run_in_threadpool(_put_object_sync, f"{APP_NAME}/uploads/{o['user_id']}/{doc_id}.{ext}", data, ct)
-    await db.documents.insert_one({"doc_id": doc_id, "user_id": o["user_id"], "kind": "audio_paciente", "filename": f"Áudio para o médico.{ext}", "storage_path": res["path"],
-                                   "size": len(data), "content_type": ct, "created_at": now_utc(), "analysis": text or None, "detected_type": None, "med_order_id": order_id})
+    adoc = {"doc_id": doc_id, "user_id": o["user_id"], "kind": "audio_paciente", "filename": f"Áudio para o médico.{ext}", "storage_path": res["path"],
+            "size": len(data), "content_type": ct, "created_at": now_utc(), "analysis": text or None, "detected_type": None, "med_order_id": order_id}
+    await db.documents.insert_one(dict(adoc))
+    asyncio.create_task(_drive_save_for(o["user_id"], adoc, data))
     m = await _med_add_msg(o, "paciente", o.get("client_name") or user.get("name"),
                            f"🎤 Áudio (transcrição automática): {text}" if text else "🎤 Áudio enviado (não foi possível transcrever; ouça o arquivo).",
                            doc_id=doc_id, filename="Ouvir o áudio", file_kind="audio_paciente", content_type=ct)
@@ -9976,8 +10207,10 @@ async def legal_chat_audio(key: str, audio: UploadFile = File(...), user=Depends
             os.unlink(tmp.name)
     doc_id = f"doc_{uuid.uuid4().hex[:12]}"
     res = await run_in_threadpool(_put_object_sync, f"{APP_NAME}/uploads/{c['user_id']}/{doc_id}.{ext}", data, ct)
-    await db.documents.insert_one({"doc_id": doc_id, "user_id": c["user_id"], "kind": "audio_juridico", "filename": f"Áudio do chat jurídico.{ext}", "storage_path": res["path"],
-                                   "size": len(data), "content_type": ct, "created_at": now_utc(), "analysis": text or None, "legal_chat": True})
+    adoc = {"doc_id": doc_id, "user_id": c["user_id"], "kind": "audio_juridico", "filename": f"Áudio do chat jurídico.{ext}", "storage_path": res["path"],
+            "size": len(data), "content_type": ct, "created_at": now_utc(), "analysis": text or None, "legal_chat": True}
+    await db.documents.insert_one(dict(adoc))
+    asyncio.create_task(_drive_save_for(c["user_id"], adoc, data))
     m = await _legal_add(c, lw, role, lw.get("name") if role == "medico" else c.get("name"),
                          f"🎤 Áudio (transcrição automática): {text}" if text else "🎤 Áudio enviado (não foi possível transcrever; ouça o arquivo).",
                          doc_id=doc_id, filename="Ouvir o áudio", content_type=ct)
@@ -10215,7 +10448,8 @@ async def _legal_meeting_mark_paid(p: dict):
 async def lawyer_clients(user=Depends(require_lawyer)):
     lu = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "lawyer_id": 1})
     lid = (lu or {}).get("lawyer_id")
-    rows = await db.users.find({"responsible_lawyer_id": lid}, {"_id": 0, "user_id": 1, "name": 1, "legal_lawyer_seen_at": 1, "lawyer_source": 1}).to_list(1000)
+    rows = await db.users.find({"responsible_lawyer_id": lid}, {"_id": 0, "user_id": 1, "name": 1, "legal_lawyer_seen_at": 1, "lawyer_source": 1, "drive_folder_oauth": 1, "drive_folder_service_account": 1, "drive_shared": 1}).to_list(1000)
+    lw_email = ((await db.lawyers.find_one({"lawyer_id": lid}, {"_id": 0, "email": 1}) or {}).get("email") or "").lower()
     active_ids = set(await db.adhesions.distinct("user_id", {"user_id": {"$in": [r["user_id"] for r in rows]}, "with_lawyer": True, "rescinded_at": None}))
     active_ids |= {r["user_id"] for r in rows if r.get("lawyer_source") in ("mural", "direto")}  # contratação direta pelo diretório/mural
     out = []
@@ -10225,7 +10459,9 @@ async def lawyer_clients(user=Depends(require_lawyer)):
             q["created_at"] = {"$gt": r["legal_lawyer_seen_at"]}
         last = await db.legal_messages.find_one({"user_id": r["user_id"]}, {"_id": 0, "created_at": 1}, sort=[("created_at", DESCENDING)])
         out.append({"user_id": r["user_id"], "name": r.get("name"), "active": r["user_id"] in active_ids, "unread": await db.legal_messages.count_documents(q),
-                    "last_msg_at": last["created_at"].isoformat() if last else None})
+                    "last_msg_at": last["created_at"].isoformat() if last else None,
+                    "drive_url": (f"https://drive.google.com/drive/folders/{r.get('drive_folder_oauth') or r.get('drive_folder_service_account')}"
+                                  if (r.get("drive_folder_oauth") or r.get("drive_folder_service_account")) and lw_email in (r.get("drive_shared") or {}) else None)})
     out.sort(key=lambda x: x["last_msg_at"] or "", reverse=True)
     out.sort(key=lambda x: not x["unread"])  # primeiro quem tem mensagem nova; depois a conversa mais recente
     return out
@@ -10448,7 +10684,7 @@ async def _nf_issue(payment_id: str, description: str, value: float) -> Optional
             return None
         await db.invoices.update_one({"payment_id": payment_id}, {"$set": {"status": "ENVIANDO", "error": None, "updated_at": now_utc()}})
     try:
-        inv = await _asaas("POST", "/invoices", {"payment": payment_id, "serviceDescription": description, "observations": "Aposentei! — apoio administrativo previdenciário",
+        inv = await _asaas("POST", "/invoices", {"payment": payment_id, "serviceDescription": description, "observations": "Aposentei! — licença de uso de software",
                                                  "value": value, "deductions": 0, "effectiveDate": datetime.now(TZ).date().isoformat(),
                                                  "municipalServiceCode": cfg["nf_service_code"], "municipalServiceName": cfg.get("nf_service_name") or description,
                                                  "taxes": {"retainIss": False, "iss": float(cfg.get("nf_iss_pct") or 0), "cofins": 0, "csll": 0, "inss": 0, "ir": 0, "pis": 0}})
@@ -10918,7 +11154,7 @@ async def pro_session_create(body: ProSessionIn, req: Request, user=Depends(get_
                          html=f"<p>Olá, {_esc(doc['client_name'].split(' ')[0])}!</p><p>{_esc(rec.get('name') or '')} agendou uma chamada de vídeo com você para "
                               f"<b>{body.slot_start.astimezone(TZ).strftime('%d/%m/%Y às %H:%M')}</b>, no valor de <b>{_brl(value)}</b>.</p>"
                               f"<p><a href='{_esc(p.get('invoiceUrl') or '')}'>Pagar por {'PIX' if body.billing == 'PIX' else 'boleto'}</a></p>"
-                              "<p>Assim que o pagamento for identificado, você recebe por e-mail o link único da chamada.</p>"
+                              "<p>Assim que o pagamento for identificado, você recebe por e-mail e no celular o link único da chamada, e lembretes 3 dias, 24 horas e 1 hora antes.</p>"
                               "<p style='color:#666;font-size:12px'>O Aposentei! é apenas o software usado pelo profissional. A contratação é direta entre você e o profissional.</p>")
     return _session_out(doc, base)
 
@@ -10946,7 +11182,7 @@ async def _pro_session_mark_paid(p: dict):
     s = await db.pro_sessions.find_one_and_update({"asaas_payment_id": p.get("id"), "status": "aguardando_pagamento"}, {"$set": {"status": "pago", "paid_at": now_utc()}})
     if not s:
         return
-    uc, base = s["uc"], PUBLIC_BASE["url"] or ""
+    uc, base = s["uc"], PUBLIC_BASE["url"] or os.environ.get("PUBLIC_URL", "")
     residual = round(s["value"] - uc["uc_liquido"], 2)
     await db.ledger_uc.insert_one({"id": str(uuid.uuid4()), "titular_id": s["pro_id"], "tipo_conta": "B2B", "sessao_id": s["session_id"], "modalidade": "CONSULTA",
                                    "uc_bruto": uc["uc_bruto"], "desconto_final_aplicado": uc["desconto_final_aplicado"], "uc_liquido": uc["uc_liquido"],
@@ -10962,6 +11198,8 @@ async def _pro_session_mark_paid(p: dict):
     with suppress(Exception):
         await send_email(to=s["client_email"], subject=f"Pagamento confirmado — link da chamada com {s.get('pro_name')}",
                          html=f"<p>Pagamento confirmado. A sua chamada de vídeo com {_esc(s.get('pro_name') or '')} é em <b>{when}</b>.</p><p><a href='{_esc(link)}'>Entrar na chamada</a></p>")
+    await _phone_send(s.get("client_phone"), f"Pagamento confirmado. A sua chamada com {s.get('pro_name')} é em {when}. Link: {link}", f"pss:{s['session_id']}:pago",
+                      await (db.lawyers if s["pro_kind"] == "lawyer" else db.doctors).find_one({f"{s['pro_kind']}_id": s["pro_id"]}, {"_id": 0}))
     await _notify(s["pro_user_id"], "Chamada paga", f"{s['client_name']} pagou a chamada de {when}. O link já está liberado na sua agenda.", "agenda")
 
 
@@ -11078,9 +11316,10 @@ async def procuracao_create(client_id: str, user=Depends(require_lawyer)):
     pid = f"prc_{uuid.uuid4().hex[:10]}"
     path = f"{APP_NAME}/procuracoes/{c['user_id']}/{pid}.pdf"
     await run_in_threadpool(_put_object_sync, path, pdf, "application/pdf")
-    await db.procuracoes.update_many({"user_id": c["user_id"], "lawyer_id": lw["lawyer_id"], "status": "aguardando_assinatura"}, {"$set": {"status": "substituida"}})
+    await db.procuracoes.update_many({"user_id": c["user_id"], "lawyer_id": lw["lawyer_id"], "status": "aguardando_assinatura", "tipo": {"$in": [None, "procuracao"]}}, {"$set": {"status": "substituida"}})
     await db.procuracoes.insert_one({"proc_id": pid, "user_id": c["user_id"], "lawyer_id": lw["lawyer_id"], "lawyer_name": lw.get("name"), "path": path,
                                      "sha256": _hashlib.sha256(pdf).hexdigest(), "status": "aguardando_assinatura", "created_at": now_utc()})
+    asyncio.create_task(_drive_save_proc({"proc_id": pid, "user_id": c["user_id"], "lawyer_name": lw.get("name")}, pdf, False))
     await _notify(c["user_id"], "Procuração para assinar", f"{lw.get('name')} enviou a procuração. Abra Meu advogado para baixar e assinar pelo gov.br.", "chat")
     return {"proc_id": pid, "status": "aguardando_assinatura"}
 
@@ -11139,6 +11378,7 @@ async def procuracao_signed(proc_id: str, file: UploadFile = File(...), user=Dep
     path = f"{APP_NAME}/procuracoes/{p['user_id']}/{proc_id}-assinada.pdf"
     await run_in_threadpool(_put_object_sync, path, data, "application/pdf")
     await db.procuracoes.update_one({"proc_id": proc_id}, {"$set": {"status": "assinada", "signed_path": path, "signed_at": now_utc(), "signature": chk}})
+    asyncio.create_task(_drive_save_proc(p, data, True))
     lu = await db.users.find_one({"lawyer_id": p["lawyer_id"]}, {"_id": 0, "user_id": 1})
     if lu:
         await _notify(lu["user_id"], "Procuração assinada", f"{user.get('name') or 'O cliente'} assinou a procuração pelo gov.br.", "chat")
@@ -11257,10 +11497,17 @@ async def _protocolo_maybe_purge(p: Optional[dict] = None, user_id: Optional[str
 
 @api.post("/admin/protocolo/{user_id}/concedido")
 async def admin_protocolo_granted(user_id: str, admin=Depends(require_admin)):
-    """Equipe registra a concessão: no modo 'após a concessão' gera os 10 boletos de R$ 2.000; depois a senha é apagada quando tudo estiver pago."""
+    """Equipe registra a concessão: no modo 'após a concessão' gera na hora os 10 boletos; depois a senha é apagada quando tudo estiver pago."""
+    if not await _protocolo_grant(user_id):
+        raise HTTPException(status_code=404, detail="not_found")
+    await db.cases.update_one({"user_id": user_id}, {"$set": {"status": "deferido", "updated_at": now_utc()}}, upsert=True)
+    return {"ok": True}
+
+
+async def _protocolo_grant(user_id: str) -> bool:
     s = await db.protocolo_service.find_one({"user_id": user_id, "status": {"$nin": ["cancelado", "encerrado"]}}, {"_id": 0})
     if not s:
-        raise HTTPException(status_code=404, detail="not_found")
+        return False
     upd = {"granted_at": now_utc()}
     if s["modo"] == "pos" and not s.get("asaas_payment_id"):
         u = await db.users.find_one({"user_id": user_id}, {"_id": 0})
@@ -11270,9 +11517,13 @@ async def admin_protocolo_granted(user_id: str, admin=Depends(require_admin)):
                                                "description": "Aposentei! — Pedido automatizado no Meu INSS (após a concessão) — 10 parcelas"})
         upd |= {"asaas_payment_id": p["id"], "asaas_installment_id": p.get("installment"), "invoice_url": p.get("invoiceUrl")}
         await _notify(user_id, "Benefício concedido — boletos disponíveis", f"As 10 parcelas de {_brl(s['total'] / 10)} do pedido automatizado estão disponíveis. A primeira vence em 10 dias.", "billing")
+        if u.get("email"):
+            with suppress(Exception):
+                await send_email(to=u["email"], subject="Benefício concedido — seus boletos", html=f"<p>Parabéns! As 10 parcelas de <b>{_brl(s['total'] / 10)}</b> do pedido automatizado já estão disponíveis.</p><p><a href='{_esc(p.get('invoiceUrl') or '')}'>Ver a 1ª parcela</a></p>")
     await db.protocolo_service.update_one({"service_id": s["service_id"]}, {"$set": upd})
-    await _protocolo_maybe_purge(user_id=user_id)
-    return {"ok": True}
+    with suppress(Exception):
+        await _protocolo_maybe_purge(user_id=user_id)
+    return True
 
 
 @api.get("/admin/protocolo/{user_id}/credenciais")
@@ -11285,6 +11536,107 @@ async def admin_protocolo_creds(user_id: str, admin=Depends(require_admin)):
     await db.audit_log.insert_one({"action": "view_protocolo_credentials", "admin": admin["email"], "user_id": user_id, "at": now_utc()})
     v = s["vault"]
     return {"login": v["login"], "password": _AESGCM(_PROT_KEY).decrypt(v["nonce"], v["ct"], user_id.encode()).decode()}
+
+
+@api.post("/procuracoes/{proc_id}/autentique")
+async def procuracao_autentique(proc_id: str, user=Depends(get_user)):
+    """Alternativa à assinatura gov.br: o cliente assina a procuração pelo Autentique (assinatura eletrônica avançada, sem certificado)."""
+    p = await _proc_owned(proc_id, user)
+    if p["user_id"] != user["user_id"] or p["status"] != "aguardando_assinatura":
+        raise HTTPException(status_code=409, detail="indisponivel")
+    if p.get("autentique_id"):
+        return {"link": p.get("autentique_link")}
+    token = os.environ.get("AUTENTIQUE_API_TOKEN")
+    if not token or not user.get("email"):
+        raise HTTPException(status_code=503, detail="autentique_not_configured")
+    pdf, _ = await run_in_threadpool(_get_object_sync, p["path"])
+    ops = {"query": AUTENTIQUE_CREATE, "variables": {"document": {"name": f"{p.get('tipo_label') or 'Procuração'} — {user.get('name')} / {p.get('lawyer_name')}"},
+           "signers": [{"name": user.get("name") or "Cliente", "action": "SIGN", "delivery_method": "DELIVERY_METHOD_LINK"}], "file": None, "sandbox": os.environ.get("AUTENTIQUE_SANDBOX", "false").lower() == "true"}}
+    async with httpx.AsyncClient(timeout=60) as hc:
+        r = await hc.post(AUTENTIQUE_API, headers={"Authorization": f"Bearer {token}"}, files={
+            "operations": (None, json.dumps(ops), "application/json"), "map": (None, json.dumps({"file": ["variables.file"]}), "application/json"),
+            "file": (f"{p.get('tipo') or 'procuracao'}.pdf", pdf, "application/pdf")})
+    data = r.json() if r.content else {}
+    if r.status_code >= 400 or data.get("errors"):
+        logger.error("autentique procuracao %s %s", r.status_code, str(data)[:300])
+        raise HTTPException(status_code=502, detail="autentique_error")
+    doc = data["data"]["createDocument"]
+    link = next(((x.get("link") or {}).get("short_link") for x in doc.get("signatures") or [] if (x.get("link") or {}).get("short_link")), None)  # a 1ª assinatura pode ser a do dono da conta
+    await db.procuracoes.update_one({"proc_id": proc_id}, {"$set": {"autentique_id": doc["id"], "autentique_link": link, "autentique_at": now_utc()}})
+    return {"link": link}
+
+
+async def _proc_autentique_poll_once():
+    token = os.environ.get("AUTENTIQUE_API_TOKEN")
+    if not token:
+        return
+    async for p in db.procuracoes.find({"status": "aguardando_assinatura", "autentique_id": {"$ne": None}}, {"_id": 0}).limit(20):
+        with suppress(Exception):
+            async with httpx.AsyncClient(timeout=30, follow_redirects=True) as hc:
+                r = await hc.post(AUTENTIQUE_API, headers={"Authorization": f"Bearer {token}"}, json={"query": AUTENTIQUE_DOC_Q, "variables": {"id": p["autentique_id"]}})
+                doc = ((r.json() if r.content else {}).get("data") or {}).get("document") or {}
+                sigs = doc.get("signatures") or []
+                real = [x for x in sigs if x.get("action") or x.get("email") or x.get("name")]
+                if not real or not all(x.get("signed") for x in real):
+                    continue
+                url = (doc.get("files") or {}).get("signed")
+                f = await hc.get(url, headers={"Authorization": f"Bearer {token}"}) if url else None
+            data = f.content if f is not None and f.status_code == 200 and f.content.startswith(b"%PDF") else (await run_in_threadpool(_get_object_sync, p["path"]))[0]
+            path = f"{APP_NAME}/procuracoes/{p['user_id']}/{p['proc_id']}-assinada.pdf"
+            await run_in_threadpool(_put_object_sync, path, data, "application/pdf")
+            await db.procuracoes.update_one({"proc_id": p["proc_id"], "status": "aguardando_assinatura"},
+                                            {"$set": {"status": "assinada", "signed_path": path, "signed_at": now_utc(), "signature": {"ok": True, "metodo": "autentique"}}})
+            asyncio.create_task(_drive_save_proc(p, data, True))
+            lu = await db.users.find_one({"lawyer_id": p["lawyer_id"]}, {"_id": 0, "user_id": 1})
+            if lu:
+                await _notify(lu["user_id"], f"{p.get('tipo_label') or 'Procuração'} assinada", f"O cliente assinou pelo Autentique: {p.get('tipo_label') or 'Procuração'}.", "chat")
+
+
+LAWYER_DOC_TYPES = {  # documentos usuais do requerimento (IN PRES/INSS 128/2022), autocompletados pela IA e assinados pelo cliente
+    "termo_representacao": "Termo de Representação e Autorização de Acesso a Informações Previdenciárias",
+    "declaracao_acumulacao": "Declaração de recebimento (ou não) de benefício em outro regime de previdência",
+    "autodeclaracao_rural": "Autodeclaração do segurado especial (rural)",
+    "declaracao_residencia": "Declaração de residência",
+    "declaracao_pcd": "Declaração sobre a deficiência e a data de início (LC 142/2013)",
+}
+LAWYER_DOC_PROMPT = ("Você redige, para um advogado previdenciário, o texto de um documento que o cliente vai assinar, no padrão usado em requerimentos ao INSS "
+                     "(IN PRES/INSS 128/2022). Use SOMENTE os dados fornecidos; onde faltar um dado, escreva [COMPLETAR]. Linguagem formal e clara, em português do Brasil. "
+                     "Devolva só o corpo do documento, em parágrafos curtos, sem título e sem markdown, terminando com local, data e a linha de assinatura do declarante.")
+
+
+class LawyerDocIn(BaseModel):
+    tipo: str
+
+
+@api.post("/lawyer/clients/{client_id}/documentos")
+async def lawyer_doc_create(client_id: str, body: LawyerDocIn, user=Depends(require_lawyer)):
+    """O advogado pede a assinatura de um documento do pedido: a IA autocompleta com os dados do cliente e o app envia para assinatura (gov.br ou Autentique)."""
+    if body.tipo != "procuracao" and body.tipo not in LAWYER_DOC_TYPES:
+        raise HTTPException(status_code=400, detail="tipo_invalido")
+    c, lw, _ = await _legal_ctx(client_id, user)
+    if body.tipo == "procuracao":  # a procuração exige CPF; a anterior pendente só é substituída depois que a nova é criada
+        r = await procuracao_create(client_id, user)
+        await db.procuracoes.update_one({"proc_id": r["proc_id"]}, {"$set": {"tipo": "procuracao", "tipo_label": "Procuração", "incompleto": not (c.get("endereco") and c.get("cidade"))}})
+        return {**r, "incompleto": not (c.get("endereco") and c.get("cidade"))}
+    title = LAWYER_DOC_TYPES[body.tipo]
+    dados = "\n".join(f"{k}: {v}" for k, v in (("Nome", c.get("name")), ("CPF", c.get("cpf")), ("Endereço", c.get("endereco")), ("Cidade/UF", f"{c.get('cidade') or ''}/{c.get('uf') or ''}"),
+                      ("Data de nascimento", c.get("birth_date") or c.get("nascimento")), ("Advogado", f"{lw.get('name')} — {lw.get('oab')}"), ("Data", datetime.now(TZ).strftime("%d/%m/%Y"))) if v)
+    try:
+        text = await _llm_send(LAWYER_DOC_PROMPT, f"Documento: {title}\n\nDados:\n{dados}", doc=True)
+    except Exception:
+        raise HTTPException(status_code=502, detail="ia_indisponivel")
+    pdf = await run_in_threadpool(_render_pdf, title, [ln.strip() for ln in text.strip().splitlines()] + ["", "Documento gerado pelo software Aposentei! a pedido do(a) advogado(a); a relação é direta entre o(a) cliente e o(a) advogado(a)."])
+    pid = f"prc_{uuid.uuid4().hex[:10]}"
+    path = f"{APP_NAME}/procuracoes/{c['user_id']}/{pid}.pdf"
+    await run_in_threadpool(_put_object_sync, path, pdf, "application/pdf")
+    await db.procuracoes.insert_one({"proc_id": pid, "tipo": body.tipo, "tipo_label": title, "user_id": c["user_id"], "lawyer_id": lw["lawyer_id"], "lawyer_name": lw.get("name"),
+                                     "path": path, "sha256": _hashlib.sha256(pdf).hexdigest(), "status": "aguardando_assinatura", "incompleto": "[COMPLETAR]" in text, "created_at": now_utc()})
+    # gerar de novo o mesmo tipo substitui o pendente anterior (não acumula duplicados) — só depois de criar o novo
+    await db.procuracoes.delete_many({"user_id": c["user_id"], "lawyer_id": lw["lawyer_id"], "status": "aguardando_assinatura", "autentique_id": {"$exists": False},
+                                      "tipo": body.tipo, "proc_id": {"$ne": pid}})
+    asyncio.create_task(_drive_save_proc({"proc_id": pid, "user_id": c["user_id"], "tipo_label": title, "lawyer_name": lw.get("name")}, pdf, False))
+    await _notify(c["user_id"], "Documento para assinar", f"{lw.get('name')} enviou: {title}. Abra Meu advogado para assinar.", "chat")
+    return {"proc_id": pid, "status": "aguardando_assinatura", "incompleto": "[COMPLETAR]" in text}
 
 
 app.include_router(api)

@@ -7,6 +7,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { ProSettings } from "@/src/components/ProSettings";
 import { ProLedger } from "@/src/components/ProLedger";
+import { WhatsAppSync } from "@/src/components/WhatsAppSync";
 
 type Item = { id: string; client: string; label: string; value: number; group: "recebido" | "a_receber"; date?: string | null };
 type Fin = { totals: Record<string, number>; items: Item[]; pix_key?: string; pix_key_type?: string; price?: number; min_price?: number; asaas_wallet_id?: string };
@@ -39,6 +40,7 @@ export default function LawyerFinance() {
             <Text style={styles.t}>PIX (repasse quando não há carteira Asaas): <Text style={styles.b}>{d.pix_key ? `${d.pix_key} (${d.pix_key_type})` : "não cadastrado — peça à equipe"}</Text></Text>
           </View>
           <ProLedger />
+          <WhatsAppSync pro />
           <ProSettings kind="lawyer" price={d.price || 0} minPrice={d.min_price || 150} wallet={d.asaas_wallet_id || ""} onSaved={load} />
           {d.items.map((i) => (
             <View key={i.id} style={styles.row} testID={`lawyer-fin-item-${i.id}`}>

@@ -1,0 +1,45 @@
+{
+  "summary": "Iteration 94 retested the iter93 fixes and the new features. Backend: 12 of 12 pytest tests passed (real Autentique and real LLM). (1) POST /procuracoes/{id}/autentique returns https://assina.ae/... The 2nd call returns the same link and the same autentique_id, so no duplicate is created, and _proc_autentique_poll_once does not mark the document as signed. (2) Reminders: a session 2 days away gets neither the 3d nor the 24h reminder, a 60h session gets only 3d, a 20h session gets only 24h, and an appointment 2 days away gets none. (3) POST /lawyer/clients/{id}/documentos works for all 5 AI types plus procuracao. The record shows in /procuracoes for the lawyer and the client with tipo_label, and incompleto is a bool (true for the teste client with no CPF). The PDF downloads and the Autentique link works for a non-procuração document. An invalid tipo returns 400 tipo_invalido, another lawyer's client returns 404 with no record created, and a client caller returns 403. (4) QUIZ_PROMPT contains DEFICIÊNCIA (LC 142/2013), regras_cumpridas, valor_estimado, data_requisitos and deficiencia_desde. Frontend (390x844): lawyer/chat/[id] shows the 6 chips doc-tipo-* (all 44px tall) and the procuracao-gen button 'Gerar com IA e enviar para assinar'. Selecting 'Declaração de residência' and generating shows the [COMPLETAR] warning and the row 'Declaração de residência: aguardando assinatura do cliente'. The client /juridico shows 'Documentos para assinar' with the type label and the gov.br, download, upload and Autentique buttons; tapping Autentique opens https://assina.ae/... A real quiz run with the LLM (a TEST user, 8 questions) returned regras_cumpridas, but valor_estimado and data_requisitos were empty and the deficiency question was never asked. quiz-result-rules renders real backend data. quiz-result-value, quiz-result-date and quiz-result-pcd were checked by feeding the real result, with those 3 fields filled in, through a route mock. Remaining issues are minor wording problems and one design problem. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/lawyer/clients/{id}/documentos (tipo=procuracao)", "issue": "Delegates to procuracao_create and returns {proc_id,status} without 'incompleto' (and the record has no tipo/tipo_label). The other types return incompleto."},
+      {"endpoint": "POST /api/procuracoes/{id}/autentique", "issue": "The Autentique document name is always 'Procuração — {cliente} / {advogado}' and the file is procuracao.pdf, even for declaração de residência, termo etc. Use p.get('tipo_label') or 'Procuração'. Reference: server.py:11443-11448"},
+      {"endpoint": "_proc_autentique_poll_once", "issue": "The lawyer notification says 'O cliente assinou a procuração pelo Autentique.' for every document type. Reference: server.py:11481"},
+      {"endpoint": "POST /api/lawyer/clients/{id}/documentos", "issue": "Generating the same tipo again does not mark the older pending one as substituida, unlike the procuração, so duplicate pending documents pile up for the client."},
+      {"endpoint": "Quiz (LLM)", "issue": "In a real run (65+, contributed more than 15 years) the AI never asked the LC 142 deficiency question, and valor_estimado and data_requisitos were empty. The prompt says 'quando for pertinente', which the model treats as optional. If the question should always be asked on the aposentadoria path, make it mandatory before the result."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ProcuracaoCard (client)", "issue": "Labels assume a procuração for every type: 'Baixar procuração', the success message 'Procuração assinada!', and the lawyer's 'Ver procuração' / 'Ver procuração assinada' even for a 'Declaração de residência'. The lawyer's error message 'Não foi possível gerar a procuração.' is also shown for any type.", "testID": "procuracao-download-{id} / procuracao-open-{id}", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "lawyer/chat/[id]", "issues": ["ProcuracaoCard sits above the chat and cannot be collapsed. The 6 wrapped chips, the button and one row per document take about 650px of an 844px screen, and each extra document grows it further, pushing the chat and input off-screen. Consider a collapsible card, a horizontal chip ScrollView or a select."]},
+      {"screen": "quiz result", "issues": ["The ✓/✗ icon only checks /n[ãa]o cumprid/. A line like 'Tempo: falta 2 anos' or 'Cumprido pela sua informação, falta confirmar' gets ✓. Also treat 'falta' / 'não' as ✗ or a neutral icon."]},
+      {"screen": "WhatsAppSync", "issues": ["The error Text (line 33) has no testID."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration94_lawyer_docs_autentique.py", "/app/backend/tests/iter94_quiz_run.py", "/app/test_reports/pytest/pytest_iter94.xml"],
+  "action_items": [
+    "Autentique: use the document's tipo_label for the document name and file name, and in the poll's 'assinado' notification.",
+    "POST /lawyer/clients/{id}/documentos with tipo=procuracao: return incompleto:false and store tipo='procuracao' and tipo_label='Procuração' for consistency.",
+    "ProcuracaoCard: make the labels generic ('Baixar documento', 'Ver documento', 'Documento assinado!', 'Não foi possível gerar o documento').",
+    "lawyer/chat/[id]: make the documents card collapsible or compact so the chat stays usable on mobile.",
+    "Optional: when generating a tipo again, substitute the older pending document of the same tipo.",
+    "Optional: make the deficiency (LC 142) question mandatory before the result on the aposentadoria path, and improve the ✓/✗ icon detection."
+  ],
+  "critical_code_review_comments": [
+    "lawyer_doc_create validates tipo before _legal_ctx, so an invalid tipo with someone else's client returns 400, not 404. This is acceptable.",
+    "AUTENTIQUE_SANDBOX is not set, so the tests created real (non-sandbox) Autentique documents: 2 by pytest and 1 by the UI. The local records were deleted, but the documents remain in the Autentique account."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration94_lawyer_docs_autentique.py", "/app/backend/tests/iter94_quiz_run.py"],
+  "success_rate": {"backend": "100% (12/12)", "frontend": "100% of the requested flows (minor wording and design issues)"},
+  "seed_data_creation": "Created TEST_ users (test_iter94_*), pss_test94_* sessions, appt_test94_* and procuracoes, then deleted them by id. teste@inssfacil.com responsible_lawyer_id was set temporarily to lw_carlos_mendes and reverted to null (verified). Its 0 procuracoes are back to 0, and the notifications created for it were deleted.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest -n0 /app/backend/tests/test_iteration94_lawyer_docs_autentique.py (it links and unlinks the teste client itself). For a real quiz run: python tests/iter94_quiz_run.py run|clean. UI: the lawyer lands on /choose-profile, so click 'Advogado' first. On /lawyer/chat/{id} the 'Resumo do caso' sheet opens by itself; close it with lawyer-summary-close before tapping chips. The teste client sees the 'Antes de começar' modal (new terms version), so use a JS element.click() on procuracao-autentique-{id} instead of accepting it, which would change the user's data.",
+  "rca_of_issue": ""
+}

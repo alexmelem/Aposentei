@@ -17,6 +17,8 @@ from reportlab.lib.units import cm
 from reportlab.platypus import Image, PageBreak, Paragraph, Preformatted, SimpleDocTemplate, Spacer, Table, TableStyle
 
 BASE = "http://localhost:8001/api"
+# endereço público usado nos links das páginas (nunca o localhost); em produção, defina PUBLIC_SITE_URL
+PUBLIC = __import__("os").environ.get("PUBLIC_SITE_URL") or next((ln.split("=", 1)[1].strip().strip('"') for ln in open("/app/frontend/.env") if ln.startswith("EXPO_PUBLIC_BACKEND_URL=")), "")
 OUT = Path("/app/backend/docs/compliance_aposentei.pdf")
 SHOTS = Path("/tmp/compliance_shots")
 SRC = Path("/app/backend/server.py").read_text()
@@ -96,7 +98,8 @@ def shoot() -> list:
 
 
 def page_text(path: str) -> str:
-    h = requests.get(f"{BASE}{path}", timeout=30).text
+    host = re.sub(r"^https?://", "", PUBLIC).rstrip("/")
+    h = requests.get(f"{BASE}{path}", timeout=30, headers={"X-Forwarded-Host": host, "X-Forwarded-Proto": "https"}).text
     h = re.sub(r"(?is)<(script|style|head).*?</\1>", "", h)
     h = re.sub(r"(?i)<br\s*/?>|</(p|li|h1|h2|h3|div)>", "\n", h)
     t = html.unescape(re.sub(r"<[^>]+>", "", h))

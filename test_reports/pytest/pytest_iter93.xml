@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="10" time="21.057" timestamp="2026-11-27T13:12:24.410556+00:00" hostname="agent-env-a93e9415-a055-45ac-bd5c-7591034523ec"><testcase classname="tests.test_iteration93_reminders_whatsapp_concessao" name="test_session_reminders_windows" time="1.120"><failure message="AssertionError: sessão em 2 dias recebeu ['3d'] texto=Lembrete: a sua chamada de vídeo com Carlos Mendes é em 3 dias (29/11 às 10:12).&#10;assert ['3d'] == ['24h']&#10;  &#10;  At index 0 diff: '3d' != '24h'&#10;  &#10;  Full diff: (-: missing in left side, +: extra in left side)&#10;    [&#10;  -     '24h',&#10;  +     '3d',&#10;    ]">tests/test_iteration93_reminders_whatsapp_concessao.py:115: in test_session_reminders_windows
+    assert sent2 == ["24h"], f"sessão em 2 dias recebeu {sent2} texto={ob2[0]['text'] if ob2 else None}"
+E   AssertionError: sessão em 2 dias recebeu ['3d'] texto=Lembrete: a sua chamada de vídeo com Carlos Mendes é em 3 dias (29/11 às 10:12).
+E   assert ['3d'] == ['24h']
+E     
+E     At index 0 diff: '3d' != '24h'
+E     
+E     Full diff: (-: missing in left side, +: extra in left side)
+E       [
+E     -     '24h',
+E     +     '3d',
+E       ]</failure></testcase><testcase classname="tests.test_iteration93_reminders_whatsapp_concessao" name="test_webhook_pro_session_paid_outbox" time="3.056" /><testcase classname="tests.test_iteration93_reminders_whatsapp_concessao" name="test_whatsapp_qr_roles" time="1.550" /><testcase classname="tests.test_iteration93_reminders_whatsapp_concessao" name="test_whatsapp_instance_put" time="1.491" /><testcase classname="tests.test_iteration93_reminders_whatsapp_concessao" name="test_case_update_deferido_creates_boletos" time="5.483" /><testcase classname="tests.test_iteration93_reminders_whatsapp_concessao" name="test_admin_concedido_endpoint" time="5.302" /><testcase classname="tests.test_iteration93_reminders_whatsapp_concessao" name="test_procuracao_autentique" time="2.495"><failure message="assert (None)">tests/test_iteration93_reminders_whatsapp_concessao.py:208: in test_procuracao_autentique
+    assert link and link.startswith("http")
+E   assert (None)</failure></testcase><testcase classname="tests.test_iteration93_reminders_whatsapp_concessao" name="test_legal_texts_clean[privacidade]" time="0.143" /><testcase classname="tests.test_iteration93_reminders_whatsapp_concessao" name="test_legal_texts_clean[isencao]" time="0.136" /><testcase classname="tests.test_iteration93_reminders_whatsapp_concessao" name="test_legal_texts_clean[termos]" time="0.132" /></testsuite></testsuites>

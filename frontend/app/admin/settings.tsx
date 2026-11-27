@@ -148,7 +148,7 @@ export default function AdminSettings() {
               </View>
               <View style={styles.card}>
                 <Text style={styles.h}>Empresa contratada (aparece nos contratos)</Text>
-                <Text style={styles.muted}>Empresa de apoio administrativo. O apoio jurídico é feito pelos advogados conveniados cadastrados.</Text>
+                <Text style={styles.muted}>Empresa de tecnologia (software). Advogados e médicos são profissionais independentes cadastrados.</Text>
                 <Row label="Razão social" testID="cfg-office-name" value={cfg.office_name || ""} onChange={(v) => set("office_name" as any, v)} />
                 <Row label="CNPJ" testID="cfg-company-cnpj" value={(cfg as any).company_cnpj || ""} onChange={(v) => set("company_cnpj" as any, v)} />
                 <Row label="Sócio / representante (único signatário)" testID="cfg-company-rep" value={(cfg as any).company_rep_name || ""} onChange={(v) => set("company_rep_name" as any, v)} />

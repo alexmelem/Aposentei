@@ -51,13 +51,13 @@ export function PrivateAppAck({ userId }: { userId: string }) {
           <MaterialCommunityIcons name="shield-account" size={56} color={colors.brandPrimary} style={{ alignSelf: "center" }} />
           <Text style={styles.h}>Antes de começar</Text>
           <Text style={styles.t}>
-            O <Text style={styles.b}>Aposentei!</Text> é um <Text style={styles.b}>app privado de apoio administrativo e acessibilidade</Text>. Ele ajuda você a organizar documentos e a fazer o seu pedido.
+            O <Text style={styles.b}>Aposentei!</Text> é um <Text style={styles.b}>software privado (tecnologia)</Text>. Ele ajuda você a simular o seu direito, conferir documentos e encontrar profissionais cadastrados.
           </Text>
           <Text style={styles.t}><Text style={styles.b}>Não é um app do governo</Text> e não tem ligação com o INSS, o Meu INSS ou o gov.br. Quem decide o benefício é sempre o INSS.</Text>
           <OfficialLinks testID="private-ack-links" />
           <Pressable testID="private-ack-check" onPress={() => { setChecked(!checked); setErr(null); }} style={[styles.check, checked && styles.checkOn]} accessibilityRole="checkbox" accessibilityState={{ checked }}>
             <MaterialCommunityIcons name={checked ? "checkbox-marked" : "checkbox-blank-outline"} size={32} color={colors.brandPrimary} />
-            <Text style={styles.checkT}>Estou ciente de que este não é um app governamental, e sim um app privado de apoio administrativo e acessibilidade.</Text>
+            <Text style={styles.checkT}>Estou ciente de que este não é um app governamental, e sim um software privado (tecnologia).</Text>
           </Pressable>
           <Text style={styles.t}>
             Para fazer o seu pedido, guardamos com segurança (criptografia) os dados e documentos que você enviar e os compartilhamos só com quem participa do seu atendimento (equipe, advogado, médico parceiro e o INSS). Você pode pedir a exclusão a qualquer momento em Perfil.

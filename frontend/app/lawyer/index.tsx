@@ -1,6 +1,6 @@
 import { SwitchProfile } from "@/src/components/SwitchProfile";
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -12,7 +12,7 @@ import { useAuth } from "@/src/utils/auth";
 import { ProMural } from "@/src/components/ProMural";
 import { ProSessions } from "@/src/components/ProSessions";
 
-type Client = { user_id: string; name?: string; active: boolean; unread: number; last_msg_at?: string | null };
+type Client = { user_id: string; name?: string; active: boolean; unread: number; last_msg_at?: string | null; drive_url?: string | null };
 
 /** Página do advogado: clientes ativos e inativos, chat com cada um e o financeiro. */
 export default function LawyerHome() {
@@ -47,6 +47,8 @@ export default function LawyerHome() {
             {c.last_msg_at ? <Text style={styles.t}>Última mensagem: {new Date(c.last_msg_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" })}</Text> : null}
             <PrimaryButton testID={`lawyer-open-${c.user_id}`} title={c.active ? `Abrir chat${c.unread ? ` (${c.unread} nova${c.unread > 1 ? "s" : ""})` : ""}` : "Ver conversa"}
               onPress={() => router.push(`/lawyer/chat/${c.user_id}` as any)} icon={<MaterialCommunityIcons name="chat-processing" size={24} color={colors.onBrandPrimary} />} />
+            {c.drive_url ? <PrimaryButton testID={`lawyer-drive-${c.user_id}`} title="Pasta no Google Drive" variant="outline" onPress={() => Linking.openURL(c.drive_url!)}
+              icon={<MaterialCommunityIcons name="google-drive" size={24} color={colors.brandPrimary} />} /> : null}
           </View>
         ))}
         <SwitchProfile />

@@ -1,0 +1,46 @@
+{
+  "summary": "Iteration 93 tested the reminders, WhatsApp queue, Z-API QR, the automated-request boletos created at concession, Autentique signing of the procuração and the legal texts. Backend: 8 of 10 pytest tests passed (real Asaas sandbox and real Autentique). Passing: the 1h reminder fires alone for a session in 50 min with the link and is queued in phone_outbox as aguardando_whatsapp with no crash. A session in 20h gets only the 24h reminder. The PAYMENT_RECEIVED webhook writes ref pss:{id}:pago. GET /whatsapp/qr returns configured:false for admin and lawyer, 403 for a client and 401 without auth. PUT /whatsapp/instance saves for the lawyer, returns 400 equipe_usa_configuracao for admin and 422 for short values. Both case-update deferido and /admin/protocolo/{uid}/concedido create the 10-installment boleto (asaas_payment_id, installment_id, invoice_url); concedido is idempotent, returns 404 for an unknown user and 403 for a client. privacidade, isencao and termos contain none of the forbidden strings. Failing (2): (1) A session in 2 days gets the '3d' reminder worded 'é em 3 dias', not the 24h one. (2) POST /procuracoes/{id}/autentique returns 200 {link:null} and a second call creates a duplicate Autentique document. Frontend (390x844): every flow requested works. /protocolo shows 'até 10x de R$ 175,76', 'Depois da concessão: 10x de R$ 200,00' and the selected 'Nx de R$' (1x, 3x, 10x checked). ProcuracaoCard shows 'Assinar pelo Autentique', but tapping it opens nothing and still shows a success message. lawyer/finance shows whatsapp-sync with the instance ID and token fields, and an empty save shows the error. Admin Créditos shows whatsapp-sync with 'WhatsApp da equipe ainda não foi configurado'. No page errors. Deprecated packages detected: none (no expo-av, expo-barcode-scanner or expo-background-fetch).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/procuracoes/{id}/autentique", "issue": "Returns 200 {\"link\": null}. The signer is sent with an email (signers:[{email, action:SIGN}]), and in that case Autentique emails the signer and returns link.short_link = null, so the client gets no link. Because autentique_link is null, the cache check `if p.get('autentique_link')` fails and every call creates a NEW Autentique document, overwriting autentique_id. Reproduced: 2 calls created 2 documents. The same pattern is in /legal-docs/autentique (server.py:5151-5161).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "_session_reminders_once (server.py:5618-5635)", "issue": "A paid session 2 days away gets the '3d' reminder immediately with the wrong text 'é em 3 dias (29/11…)'. The request expected only the 24h reminder. The 3d window is (now+24h, now+3d+5min], so any session between 24h and 3d gets the 3d reminder on its first tick. Fix: raise the 3d floor (e.g. 48h or 60h), or build the label from the real time left."},
+      {"endpoint": "_session_reminders_once / PUBLIC_BASE", "issue": "The link is f\"{PUBLIC_BASE['url']}/api/sessao/...\". PUBLIC_BASE is only filled by the HTTP middleware, and the reminder loop runs right at startup. Any tick before the first public request (after every deploy or restart) sends a RELATIVE link ('/api/sessao/<token>') by email and WhatsApp. Observed with a fresh process. Fix: use an env var such as PUBLIC_URL as the fallback, or skip and retry the 1h reminder when base is empty."},
+      {"endpoint": "GET /api/whatsapp/qr (lawyer with invalid instance)", "issue": "After the lawyer saves wrong Z-API credentials, it returns {configured:true, connected:false, qr:null}, because the Z-API error JSON is treated as 'not connected'. The UI then shows only 'Atualizar': no fields, no QR and no error, so the lawyer cannot fix or remove the instance. There is no DELETE endpoint and the credentials are not validated on PUT."},
+      {"endpoint": "POST /api/admin/clients/{uid}/case-update deferido", "issue": "If _protocolo_grant fails (Asaas error), the error is only logged. The case becomes deferido with no boletos, the admin sees success and nothing retries."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ProcuracaoCard Autentique", "issue": "Because the backend link is null, tapping the button opens nothing yet shows the green message 'Depois de assinar no Autentique...'. The user is never told to check their email. Each tap also creates another Autentique document.", "testID": "procuracao-autentique-{proc_id}", "priority": "HIGH"},
+      {"component": "ProcuracaoCard status label", "issue": "Shows 'Assinada pelo gov.br' for any signed procuração, including ones signed through Autentique (signature.metodo='autentique').", "testID": "procuracao-{proc_id}", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "lawyer/finance WhatsAppSync", "issues": ["The copy says 'Sem isso, as mensagens saem pelo WhatsApp da plataforma', but the platform WhatsApp is not configured, so messages are only queued."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration93_reminders_whatsapp_concessao.py", "/app/backend/tests/run_session_reminders.py", "/app/backend/tests/ui_setup_iter93.py", "/app/test_reports/pytest/pytest_iter93.xml"],
+  "action_items": [
+    "Autentique procuração: get a usable link. Either send the signer with delivery_method DELIVERY_METHOD_LINK, or as name only, then save signatures[].link.short_link. Or, if email delivery is intended, return {sent_by_email:true} and show 'Enviamos o link para o seu e-mail'. In every case, cache on autentique_id (not autentique_link) so documents are not duplicated. If the signer becomes name-only, update _proc_autentique_poll_once: `all(s.get('signed') for s in sigs if s.get('email'))` is True for an empty list and would mark the procuração as signed immediately.",
+    "Reminders: stop sessions 24h–3d away from getting the 3d reminder worded 'em 3 dias'. Narrow the 3d window or compute the label.",
+    "Reminders: add a PUBLIC_URL env fallback for PUBLIC_BASE so the links are never relative after a restart.",
+    "WhatsAppSync: when configured but not connected and qr is null, show an error and let the lawyer edit or remove the instance (e.g. a DELETE /whatsapp/instance endpoint).",
+    "ProcuracaoCard: label by signature.metodo (gov.br vs Autentique)."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 11,638 lines and should be split into modules (reminders, whatsapp, protocolo, procuração).",
+    "_wa_owner: a lawyer or doctor with no lawyers/doctors record gets 400 'equipe_usa_configuracao', which is misleading.",
+    "AUTENTIQUE_SANDBOX is not set, so the tests created real (non-sandbox) Autentique documents for the TEST signers.",
+    "_contract_text and _procuracao_text (server.py:4699, 4743-4747) still contain 'apoio administrativo' and 'advogados conveniados'. They are not part of /privacidade, /isencao or /termos, but they appear in the generated contract and procuração PDFs."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration93_reminders_whatsapp_concessao.py", "/app/backend/tests/run_session_reminders.py", "/app/backend/tests/ui_setup_iter93.py"],
+  "success_rate": {"backend": "80%", "frontend": "90%"},
+  "seed_data_creation": "Only TEST93 users, sessions, procurações and protocolo services, all deleted by id. The zapi fields on lw_carlos_mendes were restored (unset). pss_9308c56c42 was kept. Asaas sandbox installments for the 2 TEST93 concessions and 3 real Autentique documents stay on the provider side.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest -n0 /app/backend/tests/test_iteration93_reminders_whatsapp_concessao.py. The reminder test runs tests/run_session_reminders.py, which imports server and calls _session_reminders_once once. For the UI: python tests/ui_setup_iter93.py create|clean, then POST /api/me/private-ack with the client token (otherwise the 'Antes de começar' modal blocks clicks). Lawyer and admin land on /choose-profile; click 'Advogado' or 'Equipe de Suporte Administrativo'. The admin Créditos tab is admin-group-tarefas then admin-tab-creditos.",
+  "rca_of_issue": "Autentique link null: per the Autentique v2 docs, short_link is only returned when the integrator delivers the link itself (signer without email or phone, or DELIVERY_METHOD_LINK). With email, Autentique emails the signer and returns null. Wrong 3d label: REMINDER_STEPS uses floor=24h for '3d', so sessions between 24h and 72h fall into the 3d window."
+}

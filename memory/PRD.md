@@ -387,3 +387,20 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Pedido automatizado no Meu INSS: R$1.500 até 10x (juros do cliente) ou R$2.000 10x após concessão; senha criptografada até concessão+quitação
 - Mural com UF + opt-in; termos v7; dossiê PDF em /api/dossie/{DOSSIE_LINK_TOKEN}/compliance_aposentei_v7.pdf e no painel (aba Créditos)
 - Pendente: cobrança automática contra o profissional quando o atendimento terminar sem boleto; cadeia completa de certificados ICP-Brasil; preencher a tabela de pisos OAB por UF
+
+## Iteração 93 (nov/2026)
+- Lembretes de reunião 3 dias / 24h / 1h (último reenvia o link) por e-mail e WhatsApp; link enviado ao e-mail e ao celular após o pagamento
+- WhatsApp sincronizado por QR (Z-API): equipe (ZAPI_INSTANCE_ID/ZAPI_INSTANCE_TOKEN/ZAPI_CLIENT_TOKEN — pendentes) ou instância do profissional; sem config, mensagens ficam na fila phone_outbox
+- Concessão registrada (caso deferido) cria na hora os 10 boletos do pedido automatizado pós-concessão
+- Valores do pedido automatizado exibidos em parcelas
+- Advogado gera com IA documentos do pedido (IN 128): procuração, termo de representação, declarações (acumulação, residência, deficiência), autodeclaração rural; cliente assina pelo gov.br ou Autentique
+- Análise: requisitos Cumprido/Não cumprido, valor provável, data em que cumpre o que falta; pergunta de deficiência (LC 142/2013) com data do 1º laudo
+- Textos jurídicos v7 uniformizados (Privacidade, Isenção, Termos, contratos legados) — sem "apoio administrativo"/"conveniados"/endereço; dossiê sem localhost
+
+## Iteração 95 (nov/2026) — Google Drive compartilhado
+- Drive da plataforma (login Google da equipe já conectado): uma pasta por cliente, sincronização automática de documentos enviados, petições/documentos gerados (procurações, declarações IA, laudos, cartas PPP, áudios) e versões assinadas (gov.br/Autentique)
+- Pasta compartilhada (editor) só com a equipe (admins) + advogado responsável + médicos dos laudos; acesso retirado quando o profissional deixa de atender; ajuste a cada ciclo do agendador (_drive_share_once)
+- E-mails sem conta Google não recebem acesso (retentativa diária, campo users.drive_share_failed)
+- Botão "Pasta no Google Drive" nas telas Meus clientes (advogado) e pedidos (médico)
+- Política de Privacidade item 4 cita o Drive
+- Ajustes iter94: nomes Autentique por tipo, documento repetido substitui pendente, card recolhível, ✓/✗ mais preciso, pergunta de deficiência obrigatória em aposentadoria

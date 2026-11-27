@@ -51,7 +51,7 @@ export function OfficialNotice({ testID = "official-notice" }: { testID?: string
       <View style={{ flex: 1, gap: 4 }}>
         <Text style={styles.h}>Aviso: este não é um app do governo</Text>
         <Text style={styles.t}>
-          O Aposentei! é um serviço privado de apoio administrativo e acessibilidade. <Text style={styles.b}>Não representa nenhum órgão do governo</Text> e não tem vínculo com o INSS. Quem decide os pedidos é o INSS.
+          O Aposentei! é um software privado (tecnologia). <Text style={styles.b}>Não representa nenhum órgão do governo</Text> e não tem vínculo com o INSS. Quem decide os pedidos é o INSS.
         </Text>
         <OfficialLinks testID={`${testID}-links`} />
         <Text style={[styles.link, styles.linkBlock]} onPress={() => Linking.openURL(DISCLAIMER_URL)} accessibilityRole="link" testID={`${testID}-termo`}>Termo de Isenção de Vínculo com o Governo</Text>

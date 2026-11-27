@@ -7,6 +7,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { ProSettings } from "@/src/components/ProSettings";
 import { ProLedger } from "@/src/components/ProLedger";
+import { WhatsAppSync } from "@/src/components/WhatsAppSync";
 
 type Item = { order_id: string; patient: string; fee: number; group: "recebido" | "a_receber" | "em_andamento"; date?: string | null };
 type Fin = { totals: Record<string, number>; items: Item[]; pix_key?: string; pix_key_type?: string; fee?: number; note: string; price?: number; min_price?: number; asaas_wallet_id?: string };
@@ -44,6 +45,7 @@ export default function DoctorFinance() {
             <Text style={styles.note}>{d.note}</Text>
           </View>
           <ProLedger />
+          <WhatsAppSync pro />
           <ProSettings kind="doctor" price={d.price || 0} minPrice={d.min_price || 250} wallet={d.asaas_wallet_id || ""} onSaved={load} />
           {GROUPS.map((g) => {
             const list = d.items.filter((i) => i.group === g.key);

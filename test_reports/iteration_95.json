@@ -1,0 +1,43 @@
+{
+  "summary": "Iteration 95 tested the Google Drive sync and sharing against the real team Drive (OAuth connected), and retested the iter94 fixes. Backend: 10 of 11 pytest tests passed. (1) A client upload (POST /api/upload) gets documents.drive_file_id and drive_link (https://drive.google.com/...) within seconds. (2) A lawyer document (POST /lawyer/clients/{id}/documentos, tipo declaracao_residencia) gets procuracoes.drive_file_id within about 5s and is saved with tipo_label 'Declaração de residência'. (3) Sharing: advogado@aposentei.com is not a Google account and got HTTP 403, so it went to drive_share_failed. alexmelem@hotmail.com stayed in drive_shared and the other entries were not affected. (4) Unlinking the lawyer and running _drive_share_client (the same step _drive_share_once runs) removed an e-mail that was in drive_shared. (5) GET /lawyer/clients returns drive_url = https://drive.google.com/drive/folders/{drive_folder_oauth}. GET /doctor/orders has a drive_url key on all 16 orders, but every value is null because none of those patients has a Drive folder. (6) Generating the same tipo again replaces the pending document, with no duplicate. (7) tipo=procuracao on a client with a CPF returns a boolean incompleto and saves tipo 'procuracao' / tipo_label 'Procuração'. A second procuração replaces the first. (8) /api/privacidade item 4 mentions 'Google Drive da plataforma'. FAILED: tipo=procuracao on a client without a CPF deletes the existing pending procuração and then returns 400 cliente_sem_cpf, so the client loses the pending document. Frontend (390x844): /lawyer, Inativos tab, shows lawyer-drive-user_8d064c01ccbb 'Pasta no Google Drive' (64px tall), and tapping it opens the Drive folder link in a new tab. /doctor shows doctor-drive-{order_id} and opens the URL, but this was checked with a route mock that added a drive_url, because there is no real data. lawyer/chat: procuracao-toggle (44px) starts collapsed ('Documentos para assinar (1) ▸') and expands to the chips and 'Ver documento'. On the client side, /juridico shows the card expanded with 'Baixar documento'. Checked by code review only: Autentique uses the tipo_label name and the file {tipo}.pdf, the 'X assinada' notification uses the tipo, the quiz ✗ regex covers falta/pendente/confirmar, and whatsapp-error exists. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/lawyer/clients/{client_id}/documentos (tipo=procuracao)", "issue": "The db.procuracoes.delete_many (replace pending) runs BEFORE procuracao_create. For a client without a CPF, procuracao_create raises 400 cliente_sem_cpf after the old pending procuração was already deleted, so the document is lost. Reproduced in test_procuracao_sem_cpf_does_not_delete_pending. Also, incompleto=not cpf is always false here because procuracao_create requires a CPF. Reference: server.py:11603-11616", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "_drive_share_client", "issue": "When the lawyer is unlinked and their e-mail is only in drive_share_failed (non-Google account), add and remove are both empty, so the function returns early and the stale entry stays in drive_share_failed forever. It also blocks a retry for 24h if the lawyer is linked again. Reference: server.py:1733-1737"},
+      {"endpoint": "_drive_team_and_pros (doctors)", "issue": "Every doctor_id in laudo_orders for the client gets Drive access, whatever the status: unpaid aguardando_pagamento, expirado, refunded, and finished orders too. Access is never removed after the laudo ends. This contradicts the privacy text ('o acesso do profissional é retirado quando ele deixa de atender você') and the user's choice ('só o profissional do cliente'). Filter by MED_ACTIVE/paid statuses. Reference: server.py:1702"},
+      {"endpoint": "_drive_team_and_pros (lawyer)", "issue": "Access is based only on responsible_lawyer_id. Clients the lawyer list shows as INACTIVE (adhesion rescinded) still share the folder with the lawyer and still get drive_url in /lawyer/clients. Reference: server.py:1698, 10455"},
+      {"endpoint": "GET /api/lawyer/clients and /doctor/orders", "issue": "drive_url is returned even when sharing with that professional failed (drive_share_failed, e.g. advogado@aposentei.com, which is not a Google account), so the button opens a Google 'request access' page. Return a drive_access flag or show a hint ('use uma conta Google')."},
+      {"endpoint": "documentos replace", "issue": "A pending document deleted by the 'replace' step leaves its PDF in the client's Drive folder (orphan file with the same name), which can confuse the team. Also sendNotificationEmail=True e-mails every admin for every new client folder (spam risk)."},
+      {"endpoint": "_drive_share_once", "issue": "limit(500) and no pagination: when there are more than 500 clients with folders, the rest are never re-synced (lawyer removal never happens for them)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Doctor Drive button", "issue": "No real data: none of medico@aposentei.com's 16 orders has a patient with a Drive folder. The button was verified only with a mocked drive_url.", "affected_testIDs": ["doctor-drive-{order_id}"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration95_drive_sync_share.py", "/app/backend/tests/iter95_share_run.py", "/app/backend/tests/ui_setup_iter95.py", "/app/test_reports/pytest/pytest_iter95.xml"],
+  "action_items": [
+    "HIGH: In lawyer_doc_create, call procuracao_create (or check cpf) BEFORE deleting the pending procuração. Only delete or replace after the new one is created. For tipo=procuracao without a CPF, either return the 400 without touching data, or generate it with incompleto=true.",
+    "_drive_share_client: also clean drive_share_failed entries that are no longer in want, even when add and remove are empty (persist when fail changes).",
+    "_drive_team_and_pros: only include doctors with an active or paid order (exclude aguardando_pagamento, expirado, reembolsado, and finished orders after a grace period). Consider only active (non-rescinded) lawyer clients.",
+    "Optional: expose whether the professional's share succeeded, and hide or annotate the 'Pasta no Google Drive' button when it failed; trash the Drive file of replaced pending documents; paginate _drive_share_once."
+  ],
+  "critical_code_review_comments": [
+    "Emails are used as MongoDB dict keys in drive_shared and drive_share_failed. Writing the whole dict works, but any future dotted-path update ($set 'drive_shared.<email>') would break on the '.' in the e-mail.",
+    "server.py is 11.8k lines; Drive helpers should move to a separate module.",
+    "Leftover data from other runs is visible on the lawyer dashboard: session 'TEST Cliente Fora · 27/11/2026' and doctor patient TEST_Paciente69 (not created by this run)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration95_drive_sync_share.py", "/app/backend/tests/iter95_share_run.py", "/app/backend/tests/ui_setup_iter95.py"],
+  "success_rate": {"backend": "91% (10/11)", "frontend": "100% of tested flows (doctor button via mock)"},
+  "seed_data_creation": "None kept. teste@inssfacil.com was temporarily linked to lw_carlos_mendes and given CPF 52998224725 during one test; both were reverted (responsible_lawyer_id null, cpf unset). The test procuracoes and documents were deleted by id, and the advogado@ entry was removed from drive_share_failed. Drive files created in the teste client's existing folder (TEST_iter95_rg.pdf and Declaração de residência PDFs) were NOT deleted, per the instructions.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest -n0 /app/backend/tests/test_iteration95_drive_sync_share.py; it links and unlinks the teste client itself. advogado@aposentei.com and equipe@inssfacil.com are not Google accounts, so they always land in drive_share_failed (403). UI: python tests/ui_setup_iter95.py create|clean. On /lawyer the teste client is under the 'Inativos' tab (lawyer-seg-inativos). For the doctor button, mock drive_url on /api/doctor/orders.",
+  "rca_of_issue": "Procuração loss: lawyer_doc_create deletes pending docs at line ~11609 and then calls procuracao_create, which raises cliente_sem_cpf. Repro: a pending procuração with tipo None for a client without a CPF, then POST /documentos {tipo:procuracao} returns 400 and the record is gone. Mitigation: validate first, delete after a successful create."
+}

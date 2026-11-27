@@ -53,14 +53,14 @@ export default function Protocolo() {
         {d?.service ? (
           <View style={styles.card} testID="protocolo-status">
             <Text style={styles.h}>{ST[d.service.status] || d.service.status}</Text>
-            <Text style={styles.small}>{d.service.modo === "pre" ? `${brl(d.service.total)} em ${d.service.installments}x` : `${brl(d.service.total)} em 10x, só depois da concessão`}</Text>
+            <Text style={styles.small}>{d.service.modo === "pre" ? `${d.service.installments}x de ${brl(d.service.total / d.service.installments)}` : `10x de ${brl(d.service.total / 10)}, só depois da concessão`}</Text>
             {d.service.invoice_url && d.service.status === "aguardando_pagamento" ? <PrimaryButton testID="protocolo-pay" title="Pagar" onPress={() => Linking.openURL(d.service.invoice_url)} /> : null}
           </View>
         ) : d ? (<>
           {(["pre", "pos"] as const).map((m) => (
             <Pressable key={m} testID={`protocolo-modo-${m}`} onPress={() => setModo(m)} style={[styles.card, modo === m && styles.cardOn]} accessibilityRole="radio" accessibilityState={{ selected: modo === m }}>
-              <Text style={styles.h}>{m === "pre" ? `Pagar agora: ${brl(d.pre.value)}` : `Pagar depois da concessão: ${brl(d.pos.value)}`}</Text>
-              <Text style={styles.small}>{m === "pre" ? "No boleto ou no cartão, em até 10x. Os juros do parcelamento ficam por conta do cliente." : `Em 10 boletos de ${brl(d.pos.installment)}, só se o benefício for concedido.`}</Text>
+              <Text style={styles.h}>{m === "pre" ? `Pagar agora: até 10x de ${brl(d.pre.options[d.pre.options.length - 1]?.installment || d.pre.value)}` : `Depois da concessão: 10x de ${brl(d.pos.installment)}`}</Text>
+              <Text style={styles.small}>{m === "pre" ? `Ou 1x de ${brl(d.pre.value)}. No boleto ou no cartão; os juros do parcelamento ficam por conta do cliente.` : "Os boletos só são criados se o benefício for concedido."}</Text>
             </Pressable>
           ))}
           {modo === "pre" ? (<>
@@ -78,7 +78,7 @@ export default function Protocolo() {
                 </Pressable>
               ))}
             </View>
-            {opt ? <Text style={styles.small} testID="protocolo-total">Total: {brl(opt.total)}{opt.total > d.pre.value ? ` (juros do parcelamento: ${brl(opt.total - d.pre.value)})` : ""}</Text> : null}
+            {opt ? <Text style={styles.t} testID="protocolo-total">{opt.n}x de {brl(opt.installment)}{opt.n > 1 ? " (com juros do parcelamento)" : ""}</Text> : null}
           </>) : null}
           <Text style={styles.h}>Acesso ao Meu INSS</Text>
           <TextInput testID="protocolo-login" style={styles.input} value={login} onChangeText={setLogin} keyboardType="number-pad" placeholder="CPF (login gov.br)" placeholderTextColor={colors.muted} />

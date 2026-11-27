@@ -118,3 +118,11 @@
 - Procuração: POST /api/lawyer/logo, POST /api/lawyer/clients/{id}/procuracao, GET /api/procuracoes, GET /api/procuracoes/{id}/pdf, POST /api/procuracoes/{id}/assinada (pyhanko gov.br)
 - Pedido automatizado: GET/POST /api/protocolo, admin /api/admin/protocolo/{uid}/credenciais e /concedido; tarefa protocolo_srv
 - Termos v7; dossiê /api/dossie/{DOSSIE_LINK_TOKEN}/compliance_aposentei_v7.pdf
+
+## Iteration 93 (main agent)
+- Lembretes 3d/24h/1h (_session_reminders_once) para pro_sessions pagas (e-mail + WhatsApp; 1h reenvia o link) e appointments (3d/24h; 1h já existia + WhatsApp)
+- _phone_send via Z-API (ZAPI_INSTANCE_ID/TOKEN/CLIENT_TOKEN da equipe ou instância do profissional); sem config fica em phone_outbox status aguardando_whatsapp
+- GET /api/whatsapp/qr, PUT /api/whatsapp/instance
+- Caso marcado deferido (/admin/clients/{uid}/case) chama _protocolo_grant: modo pos cria 10 boletos na hora
+- Procuração: POST /api/procuracoes/{id}/autentique (alternativa ao gov.br), poll _proc_autentique_poll_once
+- Privacidade/Isenção/Termos v7 sem "apoio administrativo", "conveniados" (só em negação), "benefício adequado"; dossiê sem localhost

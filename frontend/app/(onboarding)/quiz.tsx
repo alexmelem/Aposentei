@@ -24,7 +24,7 @@ type Step =
   | { tipo: "foto"; texto: string; documento?: string }
   | { tipo: "deficiencia"; texto: string }
   | { tipo: "atrasados"; texto: string }
-  | { tipo: "resultado"; benefit_key: string; benefit_name: string; elegivel?: boolean; explicacao: string; documentos: string[]; proximos_passos: string[]; plano_ideal?: string; motivo_plano?: string;
+  | { tipo: "resultado"; benefit_key: string; benefit_name: string; elegivel?: boolean; explicacao: string; documentos: string[]; proximos_passos: string[]; plano_ideal?: string; regras_cumpridas?: string[]; valor_estimado?: string; data_requisitos?: string; deficiencia_desde?: string; motivo_plano?: string;
       orientar_contribuicao?: boolean; contribuicao?: { salario_minimo: number; v11: number; v20: number; v5: number };
       atrasados?: { end: string; monthly: number; months: number; total: number; limited_5y: boolean; basis: string } };
 
@@ -244,6 +244,16 @@ export default function Quiz() {
             </View>
             <View style={styles.card}>
               <Text style={styles.body}>{step.explicacao}</Text>
+              {step.regras_cumpridas?.length ? (
+                <View testID="quiz-result-rules" style={{ gap: 4 }}>
+                  <Text style={[styles.body, { fontWeight: "800" }]}>Requisitos</Text>
+                  {step.regras_cumpridas.map((r, i) => <Text key={i} style={styles.body}>{/n[ãa]o cumpr|falta|pendente|confirmar|ainda n[ãa]o|aguard/i.test(r) ? "✗" : "✓"} {r}</Text>)}
+                </View>
+              ) : null}
+              {step.valor_estimado ? <Text style={styles.body} testID="quiz-result-value"><Text style={{ fontWeight: "800" }}>Valor provável: </Text>{step.valor_estimado}</Text> : null}
+              {step.data_requisitos ? <Text style={styles.body} testID="quiz-result-date"><Text style={{ fontWeight: "800" }}>Quando cumpre o que falta: </Text>{step.data_requisitos}</Text> : null}
+              {step.deficiencia_desde ? <Text style={styles.body} testID="quiz-result-pcd"><Text style={{ fontWeight: "800" }}>Deficiência desde: </Text>{step.deficiencia_desde} (1º laudo)</Text> : null}
+              <Text style={styles.note}>Simulação matemática feita por software, sem parecer jurídico.</Text>
               <ListenButton text={`${step.benefit_name}. ${step.explicacao}`} autoPlay testID="quiz-result-listen" />
             </View>
             {step.contribuicao ? (
