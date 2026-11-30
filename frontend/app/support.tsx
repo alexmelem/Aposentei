@@ -47,7 +47,7 @@ export default function Support() {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title={topic === "planos" ? "Dúvidas sobre os planos" : "Atendimento"} />
+      <ScreenHeader title={topic === "planos" ? "Dúvidas sobre a contratação" : "Atendimento"} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <FlatList
           ref={listRef}

@@ -42,7 +42,7 @@ export default function Appointments() {
             <View style={styles.card} testID={`appointment-${item.appointment_id}`}>
               <Text style={styles.name}>{item.lawyer_name}</Text>
               <Text style={styles.date}>{fmtDate(item.scheduled_at)}</Text>
-              <Text style={styles.status}>{item.status === "aguardando_advogado" ? "Nossa equipe vai escolher o advogado e te avisar" : item.status === "cancelado" ? "Cancelada" : "Confirmada"}</Text>
+              <Text style={styles.status}>{item.status === "aguardando_advogado" ? "Aguardando o advogado confirmar" : item.status === "cancelado" ? "Cancelada" : "Confirmada"}</Text>
               {item.status === "cancelado" || item.status === "concluido" ? null : item.meet_link ? <PrimaryButton testID={`appointment-meet-${item.appointment_id}`} title="Entrar na reunião" onPress={() => Linking.openURL(item.meet_link)}
                 icon={<MaterialCommunityIcons name="video" size={24} color="#FFFFFF" />} /> : <Text style={styles.status}>O link do Google Meet será enviado antes da reunião.</Text>}
               {item.status !== "cancelado" && item.status !== "concluido" && new Date(item.scheduled_at) > new Date() ? (

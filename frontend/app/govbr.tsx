@@ -88,9 +88,8 @@ export default function GovBr() {
               <Text style={styles.changeT}>{t}</Text>
             </View>
           ))}
-          <PrimaryButton testID="govbr-want-app" title="Mudei de ideia: quero a Equipe de Suporte Administrativo" onPress={() => { api("/path-choice", { method: "POST", body: JSON.stringify({ path: "app" }) }).catch(() => {}); router.push("/plans"); }}
+          <PrimaryButton testID="govbr-want-app" title="Prefiro contratar um advogado cadastrado" onPress={() => { api("/path-choice", { method: "POST", body: JSON.stringify({ path: "advogado" }) }).catch(() => {}); router.push("/profissionais" as any); }}
             icon={<MaterialCommunityIcons name="hand-heart" size={26} color={colors.onBrandPrimary} />} />
-          <Text style={styles.changeT}>Você só paga se o benefício sair.</Text>
         </View>
       </ScrollView>
       <LegalOfferBubble />

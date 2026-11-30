@@ -56,7 +56,7 @@ export function plans(cfg: AppConfig | null) {
 
 /** Nome do plano contratado. */
 export function planName(a: any) {
-  return a?.plan === "maternidade" ? "Apoio no Salário-Maternidade" : a?.with_lawyer ? "Apoio Jurídico Completo" : "Contratação da Equipe de Suporte Administrativo";
+  return a?.plan === "maternidade" ? "Contrato anterior (salário-maternidade)" : "Contrato anterior";
 }
 
 export function useConfig(): AppConfig | null {

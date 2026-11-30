@@ -1,0 +1,74 @@
+{
+  "summary": "Iteração 96: revisão dos textos do novo formato (marketplace/SaaS) e dos erros visíveis. Backend: 14/14 pytest PASS. /api/conheca usa 'cadastrados' e 'Sem mensalidade e sem percentual', sem 'planos'. /termos, /privacidade e /isencao: sem localhost, sem 'apoio administrativo', e 'conveniados' só aparece em frases de negação. /api/sitemap.xml é válido: 7 URLs, lastmod 2026-11-28, base = host https da requisição, e todas as 7 URLs respondem 200. /robots.txt aponta para o sitemap. Frontend (390x844, teste@inssfacil.com): todos os fluxos pedidos funcionam. /plans mostra 'Você escolhe como seguir', ProBubble e 3 botões: conference->/conferencia, protocolo->/protocolo, guide->/govbr, bubble->/profissionais. /adhesion sem contrato redireciona para /profissionais. LegalOfferBubble aparece depois de 62s em /documents com 'Ver advogados cadastrados' e leva a /profissionais. PlanChooser em /analysis tem só guia grátis + ProBubble + conferência (sem 'Equipe de Suporte Administrativo'/'Apoio Jurídico'). govbr-want-app 'Prefiro contratar um advogado cadastrado' leva a /profissionais. cnis-support = 'Pedir a emissão automatizada do CNIS (R$ 100,00)'. Nenhum page error. Nenhum 5xx no log do backend durante a navegação. Problema: a varredura de textos achou MUITOS textos antigos ainda visíveis ao cliente (billing, checklist, referral, govbr, cnis, profile, debit, help, juridico, laudo, notificações), e há 2 bugs de lógica: o checklist nunca completa e a Indicação Premiada nunca paga. Pacotes obsoletos detectados: nenhum. Problemas de SafeAreaView detectados: nenhum.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/checklist (server.py:8265-8266)", "issue": "Para clientes novos a etapa 'plano' ('Escolher o plano e aceitar o contrato — Escolha fazer sozinho ou com a nossa ajuda.' -> /plans) nunca fica pronta, porque POST /adhesion devolve 410 'planos_encerrados'. As etapas documentos/gov/declarações/assinar só aparecem com `if adh:`. Resultado: 'Meu pedido' fica travado para sempre ('Faltam 3 coisas', 1 de 4 prontos), e o card home-ready ('Nossa equipe vai apresentar o seu pedido') nunca aparece.", "priority": "HIGH"},
+      {"endpoint": "Indicação Premiada (_reward_referral, server.py:4575)", "issue": "Só é chamada dentro de POST /adhesion (linha 6876), que agora devolve 410. Por isso nenhum amigo gera crédito, mas /referral ainda promete 'Ganhe R$ 100,00 por amigo ... desconto nas parcelas' e 'É abatido automaticamente das próximas parcelas do seu plano'.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "PATCH status do caso (server.py:~5392)", "issue": "A mensagem padrão de 'indeferido' diz 'nossa equipe jurídica pode cuidar disso para você': contradiz o modelo 'plataforma só software'. Já a oferta de _send_upgrade_offer (com plans_closed) está correta."},
+      {"endpoint": "config.help_message (server.py:3441, valor salvo no DB)", "issue": "'Todas as suas informações e documentos serão encaminhados para um advogado da nossa equipe' aparece em /help para clientes com advogado. O texto padrão do front está certo, mas a config do DB sobrepõe. É preciso atualizar o default e o documento de config."},
+      {"endpoint": "GET /api/legal-chat/me", "issue": "Cliente sem advogado recebe 403 'sem_plano_juridico' (código e nome antigos). O front espera 404/not_found (ver ui_bugs /juridico)."},
+      {"endpoint": "notificações antigas", "issue": "teste@inssfacil.com ainda tem a notificação de 24/11 'Conheça os planos do Aposentei! ... apoio da nossa equipe ... E só paga depois que o INSS conceder ... Toque para ver os planos'. É dado histórico: o gerador atual (PLAN_REMINDERS) já foi corrigido. Avaliar se vale limpar ou reescrever as notificações tipo 'plans' já enviadas."},
+      {"endpoint": "textos de serviço da plataforma", "issue": "server.py:6328/6344/6391 ('nossa equipe entra no Meu INSS, emite o seu CNIS', 'Nossa equipe vai gerar a sua guia'), 3080 ('Nossa equipe pode te ajudar'), 6354 (WhatsApp 'dúvidas sobre os planos'), 10654-10655 ('dúvida sobre os planos'). Baixa prioridade, mas inconsistente com 'plataforma só software'."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "/juridico (MedChat.tsx:45)", "issue": "Cliente sem advogado vê só o erro vermelho 'Não foi possível carregar a conversa.'. O backend devolve 403 'sem_plano_juridico', mas o regex verifica /404|not_found/, então a mensagem amigável 'Escolha um advogado cadastrado em Profissionais...' nunca aparece. Também não há botão para /profissionais. /messages redireciona para cá.", "testID": "n/a", "priority": "HIGH"},
+      {"component": "(onboarding)/adhesion.tsx:158-160", "issue": "Clientes com contrato antigo, sem advogado, ainda veem o botão 'Migrar para Apoio Jurídico (...)'. Ele abre o formulário de planos (títulos 'Apoio Jurídico Completo', 'Contratação da Equipe de Suporte Administrativo', 'advogado conveniado'), e o POST /adhesion devolve 410, que aparece como 'Não foi possível salvar'. Esconder o botão quando plans_closed.", "testID": "adhesion-upgrade-lawyer", "priority": "MEDIUM"},
+      {"component": "/plans", "issue": "plans-go-guide é o único botão sem ícone (os outros têm file-check/robot). Visual inconsistente.", "testID": "plans-go-guide", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Checklist 'Meu pedido' / Home", "issue": "A etapa 'Escolher o plano e aceitar o contrato' leva a /plans e nunca é marcada como feita (ver backend critical). O usuário fica preso em 'Faltam N coisas'.", "affected_testIDs": ["home-ready"]},
+      {"flow": "Indicação Premiada", "issue": "A tela promete crédito que nunca é dado com o novo modelo.", "affected_testIDs": []}
+    ],
+    "design_issues": [
+      {"screen": "Textos antigos visíveis ao cliente (varredura)", "issues": [
+        "/govbr (govbr.tsx:93): 'Você só paga se o benefício sair.', logo abaixo de 'Prefiro contratar um advogado cadastrado'",
+        "/billing (billing.tsx:141 + StoryVideo PAYMENT_SCENES:84-90): 'As parcelas só aparecem quando o INSS conceder o seu benefício. Se o INSS negar, você não paga nada.' e o vídeo de 5 etapas ('INSS negou? Você não paga nada', 'INSS aprovou! Só então começa o pagamento', 'Autorize o desconto automático no benefício: ... parcelas 10% mais baratas'), além do botão billing-go-debit 'Autorizar desconto automático'. Tudo isso aparece para quem NÃO tem contrato.",
+        "/debit (debit.tsx): tela 'Desconto dos honorários', 'Desconto automático: 10% mais barato', 'Parceria PrevSempre', 'Autorizo a empresa a descontar os honorários direto do meu benefício' (desconto no benefício). Deveria aparecer só para contratos antigos.",
+        "/checklist: 'Escolher o plano e aceitar o contrato — Escolha fazer sozinho ou com a nossa ajuda.' e 'Telefone e dados para a equipe falar com você.' (vêm do backend)",
+        "/referral (referral.tsx:15/41/42/87): 'desconto nas parcelas', 'É abatido automaticamente das próximas parcelas do seu plano', 'quando contratar um plano', 'O código só vale antes de contratar um plano'",
+        "/profile (tabs/profile.tsx:61-69): card 'Meu contrato — Você ainda não aceitou os termos.' com o botão 'Ver valores e aceitar' (redireciona para /profissionais, ou seja, rótulo enganoso); 'Precisamos destes dados ... para os boletos'; 'Indique e ganhe desconto'",
+        "/cnis (cnis.tsx:171): previsão futura 'Contrate agora e nossa equipe apresenta o seu pedido no dia em que você completar. Você só paga se o benefício sair.' e 'Pedido contratado...'; também 'Nossa equipe entra no seu Meu INSS, emite e analisa o CNIS para você'",
+        "/protocolo: opção 'Depois da concessão: 10x de R$ 200,00 — Os boletos só são criados se o benefício for concedido' = taxa de êxito da plataforma ('só paga se o INSS aprovar'). Confirmar com o dono se é intencional no dossiê v6.",
+        "/help: com config.help_message = 'advogado da nossa equipe' (ver backend). Também help.tsx:111 e sign.tsx:79 / govbr-account.tsx:54 'Nossa equipe dará um retorno em até 2 dias úteis'",
+        "Home (tabs/index.tsx:111): 'Nossa equipe vai apresentar o seu pedido'",
+        "/laudo (laudo.tsx:179/183), quiz.tsx:195-196, LaudoCheck.tsx:27, PrivateAppAck.tsx:63: 'médico/profissional parceiro', que sugere convênio. Usar 'cadastrado'.",
+        "/guia: 'Nossa equipe gera a guia certa' / 'Nós geramos a sua guia'; quiz.tsx:218 'Nossa equipe pode emitir o seu CNIS por X reais'",
+        "MedChat.tsx:220: 'Plano Jurídico encerrado. A conversa fica guardada.'",
+        "/analysis: perguntas antigas da triagem salvas ('Se não souber emitir, a equipe pode ajudar', 'Você deixa a nossa equipe buscar esse extrato para você?'). São dados históricos gerados por IA; verificar se o prompt atual ainda pode gerar esse tipo de oferta."
+      ]},
+      {"screen": "Admin (baixa prioridade, só listar)", "issues": ["Termos antigos ('Apoio Jurídico', 'Suporte Administrativo', 'Plano Jurídico', 'conveniado') em app/admin/settings.tsx, app/admin/client/[id].tsx, app/admin/index.tsx e src/components/admin/LegalChatsPanel.tsx"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration96_public_texts_sitemap.py", "/app/backend/tests/scan_public_terms_iter96.py", "/app/test_reports/pytest/pytest_iter96.xml"],
+  "action_items": [
+    "HIGH: GET /api/checklist com plans_closed: remover a etapa 'plano' (ou marcá-la como feita) e mostrar documentos/gov/declarações/assinar sem exigir adhesion. Hoje o checklist nunca completa.",
+    "HIGH: MedChat.tsx:45: tratar 403 'sem_plano_juridico' (ou mudar o backend para 404 e renomear o detalhe) e mostrar um CTA para /profissionais em vez de 'Não foi possível carregar a conversa.'",
+    "HIGH: Indicação Premiada: redefinir o gatilho do prêmio no novo modelo (ex.: 1º pagamento a profissional ou de serviço do app) ou esconder/reescrever /referral e o 'Indique e ganhe desconto' do perfil. Tirar 'parcelas do seu plano'.",
+    "Remover 'Você só paga se o benefício sair.' de govbr.tsx:93 e de cnis.tsx:171; reescrever o texto do pré-agendamento no CNIS (sem 'nossa equipe apresenta' e sem 'contrate').",
+    "billing.tsx/StoryVideo PAYMENT_SCENES e /debit: mostrar o vídeo de pagamento de êxito, 'Desconto automático no benefício' e o botão billing-go-debit só para quem tem contrato antigo; para os demais, explicar 'pagamentos a profissionais e serviços do app'.",
+    "profile.tsx: esconder o card 'Meu contrato / Ver valores e aceitar' quando não houver adhesion (ou renomear); tirar 'para os boletos'.",
+    "adhesion.tsx: esconder adhesion-upgrade-lawyer ('Migrar para Apoio Jurídico') quando plans_closed.",
+    "Trocar 'médico/profissional parceiro' por 'cadastrado' em laudo.tsx, quiz.tsx, LaudoCheck.tsx e PrivateAppAck.tsx.",
+    "Atualizar o default e o valor no DB de config.help_message ('advogado da nossa equipe') e a mensagem padrão de 'indeferido' em server.py:~5392 ('nossa equipe jurídica').",
+    "Revisar 'Nossa equipe ...' (home-ready, sign, help, govbr-account, guia, quiz CNIS, cnis-support) e 'Plano Jurídico encerrado' (MedChat.tsx:220) para o tom 'plataforma de software'.",
+    "Confirmar com o dono se a opção 'Depois da concessão' do /protocolo (boletos só se concedido) é aceitável no novo formato.",
+    "Baixa prioridade: dar um ícone ao plans-go-guide; termos antigos nas telas de admin."
+  ],
+  "critical_code_review_comments": [
+    "server.py tem 11.8k linhas; os blocos de textos legados (plans, adhesion, retro_pct, debit) estão espalhados e dificultam a migração. Centralizar as strings do modelo novo.",
+    "Erros silenciosos: adhesion.tsx `api('/adhesion').catch(() => {})` deixa a tela vazia se a chamada falhar; MedChat cai no erro genérico quando recebe 403.",
+    "/api/config público ainda expõe retro_pct: 20 (modelo antigo)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration96_public_texts_sitemap.py", "/app/backend/tests/scan_public_terms_iter96.py"],
+  "success_rate": {"backend": "100% (14/14 pytest); 2 problemas de lógica achados na revisão de código", "frontend": "100% dos fluxos de navegação pedidos; a varredura de textos FALHOU (~14 telas/componentes com texto antigo)"},
+  "seed_data_creation": "Nenhuma. Só a chave de localStorage private_ack_v6_user_8d064c01ccbb no navegador de teste, para pular o modal 'Antes de começar' (o aceite não foi gravado no servidor).",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Login pela UI (login-email/login-password/login-submit) e depois localStorage.setItem('private_ack_v6_user_8d064c01ccbb','1') para pular o modal PrivateAppAck v6 (o cliente teste ainda não aceitou a v6 no servidor). Testes: pytest -n0 tests/test_iteration96_public_texts_sitemap.py; varredura: python tests/scan_public_terms_iter96.py. Regex usado na varredura da UI: planos?|apoio jurídico|suporte administrativo|conveniad|aprovad|só paga se|desconto no benef|nossa equipe|parceir|honorários.",
+  "rca_of_issue": "Checklist/referral: as duas lógicas dependem de db.adhesions, e POST /adhesion agora devolve 410 'planos_encerrados' (plans_closed=True). /juridico: o backend devolve 403 'sem_plano_juridico', e MedChat.tsx:45 só trata 404/not_found."
+}

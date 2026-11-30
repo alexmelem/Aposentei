@@ -108,7 +108,7 @@ export default function Home() {
 
         {triage && check?.ready ? (
           <ActionCard testID="home-ready" icon="check-decagram" color={colors.success}
-            title="Tudo entregue" subtitle="Nossa equipe vai apresentar o seu pedido"
+            title="Tudo entregue" subtitle="Siga com o guia, o pedido automatizado ou o seu advogado"
             onPress={() => router.push("/checklist")} />
         ) : null}
 
@@ -122,6 +122,10 @@ export default function Home() {
             <MaterialCommunityIcons name="chevron-right" size={28} color={colors.onBrandSecondary} />
           </Pressable>
         ) : null}
+
+        <ActionCard testID="go-referral" icon="gift" color={colors.brandPrimary}
+          title="Indique e ganhe" subtitle="Desconto na Conferência do CNIS/PPP"
+          onPress={() => router.push("/referral")} />
 
         {story === "novo" ? (
           <ActionCard testID="go-testimonial" icon="star-circle" color={colors.success}
@@ -160,20 +164,17 @@ export default function Home() {
             ) : null}
 
             <ActionCard testID="go-notifications" icon="bell-ring" color={colors.brandSecondary}
-              title="Andamento do pedido" subtitle="Avisos semanais da equipe"
+              title="Andamento do pedido" subtitle="Avisos do andamento"
               onPress={() => router.push("/notifications")} />
 
             <ActionCard testID="go-billing" icon="cash-multiple" color={colors.success}
-              title="Meu financeiro" subtitle="Boletos e desconto automático"
+              title="Meu financeiro" subtitle="Pagamentos e boletos"
               onPress={() => router.push("/billing")} />
 
             <ActionCard testID="go-govbr" icon="shield-account" color={colors.warning}
               title="Como entrar no Meu INSS" subtitle="Passo-a-passo didático"
               onPress={() => router.push("/govbr")} />
 
-            <ActionCard testID="go-referral" icon="gift" color={colors.brandPrimary}
-              title="Indique e ganhe" subtitle="Desconto para você e seu amigo"
-              onPress={() => router.push("/referral")} />
 
             {story && story !== "novo" ? (
               <ActionCard testID="go-testimonial-status" icon="star-circle" color={colors.success}

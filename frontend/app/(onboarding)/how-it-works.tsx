@@ -12,7 +12,7 @@ const SCENES: Scene[] = [
   { icon: "file-upload", title: "2. Envia os documentos", text: "Tira fotos dos documentos aqui no app. A gente confere tudo." },
   { icon: "draw-pen", title: "3. Assina a procuração", text: "Assina pelo celular, com uma selfie. Sem sair de casa." },
   { icon: "send-check", title: "4. Pedido no INSS", text: "O pedido é feito no Meu INSS e acompanhado toda semana." },
-  { icon: "bell-ring", title: "5. Você é avisado", text: "Cada novidade chega no app. Só paga se o benefício for aprovado." },
+  { icon: "bell-ring", title: "5. Você é avisado", text: "Cada novidade chega no app e por e-mail." },
 ];
 export default function HowItWorks() {
   const insets = useSafeAreaInsets();
@@ -25,7 +25,7 @@ export default function HowItWorks() {
         <Text style={styles.h}>Veja como seu pedido anda</Text>
         <StoryVideo scenes={SCENES} url={cfg?.process_video_url || undefined} />
         <PlanChooser title="Escolha como seguir" />
-        <HelpButton step="Escolha do plano" compact testID="hiw-help" />
+        <HelpButton step="Como seguir" compact testID="hiw-help" />
       </ScrollView>
     </View>
   );

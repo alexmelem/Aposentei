@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { GeminiKeyCard } from "@/src/components/admin/GeminiKeyCard";
 import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
@@ -175,6 +176,7 @@ export default function AdminSettings() {
                 </View>
                 <PrimaryButton testID="cfg-ai-test" title="Testar as duas IAs" variant="outline" onPress={async () => { try { const r: any = await api("/admin/ai/test", { method: "POST" }); setMsg({ ok: true, text: `Claude: ${r.anthropic} · ChatGPT: ${r.openai}` }); } catch { setMsg({ ok: false, text: "Erro ao testar IAs." }); } }} />
               </View>
+              <GeminiKeyCard />
               <PrimaryButton testID="cfg-save" title="Salvar alterações" onPress={save} loading={busy} />
               {msg ? <Text style={[styles.msg, { color: msg.ok ? colors.success : colors.error }]}>{msg.text}</Text> : null}
               {integrations}

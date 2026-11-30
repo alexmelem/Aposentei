@@ -142,7 +142,7 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
     try {
       const r = await api<any>("/retirement/prebook", { method: "POST" });
       setStatus((s: any) => ({ ...s, alert: { ...s.alert, prebooked: true, has_adhesion: r.has_adhesion } }));
-      if (!r.has_adhesion) router.push("/plans");
+      if (!r.has_adhesion) router.push("/profissionais" as any);
     } catch { setErr("Não foi possível reservar agora. Tente de novo."); }
     finally { setBusy(null); }
   };
@@ -168,7 +168,7 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
             <Text style={styles.dateFine}>Você ainda não completou a regra. Esta data é uma previsão, contando que você continue contribuindo, e pode mudar conforme a documentação.</Text>
             {!alert.prebooked ? (
               <>
-                <Text style={styles.dateFine}>Quer deixar tudo pronto? Contrate agora e nossa equipe apresenta o seu pedido no dia em que você completar. Você só paga se o benefício sair.</Text>
+                <Text style={styles.dateFine}>Quer deixar tudo pronto? Escolha um advogado cadastrado ou use o pedido automatizado no dia em que você completar.</Text>
                 <Pressable testID="cnis-prebook" onPress={prebook} disabled={busy === "book"} style={styles.dateBtn} accessibilityRole="button">
                   {busy === "book" ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={styles.dateBtnT}>Deixar meu pedido contratado para {alertDate}</Text>}
                 </Pressable>
@@ -176,8 +176,8 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
             ) : alert.has_adhesion ? (
               <Text style={styles.dateOk} testID="cnis-prebooked">✅ Pedido contratado. No dia {alertDate} vamos avisar você e apresentar o seu pedido.</Text>
             ) : (
-              <Pressable testID="cnis-prebook-plan" onPress={() => router.push("/plans")} style={styles.dateBtn} accessibilityRole="button">
-                <Text style={styles.dateBtnT}>Falta escolher o plano e assinar o contrato</Text>
+              <Pressable testID="cnis-prebook-plan" onPress={() => router.push("/profissionais" as any)} style={styles.dateBtn} accessibilityRole="button">
+                <Text style={styles.dateBtnT}>Escolher um advogado cadastrado para o pedido</Text>
               </Pressable>
             )}
           </View>
@@ -186,7 +186,7 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
         {sup?.status === "cnis_anexado" && sup.doc_id && !vinculos ? (
           <View style={styles.okBox} testID="cnis-team-ready">
             <MaterialCommunityIcons name="file-check" size={32} color={colors.success} />
-            <Text style={styles.t}>Nossa equipe emitiu o seu CNIS.</Text>
+            <Text style={styles.t}>O seu CNIS foi emitido.</Text>
             <PrimaryButton testID="cnis-team-analyze" title="Analisar meu CNIS" loading={busy === "up"} onPress={() => readPeriods(sup.doc_id)} />
           </View>
         ) : null}
@@ -266,7 +266,7 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
         ) : null}
 
         <View style={[styles.help, apoio === "1" && { borderColor: colors.brandPrimary, borderWidth: 3 }]} testID="cnis-help" onLayout={(e) => setHelpY(e.nativeEvent.layout.y)}>
-          <Text style={styles.h}>{apoio === "1" ? "Nossa equipe emite o seu CNIS" : "Não conseguiu emitir o CNIS?"}</Text>
+          <Text style={styles.h}>{apoio === "1" ? "Emissão do CNIS pelo app" : "Não conseguiu emitir o CNIS?"}</Text>
           {sup ? (
             <>
               <Text style={styles.t} testID="cnis-support-status">Pedido de apoio: {({ aguardando_pagamento: "aguardando pagamento", pago: "pago — nossa equipe vai emitir seu CNIS", cnis_anexado: "CNIS já emitido pela equipe" } as any)[sup.status] || sup.status}.</Text>
@@ -274,7 +274,7 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
             </>
           ) : (
             <>
-              <Text style={styles.t}>Nossa equipe entra no seu Meu INSS, emite e analisa o CNIS para você por R$ {cnisPrice} — pague por boleto, cartão ou PIX.</Text>
+              <Text style={styles.t}>O app emite e analisa o CNIS pelo seu Meu INSS, com a sua autorização, por R$ {cnisPrice} — pague por boleto, cartão ou PIX.</Text>
               {showGov && !status?.gov_saved ? (
                 <View style={{ gap: spacing.sm }} testID="cnis-gov-form">
                   <GovWarning testID="cnis-gov-warning" />
@@ -301,7 +301,7 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
                 </View>
               ) : null}
               {err && (showGov || status?.gov_saved) ? <Text style={styles.err} testID="cnis-support-error">{err}</Text> : null}
-              <PrimaryButton testID="cnis-support" title={showGov || status?.gov_saved ? `Pagar R$ ${cnisPrice} e pedir o apoio` : `Quero o apoio da Equipe de Suporte Administrativo (R$ ${cnisPrice})`} variant="secondary" loading={busy === "pay"}
+              <PrimaryButton testID="cnis-support" title={showGov || status?.gov_saved ? `Pagar R$ ${cnisPrice} e pedir a emissão` : `Pedir a emissão automatizada do CNIS (R$ ${cnisPrice})`} variant="secondary" loading={busy === "pay"}
                 onPress={() => (showGov || status?.gov_saved ? support() : setShowGov(true))} />
             </>
           )}

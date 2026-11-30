@@ -119,7 +119,7 @@ export default function Familia() {
           {error ? <Text style={styles.err} testID="family-error">{error}</Text> : null}
           <PrimaryButton testID="family-calc" title="Calcular a renda da família" onPress={save} loading={saving} icon={<MaterialCommunityIcons name="calculator" size={26} color={colors.onBrandPrimary} />} />
 
-          {calc ? <BpcFamilyResult calc={calc} onLegal={() => router.push("/plans")} /> : null}
+          {calc ? <BpcFamilyResult calc={calc} onLegal={() => router.push("/profissionais" as any)} /> : null}
         </ScrollView>
       </KeyboardAvoidingView>
     </View>

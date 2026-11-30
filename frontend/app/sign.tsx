@@ -76,7 +76,7 @@ export default function Sign() {
   if (!st) return <View style={styles.root}><ScreenHeader title="Assinar documentos" /><ActivityIndicator style={{ marginTop: spacing.xl }} size="large" color={colors.brandPrimary} /></View>;
   const docs = st.documents || [];
   const allSigned = docs.length > 0 && docs.every((d: any) => d.signed);
-  const doneText = `Pronto! Seus documentos foram assinados. Código ${code || ""}. Nossa equipe dará um retorno em até 2 dias úteis.`;
+  const doneText = `Pronto! Seus documentos foram assinados. Código ${code || ""}. O seu advogado já pode ver os documentos.`;
 
   return (
     <View style={styles.root}>
@@ -84,8 +84,8 @@ export default function Sign() {
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
           {st.blocked_missing?.length ? <PersonalDocsGate missing={st.blocked_missing} /> : docs.length === 0 ? (
-            <View style={styles.card} testID="sign-empty"><Text style={styles.line}>Os documentos para assinar são criados assim que você escolhe um plano.</Text>
-              <PrimaryButton testID="sign-go-adhesion" title="Escolher meu plano" onPress={() => router.push("/(onboarding)/adhesion")} /></View>
+            <View style={styles.card} testID="sign-empty"><Text style={styles.line}>Os documentos para assinar aparecem aqui quando o seu advogado enviar.</Text>
+              <PrimaryButton testID="sign-go-adhesion" title="Escolher um advogado cadastrado" onPress={() => router.push("/profissionais" as any)} /></View>
           ) : (
             <>
               <View style={styles.card}>
@@ -100,7 +100,7 @@ export default function Sign() {
               {code || allSigned ? (
                 <View style={styles.doneBox} testID="sign-done">
                   <MaterialCommunityIcons name="check-decagram" size={56} color={colors.success} />
-                  <Text style={styles.doneText}>{code ? doneText : "Seus documentos já estão assinados. Nossa equipe dará um retorno em até 2 dias úteis."}</Text>
+                  <Text style={styles.doneText}>{code ? doneText : "Seus documentos já estão assinados."}</Text>
                   {code ? <ListenButton text={doneText} autoPlay testID="sign-done-listen" /> : null}
                   {lawyerPlan ? <PrimaryButton testID="sign-schedule" title="Escolher data da reunião com advogado" onPress={() => router.push({ pathname: "/help", params: { step: "Contrato assinado — reunião com advogado" } })}
                     icon={<MaterialCommunityIcons name="calendar-clock" size={26} color={colors.onBrandPrimary} />} /> : null}

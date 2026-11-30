@@ -40,7 +40,7 @@ SCREENS = [
     ("Ajuda / perguntas frequentes", "cliente", "/web/help", "Textos de ajuda."),
     ("Documentos", "cliente", "/web/documents", "Envio de fotos e PDFs pelo usuário."),
     ("Pedido automatizado no Meu INSS (v7)", "cliente", "/web/protocolo", "Serviço opcional: R$ 1.500 até 10x (juros do cliente) ou R$ 2.000 em 10x após a concessão; senha criptografada até a concessão e a quitação."),
-    ("Atendimento por IA (Gemini 3 Flash)", "cliente", "/web/support", "Tira dúvidas, verifica interesse em contratar e a modalidade (chat/documentos ou vídeo pré-paga), sem consultoria."),
+    ("Atendimento por IA (Claude Sonnet 5.5; Gemini próprio opcional)", "cliente", "/web/support", "Tira dúvidas, verifica interesse em contratar e a modalidade (chat/documentos ou vídeo pré-paga), sem consultoria."),
     ("Área do advogado", "advogado", "/web/lawyer", "Mural de pedidos, valores, honorários (sugestão visível só ao advogado) e carteira de recebimento direto."),
     ("Área do médico", "medico", "/web/doctor", "Mural, agenda privada (inclusive clientes de fora), cobrança por boleto/PIX e link único liberado após o pagamento."),
     ("Financeiro do advogado (Ledger de UCs)", "advogado", "/web/lawyer/finance", "Extrato de UCs por atendimento, residual do profissional, piso OAB/UF, honorários, logo para a procuração."),

@@ -57,28 +57,29 @@ export default function Profile() {
         </View>
       </View>
 
-      <View style={styles.box}>
+      {adhesion ? <View style={styles.box}>
         <Text style={styles.boxTitle}>Meu contrato</Text>
         {adhesion ? (
           <Text style={styles.boxText} testID="profile-adhesion">
-            {adhesion.with_lawyer ? "Apoio Jurídico Completo" : "Contratação da Equipe de Suporte Administrativo"}: {adhesion.installments}x de {Number(adhesion.installment_value || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}. Só paga quando o benefício for concedido.
+            {"Contrato anterior"}: {adhesion.installments}x de {Number(adhesion.installment_value || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}. Só paga quando o benefício for concedido.
           </Text>
         ) : (
           <Text style={styles.boxText}>Você ainda não aceitou os termos.</Text>
         )}
-        <PrimaryButton testID="profile-open-adhesion" title={adhesion ? "Ver termos" : "Ver valores e aceitar"} variant="outline" onPress={() => router.push("/(onboarding)/adhesion")} />
-      </View>
+        <PrimaryButton testID="profile-open-adhesion" title="Ver termos" variant="outline" onPress={() => router.push("/(onboarding)/adhesion")} />
+      </View> : null}
 
       <Item icon="card-account-phone" label="Meus contatos e endereço" onPress={() => router.push("/contact")} testID="profile-contact" />
       <Item icon="file-document-multiple" label="Meus documentos" onPress={() => router.push("/documents")} testID="profile-docs" />
       <Item icon="cash-multiple" label="Pagamentos e boletos" onPress={() => router.push("/billing")} testID="profile-billing" />
+      <Item icon="gift" label="Indique e ganhe (Conferência CNIS/PPP)" onPress={() => router.push("/referral")} testID="profile-referral" />
       <Item icon="shield-account" label="Como usar o Meu INSS" onPress={() => router.push("/govbr")} testID="profile-govbr" />
       <Item icon="calendar-clock" label="Minhas reuniões" onPress={() => router.push("/appointments")} testID="profile-appointments" />
       {user?.role === "admin" ? <Item icon="shield-lock" label="Painel da equipe" onPress={() => router.push("/admin")} testID="profile-admin" /> : null}
 
       <View style={styles.box}>
         <Text style={styles.boxTitle}>Meus dados</Text>
-        <Text style={styles.boxText}>Precisamos destes dados para o advogado falar com você, para a procuração e para os boletos.</Text>
+        <Text style={styles.boxText}>Precisamos destes dados para o advogado falar com você, para a procuração e para os pagamentos.</Text>
         {PFIELDS.map((f) => (
           <View key={f.key} style={{ gap: 4 }}>
             <Text style={styles.fieldLabel}>{f.label}</Text>
@@ -89,8 +90,6 @@ export default function Profile() {
         <PrimaryButton testID="profile-save" title="Salvar meus dados" onPress={saveProfile} loading={saving} />
       </View>
 
-      <PrimaryButton testID="profile-referral" title="Indique e ganhe desconto" variant="outline" onPress={() => router.push("/referral")}
-        icon={<MaterialCommunityIcons name="gift" size={24} color={colors.brandPrimary} />} />
       <PrivacyLink testID="profile-privacy" />
       <SwitchProfile />
       <PrimaryButton testID="logout-button" title="Sair da conta" variant="danger" onPress={signOut}

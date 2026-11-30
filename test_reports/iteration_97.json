@@ -1,0 +1,47 @@
+{
+  "summary": "Retest iter96 + IA desvinculada do Gemini. Backend 13/13 pytest + script de fallback OK. Checklist sem a etapa 'plano' (plans_closed=true): itens triagem/contato/cnis/documentos/gov/declaracoes/assinar. help_message novo ('advogado cadastrado... direto com ele'). /legal-chat/me => 403 sem_plano_juridico e /juridico mostra 'Escolha um advogado cadastrado em Profissionais...'. Upload de imagem + /documents/{id}/analyze => análise pelo Claude (TIPO rg). /support/chat responde (IA). Gemini próprio: GET configured=false, platform_model='Claude Sonnet 5.5'; PUT chave inválida => 400 chave_invalida e nada salvo; PUT curta => 422; cliente => 403 em GET/PUT/DELETE; DELETE ok. Fallback: com um registro gemini_own inválido inserido à mão, _llm_send, _analyze_image_ai (PNG) e _analyze_image_ai (PDF, via pypdfium2) responderam pelo Claude e last_error foi preenchido; registro removido (count=0). Site: /api/privacidade cita o Gemini só como opcional da equipe; sitemap.xml (7 URLs) e /conheca OK. UI (390x844): home sem Indicação Premiada, /profile sem 'Meu contrato', /billing sem vídeo nem desconto automático, /govbr limpo, /checklist sem plano; /admin/settings: gemini-key-card mostra 'Não conectado', o botão fica desabilitado com menos de 20 caracteres, o campo é de senha e uma chave inválida mostra 'A chave não funcionou...' sem salvar. Ainda sobram textos antigos: 'profissional parceiro' no aviso do médico em /laudo (DOCTOR_DISCLAIMER) e 'médico parceiro' em PrivateAppAck. Novo bug: checklist.ready nunca fica verdadeiro sem contrato. Não foram encontrados pacotes Expo obsoletos nos arquivos revisados.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/checklist", "issue": "ready = bool(adh) and not todo (server.py ~8371). Com plans_closed, quem não tem contrato nunca chega a ready=true, então o card home-ready 'Tudo entregue' e o checklist-ready nunca aparecem, mesmo com tudo feito. Com pending=0 a home não mostra nenhum dos dois cards."},
+      {"endpoint": "DOCTOR_DISCLAIMER (server.py:8399)", "issue": "Texto visível em /laudo: 'é um profissional parceiro e independente'. Deveria ser 'cadastrado'. Também o rótulo sem_laudo do quiz (server.py:3186) diz 'médico parceiro'; é só contexto para a IA, mas pode aparecer na resposta."},
+      {"endpoint": "_gemini_own_failed / PUT /admin/ai/gemini-key", "issue": "last_error e o detail do 400 guardam o erro bruto do litellm ('Failed to generate chat completion: litellm.AuthenticationError: GeminiException - {\\n \"error\": {...'). O GeminiKeyCard mostra isso em 'Última falha:', o que fica feio. Sugestão: resumir o erro (chave inválida / limite / indisponível)."},
+      {"endpoint": "_gemini_own_failed", "issue": "Cada falha (no máximo 1 aviso a cada 6 h por registro) chama _notify_admin_bg. Durante o teste o registro foi criado duas vezes, então foram mandados até 2 avisos 'A chave Gemini própria falhou' para a equipe."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PrivateAppAck.tsx:63", "issue": "Ainda diz 'médico parceiro' (pedido na iter96).", "testID": "private-ack", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Checklist pronto sem contrato", "issue": "Como checklist.ready depende de adhesion, o card home-ready e o checklist-ready nunca aparecem no novo modelo.", "affected_testIDs": ["home-ready", "checklist-ready"]}
+    ],
+    "design_issues": [
+      {"screen": "/juridico (MedChat sem advogado)", "issues": ["A mensagem está certa, mas aparece em vermelho (cor de erro), centralizada e sem botão. Seria melhor um texto neutro com um CTA para /profissionais."]},
+      {"screen": "/cnis", "issues": ["'Nossa equipe entra no seu Meu INSS, emite e analisa o CNIS para você por R$ ...' e 'Nossa equipe emitiu o seu CNIS': confirmar com o dono se cabem no tom 'plataforma de software'."]},
+      {"screen": "signup", "issues": ["O campo signup-referral 'Código de indicação (opcional)' continua, mas a Indicação Premiada foi tirada do perfil e da home. A rota /referral ainda existe."]},
+      {"screen": "choose-profile (admin)", "issues": ["O perfil do admin se chama 'Equipe de Suporte Administrativo' (termo antigo, baixa prioridade)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter97_saas_gemini.py", "/app/backend/tests/iter97_gemini_fallback_run.py", "/app/test_reports/pytest/pytest_iter97.xml"],
+  "action_items": [
+    "MEDIUM: GET /api/checklist: com plans_closed, calcular ready = not todo (sem exigir adhesion) para que home-ready e checklist-ready apareçam.",
+    "Trocar 'profissional parceiro' por 'cadastrado' em DOCTOR_DISCLAIMER (server.py:8399), em PrivateAppAck.tsx:63 ('médico parceiro') e no rótulo sem_laudo (server.py:3186).",
+    "Resumir o erro do Gemini guardado em last_error e no detail do 400 (sem o JSON bruto do litellm) antes de mostrar em gemini-key-error.",
+    "/juridico sem advogado: estilo neutro e botão para /profissionais.",
+    "Decidir sobre o campo de código de indicação no cadastro e a rota /referral, que sobraram depois de tirar a Indicação Premiada.",
+    "Baixa prioridade: textos 'Nossa equipe' no /cnis; 'Equipe de Suporte Administrativo' no choose-profile."
+  ],
+  "critical_code_review_comments": [
+    "Gemini desligado da IA padrão: só _analyze_image_ai e _llm_send usam a chave própria (decifrada com AES-GCM e AAD 'gemini_own'). As outras chamadas usam Claude ou GPT pela EMERGENT_LLM_KEY. _stream_claude (/ai/ask) não usa o Gemini próprio, o que é coerente.",
+    "server.py tem 11.886 linhas e precisa ser dividido em módulos.",
+    "GeminiKeyCard mostra 'Não conectado' enquanto st ainda é null (carregando) e engole erros de load. Melhoria pequena: estado de carregamento."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter97_saas_gemini.py (novo)", "/app/backend/tests/iter97_gemini_fallback_run.py (novo)"],
+  "success_rate": {"backend": "100% (13/13 + fallback)", "frontend": "~90% (fluxos OK; restam textos legados e checklist.ready)"},
+  "seed_data_creation": "Nenhum dado de seed. Criados e removidos por id: documento doc TEST_rg.png (db.documents apagado por doc_id; o objeto no storage e a possível cópia no Drive ficam), 2 support_messages (sm_8bfc36b2c202, sm_20f63b134073, apagadas) e o registro app_settings gemini_own (inserido 2x e removido; contagem final 0).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin: login com equipe@inssfacil.com, depois choose-profile -> clicar em [data-testid=profile-self] e só então ir para /admin/settings. Cliente: setar localStorage private_ack_v6_user_8d064c01ccbb='1'. A URL do backend está em EXPO_PUBLIC_BACKEND_URL (frontend/.env). Fallback: python tests/iter97_gemini_fallback_run.py (aborta se já existir gemini_own e limpa no fim). pytest -n0 tests/test_iter97_saas_gemini.py."
+}

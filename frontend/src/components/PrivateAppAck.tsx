@@ -60,7 +60,7 @@ export function PrivateAppAck({ userId }: { userId: string }) {
             <Text style={styles.checkT}>Estou ciente de que este não é um app governamental, e sim um software privado (tecnologia).</Text>
           </Pressable>
           <Text style={styles.t}>
-            Para fazer o seu pedido, guardamos com segurança (criptografia) os dados e documentos que você enviar e os compartilhamos só com quem participa do seu atendimento (equipe, advogado, médico parceiro e o INSS). Você pode pedir a exclusão a qualquer momento em Perfil.
+            Para fazer o seu pedido, guardamos com segurança (criptografia) os dados e documentos que você enviar e os compartilhamos só com quem participa do seu atendimento (equipe, advogado, médico cadastrado e o INSS). Você pode pedir a exclusão a qualquer momento em Perfil.
           </Text>
           <Pressable testID="private-ack-terms" onPress={() => { setTerms(!terms); setErr(null); }} style={[styles.check, terms && styles.checkOn]} accessibilityRole="checkbox" accessibilityState={{ checked: terms }}>
             <MaterialCommunityIcons name={terms ? "checkbox-marked" : "checkbox-blank-outline"} size={32} color={colors.brandPrimary} />

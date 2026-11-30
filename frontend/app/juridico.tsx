@@ -14,7 +14,7 @@ import { api } from "@/src/utils/api";
 const oabTxt = (o: string) => (/^oab/i.test(o.trim()) ? o.trim() : `OAB ${o.trim()}`);
 const brl = (v: number) => `R$ ${Number(v || 0).toFixed(2).replace(".", ",")}`;
 
-/** Cliente do Plano Jurídico: chat permanente com o advogado (texto e áudio) e reunião por vídeo paga (R$ 150). */
+/** Cliente com advogado cadastrado contratado: chat permanente com o advogado (texto e áudio) e reunião por vídeo paga (R$ 150). */
 export default function Juridico() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -35,7 +35,7 @@ export default function Juridico() {
     try { await api(`/legal-meetings/${prop.meeting_id}/choose`, { method: "POST", body: JSON.stringify({ slot_start: start }) }); setD({ ...d, meetings: (d.meetings || []).filter((m: any) => m.meeting_id !== prop.meeting_id) }); setOk("Reunião gratuita marcada! Veja o link em Minhas reuniões."); }
     catch (e: any) {
       const k = String(e?.message || "");
-      setErr(k.includes("horario_expirado") ? "Esse horário já passou ou o seu plano não está ativo. Peça novos horários no chat." : k.includes("ja_escolhido") || k.includes("not_found") ? "Esses horários não valem mais. Peça novos horários no chat." : "Esse horário não está mais livre. Escolha outro ou peça novos horários no chat.");
+      setErr(k.includes("horario_expirado") ? "Esse horário já passou ou o atendimento não está ativo. Peça novos horários no chat." : k.includes("ja_escolhido") || k.includes("not_found") ? "Esses horários não valem mais. Peça novos horários no chat." : "Esse horário não está mais livre. Escolha outro ou peça novos horários no chat.");
     } finally { setBusy(null); }
   };
   const buy = async (n: number) => {

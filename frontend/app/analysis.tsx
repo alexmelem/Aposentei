@@ -64,7 +64,7 @@ export default function Analysis() {
             {adh ? (
               <View style={styles.card} testID="analysis-plan">
                 <Text style={styles.h}>Seu plano: {planName(adh)}</Text>
-                {!adh.with_lawyer && adh.plan !== "maternidade" ? <PrimaryButton testID="analysis-upgrade" title="Quero o Apoio Jurídico" variant="outline" onPress={() => router.push({ pathname: "/(onboarding)/adhesion", params: { lawyer: "1" } })} /> : null}
+                {!adh.with_lawyer ? <PrimaryButton testID="analysis-upgrade" title="Ver advogados cadastrados" variant="outline" onPress={() => router.push("/profissionais" as any)} /> : null}
               </View>
             ) : (
               <PlanChooser title="Escolha como seguir" />

@@ -49,9 +49,9 @@ export function BpcFamilyResult({ calc, onLegal, team = false }: { calc: BpcCalc
 
       {calc.needs_legal ? (
         <View style={styles.legal} testID="family-legal">
-          <View style={styles.row}><MaterialCommunityIcons name="scale-balance" size={32} color={colors.brandPrimary} /><Text style={[styles.h, { flex: 1 }]}>{team ? "Caso indicado para o Apoio Jurídico" : "Para o seu caso, o ideal é o Apoio Jurídico"}</Text></View>
+          <View style={styles.row}><MaterialCommunityIcons name="scale-balance" size={32} color={colors.brandPrimary} /><Text style={[styles.h, { flex: 1 }]}>{"Casos assim costumam precisar de um advogado"}</Text></View>
           <Text style={styles.t}>{legalText}</Text>
-          {onLegal ? <PrimaryButton testID="family-legal-btn" title="Ver o Apoio Jurídico" onPress={onLegal} /> : null}
+          {onLegal ? <PrimaryButton testID="family-legal-btn" title="Ver advogados cadastrados" onPress={onLegal} /> : null}
         </View>
       ) : null}
       {!team ? <Text style={styles.small}>É uma orientação. Quem decide é o INSS.</Text> : null}

@@ -1,0 +1,49 @@
+{
+  "summary": "Tested legacy plans purge (one-shot), referral (discount on 1st credit purchase + 1 credit bonus), Gemini short last_error, /adhesion 410, checklist ready without contract, plus the UI for /referral, the home card, the profile item, /juridico without a lawyer and the 'parceiro' texts. CRITICAL bug found and fixed: a purged client could not log in (POST /api/auth/login returned 500 because UserOut.name was required and the purge removes name). After the fix, all purge, referral and gemini tests pass (5/5). Remaining bug: the checklist is never 'ready' for a client without a contract, because the 'assinar' item can't be completed (legal docs are only generated when there is an adhesion). No deprecated Expo packages were checked or flagged in this iteration.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/auth/login, GET /api/auth/me (after _legacy_plans_purge_once)", "issue": "Purged client has no 'name', and UserOut.name was required, so pydantic ValidationError caused a 500. In production every old-plan client would have been locked out on the next publish. FIXED by tester: UserOut.name: str = \"\" (server.py:152). The frontend then sends the user to /complete-phone (asks for name and phone). Verified.", "priority": "CRITICAL"},
+      {"endpoint": "GET /api/checklist", "issue": "For a client without a contract (plans_closed, no adhesion) with everything delivered, ready=false. The 'assinar' item is always added when closed, but has_sign needs generated legal docs, and _generate_legal_docs / POST /legal-docs/generate need an adhesion (400 plano_nao_contratado). So checklist-ready never shows. Repro: tests/test_iteration98_checklist_ready.py (items: triagem/contato/documentos/gov done, assinar=False 'Os documentos ainda serão preparados.'). server.py:8364-8371", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/credits/buy", "issue": "The referral discount applies to every purchase made before the 1st one is paid, and to qty up to 10. A referred user can open several discounted purchases, or buy 10 credits at 20% off, while the referrer still gets only 1 credit. Check that this matches the rule '% na 1ª compra'. server.py:7416"},
+      {"endpoint": "_legacy_plans_purge_once", "issue": "Only deletes documents keyed by user_id. med_folder_links (patient_id) and referrals (referrer_id/friend_id) rows of purged clients stay. It also removes terms_accepted_at/terms_version, so the consent record is lost and login does not ask the user to accept the terms again."},
+      {"endpoint": "_asaas_customer (server.py:2701)", "issue": "Uses u['name'], which raises KeyError (500) for a purged user who sets the CPF via PUT /profile without setting a name and then buys credits. Low risk, since /complete-phone asks for the name first."},
+      {"endpoint": "AI prompt server.py:3033 / contract text server.py:4926,4948", "issue": "The AI prompt still tells the model to write 'Consultar um médico parceiro pelo app' (visible in the AI output). The contract template still says 'advogados parceiros'."},
+      {"endpoint": "POST /api/adhesion", "issue": "Returns 400 must_authorize_discount before the 410 planos_encerrados check. The closed check should come first."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "checklist", "issue": "checklist-ready is never shown for a client without a contract (backend ready=false, see backend critical #2)", "testID": "checklist-ready", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration98_legacy_purge_referral.py",
+    "/app/backend/tests/test_iteration98_checklist_ready.py",
+    "/app/backend/tests/ui_setup_iter98.py",
+    "/app/test_reports/pytest/pytest_iter98.xml"
+  ],
+  "action_items": [
+    "Keep the UserOut.name default (tester fix). Also check other code that reads user['name'] directly (e.g. _asaas_customer) so purged users don't cause a KeyError.",
+    "Checklist: when there is no adhesion (plans_closed), skip the 'assinar' item, or generate the signing docs without an adhesion, so ready=true once everything is delivered.",
+    "Decide whether the referral discount should apply to only ONE purchase (block a 2nd discounted purchase while one is pending) and whether it should be limited to qty=1.",
+    "Remove 'médico parceiro' from the AI prompt (server.py:3033) and 'advogados parceiros' from the contract template if it is still used.",
+    "Optional: in /adhesion, check plans_closed before validating the body; purge med_folder_links (patient_id) and referrals rows for purged clients."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 11,950 lines: it should be split into modules.",
+    "_legacy_plans_purge_once is idempotent through the insert of the launch_cleanups marker, and staff accounts lose only adhesions/billings/debit_auth/rescissions (verified).",
+    "_reward_referral is idempotent: the bonus is guarded by the referral_rewarded flag (verified, no second bonus)."
+  ],
+  "updated_files": ["/app/backend/server.py (UserOut.name default '' at line 152)"],
+  "success_rate": {"backend": "83% (5/6 incl. checklist-ready failure)", "frontend": "90% (all requested UI checks pass except checklist-ready)"},
+  "seed_data_creation": "Created only TEST_ users (test_purgecli/purgestaff/adh410/refA-D/chkready/purgedui_*@example.com). All were deleted with their records. The purge marker planos_antigos_2026_11 was restored to its original document. 4 Asaas sandbox charges were created by the referral test and deleted (one needed a manual retry after an Asaas 500). The real test account teste@inssfacil.com got a referral_code generated by GET /referral (this is normal behaviour).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest tests/test_iteration98_legacy_purge_referral.py tests/test_iteration98_checklist_ready.py -n0 -p no:cacheprovider. The tests import server directly. Call asyncio.set_event_loop(LOOP) BEFORE importing server, otherwise you get a Motor 'different loop' error. The purge test aborts if adhesions/billings are non-empty and restores the marker at the end. teste@inssfacil.com currently has no lawyer, so /juridico shows medchat-no-lawyer.",
+  "rca_of_issue": "Purge login 500: _legacy_plans_purge_once unsets every user field outside _LOGIN_FIELDS (including name), but UserOut declared name: str as required, so login/me/session raised a ValidationError. Mitigation: default name to ''. Checklist: the 'assinar' step depends on generated legal docs, and those are only created for adhesions, which no longer exist."
+}

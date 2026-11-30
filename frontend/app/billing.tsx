@@ -6,7 +6,6 @@ import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
-import { StoryVideo, PAYMENT_SCENES } from "@/src/components/StoryVideo";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { planName, useConfig } from "@/src/utils/config";
@@ -138,18 +137,15 @@ export default function Billing() {
           <View style={styles.card} testID="billing-status">
             <MaterialCommunityIcons name="cash-lock" size={48} color={colors.brandPrimary} />
             <Text style={styles.title}>Nenhum boleto por enquanto</Text>
-            <Text style={[styles.text, { textAlign: "center" }]}>{adh ? `Seu plano: ${planName(adh)} — ${adh.installments}x de ${money(adh.installment_value)}. ` : ""}As parcelas só aparecem quando o INSS conceder o seu benefício. Se o INSS negar, você não paga nada.</Text>
+            <Text style={[styles.text, { textAlign: "center" }]}>{adh ? `${planName(adh)} — ${adh.installments}x de ${money(adh.installment_value)}. As parcelas só aparecem quando o INSS conceder o seu benefício.` : "Aqui aparecem os pagamentos dos serviços que você contratar pelo app: créditos da conferência, pedido automatizado e profissionais cadastrados."}</Text>
           </View>
         )}
 
-        <Text style={styles.section}>Como funciona o pagamento</Text>
-        <StoryVideo scenes={PAYMENT_SCENES} testID="pay-video" variant="yellow" />
-
-        <View style={styles.info} testID="billing-debit">
+        {adh ? <View style={styles.info} testID="billing-debit">
           <Text style={styles.infoTitle}>Desconto automático no benefício</Text>
           <Text style={styles.text}>{debit ? debit.status_label : "Com o desconto automático você não precisa pagar boletos e ganha desconto nas parcelas."}</Text>
           <PrimaryButton testID="billing-go-debit" title={debit ? "Ver autorização" : "Autorizar desconto automático"} variant="outline" onPress={() => router.push("/debit")} />
-        </View>
+        </View> : null}
 
         {groups.map((g) => (
           <View key={g.title} style={{ gap: spacing.md }}>

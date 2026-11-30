@@ -46,7 +46,7 @@ export default function ChecklistScreen() {
             {data.ready ? (
               <View style={styles.ready} testID="checklist-ready">
                 <MaterialCommunityIcons name="check-decagram" size={40} color={colors.success} />
-                <Text style={styles.readyT}>Tudo entregue! Nossa equipe vai conferir e apresentar o seu pedido ao INSS. Avisaremos aqui no app.</Text>
+                <Text style={styles.readyT}>Tudo entregue! Agora siga com o guia grátis, o pedido automatizado ou o seu advogado cadastrado. Avisaremos aqui no app.</Text>
               </View>
             ) : null}
 

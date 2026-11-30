@@ -14,7 +14,7 @@ type Fin = { totals: Record<string, number>; items: Item[]; pix_key?: string; pi
 const brl = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const GROUPS = [{ key: "a_receber", label: "A receber", color: colors.warning }, { key: "recebido", label: "Recebido", color: colors.success }] as const;
 
-/** Advogado acompanha a parte dele: plano jurídico, % dos atrasados e reuniões pagas. */
+/** Advogado acompanha o financeiro: honorários, reuniões pagas e repasses. */
 export default function LawyerFinance() {
   const insets = useSafeAreaInsets();
   const [d, setD] = useState<Fin | null>(null);

@@ -1,4 +1,4 @@
-import { useFocusEffect } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, AppState, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -10,6 +10,7 @@ import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 
+const NO_LAWYER = "Para conversar com um advogado, escolha um advogado cadastrado e contrate direto com ele.";
 export type MedMsg = { msg_id: string; sender: string; sender_name?: string; text: string; created_at: string; doc_id?: string; filename?: string; content_type?: string };
 export type MedChatData = {
   role: "paciente" | "medico" | "equipe"; active: boolean; deadline_at?: string | null; can_send: boolean; consent_required: boolean; consent_text: string; consent_at?: string | null;
@@ -41,8 +42,8 @@ export function MedChat({ orderId, onData, reloadKey = 0, base = "/med-chat", ki
       setD(r); onData?.(r); setErr((e) => (e === LOAD_ERR ? null : e));
       if (r.messages.length !== count.current) { count.current = r.messages.length; setTimeout(() => scroll.current?.scrollToEnd({ animated: true }), 80); }
     } catch (e: any) {
-      // Plano Jurídico: quem não tem o plano vê o motivo, e não um erro genérico
-      setErr(base === "/legal-chat" && /404|not_found/.test(String(e?.message || "")) ? "O chat com o advogado faz parte do Plano Jurídico. Contrate o plano para conversar com um advogado." : LOAD_ERR);
+      // Sem advogado contratado: o cliente vê o motivo, e não um erro genérico
+      setErr(base === "/legal-chat" && /404|403|not_found|sem_plano/.test(String(e?.message || "")) ? NO_LAWYER : LOAD_ERR);
     }
   }, [orderId, onData, base]);
   // Atualiza a cada 6 s só com a tela aberta e o app em uso (economiza bateria, dados e memória)
@@ -63,7 +64,7 @@ export function MedChat({ orderId, onData, reloadKey = 0, base = "/med-chat", ki
   type UpFile = { uri: string; name?: string; mimeType?: string };
   const [askReq, setAskReq] = useState<{ file: UpFile; kind: string } | null>(null);
   const reqs: { req_id: string; doc: string }[] = (d as any)?.doc_requests || [];
-  // Plano Jurídico: se o advogado pediu documentos, o cliente diz a qual pedido o arquivo responde
+  // Chat jurídico: se o advogado pediu documentos, o cliente diz a qual pedido o arquivo responde
   const upload = async (file: UpFile, kind: string) => {
     if (legal && d?.role === "paciente" && reqs.length) { setAskReq({ file, kind }); return; }
     await doUpload(file, kind, "");
@@ -120,7 +121,12 @@ export function MedChat({ orderId, onData, reloadKey = 0, base = "/med-chat", ki
     try { await api(`${base}/${orderId}/consent`, { method: "POST", body: JSON.stringify({ purpose_ack: true }) }); await load(); } catch { setErr("Não foi possível registrar. Tente de novo."); }
   };
 
-  if (!d) return <View style={styles.center}>{err ? <Text style={styles.err}>{err}</Text> : <ActivityIndicator size="large" color={colors.brandPrimary} />}</View>;
+  if (!d) return <View style={styles.center}>{err === NO_LAWYER ? (
+    <View style={{ gap: spacing.md, alignItems: "center" }} testID="medchat-no-lawyer">
+      <Text style={[styles.err, { color: colors.onSurface }]}>{err}</Text>
+      <PrimaryButton testID="medchat-go-pros" title="Ver advogados cadastrados" onPress={() => router.push("/profissionais" as any)} />
+    </View>
+  ) : err ? <Text style={styles.err}>{err}</Text> : <ActivityIndicator size="large" color={colors.brandPrimary} />}</View>;
   const mine = d.role === "paciente" ? "paciente" : d.role === "medico" ? "medico" : "";
 
   if (d.consent_required) {
@@ -217,7 +223,7 @@ export function MedChat({ orderId, onData, reloadKey = 0, base = "/med-chat", ki
           </View>
         </View>
       ) : (
-        <Text style={styles.closed} testID="medchat-closed">{d.role === "equipe" ? "Visualização da equipe (somente leitura)." : (d as any).awaiting_lawyer ? "Aguardando a equipe designar o seu advogado. Você será avisado assim que o chat estiver ativo." : legal ? "Plano Jurídico encerrado. A conversa fica guardada." : "Atendimento encerrado com o envio do laudo. A conversa fica guardada como prontuário."}</Text>
+        <Text style={styles.closed} testID="medchat-closed">{d.role === "equipe" ? "Visualização da equipe (somente leitura)." : (d as any).awaiting_lawyer ? "Aguardando o advogado escolhido aceitar o seu pedido. Você será avisado assim que o chat estiver ativo." : legal ? "Plano Jurídico encerrado. A conversa fica guardada." : "Atendimento encerrado com o envio do laudo. A conversa fica guardada como prontuário."}</Text>
       )}
     </View>
   );

@@ -6,6 +6,7 @@ import os
 import logging
 import uuid
 import base64
+import io
 import json
 import re
 import time
@@ -148,7 +149,7 @@ BENEFIT_INFO = {
 class UserOut(BaseModel):
     user_id: str
     email: str
-    name: str
+    name: str = ""  # cadastro apagado na limpeza dos planos antigos fica sem nome (só e-mail e senha)
     real_role: Optional[str] = None  # papel verdadeiro da conta quando ela entra em outro perfil
     acting_as: Optional[str] = None
     picture: Optional[str] = None
@@ -792,38 +793,82 @@ async def _stream_claude(session_id: str, text: str):
     yield "data: [DONE]\n\n"
 
 
-async def _analyze_image_gemini(image_bytes: bytes, mime: str, prompt: str, extra: Optional[list] = None) -> str:
-    """Use Gemini (via emergentintegrations) for vision analysis of document photos. extra = [(bytes, mime)] para comparar imagens."""
-    from emergentintegrations.llm.chat import LlmChat, UserMessage, FileContentWithMimeType, TextDelta, StreamDone
-    import tempfile
-    ext_map = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf"}
-    tmps = []
-    for b, m in [(image_bytes, mime)] + list(extra or []):
-        tmp = tempfile.NamedTemporaryFile(suffix=f".{ext_map.get(m, 'bin')}", delete=False)
-        tmp.write(b)
-        tmp.flush()
-        tmp.close()
-        tmps.append((tmp.name, m))
+GEMINI_OWN_MODEL = "gemini-3-flash-preview"  # só com a assinatura própria da equipe (chave do Google AI Studio)
+PLATFORM_MODEL = ("anthropic", "claude-sonnet-5-5")  # IA da plataforma (padrão)
+
+
+async def _gemini_own_key() -> Optional[str]:
+    """Chave Gemini própria da equipe (opcional), guardada criptografada. Sem ela, o app usa só a IA da plataforma."""
+    g = await db.app_settings.find_one({"key": "gemini_own"}, {"_id": 0})
+    if not g or not g.get("ct"):
+        return None
     try:
-        chat = LlmChat(
-            api_key=EMERGENT_LLM_KEY,
-            session_id=f"vision_{uuid.uuid4().hex[:8]}",
-            system_message=SYSTEM_PROMPT,
-        ).with_model("gemini", "gemini-2.5-flash")
-        fcs = [FileContentWithMimeType(file_path=p, mime_type=m) for p, m in tmps]
-        out = []
-        async for ev in chat.stream_message(UserMessage(text=prompt, file_contents=fcs)):
-            if isinstance(ev, TextDelta):
-                out.append(ev.content)
-            elif isinstance(ev, StreamDone):
-                break
-        return "".join(out).strip()
-    finally:
-        for p, _ in tmps:
-            try:
-                os.unlink(p)
-            except Exception:
-                pass
+        return _AESGCM(_PROT_KEY).decrypt(g["nonce"], g["ct"], b"gemini_own").decode()
+    except Exception:
+        return None
+
+
+async def _gemini_own_failed(e: Exception):
+    """A chave própria falhou: segue com a IA da plataforma e avisa a equipe (no máximo 1 aviso a cada 6 horas)."""
+    logger.warning("gemini own key failed: %s", str(e)[:300])
+    raw = str(e).lower()
+    short = ("Chave inválida ou revogada" if any(k in raw for k in ("api key", "api_key", "authentication", "permission", "401", "403")) else
+             "Limite da assinatura atingido" if any(k in raw for k in ("quota", "429", "rate", "exhausted")) else
+             "Gemini fora do ar ou sem resposta")
+    g = await db.app_settings.find_one({"key": "gemini_own"}, {"_id": 0, "warned_at": 1}) or {}
+    upd = {"last_error": short, "last_error_at": now_utc()}
+    if not g.get("warned_at") or (now_utc() - _aware(g["warned_at"])).total_seconds() > 21600:
+        upd["warned_at"] = now_utc()
+        _notify_admin_bg("A chave Gemini própria falhou", [f"Motivo: {short}", "O app seguiu com a IA da plataforma. Confira a chave em Admin > Configurações > IA."])
+    await db.app_settings.update_one({"key": "gemini_own"}, {"$set": upd})
+
+
+def _vision_images(data: bytes, mime: str) -> list:
+    """Claude lê imagens: PDFs viram imagens (até 6 páginas)."""
+    if mime == "application/pdf" or data[:4] == b"%PDF":
+        import pypdfium2 as pdfium
+        pdf, out = pdfium.PdfDocument(data), []
+        for i in range(min(len(pdf), 6)):
+            buf = io.BytesIO()
+            pdf[i].render(scale=1.6).to_pil().convert("RGB").save(buf, "JPEG", quality=85)
+            out.append(buf.getvalue())
+        return out
+    return [data]
+
+
+async def _analyze_image_ai(image_bytes: bytes, mime: str, prompt: str, extra: Optional[list] = None) -> str:
+    """Leitura de fotos e PDFs de documentos. Usa a chave Gemini própria da equipe, se houver; senão (ou se falhar) a IA da plataforma (Claude)."""
+    from emergentintegrations.llm.chat import LlmChat, UserMessage, FileContentWithMimeType, ImageContent
+    files = [(image_bytes, mime)] + list(extra or [])
+    own = await _gemini_own_key()
+    if own:
+        import tempfile
+        ext_map = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf"}
+        tmps = []
+        try:
+            for b, m in files:
+                tmp = tempfile.NamedTemporaryFile(suffix=f".{ext_map.get(m, 'bin')}", delete=False)
+                tmp.write(b)
+                tmp.close()
+                tmps.append((tmp.name, m))
+            chat = LlmChat(api_key=own, session_id=f"vision_{uuid.uuid4().hex[:8]}", system_message=SYSTEM_PROMPT).with_model("gemini", GEMINI_OWN_MODEL)
+            r = await chat.send_message(UserMessage(text=prompt, file_contents=[FileContentWithMimeType(file_path=p, mime_type=m) for p, m in tmps]))
+            out = (r.text if hasattr(r, "text") else str(r)).strip()
+            if out:
+                return out
+            raise RuntimeError("resposta vazia")
+        except Exception as e:
+            await _gemini_own_failed(e)
+        finally:
+            for p, _ in tmps:
+                with suppress(Exception):
+                    os.unlink(p)
+    imgs = []
+    for b, m in files:
+        imgs += await run_in_threadpool(_vision_images, b, m)
+    chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"vision_{uuid.uuid4().hex[:8]}", system_message=SYSTEM_PROMPT).with_model(*PLATFORM_MODEL)
+    r = await chat.send_message(UserMessage(text=prompt, file_contents=[ImageContent(base64.b64encode(x).decode()) for x in imgs[:12]]))
+    return (r.text if hasattr(r, "text") else str(r)).strip()
 
 
 @api.post("/ai/ask")
@@ -987,7 +1032,7 @@ async def analyze_document(doc_id: str, user=Depends(get_user)):
         "(ORIGEM = o laudo explica como/onde/quando aconteceu o acidente; use nao_se_aplica quando a doença não tem relação com acidente.)"
     )
     try:
-        text = await _analyze_image_gemini(content, ctype, prompt)
+        text = await _analyze_image_ai(content, ctype, prompt)
     except Exception as e:
         logger.error("vision analyze error: %s", e)
         raise HTTPException(status_code=500, detail="ai_analysis_failed")
@@ -1215,7 +1260,7 @@ async def profile_extract(body: ExtractIn, user=Depends(get_user)):
             return None
         try:
             content, ctype = await run_in_threadpool(_get_object_sync, d["storage_path"])
-            raw = await _analyze_image_gemini(content, d.get("content_type") or ctype, EXTRACT_PROMPT)
+            raw = await _analyze_image_ai(content, d.get("content_type") or ctype, EXTRACT_PROMPT)
             m = re.search(r"\{[\s\S]*\}", raw or "")
             return d, (json.loads(m.group(0)) if m else {})
         except Exception as e:
@@ -2653,7 +2698,7 @@ async def _asaas_customer(u: dict) -> str:
     found = await _asaas("GET", "/customers", params={"cpfCnpj": u["cpf"]})
     if found.get("data"):
         return found["data"][0]["id"]
-    return (await _asaas("POST", "/customers", {"name": u["name"], "cpfCnpj": u["cpf"], "email": u["email"], "mobilePhone": u.get("phone") or None, "externalReference": u["user_id"]}))["id"]
+    return (await _asaas("POST", "/customers", {"name": u.get("name") or u.get("email") or "Cliente", "cpfCnpj": u["cpf"], "email": u["email"], "mobilePhone": u.get("phone") or None, "externalReference": u["user_id"]}))["id"]
 
 
 async def _make_charge(u: dict, customer_id: Optional[str], kind: str, number: int, value: float, due: str, desc: str, base: str) -> dict:
@@ -2985,7 +3030,7 @@ QUIZ_PROMPT = (
     "Depois pergunte (sim/não) se a deficiência dura ou vai durar mais de 2 anos e se atrapalha trabalhar ou fazer as tarefas do dia a dia, e então peça o laudo.\n"
     "CNIS: para qualquer benefício que dependa de contribuição (todos, menos BPC/LOAS), peça a foto do CNIS antes do resultado. Se a pessoa disser que não sabe emitir, continue com as perguntas e indique nos próximos passos que a equipe pode emitir.\n"
     "Se a leitura da foto do laudo trouxer CHECAGEM_LAUDO com algum item 'nao' (ou data com mais de 6 meses), coloque nos próximos passos o que falta corrigir no laudo. "
-    "LAUDO: o laudo precisa ter nome do paciente, CID da doença, data recente (até 6 meses), assinatura e CRM do médico. Se a pessoa não tiver laudo, continue as perguntas e coloque nos próximos passos 'Consultar um médico parceiro pelo app para obter o laudo'."
+    "LAUDO: o laudo precisa ter nome do paciente, CID da doença, data recente (até 6 meses), assinatura e CRM do médico. Se a pessoa não tiver laudo, continue as perguntas e coloque nos próximos passos 'Consultar um médico cadastrado pelo app para obter o laudo'."
 )
 
 
@@ -3041,10 +3086,13 @@ async def _llm_send(system: str, text: str, doc: bool = False, fast: bool = Fals
         order = [("anthropic", "claude-haiku-5-5")] + order
     if prefer:
         order = [prefer] + order
+    own = await _gemini_own_key()
+    if own:  # assinatura Gemini própria da equipe: vai primeiro; se falhar, a IA da plataforma assume
+        order = [("gemini", GEMINI_OWN_MODEL)] + order
     last = None
     for prov, model in order:
         try:
-            chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"llm_{uuid.uuid4().hex[:8]}", system_message=system if doc else system + NO_INSS_RULE).with_model(prov, model)
+            chat = LlmChat(api_key=own if prov == "gemini" else EMERGENT_LLM_KEY, session_id=f"llm_{uuid.uuid4().hex[:8]}", system_message=system if doc else system + NO_INSS_RULE).with_model(prov, model)
             resp = await chat.send_message(UserMessage(text=text))
             out = resp.text if hasattr(resp, "text") else str(resp)
             out = out if doc else _no_inss(out)  # documentos, contratos e petições podem citar o INSS
@@ -3052,8 +3100,45 @@ async def _llm_send(system: str, text: str, doc: bool = False, fast: bool = Fals
                 return out
         except Exception as e:
             last = e
-            logger.warning("llm %s failed: %s", prov, e)
+            if prov == "gemini":
+                await _gemini_own_failed(e)
+            else:
+                logger.warning("llm %s failed: %s", prov, e)
     raise RuntimeError(f"all_llms_failed: {last}")
+
+
+class GeminiKeyIn(BaseModel):
+    api_key: str = Field(min_length=20, max_length=200)
+
+
+@api.get("/admin/ai/gemini-key")
+async def admin_gemini_get(admin=Depends(require_admin)):
+    g = await db.app_settings.find_one({"key": "gemini_own"}, {"_id": 0, "ct": 0, "nonce": 0}) or {}
+    return {"configured": bool(await _gemini_own_key()), "hint": g.get("hint"), "saved_at": g.get("saved_at"), "last_error": g.get("last_error"), "last_error_at": g.get("last_error_at"),
+            "model": GEMINI_OWN_MODEL, "platform_model": "Claude Sonnet 5.5"}
+
+
+@api.put("/admin/ai/gemini-key")
+async def admin_gemini_put(body: GeminiKeyIn, admin=Depends(require_admin)):
+    """A equipe conecta a própria assinatura do Gemini. A chave é testada antes de salvar e fica criptografada."""
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    key = body.api_key.strip()
+    try:
+        r = await LlmChat(api_key=key, session_id=f"gk_{uuid.uuid4().hex[:6]}", system_message="Responda só OK").with_model("gemini", GEMINI_OWN_MODEL).send_message(UserMessage(text="teste"))
+        if not (r.text if hasattr(r, "text") else str(r)):
+            raise RuntimeError("vazio")
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"chave_invalida: {str(e)[:120]}")
+    nonce = os.urandom(12)
+    await db.app_settings.update_one({"key": "gemini_own"}, {"$set": {"key": "gemini_own", "nonce": nonce, "ct": _AESGCM(_PROT_KEY).encrypt(nonce, key.encode(), b"gemini_own"),
+                                      "hint": f"…{key[-4:]}", "saved_at": now_utc(), "saved_by": admin.get("email"), "last_error": None}}, upsert=True)
+    return {"ok": True}
+
+
+@api.delete("/admin/ai/gemini-key")
+async def admin_gemini_delete(admin=Depends(require_admin)):
+    await db.app_settings.delete_one({"key": "gemini_own"})
+    return {"ok": True}
 
 
 @api.post("/admin/ai/test")
@@ -3102,7 +3187,7 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)):
     if cur.get("tipo") == "resultado":
         return {"quiz_id": quiz_id, "step": cur, "count": len(qz["history"])}
     labels = {"sim": "Sim", "nao": "Não", "nao_sei": "Não sei", "pular_foto": "Não tenho esse documento agora",
-              "sem_laudo": "Não tenho laudo médico (fui avisado de que o INSS exige laudo e que posso consultar um médico parceiro pelo app)",
+              "sem_laudo": "Não tenho laudo médico (fui avisado de que o INSS exige laudo e que posso consultar um médico cadastrado pelo app)",
               "sem_cnis": "Não sei emitir o CNIS (foi oferecido o apoio da equipe para emitir)"}
     a = labels.get(body.answer, body.answer)
     if body.answer == "foto" and body.doc_id:
@@ -3408,7 +3493,9 @@ DEFAULT_CONFIG = {
     "price_ppp_analysis": 300,  # análise do PPP com parecer
     "retro_pct": 20,
     "retro_pct_self": 10,  # Equipe de Suporte Administrativo: % sobre o valor retroativo recebido (vale para todos os clientes do plano)
-    "referral_bonus": 100,  # Indicação Premiada: R$ de desconto para quem indica e para o amigo  # Apoio Jurídico: % sobre o valor retroativo (INSS ou Justiça)
+    "referral_bonus": 100,  # (legado)
+    "referral_discount_pct": 20,  # Indicação Premiada: % de desconto do amigo na 1ª compra de créditos (CNIS/PPP); quem indica ganha 1 crédito
+     # Apoio Jurídico: % sobre o valor retroativo (INSS ou Justiça)
     "play_store_url": "",
     "app_store_url": "",
     "company_cnpj": "29.242.165/0001-51",
@@ -3438,7 +3525,7 @@ DEFAULT_CONFIG = {
     "drive_folder_id": "",
     "process_video_url": "",
     "quiz_guidance": "",
-    "help_message": "Todas as suas informações e documentos serão encaminhados para um advogado da nossa equipe. Ele vai entrar em contato com você no dia e horário que você escolher, pelo Google Meet.",
+    "help_message": "Escolha um advogado cadastrado no diretório ou publique o seu pedido no mural. A contratação e o pagamento são direto com ele, pelo app.",
     "govbr_steps": [
         {"title": "Faça a análise grátis no Aposentei!", "text": "Responda Sim ou Não. Em 2 minutos o app mostra qual benefício você pode pedir e quais documentos vai precisar."},
         {"title": "Baixe o app Meu INSS", "text": "Procure 'Meu INSS' na loja do seu celular (Play Store ou App Store) e instale. É grátis. Também dá para usar pelo site meu.inss.gov.br."},
@@ -3648,7 +3735,7 @@ async def privacy_page(req: Request):
 <li>Processar os pagamentos aos profissionais e o uso do software (créditos/UCs) e cumprir obrigações legais.</li></ul>
 <p>Bases legais (LGPD, arts. 7º e 11): execução do contrato, seu consentimento (dados de saúde e acesso ao Meu INSS), cumprimento de obrigação legal e exercício regular de direitos.</p>
 <h2>3. Inteligência artificial de outras empresas</h2>
-<div class='card'><p>Para analisar documentos, laudos, o CNIS e as suas respostas, o app envia esse conteúdo a serviços de <b>inteligência artificial de outras empresas</b> (Anthropic – Claude, Google – Gemini e OpenAI). O envio é feito apenas para gerar a análise do seu caso; essas empresas atuam como operadoras e não usam os seus dados para outros fins sob os nossos contratos. A análise da IA é uma simulação matemática feita por software, sem caráter de parecer jurídico.</p></div>
+<div class='card'><p>Para analisar documentos, laudos, o CNIS e as suas respostas, o app envia esse conteúdo a serviços de <b>inteligência artificial de outras empresas</b> (Anthropic – Claude e OpenAI; Google – Gemini somente se a equipe conectar uma assinatura própria). O envio é feito apenas para gerar a análise do seu caso; essas empresas atuam como operadoras e não usam os seus dados para outros fins sob os nossos contratos. A análise da IA é uma simulação matemática feita por software, sem caráter de parecer jurídico.</p></div>
 <h2>4. Com quem compartilhamos</h2><ul>
 <li><b>INSS / Meu INSS</b>, somente se você contratar o pedido automatizado;</li>
 <li><b>Advogados e médicos cadastrados</b> (profissionais independentes), somente o profissional que você escolher ou que aceitar o seu pedido no mural, com o seu consentimento;</li>
@@ -3771,7 +3858,7 @@ async def web_app(req: Request, path: str = ""):
     return Response(content=html, media_type="text/html", headers={"Cache-Control": "no-cache"})
 
 
-SITE_UPDATED = "2026-11-27"  # data da última mudança do conteúdo público (dossiê v6)
+SITE_UPDATED = "2026-11-28"  # data da última mudança do conteúdo público (dossiê v6)
 
 
 @api.get("/sitemap.xml")
@@ -3789,7 +3876,7 @@ async def robots(req: Request):
     return Response(f"User-agent: *\nAllow: /api/conheca\nAllow: /api/web/\nAllow: /api/termos\nAllow: /api/privacidade\nAllow: /api/isencao\nAllow: /api/landing-img/\nDisallow: /api/admin\nDisallow: /api/files/\nSitemap: {_public_base(req)}/api/sitemap.xml\n", media_type="text/plain")
 _GALLERY = [("analise", "Análise grátis", "Perguntas de Sim ou Não"), ("inicio", "Tudo em um lugar", "Seu pedido passo a passo"),
             ("documentos", "Envie pela câmera", "Um espaço para cada documento"), ("andamento", "Acompanhe o resultado", "Avisos no app e por e-mail"),
-            ("financeiro", "Você no controle", "Análise grátis, sem planos")]
+            ("financeiro", "Você no controle", "Pague só o que usar")]
 _LANDING_IMG_DIR = ROOT_DIR / "static" / "landing"
 
 
@@ -4572,22 +4659,19 @@ async def my_promo(user=Depends(get_user)):
 
 
 # ---------------------------------------------------------------- Indicação Premiada
-async def _reward_referral(user_id: str):
-    """Amigo indicado contratou um plano: os dois ganham o desconto (uma vez por amigo)."""
+async def _reward_referral(user_id: str, pct: float):
+    """Amigo indicado pagou a 1ª compra de créditos (com desconto): quem indicou ganha 1 crédito de Conferência (uma vez por amigo)."""
     u = await db.users.find_one({"user_id": user_id}, {"_id": 0})
-    if not u or not u.get("referred_by") or u.get("referral_rewarded"):
+    if not u or not u.get("referred_by"):
         return
     r = await db.users.update_one({"user_id": user_id, "referral_rewarded": None}, {"$set": {"referral_rewarded": now_utc()}})
     if not r.modified_count:
         return
-    bonus = float((await _get_config()).get("referral_bonus") or 0)
-    if bonus <= 0:
-        return
-    for uid in (u["referred_by"], user_id):
-        await db.users.update_one({"user_id": uid}, {"$inc": {"referral_credit": bonus}})
-    await db.referrals.insert_one({"referrer_id": u["referred_by"], "friend_id": user_id, "friend_name": u.get("name"), "bonus": bonus, "at": now_utc()})
-    await _notify(u["referred_by"], "🎁 Você ganhou um desconto!", f"{(u.get('name') or 'Seu amigo').split(' ')[0]} contratou um plano com a sua indicação. Você ganhou {_brl(bonus)} de desconto nas suas próximas parcelas.", "billing")
-    await _notify(user_id, "🎁 Desconto de indicação", f"Você ganhou {_brl(bonus)} de desconto nas suas parcelas por ter sido indicado(a).", "billing")
+    await db.users.update_one({"user_id": u["referred_by"]}, {"$inc": {"ai_credits": 1}})
+    await db.credit_ledger.insert_one({"entry_id": f"cl_{uuid.uuid4().hex[:10]}", "user_id": u["referred_by"], "kind": "BONUS_INDICACAO", "qty": 1, "value": 0,
+                                       "status": "pago", "created_at": now_utc(), "paid_at": now_utc()})
+    await db.referrals.insert_one({"referrer_id": u["referred_by"], "friend_id": user_id, "friend_name": u.get("name"), "bonus_credits": 1, "friend_pct": pct, "at": now_utc()})
+    await _notify(u["referred_by"], "🎁 Você ganhou 1 crédito!", f"{(u.get('name') or 'Seu amigo').split(' ')[0]} comprou a Conferência do CNIS/PPP com o seu código. Você ganhou 1 crédito.", "pagamento")
 
 
 async def _my_code(user_id: str) -> str:
@@ -4608,12 +4692,12 @@ async def _my_code(user_id: str) -> str:
 async def referral_info(req: Request, user=Depends(get_user)):
     code = await _my_code(user["user_id"])
     u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "referral_credit": 1, "referred_by": 1})
-    friends = await db.referrals.find({"referrer_id": user["user_id"]}, {"_id": 0, "friend_name": 1, "bonus": 1, "at": 1}).sort("at", DESCENDING).to_list(100)
-    has_plan = bool(await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 1}))
-    bonus = float((await _get_config()).get("referral_bonus") or 0)
-    return {"code": code, "link": f"{_public_base(req)}/api/conheca?ref={code}", "credit": round(float(u.get("referral_credit") or 0), 2), "bonus": bonus,
-            "friends": [{"name": (f.get("friend_name") or "Amigo").split(" ")[0], "bonus": f["bonus"], "at": f["at"]} for f in friends],
-            "can_apply": not u.get("referred_by") and not has_plan, "referred": bool(u.get("referred_by"))}
+    friends = await db.referrals.find({"referrer_id": user["user_id"], "bonus_credits": {"$gt": 0}}, {"_id": 0, "friend_name": 1, "at": 1}).sort("at", DESCENDING).to_list(100)
+    bought = bool(await db.credit_ledger.find_one({"user_id": user["user_id"], "kind": "RECARGA_B2C", "status": "pago"}, {"_id": 1}))
+    pct = float((await _get_config()).get("referral_discount_pct") or 0)
+    return {"code": code, "link": f"{_public_base(req)}/api/conheca?ref={code}", "pct": pct, "earned": len(friends), "price": await _credit_price(),
+            "friends": [{"name": (f.get("friend_name") or "Amigo").split(" ")[0], "at": f["at"]} for f in friends],
+            "can_apply": not u.get("referred_by") and not bought, "referred": bool(u.get("referred_by")), "discount_pending": bool(u.get("referred_by") and not bought)}
 
 
 class ReferralApplyIn(BaseModel):
@@ -4631,8 +4715,8 @@ async def referral_apply(body: ReferralApplyIn, user=Depends(get_user)):
         raise HTTPException(status_code=400, detail="codigo_proprio")
     if await db.users.find_one({"user_id": ref["user_id"], "referred_by": user["user_id"]}, {"_id": 1}):
         raise HTTPException(status_code=400, detail="indicacao_circular")
-    if await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 1}):
-        raise HTTPException(status_code=400, detail="ja_contratou")
+    if await db.credit_ledger.find_one({"user_id": user["user_id"], "kind": "RECARGA_B2C", "status": "pago"}, {"_id": 1}):
+        raise HTTPException(status_code=400, detail="ja_contratou")  # o código vale só antes da 1ª compra de créditos
     r = await db.users.update_one({"user_id": user["user_id"], "referred_by": None}, {"$set": {"referred_by": ref["user_id"]}})
     if not r.modified_count:
         raise HTTPException(status_code=409, detail="ja_indicado")
@@ -4839,7 +4923,7 @@ def _contract_text(u: dict, cfg: dict, benefit: str, with_lawyer: bool) -> tuple
         + (": orientação, conferência de documentos, protocolo e acompanhamento do pedido e, por meio de advogados independentes cadastrados na plataforma, análise jurídica, recurso ao CRPS e, se necessário, ação judicial."
            if with_lawyer else ": orientação passo a passo, conferência de documentos, protocolo do pedido pela equipe e acompanhamento no Meu INSS.")
         + (f" PEDIDO AGENDADO: o(a) CONTRATANTE ainda não cumpre os requisitos; o requerimento será apresentado a partir de {'/'.join(reversed(cfg['_scheduled_for'].split('-')))}, data provável em que os completa, sujeita a confirmação pela documentação apresentada." if cfg.get("_scheduled_for") else ""),
-        "2. NATUREZA DO SERVIÇO. A CONTRATADA é empresa de tecnologia (software) e não presta serviços advocatícios. Quando contratado, o apoio jurídico é prestado por advogados parceiros "
+        "2. NATUREZA DO SERVIÇO. A CONTRATADA é empresa de tecnologia (software) e não presta serviços advocatícios. Quando contratado, o apoio jurídico é prestado por advogados cadastrados "
         "cadastrados na plataforma, que atuam com independência técnica e, se houver ação judicial, recebem procuração própria do(a) CONTRATANTE.",
         "3. AUTORIZAÇÃO DE ACESSO AO MEU INSS. O(A) CONTRATANTE autoriza a CONTRATADA a acessar, consultar, movimentar e alterar sua conta no Meu INSS (gov.br) com os dados de acesso "
         "informados no aplicativo, para protocolar, acompanhar, cumprir exigências e, em caso de rescisão, desistir ou cancelar o pedido. Os dados são guardados com criptografia, "
@@ -4861,7 +4945,7 @@ def _contract_text(u: dict, cfg: dict, benefit: str, with_lawyer: bool) -> tuple
         "10. MULTA RESCISÓRIA. Se a rescisão ocorrer por iniciativa ou culpa do(a) CONTRATANTE antes do deferimento do benefício, será devida, de forma única, multa de 30% (trinta por cento) "
         "do valor contratado. Se o processo já estiver na esfera judicial, a multa será de 50% (cinquenta por cento) do valor contratado.",
         "11. DIREITO DE ARREPENDIMENTO. O(A) CONTRATANTE pode desistir em até 7 dias da contratação, sem multa (art. 49 do CDC).",
-        "12. OBRIGAÇÕES E DECLARAÇÕES DO(A) CONTRATANTE. É obrigação exclusiva do(a) CONTRATANTE apresentar toda a documentação necessária ao pedido (inclusive PPP, contratos de trabalho, certidões e laudos), de forma legível e nos prazos pedidos. O(A) CONTRATANTE reconhece e declara que todas as informações e documentos apresentados são verdadeiros e fiéis à realidade, responsabilizando-se integralmente por eles, civil e criminalmente, e isentando a CONTRATADA e os advogados parceiros de responsabilidade por dados falsos, incompletos ou omitidos. Deve ainda comparecer a perícias e avaliações marcadas e manter seus dados de contato e de acesso atualizados.",
+        "12. OBRIGAÇÕES E DECLARAÇÕES DO(A) CONTRATANTE. É obrigação exclusiva do(a) CONTRATANTE apresentar toda a documentação necessária ao pedido (inclusive PPP, contratos de trabalho, certidões e laudos), de forma legível e nos prazos pedidos. O(A) CONTRATANTE reconhece e declara que todas as informações e documentos apresentados são verdadeiros e fiéis à realidade, responsabilizando-se integralmente por eles, civil e criminalmente, e isentando a CONTRATADA e os advogados cadastrados de responsabilidade por dados falsos, incompletos ou omitidos. Deve ainda comparecer a perícias e avaliações marcadas e manter seus dados de contato e de acesso atualizados.",
         "13. OBRIGAÇÕES DA CONTRATADA. Atuar com diligência e sigilo, respeitar a LGPD (Lei 13.709/2018), usar os dados apenas para este serviço e manter o(a) CONTRATANTE informado(a) sobre o andamento.",
         "14. ASSINATURA ELETRÔNICA. As partes reconhecem a validade da assinatura eletrônica com selfie feita no aplicativo (MP 2.200-2/2001 e Lei 14.063/2020).",
         "15. FORO. Fica eleito o foro do domicílio do(a) CONTRATANTE.",
@@ -5112,7 +5196,7 @@ async def _check_selfie(user_id: str, img: bytes, mime: str) -> dict:
               "\"semelhante\": true|false|null (o rosto da selfie parece ser a mesma pessoa da foto do documento? null se não houver documento ou não der para comparar), "
               "\"motivo\": \"frase curta\", \"dica\": \"se o rosto não estiver visível, como tirar uma selfie melhor, em português simples\"}")
     try:
-        return _parse_json(await _analyze_image_gemini(img, mime, prompt, extra)) or {}
+        return _parse_json(await _analyze_image_ai(img, mime, prompt, extra)) or {}
     except Exception as e:
         logger.warning("selfie check failed: %s", e)
         return {}
@@ -5389,7 +5473,7 @@ async def admin_case_update(user_id: str, body: CaseUpdateIn, req: Request, admi
     what = "perícia médica" if body.status == "pericia_agendada" else "avaliação social"
     default = {
         "deferido": "Parabéns! O INSS aprovou o seu benefício. Assim que o pagamento aparecer no Meu INSS, avisaremos sobre os próximos passos.",
-        "indeferido": "O INSS negou o seu pedido. Não desanime: ainda é possível recorrer, e nossa equipe jurídica pode cuidar disso para você.",
+        "indeferido": "O INSS negou o seu pedido. Não desanime: ainda é possível recorrer. Se quiser, escolha um advogado cadastrado no app e contrate direto com ele.",
     }.get(body.status) or (f"Sua {what} foi marcada" + (f" para {body.when.strip()}" if body.when else "") + (f", em {body.place.strip()}" if body.place else "") + ". Leve documento com foto e todos os laudos e exames." if sched else "O andamento do seu pedido foi atualizado.")
     msg = body.text.strip() or default
     await _notify(user_id, "🎉 Benefício aprovado!" if granted else CASE_STATUS[body.status], msg, "granted" if granted else "case")
@@ -5864,7 +5948,7 @@ async def _debit_nudge_once():
 PLAN_REMINDERS = [
     ("Confira o seu CNIS e o seu PPP", "A IA confere cada requisito, mostra o que pode causar problema e como corrigir. Toque para começar."),
     ("Precisa de advogado ou médico?", "Veja os profissionais cadastrados, peça contato no mural e contrate direto com eles, pagando pelo app."),
-    ("Seu pedido pode começar hoje", "Use o guia grátis para pedir no Meu INSS e envie seus documentos pelo celular. Sem planos e sem percentual dos atrasados."),
+    ("Seu pedido pode começar hoje", "Use o guia grátis para pedir no Meu INSS e envie seus documentos pelo celular. Sem mensalidade e sem percentual dos atrasados."),
 ]
 
 
@@ -6797,6 +6881,8 @@ async def plan_options(promo: Optional[str] = None, user=Depends(get_user)):
 
 @api.post("/adhesion", response_model=AdhesionOut)
 async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
+    if (await _get_config()).get("plans_closed"):
+        raise HTTPException(status_code=410, detail="planos_encerrados")
     if not body.accepted:
         raise HTTPException(status_code=400, detail="must_accept_terms")
     if not body.authorize_discount:
@@ -6873,7 +6959,6 @@ async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
     _notify_admin_bg("Novo pedido de plano", [f"Cliente: {user.get('name') or '-'} ({user.get('email') or '-'})",
                                               f"Plano: {'Apoio Jurídico' if doc.get('with_lawyer') else doc.get('plan') or 'Equipe de Suporte Administrativo'}",
                                               f"Benefício: {doc.get('benefit_name') or doc.get('benefit') or '-'}"])
-    await _reward_referral(user["user_id"])
     if doc.get("with_lawyer"):
         asyncio.create_task(_legal_need_lawyer(user["user_id"]))
     _emit_bg("adhesion.accepted", {"user_id": user["user_id"], "plan": doc["plan"], "price": price, "installments": n, "upgraded": upgraded})
@@ -7142,8 +7227,7 @@ async def support_chat(body: SupportIn, user=Depends(get_user)):
     convo = "\n".join(f"{'Cliente' if m['sender'] == 'user' else 'Equipe' if m['sender'] == 'team' else 'Atendente'}: {m['text']}" for m in reversed(hist))
     ctx = await _client_summary(user)
     try:
-        raw = await _llm_send(SUPPORT_PROMPT, f"Dados do cliente:\n{ctx}\n\nConversa até agora:\n{convo or '(início)'}\n\nCliente: {text}\nAtendente:",
-                              prefer=("gemini", "gemini-3-flash-preview"))
+        raw = await _llm_send(SUPPORT_PROMPT, f"Dados do cliente:\n{ctx}\n\nConversa até agora:\n{convo or '(início)'}\n\nCliente: {text}\nAtendente:")
     except Exception as e:
         logger.error("support chat: %s", e)
         raise HTTPException(status_code=500, detail="ai_failed")
@@ -7330,6 +7414,11 @@ async def credits_buy(body: CreditBuyIn, user=Depends(get_user)):
     if not u.get("cpf"):
         raise HTTPException(status_code=400, detail="cpf_obrigatorio")
     value = round(await _credit_price() * body.qty, 2)
+    ref_pct = 0.0
+    if u.get("referred_by") and not u.get("referral_rewarded") and not await db.credit_ledger.find_one(
+            {"user_id": user["user_id"], "kind": "RECARGA_B2C", "$or": [{"status": "pago"}, {"referral_pct": {"$gt": 0}}]}, {"_id": 1}):
+        ref_pct = float((await _get_config()).get("referral_discount_pct") or 0)  # Indicação Premiada: desconto em 1 crédito, só na 1ª compra
+        value = round(value - await _credit_price() * ref_pct / 100, 2)
     cust = await _asaas_customer(u)
     due = (datetime.now(TZ).date() + timedelta(days=2)).isoformat()
     desc = f"Aposentei! — {body.qty} crédito(s): análise de CNIS/PPP e emissão do CNIS (software)"
@@ -7342,7 +7431,7 @@ async def credits_buy(body: CreditBuyIn, user=Depends(get_user)):
         p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "UNDEFINED", "value": value, "dueDate": due, "description": desc, "externalReference": user["user_id"]})
     row = {"entry_id": f"cl_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "kind": "RECARGA_B2C", "qty": body.qty, "value": value,
            "status": "aguardando_pagamento", "asaas_payment_id": p["id"], "asaas_installment_id": p.get("installment"), "installments": body.installments,
-           "invoice_url": p.get("invoiceUrl"), "created_at": now_utc()}
+           "invoice_url": p.get("invoiceUrl"), "created_at": now_utc(), "referral_pct": ref_pct or None}
     await db.credit_ledger.insert_one(dict(row))
     return {**row, "created_at": row["created_at"].isoformat()}
 
@@ -7353,6 +7442,8 @@ async def _credits_mark_paid(p: dict):
     if r:
         await db.users.update_one({"user_id": r["user_id"]}, {"$inc": {"ai_credits": r["qty"]}})
         await _notify(r["user_id"], "Créditos liberados", f"{r['qty']} crédito(s) de Conferência por IA já estão na sua conta.", "pagamento")
+        if r.get("referral_pct"):
+            await _reward_referral(r["user_id"], r["referral_pct"])
 
 
 @api.get("/admin/credits")
@@ -7832,7 +7923,7 @@ async def _ppp_draft(ppp_id: str) -> Optional[str]:
                 with suppress(Exception):
                     text = "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(content)).pages)
             if len(text.strip()) < 200:
-                text = await _analyze_image_gemini(content, ctype, PPP_READ_PROMPT)
+                text = await _analyze_image_ai(content, ctype, PPP_READ_PROMPT)
             parts.append(f"--- Arquivo: {d.get('filename')} ---\n{text[:30000]}")
         if not parts:
             raise RuntimeError("sem_documentos")
@@ -8256,14 +8347,16 @@ async def my_checklist(user=Depends(get_user)):
 
     add("triagem", "Responder as perguntas", triage, "Perguntas de Sim ou Não para descobrir o seu pedido.", "/(onboarding)/quiz")
     if await _is_diy(uid):
-        add("guia", "Seguir o guia nos sites oficiais", False, "Você escolheu fazer sozinho: siga o passo a passo para pedir no Meu INSS. Se mudar de ideia, nossa equipe ajuda.", "/govbr")
+        add("guia", "Seguir o guia nos sites oficiais", False, "Você escolheu fazer sozinho: siga o passo a passo para pedir no Meu INSS. Se mudar de ideia, escolha um profissional cadastrado.", "/govbr")
         todo = [i for i in items if not i["done"]]
         return {"benefit_name": BENEFIT_INFO.get(b, ""), "items": items, "total": len(items), "done": len(items) - len(todo), "pending": len(todo), "ready": False, "diy": True}
     add("contato", "Seus dados de contato", _contact_complete(u), "Telefone e dados para a equipe falar com você.", "/contact")
     if await _worked(uid):
         add("cnis", "Anexar o CNIS", not await _needs_cnis(uid), "Você informou que já trabalhou ou contribuiu. Envie o seu CNIS (extrato do INSS).", "/cnis")
-    add("plano", "Escolher o plano e aceitar o contrato", adh, "Escolha fazer sozinho ou com a nossa ajuda.", "/plans")
-    if adh:
+    closed = bool((await _get_config()).get("plans_closed"))
+    if not closed:  # sem planos: a etapa não existe e os documentos aparecem direto
+        add("plano", "Escolher como seguir", adh, "Escolha fazer sozinho ou contratar um profissional cadastrado.", "/plans")
+    if adh or closed:
         dr = await _doc_requirements(uid)
         sent = sum(1 for r in dr["required"] if r["done"])
         add("documentos", "Enviar os documentos obrigatórios", not dr["missing"],
@@ -8272,13 +8365,14 @@ async def my_checklist(user=Depends(get_user)):
         if _decl_needed(b):
             add("declaracoes", "Declarações para o INSS", "declaracoes" not in pend, pend.get("declaracoes", {}).get("text") or "Perguntas respondidas.", "/declarations")
         has_sign = await db.documents.find_one({"user_id": uid, "kind": {"$in": list(SIGN_KINDS)}, "generated": True}, {"_id": 1})
-        add("assinar", "Assinar os documentos", has_sign and "assinar" not in pend, pend.get("assinar", {}).get("text") or ("Documentos assinados." if has_sign else "Os documentos ainda serão preparados."), "/sign")
+        if adh or has_sign:  # sem contrato, os documentos para assinar só existem quando o advogado envia
+            add("assinar", "Assinar os documentos", has_sign and "assinar" not in pend, pend.get("assinar", {}).get("text") or ("Documentos assinados." if has_sign else "Os documentos ainda serão preparados."), "/sign")
     known = {i["key"] for i in items}
     for k, pnd in pend.items():  # demais pendências (CadÚnico, certidão, documentos pedidos pelo advogado)
         if k not in known:
             add(k, pnd["title"], False, pnd["text"], pnd["route"])
     todo = [i for i in items if not i["done"]]
-    return {"benefit_name": BENEFIT_INFO.get(b, ""), "items": items, "total": len(items), "done": len(items) - len(todo), "pending": len(todo), "ready": bool(adh) and not todo}
+    return {"benefit_name": BENEFIT_INFO.get(b, ""), "items": items, "total": len(items), "done": len(items) - len(todo), "pending": len(todo), "ready": (bool(adh) or closed) and not todo}
 
 
 @api.get("/admin/signatures")
@@ -8314,7 +8408,7 @@ LAUDO_DISCLAIMER = ("O Aposentei! não se responsabiliza pelo resultado da avali
                     "O laudo é feito pelo médico, com total independência.")
 PARTNER_DISCLAIMER = ("Estas empresas foram indicadas a partir de uma busca no Google. Não temos qualquer relação comercial com elas, "
                       "nem gerência ou qualquer relação com os médicos que atendem por lá.")
-DOCTOR_DISCLAIMER = ("O Aposentei! apenas agenda a consulta e não se responsabiliza por ela. O médico não faz parte do Aposentei!: é um profissional parceiro e independente, "
+DOCTOR_DISCLAIMER = ("O Aposentei! apenas agenda a consulta e não se responsabiliza por ela. O médico não faz parte do Aposentei!: é um profissional cadastrado na plataforma, "
                      "e o Aposentei! não se responsabiliza pelos atos, condutas, diagnósticos ou opiniões do médico. "
                      "Ao se cadastrar na plataforma, o médico declarou e concordou em respeitar as regras legais da telemedicina, "
                      "conforme a Resolução CFM nº 2.314/2022 do Conselho Federal de Medicina e demais normas do CFM.")
@@ -8560,7 +8654,7 @@ async def laudo_order_create(body: LaudoOrderIn, user=Depends(get_user)):
         raise HTTPException(status_code=400, detail="parcelas_invalidas")
     cust = await _asaas_customer(u)
     due = (datetime.now(TZ).date() + timedelta(days=3)).isoformat()
-    desc = f"Aposentei! — Consulta médica com profissional parceiro ({d['name']})"
+    desc = f"Aposentei! — Consulta médica com médico cadastrado ({d['name']})"
     if opt["n"] > 1:
         p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "CREDIT_CARD", "installmentCount": opt["n"], "totalValue": opt["total"], "dueDate": due,
                                                "description": f"{desc} — cartão em {opt['n']}x de {_brl(opt['installment'])} (taxa do parcelamento incluída)", "externalReference": user["user_id"], **_pro_split(d)})
@@ -8630,7 +8724,7 @@ async def _laudo_gcal_sync(o: dict, d: dict, client: dict) -> dict:
         loc = ", ".join(x for x in (d.get("clinic"), d.get("address"), d.get("city")) if x)
         desc = (f"Consulta médica marcada pelo app Aposentei!\nMédico(a): {o.get('doctor_name') or d.get('name') or ''}\nCliente: {o.get('client_name') or client.get('name') or ''}\n\n"
                 "A consulta é feita só pelo chat do app Aposentei! (texto e áudio, sem vídeo).\n"
-                "O médico é profissional parceiro e independente. O laudo é feito com total independência.")
+                "O médico é profissional cadastrado na plataforma. O laudo é feito com total independência.")
         ev = await run_in_threadpool(_gcal_create_sync, g["refresh_token"], f"Consulta médica — {o.get('client_name') or client.get('name') or 'Cliente'}", desc, when,
                                      [d.get("email"), None if client.get("is_demo") else client.get("email")], o["order_id"], SLOT_MINUTES, loc, False)
         upd = {"google_event_id": ev["event_id"], "meet_url": None}
@@ -9871,7 +9965,7 @@ LEGAL_TERMS = (
     "Se o advogado julgar necessário, ele pode pedir uma reunião virtual gratuita, agendada comigo. "
     "4) A advocacia é atividade de meio: não há garantia de resultado, de concessão do benefício nem de prazos do órgão previdenciário ou da Justiça. "
     "5) Os honorários são combinados diretamente entre mim e o(a) advogado(a). A plataforma Aposentei! é só a tecnologia: não vende planos, não recebe percentual sobre atrasados e não participa dos honorários. "
-    "6) Tudo o que eu disser e enviar fica sob sigilo profissional e é tratado conforme a LGPD, só para o meu caso. A equipe Aposentei! acompanha o atendimento para apoio administrativo. "
+    "6) Tudo o que eu disser e enviar fica sob sigilo profissional e é tratado conforme a LGPD, só para o meu caso. A plataforma Aposentei! fornece só o software do atendimento. "
     "7) Posso encerrar o plano conforme o contrato, e o advogado pode renunciar ao caso, com aviso prévio, como prevê o Código de Ética da OAB."
 )
 
@@ -11018,7 +11112,7 @@ async def admin_pro_decide(kind: str, rid: str, action: str, admin=Depends(requi
     if not r:
         raise HTTPException(status_code=404, detail="not_found")
     t = ("Seu cadastro foi aprovado. Aceite o termo de telemedicina no seu portal para aparecer no diretório e no mural." if kind == "doctor" else
-         "Seu cadastro foi aprovado. Você já aparece no diretório e no mural.") if action == "aprovar" else "Seu cadastro não foi aprovado. Fale com a equipe pelo suporte do app."
+         "Seu cadastro foi conferido pela equipe. Você já aparece no diretório e no mural como profissional cadastrado.") if action == "aprovar" else "Seu cadastro não foi aprovado. Fale com a equipe pelo suporte do app."
     await _notify(r["user_id"], "Cadastro analisado", t, "info")
     return {"ok": True}
 
@@ -11041,7 +11135,7 @@ async def consent_accept(req: Request, photo: UploadFile = File(...), user=Depen
         raise HTTPException(status_code=400, detail="foto_invalida")
     ct = photo.content_type or "image/jpeg"
     try:
-        chk = _parse_json(await _analyze_image_gemini(data, ct, CONSENT_PHOTO_PROMPT))
+        chk = _parse_json(await _analyze_image_ai(data, ct, CONSENT_PHOTO_PROMPT))
     except Exception:
         raise HTTPException(status_code=502, detail="ia_indisponivel")
     if not chk.get("ok"):
@@ -11759,6 +11853,62 @@ async def _launch_cleanup_once():
     logger.warning("launch cleanup done: %s", report)
 
 
+LEGACY_PURGE_ID = "planos_antigos_2026_11"
+_LOGIN_FIELDS = {"_id", "user_id", "email", "password_hash", "provider", "role", "created_at", "apple_sub", "google_sub", "is_demo"}
+
+
+async def _legacy_plans_purge_once():
+    """Encerra os planos antigos (uma vez por banco): cancela no Asaas as cobranças em aberto e apaga tudo do cliente, menos o login (e-mail e senha)."""
+    try:
+        await db.launch_cleanups.insert_one({"_id": LEGACY_PURGE_ID, "started_at": now_utc()})
+    except Exception:
+        return
+    all_ids = list({i for c in ("adhesions", "billings", "debit_auth", "rescissions") for i in await db[c].distinct("user_id") if i})
+    staff = {u["user_id"] async for u in db.users.find({"user_id": {"$in": all_ids}, "role": {"$in": ["admin", "doctor", "lawyer"]}}, {"_id": 0, "user_id": 1})}
+    ids = [i for i in all_ids if i not in staff]  # clientes (inclusive registros órfãos de contas já apagadas)
+    report, cancelled = {"users": len(ids), "staff_plan_only": len(staff)}, 0
+    for uid in staff:  # contas da equipe/profissionais: apaga só o plano antigo, o resto do cadastro fica
+        async for b in db.billings.find({"user_id": uid}, {"_id": 0, "payments": 1}):
+            for p in b.get("payments") or []:
+                if p.get("asaas_payment_id") and p.get("status") not in ("RECEIVED", "CONFIRMED", "RECEIVED_IN_CASH", "REFUNDED", "DELETED"):
+                    with suppress(Exception):
+                        await _asaas("DELETE", f"/payments/{p['asaas_payment_id']}")
+                        cancelled += 1
+        for c in ("adhesions", "billings", "debit_auth", "rescissions"):
+            await db[c].delete_many({"user_id": uid})
+        await db.billing_locks.delete_many({"_id": {"$regex": f"^{re.escape(uid)}:"}})
+    for uid in ids:
+        async for b in db.billings.find({"user_id": uid}, {"_id": 0, "payments": 1}):
+            for p in b.get("payments") or []:
+                if p.get("asaas_payment_id") and p.get("status") not in ("RECEIVED", "CONFIRMED", "RECEIVED_IN_CASH", "REFUNDED", "DELETED"):
+                    with suppress(Exception):
+                        await _asaas("DELETE", f"/payments/{p['asaas_payment_id']}")
+                        cancelled += 1
+        _GOV_VAULT.pop(uid, None)
+        async for d in db.documents.find({"user_id": uid, "storage_path": {"$exists": True}}, {"_id": 0, "storage_path": 1}):
+            with suppress(Exception):
+                await run_in_threadpool(_put_object_sync, d["storage_path"], b"", "application/octet-stream")
+    if ids:
+        for name in await db.list_collection_names():
+            if name in _KEEP_COLLECTIONS or name.startswith("system.") or name in ("user_sessions", "sessions"):
+                continue
+            r = await db[name].delete_many({"user_id": {"$in": ids}})
+            if r.deleted_count:
+                report[name] = r.deleted_count
+        await db.med_folder_links.delete_many({"patient_id": {"$in": ids}})
+        await db.referrals.delete_many({"$or": [{"friend_id": {"$in": ids}}, {"referrer_id": {"$in": ids}}]})
+        for uid in ids:
+            await db.billing_locks.delete_many({"_id": {"$regex": f"^{re.escape(uid)}:"}})
+        async for u in db.users.find({"user_id": {"$in": ids}}):
+            extra = {k: "" for k in u if k not in _LOGIN_FIELDS}
+            if extra:
+                await db.users.update_one({"_id": u["_id"]}, {"$unset": extra})
+    report["asaas_cancelled"] = cancelled
+    await db.launch_cleanups.update_one({"_id": LEGACY_PURGE_ID}, {"$set": {"done_at": now_utc(), "report": report}})
+    await db.audit_log.insert_one({"action": "legacy_plans.purge", "report": report, "at": now_utc()})  # só contagens, sem dados pessoais
+    logger.warning("legacy plans purge done: %s", report)
+
+
 @app.on_event("startup")
 async def _relaunch_steps_v6():
     # Relançamento: troca o passo a passo antigo salvo pela equipe pelo novo (uma vez só).
@@ -11788,6 +11938,10 @@ async def startup():
         await _launch_cleanup_once()
     except Exception as e:
         logger.error("launch cleanup failed: %s", e)
+    try:
+        await _legacy_plans_purge_once()
+    except Exception as e:
+        logger.error("legacy plans purge failed: %s", e)
     try:
         await run_in_threadpool(_init_storage_sync)
         logger.info("Object storage initialized")

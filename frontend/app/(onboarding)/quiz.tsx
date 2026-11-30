@@ -192,8 +192,8 @@ export default function Quiz() {
                   <View style={styles.photoHead}><MaterialCommunityIcons name="stethoscope" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>O INSS exige laudo médico</Text></View>
                   <Text style={styles.noLaudoT}>Para auxílio-doença, auxílio-acidente, aposentadoria por invalidez e BPC por deficiência, o INSS pede um laudo médico recente, com o CID da doença, assinado pelo médico. Sem laudo, o pedido costuma ser negado.</Text>
                   <Text style={styles.noLaudoT}>Um bom laudo tem: seu nome, o CID da doença, como ela atrapalha o trabalho ou o dia a dia, data de até 6 meses, assinatura e CRM do médico.</Text>
-                  <Text style={styles.noLaudoT}>Você pode marcar pelo app uma consulta com um médico parceiro, que avalia o seu caso e, se for o caso, emite o laudo.</Text>
-                  <ListenButton text="O INSS exige laudo médico. Você pode marcar pelo app uma consulta com um médico parceiro." testID="quiz-no-laudo-listen" />
+                  <Text style={styles.noLaudoT}>Você pode marcar pelo app uma consulta com um médico cadastrado, que avalia o seu caso e, se for o caso, emite o laudo.</Text>
+                  <ListenButton text="O INSS exige laudo médico. Você pode marcar pelo app uma consulta com um médico cadastrado." testID="quiz-no-laudo-listen" />
                   <PrimaryButton testID="quiz-no-laudo-book" title="Consultar médico pelo app" onPress={() => router.push("/(tabs)/medico")}
                     icon={<MaterialCommunityIcons name="calendar-plus" size={26} color={colors.onBrandPrimary} />} />
                   <PrimaryButton testID="quiz-no-laudo-continue" title="Continuar as perguntas" variant="outline" onPress={() => answer("sem_laudo")} />

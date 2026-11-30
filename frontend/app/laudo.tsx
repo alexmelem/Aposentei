@@ -176,11 +176,11 @@ export default function LaudoScreen({ inTab = false }: { inTab?: boolean }) {
             <Text style={styles.h2}>Não tem laudo?</Text>
             {offer.doctors.length ? (
               <>
-                <Text style={styles.t}>Faça uma consulta médica com um profissional parceiro e, se o médico avaliar que é o caso, receba o laudo aqui no app. Valor: definido por cada médico (a partir de <Text style={styles.b}>{brl(offer?.price || 250)}</Text>), pago pelo app direto ao médico, à vista (PIX ou cartão) ou no cartão em até 5x, com a taxa do parcelamento por sua conta, cobrada pelo Asaas. Depois do pagamento, você escolhe a data da consulta. Troca de horário e cancelamento com devolução do valor só até 2 dias úteis antes da consulta; depois de realizada a consulta, não há devolução.</Text>
+                <Text style={styles.t}>Faça uma consulta médica com um médico cadastrado e, se o médico avaliar que é o caso, receba o laudo aqui no app. Valor: definido por cada médico (a partir de <Text style={styles.b}>{brl(offer?.price || 250)}</Text>), pago pelo app direto ao médico, à vista (PIX ou cartão) ou no cartão em até 5x, com a taxa do parcelamento por sua conta, cobrada pelo Asaas. Depois do pagamento, você escolhe a data da consulta. Troca de horário e cancelamento com devolução do valor só até 2 dias úteis antes da consulta; depois de realizada a consulta, não há devolução.</Text>
                 <View style={styles.warn} testID="laudo-doctor-disclaimer"><MaterialCommunityIcons name="alert-circle" size={26} color={colors.warning} /><Text style={styles.warnT}>{offer.doctor_disclaimer}</Text></View>
                 {offer.doctors.map((d) => (
                   <View key={d.doctor_id} style={styles.doctor} testID={`laudo-doctor-${d.doctor_id}`}>
-                    <Text style={styles.h2}>{d.name} <Text style={styles.note}>(profissional parceiro)</Text></Text>
+                    <Text style={styles.h2}>{d.name} <Text style={styles.note}>(médico cadastrado)</Text></Text>
                     <Text style={styles.b} testID={`laudo-price-${d.doctor_id}`}>Consulta: {brl(d.price || offer.price)}</Text>
                     <Text style={styles.t}>CRM {d.crm}{d.specialty ? ` • ${d.specialty}` : ""}{d.clinic ? `\n${d.clinic}` : ""}{d.city ? ` — ${d.city}` : ""}</Text>
                     {!open ? (<>

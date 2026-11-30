@@ -7,7 +7,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 /** Benefícios em que o laudo médico é a prova principal. */
 export const MEDICAL_BENEFITS = ["auxilio_doenca", "auxilio_acidente", "aposentadoria_invalidez", "bpc", "aposentadoria_pcd"];
 
-/** Cartão "Consulta médica pelo app": leva para a área médica (enviar laudo ou agendar consulta com médico parceiro). */
+/** Cartão "Consulta médica pelo app": leva para a área médica (enviar laudo ou agendar consulta com médico cadastrado). */
 export function MedicalCard({ testID = "medical-card" }: { testID?: string }) {
   const router = useRouter();
   return (
@@ -16,7 +16,7 @@ export function MedicalCard({ testID = "medical-card" }: { testID?: string }) {
         <MaterialCommunityIcons name="stethoscope" size={36} color={colors.brandPrimary} />
         <Text style={styles.h}>Precisa de laudo médico?</Text>
       </View>
-      <Text style={styles.t}>Para este benefício, o INSS pede laudo médico com CID. Envie o seu laudo ou agende pelo app uma consulta com um médico parceiro. O app apenas agenda a consulta e não se responsabiliza por ela.</Text>
+      <Text style={styles.t}>Para este benefício, o INSS pede laudo médico com CID. Envie o seu laudo ou agende pelo app uma consulta com um médico cadastrado. O app apenas agenda a consulta e não se responsabiliza por ela.</Text>
       <PrimaryButton testID={`${testID}-go`} title="Agendar consulta médica" onPress={() => router.push("/(tabs)/medico")}
         icon={<MaterialCommunityIcons name="calendar-plus" size={26} color={colors.onBrandPrimary} />} />
     </View>

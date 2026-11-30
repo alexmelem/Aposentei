@@ -50,6 +50,7 @@ export default function Adhesion() {
 
   useEffect(() => {
     api("/adhesion").then((a: any) => {
+      if (!a) { router.replace("/profissionais" as any); return; }  // sem planos: quem não tem contrato anterior vai ao diretório
       setCurrent(a);
       if (a && !(lawyerParam === "1" && !a.with_lawyer)) { setDone(a); setWithLawyer(a.with_lawyer); setAgree(true); setAuthDiscount(true); }
       else if (lawyerParam === "1") setWithLawyer(true);
@@ -76,7 +77,7 @@ export default function Adhesion() {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title={done ? "Meu plano" : upgrading ? "Migrar para Apoio Jurídico" : "Escolha seu plano"} />
+      <ScreenHeader title="Meu contrato" />
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
 
         {!done ? (<>
@@ -154,10 +155,6 @@ export default function Adhesion() {
             <PrimaryButton testID="adhesion-go-sign" title="Assinar procuração e documentos" variant="secondary" onPress={() => router.push("/sign")} />
             <PrimaryButton testID="adhesion-next-docs" title="Enviar documentos" variant="outline" onPress={() => router.replace("/documents")} />
             </>) : null}
-            {!done.rescinded_at && !done.with_lawyer && (done.plan !== "maternidade" || po?.upgrade?.allowed) ? (
-              <PrimaryButton testID="adhesion-upgrade-lawyer" title={`Migrar para Apoio Jurídico (${upLabel})`} variant="outline"
-                onPress={() => { setDone(null); setWithLawyer(true); setAgree(false); setAuthDiscount(false); }} />
-            ) : null}
             <Pressable testID="adhesion-rescind" onPress={() => router.push("/rescission")} style={styles.link} accessibilityRole="button">
               <Text style={styles.linkText}>{done.rescinded_at ? "Ver minha rescisão" : "Quero rescindir o contrato"}</Text>
             </Pressable>

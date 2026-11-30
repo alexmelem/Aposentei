@@ -404,3 +404,15 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Botão "Pasta no Google Drive" nas telas Meus clientes (advogado) e pedidos (médico)
 - Política de Privacidade item 4 cita o Drive
 - Ajustes iter94: nomes Autentique por tipo, documento repetido substitui pendente, card recolhível, ✓/✗ mais preciso, pergunta de deficiência obrigatória em aposentadoria
+
+## Iteração 97 (nov/2026)
+- IA da plataforma: Claude Sonnet 5.5 (texto e leitura de fotos/PDFs; PDFs viram imagens com pypdfium2). Gemini removido da plataforma.
+- Gemini próprio opcional só para a equipe: Admin > Configurações > "Gemini próprio" (PUT/GET/DELETE /api/admin/ai/gemini-key, chave testada e criptografada AES-GCM com PROTOCOL_VAULT_KEY). Se falhar, Claude assume e a equipe recebe aviso (máx. 1 a cada 6h).
+- Textos legados removidos do app e do site (planos, Apoio Jurídico, Suporte Administrativo, parceiro, só paga se aprovar, desconto no benefício); checklist sem etapa de plano; Indicação Premiada escondida; MedChat trata 403; billing/debit só para contrato anterior
+- Sitemap 2026-11-28 (/api/sitemap.xml; cópia em /app/memory/sitemap.xml para o domínio de produção)
+
+## Iteração 98 (nov/2026) — fim dos planos antigos + indicação da Conferência
+- Limpeza única no startup (_legacy_plans_purge_once, marcador launch_cleanups "planos_antigos_2026_11"): para clientes com plano antigo cancela no Asaas as cobranças em aberto, apaga todos os registros e arquivos, e no users mantém só login (user_id, email, password_hash, provider, role, created_at, apple_sub/google_sub). Equipe/profissionais: apaga só adhesions/billings/debit_auth/rescissions. Roda sozinha na próxima publicação.
+- Indicação Premiada só para a Conferência do CNIS/PPP: amigo com código ganha referral_discount_pct (padrão 20%) na 1ª compra de créditos; quando paga, quem indicou ganha 1 crédito (credit_ledger BONUS_INDICACAO)
+- Correções iter97: checklist ready sem contrato, "parceiro" → "cadastrado", erro do Gemini resumido, /juridico sem advogado com botão para Profissionais, textos do /cnis
+- Iter98 fixes: UserOut.name opcional (login após limpeza), checklist sem "assinar" quando não há contrato, limpeza também apaga med_folder_links/referrals, desconto de indicação só em 1 crédito e 1 compra, /adhesion 410 primeiro, Asaas customer sem nome usa e-mail

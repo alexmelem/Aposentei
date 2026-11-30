@@ -24,7 +24,7 @@ export function LaudoCheck({ check, testID = "laudo-check" }: { check: LaudoChec
           {!i.ok && i.hint ? <Text style={styles.hint}>{i.hint}</Text> : null}
         </View>
       ))}
-      {!check.ok ? <Text style={styles.small}>Você pode marcar uma consulta com um médico parceiro pelo app para receber um laudo completo.</Text> : null}
+      {!check.ok ? <Text style={styles.small}>Você pode marcar uma consulta com um médico cadastrado pelo app para receber um laudo completo.</Text> : null}
       <ListenButton text={speak} testID={`${testID}-listen`} />
     </View>
   );

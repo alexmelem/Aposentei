@@ -149,7 +149,7 @@ export default function Voice() {
                   {result.proximos_passos.map((p, i) => <Text key={i} style={styles.docText}>{i + 1}. {p}</Text>)}
                 </View>
               ) : null}
-              <PrimaryButton testID="voice-adhesion" title="Ver valores e continuar" variant="secondary" onPress={() => router.push("/(onboarding)/adhesion")} />
+              <PrimaryButton testID="voice-adhesion" title="Ver advogados e médicos cadastrados" variant="secondary" onPress={() => router.push("/profissionais" as any)} />
               <PrimaryButton testID="voice-again" title="Falar de novo" variant="outline" onPress={() => { setResult(null); setPhase("idle"); setTyped(""); }} />
               <HelpButton step={`Resultado por voz: ${result.benefit_name}`} testID="voice-result-help" />
             </View>

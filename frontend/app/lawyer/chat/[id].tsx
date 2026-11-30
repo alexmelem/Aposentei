@@ -54,7 +54,7 @@ export default function LawyerChat() {
   const sendReady = async (doc: string) => {
     setBusy(true); setMsg(null);
     try { await api(`/lawyer/clients/${id}/doc-request`, { method: "POST", body: JSON.stringify({ doc, text: readyText(doc) }) }); setReady(false); setReload((n) => n + 1); setMsg(`Pedido enviado: ${doc}. O cliente recebe lembrete todo dia até enviar.`); }
-    catch { setMsg("Não foi possível enviar. O plano do cliente pode estar inativo."); } finally { setBusy(false); }
+    catch { setMsg("Não foi possível enviar. O atendimento deste cliente pode estar encerrado."); } finally { setBusy(false); }
   };
   return (
     <View style={[styles.root, { paddingBottom: insets.bottom }]}>

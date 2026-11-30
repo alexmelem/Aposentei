@@ -83,7 +83,7 @@ export default function Help() {
       ? "A reunião com advogado é marcada depois da análise do seu benefício. Faça a análise primeiro."
       : needSign
         ? "Falta pouco! Envie seus documentos e assine o contrato. Logo depois da assinatura você escolhe a data da reunião com o advogado."
-        : "Para marcar uma reunião, escolha um advogado aprovado no diretório ou publique o seu pedido no mural. Quando ele aceitar, você contrata e paga direto a ele.";
+        : "Para marcar uma reunião, escolha um advogado cadastrado no diretório ou publique o seu pedido no mural. Quando ele aceitar, você contrata e paga direto a ele.";
     return (
       <View style={styles.root}>
         <ScreenHeader title="Reunião com advogado" />
