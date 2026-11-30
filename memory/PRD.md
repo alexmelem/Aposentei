@@ -416,3 +416,4 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Indicação Premiada só para a Conferência do CNIS/PPP: amigo com código ganha referral_discount_pct (padrão 20%) na 1ª compra de créditos; quando paga, quem indicou ganha 1 crédito (credit_ledger BONUS_INDICACAO)
 - Correções iter97: checklist ready sem contrato, "parceiro" → "cadastrado", erro do Gemini resumido, /juridico sem advogado com botão para Profissionais, textos do /cnis
 - Iter98 fixes: UserOut.name opcional (login após limpeza), checklist sem "assinar" quando não há contrato, limpeza também apaga med_folder_links/referrals, desconto de indicação só em 1 crédito e 1 compra, /adhesion 410 primeiro, Asaas customer sem nome usa e-mail
+- Iter99: % da Indicação ajustável em Admin > Ajustes (cfg-referral-pct, referral_discount_pct 0–90), vale na hora sem publicar

@@ -53,7 +53,7 @@ export default function SignupScreen() {
       <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
         <View style={styles.logoWrap}><Logo size={80} /></View>
         <Text style={styles.heading}>Criar sua conta</Text>
-        <Text style={styles.sub}>É rápido. Vamos cuidar do seu pedido no INSS com você.</Text>
+        <Text style={styles.sub}>É rápido. Organize o seu pedido no INSS pelo app.</Text>
         <View style={styles.field}><Text style={styles.label}>Seu nome</Text>
           <TextInput testID="signup-name" style={styles.input} value={name} onChangeText={setName} placeholder="Como quer ser chamado" placeholderTextColor={colors.muted} /></View>
         <View style={styles.field}><Text style={styles.label}>E-mail</Text>
