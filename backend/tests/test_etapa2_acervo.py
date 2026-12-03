@@ -21,7 +21,7 @@ def _setup():
 
 
 def _cleanup(email, oid, cid):
-    for c in ("artifact_versions", "case_events", "office_cases", "office_members", "read_log", "offices"):
+    for c in ("artifact_versions", "artifacts", "integrity_checks", "case_events", "office_cases", "office_members", "read_log", "offices"):
         DB[c].delete_many({"office_id": oid})
     DB.counters.delete_many({"_id": {"$regex": f"^(v|ev):{cid}"}})
     DB.users.delete_one({"email": email})
@@ -36,7 +36,7 @@ def test_rq006_versao_sem_memoria_recusada():
     e, h, o, c = _setup()
     try:
         assert _ver(h, c, memory=None).status_code == 422
-        assert _ver(h, c, artifact_type="tipo_livre").status_code == 422
+        assert _ver(h, c, artifact_type="analise_cnis").status_code == 422
     finally:
         _cleanup(e, o, c)
 
@@ -94,7 +94,7 @@ def test_rq011_manifesto_confere_e_reprova_alterado():
     e, h, o, c = _setup()
     try:
         _ver(h, c)
-        _ver(h, c, artifact_type="documento", memory=None, content={"t": "x"})
+        _ver(h, c, artifact_type="documento_cliente", memory=None, content={"t": "x"})
         exp = requests.get(f"{B}/office/cases/{c}/export", headers=h).json()
         assert len(exp["manifesto"]["arquivos"]) == 2
         assert requests.post(f"{B}/office/manifest/check", json=exp, headers=h).json()["ok"] is True

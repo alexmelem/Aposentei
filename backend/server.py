@@ -29,6 +29,7 @@ from fastapi.concurrency import run_in_threadpool
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo import ASCENDING, DESCENDING, IndexModel, ReturnDocument
+from pymongo.errors import DuplicateKeyError
 from pydantic import BaseModel, Field, EmailStr, field_validator
 
 ROOT_DIR = Path(__file__).parent
@@ -5846,6 +5847,7 @@ async def _reminder_loop():
             await _session_reminders_once()
             await _proc_autentique_poll_once()
             await _drive_share_once()
+            await _integrity_trigger()
             await _laudo_reminders_once()
             await _exam_reminders_once()
             await _laudo_sign_poll_once()
@@ -11867,6 +11869,29 @@ class OfficeClientIn(BaseModel):
     analysis: str = Field(default="", max_length=20000)
 
 
+class OfficeScopeError(Exception):
+    pass
+
+
+class _OfficeRepo:
+    """Camada de repositório: aplica o escritório resolvido na autoridade em TODA consulta e documento.
+    Sem escritório resolvido, a operação é recusada com erro próprio (nunca devolve vazio)."""
+
+    def __init__(self, office_id: Optional[str]):
+        if not office_id:
+            raise OfficeScopeError("escritorio_nao_resolvido")
+        self.office_id = office_id
+
+    def f(self, filtro: Optional[dict] = None) -> dict:
+        return {**(filtro or {}), "office_id": self.office_id}
+
+    doc = f
+
+
+def _repo(ctx: dict) -> _OfficeRepo:
+    return _OfficeRepo((ctx or {}).get("office_id"))
+
+
 async def office_ctx(req: Request, user=Depends(get_user)) -> dict:
     """Middleware de escritório no SERVIDOR: resolve o escritório e o papel pela autoridade (vínculo ativo no banco),
     nunca pelo que a interface envia. Sem vínculo ativo, a rota é recusada."""
@@ -11891,8 +11916,8 @@ def _office_owner(ctx: dict):
 
 async def _read_log(ctx: dict, req: Request, resource: str, resource_id: str):
     """Registro de leitura de conteúdo sensível: autor, data e dispositivo."""
-    await db.read_log.insert_one({"office_id": ctx["office_id"], "user_id": ctx["user_id"], "role": ctx["role"], "resource": resource, "resource_id": resource_id,
-                                  "at": now_utc(), "device": (req.headers.get("user-agent") or "")[:200], "ip": _trusted_ip(req)})
+    await db.read_log.insert_one(_repo(ctx).doc({"user_id": ctx["user_id"], "role": ctx["role"], "resource": resource, "resource_id": resource_id,
+                                  "at": now_utc(), "device": (req.headers.get("user-agent") or "")[:200], "ip": _trusted_ip(req)}))
 
 
 @api.post("/offices")
@@ -11914,7 +11939,7 @@ async def office_mine(user=Depends(get_user)):
 
 @api.get("/office/members")
 async def office_members(ctx=Depends(office_ctx)):
-    rows = await db.office_members.find({"office_id": ctx["office_id"]}, {"_id": 0, "invite_token": 0}).sort("created_at", ASCENDING).to_list(200)
+    rows = await db.office_members.find(_repo(ctx).f(), {"_id": 0, "invite_token": 0}).sort("created_at", ASCENDING).to_list(200)
     for r in rows:
         r["created_at"] = _aware(r["created_at"]).isoformat() if r.get("created_at") else None
     return {"role": ctx["role"], "office": {"name": ctx["office"]["name"], "kind": ctx["office"]["kind"]}, "members": rows}
@@ -11925,11 +11950,11 @@ async def office_invite(body: OfficeInviteIn, ctx=Depends(office_ctx)):
     """Convite por e-mail com papel da lista fechada. O convidado aceita com a própria conta."""
     _office_owner(ctx)
     email = body.email.lower()
-    if await db.office_members.find_one({"office_id": ctx["office_id"], "email": email, "status": {"$in": ["ativo", "convidado"]}}, {"_id": 1}):
+    if await db.office_members.find_one(_repo(ctx).f({"email": email, "status": {"$in": ["ativo", "convidado"]}}), {"_id": 1}):
         raise HTTPException(status_code=409, detail="ja_convidado")
     tok = pysecrets.token_urlsafe(24)
-    await db.office_members.insert_one({"office_id": ctx["office_id"], "user_id": None, "email": email, "role": body.role, "status": "convidado",
-                                        "invite_token": tok, "invited_by": ctx["user_id"], "created_at": now_utc()})
+    await db.office_members.insert_one(_repo(ctx).doc({"user_id": None, "email": email, "role": body.role, "status": "convidado",
+                                        "invite_token": tok, "invited_by": ctx["user_id"], "created_at": now_utc()}))
     label = {"advogado": "Advogado", "apoio": "Apoio", "compliance": "Compliance", "contabil": "Contábil"}[body.role]
     asyncio.create_task(send_email(to=email, subject=f"Convite para {ctx['office']['name']} no Aposentei!",
                                    html=f"<p>{_esc(ctx['office']['name'])} convidou você como <b>{label}</b>. Entre no app com este e-mail, abra Perfil &gt; Meu escritório e use o código: <b>{tok}</b></p><p>O código vale por 7 dias.</p>"))
@@ -11949,7 +11974,7 @@ async def office_invite_accept(token: str, user=Depends(get_user)):
 @api.post("/office/members/{email}/deactivate")
 async def office_member_deactivate(email: str, ctx=Depends(office_ctx)):
     _office_owner(ctx)
-    r = await db.office_members.update_one({"office_id": ctx["office_id"], "email": email.lower(), "role": {"$ne": "proprietario"}, "status": {"$in": ["ativo", "convidado"]}},
+    r = await db.office_members.update_one(_repo(ctx).f({"email": email.lower(), "role": {"$ne": "proprietario"}, "status": {"$in": ["ativo", "convidado"]}}),
                                            {"$set": {"status": "inativo", "deactivated_at": now_utc(), "deactivated_by": ctx["user_id"]}, "$unset": {"invite_token": ""}})
     if not r.modified_count:
         raise HTTPException(status_code=404, detail="membro_nao_encontrado")
@@ -11961,8 +11986,8 @@ async def office_client_create(body: OfficeClientIn, ctx=Depends(office_ctx)):
     if ctx["role"] == "apoio" and body.analysis:
         raise HTTPException(status_code=403, detail="apoio_sem_conteudo")
     cid = f"oc_{uuid.uuid4().hex[:12]}"
-    await db.office_clients.insert_one({"client_id": cid, "office_id": ctx["office_id"], "name": body.name.strip(), "contact": body.contact.strip(),
-                                        "situation": body.situation.strip(), "analysis": body.analysis, "created_by": ctx["user_id"], "created_at": now_utc()})
+    await db.office_clients.insert_one(_repo(ctx).doc({"client_id": cid, "name": body.name.strip(), "contact": body.contact.strip(),
+                                        "situation": body.situation.strip(), "analysis": body.analysis, "created_by": ctx["user_id"], "created_at": now_utc()}))
     return {"client_id": cid}
 
 
@@ -11972,7 +11997,7 @@ _CLIENT_PUBLIC = {"_id": 0, "client_id": 1, "name": 1, "contact": 1, "situation"
 @api.get("/office/clients")
 async def office_client_list(ctx=Depends(office_ctx)):
     """Lista só do escritório do usuário (filtro injetado no servidor). Nunca traz o conteúdo de análise."""
-    rows = await db.office_clients.find({"office_id": ctx["office_id"]}, _CLIENT_PUBLIC).sort("created_at", DESCENDING).to_list(500)
+    rows = await db.office_clients.find(_repo(ctx).f(), _CLIENT_PUBLIC).sort("created_at", DESCENDING).to_list(500)
     for r in rows:
         r["created_at"] = _aware(r["created_at"]).isoformat()
     return rows
@@ -11981,7 +12006,7 @@ async def office_client_list(ctx=Depends(office_ctx)):
 @api.get("/office/clients/{client_id}")
 async def office_client_get(client_id: str, req: Request, ctx=Depends(office_ctx)):
     sens = ctx["role"] in SENSITIVE_ROLES
-    c = await db.office_clients.find_one({"client_id": client_id, "office_id": ctx["office_id"]}, None if sens else _CLIENT_PUBLIC)
+    c = await db.office_clients.find_one(_repo(ctx).f({"client_id": client_id}), None if sens else _CLIENT_PUBLIC)
     if not c:
         raise HTTPException(status_code=404, detail="not_found")  # cliente de outro escritório = inexistente
     c.pop("_id", None)
@@ -11995,19 +12020,45 @@ async def office_client_get(client_id: str, req: Request, ctx=Depends(office_ctx
 async def office_read_log(ctx=Depends(office_ctx)):
     if ctx["role"] not in ("proprietario", "compliance"):
         raise HTTPException(status_code=403, detail="sem_permissao")
-    rows = await db.read_log.find({"office_id": ctx["office_id"]}, {"_id": 0}).sort("at", DESCENDING).to_list(200)
+    rows = await db.read_log.find(_repo(ctx).f(), {"_id": 0}).sort("at", DESCENDING).to_list(200)
     for r in rows:
         r["at"] = _aware(r["at"]).isoformat()
     return rows
 
 
 # ---------------------------------------------------------------- Etapa 2 (roteiro): acervo com caso como unidade e versão imutável
-ARTIFACT_TYPES = ("analise_cnis", "analise_ppp", "calculo", "conferencia_pagamento", "revisao", "documento")  # lista fechada
-MEMORY_REQUIRED = ("analise_cnis", "analise_ppp", "calculo", "conferencia_pagamento", "revisao")  # cálculo/análise sem memória é recusado
+ARTIFACT_TYPES = ("calculo", "analise", "relatorio", "roteiro", "peca", "mapa_revisao", "conferencia_pagamento", "mapa_tese", "consulta", "documento_cliente")  # lista fechada
+MEMORY_REQUIRED = ("calculo", "analise")  # cálculo e análise sem memória são recusados
 
 
 def _canon(obj) -> str:
     return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+REQUIRED_INDEXES = {"integrity_alerts": ["open_key"], "users": ["email"], "office_members": ["user_status", "office_email"], "office_clients": ["office_date", "client_id"],
+                    "read_log": ["office_at"], "artifacts": ["artifact_id", "office_case_type"], "artifact_versions": ["artifact_version"], "case_events": ["case_seq"]}
+_OFFICE_REQ = {"bsonType": "string", "minLength": 1}
+VALIDATORS = {  # 1ª barreira no banco; a validação de entrada da aplicação é a 2ª
+    "offices": {"required": ["office_id", "name", "kind", "created_at"], "properties": {"office_id": _OFFICE_REQ, "kind": {"enum": list(("escritorio", "contabil", "empresa"))}}},
+    "office_members": {"required": ["office_id", "email", "role", "status"], "properties": {"office_id": _OFFICE_REQ, "role": {"enum": ["proprietario", "advogado", "apoio", "compliance", "contabil"]}}},
+    "office_clients": {"required": ["office_id", "client_id", "name"], "properties": {"office_id": _OFFICE_REQ}},
+    "read_log": {"required": ["office_id", "user_id", "resource_id", "at"], "properties": {"office_id": _OFFICE_REQ}},
+    "office_cases": {"required": ["office_id", "case_id", "title"], "properties": {"office_id": _OFFICE_REQ}},
+    "artifact_versions": {"required": ["office_id", "version_id", "artifact_id", "case_id", "artifact_type", "version", "content", "norm_version", "author_id", "hash", "created_at"],
+                          "additionalProperties": False,
+                          "properties": {k: {} for k in ("_id", "version_id", "artifact_id", "case_id", "artifact_type", "version", "content", "memory", "author_id", "created_at")} | {
+                              "office_id": _OFFICE_REQ, "hash": {"bsonType": "string", "minLength": 64}, "norm_version": {"bsonType": "string", "minLength": 1}}},
+}
+
+
+async def _apply_validators():
+    names = set(await db.list_collection_names())
+    for c, schema in VALIDATORS.items():
+        spec = {"$jsonSchema": {"bsonType": "object", **schema}}
+        if c in names:
+            await db.command({"collMod": c, "validator": spec, "validationLevel": "strict", "validationAction": "error"})
+        else:
+            await db.create_collection(c, validator=spec, validationLevel="strict", validationAction="error")
 
 
 _ACERVO_KEY = _hashlib.sha256(("acervo:" + os.environ["JWT_SECRET"]).encode()).digest()  # HMAC: quem só tem acesso ao banco não recalcula o código
@@ -12065,7 +12116,7 @@ class VersionIn(BaseModel):
     artifact_type: str
     content: dict
     memory: Optional[dict] = None
-    norm_version: Optional[str] = None
+    norm_version: str = Field(min_length=1, max_length=40)  # versão normativa obrigatória
 
     @field_validator("artifact_type")
     @classmethod
@@ -12076,7 +12127,7 @@ class VersionIn(BaseModel):
 
 
 async def _case_of(case_id: str, ctx: dict) -> dict:
-    c = await db.office_cases.find_one({"case_id": case_id, "office_id": ctx["office_id"]}, {"_id": 0})
+    c = await db.office_cases.find_one(_repo(ctx).f({"case_id": case_id}), {"_id": 0})
     if not c:
         raise HTTPException(status_code=404, detail="not_found")
     return c
@@ -12084,20 +12135,20 @@ async def _case_of(case_id: str, ctx: dict) -> dict:
 
 @api.post("/office/cases")
 async def case_create(body: CaseIn, ctx=Depends(office_ctx)):
-    if body.client_id and not await db.office_clients.find_one({"client_id": body.client_id, "office_id": ctx["office_id"]}, {"_id": 1}):
+    if body.client_id and not await db.office_clients.find_one(_repo(ctx).f({"client_id": body.client_id}), {"_id": 1}):
         raise HTTPException(status_code=404, detail="cliente_nao_encontrado")
     cid = f"cs_{uuid.uuid4().hex[:12]}"
-    await db.office_cases.insert_one({"case_id": cid, "office_id": ctx["office_id"], "client_id": body.client_id, "title": body.title.strip(), "created_at": now_utc(), "created_by": ctx["user_id"]})
+    await db.office_cases.insert_one(_repo(ctx).doc({"case_id": cid, "client_id": body.client_id, "title": body.title.strip(), "created_at": now_utc(), "created_by": ctx["user_id"]}))
     await _case_event(cid, ctx["office_id"], "caso.criado", cid, ctx["user_id"])
     return {"case_id": cid}
 
 
 @api.get("/office/cases")
 async def case_list(ctx=Depends(office_ctx)):
-    rows = await db.office_cases.find({"office_id": ctx["office_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(300)
+    rows = await db.office_cases.find(_repo(ctx).f(), {"_id": 0}).sort("created_at", DESCENDING).to_list(300)
     for r in rows:
         r["created_at"] = _aware(r["created_at"]).isoformat()
-    counts = {x["_id"]: x["n"] async for x in db.artifact_versions.aggregate([{"$match": {"office_id": ctx["office_id"]}}, {"$group": {"_id": "$case_id", "n": {"$sum": 1}}}])}
+    counts = {x["_id"]: x["n"] async for x in db.artifact_versions.aggregate([{"$match": _repo(ctx).f()}, {"$group": {"_id": "$case_id", "n": {"$sum": 1}}}])}
     for r in rows:
         r["versions"] = counts.get(r["case_id"], 0)
     return rows
@@ -12111,20 +12162,75 @@ async def case_version_add(case_id: str, body: VersionIn, ctx=Depends(office_ctx
     await _case_of(case_id, ctx)
     if body.artifact_type in MEMORY_REQUIRED and not body.memory:
         raise HTTPException(status_code=422, detail="memoria_obrigatoria")
-    n = await _next_seq(f"v:{case_id}:{body.artifact_type}")
-    v = {"version_id": f"vr_{uuid.uuid4().hex[:12]}", "office_id": ctx["office_id"], "case_id": case_id, "artifact_type": body.artifact_type, "version": n,
-         "content": body.content, "memory": body.memory, "norm_version": body.norm_version, "author_id": ctx["user_id"], "created_at": now_utc()}
+    art_id, n = await _artifact_next(ctx, case_id, body.artifact_type)
+    v = _repo(ctx).f({"version_id": f"vr_{uuid.uuid4().hex[:12]}", "artifact_id": art_id, "case_id": case_id, "artifact_type": body.artifact_type, "version": n,
+         "content": body.content, "memory": body.memory, "norm_version": body.norm_version, "author_id": ctx["user_id"], "created_at": now_utc()})
     v["hash"] = _version_hash(v)
     await db.artifact_versions.insert_one(dict(v))
     await _case_event(case_id, ctx["office_id"], "versao.gravada", v["version_id"], ctx["user_id"])
-    return {"version_id": v["version_id"], "version": n, "hash": v["hash"]}
+    return {"version_id": v["version_id"], "artifact_id": art_id, "version": n, "hash": v["hash"]}
+
+
+async def _artifact_next(ctx: dict, case_id: str, tipo: str) -> tuple:
+    """P1 — numeração atômica: o contador fica no documento do artefato e o número sai de UMA operação ($inc com retorno).
+    Sem contagem de documentos, sem leitura do maior número, sem cálculo na aplicação."""
+    for _ in range(3):
+        try:
+            a = await db.artifacts.find_one_and_update(
+                _repo(ctx).f({"case_id": case_id, "artifact_type": tipo}),
+                {"$inc": {"proximo_numero": 1}, "$setOnInsert": {"artifact_id": f"af_{uuid.uuid4().hex[:12]}", "created_at": now_utc()}},
+                projection={"artifact_id": True, "proximo_numero": True}, upsert=True, return_document=ReturnDocument.AFTER)
+            return a["artifact_id"], a["proximo_numero"]
+        except DuplicateKeyError:  # dois criando o mesmo artefato ao mesmo tempo: o índice único decide e repetimos o $inc
+            continue
+    raise HTTPException(status_code=503, detail="concorrencia_tente_de_novo")
+
+
+async def verificar_artefato(artifact_id: str) -> dict:
+    """Verificação de cadeia (emenda, duas camadas): percorre as versões do artefato em ordem, recalcula o código
+    e confere a sequência. Detecta; nunca altera documento. Estados: integro, adulterado, incompleto."""
+    achados, esperado, n = [], 1, 0
+    async for v in db.artifact_versions.find({"artifact_id": artifact_id}, {"_id": 0}).sort("version", ASCENDING).limit(10000):
+        n += 1
+        if v["version"] != esperado:
+            achados.append({"tipo": "numero_fora_de_sequencia", "numero": v["version"], "detalhe": f"esperado {esperado} encontrado {v['version']}"})
+        esperado = v["version"] + 1
+        if _version_hash(v) != v.get("hash"):
+            achados.append({"tipo": "hash_divergente", "numero": v["version"], "detalhe": "conteúdo, memória ou norma alterados"})
+    estado = "incompleto" if n == 0 else "adulterado" if achados else "integro"
+    return {"artifact_id": artifact_id, "conferidas": n, "estado": estado, "achados": achados}
+
+
+async def _registrar_verificacao(rel: dict, office_id: str, origem: str):
+    await db.integrity_checks.insert_one({"office_id": office_id, "artifact_id": rel["artifact_id"], "origem": origem, "conferidas": rel["conferidas"],
+                                          "estado": rel["estado"], "achados": rel["achados"], "at": now_utc()})
+
+
+@api.get("/office/artifacts/{artifact_id}/verify")
+async def artifact_verify(artifact_id: str, ctx=Depends(office_ctx)):
+    if not await db.artifacts.find_one(_repo(ctx).f({"artifact_id": artifact_id}), {"_id": 1}):
+        raise HTTPException(status_code=404, detail="not_found")
+    rel = await verificar_artefato(artifact_id)
+    await _registrar_verificacao(rel, ctx["office_id"], "sob_demanda")
+    return rel
+
+
+@api.get("/office/versions/{version_id}/entrega")
+async def version_delivery_meta(version_id: str, ctx=Depends(office_ctx)):
+    """Ancoragem externa: metadados que acompanham o artefato entregue ao cliente, com o código da versão."""
+    v = await db.artifact_versions.find_one(_repo(ctx).f({"version_id": version_id}), {"_id": 0, "version": 1, "hash": 1, "norm_version": 1, "artifact_id": 1})
+    if not v:
+        raise HTTPException(status_code=404, detail="not_found")
+    await db.deliveries.insert_one({"office_id": ctx["office_id"], "artifact_id": v["artifact_id"], "version": v["version"], "version_id": version_id, "at": now_utc(), "by": ctx["user_id"]})
+    return {"assunto": "Insumo técnico conferível", "artifact_id": v["artifact_id"], "versao": v["version"], "hash_hmac_sha256": v["hash"],
+            "base_normativa": v["norm_version"], "conferencia": "Peça à plataforma a conferência deste código; ele precisa bater com o registro."}
 
 
 @api.get("/office/cases/{case_id}")
 async def case_get(case_id: str, req: Request, ctx=Depends(office_ctx)):
     c = await _case_of(case_id, ctx)
     proj = {"_id": 0} if ctx["role"] in SENSITIVE_ROLES else {"_id": 0, "content": 0, "memory": 0}
-    vs = await db.artifact_versions.find({"case_id": case_id, "office_id": ctx["office_id"]}, proj).sort([("artifact_type", ASCENDING), ("version", ASCENDING)]).to_list(500)
+    vs = await db.artifact_versions.find(_repo(ctx).f({"case_id": case_id}), proj).sort([("artifact_type", ASCENDING), ("version", ASCENDING)]).to_list(500)
     evs = await db.case_events.find({"case_id": case_id}, {"_id": 0}).sort("seq", ASCENDING).to_list(1000)
     if ctx["role"] in SENSITIVE_ROLES:
         await _read_log(ctx, req, "office_case.versions", case_id)
@@ -12197,7 +12303,7 @@ async def manifest_check(body: ManifestIn, ctx=Depends(office_ctx)):
     files = [{"nome": f"{v['artifact_type']}_v{v['version']}.json", "sha256": _version_hash(v)} for v in body.versoes]
     ok = files == body.manifesto.get("arquivos") and _hashlib.sha256(_canon(files).encode()).hexdigest() == body.manifesto.get("sha256_conjunto")
     cid = body.manifesto.get("case_id")
-    if ok and cid and await db.office_cases.find_one({"case_id": cid, "office_id": ctx["office_id"]}, {"_id": 1}):  # caso deste escritório: confere com o que está gravado
+    if ok and cid and await db.office_cases.find_one(_repo(ctx).f({"case_id": cid}), {"_id": 1}):  # caso deste escritório: confere com o que está gravado
         stored = {v["version_id"]: v["hash"] async for v in db.artifact_versions.find({"case_id": cid}, {"_id": 0, "version_id": 1, "hash": 1})}
         ok = all(stored.get(v.get("version_id")) == _version_hash(v) for v in body.versoes)
     return {"ok": ok}
@@ -12233,6 +12339,112 @@ async def proto_eval(protocolo: str, body: ProtoEvalIn, user=Depends(get_user)):
         return _proto.avaliar(protocolo, body.estados)
     except KeyError:
         raise HTTPException(status_code=404, detail="protocolo_inexistente")
+
+
+# ---------------------------------------------------------------- Rotina de verificação agendada com alerta (trabalho separado do gatilho)
+INTEGRITY_CFG = {"interval_h": 24, "batch": 20, "time_limit_s": 120, "lock_min": 30, "max_artifacts": 2000, "send_min": "alta"}
+_SEV_ORDER = ["baixa", "media", "alta", "critica"]
+
+
+async def _alert(job: str, office_id: Optional[str], artifact_id: Optional[str], numero, tipo: str, severidade: str, detalhe: str) -> bool:
+    """Alerta com chave estável (escritório+artefato+versão+tipo) e índice único entre os abertos: o mesmo achado não gera 2º alerta."""
+    key = _hashlib.sha256(f"{job}|{office_id}|{artifact_id}|{numero}|{tipo}".encode()).hexdigest()
+    doc = {"key": key, "job": job, "office_id": office_id, "artifact_id": artifact_id, "numero": numero, "tipo": tipo, "severidade": severidade,
+           "detalhe": detalhe, "conferir": f"/api/office/artifacts/{artifact_id}/verify" if artifact_id else None, "open": True, "at": now_utc()}
+    try:
+        await db.integrity_alerts.insert_one(doc)
+    except DuplicateKeyError:
+        return False
+    if _SEV_ORDER.index(severidade) >= _SEV_ORDER.index(INTEGRITY_CFG["send_min"]):
+        try:  # o envio nunca bloqueia a rodada; falha fica registrada
+            _notify_admin_bg(f"[{severidade.upper()}] Integridade do acervo", [detalhe, f"Artefato {artifact_id or '-'} · escritório {office_id or '-'}"])
+        except Exception as e:
+            await db.integrity_alerts.update_one({"key": key, "open": True}, {"$set": {"envio_falhou": str(e)[:160]}})
+    return True
+
+
+async def integrity_round(job: str = "integridade", batch: Optional[int] = None, time_limit_s: Optional[float] = None, stop_after_batches: Optional[int] = None) -> dict:
+    """TRABALHO (não conhece o agendador): trava atômica, fatia por escritório com cursor, limites, alerta deduplicado. Só lê conteúdo."""
+    batch, time_limit_s = batch or INTEGRITY_CFG["batch"], time_limit_s or INTEGRITY_CFG["time_limit_s"]
+    run_id, start = f"run_{uuid.uuid4().hex[:10]}", now_utc()
+    await db.job_locks.update_one({"_id": job}, {"$setOnInsert": {"locked_until": datetime(1970, 1, 1, tzinfo=timezone.utc), "run_id": None}}, upsert=True)
+    got = await db.job_locks.find_one_and_update({"_id": job, "locked_until": {"$lt": start}},
+                                                 {"$set": {"run_id": run_id, "locked_until": start + timedelta(minutes=INTEGRITY_CFG["lock_min"])}})
+    if not got:
+        await db.integrity_runs.insert_one({"job": job, "run_id": run_id, "status": "ignorada", "at": start})
+        return {"status": "ignorada", "run_id": run_id}
+    stats = {"offices": 0, "artifacts": 0, "achados": 0, "alertas": 0}
+    status = "parcial"
+    try:
+        cur = await db.job_cursors.find_one({"_id": job}) or {}
+        last, batches = cur.get("last_office_id") or "", 0
+        while True:
+            offs = [o["office_id"] async for o in db.offices.find({"office_id": {"$gt": last}}, {"_id": 0, "office_id": 1}).sort("office_id", ASCENDING).limit(batch)]
+            if not offs:
+                status, last = "concluida", ""
+                break
+            for oid in offs:
+                async for a in db.artifacts.find({"office_id": oid}, {"_id": 0, "artifact_id": 1}).sort("artifact_id", ASCENDING).limit(INTEGRITY_CFG["max_artifacts"]):
+                    rel = await verificar_artefato(a["artifact_id"])
+                    await _registrar_verificacao(rel, oid, "programada")
+                    stats["artifacts"] += 1
+                    for f in rel["achados"]:
+                        stats["achados"] += 1
+                        entregue = f["tipo"] == "hash_divergente" and await db.deliveries.find_one({"artifact_id": a["artifact_id"], "version": f["numero"]}, {"_id": 1})
+                        sev = "critica" if entregue else "alta" if f["tipo"] == "hash_divergente" else "media"
+                        stats["alertas"] += await _alert(job, oid, a["artifact_id"], f["numero"], f["tipo"], sev, f["detalhe"])
+                last = oid
+                stats["offices"] += 1
+            batches += 1
+            await db.job_cursors.update_one({"_id": job}, {"$set": {"last_office_id": last}}, upsert=True)
+            if (stop_after_batches and batches >= stop_after_batches) or (now_utc() - start).total_seconds() > time_limit_s:
+                break  # limite atingido: guarda o cursor e a próxima rodada continua daqui (não é falha)
+        upd = {"last_office_id": last}
+        if status == "concluida":
+            upd["last_completed_at"] = now_utc()
+        await db.job_cursors.update_one({"_id": job}, {"$set": upd}, upsert=True)
+    finally:
+        await db.job_locks.update_one({"_id": job, "run_id": run_id}, {"$set": {"locked_until": datetime(1970, 1, 1, tzinfo=timezone.utc)}})
+        await db.integrity_runs.insert_one({"job": job, "run_id": run_id, "status": status, "at": start, "fim": now_utc(), **stats})
+    return {"status": status, "run_id": run_id, **stats}
+
+
+async def integrity_stale_check(job: str = "integridade") -> bool:
+    """Rotina parada: sem rodada concluída no dobro do intervalo => alerta próprio, severidade alta."""
+    cur = await db.job_cursors.find_one({"_id": job}) or {}
+    last = cur.get("last_completed_at")
+    if last and (now_utc() - _aware(last)) <= timedelta(hours=2 * INTEGRITY_CFG["interval_h"]):
+        return False
+    return await _alert(job, None, None, now_utc().strftime("%Y-%m-%d"), "rotina_parada", "alta",
+                        "A verificação de integridade não concluiu nenhuma rodada no dobro do intervalo configurado.")
+
+
+async def _integrity_trigger():
+    """GATILHO fino: chama o trabalho quando vence o intervalo (ou há rodada parcial) e checa rotina parada."""
+    cur = await db.job_cursors.find_one({"_id": "integridade"}) or {}
+    last = cur.get("last_completed_at")
+    if cur.get("last_office_id") or not last or now_utc() - _aware(last) >= timedelta(hours=INTEGRITY_CFG["interval_h"]):
+        await integrity_round()
+    await integrity_stale_check()
+
+
+@api.get("/admin/integrity/alerts")
+async def admin_integrity_alerts(admin=Depends(require_admin)):
+    rows = await db.integrity_alerts.find({}, {"_id": 0}).sort("at", DESCENDING).limit(200).to_list(200)
+    runs = await db.integrity_runs.find({}, {"_id": 0}).sort("at", DESCENDING).limit(10).to_list(10)
+    for r in rows + runs:
+        for k in ("at", "fim"):
+            if r.get(k):
+                r[k] = _aware(r[k]).isoformat()
+    return {"alerts": rows, "runs": runs}
+
+
+@api.post("/admin/integrity/alerts/{key}/resolve")
+async def admin_integrity_resolve(key: str, admin=Depends(require_admin)):
+    r = await db.integrity_alerts.update_one({"key": key, "open": True}, {"$set": {"open": False, "resolved_at": now_utc(), "resolved_by": admin.get("email")}})
+    if not r.modified_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
 
 
 app.include_router(api)
@@ -12296,7 +12508,13 @@ INDEXES: dict[str, list[IndexModel]] = {
                        IndexModel([("invite_token", ASCENDING)], name="invite_token", sparse=True)],
     "office_clients": [IndexModel([("office_id", ASCENDING), ("created_at", DESCENDING)], name="office_date"), IndexModel([("client_id", ASCENDING)], name="client_id", unique=True)],
     "read_log": [IndexModel([("office_id", ASCENDING), ("at", DESCENDING)], name="office_at")],
-    "artifact_versions": [IndexModel([("case_id", ASCENDING), ("artifact_type", ASCENDING), ("version", ASCENDING)], name="case_type_version", unique=True)],
+    "artifact_versions": [IndexModel([("artifact_id", ASCENDING), ("version", ASCENDING)], name="artifact_version", unique=True),
+                          IndexModel([("case_id", ASCENDING), ("artifact_type", ASCENDING), ("version", ASCENDING)], name="case_type_version", unique=True)],
+    "artifacts": [IndexModel([("artifact_id", ASCENDING)], name="artifact_id", unique=True),
+                  IndexModel([("office_id", ASCENDING), ("case_id", ASCENDING), ("artifact_type", ASCENDING)], name="office_case_type", unique=True)],
+    "integrity_checks": [IndexModel([("artifact_id", ASCENDING), ("at", DESCENDING)], name="artifact_at")],
+    "integrity_alerts": [IndexModel([("key", ASCENDING)], name="open_key", unique=True, partialFilterExpression={"open": True})],
+    "deliveries": [IndexModel([("artifact_id", ASCENDING), ("version", ASCENDING)], name="artifact_version")],
     "case_events": [IndexModel([("case_id", ASCENDING), ("seq", ASCENDING)], name="case_seq", unique=True)],
     "office_cases": [IndexModel([("office_id", ASCENDING), ("created_at", DESCENDING)], name="office_date")],
     "ai_reports": [IndexModel([("created_at", DESCENDING)], name="date")],
@@ -12334,6 +12552,10 @@ async def ensure_indexes() -> None:
                 await db[collection].create_indexes([model])
             except Exception as exc:
                 logger.error("ensure_indexes(%s.%s): %s", collection, model.document["name"], exc)
+    await _apply_validators()
+    faltam = [f"{c}.{n}" for c, ns in REQUIRED_INDEXES.items() for n in ns if n not in await db[c].index_information()]
+    if faltam:  # índice obrigatório ausente = garantia de unicidade que não existe: o start falha
+        raise RuntimeError(f"indices_obrigatorios_ausentes: {faltam}")
 
 
 # ---------------------------------------------------------------- Limpeza única para o lançamento (pedido do dono do app)

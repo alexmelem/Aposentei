@@ -29,7 +29,7 @@ def _cleanup(email, oid, cid):
 
 
 def _ver(h, cid, i):
-    return requests.post(f"{B}/office/cases/{cid}/versions", json={"artifact_type": "calculo", "content": {"i": i}, "memory": {"r": 1}}, headers=h)
+    return requests.post(f"{B}/office/cases/{cid}/versions", json={"norm_version": "2026-12", "artifact_type": "calculo", "content": {"i": i}, "memory": {"r": 1}}, headers=h)
 
 
 def test_cadeia_integra_apos_gravacoes_concorrentes():

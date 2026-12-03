@@ -38,7 +38,7 @@ def _case(h, oid, title="TEST caso it102"):
 
 
 def _ver(h, oid, cid, **kw):
-    body = {"artifact_type": "calculo", "content": {"rmi": "1518.00"}, "memory": {"regra": "media"}, "norm_version": "2026-12", **kw}
+    body = {"norm_version": "2026-12", "artifact_type": "calculo", "content": {"rmi": "1518.00"}, "memory": {"regra": "media"}, "norm_version": "2026-12", **kw}
     return requests.post(f"{B}/office/cases/{cid}/versions", json=body, headers={**h, "X-Office-Id": oid})
 
 
@@ -71,7 +71,7 @@ def env():
 
 # Etapa 2 — papel apoio
 def test_apoio_nao_grava_versao(env):
-    r = requests.post(f"{B}/office/cases/{env['cid']}/versions", json={"artifact_type": "calculo", "content": {"a": 1}, "memory": {"b": 1}}, headers=env["apoio"])
+    r = requests.post(f"{B}/office/cases/{env['cid']}/versions", json={"norm_version": "2026-12", "artifact_type": "calculo", "content": {"a": 1}, "memory": {"b": 1}}, headers=env["apoio"])
     assert r.status_code == 403 and r.json()["detail"] == "apoio_sem_conteudo"
 
 
