@@ -1,0 +1,57 @@
+{
+  "summary": "Tested Etapa 2 (case archive with immutable, hashed versions and an event chain) and Etapa 3 (4 separate point protocols). Backend: the 16 existing tests pass. Of 23 new edge tests run against the public URL, 21 pass and 2 fail. The 2 failures are real integrity bugs: concurrent writes cause false 'adulterado' results, and a deleted version is not detected. Frontend /escritorio (390x844, new TEST_ user): all requested flows passed. These were: register an office, open a case ('0 versão(ões)'), write a version through the API ('1 versão(ões)'), 'Íntegro ✓', tamper with the record in Mongo, then 'Adulterado ✗' both before and after a reload. The protocols card shows 106/21/24/18 and the provisional notice.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/office/cases/{id}/versions + GET /verify (_case_event, server.py:12028-12034)", "issue": "Race in the event chain. The seq number comes from an atomic counter, but prev_hash is read with find_one(seq-1) before event seq-1 has been inserted. Concurrent writes (20 writes over 10 threads) produce events with prev_hash=None or a wrong prev_hash. /verify then reports a false tampering (e.g. ['evento:4','evento:5','evento:9',...]), and /export returns 409 for a case nobody altered. Reproduced 3 out of 3 times.", "priority": "HIGH"},
+      {"endpoint": "GET /api/office/cases/{id}/verify (_case_integrity, server.py:12113)", "issue": "Deleting an artifact_versions document is not detected: verify returns ok=true and export silently leaves the version out. Events of kind 'versao.gravada' are never cross-checked against existing versions (ref=version_id), and gaps in the version number sequence are not checked either.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "artifact versions / events", "issue": "The hash is a plain sha256 with no secret. Anyone with write access to the DB can change content and recompute both the hash and the chain without being detected. Consider HMAC with a server key, or anchoring the hash of the last event."},
+      {"endpoint": "POST /api/office/manifest/check", "issue": "Only checks that the submitted export is consistent with itself; it does not compare against the DB. An export with altered content and recomputed hashes and manifest returns ok=true."},
+      {"endpoint": "GET /api/office/cases", "issue": "N+1: one count_documents per case (up to 300). There are no indexes on office_cases(office_id,created_at), artifact_versions(case_id,artifact_type,version) or case_events(case_id,seq). A unique index on case_events(case_id,seq) is also recommended."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "office-verify-{id}", "issue": "'Adulterado ✗' uses the same blue outline style as 'Íntegro ✓', so a broken case is not visually set apart. Use colors.error. Verify errors are swallowed silently (.catch(()=>{})).", "testID": "office-verify-{case_id}", "priority": "low"},
+      {"component": "office-msg", "issue": "The feedback ('Caso aberto.') appears at the top of the ScrollView, while the action happens much lower on the screen, so the user does not see it. Already reported in iteration 101.", "testID": "office-msg", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/escritorio", "issues": ["setCheck({...check, [id]: ok}) uses a stale closure. Prefer setCheck(p => ({...p, [id]: ok})) so results from concurrent verifies are not lost."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_etapa2_acervo.py",
+    "/app/backend/tests/test_etapa3_protocolos.py",
+    "/app/backend/tests/test_iteration102_acervo_proto_edge.py",
+    "/app/backend/tests/test_iteration102_integrity_gaps.py",
+    "/app/backend/tests/iter102_ui_setup.py",
+    "/app/test_reports/pytest/pytest_iteration102.xml"
+  ],
+  "action_items": [
+    "Fix the event-chain race in _case_event: serialize event writes per case. Options: read and update the previous hash atomically (a case_head document with last_hash/seq updated through find_one_and_update with a filter on the expected last_hash, retrying on conflict), or a per-case lock. Also add a unique index on case_events(case_id, seq).",
+    "Make _case_integrity detect deleted versions: every 'versao.gravada' event ref must exist in artifact_versions, and the numbers for each artifact_type must be contiguous from 1 to the counter value.",
+    "Optional: HMAC-sign version and event hashes with a server secret; make manifest/check compare against the hashes stored in the DB.",
+    "Add indexes for office_cases, artifact_versions and case_events; remove the N+1 in GET /office/cases with an aggregation.",
+    "UI: show 'Adulterado ✗' in red, and show a message when verify fails."
+  ],
+  "critical_code_review_comments": [
+    "_case_event: _next_seq is atomic, but prev_hash = find_one(seq-1) is not, so the chain breaks under concurrency (confirmed).",
+    "_case_integrity checks each existing version and the event chain, but never checks completeness, so deleted versions go undetected (confirmed).",
+    "Apoio can create cases (POST /office/cases has no role check). This seems intentional, since there is no content, but confirm the business rule.",
+    "Etapa 3: no grand total anywhere. GET /protocolos returns only versao/provisorio/aviso/protocolos[] with per-protocol totals, and totals are computed from the JSON (no constants)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration102_acervo_proto_edge.py (new)",
+    "/app/backend/tests/test_iteration102_integrity_gaps.py (new)",
+    "/app/backend/tests/iter102_ui_setup.py (new)"
+  ],
+  "success_rate": {"backend": "95% (37/39; the 2 failures are real integrity bugs)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Only TEST_ users (test_it102_*), offices 'TEST It102*', and their cases, versions, events and counters were created. All were removed by office_id, case_id and e-mail (verified count = 0). No seed or real data was touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with -n0. The public URL key in frontend/.env is EXPO_PUBLIC_BACKEND_URL. UI login: after login, handle the private-ack modal (click private-ack-check, then private-ack-terms at position {x:30,y:30}, then private-ack-confirm). On /escritorio, wait about 1.5s after creating the office before clicking office-case-add, because the button stays busy while load() runs. Helper: tests/iter102_ui_setup.py user|cases|version <cid>|tamper <cid>|cleanup. After the fix, test_iteration102_integrity_gaps.py must pass.",
+  "rca_of_issue": "Event-chain race: request A gets seq=4 and request B gets seq=5 at almost the same moment. B calls find_one(seq=4) before A's insert_one, gets None, and stores prev_hash=None, so verify flags 'evento:5' (and possibly 'evento:4'). Reproduce: 20 POST /versions over 10 threads, then GET /verify. Mitigation: per-case atomic head (CAS on last_hash) with retry, plus a unique index (case_id, seq)."
+}

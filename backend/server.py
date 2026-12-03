@@ -28,7 +28,7 @@ from fastapi.responses import StreamingResponse, Response
 from fastapi.concurrency import run_in_threadpool
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
-from pymongo import ASCENDING, DESCENDING, IndexModel
+from pymongo import ASCENDING, DESCENDING, IndexModel, ReturnDocument
 from pydantic import BaseModel, Field, EmailStr, field_validator
 
 ROOT_DIR = Path(__file__).parent
@@ -12001,6 +12001,240 @@ async def office_read_log(ctx=Depends(office_ctx)):
     return rows
 
 
+# ---------------------------------------------------------------- Etapa 2 (roteiro): acervo com caso como unidade e versão imutável
+ARTIFACT_TYPES = ("analise_cnis", "analise_ppp", "calculo", "conferencia_pagamento", "revisao", "documento")  # lista fechada
+MEMORY_REQUIRED = ("analise_cnis", "analise_ppp", "calculo", "conferencia_pagamento", "revisao")  # cálculo/análise sem memória é recusado
+
+
+def _canon(obj) -> str:
+    return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+_ACERVO_KEY = _hashlib.sha256(("acervo:" + os.environ["JWT_SECRET"]).encode()).digest()  # HMAC: quem só tem acesso ao banco não recalcula o código
+
+
+def _hmac(data: str) -> str:
+    import hmac as _hm
+    return _hm.new(_ACERVO_KEY, data.encode(), _hashlib.sha256).hexdigest()
+
+
+def _version_hash(v: dict) -> str:
+    """Código de integridade (HMAC-SHA256) sobre conteúdo + memória + versão normativa + autor + número + caso + tipo."""
+    return _hmac(_canon({k: v.get(k) for k in ("case_id", "artifact_type", "version", "content", "memory", "norm_version", "author_id")}))
+
+
+def _event_hash(e: dict) -> str:
+    return _hmac(_canon({k: e.get(k) for k in ("case_id", "seq", "kind", "ref", "author_id", "prev_hash", "at")}))
+
+
+async def _next_seq(key: str) -> int:
+    """Numeração por incremento atômico (atualização + retorno numa só operação); nunca por contagem de linhas."""
+    r = await db.counters.find_one_and_update({"_id": key}, {"$inc": {"n": 1}}, upsert=True, return_document=ReturnDocument.AFTER)
+    return r["n"]
+
+
+async def _case_event(case_id: str, office_id: str, kind: str, ref: str, author_id: str):
+    """Evento encadeado. A cabeça da cadeia (case_heads) só avança por troca atômica condicionada ao último seq lido;
+    com dois escritores ao mesmo tempo, quem perde a corrida relê a cabeça e tenta de novo."""
+    for _ in range(50):
+        head = await db.case_heads.find_one({"_id": case_id}) or {"seq": 0, "hash": None}
+        e = {"case_id": case_id, "office_id": office_id, "seq": head["seq"] + 1, "kind": kind, "ref": ref, "author_id": author_id,
+             "prev_hash": head["hash"], "at": now_utc().isoformat()}
+        e["hash"] = _event_hash(e)
+        if head["seq"] == 0:
+            try:
+                await db.case_heads.insert_one({"_id": case_id, "seq": 1, "hash": e["hash"]})
+            except Exception:
+                continue
+        else:
+            r = await db.case_heads.update_one({"_id": case_id, "seq": head["seq"]}, {"$set": {"seq": e["seq"], "hash": e["hash"]}})
+            if not r.modified_count:
+                await asyncio.sleep(0.005)
+                continue
+        await db.case_events.insert_one(e)
+        return
+    raise HTTPException(status_code=503, detail="concorrencia_tente_de_novo")
+
+
+class CaseIn(BaseModel):
+    title: str = Field(min_length=2, max_length=160)
+    client_id: Optional[str] = None
+
+
+class VersionIn(BaseModel):
+    artifact_type: str
+    content: dict
+    memory: Optional[dict] = None
+    norm_version: Optional[str] = None
+
+    @field_validator("artifact_type")
+    @classmethod
+    def _t(cls, v):
+        if v not in ARTIFACT_TYPES:
+            raise ValueError("tipo_invalido")
+        return v
+
+
+async def _case_of(case_id: str, ctx: dict) -> dict:
+    c = await db.office_cases.find_one({"case_id": case_id, "office_id": ctx["office_id"]}, {"_id": 0})
+    if not c:
+        raise HTTPException(status_code=404, detail="not_found")
+    return c
+
+
+@api.post("/office/cases")
+async def case_create(body: CaseIn, ctx=Depends(office_ctx)):
+    if body.client_id and not await db.office_clients.find_one({"client_id": body.client_id, "office_id": ctx["office_id"]}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="cliente_nao_encontrado")
+    cid = f"cs_{uuid.uuid4().hex[:12]}"
+    await db.office_cases.insert_one({"case_id": cid, "office_id": ctx["office_id"], "client_id": body.client_id, "title": body.title.strip(), "created_at": now_utc(), "created_by": ctx["user_id"]})
+    await _case_event(cid, ctx["office_id"], "caso.criado", cid, ctx["user_id"])
+    return {"case_id": cid}
+
+
+@api.get("/office/cases")
+async def case_list(ctx=Depends(office_ctx)):
+    rows = await db.office_cases.find({"office_id": ctx["office_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(300)
+    for r in rows:
+        r["created_at"] = _aware(r["created_at"]).isoformat()
+    counts = {x["_id"]: x["n"] async for x in db.artifact_versions.aggregate([{"$match": {"office_id": ctx["office_id"]}}, {"$group": {"_id": "$case_id", "n": {"$sum": 1}}}])}
+    for r in rows:
+        r["versions"] = counts.get(r["case_id"], 0)
+    return rows
+
+
+@api.post("/office/cases/{case_id}/versions")
+async def case_version_add(case_id: str, body: VersionIn, ctx=Depends(office_ctx)):
+    """Grava uma NOVA versão. Não existe rota de edição: versão gravada não muda."""
+    if ctx["role"] == "apoio":
+        raise HTTPException(status_code=403, detail="apoio_sem_conteudo")
+    await _case_of(case_id, ctx)
+    if body.artifact_type in MEMORY_REQUIRED and not body.memory:
+        raise HTTPException(status_code=422, detail="memoria_obrigatoria")
+    n = await _next_seq(f"v:{case_id}:{body.artifact_type}")
+    v = {"version_id": f"vr_{uuid.uuid4().hex[:12]}", "office_id": ctx["office_id"], "case_id": case_id, "artifact_type": body.artifact_type, "version": n,
+         "content": body.content, "memory": body.memory, "norm_version": body.norm_version, "author_id": ctx["user_id"], "created_at": now_utc()}
+    v["hash"] = _version_hash(v)
+    await db.artifact_versions.insert_one(dict(v))
+    await _case_event(case_id, ctx["office_id"], "versao.gravada", v["version_id"], ctx["user_id"])
+    return {"version_id": v["version_id"], "version": n, "hash": v["hash"]}
+
+
+@api.get("/office/cases/{case_id}")
+async def case_get(case_id: str, req: Request, ctx=Depends(office_ctx)):
+    c = await _case_of(case_id, ctx)
+    proj = {"_id": 0} if ctx["role"] in SENSITIVE_ROLES else {"_id": 0, "content": 0, "memory": 0}
+    vs = await db.artifact_versions.find({"case_id": case_id, "office_id": ctx["office_id"]}, proj).sort([("artifact_type", ASCENDING), ("version", ASCENDING)]).to_list(500)
+    evs = await db.case_events.find({"case_id": case_id}, {"_id": 0}).sort("seq", ASCENDING).to_list(1000)
+    if ctx["role"] in SENSITIVE_ROLES:
+        await _read_log(ctx, req, "office_case.versions", case_id)
+    c["created_at"] = _aware(c["created_at"]).isoformat()
+    for v in vs:
+        v["created_at"] = _aware(v["created_at"]).isoformat()
+    return {"case": c, "versions": vs, "events": evs}
+
+
+async def _case_integrity(case_id: str) -> dict:
+    bad, have, nums = [], set(), {}
+    async for v in db.artifact_versions.find({"case_id": case_id}, {"_id": 0}):
+        have.add(v["version_id"])
+        nums.setdefault(v["artifact_type"], []).append(v["version"])
+        if _version_hash(v) != v.get("hash"):
+            bad.append(f"versao:{v['artifact_type']}:{v['version']}")
+    for t, ns in nums.items():  # numeração sem buracos (versão apagada)
+        if sorted(ns) != list(range(1, len(ns) + 1)):
+            bad.append(f"numeracao:{t}")
+    prev, seq, ref_versions = None, 0, set()
+    async for e in db.case_events.find({"case_id": case_id}, {"_id": 0}).sort("seq", ASCENDING):
+        seq += 1
+        if e["seq"] != seq or e.get("prev_hash") != prev or _event_hash(e) != e.get("hash"):
+            bad.append(f"evento:{e['seq']}")
+        if e["kind"] == "versao.gravada":
+            ref_versions.add(e["ref"])
+        prev = e.get("hash")
+    head = await db.case_heads.find_one({"_id": case_id}) or {}
+    if head.get("hash") != prev:
+        bad.append("evento:ultimo_removido")
+    for vid in ref_versions - have:
+        bad.append(f"versao_apagada:{vid}")
+    for vid in have - ref_versions:
+        bad.append(f"versao_sem_evento:{vid}")
+    return {"ok": not bad, "falhas": bad}
+
+
+@api.get("/office/cases/{case_id}/verify")
+async def case_verify(case_id: str, ctx=Depends(office_ctx)):
+    """Integridade: reprova a versão adulterada (conteúdo ou memória) e a cadeia de eventos quebrada."""
+    await _case_of(case_id, ctx)
+    return await _case_integrity(case_id)
+
+
+@api.get("/office/cases/{case_id}/export")
+async def case_export(case_id: str, ctx=Depends(office_ctx)):
+    """Exportação com manifesto: hash de cada versão e hash do conjunto. Recusa exportar caso com integridade quebrada."""
+    if ctx["role"] not in SENSITIVE_ROLES:
+        raise HTTPException(status_code=403, detail="sem_permissao")
+    await _case_of(case_id, ctx)
+    chk = await _case_integrity(case_id)
+    if not chk["ok"]:
+        raise HTTPException(status_code=409, detail={"integridade": chk["falhas"]})
+    vs = await db.artifact_versions.find({"case_id": case_id}, {"_id": 0}).sort([("artifact_type", ASCENDING), ("version", ASCENDING)]).to_list(500)
+    files = [{"nome": f"{v['artifact_type']}_v{v['version']}.json", "sha256": v["hash"]} for v in vs]
+    manifest = {"case_id": case_id, "arquivos": files, "sha256_conjunto": _hashlib.sha256(_canon(files).encode()).hexdigest()}
+    for v in vs:
+        v["created_at"] = _aware(v["created_at"]).isoformat()
+    return {"manifesto": manifest, "versoes": vs}
+
+
+class ManifestIn(BaseModel):
+    manifesto: dict
+    versoes: list
+
+
+@api.post("/office/manifest/check")
+async def manifest_check(body: ManifestIn, ctx=Depends(office_ctx)):
+    """Conferência de manifesto: hash de cada versão e do conjunto precisam bater."""
+    files = [{"nome": f"{v['artifact_type']}_v{v['version']}.json", "sha256": _version_hash(v)} for v in body.versoes]
+    ok = files == body.manifesto.get("arquivos") and _hashlib.sha256(_canon(files).encode()).hexdigest() == body.manifesto.get("sha256_conjunto")
+    cid = body.manifesto.get("case_id")
+    if ok and cid and await db.office_cases.find_one({"case_id": cid, "office_id": ctx["office_id"]}, {"_id": 1}):  # caso deste escritório: confere com o que está gravado
+        stored = {v["version_id"]: v["hash"] async for v in db.artifact_versions.find({"case_id": cid}, {"_id": 0, "version_id": 1, "hash": 1})}
+        ok = all(stored.get(v.get("version_id")) == _version_hash(v) for v in body.versoes)
+    return {"ok": ok}
+
+
+# ---------------------------------------------------------------- Etapa 3 (roteiro): quatro protocolos separados
+import protocolos as _proto  # noqa: E402
+
+
+@api.get("/protocolos")
+async def proto_list(user=Depends(get_user)):
+    """Cada protocolo com o próprio total (calculado). Não há total geral."""
+    c = _proto._carga()
+    return {"versao": c["versao"], "provisorio": c["provisorio"], "aviso": c["aviso"],
+            "protocolos": [{"id": p, "nome": c["protocolos"][p]["nome"], "total": _proto.total(p), "por_documento": _proto.total_por_documento(p)} for p in _proto.protocolos()]}
+
+
+@api.get("/protocolos/{protocolo}")
+async def proto_get(protocolo: str, user=Depends(get_user)):
+    try:
+        return {"id": protocolo, "total": _proto.total(protocolo), "blocos": _proto.por_bloco(protocolo), "pontos": _proto._pontos(protocolo)}
+    except KeyError:
+        raise HTTPException(status_code=404, detail="protocolo_inexistente")
+
+
+class ProtoEvalIn(BaseModel):
+    estados: dict
+
+
+@api.post("/protocolos/{protocolo}/avaliar")
+async def proto_eval(protocolo: str, body: ProtoEvalIn, user=Depends(get_user)):
+    try:
+        return _proto.avaliar(protocolo, body.estados)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="protocolo_inexistente")
+
+
 app.include_router(api)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 from starlette.middleware.gzip import GZipMiddleware  # noqa: E402
@@ -12062,6 +12296,9 @@ INDEXES: dict[str, list[IndexModel]] = {
                        IndexModel([("invite_token", ASCENDING)], name="invite_token", sparse=True)],
     "office_clients": [IndexModel([("office_id", ASCENDING), ("created_at", DESCENDING)], name="office_date"), IndexModel([("client_id", ASCENDING)], name="client_id", unique=True)],
     "read_log": [IndexModel([("office_id", ASCENDING), ("at", DESCENDING)], name="office_at")],
+    "artifact_versions": [IndexModel([("case_id", ASCENDING), ("artifact_type", ASCENDING), ("version", ASCENDING)], name="case_type_version", unique=True)],
+    "case_events": [IndexModel([("case_id", ASCENDING), ("seq", ASCENDING)], name="case_seq", unique=True)],
+    "office_cases": [IndexModel([("office_id", ASCENDING), ("created_at", DESCENDING)], name="office_date")],
     "ai_reports": [IndexModel([("created_at", DESCENDING)], name="date")],
     "audit_log": [IndexModel([("created_at", DESCENDING)], name="date")],
     # Desempenho: consultas que rodam a cada poucos segundos (chats) ou em toda tela do painel

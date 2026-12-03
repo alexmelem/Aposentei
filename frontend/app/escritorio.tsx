@@ -29,6 +29,10 @@ export default function Escritorio() {
   const [busy, setBusy] = useState(false);
   const [cur, setCur] = useState<string | null>(null);
   const [lastCode, setLastCode] = useState<string | null>(null);
+  const [cases, setCases] = useState<any[]>([]);
+  const [caseTitle, setCaseTitle] = useState("");
+  const [proto, setProto] = useState<any>(null);
+  const [check, setCheck] = useState<Record<string, boolean>>({});
   const oh = (id: string | null) => (id ? { headers: { "X-Office-Id": id } } : {});
 
   const load = useCallback(async () => {
@@ -36,7 +40,10 @@ export default function Escritorio() {
       const m = await api<any[]>("/offices/mine"); setMine(m);
       const id = m.find((o) => o.office_id === cur)?.office_id || m[0]?.office_id || null;
       setCur(id);
-      if (id) { setD(await api<any>("/office/members", oh(id))); setClients(await api<any[]>("/office/clients", oh(id))); } else { setD(null); setClients([]); }
+      if (id) {
+        setD(await api<any>("/office/members", oh(id))); setClients(await api<any[]>("/office/clients", oh(id)));
+        setCases(await api<any[]>("/office/cases", oh(id))); api<any>("/protocolos").then(setProto).catch(() => {});
+      } else { setD(null); setClients([]); setCases([]); }
     } catch { setMine([]); }
   }, [cur]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -108,6 +115,29 @@ export default function Escritorio() {
             <PrimaryButton testID="office-client-add" title="Adicionar cliente" variant="outline" loading={busy} disabled={cli.name.trim().length < 2}
               onPress={() => run(() => api("/office/clients", { method: "POST", body: JSON.stringify(cli), ...oh(cur) }), "Cliente adicionado.", () => setCli({ name: "", contact: "" }))} />
           </View>
+          <View style={styles.card} testID="office-cases">
+            <Text style={styles.h}>Casos (acervo com versões)</Text>
+            <Text style={styles.small}>Cada análise vira uma versão nova, que não pode ser editada, com código de integridade e histórico.</Text>
+            {cases.map((c) => (
+              <View key={c.case_id} style={styles.member}>
+                <Text style={styles.t}>{c.title} · {c.versions} versão(ões)</Text>
+                <PrimaryButton testID={`office-verify-${c.case_id}`} title={check[c.case_id] === undefined ? "Verificar integridade" : check[c.case_id] ? "Íntegro ✓" : "Adulterado ✗"}
+                  variant={check[c.case_id] === false ? "danger" : "outline"}
+                  onPress={() => api<any>(`/office/cases/${c.case_id}/verify`, oh(cur)).then((r) => setCheck((k) => ({ ...k, [c.case_id]: r.ok })))
+                    .catch(() => setMsg({ ok: false, t: "Não foi possível verificar agora. Tente de novo." }))} />
+              </View>
+            ))}
+            <TextInput testID="office-case-title" style={styles.input} value={caseTitle} onChangeText={setCaseTitle} placeholder="Título do caso" placeholderTextColor={colors.muted} />
+            <PrimaryButton testID="office-case-add" title="Abrir caso" variant="outline" loading={busy} disabled={caseTitle.trim().length < 2}
+              onPress={() => run(() => api("/office/cases", { method: "POST", body: JSON.stringify({ title: caseTitle }), ...oh(cur) }), "Caso aberto.", () => setCaseTitle(""))} />
+          </View>
+          {proto ? (
+            <View style={styles.card} testID="office-protocols">
+              <Text style={styles.h}>Protocolos de pontos</Text>
+              {proto.protocolos.map((p: any) => <Text key={p.id} style={styles.t} testID={`proto-${p.id}`}>{p.nome}: {p.total} pontos</Text>)}
+              {proto.provisorio ? <Text style={styles.small}>Enunciados provisórios: aguardam a base curada.</Text> : null}
+            </View>
+          ) : null}
         </>) : null}
       </ScrollView>
     </View>

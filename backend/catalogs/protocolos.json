@@ -1,0 +1,1548 @@
+{
+ "versao": "2026-12-provisorio",
+ "provisorio": true,
+ "aviso": "Estrutura de carga. Os enunciados dos pontos são provisórios e aguardam a base curada; nenhum valor foi inventado.",
+ "protocolos": {
+  "documental": {
+   "nome": "Protocolo documental (CNIS + PPP)",
+   "pontos": [
+    {
+     "codigo": "CN-01",
+     "documento": "CNIS",
+     "bloco": "Identificação do filiado",
+     "enunciado": "[PROVISÓRIO] Identificação do filiado — ponto 1",
+     "amostravel": true,
+     "impedimento": "documento",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-02",
+     "documento": "CNIS",
+     "bloco": "Identificação do filiado",
+     "enunciado": "[PROVISÓRIO] Identificação do filiado — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-03",
+     "documento": "CNIS",
+     "bloco": "Identificação do filiado",
+     "enunciado": "[PROVISÓRIO] Identificação do filiado — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-04",
+     "documento": "CNIS",
+     "bloco": "Identificação do filiado",
+     "enunciado": "[PROVISÓRIO] Identificação do filiado — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-05",
+     "documento": "CNIS",
+     "bloco": "Identificação do filiado",
+     "enunciado": "[PROVISÓRIO] Identificação do filiado — ponto 5",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-06",
+     "documento": "CNIS",
+     "bloco": "Identificação do filiado",
+     "enunciado": "[PROVISÓRIO] Identificação do filiado — ponto 6",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-07",
+     "documento": "CNIS",
+     "bloco": "Vínculos e relações previdenciárias",
+     "enunciado": "[PROVISÓRIO] Vínculos e relações previdenciárias — ponto 1",
+     "amostravel": true,
+     "impedimento": "bloco",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-08",
+     "documento": "CNIS",
+     "bloco": "Vínculos e relações previdenciárias",
+     "enunciado": "[PROVISÓRIO] Vínculos e relações previdenciárias — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-09",
+     "documento": "CNIS",
+     "bloco": "Vínculos e relações previdenciárias",
+     "enunciado": "[PROVISÓRIO] Vínculos e relações previdenciárias — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-10",
+     "documento": "CNIS",
+     "bloco": "Vínculos e relações previdenciárias",
+     "enunciado": "[PROVISÓRIO] Vínculos e relações previdenciárias — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-11",
+     "documento": "CNIS",
+     "bloco": "Vínculos e relações previdenciárias",
+     "enunciado": "[PROVISÓRIO] Vínculos e relações previdenciárias — ponto 5",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-12",
+     "documento": "CNIS",
+     "bloco": "Vínculos e relações previdenciárias",
+     "enunciado": "[PROVISÓRIO] Vínculos e relações previdenciárias — ponto 6",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-13",
+     "documento": "CNIS",
+     "bloco": "Vínculos e relações previdenciárias",
+     "enunciado": "[PROVISÓRIO] Vínculos e relações previdenciárias — ponto 7",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-14",
+     "documento": "CNIS",
+     "bloco": "Vínculos e relações previdenciárias",
+     "enunciado": "[PROVISÓRIO] Vínculos e relações previdenciárias — ponto 8",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-15",
+     "documento": "CNIS",
+     "bloco": "Vínculos e relações previdenciárias",
+     "enunciado": "[PROVISÓRIO] Vínculos e relações previdenciárias — ponto 9",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-16",
+     "documento": "CNIS",
+     "bloco": "Vínculos e relações previdenciárias",
+     "enunciado": "[PROVISÓRIO] Vínculos e relações previdenciárias — ponto 10",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-17",
+     "documento": "CNIS",
+     "bloco": "Vínculos e relações previdenciárias",
+     "enunciado": "[PROVISÓRIO] Vínculos e relações previdenciárias — ponto 11",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-18",
+     "documento": "CNIS",
+     "bloco": "Vínculos e relações previdenciárias",
+     "enunciado": "[PROVISÓRIO] Vínculos e relações previdenciárias — ponto 12",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-19",
+     "documento": "CNIS",
+     "bloco": "Remunerações",
+     "enunciado": "[PROVISÓRIO] Remunerações — ponto 1",
+     "amostravel": true,
+     "impedimento": "bloco",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-20",
+     "documento": "CNIS",
+     "bloco": "Remunerações",
+     "enunciado": "[PROVISÓRIO] Remunerações — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-21",
+     "documento": "CNIS",
+     "bloco": "Remunerações",
+     "enunciado": "[PROVISÓRIO] Remunerações — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-22",
+     "documento": "CNIS",
+     "bloco": "Remunerações",
+     "enunciado": "[PROVISÓRIO] Remunerações — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-23",
+     "documento": "CNIS",
+     "bloco": "Remunerações",
+     "enunciado": "[PROVISÓRIO] Remunerações — ponto 5",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-24",
+     "documento": "CNIS",
+     "bloco": "Remunerações",
+     "enunciado": "[PROVISÓRIO] Remunerações — ponto 6",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-25",
+     "documento": "CNIS",
+     "bloco": "Remunerações",
+     "enunciado": "[PROVISÓRIO] Remunerações — ponto 7",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-26",
+     "documento": "CNIS",
+     "bloco": "Remunerações",
+     "enunciado": "[PROVISÓRIO] Remunerações — ponto 8",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-27",
+     "documento": "CNIS",
+     "bloco": "Remunerações",
+     "enunciado": "[PROVISÓRIO] Remunerações — ponto 9",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-28",
+     "documento": "CNIS",
+     "bloco": "Remunerações",
+     "enunciado": "[PROVISÓRIO] Remunerações — ponto 10",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-29",
+     "documento": "CNIS",
+     "bloco": "Remunerações",
+     "enunciado": "[PROVISÓRIO] Remunerações — ponto 11",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-30",
+     "documento": "CNIS",
+     "bloco": "Remunerações",
+     "enunciado": "[PROVISÓRIO] Remunerações — ponto 12",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-31",
+     "documento": "CNIS",
+     "bloco": "Contribuições e recolhimentos",
+     "enunciado": "[PROVISÓRIO] Contribuições e recolhimentos — ponto 1",
+     "amostravel": true,
+     "impedimento": "bloco",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-32",
+     "documento": "CNIS",
+     "bloco": "Contribuições e recolhimentos",
+     "enunciado": "[PROVISÓRIO] Contribuições e recolhimentos — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-33",
+     "documento": "CNIS",
+     "bloco": "Contribuições e recolhimentos",
+     "enunciado": "[PROVISÓRIO] Contribuições e recolhimentos — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-34",
+     "documento": "CNIS",
+     "bloco": "Contribuições e recolhimentos",
+     "enunciado": "[PROVISÓRIO] Contribuições e recolhimentos — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-35",
+     "documento": "CNIS",
+     "bloco": "Contribuições e recolhimentos",
+     "enunciado": "[PROVISÓRIO] Contribuições e recolhimentos — ponto 5",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-36",
+     "documento": "CNIS",
+     "bloco": "Contribuições e recolhimentos",
+     "enunciado": "[PROVISÓRIO] Contribuições e recolhimentos — ponto 6",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-37",
+     "documento": "CNIS",
+     "bloco": "Contribuições e recolhimentos",
+     "enunciado": "[PROVISÓRIO] Contribuições e recolhimentos — ponto 7",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-38",
+     "documento": "CNIS",
+     "bloco": "Contribuições e recolhimentos",
+     "enunciado": "[PROVISÓRIO] Contribuições e recolhimentos — ponto 8",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-39",
+     "documento": "CNIS",
+     "bloco": "Contribuições e recolhimentos",
+     "enunciado": "[PROVISÓRIO] Contribuições e recolhimentos — ponto 9",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-40",
+     "documento": "CNIS",
+     "bloco": "Contribuições e recolhimentos",
+     "enunciado": "[PROVISÓRIO] Contribuições e recolhimentos — ponto 10",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-41",
+     "documento": "CNIS",
+     "bloco": "Indicadores e pendências",
+     "enunciado": "[PROVISÓRIO] Indicadores e pendências — ponto 1",
+     "amostravel": true,
+     "impedimento": "bloco",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-42",
+     "documento": "CNIS",
+     "bloco": "Indicadores e pendências",
+     "enunciado": "[PROVISÓRIO] Indicadores e pendências — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-43",
+     "documento": "CNIS",
+     "bloco": "Indicadores e pendências",
+     "enunciado": "[PROVISÓRIO] Indicadores e pendências — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-44",
+     "documento": "CNIS",
+     "bloco": "Indicadores e pendências",
+     "enunciado": "[PROVISÓRIO] Indicadores e pendências — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-45",
+     "documento": "CNIS",
+     "bloco": "Indicadores e pendências",
+     "enunciado": "[PROVISÓRIO] Indicadores e pendências — ponto 5",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-46",
+     "documento": "CNIS",
+     "bloco": "Indicadores e pendências",
+     "enunciado": "[PROVISÓRIO] Indicadores e pendências — ponto 6",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-47",
+     "documento": "CNIS",
+     "bloco": "Indicadores e pendências",
+     "enunciado": "[PROVISÓRIO] Indicadores e pendências — ponto 7",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "CN-48",
+     "documento": "CNIS",
+     "bloco": "Indicadores e pendências",
+     "enunciado": "[PROVISÓRIO] Indicadores e pendências — ponto 8",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-01",
+     "documento": "PPP_FORMAL",
+     "bloco": "Empresa e estabelecimento",
+     "enunciado": "[PROVISÓRIO] Empresa e estabelecimento — ponto 1",
+     "amostravel": true,
+     "impedimento": "documento",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-02",
+     "documento": "PPP_FORMAL",
+     "bloco": "Empresa e estabelecimento",
+     "enunciado": "[PROVISÓRIO] Empresa e estabelecimento — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-03",
+     "documento": "PPP_FORMAL",
+     "bloco": "Empresa e estabelecimento",
+     "enunciado": "[PROVISÓRIO] Empresa e estabelecimento — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-04",
+     "documento": "PPP_FORMAL",
+     "bloco": "Empresa e estabelecimento",
+     "enunciado": "[PROVISÓRIO] Empresa e estabelecimento — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-05",
+     "documento": "PPP_FORMAL",
+     "bloco": "Empresa e estabelecimento",
+     "enunciado": "[PROVISÓRIO] Empresa e estabelecimento — ponto 5",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-06",
+     "documento": "PPP_FORMAL",
+     "bloco": "Empresa e estabelecimento",
+     "enunciado": "[PROVISÓRIO] Empresa e estabelecimento — ponto 6",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-07",
+     "documento": "PPP_FORMAL",
+     "bloco": "Empresa e estabelecimento",
+     "enunciado": "[PROVISÓRIO] Empresa e estabelecimento — ponto 7",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-08",
+     "documento": "PPP_FORMAL",
+     "bloco": "Empresa e estabelecimento",
+     "enunciado": "[PROVISÓRIO] Empresa e estabelecimento — ponto 8",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-09",
+     "documento": "PPP_FORMAL",
+     "bloco": "Dados do trabalhador",
+     "enunciado": "[PROVISÓRIO] Dados do trabalhador — ponto 1",
+     "amostravel": true,
+     "impedimento": "bloco",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-10",
+     "documento": "PPP_FORMAL",
+     "bloco": "Dados do trabalhador",
+     "enunciado": "[PROVISÓRIO] Dados do trabalhador — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-11",
+     "documento": "PPP_FORMAL",
+     "bloco": "Dados do trabalhador",
+     "enunciado": "[PROVISÓRIO] Dados do trabalhador — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-12",
+     "documento": "PPP_FORMAL",
+     "bloco": "Dados do trabalhador",
+     "enunciado": "[PROVISÓRIO] Dados do trabalhador — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-13",
+     "documento": "PPP_FORMAL",
+     "bloco": "Dados do trabalhador",
+     "enunciado": "[PROVISÓRIO] Dados do trabalhador — ponto 5",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-14",
+     "documento": "PPP_FORMAL",
+     "bloco": "Dados do trabalhador",
+     "enunciado": "[PROVISÓRIO] Dados do trabalhador — ponto 6",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-15",
+     "documento": "PPP_FORMAL",
+     "bloco": "Responsáveis técnicos e assinatura",
+     "enunciado": "[PROVISÓRIO] Responsáveis técnicos e assinatura — ponto 1",
+     "amostravel": true,
+     "impedimento": "bloco",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-16",
+     "documento": "PPP_FORMAL",
+     "bloco": "Responsáveis técnicos e assinatura",
+     "enunciado": "[PROVISÓRIO] Responsáveis técnicos e assinatura — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-17",
+     "documento": "PPP_FORMAL",
+     "bloco": "Responsáveis técnicos e assinatura",
+     "enunciado": "[PROVISÓRIO] Responsáveis técnicos e assinatura — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-18",
+     "documento": "PPP_FORMAL",
+     "bloco": "Responsáveis técnicos e assinatura",
+     "enunciado": "[PROVISÓRIO] Responsáveis técnicos e assinatura — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-19",
+     "documento": "PPP_FORMAL",
+     "bloco": "Responsáveis técnicos e assinatura",
+     "enunciado": "[PROVISÓRIO] Responsáveis técnicos e assinatura — ponto 5",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-20",
+     "documento": "PPP_FORMAL",
+     "bloco": "Responsáveis técnicos e assinatura",
+     "enunciado": "[PROVISÓRIO] Responsáveis técnicos e assinatura — ponto 6",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-21",
+     "documento": "PPP_FORMAL",
+     "bloco": "Responsáveis técnicos e assinatura",
+     "enunciado": "[PROVISÓRIO] Responsáveis técnicos e assinatura — ponto 7",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-22",
+     "documento": "PPP_FORMAL",
+     "bloco": "Responsáveis técnicos e assinatura",
+     "enunciado": "[PROVISÓRIO] Responsáveis técnicos e assinatura — ponto 8",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-23",
+     "documento": "PPP_FORMAL",
+     "bloco": "Datas, emissão e integridade",
+     "enunciado": "[PROVISÓRIO] Datas, emissão e integridade — ponto 1",
+     "amostravel": true,
+     "impedimento": "bloco",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-24",
+     "documento": "PPP_FORMAL",
+     "bloco": "Datas, emissão e integridade",
+     "enunciado": "[PROVISÓRIO] Datas, emissão e integridade — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-25",
+     "documento": "PPP_FORMAL",
+     "bloco": "Datas, emissão e integridade",
+     "enunciado": "[PROVISÓRIO] Datas, emissão e integridade — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-26",
+     "documento": "PPP_FORMAL",
+     "bloco": "Datas, emissão e integridade",
+     "enunciado": "[PROVISÓRIO] Datas, emissão e integridade — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-27",
+     "documento": "PPP_FORMAL",
+     "bloco": "Datas, emissão e integridade",
+     "enunciado": "[PROVISÓRIO] Datas, emissão e integridade — ponto 5",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-28",
+     "documento": "PPP_FORMAL",
+     "bloco": "Datas, emissão e integridade",
+     "enunciado": "[PROVISÓRIO] Datas, emissão e integridade — ponto 6",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-29",
+     "documento": "PPP_FORMAL",
+     "bloco": "Datas, emissão e integridade",
+     "enunciado": "[PROVISÓRIO] Datas, emissão e integridade — ponto 7",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PF-30",
+     "documento": "PPP_FORMAL",
+     "bloco": "Datas, emissão e integridade",
+     "enunciado": "[PROVISÓRIO] Datas, emissão e integridade — ponto 8",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-01",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Lotação, setor e função",
+     "enunciado": "[PROVISÓRIO] Lotação, setor e função — ponto 1",
+     "amostravel": true,
+     "impedimento": "documento",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-02",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Lotação, setor e função",
+     "enunciado": "[PROVISÓRIO] Lotação, setor e função — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-03",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Lotação, setor e função",
+     "enunciado": "[PROVISÓRIO] Lotação, setor e função — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-04",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Lotação, setor e função",
+     "enunciado": "[PROVISÓRIO] Lotação, setor e função — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-05",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Lotação, setor e função",
+     "enunciado": "[PROVISÓRIO] Lotação, setor e função — ponto 5",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-06",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Lotação, setor e função",
+     "enunciado": "[PROVISÓRIO] Lotação, setor e função — ponto 6",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-07",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Lotação, setor e função",
+     "enunciado": "[PROVISÓRIO] Lotação, setor e função — ponto 7",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-08",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Exposição a fatores de risco",
+     "enunciado": "[PROVISÓRIO] Exposição a fatores de risco — ponto 1",
+     "amostravel": true,
+     "impedimento": "bloco",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-09",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Exposição a fatores de risco",
+     "enunciado": "[PROVISÓRIO] Exposição a fatores de risco — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-10",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Exposição a fatores de risco",
+     "enunciado": "[PROVISÓRIO] Exposição a fatores de risco — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-11",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Exposição a fatores de risco",
+     "enunciado": "[PROVISÓRIO] Exposição a fatores de risco — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-12",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Exposição a fatores de risco",
+     "enunciado": "[PROVISÓRIO] Exposição a fatores de risco — ponto 5",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-13",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Exposição a fatores de risco",
+     "enunciado": "[PROVISÓRIO] Exposição a fatores de risco — ponto 6",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-14",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Exposição a fatores de risco",
+     "enunciado": "[PROVISÓRIO] Exposição a fatores de risco — ponto 7",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-15",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Exposição a fatores de risco",
+     "enunciado": "[PROVISÓRIO] Exposição a fatores de risco — ponto 8",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-16",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Exposição a fatores de risco",
+     "enunciado": "[PROVISÓRIO] Exposição a fatores de risco — ponto 9",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-17",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "EPC e EPI",
+     "enunciado": "[PROVISÓRIO] EPC e EPI — ponto 1",
+     "amostravel": true,
+     "impedimento": "bloco",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-18",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "EPC e EPI",
+     "enunciado": "[PROVISÓRIO] EPC e EPI — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-19",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "EPC e EPI",
+     "enunciado": "[PROVISÓRIO] EPC e EPI — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-20",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "EPC e EPI",
+     "enunciado": "[PROVISÓRIO] EPC e EPI — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-21",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "EPC e EPI",
+     "enunciado": "[PROVISÓRIO] EPC e EPI — ponto 5",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-22",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "EPC e EPI",
+     "enunciado": "[PROVISÓRIO] EPC e EPI — ponto 6",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-23",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Monitoração biológica",
+     "enunciado": "[PROVISÓRIO] Monitoração biológica — ponto 1",
+     "amostravel": true,
+     "impedimento": "bloco",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-24",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Monitoração biológica",
+     "enunciado": "[PROVISÓRIO] Monitoração biológica — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-25",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Monitoração biológica",
+     "enunciado": "[PROVISÓRIO] Monitoração biológica — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-26",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Monitoração biológica",
+     "enunciado": "[PROVISÓRIO] Monitoração biológica — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-27",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Monitoração biológica",
+     "enunciado": "[PROVISÓRIO] Monitoração biológica — ponto 5",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PP-28",
+     "documento": "PPP_CONTEUDO",
+     "bloco": "Monitoração biológica",
+     "enunciado": "[PROVISÓRIO] Monitoração biológica — ponto 6",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    }
+   ]
+  },
+  "pagamento": {
+   "nome": "Protocolo de pagamento",
+   "pontos": [
+    {
+     "codigo": "PG-01",
+     "documento": "PAGAMENTO",
+     "bloco": "Benefício e identificação",
+     "enunciado": "[PROVISÓRIO] Benefício e identificação — ponto 1",
+     "amostravel": true,
+     "impedimento": "documento",
+     "provisorio": true
+    },
+    {
+     "codigo": "PG-02",
+     "documento": "PAGAMENTO",
+     "bloco": "Benefício e identificação",
+     "enunciado": "[PROVISÓRIO] Benefício e identificação — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PG-03",
+     "documento": "PAGAMENTO",
+     "bloco": "Benefício e identificação",
+     "enunciado": "[PROVISÓRIO] Benefício e identificação — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PG-04",
+     "documento": "PAGAMENTO",
+     "bloco": "Benefício e identificação",
+     "enunciado": "[PROVISÓRIO] Benefício e identificação — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PG-05",
+     "documento": "PAGAMENTO",
+     "bloco": "Benefício e identificação",
+     "enunciado": "[PROVISÓRIO] Benefício e identificação — ponto 5",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PG-06",
+     "documento": "PAGAMENTO",
+     "bloco": "Competências",
+     "enunciado": "[PROVISÓRIO] Competências — ponto 1",
+     "amostravel": true,
+     "impedimento": "bloco",
+     "provisorio": true
+    },
+    {
+     "codigo": "PG-07",
+     "documento": "PAGAMENTO",
+     "bloco": "Competências",
+     "enunciado": "[PROVISÓRIO] Competências — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PG-08",
+     "documento": "PAGAMENTO",
+     "bloco": "Competências",
+     "enunciado": "[PROVISÓRIO] Competências — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PG-09",
+     "documento": "PAGAMENTO",
+     "bloco": "Competências",
+     "enunciado": "[PROVISÓRIO] Competências — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PG-10",
+     "documento": "PAGAMENTO",
+     "bloco": "Competências",
+     "enunciado": "[PROVISÓRIO] Competências — ponto 5",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PG-11",
+     "documento": "PAGAMENTO",
+     "bloco": "Competências",
+     "enunciado": "[PROVISÓRIO] Competências — ponto 6",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PG-12",
+     "documento": "PAGAMENTO",
+     "bloco": "Competências",
+     "enunciado": "[PROVISÓRIO] Competências — ponto 7",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PG-13",
+     "documento": "PAGAMENTO",
+     "bloco": "Créditos",
+     "enunciado": "[PROVISÓRIO] Créditos — ponto 1",
+     "amostravel": true,
+     "impedimento": "bloco",
+     "provisorio": true
+    },
+    {
+     "codigo": "PG-14",
+     "documento": "PAGAMENTO",
+     "bloco": "Créditos",
+     "enunciado": "[PROVISÓRIO] Créditos — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PG-15",
+     "documento": "PAGAMENTO",
+     "bloco": "Créditos",
+     "enunciado": "[PROVISÓRIO] Créditos — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PG-16",
+     "documento": "PAGAMENTO",
+     "bloco": "Créditos",
+     "enunciado": "[PROVISÓRIO] Créditos — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PG-17",
+     "documento": "PAGAMENTO",
+     "bloco": "Créditos",
+     "enunciado": "[PROVISÓRIO] Créditos — ponto 5",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PG-18",
+     "documento": "PAGAMENTO",
+     "bloco": "Descontos declarados",
+     "enunciado": "[PROVISÓRIO] Descontos declarados — ponto 1",
+     "amostravel": true,
+     "impedimento": "bloco",
+     "provisorio": true
+    },
+    {
+     "codigo": "PG-19",
+     "documento": "PAGAMENTO",
+     "bloco": "Descontos declarados",
+     "enunciado": "[PROVISÓRIO] Descontos declarados — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PG-20",
+     "documento": "PAGAMENTO",
+     "bloco": "Descontos declarados",
+     "enunciado": "[PROVISÓRIO] Descontos declarados — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "PG-21",
+     "documento": "PAGAMENTO",
+     "bloco": "Descontos declarados",
+     "enunciado": "[PROVISÓRIO] Descontos declarados — ponto 4",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    }
+   ]
+  },
+  "exposicao": {
+   "nome": "Protocolo de exposição ocupacional",
+   "pontos": [
+    {
+     "codigo": "EX-01",
+     "documento": "EXPOSICAO",
+     "bloco": "Função e setor",
+     "enunciado": "[PROVISÓRIO] Função e setor — ponto 1",
+     "amostravel": true,
+     "impedimento": "documento",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-02",
+     "documento": "EXPOSICAO",
+     "bloco": "Função e setor",
+     "enunciado": "[PROVISÓRIO] Função e setor — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-03",
+     "documento": "EXPOSICAO",
+     "bloco": "Função e setor",
+     "enunciado": "[PROVISÓRIO] Função e setor — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-04",
+     "documento": "EXPOSICAO",
+     "bloco": "Função e setor",
+     "enunciado": "[PROVISÓRIO] Função e setor — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-05",
+     "documento": "EXPOSICAO",
+     "bloco": "Função e setor",
+     "enunciado": "[PROVISÓRIO] Função e setor — ponto 5",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-06",
+     "documento": "EXPOSICAO",
+     "bloco": "Função e setor",
+     "enunciado": "[PROVISÓRIO] Função e setor — ponto 6",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-07",
+     "documento": "EXPOSICAO",
+     "bloco": "Agentes",
+     "enunciado": "[PROVISÓRIO] Agentes — ponto 1",
+     "amostravel": true,
+     "impedimento": "bloco",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-08",
+     "documento": "EXPOSICAO",
+     "bloco": "Agentes",
+     "enunciado": "[PROVISÓRIO] Agentes — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-09",
+     "documento": "EXPOSICAO",
+     "bloco": "Agentes",
+     "enunciado": "[PROVISÓRIO] Agentes — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-10",
+     "documento": "EXPOSICAO",
+     "bloco": "Agentes",
+     "enunciado": "[PROVISÓRIO] Agentes — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-11",
+     "documento": "EXPOSICAO",
+     "bloco": "Agentes",
+     "enunciado": "[PROVISÓRIO] Agentes — ponto 5",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-12",
+     "documento": "EXPOSICAO",
+     "bloco": "Agentes",
+     "enunciado": "[PROVISÓRIO] Agentes — ponto 6",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-13",
+     "documento": "EXPOSICAO",
+     "bloco": "Agentes",
+     "enunciado": "[PROVISÓRIO] Agentes — ponto 7",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-14",
+     "documento": "EXPOSICAO",
+     "bloco": "Agentes",
+     "enunciado": "[PROVISÓRIO] Agentes — ponto 8",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-15",
+     "documento": "EXPOSICAO",
+     "bloco": "Medidas de controle",
+     "enunciado": "[PROVISÓRIO] Medidas de controle — ponto 1",
+     "amostravel": true,
+     "impedimento": "bloco",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-16",
+     "documento": "EXPOSICAO",
+     "bloco": "Medidas de controle",
+     "enunciado": "[PROVISÓRIO] Medidas de controle — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-17",
+     "documento": "EXPOSICAO",
+     "bloco": "Medidas de controle",
+     "enunciado": "[PROVISÓRIO] Medidas de controle — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-18",
+     "documento": "EXPOSICAO",
+     "bloco": "Medidas de controle",
+     "enunciado": "[PROVISÓRIO] Medidas de controle — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-19",
+     "documento": "EXPOSICAO",
+     "bloco": "Medidas de controle",
+     "enunciado": "[PROVISÓRIO] Medidas de controle — ponto 5",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-20",
+     "documento": "EXPOSICAO",
+     "bloco": "Medidas de controle",
+     "enunciado": "[PROVISÓRIO] Medidas de controle — ponto 6",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-21",
+     "documento": "EXPOSICAO",
+     "bloco": "Documentação",
+     "enunciado": "[PROVISÓRIO] Documentação — ponto 1",
+     "amostravel": true,
+     "impedimento": "bloco",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-22",
+     "documento": "EXPOSICAO",
+     "bloco": "Documentação",
+     "enunciado": "[PROVISÓRIO] Documentação — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-23",
+     "documento": "EXPOSICAO",
+     "bloco": "Documentação",
+     "enunciado": "[PROVISÓRIO] Documentação — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "EX-24",
+     "documento": "EXPOSICAO",
+     "bloco": "Documentação",
+     "enunciado": "[PROVISÓRIO] Documentação — ponto 4",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    }
+   ]
+  },
+  "auto_infracao": {
+   "nome": "Protocolo de auto de infração",
+   "pontos": [
+    {
+     "codigo": "AI-01",
+     "documento": "AUTO",
+     "bloco": "Identificação do auto",
+     "enunciado": "[PROVISÓRIO] Identificação do auto — ponto 1",
+     "amostravel": true,
+     "impedimento": "documento",
+     "provisorio": true
+    },
+    {
+     "codigo": "AI-02",
+     "documento": "AUTO",
+     "bloco": "Identificação do auto",
+     "enunciado": "[PROVISÓRIO] Identificação do auto — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "AI-03",
+     "documento": "AUTO",
+     "bloco": "Identificação do auto",
+     "enunciado": "[PROVISÓRIO] Identificação do auto — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "AI-04",
+     "documento": "AUTO",
+     "bloco": "Identificação do auto",
+     "enunciado": "[PROVISÓRIO] Identificação do auto — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "AI-05",
+     "documento": "AUTO",
+     "bloco": "Identificação do auto",
+     "enunciado": "[PROVISÓRIO] Identificação do auto — ponto 5",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "AI-06",
+     "documento": "AUTO",
+     "bloco": "Fundamentação indicada",
+     "enunciado": "[PROVISÓRIO] Fundamentação indicada — ponto 1",
+     "amostravel": true,
+     "impedimento": "bloco",
+     "provisorio": true
+    },
+    {
+     "codigo": "AI-07",
+     "documento": "AUTO",
+     "bloco": "Fundamentação indicada",
+     "enunciado": "[PROVISÓRIO] Fundamentação indicada — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "AI-08",
+     "documento": "AUTO",
+     "bloco": "Fundamentação indicada",
+     "enunciado": "[PROVISÓRIO] Fundamentação indicada — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "AI-09",
+     "documento": "AUTO",
+     "bloco": "Fundamentação indicada",
+     "enunciado": "[PROVISÓRIO] Fundamentação indicada — ponto 4",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "AI-10",
+     "documento": "AUTO",
+     "bloco": "Fundamentação indicada",
+     "enunciado": "[PROVISÓRIO] Fundamentação indicada — ponto 5",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "AI-11",
+     "documento": "AUTO",
+     "bloco": "Fatos descritos",
+     "enunciado": "[PROVISÓRIO] Fatos descritos — ponto 1",
+     "amostravel": true,
+     "impedimento": "bloco",
+     "provisorio": true
+    },
+    {
+     "codigo": "AI-12",
+     "documento": "AUTO",
+     "bloco": "Fatos descritos",
+     "enunciado": "[PROVISÓRIO] Fatos descritos — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "AI-13",
+     "documento": "AUTO",
+     "bloco": "Fatos descritos",
+     "enunciado": "[PROVISÓRIO] Fatos descritos — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "AI-14",
+     "documento": "AUTO",
+     "bloco": "Fatos descritos",
+     "enunciado": "[PROVISÓRIO] Fatos descritos — ponto 4",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "AI-15",
+     "documento": "AUTO",
+     "bloco": "Prazos e defesa",
+     "enunciado": "[PROVISÓRIO] Prazos e defesa — ponto 1",
+     "amostravel": true,
+     "impedimento": "bloco",
+     "provisorio": true
+    },
+    {
+     "codigo": "AI-16",
+     "documento": "AUTO",
+     "bloco": "Prazos e defesa",
+     "enunciado": "[PROVISÓRIO] Prazos e defesa — ponto 2",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "AI-17",
+     "documento": "AUTO",
+     "bloco": "Prazos e defesa",
+     "enunciado": "[PROVISÓRIO] Prazos e defesa — ponto 3",
+     "amostravel": false,
+     "impedimento": "nenhum",
+     "provisorio": true
+    },
+    {
+     "codigo": "AI-18",
+     "documento": "AUTO",
+     "bloco": "Prazos e defesa",
+     "enunciado": "[PROVISÓRIO] Prazos e defesa — ponto 4",
+     "amostravel": true,
+     "impedimento": "nenhum",
+     "provisorio": true
+    }
+   ]
+  }
+ }
+}
