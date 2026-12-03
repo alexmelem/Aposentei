@@ -103,7 +103,16 @@ def test_t_mdb_09_cadeia_detecta_adulteracao_direta(caso):
 def test_t_mdb_09e_artefato_sem_versao_incompleto():
     import asyncio
     import server
-    assert asyncio.run(server.verificar_artefato("af_inexistente"))["estado"] == "incompleto"
+    from motor.motor_asyncio import AsyncIOMotorClient
+
+    async def t():
+        orig = server.db  # cliente próprio neste laço (outros módulos de teste fecham o laço anterior)
+        server.db = AsyncIOMotorClient(server.os.environ["MONGO_URL"])[server.os.environ["DB_NAME"]]
+        try:
+            return await server.verificar_artefato("af_inexistente")
+        finally:
+            server.db = orig
+    assert asyncio.run(t())["estado"] == "incompleto"
 
 
 def test_validacao_de_esquema_recusa_versao_sem_hash_ou_norma():

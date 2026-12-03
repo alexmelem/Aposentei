@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
@@ -24,6 +24,8 @@ export default function Escritorio() {
   const [d, setD] = useState<any>(null);
   const [clients, setClients] = useState<any[]>([]);
   const [name, setName] = useState("");
+  const [kind, setKind] = useState<"escritorio" | "empresa">("escritorio");
+  const router = useRouter();
   const [code, setCode] = useState("");
   const [inv, setInv] = useState({ email: "", role: "apoio" as string });
   const [cli, setCli] = useState({ name: "", contact: "" });
@@ -70,10 +72,15 @@ export default function Escritorio() {
         ) : null}
         {mine && !mine.length ? (<>
           <View style={styles.card}>
-            <Text style={styles.h}>Cadastrar escritório</Text>
-            <TextInput testID="office-name" style={styles.input} value={name} onChangeText={setName} placeholder="Nome do escritório" placeholderTextColor={colors.muted} />
+            <Text style={styles.h}>Cadastrar escritório ou empresa</Text>
+            <View style={styles.wrap}>
+              {([["escritorio", "Escritório"], ["empresa", "Empresa"]] as const).map(([k, t]) => (
+                <PrimaryButton key={k} testID={`office-kind-${k}`} title={t} variant={kind === k ? "primary" : "outline"} onPress={() => setKind(k)} />
+              ))}
+            </View>
+            <TextInput testID="office-name" style={styles.input} value={name} onChangeText={setName} placeholder="Nome" placeholderTextColor={colors.muted} />
             <PrimaryButton testID="office-create" title="Cadastrar" loading={busy} disabled={name.trim().length < 2}
-              onPress={() => run(() => api("/offices", { method: "POST", body: JSON.stringify({ name, kind: "escritorio" }) }), "Escritório cadastrado.")} />
+              onPress={() => run(() => api("/offices", { method: "POST", body: JSON.stringify({ name, kind }) }), "Cadastro feito.")} />
           </View>
           <View style={styles.card}>
             <Text style={styles.h}>Recebi um convite</Text>
@@ -115,6 +122,14 @@ export default function Escritorio() {
             </>) : null}
           </View>
           {cur && ["proprietario", "contabil", "compliance"].includes(d.role) ? <BillingCard officeId={cur} owner={owner} /> : null}
+          {cur && d.role !== "apoio" ? (
+            <View style={styles.card} testID="office-tools-links">
+              <Text style={styles.h}>Ferramentas</Text>
+              <PrimaryButton testID="office-open-tools" title="Captura, CNIS, PPP e prova" variant="outline" onPress={() => router.push({ pathname: "/office-tools", params: { office: cur } } as any)} />
+              {d.office.kind === "empresa" ? <PrimaryButton testID="office-open-empresa" title="Guia de orientação da empresa" variant="outline"
+                onPress={() => router.push({ pathname: "/office-empresa", params: { office: cur } } as any)} /> : null}
+            </View>
+          ) : null}
           <View style={styles.card} testID="office-clients">
             <Text style={styles.h}>Clientes do escritório</Text>
             {clients.length ? clients.map((c) => <Text key={c.client_id} style={styles.t}>{c.name} · {c.contact || "sem contato"} · {c.situation}</Text>)

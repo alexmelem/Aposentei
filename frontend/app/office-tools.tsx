@@ -1,0 +1,171 @@
+import { useEffect, useState } from "react";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useLocalSearchParams } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ScreenHeader } from "@/src/components/ScreenHeader";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { api } from "@/src/utils/api";
+
+type Aba = "captura" | "leitura" | "ppp" | "prova";
+const ABAS: { k: Aba; t: string }[] = [{ k: "captura", t: "Captura" }, { k: "leitura", t: "CNIS e PPP" }, { k: "ppp", t: "Tempo especial" }, { k: "prova", t: "Sem PPP" }];
+const NAT = [{ k: "nativo", t: "PDF com texto" }, { k: "imagem", t: "Foto ou digitalização" }, { k: "camada", t: "Digitalizado com texto escondido" }];
+const CICLO = ["nao_verificavel", "ok", "falha", "impedido"];
+const EST: Record<string, string> = { nao_verificavel: "Não verificável", ok: "Conferido", falha: "Com falha", impedido: "Documento impedido", impedido_documento: "Documento impedido",
+  impedido_bloco: "Bloco impedido", nao_aplicavel: "Não se aplica" };
+
+function Chip({ on, t, onPress, testID }: { on: boolean; t: string; onPress: () => void; testID: string }) {
+  return (
+    <Pressable testID={testID} accessibilityRole="button" onPress={onPress} style={[s.chip, on && s.chipOn]}>
+      <Text style={[s.chipT, on && { color: colors.onBrandPrimary }]}>{t}</Text>
+    </Pressable>
+  );
+}
+
+/** Etapa 16: ferramentas do escritório (captura, leitura por ponto, tempo especial e prova substituta). */
+export default function OfficeTools() {
+  const insets = useSafeAreaInsets();
+  const { office } = useLocalSearchParams<{ office: string }>();
+  const h = { headers: { "X-Office-Id": String(office || "") } };
+  const [aba, setAba] = useState<Aba>("captura");
+  const [res, setRes] = useState<any>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // captura
+  const [pags, setPags] = useState("10");
+  const [nat, setNat] = useState("imagem");
+  // leitura
+  const [doc, setDoc] = useState<"CNIS" | "PPP_FORMAL+PPP_CONTEUDO">("CNIS");
+  const [blocos, setBlocos] = useState<Record<string, string[]>>({});
+  const [marc, setMarc] = useState<Record<string, string>>({});
+  // ppp e prova
+  const [ini, setIni] = useState(""); const [fim, setFim] = useState(""); const [fun, setFun] = useState(""); const [ag, setAg] = useState("");
+  const [porAba, setPorAba] = useState<Record<string, any[]>>({ ppp: [], prova: [] });
+  const periodos = porAba[aba] || [];
+  const setPeriodos = (v: any[]) => setPorAba({ ...porAba, [aba]: v });
+
+  useEffect(() => { api<any>("/protocolos/documental").then((r) => setBlocos(r.blocos || {})).catch(() => {}); }, []);
+  useEffect(() => { setRes(null); setErr(null); }, [aba, doc]);
+
+  const call = async (path: string, body: any) => {
+    setBusy(true); setErr(null); setRes(null);
+    try { setRes(await api<any>(path, { method: "POST", body: JSON.stringify(body), ...h })); }
+    catch (e: any) { setErr(String(e?.message || "").includes("agente") ? "Há agente fora da lista conhecida. Confira o nome." : "Não foi possível agora. Confira os dados."); }
+    finally { setBusy(false); }
+  };
+  const addPeriodo = () => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ini) || !/^\d{4}-\d{2}-\d{2}$/.test(fim)) { setErr("Use datas no formato AAAA-MM-DD."); return; }
+    setPeriodos([...periodos, { inicio: ini, fim, funcoes: fun.split(",").map((x) => x.trim()).filter(Boolean),
+      agentes: ag.split(",").map((x) => x.trim()).filter(Boolean).map((x) => { const [nome, esp] = x.split(":"); return { nome: nome.trim(), especificacao: (esp || "").trim() }; }), tem_ppp: false }]);
+    setIni(""); setFim(""); setFun(""); setAg(""); setErr(null);
+  };
+  const pontos = Object.entries(blocos).filter(([b]) => (doc === "CNIS" ? b.startsWith("CNIS::") : b.startsWith("PPP")));
+
+  return (
+    <View style={s.root}>
+      <ScreenHeader title="Ferramentas do caso" />
+      <ScrollView testID="tools-screen" keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
+        <View style={s.wrap}>{ABAS.map((a) => <Chip key={a.k} testID={`tools-tab-${a.k}`} on={aba === a.k} t={a.t} onPress={() => setAba(a.k)} />)}</View>
+        {err ? <Text testID="tools-error" style={[s.small, { color: colors.error, fontWeight: "700" }]}>{err}</Text> : null}
+
+        {aba === "captura" ? (<View style={s.card}>
+          <Text style={s.h}>Como chegou o arquivo?</Text>
+          <View style={s.wrap}>{NAT.map((n) => <Chip key={n.k} testID={`tools-nat-${n.k}`} on={nat === n.k} t={n.t} onPress={() => setNat(n.k)} />)}</View>
+          <TextInput testID="tools-pages" style={s.input} value={pags} onChangeText={setPags} keyboardType="number-pad" placeholder="Número de páginas" placeholderTextColor={colors.muted} />
+          <Pressable testID="tools-capture-run" style={[s.btn, !(parseInt(pags, 10) > 0) && { opacity: 0.5 }]} disabled={busy || !(parseInt(pags, 10) > 0)} onPress={() => call("/office/captura/avaliar", { paginas: Array.from({ length: Math.min(2000, parseInt(pags, 10) || 0) },
+            () => (nat === "nativo" ? { texto_nativo: true } : nat === "camada" ? { camada_ocr: true, confianca_bruta: "0.99" } : { confianca_bruta: "0.95" })) })}>
+            {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>Avaliar captura</Text>}
+          </Pressable>
+          {res?.paginas ? (<View testID="tools-capture-result" style={{ gap: 4 }}>
+            <Text style={s.t}>{res.paginas.length} página(s) · confiança máxima {res.paginas[0]?.confianca}</Text>
+            <Text style={s.small}>Créditos necessários: {res.creditos_necessarios} · páginas liberadas pelo saldo: {res.paginas_liberadas}</Text>
+            {res.travado ? <Text style={[s.small, { color: colors.warning, fontWeight: "700" }]}>Saldo não cobre todas as páginas. Compre créditos para liberar o restante.</Text> : null}
+            {nat === "camada" ? <Text style={s.small}>Texto escondido por baixo da imagem não aumenta a confiança.</Text> : null}
+          </View>) : null}
+        </View>) : null}
+
+        {aba === "leitura" ? (<View style={s.card}>
+          <View style={s.wrap}>
+            <Chip testID="tools-doc-cnis" on={doc === "CNIS"} t="CNIS (48 pontos)" onPress={() => setDoc("CNIS")} />
+            <Chip testID="tools-doc-ppp" on={doc !== "CNIS"} t="PPP (58 pontos)" onPress={() => setDoc("PPP_FORMAL+PPP_CONTEUDO")} />
+          </View>
+          <Text style={s.small}>Toque em cada ponto para marcar o que foi conferido no documento. Ponto sem marca fica como não verificável.</Text>
+          {pontos.map(([b, cods]) => (
+            <View key={b} style={{ gap: 4 }}>
+              <Text style={s.label}>{b.split("::")[1]}</Text>
+              <View style={s.wrap}>{cods.map((c) => {
+                const st = marc[c] || "nao_verificavel";
+                return <Chip key={c} testID={`tools-pt-${c}`} on={st !== "nao_verificavel"} t={`${c} · ${EST[st]}`}
+                  onPress={() => setMarc({ ...marc, [c]: CICLO[(CICLO.indexOf(st) + 1) % CICLO.length] })} />;
+              })}</View>
+            </View>
+          ))}
+          <Pressable testID="tools-read-run" style={s.btn} disabled={busy} onPress={() => call("/office/leitura", { documento: doc,
+            leituras: Object.fromEntries(Object.entries(marc).filter(([, v]) => v !== "nao_verificavel").map(([k, v]) => [k, { ancora: "conferencia_manual", estado: v }])) })}>
+            {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>Conferir pontos</Text>}
+          </Pressable>
+          {res?.estados ? (<View testID="tools-read-result">
+            <Text style={s.t}>{res.total} pontos avaliados</Text>
+            {Object.entries((Object.values(res.estados) as string[]).reduce((a: any, v) => ({ ...a, [v]: (a[v] || 0) + 1 }), {})).map(([k, n]) => (
+              <Text key={k} style={s.small}>{EST[k] || k}: {String(n)}</Text>
+            ))}
+          </View>) : null}
+        </View>) : null}
+
+        {aba === "ppp" || aba === "prova" ? (<View style={s.card}>
+          <Text style={s.h}>{aba === "ppp" ? "Períodos do PPP" : "Períodos sem PPP"}</Text>
+          <TextInput testID="tools-ini" style={s.input} value={ini} onChangeText={setIni} placeholder="Início (AAAA-MM-DD)" placeholderTextColor={colors.muted} />
+          <TextInput testID="tools-fim" style={s.input} value={fim} onChangeText={setFim} placeholder="Fim (AAAA-MM-DD)" placeholderTextColor={colors.muted} />
+          {aba === "ppp" ? (<>
+            <TextInput testID="tools-fun" style={s.input} value={fun} onChangeText={setFun} placeholder="Funções (separe com vírgula)" placeholderTextColor={colors.muted} />
+            <TextInput testID="tools-ag" style={s.input} value={ag} onChangeText={setAg} placeholder="Agentes (ex.: ruido, solvente:tolueno)" placeholderTextColor={colors.muted} />
+          </>) : null}
+          <Pressable testID="tools-add-period" style={s.outline} onPress={addPeriodo}><Text style={s.outlineT}>Adicionar período</Text></Pressable>
+          {periodos.map((p, i) => (
+            <View key={i} style={s.row}>
+              <Text style={[s.small, { flex: 1 }]}>{p.inicio} a {p.fim}{p.funcoes.length ? ` · ${p.funcoes.join(", ")}` : ""}{p.agentes.length ? ` · ${p.agentes.map((a: any) => a.nome).join(", ")}` : ""}</Text>
+              <Pressable testID={`tools-remove-${i}`} accessibilityRole="button" style={s.rm} onPress={() => setPeriodos(periodos.filter((_, j) => j !== i))}><Text style={s.outlineT}>Remover</Text></Pressable>
+            </View>
+          ))}
+          <Pressable testID="tools-period-run" style={[s.btn, !periodos.length && { opacity: 0.5 }]} disabled={busy || !periodos.length}
+            onPress={() => (aba === "ppp" ? call("/office/ppp/analise", { periodos, natureza: nat === "nativo" ? "nativo" : "imagem", pontos: {} }) : call("/office/prova-substituta", { periodos }))}>
+            {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{aba === "ppp" ? "Analisar tempo especial" : "Montar mapa de prova"}</Text>}
+          </Pressable>
+          {res?.achados ? (<View testID="tools-ppp-result" style={{ gap: 4 }}>
+            {res.achados.length ? res.achados.map((a: any, i: number) => <Text key={i} style={[s.small, { color: colors.warning }]}>{a.tipo === "mudanca_de_funcao_nao_separada" ? `Mudança de função não separada em ${a.periodo}` : `Intervalo sem registro entre ${a.entre}`}</Text>) : <Text style={s.small}>Sem achado nos períodos.</Text>}
+            {res.periodos.flatMap((p: any) => p.agentes).filter((a: any) => a.situacao === "falta_especificacao").map((a: any, i: number) => <Text key={`e${i}`} style={[s.small, { color: colors.warning }]}>Falta especificar a substância de {a.agente}.</Text>)}
+            <Text style={s.small}>Pontos a pedir ao empregador: {res.pedidos_ao_empregador.length}</Text>
+          </View>) : null}
+          {res?.periodos && res?.entregue ? (<View testID="tools-proof-result" style={{ gap: 4 }}>
+            {res.periodos.filter((p: any) => p.rotas.length).map((p: any, i: number) => (
+              <View key={i} style={{ gap: 2 }}>
+                <Text style={s.label}>{p.inicio} a {p.fim}</Text>
+                {p.rotas.map((r: any) => <Text key={r.rota} style={s.small}>{r.rota} {r.nome}. Limite: {r.limite}</Text>)}
+              </View>
+            ))}
+            <Text style={s.small}>Nenhuma rota é garantida. A falta do PPP não encerra o caso.</Text>
+          </View>) : null}
+        </View>) : null}
+      </ScrollView>
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.surface },
+  card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
+  h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  t: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
+  label: { fontSize: fontSize.sm, fontWeight: "800", color: colors.onSurface },
+  small: { fontSize: fontSize.sm, color: colors.muted },
+  wrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
+  chip: { minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, justifyContent: "center" },
+  chipOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
+  chipT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
+  input: { minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: fontSize.base, color: colors.onSurface },
+  btn: { minHeight: 48, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  btnT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onBrandPrimary },
+  row: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
+  rm: { minHeight: 44, paddingHorizontal: spacing.sm, justifyContent: "center" },
+  outline: { minHeight: 44, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  outlineT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary },
+});

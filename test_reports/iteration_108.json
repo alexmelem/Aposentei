@@ -1,0 +1,36 @@
+{
+  "summary": "Tested Etapa 16 (office tools and company screens) and the official normative load, over the public URL on a 390x844 viewport. BACKEND: 11 of 11 pytest pass. GET /normas/teto_contribuicao?competencia=2026-03 returns 8475.55 with versao base-12. juros_simples_por_faixa returns 1029.60, with three lines citing 'EC 113/2021 SELIC'. Admin quarantine is empty (0 items). Captura (camada) returns 0.85. Leitura returns 48 points for CNIS and 58 for PPP. PPP flags the function change and solvente as falta_especificacao. An invented agent returns 422. Prova returns RP-01..RP-07, each with a limit. A common office gets 403 on the guide; an empresa gets 12 screens; a CPF answer returns 422. FRONTEND owner: /escritorio shows office-tools-links and no office-open-empresa. /office-tools works. Captura with camada and 45 pages gives confiança 0.85. With 2000 pages the result is travado and the saldo warning shows. Tapping CN-01 changes it from Não verificável to Conferido. CNIS gives 48 points (1 conferido), PPP gives 58. Tempo especial shows 'Mudança de função não separada' and 'Falta especificar a substância de solvente'. A bad date shows tools-error. An invented agent shows tools-error, but with the GENERIC message. Sem PPP shows RP-01..07 with limits. FRONTEND empresa (new TEST user): office-kind-empresa -> create -> office-open-empresa -> empresa-q-B1-1..B6-2 one per screen, with the counter 'pergunta X de 12'. empresa-next is disabled when the answer is empty, and empresa-nao-sei works. A CPF answer leads to empresa-error. A clean run shows empresa-entrega with empresa-aviso above empresa-download (y 730 vs 842). BUG: tapping empresa-download on web throws an uncaught 'Share is not supported in this browser' error (red overlay). No deprecated Expo packages found.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "office-empresa baixar()", "issue": "Share.share() is called with no try/catch and no web fallback. In browsers without navigator.share (desktop Chrome/Firefox, headless), the 'Baixar documento' tap throws an uncaught promise rejection 'Share is not supported in this browser'. That shows the Expo red error overlay in dev and does nothing in prod. Reference: /app/frontend/app/office-empresa.tsx:37", "testID": "empresa-download", "priority": "HIGH"},
+      {"component": "office-tools invented-agent error", "issue": "The backend 422 detail is an object {agente_fora_da_matriz: 'x'}. api() does new Error(detail), so the message is '[object Object]'. includes('agente') is never true, so the user sees the generic 'Não foi possível agora. Confira os dados.' instead of 'Há agente fora da lista conhecida. Confira o nome.' Reference: /app/frontend/app/office-tools.tsx:50 and /app/frontend/src/utils/api.ts:60", "testID": "tools-error", "priority": "MEDIUM"},
+      {"component": "office-tools periods", "issue": "Periods can't be removed. The same periodos array is shared between the 'Tempo especial' and 'Sem PPP' tabs, and PPP periods with agents show up in the Sem PPP list. Once a period with an invalid agent is added, every PPP analysis fails until the user leaves the screen.", "testID": "tools-add-period", "priority": "MEDIUM"},
+      {"component": "office-tools captura", "issue": "0 pages (or an empty field) is sent anyway. It shows '0 página(s) · confiança máxima ' with an empty value. It needs a check for at least 1 page.", "testID": "tools-capture-run", "priority": "LOW"},
+      {"component": "office-empresa back/error", "issue": "empresa-back and the CPF error reset to Q1 without filling in the answer given earlier (resp keeps it, but txt is ''). The user can't see or edit which answer had the CPF. The CPF is also only detected after all 12 questions.", "testID": "empresa-back", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [{"screen": "office-tools", "issues": ["The tools-fun placeholder is cut off at 390px ('separadas por v')", "The CNIS/PPP tab shows 48/58 chips in one long vertical list; consider collapsing by block"]}],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration108_etapa16_telas.py", "/app/backend/tests/check_iter108_test_users.py", "/app/test_reports/pytest/pytest_iter108.xml"],
+  "action_items": [
+    "office-empresa.tsx baixar(): wrap Share.share in try/catch and add a web fallback (Blob + anchor download of a .txt/.pdf, or Clipboard plus a message) when Platform.OS==='web' and !navigator.share",
+    "office-tools.tsx: detect the agente_fora_da_matriz error correctly. Either stringify the detail object in api(), e.g. JSON.stringify(detail) when typeof detail==='object', or check the detail key, so the specific message is shown",
+    "office-tools.tsx: add a remove button for each period, and keep separate period lists for the PPP and Sem PPP tabs (or clear them on tab switch)",
+    "office-tools.tsx: block capture when pages < 1",
+    "office-empresa.tsx: prefill txt with resp[t.id] when moving back or after an error, and send the user to the question that has the forbidden data"
+  ],
+  "critical_code_review_comments": [
+    "office-empresa.tsx:34 sets i=0 on error but keeps resp, so the offending answer stays hidden",
+    "office-tools.tsx:77 'confiança máxima' reads only paginas[0].confianca, not the max across pages",
+    "/office/captura/avaliar is not gated by _no_apoio (the UI hides the link for apoio). That is OK if intended."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration108_etapa16_telas.py (new)", "/app/backend/tests/check_iter108_test_users.py (new)"],
+  "success_rate": {"backend": "100% (11/11)", "frontend": "~90% (all requested flows pass; empresa-download crashes on web, invented-agent message generic)"},
+  "seed_data_creation": "Created 2 TEST users (test_emp_6296b1a1 / test_emp_eb756a07 @exemplo.com) and 2 empresa offices (TEST_Empresa Etapa16, TEST_Empresa UI 108). All were deleted by id afterwards (users, offices, office_members, credit_grants). The audit_log row was left (append-only). The owner account was used read-only; no data on it was changed.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login returns session_token, not token. The backend pytest.ini forces xdist; run with -n 0 so module fixtures don't create duplicate signups. A new user sees the PrivateAppAck modal on first login; ack it with POST /api/me/private-ack using that user's token before UI tests. The owner office id is of_a9afc3c07a08 (common office, kind escritorio). Do NOT tap normas-approve-all.",
+  "rca_of_issue": "empresa-download: react-native-web Share.share rejects when navigator.share is undefined, and baixar() neither awaits nor catches it, so the rejection surfaces as an uncaught error. Invented-agent message: FastAPI detail is a dict, and Error(dict).message === '[object Object]'."
+}

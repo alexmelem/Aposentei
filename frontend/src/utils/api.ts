@@ -57,6 +57,9 @@ export async function api<T = any>(path: string, opts: RequestInit = {}): Promis
   const text = await res.text();
   let data: any = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-  if (!res.ok) throw new Error(data?.detail || data?.message || `HTTP ${res.status}`);
+  if (!res.ok) {
+    const d = data?.detail ?? data?.message;
+    throw new Error(d && typeof d === "object" ? JSON.stringify(d) : d || `HTTP ${res.status}`);
+  }
   return data as T;
 }

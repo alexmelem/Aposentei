@@ -1,0 +1,34 @@
+{
+  "summary": "Frontend retest of the iteration 108 findings, run over the public URL on a 390x844 viewport. FIXED and verified: (1) HIGH: on web, empresa-download downloads 'guia-de-orientacao.txt' (845 bytes; it starts with the aviso and then the question/answer pairs, with 'Não sei' for nao_sei). There was no pageerror, no red overlay and no empresa-error. The native Share path was not tested because it needs a device. (2) MEDIUM: an invented agent ('agentexyz') shows tools-error 'Há agente fora da lista conhecida. Confira o nome.' (3) MEDIUM: periods are kept per tab. A PPP period does not show in Sem PPP, where tools-period-run starts disabled. tools-remove-0 (92x44) removes the period. After removal, a valid PPP run gives 'Mudança de função não separada' and 'Falta especificar a substância de solvente', and Sem PPP returns RP-01.. with limits. (4) LOW: tools-capture-run has aria-disabled=true for 0 and for an empty field, and no request is sent; 5 pages gives 0.85. A CPF in Q2 shows empresa-error on Q2 and keeps the typed text. Voltar fills in the earlier answers (Q2, then Q1), and going forward fills them in again. The tools-fun placeholder 'Funções (separe com vírgula)' fits (scrollWidth equals clientWidth, 322). A bad date shows the AAAA-MM-DD error. REGRESSION: /escritorio loads for the owner (no office-open-empresa) and for the empresa user (office-open-empresa shown). BillingCard renders. ConflictPanel opens ('Sem conflito'). office-msg shows legible text ('Esse e-mail já foi convidado.'). No '[object Object]' or raw JSON appears anywhere on the page. NEW BUG: empresa-restart does not clear txt. After a run where the last answer was typed, Q1 shows the B6-2 answer already filled in.",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "POST /api/office/cases/{id}/parties", "issue": "Existing behavior, not a regression: documento '123' and inicio 'xx' are accepted (200, 'Empresa registrada.'). The bad date is stored and the status becomes 'Conflito potencial'. CasePartyIn does not validate the date format or the document length."}
+  ]},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "office-empresa restart", "issue": "empresa-restart calls setDocu(null), setResp({}) and setI(0) but not setTxt(''). After a run where the last question was answered with text, Q1 opens with that last answer filled in, and empresa-next is enabled. Reference: /app/frontend/app/office-empresa.tsx:67", "testID": "empresa-restart", "priority": "MEDIUM"},
+      {"component": "office-empresa error persistence", "issue": "empresa-error ('Tire CPF...') stays visible after tapping Voltar to another question. Restart does not clear err either. It only clears when the next answer is submitted. Reference: office-empresa.tsx:67,78", "testID": "empresa-back", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/setup_iter109_empresa.py", "/app/backend/tests/cleanup_iter109_empresa.py", "/app/backend/tests/check_iter108_test_users.py"],
+  "action_items": [
+    "office-empresa.tsx:67: in the empresa-restart onPress also call setTxt('') and setErr(null)",
+    "office-empresa.tsx:78: call setErr(null) when Voltar is pressed",
+    "Optional, existing behavior: validate CasePartyIn.inicio/fim as AAAA-MM-DD and documento as 11 or 14 digits (or empty), so that ConflictPanel's 'Confira o documento e a data' message can show"
+  ],
+  "critical_code_review_comments": [
+    "api.ts:62 now does JSON.stringify for object details. Screens that show e.message as-is would display raw JSON for dict details, e.g. admin/client/[id].tsx:136 `Erro: ${e.message}` and admin/settings.tsx:75 `O Asaas recusou: ${e.message}`. Those endpoints return string details today, so there is no visible regression, but keep it in mind.",
+    "office-tools.tsx:79 'confiança máxima' still reads only paginas[0].confianca (carried over from iteration 108)",
+    "office-tools.tsx addPeriodo: fun/ag state is shared between tabs. Text typed in the Tempo especial fields but not added would be attached to a Sem PPP period (edge case)",
+    "No deprecated Expo packages found in the files reviewed"
+  ],
+  "updated_files": ["/app/backend/tests/setup_iter109_empresa.py (new)", "/app/backend/tests/cleanup_iter109_empresa.py (new)"],
+  "success_rate": {"backend": "not retested (11/11 in iteration 108)", "frontend": "~93% (all 5 requested fixes verified; 1 new MEDIUM restart bug, 1 LOW)"},
+  "seed_data_creation": "Created TEST user test_emp_ddbb5444@exemplo.com, office of_8fb8e06fb8d4 (TEST_Empresa UI 109, kind empresa) and case cs_eafddc144067 (TEST_Caso conflito 109) with 1 party. All were deleted by id: users, offices, office_members, office_cases, case_parties, case_events and credit_grants (audit_log was left, append-only). The owner test_owner_desat was used read-only, apart from the office-tools POSTs (analysis only, nothing saved).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use setup_iter109_empresa.py to create an empresa user. It prints the email, office_id and token and already acks private-ack. Then log in via /login (password Teste123!) and go to /office-empresa?office=<id>. To clean up, run cleanup_iter109_empresa.py <email> <office_id> <case_id>; it checks that the office name starts with TEST_ before deleting. The owner office is of_a9afc3c07a08 and has no cases, so ConflictPanel needs a case on a TEST office. A page.expect_download works for empresa-download in headless mode.",
+  "rca_of_issue": "Restart bug: responder() only calls setTxt when moving to a next question. On the last question it calls the POST and leaves txt holding the final answer. The restart handler resets i/resp/docu but not txt, so the TextInput on Q1 shows the stale value."
+}

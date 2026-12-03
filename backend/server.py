@@ -12978,6 +12978,24 @@ class CasePartyIn(BaseModel):
     fim: Optional[str] = None
     papel: str = "parte_contraria"
 
+    @field_validator("documento")
+    @classmethod
+    def _doc(cls, v):
+        d = re.sub(r"\D", "", v or "")
+        if v and len(d) not in (11, 14):
+            raise ValueError("documento_invalido")  # CNPJ (14) ou CPF (11); vazio continua aceito como dado ausente
+        return v
+
+    @field_validator("inicio", "fim")
+    @classmethod
+    def _data(cls, v):
+        if v:
+            try:
+                date.fromisoformat(v)
+            except ValueError:
+                raise ValueError("data_invalida")
+        return v or None
+
     @field_validator("papel")
     @classmethod
     def _p(cls, v):
