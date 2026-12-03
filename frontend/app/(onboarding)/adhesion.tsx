@@ -50,7 +50,7 @@ export default function Adhesion() {
 
   useEffect(() => {
     api("/adhesion").then((a: any) => {
-      if (!a) { router.replace("/profissionais" as any); return; }  // sem planos: quem não tem contrato anterior vai ao diretório
+      if (!a) { router.replace("/(tabs)" as any); return; }  // marketplace encerrado: sem contrato anterior volta ao início
       setCurrent(a);
       if (a && !(lawyerParam === "1" && !a.with_lawyer)) { setDone(a); setWithLawyer(a.with_lawyer); setAgree(true); setAuthDiscount(true); }
       else if (lawyerParam === "1") setWithLawyer(true);

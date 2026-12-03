@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View, AppState } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { ListenButton } from "@/src/components/ListenButton";
@@ -15,7 +15,6 @@ const SUGGESTIONS = ["Qual benefício eu tenho direito?", "Quais documentos prec
 
 export default function Support() {
   const insets = useSafeAreaInsets();
-  const router = useRouter();
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -72,12 +71,6 @@ export default function Support() {
               {item.sender === "team" ? <Text style={styles.teamLabel}>Equipe Aposentei!</Text> : null}
               <Text style={[styles.bubbleText, item.sender === "user" && { color: colors.onBrandPrimary }]}>{item.text}</Text>
               {item.sender === "ai" ? <ListenButton text={item.text} testID={`support-listen-${item.message_id}`} /> : null}
-              {item.interest ? (
-                <Pressable testID="support-handoff" style={styles.handoff} onPress={() => router.push("/profissionais" as any)}>
-                  <MaterialCommunityIcons name={item.interest === "medico" ? "stethoscope" : "scale-balance"} size={22} color={colors.onBrandPrimary} />
-                  <Text style={styles.handoffText}>{item.interest === "medico" ? "Ver médicos cadastrados" : "Ver advogados cadastrados"}</Text>
-                </Pressable>
-              ) : null}
             </View>
           )}
           ListFooterComponent={sending ? <View style={[styles.bubble, styles.theirs]}><ActivityIndicator color={colors.brandPrimary} /></View> : null}

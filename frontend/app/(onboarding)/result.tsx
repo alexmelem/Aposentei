@@ -7,7 +7,6 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { ListenButton } from "@/src/components/ListenButton";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { MedicalCard, MEDICAL_BENEFITS } from "@/src/components/MedicalCard";
-import { PlanChooser } from "@/src/components/PlanChooser";
 import { AskBox } from "@/src/components/AskBox";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -84,7 +83,6 @@ export default function Result() {
         {MEDICAL_BENEFITS.includes(String(triage?.recommended_benefit || "")) ? <MedicalCard testID="result-medical" /> : null}
 
         <CnisPppGuide testID="result-cnis-ppp" />
-        <PlanChooser />
       </ScrollView>
       </KeyboardAvoidingView>
     </View>

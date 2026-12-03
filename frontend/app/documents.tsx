@@ -1,6 +1,5 @@
 import { useCallback, useState } from "react";
 import { AiNotice } from "@/src/components/AiNotice";
-import { DiyHelpReminder } from "@/src/components/DiyHelpReminder";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -11,7 +10,6 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
 import { HelpButton } from "@/src/components/HelpButton";
-import { LegalOfferBubble } from "@/src/components/LegalOfferBubble";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
@@ -120,7 +118,6 @@ export default function Documents() {
     <View style={styles.root}>
       <ScreenHeader title="Meus documentos" />
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
-        <DiyHelpReminder />
         <AiNotice />
         <DocsResponsibility testID="documents-responsibility" />
         <Text style={styles.label}>1. Que documento é?</Text>
@@ -183,7 +180,6 @@ export default function Documents() {
         })}
         {docs.filter((d) => GENERATED[d.kind]).map((d) => <DocCard key={d.doc_id} d={d} />)}
       </ScrollView>
-      <LegalOfferBubble />
     </View>
   );
 }

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
-import { useRouter } from "expo-router";
+
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
@@ -25,7 +25,6 @@ const toTxt = (n: number) => (n ? n.toFixed(2).replace(".", ",").replace(/\B(?=(
 
 export default function Familia() {
   const insets = useSafeAreaInsets();
-  const router = useRouter();
   const [rels, setRels] = useState<Rel[]>([]);
   const [own, setOwn] = useState("");
   const [ownCivil, setOwnCivil] = useState("");
@@ -119,7 +118,7 @@ export default function Familia() {
           {error ? <Text style={styles.err} testID="family-error">{error}</Text> : null}
           <PrimaryButton testID="family-calc" title="Calcular a renda da família" onPress={save} loading={saving} icon={<MaterialCommunityIcons name="calculator" size={26} color={colors.onBrandPrimary} />} />
 
-          {calc ? <BpcFamilyResult calc={calc} onLegal={() => router.push("/profissionais" as any)} /> : null}
+          {calc ? <BpcFamilyResult calc={calc} /> : null}
         </ScrollView>
       </KeyboardAvoidingView>
     </View>

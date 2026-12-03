@@ -5,7 +5,6 @@ import { StoryVideo, Scene } from "@/src/components/StoryVideo";
 import { HelpButton } from "@/src/components/HelpButton";
 import { colors, fontSize, spacing } from "@/src/theme";
 import { useConfig } from "@/src/utils/config";
-import { PlanChooser } from "@/src/components/PlanChooser";
 
 const SCENES: Scene[] = [
   { icon: "account-check", title: "1. Você se cadastra", text: "Responde as perguntas e já sabe qual benefício pedir." },
@@ -24,7 +23,6 @@ export default function HowItWorks() {
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
         <Text style={styles.h}>Veja como seu pedido anda</Text>
         <StoryVideo scenes={SCENES} url={cfg?.process_video_url || undefined} />
-        <PlanChooser title="Escolha como seguir" />
         <HelpButton step="Como seguir" compact testID="hiw-help" />
       </ScrollView>
     </View>

@@ -137,7 +137,7 @@ export default function Billing() {
           <View style={styles.card} testID="billing-status">
             <MaterialCommunityIcons name="cash-lock" size={48} color={colors.brandPrimary} />
             <Text style={styles.title}>Nenhum boleto por enquanto</Text>
-            <Text style={[styles.text, { textAlign: "center" }]}>{adh ? `${planName(adh)} — ${adh.installments}x de ${money(adh.installment_value)}. As parcelas só aparecem quando o INSS conceder o seu benefício.` : "Aqui aparecem os pagamentos dos serviços que você contratar pelo app: créditos da conferência, pedido automatizado e profissionais cadastrados."}</Text>
+            <Text style={[styles.text, { textAlign: "center" }]}>{adh ? `${planName(adh)} — ${adh.installments}x de ${money(adh.installment_value)}. As parcelas só aparecem quando o INSS conceder o seu benefício.` : "Aqui aparecem os pagamentos dos serviços que você contratar pelo app: créditos da conferência e pedido automatizado."}</Text>
           </View>
         )}
 

@@ -75,7 +75,6 @@ export default function Profile() {
       <Item icon="office-building" label="Meu escritório (equipe e clientes)" onPress={() => router.push("/escritorio" as any)} testID="profile-office" />
       <Item icon="gift" label="Indique e ganhe (Conferência CNIS/PPP)" onPress={() => router.push("/referral")} testID="profile-referral" />
       <Item icon="shield-account" label="Como usar o Meu INSS" onPress={() => router.push("/govbr")} testID="profile-govbr" />
-      <Item icon="calendar-clock" label="Minhas reuniões" onPress={() => router.push("/appointments")} testID="profile-appointments" />
       {user?.role === "admin" ? <Item icon="shield-lock" label="Painel da equipe" onPress={() => router.push("/admin")} testID="profile-admin" /> : null}
 
       <View style={styles.box}>

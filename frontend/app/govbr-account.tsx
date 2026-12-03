@@ -8,7 +8,6 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
 import { HelpButton } from "@/src/components/HelpButton";
-import { LegalOfferBubble } from "@/src/components/LegalOfferBubble";
 import { PasswordInput } from "@/src/components/PasswordInput";
 import { GovConsent } from "@/src/components/GovConsent";
 import { GovWarning } from "@/src/components/GovWarning";
@@ -89,7 +88,6 @@ export default function GovAccount() {
           <PrimaryButton testID="gov-gate-skip" title="Não quero informar agora" variant="outline" onPress={() => (router.canGoBack() ? router.back() : router.dismissTo("/(tabs)"))} />
           <PrimaryButton testID="gov-gate-diy" title="Ver o passo a passo para fazer sozinho" variant="outline" onPress={() => router.push("/govbr")} />
         </ScrollView>
-        <LegalOfferBubble />
       </View>
     );
   }
@@ -136,7 +134,6 @@ export default function GovAccount() {
           <HelpButton step="Cadastrar conta gov.br" testID="gov-help" />
         </ScrollView>
       </KeyboardAvoidingView>
-      <LegalOfferBubble />
     </View>
   );
 }

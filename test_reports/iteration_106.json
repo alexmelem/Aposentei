@@ -1,0 +1,48 @@
+{
+  "summary": "Retest of iter105 findings (5 items) plus a quick regression of the new scope, over the public URL. Backend: 40 of 44 iter106 HTTP tests pass. All routes the review listed return 410 marketplace_encerrado. GET /api/auth/profiles for admin returns only Equipe + Usuário, and the new scope still answers 200. The 4 failing tests are leftover iter105 leaks that are not in the prefix list. Iter105 regression: 29 of 29 pass. UI: Items 3 and 5 pass. Item 4: admin choose-profile passes, but there is a NEW REGRESSION for the lawyer and doctor accounts: they are stuck on an empty 'Como você quer entrar?' screen and never reach /marketplace-encerrado. Item 2 is only partly done. Direct URLs /profissionais, /plans, /juridico, /appointments, /laudo, /medico and /lawyers send the client back to '/', and DiyHelpReminder is gone. But the 'Advogado(a) cadastrado(a)' and 'Médico(a) cadastrado(a)' bubbles still show on /analysis, /how-it-works and /result, because ProBubble's catch() treats the 410 as 'no lawyer/doctor'. LegalOfferBubble ('Ver advogados cadastrados') still pops up after 60s on /documents, /govbr-account, quiz and /voice. Both point to /profissionais, which now redirects home. The normas quarantine still has 69 items (nothing approved). No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/auth/signup-pro", "issue": "Still live: the request reaches Pydantic validation (422) and would create lawyer/doctor accounts. The login screen still shows 'É advogado ou médico? Cadastre-se como profissional' (testID go-pro-signup, app/(auth)/login.tsx:68). Users who sign up there land in a dead panel."},
+      {"endpoint": "GET /api/admin/finance/split-report", "issue": "200. A marketplace report of payouts to doctors and lawyers (server.py:4261). Not under MARKETPLACE_OFF_PREFIXES."},
+      {"endpoint": "POST /api/chat, GET /api/chat", "issue": "Lawyer chat without the /lw_ suffix is still live. GET returns 200 []. POST reaches logic (403 advogado_nao_designado) and would write chat_messages plus a fake 'lawyer' auto-reply if the client has a lawyer assigned (server.py:7134-7180)."},
+      {"endpoint": "POST /api/admin/clients/{id}/legal-docs", "issue": "Still live (404 not_found for an unknown id, so it reaches the handler). It generates the legal documents (procuração) for the lawyer flow (server.py:5180)."},
+      {"endpoint": "Legal texts / config (server.py:3542, 3552, 3596, 3646, 3651, 3658, 3757)", "issue": "help_message, the tutorial step and the Termos/Privacidade HTML still describe the directory of lawyers and doctors, the mural and the 'aba Consulta'."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ProBubble (src/components/ProBubble.tsx:17) inside PlanChooser", "issue": "/me/pros-status now returns 410. The catch() sets {has_lawyer:false, has_doctor:false}, so both bubbles RENDER on /analysis ('Minha Análise' > Escolha como seguir), /how-it-works, /result and quiz. Their text is 'Fale comigo pelo mural e contrate direto comigo'; tapping one opens /profissionais?tipo=..., which redirects home. Remove ProBubble from PlanChooser.tsx:26 (and remove the /path-choice call at line 12, which also gets 410).", "testID": "chooser-pro-bubble-lawyer, chooser-pro-bubble-doctor", "priority": "HIGH"},
+      {"component": "LegalOfferBubble (src/components/LegalOfferBubble.tsx)", "issue": "After 60s it shows 'Travou em alguma etapa? Você pode escolher um advogado cadastrado…' with the button 'Ver advogados cadastrados', which goes to /profissionais and then redirects home. Verified on /documents; also used in govbr-account.tsx:92,139, (onboarding)/quiz.tsx:322 and voice.tsx:158.", "testID": "legal-offer-bubble, legal-offer-accept", "priority": "HIGH"},
+      {"component": "choose-profile for lawyer/doctor", "issue": "REGRESSION. /auth/profiles now returns profiles: [] for lawyer/doctor. In _layout.tsx:72-74 'staff' still includes doctor/lawyer, so they are sent to /choose-profile, and line 81 returns early on choose-profile. Result: an empty 'Como você quer entrar?' screen with only 'Sair da conta'. /marketplace-encerrado is never shown, and direct URLs are also forced back to /choose-profile. Fix: drop doctor/lawyer from 'staff', or have choose-profile do setActAs('self') + replace('/marketplace-encerrado') when the list is empty and the role is doctor/lawyer.", "testID": "choose-profile", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/help (no params)", "issues": ["Still titled 'Reunião com advogado — Para marcar uma reunião, escolha um advogado cadastrado no diretório'. It is still reachable from sign.tsx:104, adhesion.tsx:151 and juridico.tsx:107."]},
+      {"screen": "/billing empty state", "issues": ["The text still says '…pedido automatizado e profissionais cadastrados' (billing.tsx:140)."]},
+      {"screen": "/admin/normas", "issues": ["Once armed, 'Confirmar: aprovar os 69 itens' stays armed indefinitely, with no Cancelar button and no timeout. Minor."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration106_marketplace_off_retest_http.py", "/app/test_reports/pytest/iter106_http.xml"],
+  "action_items": [
+    "HIGH: Remove ProBubble from PlanChooser (it shows lawyer/doctor bubbles because its catch() treats the 410 as 'no pro'). Also drop the /path-choice call.",
+    "HIGH: Remove LegalOfferBubble from documents, govbr-account, quiz and voice, or retire the component.",
+    "HIGH: Lawyer/doctor login is stuck on an empty choose-profile screen. Route these roles straight to /marketplace-encerrado (_layout.tsx 'staff' check and early return at line 81, or handle the empty profiles list in choose-profile.tsx).",
+    "Remove the 'Cadastre-se como profissional' link (login.tsx:68) and add /api/auth/signup-pro to MARKETPLACE_OFF_PREFIXES.",
+    "Close the leftover routes: /api/admin/finance/split-report, POST/GET /api/chat (exact path), /api/admin/clients/{id}/legal-docs.",
+    "Update the /help default copy, the billing empty-state copy, config help_message and the Termos/Privacidade HTML that describe the directory/mural/aba Consulta."
+  ],
+  "critical_code_review_comments": [
+    "A 410 from a shut-down endpoint must not fall into an optimistic fallback: ProBubble's catch() turns the 410 into 'show both pros'.",
+    "_layout.tsx still treats doctor/lawyer as 'staff' that needs profile choice, but auth_profiles now returns [] for them. The two parts are inconsistent.",
+    "Many dead screens remain in the bundle (profissionais, plans, juridico, appointments, help lawyer flow, cadastro-profissional, admin/request/[id] with appointment calls). They are only guarded by the redirect list."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration106_marketplace_off_retest_http.py (new)"],
+  "success_rate": {"backend": "91% (40/44; 4 failures are leftover leaks outside the requested list; all requested routes are 410)", "frontend": "~60% (items 3 and 5 pass; item 4 passes for admin but fails for lawyer/doctor; item 2 partial: direct URLs and the removed cards pass, but ProBubble and LegalOfferBubble remain)"},
+  "seed_data_creation": "Created TEST user test_it106_ack@example.org to check PrivateAppAck. It was deleted afterwards by user_id. No normas series approved (quarantine still 69). Iter105 suite created and cleaned up its own TEST offices/users.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Use iter106 HTTP file for 410 coverage. ProBubble shows on /analysis via 'Minha Análise' on home. LegalOfferBubble needs a 60s wait on /documents. Lawyer/doctor login: advogado@aposentei.com / medico@aposentei.com should land on /marketplace-encerrado. Do NOT tap normas-approve-all twice.",
+  "rca_of_issue": "ProBubble: api('/me/pros-status') now rejects with 410, and .catch(() => setSt({has_lawyer:false,has_doctor:false})) makes both bubbles visible. Lawyer dead-end: _layout.tsx sends staff (incl. doctor/lawyer) to /choose-profile when actAs is null; choose-profile gets profiles [] and offers nothing; the layout returns early for the choose-profile segment, so the doctor/lawyer → /marketplace-encerrado branch never runs."
+}

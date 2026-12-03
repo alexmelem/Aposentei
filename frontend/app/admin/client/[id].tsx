@@ -47,7 +47,6 @@ export default function AdminClient() {
   const [pppText, setPppText] = useState("");
   const [pppConfirm, setPppConfirm] = useState(false);
   const [lawyers, setLawyers] = useState<any[]>([]);
-  useFocusEffect(useCallback(() => { api<any[]>("/admin/lawyers").then(setLawyers).catch(() => {}); }, []));
   const [reqItems, setReqItems] = useState<string[]>(["ppp", "contrato_trabalho"]);
   const [reqNote, setReqNote] = useState("");
   const [retro, setRetro] = useState("");
@@ -359,11 +358,6 @@ export default function AdminClient() {
             </View>
           ) : null}
 
-          <View style={styles.card}>
-            <Text style={styles.h}>Procuração e documentos (IN 128/2022)</Text>
-            <Text style={styles.muted}>Gera procuração, termo de representação e declaração de contratação com os dados do cliente e da empresa contratada (Ajustes).</Text>
-            <PrimaryButton testID="admin-gen-docs" title="Gerar documentos agora" variant="outline" onPress={genDocs} loading={busy} />
-          </View>
 
           <View style={styles.card}>
             <Text style={styles.h}>Documentos ({d.documents.length})</Text>

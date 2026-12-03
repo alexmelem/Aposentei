@@ -8,7 +8,6 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { MedicalCard, MEDICAL_BENEFITS } from "@/src/components/MedicalCard";
 import { ListenButton } from "@/src/components/ListenButton";
-import { PlanChooser } from "@/src/components/PlanChooser";
 import { planName } from "@/src/utils/config";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
@@ -64,11 +63,8 @@ export default function Analysis() {
             {adh ? (
               <View style={styles.card} testID="analysis-plan">
                 <Text style={styles.h}>Seu plano: {planName(adh)}</Text>
-                {!adh.with_lawyer ? <PrimaryButton testID="analysis-upgrade" title="Ver advogados cadastrados" variant="outline" onPress={() => router.push("/profissionais" as any)} /> : null}
               </View>
-            ) : (
-              <PlanChooser title="Escolha como seguir" />
-            )}
+            ) : null}
 
             {last.qa?.length ? (
               <View style={styles.card} testID="analysis-answers">

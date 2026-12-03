@@ -12,7 +12,6 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
 import { HelpButton } from "@/src/components/HelpButton";
-import { LegalOfferBubble } from "@/src/components/LegalOfferBubble";
 import { ReportAnswer } from "@/src/components/ReportAnswer";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
@@ -149,14 +148,12 @@ export default function Voice() {
                   {result.proximos_passos.map((p, i) => <Text key={i} style={styles.docText}>{i + 1}. {p}</Text>)}
                 </View>
               ) : null}
-              <PrimaryButton testID="voice-adhesion" title="Ver advogados e médicos cadastrados" variant="secondary" onPress={() => router.push("/profissionais" as any)} />
               <PrimaryButton testID="voice-again" title="Falar de novo" variant="outline" onPress={() => { setResult(null); setPhase("idle"); setTyped(""); }} />
               <HelpButton step={`Resultado por voz: ${result.benefit_name}`} testID="voice-result-help" />
             </View>
           )}
         </ScrollView>
       </KeyboardAvoidingView>
-      {!result ? <LegalOfferBubble /> : null}
     </View>
   );
 }

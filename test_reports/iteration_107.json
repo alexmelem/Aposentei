@@ -1,0 +1,43 @@
+{
+  "summary": "Retest of the iter106 findings after the marketplace purge, over the public URL. Backend HTTP: 42 of 43 pass. All marketplace routes return 410 marketplace_encerrado, including POST/GET /api/chat, /api/chat/{id}, /api/auth/signup-pro, /api/admin/finance/split-report and /api/admin/clients/{id}/legal-docs. Admin /auth/profiles returns only admin and user. The lawyer and doctor accounts are deleted, so their login returns 401. The new scope answers 200: office, catalogo, credits, cnis, ppp, admin normas and integrity. The one failure is /api/config help_message, which still talks about the directory and mural. Mongo check (read-only): every marketplace collection is empty, there are no lawyer/doctor users and no 'Atendimento com profissional encerrado' notifications. EXCEPTION: the lawyers collection has 4 documents again, because _seed_lawyers() re-inserts LAWYER_SEED on every startup. Client UI passes every requested check. There are no 'cadastrado(a)' bubbles on /analysis, /how-it-works or /result. No popup appeared after 70s on /documents, /govbr-account, /quiz or /voice. The login screen has no professional sign-up link. /help shows only the app-questions flow, /billing has a neutral empty state, and the tabs are Início, PPP e CNIS and Perfil (no Consulta). All main screens open with no page errors. Admin: login goes to choose-profile, which offers only Equipe and Usuário. Choosing Equipe opens the panel with no doctor/lawyer/lead items. Base normativa opens with 69 items still in quarantine (nothing approved), and Avisos de integridade opens. Some leftover marketplace copy remains: config help_message, govbr_steps, /api/termos, the help.tsx audio text and the admin client 'Gerar documentos' card. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "startup _seed_lawyers (server.py:13737, 1130-1135)", "issue": "The lawyers collection has 4 documents again (lw_ana_silva, lw_carlos_mendes, lw_mariana_costa, lw_roberto_alves) after the purge. _seed_lawyers runs on every startup and upserts LAWYER_SEED. It runs right after _marketplace_shutdown_once is launched as a task, and it runs again on every restart. This breaks the requirement that the 'lawyers' collection be empty.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/config", "issue": "help_message (DB app_settings key=config) still says 'Escolha um advogado cadastrado no diretório ou publique o seu pedido no mural. A contratação e o pagamento são direto com ele, pelo app.' The last govbr_steps item says 'Se precisar, fale com um advogado do diretório.' It is in the DB and also in the default at server.py:3553, and it shows on the /govbr screen."},
+      {"endpoint": "GET /api/termos", "issue": "The terms still describe the 'diretório de advogados e médicos independentes, que você contrata direto' and say 'O pedido é feito por você, pelo profissional que você escolher'."},
+      {"endpoint": "server.py:13489", "issue": "The comment says 'só muda status, nada é apagado', but the function does delete_many. The comment is misleading."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "help.tsx:146", "issue": "After sending audio, the text says 'Áudio enviado para o advogado'. The help flow now goes to the team, so this should be e.g. 'enviado para a nossa equipe'. The header 'Tirar dúvidas sobre a contratação' (line 132) could be 'sobre o app'.", "testID": "help-audio-sent", "priority": "LOW"},
+      {"component": "admin/client/[id].tsx:362-366", "issue": "The 'Procuração e documentos (IN 128/2022)' card is always shown. Its 'Gerar documentos agora' button calls POST /admin/clients/{id}/legal-docs, which now returns 410, so the admin sees 'Erro ao gerar documentos.' The page also still fetches /admin/lawyers (line 50) and has the legal-assign / legal-chat blocks (200-214).", "testID": "admin-gen-docs", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Admin request detail", "issue": "admin/request/[id].tsx calls /lawyers and /admin/appointments/*, which all return 410. It is still reachable from MeetingsCalendar / admin-request items if any rows exist.", "affected_testIDs": ["admin-request-*", "cal-item-*"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration107_marketplace_purge_http.py", "/app/backend/tests/check_iter107_mongo_readonly.py", "/app/test_reports/pytest/pytest_iter107.xml"],
+  "action_items": [
+    "HIGH: Remove the _seed_lawyers() call from startup (server.py:13737), or add the LAWYER_SEED ids to app_settings.deleted_lawyers. Then delete the 4 re-seeded lawyer docs (filter lawyer_id in LAWYER_SEED ids).",
+    "Update app_settings.config.help_message and govbr_steps, plus the default at server.py:3553, to drop the 'diretório/mural/advogado do diretório' copy.",
+    "Rewrite the /api/termos (and check /api/privacidade) text that describes the directory of independent lawyers and doctors.",
+    "Remove the 'Procuração e documentos' card, the legal-assign/legal-chat blocks and the /admin/lawyers fetch from admin/client/[id].tsx. Retire admin/request/[id].tsx or stop it from calling 410 routes.",
+    "help.tsx: change 'Áudio enviado para o advogado' (line 146) and remove the unreachable marketplace branches (lines 64-106, 111). Optional cleanup: PendingPros.tsx, BpcFamilyResult onLegal 'Ver advogados cadastrados', the _layout.tsx lawyer/doctor branches, and the stale comment at server.py:13489."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 13.7k lines, far above the 700-line guideline.",
+    "Leftover marketplace code is still in the bundle (help.tsx eligibility branches, admin client/request pages, PendingPros) and calls 410 endpoints."
+  ],
+  "updated_files": ["/app/memory/test_credentials.md (removed the deleted lawyer/doctor accounts, as instructed)", "/app/backend/tests/test_iteration107_marketplace_purge_http.py (new)", "/app/backend/tests/check_iter107_mongo_readonly.py (new, read-only)"],
+  "success_rate": {"backend": "98% (42/43 HTTP; Mongo: 17/18 collections empty, lawyers=4)", "frontend": "100% of the requested checks (client + admin)"},
+  "seed_data_creation": "None. POST probes to /chat and /auth/signup-pro used TEST_ payloads, but the 410 middleware stopped them before anything was written. Normas series were NOT approved.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use test_iteration107_marketplace_purge_http.py for 410 coverage and check_iter107_mongo_readonly.py for the read-only Mongo state. Admin login goes through /choose-profile (Equipe / Usuário), then /admin. The Ajustes items are under the 'Mais' group, admin-tab-ajustes -> admin-open-normas / admin-open-integrity. Do NOT tap normas-approve-all. The lawyer/doctor accounts no longer exist. The old 500s from /api/office/calculos in backend.out.log are historical: malformed inputs now return 422.",
+  "rca_of_issue": "lawyers not empty: startup() in server.py:13728-13741 fires _marketplace_shutdown_once() as a background task and then awaits _seed_lawyers(), which upserts the 4 LAWYER_SEED docs with $setOnInsert. The purge runs once (guarded by launch_cleanups), but the seed runs on every boot, so the lawyers come back after the purge or on the next restart. Mitigation: drop the seed call and clean up the 4 docs."
+}

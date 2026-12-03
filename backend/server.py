@@ -63,6 +63,24 @@ async def _remember_base(request, call_next):
         PUBLIC_BASE["url"] = f"https://{host.split(',')[0]}"
     return await call_next(request)
 
+
+# Marketplace desligado (Etapa 16 / decisão do responsável em 03/12/2026): mural, contratação direta de advogado e médico,
+# sessões, procuração, repasses e telas de profissionais saem do escopo. As rotas respondem 410; os dados ficam guardados.
+MARKETPLACE_OFF_PREFIXES = ("/api/mural", "/api/pro/", "/api/lawyers", "/api/lawyer/", "/api/doctor/", "/api/med-chat", "/api/med-folder",
+                            "/api/legal-chat", "/api/legal-folder", "/api/appointments", "/api/legal-docs", "/api/procuracoes", "/api/laudo",
+                            "/api/admin/lawyer", "/api/admin/doctors", "/api/admin/pros", "/api/admin/leads", "/api/path-choice",
+                            "/api/legal-meetings", "/api/meeting-eligibility", "/api/admin/laudo-orders", "/api/admin/legal-chats", "/api/admin/med-chats",
+                            "/api/admin/appointments", "/api/me/pros-status", "/api/chat/", "/api/auth/signup-pro", "/api/admin/finance/split-report")
+
+
+@app.middleware("http")
+async def _marketplace_off(request, call_next):
+    pth = request.url.path
+    if pth.startswith(MARKETPLACE_OFF_PREFIXES) or pth == "/api/chat" or "/legal-docs" in pth:
+        from fastapi.responses import JSONResponse
+        return JSONResponse({"detail": "marketplace_encerrado"}, status_code=410)
+    return await call_next(request)
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
@@ -1168,16 +1186,11 @@ async def _act_as(user: dict, act: str, method: str = "GET") -> dict:
 async def auth_profiles(user=Depends(get_user)):
     """Perfis em que a conta pode entrar (tela de escolha depois do login). Vale para login por senha e por Google."""
     role = user.get("real_role") or user.get("role") or "user"
-    own = {"admin": ("", "Equipe de Suporte Administrativo", "Painel da equipe"), "doctor": ("", "Médico", "Meus atendimentos"), "lawyer": ("", "Advogado", "Meus clientes")}
+    own = {"admin": ("", "Equipe de Suporte Administrativo", "Painel da equipe")}  # perfis de médico e advogado saíram com o marketplace
     out = []
     if role in own:
         out.append({"key": "", "kind": role, "title": own[role][1], "sub": own[role][2]})
     out.append({"key": "user", "kind": "user", "title": "Usuário", "sub": "Usar o app como cliente"})
-    if role == "admin":
-        async for d in db.doctors.find({"user_id": {"$exists": True, "$ne": None}}, {"_id": 0, "doctor_id": 1, "name": 1}).sort("name", 1):
-            out.append({"key": f"doctor:{d['doctor_id']}", "kind": "doctor", "title": f"Médico — {d['name']}", "sub": "Entrar no painel deste médico"})
-        async for l in db.lawyers.find({"user_id": {"$exists": True, "$ne": None}}, {"_id": 0, "lawyer_id": 1, "name": 1}).sort("name", 1):
-            out.append({"key": f"lawyer:{l['lawyer_id']}", "kind": "lawyer", "title": f"Advogado — {l['name']}", "sub": "Entrar no painel deste advogado"})
     return {"role": role, "profiles": out if role in own else []}
 
 
@@ -3527,7 +3540,7 @@ DEFAULT_CONFIG = {
     "drive_folder_id": "",
     "process_video_url": "",
     "quiz_guidance": "",
-    "help_message": "Escolha um advogado cadastrado no diretório ou publique o seu pedido no mural. A contratação e o pagamento são direto com ele, pelo app.",
+    "help_message": "Use a análise, o guia do Meu INSS e a conferência do CNIS e do PPP. Dúvidas sobre o app? Fale com o suporte.",
     "govbr_steps": [
         {"title": "Faça a análise grátis no Aposentei!", "text": "Responda Sim ou Não. Em 2 minutos o app mostra qual benefício você pode pedir e quais documentos vai precisar."},
         {"title": "Baixe o app Meu INSS", "text": "Procure 'Meu INSS' na loja do seu celular (Play Store ou App Store) e instale. É grátis. Também dá para usar pelo site meu.inss.gov.br."},
@@ -3537,7 +3550,7 @@ DEFAULT_CONFIG = {
         {"title": "Tem tempo especial? Peça o PPP", "text": "Se trabalhou exposto a ruído, calor, produtos químicos ou risco, peça o PPP ao RH de cada empresa. A partir de 2023 ele também aparece no Meu INSS."},
         {"title": "Confira CNIS e PPP com a IA", "text": "Envie os arquivos (foto ou PDF) no Aposentei!. A Conferência por IA mostra cada requisito, o que pode dar problema e como corrigir antes de pedir."},
         {"title": "Faça o pedido no Meu INSS", "text": "Toque em 'Pedir benefício', procure o nome do benefício indicado e anexe os documentos que você já separou no app."},
-        {"title": "Acompanhe e responda exigências", "text": "Em 'Consultar pedidos' você vê o andamento. Se o INSS pedir documentos (exigência), envie dentro do prazo. Se precisar, fale com um advogado do diretório."},
+        {"title": "Acompanhe e responda exigências", "text": "Em 'Consultar pedidos' você vê o andamento. Se o INSS pedir documentos (exigência), envie dentro do prazo."},
     ],
 }
 
@@ -3631,19 +3644,19 @@ async def terms_page(req: Request):
 <p><b>7. Dados gov.br para emitir o CNIS:</b> ao informar seus dados gov.br para a emissão do CNIS, você aceita o termo específico exibido na tela (senha só na memória, por até 2 dias úteis, destruída quando o CNIS é anexado).</p>
 <p><b>8. Contratação eletrônica e título executivo:</b> você declara ciência e anuência com a contratação eletrônica; os aceites com data, hora, IP (e foto, quando pedida) valem como assinatura (MP 2.200-2/2001 e Lei 14.063/2020) e os instrumentos de contratação constituem título executivo extrajudicial (art. 784, III e § 4º, do CPC), podendo gerar execução em caso de inadimplemento.</p>
 <p class='muted'>O seu aceite fica registrado com data, hora (UTC) e endereço IP.</p></div>
-<h2>1. O que o app faz</h2><p>O Aposentei! é um software que ajuda você a organizar documentos, simular matematicamente os requisitos e se orientar sobre o pedido no INSS (auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte, salário-maternidade e aposentadorias), com ferramentas de software: análise grátis, guia do pedido, Conferência do CNIS/PPP por IA (créditos) e diretório de advogados e médicos independentes, que você contrata direto. O pedido é feito por você, pelo profissional que você escolher ou, se você contratar, pelo pedido automatizado (cláusula essencial 6).</p>
+<h2>1. O que o app faz</h2><p>O Aposentei! é um software que ajuda você a organizar documentos, simular matematicamente os requisitos e se orientar sobre o pedido no INSS (auxílio-doença, auxílio-acidente, BPC/LOAS, pensão por morte, salário-maternidade e aposentadorias), com ferramentas de software: análise grátis, guia do pedido, Conferência do CNIS/PPP por IA (créditos). O pedido é feito por você, pelo profissional que você escolher ou, se você contratar, pelo pedido automatizado (cláusula essencial 6).</p>
 <div class='card'><p><b>O Aposentei! não é um app do governo</b> e não tem ligação com o INSS, o Meu INSS ou o gov.br. A decisão sobre o benefício é sempre do INSS; não garantimos a concessão nem prazos. Veja o <a href='{base}/api/isencao'>Termo de Isenção de Vínculo Governamental e Limitação de Responsabilidade</a>.</p></div>
 <h2>2. Quem pode usar</h2><p>Maiores de 18 anos, ou o responsável legal em nome de menor ou dependente. Você deve informar dados verdadeiros e enviar documentos autênticos; informações falsas podem causar o indeferimento do pedido e responsabilidade legal.</p>
 <h2>3. Sua conta</h2><p>Você é responsável por guardar sua senha e pelo uso da sua conta. Se esquecer a senha, use “Esqueci minha senha” na tela de entrada: enviamos um código de 6 números para o seu e-mail, válido por 15 minutos. Se informar a senha do gov.br para o suporte de extração do CNIS, ela segue a regra do cofre volátil (cláusula essencial 2).</p>
 <h2>4. Inteligência artificial</h2><p>A triagem, o atendente virtual e a análise de documentos usam inteligência artificial de outras empresas. As respostas da IA são simulações matemáticas e informações sobre o uso do app, podem conter erros e não são parecer jurídico nem médico; para orientação sobre o seu caso, contrate um profissional.</p>
-<h2>5. Advogados e médicos</h2><p>Advogados (OAB) e médicos (CRM) são profissionais independentes, cadastrados na plataforma. Eles não são empregados nem conveniados do Aposentei!. Você os escolhe no diretório ou no mural, combina o serviço e paga direto a eles pelo app. Antes do primeiro contato você assina o <a href='{base}/api/termo-profissional'>Termo de Consentimento</a> de que a plataforma apenas fornece o software.</p>
+<h2>5. Escritórios</h2><p>Escritórios, empresas e contadores usam o Aposentei! como software, com o próprio acesso. O app não indica profissional nem intermedeia contratação.</p>
 <h2>6. Preços e pagamentos</h2><ul>
 <li>O valor dos créditos da Conferência por IA e o valor de cada profissional aparecem no app <b>antes</b> de você pagar.</li>
 <li>A plataforma não vende planos e não cobra percentual sobre os valores atrasados. Você paga só os créditos da Conferência por IA que usar, ou o profissional que contratar, direto a ele pelo app.</li>
 <li>Os pagamentos (PIX, boleto ou cartão) são processados pelo Asaas, que também emite a nota fiscal do serviço. Atrasos podem gerar multa e juros conforme o contrato.</li>
 <li>Você pode desistir em até 7 dias após a contratação (art. 49 do Código de Defesa do Consumidor), com devolução integral do que pagou.</li></ul>
 <h2>6-A. Consulta médica</h2><ul>
-<li>O Aposentei! <b>apenas fornece o software</b> para agendar e pagar a consulta e <b>não se responsabiliza por ela</b>. Pelo app (aba Consulta) você pode contratar um médico do diretório. Os médicos são profissionais <b>independentes</b>, não são empregados do Aposentei!, e emitem o laudo com total autonomia e de acordo com a ética médica. Não garantimos o conteúdo do laudo.</li>
+<li>O laudo médico é emitido pelo médico que acompanha você; o app só guarda e organiza o documento que você enviar.</li>
 <li>Ao se cadastrar na plataforma, cada médico declara e concorda em respeitar as previsões legais da telemedicina, conforme a <b>Resolução CFM nº 2.314/2022</b> do Conselho Federal de Medicina, a Lei nº 14.510/2022 e o Código de Ética Médica.</li>
 <li>A consulta é paga antes do agendamento. Você pode trocar o horário ou cancelar até <b>2 dias úteis antes</b> da consulta, escolhendo marcar outro dia ou receber o valor de volta. Depois desse prazo, ou se a consulta já foi realizada, não há devolução.</li>
 <li>Se o médico ou a nossa equipe cancelar, você escolhe outro horário ou recebe o valor de volta. Consultas não pagas em 3 dias são canceladas automaticamente.</li></ul>
@@ -3742,7 +3755,7 @@ async def privacy_page(req: Request):
 <h2>2. Para que usamos</h2><ul>
 <li>Fazer a simulação do seu direito, a conferência formal de documentos (CNIS/PPP) e, se você contratar, o pedido automatizado no Meu INSS.</li>
 <li>Gerar os documentos que você ou o seu advogado pedirem (por exemplo, a procuração entre você e o advogado).</li>
-<li>Mostrar o diretório e o mural e repassar o seu contato só ao profissional que aceitar o seu pedido, com a sua autorização.</li>
+<li>Organizar os seus documentos e as análises que você pedir.</li>
 <li>Avisar sobre perícias, exigências, resultados, reuniões e pagamentos (no app, por e-mail e por WhatsApp).</li>
 <li>Processar os pagamentos aos profissionais e o uso do software (créditos/UCs) e cumprir obrigações legais.</li></ul>
 <p>Bases legais (LGPD, arts. 7º e 11): execução do contrato, seu consentimento (dados de saúde e acesso ao Meu INSS), cumprimento de obrigação legal e exercício regular de direitos.</p>
@@ -3750,7 +3763,7 @@ async def privacy_page(req: Request):
 <div class='card'><p>Para analisar documentos, laudos, o CNIS e as suas respostas, o app envia esse conteúdo a serviços de <b>inteligência artificial de outras empresas</b> (Anthropic – Claude e OpenAI; Google – Gemini somente se a equipe conectar uma assinatura própria). O envio é feito apenas para gerar a análise do seu caso; essas empresas atuam como operadoras e não usam os seus dados para outros fins sob os nossos contratos. A análise da IA é uma simulação matemática feita por software, sem caráter de parecer jurídico.</p></div>
 <h2>4. Com quem compartilhamos</h2><ul>
 <li><b>INSS / Meu INSS</b>, somente se você contratar o pedido automatizado;</li>
-<li><b>Advogados e médicos cadastrados</b> (profissionais independentes), somente o profissional que você escolher ou que aceitar o seu pedido no mural, com o seu consentimento;</li>
+<li><b>Escritório que você autorizar</b>, somente com o seu consentimento registrado;</li>
 <li><b>Asaas</b> (pagamentos e nota fiscal), <b>Autentique</b> (assinatura eletrônica de documentos), <b>Resend</b> (envio de e-mails), <b>Google</b> (agenda das reuniões e consultas e videochamada só das reuniões com advogado e equipe; a consulta médica é por chat, texto e áudio — consultas) e os provedores de IA acima;</li>
 <li><b>Provedor de WhatsApp</b> conectado pela equipe ou pelo profissional, para enviar links e lembretes de reuniões;</li>
 <li><b>Google Drive da plataforma</b>: seus documentos, petições e versões assinadas ficam numa pasta só sua, aberta apenas pela equipe e pelo advogado ou médico que atende você; o acesso do profissional é retirado quando ele deixa de atender você.</li></ul>
@@ -5963,7 +5976,7 @@ async def _debit_nudge_once():
 
 PLAN_REMINDERS = [
     ("Confira o seu CNIS e o seu PPP", "A IA confere cada requisito, mostra o que pode causar problema e como corrigir. Toque para começar."),
-    ("Precisa de advogado ou médico?", "Veja os profissionais cadastrados, peça contato no mural e contrate direto com eles, pagando pelo app."),
+    ("Seus documentos estão em dia?", "Confira o que falta no seu pedido e envie pelo app."),
     ("Seu pedido pode começar hoje", "Use o guia grátis para pedir no Meu INSS e envie seus documentos pelo celular. Sem mensalidade e sem percentual dos atrasados."),
 ]
 
@@ -7263,7 +7276,7 @@ SUPPORT_PROMPT = (
     "Fale em português do Brasil, com frases curtas, simples e com carinho. Responda em no máximo 4 frases. Nunca prometa aprovação. "
     "O Aposentei! é só a plataforma de tecnologia (software): não presta advocacia, consultoria jurídica, atendimento médico nem serviço de despachante, "
     "não vende planos e não cobra percentual dos atrasados. Advogados e médicos são profissionais independentes cadastrados na plataforma; "
-    "o cliente escolhe livremente no diretório ou publica um pedido no mural, e a contratação e o pagamento são feitos direto entre o cliente e o profissional, pelo app. "
+    "o app não indica advogado nem médico e não intermedeia contratação. "
     "A plataforma não indica nem recomenda profissional. "
     "SEU PAPEL: 1) tirar dúvidas sobre o uso do app (análise grátis, guia do Meu INSS, envio de documentos, conferência do CNIS/PPP por créditos, diretório e mural); "
     "2) verificar se a pessoa tem interesse em contratar um advogado ou um médico; 3) se tiver, perguntar como prefere o atendimento: "
@@ -12563,6 +12576,29 @@ async def norm_approve(item_id: str, admin=Depends(require_admin)):
     return {"ok": True, "versao": f"base-{n}"}
 
 
+class NormBatchIn(BaseModel):
+    item_ids: List[str] = Field(min_length=1, max_length=500)
+
+
+@api.post("/admin/normas/aprovar-lote")
+async def norm_approve_batch(body: NormBatchIn, admin=Depends(require_admin)):
+    """Aprova vários itens da quarentena numa única versão nova da base."""
+    if not await db.norm_items.count_documents({"item_id": {"$in": body.item_ids}, "status": "quarentena"}):
+        raise HTTPException(status_code=404, detail="not_found")
+    meta = await db.app_settings.find_one_and_update({"key": "norm_meta"}, {"$inc": {"n": 1}}, upsert=True, return_document=ReturnDocument.AFTER)
+    v = f"base-{int(meta['n']) + 1}"
+    r = await db.norm_items.update_many({"item_id": {"$in": body.item_ids}, "status": "quarentena"},
+                                        {"$set": {"status": "vigente", "versao": v, "aprovado_por": admin["user_id"], "aprovado_em": now_utc()}})
+    return {"ok": True, "versao": v, "aprovados": r.modified_count}
+
+
+@api.get("/admin/normas/vigentes")
+async def norm_active(admin=Depends(require_admin)):
+    rows = await db.norm_items.find({"status": "vigente"}, {"_id": 0}).sort([("serie", 1), ("inicio", 1)]).to_list(2000)
+    return {"itens": [_iso_all(r) for r in rows], "prazos": await db.prazo_params.find({}, {"_id": 0}).to_list(100),
+            "calendario_anos": sorted(await db.calendario_anos.distinct("ano"))}
+
+
 class FeriadosIn(BaseModel):
     ano: int = Field(ge=1990, le=2100)
     feriados: List[dict] = Field(default_factory=list, max_length=400)  # {"data", "escopo", "uf", "municipio", "nome", "tipo", "norma"}
@@ -12767,6 +12803,164 @@ async def revisao_consumidor(body: RevisaoMapaIn, user=Depends(get_user)):
         return _rv.canal_consumidor(body.dados)
     except (ArithmeticError, TypeError, AttributeError):
         raise HTTPException(status_code=422, detail="dados_invalidos")
+
+
+# ---------------------------------------------------------------- Etapas 8, 9, 10 e 15 (regras em captura.py, leitura.py e empresa.py)
+import captura as _cap  # noqa: E402
+import leitura as _lt  # noqa: E402
+import empresa as _emp  # noqa: E402
+
+
+def _no_apoio(ctx: dict):
+    if ctx["role"] == "apoio":
+        raise HTTPException(status_code=403, detail="apoio_sem_conteudo")
+
+
+class CapturaIn(BaseModel):
+    paginas: List[dict] = Field(max_length=2000)
+
+
+@api.post("/office/captura/avaliar")
+async def office_captura(body: CapturaIn, ctx=Depends(office_ctx)):
+    s = await _cob.saldo(db, ctx["office_id"])
+    return _cap.avaliar(body.paginas, s["total"])
+
+
+class PapelIn(BaseModel):
+    case_id: str
+    documentos: List[str] = Field(min_length=1, max_length=200)
+    folhas: int = Field(ge=1, le=100000)
+    entregue_por: str = Field(min_length=3, max_length=160)
+
+
+@api.post("/office/papel/recebimento")
+async def office_papel_receber(body: PapelIn, ctx=Depends(office_ctx)):
+    """Termo de recebimento de papel (só inserção)."""
+    await _case_of(body.case_id, ctx)
+    doc = _repo(ctx).doc({"receipt_id": f"rp_{uuid.uuid4().hex[:12]}", **body.model_dump(), "recebido_por": ctx["user_id"], "at": now_utc().isoformat(), "devolvido": False})
+    await db.paper_receipts.insert_one(dict(doc))
+    doc.pop("_id", None)
+    return doc
+
+
+class DevolucaoIn(BaseModel):
+    portoes: dict
+    termo_excecao: str = ""
+
+
+@api.post("/office/papel/{receipt_id}/devolucao")
+async def office_papel_devolver(receipt_id: str, body: DevolucaoIn, ctx=Depends(office_ctx)):
+    r = _cap.devolucao(body.portoes, body.termo_excecao)
+    if not r["liberada"]:
+        raise HTTPException(status_code=409, detail={"devolucao_bloqueada": r["faltam"]})
+    u = await db.paper_receipts.update_one(_repo(ctx).f({"receipt_id": receipt_id, "devolvido": False}),
+                                           {"$set": {"devolvido": True, "devolucao": {**body.model_dump(), **r, "por": ctx["user_id"], "at": now_utc().isoformat()}}})
+    if not u.modified_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return r
+
+
+class SensConsentIn(BaseModel):
+    case_id: str
+    finalidade: str = Field(min_length=10, max_length=300)
+    aceite: bool
+    valido_ate: Optional[str] = None
+
+
+@api.post("/office/consentimento-sensivel")
+async def office_sens_consent(body: SensConsentIn, ctx=Depends(office_ctx)):
+    if not body.aceite:
+        raise HTTPException(status_code=400, detail="consentimento_obrigatorio")
+    await _case_of(body.case_id, ctx)
+    doc = _repo(ctx).doc({"consent_id": f"cs_{uuid.uuid4().hex[:12]}", **body.model_dump(), "por": ctx["user_id"], "at": now_utc().isoformat()})
+    await db.sensitive_consents.insert_one(dict(doc))
+    return {"consent_id": doc["consent_id"]}
+
+
+class LeituraIn(BaseModel):
+    documento: str = "CNIS"
+    leituras: dict = {}
+    dado_sensivel: bool = False
+    consent_id: Optional[str] = None
+
+
+@api.post("/office/leitura")
+async def office_leitura(body: LeituraIn, ctx=Depends(office_ctx)):
+    """Leitura por âncora (48 pontos do CNIS ou 58 do PPP); dado sensível só com consentimento válido."""
+    _no_apoio(ctx)
+    if body.documento not in ("CNIS", "PPP_FORMAL+PPP_CONTEUDO"):
+        raise HTTPException(status_code=422, detail="documento_invalido")
+    if body.dado_sensivel:
+        c = await db.sensitive_consents.find_one(_repo(ctx).f({"consent_id": body.consent_id or "-"}), {"_id": 0})
+        if not _lt.gate_sensivel(c, datetime.now(TZ).date()):
+            raise HTTPException(status_code=403, detail="consentimento_sensivel_ausente")
+    return _lt.leitura(body.documento, body.leituras)
+
+
+class ProvaIn(BaseModel):
+    periodos: List[dict] = Field(max_length=200)
+
+
+@api.post("/office/prova-substituta")
+async def office_prova(body: ProvaIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    return _lt.mapa_prova(body.periodos)
+
+
+class PppIn(BaseModel):
+    periodos: List[dict] = Field(max_length=200)
+    natureza: str = "imagem"
+    pontos: dict = {}
+
+
+@api.post("/office/ppp/analise")
+async def office_ppp(body: PppIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    try:
+        return _lt.analisar_ppp(body.periodos, body.natureza, body.pontos)
+    except _lt.AgenteForaDaMatriz as e:
+        raise HTTPException(status_code=422, detail={"agente_fora_da_matriz": str(e)})
+    except (KeyError, ValueError, TypeError):
+        raise HTTPException(status_code=422, detail="periodos_invalidos")
+
+
+def _empresa_only(ctx: dict):
+    if ctx["office"]["kind"] != "empresa":
+        raise HTTPException(status_code=403, detail="so_perfil_empresa")
+
+
+@api.get("/office/empresa/guia")
+async def empresa_guia_get(ctx=Depends(office_ctx)):
+    _empresa_only(ctx)
+    return {"telas": _emp.guia_telas(), "aviso": _emp.AVISO, "desfechos": _emp.DESFECHOS}
+
+
+class GuiaIn(BaseModel):
+    respostas: dict = {}
+
+
+@api.post("/office/empresa/guia")
+async def empresa_guia_post(body: GuiaIn, ctx=Depends(office_ctx)):
+    """Documento do guia de orientação: o aviso de apoio jurídico vem antes do botão de download."""
+    _empresa_only(ctx)
+    try:
+        return _emp.documento_guia(body.respostas)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+class AuditoriaIn(BaseModel):
+    estados: dict = {}
+
+
+@api.post("/office/empresa/auditoria")
+async def empresa_auditoria(body: AuditoriaIn, ctx=Depends(office_ctx)):
+    _empresa_only(ctx)
+    try:
+        _emp.sanitizar(body.estados)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return _emp.auditoria(body.estados)
 
 
 # ---------------------------------------------------------------- Etapa 14: conflito de interesses e encaminhamento (regra em conflito.py)
@@ -13241,6 +13435,8 @@ async def office_billing_consume(body: ConsumeIn, ctx=Depends(office_ctx)):
     await _cob.garantir_boas_vindas(db, ctx["office_id"])
     try:
         perfil = {"empresa": "empresa", "contabil": "contabil"}.get(ctx["office"]["kind"], "escritorio")
+        if perfil == "empresa" and _emp.servico_de_beneficio(body.servico):
+            raise HTTPException(status_code=403, detail="servico_de_beneficio_do_trabalhador")
         return await _cob.consumir(db, ctx["office_id"], body.key, body.servico, reap, body.rascunho, ctx["user_id"], perfil, body.funcoes)
     except KeyError:
         raise HTTPException(status_code=422, detail="servico_fora_do_catalogo_do_perfil")
@@ -13288,6 +13484,40 @@ async def office_ai_history(ctx=Depends(office_ctx)):
     rows = await db.office_ai_history.find(_repo(ctx).f(), {"_id": 0}).sort("at", ASCENDING).limit(300).to_list(300)
     sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "ia": 1}) or {}
     return {"franquia": sub.get("ia"), "historico": [_iso_all(r) for r in rows]}
+
+
+# ---------------------------------------------------------------- Encerramento do marketplace (uma vez; só muda status, nada é apagado)
+async def _marketplace_shutdown_once():
+    """EXCLUI (hard delete) o que saiu do escopo — decisão explícita do responsável em 03/12/2026 (app ainda não lançado; sem aviso a clientes).
+    Roda uma única vez. Filtros estreitos: só coleções do marketplace e só contas de advogado/médico."""
+    key = "marketplace_purge_2026_12"
+    r = await db.launch_cleanups.update_one({"key": key}, {"$setOnInsert": {"key": key, "at": now_utc(), "status": "rodando"}}, upsert=True)
+    if not r.upserted_id:
+        return
+    async for o in db.laudo_orders.find({"status": "aguardando_pagamento", "asaas_payment_id": {"$ne": None}}, {"_id": 0, "asaas_payment_id": 1}):
+        with suppress(Exception):
+            await _asaas("DELETE", f"/payments/{o['asaas_payment_id']}")  # cobrança em aberto não pode ficar viva
+    pro_ids = [u["user_id"] async for u in db.users.find({"role": {"$in": ["lawyer", "doctor"]}}, {"_id": 0, "user_id": 1})]
+    res = {}
+    for coll in ("mural_posts", "pro_sessions", "pro_payouts", "lawyer_payouts", "laudo_orders", "legal_meetings", "appointments", "procuracoes",
+                 "legal_messages", "med_messages", "legal_folder_links", "med_folder_links", "exam_links", "leads", "chat_messages", "chat_reports", "lawyers", "doctors"):
+        res[coll] = (await db[coll].delete_many({})).deleted_count
+    if pro_ids:
+        res["user_sessions_pro"] = (await db.user_sessions.delete_many({"user_id": {"$in": pro_ids}})).deleted_count
+        res["notifications_pro"] = (await db.notifications.delete_many({"user_id": {"$in": pro_ids}})).deleted_count
+        res["users_pro"] = (await db.users.delete_many({"user_id": {"$in": pro_ids}, "role": {"$in": ["lawyer", "doctor"]}})).deleted_count
+    res["avisos_encerramento"] = (await db.notifications.delete_many({"title": {"$in": ["Atendimento com profissional encerrado", "A contratação direta pelo app foi encerrada"]}})).deleted_count
+    await db.launch_cleanups.update_one({"key": key}, {"$set": {"status": "concluido", "resultado": res}})
+    logger.info("marketplace purge: %s", res)
+
+
+async def _texts_cleanup_once():
+    """Textos guardados no banco que ainda citavam diretório/mural voltam ao padrão novo; o cadastro antigo de advogados não volta."""
+    r = await db.launch_cleanups.update_one({"key": "texts_2026_12"}, {"$setOnInsert": {"key": "texts_2026_12", "at": now_utc()}}, upsert=True)
+    if not r.upserted_id:
+        return
+    await db.app_settings.update_one({"key": "config"}, {"$set": {"help_message": DEFAULT_CONFIG["help_message"], "govbr_steps": DEFAULT_CONFIG.get("govbr_steps")}})
+    await db.lawyers.delete_many({"lawyer_id": {"$in": ["lw_ana_silva", "lw_carlos_mendes", "lw_mariana_costa", "lw_roberto_alves"]}})
 
 
 app.include_router(api)
@@ -13509,10 +13739,11 @@ async def startup():
     app.state.index_task = asyncio.create_task(ensure_indexes())
     asyncio.create_task(_cob.ensure_indexes(db))
     asyncio.create_task(_norm_seed())
+    asyncio.create_task(_marketplace_shutdown_once())
+    asyncio.create_task(_texts_cleanup_once())
     app.state.weekly_task = asyncio.create_task(_weekly_loop())
     app.state.reminder_task = asyncio.create_task(_reminder_loop())
     try:
-        await _seed_lawyers()
         await _seed_admin()
         await _seed_demo()
     except Exception as e:

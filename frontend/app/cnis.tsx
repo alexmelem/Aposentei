@@ -151,7 +151,6 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
     try {
       const r = await api<any>("/retirement/prebook", { method: "POST" });
       setStatus((s: any) => ({ ...s, alert: { ...s.alert, prebooked: true, has_adhesion: r.has_adhesion } }));
-      if (!r.has_adhesion) router.push("/profissionais" as any);
     } catch { setErr("Não foi possível reservar agora. Tente de novo."); }
     finally { setBusy(null); }
   };
@@ -185,9 +184,7 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
             ) : alert.has_adhesion ? (
               <Text style={styles.dateOk} testID="cnis-prebooked">✅ Pedido contratado. No dia {alertDate} vamos avisar você e apresentar o seu pedido.</Text>
             ) : (
-              <Pressable testID="cnis-prebook-plan" onPress={() => router.push("/profissionais" as any)} style={styles.dateBtn} accessibilityRole="button">
-                <Text style={styles.dateBtnT}>Escolher um advogado cadastrado para o pedido</Text>
-              </Pressable>
+              <Text style={styles.dateOk} testID="cnis-prebook-plan">Reserva feita. No dia {alertDate} vamos avisar você.</Text>
             )}
           </View>
         ) : null}

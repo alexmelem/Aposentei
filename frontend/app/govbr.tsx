@@ -6,8 +6,6 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
 import { HelpButton } from "@/src/components/HelpButton";
-import { DiyHelpReminder } from "@/src/components/DiyHelpReminder";
-import { LegalOfferBubble } from "@/src/components/LegalOfferBubble";
 import { useRouter } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
@@ -73,25 +71,8 @@ export default function GovBr() {
         ) : null}
         <PrimaryButton testID="govbr-go-account" title="Cadastrar minha conta gov.br no app" variant="secondary" onPress={() => router.push("/govbr-account")}
           icon={<MaterialCommunityIcons name="account-lock" size={24} color={colors.onBrandSecondary} />} />
-        <DiyHelpReminder />
         <PrimaryButton testID="govbr-go-protocolo" title="Prefere o pedido automatizado? Veja aqui" variant="outline" onPress={() => router.push("/protocolo" as any)} />
-        <View style={styles.changeBox} testID="govbr-change-box">
-          <Text style={styles.changeTitle}>Prefere a ajuda de um profissional?</Text>
-          {[
-            ["account-tie", "Advogados e médicos cadastrados no mural"],
-            ["whatsapp", "Contato direto pelo WhatsApp, sem mostrar telefone"],
-            ["handshake", "Você escolhe e contrata direto com o profissional"],
-          ].map(([ic, t]) => (
-            <View key={t} style={styles.changeRow}>
-              <MaterialCommunityIcons name={ic as any} size={28} color={colors.onAccent} />
-              <Text style={styles.changeT}>{t}</Text>
-            </View>
-          ))}
-          <PrimaryButton testID="govbr-want-app" title="Ver o mural de profissionais" onPress={() => { api("/path-choice", { method: "POST", body: JSON.stringify({ path: "advogado" }) }).catch(() => {}); router.push("/profissionais" as any); }}
-            icon={<MaterialCommunityIcons name="hand-heart" size={26} color={colors.onBrandPrimary} />} />
-        </View>
       </ScrollView>
-      <LegalOfferBubble />
     </View>
   );
 }

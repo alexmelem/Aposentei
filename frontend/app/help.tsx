@@ -16,7 +16,7 @@ import { useConfig } from "@/src/utils/config";
 
 export default function Help() {
   const { step, reschedule, purpose } = useLocalSearchParams<{ step?: string; reschedule?: string; purpose?: string }>();
-  const duvidas = purpose === "duvidas" && !reschedule;
+  const duvidas = true; // reunião com advogado saiu do escopo: a tela de ajuda é só para dúvidas do app
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const cfg = useConfig();
@@ -97,7 +97,7 @@ export default function Help() {
             ? <PrimaryButton testID="help-go-analysis" title="Fazer a análise" onPress={() => router.replace("/(onboarding)/quiz")} />
             : needSign
               ? <PrimaryButton testID="help-go-sign" title="Enviar documentos e assinar" onPress={() => router.replace("/fill-data")} />
-              : <PrimaryButton testID="help-go-legal" title="Ver advogados e médicos" onPress={() => router.replace("/profissionais" as any)} />}
+              : null}
           {!needSign ? <PrimaryButton testID="help-go-doubts" title="Tirar dúvidas sobre o app" variant="outline" onPress={() => router.replace({ pathname: "/help", params: { purpose: "duvidas" } })} /> : null}
           <PrimaryButton testID="help-go-support" title="Tirar dúvidas com a atendente" variant="outline" onPress={() => router.replace("/support")} />
         </ScrollView>
@@ -121,7 +121,7 @@ export default function Help() {
           </View>
           <View style={styles.tip}><MaterialCommunityIcons name="bell-ring" size={26} color={colors.brandPrimary} /><Text style={styles.tipText}>Você também verá a reunião em “Minhas reuniões”. Não precisa fazer mais nada agora.</Text></View>
           <PrimaryButton testID="help-go-home" title="Voltar ao início" onPress={() => router.replace("/(tabs)")} />
-          <PrimaryButton testID="help-go-appointments" title="Minhas reuniões" variant="outline" onPress={() => (reschedule && router.canGoBack() ? router.back() : router.replace("/appointments"))} />
+
         </ScrollView>
       </View>
     );
@@ -143,7 +143,7 @@ export default function Help() {
             <Text style={styles.label}>Quer contar algo? (opcional)</Text>
             <TextInput testID="help-note" style={styles.input} value={note} onChangeText={setNote} multiline placeholder="Ex: não consegui anexar o laudo" placeholderTextColor={colors.muted} />
             <MicButton testID="help-mic" label="Mandar áudio" onRecorded={sendAudio} onText={(t) => setNote((n) => (n ? `${n} ${t}` : t))} />
-            {audioSent ? <Text style={styles.chosen} testID="help-audio-sent">Áudio enviado para o advogado. O texto do que você falou aparece acima.</Text> : null}
+            {audioSent ? <Text style={styles.chosen} testID="help-audio-sent">Áudio enviado para a equipe. O texto do que você falou aparece acima.</Text> : null}
           </> : null}
           {slot ? <Text style={styles.chosen} testID="help-chosen">Escolhido: {slot.label}</Text> : null}
           {error ? <Text style={styles.err} testID="help-error">{error}</Text> : null}

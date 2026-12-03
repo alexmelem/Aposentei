@@ -84,8 +84,7 @@ export default function Sign() {
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
           {st.blocked_missing?.length ? <PersonalDocsGate missing={st.blocked_missing} /> : docs.length === 0 ? (
-            <View style={styles.card} testID="sign-empty"><Text style={styles.line}>Os documentos para assinar aparecem aqui quando o seu advogado enviar.</Text>
-              <PrimaryButton testID="sign-go-adhesion" title="Escolher um advogado cadastrado" onPress={() => router.push("/profissionais" as any)} /></View>
+            <View style={styles.card} testID="sign-empty"><Text style={styles.line}>Os documentos para assinar aparecem aqui quando houver algum para você.</Text></View>
           ) : (
             <>
               <View style={styles.card}>

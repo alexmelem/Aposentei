@@ -8,10 +8,8 @@ import { useRouter } from "expo-router";
 import { useConfig } from "@/src/utils/config";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
-import { PlanChooser } from "@/src/components/PlanChooser";
 import { ListenButton } from "@/src/components/ListenButton";
 import { HelpButton } from "@/src/components/HelpButton";
-import { LegalOfferBubble } from "@/src/components/LegalOfferBubble";
 import { UnderstandTools } from "@/src/components/UnderstandTools";
 import { ReportAnswer } from "@/src/components/ReportAnswer";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -192,10 +190,8 @@ export default function Quiz() {
                   <View style={styles.photoHead}><MaterialCommunityIcons name="stethoscope" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>O INSS exige laudo médico</Text></View>
                   <Text style={styles.noLaudoT}>Para auxílio-doença, auxílio-acidente, aposentadoria por invalidez e BPC por deficiência, o INSS pede um laudo médico recente, com o CID da doença, assinado pelo médico. Sem laudo, o pedido costuma ser negado.</Text>
                   <Text style={styles.noLaudoT}>Um bom laudo tem: seu nome, o CID da doença, como ela atrapalha o trabalho ou o dia a dia, data de até 6 meses, assinatura e CRM do médico.</Text>
-                  <Text style={styles.noLaudoT}>Você pode marcar pelo app uma consulta com um médico cadastrado, que avalia o seu caso e, se for o caso, emite o laudo.</Text>
-                  <ListenButton text="O INSS exige laudo médico. Você pode marcar pelo app uma consulta com um médico cadastrado." testID="quiz-no-laudo-listen" />
-                  <PrimaryButton testID="quiz-no-laudo-book" title="Consultar médico pelo app" onPress={() => router.push("/(tabs)/medico")}
-                    icon={<MaterialCommunityIcons name="calendar-plus" size={26} color={colors.onBrandPrimary} />} />
+                  <Text style={styles.noLaudoT}>Peça o laudo ao médico que acompanha você.</Text>
+                  <ListenButton text="O INSS exige laudo médico. Peça o laudo ao médico que acompanha você." testID="quiz-no-laudo-listen" />
                   <PrimaryButton testID="quiz-no-laudo-continue" title="Continuar as perguntas" variant="outline" onPress={() => answer("sem_laudo")} />
                 </View>
               ) : (
@@ -308,7 +304,6 @@ export default function Quiz() {
               </View>
             ) : null}
             <Text style={styles.note}>É uma orientação. Quem decide é o INSS. Simulação feita por software, sem parecer jurídico.</Text>
-            <PlanChooser />
           </View>
         ) : null}
 
@@ -321,7 +316,6 @@ export default function Quiz() {
         <View style={{ flex: 1 }} />
         <HelpButton step={helpStep} testID="quiz-help" />
       </ScrollView>
-      {step?.tipo !== "resultado" ? <LegalOfferBubble /> : null}
     </View>
   );
 }

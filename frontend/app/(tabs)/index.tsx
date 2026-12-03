@@ -10,7 +10,6 @@ import { useConfig } from "@/src/utils/config";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
 import { api } from "@/src/utils/api";
-import { ProBubble } from "@/src/components/ProBubble";
 
 type TriageOut = { triage_id: string; recommended_benefit?: string | null; benefit_name?: string | null; created_at: string };
 
@@ -31,12 +30,10 @@ export default function Home() {
   const cfg = useConfig();
   const [triage, setTriage] = useState<TriageOut | null>(null);
   const [docsCount, setDocsCount] = useState(0);
-  const [apptsCount, setApptsCount] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [story, setStory] = useState<string | null>(null);
   const [check, setCheck] = useState<{ total: number; done: number; pending: number; ready: boolean; items: { key: string; title: string; done: boolean }[] } | null>(null);
   const [more, setMore] = useState(false);
-  const [legal, setLegal] = useState(false);
   const [caseInfo, setCaseInfo] = useState<{ status_label?: string; protocolo?: string } | null>(null);
   const [retire, setRetire] = useState<{ date: string; rule?: string; future: boolean; today: string; prebooked?: boolean } | null>(null);
 
@@ -45,15 +42,13 @@ export default function Home() {
     try {
       api<any>("/retirement").then(setRetire).catch(() => {});
       api<any>("/testimonial").then((r) => setStory(r.eligible ? (r.testimonial?.status || "novo") : null)).catch(() => {});
-      const [t, d, ap, g] = await Promise.all([
+      const [t, d, g] = await Promise.all([
         api<TriageOut | null>("/triage/latest").catch(() => null),
         api<any[]>("/documents").catch(() => []),
-        api<any[]>("/appointments").catch(() => []),
         api<any>("/checklist").catch(() => null),
       ]);
-      api<any>("/adhesion").then((a) => { setLegal(!!a && !a.rescinded_at && !!a.with_lawyer); }).catch(() => {});
       api<any>("/case").then(setCaseInfo).catch(() => {});
-      setTriage(t); setDocsCount(d?.length || 0); setApptsCount(ap?.length || 0); setCheck(g);
+      setTriage(t); setDocsCount(d?.length || 0); setCheck(g);
     } finally { setRefreshing(false); }
   }, []);
 
@@ -84,16 +79,6 @@ export default function Home() {
             onPress={() => router.push("/notifications")} />
         ) : null}
 
-        {legal ? (
-          <Pressable testID="home-legal-chat" onPress={() => router.push("/juridico" as any)} style={styles.legalCard} accessibilityRole="button">
-            <MaterialCommunityIcons name="scale-balance" size={36} color={colors.onBrandPrimary} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.legalH}>Falar com o meu advogado</Text>
-              <Text style={styles.legalT}>Chat por texto e áudio com o advogado que você contratou</Text>
-            </View>
-          </Pressable>
-        ) : null}
-        {!caseInfo ? <ProBubble testID="home-pro-bubble" /> : null}
 
         {triage && check && check.pending > 0 && !caseInfo ? (
           <Pressable testID="home-pending" style={styles.pending} onPress={() => router.push("/checklist")} accessibilityRole="button">
@@ -108,7 +93,7 @@ export default function Home() {
 
         {triage && check?.ready ? (
           <ActionCard testID="home-ready" icon="check-decagram" color={colors.success}
-            title="Tudo entregue" subtitle="Siga com o guia, o pedido automatizado ou o seu advogado"
+            title="Tudo entregue" subtitle="Siga com o guia ou o pedido automatizado"
             onPress={() => router.push("/checklist")} />
         ) : null}
 
@@ -146,7 +131,6 @@ export default function Home() {
           {triage ? <Tile testID="go-checklist" icon="clipboard-check" color={colors.brandPrimary} title="Meu pedido" sub={check ? `${check.done} de ${check.total} prontos` : "O que falta"} onPress={() => router.push("/checklist")} /> : null}
           <Tile testID="go-conferencia" icon="clipboard-check-outline" color={colors.brandPrimary} title="Conferência por IA" sub="CNIS e PPP item por item" onPress={() => router.push("/conferencia" as any)} />
           <Tile testID="go-documents" icon="file-document-multiple" color={colors.brandSecondary} title="Documentos" sub={`${docsCount} enviado(s)`} onPress={() => router.push("/documents")} />
-          <Tile testID="home-medical" icon="stethoscope" color={colors.brandPrimary} title="Médico e laudo" sub="Consulta ou laudo" onPress={() => router.push("/(tabs)/medico")} />
           <Tile testID="go-support" icon="headset" color={colors.success} title="Suporte" sub="Tire dúvidas" onPress={() => router.push("/support")} />
         </View>
 
@@ -182,11 +166,6 @@ export default function Home() {
                 onPress={() => router.push("/testimonial")} />
             ) : null}
 
-            {apptsCount > 0 ? (
-              <ActionCard testID="go-appointments" icon="calendar-clock" color={colors.brandSecondary}
-                title="Minhas reuniões" subtitle={`${apptsCount} agendada(s)`}
-                onPress={() => router.push("/appointments")} />
-            ) : null}
           </>
         ) : null}
 

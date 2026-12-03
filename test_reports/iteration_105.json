@@ -1,0 +1,45 @@
+{
+  "summary": "Tested carga oficial approval (UI + API), the marketplace shutdown (API + UI) and Etapas 8/9/10/15 over the public URL. Backend: 29 of 29 new HTTP tests pass. The regression files also pass: iter104 HTTP 25 passed and 5 skipped on purpose; local etapas 8/9/10/15 + 4/5 40 passed. Admin UI: Mais > Ajustes > admin-open-normas opens normas-screen with 5 series in quarantine. Tapping normas-approve-salario_minimo showed '3 item(ns) aprovados. Base agora na versão base-10.' The series left quarantine and appears in normas-vigentes. Only salario_minimo was approved; teto_contribuicao, maior_teto_beneficio, reajuste and juros_mora are still in quarantine (69 items). After approval, salario_minimo 2026-03 = 1621.00 (Decreto nº 12.797) and teto_contribuicao 2026-03 = 422 lacuna. The 6 requested marketplace routes return 410. The client home has no professional bubble, no 'Médico e laudo' tile and no 'Consulta' tab. The admin panel has no Equipe group and no Chats jurídicos/Reuniões. The lawyer account reaches /marketplace-encerrado and Sair works. The shutdown is incomplete, though: several marketplace backend routes still answer 200, including write paths (POST /legal-meetings creates paid meetings; /admin/laudo-orders/{id}/pay-doctor sends Asaas PIX). The client app still has many entry points to /profissionais, which still shows the directory and mural. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "MARKETPLACE_OFF_PREFIXES (server.py:69)", "issue": "These marketplace routes are not covered and still answer: GET /api/admin/laudo-orders (200, lists orders), POST /api/admin/laudo-orders/{id}/pay-doctor|fee|reassign|cancel (pay-doctor sends a real Asaas PIX), GET /api/admin/legal-chats (200), GET /api/admin/finance/split-report (200), POST /api/admin/appointments/{id}/assign|status|meet-link (reach validation, so they are live), POST /api/legal-meetings (charges R$150 for a meeting with a lawyer), GET /api/legal-meetings/options (200), POST /api/legal-meetings/{id}/choose|cancel, GET /api/meeting-eligibility (200), GET /api/me/pros-status (200), /api/chat/{lawyer_id}[/block|/report|/status] (live), /api/admin/clients/{id}/legal-lawyer and /legal-docs. Add prefixes such as /api/admin/laudo-orders, /api/admin/legal-chats, /api/admin/appointments, /api/legal-meetings, /api/meeting-eligibility, /api/me/pros-status, /api/chat/lw_ (or check the lawyer chat path), /api/admin/finance/split-report and /api/admin/clients/*/legal-*.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/auth/profiles", "issue": "Still lists doctor/lawyer profiles. Admin sees 'Médico — Dr. Teste Médico' and 'Advogado — Dr. Carlos Mendes'; the lawyer account sees 'Advogado / Meus clientes', even though every lawyer and doctor is now active:false. Choosing one sends the admin to /marketplace-encerrado, where the only button is 'Sair' (logs the admin out). The lawyer only reaches /marketplace-encerrado after tapping 'Advogado'; tapping 'Usuário' opens the client app."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Admin Ajustes", "issue": "Item 'Médicos, consultas e laudos' is still listed. It opens /admin/doctors, a marketplace screen that loads through the uncovered /admin/laudo-orders and still offers 'Salvar repasse' and 'Ver conversa do atendimento'. Reference: frontend/app/admin/index.tsx:322", "testID": "admin-open-doctors", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Client -> /profissionais (directory + mural)", "issue": "The 'Ver o mural de profissionais' link is gone, but /govbr (and /documents) still show the DiyHelpReminder card: 'Prefere a ajuda de um profissional? Veja advogados e médicos cadastrados e peça contato pelo mural. Você combina e paga direto ao profissional'. The card opens /profissionais, which shows Advogados/Médicos tabs and the mural form (posting hits /api/mural -> 410). Other entry points to /profissionais are still live: support.tsx:76 support-handoff, analysis.tsx:67 analysis-upgrade 'Ver advogados cadastrados', sign.tsx:88 'Escolher um advogado cadastrado', voice.tsx:152, help.tsx:100, cnis.tsx:154/188, familia.tsx:122, notifications.tsx:40, (onboarding)/adhesion.tsx:53. juridico.tsx and help.tsx call /legal-meetings. Reference: frontend/src/components/DiyHelpReminder.tsx:9-15", "affected_testIDs": ["diy-help-reminder", "support-handoff", "analysis-upgrade", "sign-go-adhesion", "voice-adhesion", "help-go-legal", "cnis-prebook-plan"]}
+    ],
+    "design_issues": [
+      {"screen": "PrivateAppAck modal ('Antes de começar')", "issues": ["The text still says the app helps you 'encontrar profissionais cadastrados' and that data is shared with 'advogado, médico cadastrado'. This is out of scope after the shutdown. Reference: src/components/PrivateAppAck.tsx:54,63", "Tapping the centre of the private-ack-terms box lands on the inline links (Termos de Uso), so the box does not toggle. The touch target for the checkbox itself is unclear."]},
+      {"screen": "/admin/normas", "issues": ["The series card shows only 'Fonte: itens[0].norma'. For salário mínimo it showed 'Decreto nº 11.864' next to the 2025 and 2026 values, whose sources are Decreto 12.342 and 12.797. The reviewer approving cannot see each item's source. Reference: app/admin/normas.tsx:65", "'Aprovar tudo' (normas-approve-all) approves 69+ items in one tap with no confirmation dialog, which is risky given the 'do not approve everything' instruction."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration105_carga_marketplace_etapas_8_9_10_15_http.py", "/app/test_reports/pytest/iteration105.xml"],
+  "action_items": [
+    "HIGH: Add the remaining marketplace routes to MARKETPLACE_OFF_PREFIXES (list in backend_issues.critical). Pay special attention to POST /api/legal-meetings and POST /api/admin/laudo-orders/{id}/pay-doctor (real Asaas transfer).",
+    "HIGH: Remove or redirect DiyHelpReminder (govbr.tsx:75, documents.tsx:123) and every router.push('/profissionais') entry point. Retire app/profissionais.tsx, or make it show the closed message.",
+    "Remove 'admin-open-doctors' from Ajustes (admin/index.tsx:322), together with the leftover 'medicos'/'juridico' tab branches.",
+    "Make /api/auth/profiles skip doctor/lawyer profiles, so admin and lawyer accounts are not offered dead panels.",
+    "Update the PrivateAppAck copy that mentions professionals, lawyers and doctors.",
+    "Normas card: show each item's norma next to its value, and add a confirmation to 'Aprovar tudo'."
+  ],
+  "critical_code_review_comments": [
+    "The marketplace shutdown uses a fixed prefix list. Routes like /admin/appointments/*, /legal-meetings and /chat/{lawyer_id} slip through. Tagging the routes or using a router-level dependency would be safer than prefix matching.",
+    "server.py is 13785 lines; it should be split into routers (office/etapas, normas, marketplace-legacy).",
+    "admin/request/[id].tsx uses Promise.all with /lawyers (now 410), so the whole load rejects. Not reachable from GROUPS now, but it is dead code.",
+    "Etapas 8/9/10/15 logic is correct: tenant isolation holds (another office's consent does not unlock sensitive reading; another office's case cannot receive papers), an expired consent gives 403, and a second devolução gives 404."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration105_carga_marketplace_etapas_8_9_10_15_http.py"],
+  "success_rate": {"backend": "100% of requested checks (29/29); marketplace shutdown coverage incomplete (≈14 uncovered routes)", "frontend": "~80% (normas approval, home, admin groups and lawyer screen OK; leftover professional entry points)"},
+  "seed_data_creation": "Created TEST_ users (test_it105_*@example.org), 2 offices (escritorio + empresa), 1 case, paper receipts and consents. All were deleted by office_id/email in teardown (0 left). Through the UI, as requested, salario_minimo (3 items) was approved; the base counter is now base-10.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "salario_minimo is now vigente (base-10); teto_contribuicao, maior_teto_beneficio, reajuste and juros_mora are still in quarantine, and the user approves those. Do NOT tap normas-approve-all. Lawyer/admin login goes to choose-profile first (profile-self). The client consent modal needs private-ack-check and private-ack-terms clicked at position (20,20), then private-ack-confirm. Shutdown key marketplace_shutdown_2026_12 has already run (status concluido)."
+}

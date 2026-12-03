@@ -29,9 +29,7 @@ type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "ppp" | "assinaturas" |
 const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: "tarefas", label: "Tarefas pendentes", icon: "clipboard-check-multiple" },
   { key: "duvidas", label: "Dúvidas sobre o app", icon: "chat-question" },
-  { key: "juridico", label: "Chats jurídicos", icon: "scale-balance" },
   { key: "creditos", label: "Créditos", icon: "wallet" },
-  { key: "pedidos", label: "Reuniões agendadas", icon: "calendar-account" },
   { key: "clientes", label: "Clientes", icon: "account-group" },
   { key: "cnis", label: "Pedidos CNIS", icon: "file-search" },
   { key: "ppp", label: "Pareceres PPP", icon: "file-certificate" },
@@ -40,17 +38,14 @@ const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: "financeiro", label: "Financeiro", icon: "cash-multiple" },
   { key: "cupons", label: "Códigos de desconto", icon: "ticket-percent" },
   { key: "estudio", label: "Estúdio IA", icon: "robot" },
-  { key: "advogados", label: "Advogados", icon: "scale-balance" },
-  { key: "medicos", label: "Médicos", icon: "stethoscope" },
   { key: "ajustes", label: "Ajustes do app", icon: "cog" },
 ];
 // Abas agrupadas: menos botões no topo; cada grupo mostra suas sub-abas.
 const GROUPS: { key: string; label: string; icon: any; tabs: Tab[] }[] = [
-  { key: "tarefas", label: "Tarefas", icon: "clipboard-check-multiple", tabs: ["tarefas", "duvidas", "juridico", "creditos"] },
-  { key: "clientes", label: "Clientes", icon: "account-group", tabs: ["clientes", "pedidos", "assinaturas"] },
+  { key: "tarefas", label: "Tarefas", icon: "clipboard-check-multiple", tabs: ["tarefas", "duvidas", "creditos"] },
+  { key: "clientes", label: "Clientes", icon: "account-group", tabs: ["clientes", "assinaturas"] },
   { key: "servicos", label: "Serviços", icon: "briefcase-check", tabs: ["cnis", "ppp", "depoimentos"] },
   { key: "financeiro", label: "Financeiro", icon: "cash-multiple", tabs: ["financeiro", "cupons"] },
-  { key: "equipe", label: "Equipe", icon: "account-tie", tabs: ["advogados", "medicos"] },
   { key: "mais", label: "Mais", icon: "dots-horizontal-circle", tabs: ["estudio", "ajustes"] },
 ];
 const groupOf = (t: Tab) => GROUPS.find((g) => g.tabs.includes(t)) || GROUPS[0];
@@ -171,7 +166,7 @@ export default function AdminHome() {
     if (tab === "pedidos") {
       const st = STATUS[item.status] || { label: item.status, color: colors.muted };
       return (
-        <Pressable testID={`admin-request-${item.appointment_id}`} style={styles.card} onPress={() => router.push(`/admin/request/${item.appointment_id}`)}>
+        <Pressable testID={`admin-request-${item.appointment_id}`} style={styles.card}>
           <View style={styles.cardHead}>
             <Text style={styles.cardTitle}>{item.client?.name || "Cliente"}</Text>
             <View style={[styles.pill, { backgroundColor: st.color }]}><Text style={styles.pillText}>{st.label}</Text></View>
@@ -246,7 +241,7 @@ export default function AdminHome() {
       );
     }
     return (
-      <Pressable testID={`admin-lawyer-${item.lawyer_id}`} style={styles.card} onPress={() => router.push({ pathname: "/admin/lawyer", params: { id: item.lawyer_id } })}>
+      <Pressable testID={`admin-lawyer-${item.lawyer_id}`} style={styles.card}>
         <Text style={styles.cardTitle}>{item.name}</Text>
         <Text style={styles.cardLine}>{item.specialty} · {item.oab}</Text>
         <Text style={styles.cardSub}>{item.email || "sem e-mail (não recebe convite do Google Agenda)"}</Text>
@@ -320,11 +315,10 @@ export default function AdminHome() {
       ) : tab === "ajustes" ? (
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xl }}>
           <IntegrationHealth />
+          <Item testID="admin-open-normas" icon="scale-balance" label="Base normativa (carga oficial)" onPress={() => router.push("/admin/normas" as any)} />
           <Item testID="admin-open-integrity" icon="shield-alert" label="Avisos de integridade do acervo" onPress={() => router.push("/admin/integrity" as any)} />
           <Item testID="admin-open-settings" icon="tune" label="Valores, textos e tutorial" onPress={() => router.push("/admin/settings")} />
           <Item testID="admin-open-integrations" icon="google" label="Google Agenda e Asaas" onPress={() => router.push({ pathname: "/admin/settings", params: { section: "integracoes" } })} />
-          <Item testID="admin-open-leads" icon="account-multiple-plus" label="Captação: Instagram, Facebook e links" onPress={() => router.push("/admin/leads")} />
-          <Item testID="admin-open-doctors" icon="stethoscope" label="Médicos, consultas e laudos" onPress={() => router.push("/admin/doctors")} />
           <Item testID="admin-open-client-app" icon="cellphone" label="Ver o app como cliente" onPress={() => router.push("/(tabs)")} />
         </ScrollView>
       ) : loading ? (
