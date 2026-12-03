@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
+import * as ImagePicker from "expo-image-picker";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { PrimaryButton } from "./PrimaryButton";
 
-type P = { proc_id: string; tipo_label?: string; signature?: { metodo?: string }; status: "aguardando_assinatura" | "assinada"; lawyer_name?: string; created_at: string; signed_at?: string };
+type P = { proc_id: string; tipo_label?: string; signature?: { metodo?: string }; selfie_needed?: boolean; selfie_at?: string | null; status: "aguardando_assinatura" | "assinada"; lawyer_name?: string; created_at: string; signed_at?: string };
 
-const DOCS: [string, string][] = [["procuracao", "Procuração"], ["termo_representacao", "Termo de representação"], ["declaracao_acumulacao", "Declaração de acumulação"], ["autodeclaracao_rural", "Autodeclaração rural"], ["declaracao_residencia", "Declaração de residência"], ["declaracao_pcd", "Declaração de deficiência"]];
+const DOCS: [string, string][] = [["procuracao", "Procuração"], ["termo_representacao", "Termo de representação"], ["declaracao_acumulacao", "Declaração de acumulação"], ["autodeclaracao_rural", "Autodeclaração rural"], ["declaracao_residencia", "Declaração de residência"], ["declaracao_pcd", "Declaração de deficiência"], ["contrato_honorarios", "Contrato de honorários"]];
 
 /** Procuração advogado ↔ cliente. Cliente: baixa, assina no gov.br e envia. Advogado (clientId): gera e acompanha. */
 export function ProcuracaoCard({ clientId }: { clientId?: string }) {
@@ -42,6 +43,25 @@ export function ProcuracaoCard({ clientId }: { clientId?: string }) {
       setMsg({ ok: false, t: d === "sem_assinatura" ? "Esse PDF não tem assinatura. Assine no site do gov.br e envie o arquivo assinado." : d === "assinatura_nao_govbr" ? "A assinatura não é do gov.br. Use o assinador gov.br." : "Não conseguimos conferir a assinatura. Envie o PDF baixado do assinador gov.br." });
     } catch { setMsg({ ok: false, t: "Não foi possível enviar agora." }); } finally { setBusy(null); }
   };
+  const [camBlocked, setCamBlocked] = useState(false);
+  const selfie = async (p: P) => {
+    setMsg(null);
+    const cur = await ImagePicker.getCameraPermissionsAsync();
+    let ok = cur.granted;
+    if (!ok && cur.canAskAgain) ok = (await ImagePicker.requestCameraPermissionsAsync()).granted;
+    if (!ok) { setCamBlocked(true); return setMsg({ ok: false, t: "Precisamos da câmera para a foto do seu rosto." }); }
+    const r = await ImagePicker.launchCameraAsync({ cameraType: ImagePicker.CameraType.front, quality: 0.7 });
+    if (r.canceled || !r.assets?.[0]) return;
+    setBusy(`s${p.proc_id}`);
+    try {
+      const t = await getToken();
+      const a = r.assets[0];
+      const up = await uploadForm(`${API_URL}/api/procuracoes/${p.proc_id}/selfie`, { files: { photo: { uri: a.uri, name: "selfie.jpg", mimeType: a.mimeType || "image/jpeg" } }, headers: { Authorization: `Bearer ${t || ""}` } });
+      if (up.ok) { setMsg({ ok: true, t: "Foto conferida. Agora você já pode assinar." }); load(); return; }
+      const j = await up.json().catch(() => ({}));
+      setMsg({ ok: false, t: up.status === 422 ? `A foto não ficou boa: ${j.detail || "tire outra, de frente e com boa luz."}` : "Não foi possível enviar a foto agora. Tente de novo." });
+    } catch { setMsg({ ok: false, t: "Não foi possível enviar a foto agora." }); } finally { setBusy(null); }
+  };
   if (!rows || (!lawyer && !rows.length)) return null;
   return (
     <View style={styles.card} testID="procuracao-card">
@@ -62,7 +82,12 @@ export function ProcuracaoCard({ clientId }: { clientId?: string }) {
       {rows.map((p) => (
         <View key={p.proc_id} style={{ gap: spacing.xs }} testID={`procuracao-${p.proc_id}`}>
           <Text style={styles.t}>{p.tipo_label || "Procuração"}: {p.status === "assinada" ? (p.signature?.metodo === "autentique" ? "assinada pelo Autentique" : "assinada pelo gov.br") : "aguardando assinatura do cliente"}{p.lawyer_name && !lawyer ? ` · ${p.lawyer_name}` : ""}</Text>
-          {!lawyer && p.status !== "assinada" ? (<>
+          {!lawyer && p.status !== "assinada" && p.selfie_needed && !p.selfie_at ? (<>
+            <Text style={styles.small}>Para assinar a {(p.tipo_label || "procuração").toLowerCase()}, primeiro tire uma foto do seu rosto (de frente, com boa luz). A data, a hora e o IP ficam registrados.</Text>
+            <PrimaryButton testID={`procuracao-download-${p.proc_id}`} title="Ler o documento" variant="outline" onPress={() => open(p)} />
+            <PrimaryButton testID={`procuracao-selfie-${p.proc_id}`} title="Tirar a foto do rosto" loading={busy === `s${p.proc_id}`} onPress={() => selfie(p)} />
+            {camBlocked ? <PrimaryButton testID="procuracao-cam-settings" title="Abrir configurações" variant="outline" onPress={() => Linking.openSettings()} /> : null}
+          </>) : !lawyer && p.status !== "assinada" ? (<>
             <Text style={styles.small}>1. Baixe o PDF. 2. Abra o assinador gov.br e assine com a sua conta gov.br (nível prata ou ouro). 3. Envie aqui o PDF assinado.</Text>
             <PrimaryButton testID={`procuracao-download-${p.proc_id}`} title="Baixar documento" variant="outline" onPress={() => open(p)} />
             <PrimaryButton testID={`procuracao-govbr-${p.proc_id}`} title="Abrir assinador gov.br" variant="outline" onPress={() => Linking.openURL("https://assinador.iti.br")} />

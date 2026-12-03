@@ -1,0 +1,39 @@
+{
+  "summary": "Iteration 100. Backend: 13/13 pytest pass. Frontend: every requested flow passes at 375x667. (1) The professional consent no longer asks for a photo: POST /api/consent/pro takes JSON {accepted:true}, accepted:false returns 400, and the term has no camera and no mention of 'foto de identificação'. The 'Assinar o termo' button stays disabled until the checkbox is ticked, and the POST body is JSON. (2) Only procuração and contrato ask for the face photo. selfie_needed is true for procuracao, contrato_honorarios and documents with no tipo, and false for declarations. Signing (autentique and assinada) without the photo returns 409 selfie_obrigatoria; declarations do not require it. A bad photo returns 422 and a real face returns 200 and fills selfie_at. In the client UI the 'Tirar a foto do rosto' button shows first; after uploading a face photo (web file chooser) the message 'Foto conferida' appears and the gov.br and Autentique buttons show. The lawyer chip 'Contrato de honorários' generates the PDF 'Contrato de Prestação de Serviços Advocatícios e Honorários'. (3) The /govbr order is correct: guide steps 1-9, Meu INSS/gov.br buttons, documents, account, protocolo, and the change-box with 'Ver o mural de profissionais' last; that button opens /profissionais. (4) The home screen shows the lawyer and doctor bubbles in first person. Tapping one opens /profissionais?tipo=doctor|lawyer with the right tab active. With an active lawyer (responsible_lawyer_id plus lawyer_source 'direto') pros-status has_lawyer is true and the lawyer bubble disappears. (5) Iteration 99 retests: a released PPP shows no 'Revisado por' or lawyer name to the client or the admin, even for older records that still carry lawyer fields. POST /admin/ppp/{id}/release works without lawyer_id and saves no lawyer. The admin PPP screen has no lawyer selector. authorization.at ends with +00:00. DELETE /gov-credentials resets the authorization to null, sets authorization_revoked_at and auth_text comes back. No deprecated Expo packages (expo-av, expo-barcode-scanner, expo-background-fetch) were found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/lawyer/clients/{id}/documentos (tipo contrato_honorarios) — _render_pdf header", "issue": "The generated lawyer contract PDF carries the generic header 'Estimativas matemáticas geradas por software (Aposentei!). Não são parecer jurídico e não substituem advogado.' This disclaimer does not fit a contract signed between client and lawyer (and the same probably applies to the other lawyer documents, procuração and declarações)."},
+      {"endpoint": "PppReleaseIn", "issue": "The model still declares lawyer_id: str = '' even though it is no longer used (dead field)."},
+      {"endpoint": "POST /api/procuracoes/{id}/selfie", "issue": "The AI check is strict: a real frontal face photo with hair partly over the face, taken slightly from the side, was rejected (422 'rosto um pouco de lado, pouca luz e cabelo na frente'). A plain frontal photo passed. This is expected behaviour but may frustrate older users; consider a softer prompt."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ProcuracaoCard selfie hint", "issue": "Wrong gender agreement for the contract: the text says 'Para assinar a contrato de prestação de serviços advocatícios e honorários...' (it should be 'o contrato'). Built from `a ${tipo_label.toLowerCase()}`. Reference: /app/frontend/src/components/ProcuracaoCard.tsx:85", "testID": "procuracao-selfie-{id}", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Home (tabs)", "issues": ["The two ProBubble cards are tall (about 206px and 188px at 375px width) and push the other home content far below the first screen. Consider shorter text or a horizontal/compact layout.", "The bubbles look like cards; only borderBottomLeftRadius suggests a speech bubble."]},
+      {"screen": "/profissionais", "issues": ["The doctor bubble still shows when a doctor has already accepted the mural request ('Dr. Teste Médico aceitou o seu pedido') but no laudo has been paid yet. This is consistent with the 'not hired yet' rule; noted only for awareness."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration100_consent_selfie_bubbles.py", "/app/backend/tests/iter100_ui_setup.py", "/app/backend/tests/assets/TEST_face.jpg", "/app/test_reports/pytest/pytest_iter100.xml"],
+  "action_items": [
+    "Fix the article in the ProcuracaoCard selfie hint ('a contrato' -> 'o contrato'), e.g. choose the article by tipo (ProcuracaoCard.tsx:85).",
+    "Use a lawyer-document header in _render_pdf for /lawyer/clients/{id}/documentos instead of 'Estimativas matemáticas... não substituem advogado'.",
+    "Optional: remove the unused lawyer_id from PppReleaseIn; consider making the home ProBubble cards more compact."
+  ],
+  "critical_code_review_comments": [
+    "_legal_active only checks responsible_lawyer_id or an open adhesion with_lawyer, and ignores lawyer_source. This is fine for the bubble.",
+    "lawyer_doc_create schedules _drive_save_proc, so each generated test document is also copied to Google Drive (the backend logs the existing 403 cannotInviteNonGoogleUser when sharing with advogado@aposentei.com).",
+    "ConsentPro is used only in /profissionais; there is no leftover multipart call to /consent/pro."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration100_consent_selfie_bubbles.py", "/app/backend/tests/iter100_ui_setup.py", "/app/backend/tests/assets/TEST_face.jpg"],
+  "success_rate": {"backend": "100% (13/13)", "frontend": "100% of requested flows (1 low-priority text bug)"},
+  "seed_data_creation": "Only temporary TEST_ data, all deleted by id: a TEST_ signup user (all its documents removed by user_id), prc_TEST_* procurações, the ppp_TEST_* analysis, the pay_TEST_* cnis_support row, the contract generated by the lawyer UI (prc_dfac09a9eb) and its notification. The teste@inssfacil.com responsible_lawyer_id was reverted to null and lawyer_source removed. Side effects I could not undo: the generated contract PDFs were saved to Google Drive by the app; a PPP-release e-mail and a path-choice 'advogado' (from the govbr-want-app tap) were recorded for teste@inssfacil.com.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest tests/test_iteration100_consent_selfie_bubbles.py -n0 -p no:cacheprovider. It creates its own TEST_ user (for consent and DELETE /gov-credentials, so the saved gov.br login of teste@inssfacil.com is kept) and cleans up by id. The face photo for the selfie test is tests/assets/TEST_face.jpg. UI setup: python tests/iter100_ui_setup.py procs|link|unlink|cleanup. teste@inssfacil.com already accepted the professional consent: mock GET /api/consent/pro with accepted:false to see the term. Lawyer login goes to /choose-profile (click 'Advogado'); the lawyer chat /lawyer/chat/{uid} opens a 'Resumo do caso' sheet, so close it with lawyer-summary-close. Admin: go-admin-login, then admin-login-email/password, 'Entrar no painel', then choose 'Equipe de Suporte Administrativo'. The web selfie works with page.expect_file_chooser on procuracao-selfie-{id}."
+}

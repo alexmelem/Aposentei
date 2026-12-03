@@ -417,3 +417,9 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Correções iter97: checklist ready sem contrato, "parceiro" → "cadastrado", erro do Gemini resumido, /juridico sem advogado com botão para Profissionais, textos do /cnis
 - Iter98 fixes: UserOut.name opcional (login após limpeza), checklist sem "assinar" quando não há contrato, limpeza também apaga med_folder_links/referrals, desconto de indicação só em 1 crédito e 1 compra, /adhesion 410 primeiro, Asaas customer sem nome usa e-mail
 - Iter99: % da Indicação ajustável em Admin > Ajustes (cfg-referral-pct, referral_discount_pct 0–90), vale na hora sem publicar
+- Iter100: emissão do CNIS exige, depois do pagamento e antes da emissão, aceite eletrônico da "Autorização de uso do Meu INSS em meu nome" (POST /api/cnis/support/authorize; registra data/hora/IP/user-agent/hash/versão 2026-12-v1); tarefa da equipe só aparece e anexo do CNIS só é aceito (409 autorizacao_pendente) após a assinatura
+- PPP/CNIS: removida a menção de revisão por advogado; PDF "Análise técnica do PPP" com aviso de software (não é parecer jurídico)
+- Iter101: termo usuário–profissional sem foto (aceite com data/hora/IP); foto do rosto só para procuração e contrato de honorários (POST /api/procuracoes/{id}/selfie; assinar gov.br/Autentique sem selfie => 409 selfie_obrigatoria); novo tipo contrato_honorarios no gerador IA do advogado
+- PPP liberado sem advogado (sem nome/OAB); CNIS auth: hora com fuso, gravação atômica, IP do último salto do proxy (_trusted_ip), apagar o login do Meu INSS revoga a autorização ainda não usada
+- /govbr: guia primeiro (passos, abrir Meu INSS/gov.br), depois documentos, cadastro gov.br, pedido automatizado e o mural de profissionais
+- ProBubble = 2 balões na voz do profissional cadastrado (advogado e médico), só se o cliente ainda não contratou (GET /api/me/pros-status); abre /profissionais?tipo=lawyer|doctor

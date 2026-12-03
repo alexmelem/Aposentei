@@ -47,7 +47,6 @@ export default function AdminClient() {
   const [pppText, setPppText] = useState("");
   const [pppConfirm, setPppConfirm] = useState(false);
   const [lawyers, setLawyers] = useState<any[]>([]);
-  const [pppLawyer, setPppLawyer] = useState("");
   useFocusEffect(useCallback(() => { api<any[]>("/admin/lawyers").then(setLawyers).catch(() => {}); }, []));
   const [reqItems, setReqItems] = useState<string[]>(["ppp", "contrato_trabalho"]);
   const [reqNote, setReqNote] = useState("");
@@ -164,6 +163,7 @@ export default function AdminClient() {
     try {
       const t = await getToken();
       const res = await uploadForm(`${API_URL}/api/admin/clients/${id}/cnis`, { headers: { Authorization: `Bearer ${t}` }, files: { file: { uri: f.uri, name: f.name || "cnis.pdf", mimeType: "application/pdf" } } });
+      if (res.status === 409) { setMsg({ ok: false, text: "O cliente ainda não assinou a autorização do Meu INSS." }); return; }
       if (!res.ok) throw new Error();
       setMsg({ ok: true, text: "CNIS anexado. Cliente avisado no app e por e-mail." }); await load();
     } catch { setMsg({ ok: false, text: "Erro ao anexar o CNIS." }); } finally { setBusy(false); }
@@ -280,10 +280,12 @@ export default function AdminClient() {
 
           {d.cnis_support ? (
             <View style={styles.card} testID="admin-cnis-support">
-              <Text style={styles.h}>Apoio para emitir o CNIS (R$ {Number(d.cnis_support.value || 100).toFixed(2).replace(".", ",")})</Text>
-              <Text style={styles.line} testID="admin-cnis-status">Situação: {({ aguardando_pagamento: "Aguardando pagamento", pago: "Pago — emitir o CNIS no Meu INSS", cnis_anexado: "CNIS anexado e cliente avisado" } as any)[d.cnis_support.status] || d.cnis_support.status}</Text>
+              <Text style={styles.h}>Emissão do CNIS (R$ {Number(d.cnis_support.value || 100).toFixed(2).replace(".", ",")})</Text>
+              <Text style={styles.line} testID="admin-cnis-status">Situação: {d.cnis_support.status === "pago" && !d.cnis_support.authorization ? "Pago — AGUARDANDO o cliente assinar a autorização do Meu INSS (não emitir)" : ({ aguardando_pagamento: "Aguardando pagamento", pago: "Pago — emitir o CNIS no Meu INSS", cnis_anexado: "CNIS anexado e cliente avisado" } as any)[d.cnis_support.status] || d.cnis_support.status}</Text>
+              {d.cnis_support.authorization ? <Text style={styles.muted} testID="admin-cnis-auth">Autorização assinada em {new Date(d.cnis_support.authorization.at).toLocaleString("pt-BR")} — IP {d.cnis_support.authorization.ip || "-"} — versão {d.cnis_support.authorization.version}</Text> : null}
               <Text style={styles.muted}>Use o “Acesso gov.br do cliente” acima para entrar no Meu INSS, baixe o CNIS em PDF e anexe aqui.</Text>
               <PrimaryButton testID="admin-cnis-attach" title="Anexar CNIS (PDF) e avisar cliente" variant="secondary" onPress={attachCnis} loading={busy}
+                disabled={d.cnis_support.status === "pago" && !d.cnis_support.authorization}
                 icon={<MaterialCommunityIcons name="file-upload" size={24} color={colors.brandPrimary} />} />
             </View>
           ) : null}
@@ -319,20 +321,10 @@ export default function AdminClient() {
                   <Text style={styles.muted}>{d.ppp[0].draft ? "Rascunho escrito pela IA. Leia o PPP, corrija o texto e só então libere: o cliente recebe exatamente o que estiver abaixo." : d.ppp[0].draft_error ? "A IA não conseguiu ler o PPP. Gere de novo ou escreva o parecer." : "A IA ainda está preparando o rascunho. Toque em “Gerar rascunho com IA” ou escreva o parecer."}</Text>
                   <TextInput testID="admin-ppp-text" style={[styles.input, { minHeight: 260, textAlignVertical: "top", paddingTop: 8 }]} multiline value={pppText} onChangeText={setPppText} placeholder="Texto do parecer" placeholderTextColor={colors.muted} />
                   <PrimaryButton testID="admin-ppp-redraft" title="Gerar rascunho com IA" variant="outline" loading={busy} onPress={() => pppAct("draft", null, "Rascunho gerado. Revise antes de liberar.")} />
-                  <Text style={styles.line}>Advogado que revisou (sai no PDF do parecer):</Text>
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                    {lawyers.map((l) => (
-                      <Pressable key={l.lawyer_id} testID={`admin-ppp-lawyer-${l.lawyer_id}`} onPress={() => setPppLawyer(l.lawyer_id)} style={[styles.chip, pppLawyer === l.lawyer_id && styles.chipOn]}>
-                        <Text style={[styles.chipText, pppLawyer === l.lawyer_id && { color: colors.onBrandPrimary }]}>{l.name}{l.oab ? ` · ${l.oab}` : ""}</Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                  {lawyers.length === 0 ? <Text style={styles.muted}>Cadastre um advogado na aba Advogados para liberar o parecer.</Text> : null}
-                  <PrimaryButton testID="admin-ppp-release" title="Liberar parecer para o cliente" loading={busy} disabled={pppText.trim().length < 50 || !pppLawyer} onPress={() => pppAct("release", { parecer: pppText, lawyer_id: pppLawyer }, "Parecer liberado. Cliente avisado no app e por e-mail.")} />
+                  <PrimaryButton testID="admin-ppp-release" title="Liberar análise para o cliente" loading={busy} disabled={pppText.trim().length < 50} onPress={() => pppAct("release", { parecer: pppText }, "Parecer liberado. Cliente avisado no app e por e-mail.")} />
                 </>
               ) : null}
               {d.ppp[0].status === "liberado" ? (<>
-                <Text style={styles.muted}>Revisado por {d.ppp[0].lawyer_name || "—"}{d.ppp[0].lawyer_oab ? ` · ${d.ppp[0].lawyer_oab}` : ""}</Text>
                 {d.ppp[0].pdf_url ? <PrimaryButton testID="admin-ppp-pdf" title="Abrir PDF do parecer" variant="outline" onPress={() => Linking.openURL(d.ppp[0].pdf_url.startsWith("/") ? `${API_URL}${d.ppp[0].pdf_url}` : d.ppp[0].pdf_url)} /> : null}
                 <Text style={styles.line} selectable testID="admin-ppp-parecer">{d.ppp[0].parecer}</Text>
               </>) : null}

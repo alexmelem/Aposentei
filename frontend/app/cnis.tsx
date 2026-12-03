@@ -36,7 +36,8 @@ type Vinculo = { empresa: string; inicio: string; fim: string; ocupacao: string;
 export default function Cnis({ embedded = false }: { embedded?: boolean }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const [busy, setBusy] = useState<"up" | "calc" | "pay" | "book" | null>(null);
+  const [busy, setBusy] = useState<"up" | "calc" | "pay" | "book" | "auth" | null>(null);
+  const [authOk, setAuthOk] = useState(false);
   const [status, setStatus] = useState<any>(null);
   const [docId, setDocId] = useState<string | null>(null);
   const [vinculos, setVinculos] = useState<Vinculo[] | null>(null);
@@ -128,6 +129,14 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
     } catch (e: any) {
       setErr(({ cpf_obrigatorio: "Cadastre seu CPF no Perfil antes de pedir o apoio.", gov_obrigatorio: "Informe o login do Meu INSS." } as any)[e.message] || "Pagamento indisponível agora. Tente mais tarde.");
     } finally { setBusy(null); }
+  };
+
+  const authorize = async () => {
+    setBusy("auth"); setErr(null);
+    try {
+      const a = await api<any>("/cnis/support/authorize", { method: "POST", body: JSON.stringify({ accepted: true }) });
+      setStatus((s: any) => ({ ...s, auth_text: null, support: { ...s.support, authorization: a } }));
+    } catch { setErr("Não foi possível assinar agora. Tente de novo."); } finally { setBusy(null); }
   };
 
   const removeGov = async () => {
@@ -269,7 +278,19 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
           <Text style={styles.h}>{apoio === "1" ? "Emissão do CNIS pelo app" : "Não conseguiu emitir o CNIS?"}</Text>
           {sup ? (
             <>
-              <Text style={styles.t} testID="cnis-support-status">Pedido de apoio: {({ aguardando_pagamento: "aguardando pagamento", pago: "pago — nossa equipe vai emitir seu CNIS", cnis_anexado: "CNIS já emitido pela equipe" } as any)[sup.status] || sup.status}.</Text>
+              <Text style={styles.t} testID="cnis-support-status">Emissão do CNIS: {sup.status === "pago" && !sup.authorization ? "paga — falta assinar a autorização abaixo" : ({ aguardando_pagamento: "aguardando pagamento", pago: "paga — o seu CNIS será emitido e colocado aqui", cnis_anexado: "CNIS já emitido" } as any)[sup.status] || sup.status}.</Text>
+              {sup.status === "pago" && !sup.authorization && status?.auth_text ? (
+                <View style={styles.auth} testID="cnis-auth">
+                  <Text style={styles.label}>Autorização de uso do Meu INSS em seu nome</Text>
+                  <Text style={styles.authText} testID="cnis-auth-text">{status.auth_text}</Text>
+                  <Pressable testID="cnis-auth-check" onPress={() => setAuthOk(!authOk)} style={styles.authCheck} accessibilityRole="checkbox" accessibilityState={{ checked: authOk }}>
+                    <MaterialCommunityIcons name={authOk ? "checkbox-marked" : "checkbox-blank-outline"} size={36} color={colors.brandPrimary} />
+                    <Text style={[styles.t, { flex: 1 }]}>Li e assino esta autorização. Sei que a data, a hora e o meu IP ficam registrados.</Text>
+                  </Pressable>
+                  <PrimaryButton testID="cnis-auth-sign" title="Assinar a autorização" disabled={!authOk} loading={busy === "auth"} onPress={authorize} />
+                </View>
+              ) : null}
+              {sup.authorization ? <Text style={styles.fine2} testID="cnis-auth-done">Autorização assinada em {new Date(sup.authorization.at).toLocaleString("pt-BR")}.</Text> : null}
               {sup.status === "aguardando_pagamento" && sup.invoice_url ? <PrimaryButton testID="cnis-support-pay" title={`Abrir pagamento (R$ ${cnisPrice})`} variant="secondary" onPress={() => Linking.openURL(sup.invoice_url)} /> : null}
             </>
           ) : (
@@ -313,6 +334,9 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
 }
 
 const styles = StyleSheet.create({
+  auth: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.surface },
+  authText: { fontSize: fontSize.sm, color: colors.onSurface, lineHeight: 22 },
+  authCheck: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start", minHeight: 56 },
   root: { flex: 1, backgroundColor: colors.surface },
   lead: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border },

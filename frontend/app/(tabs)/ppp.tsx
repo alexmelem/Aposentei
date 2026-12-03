@@ -32,7 +32,7 @@ const GUIDE = [
 ];
 const brl = (v: number) => Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
-/** Aba "Análise PPP": o cliente envia o PPP, paga (boleto, PIX ou cartão) e recebe um parecer revisado por advogado. */
+/** Aba "Análise PPP": o cliente envia o PPP, paga (boleto, PIX ou cartão) e recebe a análise técnica gerada por software. */
 export default function Ppp({ embedded = false }: { embedded?: boolean }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -85,7 +85,7 @@ export default function Ppp({ embedded = false }: { embedded?: boolean }) {
   };
   const sharePdf = async (o: Order) => {
     if (!o.pdf_url) return;
-    try { await Share.share({ message: `Parecer do meu PPP — Aposentei!\n${o.pdf_url}` }); } catch {}
+    try { await Share.share({ message: `Análise do meu PPP — Aposentei!\n${o.pdf_url}` }); } catch {}
   };
 
   const upload = async () => {
@@ -180,8 +180,8 @@ export default function Ppp({ embedded = false }: { embedded?: boolean }) {
         <View style={styles.price} testID="ppp-price">
           <MaterialCommunityIcons name="file-certificate" size={40} color={colors.onBrandPrimary} />
           <View style={{ flex: 1 }}>
-            <Text style={styles.priceT}>Parecer por escrito: {price}</Text>
-            <Text style={styles.priceS}>Revisado por advogado. Pague por boleto, PIX ou cartão.</Text>
+            <Text style={styles.priceT}>Análise por escrito: {price}</Text>
+            <Text style={styles.priceS}>Análise técnica por software. Pague por boleto, PIX ou cartão.</Text>
           </View>
         </View>
 
@@ -197,7 +197,7 @@ export default function Ppp({ embedded = false }: { embedded?: boolean }) {
         {open?.status === "aguardando_pagamento" ? (
           <View style={styles.card} testID="ppp-waiting-payment">
             <Text style={styles.h}>Falta o pagamento</Text>
-            <Text style={styles.t}>Recebemos o seu PPP{open.files?.length ? ` (${open.files.length} arquivo${open.files.length > 1 ? "s" : ""})` : ""}. O parecer começa a ser feito assim que o pagamento de {brl(open.value)} for confirmado.</Text>
+            <Text style={styles.t}>Recebemos o seu PPP{open.files?.length ? ` (${open.files.length} arquivo${open.files.length > 1 ? "s" : ""})` : ""}. A análise começa a ser feita assim que o pagamento de {brl(open.value)} for confirmado.</Text>
             {open.invoice_url ? (
               <PrimaryButton testID="ppp-pay" title={`Pagar ${brl(open.value)} (boleto, PIX ou cartão)`} onPress={() => Linking.openURL(open.invoice_url!)}
                 icon={<MaterialCommunityIcons name="cash-multiple" size={26} color={colors.onBrandPrimary} />} />
@@ -211,8 +211,8 @@ export default function Ppp({ embedded = false }: { embedded?: boolean }) {
         {open?.status === "pago" ? (
           <View style={[styles.card, { borderColor: colors.success }]} testID="ppp-in-progress">
             <MaterialCommunityIcons name="progress-clock" size={36} color={colors.success} />
-            <Text style={styles.h}>Pagamento recebido. Parecer em elaboração</Text>
-            <Text style={styles.t}>Seu PPP está sendo analisado e o parecer será revisado por um advogado. Avisaremos aqui no app e por e-mail quando estiver pronto.</Text>
+            <Text style={styles.h}>Pagamento recebido. Análise em andamento</Text>
+            <Text style={styles.t}>Seu PPP está sendo analisado. Avisaremos aqui no app e por e-mail quando estiver pronto.</Text>
           </View>
         ) : null}
 
@@ -248,12 +248,11 @@ export default function Ppp({ embedded = false }: { embedded?: boolean }) {
 
         {released.map((o) => (
           <View key={o.ppp_id} style={styles.card} testID={`ppp-parecer-${o.ppp_id}`}>
-            <Text style={styles.h}>Parecer do seu PPP</Text>
+            <Text style={styles.h}>Análise do seu PPP</Text>
             {o.released_at ? <Text style={styles.fine}>Liberado em {new Date(o.released_at).toLocaleDateString("pt-BR")}</Text> : null}
             <Text style={styles.t} selectable>{o.parecer}</Text>
-            {o.lawyer_name ? <Text style={styles.fine} testID={`ppp-lawyer-${o.ppp_id}`}>Revisado por {o.lawyer_name}{o.lawyer_oab ? ` — ${o.lawyer_oab}` : ""}</Text> : null}
             {o.parecer ? <ListenButton text={o.parecer} testID={`ppp-listen-${o.ppp_id}`} /> : null}
-            {o.parecer ? <ReportAnswer screen="Parecer do PPP" content={o.parecer} testID={`ppp-report-${o.ppp_id}`} /> : null}
+            {o.parecer ? <ReportAnswer screen="Análise do PPP" content={o.parecer} testID={`ppp-report-${o.ppp_id}`} /> : null}
             {o.pdf_url ? (
               <>
                 <PrimaryButton testID={`ppp-pdf-${o.ppp_id}`} title="Baixar parecer em PDF" onPress={() => Linking.openURL(o.pdf_url!)} icon={<MaterialCommunityIcons name="file-pdf-box" size={26} color={colors.onBrandPrimary} />} />

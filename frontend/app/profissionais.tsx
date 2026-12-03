@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Image, Linking, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useRouter, useLocalSearchParams } from "expo-router";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -21,7 +21,8 @@ export default function Profissionais() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const [d, setD] = useState<Dir | null>(null);
-  const [tab, setTab] = useState<"lawyer" | "doctor">("lawyer");
+  const { tipo } = useLocalSearchParams<{ tipo?: string }>();
+  const [tab, setTab] = useState<"lawyer" | "doctor">(tipo === "doctor" ? "doctor" : "lawyer");
   const [text, setText] = useState("");
   const [target, setTarget] = useState<Pro | null>(null);
   const [busy, setBusy] = useState<string | null>(null);

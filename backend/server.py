@@ -3663,7 +3663,7 @@ CONSENT_TEXT = (
     "2) O advogado ou médico que eu escolher é profissional independente, responde pelo próprio trabalho perante a OAB ou o CRM, e o contrato é feito diretamente entre mim e ele. "
     "3) Os valores são definidos pelo profissional e pagos por mim pelo app ao profissional (a chamada de vídeo é um adicional pré-pago por boleto ou PIX; o atendimento padrão é por chat e documentos). A procuração, quando houver, é firmada diretamente entre mim e o advogado. "
     "4) Autorizo o compartilhamento do meu nome, telefone e e-mail somente com o profissional que aceitar o meu pedido. "
-    "5) Declaro ciência e anuência com a contratação eletrônica: este aceite, com data, hora, endereço IP e a minha foto de identificação, vale como assinatura (MP 2.200-2/2001 e Lei 14.063/2020). "
+    "5) Declaro ciência e anuência com a contratação eletrônica: este aceite, com data, hora e endereço IP, vale como assinatura (MP 2.200-2/2001 e Lei 14.063/2020). "
     "O documento assinado eletronicamente é título executivo extrajudicial (art. 784, III e § 4º, do CPC) e, em caso de falta de pagamento, poderá gerar execução.")
 PRO_TERMS = {
     "lawyer": ("TERMO DE USO DA PLATAFORMA — ADVOGADO(A). 1) O Aposentei! fornece apenas software: diretório, mural de pedidos, chat, agenda, cobrança pelo Asaas e ferramentas de IA. "
@@ -4802,6 +4802,8 @@ async def delete_gov_credentials(user=Depends(get_user)):
     """O cliente pode apagar o login/senha do Meu INSS a qualquer momento (LGPD)."""
     had = bool(_GOV_VAULT.get(user["user_id"]))
     await _gov_purge(user["user_id"], "user")
+    await db.cnis_support.update_many({"user_id": user["user_id"], "status": "pago", "authorization": {"$ne": None}},
+                                      {"$set": {"authorization": None, "authorization_revoked_at": now_utc()}})  # autorização cancelada antes da emissão
     r = type("R", (), {"deleted_count": int(had)})()
     await db.audit_log.insert_one({"action": "delete_gov_credentials", "user_id": user["user_id"], "at": now_utc()})
     _emit_bg("govbr.credentials_deleted", {"user_id": user["user_id"]})
@@ -6357,7 +6359,55 @@ async def _retirement_alerts_once():
                 await send_email(to=u["email"], subject="Hoje você pode pedir a sua aposentadoria", html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(body)}</p><p>Equipe Aposentei!</p>")
 
 
-CNIS_SUPPORT_STATUS = {"aguardando_pagamento": "Aguardando pagamento", "pago": "Pago — equipe vai emitir", "cnis_anexado": "CNIS anexado pela equipe", "cancelado": "Cancelado"}
+MEUINSS_AUTH_VERSION = "2026-12-v1"
+
+
+def _trusted_ip(req: Request) -> Optional[str]:
+    """IP do cliente: o último salto do X-Forwarded-For é o gravado pelo proxy da plataforma (os anteriores podem ser forjados)."""
+    hops = [h.strip() for h in (req.headers.get("x-forwarded-for") or "").split(",") if h.strip()]
+    return hops[-1] if hops else (req.client.host if req.client else None)
+
+
+def _meuinss_auth_text(u: dict) -> str:
+    """Autorização de uso do Meu INSS em nome do cliente, para a emissão do CNIS contratada."""
+    cpf = re.sub(r"\D", "", u.get("cpf") or "")
+    cpf_fmt = f"{cpf[:3]}.{cpf[3:6]}.{cpf[6:9]}-{cpf[9:]}" if len(cpf) == 11 else "informado no cadastro"
+    return (f"AUTORIZAÇÃO DE USO DO MEU INSS EM MEU NOME\n\n"
+            f"Eu, {u.get('name') or 'titular da conta'}, CPF {cpf_fmt}, autorizo a plataforma Aposentei! a acessar o sistema Meu INSS (gov.br) em meu nome, "
+            "com o login e a senha que eu mesmo informei, com a finalidade única de emitir e baixar o meu Extrato Previdenciário (CNIS) e anexá-lo ao meu cadastro no app.\n\n"
+            "Declaro que: (1) o acesso é feito só para essa finalidade, sem fazer pedidos, alterar dados, cadastrar contas bancárias ou praticar qualquer outro ato em meu nome; "
+            "(2) a senha fica guardada com criptografia, só pelo tempo necessário para a emissão, e é apagada depois; "
+            "(3) posso cancelar esta autorização a qualquer momento, excluindo o login no app antes da emissão; "
+            "(4) recomendo trocar a minha senha do gov.br depois que o CNIS for anexado; "
+            "(5) esta autorização foi aceita eletronicamente, com registro de data, hora e endereço IP, e tem a mesma validade de uma assinatura, nos termos da MP 2.200-2/2001 e da Lei 14.063/2020.")
+
+
+class MeuInssAuthIn(BaseModel):
+    accepted: bool
+
+
+@api.post("/cnis/support/authorize")
+async def cnis_support_authorize(body: MeuInssAuthIn, req: Request, user=Depends(get_user)):
+    """Depois de pagar a emissão do CNIS, o cliente assina (aceite eletrônico) a autorização de uso do Meu INSS em seu nome. Sem ela, a emissão não é feita."""
+    if not body.accepted:
+        raise HTTPException(status_code=400, detail="aceite_obrigatorio")
+    s = await db.cnis_support.find_one({"user_id": user["user_id"], "status": "pago"}, {"_id": 0}, sort=[("created_at", DESCENDING)])
+    if not s:
+        raise HTTPException(status_code=409, detail="sem_pedido_pago")
+    if s.get("authorization"):
+        return s["authorization"]
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "name": 1, "cpf": 1})
+    text = _meuinss_auth_text(u or {})
+    auth = {"version": MEUINSS_AUTH_VERSION, "at": now_utc(), "ip": _trusted_ip(req),
+            "user_agent": (req.headers.get("user-agent") or "")[:200], "text": text, "sha256": _hashlib.sha256(text.encode()).hexdigest()}
+    r = await db.cnis_support.update_one({"asaas_payment_id": s["asaas_payment_id"], "authorization": None}, {"$set": {"authorization": auth}})
+    if not r.modified_count:  # duas assinaturas ao mesmo tempo: vale a primeira
+        return (await db.cnis_support.find_one({"asaas_payment_id": s["asaas_payment_id"]}, {"_id": 0, "authorization": 1}))["authorization"]
+    _notify_admin_bg("Autorização do Meu INSS assinada", [f"Cliente {(u or {}).get('name') or user['user_id']} assinou a autorização. A emissão do CNIS está liberada."])
+    return auth
+
+
+CNIS_SUPPORT_STATUS = {"aguardando_pagamento": "Aguardando pagamento", "pago": "Pago — aguardando a autorização ou a emissão", "cnis_anexado": "CNIS anexado pela equipe", "cancelado": "Cancelado"}
 
 
 @api.get("/cnis/support")
@@ -6375,13 +6425,19 @@ async def cnis_support_status(user=Depends(get_user)):
         alert["has_adhesion"] = bool(await db.adhesions.find_one({"user_id": user["user_id"], "rescinded_at": None}, {"_id": 1}))
     gov = _gov_get(user["user_id"])
     _sw = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "special_work": 1})
-    return {"support": s, "gov_saved": bool(gov), "gov_login": (gov or {}).get("login"), "sexo": await _user_sexo(user["user_id"]), "alert": alert, "special_work": (_sw or {}).get("special_work")}
+    auth_text = None
+    if s and s["status"] == "pago" and not s.get("authorization"):
+        auth_text = _meuinss_auth_text(await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "name": 1, "cpf": 1}) or {})
+    if s and (s.get("authorization") or {}).get("at"):
+        s["authorization"]["at"] = _aware(s["authorization"]["at"]).isoformat()
+    return {"support": s, "gov_saved": bool(gov), "gov_login": (gov or {}).get("login"), "sexo": await _user_sexo(user["user_id"]), "alert": alert, "special_work": (_sw or {}).get("special_work"),
+            "auth_text": auth_text}
 
 
 async def _cnis_mark_paid(payment_id: str):
     c = await db.cnis_support.find_one_and_update({"asaas_payment_id": payment_id, "status": "aguardando_pagamento"}, {"$set": {"status": "pago", "paid_at": now_utc()}})
     if c:
-        await _notify(c["user_id"], "💛 Pagamento do apoio CNIS recebido", "Obrigado! Nossa equipe vai emitir o seu CNIS no Meu INSS e avisar você aqui no app.", "billing")
+        await _notify(c["user_id"], "💛 Pagamento da emissão do CNIS recebido", "Falta só um passo: abra “CNIS” no app e assine a autorização de uso do Meu INSS em seu nome. Sem ela, a emissão não é feita.", "billing")
 
 
 @api.post("/cnis/support")
@@ -6594,7 +6650,7 @@ async def _daily_summary_once():
 
 TASK_LABELS = {"protocolo_srv": "Pedido automatizado no Meu INSS (apoio à automação)", "denuncia": "Analisar denúncia no chat", "exclusao": "Concluir exclusão de conta pedida pelo cliente (prazo de 7 dias)", "protocolo": "Protocolar o pedido no INSS", "cnis": "Emitir o CNIS no Meu INSS e anexar", "guia": "Gerar a guia do INSS e enviar à cliente", "followup": "Chamar no WhatsApp: dúvidas e acompanhamento personalizado", "rescisao": "Cancelar/desistir do pedido no INSS (rescisão)",
                "reuniao": "Confirmar advogado da reunião", "debito": "Cadastrar desconto automático na PrevSempre",
-               "ppp": "Revisar e liberar o parecer do PPP", "docs_pedidos": "Analisar documentos pedidos pelo advogado (PPP/contratos)",
+               "ppp": "Conferir e liberar a análise do PPP", "docs_pedidos": "Analisar documentos pedidos pelo advogado (PPP/contratos)",
                "denuncia_ia": "Analisar resposta denunciada pelo cliente"}
 
 
@@ -6626,8 +6682,10 @@ async def admin_tasks(admin=Depends(require_admin)):
     async for ps in db.protocolo_service.find({"status": "em_execucao", "protocol_done_at": None}, {"_id": 0, "vault": 0}):
         out.append({"task_id": f"protocolo_srv:{ps['service_id']}", "type": "protocolo_srv", "user_id": ps["user_id"], "at": ps.get("paid_at") or ps.get("created_at"),
                     "detail": f"Pedido automatizado ({'pago' if ps['modo'] == 'pre' else 'paga após a concessão'}) — se a automação não concluir, protocolar com a senha em Credenciais do serviço"})
-    async for c in db.cnis_support.find({"status": "pago"}, {"_id": 0}):
-        out.append({"task_id": f"cnis:{c['asaas_payment_id']}", "type": "cnis", "user_id": c["user_id"], "at": c.get("paid_at") or c.get("created_at"), "detail": f"Pago {_brl(float(c.get('value') or 0))}"})
+    async for c in db.cnis_support.find({"status": "pago", "authorization": {"$ne": None}}, {"_id": 0}):  # sem a autorização assinada, a tarefa não aparece
+        a = c["authorization"]["at"]
+        out.append({"task_id": f"cnis:{c['asaas_payment_id']}", "type": "cnis", "user_id": c["user_id"], "at": c.get("paid_at") or c.get("created_at"),
+                    "detail": f"Pago {_brl(float(c.get('value') or 0))} — autorização do Meu INSS assinada em {_aware(a).astimezone(TZ).strftime('%d/%m/%Y %H:%M')}"})
     async for r in db.rescissions.find({}, {"_id": 0}):
         out.append({"task_id": f"rescisao:{r['rescission_id']}", "type": "rescisao", "user_id": r["user_id"], "at": r.get("created_at"), "detail": f"Multa {r.get('pct')}% = {_brl(float(r.get('fine') or 0))}"})
     async for ap in db.appointments.find({"status": "aguardando_advogado"}, {"_id": 0}):
@@ -6681,6 +6739,8 @@ async def admin_attach_cnis(user_id: str, file: UploadFile = File(...), admin=De
         raise HTTPException(status_code=413, detail="arquivo_grande")
     if not data.startswith(b"%PDF"):
         raise HTTPException(status_code=400, detail="pdf_obrigatorio")
+    if await db.cnis_support.find_one({"user_id": user_id, "status": "pago", "authorization": None}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="autorizacao_pendente")  # emissão paga, mas o cliente ainda não assinou a autorização do Meu INSS
     doc_id = f"doc_{uuid.uuid4().hex[:12]}"
     result = await run_in_threadpool(_put_object_sync, f"{APP_NAME}/uploads/{user_id}/{doc_id}.pdf", data, "application/pdf")
     doc = {"doc_id": doc_id, "user_id": user_id, "kind": "cnis", "filename": file.filename or "cnis.pdf", "storage_path": result["path"], "size": len(data),
@@ -7856,9 +7916,9 @@ async def _testimonials_html() -> str:
 
 
 # ---------------------------------------------------------------- Análise do PPP (parecer pago) e documentos pedidos pelo advogado
-PPP_STATUS = {"aguardando_pagamento": "Aguardando pagamento", "pago": "Pago — parecer em elaboração", "liberado": "Parecer liberado", "cancelado": "Cancelado"}
+PPP_STATUS = {"aguardando_pagamento": "Aguardando pagamento", "pago": "Pago — análise em andamento", "liberado": "Análise liberada", "cancelado": "Cancelado"}
 PPP_PROMPT = (
-    "Você é advogado(a) previdenciarista e elabora um PARECER sobre o PPP (Perfil Profissiográfico Previdenciário) de um cliente, para saber se os períodos "
+    "Você é um assistente técnico de software e elabora uma ANÁLISE TÉCNICA sobre o PPP (Perfil Profissiográfico Previdenciário) de um cliente, para saber se os períodos "
     "podem ser reconhecidos como TEMPO ESPECIAL no INSS. Use somente o que está no documento; quando um dado não aparecer ou estiver ilegível, diga isso (não invente). "
     "Estrutura do parecer, em linguagem simples:\n"
     "1) IDENTIFICAÇÃO: trabalhador, empresa (CNPJ) e data de emissão do PPP.\n"
@@ -7880,7 +7940,7 @@ DOC_REQUEST_ITEMS = {"ppp": "PPP (Perfil Profissiográfico Previdenciário)", "c
 
 
 def _ppp_out(o: dict, full: bool = False) -> dict:
-    out = {k: o.get(k) for k in ("ppp_id", "status", "value", "invoice_url", "doc_ids", "files", "created_at", "paid_at", "released_at", "lawyer_name", "lawyer_oab")}
+    out = {k: o.get(k) for k in ("ppp_id", "status", "value", "invoice_url", "doc_ids", "files", "created_at", "paid_at", "released_at")}
     out["pdf_url"] = f"{PUBLIC_BASE['url'] or ''}/api/ppp/{o['ppp_id']}/parecer.pdf?s={_rsig('ppp', o['ppp_id'])}" if o.get("status") == "liberado" else None
     out["status_label"] = PPP_STATUS.get(o.get("status"), o.get("status"))
     out["parecer"] = o.get("parecer") if (full or o.get("status") == "liberado") else None
@@ -7894,7 +7954,7 @@ async def _ppp_mark_paid(payment_id: Optional[str] = None, ppp_id: Optional[str]
     o = await db.ppp_analyses.find_one_and_update(q, {"$set": {"status": "pago", "paid_at": now_utc(), "paid_manually_by": by}})
     if not o:
         return False
-    await _notify(o["user_id"], "💛 Pagamento da análise do PPP recebido", "Obrigado! O parecer do seu PPP está sendo elaborado e será revisado por um advogado. Avisaremos aqui quando estiver pronto.", "billing")
+    await _notify(o["user_id"], "💛 Pagamento da análise do PPP recebido", "Obrigado! A análise do seu PPP está sendo feita. Avisaremos aqui quando estiver pronta.", "billing")
     cfg = await _get_config()
     if cfg.get("notify_email"):
         u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "name": 1})
@@ -7990,9 +8050,9 @@ async def ppp_pdf(ppp_id: str, s: str = ""):
     paras = [f"Cliente: {u.get('name') or '-'} – CPF {_fmt_cpf(u.get('cpf'))}", f"Documento(s) analisado(s): {', '.join(o.get('files') or []) or '-'}",
              f"Data do parecer: {rel.astimezone(TZ).strftime('%d/%m/%Y')}", ""]
     paras += [ln.strip() for ln in (o.get("parecer") or "").splitlines() if ln.strip()]
-    paras += ["", "_________________________________________", f"{o.get('lawyer_name') or _empresa(cfg)}" + (f" – {o['lawyer_oab']}" if o.get("lawyer_oab") else ""),
-              "Advogado(a) responsável pela revisão do parecer", f"Emitido pelo aplicativo {_empresa(cfg)}."]
-    pdf = await run_in_threadpool(_render_pdf, "PARECER SOBRE O PPP – PERFIL PROFISSIOGRÁFICO PREVIDENCIÁRIO", paras)
+    paras += ["", f"Análise técnica gerada por software pelo aplicativo {_empresa(cfg)}, com base na Lei 8.213/1991, no Decreto 3.048/1999 e na IN PRES/INSS 128/2022.",
+              "Não é parecer jurídico e não substitui a orientação de um advogado."]
+    pdf = await run_in_threadpool(_render_pdf, "ANÁLISE TÉCNICA DO PPP – PERFIL PROFISSIOGRÁFICO PREVIDENCIÁRIO", paras)
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="parecer-ppp.pdf"'})
 
 
@@ -8030,7 +8090,7 @@ async def ppp_order(body: PppIn, user=Depends(get_user)):
     doc = {"ppp_id": f"ppp_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], **files, "value": value, "status": "aguardando_pagamento",
            "asaas_payment_id": None, "invoice_url": None, **pay, "declared": True, "declared_at": now_utc(), "declaration": DOCS_DECLARATION, "created_at": now_utc()}
     await db.ppp_analyses.insert_one(dict(doc))
-    await _notify(user["user_id"], "Análise do PPP pedida", f"Assim que o pagamento de {_brl(value)} for confirmado, o parecer do seu PPP será elaborado e revisado por um advogado.", "billing")
+    await _notify(user["user_id"], "Análise do PPP pedida", f"Assim que o pagamento de {_brl(value)} for confirmado, a análise do seu PPP será feita.", "billing")
     if cfg.get("notify_email"):
         with suppress(Exception):
             await send_email(to=cfg["notify_email"], subject=f"Análise de PPP solicitada — {u.get('name') or ''}",
@@ -8078,16 +8138,12 @@ class PppReleaseIn(BaseModel):
 
 @api.post("/admin/ppp/{ppp_id}/release")
 async def admin_ppp_release(ppp_id: str, body: PppReleaseIn, admin=Depends(require_admin)):
-    """Advogado/equipe revisa o texto e libera o parecer para o cliente."""
+    """A equipe confere o texto da análise técnica e libera para o cliente."""
     text = body.parecer.strip()
     if PREVIEW_NOTICE not in text:
         text += "\n\n" + PREVIEW_NOTICE
-    lw = await db.lawyers.find_one({"lawyer_id": body.lawyer_id}, {"_id": 0, "name": 1, "oab": 1}) if body.lawyer_id else None
-    if not lw:
-        raise HTTPException(status_code=400, detail="advogado_obrigatorio")
-    o = await db.ppp_analyses.find_one_and_update({"ppp_id": ppp_id, "status": "pago"},
-                                                  {"$set": {"status": "liberado", "parecer": text, "released_at": now_utc(), "released_by": admin["email"],
-                                                            "lawyer_id": body.lawyer_id, "lawyer_name": lw.get("name"), "lawyer_oab": lw.get("oab")}})
+    o = await db.ppp_analyses.find_one_and_update({"ppp_id": ppp_id, "status": "pago"},  # análise técnica por software: sem revisão de advogado
+                                                  {"$set": {"status": "liberado", "parecer": text, "released_at": now_utc(), "released_by": admin["email"]}})
     if not o:
         raise HTTPException(status_code=400, detail="nao_pago")
     body_txt = "O parecer do seu PPP está pronto. Abra o app e toque na aba PPP para ler."
@@ -11127,9 +11183,37 @@ async def consent_status(user=Depends(get_user)):
     return {"accepted": bool(c), "text": CONSENT_TEXT, "version": PRO_TERMS_VERSION}
 
 
+@api.get("/me/pros-status")
+async def me_pros_status(user=Depends(get_user)):
+    """Para os balões de chamada: o cliente já contratou advogado? E médico?"""
+    has_doctor = bool(await db.laudo_orders.find_one({"user_id": user["user_id"], "status": {"$nin": ["aguardando_pagamento", "cancelado", "expirado"]}}, {"_id": 1}))
+    return {"has_lawyer": await _legal_active(user["user_id"]), "has_doctor": has_doctor}
+
+
+class ConsentProIn(BaseModel):
+    accepted: bool
+
+
 @api.post("/consent/pro")
-async def consent_accept(req: Request, photo: UploadFile = File(...), user=Depends(get_user)):
-    """Consentimento usuário–profissional: aceite + foto de identificação conferida pela IA (qualidade), com data, hora e IP."""
+async def consent_accept(body: ConsentProIn, req: Request, user=Depends(get_user)):
+    """Consentimento usuário–profissional: aceite eletrônico com data, hora e IP (sem foto; a foto fica só para procuração e contrato)."""
+    if not body.accepted:
+        raise HTTPException(status_code=400, detail="aceite_obrigatorio")
+    await db.consents.update_one({"user_id": user["user_id"], "kind": "usuario_profissional", "version": PRO_TERMS_VERSION},
+                                 {"$set": {"text_hash": _hashlib.sha256(CONSENT_TEXT.encode()).hexdigest(), "ip": _trusted_ip(req), "at": now_utc(),
+                                           "user_agent": (req.headers.get("user-agent") or "")[:200]}}, upsert=True)
+    return {"accepted": True}
+
+
+SELFIE_TIPOS = (None, "procuracao", "contrato_honorarios")  # só procuração e contrato pedem a foto do rosto
+
+
+@api.post("/procuracoes/{proc_id}/selfie")
+async def procuracao_selfie(proc_id: str, req: Request, photo: UploadFile = File(...), user=Depends(get_user)):
+    """Antes de assinar a procuração ou o contrato, o cliente tira uma foto do rosto; a IA confere a qualidade. Data, hora e IP ficam registrados."""
+    p = await _proc_owned(proc_id, user)
+    if p["user_id"] != user["user_id"] or p["status"] != "aguardando_assinatura":
+        raise HTTPException(status_code=409, detail="indisponivel")
     data = await photo.read()
     if not data or len(data) > 12_000_000:
         raise HTTPException(status_code=400, detail="foto_invalida")
@@ -11140,18 +11224,13 @@ async def consent_accept(req: Request, photo: UploadFile = File(...), user=Depen
         raise HTTPException(status_code=502, detail="ia_indisponivel")
     if not chk.get("ok"):
         raise HTTPException(status_code=422, detail=str(chk.get("motivo") or "Tire outra foto, de frente e com boa luz.")[:200])
-    path = f"{APP_NAME}/consents/{user['user_id']}/{uuid.uuid4().hex[:10]}.jpg"
+    path = f"{APP_NAME}/procuracoes/{user['user_id']}/{proc_id}_selfie.jpg"
     try:
         await run_in_threadpool(_put_object_sync, path, data, ct)
     except Exception:
-        try:
-            await run_in_threadpool(_put_object_sync, path, data, ct)  # 1 nova tentativa (falha momentânea do armazenamento)
-        except Exception:
-            raise HTTPException(status_code=503, detail="armazenamento_indisponivel")
-    ip = (req.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (req.client.host if req.client else None)
-    await db.consents.update_one({"user_id": user["user_id"], "kind": "usuario_profissional", "version": PRO_TERMS_VERSION},
-                                 {"$set": {"text_hash": _hashlib.sha256(CONSENT_TEXT.encode()).hexdigest(), "ip": ip, "at": now_utc(), "photo_path": path, "photo_check": chk}}, upsert=True)
-    return {"accepted": True}
+        raise HTTPException(status_code=503, detail="armazenamento_indisponivel")
+    await db.procuracoes.update_one({"proc_id": proc_id}, {"$set": {"selfie_path": path, "selfie_at": now_utc(), "selfie_ip": _trusted_ip(req), "selfie_check": chk}})
+    return {"ok": True}
 
 
 # ---------------- Motor de UCs (dossiê v6 §Matemático) + agenda privada B2B do profissional ----------------
@@ -11438,9 +11517,10 @@ async def procuracoes_list(client_id: Optional[str] = None, user=Depends(get_use
         q = {"lawyer_id": (lu or {}).get("lawyer_id"), "user_id": client_id}
     else:
         q = {"user_id": user["user_id"]}
-    rows = await db.procuracoes.find({**q, "status": {"$ne": "substituida"}}, {"_id": 0, "path": 0, "signed_path": 0}).sort("created_at", DESCENDING).to_list(20)
+    rows = await db.procuracoes.find({**q, "status": {"$ne": "substituida"}}, {"_id": 0, "path": 0, "signed_path": 0, "selfie_path": 0, "selfie_check": 0, "selfie_ip": 0}).sort("created_at", DESCENDING).to_list(20)
     for r in rows:
-        for k in ("created_at", "signed_at"):
+        r["selfie_needed"] = r.get("tipo") in SELFIE_TIPOS
+        for k in ("created_at", "signed_at", "selfie_at"):
             if isinstance(r.get(k), datetime):
                 r[k] = r[k].isoformat()
     return rows
@@ -11459,6 +11539,8 @@ async def procuracao_signed(proc_id: str, file: UploadFile = File(...), user=Dep
     p = await _proc_owned(proc_id, user)
     if p["user_id"] != user["user_id"]:
         raise HTTPException(status_code=403, detail="so_o_cliente")
+    if p.get("tipo") in SELFIE_TIPOS and not p.get("selfie_path"):
+        raise HTTPException(status_code=409, detail="selfie_obrigatoria")
     data = await file.read()
     if not data.startswith(b"%PDF") or len(data) > 15_000_000:
         raise HTTPException(status_code=400, detail="pdf_invalido")
@@ -11638,6 +11720,8 @@ async def procuracao_autentique(proc_id: str, user=Depends(get_user)):
     p = await _proc_owned(proc_id, user)
     if p["user_id"] != user["user_id"] or p["status"] != "aguardando_assinatura":
         raise HTTPException(status_code=409, detail="indisponivel")
+    if p.get("tipo") in SELFIE_TIPOS and not p.get("selfie_path"):
+        raise HTTPException(status_code=409, detail="selfie_obrigatoria")
     if p.get("autentique_id"):
         return {"link": p.get("autentique_link")}
     token = os.environ.get("AUTENTIQUE_API_TOKEN")
@@ -11692,6 +11776,7 @@ LAWYER_DOC_TYPES = {  # documentos usuais do requerimento (IN PRES/INSS 128/2022
     "autodeclaracao_rural": "Autodeclaração do segurado especial (rural)",
     "declaracao_residencia": "Declaração de residência",
     "declaracao_pcd": "Declaração sobre a deficiência e a data de início (LC 142/2013)",
+    "contrato_honorarios": "Contrato de Prestação de Serviços Advocatícios e Honorários",
 }
 LAWYER_DOC_PROMPT = ("Você redige, para um advogado previdenciário, o texto de um documento que o cliente vai assinar, no padrão usado em requerimentos ao INSS "
                      "(IN PRES/INSS 128/2022). Use SOMENTE os dados fornecidos; onde faltar um dado, escreva [COMPLETAR]. Linguagem formal e clara, em português do Brasil. "
@@ -11714,7 +11799,8 @@ async def lawyer_doc_create(client_id: str, body: LawyerDocIn, user=Depends(requ
         return {**r, "incompleto": not (c.get("endereco") and c.get("cidade"))}
     title = LAWYER_DOC_TYPES[body.tipo]
     dados = "\n".join(f"{k}: {v}" for k, v in (("Nome", c.get("name")), ("CPF", c.get("cpf")), ("Endereço", c.get("endereco")), ("Cidade/UF", f"{c.get('cidade') or ''}/{c.get('uf') or ''}"),
-                      ("Data de nascimento", c.get("birth_date") or c.get("nascimento")), ("Advogado", f"{lw.get('name')} — {lw.get('oab')}"), ("Data", datetime.now(TZ).strftime("%d/%m/%Y"))) if v)
+                      ("Data de nascimento", c.get("birth_date") or c.get("nascimento")), ("Advogado", f"{lw.get('name')} — {lw.get('oab')}"), ("Data", datetime.now(TZ).strftime("%d/%m/%Y")),
+                      ("Honorários informados pelo advogado", f"{lw.get('fee_mode') or ''} {lw.get('fee_value') or ''}".strip() if body.tipo == "contrato_honorarios" else None)) if v)
     try:
         text = await _llm_send(LAWYER_DOC_PROMPT, f"Documento: {title}\n\nDados:\n{dados}", doc=True)
     except Exception:

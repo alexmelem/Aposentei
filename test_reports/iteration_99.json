@@ -1,0 +1,45 @@
+{
+  "summary": "Tested the Meu INSS authorization (in-app e-signature after payment and before CNIS issuance) in the backend (12/12 pytest pass) and in the client and admin UI (all checks pass). PPP/CNIS texts: the PDF title is 'ANÁLISE TÉCNICA DO PPP' with the footer 'Análise técnica gerada por software... Não é parecer jurídico', the PPP prompt and notifications are clean, and the conferência screen is OK. Open issue (requirement 2 not fully met): a released PPP still shows 'Revisado por <advogado> — OAB' to the client, and the backend still requires a lawyer to release the PPP. No deprecated Expo packages were checked or found in the touched files.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/admin/ppp/{ppp_id}/release", "issue": "Still requires a lawyer: it returns 400 advogado_obrigatorio without lawyer_id and saves lawyer_name/lawyer_oab, which then reach the client. This goes against 'tirar que o documento será revisado por advogado'. Reference: /app/backend/server.py:8124-8138", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/cnis/support/authorize", "issue": "The IP is taken from the FIRST X-Forwarded-For entry, which the client can spoof. Electronic-signature evidence should use the address the ingress appends (last trusted hop) or the real client IP set by the proxy. Reference: server.py:6393"},
+      {"endpoint": "POST /api/cnis/support/authorize", "issue": "Not atomic: two calls at the same time both pass the 'not authorization' check and the second one overwrites the first. Use find_one_and_update with {authorization: None} as the filter. Reference: server.py:6389-6395"},
+      {"endpoint": "POST /api/cnis/support/authorize + GET /api/cnis/support", "issue": "The first response returns 'at' as tz-aware ISO (+00:00). Later reads come back from Mongo naive with no 'Z' (Motor client has no tz_aware). On the frontend, new Date(naive) is read as LOCAL time, so a phone in Brazil (UTC-3) shows the signature time 3h later after a reload, on both cnis-auth-done and admin-cnis-auth. This is an app-wide pattern, but here it affects legal evidence. Fix: return _aware(at).isoformat() or append Z."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "(tabs)/ppp.tsx released parecer", "issue": "Shows 'Revisado por Dr. Carlos Mendes — OAB/SP 123456' (confirmed in the UI with a TEST_ PPP record that was then removed). Reference: /app/frontend/app/(tabs)/ppp.tsx:254", "testID": "ppp-lawyer-{ppp_id}", "priority": "HIGH"},
+      {"component": "admin/client/[id].tsx PPP card", "issue": "'Liberar parecer' stays disabled until a lawyer is picked ('Cadastre um advogado... para liberar o parecer'), the error text says 'Escolha o advogado que revisou o parecer.', and the released PPP shows 'Revisado por ...'. Reference: admin/client/[id].tsx:117,327-338", "testID": "admin-ppp-release", "priority": "HIGH"},
+      {"component": "(tabs)/ppp.tsx", "issue": "Typo: 'A análise começa a ser feito' should be 'feita'. Reference: ppp.tsx:200", "testID": "", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/cnis", "issues": ["After payment, the card heading still reads 'Não conseguiu emitir o CNIS?' (minor)"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration99_meuinss_auth_cnis.py", "/app/backend/tests/iter99_ui_setup.py", "/app/backend/tests/iter99_ppp_setup.py", "/app/test_reports/pytest/pytest_iter99.xml"],
+  "action_items": [
+    "HIGH: Take the lawyer out of the PPP release. Make lawyer_id optional or remove it in PppReleaseIn/admin_ppp_release, stop saving and returning lawyer_name/lawyer_oab in _ppp_out, remove the 'Revisado por' lines in (tabs)/ppp.tsx:254 and admin/client/[id].tsx:338, and remove the lawyer selector and the !pppLawyer gate on admin-ppp-release",
+    "Return authorization.at tz-aware (or with Z) from GET /api/cnis/support and /api/admin/clients/{id} so the shown time is correct in Brazil",
+    "Take the evidence IP from a trusted hop (not the client-supplied first XFF entry) and make authorize atomic",
+    "Fix the typo 'ser feito' -> 'ser feita' in ppp.tsx:200"
+  ],
+  "critical_code_review_comments": [
+    "The cnis_support authorization gate is correct everywhere it matters: tasks query authorization $ne None, attach 409 autorizacao_pendente, and the UI disables the attach button",
+    "The auth text promises 'posso cancelar... excluindo o login no app antes da emissão', but deleting the gov login does not revoke the authorization: the admin task and card still say 'emitir'",
+    "The admin can open 'Ver acesso gov.br' (the client's password) before the authorization is signed. Consider gating it as well",
+    "server.py has 12k lines and should be split into modules"
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration99_meuinss_auth_cnis.py", "/app/backend/tests/iter99_ui_setup.py", "/app/backend/tests/iter99_ppp_setup.py"],
+  "success_rate": {"backend": "100% (12/12) for the authorization flow; PPP release lawyer requirement fails requirement 2", "frontend": "CNIS client and admin authorization flows 100%; PPP texts partially fail ('Revisado por' still shown)"},
+  "seed_data_creation": "Temporary records were inserted straight into Mongo and then deleted by id: cnis_support pay_TEST_* and pay_TEST_ui99, ppp_analyses ppp_TEST_iter99, the attached document doc_id and the '📄 Seu CNIS chegou' notifications. Side effect: the admin-attach test kicked off _drive_save_document, so a test cnis.pdf may exist in the test client's Drive folder, and admin notification emails may have been sent. The private-ack modal was bypassed with a route mock, so no ack was written.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest tests/test_iteration99_meuinss_auth_cnis.py -n0 -p no:cacheprovider. It inserts and cleans its own cnis_support row. For UI: python tests/iter99_ui_setup.py setup|cleanup (paid CNIS without authorization) and python tests/iter99_ppp_setup.py setup|cleanup (released PPP). teste@inssfacil.com has not acked the private-app modal ('Antes de começar'); in Playwright mock GET /api/me/private-ack -> {acked:true}. Admin login goes to /choose-profile, so click 'Equipe de Suporte Administrativo' first. The PPP screen is the 'PPP e CNIS' tab (/analises), not /ppp.",
+  "rca_of_issue": "Requirement 2 is incomplete: only the prompt, PDF and notification texts were changed. The release flow still requires and stores a lawyer (server.py:8133-8138), and the client UI prints 'Revisado por {lawyer_name} — OAB' (ppp.tsx:254). Reproduce: a released PPP with lawyer_name, then open the 'PPP e CNIS' tab and the line shows."
+}
