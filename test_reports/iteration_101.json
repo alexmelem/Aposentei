@@ -1,0 +1,45 @@
+{
+  "summary": "Etapa 1 (office access) tested. Backend: test_etapa1_office_access.py 5/5 PASS plus new edge suite test_iteration101_office_edge.py 6/6 PASS against the public URL. Covered: only the invited e-mail can accept (404 otherwise), duplicate invite 409, invalid e-mail 422, multi-office needs X-Office-Id, list never returns analysis, apoio cannot invite/deactivate, owner cannot be deactivated, re-invite after deactivation, dossiê docx 200 (valid PK/Word file, 40KB) and wrong token 404. Frontend (390x844) end-to-end PASS with 2 new TEST users: Perfil -> profile-office opens /escritorio; empty state shows office-name/office-create and office-code/office-accept; creating the office shows office-team with 'Proprietário'; invite as apoio shows 'Convite enviado por e-mail.'; adding a client shows it in office-clients; the second user accepts with the code and sees the client list as 'Apoio'; the owner deactivates and the second user drops back to the create/invite screen. Problems found: the 'Desativar' button overflows the card and the screen sideways; multi-office users are not handled in the UI; the role error message never shows; forms are not cleared after success.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "INDEXES (server.py ~12021)", "issue": "offices, office_members (invite_token, user_id+status, office_id+email), office_clients (office_id+created_at, client_id) and read_log (office_id+at) have no indexes. Every request that goes through office_ctx queries office_members, so lookups scan the whole collection as data grows."},
+      {"endpoint": "POST /api/office/invites", "issue": "Invite tokens never expire. The e-mail HTML puts the office name and the raw role key ('apoio') in without escaping or a readable PT label."},
+      {"endpoint": "POST /api/offices", "issue": "A user can create any number of offices. As soon as they have two active memberships, every /office/* call without X-Office-Id returns 403 escolha_escritorio, and the frontend never sends that header (see the integration issue)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "escritorio.tsx team row (line 66-71)", "issue": "The 'Desativar' PrimaryButton overflows to the right: bbox x=359, width=149 on a 390px viewport. The whole card scrolls sideways and the button sits mostly off-screen, so a real user will hardly find it. Playwright only reached it via scrollIntoView. Fix: let the button shrink to content (wrap it in a View with flexShrink:0 and a small paddingHorizontal), or stack the e-mail line and the button vertically.", "testID": "office-deactivate-{email}", "priority": "HIGH"},
+      {"component": "escritorio.tsx run() error mapping (line 37)", "issue": "api() throws Error(detail), for example 'so_proprietario' or 'ja_convidado', never a message containing '403'. So 'Seu papel não permite esta ação.' never shows, and a duplicate invite (409) shows the generic 'Não foi possível agora'. Map the detail codes instead.", "testID": "office-msg", "priority": "MEDIUM"},
+      {"component": "escritorio.tsx forms", "issue": "After a successful invite or client add, the inputs keep their values (office-invite-email, office-client-name, office-client-contact). Tapping again creates a duplicate client.", "testID": "office-client-add", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Multi-office user", "issue": "If /offices/mine returns 2 or more offices, /office/members returns 403 escolha_escritorio. The catch then sets mine=[], so the screen shows 'Cadastrar escritório' as if the user had no office, and they can create yet another one. The frontend needs an office picker that sends the X-Office-Id header.", "affected_testIDs": ["office-team", "office-create"]}
+    ],
+    "design_issues": [
+      {"screen": "/escritorio", "issues": ["office-msg is drawn at the very bottom of the ScrollView, so feedback for create/invite/deactivate (near the top) is off-screen on 844px. Show it next to the action or as a toast.", "The owner gets no copy of the invite code in the UI (e-mail only). If the e-mail fails, there is no fallback."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_etapa1_office_access.py", "/app/backend/tests/test_iteration101_office_edge.py", "/app/test_reports/pytest/iteration_101.xml"],
+  "action_items": [
+    "Fix the office-deactivate-{email} button overflow in escritorio.tsx (row layout).",
+    "Handle multi-office users: add an office picker, send X-Office-Id from api(), and don't fall back to the empty 'Cadastrar' state when the 403 is escolha_escritorio.",
+    "Map backend detail codes (so_proprietario, ja_convidado, convite_invalido, apoio_sem_conteudo) to PT messages in run().",
+    "Clear the invite and client inputs after success; show office-msg near the action.",
+    "Add Mongo indexes for offices, office_members, office_clients and read_log; consider invite token expiry."
+  ],
+  "critical_code_review_comments": [
+    "office_ctx correctly resolves membership from the DB. A forged X-Office-Id for another office gets 403 and another office's client gets 404.",
+    "Apoio projection (_CLIENT_PUBLIC) is applied on both list and detail. Reads of sensitive content are logged with user-agent and IP.",
+    "office_ctx is a Depends, not middleware. Fine, but every future office route must remember to depend on it."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration101_office_edge.py (new)"],
+  "success_rate": {"backend": "100% (11/11)", "frontend": "100% of requested flow steps pass; 1 HIGH layout bug"},
+  "seed_data_creation": "Created TEST users test_ui101_owner_19593 / test_ui101_apoio_19593 @example.org and office of_0fa608477257, then deleted their offices, office_members, office_clients, read_log, users and sessions by id or e-mail. Pytest suites clean up their own data. Verified 0 leftover test_* users and TEST offices. Signup side records (e.g. consent/audit rows) were not purged.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login on web shows the PrivateAppAck modal. Click private-ack-check and private-ack-terms at position {x:30,y:30}, because clicking the center of the terms row hits the Termos link, then click private-ack-confirm. Get the invite token from db.office_members.invite_token (status convidado). Run pytest with -n0.",
+  "rca_of_issue": "Desativar overflow: in the members row the Text has flex:1 and PrimaryButton sits at its intrinsic size inside a row whose long e-mail text doesn't shrink enough, so the row is wider than the card. Multi-office: the backend requires X-Office-Id when there are several memberships, the frontend api() never sets it, and load() treats any error as 'no office'."
+}

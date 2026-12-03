@@ -423,3 +423,8 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - PPP liberado sem advogado (sem nome/OAB); CNIS auth: hora com fuso, gravação atômica, IP do último salto do proxy (_trusted_ip), apagar o login do Meu INSS revoga a autorização ainda não usada
 - /govbr: guia primeiro (passos, abrir Meu INSS/gov.br), depois documentos, cadastro gov.br, pedido automatizado e o mural de profissionais
 - ProBubble = 2 balões na voz do profissional cadastrado (advogado e médico), só se o cliente ainda não contratou (GET /api/me/pros-status); abre /profissionais?tipo=lawyer|doctor
+
+## Roteiro 16 etapas (guia v1, 3/12/2026)
+- Prompt A entregue: /app/backend/docs/auditoria_etapas.docx (gerador /app/scripts/auditoria_report.py; link /api/dossie/{DOSSIE_LINK_TOKEN}/auditoria_etapas.docx). Pilha atual (Expo+MongoDB) classificada INCOMPATÍVEL com o roteiro (PostgreSQL/React-Vite) — usuário marcou migrar E manter; migração exige projeto web novo; aqui segue adaptação na pilha atual até decisão.
+- Usuário escolheu usar só os perfis do arquivo (consumidor, escritório, contábil, empresa, administração); marketplace marcado para desligar quando o substituto passar (nada apagado ainda).
+- Etapa 1 (RQ-001..005): coleções offices, office_members (papéis fechados proprietario/advogado/apoio/compliance/contabil), office_clients, read_log; dependência office_ctx resolve escritório+papel no servidor (header X-Office-Id só escolhe entre vínculos ativos); apoio sem conteúdo de análise; convite por e-mail com código, aceite e desativação; registro de leitura (autor, data, dispositivo, IP). Testes: backend/tests/test_etapa1_office_access.py (5/5; prova de mutação: remover o filtro faz o teste de dois escritórios falhar). Tela /escritorio + item no Perfil.

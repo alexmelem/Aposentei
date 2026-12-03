@@ -3682,6 +3682,16 @@ PRO_TERMS = {
 }
 
 
+@api.get("/dossie/{token}/auditoria_etapas.docx")
+async def dossie_auditoria(token: str):
+    """Relatório do Prompt A (inventário classificado) para a equipe jurídica baixar com o código secreto."""
+    from fastapi.responses import FileResponse
+    f = ROOT_DIR / "docs" / "auditoria_etapas.docx"
+    if not os.environ.get("DOSSIE_LINK_TOKEN") or not pysecrets.compare_digest(token, os.environ["DOSSIE_LINK_TOKEN"]) or not f.is_file():
+        raise HTTPException(status_code=404, detail="not_found")
+    return FileResponse(f, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document", filename="Auditoria_Prompt_A_Aposentei.docx")
+
+
 @api.get("/dossie/{token}/compliance_aposentei_v7.pdf")
 async def dossie_link(token: str):
     """Link direto (com código secreto) para a equipe jurídica baixar o dossiê sem login."""
@@ -11819,6 +11829,178 @@ async def lawyer_doc_create(client_id: str, body: LawyerDocIn, user=Depends(requ
     return {"proc_id": pid, "status": "aguardando_assinatura", "incompleto": "[COMPLETAR]" in text}
 
 
+# ---------------------------------------------------------------- Etapa 1 (roteiro 16 etapas): fundação de acesso por escritório
+PERFIS = ("consumidor", "escritorio", "contabil", "empresa", "administracao")  # cinco perfis do roteiro
+OFFICE_KINDS = ("escritorio", "contabil", "empresa")
+OFFICE_ROLES = ("proprietario", "advogado", "apoio", "compliance", "contabil")  # lista fechada de papéis
+SENSITIVE_ROLES = ("proprietario", "advogado", "compliance", "contabil")  # apoio vê nome, contato e situação; não vê conteúdo de análise
+
+
+class OfficeIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    kind: str = "escritorio"
+
+    @field_validator("kind")
+    @classmethod
+    def _k(cls, v):
+        if v not in OFFICE_KINDS:
+            raise ValueError("tipo_invalido")
+        return v
+
+
+class OfficeInviteIn(BaseModel):
+    email: EmailStr
+    role: str
+
+    @field_validator("role")
+    @classmethod
+    def _r(cls, v):
+        if v not in OFFICE_ROLES or v == "proprietario":
+            raise ValueError("papel_invalido")
+        return v
+
+
+class OfficeClientIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    contact: str = Field(default="", max_length=120)
+    situation: str = Field(default="novo", max_length=60)
+    analysis: str = Field(default="", max_length=20000)
+
+
+async def office_ctx(req: Request, user=Depends(get_user)) -> dict:
+    """Middleware de escritório no SERVIDOR: resolve o escritório e o papel pela autoridade (vínculo ativo no banco),
+    nunca pelo que a interface envia. Sem vínculo ativo, a rota é recusada."""
+    want = req.headers.get("x-office-id")
+    q = {"user_id": user["user_id"], "status": "ativo"}
+    if want:
+        q["office_id"] = want
+    mems = await db.office_members.find(q, {"_id": 0}).to_list(5)
+    if not mems or (not want and len(mems) > 1):
+        raise HTTPException(status_code=403, detail="sem_escritorio" if not mems else "escolha_escritorio")
+    m = mems[0]
+    off = await db.offices.find_one({"office_id": m["office_id"], "active": True}, {"_id": 0})
+    if not off:
+        raise HTTPException(status_code=403, detail="escritorio_inativo")
+    return {"office_id": off["office_id"], "role": m["role"], "user_id": user["user_id"], "office": off}
+
+
+def _office_owner(ctx: dict):
+    if ctx["role"] != "proprietario":
+        raise HTTPException(status_code=403, detail="so_proprietario")
+
+
+async def _read_log(ctx: dict, req: Request, resource: str, resource_id: str):
+    """Registro de leitura de conteúdo sensível: autor, data e dispositivo."""
+    await db.read_log.insert_one({"office_id": ctx["office_id"], "user_id": ctx["user_id"], "role": ctx["role"], "resource": resource, "resource_id": resource_id,
+                                  "at": now_utc(), "device": (req.headers.get("user-agent") or "")[:200], "ip": _trusted_ip(req)})
+
+
+@api.post("/offices")
+async def office_create(body: OfficeIn, user=Depends(get_user)):
+    """Cadastro de escritório (ou contábil/empresa); quem cria vira proprietário."""
+    oid = f"of_{uuid.uuid4().hex[:12]}"
+    await db.offices.insert_one({"office_id": oid, "name": body.name.strip(), "kind": body.kind, "owner_user_id": user["user_id"], "active": True, "created_at": now_utc()})
+    await db.office_members.insert_one({"office_id": oid, "user_id": user["user_id"], "email": user.get("email"), "role": "proprietario", "status": "ativo", "created_at": now_utc()})
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"perfil": body.kind}})
+    return {"office_id": oid}
+
+
+@api.get("/offices/mine")
+async def office_mine(user=Depends(get_user)):
+    mems = await db.office_members.find({"user_id": user["user_id"], "status": "ativo"}, {"_id": 0, "office_id": 1, "role": 1}).to_list(20)
+    offs = {o["office_id"]: o for o in await db.offices.find({"office_id": {"$in": [m["office_id"] for m in mems]}, "active": True}, {"_id": 0}).to_list(20)}
+    return [{"office_id": m["office_id"], "role": m["role"], "name": offs[m["office_id"]]["name"], "kind": offs[m["office_id"]]["kind"]} for m in mems if m["office_id"] in offs]
+
+
+@api.get("/office/members")
+async def office_members(ctx=Depends(office_ctx)):
+    rows = await db.office_members.find({"office_id": ctx["office_id"]}, {"_id": 0, "invite_token": 0}).sort("created_at", ASCENDING).to_list(200)
+    for r in rows:
+        r["created_at"] = _aware(r["created_at"]).isoformat() if r.get("created_at") else None
+    return {"role": ctx["role"], "office": {"name": ctx["office"]["name"], "kind": ctx["office"]["kind"]}, "members": rows}
+
+
+@api.post("/office/invites")
+async def office_invite(body: OfficeInviteIn, ctx=Depends(office_ctx)):
+    """Convite por e-mail com papel da lista fechada. O convidado aceita com a própria conta."""
+    _office_owner(ctx)
+    email = body.email.lower()
+    if await db.office_members.find_one({"office_id": ctx["office_id"], "email": email, "status": {"$in": ["ativo", "convidado"]}}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="ja_convidado")
+    tok = pysecrets.token_urlsafe(24)
+    await db.office_members.insert_one({"office_id": ctx["office_id"], "user_id": None, "email": email, "role": body.role, "status": "convidado",
+                                        "invite_token": tok, "invited_by": ctx["user_id"], "created_at": now_utc()})
+    label = {"advogado": "Advogado", "apoio": "Apoio", "compliance": "Compliance", "contabil": "Contábil"}[body.role]
+    asyncio.create_task(send_email(to=email, subject=f"Convite para {ctx['office']['name']} no Aposentei!",
+                                   html=f"<p>{_esc(ctx['office']['name'])} convidou você como <b>{label}</b>. Entre no app com este e-mail, abra Perfil &gt; Meu escritório e use o código: <b>{tok}</b></p><p>O código vale por 7 dias.</p>"))
+    return {"invite_token": tok}
+
+
+@api.post("/offices/invites/{token}/accept")
+async def office_invite_accept(token: str, user=Depends(get_user)):
+    inv = await db.office_members.find_one({"invite_token": token, "status": "convidado"}, {"_id": 0})
+    if not inv or inv["email"] != (user.get("email") or "").lower() or (now_utc() - _aware(inv["created_at"])).days >= 7:  # convite vale 7 dias
+        raise HTTPException(status_code=404, detail="convite_invalido")
+    await db.office_members.update_one({"invite_token": token, "status": "convidado"},
+                                       {"$set": {"user_id": user["user_id"], "status": "ativo", "accepted_at": now_utc()}, "$unset": {"invite_token": ""}})
+    return {"office_id": inv["office_id"], "role": inv["role"]}
+
+
+@api.post("/office/members/{email}/deactivate")
+async def office_member_deactivate(email: str, ctx=Depends(office_ctx)):
+    _office_owner(ctx)
+    r = await db.office_members.update_one({"office_id": ctx["office_id"], "email": email.lower(), "role": {"$ne": "proprietario"}, "status": {"$in": ["ativo", "convidado"]}},
+                                           {"$set": {"status": "inativo", "deactivated_at": now_utc(), "deactivated_by": ctx["user_id"]}, "$unset": {"invite_token": ""}})
+    if not r.modified_count:
+        raise HTTPException(status_code=404, detail="membro_nao_encontrado")
+    return {"ok": True}
+
+
+@api.post("/office/clients")
+async def office_client_create(body: OfficeClientIn, ctx=Depends(office_ctx)):
+    if ctx["role"] == "apoio" and body.analysis:
+        raise HTTPException(status_code=403, detail="apoio_sem_conteudo")
+    cid = f"oc_{uuid.uuid4().hex[:12]}"
+    await db.office_clients.insert_one({"client_id": cid, "office_id": ctx["office_id"], "name": body.name.strip(), "contact": body.contact.strip(),
+                                        "situation": body.situation.strip(), "analysis": body.analysis, "created_by": ctx["user_id"], "created_at": now_utc()})
+    return {"client_id": cid}
+
+
+_CLIENT_PUBLIC = {"_id": 0, "client_id": 1, "name": 1, "contact": 1, "situation": 1, "created_at": 1}
+
+
+@api.get("/office/clients")
+async def office_client_list(ctx=Depends(office_ctx)):
+    """Lista só do escritório do usuário (filtro injetado no servidor). Nunca traz o conteúdo de análise."""
+    rows = await db.office_clients.find({"office_id": ctx["office_id"]}, _CLIENT_PUBLIC).sort("created_at", DESCENDING).to_list(500)
+    for r in rows:
+        r["created_at"] = _aware(r["created_at"]).isoformat()
+    return rows
+
+
+@api.get("/office/clients/{client_id}")
+async def office_client_get(client_id: str, req: Request, ctx=Depends(office_ctx)):
+    sens = ctx["role"] in SENSITIVE_ROLES
+    c = await db.office_clients.find_one({"client_id": client_id, "office_id": ctx["office_id"]}, None if sens else _CLIENT_PUBLIC)
+    if not c:
+        raise HTTPException(status_code=404, detail="not_found")  # cliente de outro escritório = inexistente
+    c.pop("_id", None)
+    c["created_at"] = _aware(c["created_at"]).isoformat()
+    if sens:
+        await _read_log(ctx, req, "office_client.analysis", client_id)
+    return c
+
+
+@api.get("/office/read-log")
+async def office_read_log(ctx=Depends(office_ctx)):
+    if ctx["role"] not in ("proprietario", "compliance"):
+        raise HTTPException(status_code=403, detail="sem_permissao")
+    rows = await db.read_log.find({"office_id": ctx["office_id"]}, {"_id": 0}).sort("at", DESCENDING).to_list(200)
+    for r in rows:
+        r["at"] = _aware(r["at"]).isoformat()
+    return rows
+
+
 app.include_router(api)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 from starlette.middleware.gzip import GZipMiddleware  # noqa: E402
@@ -11875,6 +12057,11 @@ INDEXES: dict[str, list[IndexModel]] = {
     "cnis_support": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_date"), IndexModel([("status", ASCENDING)], name="status")],
     "guia_support": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_date"), IndexModel([("status", ASCENDING)], name="status")],
     "support_messages": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_date")],
+    "offices": [IndexModel([("office_id", ASCENDING)], name="office_id", unique=True)],
+    "office_members": [IndexModel([("office_id", ASCENDING), ("email", ASCENDING)], name="office_email"), IndexModel([("user_id", ASCENDING), ("status", ASCENDING)], name="user_status"),
+                       IndexModel([("invite_token", ASCENDING)], name="invite_token", sparse=True)],
+    "office_clients": [IndexModel([("office_id", ASCENDING), ("created_at", DESCENDING)], name="office_date"), IndexModel([("client_id", ASCENDING)], name="client_id", unique=True)],
+    "read_log": [IndexModel([("office_id", ASCENDING), ("at", DESCENDING)], name="office_at")],
     "ai_reports": [IndexModel([("created_at", DESCENDING)], name="date")],
     "audit_log": [IndexModel([("created_at", DESCENDING)], name="date")],
     # Desempenho: consultas que rodam a cada poucos segundos (chats) ou em toda tela do painel
