@@ -1,0 +1,60 @@
+{
+  "summary": "Tested through the public URL: Etapa 7 billing (16 pytest cases over HTTP, all pass), Etapa 14 conflict check, sharing and import (all pass, plus edge probes), integrity alerts permissions, and the UI at 390x844: /escritorio Deactivate buttons, BillingCard with invoice lines, ConflictPanel, and the admin Integrity Alerts screen. All flows the review asked for work. Found 1 backend bug (malformed manifest -> 500), 1 security/design gap (a forged package with recomputed SHA-256 is accepted) and a few minor UI/UX points. No deprecated Expo packages and no SafeAreaView problems in the reviewed files.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/import", "issue": "A manifesto.json whose 'arquivos' entries lack 'nome' or 'sha256' returns 500 (KeyError 'nome' at server.py:12701 _read_package) instead of 422 pacote_invalido. Reproduced: zip with manifesto {consent_id:'x', arquivos:[{foo:1}]} plus documentos/consentimento.json."},
+      {"endpoint": "POST /api/office/import", "issue": "Integrity is only self-consistent SHA-256 with no HMAC or signature. Anyone holding the zip can change artefatos/*, recompute every sha256 and sha256_conjunto, and the import is accepted (200). The '_origem.hash' copied into the imported content is never checked against the artifact. Suggestion: sign the manifest with _hmac, or check origin hashes against the source office when available."},
+      {"endpoint": "POST /api/office/import", "issue": "Importing a package with zero artefatos still creates a new empty '(importado)' case, observed with versoes:[]. Consider returning 422 when there is nothing to import."},
+      {"endpoint": "GET /api/office/cases/{id} (conflict gate)", "issue": "A case with NO parties registered is classified 'nenhum', so content opens without any conflict check. This conflicts with the stated rule 'ausência de dado nunca elimina conflito'. Confirm with the business owner whether a case should require at least one party, or start as potencial/dado_ausente."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/escritorio ConflictPanel", "issues": [
+        "After a 'seguir' decision the status still says 'Conflito potencial: registre a decisão antes de abrir · decisão: Seguir', which is confusing. Show a decided state, e.g. 'Decisão registrada: Seguir'.",
+        "The placeholder 'Início do vínculo (AAAA-MM-DD), se souber' is cut off at 390px.",
+        "'Registrar empresa' with an empty document is accepted silently and creates a dado_ausente party. Ask the user to confirm, or show a hint."
+      ]},
+      {"screen": "/escritorio BillingCard", "issues": [
+        "A negative refund line shows as 'R$ -120,00'. PT-BR convention is '-R$ 120,00'.",
+        "Pending orders (aguardando_pagamento) are not listed after 'Fazer pedido'. Only a temporary message appears.",
+        "There is no annual-plan choice and no refund action in the UI. The backend supports both.",
+        "If GET /office/billing fails, the card silently returns null and shows no error state."
+      ]},
+      {"screen": "/admin/integrity", "issues": ["The last run status shows the raw value 'concluida' with no accent. Map it to a label ('Concluída')."]},
+      {"screen": "PrivateAppAck modal", "issues": ["The center of the 'private-ack-terms' checkbox row is an inline link ('Termos de Uso'), so tapping the middle of the row opens the link instead of ticking the box."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration103_billing_conflict_http.py",
+    "/app/backend/tests/iter103_edge_probe.py",
+    "/app/backend/tests/iter103_ui_setup.py",
+    "/app/backend/tests/iter103_ui_billing_seed.py",
+    "/app/backend/tests/iter103_cleanup.py",
+    "/app/test_reports/pytest/pytest_iter103.xml"
+  ],
+  "action_items": [
+    "In _read_package (server.py ~12700), validate the manifest structure (each arquivos item has str nome and sha256) and return 422 pacote_invalido instead of 500.",
+    "Authenticate the forwarding package manifest (HMAC or signature) so a package with recomputed hashes is not accepted as intact.",
+    "Decide the rule for cases with no registered parties: currently 'nenhum', and content opens.",
+    "ConflictPanel: show a clear decided state after a decision, and shorten the start-date placeholder.",
+    "BillingCard: format negative amounts as -R$, list pending orders, and add an error state."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 13k+ lines. Etapa 7 and Etapa 14 routes should move to their own router modules (conflito.py and cobranca.py already hold the pure rules).",
+    "Conflict chain write: case_heads is advanced before conflict_log.insert_one. If the insert fails, the chain shows 'ultimo_removido' on the next verify. Consider inserting the log first with a unique (office_id, seq), then advancing the head.",
+    "BillingCard defines the Chip component inside render, so it remounts on every render. Move it outside the component.",
+    "GET /office/ai/history returns every member's questions to any role, including apoio. Confirm this is intended."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% of requested flows (16/16 pytest); edge probes found 1 500-error and 1 integrity design gap", "frontend": "100% of requested flows (Deactivate inside the screen and working, billing card, conflict panel, integrity screen resolve)"},
+  "seed_data_creation": "Created temporary TEST_ users and offices (test_it103_*@example.org), a TEST case in the test_owner_desat office and the TEST alert TESTkey123. All were removed by id. curto@x.com was deactivated in the UI test and then restored to 'convidado' with its original invite_token. Side effect: test_owner_desat@exemplo.com now has the private-app acknowledgement recorded (POST /me/private-ack), because the modal blocked the screen.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run test_iteration103_billing_conflict_http.py with '-n 0' (xdist splits the module and breaks shared state). The admin panel's Ajustes tab is under admin-group-mais > admin-tab-ajustes. Admin login may land on /choose-profile: tap 'Equipe de Suporte Administrativo'. A new user must clear the PrivateAppAck modal; POST /api/me/private-ack is the easiest way.",
+  "rca_of_issue": "Import 500: _read_package indexes f['nome'] and f['sha256'] without checking the structure, so a KeyError escapes as a 500 (backend.err.log: KeyError 'nome' at server.py:12701)."
+}

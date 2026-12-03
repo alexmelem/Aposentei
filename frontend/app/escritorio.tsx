@@ -1,11 +1,13 @@
 import { useCallback, useState } from "react";
-import { ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { BillingCard } from "@/src/components/office/BillingCard";
+import { ConflictPanel } from "@/src/components/office/ConflictPanel";
 
 const ROLES = ["advogado", "apoio", "compliance", "contabil"] as const;
 const ERR: Record<string, string> = {
@@ -86,11 +88,17 @@ export default function Escritorio() {
             <Text style={styles.h}>{d.office.name}</Text>
             <Text style={styles.small}>Seu papel: {ROLE_LABEL[d.role]}</Text>
             {d.members.map((m: any) => (
-              <View key={m.email + m.status} style={styles.member}>
-                <Text style={styles.t}>{m.email} · {ROLE_LABEL[m.role]} · {m.status}</Text>
+              <View key={m.email + m.status} style={styles.memberRow}>
+                <View style={styles.memberInfo}>
+                  <Text style={styles.t} numberOfLines={2} ellipsizeMode="middle">{m.email}</Text>
+                  <Text style={styles.small}>{ROLE_LABEL[m.role]} · {m.status}</Text>
+                </View>
                 {owner && m.role !== "proprietario" && m.status !== "inativo" ? (
-                  <PrimaryButton testID={`office-deactivate-${m.email}`} title="Desativar" variant="outline"
-                    onPress={() => run(() => api(`/office/members/${encodeURIComponent(m.email)}/deactivate`, { method: "POST", ...oh(cur) }), "Usuário desativado.")} />
+                  <Pressable testID={`office-deactivate-${m.email}`} accessibilityRole="button" accessibilityLabel={`Desativar ${m.email}`} disabled={busy}
+                    style={({ pressed }) => [styles.smallBtn, { opacity: busy ? 0.5 : pressed ? 0.7 : 1 }]}
+                    onPress={() => run(() => api(`/office/members/${encodeURIComponent(m.email)}/deactivate`, { method: "POST", ...oh(cur) }), "Usuário desativado.")}>
+                    <Text style={styles.smallBtnText}>Desativar</Text>
+                  </Pressable>
                 ) : null}
               </View>
             ))}
@@ -106,6 +114,7 @@ export default function Escritorio() {
               {lastCode ? <Text style={styles.small} selectable testID="office-last-code">Código do último convite (vale 7 dias): {lastCode}</Text> : null}
             </>) : null}
           </View>
+          {cur && ["proprietario", "contabil", "compliance"].includes(d.role) ? <BillingCard officeId={cur} owner={owner} /> : null}
           <View style={styles.card} testID="office-clients">
             <Text style={styles.h}>Clientes do escritório</Text>
             {clients.length ? clients.map((c) => <Text key={c.client_id} style={styles.t}>{c.name} · {c.contact || "sem contato"} · {c.situation}</Text>)
@@ -125,6 +134,7 @@ export default function Escritorio() {
                   variant={check[c.case_id] === false ? "danger" : "outline"}
                   onPress={() => api<any>(`/office/cases/${c.case_id}/verify`, oh(cur)).then((r) => setCheck((k) => ({ ...k, [c.case_id]: r.ok })))
                     .catch(() => setMsg({ ok: false, t: "Não foi possível verificar agora. Tente de novo." }))} />
+                {cur ? <ConflictPanel officeId={cur} caseId={c.case_id} /> : null}
               </View>
             ))}
             <TextInput testID="office-case-title" style={styles.input} value={caseTitle} onChangeText={setCaseTitle} placeholder="Título do caso" placeholderTextColor={colors.muted} />
@@ -151,6 +161,10 @@ const styles = StyleSheet.create({
   t: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 24 },
   small: { fontSize: fontSize.sm, color: colors.muted },
   member: { gap: spacing.xs, paddingVertical: spacing.xs, borderBottomWidth: 1, borderBottomColor: colors.border },
+  memberRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.xs, borderBottomWidth: 1, borderBottomColor: colors.border },
+  memberInfo: { flex: 1, minWidth: 0 },
+  smallBtn: { flexShrink: 0, minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 2, borderColor: colors.error, alignItems: "center", justifyContent: "center" },
+  smallBtnText: { fontSize: fontSize.sm, fontWeight: "700", color: colors.error },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
   input: { minHeight: 56, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: fontSize.base, color: colors.onSurface },
 });

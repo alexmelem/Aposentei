@@ -1,0 +1,31 @@
+perfil	ato	ordem	slug	nome	modelo_cobranca	preco_centavos	preco_mensal_centavos	preco_anual_centavos	creditos	creditos_reaproveitamento	regra_condicional
+consumidor	Entender o meu caso	1	diagnostico-caso	Diagnóstico do meu caso	gratuito	0			0		sem cobrança e sem crédito
+consumidor	Entender o meu caso	2	relatorio-caso	Relatório do meu caso	avulso	9700			1		
+consumidor	Entender o meu caso	3	relatorio-caso-especial	Relatório do meu caso mais atividade especial	avulso	19700			2		
+consumidor	Conferir o que já foi concedido	4	revisao-beneficio	Análise guiada de revisão do benefício	avulso	29700			3		
+consumidor	Conferir o que já foi concedido	5	pagamento-nao-recebido	Análise guiada de pagamento não recebido	avulso	19700			2		
+consumidor	Projetar o resultado	6	simulacao-beneficio	Simulação do meu benefício	avulso	39700			2		
+consumidor	Agir	7	recurso-negativa	Recurso guiado contra a negativa do INSS	avulso	19700			2		
+consumidor	Agir	8	preparacao-pericia	Preparação para a perícia médica	avulso	14700			1		
+consumidor	Agir	9	acompanhamento-caso	Acompanhamento do meu caso	assinatura		1990	14900	0		cobrança recorrente, sem crédito
+escritorio	Prateleira	1	diagnostico-caso	Diagnóstico do caso	credito				0		
+escritorio	Prateleira	2	leitura-cnis	Leitura do CNIS	credito				1		
+escritorio	Prateleira	3	leitura-cnis-ppp	Leitura do CNIS e do PPP	credito				2		
+escritorio	Prateleira	4	correcao-vinculos	Correção guiada de vínculos	credito				2	1	um crédito quando a leitura já foi paga
+escritorio	Prateleira	5	simulacao-aposentadoria	Simulação de aposentadoria	credito				2		
+escritorio	Prateleira	6	preparacao-pericia	Preparação para a perícia médica	credito				1		
+escritorio	Prateleira	7	recurso-indeferimento	Recurso guiado de indeferimento	credito				2		
+escritorio	Prateleira	8	peca-judicial-recurso	Peça judicial no recurso	credito				2		
+escritorio	Prateleira	9	acao-justica	Ação na Justiça	credito				4		
+escritorio	Prateleira	10	conferencia-carta	Conferência da carta de concessão	credito				1		
+escritorio	Prateleira	11	conferencia-pagamento	Conferência de pagamento do benefício concedido	credito				2	1	um crédito quando a leitura já foi paga
+escritorio	Prateleira	12	requerimento-pagamento	Requerimento de pagamento não recebido	credito				1		
+escritorio	Prateleira	13	analise-revisao	Análise de revisão do benefício concedido	credito				5	3	três créditos quando a leitura já foi paga
+escritorio	Prateleira	14	peticao-revisao	Petição de revisão	credito				2		
+escritorio	Prateleira	15	acompanhamento-caso	Acompanhamento do caso	credito				0		
+empresa	Empresa	1	auditoria-exposicao	Auditoria de exposição ao risco por função	credito				3		quatro créditos acima de cinquenta funções
+empresa	Empresa	2	mapa-auto-infracao	Mapa de auto de infração	credito				2		
+empresa	Empresa	3	guia-orientacao-defesa	Guia de orientação para defesa administrativa	credito				3		
+empresa	Empresa	4	conferencia-evento-folha	Conferência entre evento declarado e folha	credito				2		
+empresa	Empresa	5	mapa-envelhecimento	Mapa de envelhecimento do quadro	credito				2		
+empresa	Empresa	6	diagnostico-passivo	Diagnóstico de passivo previdenciário	credito				4		

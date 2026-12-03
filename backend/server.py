@@ -2961,6 +2961,7 @@ async def asaas_webhook(req: Request):
             await _pro_session_mark_paid(p)
             await _protocolo_on_paid(p)
             await _credits_mark_paid(p)
+            await _billing_on_paid(p)
             asyncio.create_task(_nf_issue(p["id"], p.get("description") or "Serviço Aposentei!", float(p.get("value") or 0)))
     return {"ok": True}
 
@@ -5848,6 +5849,7 @@ async def _reminder_loop():
             await _proc_autentique_poll_once()
             await _drive_share_once()
             await _integrity_trigger()
+            await _cob.renovar_anuais(db)
             await _laudo_reminders_once()
             await _exam_reminders_once()
             await _laudo_sign_poll_once()
@@ -11927,6 +11929,7 @@ async def office_create(body: OfficeIn, user=Depends(get_user)):
     await db.offices.insert_one({"office_id": oid, "name": body.name.strip(), "kind": body.kind, "owner_user_id": user["user_id"], "active": True, "created_at": now_utc()})
     await db.office_members.insert_one({"office_id": oid, "user_id": user["user_id"], "email": user.get("email"), "role": "proprietario", "status": "ativo", "created_at": now_utc()})
     await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"perfil": body.kind}})
+    await _cob.garantir_boas_vindas(db, oid)
     return {"office_id": oid}
 
 
@@ -12048,6 +12051,9 @@ VALIDATORS = {  # 1ª barreira no banco; a validação de entrada da aplicação
                           "additionalProperties": False,
                           "properties": {k: {} for k in ("_id", "version_id", "artifact_id", "case_id", "artifact_type", "version", "content", "memory", "author_id", "created_at")} | {
                               "office_id": _OFFICE_REQ, "hash": {"bsonType": "string", "minLength": 64}, "norm_version": {"bsonType": "string", "minLength": 1}}},
+    "conflict_log": {"required": ["office_id", "record_id", "seq", "case_id", "autor", "at", "tipo", "decisao", "motivo", "hash"],
+                     "properties": {"office_id": _OFFICE_REQ, "hash": {"bsonType": "string", "minLength": 64}, "motivo": {"bsonType": "string", "minLength": 40},
+                                    "decisao": {"enum": ["seguir", "recusar", "encaminhar"]}, "tipo": {"enum": ["confirmado", "potencial"]}}},
 }
 
 
@@ -12160,6 +12166,7 @@ async def case_version_add(case_id: str, body: VersionIn, ctx=Depends(office_ctx
     if ctx["role"] == "apoio":
         raise HTTPException(status_code=403, detail="apoio_sem_conteudo")
     await _case_of(case_id, ctx)
+    await _conflict_gate(case_id, ctx)
     if body.artifact_type in MEMORY_REQUIRED and not body.memory:
         raise HTTPException(status_code=422, detail="memoria_obrigatoria")
     art_id, n = await _artifact_next(ctx, case_id, body.artifact_type)
@@ -12229,6 +12236,7 @@ async def version_delivery_meta(version_id: str, ctx=Depends(office_ctx)):
 @api.get("/office/cases/{case_id}")
 async def case_get(case_id: str, req: Request, ctx=Depends(office_ctx)):
     c = await _case_of(case_id, ctx)
+    await _conflict_gate(case_id, ctx)  # recusa na rota direta, não só na tela
     proj = {"_id": 0} if ctx["role"] in SENSITIVE_ROLES else {"_id": 0, "content": 0, "memory": 0}
     vs = await db.artifact_versions.find(_repo(ctx).f({"case_id": case_id}), proj).sort([("artifact_type", ASCENDING), ("version", ASCENDING)]).to_list(500)
     evs = await db.case_events.find({"case_id": case_id}, {"_id": 0}).sort("seq", ASCENDING).to_list(1000)
@@ -12281,6 +12289,7 @@ async def case_export(case_id: str, ctx=Depends(office_ctx)):
     if ctx["role"] not in SENSITIVE_ROLES:
         raise HTTPException(status_code=403, detail="sem_permissao")
     await _case_of(case_id, ctx)
+    await _conflict_gate(case_id, ctx)
     chk = await _case_integrity(case_id)
     if not chk["ok"]:
         raise HTTPException(status_code=409, detail={"integridade": chk["falhas"]})
@@ -12447,6 +12456,840 @@ async def admin_integrity_resolve(key: str, admin=Depends(require_admin)):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- Etapas 4 e 5: base normativa e motor de cálculo (regras em normas.py e motor.py)
+import normas as _norm  # noqa: E402
+import calculo_motor as _motor  # noqa: E402
+
+INSUMOS_FALTANTES = [  # Prompt 4 com carga provisória: a base recusa em vez de estimar até estes insumos chegarem
+    {"insumo": "Série de limites por competência (salário mínimo, teto de contribuição, maior teto de benefício)", "fonte": "Publicação oficial de reajuste e de teto"},
+    {"insumo": "Calendário de feriados por ano (nacional, estadual e municipal)", "fonte": "Calendário oficial e norma local"},
+    {"insumo": "Dias de prazo por espécie, com norma e vigência", "fonte": "Regra de processo administrativo aplicável"},
+    {"insumo": "Versão normativa inicial (identificador, data e responsável)", "fonte": "Controle de versão da base"},
+    {"insumo": "Índices de correção por competência, com norma e vigência", "fonte": "Publicação oficial de índice"},
+    {"insumo": "Série de juros de mora por competência", "fonte": "Norma de atualização aplicável"},
+]
+
+
+async def _norm_seed():
+    """Retira (sem apagar) os valores que entraram por conhecimento próprio na carga anterior: só entra o que vier da fonte."""
+    await db.norm_items.update_many({"versao": "base-1", "status": "vigente", "criado_por": {"$exists": False}},
+                                    {"$set": {"status": "retirado", "retirado_motivo": "carga sem fonte oficial (Prompt 4 regravado)", "retirado_em": now_utc()}})
+
+
+@api.get("/normas/insumos-faltantes")
+async def norm_missing(user=Depends(get_user)):
+    have = set(await db.norm_items.distinct("serie", {"status": "vigente"}))
+    series = {"salario_minimo", "teto_contribuicao", "maior_teto_beneficio", "indice_correcao", "juros_mora"}
+    return {"faltam": INSUMOS_FALTANTES, "series_sem_carga": sorted(series - have),
+            "calendario_anos": sorted(await db.calendario_anos.distinct("ano")), "prazo_especies": sorted(await db.prazo_params.distinct("especie"))}
+
+
+async def _load_base() -> "_norm.Base":
+    meta = await db.app_settings.find_one({"key": "norm_meta"}, {"_id": 0}) or {}
+    itens = []
+    async for r in db.norm_items.find({}, {"_id": 0}).limit(5000):
+        try:  # linha inválida nunca derruba a base inteira
+            itens.append(_norm.Item(r["serie"], r["inicio"], r.get("fim"), r["valor"], r["norma"], r["versao"], r["status"], r["item_id"], bool(r.get("provisorio"))))
+        except (KeyError, ValueError, ArithmeticError):
+            logger.warning("norm item invalido ignorado: %s", r.get("item_id"))
+    return _norm.Base(itens,
+                      f"base-{int(meta.get('n') or 0) + 1}")
+
+
+class NormItemIn(BaseModel):
+    serie: str = Field(min_length=2, max_length=60)
+    inicio: str = Field(pattern=r"^\d{4}-\d{2}$")
+    fim: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}$")
+    valor: str = Field(pattern=r"^-?\d+(\.\d+)?$")
+    norma: str = Field(min_length=3, max_length=300)  # referência normativa obrigatória
+
+    @field_validator("norma")
+    @classmethod
+    def _n(cls, v):
+        if len(v.strip()) < 3:
+            raise ValueError("norma_obrigatoria")
+        return v.strip()
+
+    @field_validator("inicio", "fim")
+    @classmethod
+    def _mes(cls, v):
+        if v is not None and not 1 <= int(v[5:7]) <= 12:
+            raise ValueError("mes_invalido")
+        return v
+
+    @field_validator("valor")
+    @classmethod
+    def _v(cls, v):
+        if v.startswith("-"):
+            raise ValueError("valor_negativo")
+        return v
+
+    def model_post_init(self, _ctx):
+        if self.fim and self.fim < self.inicio:
+            raise ValueError("fim_antes_do_inicio")
+
+
+@api.get("/normas/{serie}")
+async def norm_get(serie: str, competencia: str, user=Depends(get_user)):
+    try:
+        r = (await _load_base()).valor(serie, competencia)
+    except _norm.Lacuna as e:
+        raise HTTPException(status_code=422, detail={"lacuna": e.serie, "faltam": e.faltam})
+    return {**r, "valor": str(r["valor"])}
+
+
+@api.post("/admin/normas")
+async def norm_add(body: NormItemIn, admin=Depends(require_admin)):
+    """Atualização da base: o item entra em QUARENTENA e não é aplicado até a aprovação."""
+    doc = {**body.model_dump(), "versao": "pendente", "status": "quarentena", "item_id": f"ni_{uuid.uuid4().hex[:10]}", "criado_por": admin["user_id"], "at": now_utc()}
+    await db.norm_items.insert_one(dict(doc))
+    return {"item_id": doc["item_id"], "status": "quarentena"}
+
+
+@api.get("/admin/normas/quarentena")
+async def norm_quarantine(admin=Depends(require_admin)):
+    return await db.norm_items.find({"status": "quarentena"}, {"_id": 0}).sort("at", ASCENDING).to_list(500)
+
+
+@api.post("/admin/normas/{item_id}/aprovar")
+async def norm_approve(item_id: str, admin=Depends(require_admin)):
+    if not await db.norm_items.find_one({"item_id": item_id, "status": "quarentena"}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="not_found")
+    meta = await db.app_settings.find_one_and_update({"key": "norm_meta"}, {"$inc": {"n": 1}}, upsert=True, return_document=ReturnDocument.AFTER)
+    n = int(meta["n"]) + 1  # a carga inicial é a base-1; cada aprovação abre uma versão nova
+    r = await db.norm_items.update_one({"item_id": item_id, "status": "quarentena"}, {"$set": {"status": "vigente", "versao": f"base-{n}", "aprovado_por": admin["user_id"], "aprovado_em": now_utc()}})
+    if not r.modified_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True, "versao": f"base-{n}"}
+
+
+class FeriadosIn(BaseModel):
+    ano: int = Field(ge=1990, le=2100)
+    feriados: List[dict] = Field(default_factory=list, max_length=400)  # {"data", "escopo", "uf", "municipio", "nome", "tipo", "norma"}
+    moveis: List[dict] = Field(default_factory=list, max_length=20)  # {"pascoa_mais", "nome", "tipo", "norma"}
+    fonte: str = Field(min_length=3, max_length=300)
+
+
+@api.post("/admin/normas/calendario")
+async def norm_calendar(body: FeriadosIn, admin=Depends(require_admin)):
+    """Carga do calendário de um ano (com fonte). Datas móveis entram como deslocamento da Páscoa."""
+    for f in body.feriados:
+        if not f.get("data") or not f.get("nome") or (f.get("tipo") or "feriado") not in ("feriado", "ponto_facultativo"):
+            raise HTTPException(status_code=422, detail="feriado_invalido")
+        await db.feriados.update_one({"data": f["data"], "escopo": f.get("escopo"), "uf": f.get("uf"), "municipio": f.get("municipio")},
+                                     {"$set": {**f, "fonte": body.fonte, "carregado_por": admin["user_id"]}}, upsert=True)
+    for m in body.moveis:
+        await db.feriados_moveis.update_one({"pascoa_mais": int(m["pascoa_mais"]), "nome": m["nome"]}, {"$set": {**m, "fonte": body.fonte}}, upsert=True)
+    await db.calendario_anos.update_one({"ano": body.ano}, {"$set": {"ano": body.ano, "fonte": body.fonte, "at": now_utc(), "por": admin["user_id"]}}, upsert=True)
+    return {"ok": True, "ano": body.ano}
+
+
+class PrazoParamIn(BaseModel):
+    especie: str = Field(min_length=3, max_length=60)
+    dias: int = Field(ge=1, le=3650)
+    contagem: str
+    norma: str = Field(min_length=3, max_length=300)
+
+    @field_validator("contagem")
+    @classmethod
+    def _c(cls, v):
+        if v not in ("corridos", "uteis"):
+            raise ValueError("contagem_invalida")
+        return v
+
+
+@api.post("/admin/normas/prazos")
+async def norm_prazo(body: PrazoParamIn, admin=Depends(require_admin)):
+    await db.prazo_params.update_one({"especie": body.especie}, {"$set": {**body.model_dump(), "por": admin["user_id"], "at": now_utc()}}, upsert=True)
+    return {"ok": True}
+
+
+class CalcIn(BaseModel):
+    regra: str
+    entradas: dict
+    case_id: Optional[str] = None  # com caso: grava como versão nova do artefato "calculo", com memória e versão da base
+
+    @field_validator("regra")
+    @classmethod
+    def _r(cls, v):
+        if v not in ("media_com_teto_por_competencia", "reajuste_no_aniversario", "juros_simples_por_faixa"):
+            raise ValueError("regra_invalida")
+        return v
+
+
+@api.post("/office/calculos")
+async def office_calc(body: CalcIn, ctx=Depends(office_ctx)):
+    if ctx["role"] == "apoio":
+        raise HTTPException(status_code=403, detail="apoio_sem_conteudo")
+    base = await _load_base()
+    try:
+        mem = _motor.recalcular({"regra": body.regra, "entradas": body.entradas}, base)
+    except _norm.Lacuna as e:
+        raise HTTPException(status_code=422, detail={"lacuna": e.serie, "faltam": e.faltam})
+    except (KeyError, ValueError, TypeError, ArithmeticError, AttributeError):
+        raise HTTPException(status_code=422, detail="entradas_invalidas")
+    out = {"memoria": mem, "resultado": mem["resultado"], "versao_base": base.versao}
+    if body.case_id:
+        await _case_of(body.case_id, ctx)
+        await _conflict_gate(body.case_id, ctx)
+        art_id, n = await _artifact_next(ctx, body.case_id, "calculo")
+        v = _repo(ctx).f({"version_id": f"vr_{uuid.uuid4().hex[:12]}", "artifact_id": art_id, "case_id": body.case_id, "artifact_type": "calculo", "version": n,
+                          "content": {"regra": body.regra, "resultado": mem["resultado"]}, "memory": mem, "norm_version": base.versao, "author_id": ctx["user_id"], "created_at": now_utc()})
+        v["hash"] = _version_hash(v)
+        await db.artifact_versions.insert_one(dict(v))
+        await _case_event(body.case_id, ctx["office_id"], "versao.gravada", v["version_id"], ctx["user_id"])
+        out["versao"] = {"version_id": v["version_id"], "version": n, "hash": v["hash"]}
+    return out
+
+
+# ---------------------------------------------------------------- Etapas 11 e 12: indicadores do CNIS e pagamento não recebido
+import indicadores as _ind  # noqa: E402
+import pagamento as _pg  # noqa: E402
+
+
+async def _cnis_dict() -> list:
+    rows = await db.cnis_dictionary.find({}, {"_id": 0}).to_list(2000)
+    return rows or [dict(d) for d in _ind.SEED]
+
+
+async def _prazo_params() -> dict:
+    rows = await db.prazo_params.find({}, {"_id": 0}).to_list(200)
+    return {r["especie"]: r for r in rows}  # sem parâmetro carregado: lacuna, nunca dias no código
+
+
+async def _calendario() -> "_norm.Calendario":
+    return _norm.Calendario(await db.feriados.find({}, {"_id": 0}).to_list(5000), await db.feriados_moveis.find({}, {"_id": 0}).to_list(50),
+                            await db.calendario_anos.distinct("ano"))
+
+
+class IndicadoresIn(BaseModel):
+    linhas: List[dict] = Field(max_length=1200)
+
+
+@api.post("/office/cnis/indicadores")
+async def office_cnis_indicadores(body: IndicadoresIn, ctx=Depends(office_ctx)):
+    """Siglas com causa, consequência (declarada/inferida/não declarada), guia e responsável; desconhecidas em lista própria;
+    pendência bloqueia a soma do ano (o tempo continua)."""
+    if ctx["role"] == "apoio":
+        raise HTTPException(status_code=403, detail="apoio_sem_conteudo")
+    dic = await _cnis_dict()
+    try:
+        det = [_ind.classificar(ln.get("indicadores") or "", str(ln["competencia"])[:7], dic) for ln in body.linhas]
+        return {**_ind.agrupar_por_ano(body.linhas, dic), "competencias": det, "dicionario_provisorio": not await db.cnis_dictionary.count_documents({})}
+    except (KeyError, TypeError, ArithmeticError):
+        raise HTTPException(status_code=422, detail="linhas_invalidas")
+
+
+class PrazoIn(BaseModel):
+    termo_inicial: str
+    data_termo: date
+    uf: Optional[str] = None
+    municipio: Optional[str] = None
+
+
+class PagamentoIn(BaseModel):
+    devido: dict = {}
+    creditado: dict = {}
+    descontos: dict = {}
+    fonte_completa: bool = False
+    cessacao: Optional[str] = None
+    retroativo: Optional[dict] = None
+    prazo: Optional[PrazoIn] = None
+
+
+@api.post("/office/pagamento/apurar")
+async def office_pagamento_apurar(body: PagamentoIn, ctx=Depends(office_ctx)):
+    if ctx["role"] == "apoio":
+        raise HTTPException(status_code=403, detail="apoio_sem_conteudo")
+    try:
+        r = _pg.apurar(body.devido, body.creditado, body.descontos, body.fonte_completa, body.cessacao, body.retroativo)
+    except (ArithmeticError, TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="valores_invalidos")
+    if body.prazo:
+        try:
+            r["prazo"] = _pg.prazo_recurso(await _prazo_params(), body.prazo.termo_inicial, body.prazo.data_termo, datetime.now(TZ).date(), await _calendario(),
+                                           body.prazo.uf, body.prazo.municipio)
+        except _norm.Lacuna as e:
+            raise HTTPException(status_code=422, detail={"lacuna": e.serie, "faltam": e.faltam})
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+    return r
+
+
+# ---------------------------------------------------------------- Etapa 13: revisão do benefício (regras em revisao.py)
+import revisao as _rv  # noqa: E402
+
+
+class RevisaoDecisaoIn(BaseModel):
+    escolha: str = Field(min_length=2, max_length=40)
+    motivo: str = Field(min_length=40, max_length=2000)
+
+
+class RevisaoMapaIn(BaseModel):
+    dados: dict = {}
+    case_id: Optional[str] = None
+    decisao: Optional[RevisaoDecisaoIn] = None
+
+
+@api.get("/revisao/hipoteses")
+async def revisao_hipoteses(user=Depends(get_user)):
+    return {"hipoteses": _rv.CATALOGO, "estados": _rv.ESTADOS, "provisorio": True}
+
+
+@api.post("/office/revisao/mapa")
+async def office_revisao_mapa(body: RevisaoMapaIn, ctx=Depends(office_ctx)):
+    """Mapa por diferença decrescente, nunca somado; com decisão e caso, vira versão imutável (artefato mapa_revisao)."""
+    if ctx["role"] == "apoio":
+        raise HTTPException(status_code=403, detail="apoio_sem_conteudo")
+    try:
+        m = _rv.mapa(_rv.CATALOGO, body.dados, body.decisao.model_dump() if body.decisao else None)
+    except (ArithmeticError, TypeError, AttributeError):
+        raise HTTPException(status_code=422, detail="dados_invalidos")
+    if m["concluido"] and body.case_id:
+        await _case_of(body.case_id, ctx)
+        await _conflict_gate(body.case_id, ctx)
+        base = await _load_base()
+        art_id, n = await _artifact_next(ctx, body.case_id, "mapa_revisao")
+        v = _repo(ctx).f({"version_id": f"vr_{uuid.uuid4().hex[:12]}", "artifact_id": art_id, "case_id": body.case_id, "artifact_type": "mapa_revisao", "version": n,
+                          "content": {"decisao": m["decisao"], "hipoteses": m["hipoteses"]}, "memory": {"entradas": body.dados, "regra": "mapa_revisao"},
+                          "norm_version": base.versao, "author_id": ctx["user_id"], "created_at": now_utc()})
+        v["hash"] = _version_hash(v)
+        await db.artifact_versions.insert_one(dict(v))
+        await _case_event(body.case_id, ctx["office_id"], "versao.gravada", v["version_id"], ctx["user_id"])
+        m["versao"] = {"version_id": v["version_id"], "version": n, "hash": v["hash"]}
+    return m
+
+
+@api.post("/revisao/consumidor")
+async def revisao_consumidor(body: RevisaoMapaIn, user=Depends(get_user)):
+    """Canal do consumidor: doze hipóteses, sem campo de decisão e sem crédito na tela."""
+    try:
+        return _rv.canal_consumidor(body.dados)
+    except (ArithmeticError, TypeError, AttributeError):
+        raise HTTPException(status_code=422, detail="dados_invalidos")
+
+
+# ---------------------------------------------------------------- Etapa 14: conflito de interesses e encaminhamento (regra em conflito.py)
+import conflito as _conf  # noqa: E402
+import zipfile as _zip  # noqa: E402
+
+CONFLICT_DECISIONS = ("seguir", "recusar", "encaminhar")
+
+
+class CasePartyIn(BaseModel):
+    documento: Optional[str] = Field(None, max_length=30)  # CNPJ ou CPF da empresa/parte
+    nome: Optional[str] = Field(None, max_length=160)
+    grupo: Optional[str] = Field(None, max_length=120)  # grupo econômico
+    inicio: Optional[str] = None  # período do vínculo (AAAA-MM-DD); vazio = desconhecido
+    fim: Optional[str] = None
+    papel: str = "parte_contraria"
+
+    @field_validator("papel")
+    @classmethod
+    def _p(cls, v):
+        if v not in ("cliente", "parte_contraria"):
+            raise ValueError("papel_invalido")
+        return v
+
+
+class ConflictDecisionIn(BaseModel):
+    decisao: str
+    motivo: str = Field(min_length=40, max_length=2000)  # motivo obrigatório, mínimo de 40 caracteres
+
+    @field_validator("decisao")
+    @classmethod
+    def _d(cls, v):
+        if v not in CONFLICT_DECISIONS:
+            raise ValueError("decisao_invalida")
+        return v
+
+
+def _conflict_hash(r: dict) -> str:
+    return _hmac(_canon({k: r.get(k) for k in ("office_id", "seq", "case_id", "autor", "at", "tipo", "chave", "decisao", "motivo", "prev_hash")}))
+
+
+async def _case_conflict(case_id: str, office_id: str) -> dict:
+    """Classifica o caso contra as partes dos outros casos do escritório (índices por raiz e por grupo; nunca varre a coleção)."""
+    mine = await db.case_parties.find({"office_id": office_id, "case_id": case_id}, {"_id": 0}).to_list(50)
+    gatilhos, tipo = [], "nenhum"
+    for p in mine:
+        oposto = "cliente" if p["papel"] == "parte_contraria" else "parte_contraria"
+        ors = ([{"raiz": p["raiz"]}] if p.get("raiz") else []) + ([{"grupo_n": p["grupo_n"]}] if p.get("grupo_n") else [])
+        others = await db.case_parties.find({"office_id": office_id, "case_id": {"$ne": case_id}, "papel": oposto, "$or": ors}, {"_id": 0}).limit(200).to_list(200) if ors else []
+        c = _conf.classificar(p, others)
+        gatilhos += c["gatilhos"]
+        tipo = max(tipo, c["tipo"], key=lambda t: _conf.ORDEM[t])
+    chave = _hashlib.sha256(_canon(sorted(f"{g['tipo']}|{g['chave']}|{g['case_id']}" for g in gatilhos)).encode()).hexdigest()[:24] if gatilhos else None
+    dec = await db.conflict_log.find_one({"office_id": office_id, "case_id": case_id, "chave": chave}, {"_id": 0}, sort=[("seq", DESCENDING)]) if chave else None
+    return {"tipo": tipo, "gatilhos": gatilhos, "chave": chave, "decisao": (dec or {}).get("decisao"), "decidido_em": (dec or {}).get("at")}
+
+
+async def _conflict_gate(case_id: str, ctx: dict, encaminhar: bool = False):
+    """Bloqueio no servidor antes do conteúdo: confirmado nunca segue; potencial exige decisão registrada."""
+    c = await _case_conflict(case_id, ctx["office_id"])
+    if c["tipo"] == "nenhum":
+        return c
+    ok = c["decisao"] == "encaminhar" if (encaminhar or c["tipo"] == "confirmado") else c["decisao"] in ("seguir", "encaminhar")
+    if c["tipo"] == "confirmado" and not encaminhar:
+        ok = False
+    if not ok:
+        raise HTTPException(status_code=423, detail={"conflito": c["tipo"], "decisao": c["decisao"], "chave": c["chave"]})
+    return c
+
+
+@api.post("/office/cases/{case_id}/parties")
+async def case_party_add(case_id: str, body: CasePartyIn, ctx=Depends(office_ctx)):
+    """Parte do caso (empresa, raiz do documento, grupo e período). Dado mínimo: o documento fica só mascarado."""
+    await _case_of(case_id, ctx)
+    doc = _repo(ctx).doc({"party_id": f"pt_{uuid.uuid4().hex[:12]}", "case_id": case_id, "raiz": _conf.raiz(body.documento), "documento_mascarado": _conf.mascarar(body.documento),
+                          "nome": (body.nome or "").strip() or None, "grupo": (body.grupo or "").strip() or None, "grupo_n": (body.grupo or "").strip().lower() or None,
+                          "inicio": body.inicio or None, "fim": body.fim or None, "papel": body.papel, "created_by": ctx["user_id"], "created_at": now_utc()})
+    await db.case_parties.insert_one(dict(doc))
+    return {"party_id": doc["party_id"], "conflito": await _case_conflict(case_id, ctx["office_id"])}
+
+
+@api.get("/office/cases/{case_id}/conflito")
+async def case_conflict_get(case_id: str, ctx=Depends(office_ctx)):
+    """Consulta que o app faz ANTES de abrir o conteúdo do caso."""
+    await _case_of(case_id, ctx)
+    c = await _case_conflict(case_id, ctx["office_id"])
+    allowed = [] if c["tipo"] == "nenhum" else ["recusar", "encaminhar"] if c["tipo"] == "confirmado" else list(CONFLICT_DECISIONS)
+    return {**c, "decisoes_permitidas": allowed, "pode_abrir": c["tipo"] == "nenhum" or (c["tipo"] == "potencial" and c["decisao"] in ("seguir", "encaminhar"))}
+
+
+@api.post("/office/cases/{case_id}/conflito/decisao")
+async def case_conflict_decide(case_id: str, body: ConflictDecisionIn, ctx=Depends(office_ctx)):
+    """Registro imutável e encadeado (só inserção; não existe rota de edição ou exclusão)."""
+    if ctx["role"] not in ("proprietario", "advogado", "compliance"):
+        raise HTTPException(status_code=403, detail="sem_permissao")
+    await _case_of(case_id, ctx)
+    c = await _case_conflict(case_id, ctx["office_id"])
+    if c["tipo"] == "nenhum":
+        raise HTTPException(status_code=409, detail="sem_conflito")
+    if c["tipo"] == "confirmado" and body.decisao == "seguir":
+        raise HTTPException(status_code=409, detail="conflito_confirmado_nao_segue")
+    hid = f"conf:{ctx['office_id']}"
+    for _ in range(50):
+        head = await db.case_heads.find_one({"_id": hid}) or {"seq": 0, "hash": None}
+        r = _repo(ctx).doc({"record_id": f"cf_{uuid.uuid4().hex[:12]}", "seq": head["seq"] + 1, "case_id": case_id, "autor": ctx["user_id"], "at": now_utc().isoformat(),
+                            "tipo": c["tipo"], "chave": c["chave"], "gatilhos": c["gatilhos"], "decisao": body.decisao, "motivo": body.motivo.strip(), "prev_hash": head["hash"]})
+        r["hash"] = _conflict_hash(r)
+        try:
+            if head["seq"] == 0:
+                await db.case_heads.insert_one({"_id": hid, "seq": 1, "hash": r["hash"]})
+            elif not (await db.case_heads.update_one({"_id": hid, "seq": head["seq"]}, {"$set": {"seq": r["seq"], "hash": r["hash"]}})).modified_count:
+                await asyncio.sleep(0.005)
+                continue
+        except DuplicateKeyError:
+            continue
+        await db.conflict_log.insert_one(dict(r))
+        return {"record_id": r["record_id"], "seq": r["seq"], "hash": r["hash"], "decisao": r["decisao"]}
+    raise HTTPException(status_code=503, detail="concorrencia_tente_de_novo")
+
+
+async def verificar_conflitos(office_id: str) -> dict:
+    """Mesma verificação de cadeia da coleção de versão: sequência, encadeamento e código de cada registro."""
+    achados, prev, esperado, n = [], None, 1, 0
+    async for r in db.conflict_log.find({"office_id": office_id}, {"_id": 0}).sort("seq", ASCENDING).limit(10000):
+        n += 1
+        if r["seq"] != esperado:
+            achados.append({"tipo": "numero_fora_de_sequencia", "numero": r["seq"]})
+        if r.get("prev_hash") != prev:
+            achados.append({"tipo": "cadeia_quebrada", "numero": r["seq"]})
+        if _conflict_hash(r) != r.get("hash"):
+            achados.append({"tipo": "hash_divergente", "numero": r["seq"]})
+        prev, esperado = r.get("hash"), r["seq"] + 1
+    head = await db.case_heads.find_one({"_id": f"conf:{office_id}"}) or {}
+    if n and head.get("hash") != prev:
+        achados.append({"tipo": "ultimo_removido", "numero": n})
+    return {"conferidos": n, "estado": "adulterado" if achados else "integro", "achados": achados}
+
+
+@api.get("/office/conflicts/verify")
+async def office_conflicts_verify(ctx=Depends(office_ctx)):
+    return await verificar_conflitos(ctx["office_id"])
+
+
+@api.get("/office/conflicts/audit")
+async def office_conflicts_audit(user_id: Optional[str] = None, desde: Optional[str] = None, ate: Optional[str] = None, limit: int = 100, ctx=Depends(office_ctx)):
+    """Auditoria por escritório, usuário e período; sempre com limite e ordem estável."""
+    if ctx["role"] not in ("proprietario", "compliance"):
+        raise HTTPException(status_code=403, detail="sem_permissao")
+    q = _repo(ctx).f({**({"autor": user_id} if user_id else {})})
+    if desde or ate:
+        q["at"] = {**({"$gte": desde} if desde else {}), **({"$lte": ate + "T23:59:59"} if ate else {})}
+    rows = await db.conflict_log.find(q, {"_id": 0}).sort("seq", ASCENDING).limit(max(1, min(limit, 200))).to_list(200)
+    return {"registros": rows, "limite": max(1, min(limit, 200))}
+
+
+class ShareConsentIn(BaseModel):
+    titular_nome: str = Field(min_length=3, max_length=160)
+    destinatario: str = Field(min_length=3, max_length=160)
+    finalidade: str = Field(min_length=10, max_length=500)
+    aceite: bool
+
+
+@api.post("/office/cases/{case_id}/consent")
+async def case_share_consent(case_id: str, body: ShareConsentIn, ctx=Depends(office_ctx)):
+    """Consentimento de compartilhamento (Lei 13.709/2018), registrado antes da geração do pacote."""
+    if not body.aceite:
+        raise HTTPException(status_code=400, detail="consentimento_obrigatorio")
+    await _case_of(case_id, ctx)
+    doc = _repo(ctx).doc({"consent_id": f"sc_{uuid.uuid4().hex[:12]}", "case_id": case_id, "titular_nome": body.titular_nome.strip(), "destinatario": body.destinatario.strip(),
+                          "finalidade": body.finalidade.strip(), "base_legal": "Lei 13.709/2018, art. 7º, I (consentimento)", "registrado_por": ctx["user_id"], "at": now_utc().isoformat()})
+    await db.share_consents.insert_one(dict(doc))
+    return {"consent_id": doc["consent_id"]}
+
+
+class PackageIn(BaseModel):
+    consent_id: str
+    itens: Optional[List[str]] = None  # tipos de artefato escolhidos; vazio = todos
+    validade_horas: int = Field(72, ge=1, le=168)
+
+
+def _hmac_eq(a, b) -> bool:
+    import hmac as _hm
+    return isinstance(a, str) and _hm.compare_digest(a, b)
+
+
+def _pkg_sig(m: dict) -> str:
+    """Assinatura da plataforma (HMAC): quem altera o pacote e recalcula os SHA-256 não consegue refazer a assinatura."""
+    return _hmac(_canon({k: m.get(k) for k in ("case_id", "titulo", "consent_id", "gerado_em", "sha256_conjunto")}))
+
+
+def _build_package(case: dict, vs: list, consent: dict) -> tuple:
+    files = {}
+    for v in vs:
+        base = f"{v['artifact_type']}_v{v['version']}.json"
+        files[f"artefatos/{base}"] = _canon({k: v.get(k) for k in ("version_id", "case_id", "artifact_type", "version", "content", "norm_version", "author_id", "hash")}).encode()
+        files[f"memoria/{base}"] = _canon({"version_id": v["version_id"], "memory": v.get("memory")}).encode()
+    files["documentos/consentimento.json"] = _canon(consent).encode()
+    arquivos = [{"nome": n, "sha256": _hashlib.sha256(b).hexdigest()} for n, b in sorted(files.items())]
+    manifest = {"case_id": case["case_id"], "titulo": case.get("title"), "consent_id": consent["consent_id"], "gerado_em": now_utc().isoformat(),
+                "arquivos": arquivos, "sha256_conjunto": _hashlib.sha256(_canon(arquivos).encode()).hexdigest()}
+    manifest["assinatura"] = _pkg_sig(manifest)
+    buf = io.BytesIO()
+    with _zip.ZipFile(buf, "w", _zip.ZIP_DEFLATED) as z:
+        for n, b in files.items():
+            z.writestr(n, b)
+        z.writestr("manifesto.json", _canon(manifest))
+        z.writestr("LEIA-ME.txt", "Pacote de encaminhamento do Aposentei!.\nO manifesto.json traz o hash SHA-256 de cada arquivo e do conjunto.\n"
+                                  "Na importação, qualquer hash divergente interrompe o processo. A importação cria versões novas, com a origem registrada; nada é sobrescrito.\n")
+    return buf.getvalue(), manifest
+
+
+@api.post("/office/cases/{case_id}/package")
+async def case_package(case_id: str, body: PackageIn, ctx=Depends(office_ctx)):
+    """Gera o pacote (documentos, artefatos, memória, manifesto e leia-me) e um link de uso único com prazo."""
+    if ctx["role"] not in SENSITIVE_ROLES:
+        raise HTTPException(status_code=403, detail="sem_permissao")
+    case = await _case_of(case_id, ctx)
+    consent = await db.share_consents.find_one(_repo(ctx).f({"consent_id": body.consent_id, "case_id": case_id}), {"_id": 0, "office_id": 0})
+    if not consent:
+        raise HTTPException(status_code=400, detail="consentimento_obrigatorio")
+    await _conflict_gate(case_id, ctx, encaminhar=True)
+    chk = await _case_integrity(case_id)
+    if not chk["ok"]:
+        raise HTTPException(status_code=409, detail={"integridade": chk["falhas"]})
+    q = _repo(ctx).f({"case_id": case_id, **({"artifact_type": {"$in": body.itens}} if body.itens else {})})
+    vs = await db.artifact_versions.find(q, {"_id": 0}).sort([("artifact_type", ASCENDING), ("version", ASCENDING)]).to_list(500)
+    data, manifest = _build_package(case, vs, consent)
+    tok = pysecrets.token_urlsafe(24)
+    path = f"{APP_NAME}/pacotes/{ctx['office_id']}/{tok[:12]}.zip"
+    await run_in_threadpool(_put_object_sync, path, data, "application/zip")
+    await db.share_links.insert_one({"token": tok, "office_id": ctx["office_id"], "case_id": case_id, "storage_path": path, "used": False, "consent_id": body.consent_id,
+                                     "titulo": case.get("title"), "expires_at": now_utc() + timedelta(hours=body.validade_horas), "created_by": ctx["user_id"], "created_at": now_utc()})
+    return {"token": tok, "link": f"/api/share/{tok}", "expira_em": (now_utc() + timedelta(hours=body.validade_horas)).isoformat(), "manifesto": manifest}
+
+
+@api.get("/share/{token}")
+async def share_download(token: str):
+    """Link de uso único com prazo: a primeira abertura consome o link."""
+    lk = await db.share_links.find_one_and_update({"token": token, "used": False, "expires_at": {"$gt": now_utc()}}, {"$set": {"used": True, "used_at": now_utc()}})
+    if not lk:
+        raise HTTPException(status_code=404, detail="link_invalido_ou_usado")
+    data, _ = await run_in_threadpool(_get_object_sync, lk["storage_path"])
+    return Response(content=data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="pacote_{lk["case_id"]}.zip"'})
+
+
+def _read_package(data: bytes) -> tuple:
+    try:
+        z = _zip.ZipFile(io.BytesIO(data))
+        names = set(z.namelist())
+        manifest = json.loads(z.read("manifesto.json"))
+    except Exception:
+        raise HTTPException(status_code=422, detail="pacote_invalido")
+    if "documentos/consentimento.json" not in names or not manifest.get("consent_id"):
+        raise HTTPException(status_code=422, detail="pacote_sem_consentimento")
+    arqs = manifest.get("arquivos")
+    if not isinstance(arqs, list) or any(not isinstance(f, dict) or not isinstance(f.get("nome"), str) or not isinstance(f.get("sha256"), str) for f in arqs):
+        raise HTTPException(status_code=422, detail="manifesto_invalido")
+    for f in arqs:
+        if f["nome"] not in names or _hashlib.sha256(z.read(f["nome"])).hexdigest() != f["sha256"]:
+            raise HTTPException(status_code=422, detail={"hash_divergente": f["nome"]})
+    if _hashlib.sha256(_canon(manifest.get("arquivos") or []).encode()).hexdigest() != manifest.get("sha256_conjunto"):
+        raise HTTPException(status_code=422, detail={"hash_divergente": "manifesto.json"})
+    if not _hmac_eq(manifest.get("assinatura"), _pkg_sig(manifest)):
+        raise HTTPException(status_code=422, detail={"hash_divergente": "manifesto.json", "motivo": "assinatura_invalida"})
+    listed = {f["nome"] for f in manifest["arquivos"]}
+    if any(n.startswith(("artefatos/", "memoria/", "documentos/")) and n not in listed for n in names):
+        raise HTTPException(status_code=422, detail="arquivo_fora_do_manifesto")
+    consent = json.loads(z.read("documentos/consentimento.json"))
+    if consent.get("consent_id") != manifest["consent_id"]:
+        raise HTTPException(status_code=422, detail="pacote_sem_consentimento")
+    try:
+        arts = [json.loads(z.read(n)) for n in sorted(listed) if n.startswith("artefatos/")]
+        mems = {m["version_id"]: m.get("memory") for m in (json.loads(z.read(n)) for n in listed if n.startswith("memoria/"))}
+    except Exception:
+        raise HTTPException(status_code=422, detail="pacote_invalido")
+    if not arts:
+        raise HTTPException(status_code=422, detail="pacote_vazio")
+    for a in arts:  # o código de origem de cada versão também precisa bater
+        if not _hmac_eq(a.get("hash"), _version_hash({**a, "memory": mems.get(a.get("version_id"))})):
+            raise HTTPException(status_code=422, detail={"hash_divergente": f"artefatos/{a.get('artifact_type')}_v{a.get('version')}.json"})
+    return manifest, arts, mems
+
+
+@api.post("/office/import")
+async def office_import(file: UploadFile = File(...), case_id: Optional[str] = Form(None), ctx=Depends(office_ctx)):
+    """Importa o pacote conferindo o manifesto e continua do ponto: cria versões NOVAS com a origem registrada; nunca sobrescreve."""
+    if ctx["role"] not in SENSITIVE_ROLES:
+        raise HTTPException(status_code=403, detail="sem_permissao")
+    manifest, arts, mems = _read_package(await file.read())
+    if case_id:
+        await _case_of(case_id, ctx)
+        await _conflict_gate(case_id, ctx)
+    else:
+        case_id = f"cs_{uuid.uuid4().hex[:12]}"
+        await db.office_cases.insert_one(_repo(ctx).doc({"case_id": case_id, "title": f"{manifest.get('titulo') or 'Caso'} (importado)", "client_id": None,
+                                                          "created_by": ctx["user_id"], "created_at": now_utc(), "origem": {"case_id": manifest["case_id"], "consent_id": manifest["consent_id"]}}))
+        await _case_event(case_id, ctx["office_id"], "caso.importado", manifest["case_id"], ctx["user_id"])
+    out = []
+    for a in arts:
+        if a.get("artifact_type") not in ARTIFACT_TYPES:
+            continue
+        art_id, n = await _artifact_next(ctx, case_id, a["artifact_type"])
+        content = {**(a.get("content") or {}), "_origem": {"case_id": a.get("case_id"), "version_id": a.get("version_id"), "versao": a.get("version"), "hash": a.get("hash"),
+                                                           "consent_id": manifest["consent_id"]}}
+        v = _repo(ctx).f({"version_id": f"vr_{uuid.uuid4().hex[:12]}", "artifact_id": art_id, "case_id": case_id, "artifact_type": a["artifact_type"], "version": n,
+                          "content": content, "memory": mems.get(a.get("version_id")), "norm_version": a.get("norm_version") or "importado", "author_id": ctx["user_id"], "created_at": now_utc()})
+        v["hash"] = _version_hash(v)
+        await db.artifact_versions.insert_one(dict(v))
+        await _case_event(case_id, ctx["office_id"], "versao.gravada", v["version_id"], ctx["user_id"])
+        out.append({"version_id": v["version_id"], "artifact_type": v["artifact_type"], "version": n, "origem": a.get("version_id")})
+    return {"case_id": case_id, "versoes": out}
+
+
+# ---------------------------------------------------------------- Etapa 7: cobrança, consumo e estorno (regras em cobranca.py)
+import cobranca as _cob  # noqa: E402
+import catalogo as _cat  # noqa: E402
+
+
+@api.get("/catalogo")
+async def catalogo_get(perfil: str = "consumidor", user=Depends(get_user)):
+    """Consumidor vê preço e nunca crédito; escritório/empresa veem crédito e nunca preço de varejo; contábil é estrutura provisória."""
+    c = _cob.CATALOGO
+    if perfil == "consumidor":
+        return {"perfil": perfil, "itens": _cat.vitrine(c)}
+    if perfil in ("escritorio", "empresa"):
+        return {"perfil": perfil, "itens": _cat.prateleira(c, perfil), **({"faixas_planos": _cat.faixas_planos(_cob.PLANOS)} if perfil == "escritorio" else {})}
+    if perfil == "contabil":
+        return {"perfil": perfil, "itens": c["contabil"], "provisorio": True}
+    raise HTTPException(status_code=404, detail="perfil_inexistente")
+
+
+class BillingOrderIn(BaseModel):
+    plano: Optional[str] = None
+    periodicidade: str = "mensal"
+    marca_propria: bool = False
+    ia: bool = False
+    assentos_extra: int = Field(0, ge=0, le=50)
+    pacote_creditos: int = Field(0, ge=0, le=500)
+
+    @field_validator("plano")
+    @classmethod
+    def _p(cls, v):
+        if v is not None and v not in _cob.PLANOS:
+            raise ValueError("plano_invalido")
+        return v
+
+    @field_validator("periodicidade")
+    @classmethod
+    def _per(cls, v):
+        if v not in ("mensal", "anual"):
+            raise ValueError("periodicidade_invalida")
+        return v
+
+
+class ConsumeIn(BaseModel):
+    key: str = Field(min_length=8, max_length=120)
+    servico: str
+    rascunho: bool = False
+    reaproveita_versao_id: Optional[str] = None
+    funcoes: int = Field(0, ge=0, le=100000)  # auditoria de exposição: regra condicional acima de 50 funções
+
+    @field_validator("servico")
+    @classmethod
+    def _s(cls, v):
+        if v not in _cob.CUSTOS and not v.startswith("contabil-"):
+            raise ValueError("servico_invalido")
+        return v
+
+
+class RefundIn(BaseModel):
+    motivo: str
+    grant_id: Optional[str] = None
+    consumo_key: Optional[str] = None
+
+    @field_validator("motivo")
+    @classmethod
+    def _m(cls, v):
+        if v not in _cob.MOTIVOS:
+            raise ValueError("motivo_invalido")
+        return v
+
+
+class OfficeAiIn(BaseModel):
+    pergunta: str = Field(min_length=3, max_length=2000)
+
+
+def _billing_reader(ctx: dict):
+    if ctx["role"] not in ("proprietario", "contabil", "compliance"):
+        raise HTTPException(status_code=403, detail="sem_permissao")
+
+
+def _iso_all(r: dict) -> dict:
+    return {k: (_aware(v).isoformat() if isinstance(v, datetime) else v) for k, v in r.items()}
+
+
+@api.get("/office/billing")
+async def office_billing(ctx=Depends(office_ctx)):
+    """Saldo por tipo, assinatura, fatura com linhas separadas e últimos consumos (o escritório vê crédito; o consumidor nunca)."""
+    _billing_reader(ctx)
+    await _cob.garantir_boas_vindas(db, ctx["office_id"])
+    s = await _cob.saldo(db, ctx["office_id"])
+    sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
+    cons = await db.consumos.find(_repo(ctx).f(), {"_id": 0}).sort("at", DESCENDING).limit(50).to_list(50)
+    orders = await db.billing_orders.find(_repo(ctx).f(), {"_id": 0}).sort("created_at", DESCENDING).limit(20).to_list(20)
+    fat = await _cob.fatura(db, ctx["office_id"])
+    for c in fat["ciclos"]:
+        c["linhas"] = [_iso_all(x) for x in c["linhas"]]
+    return {"saldo": {"total": s["total"], "por_tipo": s["por_tipo"], "concessoes": [_iso_all(g) for g in s["concessoes"]]},
+            "assinatura": _iso_all(sub), "consumos": [_iso_all(c) for c in cons], "pedidos": [_iso_all(o) for o in orders], "fatura": fat,
+            "catalogo": {"planos": _cob.PLANOS, "taxas": {k: {"nome": v[0], "valor": v[1]} for k, v in _cob.TAXAS.items()}, "credito_avulso": _cob.CREDITO_AVULSO,
+                         "pacotes": _cob.PACOTES, "prateleira": _cat.prateleira(_cob.CATALOGO, "empresa" if ctx["office"]["kind"] == "empresa" else "escritorio"),
+                         "faixas_planos": _cat.faixas_planos(_cob.PLANOS)}}
+
+
+@api.post("/office/billing/orders")
+async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
+    """Pedido de plano, taxas e pacote. Os créditos só entram com o pagamento confirmado."""
+    _office_owner(ctx)
+    itens = _cob.montar_itens(body.plano, body.periodicidade, body.marca_propria, body.ia, body.assentos_extra, body.pacote_creditos)
+    if not itens:
+        raise HTTPException(status_code=400, detail="pedido_vazio")
+    total = round(sum(i["valor"] for i in itens), 2)
+    oid = f"bo_{uuid.uuid4().hex[:12]}"
+    order = _repo(ctx).doc({"order_id": oid, "itens": itens, "total": total, "status": "aguardando_pagamento", "created_by": ctx["user_id"], "created_at": now_utc()})
+    u = await db.users.find_one({"user_id": ctx["user_id"]}, {"_id": 0})
+    if u and u.get("cpf"):  # cobrança real pelo Asaas; sem CPF/CNPJ a equipe envia o link e dá baixa manual
+        try:
+            cust = await _asaas_customer(u)
+            p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "UNDEFINED", "value": total, "externalReference": f"office:{ctx['office_id']}",
+                                                   "dueDate": (datetime.now(TZ).date() + timedelta(days=3)).isoformat(),
+                                                   "description": f"Aposentei! — {ctx['office']['name']}: " + "; ".join(i["descricao"] for i in itens)[:400]})
+            order.update({"asaas_payment_id": p["id"], "invoice_url": p.get("invoiceUrl")})
+        except Exception as e:
+            logger.warning("office billing asaas failed: %s", e)
+    await db.billing_orders.insert_one(dict(order))
+    _notify_admin_bg("Novo pedido de plano do escritório", [f"Escritório: {ctx['office']['name']}", f"Total: {_brl(total)}", f"Pedido {oid}"])
+    return _iso_all(order)
+
+
+async def _billing_on_paid(p: dict):
+    o = await db.billing_orders.find_one({"asaas_payment_id": p.get("id")}, {"_id": 0, "order_id": 1})
+    if o:
+        await _cob.pagar_pedido(db, o["order_id"])
+
+
+@api.post("/admin/billing/orders/{order_id}/paid")
+async def admin_billing_paid(order_id: str, admin=Depends(require_admin)):
+    """Baixa manual (pagamento recebido fora do Asaas). Repetir não duplica crédito nem linha."""
+    o = await _cob.pagar_pedido(db, order_id)
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    await db.audit_log.insert_one({"action": "billing_paid_manual", "order_id": order_id, "by": admin["user_id"], "created_at": now_utc()})
+    return {"ok": True, "status": o["status"]}
+
+
+@api.get("/admin/billing/orders")
+async def admin_billing_orders(admin=Depends(require_admin)):
+    rows = await db.billing_orders.find({}, {"_id": 0}).sort("created_at", DESCENDING).limit(100).to_list(100)
+    return [_iso_all(r) for r in rows]
+
+
+@api.post("/office/billing/consume")
+async def office_billing_consume(body: ConsumeIn, ctx=Depends(office_ctx)):
+    """Consumo com chave de idempotência: a 2ª chamada com a mesma chave devolve o resultado anterior sem novo débito."""
+    if ctx["role"] == "apoio":
+        raise HTTPException(status_code=403, detail="apoio_sem_conteudo")
+    reap = False
+    if body.reaproveita_versao_id:
+        reap = bool(await db.artifact_versions.find_one(_repo(ctx).f({"version_id": body.reaproveita_versao_id}), {"_id": 1}))
+        if not reap:
+            raise HTTPException(status_code=404, detail="versao_nao_encontrada")
+    await _cob.garantir_boas_vindas(db, ctx["office_id"])
+    try:
+        perfil = {"empresa": "empresa", "contabil": "contabil"}.get(ctx["office"]["kind"], "escritorio")
+        return await _cob.consumir(db, ctx["office_id"], body.key, body.servico, reap, body.rascunho, ctx["user_id"], perfil, body.funcoes)
+    except KeyError:
+        raise HTTPException(status_code=422, detail="servico_fora_do_catalogo_do_perfil")
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="servico_bloqueado")
+    except LookupError:
+        raise HTTPException(status_code=409, detail="servico_provisorio")
+    except _cob.SaldoInsuficiente:
+        raise HTTPException(status_code=402, detail="saldo_insuficiente")
+
+
+@api.post("/office/billing/refunds")
+async def office_billing_refund(body: RefundIn, ctx=Depends(office_ctx)):
+    """Estorno: integral em até 7 dias sem consumo e em falha técnica/de leitura; proporcional ao crédito não usado; nunca por resultado negativo."""
+    _office_owner(ctx)
+    try:
+        r = await _cob.estornar(db, ctx["office_id"], body.motivo, body.grant_id, body.consumo_key)
+    except _cob.SemEstorno as e:
+        raise HTTPException(status_code=400 if str(e) == "resultado_negativo_e_entrega" else 404, detail=str(e))
+    if r["tipo"] == "valor" and not r["repetido"]:
+        _notify_admin_bg("Estorno a devolver ao escritório", [f"Escritório: {ctx['office']['name']}", f"Valor: {_brl(r['valor'])}", f"Concessão {body.grant_id}"])
+    return {**r, "linha": _iso_all(r["linha"])}
+
+
+@api.post("/office/ai/ask")
+async def office_ai_ask(body: OfficeAiIn, ctx=Depends(office_ctx)):
+    """Consulta de IA do escritório: franquia mensal de 150; esgotada bloqueia pergunta nova sem cobrar e o histórico fica."""
+    try:
+        await _cob.ia_debitar(db, ctx["office_id"])
+    except _cob.FranquiaEsgotada:
+        raise HTTPException(status_code=402, detail="franquia_esgotada")
+    try:
+        resp = await _llm_send("Você apoia a equipe de um escritório previdenciário com informação técnica e objetiva, sem prometer resultado.", body.pergunta, fast=True)
+    except Exception as e:
+        logger.warning("office ai failed: %s", e)
+        await _cob.ia_devolver(db, ctx["office_id"])  # falha técnica: a consulta volta para a franquia
+        raise HTTPException(status_code=502, detail="ia_indisponivel")
+    row = _repo(ctx).doc({"user_id": ctx["user_id"], "pergunta": body.pergunta, "resposta": resp, "at": now_utc()})
+    await db.office_ai_history.insert_one(dict(row))
+    return _iso_all(row)
+
+
+@api.get("/office/ai/history")
+async def office_ai_history(ctx=Depends(office_ctx)):
+    rows = await db.office_ai_history.find(_repo(ctx).f(), {"_id": 0}).sort("at", ASCENDING).limit(300).to_list(300)
+    sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "ia": 1}) or {}
+    return {"franquia": sub.get("ia"), "historico": [_iso_all(r) for r in rows]}
+
+
 app.include_router(api)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 from starlette.middleware.gzip import GZipMiddleware  # noqa: E402
@@ -12517,6 +13360,12 @@ INDEXES: dict[str, list[IndexModel]] = {
     "deliveries": [IndexModel([("artifact_id", ASCENDING), ("version", ASCENDING)], name="artifact_version")],
     "case_events": [IndexModel([("case_id", ASCENDING), ("seq", ASCENDING)], name="case_seq", unique=True)],
     "office_cases": [IndexModel([("office_id", ASCENDING), ("created_at", DESCENDING)], name="office_date")],
+    "case_parties": [IndexModel([("office_id", ASCENDING), ("raiz", ASCENDING)], name="office_raiz"), IndexModel([("office_id", ASCENDING), ("grupo_n", ASCENDING)], name="office_grupo"),
+                     IndexModel([("office_id", ASCENDING), ("case_id", ASCENDING)], name="office_case")],
+    "conflict_log": [IndexModel([("office_id", ASCENDING), ("seq", ASCENDING)], name="office_seq", unique=True), IndexModel([("office_id", ASCENDING), ("case_id", ASCENDING), ("chave", ASCENDING)], name="office_case_chave")],
+    "share_consents": [IndexModel([("consent_id", ASCENDING)], name="consent_id", unique=True)],
+    "share_links": [IndexModel([("token", ASCENDING)], name="token", unique=True)],
+    "norm_items": [IndexModel([("serie", ASCENDING), ("inicio", ASCENDING), ("versao", ASCENDING)], name="serie_inicio_versao", unique=True), IndexModel([("status", ASCENDING)], name="status")],
     "ai_reports": [IndexModel([("created_at", DESCENDING)], name="date")],
     "audit_log": [IndexModel([("created_at", DESCENDING)], name="date")],
     # Desempenho: consultas que rodam a cada poucos segundos (chats) ou em toda tela do painel
@@ -12658,6 +13507,8 @@ async def _compliance_purge_saved_gov_passwords():
 @app.on_event("startup")
 async def startup():
     app.state.index_task = asyncio.create_task(ensure_indexes())
+    asyncio.create_task(_cob.ensure_indexes(db))
+    asyncio.create_task(_norm_seed())
     app.state.weekly_task = asyncio.create_task(_weekly_loop())
     app.state.reminder_task = asyncio.create_task(_reminder_loop())
     try:

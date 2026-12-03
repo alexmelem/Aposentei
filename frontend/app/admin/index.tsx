@@ -320,6 +320,7 @@ export default function AdminHome() {
       ) : tab === "ajustes" ? (
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xl }}>
           <IntegrationHealth />
+          <Item testID="admin-open-integrity" icon="shield-alert" label="Avisos de integridade do acervo" onPress={() => router.push("/admin/integrity" as any)} />
           <Item testID="admin-open-settings" icon="tune" label="Valores, textos e tutorial" onPress={() => router.push("/admin/settings")} />
           <Item testID="admin-open-integrations" icon="google" label="Google Agenda e Asaas" onPress={() => router.push({ pathname: "/admin/settings", params: { section: "integracoes" } })} />
           <Item testID="admin-open-leads" icon="account-multiple-plus" label="Captação: Instagram, Facebook e links" onPress={() => router.push("/admin/leads")} />

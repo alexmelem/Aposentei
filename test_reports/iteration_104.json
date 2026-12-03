@@ -1,0 +1,38 @@
+{
+  "summary": "Tested the backend only, over HTTP through the public URL: 29 pytest cases, 26 pass. All 4 import fixes from iteration 103 work: a manifest with malformed items returns 422 manifesto_invalido, a forged package with every SHA-256 recomputed returns 422 assinatura_invalida (also when the signature is removed), an empty package returns 422 pacote_vazio, and a valid import still returns 200. Every flow the review asked for in Etapas 4, 5, 11, 12 and 13 behaves as specified, and the apoio role gets 403 on all 4 routes. Found 3 bugs: (1) HIGH: an admin can submit a norma made only of spaces; the item is saved in quarantine and from then on every GET /api/normas/* and POST /api/office/calculos returns 500; (2) entradas.salarios that is not a list of objects returns 500; (3) juros_simples_por_faixa with an inverted or invalid period returns 200 with zero interest instead of 422. There are also minor validation gaps. No frontend testing was done.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/admin/normas -> GET /api/normas/{serie}, POST /api/office/calculos", "issue": "NormItemIn.norma only checks min_length=3, so '   ' is accepted (200, saved in quarantine). _load_base (server.py:12481) builds a _norm.Item for EVERY row, including quarantined ones, and Item.__post_init__ raises ValueError('norma_obrigatoria'). Result: every base read returns 500 until someone deletes the row by hand. Reproduced; the backend log shows ValueError: norma_obrigatoria. One bad quarantine entry takes down the whole calculation engine.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/office/calculos", "issue": "entradas {salarios:'abc'} or {salarios:['x']} returns 500 (AttributeError: 'str' object has no attribute 'get' in calculo_motor.media_com_teto). The handler at server.py:12547 does not catch AttributeError."},
+      {"endpoint": "POST /api/office/calculos (juros_simples_por_faixa)", "issue": "inicio > fim (2025-03..2025-01) or inicio 'abc' returns 200 with linhas [] and juros '0.00' (resultado = principal). This turns an invalid period into a zero, which breaks the 'ausência nunca vira zero' rule. normas.comps returns [] silently. It should return 422 (invalid period)."},
+      {"endpoint": "POST /api/admin/normas", "issue": "Accepts fim < inicio (2026-05..2026-01), month 13 ('2026-13', the regex only checks \\d{2}) and a negative valor for teto. These items can never apply, or apply wrongly, once approved."},
+      {"endpoint": "POST /api/admin/normas/{item_id}/aprovar", "issue": "norm_meta.n is incremented BEFORE checking that the item exists and is in quarantine. A 404 (unknown id, or a second approval of the same item) still consumes a base version, which leaves gaps in the base-N numbering. Because of this, norm_meta.n in the DB went from absent to 5 during testing (2 real approvals, 3 failed attempts)."},
+      {"endpoint": "POST /api/office/import", "issue": "The manifest signature _pkg_sig covers case_id, consent_id, gerado_em and sha256_conjunto, but not 'titulo'. The title can be changed without detection and is copied into the name of the imported case. Low risk."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": [], "react_native_issues": []},
+  "test_report_links": ["/app/backend/tests/test_iteration104_etapas_4_5_11_12_13_http.py", "/app/test_reports/pytest/pytest_iter104.xml"],
+  "action_items": [
+    "NormItemIn: add a field_validator that strips norma and rejects it if empty or shorter than 3 characters. Also make _load_base tolerant: skip invalid rows, or catch ValueError per row and log it, so one bad row can never return 500 for the whole base.",
+    "office_calc: add AttributeError to the except at server.py:12547, or validate that entradas.salarios is a list of dicts.",
+    "calculo_motor.juros / normas.comps: return Lacuna or 422 when inicio > fim or a competência is not in AAAA-MM format. Never return juros 0.",
+    "NormItemIn: validate the month range 01-12 in inicio and fim, require fim >= inicio, and reject negative valores for series such as teto and salario_minimo.",
+    "norm_approve: check that the quarantined item exists first (find_one_and_update on the item), then increment norm_meta.",
+    "Optional: include 'titulo' in _pkg_sig."
+  ],
+  "critical_code_review_comments": [
+    "server.py has 13,437 lines and should be split. The Etapa 4/5/11/12/13 routes could move to their own router modules.",
+    "_load_base reads all norm_items (up to 5000) on every request to GET /normas, /office/calculos and /office/revisao/mapa (with case_id). Consider caching it by norm_meta.n.",
+    "revisao_consumidor reuses RevisaoMapaIn, so it accepts the 'decisao' and 'case_id' fields and silently ignores them. A dedicated model with only 'dados' would be cleaner.",
+    "PRAZO_SEED and the cnis SEED are used only when the collections are empty (prazo_params, feriados and cnis_dictionary all have 0 docs). The prazo for recurso_pagamento therefore comes from code, not from the base, which partly contradicts 'nunca no código'."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration104_etapas_4_5_11_12_13_http.py (new)"],
+  "success_rate": {"backend": "90% (26/29)", "frontend": "not tested"},
+  "seed_data_creation": "Created a temporary TEST It104 office with owner and apoio users, TEST_ cases, versions, consents and share links, plus norm_items (a 'teto 2026-01 9000.00' item that was approved, and invalid probe items). Everything was removed by office_id and item_id; norm_items is back to the 4 seed rows. The one change that remains is the app_settings 'norm_meta' counter, now n=5 (the base version is reported as base-6). This was left in place on purpose, so version numbers are never reused. The 2026-01 teto item was live for under a second during the approval test.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with: cd /app/backend && python -m pytest tests/test_iteration104_etapas_4_5_11_12_13_http.py -n 0 -v (pytest.ini forces xdist; use -n 0). The suite cleans up after itself. Its 3 failing tests correspond to the bugs above. The prazo tests use the national calendar only (feriados collection is empty).",
+  "rca_of_issue": "500 across the whole base: NormItemIn.norma='   ' passes min_length; Item.__post_init__ strips it and raises ValueError; _load_base builds an Item from every row, so the exception happens on every request until the row is deleted. Fix it in input validation and harden _load_base."
+}
