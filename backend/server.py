@@ -12620,6 +12620,37 @@ async def norm_calendar(body: FeriadosIn, admin=Depends(require_admin)):
     return {"ok": True, "ano": body.ano}
 
 
+@api.get("/admin/normas/feriados")
+async def norm_holidays(uf: Optional[str] = None, admin=Depends(require_admin)):
+    """Feriados estaduais e municipais carregados, com fonte e situação de conferência."""
+    q = {"escopo": {"$in": ["estadual", "municipal"]}}
+    if uf:
+        q["uf"] = uf.upper()[:2]
+    rows = await db.feriados.find(q, {"_id": 0}).sort([("uf", 1), ("municipio", 1), ("data", 1)]).to_list(2000)
+    pend = await db.feriados.count_documents({"escopo": {"$in": ["estadual", "municipal"]}, "conferencia": "pendente"})
+    return {"itens": rows, "pendentes": pend, "ufs": sorted(u for u in await db.feriados.distinct("uf", {"escopo": {"$in": ["estadual", "municipal"]}}) if u),
+            "capitais": sorted(await db.feriados.distinct("municipio", {"escopo": "municipal"})),
+            "sem_carga": await db.feriados_sem_carga.find({}, {"_id": 0}).to_list(50)}
+
+
+class FeriadoConfIn(BaseModel):
+    uf: str = Field(min_length=2, max_length=2)
+    municipio: Optional[str] = None
+    ano: Optional[int] = Field(None, ge=1990, le=2100)
+
+
+@api.post("/admin/normas/feriados/conferir")
+async def norm_holidays_check(body: FeriadoConfIn, admin=Depends(require_admin)):
+    """Marca como conferidos (no diário oficial) os feriados de uma UF ou de uma capital."""
+    q = {"uf": body.uf.upper(), "conferencia": "pendente", "escopo": "municipal" if body.municipio else "estadual"}
+    if body.municipio:
+        q["municipio"] = body.municipio
+    if body.ano:
+        q["data"] = {"$regex": f"^{body.ano}-"}
+    r = await db.feriados.update_many(q, {"$set": {"conferencia": "conferido", "conferido_por": admin["user_id"], "conferido_em": now_utc()}})
+    return {"ok": True, "conferidos": r.modified_count}
+
+
 class PrazoParamIn(BaseModel):
     especie: str = Field(min_length=3, max_length=60)
     dias: int = Field(ge=1, le=3650)
@@ -12963,6 +12994,301 @@ async def empresa_auditoria(body: AuditoriaIn, ctx=Depends(office_ctx)):
     return _emp.auditoria(body.estados)
 
 
+# ---------------------------------------------------------------- leitura automática, resultado no caso e PDF da entrega
+import entrega_pdf as _pdf  # noqa: E402
+from decimal import Decimal  # noqa: E402
+
+LEITURA_IA_MAX = 15_000_000
+LEITURA_SYSTEM = ("Você é um conferente técnico de documentos previdenciários para profissionais. Responda só com JSON válido, sem texto fora dele, "
+                  "sem opinião jurídica e sem inventar dado que não esteja no documento.")
+_LEITURA_IA_PROMPT = (
+    "Você confere um documento previdenciário brasileiro ({doc}) ponto a ponto. Para CADA código abaixo, diga o estado do ponto no documento: "
+    "ok (presente e correto), falha (presente com erro ou incoerência), impedido (o documento não permite conferir) ou nao_verificavel (não encontrado). "
+    "Em 'ancora' copie o trecho literal curto do documento que sustenta o estado (até 120 caracteres); sem trecho, use nao_verificavel e ancora vazia. "
+    "Em 'confianca' dê um número de 0 a 1. Não invente dado. Responda SOMENTE com JSON no formato "
+    '{{"pontos": {{"CN-01": {{"estado": "ok", "ancora": "...", "confianca": 0.9}}}}}}.\n\nPontos:\n{pontos}')
+
+
+FOTO_DICAS = {"escura": "Foto escura: procure luz clara, de frente para o documento.", "clara": "Foto estourada: evite flash e reflexo direto.",
+              "contraste": "Pouco contraste: use fundo escuro e liso sob a folha branca.", "borrada": "Foto tremida: apoie o celular e toque na tela para focar.",
+              "pequena": "Resolução baixa: aproxime o celular até a folha ocupar todo o quadro."}
+
+
+def _qualidade_foto(data: bytes) -> dict:
+    """Verificador de qualidade antes da leitura: brilho, contraste, nitidez e resolução. Sinaliza, nunca recusa."""
+    from PIL import Image, ImageFilter, ImageStat
+    try:
+        im = Image.open(io.BytesIO(data)).convert("L")
+    except Exception:
+        return {"medida": False, "baixa": False, "dicas": []}
+    w, h = im.size
+    sm = im.copy()
+    sm.thumbnail((1200, 1200))
+    st = ImageStat.Stat(sm)
+    brilho, contraste = st.mean[0], st.stddev[0]
+    nitidez = ImageStat.Stat(sm.filter(ImageFilter.FIND_EDGES)).var[0]
+    prob = [k for k, ruim in (("escura", brilho < 70), ("clara", brilho > 235), ("contraste", contraste < 35), ("borrada", nitidez < 150), ("pequena", min(w, h) < 900)) if ruim]
+    return {"medida": True, "baixa": bool(prob), "dicas": [FOTO_DICAS[k] for k in prob], "brilho": round(brilho), "contraste": round(contraste),
+            "nitidez": round(nitidez), "resolucao": f"{w}x{h}"}
+
+
+def _leitura_pontos(documento: str) -> list:
+    return [p for p in _lt.protocolos._pontos("documental") if p["documento"] in documento.split("+")]
+
+
+def _json_do_texto(raw: str) -> dict:
+    a, b = (raw or "").find("{"), (raw or "").rfind("}")
+    try:
+        return json.loads(raw[a:b + 1]) if a >= 0 < b else {}
+    except ValueError:
+        return {}
+
+
+def _texto_pdf(data: bytes) -> str:
+    from pypdf import PdfReader
+    try:
+        return "\n".join((pg.extract_text() or "") for pg in PdfReader(io.BytesIO(data)).pages[:40])
+    except Exception:
+        return ""
+
+
+@api.post("/office/leitura/ia")
+async def office_leitura_ia(file: UploadFile = File(...), documento: str = Form("CNIS"), dado_sensivel: bool = Form(False),
+                            consent_id: str = Form(""), ctx=Depends(office_ctx)):
+    """Leitura automática: a IA sugere o estado de cada ponto com o trecho do documento. Nada é gravado: o profissional confirma na tela."""
+    _no_apoio(ctx)
+    if documento not in ("CNIS", "PPP_FORMAL+PPP_CONTEUDO"):
+        raise HTTPException(status_code=422, detail="documento_invalido")
+    if dado_sensivel:
+        c = await db.sensitive_consents.find_one(_repo(ctx).f({"consent_id": consent_id or "-"}), {"_id": 0})
+        if not _lt.gate_sensivel(c, datetime.now(TZ).date()):
+            raise HTTPException(status_code=403, detail="consentimento_sensivel_ausente")
+    data = await file.read()
+    mime = (file.content_type or "").lower()
+    if data[:4] == b"%PDF":
+        mime = "application/pdf"
+    if not data or len(data) > LEITURA_IA_MAX or not (mime == "application/pdf" or mime.startswith("image/")):
+        raise HTTPException(status_code=400, detail="arquivo_invalido")
+    qualidade = await run_in_threadpool(_qualidade_foto, data) if mime.startswith("image/") else None
+    pts = _leitura_pontos(documento)
+    aba = "03_protocolo_cnis" if documento == "CNIS" else "04_protocolo_ppp"
+    calib = {x["codigo"]: x for x in _bases.ativos(aba) if x.get("descricao")}  # só ponto calibrado (descritivo + âncora) vai para a leitura
+    pend = [p["codigo"] for p in pts if p["codigo"] not in calib]
+    if len(pend) == len(pts):  # Manual de Carga: sem descritivo e âncora a leitura recusa com a lista do que falta (nada é inferido)
+        return {"documento": documento, "aguardando_calibracao": True, "calibracao_pendente": len(pend), "faltam": pend, "sugestoes": {}, "sugeridos": 0,
+                "sem_sugestao": True, "resposta_invalida": False, "qualidade_foto": qualidade,
+                "aviso": "A leitura automática aguarda a calibração dos pontos (descrição e âncora) na base. Marque os pontos à mão por enquanto."}
+    pts = [p for p in pts if p["codigo"] in calib]
+    prompt = _LEITURA_IA_PROMPT.format(doc="CNIS" if documento == "CNIS" else "PPP", pontos="\n".join(
+        f"{p['codigo']} · {calib[p['codigo']]['descricao']} · procure: {calib[p['codigo']].get('rotulo_ancora') or ''} {calib[p['codigo']].get('expressao_alternativa') or ''}" for p in pts))
+    texto = await run_in_threadpool(_texto_pdf, data) if mime == "application/pdf" else ""
+    natureza = "nativo" if len(texto.strip()) > 300 else "imagem"
+    try:
+        if natureza == "nativo":  # PDF com texto: lê o texto inteiro (até 40 páginas), mais fiel que a imagem
+            from emergentintegrations.llm.chat import LlmChat, UserMessage
+            chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"leit_{uuid.uuid4().hex[:8]}", system_message=LEITURA_SYSTEM).with_model(*PLATFORM_MODEL)
+            r = await chat.send_message(UserMessage(text=f"{prompt}\n\nDocumento:\n{texto[:80000]}"))
+            raw = r.text if hasattr(r, "text") else str(r)
+        else:
+            raw = await _analyze_image_ai(data, mime, f"{LEITURA_SYSTEM}\n\n{prompt}")
+    except Exception as e:
+        logger.warning("leitura ia falhou: %s", e)
+        raise HTTPException(status_code=502, detail="leitura_indisponivel")
+    lidos = (_json_do_texto(raw).get("pontos") or {})
+    teto, sug = _cap.TETO[natureza], {}
+    for p in pts:
+        x = lidos.get(p["codigo"]) if isinstance(lidos.get(p["codigo"]), dict) else {}
+        anc = str(x.get("ancora") or "").strip()[:160]
+        est = x.get("estado") if (anc and x.get("estado") in _lt.ESTADOS_LEITURA) else "nao_verificavel"
+        try:
+            conf = min(Decimal(str(x.get("confianca", "0"))), teto) if est != "nao_verificavel" else Decimal("0")
+        except ArithmeticError:
+            conf = Decimal("0")
+        sug[p["codigo"]] = {"estado": est, "ancora": anc if est != "nao_verificavel" else "", "confianca": str(max(conf, Decimal("0")))}
+    n_sug = sum(1 for s in sug.values() if s["estado"] != "nao_verificavel")
+    aba = "03_protocolo_cnis" if documento == "CNIS" else "04_protocolo_ppp"
+    return {"documento": documento, "natureza": natureza, "teto_confianca": str(teto), "sugestoes": sug, "sugeridos": n_sug,
+            "sem_sugestao": n_sug == 0, "resposta_invalida": not lidos, "qualidade_foto": qualidade,
+            "calibracao_pendente": len(pend), "aguardando_calibracao": False,  # descritivo e âncora dos pontos ainda a preencher na base (aba 03/04)
+            "aviso": "Sugestão da leitura automática. Confira cada ponto no documento antes de salvar no caso."}
+
+
+TOOL_SERVICO = {"leitura_cnis": "leitura-cnis", "leitura_ppp": "leitura-cnis-ppp", "ppp_analise": "leitura-cnis-ppp", "prova_substituta": "leitura-cnis-ppp",
+                "guia_empresa": "guia-orientacao-defesa", "auditoria_empresa": "auditoria-exposicao"}
+
+
+def _rodar_ferramenta(ferr: str, e: dict, ctx: dict) -> dict:
+    """O resultado é sempre recalculado no servidor; o que a tela mostrou não é gravado como veio."""
+    if ferr in ("guia_empresa", "auditoria_empresa"):
+        _empresa_only(ctx)
+    if ferr == "leitura_cnis":
+        return _lt.leitura("CNIS", e.get("leituras") or {})
+    if ferr == "leitura_ppp":
+        return _lt.leitura("PPP_FORMAL+PPP_CONTEUDO", e.get("leituras") or {})
+    if ferr == "ppp_analise":
+        return _lt.analisar_ppp(e["periodos"], e.get("natureza", "imagem"), e.get("pontos") or {})
+    if ferr == "prova_substituta":
+        return _lt.mapa_prova(e["periodos"])
+    if ferr == "guia_empresa":
+        return _emp.documento_guia(e.get("respostas") or {})
+    _emp.sanitizar(e.get("estados") or {})
+    return _emp.auditoria(e.get("estados") or {})
+
+
+async def _gravar_versao(ctx: dict, case_id: str, tipo: str, content: dict, memory: Optional[dict], norm_version: str) -> dict:
+    art_id, n = await _artifact_next(ctx, case_id, tipo)
+    v = _repo(ctx).f({"version_id": f"vr_{uuid.uuid4().hex[:12]}", "artifact_id": art_id, "case_id": case_id, "artifact_type": tipo, "version": n,
+         "content": content, "memory": memory, "norm_version": norm_version, "author_id": ctx["user_id"], "created_at": now_utc()})
+    v["hash"] = _version_hash(v)
+    await db.artifact_versions.insert_one(dict(v))
+    await _case_event(case_id, ctx["office_id"], "versao.gravada", v["version_id"], ctx["user_id"])
+    return {"version_id": v["version_id"], "artifact_id": art_id, "version": n, "hash": v["hash"]}
+
+
+class FerramentaIn(BaseModel):
+    ferramenta: str
+    entrada: dict
+
+
+@api.post("/office/cases/{case_id}/ferramentas")
+async def case_tool_save(case_id: str, body: FerramentaIn, ctx=Depends(office_ctx)):
+    """Grava o resultado da ferramenta como NOVA versão do caso e cobra o serviço uma vez por caso (chave caso+serviço)."""
+    _no_apoio(ctx)
+    servico = TOOL_SERVICO.get(body.ferramenta)
+    if not servico:
+        raise HTTPException(status_code=422, detail="ferramenta_invalida")
+    await _case_of(case_id, ctx)
+    await _conflict_gate(case_id, ctx)
+    e = body.entrada or {}
+    if e.get("dado_sensivel"):
+        c = await db.sensitive_consents.find_one(_repo(ctx).f({"consent_id": e.get("consent_id") or "-"}), {"_id": 0})
+        if not _lt.gate_sensivel(c, datetime.now(TZ).date()):
+            raise HTTPException(status_code=403, detail="consentimento_sensivel_ausente")
+    try:
+        res = _rodar_ferramenta(body.ferramenta, e, ctx)
+    except _lt.AgenteForaDaMatriz as x:
+        raise HTTPException(status_code=422, detail={"agente_fora_da_matriz": str(x)})
+    except ValueError as x:
+        raise HTTPException(status_code=422, detail=str(x) or "entrada_invalida")
+    except (KeyError, TypeError):
+        raise HTTPException(status_code=422, detail="entrada_invalida")
+    perfil = {"empresa": "empresa", "contabil": "contabil"}.get(ctx["office"]["kind"], "escritorio")
+    if perfil == "empresa" and _emp.servico_de_beneficio(servico):
+        raise HTTPException(status_code=403, detail="servico_de_beneficio_do_trabalhador")
+    funcoes = len(e.get("funcoes") or []) if body.ferramenta == "auditoria_empresa" else 0
+    key = f"caso:{case_id}:{servico}"
+    await _cob.garantir_boas_vindas(db, ctx["office_id"])
+    try:
+        cons = await _cob.consumir(db, ctx["office_id"], key, servico, False, False, ctx["user_id"], perfil, funcoes)
+    except KeyError:
+        raise HTTPException(status_code=422, detail="servico_fora_do_catalogo_do_perfil")
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="servico_bloqueado")
+    except LookupError:
+        raise HTTPException(status_code=409, detail="servico_provisorio")
+    except _cob.SaldoInsuficiente:
+        raise HTTPException(status_code=402, detail="saldo_insuficiente")
+    base = await _load_base()
+    content = {"ferramenta": body.ferramenta, "titulo": _pdf.TITULOS[body.ferramenta], "resultado": res}
+    memory = {"entrada": e, "regra": f"{body.ferramenta} (servidor)", "servico": servico, "consumo_key": key}
+    try:
+        ver = await _gravar_versao(ctx, case_id, "documento_cliente" if body.ferramenta == "guia_empresa" else "analise", content, memory, base.versao)
+    except Exception:
+        if cons.get("status") == "debitado" and not cons.get("repetido"):  # falha ao gravar: devolve o crédito cobrado agora
+            with suppress(Exception):
+                await _cob.estornar(db, ctx["office_id"], "falha_tecnica", consumo_key=key)
+        raise
+    return {"versao": ver, "resultado": res, "cobranca": {"servico": servico, "creditos": 0 if cons.get("repetido") else cons.get("creditos", 0),
+                                                          "ja_cobrado_no_caso": bool(cons.get("repetido"))}}
+
+
+async def _marca(office: dict) -> tuple:
+    """Logo e cor só com a taxa de marca própria ativa."""
+    sub = await db.subscriptions.find_one({"office_id": office["office_id"]}, {"_id": 0, "marca_propria": 1}) or {}
+    if not sub.get("marca_propria"):
+        return None, None, False
+    logo = None
+    if office.get("brand_logo_path"):
+        with suppress(Exception):
+            logo = (await run_in_threadpool(_get_object_sync, office["brand_logo_path"]))[0]
+    return logo, office.get("brand_color"), True
+
+
+def _imagem_valida(data: bytes) -> bool:
+    from PIL import Image
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            im.verify()
+            return im.format in ("PNG", "JPEG")
+    except Exception:
+        return False
+
+
+@api.get("/office/marca")
+async def office_brand_get(ctx=Depends(office_ctx)):
+    _, _, ativa = await _marca(ctx["office"])
+    return {"ativa": ativa, "cor": ctx["office"].get("brand_color"), "tem_logo": bool(ctx["office"].get("brand_logo_path")), "nome": ctx["office"]["name"]}
+
+
+class MarcaIn(BaseModel):
+    cor: Optional[str] = Field(None, pattern=r"^#[0-9A-Fa-f]{6}$")
+
+
+@api.post("/office/marca")
+async def office_brand_set(body: MarcaIn, ctx=Depends(office_ctx)):
+    _office_owner(ctx)
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"brand_color": body.cor}})
+    return {"ok": True}
+
+
+@api.post("/office/marca/logo")
+async def office_brand_logo(file: UploadFile = File(...), ctx=Depends(office_ctx)):
+    _office_owner(ctx)
+    data = await file.read()
+    if not data or len(data) > 3_000_000 or not _imagem_valida(data):
+        raise HTTPException(status_code=400, detail="logo_invalida")
+    path = f"{APP_NAME}/office_logos/{ctx['office_id']}/{uuid.uuid4().hex[:8]}"
+    await run_in_threadpool(_put_object_sync, path, data, file.content_type or "image/png")
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"brand_logo_path": path}})
+    return {"ok": True}
+
+
+@api.post("/office/versions/{version_id}/pdf-link")
+async def version_pdf_link(version_id: str, ctx=Depends(office_ctx)):
+    """Link de download de uso curto (5 minutos), para abrir o PDF no navegador ou no celular sem levar a sessão na URL."""
+    _no_apoio(ctx)
+    v = await db.artifact_versions.find_one(_repo(ctx).f({"version_id": version_id}), {"_id": 0, "case_id": 1, "content.ferramenta": 1})
+    if not v or not (v.get("content") or {}).get("ferramenta"):
+        raise HTTPException(status_code=404, detail="not_found")
+    await _conflict_gate(v["case_id"], ctx)
+    t = jwt.encode({"v": version_id, "o": ctx["office_id"], "u": ctx["user_id"], "aud": "pdf_entrega", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+                   JWT_SECRET, algorithm="HS256")
+    return {"url": f"/api/office/pdf/{t}"}
+
+
+@api.get("/office/pdf/{ticket}")
+async def version_pdf(ticket: str):
+    try:
+        t = jwt.decode(ticket, JWT_SECRET, algorithms=["HS256"], audience="pdf_entrega")
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=403, detail="link_expirado")
+    v = await db.artifact_versions.find_one({"version_id": t["v"], "office_id": t["o"]}, {"_id": 0})
+    off = await db.offices.find_one({"office_id": t["o"], "active": True}, {"_id": 0})
+    if not v or not off:
+        raise HTTPException(status_code=404, detail="not_found")
+    c = v.get("content") or {}
+    logo, cor, _ = await _marca(off)
+    aviso = _emp.AVISO if c.get("ferramenta") in ("guia_empresa", "auditoria_empresa") else \
+        "Insumo técnico conferível para o profissional responsável. Não é parecer jurídico e não garante resultado."
+    pdf = await run_in_threadpool(_pdf.gerar, off["name"], c.get("titulo") or "Relatório", aviso, _pdf.blocos_de(c.get("ferramenta"), c.get("resultado") or {}),
+                                  {"versao": v["version"], "base": v["norm_version"], "hash": v["hash"], "data": datetime.now(TZ).strftime("%d/%m/%Y %H:%M")}, logo, cor)
+    await db.deliveries.insert_one({"office_id": t["o"], "artifact_id": v["artifact_id"], "version": v["version"], "version_id": v["version_id"],
+                                    "at": now_utc(), "by": t["u"], "formato": "pdf"})
+    import unicodedata
+    nome = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", (c.get("titulo") or "relatorio").lower()).encode("ascii", "ignore").decode()).strip("-")
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{nome}-v{v["version"]}.pdf"'})
+
+
 # ---------------------------------------------------------------- Etapa 14: conflito de interesses e encaminhamento (regra em conflito.py)
 import conflito as _conf  # noqa: E402
 import zipfile as _zip  # noqa: E402
@@ -13304,9 +13630,9 @@ async def catalogo_get(perfil: str = "consumidor", user=Depends(get_user)):
     if perfil == "consumidor":
         return {"perfil": perfil, "itens": _cat.vitrine(c)}
     if perfil in ("escritorio", "empresa"):
-        return {"perfil": perfil, "itens": _cat.prateleira(c, perfil), **({"faixas_planos": _cat.faixas_planos(_cob.PLANOS)} if perfil == "escritorio" else {})}
-    if perfil == "contabil":
-        return {"perfil": perfil, "itens": c["contabil"], "provisorio": True}
+        return {"perfil": perfil, "itens": _cat.prateleira(c, perfil), **({"faixas_planos": _cat.faixas_planos(_cob.PLANOS), "grupos": _cat.grupos(c, perfil)} if perfil == "escritorio" else {})}
+    if perfil == "contabil":  # 11 de 17: os 6 bloqueados não aparecem e a rota de consumo recusa (403)
+        return {"perfil": perfil, "itens": _cat.prateleira(c, "contabil"), "grupos": _cat.grupos(c, "contabil"), "provisorio": any(x["provisorio"] for x in c["contabil"])}
     raise HTTPException(status_code=404, detail="perfil_inexistente")
 
 
@@ -13752,8 +14078,23 @@ async def _compliance_purge_saved_gov_passwords():
         await db.gov_credentials.update_many({"password_enc": {"$exists": True}}, {"$unset": {"password_enc": ""}, "$set": {"purged_at": now_utc()}})
 
 
+@app.get("/api/admin/bases/verificacao")  # registrado no app: o router api já foi incluído acima
+async def bases_verificacao(admin=Depends(require_admin)):
+    """Conferência de contagem das bases (mesma da aba 99) e última execução da carga."""
+    ult = await db.bases_cargas.find_one({}, {"_id": 0}, sort=[("at", DESCENDING)])
+    pend = {a: len(_bases.pendentes(a)) for a in _bases.ABAS if _bases.pendentes(a)}
+    return {"verificacao": _bases.verificacao(), "ultima_carga": _iso_all(ult) if ult else None, "a_preencher": pend}
+
+
+import bases as _bases  # noqa: E402
+
+
 @app.on_event("startup")
 async def startup():
+    falhas = [r for r in _bases.verificacao() if not r["confere"]]  # o start falha quando alguma contagem obrigatória diverge
+    if falhas:
+        raise RuntimeError(f"bases: contagem divergente {falhas}")
+    asyncio.create_task(_bases.gravar(db))
     app.state.index_task = asyncio.create_task(ensure_indexes())
     asyncio.create_task(_cob.ensure_indexes(db))
     asyncio.create_task(_norm_seed())

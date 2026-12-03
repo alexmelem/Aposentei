@@ -1,4 +1,4 @@
-"""Etapa 6: catálogo, planos e taxas. Fonte de verdade: data/catalogo_v1.csv (o CSV prevalece sobre o prompt).
+"""Etapa 6: catálogo, planos e taxas. Fonte de verdade: data/catalogo_v1.csv (o CSV prevalece sobre o prompt) e, no contábil, data/catalogo_contabil_v2.csv.
 
 Nada de nome, preço ou crédito inventado. O bloco contábil é estrutura provisória (nomes não definidos).
 """
@@ -36,11 +36,11 @@ def carregar(path: Path = CSV) -> dict:
                                        "regra_condicional": (r.get("regra_condicional") or "").strip() or None})
     for k in itens:
         itens[k].sort(key=lambda x: x["ordem"])
-    contabil, n = [], 0
-    for nivel, q in CONTABIL_NIVEIS.items():
-        for _ in range(q):
-            n += 1
-            contabil.append({"perfil": "contabil", "slug": f"contabil-{n:02d}", "nome": f"PROVISÓRIO {n:02d}: nome não definido", "nivel": nivel, "provisorio": True, "creditos": None})
+    import bases as _b  # catálogo contábil v2 (FECHADO): nomes e créditos vêm da carga, nunca do código
+    nivel_map = {"HABILITADO": "habilitado", "RESTRICAO_SAIDA": "restrito", "BLOQUEADO": "bloqueado"}
+    contabil = [{"perfil": "contabil", "ordem": int(r["ordem"]), "slug": r["slug"], "nome": r["nome"], "nivel": nivel_map[r["nivel"]],
+                 "creditos": _int(r.get("creditos")), "regra_condicional": r.get("regra_condicional"), "saida_permitida": r.get("saida_permitida"),
+                 "provisorio": r["status"] != "FECHADO"} for r in _b.carga()["contabil"]]
     itens["contabil"] = contabil
     return itens
 
@@ -55,8 +55,8 @@ def validar(itens: dict) -> list:
             nm = _ascii(it["nome"])
             if any(b in nm for b in NOMES_BENEFICIO):
                 erros.append(f"nome_de_beneficio:{it['slug']}")
-    if any(not it["provisorio"] for it in itens.get("contabil", [])):
-        erros.append("contabil_sem_marca_provisoria")
+    if len(itens.get("contabil", [])) != 17 or [sum(1 for x in itens["contabil"] if x["nivel"] == n) for n in CONTABIL_NIVEIS] != list(CONTABIL_NIVEIS.values()):
+        erros.append("contagem_contabil")
     return erros
 
 
@@ -68,7 +68,11 @@ def consumir_credito(itens: dict, perfil: str, slug: str, reaproveita: bool = Fa
             raise KeyError(slug)
         if it["nivel"] == "bloqueado":
             raise PermissionError("servico_bloqueado")
-        raise LookupError("servico_provisorio")  # sem crédito definido: não cobra, não executa
+        if it["provisorio"] or it["creditos"] is None:
+            raise LookupError("servico_provisorio")  # sem crédito definido: não cobra, não executa
+        if slug == "auditoria-exposicao" and funcoes > 50:
+            return it["creditos"] + 1  # regra condicional: quatro créditos acima de cinquenta funções
+        return it["creditos"]
     it = next((x for x in itens[perfil] if x["slug"] == slug), None)
     if not it:
         raise KeyError(slug)
@@ -82,9 +86,34 @@ def vitrine(itens: dict) -> list:
     return [{k: v for k, v in it.items() if k not in ("creditos", "creditos_reaproveitamento")} for it in itens["consumidor"]]
 
 
+# grupos do Prompt de Adaptação de Layout v1 (ordem fixa); bloqueado do contábil não aparece em menu nem busca
+GRUPOS = {
+    "escritorio": [("Leitura e conferência", ["leitura-cnis", "leitura-cnis-ppp", "conferencia-carta", "conferencia-pagamento"]),
+                   ("Análise e simulação", ["correcao-vinculos", "simulacao-aposentadoria", "analise-revisao"]),
+                   ("Recurso e entrega", ["recurso-indeferimento", "peca-judicial-recurso", "acao-justica", "peticao-revisao", "requerimento-pagamento", "preparacao-pericia"]),
+                   ("Sem custo", ["diagnostico-caso", "acompanhamento-caso"])],
+    "contabil": [("Folha e contribuição", ["conferencia-evento-folha", "conferencia-retencao", "simulacao-desoneracao", "conferencia-compensacao"]),
+                 ("Risco e passivo", ["auditoria-exposicao", "diagnostico-passivo", "mapa-envelhecimento"]),
+                 ("Auto de infração", ["mapa-auto-infracao", "tese-defensiva-auto", "guia-defesa-administrativa"]),
+                 ("Tempo especial", ["mapa-tecnico-tempo-especial"])],
+}
+
+
 def prateleira(itens: dict, perfil: str = "escritorio") -> list:
-    """Escritório/empresa: crédito, nunca preço de varejo."""
-    return [{k: v for k, v in it.items() if not k.startswith("preco")} for it in itens[perfil]]
+    """Escritório/empresa/contábil: crédito, nunca preço de varejo. Contábil bloqueado fica fora."""
+    vis = [{k: (v.replace("mapa técnico", "mapa") if isinstance(v, str) else v) for k, v in it.items() if not k.startswith("preco")}
+           for it in itens[perfil] if it.get("nivel") != "bloqueado"]  # sem nome técnico em tela
+    if perfil in GRUPOS:
+        ordem = {slug: (g, i) for g, (_, slugs) in enumerate(GRUPOS[perfil]) for i, slug in enumerate(slugs)}
+        for it in vis:
+            it["grupo"] = GRUPOS[perfil][ordem[it["slug"]][0]][0]
+        vis.sort(key=lambda it: ordem[it["slug"]])
+    return vis
+
+
+def grupos(itens: dict, perfil: str) -> list:
+    pr = prateleira(itens, perfil)
+    return [{"grupo": g, "itens": [it for it in pr if it.get("grupo") == g]} for g, _ in GRUPOS.get(perfil, [])]
 
 
 def faixas_planos(planos: dict, categoria: str = "escritorio") -> list:

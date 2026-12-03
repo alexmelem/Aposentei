@@ -1,16 +1,27 @@
 """Etapa 13: revisão do benefício. Cinco estados de hipótese, mapa ordenado por diferença (nunca somado),
 painel de decisão obrigatório, risco contra o segurado, conferência cruzada por tolerância e canal do consumidor.
 
-Os enunciados das hipóteses R1 a R13 são PROVISÓRIOS até a base curada (nenhuma tese fora da base é citada).
+As hipóteses R1 a R13 vêm da aba 10 da carga das bases (nenhuma tese fora da base é citada).
 """
 from decimal import Decimal
 from typing import Optional
 
 ESTADOS = ("nao_apurada", "depende_de_prova", "sem_diferenca", "com_diferenca", "ja_reconhecida")
 LINHA_JURIDICA = "Análise jurídica: este mapa é apoio técnico. A decisão de pedir ou não a revisão é do profissional responsável."
-# R13 fica fora do canal do consumidor (12 hipóteses); ajuste quando a base curada for carregada
-CATALOGO = [{"id": f"R{i}", "enunciado": f"Hipótese R{i} (enunciado provisório: aguarda a base curada)", "documentos_exigidos": ["carta_de_concessao"],
-             "consumidor": i != 13} for i in range(1, 14)]
+import bases as _b
+
+
+def _docs(t: str) -> list:
+    """'CNIS e carta de concessão' -> ['cnis', 'carta_de_concessao']; alternativa com 'ou' vira um único documento."""
+    import unicodedata
+    n = unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().lower()
+    return [p.strip().replace(" ", "_") for p in n.split(" e ") if p.strip()]
+
+
+# aba 10 (FECHADO): 13 hipóteses; R13 (tese) fica fora do canal do consumidor
+CATALOGO = [{"id": r["codigo"], "enunciado": r["hipotese"], "documentos_exigidos": _docs(r["documento_exigido"]), "documento_exigido": r["documento_exigido"],
+             "estado_tipico": r["estado_tipico"], "apuravel_sem_ppp": r.get("apuravel_sem_ppp") == "SIM", "consumidor": r["canal_consumidor"] == "SIM"}
+            for r in _b.ativos("10_hipoteses_revisao")]
 
 
 def avaliar(h: dict, dados: Optional[dict]) -> dict:

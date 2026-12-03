@@ -6,7 +6,10 @@
 - Camadas em vigor (duas): (1) nenhuma rota de atualização/exclusão para versão (teste T-MDB-08); (2) validação de esquema `$jsonSchema` na coleção `artifact_versions` (recusa sem hash, sem versão normativa, sem artefato e com campo não previsto).
 - Mitigações: verificação de cadeia (`verificar_artefato`, T-MDB-09 a 09e), rotina agendada com alerta (T-AGD-01 a 09), código HMAC-SHA256 com chave do servidor, ancoragem do código nos metadados de entrega (`/api/office/versions/{id}/entrega`).
 - Regra de parada: a aceitação do risco (documento "Aceitação Formal de Risco PD-001 v1") vale **só com dado fictício** nas coleções do acervo. Antes do primeiro dado real de escritório: terceira camada OU aceitação assinada com nome, data e as três perguntas respondidas por escrito.
-- Status da assinatura: **pendente** (campos [nome] em aberto no documento).
+- Status da assinatura: **ACEITE REGISTRADO em 03/12/2026** — Formulário 001 (Aceitação Formal de Risco PD-001 v1), aceito pela empresa criadora do app Aposentei!, por seu responsável Alex Albuquerque Jorge Melem (autor do projeto), por instrução escrita no canal do construtor.
+  - Respostas registradas: (1) o banco publicado NÃO aceita usuário só de leitura e inserção; (2) o servidor publicado NÃO fica sempre ligado; (3) a verificação diária de integridade pode variar de horário.
+  - Efeito: libera o acervo para dado real de escritório/cliente com o risco aceito; RQ-108 (terceira camada) continua **NÃO IMPLEMENTADO** — o aceite não equivale a implementação.
+  - A completar no documento assinado: razão social e CNPJ da empresa (não informados no canal; não inventados aqui).
 
 ## PD-002 — Perguntas ao suporte sobre o ambiente publicado (registrar resposta com data, nome e canal)
 1. Instância única ou conjunto de réplicas? Há transação multidocumento?

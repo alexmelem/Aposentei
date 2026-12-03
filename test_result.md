@@ -126,3 +126,11 @@
 - Caso marcado deferido (/admin/clients/{uid}/case) chama _protocolo_grant: modo pos cria 10 boletos na hora
 - Procuração: POST /api/procuracoes/{id}/autentique (alternativa ao gov.br), poll _proc_autentique_poll_once
 - Privacidade/Isenção/Termos v7 sem "apoio administrativo", "conveniados" (só em negação), "benefício adequado"; dossiê sem localhost
+
+## Iteration 110 (main agent) — leitura automática, resultado no caso, PDF com marca, feriados locais
+- POST /api/office/leitura/ia (multipart file+documento CNIS|PPP_FORMAL+PPP_CONTEUDO): IA sugere estado/âncora/confiança por ponto (teto por natureza); nada gravado
+- POST /api/office/cases/{case_id}/ferramentas {ferramenta: leitura_cnis|leitura_ppp|ppp_analise|prova_substituta|guia_empresa|auditoria_empresa, entrada}: recalcula no servidor, cobra serviço 1x por caso (chave caso:{id}:{servico}), grava nova versão
+- GET/POST /api/office/marca, POST /api/office/marca/logo (logo/cor só com marca_propria ativa na assinatura)
+- POST /api/office/versions/{id}/pdf-link -> {url:/api/office/pdf/{ticket 5 min}}; GET baixa PDF e registra entrega
+- GET /api/admin/normas/feriados?uf=, POST /api/admin/normas/feriados/conferir; carga scripts/carga_feriados.py (27 UFs + 25 capitais, 2025-2027)
+- Frontend: office-tools (botão "Ler o documento com IA", confirmação, CaseSaveBar), office-empresa (CaseSaveBar), escritorio (BrandCard), admin/normas (FeriadosPanel)

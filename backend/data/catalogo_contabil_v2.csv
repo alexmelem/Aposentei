@@ -1,0 +1,18 @@
+perfil	ordem	nivel	slug	nome	creditos	regra_condicional	saida_permitida	status
+contabil	1	HABILITADO	conferencia-evento-folha	Conferência de evento e folha	2		documento completo	FECHADO
+contabil	2	HABILITADO	auditoria-exposicao	Risco por função	3	quatro créditos acima de cinquenta funções	documento completo	FECHADO
+contabil	3	HABILITADO	mapa-auto-infracao	Leitura do auto de infração	2		documento completo	FECHADO
+contabil	4	HABILITADO	conferencia-retencao	Conferência de retenção	2		documento completo	FECHADO
+contabil	5	HABILITADO	simulacao-desoneracao	Simulação de desoneração	2		documento completo	FECHADO
+contabil	6	HABILITADO	diagnostico-passivo	Passivo previdenciário	4		documento completo	FECHADO
+contabil	7	HABILITADO	mapa-envelhecimento	Idade do quadro	2		documento completo	FECHADO
+contabil	8	HABILITADO	conferencia-compensacao	Conferência de compensação	2		documento completo	FECHADO
+contabil	9	RESTRICAO_SAIDA	tese-defensiva-auto	Tese para o auto de infração	4		mapa técnico com faixa de modelo	FECHADO
+contabil	10	RESTRICAO_SAIDA	guia-defesa-administrativa	Guia para a defesa	3		documento de trabalho com faixa de modelo	FECHADO
+contabil	11	RESTRICAO_SAIDA	mapa-tecnico-tempo-especial	Tempo especial por função	3		mapa técnico com faixa de modelo	FECHADO
+contabil	12	BLOQUEADO	revisao-beneficio-trabalhador	Revisão de benefício do trabalhador	5		nenhuma	FECHADO
+contabil	13	BLOQUEADO	requerimento-beneficio-trabalhador	Requerimento de benefício do trabalhador	1		nenhuma	FECHADO
+contabil	14	BLOQUEADO	recurso-indeferimento-trabalhador	Recurso de negativa do trabalhador	2		nenhuma	FECHADO
+contabil	15	BLOQUEADO	peca-judicial-recurso	Peça para a Justiça	2		nenhuma	FECHADO
+contabil	16	BLOQUEADO	simulacao-aposentadoria-trabalhador	Simulação de aposentadoria do trabalhador	2		nenhuma	FECHADO
+contabil	17	BLOQUEADO	preparacao-pericia-trabalhador	Preparação para a perícia	1		nenhuma	FECHADO

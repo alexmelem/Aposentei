@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { AiNotice } from "@/src/components/AiNotice";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter, useSegments } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -52,6 +52,7 @@ const GENERATED: Record<string, string> = { procuracao: "Procuração (gerada)",
 type Doc = { doc_id: string; kind: string; filename: string; created_at: string; analysis?: string | null; detected_type?: string | null; content_type: string; laudo_check?: LaudoCheckData | null };
 
 export default function Documents() {
+  const segs = useSegments();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { kind: qKind } = useLocalSearchParams<{ kind?: string }>();
@@ -116,7 +117,7 @@ export default function Documents() {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Meus documentos" />
+      <ScreenHeader title="Meus documentos" noBack={segs[0] === "(tabs)"} />
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
         <AiNotice />
         <DocsResponsibility testID="documents-responsibility" />

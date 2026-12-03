@@ -1,5 +1,5 @@
 """Etapas 9 e 10: leitura por âncora (48 pontos do CNIS e 58 do PPP), gate de dado sensível, prova substituta
-e análise de tempo especial. Enunciados, rotas e matriz de agentes são PROVISÓRIOS até a base curada.
+e análise de tempo especial. Rotas (aba 11) e matriz de agentes (aba 09, provisória) vêm da carga das bases.
 
 Posição fixa nunca é critério (só âncora). Ausência vira não verificável. Ausência de PPP nunca encerra o caso.
 Agente fora da matriz é erro declarado, nunca lista vazia. Assinatura ilegível não é assinatura ausente.
@@ -9,21 +9,25 @@ from datetime import date, timedelta
 import protocolos
 
 ESTADOS_LEITURA = ("ok", "falha", "impedido", "nao_verificavel")
-# rotas de prova substituta: cada uma declara o próprio limite; nenhuma é garantida
-ROTAS = [
-    {"rota": "RP-01", "nome": "Laudo técnico das condições do ambiente de trabalho da própria empresa", "limite": "Precisa cobrir o período e o setor; laudo de outra época pode não valer"},
-    {"rota": "RP-02", "nome": "Laudo de empresa similar (paradigma)", "limite": "Depende de semelhança comprovada de função, setor e processo"},
-    {"rota": "RP-03", "nome": "Programas de gerenciamento de riscos e controle médico da empresa", "limite": "Indicam o risco, mas nem sempre trazem medição"},
-    {"rota": "RP-04", "nome": "Prova testemunhal de colegas do mesmo setor", "limite": "Só complementa; sozinha costuma não bastar"},
-    {"rota": "RP-05", "nome": "Perícia técnica no local ou indireta", "limite": "Depende de pedido e de o local ainda existir ou ter registro"},
-    {"rota": "RP-06", "nome": "Enquadramento pela atividade ou categoria profissional", "limite": "Só para períodos em que a regra da época admitia"},
-    {"rota": "RP-07", "nome": "Documentos do vínculo (carteira, ficha de registro, holerite com adicional)", "limite": "Mostra a função e o adicional, não a medição do agente"},
-]
-MATRIZ = {  # agente -> exige especificação da substância
-    "ruido": False, "calor": False, "frio": False, "vibracao": False, "radiacao_ionizante": False, "eletricidade": False,
-    "poeira_mineral": False, "silica": False, "benzeno": False, "biologico": False,
-    "hidrocarboneto": True, "solvente": True, "agrotoxico": True,
-}
+import unicodedata
+
+import bases as _b
+
+
+def _slug(t: str) -> str:
+    return unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().lower().strip().replace(" ", "_")
+
+
+# rotas de prova substituta (aba 11, FECHADO): cada uma declara o que prova e o que não prova; nenhuma é garantida
+ROTAS = [{"rota": r["codigo"], "nome": r["rota"], "prova": r["o_que_prova"], "limite": r["o_que_nao_prova"], "obtido_com": r["documento_obtido_com"]}
+         for r in _b.ativos("11_rotas_prova")]
+# matriz de agentes (aba 09, PROVISORIO com curadoria pendente): agente -> exige especificação da substância
+_AGENTES = {_slug(r["agente"]): r for r in _b.ativos("09_matriz_agentes")}
+MATRIZ = {k: r["exige_especificacao_substancia"] == "SIM" for k, r in _AGENTES.items()}
+for _k in list(MATRIZ):  # aceita singular e sem o prefixo "agentes_" (ex.: solvente, biologico)
+    for _al in {_k.removeprefix("agentes_"), _k.removeprefix("agentes_").rstrip("s")}:
+        MATRIZ.setdefault(_al, MATRIZ[_k])
+        _AGENTES.setdefault(_al, _AGENTES[_k])
 PPP_CAPTURA = [f"PF-{i}" for i in range(21, 31)]  # dez pontos de captura (digitalização): não se aplicam a documento nativo
 
 
@@ -61,12 +65,13 @@ def mapa_prova(periodos: list) -> dict:
 
 
 def agente(nome: str, especificacao: str = "") -> dict:
-    a = (nome or "").strip().lower()
+    a = _slug(nome)
     if a not in MATRIZ:
         raise AgenteForaDaMatriz(nome)
     if MATRIZ[a] and not (especificacao or "").strip():
-        return {"agente": a, "situacao": "falta_especificacao", "exige_especificacao": True}
-    return {"agente": a, "situacao": "ok", "exige_especificacao": MATRIZ[a], "especificacao": especificacao or None}
+        return {"agente": a, "situacao": "falta_especificacao", "exige_especificacao": True, "provisorio": _AGENTES[a]["provisorio"]}
+    return {"agente": a, "situacao": "ok", "exige_especificacao": MATRIZ[a], "especificacao": especificacao or None,
+            "categoria": _AGENTES[a]["categoria"], "tecnica": _AGENTES[a]["tecnica_avaliacao"], "provisorio": _AGENTES[a]["provisorio"]}
 
 
 def analisar_ppp(periodos: list, natureza: str, pontos: dict) -> dict:

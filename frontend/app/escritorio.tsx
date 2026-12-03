@@ -8,6 +8,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { BillingCard } from "@/src/components/office/BillingCard";
 import { ConflictPanel } from "@/src/components/office/ConflictPanel";
+import { BrandCard } from "@/src/components/office/BrandCard";
 
 const ROLES = ["advogado", "apoio", "compliance", "contabil"] as const;
 const ERR: Record<string, string> = {
@@ -122,10 +123,11 @@ export default function Escritorio() {
             </>) : null}
           </View>
           {cur && ["proprietario", "contabil", "compliance"].includes(d.role) ? <BillingCard officeId={cur} owner={owner} /> : null}
+          {cur && d.role !== "apoio" ? <BrandCard officeId={cur} owner={owner} /> : null}
           {cur && d.role !== "apoio" ? (
             <View style={styles.card} testID="office-tools-links">
               <Text style={styles.h}>Ferramentas</Text>
-              <PrimaryButton testID="office-open-tools" title="Captura, CNIS, PPP e prova" variant="outline" onPress={() => router.push({ pathname: "/office-tools", params: { office: cur } } as any)} />
+              <PrimaryButton testID="office-open-tools" title="Ler CNIS e PPP" variant="outline" onPress={() => router.push({ pathname: "/office-tools", params: { office: cur } } as any)} />
               {d.office.kind === "empresa" ? <PrimaryButton testID="office-open-empresa" title="Guia de orientação da empresa" variant="outline"
                 onPress={() => router.push({ pathname: "/office-empresa", params: { office: cur } } as any)} /> : null}
             </View>

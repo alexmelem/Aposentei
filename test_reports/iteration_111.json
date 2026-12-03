@@ -1,0 +1,45 @@
+{
+  "summary": "Iteration 111 retested the iteration_110 fixes and tested the new work: the bases load, the accounting catalog, the PPP agent matrix, proof routes, CNIS/PPP points shown only in the PDF, the photo guide and quality check, and the consumer's 4 tabs. Backend: 16 of 17 passed after one fix by the tester. GET /api/admin/bases/verificacao returned 404 because it was registered on the api router after app.include_router(api). The one remaining failure is a direct unit call to entrega_pdf.gerar(): a logo with a valid header but a truncated body still makes the PDF fail. Frontend: every requested flow passed at 390x844 (Ferramentas, BrandCard) and at 390x844 and 1280x800 (consumer tabs). Main functional concern: on a PDF with real text the AI reading returned 0 suggested points in 5 of 5 tries. The likely cause is that the CNIS/PPP point descriptions are still placeholders (sheets 03/04 are A_PREECHER, calibracao_pendente=48/58). The UI then blames the file ('Tente outra foto…') and ignores calibracao_pendente and resposta_invalida. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/admin/bases/verificacao", "issue": "Returned 404 for everyone. The @api.get route was declared at line ~14072, after app.include_router(api) at line 13858, so it was never registered. FIXED by the tester: changed to @app.get('/api/admin/bases/verificacao'). Now 200 for admin, all 14 rows confere=true (9,15,6,48,30,28,106,21,24,18,23,13,7,17), and a_preencher = 03,04,05,06,07,08,12,13. Non-admin gets 401/403.", "priority": "HIGH"},
+      {"endpoint": "POST /api/office/leitura/ia", "issue": "On a native-text CNIS PDF (NIT, CPF, name, employment links), the AI suggested 0 points in 5 of 5 calls (sugeridos=0, sem_sugestao=true, resposta_invalida=false). The same happened once more through the UI. Iteration 110 sometimes got 14. Likely root cause: _leitura_pontos sends placeholder statements such as '[PROVISÓRIO] Identificação do filiado — ponto 1' because the bases' point descriptions are A_PREECHER, so the model has nothing concrete to check and marks every point nao_verificavel. The response flags themselves are correct (calibracao_pendente 48 CNIS / 58 PPP; qualidade_foto null for PDF, filled in for images).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "entrega_pdf.gerar", "issue": "The logo try/except only covers ImageReader.getSize(). A PNG with a valid header and a truncated body passes getSize(), then raises 'OSError: image file is truncated' later inside doc.build(), so the PDF fails. Upload validation (PIL verify) does reject this file, and the fallback for a missing or unreadable stored logo works (a PDF with a missing logo path returned 200 %PDF). The risk is limited to logos stored before the upload check existed."},
+      {"endpoint": "startup -> bases.gravar", "issue": "Every backend restart adds one row to bases_cargas (now 10 rows). Acceptable as an execution log, but it grows without limit."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Ferramentas > CNIS e PPP > Ler com IA", "issue": "When sem_sugestao=true, the UI always shows 'A leitura não encontrou pontos neste arquivo. Tente outra foto ou o PDF original'. It never uses calibracao_pendente or resposta_invalida, both returned by the API. With every point still pending calibration, this tells the user the file is at fault when the real cause is the protocol descriptions. Reference: /app/frontend/app/office-tools.tsx:85,133", "affected_testIDs": ["tools-ai-result"]}
+    ],
+    "design_issues": [
+      {"screen": "Escritório > Ferramentas card", "issues": ["The button text 'Captura, CNIS, PPP e prova' wraps onto 2 left-aligned lines inside an outline button at 390px; it looks off-center."]},
+      {"screen": "Meu caso / Documentos (no back button)", "issues": ["The header title sits only 8px from the top edge on web (y=8). Spacing is tight; consider spacing.md at the top when there is no back row."]},
+      {"screen": "Glossary leftovers", "issues": ["office-tools.tsx:143 still says 'fica como não verificável'; office-empresa.tsx:65 and entrega_pdf.py:50 say 'Não sei (não verificável)'. These conflict with the new term 'Não encontrado no documento'."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration111_bases_catalogo_leitura.py", "/app/test_reports/pytest/pytest_iter111.xml"],
+  "action_items": [
+    "HIGH: AI reading returns 0 points because the CNIS/PPP point statements are placeholders. Until sheets 03/04 are filled in, either send the real descriptions from protocolos (if any exist) or show a clear message in the UI when calibracao_pendente > 0, e.g. 'Protocolo em calibração: a leitura automática ainda não sugere pontos; marque à mão'. Also handle resposta_invalida separately from 'foto ruim'.",
+    "entrega_pdf.gerar: fully decode the logo inside the try block before building (e.g. PIL Image.open(...).load() or ImageReader(...).getRGBData()), or wrap doc.build in a retry without the logo, so a truncated stored logo cannot break the PDF.",
+    "Glossary: replace the remaining 'não verificável' in office-tools.tsx:143, office-empresa.tsx:65 and entrega_pdf.py:50.",
+    "Keep routes declared after app.include_router(api) on @app with the full /api prefix, or move them above the include. The tester already fixed /admin/bases/verificacao.",
+    "Optional: center or shorten the 'Captura, CNIS, PPP e prova' button label; add more top padding to tab-screen headers."
+  ],
+  "critical_code_review_comments": [
+    "server.py has 14k+ lines; routes added after include_router are silently dropped. That caused this iteration's 404.",
+    "catalogo.prateleira only replaces lowercase 'mapa técnico'. That works for the current CSV, but a capitalized 'Mapa técnico' would slip through.",
+    "bases.carga() is cached with lru_cache. Changing the xlsx/csv requires a backend restart (startup also fails fast on a count mismatch, which is good)."
+  ],
+  "updated_files": ["/app/backend/server.py (the bases/verificacao route decorator is now @app.get('/api/admin/bases/verificacao'))", "/app/backend/tests/test_iteration111_bases_catalogo_leitura.py (new)"],
+  "success_rate": {"backend": "94% (16/17; the 1 failure is the truncated-logo unit test)", "frontend": "100% of requested flows pass; AI reading content quality is the open issue"},
+  "seed_data_creation": "Created TEST_ users/offices/cases (i111 pytest and setup_iter110_ui.py for the UI) plus one subscription {marca_propria:true} for the TEST UI office. Everything was removed by id; verified 0 left. The AC holiday 'conferir ano=2027' change was reverted by _id. No seed or user data was touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest tests/test_iteration111_bases_catalogo_leitura.py -n0 -p no:cacheprovider -s (self-cleaning). For UI: python tests/setup_iter110_ui.py, log in at /login with the esc email / Teste123!, open /office-tools?office=<id>, tab tools-tab-leitura. Use expect_file_chooser on tools-read-ai with /tmp/cnis_i110.pdf, or a dark 400x300 PNG to trigger tools-photo-quality. Clean up with tests/cleanup_iter109_empresa.py <email> <office> <case>. BrandCard is on /escritorio?office=<id> after inserting a subscriptions {office_id, marca_propria:true}. Consumer tabs: role=tab named Início/Meu caso/Documentos/Conta.",
+  "rca_of_issue": "bases/verificacao 404: FastAPI include_router copies the routes that exist at call time, and this route was added afterwards, so it was never registered. AI 0 suggestions: the prompt lists only placeholder statements ('[PROVISÓRIO] <bloco> — ponto N') from the A_PREECHER protocol sheets, so the LLM cannot match document text to any point."
+}

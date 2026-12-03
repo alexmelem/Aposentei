@@ -4,7 +4,7 @@ import sys
 sys.path.insert(0, "/app/backend")
 import revisao as rv  # noqa: E402
 
-DOC = {"documentos": ["carta_de_concessao"]}
+DOC = {"documentos": sorted({d for h in rv.CATALOGO for d in h["documentos_exigidos"]})}  # todos os documentos da aba 10
 MOTIVO = "A hipótese com maior diferença tem documento completo e será pedida."
 
 

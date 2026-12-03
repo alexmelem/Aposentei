@@ -20,7 +20,9 @@ NAO_SEI = "nao_sei"
 TIPOS_CONFLITO = ("mesmo_fato_conclusoes_opostas", "dispositivo_revogado_x_vigente", "periodo_sobreposto", "prova_contraditoria",
                   "tese_principal_x_subsidiaria", "competencia_divergente")
 DESFECHOS = ("acolhimento_total", "acolhimento_parcial", "nao_acolhimento", "arquivamento", "conversao_em_diligencia", "sem_decisao")
-AVISO = "Este documento é apoio técnico de organização. A estratégia de defesa e a decisão são do profissional jurídico responsável."
+import bases as _b
+
+AVISO = _b.texto("TX-03")  # texto canônico, literal (aviso antes do botão de download)
 SERVICOS_BENEFICIO = ("cnis", "ppp", "revisao", "pagamento", "simulacao", "beneficio", "aposentadoria")
 _PROIBIDO = re.compile(r"\b(nome_trabalhador|nome_do_trabalhador|cid|diagnostico|diagnóstico)\b", re.I)
 _CPF = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")

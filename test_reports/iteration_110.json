@@ -1,0 +1,54 @@
+{
+  "summary": "Tested the 4 improvements (automatic reading, results saved to the case, delivery PDF, local holidays) over the public URL. Backend: 22 of 23 pytest pass (tests/test_iteration110_leitura_ferramentas_pdf.py). Extra API checks: image and scanned-PDF reading, a PDF with an active brand (logo and color), and an invalid logo. Frontend: Playwright at 390x844, all requested flows work: tools-read-ai with the real file chooser and AI, confirmation, Conferir pontos, case-save-bar save (v1 charged, v2 'já cobrado'), Tempo especial and Sem PPP saves, download-pdf (200 application/pdf attachment), office-empresa save and PDF, brand-card in both states, and feriados-panel UF chips with Conferir. Problems found: (1) HIGH: a logo with garbage bytes is accepted when content-type is image/*, and after that every PDF of that office returns 500. (2) MEDIUM: the AI reading is not consistent; the same CNIS PDF gave 14 suggestions and then 0, and 0 comes back as 200 with no warning. It uses the client chatbot SYSTEM_PROMPT. (3) MEDIUM: MT has no state holiday rows and no sem_carga entry, so 'ufs' lists 26 and the panel has no MT chip, which leaves Cuiabá's holidays unreachable. (4) MEDIUM: the 'fonte' of all 45 state holidays is the Python 'holidays' library and Wikipedia, not an official act. (5) Minor UI and code issues are listed below. No deprecated Expo packages were seen in the reviewed files.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/office/marca/logo + GET /api/office/pdf/{ticket}", "issue": "Logo validation trusts content-type: b'not really an image' sent as image/png returns 200 and is stored. After that every PDF of the office fails with 500 (PIL.UnidentifiedImageError in entrega_pdf.gerar RLImage). Reproduced on a TEST office with marca_propria active.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/office/leitura/ia", "issue": "Output is not consistent. The same reportlab CNIS PDF (544 chars of native text, NIT/CPF/nome present) gave sugeridos=14 on one call and 0 on the next. On a direct LLM call the model sometimes marks all 48 points nao_verificavel. The call uses SYSTEM_PROMPT (the assistant for elderly, low-literacy clients) instead of a document-reading system message. A result with 0 suggestions comes back as 200 with no flag, so the UI shows 'A IA sugeriu 0 ponto(s)' and the professional cannot tell it from a real 'nothing found'."},
+      {"endpoint": "GET /api/admin/normas/feriados", "issue": "'ufs' has 26 entries: MT has no estadual rows and no feriados_sem_carga entry explaining why. 'capitais' has 25; DF and Campo Grande are explained in sem_carga, which is OK."},
+      {"endpoint": "scripts/carga_feriados.py", "issue": "fonte of all 45 state holidays (x3 years) is 'Biblioteca holidays 0.108 (github vacanza); referência: wikipedia', not an official act. The norma field has a state law only for PR, PE, RJ, SP, RS and BA. Some names merge a national holiday into the state row, e.g. PR 11-15 'Nossa Senhora do Rocio; Proclamação da República' and AC 11-20 including 'Consciência Negra'."},
+      {"endpoint": "POST /api/admin/normas/feriados/conferir", "issue": "Marks all years (2025-2027) of the UF or capital as conferido, while the panel only shows the current year's dates. Clicking for AC changed 15 rows."},
+      {"endpoint": "entrega_pdf.gerar", "issue": "The logo is forced to 40x40 (RLImage width=40,height=40), so non-square logos come out stretched."},
+      {"endpoint": "GET /api/office/pdf/{ticket}", "issue": "The ticket can be reused for 5 minutes. Office membership is not checked again at download. Every GET inserts a new deliveries row, so one delivery can be logged many times."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "BrandCard color row", "issue": "At 390px the 'Salvar cor' button overflows the card (x=277,w=113 against a card edge of about 351) and the page scrolls sideways. The TextInput with flex:1 needs minWidth:0 or flexShrink:1.", "testID": "brand-color-save", "priority": "LOW"},
+      {"component": "AI confirm checkbox", "issue": "The tools-ai-confirm row is 36px high, below the 44px touch target.", "testID": "tools-ai-confirm", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "FeriadosPanel", "issue": "Chips come from d.ufs (estadual only), so there is no MT chip and Cuiabá's municipal holidays cannot be seen or marked as conferido.", "affected_testIDs": ["feriados-uf-MT"]},
+      {"flow": "CaseSaveBar", "issue": "Only cases.slice(0,12) are listed and there is no search, so an office with more than 12 cases cannot save to older cases.", "affected_testIDs": ["save-case-*"]},
+      {"flow": "CaseSaveBar PDF on web", "issue": "window.open runs after an await (pdf-link POST). Mobile Safari and some browsers may block this as a popup. It worked in headless Chromium.", "affected_testIDs": ["download-pdf"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration110_leitura_ferramentas_pdf.py", "/app/backend/tests/setup_iter110_ui.py", "/app/test_reports/pytest/iter110.xml"],
+  "action_items": [
+    "HIGH: in POST /office/marca/logo, check the image by opening it with PIL (Image.open(...).verify()) and/or magic bytes, not content-type alone. In entrega_pdf.gerar, wrap the logo in try/except and fall back to no logo so a bad logo cannot cause 500 on PDFs.",
+    "Leitura IA: use a dedicated system message for document checking (not the client SYSTEM_PROMPT). Consider retrying or returning a warning flag (e.g. 'leitura_vazia') when 0 points are suggested on a native-text PDF, and show it in the UI.",
+    "Feriados: add MT to the state load (state-level date or explicit 'sem feriado estadual' entry in feriados_sem_carga). Build FeriadosPanel chips from the 27 UFs (estadual ∪ municipal ∪ sem_carga).",
+    "Feriados: replace the 'holidays' library/Wikipedia fonte with the official state act (law/decree) for each UF, or show norma next to fonte.",
+    "BrandCard: add minWidth:0/flexShrink:1 to the brand-color input so the row fits at 390px.",
+    "tools-ai-confirm: set minHeight 44 on the row.",
+    "CaseSaveBar: add search or pagination for more than 12 cases.",
+    "entrega_pdf: keep the logo's aspect ratio (e.g. kind='proportional' or compute the height from the image size).",
+    "Optional: in FeriadosPanel, make clear that Conferir applies to every loaded year, or limit it to the year shown."
+  ],
+  "critical_code_review_comments": [
+    "office_leitura_ia: a parse failure in _json_do_texto or an all-empty LLM answer is silently turned into 48 nao_verificavel with 200.",
+    "office_leitura_ia: teto and Decimal capping are correct. The test returned confianca <= teto_confianca (1 for native text, 0.85 for image or scan).",
+    "case_tool_save: the result is recalculated on the server and an extra client 'resultado' is ignored. The charge key caso:{id}:{servico} works, and leitura_ppp/ppp_analise/prova_substituta share leitura-cnis-ppp, so a second tool in the same case is free. The empresa benefit-service check runs after _rodar_ferramenta, which works but spends compute first.",
+    "_marca: logo bytes are read from object storage on every PDF request with no caching (minor)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration110_leitura_ferramentas_pdf.py (new)", "/app/backend/tests/setup_iter110_ui.py (new)"],
+  "success_rate": {"backend": "96% (22/23; the 1 failure is MT missing from ufs)", "frontend": "100% of the requested flows work; 2 low UI issues and 3 integration notes"},
+  "seed_data_creation": "Created and then deleted by id: TEST users test_i110_* and test_i110ui_*, their TEST_ offices/cases/versions/consumos/credit_grants, plus a subscriptions row (marca_propria) on a TEST office. A feriados conferir run on AC estadual (15 rows) was reverted to pendente by _id, so pendentes is back to 216. Uploaded logo objects stay in object storage under office_logos/<deleted TEST office ids>.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest tests/test_iteration110_leitura_ferramentas_pdf.py -n0 -p no:cacheprovider -s. It creates its own TEST users and offices: an escritorio, an empresa, an apoio member inserted directly, and an office with zero credits for the 402 case. It cleans up by id and reverts the AC conferir. For UI: python tests/setup_iter110_ui.py prints an escritorio and an empresa user (password Teste123!) with office and case, and writes /tmp/cnis_i110.pdf for page.expect_file_chooser on tools-read-ai. Clean up with tests/cleanup_iter109_empresa.py <email> <office_id> <case_id>. In CaseSaveBar, wait for save-case-<case_id> before clicking save-to-case, because the button stays disabled until cases load. Admin: after login click 'Equipe de Suporte Administrativo' on /choose-profile, then go to /admin/normas. To see brand controls, insert {office_id, marca_propria:true} in subscriptions for a TEST office.",
+  "rca_of_issue": "500 on PDF: office_brand_logo accepts any bytes whose content-type starts with image/. _marca() loads them and RLImage(BytesIO(logo)) raises PIL.UnidentifiedImageError inside version_pdf, which nothing catches. Repro: POST /api/office/marca/logo with b'abc' as image/png on an office with marca_propria, then pdf-link and GET returns 500."
+}

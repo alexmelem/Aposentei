@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { CaseSaveBar } from "@/src/components/office/CaseSaveBar";
 
 /** Etapa 16: guia de orientação da empresa (uma pergunta por tela, com "não sei") e entrega com aviso antes do download. */
 export default function OfficeEmpresa() {
@@ -61,9 +62,10 @@ export default function OfficeEmpresa() {
         {docu ? (
           <View style={s.card} testID="empresa-entrega">
             <Text style={s.h}>Documento pronto</Text>
-            {docu.itens.map((x: any) => <Text key={x.id} style={s.small}>{x.pergunta} {x.resposta === "nao_sei" ? "Não sei (não verificável)" : x.resposta}</Text>)}
+            {docu.itens.map((x: any) => <Text key={x.id} style={s.small}>{x.pergunta} {x.resposta === "nao_sei" ? "Não sei (não encontrado)" : x.resposta}</Text>)}
             <View style={s.aviso} testID="empresa-aviso"><Text style={s.avisoT}>{docu.entrega.aviso}</Text></View>
             <Pressable testID="empresa-download" accessibilityRole="button" style={s.btn} onPress={baixar}><Text style={s.btnT}>Baixar documento</Text></Pressable>
+            {office ? <CaseSaveBar office={String(office)} ferramenta="guia_empresa" entrada={{ respostas: resp }} /> : null}
             <Pressable testID="empresa-restart" style={s.outline} onPress={() => { setDocu(null); setResp({}); setI(0); setTxt(""); setErr(null); }}><Text style={s.outlineT}>Responder de novo</Text></Pressable>
           </View>
         ) : t ? (

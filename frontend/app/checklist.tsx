@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useRouter, useSegments } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -12,6 +12,7 @@ type Checklist = { benefit_name: string; items: Item[]; total: number; done: num
 
 /** "Meu pedido": o que falta fazer (um item por vez, em destaque) e o que já foi entregue. */
 export default function ChecklistScreen() {
+  const segs = useSegments();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const [data, setData] = useState<Checklist | null>(null);
@@ -29,7 +30,7 @@ export default function ChecklistScreen() {
 
   return (
     <View style={styles.root} testID="checklist-screen">
-      <ScreenHeader title="Meu pedido" />
+      <ScreenHeader title="Meu pedido" noBack={segs[0] === "(tabs)"} />
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}
         refreshControl={<RefreshControl refreshing={loading && !!data} onRefresh={load} tintColor={colors.brandPrimary} />}>
         {!data && loading ? <ActivityIndicator size="large" color={colors.brandPrimary} style={{ marginTop: spacing.xl }} /> : null}

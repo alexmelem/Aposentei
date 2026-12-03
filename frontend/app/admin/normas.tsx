@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { FeriadosPanel } from "@/src/components/admin/FeriadosPanel";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -74,8 +75,9 @@ export default function NormasAdmin() {
           <View style={styles.card} testID="normas-vigentes">
             {Object.keys(vig).length ? Object.entries(vig).map(([s, n]) => <Text key={s} style={styles.small}>{SERIE[s] || s}: {n} faixa(s)</Text>) : <Text style={styles.small}>Nenhuma série aprovada ainda.</Text>}
             <Text style={styles.small}>Prazos carregados: {(v?.prazos || []).map((p: any) => `${p.especie.replace(/_/g, " ")} (${p.dias} dias)`).join(", ") || "nenhum"}</Text>
-            <Text style={styles.small}>Calendário carregado: {(v?.calendario_anos || []).join(", ") || "nenhum ano"}. Feriados estaduais e municipais ainda não carregados.</Text>
+            <Text style={styles.small}>Calendário carregado: {(v?.calendario_anos || []).join(", ") || "nenhum ano"}.</Text>
           </View>
+          <FeriadosPanel />
         </ScrollView>
       )}
     </View>

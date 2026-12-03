@@ -15,7 +15,8 @@ def test_contagem_fecha_9_15_6_e_contabil_8_3_6_provisorio():
     assert {k: len(v) for k, v in I.items()} == {"consumidor": 9, "escritorio": 15, "empresa": 6, "contabil": 17}
     niveis = [x["nivel"] for x in I["contabil"]]
     assert (niveis.count("habilitado"), niveis.count("restrito"), niveis.count("bloqueado")) == (8, 3, 6)
-    assert all(x["provisorio"] and "PROVISÓRIO" in x["nome"] for x in I["contabil"]) and cat.validar(I) == []
+    assert not any(x["provisorio"] for x in I["contabil"]) and cat.validar(I) == []  # catálogo contábil v2 (FECHADO)
+    assert I["contabil"][0]["nome"] == "Conferência de evento e folha" and I["contabil"][0]["creditos"] == 2
 
 
 def test_itens_fieis_ao_csv():

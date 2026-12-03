@@ -4,14 +4,17 @@ import { useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { api } from "@/src/utils/api";
+import * as DocumentPicker from "expo-document-picker";
+import { api, API_URL, getToken } from "@/src/utils/api";
+import { uploadForm } from "@/src/utils/upload";
+import { CaseSaveBar } from "@/src/components/office/CaseSaveBar";
 
 type Aba = "captura" | "leitura" | "ppp" | "prova";
 const ABAS: { k: Aba; t: string }[] = [{ k: "captura", t: "Captura" }, { k: "leitura", t: "CNIS e PPP" }, { k: "ppp", t: "Tempo especial" }, { k: "prova", t: "Sem PPP" }];
 const NAT = [{ k: "nativo", t: "PDF com texto" }, { k: "imagem", t: "Foto ou digitalização" }, { k: "camada", t: "Digitalizado com texto escondido" }];
 const CICLO = ["nao_verificavel", "ok", "falha", "impedido"];
-const EST: Record<string, string> = { nao_verificavel: "Não verificável", ok: "Conferido", falha: "Com falha", impedido: "Documento impedido", impedido_documento: "Documento impedido",
-  impedido_bloco: "Bloco impedido", nao_aplicavel: "Não se aplica" };
+const EST: Record<string, string> = { nao_verificavel: "Não encontrado no documento", ok: "Conferido", falha: "Com falha", impedido: "Documento interrompido", impedido_documento: "Documento interrompido",
+  impedido_bloco: "Bloco interrompido", nao_aplicavel: "Não se aplica" };
 
 function Chip({ on, t, onPress, testID }: { on: boolean; t: string; onPress: () => void; testID: string }) {
   return (
@@ -37,6 +40,14 @@ export default function OfficeTools() {
   const [doc, setDoc] = useState<"CNIS" | "PPP_FORMAL+PPP_CONTEUDO">("CNIS");
   const [blocos, setBlocos] = useState<Record<string, string[]>>({});
   const [marc, setMarc] = useState<Record<string, string>>({});
+  const [sug, setSug] = useState<Record<string, any> | null>(null);
+  const [conferi, setConferi] = useState(false);
+  const [lendo, setLendo] = useState(false);
+  const [manual, setManual] = useState(false);
+  const [calib, setCalib] = useState(false);
+  const [qual, setQual] = useState<any>(null);
+  const nSug = sug ? Object.values(sug).filter((v: any) => v.estado !== "nao_verificavel").length : 0;
+  const [ultima, setUltima] = useState<{ f: string; e: any } | null>(null);
   // ppp e prova
   const [ini, setIni] = useState(""); const [fim, setFim] = useState(""); const [fun, setFun] = useState(""); const [ag, setAg] = useState("");
   const [porAba, setPorAba] = useState<Record<string, any[]>>({ ppp: [], prova: [] });
@@ -44,11 +55,12 @@ export default function OfficeTools() {
   const setPeriodos = (v: any[]) => setPorAba({ ...porAba, [aba]: v });
 
   useEffect(() => { api<any>("/protocolos/documental").then((r) => setBlocos(r.blocos || {})).catch(() => {}); }, []);
-  useEffect(() => { setRes(null); setErr(null); }, [aba, doc]);
+  useEffect(() => { setRes(null); setErr(null); setUltima(null); }, [aba, doc]);
+  useEffect(() => { setSug(null); setMarc({}); setConferi(false); setQual(null); }, [doc]);
 
-  const call = async (path: string, body: any) => {
-    setBusy(true); setErr(null); setRes(null);
-    try { setRes(await api<any>(path, { method: "POST", body: JSON.stringify(body), ...h })); }
+  const call = async (path: string, body: any, salvar?: { f: string; e: any }) => {
+    setBusy(true); setErr(null); setRes(null); setUltima(null);
+    try { setRes(await api<any>(path, { method: "POST", body: JSON.stringify(body), ...h })); setUltima(salvar || null); }
     catch (e: any) { setErr(String(e?.message || "").includes("agente") ? "Há agente fora da lista conhecida. Confira o nome." : "Não foi possível agora. Confira os dados."); }
     finally { setBusy(false); }
   };
@@ -57,6 +69,26 @@ export default function OfficeTools() {
     setPeriodos([...periodos, { inicio: ini, fim, funcoes: fun.split(",").map((x) => x.trim()).filter(Boolean),
       agentes: ag.split(",").map((x) => x.trim()).filter(Boolean).map((x) => { const [nome, esp] = x.split(":"); return { nome: nome.trim(), especificacao: (esp || "").trim() }; }), tem_ppp: false }]);
     setIni(""); setFim(""); setFun(""); setAg(""); setErr(null);
+  };
+  const leituras = () => Object.fromEntries(Object.entries(marc).filter(([, v]) => v !== "nao_verificavel")
+    .map(([k, v]) => [k, { ancora: sug?.[k]?.estado === v && sug[k].ancora ? sug[k].ancora : "conferencia_manual", estado: v }]));
+  const lerComIA = async () => {
+    const r = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"], copyToCacheDirectory: true });
+    if (r.canceled || !r.assets?.[0]) return;
+    const a = r.assets[0];
+    setLendo(true); setErr(null); setRes(null); setUltima(null);
+    try {
+      const resp = await uploadForm(`${API_URL}/api/office/leitura/ia`, { fields: { documento: doc },
+        files: { file: { uri: a.uri, name: a.name, mimeType: a.mimeType || (a.name?.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/jpeg") } },
+        headers: { Authorization: `Bearer ${await getToken()}`, "X-Office-Id": String(office || "") } });
+      const j = await resp.json().catch(() => null);
+      if (!resp.ok) throw new Error(String(j?.detail || resp.status));
+      setSug(j.sugestoes); setConferi(false); setQual(j.qualidade_foto); setCalib(!!j.aguardando_calibracao);
+      if (j.aguardando_calibracao) setManual(true);
+      setMarc(Object.fromEntries(Object.entries(j.sugestoes as Record<string, any>).filter(([, v]) => v.estado !== "nao_verificavel").map(([k, v]) => [k, v.estado])));
+    } catch (e: any) {
+      setErr(String(e?.message || "").includes("arquivo") ? "Envie um PDF ou uma foto de até 15 MB." : "A leitura automática não respondeu agora. Tente de novo ou marque à mão.");
+    } finally { setLendo(false); }
   };
   const pontos = Object.entries(blocos).filter(([b]) => (doc === "CNIS" ? b.startsWith("CNIS::") : b.startsWith("PPP")));
 
@@ -88,23 +120,47 @@ export default function OfficeTools() {
             <Chip testID="tools-doc-cnis" on={doc === "CNIS"} t="CNIS (48 pontos)" onPress={() => setDoc("CNIS")} />
             <Chip testID="tools-doc-ppp" on={doc !== "CNIS"} t="PPP (58 pontos)" onPress={() => setDoc("PPP_FORMAL+PPP_CONTEUDO")} />
           </View>
-          <Text style={s.small}>Toque em cada ponto para marcar o que foi conferido no documento. Ponto sem marca fica como não verificável.</Text>
-          {pontos.map(([b, cods]) => (
-            <View key={b} style={{ gap: 4 }}>
-              <Text style={s.label}>{b.split("::")[1]}</Text>
-              <View style={s.wrap}>{cods.map((c) => {
-                const st = marc[c] || "nao_verificavel";
-                return <Chip key={c} testID={`tools-pt-${c}`} on={st !== "nao_verificavel"} t={`${c} · ${EST[st]}`}
-                  onPress={() => setMarc({ ...marc, [c]: CICLO[(CICLO.indexOf(st) + 1) % CICLO.length] })} />;
-              })}</View>
-            </View>
-          ))}
-          <Pressable testID="tools-read-run" style={s.btn} disabled={busy} onPress={() => call("/office/leitura", { documento: doc,
-            leituras: Object.fromEntries(Object.entries(marc).filter(([, v]) => v !== "nao_verificavel").map(([k, v]) => [k, { ancora: "conferencia_manual", estado: v }])) })}>
-            {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>Conferir pontos</Text>}
+          <View style={s.guia} testID="tools-photo-guide">
+            <Text style={s.label}>Foto boa em 4 passos</Text>
+            <Text style={s.small}>1. Folha numa mesa, fundo escuro e liso.  2. Celular paralelo à folha, folha inteira no quadro.  3. Luz clara de frente, sem flash, sombra ou reflexo.  4. Toque na tela para focar e segure firme.</Text>
+          </View>
+          <Pressable testID="tools-read-ai" style={s.outline} disabled={lendo} onPress={lerComIA}>
+            {lendo ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.outlineT}>Ler o documento com IA (PDF ou foto)</Text>}
+          </Pressable>
+          {qual?.baixa ? (<View testID="tools-photo-quality" style={s.aviso}>
+            <Text style={s.label}>A foto pode atrapalhar a leitura</Text>
+            {qual.dicas.map((d: string) => <Text key={d} style={s.small}>{d}</Text>)}
+          </View>) : null}
+          {sug ? (<View testID="tools-ai-result" style={s.aviso}>
+            <Text style={s.label}>{nSug ? `Leitura pronta: ${nSug} ponto(s) sugeridos.` : calib ? "A leitura automática aguarda a calibração dos pontos na base. Marque os pontos à mão por enquanto."
+              : "A leitura não encontrou pontos neste arquivo. Tente outra foto ou o PDF original, ou marque à mão."}</Text>
+            <Text style={s.small}>O detalhe de cada ponto sai só no relatório (PDF), depois de salvar no caso.</Text>
+            {nSug ? <Pressable testID="tools-ai-confirm" accessibilityRole="checkbox" accessibilityState={{ checked: conferi }} style={s.row} onPress={() => setConferi(!conferi)}>
+              <View style={[s.check, conferi && s.chipOn]} /><Text style={[s.small, { flex: 1 }]}>Conferi a leitura no documento</Text>
+            </Pressable> : null}
+          </View>) : null}
+          <Pressable testID="tools-manual-toggle" style={s.link} onPress={() => setManual(!manual)}>
+            <Text style={s.outlineT}>{manual ? "Esconder ajuste ponto a ponto" : "Ajustar pontos à mão"}</Text>
+          </Pressable>
+          {manual ? (<>
+            <Text style={s.small}>Toque em cada ponto para marcar o que foi conferido no documento. Ponto sem marca fica como não encontrado no documento.</Text>
+            {pontos.map(([b2, cods]) => (
+              <View key={b2} style={{ gap: 4 }}>
+                <Text style={s.label}>{b2.split("::")[1]}</Text>
+                <View style={s.wrap}>{cods.map((c) => {
+                  const st = marc[c] || "nao_verificavel";
+                  return <Chip key={c} testID={`tools-pt-${c}`} on={st !== "nao_verificavel"} t={`${c} · ${EST[st]}`}
+                    onPress={() => setMarc({ ...marc, [c]: CICLO[(CICLO.indexOf(st) + 1) % CICLO.length] })} />;
+                })}</View>
+              </View>
+            ))}
+          </>) : null}
+          <Pressable testID="tools-read-run" style={[s.btn, !!nSug && !conferi && { opacity: 0.5 }]} disabled={busy || (!!nSug && !conferi)}
+            onPress={() => { const l = leituras(); call("/office/leitura", { documento: doc, leituras: l }, { f: doc === "CNIS" ? "leitura_cnis" : "leitura_ppp", e: { leituras: l } }); }}>
+            {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>Gerar resumo da leitura</Text>}
           </Pressable>
           {res?.estados ? (<View testID="tools-read-result">
-            <Text style={s.t}>{res.total} pontos avaliados</Text>
+            <Text style={s.t}>{res.total} pontos avaliados · detalhe no relatório</Text>
             {Object.entries((Object.values(res.estados) as string[]).reduce((a: any, v) => ({ ...a, [v]: (a[v] || 0) + 1 }), {})).map(([k, n]) => (
               <Text key={k} style={s.small}>{EST[k] || k}: {String(n)}</Text>
             ))}
@@ -127,7 +183,9 @@ export default function OfficeTools() {
             </View>
           ))}
           <Pressable testID="tools-period-run" style={[s.btn, !periodos.length && { opacity: 0.5 }]} disabled={busy || !periodos.length}
-            onPress={() => (aba === "ppp" ? call("/office/ppp/analise", { periodos, natureza: nat === "nativo" ? "nativo" : "imagem", pontos: {} }) : call("/office/prova-substituta", { periodos }))}>
+            onPress={() => { const n = nat === "nativo" ? "nativo" : "imagem";
+              return aba === "ppp" ? call("/office/ppp/analise", { periodos, natureza: n, pontos: {} }, { f: "ppp_analise", e: { periodos, natureza: n, pontos: {} } })
+                : call("/office/prova-substituta", { periodos }, { f: "prova_substituta", e: { periodos } }); }}>
             {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{aba === "ppp" ? "Analisar tempo especial" : "Montar mapa de prova"}</Text>}
           </Pressable>
           {res?.achados ? (<View testID="tools-ppp-result" style={{ gap: 4 }}>
@@ -145,6 +203,7 @@ export default function OfficeTools() {
             <Text style={s.small}>Nenhuma rota é garantida. A falta do PPP não encerra o caso.</Text>
           </View>) : null}
         </View>) : null}
+        {ultima && res && office ? <View style={s.card}><CaseSaveBar office={String(office)} ferramenta={ultima.f} entrada={ultima.e} /></View> : null}
       </ScrollView>
     </View>
   );
@@ -164,8 +223,12 @@ const s = StyleSheet.create({
   input: { minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: fontSize.base, color: colors.onSurface },
   btn: { minHeight: 48, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   btnT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onBrandPrimary },
-  row: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
+  row: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 44 },
   rm: { minHeight: 44, paddingHorizontal: spacing.sm, justifyContent: "center" },
   outline: { minHeight: 44, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  aviso: { gap: 4, padding: spacing.sm, borderRadius: radius.md, borderWidth: 2, borderColor: colors.warning },
+  guia: { gap: 2, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
+  link: { minHeight: 44, alignItems: "center", justifyContent: "center" },
+  check: { width: 24, height: 24, borderRadius: 6, borderWidth: 2, borderColor: colors.brandPrimary },
   outlineT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary },
 });

@@ -464,3 +464,13 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
   - Rotas antigas respondem 410 (MARKETPLACE_OFF_PREFIXES + /api/chat e */legal-docs). Termos/privacidade/ajuda/IA sem diretório, mural ou contratação de profissional. /help ficou só para dúvidas do app.
 - 03/12/2026 (4ª parte): carga oficial APROVADA a pedido do responsável (69 itens: tetos 2024–2026, reajustes, SELIC dez/2021–nov/2026) -> base-12. Etapa 16 (telas): /office-tools (abas Captura, CNIS e PPP por ponto, Tempo especial, Sem PPP) e /office-empresa (guia uma pergunta por tela com "Não sei", documento com aviso antes de "Baixar documento"); Meu escritório ganhou cadastro de Escritório ou Empresa e o cartão Ferramentas.
 - Iterações 108/109: correções da Etapa 16 (download do guia no navegador baixa .txt; erro de agente legível; períodos por aba com remover; captura sem 0 páginas; CPF bloqueado na própria pergunta; Responder de novo limpa). Partes do caso validam CNPJ/CPF e datas. Teste 09e estabilizado. Regressão local toda passando.
+
+## 03/12/2026 — Iterações 110–111
+- Leitura automática (POST /api/office/leitura/ia): só lê pontos calibrados na base (aba 03/04); hoje os 106 estão A_PREECHER → recusa com a lista (Manual de Carga). Verificador de qualidade da foto + guia de 4 passos.
+- Resultado no caso (POST /api/office/cases/{id}/ferramentas): nova versão + cobrança 1x por caso/serviço; PDF com marca (pdf-link de 5 min); marca própria (logo/cor).
+- Pontos do CNIS/PPP não aparecem na tela; só no relatório PDF.
+- Feriados: 27 UFs (lib holidays, conferência pendente) + 25 capitais (decretos/compilações), 2025–2027; painel em Admin > Normas.
+- Bases: backend/bases.py carrega data/Bases_Carga_Aposentei_v1.xlsx + data/catalogo_contabil_v2.csv; verificação no start; GET /api/admin/bases/verificacao. Alimenta rotas RP, matriz de agentes (provisória), R1–R13, TX-03, catálogo contábil (11 visíveis/6 bloqueados).
+- PD-001: aceite do Formulário 001 registrado (empresa criadora; razão social/CNPJ a completar). RQ-108 segue não implementado.
+- Layout: consumidor com 4 abas (Início, Meu caso, Documentos, Conta); grupos da prateleira e do contábil na API. Auditoria em /app/memory/auditoria_layout.md.
+- Pendente: abas de escritório/contábil/empresa/admin; novo visual (aguardando imagens/vídeos do usuário); relatório de conferência do anexo "Conferência Emergent" e correções.
