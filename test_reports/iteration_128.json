@@ -1,0 +1,42 @@
+{
+  "summary": "Tested the backend with pytest on the public URL (real LLM) and the UI at 390x844 on /servico/recurso-negativa. 15 of 17 backend tests pass. PASS: QUIZ_PROMPT now says 'NUNCA calcule nem estime valor de benefício em reais' and no longer asks for valor_estimado. A logged-in quiz run to resultado had no valor_estimado, no data_requisitos and no R$. An escritório space with no OAB gets GET /espaco/servico/peca-judicial-recurso pode=true and POST /office/cases/{id}/pecas returns 402 servico_nao_consumido, not TR-04. A contábil space without CRC (planted in the DB) shows suspenso=null in /espacos. A consumer still gets 403 TR-04 for peca-judicial-recurso. /admin/base-curada returns base-curada-v1.1 with 15 atos, 39 teses and 1 ato publicado. The guided recurso has grau=primeiro_grau, carimbo.grau, carimbo.curadoria 'Representante legal', 15 PR pontos (all 'levantado' because the planted docs are empty) and 1 candidata, RV-05, with every field present. The PDF and DOCX contain 'Grau: primeiro grau', MAPA DOS PONTOS, TESES CANDIDATAS, the candidata label and the note. Validation works: aceite:false gives 422, validating again changes nothing, editar and sugerir give 409 CV-02, and the PDF filename gets -v1-validado, a peca_downloads row with sha256 is created and the PDF shows 'Validado em ... por Fulano Teste'. UI PASS: servico-grau appears before payment for an unpaid account. The result shows -grau, -apoio with 15 pontos and -cand-RV-05 with the label, title and 'O que esta tese não afirma' visible without expanding. The validation form has all the literal texts. 'Validar e travar' stays disabled until name and aceite are both set, Voltar closes the form, and after validating -validado and 'Baixar para edição' appear and -editar disappears. FAILURES: (1) In the auxílio-acidente branch the quiz still calculates back pay in R$. POST /ai/quiz/{id}/answer to 'atrasados' and then resultado returns step.atrasados = {monthly: 1098.9, months: 33, total: 39285.68}. The Drive PDF writes 'Atrasados estimados: R$ ...' and the UI step asks 'Quanto recebia por mês (R$)' with the button 'Calcular os atrasados'. (2) POST /espacos catalogo=contabil without a CRC returns 422 registro_obrigatorio, and the frontend PrimeiroAto forces the CRC RegistroForm, so the accountant registration is still required. No deprecated Expo packages were found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/ai/quiz/{quiz_id}/answer (server.py:3703-3722, _aa_estimate 3447, Drive PDF 2250-2252)", "issue": "The quiz still estimates a value in R$ for auxílio-acidente back pay. The 'atrasados' step collects the month and the monthly amount, and _aa_estimate computes monthly, months and total. The total is injected into history with 'use estes números na explicação', attached as step['atrasados'] in the resultado and printed in the analysis PDF saved to Drive as 'Atrasados estimados: R$ X'. Reproduced: total 39285.68 was returned. This contradicts 'tire a estimativa de valor em reais do questionário'. QUIZ_PROMPT:3432 still tells the model to send the {tipo:'atrasados'} step.", "priority": "HIGH"},
+      {"endpoint": "POST /api/espacos catalogo=contabil (server.py:12647-12650)", "issue": "Creating a contábil space without a CRC returns 422 registro_obrigatorio, so the accountant registration is still mandatory (not declaratory/optional as requested). The frontend matches this: PrimeiroAto.tsx:76 only shows 'Salvar declaração e criar espaço' through RegistroForm tipoFixo='CRC'.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/pecas/{id}/validar", "issue": "The first response returns validada.em with microseconds. Later reads come from Mongo with millisecond precision, so the same validation shows a different 'em' string. This is cosmetic."},
+      {"endpoint": "POST /api/ai/quiz/* (salário-maternidade)", "issue": "step.contribuicao still carries R$ amounts for the contribution guide (11%/5% of the salário mínimo). This is not a benefit estimate, but confirm it is allowed by the base."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "quiz atrasados step", "issue": "Asks 'Quanto recebia por mês (R$)' and offers 'Calcular os atrasados'. This is a value-in-reais calculation inside the questionnaire. Reference: frontend/app/(onboarding)/quiz.tsx:217-226", "testID": "quiz-atrasados", "priority": "HIGH"},
+      {"component": "PrimeiroAto contábil", "issue": "A CRC declaration is required to create the contábil space. Reference: frontend/src/components/office/PrimeiroAto.tsx:76", "testID": "-", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/servico/recurso-negativa validar form", "issues": ["The Switch servico-peca-validar-aceite has a 40x20 hit area and its label text is not tappable. Wrap the row in a Pressable so the whole 48px row toggles the switch."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter128_base_v11_validacao.py", "/app/backend/tests/ui_setup_iter128.py", "/app/test_reports/pytest/pytest_iter128.xml"],
+  "action_items": [
+    "Remove the R$ back-pay estimate from the quiz. Drop the 'atrasados' step from QUIZ_PROMPT (server.py:3432) and the quiz.tsx 'quiz-atrasados' UI. Stop attaching step['atrasados'] and stop injecting the R$ numbers into history (server.py:3703-3722). Remove 'Atrasados estimados: R$' from the Drive PDF (server.py:2250-2252). Keep only the qualitative 'pode haver valores atrasados' text.",
+    "Make CRC optional on POST /espacos catalogo=contabil: save the registro only if one is sent. Update PrimeiroAto.tsx so the contábil space can be created without the CRC form, keeping the declaration optional.",
+    "Optional: make the whole 'Li o documento e aprovo esta versão.' row tappable."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 16k+ lines; peça/validação logic should move to its own module.",
+    "_registro_estado(OAB) is still queried on /espaco/servicos, /espaco/servico/{slug} and _exigir_servico, but servico_permitido ignores it. This is a dead DB call.",
+    "_sem_datas only cleans 'explicacao'. proximos_passos, regras_cumpridas, motivo_plano and documentos from the LLM are not scrubbed for R$."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter128_base_v11_validacao.py", "/app/backend/tests/ui_setup_iter128.py"],
+  "success_rate": {"backend": "88% (15/17)", "frontend": "100% of the requested recurso/validar UI checks; the quiz atrasados UI violates the requirement (code review)"},
+  "seed_data_creation": "Only TEST_ users, offices, pedidos, docs, quizzes and pecas were created; all were deleted by id in teardown or by 'python tests/ui_setup_iter128.py cleanup'. Admin data was untouched (generation used a TEST_ consumer with a planted paid pedido instead of the admin account).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend: cd /app/backend && python -m pytest tests/test_iter128_base_v11_validacao.py -n 0 (about 90 s, real LLM). test_auxilio_acidente_atrasados_sem_reais plants a quiz whose current step is 'atrasados' and answers 'fim=03/2024;valor=2000', then loops to resultado. UI: python tests/ui_setup_iter128.py creates 'pago' (paid recurso-negativa with CNIS and Carta) and 'livre' (unpaid) consumers in /tmp/it128_setup.json, login /login with TEST_senha123. Run 'cleanup' afterwards. The Switch is toggled by clicking its inner input.",
+  "rca_of_issue": "The quiz fix only removed valor_estimado from the prompt and popped it in _quiz_next. The separate deterministic auxílio-acidente 'atrasados' path (_aa_estimate) was left intact, so R$ figures still reach the API, the LLM history and the Drive PDF. On the contábil side, servico_permitido was relaxed, but the creation guard in espaco_criar still requires CRC."
+}

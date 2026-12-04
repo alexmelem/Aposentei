@@ -84,6 +84,7 @@ export default function Servico() {
             {!pg.liberado && !assin && preco ? <Text style={s.small}>Pagamento único. Sem mensalidade.</Text> : null}
           </View>
           {user && slug === "recurso-negativa" ? <PrazoRecurso pedirData testID="servico-prazo" /> : null}
+          {slug === "recurso-negativa" && !pg.liberado ? <Text style={[s.small, { color: colors.onSurface }]} testID="servico-grau">Você está contratando o primeiro grau: o recurso contra a decisão do INSS. Se a decisão for mantida, o segundo grau é uma nova contratação.</Text> : null}
           {RESULTA[slug] && !pg.liberado ? (
             <View style={s.card} testID="servico-descricao">
               <Text style={s.h2}>O que você recebe</Text>

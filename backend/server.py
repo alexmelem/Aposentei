@@ -2247,9 +2247,6 @@ async def _drive_save_analysis(user: dict, step: dict, history: list):
                  f"Data da análise: {when.strftime('%d/%m/%Y %H:%M')}", f"Resultado: {bname} ({'possível direito' if step.get('elegivel') is not False else 'sem direito no momento'})",
                  "", "Explicação:", step.get("explicacao") or "-", "", "Documentos pedidos:"] + [f"• {d}" for d in step.get("documentos") or []] + \
                 ["", "Próximos passos:"] + [f"• {d}" for d in step.get("proximos_passos") or []]
-        if step.get("atrasados"):
-            a = step["atrasados"]
-            paras += ["", f"Atrasados estimados: {_brl(a['total'])} ({a['months']} meses, cerca de {_brl(a['monthly'])}/mês)"]
         paras += ["", "Perguntas e respostas:"] + [f"• {h.get('q')} — {h.get('a')}" for h in history]
         stamp = when.strftime("%Y-%m-%d %H%M")
         paras = [_no_inss(x) for x in paras]
@@ -3399,14 +3396,14 @@ QUIZ_PROMPT = (
     "se SIM, peça a foto do PRIMEIRO laudo médico que mostra a deficiência (documento \"laudo\") para saber desde quando, e considere a aposentadoria da pessoa com deficiência (aposentadoria_pcd): "
     "por idade (60 anos homem / 55 mulher, com 15 anos de contribuição na condição de deficiente) ou por tempo (25/20 anos grave, 29/24 moderada, 33/28 leve, homem/mulher), contando só o tempo desde o início da deficiência. "
     "NO RESULTADO, mostre ao cliente: \"regras_cumpridas\" (lista curta de cada requisito: Cumprido ou Não cumprido, com o número, ex.: \"Idade: Cumprido (66 anos)\"), "
-    "\"valor_estimado\" (faixa simples do valor mensal provável, ex.: \"cerca de 1 salário mínimo\" ou \"entre R$ 2.000 e R$ 2.500\"; estime SEMPRE com os salários/contribuições informados, usando 1 salário mínimo como piso; vazio só se não houver nenhum dado) e "
+    "NUNCA calcule nem estime valor de benefício em reais (regra da base curada) e "
     "\"data_requisitos\" (mês/ano previsto em que cumprirá os requisitos que faltam, ex.: \"março de 2028\", calculado pela idade e pelo tempo informados; se já cumpre tudo, \"já cumpre os requisitos\"). É simulação matemática, sem parecer jurídico.\n"
     "Responda SOMENTE com JSON válido, sem markdown, em um destes formatos:\n"
     '{"tipo":"pergunta","texto":"...","ajuda":"explicação curta opcional"}\n'
     '{"tipo":"foto","texto":"Tire uma foto do seu ...","documento":"laudo|cat|rg|cpf|ctps|cnis|comprovante|outros"}\n'
     'ANÁLISE PRELIMINAR GRATUITA: a "explicacao" diz SÓ se as respostas estão ou não de acordo com as regras do benefício, em 2 frases, tratando a pessoa por "você". '
     'NUNCA escreva datas, anos, meses, idades futuras, valores, prazos ou estimativas na explicacao (isso é serviço pago de Simulação). '
-    '{"tipo":"resultado","benefit_key":"...","benefit_name":"...","elegivel":true,"ja_trabalhou":true,"explicacao":"2 frases simples, sem datas nem valores","documentos":["..."],"proximos_passos":["..."],"plano_ideal":"juridico (opcional)","motivo_plano":"(opcional)","orientar_contribuicao":false,"regras_cumpridas":["..."],"valor_estimado":"...","data_requisitos":"...","deficiencia_desde":"(mês/ano do 1º laudo, se houver)"}\n'
+    '{"tipo":"resultado","benefit_key":"...","benefit_name":"...","elegivel":true,"ja_trabalhou":true,"explicacao":"2 frases simples, sem datas nem valores","documentos":["..."],"proximos_passos":["..."],"plano_ideal":"juridico (opcional)","motivo_plano":"(opcional)","orientar_contribuicao":false,"regras_cumpridas":["..."],"data_requisitos":"...","deficiencia_desde":"(mês/ano do 1º laudo, se houver)"}\n'
     'Use "elegivel":false quando a pessoa ainda NÃO cumpre os requisitos do benefício citado. '
     'Use "ja_trabalhou":true se a pessoa disse que já trabalhou com carteira assinada ou já contribuiu/pagou o INSS alguma vez; false se disse que nunca; se ainda não souber, pergunte antes do resultado. '
     'No BPC/LOAS (renda baixa, idoso ou pessoa com deficiência), pergunte se mora com outras pessoas e, se sim, pergunte se é casado(a) ou vive junto (união estável) com alguém que mora na casa, '
@@ -3429,7 +3426,7 @@ QUIZ_PROMPT = (
     'e, se sim, peça a foto da CAT ({"tipo":"foto","texto":"Tire uma foto da CAT (Comunicação de Acidente de Trabalho)","documento":"cat"}). '
     "OBRIGATÓRIO no auxílio-acidente: pergunte (sim/não) se, na época do acidente, a pessoa ficou recebendo benefício do INSS (auxílio-doença / benefício por incapacidade). "
     "Se a resposta for sim, a PRÓXIMA pergunta tem que ser, obrigatoriamente: \"Esse auxílio-doença já terminou?\" (sim/não) — nunca pule essa pergunta. "
-    'Se terminou, envie UMA vez o passo {"tipo":"atrasados","texto":"Quando terminou o auxílio-doença e quanto você recebia?"} — o app pede o mês/ano e o valor e calcula os atrasados. '
+    'Se terminou, envie UMA vez o passo {"tipo":"atrasados","texto":"Em que mês e ano terminou o auxílio-doença?"} — o app pede só o mês e o ano, sem valor e sem cálculo. '
     "Se ainda não terminou, explique que o auxílio-acidente só começa quando o auxílio-doença acabar. Quando já terminou, explique no resultado que o auxílio-acidente é devido desde o dia seguinte ao fim do auxílio-doença "
     "e que pode haver valores atrasados (retroativo, até os últimos 5 anos); coloque nos próximos passos 'Separar a carta de concessão ou o extrato do auxílio-doença que recebeu após o acidente'. "
     "Se não recebeu benefício na época, explique que o pedido conta a partir da data do requerimento.\n"
@@ -3442,34 +3439,6 @@ QUIZ_PROMPT = (
     "Se a leitura da foto do laudo trouxer CHECAGEM_LAUDO com algum item 'nao' (ou data com mais de 6 meses), coloque nos próximos passos o que falta corrigir no laudo. "
     "LAUDO: o laudo precisa ter nome do paciente, CID da doença, data recente (até 6 meses), assinatura e CRM do médico. Se a pessoa não tiver laudo, continue as perguntas e coloque nos próximos passos 'Consultar um médico cadastrado pelo app para obter o laudo'."
 )
-
-
-def _aa_estimate(answer: str, sm: float) -> Optional[dict]:
-    """Estimativa dos atrasados do auxílio-acidente: 50% do salário de benefício desde o dia seguinte ao fim do auxílio-doença (até 5 anos)."""
-    m = re.search(r"fim=(\d{1,2})/(\d{4})", answer or "")
-    if not m:
-        return None
-    mo, y = int(m.group(1)), int(m.group(2))
-    today = now_utc().date()
-    if not (1 <= mo <= 12) or y < 1990 or (y, mo) > (today.year, today.month):
-        return None
-    v = re.search(r"valor=([\d.,]+)", answer or "")
-    ad = 0.0
-    if v:
-        raw = v.group(1)
-        raw = raw.replace(".", "").replace(",", ".") if "," in raw else raw
-        try:
-            ad = float(raw)
-        except ValueError:
-            ad = 0.0
-    # auxílio-doença = 91% do salário de benefício (mínimo de 1 salário mínimo); auxílio-acidente = 50% do salário de benefício.
-    monthly = round(ad / 0.91 * 0.5, 2) if ad > sm else round(sm * 0.5, 2)
-    months = (today.year - y) * 12 + (today.month - mo)
-    limited = months > 60
-    months = min(max(months, 0), 60)
-    total = round(monthly * months * 13 / 12, 2)  # inclui o 13º proporcional
-    return {"end": f"{mo:02d}/{y}", "ad_value": ad or None, "monthly": monthly, "months": months, "total": total,
-            "limited_5y": limited, "basis": "valor informado" if ad > sm else "salário mínimo (valor mínimo)"}
 
 
 class QuizAnswerIn(BaseModel):
@@ -3700,11 +3669,10 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, req: Request):
         a = f"Enviou foto. Leitura da IA: {(d or {}).get('analysis') or 'não foi possível ler'}"
     if cur.get("tipo") == "deficiencia":
         a = f"Tipo de deficiência informado: {body.answer[:200]}"
-    estimate = qz.get("atrasados")
-    if cur.get("tipo") == "atrasados":
-        estimate = _aa_estimate(body.answer, float((await _get_config()).get("salario_minimo") or (await _get_config()).get("price_maternity") or 1621))
-        a = (f"Informou o fim do auxílio-doença e o app estimou os atrasados: {estimate['months']} meses, cerca de {_brl(estimate['monthly'])} por mês, "
-             f"total estimado de {_brl(estimate['total'])} (use estes números na explicação)") if estimate else "Não lembra quando terminou o auxílio-doença"
+    if cur.get("tipo") == "atrasados":  # base curada: nenhum valor é calculado; só a data em que terminou
+        m = re.search(r"fim=(\d{1,2}/\d{4})", body.answer or "")
+        a = (f"Informou que o auxílio-doença terminou em {m.group(1)}. Pode haver atrasados desde o dia seguinte, sem valor calculado pelo app."
+             if m else "Não lembra quando terminou o auxílio-doença")
     history = qz["history"] + [{"q": cur.get("texto", ""), "a": a}]
     try:
         step = await _quiz_next(history)
@@ -3718,13 +3686,11 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, req: Request):
         sm = float(cfg.get("salario_minimo") or cfg.get("price_maternity") or 1621)
         step["contribuicao"] = {"salario_minimo": sm, "v11": round(sm * 0.11, 2), "v20": round(sm * 0.20, 2), "v5": round(sm * 0.05, 2)}
     if step.get("tipo") == "resultado" and step.get("benefit_key") == "auxilio_acidente":
-        if estimate:
-            step["atrasados"] = estimate
         # Auxílio-acidente: o INSS costuma negar por "sem sequela"; indicamos sempre o Apoio Jurídico.
         step["plano_ideal"] = "juridico"
         step["motivo_plano"] = ("No auxílio-acidente, o INSS costuma negar dizendo que não ficou sequela. "
                                 "O advogado junta as provas do acidente e das sequelas, pede a perícia certa e cobra os atrasados, no INSS ou na Justiça.")
-    await db.quizzes.update_one({"quiz_id": quiz_id}, {"$set": {"history": history, "current": step, "atrasados": estimate}})
+    await db.quizzes.update_one({"quiz_id": quiz_id}, {"$set": {"history": history, "current": step}})
     if step.get("tipo") == "resultado" and user:
         await _quiz_gravar_resultado(user, quiz_id, step, history)
     return {"quiz_id": quiz_id, "step": _quiz_publico(step, user), "count": len(history)}
@@ -12645,9 +12611,7 @@ async def espaco_criar(body: EspacoIn, req: Request, user=Depends(get_user)):
         raise HTTPException(status_code=422, detail="cnpj_invalido")
     if len(nome) < 2 and not cnpj:
         raise HTTPException(status_code=422, detail="nome_obrigatorio")
-    if body.catalogo == "contabil":
-        if not body.registro or body.registro.tipo != "CRC":
-            raise HTTPException(status_code=422, detail="registro_obrigatorio")  # sem declaração aceita o espaço não é criado
+    if body.registro:  # registro no conselho é declaratório e opcional
         await _registro_salvar(user, body.registro, req)
     if cnpj:  # criação idempotente por conta, tipo e CNPJ (TISO-20)
         meus = [m["office_id"] for m in await db.office_members.find({"user_id": user["user_id"], "status": "ativo", "role": "proprietario"}, {"_id": 0, "office_id": 1}).to_list(50)]
@@ -12676,9 +12640,7 @@ async def espacos_listar(req: Request, user=Depends(get_user)):
         ativo = vins[0][0]["office_id"]
     out = []
     for m, o in vins:
-        susp = None
-        if o["kind"] == "contabil" and (await _registro_estado(o["owner_user_id"], "CRC")) not in (None, "declarado"):
-            susp = "Suspenso até regularizar a declaração de registro"
+        susp = None  # registro do conselho é declaratório: não suspende o espaço
         out.append({"office_id": o["office_id"], "nome": o["name"], "tipo": o["kind"], "tipo_label": TIPO_LABEL.get(o["kind"], o["kind"]),
                     "papel": m["role"], "papel_label": PAPEL_LABEL.get(m["role"], m["role"]), "atual": m["office_id"] == ativo, "suspenso": susp})
     return {"espacos": out, "convites": await convites_pendentes(user)}
@@ -14999,21 +14961,23 @@ async def _peca_gerar(tipo: str, fatos: str, slug: str, quem: dict, responsavel:
         if _bc.MODO == "producao":
             raise PecaBloqueada({"codigo": "G3", "texto": "A base curada ainda não cobre este documento. Nada foi cobrado.", "lacunas": lacunas})
     sysm = _pc.SYSTEM_GUIADO if tipo == "recurso_guiado" else _pc.SYSTEM
-    base_prompt = _pc.prompt(tipo, fatos, teses, lacunas)
+    sementes = _bc.sementes_do_tipo(_BASE, tipo)
+    pontos = _BASE.get("pontos") or [] if tipo in ("recurso", "recurso_guiado") else []
+    base_prompt = _pc.prompt(tipo, fatos, teses, lacunas, _bc.bloco_sementes(sementes, pontos))
     citaveis = _bc.atos_citaveis(_BASE)
     ach = []
     for tentativa in range(3):
         extra = "" if not tentativa else ("\n\nResponda apenas o JSON pedido." if not ach else
                                          "\n\nA versão anterior foi bloqueada nestes trechos; reescreva sem eles: " + "; ".join(f"{a['motivo']}: {a['trecho']}" for a in ach))
         try:
-            corpo = _pc.ler(await _llm_send(sysm, base_prompt + extra, doc=True), tipo, teses, lacunas)
+            corpo = _pc.ler(await _llm_send(sysm, base_prompt + extra, doc=True), tipo, teses, lacunas, sementes, pontos)
         except ValueError:
             ach = []
             continue
         ach = _bc.varrer("\n".join(p for x in corpo["secoes"] for p in x["paragrafos"]), citaveis)
         if not ach:
             corpo["carimbo"] = _pc.carimbo("|".join(f"{a}:{b}" for a, b in [("anthropic", "claude-sonnet-5-5"), ("openai", "gpt-5.2")]), responsavel,
-                                           now_utc().isoformat(), corpo["teses_usadas"], corpo["lacunas"], motor_id)
+                                           now_utc().isoformat(), corpo["teses_usadas"], corpo["lacunas"], motor_id, corpo.get("grau"))
             return corpo
     if ach:
         raise PecaBloqueada({"codigo": "G6", "texto": "A IA escreveu trechos proibidos e o documento não foi entregue. Tente de novo.", "trechos": ach})
@@ -15044,6 +15008,7 @@ async def peca_sugerir(peca_id: str, body: SugerirIn, user=Depends(get_user)):
     p = await db.pecas.find_one({"peca_id": peca_id, "user_id": user["user_id"], "office_id": None}, {"_id": 0})
     if not p or body.indice >= len(p["secoes"]):
         raise HTTPException(status_code=404, detail="not_found")
+    _peca_editavel(p)
     if await db.peca_sugestoes.count_documents({"user_id": user["user_id"], "at": {"$gt": now_utc() - timedelta(hours=24)}}) >= 40:
         raise HTTPException(status_code=429, detail="limite_pecas_dia")
     await db.peca_sugestoes.insert_one({"user_id": user["user_id"], "peca_id": peca_id, "at": now_utc()})
@@ -15065,16 +15030,63 @@ async def peca_editar(peca_id: str, body: RevisarIn, user=Depends(get_user)):
     p = await db.pecas.find_one({"peca_id": peca_id, "user_id": user["user_id"], "office_id": None}, {"_id": 0})
     if not p:
         raise HTTPException(status_code=404, detail="not_found")
+    _peca_editavel(p)
     ach = _bc.varrer("\n".join(y for x in body.secoes for y in x.paragrafos), _bc.atos_citaveis(_BASE))
     if ach:  # G6 também no texto do titular: o documento não sai com promessa, julgado ou norma fora da base
         raise HTTPException(status_code=422, detail={"codigo": "G6", "texto": "Retire os trechos apontados antes de salvar.", "trechos": ach})
     n = await db.pecas.count_documents({"user_id": user["user_id"], "office_id": None, "slug": p["slug"]}) + 1
-    novo = {**{k: p[k] for k in ("user_id", "office_id", "slug", "tipo", "motor_id", "titulo", "aviso", "fatos", "especie", "especie_chave", "degradado", "lacunas", "teses_usadas", "carimbo") if k in p},
+    novo = {**{k: p[k] for k in ("user_id", "office_id", "slug", "tipo", "motor_id", "titulo", "aviso", "fatos", "especie", "especie_chave", "degradado", "lacunas", "teses_usadas", "carimbo", "pontos", "candidatas", "grau") if k in p},
             "secoes": [{"titulo": x.titulo.strip(), "paragrafos": [y.strip()[:4000] for y in x.paragrafos if y.strip()]} for x in body.secoes],
             "pendencias": [x.strip()[:300] for x in body.pendencias if x.strip()], "editado_pelo_titular": True, "base_peca_id": peca_id,
             "peca_id": f"pc_{uuid.uuid4().hex[:10]}", "versao": n, "created_at": now_utc()}
     await db.pecas.insert_one(dict(novo))
     return _peca_out(novo)
+
+
+def _peca_editavel(p: dict):
+    """CV-02/CV-03: documento validado fica travado; a edição acontece no arquivo baixado."""
+    if p.get("validada"):
+        raise HTTPException(status_code=409, detail={"codigo": "CV-02", "texto": "Esta versão foi validada e não pode mais ser editada aqui. A edição acontece no arquivo baixado."})
+
+
+class ValidarIn(BaseModel):
+    nome: str = Field(min_length=3, max_length=120)
+    aceite: bool
+
+
+async def _peca_validar(p: dict, body: ValidarIn, quem: str) -> dict:
+    """CV-01: validação é ato registrado (quem, data e versão). Não existe desvalidar (CV-11)."""
+    if not body.aceite:
+        raise HTTPException(status_code=422, detail="aceite_obrigatorio")
+    if p.get("validada"):
+        return _peca_out(p)
+    t = now_utc()
+    v = {"nome": body.nome.strip(), "por": quem, "em": t, "em_txt": _data_extenso(t), "versao": p.get("versao")}
+    await db.pecas.update_one({"peca_id": p["peca_id"], "validada": None}, {"$set": {"validada": v}})
+    return _peca_out((await db.pecas.find_one({"peca_id": p["peca_id"]}, {"_id": 0})) or {**p, "validada": v})
+
+
+def _data_extenso(t: datetime) -> str:
+    meses = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
+    d = t.astimezone(TZ)
+    return f"{d.day} de {meses[d.month - 1]} de {d.year}"
+
+
+@api.post("/pecas/{peca_id}/validar")
+async def peca_validar(peca_id: str, body: ValidarIn, user=Depends(get_user)):
+    p = await db.pecas.find_one({"peca_id": peca_id, "user_id": user["user_id"], "office_id": None}, {"_id": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail="not_found")
+    return await _peca_validar(p, body, user["user_id"])
+
+
+@api.post("/office/pecas/{peca_id}/validar")
+async def peca_escritorio_validar(peca_id: str, body: ValidarIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    p = await db.pecas.find_one({"peca_id": peca_id, "office_id": ctx["office_id"]}, {"_id": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail="not_found")
+    return await _peca_validar(p, body, ctx["user_id"])
 
 
 def _peca_out(p: dict) -> dict:
@@ -15133,10 +15145,16 @@ async def pecas_minhas(user=Depends(get_user)):
     return [_peca_out(r) for r in rows]
 
 
-def _peca_arquivo(p: dict, formato: str) -> Response:
+async def _peca_arquivo(p: dict, formato: str, quem: str) -> Response:
+    """CV-04/CV-05: o nome do arquivo traz a versão e todo download fica registrado com o resumo de integridade."""
+    nome = f"{p['peca_id']}-v{p.get('versao') or 1}{'-validado' if p.get('validada') else ''}"
     if formato == "docx":
-        return Response(content=_render_docx(p["titulo"], _pc.paragrafos(p), _pc.faixa(p)), media_type=DOCX_MIME, headers={"Content-Disposition": f'attachment; filename="{p["peca_id"]}.docx"'})
-    return Response(content=_render_pdf(p["titulo"], _pc.paragrafos(p), faixa=_pc.faixa(p)), media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{p["peca_id"]}.pdf"'})
+        data, mime, disp = _render_docx(p["titulo"], _pc.paragrafos(p), _pc.faixa(p)), DOCX_MIME, f'attachment; filename="{nome}.docx"'
+    else:
+        data, mime, disp = _render_pdf(p["titulo"], _pc.paragrafos(p), faixa=_pc.faixa(p)), "application/pdf", f'inline; filename="{nome}.pdf"'
+    await db.peca_downloads.insert_one({"peca_id": p["peca_id"], "versao": p.get("versao"), "formato": formato, "por": quem, "em": now_utc(),
+                                        "sha256": _hashlib.sha256(data).hexdigest(), "validada": bool(p.get("validada"))})
+    return Response(content=data, media_type=mime, headers={"Content-Disposition": disp})
 
 
 @api.get("/pecas/{peca_id}/arquivo")
@@ -15144,7 +15162,7 @@ async def peca_arquivo(peca_id: str, formato: str = "pdf", user=Depends(get_user
     p = await db.pecas.find_one({"peca_id": peca_id, "user_id": user["user_id"], "office_id": None}, {"_id": 0})
     if not p:
         raise HTTPException(status_code=404, detail="not_found")
-    return _peca_arquivo(p, formato)
+    return await _peca_arquivo(p, formato, user["user_id"])
 
 
 @api.post("/office/cases/{case_id}/pecas")
@@ -15155,8 +15173,6 @@ async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
     if not tipo:
         raise HTTPException(status_code=422, detail="servico_sem_peca")
     await _case_of(case_id, ctx)
-    if tipo in ("peca_judicial", "peticao_revisao") and not ctx.get("isento") and await _registro_estado(ctx["user_id"], "OAB") != "declarado":
-        raise HTTPException(status_code=403, detail={"codigo": "TR-04", "texto": _esp.RECUSAS["TR-04"]})  # G1, antes de qualquer geração
     if not ctx.get("isento") and not await db.consumos.find_one({"office_id": ctx["office_id"], "servico": body.slug, "status": "debitado", "at": {"$gt": now_utc() - timedelta(hours=24)}}, {"_id": 1}):
         raise HTTPException(status_code=402, detail="servico_nao_consumido")
     if await db.pecas.count_documents({"office_id": ctx["office_id"], "created_at": {"$gt": now_utc() - timedelta(hours=24)}}) >= 30:
@@ -15204,12 +15220,13 @@ async def peca_revisar(peca_id: str, body: RevisarIn, ctx=Depends(office_ctx)):
         p = await db.pecas.find_one({"peca_id": peca_id, "user_id": t["user_id"], "office_id": None}, {"_id": 0})
     if not p:
         raise HTTPException(status_code=404, detail="not_found")
+    _peca_editavel(p)
     secoes = [{"titulo": x.titulo.strip(), "paragrafos": [y.strip()[:4000] for y in x.paragrafos if y.strip()]} for x in body.secoes]
     pend = [x.strip()[:300] for x in body.pendencias if x.strip()]
     ach = _bc.varrer("\n".join(y for x in secoes for y in x["paragrafos"]), _bc.atos_citaveis(_BASE))
     if ach:  # G6 também na revisão do advogado
         raise HTTPException(status_code=422, detail={"codigo": "G6", "texto": "Retire os trechos apontados antes de salvar.", "trechos": ach})
-    corpo = {**{k: p[k] for k in ("degradado", "lacunas", "teses_usadas", "carimbo") if k in p}, "titulo": p["titulo"], "secoes": secoes, "pendencias": pend, "aviso": "Versão revisada pelo advogado." if not pend else _pc.AVISO,
+    corpo = {**{k: p[k] for k in ("degradado", "lacunas", "teses_usadas", "carimbo", "pontos", "candidatas", "grau") if k in p}, "titulo": p["titulo"], "secoes": secoes, "pendencias": pend, "aviso": "Versão revisada pelo advogado." if not pend else _pc.AVISO,
              "revisado_por": ctx["office"]["name"], "revisado_em": now_utc(), "base_peca_id": peca_id}
     out = None
     if p.get("office_id"):
@@ -15249,7 +15266,7 @@ async def peca_escritorio_arquivo(peca_id: str, formato: str = "pdf", ctx=Depend
     p = await db.pecas.find_one({"peca_id": peca_id, "office_id": ctx["office_id"]}, {"_id": 0})
     if not p:
         raise HTTPException(status_code=404, detail="not_found")
-    return _peca_arquivo(p, formato)
+    return await _peca_arquivo(p, formato, ctx["user_id"])
 
 
 # ---------------------------------------------------------------- Estorno do consumidor (quatro gatilhos, sete estados, sete dias)

@@ -143,12 +143,12 @@ def test_tiso14_convite_revogado_nao_cria_vinculo():
 def test_tpa05_tiso19_contabil_sem_declaracao():
     _, h = _user()
     antes = DB.offices.count_documents({})
-    r = _esp(h, "contabil", "TEST Contábil")
-    assert r.status_code == 422 and r.json()["detail"] == "registro_obrigatorio" and DB.offices.count_documents({}) == antes
     r = _esp(h, "contabil", "TEST Contábil", registro={"tipo": "CRC", "numero": "12345", "uf": "PA", "aceite": False})
-    assert r.status_code == 422 and DB.offices.count_documents({}) == antes
-    r = _esp(h, "contabil", "TEST Contábil", registro={"tipo": "CRC", "numero": "12345", "uf": "PA", "aceite": True})
-    assert r.status_code == 200
+    assert r.status_code == 422 and DB.offices.count_documents({}) == antes  # declaração enviada sem aceite é recusada
+    r = _esp(h, "contabil", "TEST Contábil")
+    assert r.status_code == 200  # CRC é declaratório e opcional (dez/2026)
+    r = _esp(h, "contabil", "TEST Contábil 2", registro={"tipo": "CRC", "numero": "12345", "uf": "PA", "aceite": True})
+    assert r.status_code == 200  # declarar continua possível
     reg = DB.registros_declarados.find_one({"tipo": "CRC", "numero": "12345", "ativo": True}, sort=[("aceito_em", -1)])
     assert reg["texto_aceito"].startswith("Declaro") and reg["versao_texto"] and reg["ip"] is not None
 
@@ -167,7 +167,7 @@ def test_tpa07_08_09_11_12_13_travas_de_servico():
     _esp(h, nome="TEST Trava")
     g = lambda slug: requests.get(f"{B}/espaco/servico/{slug}", headers=h).json()  # noqa: E731
     assert g("leitura-cnis")["pode"] is True
-    assert g("peca-judicial-recurso")["codigo"] == "TR-04"  # TPA-11
+    assert g("peca-judicial-recurso")["pode"] is True  # registro é declaratório e opcional (dez/2026): não trava
     assert g("relatorio-caso")["codigo"] == "TR-02"  # TPA-09
     assert g("conferencia-retencao")["codigo"] == "TR-01" and g("conferencia-retencao")["espaco_correto"] == "contabil"  # TPA-08
     requests.post(f"{B}/registro", json={"tipo": "OAB", "numero": "12345", "uf": "PA", "aceite": True}, headers=h)
@@ -175,9 +175,9 @@ def test_tpa07_08_09_11_12_13_travas_de_servico():
     me = requests.get(f"{B}/auth/me", headers=h).json()["user_id"]
     rid = DB.registros_declarados.find_one({"user_id": me, "tipo": "OAB", "ativo": True})["reg_id"]
     DB.registros_declarados.update_one({"reg_id": rid}, {"$set": {"estado": "em_contestacao"}})
-    assert g("peca-judicial-recurso")["codigo"] == "TR-05"  # TPA-12
+    assert g("peca-judicial-recurso")["pode"] is True  # contestação não trava
     DB.registros_declarados.update_one({"reg_id": rid}, {"$set": {"estado": "declarado", "reconfirmar_em": datetime.now(timezone.utc) - timedelta(days=31)}})
-    assert g("acao-justica")["codigo"] == "TR-04"  # TPA-13: vencido
+    assert g("acao-justica")["pode"] is True  # vencido não trava
     _, h2 = _user()
     _esp(h2, "contabil", "TEST C2", registro={"tipo": "CRC", "numero": "54321", "uf": "SP", "aceite": True})
     r = requests.get(f"{B}/espaco/servico/revisao-beneficio-trabalhador", headers=h2).json()

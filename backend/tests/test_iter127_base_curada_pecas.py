@@ -147,7 +147,7 @@ class TestPecas:
         c = requests.post(f"{BASE}/office/cases", json={"title": "TEST_ caso 127"}, headers=h, timeout=30)
         assert c.status_code == 200, c.text
         r = requests.post(f"{BASE}/office/cases/{c.json()['case_id']}/pecas", json={"slug": "peca-judicial-recurso", "relato": "x" * 50}, headers=h, timeout=30)
-        assert r.status_code == 403 and r.json()["detail"]["codigo"] == "TR-04", r.text
+        assert r.status_code == 402 and r.json()["detail"] == "servico_nao_consumido", r.text  # sem trava de OAB: só a cobrança
 
     def test_g2_sem_documentos(self, consu):
         r = requests.post(f"{BASE}/pecas", json={"slug": "recurso-negativa"}, headers=consu["h"], timeout=30)
@@ -174,8 +174,8 @@ class TestPecas:
         assert p["secoes"][4]["paragrafos"] == ["[A PREENCHER: fundamentação. A base curada ainda não cobre este ponto (PAR-01).]"]
         assert p["secoes"][2]["paragrafos"][0] == "Prazo contado da data da ciência do ato, conforme a base vigente na data do ato."
         c = p["carimbo"]
-        assert c["motor"] == "pecas-v2" and c["base"] == "base-curada-v1" and c["responsavel"] == "o próprio titular"
-        assert c["curadoria"] == "Curadoria Aposentei! (responsável a definir)"
+        assert c["motor"] == "pecas-v2" and c["base"] == "base-curada-v1.1" and c["responsavel"] == "o próprio titular"
+        assert c["curadoria"] == "Representante legal"
         txt = " ".join(x for s in p["secoes"] for x in s["paragrafos"]).lower()
         for proib in ("súmula", "acórdão", "conforme a legislação vigente", "r$", "% de chance", "êxito"):
             assert proib not in txt, proib
@@ -203,7 +203,7 @@ class TestPecas:
         r = requests.get(f"{BASE}/admin/base-curada", headers=admin_h, timeout=30)
         assert r.status_code == 200, r.text
         d = r.json()
-        assert (d["atos"], d["teses"], d["teses_enunciadas"], d["atos_publicados"], d["modo"]) == (12, 35, 0, 0, "construcao"), d
+        assert (d["atos"], d["teses"], d["teses_enunciadas"], d["atos_publicados"], d["modo"]) == (15, 39, 0, 1, "construcao"), d
         assert any(x["tese"] == "PAR-01" and x["servico"] == "recurso-negativa" for x in d["lacunas"])
         assert requests.get(f"{BASE}/admin/base-curada", headers=consu["h"], timeout=30).status_code in (401, 403)
 

@@ -5,10 +5,10 @@ import re
 from pathlib import Path
 
 ARQ = Path(__file__).parent / "data" / "Base_Curada_IA_v1.xlsx"
-VERSAO_BASE = "base-curada-v1"
+VERSAO_BASE = "base-curada-v1.1"
 VERSAO_MOTOR_PECA = "pecas-v2"
 VERSAO_MODELO_FORMA = "forma-v1"
-CURADORIA_PADRAO = "Curadoria Aposentei! (responsável a definir)"
+CURADORIA_PADRAO = "Representante legal"
 MODO = os.environ.get("BASE_CURADA_MODO", "construcao")  # RIA-23: construcao gera relatório de fatos; producao recusa pela regra de lacuna
 
 FAIXA_MODELO = "Documento de apoio elaborado a partir dos documentos enviados. Não é parecer jurídico e não substitui a análise de advogado."
@@ -50,7 +50,10 @@ def carregar(path: Path = ARQ) -> dict:
         cab = [_s(c) for c in rows[0]]
         return [{cab[i]: _s(v) for i, v in enumerate(r) if i < len(cab) and cab[i]} for r in rows[1:]]
     teses = linhas("05_teses_conferencia") + linhas("06_teses_peca")
-    return {"atos": linhas("04_atos"), "teses": teses, "prazos": linhas("07_prazos"), "servico_tese": linhas("08_servico_tese"), "versao": VERSAO_BASE}
+    opc = lambda aba: linhas(aba) if aba in wb.sheetnames else []  # noqa: E731
+    return {"atos": linhas("04_atos"), "teses": teses, "prazos": linhas("07_prazos"), "servico_tese": linhas("08_servico_tese"),
+            "sementes": [x for x in opc("24_teses_semente") if x.get("codigo")], "pontos": [x for x in opc("25_pontos_recurso") if x.get("codigo")],
+            "versao": VERSAO_BASE}
 
 
 def _vazio(v: str) -> bool:
@@ -111,3 +114,33 @@ def bloco_teses(teses: list) -> str:
     return "TESES DA BASE (use somente estas, pelo código; cite o dispositivo literal entre aspas):\n" + "\n".join(
         f"{t['codigo']} v{t.get('versao') or '1'}: {t['enunciado']} | requisitos: {t['requisitos']} | não afirma: {t.get('nao_afirma') or '-'} | "
         f"ato: {t['ato'].get('tipo')} {t['ato'].get('numero')} de {t['ato'].get('data')} (v{t['ato'].get('versao') or '1'})" for t in teses)
+
+
+ROTULO_SEMENTE = "tese candidata, sem enunciado na base"
+NOTA_SEMENTE = "Esta tese ainda não tem enunciado na base. O sistema indica o caminho e não fundamenta com ele."
+
+
+def sementes_do_tipo(base: dict, tipo: str) -> list:
+    """BS-01: semente indica e nunca fundamenta. Recurso usa as ligadas aos pontos PR; judicial usa revisão e contagem; defesa usa os eixos de defesa."""
+    sem = [x for x in base.get("sementes") or [] if x.get("pode_indicar", "SIM").upper() == "SIM"]
+    fam = FAMILIA[tipo][1]
+    if fam == "PAR-01":
+        cods = {c.strip() for p in base.get("pontos") or [] for c in (p.get("teses_vinculadas") or "").split(";")}
+        return [x for x in sem if x["codigo"] in cods or x["codigo"].startswith("CF-")]
+    if fam == "PAR-02":
+        return [x for x in sem if x["codigo"].startswith(("RV-", "CF-"))]
+    return [x for x in sem if (x.get("eixo") or "").startswith("Defesa")]
+
+
+def bloco_sementes(sem: list, pontos: list) -> str:
+    out = []
+    if pontos:
+        out.append("PONTOS DE RECURSO (verifique cada um; só é sustentado quando um documento do caso mostra o fato, com página):\n" + "\n".join(
+            f"{p['codigo']} {p['ponto']}: {p.get('pergunta') or ''} | documento: {p.get('documento_de_instrucao') or '-'}" for p in pontos))
+    if sem:
+        out.append("TESES CANDIDATAS (só para INDICAR caminho; nunca use como fundamento, nunca cite número de artigo, súmula ou tema):\n" + "\n".join(
+            f"{x['codigo']} {x.get('titulo_semente')}: {x.get('pergunta_que_responde')} | quando indicar: {x.get('quando_indicar')}" for x in sem))
+    if out:
+        out.append('Inclua no JSON: "pontos": [{"codigo": "PR-xx", "ancora": "página N do DOCUMENTO"}] só para os pontos que um documento sustenta, '
+                   'e "candidatas": ["código"] com até 6 teses candidatas que se aplicam aos fatos.')
+    return "\n\n".join(out)

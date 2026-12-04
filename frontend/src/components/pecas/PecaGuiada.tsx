@@ -3,6 +3,7 @@ import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, TextInput, Vie
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
+import { PecaApoio, ValidarPeca } from "@/src/components/pecas/PecaApoio";
 import { PecaEditor } from "@/src/components/pecas/PecaEditor";
 
 export const PECA_SLUGS = ["recurso-negativa", "recurso-indeferimento", "peca-judicial-recurso", "acao-justica", "peticao-revisao", "analise-revisao", "revisao-beneficio",
@@ -89,6 +90,7 @@ export function PecaGuiada({ slug, gerar, listar, arquivo, extra, pedeRelato, re
       {p ? (
         <View style={s.prev} testID={`${testID}-resultado`}>
           <Text style={s.t}>{p.titulo} · versão {p.versao}</Text>
+          {p.grau === "primeiro_grau" ? <Text style={s.small} testID={`${testID}-grau`}>Primeiro grau: recurso contra a decisão do INSS. O grau seguinte é nova contratação.</Text> : null}
           {p.degradado ? <Text style={[s.sec, { color: colors.error }]} testID={`${testID}-degradado`}>SEM FUNDAMENTAÇÃO. NÃO PROTOCOLAR. A base de teses ainda não cobre este documento: a parte do direito fica em branco.</Text> : null}
           {p.revisado_por ? <Text style={[s.sec, { color: colors.success }]} testID={`${testID}-final`}>{p.final ? "Versão final" : "Revisada"} por {p.revisado_por}</Text> : null}
           {p.secoes.slice(0, 3).map((x: any) => (
@@ -103,11 +105,13 @@ export function PecaGuiada({ slug, gerar, listar, arquivo, extra, pedeRelato, re
             <Pressable testID={`${testID}-docx`} onPress={() => abrir(p.peca_id, "docx")} style={s.btnO}><Text style={s.btnOT}>Baixar Word</Text></Pressable>
           </View>
           <Text style={s.small}>{p.aviso}</Text>
+          <PecaApoio p={p} testID={testID} />
+          <ValidarPeca p={p} url={guiada ? `/pecas/${p.peca_id}/validar` : `/office/pecas/${p.peca_id}/validar`} onDone={() => { setEditando(false); load(); }} onBaixar={() => abrir(p.peca_id, "docx")} testID={testID} />
           {guiada || p.tipo === "defesa_auto" ? <Text style={[s.small, s.faixa]} testID={`${testID}-faixa`}>Documento de apoio elaborado a partir dos documentos enviados. Não é parecer jurídico e não substitui a análise de advogado.</Text> : null}
-          {revisar || guiada ? <Pressable testID={`${testID}-editar`} onPress={() => setEditando(!editando)} style={s.btnO}><Text style={s.btnOT}>{editando ? "Fechar edição" : guiada ? "Editar com sugestões da IA" : "Editar e revisar"}</Text></Pressable> : null}
+          {(revisar || guiada) && !p.validada ? <Pressable testID={`${testID}-editar`} onPress={() => setEditando(!editando)} style={s.btnO}><Text style={s.btnOT}>{editando ? "Fechar edição" : guiada ? "Editar com sugestões da IA" : "Editar e revisar"}</Text></Pressable> : null}
         </View>
       ) : null}
-      {(revisar || guiada) && p && editando ? <PecaEditor key={p.peca_id} peca={p} cliente={guiada} transfId={extra?.transf_id} onDone={(m) => { setEditando(false); setOk(m); load(); }} testID={`${testID}-editor`} /> : null}
+      {(revisar || guiada) && p && editando && !p.validada ? <PecaEditor key={p.peca_id} peca={p} cliente={guiada} transfId={extra?.transf_id} onDone={(m) => { setEditando(false); setOk(m); load(); }} testID={`${testID}-editor`} /> : null}
     </View>
   );
 }

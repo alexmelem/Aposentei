@@ -25,9 +25,9 @@ type Step =
   | { tipo: "foto"; texto: string; documento?: string }
   | { tipo: "deficiencia"; texto: string }
   | { tipo: "atrasados"; texto: string }
-  | { tipo: "resultado"; benefit_key: string; benefit_name: string; elegivel?: boolean; explicacao: string; documentos: string[]; proximos_passos: string[]; plano_ideal?: string; regras_cumpridas?: string[]; valor_estimado?: string; data_requisitos?: string; deficiencia_desde?: string; motivo_plano?: string;
+  | { tipo: "resultado"; benefit_key: string; benefit_name: string; elegivel?: boolean; explicacao: string; documentos: string[]; proximos_passos: string[]; plano_ideal?: string; regras_cumpridas?: string[]; data_requisitos?: string; deficiencia_desde?: string; motivo_plano?: string;
       orientar_contribuicao?: boolean; contribuicao?: { salario_minimo: number; v11: number; v20: number; v5: number };
-      atrasados?: { end: string; monthly: number; months: number; total: number; limited_5y: boolean; basis: string } };
+    };
 
 const brl = (n: number) => `R$ ${Number(n || 0).toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
 
@@ -70,13 +70,12 @@ export default function Quiz() {
   const [defSel, setDefSel] = useState<string[]>([]);
   const [laudoCheck, setLaudoCheck] = useState<LaudoCheckData | null>(null);
   const [adEnd, setAdEnd] = useState("");
-  const [adValue, setAdValue] = useState("");
   const [adErr, setAdErr] = useState<string | null>(null);
   const sendAtrasados = () => {
     const m = adEnd.trim().match(/^(\d{1,2})\/(\d{4})$/);
     if (!m || Number(m[1]) < 1 || Number(m[1]) > 12) return setAdErr("Digite o mês e o ano assim: 05/2023");
     setAdErr(null);
-    answer(`fim=${m[1]}/${m[2]};valor=${adValue.trim()}`);
+    answer(`fim=${m[1]}/${m[2]}`);
   };
   useEffect(() => { setNoLaudo(false); setNoCnis(false); setDefSel([]); }, [step]);
   const toggleDef = (k: string) => setDefSel((s) => (s.includes(k) ? s.filter((x) => x !== k) : [...s, k]));
@@ -216,14 +215,12 @@ export default function Quiz() {
           </View>
         ) : step?.tipo === "atrasados" ? (
           <View style={{ gap: spacing.md }} testID="quiz-atrasados">
-            <Text style={styles.question} accessibilityRole="header">{step.texto || "Quando terminou o auxílio-doença e quanto você recebia?"}</Text>
-            <ListenButton text="Diga o mês e o ano em que terminou o auxílio-doença e quanto você recebia por mês. Se não souber o valor, deixe vazio." testID="quiz-atrasados-listen" />
+            <Text style={styles.question} accessibilityRole="header">{step.texto || "Em que mês e ano terminou o auxílio-doença?"}</Text>
+            <ListenButton text="Diga o mês e o ano em que terminou o auxílio-doença." testID="quiz-atrasados-listen" />
             <Text style={styles.help}>Mês e ano em que terminou</Text>
             <TextInput testID="quiz-ad-end" style={styles.input} value={adEnd} onChangeText={(v) => { setAdEnd(v); setAdErr(null); }} placeholder="05/2023" placeholderTextColor={colors.muted} keyboardType="numbers-and-punctuation" maxLength={7} />
-            <Text style={styles.help}>Quanto recebia por mês (R$). Se não souber, deixe vazio.</Text>
-            <TextInput testID="quiz-ad-value" style={styles.input} value={adValue} onChangeText={setAdValue} placeholder="0,00" placeholderTextColor={colors.muted} keyboardType="decimal-pad" />
             {adErr ? <Text style={styles.err} testID="quiz-ad-error">{adErr}</Text> : null}
-            <PrimaryButton testID="quiz-ad-send" title="Calcular os atrasados" onPress={sendAtrasados} icon={<MaterialCommunityIcons name="calculator" size={26} color={colors.onBrandPrimary} />} />
+            <PrimaryButton testID="quiz-ad-send" title="Continuar" onPress={sendAtrasados} />
             <Pressable testID="quiz-ad-unknown" accessibilityRole="button" style={styles.smallBtn} onPress={() => answer("nao_lembra")}><Text style={styles.smallText}>Não lembro quando terminou</Text></Pressable>
           </View>
         ) : step?.tipo === "foto" ? (

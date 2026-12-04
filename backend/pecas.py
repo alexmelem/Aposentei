@@ -85,7 +85,7 @@ def lacuna_txt(lacunas: list) -> str:
     return f"[A PREENCHER: fundamentação. A base curada ainda não cobre este ponto ({', '.join(lacunas) or 'sem tese'}).]"
 
 
-def prompt(tipo: str, fatos: str, teses: list | None = None, lacunas: list | None = None) -> str:
+def prompt(tipo: str, fatos: str, teses: list | None = None, lacunas: list | None = None, apoio: str = "") -> str:
     teses, lacunas = teses or [], lacunas or []
     secs = secoes_do_tipo(tipo, teses)
     direito = (_bc.bloco_teses(teses) if teses else
@@ -93,7 +93,7 @@ def prompt(tipo: str, fatos: str, teses: list | None = None, lacunas: list | Non
                f"\"{lacuna_txt(lacunas)}\" com origem \"lacuna\", sem citar nenhuma norma, lei, artigo ou ato.")
     extra = " A seção 'Valor da causa' é só o campo [A PREENCHER: valor da causa declarado pelo responsável técnico]." if "Valor da causa" in secs else ""
     return (f"Monte: {TIPOS[tipo]['nome']}. Use exatamente estas seções, nesta ordem: {', '.join(secs)}.{extra} "
-            f"Em 'pendencias', liste cada [A PREENCHER] e cada documento que ainda falta.\n\n{direito}\n\nFATOS DO CASO:\n{fatos}")
+            f"Em 'pendencias', liste cada [A PREENCHER] e cada documento que ainda falta.\n\n{direito}\n\n{apoio}\n\nFATOS DO CASO:\n{fatos}")
 
 
 def _par(p) -> tuple:
@@ -102,7 +102,7 @@ def _par(p) -> tuple:
     return str(p).strip()[:4000], ""
 
 
-def ler(raw: str, tipo: str, teses: list | None = None, lacunas: list | None = None) -> dict:
+def ler(raw: str, tipo: str, teses: list | None = None, lacunas: list | None = None, sementes: list | None = None, pontos: list | None = None) -> dict:
     """Lê a saída do modelo e aplica G4 (ordem) e G5 (origem por parágrafo). Parágrafo sem origem é retirado e vira pendência."""
     teses, lacunas = teses or [], lacunas or []
     m = re.search(r"\{.*\}", raw or "", re.S)
@@ -162,9 +162,17 @@ def ler(raw: str, tipo: str, teses: list | None = None, lacunas: list | None = N
     pend = unicas[:30]
     degradado = not teses
     nome = TIPOS[tipo]["nome"]
+    sus = {str(x.get("codigo")): str(x.get("ancora") or "")[:200] for x in d.get("pontos") or [] if isinstance(x, dict) and x.get("ancora")}
+    mapa = [{"codigo": p["codigo"], "ponto": p["ponto"], "camada": p.get("camada"), "documento": p.get("documento_de_instrucao"),
+             "estado": "sustentado" if sus.get(p["codigo"]) else "levantado", "ancora": sus.get(p["codigo"], "")} for p in pontos or []]
+    por_cod = {x["codigo"]: x for x in sementes or []}
+    cand = [{"codigo": c, "titulo": por_cod[c].get("titulo_semente"), "pergunta": por_cod[c].get("pergunta_que_responde"),
+             "documentos": por_cod[c].get("documentos_que_sustentam"), "nao_afirma": por_cod[c].get("o_que_nao_afirma"), "versao": por_cod[c].get("versao") or "1"}
+            for c in dict.fromkeys(str(x) for x in d.get("candidatas") or []) if c in por_cod][:6]
     return {"titulo": (f"Relatório de fatos e lacunas: {nome}" if degradado else str(d.get("titulo") or nome))[:200], "secoes": secoes,
             "pendencias": pend, "aviso": AVISO_GUIADO if tipo == "recurso_guiado" else AVISO, "degradado": degradado,
-            "lacunas": lacunas if degradado else [], "teses_usadas": [f"{t['codigo']} v{t.get('versao') or '1'}" for t in teses]}
+            "lacunas": lacunas if degradado else [], "teses_usadas": [f"{t['codigo']} v{t.get('versao') or '1'}" for t in teses],
+            "pontos": mapa, "candidatas": cand, "grau": "primeiro_grau" if tipo in ("recurso", "recurso_guiado") else None}
 
 
 def faixa(p: dict) -> str:
@@ -177,10 +185,10 @@ def faixa(p: dict) -> str:
     return " · ".join(partes)
 
 
-def carimbo(modelo: str, responsavel: str, quando: str, teses_usadas: list, lacunas: list, motor_id: str | None) -> dict:
+def carimbo(modelo: str, responsavel: str, quando: str, teses_usadas: list, lacunas: list, motor_id: str | None, grau: str | None = None) -> dict:
     """G7 / RG-01: versões do motor, da base e do modelo, data e responsável."""
     return {"motor": _bc.VERSAO_MOTOR_PECA, "motor_conferencia": motor_id, "base": _bc.VERSAO_BASE, "forma": _bc.VERSAO_MODELO_FORMA, "modelo": modelo,
-            "gerado_em": quando, "responsavel": responsavel, "curadoria": _bc.CURADORIA_PADRAO, "teses": teses_usadas, "lacunas": lacunas}
+            "gerado_em": quando, "responsavel": responsavel, "curadoria": _bc.CURADORIA_PADRAO, "teses": teses_usadas, "lacunas": lacunas, "grau": grau}
 
 
 def prompt_secao(tipo: str, fatos: str, secao: dict, orientacao: str) -> str:
@@ -201,8 +209,12 @@ def ler_secao(raw: str) -> dict:
     return {"paragrafos": pars, "pendencias": [str(x)[:300] for x in d.get("pendencias") or []][:20]}
 
 
+GRAU_TXT = {"primeiro_grau": "Grau: primeiro grau (recurso contra a decisão do INSS). O grau seguinte é nova contratação.",
+            "segundo_grau": "Grau: segundo grau (recurso contra a decisão que negou o primeiro recurso)."}
+
+
 def paragrafos(p: dict) -> list:
-    out = []
+    out = [GRAU_TXT[p["grau"]], ""] if p.get("grau") in GRAU_TXT else []
     for s in p["secoes"]:
         out.append(s["titulo"].upper())
         out.extend(s["paragrafos"])
@@ -211,10 +223,25 @@ def paragrafos(p: dict) -> list:
         out.append("PENDÊNCIAS ANTES DE USAR O DOCUMENTO")
         out.extend(f"• {x}" for x in p["pendencias"])
         out.append("")
+    if p.get("pontos"):
+        out.append("MAPA DOS PONTOS DE RECURSO")
+        out.extend(f"• {x['codigo']} {x['ponto']}: " + (f"sustentado ({x['ancora']})" if x["estado"] == "sustentado" else f"levantado, falta documento ({x.get('documento') or '-'})")
+                   for x in p["pontos"])
+        out.append("")
+    if p.get("candidatas"):
+        out.append("TESES CANDIDATAS")
+        for x in p["candidatas"]:
+            out.append(f"{_bc.ROTULO_SEMENTE}. {x['titulo']} (tese {x['codigo']}, versão {x['versao']}, do banco de sementes). O que esta tese não afirma: {x['nao_afirma']}.")
+            out.append(f"Pergunta que responde: {x['pergunta']} Documentos que sustentam: {x['documentos']}.")
+        out.append(_bc.NOTA_SEMENTE)
+        out.append("")
     out.append(p["aviso"])
+    if p.get("validada"):
+        v = p["validada"]
+        out.append(f"Validado em {v['em_txt']}, por {v['nome']}. Versão {p.get('versao')}. A edição acontece no arquivo baixado.")
     c = p.get("carimbo")
     if c:
         out.append(f"Carimbo: motor {c['motor']}; base {c['base']}; forma {c['forma']}; modelo {c['modelo']}; gerado em {c['gerado_em']}; "
                    f"responsável técnico: {c['responsavel']}; curadoria: {c['curadoria']}; teses: {', '.join(c['teses']) or 'nenhuma'}; "
-                   f"lacunas de base: {', '.join(c['lacunas']) or 'nenhuma'}.")
+                   f"lacunas de base: {', '.join(c['lacunas']) or 'nenhuma'}" + (f"; grau: {c['grau'].replace('_', ' ')}" if c.get("grau") else "") + ".")
     return out

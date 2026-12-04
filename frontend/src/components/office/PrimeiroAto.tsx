@@ -29,6 +29,7 @@ export function PrimeiroAto({ onCriado, reduzido, onCancelar, inicial }: { onCri
   const [nome, setNome] = useState("");
   const [cnpj, setCnpj] = useState("");
   const [busy, setBusy] = useState(false);
+  const [comCrc, setComCrc] = useState(false);  // CRC é declaratório e opcional
   const [erro, setErro] = useState<string | null>(null);
   const [convidado, setConvidado] = useState(false);
   const [codigo, setCodigo] = useState("");
@@ -72,9 +73,17 @@ export function PrimeiroAto({ onCriado, reduzido, onCancelar, inicial }: { onCri
           <Text style={s.lbl}>CNPJ (opcional)</Text>
           <TextInput testID="espaco-cnpj" value={cnpj} onChangeText={setCnpj} keyboardType="number-pad" placeholder="00.000.000/0000-00" placeholderTextColor={colors.muted} style={s.input} />
         </>)}
-        {cat === "contabil" ? (
-          podeBasico ? <RegistroForm tipoFixo="CRC" salvarTitulo="Salvar declaração e criar espaço" busy={busy} erro={erro} onSalvar={(r) => criar(r)} /> : <Text style={s.small}>Depois do nome, declare o registro profissional.</Text>
+        {cat === "contabil" && comCrc ? (
+          <>
+            {podeBasico ? <RegistroForm tipoFixo="CRC" salvarTitulo="Salvar declaração e criar espaço" busy={busy} erro={erro} onSalvar={(r) => criar(r)} /> : <Text style={s.small}>Depois do nome, declare o registro profissional.</Text>}
+            <Pressable testID="espaco-crc-agora-nao" onPress={() => setComCrc(false)} style={{ minHeight: 44, justifyContent: "center" }} accessibilityRole="button">
+              <Text style={[s.small, { color: colors.brandPrimary, fontWeight: "700" }]}>Agora não, criar sem CRC</Text>
+            </Pressable>
+          </>
         ) : (<>
+          {cat === "contabil" ? <Pressable testID="espaco-declarar-crc" onPress={() => setComCrc(true)} style={{ minHeight: 44, justifyContent: "center" }} accessibilityRole="button">
+            <Text style={[s.small, { color: colors.brandPrimary, fontWeight: "700" }]}>Declarar o CRC agora (opcional)</Text>
+          </Pressable> : null}
           {erro ? <Text style={[s.small, { color: colors.error }]} testID="espaco-erro">{erro}</Text> : null}
           <Pressable testID="espaco-criar" disabled={!podeBasico || busy} onPress={() => criar()} accessibilityRole="button" style={[s.btn, (!podeBasico || busy) && { opacity: 0.5 }]}>
             <Text style={s.btnT}>{busy ? "Criando..." : "Criar espaço"}</Text>

@@ -95,11 +95,7 @@ def servico_permitido(kind: str, slug: str, cnpj: str | None, registro_oab_estad
         return r
     if x["status_no_espaco"] == "bloqueado":
         return recusa(x.get("acao_quando_indisponivel") or "TR-01", espaco_correto=x["espaco_exigido"], oferta=f"Abrir {NOME_ESPACO[x['espaco_exigido']]}")
-    if x["exige_registro"] == "sim":
-        if registro_oab_estado == "em_contestacao":
-            return recusa("TR-05")
-        if registro_oab_estado != "declarado":
-            return recusa("TR-04", acao="Declarar registro")
+    # Registro na Ordem ou no conselho é declaratório e opcional: nunca trava serviço (decisão do responsável pelo produto, dez/2026)
     return {"pode": True, "nome": x["nome"], "papel_minimo": x["papel_minimo"]}
 
 
