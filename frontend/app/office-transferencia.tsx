@@ -5,9 +5,10 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { PecaEditor } from "@/src/components/pecas/PecaEditor";
+import { SoProfissional } from "@/src/components/office/SoProfissional";
 
 /** Escritório de advocacia: abre o caso do cliente pelo código de 6 dígitos e vê só o que o titular marcou. */
-export default function OfficeTransferencia() {
+function OfficeTransferencia() {
   const [cod, setCod] = useState("");
   const [lista, setLista] = useState<any[] | null>(null);
   const [aberto, setAberto] = useState<any>(null);
@@ -104,3 +105,7 @@ const s = StyleSheet.create({
   link: { minHeight: 44, justifyContent: "center" },
   linkT: { fontSize: fontSize.base, fontWeight: "600", color: colors.brandPrimary, textDecorationLine: "underline" },
 });
+
+export default function Tela() {
+  return <SoProfissional kinds={["escritorio"]}><OfficeTransferencia /></SoProfissional>;
+}

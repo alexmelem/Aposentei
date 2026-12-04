@@ -13,7 +13,7 @@ export function PecaEditor({ peca, transfId, onDone, cliente, testID = "editor" 
   const sugerir = async (i: number) => {
     setSug(i); setMsg(null);
     try { const r = await api<any>(`/pecas/${peca.peca_id}/sugerir`, { method: "POST", body: JSON.stringify({ indice: i, texto: secs[i].paragrafos[0], orientacao: ori[i] || "" }) }); set(i, r.paragrafos.join("\n\n")); }
-    catch { setMsg({ ok: false, t: "A IA não respondeu agora. Tente de novo." }); } finally { setSug(null); }
+    catch (e: any) { setMsg({ ok: false, t: String(e?.message || "").includes("G6") ? "A sugestão tinha promessa, julgado ou norma fora da base e foi descartada. Peça de novo." : "A IA não respondeu agora. Tente de novo." }); } finally { setSug(null); }
   };
   const [secs, setSecs] = useState<Sec[]>(peca.secoes.map((x: Sec) => ({ titulo: x.titulo, paragrafos: [x.paragrafos.join("\n\n")] })));
   const [pend, setPend] = useState<string>((peca.pendencias || []).join("\n"));
@@ -27,7 +27,11 @@ export function PecaEditor({ peca, transfId, onDone, cliente, testID = "editor" 
       if (cliente) { await api(`/pecas/${peca.peca_id}/editar`, { method: "POST", body: JSON.stringify(body) }); onDone("Sua versão foi salva."); return; }
       const r = await api<any>(`/office/pecas/${peca.peca_id}/revisar`, { method: "POST", body: JSON.stringify(body) });
       onDone(r.enviada_ao_cliente ? "Versão final enviada ao cliente." : "Nova versão gravada no caso.");
-    } catch { setMsg({ ok: false, t: "Não foi possível gravar a revisão." }); } finally { setBusy(false); }
+    } catch (e: any) {
+      const m = String(e?.message || "");
+      const tr = m.includes("G6") ? (JSON.parse(m).trechos || []).map((x: any) => `${x.motivo}: “${x.trecho}”`).join("; ") : "";
+      setMsg({ ok: false, t: tr ? `Retire antes de salvar (${tr}).` : "Não foi possível gravar a revisão." });
+    } finally { setBusy(false); }
   };
   return (
     <View style={s.card} testID={testID}>

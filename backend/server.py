@@ -5565,7 +5565,7 @@ def _declaration_texts(u: dict, benefit_key: str) -> list:
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
-def _render_docx(title: str, paragraphs: list) -> bytes:
+def _render_docx(title: str, paragraphs: list, faixa: str = "") -> bytes:
     """Documento Word (.docx) editável — usado nas petições, para o advogado completar e ajustar."""
     from io import BytesIO
     from docx import Document as _Docx
@@ -5585,12 +5585,17 @@ def _render_docx(title: str, paragraphs: list) -> bytes:
         para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
         para.paragraph_format.line_spacing = 1.5
         para.paragraph_format.space_after = Pt(6)
+    if faixa:  # rodapé de todas as páginas, inclusive a primeira
+        fp = d.sections[0].footer.paragraphs[0]
+        fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        fr = fp.add_run(faixa)
+        fr.font.size = Pt(9)
     buf = BytesIO()
     d.save(buf)
     return buf.getvalue()
 
 
-def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None) -> bytes:
+def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None, faixa: str = "") -> bytes:
     from io import BytesIO
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
@@ -5622,7 +5627,13 @@ def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None) -> byt
         story += [Spacer(1, 16), t]
     def _foot(cv, _d):
         cv.saveState(); cv.setFont("Helvetica", 7.5); cv.setFillGray(0.35)
-        cv.drawCentredString(A4[0] / 2, 30, "Estimativas matemáticas geradas por software (Aposentei!). Não são parecer jurídico e não substituem advogado.")
+        if faixa:  # faixa de modelo: 9 pontos, cor de apoio, régua de um ponto acima; não se desliga
+            cv.setStrokeGray(0.6); cv.setLineWidth(1); cv.line(56, 44, A4[0] - 56, 44)
+            cv.setFont("Helvetica-Bold" if "NÃO PROTOCOLAR" in faixa else "Helvetica", 9)
+            for i, ln in enumerate(_textwrap.wrap(faixa, 110)[:3]):
+                cv.drawCentredString(A4[0] / 2, 32 - i * 11, ln)
+        else:
+            cv.drawCentredString(A4[0] / 2, 30, "Estimativas matemáticas geradas por software (Aposentei!). Não são parecer jurídico e não substituem advogado.")
         cv.restoreState()
     doc.build(story, onFirstPage=_foot, onLaterPages=_foot)
     return buf.getvalue()
@@ -12526,12 +12537,14 @@ async def office_invite(body: OfficeInviteIn, ctx=Depends(office_ctx)):
 
 
 @api.post("/offices/invites/{token}/accept")
-async def office_invite_accept(token: str, user=Depends(get_user)):
+async def office_invite_accept(token: str, req: Request, user=Depends(get_user)):
     inv = await db.office_members.find_one({"invite_token": token, "status": "convidado"}, {"_id": 0})
     if not inv or inv["email"] != (user.get("email") or "").lower() or (now_utc() - _aware(inv["created_at"])).days >= 7:  # convite vale 7 dias
         raise HTTPException(status_code=404, detail="convite_invalido")
     await db.office_members.update_one({"invite_token": token, "status": "convidado"},
                                        {"$set": {"user_id": user["user_id"], "status": "ativo", "accepted_at": now_utc()}, "$unset": {"invite_token": ""}})
+    await db.users.update_one({"user_id": user["user_id"], "perfil_inicial": None}, {"$set": {"perfil_inicial": "membro", "perfil_inicial_em": now_utc()}})  # convidado não escolhe perfil
+    await _gravar_espaco_ativo(req, user, inv["office_id"])
     return {"office_id": inv["office_id"], "role": inv["role"]}
 
 
@@ -12730,7 +12743,7 @@ async def convite_ver(token: str):
 
 
 @api.post("/convites/{token}/aceitar")
-async def convite_aceitar(token: str, user=Depends(get_user)):
+async def convite_aceitar(token: str, req: Request, user=Depends(get_user)):
     inv = await db.office_members.find_one({"invite_token": token, "status": "convidado"}, {"_id": 0})
     if not inv or (now_utc() - _aware(inv["created_at"])).days >= 7:
         raise HTTPException(status_code=410, detail={"codigo": "TR-06", "texto": _esp.RECUSAS["TR-06"]})
@@ -12738,6 +12751,8 @@ async def convite_aceitar(token: str, user=Depends(get_user)):
         raise HTTPException(status_code=403, detail={"codigo": "TR-07", "texto": _esp.RECUSAS["TR-07"]})
     await db.office_members.update_one({"invite_token": token, "status": "convidado"},
                                        {"$set": {"user_id": user["user_id"], "status": "ativo", "accepted_at": now_utc()}, "$unset": {"invite_token": ""}})
+    await db.users.update_one({"user_id": user["user_id"], "perfil_inicial": None}, {"$set": {"perfil_inicial": "membro", "perfil_inicial_em": now_utc()}})  # convidado não escolhe perfil
+    await _gravar_espaco_ativo(req, user, inv["office_id"])
     return {"office_id": inv["office_id"], "role": inv["role"]}
 
 
@@ -14919,6 +14934,17 @@ async def admin_motor_dispensar(motor_id: str, body: DispensaIn, admin=Depends(r
 
 # ---------------------------------------------------------------- Peças guiadas por IA (recurso, peça judicial, pedido de revisão)
 import pecas as _pc  # noqa: E402
+import textwrap as _textwrap  # noqa: E402
+import base_curada as _bc  # noqa: E402
+for _n in ("SYSTEM_PROMPT", "PETITION_SYSTEM", "LEGAL_PETITION_SYSTEM", "LAUDO_AI_SYSTEM", "SUPPORT_PROMPT", "CONFERENCE_PROMPT", "LEITURA_SYSTEM", "QUIZ_PROMPT"):
+    if _n in globals() and _bc.REGRAS_IA not in globals()[_n]:
+        globals()[_n] += _bc.REGRAS_IA  # todas as IAs seguem as regras da base curada
+
+try:
+    _BASE = _bc.carregar()
+except Exception as _e:  # sem planilha, toda peça sai no modo degradado (nada é inventado)
+    logger.warning("base curada indisponivel: %s", _e)
+    _BASE = {"atos": [], "teses": [], "prazos": [], "servico_tese": [], "versao": _bc.VERSAO_BASE}
 
 
 class PecaIn(BaseModel):
@@ -14952,14 +14978,46 @@ async def _peca_unica(q: dict, especie: Optional[str]):
         raise HTTPException(status_code=409, detail="peca_ja_gerada")
 
 
-async def _peca_gerar(tipo: str, fatos: str) -> dict:
+class PecaBloqueada(Exception):
+    def __init__(self, detail: dict):
+        self.detail = detail
+
+
+async def _peca_documentos(user_id: str, tipo: str):
+    """G2: documento obrigatório pendente bloqueia antes de gerar (e nada é cobrado de novo)."""
+    tem = set(await db.documents.distinct("kind", {"user_id": user_id, "deleted_at": None}))
+    faltam = [KIND_LABEL.get(k, k) for k in _pc.DOCS_OBRIGATORIOS.get(tipo, []) if k not in tem]
+    if faltam:
+        raise HTTPException(status_code=422, detail={"codigo": "G2", "faltam": faltam, "texto": "Envie antes: " + ", ".join(faltam)})
+
+
+async def _peca_gerar(tipo: str, fatos: str, slug: str, quem: dict, responsavel: str, motor_id: Optional[str]) -> dict:
+    """G3 a G7: tese só da base, esqueleto fixo, origem por parágrafo, varredura bloqueante e carimbo."""
+    teses, lacunas = _bc.teses_da_familia(_BASE, tipo)
+    if not teses:
+        await db.lacunas_curadoria.insert_one({"servico": slug, "tipo": tipo, "teses": lacunas, "at": now_utc(), **quem})  # RIA-22
+        if _bc.MODO == "producao":
+            raise PecaBloqueada({"codigo": "G3", "texto": "A base curada ainda não cobre este documento. Nada foi cobrado.", "lacunas": lacunas})
     sysm = _pc.SYSTEM_GUIADO if tipo == "recurso_guiado" else _pc.SYSTEM
-    raw = await _llm_send(sysm, _pc.prompt(tipo, fatos), doc=True)
-    try:
-        return _pc.ler(raw, tipo)
-    except ValueError:
-        raw = await _llm_send(sysm, _pc.prompt(tipo, fatos) + "\n\nResponda apenas o JSON pedido.", doc=True)
-        return _pc.ler(raw, tipo)
+    base_prompt = _pc.prompt(tipo, fatos, teses, lacunas)
+    citaveis = _bc.atos_citaveis(_BASE)
+    ach = []
+    for tentativa in range(3):
+        extra = "" if not tentativa else ("\n\nResponda apenas o JSON pedido." if not ach else
+                                         "\n\nA versão anterior foi bloqueada nestes trechos; reescreva sem eles: " + "; ".join(f"{a['motivo']}: {a['trecho']}" for a in ach))
+        try:
+            corpo = _pc.ler(await _llm_send(sysm, base_prompt + extra, doc=True), tipo, teses, lacunas)
+        except ValueError:
+            ach = []
+            continue
+        ach = _bc.varrer("\n".join(p for x in corpo["secoes"] for p in x["paragrafos"]), citaveis)
+        if not ach:
+            corpo["carimbo"] = _pc.carimbo("|".join(f"{a}:{b}" for a, b in [("anthropic", "claude-sonnet-5-5"), ("openai", "gpt-5.2")]), responsavel,
+                                           now_utc().isoformat(), corpo["teses_usadas"], corpo["lacunas"], motor_id)
+            return corpo
+    if ach:
+        raise PecaBloqueada({"codigo": "G6", "texto": "A IA escreveu trechos proibidos e o documento não foi entregue. Tente de novo.", "trechos": ach})
+    raise ValueError("resposta_invalida")
 
 
 class SecaoIn(BaseModel):
@@ -14992,10 +15050,13 @@ async def peca_sugerir(peca_id: str, body: SugerirIn, user=Depends(get_user)):
     sec = {"titulo": p["secoes"][body.indice]["titulo"], "paragrafos": [body.texto] if body.texto.strip() else p["secoes"][body.indice]["paragrafos"]}
     sysm = _pc.SYSTEM_GUIADO if p["tipo"] == "recurso_guiado" else _pc.SYSTEM
     try:
-        r = _pc.ler(await _llm_send(sysm, _pc.prompt_secao(p["tipo"], p.get("fatos") or "", sec, body.orientacao), doc=True), p["tipo"])
+        r = _pc.ler_secao(await _llm_send(sysm, _pc.prompt_secao(p["tipo"], p.get("fatos") or "", sec, body.orientacao), doc=True))
     except Exception:
         raise HTTPException(status_code=502, detail="ia_indisponivel")
-    return {"titulo": sec["titulo"], "paragrafos": r["secoes"][0]["paragrafos"], "pendencias": r["pendencias"]}
+    ach = _bc.varrer("\n".join(r["paragrafos"]), _bc.atos_citaveis(_BASE))
+    if ach:  # G6 vale também para a sugestão de uma seção
+        raise HTTPException(status_code=422, detail={"codigo": "G6", "texto": "A sugestão tinha trechos proibidos e foi descartada. Peça de novo.", "trechos": ach})
+    return {"titulo": sec["titulo"], "paragrafos": r["paragrafos"], "pendencias": r["pendencias"]}
 
 
 @api.post("/pecas/{peca_id}/editar")
@@ -15004,8 +15065,11 @@ async def peca_editar(peca_id: str, body: RevisarIn, user=Depends(get_user)):
     p = await db.pecas.find_one({"peca_id": peca_id, "user_id": user["user_id"], "office_id": None}, {"_id": 0})
     if not p:
         raise HTTPException(status_code=404, detail="not_found")
+    ach = _bc.varrer("\n".join(y for x in body.secoes for y in x.paragrafos), _bc.atos_citaveis(_BASE))
+    if ach:  # G6 também no texto do titular: o documento não sai com promessa, julgado ou norma fora da base
+        raise HTTPException(status_code=422, detail={"codigo": "G6", "texto": "Retire os trechos apontados antes de salvar.", "trechos": ach})
     n = await db.pecas.count_documents({"user_id": user["user_id"], "office_id": None, "slug": p["slug"]}) + 1
-    novo = {**{k: p[k] for k in ("user_id", "office_id", "slug", "tipo", "motor_id", "titulo", "aviso", "fatos", "especie", "especie_chave") if k in p},
+    novo = {**{k: p[k] for k in ("user_id", "office_id", "slug", "tipo", "motor_id", "titulo", "aviso", "fatos", "especie", "especie_chave", "degradado", "lacunas", "teses_usadas", "carimbo") if k in p},
             "secoes": [{"titulo": x.titulo.strip(), "paragrafos": [y.strip()[:4000] for y in x.paragrafos if y.strip()]} for x in body.secoes],
             "pendencias": [x.strip()[:300] for x in body.pendencias if x.strip()], "editado_pelo_titular": True, "base_peca_id": peca_id,
             "peca_id": f"pc_{uuid.uuid4().hex[:10]}", "versao": n, "created_at": now_utc()}
@@ -15023,18 +15087,23 @@ async def peca_cliente(body: PecaIn, user=Depends(get_user)):
     tipo = _pc.SLUG_TIPO.get(body.slug)
     if not tipo:
         raise HTTPException(status_code=422, detail="servico_sem_peca")
+    if tipo in ("peca_judicial", "peticao_revisao"):
+        raise HTTPException(status_code=403, detail={"codigo": "TR-04", "texto": _esp.RECUSAS["TR-04"]})  # G1: peça judicial é ato privativo, antes da cobrança
     isento = "admin" in (user.get("role"), user.get("real_role"))
     if not isento and not await db.servico_pedidos.find_one({"user_id": user["user_id"], "slug": body.slug, "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}):
         raise HTTPException(status_code=402, detail="servico_nao_pago")
     if await db.pecas.count_documents({"user_id": user["user_id"], "created_at": {"$gt": now_utc() - timedelta(hours=24)}}) >= 10:
         raise HTTPException(status_code=429, detail="limite_pecas_dia")
+    await _peca_documentos(user["user_id"], tipo)
     fatos, motor_id, esp_lida = await _peca_fatos(user["user_id"], body.relato)
     especie = body.especie or esp_lida
     await _peca_unica({"user_id": user["user_id"], "office_id": None, "tipo": tipo}, especie)
     if body.especie:
         fatos += f"\nEspécie de benefício desta peça (informada): {body.especie}"
     try:
-        corpo = await _peca_gerar(tipo, fatos)
+        corpo = await _peca_gerar(tipo, fatos, body.slug, {"user_id": user["user_id"]}, "o próprio titular", motor_id)
+    except PecaBloqueada as b:
+        raise HTTPException(status_code=422, detail=b.detail)
     except Exception as e:
         logger.warning("peca falhou: %s", e)
         raise HTTPException(status_code=502, detail="ia_indisponivel")
@@ -15043,8 +15112,19 @@ async def peca_cliente(body: PecaIn, user=Depends(get_user)):
          "motor_id": motor_id, "fatos": fatos, **corpo, "especie": especie, "especie_chave": _especie_chave(especie), "base_peca_id": None, "created_at": now_utc()}
     await db.pecas.insert_one(dict(p))  # só inserção: cada geração é uma versão nova
     with suppress(Exception):
-        asyncio.create_task(_drive_save(user, f"{corpo['titulo']} - v{n}.docx", _render_docx(corpo["titulo"], _pc.paragrafos(corpo)), DOCX_MIME, DRIVE_SUBPASTAS[3]))
+        asyncio.create_task(_drive_save(user, f"{corpo['titulo']} - v{n}.docx", _render_docx(corpo["titulo"], _pc.paragrafos(corpo), _pc.faixa({**corpo, "tipo": tipo})), DOCX_MIME, DRIVE_SUBPASTAS[3]))
     return _peca_out(p)
+
+
+@api.get("/admin/base-curada")
+async def admin_base_curada(admin=Depends(require_admin)):
+    """Curadoria: o que a base cobre, o que está pendente e a fila de lacunas pedidas pelos clientes (RIA-22)."""
+    atos = {a["codigo"]: a for a in _BASE["atos"]}
+    lac = await db.lacunas_curadoria.aggregate([{"$unwind": "$teses"}, {"$group": {"_id": {"tese": "$teses", "servico": "$servico"}, "n": {"$sum": 1}}},
+                                                {"$sort": {"n": -1}}, {"$limit": 50}]).to_list(50)
+    return {"versao": _BASE["versao"], "modo": _bc.MODO, "atos": len(_BASE["atos"]), "atos_publicados": len(_bc.atos_citaveis(_BASE)),
+            "teses": len(_BASE["teses"]), "teses_enunciadas": sum(1 for t in _BASE["teses"] if _bc.tese_enunciada(t, atos)),
+            "lacunas": [{"tese": x["_id"]["tese"], "servico": x["_id"]["servico"], "pedidos": x["n"]} for x in lac]}
 
 
 @api.get("/pecas")
@@ -15055,8 +15135,8 @@ async def pecas_minhas(user=Depends(get_user)):
 
 def _peca_arquivo(p: dict, formato: str) -> Response:
     if formato == "docx":
-        return Response(content=_render_docx(p["titulo"], _pc.paragrafos(p)), media_type=DOCX_MIME, headers={"Content-Disposition": f'attachment; filename="{p["peca_id"]}.docx"'})
-    return Response(content=_render_pdf(p["titulo"], _pc.paragrafos(p)), media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{p["peca_id"]}.pdf"'})
+        return Response(content=_render_docx(p["titulo"], _pc.paragrafos(p), _pc.faixa(p)), media_type=DOCX_MIME, headers={"Content-Disposition": f'attachment; filename="{p["peca_id"]}.docx"'})
+    return Response(content=_render_pdf(p["titulo"], _pc.paragrafos(p), faixa=_pc.faixa(p)), media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{p["peca_id"]}.pdf"'})
 
 
 @api.get("/pecas/{peca_id}/arquivo")
@@ -15075,6 +15155,8 @@ async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
     if not tipo:
         raise HTTPException(status_code=422, detail="servico_sem_peca")
     await _case_of(case_id, ctx)
+    if tipo in ("peca_judicial", "peticao_revisao") and not ctx.get("isento") and await _registro_estado(ctx["user_id"], "OAB") != "declarado":
+        raise HTTPException(status_code=403, detail={"codigo": "TR-04", "texto": _esp.RECUSAS["TR-04"]})  # G1, antes de qualquer geração
     if not ctx.get("isento") and not await db.consumos.find_one({"office_id": ctx["office_id"], "servico": body.slug, "status": "debitado", "at": {"$gt": now_utc() - timedelta(hours=24)}}, {"_id": 1}):
         raise HTTPException(status_code=402, detail="servico_nao_consumido")
     if await db.pecas.count_documents({"office_id": ctx["office_id"], "created_at": {"$gt": now_utc() - timedelta(hours=24)}}) >= 30:
@@ -15083,6 +15165,7 @@ async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
         t = await _tr_vinculada(body.transf_id, ctx)
         if "relatorio" not in t["itens"]:
             raise HTTPException(status_code=403, detail="fora_do_escopo")
+        await _peca_documentos(t["user_id"], tipo)
         fatos, motor_id, esp_lida = await _peca_fatos(t["user_id"], body.relato)
     else:
         if len(body.relato.strip()) < 40:
@@ -15093,7 +15176,9 @@ async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
     if body.especie:
         fatos += f"\nEspécie de benefício desta peça (informada): {body.especie}"
     try:
-        corpo = await _peca_gerar(tipo, fatos)
+        corpo = await _peca_gerar(tipo, fatos, body.slug, {"office_id": ctx["office_id"], "user_id": ctx["user_id"]}, ctx["office"]["name"], motor_id)
+    except PecaBloqueada as b:
+        raise HTTPException(status_code=422, detail=b.detail)
     except Exception as e:
         logger.warning("peca escritorio falhou: %s", e)
         raise HTTPException(status_code=502, detail="ia_indisponivel")
@@ -15121,7 +15206,10 @@ async def peca_revisar(peca_id: str, body: RevisarIn, ctx=Depends(office_ctx)):
         raise HTTPException(status_code=404, detail="not_found")
     secoes = [{"titulo": x.titulo.strip(), "paragrafos": [y.strip()[:4000] for y in x.paragrafos if y.strip()]} for x in body.secoes]
     pend = [x.strip()[:300] for x in body.pendencias if x.strip()]
-    corpo = {"titulo": p["titulo"], "secoes": secoes, "pendencias": pend, "aviso": "Versão revisada pelo advogado." if not pend else _pc.AVISO,
+    ach = _bc.varrer("\n".join(y for x in secoes for y in x["paragrafos"]), _bc.atos_citaveis(_BASE))
+    if ach:  # G6 também na revisão do advogado
+        raise HTTPException(status_code=422, detail={"codigo": "G6", "texto": "Retire os trechos apontados antes de salvar.", "trechos": ach})
+    corpo = {**{k: p[k] for k in ("degradado", "lacunas", "teses_usadas", "carimbo") if k in p}, "titulo": p["titulo"], "secoes": secoes, "pendencias": pend, "aviso": "Versão revisada pelo advogado." if not pend else _pc.AVISO,
              "revisado_por": ctx["office"]["name"], "revisado_em": now_utc(), "base_peca_id": peca_id}
     out = None
     if p.get("office_id"):
@@ -16068,6 +16156,8 @@ async def startup():
     await db.estornos.create_index("ativo_key", unique=True, sparse=True)
     # contas que já existiam antes da escolha do primeiro acesso não são desviadas para ela
     await db.users.update_many({"perfil_inicial": None, "created_at": {"$lt": datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc)}}, {"$set": {"perfil_inicial": "anterior"}})
+    membros = await db.office_members.distinct("user_id", {"status": "ativo", "role": {"$ne": "proprietario"}, "user_id": {"$ne": None}})
+    await db.users.update_many({"user_id": {"$in": membros}, "perfil_inicial": None}, {"$set": {"perfil_inicial": "membro"}})
     with suppress(Exception):
         await db.prazos.create_index([("user_id", 1), ("tipo", 1)], unique=True)
     asyncio.create_task(_norm_seed())

@@ -5,7 +5,8 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { PecaEditor } from "@/src/components/pecas/PecaEditor";
 
-export const PECA_SLUGS = ["recurso-negativa", "recurso-indeferimento", "peca-judicial-recurso", "acao-justica", "peticao-revisao", "analise-revisao", "revisao-beneficio"];
+export const PECA_SLUGS = ["recurso-negativa", "recurso-indeferimento", "peca-judicial-recurso", "acao-justica", "peticao-revisao", "analise-revisao", "revisao-beneficio",
+  "tese-defensiva-auto", "guia-defesa-administrativa", "guia-orientacao-defesa"];
 const ERROS: Record<string, string> = {
   servico_nao_pago: "Este serviço ainda não foi pago.", servico_nao_consumido: "Use o crédito do serviço antes de montar a peça.",
   relato_curto: "Conte os fatos do caso (pelo menos 2 frases) ou escolha um caso compartilhado pelo cliente.", limite_pecas_dia: "Limite diário de minutas atingido. Tente amanhã.",
@@ -16,6 +17,14 @@ const ERROS: Record<string, string> = {
 type Props = { slug: string; gerar: string; listar: string; arquivo: (id: string) => string; extra?: Record<string, any>; pedeRelato?: boolean; revisar?: boolean; guiada?: boolean; testID?: string };
 
 /** Peça guiada por IA: monta a minuta com os documentos e a conferência do caso; o que falta vira pendência. */
+function msgErro(m: string) {
+  if (m.includes("G2")) { const f = m.match(/"texto":\s*"([^"]+)"/); return f ? f[1] : "Envie os documentos obrigatórios antes de gerar."; }
+  if (m.includes("G6")) return "A IA escreveu trechos proibidos (promessa, julgado ou norma fora da base) e o documento não foi entregue. Tente de novo.";
+  if (m.includes("G3")) return "A base curada ainda não cobre este documento. Nada foi cobrado.";
+  if (m.includes("TR-04")) return "Peça judicial é ato privativo de advogado. Declare seu registro na Ordem para continuar.";
+  return ERROS[m] || "Não foi possível montar a minuta agora.";
+}
+
 export function PecaGuiada({ slug, gerar, listar, arquivo, extra, pedeRelato, revisar, guiada, testID = "peca" }: Props) {
   const [editando, setEditando] = useState(false);
   const [especie, setEspecie] = useState("");
@@ -26,13 +35,14 @@ export function PecaGuiada({ slug, gerar, listar, arquivo, extra, pedeRelato, re
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [pecas, setPecas] = useState<any[]>([]);
+  const [aviso, setAviso] = useState(false);  // "Antes de gerar": aviso de escopo obrigatório antes do botão
   const load = useCallback(() => { api<any[]>(listar).then((r) => setPecas(r.filter((p) => p.slug === slug))).catch(() => setPecas([])); }, [listar, slug]);
   useEffect(load, [load]);
   const montar = async () => {
     setBusy(true); setErr(null);
     try { await api(gerar, { method: "POST", body: JSON.stringify({ slug, relato, ...(extra || {}), ...(outra && especie.trim() ? { especie: especie.trim() } : {}) }) }); setOutra(false); setEspecie(""); load(); }
-    catch (e: any) { setErr(ERROS[String(e?.message)] || "Não foi possível montar a minuta agora."); }
-    finally { setBusy(false); }
+    catch (e: any) { setErr(msgErro(String(e?.message || ""))); }
+    finally { setBusy(false); setAviso(false); }
   };
   const abrir = async (id: string, f: string) => Linking.openURL(`${API_URL}/api${arquivo(id)}?formato=${f}&token=${encodeURIComponent((await getToken()) || "")}`);
   const especies = Array.from(new Set(pecas.map((x) => x.especie_chave || "nao_informada")));
@@ -52,9 +62,20 @@ export function PecaGuiada({ slug, gerar, listar, arquivo, extra, pedeRelato, re
       ) : (<>
         {p ? <Pressable onPress={() => { setOutra(false); setEspecie(""); }} style={{ minHeight: 44, justifyContent: "center" }} testID={`${testID}-cancelar-outra`}><Text style={[s.small, { color: colors.brandPrimary, fontWeight: "700" }]}>Cancelar</Text></Pressable> : null}
         {p ? <TextInput testID={`${testID}-especie`} value={especie} onChangeText={setEspecie} placeholder="Nova espécie (ex.: aposentadoria por idade)" placeholderTextColor={colors.muted} style={[s.input, { minHeight: 52 }]} /> : null}
-        <Pressable testID={`${testID}-montar`} disabled={busy || (!!p && !especie.trim())} onPress={montar} style={[s.btn, (busy || (!!p && !especie.trim())) && { opacity: 0.6 }]} accessibilityRole="button">
-          {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{p ? "Montar peça para esta espécie" : "Montar minuta"}</Text>}
-        </Pressable>
+        {aviso ? (
+          <View style={s.aviso} testID={`${testID}-antes`}>
+            <Text style={s.t}>Antes de gerar</Text>
+            <Text style={s.small}>O documento é montado a partir dos documentos que você enviou. Ele mostra o que foi comprovado, com página e trecho, e o que ficou pendente.</Text>
+            <Text style={s.small}>Este documento não é parecer jurídico e não substitui a análise de advogado.</Text>
+            {guiada ? null : <Text style={s.small}>O valor da causa e a estratégia processual são definidos pelo responsável técnico.</Text>}
+            <Pressable testID={`${testID}-gerar-ok`} disabled={busy} onPress={montar} style={[s.btn, busy && { opacity: 0.6 }]} accessibilityRole="button">
+              {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>Entendi, gerar documento</Text>}
+            </Pressable>
+            <Pressable testID={`${testID}-gerar-voltar`} disabled={busy} onPress={() => setAviso(false)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Voltar</Text></Pressable>
+          </View>
+        ) : <Pressable testID={`${testID}-montar`} disabled={busy || (!!p && !especie.trim())} onPress={() => setAviso(true)} style={[s.btn, (busy || (!!p && !especie.trim())) && { opacity: 0.6 }]} accessibilityRole="button">
+          <Text style={s.btnT}>{p ? "Montar peça para esta espécie" : "Montar minuta"}</Text>
+        </Pressable>}
       </>)}
       {busy ? <Text style={s.small}>Montando a minuta. Leva até 1 minuto.</Text> : null}
       {err ? <Text style={[s.small, { color: colors.error }]} testID={`${testID}-erro`}>{err}</Text> : null}
@@ -68,6 +89,7 @@ export function PecaGuiada({ slug, gerar, listar, arquivo, extra, pedeRelato, re
       {p ? (
         <View style={s.prev} testID={`${testID}-resultado`}>
           <Text style={s.t}>{p.titulo} · versão {p.versao}</Text>
+          {p.degradado ? <Text style={[s.sec, { color: colors.error }]} testID={`${testID}-degradado`}>SEM FUNDAMENTAÇÃO. NÃO PROTOCOLAR. A base de teses ainda não cobre este documento: a parte do direito fica em branco.</Text> : null}
           {p.revisado_por ? <Text style={[s.sec, { color: colors.success }]} testID={`${testID}-final`}>{p.final ? "Versão final" : "Revisada"} por {p.revisado_por}</Text> : null}
           {p.secoes.slice(0, 3).map((x: any) => (
             <View key={x.titulo}><Text style={s.sec}>{x.titulo}</Text><Text style={s.small} numberOfLines={4}>{x.paragrafos.join(" ")}</Text></View>
@@ -81,6 +103,7 @@ export function PecaGuiada({ slug, gerar, listar, arquivo, extra, pedeRelato, re
             <Pressable testID={`${testID}-docx`} onPress={() => abrir(p.peca_id, "docx")} style={s.btnO}><Text style={s.btnOT}>Baixar Word</Text></Pressable>
           </View>
           <Text style={s.small}>{p.aviso}</Text>
+          {guiada || p.tipo === "defesa_auto" ? <Text style={[s.small, s.faixa]} testID={`${testID}-faixa`}>Documento de apoio elaborado a partir dos documentos enviados. Não é parecer jurídico e não substitui a análise de advogado.</Text> : null}
           {revisar || guiada ? <Pressable testID={`${testID}-editar`} onPress={() => setEditando(!editando)} style={s.btnO}><Text style={s.btnOT}>{editando ? "Fechar edição" : guiada ? "Editar com sugestões da IA" : "Editar e revisar"}</Text></Pressable> : null}
         </View>
       ) : null}
@@ -97,6 +120,8 @@ const s = StyleSheet.create({
   sec: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface, marginTop: spacing.xs },
   small: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 20 },
   input: { minHeight: 96, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, padding: spacing.sm, fontSize: fontSize.base, color: colors.onSurface, textAlignVertical: "top" },
+  faixa: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.xs, fontSize: 14 },
+  aviso: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   btn: { minHeight: 56, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   btnT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onBrandPrimary },
   chip: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, justifyContent: "center" },

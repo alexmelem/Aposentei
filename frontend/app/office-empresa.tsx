@@ -6,9 +6,10 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { CaseSaveBar } from "@/src/components/office/CaseSaveBar";
+import { SoProfissional } from "@/src/components/office/SoProfissional";
 
 /** Etapa 16: guia de orientação da empresa (uma pergunta por tela, com "não sei") e entrega com aviso antes do download. */
-export default function OfficeEmpresa() {
+function OfficeEmpresa() {
   const insets = useSafeAreaInsets();
   const { office } = useLocalSearchParams<{ office: string }>();
   const h = { headers: { "X-Office-Id": String(office || "") } };
@@ -100,3 +101,7 @@ const s = StyleSheet.create({
   outlineT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary },
   link: { minHeight: 44, alignItems: "center", justifyContent: "center" },
 });
+
+export default function Tela() {
+  return <SoProfissional><OfficeEmpresa /></SoProfissional>;
+}

@@ -1,35 +1,52 @@
-"""Peças guiadas por IA: recurso administrativo, peça judicial e pedido de revisão, montados a partir dos documentos
-e da conferência do caso (Motor). A IA só redige com os fatos entregues; o que falta vira [A PREENCHER] e pendência."""
+"""Peças e defesas por IA (Orientação Peças e Defesas v1): fato, tese e forma separados. O fato vem do Motor com página e trecho,
+a tese só da base curada (base_curada.py) e a forma do esqueleto fixo de cada família. Sem tese na base, a saída é o
+'Relatório de fatos e lacunas' (modo degradado, RIA-19), com o direito em branco e a faixa SEM FUNDAMENTAÇÃO."""
 import json
 import re
 
+import base_curada as _bc
+
+DIREITO = ("do direito", "do mérito", "das preliminares", "da tutela de urgência")
 TIPOS = {
-    "recurso": {"nome": "Recurso ordinário à Junta de Recursos do CRPS",
-                "secoes": ["Endereçamento e qualificação", "Síntese do pedido negado", "Dos fatos", "Do direito", "Das provas", "Dos pedidos", "Fecho"]},
-    "recurso_guiado": {"nome": "Recurso guiado ao INSS (assessoramento)",
-                       "secoes": ["Seus dados", "O que você pediu e o que o INSS respondeu", "Por que você não concorda", "Documentos que comprovam", "O que você pede"]},
-    "peca_judicial": {"nome": "Petição inicial previdenciária (Juizado Especial Federal)",
-                      "secoes": ["Endereçamento", "Qualificação das partes", "Dos fatos", "Do prévio requerimento administrativo", "Do direito",
-                                 "Das provas", "Da tutela de urgência (se cabível)", "Dos pedidos", "Do valor da causa", "Fecho"]},
-    "peticao_revisao": {"nome": "Pedido de revisão do benefício",
-                        "secoes": ["Endereçamento e qualificação", "Do benefício concedido", "Dos pontos a revisar", "Do direito", "Das provas", "Dos pedidos", "Fecho"]},
+    "recurso": {"nome": "Recurso administrativo contra o indeferimento", "secoes": [
+        "Identificação do recorrente e do benefício", "Ato recorrido e data da ciência", "Tempestividade", "Dos fatos", "Do direito",
+        "Do pedido de reforma", "Dos documentos que instruem", "Fecho, local, data e assinatura"]},
+    "recurso_guiado": {"nome": "Recurso guiado contra a negativa do INSS (assessoramento)", "secoes": [
+        "Seus dados e o benefício", "Ato recorrido e data da ciência", "Tempestividade", "Dos fatos", "Do direito",
+        "Do pedido de reforma", "Dos documentos que instruem", "Fecho, local, data e assinatura"]},
+    "peca_judicial": {"nome": "Petição inicial previdenciária", "secoes": [
+        "Endereçamento", "Qualificação das partes", "Síntese do ato impugnado", "Dos fatos", "Do direito", "Da tutela de urgência",
+        "Dos pedidos", "Das provas", "Valor da causa", "Fecho, local, data e assinatura"], "condicionais": ["Da tutela de urgência"]},
+    "peticao_revisao": {"nome": "Petição de revisão do benefício", "secoes": [
+        "Endereçamento", "Qualificação das partes", "Síntese do ato impugnado", "Dos fatos", "Do direito", "Da tutela de urgência",
+        "Dos pedidos", "Das provas", "Valor da causa", "Fecho, local, data e assinatura"], "condicionais": ["Da tutela de urgência"]},
+    "defesa_auto": {"nome": "Guia de defesa administrativa do auto de infração (subsídio)", "secoes": [
+        "Identificação do auto", "Identificação do autuado", "Tempestividade", "Dos fatos apurados", "Das preliminares", "Do mérito",
+        "Da prova documental", "Dos pedidos", "Fecho e encaminhamento ao profissional habilitado"], "condicionais": ["Das preliminares"]},
 }
 SLUG_TIPO = {"recurso-negativa": "recurso_guiado", "recurso-indeferimento": "recurso", "peca-judicial-recurso": "peca_judicial", "acao-justica": "peca_judicial",
-             "peticao-revisao": "peticao_revisao", "analise-revisao": "peticao_revisao", "revisao-beneficio": "peticao_revisao"}
-AVISO = ("Minuta montada a partir dos documentos e da conferência do caso. Confira cada fato e cada trecho citado antes de protocolar. "
-         "Peça judicial deve ser revisada e assinada por advogado.")
+             "peticao-revisao": "peticao_revisao", "analise-revisao": "peticao_revisao", "revisao-beneficio": "peticao_revisao",
+             "tese-defensiva-auto": "defesa_auto", "guia-defesa-administrativa": "defesa_auto", "guia-orientacao-defesa": "defesa_auto"}
+# G2: documentos obrigatórios por serviço (Tabela 1), em tipos de documento do app
+DOCS_OBRIGATORIOS = {"recurso_guiado": ["cnis", "carta_inss"], "recurso": ["cnis", "carta_inss"], "peca_judicial": ["cnis", "carta_inss"],
+                     "peticao_revisao": ["cnis", "carta_inss"], "defesa_auto": []}  # auto de infração ainda não é tipo de documento do app
+AVISO = "Minuta montada a partir dos documentos e da conferência do caso. A responsabilidade técnica é de quem assina. O produto não protocola."
 AVISO_GUIADO = ("Assessoramento guiado, não é peça jurídica: a IA sugere e você decide o texto final. Confira cada fato antes de enviar "
                 "o recurso pelo Meu INSS (Recurso > Novo recurso).")
+_JSON = ('Responda SOMENTE JSON: {"titulo": "", "secoes": [{"titulo": "", "paragrafos": [{"texto": "", "origem": ""}]}], "pendencias": [""]}. '
+         'Em cada parágrafo, "origem" é obrigatória e é uma destas: "fato:<código da regra> página N do DOCUMENTO" (achado com âncora), '
+         '"relato:titular" (o que a pessoa contou, sempre apresentado como declaração dela e não como fato comprovado), '
+         '"tese:<código da base>", "dado:<campo do caso>", "forma" (endereçamento, transição, fecho) ou "lacuna". Não repita a mesma pendência.')
 SYSTEM_GUIADO = ("Você ajuda o próprio segurado a escrever o recurso administrativo dele ao INSS, em primeira pessoa e linguagem simples. "
                  "Use SOMENTE os fatos entregues; nunca invente data, número, documento ou norma; onde faltar dado, escreva [A PREENCHER: o que falta]; "
-                 "cite a origem do fato documental entre parênteses (página N do DOCUMENTO); não prometa resultado. Siga a orientação do segurado quando "
-                 "houver, desde que não contrarie os fatos nem a lógica do recurso (pedido negado, motivo, discordância, prova, pedido). Responda SOMENTE JSON: "
-                 '{"titulo": "", "secoes": [{"titulo": "", "paragrafos": [""]}], "pendencias": [""]}')
-SYSTEM = ("Você redige peças previdenciárias brasileiras em português claro e formal. Regras fixas: use SOMENTE os fatos, datas, números e trechos "
-          "entregues; nunca invente número de benefício, data, valor, nome, CPF, jurisprudência ou artigo que você não tenha certeza de existir; "
-          "cite a origem de cada fato documental entre parênteses no formato (página N do DOCUMENTO); onde faltar um dado, escreva [A PREENCHER: o que falta]; "
-          "não prometa resultado nem chance de êxito. Responda SOMENTE JSON: "
-          '{"titulo": "", "secoes": [{"titulo": "", "paragrafos": [""]}], "pendencias": [""]}')
+                 "cite a origem do fato documental entre parênteses (página N do DOCUMENTO). Siga a orientação do segurado quando houver, desde que não "
+                 "contrarie os fatos nem a ordem do recurso. Achado divergente entra como ressalva nomeada, com as duas origens, nunca como questão resolvida. "
+                 + _bc.LINGUAGEM + _bc.REGRAS_IA + " " + _JSON)
+SYSTEM = ("Você monta documentos previdenciários brasileiros em português claro e formal. Você NÃO cria tese jurídica: seleciona e ordena as teses "
+          "da base entregue, preenche a forma e conecta ao fato. Use SOMENTE os fatos, datas e trechos entregues; cite a origem de cada fato documental "
+          "entre parênteses (página N do DOCUMENTO); onde faltar dado, escreva [A PREENCHER: o que falta]. Achado divergente entra como ressalva nomeada, "
+          "com as duas origens, nunca como afirmação resolvida. Nunca calcule valor de benefício, de causa ou de multa. "
+          + _bc.LINGUAGEM + _bc.REGRAS_IA + " " + _JSON)
 
 
 def fatos_do_caso(saida: dict | None, entrada: dict | None, titular: dict, tempo: dict | None, documentos: list, relato: str) -> str:
@@ -38,8 +55,7 @@ def fatos_do_caso(saida: dict | None, entrada: dict | None, titular: dict, tempo
               f"nascimento: {titular.get('nascimento') or '[A PREENCHER]'}; sexo: {titular.get('sexo') or '[A PREENCHER]'}"]
     k = (entrada or {}).get("concessao") or {}
     if k:
-        linhas.append(f"Benefício: espécie {k.get('especie') or '[A PREENCHER]'}; DER {k.get('der') or '-'}; DIB {k.get('dib') or '-'}; "
-                      f"renda mensal inicial em centavos {k.get('rmi_centavos') if k.get('rmi_centavos') is not None else '-'}")
+        linhas.append(f"Benefício: espécie {k.get('especie') or '[A PREENCHER]'}; DER {k.get('der') or '-'}; DIB {k.get('dib') or '-'}")
     if tempo:
         linhas.append(tempo["texto"] + (f" Carência: {tempo['carencia']} meses." if tempo.get("carencia") is not None else ""))
     for r in (saida or {}).get("resultados") or []:
@@ -51,41 +67,138 @@ def fatos_do_caso(saida: dict | None, entrada: dict | None, titular: dict, tempo
     if documentos:
         linhas.append("Documentos no caso: " + ", ".join(documentos))
     if relato.strip():
-        linhas.append("Relato do titular ou do profissional (não é documento): " + relato.strip()[:3000])
+        linhas.append("Relato do titular ou do profissional (não é documento, não serve de âncora): " + relato.strip()[:3000])
     return "\n".join(linhas)
 
 
-def prompt(tipo: str, fatos: str) -> str:
+def _e_direito(titulo: str) -> bool:
+    return titulo.strip().lower() in DIREITO
+
+
+def secoes_do_tipo(tipo: str, teses: list) -> list:
+    """G4: ordem obrigatória; a seção condicional só entra quando a base tiver tese aplicável."""
     t = TIPOS[tipo]
-    return (f"Monte a minuta: {t['nome']}. Use estas seções, nesta ordem: {', '.join(t['secoes'])}. "
-            "No 'Do direito', fundamente nas regras que os fatos indicam, de forma objetiva. Em 'pendencias', liste cada [A PREENCHER] e cada documento "
-            f"que ainda falta.\n\nFATOS DO CASO:\n{fatos}")
+    return [s for s in t["secoes"] if s not in t.get("condicionais", []) or teses]
 
 
-def ler(raw: str, tipo: str) -> dict:
+def lacuna_txt(lacunas: list) -> str:
+    return f"[A PREENCHER: fundamentação. A base curada ainda não cobre este ponto ({', '.join(lacunas) or 'sem tese'}).]"
+
+
+def prompt(tipo: str, fatos: str, teses: list | None = None, lacunas: list | None = None) -> str:
+    teses, lacunas = teses or [], lacunas or []
+    secs = secoes_do_tipo(tipo, teses)
+    direito = (_bc.bloco_teses(teses) if teses else
+               f"A BASE CURADA NÃO TEM TESE PARA ESTE DOCUMENTO. Nas seções de direito ({', '.join(s for s in secs if _e_direito(s))}) escreva só o parágrafo "
+               f"\"{lacuna_txt(lacunas)}\" com origem \"lacuna\", sem citar nenhuma norma, lei, artigo ou ato.")
+    extra = " A seção 'Valor da causa' é só o campo [A PREENCHER: valor da causa declarado pelo responsável técnico]." if "Valor da causa" in secs else ""
+    return (f"Monte: {TIPOS[tipo]['nome']}. Use exatamente estas seções, nesta ordem: {', '.join(secs)}.{extra} "
+            f"Em 'pendencias', liste cada [A PREENCHER] e cada documento que ainda falta.\n\n{direito}\n\nFATOS DO CASO:\n{fatos}")
+
+
+def _par(p) -> tuple:
+    if isinstance(p, dict):
+        return str(p.get("texto") or "").strip()[:4000], str(p.get("origem") or "").strip()[:120]
+    return str(p).strip()[:4000], ""
+
+
+def ler(raw: str, tipo: str, teses: list | None = None, lacunas: list | None = None) -> dict:
+    """Lê a saída do modelo e aplica G4 (ordem) e G5 (origem por parágrafo). Parágrafo sem origem é retirado e vira pendência."""
+    teses, lacunas = teses or [], lacunas or []
     m = re.search(r"\{.*\}", raw or "", re.S)
     try:
         d = json.loads(m.group(0)) if m else {}
     except Exception:
         d = {}
-    secoes = [{"titulo": str(s.get("titulo") or "")[:160], "paragrafos": [str(p)[:4000] for p in (s.get("paragrafos") or []) if str(p).strip()][:30]}
-              for s in d.get("secoes") or [] if isinstance(s, dict)]
-    if not secoes:
+    vindas = [s for s in d.get("secoes") or [] if isinstance(s, dict)]
+    if not vindas:
         raise ValueError("resposta_invalida")
-    texto = "\n".join([s["titulo"] for s in secoes] + [p for s in secoes for p in s["paragrafos"]])  # texto puro: json.dumps escapava aspas (\") nas pendências
+    codigos = {t["codigo"] for t in teses}
     pend = [str(p)[:300] for p in d.get("pendencias") or []][:40]
-    for x in re.findall(r"\[A PREENCHER:?([^\]]*)\]", texto):  # toda lacuna do texto entra nas pendências
-        x = x.strip() or "dado faltante"
-        if not any(x in p for p in pend):
-            pend.append(x)
-    return {"titulo": str(d.get("titulo") or TIPOS[tipo]["nome"])[:200], "secoes": secoes, "pendencias": pend, "aviso": AVISO_GUIADO if tipo == "recurso_guiado" else AVISO}
+    bloqueados = 0
+    secoes = []
+    esperadas = secoes_do_tipo(tipo, teses)
+    nomes = {x.lower() for x in esperadas}
+    for i, titulo in enumerate(esperadas):
+        src = next((s for s in vindas if str(s.get("titulo") or "").strip().lower() == titulo.lower()), None)
+        if src is None:  # por posição só se aquela seção não tiver o título de outra seção do esqueleto
+            pos = vindas[i] if i < len(vindas) else {}
+            src = {} if str(pos.get("titulo") or "").strip().lower() in nomes else pos
+        pars, origens = [], []
+        for p in (src.get("paragrafos") or [])[:30]:
+            texto, origem = _par(p)
+            if not texto:
+                continue
+            o = origem.lower()
+            if _e_direito(titulo):
+                if not teses or not any(o.startswith(f"tese:{c.lower()}") for c in codigos):
+                    continue  # direito só com tese da base; sem tese, a lacuna é fixa abaixo
+            elif "fato" in titulo.lower() and not (o.startswith(("fato:", "relato")) or o == "lacuna" or "[A PREENCHER" in texto):
+                bloqueados += 1
+                continue
+            elif not o:
+                bloqueados += 1
+                continue
+            pars.append(texto)
+            origens.append(origem)
+        if _e_direito(titulo) and not pars:
+            pars, origens = [lacuna_txt(lacunas)], ["lacuna"]
+        if titulo == "Valor da causa":
+            pars, origens = ["[A PREENCHER: valor da causa declarado pelo responsável técnico]"], ["campo"]
+        if titulo == "Tempestividade":
+            pars, origens = [_bc.TEMPESTIVIDADE] + pars, ["forma"] + origens
+        if not pars:
+            pars, origens = [f"[A PREENCHER: {titulo.lower()}]"], ["lacuna"]
+        secoes.append({"titulo": titulo, "paragrafos": pars, "origens": origens})
+    if bloqueados:
+        pend.append(f"{bloqueados} parágrafo(s) retirado(s) por não ter origem (fato com página ou tese com código)")
+    texto = "\n".join(p for s in secoes for p in s["paragrafos"])
+    pend += [x.strip() or "dado faltante" for x in re.findall(r"\[A PREENCHER:?([^\]]*)\]", texto)]  # toda lacuna do texto entra nas pendências
+    vistos, unicas = set(), []
+    for x in pend:  # sem repetição: mesma lacuna com e sem colchetes conta uma vez
+        k = re.sub(r"[^a-z0-9]+", " ", re.sub(r"\[?A PREENCHER:?", "", x, flags=re.I).lower()).strip()
+        if k and k not in vistos:
+            vistos.add(k); unicas.append(re.sub(r"^\[?A PREENCHER:?\s*|\]$", "", x.strip(), flags=re.I))
+    pend = unicas[:30]
+    degradado = not teses
+    nome = TIPOS[tipo]["nome"]
+    return {"titulo": (f"Relatório de fatos e lacunas: {nome}" if degradado else str(d.get("titulo") or nome))[:200], "secoes": secoes,
+            "pendencias": pend, "aviso": AVISO_GUIADO if tipo == "recurso_guiado" else AVISO, "degradado": degradado,
+            "lacunas": lacunas if degradado else [], "teses_usadas": [f"{t['codigo']} v{t.get('versao') or '1'}" for t in teses]}
+
+
+def faixa(p: dict) -> str:
+    """Faixa fixa no rodapé de todas as páginas; não existe configuração que a desligue."""
+    partes = []
+    if p.get("degradado"):
+        partes.append(_bc.FAIXA_DEGRADADA)
+    if p.get("tipo") in ("recurso_guiado", "defesa_auto"):
+        partes.append(_bc.FAIXA_MODELO)
+    return " · ".join(partes)
+
+
+def carimbo(modelo: str, responsavel: str, quando: str, teses_usadas: list, lacunas: list, motor_id: str | None) -> dict:
+    """G7 / RG-01: versões do motor, da base e do modelo, data e responsável."""
+    return {"motor": _bc.VERSAO_MOTOR_PECA, "motor_conferencia": motor_id, "base": _bc.VERSAO_BASE, "forma": _bc.VERSAO_MODELO_FORMA, "modelo": modelo,
+            "gerado_em": quando, "responsavel": responsavel, "curadoria": _bc.CURADORIA_PADRAO, "teses": teses_usadas, "lacunas": lacunas}
 
 
 def prompt_secao(tipo: str, fatos: str, secao: dict, orientacao: str) -> str:
     """Sugestão para UMA seção, seguindo a orientação de quem controla a peça."""
+    regra = " Esta é uma seção de direito: sem tese da base, mantenha o campo [A PREENCHER] e não cite norma." if _e_direito(secao["titulo"]) else ""
     return (f"Reescreva só a seção '{secao['titulo']}' de: {TIPOS[tipo]['nome']}. Texto atual: {' '.join(secao['paragrafos'])[:4000]}\n"
-            f"Orientação: {orientacao.strip()[:1000] or 'melhore a clareza mantendo os fatos'}\nResponda SOMENTE JSON: "
-            '{"secoes": [{"titulo": "", "paragrafos": [""]}], "pendencias": []}' + f"\n\nFATOS DO CASO:\n{fatos}")
+            f"Orientação: {orientacao.strip()[:1000] or 'melhore a clareza mantendo os fatos'}.{regra}\nResponda SOMENTE JSON: "
+            '{"secoes": [{"titulo": "", "paragrafos": [{"texto": "", "origem": ""}]}], "pendencias": []}' + f"\n\nFATOS DO CASO:\n{fatos}")
+
+
+def ler_secao(raw: str) -> dict:
+    m = re.search(r"\{.*\}", raw or "", re.S)
+    d = json.loads(m.group(0)) if m else {}
+    s = (d.get("secoes") or [{}])[0]
+    pars = [t for t, _ in (_par(p) for p in s.get("paragrafos") or []) if t]
+    if not pars:
+        raise ValueError("resposta_invalida")
+    return {"paragrafos": pars, "pendencias": [str(x)[:300] for x in d.get("pendencias") or []][:20]}
 
 
 def paragrafos(p: dict) -> list:
@@ -95,8 +208,13 @@ def paragrafos(p: dict) -> list:
         out.extend(s["paragrafos"])
         out.append("")
     if p.get("pendencias"):
-        out.append("PENDÊNCIAS ANTES DE PROTOCOLAR")
+        out.append("PENDÊNCIAS ANTES DE USAR O DOCUMENTO")
         out.extend(f"• {x}" for x in p["pendencias"])
         out.append("")
     out.append(p["aviso"])
+    c = p.get("carimbo")
+    if c:
+        out.append(f"Carimbo: motor {c['motor']}; base {c['base']}; forma {c['forma']}; modelo {c['modelo']}; gerado em {c['gerado_em']}; "
+                   f"responsável técnico: {c['responsavel']}; curadoria: {c['curadoria']}; teses: {', '.join(c['teses']) or 'nenhuma'}; "
+                   f"lacunas de base: {', '.join(c['lacunas']) or 'nenhuma'}.")
     return out

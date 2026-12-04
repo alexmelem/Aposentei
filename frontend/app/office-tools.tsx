@@ -8,6 +8,7 @@ import * as DocumentPicker from "expo-document-picker";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { CaseSaveBar } from "@/src/components/office/CaseSaveBar";
+import { SoProfissional } from "@/src/components/office/SoProfissional";
 
 type Aba = "captura" | "leitura" | "ppp" | "prova";
 const ABAS: { k: Aba; t: string }[] = [{ k: "captura", t: "Captura" }, { k: "leitura", t: "CNIS e PPP" }, { k: "ppp", t: "Tempo especial" }, { k: "prova", t: "Sem PPP" }];
@@ -25,7 +26,7 @@ function Chip({ on, t, onPress, testID }: { on: boolean; t: string; onPress: () 
 }
 
 /** Etapa 16: ferramentas do escritório (captura, leitura por ponto, tempo especial e prova substituta). */
-export default function OfficeTools() {
+function OfficeTools() {
   const insets = useSafeAreaInsets();
   const { office } = useLocalSearchParams<{ office: string }>();
   const h = { headers: { "X-Office-Id": String(office || "") } };
@@ -232,3 +233,7 @@ const s = StyleSheet.create({
   check: { width: 24, height: 24, borderRadius: 6, borderWidth: 2, borderColor: colors.brandPrimary },
   outlineT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary },
 });
+
+export default function Tela() {
+  return <SoProfissional><OfficeTools /></SoProfissional>;
+}

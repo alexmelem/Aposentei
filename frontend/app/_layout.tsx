@@ -69,7 +69,7 @@ function Gate() {
     // tela inicial e análise preliminar grátis sem cadastro; o cadastro é pedido no resultado ou ao contratar
     const visitante = !user && ((segments[0] === "(tabs)" && (!segments[1] || segments[1] === "index")) || (segments[0] === "(onboarding)" && segments[1] === "quiz") || segments[0] === "servico");
     const inAdmin = segments[0] === "admin";
-    const home = user?.role === "admin" ? "/admin" : "/(tabs)";
+    const home = user?.role === "admin" ? "/admin" : (user as any)?.perfil_inicial === "membro" && Platform.OS === "web" ? "/escritorio" : "/(tabs)";  // membro convidado entra direto no escritório (no app nativo o espaço profissional não abre)
     if (isPublic || visitante) return;
     const staff = (user?.real_role || user?.role) === "admin";
     if (user && staff && segments[0] !== "choose-profile") {

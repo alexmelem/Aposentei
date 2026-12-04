@@ -12,7 +12,7 @@ import { useAuth } from "@/src/utils/auth";
 export default function Convite() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, refresh } = useAuth() as any;
   const { token = "" } = useLocalSearchParams<{ token: string }>();
   const [d, setD] = useState<any>(null);
   const [busy, setBusy] = useState(false);
@@ -23,7 +23,7 @@ export default function Convite() {
   const aceitar = async () => {
     if (!user) { await AsyncStorage.setItem("convite_pendente", token); router.push("/(auth)/acesso" as any); return; }
     setBusy(true);
-    try { await api(`/convites/${encodeURIComponent(token)}/aceitar`, { method: "POST" }); setFim({ ok: true, t: `Você entrou no espaço ${d.escritorio}.` }); }
+    try { await api(`/convites/${encodeURIComponent(token)}/aceitar`, { method: "POST" }); if (refresh) await refresh(); setFim({ ok: true, t: `Você entrou no espaço ${d.escritorio}.` }); }
     catch (e: any) {
       let t = "Não foi possível aceitar agora.";
       try { t = JSON.parse(e.message).texto || t; } catch {}

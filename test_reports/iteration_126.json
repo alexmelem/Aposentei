@@ -1,0 +1,41 @@
+{
+  "summary": "Tested three requests on the backend and in the web preview at 375x667. (1) and (1b) FAIL: a NEW account that accepts an invite is still sent to /perfil-inicial. The backend change was put in the wrong function. It went into the legacy office_invite_accept, POST /api/offices/invites/{token}/accept, instead of convite_aceitar, POST /api/convites/{token}/aceitar, which is the only route the frontend calls. convite_aceitar only gained a `req: Request` parameter and still does not set perfil_inicial='membro' or the active space. The legacy route now uses `req` without receiving it, so it returns 500 NameError. To check the _layout home logic on its own, perfil_inicial='membro' was set in the DB for a TEST_ member. That member then lands on /escritorio after login, so the frontend part works. (2) PASS: teste@inssfacil.com and a new consumer see the so-profissional card on /office-tools, /office-transferencia and /office-empresa. The only API call made is /offices/mine, and the so-profissional-inicio button (52px tall) goes to /. (2b) PASS: the escritório owner opens all three screens. The contador gets the so-profissional card on /office-transferencia only, and opens office-tools and office-empresa. Admin equipe@inssfacil.com passes straight through after choose-profile. (3) PASS: no repeated CPFs in db.users, even after removing punctuation. revisao@aposentei.com kept CPF 52998224725, and _user_por_cpf now finds exactly 1 account for it. PIN login itself was not tested because revisao has no pin_hash.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/convites/{token}/aceitar", "issue": "Does not set perfil_inicial='membro' and does not call _gravar_espaco_ativo. The two lines were added to office_invite_accept (server.py ~12535-12536) instead of convite_aceitar (~12734-12743). After accepting, /auth/me still returns perfil_inicial=None, so the new member is redirected to /perfil-inicial.", "priority": "CRITICAL"},
+      {"endpoint": "POST /api/offices/invites/{token}/accept", "issue": "500 NameError: name 'req' is not defined (server.py:12536). The function signature has no `req: Request`. Membership and perfil are written before the crash, so the client gets a 500 for an accept that partly succeeded.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "startup migration (server.py ~16073)", "issue": "Not run in this iteration: the backend was not restarted, to avoid changing real user data. The logic looks right: active non-owner members whose perfil_inicial is None become 'membro'."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "/convite/<token> -> convite-aceitar -> convite-continuar -> /", "issue": "Opening / (with or without a reload) redirects to /perfil-inicial because the backend does not set perfil_inicial=membro. Logging out and back in also lands on /perfil-inicial.", "affected_testIDs": ["convite-aceitar", "convite-continuar"]},
+      {"flow": "convite/[token].tsx aceitar()", "issue": "useAuth().refresh() is not called after a successful accept. Even after the backend fix, the in-memory user keeps perfil_inicial=null until a full reload, so in-app (SPA) navigation to / would still open /perfil-inicial.", "affected_testIDs": ["convite-aceitar"]},
+      {"flow": "/perfil-inicial perfil-convite -> /escritorio?convite=1", "issue": "escritorio.tsx/PrimeiroAto ignore the param convite=1, so the person has to tap primeiro-ato-convidado again before the office-code field appears. The pending-invite banner primeiro-ato-convite-faixa does appear.", "affected_testIDs": ["perfil-convite", "primeiro-ato-convidado", "office-code"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter126_membro_soprof_cpf.py", "/app/backend/tests/ui_setup_iter126.py", "/app/test_reports/pytest/pytest_iter126.xml"],
+  "action_items": [
+    "server.py convite_aceitar: after the office_members update_one, add `await db.users.update_one({'user_id': user['user_id'], 'perfil_inicial': None}, {'$set': {'perfil_inicial': 'membro', 'perfil_inicial_em': now_utc()}})` and `await _gravar_espaco_ativo(req, user, inv['office_id'])`.",
+    "server.py office_invite_accept: add `req: Request` to the signature, or remove the _gravar_espaco_ativo line. It currently returns 500 NameError.",
+    "frontend/app/convite/[token].tsx: after a successful accept, call `await refresh()` from useAuth so the Gate sees perfil_inicial='membro' without a reload.",
+    "Optional: make /escritorio?convite=1 open PrimeiroAto with the code field already showing (convidado=true)."
+  ],
+  "critical_code_review_comments": [
+    "The perfil_inicial/espaço-ativo change went into the wrong function (office_invite_accept instead of convite_aceitar). This is a copy-placement error.",
+    "SoProfissional only gates the UI. Backend office routes are still protected by office_ctx, which is correct.",
+    "The CPF clean-up was a one-time DB operation and is not in the code. New duplicates are blocked by _cpf_livre and the cpf_em_uso error (server.py:1658)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter126_membro_soprof_cpf.py (new)", "/app/backend/tests/ui_setup_iter126.py (new)"],
+  "success_rate": {"backend": "78% (7/9)", "frontend": "75% (the SoProfissional checks for consumer, new consumer, owner, contador and admin pass; both member flows fail because of the backend)"},
+  "seed_data_creation": "Created TEST_ accounts test_it126_* (owner, 2 invitees, contador, consumer, plus the pytest accounts) and 2 TEST_ offices. All were removed by id through the fixture and `ui_setup_iter126.py cleanup`. No real data was changed.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Setup: `cd /app/backend && python tests/ui_setup_iter126.py` creates owner, conv, codigo, cont and consu with password TEST_senha123, plus invite tokens for conv and codigo; it writes /tmp/it126_setup.json. Clean up with `python tests/ui_setup_iter126.py cleanup`. Regression suite: pytest tests/test_iter126_membro_soprof_cpf.py. Admin: /admin-login, then profile-self on choose-profile.",
+  "rca_of_issue": "Repro: the owner invites a new e-mail; that new account logs in, opens /convite/<tok>, taps aceitar and then continuar, landing on /escritorio. Opening / then lands on /perfil-inicial, and GET /auth/me shows perfil_inicial=None. Root cause: the git diff shows the two new lines added at the end of office_invite_accept (legacy route, no req parameter, which causes a NameError 500). convite_aceitar only received the `req: Request` parameter."
+}
