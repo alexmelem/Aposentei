@@ -5,6 +5,7 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { DESTINO } from "@/src/components/home/Vitrine";
 import { CONECTADOS, OfertasPagas } from "@/src/components/home/OfertasPagas";
+import { PECA_SLUGS, PecaGuiada } from "@/src/components/pecas/PecaGuiada";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -112,6 +113,7 @@ export default function Servico() {
             <Pressable testID="servico-comecar" disabled={!pg.pronto} onPress={comecar} style={[s.btn, !pg.pronto && { opacity: 0.5 }]} accessibilityRole="button">
               <Text style={s.btnT}>{pg.pronto ? "Começar o serviço" : "Envie os documentos obrigatórios"}</Text>
             </Pressable>
+            {PECA_SLUGS.includes(slug) ? <PecaGuiada slug={slug} gerar="/pecas" listar="/pecas" arquivo={(id) => `/pecas/${id}/arquivo`} testID="servico-peca" /> : null}
             {CONECTADOS[slug] ? <OfertasPagas slugs={CONECTADOS[slug]} titulo="Deixe seu resultado mais completo" testID="servico-conectados" /> : null}
             {ped?.status === "pago" && preco ? <Pressable testID="servico-estorno" onPress={() => router.push("/estornos" as any)} style={s.link}><Text style={s.linkT}>{pg.estorno ? "Acompanhar estorno" : "Desistir ou pedir estorno"}</Text></Pressable> : null}
           </>) : aguardando ? (<>
@@ -123,7 +125,7 @@ export default function Servico() {
               <View style={s.toggle}>
                 {(["mensal", "anual"] as const).map((p) => (
                   <Pressable key={p} testID={`servico-${p}`} onPress={() => setPer(p)} accessibilityRole="radio" accessibilityState={{ selected: per === p }} style={[s.tg, per === p && s.tgOn]}>
-                    <Text style={[s.tgT, per === p && { color: colors.onBrandPrimary }]}>{p === "mensal" ? "Mensal" : "Anual"}</Text>
+                    <Text style={[s.tgT, per === p && { color: colors.onBrandPrimary }]}>{p === "mensal" ? "Mensal" : "Anual · 15% a mais de crédito"}</Text>
                   </Pressable>
                 ))}
               </View>
@@ -160,9 +162,9 @@ const s = StyleSheet.create({
   lead: { fontSize: fontSize.base, lineHeight: 24, color: colors.muted },
   small: { fontSize: fontSize.sm, color: colors.muted },
   toggle: { flexDirection: "row", borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, overflow: "hidden" },
-  tg: { flex: 1, minHeight: 52, alignItems: "center", justifyContent: "center" },
+  tg: { flex: 1, minHeight: 52, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.sm },
   tgOn: { backgroundColor: colors.brandPrimary },
-  tgT: { fontSize: fontSize.base, fontWeight: "700", color: colors.muted },
+  tgT: { fontSize: fontSize.base, fontWeight: "700", color: colors.muted, textAlign: "center" },
   forma: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 72, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
   doc: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 72, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
   formaT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },

@@ -1,0 +1,39 @@
+{
+  "summary": "Iteration 120: tested AI-guided documents (client and office), payment/refund receipts in Drive, and the annual price label. Backend: 13 pytest tests, 12 passed on the first run. The 1 failure was a real bug in pecas.ler: pending items saved with escaped quotes (\\\"). I fixed it and checked it offline and with a real document generated through the UI. AI runs used: 2 client documents (1 pytest + 1 UI) and 1 office document, each about 35 s. Client: POST /api/pecas works as admin (title, at least 5 sections, all [A PREENCHER] gaps listed, notice). Client without paid order gets 402 servico_nao_pago. A slug with no document gets 422 servico_sem_peca. GET list hides 'fatos'. PDF (%PDF) and DOCX (PK) come back with the right content types, including the ?token= link. Another account gets 404. Office: 402 servico_nao_consumido without consumption; 422 relato_curto after planting a 0-credit consumption; generation 200, list and PDF/DOCX OK; an office document is not reachable through the client endpoint (404). Drive: free admin order returns 200 status pago and the regret refund concludes (pedido estornado), with no traceback in the logs. Frontend (375x667): /servico/recurso-negativa as admin (after a free order) shows the servico-peca card. Building a document shows the loading text and version 2 appears in about 34 s. servico-peca-pdf and servico-peca-docx open new tabs that return 200 application/pdf and DOCX. A client without a paid order sees no card. /servico/acompanhamento-caso shows 'Mensal' / 'Anual · 15% a mais de crédito' and the price switches between R$ 19,90/mês and R$ 149/ano. /espaco-servico/recurso-indeferimento (owner, balance 0) hides the case picker until there is a consumption in the last 24 h. With the planted consumption it shows 'Já liberado nas últimas 24 horas', the case chip peca-caso-cs_06b71c845d90, and the espaco-peca card; a short story shows the relato_curto error; 'Usar para outro caso' hides the card. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/pecas, POST /api/office/cases/{id}/pecas (pecas.ler)", "issue": "FIXED by testing agent: [A PREENCHER] gaps were pulled from json.dumps(secoes), so quotes inside a gap reached 'pendencias' as literal \\\" (for example 'confirmar se \\\"Equipe INSS Fácil\\\"...'). It now scans the plain text of titles and paragraphs. Reference: /app/backend/pecas.py:66"},
+      {"endpoint": "POST /api/office/cases/{case_id}/pecas", "issue": "No daily limit, unlike the client endpoint (10 per 24 h). One consumed credit allows unlimited LLM runs for 24 h, which is a cost-abuse risk. The frontend already maps limite_pecas_dia. Reference: /app/backend/server.py:14894-14923"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/servico/acompanhamento-caso", "issues": ["Toggle s.tg has no paddingHorizontal and s.tgT has no textAlign:'center'. 'Anual · 15% a mais de crédito' wraps to 2 lines that touch the pill edges and are left-aligned. Add paddingHorizontal: spacing.sm and textAlign: 'center' (app/servico/[slug].tsx:165-167)."]},
+      {"screen": "/espaco-servico/[slug] (PecaGuiada)", "issues": ["Card text says 'A IA usa os seus documentos e a conferência do caso'. In the office flow with no shared case, only the professional's story is used. Consider wording that depends on context."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration120_pecas_drive.py", "/app/test_reports/pytest/pytest_iter120.xml"],
+  "action_items": [
+    "Add a daily limit to POST /api/office/cases/{case_id}/pecas (e.g. 10 per office per 24 h -> 429 limite_pecas_dia).",
+    "Business wording: the catalog entry for acompanhamento-caso has regra_condicional 'cobrança recorrente, sem crédito' and the price is R$149/ano vs 12 x R$19,90 = R$238,80 (a discount). The 'Anual · 15% a mais de crédito' label requested by the user conflicts with a service that has no credits. Confirm the copy is what the user wants and align the catalog text.",
+    "Add horizontal padding and centered text to the Mensal/Anual toggle on /servico/[slug]."
+  ],
+  "critical_code_review_comments": [
+    "pecas.py: fixed the escaped-quote pending items. Gap extraction now uses plain text.",
+    "Office document route has no 10/day limit (the client route has one).",
+    "_drive_recibo_pagamento runs for free (isento) admin orders too, so test runs write receipt PDFs into the internal accounts' Drive when connected (logs show admin Drive is connected, with an old 403 share warning). Harmless but noisy.",
+    "Document file links put the session token in the query string (?token=), so it ends up in browser history and logs. This is the existing pattern; consider short-lived signed URLs.",
+    "server.py is about 15.9k lines (well over 700). Keep splitting by module (pecas.py is a good start)."
+  ],
+  "updated_files": ["/app/backend/pecas.py", "/app/backend/tests/test_iteration120_pecas_drive.py"],
+  "success_rate": {"backend": "100% after fix (12/13 on the first run; the failure was the real bug now fixed)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Temporary records, all deleted by ID: test pecas (pytest teardown, plus pc_17c5408deb from the UI run); admin isento pedidos (relatorio-caso via pytest, recurso-negativa sp_0f0b421b064f); the estorno; planted 0-credit consumos 'svc:TEST_it120_*' for office of_a9afc3c07a08. The pre-existing admin peca pc_15c5cfb614 was left untouched. Two 'peca.gerada' case_events on case cs_06b71c845d90 were not deleted because they belong to a hash-chained event log.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Log in via /login (login-email, login-password, login-submit). Admin lands on /choose-profile; tap profile-user to use the client app. Admin needs a paid (isento) pedido for the slug, or /servico/{slug} is not 'liberado' and the servico-peca card stays hidden. Owner test_owner_desat has balance 0. To unlock /espaco-servico/{slug} without spending credits, insert a consumos doc {office_id:'of_a9afc3c07a08', key:'svc:TEST_..', servico:slug, status:'debitado', creditos:0, at:now} and delete it by key afterwards (see /tmp/plant.py pattern). The owner's case is cs_06b71c845d90. Each AI run takes about 35 s.",
+  "rca_of_issue": "Pending items had escaped quotes because ler() ran the [A PREENCHER] regex over json.dumps(secoes), which escapes '\"' to '\\\"'. Reproduced offline with pecas.ler on a mocked raw response. Fix: scan the joined titles and paragraphs instead. Verified on a real UI-generated document (45 pending items, none with a backslash)."
+}

@@ -5,6 +5,7 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { PECA_SLUGS, PecaGuiada } from "@/src/components/pecas/PecaGuiada";
 
 const FERRAMENTA: Record<string, string> = { "leitura-cnis": "/office-tools", "leitura-cnis-ppp": "/office-tools", "correcao-vinculos": "/office-tools", "simulacao-aposentadoria": "/office-tools" };
 type Ex = { kind: string; label: string; formato: string; obrigatorio: boolean };
@@ -19,6 +20,16 @@ export default function EspacoServico() {
   const [err, setErr] = useState<string | null>(null);
   const key = useRef(`${slug}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   const [outro, setOutro] = useState(false);
+  const [casos, setCasos] = useState<any[]>([]);
+  const [casoId, setCasoId] = useState<string | null>(null);
+  const [transfs, setTransfs] = useState<any[]>([]);
+  const [transf, setTransf] = useState<string | null>(null);
+  const ehPeca = PECA_SLUGS.includes(slug);
+  useFocusEffect(useCallback(() => {
+    if (!ehPeca) return;
+    api<any[]>("/office/cases").then((r) => { setCasos(r); setCasoId((c) => c || r[0]?.case_id || null); }).catch(() => {});
+    api<any[]>("/office/transferencias").then((r) => setTransfs(r.filter((t) => t.status === "vinculada" && t.itens.includes("relatorio")))).catch(() => {});
+  }, [ehPeca]));
   const load = useCallback(() => { api<any>(`/espaco/servico/${slug}/pagina`).then(setPg).catch(() => setPg(false)); }, [slug]);
   useFocusEffect(load);
   // já consumido nas últimas 24 h: mostra o serviço liberado e só cobra de novo se o usuário pedir "usar para outro caso"
@@ -61,6 +72,25 @@ export default function EspacoServico() {
               </View>
             ))}
           </>) : null}
+          {ehPeca && (feito || (recente && !outro) || pg.isento) ? (<>
+            <Text style={s.h2}>Caso</Text>
+            {!casos.length ? <Text style={s.small}>Crie um caso em Escritório &gt; Casos para guardar a minuta.</Text> : (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
+                {casos.slice(0, 12).map((c) => (
+                  <Pressable key={c.case_id} testID={`peca-caso-${c.case_id}`} onPress={() => setCasoId(c.case_id)} style={[s.chip, casoId === c.case_id && s.chipOn]}><Text style={[s.small, casoId === c.case_id && { color: colors.onBrandPrimary }]}>{c.title}</Text></Pressable>
+                ))}
+              </View>
+            )}
+            {transfs.length ? (<>
+              <Text style={s.small}>Usar o relatório que o cliente compartilhou (opcional):</Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
+                {transfs.map((t) => (
+                  <Pressable key={t.transf_id} testID={`peca-transf-${t.transf_id}`} onPress={() => setTransf(transf === t.transf_id ? null : t.transf_id)} style={[s.chip, transf === t.transf_id && s.chipOn]}><Text style={[s.small, transf === t.transf_id && { color: colors.onBrandPrimary }]}>{t.titular}</Text></Pressable>
+                ))}
+              </View>
+            </>) : null}
+            {casoId ? <PecaGuiada key={`${casoId}-${transf}`} slug={slug} gerar={`/office/cases/${casoId}/pecas`} listar={`/office/cases/${casoId}/pecas`} arquivo={(id) => `/office/pecas/${id}/arquivo`} extra={transf ? { transf_id: transf } : undefined} pedeRelato={!transf} testID="espaco-peca" /> : null}
+          </>) : null}
           {feito || (recente && !outro) ? <Pressable testID="espaco-servico-abrir" onPress={() => router.push((FERRAMENTA[slug] || (pg.papel ? "/office-empresa" : "/escritorio")) as any)} style={s.btn}><Text style={s.btnT}>Abrir o serviço e enviar os documentos</Text></Pressable> : null}
         </>)}
       </ScrollView>
@@ -82,6 +112,8 @@ const s = StyleSheet.create({
   doc: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 64, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
   btn: { minHeight: 56, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
   btnT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onBrandPrimary },
+  chip: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, justifyContent: "center" },
+  chipOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
   link: { minHeight: 48, alignItems: "center", justifyContent: "center" },
   linkT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary, textDecorationLine: "underline" },
 });

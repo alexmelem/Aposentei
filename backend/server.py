@@ -14477,8 +14477,9 @@ async def servico_pedido(slug: str, body: ServicoPedidoIn, user=Depends(get_user
     doc = {"pedido_id": pid, "user_id": user["user_id"], "slug": slug, "nome": item["nome"], "centavos": int(cent or 0), "forma": body.forma,
            "periodicidade": body.periodicidade if item.get("modelo") == "assinatura" else None, "status": "aguardando_pagamento", "created_at": now_utc()}
     if "admin" in (user.get("role"), user.get("real_role")) or not cent:  # conta interna ou serviço gratuito: liberado sem cobrança
-        doc.update({"status": "pago", "isento": "admin" in (user.get("role"), user.get("real_role"))})
+        doc.update({"status": "pago", "isento": "admin" in (user.get("role"), user.get("real_role")), "paid_at": now_utc()})
         await db.servico_pedidos.insert_one(dict(doc))
+        asyncio.create_task(_drive_recibo_pagamento(doc))
         return _iso_all(doc)
     if not user.get("cpf"):
         raise HTTPException(status_code=422, detail="cpf_obrigatorio")
@@ -14501,10 +14502,25 @@ import estorno as _est  # noqa: E402
 import conferencia as _mc  # noqa: E402
 
 
+async def _drive_recibo_pagamento(pedido: dict):
+    """Comprovante de pagamento do serviço na pasta '06 Pagamentos e estornos' do cliente no Drive."""
+    u = await db.users.find_one({"user_id": pedido["user_id"]}, {"_id": 0})
+    if not u:
+        return
+    quando = _aware(pedido.get("paid_at") or now_utc()).astimezone(TZ).strftime("%d/%m/%Y %H:%M")
+    paras = [f"Titular: {u.get('name') or '-'}", f"Serviço: {pedido['nome']}", f"Valor: {_brl((0 if pedido.get('isento') else pedido['centavos']) / 100)}",
+             f"Forma de pagamento: {pedido.get('forma') or '-'}" + (" (conta interna, sem cobrança)" if pedido.get("isento") else ""),
+             f"Confirmado em: {quando}", f"Pedido: {pedido['pedido_id']}", f"Identificador da operadora: {pedido.get('payment_id') or '-'}"]
+    with suppress(Exception):
+        await _drive_save(u, f"Comprovante de pagamento - {quando[:10].replace('/', '-')} - {pedido['nome']}.pdf",
+                          _render_pdf("Comprovante de pagamento — Aposentei!", paras), "application/pdf", DRIVE_SUBPASTAS[5])
+
+
 async def _servico_on_paid(p: dict):
     o = await db.servico_pedidos.find_one_and_update({"payment_id": p.get("id"), "status": {"$in": ["aguardando_pagamento", "aguardando_link"]}},
-                                                     {"$set": {"status": "pago", "paid_at": now_utc()}})
+                                                     {"$set": {"status": "pago", "paid_at": now_utc()}}, projection={"_id": 0}, return_document=ReturnDocument.AFTER)
     if o:
+        asyncio.create_task(_drive_recibo_pagamento(o))
         await _notify(o["user_id"], "Pagamento confirmado", f"O serviço {o['nome']} foi liberado. Veja os documentos que ele pede.", "pagamento")
 
 
@@ -14794,6 +14810,138 @@ async def admin_motor_dispensar(motor_id: str, body: DispensaIn, admin=Depends(r
     return rs[i]
 
 
+# ---------------------------------------------------------------- Peças guiadas por IA (recurso, peça judicial, pedido de revisão)
+import pecas as _pc  # noqa: E402
+
+
+class PecaIn(BaseModel):
+    slug: str
+    relato: str = Field("", max_length=3000)
+    transf_id: Optional[str] = None  # escritório: usa o caso que o cliente compartilhou
+
+
+async def _peca_fatos(user_id: str, relato: str) -> tuple:
+    m = await db.conferencias_motor.find_one({"user_id": user_id}, {"_id": 0}, sort=[("created_at", DESCENDING)])
+    if not m and await db.documents.count_documents({"user_id": user_id, "kind": {"$in": list(MOTOR_PROMPT)}, "deleted_at": None}):
+        with suppress(Exception):
+            m = await _motor_rodar(user_id, "peca")
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0}) or {}
+    docs = [KIND_LABEL.get(d["kind"], d["kind"]) async for d in db.documents.find({"user_id": user_id, "deleted_at": None, "generated": {"$ne": True}}, {"_id": 0, "kind": 1})]
+    tempo = _tempo_conferido(m["saida"], u.get("sexo")) if m else None
+    tit = {"nome": u.get("name"), "cpf": u.get("cpf"), "nascimento": u.get("birth_date"), "sexo": {"F": "feminino", "M": "masculino"}.get(u.get("sexo"))}
+    return _pc.fatos_do_caso((m or {}).get("saida"), (m or {}).get("entrada"), tit, tempo, sorted(set(docs)), relato), (m or {}).get("motor_id")
+
+
+async def _peca_gerar(tipo: str, fatos: str) -> dict:
+    raw = await _llm_send(_pc.SYSTEM, _pc.prompt(tipo, fatos), doc=True)
+    try:
+        return _pc.ler(raw, tipo)
+    except ValueError:
+        raw = await _llm_send(_pc.SYSTEM, _pc.prompt(tipo, fatos) + "\n\nResponda apenas o JSON pedido.", doc=True)
+        return _pc.ler(raw, tipo)
+
+
+def _peca_out(p: dict) -> dict:
+    return _iso_all({k: v for k, v in p.items() if k not in ("fatos",)})
+
+
+@api.post("/pecas")
+async def peca_cliente(body: PecaIn, user=Depends(get_user)):
+    """Cliente: depois do pagamento do serviço, a IA monta a minuta com os documentos e a conferência do caso."""
+    tipo = _pc.SLUG_TIPO.get(body.slug)
+    if not tipo:
+        raise HTTPException(status_code=422, detail="servico_sem_peca")
+    isento = "admin" in (user.get("role"), user.get("real_role"))
+    if not isento and not await db.servico_pedidos.find_one({"user_id": user["user_id"], "slug": body.slug, "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}):
+        raise HTTPException(status_code=402, detail="servico_nao_pago")
+    if await db.pecas.count_documents({"user_id": user["user_id"], "created_at": {"$gt": now_utc() - timedelta(hours=24)}}) >= 10:
+        raise HTTPException(status_code=429, detail="limite_pecas_dia")
+    fatos, motor_id = await _peca_fatos(user["user_id"], body.relato)
+    try:
+        corpo = await _peca_gerar(tipo, fatos)
+    except Exception as e:
+        logger.warning("peca falhou: %s", e)
+        raise HTTPException(status_code=502, detail="ia_indisponivel")
+    n = await db.pecas.count_documents({"user_id": user["user_id"], "slug": body.slug, "office_id": None}) + 1
+    p = {"peca_id": f"pc_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "office_id": None, "slug": body.slug, "tipo": tipo, "versao": n,
+         "motor_id": motor_id, "fatos": fatos, **corpo, "created_at": now_utc()}
+    await db.pecas.insert_one(dict(p))  # só inserção: cada geração é uma versão nova
+    with suppress(Exception):
+        asyncio.create_task(_drive_save(user, f"{corpo['titulo']} - v{n}.docx", _render_docx(corpo["titulo"], _pc.paragrafos(corpo)), DOCX_MIME, DRIVE_SUBPASTAS[3]))
+    return _peca_out(p)
+
+
+@api.get("/pecas")
+async def pecas_minhas(user=Depends(get_user)):
+    rows = await db.pecas.find({"user_id": user["user_id"], "office_id": None}, {"_id": 0, "fatos": 0}).sort("created_at", DESCENDING).to_list(50)
+    return [_peca_out(r) for r in rows]
+
+
+def _peca_arquivo(p: dict, formato: str) -> Response:
+    if formato == "docx":
+        return Response(content=_render_docx(p["titulo"], _pc.paragrafos(p)), media_type=DOCX_MIME, headers={"Content-Disposition": f'attachment; filename="{p["peca_id"]}.docx"'})
+    return Response(content=_render_pdf(p["titulo"], _pc.paragrafos(p)), media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{p["peca_id"]}.pdf"'})
+
+
+@api.get("/pecas/{peca_id}/arquivo")
+async def peca_arquivo(peca_id: str, formato: str = "pdf", user=Depends(get_user)):
+    p = await db.pecas.find_one({"peca_id": peca_id, "user_id": user["user_id"], "office_id": None}, {"_id": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail="not_found")
+    return _peca_arquivo(p, formato)
+
+
+@api.post("/office/cases/{case_id}/pecas")
+async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
+    """Escritório: com o crédito do serviço consumido nas últimas 24 h; fatos do caso compartilhado pelo cliente (se houver) e do relato."""
+    _no_apoio(ctx)
+    tipo = _pc.SLUG_TIPO.get(body.slug)
+    if not tipo:
+        raise HTTPException(status_code=422, detail="servico_sem_peca")
+    await _case_of(case_id, ctx)
+    if not ctx.get("isento") and not await db.consumos.find_one({"office_id": ctx["office_id"], "servico": body.slug, "status": "debitado", "at": {"$gt": now_utc() - timedelta(hours=24)}}, {"_id": 1}):
+        raise HTTPException(status_code=402, detail="servico_nao_consumido")
+    if await db.pecas.count_documents({"office_id": ctx["office_id"], "created_at": {"$gt": now_utc() - timedelta(hours=24)}}) >= 30:
+        raise HTTPException(status_code=429, detail="limite_pecas_dia")  # um crédito não libera IA sem limite
+    if body.transf_id:
+        t = await _tr_vinculada(body.transf_id, ctx)
+        if "relatorio" not in t["itens"]:
+            raise HTTPException(status_code=403, detail="fora_do_escopo")
+        fatos, motor_id = await _peca_fatos(t["user_id"], body.relato)
+    else:
+        if len(body.relato.strip()) < 40:
+            raise HTTPException(status_code=422, detail="relato_curto")  # sem caso compartilhado, os fatos vêm do relato do profissional
+        fatos, motor_id = _pc.fatos_do_caso(None, None, {}, None, [], body.relato), None
+    try:
+        corpo = await _peca_gerar(tipo, fatos)
+    except Exception as e:
+        logger.warning("peca escritorio falhou: %s", e)
+        raise HTTPException(status_code=502, detail="ia_indisponivel")
+    n = await db.pecas.count_documents({"office_id": ctx["office_id"], "case_id": case_id, "slug": body.slug}) + 1
+    p = {"peca_id": f"pc_{uuid.uuid4().hex[:10]}", "user_id": ctx["user_id"], "office_id": ctx["office_id"], "case_id": case_id, "slug": body.slug, "tipo": tipo,
+         "versao": n, "motor_id": motor_id, "transf_id": body.transf_id, "fatos": fatos, **corpo, "created_at": now_utc()}
+    await db.pecas.insert_one(dict(p))
+    await _case_event(case_id, ctx["office_id"], "peca.gerada", p["peca_id"], ctx["user_id"])
+    return _peca_out(p)
+
+
+@api.get("/office/cases/{case_id}/pecas")
+async def pecas_escritorio(case_id: str, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    await _case_of(case_id, ctx)
+    rows = await db.pecas.find({"office_id": ctx["office_id"], "case_id": case_id}, {"_id": 0, "fatos": 0}).sort("created_at", DESCENDING).to_list(50)
+    return [_peca_out(r) for r in rows]
+
+
+@api.get("/office/pecas/{peca_id}/arquivo")
+async def peca_escritorio_arquivo(peca_id: str, formato: str = "pdf", ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    p = await db.pecas.find_one({"peca_id": peca_id, "office_id": ctx["office_id"]}, {"_id": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail="not_found")
+    return _peca_arquivo(p, formato)
+
+
 # ---------------------------------------------------------------- Estorno do consumidor (quatro gatilhos, sete estados, sete dias)
 class EstornoIn(BaseModel):
     pedido_id: str
@@ -14841,6 +14989,7 @@ async def _est_executar(e: dict, por: str) -> dict:
         return e
     e = await _est_mudar(e, "concluido", "operadora", None, concluido_em=now_utc(), operadora_id=op)
     await db.servico_pedidos.update_one({"pedido_id": e["pedido_id"]}, {"$set": {"encerrado_cobranca": True, "status": "estornado"}})
+    asyncio.create_task(_drive_recibo_estorno(e))
     await _notify(e["user_id"], "Valor devolvido", _est.TEXTOS["TE-07"], "pagamento")
     return e
 
@@ -14941,6 +15090,13 @@ def _est_recibo_pdf(user: dict, e: dict) -> bytes:
     SimpleDocTemplate(buf, pagesize=A4, title="Comprovante de estorno").build(
         [Paragraph("<b>Aposent<font color='#1F5FD6'>ei!</font> — Comprovante de estorno</b>", ss["Title"]), Spacer(1, 12)] + [Paragraph(x, ss["Normal"]) for x in linhas])
     return buf.getvalue()
+
+
+async def _drive_recibo_estorno(e: dict):
+    u = await db.users.find_one({"user_id": e["user_id"]}, {"_id": 0})
+    if u:
+        with suppress(Exception):
+            await _drive_save(u, f"Comprovante de estorno - {e['estorno_id']} - {e['servico']}.pdf", await run_in_threadpool(_est_recibo_pdf, u, e), "application/pdf", DRIVE_SUBPASTAS[5])
 
 
 @api.get("/estornos/{estorno_id}/comprovante")
