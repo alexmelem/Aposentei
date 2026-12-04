@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { FeriadosPanel } from "@/src/components/admin/FeriadosPanel";
+import { CalibracaoPanel } from "@/src/components/admin/CalibracaoPanel";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -78,6 +79,7 @@ export default function NormasAdmin() {
             <Text style={styles.small}>Calendário carregado: {(v?.calendario_anos || []).join(", ") || "nenhum ano"}.</Text>
           </View>
           <FeriadosPanel />
+          <CalibracaoPanel />
         </ScrollView>
       )}
     </View>

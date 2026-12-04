@@ -134,3 +134,21 @@
 - POST /api/office/versions/{id}/pdf-link -> {url:/api/office/pdf/{ticket 5 min}}; GET baixa PDF e registra entrega
 - GET /api/admin/normas/feriados?uf=, POST /api/admin/normas/feriados/conferir; carga scripts/carga_feriados.py (27 UFs + 25 capitais, 2025-2027)
 - Frontend: office-tools (botão "Ler o documento com IA", confirmação, CaseSaveBar), office-empresa (CaseSaveBar), escritorio (BrandCard), admin/normas (FeriadosPanel)
+
+## Iteration 112 (main agent) — novo visual do cliente + calibração automática
+- Tema: papel #FAF9F6, tinta #1A1A1A, apoio #6B7370, régua #D8D4CB, destaque #8B3A2E; raios maiores (formas da referência)
+- Início do cliente: pergunta "O que você precisa fazer agora?", botão único de continuidade, 3 cartões de caminho, vitrine em 4 atos (≤3 por ato, preço em real); itens antigos em "Mais opções"
+- POST /api/admin/calibracao/propor (multipart file+documento), GET /api/admin/calibracao, POST /api/admin/calibracao/aprovar {aba, codigos}; leitura IA usa pontos aprovados (provisórios)
+- Admin > Normas: CalibracaoPanel
+
+## Iteration 113 (main agent) — acesso sem senha, primeiro ato, espaços, convite, ajustes do consumidor
+- Tema: papel #FFFFFF, tinta #1F1F1F, apoio #7C8583, régua #E8E3D9, destaque #D0613A; logo original fixa (Aposent preto + ei! azul #1F5FD6 + marca amarela)
+- Acesso sem senha: /(auth)/acesso (contato) -> /(auth)/codigo (6 dígitos) ; POST /api/auth/codigo/solicitar {contato, dispositivo} ; POST /api/auth/codigo/confirmar {contato, codigo, dispositivo}; estados ERR-ACESSO-01..06; GET /api/auth/sessoes, POST /api/auth/sessoes/{sid}/encerrar; POST /api/auth/ajuda (suporte sem login, tela /(auth)/ajuda)
+- WhatsApp sem provedor => sempre falha_no_envio (ERR-ACESSO-05). Login com senha/Google em "Outras formas de entrar"
+- Espaços: POST /api/espacos {catalogo escritorio|contabil|empresa, nome, cnpj, registro}; GET /api/espacos; POST /api/espacos/ativo {office_id}; X-Office-Id IGNORADO (espaço vem da sessão); X-Superficie: app recusa espaço profissional (admin isento)
+- Registro declarado: GET/POST /api/registro, /registro/{tipo}/reconfirmar|remover; tela /registro
+- Travas: GET /api/espaco/servicos, /api/espaco/servico/{slug} (TR-01..05)
+- Convite: GET /api/convites/{token} (público, nome só se válido), POST /aceitar (TR-06/TR-07), /recusar; tela /convite/[token]
+- Escritório: primeiro ato (3 cartões + "Fui convidado para uma equipe"), seletor de espaço no topo, aba Serviços com travas
+- Consumidor: Caminhos levam ao fluxo real; análise preliminar mostra só conformidade + "Como dar entrada no Meu INSS" + balões de serviços pagos; quiz pede nascimento/sexo/benefício/negativa antes; documentos reduzidos aos usados pelos serviços; aviso de documento ilegível/outro tipo no topo
+- Planos -> forma de pagamento (Pix/Boleto/Cartão); admin interno sem custo

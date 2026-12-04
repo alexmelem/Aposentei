@@ -6,7 +6,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
-import { MedicalCard, MEDICAL_BENEFITS } from "@/src/components/MedicalCard";
+import { OfertasPagas } from "@/src/components/home/OfertasPagas";
 import { ListenButton } from "@/src/components/ListenButton";
 import { planName } from "@/src/utils/config";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -45,7 +45,7 @@ export default function Analysis() {
           <>
             <View style={[styles.result, !last.positive && { backgroundColor: colors.surfaceSecondary }]} testID="analysis-result">
               <MaterialCommunityIcons name={last.positive ? "star-circle" : "information"} size={48} color={last.positive ? colors.onBrandPrimary : colors.brandPrimary} />
-              <Text style={[styles.resultLabel, !last.positive && { color: colors.muted }]}>{last.positive ? "Boa notícia! Você pode ter direito a:" : "Resultado da sua análise"}</Text>
+              <Text style={[styles.resultLabel, !last.positive && { color: colors.muted }]}>{last.positive ? "Análise preliminar: está de acordo com as regras de" : "Análise preliminar: ainda não cumpre as regras de"}</Text>
               <Text style={[styles.resultTitle, !last.positive && { color: colors.onSurface }]} testID="analysis-benefit">{last.benefit_name || "Precisamos de mais informações"}</Text>
               <Text style={[styles.date, !last.positive && { color: colors.muted }]}>Feita em {new Date(last.created_at).toLocaleDateString("pt-BR")}</Text>
             </View>
@@ -58,7 +58,9 @@ export default function Analysis() {
               </View>
             ) : null}
 
-            {MEDICAL_BENEFITS.includes(last.recommended_benefit) ? <MedicalCard testID="analysis-medical" /> : null}
+            <PrimaryButton testID="analysis-guia-meuinss" title="Como dar entrada no Meu INSS" variant="outline" onPress={() => router.push("/govbr")}
+              icon={<MaterialCommunityIcons name="map-marker-path" size={26} color={colors.brandPrimary} />} />
+            <OfertasPagas slugs={last.positive ? ["simulacao-beneficio", "relatorio-caso", "pagamento-nao-recebido"] : ["simulacao-beneficio", "relatorio-caso", "recurso-negativa"]} testID="analysis-ofertas" />
 
             {adh ? (
               <View style={styles.card} testID="analysis-plan">

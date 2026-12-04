@@ -1,0 +1,87 @@
+import { useEffect, useState } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useRouter } from "expo-router";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { api } from "@/src/utils/api";
+
+const ATO_SUB: Record<string, string> = {
+  "Entender o meu caso": "Diagnóstico e relatório do seu CNIS",
+  "Conferir o que já foi concedido": "Revisão e pagamento não recebido",
+  "Projetar o resultado": "Simulação do seu benefício",
+  Agir: "Recurso, perícia e acompanhamento",
+};
+// Destino real de cada serviço do consumidor (antes todos abriam o atendimento)
+export const DESTINO: Record<string, { pathname: string; params?: any }> = {
+  "diagnostico-caso": { pathname: "/(onboarding)/quiz" },
+  "relatorio-caso": { pathname: "/conferencia" },
+  "relatorio-caso-especial": { pathname: "/conferencia" },
+  "revisao-beneficio": { pathname: "/conferencia" },
+  "pagamento-nao-recebido": { pathname: "/conferencia" },
+  "simulacao-beneficio": { pathname: "/cnis" },
+  "recurso-negativa": { pathname: "/(tabs)/documentos" },
+  "preparacao-pericia": { pathname: "/(tabs)/documentos" },
+  "acompanhamento-caso": { pathname: "/(tabs)/meu-caso" },
+};
+const brl = (c?: number | null) => (c == null ? "" : c === 0 ? "Gratuito" : `R$ ${(c / 100).toFixed(2).replace(".", ",").replace(",00", "")}`);
+const slug = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+
+/** "Caminhos" da tela inicial: os quatro atos do consumidor; tocar abre os serviços daquele ato, com preço em real (nunca crédito). */
+export function Vitrine() {
+  const router = useRouter();
+  const [itens, setItens] = useState<any[]>([]);
+  const [aberto, setAberto] = useState<string | null>(null);
+  useEffect(() => { api<any>("/catalogo?perfil=consumidor").then((r) => setItens(r.itens || [])).catch(() => {}); }, []);
+  if (!itens.length) return null;
+  const atos: string[] = [];
+  itens.forEach((i) => { if (!atos.includes(i.ato)) atos.push(i.ato); });
+  return (
+    <View testID="home-vitrine">
+      <Text style={s.h}>Caminhos</Text>
+      {atos.map((ato, idx) => {
+        const on = aberto === ato;
+        return (
+          <View key={ato} style={[s.ato, idx === atos.length - 1 && !on && { borderBottomWidth: 0 }]}>
+            <Pressable testID={`caminho-${slug(ato)}`} accessibilityRole="button" accessibilityState={{ expanded: on }} accessibilityLabel={`${ato}. ${ATO_SUB[ato] || ""}`}
+              onPress={() => setAberto(on ? null : ato)} style={({ pressed }) => [s.row, pressed && { opacity: 0.7 }]}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={s.t}>{ato}</Text>
+                {ATO_SUB[ato] ? <Text style={s.sub}>{ATO_SUB[ato]}</Text> : null}
+              </View>
+              <MaterialCommunityIcons name={on ? "chevron-down" : "chevron-right"} size={28} color={colors.muted} />
+            </Pressable>
+            {on ? (
+              <View style={s.items}>
+                {itens.filter((i) => i.ato === ato).map((i) => (
+                  <Pressable key={i.slug} testID={`vitrine-${i.slug}`} accessibilityRole="button" accessibilityLabel={`${i.nome}. ${brl(i.preco_centavos ?? i.preco_mensal_centavos)}`}
+                    style={({ pressed }) => [s.item, pressed && { borderColor: colors.brandPrimary }]}
+                    onPress={() => router.push({ pathname: "/servico/[slug]", params: { slug: i.slug } } as any)}>
+                    <Text style={s.nome}>{i.nome}</Text>
+                    <View style={s.precoBox}>
+                      <Text style={s.preco}>{i.modelo === "assinatura" ? `${brl(i.preco_mensal_centavos)}/mês` : brl(i.preco_centavos)}</Text>
+                      {i.modelo === "assinatura" ? <Text style={s.anual}>ou {brl(i.preco_anual_centavos)} por ano</Text> : null}
+                    </View>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  h: { fontSize: fontSize.lg, fontWeight: "700", color: colors.onSurface, marginBottom: spacing.xs },
+  ato: { borderBottomWidth: 1, borderBottomColor: colors.divider },
+  row: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 76, paddingVertical: spacing.md },
+  t: { fontSize: fontSize.lg, fontWeight: "700", color: colors.onSurface },
+  sub: { fontSize: fontSize.sm, color: colors.muted, marginTop: 4, lineHeight: 22 },
+  items: { gap: spacing.sm, paddingBottom: spacing.md },
+  item: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.sm, minHeight: 64, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },
+  nome: { flexGrow: 1, flexShrink: 1, flexBasis: 160, fontSize: fontSize.base, fontWeight: "600", color: colors.onSurface },
+  precoBox: { alignItems: "flex-end" },
+  preco: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandTertiary },
+  anual: { fontSize: 14, color: colors.muted },
+});

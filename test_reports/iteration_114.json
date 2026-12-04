@@ -1,0 +1,50 @@
+{
+  "summary": "Retest of the iteration 113 fixes and the new requests. Backend: 44/44 pass. That is 35 regression tests (test_acesso_codigo, test_espacos_isolamento, test_iteration113_acesso_espacos_edge) plus 9 new ones in test_iteration114_servico_govbr_quiz.py. The new tests cover: WhatsApp code returns 409 {estado: falha_no_envio} JSON through the public URL; POST /gov-credentials returns 410; /servicos/{slug}/pedido gives admin isento/pago, client without CPF 422 cpf_obrigatorio, unknown slug 404, bad forma 422, free service pago; a real quiz flow ends in a resultado with no valor_estimado/data_requisitos and no year/month/R$ in explicacao. Frontend (390x844 and 1280x800) works: no OfficialNotice on acesso, login, signup or home; Conta has profile-fontes going to /fontes and profile-official-notice; Caminhos and vitrine rows go to /servico/<slug> with price and the 3 payment options; a client without CPF gets the CPF message; admin gets 'Liberado sem custo (conta interna).'; diagnostico-caso shows Gratuito with 'Começar agora' going to /quiz; the subscription service toggles R$ 19,90 por mês / R$ 149 por ano; unknown slug shows 'Serviço não encontrado'; analysis oferta-acao-* goes to /servico/<slug>; /cnis has no gov form and cnis-guia goes to /govbr; /govbr-account redirects to /govbr; WhatsApp in /acesso shows ERR-ACESSO-05. /escritorio at 1280: the search box and tabs no longer overlap; with one space 'Abrir outro espaço' opens the reduced primeiro ato; with two spaces the active one comes from /api/espacos and Serviços shows the right list after 3 switches (no stale list). /planos mobile and desktop: Mensal 5/10/20, Anual 5/11/23 with 'casos completos no anual' and 'N no mensal'; tapping a card selects it; plans-continue 'Continuar com Pro' opens plans-pagamento with PIX/BOLETO/CREDIT_CARD; both required texts and 'Mais escolhido' are there. Main gap: /govbr does not show 'Envie o CNIS aqui', because the screen uses the server config govbr_steps instead of its own DEFAULT_STEPS.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/config (govbr_steps)", "issue": "DEFAULT_CONFIG.govbr_steps (server.py ~3805, steps_v6 migration ~14767) has 'Emita o seu CNIS' but no 'Envie o CNIS aqui' step. Because the frontend prefers config steps, the new frontend DEFAULT_STEPS never show."},
+      {"endpoint": "GET /api/triage/latest, /api/triage/history", "issue": "_sem_datas only runs when a triage is created. 5 of 48 older triages still have a year or R$ in ai_explanation, and /analysis shows ai_explanation as stored. Sanitize when reading too."},
+      {"endpoint": "QUIZ_PROMPT", "issue": "The prompt still tells the LLM to produce valor_estimado and data_requisitos. They are removed afterwards, but the prompt should be changed so the free analysis gives conformity only (it saves tokens and lowers leak risk in proximos_passos/regras_cumpridas, which are not sanitized)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "/govbr steps", "issue": "There is no 'Envie o CNIS aqui' step. govbr.tsx:32 uses cfg.govbr_steps from the server (9 steps: análise grátis ... 'Confira CNIS e PPP com a IA') instead of DEFAULT_STEPS. 'Emita o seu CNIS' is shown and the 'Cadastrar minha conta gov.br' button is gone.", "testID": "govbr-step-*", "priority": "HIGH"},
+      {"component": "/govbr icons", "issue": "The ICONS array has 7 entries for 9 steps, so step icons do not match (e.g. 'Emita o seu CNIS' gets the file-plus icon, steps 8 and 9 both use check-circle). Reference: app/govbr.tsx:26,32", "testID": "govbr-step-*", "priority": "LOW"},
+      {"component": "planos desktop badge", "issue": "At 1280 the 'Mais escolhido' badge is not centered on the Pro card (badge center x=744, card center x=640). badgeWide uses alignSelf:center on an absolute element, which RN-web ignores; use left:0,right:0 with a centered wrapper. It also sits close to the radio.", "testID": "plan-pro", "priority": "LOW"},
+      {"component": "planos pagamento (anual)", "issue": "When Anual is selected, plans-pagamento still says 'R$ 649 por mês' and gives no annual billing info, but the order is sent with periodicidade=anual.", "testID": "plans-pagamento", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Adesão concluída", "issue": "adhesion.tsx:142-145 still shows 'Opcional: ... informe seu login. Toque aqui.' (it asks for gov.br login) and calls GET /gov-credentials. This conflicts with the 'never ask for gov.br password' requirement. Change the text to the CNIS guide wording.", "affected_testIDs": ["adhesion-gov-ask"]},
+      {"flow": "Admin client detail", "issue": "app/admin/client/[id].tsx:95 still fetches /admin/clients/{id}/gov-credentials ('O cliente ainda não cadastrou o acesso gov.br.'). This is a dead feature now.", "affected_testIDs": []}
+    ],
+    "design_issues": [
+      {"screen": "/planos mobile 390", "issues": ["Price rows are not aligned the same way: Escritório has the price right-aligned on the casos row, but Pro and Multi wrap the price below (mobileRow flexWrap). Use one layout for all cards.", "Radio cards use accessibilityState.selected, which gives no aria-checked on web. Use {checked: on} for role radio."]},
+      {"screen": "/escritorio primeiro ato (opened via 'Abrir outro espaço')", "issues": ["The text 'Escolha o primeiro serviço' is confusing when opening a second space."]},
+      {"screen": "/documentos", "issues": ["Still lists 'Comprovante de residência' as Obrigatório and CPF as optional chips (carried over from iteration 113)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration114_servico_govbr_quiz.py", "/app/test_reports/pytest/iter114_new.xml", "/app/test_reports/pytest/iter114_regression.xml"],
+  "action_items": [
+    "Make /govbr show 'Envie o CNIS aqui': add the step to DEFAULT_CONFIG.govbr_steps with a new steps_v7 migration, or have govbr.tsx use its DEFAULT_STEPS. Also fix the ICONS length.",
+    "On plans-pagamento with Anual selected, show the annual charge or period (not only 'por mês').",
+    "Center the desktop 'Mais escolhido' badge on the Pro card and align the mobile price rows.",
+    "Remove the remaining gov.br login prompts: the adhesion-gov-ask text, the dead cnis.tsx support(), removeGov and showGov/login/password state, and the admin gov-credentials fetch.",
+    "Run _sem_datas on ai_explanation when /triage/latest and /triage/history return it (5 older triages leak years), and remove valor_estimado/data_requisitos from QUIZ_PROMPT."
+  ],
+  "critical_code_review_comments": [
+    "planos.tsx:34-38 still gets the office from /offices/mine[0] and sends X-Office-Id, which is ignored. Billing and members are resolved from the server's active space, but oid may point to another office. Use /api/espacos atual.",
+    "cnis.tsx: support() (lines ~111-133) still checks gov login and password and POSTs /gov-credentials (now 410). It is not reachable from the UI, but it is dead code that should be removed.",
+    "servico/[slug].tsx: Linking.openURL(invoice_url) inside the async handler may be blocked as a popup on web. Consider showing an 'Abrir pagamento' button.",
+    "server.py is 14.8k lines and should be split into modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration114_servico_govbr_quiz.py"],
+  "success_rate": {"backend": "100% (44/44)", "frontend": "~92% (1 spec item failing: 'Envie o CNIS aqui' step on /govbr)"},
+  "seed_data_creation": "Created and then deleted by id: users test_it114ui_8ec52@example.com (user_3f765064ac1b) and test_it114esp_13994@example.com (user_9c67d533fc61), offices of_4c8f150445c5 and of_0b51d356bdbc, and admin servico_pedido sp_81478fa43dc7. The pytest file cleans up its own user, quiz, triage and pedidos. No Asaas payment was created.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Frontend env var is EXPO_PUBLIC_BACKEND_URL. Login uses '[data-testid=login-email]:visible'. For new clients set localStorage private_ack_v6_<user_id>='1'. equipe@ admin lands on /choose-profile, so click the text 'Usuário' first. Create spaces with POST /api/espacos {catalogo:'escritorio'|'empresa', nome, cnpj}. The new space becomes active. Run pytest with -n 0.",
+  "rca_of_issue": "'Envie o CNIS aqui' missing: govbr.tsx:32 renders cfg.govbr_steps whenever the server config has them. The server DEFAULT_CONFIG.govbr_steps (written to the DB by the steps_v6 migration) was never updated with the new step, so the frontend DEFAULT_STEPS that contain it are never used."
+}

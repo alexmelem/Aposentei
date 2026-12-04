@@ -8,6 +8,7 @@ import { useRouter } from "expo-router";
 import { useConfig } from "@/src/utils/config";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { OfertasPagas } from "@/src/components/home/OfertasPagas";
 import { ListenButton } from "@/src/components/ListenButton";
 import { HelpButton } from "@/src/components/HelpButton";
 import { UnderstandTools } from "@/src/components/UnderstandTools";
@@ -74,14 +75,16 @@ export default function Quiz() {
   };
   useEffect(() => { setNoLaudo(false); setNoCnis(false); setDefSel([]); }, [step]);
   const toggleDef = (k: string) => setDefSel((s) => (s.includes(k) ? s.filter((x) => x !== k) : [...s, k]));
-  const start = useCallback(async () => {
+  const [perfil, setPerfil] = useState<{ nascimento: string; sexo: "F" | "M" | null; recebe_beneficio: boolean | null; pedido_negado: boolean | null } | null>({ nascimento: "", sexo: null, recebe_beneficio: null, pedido_negado: null });
+  const start = useCallback(async (dados?: any) => {
     setError(null); setBusy("Preparando as perguntas...");
     try {
-      const r = await api<{ quiz_id: string; step: Step; count: number }>("/ai/quiz/start", { method: "POST" });
+      const r = await api<{ quiz_id: string; step: Step; count: number }>("/ai/quiz/start", { method: "POST", body: JSON.stringify(dados || {}) });
       setQuizId(r.quiz_id); setStep(r.step); setCount(r.count);
     } catch { setError("Não foi possível começar. Tente de novo."); } finally { setBusy(null); }
   }, []);
-  useEffect(() => { start(); }, [start]);
+  const nascOk = /^\d{2}\/\d{2}\/\d{4}$/.test(perfil?.nascimento || "");
+  const comecar = () => { const d = perfil; setPerfil(null); start({ ...d, nascimento: nascOk ? d?.nascimento : null }); };
 
   const answer = async (a: string, docId?: string) => {
     if (!quizId) return;
@@ -111,7 +114,8 @@ export default function Quiz() {
       const res = await uploadForm(`${API_URL}/api/upload`, { headers: { Authorization: `Bearer ${token}` }, fields: { kind }, files: { file: { uri: a.uri, name: a.fileName || "foto.jpg", mimeType: a.mimeType || "image/jpeg" } } });
       if (!res.ok) throw new Error();
       const doc = await res.json();
-      const an = await api<{ laudo_check?: LaudoCheckData | null }>(`/documents/${doc.doc_id}/analyze`, { method: "POST" }).catch(() => null);
+      const an = await api<{ laudo_check?: LaudoCheckData | null; problema?: any }>(`/documents/${doc.doc_id}/analyze`, { method: "POST" }).catch(() => null);
+      if (an?.problema) { setBusy(null); setError(`${an.problema.titulo}. ${an.problema.texto}${an.problema.dica ? ` Dica: ${an.problema.dica}` : ""}`); return; }  // aviso antes de seguir
       setLaudoCheck(an?.laudo_check || null);
       await answer("foto", doc.doc_id);
     } catch { setBusy(null); setError("Não foi possível enviar a foto. Tente de novo."); }
@@ -127,7 +131,29 @@ export default function Quiz() {
         {step && step.tipo !== "resultado" ? <Text style={styles.counter} testID="quiz-counter">Pergunta {count + 1}</Text> : null}
 
         {laudoCheck && !busy ? <LaudoCheck check={laudoCheck} testID="quiz-laudo-check" /> : null}
-        {busy ? (
+        {perfil ? (
+          <View style={{ gap: spacing.md }} testID="quiz-perfil">
+            <Text style={styles.question} accessibilityRole="header">Antes de começar</Text>
+            <Text style={styles.help}>Estes dados mudam as regras do INSS para você: idade e sexo definem a aposentadoria, e o benefício atual ou um pedido negado abrem revisão e recurso.</Text>
+            <Text style={styles.help}>Data de nascimento</Text>
+            <TextInput testID="quiz-nascimento" style={styles.input} value={perfil.nascimento} placeholder="dd/mm/aaaa" placeholderTextColor={colors.muted} keyboardType="number-pad" maxLength={10}
+              onChangeText={(v) => { const d = v.replace(/\D/g, "").slice(0, 8); setPerfil({ ...perfil, nascimento: d.length > 4 ? `${d.slice(0, 2)}/${d.slice(2, 4)}/${d.slice(4)}` : d.length > 2 ? `${d.slice(0, 2)}/${d.slice(2)}` : d }); }} />
+            {([["Sexo", "sexo", [["F", "Feminino"], ["M", "Masculino"]]], ["Você já recebe algum benefício do INSS?", "recebe_beneficio", [[true, "Sim"], [false, "Não"]]], ["Algum pedido seu foi negado pelo INSS?", "pedido_negado", [[true, "Sim"], [false, "Não"]]]] as const).map(([t, k, ops]) => (
+              <View key={k} style={{ gap: spacing.xs }}>
+                <Text style={styles.help}>{t}</Text>
+                <View style={{ flexDirection: "row", gap: spacing.sm }}>
+                  {ops.map(([v, l]) => (
+                    <Pressable key={String(v)} testID={`quiz-${k}-${String(v)}`} accessibilityRole="radio" accessibilityState={{ selected: (perfil as any)[k] === v }} onPress={() => setPerfil({ ...perfil, [k]: v } as any)}
+                      style={[styles.smallBtn, { flex: 1, borderWidth: 1, borderColor: (perfil as any)[k] === v ? colors.brandPrimary : colors.border, borderRadius: radius.sm, backgroundColor: (perfil as any)[k] === v ? colors.brandTertiary : colors.surface }]}>
+                      <Text style={styles.smallText}>{l}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            ))}
+            <PrimaryButton testID="quiz-perfil-continuar" title="Começar as perguntas" disabled={!nascOk || !perfil.sexo} onPress={comecar} />
+          </View>
+        ) : busy ? (
           <View style={styles.busy} testID="quiz-busy"><ActivityIndicator size="large" color={colors.brandPrimary} /><Text style={styles.busyText}>{busy}</Text></View>
         ) : step?.tipo === "pergunta" ? (
           <View style={{ gap: spacing.md }}>
@@ -234,22 +260,15 @@ export default function Quiz() {
             <View style={styles.benefit}>
               <MaterialCommunityIcons name="star-circle" size={40} color={colors.onBrandPrimary} />
               <View style={{ flex: 1 }}>
-                <Text style={styles.benefitLabel}>{step.elegivel === false ? "Benefício analisado (ainda sem direito hoje)" : "O pedido que você deve fazer"}</Text>
+                <Text style={styles.benefitLabel}>{step.elegivel === false ? "Pelas suas respostas, ainda não cumpre as regras de" : "Pelas suas respostas, está de acordo com as regras de"}</Text>
                 <Text style={styles.benefitName} testID="quiz-benefit">{step.benefit_name}</Text>
               </View>
             </View>
             <View style={styles.card}>
               <Text style={styles.body}>{step.explicacao}</Text>
-              {step.regras_cumpridas?.length ? (
-                <View testID="quiz-result-rules" style={{ gap: 4 }}>
-                  <Text style={[styles.body, { fontWeight: "800" }]}>Requisitos</Text>
-                  {step.regras_cumpridas.map((r, i) => <Text key={i} style={styles.body}>{/n[ãa]o cumpr|falta|pendente|confirmar|ainda n[ãa]o|aguard/i.test(r) ? "✗" : "✓"} {r}</Text>)}
-                </View>
-              ) : null}
-              {step.valor_estimado ? <Text style={styles.body} testID="quiz-result-value"><Text style={{ fontWeight: "800" }}>Valor provável: </Text>{step.valor_estimado}</Text> : null}
-              {step.data_requisitos ? <Text style={styles.body} testID="quiz-result-date"><Text style={{ fontWeight: "800" }}>Quando cumpre o que falta: </Text>{step.data_requisitos}</Text> : null}
-              {step.deficiencia_desde ? <Text style={styles.body} testID="quiz-result-pcd"><Text style={{ fontWeight: "800" }}>Deficiência desde: </Text>{step.deficiencia_desde} (1º laudo)</Text> : null}
-              <Text style={styles.note}>Simulação matemática feita por software, sem parecer jurídico.</Text>
+              <Text style={styles.note}>Análise preliminar: diz se as suas respostas estão de acordo com as regras do benefício. Não é parecer jurídico e não calcula data nem valor.</Text>
+              <PrimaryButton testID="quiz-guia-meuinss" title="Como dar entrada no Meu INSS" variant="outline" onPress={() => router.push("/govbr")}
+                icon={<MaterialCommunityIcons name="map-marker-path" size={26} color={colors.brandPrimary} />} />
               <ListenButton text={`${step.benefit_name}. ${step.explicacao}`} autoPlay testID="quiz-result-listen" />
             </View>
             {step.contribuicao ? (
@@ -273,16 +292,7 @@ export default function Quiz() {
                 <Text style={styles.small}>Na dúvida, a nossa equipe ajuda a gerar a guia certa.</Text>
               </View>
             ) : null}
-            {step.atrasados ? (
-              <View style={styles.legalIdeal} testID="quiz-atrasados-result">
-                <View style={styles.photoHead}><MaterialCommunityIcons name="cash-multiple" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>Atrasados estimados</Text></View>
-                <Text style={styles.atrTotal} testID="quiz-atrasados-total">{brl(step.atrasados.total)}</Text>
-                <Text style={styles.noLaudoT}>{step.atrasados.months} meses desde o fim do auxílio-doença ({step.atrasados.end}), cerca de {brl(step.atrasados.monthly)} por mês, já com o 13º.</Text>
-                {step.atrasados.limited_5y ? <Text style={styles.noLaudoT}>Contamos só os últimos 5 anos, que é o limite da lei.</Text> : null}
-                <Text style={styles.small}>Cálculo aproximado: o auxílio-acidente é metade do salário de benefício (base: {step.atrasados.basis}). O valor exato é calculado pelo INSS e pode ser corrigido.</Text>
-                <ListenButton text={`Você pode ter cerca de ${brl(step.atrasados.total)} de atrasados, de ${step.atrasados.months} meses. É um cálculo aproximado.`} testID="quiz-atrasados-result-listen" />
-              </View>
-            ) : null}
+            <OfertasPagas slugs={step.elegivel === false ? ["simulacao-beneficio", "relatorio-caso", "recurso-negativa"] : ["simulacao-beneficio", "relatorio-caso", "pagamento-nao-recebido", "preparacao-pericia"]} testID="quiz-ofertas" />
             {step.benefit_key === "bpc" ? (
               <View style={styles.govCard} testID="quiz-cadunico">
                 <View style={styles.photoHead}><MaterialCommunityIcons name="home-account" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>Faça ou atualize o CadÚnico</Text></View>
@@ -300,7 +310,7 @@ export default function Quiz() {
                 <View style={styles.photoHead}><MaterialCommunityIcons name="scale-balance" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>Casos assim costumam precisar de um advogado</Text></View>
                 <Text style={styles.noLaudoT}>{step.motivo_plano || "Na sua casa moram pessoas que não entram no grupo familiar do BPC. O INSS costuma somar a renda delas e negar o pedido. Um advogado prova quem não entra na conta, no INSS ou na Justiça."}</Text>
                 <ListenButton text={`Casos assim costumam precisar de um advogado. ${step.motivo_plano || ""}`} testID="quiz-legal-ideal-listen" />
-                <Text style={styles.noLaudoT}>Se quiser, veja os advogados cadastrados em Advogados e médicos. A contratação é direta com o profissional.</Text>
+                <Text style={styles.noLaudoT}>Se quiser, leve o caso a um advogado de sua confiança: em Meu caso você gera um código e escolhe o que compartilhar.</Text>
               </View>
             ) : null}
             <Text style={styles.note}>É uma orientação. Quem decide é o INSS. Simulação feita por software, sem parecer jurídico.</Text>

@@ -9,25 +9,25 @@ import { HelpButton } from "@/src/components/HelpButton";
 import { useRouter } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
-import { useConfig } from "@/src/utils/config";
 
 const DEFAULT_STEPS = [
   { icon: "cellphone-arrow-down", title: "Baixe o app Meu INSS", text: "Procure 'Meu INSS' na loja do seu celular (Play Store ou App Store) e instale. É grátis." },
   { icon: "account-key", title: "Entre com a conta gov.br", text: "Toque em 'Entrar com gov.br'. Digite seu CPF e toque em 'Continuar'." },
   { icon: "lock-reset", title: "Não tem senha? Crie uma", text: "Toque em 'Criar conta gov.br'. Responda as perguntas ou use o reconhecimento do rosto (selfie)." },
   { icon: "shield-star", title: "Aumente o nível da conta", text: "Para pedir benefícios, sua conta precisa ser Prata ou Ouro. Use o app gov.br e faça a validação facial." },
+  { icon: "file-download", title: "Emita o seu CNIS", text: "No Meu INSS, toque em 'Extrato de Contribuição (CNIS)', depois em 'Baixar PDF'. O arquivo fica salvo no celular." },
+  { icon: "upload", title: "Envie o CNIS aqui", text: "Volte ao Aposentei, abra Documentos e envie o PDF do CNIS. Nunca informe a sua senha do gov.br a ninguém." },
   { icon: "file-plus", title: "Faça o pedido", text: "No Meu INSS, toque em 'Pedir benefício', procure o nome do benefício e siga as perguntas." },
   { icon: "paperclip", title: "Anexe os documentos", text: "Envie fotos dos documentos que separamos para você aqui no app (laudos, RG, CPF, etc.)." },
   { icon: "bell-ring", title: "Acompanhe o pedido", text: "Em 'Consultar pedidos' você vê se foi aprovado ou se o INSS pediu mais documentos." },
 ];
 
-const ICONS = ["cellphone-arrow-down", "account-key", "lock-reset", "shield-star", "file-plus", "paperclip", "bell-ring"];
+
 
 export default function GovBr() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const cfg = useConfig();
-  const STEPS = (cfg?.govbr_steps?.length ? cfg.govbr_steps : DEFAULT_STEPS).map((s, i) => ({ ...s, icon: ICONS[i] || "check-circle" }));
+  const STEPS = DEFAULT_STEPS; // passos fixos do app (inclui emitir e enviar o CNIS); o app não pede senha do gov.br
   const [docs, setDocs] = useState<{ benefit_name: string; documents: string[] } | null>(null);
   useEffect(() => { api<any>("/benefit-docs").then(setDocs).catch(() => {}); }, []);
   const all = STEPS.map((s, i) => `Passo ${i + 1}. ${s.title}. ${s.text}`).join(" ");
@@ -69,8 +69,6 @@ export default function GovBr() {
             </View>
           </View>
         ) : null}
-        <PrimaryButton testID="govbr-go-account" title="Cadastrar minha conta gov.br no app" variant="secondary" onPress={() => router.push("/govbr-account")}
-          icon={<MaterialCommunityIcons name="account-lock" size={24} color={colors.onBrandSecondary} />} />
         <PrimaryButton testID="govbr-go-protocolo" title="Prefere o pedido automatizado? Veja aqui" variant="outline" onPress={() => router.push("/protocolo" as any)} />
       </ScrollView>
     </View>

@@ -121,8 +121,8 @@ def test_lista_casos_so_do_escritorio(env):
     mine = [c["case_id"] for c in requests.get(f"{B}/office/cases", headers=env["oh"]).json()]
     other = [c["case_id"] for c in requests.get(f"{B}/office/cases", headers={**h2, "X-Office-Id": o2}).json()]
     assert env["cid"] in mine and c2 not in mine and other == [c2]
-    # cabeçalho forjado com escritório alheio é recusado
-    assert requests.get(f"{B}/office/cases", headers={**h2, "X-Office-Id": env["oid"]}).status_code == 403
+    # cabeçalho forjado com escritório alheio é ignorado (TISO-03): a lista continua só do espaço da sessão
+    assert [c["case_id"] for c in requests.get(f"{B}/office/cases", headers={**h2, "X-Office-Id": env["oid"]}).json()] == [c2]
     assert requests.get(f"{B}/office/cases/{env['cid']}/verify", headers={**h2, "X-Office-Id": o2}).status_code == 404
     assert requests.get(f"{B}/office/cases/{env['cid']}/export", headers={**h2, "X-Office-Id": o2}).status_code == 404
 

@@ -65,7 +65,7 @@ function Gate() {
   useEffect(() => {
     if (loading) return;
     const inAuth = segments[0] === "(auth)";
-    const isPublic = segments[0] === "fontes";
+    const isPublic = segments[0] === "fontes" || segments[0] === "convite";
     const inAdmin = segments[0] === "admin";
     const home = user?.role === "admin" ? "/admin" : "/(tabs)";
     if (isPublic) return;
@@ -74,9 +74,11 @@ function Gate() {
       // Equipe, médico ou advogado: escolher o perfil depois do login
       getActAs().then((a) => { if (!a) router.replace("/choose-profile" as any); });
     }
-    if (segments[0] === "choose-profile") { if (!user) router.replace("/(auth)/signup"); return; }
-    if (!user && !inAuth) router.replace("/(auth)/signup");
-    else if (user && inAuth) router.replace(home as any);
+    if (segments[0] === "choose-profile") { if (!user) router.replace("/(auth)/acesso" as any); return; }
+    if (!user && !inAuth) router.replace("/(auth)/acesso" as any);
+    else if (user && inAuth) AsyncStorage.getItem("convite_pendente").then((t) => {  // volta ao convite depois de entrar
+      if (t) { AsyncStorage.removeItem("convite_pendente"); router.replace(`/convite/${t}` as any); } else router.replace(home as any);
+    });
     else if (user && inAdmin && user.role !== "admin") router.replace(home as any);
     else if (user && !user.real_role && !["admin", "doctor", "lawyer"].includes(user.role || "") && !profileOk(user) && segments[0] !== "complete-phone") router.replace("/complete-phone" as any);
     else if (user && profileOk(user) && segments[0] === "complete-phone") router.replace(home as any);
@@ -90,9 +92,10 @@ function Gate() {
     );
   }
     const isAdmin = segments[0] === "admin";
+    const largo = ["escritorio", "planos", "office-tools", "office-empresa"].includes(String(segments[0]));  // telas profissionais usam a largura do computador
     return (
     <View style={styles.webOuter}>
-      <View style={[styles.webInner, Platform.OS === "web" && { maxWidth: isAdmin ? (segments.length > 1 ? 820 : 1200) : 640 }]}>
+      <View style={[styles.webInner, Platform.OS === "web" && { maxWidth: isAdmin ? (segments.length > 1 ? 820 : 1200) : largo ? 1280 : 640 }]}>
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }} />
       </View>
       {nudge ? (

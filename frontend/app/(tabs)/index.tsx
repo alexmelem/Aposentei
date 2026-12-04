@@ -1,33 +1,24 @@
 import { useCallback, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View, RefreshControl } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View, RefreshControl, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { Vitrine } from "@/src/components/home/Vitrine";
 import { Logo } from "@/src/components/Logo";
-import { AnalysisBubble } from "@/src/components/AnalysisBubble";
-import { OfficialNotice } from "@/src/components/OfficialNotice";
-import { useConfig } from "@/src/utils/config";
+import { ListRow, Avatar } from "@/src/components/ui/ListRow";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
 import { api } from "@/src/utils/api";
 
 type TriageOut = { triage_id: string; recommended_benefit?: string | null; benefit_name?: string | null; created_at: string };
 
-function Tile({ testID, icon, color, title, sub, onPress }: { testID: string; icon: any; color: string; title: string; sub: string; onPress: () => void }) {
-  return (
-    <Pressable testID={testID} onPress={onPress} accessibilityRole="button" accessibilityLabel={`${title}. ${sub}`} style={({ pressed }) => [styles.tile, pressed && { opacity: 0.85 }]}>
-      <View style={[styles.tileIcon, { backgroundColor: color + "18" }]}><MaterialCommunityIcons name={icon} size={28} color={color} /></View>
-      <Text style={styles.tileTitle} numberOfLines={1}>{title}</Text>
-      <Text style={styles.tileSub} numberOfLines={1}>{sub}</Text>
-    </Pressable>
-  );
-}
-
+/** Tela inicial no estilo das referências: pergunta grande, cartão "continuar de onde parei", Caminhos em linhas e atalhos. */
 export default function Home() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { width } = useWindowDimensions();
+  const wide = width >= 900;
   const { user } = useAuth();
-  const cfg = useConfig();
   const [triage, setTriage] = useState<TriageOut | null>(null);
   const [docsCount, setDocsCount] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -55,121 +46,64 @@ export default function Home() {
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const nextTodo = check?.items.find((i) => !i.done);
+  const cont = caseInfo?.status_label
+    ? { title: "Andamento do meu pedido", sub: caseInfo.status_label, to: "/notifications" }
+    : triage
+      ? { title: "Meu pedido", sub: nextTodo ? `Próximo passo: ${nextTodo.title}` : check?.ready ? "Tudo entregue" : "Veja o que falta", to: "/checklist" }
+      : { title: "Entender o meu caso", sub: "Responda algumas perguntas simples", to: "/analysis" };
 
   return (
     <View style={styles.root} testID="home-screen">
       <ScrollView
-        contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.lg, paddingBottom: spacing.xxl }]}
+        contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.lg, paddingHorizontal: wide ? spacing.xl : spacing.lg }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} tintColor={colors.brandPrimary} />}
       >
-        <View style={styles.header}>
-          <Logo size={52} showText={false} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.hello}>Olá, {user?.name?.split(" ")[0] || "amigo(a)"}</Text>
-            <Text style={styles.subHello}>Aposentei!</Text>
-          </View>
+        <View style={styles.top}>
+          <Logo size={44} horizontal />
+          <Pressable testID="home-avatar" accessibilityRole="button" accessibilityLabel="Abrir minha conta" onPress={() => router.push("/(tabs)/profile" as any)} hitSlop={8}>
+            <Avatar size={48} />
+          </Pressable>
         </View>
 
-
-        <AnalysisBubble hasTriage={!!triage} />
-
-        {caseInfo?.status_label ? (
-          <ActionCard testID="home-case-status" icon="file-check" color={colors.brandPrimary}
-            title={`Seu pedido: ${caseInfo.status_label}`} subtitle={caseInfo.protocolo ? `Protocolo ${caseInfo.protocolo}. Toque para ver o andamento.` : "Toque para ver o andamento."}
-            onPress={() => router.push("/notifications")} />
-        ) : null}
-
-
-        {triage && check && check.pending > 0 && !caseInfo ? (
-          <Pressable testID="home-pending" style={styles.pending} onPress={() => router.push("/checklist")} accessibilityRole="button">
-            <View style={styles.pendingBadge}><Text style={styles.pendingNum} testID="home-pending-count">{check.pending}</Text></View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.pendingTitle}>{check.pending === 1 ? "Falta 1 coisa para o seu pedido" : `Faltam ${check.pending} coisas para o seu pedido`}</Text>
-              <Text style={styles.pendingSub}>{nextTodo ? `Próximo passo: ${nextTodo.title}. ` : ""}Toque para ver.</Text>
-            </View>
-            <MaterialCommunityIcons name="chevron-right" size={32} color={colors.onBrandTertiary} />
-          </Pressable>
-        ) : null}
-
-        {triage && check?.ready ? (
-          <ActionCard testID="home-ready" icon="check-decagram" color={colors.success}
-            title="Tudo entregue" subtitle="Siga com o guia ou o pedido automatizado"
-            onPress={() => router.push("/checklist")} />
-        ) : null}
-
-        {retire?.future ? (
-          <Pressable testID="home-countdown" style={styles.countdown} onPress={() => router.push("/cnis")} accessibilityRole="button">
-            <MaterialCommunityIcons name="calendar-clock" size={40} color={colors.accent} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.countLabel}>Falta para a sua aposentadoria</Text>
-              <Text style={styles.countValue} testID="home-countdown-value">{countdown(retire.today, retire.date)}</Text>
-            </View>
-            <MaterialCommunityIcons name="chevron-right" size={28} color={colors.onBrandSecondary} />
-          </Pressable>
-        ) : null}
-
-        <ActionCard testID="go-referral" icon="gift" color={colors.brandPrimary}
-          title="Indique e ganhe" subtitle="Desconto na Conferência do CNIS/PPP"
-          onPress={() => router.push("/referral")} />
-
-        {story === "novo" ? (
-          <ActionCard testID="go-testimonial" icon="star-circle" color={colors.success}
-            title="Conte sua história" subtitle="Seu benefício saiu! Deixe seu depoimento"
-            onPress={() => router.push("/testimonial")} />
-        ) : null}
-
-        <Pressable testID="home-voice-ask" style={styles.heroCard} onPress={() => router.push("/voice")}>
-          <View style={styles.heroIcon}><MaterialCommunityIcons name="microphone" size={40} color={colors.onBrandPrimary} /></View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.heroTitle}>{cfg?.welcome_title || "Falar com o atendente"}</Text>
-            <Text style={styles.heroSub}>{cfg?.welcome_text || "Toque, fale o que está acontecendo e nós te ajudamos"}</Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={32} color={colors.onBrandPrimary} />
-        </Pressable>
-
-        <View style={styles.grid}>
-          {triage ? <Tile testID="go-checklist" icon="clipboard-check" color={colors.brandPrimary} title="Meu pedido" sub={check ? `${check.done} de ${check.total} prontos` : "O que falta"} onPress={() => router.push("/checklist")} /> : null}
-          <Tile testID="go-conferencia" icon="clipboard-check-outline" color={colors.brandPrimary} title="Conferência por IA" sub="CNIS e PPP item por item" onPress={() => router.push("/conferencia" as any)} />
-          <Tile testID="go-documents" icon="file-document-multiple" color={colors.brandSecondary} title="Documentos" sub={`${docsCount} enviado(s)`} onPress={() => router.push("/documents")} />
-          <Tile testID="go-support" icon="headset" color={colors.success} title="Suporte" sub="Tire dúvidas" onPress={() => router.push("/support")} />
+        <View style={styles.headBlock}>
+          <Text style={[styles.h1, wide && { fontSize: 44, lineHeight: 52 }]} testID="home-question">O que você quer resolver hoje?</Text>
+          <Text style={styles.lead}>{user?.name ? `Olá, ${user.name.split(" ")[0]}. ` : ""}Escolha por onde começar.</Text>
         </View>
 
-        <Pressable testID="home-more" onPress={() => setMore(!more)} style={styles.more} accessibilityRole="button" accessibilityState={{ expanded: more }}>
-          <Text style={styles.moreT}>{more ? "Mostrar menos" : "Mais opções"}</Text>
-          <MaterialCommunityIcons name={more ? "chevron-up" : "chevron-down"} size={28} color={colors.brandPrimary} />
+        <Pressable testID="home-continue" accessibilityRole="button" accessibilityLabel={`${cont.title}. ${cont.sub}. Continuar`}
+          onPress={() => router.push(cont.to as any)} style={({ pressed }) => [styles.cont, pressed && { opacity: 0.85 }]}>
+          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+            <Text style={styles.contLabel}>{triage || caseInfo ? "Continuar de onde parei" : "Comece por aqui"}</Text>
+            <Text style={styles.contTitle}>{cont.title}</Text>
+            <Text style={styles.contSub}>{cont.sub}</Text>
+          </View>
+          <Text style={styles.contGo}>{triage || caseInfo ? "Continuar" : "Começar"}</Text>
         </Pressable>
 
-        {more ? (
-          <>
-            {String(triage?.recommended_benefit || "").startsWith("aposentadoria") ? (
-              <ActionCard testID="go-cnis" icon="calculator" color={colors.brandPrimary}
-                title="Quando vou me aposentar?" subtitle="Enviar CNIS e ver a data provável"
-                onPress={() => router.push("/cnis")} />
-            ) : null}
+        <Vitrine />
 
-            <ActionCard testID="go-notifications" icon="bell-ring" color={colors.brandSecondary}
-              title="Andamento do pedido" subtitle="Avisos do andamento"
-              onPress={() => router.push("/notifications")} />
+        <View testID="home-shortcuts">
+          <Text style={styles.h2}>Atalhos</Text>
+          <ListRow testID="path-documentos" title="Enviar documentos" sub={docsCount ? `${docsCount} enviado(s)` : "CNIS, PPP, laudos e carta do INSS"} onPress={() => router.push("/(tabs)/documentos" as any)} />
+          <ListRow testID="path-falar" title="Falar com o atendente" sub="Toque e conte o que está acontecendo" onPress={() => router.push("/voice")} />
+          <ListRow testID="go-support" title="Falar com o suporte" sub="Tire suas dúvidas por mensagem" onPress={() => router.push("/support")} />
+          {more ? (<>
+            {retire?.future ? <ListRow testID="home-countdown" title="Falta para a sua aposentadoria" sub={countdown(retire.today, retire.date)} onPress={() => router.push("/cnis")} /> : null}
+            {triage && check && check.pending > 0 && !caseInfo ? <ListRow testID="home-pending" title={check.pending === 1 ? "Falta 1 coisa para o seu pedido" : `Faltam ${check.pending} coisas para o seu pedido`} sub={nextTodo?.title} onPress={() => router.push("/checklist")} /> : null}
+            <ListRow testID="go-conferencia" title="Conferência por IA" sub="CNIS e PPP conferidos item por item" onPress={() => router.push("/conferencia" as any)} />
+            {String(triage?.recommended_benefit || "").startsWith("aposentadoria") ? <ListRow testID="go-cnis" title="Quando vou me aposentar?" sub="Enviar CNIS e ver a data provável" onPress={() => router.push("/cnis")} /> : null}
+            <ListRow testID="go-notifications" title="Andamento do pedido" sub="Avisos do andamento" onPress={() => router.push("/notifications")} />
+            <ListRow testID="go-billing" title="Meu financeiro" sub="Pagamentos e boletos" onPress={() => router.push("/billing")} />
+            <ListRow testID="go-govbr" title="Como entrar no Meu INSS" sub="Passo a passo" onPress={() => router.push("/govbr")} />
+            <ListRow testID="go-referral" title="Indique e ganhe" sub="Desconto na Conferência do CNIS/PPP" onPress={() => router.push("/referral")} />
+            {story ? <ListRow testID="go-testimonial" title={story === "novo" ? "Conte sua história" : "Meu depoimento"} sub={story === "novo" ? "Seu benefício saiu! Deixe seu depoimento" : story === "aprovado" ? "Publicado na nossa página" : story === "recusado" ? "Não publicado. Escreva de novo" : "Aguardando aprovação"} onPress={() => router.push("/testimonial")} /> : null}
+          </>) : null}
+          <Pressable testID="home-more" onPress={() => setMore(!more)} style={styles.more} accessibilityRole="button" accessibilityState={{ expanded: more }}>
+            <Text style={styles.moreT}>{more ? "Mostrar menos" : "Mais opções"}</Text>
+            <MaterialCommunityIcons name={more ? "chevron-up" : "chevron-down"} size={26} color={colors.brandPrimary} />
+          </Pressable>
+        </View>
 
-            <ActionCard testID="go-billing" icon="cash-multiple" color={colors.success}
-              title="Meu financeiro" subtitle="Pagamentos e boletos"
-              onPress={() => router.push("/billing")} />
-
-            <ActionCard testID="go-govbr" icon="shield-account" color={colors.warning}
-              title="Como entrar no Meu INSS" subtitle="Passo-a-passo didático"
-              onPress={() => router.push("/govbr")} />
-
-
-            {story && story !== "novo" ? (
-              <ActionCard testID="go-testimonial-status" icon="star-circle" color={colors.success}
-                title="Meu depoimento" subtitle={story === "aprovado" ? "Publicado na nossa página" : story === "recusado" ? "Não publicado — escreva de novo" : "Aguardando aprovação"}
-                onPress={() => router.push("/testimonial")} />
-            ) : null}
-
-          </>
-        ) : null}
-
-        <OfficialNotice testID="home-official-notice" />
       </ScrollView>
     </View>
   );
@@ -187,51 +121,19 @@ function countdown(from: string, to: string) {
   return mm ? `${mm} e ${dd}` : dd;
 }
 
-function ActionCard({ title, subtitle, icon, color, onPress, testID }: { title: string; subtitle: string; icon: any; color: string; onPress: () => void; testID?: string }) {
-  return (
-    <Pressable testID={testID} onPress={onPress} style={({ pressed }) => [styles.action, { opacity: pressed ? 0.85 : 1 }]}>
-      <View style={[styles.actionIcon, { backgroundColor: color }]}>
-        <MaterialCommunityIcons name={icon} size={32} color={colors.onBrandPrimary} />
-      </View>
-      <View style={{ flex: 1 }}>
-        <Text style={styles.actionTitle}>{title}</Text>
-        <Text style={styles.actionSub}>{subtitle}</Text>
-      </View>
-      <MaterialCommunityIcons name="chevron-right" size={28} color={colors.muted} />
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
-  legalCard: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.brandPrimary, minHeight: 72 },
-  legalH: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onBrandPrimary },
-  legalT: { fontSize: fontSize.sm, color: colors.onBrandPrimary },
-  countdown: { flexDirection: "row", gap: spacing.md, alignItems: "center", padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.brandSecondary },
-  countLabel: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onBrandSecondary },
-  countValue: { fontSize: fontSize.xl, fontWeight: "900", color: colors.accent },
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { paddingHorizontal: spacing.md, gap: spacing.lg },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  tile: { flexBasis: "47%", flexGrow: 1, gap: 4, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surfaceSecondary, minHeight: 112 },
-  tileIcon: { width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center", marginBottom: 4 },
-  tileTitle: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
-  tileSub: { fontSize: fontSize.sm, color: colors.muted },
-  header: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginBottom: spacing.sm },
-  hello: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface },
-  subHello: { fontSize: fontSize.sm, color: colors.muted, fontWeight: "600" },
-  heroCard: { backgroundColor: colors.brandPrimary, borderRadius: radius.lg, padding: spacing.lg, flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 96 },
-  heroIcon: { width: 60, height: 60, borderRadius: 30, backgroundColor: "rgba(255,255,255,0.18)", alignItems: "center", justifyContent: "center" },
-  heroTitle: { color: colors.onBrandPrimary, fontSize: fontSize.lg, fontWeight: "800" },
-  heroSub: { color: colors.onBrandPrimary, fontSize: fontSize.sm, marginTop: 2 },
-  action: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, minHeight: 72 },
-  actionIcon: { width: 48, height: 48, borderRadius: 14, alignItems: "center", justifyContent: "center" },
-  actionTitle: { fontSize: fontSize.lg, fontWeight: "700", color: colors.onSurface },
-  actionSub: { fontSize: fontSize.sm, color: colors.muted, marginTop: 2 },
-  pending: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md, minHeight: 80, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.warning, backgroundColor: colors.brandTertiary },
-  pendingBadge: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.warning, alignItems: "center", justifyContent: "center" },
-  pendingNum: { color: colors.surface, fontSize: fontSize.xl, fontWeight: "900" },
-  pendingTitle: { fontSize: fontSize.lg, fontWeight: "900", color: colors.onBrandTertiary },
-  pendingSub: { fontSize: fontSize.base, color: colors.onBrandTertiary, marginTop: 2, lineHeight: 24 },
-  more: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, minHeight: 48 },
+  scroll: { gap: spacing.xl, width: "100%", maxWidth: 760, alignSelf: "center", paddingBottom: spacing.xxl },
+  top: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 48 },
+  headBlock: { gap: spacing.sm },
+  h1: { fontSize: 34, lineHeight: 42, fontWeight: "800", color: colors.onSurface },
+  lead: { fontSize: fontSize.base, color: colors.muted, lineHeight: 26 },
+  cont: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.md, padding: spacing.lg, borderRadius: radius.lg, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.brandTertiary, minHeight: 112 },
+  contLabel: { fontSize: fontSize.sm, fontWeight: "600", color: colors.brandPrimary },
+  contTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  contSub: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22 },
+  contGo: { fontSize: fontSize.base, fontWeight: "800", color: colors.brandPrimary, paddingVertical: spacing.xs },
+  h2: { fontSize: fontSize.lg, fontWeight: "700", color: colors.onSurface, marginBottom: spacing.xs },
+  more: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, minHeight: 56 },
   moreT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary },
 });

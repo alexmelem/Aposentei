@@ -64,9 +64,10 @@ def test_multi_office_requires_header():
     _office(ho, "TEST_It101 C2")
     mine = requests.get(f"{B}/offices/mine", headers=ho).json()
     assert len(mine) == 2
-    r = requests.get(f"{B}/office/clients", headers=ho)
-    assert r.status_code == 403 and r.json()["detail"] == "escolha_escritorio"
-    assert requests.get(f"{B}/office/clients", headers={**ho, "X-Office-Id": o1}).status_code == 200
+    # Regra 07: com dois vínculos e sem escolha na sessão, vale o primeiro por data de entrada; a troca é por /espacos/ativo
+    assert requests.get(f"{B}/office/clients", headers=ho).status_code == 200
+    assert requests.post(f"{B}/espacos/ativo", json={"office_id": o1}, headers=ho).status_code == 200
+    assert requests.get(f"{B}/office/clients", headers=ho).status_code == 200
 
 
 # Lista de clientes nunca traz analysis; apoio pode criar cliente sem analysis

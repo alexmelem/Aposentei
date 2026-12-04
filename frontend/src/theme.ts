@@ -8,27 +8,33 @@ export type ColorScheme = "light" | "dark";
 
 const light = {
   // Surfaces
+  // Sistema visual dos documentos v1.0 (papel #FFFFFF, tinta #1F1F1F, apoio #7C8583, régua #E8E3D9, destaque #D0613A): fundo branco, cartões creme, tinta grafite e destaque terracota
   surface: "#FFFFFF",
-  onSurface: "#111318",
-  surfaceSecondary: "#F5F7FB",
-  onSurfaceSecondary: "#111318",
-  surfaceTertiary: "#E8EDF6",
-  onSurfaceTertiary: "#111318",
-  surfaceInverse: "#111318",
+  onSurface: "#1F1F1F",
+  surfaceSecondary: "#FDF8F1",
+  onSurfaceSecondary: "#1C1F23",
+  surfaceTertiary: "#F6F4F1",
+  onSurfaceTertiary: "#1C1F23",
+  surfaceInverse: "#1C1F23",
   onSurfaceInverse: "#FFFFFF",
-  muted: "#4B5563",
+  muted: "#7C8583",
 
-  // Brand (logo: amarelo + preto + azul)
-  brand: "#1F5FD6",
+  brand: "#D0613A",
   onBrand: "#FFFFFF",
-  brandPrimary: "#1F5FD6",
+  brandPrimary: "#D0613A",
   onBrandPrimary: "#FFFFFF",
-  brandSecondary: "#111318",
+  brandSecondary: "#1C1F23",
   onBrandSecondary: "#FFFFFF",
-  brandTertiary: "#FFF4CC",
-  onBrandTertiary: "#5C4300",
-  accent: "#FFC928",
-  onAccent: "#111318",
+  brandTertiary: "#FCE6D2",
+  onBrandTertiary: "#A9441F",
+  accent: "#F4B35E",
+  onAccent: "#1C1F23",
+
+  // Degradê suave do destaque (usado só em pequenos detalhes)
+  gradientStart: "#D0613A",
+  gradientMid: "#D96A40",
+  gradientEnd: "#E8875A",
+  onGradient: "#FFFFFF",
 
   // Status
   success: "#1E6B47",
@@ -37,13 +43,13 @@ const light = {
   onWarning: "#FFFFFF",
   error: "#B42318",
   onError: "#FFFFFF",
-  info: "#1F5FD6",
+  info: "#8B3A2E",
   onInfo: "#FFFFFF",
 
   // Lines
-  border: "#DDE3EC",
-  borderStrong: "#111318",
-  divider: "#DDE3EC",
+  border: "#E8E3D9",
+  borderStrong: "#1C1F23",
+  divider: "#E8E3D9",
 };
 
 export type ThemeColors = typeof light;
@@ -52,7 +58,7 @@ export const defaultScheme = "light" satisfies ColorScheme;
 export const themes: { light: ThemeColors; dark?: ThemeColors } = { light };
 
 export const spacing = { xs: 8, sm: 12, md: 16, lg: 24, xl: 32, xxl: 48, xxxl: 64 };
-export const radius = { sm: 8, md: 16, lg: 24, pill: 999 };
+export const radius = { sm: 8, md: 14, lg: 18, pill: 999 }; // cantos das telas de referência
 export const fontSize = { sm: 16, base: 18, lg: 22, xl: 28, xxl: 34 };
 
 export function setColorScheme(scheme: ColorScheme | null) {

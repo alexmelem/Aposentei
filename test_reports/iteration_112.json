@@ -1,0 +1,46 @@
+{
+  "summary": "Iteration 112 tested the new client look and Home (390x844 and 1280x800), the AI reading calibration endpoints (propose, list, approve, then office reading) and the Admin > Normas calibration panel, including one real upload through the UI. Backend: 10 of 11 tests passed. The failure is a confirmed bug: proposing again a point that is already approved (CN-06) creates a second CN-06 record in quarantine. That copy shows up in the panel's approval queue. propor returned 48 points (32 proposed, 16 without a label), non-admin got 403, no login got 401, an invalid file got 400, an invalid document got 422. After approving 4 of my own codes the office reading returned aguardando_calibracao=false and suggestions only for approved points (CN-01/02/03/04 plus the existing CN-06). calibracao_pendente went from 47 to 43 (= 48 - 5). Frontend: the Home shows home-hero with the question, home-continue, the 3 path cards and the vitrine with 4 acts and 9 cards. All 7 prices match. There is no 'crédito' anywhere and no numbers in the first fold. home-more shows the old cards, and the 4 tabs Início/Meu caso/Documentos/Conta work. No horizontal scroll at either size, the 1280 layout is centered (max 608px column), and the new colors are applied (#8B3A2E hero, #FAF9F6 background, #F2EFE9 cards, radius 28). vitrine-mais-Agir does NOT exist: the 'Agir' act has only 3 items in data/catalogo_v1.csv, so the 'Ver todos' button never shows. The panel works: both chips, calib-propor (a real upload gave 'Documento lido: 32 de 48 pontos'), calib-aprovar and the counters. All test data was restored from a snapshot. CN-06 approved by user_7305f0283ab7 was left untouched. No deprecated Expo packages were found in the files reviewed.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/admin/calibracao/propor", "issue": "update_one(filter={aba,codigo,status:{$ne:'aprovado'}}, upsert=True) on a point that is already approved does not match, so it INSERTS a second CN-06 document with status quarentena (there is no unique index on aba+codigo). Reproduced: after propor, CN-06 had 2 docs [aprovado, quarentena]. The copy shows up in the panel queue ('Aprovar os N pontos') and can be approved again, creating 2 approved records. Fix: skip codes that are already approved (`if ok and not already_approved`), or look up the approved doc before the upsert, and create a unique index (aba, codigo). Ref: server.py:13084-13089", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/admin/calibracao/propor", "issue": "The AI gets only 'codigo · bloco · classe_risco' (the sheet has no meaning for each point), so it guesses what each code is. Each new sample overwrites the earlier proposal. Seen in the UI: sample 1 CN-02='Conferir CPF do filiado', sample 2 CN-02='Conferir a data de nascimento do titular'. Descriptions are not stable from one sample to the next, and the team approves whatever the last sample said. Consider sending a fixed title/meaning per code, or keeping the first proposal / showing the differences."},
+      {"endpoint": "POST /api/admin/calibracao/propor", "issue": "Image upload: texto='' makes `anc.lower()[:40] in (texto or anc).lower()` always true, so every 'encontrado' from the AI is accepted without checking that the label exists. Ref: server.py:13081"},
+      {"endpoint": "POST /api/admin/calibracao/propor", "issue": "Points with amostravel='NAO' (e.g. CN-03, impedimento) are still proposed and can be approved."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Vitrine 'Agir'", "issue": "vitrine-mais-Agir does not render: Agir has 3 items (recurso-negativa, preparacao-pericia, acompanhamento-caso), and the button only appears when there are more than 3. The requested '4th item' does not exist in data/catalogo_v1.csv. Either the catalog is missing an item or the requirement is wrong. The 'Ver todos' logic has no case where it can be tested.", "testID": "vitrine-mais-Agir", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Vitrine card -> Suporte", "issue": "Tapping a card opens /support?servico=<nome>, but support.tsx only reads the 'topic' param, so the chosen service is lost (the screen does not mention it).", "affected_testIDs": ["vitrine-relatorio-caso"]}
+    ],
+    "design_issues": [
+      {"screen": "Home", "issues": ["The logo is still yellow (#FFC928 accent) and is the only element outside the new palette", "The 'Serviços' header and the act headers are close to the path cards; the vitrine cards use radius.md, not the large radius of the path cards"]},
+      {"screen": "Admin > Normas / CalibracaoPanel", "issues": ["Only 'Aprovar os N pontos' exists (all or nothing). There is no way to approve or reject a single point, and the list shows only 8 items ('… e mais 14'), so the team approves points it cannot see"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration112_calibracao.py", "/app/test_reports/pytest/pytest_iter112.xml"],
+  "action_items": [
+    "Fix the duplicate upsert in calib_propor for already approved codes (server.py:13085) and create a unique index bases_calibracao(aba, codigo)",
+    "Decide on vitrine-mais-Agir: add the 4th 'Agir' item to the catalog or update the requirement",
+    "support.tsx: read the 'servico' param (or have the Vitrine pass 'topic')",
+    "CalibracaoPanel: let the team approve/reject each point and show the whole list before approving",
+    "propor: give the AI a stable meaning per code; check the label on images (OCR) or do not mark the point as found"
+  ],
+  "critical_code_review_comments": [
+    "calib_propor: anchor check skipped for images (texto empty)",
+    "calib_propor: upsert with status $ne aprovado + upsert=True = duplicate",
+    "_calibrados uses setdefault, so a duplicate does not break the reading, but it does break the panel counts and the queue"
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration112_calibracao.py"],
+  "success_rate": {"backend": "91% (10/11)", "frontend": "93% (everything requested passed except vitrine-mais-Agir, which does not exist)"},
+  "seed_data_creation": "None. The pytest run and the UI upload created proposals/samples. I took a snapshot of bases_calibracao (23 docs) before, restored it with replace_one by _id, deleted only the docs/samples that were created (am_5f2af98d1b, am_a719b6ef25) and checked: 22 quarentena + CN-06 aprovado (user_7305f0283ab7), 1 sample am_c273cd4a30.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest tests/test_iteration112_calibracao.py -n0 -p no:cacheprovider -s (self-cleaning via snapshot/restore of bases_calibracao). Admin UI: /admin-login -> choose 'Equipe de Suporte Administrativo' -> /admin/normas; calib-propor uses expect_file_chooser. Do not click calib-aprovar on real data (it approves the pre-existing quarantine points). The client vitrine comes from data/catalogo_v1.csv (Agir = 3 items).",
+  "rca_of_issue": "Duplicate CN-06: propor does update_one({aba,codigo,status:{$ne:'aprovado'}}, ..., upsert=True). For an approved code the filter matches nothing, so Mongo inserts a new doc with aba+codigo+status quarentena. Reproduce: with CN-06 approved, run propor with a CNIS PDF that has 'Data de nascimento'. Mitigation: filter out approved codes before the upsert, plus a unique index."
+}

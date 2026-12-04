@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { AiNotice } from "@/src/components/AiNotice";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -18,23 +18,16 @@ import { ReportAnswer } from "@/src/components/ReportAnswer";
 import { LaudoCheck, type LaudoCheckData } from "@/src/components/LaudoCheck";
 
 const KINDS = [
-  { key: "rg", label: "RG ou CNH", cat: "pessoais" },
-  { key: "cpf", label: "CPF", cat: "pessoais" },
-  { key: "comprovante", label: "Comprovante de residência", cat: "pessoais" },
-  { key: "certidao_casamento", label: "Certidão de casamento", cat: "pessoais" },
-  { key: "certidao_nascimento", label: "Certidão de nascimento (ou termo de guarda/adoção)", cat: "pessoais" },
-  { key: "certidao_obito", label: "Certidão de óbito", cat: "pessoais" },
-  { key: "laudo", label: "Laudo médico", cat: "medicos" },
-  { key: "exame", label: "Exames", cat: "medicos" },
-  { key: "receita", label: "Receitas", cat: "medicos" },
-  { key: "atestado", label: "Atestado médico", cat: "medicos" },
+  // Só os documentos usados pelos nove serviços do consumidor (relatório, revisão, pagamento não recebido, simulação, recurso e perícia)
   { key: "cnis", label: "CNIS (extrato INSS)", cat: "comprovacao" },
   { key: "ctps", label: "Carteira de trabalho", cat: "comprovacao" },
-  { key: "ppp", label: "PPP (da empresa)", cat: "comprovacao" },
-  { key: "cadunico", label: "CadÚnico (Folha Resumo)", cat: "comprovacao" },
-  { key: "cat", label: "CAT (acidente de trabalho)", cat: "comprovacao" },
-  { key: "contrato_trabalho", label: "Contrato de trabalho (prefeitura, órgão público)", cat: "comprovacao" },
-  { key: "guia_inss", label: "Comprovante de pagamento do INSS (guia)", cat: "comprovacao" },
+  { key: "ppp", label: "PPP (atividade especial)", cat: "comprovacao" },
+  { key: "carta_inss", label: "Carta do INSS (concessão ou negativa)", cat: "comprovacao" },
+  { key: "extrato_pagamento", label: "Extrato de pagamento do benefício", cat: "comprovacao" },
+  { key: "laudo", label: "Laudo médico (perícia)", cat: "medicos" },
+  { key: "atestado", label: "Atestado médico", cat: "medicos" },
+  { key: "exame", label: "Exames", cat: "medicos" },
+  { key: "rg", label: "RG ou CNH", cat: "pessoais" },
   { key: "outros", label: "Outro", cat: "outros" },
 ];
 const CATS = [
@@ -59,6 +52,8 @@ export default function Documents() {
   const [kind, setKind] = useState(qKind || "rg");
   const [reqs, setReqs] = useState<{ required: Req[]; optional: Req[] }>({ required: [], optional: [] });
   const [notice, setNotice] = useState<string | null>(null);
+  const [problema, setProblema] = useState<{ tipo: string; titulo: string; texto: string; dica?: string | null } | null>(null);
+  const scrollRef = useRef<any>(null);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -71,7 +66,7 @@ export default function Documents() {
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const sendFile = async (uri: string, name: string, mimeType: string) => {
-    setError(null); setNotice(null); setBusy("Enviando documento...");
+    setError(null); setNotice(null); setProblema(null); setBusy("Enviando documento...");
     try {
       const token = await getToken();
       const res = await uploadForm(`${API_URL}/api/upload`, {
@@ -83,7 +78,11 @@ export default function Documents() {
       const doc = await res.json();
       if (mimeType.startsWith("image/") || mimeType === "application/pdf") {
         setBusy("Lendo o documento...");
-        try { const a = await api<any>(`/documents/${doc.doc_id}/analyze`, { method: "POST" }); if (a?.notice) setNotice(a.notice); } catch { setError("Documento salvo, mas a leitura automática falhou."); }
+        try {
+          const a = await api<any>(`/documents/${doc.doc_id}/analyze`, { method: "POST" });
+          if (a?.problema) { setProblema(a.problema); scrollRef.current?.scrollTo({ y: 0, animated: true }); }  // leva a tela até o aviso
+          else if (a?.notice) setNotice(a.notice);
+        } catch { setError("Documento salvo, mas a leitura automática falhou."); }
       }
       await load();
     } catch { setError("Não foi possível enviar. Tente de novo."); }
@@ -118,7 +117,16 @@ export default function Documents() {
   return (
     <View style={styles.root}>
       <ScreenHeader title="Meus documentos" noBack={segs[0] === "(tabs)"} />
-      <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
+      <ScrollView ref={scrollRef} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
+        {problema ? (
+          <View style={styles.problema} testID={`doc-problema-${problema.tipo}`} accessibilityLiveRegion="assertive">
+            <Text style={styles.problemaT} accessibilityRole="header">{problema.titulo}</Text>
+            <Text style={styles.problemaS}>{problema.texto}</Text>
+            {problema.dica ? <Text style={styles.problemaS}>Dica: {problema.dica}</Text> : null}
+            <PrimaryButton testID="doc-problema-nova-foto" title="Enviar outra foto" onPress={() => { setProblema(null); takePhoto(); }} />
+            <Pressable testID="doc-problema-fechar" onPress={() => setProblema(null)} style={{ minHeight: 48, justifyContent: "center", alignSelf: "center" }}><Text style={styles.problemaLink}>Entendi</Text></Pressable>
+          </View>
+        ) : null}
         <AiNotice />
         <DocsResponsibility testID="documents-responsibility" />
         <Text style={styles.label}>1. Que documento é?</Text>
@@ -219,6 +227,10 @@ function DocCard({ d }: { d: Doc }) {
 }
 
 const styles = StyleSheet.create({
+  problema: { gap: spacing.sm, padding: spacing.lg, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
+  problemaT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  problemaS: { fontSize: fontSize.base, lineHeight: 24, color: colors.onSurface },
+  problemaLink: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary },
   root: { flex: 1, backgroundColor: colors.surface },
   label: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   sub: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },

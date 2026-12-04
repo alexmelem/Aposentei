@@ -12,7 +12,7 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Image as RLImage, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-COR_PADRAO = "#1F5FD6"
+COR_PADRAO = "#8B3A2E"
 EST = {"nao_verificavel": "Não encontrado no documento", "ok": "Conferido", "falha": "Com falha", "impedido": "Documento interrompido",
        "impedido_documento": "Documento interrompido", "impedido_bloco": "Bloco interrompido", "nao_aplicavel": "Não se aplica", None: "Não encontrado no documento"}
 TITULOS = {"leitura_cnis": "Leitura do CNIS", "leitura_ppp": "Leitura do PPP", "ppp_analise": "Análise de tempo especial",

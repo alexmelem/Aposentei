@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { storage } from "@/src/utils/storage";
 
 const KEY = "inss_facil_token";
@@ -53,6 +54,7 @@ export async function api<T = any>(path: string, opts: RequestInit = {}): Promis
   const headers: Record<string, string> = { "Content-Type": "application/json", ...(opts.headers as any) };
   if (token) headers.Authorization = `Bearer ${token}`;
   Object.assign(headers, await actHeaders());
+  headers["X-Superficie"] = Platform.OS === "web" ? "site" : "app"; // Regra 07, passo 6: o aplicativo só opera espaço consumidor
   const res = await fetch(`${API_URL}/api${path}`, { ...opts, headers });
   const text = await res.text();
   let data: any = null;

@@ -292,35 +292,8 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
             </>
           ) : (
             <>
-              <Text style={styles.t}>O app emite e analisa o CNIS pelo seu Meu INSS, com a sua autorização, por R$ {cnisPrice} — pague por boleto, cartão ou PIX.</Text>
-              {showGov && !status?.gov_saved ? (
-                <View style={{ gap: spacing.sm }} testID="cnis-gov-form">
-                  <GovWarning testID="cnis-gov-warning" />
-                  <Text style={styles.label}>CPF (login do Meu INSS / gov.br)</Text>
-                  <TextInput testID="cnis-gov-login" style={styles.input} value={login} onChangeText={setLogin} keyboardType="number-pad" placeholder="000.000.000-00" placeholderTextColor={colors.muted} />
-                  <Text style={styles.label}>Senha do Meu INSS (gov.br)</Text>
-                  <PasswordInput testID="cnis-gov-password" style={styles.input} value={password} onChangeText={setPassword} placeholder="Sua senha" placeholderTextColor={colors.muted} />
-                  <Text style={styles.label}>Sua conta pede um código no celular para entrar?</Text>
-                  <View style={styles.row}>
-                    {[{ v: true, l: "Sim" }, { v: false, l: "Não" }].map((o) => (
-                      <Pressable key={o.l} testID={`cnis-2fa-${o.v ? "yes" : "no"}`} onPress={() => setHas2fa(o.v)} style={[styles.opt, has2fa === o.v && styles.optOn]}>
-                        <Text style={[styles.optText, has2fa === o.v && { color: colors.onBrandPrimary }]}>{o.l}</Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                  <GovConsent testID="cnis-gov-consent" value={consent} onChange={setConsent} />
-                  <Text style={styles.fine}>Guardado com criptografia. Só a equipe vê.</Text>
-                </View>
-              ) : null}
-              {status?.gov_saved ? (
-                <View style={styles.row}>
-                  <Text style={styles.fine2}>Login do Meu INSS já cadastrado ({status.gov_login}).</Text>
-                  <Pressable testID="cnis-gov-delete" onPress={removeGov} style={styles.link} accessibilityRole="button"><Text style={styles.linkT}>{confirmDel ? "Confirmar exclusão" : "Excluir"}</Text></Pressable>
-                </View>
-              ) : null}
-              {err && (showGov || status?.gov_saved) ? <Text style={styles.err} testID="cnis-support-error">{err}</Text> : null}
-              <PrimaryButton testID="cnis-support" title={showGov || status?.gov_saved ? `Pagar R$ ${cnisPrice} e pedir a emissão` : `Pedir a emissão automatizada do CNIS (R$ ${cnisPrice})`} variant="secondary" loading={busy === "pay"}
-                onPress={() => (showGov || status?.gov_saved ? support() : setShowGov(true))} />
+              <Text style={styles.t}>O app não pede a sua senha do gov.br. Você mesmo emite o CNIS no Meu INSS seguindo o passo a passo e envia o arquivo aqui.</Text>
+              <PrimaryButton testID="cnis-guia" title="Ver o passo a passo para emitir o CNIS" variant="secondary" onPress={() => router.push("/govbr")} />
             </>
           )}
         </View>

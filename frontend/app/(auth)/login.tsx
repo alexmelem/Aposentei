@@ -1,6 +1,5 @@
 import { useCallback, useState } from "react";
 import { PrivacyLink } from "@/src/components/AiNotice";
-import { OfficialNotice } from "@/src/components/OfficialNotice";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -38,7 +37,7 @@ export default function LoginScreen() {
   return (
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.root}>
       <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
-        <Pressable onPress={() => router.replace("/(auth)/signup")} style={styles.back} testID="login-back">
+        <Pressable onPress={() => router.replace("/(auth)/acesso" as any)} style={styles.back} testID="login-back">
           <MaterialCommunityIcons name="arrow-left" size={28} color={colors.onSurface} />
           <Text style={styles.backText}>Voltar</Text>
         </Pressable>
@@ -62,10 +61,9 @@ export default function LoginScreen() {
 
         <PrimaryButton testID="login-submit" title="Entrar" onPress={emailLogin} loading={loading} />
         <SocialLogin onError={onSocialError} />
-        <Pressable testID="go-signup" onPress={() => router.replace("/(auth)/signup")} style={styles.signupLink}>
+        <Pressable testID="go-signup" onPress={() => router.replace("/(auth)/acesso" as any)} style={styles.signupLink}>
           <Text style={styles.signupText}>Ainda não tem conta? <Text style={styles.signupTextBold}>Criar conta</Text></Text>
         </Pressable>
-        <OfficialNotice testID="login-official-notice" />
         <PrivacyLink testID="login-privacy" />
         <Pressable testID="go-admin-login" onPress={() => router.push("/(auth)/admin-login")} style={styles.adminLink}>
           <MaterialCommunityIcons name="shield-lock" size={20} color={colors.muted} />

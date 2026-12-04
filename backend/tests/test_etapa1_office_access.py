@@ -52,8 +52,8 @@ def test_rq002_dois_escritorios_isolados():
         cid = requests.post(f"{B}/office/clients", json={"name": "Cliente A", "analysis": "conteúdo sigiloso"}, headers=ha).json()["client_id"]
         assert [c["client_id"] for c in requests.get(f"{B}/office/clients", headers=hb).json()] == []
         assert requests.get(f"{B}/office/clients/{cid}", headers=hb).status_code == 404
-        # header forjado com o escritório alheio também é recusado: o vínculo é resolvido no banco
-        assert requests.get(f"{B}/office/clients/{cid}", headers={**hb, "X-Office-Id": oa}).status_code == 403
+        # header forjado com o escritório alheio é ignorado: o espaço vem da sessão, e o cliente alheio não existe nele
+        assert requests.get(f"{B}/office/clients/{cid}", headers={**hb, "X-Office-Id": oa}).status_code == 404
         assert requests.get(f"{B}/office/clients/{cid}", headers=ha).json()["analysis"] == "conteúdo sigiloso"
     finally:
         _cleanup([ea, eb], [oa, ob])

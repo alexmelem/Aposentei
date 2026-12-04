@@ -1,7 +1,9 @@
 import React from "react";
 import { View, Text, StyleSheet } from "react-native";
 import { colors } from "@/src/theme";
-import { LogoMark } from "./LogoMark";
+import { LogoMark, BRAND_INK } from "./LogoMark";
+
+export const BRAND_BLUE = "#1F5FD6";
 
 /** Logo "Aposentei!": marca amarela com check + "Aposent" em preto e "ei!" em azul. */
 export function Logo({ size = 72, showText = true, horizontal = false }: { size?: number; showText?: boolean; horizontal?: boolean }) {
@@ -26,7 +28,8 @@ const styles = StyleSheet.create({
   wrapRow: { flexDirection: "row", gap: 12 },
   textCol: { alignItems: "center" },
   textRow: { justifyContent: "center" },
-  title: { color: colors.onSurface, fontWeight: "900", letterSpacing: -0.5 },
-  accent: { color: colors.brandPrimary },
+  // Cores fixas da marca: não mudam com a paleta do app
+  title: { color: BRAND_INK, fontWeight: "900", letterSpacing: -0.5 },
+  accent: { color: BRAND_BLUE },
   subtitle: { color: colors.muted, fontSize: 14, marginTop: 2 },
 });

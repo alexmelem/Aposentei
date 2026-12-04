@@ -366,17 +366,20 @@ DOC_CATEGORY = {
     "certidao_nascimento": "pessoais", "certidao_obito": "pessoais",
     "laudo": "medicos", "atestado": "medicos", "exame": "medicos", "receita": "medicos", "foto_paciente": "medicos",
     "cnis": "comprovacao", "ctps": "comprovacao", "ppp": "comprovacao", "cadunico": "comprovacao", "cat": "comprovacao", "guia_inss": "comprovacao", "contrato_trabalho": "comprovacao",
+    "carta_inss": "comprovacao", "extrato_pagamento": "comprovacao",
 }
 # tipo identificado pela leitura automática -> tópico (kind) do app
 DETECTED_KIND = {"laudo_medico": "laudo", "laudo": "laudo", "rg": "rg", "cnh": "rg", "cpf": "cpf", "cnis": "cnis", "comprovante_residencia": "comprovante",
                  "comprovante": "comprovante", "carteira_trabalho": "ctps", "ctps": "ctps", "certidao_obito": "certidao_obito", "atestado": "atestado",
                  "receita": "receita", "exame": "exame", "ppp": "ppp", "cadunico": "cadunico", "certidao_nascimento": "certidao_nascimento",
-                 "certidao_casamento": "certidao_casamento", "cat": "cat", "guia_inss": "guia_inss", "gps": "guia_inss"}
+                 "certidao_casamento": "certidao_casamento", "cat": "cat", "guia_inss": "guia_inss", "gps": "guia_inss",
+                 "carta_inss": "carta_inss", "carta_concessao": "carta_inss", "carta_indeferimento": "carta_inss", "extrato_pagamento": "extrato_pagamento", "hiscre": "extrato_pagamento"}
 KIND_LABEL = {"rg": "RG ou CNH", "cpf": "CPF", "comprovante": "Comprovante de residência", "laudo": "Laudo médico", "atestado": "Atestado médico",
               "exame": "Exames", "receita": "Receitas", "cnis": "CNIS (extrato do INSS)", "ctps": "Carteira de Trabalho", "ppp": "PPP (da empresa)",
               "cadunico": "CadÚnico (Folha Resumo)", "cat": "CAT (acidente de trabalho)", "contrato_trabalho": "Contrato de trabalho",
               "certidao_obito": "Certidão de óbito", "certidao_nascimento": "Certidão de nascimento (ou termo de guarda/adoção)",
-              "certidao_casamento": "Certidão de casamento", "guia_inss": "Comprovante de pagamento do INSS (guia)", "foto_paciente": "Foto para o médico", "audio_paciente": "Áudio para o médico", "outros": "Outro documento"}
+              "certidao_casamento": "Certidão de casamento", "guia_inss": "Comprovante de pagamento do INSS (guia)", "foto_paciente": "Foto para o médico", "audio_paciente": "Áudio para o médico", "outros": "Outro documento",
+              "carta_inss": "Carta do INSS (concessão ou negativa)", "extrato_pagamento": "Extrato de pagamento do benefício"}
 SAME_KIND = {"laudo": ("laudo", "atestado"), "rg": ("rg", "cnh")}
 
 
@@ -416,6 +419,13 @@ async def get_user(req: Request) -> dict:
     try:
         payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALG])
         user_id = payload.get("sub")
+        if payload.get("sid"):  # sessão do acesso por código: 30 dias renovados por uso, encerrável por dispositivo
+            ses = await db.acesso_sessoes.find_one({"sid": payload["sid"]}, {"_id": 0, "encerrada": 1, "expira": 1, "ultimo_uso": 1})
+            if not ses or ses.get("encerrada") or (ses.get("expira") and (ses["expira"] if ses["expira"].tzinfo else ses["expira"].replace(tzinfo=timezone.utc)) < now_utc()):
+                raise HTTPException(status_code=401, detail="invalid_token")
+            lu = ses.get("ultimo_uso")
+            if not lu or (lu if lu.tzinfo else lu.replace(tzinfo=timezone.utc)) < now_utc() - timedelta(hours=1):
+                await db.acesso_sessoes.update_one({"sid": payload["sid"]}, {"$set": {"ultimo_uso": now_utc(), "expira": now_utc() + timedelta(days=30)}})
         if user_id:
             user = await db.users.find_one({"user_id": user_id}, {"_id": 0})
             if user and user.get("deletion_requested_at"):
@@ -609,6 +619,197 @@ async def login(body: LoginIn):
     user_out = {k: v for k, v in user.items() if k != "password_hash"}
     user_out["contact_complete"] = _contact_complete(user)
     return {"session_token": token, "user": UserOut(**user_out)}
+
+
+# ---------------------------------------------------------------- Acesso sem senha (código de 6 dígitos, e-mail ou WhatsApp)
+import acesso as _ac  # noqa: E402
+from fastapi.responses import JSONResponse as _JSON  # noqa: E402
+
+_AC_PEPPER = _hashlib.sha256(f"acesso:{JWT_SECRET}".encode()).hexdigest()
+
+
+class CodigoPedidoIn(BaseModel):
+    contato: str = Field(max_length=200)
+    dispositivo: str = Field(default="", max_length=80)
+    nome_dispositivo: str = Field(default="", max_length=80)
+
+
+class CodigoConfirmaIn(CodigoPedidoIn):
+    codigo: str = Field(max_length=12)
+
+
+def _ac_ip(req: Request) -> str:
+    return (req.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (req.client.host if req.client else "")
+
+
+def _ac_estado(status: int, estado: str, **extra):
+    return _JSON(status_code=status, content={"estado": estado, **extra})
+
+
+async def _ac_log(ck: str, dev: str, ip: str, resultado: str):
+    await db.acesso_log.insert_one({"at": now_utc(), "ck": ck, "dispositivo": dev, "ip": ip, "resultado": resultado})  # nunca o código
+
+
+async def _ac_enviar(tipo: str, valor: str, codigo: str) -> bool:
+    try:
+        if tipo == "email":
+            return bool(await send_email(to=valor, subject="Seu código de acesso ao Aposentei", html=_ac.email_html(codigo), force=True))
+        sid, tok, de = os.environ.get("TWILIO_ACCOUNT_SID"), os.environ.get("TWILIO_AUTH_TOKEN"), os.environ.get("TWILIO_WHATSAPP_FROM")
+        if not (sid and tok and de):
+            return False  # WhatsApp ainda sem provedor configurado: mesmo estado para qualquer número (falha_no_envio)
+        async with httpx.AsyncClient(timeout=15) as hc:
+            r = await hc.post(f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json", auth=(sid, tok),
+                              data={"From": f"whatsapp:{de}", "To": f"whatsapp:+{valor}", "Body": _ac.whatsapp_texto(codigo)})
+        return r.status_code < 300
+    except Exception as e:
+        logger.warning("acesso: envio falhou (%s)", type(e).__name__)  # sem código nem contato no log
+        return False
+
+
+async def _ac_equalizar(t0: float):
+    falta = _ac.TEMPO_MINIMO - (time.monotonic() - t0)
+    if falta > 0:
+        await asyncio.sleep(falta)
+
+
+async def _ac_bloqueio(ck: str):
+    b = await db.acesso_bloqueios.find_one({"ck": ck, "ate": {"$gt": now_utc()}}, {"_id": 0, "ate": 1})
+    return _ac_estado(429, "tentativas_excessivas", minutos=_ac.minutos_ate(b["ate"])) if b else None
+
+
+@api.post("/auth/codigo/solicitar")
+async def codigo_solicitar(body: CodigoPedidoIn, req: Request):
+    """Mesmo caminho, mesmo registro e mesmo tempo para contato com e sem conta: a resposta nunca diz se a conta existe."""
+    t0 = time.monotonic()
+    try:
+        n = _ac.normalizar(body.contato)
+        if not n:
+            return _ac_estado(400, "contato_invalido")
+        tipo, valor = n
+        ck, ip = _ac.chave_contato(_AC_PEPPER, valor), _ac_ip(req)
+        dev = body.dispositivo.strip() or f"ip:{ip}"
+        if (b := await _ac_bloqueio(ck)):
+            await _ac_log(ck, dev, ip, "bloqueado")
+            return b
+        t = now_utc()
+        hora = await db.acesso_pedidos.find({"ck": ck, "at": {"$gt": t - timedelta(hours=1)}}, {"_id": 0, "at": 1}).sort("at", ASCENDING).to_list(10)
+        if len(hora) >= _ac.POR_HORA:
+            await _ac_log(ck, dev, ip, "reenvio_bloqueado")
+            return _ac_estado(429, "reenvio_bloqueado", minutos=_ac.minutos_ate(_ac.aware(hora[0]["at"]) + timedelta(hours=1)))
+        dia = await db.acesso_pedidos.find({"$or": [{"dev": dev}, {"ip": ip}], "at": {"$gt": t - timedelta(days=1)}}, {"_id": 0, "at": 1}).sort("at", ASCENDING).to_list(60)
+        if len([x for x in dia]) >= _ac.POR_DIA_DISPOSITIVO and body.dispositivo.strip():
+            await _ac_log(ck, dev, ip, "limite_diario_dispositivo")
+            return _ac_estado(429, "reenvio_bloqueado", minutos=_ac.minutos_ate(_ac.aware(dia[0]["at"]) + timedelta(days=1)))
+        await db.acesso_pedidos.insert_one({"ck": ck, "dev": dev, "ip": ip, "at": t})
+        await db.acesso_codigos.update_many({"ck": ck, "usado": False}, {"$set": {"usado": True, "substituido": True}})  # novo código invalida o anterior
+        codigo, sal = _ac.novo_codigo(), pysecrets.token_hex(8)
+        await db.acesso_codigos.insert_one({"ck": ck, "tipo": tipo, "sal": sal, "resumo": _ac.resumo(_AC_PEPPER, sal, valor, codigo), "tentativas": 0,
+                                            "usado": False, "cancelado": False, "criado": t, "expira": t + _ac.VALIDADE})
+        if not await _ac_enviar(tipo, valor, codigo):
+            await db.acesso_codigos.update_many({"ck": ck, "usado": False}, {"$set": {"usado": True}})
+            await _ac_log(ck, dev, ip, "falha_no_envio")
+            return _ac_estado(409, "falha_no_envio")
+        await _ac_log(ck, dev, ip, "codigo_enviado")
+        return _ac_estado(202, "codigo_enviado", destino=_ac.mascarar(tipo, valor), validade_minutos=10)
+    finally:
+        await _ac_equalizar(t0)
+
+
+async def _ac_usuario(tipo: str, valor: str, req: Request):
+    if tipo == "email":
+        u = await db.users.find_one({"email": valor, "deletion_requested_at": None}, {"_id": 0})
+    else:
+        u = await db.users.find_one({"$or": [{"whatsapp": {"$in": [valor, valor[2:]]}}, {"phone": {"$in": [valor, valor[2:]]}}], "deletion_requested_at": None}, {"_id": 0})
+    if u:
+        return u, False
+    u = {"user_id": f"user_{uuid.uuid4().hex[:12]}", "email": valor if tipo == "email" else "", "name": "", "picture": None, "provider": "codigo",
+         "phone": valor[2:] if tipo == "whatsapp" else None, "whatsapp": valor[2:] if tipo == "whatsapp" else None, "role": "user",
+         "source": "direto", "created_at": now_utc(), "terms_accepted_at": now_utc(), "terms_version": TERMS_VERSION, "terms_ip": _ac_ip(req)}
+    await db.users.insert_one(dict(u))
+    _emit_bg("client.created", {"user_id": u["user_id"], "name": "", "email": u["email"], "source": "direto"})
+    return u, True
+
+
+@api.post("/auth/codigo/confirmar")
+async def codigo_confirmar(body: CodigoConfirmaIn, req: Request):
+    n = _ac.normalizar(body.contato)
+    if not n:
+        return _ac_estado(400, "contato_invalido")
+    tipo, valor = n
+    ck, ip = _ac.chave_contato(_AC_PEPPER, valor), _ac_ip(req)
+    dev = body.dispositivo.strip() or f"ip:{ip}"
+    if (b := await _ac_bloqueio(ck)):
+        await _ac_log(ck, dev, ip, "bloqueado")
+        return b
+    doc = await db.acesso_codigos.find_one({"ck": ck}, sort=[("criado", DESCENDING)])
+    if not doc or doc["usado"]:
+        await _ac_log(ck, dev, ip, "codigo_expirado")
+        return _ac_estado(400, "codigo_expirado", destino=_ac.mascarar(tipo, valor))
+    if _ac.aware(doc["expira"]) <= now_utc():
+        await db.acesso_codigos.update_one({"_id": doc["_id"]}, {"$set": {"usado": True}})
+        await _ac_log(ck, dev, ip, "codigo_expirado")
+        return _ac_estado(400, "codigo_expirado", destino=_ac.mascarar(tipo, valor))
+    cod = re.sub(r"\D", "", body.codigo)
+    if len(cod) != 6 or not _ac.confere(_AC_PEPPER, doc, valor, cod):
+        d2 = await db.acesso_codigos.find_one_and_update({"_id": doc["_id"], "usado": False, "tentativas": {"$lt": _ac.MAX_TENTATIVAS}},
+                                                        {"$inc": {"tentativas": 1}}, return_document=ReturnDocument.AFTER)
+        feitas = (d2 or {}).get("tentativas", _ac.MAX_TENTATIVAS)
+        if feitas >= _ac.MAX_TENTATIVAS:
+            await db.acesso_codigos.update_one({"_id": doc["_id"]}, {"$set": {"usado": True, "cancelado": True}})
+            await db.acesso_bloqueios.insert_one({"ck": ck, "ate": now_utc() + _ac.ESPERA, "at": now_utc()})
+            await _ac_log(ck, dev, ip, "tentativas_excessivas")
+            return _ac_estado(429, "tentativas_excessivas", minutos=15)
+        await _ac_log(ck, dev, ip, "codigo_incorreto")
+        return _ac_estado(400, "codigo_incorreto", restantes=_ac.MAX_TENTATIVAS - feitas)
+    if not await db.acesso_codigos.find_one_and_update({"_id": doc["_id"], "usado": False}, {"$set": {"usado": True, "confirmado_em": now_utc()}}):
+        return _ac_estado(400, "codigo_expirado", destino=_ac.mascarar(tipo, valor))  # uso único, mesmo em pedidos simultâneos
+    user, novo = await _ac_usuario(tipo, valor, req)
+    sid = f"ses_{uuid.uuid4().hex}"
+    await db.acesso_sessoes.insert_one({"sid": sid, "user_id": user["user_id"], "dispositivo": dev, "nome": body.nome_dispositivo.strip()[:80] or None,
+                                        "ip": ip, "criada": now_utc(), "ultimo_uso": now_utc(), "expira": now_utc() + timedelta(days=_ac.SESSAO_DIAS), "encerrada": False})
+    await _ac_log(ck, dev, ip, "sessao_criada")
+    token = jwt.encode({"sub": user["user_id"], "sid": sid, "iat": int(now_utc().timestamp()), "exp": int((now_utc() + timedelta(days=365)).timestamp())}, JWT_SECRET, algorithm=JWT_ALG)
+    out = {k: v for k, v in user.items() if k != "password_hash"}
+    out["contact_complete"] = _contact_complete(user)
+    return {"session_token": token, "user": UserOut(**out).model_dump(), "novo": novo}
+
+
+class AjudaAcessoIn(BaseModel):
+    contato: str = Field(max_length=200)
+    mensagem: str = Field(min_length=5, max_length=1000)
+    dispositivo: str = Field(default="", max_length=80)
+
+
+@api.post("/auth/ajuda")
+async def acesso_ajuda(body: AjudaAcessoIn, req: Request):
+    """Suporte antes de entrar (estados ERR-ACESSO-03 e 04): grava o pedido para a equipe; até 5 por dia por aparelho ou IP."""
+    n = _ac.normalizar(body.contato)
+    if not n:
+        return _ac_estado(400, "contato_invalido")
+    ip = _ac_ip(req)
+    dev = body.dispositivo.strip() or f"ip:{ip}"
+    if await db.acesso_ajuda.count_documents({"$or": [{"dev": dev}, {"ip": ip}], "at": {"$gt": now_utc() - timedelta(days=1)}}) >= 5:
+        return _ac_estado(429, "reenvio_bloqueado", minutos=60)
+    await db.acesso_ajuda.insert_one({"tipo": n[0], "contato": n[1], "mensagem": body.mensagem.strip(), "dev": dev, "ip": ip, "at": now_utc(), "status": "aberto"})
+    adm = (os.environ.get("ADMIN_EMAIL") or "").strip()
+    if adm:
+        _emit_bg_safe = asyncio.create_task(send_email(to=adm, subject="Pedido de ajuda no acesso", html=f"<p>Contato: {_esc(n[1])}</p><p>{_esc(body.mensagem.strip())}</p>"))  # noqa: F841
+    return {"ok": True}
+
+
+@api.get("/auth/sessoes")
+async def sessoes_listar(req: Request, user=Depends(get_user)):
+    atual = (jwt.decode((req.headers.get("Authorization") or "").replace("Bearer ", "").strip(), JWT_SECRET, algorithms=[JWT_ALG], options={"verify_exp": False}) or {}).get("sid")
+    rows = await db.acesso_sessoes.find({"user_id": user["user_id"], "encerrada": False, "expira": {"$gt": now_utc()}}, {"_id": 0, "ip": 0}).sort("ultimo_uso", DESCENDING).to_list(50)
+    return [{**_iso_all(r), "atual": r["sid"] == atual} for r in rows]
+
+
+@api.post("/auth/sessoes/{sid}/encerrar")
+async def sessao_encerrar(sid: str, user=Depends(get_user)):
+    r = await db.acesso_sessoes.update_one({"sid": sid, "user_id": user["user_id"]}, {"$set": {"encerrada": True, "encerrada_em": now_utc()}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
 
 
 @api.post("/auth/session", response_model=AuthOut)
@@ -1018,7 +1219,7 @@ async def download_document(doc_id: str, user=Depends(get_user)):
     return Response(content=content, media_type=ctype)
 
 
-@api.post("/documents/{doc_id}/analyze", response_model=DocumentOut)
+@api.post("/documents/{doc_id}/analyze")
 async def analyze_document(doc_id: str, user=Depends(get_user)):
     doc = await db.documents.find_one({"doc_id": doc_id, "user_id": user["user_id"]}, {"_id": 0})
     if not doc:
@@ -1032,7 +1233,8 @@ async def analyze_document(doc_id: str, user=Depends(get_user)):
         "Analise este documento enviado pelo cliente (pode ser laudo médico, RG, CPF, CNIS, "
         "comprovante, ou outro). Em português simples para idoso:\n"
         "1) Identifique o tipo do documento em UMA palavra (laudo_medico, rg, cnh, cpf, cnis, "
-        "comprovante_residencia, carteira_trabalho, certidao_obito, certidao_nascimento, certidao_casamento, atestado, receita, exame, ppp, cadunico, cat, guia_inss (guia/comprovante de pagamento do INSS - GPS), outros).\n"
+        "comprovante_residencia, carteira_trabalho, certidao_obito, certidao_nascimento, certidao_casamento, atestado, receita, exame, ppp, cadunico, cat, guia_inss (guia/comprovante de pagamento do INSS - GPS), "
+        "carta_concessao, carta_indeferimento, hiscre (extrato de pagamento do benefício), outros).\n"
         "2) Diga o que você entendeu dele em até 3 frases curtas.\n"
         "3) Diga qual benefício do INSS esse documento ajuda a pedir (auxílio-doença, "
         "aposentadoria por invalidez, BPC, pensão por morte, aposentadoria por idade, etc.).\n"
@@ -1071,11 +1273,23 @@ async def analyze_document(doc_id: str, user=Depends(get_user)):
                   f"Nós o guardamos em “{KIND_LABEL.get(new_kind, new_kind)}”. Se o tópico “{KIND_LABEL.get(doc['kind'], doc['kind'])}” for obrigatório, envie o documento certo.")
         upd.update({"kind": new_kind, "moved_from": doc["kind"]})
         doc["kind"] = new_kind
+    linhas = {ln.split(":", 1)[0].strip().upper(): ln.split(":", 1)[1].strip() for ln in text.splitlines() if ":" in ln}
+    qual, dica = linhas.get("QUALIDADE", ""), linhas.get("DICA_FOTO", "-")
+    problema = None
+    if qual.lower().startswith("ruim"):
+        problema = {"tipo": "ilegivel", "titulo": "Não deu para ler este documento",
+                    "texto": "A leitura não foi feita porque o arquivo está com defeito, cortado ou sem nitidez. Nada foi cobrado.",
+                    "dica": dica if dica and dica != "-" else "Use luz natural, apoie o documento numa mesa e enquadre a folha inteira, sem reflexo."}
+        upd["problema"] = "ilegivel"
+    elif notice:
+        problema = {"tipo": "outro_documento", "titulo": "Este parece ser outro documento", "texto": notice, "dica": None}
     await db.documents.update_one({"doc_id": doc_id, "user_id": user["user_id"]}, {"$set": upd})
     doc["analysis"] = text
     doc["detected_type"] = detected
     doc["laudo_check"] = upd["laudo_check"]
-    return _doc_out(doc, notice)
+    out = _doc_out(doc, notice).model_dump()
+    out["problema"] = problema
+    return out
 
 
 # ---------------------------------------------------------------- Lawyers
@@ -2993,6 +3207,17 @@ async def _thank_payment(user_id: str, row: dict, total: int, base: str):
 
 
 # ---------------------------------------------------------------- AI yes/no triage (quiz)
+_RX_DATA = re.compile(r"(\b(19|20)\d{2}\b|\b\d{1,2}/\d{1,2}(/\d{2,4})?\b|\bR\$|\b(janeiro|fevereiro|março|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b|\bcompletar \d+ anos)", re.I)
+
+
+def _sem_datas(t: Optional[str]) -> Optional[str]:
+    """Diagnóstico gratuito: tira frases com data, ano ou valor (esses dados são da Simulação paga)."""
+    if not t:
+        return t
+    frases = [f for f in re.split(r"(?<=[.!?])\s+", t) if not _RX_DATA.search(f)]
+    return " ".join(frases) or "Pelas suas respostas, veja abaixo se está de acordo com as regras do benefício."
+
+
 QUIZ_PROMPT = (
     "Você está identificando qual benefício do INSS o cliente deve pedir. O cliente é idoso e tem baixa escolaridade. "
     "Faça UMA pergunta por vez, curta, que possa ser respondida SOMENTE com SIM ou NÃO. Nunca faça perguntas com 'ou' entre opções, nem perguntas abertas (quanto, qual, quando). Use palavras muito simples. "
@@ -3011,7 +3236,9 @@ QUIZ_PROMPT = (
     "Responda SOMENTE com JSON válido, sem markdown, em um destes formatos:\n"
     '{"tipo":"pergunta","texto":"...","ajuda":"explicação curta opcional"}\n'
     '{"tipo":"foto","texto":"Tire uma foto do seu ...","documento":"laudo|cat|rg|cpf|ctps|cnis|comprovante|outros"}\n'
-    '{"tipo":"resultado","benefit_key":"...","benefit_name":"...","elegivel":true,"ja_trabalhou":true,"explicacao":"2 ou 3 frases simples","documentos":["..."],"proximos_passos":["..."],"plano_ideal":"juridico (opcional)","motivo_plano":"(opcional)","orientar_contribuicao":false,"regras_cumpridas":["..."],"valor_estimado":"...","data_requisitos":"...","deficiencia_desde":"(mês/ano do 1º laudo, se houver)"}\n'
+    'ANÁLISE PRELIMINAR GRATUITA: a "explicacao" diz SÓ se as respostas estão ou não de acordo com as regras do benefício, em 2 frases, tratando a pessoa por "você". '
+    'NUNCA escreva datas, anos, meses, idades futuras, valores, prazos ou estimativas na explicacao (isso é serviço pago de Simulação). '
+    '{"tipo":"resultado","benefit_key":"...","benefit_name":"...","elegivel":true,"ja_trabalhou":true,"explicacao":"2 frases simples, sem datas nem valores","documentos":["..."],"proximos_passos":["..."],"plano_ideal":"juridico (opcional)","motivo_plano":"(opcional)","orientar_contribuicao":false,"regras_cumpridas":["..."],"valor_estimado":"...","data_requisitos":"...","deficiencia_desde":"(mês/ano do 1º laudo, se houver)"}\n'
     'Use "elegivel":false quando a pessoa ainda NÃO cumpre os requisitos do benefício citado. '
     'Use "ja_trabalhou":true se a pessoa disse que já trabalhou com carteira assinada ou já contribuiu/pagou o INSS alguma vez; false se disse que nunca; se ainda não souber, pergunte antes do resultado. '
     'No BPC/LOAS (renda baixa, idoso ou pessoa com deficiência), pergunte se mora com outras pessoas e, se sim, pergunte se é casado(a) ou vive junto (união estável) com alguém que mora na casa, '
@@ -3178,18 +3405,52 @@ async def _quiz_next(history: list) -> dict:
     step = _parse_json(await _llm_send(system, ask, fast=True))  # modelo rápido (~2 s em vez de ~5 s); o principal fica de reserva
     if len(history) >= 14 and step.get("tipo") != "resultado":
         step = {"tipo": "resultado", "benefit_key": "indefinido", "benefit_name": "Precisamos conversar melhor", "explicacao": "Com as respostas não deu para ter certeza. Nossa equipe pode te ajudar.", "documentos": [], "proximos_passos": []}
+    if step.get("tipo") == "resultado":  # análise preliminar gratuita: só conformidade, sem data nem valor
+        step["explicacao"] = _sem_datas(step.get("explicacao"))
+        for k in ("valor_estimado", "data_requisitos"):
+            step.pop(k, None)
     return step
 
 
-@api.post("/ai/quiz/start")
-async def quiz_start(user=Depends(get_user)):
+class QuizStartIn(BaseModel):
+    nascimento: Optional[str] = Field(default=None, max_length=10)  # dd/mm/aaaa
+    sexo: Optional[str] = Field(default=None, pattern=r"^(F|M)$")
+    recebe_beneficio: Optional[bool] = None
+    pedido_negado: Optional[bool] = None
+
+
+def _idade(nasc: str) -> Optional[int]:
     try:
-        step = await _quiz_next([])
+        d = datetime.strptime(nasc, "%d/%m/%Y").date()
+    except Exception:
+        return None
+    h = datetime.now(TZ).date()
+    return h.year - d.year - ((h.month, h.day) < (d.month, d.day))
+
+
+@api.post("/ai/quiz/start")
+async def quiz_start(body: Optional[QuizStartIn] = None, user=Depends(get_user)):
+    """Antes das perguntas de sim/não, a análise recebe os dados que mudam a regra previdenciária: idade (pela data de nascimento),
+    sexo, se já recebe benefício (revisão e pagamento não recebido) e se teve pedido negado (recurso)."""
+    hist = []
+    b = body or QuizStartIn()
+    if b.nascimento and (idade := _idade(b.nascimento)) is not None and 0 < idade < 120:
+        hist.append({"q": "Qual a sua data de nascimento?", "a": f"{b.nascimento} ({idade} anos)"})
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"birth_date": b.nascimento}})
+    if b.sexo:
+        hist.append({"q": "Sexo", "a": "feminino" if b.sexo == "F" else "masculino"})
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"sexo": b.sexo}})
+    if b.recebe_beneficio is not None:
+        hist.append({"q": "Você já recebe algum benefício do INSS?", "a": "sim" if b.recebe_beneficio else "nao"})
+    if b.pedido_negado is not None:
+        hist.append({"q": "Algum pedido seu foi negado pelo INSS?", "a": "sim" if b.pedido_negado else "nao"})
+    try:
+        step = await _quiz_next(hist)
     except Exception as e:
         logger.error("quiz start: %s", e)
         raise HTTPException(status_code=500, detail="ai_failed")
     quiz_id = f"qz_{uuid.uuid4().hex[:12]}"
-    await db.quizzes.insert_one({"quiz_id": quiz_id, "user_id": user["user_id"], "history": [], "current": step, "created_at": now_utc()})
+    await db.quizzes.insert_one({"quiz_id": quiz_id, "user_id": user["user_id"], "history": hist, "current": step, "created_at": now_utc()})
     return {"quiz_id": quiz_id, "step": step, "count": 0}
 
 
@@ -3241,7 +3502,7 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)):
         await db.triages.insert_one({
             "triage_id": f"tri_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], "answers": {"quiz_id": quiz_id, "trabalhou_com_carteira": step.get("ja_trabalhou") is True,
                         "tipo_deficiencia": next((h["a"].split(": ", 1)[1] for h in history if h["a"].startswith("Tipo de deficiência informado: ")), None)},
-            "qa": history, "recommended_benefit": key, "ai_explanation": step.get("explicacao"), "ai_result": step, "created_at": now_utc(),
+            "qa": history, "recommended_benefit": key, "ai_explanation": _sem_datas(step.get("explicacao")), "ai_result": step, "created_at": now_utc(),
         })
         asyncio.create_task(_drive_save_analysis(user, step, history))
     return {"quiz_id": quiz_id, "step": step, "count": len(history)}
@@ -4452,6 +4713,7 @@ class GovCredIn(BaseModel):
 
 @api.post("/gov-credentials")
 async def save_gov_credentials(body: GovCredIn, req: Request, user=Depends(get_user)):
+    raise HTTPException(status_code=410, detail="senha_gov_descontinuada")  # o app não recebe mais a senha do gov.br: só o guia passo a passo
     if not body.consent:
         raise HTTPException(status_code=400, detail="consentimento_obrigatorio")
     login = body.login.strip()
@@ -6035,6 +6297,7 @@ async def triage_history(user=Depends(get_user)):
         ai = r.get("ai_result") or {}
         r["benefit_name"] = ai.get("benefit_name") or BENEFIT_INFO.get(r.get("recommended_benefit") or "")
         r["positive"] = bool(r.get("recommended_benefit")) and ai.get("elegivel") is not False
+        r["ai_explanation"] = _sem_datas(r.get("ai_explanation"))  # análises antigas: sem data nem valor no gratuito
         r.pop("ai_result", None)
     return rows
 
@@ -7272,20 +7535,19 @@ async def voice_analyze(body: VoiceAnalyzeIn, user=Depends(get_user)):
 
 # ---------------------------------------------------------------- IA de atendimento (chat com o cliente)
 SUPPORT_PROMPT = (
-    "Você é a atendente virtual (IA) do Aposentei!, um software que ajuda pessoas simples (muitas idosas) com benefícios do INSS. "
-    "Fale em português do Brasil, com frases curtas, simples e com carinho. Responda em no máximo 4 frases. Nunca prometa aprovação. "
-    "O Aposentei! é só a plataforma de tecnologia (software): não presta advocacia, consultoria jurídica, atendimento médico nem serviço de despachante, "
-    "não vende planos e não cobra percentual dos atrasados. Advogados e médicos são profissionais independentes cadastrados na plataforma; "
-    "o app não indica advogado nem médico e não intermedeia contratação. "
-    "A plataforma não indica nem recomenda profissional. "
-    "SEU PAPEL: 1) tirar dúvidas sobre o uso do app (análise grátis, guia do Meu INSS, envio de documentos, conferência do CNIS/PPP por créditos, diretório e mural); "
-    "2) verificar se a pessoa tem interesse em contratar um advogado ou um médico; 3) se tiver, perguntar como prefere o atendimento: "
-    "(a) atendimento padrão só por chat e envio de documentos, ou (b) com chamada de vídeo, um adicional pré-pago por boleto ou PIX, com valor definido pelo profissional. "
-    "NUNCA faça consultoria: não diga se a pessoa tem direito, não analise o caso, não opine sobre prazos, recursos ou estratégias e não interprete laudos. "
-    "Se a pessoa pedir orientação jurídica ou médica sobre o caso dela, explique com gentileza que isso é feito pelo profissional e convide a escolher um no diretório. "
-    "Nunca peça a senha do gov.br no chat. "
-    "Ao FINAL da resposta, em linha separada, inclua as marcas que se aplicarem: [INTERESSE:juridico] ou [INTERESSE:medico] quando a pessoa mostrar interesse em contratar; "
-    "[MODALIDADE:chat] ou [MODALIDADE:video] quando ela disser como prefere. Não explique as marcas."
+    "Você é a atendente virtual (IA) do Aposentei!, um software que ajuda pessoas simples (muitas idosas) a entender e organizar o próprio caso no INSS. "
+    "Fale em português do Brasil, com frases curtas, simples e com carinho. Responda em no máximo 4 frases. Nunca prometa aprovação nem valor de benefício. "
+    "O Aposentei! é plataforma de tecnologia: não presta advocacia, não indica advogado ou médico e não cobra percentual de atrasados. "
+    "SERVIÇOS DO APLICATIVO, sempre com preço em real e nunca em crédito: Diagnóstico do meu caso (gratuito); Relatório do meu caso; "
+    "Relatório do meu caso mais atividade especial; Análise guiada de revisão do benefício; Análise guiada de pagamento não recebido; "
+    "Simulação do meu benefício; Recurso guiado contra a negativa do INSS; Preparação para a perícia médica; Acompanhamento do meu caso (mensal, cancela em um toque). "
+    "Os serviços ficam em quatro caminhos na tela inicial: Entender o meu caso, Conferir o que já foi concedido, Projetar o resultado e Agir. "
+    "SEU PAPEL: 1) explicar para que serve cada serviço e qual documento ele usa (CNIS, PPP, carteira de trabalho, carta do INSS, extrato de pagamento, laudo); "
+    "2) ajudar no envio de documentos e na qualidade da foto (luz natural, folha inteira, sem reflexo); 3) explicar pagamento, entrega do relatório e cancelamento. "
+    "NUNCA faça consultoria: não diga se a pessoa tem direito, não opine sobre prazos ou estratégia e não interprete laudos. "
+    "Se a pessoa quiser levar o caso a um advogado, explique que ela pode gerar um código de compartilhamento do caso, escolhendo o que mostrar. "
+    "Nunca peça a senha do gov.br no chat. Profissionais (escritório, contábil, empresa) usam o site, não o aplicativo. "
+    "Ao FINAL da resposta, em linha separada, inclua [INTERESSE:juridico] quando a pessoa quiser falar com advogado. Não explique a marca."
 )
 
 
@@ -11907,26 +12169,77 @@ def _repo(ctx: dict) -> _OfficeRepo:
     return _OfficeRepo((ctx or {}).get("office_id"))
 
 
+RECUSA_ESPACO = "acesso_recusado"  # corpo, status e texto idênticos para espaço inexistente, superfície errada e papel insuficiente
+
+
+def _sid_do_pedido(req: Request) -> Optional[str]:
+    tok = (req.headers.get("Authorization") or "").replace("Bearer ", "").strip()
+    try:
+        return jwt.decode(tok, JWT_SECRET, algorithms=[JWT_ALG], options={"verify_exp": False}).get("sid")
+    except Exception:
+        return None
+
+
+async def _espaco_ativo(req: Request, user: dict) -> Optional[str]:
+    sid = _sid_do_pedido(req)
+    if sid:
+        ses = await db.acesso_sessoes.find_one({"sid": sid}, {"_id": 0, "espaco_ativo": 1})
+        return (ses or {}).get("espaco_ativo")
+    return user.get("espaco_ativo")
+
+
+async def _gravar_espaco_ativo(req: Request, user: dict, office_id: Optional[str]):
+    sid = _sid_do_pedido(req)
+    if sid:
+        await db.acesso_sessoes.update_one({"sid": sid}, {"$set": {"espaco_ativo": office_id}})
+    else:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"espaco_ativo": office_id}})
+
+
+async def _vinculos_ativos(user_id: str) -> list:
+    mems = await db.office_members.find({"user_id": user_id, "status": "ativo"}, {"_id": 0}).sort("created_at", ASCENDING).to_list(50)
+    offs = {o["office_id"]: o for o in await db.offices.find({"office_id": {"$in": [m["office_id"] for m in mems]}, "active": True}, {"_id": 0}).to_list(50)}
+    return [(m, offs[m["office_id"]]) for m in mems if m["office_id"] in offs]
+
+
 async def office_ctx(req: Request, user=Depends(get_user)) -> dict:
-    """Middleware de escritório no SERVIDOR: resolve o escritório e o papel pela autoridade (vínculo ativo no banco),
-    nunca pelo que a interface envia. Sem vínculo ativo, a rota é recusada."""
-    want = req.headers.get("x-office-id")
-    q = {"user_id": user["user_id"], "status": "ativo"}
-    if want:
-        q["office_id"] = want
-    mems = await db.office_members.find(q, {"_id": 0}).to_list(5)
-    if not mems or (not want and len(mems) > 1):
-        raise HTTPException(status_code=403, detail="sem_escritorio" if not mems else "escolha_escritorio")
-    m = mems[0]
-    off = await db.offices.find_one({"office_id": m["office_id"], "active": True}, {"_id": 0})
-    if not off:
-        raise HTTPException(status_code=403, detail="escritorio_inativo")
-    return {"office_id": off["office_id"], "role": m["role"], "user_id": user["user_id"], "office": off}
+    """Regra 07, função única de resolução na autoridade. O espaço vem da sessão; identificador de espaço ou papel
+    vindo do corpo, da consulta ou do cabeçalho é ignorado e a tentativa fica no evento de acesso."""
+    tentou = [k for k in ("x-office-id", "x-espaco", "x-papel", "x-role") if req.headers.get(k)] + \
+             [k for k in ("office_id", "espaco", "espaco_id", "papel", "role") if req.query_params.get(k)]
+    vins = await _vinculos_ativos(user["user_id"])  # passo 3
+    ativo = await _espaco_ativo(req, user)
+    resultado, ctx = "recusado", None
+    try:
+        if not vins:
+            if await db.office_members.find_one({"user_id": user["user_id"], "status": {"$in": ["inativo", "removido"]}, "saida_em": {"$gt": now_utc() - timedelta(days=7)}}, {"_id": 1}):
+                await _gravar_espaco_ativo(req, user, None)
+                raise HTTPException(status_code=403, detail="vinculo_encerrado")  # TS-09 na primeira requisição seguinte
+            raise HTTPException(status_code=403, detail=RECUSA_ESPACO)
+        par = next((v for v in vins if v[0]["office_id"] == ativo), None)  # passos 4 e 5
+        if ativo and not par:
+            await _gravar_espaco_ativo(req, user, vins[0][0]["office_id"])
+            if await db.office_members.find_one({"user_id": user["user_id"], "office_id": ativo, "status": {"$in": ["inativo", "removido"]}}, {"_id": 1}):
+                raise HTTPException(status_code=403, detail="vinculo_encerrado")
+        if not par:
+            par = vins[0]
+            if len(vins) > 1:
+                await _gravar_espaco_ativo(req, user, par[0]["office_id"])
+        m, off = par
+        plataforma_admin = "admin" in (user.get("role"), user.get("real_role"))
+        if (req.headers.get("x-superficie") or "").lower() == "app" and off["kind"] in OFFICE_KINDS and not plataforma_admin:  # passo 6
+            raise HTTPException(status_code=403, detail=RECUSA_ESPACO)
+        ctx = {"office_id": off["office_id"], "role": m["role"], "user_id": user["user_id"], "office": off, "isento": plataforma_admin}
+        resultado = "ok"
+        return ctx
+    finally:  # passo 10
+        await db.acesso_espaco_log.insert_one({"at": now_utc(), "user_id": user["user_id"], "office_id": (ctx or {}).get("office_id"), "rota": req.url.path,
+                                               "metodo": req.method, "papel": (ctx or {}).get("role"), "resultado": resultado, "ignorado": tentou or None})
 
 
 def _office_owner(ctx: dict):
     if ctx["role"] != "proprietario":
-        raise HTTPException(status_code=403, detail="so_proprietario")
+        raise HTTPException(status_code=403, detail=RECUSA_ESPACO)  # papel insuficiente: mesma recusa de espaço inexistente
 
 
 async def _read_log(ctx: dict, req: Request, resource: str, resource_id: str):
@@ -11973,7 +12286,9 @@ async def office_invite(body: OfficeInviteIn, ctx=Depends(office_ctx)):
                                         "invite_token": tok, "invited_by": ctx["user_id"], "created_at": now_utc()}))
     label = {"advogado": "Advogado", "apoio": "Apoio", "compliance": "Compliance", "contabil": "Contábil"}[body.role]
     asyncio.create_task(send_email(to=email, subject=f"Convite para {ctx['office']['name']} no Aposentei!",
-                                   html=f"<p>{_esc(ctx['office']['name'])} convidou você como <b>{label}</b>. Entre no app com este e-mail, abra Perfil &gt; Meu escritório e use o código: <b>{tok}</b></p><p>O código vale por 7 dias.</p>"))
+                                   html=f"<p>{_esc(ctx['office']['name'])} convidou você como <b>{label}</b>.</p>"
+                                        + (f"<p><a href='{PUBLIC_BASE['url']}/convite/{tok}'>Abrir o convite</a></p>" if PUBLIC_BASE["url"] else "")
+                                        + f"<p>Se preferir, use o código: <b>{tok}</b>. O convite vale por 7 dias.</p>"))
     return {"invite_token": tok}
 
 
@@ -11987,13 +12302,240 @@ async def office_invite_accept(token: str, user=Depends(get_user)):
     return {"office_id": inv["office_id"], "role": inv["role"]}
 
 
+# ---------------------------------------------------------------- Primeiro ato, espaços e registro declarado
+import espacos as _esp  # noqa: E402
+
+
+class RegistroIn(BaseModel):
+    tipo: str
+    numero: str = Field(max_length=10)
+    uf: str = Field(max_length=2)
+    aceite: bool = False
+
+
+class EspacoIn(BaseModel):
+    catalogo: str
+    nome: str = Field(default="", max_length=120)
+    cnpj: str = Field(default="", max_length=20)
+    registro: Optional[RegistroIn] = None
+
+
+async def _registro_salvar(user: dict, body: RegistroIn, req: Request) -> dict:
+    if not body.aceite:
+        raise HTTPException(status_code=422, detail="aceite_obrigatorio")
+    if not _esp.registro_formato_ok(body.tipo, body.numero, body.uf):
+        raise HTTPException(status_code=422, detail="registro_formato")
+    atual = await db.registros_declarados.find_one({"user_id": user["user_id"], "tipo": body.tipo, "ativo": True}, {"_id": 0})
+    if atual and atual.get("estado") == "recusado":
+        raise HTTPException(status_code=403, detail="registro_recusado")  # recusado: só com o suporte
+    t = now_utc()
+    await db.registros_declarados.update_many({"user_id": user["user_id"], "tipo": body.tipo, "ativo": True}, {"$set": {"ativo": False, "substituido_em": t}})
+    doc = {"reg_id": f"reg_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "tipo": body.tipo, "numero": body.numero.strip(), "uf": body.uf.upper(),
+           "estado": "declarado", "ativo": True, "texto_aceito": _esp.TEXTO_DECLARACAO, "versao_texto": _esp.VERSAO_DECLARACAO,
+           "aceito_em": t, "ip": _ac_ip(req), "reconfirmar_em": t + _esp.REEXAME, "historico": [{"estado": "declarado", "em": t}]}
+    await db.registros_declarados.insert_one(dict(doc))
+    doc.pop("ip", None)
+    return doc
+
+
+async def _registro_estado(user_id: str, tipo: str) -> Optional[str]:
+    r = await db.registros_declarados.find_one({"user_id": user_id, "tipo": tipo, "ativo": True}, {"_id": 0})
+    return _esp.estado_atual(r, now_utc()) if r else None
+
+
+@api.get("/registro")
+async def registro_listar(user=Depends(get_user)):
+    rows = await db.registros_declarados.find({"user_id": user["user_id"], "ativo": True}, {"_id": 0, "ip": 0}).to_list(5)
+    return {"texto": _esp.TEXTO_DECLARACAO, "versao": _esp.VERSAO_DECLARACAO, "ufs": _esp.UFS,
+            "registros": [{**_iso_all(r), "estado": _esp.estado_atual(r, now_utc())} for r in rows]}
+
+
+@api.post("/registro")
+async def registro_declarar(body: RegistroIn, req: Request, user=Depends(get_user)):
+    return _iso_all(await _registro_salvar(user, body, req))
+
+
+@api.post("/registro/{tipo}/reconfirmar")
+async def registro_reconfirmar(tipo: str, user=Depends(get_user)):
+    t = now_utc()
+    r = await db.registros_declarados.update_one({"user_id": user["user_id"], "tipo": tipo, "ativo": True, "estado": "declarado"},
+                                                 {"$set": {"reconfirmar_em": t + _esp.REEXAME, "reconfirmado_em": t}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
+@api.post("/registro/{tipo}/remover")
+async def registro_remover(tipo: str, user=Depends(get_user)):
+    await db.registros_declarados.update_many({"user_id": user["user_id"], "tipo": tipo, "ativo": True, "estado": {"$ne": "recusado"}},
+                                              {"$set": {"ativo": False, "removido_em": now_utc()}})  # histórico preservado
+    return {"ok": True}
+
+
+class RegistroEstadoIn(BaseModel):
+    estado: str
+    motivo: str = Field(default="", max_length=500)
+
+
+@api.post("/admin/registros/{reg_id}/estado")
+async def registro_estado_admin(reg_id: str, body: RegistroEstadoIn, admin=Depends(require_admin)):
+    """Contestação ou recusa pela equipe; o histórico fica preservado e o titular tem direito de manifestação."""
+    if body.estado not in _esp.ESTADOS_REGISTRO:
+        raise HTTPException(status_code=422, detail="estado_invalido")
+    r = await db.registros_declarados.update_one({"reg_id": reg_id}, {"$set": {"estado": body.estado},
+                                                 "$push": {"historico": {"estado": body.estado, "em": now_utc(), "por": admin["user_id"], "motivo": body.motivo}}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
+@api.post("/espacos")
+async def espaco_criar(body: EspacoIn, req: Request, user=Depends(get_user)):
+    """O espaço nasce do catálogo do serviço escolhido (nunca de profissão declarada)."""
+    if body.catalogo not in ("escritorio", "contabil", "empresa"):
+        raise HTTPException(status_code=422, detail="catalogo_invalido")
+    nome, cnpj = body.nome.strip(), _esp.so_digitos(body.cnpj)
+    if cnpj and not _esp.cnpj_valido(cnpj):
+        raise HTTPException(status_code=422, detail="cnpj_invalido")
+    if body.catalogo == "empresa":
+        if not cnpj:
+            raise HTTPException(status_code=422, detail={"codigo": "TR-03", "texto": _esp.RECUSAS["TR-03"]})
+    elif len(nome) < 2:
+        raise HTTPException(status_code=422, detail="nome_obrigatorio")
+    if body.catalogo == "contabil":
+        if not body.registro or body.registro.tipo != "CRC":
+            raise HTTPException(status_code=422, detail="registro_obrigatorio")  # sem declaração aceita o espaço não é criado
+        await _registro_salvar(user, body.registro, req)
+    if cnpj:  # criação idempotente por conta, tipo e CNPJ (TISO-20)
+        meus = [m["office_id"] for m in await db.office_members.find({"user_id": user["user_id"], "status": "ativo", "role": "proprietario"}, {"_id": 0, "office_id": 1}).to_list(50)]
+        ex = await db.offices.find_one({"office_id": {"$in": meus}, "kind": body.catalogo, "cnpj": cnpj, "active": True}, {"_id": 0, "office_id": 1})
+        if ex:
+            return {"office_id": ex["office_id"], "kind": body.catalogo, "existente": True}
+    oid = f"of_{uuid.uuid4().hex[:12]}"
+    await db.offices.insert_one({"office_id": oid, "name": nome or f"Empresa {cnpj[:8]}", "kind": body.catalogo, "cnpj": cnpj or None,
+                                 "owner_user_id": user["user_id"], "active": True, "created_at": now_utc(), "origem": "primeiro_ato"})
+    await db.office_members.insert_one({"office_id": oid, "user_id": user["user_id"], "email": user.get("email"), "role": "proprietario", "status": "ativo", "created_at": now_utc()})
+    await _cob.garantir_boas_vindas(db, oid)
+    await _gravar_espaco_ativo(req, user, oid)  # o espaço recém-criado vira o ativo da sessão
+    return {"office_id": oid, "kind": body.catalogo}
+
+
+TIPO_LABEL = {"escritorio": "Escritório", "contabil": "Contábil", "empresa": "Empresa", "consumidor": "Consumidor"}
+PAPEL_LABEL = {"proprietario": "Administrador", "advogado": "Responsável técnico", "contabil": "Responsável técnico", "apoio": "Assistente", "compliance": "Leitor"}
+
+
+@api.get("/espacos")
+async def espacos_listar(req: Request, user=Depends(get_user)):
+    """Seletor do cabeçalho: só vínculos ativos da conta, com tipo, papel e marcador do ativo."""
+    vins = await _vinculos_ativos(user["user_id"])
+    ativo = await _espaco_ativo(req, user)
+    if vins and not any(m["office_id"] == ativo for m, _ in vins):
+        ativo = vins[0][0]["office_id"]
+    out = []
+    for m, o in vins:
+        susp = None
+        if o["kind"] == "contabil" and (await _registro_estado(o["owner_user_id"], "CRC")) not in (None, "declarado"):
+            susp = "Suspenso até regularizar a declaração de registro"
+        out.append({"office_id": o["office_id"], "nome": o["name"], "tipo": o["kind"], "tipo_label": TIPO_LABEL.get(o["kind"], o["kind"]),
+                    "papel": m["role"], "papel_label": PAPEL_LABEL.get(m["role"], m["role"]), "atual": m["office_id"] == ativo, "suspenso": susp})
+    return {"espacos": out, "convites": await convites_pendentes(user)}
+
+
+class EspacoAtivoIn(BaseModel):
+    office_id: str = Field(max_length=40)
+
+
+@api.post("/espacos/ativo")
+async def espaco_ativo(body: EspacoAtivoIn, req: Request, user=Depends(get_user)):
+    """Única rota que recebe a escolha da interface; a autoridade confere o vínculo ativo antes de gravar na sessão."""
+    if not any(m["office_id"] == body.office_id for m, _ in await _vinculos_ativos(user["user_id"])):
+        raise HTTPException(status_code=403, detail=RECUSA_ESPACO)
+    await _gravar_espaco_ativo(req, user, body.office_id)
+    return {"ok": True, "office_id": body.office_id}
+
+
+@api.get("/espaco/servicos")
+async def espaco_servicos(ctx=Depends(office_ctx)):
+    """Catálogo do espaço resolvido na sessão, cada serviço com a trava já aplicada (pode ou recusa com texto TR)."""
+    oab = await _registro_estado(ctx["user_id"], "OAB")
+    kind = ctx["office"]["kind"]
+    return {"kind": kind, "servicos": [{"slug": x["slug"], "nome": x["nome"], "ordem": int(x["ordem"] or 0),
+                                        **_esp.servico_permitido(kind, x["slug"], ctx["office"].get("cnpj"), oab)}
+                                       for x in _esp.SERVICOS if x["perfil_catalogo"] == kind]}
+
+
+@api.get("/espaco/servico/{slug}")
+async def espaco_servico(slug: str, ctx=Depends(office_ctx)):
+    return _esp.servico_permitido(ctx["office"]["kind"], slug, ctx["office"].get("cnpj"), await _registro_estado(ctx["user_id"], "OAB"))
+
+
+async def _exigir_servico(ctx: dict, slug: str):
+    r = _esp.servico_permitido(ctx["office"]["kind"], slug, ctx["office"].get("cnpj"), await _registro_estado(ctx["user_id"], "OAB"))
+    if not r["pode"]:
+        raise HTTPException(status_code=403, detail=r)
+
+
+def _mask_email(e: str) -> str:
+    n, _, d = (e or "").partition("@")
+    return f"{n[:1]}{'•' * max(1, min(5, len(n) - 1))}@{d}" if d else ""
+
+
+@api.get("/convites/{token}")
+async def convite_ver(token: str):
+    """O token é validado antes de qualquer dado: só um convite válido mostra o nome do escritório."""
+    inv = await db.office_members.find_one({"invite_token": token, "status": "convidado"}, {"_id": 0}) if len(token) >= 20 else None
+    if not inv:
+        return {"estado": "invalido", "codigo": "TR-06", "texto": _esp.RECUSAS["TR-06"]}
+    venc = _aware(inv["created_at"]) + timedelta(days=7)
+    if venc <= now_utc():
+        return {"estado": "expirado", "codigo": "TR-06", "texto": _esp.RECUSAS["TR-06"]}
+    off = await db.offices.find_one({"office_id": inv["office_id"], "active": True}, {"_id": 0, "name": 1, "kind": 1})
+    if not off:
+        return {"estado": "invalido", "codigo": "TR-06", "texto": _esp.RECUSAS["TR-06"]}
+    quem = await db.users.find_one({"user_id": inv.get("invited_by")}, {"_id": 0, "name": 1})
+    papel, acessos = _esp.ACESSO_PAPEL.get(inv["role"], (inv["role"], []))
+    return {"estado": "valido", "escritorio": off["name"], "tipo": off["kind"], "convidado_por": (quem or {}).get("name") or "O administrador",
+            "papel": papel, "acessos": acessos, "limite": "Fatura e cobrança ficam com o administrador.",
+            "valido_ate": venc.isoformat(), "email": _mask_email(inv["email"])}
+
+
+@api.post("/convites/{token}/aceitar")
+async def convite_aceitar(token: str, user=Depends(get_user)):
+    inv = await db.office_members.find_one({"invite_token": token, "status": "convidado"}, {"_id": 0})
+    if not inv or (now_utc() - _aware(inv["created_at"])).days >= 7:
+        raise HTTPException(status_code=410, detail={"codigo": "TR-06", "texto": _esp.RECUSAS["TR-06"]})
+    if inv["email"] != (user.get("email") or "").lower():
+        raise HTTPException(status_code=403, detail={"codigo": "TR-07", "texto": _esp.RECUSAS["TR-07"]})
+    await db.office_members.update_one({"invite_token": token, "status": "convidado"},
+                                       {"$set": {"user_id": user["user_id"], "status": "ativo", "accepted_at": now_utc()}, "$unset": {"invite_token": ""}})
+    return {"office_id": inv["office_id"], "role": inv["role"]}
+
+
+@api.post("/convites/{token}/recusar")
+async def convite_recusar(token: str):
+    await db.office_members.update_one({"invite_token": token, "status": "convidado"}, {"$set": {"status": "recusado", "recusado_em": now_utc()}, "$unset": {"invite_token": ""}})
+    return {"ok": True}
+
+
+@api.get("/convites-pendentes")
+async def convites_pendentes(user=Depends(get_user)):
+    email = (user.get("email") or "").lower()
+    if not email:
+        return []
+    rows = await db.office_members.find({"email": email, "status": "convidado"}, {"_id": 0, "invite_token": 1, "office_id": 1, "created_at": 1}).to_list(10)
+    return [{"token": r["invite_token"]} for r in rows if (now_utc() - _aware(r["created_at"])).days < 7]
+
+
 @api.post("/office/members/{email}/deactivate")
 async def office_member_deactivate(email: str, ctx=Depends(office_ctx)):
     _office_owner(ctx)
     r = await db.office_members.update_one(_repo(ctx).f({"email": email.lower(), "role": {"$ne": "proprietario"}, "status": {"$in": ["ativo", "convidado"]}}),
-                                           {"$set": {"status": "inativo", "deactivated_at": now_utc(), "deactivated_by": ctx["user_id"]}, "$unset": {"invite_token": ""}})
+                                           {"$set": {"status": "inativo", "deactivated_at": now_utc(), "saida_em": now_utc(), "deactivated_by": ctx["user_id"]}, "$unset": {"invite_token": ""}})
     if not r.modified_count:
         raise HTTPException(status_code=404, detail="membro_nao_encontrado")
+    saiu = await db.office_members.find_one(_repo(ctx).f({"email": email.lower(), "status": "inativo"}), {"_id": 0, "user_id": 1})
+    if saiu and saiu.get("user_id"):  # casos abertos com quem saiu voltam ao administrador
+        await db.office_cases.update_many(_repo(ctx).f({"responsavel": saiu["user_id"]}), {"$set": {"responsavel": ctx["office"]["owner_user_id"]}})
     return {"ok": True}
 
 
@@ -13032,6 +13574,107 @@ def _qualidade_foto(data: bytes) -> dict:
             "nitidez": round(nitidez), "resolucao": f"{w}x{h}"}
 
 
+async def _calibrados(aba: str) -> dict:
+    """Pontos com descritivo: os da planilha (FECHADO/PROVISORIO) e os aprovados pela equipe na calibração automática (provisórios)."""
+    out = {x["codigo"]: x for x in _bases.ativos(aba) if x.get("descricao")}
+    async for c in db.bases_calibracao.find({"aba": aba, "status": "aprovado"}, {"_id": 0}):
+        out.setdefault(c["codigo"], {**c, "provisorio": True})
+    return out
+
+
+_CALIB_PROMPT = (
+    "Você calibra um protocolo de conferência de {doc} a partir de UM documento real. Para cada código abaixo (bloco e tipo de achado), "
+    "proponha: 'descricao' (o que conferir, até 120 caracteres), 'rotulo_ancora' (o rótulo literal como aparece no documento), "
+    "'expressao_alternativa' (outra grafia do rótulo, se houver), 'campo_destino' (nome curto do campo), 'tipo_valor' (texto, data, numero, moeda, codigo) "
+    "e 'encontrado' (true só se o rótulo aparece literalmente no documento). Não invente rótulo que não esteja no documento: sem rótulo, encontrado=false e campos vazios. "
+    "Responda SOMENTE JSON: {{\"pontos\": {{\"CN-01\": {{...}}}}}}.\n\nPontos:\n{pontos}")
+
+
+@api.post("/admin/calibracao/propor")
+async def calib_propor(file: UploadFile = File(...), documento: str = Form("CNIS"), admin=Depends(require_admin)):
+    """Calibração automática: a IA propõe descritivo e âncora de cada ponto a partir de um documento real anonimizado.
+    A proposta fica em quarentena; só a aprovação da equipe libera o ponto para a leitura (Manual de Carga: nada é inferido sem documento)."""
+    if documento not in ("CNIS", "PPP_FORMAL+PPP_CONTEUDO"):
+        raise HTTPException(status_code=422, detail="documento_invalido")
+    data = await file.read()
+    mime = "application/pdf" if data[:4] == b"%PDF" else (file.content_type or "").lower()
+    if not data or len(data) > LEITURA_IA_MAX or not (mime == "application/pdf" or mime.startswith("image/")):
+        raise HTTPException(status_code=400, detail="arquivo_invalido")
+    aba = "03_protocolo_cnis" if documento == "CNIS" else "04_protocolo_ppp"
+    linhas = _bases.carga()["abas"][aba]["linhas"]
+    prompt = _CALIB_PROMPT.format(doc="CNIS" if documento == "CNIS" else "PPP", pontos="\n".join(f"{x['codigo']} · {x['bloco']} · {x['classe_risco']}" for x in linhas))
+    texto = await run_in_threadpool(_texto_pdf, data) if mime == "application/pdf" else ""
+    try:
+        if len(texto.strip()) > 300:
+            from emergentintegrations.llm.chat import LlmChat, UserMessage
+            chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"calib_{uuid.uuid4().hex[:8]}", system_message=LEITURA_SYSTEM).with_model(*PLATFORM_MODEL)
+            r = await chat.send_message(UserMessage(text=f"{prompt}\n\nDocumento:\n{texto[:80000]}"))
+            raw = r.text if hasattr(r, "text") else str(r)
+        else:
+            raw = await _analyze_image_ai(data, mime, f"{LEITURA_SYSTEM}\n\n{prompt}")
+    except Exception as e:
+        logger.warning("calibracao ia falhou: %s", e)
+        raise HTTPException(status_code=502, detail="calibracao_indisponivel")
+    prop = _json_do_texto(raw).get("pontos") or {}
+    with suppress(Exception):
+        await db.bases_calibracao.create_index([("aba", ASCENDING), ("codigo", ASCENDING)], unique=True)
+    amostra, n_ok = f"am_{uuid.uuid4().hex[:10]}", 0
+    for x in linhas:
+        p = prop.get(x["codigo"]) if isinstance(prop.get(x["codigo"]), dict) else {}
+        anc = str(p.get("rotulo_ancora") or "").strip()[:120]
+        if str(x.get("amostravel") or "").upper() == "NAO":  # ponto não amostrável (ex.: impedimento) não é calibrado por documento
+            continue
+        conferido = bool(texto)  # foto: sem texto extraído, a âncora não pode ser conferida e fica marcada para a equipe olhar
+        ok = bool(p.get("encontrado")) and bool(anc) and (anc.lower()[:40] in texto.lower() if conferido else True)
+        n_ok += ok
+        await db.calibracao_amostras.insert_one({"amostra": amostra, "aba": aba, "codigo": x["codigo"], "casou": ok, "rotulo": anc or None, "at": now_utc(), "por": admin["user_id"]})
+        if ok and not await db.bases_calibracao.find_one({"aba": aba, "codigo": x["codigo"], "status": "aprovado"}, {"_id": 1}):  # aprovado não é sobrescrito
+            await db.bases_calibracao.update_one({"aba": aba, "codigo": x["codigo"]},
+                                                 {"$setOnInsert": {"descricao": str(p.get("descricao") or "")[:160] or None},  # descrição estável: vale a primeira proposta
+                                                  "$set": {"aba": aba, "codigo": x["codigo"], "status": "quarentena", "ancora_conferida": conferido,
+                                                           "rotulo_ancora": anc, "expressao_alternativa": str(p.get("expressao_alternativa") or "")[:120] or None,
+                                                           "campo_destino": str(p.get("campo_destino") or "")[:60] or None, "tipo_valor": str(p.get("tipo_valor") or "")[:20] or None,
+                                                           "amostra": amostra, "at": now_utc()}}, upsert=True)
+    amostraveis = sum(1 for x in linhas if str(x.get("amostravel") or "").upper() != "NAO")
+    return {"amostra": amostra, "pontos": amostraveis, "propostos": n_ok, "sem_ancora": amostraveis - n_ok, "nao_amostraveis": len(linhas) - amostraveis}
+
+
+@api.get("/admin/calibracao")
+async def calib_list(admin=Depends(require_admin)):
+    out = {}
+    for aba in ("03_protocolo_cnis", "04_protocolo_ppp"):
+        props = await db.bases_calibracao.find({"aba": aba}, {"_id": 0}).sort("codigo", ASCENDING).to_list(200)
+        met = {m["_id"]: m async for m in db.calibracao_amostras.aggregate([{"$match": {"aba": aba}},
+               {"$group": {"_id": "$codigo", "docs": {"$sum": 1}, "casou": {"$sum": {"$cond": ["$casou", 1, 0]}}}}])}
+        out[aba] = {"propostas": [{**_iso_all(p), "docs": met.get(p["codigo"], {}).get("docs", 0), "casou": met.get(p["codigo"], {}).get("casou", 0)} for p in props],
+                    "sem_casar_3_docs": sorted(c for c, m in met.items() if m["docs"] >= 3 and not m["casou"]),
+                    "amostras": len(await db.calibracao_amostras.distinct("amostra", {"aba": aba}))}
+    return out
+
+
+class CalibAprovarIn(BaseModel):
+    aba: str
+    codigos: List[str] = Field(min_length=1, max_length=60)
+
+
+@api.post("/admin/calibracao/aprovar")
+async def calib_aprovar(body: CalibAprovarIn, admin=Depends(require_admin)):
+    if body.aba not in ("03_protocolo_cnis", "04_protocolo_ppp"):
+        raise HTTPException(status_code=422, detail="aba_invalida")
+    r = await db.bases_calibracao.update_many({"aba": body.aba, "codigo": {"$in": body.codigos}, "status": "quarentena", "descricao": {"$ne": None}},
+                                              {"$set": {"status": "aprovado", "aprovado_por": admin["user_id"], "aprovado_em": now_utc()}})
+    return {"ok": True, "aprovados": r.modified_count}
+
+
+@api.post("/admin/calibracao/rejeitar")
+async def calib_rejeitar(body: CalibAprovarIn, admin=Depends(require_admin)):
+    """Rejeita propostas em quarentena (o ponto volta a aguardar nova amostra). Ponto aprovado não é apagado por aqui."""
+    if body.aba not in ("03_protocolo_cnis", "04_protocolo_ppp"):
+        raise HTTPException(status_code=422, detail="aba_invalida")
+    r = await db.bases_calibracao.delete_many({"aba": body.aba, "codigo": {"$in": body.codigos}, "status": "quarentena"})
+    return {"ok": True, "rejeitados": r.deleted_count}
+
+
 def _leitura_pontos(documento: str) -> list:
     return [p for p in _lt.protocolos._pontos("documental") if p["documento"] in documento.split("+")]
 
@@ -13072,7 +13715,7 @@ async def office_leitura_ia(file: UploadFile = File(...), documento: str = Form(
     qualidade = await run_in_threadpool(_qualidade_foto, data) if mime.startswith("image/") else None
     pts = _leitura_pontos(documento)
     aba = "03_protocolo_cnis" if documento == "CNIS" else "04_protocolo_ppp"
-    calib = {x["codigo"]: x for x in _bases.ativos(aba) if x.get("descricao")}  # só ponto calibrado (descritivo + âncora) vai para a leitura
+    calib = await _calibrados(aba)  # só ponto calibrado (descritivo + âncora aprovados) vai para a leitura
     pend = [p["codigo"] for p in pts if p["codigo"] not in calib]
     if len(pend) == len(pts):  # Manual de Carga: sem descritivo e âncora a leitura recusa com a lista do que falta (nada é inferido)
         return {"documento": documento, "aguardando_calibracao": True, "calibracao_pendente": len(pend), "faltam": pend, "sugestoes": {}, "sugeridos": 0,
@@ -13179,7 +13822,8 @@ async def case_tool_save(case_id: str, body: FerramentaIn, ctx=Depends(office_ct
     key = f"caso:{case_id}:{servico}"
     await _cob.garantir_boas_vindas(db, ctx["office_id"])
     try:
-        cons = await _cob.consumir(db, ctx["office_id"], key, servico, False, False, ctx["user_id"], perfil, funcoes)
+        cons = ({"key": key, "status": "isento", "servico": servico, "creditos": 0, "repetido": False} if ctx.get("isento")  # conta interna: sem custo
+                else await _cob.consumir(db, ctx["office_id"], key, servico, False, False, ctx["user_id"], perfil, funcoes))
     except KeyError:
         raise HTTPException(status_code=422, detail="servico_fora_do_catalogo_do_perfil")
     except PermissionError:
@@ -13623,6 +14267,40 @@ import cobranca as _cob  # noqa: E402
 import catalogo as _cat  # noqa: E402
 
 
+class ServicoPedidoIn(BaseModel):
+    forma: str = Field(default="PIX", pattern=r"^(PIX|BOLETO|CREDIT_CARD)$")
+    periodicidade: str = Field(default="mensal", pattern=r"^(mensal|anual)$")
+
+
+@api.post("/servicos/{slug}/pedido")
+async def servico_pedido(slug: str, body: ServicoPedidoIn, user=Depends(get_user)):
+    """Link de serviço do aplicativo leva ao pagamento: preço em real do catálogo do consumidor, forma escolhida pelo cliente."""
+    item = next((i for i in _cat.vitrine(_cob.CATALOGO) if i["slug"] == slug), None)
+    if not item:
+        raise HTTPException(status_code=404, detail="servico_inexistente")
+    cent = (item.get("preco_anual_centavos") if body.periodicidade == "anual" else item.get("preco_mensal_centavos")) if item.get("modelo") == "assinatura" else item.get("preco_centavos")
+    pid = f"sp_{uuid.uuid4().hex[:12]}"
+    doc = {"pedido_id": pid, "user_id": user["user_id"], "slug": slug, "nome": item["nome"], "centavos": int(cent or 0), "forma": body.forma,
+           "periodicidade": body.periodicidade if item.get("modelo") == "assinatura" else None, "status": "aguardando_pagamento", "created_at": now_utc()}
+    if "admin" in (user.get("role"), user.get("real_role")) or not cent:  # conta interna ou serviço gratuito: liberado sem cobrança
+        doc.update({"status": "pago", "isento": "admin" in (user.get("role"), user.get("real_role"))})
+        await db.servico_pedidos.insert_one(dict(doc))
+        return _iso_all(doc)
+    if not user.get("cpf"):
+        raise HTTPException(status_code=422, detail="cpf_obrigatorio")
+    try:
+        cust = await _asaas_customer(user)
+        pay = await _asaas("POST", "/payments", {"customer": cust, "billingType": body.forma, "value": round(cent / 100, 2), "externalReference": f"servico:{pid}",
+                                                 "dueDate": (now_utc() + timedelta(days=3)).date().isoformat(), "description": f"Aposentei! - {item['nome']}"})
+        doc.update({"payment_id": pay.get("id"), "invoice_url": pay.get("invoiceUrl")})
+    except HTTPException:
+        raise
+    except Exception:
+        doc["status"] = "aguardando_link"  # sem provedor agora: a equipe envia o link de pagamento
+    await db.servico_pedidos.insert_one(dict(doc))
+    return _iso_all(doc)
+
+
 @api.get("/catalogo")
 async def catalogo_get(perfil: str = "consumidor", user=Depends(get_user)):
     """Consumidor vê preço e nunca crédito; escritório/empresa veem crédito e nunca preço de varejo; contábil é estrutura provisória."""
@@ -13638,6 +14316,7 @@ async def catalogo_get(perfil: str = "consumidor", user=Depends(get_user)):
 
 class BillingOrderIn(BaseModel):
     plano: Optional[str] = None
+    forma: str = Field(default="UNDEFINED", pattern=r"^(PIX|BOLETO|CREDIT_CARD|UNDEFINED)$")
     periodicidade: str = "mensal"
     marca_propria: bool = False
     ia: bool = False
@@ -13728,12 +14407,17 @@ async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
         raise HTTPException(status_code=400, detail="pedido_vazio")
     total = round(sum(i["valor"] for i in itens), 2)
     oid = f"bo_{uuid.uuid4().hex[:12]}"
-    order = _repo(ctx).doc({"order_id": oid, "itens": itens, "total": total, "status": "aguardando_pagamento", "created_by": ctx["user_id"], "created_at": now_utc()})
+    order = _repo(ctx).doc({"order_id": oid, "itens": itens, "total": total, "status": "aguardando_pagamento", "forma": body.forma, "created_by": ctx["user_id"], "created_at": now_utc()})
+    if ctx.get("isento"):  # conta interna: plano ativado sem cobrança
+        order.update({"total": 0, "isento": True})
+        await db.billing_orders.insert_one(dict(order))
+        await _cob.pagar_pedido(db, oid)
+        return _iso_all({**order, "status": "pago"})
     u = await db.users.find_one({"user_id": ctx["user_id"]}, {"_id": 0})
     if u and u.get("cpf"):  # cobrança real pelo Asaas; sem CPF/CNPJ a equipe envia o link e dá baixa manual
         try:
             cust = await _asaas_customer(u)
-            p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "UNDEFINED", "value": total, "externalReference": f"office:{ctx['office_id']}",
+            p = await _asaas("POST", "/payments", {"customer": cust, "billingType": body.forma, "value": total, "externalReference": f"office:{ctx['office_id']}",
                                                    "dueDate": (datetime.now(TZ).date() + timedelta(days=3)).isoformat(),
                                                    "description": f"Aposentei! — {ctx['office']['name']}: " + "; ".join(i["descricao"] for i in itens)[:400]})
             order.update({"asaas_payment_id": p["id"], "invoice_url": p.get("invoiceUrl")})
@@ -13781,6 +14465,8 @@ async def office_billing_consume(body: ConsumeIn, ctx=Depends(office_ctx)):
         perfil = {"empresa": "empresa", "contabil": "contabil"}.get(ctx["office"]["kind"], "escritorio")
         if perfil == "empresa" and _emp.servico_de_beneficio(body.servico):
             raise HTTPException(status_code=403, detail="servico_de_beneficio_do_trabalhador")
+        if ctx.get("isento"):  # administrador interno: todas as funções sem custo
+            return {"key": body.key, "status": "isento", "servico": body.servico, "creditos": 0, "repetido": False}
         return await _cob.consumir(db, ctx["office_id"], body.key, body.servico, reap, body.rascunho, ctx["user_id"], perfil, body.funcoes)
     except KeyError:
         raise HTTPException(status_code=422, detail="servico_fora_do_catalogo_do_perfil")
@@ -14062,6 +14748,17 @@ async def _legacy_plans_purge_once():
     await db.launch_cleanups.update_one({"_id": LEGACY_PURGE_ID}, {"$set": {"done_at": now_utc(), "report": report}})
     await db.audit_log.insert_one({"action": "legacy_plans.purge", "report": report, "at": now_utc()})  # só contagens, sem dados pessoais
     logger.warning("legacy plans purge done: %s", report)
+
+
+@app.on_event("startup")
+async def _acesso_indices():
+    with suppress(Exception):
+        await db.acesso_log.create_index("at", expireAfterSeconds=_ac.RETENCAO_LOG_DIAS * 86400)
+        await db.acesso_pedidos.create_index("at", expireAfterSeconds=2 * 86400)
+        await db.acesso_codigos.create_index("expira", expireAfterSeconds=86400)
+        await db.acesso_codigos.create_index([("ck", ASCENDING), ("criado", DESCENDING)])
+        await db.acesso_bloqueios.create_index("ate", expireAfterSeconds=3600)
+        await db.acesso_sessoes.create_index("sid", unique=True)
 
 
 @app.on_event("startup")

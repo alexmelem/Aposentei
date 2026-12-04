@@ -140,9 +140,9 @@ export default function Adhesion() {
           <View style={styles.doneBox} testID="adhesion-done">
             <MaterialCommunityIcons name={done.rescinded_at ? "file-cancel" : "party-popper"} size={44} color={colors.success} style={{ alignSelf: "center" }} />
             {govPending && !done.rescinded_at ? (
-              <Pressable testID="adhesion-gov-ask" style={styles.gov} onPress={() => router.push("/govbr-account")}>
+              <Pressable testID="adhesion-gov-ask" style={styles.gov} onPress={() => router.push("/govbr")}>
                 <MaterialCommunityIcons name="shield-account" size={30} color={colors.warning} />
-                <Text style={styles.checkText}>Opcional: se quiser que a nossa equipe faça o pedido no Meu INSS por você, informe seu login. Toque aqui.</Text>
+                <Text style={styles.checkText}>Veja o passo a passo para emitir o seu CNIS no Meu INSS e enviar aqui. Toque aqui.</Text>
               </Pressable>
             ) : null}
             <Text style={styles.doneText} testID="adhesion-status">{done.rescinded_at ? `${planName(done)} — contrato rescindido` : `${planName(done)} confirmado!`}</Text>

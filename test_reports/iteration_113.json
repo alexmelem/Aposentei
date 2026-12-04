@@ -1,0 +1,46 @@
+{
+  "summary": "Backend: test_acesso_codigo.py + test_espacos_isolamento.py 25/25 pass. New tests/test_iteration113_acesso_espacos_edge.py 10/10 pass on the public URL: joao@ gives 400 contato_invalido (>=1.2s); WhatsApp gives 502 with equal timing; admin PIX order is isento/pago/total 0; normal owner order keeps forma=BOLETO and is aguardando_pagamento; bad forma gives 422; X-Superficie app is refused; convite invalid/valid works; quiz/start seeds 4 history items and saves birth_date/sexo; analyze returns 'problema'. Frontend (390x844 + 1280x800): acesso, ERR-ACESSO-06, Outras formas (Google + e-mail/senha), password login, home logo/question/continue card, all 4 Caminhos and 9 vitrine services go to real screens (quiz, conferencia, cnis, documentos, meu-caso), never /support. Also checked: quiz-perfil gating and result (guia + ofertas, no Valor provável/Quando cumpre), /analysis guia + ofertas, document types list, Conta sections, planos mobile + desktop up to plans-pagamento with PIX/BOLETO/CREDIT_CARD (PIX order created), primeiro-ato with 3 cards and the Minha empresa CNPJ flow, seletor/Trocar/Seus espaços, TR-04 travas, convite invalid/valid. Found 1 desktop overlap bug, 1 missing entry point, 1 flaky stale-services race, and 1 business-rule leak in the free AI text.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/auth/codigo/solicitar", "issue": "falha_no_envio returns HTTP 502. On the public URL, Cloudflare/ingress replaces the body with its HTML 'Bad gateway' page, so the JSON {estado} is lost. The UI still works only because acesso.tsx:33 falls back to falha_no_envio. Use a non-5xx code (e.g. 424 or 503-free alternative such as 200/409 with estado) so the contract survives the proxy."},
+      {"endpoint": "POST /api/ai/quiz/start + answer (free result)", "issue": "The free preliminary AI explanation gave a date: 'Quando completar 65 anos, em maio de 2030, poderá pedir o BPC'. This breaks the rule that the free analysis shows only conformity, with dates and values left to paid services. It also mixed pronouns ('a senhora' / 'Ela'). Tighten the _quiz_next result prompt or post-filter dates/values from explicacao."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "escritorio.tsx search + tabs bar (wide)", "issue": "At 1280px the content column is 640px. The search box (flex:1, maxWidth 520) shrinks to about 78px, and its placeholder 'Buscar cliente ou caso' overlaps the 'Carteira' tab text. Reference: /app/frontend/app/escritorio.tsx:80-85", "testID": "office-search", "priority": "HIGH"},
+      {"component": "EspacoSeletor", "issue": "'Abrir outro espaço' sits only inside the modal, and the modal opens only when the user has more than one space (varios). A user with exactly one space cannot open a second one from the seletor; the only path is a TR-01 'servico-abrir-*' link. Reference: /app/frontend/src/components/office/EspacoSeletor.tsx:43-48,74", "testID": "espaco-abrir-outro", "priority": "MEDIUM"},
+      {"component": "escritorio Serviços after space switch", "issue": "FLAKY (1 of 2 runs): after switching from Escritório to Empresa, the Serviços tab still listed the escritorio catalog (Diagnóstico do caso, Peça judicial, ...) even though espaco-atual showed the Empresa space. Each load fires GET /espaco/servicos twice, and the responses can arrive out of order. Reference: /app/frontend/app/escritorio.tsx:53-65", "testID": "office-tab-Serviços", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "acesso (390px)", "issues": ["The placeholder 'nome@dominio.com ou celular com DDD' is cut off ('...celular com DI')."]},
+      {"screen": "planos", "issues": ["Mobile: the price row 'R$ 349 /mês' is indented about 35px relative to the card's left-aligned text.", "Desktop: the Multi card price 'R$ 1.149' wraps to 2 lines while the other cards use 1 line."]},
+      {"screen": "desktop web general", "issues": ["Every screen renders in a 640px column at 1280px. The 3-card layouts (primeiro-ato, planos) are cramped: 'Começar por aqui' and the prices wrap."]},
+      {"screen": "documents", "issues": ["The 'Obrigatórios/Opcionais para o seu pedido' chips still include 'Comprovante de residência' and 'CPF', which are outside the 10 service-relevant types. The 'Todos os tipos' list itself is correct."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration113_acesso_espacos_edge.py", "/app/test_reports/pytest/iter113.xml", "/app/test_reports/pytest/iter113_edge.xml"],
+  "action_items": [
+    "Fix the desktop overlap in the escritorio search/tabs bar: give the search a minWidth (about 220) and the horizontal tabs ScrollView flex:1/flexShrink, or stack them vertically when the container is under about 900px.",
+    "Always show 'Abrir outro espaço' in EspacoSeletor, including when lista.length === 1.",
+    "Prevent stale /espaco/servicos responses after a space switch (request token/AbortController, or ignore responses for a non-current office); avoid the duplicate fetch.",
+    "Constrain the free quiz/analysis AI explicacao to conformity only (no dates or values); fix the pronoun mix.",
+    "Change the HTTP status for falha_no_envio away from 502 so the ingress does not replace the JSON body.",
+    "Minor: shorten the acesso placeholder; align the planos mobile price row; remove CPF/Comprovante de residência from the documents required chips if that is out of scope."
+  ],
+  "critical_code_review_comments": [
+    "escritorio.tsx still sends X-Office-Id (oh(id)), which the backend ignores, and picks cur from /offices/mine[0] instead of the session's active space. This is dead and misleading code; use /espacos 'atual'.",
+    "_gravar_espaco_ativo writes users.espaco_ativo when the request has no sid (JWT password/Google login). Switching space on one device then switches it on every device of that user.",
+    "server.py is 14.7k lines and should be split into modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration113_acesso_espacos_edge.py"],
+  "success_rate": {"backend": "100% (35/35)", "frontend": "~88% (core flows pass; 1 overlap bug, 1 missing entry point, 1 flaky race)"},
+  "seed_data_creation": "Created TEST users test_it113_<run>@example.com and test_it113ui@example.com, plus their TEST_ spaces, invites, orders, quizzes and triage. All were deleted by id afterwards. The admin's TEST_Admin space was created and deleted, and admin espaco_ativo was restored. No seed/user data was modified. The teste@inssfacil.com account was only read (login, home, analysis, documents, conta).",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Login tokens are in the 'session_token' field. Frontend env var is EXPO_PUBLIC_BACKEND_URL (not EXPO_BACKEND_URL). New users get a private-ack modal: set localStorage private_ack_v6_<user_id>='1'. Login page has duplicate hidden inputs, so use '[data-testid=login-email]:visible'. pytest.ini uses xdist, so run single files with -n 0.",
+  "rca_of_issue": "Overlap: in wide mode the barIn row holds a flex:1 search plus an unconstrained horizontal ScrollView inside a 640px column, so the search collapses. Seletor: the modal containing 'Abrir outro espaço' is gated by varios. Stale services: two concurrent GET /espaco/servicos calls race on cur change."
+}

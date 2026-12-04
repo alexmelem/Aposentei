@@ -17,7 +17,7 @@ export function BrandCard({ officeId, owner }: { officeId: string; owner: boolea
   useEffect(() => { load(); }, [officeId]);
 
   const salvarCor = async () => {
-    if (!/^#[0-9A-Fa-f]{6}$/.test(cor)) { setMsg("Use a cor no formato #1F5FD6."); return; }
+    if (!/^#[0-9A-Fa-f]{6}$/.test(cor)) { setMsg("Use a cor no formato #8B3A2E."); return; }
     try { await api("/office/marca", { method: "POST", body: JSON.stringify({ cor }), ...h }); setMsg("Cor salva."); load(); } catch { setMsg("Não foi possível salvar."); }
   };
   const enviarLogo = async () => {
@@ -40,7 +40,7 @@ export function BrandCard({ officeId, owner }: { officeId: string; owner: boolea
       <Text style={s.small}>O nome “{m.nome}” sai sempre no cabeçalho.{m.ativa ? " Marca própria ativa: logo e cor também saem." : " Logo e cor saem com a taxa de marca própria (R$ 149 por mês)."}</Text>
       {owner && m.ativa ? (<>
         <View style={s.row}>
-          <TextInput testID="brand-color" style={[s.input, { flex: 1, minWidth: 140 }]} value={cor} onChangeText={setCor} placeholder="#1F5FD6" autoCapitalize="none" placeholderTextColor={colors.muted} />
+          <TextInput testID="brand-color" style={[s.input, { flex: 1, minWidth: 140 }]} value={cor} onChangeText={setCor} placeholder="#8B3A2E" autoCapitalize="none" placeholderTextColor={colors.muted} />
           <Pressable testID="brand-color-save" style={s.outline} onPress={salvarCor}><Text style={s.outlineT}>Salvar cor</Text></Pressable>
         </View>
         <Pressable testID="brand-logo" style={s.outline} disabled={busy} onPress={enviarLogo}>
