@@ -12628,12 +12628,9 @@ async def espaco_criar(body: EspacoIn, req: Request, user=Depends(get_user)):
     if body.catalogo not in ("escritorio", "contabil", "empresa"):
         raise HTTPException(status_code=422, detail="catalogo_invalido")
     nome, cnpj = body.nome.strip(), _esp.so_digitos(body.cnpj)
-    if cnpj and not _esp.cnpj_valido(cnpj):
+    if cnpj and len(cnpj) != 14:  # CNPJ é opcional e declaratório: só confere a quantidade de números
         raise HTTPException(status_code=422, detail="cnpj_invalido")
-    if body.catalogo == "empresa":
-        if not cnpj:
-            raise HTTPException(status_code=422, detail={"codigo": "TR-03", "texto": _esp.RECUSAS["TR-03"]})
-    elif len(nome) < 2:
+    if len(nome) < 2 and not cnpj:
         raise HTTPException(status_code=422, detail="nome_obrigatorio")
     if body.catalogo == "contabil":
         if not body.registro or body.registro.tipo != "CRC":

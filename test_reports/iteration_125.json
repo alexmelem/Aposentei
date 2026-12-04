@@ -1,0 +1,29 @@
+{
+  "summary": "Retest of the iteration 124 fixes in the web preview at 375x667. 6 of the 7 items PASS. FAIL: painel-suspenso never shows on web. The fixed medium bug now PASSES: a contábil user whose active space is an empresa space sees painel-trocar-espaco 'Trocar para TEST_ Contabil Troca 125', not 'Criar meu espaço'. Tapping it sends POST /api/espacos/ativo, and painel-contabil then loads with 10 créditos, 17 services and 1 client. When /offices/mine is forced to return 500, painel-erro shows 'Não foi possível carregar / Toque para tentar de novo'. Tapping it after the route is restored loads painel-contabil. Pull-to-refresh, triggered through the RefreshControl onRefresh prop, reloads the panel (/offices/mine and /espaco/servicos called again). Service names are no longer cut off. Locked tiles carry the full accessibilityLabel '<nome>. Travado: <texto>' and show x.texto, but the reason is cut to 2 lines (see the minor issue). The empresa link now reads 'Guia de orientação da empresa' and opens /office-empresa. Regression PASSES: contábil (5 clients, 'Ver todos (6)', ler-cnis, locked tile opens /escritorio, unlocked tile opens /espaco-servico/<slug>), empresa (6 tiles, saldo, no clients), contábil without a space (painel-criar-espaco opens /escritorio?perfil=contabil), and consumer teste@inssfacil.com ('O que você quer resolver hoje?', no panel). The FAIL: on web painel-suspenso never shows, because the suspenso value is dropped in the web branch.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PainelPerfil, suspended space", "issue": "painel-suspenso is never shown on web. /api/espacos returns suspenso='Suspenso até regularizar a declaração de registro' for a contábil space with CRC estado='em_analise', but the web branch's setSt (PainelPerfil.tsx:36) does not pass `suspenso`. Only the native branch (line 30) passes it. Fix: add `suspenso` to the setSt object on line 36. Because the card never rendered, navigation to /registro could not be tested.", "testID": "painel-suspenso", "priority": "MEDIUM"},
+      {"component": "PainelPerfil, locked tile reason", "issue": "The reason text on locked tiles is cut by numberOfLines={2} (PainelPerfil.tsx:95). At 375px it reads 'Este serviço roda no espaç…' on 5 of the 6 locked tiles. Combined with opacity 0.6 on muted text, it is low contrast and the reason cannot be read. The full text is only in the accessibilityLabel. Allow 3 to 4 lines or use a shorter hint.", "testID": "painel-servico-*", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [{"screen": "Home contábil, locked tiles", "issues": ["The locked reason ends with 'Quer abrir esse espaço agora?' but tapping the tile simply opens /escritorio with no confirmation. Minor wording mismatch."]}],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter125.py", "/app/backend/tests/ui_setup_iter124.py"],
+  "action_items": [
+    "PainelPerfil.tsx:36: include `suspenso` in the web setSt so that painel-suspenso renders (it currently only works on native).",
+    "PainelPerfil.tsx:95: let the locked reason use more lines (or a short hint) so it is not cut to 'Este serviço roda no espaç…'."
+  ],
+  "critical_code_review_comments": [
+    "ui_setup_iter124.py cleanup deletes registros_profissionais, but the registros are stored in registros_declarados. It also leaves credit_grants and acesso_espaco_log rows. I removed those manually for my runs, and ui_setup_iter125.py cleans registros_declarados.",
+    "The trocar() POST /espacos/ativo error is swallowed (empty catch). If the switch fails, load() shows painel-trocar-espaco again with no message. Acceptable, but could tell the user."
+  ],
+  "updated_files": ["/app/backend/tests/ui_setup_iter125.py (new setup script: contábil+empresa switch account and suspended-CRC account)"],
+  "success_rate": {"backend": "N/A (frontend retest)", "frontend": "6/7 retest items pass (painel-suspenso fails on web)"},
+  "seed_data_creation": "Temporary only: 4 iter124 TEST_ accounts plus 2 iter125 TEST_ accounts (test_it125_troca_*, test_it125_susp_*), 5 offices, 7 TEST_ clients, and the matching registros_declarados, credit_grants and acesso_espaco_log rows. All were deleted by the recorded ids (0 left). audit_log rows were kept. No payments, no credits used.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Create the accounts with `python tests/ui_setup_iter125.py` from /app/backend. It writes /tmp/it125_setup.json, password TEST_senha123, and private-ack is already done. Account 'troca' has a contábil space plus an empresa space, with the empresa space active. Account 'susp' has a CRC registro set to estado='em_analise'. Clean up with `python tests/ui_setup_iter125.py cleanup`. The error state was tested with page.route('**/api/offices/mine') returning 500. Pull-to-refresh on web was triggered by calling the ScrollView refreshControl.props.onRefresh through the React fiber.",
+  "rca_of_issue": "painel-suspenso: `suspenso` is computed on line 29 and set only in the native early return (line 30). The web setSt on line 36 builds a new object without it, so st.suspenso is always undefined on web."
+}

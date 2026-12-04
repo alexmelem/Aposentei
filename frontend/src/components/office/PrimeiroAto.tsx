@@ -16,9 +16,9 @@ const OPCOES: { k: Cat; t: string; apoio: string; linhas: string[] }[] = [
 const PEDIDO: Record<Cat, { titulo: string; apoio: string }> = {
   escritorio: { titulo: "Como se chama o seu escritório?", apoio: "Você pode convidar a equipe depois." },
   contabil: { titulo: "Como se chama o seu escritório contábil?", apoio: "O registro é declarado por você. O sistema não consulta o conselho." },
-  empresa: { titulo: "Qual é a empresa?", apoio: "O CNPJ é obrigatório porque os serviços são da pessoa jurídica." },
+  empresa: { titulo: "Qual é a empresa?", apoio: "O CNPJ é opcional e declarado por você. O sistema não consulta a Receita." },
 };
-const ERR: Record<string, string> = { cnpj_invalido: "Confira o CNPJ: são 14 números.", nome_obrigatorio: "Informe o nome.", registro_obrigatorio: "Declare o registro para criar o espaço contábil." };
+const ERR: Record<string, string> = { cnpj_invalido: "Confira o CNPJ: são 14 números (ou deixe em branco).", nome_obrigatorio: "Informe o nome.", registro_obrigatorio: "Declare o registro para criar o espaço contábil." };
 
 /** Tela de primeiro ato: não pergunta profissão, não mostra preço, plano nem crédito; o caminho escolhido cria o espaço. */
 export function PrimeiroAto({ onCriado, reduzido, onCancelar, inicial }: { onCriado: () => void; reduzido?: boolean; onCancelar?: () => void; inicial?: string }) {
@@ -47,13 +47,13 @@ export function PrimeiroAto({ onCriado, reduzido, onCancelar, inicial }: { onCri
     try { await api("/espacos", { method: "POST", body: JSON.stringify({ catalogo: cat, nome, cnpj, registro }) }); onCriado(); }
     catch (e: any) {
       const m = String(e?.message || "");
-      setErro(m.includes("TR-03") ? "Este serviço é da pessoa jurídica. Informe o CNPJ da empresa para continuar." : ERR[m] || registroErro(m) || "Não foi possível criar agora. Confira os dados.");
+      setErro(ERR[m] || registroErro(m) || "Não foi possível criar agora. Confira os dados.");
     } finally { setBusy(false); }
   };
 
   if (cat) {
     const p = PEDIDO[cat];
-    const podeBasico = cat === "empresa" ? cnpj.replace(/\D/g, "").length === 14 : nome.trim().length >= 2;
+    const podeBasico = nome.trim().length >= 2;
     return (
       <View style={[s.wrap, s.form]} testID={`primeiro-ato-pedido-${cat}`}>
         <Pressable testID="primeiro-ato-voltar" onPress={() => { setCat(null); setErro(null); }} accessibilityRole="button" accessibilityLabel="Voltar" style={s.back}>
@@ -62,10 +62,10 @@ export function PrimeiroAto({ onCriado, reduzido, onCancelar, inicial }: { onCri
         <Text style={s.h2} accessibilityRole="header">{p.titulo}</Text>
         <Text style={s.lead}>{p.apoio}</Text>
         {cat === "empresa" ? (<>
-          <Text style={s.lbl}>CNPJ</Text>
-          <TextInput testID="espaco-cnpj" value={cnpj} onChangeText={setCnpj} keyboardType="number-pad" placeholder="00.000.000/0000-00" placeholderTextColor={colors.muted} style={s.input} />
-          <Text style={s.lbl}>Nome de exibição</Text>
+          <Text style={s.lbl}>Nome da empresa</Text>
           <TextInput testID="espaco-nome" value={nome} onChangeText={setNome} placeholder="Como a empresa aparece no Aposentei" placeholderTextColor={colors.muted} style={s.input} />
+          <Text style={s.lbl}>CNPJ (opcional)</Text>
+          <TextInput testID="espaco-cnpj" value={cnpj} onChangeText={setCnpj} keyboardType="number-pad" placeholder="00.000.000/0000-00" placeholderTextColor={colors.muted} style={s.input} />
         </>) : (<>
           <Text style={s.lbl}>Nome</Text>
           <TextInput testID="espaco-nome" value={nome} onChangeText={setNome} placeholder={cat === "contabil" ? "Nome do escritório contábil" : "Nome do escritório"} placeholderTextColor={colors.muted} style={s.input} />

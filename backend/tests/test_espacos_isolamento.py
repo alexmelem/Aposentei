@@ -155,9 +155,8 @@ def test_tpa05_tiso19_contabil_sem_declaracao():
 
 def test_tpa06_15_tiso20_empresa_cnpj():
     _, h = _user()
-    r = _esp(h, "empresa", "TEST Emp")
-    assert r.status_code == 422 and r.json()["detail"]["codigo"] == "TR-03"
-    assert _esp(h, "empresa", "TEST Emp", cnpj="11222333000180").status_code == 422  # dígito errado
+    assert _esp(h, "empresa", "TEST Emp sem CNPJ").status_code == 200  # CNPJ opcional e declaratório
+    assert _esp(h, "empresa", "TEST Emp", cnpj="1122233300").status_code == 422  # menos de 14 números
     a = _esp(h, "empresa", "TEST Emp", cnpj=CNPJ).json()
     b = requests.post(f"{B}/espacos", json={"catalogo": "empresa", "nome": "TEST Emp 2", "cnpj": "11.222.333/0001-81"}, headers=h).json()
     assert b["office_id"] == a["office_id"] and b.get("existente") is True

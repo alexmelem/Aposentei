@@ -5,6 +5,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { PrazoRecurso } from "@/src/components/prazos/PrazoRecurso";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { Vitrine } from "@/src/components/home/Vitrine";
+import { PainelPerfil } from "@/src/components/home/PainelPerfil";
 import { Logo } from "@/src/components/Logo";
 import { ListRow, Avatar } from "@/src/components/ui/ListRow";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -26,6 +27,7 @@ export default function Home() {
   const [story, setStory] = useState<string | null>(null);
   const [check, setCheck] = useState<{ total: number; done: number; pending: number; ready: boolean; items: { key: string; title: string; done: boolean }[] } | null>(null);
   const [more, setMore] = useState(false);
+  const [rk, setRk] = useState(0);
   const [caseInfo, setCaseInfo] = useState<{ status_label?: string; protocolo?: string } | null>(null);
   const [retire, setRetire] = useState<{ date: string; rule?: string; future: boolean; today: string; prebooked?: boolean } | null>(null);
 
@@ -47,6 +49,7 @@ export default function Home() {
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
+  const prof = ["contabil", "empresa"].includes((user as any)?.perfil_inicial) ? ((user as any).perfil_inicial as "contabil" | "empresa") : null;
   const nextTodo = check?.items.find((i) => !i.done);
   const cont = caseInfo?.status_label
     ? { title: "Andamento do meu pedido", sub: caseInfo.status_label, to: "/notifications" }
@@ -58,7 +61,7 @@ export default function Home() {
     <View style={styles.root} testID="home-screen">
       <ScrollView
         contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.lg, paddingHorizontal: wide ? spacing.xl : spacing.lg }]}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} tintColor={colors.brandPrimary} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRk((k) => k + 1); load(); }} tintColor={colors.brandPrimary} />}
       >
         <View style={styles.top}>
           <Logo size={44} horizontal />
@@ -68,11 +71,14 @@ export default function Home() {
         </View>
 
         <View style={styles.headBlock}>
-          <Text style={[styles.h1, wide && { fontSize: 44, lineHeight: 52 }]} testID="home-question">O que você quer resolver hoje?</Text>
-          <Text style={styles.lead}>{user?.name ? `Olá, ${user.name.split(" ")[0]}. ` : ""}Escolha por onde começar.</Text>
-          {user ? <PrazoRecurso testID="home-prazo" /> : null}
+          <Text style={[styles.h1, wide && { fontSize: 44, lineHeight: 52 }]} testID="home-question">{prof === "contabil" ? "Painel da contabilidade" : prof === "empresa" ? "Painel da empresa" : "O que você quer resolver hoje?"}</Text>
+          <Text style={styles.lead}>{user?.name ? `Olá, ${user.name.split(" ")[0]}. ` : ""}{prof ? "Suas ferramentas estão logo abaixo." : "Escolha por onde começar."}</Text>
+          {user && !prof ? <PrazoRecurso testID="home-prazo" /> : null}
           {!user ? <Text testID="home-entrar" onPress={() => router.push("/(auth)/acesso" as any)} style={[styles.lead, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline", minHeight: 44 }]} accessibilityRole="link">Já tem conta? Entrar</Text> : null}
         </View>
+
+        {prof ? <PainelPerfil kind={prof} rk={rk} /> : null}
+        {prof ? <View testID="home-bloco-pf"><Text style={styles.h2}>Serviços para pessoa física</Text><Text style={styles.lead}>Para você ou sua família, com preço de consumidor.</Text></View> : null}
 
         <Pressable testID="home-continue" accessibilityRole="button" accessibilityLabel={`${cont.title}. ${cont.sub}. Continuar`}
           onPress={() => router.push(cont.to as any)} style={({ pressed }) => [styles.cont, pressed && { opacity: 0.85 }]}>

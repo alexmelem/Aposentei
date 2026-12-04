@@ -95,8 +95,6 @@ def servico_permitido(kind: str, slug: str, cnpj: str | None, registro_oab_estad
         return r
     if x["status_no_espaco"] == "bloqueado":
         return recusa(x.get("acao_quando_indisponivel") or "TR-01", espaco_correto=x["espaco_exigido"], oferta=f"Abrir {NOME_ESPACO[x['espaco_exigido']]}")
-    if kind == "empresa" and not cnpj:
-        return recusa("TR-03")
     if x["exige_registro"] == "sim":
         if registro_oab_estado == "em_contestacao":
             return recusa("TR-05")

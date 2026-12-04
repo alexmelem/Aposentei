@@ -1,0 +1,47 @@
+{
+  "summary": "Tested the new home screen for each profile in the web preview at 375x667. I set up 4 TEST_ accounts through the API: a contábil account with an active space and 6 clients, an empresa account with an active space, and one contábil and one empresa account that never created a space. I also checked the consumer account teste@inssfacil.com. All 6 requested scenarios PASS. Contábil: the title 'Painel da contabilidade' shows with painel-contabil, the active-space card shows the space name and 10 créditos (painel-saldo), and all 17 services from /api/espaco/servicos appear in order (11 unlocked, 6 locked). Then come painel-ler-cnis (opens /office-tools), painel-clientes with 5 of 6 clients, newest first, and painel-ver-clientes 'Ver todos (6)' (opens /escritorio). The home-bloco-pf block and the Vitrine/Atalhos sections come last, and home-prazo is hidden. Empresa: the title 'Painel da empresa' shows with painel-empresa, its 6 services, painel-empresa-ppp (opens /office-empresa) and the saldo, with no client list and no Ler CNIS link. Pessoa física block at the end. Without a space: painel-criar-espaco opens /escritorio?perfil=contabil or /escritorio?perfil=empresa. An unlocked tile opens /espaco-servico/<slug>, a locked tile (peca-judicial-recurso) opens /escritorio, and painel-saldo opens /escritorio. The consumer still sees 'O que você quer resolver hoje?' with no panel and no pessoa física block. Native painel-so-site: checked in code only (PainelPerfil.tsx:27). One medium bug: if the active space is a different kind from perfil_inicial, the user is asked to create a space they already have. There are also a few minor UX issues.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PainelPerfil, active-space resolution", "issue": "Reproduced: a contábil user (perfil_inicial='contabil') who owns a contábil space and also has an empresa space, with the empresa space active (the active space after login was the most recently created one), sees 'Criar meu espaço'. The ferramentas contábeis do not show. Tapping it opens /escritorio?perfil=contabil, which risks a duplicate contábil space. Cause: PainelPerfil.tsx:25-26 takes only the active office (or mine[0]) and shows the 'create space' button when off.kind !== kind. It never looks for another office of the right kind in `mine`.", "testID": "painel-criar-espaco", "priority": "MEDIUM"},
+      {"component": "PainelPerfil, error state", "issue": "If /offices/mine fails (network or 5xx), the catch on line 34 sets ok:false and shows the 'Criar meu espaço' button instead of an error with a retry option. Code review only.", "testID": "painel-criar-espaco", "priority": "LOW"},
+      {"component": "Home pull-to-refresh", "issue": "The RefreshControl in index.tsx:63 only runs the Home load(). PainelPerfil (services, clients, saldo) does not reload on pull-to-refresh, only when the screen regains focus.", "testID": "home-screen", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Home empresa/contábil (375px)", "issues": [
+        "Service tile names are cut off with '…' by numberOfLines={3} (PainelPerfil.tsx:69). Seen: 'Auditoria de exposição ao risco por …', 'Guia de orientação para defesa …', 'Conferência entre evento declarado e …'. There is no accessibilityLabel holding the full name. Use numberOfLines 4 or allow more lines, and set accessibilityLabel={x.nome}.",
+        "Locked tiles (lock icon, opacity 0.6) give no reason. The backend 'recusa' text from servico_permitido is not shown, and tapping just opens /escritorio. Show the reason or a short hint.",
+        "The empresa link 'PPP e laudos da empresa / Funcionários, exposição e documentos' opens /office-empresa, which is the Etapa 16 'Guia de orientação' questionnaire. The label does not match the destination.",
+        "The space creation screen opened from painel-criar-espaco has the header 'Meu escritório' for contábil and empresa too, and shows two back arrows (header 'Voltar' plus an inner arrow). This screen existed before this change."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter124.py"],
+  "action_items": [
+    "PainelPerfil.tsx:25-26: if the active office's kind is not perfil_inicial but `mine` has an office of that kind, show a 'Trocar para <nome>' button (POST /api/espacos/ativo, then reload) or switch automatically. Show 'Criar meu espaço' only when no office of that kind exists.",
+    "PainelPerfil: show an error/retry state when /offices/mine fails, instead of the 'create space' button.",
+    "Make pull-to-refresh on Home also reload PainelPerfil, for example with a refresh key prop or an exposed reload.",
+    "Stop cutting off service tile names (raise numberOfLines or let the text wrap) and add accessibilityLabel={x.nome}.",
+    "Explain locked tiles by showing x.recusa or a hint before or instead of sending the user to /escritorio.",
+    "Rename the empresa link or send it to the right screen: it is labelled 'PPP e laudos' but opens the Guia de orientação questionnaire.",
+    "Optional: users with perfil_inicial='escritorio' still get the consumer home. Decide whether a law-firm panel is wanted."
+  ],
+  "critical_code_review_comments": [
+    "PainelPerfil.tsx: the native-only Regra 07 branch (painel-so-site, line 27) is correct: on native no office endpoints are called and only the name and a 'use the site' note are shown.",
+    "PainelPerfil.tsx:30: /office/clients is requested only for contábil, which is correct for empresa. /office/billing failing (for roles without billing access) correctly hides painel-saldo.",
+    "PainelPerfil does not show the 'suspenso' flag from /api/espacos (contábil space with an unresolved CRC registration). The panel looks normal while the services may refuse to run.",
+    "index.tsx:51: prof is read from user.perfil_inicial in the auth cache. After choosing a profile, perfil-inicial.tsx calls refresh(), so this works. Users created before this field existed fall back to the consumer home, which is the expected behaviour."
+  ],
+  "updated_files": ["/app/backend/tests/ui_setup_iter124.py (new test setup script)"],
+  "success_rate": {"backend": "100% (setup endpoints /me/perfil-inicial, /espacos, /office/clients, /espaco/servicos, /office/billing, /offices/mine all returned 200 with the expected data)", "frontend": "100% of the 6 requested scenarios pass (1 medium edge-case bug and minor UX issues reported)"},
+  "seed_data_creation": "Temporary only: 4 TEST_ accounts test_it124_* (contábil and empresa, each with and without a space), 3 offices (contábil, empresa, plus a second empresa space for the edge case), 6 TEST_ office_clients and private-ack records. All were deleted by the recorded user_id/office_id (verified 0 left). No charges, no credits used, no AI calls.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run `python tests/ui_setup_iter124.py` from /app/backend to create the accounts. They print to /tmp/it124_setup.json, password TEST_senha123. Then POST /api/me/private-ack for each account (see /tmp/ack124.py), otherwise the 'Antes de começar' modal covers the home screen. Log in with /login and the login-email/login-password/login-submit testIDs. Clean up with `python tests/ui_setup_iter124.py cleanup`. Reproduce the active-space bug: give the contábil user a second empresa space with POST /api/espacos {catalogo:'empresa', nome, cnpj}; it becomes active and the home shows painel-criar-espaco.",
+  "rca_of_issue": "Active-space bug: PainelPerfil picks `mine.find(m => m.office_id === ativo) || mine[0]` and requires off.kind === kind. When the session's active space is of another kind, the panel falls back to the 'create' button even though a space of the matching kind exists. Fix: look in `mine` for an office whose kind matches and offer a switch (POST /api/espacos/ativo)."
+}
