@@ -1,0 +1,65 @@
+import { useState } from "react";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useRouter } from "expo-router";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { Logo } from "@/src/components/Logo";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { api } from "@/src/utils/api";
+import { useAuth } from "@/src/utils/auth";
+
+const OPCOES = [
+  { k: "consumidor", icon: "account-heart-outline", t: "Para mim ou minha família", d: "Entender o meu caso, conferir documentos e pedir o benefício" },
+  { k: "escritorio", icon: "scale-balance", t: "Sou advogado ou escritório", d: "Casos de clientes, leitura de CNIS e PPP, recursos e peças" },
+  { k: "contabil", icon: "calculator-variant-outline", t: "Sou contador ou contabilidade", d: "Folha, eSocial, retenções e compensações dos clientes" },
+  { k: "empresa", icon: "office-building-outline", t: "Sou uma empresa", d: "Exposição, PPP, laudos e autos de infração da empresa" },
+] as const;
+
+/** Primeiro acesso: a pessoa diz como vai usar o app. Profissional cria o espaço e escolhe a função (ou entra por convite). */
+export default function PerfilInicial() {
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const { refresh } = useAuth() as any;
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const escolher = async (k: string) => {
+    setBusy(k); setErr(null);
+    try {
+      await api("/me/perfil-inicial", { method: "POST", body: JSON.stringify({ perfil: k }) });
+      if (refresh) await refresh();
+      router.replace((k === "consumidor" ? "/(tabs)" : { pathname: "/escritorio", params: { perfil: k } }) as any);
+    } catch { setErr("Não foi possível salvar agora. Tente de novo."); } finally { setBusy(null); }
+  };
+  return (
+    <ScrollView style={s.root} contentContainerStyle={[s.scroll, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.xl }]}>
+      <Logo size={44} horizontal />
+      <Text style={s.h1} accessibilityRole="header">Como você vai usar o Aposentei!?</Text>
+      <Text style={s.lead}>Escolha uma opção. Você pode criar outros espaços depois, em Conta.</Text>
+      {OPCOES.map((o) => (
+        <Pressable key={o.k} testID={`perfil-${o.k}`} disabled={!!busy} onPress={() => escolher(o.k)} accessibilityRole="button"
+          style={({ pressed }) => [s.card, pressed && { borderColor: colors.brandPrimary }]}>
+          <View style={s.ic}><MaterialCommunityIcons name={o.icon as any} size={30} color={colors.brandPrimary} /></View>
+          <View style={{ flex: 1 }}><Text style={s.t}>{o.t}</Text><Text style={s.d}>{o.d}</Text></View>
+          {busy === o.k ? <ActivityIndicator color={colors.brandPrimary} /> : <MaterialCommunityIcons name="chevron-right" size={26} color={colors.muted} />}
+        </Pressable>
+      ))}
+      <Pressable testID="perfil-convite" onPress={() => router.push({ pathname: "/escritorio", params: { convite: "1" } } as any)} style={s.link} accessibilityRole="button">
+        <Text style={s.linkT}>Fui convidado para uma equipe</Text>
+      </Pressable>
+      {err ? <Text style={[s.d, { color: colors.error }]}>{err}</Text> : null}
+    </ScrollView>
+  );
+}
+
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.surface },
+  scroll: { gap: spacing.md, paddingHorizontal: spacing.lg, width: "100%", maxWidth: 640, alignSelf: "center" },
+  h1: { fontSize: 28, lineHeight: 36, fontWeight: "800", color: colors.onSurface },
+  lead: { fontSize: fontSize.base, lineHeight: 24, color: colors.muted },
+  card: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 88, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
+  ic: { width: 52, height: 52, borderRadius: 26, backgroundColor: colors.brandTertiary, alignItems: "center", justifyContent: "center" },
+  t: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  d: { fontSize: fontSize.sm, lineHeight: 20, color: colors.muted },
+  link: { minHeight: 48, alignItems: "center", justifyContent: "center" },
+  linkT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary, textDecorationLine: "underline" },
+});

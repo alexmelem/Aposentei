@@ -96,7 +96,7 @@ export default function FillData() {
       await api("/profile", { method: "PUT", body: JSON.stringify(form) });  // o servidor já refaz os documentos ainda não assinados
       setSaved(true);
     } catch (e: any) {
-      setErr(({ cpf_invalido: "CPF inválido.", cep_invalido: "CEP inválido (8 números)." } as any)[e.message] || "Não foi possível salvar. Tente de novo.");
+      setErr(({ cpf_invalido: "CPF inválido.", cpf_em_uso: "Este CPF já está em outra conta. Fale com o suporte.", cep_invalido: "CEP inválido (8 números)." } as any)[e.message] || "Não foi possível salvar. Tente de novo.");
     } finally { setBusy(null); }
   };
 

@@ -1,0 +1,57 @@
+{
+  "summary": "Iteration 123 (backend + frontend at 390px). The CRITICAL loop from iteration 122 is FIXED: a brand-new account from the e-mail code login (no name or phone) goes /acesso > code > /complete-phone > /perfil-inicial with no red screen and no 'Maximum update depth'. After a reload it stays on /perfil-inicial. A visitor from /servico/<slug> who logs in with a complete profile (password) returns to /servico/<slug> (OK). One gap remains: a NEW code-login account (no name or phone) coming from /servico/<slug> loses the service. After complete-phone it goes to /perfil-inicial, not back to the service. Backend: 15 of 16 pytest pass. The only failure: PUT /api/profile accepts a CPF already used by another account (no uniqueness check). No 5xx in any GET route checked for cliente, admin, escritório owner, new contábil and new empresa. Consumer services: all 9 slugs work for visitor, cliente and admin. Visitor sees the price ('Gratuito' for diagnóstico) and 'O que você recebe'. Cliente sees 3 payment methods, plus mensal/anual for acompanhamento. Admin sees it released free of charge, the required documents, connected offers (servico-conectados), and the peça card on recurso-negativa and revisao-beneficio. Começar is disabled until the required documents are sent. Diagnóstico goes to /quiz and acompanhamento goes to /meu-caso. Exigência 'Enviar' goes to /documents?kind=cnis. Professional spaces: escritório (test_owner_desat) has 15 services, 12 allowed and each opens /espaco-servico with cost, saldo 0 and documents. 3 are locked (TR-04, 'Declarar registro'). Saldo insuficiente shows the message and the 'Ver planos e créditos' link to /planos (402, no credit consumed). New contábil space: 11 allowed (17 rows) and all open. New empresa space: 6 allowed and all open. Support screens: all open for the right profile. Visitors are sent to /acesso except /pin and /ajuda (public). /admin/estornos sends cliente and dono to home. Deprecated packages detected: none. SafeAreaView issues detected: none.",
+  "service_matrix": {
+    "consumidor_visitante": {"diagnostico-caso": "OK Gratuito > /quiz", "relatorio-caso": "OK R$97", "relatorio-caso-especial": "OK R$197", "revisao-beneficio": "OK R$297", "pagamento-nao-recebido": "OK R$197", "simulacao-beneficio": "OK R$397", "recurso-negativa": "OK R$197 + prazo", "preparacao-pericia": "OK R$147", "acompanhamento-caso": "OK R$19,90/mês", "nao-existe": "OK 'Serviço não encontrado.'"},
+    "cliente_teste": "all 9 OK. 8 paid with PIX/BOLETO/CARTÃO (not paid); diagnóstico released; GET /servicos/{slug}/pagina 200 for all",
+    "admin_equipe": "all 9 OK (pedido isento created through the API, liberado=true); documents listed; Começar disabled until required documents; peça card on recurso-negativa and revisao-beneficio; acompanhamento Começar > /meu-caso",
+    "escritorio_owner": "15 services: 12 allowed and open (cost 0–5, saldo 0, documents 0–3); peca-judicial-recurso, acao-justica and peticao-revisao locked (TR-04 'ato privativo de advogado'); leitura-cnis and leitura-cnis-ppp show 'Já liberado nas últimas 24 horas' (used in a previous iteration)",
+    "contabil_new": "17 rows, 11 allowed and all open (saldo 10 welcome credit); 6 locked as *-trabalhador / peca-judicial-recurso",
+    "empresa_new": "6 allowed, all open (saldo 10)"
+  },
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "PUT /api/profile (and the other cpf $set sites)", "issue": "Accepts a CPF already used by another account (returns 200). The iteration 122 fix only makes _user_por_cpf refuse an ambiguous CPF. So anyone can type another person's CPF in their profile and block that person's PIN login (it then returns 401 for the real owner). No unique index and no 409.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/servicos/{slug}/pedido (admin isento)", "issue": "The free internal-account order saves centavos at full price, and the estorno flow accepts it. /admin/estornos shows 'Valor pago 97 reais. Valor devolvido 97 reais' for an order nobody paid (sp_fde38dfcdaec). Isento orders should save 0 or be blocked from estorno."},
+      {"endpoint": "GET /api/espaco/servicos (contabil)", "issue": "Lists 17 services (6 with pode=false), but the /catalogo?perfil=contabil docstring says the 6 blocked ones 'não aparecem'. Inconsistent, so decide which one is intended."},
+      {"endpoint": "POST /api/auth/codigo/solicitar", "issue": "Old 502s in backend.out.log, probably from the WhatsApp channel, which has no provider. All e-mail requests in this run returned 202."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "servico/[slug] (admin isento)", "issue": "An isento order shows the 'Desistir ou pedir estorno' link (servico-estorno) and the label 'Pagamento confirmado' although nothing was paid. Hide the estorno link when ped.isento, and show 'Liberado sem custo (conta interna)'.", "testID": "servico-estorno", "priority": "MEDIUM"},
+      {"component": "espaco-servico/[slug]", "issue": "With saldo < creditos the 'Usar N crédito(s)' button is still offered. The saldo insuficiente message and the planos link only appear after the tap (402). Consider showing them upfront.", "testID": "espaco-servico-usar", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Visitor /servico/<slug> > code login with a NEW e-mail (no name or phone) > complete-phone", "issue": "The service is lost. _layout.tsx replaces to apos_login (/servico/x) and REMOVES the key, then immediately redirects to /complete-phone (profileOk false). After saving, the 'profileOk && complete-phone' branch replaces to home, and then to /perfil-inicial. Fix: keep apos_login until profileOk (only remove it when actually landing), or have complete-phone read apos_login and replace there.", "affected_testIDs": ["servico-forma-PIX", "codigo-input", "complete-phone-save"]},
+      {"flow": "Login of a professional (contábil or empresa with a space, perfil_inicial set)", "issue": "After login they land on the consumer home '/' ('O que você quer resolver hoje?') instead of /escritorio. They must find the space by hand.", "affected_testIDs": ["login-submit"]}
+    ],
+    "design_issues": [
+      {"screen": "/office-transferencia, /office-tools, /planos", "issues": ["They open for a pure consumer (teste@) with no space and no guard. /office-transferencia shows the 'Abrir caso por código' form, and the backend answers 403. Redirect them, or show an 'only for professional spaces' message."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter123_servicos_perfis.py", "/app/backend/tests/ui_setup_iter123.py", "/app/backend/tests/ui_cleanup_iter123.py", "/app/test_reports/pytest/iter123.xml"],
+  "action_items": [
+    "HIGH: Enforce CPF uniqueness when writing it. Normalise to digits, add a unique sparse index, and return 409 (cpf_em_uso) in PUT /api/profile and the other cpf $set sites. Show a friendly message in the UI. Decide what to do with the existing duplicates.",
+    "MEDIUM: _layout.tsx: do not remove apos_login before profileOk(user). A new code-login user coming from /servico/<slug> must return to the service after /complete-phone, not go to /perfil-inicial.",
+    "MEDIUM: For isento (admin) orders, save centavos=0 or block estorno, and hide servico-estorno with a 'Liberado sem custo' label in servico/[slug].tsx.",
+    "LOW: Guard /office-transferencia and /office-tools (and maybe /planos) for accounts with no professional space.",
+    "LOW: After login, send users with a professional perfil_inicial and an active space to /escritorio.",
+    "LOW: espaco-servico: show the saldo insuficiente notice and the planos link before the tap when saldo < creditos.",
+    "LOW: Align the contábil catalogue (6 locked hidden or shown with TR) between /catalogo and /espaco/servicos."
+  ],
+  "critical_code_review_comments": [
+    "_layout.tsx line ~82: AsyncStorage.removeItem('apos_login') runs before the profile-completion redirect, so the destination is lost for incomplete profiles.",
+    "server.py line 662 _user_por_cpf: refusing an ambiguous CPF is correct, but with no uniqueness on write it lets one user lock another out of PIN login (DoS).",
+    "server.py line ~14507: the isento order keeps the full catalogue price in centavos."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter123_servicos_perfis.py (new)", "/app/backend/tests/ui_setup_iter123.py (new)", "/app/backend/tests/ui_cleanup_iter123.py (new)"],
+  "success_rate": {"backend": "94% (15/16)", "frontend": "~90% (all screens and services open; 1 redirect gap, 2 minor UI issues)"},
+  "seed_data_creation": "Temporary only: 8 isento pedidos for equipe@ (deleted by pedido_id), TEST_ accounts test_it123_* / test_it123ui_* with contábil and empresa spaces (deleted by user_id and office_id), and one code-login account (deleted). The earlier admin pedido sp_fde38dfcdaec (estornado) was left untouched. No Asaas charge, no credit consumed, no AI calls.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run `pytest tests/test_iter123_servicos_perfis.py -n 0` (it cleans up by ids). For the admin 'liberado' UI, run `python tests/ui_setup_iter123.py` (isento pedidos) and then `... cleanup`. For the code login, start `setsid nohup python3 /tmp/plant_watch.py <email> &` before requesting the code. Filling 6 digits in codigo-input auto-submits, so do NOT click codigo-confirmar (it is disabled after the auto-submit). Admin: /admin-login, then profile-self. Escritório owner saldo is 0; use correcao-vinculos to see saldo insuficiente (leitura-cnis may show 'Já liberado nas últimas 24 horas').",
+  "rca_of_issue": "Lost destination: the visitor stores apos_login=/servico/x, then logs in by code (new user, no name). The (auth) branch reads apos_login, removes it and replaces to /servico/x. On the next segments change, profileOk=false sends them to /complete-phone. After saving, the 'profileOk && complete-phone' branch replaces to home, and the perfil-inicial rule then sends them to /perfil-inicial. Reproduced in the UI (URL4=/perfil-inicial)."
+}

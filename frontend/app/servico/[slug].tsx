@@ -6,6 +6,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { DESTINO } from "@/src/components/home/Vitrine";
 import { CONECTADOS, OfertasPagas } from "@/src/components/home/OfertasPagas";
 import { PECA_SLUGS, PecaGuiada } from "@/src/components/pecas/PecaGuiada";
+import { PrazoRecurso } from "@/src/components/prazos/PrazoRecurso";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -77,11 +78,12 @@ export default function Servico() {
           <View style={s.card} testID="servico-resumo">
             <Text style={s.ato}>{item.ato}</Text>
             <Text style={s.h1}>{item.nome}</Text>
-            {pg.liberado ? <View style={s.ok} testID="servico-liberado"><MaterialCommunityIcons name="check-circle" size={20} color={colors.success} /><Text style={s.okT}>{preco ? "Pagamento confirmado" : "Gratuito"}</Text></View>
+            {pg.liberado ? <View style={s.ok} testID="servico-liberado"><MaterialCommunityIcons name="check-circle" size={20} color={colors.success} /><Text style={s.okT}>{ped?.isento ? "Liberado sem custo (conta interna)" : preco ? "Pagamento confirmado" : "Gratuito"}</Text></View>
               : <Text style={s.preco} testID="servico-preco">{preco ? `${brl(preco)}${assin ? (per === "anual" ? " por ano" : " por mês") : ""}` : "Gratuito"}</Text>}
             {!pg.liberado && assin && per === "anual" && preco ? <Text style={s.small} testID="servico-parcelas">Total anual {brl(preco)}, em {Math.floor(preco / 12) * 12 === preco ? `12x de ${brl(preco / 12)}` : `11x de ${brl(Math.floor(preco / 12))} e 1x de ${brl(preco - Math.floor(preco / 12) * 11)}`}</Text> : null}
             {!pg.liberado && !assin && preco ? <Text style={s.small}>Pagamento único. Sem mensalidade.</Text> : null}
           </View>
+          {user && slug === "recurso-negativa" ? <PrazoRecurso pedirData testID="servico-prazo" /> : null}
           {RESULTA[slug] && !pg.liberado ? (
             <View style={s.card} testID="servico-descricao">
               <Text style={s.h2}>O que você recebe</Text>
@@ -113,9 +115,9 @@ export default function Servico() {
             <Pressable testID="servico-comecar" disabled={!pg.pronto} onPress={comecar} style={[s.btn, !pg.pronto && { opacity: 0.5 }]} accessibilityRole="button">
               <Text style={s.btnT}>{pg.pronto ? "Começar o serviço" : "Envie os documentos obrigatórios"}</Text>
             </Pressable>
-            {PECA_SLUGS.includes(slug) ? <PecaGuiada slug={slug} gerar="/pecas" listar="/pecas" arquivo={(id) => `/pecas/${id}/arquivo`} testID="servico-peca" /> : null}
+            {PECA_SLUGS.includes(slug) ? <PecaGuiada slug={slug} gerar="/pecas" listar="/pecas" arquivo={(id) => `/pecas/${id}/arquivo`} guiada testID="servico-peca" /> : null}
             {CONECTADOS[slug] ? <OfertasPagas slugs={CONECTADOS[slug]} titulo="Deixe seu resultado mais completo" testID="servico-conectados" /> : null}
-            {ped?.status === "pago" && preco ? <Pressable testID="servico-estorno" onPress={() => router.push("/estornos" as any)} style={s.link}><Text style={s.linkT}>{pg.estorno ? "Acompanhar estorno" : "Desistir ou pedir estorno"}</Text></Pressable> : null}
+            {ped?.status === "pago" && preco && !ped?.isento ? <Pressable testID="servico-estorno" onPress={() => router.push("/estornos" as any)} style={s.link}><Text style={s.linkT}>{pg.estorno ? "Acompanhar estorno" : "Desistir ou pedir estorno"}</Text></Pressable> : null}
           </>) : aguardando ? (<>
             <Text style={s.lead} testID="servico-aguardando">Aguardando a confirmação do pagamento. Assim que for confirmado, esta tela mostra os documentos que o serviço pede.</Text>
             {ped.invoice_url ? <Pressable testID="servico-abrir-pagamento" onPress={() => Linking.openURL(ped.invoice_url)} style={s.btn}><Text style={s.btnT}>Abrir a página de pagamento</Text></Pressable> : null}
@@ -125,7 +127,7 @@ export default function Servico() {
               <View style={s.toggle}>
                 {(["mensal", "anual"] as const).map((p) => (
                   <Pressable key={p} testID={`servico-${p}`} onPress={() => setPer(p)} accessibilityRole="radio" accessibilityState={{ selected: per === p }} style={[s.tg, per === p && s.tgOn]}>
-                    <Text style={[s.tgT, per === p && { color: colors.onBrandPrimary }]}>{p === "mensal" ? "Mensal" : "Anual · 15% a mais de crédito"}</Text>
+                    <Text style={[s.tgT, per === p && { color: colors.onBrandPrimary }]}>{p === "mensal" ? "Mensal" : "Anual · 15% de desconto"}</Text>
                   </Pressable>
                 ))}
               </View>

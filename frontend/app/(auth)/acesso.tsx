@@ -57,7 +57,7 @@ export default function Acesso() {
             <Text style={s.btnT}>{busy ? "Enviando..." : "Receber código"}</Text>
           </Pressable>
           <Pressable testID="acesso-pin" onPress={() => router.push("/(auth)/pin" as any)} accessibilityRole="button" style={s.ghost}>
-            <Text style={s.ghostT}>Entrar com PIN</Text>
+            <Text style={s.ghostT}>Entrar com CPF e PIN</Text>
           </Pressable>
           <Text style={s.small}>Ao continuar, você aceita:</Text>
           <PrivacyLink />

@@ -9,6 +9,7 @@ import base64
 import io
 import json
 import re
+import unicodedata
 import time
 from zoneinfo import ZoneInfo
 import holidays as pyholidays
@@ -168,6 +169,7 @@ BENEFIT_INFO = {
 class UserOut(BaseModel):
     user_id: str
     email: str
+    perfil_inicial: Optional[str] = None  # primeiro acesso: consumidor, escritorio, contabil ou empresa
     name: str = ""  # cadastro apagado na limpeza dos planos antigos fica sem nome (só e-mail e senha)
     real_role: Optional[str] = None  # papel verdadeiro da conta quando ela entra em outro perfil
     acting_as: Optional[str] = None
@@ -621,10 +623,21 @@ async def login(body: LoginIn):
     return {"session_token": token, "user": UserOut(**user_out)}
 
 
+class PerfilInicialIn(BaseModel):
+    perfil: str = Field(pattern=r"^(consumidor|escritorio|contabil|empresa)$")
+
+
+@api.post("/me/perfil-inicial")
+async def perfil_inicial(body: PerfilInicialIn, user=Depends(get_user)):
+    """Primeiro acesso: a pessoa diz como vai usar o app. Profissional segue para criar o espaço (ou entrar por convite)."""
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"perfil_inicial": body.perfil, "perfil_inicial_em": now_utc()}})
+    return {"ok": True, "perfil": body.perfil}
+
+
 # ---------------------------------------------------------------- Entrar com PIN (e-mail + PIN de 4 a 6 dígitos; sem SMS nem WhatsApp)
 _PIN_RE = re.compile(r"^[0-9]{4,6}$")
 _PIN_DUMMY = hash_password("pin-inexistente-0000")
-PIN_ERRO = "Não foi possível entrar com esses dados. Confira o e-mail e o PIN, ou redefina o PIN pelo e-mail."
+PIN_ERRO = "Não foi possível entrar com esses dados. Confira o CPF e o PIN, ou crie/redefina o PIN com o código enviado ao seu e-mail."
 
 
 class PinIn(BaseModel):
@@ -632,18 +645,28 @@ class PinIn(BaseModel):
 
 
 class PinEntrarIn(BaseModel):
-    email: str = Field(max_length=200)
+    cpf: str = Field(max_length=20)
     pin: str = Field(max_length=6)
 
 
 class PinPedirIn(BaseModel):
-    email: str = Field(max_length=200)
+    cpf: str = Field(max_length=20)
 
 
 class PinConfirmarIn(BaseModel):
-    email: str = Field(max_length=200)
+    cpf: str = Field(max_length=20)
     codigo: str = Field(pattern=r"^[0-9]{6}$")
     pin: str = Field(pattern=r"^[0-9]{4,6}$")
+
+
+async def _user_por_cpf(cpf: str) -> Optional[dict]:
+    """Login por CPF e PIN: o CPF pode estar gravado com ou sem pontuação."""
+    d = re.sub(r"\D", "", cpf or "")
+    if len(d) != 11:
+        return None
+    fmt = f"{d[:3]}.{d[3:6]}.{d[6:9]}-{d[9:]}"
+    us = await db.users.find({"cpf": {"$in": [d, fmt]}, "deletion_requested_at": None}, {"_id": 0}).to_list(2)
+    return us[0] if len(us) == 1 else None  # CPF repetido em duas contas: não entra nem redefine (evita abrir a conta errada)
 
 
 def _pin_reset_hash(c: str) -> str:
@@ -653,6 +676,9 @@ def _pin_reset_hash(c: str) -> str:
 @api.put("/auth/pin")
 async def pin_definir(body: PinIn, user=Depends(get_user)):
     """O PIN só é criado por quem já entrou (Google, senha ou código no e-mail). Guardado só o hash."""
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "cpf": 1})
+    if len(re.sub(r"\D", "", str((u or {}).get("cpf") or ""))) != 11:
+        raise HTTPException(status_code=409, detail="cpf_obrigatorio")  # o login é CPF + PIN
     await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"pin_hash": hash_password(body.pin), "pin_set_at": now_utc(), "pin_falhas": 0, "pin_janela": None, "pin_bloqueio": None}})
     return {"ok": True}
 
@@ -673,7 +699,7 @@ async def pin_status(user=Depends(get_user)):
 async def pin_entrar(body: PinEntrarIn):
     """Mesma resposta para e-mail inexistente, sem PIN, PIN errado ou bloqueio (anti-enumeração). 5 erros em 15 min bloqueiam por 15 min."""
     t = now_utc()
-    u = await db.users.find_one({"email": body.email.strip().lower(), "deletion_requested_at": None}, {"_id": 0})
+    u = await _user_por_cpf(body.cpf)
     ok = bool(_PIN_RE.fullmatch(body.pin or "")) and verify_password(body.pin or "0000", (u or {}).get("pin_hash") or _PIN_DUMMY)
     bloq = bool(u and u.get("pin_bloqueio") and _aware(u["pin_bloqueio"]) > t)
     if not u or not u.get("pin_hash") or bloq or not ok:
@@ -695,19 +721,19 @@ async def pin_entrar(body: PinEntrarIn):
 @api.post("/auth/pin/redefinir/pedir")
 async def pin_reset_pedir(body: PinPedirIn):
     """Sempre a mesma resposta. Se a conta existir, envia um código de 6 dígitos para o e-mail (vale 10 minutos)."""
-    u = await db.users.find_one({"email": body.email.strip().lower(), "deletion_requested_at": None}, {"_id": 0, "user_id": 1, "email": 1, "name": 1})
-    if u and not await db.pin_reset_codes.find_one({"user_id": u["user_id"], "created_at": {"$gt": now_utc() - timedelta(seconds=60)}}, {"_id": 1}):
+    u = await _user_por_cpf(body.cpf)
+    if u and u.get("email") and not await db.pin_reset_codes.find_one({"user_id": u["user_id"], "created_at": {"$gt": now_utc() - timedelta(seconds=60)}}, {"_id": 1}):
         cod = f"{pysecrets.randbelow(1_000_000):06d}"
         await db.pin_reset_codes.insert_one({"user_id": u["user_id"], "code_hash": _pin_reset_hash(cod), "expires_at": now_utc() + timedelta(minutes=10), "used_at": None, "tentativas": 0, "created_at": now_utc()})
         with suppress(Exception):
-            await send_email(to=u["email"], subject="Seu código para redefinir o PIN — Aposentei!",
-                             html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Seu código para redefinir o PIN é <b style='font-size:22px'>{cod}</b>. Ele vale 10 minutos.</p><p>Se não foi você, ignore este e-mail.</p>")
+            await send_email(to=u["email"], subject="Seu código para criar ou redefinir o PIN — Aposentei!",
+                             html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Seu código para criar ou redefinir o PIN é <b style='font-size:22px'>{cod}</b>. Ele vale 10 minutos.</p><p>Se não foi você, ignore este e-mail.</p>")
     return {"ok": True}
 
 
 @api.post("/auth/pin/redefinir/confirmar")
 async def pin_reset_confirmar(body: PinConfirmarIn):
-    u = await db.users.find_one({"email": body.email.strip().lower(), "deletion_requested_at": None}, {"_id": 0, "user_id": 1})
+    u = await _user_por_cpf(body.cpf)
     rec = u and await db.pin_reset_codes.find_one({"user_id": u["user_id"], "used_at": None, "expires_at": {"$gt": now_utc()}}, {"_id": 0}, sort=[("created_at", DESCENDING)])
     if not rec or rec.get("tentativas", 0) >= 5 or not pysecrets.compare_digest(rec["code_hash"], _pin_reset_hash(body.codigo)):
         if rec:
@@ -1623,6 +1649,15 @@ async def profile_extract(body: ExtractIn, user=Depends(get_user)):
     return {"fields": out}
 
 
+async def _cpf_livre(cpf: str, user_id: str):
+    """CPF é único: o mesmo CPF não pode ficar em duas contas (o login por PIN usa o CPF)."""
+    d = re.sub(r"\D", "", cpf or "")
+    if len(d) == 11:
+        fmt = f"{d[:3]}.{d[3:6]}.{d[6:9]}-{d[9:]}"
+        if await db.users.find_one({"cpf": {"$in": [d, fmt]}, "user_id": {"$ne": user_id}, "deletion_requested_at": None}, {"_id": 1}):
+            raise HTTPException(status_code=409, detail="cpf_em_uso")
+
+
 @api.put("/profile", response_model=UserOut)
 async def update_profile(body: ProfileIn, user=Depends(get_user)):
     upd = {}
@@ -1632,7 +1667,8 @@ async def update_profile(body: ProfileIn, user=Depends(get_user)):
         cpf = re.sub(r"\D", "", body.cpf)
         if cpf and len(cpf) != 11:
             raise HTTPException(status_code=400, detail="cpf_invalido")
-        upd["cpf"] = cpf
+        await _cpf_livre(cpf, user["user_id"])
+        upd["cpf"] = cpf  
     if body.phone is not None:
         upd["phone"] = re.sub(r"\D", "", body.phone)
     for k in ("whatsapp", "cep"):
@@ -4544,7 +4580,8 @@ async def admin_update_client(user_id: str, body: ClientUpdateIn, admin=Depends(
         cpf = re.sub(r"\D", "", body.cpf)
         if cpf and len(cpf) != 11:
             raise HTTPException(status_code=400, detail="cpf_invalido")
-        upd["cpf"] = cpf
+        await _cpf_livre(cpf, user["user_id"])
+        upd["cpf"] = cpf  
     if body.phone is not None:
         upd["phone"] = re.sub(r"\D", "", body.phone)
     if body.role == "user":
@@ -6313,6 +6350,8 @@ async def _reminder_loop():
             await _cob.renovar_anuais(db)
             with suppress(Exception):
                 await _estornos_varrer()
+            with suppress(Exception):
+                await _prazos_avisar()
             await _laudo_reminders_once()
             await _exam_reminders_once()
             await _laudo_sign_poll_once()
@@ -6935,7 +6974,8 @@ async def cnis_support(req: Request, user=Depends(get_user)):
         digits = re.sub(r"\D", "", gov.get("login") or "")
         if len(digits) != 11:
             raise HTTPException(status_code=400, detail="cpf_obrigatorio")
-        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"cpf": digits}})
+        await _cpf_livre(digits, user["user_id"])
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"cpf": digits}})  
         u["cpf"] = digits
     cust = await _asaas_customer(u)
     p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "UNDEFINED", "value": value, "dueDate": (datetime.now(TZ).date() + timedelta(days=3)).isoformat(),
@@ -6997,7 +7037,8 @@ async def guia_support(body: GuiaSupportIn, user=Depends(get_user)):
         digits = re.sub(r"\D", "", body.cpf or "")
         if len(digits) != 11:
             raise HTTPException(status_code=400, detail="cpf_obrigatorio")
-        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"cpf": digits}})
+        await _cpf_livre(digits, user["user_id"])
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"cpf": digits}})  
         u["cpf"] = digits
     value = float((await _get_config()).get("price_guia_support") or 50)
     cust = await _asaas_customer(u)
@@ -12095,7 +12136,8 @@ async def protocolo_hire(body: ProtocoloIn, req: Request, user=Depends(get_user)
     if not u.get("cpf"):
         if len(cpf) != 11:
             raise HTTPException(status_code=400, detail="cpf_obrigatorio")
-        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"cpf": cpf}})
+        await _cpf_livre(cpf, user["user_id"])
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"cpf": cpf}})  
         u["cpf"] = cpf
     nonce = pysecrets.token_bytes(12)
     vault = {"login": body.gov_login.strip(), "nonce": nonce, "ct": _AESGCM(_PROT_KEY).encrypt(nonce, body.gov_password.encode(), user["user_id"].encode())}
@@ -14604,7 +14646,7 @@ MOTOR_PROMPT = {
             '"competencias":[{"comp":"AAAA-MM","remuneracao_centavos":123456,"recolhido_centavos":null,"ancora":{"pagina":1,"trecho":""},"confianca":0.9}],'
             '"cadastro":{"nome":"","cpf":"","nascimento":"AAAA-MM-DD","ancora":{"pagina":1,"trecho":""}}}',
     "ppp": '{"periodos":[{"inicio":"AAAA-MM-DD","fim":"AAAA-MM-DD","empregador":"","agente":"","intensidade":"","tecnica":"","epc":"","epi_eficaz":"","ancora":{"pagina":1,"trecho":""},"confianca":0.9}]}',
-    "carta_inss": '{"especie":"","der":"AAAA-MM-DD","dib":"AAAA-MM-DD","dcb":null,"rmi_centavos":null,"carencia":null,"periodos":null,"empregadores":null,'
+    "carta_inss": '{"especie":"","resultado":"concedido, indeferido ou null","data_carta":"AAAA-MM-DD (data de emissão da carta)","motivo_indeferimento":null,"der":"AAAA-MM-DD","dib":"AAAA-MM-DD","dcb":null,"rmi_centavos":null,"carencia":null,"periodos":null,"empregadores":null,'
                   '"competencias_calculo":null,"salarios_considerados_centavos":null,"media_centavos":null,"ancora":{"pagina":1,"trecho":""},"confianca":0.9,'
                   '"cadastro":{"nome":"","cpf":"","nascimento":"AAAA-MM-DD","ancora":{"pagina":1,"trecho":""}}}',
     "extrato_pagamento": '{"competencias":[{"comp":"AAAA-MM","devido_centavos":null,"data_devida":null,"pagos":[{"valor_centavos":0,"data":"AAAA-MM-DD"}],'
@@ -14660,7 +14702,75 @@ async def _motor_rodar(user_id: str, origem: str) -> dict:
     row = {"motor_id": f"mc_{uuid.uuid4().hex[:10]}", "user_id": user_id, "origem": origem, "docs": docs, "falhas_leitura": falhas, "entrada": entrada,
            "saida": saida, "created_at": now_utc()}
     await db.conferencias_motor.insert_one(dict(row))  # só inserção: a versão anterior continua consultável (TMC-05)
+    with suppress(Exception):
+        await _prazo_da_carta(user_id, entrada)
     return row
+
+
+# ---------------------------------------------------------------- Prazo do recurso: 30 dias contados da data da carta de negativa
+PRAZO_RECURSO_DIAS = 30
+PRAZO_AVISOS = (20, 10, 5, 2, 1, 0)
+
+
+async def _prazo_da_carta(user_id: str, entrada: dict):
+    k = (entrada or {}).get("concessao") or {}
+    if str(k.get("resultado") or "").lower().startswith("indefer") and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(k.get("data_carta") or "")):
+        atual = await db.prazos.find_one({"user_id": user_id, "tipo": "recurso"}, {"_id": 0, "origem": 1, "data_carta": 1})
+        if atual and atual.get("origem") == "informado":  # data informada pelo titular vale mais
+            return
+        upd = {"data_carta": k["data_carta"], "origem": "leitura", "motivo": k.get("motivo_indeferimento"), "atualizado_em": now_utc()}
+        if not atual or atual.get("data_carta") != k["data_carta"]:
+            upd["avisos"] = []  # data nova: os avisos recomeçam
+        with suppress(DuplicateKeyError):
+            await db.prazos.update_one({"user_id": user_id, "tipo": "recurso"}, {"$set": upd}, upsert=True)
+
+
+def _prazo_out(p: Optional[dict]) -> dict:
+    if not p:
+        return {"prazo": None}
+    d = date.fromisoformat(p["data_carta"])
+    ate = d + timedelta(days=PRAZO_RECURSO_DIAS)
+    resta = (ate - datetime.now(TZ).date()).days
+    txt = (f"Você tem até {ate.strftime('%d/%m/%Y')} para recorrer da negativa (faltam {resta} dia{'s' if resta != 1 else ''})." if resta > 0 else
+           "O prazo de recurso vence hoje." if resta == 0 else f"O prazo de 30 dias para recorrer terminou em {ate.strftime('%d/%m/%Y')}. Ainda é possível pedir de novo ou ir à Justiça: fale com o suporte.")
+    return {"prazo": {"data_carta": p["data_carta"], "prazo_ate": ate.isoformat(), "dias_restantes": resta, "origem": p.get("origem"), "texto": txt,
+                      "urgente": 0 <= resta <= 10, "vencido": resta < 0}}
+
+
+@api.get("/prazos/recurso")
+async def prazo_recurso(user=Depends(get_user)):
+    return _prazo_out(await db.prazos.find_one({"user_id": user["user_id"], "tipo": "recurso"}, {"_id": 0}))
+
+
+class PrazoIn(BaseModel):
+    data_carta: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+@api.post("/prazos/recurso")
+async def prazo_recurso_informar(body: PrazoIn, user=Depends(get_user)):
+    try:
+        d = date.fromisoformat(body.data_carta)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="data_invalida")
+    if d > datetime.now(TZ).date() or d < datetime.now(TZ).date() - timedelta(days=3650):
+        raise HTTPException(status_code=422, detail="data_invalida")
+    atual = await db.prazos.find_one({"user_id": user["user_id"], "tipo": "recurso"}, {"_id": 0, "data_carta": 1})
+    upd = {"data_carta": body.data_carta, "origem": "informado", "atualizado_em": now_utc()}
+    if not atual or atual.get("data_carta") != body.data_carta:
+        upd["avisos"] = []
+    await db.prazos.update_one({"user_id": user["user_id"], "tipo": "recurso"}, {"$set": upd}, upsert=True)
+    return _prazo_out(await db.prazos.find_one({"user_id": user["user_id"], "tipo": "recurso"}, {"_id": 0}))
+
+
+async def _prazos_avisar():
+    """Avisa o titular quando faltam 20, 10, 5, 2, 1 e 0 dias para o fim do prazo do recurso (uma vez cada)."""
+    hoje = datetime.now(TZ).date()
+    async for p in db.prazos.find({"tipo": "recurso"}, {"_id": 0}):
+        resta = (date.fromisoformat(p["data_carta"]) + timedelta(days=PRAZO_RECURSO_DIAS) - hoje).days
+        if resta in PRAZO_AVISOS and resta not in (p.get("avisos") or []):
+            r = await db.prazos.update_one({"user_id": p["user_id"], "tipo": "recurso", "avisos": {"$ne": resta}}, {"$push": {"avisos": resta}})
+            if r.modified_count:
+                await _notify(p["user_id"], "Prazo do recurso", _prazo_out(p)["prazo"]["texto"] + " Toque para preparar o recurso.", "prazo")
 
 
 def _motor_resumo(m: dict) -> dict:
@@ -14818,6 +14928,7 @@ class PecaIn(BaseModel):
     slug: str
     relato: str = Field("", max_length=3000)
     transf_id: Optional[str] = None  # escritório: usa o caso que o cliente compartilhou
+    especie: Optional[str] = Field(None, max_length=80)  # outra espécie de benefício abre outra peça no mesmo caso
 
 
 async def _peca_fatos(user_id: str, relato: str) -> tuple:
@@ -14829,16 +14940,80 @@ async def _peca_fatos(user_id: str, relato: str) -> tuple:
     docs = [KIND_LABEL.get(d["kind"], d["kind"]) async for d in db.documents.find({"user_id": user_id, "deleted_at": None, "generated": {"$ne": True}}, {"_id": 0, "kind": 1})]
     tempo = _tempo_conferido(m["saida"], u.get("sexo")) if m else None
     tit = {"nome": u.get("name"), "cpf": u.get("cpf"), "nascimento": u.get("birth_date"), "sexo": {"F": "feminino", "M": "masculino"}.get(u.get("sexo"))}
-    return _pc.fatos_do_caso((m or {}).get("saida"), (m or {}).get("entrada"), tit, tempo, sorted(set(docs)), relato), (m or {}).get("motor_id")
+    return _pc.fatos_do_caso((m or {}).get("saida"), (m or {}).get("entrada"), tit, tempo, sorted(set(docs)), relato), (m or {}).get("motor_id"), \
+        (((m or {}).get("entrada") or {}).get("concessao") or {}).get("especie")
+
+
+def _especie_chave(x: Optional[str]) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", unicodedata.normalize("NFKD", x or "").encode("ascii", "ignore").decode().lower()).strip() or "nao_informada"
+
+
+async def _peca_unica(q: dict, especie: Optional[str]):
+    """Um caso, uma peça por espécie de benefício; o resto são revisões da mesma peça (editar, sugerir, revisar)."""
+    ja = await db.pecas.find_one({**q, "especie_chave": _especie_chave(especie), "base_peca_id": None}, {"_id": 0, "peca_id": 1})
+    if ja:
+        raise HTTPException(status_code=409, detail="peca_ja_gerada")
 
 
 async def _peca_gerar(tipo: str, fatos: str) -> dict:
-    raw = await _llm_send(_pc.SYSTEM, _pc.prompt(tipo, fatos), doc=True)
+    sysm = _pc.SYSTEM_GUIADO if tipo == "recurso_guiado" else _pc.SYSTEM
+    raw = await _llm_send(sysm, _pc.prompt(tipo, fatos), doc=True)
     try:
         return _pc.ler(raw, tipo)
     except ValueError:
-        raw = await _llm_send(_pc.SYSTEM, _pc.prompt(tipo, fatos) + "\n\nResponda apenas o JSON pedido.", doc=True)
+        raw = await _llm_send(sysm, _pc.prompt(tipo, fatos) + "\n\nResponda apenas o JSON pedido.", doc=True)
         return _pc.ler(raw, tipo)
+
+
+class SecaoIn(BaseModel):
+    titulo: str = Field(max_length=160)
+    paragrafos: List[str] = Field(max_length=40)
+
+
+class RevisarIn(BaseModel):
+    secoes: List[SecaoIn] = Field(min_length=1, max_length=20)
+    pendencias: List[str] = Field(default_factory=list, max_length=40)
+    transf_id: Optional[str] = None  # peça do cliente aberta pelo caso compartilhado
+    enviar_cliente: bool = True
+
+
+class SugerirIn(BaseModel):
+    indice: int = Field(ge=0, le=19)
+    texto: str = Field("", max_length=8000)  # texto atual da seção na tela (pode já ter edição do titular)
+    orientacao: str = Field("", max_length=1000)
+
+
+@api.post("/pecas/{peca_id}/sugerir")
+async def peca_sugerir(peca_id: str, body: SugerirIn, user=Depends(get_user)):
+    """Peça guiada: o titular direciona e a IA sugere o texto de uma seção. Nada é gravado até ele salvar."""
+    p = await db.pecas.find_one({"peca_id": peca_id, "user_id": user["user_id"], "office_id": None}, {"_id": 0})
+    if not p or body.indice >= len(p["secoes"]):
+        raise HTTPException(status_code=404, detail="not_found")
+    if await db.peca_sugestoes.count_documents({"user_id": user["user_id"], "at": {"$gt": now_utc() - timedelta(hours=24)}}) >= 40:
+        raise HTTPException(status_code=429, detail="limite_pecas_dia")
+    await db.peca_sugestoes.insert_one({"user_id": user["user_id"], "peca_id": peca_id, "at": now_utc()})
+    sec = {"titulo": p["secoes"][body.indice]["titulo"], "paragrafos": [body.texto] if body.texto.strip() else p["secoes"][body.indice]["paragrafos"]}
+    sysm = _pc.SYSTEM_GUIADO if p["tipo"] == "recurso_guiado" else _pc.SYSTEM
+    try:
+        r = _pc.ler(await _llm_send(sysm, _pc.prompt_secao(p["tipo"], p.get("fatos") or "", sec, body.orientacao), doc=True), p["tipo"])
+    except Exception:
+        raise HTTPException(status_code=502, detail="ia_indisponivel")
+    return {"titulo": sec["titulo"], "paragrafos": r["secoes"][0]["paragrafos"], "pendencias": r["pendencias"]}
+
+
+@api.post("/pecas/{peca_id}/editar")
+async def peca_editar(peca_id: str, body: RevisarIn, user=Depends(get_user)):
+    """O titular controla o texto: grava a sua versão (nova versão; a anterior fica guardada)."""
+    p = await db.pecas.find_one({"peca_id": peca_id, "user_id": user["user_id"], "office_id": None}, {"_id": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail="not_found")
+    n = await db.pecas.count_documents({"user_id": user["user_id"], "office_id": None, "slug": p["slug"]}) + 1
+    novo = {**{k: p[k] for k in ("user_id", "office_id", "slug", "tipo", "motor_id", "titulo", "aviso", "fatos", "especie", "especie_chave") if k in p},
+            "secoes": [{"titulo": x.titulo.strip(), "paragrafos": [y.strip()[:4000] for y in x.paragrafos if y.strip()]} for x in body.secoes],
+            "pendencias": [x.strip()[:300] for x in body.pendencias if x.strip()], "editado_pelo_titular": True, "base_peca_id": peca_id,
+            "peca_id": f"pc_{uuid.uuid4().hex[:10]}", "versao": n, "created_at": now_utc()}
+    await db.pecas.insert_one(dict(novo))
+    return _peca_out(novo)
 
 
 def _peca_out(p: dict) -> dict:
@@ -14856,7 +15031,11 @@ async def peca_cliente(body: PecaIn, user=Depends(get_user)):
         raise HTTPException(status_code=402, detail="servico_nao_pago")
     if await db.pecas.count_documents({"user_id": user["user_id"], "created_at": {"$gt": now_utc() - timedelta(hours=24)}}) >= 10:
         raise HTTPException(status_code=429, detail="limite_pecas_dia")
-    fatos, motor_id = await _peca_fatos(user["user_id"], body.relato)
+    fatos, motor_id, esp_lida = await _peca_fatos(user["user_id"], body.relato)
+    especie = body.especie or esp_lida
+    await _peca_unica({"user_id": user["user_id"], "office_id": None, "tipo": tipo}, especie)
+    if body.especie:
+        fatos += f"\nEspécie de benefício desta peça (informada): {body.especie}"
     try:
         corpo = await _peca_gerar(tipo, fatos)
     except Exception as e:
@@ -14864,7 +15043,7 @@ async def peca_cliente(body: PecaIn, user=Depends(get_user)):
         raise HTTPException(status_code=502, detail="ia_indisponivel")
     n = await db.pecas.count_documents({"user_id": user["user_id"], "slug": body.slug, "office_id": None}) + 1
     p = {"peca_id": f"pc_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "office_id": None, "slug": body.slug, "tipo": tipo, "versao": n,
-         "motor_id": motor_id, "fatos": fatos, **corpo, "created_at": now_utc()}
+         "motor_id": motor_id, "fatos": fatos, **corpo, "especie": especie, "especie_chave": _especie_chave(especie), "base_peca_id": None, "created_at": now_utc()}
     await db.pecas.insert_one(dict(p))  # só inserção: cada geração é uma versão nova
     with suppress(Exception):
         asyncio.create_task(_drive_save(user, f"{corpo['titulo']} - v{n}.docx", _render_docx(corpo["titulo"], _pc.paragrafos(corpo)), DOCX_MIME, DRIVE_SUBPASTAS[3]))
@@ -14907,11 +15086,15 @@ async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
         t = await _tr_vinculada(body.transf_id, ctx)
         if "relatorio" not in t["itens"]:
             raise HTTPException(status_code=403, detail="fora_do_escopo")
-        fatos, motor_id = await _peca_fatos(t["user_id"], body.relato)
+        fatos, motor_id, esp_lida = await _peca_fatos(t["user_id"], body.relato)
     else:
         if len(body.relato.strip()) < 40:
             raise HTTPException(status_code=422, detail="relato_curto")  # sem caso compartilhado, os fatos vêm do relato do profissional
-        fatos, motor_id = _pc.fatos_do_caso(None, None, {}, None, [], body.relato), None
+        fatos, motor_id, esp_lida = _pc.fatos_do_caso(None, None, {}, None, [], body.relato), None, None
+    especie = body.especie or esp_lida
+    await _peca_unica({"office_id": ctx["office_id"], "case_id": case_id, "tipo": tipo}, especie)
+    if body.especie:
+        fatos += f"\nEspécie de benefício desta peça (informada): {body.especie}"
     try:
         corpo = await _peca_gerar(tipo, fatos)
     except Exception as e:
@@ -14919,10 +15102,52 @@ async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
         raise HTTPException(status_code=502, detail="ia_indisponivel")
     n = await db.pecas.count_documents({"office_id": ctx["office_id"], "case_id": case_id, "slug": body.slug}) + 1
     p = {"peca_id": f"pc_{uuid.uuid4().hex[:10]}", "user_id": ctx["user_id"], "office_id": ctx["office_id"], "case_id": case_id, "slug": body.slug, "tipo": tipo,
-         "versao": n, "motor_id": motor_id, "transf_id": body.transf_id, "fatos": fatos, **corpo, "created_at": now_utc()}
+         "versao": n, "motor_id": motor_id, "transf_id": body.transf_id, "fatos": fatos, **corpo, "especie": especie, "especie_chave": _especie_chave(especie),
+         "base_peca_id": None, "created_at": now_utc()}
     await db.pecas.insert_one(dict(p))
     await _case_event(case_id, ctx["office_id"], "peca.gerada", p["peca_id"], ctx["user_id"])
     return _peca_out(p)
+
+
+@api.post("/office/pecas/{peca_id}/revisar")
+async def peca_revisar(peca_id: str, body: RevisarIn, ctx=Depends(office_ctx)):
+    """O advogado edita a minuta: grava uma nova versão (a anterior fica) e, havendo caso compartilhado, devolve a versão final ao cliente."""
+    _no_apoio(ctx)
+    p = await db.pecas.find_one({"peca_id": peca_id, "office_id": ctx["office_id"]}, {"_id": 0})
+    t = None
+    if not p and body.transf_id:
+        t = await _tr_vinculada(body.transf_id, ctx)
+        if "relatorio" not in t["itens"]:
+            raise HTTPException(status_code=403, detail="fora_do_escopo")
+        p = await db.pecas.find_one({"peca_id": peca_id, "user_id": t["user_id"], "office_id": None}, {"_id": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail="not_found")
+    secoes = [{"titulo": x.titulo.strip(), "paragrafos": [y.strip()[:4000] for y in x.paragrafos if y.strip()]} for x in body.secoes]
+    pend = [x.strip()[:300] for x in body.pendencias if x.strip()]
+    corpo = {"titulo": p["titulo"], "secoes": secoes, "pendencias": pend, "aviso": "Versão revisada pelo advogado." if not pend else _pc.AVISO,
+             "revisado_por": ctx["office"]["name"], "revisado_em": now_utc(), "base_peca_id": peca_id}
+    out = None
+    if p.get("office_id"):
+        n = await db.pecas.count_documents({"office_id": ctx["office_id"], "case_id": p.get("case_id"), "slug": p["slug"]}) + 1
+        out = {**{k: p[k] for k in ("user_id", "office_id", "case_id", "slug", "tipo", "motor_id", "transf_id", "especie", "especie_chave") if k in p}, **corpo,
+               "peca_id": f"pc_{uuid.uuid4().hex[:10]}", "versao": n, "fatos": p.get("fatos"), "created_at": now_utc()}
+        await db.pecas.insert_one(dict(out))
+        if p.get("case_id"):
+            await _case_event(p["case_id"], ctx["office_id"], "peca.revisada", out["peca_id"], ctx["user_id"])
+        tid = body.transf_id or p.get("transf_id")
+        t = t or (await _tr_vinculada(tid, ctx) if tid else None)
+    enviada = None
+    if t and body.enviar_cliente:
+        n = await db.pecas.count_documents({"user_id": t["user_id"], "office_id": None, "slug": p["slug"]}) + 1
+        enviada = {"peca_id": f"pc_{uuid.uuid4().hex[:10]}", "user_id": t["user_id"], "office_id": None, "slug": p["slug"], "tipo": p["tipo"], "versao": n,
+                   "motor_id": p.get("motor_id"), **corpo, "final": True, "transf_id": t["transf_id"], "especie": p.get("especie"), "especie_chave": p.get("especie_chave"),
+                   "created_at": now_utc()}
+        await db.pecas.insert_one(dict(enviada))
+        d = {"id": f"dv_{uuid.uuid4().hex[:8]}", "titulo": f"Versão final: {p['titulo'][:90]}", "texto": "O advogado revisou a minuta. Abra em Meus serviços para baixar em PDF ou Word.",
+             "por": ctx["office"]["name"], "em": now_utc(), "peca_id": enviada["peca_id"]}
+        await db.transferencias.update_one({"transf_id": t["transf_id"]}, {"$push": {"devolutivas": d}})
+        await _notify(t["user_id"], "Sua peça foi revisada pelo advogado", f"{ctx['office']['name']} devolveu a versão final: {p['titulo'][:80]}", "info")
+    return {"peca": _peca_out(out) if out else None, "enviada_ao_cliente": _peca_out(enviada) if enviada else None}
 
 
 @api.get("/office/cases/{case_id}/pecas")
@@ -14998,6 +15223,8 @@ async def _est_criar(user_id: str, ped: dict, gatilho: str, autor: str, motivo_t
     if await db.estornos.find_one({"pedido_id": ped["pedido_id"], "estado": {"$ne": "recusado"}}, {"_id": 1}):
         raise HTTPException(status_code=409, detail="estorno_duplicado")  # regra 6: segunda devolução do mesmo item
     pago = 0 if ped.get("isento") else int(ped["centavos"])  # conta interna não pagou: nada a devolver
+    if not pago and gatilho != "falha_tecnica":
+        raise HTTPException(status_code=409, detail="sem_valor_pago")
     try:
         v = _est.valor(gatilho, pago, coberto, lido)
     except ValueError:
@@ -15291,6 +15518,8 @@ async def transferencia_abrir(transf_id: str, ctx=Depends(office_ctx)):
         mots = await db.conferencias_motor.find({"user_id": t["user_id"]}, {"_id": 0, "entrada": 0}).sort("created_at", DESCENDING).to_list(5)
         out["relatorio"] = {"conferencias": [_iso_all({"conf_id": c["conf_id"], "created_at": c["created_at"], "beneficio": (c.get("result") or {}).get("beneficio")}) for c in confs],
                             "motor": [_motor_resumo(m) for m in mots]}
+    if "relatorio" in t["itens"]:
+        out["pecas"] = [_peca_out(x) for x in await db.pecas.find({"user_id": t["user_id"], "office_id": None}, {"_id": 0, "fatos": 0}).sort("created_at", DESCENDING).to_list(20)]
     if "documentos" in t["itens"]:
         docs = await db.documents.find({"user_id": t["user_id"], "deleted_at": None, "generated": {"$ne": True}, "legal_internal": {"$ne": True}},
                                        {"_id": 0, "doc_id": 1, "kind": 1, "filename": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(100)
@@ -15435,7 +15664,8 @@ async def office_billing(ctx=Depends(office_ctx)):
     fat = await _cob.fatura(db, ctx["office_id"])
     for c in fat["ciclos"]:
         c["linhas"] = [_iso_all(x) for x in c["linhas"]]
-    return {"saldo": {"total": s["total"], "por_tipo": s["por_tipo"], "concessoes": [_iso_all(g) for g in s["concessoes"]]},
+    return {"saldo": {"total": s["total"], "por_tipo": s["por_tipo"], "concessoes": [_iso_all(g) for g in s["concessoes"]],
+                      "vencimentos": [_iso_all(v) for v in s["vencimentos"]], "vence_em_7_dias": s["vence_em_7_dias"]},
             "assinatura": _iso_all(sub), "consumos": [_iso_all(c) for c in cons], "pedidos": [_iso_all(o) for o in orders], "fatura": fat,
             "catalogo": {"planos": _cob.PLANOS, "taxas": {k: {"nome": v[0], "valor": v[1]} for k, v in _cob.TAXAS.items()}, "credito_avulso": _cob.CREDITO_AVULSO,
                          "pacotes": _cob.PACOTES, "prateleira": _cat.prateleira(_cob.CATALOGO, "empresa" if ctx["office"]["kind"] == "empresa" else "escritorio"),
@@ -15839,6 +16069,10 @@ async def startup():
     app.state.index_task = asyncio.create_task(ensure_indexes())
     asyncio.create_task(_cob.ensure_indexes(db))
     await db.estornos.create_index("ativo_key", unique=True, sparse=True)
+    # contas que já existiam antes da escolha do primeiro acesso não são desviadas para ela
+    await db.users.update_many({"perfil_inicial": None, "created_at": {"$lt": datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc)}}, {"$set": {"perfil_inicial": "anterior"}})
+    with suppress(Exception):
+        await db.prazos.create_index([("user_id", 1), ("tipo", 1)], unique=True)
     asyncio.create_task(_norm_seed())
     asyncio.create_task(_marketplace_shutdown_once())
     asyncio.create_task(_texts_cleanup_once())

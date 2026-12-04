@@ -4,6 +4,7 @@ import { useFocusEffect } from "expo-router";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
+import { PecaEditor } from "@/src/components/pecas/PecaEditor";
 
 /** Escritório de advocacia: abre o caso do cliente pelo código de 6 dígitos e vê só o que o titular marcou. */
 export default function OfficeTransferencia() {
@@ -12,6 +13,7 @@ export default function OfficeTransferencia() {
   const [aberto, setAberto] = useState<any>(null);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [dev, setDev] = useState({ titulo: "", texto: "" });
+  const [editPeca, setEditPeca] = useState<string | null>(null);
   const load = useCallback(() => { api<any[]>("/office/transferencias").then(setLista).catch(() => setLista([])); }, []);
   useFocusEffect(load);
   const err = (m: string) => ({ codigo_invalido: "Código inválido, expirado ou já usado.", tentativas_excessivas: "Muitas tentativas. Aguarde 15 minutos.", so_escritorio_de_advocacia: "Só um espaço de escritório de advocacia abre casos por código.", acesso_revogado: "O cliente cancelou este acesso." } as any)[m] || "Não foi possível agora.";
@@ -52,6 +54,16 @@ export default function OfficeTransferencia() {
                 </Pressable>
               ))}
               {!aberto.relatorio.motor.length ? <Text style={s.small}>O cliente ainda não tem relatório.</Text> : null}
+            </>) : null}
+            {aberto.pecas?.length ? (<>
+              <Text style={s.t}>Minutas do cliente</Text>
+              {aberto.pecas.map((p: any) => (
+                <View key={p.peca_id} style={{ gap: 4 }}>
+                  <Text style={s.small}>{p.titulo} · versão {p.versao}{p.final ? " · final" : ""}</Text>
+                  {!p.final ? <Pressable testID={`transf-revisar-${p.peca_id}`} onPress={() => setEditPeca(editPeca === p.peca_id ? null : p.peca_id)} style={s.link}><Text style={s.linkT}>{editPeca === p.peca_id ? "Fechar" : "Revisar e devolver ao cliente"}</Text></Pressable> : null}
+                  {editPeca === p.peca_id ? <PecaEditor peca={p} transfId={aberto.transf_id} onDone={(m) => { setEditPeca(null); setMsg({ ok: true, t: m }); abrir(aberto.transf_id); }} testID="transf-editor" /> : null}
+                </View>
+              ))}
             </>) : null}
             {aberto.documentos ? (<>
               <Text style={s.t}>Documentos enviados</Text>

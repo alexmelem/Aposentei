@@ -16,8 +16,8 @@ export default function PinConfig() {
   useFocusEffect(load);
   const salvar = async () => {
     if (pin !== pin2) { setMsg({ ok: false, t: "Os dois PINs não são iguais." }); return; }
-    try { await api("/auth/pin", { method: "PUT", body: JSON.stringify({ pin }) }); setPin(""); setPin2(""); setMsg({ ok: true, t: "PIN salvo. Na próxima vez, entre com o e-mail e o PIN." }); load(); }
-    catch { setMsg({ ok: false, t: "Use de 4 a 6 números." }); }
+    try { await api("/auth/pin", { method: "PUT", body: JSON.stringify({ pin }) }); setPin(""); setPin2(""); setMsg({ ok: true, t: "PIN salvo. Na próxima vez, entre com o seu CPF e o PIN." }); load(); }
+    catch (e: any) { setMsg({ ok: false, t: String(e?.message) === "cpf_obrigatorio" ? "Para entrar com CPF e PIN, cadastre o seu CPF em Conta > Dados pessoais." : "Use de 4 a 6 números." }); }
   };
   const remover = async () => { await api("/auth/pin", { method: "DELETE" }).catch(() => {}); setRem(false); setMsg({ ok: true, t: "PIN removido." }); load(); };
   const so = (v: string) => v.replace(/\D/g, "").slice(0, 6);

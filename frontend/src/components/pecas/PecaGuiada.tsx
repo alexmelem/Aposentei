@@ -3,18 +3,25 @@ import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, TextInput, Vie
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
+import { PecaEditor } from "@/src/components/pecas/PecaEditor";
 
 export const PECA_SLUGS = ["recurso-negativa", "recurso-indeferimento", "peca-judicial-recurso", "acao-justica", "peticao-revisao", "analise-revisao", "revisao-beneficio"];
 const ERROS: Record<string, string> = {
   servico_nao_pago: "Este serviço ainda não foi pago.", servico_nao_consumido: "Use o crédito do serviço antes de montar a peça.",
   relato_curto: "Conte os fatos do caso (pelo menos 2 frases) ou escolha um caso compartilhado pelo cliente.", limite_pecas_dia: "Limite diário de minutas atingido. Tente amanhã.",
+  peca_ja_gerada: "Este caso já tem a peça para esse benefício. Use as revisões; outra peça só se mudar a espécie do benefício.",
   ia_indisponivel: "A IA não respondeu agora. Tente de novo em instantes.", fora_do_escopo: "O cliente não compartilhou o relatório deste caso.",
 };
 
-type Props = { slug: string; gerar: string; listar: string; arquivo: (id: string) => string; extra?: Record<string, any>; pedeRelato?: boolean; testID?: string };
+type Props = { slug: string; gerar: string; listar: string; arquivo: (id: string) => string; extra?: Record<string, any>; pedeRelato?: boolean; revisar?: boolean; guiada?: boolean; testID?: string };
 
 /** Peça guiada por IA: monta a minuta com os documentos e a conferência do caso; o que falta vira pendência. */
-export function PecaGuiada({ slug, gerar, listar, arquivo, extra, pedeRelato, testID = "peca" }: Props) {
+export function PecaGuiada({ slug, gerar, listar, arquivo, extra, pedeRelato, revisar, guiada, testID = "peca" }: Props) {
+  const [editando, setEditando] = useState(false);
+  const [especie, setEspecie] = useState("");
+  const [outra, setOutra] = useState(false);
+  const [ok, setOk] = useState<string | null>(null);
+  const [sel, setSel] = useState<string | null>(null);  // espécie escolhida: um caso tem uma peça por espécie
   const [relato, setRelato] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -23,26 +30,45 @@ export function PecaGuiada({ slug, gerar, listar, arquivo, extra, pedeRelato, te
   useEffect(load, [load]);
   const montar = async () => {
     setBusy(true); setErr(null);
-    try { await api(gerar, { method: "POST", body: JSON.stringify({ slug, relato, ...(extra || {}) }) }); load(); }
+    try { await api(gerar, { method: "POST", body: JSON.stringify({ slug, relato, ...(extra || {}), ...(outra && especie.trim() ? { especie: especie.trim() } : {}) }) }); setOutra(false); setEspecie(""); load(); }
     catch (e: any) { setErr(ERROS[String(e?.message)] || "Não foi possível montar a minuta agora."); }
     finally { setBusy(false); }
   };
   const abrir = async (id: string, f: string) => Linking.openURL(`${API_URL}/api${arquivo(id)}?formato=${f}&token=${encodeURIComponent((await getToken()) || "")}`);
-  const p = pecas[0];
+  const especies = Array.from(new Set(pecas.map((x) => x.especie_chave || "nao_informada")));
+  const p = pecas.find((x) => (x.especie_chave || "nao_informada") === (sel || especies[0])) || pecas[0];
   return (
     <View style={s.card} testID={testID}>
-      <View style={s.row}><MaterialCommunityIcons name="file-sign" size={26} color={colors.brandPrimary} /><Text style={s.h}>Montar a peça com IA</Text></View>
+      <View style={s.row}><MaterialCommunityIcons name="file-sign" size={26} color={colors.brandPrimary} /><Text style={s.h}>{guiada ? "Recurso guiado" : "Montar a peça com IA"}</Text></View>
       <Text style={s.small}>{pedeRelato ? "A IA monta a minuta com o relato que você escrever abaixo." : "A IA usa os documentos e a conferência do caso."} O que faltar aparece marcado para completar antes de protocolar.</Text>
       <TextInput testID={`${testID}-relato`} value={relato} onChangeText={setRelato} multiline maxLength={3000} placeholderTextColor={colors.muted} style={s.input}
         placeholder={pedeRelato ? "Conte os fatos do caso: o que foi pedido, quando, o que o INSS respondeu" : "Quer acrescentar algo? (opcional) Ex.: o que aconteceu, datas que lembra"} />
-      <Pressable testID={`${testID}-montar`} disabled={busy} onPress={montar} style={[s.btn, busy && { opacity: 0.6 }]} accessibilityRole="button">
-        {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{p ? "Montar nova versão" : "Montar minuta"}</Text>}
-      </Pressable>
+      {p && !outra ? (
+        <Text style={s.small} testID={`${testID}-unica`}>Uma peça por caso, com revisões à vontade. Outra peça só se mudar a espécie do benefício.
+          </Text>
+      ) : null}
+      {p && !outra ? (
+        <Pressable onPress={() => setOutra(true)} style={s.btnO} testID={`${testID}-outra`} accessibilityRole="button"><Text style={s.btnOT}>Montar peça para outro benefício</Text></Pressable>
+      ) : (<>
+        {p ? <Pressable onPress={() => { setOutra(false); setEspecie(""); }} style={{ minHeight: 44, justifyContent: "center" }} testID={`${testID}-cancelar-outra`}><Text style={[s.small, { color: colors.brandPrimary, fontWeight: "700" }]}>Cancelar</Text></Pressable> : null}
+        {p ? <TextInput testID={`${testID}-especie`} value={especie} onChangeText={setEspecie} placeholder="Nova espécie (ex.: aposentadoria por idade)" placeholderTextColor={colors.muted} style={[s.input, { minHeight: 52 }]} /> : null}
+        <Pressable testID={`${testID}-montar`} disabled={busy || (!!p && !especie.trim())} onPress={montar} style={[s.btn, (busy || (!!p && !especie.trim())) && { opacity: 0.6 }]} accessibilityRole="button">
+          {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{p ? "Montar peça para esta espécie" : "Montar minuta"}</Text>}
+        </Pressable>
+      </>)}
       {busy ? <Text style={s.small}>Montando a minuta. Leva até 1 minuto.</Text> : null}
       {err ? <Text style={[s.small, { color: colors.error }]} testID={`${testID}-erro`}>{err}</Text> : null}
+      {especies.length > 1 ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
+          {especies.map((e) => { const x = pecas.find((y) => (y.especie_chave || "nao_informada") === e); const on = (sel || especies[0]) === e; return (
+            <Pressable key={e} testID={`${testID}-esp-${e.replace(/\s+/g, "-")}`} onPress={() => { setSel(e); setEditando(false); }} style={[s.chip, on && s.chipOn]}><Text style={[s.small, on && { color: colors.onBrandPrimary }]}>{x?.especie || "Benefício não informado"}</Text></Pressable>); })}
+        </View>
+      ) : null}
+      {ok ? <Text style={[s.small, { color: colors.success }]} testID={`${testID}-ok`}>{ok}</Text> : null}
       {p ? (
         <View style={s.prev} testID={`${testID}-resultado`}>
           <Text style={s.t}>{p.titulo} · versão {p.versao}</Text>
+          {p.revisado_por ? <Text style={[s.sec, { color: colors.success }]} testID={`${testID}-final`}>{p.final ? "Versão final" : "Revisada"} por {p.revisado_por}</Text> : null}
           {p.secoes.slice(0, 3).map((x: any) => (
             <View key={x.titulo}><Text style={s.sec}>{x.titulo}</Text><Text style={s.small} numberOfLines={4}>{x.paragrafos.join(" ")}</Text></View>
           ))}
@@ -55,8 +81,10 @@ export function PecaGuiada({ slug, gerar, listar, arquivo, extra, pedeRelato, te
             <Pressable testID={`${testID}-docx`} onPress={() => abrir(p.peca_id, "docx")} style={s.btnO}><Text style={s.btnOT}>Baixar Word</Text></Pressable>
           </View>
           <Text style={s.small}>{p.aviso}</Text>
+          {revisar || guiada ? <Pressable testID={`${testID}-editar`} onPress={() => setEditando(!editando)} style={s.btnO}><Text style={s.btnOT}>{editando ? "Fechar edição" : guiada ? "Editar com sugestões da IA" : "Editar e revisar"}</Text></Pressable> : null}
         </View>
       ) : null}
+      {(revisar || guiada) && p && editando ? <PecaEditor key={p.peca_id} peca={p} cliente={guiada} transfId={extra?.transf_id} onDone={(m) => { setEditando(false); setOk(m); load(); }} testID={`${testID}-editor`} /> : null}
     </View>
   );
 }
@@ -71,6 +99,8 @@ const s = StyleSheet.create({
   input: { minHeight: 96, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, padding: spacing.sm, fontSize: fontSize.base, color: colors.onSurface, textAlignVertical: "top" },
   btn: { minHeight: 56, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   btnT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onBrandPrimary },
+  chip: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, justifyContent: "center" },
+  chipOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
   prev: { gap: spacing.xs, padding: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.surface },
   btnO: { flex: 1, minHeight: 48, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   btnOT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary },

@@ -30,13 +30,14 @@ export default function Planos() {
   const [anual, setAnual] = useState(true);
   // AR-01 a AR-05: o benefício anual é 15% a mais de crédito, arredondado para cima; casos completos primeiro e o excedente como crédito adicional
   const ar = (p: any) => {
-    const por = Math.max(1, Math.round(p.creditos / p.casos));
+    const por = 10;  // créditos por caso completo
     const cr = anual ? Math.ceil((p.creditos * 115) / 100) : p.creditos;
     const extra = cr % por;
-    const exato = ((anual ? p.creditos * 115 : p.creditos * 100) % (por * 100)) / por;  // fração exata do caso (Tabela 28: 75, 50, 0)
-    return { n: Math.floor(cr / por), extra: extra ? `mais crédito equivalente a ${Math.floor(exato)} por cento de um caso` : null };
+    return { n: Math.floor(cr / por), extra: extra ? `mais crédito equivalente a ${Math.floor((extra * 100) / por)} por cento de um caso` : null };
   };
 
+  const [saldo, setSaldo] = useState<any>(null);
+  const dt = (x: string) => new Date(x).toLocaleDateString("pt-BR");
   useFocusEffect(useCallback(() => {
     (async () => {
       try {
@@ -45,7 +46,7 @@ export default function Planos() {
         setOid(id);
         const h = { headers: { "X-Office-Id": id } };
         const [b, m] = await Promise.all([api<any>("/office/billing", h), api<any>("/office/members", h).catch(() => null)]);
-        setPlanos(b.catalogo.planos); setAtual(b.assinatura?.plano || null); setOwner(m?.role === "proprietario");
+        setPlanos(b.catalogo.planos); setSaldo(b.saldo || null); setAtual(b.assinatura?.plano || null); setOwner(m?.role === "proprietario");
       } catch { setMsg({ ok: false, t: "Não foi possível carregar os planos. Tente de novo." }); }
     })();
   }, [office]));
@@ -105,6 +106,14 @@ export default function Planos() {
             ))}
           </View>
           {anual ? <Text style={[styles.muted, wide && { textAlign: "center" }]}>No plano anual você recebe 15% a mais de crédito por mês.</Text> : null}
+          <Text style={[styles.muted, wide && { textAlign: "center" }]} testID="planos-vencimento">{anual ? "No anual, o crédito de cada mês vence em 2 ciclos (2 meses)." : "No mensal, o crédito do mês vence quando começa o próximo ciclo."} O crédito que vence antes é usado primeiro.</Text>
+          {saldo ? (
+            <View style={{ gap: 4, alignSelf: "stretch", padding: 16, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary }} testID="planos-saldo">
+              <Text style={{ fontSize: 16, fontWeight: "800", color: colors.onSurface }}>Seus créditos: {saldo.total}</Text>
+              {saldo.vence_em_7_dias ? <Text style={{ color: colors.warning, fontWeight: "700" }}>{saldo.vence_em_7_dias} crédito(s) vencem nos próximos 7 dias</Text> : null}
+              {(saldo.vencimentos || []).slice(0, 6).map((v: any) => <Text key={v.grant_id} style={styles.muted}>{v.quantidade} de {v.tipo === "plano" ? "plano" : v.tipo} · vence em {dt(v.vence_em)}</Text>)}
+            </View>
+          ) : null}
           <View style={[styles.grid, wide && { flexDirection: "row", alignItems: "stretch" }]}>
             {entries.map(([k, p]) => {
               const on = sel === k;

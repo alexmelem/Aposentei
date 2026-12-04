@@ -1,0 +1,56 @@
+{
+  "summary": "Iteration 122 covered the first-access profile choice (perfil-inicial), login with CPF + PIN, the 15% annual discount for consumers, and the iteration 121 retests. Backend: 9 of 9 new pytest pass, plus 13 of 13 iteration 121 credit/prazo/billing tests (no AI calls). Frontend at 390px: a new account (signup, then email/password login) goes to /perfil-inicial with all 5 options. Consumidor goes to / and stays there after reload. Escritório goes to /escritorio?perfil=escritorio with the type already selected; after creating the space it says 'Espaço criado.' and shows the panel with tabs. Contábil goes to the contábil screen, which asks for the CRC. teste@ and test_owner_desat@ are not redirected. equipe@ goes to /choose-profile. A visitor coming back to quiz?resgatar=1 is not redirected. /pin works: CPF mask, generic error, login, and creating a PIN for an account that never had one (code by e-mail) then logging in. /servico/acompanhamento-caso shows 'Anual · 15% de desconto' and 'Total anual R$ 202,98'. CRITICAL BUG: a brand-new account from the e-mail code login (no name or phone) crashes in an endless redirect between /perfil-inicial and /complete-phone, ending in 'Maximum update depth exceeded'. Reproduced. Other bugs: a visitor sent to sign up from /servico/<slug> is pushed to /perfil-inicial and loses where they were going; CPF is not unique (18 accounts share 52998224725), so PIN login and reset by CPF are ambiguous. Iteration 121 UI fixes (stacked 'Sugestão da IA' button, servico-peca-ok in the parent, chips per species) were only checked by reading the code, not in the UI. No deprecated Expo packages detected. No SafeAreaView issues detected.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/auth/pin/entrar, /api/auth/pin/redefinir/pedir, /confirmar (_user_por_cpf)", "issue": "users.cpf is not unique and has no unique index. PUT /api/profile accepts a CPF that another account already uses. In the DB, 18 accounts share 52998224725 (including revisao@aposentei.com) and 5 share 11144477735. _user_por_cpf uses find_one, so login or reset by CPF picks an arbitrary account. One person could put someone else's CPF on their own account, create a PIN, and take over that CPF's PIN login, or send that person's reset code to the wrong e-mail.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "PIN login for existing accounts", "issue": "teste@inssfacil.com has a pin_hash but no CPF (the only account like that), so the documented 'PIN 0482' login no longer works. /app/memory/test_credentials.md still describes 'e-mail + PIN'."},
+      {"endpoint": "POST /api/convites accept / office code accept", "issue": "Accepting an invite does not set perfil_inicial. An invited member with a new account is sent back to /perfil-inicial on every route outside /escritorio until they pick an option."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "_layout.tsx Gate (perfil-inicial vs complete-phone)", "issue": "CRITICAL: endless redirect for a new account that has no name or phone (the e-mail code login creates name='' and phone=None; Google sign-up without phone would do the same). The perfil-inicial rule (line 81) sends /complete-phone to /perfil-inicial, and the complete-phone rule (line 90) sends /perfil-inicial back to /complete-phone. Result: 'Maximum update depth exceeded' red screen. Fix: add segments[0] !== 'complete-phone' to the perfil-inicial condition (complete the contact details first), or check profileOk before perfil_inicial.", "testID": "perfil-consumidor", "priority": "CRITICAL"}
+    ],
+    "integration_issues": [
+      {"flow": "Visitor on /servico/<slug> signs up or logs in", "issue": "Gate (line 81) does not exempt 'servico'. After login, apos_login sends the user to /servico/acompanhamento-caso, but the Gate immediately sends them to /perfil-inicial. apos_login has already been removed, so after choosing Consumidor they land on / and the purchase intent is lost. Reproduced. Only the quiz path is exempt.", "affected_testIDs": ["perfil-consumidor"]},
+      {"flow": "perfil-convite", "issue": "/escritorio?convite=1 ignores the convite param (escritorio.tsx only reads perfil). The user sees the category picker and has to tap 'Fui convidado para uma equipe' (primeiro-ato-convidado) a second time to get the office-code field.", "affected_testIDs": ["perfil-convite", "primeiro-ato-convidado", "office-code"]},
+      {"flow": "Professional who leaves before creating the space", "issue": "After choosing contabil, escritorio or empresa, perfil_inicial is saved right away. If the user leaves (or taps header-back) without creating the space, the next login goes to the consumer home '/' with no prompt to finish the space. Verified with a contabil account that has no office.", "affected_testIDs": ["perfil-contabil", "header-back"]}
+    ],
+    "design_issues": [
+      {"screen": "PecaGuiada (servico-peca)", "issues": ["The text 'Uma peça por caso... Mudou a espécie do benefício?' ends with a dangling {' '} and nothing after it (PecaGuiada.tsx:47-48).", "Chip testIDs contain spaces (servico-peca-esp-aposentadoria especial), which makes selectors awkward. Slugify them.", "The ok message (servico-peca-ok) is not cleared when switching species chips."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter122_perfil_pin_cpf_desconto.py",
+    "/app/backend/tests/ui_setup_iter122.py",
+    "/app/test_reports/pytest/pytest_iter122.xml"
+  ],
+  "action_items": [
+    "CRITICAL: _layout.tsx line 81: exempt 'complete-phone' from the perfil-inicial redirect, or order the checks so profileOk/complete-phone runs first. Then retest a new account from the e-mail code login (/(auth)/acesso).",
+    "HIGH: make CPF unique per account. Normalise it to digits, add a unique sparse index, and reject a duplicate CPF in PUT /api/profile and the other cpf $set sites (lines ~6965, 7027, 12125) with 409. Decide what to do with the existing duplicates (18 for 52998224725, 5 for 11144477735, mostly test_ accounts plus revisao@aposentei.com). Until then, _user_por_cpf should refuse to log in when the CPF matches more than one account.",
+    "MEDIUM: exempt segments[0] === 'servico' (or any route stored in apos_login) from the perfil-inicial redirect, or keep apos_login until after the profile choice.",
+    "MEDIUM: on perfil-convite, open PrimeiroAto straight into invite mode (read convite=1 and pass it in), and set perfil_inicial (for example 'convidado') when an invite is accepted.",
+    "MEDIUM: for a professional perfil_inicial with no office, send them to /escritorio on login, or show a 'Concluir criação do espaço' card on home.",
+    "LOW: update /app/memory/test_credentials.md: PIN is now CPF + PIN and teste@inssfacil.com has no CPF. Give a test account a CPF and PIN.",
+    "LOW: PecaGuiada: remove the dangling text at lines 47-48, slugify the chip testIDs, and clear ok when changing species."
+  ],
+  "critical_code_review_comments": [
+    "_layout.tsx Gate: the perfil-inicial rule returns early and conflicts with the complete-phone rule. Every new redirect rule needs to exempt the other rule's target screen.",
+    "Startup migration (server.py:16056) marks perfil_inicial='anterior' only for created_at < 2026-12-04 03:00 UTC. Accounts created after the deploy by seed (DEMO_EMAIL, re-seeded admin) will get the choice screen. Admin is safe because of the staff check; the demo account revisao@ is currently 'anterior'.",
+    "pin_entrar: _user_por_cpf filters deletion_requested_at None but not inactive or blocked accounts. Confirm that this is intended.",
+    "server.py is 16k lines. It should be split by module (auth/pin, prazos, espacos)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter122_perfil_pin_cpf_desconto.py (new)",
+    "/app/backend/tests/ui_setup_iter122.py (new)"
+  ],
+  "success_rate": {"backend": "100% (22/22: 9 new + 13 iter121 non-AI)", "frontend": "~85% (11/13 flows OK; e-mail code new-account crash and servico visitor diversion fail)"},
+  "seed_data_creation": "Created 8 TEST accounts (test_it122*, test_it122ui_*) plus 1 office 'TEST_ Escritorio It122'. CPF and perfil were set by DB on these TEST users only, and PIN-reset and acesso codes were planted for them. All were deleted by user_id/office_id. No seed or production data was changed. teste@ and the other credential accounts were only logged into, never modified.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run pytest serially: `pytest tests/test_iter122_perfil_pin_cpf_desconto.py -n 0`. UI accounts: `python3 tests/ui_setup_iter122.py` (writes /tmp/it122_users.json) and `... cleanup`. New users see the PrivateAppAck modal: click private-ack-check, then private-ack-terms (position 20,20 so the inner links are not hit), then private-ack-confirm, WITHOUT force=True (force clicks don't trigger the confirm). To test the e-mail code login from the browser tool (pymongo is not available inside it), start /tmp/plant_watch.py <email> in the background with setsid nohup. It plants code 123456 once the request exists. /tmp/pin_watch.py does the same for PIN reset (code 654321). Iteration 121 UI items (Sugestão da IA width, servico-peca-ok, servico-peca-esp-*) still need a real UI check. That needs 2 recurso_guiado pieces of different species for an admin with an isento pedido (see ui_setup_iter121.py), which costs AI calls.",
+  "rca_of_issue": "New account crash: the e-mail code login creates a user with name='' and phone=None and no perfil_inicial. Gate effect run 1 (on /complete-phone or any screen): !perfil_inicial and not exempt → replace('/perfil-inicial'). Run 2 (on /perfil-inicial): skips the perfil rule, then !profileOk && segment != complete-phone → replace('/complete-phone'). This repeats forever and React throws 'Maximum update depth exceeded'. Reproduced with test_it122ui_cod_@example.com. With name and phone set in the DB, the same account goes to /perfil-inicial normally."
+}

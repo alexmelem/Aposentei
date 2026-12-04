@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
@@ -42,6 +42,7 @@ export default function Escritorio() {
   const [tab, setTab] = useState<(typeof TABS)[number]>("Carteira");
   const [q, setQ] = useState("");
   const [outro, setOutro] = useState(false);
+  const { perfil: perfilIni } = useLocalSearchParams<{ perfil?: string }>();
   const [encerrado, setEncerrado] = useState(false);
   const [servicos, setServicos] = useState<any[]>([]);
   const [rk, setRk] = useState(0);
@@ -107,7 +108,7 @@ export default function Escritorio() {
           <EspacoSeletor recarregar={rk} sujo={!!(cli.name || caseTitle || inv.email)} onTrocou={(id) => { setCli({ name: "", contact: "" }); setCaseTitle(""); setTab("Carteira"); setCur(id); }} onAbrirOutro={() => setOutro(true)} />
         ) : null}
         {mine && (!mine.length || outro) ? (
-          <PrimeiroAto reduzido={outro} onCancelar={() => setOutro(false)} onCriado={() => { setOutro(false); setCur(null); setRk(rk + 1); setMsg({ ok: true, t: "Espaço criado." }); load(); }} />
+          <PrimeiroAto inicial={perfilIni} reduzido={outro} onCancelar={() => setOutro(false)} onCriado={() => { setOutro(false); setCur(null); setRk(rk + 1); setMsg({ ok: true, t: "Espaço criado." }); load(); }} />
         ) : null}
 
         {d && !outro ? (<>

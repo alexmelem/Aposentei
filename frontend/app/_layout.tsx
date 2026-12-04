@@ -77,15 +77,21 @@ function Gate() {
       getActAs().then((a) => { if (!a) router.replace("/choose-profile" as any); });
     }
     if (segments[0] === "choose-profile") { if (!user) router.replace("/(auth)/acesso" as any); return; }
+    // primeiro acesso: escolher consumidor, escritório/advogado, contabilidade/contador ou empresa
+    if (user && !staff && !(user as any).perfil_inicial && profileOk(user) && !inAuth && !["perfil-inicial", "convite", "escritorio", "complete-phone", "servico"].includes(segments[0] as string)
+      && !(segments[0] === "(onboarding)" && segments[1] === "quiz")) { router.replace("/perfil-inicial" as any); return; }
     if (!user && !inAuth) router.replace("/(auth)/acesso" as any);
     else if (user && inAuth) AsyncStorage.multiGet(["convite_pendente", "apos_login"]).then(([[, t], [, depois]]) => {  // volta ao convite ou à tela que pediu o cadastro
       if (t) { AsyncStorage.removeItem("convite_pendente"); router.replace(`/convite/${t}` as any); }
-      else if (depois && user.role !== "admin") { AsyncStorage.removeItem("apos_login"); router.replace(depois as any); }
+      else if (depois && user.role !== "admin" && profileOk(user)) { AsyncStorage.removeItem("apos_login"); router.replace(depois as any); }
+      else if (depois && user.role !== "admin") router.replace("/complete-phone" as any);  // guarda o destino até completar o cadastro
       else router.replace(home as any);
     });
     else if (user && inAdmin && user.role !== "admin") router.replace(home as any);
     else if (user && !user.real_role && !["admin", "doctor", "lawyer"].includes(user.role || "") && !profileOk(user) && segments[0] !== "complete-phone" && !(segments[0] === "(onboarding)" && segments[1] === "quiz")) router.replace("/complete-phone" as any);
-    else if (user && profileOk(user) && segments[0] === "complete-phone") router.replace(home as any);
+    else if (user && profileOk(user) && segments[0] === "complete-phone") AsyncStorage.getItem("apos_login").then((d) => {
+      if (d) { AsyncStorage.removeItem("apos_login"); router.replace(d as any); } else router.replace(home as any);
+    });
   }, [user, loading, segments]);
 
   if (loading) {

@@ -21,11 +21,11 @@ const PEDIDO: Record<Cat, { titulo: string; apoio: string }> = {
 const ERR: Record<string, string> = { cnpj_invalido: "Confira o CNPJ: são 14 números.", nome_obrigatorio: "Informe o nome.", registro_obrigatorio: "Declare o registro para criar o espaço contábil." };
 
 /** Tela de primeiro ato: não pergunta profissão, não mostra preço, plano nem crédito; o caminho escolhido cria o espaço. */
-export function PrimeiroAto({ onCriado, reduzido, onCancelar }: { onCriado: () => void; reduzido?: boolean; onCancelar?: () => void }) {
+export function PrimeiroAto({ onCriado, reduzido, onCancelar, inicial }: { onCriado: () => void; reduzido?: boolean; onCancelar?: () => void; inicial?: string }) {
   const router = useRouter();
   const { width } = useWindowDimensions();
   const wide = width >= 900;
-  const [cat, setCat] = useState<Cat | null>(null);
+  const [cat, setCat] = useState<Cat | null>((inicial as Cat) || null);  // vem da escolha do primeiro acesso
   const [nome, setNome] = useState("");
   const [cnpj, setCnpj] = useState("");
   const [busy, setBusy] = useState(false);

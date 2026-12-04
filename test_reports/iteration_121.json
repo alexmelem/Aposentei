@@ -1,0 +1,69 @@
+{
+  "summary": "Iteration 121 tested credits +1/3 and expiry dates, the 30-day appeal deadline, the guided appeal (one piece per benefit type, AI suggestion and saving your own version), and the lawyer review that returns the final version to the client. Backend: 20 of 20 pytest pass, using 3 AI calls. Frontend: every requested flow works at 390px. /planos shows 6/13/26 cases on monthly, plus planos-vencimento and planos-saldo. servico-prazo accepts dd/mm/aaaa, gives the right messages for a wrong format and a future date, and calculates 8 days. home-prazo appears. Recurso guiado, servico-peca-unica, 'Montar peça para outro benefício', 'Editar com sugestões da IA' (5 sections, each with a guidance field and a 'Sugestão da IA' button) and 'Salvar minha versão' all work. The AI suggestion fills the section and saving creates version 5. On /office-transferencia, 'Minutas do cliente', 'Revisar e devolver ao cliente' and 'Gravar e devolver ao cliente' work and the final version appears. Bugs found: (1) a duplicate prazo record is created when the user typed a date and the letter is read again; reproduced. (2) The 'Sugestão da IA' button runs off the screen on mobile. (3) Smaller UX and logic issues, listed below. No deprecated Expo packages detected. No SafeAreaView issues detected.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "_prazo_da_carta (server.py:14679) / GET /api/prazos/recurso / _prazos_avisar", "issue": "Duplicate prazo record. The update uses upsert=True with filter origem {$ne:'informado'}. When the user already typed the date, the filter matches nothing, so the upsert inserts a second db.prazos doc for the same user (origem 'leitura'). There is no unique index on (user_id, tipo). Effects: GET find_one can return either doc; _prazos_avisar walks both docs and sends the same reminder twice; the date the user typed no longer reliably 'vale mais'. Reproduced with backend/tests/iter121_prazo_dup_repro.py (result: 2 docs).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/prazos/recurso", "issue": "Changing data_carta does not reset 'avisos'. If the user corrects the date, reminder milestones that were already sent will not fire again for the new date."},
+      {"endpoint": "POST /api/pecas (limite_pecas_dia)", "issue": "The daily limit of 10 counts every db.pecas doc created in 24 h, including versions saved with /editar and finals sent by the lawyer. After 10 'Salvar minha versão' saves, the user cannot create the piece for another benefit type (429)."},
+      {"endpoint": "POST /api/pecas, /editar, /office/pecas/{id}/revisar", "issue": "'versao' counts every piece with the same slug, across benefit types and the legacy tipo 'recurso'. In the UI the admin saw 'versão 4' and then 'versão 5' for a guided piece that had only 2 versions, and the 'aposentadoria especial' piece was born as 'versão 3'. Number versions per root piece (base_peca_id chain) instead."},
+      {"endpoint": "cobranca.exibicao_plano (annual)", "issue": "The annual 'credito_adicional_texto' shows the exact fraction (70/41/70 per cent), but the credits actually granted are 78/155/308, i.e. 8/5/8 credits over the full cases (80/50/80 per cent). The text and the real extra credit disagree."},
+      {"endpoint": "cobranca.renovar_anuais", "issue": "If the scheduler is down for more than one cycle, k jumps and only the cycle-k grant is created. Missed months are not granted."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PecaEditor (cliente / peça guiada)", "issue": "At 390px the guidance row (TextInput flex:1 next to the 'Sugestão da IA' button) overflows. The button sits at x=324, width 142, right edge 466, while the viewport is 390 and the editor ends at 349. The button text is cut off and the content scrolls sideways when it is focused. Fix: stack the button under the input on narrow screens, or give the input minWidth:0 and the button flexShrink:0 with a shorter label.", "testID": "servico-peca-editor-sugerir-{i}", "priority": "HIGH"},
+      {"component": "PecaGuiada", "issue": "Only pecas[0] (the newest piece of the slug, any benefit type) is shown and editable. After creating the piece for 'aposentadoria especial', the original appeal and its versions can no longer be seen or edited, and the reverse is also true. Group the pieces by especie_chave and show the latest version of each.", "testID": "servico-peca-resultado", "priority": "MEDIUM"},
+      {"component": "PecaEditor", "issue": "After a successful save, onDone() closes the editor, so the messages 'Sua versão foi salva.' and 'Versão final enviada ao cliente.' are never visible (servico-peca-editor-msg and transf-editor-msg count was 0). The user gets no confirmation.", "testID": "servico-peca-editor-msg / transf-editor-msg", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/servico/recurso-negativa", "issues": [
+        "'Montar peça para outro benefício' is an inline nested Text link, so its touch target is one text line (about 20px tall), below 44px.",
+        "Once 'outra espécie' mode is opened there is no Cancel to go back.",
+        "The relato TextInput still shows when the piece exists and 'outra' is closed, even though it does nothing there.",
+        "'Sugestão da IA' replaces what the user typed in that section with no preview and no undo.",
+        "PrazoRecurso: once the date is saved there is no way to correct it (the card only goes to the service)."
+      ]},
+      {"screen": "/planos (anual)", "issues": ["The headline '12x de R$ 319,91' contradicts the detail 'Total anual R$ 3.839 (11x de R$ 319,91 e 1x de R$ 319,99)'. This was already there before this iteration."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter121_creditos_prazo_pecas.py",
+    "/app/backend/tests/iter121_prazo_avisar_run.py",
+    "/app/backend/tests/iter121_prazo_dup_repro.py",
+    "/app/backend/tests/ui_setup_iter121.py",
+    "/app/test_reports/pytest/pytest_iter121.xml"
+  ],
+  "action_items": [
+    "HIGH: fix _prazo_da_carta. Do not upsert when an 'informado' doc exists: check first, or use one update with $set conditional on origem. Add a unique index on prazos(user_id, tipo) and clean up any duplicates.",
+    "HIGH: fix the 'Sugestão da IA' row overflow in PecaEditor at 375-390px.",
+    "MEDIUM: PecaGuiada should list and edit one piece per especie_chave, not only pecas[0].",
+    "MEDIUM: keep the save confirmation visible after onDone in PecaEditor (show it in the parent or delay closing).",
+    "Reset prazos.avisos when data_carta changes. Let the user correct the date in PrazoRecurso.",
+    "Exclude edited versions and finals (base_peca_id != None) from the 10/day limit. Number versions per root piece.",
+    "Make the annual 'credito_adicional_texto' match the real extra credits (8/5/8).",
+    "Make the 'Montar peça para outro benefício' link at least 44px tall and add a Cancel for 'outra espécie' mode."
+  ],
+  "critical_code_review_comments": [
+    "server.py has 16k+ lines. The prazo and pecas blocks should move into modules.",
+    "peca_revisar for a client piece accepts any piece of the user who shared the case, whatever the slug. That is acceptable, but confirm it is intended.",
+    "Legacy pieces with no especie_chave (tipo 'recurso', 'peca_judicial', etc.) never match _peca_unica, so they do not block a new piece.",
+    "_prazos_avisar scans every prazo every 5 minutes with no date filter. This is fine for now; filter by data_carta range as the data grows."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter121_creditos_prazo_pecas.py (new)",
+    "/app/backend/tests/iter121_prazo_avisar_run.py (new)",
+    "/app/backend/tests/iter121_prazo_dup_repro.py (new)",
+    "/app/backend/tests/ui_setup_iter121.py (new)"
+  ],
+  "success_rate": {"backend": "100% (20/20 pytest); 1 extra bug reproduced outside the suite", "frontend": "about 85% (all requested flows work; 1 layout bug and 2 UX bugs)"},
+  "seed_data_creation": "TEST_ users (signup), TEST_of_it121_* offices (credit_grants, invoice_lines, billing_orders, subscriptions), a gr_TEST_it121 grant in of_a9afc3c07a08, admin pieces (pc_f2c41cb56a, pc_b2e0846a09, pc_cc90b778e0, pc_89e2fe58a7), the admin's isento pedido sp_a5f9fcb3e4bd, the admin prazo, peca_sugestoes, transfers and client pieces. All were deleted by id. Not deleted: the peca.revisada events for case cs_06b71c845d90, because they are part of a hash chain and cannot be removed safely. pc_15c5cfb614 (tipo 'recurso', created by iteration 120) was left in place because this iteration did not create it.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run the backend suite in serial: `pytest tests/test_iter121_creditos_prazo_pecas.py -n 0`. pytest.ini forces -n 2, so do not use -p no:xdist. The credit tests call cobranca directly on an office id that starts with TEST_; renovar_anuais gets a scoped DB that only sees that office's subscription. Set KEEP_ADMIN_PECAS=1 to keep the admin's pieces for the UI; ui_setup_iter121.py (and its `cleanup` argument) creates and removes a shared client case plus a client piece. To unlock /servico/recurso-negativa, the admin taps servico-forma-PIX, which creates an isento pedido; delete it by pedido_id afterwards. Each AI call takes about 35 s.",
+  "rca_of_issue": "Duplicate prazo: _prazo_da_carta calls update_one(filter={user_id, tipo:'recurso', origem:{$ne:'informado'}}, upsert=True). When the only doc has origem='informado', the filter matches nothing and MongoDB inserts a new doc. Repro: insert an 'informado' prazo, call _prazo_da_carta with concessao {resultado:'Indeferido', data_carta}, and count_documents returns 2. Fix: read the existing doc first and skip if it is 'informado', or filter on {user_id, tipo} only with $set guarded by an aggregation-pipeline update, and add a unique index."
+}

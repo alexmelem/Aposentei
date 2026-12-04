@@ -14,9 +14,10 @@ from pymongo import ASCENDING, ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 PLANOS = {  # guia, quadro de preços
-    "escritorio": {"nome": "Plano Escritório", "creditos": 50, "assentos": 2, "casos": 5, "mensal": 349.0, "anual": 3839.0},
-    "pro": {"nome": "Plano Pro", "creditos": 100, "assentos": 6, "casos": 10, "mensal": 649.0, "anual": 7139.0},
-    "multi": {"nome": "Plano Multi", "creditos": 200, "assentos": 12, "casos": 20, "mensal": 1149.0, "anual": 12639.0},
+    # crédito de cada plano aumentado em 1/3 (dez/2026), arredondado para cima; "casos" = casos completos de 10 créditos
+    "escritorio": {"nome": "Plano Escritório", "creditos": 67, "assentos": 2, "casos": 6, "mensal": 349.0, "anual": 3839.0},
+    "pro": {"nome": "Plano Pro", "creditos": 134, "assentos": 6, "casos": 13, "mensal": 649.0, "anual": 7139.0},
+    "multi": {"nome": "Plano Multi", "creditos": 267, "assentos": 12, "casos": 26, "mensal": 1149.0, "anual": 12639.0},
 }
 TAXAS = {"marca_propria": ("Marca própria", 149.0), "ia": ("Consulta de inteligência artificial (franquia de 150 por ciclo)", 129.0),
          "assento": ("Assento adicional", 29.0)}
@@ -25,6 +26,9 @@ CREDITO_AVULSO = 12.0
 BOAS_VINDAS = 10
 DESISTENCIA_DIAS = 7
 MULTA_CANCELAMENTO = 30  # por cento do residual do plano ou dos créditos, no cancelamento após 7 dias
+CREDITOS_POR_CASO = 10
+VENCE_MENSAL = timedelta(days=30)  # plano mensal: o crédito vence quando começa o próximo ciclo
+VENCE_ANUAL = timedelta(days=60)   # plano anual: o crédito de cada mês vence em 2 ciclos
 ANUAL_ACRESCIMO = Decimal("0.15")  # AR-01: o benefício anual é crédito, nunca fração de caso
 
 
@@ -37,11 +41,10 @@ def creditos_ciclo(plano: str, periodicidade: str) -> int:
 def exibicao_plano(plano: str, periodicidade: str) -> dict:
     """AR-05: casos completos primeiro e o excedente como crédito adicional; fração de caso nunca aparece."""
     p = PLANOS[plano]
-    por_caso = p["creditos"] // p["casos"]
+    por_caso = CREDITOS_POR_CASO
     cr = creditos_ciclo(plano, periodicidade)
     casos, extra = divmod(cr, por_caso)
-    exato = (Decimal(p["creditos"]) * (1 + ANUAL_ACRESCIMO) if periodicidade == "anual" else Decimal(p["creditos"])) % por_caso  # fração exata do caso (Tabela 28)
-    pct = int(exato * 100 / por_caso)
+    pct = extra * 100 // por_caso  # o texto mostra o crédito que de fato é concedido
     return {"casos_completos": casos, "credito_adicional": extra, "credito_adicional_texto": f"mais crédito equivalente a {pct} por cento de um caso" if extra else None,
             "creditos": cr, "mensal": p["mensal"], "anual": p["anual"], "parcela_anual": round(p["anual"] / 12, 2)}
 
@@ -49,6 +52,11 @@ def exibicao_plano(plano: str, periodicidade: str) -> dict:
 PACOTES = {20: 238.0, 55: 540.0, 115: 1000.0, 240: 1900.0}  # Prompt 6 regravado
 import catalogo as _cat  # noqa: E402
 CATALOGO = _cat.carregar()
+DESCONTO_ANUAL_CONSUMIDOR = 15  # cliente (pessoa física): o anual é 15% de desconto sobre 12 mensalidades; crédito a mais é só nos planos profissionais
+for _it in CATALOGO.get("consumidor", []):
+    if _it.get("modelo") == "assinatura" and _it.get("preco_mensal_centavos"):
+        _it["preco_anual_centavos"] = _it["preco_mensal_centavos"] * 12 * (100 - DESCONTO_ANUAL_CONSUMIDOR) // 100
+        _it["desconto_anual"] = DESCONTO_ANUAL_CONSUMIDOR
 CUSTOS = {it["slug"]: it["creditos"] for it in CATALOGO["escritorio"] + CATALOGO["empresa"]}  # crédito vem do CSV
 PRIORIDADE = {"plano": 0, "boas_vindas": 1, "pacote": 2}  # crédito do plano é consumido antes do pacote
 MOTIVOS = ("desistencia", "falha_tecnica", "falha_leitura", "resultado_negativo")
@@ -120,7 +128,7 @@ async def ensure_indexes(db):
 
 # ---------------------------------------------------------------- concessão
 async def conceder(db, office_id: str, tipo: str, creditos: int, valor_pago: float, origem: str, bonus: int = 0,
-                   expira_em: Optional[datetime] = None, paid_at: Optional[datetime] = None) -> dict:
+                   expira_em: Optional[datetime] = None, paid_at: Optional[datetime] = None, encerra_anterior: bool = True) -> dict:
     """Concessão idempotente pela origem. Crédito de plano não acumula: o novo ciclo encerra o anterior."""
     gid = "gr_" + hashlib.sha256(f"{office_id}|{origem}".encode()).hexdigest()[:20]
     doc = {"grant_id": gid, "office_id": office_id, "tipo": tipo, "prioridade": PRIORIDADE[tipo], "concedido": creditos, "bonus": bonus,
@@ -130,7 +138,7 @@ async def conceder(db, office_id: str, tipo: str, creditos: int, valor_pago: flo
         await db.credit_grants.insert_one(dict(doc))
     except DuplicateKeyError:
         return await db.credit_grants.find_one({"grant_id": gid}, {"_id": 0})
-    if tipo == "plano":
+    if tipo == "plano" and encerra_anterior:  # mensal não acumula; anual mantém os meses anteriores até o vencimento de cada um
         await db.credit_grants.update_many({"office_id": office_id, "tipo": "plano", "ativo": True, "grant_id": {"$ne": gid}},
                                            {"$set": {"ativo": False, "encerrado_em": now(), "encerrado_por": gid}})
     return doc
@@ -153,8 +161,12 @@ def _vigente(t: datetime) -> dict:
 
 async def saldo(db, office_id: str) -> dict:
     t = now()
-    rows = await db.credit_grants.find({"office_id": office_id, **_vigente(t)}, {"_id": 0}).sort([("prioridade", 1), ("at", 1)]).to_list(200)
-    return {"total": sum(r["quantidade"] for r in rows), "por_tipo": {k: sum(r["quantidade"] for r in rows if r["tipo"] == k) for k in PRIORIDADE}, "concessoes": rows}
+    rows = await db.credit_grants.find({"office_id": office_id, **_vigente(t)}, {"_id": 0}).sort([("prioridade", 1), ("expira_em", 1), ("at", 1)]).to_list(200)
+    venc = sorted(({"grant_id": r["grant_id"], "tipo": r["tipo"], "quantidade": r["quantidade"], "vence_em": r["expira_em"]} for r in rows if r.get("expira_em") and r["quantidade"] > 0),
+                  key=lambda x: x["vence_em"])
+    em7 = sum(v["quantidade"] for v in venc if _aware(v["vence_em"]) <= t + timedelta(days=7))
+    return {"total": sum(r["quantidade"] for r in rows), "por_tipo": {k: sum(r["quantidade"] for r in rows if r["tipo"] == k) for k in PRIORIDADE}, "concessoes": rows,
+            "vencimentos": venc, "vence_em_7_dias": em7}
 
 
 # ---------------------------------------------------------------- débito e consumo
@@ -162,7 +174,7 @@ async def debitar(db, office_id: str, n: int) -> str:
     """Débito condicional (P2): a condição de saldo está no filtro do mesmo comando que decrementa. Sem débito parcial."""
     t = now()
     cands = await db.credit_grants.find({"office_id": office_id, "quantidade": {"$gte": n}, **_vigente(t)}, {"_id": 0, "grant_id": 1}).sort(
-        [("prioridade", 1), ("at", 1)]).to_list(50)
+        [("prioridade", 1), ("expira_em", 1), ("at", 1)]).to_list(50)  # gasta primeiro o que vence antes
     for c in cands:  # a lista só ordena a tentativa; quem garante o saldo é o filtro abaixo
         r = await db.credit_grants.update_one({"grant_id": c["grant_id"], "quantidade": {"$gte": n}, **_vigente(t)}, {"$inc": {"quantidade": -n}})
         if r.modified_count:
@@ -259,8 +271,9 @@ async def pagar_pedido(db, order_id: str) -> Optional[dict]:
     for i, it in enumerate(o["itens"]):
         await lancar(db, oid, ciclo, it["tipo"], it["descricao"], it["valor"], f"{order_id}:{i}", order_id)
         if it["tipo"] == "plano":
-            await conceder(db, oid, "plano", it["creditos"], it["valor"] if it["periodicidade"] == "mensal" else round(it["valor"] / 12, 2),
-                           f"{order_id}:{i}:1", expira_em=t + timedelta(days=30), paid_at=t)
+            anual = it["periodicidade"] == "anual"
+            await conceder(db, oid, "plano", it["creditos"], round(it["valor"] / 12, 2) if anual else it["valor"],
+                           f"{order_id}:{i}:1", expira_em=t + (VENCE_ANUAL if anual else VENCE_MENSAL), paid_at=t, encerra_anterior=not anual)
         elif it["tipo"] == "pacote":
             await conceder(db, oid, "pacote", it["creditos"], it["valor"], f"{order_id}:{i}", bonus=int(it.get("bonus") or 0), paid_at=t)
     if primeira:
@@ -278,7 +291,7 @@ async def pagar_pedido(db, order_id: str) -> Optional[dict]:
 
 
 async def renovar_anuais(db) -> int:
-    """Plano anual: a cada 30 dias concede o crédito do novo ciclo e encerra o anterior (sem acúmulo)."""
+    """Plano anual: a cada 30 dias concede o crédito do novo ciclo; o de cada mês vence em 2 ciclos."""
     t, n = now(), 0
     async for s in db.subscriptions.find({"status": "ativa", "periodicidade": "anual", "pago_ate": {"$gt": t}}, {"_id": 0}):
         k = int((t - _aware(s["ciclo_inicio"])).days // 30) + 1
@@ -287,7 +300,7 @@ async def renovar_anuais(db) -> int:
         r = await db.subscriptions.update_one({"office_id": s["office_id"], "ciclo_n": s.get("ciclo_n")}, {"$set": {"ciclo_n": k}})
         if r.modified_count:
             p = PLANOS[s["plano"]]
-            await conceder(db, s["office_id"], "plano", creditos_ciclo(s["plano"], "anual"), round(p["anual"] / 12, 2), f"{s['order_id']}:0:{k}", expira_em=t + timedelta(days=30), paid_at=t)
+            await conceder(db, s["office_id"], "plano", creditos_ciclo(s["plano"], "anual"), round(p["anual"] / 12, 2), f"{s['order_id']}:0:{k}", expira_em=t + VENCE_ANUAL, paid_at=t, encerra_anterior=False)
             if (s.get("ia") or {}).get("ativa"):
                 await db.subscriptions.update_one({"office_id": s["office_id"]}, {"$set": {"ia.restante": IA_FRANQUIA, "ia.ciclo": ciclo_de(t)}})
             n += 1

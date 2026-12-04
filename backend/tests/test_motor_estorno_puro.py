@@ -182,7 +182,9 @@ def test_transicoes_e_recusa_com_motivo():
 
 
 def test_ar_anual_em_credito():
-    assert cob.creditos_ciclo("pro", "anual") == 115 and cob.creditos_ciclo("escritorio", "anual") == 58 and cob.creditos_ciclo("pro", "mensal") == 100
+    # crédito dos planos +1/3 (dez/2026): 67, 134, 267; anual +15% arredondado para cima
+    assert cob.creditos_ciclo("pro", "anual") == 155 and cob.creditos_ciclo("escritorio", "anual") == 78 and cob.creditos_ciclo("pro", "mensal") == 134
     e = cob.exibicao_plano("pro", "anual")
-    assert e["casos_completos"] == 11 and e["credito_adicional_texto"] == "mais crédito equivalente a 50 por cento de um caso"
-    assert cob.exibicao_plano("multi", "anual")["casos_completos"] == 23
+    assert e["casos_completos"] == 15 and e["credito_adicional"] == 5
+    assert cob.exibicao_plano("multi", "anual")["casos_completos"] == 30
+    assert cob.VENCE_MENSAL.days == 30 and cob.VENCE_ANUAL.days == 60

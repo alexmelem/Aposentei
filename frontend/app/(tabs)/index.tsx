@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View, RefreshControl, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
+import { PrazoRecurso } from "@/src/components/prazos/PrazoRecurso";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { Vitrine } from "@/src/components/home/Vitrine";
 import { Logo } from "@/src/components/Logo";
@@ -69,6 +70,7 @@ export default function Home() {
         <View style={styles.headBlock}>
           <Text style={[styles.h1, wide && { fontSize: 44, lineHeight: 52 }]} testID="home-question">O que você quer resolver hoje?</Text>
           <Text style={styles.lead}>{user?.name ? `Olá, ${user.name.split(" ")[0]}. ` : ""}Escolha por onde começar.</Text>
+          {user ? <PrazoRecurso testID="home-prazo" /> : null}
           {!user ? <Text testID="home-entrar" onPress={() => router.push("/(auth)/acesso" as any)} style={[styles.lead, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline", minHeight: 44 }]} accessibilityRole="link">Já tem conta? Entrar</Text> : null}
         </View>
 
