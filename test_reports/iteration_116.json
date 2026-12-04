@@ -1,0 +1,49 @@
+{
+  "summary": "Iteration 116 covered the PIN login, email-only access by code, the 30% cancellation fee, the atomic estorno, the checked contribution time and the connected-service balloons, on backend and frontend (390x844). Backend: 14/14 new tests in test_iteration116_pin_multa_tempo.py pass. The 22 tests in test_motor_estorno_puro pass after one outdated assertion was fixed (GATILHOS is now 5). Run serially, iter115 has 20 passing and 1 skipped. Frontend had one critical bug, which I fixed: PIN login sent the user back to /acesso even though the backend returned 200. After the fix it was retested and works. All the other requested frontend flows work.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_tempo_conferido (GET /api/conferencia/tempo)", "issue": "The 'Aposentadoria especial (25 anos)' row compares the TOTAL common contribution time with 25 years. A user with 25 or more common years will see 'atinge' even without any special time proven by PPP. It also uses the 35-year minimum when user.sexo is missing, which is wrong for women without a registered sex."},
+      {"endpoint": "DRIVE_SUBPASTAS", "issue": "The subfolder '06 Pagamentos e estornos' is created for every client, but nothing is ever saved to it (DRIVE_SUBPASTAS[5] is never used). For example, the estorno receipt PDF does not go to Drive. Checked by reading the code only, because Drive is not connected in the preview."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/(auth)/pin.tsx entrar()", "issue": "FIXED BY T1: it called saveToken and then router.replace('/') without updating AuthContext, so the root guard sent the user back to /acesso after a successful PIN login (backend 200). Changed it to useAuth().signIn(r.session_token, r.user), the same pattern as codigo.tsx and login.tsx. Retested: teste@inssfacil.com + 0482 now lands on Home ('Olá, Maria').", "testID": "pin-acao", "priority": "CRITICAL (fixed)"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "OfertasPagas (servico-conectados / conference-conectados)", "issues": ["The infinite pulse animation (withRepeat -1, scale 1.04) on every CTA ignores the Reduce Motion setting. Respect AccessibilityInfo.isReduceMotionEnabled / ReduceMotion.System.", "'Acompanhar meu caso · R$ 19,90' is a monthly price but does not show '/mês'."]},
+      {"screen": "/pin-config", "issues": ["The placeholders inherit letterSpacing 10 and read 'R e p i t a  o  P I N'.", "Before GET /auth/pin returns, the text briefly says 'Crie um PIN' even when the user already has one.", "After 'Remover PIN' there is no way to cancel except leaving the screen.", "There is no KeyboardAvoidingView."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration116_pin_multa_tempo.py", "/app/backend/tests/ui_setup_iter116.py", "/app/test_reports/pytest/pytest_iter116.xml"],
+  "action_items": [
+    "Keep the pin.tsx fix that uses signIn instead of saveToken plus router.replace.",
+    "MEDIUM: in _tempo_conferido, do not mark the special-retirement row as 'atinge' based on common time. Use the proven special time, or show it as 'depende do PPP'. Also handle a missing sexo instead of defaulting to the male rule.",
+    "LOW: respect Reduce Motion for the pulsing balloons. Add '/mês' to prices of monthly services in OfertasPagas.",
+    "LOW: save the estorno receipt (and payment receipts) to Drive subfolder '06 Pagamentos e estornos', or stop creating that folder.",
+    "LOW: polish /pin-config (placeholder letterSpacing, loading state, cancel for remover, KeyboardAvoidingView).",
+    "TEST HYGIENE: test_iteration115::test_pagina_e_usar_idempotente consumes a real credit from the test owner, and its cleanup deletes the consumo record. I added a skip when saldo < 1. The iter115 TestEstorno classes share state between classes, so they fail under xdist (-n auto) and pass serially (-n 0)."
+  ],
+  "critical_code_review_comments": [
+    "pin_entrar: the response for a wrong PIN, unknown email, account without PIN and blocked account is the same, and bcrypt runs against a dummy hash, so there is no account enumeration. Correct.",
+    "The unique sparse index estornos.ativo_key exists (ativo_key_1). Recusado unsets ativo_key, so a new request after a refusal is still possible. Verified 4 concurrent POSTs give exactly 1 estorno.",
+    "cobranca.estornar: the fee is rounded down with ROUND_FLOOR, which favours the customer. Inside 7 days: no fee and a full refund. A repeat call returns 'repetido' with the same value. Verified with a test office.",
+    "_est_criar: an isento (admin) order now refunds 0. This is intentional, but it changed the iter115 expectation (test updated)."
+  ],
+  "updated_files": [
+    "/app/frontend/app/(auth)/pin.tsx (useAuth().signIn instead of saveToken + router.replace)",
+    "/app/backend/tests/test_iteration116_pin_multa_tempo.py (new)",
+    "/app/backend/tests/ui_setup_iter116.py (new)",
+    "/app/backend/tests/test_motor_estorno_puro.py (GATILHOS 4 -> 5)",
+    "/app/backend/tests/test_iteration115_estorno_motor_transf.py (isento expects 0; skip usar when saldo < 1)"
+  ],
+  "success_rate": {"backend": "100% (14/14 new; regressions green serially)", "frontend": "100% after the pin.tsx fix (1 critical bug found and fixed)"},
+  "seed_data_creation": "TEST_ users, TEST_ orders, motor and conference documents, and a transfer were created, then deleted by id or user_id. An admin isento relatorio-caso order sp_88000a0690df was created by the Pix tap in the UI and deleted by id. DATA NOTE: the test owner office of_a9afc3c07a08 had 1 credit consumed by the iter115 pytest (its cleanup deletes the consumo), so I restored quantidade 0 -> 1 on gr_bv_of_a9afc3c07a08. That credit was then spent on purpose by the UI 'saldo atualiza após usar' check. The owner balance is now 0. /admin/estornos still shows an older pre-existing admin estorno ('Equipe INSS Fácil · Relatório do meu caso', R$ 97) that this run did not create.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "The owner test_owner_desat@exemplo.com now has saldo 0 (leitura-cnis was consumed within the last 24h at about 01:29 UTC on 2026-12-04). New users get the PrivateAppAck modal; call POST /api/me/private-ack before UI testing. Admin: after admin-login, choose 'Usuário' on /choose-profile to use the client screens; balloons appear only when pg.liberado (tap Pix, which is isento). /conferencia needs a conferences document with conf_id and result.itens (array) or the page will not render the block. teste@inssfacil.com PIN 0482 still works (pin_falhas reset after the successful login).",
+  "rca_of_issue": "PIN login loop: pin.tsx stored the token but never set user in AuthContext (src/utils/auth.tsx). The root layout guard saw user=null and redirected to /(auth)/acesso. Fixed by calling signIn(token, user)."
+}

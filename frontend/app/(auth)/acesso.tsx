@@ -9,7 +9,7 @@ import { AcessoErro } from "@/src/components/acesso/AcessoErro";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { acessoPost, dispositivo, Estado } from "@/src/utils/acesso";
 
-/** Tela 1 do acesso sem senha: um campo (e-mail ou WhatsApp). A resposta é a mesma para quem tem e quem não tem conta. */
+/** Tela 1 do acesso sem senha: um campo (e-mail). A resposta é a mesma para quem tem e quem não tem conta. */
 export default function Acesso() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -44,17 +44,20 @@ export default function Acesso() {
         ) : (<>
           <View style={{ gap: spacing.sm }}>
             <Text style={s.h1} accessibilityRole="header">Entrar ou criar conta</Text>
-            <Text style={s.lead}>Digite seu e-mail ou WhatsApp. Enviamos um código de 6 dígitos, sem senha.</Text>
+            <Text style={s.lead}>Digite seu e-mail. Enviamos um código de 6 dígitos, sem senha. Se já criou um PIN, entre com ele.</Text>
           </View>
           <View style={{ gap: spacing.xs }}>
-            <Text style={s.label} nativeID="acesso-contato-label">E-mail ou WhatsApp</Text>
-            <TextInput testID="acesso-contato" value={contato} onChangeText={setContato} placeholder="nome@dominio.com ou celular com DDD"
+            <Text style={s.label} nativeID="acesso-contato-label">E-mail</Text>
+            <TextInput testID="acesso-contato" value={contato} onChangeText={setContato} placeholder="nome@dominio.com"
               placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} autoComplete="email" textContentType="username" inputMode="email"
               accessibilityLabelledBy="acesso-contato-label" returnKeyType="send" onSubmitEditing={enviar} style={s.input} />
           </View>
           <Pressable testID="acesso-enviar" onPress={enviar} disabled={busy || !contato.trim()} accessibilityRole="button" accessibilityState={{ disabled: busy || !contato.trim(), busy }}
             style={({ pressed }) => [s.btn, (busy || !contato.trim()) && { opacity: 0.5 }, pressed && { opacity: 0.85 }]}>
             <Text style={s.btnT}>{busy ? "Enviando..." : "Receber código"}</Text>
+          </Pressable>
+          <Pressable testID="acesso-pin" onPress={() => router.push("/(auth)/pin" as any)} accessibilityRole="button" style={s.ghost}>
+            <Text style={s.ghostT}>Entrar com PIN</Text>
           </Pressable>
           <Text style={s.small}>Ao continuar, você aceita:</Text>
           <PrivacyLink />

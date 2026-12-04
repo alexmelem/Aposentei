@@ -29,6 +29,7 @@ export default function Home() {
   const [retire, setRetire] = useState<{ date: string; rule?: string; future: boolean; today: string; prebooked?: boolean } | null>(null);
 
   const load = useCallback(async () => {
+    if (!user) return;  // visitante: a tela inicial não chama dados da conta
     setRefreshing(true);
     try {
       api<any>("/retirement").then(setRetire).catch(() => {});
@@ -41,7 +42,7 @@ export default function Home() {
       api<any>("/case").then(setCaseInfo).catch(() => {});
       setTriage(t); setDocsCount(d?.length || 0); setCheck(g);
     } finally { setRefreshing(false); }
-  }, []);
+  }, [user]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
@@ -50,7 +51,7 @@ export default function Home() {
     ? { title: "Andamento do meu pedido", sub: caseInfo.status_label, to: "/notifications" }
     : triage
       ? { title: "Meu pedido", sub: nextTodo ? `Próximo passo: ${nextTodo.title}` : check?.ready ? "Tudo entregue" : "Veja o que falta", to: "/checklist" }
-      : { title: "Entender o meu caso", sub: "Responda algumas perguntas simples", to: "/analysis" };
+      : { title: "Entender o meu caso", sub: "Grátis. Responda algumas perguntas simples", to: user ? "/analysis" : "/(onboarding)/quiz" };
 
   return (
     <View style={styles.root} testID="home-screen">
@@ -68,6 +69,7 @@ export default function Home() {
         <View style={styles.headBlock}>
           <Text style={[styles.h1, wide && { fontSize: 44, lineHeight: 52 }]} testID="home-question">O que você quer resolver hoje?</Text>
           <Text style={styles.lead}>{user?.name ? `Olá, ${user.name.split(" ")[0]}. ` : ""}Escolha por onde começar.</Text>
+          {!user ? <Text testID="home-entrar" onPress={() => router.push("/(auth)/acesso" as any)} style={[styles.lead, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline", minHeight: 44 }]} accessibilityRole="link">Já tem conta? Entrar</Text> : null}
         </View>
 
         <Pressable testID="home-continue" accessibilityRole="button" accessibilityLabel={`${cont.title}. ${cont.sub}. Continuar`}
@@ -85,8 +87,7 @@ export default function Home() {
         <View testID="home-shortcuts">
           <Text style={styles.h2}>Atalhos</Text>
           <ListRow testID="path-documentos" title="Enviar documentos" sub={docsCount ? `${docsCount} enviado(s)` : "CNIS, PPP, laudos e carta do INSS"} onPress={() => router.push("/(tabs)/documentos" as any)} />
-          <ListRow testID="path-falar" title="Falar com o atendente" sub="Toque e conte o que está acontecendo" onPress={() => router.push("/voice")} />
-          <ListRow testID="go-support" title="Falar com o suporte" sub="Tire suas dúvidas por mensagem" onPress={() => router.push("/support")} />
+          <ListRow testID="go-support" title="Falar com o suporte" sub="Tire suas dúvidas por mensagem" onPress={() => router.push((user ? "/support" : "/(auth)/ajuda") as any)} />
           {more ? (<>
             {retire?.future ? <ListRow testID="home-countdown" title="Falta para a sua aposentadoria" sub={countdown(retire.today, retire.date)} onPress={() => router.push("/cnis")} /> : null}
             {triage && check && check.pending > 0 && !caseInfo ? <ListRow testID="home-pending" title={check.pending === 1 ? "Falta 1 coisa para o seu pedido" : `Faltam ${check.pending} coisas para o seu pedido`} sub={nextTodo?.title} onPress={() => router.push("/checklist")} /> : null}

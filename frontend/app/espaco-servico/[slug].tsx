@@ -1,0 +1,87 @@
+import { useCallback, useRef, useState } from "react";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { ScreenHeader } from "@/src/components/ScreenHeader";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { api } from "@/src/utils/api";
+
+const FERRAMENTA: Record<string, string> = { "leitura-cnis": "/office-tools", "leitura-cnis-ppp": "/office-tools", "correcao-vinculos": "/office-tools", "simulacao-aposentadoria": "/office-tools" };
+type Ex = { kind: string; label: string; formato: string; obrigatorio: boolean };
+
+/** Escritório, contábil e empresa: o serviço consome crédito; consumido, mostra o documento exigido e abre a ferramenta. */
+export default function EspacoServico() {
+  const router = useRouter();
+  const { slug = "" } = useLocalSearchParams<{ slug: string }>();
+  const [pg, setPg] = useState<any>(null);
+  const [feito, setFeito] = useState<Ex[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const key = useRef(`${slug}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  const [outro, setOutro] = useState(false);
+  const load = useCallback(() => { api<any>(`/espaco/servico/${slug}/pagina`).then(setPg).catch(() => setPg(false)); }, [slug]);
+  useFocusEffect(load);
+  // já consumido nas últimas 24 h: mostra o serviço liberado e só cobra de novo se o usuário pedir "usar para outro caso"
+  const recente = pg?.consumido?.at && Date.now() - new Date(pg.consumido.at).getTime() < 24 * 3600 * 1000;
+
+  const usar = async () => {
+    setBusy(true); setErr(null);
+    try { const r = await api<any>(`/espaco/servico/${slug}/usar`, { method: "POST", body: JSON.stringify({ key: key.current }) }); setFeito(r.exigencias); setOutro(false); key.current = `${slug}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`; load(); }
+    catch (e: any) {
+      const m = String(e?.message || "");
+      setErr(m === "saldo_insuficiente" ? "Saldo de crédito insuficiente. Escolha um plano ou um pacote de créditos." : m.includes("TR-") ? (JSON.parse(m).texto || "Serviço indisponível neste espaço.") : m === "apoio_sem_conteudo" ? "O papel de apoio não usa serviços." : "Não foi possível usar o serviço agora.");
+    } finally { setBusy(false); }
+  };
+  const ex: Ex[] = feito || pg?.exigencias || [];
+  return (
+    <View style={s.root}>
+      <ScreenHeader title={feito ? "Serviço liberado" : "Usar serviço"} />
+      <ScrollView contentContainerStyle={s.scroll}>
+        {pg === null ? <ActivityIndicator color={colors.brandPrimary} /> : pg === false ? <Text style={s.lead}>Serviço indisponível neste espaço.</Text> : (<>
+          <View style={s.card} testID="espaco-servico-resumo">
+            <Text style={s.h1}>{pg.nome}</Text>
+            <Text style={s.lead} testID="espaco-servico-custo">{pg.isento ? "Conta interna: sem consumo de crédito." : `${pg.creditos} crédito(s) por uso · saldo ${pg.saldo}`}</Text>
+          </View>
+          {!pg.trava?.pode ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-trava">{pg.trava?.texto}</Text> : (feito || (recente && !outro)) ? (<>
+            <View style={s.ok}><MaterialCommunityIcons name="check-circle" size={22} color={colors.success} /><Text style={s.okT} testID="espaco-servico-ok">{pg.isento ? "Liberado sem custo." : feito ? "Crédito consumido." : "Já liberado nas últimas 24 horas."}</Text></View>
+            {!feito ? <Pressable testID="espaco-servico-outro" onPress={() => setOutro(true)} style={s.link}><Text style={s.linkT}>Usar para outro caso (novo crédito)</Text></Pressable> : null}
+          </>) : (
+            <Pressable testID="espaco-servico-usar" disabled={busy} onPress={usar} style={[s.btn, busy && { opacity: 0.6 }]} accessibilityRole="button">
+              <Text style={s.btnT}>{pg.isento ? "Usar sem custo" : `Usar ${pg.creditos} crédito(s)`}</Text>
+            </Pressable>
+          )}
+          {err ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-erro">{err}</Text> : null}
+          {err?.startsWith("Saldo") ? <Pressable testID="espaco-servico-planos" onPress={() => router.push("/planos" as any)} style={s.link}><Text style={s.linkT}>Ver planos e créditos</Text></Pressable> : null}
+          {ex.length ? (<>
+            <Text style={s.h2}>Documentos que este serviço pede</Text>
+            {ex.map((d) => (
+              <View key={d.kind} style={s.doc} testID={`espaco-exig-${d.kind}`}>
+                <MaterialCommunityIcons name="file-document-outline" size={24} color={colors.brandPrimary} />
+                <View style={{ flex: 1 }}><Text style={s.t}>{d.label}{d.obrigatorio ? "" : " (se houver)"}</Text><Text style={s.small}>{d.formato}</Text></View>
+              </View>
+            ))}
+          </>) : null}
+          {feito || (recente && !outro) ? <Pressable testID="espaco-servico-abrir" onPress={() => router.push((FERRAMENTA[slug] || (pg.papel ? "/office-empresa" : "/escritorio")) as any)} style={s.btn}><Text style={s.btnT}>Abrir o serviço e enviar os documentos</Text></Pressable> : null}
+        </>)}
+      </ScrollView>
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.surface },
+  scroll: { padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: 720, alignSelf: "center" },
+  card: { padding: spacing.lg, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border, gap: spacing.xs },
+  h1: { fontSize: 24, lineHeight: 30, fontWeight: "800", color: colors.onSurface },
+  h2: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  lead: { fontSize: fontSize.base, lineHeight: 24, color: colors.muted },
+  small: { fontSize: fontSize.sm, color: colors.muted },
+  t: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
+  ok: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
+  okT: { fontSize: fontSize.base, fontWeight: "700", color: colors.success },
+  doc: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 64, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
+  btn: { minHeight: 56, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
+  btnT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onBrandPrimary },
+  link: { minHeight: 48, alignItems: "center", justifyContent: "center" },
+  linkT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary, textDecorationLine: "underline" },
+});

@@ -78,7 +78,7 @@ export default function Codigo() {
             <Text style={s.btnT}>{busy ? "Conferindo..." : "Entrar"}</Text>
           </Pressable>
           <Pressable testID="codigo-reenviar" onPress={reenviar} disabled={busy} accessibilityRole="button" style={s.link}><Text style={s.linkT}>Receber um novo código</Text></Pressable>
-          <Pressable testID="codigo-trocar" onPress={trocar} accessibilityRole="button" style={s.link}><Text style={s.linkT}>Trocar o e-mail ou WhatsApp</Text></Pressable>
+          <Pressable testID="codigo-trocar" onPress={trocar} accessibilityRole="button" style={s.link}><Text style={s.linkT}>Trocar o e-mail</Text></Pressable>
         </>)}
       </ScrollView>
     </KeyboardAvoidingView>

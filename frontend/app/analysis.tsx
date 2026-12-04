@@ -7,6 +7,7 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { OfertasPagas } from "@/src/components/home/OfertasPagas";
+import { TempoConferido } from "@/src/components/conferencia/TempoConferido";
 import { ListenButton } from "@/src/components/ListenButton";
 import { planName } from "@/src/utils/config";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -60,6 +61,7 @@ export default function Analysis() {
 
             <PrimaryButton testID="analysis-guia-meuinss" title="Como dar entrada no Meu INSS" variant="outline" onPress={() => router.push("/govbr")}
               icon={<MaterialCommunityIcons name="map-marker-path" size={26} color={colors.brandPrimary} />} />
+            <TempoConferido testID="analysis-tempo" />
             <OfertasPagas slugs={last.positive ? ["simulacao-beneficio", "relatorio-caso", "pagamento-nao-recebido"] : ["simulacao-beneficio", "relatorio-caso", "recurso-negativa"]} testID="analysis-ofertas" />
 
             {adh ? (

@@ -7,7 +7,7 @@ Fatura: linhas só de inserção (plano, taxa, pacote, estorno); o estorno entra
 import asyncio
 import hashlib
 from datetime import datetime, timedelta, timezone
-from decimal import ROUND_CEILING, Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Optional
 
 from pymongo import ASCENDING, ReturnDocument
@@ -24,6 +24,28 @@ IA_FRANQUIA = 150
 CREDITO_AVULSO = 12.0
 BOAS_VINDAS = 10
 DESISTENCIA_DIAS = 7
+MULTA_CANCELAMENTO = 30  # por cento do residual do plano ou dos créditos, no cancelamento após 7 dias
+ANUAL_ACRESCIMO = Decimal("0.15")  # AR-01: o benefício anual é crédito, nunca fração de caso
+
+
+def creditos_ciclo(plano: str, periodicidade: str) -> int:
+    """AR-02: no anual, 15 a mais por 100 de crédito, arredondado para cima na menor unidade de crédito."""
+    c = PLANOS[plano]["creditos"]
+    return int((Decimal(c) * (1 + ANUAL_ACRESCIMO)).to_integral_value(rounding=ROUND_CEILING)) if periodicidade == "anual" else c
+
+
+def exibicao_plano(plano: str, periodicidade: str) -> dict:
+    """AR-05: casos completos primeiro e o excedente como crédito adicional; fração de caso nunca aparece."""
+    p = PLANOS[plano]
+    por_caso = p["creditos"] // p["casos"]
+    cr = creditos_ciclo(plano, periodicidade)
+    casos, extra = divmod(cr, por_caso)
+    exato = (Decimal(p["creditos"]) * (1 + ANUAL_ACRESCIMO) if periodicidade == "anual" else Decimal(p["creditos"])) % por_caso  # fração exata do caso (Tabela 28)
+    pct = int(exato * 100 / por_caso)
+    return {"casos_completos": casos, "credito_adicional": extra, "credito_adicional_texto": f"mais crédito equivalente a {pct} por cento de um caso" if extra else None,
+            "creditos": cr, "mensal": p["mensal"], "anual": p["anual"], "parcela_anual": round(p["anual"] / 12, 2)}
+
+
 PACOTES = {20: 238.0, 55: 540.0, 115: 1000.0, 240: 1900.0}  # Prompt 6 regravado
 import catalogo as _cat  # noqa: E402
 CATALOGO = _cat.carregar()
@@ -209,8 +231,8 @@ def montar_itens(plano: Optional[str], periodicidade: str, marca_propria: bool, 
     itens = []
     if plano:
         p = PLANOS[plano]
-        itens.append({"tipo": "plano", "codigo": plano, "descricao": f"{p['nome']} ({periodicidade}) — {p['creditos']} créditos por ciclo",
-                      "valor": p[periodicidade], "creditos": p["creditos"], "periodicidade": periodicidade})
+        itens.append({"tipo": "plano", "codigo": plano, "descricao": f"{p['nome']} ({periodicidade}) — {creditos_ciclo(plano, periodicidade)} créditos por ciclo",
+                      "valor": p[periodicidade], "creditos": creditos_ciclo(plano, periodicidade), "periodicidade": periodicidade})
     if marca_propria:
         itens.append({"tipo": "taxa", "codigo": "marca_propria", "descricao": TAXAS["marca_propria"][0], "valor": TAXAS["marca_propria"][1]})
     if ia:
@@ -265,7 +287,7 @@ async def renovar_anuais(db) -> int:
         r = await db.subscriptions.update_one({"office_id": s["office_id"], "ciclo_n": s.get("ciclo_n")}, {"$set": {"ciclo_n": k}})
         if r.modified_count:
             p = PLANOS[s["plano"]]
-            await conceder(db, s["office_id"], "plano", p["creditos"], round(p["anual"] / 12, 2), f"{s['order_id']}:0:{k}", expira_em=t + timedelta(days=30), paid_at=t)
+            await conceder(db, s["office_id"], "plano", creditos_ciclo(s["plano"], "anual"), round(p["anual"] / 12, 2), f"{s['order_id']}:0:{k}", expira_em=t + timedelta(days=30), paid_at=t)
             if (s.get("ia") or {}).get("ativa"):
                 await db.subscriptions.update_one({"office_id": s["office_id"]}, {"$set": {"ia.restante": IA_FRANQUIA, "ia.ciclo": ciclo_de(t)}})
             n += 1
@@ -299,11 +321,15 @@ async def estornar(db, office_id: str, motivo: str, grant_id: Optional[str] = No
         return {"tipo": "valor", "valor": -prev["valor"], "linha": prev, "repetido": True}
     denom, rest = g["concedido"] + g["bonus"], g["quantidade"]  # bônus entra no denominador
     pago = Decimal(str(g["valor_pago"]))
-    integral = rest == denom and (t - _aware(g["paid_at"])) <= timedelta(days=DESISTENCIA_DIAS)
-    valor = float(pago) if integral else centavos_cliente(pago * rest / denom)  # sem desconto da taxa do meio de pagamento
-    line = await lancar(db, office_id, ciclo, "estorno", f"Estorno {'integral' if integral else 'proporcional'}: {rest} de {denom} crédito(s) não usados", -valor, key, grant_id)
+    no_prazo = (t - _aware(g["paid_at"])) <= timedelta(days=DESISTENCIA_DIAS)
+    integral = rest == denom and no_prazo
+    residual = pago if integral else Decimal(str(centavos_cliente(pago * rest / denom)))  # sem desconto da taxa do meio de pagamento
+    multa = Decimal(0) if no_prazo else (residual * MULTA_CANCELAMENTO / 100).quantize(Decimal("0.01"), rounding=ROUND_FLOOR)  # após 7 dias: 30% do residual
+    valor = float(residual - multa)
+    desc = f"Estorno {'integral' if integral else 'proporcional'}: {rest} de {denom} crédito(s) não usados" + (f" (multa de 30% do residual: R$ {multa:.2f})".replace(".", ",") if multa else "")
+    line = await lancar(db, office_id, ciclo, "estorno", desc, -valor, key, grant_id)
     await db.credit_grants.update_one({"grant_id": grant_id}, {"$set": {"quantidade": 0, "ativo": False, "estornado": True, "estorno_valor": -line["valor"], "estornado_em": t}})
-    return {"tipo": "valor", "valor": -line["valor"], "integral": integral, "restante": rest, "concedido": denom, "linha": line, "repetido": False}
+    return {"tipo": "valor", "valor": -line["valor"], "multa": float(multa), "residual": float(residual), "integral": integral, "restante": rest, "concedido": denom, "linha": line, "repetido": False}
 
 
 async def fatura(db, office_id: str, ciclo: Optional[str] = None) -> dict:

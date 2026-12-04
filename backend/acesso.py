@@ -45,9 +45,7 @@ def normalizar(contato: str):
     d = re.sub(r"\D", "", c)
     if d.startswith("55") and len(d) in (12, 13):
         d = d[2:]
-    if len(d) in (10, 11) and d[0] != "0":
-        return ("whatsapp", "55" + d)
-    return None
+    return None  # só e-mail: SMS e WhatsApp foram retirados (entrar também com PIN)
 
 
 def mascarar(tipo: str, valor: str) -> str:

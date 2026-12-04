@@ -4,7 +4,9 @@ import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, Te
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as ImagePicker from "expo-image-picker";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useAuth } from "@/src/utils/auth";
 import { useConfig } from "@/src/utils/config";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
@@ -50,6 +52,9 @@ const CADUNICO_STEPS = [
 export default function Quiz() {
   const insets = useSafeAreaInsets();
   const [quizId, setQuizId] = useState<string | null>(null);
+  const [chave, setChave] = useState<string | null>(null);  // análise sem cadastro: chave do visitante
+  const { user } = useAuth();
+  const qp = useLocalSearchParams<{ resgatar?: string }>();
   const [step, setStep] = useState<Step | null>(null);
   const [count, setCount] = useState(0);
   const [busy, setBusy] = useState<string | null>("Preparando as perguntas...");
@@ -80,9 +85,26 @@ export default function Quiz() {
     setError(null); setBusy("Preparando as perguntas...");
     try {
       const r = await api<{ quiz_id: string; step: Step; count: number }>("/ai/quiz/start", { method: "POST", body: JSON.stringify(dados || {}) });
-      setQuizId(r.quiz_id); setStep(r.step); setCount(r.count);
+      setQuizId(r.quiz_id); setStep(r.step); setCount(r.count); setChave((r as any).chave || null);
     } catch { setError("Não foi possível começar. Tente de novo."); } finally { setBusy(null); }
   }, []);
+  // depois do cadastro: a análise feita como visitante passa para a conta e mostra o resultado
+  useEffect(() => {
+    if (!user || !qp.resgatar) return;
+    AsyncStorage.getItem("quiz_pendente").then(async (raw) => {
+      if (!raw) return;
+      const p = JSON.parse(raw);
+      setPerfil(null); setBusy("Abrindo o seu resultado...");
+      try { const r = await api<any>(`/ai/quiz/${p.quiz_id}/resgatar`, { method: "POST", body: JSON.stringify({ answer: "resgatar", chave: p.chave }) }); setQuizId(r.quiz_id); setStep(r.step); setCount(r.count); setChave(null); }
+      catch { setError("Não encontramos a análise. Faça de novo, leva poucos minutos."); }
+      finally { setBusy(null); AsyncStorage.removeItem("quiz_pendente"); }
+    });
+  }, [user, qp.resgatar]);
+  const entrarParaVer = async () => {
+    await AsyncStorage.setItem("quiz_pendente", JSON.stringify({ quiz_id: quizId, chave }));
+    await AsyncStorage.setItem("apos_login", "/(onboarding)/quiz?resgatar=1");
+    router.push("/(auth)/acesso" as any);
+  };
   const nascOk = /^\d{2}\/\d{2}\/\d{4}$/.test(perfil?.nascimento || "");
   const comecar = () => { const d = perfil; setPerfil(null); start({ ...d, nascimento: nascOk ? d?.nascimento : null }); };
 
@@ -90,12 +112,13 @@ export default function Quiz() {
     if (!quizId) return;
     setError(null); setBusy("Pensando na próxima pergunta...");
     try {
-      const r = await api<{ step: Step; count: number }>(`/ai/quiz/${quizId}/answer`, { method: "POST", body: JSON.stringify({ answer: a, doc_id: docId }) });
+      const r = await api<{ step: Step; count: number }>(`/ai/quiz/${quizId}/answer`, { method: "POST", body: JSON.stringify({ answer: a, doc_id: docId, chave }) });
       setStep(r.step); setCount(r.count);
     } catch { setError("Não foi possível continuar. Tente de novo."); } finally { setBusy(null); }
   };
 
   const sendPhoto = async (fromCamera: boolean) => {
+    if (!user) { setError("Para enviar a foto do documento, entre ou crie sua conta grátis. Você também pode tocar em “Não tenho esse documento agora” e seguir."); return; }
     if (fromCamera) {
       let perm = await ImagePicker.getCameraPermissionsAsync();
       if (!perm.granted && perm.canAskAgain) perm = await ImagePicker.requestCameraPermissionsAsync();
@@ -254,6 +277,13 @@ export default function Quiz() {
                 <PrimaryButton testID="quiz-open-settings" title="Abrir configurações" variant="outline" onPress={() => Linking.openSettings()} />
               </View>
             ) : null}
+          </View>
+        ) : (step as any)?.tipo === "resultado_bloqueado" ? (
+          <View style={{ gap: spacing.md }} testID="quiz-bloqueado">
+            <MaterialCommunityIcons name="lock-open-variant-outline" size={48} color={colors.brandPrimary} />
+            <Text style={{ fontSize: 24, fontWeight: "800", color: colors.onSurface }}>Sua análise está pronta</Text>
+            <Text style={{ fontSize: fontSize.base, lineHeight: 24, color: colors.muted }}>Entre ou crie sua conta grátis para ver o resultado. É rápido: só o e-mail e um código.</Text>
+            <PrimaryButton testID="quiz-ver-resultado" title="Ver meu resultado" onPress={entrarParaVer} />
           </View>
         ) : step?.tipo === "resultado" ? (
           <View style={{ gap: spacing.md }} testID="quiz-result">

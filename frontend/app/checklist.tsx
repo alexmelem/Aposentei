@@ -73,6 +73,10 @@ export default function ChecklistScreen() {
             ))}
           </>
         ) : null}
+        <Pressable testID="checklist-levar-advogado" onPress={() => router.push("/levar-advogado" as any)} style={styles.done} accessibilityRole="button">
+          <MaterialCommunityIcons name="scale-balance" size={30} color={colors.brandPrimary} />
+          <Text style={styles.doneT}>Levar meu caso a um advogado</Text>
+        </Pressable>
       </ScrollView>
     </View>
   );

@@ -10,6 +10,8 @@ import * as ImagePicker from "expo-image-picker";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { CnisPppGuide, type Req } from "@/src/components/CnisPppGuide";
+import { TempoConferido } from "@/src/components/conferencia/TempoConferido";
+import { CONECTADOS, OfertasPagas } from "@/src/components/home/OfertasPagas";
 
 const brl = (v: number) => `R$ ${Number(v || 0).toFixed(2).replace(".", ",")}`;
 type Task = { tipo: string; descricao: string; done?: boolean };
@@ -163,8 +165,13 @@ export default function Conferencia() {
                   {last.result.normas?.length ? <Text style={styles.small}>Base: {last.result.normas.join(" · ")}</Text> : null}
                 </View>
               ) : null}
+              <TempoConferido testID="conference-tempo" />
+              <OfertasPagas slugs={CONECTADOS.conferencia} titulo="Deixe sua conferência mais completa" testID="conference-conectados" />
               <PrimaryButton testID="conference-pdf" title="Baixar relatório em PDF" variant="secondary" onPress={pdf}
                 icon={<MaterialCommunityIcons name="file-pdf-box" size={24} color={colors.brandPrimary} />} />
+              {(last.result as any).motor_id ? <PrimaryButton testID="conference-motor-pdf" title="Conferência regra por regra (PDF)" variant="outline"
+                onPress={async () => { const t = await getToken(); Linking.openURL(`${API_URL}/api/conferencia/motor/${(last.result as any).motor_id}/pdf?token=${encodeURIComponent(t || "")}`); }}
+                icon={<MaterialCommunityIcons name="file-check-outline" size={24} color={colors.brandPrimary} />} /> : null}
               <Text style={styles.small}>Estimativas geradas por software com base na Lei 8.213/91 e na IN PRES/INSS 128/2022. Não são parecer jurídico e não substituem advogado.</Text>
             </View>
           ) : <PrimaryButton testID="conference-go-docs" title="Enviar CNIS ou PPP (foto ou PDF)" variant="secondary" onPress={() => router.push("/documents")} />}

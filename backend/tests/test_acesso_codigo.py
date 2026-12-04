@@ -55,16 +55,16 @@ def solicitar(contato, dev="dev-tac"):
 @pytest.fixture(scope="module", autouse=True)
 def _cleanup():
     yield
-    limpar(EXISTE, *[novo_email(t) for t in ("a", "b", "c", "d", "e", "f", "g")], "5591900000001", "5591900000002")
+    limpar(EXISTE, *[novo_email(t) for t in ("a", "b", "c", "d", "e", "f", "g")], novo_email("p1"), novo_email("p2"))
     DB.users.delete_many({"email": {"$regex": f"^tac.*{RUN}@example.com$"}})
     DB.acesso_pedidos.delete_many({"dev": {"$regex": "^dev-tac"}})
 
 
 def test_tac01_02_paridade_resposta_e_tempo():
-    # WhatsApp sem provedor: mesmo caminho para número com e sem conta
-    limpar("5591900000001", "5591900000002")
-    r1, t1 = solicitar("(91) 90000-0001", "dev-tac-p1")
-    r2, t2 = solicitar("(91) 90000-0002", "dev-tac-p2")
+    # mesmo caminho para e-mail com e sem conta
+    limpar(novo_email("p1"), novo_email("p2"))
+    r1, t1 = solicitar(EXISTE, "dev-tac-p1")
+    r2, t2 = solicitar(novo_email("p2"), "dev-tac-p2")
     assert r1.status_code == r2.status_code
     assert set(r1.json()) == set(r2.json()) and r1.json()["estado"] == r2.json()["estado"]
     assert sorted(k.lower() for k in r1.headers if k.lower() not in ("date", "content-length")) == sorted(k.lower() for k in r2.headers if k.lower() not in ("date", "content-length"))
@@ -72,7 +72,7 @@ def test_tac01_02_paridade_resposta_e_tempo():
 
 
 def test_tac03_registro_para_contato_sem_conta():
-    v = "5591900000002"
+    v = novo_email("p2")
     assert DB.acesso_pedidos.count_documents({"ck": ck(v)}) >= 1
     assert DB.acesso_log.count_documents({"ck": ck(v)}) >= 1
 
@@ -90,7 +90,7 @@ def test_tac04_05_cinco_erros_cancelam_e_sexta_recusa():
 
 
 def test_tac06_quarto_pedido_na_hora():
-    v = "5591900000001"; limpar(v)
+    v = novo_email("h"); limpar(v)
     for _ in range(3):
         DB.acesso_pedidos.insert_one({"ck": ck(v), "dev": "dev-tac-h", "ip": "x", "at": datetime.now(timezone.utc)})
     r, _ = solicitar(v, "dev-tac-h2")
@@ -142,9 +142,9 @@ def test_tac11_expressoes_proibidas_e_identificador_fora_da_api():
         assert not any(p in t.lower() for p in ac.PROIBIDAS) and "ERR-ACESSO" not in t
 
 
-def test_tac13_falha_do_provedor():
-    r, _ = solicitar("(91) 90000-0002", "dev-tac-f")
-    assert r.status_code in (409, 429) and r.json()["estado"] in ("falha_no_envio", "reenvio_bloqueado")
+def test_tac13_celular_nao_e_mais_aceito():
+    r, _ = solicitar("(91) 90000-0002", "dev-tac-f")  # SMS e WhatsApp retirados: só e-mail (ou PIN)
+    assert r.status_code == 400 and r.json() == {"estado": "contato_invalido"}
 
 
 def test_tac14_codigo_nunca_em_log():

@@ -119,5 +119,6 @@ def grupos(itens: dict, perfil: str) -> list:
 def faixas_planos(planos: dict, categoria: str = "escritorio") -> list:
     """Três faixas: categoria (sem preço nem número), opções (casos completos em destaque e preço mensal) e detalhe."""
     return [{"faixa": 1, "categoria": categoria, "titulo": "Planos para escritório"},
-            {"faixa": 2, "opcoes": [{"plano": k, "nome": p["nome"], "casos_completos": p["casos"], "mensal": p["mensal"]} for k, p in planos.items()]},
+            {"faixa": 2, "opcoes": [{"plano": k, "nome": p["nome"], "casos_completos": p["casos"], "mensal": p["mensal"],
+                                     "anual_exibicao": __import__("cobranca").exibicao_plano(k, "anual")} for k, p in planos.items()]},
             {"faixa": 3, "detalhe": [{"plano": k, "creditos": p["creditos"], "assentos": p["assentos"], "anual": p["anual"]} for k, p in planos.items()]}]

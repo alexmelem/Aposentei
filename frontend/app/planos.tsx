@@ -6,6 +6,8 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
+// parcelas que fecham o total: 11 iguais e a última com o ajuste de centavos
+const parcelas = (total: number) => { const c = Math.round(total * 100), p = Math.floor(c / 12), u = c - p * 11; return u === p ? `12x de ${brl(p / 100)}` : `11x de ${brl(p / 100)} e 1x de ${brl(u / 100)}`; };
 const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 const DESTAQUE = "pro";
 
@@ -26,7 +28,14 @@ export default function Planos() {
   const [semEscritorio, setSemEscritorio] = useState(false);
   const [pagar, setPagar] = useState<string | null>(null);
   const [anual, setAnual] = useState(true);
-  const casos = (n: number) => (anual ? Math.floor(n * 1.15) : n);  // anual: 15% a mais de casos completos por mês  // plano escolhido: próxima tela é a forma de pagamento
+  // AR-01 a AR-05: o benefício anual é 15% a mais de crédito, arredondado para cima; casos completos primeiro e o excedente como crédito adicional
+  const ar = (p: any) => {
+    const por = Math.max(1, Math.round(p.creditos / p.casos));
+    const cr = anual ? Math.ceil((p.creditos * 115) / 100) : p.creditos;
+    const extra = cr % por;
+    const exato = ((anual ? p.creditos * 115 : p.creditos * 100) % (por * 100)) / por;  // fração exata do caso (Tabela 28: 75, 50, 0)
+    return { n: Math.floor(cr / por), extra: extra ? `mais crédito equivalente a ${Math.floor(exato)} por cento de um caso` : null };
+  };
 
   useFocusEffect(useCallback(() => {
     (async () => {
@@ -72,7 +81,7 @@ export default function Planos() {
         {pagar && planos ? (
           <View style={{ gap: spacing.md }} testID="plans-pagamento">
             <Text style={styles.nome}>Como você quer pagar o plano {planos[pagar].nome.replace("Plano ", "")}?</Text>
-            <Text style={styles.lead} testID="plans-pagamento-valor">{anual ? `${brl(planos[pagar].anual)} por ano (equivale a ${brl(planos[pagar].mensal)} por mês, com ${casos(planos[pagar].casos)} casos completos por mês).` : `${brl(planos[pagar].mensal)} por mês, com ${planos[pagar].casos} casos completos.`} O plano começa quando o pagamento for confirmado.</Text>
+            <Text style={styles.lead} testID="plans-pagamento-valor">{anual ? `Total anual ${brl(planos[pagar].anual)}, em ${parcelas(planos[pagar].anual)} (com ${ar(planos[pagar]).n} casos completos por mês${ar(planos[pagar]).extra ? `, ${ar(planos[pagar]).extra}` : ""}).` : `${brl(planos[pagar].mensal)} por mês, com ${planos[pagar].casos} casos completos.`} O plano começa quando o pagamento for confirmado.</Text>
             {[["PIX", "Pix", "Confirmação em minutos"], ["BOLETO", "Boleto", "Compensa em até 3 dias úteis"], ["CREDIT_CARD", "Cartão de crédito", "Confirmação imediata"]].map(([f, t, d]) => (
               <Pressable key={f} testID={`plans-forma-${f}`} disabled={busy} onPress={() => pedir(f)} accessibilityRole="button" style={({ pressed }) => [styles.card, { flexDirection: "row", alignItems: "center", minHeight: 72 }, pressed && styles.cardOn]}>
                 <View style={{ flex: 1 }}><Text style={styles.nome}>{t}</Text><Text style={styles.muted}>{d}</Text></View>
@@ -95,11 +104,11 @@ export default function Planos() {
               </Pressable>
             ))}
           </View>
-          {anual ? <Text style={[styles.muted, wide && { textAlign: "center" }]}>No plano anual você recebe 15% a mais de casos completos por mês.</Text> : null}
+          {anual ? <Text style={[styles.muted, wide && { textAlign: "center" }]}>No plano anual você recebe 15% a mais de crédito por mês.</Text> : null}
           <View style={[styles.grid, wide && { flexDirection: "row", alignItems: "stretch" }]}>
             {entries.map(([k, p]) => {
               const on = sel === k;
-              const n = casos(p.casos);
+              const { n, extra } = ar(p);
               return (
                 <Pressable key={k} testID={`plan-${k}`} accessibilityRole="radio" accessibilityState={{ selected: on, checked: on }} onPress={() => setSel(k)} style={[styles.card, wide && styles.cardWide, on && styles.cardOn]}>
                   <View style={[styles.radio, on && styles.radioOn]} />
@@ -109,11 +118,14 @@ export default function Planos() {
                     <View style={wide ? { alignItems: "center" } : { flexShrink: 1 }}>
                       <Text style={styles.nome}>{p.nome.replace("Plano ", "")}</Text>
                       <Text style={wide ? styles.casos : styles.casosM}>{n}</Text>
-                      <Text style={styles.muted}>{anual && n !== p.casos ? "casos completos no anual" : "casos completos"}</Text>
-                      {anual && n !== p.casos ? <Text style={styles.muted}>{p.casos} no mensal</Text> : null}
+                      <Text style={styles.muted}>casos completos</Text>
+                      {extra ? <Text style={styles.muted} testID={`plan-extra-${k}`}>{extra}</Text> : null}
                     </View>
                     {wide ? <View style={[styles.sep, { alignSelf: "stretch" }]} /> : null}
-                    <View style={[styles.priceRow, !wide && { justifyContent: "flex-end" }]}><Text style={wide ? styles.price : styles.priceM}>{brl(p.mensal)}</Text><Text style={styles.mes}>/mês</Text></View>
+                    {anual ? (<View style={!wide && { alignItems: "flex-end" }} testID={`plan-anual-${k}`}>
+                      <View style={[styles.priceRow, !wide && { justifyContent: "flex-end" }]}><Text style={styles.mes}>12x de </Text><Text style={wide ? styles.price : styles.priceM}>{brl(Math.floor((p.anual * 100) / 12) / 100)}</Text></View>
+                      <Text style={styles.muted}>Total anual {brl(p.anual)} ({parcelas(p.anual)})</Text>
+                    </View>) : <View style={[styles.priceRow, !wide && { justifyContent: "flex-end" }]}><Text style={wide ? styles.price : styles.priceM}>{brl(p.mensal)}</Text><Text style={styles.mes}>/mês</Text></View>}
                   </View>
                 </Pressable>
               );
@@ -121,6 +133,7 @@ export default function Planos() {
           </View>
           {msg ? <Text testID="plans-msg" style={[styles.lead, { color: msg.ok ? colors.success : colors.error, textAlign: "center" }]}>{msg.t}</Text> : null}
           <Text style={[styles.muted, { textAlign: "center" }]}>Mudar de plano no meio do ciclo cobra a diferença dos dias restantes.</Text>
+          <Text style={[styles.muted, { textAlign: "center" }]} testID="planos-multa">Desistência em até 7 dias: valor integral de volta. Cancelamento depois de 7 dias: multa de 30% sobre o saldo não usado do plano ou dos créditos.</Text>
           {!owner ? <Text style={[styles.muted, { textAlign: "center" }]}>Só o proprietário do escritório pode escolher o plano.</Text> : (
             <Pressable testID="plans-continue" disabled={busy} onPress={() => escolher(sel)} accessibilityRole="button" style={({ pressed }) => [styles.cta, wide && { alignSelf: "center", minWidth: 300 }, (pressed || busy) && { opacity: 0.8 }]}>
               {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={styles.ctaT}>{atual === sel ? "Manter o plano atual" : `Continuar com ${planos[sel]?.nome.replace("Plano ", "")}`}</Text>}

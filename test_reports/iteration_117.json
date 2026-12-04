@@ -1,0 +1,48 @@
+{
+  "summary": "Iteração 117: análise preliminar sem cadastro (visitante) + resgate após login. Backend 17/17 pytest OK: catálogo público, quiz de visitante (start com chave, answer com chave, chave errada/ausente 404, foto 401, resultado sempre bloqueado), resgate (401 sem login, 400 sem chave, 404 chave errada, 200 vincula + grava triage, 2ª vez 404, resgate no meio do quiz sem triage), usuário logado sem mudança, limite 15/h por IP => 429, tempo conferido sem sexo não traz regra de transição e não traz aposentadoria especial. Frontend: '/' abre a Início como visitante com 'Já tem conta? Entrar'; abas Meu caso/Documentos/Conta levam a /acesso; /quiz abre sem login; /servico/relatorio-caso mostra R$ 97 e as formas de pagamento levam a /acesso; login por senha e por PIN 0482 voltam para /servico/relatorio-caso; quiz de visitante mostra quiz-bloqueado, 'Ver meu resultado' leva ao login e, com usuário existente, volta para /quiz?resgatar=1 com quiz-result. FALHAS: (1) na Início, o botão principal 'Começar' (Entender o meu caso) leva o visitante para /analysis, que exige login, e cai em /acesso; (2) 'Diagnóstico do meu caso' (Gratuito) na vitrine mostra 'Como você quer pagar? Pix/Boleto/Cartão' para o visitante e pede login, então pela interface o visitante não chega à análise grátis (só por link direto /quiz); (3) usuário NOVO (acesso por código, sem telefone) é levado para /complete-phone depois do resgate e não vê o resultado (o triage é gravado). Nenhum pacote Expo descontinuado encontrado.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/ai/quiz/start (limite de visitante)", "issue": "_ac_ip usa a 1ª entrada de X-Forwarded-For, que o cliente controla. Testado: enviar 'X-Forwarded-For: 9.9.9.9' fez o backend gravar guest_ip=9.9.9.9, então dá para fugir do limite de 15 análises/hora trocando o cabeçalho a cada pedido (o limite de uso livre da IA não protege). Use a última entrada colocada pelo ingress ou um IP confiável. Reference: server.py:740"},
+      {"endpoint": "POST /api/ai/quiz/{id}/resgatar", "issue": "No resultado de visitante faltam os extras que só são calculados com usuário logado em quiz_answer: step['contribuicao'] (valores 11%/20%/5%) e users.maternity_contrib=pendente quando orientar_contribuicao. Depois do resgate, o resultado de salário-maternidade fica sem os valores da contribuição e sem o lembrete. Reference: server.py:3609-3629 x 3670-3675"},
+      {"endpoint": "POST /api/ai/quiz/{id}/resgatar", "issue": "O resgate grava os dados do visitante (nascimento/sexo) no cadastro sem perguntar e substitui o que já existe. Num aparelho compartilhado, um visitante pode trocar a data de nascimento e o sexo de quem entrar depois. Avaliar se só deve preencher quando estiver vazio. Reference: server.py:3620-3621"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Início > card 'Entender o meu caso' (Começar)", "issue": "Sem login, cont.to é '/analysis', que não está na lista 'visitante' de _layout.tsx, e o visitante é levado para /(auth)/acesso. O botão principal da análise grátis exige cadastro, o contrário do que o usuário pediu. Correção: para !user use '/(onboarding)/quiz' ou libere /analysis para visitante. Reference: app/(tabs)/index.tsx:52, app/_layout.tsx:70", "testID": "home-continue", "priority": "HIGH"},
+      {"component": "Vitrine > 'Diagnóstico do meu caso' (Gratuito) -> /servico/diagnostico-caso", "issue": "Para o visitante, o ramo !user de load() monta {liberado:false}, então o serviço GRATUITO mostra 'Como você quer pagar? Pix/Boleto/Cartão' e qualquer toque leva ao login. Ele deveria mostrar 'Começar' e abrir DESTINO['diagnostico-caso'] (/(onboarding)/quiz) sem login. Reference: app/servico/[slug].tsx:28,34", "testID": "vitrine-diagnostico-caso / servico-forma-PIX", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Visitante termina o quiz -> Ver meu resultado -> cria conta nova pelo código de e-mail", "issue": "Depois de confirmar o código, apos_login manda para /quiz?resgatar=1 e o resgate roda (triage gravado, quiz_pendente apagado). Logo em seguida, _layout.tsx:87 redireciona o usuário sem telefone para /complete-phone. Ele não vê o resultado e, ao terminar, vai para a home. Testado com um usuário TEST_ novo, que foi parar em /complete-phone e nunca viu o quiz-result. Correção: guardar o destino e voltar para /quiz depois do complete-phone, ou mostrar o resultado antes de pedir o telefone.", "affected_testIDs": ["quiz-ver-resultado", "quiz-result", "codigo-confirmar"]},
+      {"flow": "Visitante na etapa de foto do quiz", "issue": "sendPhoto envia o upload com 'Bearer null' quando não há login e a tela mostra só o erro genérico 'Não foi possível enviar a foto'. O visitante deveria receber o convite para entrar (salvando quiz_pendente/apos_login) ou ver apenas 'pular'. Reference: app/(onboarding)/quiz.tsx:120-143", "affected_testIDs": ["quiz-take-photo", "quiz-pick-photo"]},
+      {"flow": "Início do visitante", "issue": "Cada vez que a tela ganha foco, a home chama 6 APIs que exigem login (/retirement, /testimonial, /triage/latest, /documents, /checklist, /case) e todas voltam 401. Faça load() só quando houver user. Reference: app/(tabs)/index.tsx:31-44", "affected_testIDs": ["home-screen"]}
+    ],
+    "design_issues": [
+      {"screen": "Quiz - quiz-bloqueado", "issues": ["O contador mostra 'Pergunta 3' na tela 'Sua análise está pronta' depois de 1 resposta (conta nascimento e sexo como perguntas). Pequeno, só cosmético."]},
+      {"screen": "Serviço depois do login", "issues": ["A tela de serviço do visitante fica embaixo na pilha (2 servico-resumo no DOM) e 'Voltar' depois do login leva para a Início, não para a tela anterior. Melhorar com router.dismissAll/replace."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_quiz_visitante.py", "/app/backend/tests/ui_setup_iter117.py", "/app/backend/tests/ui_setup_iter117_newuser.py", "/app/test_reports/pytest/pytest_iter117.xml"],
+  "action_items": [
+    "HIGH: Início 'Começar' (home-continue) para visitante deve abrir /(onboarding)/quiz (hoje /analysis -> /acesso)",
+    "HIGH: /servico/diagnostico-caso (gratuito) para visitante não deve mostrar formas de pagamento; deve ter 'Começar' que abre o quiz sem login",
+    "HIGH: Conta nova criada depois de 'Ver meu resultado' é levada a /complete-phone e não vê o resultado. Voltar para /(onboarding)/quiz depois do complete-phone (manter um destino tipo apos_login) ou mostrar o resultado antes de pedir o telefone",
+    "MEDIUM: limite por IP do visitante burlável por X-Forwarded-For (server.py:_ac_ip)",
+    "MEDIUM: etapa de foto do quiz para visitante: pedir login em vez do erro genérico",
+    "LOW: home não chamar APIs autenticadas quando !user; incluir contribuicao/maternity_contrib no resgate; avaliar sobrescrita de birth_date/sexo no resgate"
+  ],
+  "critical_code_review_comments": [
+    "_quiz_publico remove bem o resultado para o visitante (só tipo/texto); answer com resultado já gravado também devolve o resultado bloqueado",
+    "quiz_resgatar usa find_one_and_update atômico (user_id None + guest_hash) e impede resgate duplo",
+    "_user_opt trata token inválido como visitante. Um usuário com sessão expirada que responde o próprio quiz recebe 404 'not_found' em vez de 401, e a tela mostra 'Não foi possível continuar' sem levar ao login"
+  ],
+  "updated_files": ["/app/backend/tests/test_quiz_visitante.py (novo)", "/app/backend/tests/ui_setup_iter117.py (novo)", "/app/backend/tests/ui_setup_iter117_newuser.py (novo)"],
+  "success_rate": {"backend": "100% (17/17)", "frontend": "~70% (o fluxo pedido funciona por link direto; o caminho do visitante pela Início/vitrine até a análise grátis e o resgate com conta nova falham)"},
+  "seed_data_creation": "Quizzes de teste (qz_test*, quizzes reais de visitante/logado), triages do resgate, 1 usuário novo TEST (test_v117_1796349147@example.com, user_f0e6abf8e065) e seus registros acesso_sessoes/drive_analyses: todos apagados por ID. Os 7 registros drive_analyses gerados pelo resgate na conta teste@inssfacil.com foram apagados por file_id, mas os arquivos reais no Google Drive (nomes 'Resumo da análise — TEST_BPC/TEST_Auxilio UI' e 'Modelo de petição inicial — ...') continuam lá. EFEITO COLATERAL: o resgate gravou birth_date=10/05/1957 e sexo=F na conta teste@inssfacil.com (valor anterior desconhecido; o sexo provavelmente já era F).",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Para testar o resgate pela interface sem esperar a IA: rode em segundo plano tests/ui_setup_iter117.py <nascimento_marcador>, que põe current=resultado no quiz de visitante com aquele nascimento. Para conta nova, use tests/ui_setup_iter117_newuser.py <email> <nascimento>, que também planta o código 123456 depois de acesso-enviar. O ambiente do browser_automation não tem pymongo. O preview às vezes mostra 'Preview not available' por um instante: tente de novo. O resgate dispara uploads reais para o Drive (_drive_save_analysis).",
+  "rca_of_issue": "Visitante preso: a lista 'visitante' de _layout.tsx:70 libera só (tabs)/index, (onboarding)/quiz e servico/*. Os pontos de entrada da home levam a /analysis (cont.to) ou ao serviço sem a regra de item gratuito, então nenhum caminho pela interface chega ao quiz sem login. Resgate com conta nova: em _layout.tsx o ramo apos_login (linha 83) roda e, na mudança de segments seguinte, o ramo !profileOk (linha 87) manda para /complete-phone."
+}

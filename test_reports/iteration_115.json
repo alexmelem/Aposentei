@@ -1,0 +1,59 @@
+{
+  "summary": "Tested this round's features end to end. Backend: 21/21 new tests in test_iteration115_estorno_motor_transf.py pass. The 22 pure-rule tests in test_motor_estorno_puro pass, and the 32 regression tests (113, 114, espacos) pass. Covered: the service page after payment (liberado, exigencias with enviado, pronto) and the TE-12 block; the estorno for arrependimento, documento_nao_verificavel (TE-02 / recusou_recaptura), consumo_parcial with recusa, contestação and aprovação, falha-tecnica, and the comprovante PDF only when concluido; the motor (no %/chance, sem_informacao never turns into nao_pago, no anchor gives 422, the client sees only the count); consuming space credits (idempotent key, saldo going down, 402 saldo_insuficiente); and the transfer code (consent required, 6 digits, single use, 403 fora_do_escopo and acesso_revogado, the devolutiva reaches the client, 5 errors give 429). Frontend at 390x844: the consumer sees Pix/Boleto/Cartão on /servico/relatorio-caso; the admin gets 'Liberado sem custo', the 'Documentos que este serviço pede' list with Enviar going to /documents?kind=cnis, and 'Começar' disabled. /levar-advogado generates the code and cancels access. The owner redeems the code in /office-transferencia, sees only the marked items, and sends a devolutiva the client then sees. In /escritorio the Serviços row opens /espaco-servico/leitura-cnis, 'Usar 1 crédito(s)' consumes the credit and the required CNIS shows. /admin/estornos: Recusar is disabled without a motivo and Aprovar takes the estorno to Valor devolvido. /estornos: Desistir is instant, then Ver comprovante. /planos anual: Pro 11 + 'mais crédito equivalente a 50 por cento de um caso', plus the 15% text. The profile and checklist links work. Main gaps: after Usar the saldo on the espaço service page stays stale, and the screen ignores pg.consumido, so coming back to it charges again. Deprecated packages detected: none. SafeAreaView issues detected: none.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/espaco/servico/{slug}/usar", "issue": "Isento (conta interna) path does not record a consumo, so GET /espaco/servico/{slug}/pagina.consumido stays null for isento users."},
+      {"endpoint": "POST /api/estornos", "issue": "Duplicate check (find_one then insert) is not atomic and there is no unique index on estornos.pedido_id for active states, so two concurrent requests can create two estornos for one pedido."},
+      {"endpoint": "POST /api/estornos (documento_nao_verificavel)", "issue": "The count of 'ilegivel' documents ignores deleted_at and is not limited to documents sent after the pedido. Old or deleted illegible docs can unlock the refund without TE-02."},
+      {"endpoint": "POST /api/estornos (admin isento)", "issue": "For an admin isento pedido, valor_pago/valor_devolver = list price (e.g. 97 reais) although nothing was charged. The comprovante says 'Valor pago R$ 97'. It is cosmetic for an internal account but misleading."},
+      {"endpoint": "POST /api/office/transferencias/resgatar", "issue": "The rate limit is per user_id only (5 per 15 min). There is no per-office or global limit, so an attacker with several accounts can brute-force the 10^6 code space. Consider a per-IP/global throttle as well."},
+      {"endpoint": "GET /api/admin/estornos", "issue": "This GET runs _estornos_varrer() (auto-approve, retry, escalate) as a side effect. Prefer a scheduler or background task."},
+      {"endpoint": "estorno_falha_tecnica()", "issue": "Gatilho 1 (falha técnica, opened by the system with no action from the titular) is only reachable through the admin endpoint. It is not wired to real failure points (e.g. reading failure after payment)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "espaco-servico/[slug].tsx", "issue": "After 'Usar N crédito(s)' succeeds, the card still shows the old saldo (saw 'saldo 2' after consuming 1; API confirms the saldo decreased). The page is not reloaded after usar.", "testID": "espaco-servico-custo", "priority": "MEDIUM"},
+      {"component": "espaco-servico/[slug].tsx", "issue": "The screen ignores pg.consumido from the API, and the idempotency key (useRef with Date.now) is regenerated on every mount. Leaving and coming back shows 'Usar N crédito(s)' again, and tapping it charges the credit again.", "testID": "espaco-servico-usar", "priority": "HIGH"},
+      {"component": "admin/estornos.tsx", "issue": "The card shows the raw gatilho key ('consumo_parcial', 'arrependimento') instead of the human label (estorno.GATILHOS[...].nome).", "testID": "adm-estorno-*", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/estornos", "issues": ["'Desistir e receber o valor' starts an irreversible refund in one tap, with no confirmation (it auto-concludes and closes the service).", "Concluded estornos still say 'Valor a devolver X' instead of 'Valor devolvido X'."]},
+      {"screen": "/levar-advogado", "issues": ["'Cancelar acesso' revokes immediately with no confirmation, and errors are swallowed (.catch(() => {})) with no feedback."]},
+      {"screen": "/office-transferencia", "issues": ["There is no KeyboardAvoidingView. The devolutiva Título/Texto inputs sit at the bottom of the scroll and the iOS keyboard will cover them.", "The success/error message (transf-msg) renders near the top. After 'Enviar devolutiva' at the bottom, the user does not see the feedback.", "After a successful 'Abrir caso' the case does not open automatically; the user has to tap the item in the list."]},
+      {"screen": "/planos", "issues": ["In Anual mode the price still shows the monthly price with '/mês' (R$ 649/mês). The annual total (R$ 7.139/ano) or the per-month equivalent is never shown.", "The AR calculation is duplicated in planos.tsx (ar()) instead of using backend cobranca.exibicao_plano, which no endpoint exposes. The values match today, but this is a DRY risk."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration115_estorno_motor_transf.py",
+    "/app/backend/tests/ui_setup_iter115.py",
+    "/app/backend/tests/ui_cleanup_iter115.py",
+    "/app/test_reports/pytest/pytest_it115.xml"
+  ],
+  "action_items": [
+    "HIGH: espaco-servico/[slug].tsx should use pg.consumido. If a consumo for this slug already exists, show 'Crédito consumido' and the exigências without offering Usar again, or keep a stable idempotency key per office+slug+case so a revisit does not charge twice.",
+    "MEDIUM: reload /espaco/servico/{slug}/pagina after usar, so the saldo updates.",
+    "MEDIUM: add a confirmation before 'Desistir e receber o valor' (/estornos) and before 'Cancelar acesso' (/levar-advogado). Show an error if the DELETE fails.",
+    "LOW: show the human gatilho label in /admin/estornos; say 'Valor devolvido' when concluido; add KeyboardAvoidingView in /office-transferencia; show the annual price in /planos Anual.",
+    "LOW (backend): make the estorno creation atomic (unique partial index on pedido_id for active states); filter ilegivel docs by deleted_at None and the pedido date; record a consumo for isento in espaco usar; consider a global throttle on transferencia resgatar."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 15.4k lines. The new blocks (exigências page, motor, estorno, transferência) should go into routers/modules.",
+    "estornos.tsx/levar-advogado.tsx use Linking.openURL with ?token=<session> for PDFs. This works, but it leaks the session token into history and logs; a short-lived signed URL is better.",
+    "GET /admin/estornos changes state (sweep). Side effects on GET are hard to reason about."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration115_estorno_motor_transf.py (new)",
+    "/app/backend/tests/ui_setup_iter115.py (new)",
+    "/app/backend/tests/ui_cleanup_iter115.py (new)"
+  ],
+  "success_rate": {"backend": "100% (21/21 new + 22 pure + 32 regression)", "frontend": "~88% (all requested flows work; stale saldo and the re-charge on revisit in espaco-servico)"},
+  "seed_data_creation": "All test data was removed by ID: TEST_ users (signup), admin pedidos/estornos, and transfers. Side effects that remain: (1) the test owner test_owner_desat lost 2 real credits (1 via pytest leitura-cnis, 1 via UI 'Usar'), because consumption debits grants and deleting the consumo row does not refund. (2) Some notifications were left for teste@ and equipe@. (3) A pre-existing transfer of teste@ (tr_a7c79bd7f5, status aguardando) was revoked by mistake during UI exploration. It was restored to 'aguardando' and its audit_log row removed.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Frontend env var is EXPO_PUBLIC_BACKEND_URL; run pytest with -n 0. equipe@ lands on /choose-profile: testID profile-self = admin panel, profile-user = client. /planos defaults to Anual. The admin creates isento pedidos via POST /servicos/{slug}/pedido; each pedido can have only one estorno. Use different slugs or wait for concluido (TE-12). The owner test_owner_desat has a low credit balance (about 1). Avoid consuming more, and analise-revisao (5) gives 402. For the 429 test on transferencia resgatar, use a fresh TEST user with POST /espacos {catalogo:'escritorio'}; it blocks per user for 15 min.",
+  "rca_of_issue": "Stale saldo and double charge in espaco-servico/[slug].tsx: usar() only calls setFeito(r.exigencias) and never reloads pg. The key is useRef(`${slug}-${Date.now()}-rand`), so it is new on every mount. pg.consumido (returned by the backend) is never read, so the idempotency only holds within one screen mount."
+}

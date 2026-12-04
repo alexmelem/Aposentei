@@ -1,0 +1,45 @@
+{
+  "summary": "Retest of iteration 117. Backend: 18/18 pytest pass in test_quiz_visitante.py. One new test was added to check that a forged X-Forwarded-For is ignored. Frontend (375x667 web preview): the 3 HIGH issues from iter 117 are fixed. (1) As a visitor, home-continue ('Entender o meu caso') opens /quiz with no login. (2) In the vitrine, 'Diagnóstico do meu caso' opens /servico/diagnostico-caso, which shows 'Gratuito' and 'Começar grátis' (servico-gratis), shows no payment options, and leads to the quiz. (3) A NEW account created by code after 'Ver meu resultado' lands on /quiz?resgatar=1 and sees the result (quiz-benefit 'TEST_Auxilio Novo'). Only after that, going to home sends it to /complete-phone. Also checked: path-falar and 'Falar com o atendente' are gone. As a visitor, go-support opens /ajuda; when logged in it opens /support. On the visitor photo step, tapping Tirar foto or Escolher da galeria shows the 'entre ou crie sua conta' message, and 'Não tenho esse documento agora' continues the quiz. The visitor Início makes 0 API calls with status >= 400. Password login and PIN 0482 both reach home. On a paid service, a visitor tapping a payment option goes to /acesso and returns to /servico/relatorio-caso after login. NEW HIGH: the backend now records the IP of the platform load balancer (35.186.245.91) for every visitor. The visitor limit of 15 analyses/hour is therefore shared by the whole app. No deprecated Expo packages were found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/ai/quiz/start (server.py:740-742 _ac_ip)", "issue": "Taking the LAST X-Forwarded-For hop returns the platform load balancer's own IP (35.186.245.91), not the client. The real public IP of the test runner and the browser is 34.170.12.145, which the old first-hop logic recorded. Every visitor is stored with guest_ip=35.186.245.91, so the 15/hour limit is one bucket for the whole app: after 15 visitor analyses in an hour, ALL visitors get 429 muitas_analises. The forged-header bypass is fixed, but this is a functional regression. _ac_ip is also used for the acesso code limits (lines 789, 839, 889) and terms_ip (827), so those per-IP limits are now global too. _trusted_ip (6836) has the same logic.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/ai/quiz/{id}/resgatar (server.py:3619-3621)", "issue": "Still overwrites birth_date and sexo on an EXISTING account with whatever the visitor typed in the quiz. Writing only when the field is empty would avoid silently replacing profile data."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "servico/[slug].tsx return after login", "issue": "After the visitor goes to login and comes back, the stack holds two copies of the service screen: servico-resumo count=2 and servico-forma-* count=6 in the DOM. 'Voltar' then lands on the stale visitor copy of the same screen instead of the previous screen. Consider router.replace or dismissing the visitor copy.", "testID": "servico-resumo", "priority": "LOW"},
+      {"component": "quiz photo step (visitor)", "issue": "The message says 'entre ou crie sua conta grátis', but there is no Entrar button next to it, only 'Tentar de novo', which does nothing useful here. It is also styled as an error (red). On laudo steps (isLaudo), 'Não tenho esse documento agora' is not shown, yet the message tells the user to tap it. Suggest an 'Entrar' button that saves quiz_pendente and apos_login, and laudo-specific copy.", "testID": "quiz-error", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Visitor taps Enviar documentos / Conferência por IA / avatar", "issue": "All three redirect to /acesso, which is expected for account features. Before redirecting, the target screens mount and make 401 calls: /documents, /doc-requirements, /conference/requirements, /credits, /offices/mine, /adhesion. The Início screen itself makes no 401 calls. Confirm that 'Enviar documentos' requiring login is intended under 'demais opções não pagas não exigem login'.", "affected_testIDs": ["path-documentos", "go-conferencia", "home-avatar"]}
+    ],
+    "design_issues": [
+      {"screen": "servico/diagnostico-caso", "issues": ["The header still says 'Contratar serviço' on a free item. Something like 'Diagnóstico grátis' would fit better."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_quiz_visitante.py", "/app/test_reports/pytest/pytest_iter118.xml"],
+  "action_items": [
+    "HIGH: Fix _ac_ip (and _trusted_ip). The last XFF hop is the GCP load balancer IP (35.186.245.91), the same for every visitor, so the 15/hour visitor limit and the acesso per-IP limits are global. Use the CF-Connecting-IP header when present, or a fixed trusted-proxy count (e.g. hops[-N] from an env var) instead of hops[-1]. Re-verify that guest_ip equals the client's public IP and that a forged first hop is still ignored.",
+    "LOW: resgatar should not overwrite an existing user's birth_date/sexo (server.py:3620).",
+    "LOW: Avoid a duplicate service screen in the stack after the login return (servico/[slug]).",
+    "LOW: On the visitor photo step, add an 'Entrar' button and fix the copy for laudo steps.",
+    "LOW: Guard the Documentos, Conferência and Profile screens so they do not call authenticated APIs when !user."
+  ],
+  "critical_code_review_comments": [
+    "server.py:742 _ac_ip uses split(',')[-1]. Behind this ingress that is the load balancer's IP, not the client's.",
+    "(tabs)/index.tsx:32 load() returns early when !user but does not clear triage, check, caseInfo or retire. After logout, the home could keep showing the previous user's 'Continuar de onde parei' until a remount.",
+    "_layout.tsx:70 treats every /servico/* page as visitor-accessible. That is fine because paid actions save apos_login and redirect to login.",
+    "server.py is about 15.7k lines and should be split into modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_quiz_visitante.py (added test_guest_xff_spoof_ignored, an XFF check in the rate-limit test, and planted guest dados={} so the resgate tests do not write sexo to teste@)"],
+  "success_rate": {"backend": "100% (18/18 tests); IP logic functionally wrong (shared LB IP)", "frontend": "~92% (all requested flows pass; minor UX issues)"},
+  "seed_data_creation": "Created 2 TEST users by code login (test_novo118_*@exemplo.com, test_novo118b_*@exemplo.com) with their quizzes and triages. Afterwards I deleted, by user_id only: users, quizzes, triages, drive_analyses and acesso_sessoes. Resgate uploaded analyses to the real Drive (_drive_save_analysis); those files were not removed. One UI visitor quiz (qz_7a994dbfbf3b) was deleted by id. Pytest cleans its quizzes and triages by id. Data defect: the teste@inssfacil.com account has birth_date='10/05/1957', which is the iteration 117 UI marker date, so a previous run probably overwrote this account's original birth date.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "To see the IP the backend records, POST /api/ai/quiz/start without a token, then read db.quizzes.guest_ip (it was 35.186.245.91, while api.ipify.org returns 34.170.12.145). For the UI resgate flow, run tests/ui_setup_iter117_newuser.py <email> <nascimento> in the background; it plants code 123456. After the code login, a new user sees the PrivateAppAck modal over the result. Its second checkbox (private-ack-terms) contains links, so a centered force-click hits a link: click near the left edge instead. test_guest_rate_limit_429 plants 15 quizzes on the LB IP. They are deleted at the end of the module, but while the suite runs every visitor gets 429.",
+  "rca_of_issue": "XFF fix RCA: the request path is Cloudflare, then the GCP HTTPS load balancer, then the ingress, then uvicorn. The GCP LB appends '<immediate client>, <LB IP>', so the last hop is always the LB's own IP. The iteration 117 fix (hops[-1]) assumed a single proxy that appends the client IP. Mitigation: read CF-Connecting-IP when present, or take hops[-k] with a configurable trusted-proxy count."
+}

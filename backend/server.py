@@ -621,6 +621,105 @@ async def login(body: LoginIn):
     return {"session_token": token, "user": UserOut(**user_out)}
 
 
+# ---------------------------------------------------------------- Entrar com PIN (e-mail + PIN de 4 a 6 dígitos; sem SMS nem WhatsApp)
+_PIN_RE = re.compile(r"^[0-9]{4,6}$")
+_PIN_DUMMY = hash_password("pin-inexistente-0000")
+PIN_ERRO = "Não foi possível entrar com esses dados. Confira o e-mail e o PIN, ou redefina o PIN pelo e-mail."
+
+
+class PinIn(BaseModel):
+    pin: str = Field(pattern=r"^[0-9]{4,6}$")
+
+
+class PinEntrarIn(BaseModel):
+    email: str = Field(max_length=200)
+    pin: str = Field(max_length=6)
+
+
+class PinPedirIn(BaseModel):
+    email: str = Field(max_length=200)
+
+
+class PinConfirmarIn(BaseModel):
+    email: str = Field(max_length=200)
+    codigo: str = Field(pattern=r"^[0-9]{6}$")
+    pin: str = Field(pattern=r"^[0-9]{4,6}$")
+
+
+def _pin_reset_hash(c: str) -> str:
+    return _hashlib.sha256(f"pinreset:{JWT_SECRET}:{c}".encode()).hexdigest()
+
+
+@api.put("/auth/pin")
+async def pin_definir(body: PinIn, user=Depends(get_user)):
+    """O PIN só é criado por quem já entrou (Google, senha ou código no e-mail). Guardado só o hash."""
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"pin_hash": hash_password(body.pin), "pin_set_at": now_utc(), "pin_falhas": 0, "pin_janela": None, "pin_bloqueio": None}})
+    return {"ok": True}
+
+
+@api.delete("/auth/pin")
+async def pin_remover(user=Depends(get_user)):
+    await db.users.update_one({"user_id": user["user_id"]}, {"$unset": {"pin_hash": ""}})
+    return {"ok": True}
+
+
+@api.get("/auth/pin")
+async def pin_status(user=Depends(get_user)):
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "pin_hash": 1})
+    return {"tem_pin": bool((u or {}).get("pin_hash"))}
+
+
+@api.post("/auth/pin/entrar")
+async def pin_entrar(body: PinEntrarIn):
+    """Mesma resposta para e-mail inexistente, sem PIN, PIN errado ou bloqueio (anti-enumeração). 5 erros em 15 min bloqueiam por 15 min."""
+    t = now_utc()
+    u = await db.users.find_one({"email": body.email.strip().lower(), "deletion_requested_at": None}, {"_id": 0})
+    ok = bool(_PIN_RE.fullmatch(body.pin or "")) and verify_password(body.pin or "0000", (u or {}).get("pin_hash") or _PIN_DUMMY)
+    bloq = bool(u and u.get("pin_bloqueio") and _aware(u["pin_bloqueio"]) > t)
+    if not u or not u.get("pin_hash") or bloq or not ok:
+        if u and u.get("pin_hash") and not bloq:
+            jan = u.get("pin_janela")
+            if not jan or (t - _aware(jan)) > timedelta(minutes=15):
+                await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"pin_janela": t, "pin_falhas": 1}})
+            else:
+                r = await db.users.find_one_and_update({"user_id": u["user_id"]}, {"$inc": {"pin_falhas": 1}}, projection={"_id": 0, "pin_falhas": 1}, return_document=ReturnDocument.AFTER)
+                if (r or {}).get("pin_falhas", 0) >= 5:
+                    await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"pin_bloqueio": t + timedelta(minutes=15)}})
+        raise HTTPException(status_code=401, detail="credenciais_invalidas")
+    await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"pin_falhas": 0, "pin_janela": None, "last_login_at": t}})
+    user_out = {k: v for k, v in u.items() if k not in ("password_hash", "pin_hash")}
+    user_out["contact_complete"] = _contact_complete(u)
+    return {"session_token": make_jwt(u["user_id"]), "user": UserOut(**user_out)}
+
+
+@api.post("/auth/pin/redefinir/pedir")
+async def pin_reset_pedir(body: PinPedirIn):
+    """Sempre a mesma resposta. Se a conta existir, envia um código de 6 dígitos para o e-mail (vale 10 minutos)."""
+    u = await db.users.find_one({"email": body.email.strip().lower(), "deletion_requested_at": None}, {"_id": 0, "user_id": 1, "email": 1, "name": 1})
+    if u and not await db.pin_reset_codes.find_one({"user_id": u["user_id"], "created_at": {"$gt": now_utc() - timedelta(seconds=60)}}, {"_id": 1}):
+        cod = f"{pysecrets.randbelow(1_000_000):06d}"
+        await db.pin_reset_codes.insert_one({"user_id": u["user_id"], "code_hash": _pin_reset_hash(cod), "expires_at": now_utc() + timedelta(minutes=10), "used_at": None, "tentativas": 0, "created_at": now_utc()})
+        with suppress(Exception):
+            await send_email(to=u["email"], subject="Seu código para redefinir o PIN — Aposentei!",
+                             html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Seu código para redefinir o PIN é <b style='font-size:22px'>{cod}</b>. Ele vale 10 minutos.</p><p>Se não foi você, ignore este e-mail.</p>")
+    return {"ok": True}
+
+
+@api.post("/auth/pin/redefinir/confirmar")
+async def pin_reset_confirmar(body: PinConfirmarIn):
+    u = await db.users.find_one({"email": body.email.strip().lower(), "deletion_requested_at": None}, {"_id": 0, "user_id": 1})
+    rec = u and await db.pin_reset_codes.find_one({"user_id": u["user_id"], "used_at": None, "expires_at": {"$gt": now_utc()}}, {"_id": 0}, sort=[("created_at", DESCENDING)])
+    if not rec or rec.get("tentativas", 0) >= 5 or not pysecrets.compare_digest(rec["code_hash"], _pin_reset_hash(body.codigo)):
+        if rec:
+            await db.pin_reset_codes.update_one({"user_id": u["user_id"], "code_hash": rec["code_hash"]}, {"$inc": {"tentativas": 1}})
+        raise HTTPException(status_code=400, detail="codigo_invalido")
+    r = await db.pin_reset_codes.update_one({"user_id": u["user_id"], "code_hash": rec["code_hash"], "used_at": None}, {"$set": {"used_at": now_utc()}})
+    if not r.modified_count:
+        raise HTTPException(status_code=400, detail="codigo_invalido")
+    await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"pin_hash": hash_password(body.pin), "pin_set_at": now_utc(), "pin_falhas": 0, "pin_janela": None, "pin_bloqueio": None}})
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- Acesso sem senha (código de 6 dígitos, e-mail ou WhatsApp)
 import acesso as _ac  # noqa: E402
 from fastapi.responses import JSONResponse as _JSON  # noqa: E402
@@ -639,7 +738,14 @@ class CodigoConfirmaIn(CodigoPedidoIn):
 
 
 def _ac_ip(req: Request) -> str:
-    return (req.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (req.client.host if req.client else "")
+    # o último endereço é o que o proxy de entrada acrescentou; o primeiro pode ser inventado por quem chama
+    cf = (req.headers.get("cf-connecting-ip") or "").strip()  # a borda (Cloudflare) grava o IP real e sobrescreve o que o cliente mandar
+    if cf:
+        return cf
+    xs = [x.strip() for x in (req.headers.get("x-forwarded-for") or "").split(",") if x.strip()]
+    # cadeia vista no preview: [o que o cliente mandou..., IP real, borda Cloudflare, balanceador]; o antepenúltimo é o IP real
+    n = int(os.environ.get("PROXY_SALTOS", "2"))  # saltos confiáveis depois do IP real (borda + balanceador); ajustável no domínio publicado
+    return (xs[-(n + 1)] if len(xs) > n else xs[0] if xs else "") or (req.client.host if req.client else "")
 
 
 def _ac_estado(status: int, estado: str, **extra):
@@ -1895,13 +2001,35 @@ def _drive_folder_sync(svc, name: str, parent: Optional[str]) -> str:
     return svc.files().create(body=body, fields="id", supportsAllDrives=True).execute()["id"]
 
 
-def _drive_upload_sync(svc, root: Optional[str], client_folder: str, filename: str, data: bytes, mime: str, folder: Optional[str] = None) -> dict:
+# estrutura fixa de pastas dentro da pasta de cada cliente (a mesma para todos)
+DRIVE_SUBPASTAS = ("01 Documentos pessoais", "02 Documentos médicos", "03 CNIS, PPP e comprovação", "04 Relatórios e conferências",
+                   "05 Contratos, termos e assinaturas", "06 Pagamentos e estornos", "07 Atendimento")
+_SUB_CATEGORIA = {"pessoais": DRIVE_SUBPASTAS[0], "medicos": DRIVE_SUBPASTAS[1], "comprovacao": DRIVE_SUBPASTAS[2]}
+
+
+def _drive_subpasta_doc(doc: dict) -> str:
+    if doc.get("generated") or doc.get("kind") in SIGN_KINDS:
+        return DRIVE_SUBPASTAS[4]
+    return _SUB_CATEGORIA.get(DOC_CATEGORY.get(doc.get("kind"), ""), DRIVE_SUBPASTAS[2] if doc.get("kind") in ("carta_inss", "extrato_pagamento") else DRIVE_SUBPASTAS[0])
+
+
+def _drive_upload_sync(svc, root: Optional[str], client_folder: str, filename: str, data: bytes, mime: str, folder: Optional[str] = None,
+                       sub: Optional[str] = None, subs: Optional[dict] = None) -> dict:
     from googleapiclient.http import MediaInMemoryUpload
     root = root or _drive_folder_sync(svc, DRIVE_ROOT, None)
+    nova = not folder
     folder = folder or _drive_folder_sync(svc, client_folder, root)
-    f = svc.files().create(body={"name": filename, "parents": [folder]}, media_body=MediaInMemoryUpload(data, mimetype=mime),
+    subs = dict(subs or {})
+    if nova or len(subs) < len(DRIVE_SUBPASTAS):  # garante a estrutura completa em todo cliente, inclusive os antigos
+        for nome in DRIVE_SUBPASTAS:
+            if nome not in subs:
+                subs[nome] = _drive_folder_sync(svc, nome, folder)
+    alvo = subs.get(sub) if sub else folder
+    if sub and not alvo:
+        alvo = subs[sub] = _drive_folder_sync(svc, sub, folder)
+    f = svc.files().create(body={"name": filename, "parents": [alvo]}, media_body=MediaInMemoryUpload(data, mimetype=mime),
                            fields="id, webViewLink", supportsAllDrives=True).execute()
-    return {"file_id": f["id"], "link": f.get("webViewLink"), "root_id": root, "folder_id": folder}
+    return {"file_id": f["id"], "link": f.get("webViewLink"), "root_id": root, "folder_id": folder, "subs": subs}
 
 
 def _client_folder_name(user: dict) -> str:
@@ -1925,21 +2053,21 @@ async def _drive_mode() -> tuple[Optional[str], Optional[str]]:
 _DRIVE_LOCKS: dict = {}  # user_id -> [cadeado, quantos envios usando/esperando]
 
 
-async def _drive_save(user: dict, filename: str, data: bytes, mime: str) -> Optional[dict]:
+async def _drive_save(user: dict, filename: str, data: bytes, mime: str, sub: Optional[str] = None) -> Optional[dict]:
     # um envio por cliente de cada vez: evita criar duas pastas com o mesmo nome em envios simultâneos
     key = user.get("user_id") or "-"
     entry = _DRIVE_LOCKS.setdefault(key, [asyncio.Lock(), 0])
     entry[1] += 1
     try:
         async with entry[0]:
-            return await _drive_save_locked(user, filename, data, mime)
+            return await _drive_save_locked(user, filename, data, mime, sub)
     finally:
         entry[1] -= 1
         if entry[1] == 0 and _DRIVE_LOCKS.get(key) is entry:
             _DRIVE_LOCKS.pop(key, None)  # só remove quando ninguém mais usa/espera (não acumula um cadeado por cliente)
 
 
-async def _drive_save_locked(user: dict, filename: str, data: bytes, mime: str) -> Optional[dict]:
+async def _drive_save_locked(user: dict, filename: str, data: bytes, mime: str, sub: Optional[str] = None) -> Optional[dict]:
     mode, root = await _drive_mode()
     if not mode:
         return None
@@ -1948,10 +2076,13 @@ async def _drive_save_locked(user: dict, filename: str, data: bytes, mime: str) 
             svc = await run_in_threadpool(_sa_drive_service, _sa_info())
         else:
             svc = await run_in_threadpool(_drive_service, (await _google_settings())["refresh_token"])
-        key = f"drive_folder_{mode}"
-        res = await run_in_threadpool(_drive_upload_sync, svc, root, _client_folder_name(user), filename, data, mime, user.get(key))
-        if user.get("user_id") and user.get(key) != res["folder_id"]:
-            await db.users.update_one({"user_id": user["user_id"]}, {"$set": {key: res["folder_id"]}})
+        key, skey = f"drive_folder_{mode}", f"drive_subs_{mode}"
+        if user.get("user_id"):  # a pasta e as subpastas gravadas valem mais que o objeto recebido (que pode estar desatualizado)
+            user = {**user, **(await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, key: 1, skey: 1}) or {})}
+        subs = user.get(skey) if user.get(key) else None
+        res = await run_in_threadpool(_drive_upload_sync, svc, root, _client_folder_name(user), filename, data, mime, user.get(key), sub, subs)
+        if user.get("user_id") and (user.get(key) != res["folder_id"] or (user.get(skey) or {}) != res["subs"]):
+            await db.users.update_one({"user_id": user["user_id"]}, {"$set": {key: res["folder_id"], skey: res["subs"]}})
         if user.get("user_id"):
             await _drive_share_client(user["user_id"], svc)
         if mode == "oauth" and not root:
@@ -2045,7 +2176,7 @@ async def _drive_save_proc(p: dict, data: bytes, signed: bool):
     if not u:
         return
     nome = f"{p.get('tipo_label') or 'Procuração'}{' - ASSINADA' if signed else ''} - {now_utc().astimezone(TZ).strftime('%Y-%m-%d %H%M')} - {p.get('lawyer_name') or ''}.pdf"
-    res = await _drive_save(u, nome, data, "application/pdf")
+    res = await _drive_save(u, nome, data, "application/pdf", DRIVE_SUBPASTAS[4])
     if res:
         await db.procuracoes.update_one({"proc_id": p["proc_id"]}, {"$set": {"drive_signed_id" if signed else "drive_file_id": res["file_id"]}})
 
@@ -2053,7 +2184,7 @@ async def _drive_save_proc(p: dict, data: bytes, signed: bool):
 async def _drive_save_document(user: dict, doc: dict, data: bytes):
     if doc.get("kind") == "cnis":
         await _gov_purge(doc["user_id"], "cnis")  # CNIS chegou: destrói a senha gov.br do cofre na hora
-    res = await _drive_save(user, f"{doc['kind']} - {doc['created_at'].strftime('%Y-%m-%d %H%M')} - {doc['filename']}", data, doc["content_type"])
+    res = await _drive_save(user, f"{doc['kind']} - {doc['created_at'].strftime('%Y-%m-%d %H%M')} - {doc['filename']}", data, doc["content_type"], _drive_subpasta_doc(doc))
     if res:
         await db.documents.update_one({"doc_id": doc["doc_id"]}, {"$set": {"drive_file_id": res["file_id"], "drive_link": res["link"]}})
 
@@ -2086,7 +2217,7 @@ async def _drive_save_analysis(user: dict, step: dict, history: list):
         paras += ["", "Perguntas e respostas:"] + [f"• {h.get('q')} — {h.get('a')}" for h in history]
         stamp = when.strftime("%Y-%m-%d %H%M")
         paras = [_no_inss(x) for x in paras]
-        res = await _drive_save(u, f"Analise - {stamp} - {bname}.pdf", _render_pdf(f"Resumo da análise — {bname}", paras), "application/pdf")
+        res = await _drive_save(u, f"Analise - {stamp} - {bname}.pdf", _render_pdf(f"Resumo da análise — {bname}", paras), "application/pdf", DRIVE_SUBPASTAS[3])
         if res:
             await db.drive_analyses.insert_one({"user_id": u["user_id"], "kind": "resumo", "name": f"Resumo da análise — {bname}", "link": res.get("link"), "file_id": res.get("file_id"), "created_at": now_utc()})
         if step.get("elegivel") is False:
@@ -2097,7 +2228,7 @@ async def _drive_save_analysis(user: dict, step: dict, history: list):
         text = await _llm_send(PETITION_SYSTEM, facts, doc=True)
         lines = [ln.strip() for ln in (text or "").replace("**", "").splitlines()]
         res = await _drive_save(u, f"Peticao inicial (modelo) - {stamp} - {bname}.docx",
-                                _render_docx(f"Modelo de petição inicial — {bname}", lines + ["", "Modelo gerado automaticamente para revisão do advogado responsável."]), DOCX_MIME)
+                                _render_docx(f"Modelo de petição inicial — {bname}", lines + ["", "Modelo gerado automaticamente para revisão do advogado responsável."]), DOCX_MIME, DRIVE_SUBPASTAS[3])
         if res:
             await db.drive_analyses.insert_one({"user_id": u["user_id"], "kind": "peticao", "name": f"Modelo de petição inicial — {bname}", "link": res.get("link"), "file_id": res.get("file_id"), "created_at": now_utc()})
     except Exception as e:
@@ -2216,7 +2347,7 @@ async def _after_new_request(doc: dict, user: dict):
     summary = doc.get("summary") or ""
     try:
         res = await _drive_save(user, f"Pedido de ajuda - {doc['created_at'].astimezone(TZ).strftime('%Y-%m-%d %H%M')}.txt",
-                                (f"Reunião: {when}\nEtapa: {doc.get('step')}\nObservação: {doc.get('note') or '-'}\nMeet: {doc.get('meet_link') or '-'}\n\n{summary}").encode("utf-8"), "text/plain")
+                                (f"Reunião: {when}\nEtapa: {doc.get('step')}\nObservação: {doc.get('note') or '-'}\nMeet: {doc.get('meet_link') or '-'}\n\n{summary}").encode("utf-8"), "text/plain", DRIVE_SUBPASTAS[6])
     except Exception as e:
         logger.error("drive summary failed: %s", e)
         res = None
@@ -3189,6 +3320,7 @@ async def asaas_webhook(req: Request):
             await _protocolo_on_paid(p)
             await _credits_mark_paid(p)
             await _billing_on_paid(p)
+            await _servico_on_paid(p)
             asyncio.create_task(_nf_issue(p["id"], p.get("description") or "Serviço Aposentei!", float(p.get("value") or 0)))
     return {"ok": True}
 
@@ -3307,6 +3439,17 @@ def _aa_estimate(answer: str, sm: float) -> Optional[dict]:
 class QuizAnswerIn(BaseModel):
     answer: str  # sim | nao | nao_sei | foto | pular_foto
     doc_id: Optional[str] = None
+    chave: Optional[str] = Field(default=None, max_length=64)  # análise sem cadastro: chave do visitante
+
+
+async def _user_opt(req: Request) -> Optional[dict]:
+    """Tela inicial e análise preliminar não exigem cadastro: sem sessão válida, segue como visitante."""
+    if not (req.headers.get("Authorization") or "").replace("Bearer", "").strip():
+        return None
+    try:
+        return await get_user(req)
+    except HTTPException:
+        return None
 
 
 def _parse_json(raw: str) -> dict:
@@ -3429,17 +3572,24 @@ def _idade(nasc: str) -> Optional[int]:
 
 
 @api.post("/ai/quiz/start")
-async def quiz_start(body: Optional[QuizStartIn] = None, user=Depends(get_user)):
+async def quiz_start(req: Request, body: Optional[QuizStartIn] = None):
+    user = await _user_opt(req)
+    if not user:  # visitante: limite por IP para não virar uso livre da IA
+        ip = _ac_ip(req)
+        if await db.quizzes.count_documents({"guest_ip": ip, "created_at": {"$gt": now_utc() - timedelta(hours=1)}}) >= 15:
+            raise HTTPException(status_code=429, detail="muitas_analises")
     """Antes das perguntas de sim/não, a análise recebe os dados que mudam a regra previdenciária: idade (pela data de nascimento),
     sexo, se já recebe benefício (revisão e pagamento não recebido) e se teve pedido negado (recurso)."""
     hist = []
     b = body or QuizStartIn()
     if b.nascimento and (idade := _idade(b.nascimento)) is not None and 0 < idade < 120:
         hist.append({"q": "Qual a sua data de nascimento?", "a": f"{b.nascimento} ({idade} anos)"})
-        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"birth_date": b.nascimento}})
+        if user:
+            await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"birth_date": b.nascimento}})
     if b.sexo:
         hist.append({"q": "Sexo", "a": "feminino" if b.sexo == "F" else "masculino"})
-        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"sexo": b.sexo}})
+        if user:
+            await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"sexo": b.sexo}})
     if b.recebe_beneficio is not None:
         hist.append({"q": "Você já recebe algum benefício do INSS?", "a": "sim" if b.recebe_beneficio else "nao"})
     if b.pedido_negado is not None:
@@ -3450,18 +3600,61 @@ async def quiz_start(body: Optional[QuizStartIn] = None, user=Depends(get_user))
         logger.error("quiz start: %s", e)
         raise HTTPException(status_code=500, detail="ai_failed")
     quiz_id = f"qz_{uuid.uuid4().hex[:12]}"
-    await db.quizzes.insert_one({"quiz_id": quiz_id, "user_id": user["user_id"], "history": hist, "current": step, "created_at": now_utc()})
-    return {"quiz_id": quiz_id, "step": step, "count": 0}
+    chave = None if user else pysecrets.token_urlsafe(24)
+    await db.quizzes.insert_one({"quiz_id": quiz_id, "user_id": user["user_id"] if user else None, "guest_hash": _hashlib.sha256(chave.encode()).hexdigest() if chave else None,
+                                 "guest_ip": None if user else _ac_ip(req), "dados": b.dict(exclude_none=True), "history": hist, "current": step, "created_at": now_utc()})
+    return {"quiz_id": quiz_id, "step": _quiz_publico(step, user), "count": 0, **({"chave": chave} if chave else {})}
+
+
+def _quiz_publico(step: dict, user: Optional[dict]) -> dict:
+    """O resultado só aparece com cadastro: o visitante vê que a análise terminou e entra para ver."""
+    if user or step.get("tipo") != "resultado":
+        return step
+    return {"tipo": "resultado_bloqueado", "texto": "Sua análise está pronta. Entre ou crie sua conta grátis para ver o resultado."}
+
+
+@api.post("/ai/quiz/{quiz_id}/resgatar")
+async def quiz_resgatar(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)):
+    """Depois do cadastro: a análise feita como visitante passa para a conta e o resultado é gravado."""
+    if not body.chave:
+        raise HTTPException(status_code=400, detail="chave_obrigatoria")
+    qz = await db.quizzes.find_one_and_update({"quiz_id": quiz_id, "user_id": None, "guest_hash": _hashlib.sha256(body.chave.encode()).hexdigest()},
+                                              {"$set": {"user_id": user["user_id"], "guest_hash": None, "resgatado_em": now_utc()}}, projection={"_id": 0}, return_document=ReturnDocument.AFTER)
+    if not qz:
+        raise HTTPException(status_code=404, detail="not_found")
+    d = qz.get("dados") or {}
+    novos = {k2: v for k2, v in (("birth_date", d.get("nascimento")), ("sexo", d.get("sexo"))) if v and not user.get(k2)}  # não sobrescreve o cadastro
+    if novos:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": novos})
+    step = qz.get("current") or {}
+    if step.get("tipo") == "resultado":
+        await _quiz_gravar_resultado(user, quiz_id, step, qz["history"])
+    return {"quiz_id": quiz_id, "step": step, "count": len(qz["history"])}
+
+
+async def _quiz_gravar_resultado(user: dict, quiz_id: str, step: dict, history: list):
+    _emit_bg("quiz.result", {"user_id": user["user_id"], "benefit_key": step.get("benefit_key"), "benefit_name": step.get("benefit_name")})
+    key = step.get("benefit_key") if step.get("benefit_key") in BENEFIT_INFO and step.get("elegivel") is not False else None
+    await db.triages.insert_one({
+        "triage_id": f"tri_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], "answers": {"quiz_id": quiz_id, "trabalhou_com_carteira": step.get("ja_trabalhou") is True,
+                    "tipo_deficiencia": next((h["a"].split(": ", 1)[1] for h in history if h["a"].startswith("Tipo de deficiência informado: ")), None)},
+        "qa": history, "recommended_benefit": key, "ai_explanation": _sem_datas(step.get("explicacao")), "ai_result": step, "created_at": now_utc(),
+    })
+    asyncio.create_task(_drive_save_analysis(user, step, history))
 
 
 @api.post("/ai/quiz/{quiz_id}/answer")
-async def quiz_answer(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)):
-    qz = await db.quizzes.find_one({"quiz_id": quiz_id, "user_id": user["user_id"]}, {"_id": 0})
+async def quiz_answer(quiz_id: str, body: QuizAnswerIn, req: Request):
+    user = await _user_opt(req)
+    q = {"quiz_id": quiz_id, "user_id": user["user_id"]} if user else {"quiz_id": quiz_id, "user_id": None, "guest_hash": _hashlib.sha256((body.chave or "-").encode()).hexdigest()}
+    qz = await db.quizzes.find_one(q, {"_id": 0})
     if not qz:
         raise HTTPException(status_code=404, detail="not_found")
+    if not user and body.answer == "foto":
+        raise HTTPException(status_code=401, detail="cadastro_para_enviar_foto")
     cur = qz.get("current") or {}
     if cur.get("tipo") == "resultado":
-        return {"quiz_id": quiz_id, "step": cur, "count": len(qz["history"])}
+        return {"quiz_id": quiz_id, "step": _quiz_publico(cur, user), "count": len(qz["history"])}
     labels = {"sim": "Sim", "nao": "Não", "nao_sei": "Não sei", "pular_foto": "Não tenho esse documento agora",
               "sem_laudo": "Não tenho laudo médico (fui avisado de que o INSS exige laudo e que posso consultar um médico cadastrado pelo app)",
               "sem_cnis": "Não sei emitir o CNIS (foi oferecido o apoio da equipe para emitir)"}
@@ -3482,7 +3675,7 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)):
     except Exception as e:
         logger.error("quiz answer: %s", e)
         raise HTTPException(status_code=500, detail="ai_failed")
-    if step.get("tipo") == "resultado" and step.get("orientar_contribuicao"):
+    if step.get("tipo") == "resultado" and step.get("orientar_contribuicao") and user:
         await db.users.update_one({"user_id": user["user_id"], "maternity_contrib.status": {"$ne": "enviado"}},
                                   {"$set": {"maternity_contrib": {"status": "pendente", "created_at": now_utc(), "reminders": 0}}})
         cfg = await _get_config()
@@ -3496,16 +3689,9 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)):
         step["motivo_plano"] = ("No auxílio-acidente, o INSS costuma negar dizendo que não ficou sequela. "
                                 "O advogado junta as provas do acidente e das sequelas, pede a perícia certa e cobra os atrasados, no INSS ou na Justiça.")
     await db.quizzes.update_one({"quiz_id": quiz_id}, {"$set": {"history": history, "current": step, "atrasados": estimate}})
-    if step.get("tipo") == "resultado":
-        _emit_bg("quiz.result", {"user_id": user["user_id"], "benefit_key": step.get("benefit_key"), "benefit_name": step.get("benefit_name")})
-        key = step.get("benefit_key") if step.get("benefit_key") in BENEFIT_INFO and step.get("elegivel") is not False else None
-        await db.triages.insert_one({
-            "triage_id": f"tri_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], "answers": {"quiz_id": quiz_id, "trabalhou_com_carteira": step.get("ja_trabalhou") is True,
-                        "tipo_deficiencia": next((h["a"].split(": ", 1)[1] for h in history if h["a"].startswith("Tipo de deficiência informado: ")), None)},
-            "qa": history, "recommended_benefit": key, "ai_explanation": _sem_datas(step.get("explicacao")), "ai_result": step, "created_at": now_utc(),
-        })
-        asyncio.create_task(_drive_save_analysis(user, step, history))
-    return {"quiz_id": quiz_id, "step": step, "count": len(history)}
+    if step.get("tipo") == "resultado" and user:
+        await _quiz_gravar_resultado(user, quiz_id, step, history)
+    return {"quiz_id": quiz_id, "step": _quiz_publico(step, user), "count": len(history)}
 
 
 
@@ -5581,7 +5767,7 @@ async def sign_legal_docs(req: Request, selfie: UploadFile = File(...), full_nam
         d2 = {**d, "filename": d["filename"].replace(".pdf", " - assinado.pdf"), "created_at": when}
         asyncio.create_task(_drive_save_document(u, d2, pdf))
         out.append(d["doc_id"])
-    asyncio.create_task(_drive_save(u, f"Selfie da assinatura {sid}.jpg", img, selfie.content_type or "image/jpeg"))
+    asyncio.create_task(_drive_save(u, f"Selfie da assinatura {sid}.jpg", img, selfie.content_type or "image/jpeg", DRIVE_SUBPASTAS[4]))
     await db.audit_log.insert_one({"action": "sign_legal_docs", "user_id": user["user_id"], "ip": ip, "at": when, "code": sid, "docs": out, "selfie_check": selfie_check})
     if selfie_check.get("semelhante") is False:
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"selfie_alert": {"at": when, "code": sid, "motivo": selfie_check.get("motivo")}}})
@@ -6125,6 +6311,8 @@ async def _reminder_loop():
             await _drive_share_once()
             await _integrity_trigger()
             await _cob.renovar_anuais(db)
+            with suppress(Exception):
+                await _estornos_varrer()
             await _laudo_reminders_once()
             await _exam_reminders_once()
             await _laudo_sign_poll_once()
@@ -6653,9 +6841,8 @@ MEUINSS_AUTH_VERSION = "2026-12-v1"
 
 
 def _trusted_ip(req: Request) -> Optional[str]:
-    """IP do cliente: o último salto do X-Forwarded-For é o gravado pelo proxy da plataforma (os anteriores podem ser forjados)."""
-    hops = [h.strip() for h in (req.headers.get("x-forwarded-for") or "").split(",") if h.strip()]
-    return hops[-1] if hops else (req.client.host if req.client else None)
+    """IP do cliente: mesma regra do acesso (_ac_ip), que ignora o que o cliente forja e os saltos da borda e do balanceador."""
+    return _ac_ip(req) or None
 
 
 def _meuinss_auth_text(u: dict) -> str:
@@ -7862,6 +8049,10 @@ async def _conference_job(user: dict, conf_id: str, docs: list, have: set, in128
               "elegivel": ra.get("elegivel") is not False, "explicacao": ra.get("explicacao") or "", "revised_by_docs": True, "revised_conf_id": conf["conf_id"], "revised_at": now_utc()}
         await db.triages.update_one({"triage_id": t["triage_id"]}, {"$set": {"ai_result": ai}})
         await _notify(user["user_id"], "Sua análise foi refeita", "Refizemos a sua análise com o CNIS/PPP enviado, usando só o que pode ser aproveitado. Veja em Conferência por IA.", "info")
+    with suppress(Exception):  # motor de conferência regra por regra, com âncora (mesmo crédito)
+        _m = await _motor_rodar(user["user_id"], f"conferencia:{conf_id}")
+        out["motor_id"] = _m["motor_id"]
+        out["tempo_conferido"] = _tempo_conferido(_m["saida"], user.get("sexo"))
     await db.conferences.update_one({"conf_id": conf_id}, {"$set": {"status": "pronto", "result": out, "done_at": now_utc()}})
     await db.credit_ledger.insert_one({"entry_id": f"cl_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "kind": "CONSUMO_CONFERENCIA", "qty": -1, "status": "debitado",
                                        "ref": conf_id, "created_at": now_utc()})
@@ -14278,6 +14469,9 @@ async def servico_pedido(slug: str, body: ServicoPedidoIn, user=Depends(get_user
     item = next((i for i in _cat.vitrine(_cob.CATALOGO) if i["slug"] == slug), None)
     if not item:
         raise HTTPException(status_code=404, detail="servico_inexistente")
+    ativos = [p["pedido_id"] async for p in db.servico_pedidos.find({"user_id": user["user_id"], "slug": slug}, {"_id": 0, "pedido_id": 1})]
+    if ativos and await db.estornos.find_one({"pedido_id": {"$in": ativos}, "estado": {"$in": list(_est.ATIVOS)}}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail={"codigo": "TE-12", "texto": _est.TEXTOS["TE-12"]})  # não cobra duas vezes
     cent = (item.get("preco_anual_centavos") if body.periodicidade == "anual" else item.get("preco_mensal_centavos")) if item.get("modelo") == "assinatura" else item.get("preco_centavos")
     pid = f"sp_{uuid.uuid4().hex[:12]}"
     doc = {"pedido_id": pid, "user_id": user["user_id"], "slug": slug, "nome": item["nome"], "centavos": int(cent or 0), "forma": body.forma,
@@ -14301,8 +14495,702 @@ async def servico_pedido(slug: str, body: ServicoPedidoIn, user=Depends(get_user
     return _iso_all(doc)
 
 
+# ---------------------------------------------------------------- Página do serviço depois do pagamento ou do consumo de crédito
+import exigencias as _exg  # noqa: E402
+import estorno as _est  # noqa: E402
+import conferencia as _mc  # noqa: E402
+
+
+async def _servico_on_paid(p: dict):
+    o = await db.servico_pedidos.find_one_and_update({"payment_id": p.get("id"), "status": {"$in": ["aguardando_pagamento", "aguardando_link"]}},
+                                                     {"$set": {"status": "pago", "paid_at": now_utc()}})
+    if o:
+        await _notify(o["user_id"], "Pagamento confirmado", f"O serviço {o['nome']} foi liberado. Veja os documentos que ele pede.", "pagamento")
+
+
+async def _kinds_enviados(user_id: str) -> set:
+    return {d["kind"] async for d in db.documents.find({"user_id": user_id, "deleted_at": None, "problema": {"$ne": "ilegivel"}}, {"_id": 0, "kind": 1})}
+
+
+@api.get("/servicos/{slug}/pagina")
+async def servico_pagina(slug: str, user=Depends(get_user)):
+    """Depois do pagamento confirmado: a página do serviço com o documento exigido para começar."""
+    item = next((i for i in _cat.vitrine(_cob.CATALOGO) if i["slug"] == slug), None)
+    if not item:
+        raise HTTPException(status_code=404, detail="servico_inexistente")
+    ped = await db.servico_pedidos.find_one({"user_id": user["user_id"], "slug": slug}, {"_id": 0}, sort=[("created_at", DESCENDING)])
+    est = await db.estornos.find_one({"pedido_id": (ped or {}).get("pedido_id")}, {"_id": 0, "estorno_id": 1, "estado": 1}) if ped else None
+    gratis = item.get("modelo") == "gratuito" or not (item.get("preco_centavos") or item.get("preco_mensal_centavos"))
+    liberado = gratis or bool(ped and ped["status"] == "pago" and not ped.get("encerrado_cobranca"))
+    ex = _exg.exigencias(slug, await _kinds_enviados(user["user_id"]))
+    return {"item": item, "pedido": _iso_all(ped) if ped else None, "liberado": liberado, "exigencias": ex, "pronto": _exg.pronto(ex),
+            "estorno": est}
+
+
+@api.get("/servicos/pedidos")
+async def servico_pedidos_meus(user=Depends(get_user)):
+    rows = await db.servico_pedidos.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(100)
+    ests = {e["pedido_id"]: e async for e in db.estornos.find({"user_id": user["user_id"]}, {"_id": 0, "pedido_id": 1, "estorno_id": 1, "estado": 1})}
+    t = now_utc()
+    return [{**_iso_all(r), "estorno": ests.get(r["pedido_id"]), "pode_cancelar": r["status"] == "pago" and bool(r.get("periodicidade")) and not _est.arrependimento_ok(_aware(r.get("paid_at") or r["created_at"]), t),
+             "pode_desistir": r["status"] == "pago" and _est.arrependimento_ok(_aware(r.get("paid_at") or r["created_at"]), t)} for r in rows]
+
+
+async def _espaco_custo(ctx: dict, slug: str) -> int:
+    perfil = {"empresa": "empresa", "contabil": "contabil"}.get(ctx["office"]["kind"], "escritorio")
+    try:
+        return _cob.custo(slug, False, perfil)
+    except Exception:
+        return 0
+
+
+@api.get("/espaco/servico/{slug}/pagina")
+async def espaco_servico_pagina(slug: str, ctx=Depends(office_ctx)):
+    """Escritório, contábil e empresa: custo em crédito, saldo, trava do serviço e o documento exigido."""
+    trava = _esp.servico_permitido(ctx["office"]["kind"], slug, ctx["office"].get("cnpj"), await _registro_estado(ctx["user_id"], "OAB"))
+    nome = next((x["nome"] for x in _esp.SERVICOS if x["slug"] == slug and x["perfil_catalogo"] == ctx["office"]["kind"]), slug)
+    ult = await db.consumos.find_one({"office_id": ctx["office_id"], "servico": slug, "status": "debitado"}, {"_id": 0}, sort=[("at", DESCENDING)])
+    saldo = await _cob.saldo(db, ctx["office_id"])
+    return {"slug": slug, "nome": nome, "trava": trava, "creditos": await _espaco_custo(ctx, slug), "saldo": saldo["total"], "isento": bool(ctx.get("isento")),
+            "consumido": _iso_all({k: v for k, v in ult.items() if k in ("key", "creditos", "at")}) if ult else None,
+            "exigencias": _exg.exigencias(slug), "papel": ctx["role"]}
+
+
+class EspacoUsarIn(BaseModel):
+    key: str = Field(min_length=8, max_length=120)
+
+
+@api.post("/espaco/servico/{slug}/usar")
+async def espaco_servico_usar(slug: str, body: EspacoUsarIn, ctx=Depends(office_ctx)):
+    """Consome o crédito do serviço (idempotente pela chave) e devolve a página com o documento exigido."""
+    if ctx["role"] == "apoio":
+        raise HTTPException(status_code=403, detail="apoio_sem_conteudo")
+    await _exigir_servico(ctx, slug)
+    if ctx.get("isento"):
+        r = {"key": body.key, "status": "isento", "servico": slug, "creditos": 0, "repetido": False}
+    else:
+        await _cob.garantir_boas_vindas(db, ctx["office_id"])
+        perfil = {"empresa": "empresa", "contabil": "contabil"}.get(ctx["office"]["kind"], "escritorio")
+        try:
+            r = await _cob.consumir(db, ctx["office_id"], f"svc:{body.key}", slug, False, False, ctx["user_id"], perfil)
+        except KeyError:
+            raise HTTPException(status_code=422, detail="servico_fora_do_catalogo_do_perfil")
+        except LookupError:
+            raise HTTPException(status_code=409, detail="servico_provisorio")
+        except _cob.SaldoInsuficiente:
+            raise HTTPException(status_code=402, detail="saldo_insuficiente")
+    return {"consumo": r, "exigencias": _exg.exigencias(slug)}
+
+
+# ---------------------------------------------------------------- Motor de Conferência (regra por regra, com âncora)
+MOTOR_PROMPT = {
+    "cnis": '{"vinculos":[{"id":"1","empregador":"","inicio":"AAAA-MM-DD","fim":"AAAA-MM-DD ou null","concomitancia_declarada":false,"ancora":{"pagina":1,"trecho":""},"confianca":0.9}],'
+            '"competencias":[{"comp":"AAAA-MM","remuneracao_centavos":123456,"recolhido_centavos":null,"ancora":{"pagina":1,"trecho":""},"confianca":0.9}],'
+            '"cadastro":{"nome":"","cpf":"","nascimento":"AAAA-MM-DD","ancora":{"pagina":1,"trecho":""}}}',
+    "ppp": '{"periodos":[{"inicio":"AAAA-MM-DD","fim":"AAAA-MM-DD","empregador":"","agente":"","intensidade":"","tecnica":"","epc":"","epi_eficaz":"","ancora":{"pagina":1,"trecho":""},"confianca":0.9}]}',
+    "carta_inss": '{"especie":"","der":"AAAA-MM-DD","dib":"AAAA-MM-DD","dcb":null,"rmi_centavos":null,"carencia":null,"periodos":null,"empregadores":null,'
+                  '"competencias_calculo":null,"salarios_considerados_centavos":null,"media_centavos":null,"ancora":{"pagina":1,"trecho":""},"confianca":0.9,'
+                  '"cadastro":{"nome":"","cpf":"","nascimento":"AAAA-MM-DD","ancora":{"pagina":1,"trecho":""}}}',
+    "extrato_pagamento": '{"competencias":[{"comp":"AAAA-MM","devido_centavos":null,"data_devida":null,"pagos":[{"valor_centavos":0,"data":"AAAA-MM-DD"}],'
+                         '"descontos":[{"descricao":"","valor_centavos":0,"autorizado":false}],"status":null,"ancora":{"pagina":1,"trecho":""},"confianca":0.9}]}',
+}
+MOTOR_REGRAS_LEITURA = ("Extraia os dados deste documento previdenciário e responda SOMENTE o JSON no formato abaixo. Regras: nunca invente; o que não aparece fica null "
+                        "(competência sem linha no documento não entra na lista); valores em centavos inteiros; datas em AAAA-MM-DD; ancora.pagina é a página onde o dado está "
+                        "e ancora.trecho é o texto literal copiado do documento (até 200 caracteres); confianca de 0 a 1 é a sua segurança na leitura daquele dado. "
+                        "Em períodos da concessão, use objetos {inicio,fim,empregador,ancora}. Formato:\n")
+
+
+async def _motor_extrair(d: dict) -> dict:
+    if d.get("extracao_motor") is not None:
+        return d["extracao_motor"]
+    content, ctype = await run_in_threadpool(_get_object_sync, d["storage_path"])
+    out = _parse_json(await _analyze_image_ai(content, d.get("content_type") or ctype, MOTOR_REGRAS_LEITURA + MOTOR_PROMPT[d["kind"]])) or {}
+    await db.documents.update_one({"doc_id": d["doc_id"]}, {"$set": {"extracao_motor": out, "extracao_em": now_utc()}})
+    return out
+
+
+async def _motor_entrada(user_id: str) -> tuple:
+    docs = await db.documents.find({"user_id": user_id, "kind": {"$in": list(MOTOR_PROMPT)}, "deleted_at": None, "problema": {"$ne": "ilegivel"}},
+                                   {"_id": 0}).sort("created_at", DESCENDING).to_list(20)
+    por = {}
+    for d in docs:
+        por.setdefault(d["kind"], d)  # o mais recente de cada tipo
+    lidos = dict(zip(por, await asyncio.gather(*[_motor_extrair(d) for d in por.values()], return_exceptions=True)))
+    ok = {k: v for k, v in lidos.items() if isinstance(v, dict)}
+    anc = lambda x, doc: [dict(i, ancora={**(i.get("ancora") or {}), "documento": doc}) for i in (x or []) if isinstance(i, dict)]
+    cn, pp, ca, ex = ok.get("cnis") or {}, ok.get("ppp") or {}, ok.get("carta_inss") or {}, ok.get("extrato_pagamento") or {}
+    conc = None
+    if ca:
+        conc = {**ca, "ancora": {**(ca.get("ancora") or {}), "documento": "carta"}}
+        for k in ("periodos", "conversao_especial", "rural_considerado"):
+            if conc.get(k) is not None:
+                conc[k] = anc(conc[k], "carta")
+    entrada = {"data_referencia": datetime.now(TZ).date().isoformat(),
+               "cnis": {"vinculos": anc(cn.get("vinculos"), "CNIS"), "competencias": anc(cn.get("competencias"), "CNIS")} if cn else None,
+               "ppp": {"periodos": anc(pp.get("periodos"), "PPP")} if pp else None, "concessao": conc,
+               "pagamentos": {"competencias": anc(ex.get("competencias"), "extrato")} if ex else None,
+               "cadastro": {k: v for k, v in (("cnis", cn.get("cadastro")), ("concessao", ca.get("cadastro"))) if isinstance(v, dict)},
+               "beneficios": [{"especie": ca.get("especie"), "ancora": conc["ancora"]}] if ca.get("especie") else []}
+    return entrada, sorted(ok), sorted(k for k, v in lidos.items() if not isinstance(v, dict))
+
+
+async def _motor_base() -> str:
+    return str((await _get_config()).get("base_normativa_versao") or "base-2026.12")
+
+
+async def _motor_rodar(user_id: str, origem: str) -> dict:
+    entrada, docs, falhas = await _motor_entrada(user_id)
+    saida = _mc.executar(entrada, await _motor_base())
+    row = {"motor_id": f"mc_{uuid.uuid4().hex[:10]}", "user_id": user_id, "origem": origem, "docs": docs, "falhas_leitura": falhas, "entrada": entrada,
+           "saida": saida, "created_at": now_utc()}
+    await db.conferencias_motor.insert_one(dict(row))  # só inserção: a versão anterior continua consultável (TMC-05)
+    return row
+
+
+def _motor_resumo(m: dict) -> dict:
+    """O cliente vê só a contagem; os pontos ficam no relatório em PDF."""
+    s = m["saida"]
+    return {"motor_id": m["motor_id"], "created_at": m["created_at"].isoformat() if isinstance(m["created_at"], datetime) else m["created_at"],
+            "docs": m.get("docs"), "contagem": s["contagem"], "pendencias": s["pendencias"], "carimbo": f"Motor {s['motor']} · base {s['base']}"}
+
+
+def _motor_pdf(user: dict, m: dict) -> bytes:
+    from io import BytesIO
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib import colors as rlc
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    tinta, apoio, regua, destaque, ambar = (rlc.HexColor(x) for x in ("#1F1F1F", "#7C8583", "#E8E3D9", "#D0613A", "#F2A65A"))
+    buf = BytesIO()
+    lido = _aware(m["created_at"]).astimezone(TZ).strftime("%d/%m/%Y %H:%M")
+    rel = _mc.relatorio(m["saida"], ", ".join(x.upper() for x in m.get("docs") or []), "", lido)
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=48, rightMargin=48, topMargin=44, bottomMargin=60, title="Conferência regra por regra — Aposentei!")
+    ss = getSampleStyleSheet()
+    body = ParagraphStyle("b", parent=ss["Normal"], fontSize=10, leading=14, textColor=tinta)
+    small = ParagraphStyle("s", parent=body, fontSize=8.5, leading=12, textColor=apoio)
+    h2 = ParagraphStyle("h2", parent=body, fontSize=13, leading=18, spaceBefore=10, spaceAfter=4, fontName="Helvetica-Bold")
+    story = [Paragraph("<font size=18><b>Aposent<font color='#1F5FD6'>ei!</font></b></font>", body), Spacer(1, 8),
+             Paragraph("<b>CONFERÊNCIA DE DOCUMENTOS, REGRA POR REGRA</b>", ParagraphStyle("t", parent=ss["Title"], fontSize=14, textColor=tinta)),
+             Paragraph(f"Titular: {_esc(user.get('name') or '-')} · Documentos: {_esc(rel['resumo']['documento'] or '-')} · Leitura em {lido}", body),
+             Paragraph("Este relatório é uma conferência de documentos. Não é parecer jurídico e não substitui a análise de um advogado.", small)]
+
+    def bloco(titulo, rs, cor):
+        story.append(Paragraph(f"{titulo} ({len(rs)})", h2))
+        for r in rs:
+            cel = [Paragraph(f"<b>{r['regra']['id']} · {_esc(r['regra']['nome'])}</b>", body), Paragraph(_esc(r.get("memoria") or ""), body)]
+            for it in (r.get("itens") or [])[:12]:
+                cel.append(Paragraph("• " + _esc(it.get("descricao") or str(it.get("id"))), small))
+            for a in r.get("ancora") or []:
+                cel.append(Paragraph(f"Origem: página {a['pagina']} do {_esc(a.get('documento') or 'documento')} — “{_esc(a['trecho'])}”", small))
+            if r.get("pendencia"):
+                cel.append(Paragraph(f"<b>Ação:</b> {_esc(r['pendencia'].get('acao') or '')}" + (" (dispensada pela equipe)" if r["pendencia"].get("dispensada") else ""), body))
+            t = Table([[cel]], colWidths=[496])
+            t.setStyle(TableStyle([("LINEBEFORE", (0, 0), (0, -1), 3, cor), ("LINEBELOW", (0, 0), (-1, -1), 0.5, regua), ("LEFTPADDING", (0, 0), (-1, -1), 8)]))
+            story.extend([t, Spacer(1, 4)])
+    bloco("Comprovados", rel["comprovados"], tinta)
+    bloco("Divergências", rel["divergencias"], destaque)
+    bloco("Pendências", rel["pendencias"], ambar)
+
+    def foot(cv, _d):
+        cv.saveState(); cv.setFont("Helvetica", 7.5); cv.setFillColor(apoio)
+        cv.drawCentredString(A4[0] / 2, 30, rel["carimbo"])
+        cv.restoreState()
+    doc.build(story, onFirstPage=foot, onLaterPages=foot)
+    return buf.getvalue()
+
+
+
+
+def _tempo_conferido(saida: dict, sexo: Optional[str]) -> Optional[dict]:
+    """Integra a conferência à análise de direito: o tempo de contribuição e a carência vêm do Motor (CF-01, CF-02) e são
+    comparados com o mínimo de cada regra. Só conformidade: sem data provável e sem valor."""
+    rs = {r["regra"]["id"]: r for r in saida.get("resultados") or []}
+    cf1, cf2 = rs.get("CF-01"), rs.get("CF-02")
+    if not cf1 or cf1["estado"] != "comprovado":
+        return None
+    v = cf1["valores"]
+    total_m = v["anos"] * 12 + v["meses"]
+    regras = [("Aposentadoria por idade", 15 * 12, "tempo mínimo de 15 anos")]
+    if sexo in ("F", "M"):  # sem o sexo informado não há como escolher o mínimo: a regra não é comparada
+        regras.append(("Regras de transição por tempo de contribuição", (30 if sexo == "F" else 35) * 12, f"tempo mínimo de {30 if sexo == 'F' else 35} anos"))
+    comp = []
+    for nome, minimo, txt in regras:
+        falta = max(0, minimo - total_m)
+        comp.append({"regra": nome, "exigido": txt, "situacao": "atinge" if not falta else "nao_atinge",
+                     "texto": "O tempo conferido atinge o mínimo." if not falta else f"Faltam {falta // 12} anos e {falta % 12} meses de contribuição para o mínimo."})
+    return {"anos": v["anos"], "meses": v["meses"], "dias": v["dias"], "carencia": (cf2 or {}).get("valores", {}).get("total"),
+            "texto": f"Tempo de contribuição conferido no CNIS: {v['anos']} anos, {v['meses']} meses e {v['dias']} dias.", "comparacao": comp,
+            "carimbo": f"Motor {saida['motor']} · base {saida['base']}"}
+
+
+@api.get("/conferencia/tempo")
+async def conferencia_tempo(user=Depends(get_user)):
+    m = await db.conferencias_motor.find_one({"user_id": user["user_id"]}, {"_id": 0, "saida": 1}, sort=[("created_at", DESCENDING)])
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "sexo": 1})
+    return {"tempo": _tempo_conferido(m["saida"], (u or {}).get("sexo")) if m else None}
+
+@api.get("/conferencia/motor")
+async def motor_meus(user=Depends(get_user)):
+    rows = await db.conferencias_motor.find({"user_id": user["user_id"]}, {"_id": 0, "entrada": 0}).sort("created_at", DESCENDING).to_list(20)
+    return [_motor_resumo(r) for r in rows]
+
+
+@api.get("/conferencia/motor/{motor_id}/pdf")
+async def motor_pdf(motor_id: str, user=Depends(get_user)):
+    m = await db.conferencias_motor.find_one({"motor_id": motor_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not m:
+        raise HTTPException(status_code=404, detail="not_found")
+    pdf = await run_in_threadpool(_motor_pdf, user, m)
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="conferencia_regras_{motor_id}.pdf"'})
+
+
+class MotorIn(BaseModel):
+    entrada: dict
+    base: Optional[str] = None
+    parametros: Optional[dict] = None
+
+
+@api.post("/admin/motor/executar")
+async def admin_motor_executar(body: MotorIn, admin=Depends(require_admin)):
+    """Execução direta do motor sobre entrada estruturada (conferência interna e testes de aceite)."""
+    try:
+        return _mc.executar(body.entrada, body.base or await _motor_base(), body.parametros)
+    except _mc.SemAncora as e:
+        raise HTTPException(status_code=422, detail=f"sem_ancora:{e}")
+
+
+@api.post("/admin/motor/rodar/{user_id}")
+async def admin_motor_rodar(user_id: str, admin=Depends(require_admin)):
+    m = await _motor_rodar(user_id, f"admin:{admin['user_id']}")
+    return {**_motor_resumo(m), "saida": m["saida"]}
+
+
+@api.get("/admin/motor/{user_id}")
+async def admin_motor_lista(user_id: str, admin=Depends(require_admin)):
+    rows = await db.conferencias_motor.find({"user_id": user_id}, {"_id": 0}).sort("created_at", DESCENDING).to_list(20)
+    return [{**_motor_resumo(r), "saida": r["saida"], "falhas_leitura": r.get("falhas_leitura")} for r in rows]
+
+
+class DispensaIn(BaseModel):
+    regra: str
+    motivo: str = Field(min_length=5, max_length=500)
+
+
+@api.post("/admin/motor/{motor_id}/dispensar")
+async def admin_motor_dispensar(motor_id: str, body: DispensaIn, admin=Depends(require_admin)):
+    """TMC-19: dispensa com motivo escrito; a pendência original fica no histórico."""
+    m = await db.conferencias_motor.find_one({"motor_id": motor_id}, {"_id": 0})
+    if not m:
+        raise HTTPException(status_code=404, detail="not_found")
+    rs = m["saida"]["resultados"]
+    i = next((k for k, r in enumerate(rs) if r["regra"]["id"] == body.regra), None)
+    if i is None:
+        raise HTTPException(status_code=404, detail="regra_nao_encontrada")
+    try:
+        rs[i] = _mc.dispensar(rs[i], body.motivo, admin["user_id"], now_utc().isoformat())
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    await db.conferencias_motor.update_one({"motor_id": motor_id}, {"$set": {f"saida.resultados.{i}": rs[i]}})
+    return rs[i]
+
+
+# ---------------------------------------------------------------- Estorno do consumidor (quatro gatilhos, sete estados, sete dias)
+class EstornoIn(BaseModel):
+    pedido_id: str
+    gatilho: str = Field(pattern=r"^(documento_nao_verificavel|consumo_parcial|arrependimento|cancelamento)$")
+    coberto: Optional[int] = Field(None, ge=1, le=1200)
+    lido: Optional[int] = Field(None, ge=0, le=1200)
+    recusou_recaptura: bool = False
+
+
+def _est_out(e: dict) -> dict:
+    return {**_iso_all({k: v for k, v in e.items() if k != "historico"}), "historico": [_iso_all(h) for h in e.get("historico") or []],
+            "acompanhamento": _est.acompanhamento(e)}
+
+
+async def _est_mudar(e: dict, para: str, por: str, motivo: Optional[str] = None, **extra) -> dict:
+    t = _est.transicionar(e, para, por, now_utc(), motivo)
+    upd = {"estado": t["estado"], "atualizado_em": now_utc(), **extra}
+    r = await db.estornos.find_one_and_update({"estorno_id": e["estorno_id"], "estado": e["estado"]},
+                                               {"$set": upd, "$push": {"historico": t["historico"][-1]}}, projection={"_id": 0}, return_document=ReturnDocument.AFTER)
+    if not r:
+        raise HTTPException(status_code=409, detail="estado_mudou")
+    return r
+
+
+async def _est_aprovar(e: dict, por: str, valor_c: Optional[int] = None) -> dict:
+    v = min(int(valor_c), e["valor_devolver"]) if valor_c is not None else e["valor_devolver"]
+    e = await _est_mudar(e, "aprovado", por, None, valor_devolver=v, aprovado_em=now_utc(), devolucao_ate=_est.prazo_devolucao(now_utc(), e.get("forma")))
+    await _notify(e["user_id"], "Estorno aprovado", _est.TEXTOS["TE-06"].format(valor=_est.reais(v)), "pagamento")
+    return await _est_executar(e, por)
+
+
+async def _est_executar(e: dict, por: str) -> dict:
+    e = await _est_mudar(e, "em_processamento", por, None, tentativas=int(e.get("tentativas") or 0) + 1, tentativa_em=now_utc())
+    ped = await db.servico_pedidos.find_one({"pedido_id": e["pedido_id"]}, {"_id": 0})
+    try:
+        if ped and ped.get("payment_id") and e["valor_devolver"] > 0:
+            r = await _asaas("POST", f"/payments/{ped['payment_id']}/refund", {"value": round(e["valor_devolver"] / 100, 2), "description": "Estorno Aposentei!"})
+            op = (r or {}).get("id") or ped["payment_id"]
+        else:
+            op = "sem_cobranca"  # conta interna ou pedido sem cobrança: nada a devolver na operadora
+    except Exception as ex:
+        logger.warning("estorno %s falhou: %s", e["estorno_id"], ex)
+        e = await _est_mudar(e, "falhou", "operadora", str(ex)[:200])
+        await _notify(e["user_id"], "Não conseguimos devolver", _est.TEXTOS["TE-10"], "pagamento")
+        return e
+    e = await _est_mudar(e, "concluido", "operadora", None, concluido_em=now_utc(), operadora_id=op)
+    await db.servico_pedidos.update_one({"pedido_id": e["pedido_id"]}, {"$set": {"encerrado_cobranca": True, "status": "estornado"}})
+    await _notify(e["user_id"], "Valor devolvido", _est.TEXTOS["TE-07"], "pagamento")
+    return e
+
+
+async def _est_criar(user_id: str, ped: dict, gatilho: str, autor: str, motivo_texto: str, coberto=None, lido=None) -> dict:
+    if await db.estornos.find_one({"pedido_id": ped["pedido_id"], "estado": {"$ne": "recusado"}}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="estorno_duplicado")  # regra 6: segunda devolução do mesmo item
+    pago = 0 if ped.get("isento") else int(ped["centavos"])  # conta interna não pagou: nada a devolver
+    try:
+        v = _est.valor(gatilho, pago, coberto, lido)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="cobertura_invalida")
+    t = now_utc()
+    e = {"estorno_id": f"es_{uuid.uuid4().hex[:10]}", "user_id": user_id, "pedido_id": ped["pedido_id"], "servico": ped["nome"], "slug": ped["slug"], "gatilho": gatilho,
+         "estado": "solicitado", "ativo_key": ped["pedido_id"], "valor_pago": pago, "valor_devolver": v["devolver"], "valor_calculado": v["devolver"], "memoria": v["memoria"],
+         "forma": ped.get("forma"), "motivo_texto": motivo_texto, "autor": autor, "criado_em": t, "analise_ate": _est.prazo_analise(gatilho, t),
+         "tentativas": 0, "escalado": False, "historico": [{"de": None, "para": "solicitado", "por": autor, "em": t, "motivo": gatilho}]}
+    try:
+        await db.estornos.insert_one(dict(e))  # índice único em ativo_key: dois pedidos simultâneos não viram dois estornos
+    except Exception:
+        raise HTTPException(status_code=409, detail="estorno_duplicado")
+    e = await _est_mudar(e, "em_analise", "sistema")
+    await _notify(user_id, "Estorno solicitado", _est.TEXTOS["TE-05"], "pagamento")
+    _notify_admin_bg("Pedido de estorno", [f"Serviço: {ped['nome']}", f"Gatilho: {_est.GATILHOS[gatilho]['nome']}", f"A devolver: {_brl(v['devolver'] / 100)}"])
+    if gatilho in ("falha_tecnica", "arrependimento", "documento_nao_verificavel", "cancelamento"):  # regra fechada: aprovação sem julgamento caso a caso
+        e = await _est_aprovar(e, "sistema")
+    return e
+
+
+@api.post("/estornos")
+async def estorno_pedir(body: EstornoIn, user=Depends(get_user)):
+    ped = await db.servico_pedidos.find_one({"pedido_id": body.pedido_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not ped:
+        raise HTTPException(status_code=404, detail="not_found")
+    if ped["status"] != "pago":
+        raise HTTPException(status_code=409, detail="pedido_nao_pago")
+    if body.gatilho == "arrependimento" and not _est.arrependimento_ok(_aware(ped.get("paid_at") or ped["created_at"]), now_utc()):
+        raise HTTPException(status_code=409, detail={"codigo": "TE-08", "texto": _est.TEXTOS["TE-08"].format(motivo="o prazo de 7 dias da compra já passou.") + " " + _est.TEXTOS["TE-09"]})
+    if body.gatilho == "documento_nao_verificavel" and not body.recusou_recaptura:
+        kinds = [x["kind"] for x in _exg.exigencias(ped["slug"])] or ["cnis", "ppp"]
+        if await db.documents.count_documents({"user_id": user["user_id"], "problema": "ilegivel", "deleted_at": None, "kind": {"$in": kinds}, "created_at": {"$gte": ped["created_at"]}}) < 2:
+            raise HTTPException(status_code=409, detail={"codigo": "TE-02", "texto": _est.TEXTOS["TE-02"], "oferta": "nova_captura"})  # antes, nova captura
+    if body.gatilho == "cancelamento":
+        if ped.get("modelo") != "assinatura" and not ped.get("periodicidade"):
+            raise HTTPException(status_code=409, detail="so_assinatura")
+        ini = _aware(ped.get("paid_at") or ped["created_at"])
+        total = 365 if ped.get("periodicidade") == "anual" else 30
+        usados = min(total, (now_utc() - ini).days)
+        if usados <= _est.DESISTENCIA_DIAS:
+            raise HTTPException(status_code=409, detail={"codigo": "TE-04", "texto": "Dentro de 7 dias da compra use “Desistir e receber o valor”, sem multa."})
+        return _est_out(await _est_criar(user["user_id"], ped, "cancelamento", user["user_id"], _est.TEXTOS["TE-13"], total, usados))
+    txt = {"arrependimento": _est.TEXTOS["TE-04"], "documento_nao_verificavel": "O documento não pôde ser lido na segunda tentativa.",
+           "consumo_parcial": _est.TEXTOS["TE-03"].format(lido=body.lido, coberto=body.coberto)}[body.gatilho]
+    return _est_out(await _est_criar(user["user_id"], ped, body.gatilho, user["user_id"], txt, body.coberto, body.lido))
+
+
+@api.get("/estornos")
+async def estornos_meus(user=Depends(get_user)):
+    return [_est_out(e) for e in await db.estornos.find({"user_id": user["user_id"]}, {"_id": 0}).sort("criado_em", DESCENDING).to_list(50)]
+
+
+class ContestarIn(BaseModel):
+    motivo: str = Field(min_length=5, max_length=1000)
+
+
+@api.post("/estornos/{estorno_id}/contestar")
+async def estorno_contestar(estorno_id: str, body: ContestarIn, user=Depends(get_user)):
+    e = await db.estornos.find_one({"estorno_id": estorno_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not e or e["estado"] != "recusado":
+        raise HTTPException(status_code=404, detail="not_found")
+    if not _est.contestacao_ok(_aware(e.get("recusado_em") or e["atualizado_em"]), now_utc()):
+        raise HTTPException(status_code=409, detail="prazo_contestacao_encerrado")
+    return _est_out(await _est_mudar(e, "em_analise", user["user_id"], body.motivo.strip(), analise_ate=now_utc() + timedelta(hours=48), contestado_em=now_utc()))
+
+
+@api.post("/estornos/{estorno_id}/tentar-de-novo")
+async def estorno_retentar(estorno_id: str, user=Depends(get_user)):
+    e = await db.estornos.find_one({"estorno_id": estorno_id, "user_id": user["user_id"], "estado": "falhou"}, {"_id": 0})
+    if not e:
+        raise HTTPException(status_code=404, detail="not_found")
+    return _est_out(await _est_executar(e, user["user_id"]))
+
+
+def _est_recibo_pdf(user: dict, e: dict) -> bytes:
+    from io import BytesIO
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
+    buf, ss = BytesIO(), getSampleStyleSheet()
+    m = e.get("memoria") or {}
+    linhas = [f"Titular: {_esc(user.get('name') or '-')}", f"Serviço: {_esc(e['servico'])}", f"Motivo: {_esc(_est.GATILHOS[e['gatilho']]['nome'])}",
+              f"Valor pago: {_est.reais(e['valor_pago'])}", f"Valor devolvido: {_est.reais(e['valor_devolver'])}"]
+    if m:
+        linhas += [f"Período lido: {m['fracao_usada']}", f"Parte devolvida: {m['fracao_devolvida']}", f"Conta: {_esc(m['conta'])}"]
+    linhas += [f"Solicitado em: {_aware(e['criado_em']).astimezone(TZ).strftime('%d/%m/%Y %H:%M')}",
+               f"Concluído em: {_aware(e['concluido_em']).astimezone(TZ).strftime('%d/%m/%Y %H:%M')}", f"Identificador da operadora: {_esc(e.get('operadora_id') or '-')}",
+               f"Estorno: {e['estorno_id']}", _est.APOIO]
+    SimpleDocTemplate(buf, pagesize=A4, title="Comprovante de estorno").build(
+        [Paragraph("<b>Aposent<font color='#1F5FD6'>ei!</font> — Comprovante de estorno</b>", ss["Title"]), Spacer(1, 12)] + [Paragraph(x, ss["Normal"]) for x in linhas])
+    return buf.getvalue()
+
+
+@api.get("/estornos/{estorno_id}/comprovante")
+async def estorno_comprovante(estorno_id: str, user=Depends(get_user)):
+    e = await db.estornos.find_one({"estorno_id": estorno_id, "user_id": user["user_id"], "estado": "concluido"}, {"_id": 0})
+    if not e:
+        raise HTTPException(status_code=404, detail="not_found")
+    return Response(content=await run_in_threadpool(_est_recibo_pdf, user, e), media_type="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="estorno_{estorno_id}.pdf"'})
+
+
+class FalhaTecnicaIn(BaseModel):
+    pedido_id: str
+    motivo: str = Field(min_length=5, max_length=300)
+
+
+async def estorno_falha_tecnica(pedido_id: str, motivo: str) -> Optional[dict]:
+    """Gatilho 1: o sistema abre e aprova o estorno integral sem ação do titular (TES-01, TES-02)."""
+    ped = await db.servico_pedidos.find_one({"pedido_id": pedido_id, "status": "pago"}, {"_id": 0})
+    if not ped:
+        return None
+    return await _est_criar(ped["user_id"], ped, "falha_tecnica", "sistema", _est.TEXTOS["TE-01"] + f" ({motivo})")
+
+
+@api.post("/admin/estornos/falha-tecnica")
+async def admin_estorno_falha(body: FalhaTecnicaIn, admin=Depends(require_admin)):
+    e = await estorno_falha_tecnica(body.pedido_id, body.motivo)
+    if not e:
+        raise HTTPException(status_code=404, detail="pedido_nao_pago")
+    return _est_out(e)
+
+
+@api.get("/admin/estornos")
+async def admin_estornos(admin=Depends(require_admin)):
+    await _estornos_varrer()
+    rows = await db.estornos.find({}, {"_id": 0}).sort("criado_em", DESCENDING).to_list(300)
+    nomes = {u["user_id"]: u.get("name") or u.get("email") async for u in db.users.find({"user_id": {"$in": list({r["user_id"] for r in rows})}}, {"_id": 0, "user_id": 1, "name": 1, "email": 1})}
+    return [{**_est_out(r), "titular": nomes.get(r["user_id"])} for r in rows]
+
+
+class DecisaoIn(BaseModel):
+    aprovar: bool
+    motivo: Optional[str] = Field(None, max_length=500)
+    valor_centavos: Optional[int] = Field(None, ge=0)
+
+
+@api.post("/admin/estornos/{estorno_id}/decidir")
+async def admin_estorno_decidir(estorno_id: str, body: DecisaoIn, admin=Depends(require_admin)):
+    e = await db.estornos.find_one({"estorno_id": estorno_id, "estado": "em_analise"}, {"_id": 0})
+    if not e:
+        raise HTTPException(status_code=404, detail="not_found")
+    if body.aprovar:
+        return _est_out(await _est_aprovar(e, admin["user_id"], body.valor_centavos))
+    if not (body.motivo or "").strip():
+        raise HTTPException(status_code=400, detail="motivo_obrigatorio")  # recusa sem motivo não é auditável
+    e = await _est_mudar(e, "recusado", admin["user_id"], body.motivo.strip(), recusado_em=now_utc(), motivo_texto=body.motivo.strip())
+    await db.estornos.update_one({"estorno_id": estorno_id}, {"$unset": {"ativo_key": ""}})
+    await _notify(e["user_id"], "Estorno não aprovado", _est.TEXTOS["TE-08"].format(motivo=body.motivo.strip()) + " " + _est.TEXTOS["TE-09"], "pagamento")
+    return _est_out(e)
+
+
+async def _estornos_varrer():
+    """Prazo em dias corridos: análise vencida aprova sozinha; devolução vencida escala e avisa (TE-11); falha tenta de novo."""
+    t = now_utc()
+    async for e in db.estornos.find({"estado": "em_analise", "analise_ate": {"$lt": t}}, {"_id": 0}):
+        with suppress(Exception):
+            await _est_aprovar(e, "prazo")  # consumo parcial: o calculado, que nunca passa do pedido
+    async for e in db.estornos.find({"estado": "falhou", "tentativas": {"$lt": 4}, "tentativa_em": {"$lt": t - timedelta(hours=6)}}, {"_id": 0}):
+        with suppress(Exception):
+            await _est_executar(e, "sistema")
+    async for e in db.estornos.find({"estado": {"$in": ["aprovado", "em_processamento", "falhou"]}, "devolucao_ate": {"$lt": t}, "escalado": False}, {"_id": 0}):
+        r = await db.estornos.update_one({"estorno_id": e["estorno_id"], "escalado": False}, {"$set": {"escalado": True, "escalado_em": t}})
+        if r.modified_count:
+            await db.audit_log.insert_one({"action": "estorno.escalado", "estorno_id": e["estorno_id"], "at": t})
+            await _notify(e["user_id"], "Prazo do estorno", _est.TEXTOS["TE-11"], "pagamento")
+            _notify_admin_bg("Estorno com prazo estourado", [f"Estorno {e['estorno_id']}", f"Serviço: {e['servico']}"])
+
+
+# ---------------------------------------------------------------- Levar meu caso a um advogado (código de compartilhamento)
+TRANSF_ITENS = {"relatorio": "Relatório do caso", "documentos": "Documentos enviados", "mapa_prova": "Mapa de prova"}
+_TR_PEPPER = _hashlib.sha256(f"transferencia:{JWT_SECRET}".encode()).hexdigest()
+
+
+def _tr_hash(c: str) -> str:
+    return _hashlib.sha256(f"{_TR_PEPPER}:{c}".encode()).hexdigest()
+
+
+class TransfIn(BaseModel):
+    itens: List[str] = Field(min_length=1, max_length=3)
+    consentimento: bool = False
+
+
+def _tr_out(t: dict, nome_escritorio: Optional[str] = None) -> dict:
+    x = _iso_all({k: v for k, v in t.items() if k not in ("codigo_hash", "devolutivas", "acessos")})
+    x["itens_nomes"] = [TRANSF_ITENS[i] for i in t["itens"]]
+    x["devolutivas"] = [_iso_all(d) for d in t.get("devolutivas") or []]
+    if t["status"] == "aguardando" and _aware(t["expira_em"]) <= now_utc():
+        x["status"] = "expirado"
+    x["escritorio"] = nome_escritorio
+    return x
+
+
+@api.post("/app/casos/meu/transferencia")
+async def transferencia_criar(body: TransfIn, user=Depends(get_user)):
+    """Só por ação do titular, com o que ele marcou; código de seis dígitos, uso único, vale sete dias."""
+    if not body.consentimento:
+        raise HTTPException(status_code=400, detail="consentimento_obrigatorio")
+    itens = sorted(set(body.itens))
+    if any(i not in TRANSF_ITENS for i in itens):
+        raise HTTPException(status_code=400, detail="item_invalido")
+    if await db.transferencias.count_documents({"user_id": user["user_id"], "status": "aguardando", "expira_em": {"$gt": now_utc()}}) >= 5:
+        raise HTTPException(status_code=429, detail="limite_codigos")
+    for _ in range(5):
+        cod = f"{pysecrets.randbelow(1_000_000):06d}"
+        if not await db.transferencias.find_one({"codigo_hash": _tr_hash(cod), "status": "aguardando"}, {"_id": 1}):
+            break
+    t = now_utc()
+    row = {"transf_id": f"tr_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "codigo_hash": _tr_hash(cod), "itens": itens, "status": "aguardando",
+           "consentimento": {"em": t, "itens": itens, "texto": "Você escolhe o que o advogado vai ver. Nada é compartilhado sem a sua confirmação."},
+           "criado_em": t, "expira_em": t + timedelta(days=7), "office_id": None, "devolutivas": []}
+    await db.transferencias.insert_one(dict(row))
+    return {**_tr_out(row), "codigo": cod}
+
+
+@api.get("/app/casos/meu/transferencias")
+async def transferencias_minhas(user=Depends(get_user)):
+    rows = await db.transferencias.find({"user_id": user["user_id"]}, {"_id": 0}).sort("criado_em", DESCENDING).to_list(50)
+    offs = {o["office_id"]: o["name"] async for o in db.offices.find({"office_id": {"$in": [r["office_id"] for r in rows if r.get("office_id")]}}, {"_id": 0, "office_id": 1, "name": 1})}
+    return [_tr_out(r, offs.get(r.get("office_id"))) for r in rows]
+
+
+@api.delete("/app/casos/meu/transferencia/{transf_id}")
+async def transferencia_revogar(transf_id: str, user=Depends(get_user)):
+    r = await db.transferencias.update_one({"transf_id": transf_id, "user_id": user["user_id"], "status": {"$in": ["aguardando", "vinculada"]}},
+                                           {"$set": {"status": "revogada", "revogada_em": now_utc()}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    await db.audit_log.insert_one({"action": "transferencia.revogada", "transf_id": transf_id, "by": user["user_id"], "at": now_utc()})
+    return {"ok": True}
+
+
+class ResgateIn(BaseModel):
+    codigo: str = Field(min_length=6, max_length=12)
+
+
+@api.post("/office/transferencias/resgatar")
+async def transferencia_resgatar(body: ResgateIn, ctx=Depends(office_ctx)):
+    """O código abre uma vez e vincula o caso ao espaço do advogado. Cinco erros em 15 minutos bloqueiam novas tentativas."""
+    if ctx["office"]["kind"] != "escritorio" and not ctx.get("isento"):
+        raise HTTPException(status_code=403, detail="so_escritorio_de_advocacia")
+    if ctx["role"] == "apoio":
+        raise HTTPException(status_code=403, detail="apoio_sem_conteudo")
+    since = now_utc() - timedelta(minutes=15)
+    if await db.transferencia_tentativas.count_documents({"user_id": ctx["user_id"], "at": {"$gt": since}, "ok": False}) >= 5:
+        raise HTTPException(status_code=429, detail="tentativas_excessivas")
+    cod = re.sub(r"\D", "", body.codigo)
+    t = await db.transferencias.find_one_and_update({"codigo_hash": _tr_hash(cod), "status": "aguardando", "expira_em": {"$gt": now_utc()}},
+                                                     {"$set": {"status": "vinculada", "office_id": ctx["office_id"], "vinculada_por": ctx["user_id"], "vinculada_em": now_utc()}},
+                                                     projection={"_id": 0}, return_document=ReturnDocument.AFTER)
+    await db.transferencia_tentativas.insert_one({"user_id": ctx["user_id"], "office_id": ctx["office_id"], "at": now_utc(), "ok": bool(t)})
+    if not t:
+        raise HTTPException(status_code=404, detail="codigo_invalido")
+    await _notify(t["user_id"], "Seu caso foi aberto pelo advogado", f"{ctx['office']['name']} abriu o seu caso com o código. Você pode cancelar o acesso em Levar meu caso a um advogado.", "info")
+    return _tr_out(t, ctx["office"]["name"])
+
+
+async def _tr_vinculada(transf_id: str, ctx: dict) -> dict:
+    t = await db.transferencias.find_one({"transf_id": transf_id, "office_id": ctx["office_id"]}, {"_id": 0})
+    if not t:
+        raise HTTPException(status_code=404, detail="not_found")
+    if t["status"] != "vinculada":
+        raise HTTPException(status_code=403, detail="acesso_revogado")  # revogação vale na requisição seguinte
+    await db.transferencias.update_one({"transf_id": transf_id}, {"$push": {"acessos": {"por": ctx["user_id"], "em": now_utc()}}})
+    return t
+
+
+@api.get("/office/transferencias")
+async def transferencias_escritorio(ctx=Depends(office_ctx)):
+    rows = await db.transferencias.find({"office_id": ctx["office_id"]}, {"_id": 0}).sort("vinculada_em", DESCENDING).to_list(200)
+    nomes = {u["user_id"]: u.get("name") or "Cliente" async for u in db.users.find({"user_id": {"$in": [r["user_id"] for r in rows]}}, {"_id": 0, "user_id": 1, "name": 1})}
+    return [{**_tr_out(r, ctx["office"]["name"]), "titular": nomes.get(r["user_id"]) if r["status"] == "vinculada" else None} for r in rows]
+
+
+@api.get("/office/transferencias/{transf_id}")
+async def transferencia_abrir(transf_id: str, ctx=Depends(office_ctx)):
+    """Só os itens marcados pelo titular; o resto do caso não aparece."""
+    t = await _tr_vinculada(transf_id, ctx)
+    u = await db.users.find_one({"user_id": t["user_id"]}, {"_id": 0, "name": 1})
+    out = {**_tr_out(t, ctx["office"]["name"]), "titular": (u or {}).get("name") or "Cliente"}
+    if "relatorio" in t["itens"]:
+        confs = await db.conferences.find({"user_id": t["user_id"], "status": "pronto"}, {"_id": 0, "conf_id": 1, "created_at": 1, "result.beneficio": 1}).sort("created_at", DESCENDING).to_list(10)
+        mots = await db.conferencias_motor.find({"user_id": t["user_id"]}, {"_id": 0, "entrada": 0}).sort("created_at", DESCENDING).to_list(5)
+        out["relatorio"] = {"conferencias": [_iso_all({"conf_id": c["conf_id"], "created_at": c["created_at"], "beneficio": (c.get("result") or {}).get("beneficio")}) for c in confs],
+                            "motor": [_motor_resumo(m) for m in mots]}
+    if "documentos" in t["itens"]:
+        docs = await db.documents.find({"user_id": t["user_id"], "deleted_at": None, "generated": {"$ne": True}, "legal_internal": {"$ne": True}},
+                                       {"_id": 0, "doc_id": 1, "kind": 1, "filename": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(100)
+        out["documentos"] = [{**_iso_all(d), "tipo": KIND_LABEL.get(d["kind"], d["kind"])} for d in docs]
+    if "mapa_prova" in t["itens"]:
+        m = await db.conferencias_motor.find_one({"user_id": t["user_id"]}, {"_id": 0, "entrada": 1}, sort=[("created_at", DESCENDING)])
+        ent = (m or {}).get("entrada") or {}
+        pp = [_mc._norm(x.get("empregador")) for x in (ent.get("ppp") or {}).get("periodos") or []]
+        per = [{"inicio": v.get("inicio"), "fim": v.get("fim"), "empregador": v.get("empregador"), "tem_ppp": _mc._norm(v.get("empregador")) in pp}
+               for v in (ent.get("cnis") or {}).get("vinculos") or [] if v.get("inicio")]
+        out["mapa_prova"] = _lt.mapa_prova(per) if per else {"periodos": [], "entregue": False}
+    return out
+
+
+@api.get("/office/transferencias/{transf_id}/documentos/{doc_id}")
+async def transferencia_documento(transf_id: str, doc_id: str, ctx=Depends(office_ctx)):
+    t = await _tr_vinculada(transf_id, ctx)
+    if "documentos" not in t["itens"]:
+        raise HTTPException(status_code=403, detail="fora_do_escopo")
+    d = await db.documents.find_one({"doc_id": doc_id, "user_id": t["user_id"], "generated": {"$ne": True}, "legal_internal": {"$ne": True}}, {"_id": 0})
+    if not d:
+        raise HTTPException(status_code=404, detail="not_found")
+    content, ctype = await run_in_threadpool(_get_object_sync, d["storage_path"])
+    return Response(content=content, media_type=ctype)
+
+
+@api.get("/office/transferencias/{transf_id}/relatorio/{motor_id}/pdf")
+async def transferencia_relatorio(transf_id: str, motor_id: str, ctx=Depends(office_ctx)):
+    t = await _tr_vinculada(transf_id, ctx)
+    if "relatorio" not in t["itens"]:
+        raise HTTPException(status_code=403, detail="fora_do_escopo")
+    m = await db.conferencias_motor.find_one({"motor_id": motor_id, "user_id": t["user_id"]}, {"_id": 0})
+    if not m:
+        raise HTTPException(status_code=404, detail="not_found")
+    u = await db.users.find_one({"user_id": t["user_id"]}, {"_id": 0})
+    return Response(content=await run_in_threadpool(_motor_pdf, u or {}, m), media_type="application/pdf")
+
+
+class DevolutivaIn(BaseModel):
+    titulo: str = Field(min_length=3, max_length=120)
+    texto: str = Field(min_length=5, max_length=4000)
+
+
+@api.post("/office/transferencias/{transf_id}/devolutiva")
+async def transferencia_devolutiva(transf_id: str, body: DevolutivaIn, ctx=Depends(office_ctx)):
+    """A entrega do advogado volta ao aplicativo do cliente, com o mesmo consentimento."""
+    t = await _tr_vinculada(transf_id, ctx)
+    d = {"id": f"dv_{uuid.uuid4().hex[:8]}", "titulo": body.titulo.strip(), "texto": body.texto.strip(), "por": ctx["office"]["name"], "em": now_utc()}
+    await db.transferencias.update_one({"transf_id": transf_id}, {"$push": {"devolutivas": d}})
+    await _notify(t["user_id"], "O advogado enviou uma devolutiva", f"{ctx['office']['name']}: {d['titulo']}", "info")
+    return _iso_all(d)
+
+
+
 @api.get("/catalogo")
-async def catalogo_get(perfil: str = "consumidor", user=Depends(get_user)):
+async def catalogo_get(perfil: str = "consumidor"):
     """Consumidor vê preço e nunca crédito; escritório/empresa veem crédito e nunca preço de varejo; contábil é estrutura provisória."""
     c = _cob.CATALOGO
     if perfil == "consumidor":
@@ -14794,6 +15682,7 @@ async def startup():
     asyncio.create_task(_bases.gravar(db))
     app.state.index_task = asyncio.create_task(ensure_indexes())
     asyncio.create_task(_cob.ensure_indexes(db))
+    await db.estornos.create_index("ativo_key", unique=True, sparse=True)
     asyncio.create_task(_norm_seed())
     asyncio.create_task(_marketplace_shutdown_once())
     asyncio.create_task(_texts_cleanup_once())

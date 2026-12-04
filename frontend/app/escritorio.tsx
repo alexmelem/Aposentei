@@ -152,7 +152,9 @@ export default function Escritorio() {
               <Text style={styles.h}>Serviços deste espaço</Text>
               {servicos.map((x) => (
                 <View key={x.slug} style={styles.mrow} testID={`servico-${x.slug}`}>
-                  <Text style={styles.t}>{x.nome}</Text>
+                  {x.pode ? <Pressable testID={`servico-usar-${x.slug}`} onPress={() => router.push({ pathname: "/espaco-servico/[slug]", params: { slug: x.slug } } as any)} accessibilityRole="button" style={{ minHeight: 44, justifyContent: "center" }}>
+                    <Text style={[styles.t, { textDecorationLine: "underline" }]}>{x.nome} ›</Text>
+                  </Pressable> : <Text style={styles.t}>{x.nome}</Text>}
                   {!x.pode ? (<>
                     <Text style={styles.small}>{x.texto}</Text>
                     {x.codigo === "TR-04" ? <Pressable testID={`servico-declarar-${x.slug}`} onPress={() => router.push("/registro" as any)} style={styles.planLink2}><Text style={styles.linkT2}>Declarar registro</Text></Pressable> : null}
@@ -166,6 +168,7 @@ export default function Escritorio() {
             <View style={styles.card} testID="office-tools-links">
               <Text style={styles.h}>Ferramentas</Text>
               <PrimaryButton testID="office-open-tools" title="Ler CNIS e PPP" variant="outline" onPress={() => router.push({ pathname: "/office-tools", params: { office: cur } } as any)} />
+              {d.office.kind === "escritorio" ? <PrimaryButton testID="office-open-transferencia" title="Abrir caso de cliente por código" variant="outline" onPress={() => router.push("/office-transferencia" as any)} /> : null}
               {d.office.kind === "empresa" ? <PrimaryButton testID="office-open-empresa" title="Guia de orientação da empresa" variant="outline"
                 onPress={() => router.push({ pathname: "/office-empresa", params: { office: cur } } as any)} /> : null}
             </View>

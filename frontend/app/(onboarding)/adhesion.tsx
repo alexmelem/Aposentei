@@ -185,10 +185,10 @@ function Option({ title, price, lines, selected, onPress, testID, icon, badge, n
 
 const styles = StyleSheet.create({
   promoBox: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, padding: spacing.md, gap: spacing.sm },
-  promoTitle: { fontSize: fontSize.md, fontWeight: "800", color: colors.onSurface },
-  promoInput: { flex: 1, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, minHeight: 52, fontSize: fontSize.md, color: colors.onSurface },
+  promoTitle: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
+  promoInput: { flex: 1, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, minHeight: 52, fontSize: fontSize.base, color: colors.onSurface },
   promoBtn: { minHeight: 52, paddingHorizontal: spacing.md, borderRadius: radius.md, backgroundColor: colors.brandPrimary, justifyContent: "center" },
-  promoBtnText: { color: colors.onBrandPrimary, fontWeight: "800", fontSize: fontSize.md },
+  promoBtnText: { color: colors.onBrandPrimary, fontWeight: "800", fontSize: fontSize.base },
   promoOk: { color: colors.success, fontWeight: "700", fontSize: fontSize.sm },
   optNote: { fontSize: 12, color: colors.muted, fontStyle: "italic", lineHeight: 17 },
   root: { flex: 1, backgroundColor: colors.surface },

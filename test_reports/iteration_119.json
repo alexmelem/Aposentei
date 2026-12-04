@@ -1,0 +1,45 @@
+{
+  "summary": "Iteration 119 checked plan credits (Tabela 28), annual price shown as total plus installments, the single-payment vs subscription service pages, the 'O que você recebe' card, and the visitor IP fix. Backend: tests/test_quiz_visitante.py passed 18/18. The new tests/test_iter119_planos_exibicao.py passed 11/11. exibicao_plano('escritorio','anual') returns 5 cases, the '75 por cento' text and parcela_anual 319.92. A probe showed guest_ip = 34.170.12.145, which matches api.ipify for both curl and browser. Forged XFF values (one or three hops) were ignored. A forged CF-Connecting-IP was blocked by Cloudflare with a 403. Frontend at 375x667, logged in as test_owner_desat: on Anual, plan-anual-* shows '12x de R$ 319,92 / 594,92 / 1.053,25' and 'Total anual R$ 3.839 / 7.139 / 12.639'. Escritório shows 5 cases plus the 75 percent line, Pro shows 11 plus 50 percent, and Multi shows 23 with no extra line. On Mensal it shows R$ 349/649/1.149 per month with 5/10/20 cases. Payment was not completed. /servico/relatorio-caso, as visitor and as teste@inssfacil.com, shows servico-descricao with 4 items and 'Pagamento único. Sem mensalidade.', with no Mensal/Anual selector. /servico/acompanhamento-caso has the toggle, and on Anual servico-parcelas reads 'Total anual R$ 149, em 12x de R$ 12,42'. /servico/diagnostico-caso as visitor shows 'Serviço gratuito' and 'Começar grátis', which goes to /quiz. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "server.py _trusted_ip (line ~6842, used by the Meu INSS authorization audit at ~6878)", "issue": "Still returns hops[-1], the GCP load balancer IP 35.186.245.91, so every authorization signature records the same IP. Iteration 118 asked to fix both _ac_ip and _trusted_ip; only _ac_ip was changed."},
+      {"endpoint": "server.py _ac_ip xs[-3]", "issue": "The hop position is hardcoded. It works for this container (curl and browser both give the real IP), but of the 5 visitor quizzes from the last 2h, 4 (from requests made before or outside my runs) had Cloudflare edge IPs as guest_ip (104.22.62.12 x2, 104.22.64.74, 172.69.58.113). So some client paths add an extra hop and the visitor limit falls on Cloudflare edge IPs. The production chain may also differ. Prefer CF-Connecting-IP (already first) and a trusted hop count from an env var, and check on the deployed domain."},
+      {"endpoint": "cobranca.exibicao_plano parcela_anual", "issue": "round(anual/12, 2) means 12 x 319.92 = 3839.04 against a total of 3839 (Pro: 12 x 594.92 = 7139.04). The displayed installments add up to 4 centavos more than the total. Show the last installment adjusted, or check how Asaas splits the amount."},
+      {"endpoint": "cobranca.exibicao_plano (Escritório anual)", "issue": "Spec gap, not a code bug. Credits are rounded up (AR-02: 57.5 to 58), so the client gets 8 extra credits, which is 80 percent of a case, but the text says 75 percent as Tabela 28 requires. The text follows the spec but understates the real credit balance. Flag this to the product owner."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "planos.tsx:82 plans-pagamento-valor", "issue": "Typo with a stray space and parenthesis: 'em 12x de R$ 319,92 ( com 5 casos completos por mês, ...)'", "testID": "plans-pagamento-valor", "priority": "LOW"},
+      {"component": "servico/[slug].tsx diagnostico-caso (logged in)", "issue": "For a logged-in user the backend returns liberado=true. The screen then shows the title 'Seu serviço' and the button 'Começar o serviço', not 'Serviço gratuito' and 'Começar grátis', and the 'O que você recebe' card is hidden. The visitor view is correct. Confirm whether logged-in users should see the same free-service copy and description.", "testID": "servico-liberado", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/servico/acompanhamento-caso", "issues": ["The Mensal/Anual toggle sits below the description card, near or below the fold at 667px. Tapping it changes the price card at the top, which is off-screen, so the user does not see the change. Consider moving the toggle into or right under the price card."]},
+      {"screen": "/planos", "issues": ["The period toggle uses accessibilityRole='radio' but exposes no aria-checked or aria-selected on web (both were null in DOM). Minor accessibility issue."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_quiz_visitante.py", "/app/backend/tests/test_iter119_planos_exibicao.py", "/app/backend/tests/iter119_ip_probe.py", "/app/test_reports/pytest/iter119_quiz_visitante.xml", "/app/test_reports/pytest/iter119_planos.xml"],
+  "action_items": [
+    "MEDIUM: Fix _trusted_ip (server.py ~6842) the same way as _ac_ip. Move both into one helper with the trusted hop count from an env var, and check on the deployed domain that guest_ip is the client IP (Cloudflare IPs were seen for some preview visitors).",
+    "LOW: Make the installments add up to the total (319,92 x 12 = 3.839,04 against 3.839), or show 'aprox.' or adjust the last installment.",
+    "LOW: planos.tsx:82 – remove the stray '( com' and write '(com'.",
+    "LOW: Decide the logged-in copy for diagnostico-caso ('Seu serviço' and no description card, against 'Serviço gratuito' and 'Começar grátis' for visitors).",
+    "LOW: Move the Mensal/Anual toggle on subscription services next to the price card.",
+    "INFO: planos.tsx recomputes casos/extra locally (ar()). The backend already exposes anual_exibicao via catalogo.faixas_planos. Using it would avoid two sources of truth."
+  ],
+  "critical_code_review_comments": [
+    "planos.tsx ar() duplicates cobranca.exibicao_plano logic in TypeScript, which risks drift. The outputs match today (5+75, 11+50, 23).",
+    "servico/[slug].tsx RESULTA descriptions are hardcoded in the frontend while prices come from the catalogo CSV. A new slug gets no description card until code changes.",
+    "_ac_ip comment says the first address may be forged, and the code correctly ignores it. The hop index is fragile across environments."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter119_planos_exibicao.py (new)", "/app/backend/tests/iter119_ip_probe.py (new probe; deletes its quizzes by quiz_id)"],
+  "success_rate": {"backend": "100% (29/29 tests)", "frontend": "100% of requested checks (minor issues listed)"},
+  "seed_data_creation": "None kept. The probe and browser-made guest quizzes were deleted by quiz_id. The test_quiz_visitante.py module cleans up its own quizzes and triages by id. No billing orders created.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Each browser_automation call is a fresh context; log in via /login (login-email, login-password, login-submit). /planos needs test_owner_desat@exemplo.com / Teste123!. Default period is Anual. testIDs: plans-anual, plans-mensal, plan-{k}, plan-anual-{k}, plan-extra-{k}, plans-continue, plans-pagamento-valor, plans-pagamento-voltar. Service page testIDs: servico-resumo, servico-preco, servico-parcelas, servico-descricao, servico-mensal, servico-anual, servico-forma-*, servico-gratis. To check the recorded visitor IP run python tests/iter119_ip_probe.py N. Container public IP is 34.170.12.145.",
+  "rca_of_issue": "The iteration 118 HIGH issue is resolved in preview. _ac_ip now uses CF-Connecting-IP, then XFF[-3]. The observed chain is [forged..., real, Cloudflare, LB], and the recorded IP equals the real public IP with or without forged XFF. _trusted_ip was not changed and still records the LB IP."
+}

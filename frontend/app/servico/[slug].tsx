@@ -1,75 +1,145 @@
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { DESTINO } from "@/src/components/home/Vitrine";
+import { CONECTADOS, OfertasPagas } from "@/src/components/home/OfertasPagas";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useAuth } from "@/src/utils/auth";
 
 const brl = (c?: number | null) => (c == null ? "" : `R$ ${(c / 100).toFixed(2).replace(".", ",").replace(",00", "")}`);
-const FORMAS = [["PIX", "Pix", "Confirmação em minutos"], ["BOLETO", "Boleto", "Compensa em até 3 dias úteis"], ["CREDIT_CARD", "Cartão de crédito", "Confirmação imediata"]];
+// o que cada serviço entrega, mostrado na página de pagamento
+const RESULTA: Record<string, string[]> = {
+  "diagnostico-caso": ["Perguntas simples sobre a sua vida de trabalho", "Diz se o seu caso está de acordo com as regras de um benefício", "Guia para dar entrada no Meu INSS"],
+  "relatorio-caso": ["Leitura do seu CNIS, vínculo por vínculo", "Tempo de contribuição e carência conferidos", "O que falta comprovar e como corrigir", "Relatório em PDF para guardar ou levar ao advogado"],
+  "relatorio-caso-especial": ["Tudo do Relatório do meu caso", "Conferência do PPP: agentes, intensidade, técnica e EPI", "Períodos de atividade especial que podem contar a mais", "Relatório em PDF"],
+  "revisao-beneficio": ["Conferência da carta de concessão com o seu CNIS", "Períodos, salários e datas que ficaram de fora", "Lista do que pode ser revisto, com o trecho de cada documento", "Relatório em PDF"],
+  "pagamento-nao-recebido": ["Conferência do extrato de pagamento mês a mês", "Meses não pagos, pagos a menor ou em dobro", "Descontos sem autorização", "Relatório em PDF"],
+  "simulacao-beneficio": ["Leitura do CNIS e regras que se aplicam a você", "Data provável em que você atinge cada regra", "Estimativa do valor do benefício", "Relatório em PDF"],
+  "recurso-negativa": ["Leitura da carta de negativa do INSS", "Motivos da negativa e documentos que respondem a cada um", "Passo a passo para apresentar o recurso"],
+  "preparacao-pericia": ["Conferência do laudo: CID, data, assinatura e CRM", "Lista do que levar no dia da perícia", "Orientação do que dizer e do que não esquecer"],
+  "acompanhamento-caso": ["Acompanhamento mensal do seu pedido no INSS", "Aviso quando houver exigência ou mudança", "Cancela quando quiser"],
+};
 
-/** Link de serviço leva ao pagamento: o que é, quanto custa (em real) e a forma de pagamento. Gratuito segue direto para o fluxo. */
+const FORMAS = [["PIX", "Pix", "Confirmação em minutos"], ["BOLETO", "Boleto", "Compensa em até 3 dias úteis"], ["CREDIT_CARD", "Cartão de crédito", "Confirmação imediata"]];
+type Ex = { kind: string; label: string; formato: string; obrigatorio: boolean; enviado: boolean };
+
+/** Serviço pago: primeiro o pagamento; confirmado, a página do serviço com o documento exigido para começar. */
 export default function Servico() {
   const router = useRouter();
   const { slug = "" } = useLocalSearchParams<{ slug: string }>();
-  const [item, setItem] = useState<any>(null);
+  const [pg, setPg] = useState<any>(null);
   const [per, setPer] = useState<"mensal" | "anual">("mensal");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
-  useEffect(() => { api<any>("/catalogo?perfil=consumidor").then((r) => setItem((r.itens || []).find((i: any) => i.slug === slug) || false)).catch(() => setItem(false)); }, [slug]);
+  const { user } = useAuth();
+  // visitante vê o serviço e o preço; o cadastro é pedido ao contratar
+  const load = useCallback(() => {
+    if (!user) { api<any>("/catalogo?perfil=consumidor").then((r) => { const it = (r.itens || []).find((i: any) => i.slug === slug); setPg(it ? { item: it, liberado: false, exigencias: [] } : false); }).catch(() => setPg(false)); return; }
+    api<any>(`/servicos/${slug}/pagina`).then(setPg).catch(() => setPg(false));
+  }, [slug, user]);
+  useFocusEffect(load);
 
-  const seguir = () => router.replace((DESTINO[slug] || { pathname: "/(tabs)" }) as any);
   const pagar = async (forma: string) => {
+    if (!user) { await AsyncStorage.setItem("apos_login", `/servico/${slug}`); router.push("/(auth)/acesso" as any); return; }
     setBusy(true); setMsg(null);
     try {
       const r = await api<any>(`/servicos/${slug}/pedido`, { method: "POST", body: JSON.stringify({ forma, periodicidade: per }) });
-      if (r.status === "pago") { setMsg({ ok: true, t: r.isento ? "Liberado sem custo (conta interna)." : "Serviço liberado." }); return; }
+      if (r.status === "pago") { setMsg({ ok: true, t: r.isento ? "Liberado sem custo (conta interna)." : "Serviço liberado." }); load(); return; }
       if (r.invoice_url) Linking.openURL(r.invoice_url);
-      setMsg({ ok: true, t: r.invoice_url ? "Abrimos a página de pagamento. O serviço começa quando o pagamento for confirmado." : "Pedido registrado. A equipe envia o link de pagamento." });
+      setMsg({ ok: true, t: r.invoice_url ? "Abrimos a página de pagamento. Quando o pagamento for confirmado, esta tela mostra os documentos do serviço." : "Pedido registrado. A equipe envia o link de pagamento." });
+      load();
     } catch (e: any) {
-      if (String(e?.message) === "cpf_obrigatorio") { setMsg({ ok: false, t: "Para pagar, precisamos do seu CPF. Complete em Conta > Dados pessoais." }); return; }
-      setMsg({ ok: false, t: "Não foi possível criar o pagamento agora. Tente de novo." });
+      const m = String(e?.message || "");
+      if (m === "cpf_obrigatorio") setMsg({ ok: false, t: "Para pagar, precisamos do seu CPF. Complete em Conta > Dados pessoais." });
+      else if (m.includes("TE-12")) setMsg({ ok: false, t: "Existe um estorno em análise neste caso. Você poderá contratar de novo quando ele for concluído." });
+      else setMsg({ ok: false, t: "Não foi possível criar o pagamento agora. Tente de novo." });
     } finally { setBusy(false); }
   };
 
+  const item = pg?.item;
   const assin = item?.modelo === "assinatura";
   const preco = assin ? (per === "anual" ? item?.preco_anual_centavos : item?.preco_mensal_centavos) : item?.preco_centavos;
+  const ped = pg?.pedido;
+  const gratis = !!item && (item.modelo === "gratuito" || !(item.preco_centavos || item.preco_mensal_centavos));  // diagnóstico: sem pagamento e sem cadastro
+  const aguardando = ped && ["aguardando_pagamento", "aguardando_link"].includes(ped.status) && !pg?.liberado;
+  const ex: Ex[] = pg?.exigencias || [];
+  const comecar = () => router.push((DESTINO[slug] || { pathname: "/(tabs)" }) as any);
   return (
     <View style={s.root}>
-      <ScreenHeader title="Contratar serviço" />
+      <ScreenHeader title={pg?.liberado ? "Seu serviço" : pg?.item && !(pg.item.preco_centavos || pg.item.preco_mensal_centavos) ? "Serviço gratuito" : "Contratar serviço"} />
       <ScrollView contentContainerStyle={s.scroll}>
-        {item === null ? <ActivityIndicator color={colors.brandPrimary} /> : item === false ? <Text style={s.lead}>Serviço não encontrado.</Text> : (<>
+        {pg === null ? <ActivityIndicator color={colors.brandPrimary} /> : pg === false ? <Text style={s.lead}>Serviço não encontrado.</Text> : (<>
           <View style={s.card} testID="servico-resumo">
             <Text style={s.ato}>{item.ato}</Text>
             <Text style={s.h1}>{item.nome}</Text>
-            <Text style={s.preco} testID="servico-preco">{preco ? `${brl(preco)}${assin ? (per === "anual" ? " por ano" : " por mês") : ""}` : "Gratuito"}</Text>
+            {pg.liberado ? <View style={s.ok} testID="servico-liberado"><MaterialCommunityIcons name="check-circle" size={20} color={colors.success} /><Text style={s.okT}>{preco ? "Pagamento confirmado" : "Gratuito"}</Text></View>
+              : <Text style={s.preco} testID="servico-preco">{preco ? `${brl(preco)}${assin ? (per === "anual" ? " por ano" : " por mês") : ""}` : "Gratuito"}</Text>}
+            {!pg.liberado && assin && per === "anual" && preco ? <Text style={s.small} testID="servico-parcelas">Total anual {brl(preco)}, em {Math.floor(preco / 12) * 12 === preco ? `12x de ${brl(preco / 12)}` : `11x de ${brl(Math.floor(preco / 12))} e 1x de ${brl(preco - Math.floor(preco / 12) * 11)}`}</Text> : null}
+            {!pg.liberado && !assin && preco ? <Text style={s.small}>Pagamento único. Sem mensalidade.</Text> : null}
           </View>
-          {assin ? (
-            <View style={s.toggle}>
-              {(["mensal", "anual"] as const).map((p) => (
-                <Pressable key={p} testID={`servico-${p}`} onPress={() => setPer(p)} accessibilityRole="radio" accessibilityState={{ selected: per === p }} style={[s.tg, per === p && s.tgOn]}>
-                  <Text style={[s.tgT, per === p && { color: colors.onBrandPrimary }]}>{p === "mensal" ? "Mensal" : "Anual"}</Text>
-                </Pressable>
+          {RESULTA[slug] && !pg.liberado ? (
+            <View style={s.card} testID="servico-descricao">
+              <Text style={s.h2}>O que você recebe</Text>
+              {RESULTA[slug].map((x) => (
+                <View key={x} style={{ flexDirection: "row", gap: spacing.sm, alignItems: "flex-start" }}>
+                  <MaterialCommunityIcons name="check" size={20} color={colors.success} />
+                  <Text style={[s.lead, { flex: 1, color: colors.onSurface }]}>{x}</Text>
+                </View>
               ))}
             </View>
           ) : null}
-          {msg?.ok ? (<>
-            <Text style={[s.lead, { color: colors.success }]} testID="servico-msg">{msg.t}</Text>
-            <Pressable testID="servico-seguir" onPress={seguir} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Continuar</Text></Pressable>
-          </>) : !preco ? (
-            <Pressable testID="servico-seguir" onPress={seguir} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Começar agora</Text></Pressable>
-          ) : (<>
-            <Text style={s.h2}>Como você quer pagar?</Text>
-            {FORMAS.map(([f, t, d]) => (
+          {msg ? <Text style={[s.lead, { color: msg.ok ? colors.success : colors.error }]} testID="servico-msg">{msg.t}</Text> : null}
+
+          {pg.liberado ? (<>
+            {ex.length ? (<>
+              <Text style={s.h2}>Documentos que este serviço pede</Text>
+              <Text style={s.small}>Envie os obrigatórios para começar. Foto nítida, com luz natural e a folha inteira, ou o PDF.</Text>
+              {ex.map((d) => (
+                <View key={d.kind} style={s.doc} testID={`exig-${d.kind}`}>
+                  <MaterialCommunityIcons name={d.enviado ? "check-circle" : "file-upload-outline"} size={26} color={d.enviado ? colors.success : colors.brandPrimary} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.formaT}>{d.label}{d.obrigatorio ? "" : " (se tiver)"}</Text>
+                    <Text style={s.small}>{d.enviado ? "Recebido" : d.formato}</Text>
+                  </View>
+                  {!d.enviado ? <Pressable testID={`exig-enviar-${d.kind}`} onPress={() => router.push({ pathname: "/documents", params: { kind: d.kind } } as any)} style={s.mini} accessibilityRole="button"><Text style={s.miniT}>Enviar</Text></Pressable> : null}
+                </View>
+              ))}
+            </>) : null}
+            <Pressable testID="servico-comecar" disabled={!pg.pronto} onPress={comecar} style={[s.btn, !pg.pronto && { opacity: 0.5 }]} accessibilityRole="button">
+              <Text style={s.btnT}>{pg.pronto ? "Começar o serviço" : "Envie os documentos obrigatórios"}</Text>
+            </Pressable>
+            {CONECTADOS[slug] ? <OfertasPagas slugs={CONECTADOS[slug]} titulo="Deixe seu resultado mais completo" testID="servico-conectados" /> : null}
+            {ped?.status === "pago" && preco ? <Pressable testID="servico-estorno" onPress={() => router.push("/estornos" as any)} style={s.link}><Text style={s.linkT}>{pg.estorno ? "Acompanhar estorno" : "Desistir ou pedir estorno"}</Text></Pressable> : null}
+          </>) : aguardando ? (<>
+            <Text style={s.lead} testID="servico-aguardando">Aguardando a confirmação do pagamento. Assim que for confirmado, esta tela mostra os documentos que o serviço pede.</Text>
+            {ped.invoice_url ? <Pressable testID="servico-abrir-pagamento" onPress={() => Linking.openURL(ped.invoice_url)} style={s.btn}><Text style={s.btnT}>Abrir a página de pagamento</Text></Pressable> : null}
+            <Pressable testID="servico-conferir" onPress={load} style={s.link}><Text style={s.linkT}>Já paguei, conferir de novo</Text></Pressable>
+          </>) : (<>
+            {assin ? (
+              <View style={s.toggle}>
+                {(["mensal", "anual"] as const).map((p) => (
+                  <Pressable key={p} testID={`servico-${p}`} onPress={() => setPer(p)} accessibilityRole="radio" accessibilityState={{ selected: per === p }} style={[s.tg, per === p && s.tgOn]}>
+                    <Text style={[s.tgT, per === p && { color: colors.onBrandPrimary }]}>{p === "mensal" ? "Mensal" : "Anual"}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+            {gratis ? (
+              <Pressable testID="servico-gratis" onPress={() => router.push((DESTINO[slug] || { pathname: "/(onboarding)/quiz" }) as any)} style={s.btn} accessibilityRole="button">
+                <Text style={s.btnT}>Começar grátis</Text>
+              </Pressable>
+            ) : <Text style={s.h2}>Como você quer pagar?</Text>}
+            {!gratis && FORMAS.map(([f, t, d]) => (
               <Pressable key={f} testID={`servico-forma-${f}`} disabled={busy} onPress={() => pagar(f)} accessibilityRole="button" style={({ pressed }) => [s.forma, pressed && { borderColor: colors.brandPrimary }]}>
                 <View style={{ flex: 1 }}><Text style={s.formaT}>{t}</Text><Text style={s.small}>{d}</Text></View>
                 <MaterialCommunityIcons name="chevron-right" size={26} color={colors.muted} />
               </Pressable>
             ))}
             {busy ? <ActivityIndicator color={colors.brandPrimary} /> : null}
-            {msg && !msg.ok ? <Text style={[s.lead, { color: colors.error }]} testID="servico-msg">{msg.t}</Text> : null}
           </>)}
         </>)}
       </ScrollView>
@@ -85,6 +155,8 @@ const s = StyleSheet.create({
   h1: { fontSize: 26, lineHeight: 32, fontWeight: "800", color: colors.onSurface },
   h2: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   preco: { fontSize: 28, fontWeight: "800", color: colors.onSurface, marginTop: spacing.xs },
+  ok: { flexDirection: "row", alignItems: "center", gap: spacing.xs, marginTop: spacing.xs },
+  okT: { fontSize: fontSize.base, fontWeight: "700", color: colors.success },
   lead: { fontSize: fontSize.base, lineHeight: 24, color: colors.muted },
   small: { fontSize: fontSize.sm, color: colors.muted },
   toggle: { flexDirection: "row", borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, overflow: "hidden" },
@@ -92,7 +164,12 @@ const s = StyleSheet.create({
   tgOn: { backgroundColor: colors.brandPrimary },
   tgT: { fontSize: fontSize.base, fontWeight: "700", color: colors.muted },
   forma: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 72, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
+  doc: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 72, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
   formaT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
-  btn: { minHeight: 56, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  mini: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  miniT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onBrandPrimary },
+  btn: { minHeight: 56, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
   btnT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onBrandPrimary },
+  link: { minHeight: 48, alignItems: "center", justifyContent: "center" },
+  linkT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary, textDecorationLine: "underline" },
 });
