@@ -201,16 +201,6 @@ class UserOut(BaseModel):
 TERMS_VERSION = "2026-11-v7"  # Termos de Uso (dossiê de compliance v7): aceite gravado com IP e data/hora UTC
 
 
-class SignupIn(BaseModel):
-    email: EmailStr
-    password: str = Field(min_length=6)
-    name: str = Field(min_length=2, max_length=120, pattern=r".*\S.*\S.*")
-    phone: str
-    source: Optional[str] = None
-    referral_code: Optional[str] = None
-    accept_terms: bool = False
-
-
 def _clean_source(v: Optional[str]) -> Optional[str]:
     v = re.sub(r"[^a-z0-9_-]", "", (v or "").lower())[:40]
     return v or None
@@ -219,11 +209,6 @@ def _clean_source(v: Optional[str]) -> Optional[str]:
 class LoginIn(BaseModel):
     email: EmailStr
     password: str
-
-
-class SessionIn(BaseModel):
-    session_id: str
-    source: Optional[str] = None
 
 
 class AuthOut(BaseModel):
@@ -524,95 +509,6 @@ async def set_my_phone(body: PhoneIn, user=Depends(get_user)):
     return UserOut(**u)
 
 
-@api.post("/auth/signup", response_model=AuthOut)
-async def signup(body: SignupIn, req: Request):
-    if not body.accept_terms:
-        raise HTTPException(status_code=400, detail="aceite_termos_obrigatorio")
-    phone = _clean_phone(body.phone)
-    if not phone:
-        raise HTTPException(status_code=400, detail="telefone_invalido")
-    existing = await db.users.find_one({"email": body.email.lower()}, {"_id": 0})
-    if existing:
-        raise HTTPException(status_code=409, detail="email_already_exists")
-    user_id = f"user_{uuid.uuid4().hex[:12]}"
-    user = {
-        "user_id": user_id,
-        "email": body.email.lower(),
-        "name": body.name.strip(),
-        "phone": phone,
-        "whatsapp": phone,
-        "picture": None,
-        "provider": "email",
-        "password_hash": hash_password(body.password),
-        "source": _clean_source(body.source) or "direto",
-        "created_at": now_utc(),
-    }
-    if body.referral_code:
-        ref = await db.users.find_one({"referral_code": body.referral_code.strip().upper()}, {"_id": 0, "user_id": 1})
-        if ref:
-            user["referred_by"] = ref["user_id"]
-        elif await _promo_valid(body.referral_code):
-            user["promo_code"] = _norm_code(body.referral_code)  # código de desconto da equipe no mesmo campo
-    user.update({"terms_accepted_at": now_utc(), "terms_version": TERMS_VERSION,
-                 "terms_ip": (req.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (req.client.host if req.client else None)})
-    await db.users.insert_one(user)
-    _emit_bg("client.created", {"user_id": user_id, "name": user["name"], "email": user["email"], "source": user["source"]})
-    token = make_jwt(user_id)
-    user_out = {k: v for k, v in user.items() if k != "password_hash"}
-    return {"session_token": token, "user": UserOut(**user_out)}
-
-
-class ForgotIn(BaseModel):
-    email: EmailStr
-
-
-class ResetIn(BaseModel):
-    email: EmailStr
-    code: str
-    password: str = Field(min_length=6, max_length=200)
-
-
-@api.post("/auth/forgot")
-async def auth_forgot(body: ForgotIn):
-    """Esqueci a senha: manda um código de 6 números por e-mail (vale 15 minutos). Responde igual exista ou não a conta."""
-    email = body.email.lower()
-    u = await db.users.find_one({"email": email, "deletion_requested_at": None}, {"_id": 0, "user_id": 1, "name": 1, "is_demo": 1, "role": 1})
-    ok = {"ok": True}
-    if not u or u.get("is_demo") or u.get("role") == "admin":
-        return ok
-    since = now_utc() - timedelta(minutes=15)
-    if await db.password_resets.count_documents({"email": email, "created_at": {"$gt": since}}) >= 3:
-        return ok  # limite de pedidos: não revela nada
-    code = f"{pysecrets.randbelow(1_000_000):06d}"
-    await db.password_resets.insert_one({"email": email, "user_id": u["user_id"], "code_hash": hash_password(code), "attempts": 0, "used": False,
-                                         "created_at": now_utc(), "expires_at": now_utc() + timedelta(minutes=15)})
-    with suppress(Exception):
-        await send_email(to=email, subject="Seu código para criar uma nova senha — Aposentei!", force=True,
-                         html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Use este código no app Aposentei! para criar uma nova senha:</p>"
-                              f"<p style='font-size:32px;font-weight:bold;letter-spacing:6px'>{code}</p><p>O código vale por 15 minutos. "
-                              f"Se não foi você que pediu, ignore este e-mail: sua senha continua a mesma.</p>"
-                              f"<p style='font-size:12px;color:#888'>Enviado pelo Aposentei!. Nunca pedimos a sua senha por e-mail.</p>")
-    return ok
-
-
-@api.post("/auth/reset")
-async def auth_reset(body: ResetIn):
-    email = body.email.lower()
-    r = await db.password_resets.find_one({"email": email, "used": False, "expires_at": {"$gt": now_utc()}}, {"_id": 1, "code_hash": 1, "attempts": 1, "user_id": 1},
-                                          sort=[("created_at", DESCENDING)])
-    if not r or r.get("attempts", 0) >= 5:
-        raise HTTPException(status_code=400, detail="codigo_invalido")
-    if not verify_password(body.code.strip(), r["code_hash"]):
-        await db.password_resets.update_one({"_id": r["_id"]}, {"$inc": {"attempts": 1}})
-        raise HTTPException(status_code=400, detail="codigo_invalido")
-    claimed = await db.password_resets.update_one({"_id": r["_id"], "used": False}, {"$set": {"used": True, "used_at": now_utc()}})
-    if not claimed.modified_count:
-        raise HTTPException(status_code=400, detail="codigo_invalido")
-    await db.users.update_one({"user_id": r["user_id"]}, {"$set": {"password_hash": hash_password(body.password), "password_reset_at": now_utc()}})
-    await db.user_sessions.delete_many({"user_id": r["user_id"]})  # sai de todos os aparelhos
-    return {"ok": True}
-
-
 @api.post("/auth/login", response_model=AuthOut)
 async def login(body: LoginIn):
     user = await db.users.find_one({"email": body.email.lower()}, {"_id": 0})
@@ -631,7 +527,9 @@ class PerfilInicialIn(BaseModel):
 @api.post("/me/perfil-inicial")
 async def perfil_inicial(body: PerfilInicialIn, user=Depends(get_user)):
     """Primeiro acesso: a pessoa diz como vai usar o app. Profissional segue para criar o espaço (ou entrar por convite)."""
-    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"perfil_inicial": body.perfil, "perfil_inicial_em": now_utc()}})
+    r = await db.users.update_one({"user_id": user["user_id"], "perfil_inicial": {"$in": [None, "anterior"]}}, {"$set": {"perfil_inicial": body.perfil, "perfil_inicial_em": now_utc()}})
+    if not r.matched_count:  # o perfil do primeiro acesso não é trocado por aqui (outros espaços se criam em Conta)
+        raise HTTPException(status_code=409, detail={"codigo": "PF-01", "texto": "O seu perfil já foi escolhido. Para usar de outro jeito, crie um espaço em Conta."})
     return {"ok": True, "perfil": body.perfil}
 
 
@@ -652,12 +550,24 @@ class PinEntrarIn(BaseModel):
 
 class PinPedirIn(BaseModel):
     cpf: str = Field(max_length=20)
+    email: Optional[str] = Field(None, max_length=200)  # conta antiga sem CPF: liga o CPF à conta pelo código no e-mail
 
 
 class PinConfirmarIn(BaseModel):
     cpf: str = Field(max_length=20)
     codigo: str = Field(pattern=r"^[0-9]{6}$")
     pin: str = Field(pattern=r"^[0-9]{4,6}$")
+    email: Optional[str] = Field(None, max_length=200)
+
+
+async def _conta_antiga(cpf: str, email: Optional[str]) -> Optional[dict]:
+    """Conta antiga (sem CPF) achada pelo e-mail, quando o CPF informado ainda não está em nenhuma conta."""
+    e = (email or "").strip().lower()
+    d = re.sub(r"\D", "", cpf or "")
+    if not e or len(d) != 11 or not _cpf_dv_ok(d) or await _user_por_cpf(d):
+        return None
+    u = await db.users.find_one({"email": e, "deletion_requested_at": None}, {"_id": 0})
+    return u if u and not re.sub(r"\D", "", u.get("cpf") or "") and u.get("role") != "admin" else None
 
 
 async def _user_por_cpf(cpf: str) -> Optional[dict]:
@@ -781,7 +691,7 @@ async def pin_criar_conta(body: ContaCpfIn, req: Request):
 @api.post("/auth/pin/redefinir/pedir")
 async def pin_reset_pedir(body: PinPedirIn):
     """Sempre a mesma resposta. Se a conta existir, envia um código de 6 dígitos para o e-mail (vale 10 minutos)."""
-    u = await _user_por_cpf(body.cpf)
+    u = await _user_por_cpf(body.cpf) or await _conta_antiga(body.cpf, body.email)
     if u and u.get("email") and not await db.pin_reset_codes.find_one({"user_id": u["user_id"], "created_at": {"$gt": now_utc() - timedelta(seconds=60)}}, {"_id": 1}):
         cod = f"{pysecrets.randbelow(1_000_000):06d}"
         await db.pin_reset_codes.insert_one({"user_id": u["user_id"], "code_hash": _pin_reset_hash(cod), "expires_at": now_utc() + timedelta(minutes=10), "used_at": None, "tentativas": 0, "created_at": now_utc()})
@@ -793,7 +703,8 @@ async def pin_reset_pedir(body: PinPedirIn):
 
 @api.post("/auth/pin/redefinir/confirmar")
 async def pin_reset_confirmar(body: PinConfirmarIn):
-    u = await _user_por_cpf(body.cpf)
+    antiga = None if await _user_por_cpf(body.cpf) else await _conta_antiga(body.cpf, body.email)
+    u = await _user_por_cpf(body.cpf) or antiga
     rec = u and await db.pin_reset_codes.find_one({"user_id": u["user_id"], "used_at": None, "expires_at": {"$gt": now_utc()}}, {"_id": 0}, sort=[("created_at", DESCENDING)])
     if not rec or rec.get("tentativas", 0) >= 5 or not pysecrets.compare_digest(rec["code_hash"], _pin_reset_hash(body.codigo)):
         if rec:
@@ -802,7 +713,13 @@ async def pin_reset_confirmar(body: PinConfirmarIn):
     r = await db.pin_reset_codes.update_one({"user_id": u["user_id"], "code_hash": rec["code_hash"], "used_at": None}, {"$set": {"used_at": now_utc()}})
     if not r.modified_count:
         raise HTTPException(status_code=400, detail="codigo_invalido")
-    await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"pin_hash": hash_password(body.pin), "pin_set_at": now_utc(), "pin_falhas": 0, "pin_janela": None, "pin_bloqueio": None}})
+    upd = {"pin_hash": hash_password(body.pin), "pin_set_at": now_utc(), "pin_falhas": 0, "pin_janela": None, "pin_bloqueio": None}
+    if antiga:
+        upd["cpf"] = re.sub(r"\D", "", body.cpf)  # conta antiga passa a entrar com CPF + PIN
+    try:
+        await db.users.update_one({"user_id": u["user_id"]}, {"$set": upd})
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail="cpf_ja_cadastrado")
     return {"ok": True}
 
 
@@ -819,10 +736,6 @@ class CodigoPedidoIn(BaseModel):
     nome_dispositivo: str = Field(default="", max_length=80)
 
 
-class CodigoConfirmaIn(CodigoPedidoIn):
-    codigo: str = Field(max_length=12)
-
-
 def _ac_ip(req: Request) -> str:
     # o último endereço é o que o proxy de entrada acrescentou; o primeiro pode ser inventado por quem chama
     cf = (req.headers.get("cf-connecting-ip") or "").strip()  # a borda (Cloudflare) grava o IP real e sobrescreve o que o cliente mandar
@@ -836,134 +749,6 @@ def _ac_ip(req: Request) -> str:
 
 def _ac_estado(status: int, estado: str, **extra):
     return _JSON(status_code=status, content={"estado": estado, **extra})
-
-
-async def _ac_log(ck: str, dev: str, ip: str, resultado: str):
-    await db.acesso_log.insert_one({"at": now_utc(), "ck": ck, "dispositivo": dev, "ip": ip, "resultado": resultado})  # nunca o código
-
-
-async def _ac_enviar(tipo: str, valor: str, codigo: str) -> bool:
-    try:
-        if tipo == "email":
-            return bool(await send_email(to=valor, subject="Seu código de acesso ao Aposentei", html=_ac.email_html(codigo), force=True))
-        sid, tok, de = os.environ.get("TWILIO_ACCOUNT_SID"), os.environ.get("TWILIO_AUTH_TOKEN"), os.environ.get("TWILIO_WHATSAPP_FROM")
-        if not (sid and tok and de):
-            return False  # WhatsApp ainda sem provedor configurado: mesmo estado para qualquer número (falha_no_envio)
-        async with httpx.AsyncClient(timeout=15) as hc:
-            r = await hc.post(f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json", auth=(sid, tok),
-                              data={"From": f"whatsapp:{de}", "To": f"whatsapp:+{valor}", "Body": _ac.whatsapp_texto(codigo)})
-        return r.status_code < 300
-    except Exception as e:
-        logger.warning("acesso: envio falhou (%s)", type(e).__name__)  # sem código nem contato no log
-        return False
-
-
-async def _ac_equalizar(t0: float):
-    falta = _ac.TEMPO_MINIMO - (time.monotonic() - t0)
-    if falta > 0:
-        await asyncio.sleep(falta)
-
-
-async def _ac_bloqueio(ck: str):
-    b = await db.acesso_bloqueios.find_one({"ck": ck, "ate": {"$gt": now_utc()}}, {"_id": 0, "ate": 1})
-    return _ac_estado(429, "tentativas_excessivas", minutos=_ac.minutos_ate(b["ate"])) if b else None
-
-
-@api.post("/auth/codigo/solicitar")
-async def codigo_solicitar(body: CodigoPedidoIn, req: Request):
-    """Mesmo caminho, mesmo registro e mesmo tempo para contato com e sem conta: a resposta nunca diz se a conta existe."""
-    t0 = time.monotonic()
-    try:
-        n = _ac.normalizar(body.contato)
-        if not n:
-            return _ac_estado(400, "contato_invalido")
-        tipo, valor = n
-        ck, ip = _ac.chave_contato(_AC_PEPPER, valor), _ac_ip(req)
-        dev = body.dispositivo.strip() or f"ip:{ip}"
-        if (b := await _ac_bloqueio(ck)):
-            await _ac_log(ck, dev, ip, "bloqueado")
-            return b
-        t = now_utc()
-        hora = await db.acesso_pedidos.find({"ck": ck, "at": {"$gt": t - timedelta(hours=1)}}, {"_id": 0, "at": 1}).sort("at", ASCENDING).to_list(10)
-        if len(hora) >= _ac.POR_HORA:
-            await _ac_log(ck, dev, ip, "reenvio_bloqueado")
-            return _ac_estado(429, "reenvio_bloqueado", minutos=_ac.minutos_ate(_ac.aware(hora[0]["at"]) + timedelta(hours=1)))
-        dia = await db.acesso_pedidos.find({"$or": [{"dev": dev}, {"ip": ip}], "at": {"$gt": t - timedelta(days=1)}}, {"_id": 0, "at": 1}).sort("at", ASCENDING).to_list(60)
-        if len([x for x in dia]) >= _ac.POR_DIA_DISPOSITIVO and body.dispositivo.strip():
-            await _ac_log(ck, dev, ip, "limite_diario_dispositivo")
-            return _ac_estado(429, "reenvio_bloqueado", minutos=_ac.minutos_ate(_ac.aware(dia[0]["at"]) + timedelta(days=1)))
-        await db.acesso_pedidos.insert_one({"ck": ck, "dev": dev, "ip": ip, "at": t})
-        await db.acesso_codigos.update_many({"ck": ck, "usado": False}, {"$set": {"usado": True, "substituido": True}})  # novo código invalida o anterior
-        codigo, sal = _ac.novo_codigo(), pysecrets.token_hex(8)
-        await db.acesso_codigos.insert_one({"ck": ck, "tipo": tipo, "sal": sal, "resumo": _ac.resumo(_AC_PEPPER, sal, valor, codigo), "tentativas": 0,
-                                            "usado": False, "cancelado": False, "criado": t, "expira": t + _ac.VALIDADE})
-        if not await _ac_enviar(tipo, valor, codigo):
-            await db.acesso_codigos.update_many({"ck": ck, "usado": False}, {"$set": {"usado": True}})
-            await _ac_log(ck, dev, ip, "falha_no_envio")
-            return _ac_estado(409, "falha_no_envio")
-        await _ac_log(ck, dev, ip, "codigo_enviado")
-        return _ac_estado(202, "codigo_enviado", destino=_ac.mascarar(tipo, valor), validade_minutos=10)
-    finally:
-        await _ac_equalizar(t0)
-
-
-async def _ac_usuario(tipo: str, valor: str, req: Request):
-    if tipo == "email":
-        u = await db.users.find_one({"email": valor, "deletion_requested_at": None}, {"_id": 0})
-    else:
-        u = await db.users.find_one({"$or": [{"whatsapp": {"$in": [valor, valor[2:]]}}, {"phone": {"$in": [valor, valor[2:]]}}], "deletion_requested_at": None}, {"_id": 0})
-    if u:
-        return u, False
-    u = {"user_id": f"user_{uuid.uuid4().hex[:12]}", "email": valor if tipo == "email" else "", "name": "", "picture": None, "provider": "codigo",
-         "phone": valor[2:] if tipo == "whatsapp" else None, "whatsapp": valor[2:] if tipo == "whatsapp" else None, "role": "user",
-         "source": "direto", "created_at": now_utc(), "terms_accepted_at": now_utc(), "terms_version": TERMS_VERSION, "terms_ip": _ac_ip(req)}
-    await db.users.insert_one(dict(u))
-    _emit_bg("client.created", {"user_id": u["user_id"], "name": "", "email": u["email"], "source": "direto"})
-    return u, True
-
-
-@api.post("/auth/codigo/confirmar")
-async def codigo_confirmar(body: CodigoConfirmaIn, req: Request):
-    n = _ac.normalizar(body.contato)
-    if not n:
-        return _ac_estado(400, "contato_invalido")
-    tipo, valor = n
-    ck, ip = _ac.chave_contato(_AC_PEPPER, valor), _ac_ip(req)
-    dev = body.dispositivo.strip() or f"ip:{ip}"
-    if (b := await _ac_bloqueio(ck)):
-        await _ac_log(ck, dev, ip, "bloqueado")
-        return b
-    doc = await db.acesso_codigos.find_one({"ck": ck}, sort=[("criado", DESCENDING)])
-    if not doc or doc["usado"]:
-        await _ac_log(ck, dev, ip, "codigo_expirado")
-        return _ac_estado(400, "codigo_expirado", destino=_ac.mascarar(tipo, valor))
-    if _ac.aware(doc["expira"]) <= now_utc():
-        await db.acesso_codigos.update_one({"_id": doc["_id"]}, {"$set": {"usado": True}})
-        await _ac_log(ck, dev, ip, "codigo_expirado")
-        return _ac_estado(400, "codigo_expirado", destino=_ac.mascarar(tipo, valor))
-    cod = re.sub(r"\D", "", body.codigo)
-    if len(cod) != 6 or not _ac.confere(_AC_PEPPER, doc, valor, cod):
-        d2 = await db.acesso_codigos.find_one_and_update({"_id": doc["_id"], "usado": False, "tentativas": {"$lt": _ac.MAX_TENTATIVAS}},
-                                                        {"$inc": {"tentativas": 1}}, return_document=ReturnDocument.AFTER)
-        feitas = (d2 or {}).get("tentativas", _ac.MAX_TENTATIVAS)
-        if feitas >= _ac.MAX_TENTATIVAS:
-            await db.acesso_codigos.update_one({"_id": doc["_id"]}, {"$set": {"usado": True, "cancelado": True}})
-            await db.acesso_bloqueios.insert_one({"ck": ck, "ate": now_utc() + _ac.ESPERA, "at": now_utc()})
-            await _ac_log(ck, dev, ip, "tentativas_excessivas")
-            return _ac_estado(429, "tentativas_excessivas", minutos=15)
-        await _ac_log(ck, dev, ip, "codigo_incorreto")
-        return _ac_estado(400, "codigo_incorreto", restantes=_ac.MAX_TENTATIVAS - feitas)
-    if not await db.acesso_codigos.find_one_and_update({"_id": doc["_id"], "usado": False}, {"$set": {"usado": True, "confirmado_em": now_utc()}}):
-        return _ac_estado(400, "codigo_expirado", destino=_ac.mascarar(tipo, valor))  # uso único, mesmo em pedidos simultâneos
-    user, novo = await _ac_usuario(tipo, valor, req)
-    sid = f"ses_{uuid.uuid4().hex}"
-    await db.acesso_sessoes.insert_one({"sid": sid, "user_id": user["user_id"], "dispositivo": dev, "nome": body.nome_dispositivo.strip()[:80] or None,
-                                        "ip": ip, "criada": now_utc(), "ultimo_uso": now_utc(), "expira": now_utc() + timedelta(days=_ac.SESSAO_DIAS), "encerrada": False})
-    await _ac_log(ck, dev, ip, "sessao_criada")
-    token = jwt.encode({"sub": user["user_id"], "sid": sid, "iat": int(now_utc().timestamp()), "exp": int((now_utc() + timedelta(days=365)).timestamp())}, JWT_SECRET, algorithm=JWT_ALG)
-    out = {k: v for k, v in user.items() if k != "password_hash"}
-    out["contact_complete"] = _contact_complete(user)
-    return {"session_token": token, "user": UserOut(**out).model_dump(), "novo": novo}
 
 
 class AjudaAcessoIn(BaseModel):
@@ -1002,56 +787,6 @@ async def sessao_encerrar(sid: str, user=Depends(get_user)):
     if not r.matched_count:
         raise HTTPException(status_code=404, detail="not_found")
     return {"ok": True}
-
-
-@api.post("/auth/session", response_model=AuthOut)
-async def auth_session(body: SessionIn):
-    async with httpx.AsyncClient(timeout=20) as hc:
-        try:
-            r = await hc.get(
-                "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data",
-                headers={"X-Session-ID": body.session_id},
-            )
-        except Exception as e:
-            logger.error("session exchange failed: %s", e)
-            raise HTTPException(status_code=401, detail="session_exchange_failed")
-    if r.status_code != 200:
-        raise HTTPException(status_code=401, detail="invalid_session_id")
-    data = r.json()
-    email = (data.get("email") or "").lower()
-    name = data.get("name") or email.split("@")[0]
-    picture = data.get("picture")
-    session_token = data.get("session_token")
-    if not email or not session_token:
-        raise HTTPException(status_code=401, detail="invalid_session_payload")
-    existing = await db.users.find_one({"email": email}, {"_id": 0})
-    if existing and existing.get("deletion_requested_at"):
-        raise HTTPException(status_code=401, detail="invalid_session_id")
-    if existing:
-        user_id = existing["user_id"]
-        await db.users.update_one({"user_id": user_id}, {"$set": {"name": name, "picture": picture, "provider": "google"}})
-    else:
-        user_id = f"user_{uuid.uuid4().hex[:12]}"
-        await db.users.insert_one({
-            "user_id": user_id,
-            "email": email,
-            "name": name,
-            "picture": picture,
-            "provider": "google",
-            "source": _clean_source(body.source) or "direto",
-            "created_at": now_utc(),
-        })
-        _notify_admin_bg("Novo cadastro", [f"Nome: {name or '-'}", f"E-mail: {email}", "Entrou com: Google", f"Origem: {_clean_source(body.source) or 'direto'}"])
-    expires_at = now_utc() + timedelta(days=7)
-    await db.user_sessions.insert_one({
-        "session_token": session_token,
-        "user_id": user_id,
-        "expires_at": expires_at,
-        "created_at": now_utc(),
-    })
-    user_doc = await db.users.find_one({"user_id": user_id}, {"_id": 0, "password_hash": 0})
-    user_doc["contact_complete"] = _contact_complete(user_doc)
-    return {"session_token": session_token, "user": UserOut(**user_doc)}
 
 
 @api.get("/auth/me", response_model=UserOut)
@@ -1810,117 +1545,11 @@ def _meta_ready() -> bool:
     return bool(os.environ.get("META_APP_ID") and os.environ.get("META_APP_SECRET"))
 
 
-def _return_ok(url: str, base: str) -> bool:
-    return url.startswith(base + "/") or bool(re.match(r"^(frontend|exp|exps)://", url))
-
-
-@api.get("/auth/facebook/start")
-async def facebook_start(req: Request, return_to: str, source: str = ""):
-    from fastapi.responses import RedirectResponse
-    from urllib.parse import urlencode
-    if not _meta_ready():
-        raise HTTPException(status_code=503, detail="facebook_nao_configurado")
-    base = _public_base(req)
-    if not _return_ok(return_to, base):
-        raise HTTPException(status_code=400, detail="retorno_invalido")
-    state = pysecrets.token_urlsafe(24)
-    redirect_uri = f"{base}/api/auth/facebook/callback"
-    await db.oauth_states.insert_one({"state": state, "return_to": return_to, "redirect_uri": redirect_uri, "source": _clean_source(source), "created_at": now_utc()})
-    q = urlencode({"client_id": os.environ["META_APP_ID"], "redirect_uri": redirect_uri, "state": state, "response_type": "code", "scope": "public_profile,email"})
-    return RedirectResponse(f"https://www.facebook.com/dialog/oauth?{q}")
-
-
-@api.get("/auth/facebook/callback")
-async def facebook_callback(code: str = "", state: str = "", error: str = ""):
-    from fastapi.responses import RedirectResponse
-    st = await db.oauth_states.find_one_and_delete({"state": state}) if state else None
-    if not st or st["created_at"].replace(tzinfo=timezone.utc) < now_utc() - timedelta(minutes=10):
-        raise HTTPException(status_code=400, detail="state_invalido")
-    sep = "&" if "?" in st["return_to"] else "?"
-    if error or not code:
-        return RedirectResponse(f"{st['return_to']}{sep}fb_error=cancelado")
-    try:
-        async with httpx.AsyncClient(timeout=15) as hc:
-            t = await hc.get(f"{META_GRAPH}/oauth/access_token", params={"client_id": os.environ["META_APP_ID"], "client_secret": os.environ["META_APP_SECRET"], "redirect_uri": st["redirect_uri"], "code": code})
-            t.raise_for_status()
-            me = await hc.get(f"{META_GRAPH}/me", params={"fields": "id,name,email,picture.type(large)", "access_token": t.json()["access_token"]})
-            me.raise_for_status()
-        prof = me.json()
-    except Exception as e:
-        logger.error("facebook login failed: %s", e)
-        return RedirectResponse(f"{st['return_to']}{sep}fb_error=falha")
-    fb_id = str(prof["id"])
-    email = (prof.get("email") or f"fb_{fb_id}@facebook.local").lower()
-    pic = ((prof.get("picture") or {}).get("data") or {}).get("url")
-    u = await db.users.find_one({"$or": [{"facebook_id": fb_id}, {"email": email}]}, {"_id": 0})
-    if u:
-        await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"facebook_id": fb_id, "picture": u.get("picture") or pic}})
-        user_id = u["user_id"]
-    else:
-        user_id = f"user_{uuid.uuid4().hex[:12]}"
-        await db.users.insert_one({"user_id": user_id, "email": email, "name": prof.get("name") or "Cliente", "picture": pic, "provider": "facebook",
-                                   "facebook_id": fb_id, "source": st.get("source") or "facebook_login", "created_at": now_utc()})
-        _emit_bg("client.created", {"user_id": user_id, "name": prof.get("name"), "email": email, "source": st.get("source") or "facebook_login"})
-    ticket = pysecrets.token_urlsafe(32)
-    await db.oauth_tickets.insert_one({"ticket": ticket, "user_id": user_id, "created_at": now_utc()})
-    return RedirectResponse(f"{st['return_to']}{sep}fb_ticket={ticket}")
-
-
 class TicketIn(BaseModel):
     ticket: str
 
 
-@api.post("/auth/facebook/exchange", response_model=AuthOut)
-async def facebook_exchange(body: TicketIn):
-    t = await db.oauth_tickets.find_one_and_delete({"ticket": body.ticket})
-    if not t or t["created_at"].replace(tzinfo=timezone.utc) < now_utc() - timedelta(minutes=3):
-        raise HTTPException(status_code=401, detail="ticket_invalido")
-    u = await db.users.find_one({"user_id": t["user_id"]}, {"_id": 0, "password_hash": 0})
-    u["contact_complete"] = _contact_complete(u)
-    return {"session_token": make_jwt(u["user_id"]), "user": UserOut(**u)}
-
-
-class AppleIn(BaseModel):
-    identity_token: str
-    name: Optional[str] = None
-    source: Optional[str] = None
-
-
 _apple_jwks = jwt.PyJWKClient("https://appleid.apple.com/auth/keys")
-
-
-@api.post("/auth/apple", response_model=AuthOut)
-async def auth_apple(body: AppleIn):
-    """Entrar com a Apple (iOS): confere o token de identidade nas chaves públicas da Apple e cria/entra na conta."""
-    auds = [a.strip() for a in os.environ.get("APPLE_AUDIENCES", "com.aposentei,com.emergent.inssfacil.tzyj0l,host.exp.Exponent").split(",") if a.strip()]
-    try:
-        key = await run_in_threadpool(_apple_jwks.get_signing_key_from_jwt, body.identity_token)
-        claims = jwt.decode(body.identity_token, key.key, algorithms=["RS256"], audience=auds, issuer="https://appleid.apple.com")
-    except Exception as e:
-        logger.warning("apple login failed: %s", e)
-        raise HTTPException(status_code=401, detail="token_apple_invalido")
-    sub = claims["sub"]
-    email = (claims.get("email") or f"apple_{sub}@apple.local").lower()
-    u = await db.users.find_one({"apple_sub": sub}, {"_id": 0}) or await db.users.find_one({"email": email}, {"_id": 0})
-    if u and u.get("deletion_requested_at"):
-        raise HTTPException(status_code=401, detail="token_apple_invalido")
-    if u:
-        user_id = u["user_id"]
-        await db.users.update_one({"user_id": user_id}, {"$set": {"apple_sub": sub}})
-    else:
-        user_id = f"user_{uuid.uuid4().hex[:12]}"
-        name = (body.name or "").strip()[:120] or "Cliente"
-        src = _clean_source(body.source) or "direto"
-        await db.users.insert_one({"user_id": user_id, "email": email, "name": name, "picture": None, "provider": "apple", "apple_sub": sub, "source": src, "created_at": now_utc()})
-        _emit_bg("client.created", {"user_id": user_id, "name": name, "email": email, "source": src})
-    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "password_hash": 0})
-    u["contact_complete"] = _contact_complete(u)
-    return {"session_token": make_jwt(user_id), "user": UserOut(**u)}
-
-
-@api.get("/auth/providers")
-async def auth_providers():
-    return {"facebook": _meta_ready()}
 
 
 @api.get("/webhooks/meta")
@@ -11693,55 +11322,6 @@ async def admin_close_plans(admin=Depends(require_admin)):
     return {"closed": closed, "cancelled_payments": cancelled}
 
 
-class ProSignupIn(BaseModel):
-    kind: str = Field(pattern=r"^(lawyer|doctor)$")
-    name: str = Field(min_length=5, max_length=120)
-    email: EmailStr
-    password: str = Field(min_length=8, max_length=100)
-    phone: str
-    registro: str = Field(min_length=3, max_length=30)  # OAB ou CRM
-    uf: str = Field(min_length=2, max_length=2)
-    specialty: str = Field(default="", max_length=200)
-    city: str = Field(default="", max_length=80)
-    bio: str = Field(default="", max_length=600)
-    accept_terms: bool = False
-
-
-@api.post("/auth/signup-pro", response_model=AuthOut)
-async def signup_pro(body: ProSignupIn, req: Request):
-    """Cadastro do advogado ou médico: entra no sistema na hora, mas só aparece no diretório e no mural depois da aprovação da equipe."""
-    if not body.accept_terms:
-        raise HTTPException(status_code=400, detail="aceite_termos_obrigatorio")
-    phone = _clean_phone(body.phone)
-    if not phone:
-        raise HTTPException(status_code=400, detail="telefone_invalido")
-    email = body.email.lower()
-    if await db.users.find_one({"email": email}, {"_id": 1}):
-        raise HTTPException(status_code=409, detail="email_already_exists")
-    ip = (req.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (req.client.host if req.client else None)
-    uf, reg = body.uf.upper(), body.registro.strip()
-    uid, at = f"user_{uuid.uuid4().hex[:12]}", now_utc()
-    rid = f"{'lw' if body.kind == 'lawyer' else 'dr'}_{uuid.uuid4().hex[:10]}"
-    common = {"name": " ".join(body.name.split()), "email": email, "user_id": uid, "phone": phone, "city": body.city.strip(), "specialty": body.specialty.strip(),
-              "bio": body.bio.strip(), "approved": False, "signup_self": True, "created_at": at, "pro_terms_version": PRO_TERMS_VERSION, "pro_terms_at": at, "pro_terms_ip": ip}
-    if body.kind == "lawyer":
-        await db.lawyers.insert_one({**common, "lawyer_id": rid, "oab": f"OAB/{uf} {reg}", "rating": 5.0, "reviews_count": 0, "price_consultation": 0.0, "active": True,
-                                     "photo_url": "https://images.unsplash.com/photo-1589829545856-d10d557cf95f?w=400"})
-    else:
-        await db.doctors.insert_one({**common, "doctor_id": rid, "crm": f"CRM/{uf} {reg}", "active": True, "clinic": "", "address": ""})
-    await db.users.insert_one({"user_id": uid, "email": email, "name": common["name"], "phone": phone, "whatsapp": phone, "role": body.kind, f"{body.kind}_id": rid,
-                               "provider": "email", "password_hash": hash_password(body.password), "created_at": at, "private_app_ack_at": at, "terms_ack_at": at,
-                               "terms_accepted_at": at, "terms_version": TERMS_VERSION, "terms_ip": ip})
-    await db.consents.insert_one({"user_id": uid, "kind": f"{body.kind}_app", "version": PRO_TERMS_VERSION, "text_hash": _hashlib.sha256(PRO_TERMS[body.kind].encode()).hexdigest(), "ip": ip, "at": at})
-    if body.kind == "doctor":
-        asyncio.create_task(_verify_crm(rid))
-    _notify_admin_bg("Novo cadastro de profissional para aprovar", [f"{'Advogado' if body.kind == 'lawyer' else 'Médico'}: {common['name']} ({email})", f"Registro: {reg} / {uf}", "Aprove no painel: aba Créditos > Profissionais para aprovar."])
-    async for a in db.users.find({"role": "admin"}, {"_id": 0, "user_id": 1}):
-        await _notify(a["user_id"], "Profissional para aprovar", f"{common['name']} se cadastrou como {'advogado' if body.kind == 'lawyer' else 'médico'}.", "tarefa")
-    u = await db.users.find_one({"user_id": uid}, {"_id": 0, "password_hash": 0})
-    return {"session_token": make_jwt(uid), "user": UserOut(**u)}
-
-
 @api.get("/admin/pros/pending")
 async def admin_pros_pending(admin=Depends(require_admin)):
     out = []
@@ -15793,6 +15373,48 @@ async def peca_arquivo(peca_id: str, formato: str = "pdf", user=Depends(get_user
     return await _peca_arquivo(p, formato, user["user_id"])
 
 
+# ---------------------------------------------------------------- Geração em segundo plano (a IA pode passar de 60 s; o app acompanha o andamento)
+async def _peca_job(dono: dict, corrotina) -> dict:
+    job = {"job_id": f"pj_{uuid.uuid4().hex[:10]}", **dono, "estado": "gerando", "criado_em": now_utc()}
+    await db.peca_jobs.insert_one(dict(job))
+
+    async def rodar():
+        try:
+            r = await corrotina
+            await db.peca_jobs.update_one({"job_id": job["job_id"]}, {"$set": {"estado": "pronto", "peca_id": (r or {}).get("peca_id"), "fim_em": now_utc()}})
+        except HTTPException as e:
+            await db.peca_jobs.update_one({"job_id": job["job_id"]}, {"$set": {"estado": "erro", "status": e.status_code, "detail": e.detail, "fim_em": now_utc()}})
+        except Exception as e:
+            logger.warning("peca_job: %s", e)
+            await db.peca_jobs.update_one({"job_id": job["job_id"]}, {"$set": {"estado": "erro", "status": 500, "detail": "falha_geracao", "fim_em": now_utc()}})
+    asyncio.create_task(rodar())
+    return {"job_id": job["job_id"], "estado": "gerando"}
+
+
+@api.post("/pecas/job")
+async def peca_cliente_job(body: PecaIn, user=Depends(get_user)):
+    if await db.peca_jobs.find_one({"user_id": user["user_id"], "estado": "gerando", "criado_em": {"$gt": now_utc() - timedelta(minutes=8)}}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail={"codigo": "PJ-01", "texto": "Já estou montando um documento seu. Aguarde terminar."})
+    return await _peca_job({"user_id": user["user_id"], "office_id": None}, peca_cliente(body, user))
+
+
+@api.post("/office/cases/{case_id}/pecas/job")
+async def peca_escritorio_job(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
+    if await db.peca_jobs.find_one({"office_id": ctx["office_id"], "case_id": case_id, "estado": "gerando", "criado_em": {"$gt": now_utc() - timedelta(minutes=8)}}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail={"codigo": "PJ-01", "texto": "Já estou montando um documento deste caso. Aguarde terminar."})
+    return await _peca_job({"user_id": ctx["user_id"], "office_id": ctx["office_id"], "case_id": case_id}, peca_escritorio(case_id, body, ctx))
+
+
+@api.get("/pecas/job/{job_id}")
+async def peca_job_estado(job_id: str, user=Depends(get_user)):
+    j = await db.peca_jobs.find_one({"job_id": job_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not j:
+        raise HTTPException(status_code=404, detail="not_found")
+    if j["estado"] == "gerando" and _aware(j["criado_em"]) < now_utc() - timedelta(minutes=10):
+        j.update({"estado": "erro", "status": 504, "detail": "falha_geracao"})  # tarefa perdida (ex.: reinício do servidor)
+    return _iso_all(j)
+
+
 @api.post("/office/cases/{case_id}/pecas")
 async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
     """Escritório: com o crédito do serviço consumido nas últimas 24 h; fatos do caso compartilhado pelo cliente (se houver) e do relato."""
@@ -16683,6 +16305,7 @@ INDEXES: dict[str, list[IndexModel]] = {
     "web_delete_attempts": [IndexModel([("at", ASCENDING)], name="attempt_ttl", expireAfterSeconds=3600)],
     "referrals": [IndexModel([("friend_id", ASCENDING)], name="referral_friend", unique=True)],
     "pin_falhas_ip": [IndexModel([("em", ASCENDING)], name="pin_ip_ttl", expireAfterSeconds=1800)],
+    "peca_jobs": [IndexModel([("criado_em", ASCENDING)], name="peca_job_ttl", expireAfterSeconds=86400), IndexModel([("job_id", ASCENDING)], name="job_id", unique=True)],
     "contas_cpf_ip": [IndexModel([("em", ASCENDING)], name="conta_ip_ttl", expireAfterSeconds=7200)],
     "users": [
         IndexModel([("user_id", ASCENDING)], name="user_id", unique=True),

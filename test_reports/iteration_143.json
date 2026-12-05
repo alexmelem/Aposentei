@@ -1,0 +1,56 @@
+{
+  "summary": "Iter143: backend 23/23 pytest pass (G6 varrer 6/6; removed auth routes 404/405/410; CPF+PIN criar/entrar/me/logout; admin /auth/login; perfil-inicial + catálogo por perfil; peça em segundo plano cliente e escritório: job→gerando→pronto em ~37s, 409 PJ-01, 404 para outro usuário, 402 servico_nao_pago; admin isento passa do pagamento e para no G2 de documentos). Frontend (390x844): /acesso,/login,/signup,/forgot e rotas inexistentes caem em /pin sem quebrar; nova conta vai direto para /perfil-inicial antes do complete-phone; Consumidor → complete-phone → início do consumidor; Contabilidade → início com 'Painel da contabilidade'; usuário com perfil (teste@inssfacil.com) não vê a tela; peça na UI mostra 'servico-peca-gerando' e o recurso aparece em ~80s sem 502; Saúde da Base, Curadoria, Normas, Integridade (admin), visitante (home, quiz, página de serviço), consumidor (levar ao advogado, financeiro, serviço com guia, conta, documentos, checklist), escritório (Carteira/Casos/Serviços/Equipe/Conta + marca própria) abrem sem erro. 2 BUGS: (1) convidado com convite_pendente cai em /perfil-inicial e o convite nunca é aberto; (2) quem escolhe 'Sou advogado ou escritório' termina no início do CONSUMIDOR depois do complete-phone (sem painel/serviços de escritório). Também: 35 contas antigas sem CPF não têm mais como entrar. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/auth/signup-pro", "issue": "Returns 410 (marketplace-closed middleware) instead of 404/405; acceptable, test accepts 410."},
+      {"endpoint": "POST /api/me/perfil-inicial", "issue": "Can be overwritten any time (even 'membro' or 'anterior' users can switch to escritorio/consumidor); no guard if perfil already set. server.py:527"},
+      {"endpoint": "POST /api/auth/pin/criar-conta", "issue": "35 non-admin legacy users have no CPF (e.g. test_owner_desat@exemplo.com). Only entry is CPF+PIN, /auth/pin/redefinir needs CPF and criar-conta with their e-mail returns 409 email_em_uso, so they can't sign in and can't claim the account. Creating without e-mail makes a duplicate empty account. server.py:642-662"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Gate (_layout.tsx)", "issue": "Invited user (convite_pendente in storage) who creates an account or signs in without perfil_inicial goes to /perfil-inicial, not /convite/{token}. convite_pendente stays in storage and is never used. Reproduced: set localStorage convite_pendente=TEST_tok, 'Criar meu acesso' → URL /perfil-inicial, key still there. Root cause: the early redirect at _layout.tsx:82-83 runs before the inAuth branch at :85-86 that reads convite_pendente.", "testID": "perfil-convite", "priority": "HIGH"},
+      {"component": "perfil-inicial → escritório", "issue": "After choosing 'Sou advogado ou escritório' (perfil-escritorio) the app opens /escritorio?perfil=escritorio, but the Gate sends the user to /complete-phone (no phone yet). After saving the phone, home = '/(tabs)' and (tabs)/index.tsx:52 only gives a panel to contabil/empresa, so the lawyer lands on the plain consumer home ('O que você quer resolver hoje?') with no office services. Contabil and empresa get a 'Painel' with 'Criar meu espaço'.", "testID": "perfil-escritorio", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "PecaGuiada (servico-peca) while generating", "issues": ["Two messages conflict: 'Montando o seu documento... leva de 1 a 3 minutos' and, under the disabled 'Montar minuta' button, 'Montando a minuta. Leva até 1 minuto.' (PecaGuiada.tsx:117)", "Polling stops silently after 120×4s (8 min) or on repeated network errors, with no error or 'continue waiting' message (PecaGuiada.tsx:65-71)"]},
+      {"screen": "/admin/base-curada and /admin/curadoria", "issues": ["No ScreenHeader or back button. On native the admin has no way back except the system gesture (other admin screens like normas/integrity have 'Voltar')"]},
+      {"screen": "/escritorio?perfil=contabil", "issues": ["Header still says 'Meu escritório' for the contabilidade/empresa flow, and two back arrows are stacked (header 'Voltar' plus an inner arrow)"]},
+      {"screen": "/escritorio (consumer)", "issues": ["A consumer can open /escritorio by URL and start creating a workspace. Probably intended ('criar outros espaços depois'), but /office-tools correctly blocks the consumer"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter143_limpeza_jobs.py",
+    "/app/backend/tests/test_g6_varrer_iter143.py",
+    "/app/backend/tests/ui_setup_iter143.py",
+    "/app/test_reports/pytest/pytest_iter143.xml"
+  ],
+  "action_items": [
+    "HIGH _layout.tsx:82: skip the perfil-inicial early redirect when inAuth (or check convite_pendente first), so the inAuth branch at :85-86 can send the invited user to /convite/{token}. The accept endpoint already sets perfil_inicial='membro'.",
+    "HIGH Escritório profile: after complete-phone, send perfil_inicial='escritorio' users to the professional space. Either save apos_login='/escritorio?perfil=escritorio' in perfil-inicial.tsx before router.replace, or map escritorio to '/escritorio' in the Gate `home`, or add an escritório PainelPerfil in (tabs)/index.tsx like contabil/empresa.",
+    "HIGH Legacy accounts without CPF (35 users, including test owner test_owner_desat@exemplo.com) can't sign in: add a claim/link path (e.g. e-mail code to attach a CPF+PIN) or a temporary e-mail+password fallback.",
+    "MEDIUM PecaGuiada: show one consistent time estimate, and show a message when polling times out (8 min) or the network keeps failing.",
+    "LOW Add ScreenHeader/back to admin/base-curada.tsx and admin/curadoria.tsx; adjust the 'Meu escritório' title and the double back arrow for the contabil/empresa flows.",
+    "LOW POST /me/perfil-inicial: decide whether an existing perfil_inicial (membro/anterior) may be overwritten.",
+    "Cleanup: TEST_ users user_cfaa05318c5e ('TEST_Iter143 UI') and user_0f629a897d11 ('TEST_Iter143 Peca') were created at 19:30-19:32, before this test run (probably by main agent). I left them in place; delete them by id."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 16.5k lines, far above the 700-line guideline; split auth/pecas/office routers.",
+    "ui_setup_iter143.py inserted fake documents without storage_path/size/content_type, so GET /api/documents returned 500 (DocumentOut validation) for that TEST user. Fixed in the setup script. The endpoint would also 500 on any malformed legacy doc; consider lenient serialization.",
+    "perfil-inicial.tsx 'Fui convidado para uma equipe' goes to /escritorio?convite=1 and does not use a pending token.",
+    "Gate logic in _layout.tsx (lines 65-97) has many overlapping redirect branches whose order matters (this caused the convite bug). Consider one function that resolves the destination."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter143_limpeza_jobs.py (added facebook/start, signup-pro, forgot, reset routes; accept 410; new tests perfil_inicial+catalogo, logout)",
+    "/app/backend/tests/ui_setup_iter143.py (complete doc fields; cleanup collection name peca_questionarios)"
+  ],
+  "success_rate": {"backend": "100% (23/23)", "frontend": "~85% (2 navigation bugs in profile-first flow)"},
+  "seed_data_creation": "Created and deleted by id: UI users TEST_Iter143 Consumidor/Escritorio/Contabil/Convidado (CPFs 84497171400, 68931461160, 14092003960, 49639900320), ui_setup user user_c626c88cfe6f, pytest users (fixture cleanup), admin job pj_e27d64f849. Also deleted iteration-142 leftovers user_9b30ec1740b2, user_a4d85f85b409, user_ec20747fc519, user_14eb318d3277 and office of_ddbbd4b29b0f (all TEST_). Cleared db.contas_cpf_ip for the test IP 34.170.12.145. Base_Curada and base_aprovacoes untouched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web token injection: localStorage 'inss_facil_token' = JSON.stringify(session_token). PrivateAppAck modal appears for new users: click private-ack-check and private-ack-terms at position {x:30,y:30} (the centre hits links), then private-ack-confirm. Questionnaire in PecaGuiada takes ~30s to load; generation ~80s in UI. contas_cpf_ip limit is 10/hour per IP. test_owner_desat has no CPF so it can't log in through the UI (use /api/auth/login token injection).",
+  "rca_of_issue": "Convite: _layout.tsx:82 `if (user && !staff && !perfil_inicial && segments[0] not in [perfil-inicial, convite]) replace('/perfil-inicial'); return;` also matches segments[0]=='(auth)', so the branch at :85 that reads convite_pendente never runs. Escritório: perfil-inicial.tsx:33 replaces to /escritorio, Gate :93 forces /complete-phone (no phone), then :94-95 sends to `home`, which is '/(tabs)' for every perfil except 'membro'."
+}

@@ -52,14 +52,28 @@ function PecaGuiadaCorpo({ user,  slug, gerar, listar, arquivo, extra, pedeRelat
   const [pecas, setPecas] = useState<any[]>([]);
   const [aviso, setAviso] = useState(false);
   const [quest, setQuest] = useState(false);  // recurso guiado: o segurado decide pelo questionário antes de montar
-  const [qr, setQr] = useState<QuestResp | null>(null);  // "Antes de gerar": aviso de escopo obrigatório antes do botão
+  const [qr, setQr] = useState<QuestResp | null>(null);
+  const [gerando, setGerando] = useState(false);  // "Antes de gerar": aviso de escopo obrigatório antes do botão
   const load = useCallback(() => { api<any[]>(listar).then((r) => setPecas(r.filter((p) => p.slug === slug && (p.grau || "primeiro_grau") === grau))).catch(() => setPecas([])); }, [listar, slug, grau]);
   useEffect(load, [load]);
   const montar = async () => {
     setBusy(true); setErr(null);
-    try { await api(gerar, { method: "POST", body: JSON.stringify({ slug, relato, ...(qr || {}), ...(grau === "segundo_grau" ? { grau } : {}), ...(extra || {}), ...(outra && especie.trim() ? { especie: especie.trim() } : {}) }) }); setOutra(false); setEspecie(""); setQr(null); load(); }
+    try {
+      // a montagem roda em segundo plano (pode levar 2 a 3 minutos); o app consulta o andamento
+      const j = await api<any>(`${gerar}/job`, { method: "POST", body: JSON.stringify({ slug, relato, ...(qr || {}), ...(grau === "segundo_grau" ? { grau } : {}), ...(extra || {}), ...(outra && especie.trim() ? { especie: especie.trim() } : {}) }) });
+      setAviso(false); setGerando(true);
+      for (let i = 0; i < 120; i++) {
+        await new Promise((r) => setTimeout(r, 4000));
+        const st = await api<any>(`/pecas/job/${j.job_id}`).catch(() => null);
+        if (i === 119) throw new Error("Está demorando mais que o normal. Toque em atualizar daqui a pouco: se o documento ficar pronto, ele aparece aqui.");
+        if (!st || st.estado === "gerando") continue;
+        if (st.estado === "erro") throw new Error(typeof st.detail === "string" ? st.detail : JSON.stringify(st.detail));
+        break;
+      }
+      setOutra(false); setEspecie(""); setQr(null); load();
+    }
     catch (e: any) { setErr(msgErro(String(e?.message || ""))); }
-    finally { setBusy(false); setAviso(false); }
+    finally { setBusy(false); setAviso(false); setGerando(false); }
   };
   const abrir = async (id: string, f: string) => Linking.openURL(`${API_URL}/api${arquivo(id)}?formato=${f}&token=${encodeURIComponent((await getToken()) || "")}`);
   const especies = Array.from(new Set(pecas.map((x) => x.especie_chave || "nao_informada")));
@@ -79,6 +93,12 @@ function PecaGuiadaCorpo({ user,  slug, gerar, listar, arquivo, extra, pedeRelat
       ) : (<>
         {p ? <Pressable onPress={() => { setOutra(false); setEspecie(""); }} style={{ minHeight: 44, justifyContent: "center" }} testID={`${testID}-cancelar-outra`}><Text style={[s.small, { color: colors.brandPrimary, fontWeight: "700" }]}>Cancelar</Text></Pressable> : null}
         {p ? <TextInput testID={`${testID}-especie`} value={especie} onChangeText={setEspecie} placeholder="Nova espécie (ex.: aposentadoria por idade)" placeholderTextColor={colors.muted} style={[s.input, { minHeight: 52 }]} /> : null}
+        {gerando ? (
+          <View style={s.gerando} testID={`${testID}-gerando`}>
+            <ActivityIndicator color={colors.brandPrimary} />
+            <Text style={s.small}>Montando o seu documento com a IA. Isso leva de 1 a 3 minutos; pode deixar esta tela aberta.</Text>
+          </View>
+        ) : null}
         {quest && !aviso ? <Questionario slug={slug} grau={grau} base={`${gerar}/questionario`} corpo={{ relato, ...(extra || {}) }} testID={testID} onVoltar={() => setQuest(false)} onSemQuest={() => { setQr(null); setQuest(false); setAviso(true); }} onPronto={(r) => { setQr(r); setQuest(false); setAviso(true); }} /> : null}
         {quest && !aviso ? null : aviso ? (
           <View style={s.aviso} testID={`${testID}-antes`}>
@@ -95,7 +115,7 @@ function PecaGuiadaCorpo({ user,  slug, gerar, listar, arquivo, extra, pedeRelat
           <Text style={s.btnT}>{p ? "Montar peça para esta espécie" : "Montar minuta"}</Text>
         </Pressable>}
       </>)}
-      {busy ? <Text style={s.small}>Montando a minuta. Leva até 1 minuto.</Text> : null}
+      {busy && !gerando ? <Text style={s.small}>Preparando o pedido...</Text> : null}
       {err ? <Text style={[s.small, { color: colors.error }]} testID={`${testID}-erro`}>{err}</Text> : null}
       {especies.length > 1 ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
@@ -137,6 +157,7 @@ function PecaGuiadaCorpo({ user,  slug, gerar, listar, arquivo, extra, pedeRelat
 }
 
 const s = StyleSheet.create({
+  gerando: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
   card: { padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, backgroundColor: colors.surfaceSecondary, gap: spacing.sm },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -34,6 +35,8 @@ export default function EntrarPin() {
   const [pin2, setPin2] = useState("");
   const [nome, setNome] = useState("");
   const [email, setEmail] = useState("");
+  const [convEmail, setConvEmail] = useState("");
+  useEffect(() => { AsyncStorage.getItem("convite_email").then((e) => { if (e) { setConvEmail(e); setEmail(e); } }); }, []);  // convite exige o e-mail convidado
   const [aceite, setAceite] = useState(false);
   const [codigo, setCodigo] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
@@ -57,14 +60,14 @@ export default function EntrarPin() {
   };
   const pedir = async () => {
     setBusy(true); setMsg(null);
-    await api("/auth/pin/redefinir/pedir", { method: "POST", body: JSON.stringify({ cpf }) }).catch(() => {});
+    await api("/auth/pin/redefinir/pedir", { method: "POST", body: JSON.stringify({ cpf, email: email.trim() || null }) }).catch(() => {});
     setBusy(false); setModo("confirmar"); setPin("");
     setMsg({ ok: true, t: "Se houver uma conta com este CPF e e-mail cadastrado, enviamos um código de 6 dígitos. Ele vale 10 minutos. Sem e-mail na conta? Fale com o suporte." });
   };
   const confirmar = async () => {
     if (pin !== pin2) { setMsg({ ok: false, t: "Os dois PINs não são iguais." }); return; }
     setBusy(true); setMsg(null);
-    try { await api("/auth/pin/redefinir/confirmar", { method: "POST", body: JSON.stringify({ cpf, codigo, pin }) }); setModo("entrar"); setCodigo(""); setPin(""); setMsg({ ok: true, t: "PIN salvo. Agora entre com o seu CPF e o PIN." }); }
+    try { await api("/auth/pin/redefinir/confirmar", { method: "POST", body: JSON.stringify({ cpf, codigo, pin, email: email.trim() || null }) }); setModo("entrar"); setCodigo(""); setPin(""); setMsg({ ok: true, t: "PIN salvo. Agora entre com o seu CPF e o PIN." }); }
     catch { setMsg({ ok: false, t: "Código inválido ou expirado. Peça um novo código." }); } finally { setBusy(false); }
   };
   const cpfOk = cpf.replace(/\D/g, "").length === 11;
@@ -83,8 +86,12 @@ export default function EntrarPin() {
         {modo === "criar" ? (<>
           <Text style={s.label}>Nome completo</Text>
           <TextInput testID="pin-nome" value={nome} onChangeText={setNome} placeholder="Como está no documento" placeholderTextColor={colors.muted} autoCapitalize="words" style={s.input} />
-          <Text style={s.label}>E-mail (opcional)</Text>
+          <Text style={s.label}>{convEmail ? "E-mail do convite (precisa ser este para entrar no escritório)" : "E-mail (opcional)"}</Text>
           <TextInput testID="pin-email" value={email} onChangeText={setEmail} placeholder="Para recibos e para recuperar o PIN" placeholderTextColor={colors.muted} keyboardType="email-address" autoCapitalize="none" style={s.input} />
+        </>) : null}
+        {modo === "pedir" ? (<>
+          <Text style={s.label}>E-mail (só se a sua conta é antiga e ainda não tem CPF)</Text>
+          <TextInput testID="pin-email-antiga" value={email} onChangeText={setEmail} placeholder="O e-mail que você usava para entrar" placeholderTextColor={colors.muted} keyboardType="email-address" autoCapitalize="none" style={s.input} />
         </>) : null}
         {modo === "confirmar" ? (<>
           <Text style={s.label}>Código do e-mail</Text>

@@ -16,7 +16,7 @@ MODO = os.environ.get("BASE_CURADA_MODO", "construcao")  # RIA-23: construcao ge
 
 FAIXA_MODELO = "Documento de apoio elaborado a partir dos documentos enviados. Não é parecer jurídico e não substitui a análise de advogado."
 FAIXA_DEGRADADA = "SEM FUNDAMENTAÇÃO. NÃO PROTOCOLAR"
-TEMPESTIVIDADE = "Prazo contado da data da ciência do ato, conforme a base vigente na data do ato."
+TEMPESTIVIDADE = "Prazo contado da data da ciência do ato, conforme as normas vigentes na data do ato."
 
 # Regras de linguagem e as cinco proibições, para todas as IAs do produto (RIA-06 a RIA-12, RIA-21)
 REGRAS_IA = (
@@ -109,7 +109,7 @@ def teses_da_familia(base: dict, tipo: str) -> tuple:
     # além da tese da peça, as teses de impugnação (F-) e as de conferência/revisão (CF-, RV-) fundamentam o recurso e a peça judicial
     pref = ("F-", "CF-", "RV-") if cod in ("PAR-01", "PAR-02") else ()
     ligadas = [t for t in base["teses"] if pref and str(t.get("codigo") or "").startswith(pref)]
-    ok = [dict(t, ato=atos[t["ato_fundamento"]]) for t in alvo + ligadas if tese_enunciada(t, atos)]
+    ok = [dict(t, ato=atos[t["ato_fundamento"]], apoio=atos_apoio(t, atos)) for t in alvo + ligadas if tese_enunciada(t, atos)]
     return ok, [t["codigo"] for t in alvo if not tese_enunciada(t, atos)] or ([] if alvo else [cod])
 
 
@@ -124,9 +124,14 @@ def varrer(texto: str, citaveis: list) -> list:
                        (_GENERICA, "norma genérica sem identificação"), (_PRAZO_ORGAO, "promessa de prazo de órgão"), (_DINHEIRO, "valor calculado")):
         for m in re.finditer(rx, texto, re.I):
             achados.append({"motivo": motivo, "trecho": texto[max(0, m.start() - 40): m.end() + 40].strip()})
-    nums = {re.sub(r"\D", "", a.get("numero") or "") for a in citaveis}
+    nums = set()
+    for a in citaveis:  # aceita "1/2022", "nº 1, de 28/12/2022", "2.110/2022" e "128/2022 (PRES/INSS)"
+        n = str(a.get("numero") or "")
+        nums |= {re.sub(r"\D", "", n), re.sub(r"\D", "", n.split("/")[0]), re.sub(r"\D", "", re.split(r"\s|\(", n)[0])}
+    nums.discard("")
     for m in re.finditer(_ATO, texto, re.I):
-        if re.sub(r"\D", "", m.group(1).split("/")[0]) not in nums:
+        g = m.group(1)
+        if re.sub(r"\D", "", g.split("/")[0]) not in nums and re.sub(r"\D", "", g) not in nums:
             achados.append({"motivo": "ato citado fora da base", "trecho": texto[max(0, m.start() - 30): m.end() + 30].strip()})
     if not citaveis:
         for m in re.finditer(_ARTIGO, texto, re.I):
@@ -138,13 +143,39 @@ def varrer(texto: str, citaveis: list) -> list:
     return out
 
 
+def atos_apoio(t: dict, atos: dict) -> list:
+    """Atos de apoio da tese (coluna atos_apoio, separados por ;): só os publicados entram como fundamento complementar."""
+    out = []
+    for c in str(t.get("atos_apoio") or "").replace(",", ";").split(";"):
+        a = atos.get(c.strip())
+        if a and ato_publicado(a):
+            out.append(a)
+    return out
+
+
+def _frase(t, n: int = 220) -> str:
+    """Corta a observação no fim de uma frase, nunca no meio."""
+    t = str(t or "")
+    if len(t) <= n:
+        return t
+    c = t[:n]
+    return c[: c.rfind(".") + 1] if "." in c else c.rsplit(" ", 1)[0]
+
+
+def _ato_txt(a: dict) -> str:
+    return f"{a.get('tipo')} {a.get('numero')} de {a.get('data')}"
+
+
 def bloco_teses(teses: list) -> str:
     if not teses:
         return ""
     return ("TESES DA BASE (use somente estas, pelo código; cite o ato pelo tipo, número e data, ex.: Lei nº 8.213, de 24/07/1991). "
             "No texto ao titular nunca escreva versão (v1), 'a base registra', 'nível de verificação' nem códigos internos:\n") + "\n".join(
         f"{t['codigo']} v{t.get('versao') or '1'}: {t['enunciado']} | requisitos: {t['requisitos']} | não afirma: {t.get('nao_afirma') or '-'} | "
-        f"ato: {t['ato'].get('tipo')} {t['ato'].get('numero')} de {t['ato'].get('data')} (v{t['ato'].get('versao') or '1'})" for t in teses)
+        f"ato: {_ato_txt(t['ato'])}"
+        + ("".join(f" | apoio: {_ato_txt(x)} ({_frase(x.get('observacao'))})" for x in t.get("apoio") or []))
+        for t in teses) + ("\nAtos de apoio: cite junto com o ato principal quando o caso tratar do assunto descrito; enunciado do CRPS só quando o benefício for o do enunciado, e então use o que o enunciado afirma como argumento. "
+        "Escreva como o titular escreveria: nunca 'como apoio', 'tese', 'fundamento da camada' nem regras internas de montagem.")
 
 
 ROTULO_SEMENTE = "tese candidata, sem enunciado na base"

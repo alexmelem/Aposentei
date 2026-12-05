@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -27,7 +28,9 @@ export default function PerfilInicial() {
     try {
       await api("/me/perfil-inicial", { method: "POST", body: JSON.stringify({ perfil: k }) });
       if (refresh) await refresh();
-      router.replace((k === "consumidor" ? "/(tabs)" : { pathname: "/escritorio", params: { perfil: k } }) as any);
+      const depois = k === "consumidor" ? await AsyncStorage.getItem("apos_login") : null;  // consumidor volta ao serviço que pediu o cadastro
+      if (depois) await AsyncStorage.removeItem("apos_login");
+      router.replace((depois || (k === "consumidor" ? "/(tabs)" : { pathname: "/escritorio", params: { perfil: k } })) as any);
     } catch { setErr("Não foi possível salvar agora. Tente de novo."); } finally { setBusy(null); }
   };
   return (

@@ -21,7 +21,7 @@ export default function Convite() {
   useEffect(() => { api<any>(`/convites/${encodeURIComponent(token)}`).then(setD).catch(() => setD({ estado: "invalido", texto: "Este convite expirou. Peça um novo convite ao administrador do escritório." })); }, [token]);
 
   const aceitar = async () => {
-    if (!user) { await AsyncStorage.setItem("convite_pendente", token); router.push("/(auth)/pin" as any); return; }
+    if (!user) { await AsyncStorage.setItem("convite_pendente", token); if (d?.email) await AsyncStorage.setItem("convite_email", d.email); router.push("/(auth)/pin" as any); return; }
     setBusy(true);
     try { await api(`/convites/${encodeURIComponent(token)}/aceitar`, { method: "POST" }); if (refresh) await refresh(); setFim({ ok: true, t: `Você entrou no espaço ${d.escritorio}.` }); }
     catch (e: any) {

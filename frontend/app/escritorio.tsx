@@ -1,3 +1,4 @@
+import { useAuth } from "@/src/utils/auth";
 import { useCallback, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -42,7 +43,9 @@ export default function Escritorio() {
   const [tab, setTab] = useState<(typeof TABS)[number]>("Carteira");
   const [q, setQ] = useState("");
   const [outro, setOutro] = useState(false);
-  const { perfil: perfilIni } = useLocalSearchParams<{ perfil?: string }>();
+  const { perfil: perfilParam } = useLocalSearchParams<{ perfil?: string }>();
+  const { user: eu } = useAuth() as any;
+  const perfilIni = perfilParam || (["escritorio", "contabil", "empresa"].includes(eu?.perfil_inicial) ? eu.perfil_inicial : undefined);  // não pergunta de novo o que já foi escolhido
   const [encerrado, setEncerrado] = useState(false);
   const [servicos, setServicos] = useState<any[]>([]);
   const [rk, setRk] = useState(0);

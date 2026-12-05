@@ -69,7 +69,7 @@ function Gate() {
     // tela inicial e análise preliminar grátis sem cadastro; o cadastro é pedido no resultado ou ao contratar
     const visitante = !user && ((segments[0] === "(tabs)" && (!segments[1] || segments[1] === "index")) || (segments[0] === "(onboarding)" && segments[1] === "quiz") || segments[0] === "servico");
     const inAdmin = segments[0] === "admin";
-    const home = user?.role === "admin" ? "/admin" : (user as any)?.perfil_inicial === "membro" && Platform.OS === "web" ? "/escritorio" : "/(tabs)";  // membro convidado entra direto no escritório (no app nativo o espaço profissional não abre)
+    const home = user?.role === "admin" ? "/admin" : ["membro", "escritorio"].includes((user as any)?.perfil_inicial) && Platform.OS === "web" ? "/escritorio" : "/(tabs)";  // escritório e membro abrem no espaço profissional  // membro convidado entra direto no escritório (no app nativo o espaço profissional não abre)
     if (isPublic || visitante) return;
     const staff = (user?.real_role || user?.role) === "admin";
     if (user && staff && segments[0] !== "choose-profile") {
@@ -78,17 +78,24 @@ function Gate() {
     }
     if (segments[0] === "choose-profile") { if (!user) router.replace("/(auth)/pin" as any); return; }
     // primeiro acesso: escolher consumidor, escritório/advogado, contabilidade/contador ou empresa
-    if (user && !staff && !(user as any).perfil_inicial && profileOk(user) && !inAuth && !["perfil-inicial", "convite", "escritorio", "complete-phone", "servico"].includes(segments[0] as string)
-      && !(segments[0] === "(onboarding)" && segments[1] === "quiz")) { router.replace("/perfil-inicial" as any); return; }
+    // o perfil vem antes de tudo: é ele que define quais serviços ficam liberados (inclusive antes de completar o cadastro)
+    if (user && !staff && !inAuth && !(user as any).perfil_inicial && !["perfil-inicial", "convite"].includes(segments[0] as string)
+      && !(segments[0] === "(onboarding)" && segments[1] === "quiz")) {
+      AsyncStorage.getItem("convite_pendente").then((t) => {  // convite tem prioridade: o convidado não escolhe perfil
+        if (t) { AsyncStorage.multiRemove(["convite_pendente", "convite_email"]); router.replace(`/convite/${t}` as any); } else router.replace("/perfil-inicial" as any);
+      });
+      return;
+    }
     if (!user && !inAuth) router.replace("/(auth)/pin" as any);
     else if (user && inAuth) AsyncStorage.multiGet(["convite_pendente", "apos_login"]).then(([[, t], [, depois]]) => {  // volta ao convite ou à tela que pediu o cadastro
-      if (t) { AsyncStorage.removeItem("convite_pendente"); router.replace(`/convite/${t}` as any); }
+      if (t) { AsyncStorage.multiRemove(["convite_pendente", "convite_email"]); router.replace(`/convite/${t}` as any); }
+      else if (user.role !== "admin" && !(user as any).perfil_inicial && !staff) router.replace("/perfil-inicial" as any);  // primeiro o perfil (o destino guardado segue depois)
       else if (depois && user.role !== "admin" && profileOk(user)) { AsyncStorage.removeItem("apos_login"); router.replace(depois as any); }
       else if (depois && user.role !== "admin") router.replace("/complete-phone" as any);  // guarda o destino até completar o cadastro
       else router.replace(home as any);
     });
     else if (user && inAdmin && user.role !== "admin") router.replace(home as any);
-    else if (user && !user.real_role && !["admin", "doctor", "lawyer"].includes(user.role || "") && !profileOk(user) && segments[0] !== "complete-phone" && !(segments[0] === "(onboarding)" && segments[1] === "quiz")) router.replace("/complete-phone" as any);
+    else if (user && !user.real_role && !["admin", "doctor", "lawyer"].includes(user.role || "") && !profileOk(user) && !["complete-phone", "perfil-inicial"].includes(segments[0] as string) && !(segments[0] === "(onboarding)" && segments[1] === "quiz")) router.replace("/complete-phone" as any);
     else if (user && profileOk(user) && segments[0] === "complete-phone") AsyncStorage.getItem("apos_login").then((d) => {
       if (d) { AsyncStorage.removeItem("apos_login"); router.replace(d as any); } else router.replace(home as any);
     });

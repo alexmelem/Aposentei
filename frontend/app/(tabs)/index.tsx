@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View, RefreshControl, useWindowDimensions } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View, RefreshControl, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useFocusEffect, useRouter } from "expo-router";
+import { Redirect, useFocusEffect, useRouter } from "expo-router";
 import { PrazoRecurso } from "@/src/components/prazos/PrazoRecurso";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { Vitrine } from "@/src/components/home/Vitrine";
@@ -49,6 +49,7 @@ export default function Home() {
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
+  if (Platform.OS === "web" && ["escritorio", "membro"].includes((user as any)?.perfil_inicial)) return <Redirect href={"/escritorio" as any} />;  // profissional abre no espaço dele
   const prof = ["contabil", "empresa"].includes((user as any)?.perfil_inicial) ? ((user as any).perfil_inicial as "contabil" | "empresa") : null;
   const nextTodo = check?.items.find((i) => !i.done);
   const cont = caseInfo?.status_label

@@ -1,12 +1,7 @@
-import { trackSignUp } from "@/src/utils/analytics";
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
-import { Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as Linking from "expo-linking";
 import { api, clearToken, getToken, saveToken, setActAs } from "./api";
-import { getSource } from "./source";
 
-const sentIds = new Set<string>();
 const USER_KEY = "inss_facil_user";
 
 export type AuthUser = {
@@ -29,12 +24,11 @@ type Ctx = {
   signOut: () => Promise<void>;
   refresh: () => Promise<void>;
   setUser?: (u: AuthUser) => void;
-  exchangeGoogle: (url: string | null) => Promise<boolean>;
 };
 
 const AuthCtx = createContext<Ctx>({
   user: null, loading: true,
-  signIn: async () => {}, signOut: async () => {}, refresh: async () => {}, exchangeGoogle: async () => false,
+  signIn: async () => {}, signOut: async () => {}, refresh: async () => {},
 });
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -62,44 +56,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(u);
   }, []);
 
-  // Login Google (Emergent): troca o session_id da volta do login por um token, uma única vez.
-  const exchangeGoogle = useCallback(async (url: string | null) => {
-    const m = (url || "").match(/[?#&]session_id=([^&#]+)/);
-    if (!m || sentIds.has(m[1])) return false;
-    sentIds.add(m[1]);
-    try {
-      const res = await api<{ session_token: string; user: AuthUser }>("/auth/session", {
-        method: "POST", body: JSON.stringify({ session_id: decodeURIComponent(m[1]), source: await getSource() }),
-      });
-      await signIn(res.session_token, res.user);
-      trackSignUp("google", res.user as any);
-      setLoading(false);
-      return true;
-    } catch { return false; }
-  }, [signIn]);
-
-  useEffect(() => {
-    let sub: { remove: () => void } | null = null;
-    (async () => {
-      if (Platform.OS === "web") {
-        const href = window.location.href;
-        if (/[?#&]session_id=/.test(href) && (await exchangeGoogle(href))) {
-          const u = new URL(href);
-          u.searchParams.delete("session_id");
-          const h = new URLSearchParams(u.hash.replace(/^#/, ""));
-          h.delete("session_id");
-          u.hash = h.toString();
-          window.history.replaceState(window.history.state, "", u.toString());
-          return;
-        }
-      } else {
-        sub = Linking.addEventListener("url", ({ url }) => { exchangeGoogle(url); });
-        if (await exchangeGoogle(await Linking.getInitialURL())) return;
-      }
-      refresh();
-    })();
-    return () => sub?.remove();
-  }, [refresh, exchangeGoogle]);
+  useEffect(() => { refresh(); }, [refresh]);
 
   const signOut = async () => {
     try { await api("/auth/logout", { method: "POST" }); } catch {}
@@ -109,7 +66,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
   };
 
-  return <AuthCtx.Provider value={{ user, loading, signIn, signOut, refresh, setUser, exchangeGoogle }}>{children}</AuthCtx.Provider>;
+  return <AuthCtx.Provider value={{ user, loading, signIn, signOut, refresh, setUser }}>{children}</AuthCtx.Provider>;
 }
 
 export function useAuth() { return useContext(AuthCtx); }

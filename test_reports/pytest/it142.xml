@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="5" skipped="0" tests="23" time="31.334" timestamp="2026-12-05T18:35:48.682172+00:00" hostname="agent-env-a93e9415-a055-45ac-bd5c-7591034523ec"><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_par01_apoio_crps" time="0.000" /><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_f37_40_apoio_in_crps[F-37]" time="0.000" /><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_f37_40_apoio_in_crps[F-38]" time="0.000" /><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_f37_40_apoio_in_crps[F-39]" time="0.000" /><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_f37_40_apoio_in_crps[F-40]" time="0.000" /><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_cf_apoio_in_rfb[CF-06]" time="0.000" /><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_cf_apoio_in_rfb[CF-09]" time="0.000" /><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_pg_apoio_in_rfb" time="0.000" /><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_bloco_teses_tem_apoio" time="0.000" /><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_varrer_nao_bloqueia_atos_da_base[Cito a Instru\xe7\xe3o Normativa CRPS n\xba 1/2022, de 28/12/2022.]" time="0.001" /><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_varrer_nao_bloqueia_atos_da_base[Cito a Instru\xe7\xe3o Normativa n\xba 1, de 28/12/2022, do CRPS.]" time="0.001"><failure message="AssertionError: assert [{'motivo': '...2, do CRPS.'}] == []&#10;  &#10;  Left contains one more item: {'motivo': 'ato citado fora da base', 'trecho': 'Cito a Instrução Normativa nº 1, de 28/12/2022, do CRPS.'}&#10;  Use -v to get more diff">txt = 'Cito a Instrução Normativa nº 1, de 28/12/2022, do CRPS.'
+
+    @pytest.mark.parametrize("txt", [
+        "Cito a Instrução Normativa CRPS nº 1/2022, de 28/12/2022.",
+        "Cito a Instrução Normativa nº 1, de 28/12/2022, do CRPS.",
+        "Cito a Instrução Normativa nº 1/2022, de 28/12/2022, do CRPS.",
+        "Enunciado nº 19, aprovado pela Resolução nº 13/2025 do CRPS.",
+        "Cito a Instrução Normativa nº 128/2022, de 28/03/2022.",
+        "Cito a Instrução Normativa nº 2.110/2022, de 17/10/2022.",
+    ])
+    def test_varrer_nao_bloqueia_atos_da_base(txt):
+&gt;       assert bc.varrer(txt, CIT) == []
+E       AssertionError: assert [{'motivo': '...2, do CRPS.'}] == []
+E         
+E         Left contains one more item: {'motivo': 'ato citado fora da base', 'trecho': 'Cito a Instrução Normativa nº 1, de 28/12/2022, do CRPS.'}
+E         Use -v to get more diff
+
+test_iter142_atos_apoio_crps.py:60: AssertionError</failure></testcase><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_varrer_nao_bloqueia_atos_da_base[Cito a Instru\xe7\xe3o Normativa n\xba 1/2022, de 28/12/2022, do CRPS.]" time="0.000"><failure message="AssertionError: assert [{'motivo': '...2, do CRPS.'}] == []&#10;  &#10;  Left contains one more item: {'motivo': 'ato citado fora da base', 'trecho': 'Cito a Instrução Normativa nº 1/2022, de 28/12/2022, do CRPS.'}&#10;  Use -v to get more diff">txt = 'Cito a Instrução Normativa nº 1/2022, de 28/12/2022, do CRPS.'
+
+    @pytest.mark.parametrize("txt", [
+        "Cito a Instrução Normativa CRPS nº 1/2022, de 28/12/2022.",
+        "Cito a Instrução Normativa nº 1, de 28/12/2022, do CRPS.",
+        "Cito a Instrução Normativa nº 1/2022, de 28/12/2022, do CRPS.",
+        "Enunciado nº 19, aprovado pela Resolução nº 13/2025 do CRPS.",
+        "Cito a Instrução Normativa nº 128/2022, de 28/03/2022.",
+        "Cito a Instrução Normativa nº 2.110/2022, de 17/10/2022.",
+    ])
+    def test_varrer_nao_bloqueia_atos_da_base(txt):
+&gt;       assert bc.varrer(txt, CIT) == []
+E       AssertionError: assert [{'motivo': '...2, do CRPS.'}] == []
+E         
+E         Left contains one more item: {'motivo': 'ato citado fora da base', 'trecho': 'Cito a Instrução Normativa nº 1/2022, de 28/12/2022, do CRPS.'}
+E         Use -v to get more diff
+
+test_iter142_atos_apoio_crps.py:60: AssertionError</failure></testcase><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_varrer_nao_bloqueia_atos_da_base[Enunciado n\xba 19, aprovado pela Resolu\xe7\xe3o n\xba 13/2025 do CRPS.]" time="0.000"><failure message="AssertionError: assert [{'motivo': '...25 do CRPS.'}] == []&#10;  &#10;  Left contains one more item: {'motivo': 'ato citado fora da base', 'trecho': 'nunciado nº 19, aprovado pela Resolução nº 13/2025 do CRPS.'}&#10;  Use -v to get more diff">txt = 'Enunciado nº 19, aprovado pela Resolução nº 13/2025 do CRPS.'
+
+    @pytest.mark.parametrize("txt", [
+        "Cito a Instrução Normativa CRPS nº 1/2022, de 28/12/2022.",
+        "Cito a Instrução Normativa nº 1, de 28/12/2022, do CRPS.",
+        "Cito a Instrução Normativa nº 1/2022, de 28/12/2022, do CRPS.",
+        "Enunciado nº 19, aprovado pela Resolução nº 13/2025 do CRPS.",
+        "Cito a Instrução Normativa nº 128/2022, de 28/03/2022.",
+        "Cito a Instrução Normativa nº 2.110/2022, de 17/10/2022.",
+    ])
+    def test_varrer_nao_bloqueia_atos_da_base(txt):
+&gt;       assert bc.varrer(txt, CIT) == []
+E       AssertionError: assert [{'motivo': '...25 do CRPS.'}] == []
+E         
+E         Left contains one more item: {'motivo': 'ato citado fora da base', 'trecho': 'nunciado nº 19, aprovado pela Resolução nº 13/2025 do CRPS.'}
+E         Use -v to get more diff
+
+test_iter142_atos_apoio_crps.py:60: AssertionError</failure></testcase><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_varrer_nao_bloqueia_atos_da_base[Cito a Instru\xe7\xe3o Normativa n\xba 128/2022, de 28/03/2022.]" time="0.000"><failure message="AssertionError: assert [{'motivo': '...28/03/2022.'}] == []&#10;  &#10;  Left contains one more item: {'motivo': 'ato citado fora da base', 'trecho': 'Cito a Instrução Normativa nº 128/2022, de 28/03/2022.'}&#10;  Use -v to get more diff">txt = 'Cito a Instrução Normativa nº 128/2022, de 28/03/2022.'
+
+    @pytest.mark.parametrize("txt", [
+        "Cito a Instrução Normativa CRPS nº 1/2022, de 28/12/2022.",
+        "Cito a Instrução Normativa nº 1, de 28/12/2022, do CRPS.",
+        "Cito a Instrução Normativa nº 1/2022, de 28/12/2022, do CRPS.",
+        "Enunciado nº 19, aprovado pela Resolução nº 13/2025 do CRPS.",
+        "Cito a Instrução Normativa nº 128/2022, de 28/03/2022.",
+        "Cito a Instrução Normativa nº 2.110/2022, de 17/10/2022.",
+    ])
+    def test_varrer_nao_bloqueia_atos_da_base(txt):
+&gt;       assert bc.varrer(txt, CIT) == []
+E       AssertionError: assert [{'motivo': '...28/03/2022.'}] == []
+E         
+E         Left contains one more item: {'motivo': 'ato citado fora da base', 'trecho': 'Cito a Instrução Normativa nº 128/2022, de 28/03/2022.'}
+E         Use -v to get more diff
+
+test_iter142_atos_apoio_crps.py:60: AssertionError</failure></testcase><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_varrer_nao_bloqueia_atos_da_base[Cito a Instru\xe7\xe3o Normativa n\xba 2.110/2022, de 17/10/2022.]" time="0.000"><failure message="AssertionError: assert [{'motivo': '...17/10/2022.'}] == []&#10;  &#10;  Left contains one more item: {'motivo': 'ato citado fora da base', 'trecho': 'Cito a Instrução Normativa nº 2.110/2022, de 17/10/2022.'}&#10;  Use -v to get more diff">txt = 'Cito a Instrução Normativa nº 2.110/2022, de 17/10/2022.'
+
+    @pytest.mark.parametrize("txt", [
+        "Cito a Instrução Normativa CRPS nº 1/2022, de 28/12/2022.",
+        "Cito a Instrução Normativa nº 1, de 28/12/2022, do CRPS.",
+        "Cito a Instrução Normativa nº 1/2022, de 28/12/2022, do CRPS.",
+        "Enunciado nº 19, aprovado pela Resolução nº 13/2025 do CRPS.",
+        "Cito a Instrução Normativa nº 128/2022, de 28/03/2022.",
+        "Cito a Instrução Normativa nº 2.110/2022, de 17/10/2022.",
+    ])
+    def test_varrer_nao_bloqueia_atos_da_base(txt):
+&gt;       assert bc.varrer(txt, CIT) == []
+E       AssertionError: assert [{'motivo': '...17/10/2022.'}] == []
+E         
+E         Left contains one more item: {'motivo': 'ato citado fora da base', 'trecho': 'Cito a Instrução Normativa nº 2.110/2022, de 17/10/2022.'}
+E         Use -v to get more diff
+
+test_iter142_atos_apoio_crps.py:60: AssertionError</failure></testcase><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_varrer_bloqueia_ato_fora" time="0.000" /><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_saude_base" time="30.936" /><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_e2e_cita_in_crps_e_lei[idade]" time="0.001" /><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_e2e_cita_in_crps_e_lei[maternidade]" time="0.000" /><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_e2e_sem_codigos_internos[idade]" time="0.000" /><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_e2e_sem_codigos_internos[maternidade]" time="0.000" /><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_e2e_maternidade_enunciado19" time="0.000" /><testcase classname="tests.test_iter142_atos_apoio_crps" name="test_e2e_idade_sem_enunciado19" time="0.000" /></testsuite></testsuites>

@@ -1,0 +1,42 @@
+{
+  "summary": "Iter144 retest of the 3 HIGH failures from iter143 plus minor items. ALL PASS. Backend: new test_iter144_conta_antiga_convite.py 8/8 pass; regression with test_iter143_limpeza_jobs.py 25/25 pass. Covered: perfil-inicial 200 the first time and 409 PF-01 the second time (value unchanged), invalid perfil returns 422; old account without CPF: pedir with a new valid CPF plus the old e-mail (case-insensitive) creates a code, a wrong code returns 400 and links nothing, confirmar saves the CPF, then CPF+PIN /auth/pin/entrar opens the SAME user_id, and the used code cannot be reused (400); a CPF already used by another account is not linked and the other account's PIN is unchanged; an admin is never linked; an invalid CPF or a missing e-mail creates no code; an account that already has a CPF is not changed through the e-mail; accepting an invite turns the user into perfil 'membro' with office_members ativo, and perfil-inicial afterwards returns 409. Frontend (390x844, real flows): (1) Invite: opened /convite/<token> while logged out, tapped Aceitar, which goes to /pin with convite_pendente saved. 'Criar meu acesso' then lands on /convite/<token> (NOT /perfil-inicial) and the key is cleared. The other branch also works (key set, then 'Entrar' with CPF+PIN opens /convite). Aceitar shows 'Você entrou no espaço ...', Continuar goes to complete-phone and then /escritorio (Carteira of the invited office). (2) New account, then 'Sou advogado ou escritório', then complete-phone ends on /escritorio, and opening /pin while logged in also sends the user to /escritorio. (3) Old account in the UI: Esqueci o PIN, CPF plus pin-email-antiga, code, new PIN, 'PIN salvo', then sign-in with CPF+PIN. The DB shows the CPF saved on the same user_id and the code marked used. (4) A real recurso-negativa generation (questionnaire forced to fail with a Playwright route so we could use 'Montar sem o questionário') shows only 'Montando o seu documento com a IA. Isso leva de 1 a 3 minutos...'. 'Leva até 1 minuto' and 'Montando a minuta' are gone. The document was ready in about 80-120s with no error. No deprecated Expo packages in the files reviewed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/convites/{token}/aceitar", "issue": "It requires user.email == invite email. With CPF+PIN the e-mail is optional, so an invitee who creates the account without typing the e-mail (or with a different one) gets 403 TR-07 after going through the whole flow. Nothing on /pin or /convite tells the invitee to use the invited e-mail. Suggestion: prefill or require pin-email with the invite e-mail when convite_pendente exists (or show the masked e-mail from GET /convites/{token} on the criar screen)."},
+      {"endpoint": "_conta_antiga / _user_por_cpf (server.py:563-580)", "issue": "_user_por_cpf returns None when a CPF is on 2 accounts, so _conta_antiga treats that CPF as 'free'. The unique index cpf_unico on users makes this case almost impossible (and the DuplicateKeyError is handled with 409), so it is only theoretical."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/escritorio after perfil-inicial 'escritorio', then complete-phone", "issues": ["The ?perfil=escritorio param is lost on the redirect through /complete-phone. The lawyer lands on 'Com o que você vai trabalhar?' with all 3 options again (Casos de clientes / Empresas e folha / Minha empresa), so the choice is asked twice. Suggestion: escritorio.tsx:45 should fall back to user.perfil_inicial when there is no perfil param."]},
+      {"screen": "/ (tabs) for perfil_inicial 'escritorio' on web", "issues": ["Opening the root URL while logged in as a lawyer still shows the consumer home ((tabs)/index.tsx:52 only gives a panel to contabil/empresa). The Gate only sends the user to /escritorio after login or complete-phone. This is low priority now that login lands on /escritorio."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter144_conta_antiga_convite.py",
+    "/app/backend/tests/ui_setup_iter144.py",
+    "/app/test_reports/pytest/pytest_iter144.xml",
+    "/app/test_reports/pytest/pytest_iter144_full.xml"
+  ],
+  "action_items": [
+    "(Medium) Invite with CPF+PIN: when convite_pendente exists, show or prefill the invited e-mail on 'Criar meu acesso' (or relax TR-07 for accounts with an empty e-mail by asking them to confirm the e-mail). Otherwise an invitee who skips the optional e-mail gets 403 TR-07.",
+    "(Low) escritorio.tsx: use user.perfil_inicial as the PrimeiroAto 'inicial' value when the perfil param is missing (it is lost after complete-phone).",
+    "(Low) Web: optionally send perfil_inicial escritorio/membro users from /(tabs) to /escritorio, or give them a panel on the home screen."
+  ],
+  "critical_code_review_comments": [
+    "_layout.tsx:82-96: convite_pendente is now checked in both the no-perfil branch and the inAuth branch. Both work.",
+    "_layout.tsx:72: home on web is /escritorio for perfil escritorio and membro. On native it still goes to /(tabs) on purpose.",
+    "pin_reset_confirmar: the linking path is protected by the unique cpf index plus DuplicateKeyError returning 409. The code is single use and the try counter limits attempts to 5.",
+    "PecaGuiada.tsx:65-71: polling now keeps going on network errors and shows a message after 8 min (fixes the iter143 design note)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter144_conta_antiga_convite.py (new)", "/app/backend/tests/ui_setup_iter144.py (new)"],
+  "success_rate": {"backend": "100% (25/25 incl. iter143 regression)", "frontend": "100% (4/4 requested flows)"},
+  "seed_data_creation": "Only TEST_ data (TEST_ office and invite, TEST_ old account, TEST_ CPF+PIN users, a planted pin_reset_code), all removed. Also removed the TEST_ users user_cfaa05318c5e and user_0f629a897d11 from iter143 and user_8bbf4d33d1f9 with their related data. db.contas_cpf_ip (rate-limit docs only) was cleared. The spreadsheet and db.base_aprovacoes were not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Old-account code: plant into db.pin_reset_codes with code_hash = sha256('pinreset:{JWT_SECRET}:{code}') and created_at in the future, so pedir's 60s throttle skips a real code and confirmar picks the planted one (see ui_setup_iter144.py). The PrivateAppAck modal appears after the first login. Click private-ack-check and private-ack-terms with position {x:30,y:30} (the centre hits the links). To reach 'servico-peca-gerando' without the 6-stage questionnaire, route **/api/pecas/questionario** to 500 and use servico-peca-quest-sem. The invite needs the account e-mail to equal the invite e-mail."
+}
