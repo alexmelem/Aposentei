@@ -1,19 +1,29 @@
 import { useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { useRouter } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
 /** Mapa dos pontos de recurso e teses candidatas (banco de sementes): indicam caminho, nunca fundamentam (BS-01 a BS-10). */
 export function PecaApoio({ p, testID }: { p: any; testID: string }) {
+  const router = useRouter();
   if (!p.pontos?.length && !p.candidatas?.length) return null;
+  const faltam = (p.pontos || []).filter((x: any) => x.estado !== "sustentado");
   return (
     <View style={{ gap: spacing.sm }} testID={`${testID}-apoio`}>
       {p.pontos?.length ? (<>
         <Text style={s.sec}>Pontos de recurso</Text>
-        {p.pontos.map((x: any) => (
-          <Text key={x.codigo} style={s.small} testID={`${testID}-ponto-${x.codigo}`}>
-            • {x.ponto}: {x.estado === "sustentado" ? `sustentado (${x.ancora})` : `falta documento (${x.documento || "-"})`}
-          </Text>
+        {p.pontos.filter((x: any) => x.estado === "sustentado").map((x: any) => (
+          <Text key={x.codigo} style={s.small} testID={`${testID}-ponto-${x.codigo}`}>• {x.ponto}: sustentado ({x.ancora})</Text>
+        ))}
+        {faltam.length ? <Text style={[s.small, { color: colors.onSurface }]}>{faltam.length} ponto(s) ainda sem documento. Envie para fortalecer o recurso:</Text> : null}
+        {faltam.map((x: any) => (
+          <View key={x.codigo} style={s.cand} testID={`${testID}-pedido-${x.codigo}`}>
+            <Text style={s.t}>Envie: {x.documento || "documento que comprove o ponto"}</Text>
+            <Text style={s.small}>Por quê: este documento sustenta o ponto “{x.ponto}”{x.pergunta ? `: ${x.pergunta}` : ""}{/[.?!]$/.test(x.pergunta || "") ? "" : "."}</Text>
+            <Text style={s.small}>Sem ele, o ponto fica fora do recurso.</Text>
+            <Pressable testID={`${testID}-enviar-${x.codigo}`} onPress={() => router.push("/documents" as any)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Enviar documento</Text></Pressable>
+          </View>
         ))}
       </>) : null}
       {p.candidatas?.map((x: any) => (
@@ -24,6 +34,7 @@ export function PecaApoio({ p, testID }: { p: any; testID: string }) {
           <Text style={s.small}>Pergunta que responde: {x.pergunta}</Text>
           <Text style={s.small}>Documentos que sustentam: {x.documentos}</Text>
           <Text style={s.small}>Origem: tese {x.codigo}, versão {x.versao}, do banco de sementes</Text>
+          {x.resposta ? <Text style={[s.small, { color: colors.onSurface }]} testID={`${testID}-resposta-${x.codigo}`}>{x.resposta}</Text> : null}
         </View>
       ))}
       {p.candidatas?.length ? <Text style={s.small}>Esta tese ainda não tem enunciado na base. O sistema indica o caminho e não fundamenta com ele.</Text> : null}

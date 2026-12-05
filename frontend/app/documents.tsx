@@ -24,6 +24,7 @@ const KINDS = [
   { key: "ppp", label: "PPP (atividade especial)", cat: "comprovacao" },
   { key: "carta_inss", label: "Carta do INSS (concessão ou negativa)", cat: "comprovacao" },
   { key: "extrato_pagamento", label: "Extrato de pagamento do benefício", cat: "comprovacao" },
+  { key: "decisao_junta", label: "Decisão da Junta de Recursos (recurso negado)", cat: "comprovacao" },
   { key: "laudo", label: "Laudo médico (perícia)", cat: "medicos" },
   { key: "atestado", label: "Atestado médico", cat: "medicos" },
   { key: "exame", label: "Exames", cat: "medicos" },

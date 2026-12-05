@@ -1,0 +1,45 @@
+{
+  "summary": "Iter130 tested Saúde da Base, upload of the filled spreadsheet, Segundo Grau, Pedido de Documento and the IA rules (BE fora de uso, ficha pendente, ressalva, trava). Backend: 17/17 pass (16 in test_iter130_saude_segundo_grau.py with the real LLM on the public URL, plus 1 real upload of decisao_junta). Saúde: indice 150, fichas_aprovadas 2, fora_de_uso BE-09/10/23/24, AL-14 with exactly the 9 points, 144 pending fichas, open divergências, ultima_revisao. revisar adds one revision with origem=manual. Non-admin and anonymous get 401/403. An invalid xlsx returns 422 planilha_invalida and the version is kept; .txt or an invalid tipo returns 422. A valid indice upload returns 200 and appears in arquivos with no bytes. My base_arquivos record was deleted and the collection is empty again. Segundo grau: GR-01 without a 1st-grau peça; GR-02 without a decisao_junta document (on both /pedido and /pecas); 402 when there is a decision but no paid 2nd-grau pedido; cpf_obrigatorio without CPF, so no Asaas call. Admin gets pago/isento with centavos equal to the 1st-grau price and nome '(segundo grau)'. The 2nd-grau peça is generated with grau=segundo_grau and carimbo trava/termo, kept separate from the 1st-grau peça, which does not block it. A second 2nd-grau peça returns 409 peca_ja_gerada. Pontos exclude all AL-14 codes. Candidatas exclude BE fora de uso, and each has ficha plus resposta (the fundamentação-pendente text). PDF and DOCX contain 'Ressalva: consulta à base em', 'trava: BASE-TRAVADA-2026-12-04; termo: TC-2026-01' and 'Grau: segundo grau'. The notification 'Documentos que fortalecem o seu recurso' is created. UI at 390x844: admin Mais > Ajustes > admin-open-saude-base opens /admin/base-curada. saude-resumo is correct. Tapping saude-check-AL-14 expands the 9 achados. saude-pend-fichas shows 144. saude-div-* cards render. saude-revisar shows 'Revisão executada agora.' and updates the last revision to (manual). Sending an invalid file through saude-enviar-indice shows the red error and keeps the base. Client /servico/recurso-negativa: the segundo-grau card shows; segundo-grau-enviar goes to /documents?kind=decisao_junta with the 'Decisão da Junta de Recursos (recurso negado)' chip preselected. After the decision, the PIX, BOLETO and CREDIT_CARD buttons show (52px). PIX sends {forma:'PIX', grau:'segundo_grau'} and shows the CPF message. When liberado, servico-peca2 generates through the UI in about 30 s with the 'Segundo grau' label. The servico-peca-pedido-PR-xx and servico-peca2-pedido-PR-xx cards show Envie/Por quê/Sem ele, and enviar-PR-xx opens /documents. Minor issues: internal D-xx codes leak into 'Envie:'; '?.' double punctuation; the 2nd-grau peça shows 'versão 2'; divergências list alerts before bloqueantes; lists are truncated with no 'e mais N'.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/pecas (grau=segundo_grau)", "issue": "versao counts every peça of the slug whatever its grau (server.py:15154 count_documents without grau). The first 2nd-grau peça is shown as 'versão 2' in the UI, and the Drive DOCX is named v2. Count per grau (qg)."},
+      {"endpoint": "pecas.ler mapa.documento", "issue": "pecas.py:166 re.sub('^D-\\d+\\s*') strips only the leading code. The client sees 'Envie: decisão administrativa, D-13 protocolo do requerimento' and 'decisão, D-14 carta de exigência, D-13 protocolo'. Internal D-xx codes leak into the client text. Use re.sub(r'\\bD-\\d+\\s*', '', ...)."},
+      {"endpoint": "GET /api/admin/base-curada/saude", "issue": "divergencias are sorted by severidade ascending (server.py:15211), so ALERTA comes before BLOQUEANTE and the UI slices to 60. Blocking items can be pushed out of view once there are many."},
+      {"endpoint": "POST /api/servicos/recurso-negativa/pedido grau=segundo_grau", "issue": "There is no guard against a second 2nd-grau pedido when one is already paid or aguardando. The UI hides the buttons, but the API would create or charge a duplicate."},
+      {"endpoint": "POST /api/admin/base-curada/planilha", "issue": "The version string is f'base-curada-v1.{n + 1}-enviada' with n = count + 1, so the first upload becomes v1.3 (it skips v1.2). The error text exposes a raw Python message ('File is not a zip file'). Acceptable for admin, but cosmetic."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PecaApoio pedido card", "issue": "'Por quê: ... “Motivação da decisão”: A decisão enfrentou os documentos e as razões apresentadas?.' has double punctuation ('?.') because the pergunta already ends with '?'.", "testID": "servico-peca-pedido-PR-01", "priority": "low"},
+      {"component": "PecaApoio enviar", "issue": "*-enviar-PR-xx opens /documents with no kind param. It could preselect the kind that matches the documento, as segundo-grau-enviar does.", "testID": "servico-peca-enviar-PR-01", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/admin/base-curada", "issues": ["Expanded lists (pendências fichas: 80 of 144; divergências: 60) are cut off with no 'e mais N' indicator.", "Several divergence cards share the same testID saude-div-AL-05 (testID per checagem, not unique)."]},
+      {"screen": "/servico/recurso-negativa segundo-grau", "issues": ["The card says 'mesmo preço do primeiro grau' but shows no R$ value before the user taps Pix, Boleto or Cartão.", "The busy state shows a spinner on all 3 payment buttons."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter130_saude_segundo_grau.py", "/app/backend/tests/test_iter130_upload_decisao_junta.py", "/app/backend/tests/ui_setup_iter130.py", "/app/test_reports/pytest/iter130.xml"],
+  "action_items": [
+    "server.py:15154: count the peça versão per grau, so the first 2nd-grau peça is versão 1.",
+    "pecas.py:166: strip every D-xx code from documento (global regex), not only the leading one.",
+    "PecaApoio.tsx:23: avoid '?.' when the pergunta already ends with punctuation.",
+    "admin_base_saude: sort divergências BLOQUEANTE first, and add 'e mais N' in the UI lists.",
+    "Optional: block a duplicate 2nd-grau pedido when one is already paid or aguardando; show the R$ price on the segundo-grau card."
+  ],
+  "critical_code_review_comments": [
+    "peca_cliente checks GR-02 (decisão) before 402, but not GR-01 (tem_primeiro). Admin isento can generate a 2nd-grau peça without any 1st-grau peça. Non-admins are protected indirectly, because the paid 2nd-grau pedido requires tem_primeiro.",
+    "admin_base_planilha calls update_many({tipo}, ativo False) before inserting. Deleting the latest record leaves no active one, and _BASE in memory keeps the uploaded content until restart. This is expected, but rollback is manual.",
+    "server.py is 16k+ lines (split recommended)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter130_saude_segundo_grau.py", "/app/backend/tests/test_iter130_upload_decisao_junta.py", "/app/backend/tests/ui_setup_iter130.py"],
+  "success_rate": {"backend": "100% (17/17)", "frontend": "100% of the requested flows (minor cosmetic issues only)"},
+  "seed_data_creation": "TEST_ users, docs, pedidos and peças were created and deleted by id. One base_arquivos record (TEST_Indice_Mestre_Fichas_v2.xlsx, tipo=indice) was created and deleted, so base_arquivos is empty as before. No tipo=base was sent. No real payments were made.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend: cd /app/backend && python -m pytest tests/test_iter130_saude_segundo_grau.py -n 0 (about 35 s, real LLM). UI: python tests/ui_setup_iter130.py setup creates a paid consumer with a real 1st-grau peça; 'decisao' plants the decisao_junta doc; 'pago2' plants a paid 2nd-grau pedido; 'cleanup' removes everything. Password TEST_senha123 at /login. Admin: /login, then choose 'Equipe de Suporte Administrativo', then admin-group-mais > admin-tab-ajustes > admin-open-saude-base. Planted documents lack storage_path/size, so GET /api/documents returns 500 (DocumentOut validation) for those TEST users. This is a test artifact, not an app bug; plant full docs or use /api/upload.",
+  "rca_of_issue": ""
+}

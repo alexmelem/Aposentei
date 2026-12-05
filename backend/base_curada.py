@@ -5,6 +5,9 @@ import re
 from pathlib import Path
 
 ARQ = Path(__file__).parent / "data" / "Base_Curada_IA_v1.xlsx"
+ARQ_INDICE = Path(__file__).parent / "data" / "Indice_Mestre_Fichas_v2.xlsx"
+TRAVA = "BASE-TRAVADA-2026-12-04"
+TERMO = "TC-2026-01"
 VERSAO_BASE = "base-curada-v1.1"
 VERSAO_MOTOR_PECA = "pecas-v2"
 VERSAO_MODELO_FORMA = "forma-v1"
@@ -40,10 +43,27 @@ def _s(v) -> str:
     return "" if v is None else str(v).strip()
 
 
-def carregar(path: Path = ARQ) -> dict:
+def carregar_indice(src=ARQ_INDICE) -> list:
+    """Índice mestre das fichas: código, eixo, tese, estado da tese e estado da ficha (150 teses)."""
+    import openpyxl
+    wb = openpyxl.load_workbook(src, read_only=True, data_only=True)
+    rows = [r for r in wb["01_Indice"].iter_rows(values_only=True) if any(c is not None for c in r)]
+    return [{"codigo": _s(r[1]), "eixo": _s(r[2]), "tese": _s(r[3]), "estado_tese": _s(r[4]), "estado_ficha": _s(r[5]), "arquivo": _s(r[6]), "secao": _s(r[7])}
+            for r in rows[1:] if r[1]]
+
+
+def fora_de_uso(base: dict) -> set:
+    """BE-09, BE-10, BE-23 e BE-24 hoje: nunca indicadas nem citadas (Protocolo de Indicação, etapa 5)."""
+    return {i["codigo"] for i in base.get("indice") or [] if i.get("estado_tese") != "ACEITO_FUNDAMENTA" or i.get("estado_ficha", "").startswith("NAO_APLICAVEL")}
+
+
+def carregar(path=ARQ, indice=ARQ_INDICE) -> dict:
     """Lê a planilha. Linha 'A PREENCHER' nunca vira valor (fica pendente)."""
     import openpyxl
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    for aba in ("04_atos", "05_teses_conferencia", "06_teses_peca", "07_prazos", "08_servico_tese"):
+        if aba not in wb.sheetnames:
+            raise ValueError(f"aba_ausente:{aba}")
 
     def linhas(aba):
         rows = [r for r in wb[aba].iter_rows(values_only=True) if any(c is not None for c in r)]
@@ -52,8 +72,8 @@ def carregar(path: Path = ARQ) -> dict:
     teses = linhas("05_teses_conferencia") + linhas("06_teses_peca")
     opc = lambda aba: linhas(aba) if aba in wb.sheetnames else []  # noqa: E731
     return {"atos": linhas("04_atos"), "teses": teses, "prazos": linhas("07_prazos"), "servico_tese": linhas("08_servico_tese"),
-            "sementes": [x for x in opc("24_teses_semente") if x.get("codigo")], "pontos": [x for x in opc("25_pontos_recurso") if x.get("codigo")],
-            "versao": VERSAO_BASE}
+            "sementes": [x for x in opc("24_teses_semente") if x.get("codigo")], "pontos": [x for x in opc("25_pontos_recurso") if x.get("codigo")], "defensivas": [x for x in opc("12_teses_defensivas_empresa") if x.get("codigo")],
+            "indice": carregar_indice(indice) if indice else [], "versao": VERSAO_BASE}
 
 
 def _vazio(v: str) -> bool:
@@ -61,12 +81,19 @@ def _vazio(v: str) -> bool:
 
 
 def ato_publicado(a: dict) -> bool:
+    if a.get("codigo") in BLOQUEADOS:
+        return False
     return a.get("status") == "PUBLICADO" and not _vazio(a.get("numero")) and not _vazio(a.get("data")) and not _vazio(a.get("fonte"))
+
+
+BLOQUEADOS: set = set()  # AR-06: registro com divergência bloqueante aberta não é citado (preenchido pela saúde da base)
 
 
 def tese_enunciada(t: dict, atos: dict) -> bool:
     """RIA-24: a tese sai do modo degradado sozinha quando está ENUNCIADA, com requisito e ato de fundamento publicado."""
     a = atos.get(t.get("ato_fundamento") or "")
+    if t.get("codigo") in BLOQUEADOS:
+        return False
     return t.get("status") == "ENUNCIADA" and not _vazio(t.get("enunciado")) and not _vazio(t.get("requisitos")) and bool(a) and ato_publicado(a)
 
 
@@ -122,14 +149,20 @@ NOTA_SEMENTE = "Esta tese ainda não tem enunciado na base. O sistema indica o c
 
 def sementes_do_tipo(base: dict, tipo: str) -> list:
     """BS-01: semente indica e nunca fundamenta. Recurso usa as ligadas aos pontos PR; judicial usa revisão e contagem; defesa usa os eixos de defesa."""
-    sem = [x for x in base.get("sementes") or [] if x.get("pode_indicar", "SIM").upper() == "SIM"]
+    fora = fora_de_uso(base)
+    ficha = {i["codigo"]: i.get("estado_ficha") for i in base.get("indice") or []}
+    ja = {x["codigo"] for x in base.get("sementes") or []}
+    extra = [{"codigo": i["codigo"], "eixo": i["eixo"], "titulo_semente": i["tese"], "pergunta_que_responde": "", "documentos_que_sustentam": "",
+              "o_que_nao_afirma": "Não afirma direito, valor nem resultado.", "quando_indicar": "", "versao": "1"} for i in base.get("indice") or [] if i["codigo"] not in ja]
+    sem = [dict(x, ficha=ficha.get(x["codigo"], "SEM_FICHA")) for x in (base.get("sementes") or []) + extra
+           if x.get("pode_indicar", "SIM").upper() == "SIM" and x["codigo"] not in fora and x["codigo"] not in BLOQUEADOS]
     fam = FAMILIA[tipo][1]
     if fam == "PAR-01":
         cods = {c.strip() for p in base.get("pontos") or [] for c in (p.get("teses_vinculadas") or "").split(";")}
-        return [x for x in sem if x["codigo"] in cods or x["codigo"].startswith("CF-")]
+        return [x for x in sem if x["codigo"] in cods or x["codigo"].startswith(("CF-", "PA-", "BE-"))]
     if fam == "PAR-02":
-        return [x for x in sem if x["codigo"].startswith(("RV-", "CF-"))]
-    return [x for x in sem if (x.get("eixo") or "").startswith("Defesa")]
+        return [x for x in sem if x["codigo"].startswith(("RV-", "CF-", "PJ-", "BE-"))]
+    return [x for x in sem if (x.get("eixo") or "").startswith(("Defesa", "Empresa")) or x["codigo"].startswith("F-")]
 
 
 def bloco_sementes(sem: list, pontos: list) -> str:
@@ -139,8 +172,34 @@ def bloco_sementes(sem: list, pontos: list) -> str:
             f"{p['codigo']} {p['ponto']}: {p.get('pergunta') or ''} | documento: {p.get('documento_de_instrucao') or '-'}" for p in pontos))
     if sem:
         out.append("TESES CANDIDATAS (só para INDICAR caminho; nunca use como fundamento, nunca cite número de artigo, súmula ou tema):\n" + "\n".join(
-            f"{x['codigo']} {x.get('titulo_semente')}: {x.get('pergunta_que_responde')} | quando indicar: {x.get('quando_indicar')}" for x in sem))
+            f"{x['codigo']} {x.get('titulo_semente')}: {x.get('pergunta_que_responde')} | quando indicar: {x.get('quando_indicar')}" for x in sem[:45]))
     if out:
         out.append('Inclua no JSON: "pontos": [{"codigo": "PR-xx", "ancora": "página N do DOCUMENTO"}] só para os pontos que um documento sustenta, '
                    'e "candidatas": ["código"] com até 6 teses candidatas que se aplicam aos fatos.')
     return "\n\n".join(out)
+
+
+# Respostas Padronizadas ao Cliente v1 (texto literal, por estado)
+RESPOSTAS = {
+    "citavel": "Esse tema tem caminho na nossa base. Ele depende de conferir os documentos que você tem e do período a que se refere. Vou olhar o seu caso por esse ângulo e te dizer o que já está comprovado e o que falta comprovar.",
+    "pendente": ("Esse tema tem caminho na nossa base e eu posso te indicar por onde começar. Uma ressalva de transparência: a fundamentação detalhada dessa tese ainda está "
+                 "em revisão pela nossa curadoria, então o que eu te entrego agora é a direção e a lista do que comprovar. A peça em si depende da revisão final."),
+    "sem_tese": ("O que o seu documento mostra é um ponto que a nossa base ainda não cobre. Vou te entregar o que foi encontrado e o que falta, em formato de conferência, "
+                 "sem indicar caminho. Assim você não recebe uma direção que a base não sustenta, e o que eu te dou continua sendo útil para a conversa com um advogado."),
+}
+
+
+def ressalva(data_txt: str) -> str:
+    """Regra da ressalva: condição sob a qual a citação é permitida."""
+    return (f"Ressalva: consulta à base em {data_txt}. Nenhuma norma está em nível curado; confira o dispositivo e a versão de cada ato na fonte "
+            "antes do protocolo. A base é instrumento de apoio e não substitui a leitura da fonte por quem assina.")
+
+
+# Protocolo de Indicação de Tese v1, Parte II (instrução de sistema, adaptada ao produto)
+PROTOCOLO = (
+    " PROTOCOLO DE INDICAÇÃO (obrigatório): 1. identifique o documento e o grau; 2. extraia achados com página e trecho; 3. descreva o ponto antes de qualquer tese; "
+    "4. busque a tese pelo gatilho na base; 5. confira o estado da tese (não aprovada: não indique; em revisão: diga que aguarda decisão de curadoria); "
+    "6. confira o estado da ficha (proposta pendente: indique e declare que a fundamentação ainda não passou por revisão); 7. confira o nível de verificação do ato; "
+    "8. declare o marco temporal no formato 'a tese alcança X e não alcança Y', ou declare que não há marco registrado e peça a data do fato; "
+    "9. monte a saída com o permitido, o limite e a ressalva; 10. registre a tese usada. Nunca comece pela tese. Nunca afirme nulidade, valor, nexo, incapacidade, "
+    "suficiência de prova ou efeito futuro. Nunca presuma boa-fé em devolução de valores. Nunca apresente como caminho BE-09, BE-10, BE-23 ou BE-24.")

@@ -193,7 +193,7 @@ class TestRecursoGuiado:
 
     def test_pontos(self):
         p = ESTADO["peca"]
-        assert len(p["pontos"]) == 15, len(p["pontos"])
+        assert len(p["pontos"]) == 6, len(p["pontos"])  # AL-14 (saúde da base): 9 pontos com tese F-01..F-18 inexistente ficam bloqueados
         assert all(x["codigo"].startswith("PR") and x["estado"] in ("sustentado", "levantado") for x in p["pontos"]), p["pontos"]
 
     def test_candidatas(self):
