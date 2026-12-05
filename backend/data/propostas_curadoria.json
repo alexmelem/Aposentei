@@ -76,6 +76,34 @@
    "vigencia_inicio": "2013-11-09",
    "fonte": "https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp142.htm",
    "observacao": "Aposentadoria da pessoa com deficiência. Mantida pelo art. 22 da EC 103/2019."
+  },
+  "AT-07": {
+   "numero": "1/2022 (CRPS)",
+   "data": "2022-12-28",
+   "vigencia_inicio": "2022-12-29",
+   "fonte": "https://www.gov.br/previdencia/pt-br/acesso-a-informacao/participacao-social/conselhos-e-orgaos-colegiados/conselho-de-recursos-da-previdencia-social/regimento-interno-instrucao-normativa-portarias/instrucao-normativa-n1-de-28-de-dezembro-de-2022",
+   "observacao": "Instrução Normativa CRPS nº 1/2022: procedimentos do recurso administrativo no CRPS (prazos, interposição, contrarrazões). Confira a versão compilada e a data de início da vigência."
+  },
+  "AT-08": {
+   "numero": "13/2025 (CRPS)",
+   "data": "2025-08-27",
+   "vigencia_inicio": "2025-08-27",
+   "fonte": "https://www.gov.br/previdencia/pt-br/acesso-a-informacao/participacao-social/conselhos-e-orgaos-colegiados/conselho-de-recursos-da-previdencia-social/resolucoes-ementario-do-conselho-pleno/resolucoes/resolucoes-2025/resolucao-2025-13-enunciado-no-19.pdf",
+   "observacao": "Resolução CRPS nº 13/2025: aprova o Enunciado nº 19 do Conselho Pleno (salário-maternidade sem carência). Os enunciados vigentes são os nº 1 a 19; confira a data de publicação no DOU."
+  },
+  "AT-09": {
+   "numero": "13/2026 (CRPS)",
+   "data": "2026-07-08",
+   "vigencia_inicio": "2026-07-13",
+   "fonte": "https://www.gov.br/previdencia/pt-br/acesso-a-informacao/participacao-social/conselhos-e-orgaos-colegiados/conselho-de-recursos-da-previdencia-social/enunciados-e-editais/copy_of_enunciadosn1aon19dou_23072026atualizado.pdf",
+   "observacao": "Resolução CRPS de 08/07/2026 (DOU de 13/07/2026): altera o inciso IV e o § 2º do Enunciado nº 19. Confira o número da resolução no DOU (a fonte consultada repete o nº 13)."
+  },
+  "AT-11": {
+   "numero": "2.110/2022 (RFB)",
+   "data": "2022-10-17",
+   "vigencia_inicio": "2022-11-01",
+   "fonte": "http://normas.receita.fazenda.gov.br/sijut2consulta/link.action?idAto=126687",
+   "observacao": "Instrução Normativa RFB nº 2.110/2022: tributação previdenciária e arrecadação das contribuições (apoio às conferências de contribuição e aos serviços contábeis). Confira a data: há fontes com 17/10/2022 e 20/09/2022."
   }
  },
  "teses": {
