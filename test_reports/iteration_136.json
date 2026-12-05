@@ -1,0 +1,46 @@
+{
+  "summary": "Iter136, tested with real AI. Backend: 23 of 24 tests pass in test_iter136_exigencia_curadoria_marca.py. The 1 failure is a real bug: if an act is approved and then refused, it stays citable until the backend restarts. CLIENT EXIGÊNCIA: before emitting -> 409 EX-06. Blank text -> 422 EX-01. Text 'CTPS... PPP... 30 dias' -> 200 with resumo, 2 itens (ctps/ppp), prazo_dias=30, resposta starting with 'Eu, TEST_ It133 UI c,' and 7 passos. CTPS already uploaded comes back ja_enviado=true and PPP false. A reportlab PDF letter -> 200 with numero_processo 44233.123456/2026-11, 2 itens and 30 days. A PIL PNG -> 200 with prazo 15. The exigência is saved in GET /api/pecas[].exigencias. OFFICE: the response says 'O(A) requerente, por seu(sua) representante TEST_ Escritorio 133 UI'. Passos include procuração and Central de Serviços, and every ja_enviado=false. Another office's peça -> 404. The client cannot use the office's peça (404). CURADORIA: 54 itens (11 atos with rascunho, 4 without, 39 teses with rascunho). atos_citaveis goes from 1 to 2 when AT-01 is approved. CU-01, CU-02 and CU-03 come back 422. Refusing works. A non-admin gets 403. tipo inválido -> 422 and unknown código -> 404. WHITE LABEL: GET /office/marca and POST /office/marca (invalid colour -> 422) work. The logo upload works (non-image -> 400). The tool PDF has no image when there is no own-brand fee. With subscriptions.marca_propria=true, the PDF has the logo (/Subtype /Image) and the colour #1A5FB4 in the content stream. Branding is applied ONLY in /api/office/pdf/{ticket}, the tool report PDF. It is NOT applied to office peças/recursos (/office/pecas/{id}/arquivo -> _peca_arquivo has no logo or colour) or to any screen. UI at 390x844: client /servico/recurso-negativa after emitting shows servico-peca-protocolo and the servico-peca-exig card. 'Responder exigência' -> field (text that is too short shows an error) -> 'Usar o texto' -> result with prazo, O que anexar, resposta text, 'Copiar resposta' (changes to 'Copiado') and 7 passos. It is still there after reload, and the button changes to 'Responder outra exigência'. Office /espaco-servico/recurso-negativa shows the professional protocol (6 steps with procuração) and the exigência flow works end to end through the UI. /admin/base-curada has the link 'Conferir e aprovar atos e teses' -> /admin/curadoria, with the Leis e normas/Teses filter, editable fields and Aprovar/Recusar. Approving AT-01 changed the count to 2. Refusing CF-01 shows 'Recusado'. BrandCard in /escritorio > Conta works (save colour, validation, 'Trocar logo'). No pageerrors. No deprecated packages.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/admin/base-curada/propostas/{tipo}/{codigo} (acao=recusar after aprovar)", "issue": "_aplicar_aprovacoes only applies approvals to the in-memory _BASE. Refusing an item that was already approved (or deleting it from base_aprovacoes) leaves the act PUBLICADO or the thesis ENUNCIADA in memory until the backend restarts. atos_citaveis stayed at 2 after refusing AT-01. Reproduced: test_recusar_depois_de_aprovar_reverte. The same thing happens when an approval is later edited and its fields are removed."},
+      {"endpoint": "exigencia_inss.montar (profissional)", "issue": "Verb agreement: 'O(A) requerente, por seu(sua) representante X, em atenção à exigência, apresento o que foi pedido' should say 'apresenta'. When the case has no client, the name falls back to 'O(A) requerente'."},
+      {"endpoint": "POST /api/office/pecas/{id}/exigencia", "issue": "Does not check p.validada (the client endpoint requires the peça to be emitted, EX-06). The office can answer an exigência on a recurso that was never validated."},
+      {"endpoint": "POST /api/pecas/{id}/exigencia and /office/...", "issue": "No limit on AI calls per peça or per day, and $push to pecas.exigencias has no $slice. The free feature can be abused and the array grows without limit."},
+      {"endpoint": "POST /api/office/marca, /office/marca/logo", "issue": "Colour and logo are accepted even without marca_propria (the UI hides the fields, the API does not). They are only applied when the fee is active, so impact is low."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "admin/curadoria Item error", "issue": "A validation error shows raw JSON: '{\"codigo\":\"CU-02\",\"texto\":\"Datas no formato AAAA-MM-DD.\"}'. Root cause: api.ts:64 JSON.stringifies object details, and curadoria.tsx:47 shows e.message as is. Parse it and show detail.texto (and detail.faltam for CU-01).", "testID": "curadoria-AT-01", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/admin/curadoria", "issues": ["The multiline inputs (enunciado, requisitos, nao_afirma) are about 60px tall and cut the text off mid-line. The curator cannot read the whole draft before approving. Use auto-grow or a larger minHeight.", "After an item is approved, the Recusar button disappears, so there is no way in the UI to withdraw an approval.", "Title 'Tempo de contribuicao' has no accent (comes from the base)."]},
+      {"screen": "/servico/recurso-negativa (exigência card)", "issues": ["The exigência box is nested inside the peça card and the protocol, so content is only about 216px wide at 390px. 'Enviar carta ou print' wraps to 3 lines in a 101px button.", "The list 'Antes de protocolar, complete: • CPF do titular...' appears BELOW the protocol and exigência steps. The order is confusing."]},
+      {"screen": "/escritorio > Conta (BrandCard)", "issues": ["There is no preview of the current logo or a swatch for the colour, only 'Trocar logo'."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter136_exigencia_curadoria_marca.py", "/app/backend/tests/ui_setup_iter136.py", "/app/test_reports/pytest/pytest_iter136.xml"],
+  "action_items": [
+    "Curadoria: when a decision changes (recusar after aprovar), reload the base (_BASE = _bc.carregar(...) or _base_carregar_salva()) before _aplicar_aprovacoes, so the change takes effect without a restart.",
+    "curadoria.tsx: show detail.texto from the error instead of the JSON (try JSON.parse(e.message).texto).",
+    "exigencia_inss.montar: when profissional, use 'apresenta' instead of 'apresento'.",
+    "Decide whether /office/pecas/{id}/exigencia should require validada, as the client endpoint does (EX-06).",
+    "Add a rate limit on exigência AI calls per peça and $slice on the exigencias array.",
+    "White label: if 'marca própria' should cover the office's recursos/peças, pass the office logo and colour to _peca_arquivo (DOCX/PDF). Today only the tool report PDF (/office/pdf/{ticket}) is branded. Also consider a preview in BrandCard.",
+    "Curadoria UI: auto-grow the multiline fields; consider a 'Revogar aprovação' button."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 16.7k lines and should be split into modules (exigência, curadoria, marca).",
+    "_marca is only called in version_pdf. The white label does not reach peças, e-mails or screens.",
+    "_exigencia notifies only the consumer. The office does not get a case_event when an exigência response is generated."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter136_exigencia_curadoria_marca.py (new)", "/app/backend/tests/ui_setup_iter136.py (new)"],
+  "success_rate": {"backend": "96% (23/24; the 1 failure is the real bug where refusing an approved item does not revert it in memory)", "frontend": "100% of the flows asked for work; 1 UI bug (raw JSON error) and design notes"},
+  "seed_data_creation": "Created through ui_setup_iter134 (TEST_ client + TEST_ office + recurso). Planted in the DB: a TEST_ ctps doc, TEST_pc_ peças for the office, TEST_v_ artifact_version, TEST_cons_ consumo, and a subscriptions doc with marca_propria=true for the TEST_ office. ALL of it was removed. base_aprovacoes was cleared (0 docs) and the backend restarted: propostas show 54 itens, atos_citaveis=1, teses_citaveis=0, all rascunho/sem_rascunho. Note: _saude_rodar may have saved health-run entries labelled 'curadoria: aprovar/recusar ...'. These are logs and were not removed.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: python ui_setup_iter134.py setup (about 2 min of AI) -> pytest test_iter136_exigencia_curadoria_marca.py -n 0 (it emits the peça and plants what it needs) -> ui_setup_iter136.py setup (clears exigências and plants the office peça and consumo) -> UI -> cleanup 136 then 134. UI login: localStorage 'inss_facil_token' = JSON.stringify(token), with quotes; a raw token is not recognised. Admin: also set 'aposentei_act_as' = JSON '\"self\"'. Curadoria approvals change the in-memory _BASE: after a test, delete only the codes you decided in base_aprovacoes and restart the backend. Exigência AI takes about 4-10 s."
+}

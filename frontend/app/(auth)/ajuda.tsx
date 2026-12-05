@@ -27,7 +27,7 @@ export default function Ajuda() {
   return (
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={s.root}>
       <ScrollView contentContainerStyle={[s.scroll, { paddingTop: insets.top + spacing.md, paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
-        <Pressable testID="header-back" onPress={() => (router.canGoBack() ? router.back() : router.replace("/(auth)/acesso" as any))} accessibilityRole="button" accessibilityLabel="Voltar" hitSlop={10} style={s.back}>
+        <Pressable testID="header-back" onPress={() => (router.canGoBack() ? router.back() : router.replace("/(auth)/pin" as any))} accessibilityRole="button" accessibilityLabel="Voltar" hitSlop={10} style={s.back}>
           <MaterialCommunityIcons name="arrow-left" size={28} color={colors.onSurface} />
         </Pressable>
         <Text style={s.h1} accessibilityRole="header">Falar com o suporte</Text>

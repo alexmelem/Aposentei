@@ -21,7 +21,7 @@ export default function Convite() {
   useEffect(() => { api<any>(`/convites/${encodeURIComponent(token)}`).then(setD).catch(() => setD({ estado: "invalido", texto: "Este convite expirou. Peça um novo convite ao administrador do escritório." })); }, [token]);
 
   const aceitar = async () => {
-    if (!user) { await AsyncStorage.setItem("convite_pendente", token); router.push("/(auth)/acesso" as any); return; }
+    if (!user) { await AsyncStorage.setItem("convite_pendente", token); router.push("/(auth)/pin" as any); return; }
     setBusy(true);
     try { await api(`/convites/${encodeURIComponent(token)}/aceitar`, { method: "POST" }); if (refresh) await refresh(); setFim({ ok: true, t: `Você entrou no espaço ${d.escritorio}.` }); }
     catch (e: any) {
@@ -45,7 +45,7 @@ export default function Convite() {
       ) : fim ? (
         <View style={{ gap: spacing.md }} testID="convite-fim">
           <Text style={[s.lead, { color: fim.ok ? colors.onSurface : colors.error }]}>{fim.t}</Text>
-          <Pressable testID="convite-continuar" onPress={() => router.replace((fim.ok ? "/escritorio" : "/(auth)/acesso") as any)} style={s.btn} accessibilityRole="button">
+          <Pressable testID="convite-continuar" onPress={() => router.replace((fim.ok ? "/escritorio" : "/(auth)/pin") as any)} style={s.btn} accessibilityRole="button">
             <Text style={s.btnT}>{fim.ok ? "Continuar" : "Entrar com outro contato"}</Text>
           </Pressable>
         </View>

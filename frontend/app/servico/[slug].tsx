@@ -50,7 +50,7 @@ export default function Servico() {
   useFocusEffect(load);
 
   const pagar = async (forma: string) => {
-    if (!user) { await AsyncStorage.setItem("apos_login", `/servico/${slug}`); router.push("/(auth)/acesso" as any); return; }
+    if (!user) { await AsyncStorage.setItem("apos_login", `/servico/${slug}`); router.push("/(auth)/pin" as any); return; }
     setBusy(true); setMsg(null);
     try {
       const r = await api<any>(`/servicos/${slug}/pedido`, { method: "POST", body: JSON.stringify({ forma, periodicidade: per }) });

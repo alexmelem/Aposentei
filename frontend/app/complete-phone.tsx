@@ -23,7 +23,7 @@ export default function CompleteProfile() {
   const save = async () => {
     const body: Record<string, string> = {};
     if (needName) { if (name.trim().length < 3) return setErr("Digite o seu nome completo."); body.name = name.trim(); }
-    if (needEmail) { if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email.trim())) return setErr("Digite um e-mail válido."); body.email = email.trim(); }
+    if (needEmail && email.trim()) { if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email.trim())) return setErr("Digite um e-mail válido."); body.email = email.trim(); }  // e-mail opcional (recibos e recuperação do PIN)
     if (needPhone) { const d = phone.replace(/\D/g, ""); if (d.length < 10 || d.length > 11) return setErr("Digite o telefone com DDD. Ex.: (91) 98888-7777"); body.phone = d; }
     setBusy(true); setErr(null);
     try { const u = await api("/auth/me/contact", { method: "PUT", body: JSON.stringify(body) }); setUser?.(u); }
@@ -41,8 +41,8 @@ export default function CompleteProfile() {
         <Text style={styles.t}>Usamos esses dados para avisar você sobre o seu pedido no INSS.</Text>
         {needName ? (<View style={styles.field}><Text style={styles.label}>Nome completo</Text>
           <TextInput testID="complete-name-input" style={styles.input} value={name} onChangeText={(v) => { setName(v); setErr(null); }} autoComplete="name" placeholder="Seu nome" placeholderTextColor={colors.muted} /></View>) : null}
-        {needEmail ? (<View style={styles.field}><Text style={styles.label}>E-mail</Text>
-          <TextInput testID="complete-email-input" style={styles.input} value={email} onChangeText={(v) => { setEmail(v); setErr(null); }} keyboardType="email-address" autoCapitalize="none" autoComplete="email" placeholder="voce@exemplo.com" placeholderTextColor={colors.muted} /></View>) : null}
+        {needEmail ? (<View style={styles.field}><Text style={styles.label}>E-mail (opcional)</Text>
+          <TextInput testID="complete-email-input" style={styles.input} value={email} onChangeText={(v) => { setEmail(v); setErr(null); }} keyboardType="email-address" autoCapitalize="none" autoComplete="email" placeholder="voce@exemplo.com (opcional)" placeholderTextColor={colors.muted} /></View>) : null}
         {needPhone ? (<View style={styles.field}><Text style={styles.label}>Telefone com DDD</Text>
           <TextInput testID="complete-phone-input" style={styles.input} value={phone} onChangeText={(v) => { setPhone(v); setErr(null); }} keyboardType="phone-pad" autoComplete="tel" placeholder="(91) 98888-7777" placeholderTextColor={colors.muted} maxLength={16} /></View>) : null}
         {err ? <Text style={styles.err} testID="complete-phone-error">{err}</Text> : null}

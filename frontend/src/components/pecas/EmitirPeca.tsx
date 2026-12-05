@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { Protocolo } from "@/src/components/pecas/Protocolo";
 
 /** Cliente: lê o documento inteiro, decide se altera ou emite; emitido fica travado e só baixa. Junto, a lista do que anexar. */
 export function EmitirPeca({ p, nome, onAlterar, onEmitido, onBaixar, testID }: {
@@ -12,17 +13,6 @@ export function EmitirPeca({ p, nome, onAlterar, onEmitido, onBaixar, testID }: 
   const [err, setErr] = useState("");
   const [prazo, setPrazo] = useState<any>(null);
   useEffect(() => { api<any>("/prazos/recurso").then((r) => setPrazo(r?.prazo || null)).catch(() => {}); }, [p.peca_id, p.versao, p.validada]);
-  const segundo = p.grau === "segundo_grau";
-  const passos = [
-    "Entre no Meu INSS (aplicativo ou site meu.inss.gov.br) com a sua conta gov.br.",
-    "Toque em “Novo pedido” e digite “recurso” na busca.",
-    segundo ? "Escolha “Recurso Especial” (contra a decisão da Junta de Recursos)." : "Escolha “Recurso Ordinário (Inicial)” (contra a decisão do INSS).",
-    "Informe o número do benefício ou do pedido que está na carta do INSS.",
-    "No campo de texto, escreva “Segue recurso em anexo” e anexe este recurso em PDF.",
-    "Anexe também cada documento da lista acima, um por um, em PDF ou foto legível.",
-    "Confira tudo, envie e anote o número do protocolo que aparece no final.",
-    "Acompanhe em “Consultar pedidos”. Se o INSS pedir algo (exigência), responda dentro do prazo indicado.",
-  ];
   const emitir = async () => {
     setBusy(true); setErr("");
     try { await api(`/pecas/${p.peca_id}/validar`, { method: "POST", body: JSON.stringify({ nome: (nome || "Titular").trim().padEnd(3, "."), aceite: true }) }); setConf(false); onEmitido(); }
@@ -57,15 +47,12 @@ export function EmitirPeca({ p, nome, onAlterar, onEmitido, onBaixar, testID }: 
         <View style={s.box} testID={`${testID}-emitido`}>
           <Text style={s.t}>Documento emitido</Text>
           <Text style={s.small}>Emitido em {p.validada.em_txt}. Esta versão não pode mais ser alterada; agora só é possível baixar.</Text>
-          <View style={s.passos} testID={`${testID}-protocolo`}>
-            <Text style={s.t}>Como protocolar no Meu INSS</Text>
-            {passos.map((x, i) => <Text key={i} style={s.small}>{i + 1}. {x}</Text>)}
-            <Pressable testID={`${testID}-meuinss`} onPress={() => Linking.openURL("https://meu.inss.gov.br")} style={s.btnO} accessibilityRole="link"><Text style={s.btnOT}>Abrir o Meu INSS</Text></Pressable>
-          </View>
+
           <View style={s.row}>
             <Pressable testID={`${testID}-pdf`} onPress={() => onBaixar("pdf")} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Baixar PDF</Text></Pressable>
             <Pressable testID={`${testID}-docx`} onPress={() => onBaixar("docx")} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar Word</Text></Pressable>
           </View>
+          <Protocolo p={p} profissional={false} onNova={onEmitido} testID={testID} />
         </View>
       ) : conf ? (
         <View style={s.box} testID={`${testID}-emitir-conf`}>
@@ -91,7 +78,6 @@ export function EmitirPeca({ p, nome, onAlterar, onEmitido, onBaixar, testID }: 
 }
 
 const s = StyleSheet.create({
-  passos: { gap: spacing.xs, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border },
   alerta: { borderColor: colors.warning, backgroundColor: colors.surface },
   doc: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },

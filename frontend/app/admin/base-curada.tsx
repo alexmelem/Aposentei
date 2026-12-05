@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
-import { Stack, useFocusEffect } from "expo-router";
+import { Stack, router, useFocusEffect } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { API_URL, api, getToken } from "@/src/utils/api";
@@ -53,6 +53,7 @@ export default function SaudeBase() {
 
       <View style={s.row}>
         <Btn testID="saude-revisar" label="Rodar revisão agora" busy={busy === "rev"} onPress={revisar} />
+        <Btn testID="saude-curadoria" label="Conferir e aprovar atos e teses" busy={false} onPress={() => router.push("/admin/curadoria" as any)} outline />
       </View>
       <View style={s.row}>
         <Btn testID="saude-enviar-base" label="Enviar base preenchida" busy={busy === "base"} onPress={() => enviar("base")} outline />

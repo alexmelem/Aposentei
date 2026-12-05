@@ -7,6 +7,7 @@ import { PecaApoio, ValidarPeca } from "@/src/components/pecas/PecaApoio";
 import { QuestResp, Questionario } from "@/src/components/pecas/Questionario";
 import { PecaEditor } from "@/src/components/pecas/PecaEditor";
 import { EmitirPeca } from "@/src/components/pecas/EmitirPeca";
+import { Protocolo } from "@/src/components/pecas/Protocolo";
 import { useAuth } from "@/src/utils/auth";
 
 export const PECA_SLUGS = ["recurso-negativa", "recurso-indeferimento", "peca-judicial-recurso", "acao-justica", "peticao-revisao", "analise-revisao", "revisao-beneficio",
@@ -122,6 +123,7 @@ function PecaGuiadaCorpo({ user,  slug, gerar, listar, arquivo, extra, pedeRelat
           </View>}
           <Text style={s.small}>{p.aviso}</Text>
           <PecaApoio p={p} testID={testID} />
+          {!guiada && p.validada && (p.tipo === "recurso" || p.tipo === "recurso_guiado") ? <Protocolo p={p} profissional onNova={load} testID={testID} /> : null}
           {guiada ? null : <ValidarPeca p={p} url={guiada ? `/pecas/${p.peca_id}/validar` : `/office/pecas/${p.peca_id}/validar`} onDone={() => { setEditando(false); load(); }} onBaixar={() => abrir(p.peca_id, "docx")} testID={testID} />}
           {guiada || p.tipo === "defesa_auto" ? <Text style={[s.small, s.faixa]} testID={`${testID}-faixa`}>Documento de apoio elaborado a partir dos documentos enviados. Não é parecer jurídico e não substitui a análise de advogado.</Text> : null}
           {(revisar || guiada) && !p.validada ? <Pressable testID={`${testID}-editar`} onPress={() => setEditando(!editando)} style={s.btnO}><Text style={s.btnOT}>{editando ? "Fechar edição" : guiada ? "Editar com sugestões da IA" : "Editar e revisar"}</Text></Pressable> : null}

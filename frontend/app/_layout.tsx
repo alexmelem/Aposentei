@@ -76,11 +76,11 @@ function Gate() {
       // Equipe, médico ou advogado: escolher o perfil depois do login
       getActAs().then((a) => { if (!a) router.replace("/choose-profile" as any); });
     }
-    if (segments[0] === "choose-profile") { if (!user) router.replace("/(auth)/acesso" as any); return; }
+    if (segments[0] === "choose-profile") { if (!user) router.replace("/(auth)/pin" as any); return; }
     // primeiro acesso: escolher consumidor, escritório/advogado, contabilidade/contador ou empresa
     if (user && !staff && !(user as any).perfil_inicial && profileOk(user) && !inAuth && !["perfil-inicial", "convite", "escritorio", "complete-phone", "servico"].includes(segments[0] as string)
       && !(segments[0] === "(onboarding)" && segments[1] === "quiz")) { router.replace("/perfil-inicial" as any); return; }
-    if (!user && !inAuth) router.replace("/(auth)/acesso" as any);
+    if (!user && !inAuth) router.replace("/(auth)/pin" as any);
     else if (user && inAuth) AsyncStorage.multiGet(["convite_pendente", "apos_login"]).then(([[, t], [, depois]]) => {  // volta ao convite ou à tela que pediu o cadastro
       if (t) { AsyncStorage.removeItem("convite_pendente"); router.replace(`/convite/${t}` as any); }
       else if (depois && user.role !== "admin" && profileOk(user)) { AsyncStorage.removeItem("apos_login"); router.replace(depois as any); }
@@ -136,7 +136,7 @@ export function ErrorBoundary({ retry }: { error: Error; retry: () => Promise<vo
 }
 
 // Nome, e-mail e telefone são obrigatórios para usar qualquer tela (app e web).
-const profileOk = (u: any) => !!(u?.name || "").trim() && (u?.email || "").includes("@") && !!u?.phone;
+const profileOk = (u: any) => !!(u?.name || "").trim() && !!u?.phone;  // e-mail é opcional: a entrada é CPF + PIN
 
 export default function RootLayout() {
   return (

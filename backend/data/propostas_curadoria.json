@@ -1,0 +1,317 @@
+{
+ "atos": {
+  "AT-01": {
+   "numero": "8.213",
+   "data": "1991-07-24",
+   "vigencia_inicio": "1991-07-25",
+   "fonte": "https://www.planalto.gov.br/ccivil_03/leis/l8213cons.htm",
+   "observacao": "Planos de Benefícios da Previdência Social. DOU de 25/07/1991."
+  },
+  "AT-02": {
+   "numero": "8.906",
+   "data": "1994-07-04",
+   "vigencia_inicio": "1994-07-05",
+   "fonte": "https://www.planalto.gov.br/ccivil_03/leis/l8906.htm",
+   "observacao": "Estatuto da Advocacia e da OAB. DOU de 05/07/1994."
+  },
+  "AT-03": {
+   "numero": "8.078",
+   "data": "1990-09-11",
+   "vigencia_inicio": "1991-03-11",
+   "fonte": "https://www.planalto.gov.br/ccivil_03/leis/l8078compilado.htm",
+   "observacao": "Código de Defesa do Consumidor. Vigência 180 dias após a publicação (DOU de 12/09/1990)."
+  },
+  "AT-04": {
+   "numero": "13.709",
+   "data": "2018-08-14",
+   "vigencia_inicio": "2020-09-18",
+   "fonte": "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709compilado.htm",
+   "observacao": "LGPD. Sanções (arts. 52 a 54) desde 01/08/2021."
+  },
+  "AT-05": {
+   "numero": "9.295",
+   "data": "1946-05-27",
+   "vigencia_inicio": "1946-05-28",
+   "fonte": "https://www.planalto.gov.br/ccivil_03/decreto-lei/del9295compilado.htm",
+   "observacao": "Cria o Conselho Federal de Contabilidade e define o registro profissional."
+  },
+  "AT-06": {
+   "numero": "128/2022 (PRES/INSS)",
+   "data": "2022-03-28",
+   "vigencia_inicio": "2022-03-29",
+   "fonte": "https://www.in.gov.br/en/web/dou/-/instrucao-normativa-pres/inss-n-128-de-28-de-marco-de-2022-389275446",
+   "observacao": "Normas de reconhecimento de direitos no INSS. Confira a versão compilada vigente."
+  },
+  "AT-10": {
+   "numero": "991/2022 (DIRBEN/INSS)",
+   "data": "2022-03-28",
+   "vigencia_inicio": "2022-03-29",
+   "fonte": "https://www.in.gov.br/en/web/dou/-/portaria-dirben/inss-n-991-de-28-de-marco-de-2022-389275230",
+   "observacao": "Livros normativos que complementam a IN 128/2022. Confira se esta é a portaria desejada nesta linha."
+  },
+  "AT-12": {
+   "numero": "3.048",
+   "data": "1999-05-06",
+   "vigencia_inicio": "1999-05-07",
+   "fonte": "https://www.planalto.gov.br/ccivil_03/decreto/d3048compilado.htm",
+   "observacao": "Regulamento da Previdência Social."
+  },
+  "AT-14": {
+   "numero": "RISTF",
+   "data": "1980-10-15",
+   "vigencia_inicio": "1980-12-01",
+   "fonte": "https://portal.stf.jus.br/textos/verTexto.asp?servico=legislacaoRegimentoInterno",
+   "observacao": "Regimento Interno do STF (arts. 326 e 327). Confira a emenda regimental vigente."
+  },
+  "AT-15": {
+   "numero": "RISTJ",
+   "data": "1989-06-22",
+   "vigencia_inicio": "1989-07-07",
+   "fonte": "https://www.stj.jus.br/sites/portalp/Institucional/Regimento-interno",
+   "observacao": "Regimento Interno do STJ (arts. 256 e 257). Confira a emenda regimental vigente."
+  },
+  "AT-16": {
+   "numero": "142/2013",
+   "data": "2013-05-08",
+   "vigencia_inicio": "2013-11-09",
+   "fonte": "https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp142.htm",
+   "observacao": "Aposentadoria da pessoa com deficiência. Mantida pelo art. 22 da EC 103/2019."
+  }
+ },
+ "teses": {
+  "CF-01": {
+   "enunciado": "A conferência soma os períodos de contribuição que aparecem no CNIS e em outros documentos do caso, e apresenta o resultado com memória de cálculo. É um levantamento de tempo, não uma decisão sobre o direito do segurado.",
+   "requisitos": "Períodos com data de início e de fim; identificação da origem de cada período (CNIS ou documento apresentado); memória de cálculo da soma",
+   "nao_afirma": "Não conclui que existe direito adquirido; não afirma que o INSS vai reconhecer todos os períodos somados; não indica o benefício cabível",
+   "ato_fundamento": "AT-01"
+  },
+  "CF-02": {
+   "enunciado": "A conferência lista as competências com recolhimento registrado e aponta as que faltam para a carência exigida do benefício em análise. O resultado serve para simulação e leitura do extrato.",
+   "requisitos": "Competências com recolhimento comprovado; definição do benefício e da carência a ser comparada; lista das competências faltantes",
+   "nao_afirma": "Não afirma que a carência está cumprida; não presume recolhimentos ausentes do extrato; não garante o reconhecimento pelo INSS",
+   "ato_fundamento": "AT-01"
+  },
+  "CF-03": {
+   "enunciado": "A conferência descreve, em texto e com data de referência, a situação do segurado a partir do último vínculo e do último recolhimento registrados. O texto retrata a situação naquela data e nada além.",
+   "requisitos": "Data do último vínculo; data do último recolhimento; data de referência da análise; categoria do segurado",
+   "nao_afirma": "Não projeta perda ou manutenção futura da qualidade de segurado; não conclui que há direito a benefício; não considera prorrogações sem prova nos autos",
+   "ato_fundamento": "AT-01"
+  },
+  "CF-04": {
+   "enunciado": "Quando o CNIS mostra um vínculo sem data de fim, a conferência apenas registra que ele está aberto no extrato. O caso gera pendência de comprovação, sem que se presuma que o vínculo acabou ou continua.",
+   "requisitos": "Vínculo aberto no extrato; identificação do empregador e da data de início; pendência registrada com indicação do documento que comprova o encerramento (por exemplo, rescisão ou CTPS)",
+   "nao_afirma": "Não presume o encerramento do vínculo; não fixa data de saída por estimativa; não conclui que o período conta como tempo ou carência",
+   "ato_fundamento": "AT-12"
+  },
+  "CF-05": {
+   "enunciado": "A conferência identifica as competências em que há mais de um vínculo ou recolhimento ao mesmo tempo e registra a sobreposição em memória própria. A análise de como esses períodos entram no cálculo fica para etapa posterior.",
+   "requisitos": "Competências sobrepostas; identificação dos vínculos ou recolhimentos envolvidos; memória da sobreposição",
+   "nao_afirma": "Não escolhe qual vínculo prevalece; não soma nem exclui períodos de forma definitiva; não calcula o efeito da concomitância no benefício",
+   "ato_fundamento": "AT-01"
+  },
+  "CF-06": {
+   "enunciado": "A conferência assinala as competências do CNIS que aparecem sem valor de remuneração e abre pendência de documento. Não há preenchimento do valor por estimativa.",
+   "requisitos": "Competência sem valor no extrato; identificação do vínculo correspondente; pendência registrada com indicação do documento que comprova a remuneração (por exemplo, folha, contracheque ou GFIP)",
+   "nao_afirma": "Não estima remuneração; não presume que o valor é o mínimo ou a média; não conclui o efeito da ausência sobre o cálculo",
+   "ato_fundamento": "AT-12"
+  },
+  "CF-07": {
+   "enunciado": "A conferência lê o PPP junto com o CNIS e registra os dados sobre exposição a agente nocivo, com intensidade e informações de proteção coletiva e individual. É a regra mais sensível do núcleo e limita-se a organizar o que consta nos documentos.",
+   "requisitos": "PPP com agente nocivo, intensidade ou concentração, EPC e EPI; períodos e empregador coincidentes com o CNIS; identificação do responsável pelo preenchimento do PPP",
+   "nao_afirma": "Não conclui o enquadramento como tempo especial; não faz conversão de tempo; não afirma que o INSS aceitará o PPP",
+   "ato_fundamento": "AT-01"
+  },
+  "CF-08": {
+   "enunciado": "A conferência compara períodos e empregadores do CNIS e do PPP e aponta onde os dois documentos não coincidem. Cada divergência cita as duas origens, com a página.",
+   "requisitos": "Períodos e empregadores dos dois documentos; indicação da página de cada origem; descrição objetiva da diferença encontrada",
+   "nao_afirma": "Não resolve a divergência; não indica qual documento está correto; não corrige o CNIS nem o PPP",
+   "ato_fundamento": "AT-06"
+  },
+  "CF-09": {
+   "enunciado": "A tese confere, competência por competência, se a remuneração registrada corresponde ao salário de contribuição considerado e ao valor efetivamente recolhido. Ela apenas aponta diferenças de valor entre as fontes comparadas, mês a mês.",
+   "requisitos": "Remuneração da competência comprovada em documento; valor recolhido na mesma competência; identificação das competências em que há diferença",
+   "nao_afirma": "Não recalcula o benefício; não afirma que a diferença gera direito a revisão; não conclui sobre a causa da diferença",
+   "ato_fundamento": "AT-12"
+  },
+  "CF-10": {
+   "enunciado": "A tese confere se a data de início do benefício informada na carta de concessão é compatível com a data do requerimento e com o documento de concessão. Ela só compara as datas apresentadas nos documentos.",
+   "requisitos": "Data do requerimento comprovada; documento de concessão com a data de início registrada; comparação entre as duas datas",
+   "nao_afirma": "Não redefine a data de início do benefício; não afirma que a data correta é outra; a precedência entre documentos segue o critério definido no slot",
+   "ato_fundamento": "AT-01"
+  },
+  "CF-11": {
+   "enunciado": "A tese compara a renda mensal apurada na concessão com a renda efetivamente paga. Ela só identifica diferença de valor e a competência em que ocorre.",
+   "requisitos": "Valor da renda mensal apurado no documento de concessão; valor efetivamente pago; competências em que há diferença",
+   "nao_afirma": "Não calcula a renda mensal; não afirma qual valor é o correto; não conclui que há valores a receber",
+   "ato_fundamento": "AT-01"
+  },
+  "CF-12": {
+   "enunciado": "A tese confere se cada desconto registrado no pagamento do benefício tem autorização correspondente. Quando não há autorização no material analisado, o ponto fica como pendência para verificação.",
+   "requisitos": "Descontos registrados no pagamento, com rubrica e competência; autorizações correspondentes a cada desconto; indicação dos descontos sem autorização localizada",
+   "nao_afirma": "Não afirma que o desconto é ilegal; não afirma que a autorização não existe, apenas que não foi localizada; não define devolução de valores",
+   "ato_fundamento": "AT-01"
+  },
+  "RV-01": {
+   "enunciado": "A tese compara os períodos de contribuição constantes do CNIS com os períodos considerados na concessão e aponta os que aparecem em um e não no outro. A comparação é apenas documental.",
+   "requisitos": "Períodos constantes do CNIS; períodos considerados na concessão; indicação dos períodos não computados",
+   "nao_afirma": "Não afirma que a revisão procede; não afirma que o período omitido deveria ser computado; não calcula novo tempo de contribuição",
+   "ato_fundamento": "AT-01"
+  },
+  "RV-02": {
+   "enunciado": "A tese compara os empregadores registrados no CNIS com os considerados na concessão, para identificar vínculos que não aparecem na concessão. Mudanças de razão social são tratadas conforme o slot.",
+   "requisitos": "Empregadores e vínculos constantes do CNIS; empregadores considerados na concessão; indicação dos vínculos ausentes na concessão",
+   "nao_afirma": "Não afirma o reconhecimento de vínculo; não afirma que o vínculo ausente é válido; não decide sobre sucessão de empresas fora do tratamento do slot",
+   "ato_fundamento": "AT-12"
+  },
+  "RV-03": {
+   "enunciado": "A tese identifica competências com remuneração registrada que não foram consideradas no cálculo da concessão. Ela apenas lista as competências em que isso ocorre, respeitada a tolerância em centavos definida no slot.",
+   "requisitos": "Competências com remuneração comprovada; competências consideradas no cálculo da concessão; indicação das competências não consideradas",
+   "nao_afirma": "Não recalcula a renda; não afirma que a inclusão altera o benefício; não trata diferenças dentro da tolerância do slot como omissão",
+   "ato_fundamento": "AT-01"
+  },
+  "RV-04": {
+   "enunciado": "A tese compara os períodos de atividade especial indicados no PPP com a conversão declarada na concessão. Ela aponta se há período especial sem conversão registrada, dependendo da base de exposição apresentada.",
+   "requisitos": "Períodos de atividade especial constantes do PPP; base de exposição aos agentes descrita no documento; conversão declarada na concessão; indicação dos períodos sem conversão",
+   "nao_afirma": "Não conclui que a conversão é devida; não afirma que a atividade é especial; não calcula o tempo convertido",
+   "ato_fundamento": "AT-01"
+  },
+  "RV-05": {
+   "enunciado": "A tese aponta que um período de trabalho rural declarado pelo segurado não consta no tempo computado pelo INSS. A conferência compara o período declarado com o que foi considerado e verifica se há documento de prova apresentado para ele.",
+   "requisitos": "Período rural declarado com início e fim; documento de prova do período apresentado e aceito; registro do que o INSS computou ou deixou de computar",
+   "nao_afirma": "Não valora nem julga a força da prova rural; não afirma que o período deve ser reconhecido.",
+   "ato_fundamento": "AT-01"
+  },
+  "RV-06": {
+   "enunciado": "A tese aponta que a carência registrada pelo INSS pode ser diferente da que resulta das competências com recolhimento. A conferência compara as competências recolhidas com a carência registrada e mostra a diferença.",
+   "requisitos": "Competências com recolhimento comprovadas; carência registrada pelo INSS; diferença de competências identificada entre os dois dados",
+   "nao_afirma": "Não corrige a carência registrada; não afirma que o benefício deve ser concedido ou revisto.",
+   "ato_fundamento": "AT-01"
+  },
+  "RV-07": {
+   "enunciado": "A tese aponta que a data de início do benefício registrada pode divergir da data do requerimento. A conferência compara as duas datas e indica a divergência, se houver.",
+   "requisitos": "Data do requerimento comprovada; data de início registrada no benefício; documento que mostre ambas as datas",
+   "nao_afirma": "Não redefine a data de início do benefício; não afirma qual data deve prevalecer nem o direito a valores retroativos.",
+   "ato_fundamento": "AT-01"
+  },
+  "RV-08": {
+   "enunciado": "A tese aponta que um reajuste do benefício pode não ter sido aplicado em alguma competência. A conferência compara, competência a competência, os reajustes previstos com os valores efetivamente pagos.",
+   "requisitos": "Competências de reajuste identificadas; valores efetivamente pagos em cada competência; comparação entre o esperado e o pago",
+   "nao_afirma": "Não calcula atrasados nem juros; não afirma que há valor a receber.",
+   "ato_fundamento": "AT-01"
+  },
+  "RV-09": {
+   "enunciado": "A tese aponta a existência de descontos no benefício sem autorização identificada. A conferência lista os descontos pagos, com valor e competência, e verifica se há autorização correspondente.",
+   "requisitos": "Descontos identificados no extrato, com valor e competência; autorizações do segurado, quando existirem; correspondência entre cada desconto e a autorização",
+   "nao_afirma": "Não afirma que a cobrança é indevida; não define devolução nem responsabilidade.",
+   "ato_fundamento": "AT-01"
+  },
+  "RV-10": {
+   "enunciado": "A tese aponta que o segurado pode receber benefícios em paralelo que mereçam análise de acumulação. A conferência identifica os benefícios recebidos ao mesmo tempo e os compara com a regra de acumulação da base.",
+   "requisitos": "Benefícios recebidos em paralelo identificados; períodos de recebimento simultâneo; regra de acumulação aplicável conforme a base",
+   "nao_afirma": "Não decide se a acumulação é permitida ou indevida; não determina cessação, redução ou devolução.",
+   "ato_fundamento": "AT-01"
+  },
+  "RV-11": {
+   "enunciado": "A tese compara a memória de cálculo da renda mensal declarada com a regra de cálculo da base. A conferência aponta pontos em que o declarado difere do previsto.",
+   "requisitos": "Memória de cálculo declarada pelo segurado ou constante da carta de concessão; dados usados no cálculo; regra de cálculo da base para comparação",
+   "nao_afirma": "Não calcula o valor do benefício; não afirma que a renda mensal está errada nem indica valor devido.",
+   "ato_fundamento": "AT-01"
+  },
+  "RV-12": {
+   "enunciado": "A tese aponta divergência entre os dados cadastrais de documentos ou registros do segurado. A conferência compara nome, documento e data de nascimento, admitindo pequenas variações de grafia.",
+   "requisitos": "Nome, número de documento e data de nascimento em cada documento ou registro; comparação entre as fontes; variações de grafia dentro da tolerância definida",
+   "nao_afirma": "Não corrige o cadastro; não afirma qual dado está correto nem que a divergência impede algum direito.",
+   "ato_fundamento": "AT-12"
+  },
+  "RV-13": {
+   "enunciado": "A tese compara, mês a mês, o que foi pago com o que era devido no benefício. Aponta as competências em que o pagamento ocorreu fora do que era devido. Serve apenas para conferência e não conclui sobre a existência de crédito.",
+   "requisitos": "Lista das competências devidas; lista das competências efetivamente pagas; comparação feita competência por competência",
+   "nao_afirma": "Não apura crédito nem calcula valor a receber ou a devolver; não afirma que houve erro do INSS ou do segurado",
+   "ato_fundamento": "AT-01"
+  },
+  "PG-01": {
+   "enunciado": "A tese lista as competências que eram devidas ao beneficiário dentro do período de concessão do benefício. Esse é o ponto de partida da conferência de pagamento e do eventual requerimento. A lista mostra apenas quais meses deveriam ter sido pagos.",
+   "requisitos": "Período de concessão do benefício, com data de início e, se houver, data de fim ou cessação",
+   "nao_afirma": "Não calcula o valor devido; não afirma que as competências listadas deixaram de ser pagas",
+   "ato_fundamento": "AT-01"
+  },
+  "PG-02": {
+   "enunciado": "A tese lista as competências que constam como pagas, com o valor e a data de cada pagamento. Os dados vêm do extrato de pagamento apresentado. Só entra na lista o que o documento mostra.",
+   "requisitos": "Extrato de pagamento do benefício; identificação da competência, do valor e da data de cada pagamento",
+   "nao_afirma": "Não presume pagamento que não esteja informado no extrato; não conclui que o que falta no extrato não foi pago",
+   "ato_fundamento": "AT-01"
+  },
+  "PG-03": {
+   "enunciado": "A tese cruza a lista de competências devidas com a lista de competências pagas. Para cada competência, indica uma única situação, como paga, não localizada ou com diferença. O resultado é um retrato mês a mês da conferência.",
+   "requisitos": "Lista de competências devidas; lista de competências pagas; uma única situação atribuída a cada competência",
+   "nao_afirma": "Não soma nem agrega total; não calcula crédito nem afirma direito a diferenças",
+   "ato_fundamento": "AT-01"
+  },
+  "PG-04": {
+   "enunciado": "A tese identifica competências que aparecem com mais de um pagamento no extrato. Mostra os dois pagamentos lado a lado, para o usuário conferir. É um alerta de conferência, sem conclusão sobre quem deve a quem.",
+   "requisitos": "Competências com mais de um pagamento registrado; dados de cada pagamento (valor, data e, se houver, espécie)",
+   "nao_afirma": "Não afirma enriquecimento indevido nem pagamento indevido; não indica devolução ou cobrança",
+   "ato_fundamento": "AT-01"
+  },
+  "PG-05": {
+   "enunciado": "A tese confere a data em que o valor de cada competência foi creditado ao beneficiário. A data é comparada com a esperada, com uma tolerância de dias definida na configuração. Mostra apenas se o crédito ocorreu dentro ou fora do esperado.",
+   "requisitos": "Data de crédito de cada competência; data esperada de pagamento; tolerância de dias definida pelo slot",
+   "nao_afirma": "Não calcula juros nem correção por atraso; não afirma que houve mora do INSS",
+   "ato_fundamento": "AT-12"
+  },
+  "PG-06": {
+   "enunciado": "A tese lista os descontos e consignações lançados em cada competência do benefício. Compara cada desconto com a lista de descontos autorizáveis usada na conferência. Serve para o usuário revisar o que foi descontado.",
+   "requisitos": "Descontos registrados por competência; lista de descontos autorizáveis para comparação",
+   "nao_afirma": "Não afirma que o desconto é ilegal ou indevido; não depende de fonte fora da lista de descontos autorizáveis informada",
+   "ato_fundamento": "AT-01"
+  },
+  "PG-07": {
+   "enunciado": "A tese marca como lacuna de informação as competências para as quais não há dado suficiente. Essa marcação evita tratar a falta de informação como se fosse falta de pagamento. O usuário deve complementar os dados antes de qualquer conclusão.",
+   "requisitos": "Competências devidas sem dado de pagamento no extrato ou nos documentos apresentados; indicação de qual informação falta",
+   "nao_afirma": "Não trata ausência de dado como não pagamento; não gera acusação nem pedido com base apenas na lacuna",
+   "ato_fundamento": "AT-01"
+  },
+  "F-37": {
+   "enunciado": "A decisão do INSS ou do órgão de recurso deve explicar por que aceitou ou afastou cada documento e cada razão apresentados pelo segurado. Dizer apenas o resultado, sem enfrentar o que foi juntado ou alegado, é falta de fundamentação. A tese serve para pedir nova análise com motivação adequada.",
+   "requisitos": "Documento ou razão apresentados de forma clara no processo; decisão que não os menciona nem explica por que foram afastados; relação entre o ponto não enfrentado e o resultado da decisão",
+   "nao_afirma": "Não afirma que o benefício será concedido nem que o documento ou a razão apresentados serão aceitos; afirma apenas que a decisão precisa analisá-los e explicar o resultado.",
+   "ato_fundamento": "AT-06"
+  },
+  "F-38": {
+   "enunciado": "O INSS não pode exigir documento sem previsão nas normas aplicáveis ao pedido, nem pedir de novo documento que o segurado já juntou ao processo. Essa exigência atrasa a análise e pode levar a indeferimento sem motivo válido. A tese permite contestar a exigência e pedir que o processo siga com o que já consta nele.",
+   "requisitos": "Cópia da exigência feita pelo INSS; indicação do documento exigido; prova de que o documento já foi apresentado (protocolo ou juntada) ou de que a norma aplicável não o prevê",
+   "nao_afirma": "Não afirma que o segurado está dispensado de provar o direito nem que qualquer exigência do INSS é indevida; apenas questiona exigência sem previsão ou repetida.",
+   "ato_fundamento": "AT-06"
+  },
+  "F-39": {
+   "enunciado": "Erro de identificação do requerente, de unidade de atendimento ou de competência para decidir pode viciar o processamento do pedido. Quando o erro prejudica a análise ou o direito de defesa, é possível pedir a correção ou a refação do ato. A tese trata de falha no andamento do processo, e não do mérito do benefício.",
+   "requisitos": "Indicação do erro (dados pessoais, unidade ou servidor/órgão sem competência); prova do erro por documento ou protocolo; demonstração de que o erro prejudicou o andamento ou a decisão do pedido",
+   "nao_afirma": "Não afirma que o benefício é devido; não afirma que todo erro formal anula o processo; não trata do mérito do direito.",
+   "ato_fundamento": "AT-06"
+  },
+  "F-40": {
+   "enunciado": "O benefício foi concedido ou negado em espécie ou titularidade diferente da pedida, por exemplo outro tipo de aposentadoria ou outro titular ou dependente. A tese pede que o pedido seja analisado conforme o que o segurado realmente requereu. Também permite discutir se a espécie correta foi examinada.",
+   "requisitos": "Requerimento original com a espécie e o titular pedidos; decisão ou carta de concessão ou indeferimento com espécie ou titularidade diversa; documentos que mostrem a espécie ou titularidade correta",
+   "nao_afirma": "Não afirma que a espécie pedida é devida nem que outra espécie é pior; não garante a concessão do benefício; apenas aponta divergência entre o pedido e a decisão.",
+   "ato_fundamento": "AT-01"
+  },
+  "PAR-01": {
+   "enunciado": "O recurso administrativo contesta decisão do INSS no prazo e na forma previstos nas regras do órgão de recursos. Deve identificar a decisão contestada, mostrar quando o segurado soube dela e apresentar os fundamentos e documentos exigidos. Cada fundamento da camada administrativa deve ser tratado em tese própria.",
+   "requisitos": "Ato recorrido identificado; data da ciência da decisão; documento obrigatório atendido",
+   "nao_afirma": "Não afirma que o recurso será provido nem fixa prazo de decisão.",
+   "ato_fundamento": "AT-13"
+  },
+  "PAR-02": {
+   "enunciado": "A peça judicial na área previdenciária só pode ser elaborada e assinada por advogado com registro regular na Ordem. A tese organiza o conteúdo da peça por fundamento da camada processual. Antes da peça, é preciso conferir o registro e os documentos obrigatórios.",
+   "requisitos": "Registro na Ordem declarado e vigente; documento obrigatório atendido",
+   "nao_afirma": "Não define estratégia processual nem valor de causa.",
+   "ato_fundamento": "AT-02"
+  },
+  "PAR-03": {
+   "enunciado": "A defesa administrativa de auto de infração contesta a autuação feita contra a empresa, com base nos fatos e documentos do caso. Para isso, é preciso ter o auto e comprovar quem pode representar a empresa. O resultado é um subsídio com faixa de modelo, e não uma peça final pronta.",
+   "requisitos": "Auto de infração; documento societário que comprove a representação da empresa",
+   "nao_afirma": "Não calcula multa nem afirma que a defesa procede.",
+   "ato_fundamento": "AT-12"
+  }
+ }
+}

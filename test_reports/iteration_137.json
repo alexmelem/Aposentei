@@ -1,0 +1,45 @@
+{
+  "summary": "Iteration 137 tested CPF + PIN login (create account on the same screen, sign in, lockout, forgot PIN, redirects) and retested the iteration 136 fixes. Backend: 21 of 22 pytest tests pass. The one failure is critical: a second account created without an e-mail returns 500. users.email has a unique index, and the code saves email=\"\" for everyone without an e-mail, so the second insert raises DuplicateKeyError. In production, only the first person in the database without an e-mail can create an account. The rest of the backend works: valid CPF -> 200 with token; repeated CPF (formatted or not) -> 409 cpf_ja_cadastrado; CPF with bad check digits or 111.. -> 400 cpf_invalido; no acceptance -> 400; PIN of 3 or 7 digits, with letters or empty -> 422; invalid e-mail -> 400; CPF + PIN sign-in -> 200; 5 wrong PINs lock the account (the correct PIN then gets 401); reset via code -> 200 and the new PIN works; complete-phone accepts no e-mail. Also found: the 10 accounts per hour limit can be bypassed by sending another X-Forwarded-For. Iteration 136 retest passes: approving AT-01 raises atos_citaveis from 1 to 2 and refusing brings it back to 1 at once, without a restart (API and UI); the curadoria screen shows 'Datas no formato AAAA-MM-DD.' instead of JSON; the office's exigência reply uses 'apresenta' and 'Requer'; office peça not validated -> 409 EX-06; 11th exigência -> 429 EX-07. Frontend (390x844): /, /acesso, /login, /signup, /codigo, /forgot, /profile, /dashboard, /complete-phone and /admin/curadoria all go to /pin without login; home-entrar -> /pin. The /pin screen has no e-mail field and no 'Receber código'; it has Entrar, Criar meu acesso, Esqueci o PIN and Acesso da equipe (-> /admin-login). Create flow passes end to end: CPF mask, PIN mismatch warning, consent box (pin-aceite) -> /complete-phone (optional e-mail, phone) -> /perfil-inicial -> home. Forgot PIN passes: enter CPF -> 'Enviar código para o e-mail' -> code + new PIN screen -> pin-suporte -> /ajuda. teste@inssfacil.com signs in with CPF 998.569.829-01 + PIN 0482 and reaches home. Deprecated packages detected: none.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/auth/pin/criar-conta", "issue": "A second account without an e-mail -> 500 DuplicateKeyError E11000 on index 'email' (dup key email: \"\"). users.email has a full unique index (server.py:16502), and pin_criar_conta saves email=\"\" (server.py:756/763). Only one account without an e-mail can exist in the whole database, which breaks the 'e-mail opcional' choice. Reproduced in test_segunda_conta_sem_email_200.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/auth/pin/criar-conta", "issue": "The 10 per hour per IP limit uses the first entry of X-Forwarded-For (server.py:749), which the caller controls. With another fake X-Forwarded-For the 11th account got 200 instead of 429. Together with 409 cpf_ja_cadastrado, this allows unlimited checks of which CPFs have an account. Use _ac_ip(req) (server.py:818), as the code-based login already does."},
+      {"endpoint": "POST /api/auth/pin/criar-conta", "issue": "There is no unique index on users.cpf. Two simultaneous requests with the same CPF can both pass the find_one check and create duplicate accounts, after which _user_por_cpf refuses to sign either one in."},
+      {"endpoint": "POST /api/auth/pin/entrar", "issue": "The lockout is per account only, with no per-IP limit. An attacker can try a few PINs on many CPFs (4-digit PIN) without triggering any IP throttling."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "admin/curadoria Item", "issue": "After an item is approved, the Recusar button is hidden ({ok ? null : ...}, curadoria.tsx:66). The admin cannot undo an approval from the UI, even though the backend supports approve -> refuse. Show Recusar (or 'Revogar') also when the item is approved.", "testID": "curadoria-AT-01-recusar", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "(auth)/pin modo confirmar", "issues": ["The new PIN is typed only once, hidden, with no 'Repita o PIN' field (the create form has one). A typo locks the person out again."]},
+      {"screen": "PrivateAppAck after criar-conta", "issues": ["The person accepts the terms in pin-aceite and, right after, the 'Antes de começar' modal asks again for 'Li e aceito os Termos de Uso...'. This duplicate acceptance may be intentional because of the LGPD consent, but it is repeated friction."]},
+      {"screen": "complete-phone", "issues": ["The 'E-mail' label does not say it is optional. Only the placeholder says '(opcional)'."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter137_cpf_pin_conta.py", "/app/test_reports/pytest/pytest_iter137.xml"],
+  "action_items": [
+    "CRITICAL: allow more than one account without an e-mail. Change the 'email' index in server.py:16502 to unique with partialFilterExpression {email: {$type: 'string', $gt: ''}}: drop the current index, then recreate it. Alternatively, do not save the email field when it is empty (UserOut.email is a required str, so keep '' in the output). Retest with two criar-conta calls without an e-mail.",
+    "In pin_criar_conta, use _ac_ip(req) instead of the first X-Forwarded-For for the contas_cpf_ip limit.",
+    "Add a unique partial index on users.cpf, or handle DuplicateKeyError -> 409, to avoid duplicate CPFs in a race.",
+    "curadoria.tsx: show Recusar/Revogar also on approved items.",
+    "pin.tsx confirmar mode: add a 'Repita o PIN' field."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 16,756 lines. It should be split into modules (auth_pin, curadoria, exigencia).",
+    "pin_criar_conta counts the attempt in contas_cpf_ip before the duplicate check (good against enumeration), but the IP is spoofable.",
+    "pin_entrar returns the same answer for every failure (good, prevents account enumeration). The password-reset request (pin_reset_pedir) also always returns ok:true (good)."
+  ],
+  "updated_files": ["/app/frontend/app/admin/curadoria.tsx (only added testID curadoria-{codigo}-erro to the error Text)", "/app/memory/test_credentials.md (CPF of teste@inssfacil.com)", "/app/backend/tests/test_iter137_cpf_pin_conta.py (new)"],
+  "success_rate": {"backend": "95% (21/22; 1 critical failure)", "frontend": "100% of the requested flows"},
+  "seed_data_creation": "teste@inssfacil.com had no CPF. I set the test CPF 99856982901 (valid check digits) so it can sign in with CPF + PIN 0482, and recorded it in test_credentials.md. All TEST_ It137 users (API and UI), contas_cpf_ip for the fake IPs (10.137.x, 10.237.x, 10.199.137.7), TEST_pc_ peças in office of_a9afc3c07a08, the UI user's audit_log entry and base_aprovacoes AT-01 were removed. The backend was restarted; AT-01 is back to 'rascunho' and atos_citaveis=1.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend/tests && EXPO_BACKEND_URL=<url> pytest test_iter137_cpf_pin_conta.py -n 0. It sends a fake X-Forwarded-For so it does not use up the real IP's limit, plants the reset code using server._pin_reset_hash, and plants TEST_ peças in office of_a9afc3c07a08 (owner test_owner_desat@exemplo.com). Each exigência AI call takes about 5 s. In the UI, the PrivateAppAck modal appears after the first sign-in. Click private-ack-check and private-ack-terms with position {x:30,y:30} (the middle of the text holds links), then private-ack-confirm. Admin UI: localStorage inss_facil_token=JSON.stringify(token) and aposentei_act_as='\"self\"'.",
+  "rca_of_issue": "Second account without an e-mail -> 500. Root cause: IndexModel([('email', ASCENDING)], unique=True) at server.py:16502 is not partial, and criar-conta saves email=''. Reproduction: POST /api/auth/pin/criar-conta twice with valid CPFs and no e-mail; the second call returns 500, and backend.err.log shows E11000 dup key {email: \"\"}. Mitigation: make the index partial for non-empty e-mails."
+}

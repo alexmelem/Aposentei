@@ -697,9 +697,13 @@ async def pin_status(user=Depends(get_user)):
 
 
 @api.post("/auth/pin/entrar")
-async def pin_entrar(body: PinEntrarIn):
-    """Mesma resposta para e-mail inexistente, sem PIN, PIN errado ou bloqueio (anti-enumeração). 5 erros em 15 min bloqueiam por 15 min."""
+async def pin_entrar(body: PinEntrarIn, req: Request):
+    """Mesma resposta para CPF inexistente, sem PIN, PIN errado ou bloqueio (anti-enumeração). 5 erros em 15 min bloqueiam a conta;
+    30 erros em 15 min no mesmo IP bloqueiam o IP (tentar poucos PINs em muitos CPFs)."""
     t = now_utc()
+    ip = _ac_ip(req)
+    if await db.pin_falhas_ip.count_documents({"ip": ip, "em": {"$gt": t - timedelta(minutes=15)}}) >= 30:
+        raise HTTPException(status_code=429, detail="muitas_tentativas")
     u = await _user_por_cpf(body.cpf)
     ok = bool(_PIN_RE.fullmatch(body.pin or "")) and verify_password(body.pin or "0000", (u or {}).get("pin_hash") or _PIN_DUMMY)
     bloq = bool(u and u.get("pin_bloqueio") and _aware(u["pin_bloqueio"]) > t)
@@ -712,11 +716,66 @@ async def pin_entrar(body: PinEntrarIn):
                 r = await db.users.find_one_and_update({"user_id": u["user_id"]}, {"$inc": {"pin_falhas": 1}}, projection={"_id": 0, "pin_falhas": 1}, return_document=ReturnDocument.AFTER)
                 if (r or {}).get("pin_falhas", 0) >= 5:
                     await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"pin_bloqueio": t + timedelta(minutes=15)}})
+        await db.pin_falhas_ip.insert_one({"ip": ip, "em": t})
         raise HTTPException(status_code=401, detail="credenciais_invalidas")
     await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"pin_falhas": 0, "pin_janela": None, "last_login_at": t}})
     user_out = {k: v for k, v in u.items() if k not in ("password_hash", "pin_hash")}
     user_out["contact_complete"] = _contact_complete(u)
     return {"session_token": make_jwt(u["user_id"]), "user": UserOut(**user_out)}
+
+
+def _cpf_dv_ok(d: str) -> bool:
+    if len(d) != 11 or d == d[0] * 11:
+        return False
+    for n in (9, 10):
+        dv = sum(int(d[i]) * (n + 1 - i) for i in range(n)) * 10 % 11 % 10
+        if dv != int(d[n]):
+            return False
+    return True
+
+
+class ContaCpfIn(BaseModel):
+    cpf: str = Field(max_length=20)
+    nome: str = Field(min_length=3, max_length=120)
+    pin: str = Field(pattern=r"^[0-9]{4,6}$")
+    email: Optional[str] = Field(None, max_length=200)
+    aceite: bool = False
+    source: Optional[str] = None
+
+
+@api.post("/auth/pin/criar-conta")
+async def pin_criar_conta(body: ContaCpfIn, req: Request):
+    """Primeiro acesso na mesma tela: CPF, nome e PIN novo, sem código. E-mail opcional (recibos e recuperação do PIN)."""
+    if not body.aceite:
+        raise HTTPException(status_code=400, detail="aceite_termos_obrigatorio")
+    d = re.sub(r"\D", "", body.cpf)
+    if not _cpf_dv_ok(d):
+        raise HTTPException(status_code=400, detail="cpf_invalido")
+    ip = _ac_ip(req)
+    if await db.contas_cpf_ip.count_documents({"ip": ip, "em": {"$gt": now_utc() - timedelta(hours=1)}}) >= 10:
+        raise HTTPException(status_code=429, detail="muitas_tentativas")
+    await db.contas_cpf_ip.insert_one({"ip": ip, "em": now_utc()})
+    fmt = f"{d[:3]}.{d[3:6]}.{d[6:9]}-{d[9:]}"
+    if await db.users.find_one({"cpf": {"$in": [d, fmt]}, "deletion_requested_at": None}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="cpf_ja_cadastrado")
+    email = (body.email or "").strip().lower()
+    if email:
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", email):
+            raise HTTPException(status_code=400, detail="email_invalido")
+        if await db.users.find_one({"email": email}, {"_id": 1}):
+            raise HTTPException(status_code=409, detail="email_em_uso")
+    uid = f"user_{uuid.uuid4().hex[:12]}"
+    u = {"user_id": uid, "email": email, "name": " ".join(body.nome.split())[:120], "cpf": d, "picture": None, "provider": "cpf_pin",
+         "pin_hash": hash_password(body.pin), "pin_set_at": now_utc(), "pin_falhas": 0, "source": _clean_source(body.source) or "direto", "created_at": now_utc(),
+         "terms_accepted_at": now_utc(), "terms_version": TERMS_VERSION, "terms_ip": ip or None, "last_login_at": now_utc()}
+    try:
+        await db.users.insert_one(dict(u))
+    except DuplicateKeyError:  # dois pedidos ao mesmo tempo com o mesmo CPF
+        raise HTTPException(status_code=409, detail="cpf_ja_cadastrado")
+    _emit_bg("client.created", {"user_id": uid, "name": u["name"], "email": email, "source": u["source"]})
+    out = {k: v for k, v in u.items() if k != "pin_hash"}
+    out["contact_complete"] = _contact_complete(u)
+    return {"session_token": make_jwt(uid), "user": UserOut(**out)}
 
 
 @api.post("/auth/pin/redefinir/pedir")
@@ -15418,17 +15477,88 @@ async def _saude_rodar(origem: str, quem: str = "sistema") -> dict:
     return rev
 
 
+PROPOSTAS_ARQ = Path(__file__).parent / "data" / "propostas_curadoria.json"
+CAMPOS_PROPOSTA = {"ato": ("numero", "data", "vigencia_inicio", "fonte", "observacao"), "tese": ("enunciado", "requisitos", "nao_afirma", "ato_fundamento")}
+
+
+def _propostas() -> dict:
+    with suppress(Exception):
+        return json.loads(PROPOSTAS_ARQ.read_text())
+    return {"atos": {}, "teses": {}}
+
+
+async def _aplicar_aprovacoes():
+    """Rascunho só vale depois do OK da curadoria: ato aprovado vira PUBLICADO e tese aprovada vira ENUNCIADA (com curador e data)."""
+    async for x in db.base_aprovacoes.find({"estado": "aprovada"}, {"_id": 0}):
+        lista = _BASE["atos"] if x["tipo"] == "ato" else _BASE["teses"]
+        r = next((y for y in lista if y.get("codigo") == x["codigo"]), None)
+        if r is not None:
+            r.update({k: v for k, v in (x.get("campos") or {}).items() if k in CAMPOS_PROPOSTA[x["tipo"]]})
+            r.update({"status": "PUBLICADO" if x["tipo"] == "ato" else "ENUNCIADA", "curador": _bc.CURADORIA_PADRAO,
+                      "data_curadoria": _aware(x["em"]).astimezone(TZ).date().isoformat()})
+
+
+@api.get("/admin/base-curada/propostas")
+async def admin_propostas(admin=Depends(require_admin)):
+    pr, dec = _propostas(), {(x["tipo"], x["codigo"]): x async for x in db.base_aprovacoes.find({}, {"_id": 0})}
+    out = []
+    for tipo, lista in (("ato", _BASE["atos"]), ("tese", _BASE["teses"])):
+        for r in lista:
+            prop = (pr["atos"] if tipo == "ato" else pr["teses"]).get(r["codigo"])
+            d = dec.get((tipo, r["codigo"]))
+            if not prop and not d and (tipo == "tese" or r.get("status") == "PUBLICADO"):
+                continue
+            out.append({"tipo": tipo, "codigo": r["codigo"], "titulo": r.get("titulo") or f"{r.get('tipo')} {r.get('numero') or ''}".strip(),
+                        "atual": {k: r.get(k) for k in CAMPOS_PROPOSTA[tipo]}, "proposta": (d or {}).get("campos") or prop or {k: "" for k in CAMPOS_PROPOSTA[tipo]},
+                        "estado": (d or {}).get("estado") or ("rascunho" if prop else "sem_rascunho"), "em": _iso_all(d).get("em") if d else None})
+    return {"itens": out, "atos_citaveis": len(_bc.atos_citaveis(_BASE)), "teses_citaveis": sum(1 for t in _BASE["teses"] if t.get("status") == "ENUNCIADA")}
+
+
+class PropostaIn(BaseModel):
+    acao: str = Field(pattern=r"^(aprovar|recusar)$")
+    campos: dict = {}
+
+
+@api.post("/admin/base-curada/propostas/{tipo}/{codigo}")
+async def admin_proposta_decidir(tipo: str, codigo: str, body: PropostaIn, admin=Depends(require_admin)):
+    if tipo not in CAMPOS_PROPOSTA:
+        raise HTTPException(status_code=422, detail="tipo_invalido")
+    if not any(y.get("codigo") == codigo for y in (_BASE["atos"] if tipo == "ato" else _BASE["teses"])):
+        raise HTTPException(status_code=404, detail="not_found")
+    campos = {k: str(body.campos.get(k) or "").strip()[:2000] for k in CAMPOS_PROPOSTA[tipo]}
+    if body.acao == "aprovar":
+        obrig = ("numero", "data", "vigencia_inicio", "fonte") if tipo == "ato" else ("enunciado", "requisitos", "ato_fundamento")
+        falta = [k for k in obrig if not campos[k] or "PREENCHER" in campos[k].upper()]
+        if falta:
+            raise HTTPException(status_code=422, detail={"codigo": "CU-01", "texto": "Preencha antes de aprovar: " + ", ".join(falta), "faltam": falta})
+        if tipo == "ato" and not all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", campos[k]) for k in ("data", "vigencia_inicio")):
+            raise HTTPException(status_code=422, detail={"codigo": "CU-02", "texto": "Datas no formato AAAA-MM-DD."})
+        if tipo == "tese" and not any(a.get("codigo") == campos["ato_fundamento"] for a in _BASE["atos"]):
+            raise HTTPException(status_code=422, detail={"codigo": "CU-03", "texto": "Ato de fundamento não existe na base."})
+    await db.base_aprovacoes.update_one({"tipo": tipo, "codigo": codigo}, {"$set": {"tipo": tipo, "codigo": codigo, "campos": campos,
+                                        "estado": "aprovada" if body.acao == "aprovar" else "recusada", "por": admin.get("name") or admin["user_id"], "em": now_utc()}}, upsert=True)
+    await _base_recarregar()
+    await _saude_rodar(f"curadoria: {body.acao} {tipo} {codigo}", admin.get("name") or admin["user_id"])
+    return await admin_propostas(admin)
+
+
 async def _base_carregar_salva():
     """A última planilha enviada pela tela Saúde da base vale sobre a do pacote."""
+    global _BASE
+    await _base_recarregar()
+    await _saude_rodar("inicialização")
+
+
+async def _base_recarregar():
+    """Relê a base (planilha enviada ou a do pacote) e aplica só as aprovações vigentes: recusar desfaz um OK anterior na hora."""
     global _BASE
     with suppress(Exception):
         b = await db.base_arquivos.find_one({"tipo": "base", "ativo": True}, {"_id": 0}, sort=[("em", DESCENDING)])
         i = await db.base_arquivos.find_one({"tipo": "indice", "ativo": True}, {"_id": 0}, sort=[("em", DESCENDING)])
-        if b or i:
-            nova = _bc.carregar(io.BytesIO(b["bytes"]) if b else _bc.ARQ, io.BytesIO(i["bytes"]) if i else _bc.ARQ_INDICE)
-            nova["versao"] = b["versao"] if b else _BASE["versao"]
-            _BASE = nova
-    await _saude_rodar("inicialização")
+        nova = _bc.carregar(io.BytesIO(b["bytes"]) if b else _bc.ARQ, io.BytesIO(i["bytes"]) if i else _bc.ARQ_INDICE)
+        nova["versao"] = b["versao"] if b else _BASE["versao"]
+        _BASE = nova
+    await _aplicar_aprovacoes()
 
 
 @api.get("/admin/base-curada/saude")
@@ -15473,6 +15603,7 @@ async def admin_base_planilha(tipo: str = Form(...), file: UploadFile = File(...
     await db.base_arquivos.insert_one({"tipo": tipo, "nome": file.filename, "bytes": data, "sha256": _hashlib.sha256(data).hexdigest(), "versao": versao,
                                        "por": admin.get("name") or admin["user_id"], "em": now_utc(), "ativo": True})
     _BASE = nova
+    await _aplicar_aprovacoes()
     await _saude_rodar(f"envio de planilha ({file.filename})", admin.get("name") or admin["user_id"])
     return await admin_base_saude(admin)
 
@@ -15611,6 +15742,67 @@ async def peca_revisar(peca_id: str, body: RevisarIn, ctx=Depends(office_ctx)):
         await db.transferencias.update_one({"transf_id": t["transf_id"]}, {"$push": {"devolutivas": d}})
         await _notify(t["user_id"], "Sua peça foi revisada pelo advogado", f"{ctx['office']['name']} devolveu a versão final: {p['titulo'][:80]}", "info")
     return {"peca": _peca_out(out) if out else None, "enviada_ao_cliente": _peca_out(enviada) if enviada else None}
+
+
+# ---------------------------------------------------------------- Resposta à exigência do INSS (recurso já protocolado)
+import exigencia_inss as _exi  # noqa: E402
+
+
+async def _exigencia(p: dict, texto: str, file: Optional[UploadFile], nome: str, profissional: bool, escritorio: str = "") -> dict:
+    if len(p.get("exigencias") or []) >= 10:
+        raise HTTPException(status_code=429, detail={"codigo": "EX-07", "texto": "Este recurso já tem 10 respostas de exigência. Fale com o suporte se precisar de outra."})
+    if not (texto or "").strip() and not file:
+        raise HTTPException(status_code=422, detail={"codigo": "EX-01", "texto": "Envie a foto ou o PDF da exigência, ou escreva o que o INSS pediu."})
+    try:
+        if file:
+            data = await file.read()
+            if not data or len(data) > 15 * 1024 * 1024:
+                raise HTTPException(status_code=422, detail={"codigo": "EX-02", "texto": "Arquivo vazio ou maior que 15 MB."})
+            raw = await _analyze_image_ai(data, file.content_type or "application/pdf", _exi.PROMPT + (f" Observação do titular: {texto[:1500]}" if texto else ""))
+        else:
+            raw = await _llm_send(_exi.PROMPT, f"Texto da exigência informado:\n{texto[:4000]}", doc=True, fast=True)
+        d = _exi.ler(raw)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning("exigencia: %s", e)
+        raise HTTPException(status_code=502, detail={"codigo": "EX-03", "texto": "Não consegui ler a exigência agora. Tente de novo ou escreva o que foi pedido."})
+    if not d["itens"]:
+        raise HTTPException(status_code=422, detail={"codigo": "EX-04", "texto": "Não encontrei pedidos do INSS nesse conteúdo. Envie a carta da exigência ou escreva o que foi pedido."})
+    kinds = None if p.get("office_id") else await db.documents.distinct("kind", {"user_id": p["user_id"], "deleted_at": None})
+    ex = {"id": f"ex_{uuid.uuid4().hex[:8]}", "em": now_utc(), "origem": "arquivo" if file else "texto", **_exi.montar(d, kinds, nome, profissional, escritorio)}
+    await db.pecas.update_one({"peca_id": p["peca_id"]}, {"$push": {"exigencias": ex}})
+    if not p.get("office_id"):
+        await _notify(p["user_id"], "Resposta à exigência pronta", f"Prazo: {ex['prazo_dias']} dias. Abra o recurso para copiar a resposta e ver o que anexar.", "prazo")
+    return _iso_all(ex)
+
+
+@api.post("/pecas/{peca_id}/exigencia")
+async def peca_exigencia(peca_id: str, texto: str = Form(""), file: Optional[UploadFile] = File(None), user=Depends(get_user)):
+    """Incluída no recurso já contratado. Só depois de emitido (o recurso já foi para o INSS)."""
+    p = await db.pecas.find_one({"peca_id": peca_id, "user_id": user["user_id"], "office_id": None}, {"_id": 0, "fatos": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail="not_found")
+    if p.get("tipo") not in ("recurso", "recurso_guiado"):
+        raise HTTPException(status_code=422, detail={"codigo": "EX-05", "texto": "A resposta à exigência é do recurso."})
+    if not p.get("validada"):
+        raise HTTPException(status_code=409, detail={"codigo": "EX-06", "texto": "Emita e protocole o recurso antes de responder a uma exigência."})
+    return await _exigencia(p, texto, file, user.get("name") or "", False)
+
+
+@api.post("/office/pecas/{peca_id}/exigencia")
+async def peca_escritorio_exigencia(peca_id: str, texto: str = Form(""), file: Optional[UploadFile] = File(None), ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    p = await db.pecas.find_one({"peca_id": peca_id, "office_id": ctx["office_id"]}, {"_id": 0, "fatos": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail="not_found")
+    if p.get("tipo") not in ("recurso", "recurso_guiado"):
+        raise HTTPException(status_code=422, detail={"codigo": "EX-05", "texto": "A resposta à exigência é do recurso."})
+    if not p.get("validada"):
+        raise HTTPException(status_code=409, detail={"codigo": "EX-06", "texto": "Valide e protocole o recurso antes de responder a uma exigência."})
+    c = await db.office_cases.find_one({"case_id": p.get("case_id"), "office_id": ctx["office_id"]}, {"_id": 0, "client_id": 1}) if p.get("case_id") else None
+    cl = await db.office_clients.find_one({"client_id": c["client_id"], "office_id": ctx["office_id"]}, {"_id": 0, "name": 1}) if c and c.get("client_id") else None
+    return await _exigencia(p, texto, file, (cl or {}).get("name") or "", True, ctx["office"].get("name") or "")
 
 
 @api.get("/office/cases/{case_id}/pecas")
@@ -16313,9 +16505,12 @@ INDEXES: dict[str, list[IndexModel]] = {
     "password_resets": [IndexModel([("email", ASCENDING), ("created_at", DESCENDING)], name="reset_email")],
     "web_delete_attempts": [IndexModel([("at", ASCENDING)], name="attempt_ttl", expireAfterSeconds=3600)],
     "referrals": [IndexModel([("friend_id", ASCENDING)], name="referral_friend", unique=True)],
+    "pin_falhas_ip": [IndexModel([("em", ASCENDING)], name="pin_ip_ttl", expireAfterSeconds=1800)],
+    "contas_cpf_ip": [IndexModel([("em", ASCENDING)], name="conta_ip_ttl", expireAfterSeconds=7200)],
     "users": [
         IndexModel([("user_id", ASCENDING)], name="user_id", unique=True),
-        IndexModel([("email", ASCENDING)], name="email", unique=True),
+        IndexModel([("email", ASCENDING)], name="email", unique=True, partialFilterExpression={"email": {"$type": "string", "$gt": ""}}),  # conta só com CPF não tem e-mail
+        IndexModel([("cpf", ASCENDING)], name="cpf_unico", unique=True, partialFilterExpression={"cpf": {"$type": "string", "$gt": ""}}),
         IndexModel([("referral_code", ASCENDING)], name="referral_code", unique=True, partialFilterExpression={"referral_code": {"$type": "string"}}),
     ],
     "user_sessions": [
@@ -16392,6 +16587,10 @@ async def ensure_indexes() -> None:
             # Planos jurídicos aceitos antes da mudança mantêm os 10% que o cliente assinou.
             await db.adhesions.update_many({"with_lawyer": True, "retro_pct": {"$exists": False}}, {"$set": {"retro_pct": 10.0}})
             await db.app_settings.insert_one({"key": "migr_retro_adh", "at": now_utc()})
+    with suppress(Exception):  # índice de e-mail antigo (sem filtro) impedia mais de uma conta só com CPF
+        ei = (await db.users.index_information()).get("email")
+        if ei and not ei.get("partialFilterExpression"):
+            await db.users.drop_index("email")
     for collection, models in INDEXES.items():
         for model in models:
             try:

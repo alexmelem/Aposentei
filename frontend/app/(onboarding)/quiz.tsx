@@ -102,7 +102,7 @@ export default function Quiz() {
   const entrarParaVer = async () => {
     await AsyncStorage.setItem("quiz_pendente", JSON.stringify({ quiz_id: quizId, chave }));
     await AsyncStorage.setItem("apos_login", "/(onboarding)/quiz?resgatar=1");
-    router.push("/(auth)/acesso" as any);
+    router.push("/(auth)/pin" as any);
   };
   const nascOk = /^\d{2}\/\d{2}\/\d{4}$/.test(perfil?.nascimento || "");
   const comecar = () => { const d = perfil; setPerfil(null); start({ ...d, nascimento: nascOk ? d?.nascimento : null }); };
