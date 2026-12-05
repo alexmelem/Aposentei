@@ -181,16 +181,14 @@ class TestCuradoria:
     def test_propostas(self, adm):
         d = requests.get(f"{BASE}/admin/base-curada/propostas", headers=adm, timeout=30).json()
         est = {(x["tipo"], x["codigo"]): x["estado"] for x in d["itens"]}
-        assert d["atos_citaveis"] == 12 and d["teses_citaveis"] == 39
+        assert d["atos_citaveis"] == 16 and d["teses_citaveis"] == 39  # iter140: AT-07/08/09/11 aprovados
         assert sum(1 for (t, _), e in est.items() if t == "tese" and e == "aprovada") == 39
-        for c in ("AT-01", "AT-02", "AT-03", "AT-04", "AT-05", "AT-06", "AT-10", "AT-12", "AT-14", "AT-15", "AT-16"):
+        for c in ("AT-01", "AT-02", "AT-03", "AT-04", "AT-05", "AT-06", "AT-07", "AT-08", "AT-09", "AT-10", "AT-11", "AT-12", "AT-14", "AT-15", "AT-16"):
             assert est[("ato", c)] == "aprovada", c
-        for c in ("AT-07", "AT-08", "AT-09", "AT-11"):
-            assert est[("ato", c)] == "sem_rascunho", c
 
     def test_saude(self, adm):
         r = requests.get(f"{BASE}/admin/base-curada/saude", headers=adm, timeout=60)
-        assert r.status_code == 200 and r.json()["contagem"]["atos_citaveis"] == 12, r.text[:300]
+        assert r.status_code == 200 and r.json()["contagem"]["atos_citaveis"] == 16, r.text[:300]
 
     def test_recurso_cita_atos_sem_codigos(self, cli):
         t = EST.get("cli_txt") or _pdf_texto(_arquivo(cli, "pdf", S["peca_id"], office=False))

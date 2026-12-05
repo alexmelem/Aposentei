@@ -1,0 +1,45 @@
+{
+  "summary": "Iter140 tested the backend and the UI at 390x844, using real AI and TEST_ data only. (1) Curadoria: GET /admin/base-curada/saude returns contagem.atos_citaveis=16. /propostas shows AT-07, AT-08, AT-09 and AT-11 as 'aprovada' (curador 'Representante legal' in the spreadsheet; db.base_aprovacoes was empty for them and was not touched). A freshly generated recurso guiado cites 'Portaria nº 125, de 26/01/2026' (the CRPS regimento, AT-13) and Lei 8.213, with no internal codes. However, NO tese in the base points to AT-07/08/09/11 as ato_fundamento, so in practice the IN CRPS 1/2022, the CRPS resolutions and the IN RFB 2.110 are never cited. (2) Brand on the client screens: GET /app/casos/meu/transferencias returns marca {office_id, nome, cor, logo data:image/png;base64, at most 160 px} after the office links the case. marca is null before the link and null without marca_propria. The /levar-advogado screen shows levar-marca-<id> with the logo, the name in the office colour (rgb 31,90,139) and the caption 'Escritório que cuida do seu caso'. (3) Final version: POST /office/pecas/{id}/revisar with transf_id and enviar_cliente creates final=True. GET /pecas returns marca_escritorio on the final version and null on the client's own peça. The client PDF and DOCX of the final version carry the office name, and the DOCX header has the logo. The client's own peça has no brand. Without the fee there is no brand in the API or the PDF. Another client gets 404. /servico/recurso-negativa shows servico-peca-marca (logo, name, caption) and servico-peca-final. BUG: if the client has already emitted (validated) the recurso, the office gets 409 CV-02 and cannot return the final version. MINOR: a revoked transfer still returns marca, so the card still says 'Escritório que cuida do seu caso'. Regression: iter139 passes. iter138 TestMarca passes once the fee is off. iter138 TestCuradoria had stale assertions (12 to 16, AT-07/08/09/11 'sem_rascunho' to 'aprovada'); these were updated and iter138 now passes 17/17. No deprecated Expo packages were found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/office/pecas/{peca_id}/revisar (with transf_id)", "issue": "If the client has already emitted (validated) their recurso_guiado, the office gets 409 CV-02 ('Esta versão foi validada...') and cannot return the final version. This is the normal order of events: the client must emit to download (CV-06) and then takes the case to a lawyer. RCA: peca_revisar calls _peca_editavel(p) on the client's peça (server.py ~line 15841), but revisar never changes p; it only inserts new versions.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/app/casos/meu/transferencias", "issue": "A revoked transfer (status 'revogada') still returns marca, so /levar-advogado shows the office logo with 'Escritório que cuida do seu caso' on a revoked card. Only set marca when status == 'vinculada' (server.py ~line 16262-16263)."},
+      {"endpoint": "POST /api/office/marca", "issue": "Any hex colour is accepted (#FFEE00 returned 200). MarcaEscritorio uses that colour as the text colour of the office name on a white card, so a light colour makes the name unreadable on the client screens. Add a WCAG check (>= 4.5:1) or darken the colour or fall back to brandPrimary."},
+      {"endpoint": "Base curada (data/Base_Curada_IA_v1.xlsx)", "issue": "Ato counts by ato_fundamento: AT-01 26, AT-12 7, AT-06 4, AT-13 1, AT-02 1. AT-07, AT-08, AT-09 and AT-11 have zero teses, sementes or pontos linked to them. Approval makes them 'citáveis' (16), but the recurso can never cite the IN CRPS 1/2022, the CRPS resolutions or the IN RFB 2.110. The curador needs to link teses to them. Data quality: orgao is 'INSS' for the CRPS acts (body of MPS) and for the IN RFB 2.110. AT-13 is PUBLICADO but has no curador or data_curadoria. Confirm the official number '13/2026' for the CRPS resolution of 08/07/2026."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "levar-advogado card (revoked transfer)", "issue": "The brand box with the caption 'Escritório que cuida do seu caso' stays on a card whose status is revogada (backend returns marca).", "testID": "levar-marca-<transf_id>", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Client emits the recurso, then shares it with the lawyer, who revises and sends back", "issue": "The office cannot send back the final version (409 CV-02), so no branded final version reaches the client.", "affected_testIDs": ["servico-peca-marca", "servico-peca-final"]}
+    ],
+    "design_issues": [
+      {"screen": "MarcaEscritorio (levar-advogado, servico/<slug>)", "issues": ["The office name is drawn in the raw brand colour with no contrast guard.", "The caption uses colors.muted rgb(124,133,131), about 3.8:1 on white at 14px, which is below 4.5:1."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter140_marca_telas_curadoria.py", "/app/backend/tests/ui_setup_iter140.py", "/app/test_reports/pytest/iter140.xml", "/app/test_reports/pytest/iter140_regress.xml"],
+  "action_items": [
+    "HIGH: in peca_revisar, do not call _peca_editavel(p) when p is the client's peça opened through transf_id. Revisar only creates new versions, so a validated client peça can still be revised and returned. Re-run test_iter140::TestVersaoFinal::test_revisar_peca_ja_emitida_pelo_cliente.",
+    "MEDIUM: to have the recursos actually cite the CRPS (IN CRPS 1/2022, Resoluções CRPS 13/2025 and 2026) and the IN RFB 2.110, the curador must link teses (ato_fundamento) or sementes/pontos to AT-07, AT-08, AT-09 and AT-11. Today no tese uses them. Also consider citing AT-13 as 'Portaria MPS nº 125/2026 (Regimento Interno do CRPS)' instead of only 'Portaria nº 125'.",
+    "LOW: transferencias_minhas should return marca only for status 'vinculada'. Re-run TestRevogada::test_revogada_marca.",
+    "LOW: add a contrast guard for brand_color (backend validation or frontend darkening) and use a darker caption colour in MarcaEscritorio."
+  ],
+  "critical_code_review_comments": [
+    "pecas_minhas calls _marca_da_transf for each peça (up to 50). Each call does a DB lookup, an object-storage fetch and a PIL thumbnail. Cache by office_id within the request.",
+    "_marca_publica runs PIL resize and encode synchronously inside the async handler. Move it to run_in_threadpool, or store the thumbnail when the logo is uploaded.",
+    "The client edit (POST /pecas/{id}/editar) correctly drops transf_id, so a version edited by the client does not carry the office brand. Good.",
+    "The final version from the lawyer still asks the client to 'Emitir' (CV-06) before downloading, and shows Alterar and 'Editar com sugestões da IA'. Confirm this is the intended UX."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter140_marca_telas_curadoria.py (new)", "/app/backend/tests/ui_setup_iter140.py (new)", "/app/backend/tests/test_iter138_marca_curadoria_exigencia.py (stale assertions: atos_citaveis 12 -> 16; AT-07/08/09/11 now 'aprovada')"],
+  "success_rate": {"backend": "86% (12/14 in iter140; regression iter138 17/17 after the stale-assertion update, iter139 passed)", "frontend": "100% (levar-marca and servico-peca-marca render with logo, colour and caption; no console errors)"},
+  "seed_data_creation": "TEST_ client, office and recurso via ui_setup_iter134.py setup, plus transfers and final pecas from ui_setup_iter140.py. Everything was removed by id and by the iter133 cleanup (verified 0 users, offices, pecas and transfers left). The spreadsheet and db.base_aprovacoes were not touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend/tests && python ui_setup_iter134.py setup (about 2 min, real AI), then pytest -n 0 test_iter140_marca_telas_curadoria.py test_iter139_nome_marca_cores.py test_iter138_marca_curadoria_exigencia.py, then python ui_setup_iter134.py cleanup. iter138 TestMarca needs marca_propria off at the start, so do not run it while ui_setup_iter140 state is active. For the UI: python ui_setup_iter140.py setup prints transf_id, final and token. Set localStorage inss_facil_token=JSON.stringify(token), then open /levar-advogado and /servico/recurso-negativa. Run ui_setup_iter140.py cleanup before ui_setup_iter134 cleanup.",
+  "rca_of_issue": "CV-02 on revisar: server.py peca_revisar loads the client's peça (office_id None) through transf_id and calls _peca_editavel(p), which raises 409 when p.validada is set. Validation is mandatory before the client can download (CV-06), so any client who downloaded first blocks the lawyer. Repro: the client validates via POST /pecas/{id}/validar, shares with transfer item 'relatorio', the office redeems the code, then POST /office/pecas/{id}/revisar {secoes, transf_id, enviar_cliente:true} returns 409. Fix: skip that check for the transf branch (p is not modified)."
+}

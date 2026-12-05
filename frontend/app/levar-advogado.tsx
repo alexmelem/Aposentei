@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { MarcaEscritorio } from "@/src/components/office/MarcaEscritorio";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -62,6 +63,7 @@ export default function LevarAdvogado() {
         <Text style={s.h2}>Compartilhamentos</Text>
         {lista === null ? <ActivityIndicator color={colors.brandPrimary} /> : !lista.length ? <Text style={s.small}>Nenhum compartilhamento ainda.</Text> : lista.map((t) => (
           <View key={t.transf_id} style={s.card} testID={`levar-transf-${t.transf_id}`}>
+            <MarcaEscritorio marca={t.marca} legenda="Escritório que cuida do seu caso" testID={`levar-marca-${t.transf_id}`} />
             <Text style={s.t}>{ESTADO[t.status] || t.status}{t.escritorio ? ` · ${t.escritorio}` : ""}</Text>
             <Text style={s.small}>{t.itens_nomes.join(", ")}</Text>
             {(t.devolutivas || []).map((d: any) => (

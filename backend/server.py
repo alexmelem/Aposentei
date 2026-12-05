@@ -14154,6 +14154,34 @@ async def _marca(office: dict) -> tuple:
     return logo, office.get("brand_color"), True
 
 
+async def _marca_publica(office_id: Optional[str]) -> Optional[dict]:
+    """Marca do escritório para as telas do cliente dele: nome, cor e logo em miniatura (só com a marca própria ativa)."""
+    if not office_id:
+        return None
+    off = await db.offices.find_one({"office_id": office_id}, {"_id": 0})
+    if not off:
+        return None
+    logo, cor, ativa = await _marca(off)
+    if not ativa:
+        return None
+    mini = None
+    if logo:
+        with suppress(Exception):
+            from PIL import Image
+            with Image.open(io.BytesIO(logo)) as im:
+                im = im.convert("RGBA")
+                im.thumbnail((160, 160))
+                b = io.BytesIO()
+                im.save(b, "PNG")
+                mini = "data:image/png;base64," + base64.b64encode(b.getvalue()).decode()
+    return {"office_id": office_id, "nome": off.get("name") or "", "cor": cor, "logo": mini}
+
+
+async def _marca_da_transf(transf_id: Optional[str]) -> Optional[dict]:
+    t = await db.transferencias.find_one({"transf_id": transf_id}, {"_id": 0, "office_id": 1}) if transf_id else None
+    return await _marca_publica((t or {}).get("office_id"))
+
+
 def _imagem_valida(data: bytes) -> bool:
     from PIL import Image
     try:
@@ -15700,14 +15728,24 @@ async def admin_base_curada(admin=Depends(require_admin)):
 @api.get("/pecas")
 async def pecas_minhas(user=Depends(get_user)):
     rows = await db.pecas.find({"user_id": user["user_id"], "office_id": None}, {"_id": 0, "fatos": 0}).sort("created_at", DESCENDING).to_list(50)
-    return [_peca_out(await _com_kinds(r)) for r in rows]
+    out = []
+    for r in rows:
+        x = _peca_out(await _com_kinds(r))
+        x["marca_escritorio"] = await _marca_da_transf(r.get("transf_id"))  # versão final devolvida pelo escritório: sai com a marca dele
+        out.append(x)
+    return out
 
 
 async def _peca_arquivo(p: dict, formato: str, quem: str) -> Response:
     await _com_kinds(p)
     """CV-04/CV-05: o nome do arquivo traz a versão e todo download fica registrado com o resumo de integridade."""
     nome = f"{p['peca_id']}-v{p.get('versao') or 1}{'-validado' if p.get('validada') else ''}"
+    mp = await _marca_da_transf(p.get("transf_id")) if not p.get("office_id") else None  # versão final que o escritório devolveu ao cliente
     marca = None
+    if mp:
+        off = await db.offices.find_one({"office_id": mp["office_id"]}, {"_id": 0})
+        logo, cor, _ = await _marca(off)
+        marca = {"nome": mp["nome"], "logo": logo, "cor": cor}
     if p.get("office_id"):  # peça do escritório: sai com a marca própria quando a taxa está ativa
         off = await db.offices.find_one({"office_id": p["office_id"]}, {"_id": 0})
         if off:
@@ -16221,7 +16259,8 @@ async def transferencia_criar(body: TransfIn, user=Depends(get_user)):
 async def transferencias_minhas(user=Depends(get_user)):
     rows = await db.transferencias.find({"user_id": user["user_id"]}, {"_id": 0}).sort("criado_em", DESCENDING).to_list(50)
     offs = {o["office_id"]: o["name"] async for o in db.offices.find({"office_id": {"$in": [r["office_id"] for r in rows if r.get("office_id")]}}, {"_id": 0, "office_id": 1, "name": 1})}
-    return [_tr_out(r, offs.get(r.get("office_id"))) for r in rows]
+    marcas = {oid: await _marca_publica(oid) for oid in offs}
+    return [{**_tr_out(r, offs.get(r.get("office_id"))), "marca": marcas.get(r.get("office_id"))} for r in rows]
 
 
 @api.delete("/app/casos/meu/transferencia/{transf_id}")

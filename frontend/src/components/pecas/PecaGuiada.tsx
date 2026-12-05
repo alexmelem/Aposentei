@@ -8,6 +8,7 @@ import { QuestResp, Questionario } from "@/src/components/pecas/Questionario";
 import { PecaEditor } from "@/src/components/pecas/PecaEditor";
 import { EmitirPeca } from "@/src/components/pecas/EmitirPeca";
 import { Protocolo } from "@/src/components/pecas/Protocolo";
+import { MarcaEscritorio } from "@/src/components/office/MarcaEscritorio";
 import { useAuth } from "@/src/utils/auth";
 
 export const PECA_SLUGS = ["recurso-negativa", "recurso-indeferimento", "peca-judicial-recurso", "acao-justica", "peticao-revisao", "analise-revisao", "revisao-beneficio",
@@ -105,6 +106,7 @@ function PecaGuiadaCorpo({ user,  slug, gerar, listar, arquivo, extra, pedeRelat
       {ok ? <Text style={[s.small, { color: colors.success }]} testID={`${testID}-ok`}>{ok}</Text> : null}
       {p ? (
         <View style={s.prev} testID={`${testID}-resultado`}>
+          <MarcaEscritorio marca={p.marca_escritorio} legenda="Versão revisada e devolvida por este escritório" testID={`${testID}-marca`} />
           <Text style={s.t}>{p.titulo} · versão {p.versao}</Text>
           {p.grau ? <Text style={s.small} testID={`${testID}-grau`}>{p.grau === "segundo_grau" ? "Segundo grau: recurso contra a decisão da Junta de Recursos que manteve a negativa." : "Primeiro grau: recurso contra a decisão do INSS. O grau seguinte é nova contratação."}</Text> : null}
           {p.degradado ? <Text style={[s.sec, { color: colors.error }]} testID={`${testID}-degradado`}>SEM FUNDAMENTAÇÃO. NÃO PROTOCOLAR. A base de teses ainda não cobre este documento: a parte do direito fica em branco.</Text> : null}
