@@ -1,4 +1,5 @@
 import { useAuth } from "@/src/utils/auth";
+import { PaginaCard } from "@/src/components/office/PaginaCard";
 import { useCallback, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -151,6 +152,7 @@ export default function Escritorio() {
           </Pressable> : null}
           {tab === "Conta" && cur && ["proprietario", "contabil", "compliance"].includes(d.role) ? <BillingCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" && cur && d.role !== "apoio" ? <BrandCard officeId={cur} owner={owner} /> : null}
+          {tab === "Conta" && cur && d.role !== "apoio" ? <PaginaCard officeId={cur} owner={owner} /> : null}
           {tab === "Serviços" && servicos.length ? (
             <View style={styles.card} testID="office-servicos">
               <Text style={styles.h}>Serviços deste espaço</Text>

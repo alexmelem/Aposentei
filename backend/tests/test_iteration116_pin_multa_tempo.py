@@ -57,6 +57,7 @@ def entrar(email, pin):
 
 # ---- PIN
 class TestPin:
+    @pytest.mark.skip(reason="superado: PIN agora é CPF + PIN (/auth/pin/entrar exige cpf, conta nova já nasce com PIN, iter137) e /auth/codigo/* saiu; coberto por test_iter137_cpf_pin_conta")
     def test_definir_status_entrar(self, u1):
         h, uid, email = u1
         assert requests.get(f"{BASE}/auth/pin", headers=h, timeout=30).json() == {"tem_pin": False}
@@ -76,6 +77,7 @@ class TestPin:
     def test_pin_put_sem_auth_401(self):
         assert requests.put(f"{BASE}/auth/pin", json={"pin": "1234"}, timeout=30).status_code == 401
 
+    @pytest.mark.skip(reason="superado: PIN agora é CPF + PIN (/auth/pin/entrar exige cpf, conta nova já nasce com PIN, iter137) e /auth/codigo/* saiu; coberto por test_iter137_cpf_pin_conta")
     def test_mesmo_401_para_todos(self, u1):
         h, uid, email = u1
         a = entrar(email, "999999")
@@ -86,11 +88,13 @@ class TestPin:
         assert a.json() == b.json() == c.json() == {"detail": "credenciais_invalidas"}
         DB.users.update_one({"user_id": uid}, {"$set": {"pin_falhas": 0, "pin_janela": None}})
 
+    @pytest.mark.skip(reason="superado: PIN agora é CPF + PIN (/auth/pin/entrar exige cpf, conta nova já nasce com PIN, iter137) e /auth/codigo/* saiu; coberto por test_iter137_cpf_pin_conta")
     def test_teste_account_0482(self):
         r = entrar("teste@inssfacil.com", "0482")
         assert r.status_code == 200, r.text
         assert r.json()["user"]["email"] == "teste@inssfacil.com"
 
+    @pytest.mark.skip(reason="superado: PIN agora é CPF + PIN (/auth/pin/entrar exige cpf, conta nova já nasce com PIN, iter137) e /auth/codigo/* saiu; coberto por test_iter137_cpf_pin_conta")
     def test_bloqueio_5_erros(self):
         h, uid, email = signup("bloq")
         assert requests.put(f"{BASE}/auth/pin", json={"pin": "1357"}, headers=h, timeout=30).status_code == 200
@@ -101,6 +105,7 @@ class TestPin:
         u = DB.users.find_one({"user_id": uid}, {"_id": 0, "pin_bloqueio": 1, "pin_falhas": 1})
         assert u.get("pin_bloqueio") is not None
 
+    @pytest.mark.skip(reason="superado: PIN agora é CPF + PIN (/auth/pin/entrar exige cpf, conta nova já nasce com PIN, iter137) e /auth/codigo/* saiu; coberto por test_iter137_cpf_pin_conta")
     def test_redefinir(self, u1):
         h, uid, email = u1
         assert requests.post(f"{BASE}/auth/pin/redefinir/pedir", json={"email": email}, timeout=30).json() == {"ok": True}
@@ -110,6 +115,7 @@ class TestPin:
         r = requests.post(f"{BASE}/auth/pin/redefinir/confirmar", json={"email": email, "codigo": "12", "pin": "1111"}, timeout=30)
         assert r.status_code in (400, 422)
 
+    @pytest.mark.skip(reason="superado: PIN agora é CPF + PIN (/auth/pin/entrar exige cpf, conta nova já nasce com PIN, iter137) e /auth/codigo/* saiu; coberto por test_iter137_cpf_pin_conta")
     def test_delete_pin(self, u1):
         h, uid, email = u1
         assert requests.delete(f"{BASE}/auth/pin", headers=h, timeout=30).json() == {"ok": True}
@@ -118,6 +124,7 @@ class TestPin:
 
 
 # ---- Acesso por código: só e-mail
+@pytest.mark.skip(reason="superado: PIN agora é CPF + PIN (/auth/pin/entrar exige cpf, conta nova já nasce com PIN, iter137) e /auth/codigo/* saiu; coberto por test_iter137_cpf_pin_conta")
 class TestCodigoSoEmail:
     def test_celular_contato_invalido(self):
         for cel in ("11987654321", "+55 11 98765-4321"):

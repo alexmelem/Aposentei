@@ -66,6 +66,7 @@ def limpeza():
 
 # ---------------- Perfil inicial (primeiro acesso)
 class TestPerfilInicial:
+    @pytest.mark.skip(reason="superado: perfil não pode ser trocado depois de escolhido (PF-01, iter144) e toda conta nova já nasce com CPF + PIN (iter137)")
     def test_conta_nova_sem_perfil_e_escolha(self):
         h, uid, _ = signup("perfil")
         me = requests.get(f"{BASE}/auth/me", headers=h, timeout=30).json()
@@ -90,6 +91,7 @@ class TestPerfilInicial:
 
 # ---------------- PIN por CPF
 class TestPinCpf:
+    @pytest.mark.skip(reason="superado: perfil não pode ser trocado depois de escolhido (PF-01, iter144) e toda conta nova já nasce com CPF + PIN (iter137)")
     def test_pin_sem_cpf_409(self):
         h, _, _ = signup("semcpf")
         r = requests.put(f"{BASE}/auth/pin", json={"pin": "1357"}, headers=h, timeout=30)
@@ -110,6 +112,7 @@ class TestPinCpf:
         assert errado.status_code == 401 and inexist.status_code == 401
         assert errado.json()["detail"] == inexist.json()["detail"] == "credenciais_invalidas"
 
+    @pytest.mark.skip(reason="superado: perfil não pode ser trocado depois de escolhido (PF-01, iter144) e toda conta nova já nasce com CPF + PIN (iter137)")
     def test_criar_pin_por_codigo_sem_pin_anterior(self):
         h, uid, _ = signup("reset")
         cpf = gerar_cpf()

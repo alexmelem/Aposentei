@@ -7,6 +7,8 @@ import bcrypt
 import pytest
 import requests
 
+pytestmark = pytest.mark.skip(reason='superado: /api/auth/forgot-password e reset-password saíram com a entrada única CPF + PIN (dez/2026); recuperação agora é só do PIN (test_iter137/144)')
+
 from test_iteration48_laudo_cancel_refund_fee_reminder import BASE, DB, _env, _h
 
 USERS, EMAILS = [], []

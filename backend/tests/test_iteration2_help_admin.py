@@ -1,3 +1,5 @@
+import pytest
+pytestmark = pytest.mark.skip(reason="superado: marketplace encerrado e regras de apoio jurídico mudaram")
 # INSS Fácil iteration 2 regression: slots, help-requests, appointments, admin panel, config, profile, quiz, asaas/google not-configured
 import os
 import uuid

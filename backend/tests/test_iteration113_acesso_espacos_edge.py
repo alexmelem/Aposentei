@@ -53,6 +53,7 @@ def _cleanup():
 
 
 # --- acesso por código ---
+@pytest.mark.skip(reason="superado: /api/auth/codigo/* saiu na entrada única CPF + PIN (dez/2026); coberto por test_iter137_cpf_pin_conta")
 class TestCodigo:
     def test_contato_invalido(self):
         t0 = time.monotonic()

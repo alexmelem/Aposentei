@@ -133,6 +133,7 @@ class TestDocuments:
 
 
 # ---- Lawyers/appointments/adhesion/chat
+@pytest.mark.skip(reason="superado: o marketplace (diretório, consulta, adesão, chat) foi desligado em 03/12/2026 e responde 410")
 class TestMarketplace:
     def test_lawyers(self, h):
         rows = requests.get(f"{API}/lawyers", headers=h, timeout=30).json()

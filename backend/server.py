@@ -13824,6 +13824,103 @@ def _cores_do_logo(data: bytes, n: int = 4) -> list:
     return out or ["#1F3A68"]
 
 
+# ---------------------------------------------------------------- Página pública do escritório (para divulgar aos clientes)
+SLUG_RE = r"^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$"
+SLUG_RESERVADO = {"admin", "api", "app", "aposentei", "inss", "web", "suporte", "conheca", "e"}
+
+
+class PaginaIn(BaseModel):
+    slug: str = Field(pattern=SLUG_RE)
+    sobre: str = Field("", max_length=600)
+    whatsapp: str = Field("", max_length=20)
+    email: str = Field("", max_length=200)
+    cidade: str = Field("", max_length=80)
+    publicada: bool = False
+
+
+@api.get("/office/pagina")
+async def office_pagina_get(ctx=Depends(office_ctx)):
+    pg = ctx["office"].get("pagina") or {}
+    import unicodedata
+    plano = unicodedata.normalize("NFKD", ctx["office"].get("name") or "").encode("ascii", "ignore").decode().lower()
+    pg = {k: v for k, v in pg.items() if k != "atualizada_em"}
+    return {**{"slug": "", "sobre": "", "whatsapp": "", "email": "", "cidade": "", "publicada": False}, **pg,
+            "caminho": f"/api/e/{pg['slug']}" if pg.get("slug") else None,  # o app monta o link completo com o endereço do servidor
+            "sugestao_slug": re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", plano)).strip("-")[:40]}
+
+
+@api.post("/office/pagina")
+async def office_pagina_set(body: PaginaIn, ctx=Depends(office_ctx)):
+    """Só o dono publica. O endereço (slug) é único entre os escritórios."""
+    _office_owner(ctx)
+    if body.slug in SLUG_RESERVADO:
+        raise HTTPException(status_code=422, detail={"codigo": "PG-01", "texto": "Esse endereço é reservado. Escolha outro."})
+    if await db.offices.find_one({"pagina.slug": body.slug, "office_id": {"$ne": ctx["office_id"]}}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail={"codigo": "PG-02", "texto": "Esse endereço já é usado por outro escritório. Escolha outro."})
+    em = body.email.strip().lower()
+    if em and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", em):
+        raise HTTPException(status_code=422, detail={"codigo": "PG-03", "texto": "E-mail de contato inválido."})
+    wa = re.sub(r"\D", "", body.whatsapp)
+    if wa and not 10 <= len(wa) <= 13:
+        raise HTTPException(status_code=422, detail={"codigo": "PG-04", "texto": "WhatsApp com DDD, só números."})
+    pg = {"slug": body.slug, "sobre": body.sobre.strip(), "whatsapp": wa, "email": em, "cidade": body.cidade.strip(), "publicada": body.publicada, "atualizada_em": now_utc()}
+    try:
+        await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"pagina": pg}})
+    except DuplicateKeyError:  # dois escritórios salvando o mesmo endereço ao mesmo tempo
+        raise HTTPException(status_code=409, detail={"codigo": "PG-02", "texto": "Esse endereço já é usado por outro escritório. Escolha outro."})
+    return {"ok": True}
+
+
+async def _pagina_office(slug: str) -> dict:
+    off = await db.offices.find_one({"pagina.slug": slug.lower(), "pagina.publicada": True}, {"_id": 0})
+    if not off or off.get("status") in ("encerrado", "excluido", "inativo") or off.get("ativo") is False or off.get("deleted_at"):
+        raise HTTPException(status_code=404, detail="not_found")
+    return off
+
+
+@api.get("/e/{slug}/logo")
+async def pagina_logo(slug: str):
+    off = await _pagina_office(slug)
+    logo, _, ativa = await _marca(off)
+    if not ativa or not logo:
+        raise HTTPException(status_code=404, detail="not_found")
+    mime = "image/jpeg" if logo[:3] == b"\xff\xd8\xff" else "image/webp" if logo[8:12] == b"WEBP" else "image/png"
+    return Response(content=logo, media_type=mime, headers={"Cache-Control": "public, max-age=3600"})
+
+
+@api.get("/e/{slug}")
+async def pagina_publica(slug: str):
+    from fastapi.responses import HTMLResponse
+    off = await _pagina_office(slug)
+    pg, nome = off["pagina"], off.get("name") or "Escritório"
+    logo, cor, ativa = await _marca(off)
+    cor = cor if ativa and cor else "#1F5FD6"
+    kind = {"contabil": "Contabilidade", "empresa": "Empresa"}.get(off.get("kind"), "Escritório de advocacia previdenciária")
+    logo_html = f"<img src='/api/e/{_esc(pg['slug'])}/logo' alt='Logo de {_esc(nome)}' class='logo'>" if ativa and logo else ""
+    contatos = ""
+    if pg.get("whatsapp"):
+        w = pg["whatsapp"]
+        w = w if w.startswith("55") and len(w) in (12, 13) else "55" + w[-11:]
+        contatos += f"<a class='btn' href='https://wa.me/{_esc(w)}' rel='noopener'>Falar no WhatsApp</a>"
+    if pg.get("email"):
+        contatos += f"<a class='btn o' href='mailto:{_esc(pg['email'])}'>Enviar e-mail</a>"
+    sobre = "".join(f"<p>{_esc(x)}</p>" for x in (pg.get("sobre") or "").split("\n") if x.strip()) or "<p>Atendimento em aposentadorias, benefícios e recursos ao INSS.</p>"
+    html = f"""<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>
+<title>{_esc(nome)} · atendimento previdenciário</title><meta property='og:title' content='{_esc(nome)}'><meta property='og:description' content='{_esc((pg.get("sobre") or kind)[:180])}'><meta property='og:type' content='website'>{f"<meta property='og:image' content='/api/e/{_esc(pg['slug'])}/logo'>" if ativa and logo else ""}<meta name='description' content='{_esc(nome)}: {_esc(kind)}{(" em " + _esc(pg["cidade"])) if pg.get("cidade") else ""}. Compartilhe o seu caso pelo app Aposentei!.'>
+<style>body{{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1F1F1F;background:#F7F5F0}}.w{{max-width:640px;margin:0 auto;padding:24px}}
+.top{{border-top:6px solid {cor};background:#fff;border-radius:14px;padding:24px;box-shadow:0 1px 3px rgba(0,0,0,.06)}}.logo{{max-height:72px;max-width:220px;display:block;margin-bottom:12px}}
+h1{{margin:0;color:{cor};font-size:28px;line-height:1.2}}.k{{color:#55524C;margin:6px 0 0}}h2{{font-size:18px;margin:28px 0 8px}}p,li{{line-height:1.6;font-size:16px}}
+.btn{{display:inline-block;min-height:48px;line-height:48px;padding:0 20px;border-radius:12px;background:{cor};color:#fff;text-decoration:none;font-weight:700;margin:8px 8px 0 0}}
+.btn.o{{background:#fff;color:{cor};border:2px solid {cor};line-height:44px}}.card{{background:#fff;border-radius:14px;padding:20px;margin-top:16px}}ol{{padding-left:20px}}.f{{color:#55524C;font-size:13px;margin-top:24px}}</style></head>
+<body><div class='w'><div class='top'>{logo_html}<h1>{_esc(nome)}</h1><p class='k'>{_esc(kind)}{(" · " + _esc(pg["cidade"])) if pg.get("cidade") else ""}</p>{contatos}</div>
+<div class='card'><h2>Sobre</h2>{sobre}</div>
+<div class='card'><h2>Como compartilhar o seu caso com a gente</h2><ol><li>Baixe o app Aposentei! e entre com o seu CPF e um PIN.</li><li>Envie a carta do INSS, o CNIS e os seus documentos.</li>
+<li>Em “Levar ao advogado”, gere o código e escolha o que podemos ver.</li><li>Mande o código para nós{" pelo WhatsApp" if pg.get("whatsapp") else ""}. Você pode cancelar o acesso quando quiser.</li></ol>
+<a class='btn' href='/api/conheca?ref={_esc(pg["slug"])}'>Conhecer o app Aposentei!</a></div>
+<p class='f'>Página do escritório publicada no Aposentei!. As informações são de responsabilidade do escritório.</p></div></body></html>"""
+    return HTMLResponse(html, headers={"Cache-Control": "public, max-age=300"})
+
+
 @api.get("/office/marca")
 async def office_brand_get(ctx=Depends(office_ctx)):
     _, _, ativa = await _marca(ctx["office"])
@@ -16338,7 +16435,8 @@ INDEXES: dict[str, list[IndexModel]] = {
     "cnis_support": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_date"), IndexModel([("status", ASCENDING)], name="status")],
     "guia_support": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_date"), IndexModel([("status", ASCENDING)], name="status")],
     "support_messages": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_date")],
-    "offices": [IndexModel([("office_id", ASCENDING)], name="office_id", unique=True)],
+    "offices": [IndexModel([("office_id", ASCENDING)], name="office_id", unique=True),
+                IndexModel([("pagina.slug", ASCENDING)], name="pagina_slug", unique=True, partialFilterExpression={"pagina.slug": {"$type": "string"}})],
     "office_members": [IndexModel([("office_id", ASCENDING), ("email", ASCENDING)], name="office_email"), IndexModel([("user_id", ASCENDING), ("status", ASCENDING)], name="user_status"),
                        IndexModel([("invite_token", ASCENDING)], name="invite_token", sparse=True)],
     "office_clients": [IndexModel([("office_id", ASCENDING), ("created_at", DESCENDING)], name="office_date"), IndexModel([("client_id", ASCENDING)], name="client_id", unique=True)],
