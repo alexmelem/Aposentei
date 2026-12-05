@@ -5592,7 +5592,7 @@ def _declaration_texts(u: dict, benefit_key: str) -> list:
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
-def _render_docx(title: str, paragraphs: list, faixa: str = "") -> bytes:
+def _render_docx(title: str, paragraphs: list, faixa: str = "", marca: Optional[dict] = None) -> bytes:
     """Documento Word (.docx) editável — usado nas petições, para o advogado completar e ajustar."""
     from io import BytesIO
     from docx import Document as _Docx
@@ -5602,11 +5602,25 @@ def _render_docx(title: str, paragraphs: list, faixa: str = "") -> bytes:
     st = d.styles["Normal"]
     st.font.name = "Times New Roman"
     st.font.size = Pt(12)
+    if marca:  # marca própria do escritório: logo e nome na cor dele, no cabeçalho de todas as páginas
+        from docx.shared import RGBColor, Inches
+        hp = d.sections[0].header.paragraphs[0]
+        if marca.get("logo"):
+            with suppress(Exception):
+                hp.add_run().add_picture(_io_bytes(marca["logo"]), height=Inches(0.45))
+                hp.add_run("  ")
+        hr = hp.add_run(marca["nome"])
+        hr.bold, hr.font.size = True, Pt(12)
+        if marca.get("cor"):
+            hr.font.color.rgb = RGBColor.from_string(marca["cor"].lstrip("#").upper())
     h = d.add_paragraph()
     h.alignment = WD_ALIGN_PARAGRAPH.CENTER
     r = h.add_run(title)
     r.bold = True
     r.font.size = Pt(14)
+    if marca and marca.get("cor"):
+        from docx.shared import RGBColor
+        r.font.color.rgb = RGBColor.from_string(marca["cor"].lstrip("#").upper())
     for p in paragraphs:
         para = d.add_paragraph(p or "")
         para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
@@ -5622,7 +5636,7 @@ def _render_docx(title: str, paragraphs: list, faixa: str = "") -> bytes:
     return buf.getvalue()
 
 
-def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None, faixa: str = "") -> bytes:
+def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None, faixa: str = "", marca: Optional[dict] = None) -> bytes:
     from io import BytesIO
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
@@ -5632,10 +5646,19 @@ def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None, faixa:
     ss = getSampleStyleSheet()
     body = ParagraphStyle("b", parent=ss["Normal"], fontSize=11.5, leading=17, alignment=4)
     from reportlab.platypus import Image as _RLI, Table as _RLT, TableStyle as _RLTS
-    _head = _RLT([[_RLI(_io_bytes(LOGO_PNG), width=30, height=30),
-                   Paragraph("<font size=16><b>Aposent<font color='#1F5FD6'>ei!</font></b></font>", ss["Normal"])]], colWidths=[38, 440])
+    cor = (marca or {}).get("cor") or None
+    logo_img = None
+    if marca and marca.get("logo"):
+        with suppress(Exception):
+            logo_img = _RLI(_io_bytes(marca["logo"]), width=40, height=40, kind="proportional")
+    if marca:  # marca própria do escritório no lugar da marca do app
+        _head = _RLT([[logo_img or "", Paragraph(f"<font size=15 color='{cor or '#1F1F1F'}'><b>{_esc(marca['nome'])}</b></font>", ss["Normal"])]], colWidths=[48, 430])
+    else:
+        _head = _RLT([[_RLI(_io_bytes(LOGO_PNG), width=30, height=30),
+                       Paragraph("<font size=16><b>Aposent<font color='#1F5FD6'>ei!</font></b></font>", ss["Normal"])]], colWidths=[38, 440])
     _head.setStyle(_RLTS([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
-    story = [_head, Spacer(1, 14), Paragraph(f"<b>{_esc(title)}</b>", ParagraphStyle("t", parent=ss["Title"], fontSize=14)), Spacer(1, 14)]
+    tst = ParagraphStyle("t", parent=ss["Title"], fontSize=14, **({"textColor": cor} if cor else {}))
+    story = [_head, Spacer(1, 14), Paragraph(f"<b>{_esc(title)}</b>", tst), Spacer(1, 14)]
     for p in paragraphs:
         story += [Paragraph(_esc(p) if p else "&nbsp;", body), Spacer(1, 8)]
     if sig:
@@ -5654,6 +5677,9 @@ def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None, faixa:
         story += [Spacer(1, 16), t]
     def _foot(cv, _d):
         cv.saveState(); cv.setFont("Helvetica", 7.5); cv.setFillGray(0.35)
+        if marca and cor:  # régua no topo na cor do escritório
+            from reportlab.lib import colors as _rlc
+            cv.setStrokeColor(_rlc.HexColor(cor)); cv.setLineWidth(3); cv.line(56, A4[1] - 40, A4[0] - 56, A4[1] - 40)
         if faixa:  # faixa de modelo: 9 pontos, cor de apoio, régua de um ponto acima; não se desliga
             cv.setStrokeGray(0.6); cv.setLineWidth(1); cv.line(56, 44, A4[0] - 56, 44)
             cv.setFont("Helvetica-Bold" if "NÃO PROTOCOLAR" in faixa else "Helvetica", 9)
@@ -6390,6 +6416,8 @@ async def _reminder_loop():
                 await _estornos_varrer()
             with suppress(Exception):
                 await _prazos_avisar()
+            with suppress(Exception):
+                await _exigencias_avisar()
             await _laudo_reminders_once()
             await _exam_reminders_once()
             await _laudo_sign_poll_once()
@@ -14136,20 +14164,66 @@ def _imagem_valida(data: bytes) -> bool:
         return False
 
 
+def _cores_do_logo(data: bytes, n: int = 4) -> list:
+    """Cores sugeridas a partir do logo: as mais presentes, sem transparente, quase branco, quase preto ou cinza; garante contraste com o branco do PDF."""
+    from PIL import Image
+    import colorsys
+    with Image.open(io.BytesIO(data)) as im:
+        im = im.convert("RGBA")
+        im.thumbnail((120, 120))
+        px = [(r, g, b) for r, g, b, a in im.getdata() if a > 200]
+    cont: dict = {}
+    for r, g, b in px:
+        h, l, sat = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
+        if l > 0.92 or l < 0.08 or sat < 0.18:
+            continue
+        k = (r // 24, g // 24, b // 24)
+        cont[k] = cont.get(k, 0) + 1
+    out = []
+    for k, _ in sorted(cont.items(), key=lambda x: -x[1]):
+        r, g, b = (min(255, c * 24 + 12) for c in k)
+        h, l, sat = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
+
+        def _contraste(rgb):  # WCAG contra o branco do PDF
+            lin = [(c / 255 / 12.92) if c / 255 <= 0.03928 else ((c / 255 + 0.055) / 1.055) ** 2.4 for c in rgb]
+            return 1.05 / (0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2] + 0.05)
+        while _contraste((r, g, b)) < 4.5 and l > 0.05:  # escurece até ler bem sobre o branco
+            l -= 0.03
+            r, g, b = (int(c * 255) for c in colorsys.hls_to_rgb(h, l, sat))
+        cor = f"#{r:02X}{g:02X}{b:02X}"
+        if all(sum(abs(int(cor[i:i + 2], 16) - int(o[i:i + 2], 16)) for i in (1, 3, 5)) > 90 for o in out):
+            out.append(cor)
+        if len(out) >= n:
+            break
+    return out or ["#1F3A68"]
+
+
 @api.get("/office/marca")
 async def office_brand_get(ctx=Depends(office_ctx)):
     _, _, ativa = await _marca(ctx["office"])
-    return {"ativa": ativa, "cor": ctx["office"].get("brand_color"), "tem_logo": bool(ctx["office"].get("brand_logo_path")), "nome": ctx["office"]["name"]}
+    return {"ativa": ativa, "cor": ctx["office"].get("brand_color"), "tem_logo": bool(ctx["office"].get("brand_logo_path")), "nome": ctx["office"]["name"],
+            "cores_sugeridas": ctx["office"].get("brand_cores_sugeridas") or []}
 
 
 class MarcaIn(BaseModel):
     cor: Optional[str] = Field(None, pattern=r"^#[0-9A-Fa-f]{6}$")
+    nome: Optional[str] = Field(None, max_length=120)
 
 
 @api.post("/office/marca")
 async def office_brand_set(body: MarcaIn, ctx=Depends(office_ctx)):
+    """Dono ajusta a cor e corrige o nome do escritório que sai no cabeçalho dos documentos."""
     _office_owner(ctx)
-    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"brand_color": body.cor}})
+    upd = {}
+    if "cor" in body.model_fields_set:
+        upd["brand_color"] = body.cor
+    if body.nome is not None:
+        n = " ".join(body.nome.split())
+        if sum(c.isalpha() for c in n) < 3:
+            raise HTTPException(status_code=422, detail={"codigo": "MA-01", "texto": "O nome do escritório precisa de pelo menos 3 letras."})
+        upd["name"] = n
+    if upd:
+        await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": upd})
     return {"ok": True}
 
 
@@ -14161,8 +14235,11 @@ async def office_brand_logo(file: UploadFile = File(...), ctx=Depends(office_ctx
         raise HTTPException(status_code=400, detail="logo_invalida")
     path = f"{APP_NAME}/office_logos/{ctx['office_id']}/{uuid.uuid4().hex[:8]}"
     await run_in_threadpool(_put_object_sync, path, data, file.content_type or "image/png")
-    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"brand_logo_path": path}})
-    return {"ok": True}
+    cores = []
+    with suppress(Exception):
+        cores = _cores_do_logo(data)
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"brand_logo_path": path, "brand_cores_sugeridas": cores}})
+    return {"ok": True, "cores_sugeridas": cores}
 
 
 @api.post("/office/versions/{version_id}/pdf-link")
@@ -15509,8 +15586,9 @@ async def admin_propostas(admin=Depends(require_admin)):
             if not prop and not d and (tipo == "tese" or r.get("status") == "PUBLICADO"):
                 continue
             out.append({"tipo": tipo, "codigo": r["codigo"], "titulo": r.get("titulo") or f"{r.get('tipo')} {r.get('numero') or ''}".strip(),
-                        "atual": {k: r.get(k) for k in CAMPOS_PROPOSTA[tipo]}, "proposta": (d or {}).get("campos") or prop or {k: "" for k in CAMPOS_PROPOSTA[tipo]},
-                        "estado": (d or {}).get("estado") or ("rascunho" if prop else "sem_rascunho"), "em": _iso_all(d).get("em") if d else None})
+                        "atual": {k: r.get(k) for k in CAMPOS_PROPOSTA[tipo]}, "proposta": (d or {}).get("campos") or ({k: r.get(k) or "" for k in CAMPOS_PROPOSTA[tipo]} if r.get("status") in ("PUBLICADO", "ENUNCIADA") else None) or prop or {k: "" for k in CAMPOS_PROPOSTA[tipo]},
+                        "estado": (d or {}).get("estado") or ("aprovada" if r.get("status") in ("PUBLICADO", "ENUNCIADA") else "rascunho" if prop else "sem_rascunho"),
+                        "em": _iso_all(d).get("em") if d else r.get("data_curadoria") or None})
     return {"itens": out, "atos_citaveis": len(_bc.atos_citaveis(_BASE)), "teses_citaveis": sum(1 for t in _BASE["teses"] if t.get("status") == "ENUNCIADA")}
 
 
@@ -15629,10 +15707,16 @@ async def _peca_arquivo(p: dict, formato: str, quem: str) -> Response:
     await _com_kinds(p)
     """CV-04/CV-05: o nome do arquivo traz a versão e todo download fica registrado com o resumo de integridade."""
     nome = f"{p['peca_id']}-v{p.get('versao') or 1}{'-validado' if p.get('validada') else ''}"
+    marca = None
+    if p.get("office_id"):  # peça do escritório: sai com a marca própria quando a taxa está ativa
+        off = await db.offices.find_one({"office_id": p["office_id"]}, {"_id": 0})
+        if off:
+            logo, cor, ativa = await _marca(off)
+            marca = {"nome": off.get("name") or "", "logo": logo, "cor": cor} if ativa else None
     if formato == "docx":
-        data, mime, disp = _render_docx(p["titulo"], _pc.paragrafos(p, bool(p.get("office_id"))), _pc.faixa(p)), DOCX_MIME, f'attachment; filename="{nome}.docx"'
+        data, mime, disp = _render_docx(p["titulo"], _pc.paragrafos(p, bool(p.get("office_id"))), _pc.faixa(p), marca), DOCX_MIME, f'attachment; filename="{nome}.docx"'
     else:
-        data, mime, disp = _render_pdf(p["titulo"], _pc.paragrafos(p, bool(p.get("office_id"))), faixa=_pc.faixa(p)), "application/pdf", f'inline; filename="{nome}.pdf"'
+        data, mime, disp = _render_pdf(p["titulo"], _pc.paragrafos(p, bool(p.get("office_id"))), faixa=_pc.faixa(p), marca=marca), "application/pdf", f'inline; filename="{nome}.pdf"'
     await db.peca_downloads.insert_one({"peca_id": p["peca_id"], "versao": p.get("versao"), "formato": formato, "por": quem, "em": now_utc(),
                                         "sha256": _hashlib.sha256(data).hexdigest(), "validada": bool(p.get("validada"))})
     return Response(content=data, media_type=mime, headers={"Content-Disposition": disp})
@@ -15771,6 +15855,8 @@ async def _exigencia(p: dict, texto: str, file: Optional[UploadFile], nome: str,
         raise HTTPException(status_code=422, detail={"codigo": "EX-04", "texto": "Não encontrei pedidos do INSS nesse conteúdo. Envie a carta da exigência ou escreva o que foi pedido."})
     kinds = None if p.get("office_id") else await db.documents.distinct("kind", {"user_id": p["user_id"], "deleted_at": None})
     ex = {"id": f"ex_{uuid.uuid4().hex[:8]}", "em": now_utc(), "origem": "arquivo" if file else "texto", **_exi.montar(d, kinds, nome, profissional, escritorio)}
+    ex["prazo_ate"] = (datetime.now(TZ).date() + timedelta(days=ex["prazo_dias"])).isoformat()  # contado a partir de hoje (ciência informada agora)
+    ex["avisos"], ex["cumprida_em"] = [], None
     await db.pecas.update_one({"peca_id": p["peca_id"]}, {"$push": {"exigencias": ex}})
     if not p.get("office_id"):
         await _notify(p["user_id"], "Resposta à exigência pronta", f"Prazo: {ex['prazo_dias']} dias. Abra o recurso para copiar a resposta e ver o que anexar.", "prazo")
@@ -15788,6 +15874,34 @@ async def peca_exigencia(peca_id: str, texto: str = Form(""), file: Optional[Upl
     if not p.get("validada"):
         raise HTTPException(status_code=409, detail={"codigo": "EX-06", "texto": "Emita e protocole o recurso antes de responder a uma exigência."})
     return await _exigencia(p, texto, file, user.get("name") or "", False)
+
+
+EXIG_AVISOS = (10, 5, 2, 1, 0)
+
+
+async def _exigencias_avisar():
+    """Avisa o titular quando faltam 10, 5, 2, 1 e 0 dias para cumprir a exigência (uma vez cada); exigência cumprida não avisa."""
+    hoje = datetime.now(TZ).date()
+    async for p in db.pecas.find({"office_id": None, "exigencias.cumprida_em": None}, {"_id": 0, "peca_id": 1, "user_id": 1, "exigencias": 1}):
+        for ex in p.get("exigencias") or []:
+            if ex.get("cumprida_em") or not ex.get("prazo_ate"):
+                continue
+            resta = (date.fromisoformat(ex["prazo_ate"]) - hoje).days
+            if resta in EXIG_AVISOS and resta not in (ex.get("avisos") or []):
+                r = await db.pecas.update_one({"peca_id": p["peca_id"], "exigencias": {"$elemMatch": {"id": ex["id"], "avisos": {"$ne": resta}}}},
+                                              {"$push": {"exigencias.$.avisos": resta}})
+                if r.modified_count:
+                    quando = "vence hoje" if resta == 0 else f"vence em {resta} dia{'s' if resta > 1 else ''} ({date.fromisoformat(ex['prazo_ate']).strftime('%d/%m/%Y')})"
+                    await _notify(p["user_id"], "Prazo da exigência do INSS", f"O prazo para cumprir a exigência do seu recurso {quando}. Abra o recurso, copie a resposta e anexe os documentos no Meu INSS.", "prazo")
+
+
+@api.post("/pecas/{peca_id}/exigencia/{ex_id}/cumprida")
+async def peca_exigencia_cumprida(peca_id: str, ex_id: str, user=Depends(get_user)):
+    """O titular avisa que já respondeu no Meu INSS: os lembretes param."""
+    r = await db.pecas.update_one({"peca_id": peca_id, "user_id": user["user_id"], "office_id": None, "exigencias.id": ex_id}, {"$set": {"exigencias.$.cumprida_em": now_utc()}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
 
 
 @api.post("/office/pecas/{peca_id}/exigencia")

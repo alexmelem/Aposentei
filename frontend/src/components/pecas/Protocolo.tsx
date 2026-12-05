@@ -3,7 +3,7 @@ import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, TextInput, Vie
 import * as Clipboard from "expo-clipboard";
 import * as DocumentPicker from "expo-document-picker";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { API_URL, getToken } from "@/src/utils/api";
+import { API_URL, api, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 
 /** Depois de emitido: como protocolar e, se o INSS fizer exigência, a resposta pronta. Texto e passos mudam conforme o perfil. */
@@ -36,12 +36,25 @@ export function Protocolo({ p, profissional, onNova, testID }: { p: any; profiss
   );
 }
 
+function prazoTxt(x: any): string {
+  if (x.cumprida_em) return "Exigência respondida. Os lembretes de prazo foram desligados.";
+  if (!x.prazo_ate) return `Prazo para cumprir: ${x.prazo_dias} dias da ciência da exigência.`;
+  const [a, m, d] = x.prazo_ate.split("-").map(Number);
+  const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+  const resta = Math.round((new Date(a, m - 1, d).getTime() - hoje.getTime()) / 86400000);
+  const data = `${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}/${a}`;
+  if (resta < 0) return `O prazo terminou em ${data}. Fale com o suporte para ver o que ainda dá para fazer.`;
+  if (resta === 0) return `O prazo para cumprir vence hoje (${data}).`;
+  return `Faltam ${resta} dia${resta > 1 ? "s" : ""} para cumprir (até ${data}). Vamos te avisar quando faltarem 10, 5, 2 e 1 dia.`;
+}
+
 function Exigencia({ p, profissional, onNova, testID }: { p: any; profissional: boolean; onNova: () => void; testID: string }) {
   const [aberto, setAberto] = useState(false);
   const [texto, setTexto] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [copiado, setCopiado] = useState(false);
+  const [ok, setOk] = useState("");
   const lista: any[] = p.exigencias || [];
   const ult = lista[lista.length - 1];
   const enviar = async (comArquivo: boolean) => {
@@ -62,14 +75,26 @@ function Exigencia({ p, profissional, onNova, testID }: { p: any; profissional: 
       setAberto(false); setTexto(""); onNova();
     } catch (e: any) { setErr(String(e?.message || "Falha no envio.")); } finally { setBusy(false); }
   };
+  const marcar = async (id: string) => {
+    setErr("");
+    try { await api(`/pecas/${p.peca_id}/exigencia/${id}/cumprida`, { method: "POST" }); setOk("Registrado: os lembretes desta exigência foram desligados."); onNova(); }
+    catch { setErr("Não foi possível registrar agora. Tente de novo."); }
+  };
   const copiar = async () => { await Clipboard.setStringAsync(ult.resposta); setCopiado(true); setTimeout(() => setCopiado(false), 2000); };
   return (
     <View style={s.box} testID={testID}>
       <Text style={s.t}>{profissional ? "O INSS fez exigência neste recurso?" : "O INSS fez uma exigência?"}</Text>
+      {lista.slice(0, -1).filter((x) => !x.cumprida_em).map((x) => (
+        <View key={x.id} style={s.antiga} testID={`${testID}-antiga-${x.id}`}>
+          <Text style={s.small}>Exigência anterior: {x.resumo}</Text>
+          <Text style={[s.small, { color: colors.warning, fontWeight: "700" }]}>{prazoTxt(x)}</Text>
+          {profissional ? null : <Pressable testID={`${testID}-cumprida-${x.id}`} onPress={() => marcar(x.id)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Já respondi esta</Text></Pressable>}
+        </View>
+      ))}
       {ult ? (
         <View style={{ gap: spacing.xs }} testID={`${testID}-resultado`}>
           <Text style={s.small}>{ult.resumo}</Text>
-          <Text style={[s.small, { color: colors.warning, fontWeight: "700" }]} testID={`${testID}-prazo`}>Prazo para cumprir: {ult.prazo_dias} dias da ciência da exigência.</Text>
+          <Text style={[s.small, { color: ult.cumprida_em ? colors.success : colors.warning, fontWeight: "700" }]} testID={`${testID}-prazo`}>{prazoTxt(ult)}</Text>
           <Text style={s.sec}>O que anexar</Text>
           {ult.itens.map((x: any, i: number) => (
             <Text key={i} style={s.small}>• {x.documento || x.pedido}{x.ja_enviado ? " (você já enviou; mande de novo)" : ""}{x.como_cumprir ? `: ${x.como_cumprir}` : ""}</Text>
@@ -79,8 +104,15 @@ function Exigencia({ p, profissional, onNova, testID }: { p: any; profissional: 
           <Pressable testID={`${testID}-copiar`} onPress={copiar} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>{copiado ? "Copiado" : "Copiar resposta"}</Text></Pressable>
           <Text style={s.sec}>Como responder</Text>
           {ult.passos.map((x: string, i: number) => <Text key={i} style={s.small}>{i + 1}. {x}</Text>)}
+          {!profissional && !ult.cumprida_em ? (
+            <Pressable testID={`${testID}-cumprida`} onPress={() => marcar(ult.id)} style={s.btnO} accessibilityRole="button">
+              <Text style={s.btnOT}>Já respondi no Meu INSS</Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : <Text style={s.small}>Envie a carta ou o print da exigência e eu monto a resposta e a lista do que anexar. Já está incluído no recurso.</Text>}
+      {ok ? <Text style={[s.small, { color: colors.success }]} testID={`${testID}-ok`}>{ok}</Text> : null}
+      {!aberto && err ? <Text style={[s.small, { color: colors.error }]} testID={`${testID}-erro-marcar`}>{err}</Text> : null}
       {aberto ? (
         <View style={{ gap: spacing.sm }}>
           <TextInput testID={`${testID}-input`} value={texto} onChangeText={setTexto} multiline placeholder="Se preferir, escreva o que o INSS pediu (ou uma observação para a carta)" placeholderTextColor={colors.muted} style={s.input} />
@@ -100,6 +132,7 @@ function Exigencia({ p, profissional, onNova, testID }: { p: any; profissional: 
 }
 
 const s = StyleSheet.create({
+  antiga: { gap: spacing.xs, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, padding: spacing.sm },
   passos: { gap: spacing.xs, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border },
   box: { gap: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, marginTop: spacing.sm, backgroundColor: colors.surface },
   t: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },

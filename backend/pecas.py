@@ -225,7 +225,10 @@ CODIGO_INTERNO = re.compile(r"\s*\(?\b(?:PR|CF|BE|PAR|PA|PJ|PG|RV|CA|AL|AT|F|D)-
 
 def limpar(t: str) -> str:
     """Remove código interno (tese, ponto, documento, verificação) de texto que o cliente vê."""
-    t = re.sub(r"\s{2,}", " ", re.sub(r"\(\s*\)", "", CODIGO_INTERNO.sub("", t or ""))).strip()
+    t = re.sub(r"\s*\(v\d+\)|\bv\d+\b(?=[\s,.;:)])", "", CODIGO_INTERNO.sub("", t or ""))  # versão interna não vai ao cliente
+    t = re.sub(r"\b[Aa] base (curada )?registra\b", "A norma prevê", t)
+    t = re.sub(r"\bo nível de verificação", "a conferência", t).replace("nível de verificação", "conferência")
+    t = re.sub(r"\s+([.,;:])", r"\1", re.sub(r"\s{2,}", " ", re.sub(r"\(\s*\)", "", t))).strip()
     return t if "[" in t else t.replace("]", "")  # colchete solto que sobra do código removido
 
 

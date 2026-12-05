@@ -177,8 +177,9 @@ class TestCuradoria:
         for x in d["itens"]:
             est[(x["tipo"], x["estado"])] = est.get((x["tipo"], x["estado"]), 0) + 1
         print(len(d["itens"]), est, d["atos_citaveis"], d["teses_citaveis"])
-        assert len(d["itens"]) == 54
-        assert est.get(("tese", "rascunho")) == 39
+        assert len(d["itens"]) == 54  # iter138: curadoria real aprovada
+        assert est.get(("tese", "aprovada")) == 39 and est.get(("ato", "aprovada")) == 11 and est.get(("ato", "sem_rascunho")) == 4
+        assert d["atos_citaveis"] == 12 and d["teses_citaveis"] == 39
 
     def test_nao_admin_403(self, cli):
         assert requests.get(f"{BASE}/admin/base-curada/propostas", headers=cli, timeout=30).status_code == 403
@@ -194,6 +195,7 @@ class TestCuradoria:
         r = requests.post(f"{BASE}/admin/base-curada/propostas/ato/AT-01", json={"acao": "aprovar", "campos": {"numero": "8.213"}}, headers=adm, timeout=30)
         assert r.status_code == 422 and r.json()["detail"]["codigo"] == "CU-01", r.text
 
+    @pytest.mark.skip(reason="iter138: curadoria agora é real; não gravar em db.base_aprovacoes (aprovar/recusar mudaria a base em produção)")
     def test_aprovar_ato(self, adm):
         lst = requests.get(f"{BASE}/admin/base-curada/propostas", headers=adm, timeout=30).json()
         prop = next(x for x in lst["itens"] if x["tipo"] == "ato" and x["codigo"] == "AT-01")["proposta"]
@@ -207,10 +209,11 @@ class TestCuradoria:
 
     def test_tese_ato_inexistente_cu03(self, adm):
         lst = requests.get(f"{BASE}/admin/base-curada/propostas", headers=adm, timeout=30).json()
-        t = next(x for x in lst["itens"] if x["tipo"] == "tese" and x["estado"] == "rascunho")
+        t = next(x for x in lst["itens"] if x["tipo"] == "tese")  # iter138: todas aprovadas; CU-03 recusa antes de gravar
         r = requests.post(f"{BASE}/admin/base-curada/propostas/tese/{t['codigo']}", json={"acao": "aprovar", "campos": {**t["proposta"], "ato_fundamento": "AT-999"}}, headers=adm, timeout=30)
         assert r.status_code == 422 and r.json()["detail"]["codigo"] == "CU-03", r.text
 
+    @pytest.mark.skip(reason="iter138: curadoria agora é real; não gravar em db.base_aprovacoes (aprovar/recusar mudaria a base em produção)")
     def test_recusar_tese(self, adm):
         lst = requests.get(f"{BASE}/admin/base-curada/propostas", headers=adm, timeout=30).json()
         t = [x for x in lst["itens"] if x["tipo"] == "tese" and x["estado"] == "rascunho"][-1]
@@ -219,6 +222,7 @@ class TestCuradoria:
         assert r.status_code == 200, r.text
         assert next(x for x in r.json()["itens"] if x["codigo"] == t["codigo"])["estado"] == "recusada"
 
+    @pytest.mark.skip(reason="iter138: curadoria agora é real; não gravar em db.base_aprovacoes (aprovar/recusar mudaria a base em produção)")
     def test_recusar_depois_de_aprovar_reverte(self, adm):
         """Ato aprovado e depois recusado deveria deixar de ser citável (sem reiniciar o backend)."""
         r = requests.post(f"{BASE}/admin/base-curada/propostas/ato/AT-01", json={"acao": "recusar", "campos": {}}, headers=adm, timeout=60)

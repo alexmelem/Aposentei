@@ -106,7 +106,10 @@ def teses_da_familia(base: dict, tipo: str) -> tuple:
     atos = {a["codigo"]: a for a in base["atos"]}
     cod = FAMILIA[tipo][1]
     alvo = [t for t in base["teses"] if t.get("codigo") == cod]
-    ok = [dict(t, ato=atos[t["ato_fundamento"]]) for t in alvo if tese_enunciada(t, atos)]
+    # além da tese da peça, as teses de impugnação (F-) e as de conferência/revisão (CF-, RV-) fundamentam o recurso e a peça judicial
+    pref = ("F-", "CF-", "RV-") if cod in ("PAR-01", "PAR-02") else ()
+    ligadas = [t for t in base["teses"] if pref and str(t.get("codigo") or "").startswith(pref)]
+    ok = [dict(t, ato=atos[t["ato_fundamento"]]) for t in alvo + ligadas if tese_enunciada(t, atos)]
     return ok, [t["codigo"] for t in alvo if not tese_enunciada(t, atos)] or ([] if alvo else [cod])
 
 
@@ -138,7 +141,8 @@ def varrer(texto: str, citaveis: list) -> list:
 def bloco_teses(teses: list) -> str:
     if not teses:
         return ""
-    return "TESES DA BASE (use somente estas, pelo código; cite o dispositivo literal entre aspas):\n" + "\n".join(
+    return ("TESES DA BASE (use somente estas, pelo código; cite o ato pelo tipo, número e data, ex.: Lei nº 8.213, de 24/07/1991). "
+            "No texto ao titular nunca escreva versão (v1), 'a base registra', 'nível de verificação' nem códigos internos:\n") + "\n".join(
         f"{t['codigo']} v{t.get('versao') or '1'}: {t['enunciado']} | requisitos: {t['requisitos']} | não afirma: {t.get('nao_afirma') or '-'} | "
         f"ato: {t['ato'].get('tipo')} {t['ato'].get('numero')} de {t['ato'].get('data')} (v{t['ato'].get('versao') or '1'})" for t in teses)
 

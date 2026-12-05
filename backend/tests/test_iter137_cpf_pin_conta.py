@@ -171,6 +171,7 @@ class TestClienteExistente:
 
 # --- Reteste iter136: curadoria
 class TestCuradoria:
+    @pytest.mark.skip(reason="iter138: curadoria agora é real; não gravar em db.base_aprovacoes (aprovar/recusar mudaria a base em produção)")
     def test_aprovar_e_recusar_volta_na_hora(self):
         adm = _login("equipe@inssfacil.com", "EquipeINSS2026")
         lst = requests.get(f"{BASE}/admin/base-curada/propostas", headers=adm, timeout=30).json()

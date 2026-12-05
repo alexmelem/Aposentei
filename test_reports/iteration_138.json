@@ -1,0 +1,51 @@
+{
+  "summary": "Iter138 tested both backend and frontend: the office brand on recurso PDF/Word files, logo colour suggestions, the real curadoria and exigência deadline reminders. New suite test_iter138_marca_curadoria_exigencia.py: 16 of 17 passed with real AI. The one failure: a newly generated recurso guiado still cites only the Portaria 125 (AT-13, through PAR-01), never Lei 8.213/1991 or IN 128/2022. UI at 390x844: the BrandCard flow (logo upload, suggested swatches, tap to save, ✓, preview in the chosen colour) and the client exigência flow ('Faltam 5 dias... (até 10/12/2026)', then 'Já respondi no Meu INSS', then 'Exigência respondida...') both work. Updated the old tests to the new curadoria numbers (atos_citaveis=12, teses=39). Tests that approved or refused items in db.base_aprovacoes are now skipped, because the curadoria is real. Deprecated packages detected: none in the files reviewed.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/pecas (recurso guiado) -> base_curada.teses_da_familia", "issue": "The fundamentação of the recurso does not use the newly approved acts. teses_da_familia() returns only the family's peça thesis (PAR-01), and PAR-01's ato_fundamento is AT-13 (Portaria 125). The CF-01..CF-06 conferência theses mapped to recurso-negativa in 08_servico_tese are never added, even though the docstring says 'e as de conferência ligadas a ela'. A recurso generated today (teses_usadas=['PAR-01 v1']) has no Lei 8.213/1991 and no IN 128/2022. The 11 newly approved acts and 38 theses therefore never reach the client's recurso.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "_cores_do_logo (POST /api/office/marca/logo)", "issue": "Suggested colours can be unreadable on white, even though the docstring promises contrast. The function only darkens a colour when its HLS lightness is above 0.55, so saturated light colours are not darkened. Measured contrast on white: logo #FFCC00 -> #FCCC0C (1.52:1); #00B4DC -> #0CB4E4 (2.42:1); #78C83C -> #84CC3C (1.97:1); #E68C14 -> #E4840C (2.76:1, seen in the UI). The office name and title in the PDF/Word then come out barely readable. Fix: measure WCAG relative luminance and darken until contrast is at least 4.5:1 (or 3:1 for the bold header)."},
+      {"endpoint": "_exigencias_avisar", "issue": "Reminders are in-app only: _notify just inserts into db.notifications, with no e-mail, WhatsApp or push. A client who does not open the app is never warned that the exigência deadline is close. Also, a reminder day that falls while the loop is down is skipped for good (the code checks for an exact day count)."},
+      {"endpoint": "POST /api/pecas (recurso guiado) text", "issue": "The client's text contains internal jargon: 'A base registra: ...', 'A base liga essa tese à Portaria 125 de 2026-01-26 (v1). O nível de verificação do ato não veio no caso.', 'A base que usei não informa o prazo em dias'. No internal codes (AT-/CF-/PAR-) appear, but this reads like system output inside a recurso sent to the INSS."},
+      {"endpoint": "POST /api/pecas (ingress)", "issue": "Seen once during setup: the ingress returned a 502 HTML page while the backend went on and created the peça (pc_7078bcbe12, about 80 s of generation). The client sees an error even though the peça exists. Not specific to this iteration."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Exigencia (Protocolo.tsx)", "issue": "Only the latest exigência (ult) is shown with the 'Já respondi no Meu INSS' button. Older exigências that are not marked cumprida keep getting reminders from the backend, and the client cannot stop them.", "testID": "servico-peca-exig-cumprida", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Escritório > Conta > BrandCard", "issues": ["After the logo upload the message says 'Escolha uma das cores sugeridas abaixo', but the swatches are above the message (brand-msg is at the bottom of the card).", "Neither the suggested swatches nor the manual colour input warn about low contrast (e.g. orange #E4840C, 2.76:1)."]},
+      {"screen": "Seu serviço > exigência", "issues": ["'Já respondi no Meu INSS' sits far below the deadline text (y≈1922 at 390x844), after the whole list of documents to attach, so the client has to scroll a lot to reach it.", "Tapping it stops the reminders at once, with no confirmation and no undo; errors are swallowed (.catch(() => {}))."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter138_marca_curadoria_exigencia.py", "/app/test_reports/pytest/pytest_iter138.xml"],
+  "action_items": [
+    "HIGH: in base_curada.teses_da_familia, also return the conferência theses (CF-01..06 for PAR-01, from 08_servico_tese) that are ENUNCIADA and whose act is published, so the recurso fundamentação cites Lei 8.213/1991 and IN 128/2022. Then re-run test_iter138::TestCuradoria::test_recurso_cita_lei_8213_ou_in_128.",
+    "Change _cores_do_logo to use WCAG contrast (at least 4.5:1 on white) instead of HLS lightness > 0.55. Optionally warn in the BrandCard when a manually typed colour has low contrast.",
+    "Let the client mark every pending exigência as cumprida, not only the latest one (or have the backend send reminders only for the latest).",
+    "Consider sending the exigência deadline reminder by e-mail as well (send_email, as the meeting reminders already do).",
+    "Change the BrandCard copy 'abaixo' to 'acima' (or move the message), and remove the 'A base registra/liga/usei' wording from the client's text."
+  ],
+  "critical_code_review_comments": [
+    "server.py has 16,870 lines, far above the 700-line guideline. The new marca, exigência and curadoria code should go into separate modules.",
+    "_render_pdf: an office PDF without a faixa still prints the Aposentei! footer 'Estimativas matemáticas geradas por software (Aposentei!)'. Recurso pieces have a faixa, so this did not show up here.",
+    "office_brand_logo: every upload writes a new object path and never deletes the old logo from storage.",
+    "Test pitfall: a peça with validada=True (bool) makes _pc.paragrafos crash with a 500 (v['em_txt']). Real data always stores a dict. Test fixtures must plant validada as a dict."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter138_marca_curadoria_exigencia.py (new)",
+    "/app/backend/tests/test_iter127_base_curada_pecas.py (expects 16/39/39/12)",
+    "/app/backend/tests/test_iter136_exigencia_curadoria_marca.py (test_lista uses the new numbers; approve/refuse tests skipped; CU-03 test uses any tese)",
+    "/app/backend/tests/test_iter137_cpf_pin_conta.py (approve/refuse AT-01 test skipped)"
+  ],
+  "success_rate": {"backend": "94% (16/17 in iter138; iter127/130/135/136/137 curadoria regressions pass)", "frontend": "100% (BrandCard and exigência flows)"},
+  "seed_data_creation": "Created TEST_ consumer and office through ui_setup_iter134.py setup. Planted marca_propria in db.subscriptions for the TEST_ office only, then removed it. Everything was removed with ui_setup_iter134.py cleanup, plus peca_downloads by the created user ids. db.base_aprovacoes was never written (0 docs before and after) and the Base_Curada spreadsheet was not changed. The uploaded TEST_ logos stay in object storage.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run: cd /app/backend/tests && python ui_setup_iter134.py setup. It may hit an ingress 502 on POST /pecas while the peça is still created: find the peça in db.pecas by uid and write peca_id into /tmp/it133_ui.json. Then run pytest -n 0 test_iter138_marca_curadoria_exigencia.py, and clean up with ui_setup_iter134.py cleanup. _exigencias_avisar is run in a subprocess ('import server; asyncio.run(server._exigencias_avisar())' with cwd /app/backend). For the UI, set localStorage inss_facil_token=JSON.stringify(token), go to /escritorio, tap office-tab-Conta; the brand-logo file chooser works with page.expect_file_chooser. For the client exigência, go to /servico/recurso-negativa; the testIDs are servico-peca-exig-prazo and servico-peca-exig-cumprida. Do not POST to /admin/base-curada/propostas with acao aprovar or recusar: it writes to the real curadoria.",
+  "rca_of_issue": "Recurso without Lei 8.213/IN 128: pecas generation calls base_curada.teses_da_familia(base, 'recurso_guiado'), which filters base['teses'] to the single code FAMILIA['recurso_guiado'][1] == 'PAR-01'. bloco_teses() therefore receives only PAR-01, whose act is AT-13 (Portaria 125), and the AI can only quote that act. The CF teses are mapped to recurso-negativa in 08_servico_tese ('CF-01 a CF-06 e PAR-01'), but they are fed only as 'sementes' (to suggest a path, never to support an argument). The newly approved acts are citable (G6 allows them) but are never handed to the AI as a basis to argue from."
+}

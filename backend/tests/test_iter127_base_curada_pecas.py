@@ -206,7 +206,7 @@ class TestPecas:
         r = requests.get(f"{BASE}/admin/base-curada", headers=admin_h, timeout=30)
         assert r.status_code == 200, r.text
         d = r.json()
-        assert (d["atos"], d["teses"], d["teses_enunciadas"], d["atos_publicados"], d["modo"]) == (16, 39, 0, 1, "construcao"), d
+        assert (d["atos"], d["teses"], d["teses_enunciadas"], d["atos_publicados"], d["modo"]) == (16, 39, 39, 12, "construcao"), d  # iter138: curadoria real aprovada (12 atos citáveis, 39 teses ENUNCIADA)
         assert any(x["tese"] == "PAR-01" and x["servico"] == "recurso-negativa" for x in d["lacunas"])
         assert requests.get(f"{BASE}/admin/base-curada", headers=consu["h"], timeout=30).status_code in (401, 403)
 

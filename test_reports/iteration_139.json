@@ -1,0 +1,38 @@
+{
+  "summary": "Iter139: backend + UI tested at 390x844 with real AI. New suite test_iter139_nome_marca_cores.py: 17 of 18 passed. The iter138 suite now passes 17 of 17. (1) The HIGH item from iter138 is FIXED. teses_da_familia(base,'recurso_guiado') returns 30 theses (PAR-01, CF-01..12, RV-01..13, F-37..40). A recurso guiado generated now cites the Lei nº 8.213 as well as the Portaria nº 125. The body and the client PDF have no AT-/CF-/RV-/F-3x/PAR- codes, no '(v1)', no 'a base registra' and no 'nível de verificação'. (2) Suggested colours from yellow, cyan, green and orange logos all have WCAG contrast of at least 4.5 on white: #7C7001 is 5.03, #067E7E is 4.89, #238823 is 4.55 and #AA6602 is 4.55. (3) Office name: the owner's POST {nome} changes the name and collapses extra spaces. The new name shows in GET /office/marca and in the PDF and DOCX header of the office peça. Sending only {cor} keeps the name, and sending only {nome} keeps the colour. 'ab' and '   ' return 422 MA-01, more than 120 characters returns 422, and a non-owner member (advogado) gets 403. One failure: ' a b ' is accepted (200) and the name becomes 'a b', which has only 2 letters, because the check counts characters including the space. UI BrandCard: brand-nome is filled with the current name, 'ab' shows the local error, and brand-nome-save saves and shows 'Nome do escritório corrigido.'. brand-preview shows the new name in the chosen colour rgb(31,90,139), and the name is still there after a reload. (4) Exigências: with 2 open, the earlier one shows the 'Já respondi esta' card (servico-peca-exig-cumprida-<id>, 190x48). A mocked 500 shows 'Não foi possível registrar agora. Tente de novo.' (servico-peca-exig-erro-marcar). A real tap marks it cumprida and removes the card. _exigencias_avisar then sends only 1 reminder, for the newer exigência. (5) Regression: CPF+PIN works through the API and in the UI (lands on Home, 'Olá, Maria'). The client peça PDF/DOCX has no office mark. Deprecated packages detected: none in the files reviewed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/marca", "issue": "The MA-01 check uses len(n) < 3 on the text after collapsing spaces, so it counts spaces and digits. ' a b ' becomes 'a b' (2 letters) and is accepted with 200. '123' or '-- ' would also be accepted. The spec says 'menos de 3 letras'. Fix: count letters, e.g. sum(c.isalpha() for c in n) < 3. Reference: server.py office_brand_set (~line 14222)."},
+      {"endpoint": "POST /api/office/marca", "issue": "The name can be changed even when marca_propria is not active. The UI only shows the field when it is active. Decide whether that is intended."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "BrandCard", "issue": "brand-nome-save is disabled (aria-disabled) while the name has not changed, but it looks exactly like the enabled button. Add opacity or a muted style when disabled.", "testID": "brand-nome-save", "priority": "LOW"},
+      {"component": "BrandCard", "issue": "salvarNome ignores the server's MA-01 text and always shows 'Não foi possível salvar o nome.'. The local check nome.trim().length < 3 also counts inner spaces, the same gap as the backend.", "testID": "brand-msg", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Seu serviço > Exigência", "issues": ["After 'Já respondi esta' the earlier exigência card disappears without a confirmation such as 'Exigência anterior marcada como respondida'. Consider a short message so the user knows it worked."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter139_nome_marca_cores.py", "/app/backend/tests/test_iter138_marca_curadoria_exigencia.py", "/app/test_reports/pytest/iter139.xml"],
+  "action_items": [
+    "Make the MA-01 check in office_brand_set count letters (e.g. sum(c.isalpha() for c in n) < 3) and mirror it in BrandCard.salvarNome. Then re-run test_iter139::TestNome::test_nome_curto_422[ a b ].",
+    "BrandCard: show a disabled style on brand-nome-save, and show detail.texto from the 422 response in brand-msg.",
+    "Optional: show a confirmation after marking an earlier exigência as respondida."
+  ],
+  "critical_code_review_comments": [
+    "In office_brand_set, sending cor:null explicitly clears brand_color because it uses model_fields_set. That is fine, but it is not documented.",
+    "The iter138 test teardown restores marca_propria but not brand_color/logo on the TEST_ office. This is harmless because ui_setup cleanup deletes the office."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter139_nome_marca_cores.py (new)"],
+  "success_rate": {"backend": "97% (34/35 across iter139+iter138 suites)", "frontend": "100% of flows tested (BrandCard nome, exigência anterior + erro, PIN login)"},
+  "seed_data_creation": "TEST_ consumer + TEST_ office via ui_setup_iter134.py, 2 exigências on the TEST_ peça, 1 TEST_ advogado member. All removed (ui_setup_iter134.py cleanup plus the fixture teardown). The TEST_ office name, colour, logo and subscription were restored before cleanup. No real office touched. db.base_aprovacoes and the Base_Curada spreadsheet were not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend/tests && python ui_setup_iter134.py setup, then pytest -n 0 test_iter139_nome_marca_cores.py test_iter138_marca_curadoria_exigencia.py, then ui_setup_iter134.py cleanup. Both suites need -n 0, and test_iter139 restores the office name, colour and subscription itself. For the BrandCard UI: plant subscriptions.marca_propria=True for the TEST_ office, log the owner in, set localStorage inss_facil_token=JSON.stringify(token), go to /escritorio and tap office-tab-Conta. For 2 exigências: POST /pecas/{id}/exigencia twice with text (about 3 s each), then open /servico/recurso-negativa. The testIDs are servico-peca-exig-antiga-<id> and servico-peca-exig-cumprida-<id>.",
+  "rca_of_issue": "MA-01 accepts ' a b ' because the validation measures len(' '.join(nome.split())), which includes the joining space, instead of counting letters."
+}
