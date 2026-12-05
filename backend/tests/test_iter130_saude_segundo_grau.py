@@ -13,7 +13,7 @@ import requests
 from test_iter123_servicos_perfis import BASE, DB
 
 AL14 = {"PR-04", "PR-05", "PR-06", "PR-07", "PR-08", "PR-10", "PR-11", "PR-13", "PR-14"}
-FORA = {"BE-09", "BE-10", "BE-23", "BE-24"}
+FORA = {"BE-23", "BE-24"}  # BE-09/BE-10 (LC 142/2013) aprovadas pela curadoria
 CRIADOS = {"users": [], "docs": [], "pedidos": [], "pecas": [], "arquivos_inicio": None}
 EST = {}
 
@@ -76,11 +76,11 @@ class TestSaude:
         EST["saude"] = d
         assert set(d["resumo"]) >= {"bloqueantes", "alertas", "confere"}
         c = d["contagem"]
-        assert c["indice"] == 150 and c["fichas_aprovadas"] == 2, c
+        assert c["indice"] == 150 and c["fichas_aprovadas"] == 148, c
         assert set(c["fora_de_uso"]) == FORA, c
         al = next(v for v in d["verificacoes"] if v["codigo"] == "AL-14")
         assert {a["registro"] for a in al["achados"]} == AL14, al
-        assert len(d["pendencias"]["fichas"]) == 144, len(d["pendencias"]["fichas"])
+        assert len(d["pendencias"]["fichas"]) == 0, len(d["pendencias"]["fichas"])  # curadoria aprovou as 148 fichas
         assert set(d["pendencias"]) == {"atos", "teses", "fichas", "pontos"}
         assert d["divergencias"] and all(x["estado"] == "aberta" for x in d["divergencias"])
         assert d["trava"] == "BASE-TRAVADA-2026-12-04"
@@ -191,8 +191,9 @@ class TestSegundoGrau:
         p = r.json()
         EST["peca"] = p
         json.dump(p, open("/tmp/it130_peca.json", "w"), ensure_ascii=False, indent=1)
-        assert p["grau"] == "segundo_grau" and p["carimbo"]["grau"] == "segundo_grau"
-        assert p["carimbo"]["trava"] == "BASE-TRAVADA-2026-12-04" and p["carimbo"]["termo"] == "TC-2026-01"
+        assert p["grau"] == "segundo_grau"  # carimbo interno não vai ao cliente
+        cb = DB.pecas.find_one({"peca_id": p["peca_id"]})["carimbo"]
+        assert cb["grau"] == "segundo_grau" and cb["trava"] == "BASE-TRAVADA-2026-12-04" and cb["termo"] == "TC-2026-01"
         assert DB.pecas.count_documents({"user_id": cli["uid"], "grau": {"$ne": "segundo_grau"}}) == 1  # 1º grau intacta, separada
 
     def test_segundo_unica_por_grau(self, cli):
@@ -208,7 +209,7 @@ class TestSegundoGrau:
                 assert x.get("documento") and x.get("pergunta"), x
 
     def test_candidatas(self):
-        c = EST["peca"]["candidatas"]
+        c = DB.pecas.find_one({"peca_id": EST["peca"]["peca_id"]})["candidatas"]  # interno
         assert not ({x["codigo"] for x in c} & FORA), c
         for x in c:
             assert x.get("ficha") and x.get("resposta"), x
@@ -225,6 +226,7 @@ class TestSegundoGrau:
         from pypdf import PdfReader
         import docx
         pid = EST["peca"]["peca_id"]
+        requests.post(f"{BASE}/pecas/{pid}/validar", json={"nome": "TEST titular", "aceite": True}, headers=cli["h"], timeout=60)  # emite antes de baixar
         r = requests.get(f"{BASE}/pecas/{pid}/arquivo?formato=pdf", headers=cli["h"], timeout=60)
         assert r.status_code == 200, r.text
         txt = re.sub(r"\s+", " ", " ".join(pg.extract_text() for pg in PdfReader(io.BytesIO(r.content)).pages))

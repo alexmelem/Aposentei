@@ -225,7 +225,8 @@ CODIGO_INTERNO = re.compile(r"\s*\(?\b(?:PR|CF|BE|PAR|PA|PJ|PG|RV|CA|AL|AT|F|D)-
 
 def limpar(t: str) -> str:
     """Remove código interno (tese, ponto, documento, verificação) de texto que o cliente vê."""
-    return re.sub(r"\s{2,}", " ", re.sub(r"\(\s*\)", "", CODIGO_INTERNO.sub("", t or ""))).strip()
+    t = re.sub(r"\s{2,}", " ", re.sub(r"\(\s*\)", "", CODIGO_INTERNO.sub("", t or ""))).strip()
+    return t if "[" in t else t.replace("]", "")  # colchete solto que sobra do código removido
 
 
 def paragrafos(p: dict, interno: bool = True) -> list:
@@ -380,16 +381,25 @@ def contra_reprovadas(textos: list, reprovadas: list) -> list:
     return out
 
 
+DOC_KW = ((r"cnis", "cnis"), (r"ctps|carteira de trabalho", "ctps"), (r"\bppp\b", "ppp"), (r"laudo|atestado", "laudo"), (r"exame", "exame"),
+          (r"\brg\b|cnh|identidade", "rg"), (r"cadúnico|cadunico", "cadunico"), (r"certid", "certidao_casamento"), (r"resid", "comprovante"))
+
+
 def anexos(p: dict) -> list:
     """Lista do que vai junto com o recurso: o próprio recurso, os documentos básicos e os que sustentam cada ponto."""
     base = ["Este recurso, em PDF", "Documento de identidade com foto (RG ou CNH) e CPF", "Carta de indeferimento ou decisão do INSS", "Extrato do CNIS"]
     if p.get("grau") == "segundo_grau":
         base.append("Decisão da Junta de Recursos que manteve a negativa")
-    out = [{"documento": x, "falta": False} for x in base]
+    k = p.get("doc_kinds")  # tipos enviados pelo cliente; sem a lista, não marca falta nos básicos
+    tem = {base[1]: ("rg", "cnh"), base[2]: ("carta_inss",), base[3]: ("cnis",), "Decisão da Junta de Recursos que manteve a negativa": ("decisao_junta",)}
+    out = [{"documento": x, "falta": k is not None and x in tem and not set(tem[x]) & set(k)} for x in base]
     vistos = {x.lower() for x in base}
     for x in p.get("pontos") or []:
         for d in [limpar(y).strip(" .") for y in re.split(r"[,;]| e ", x.get("documento") or "") if y.strip()]:
-            if d and d.lower() not in vistos and len(d) >= 3 and not any(d.lower() in v for v in vistos):  # sem item solto que repete a lista principal
-                vistos.add(d.lower())
-                out.append({"documento": d[:1].upper() + d[1:], "falta": x["estado"] != "sustentado"})
+            dl = d.lower()
+            if not d or dl in vistos or len(d) < 3 or any(dl in v for v in vistos) or re.search(r"carta|protocolo|decis", dl):
+                continue  # carta, protocolo e decisão já estão na lista principal
+            vistos.add(dl)
+            kind = next((v for kw, v in DOC_KW if re.search(kw, dl)), None)
+            out.append({"documento": d[:1].upper() + d[1:], "falta": x["estado"] != "sustentado" and not (k is not None and kind in k)})
     return out[:14]

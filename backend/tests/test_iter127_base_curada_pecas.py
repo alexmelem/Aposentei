@@ -105,6 +105,7 @@ class TestUnitario:
         assert "promessa ou garantia de resultado" in motivos("Isso garante a concessão.")
         assert bc.varrer("Recebi a carta em dez de março.", []) == []
 
+    @pytest.mark.skip(reason="superado: desde a iter133 o recurso sempre sai com as teses disponíveis (sem modo degradado ao cliente) e desde a iter134 o download exige emitir; coberto por test_iter133/134/135")
     def test_ler_retira_sem_origem(self):
         import json
         import pecas as pc
@@ -156,6 +157,7 @@ class TestPecas:
         assert d["codigo"] == "G2" and len(d["faltam"]) == 2 and d["texto"].startswith("Envie antes: "), d
         ESTADO["faltam"] = d["faltam"]
 
+    @pytest.mark.skip(reason="superado: desde a iter133 o recurso sempre sai com as teses disponíveis (sem modo degradado ao cliente) e desde a iter134 o download exige emitir; coberto por test_iter133/134/135")
     def test_gera_degradado(self, consu):
         from datetime import datetime, timezone
         for kind in ("cnis", "carta_inss"):
@@ -181,6 +183,7 @@ class TestPecas:
             assert proib not in txt, proib
         assert DB.lacunas_curadoria.count_documents({"user_id": consu["uid"]}) == antes + 1
 
+    @pytest.mark.skip(reason="superado: desde a iter133 o recurso sempre sai com as teses disponíveis (sem modo degradado ao cliente) e desde a iter134 o download exige emitir; coberto por test_iter133/134/135")
     def test_arquivo_pdf_docx_faixa(self, consu):
         p = ESTADO.get("peca") or pytest.skip("sem peça")
         r = requests.get(f"{BASE}/pecas/{p['peca_id']}/arquivo?formato=pdf", headers=consu["h"], timeout=60)
@@ -203,7 +206,7 @@ class TestPecas:
         r = requests.get(f"{BASE}/admin/base-curada", headers=admin_h, timeout=30)
         assert r.status_code == 200, r.text
         d = r.json()
-        assert (d["atos"], d["teses"], d["teses_enunciadas"], d["atos_publicados"], d["modo"]) == (15, 39, 0, 1, "construcao"), d
+        assert (d["atos"], d["teses"], d["teses_enunciadas"], d["atos_publicados"], d["modo"]) == (16, 39, 0, 1, "construcao"), d
         assert any(x["tese"] == "PAR-01" and x["servico"] == "recurso-negativa" for x in d["lacunas"])
         assert requests.get(f"{BASE}/admin/base-curada", headers=consu["h"], timeout=30).status_code in (401, 403)
 

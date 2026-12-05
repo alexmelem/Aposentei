@@ -14770,7 +14770,7 @@ async def _prazos_avisar():
         if resta in PRAZO_AVISOS and resta not in (p.get("avisos") or []):
             r = await db.prazos.update_one({"user_id": p["user_id"], "tipo": "recurso", "avisos": {"$ne": resta}}, {"$push": {"avisos": resta}})
             if r.modified_count:
-                await _notify(p["user_id"], "Prazo do recurso", _prazo_out(p)["prazo"]["texto"] + " Toque para preparar o recurso.", "prazo")
+                await _notify(p["user_id"], "Prazo do recurso", _prazo_out(p)["prazo"]["texto"] + (" Toque para preparar o recurso." if resta > 0 else ""), "prazo")
 
 
 def _motor_resumo(m: dict) -> dict:
@@ -15125,12 +15125,19 @@ async def peca_escritorio_validar(peca_id: str, body: ValidarIn, ctx=Depends(off
     return await _peca_validar(p, body, ctx["user_id"])
 
 
+async def _com_kinds(p: dict) -> dict:
+    """Junta à peça do cliente os tipos de documento já enviados (lista de anexos marca o que falta)."""
+    if p and not p.get("office_id"):
+        p["doc_kinds"] = await db.documents.distinct("kind", {"user_id": p["user_id"], "deleted_at": None})
+    return p
+
+
 def _peca_out(p: dict) -> dict:
     if p.get("office_id"):
         return _iso_all({k: v for k, v in p.items() if k not in ("fatos",)})
     # cliente: teses, códigos e modo de aplicação são internos; ele vê o texto, o que falta e o que escolheu
     c = p.get("carimbo") or {}
-    out = {k: v for k, v in p.items() if k not in ("fatos", "candidatas", "teses_usadas", "lacunas", "carimbo", "questionario", "degradado", "resposta")}
+    out = {k: v for k, v in p.items() if k not in ("fatos", "candidatas", "teses_usadas", "lacunas", "carimbo", "questionario", "degradado", "resposta", "doc_kinds")}
     out["secoes"] = [{"titulo": x["titulo"], "paragrafos": [_pc.limpar(y) for y in x["paragrafos"]]} for x in p.get("secoes") or []]
     out["pendencias"] = [_pc.limpar(x) for x in p.get("pendencias") or []]
     out["pontos"] = [{"codigo": f"p{i}", "ponto": x["ponto"], "documento": _pc.limpar(x.get("documento") or ""), "pergunta": _pc.limpar(x.get("pergunta") or ""), "estado": x["estado"]}
@@ -15484,10 +15491,11 @@ async def admin_base_curada(admin=Depends(require_admin)):
 @api.get("/pecas")
 async def pecas_minhas(user=Depends(get_user)):
     rows = await db.pecas.find({"user_id": user["user_id"], "office_id": None}, {"_id": 0, "fatos": 0}).sort("created_at", DESCENDING).to_list(50)
-    return [_peca_out(r) for r in rows]
+    return [_peca_out(await _com_kinds(r)) for r in rows]
 
 
 async def _peca_arquivo(p: dict, formato: str, quem: str) -> Response:
+    await _com_kinds(p)
     """CV-04/CV-05: o nome do arquivo traz a versão e todo download fica registrado com o resumo de integridade."""
     nome = f"{p['peca_id']}-v{p.get('versao') or 1}{'-validado' if p.get('validada') else ''}"
     if formato == "docx":

@@ -1,0 +1,36 @@
+{
+  "summary": "Iter135, testado com IA real. Backend: 19 de 19 testes novos (test_iter135_base_anexos_prazo.py) e 16 de 16 da regressão iter134 passam. BASE: fora_de_uso(carregar()) = [BE-23, BE-24]. BE-09 e BE-10 (pessoa com deficiência) estão em ACEITO_FUNDAMENTA. 04_atos tem a LC 142/2013 (AT-16). GET /admin/base-curada e /admin/base-curada/saude respondem 200; a saúde e a tela admin mostram 'Fora de uso: BE-23, BE-24'. A nota 'sou pessoa com deficiência e quero me aposentar' não gera nenhum aviso. 'Revisão da vida toda' continua avisando. ANEXOS: cliente sem documentos → identidade, carta e CNIS com falta=true, e 'Este recurso, em PDF' com falta=false. Depois de POST /upload kind=cnis, o CNIS fica falta=false e os outros continuam faltando. No DOCX e no PDF emitidos, só identidade e carta aparecem com '(ainda falta enviar)'; CNIS e 'Este recurso' não. Download antes de emitir → 409 CV-06; editar depois de emitir → 409 CV-02. PRAZO: carta de 25 dias atrás → dias_restantes=5 e urgente; carta de 5 dias atrás → 25 e não urgente; data futura → 422. _prazos_avisar rodou 2 vezes e criou só 1 notificação 'Prazo do recurso' (avisos=[5]). UI em 390x844: servico-peca-prazo mostra 'Faltam 5 dias para o fim do prazo' / 'O prazo de 30 dias vai até 10/12/2026' antes e depois de emitir, com o texto adequado a cada estado. Antes de emitir não há servico-peca-protocolo nem servico-peca-meuinss. Depois de 'Sim, emitir', aparece 'Como protocolar no Meu INSS' com 8 passos (passo 3 = Recurso Ordinário no primeiro grau) e o botão 'Abrir o Meu INSS' (250x48), que abre https://meu.inss.gov.br/ em nova aba. O estado emitido continua após recarregar. Com a carta de 5 dias atrás, o aviso de prazo não aparece. Nenhum pageerror.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/pecas (anexos dos pontos)", "issue": "Os itens que a IA tira dos pontos ficam marcados como falta só pelo estado do ponto, sem olhar os documentos enviados. Isso gera itens sem sentido: num recurso contra indeferimento apareceram 'Carta de concessão (ainda falta enviar)' e 'Protocolo (ainda falta enviar)', e na UI 'Carta de exigência (ainda falta enviar)'. Num indeferimento não existe carta de concessão, e o protocolo é algo que o cliente ainda vai receber. Ver pecas.py:391-396."},
+      {"endpoint": "pendências da peça", "issue": "Uma pendência apareceu com um colchete solto: 'data de nascimento] (a resposta recebida, 10/11/2026, repete a data da ciência...)'. A limpeza de '[A PREENCHER: ...]' nos itens de 'pendencias' vindos da IA não remove o ']' quando o item tem texto depois dele (pecas.py ~159/limpar)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Aviso de prazo na tela do recurso", "issue": "EmitirPeca busca /prazos/recurso só ao montar (useEffect com []). Se o cliente informar ou alterar a data da carta no card de prazo da mesma tela, o aviso servico-peca-prazo só se atualiza depois que o componente for montado de novo. Ver EmitirPeca.tsx:14.", "affected_testIDs": ["servico-peca-prazo"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter135_base_anexos_prazo.py", "/app/backend/tests/iter135_base_check.py", "/app/test_reports/pytest/iter135.xml", "/app/test_reports/pytest/iter134_regr.xml"],
+  "action_items": [
+    "(Menor) Anexos vindos dos pontos (pecas.anexos): filtrar documentos que não cabem no caso (carta de concessão num indeferimento, 'Protocolo'). Quando houver um kind correspondente, conferir o item com doc_kinds em vez de só com o estado do ponto.",
+    "(Menor) Remover o ']' solto que sobra nas pendências vindas da IA ('data de nascimento] (...)').",
+    "(Menor) EmitirPeca: buscar o prazo de novo quando ele mudar na tela (por exemplo, recarregar junto com load() ou receber o prazo como prop).",
+    "(Informativo) A LC 142/2013 entrou como AT-16, mas ainda está PENDENTE_CURADORIA e sem curador, então não pode ser citada (só AT-13 pode: 1 de 16). As fichas de BE-09 e BE-10 estão PROPOSTA_PENDENTE_REVISAO. A tese deixou de ser reprovada, mas a peça ainda não pode citar a LC 142 até a curadoria."
+  ],
+  "critical_code_review_comments": [
+    "A docstring de base_curada.fora_de_uso ainda diz 'BE-09, BE-10, BE-23 e BE-24 hoje'; hoje são só BE-23 e BE-24 (base_curada.py:56).",
+    "O portão G2 de /pecas/questionario exige carta e CNIS. Por isso, carta ou CNIS com falta=true só acontece quando o cliente apaga o documento depois de gerar a peça. Na prática, o item que mais falta é a identidade (RG/CNH).",
+    "No escritório nada mudou: _com_kinds ignora peças com office_id, e _peca_out do escritório retorna antes de calcular os anexos."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter135_base_anexos_prazo.py (novo)", "/app/backend/tests/iter135_base_check.py (novo helper)"],
+  "success_rate": {"backend": "100% (19/19 iter135 + 16/16 regressão iter134)", "frontend": "100% (prazo 5 dias visível, oculto com 25 dias, protocolo com 8 passos só depois de emitir, Meu INSS abre, admin base-curada)"},
+  "seed_data_creation": "Usuários TEST_ (test_it135c_*, e os do ui_setup_iter134/133) foram criados e apagados pelos ids, incluindo prazos e notificações. A tela de admin foi aberta com equipe@inssfacil.com só para leitura. Observação: _prazos_avisar percorre todos os prazos. Rodar o helper pode ter notificado usuários reais com marco de prazo hoje, o mesmo que o agendador faria; o envio é idempotente por marco.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Rode com -n 0, porque as classes compartilham estado e o pytest.ini usa -n 2 --dist loadscope. O portão G2 exige carta e CNIS para o questionário: o teste insere os dois no banco e faz soft delete (deleted_at) depois de gerar a peça. Login na UI: localStorage 'inss_facil_token'. O admin precisa escolher 'Equipe de Suporte Administrativo' na tela de perfil antes de abrir /admin/base-curada. Prazo via POST /api/prazos/recurso {data_carta: YYYY-MM-DD}; o aviso na tela aparece quando faltam de 0 a 10 dias."
+}
