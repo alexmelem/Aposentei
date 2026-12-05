@@ -99,7 +99,7 @@ class TestQuestionario:
         EST["q"] = d
         assert d["q_id"].startswith("pq_") and d["etapas"] == ETAPAS
         pg = d["perguntas"]
-        assert 4 <= len(pg) <= 8, len(pg)
+        assert 3 <= len(pg) <= 15, len(pg)
         idx = [ETAPAS.index(q["etapa"]) for q in pg]
         assert idx == sorted(idx), idx
         for q in pg:

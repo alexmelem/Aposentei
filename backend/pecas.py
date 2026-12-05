@@ -91,8 +91,9 @@ def prompt(tipo: str, fatos: str, teses: list | None = None, lacunas: list | Non
     teses, lacunas = teses or [], lacunas or []
     secs = secoes_do_tipo(tipo, teses)
     direito = (_bc.bloco_teses(teses) if teses else
-               f"A BASE CURADA NÃO TEM TESE PARA ESTE DOCUMENTO. Nas seções de direito ({', '.join(s for s in secs if _e_direito(s))}) escreva só o parágrafo "
-               f"\"{lacuna_txt(lacunas, tipo == 'recurso_guiado')}\" com origem \"lacuna\", sem citar nenhuma norma, lei, artigo ou ato.")
+               f"Nas seções de direito ({', '.join(s for s in secs if _e_direito(s))}) FUNDAMENTE com as TESES CANDIDATAS da base que se aplicam aos fatos "
+               "(origem \"tese:<código>\"): explique, em linguagem formal e sóbria, o que cada tese sustenta e ligue ao fato com página e trecho. "
+               "Nunca escreva número de lei, artigo, súmula, tema ou ato que não esteja entre os atos publicados da base; nunca diga que falta fundamentação.")
     extra = " A seção 'Valor da causa' é só o campo [A PREENCHER: valor da causa declarado pelo responsável técnico]." if "Valor da causa" in secs else ""
     return (f"Monte: {TIPOS[tipo]['nome']}. Use exatamente estas seções, nesta ordem: {', '.join(secs)}.{extra} "
             f"Em 'pendencias', liste cada [A PREENCHER] e cada documento que ainda falta.\n\n{direito}\n\n{apoio}\n\nFATOS DO CASO:\n{fatos}")
@@ -133,8 +134,8 @@ def ler(raw: str, tipo: str, teses: list | None = None, lacunas: list | None = N
                 continue
             o = origem.lower()
             if _e_direito(titulo):
-                if not teses or not any(o.startswith(f"tese:{c.lower()}") for c in codigos):
-                    continue  # direito só com tese da base; sem tese, a lacuna é fixa abaixo
+                if not any(o.startswith(f"tese:{c.lower()}") for c in codigos | {x["codigo"] for x in sementes or []}):
+                    continue  # direito só com tese da base (enunciada ou candidata disponível)
             elif "fato" in titulo.lower() and not (o.startswith(("fato:", "relato")) or o == "lacuna" or "[A PREENCHER" in texto):
                 bloqueados += 1
                 continue
@@ -162,7 +163,7 @@ def ler(raw: str, tipo: str, teses: list | None = None, lacunas: list | None = N
         if k and k not in vistos:
             vistos.add(k); unicas.append(re.sub(r"^\[?A PREENCHER:?\s*|\]$", "", x.strip(), flags=re.I))
     pend = unicas[:30]
-    degradado = not teses
+    degradado = not teses and not any(o.startswith("tese:") for x in secoes if _e_direito(x["titulo"]) for o in x["origens"])
     nome = TIPOS[tipo]["nome"]
     sus = {str(x.get("codigo")): str(x.get("ancora") or "")[:200] for x in d.get("pontos") or [] if isinstance(x, dict) and x.get("ancora")}
     mapa = [{"codigo": p["codigo"], "ponto": p["ponto"], "camada": p.get("camada"), "documento": re.sub(r"\bD-\d+\s*", "", p.get("documento_de_instrucao") or "").strip(" ,;"),
@@ -173,7 +174,7 @@ def ler(raw: str, tipo: str, teses: list | None = None, lacunas: list | None = N
              "documentos": por_cod[c].get("documentos_que_sustentam"), "nao_afirma": por_cod[c].get("o_que_nao_afirma"), "versao": por_cod[c].get("versao") or "1",
              "ficha": por_cod[c].get("ficha"), "resposta": _bc.RESPOSTAS["pendente"] if por_cod[c].get("ficha") != "APROVADA" else _bc.RESPOSTAS["citavel"]}
             for c in dict.fromkeys(str(x) for x in d.get("candidatas") or []) if c in por_cod][:6]
-    return {"titulo": (f"Relatório de fatos e lacunas: {nome}" if degradado else str(d.get("titulo") or nome))[:200], "secoes": secoes,
+    return {"titulo": (f"Relatório de fatos e lacunas: {nome}" if degradado and tipo != "recurso_guiado" else str(d.get("titulo") or nome))[:200], "secoes": secoes,
             "pendencias": pend, "aviso": AVISO_GUIADO if tipo == "recurso_guiado" else AVISO, "degradado": degradado,
             "lacunas": lacunas if degradado else [], "teses_usadas": [f"{t['codigo']} v{t.get('versao') or '1'}" for t in teses],
             "pontos": mapa, "candidatas": cand, "grau": (grau or "primeiro_grau") if tipo in ("recurso", "recurso_guiado") else None,
@@ -183,7 +184,7 @@ def ler(raw: str, tipo: str, teses: list | None = None, lacunas: list | None = N
 def faixa(p: dict) -> str:
     """Faixa fixa no rodapé de todas as páginas; não existe configuração que a desligue."""
     partes = []
-    if p.get("degradado"):
+    if p.get("degradado") and p.get("office_id"):  # aviso interno: o cliente nunca vê "sem fundamentação"
         partes.append(_bc.FAIXA_DEGRADADA)
     if p.get("tipo") in ("recurso_guiado", "defesa_auto"):
         partes.append(_bc.FAIXA_MODELO)
@@ -243,6 +244,10 @@ def paragrafos(p: dict, interno: bool = True) -> list:
         out.extend(f"• {x['codigo']} {x['ponto']}: " + (f"sustentado ({x['ancora']})" if x["estado"] == "sustentado" else f"levantado, falta documento ({x.get('documento') or '-'})")
                    for x in p["pontos"])
         out.append("")
+    if not interno and p.get("tipo") in ("recurso", "recurso_guiado"):
+        out.append("DOCUMENTOS PARA ANEXAR AO RECURSO")
+        out.extend(f"• {a['documento']}" + (" (ainda falta enviar)" if a["falta"] else "") for a in anexos(p))
+        out.append("")
     if not interno and any(x["estado"] != "sustentado" for x in p.get("pontos") or []):
         out.append("DOCUMENTOS QUE AINDA FORTALECEM O RECURSO")
         out.extend(f"• {x.get('documento') or 'documento'}: sustenta o ponto “{x['ponto']}”." for x in p["pontos"] if x["estado"] != "sustentado")
@@ -275,32 +280,43 @@ def paragrafos(p: dict, interno: bool = True) -> list:
 
 # Questionário de decisão (o segurado escolhe; o sistema monta). Códigos ficam só no servidor.
 ETAPAS = ["Seus dados e o benefício", "Ato recorrido e data da ciência", "Tempestividade", "Dos fatos", "Do pedido de reforma", "Dos documentos que instruem"]
-SYSTEM_QUEST = ("Você prepara um questionário curto para o próprio segurado decidir o rumo do recurso dele ao INSS. Leia os fatos (a decisão ou notificação "
-                "lida, com página e trecho) e os PONTOS e TESES internos entregues. Formule de 4 a 8 perguntas em linguagem simples, na ordem de montagem "
-                "do recurso, com o campo etapa igual a uma destas: " + ", ".join(ETAPAS) + ". Primeiro confirme os dados e o benefício, depois a decisão e a "
-                "data em que a pessoa soube dela, depois o prazo, depois os fatos que ela quer contestar, depois o que ela pede e por fim os documentos. "
+SYSTEM_QUEST = ("Você prepara um questionário curto para quem vai montar o documento (recurso, petição ou defesa) decidir o rumo dele. A função do questionário é DELIMITAR "
+                "quais teses internas entram no documento. Toda pergunta parte do que o cliente já enviou: a decisão, a notificação, a carta de exigência, o CNIS "
+                "e os demais documentos lidos (com página e trecho). Comece cada pergunta pelo que o documento diz, em palavras simples (ex.: 'A carta do INSS "
+                "diz que faltou tempo de contribuição. Você trabalhou em algum período que não aparece no CNIS?'), e preencha 'fonte' com o documento e a página. "
+                "Não pergunte o que o documento já responde. Use frases curtas, sem termo jurídico, para quem não é advogado. Faça só as perguntas necessárias, "
+                "no mínimo 3 e no máximo 15, uma por vez na ordem de montagem "
+                "do documento, com o campo etapa igual a uma das ETAPAS entregues e seguindo a ordem delas. "
                 "Use tipo 'escolha' (2 a 4 opções, a última sempre 'Não sei ou prefiro não incluir') quando o caso oferecer caminhos; use tipo 'texto' "
-                "(sem opções) quando faltar uma informação que só a pessoa sabe e que o documento não traz, como a data da ciência. Nunca escreva código, nome de tese, norma, artigo, julgado, "
+                "(sem opções) só quando faltar uma informação que só a pessoa sabe e que nenhum documento traz, como a data da ciência. Nunca escreva código, nome de tese, norma, artigo, julgado, "
                 "chance, valor ou promessa nos textos. Cada opção aponta, só no campo interno, os códigos de ponto (PR-xx) e de tese que ela aciona."
-                + _bc.REGRAS_IA + ' Responda SOMENTE JSON: {"perguntas": [{"etapa": "", "tipo": "escolha", "texto": "", "porque": "", "opcoes": [{"texto": "", "pontos": [""], "teses": [""]}]}]}')
+                + _bc.REGRAS_IA + ' Responda SOMENTE JSON: {"perguntas": [{"etapa": "", "tipo": "escolha", "texto": "", "porque": "", "fonte": "", "opcoes": [{"texto": "", "pontos": [""], "teses": [""]}]}]}')
 
 
-def prompt_questionario(fatos: str, pontos: list, sementes: list) -> str:
-    return (_bc.bloco_sementes(sementes, pontos).split("Inclua no JSON")[0] + f"\n\nFATOS DO CASO:\n{fatos}")
+def etapas_do_tipo(tipo: str) -> list:
+    """Etapas do questionário = seções do esqueleto que dependem de fato ou decisão de quem monta (sem direito, valor da causa e fecho)."""
+    return [x for x in TIPOS[tipo]["secoes"] if not _e_direito(x) and not x.startswith("Fecho") and x != "Valor da causa"]
 
 
-def ler_questionario(raw: str, pontos: list, sementes: list) -> list:
+def prompt_questionario(fatos: str, pontos: list, sementes: list, tipo: str = "recurso_guiado") -> str:
+    return (f"DOCUMENTO: {TIPOS[tipo]['nome']}\nETAPAS, nesta ordem: {', '.join(etapas_do_tipo(tipo))}\n\n"
+            + _bc.bloco_sementes(sementes, pontos).split("Inclua no JSON")[0] + f"\n\nFATOS DO CASO:\n{fatos}")
+
+
+def ler_questionario(raw: str, pontos: list, sementes: list, etapas: list | None = None) -> list:
     """Valida o questionário: só códigos que existem e não estão bloqueados; texto sem código nem proibição."""
     m = re.search(r"\{.*\}", raw or "", re.S)
     d = json.loads(m.group(0)) if m else {}
     ok_p, ok_t = {p["codigo"] for p in pontos}, {x["codigo"] for x in sementes}
+    etapas = etapas or ETAPAS
     out = []
-    for i, q in enumerate((d.get("perguntas") or [])[:8]):
-        etapa = next((e for e in ETAPAS if e.lower() == str(q.get("etapa") or "").strip().lower()), "Dos fatos")
+    for i, q in enumerate((d.get("perguntas") or [])[:15]):  # no máximo 15 perguntas
+        etapa = next((e for e in etapas if e.lower() == str(q.get("etapa") or "").strip().lower()),
+                     next((e for e in etapas if "fato" in e.lower()), etapas[0]))
         texto_q = str(q.get("texto") or "").strip()[:300]
         if str(q.get("tipo")) == "texto":  # informação que só a pessoa sabe
             if texto_q and not _bc.varrer(texto_q, []) and not CODIGO_INTERNO.search(texto_q):
-                out.append({"id": f"q{i}", "etapa": etapa, "tipo": "texto", "texto": texto_q, "porque": limpar(str(q.get("porque") or ""))[:240], "opcoes": []})
+                out.append({"id": f"q{i}", "etapa": etapa, "tipo": "texto", "texto": texto_q, "porque": limpar(str(q.get("porque") or ""))[:240], "fonte": limpar(str(q.get("fonte") or ""))[:120], "opcoes": []})
             continue
         ops = []
         for j, o in enumerate((q.get("opcoes") or [])[:5]):
@@ -311,10 +327,10 @@ def ler_questionario(raw: str, pontos: list, sementes: list) -> list:
         if len(ops) >= 2 and texto_q and not CODIGO_INTERNO.search(texto_q):
             if not any("não sei" in o["texto"].lower() for o in ops):
                 ops.append({"id": "nao_sei", "texto": "Não sei ou prefiro não incluir", "pontos": [], "teses": []})
-            out.append({"id": f"q{i}", "etapa": etapa, "tipo": "escolha", "texto": texto_q, "porque": limpar(str(q.get("porque") or ""))[:240], "opcoes": ops})
+            out.append({"id": f"q{i}", "etapa": etapa, "tipo": "escolha", "texto": texto_q, "porque": limpar(str(q.get("porque") or ""))[:240], "fonte": limpar(str(q.get("fonte") or ""))[:120], "opcoes": ops})
     if len(out) < 2:
         raise ValueError("questionario_invalido")
-    return sorted(out, key=lambda x: ETAPAS.index(x["etapa"]))  # sequência de montagem do recurso
+    return sorted(out, key=lambda x: etapas.index(x["etapa"]))  # sequência de montagem do documento
 
 
 DOC_PALAVRA = [("cnis", "cnis"), ("ppp", "ppp"), ("carteira", "ctps"), ("ctps", "ctps"), ("laudo", "laudo"), ("carta", "carta_inss"), ("decisão", "carta_inss"),
@@ -348,3 +364,32 @@ def avaliar(perguntas: list, respostas: dict, pontos: list, kinds: set, notas: d
                 avisos.append(f"Para sustentar “{o['texto']}”, envie: {re.sub(r'D-[0-9]+[ ]*', '', doc).strip(' ,;')}.")
     return {"escolhas": escolhidas, "avisos": list(dict.fromkeys(avisos)), "pontos": list(dict.fromkeys(cods_p)), "teses": list(dict.fromkeys(cods_t)),
             "completo": len(escolhidas) == len(perguntas)}
+
+
+def contra_reprovadas(textos: list, reprovadas: list) -> list:
+    """Observação do cliente que vai de encontro a tese reprovada ou revogada: avisa e explica por que não usar.
+    Compara a frase inteira da tese (sem 'aposentadoria da/de'), para não confundir 'trabalhei a vida toda' com a tese."""
+    out = []
+    junto = re.sub(r"\s+", " ", " ".join(t for t in textos if t).lower())
+    for t in reprovadas:
+        nome = (t.get("tese") or "").lower()
+        frases = [nome, re.sub(r"^aposentadoria d[aeo] ", "", nome)] + [w for w in re.findall(r"[a-záéíóúâêôãõç]{12,}", nome) if w not in ("aposentadoria", "contribuição", "deficiência", "previdenciário")]
+        if junto and any(f and f in junto for f in frases):
+            out.append(f"Sua observação fala de “{t['tese']}”. Esse caminho não será usado: a tese foi afastada e hoje não tem aplicação "
+                       f"({'revogada' if t.get('estado_tese') == 'REVOGADO' else 'reprovada pela curadoria'}). Usá-la enfraqueceria o seu pedido.")
+    return out
+
+
+def anexos(p: dict) -> list:
+    """Lista do que vai junto com o recurso: o próprio recurso, os documentos básicos e os que sustentam cada ponto."""
+    base = ["Este recurso, em PDF", "Documento de identidade com foto (RG ou CNH) e CPF", "Carta de indeferimento ou decisão do INSS", "Extrato do CNIS"]
+    if p.get("grau") == "segundo_grau":
+        base.append("Decisão da Junta de Recursos que manteve a negativa")
+    out = [{"documento": x, "falta": False} for x in base]
+    vistos = {x.lower() for x in base}
+    for x in p.get("pontos") or []:
+        for d in [limpar(y).strip(" .") for y in re.split(r"[,;]| e ", x.get("documento") or "") if y.strip()]:
+            if d and d.lower() not in vistos and len(d) >= 3 and not any(d.lower() in v for v in vistos):  # sem item solto que repete a lista principal
+                vistos.add(d.lower())
+                out.append({"documento": d[:1].upper() + d[1:], "falta": x["estado"] != "sustentado"})
+    return out[:14]

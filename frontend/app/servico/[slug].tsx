@@ -7,6 +7,9 @@ import { DESTINO } from "@/src/components/home/Vitrine";
 import { CONECTADOS, OfertasPagas } from "@/src/components/home/OfertasPagas";
 import { PECA_SLUGS, PecaGuiada } from "@/src/components/pecas/PecaGuiada";
 import { SegundoGrau } from "@/src/components/pecas/SegundoGrau";
+import { GuiaDocs, GuiaUso } from "@/src/components/servico/GuiaUso";
+
+const PECA_PROFISSIONAL = ["peca-judicial-recurso", "acao-justica", "peticao-revisao", "analise-revisao", "revisao-beneficio"];  // petição judicial: só advogado no espaço do escritório
 import { PrazoRecurso } from "@/src/components/prazos/PrazoRecurso";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
@@ -117,7 +120,9 @@ export default function Servico() {
             <Pressable testID="servico-comecar" disabled={!pg.pronto} onPress={comecar} style={[s.btn, !pg.pronto && { opacity: 0.5 }]} accessibilityRole="button">
               <Text style={s.btnT}>{pg.pronto ? "Começar o serviço" : "Envie os documentos obrigatórios"}</Text>
             </Pressable>
-            {PECA_SLUGS.includes(slug) ? <PecaGuiada slug={slug} gerar="/pecas" listar="/pecas" arquivo={(id) => `/pecas/${id}/arquivo`} guiada testID="servico-peca" /> : null}
+            {PECA_SLUGS.includes(slug) && !PECA_PROFISSIONAL.includes(slug) ? <PecaGuiada slug={slug} gerar="/pecas" listar="/pecas" arquivo={(id) => `/pecas/${id}/arquivo`} guiada testID="servico-peca" /> : null}
+            <GuiaUso slug={slug} testID="servico-guia" />
+            <GuiaDocs testID="servico-docs" />
             {pg.segundo?.aplica && pg.segundo.tem_primeiro ? <SegundoGrau sg={pg.segundo} slug={slug} onMudou={load} centavos={item?.preco_centavos} /> : null}
             {CONECTADOS[slug] ? <OfertasPagas slugs={CONECTADOS[slug]} titulo="Deixe seu resultado mais completo" testID="servico-conectados" /> : null}
             {ped?.status === "pago" && preco && !ped?.isento ? <Pressable testID="servico-estorno" onPress={() => router.push("/estornos" as any)} style={s.link}><Text style={s.linkT}>{pg.estorno ? "Acompanhar estorno" : "Desistir ou pedir estorno"}</Text></Pressable> : null}

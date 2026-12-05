@@ -1315,6 +1315,7 @@ async def upload_document(
     await db.documents.insert_one(doc)
     asyncio.create_task(_drive_save_document(user, dict(doc), data))
     asyncio.create_task(_legal_docs_received(user["user_id"], doc["filename"]))
+    asyncio.create_task(_peca_revisao_auto(user["user_id"], kind))
     if kind in MED_EXAM_KINDS:
         asyncio.create_task(_notify_doctor_exam(user, doc["filename"]))
     if kind == "guia_inss":
@@ -15129,12 +15130,13 @@ def _peca_out(p: dict) -> dict:
         return _iso_all({k: v for k, v in p.items() if k not in ("fatos",)})
     # cliente: teses, códigos e modo de aplicação são internos; ele vê o texto, o que falta e o que escolheu
     c = p.get("carimbo") or {}
-    out = {k: v for k, v in p.items() if k not in ("fatos", "candidatas", "teses_usadas", "lacunas", "carimbo")}
+    out = {k: v for k, v in p.items() if k not in ("fatos", "candidatas", "teses_usadas", "lacunas", "carimbo", "questionario", "degradado", "resposta")}
     out["secoes"] = [{"titulo": x["titulo"], "paragrafos": [_pc.limpar(y) for y in x["paragrafos"]]} for x in p.get("secoes") or []]
     out["pendencias"] = [_pc.limpar(x) for x in p.get("pendencias") or []]
     out["pontos"] = [{"codigo": f"p{i}", "ponto": x["ponto"], "documento": _pc.limpar(x.get("documento") or ""), "pergunta": _pc.limpar(x.get("pergunta") or ""), "estado": x["estado"]}
                      for i, x in enumerate(p.get("pontos") or [])]
     out["carimbo"] = {k: c.get(k) for k in ("motor", "base", "gerado_em", "responsavel", "curadoria")} if c else None
+    out["anexos"] = _pc.anexos(p) if p.get("tipo") in ("recurso", "recurso_guiado") else []
     return _iso_all(out)
 
 
@@ -15152,39 +15154,173 @@ async def peca_questionario(body: PecaIn, user=Depends(get_user)):
     if await db.peca_questionarios.count_documents({"user_id": user["user_id"], "at": {"$gt": now_utc() - timedelta(hours=24)}}) >= 15:
         raise HTTPException(status_code=429, detail="limite_pecas_dia")
     fatos, _m, _e = await _peca_fatos(user["user_id"], body.relato)
+    return await _quest_criar({"user_id": user["user_id"], "office_id": None}, body.slug, body.grau, tipo, fatos, user["user_id"], body.relato)
+
+
+async def _quest_criar(dono: dict, slug: str, grau: str, tipo: str, fatos: str, kinds_de: Optional[str], relato: str = "") -> dict:
     sementes = _bc.sementes_do_tipo(_BASE, tipo)
-    pontos = [x for x in _BASE.get("pontos") or [] if x["codigo"] not in _bc.BLOQUEADOS]
+    pontos = [x for x in _BASE.get("pontos") or [] if x["codigo"] not in _bc.BLOQUEADOS] if tipo in ("recurso", "recurso_guiado") else []
+    etapas = _pc.etapas_do_tipo(tipo)
     perg = None
     for _ in range(2):
         try:
-            perg = _pc.ler_questionario(await _llm_send(_pc.SYSTEM_QUEST, _pc.prompt_questionario(fatos, pontos, sementes), doc=True), pontos, sementes)
+            perg = _pc.ler_questionario(await _llm_send(_pc.SYSTEM_QUEST, _pc.prompt_questionario(fatos, pontos, sementes, tipo), doc=True), pontos, sementes, etapas)
             break
         except Exception as e:
             logger.warning("questionario falhou: %s", e)
     if not perg:
         raise HTTPException(status_code=502, detail="ia_indisponivel")
     qid = f"pq_{uuid.uuid4().hex[:10]}"
-    await db.peca_questionarios.insert_one({"q_id": qid, "user_id": user["user_id"], "slug": body.slug, "grau": body.grau, "perguntas": perg, "at": now_utc()})
-    return {"q_id": qid, "etapas": _pc.ETAPAS, "perguntas": [{"id": q["id"], "etapa": q["etapa"], "tipo": q["tipo"], "texto": q["texto"], "porque": q["porque"], "opcoes": [{"id": o["id"], "texto": o["texto"]} for o in q["opcoes"]]} for q in perg]}
+    await db.peca_questionarios.insert_one({"q_id": qid, **dono, "kinds_de": kinds_de, "relato": relato[:4000], "slug": slug, "grau": grau, "perguntas": perg, "etapas": etapas, "at": now_utc(),
+                                            "progresso": {"passo": 0, "respostas": {}, "notas": {}, "observacoes": ""}, "concluido": False})
+    return _quest_out({"q_id": qid, "perguntas": perg, "etapas": etapas, "progresso": None})
+
+
+def _quest_out(q: dict) -> dict:
+    perg = q["perguntas"]
+    return {"q_id": q["q_id"], "progresso": q.get("progresso"), "etapas": q.get("etapas") or _pc.ETAPAS, "perguntas": [{"id": q["id"], "etapa": q["etapa"], "tipo": q["tipo"], "texto": q["texto"], "fonte": q.get("fonte") or "", "porque": q["porque"], "opcoes": [{"id": o["id"], "texto": o["texto"]} for o in q["opcoes"]]} for q in perg]}
 
 
 class AvaliarIn(BaseModel):
     respostas: dict = Field(default_factory=dict)
     notas: dict = Field(default_factory=dict)
+    observacoes: str = Field("", max_length=2000)
 
 
-async def _quest_avaliar(user_id: str, qid: str, respostas: dict, notas: Optional[dict] = None) -> tuple:
-    q = await db.peca_questionarios.find_one({"q_id": qid, "user_id": user_id}, {"_id": 0})
+async def _quest_avaliar(dono, qid: str, respostas: dict, notas: Optional[dict] = None, extra_obs: str = "") -> tuple:
+    dono = dono if isinstance(dono, dict) else {"user_id": dono, "office_id": None}
+    q = await db.peca_questionarios.find_one({"q_id": qid, **dono}, {"_id": 0})
     if not q:
         raise HTTPException(status_code=404, detail="questionario_inexistente")
-    av = _pc.avaliar(q["perguntas"], {str(k): str(v) for k, v in (respostas or {}).items()}, _BASE.get("pontos") or [], await _kinds_enviados(user_id), notas)
+    kinds = await _kinds_enviados(q["kinds_de"]) if q.get("kinds_de") else set()
+    av = _pc.avaliar(q["perguntas"], {str(k): str(v) for k, v in (respostas or {}).items()}, _BASE.get("pontos") or [], kinds, notas)
+    fora = _bc.fora_de_uso(_BASE)
+    av["avisos"] += _pc.contra_reprovadas(list((notas or {}).values()) + [str(x) for x in (respostas or {}).values()] + [extra_obs or ""],
+                                          [i for i in _BASE.get("indice") or [] if i["codigo"] in fora])
     return q, av
+
+
+class ProgressoIn(BaseModel):
+    passo: int = Field(0, ge=0, le=20)
+    respostas: dict = Field(default_factory=dict)
+    notas: dict = Field(default_factory=dict)
+    observacoes: str = Field("", max_length=2000)
+
+
+async def _quest_progresso(dono: dict, qid: str, body: ProgressoIn):
+    r_ = await db.peca_questionarios.update_one({"q_id": qid, **dono, "concluido": False},
+                                                {"$set": {"progresso": body.model_dump(), "progresso_em": now_utc()}})
+    if not r_.matched_count:
+        raise HTTPException(status_code=404, detail="questionario_inexistente")
+    return {"ok": True}
+
+
+async def _quest_aberto(dono: dict, slug: str, grau: str):
+    """Retomar: o último questionário não concluído dos últimos 30 dias, com o ponto em que parou."""
+    q = await db.peca_questionarios.find_one({**dono, "slug": slug, "grau": grau, "concluido": False, "at": {"$gt": now_utc() - timedelta(days=30)}},
+                                             {"_id": 0}, sort=[("at", DESCENDING)])
+    return {"aberto": _quest_out(q) if q else None}
+
+
+@api.post("/pecas/questionario/{q_id}/progresso")
+async def peca_questionario_progresso(q_id: str, body: ProgressoIn, user=Depends(get_user)):
+    return await _quest_progresso({"user_id": user["user_id"], "office_id": None}, q_id, body)
+
+
+@api.get("/pecas/questionario/aberto")
+async def peca_questionario_aberto(slug: str, grau: str = "primeiro_grau", user=Depends(get_user)):
+    return await _quest_aberto({"user_id": user["user_id"], "office_id": None}, slug, grau)
+
+
+@api.post("/office/cases/{case_id}/pecas/questionario")
+async def peca_escritorio_questionario(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
+    """Escritório monta o recurso junto com o cliente pelo mesmo questionário (fatos do caso compartilhado ou do relato)."""
+    _no_apoio(ctx)
+    tipo = _pc.SLUG_TIPO.get(body.slug)
+    if not tipo:
+        raise HTTPException(status_code=422, detail="servico_sem_questionario")
+    await _case_of(case_id, ctx)
+    if await db.peca_questionarios.count_documents({"office_id": ctx["office_id"], "at": {"$gt": now_utc() - timedelta(hours=24)}}) >= 30:
+        raise HTTPException(status_code=429, detail="limite_pecas_dia")  # IA com limite diário por espaço
+    kinds_de = None
+    if body.transf_id:
+        t = await _tr_vinculada(body.transf_id, ctx)
+        if "relatorio" not in t["itens"]:
+            raise HTTPException(status_code=403, detail="fora_do_escopo")
+        await _peca_documentos(t["user_id"], tipo)
+        fatos, _m, _e = await _peca_fatos(t["user_id"], body.relato)
+        kinds_de = t["user_id"]
+    else:
+        if len(body.relato.strip()) < 40:
+            raise HTTPException(status_code=422, detail="relato_curto")
+        fatos = _pc.fatos_do_caso(None, None, {}, None, [], body.relato)
+    return await _quest_criar({"office_id": ctx["office_id"], "case_id": case_id}, body.slug, body.grau, tipo, fatos, kinds_de, body.relato)
+
+
+@api.post("/office/cases/{case_id}/pecas/questionario/{q_id}/avaliar")
+async def peca_escritorio_questionario_avaliar(case_id: str, q_id: str, body: AvaliarIn, ctx=Depends(office_ctx)):
+    _q, av = await _quest_avaliar({"office_id": ctx["office_id"], "case_id": case_id}, q_id, body.respostas, body.notas, body.observacoes)
+    return {"escolhas": av["escolhas"], "avisos": av["avisos"], "completo": av["completo"]}
+
+
+@api.post("/office/cases/{case_id}/pecas/questionario/{q_id}/progresso")
+async def peca_escritorio_questionario_progresso(case_id: str, q_id: str, body: ProgressoIn, ctx=Depends(office_ctx)):
+    return await _quest_progresso({"office_id": ctx["office_id"], "case_id": case_id}, q_id, body)
+
+
+@api.get("/office/cases/{case_id}/pecas/questionario/aberto")
+async def peca_escritorio_questionario_aberto(case_id: str, slug: str, grau: str = "primeiro_grau", ctx=Depends(office_ctx)):
+    await _case_of(case_id, ctx)
+    return await _quest_aberto({"office_id": ctx["office_id"], "case_id": case_id}, slug, grau)
+
+
+async def _peca_revisao_auto(user_id: str, kind: str, espera: int = 90):
+    """Documento que faltava chegou: gera nova versão do recurso com as mesmas escolhas do questionário (a validada não muda)."""
+    with suppress(Exception):
+        await asyncio.sleep(espera)  # dá tempo da leitura do documento terminar
+        p = await db.pecas.find_one({"user_id": user_id, "office_id": None, "tipo": "recurso_guiado", "questionario": {"$exists": True}},
+                                    {"_id": 0}, sort=[("created_at", DESCENDING)])
+        if not p:
+            return
+        precisa = {k for x in p.get("pontos") or [] if x["estado"] != "sustentado" for w, k in _pc.DOC_PALAVRA if w in (x.get("documento") or "").lower()}
+        if kind not in precisa:
+            return
+        if p.get("validada"):
+            await _notify(user_id, "Documento novo recebido", "A versão validada do seu recurso não muda. Se quiser incluir o documento, edite o arquivo baixado.", "documento")
+            return
+        if await db.pecas.count_documents({"user_id": user_id, "office_id": None, "auto": True, "created_at": {"$gt": now_utc() - timedelta(hours=24)}}) >= 3:
+            return
+        qd = p["questionario"]
+        q = await db.peca_questionarios.find_one({"q_id": qd["q_id"]}, {"_id": 0})
+        if not q:
+            return
+        av = _pc.avaliar(q["perguntas"], qd["respostas"], _BASE.get("pontos") or [], await _kinds_enviados(user_id), qd.get("notas"))
+        fatos, motor_id, _e = await _peca_fatos(user_id, q.get("relato") or "")
+        fatos += _escolhas_txt(av, qd.get("observacoes") or "")
+        if p.get("grau") == "segundo_grau":
+            fatos += "\nGRAU: segundo grau, contra a decisão da Junta de Recursos que manteve a negativa."
+        corpo = await _peca_gerar("recurso_guiado", fatos, p["slug"], {"user_id": user_id}, "o próprio titular", motor_id, p.get("grau"), {**av, **qd})
+        qg = {"grau": "segundo_grau"} if p.get("grau") == "segundo_grau" else GRAU_PRIMEIRO
+        n = await db.pecas.count_documents({"user_id": user_id, "slug": p["slug"], "office_id": None, **qg}) + 1
+        novo = {"peca_id": f"pc_{uuid.uuid4().hex[:10]}", "user_id": user_id, "office_id": None, "slug": p["slug"], "tipo": "recurso_guiado", "versao": n,
+                "motor_id": motor_id, "fatos": fatos, **corpo, "especie": p.get("especie"), "especie_chave": p.get("especie_chave"), "base_peca_id": p["peca_id"],
+                "questionario": qd, "auto": True, "grau": p.get("grau") or corpo.get("grau"), "created_at": now_utc()}
+        await db.pecas.insert_one(novo)
+        await _notify(user_id, "Seu recurso foi atualizado", f"Recebemos o documento e geramos a versão {n} do recurso com as mesmas escolhas. Confira antes de enviar.", "documento")
+
+
+def _escolhas_txt(av: dict, observacoes: str) -> str:
+    t = "\nDECISÕES DO SEGURADO (siga; não inclua o que ele recusou ou disse não saber; nunca use tese revogada ou reprovada, mesmo que ele peça):\n" + "\n".join(
+        f"- [{e.get('etapa')}] {e['pergunta']} -> {e['resposta']}" + (f" (observação: {e['nota']})" if e.get("nota") else "") for e in av["escolhas"])
+    if observacoes.strip():
+        t += "\nOBSERVAÇÕES E ADIÇÕES DO SEGURADO (declaração dele, não é documento; use origem relato:titular):\n" + observacoes.strip()
+    return t
 
 
 @api.post("/pecas/questionario/{q_id}/avaliar")
 async def peca_questionario_avaliar(q_id: str, body: AvaliarIn, user=Depends(get_user)):
     """Confere as escolhas com a base e com os documentos enviados, antes de montar."""
-    _q, av = await _quest_avaliar(user["user_id"], q_id, body.respostas, body.notas)
+    _q, av = await _quest_avaliar(user["user_id"], q_id, body.respostas, body.notas, body.observacoes)
     return {"escolhas": av["escolhas"], "avisos": av["avisos"], "completo": av["completo"]}
 
 
@@ -15220,10 +15356,8 @@ async def peca_cliente(body: PecaIn, user=Depends(get_user)):
         _q, av = await _quest_avaliar(user["user_id"], body.q_id, body.respostas, body.notas)
         if not av["completo"]:
             raise HTTPException(status_code=422, detail={"codigo": "Q-01", "texto": "Responda todas as perguntas antes de montar."})
-        escolhas = av
-        fatos += "\nDECISÕES DO SEGURADO (siga; não inclua o que ele recusou ou disse não saber):\n" + "\n".join(f"- [{e.get('etapa')}] {e['pergunta']} -> {e['resposta']}" + (f" (observação: {e['nota']})" if e.get("nota") else "") for e in av["escolhas"])
-    if body.observacoes.strip():
-        fatos += "\nOBSERVAÇÕES E ADIÇÕES DO SEGURADO (declaração dele, não é documento; use origem relato:titular):\n" + body.observacoes.strip()
+        escolhas = {**av, "q_id": body.q_id, "respostas": body.respostas, "notas": body.notas, "observacoes": body.observacoes}
+        fatos += _escolhas_txt(av, body.observacoes)
     if seg:
         fatos += ("\nGRAU: segundo grau. Este recurso é contra a decisão da Junta de Recursos que manteve a negativa (documento 'Decisão da Junta de Recursos'). "
                   "Identifique a decisão recorrida e a data da ciência, e aponte o que ela não enfrentou, sempre com página e trecho.")
@@ -15237,6 +15371,9 @@ async def peca_cliente(body: PecaIn, user=Depends(get_user)):
     n = await db.pecas.count_documents({"user_id": user["user_id"], "slug": body.slug, "office_id": None, **qg}) + 1  # versão conta por grau
     p = {"peca_id": f"pc_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "office_id": None, "slug": body.slug, "tipo": tipo, "versao": n,
          "motor_id": motor_id, "fatos": fatos, **corpo, "especie": especie, "especie_chave": _especie_chave(especie), "base_peca_id": None, "created_at": now_utc()}
+    if escolhas:
+        p["questionario"] = {k: escolhas[k] for k in ("q_id", "respostas", "notas", "observacoes", "pontos", "teses")}
+        await db.peca_questionarios.update_one({"q_id": body.q_id}, {"$set": {"concluido": True}})
     await db.pecas.insert_one(dict(p))  # só inserção: cada geração é uma versão nova
     faltam = [x for x in corpo.get("pontos") or [] if x["estado"] == "levantado"]
     if faltam:  # PRR-03: pede ao cliente o documento de cada ponto, com o motivo
@@ -15367,6 +15504,8 @@ async def peca_arquivo(peca_id: str, formato: str = "pdf", user=Depends(get_user
     p = await db.pecas.find_one({"peca_id": peca_id, "user_id": user["user_id"], "office_id": None}, {"_id": 0})
     if not p:
         raise HTTPException(status_code=404, detail="not_found")
+    if p.get("tipo") == "recurso_guiado" and not p.get("validada"):  # o cliente lê no app, confere e emite; só então baixa
+        raise HTTPException(status_code=409, detail={"codigo": "CV-06", "texto": "Leia e emita o documento antes de baixar."})
     return await _peca_arquivo(p, formato, user["user_id"])
 
 
@@ -15396,8 +15535,15 @@ async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
     await _peca_unica({"office_id": ctx["office_id"], "case_id": case_id, "tipo": tipo}, especie)
     if body.especie:
         fatos += f"\nEspécie de benefício desta peça (informada): {body.especie}"
+    escolhas = None
+    if body.q_id:  # montado junto com o cliente pelo questionário
+        _q, av = await _quest_avaliar({"office_id": ctx["office_id"], "case_id": case_id}, body.q_id, body.respostas, body.notas)
+        if not av["completo"]:
+            raise HTTPException(status_code=422, detail={"codigo": "Q-01", "texto": "Responda todas as perguntas antes de montar."})
+        escolhas = av
+        fatos += _escolhas_txt(av, body.observacoes)
     try:
-        corpo = await _peca_gerar(tipo, fatos, body.slug, {"office_id": ctx["office_id"], "user_id": ctx["user_id"]}, ctx["office"]["name"], motor_id)
+        corpo = await _peca_gerar(tipo, fatos, body.slug, {"office_id": ctx["office_id"], "user_id": ctx["user_id"]}, ctx["office"]["name"], motor_id, None, escolhas)
     except PecaBloqueada as b:
         raise HTTPException(status_code=422, detail=b.detail)
     except Exception as e:
@@ -15408,6 +15554,8 @@ async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
          "versao": n, "motor_id": motor_id, "transf_id": body.transf_id, "fatos": fatos, **corpo, "especie": especie, "especie_chave": _especie_chave(especie),
          "base_peca_id": None, "created_at": now_utc()}
     await db.pecas.insert_one(dict(p))
+    if body.q_id:  # só fecha o questionário depois que a peça existe
+        await db.peca_questionarios.update_one({"q_id": body.q_id}, {"$set": {"concluido": True}})
     await _case_event(case_id, ctx["office_id"], "peca.gerada", p["peca_id"], ctx["user_id"])
     return _peca_out(p)
 

@@ -6,6 +6,8 @@ import { api, API_URL, getToken } from "@/src/utils/api";
 import { PecaApoio, ValidarPeca } from "@/src/components/pecas/PecaApoio";
 import { QuestResp, Questionario } from "@/src/components/pecas/Questionario";
 import { PecaEditor } from "@/src/components/pecas/PecaEditor";
+import { EmitirPeca } from "@/src/components/pecas/EmitirPeca";
+import { useAuth } from "@/src/utils/auth";
 
 export const PECA_SLUGS = ["recurso-negativa", "recurso-indeferimento", "peca-judicial-recurso", "acao-justica", "peticao-revisao", "analise-revisao", "revisao-beneficio",
   "tese-defensiva-auto", "guia-defesa-administrativa", "guia-orientacao-defesa"];
@@ -31,7 +33,12 @@ function msgErro(m: string) {
   return ERROS[m] || "Não foi possível montar a minuta agora.";
 }
 
-export function PecaGuiada({ slug, gerar, listar, arquivo, extra, pedeRelato, revisar, guiada, grau = "primeiro_grau", testID = "peca" }: Props & { grau?: "primeiro_grau" | "segundo_grau" }) {
+export function PecaGuiada(props: Props & { grau?: "primeiro_grau" | "segundo_grau" }) {
+  const { user } = useAuth();
+  return <PecaGuiadaCorpo {...props} user={user} />;
+}
+
+function PecaGuiadaCorpo({ user,  slug, gerar, listar, arquivo, extra, pedeRelato, revisar, guiada, grau = "primeiro_grau", testID = "peca" }: Props & { grau?: "primeiro_grau" | "segundo_grau"; user: any }) {
   const [editando, setEditando] = useState(false);
   const [especie, setEspecie] = useState("");
   const [outra, setOutra] = useState(false);
@@ -70,7 +77,7 @@ export function PecaGuiada({ slug, gerar, listar, arquivo, extra, pedeRelato, re
       ) : (<>
         {p ? <Pressable onPress={() => { setOutra(false); setEspecie(""); }} style={{ minHeight: 44, justifyContent: "center" }} testID={`${testID}-cancelar-outra`}><Text style={[s.small, { color: colors.brandPrimary, fontWeight: "700" }]}>Cancelar</Text></Pressable> : null}
         {p ? <TextInput testID={`${testID}-especie`} value={especie} onChangeText={setEspecie} placeholder="Nova espécie (ex.: aposentadoria por idade)" placeholderTextColor={colors.muted} style={[s.input, { minHeight: 52 }]} /> : null}
-        {quest && !aviso ? <Questionario slug={slug} grau={grau} testID={testID} onVoltar={() => setQuest(false)} onSemQuest={() => { setQr(null); setQuest(false); setAviso(true); }} onPronto={(r) => { setQr(r); setQuest(false); setAviso(true); }} /> : null}
+        {quest && !aviso ? <Questionario slug={slug} grau={grau} base={`${gerar}/questionario`} corpo={{ relato, ...(extra || {}) }} testID={testID} onVoltar={() => setQuest(false)} onSemQuest={() => { setQr(null); setQuest(false); setAviso(true); }} onPronto={(r) => { setQr(r); setQuest(false); setAviso(true); }} /> : null}
         {quest && !aviso ? null : aviso ? (
           <View style={s.aviso} testID={`${testID}-antes`}>
             <Text style={s.t}>Antes de gerar</Text>
@@ -82,7 +89,7 @@ export function PecaGuiada({ slug, gerar, listar, arquivo, extra, pedeRelato, re
             </Pressable>
             <Pressable testID={`${testID}-gerar-voltar`} disabled={busy} onPress={() => setAviso(false)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Voltar</Text></Pressable>
           </View>
-        ) : <Pressable testID={`${testID}-montar`} disabled={busy || (!!p && !especie.trim())} onPress={() => (guiada && slug === "recurso-negativa" && !qr ? setQuest(true) : setAviso(true))} style={[s.btn, (busy || (!!p && !especie.trim())) && { opacity: 0.6 }]} accessibilityRole="button">
+        ) : <Pressable testID={`${testID}-montar`} disabled={busy || (!!p && !especie.trim())} onPress={() => (!qr ? setQuest(true) : setAviso(true))} style={[s.btn, (busy || (!!p && !especie.trim())) && { opacity: 0.6 }]} accessibilityRole="button">
           <Text style={s.btnT}>{p ? "Montar peça para esta espécie" : "Montar minuta"}</Text>
         </Pressable>}
       </>)}
@@ -101,20 +108,21 @@ export function PecaGuiada({ slug, gerar, listar, arquivo, extra, pedeRelato, re
           {p.grau ? <Text style={s.small} testID={`${testID}-grau`}>{p.grau === "segundo_grau" ? "Segundo grau: recurso contra a decisão da Junta de Recursos que manteve a negativa." : "Primeiro grau: recurso contra a decisão do INSS. O grau seguinte é nova contratação."}</Text> : null}
           {p.degradado ? <Text style={[s.sec, { color: colors.error }]} testID={`${testID}-degradado`}>SEM FUNDAMENTAÇÃO. NÃO PROTOCOLAR. A base de teses ainda não cobre este documento: a parte do direito fica em branco.</Text> : null}
           {p.revisado_por ? <Text style={[s.sec, { color: colors.success }]} testID={`${testID}-final`}>{p.final ? "Versão final" : "Revisada"} por {p.revisado_por}</Text> : null}
-          {p.secoes.slice(0, 3).map((x: any) => (
+          {guiada ? <EmitirPeca p={p} nome={user?.name || ""} onAlterar={() => setEditando(true)} onEmitido={() => { setEditando(false); load(); }} onBaixar={(f) => abrir(p.peca_id, f)} testID={testID} />
+            : p.secoes.slice(0, 3).map((x: any) => (
             <View key={x.titulo}><Text style={s.sec}>{x.titulo}</Text><Text style={s.small} numberOfLines={4}>{x.paragrafos.join(" ")}</Text></View>
           ))}
           {p.pendencias?.length ? (<>
             <Text style={[s.sec, { color: colors.warning }]}>Antes de protocolar, complete:</Text>
-            {p.pendencias.slice(0, 8).map((x: string) => <Text key={x} style={s.small}>• {x}</Text>)}
+            {(guiada ? p.pendencias : p.pendencias.slice(0, 8)).map((x: string) => <Text key={x} style={s.small}>• {x}</Text>)}
           </>) : null}
-          <View style={{ flexDirection: "row", gap: spacing.sm }}>
+          {guiada ? null : <View style={{ flexDirection: "row", gap: spacing.sm }}>
             <Pressable testID={`${testID}-pdf`} onPress={() => abrir(p.peca_id, "pdf")} style={s.btnO}><Text style={s.btnOT}>Abrir PDF</Text></Pressable>
             <Pressable testID={`${testID}-docx`} onPress={() => abrir(p.peca_id, "docx")} style={s.btnO}><Text style={s.btnOT}>Baixar Word</Text></Pressable>
-          </View>
+          </View>}
           <Text style={s.small}>{p.aviso}</Text>
           <PecaApoio p={p} testID={testID} />
-          <ValidarPeca p={p} url={guiada ? `/pecas/${p.peca_id}/validar` : `/office/pecas/${p.peca_id}/validar`} onDone={() => { setEditando(false); load(); }} onBaixar={() => abrir(p.peca_id, "docx")} testID={testID} />
+          {guiada ? null : <ValidarPeca p={p} url={guiada ? `/pecas/${p.peca_id}/validar` : `/office/pecas/${p.peca_id}/validar`} onDone={() => { setEditando(false); load(); }} onBaixar={() => abrir(p.peca_id, "docx")} testID={testID} />}
           {guiada || p.tipo === "defesa_auto" ? <Text style={[s.small, s.faixa]} testID={`${testID}-faixa`}>Documento de apoio elaborado a partir dos documentos enviados. Não é parecer jurídico e não substitui a análise de advogado.</Text> : null}
           {(revisar || guiada) && !p.validada ? <Pressable testID={`${testID}-editar`} onPress={() => setEditando(!editando)} style={s.btnO}><Text style={s.btnOT}>{editando ? "Fechar edição" : guiada ? "Editar com sugestões da IA" : "Editar e revisar"}</Text></Pressable> : null}
         </View>

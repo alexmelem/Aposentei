@@ -6,6 +6,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { PECA_SLUGS, PecaGuiada } from "@/src/components/pecas/PecaGuiada";
+import { GuiaDocs, GuiaUso } from "@/src/components/servico/GuiaUso";
 
 const FERRAMENTA: Record<string, string> = { "leitura-cnis": "/office-tools", "leitura-cnis-ppp": "/office-tools", "correcao-vinculos": "/office-tools", "simulacao-aposentadoria": "/office-tools" };
 type Ex = { kind: string; label: string; formato: string; obrigatorio: boolean };
@@ -92,6 +93,8 @@ export default function EspacoServico() {
             {casoId ? <PecaGuiada key={`${casoId}-${transf}`} slug={slug} gerar={`/office/cases/${casoId}/pecas`} listar={`/office/cases/${casoId}/pecas`} arquivo={(id) => `/office/pecas/${id}/arquivo`} extra={transf ? { transf_id: transf } : undefined} pedeRelato={!transf} revisar testID="espaco-peca" /> : null}
           </>) : null}
           {feito || (recente && !outro) ? <Pressable testID="espaco-servico-abrir" onPress={() => router.push((FERRAMENTA[slug] || (pg.papel ? "/office-empresa" : "/escritorio")) as any)} style={s.btn}><Text style={s.btnT}>Abrir o serviço e enviar os documentos</Text></Pressable> : null}
+          <GuiaUso slug={slug} testID="espaco-servico-guia" />
+          <GuiaDocs testID="espaco-servico-docs" />
         </>)}
       </ScrollView>
     </View>

@@ -1,0 +1,47 @@
+{
+  "summary": "Iter132 (real AI, nothing mocked). Backend: 14/14 pytest passed (test_iter132_quest_retomar_escritorio_revisao.py, 5m38s). Client questionnaire: POST /pecas/questionario returns q_id, progresso, etapas and 3-15 questions, each with a 'fonte' field. No PR/CF/BE/PAR/D/AL/GR codes in the questionnaire, aberto, peca or GET /pecas responses, and GET /pecas has no 'questionario' field. Resume: /progresso saves the progress and /aberto returns it exactly. After the peca is generated, the questionnaire is concluido, aberto returns null and /progresso returns 404. Another user gets aberto null and 404, and passo 99 returns 422. Office: relato_curto returns 422. /avaliar, /progresso and /aberto work on the case. Incomplete q_id returns 422 Q-01. A complete q_id builds the peca: fatos include the DECISOES block and the office notes, and the pontos are a subset of the chosen ones. Another office gets 404 on create, aberto, avaliar and progresso. Automatic revision: uploading a missing kind via /api/upload created versao+1 with auto=true, base_peca_id set and the same respostas, plus the notification 'Seu recurso foi atualizado'. Uploading 'outros' at the same time created nothing. With the latest version validada, only the 'Documento novo recebido' notification arrived and no new version was created. UI (390x844): /servico/recurso-negativa shows one question at a time with 'Do seu documento: ...' (10-13 questions per run, all 15 or fewer). Leaving mid-way and tapping montar again shows servico-peca-quest-retomar. 'Continuar de onde parei' returns to question 3 of 13 with earlier answers kept. 'Começar de novo' creates a new questionnaire. The full flow (questions -> observations -> conferir -> continuar -> gerar) produced the result, version 1. /espaco-servico/recurso-indeferimento with a case: short relato shows the 40-letter error, a valid relato opens espaco-peca-quest, and retomar works there too. Problems found: the auto-revision version has no 'grau'; the office path marks the questionnaire concluido before the AI runs; office questionnaires have no rate limit or credit check; the 'Do seu documento:' prefix is wrong when the source is not a document; the auto revision drops the original relato.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_peca_revisao_auto (server.py:15297)", "issue": "The new auto version dict does not copy 'grau' from the base peca. For a segundo_grau recurso, the auto version is stored without grau. GRAU_PRIMEIRO / the UI filter (p.grau || 'primeiro_grau') then treat it as primeiro grau: it shows under the wrong grade and breaks version numbering for both grades."},
+      {"endpoint": "_peca_revisao_auto (server.py:15290)", "issue": "Facts are rebuilt with _peca_fatos(user_id, \"\"), so the original relato (body.relato) from version 1 is dropped from the auto version. Only the escolhas and observacoes are carried over."},
+      {"endpoint": "POST /api/office/cases/{case_id}/pecas (server.py:15535)", "issue": "The questionnaire is set to concluido=True before _peca_gerar runs. If the AI fails (502) or raises PecaBloqueada (422), the office loses the questionnaire: aberto returns null and resume is impossible. The client path does this correctly, after the insert."},
+      {"endpoint": "POST /api/office/cases/{case_id}/pecas/questionario", "issue": "No daily limit and no consumo/credit check. The office can trigger unlimited AI questionnaire calls without consuming the service. The client path has a 15/day limit."},
+      {"endpoint": "POST /api/pecas/questionario", "issue": "Does not require a paid servico_pedido (only G2 docs and 15/day), so unpaid users can spend AI calls. Possibly intentional."},
+      {"endpoint": "GET /api/documents (_doc_out server.py:390)", "issue": "Returns 500 (DocumentOut ValidationError) when a document is missing storage_path/size/content_type. Seen in the logs for TEST_ stub docs inserted directly by the ui_setup scripts. Test-data artifact, but _doc_out is not defensive."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Questionario fonte line", "issue": "Always prefixes 'Do seu documento:', even when the AI fonte says there is no document. Seen: 'Do seu documento: Nenhum documento lido traz esses dados até agora', 'Do seu documento: Relato do cliente (não é documento)...', 'Do seu documento: Cadastro do caso (sem página)'. This contradicts itself. It also addresses the lawyer as 'seu' in the office flow.", "testID": "servico-peca-q-{id}-fonte / espaco-peca-q-{id}-fonte", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Retomar when the user leaves at question 1 without answering", "issue": "Voltar at i=0 saves passo 0 with empty answers, so the next montar silently creates a NEW AI questionnaire (11 -> 13 -> 10 questions across runs). Each one counts toward the 15/day limit and leaves orphan open questionnaires.", "affected_testIDs": ["servico-peca-quest-voltar", "servico-peca-montar"]},
+      {"flow": "Office 'Começar de novo' after reload", "issue": "The relato TextInput is not persisted. After coming back, 'Começar de novo' with an empty relato fails with relato_curto, and the error view offers 'Montar sem o questionário', which needs the same relato.", "affected_testIDs": ["espaco-peca-quest-recomecar", "espaco-peca-quest-sem"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter132_quest_retomar_escritorio_revisao.py", "/app/backend/tests/ui_setup_iter132_office.py", "/app/test_reports/pytest/pytest_iter132.xml"],
+  "action_items": [
+    "Copy 'grau' (and especie/especie_chave already done) from the base peca into the auto-revision version in _peca_revisao_auto.",
+    "In peca_escritorio, set peca_questionarios.concluido only after the peca is inserted successfully, as in peca_cliente.",
+    "Add a daily limit (and possibly a consumo check) to POST /office/cases/{case_id}/pecas/questionario.",
+    "Questionario.tsx: show 'Do seu documento:' only when the fonte points to a real document (or have the backend return fonte='' / a flag when no document was read). Use neutral wording for office ('Do documento:').",
+    "Consider storing the original relato in peca.questionario so the auto revision keeps it.",
+    "Optional: when the open questionnaire has passo 0 and no answers, reuse it (continuar) instead of creating a new AI questionnaire.",
+    "Optional: make _doc_out tolerant of missing size/content_type/storage_path."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 16.5k lines and needs to be split (questionário/peças routes into their own module).",
+    "Office /progresso and /avaliar do not call _case_of. They are still isolated by the office_id+case_id filter (verified 404 from another office).",
+    "DOC_PALAVRA maps 'decisão' to carta_inss, so 'Decisão da Junta' points need both carta_inss and decisao_junta; uploading carta_inss would trigger a revision for a Junta point."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter132_quest_retomar_escritorio_revisao.py (new)", "/app/backend/tests/ui_setup_iter132_office.py (new)"],
+  "success_rate": {"backend": "100% (14/14)", "frontend": "100% of tested flows pass (client questionnaire, retomar/continuar/recomeçar, full generation, office questionnaire + retomar); 1 content bug"},
+  "seed_data_creation": "Only TEST_ users/offices/cases/docs/consumos, deleted by id afterwards. Note: running ui_setup_iter131.py setup overwrote the previous /tmp/it131_ui.json from the main agent's earlier session (12:57), so that earlier TEST_ UI user (test_it131ui_*) may still exist in the DB.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with MONGO_URL/DB_NAME from backend/.env and EXPO_PUBLIC_BACKEND_URL exported. xdist is active (LoadScope), so dependent tests must stay in the same class. The auto-revision test waits up to about 280 s. UI testIDs: client prefix 'servico-peca-', office prefix 'espaco-peca-'. Office UI setup: python ui_setup_iter132_office.py setup|cleanup (inserts a TEST_ consumo so 'Já liberado' shows).",
+  "rca_of_issue": ""
+}

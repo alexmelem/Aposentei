@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from "react";
+import { GuiaDocs } from "@/src/components/servico/GuiaUso";
 import { AiNotice } from "@/src/components/AiNotice";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -119,6 +120,7 @@ export default function Documents() {
     <View style={styles.root}>
       <ScreenHeader title="Meus documentos" noBack={segs[0] === "(tabs)"} />
       <ScrollView ref={scrollRef} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
+        <GuiaDocs testID="documentos-como-obter" />
         {problema ? (
           <View style={styles.problema} testID={`doc-problema-${problema.tipo}`} accessibilityLiveRegion="assertive">
             <Text style={styles.problemaT} accessibilityRole="header">{problema.titulo}</Text>

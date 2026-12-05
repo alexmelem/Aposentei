@@ -1,0 +1,41 @@
+{
+  "summary": "Tested the guided client appeal (recurso guiado): read the full document, check the attachments list, issue it (after which it is locked) and download. Also retested iter133. Backend: 14 of 16 tests pass with real AI. Working: GET /api/pecas returns anexos starting with 'Este recurso, em PDF', then identity document, INSS letter and CNIS. Download before issuing returns 409 CV-06 for both pdf and docx. validar with aceite=false returns 422; with aceite=true it issues, and validada is saved with the same versao. After issuing, /editar and /sugerir return 409 CV-02. After issuing, PDF and DOCX download (also with ?token=) and contain 'DOCUMENTOS PARA ANEXAR AO RECURSO'. UI at 390x844: servico-peca-completo shows all 8 sections uncut (3353 rendered characters for 3072 characters of paragraphs; no line clamp). servico-peca-anexos and servico-peca-decidir show. 'Alterar' opens servico-peca-editor. 'Emitir documento' opens emitir-conf with the lock warning, and Voltar works. 'Sim, emitir' shows servico-peca-emitido with the issue date, the 'não pode mais ser alterada' notice and Baixar PDF / Baixar Word buttons (52px tall). The edit button and the editor disappear, the emitted state persists after reload, and there are no download buttons before issuing. The office flow did not change: espaco-peca-pdf 'Abrir PDF' / 'Baixar Word' and espaco-peca-validar show, there is no completo/decidir/anexos, office pdf/docx download without validating, and office validar returns 200. Iter133 retest: /espaco-servico/peca-judicial-recurso shows 'Como usar a petição'. /espaco-servico/leitura-cnis shows espaco-servico-guia 'Como usar a conferência' and espaco-servico-docs. 'trabalhei a vida toda na roça' gives no warning and 'revisão da vida toda' gives one. A paying client on /servico/revisao-beneficio sees the guide 'Como usar a análise de revisão' and no montar button. NEW BUG: any note containing the word 'aposentadoria' triggers false warnings for the revoked 'Aposentadoria da pessoa com deficiência'. The emit error message never appears. No deprecated Expo packages were seen in the changed files.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/pecas/questionario/{q_id}/avaliar (pecas.contra_reprovadas)", "issue": "False positive. The isolated words of 12+ letters taken from the thesis name include 'aposentadoria' (13 letters). So any note with 'aposentadoria', e.g. 'minha aposentadoria por idade foi negada', returns 2 warnings: 'Sua observação fala de “Aposentadoria da pessoa com deficiência por idade/por tempo”. Esse caminho não será usado ... (revogada)'. The client is told to drop a legitimate path, and the word appears in almost every note.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "pecas.anexos", "issue": "Splitting the point's 'documento' on ',', ';' and ' e ' creates loose items that contradict the base list. For example 'Decisão' / 'Decisão administrativa (ainda falta enviar)' appear next to 'Carta de indeferimento ou decisão do INSS', even though the client already uploaded carta_inss. Also 'Carta de exigência' and 'Protocolo'. The base items always have falta=false even when the client has not uploaded them (e.g. identity, CNIS)."},
+      {"endpoint": "Tese curation data", "issue": "'Aposentadoria da pessoa com deficiência por idade/por tempo' is marked as REVOGADO in the base. That is suspicious, because the benefit is current law (LC 142/2013). The curation team should review it."},
+      {"endpoint": "pendências of the generated recurso", "issue": "Text has a stray bracket: '• data de nascimento] (a resposta recebida foi uma data de ciência...)'. This is probably limpar/[A PREENCHER] parsing."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "EmitirPeca: emit error", "issue": "In emitir(), finally runs setConf(false). On a validar failure, err is set but the confirmation card that shows it is closed, and the decidir card does not render err. The user sees no error message (reproduced with a mocked 500 on /validar). Fix: drop setConf(false) from finally (keep it only on success) or render err in the decidir card. Reference: /app/frontend/src/components/pecas/EmitirPeca.tsx:16", "testID": "servico-peca-emitir-ok", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/servico/recurso-negativa decidir card", "issues": ["The 'Emitir documento' label wraps to 2 lines at 390px (button width 118) and is left-aligned (textAlign start). Add textAlign:'center' and/or stack the buttons.", "'Alterar' opens the editor below the whole card, far from the button. Consider scrolling to it (not verified on device)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter134_emitir_anexos.py", "/app/backend/tests/ui_setup_iter134.py", "/app/test_reports/pytest/iter134.xml"],
+  "action_items": [
+    "HIGH: In pecas.contra_reprovadas, stop using isolated words of 12+ letters (or exclude generic ones like aposentadoria, contribuição, deficiência, benefício). Match only the full phrase or the phrase without its prefix. Re-run test_iter134_emitir_anexos.py::TestReprovadas.",
+    "MEDIUM: EmitirPeca.tsx:16. Show the emit error: do not close the confirmation card in finally.",
+    "LOW: anexos(). Remove items that duplicate the base items (decisão/carta) and mark base items falta=true when the document kind was not uploaded.",
+    "LOW: Center or wrap the 'Emitir documento' label. Review why 'Aposentadoria da pessoa com deficiência' is REVOGADO in the curation base."
+  ],
+  "critical_code_review_comments": [
+    "EmitirPeca sends nome=(user.name||'Titular').padEnd(3,'.'). That is acceptable, but the issue is recorded under the account name with no explicit user confirmation of the name.",
+    "test_iter133 test_arquivos_sem_faixa downloaded before issuing, which now gives 409 CV-06. I updated it to call validar first."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter134_emitir_anexos.py (new)", "/app/backend/tests/ui_setup_iter134.py (new)", "/app/backend/tests/test_iter133_guia_fundamentacao_reprovadas.py (validar before download)"],
+  "success_rate": {"backend": "87.5% (14/16; 2 failures are the same 'aposentadoria' false positive)", "frontend": "~95% (all requested flows OK; emit error message not shown)"},
+  "seed_data_creation": "Created TEST_ consumer and office users via ui_setup_iter133/134, plus 1 real AI recurso (pc_1192f4212d). Copied it into the TEST_ office as TEST_pc_aff2e383 with a TEST_ consumo record. Added a TEST_ servico_pedido for revisao-beneficio. Everything was deleted by id (ui_setup cleanup plus peca_downloads). The pytest module deleted its own users.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "pytest.ini uses -n auto --dist loadscope. Run test_iter134 with -n 0, because its classes share state. UI login: localStorage.setItem('inss_facil_token', JSON.stringify(token)). A client recurso_guiado peça can be created with ui_setup_iter134.py setup (about 90 s of AI); cleanup with 'cleanup'. Consumer slugs analise-revisao and leitura-cnis show 'Serviço não encontrado' on /servico (office-only).",
+  "rca_of_issue": "Reprovada false positive: frases = [nome, nome without 'aposentadoria d[aeo] '] + re.findall('[a-záéíóúâêôãõç]{12,}', nome). For 'aposentadoria da pessoa com deficiência por idade' this gives ['...','pessoa com deficiência por idade','aposentadoria'], so 'aposentadoria' in any note matches. Repro: avaliar with nota 'minha aposentadoria por idade foi negada'."
+}
