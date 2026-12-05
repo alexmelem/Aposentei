@@ -1,0 +1,51 @@
+{
+  "summary": "Iter141. (1) Public page /api/conheca at 390x844 and 1280x800 returns 200. It has the new section 'Recurso guiado: você no comando' with 4 steps (a 1-column stack on mobile, 4 columns on desktop) and the section 'Para escritórios, advogados, contadores e empresas' with 3 cards, one tagged 'Marca própria'. The FAQ has 'Como eu entro no app?' (CPF + PIN), 'Esqueci o PIN. E agora?' and 'O app faz o meu recurso?', and the <details> open. No horizontal overflow (scrollWidth equals the viewport; only the gallery carousel scrolls, as designed). All 12 links return below 400. Nothing says to sign in with e-mail/senha. FAIL: the absolute 'sem mensalidade' is still there, in the hero ('Sem mensalidade e sem percentual dos seus atrasados.') and in the JSON-LD FAQPage ('Não. Não há mensalidade nem percentual dos atrasados.'). The page also still advertises the marketplace that was turned off on 03/12/2026: advogados e médicos cadastrados, diretório, mural, chat, contratação direta and the 'Consulta' with a médico. (2) /api/excluir-conta works: the form asks only for CPF, PIN and the confirmation box. A correct CPF + PIN of a TEST_ user starts the deletion (deletion_requested_at is set and /auth/pin/entrar then gives 401). A wrong PIN shows 'CPF ou PIN incorretos.'. After 5 errors even the correct PIN gives 'Muitas tentativas'. Without a PIN the message is generic (the same for a CPF that does not exist) and a deletion_requests 'confirmar_com_titular' record is created. A TEST_ user with role admin is never deleted and gets no request. Missing confirmation and an invalid CPF are handled. (3) Iter140 retest passes. The office reviews a peça the client already emitted -> 200 and the final version is returned. A revoked transfer gives marca=null, and /levar-advogado no longer shows levar-marca or 'Escritório que cuida do seu caso'. POST /office/marca with #FFF59D, #FFFFFF, #FFEB3B or #B3E5FC -> 422 MA-02 with the text; #1F5A8B, #000000 and #B42318 -> 200. BrandCard (390x844) shows 'Essa cor fica clara demais...' in brand-msg. Regression: iter140 14/14 (TestCuradoria included), iter138 + iter139 35/35. No deprecated Expo packages were found in the files reviewed.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/conheca (backend/landing_template.html:187 and the JSON-LD on line 20)", "issue": "The absolute 'sem mensalidade' is still there. The hero lead says '<b>Sem mensalidade e sem percentual dos seus atrasados.</b>' and the JSON-LD FAQPage answer says 'Não. Não há mensalidade nem percentual dos atrasados. Você paga só a Conferência por IA (créditos) ou o profissional que contratar...'. This contradicts the visible FAQ (optional monthly/annual plans) and the Google rich result. The JSON-LD FAQ also lacks the 3 new questions.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/conheca (landing_template.html lines 13, 22, 187, 343-351, 391, 407)", "issue": "The page still advertises the marketplace that was turned off on 03/12/2026 (its routes return 410). Affected: the meta description and og:description ('fale direto com advogados e médicos cadastrados'), the hero, the plan card 'Direto com o profissional / Advogados e médicos cadastrados / Diretório / Mural / Chat com o advogado / Cada profissional define o seu valor', the trust card 'Profissionais independentes... Você escolhe e contrata direto' and the FAQ 'Não tenho laudo médico' ('o app agenda uma consulta com um médico cadastrado'). The sitemap still lists /api/web/profissionais, and SITE_UPDATED is still 2026-11-28."},
+      {"endpoint": "POST /api/excluir-conta (server.py:8450-8456)", "issue": "Security: the limit is per CPF only (5 tries in 15 min). There is no per-IP limit, unlike /auth/pin/entrar, which blocks an IP after 30 errors. An attacker can try a few common 4-digit PINs on many CPFs and start deletions, which cut off access at once. The web attempts also do not share pin_falhas/pin_bloqueio with the app, so a CPF gets 5 web tries plus 5 app tries per window."},
+      {"endpoint": "POST /api/excluir-conta, no PIN (server.py:8459-8465)", "issue": "There is no rate limit. Anyone can create many deletion_requests and send many notify e-mails for any CPF."},
+      {"endpoint": "POST /api/excluir-conta", "issue": "After an error the form comes back with the CPF field empty, so the user has to type it again. Small UX issue."},
+      {"endpoint": "POST /api/office/marca (server.py:14261)", "issue": "The MA-02 contrast threshold is 3:1. That is WCAG large-text only; body text needs 4.5:1. The suggested colours already use 4.5. Consider 4.5, or at least use the brand colour only in large text."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/escritorio > Conta > BrandCard", "issues": [
+        "brand-msg shows the MA-02 error in muted grey rgb(124,133,131) with the same style as success, about 3.7:1 contrast on white. Use an error colour/style for errors.",
+        "After a rejected colour, the input and preview keep the rejected value (for example #FFF59D) while the saved colour is different. Consider reverting to m.cor or showing 'cor atual'."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter141_web_excluir_conta.py",
+    "/app/backend/tests/test_iter140_marca_telas_curadoria.py",
+    "/app/test_reports/pytest/iter141_web.xml",
+    "/app/test_reports/pytest/iter141_retest140.xml",
+    "/app/test_reports/pytest/iter141_reg138_139.xml"
+  ],
+  "action_items": [
+    "HIGH: in landing_template.html, remove the absolute 'Sem mensalidade' from the hero (line 187). Fix the JSON-LD FAQPage answer 'Eu pago mensalidade ou percentual?' so it matches the visible FAQ (percentual nunca; planos opcionais), and add the 3 new questions to the JSON-LD. Re-run test_iter141::TestConheca::test_sem_mensalidade_absoluto.",
+    "MEDIUM: remove the marketplace claims from the landing: meta and og description, hero, the 'Direto com o profissional' card, 'Profissionais independentes' and the 'Não tenho laudo médico' answer. Remove /api/web/profissionais from the sitemap and bump SITE_UPDATED. Remember _LANDING_TPL is cached, so restart the backend after editing.",
+    "MEDIUM: add a per-IP limit to POST /api/excluir-conta, for both the PIN and no-PIN paths (for example reuse pin_falhas_ip), and count web errors in the user's pin_falhas/pin_bloqueio.",
+    "LOW: BrandCard should show errors in an error colour (colors.danger) and revert the colour input after a 422. Consider a 4.5:1 threshold for MA-02. Keep the CPF value in the excluir-conta form after an error."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 16,944 lines, far beyond the 700-line guideline.",
+    "_delete_page uses relative action '/api/excluir-conta'. That works, but other pages use {base}.",
+    "delete_account_web_send only calls verify_password when the user exists (minor timing-based enumeration). pin_entrar uses _PIN_DUMMY to avoid this."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter141_web_excluir_conta.py (new)"],
+  "success_rate": {"backend": "95% (20/21 iter141 + iter140 tests; the 1 failure is the 'sem mensalidade' content). Regression iter138/139 35/35", "frontend": "100% of the flows tested (landing at 2 viewports, excluir-conta form, BrandCard MA-02, /levar-advogado with a revoked transfer); content issues listed above"},
+  "seed_data_creation": "TEST_ only: ui_setup_iter134/140 (consumidor, escritório, peça) and 4 TEST_ Exclusao Web CPF users, all removed by id (setup cleanup and the fixture). web_delete_attempts were removed for the CPFs used. Spreadsheet and db.base_aprovacoes were not touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Landing/excluir-conta: cd /app/backend/tests && pytest -n 0 test_iter141_web_excluir_conta.py. TestCorMarca needs /tmp/it133_ui.json from 'python ui_setup_iter134.py setup', so run that first, then 'ui_setup_iter134.py cleanup'. Iter140: run ui_setup_iter134 setup, then pytest -n 0 test_iter140_marca_telas_curadoria.py. /auth/pin/criar-conta is limited to 10 per IP per hour, and the iter141 tests create 4 users per run.",
+  "rca_of_issue": "Sem mensalidade: the new FAQ text was updated, but the hero <p class='lead'> (line 187) and the hand-written JSON-LD FAQPage (line 20) were left with the old copy. Marketplace copy: the landing was not revised after Etapa 16 (MARKETPLACE_OFF_PREFIXES)."
+}

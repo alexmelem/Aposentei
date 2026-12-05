@@ -4393,14 +4393,14 @@ async def web_app(req: Request, path: str = ""):
     return Response(content=html, media_type="text/html", headers={"Cache-Control": "no-cache"})
 
 
-SITE_UPDATED = "2026-11-28"  # data da última mudança do conteúdo público (dossiê v6)
+SITE_UPDATED = "2026-12-05"  # data da última mudança do conteúdo público (dossiê v6)
 
 
 @api.get("/sitemap.xml")
 async def sitemap(req: Request):
     base = _public_base(req)
     lm = SITE_UPDATED
-    urls = [("/api/conheca", "1.0", "weekly"), ("/api/web/", "0.9", "weekly"), ("/api/web/profissionais", "0.7", "weekly"), ("/api/web/conferencia", "0.7", "weekly"),
+    urls = [("/api/conheca", "1.0", "weekly"), ("/api/web/", "0.9", "weekly"), ("/api/web/conferencia", "0.7", "weekly"),
             ("/api/termos", "0.3", "monthly"), ("/api/privacidade", "0.3", "monthly"), ("/api/isencao", "0.3", "monthly")]
     body = "".join(f"<url><loc>{base}{u}</loc><lastmod>{lm}</lastmod><changefreq>{c}</changefreq><priority>{p}</priority></url>" for u, p, c in urls)
     return Response(f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{body}</urlset>', media_type="application/xml")
@@ -8419,9 +8419,9 @@ def _delete_page(msg: str = "", ok: bool = False):
     err_html = f"<p class='err'>{_esc(msg)}</p>" if msg else ""
     body = (f"<div class='card'><p class='ok'>{_esc(msg)}</p></div>" if ok else
             f"""<form method='post' action='/api/excluir-conta' class='card'>{err_html}
-<p>Informe o e-mail e a senha da sua conta. Se você entra com Google ou Facebook, deixe a senha em branco: vamos confirmar o pedido pelo seu e-mail.</p>
-<label for='em'>E-mail da conta</label><input id='em' type='email' name='email' required autocomplete='email'>
-<label for='pw'>Senha</label><input id='pw' type='password' name='password' autocomplete='current-password'>
+<p>Informe o CPF e o PIN da sua conta (os mesmos que você usa para entrar no app). Esqueceu o PIN? Deixe em branco: a equipe confirma o pedido com você.</p>
+<label for='cpf'>CPF da conta</label><input id='cpf' name='cpf' inputmode='numeric' required autocomplete='off' placeholder='000.000.000-00'>
+<label for='pin'>PIN</label><input id='pin' type='password' name='pin' inputmode='numeric' maxlength='6' autocomplete='current-password'>
 <label class='chk'><input type='checkbox' name='confirm' value='1' required> Quero excluir a minha conta e os meus dados.</label>
 <button class='btn p' type='submit' style='background:#B42318'>Excluir minha conta</button></form>""")
     return _page("Excluir conta — Aposentei!", f"""<style>{_WEB_FORM_CSS}</style><div class='w'><h1>Excluir minha conta</h1>
@@ -8436,30 +8436,38 @@ async def delete_account_web():
 
 
 @api.post("/excluir-conta")
-async def delete_account_web_send(email: str = Form(""), password: str = Form(""), confirm: str = Form("")):
+async def delete_account_web_send(req: Request, cpf: str = Form(""), pin: str = Form(""), confirm: str = Form("")):
+    """Exclusão pela internet com CPF + PIN (a mesma entrada do app). Sem PIN: a equipe confirma com o titular antes de excluir."""
     if not confirm:
         return _delete_page("Marque a confirmação para continuar.")
-    email = email.strip().lower()
-    u = await db.users.find_one({"email": email, "deletion_requested_at": None}, {"_id": 0}) if email else None
+    d = re.sub(r"\D", "", cpf)
+    if len(d) != 11:
+        return _delete_page("Informe o CPF da conta (11 números).")
+    ip = _ac_ip(req)
+    if await db.web_delete_attempts.count_documents({"ip": ip, "at": {"$gte": now_utc() - timedelta(minutes=15)}}) >= 20:
+        return _delete_page("Muitas tentativas. Aguarde 15 minutos e tente de novo, ou exclua pelo app em Perfil > Excluir minha conta.")
+    await db.web_delete_attempts.insert_one({"ip": ip, "at": now_utc()})
+    fmt = f"{d[:3]}.{d[3:6]}.{d[6:9]}-{d[9:]}"
+    u = await db.users.find_one({"cpf": {"$in": [d, fmt]}, "deletion_requested_at": None}, {"_id": 0})
     if u and u.get("role") == "admin":
         u = None
-    if password:
+    if pin:
         since = now_utc() - timedelta(minutes=15)
-        if await db.web_delete_attempts.count_documents({"email": email, "at": {"$gte": since}}) >= 5:
+        if await db.web_delete_attempts.count_documents({"cpf": d, "at": {"$gte": since}}) >= 5:
             return _delete_page("Muitas tentativas. Aguarde 15 minutos e tente de novo, ou exclua pelo app em Perfil > Excluir minha conta.")
-        if not u or not u.get("password_hash") or not verify_password(password, u["password_hash"]):
-            await db.web_delete_attempts.insert_one({"email": email, "at": now_utc()})
-            return _delete_page("E-mail ou senha incorretos.")
+        if not u or not u.get("pin_hash") or not verify_password(pin, u["pin_hash"]):
+            await db.web_delete_attempts.insert_one({"cpf": d, "at": now_utc()})
+            return _delete_page("CPF ou PIN incorretos.")
         await _start_deletion(u, via="web")
-        return _delete_page("Pedido recebido. O acesso à conta foi encerrado e a equipe vai concluir a exclusão em até 7 dias. Você receberá um e-mail com o resultado.", ok=True)
+        return _delete_page("Pedido recebido. O acesso à conta foi encerrado e a equipe vai concluir a exclusão em até 7 dias.", ok=True)
     if u:
-        await db.deletion_requests.insert_one({"user_id": u["user_id"], "email": email, "at": now_utc(), "status": "confirmar_por_email"})
+        await db.deletion_requests.insert_one({"user_id": u["user_id"], "email": u.get("email") or "", "at": now_utc(), "status": "confirmar_com_titular"})
         cfg = await _get_config()
         if cfg.get("notify_email"):
             with suppress(Exception):
                 await send_email(to=cfg["notify_email"], subject=f"Pedido de exclusão pela internet — {u.get('name') or ''}",
-                                 html=f"<p>{_esc(u.get('name') or '')} ({_esc(email)}) pediu a exclusão da conta pela página da internet, sem senha (login Google/Facebook). Confirme com o cliente por e-mail antes de excluir.</p>")
-    return _delete_page("Pedido recebido. Se existir uma conta com esse e-mail, vamos confirmar a exclusão pelo próprio e-mail em até 7 dias.", ok=True)
+                                 html=f"<p>{_esc(u.get('name') or '')} pediu a exclusão da conta pela página da internet, sem o PIN. Confirme com o titular antes de excluir.</p>")
+    return _delete_page("Pedido recebido. Se existir uma conta com esse CPF, a equipe vai confirmar a exclusão com o titular em até 7 dias.", ok=True)
 
 
 @api.delete("/testimonial")
@@ -14154,6 +14162,22 @@ async def _marca(office: dict) -> tuple:
     return logo, office.get("brand_color"), True
 
 
+def _logo_mini(logo: bytes) -> str:
+    from PIL import Image
+    with Image.open(io.BytesIO(logo)) as im:
+        im = im.convert("RGBA")
+        im.thumbnail((160, 160))
+        b = io.BytesIO()
+        im.save(b, "PNG")
+    return "data:image/png;base64," + base64.b64encode(b.getvalue()).decode()
+
+
+def _contraste_branco(cor: str) -> float:
+    rgb = [int(cor[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb]
+    return 1.05 / (0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2] + 0.05)
+
+
 async def _marca_publica(office_id: Optional[str]) -> Optional[dict]:
     """Marca do escritório para as telas do cliente dele: nome, cor e logo em miniatura (só com a marca própria ativa)."""
     if not office_id:
@@ -14167,13 +14191,7 @@ async def _marca_publica(office_id: Optional[str]) -> Optional[dict]:
     mini = None
     if logo:
         with suppress(Exception):
-            from PIL import Image
-            with Image.open(io.BytesIO(logo)) as im:
-                im = im.convert("RGBA")
-                im.thumbnail((160, 160))
-                b = io.BytesIO()
-                im.save(b, "PNG")
-                mini = "data:image/png;base64," + base64.b64encode(b.getvalue()).decode()
+            mini = await run_in_threadpool(_logo_mini, logo)
     return {"office_id": office_id, "nome": off.get("name") or "", "cor": cor, "logo": mini}
 
 
@@ -14244,6 +14262,8 @@ async def office_brand_set(body: MarcaIn, ctx=Depends(office_ctx)):
     _office_owner(ctx)
     upd = {}
     if "cor" in body.model_fields_set:
+        if body.cor and _contraste_branco(body.cor) < 4.5:
+            raise HTTPException(status_code=422, detail={"codigo": "MA-02", "texto": "Essa cor fica clara demais para ler no fundo branco. Escolha uma mais escura ou uma das sugeridas."})
         upd["brand_color"] = body.cor
     if body.nome is not None:
         n = " ".join(body.nome.split())
@@ -15728,10 +15748,13 @@ async def admin_base_curada(admin=Depends(require_admin)):
 @api.get("/pecas")
 async def pecas_minhas(user=Depends(get_user)):
     rows = await db.pecas.find({"user_id": user["user_id"], "office_id": None}, {"_id": 0, "fatos": 0}).sort("created_at", DESCENDING).to_list(50)
-    out = []
+    out, cache = [], {}
     for r in rows:
         x = _peca_out(await _com_kinds(r))
-        x["marca_escritorio"] = await _marca_da_transf(r.get("transf_id"))  # versão final devolvida pelo escritório: sai com a marca dele
+        tid = r.get("transf_id")
+        if tid not in cache:
+            cache[tid] = await _marca_da_transf(tid)
+        x["marca_escritorio"] = cache[tid]  # versão final devolvida pelo escritório: sai com a marca dele
         out.append(x)
     return out
 
@@ -15834,7 +15857,8 @@ async def peca_revisar(peca_id: str, body: RevisarIn, ctx=Depends(office_ctx)):
         p = await db.pecas.find_one({"peca_id": peca_id, "user_id": t["user_id"], "office_id": None}, {"_id": 0})
     if not p:
         raise HTTPException(status_code=404, detail="not_found")
-    _peca_editavel(p)
+    if p.get("office_id"):  # peça do cliente emitida não trava a revisão: a revisão cria uma versão nova, a emitida fica intacta
+        _peca_editavel(p)
     secoes = [{"titulo": x.titulo.strip(), "paragrafos": [y.strip()[:4000] for y in x.paragrafos if y.strip()]} for x in body.secoes]
     pend = [x.strip()[:300] for x in body.pendencias if x.strip()]
     ach = _bc.varrer("\n".join(y for x in secoes for y in x["paragrafos"]), _bc.atos_citaveis(_BASE))
@@ -16260,7 +16284,7 @@ async def transferencias_minhas(user=Depends(get_user)):
     rows = await db.transferencias.find({"user_id": user["user_id"]}, {"_id": 0}).sort("criado_em", DESCENDING).to_list(50)
     offs = {o["office_id"]: o["name"] async for o in db.offices.find({"office_id": {"$in": [r["office_id"] for r in rows if r.get("office_id")]}}, {"_id": 0, "office_id": 1, "name": 1})}
     marcas = {oid: await _marca_publica(oid) for oid in offs}
-    return [{**_tr_out(r, offs.get(r.get("office_id"))), "marca": marcas.get(r.get("office_id"))} for r in rows]
+    return [{**_tr_out(r, offs.get(r.get("office_id"))), "marca": marcas.get(r.get("office_id")) if r.get("status") == "vinculada" else None} for r in rows]
 
 
 @api.delete("/app/casos/meu/transferencia/{transf_id}")

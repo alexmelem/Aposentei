@@ -20,5 +20,5 @@ const s = StyleSheet.create({
   box: { flexDirection: "row", alignItems: "center", gap: spacing.sm, borderLeftWidth: 5, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, padding: spacing.sm, backgroundColor: colors.surface },
   logo: { width: 48, height: 48 },
   nome: { fontSize: fontSize.base, fontWeight: "800" },
-  leg: { fontSize: 14, color: colors.muted },
+  leg: { fontSize: 14, color: colors.onSurface },
 });

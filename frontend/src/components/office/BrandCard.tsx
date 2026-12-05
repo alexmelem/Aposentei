@@ -19,7 +19,8 @@ export function BrandCard({ officeId, owner }: { officeId: string; owner: boolea
 
   const salvarCor = async (c: string = cor) => {
     if (!/^#[0-9A-Fa-f]{6}$/.test(c)) { setMsg("Use a cor no formato #8B3A2E."); return; }
-    try { await api("/office/marca", { method: "POST", body: JSON.stringify({ cor: c }), ...h }); setCor(c); setMsg("Cor salva."); load(); } catch { setMsg("Não foi possível salvar."); }
+    try { await api("/office/marca", { method: "POST", body: JSON.stringify({ cor: c }), ...h }); setCor(c); setMsg("Cor salva."); load(); }
+    catch (e: any) { let t = "Não foi possível salvar."; try { t = JSON.parse(String(e?.message)).texto || t; } catch {} setMsg(t); setCor(m?.cor || ""); }
   };
   const valida = /^#[0-9A-Fa-f]{6}$/.test(cor);
   const salvarNome = async () => {
@@ -81,7 +82,7 @@ export function BrandCard({ officeId, owner }: { officeId: string; owner: boolea
           {busy ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.outlineT}>{m.tem_logo ? "Trocar logo" : "Enviar logo"}</Text>}
         </Pressable>
       </>) : null}
-      {msg ? <Text testID="brand-msg" style={s.small}>{msg}</Text> : null}
+      {msg ? <Text testID="brand-msg" style={[s.small, { color: /^(Cor salva|Logo enviada|Nome do escritório corrigido)/.test(msg) ? colors.success : colors.error }]}>{msg}</Text> : null}
     </View>
   );
 }
