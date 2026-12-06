@@ -15,7 +15,7 @@ COMO = {
                "Peça o acerto da data de início no Meu INSS (“Atualizar vínculos e remunerações”), com a página do contrato da CTPS e a ficha de registro."),
     "fim": ("A data de saída é diferente entre o CNIS e a carteira.",
             "Peça o acerto da data de saída, com a baixa na CTPS, o termo de rescisão e o extrato do FGTS."),
-    "sem_fim": ("O CNIS não tem data de saída para um vínculo que já terminou: o INSS pode desconsiderar o período até a data ser acertada.",
+    "sem_fim": ("O CNIS não tem data de saída para um vínculo que já terminou. Até o acerto, o tempo conta só até a última contribuição que aparece no CNIS.",
                 "Peça a inclusão da data de saída, com a baixa na CTPS e o termo de rescisão."),
 }
 
@@ -31,19 +31,23 @@ def _d(v):
         return None
     v = str(v).strip()
     m = re.fullmatch(r"(\d{2})/(\d{2})/(\d{4})", v)
+    mm = re.fullmatch(r"(\d{2})/(\d{4})", v)  # competência (mês/ano) da última contribuição
     try:
+        if mm:
+            return date(int(mm[2]), int(mm[1]), 1)
         return date(int(m[3]), int(m[2]), int(m[1])) if m else date.fromisoformat(v[:10])
     except ValueError:
         return None
 
 
 def ler_linhas(txt: str) -> list:
-    """Uma linha por vínculo: Empregador; dd/mm/aaaa; dd/mm/aaaa (saída vazia = em aberto)."""
+    """Uma linha por vínculo: Empregador; entrada; saída (vazia = em aberto); última contribuição (opcional, só no CNIS)."""
     out = []
     for ln in (txt or "").splitlines():
         p = [x.strip() for x in re.split(r"[;|\t]", ln)]
         if len(p) >= 2 and p[0] and _d(p[1]):
-            out.append({"empregador": p[0][:120], "inicio": _d(p[1]).isoformat(), "fim": (_d(p[2]).isoformat() if len(p) > 2 and _d(p[2]) else None)})
+            out.append({"empregador": p[0][:120], "inicio": _d(p[1]).isoformat(), "fim": (_d(p[2]).isoformat() if len(p) > 2 and _d(p[2]) else None),
+                        "ultima": (_d(p[3]).isoformat() if len(p) > 3 and _d(p[3]) else None)})
     return out[:80]
 
 
@@ -75,8 +79,10 @@ def comparar(cnis: list, ctps: list, hoje: date) -> dict:
         if abs((_d(a["inicio"]) - _d(b["inicio"])).days) > TOL:
             itens.append({"tipo": "inicio", "empregador": a["empregador"], "ctps": a, "cnis": b})
         fa, fb = _d(a.get("fim")), _d(b.get("fim"))
-        if fa and not fb:
-            itens.append({"tipo": "sem_fim", "empregador": a["empregador"], "ctps": a, "cnis": b})
+        if fa and not fb:  # sem saída no CNIS: vale até a última contribuição; o que passa dela é tempo a acertar
+            ult = _d(b.get("ultima"))
+            itens.append({"tipo": "sem_fim", "empregador": a["empregador"], "ctps": a, "cnis": b,
+                          "impacto_meses": max(0, (fa.year - ult.year) * 12 + fa.month - ult.month) if ult and fa > ult else None})
         elif fa and fb and abs((fa - fb).days) > TOL:
             itens.append({"tipo": "fim", "empregador": a["empregador"], "ctps": a, "cnis": b})
     for j, b in enumerate(cnis):
@@ -87,8 +93,45 @@ def comparar(cnis: list, ctps: list, hoje: date) -> dict:
         x["documentos"] = DOCS
         ref = x["ctps"] or x["cnis"]
         fim = _d(ref.get("fim")) or hoje
-        x["impacto_meses"] = max(0, (fim.year - _d(ref["inicio"]).year) * 12 + fim.month - _d(ref["inicio"]).month) if x["tipo"] == "ausente_cnis" else None
+        if x["tipo"] == "ausente_cnis":
+            x["impacto_meses"] = max(0, (fim.year - _d(ref["inicio"]).year) * 12 + fim.month - _d(ref["inicio"]).month)
+        else:
+            x.setdefault("impacto_meses", None)
     ordem = {"ausente_cnis": 0, "sem_fim": 1, "inicio": 2, "fim": 3, "ausente_ctps": 4}
     itens.sort(key=lambda x: (ordem[x["tipo"]], -(x["impacto_meses"] or 0)))
     return {"divergencias": itens, "conferidos": len(ctps), "no_cnis": len(cnis), "sem_divergencia": not itens,
             "resumo": "Nenhuma divergência acima de 30 dias." if not itens else f"{len(itens)} divergência(s) para corrigir. Comece pelas que faltam no CNIS: são as que mais mudam o tempo de contribuição."}
+
+
+PEDIDO = {"ausente_cnis": "incluir o vínculo de {ci} a {cf}, que está registrado na Carteira de Trabalho e não consta no CNIS",
+          "sem_fim": "registrar a data de saída em {cf}, conforme a baixa na Carteira de Trabalho (no CNIS o vínculo está sem data de saída)",
+          "inicio": "corrigir a data de início para {ci}, conforme a Carteira de Trabalho (no CNIS consta {ni})",
+          "fim": "corrigir a data de saída para {cf}, conforme a Carteira de Trabalho (no CNIS consta {nf})"}
+
+
+def _br(iso):
+    return "-".join(reversed(iso.split("-"))).replace("-", "/") if iso else "(em aberto)"
+
+
+def requerimento(nome: str, cpf: str, divergencias: list, hoje: date) -> dict:
+    """Requerimento ao INSS para incluir ou corrigir vínculos no CNIS (Lei 8.213/91, art. 29-A, § 2º). 'Só no CNIS' não entra: é conferência do segurado."""
+    itens = [x for x in divergencias if x["tipo"] in PEDIDO]
+    linhas = []
+    for i, x in enumerate(itens, 1):
+        ct, cn = x.get("ctps") or {}, x.get("cnis") or {}
+        linhas.append(f"{i}. {x['empregador']}: " + PEDIDO[x["tipo"]].format(ci=_br(ct.get("inicio")), cf=_br(ct.get("fim")), ni=_br(cn.get("inicio")), nf=_br(cn.get("fim"))) + ".")
+    paras = ["Ao Instituto Nacional do Seguro Social (INSS)", "",
+             f"Requerente: {nome or '____________________'}, CPF {cpf or '____________________'}.", "",
+             "Assunto: inclusão e acerto de vínculos e remunerações no CNIS.", "",
+             "Com base no art. 29-A, § 2º, da Lei nº 8.213/1991, que garante ao segurado pedir, a qualquer momento, a inclusão, a exclusão ou a correção "
+             "das informações do Cadastro Nacional de Informações Sociais (CNIS), com a apresentação dos documentos que as comprovam, venho requerer:", ""] + linhas + ["",
+             "Peço também que os períodos acima sejam contados no meu tempo de contribuição e na carência e que, se algum documento for considerado "
+             "insuficiente, seja aberta exigência para que eu possa completar a prova antes de qualquer decisão.", "",
+             "Documentos anexos: " + DOCS + ".", "",
+             f"Local e data: ______________________, {hoje.strftime('%d/%m/%Y')}.", "", "Assinatura: __________________________________________"]
+    como = ["Entre no Meu INSS (site ou aplicativo) com a sua conta gov.br.",
+            "Toque em “Novo pedido” e procure por “Atualizar vínculos e remunerações”.",
+            "Anexe este requerimento assinado e as fotos ou PDFs dos documentos de cada vínculo.",
+            "Guarde o número do protocolo e acompanhe em “Consultar pedidos”. Se o INSS pedir mais documentos (exigência), você tem 30 dias para responder."]
+    return {"itens": len(itens), "paragrafos": paras, "como_protocolar": como,
+            "vazio": not itens, "aviso": "Nenhuma divergência para pedir correção." if not itens else None}

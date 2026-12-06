@@ -8,10 +8,12 @@ import { CONECTADOS, OfertasPagas } from "@/src/components/home/OfertasPagas";
 import { PECA_SLUGS, PecaGuiada } from "@/src/components/pecas/PecaGuiada";
 import { Simulador } from "@/src/components/servico/Simulador";
 import { PreparoPericia } from "@/src/components/servico/PreparoPericia";
+import { ResultadoLeitura } from "@/src/components/servico/ResultadoLeitura";
 import { SegundoGrau } from "@/src/components/pecas/SegundoGrau";
 import { GuiaDocs, GuiaUso } from "@/src/components/servico/GuiaUso";
 
-const PECA_PROFISSIONAL = ["peca-judicial-recurso", "acao-justica", "peticao-revisao", "analise-revisao", "revisao-beneficio"];  // petição judicial: só advogado no espaço do escritório
+const PECA_PROFISSIONAL = ["peca-judicial-recurso", "acao-justica", "peticao-revisao", "analise-revisao", "revisao-beneficio"];
+const COM_FERRAMENTA = ["simulacao-beneficio", "preparacao-pericia", "revisao-beneficio", "pagamento-nao-recebido"];  // resultado na própria página  // petição judicial: só advogado no espaço do escritório
 import { PrazoRecurso } from "@/src/components/prazos/PrazoRecurso";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
@@ -26,10 +28,10 @@ const RESULTA: Record<string, string[]> = {
   "relatorio-caso-especial": ["Tudo do Relatório do meu caso", "Conferência do PPP: agentes, intensidade, técnica e EPI", "Períodos de atividade especial que podem contar a mais", "Relatório em PDF"],
   "revisao-beneficio": ["Conferência da carta de concessão com o seu CNIS", "Períodos, salários e datas que ficaram de fora", "Lista do que pode ser revisto, com o trecho de cada documento", "Relatório em PDF"],
   "pagamento-nao-recebido": ["Conferência do extrato de pagamento mês a mês", "Meses não pagos, pagos a menor ou em dobro", "Descontos sem autorização", "Relatório em PDF"],
-  "simulacao-beneficio": ["Leitura do CNIS e regras que se aplicam a você", "Data provável em que você atinge cada regra", "Estimativa do valor do benefício", "Relatório em PDF"],
+  "simulacao-beneficio": ["Leitura do CNIS (com salários) e da carteira de trabalho", "Regras comuns, especial, professor, pessoa com deficiência, rural e servidor público", "Data provável em que você atinge cada regra e estimativa do valor", "Requerimento ao INSS para corrigir vínculos que faltam no CNIS"],
   "recurso-negativa": ["Leitura da carta de negativa do INSS", "Motivos da negativa e documentos que respondem a cada um", "Passo a passo para apresentar o recurso"],
   "preparacao-pericia": ["Conferência do laudo: CID, data, assinatura e CRM", "Lista do que levar no dia da perícia", "Orientação do que dizer e do que não esquecer"],
-  "acompanhamento-caso": ["Acompanhamento mensal do seu pedido no INSS", "Aviso quando houver exigência ou mudança", "Cancela quando quiser"],
+  "acompanhamento-caso": ["Acompanhamento mensal do seu pedido no INSS", "Aviso quando houver exigência ou mudança", "Renovação automática a cada mês (ou ano)", "Cancela quando quiser"],
 };
 
 const FORMAS = [["PIX", "Pix", "Confirmação em minutos"], ["BOLETO", "Boleto", "Compensa em até 3 dias úteis"], ["CREDIT_CARD", "Cartão de crédito", "Confirmação imediata"]];
@@ -51,7 +53,6 @@ export default function Servico() {
   }, [slug, user]);
   useFocusEffect(load);
 
-  const emPrep = ["revisao-beneficio", "pagamento-nao-recebido"].includes(slug);  // em preparação: não oferece pagamento
   const pagar = async (forma: string) => {
     if (!user) { await AsyncStorage.setItem("apos_login", `/servico/${slug}`); router.push("/(auth)/pin" as any); return; }
     setBusy(true); setMsg(null);
@@ -74,7 +75,7 @@ export default function Servico() {
   const preco = assin ? (per === "anual" ? item?.preco_anual_centavos : item?.preco_mensal_centavos) : item?.preco_centavos;
   const ped = pg?.pedido;
   const gratis = !!item && (item.modelo === "gratuito" || !(item.preco_centavos || item.preco_mensal_centavos));  // diagnóstico: sem pagamento e sem cadastro
-  const aguardando = ped && ["aguardando_pagamento", "aguardando_link"].includes(ped.status) && !pg?.liberado;
+  const aguardando = ped && ["aguardando_pagamento", "aguardando_link", "suspenso_inadimplencia"].includes(ped.status) && !pg?.liberado;
   const ex: Ex[] = pg?.exigencias || [];
   const comecar = () => router.push((DESTINO[slug] || { pathname: "/(tabs)" }) as any);
   return (
@@ -92,7 +93,8 @@ export default function Servico() {
           </View>
           {user && slug === "recurso-negativa" ? <PrazoRecurso pedirData testID="servico-prazo" /> : null}
           {slug === "recurso-negativa" && !pg.liberado ? <Text style={[s.small, { color: colors.onSurface }]} testID="servico-grau">Você está contratando o primeiro grau: o recurso contra a decisão do INSS. Se a decisão for mantida, o segundo grau é uma nova contratação.</Text> : null}
-          {["revisao-beneficio", "pagamento-nao-recebido"].includes(slug) && !pg.liberado ? <Text style={[s.small, { color: colors.warning }]} testID="servico-em-preparacao">Este serviço está em preparação e ainda não pode ser contratado. Avisaremos quando ficar pronto.</Text> : null}
+          {assin && pg.liberado && ped?.pago_ate ? <Text style={s.small} testID="servico-renova">Renovação automática. Acesso garantido até {new Date(ped.pago_ate).toLocaleDateString("pt-BR")}.</Text> : null}
+          {ped?.status === "suspenso_inadimplencia" ? <Text style={[s.small, { color: colors.warning }]} testID="servico-suspenso">Acompanhamento suspenso por falta de pagamento. Pague a cobrança em aberto para reativar.</Text> : null}
           {RESULTA[slug] && !pg.liberado ? (
             <View style={s.card} testID="servico-descricao">
               <Text style={s.h2}>O que você recebe</Text>
@@ -121,14 +123,16 @@ export default function Servico() {
                 </View>
               ))}
             </>) : null}
-{["simulacao-beneficio", "preparacao-pericia"].includes(slug) ? null : (
+{COM_FERRAMENTA.includes(slug) ? null : (
                         <Pressable testID="servico-comecar" disabled={!pg.pronto} onPress={comecar} style={[s.btn, !pg.pronto && { opacity: 0.5 }]} accessibilityRole="button">
               <Text style={s.btnT}>{pg.pronto ? "Começar o serviço" : "Envie os documentos obrigatórios"}</Text>
             </Pressable>
             )}
             {PECA_SLUGS.includes(slug) && !PECA_PROFISSIONAL.includes(slug) ? <PecaGuiada slug={slug} gerar="/pecas" listar="/pecas" arquivo={(id) => `/pecas/${id}/arquivo`} guiada testID="servico-peca" /> : null}
             {slug === "preparacao-pericia" ? <PreparoPericia url="/pericia/consumidor" testID="servico-per" /> : null}
-            {slug === "simulacao-beneficio" ? <Simulador url="/simulacao/consumidor" ultima="/simulacao/consumidor/ultima" testID="servico-sim" /> : null}
+            {slug === "simulacao-beneficio" ? <Simulador url="/simulacao/consumidor" ultima="/simulacao/consumidor/ultima" documentos testID="servico-sim" /> : null}
+            {slug === "revisao-beneficio" ? <ResultadoLeitura tipo="revisao" testID="servico-rev" /> : null}
+            {slug === "pagamento-nao-recebido" ? <ResultadoLeitura tipo="pagamentos" testID="servico-pag" /> : null}
             <GuiaUso slug={slug} testID="servico-guia" />
             <GuiaDocs testID="servico-docs" />
             {pg.segundo?.aplica && pg.segundo.tem_primeiro ? <SegundoGrau sg={pg.segundo} slug={slug} onMudou={load} centavos={item?.preco_centavos} /> : null}
@@ -152,8 +156,8 @@ export default function Servico() {
               <Pressable testID="servico-gratis" onPress={() => router.push((DESTINO[slug] || { pathname: "/(onboarding)/quiz" }) as any)} style={s.btn} accessibilityRole="button">
                 <Text style={s.btnT}>Começar grátis</Text>
               </Pressable>
-            ) : emPrep ? null : <Text style={s.h2}>Como você quer pagar?</Text>}
-            {!gratis && !emPrep && FORMAS.map(([f, t, d]) => (
+            ) : <Text style={s.h2}>Como você quer pagar?</Text>}
+            {!gratis && FORMAS.map(([f, t, d]) => (
               <Pressable key={f} testID={`servico-forma-${f}`} disabled={busy} onPress={() => pagar(f)} accessibilityRole="button" style={({ pressed }) => [s.forma, pressed && { borderColor: colors.brandPrimary }]}>
                 <View style={{ flex: 1 }}><Text style={s.formaT}>{t}</Text><Text style={s.small}>{d}</Text></View>
                 <MaterialCommunityIcons name="chevron-right" size={26} color={colors.muted} />

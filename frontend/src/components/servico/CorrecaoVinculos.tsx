@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { msgErro } from "@/src/utils/erro";
 import { api } from "@/src/utils/api";
 
 const dt = (iso?: string | null) => (iso ? iso.split("-").reverse().join("/") : "hoje (em aberto)");
@@ -13,22 +14,29 @@ export function CorrecaoVinculos({ caseId, testID }: { caseId?: string; testID: 
   const [r, setR] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [req, setReq] = useState<any>(null);
+  const requerimento = async () => {
+    setBusy(true); setErr("");
+    try { setReq(await api<any>("/office/vinculos/requerimento", { method: "POST", body: JSON.stringify({ cnis, ctps, case_id: caseId || null }) })); }
+    catch (e: any) { setErr(msgErro(e, "Não foi possível montar o requerimento.")); }
+    finally { setBusy(false); }
+  };
   const comparar = async () => {
     setBusy(true); setErr("");
     try { setR(await api<any>("/office/vinculos/comparar", { method: "POST", body: JSON.stringify({ cnis, ctps, case_id: caseId || null }) })); }
-    catch (e: any) { let t = String(e?.message || "Não foi possível comparar agora."); try { t = JSON.parse(t).texto || t; } catch {} setErr(t === "saldo_insuficiente" ? "Créditos insuficientes." : t); }
+    catch (e: any) { setErr(msgErro(e, "Não foi possível comparar agora.")); }
     finally { setBusy(false); }
   };
   const caixa = (v: string, set: (x: string) => void, rot: string, k: string) => (
     <View style={{ gap: 4 }}>
       <Text style={s.lbl}>{rot}</Text>
-      <TextInput testID={`${testID}-${k}`} value={v} onChangeText={set} multiline placeholder={"Empregador; 01/03/2001; 30/06/2005\nOutro empregador; 10/08/2005;"} placeholderTextColor={colors.muted} style={s.input} />
+      <TextInput testID={`${testID}-${k}`} value={v} onChangeText={set} multiline placeholder={k === "cnis" ? "Empregador; 01/03/2001; 30/06/2005\nOutro empregador; 10/08/2005; ; 05/2009" : "Empregador; 01/03/2001; 30/06/2005"} placeholderTextColor={colors.muted} style={s.input} />
     </View>
   );
   return (
     <View style={s.card} testID={testID}>
       <Text style={s.t}>Correção guiada de vínculos</Text>
-      <Text style={s.small}>Um vínculo por linha: empregador; data de entrada; data de saída (deixe a saída vazia se ainda está aberto). Datas com até 30 dias de diferença contam como iguais.</Text>
+      <Text style={s.small}>Um vínculo por linha: empregador; data de entrada; data de saída (vazia se está aberto). No CNIS, informe também a última contribuição (mm/aaaa): vínculo sem saída conta até ela. Datas com até 30 dias de diferença contam como iguais.</Text>
       {caixa(cnis, setCnis, "Vínculos do CNIS", "cnis")}
       {caixa(ctps, setCtps, "Vínculos da carteira (CTPS)", "ctps")}
       {err ? <Text style={[s.small, { color: colors.error }]} testID={`${testID}-erro`}>{err}</Text> : null}
@@ -48,6 +56,16 @@ export function CorrecaoVinculos({ caseId, testID }: { caseId?: string; testID: 
               <Text style={s.small}>Documentos: {x.documentos}.</Text>
             </View>
           ))}
+          {r.divergencias.some((x: any) => x.tipo !== "ausente_ctps") ? (
+            <Pressable testID={`${testID}-requerimento`} onPress={requerimento} disabled={busy} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Montar o requerimento ao INSS</Text></Pressable>
+          ) : null}
+          {req ? (
+            <View style={s.item} testID={`${testID}-req`}>
+              {req.paragrafos.map((p: string, i: number) => <Text key={i} selectable style={s.p}>{p}</Text>)}
+              <Text style={s.lbl}>Como protocolar</Text>
+              {req.como_protocolar.map((p: string, i: number) => <Text key={i} style={s.small}>{i + 1}. {p}</Text>)}
+            </View>
+          ) : null}
         </View>
       ) : null}
     </View>
@@ -63,6 +81,8 @@ const s = StyleSheet.create({
   input: { minHeight: 110, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, padding: spacing.sm, fontSize: 15, color: colors.onSurface, textAlignVertical: "top" },
   btn: { minHeight: 52, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   btnT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onBrandPrimary },
+  btnO: { minHeight: 48, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  btnOT: { fontSize: 15, fontWeight: "700", color: colors.brandPrimary },
   res: { fontSize: fontSize.base, fontWeight: "800" },
   item: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, padding: spacing.sm, gap: 4 },
   tag: { fontSize: 13, fontWeight: "800", color: colors.warning },

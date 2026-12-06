@@ -5,6 +5,8 @@ import Animated, { Easing, useReducedMotion, useAnimatedStyle, useSharedValue, w
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { useAuth } from "@/src/utils/auth";
+import { catalogoConsumidor } from "@/src/utils/perfil";
 
 // O diagnóstico gratuito diz só se há conformidade com o direito e como dar entrada; o resto (datas, valores, revisão, recurso) é serviço pago.
 const OFERTAS: { slug: string; balao: string; acao: string; mensal?: boolean }[] = [
@@ -61,14 +63,17 @@ function Balao({ o, i, preco, onPress }: { o: (typeof OFERTAS)[number]; i: numbe
 
 export function OfertasPagas({ slugs, titulo = "Próximo passo", testID = "ofertas-pagas" }: { slugs?: string[]; titulo?: string; testID?: string }) {
   const router = useRouter();
-  const [preco, setPreco] = useState<Record<string, number>>({});
-  useEffect(() => { api<any>("/catalogo?perfil=consumidor").then((r) => setPreco(Object.fromEntries((r.itens || []).map((i: any) => [i.slug, i.preco_centavos || i.preco_mensal_centavos])))).catch(() => {}); }, []);
-  const lista = slugs ? slugs.map((x) => OFERTAS.find((o) => o.slug === x)).filter(Boolean) as typeof OFERTAS : OFERTAS.slice(0, 6);
+  const [preco, setPreco] = useState<Record<string, number> | null>(null);
+  const { user } = useAuth();
+  useEffect(() => { api<any>(catalogoConsumidor(user)).then((r) => setPreco(Object.fromEntries((r.itens || []).map((i: any) => [i.slug, i.preco_centavos || i.preco_mensal_centavos])))).catch(() => setPreco({})); }, [user]);
+  // só oferece o que está na vitrine deste perfil (o semelhante do perfil profissional fica no espaço dele)
+  const lista = (slugs ? slugs.map((x) => OFERTAS.find((o) => o.slug === x)).filter(Boolean) as typeof OFERTAS : OFERTAS.slice(0, 6)).filter((o) => !preco || o.slug in preco);
+  if (!preco) return null;
   if (!lista.length) return null;
   return (
     <View style={s.wrap} testID={testID}>
       <Text style={s.h}>{titulo}</Text>
-      {lista.map((o, i) => <Balao key={o.slug} o={o} i={i} preco={preco[o.slug]} onPress={() => router.push({ pathname: "/servico/[slug]", params: { slug: o.slug } } as any)} />)}
+      {lista.map((o, i) => <Balao key={o.slug} o={o} i={i} preco={preco![o.slug]} onPress={() => router.push({ pathname: "/servico/[slug]", params: { slug: o.slug } } as any)} />)}
     </View>
   );
 }

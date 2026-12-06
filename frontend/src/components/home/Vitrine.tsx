@@ -4,6 +4,8 @@ import { useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { useAuth } from "@/src/utils/auth";
+import { catalogoConsumidor } from "@/src/utils/perfil";
 
 const ATO_SUB: Record<string, string> = {
   "Entender o meu caso": "Diagnóstico e relatório do seu CNIS",
@@ -31,7 +33,8 @@ export function Vitrine() {
   const router = useRouter();
   const [itens, setItens] = useState<any[]>([]);
   const [aberto, setAberto] = useState<string | null>(null);
-  useEffect(() => { api<any>("/catalogo?perfil=consumidor").then((r) => setItens(r.itens || [])).catch(() => {}); }, []);
+  const { user } = useAuth();
+  useEffect(() => { api<any>(catalogoConsumidor(user)).then((r) => setItens(r.itens || [])).catch(() => {}); }, [user]);
   if (!itens.length) return null;
   const atos: string[] = [];
   itens.forEach((i) => { if (!atos.includes(i.ato)) atos.push(i.ato); });

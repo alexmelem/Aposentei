@@ -113,10 +113,12 @@ def test_revisao_consumidor_sem_pago_402_admin_passa():
     assert r.status_code == 200, r.text
 
 
-def test_pedido_sem_entrega_409():
+def test_revisao_e_pagamentos_voltaram_a_venda():
+    """Iter147: revisão e pagamento não recebido passaram a entregar resultado (conta interna: liberado sem cobrança real)."""
     for slug in ("revisao-beneficio", "pagamento-nao-recebido"):
-        r = requests.post(f"{BASE}/servicos/{slug}/pedido", json={"forma": "PIX"}, headers=EST["h"], timeout=30)
-        assert r.status_code == 409 and r.json()["detail"]["codigo"] == "SV-01", r.text
+        r = requests.post(f"{BASE}/servicos/{slug}/pedido", json={"forma": "PIX"}, headers=EST["adm"], timeout=30)
+        assert r.status_code == 200 and r.json()["status"] == "pago", r.text
+        CRIADOS["pedidos"].append(r.json()["pedido_id"])
 
 
 def test_pedido_simulacao_pericia_segue_normal_admin():

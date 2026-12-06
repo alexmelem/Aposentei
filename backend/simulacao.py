@@ -1,7 +1,7 @@
 """Simulação de aposentadoria do RGPS (urbana) pelas regras da EC 103/2019: idade (art. 18/19), pontos (art. 15),
 idade progressiva (art. 16), pedágio de 50% (art. 17) e pedágio de 100% (art. 20). Projeta mês a mês, supondo que a
 pessoa continue contribuindo (ou não), e mostra quando cada regra é cumprida e o percentual da média de cada uma.
-Não cobre aposentadoria especial, do professor, da pessoa com deficiência, rural nem servidor público."""
+Categorias: geral, especial, professor, pessoa com deficiência (LC 142/2013), rural e servidor público federal."""
 from datetime import date
 
 EC = date(2019, 11, 13)
@@ -40,50 +40,162 @@ def _coef(tc_meses: int, mulher: bool) -> int:
     return 60 + 2 * max(0, tc_meses // 12 - (15 if mulher else 20))
 
 
-def simular(sexo: str, nascimento: date, tc_hoje: int, tc_na_ec: int, hoje: date, continua: bool = True, media_centavos: int | None = None) -> dict:
-    """tc_hoje e tc_na_ec em meses de contribuição (hoje e em 13/11/2019)."""
+def _r(nome, detalhe, ok, coef, obs=None, salario_minimo=False):
+    return {"nome": nome, "detalhe": detalhe, "ok": ok, "coef": coef, "obs": obs, "salario_minimo": salario_minimo}
+
+
+def _regras(cat: str, mulher: bool, x: dict, falta_ec: int, tc_na_ec: int) -> dict:
+    """Cada regra: condição sobre o estado do mês (idade, tc e tempos específicos) e percentual da média."""
+    exig_tc = (30 if mulher else 35) * 12
+    geral = lambda st: min(_coef(st["tc"], mulher), 100)
+    R = {}
+    if cat in ("geral", "especial", "professor", "pcd"):
+        R["idade"] = _r("Aposentadoria por idade", f"{62 if mulher else 65} anos de idade e 15 anos de contribuição.",
+                        lambda st, d: st["idade"] >= (62 if mulher else 65) * 12 and st["tc"] >= 180, geral)
+        R["pontos"] = _r("Regra dos pontos", f"{30 if mulher else 35} anos de contribuição e idade + contribuição somando os pontos do ano ({'86 em 2019, até 100' if mulher else '96 em 2019, até 105'}).",
+                         lambda st, d: st["tc"] >= exig_tc and st["idade"] + st["tc"] >= _pontos_exigidos(d.year, mulher) * 12, geral)
+        R["idade_progressiva"] = _r("Idade mínima progressiva", f"{30 if mulher else 35} anos de contribuição e idade mínima que sobe 6 meses por ano ({'56 anos em 2019, até 62' if mulher else '61 anos em 2019, até 65'}).",
+                                    lambda st, d: st["tc"] >= exig_tc and st["idade"] >= _idade_progressiva(d.year, mulher), geral)
+        R["pedagio_100"] = _r("Pedágio de 100%", f"{57 if mulher else 60} anos de idade, {30 if mulher else 35} anos de contribuição e mais o mesmo tempo que faltava em 13/11/2019 ({_txt(falta_ec)}).",
+                              lambda st, d: st["idade"] >= (57 if mulher else 60) * 12 and st["tc"] >= exig_tc + falta_ec, lambda st: 100)
+        if 0 < falta_ec <= 24:
+            R["pedagio_50"] = _r("Pedágio de 50%", f"{30 if mulher else 35} anos de contribuição e mais metade do que faltava em 13/11/2019 ({_txt(falta_ec)}), sem idade mínima. O valor usa o fator previdenciário.",
+                                 lambda st, d: st["tc"] >= exig_tc + (falta_ec + 1) // 2, lambda st: None)
+        if tc_na_ec >= exig_tc:
+            for r in R.values():
+                r["obs"] = "Você já tinha o tempo antes da Reforma: pode ter direito adquirido pela regra antiga. Vale conferir com um advogado."
+    if cat == "especial":
+        g = int(x.get("grau_especial") or 25)
+        pts, idm = {15: (66, 55), 20: (76, 58), 25: (86, 60)}[g]
+        ce = (lambda st: min(60 + 2 * max(0, st["tc"] // 12 - 15), 100)) if g == 15 or mulher else (lambda st: min(60 + 2 * max(0, st["tc"] // 12 - 20), 100))
+        R["especial_pontos"] = _r("Especial: regra dos pontos", f"{g} anos de atividade especial e {pts} pontos (idade + tempo de contribuição) (EC 103/2019, art. 21).",
+                                  lambda st, d: st["esp"] >= g * 12 and st["idade"] + st["tc"] >= pts * 12, ce,
+                                  f"Se você já tinha {g} anos de atividade especial em 13/11/2019, tem direito adquirido à regra antiga, com 100% da média e sem idade mínima.")
+        R["especial_idade"] = _r("Especial: idade mínima", f"{g} anos de atividade especial e {idm} anos de idade (regra para quem começou a contribuir depois da Reforma).",
+                                 lambda st, d: st["esp"] >= g * 12 and st["idade"] >= idm * 12, ce)
+    if cat == "professor":
+        em = (25 if mulher else 30) * 12
+        falta_mag = max(0, em - x["mag_ec"])
+        R["prof_pontos"] = _r("Professor: regra dos pontos", f"{25 if mulher else 30} anos de magistério e pontos do ano ({'81 em 2019, até 92' if mulher else '91 em 2019, até 100'}).",
+                              lambda st, d: st["mag"] >= em and st["idade"] + st["tc"] >= min((81 if mulher else 91) + max(0, d.year - 2019), 92 if mulher else 100) * 12, geral)
+        R["prof_idade_progressiva"] = _r("Professor: idade mínima progressiva", f"{25 if mulher else 30} anos de magistério e idade mínima que sobe 6 meses por ano ({'51 anos em 2019, até 57' if mulher else '56 anos em 2019, até 60'}).",
+                                         lambda st, d: st["mag"] >= em and st["idade"] >= min((51 if mulher else 56) * 12 + 6 * max(0, d.year - 2019), (57 if mulher else 60) * 12), geral)
+        R["prof_pedagio_100"] = _r("Professor: pedágio de 100%", f"{52 if mulher else 55} anos de idade, {25 if mulher else 30} anos de magistério e mais o que faltava em 13/11/2019 ({_txt(falta_mag)}).",
+                                   lambda st, d: st["idade"] >= (52 if mulher else 55) * 12 and st["mag"] >= em + falta_mag, lambda st: 100)
+        R["prof_idade"] = _r("Professor: regra permanente", f"{57 if mulher else 60} anos de idade e 25 anos de magistério.",
+                             lambda st, d: st["idade"] >= (57 if mulher else 60) * 12 and st["mag"] >= 300, geral)
+    if cat == "pcd":
+        gd = x.get("grau_deficiencia") or "leve"
+        anos = {"grave": (20, 25), "moderada": (24, 29), "leve": (28, 33)}[gd][0 if mulher else 1]
+        R["pcd_tempo"] = _r("Pessoa com deficiência: por tempo", f"{anos} anos de contribuição na condição de pessoa com deficiência ({gd}), sem idade mínima (LC 142/2013).",
+                            lambda st, d: st["pcd"] >= anos * 12, lambda st: 100)
+        R["pcd_idade"] = _r("Pessoa com deficiência: por idade", f"{55 if mulher else 60} anos de idade e 15 anos de contribuição na condição de pessoa com deficiência (LC 142/2013).",
+                            lambda st, d: st["idade"] >= (55 if mulher else 60) * 12 and st["pcd"] >= 180, lambda st: min(70 + st["tc"] // 12, 100))
+    if cat == "rural":
+        R["rural_idade"] = _r("Aposentadoria rural por idade", f"{55 if mulher else 60} anos de idade e 15 anos de atividade rural (Lei 8.213/1991, art. 48, § 1º).",
+                              lambda st, d: st["idade"] >= (55 if mulher else 60) * 12 and st["rur"] >= 180, lambda st: None,
+                              "O trabalhador rural (segurado especial) recebe um salário mínimo. A prova da atividade rural é feita com documentos do período.", True)
+        R["hibrida"] = _r("Aposentadoria híbrida (rural + urbana)", f"{62 if mulher else 65} anos de idade e 15 anos somando o tempo rural e o urbano.",
+                          lambda st, d: st["idade"] >= (62 if mulher else 65) * 12 and st["tc"] + st["rur"] >= 180, lambda st: min(_coef(st["tc"] + st["rur"], mulher), 100))
+    if cat == "servidor":
+        cs = lambda st: min(60 + 2 * max(0, st["tc"] // 12 - 20), 100)
+        req = lambda st: st["sp"] >= 240 and st["cargo"] >= 60
+        R["serv_pontos"] = _r("Servidor: regra dos pontos", f"{'56 anos (57 a partir de 2022)' if mulher else '61 anos (62 a partir de 2022)'} de idade, {30 if mulher else 35} anos de contribuição, 20 de serviço público, 5 no cargo e os pontos do ano ({'86 em 2019, até 100' if mulher else '96 em 2019, até 105'}) (EC 103/2019, art. 4º).",
+                              lambda st, d: req(st) and st["tc"] >= exig_tc and st["idade"] >= ((56 if mulher else 61) + (1 if d.year >= 2022 else 0)) * 12 and st["idade"] + st["tc"] >= _pontos_exigidos(d.year, mulher) * 12, cs,
+                              "Quem entrou no serviço público até 31/12/2003 pode ter integralidade e paridade ao cumprir a idade de 62 (mulher) ou 65 (homem).")
+        R["serv_pedagio_100"] = _r("Servidor: pedágio de 100%", f"{57 if mulher else 60} anos de idade, {30 if mulher else 35} anos de contribuição, 20 de serviço público, 5 no cargo e mais o que faltava em 13/11/2019 ({_txt(falta_ec)}) (EC 103/2019, art. 20).",
+                                    lambda st, d: req(st) and st["idade"] >= (57 if mulher else 60) * 12 and st["tc"] >= exig_tc + falta_ec, lambda st: 100,
+                                    "Quem entrou no serviço público até 31/12/2003 pode ter integralidade e paridade nesta regra.")
+        R["serv_permanente"] = _r("Servidor: regra permanente", f"{62 if mulher else 65} anos de idade, 25 anos de contribuição, 10 de serviço público e 5 no cargo.",
+                                  lambda st, d: st["idade"] >= (62 if mulher else 65) * 12 and st["tc"] >= 300 and st["sp"] >= 120 and st["cargo"] >= 60, cs)
+    return R
+
+
+AVISO_CAT = {"servidor": "Regras do servidor federal (União). Estados e municípios podem ter regras próprias: confira a lei do seu regime.",
+             "especial": "A atividade especial precisa de PPP ou laudo de cada período.",
+             "professor": "Conta só o magistério na educação infantil, no ensino fundamental ou médio. O tempo de magistério em 13/11/2019 foi estimado pelo tempo informado.",
+             "pcd": "O grau da deficiência é definido em avaliação médica e social do INSS.",
+             "rural": "O tempo rural precisa de prova (documentos do período) ou de autodeclaração ratificada pelo INSS."}
+
+
+def simular(sexo: str, nascimento: date, tc_hoje: int, tc_na_ec: int, hoje: date, continua: bool = True, media_centavos: int | None = None,
+            categoria: str = "geral", extra: dict | None = None) -> dict:
+    """tc_hoje e tc_na_ec em meses. extra (meses): esp, grau_especial, mag, pcd, grau_deficiencia, rur, sp, cargo."""
     mulher = sexo.upper().startswith("F")
+    x = dict(extra or {})
+    x["mag_ec"] = max(0, int(x.get("mag") or 0) - (tc_hoje - tc_na_ec))
     exig_tc = (30 if mulher else 35) * 12
     falta_ec = max(0, exig_tc - tc_na_ec)
-    regras = {
-        "idade": {"nome": "Aposentadoria por idade", "detalhe": f"{62 if mulher else 65} anos de idade e 15 anos de contribuição."},
-        "pontos": {"nome": "Regra dos pontos", "detalhe": f"{30 if mulher else 35} anos de contribuição e idade + contribuição somando os pontos do ano ({'86 em 2019, até 100' if mulher else '96 em 2019, até 105'})."},
-        "idade_progressiva": {"nome": "Idade mínima progressiva", "detalhe": f"{30 if mulher else 35} anos de contribuição e idade mínima que sobe 6 meses por ano ({'56 anos em 2019, até 62' if mulher else '61 anos em 2019, até 65'})."},
-        "pedagio_100": {"nome": "Pedágio de 100%", "detalhe": f"{57 if mulher else 60} anos de idade, {30 if mulher else 35} anos de contribuição e mais o mesmo tempo que faltava em 13/11/2019 ({_txt(falta_ec)})."},
-    }
-    if tc_na_ec >= exig_tc:
-        for r in regras.values():
-            r["obs"] = "Você já tinha o tempo antes da Reforma: pode ter direito adquirido pela regra antiga. Vale conferir com um advogado."
-    pedagio50 = 0 < falta_ec <= 24
-    if pedagio50:
-        regras["pedagio_50"] = {"nome": "Pedágio de 50%", "detalhe": f"{30 if mulher else 35} anos de contribuição e mais metade do que faltava em 13/11/2019 ({_txt(falta_ec)}), sem idade mínima. O valor usa o fator previdenciário."}
-    for k in regras:
-        regras[k].update({"cumpre_em": None})
-    tc = tc_hoje
+    regras = _regras(categoria, mulher, x, falta_ec, tc_na_ec)
+    for r in regras.values():
+        r["cumpre_em"] = None
+    st = {"tc": tc_hoje, **{k: int(x.get(k) or 0) for k in ("esp", "mag", "pcd", "rur", "sp", "cargo")}}
     for i in range(0, 12 * 45 + 1):
         d = _add(hoje, i)
         if i and continua:
-            tc += 1
-        idade = _idade_meses(nascimento, d)
-        ok = {
-            "idade": idade >= (62 if mulher else 65) * 12 and tc >= 15 * 12,
-            "pontos": tc >= exig_tc and (idade + tc) >= _pontos_exigidos(d.year, mulher) * 12,
-            "idade_progressiva": tc >= exig_tc and idade >= _idade_progressiva(d.year, mulher),
-            "pedagio_100": idade >= (57 if mulher else 60) * 12 and tc >= exig_tc + falta_ec,
-        }
-        if pedagio50:
-            ok["pedagio_50"] = tc >= exig_tc + (falta_ec + 1) // 2
-        for k, v in ok.items():
-            if v and not regras[k]["cumpre_em"]:
-                coef = 100 if k == "pedagio_100" else None if k == "pedagio_50" else min(_coef(tc, mulher), 100)
-                regras[k].update({"cumpre_em": d.isoformat(), "ja_cumpre": i == 0, "idade": _txt(idade), "contribuicao": _txt(tc), "percentual": coef,
-                                  "valor_estimado_centavos": int(media_centavos * coef / 100) if media_centavos and coef else None})
+            for k in ("tc", "esp", "mag", "pcd", "sp", "cargo"):
+                if k == "tc" or st[k]:
+                    st[k] += 1
+            if categoria == "rural" and st["rur"]:
+                st["rur"] += 1
+        st["idade"] = _idade_meses(nascimento, d)
+        for k, r in regras.items():
+            if not r["cumpre_em"] and r["ok"](st, d):
+                coef = r["coef"](st)
+                r.update({"cumpre_em": d.isoformat(), "ja_cumpre": i == 0, "idade": _txt(st["idade"]), "contribuicao": _txt(st["tc"]), "percentual": coef,
+                          "valor_estimado_centavos": int(media_centavos * coef / 100) if media_centavos and coef else None})
         if all(r["cumpre_em"] for r in regras.values()):
             break
-    lista = [{"regra": k, **v} for k, v in regras.items()]
+    lista = [{"regra": k, **{a: b for a, b in v.items() if a not in ("ok", "coef")}} for k, v in regras.items()]
     lista.sort(key=lambda r: r["cumpre_em"] or "9999")
     prim = next((r for r in lista if r["cumpre_em"]), None)
-    return {"regras": lista, "primeira": prim, "tc_hoje": _txt(tc_hoje), "falta_na_reforma": _txt(falta_ec), "continua_contribuindo": continua,
-            "avisos": ["Simulação com o tempo que você informou: confira o tempo no seu CNIS antes de pedir.",
-                       "O valor é estimado sobre a média que você informou; a aposentadoria não pode ser menor que um salário mínimo.",
-                       "Não cobre aposentadoria especial, do professor, da pessoa com deficiência, rural nem de servidor público."]}
+    avisos = ["Simulação com o tempo informado ou lido dos seus documentos: confira no CNIS antes de pedir.",
+              "O valor é estimado sobre a média informada; a aposentadoria não pode ser menor que um salário mínimo."]
+    if categoria in AVISO_CAT:
+        avisos.append(AVISO_CAT[categoria])
+    return {"regras": lista, "primeira": prim, "tc_hoje": _txt(tc_hoje), "falta_na_reforma": _txt(falta_ec), "continua_contribuindo": continua, "categoria": categoria, "avisos": avisos}
+
+def _comps(ini: date, fim: date) -> set:
+    out, y, m = set(), ini.year, ini.month
+    while (y, m) <= (fim.year, fim.month):
+        out.add((y, m))
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out
+
+
+def _ate_ec(cs: set) -> int:
+    return sum(1 for c in cs if c <= (2019, 11))
+
+
+def tempo_dos_vinculos(cnis: list, ctps: list, remuneracoes: list, hoje: date, ler_data) -> dict:
+    """Tempo de contribuição contado por competência (mês), sem contar duas vezes o mesmo mês.
+    Vínculo do CNIS sem data de saída: vale até a última contribuição (remuneração) do próprio vínculo; sem ela,
+    até a última competência paga do CNIS. Carteira sem baixa: vínculo ainda aberto (até hoje)."""
+    rem = sorted({(int(r["competencia"][3:]), int(r["competencia"][:2])) for r in remuneracoes if len(r.get("competencia") or "") == 7})
+    ult_geral = date(rem[-1][0], rem[-1][1], 1) if rem else None
+    cs_cnis, det = set(rem), []
+    for v in cnis:
+        ini = ler_data(v.get("inicio"))
+        if not ini:
+            continue
+        fim, fonte = ler_data(v.get("fim")), "saida"
+        if not fim:
+            fim, fonte = ler_data(v.get("ultima")), "ultima_contribuicao"
+        if not fim:
+            fim, fonte = ult_geral, "ultima_do_cnis"
+        if not fim or fim < ini:
+            fim, fonte = ini, "sem_contribuicao"
+        fim = min(fim, hoje)
+        cs_cnis |= _comps(ini, fim)
+        det.append({**v, "fim_considerado": fim.isoformat(), "fonte_fim": fonte})
+    cs_ctps = set()
+    for v in ctps:
+        ini = ler_data(v.get("inicio"))
+        if ini:
+            cs_ctps |= _comps(ini, min(ler_data(v.get("fim")) or hoje, hoje))
+    cs_tudo = cs_cnis | cs_ctps
+    soma = [int(round(float(r["valor"]) * 100)) for r in remuneracoes
+            if len(r.get("competencia") or "") == 7 and (int(r["competencia"][3:]), int(r["competencia"][:2])) >= (1994, 7) and float(r.get("valor") or 0) > 0]
+    return {"cnis": {"tc": len(cs_cnis), "tc_ec": _ate_ec(cs_cnis)}, "com_carteira": {"tc": len(cs_tudo), "tc_ec": _ate_ec(cs_tudo)},
+            "so_na_carteira_meses": len(cs_tudo - cs_cnis), "vinculos_cnis": det,
+            "media_centavos": (sum(soma) // len(soma)) if soma else None, "competencias_com_salario": len(soma)}

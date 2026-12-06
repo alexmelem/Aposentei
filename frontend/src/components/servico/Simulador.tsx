@@ -2,15 +2,28 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { msgErro } from "@/src/utils/erro";
+import { LeituraDocs, Prefill } from "@/src/components/servico/LeituraDocs";
 
 const brl = (c: number) => (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 const dt = (iso: string) => { const [a, m] = iso.split("-"); return `${MESES[+m - 1]}/${a}`; };  // mês e ano: a projeção é mensal
 const num = (v: string) => v.replace(/\D/g, "").slice(0, 2);
+const CATS = [["geral", "Comum"], ["especial", "Especial"], ["professor", "Professor"], ["pcd", "Com deficiência"], ["rural", "Rural"], ["servidor", "Servidor público"]] as const;
+// tempo específico de cada categoria (anos), enviado em meses
+const EXTRA: Record<string, [string, string][]> = {
+  especial: [["esp", "Anos de atividade especial"]], professor: [["mag", "Anos de magistério"]], pcd: [["pcd", "Anos contribuindo com a deficiência"]],
+  rural: [["rur", "Anos de atividade rural"]], servidor: [["sp", "Anos de serviço público"], ["cargo", "Anos no cargo atual"]],
+};
 
 /** Simulação de aposentadoria (EC 103/2019): quando cada regra é cumprida e o percentual da média. Serve ao consumidor e ao escritório. */
-export function Simulador({ url, headers, caseId, ultima, testID }: { url: string; headers?: Record<string, string>; caseId?: string; ultima?: string; testID: string }) {
+export function Simulador({ url, headers, caseId, ultima, documentos, testID }: { url: string; headers?: Record<string, string>; caseId?: string; ultima?: string; documentos?: boolean; testID: string }) {
   const [f, setF] = useState({ sexo: "F", nascimento: "", tc_anos: "", tc_meses: "", tc_ec_anos: "", tc_ec_meses: "", media: "", continua: true });
+  const [cat, setCat] = useState<string>("geral");
+  const [ex, setEx] = useState<Record<string, string>>({ grau_especial: "25", grau_deficiencia: "leve" });
+  const lido = (p: Prefill) => setF((o) => ({ ...o, sexo: p.sexo || o.sexo, nascimento: p.nascimento ? p.nascimento.split("-").reverse().join("/") : o.nascimento,
+    tc_anos: String(Math.floor(p.tc / 12)), tc_meses: String(p.tc % 12), tc_ec_anos: String(Math.floor(p.tc_ec / 12)), tc_ec_meses: String(p.tc_ec % 12),
+    media: p.media_centavos ? (p.media_centavos / 100).toFixed(2).replace(".", ",") : o.media }));
   const [r, setR] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -20,7 +33,10 @@ export function Simulador({ url, headers, caseId, ultima, testID }: { url: strin
       if (!u?.entrada) return;
       const e = u.entrada;
       setF({ sexo: e.sexo, nascimento: e.nascimento.split("-").reverse().join("/"), tc_anos: String(e.tc_anos), tc_meses: String(e.tc_meses || ""), tc_ec_anos: String(e.tc_ec_anos),
-        tc_ec_meses: String(e.tc_ec_meses || ""), media: e.media_centavos ? String(e.media_centavos / 100) : "", continua: e.continua });
+        tc_ec_meses: String(e.tc_ec_meses || ""), media: e.media_centavos ? (e.media_centavos / 100).toFixed(2).replace(".", ",") : "", continua: e.continua });
+      if (e.categoria) setCat(e.categoria);
+      setEx({ grau_especial: String(e.grau_especial || 25), grau_deficiencia: e.grau_deficiencia || "leve",
+        ...Object.fromEntries(Object.values(EXTRA).flat().map(([k]) => [k, e[`${k}_meses`] ? String(+(e[`${k}_meses`] / 12).toFixed(1)).replace(".", ",") : ""])) });
       setR(u.resultado);
     }).catch(() => {});
   }, [ultima]);
@@ -29,25 +45,46 @@ export function Simulador({ url, headers, caseId, ultima, testID }: { url: strin
     const [d, m, a] = f.nascimento.split("/");
     if (!(d && m && a?.length === 4)) { setErr("Digite a data de nascimento como dd/mm/aaaa."); return; }
     if (!f.tc_anos || !f.tc_ec_anos) { setErr("Informe o tempo de contribuição de hoje e o de 13/11/2019."); return; }
+    const vazio = (EXTRA[cat] || []).find(([k]) => !parseFloat((ex[k] || "").replace(",", ".")));
+    if (vazio) { setErr(`Informe: ${vazio[1].toLowerCase()}.`); return; }
     setBusy(true);
     try {
-      const media = parseFloat(f.media.replace(/\./g, "").replace(",", "."));
+      const media = parseFloat(/^\d+\.\d{1,2}$/.test(f.media) ? f.media : f.media.replace(/\./g, "").replace(",", "."));  // "2506.17" (teclado com ponto) é decimal
       setR(await api<any>(url, { method: "POST", headers, body: JSON.stringify({ sexo: f.sexo, nascimento: `${a}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`, tc_anos: +f.tc_anos, tc_meses: +(f.tc_meses || 0),
-        tc_ec_anos: +f.tc_ec_anos, tc_ec_meses: +(f.tc_ec_meses || 0), continua: f.continua, media_centavos: media > 0 ? Math.round(media * 100) : null, case_id: caseId || null }) }));
-    } catch (e: any) { let t = String(e?.message || "Não foi possível simular agora."); try { t = JSON.parse(t).texto || t; } catch {} setErr(t === "saldo_insuficiente" ? "Créditos insuficientes." : t); }
+        tc_ec_anos: +f.tc_ec_anos, tc_ec_meses: +(f.tc_ec_meses || 0), continua: f.continua, media_centavos: media > 0 ? Math.round(media * 100) : null, case_id: caseId || null,
+        categoria: cat, grau_especial: +ex.grau_especial, grau_deficiencia: ex.grau_deficiencia,
+        ...Object.fromEntries((EXTRA[cat] || []).map(([k]) => [`${k}_meses`, Math.round(parseFloat((ex[k] || "0").replace(",", ".")) * 12) || 0])) }) }));
+    } catch (e: any) { setErr(msgErro(e, "Não foi possível simular agora.")); }
     finally { setBusy(false); }
   };
   const In = (k: keyof typeof f, rot: string, ph: string, w = 1) => (
     <View style={{ flex: w, gap: 4 }}>
       <Text style={s.lbl}>{rot}</Text>
-      <TextInput testID={`${testID}-${k}`} value={String(f[k])} placeholder={ph} placeholderTextColor={colors.muted} keyboardType="number-pad" style={s.input}
+      <TextInput testID={`${testID}-${k}`} value={String(f[k])} placeholder={ph} placeholderTextColor={colors.muted} keyboardType={k === "nascimento" ? "numbers-and-punctuation" : k === "media" ? "decimal-pad" : "number-pad"} style={s.input}
         onChangeText={(v) => setF({ ...f, [k]: k === "nascimento" ? v.replace(/[^\d/]/g, "").slice(0, 10) : k === "media" ? v.replace(/[^\d,.]/g, "") : num(v) })} />
     </View>
   );
   return (
     <View style={s.card} testID={testID}>
       <Text style={s.t}>Simulação da aposentadoria</Text>
-      <Text style={s.small}>Use o tempo de contribuição do seu CNIS. O app mostra quando você cumpre cada regra da Reforma da Previdência e quanto da média recebe em cada uma.</Text>
+      <Text style={s.small}>O app mostra quando você cumpre cada regra de aposentadoria e quanto da média recebe em cada uma.</Text>
+      {documentos ? <LeituraDocs onLido={lido} testID={`${testID}-docs`} /> : null}
+      <Text style={s.sec}>Tipo de aposentadoria</Text>
+      <View style={s.wrap}>
+        {CATS.map(([k, t]) => (
+          <Pressable key={k} testID={`${testID}-cat-${k}`} onPress={() => setCat(k)} style={[s.chipS, cat === k && s.chipOn]} accessibilityRole="radio" accessibilityState={{ selected: cat === k }}>
+            <Text style={[s.chipT, cat === k && { color: colors.onBrandPrimary }]}>{t}</Text>
+          </Pressable>
+        ))}
+      </View>
+      {cat === "especial" ? <Opc testID={`${testID}-grau-esp`} rot="A atividade especial dá direito com" val={ex.grau_especial} ops={[["15", "15 anos"], ["20", "20 anos"], ["25", "25 anos"]]} on={(v) => setEx({ ...ex, grau_especial: v })} /> : null}
+      {cat === "pcd" ? <Opc testID={`${testID}-grau-pcd`} rot="Grau da deficiência" val={ex.grau_deficiencia} ops={[["leve", "Leve"], ["moderada", "Moderada"], ["grave", "Grave"]]} on={(v) => setEx({ ...ex, grau_deficiencia: v })} /> : null}
+      {(EXTRA[cat] || []).map(([k, rot]) => (
+        <View key={k} style={{ gap: 4 }}>
+          <Text style={s.lbl}>{rot}</Text>
+          <TextInput testID={`${testID}-ex-${k}`} value={ex[k] || ""} onChangeText={(v) => setEx({ ...ex, [k]: v.replace(/[^\d,]/g, "").slice(0, 5) })} placeholder="ex.: 12" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={s.input} />
+        </View>
+      ))}
       <View style={s.row}>
         {(["F", "M"] as const).map((x) => (
           <Pressable key={x} testID={`${testID}-sexo-${x}`} onPress={() => setF({ ...f, sexo: x })} style={[s.chip, f.sexo === x && s.chipOn]} accessibilityRole="radio" accessibilityState={{ selected: f.sexo === x }}>
@@ -79,7 +116,7 @@ export function Simulador({ url, headers, caseId, ultima, testID }: { url: strin
               <Text style={s.small}>{x.detalhe}</Text>
               {x.cumpre_em ? <Text style={s.rv}>{x.ja_cumpre ? "Já cumpre hoje" : `Cumpre em ${dt(x.cumpre_em)}`} · {x.idade} de idade · {x.contribuicao} de contribuição</Text>
                 : <Text style={s.rv}>Não cumpre com esses dados.</Text>}
-              {x.cumpre_em ? <Text style={s.small}>{x.percentual ? `Recebe ${x.percentual}% da média${x.valor_estimado_centavos ? `: cerca de ${brl(x.valor_estimado_centavos)} por mês` : ""}.` : "Valor com o fator previdenciário (pode ser menor que a média)."}</Text> : null}
+              {x.cumpre_em && x.salario_minimo ? <Text style={s.small}>Recebe um salário mínimo por mês.</Text> : x.cumpre_em ? <Text style={s.small}>{x.percentual ? `Recebe ${x.percentual}% da média${x.valor_estimado_centavos ? `: cerca de ${brl(x.valor_estimado_centavos)} por mês` : ""}.` : "Valor com o fator previdenciário (pode ser menor que a média)."}</Text> : null}
               {x.obs ? <Text style={[s.small, { color: colors.warning }]}>{x.obs}</Text> : null}
             </View>
           ))}
@@ -90,7 +127,21 @@ export function Simulador({ url, headers, caseId, ultima, testID }: { url: strin
   );
 }
 
+function Opc({ rot, val, ops, on, testID }: { rot: string; val: string; ops: [string, string][]; on: (v: string) => void; testID: string }) {
+  return (
+    <View style={{ gap: 4 }} testID={testID}>
+      <Text style={s.lbl}>{rot}</Text>
+      <View style={s.row}>{ops.map(([k, t]) => (
+        <Pressable key={k} testID={`${testID}-${k}`} onPress={() => on(k)} style={[s.chip, val === k && s.chipOn]} accessibilityRole="radio" accessibilityState={{ selected: val === k }}>
+          <Text style={[s.chipT, val === k && { color: colors.onBrandPrimary }]}>{t}</Text>
+        </Pressable>))}</View>
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
+  wrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  chipS: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   card: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: spacing.md, gap: spacing.sm },
   t: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   sec: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface, marginTop: spacing.xs },

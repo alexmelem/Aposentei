@@ -81,6 +81,29 @@ def consumir_credito(itens: dict, perfil: str, slug: str, reaproveita: bool = Fa
     return it["creditos_reaproveitamento"] if reaproveita and it["creditos_reaproveitamento"] is not None else it["creditos"]
 
 
+# serviço do consumidor -> serviços semelhantes de cada perfil profissional (quando o perfil já tem, o do consumidor não aparece nele)
+SEMELHANTE = {
+    "diagnostico-caso": {"escritorio": ["diagnostico-caso"]},
+    "relatorio-caso": {"escritorio": ["leitura-cnis"]},
+    "relatorio-caso-especial": {"escritorio": ["leitura-cnis-ppp"], "contabil": ["mapa-tecnico-tempo-especial"]},
+    "revisao-beneficio": {"escritorio": ["analise-revisao", "conferencia-carta"], "contabil": ["revisao-beneficio-trabalhador"]},
+    "pagamento-nao-recebido": {"escritorio": ["conferencia-pagamento", "requerimento-pagamento"]},
+    "simulacao-beneficio": {"escritorio": ["simulacao-aposentadoria"], "contabil": ["simulacao-aposentadoria-trabalhador"]},
+    "recurso-negativa": {"escritorio": ["recurso-indeferimento"], "contabil": ["recurso-indeferimento-trabalhador"]},
+    "preparacao-pericia": {"escritorio": ["preparacao-pericia"], "contabil": ["preparacao-pericia-trabalhador"]},
+    "acompanhamento-caso": {"escritorio": ["acompanhamento-caso"]},
+}
+
+
+def vitrine_para(itens: dict, perfil: str | None) -> list:
+    """Serviços do consumidor que aparecem num perfil profissional: só os que o perfil ainda não tem de forma semelhante."""
+    vis = vitrine(itens)
+    if perfil not in ("escritorio", "contabil", "empresa"):
+        return vis
+    tem = {it["slug"] for it in itens.get(perfil, []) if it.get("nivel") != "bloqueado"}
+    return [it for it in vis if not set(SEMELHANTE.get(it["slug"], {}).get(perfil, [])) & tem]
+
+
 def vitrine(itens: dict) -> list:
     """Consumidor: preço em real, nunca crédito."""
     return [{k: v for k, v in it.items() if k not in ("creditos", "creditos_reaproveitamento")} for it in itens["consumidor"]]

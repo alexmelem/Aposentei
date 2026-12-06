@@ -1,0 +1,46 @@
+{
+  "summary": "Iter147 (consumer document reading with real AI + new consumer UI). BACKEND with real Emergent LLM (new tests/test_iter148_leitura_ia_cnis_revisao_pagamentos.py, 4/4 passed, run 3x): a synthetic CNIS PDF (reportlab) plus a CTPS with one extra job -> POST /simulacao/consumidor/documentos returned nascimento 1968-05-10, tempo.cnis.tc=81 (expected 40+41), com_carteira.tc=105, media_centavos=250617 (exact), BETA (no end date) fonte_fim='ultima_contribuicao', and divergencias [ausente_cnis GAMA, sem_fim BETA]. GET /requerimento returned 200 application/pdf. Revisão: 12 itens, valid situacao values, PDF 200. Pagamentos: sem_pagamento 04/2025 + desconto CONTRIB ASSOC 01/2025 found, PDF 200. Regression iter146+iter147: 28/28 passed. FRONTEND (390x844): simulador block, the collapsible 'Como conseguir o CNIS e a carteira' (opens/closes), all 6 category chips with the right extra fields, 'Ler meus documentos' (fills the form; the carteira switch adds 24 months), the requerimento button (PDF 200) and the professor simulation all PASS. Unpaid revisão/pagamento pages show the price (R$297/R$197), 'O que você recebe' and 3 payment options (no 'em preparação'). Paid pagamento page: analisar, results, PDF and the collapsible all PASS. Home empresa/contabil call /catalogo?perfil=consumidor&para=<perfil> (contabil hides relatorio-caso-especial) PASS. FAILURES: (1) revisão analisar on the first run (4 documents not yet read) -> HTTP 502 from the ingress (about 62s, more than the 60s limit). A retry with cached readings took 41.9s and worked. (2) In the Simulador, after the page reloads, the média is restored as '2506.17' and simular removes the dots -> media_centavos=25061700 -> 422, and the raw pydantic JSON is shown to the user. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/revisao/consumidor/analisar", "issue": "Reads each document with the LLM one after another (carta_inss, cnis, extrato_pagamento, ppp, ctps: up to 5 calls) and then makes 1 final LLM call (about 40s alone). A user with 4 documents not yet read takes about 62s and the ingress returns 502 to the client. The backend still finishes and saves the result at 12:30:17, but the user sees an error. The same risk applies to /simulacao/consumidor/documentos (CNIS + up to 6 CTPS reads one after another) and /pagamentos/consumidor/analisar (up to 4 extratos).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "extrato.analisar (POST /api/pagamentos/consumidor/analisar + PDF)", "issue": "Money in the achados text uses an English decimal point: 'Desconto … de R$ 45.00', and a_menor 'R$ {b:.2f}'. It should be pt-BR 'R$ 45,00'."},
+      {"endpoint": "GET /api/*/pdf?token=, /simulacao/consumidor/requerimento?token=", "issue": "The JWT goes in the query string, so it is written in full in the uvicorn access log (seen in backend.out.log). This is an existing pattern; consider a short-lived download token."},
+      {"endpoint": "POST /api/revisao/consumidor/analisar", "issue": "The LLM marked R8 'sem_indicio' with the trecho 'O documento não informa espécie…'. An absence of data should give 'precisa_documento'. Prompt quality only."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Simulador (ultima prefill)", "issue": "Simulador.tsx:35 restores the média as String(e.media_centavos/100) = '2506.17'. simular() (line 47) removes every '.' -> 250617 reais -> media_centavos 25061700 -> 422 'less_than_equal'. Any user who reloads the page after reading documents (média with cents) and taps 'Simular de novo' gets an error. Fix: use (e.media_centavos/100).toFixed(2).replace('.', ',') as lido() does.", "testID": "servico-sim-media", "priority": "HIGH"},
+      {"component": "Simulador / ResultadoLeitura / LeituraDocs error text", "issue": "Errors without detail.texto show raw text to the user: the pydantic 422 array JSON (seen on screen) or 'HTTP 502' (ingress timeout). Map 422 to a validation message and 5xx to a friendly 'a leitura demorou, tente de novo' message.", "testID": "servico-sim-erro, servico-rev-erro", "priority": "MEDIUM"},
+      {"component": "Simulador (ultima prefill)", "issue": "The category is restored from the last simulation, but its extra fields (mag/esp/pcd/rur/sp/cargo, graus) are not. After a reload the professor chip is active with 'Anos de magistério' empty, and simular sends mag_meses=0 without warning.", "testID": "servico-sim-ex-mag", "priority": "MEDIUM"},
+      {"component": "Simulador inputs", "issue": "nascimento and media TextInputs use keyboardType='number-pad'. On iOS this keyboard has no '/' or ',', so the user cannot type dd/mm/aaaa or cents. Auto-insert the slashes or use numbers-and-punctuation / decimal-pad.", "testID": "servico-sim-nascimento", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Revisão: Conferir meus documentos (first run)", "issue": "UI shows 'HTTP 502' after about 60s because of the backend latency described above. It works on retry.", "affected_testIDs": ["servico-rev-analisar", "servico-rev-erro"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter148_leitura_ia_cnis_revisao_pagamentos.py", "/app/backend/tests/ui_setup_iter148.py", "/app/test_reports/pytest/iter148.xml"],
+  "action_items": [
+    "Revisão analisar: read the documents in parallel (asyncio.gather) and/or run the analysis as a background job with polling (POST returns a job id, GET checks it) so it stays under the 60s ingress limit. Apply the same to simulacao/consumidor/documentos and pagamentos/consumidor/analisar. Another option: start _ler_doc at upload time.",
+    "Simulador.tsx:35: format the restored média with a comma (toFixed(2).replace('.', ',')). Also restore the category extras (mag_meses etc. and graus) from u.entrada.",
+    "Show a friendly message for 422 array details and for 5xx/'HTTP 502' in Simulador, LeituraDocs and ResultadoLeitura.",
+    "extrato.py: format money as pt-BR (R$ 45,00) in the achados text.",
+    "Simulador: give a usable keyboard / auto-mask for the dd/mm/aaaa and média fields on iOS."
+  ],
+  "critical_code_review_comments": [
+    "server.py revisao_analisar/_ler_doc: up to 6 LLM calls one after another inside one HTTP request, with no timeout budget.",
+    "server.py is over 17k lines (existing). The new consumer document-reading block (about 300 lines) could move to its own module.",
+    "Simulador.tsx: two different média formats (lido uses a comma, ultima uses a dot) while simular strips dots: the cause of the x100 bug."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter148_leitura_ia_cnis_revisao_pagamentos.py (new)", "/app/backend/tests/ui_setup_iter148.py (new)"],
+  "success_rate": {"backend": "100% of the AI API tests (4/4) + 28/28 regression; 1 latency failure reproduced through the UI on the first-run revisão", "frontend": "about 85% (13 of 15 checked flows pass; 2 failures: revisão 502 on first run, simulador re-simulate after reload)"},
+  "seed_data_creation": "Temporary TEST users (test_it148_*, test_it148ui_*) with planted servico_pedidos 'pago' and uploaded synthetic PDFs. All removed by id (users, pedidos, documents, simulacoes, revisoes/pagamentos_consumidor, sessions). Storage objects of the uploaded PDFs remain (there is no delete API). No Asaas charge created; payment buttons were not tapped.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run test_iter148_leitura_ia_cnis_revisao_pagamentos.py with -n 0 (real LLM, about 60s; synthetic PDF generators cnis_pdf/ctps_pdf/carta_pdf/extrato_pdf can be reused). UI: python tests/ui_setup_iter148.py setup (pago/nopay/emp/cont users), then upload docs for the pago user (see the generators), set localStorage 'inss_facil_token'=JSON.stringify(token), and override window.open to capture PDF URLs. Finally run ui_setup_iter148.py cleanup. To reproduce the 502: user with 4 unread docs (cnis, ctps, carta_inss, extrato_pagamento) -> Conferir on /servico/revisao-beneficio.",
+  "rca_of_issue": "Revisão 502: backend log shows LLM calls at 12:29:27, 12:29:33 and 12:30:18 for one request; the result was saved at 12:30:17 but there is no access-log line (the client was disconnected by the ingress about 60s). Cause: sequential _ler_doc for each document kind + the final REV_PROMPT call (about 40s alone, measured on a cached retry: 41.9s total). Simulador 422: Simulador.tsx:35 String(e.media_centavos/100) -> '2506.17'; line 47 .replace(/\\./g,'') -> '250617' -> x100 -> pydantic le=10000000 fails."
+}
