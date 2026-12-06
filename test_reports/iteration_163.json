@@ -1,0 +1,37 @@
+{
+  "summary": "Iter163, os 4 pedidos (logo no e-mail da proposta, lembrete em 5 dias, prazo de defesa do auto, aceite pelo link) e a lista de envios. Backend: novo arquivo tests/test_iter163_logo_lembrete_prazo_aceite.py com 8 testes; 6 passam e 2 falham por bugs reais. Regressão iter161+iter162: 31/31 passam. Frontend em 390px: em /espaco-servico/planejamento-empresario, 'Envios da proposta' mostra 'aceita em 06/12/2026 21:44 por TEST Fulano Aceitou', 'lembrete reenviado em 05/12/2026' e 'enviada, ainda não aberta'. 'Atualizar lista' funciona, com 44px de altura e sem rolagem horizontal. O que funciona: (1) o logo.png só sai com marca_propria + logo e o k certo (PNG ≤160px); fora isso dá 404. _proposta_email passa marca.logo_url=/api/marca/{oid}/logo.png?k=... e o send_email de verdade põe <img src=...> no cabeçalho, com from_name do escritório. Sem logo: logo_url None; sem marca: marca None. (2) _propostas_reenviar manda um único 'Lembrete:' para o envio velho e não aberto e grava lembrete_em e lembrete_status; não repete na segunda execução; envios abertos ou recentes ficam de fora. (3) O mapa-auto-infracao grava prazos_auto com prazo = ciência + 30. Os avisos dos marcos 10 e 3 saem uma vez cada, no app (kind 'prazo') e por e-mail; fora da janela não há aviso. (4) O aceite pelo link funciona: GET mostra o formulário; POST grava {em, nome, ip, navegador, pdf_sha256}, status 'aceita' e uma notificação 'Proposta aceita'. Sem nome, nome curto ou sem li: mensagem de erro e nada gravado. k errado: 404. Segundo POST não sobrescreve o banco. GET depois mostra 'já foi aceita'. A lista traz aceite_em, aceite_nome e lembrete_em, sem _id. Não há pacotes Expo obsoletos nos arquivos alterados.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/proposta/{eid}/aceite", "issue": "Quando a proposta já foi aceita, o segundo POST não grava (correto), mas a página mostra 'Aceite registrado. Obrigado, <NOVO nome>', com data e hora novas que nunca foram gravadas. Isso engana quem vê. Além disso, o PDF é gerado de novo antes de conferir se já existe aceite. O POST deveria responder como o GET ('já foi aceita em …', com a data gravada) quando r.modified_count == 0 ou e['aceite'] já existe. server.py ~linha 18014-18036."},
+      {"endpoint": "_motor_guardar / db.prazos_auto", "issue": "Se o mesmo auto (mesmo office+numero) for gerado de novo com outra data_ciencia, o prazo é atualizado, mas 'avisos' continua com os marcos antigos ($setOnInsert). Resultado: o novo prazo nunca é avisado. Reproduzido: avisos ficou [10, 3] com o prazo novo a 29 dias. Correção: zerar avisos quando o prazo mudar (por exemplo, update condicional ou $set avisos=[] se prazo != anterior). server.py ~linha 17695."},
+      {"endpoint": "_propostas_reenviar / _proposta_email (segundo plano)", "issue": "Os links do e-mail usam PUBLIC_BASE['url'], que só é preenchido depois de uma requisição HTTP. Logo depois de reiniciar o servidor, o lembrete pode sair com links relativos (/api/proposta/...) e logo quebrado. Como lembrete_em é gravado antes do envio, o lembrete não é refeito. Não há PUBLIC_URL de reserva no .env."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PropostasLista dt()/hora()", "issue": "dt() corta a data do ISO em UTC e hora() usa o fuso do aparelho. Perto da meia-noite no Brasil a data fica errada (01:30 UTC do dia 7 aparece como '07/12 22:30'). Usar toLocaleDateString('pt-BR') para a data também.", "testID": "propostas-envios", "priority": "low"},
+      {"component": "PropostasLista botão enviar", "issue": "Com 0 e-mails o texto fica 'Enviar  propostas', com dois espaços (`Enviar {n || \"\"} proposta`). Problema anterior a esta iteração, só estético.", "testID": "propostas-enviar", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter163_logo_lembrete_prazo_aceite.py", "/app/backend/tests/ui_setup_iter163.py", "/app/test_reports/pytest/pytest_iter163.xml", "/app/test_reports/pytest/pytest_iter163_regressao.xml"],
+  "action_items": [
+    "POST /api/proposta/{eid}/aceite: se já existe aceite, mostrar 'já foi aceita em <data gravada>' e não 'Aceite registrado' com o nome e a hora novos. Conferir antes de gerar o PDF.",
+    "prazos_auto: zerar 'avisos' quando o prazo do mesmo auto mudar ao gerar de novo.",
+    "Links dos e-mails em segundo plano: usar PUBLIC_URL de reserva ou só mandar o lembrete quando PUBLIC_BASE['url'] estiver preenchido (e não gravar lembrete_em se não houver base)."
+  ],
+  "critical_code_review_comments": [
+    "server.py tem 18409 linhas, muito acima do limite de 700. O bloco 'Motores dos serviços' deveria ir para um módulo próprio.",
+    "Os testes iter161/iter162 não apagavam db.prazos_auto no teardown e deixavam linhas órfãs TEST_ (escritórios já apagados). Teardown corrigido; 8 linhas órfãs TEST_ de escritórios inexistentes foram removidas.",
+    "As rotas públicas /api/proposta/{eid}/aceite (POST) e /api/marca/{oid}/logo.png não têm limite de requisições. Ambas são protegidas por HMAC, então o risco é baixo."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter163_logo_lembrete_prazo_aceite.py (novo)", "/app/backend/tests/ui_setup_iter163.py (novo)", "/app/backend/tests/test_iter161_portaria_lembrete_proposta_defesa_revisao.py (teardown: prazos_auto)", "/app/backend/tests/test_iter162_propostas_comparar_docx_whitelabel.py (teardown: prazos_auto)"],
+  "success_rate": {"backend": "95% (37/39: 6/8 do iter163 + 31/31 de regressão; as 2 falhas são bugs reais)", "frontend": "100%"},
+  "seed_data_creation": "Só contas, escritórios, envios e prazos TEST_, todos apagados por id. O logo de teste enviado ao object storage (office_logos/<oid de teste>) ficou lá, porque não há rota para apagar.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Rodar com: export MONGO_URL/DB_NAME de backend/.env e EXPO_PUBLIC_BACKEND_URL de frontend/.env; pytest -n 0. Testes de unidade importam server e fazem S.db=AsyncIOMotorClient(...) dentro de asyncio.run. Antes de rodar _propostas_reenviar/_prazos_auto_avisar, conferir se há documentos reais elegíveis (havia 0). UI: python tests/ui_setup_iter163.py; login em /pin com o CPF do usuário criado + PIN 7391 (é preciso gravar phone no usuário para pular /complete-phone); 'limpar' apaga."
+}

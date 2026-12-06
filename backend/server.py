@@ -2134,7 +2134,8 @@ async def send_email(*, to: str, subject: str, html: str, force: bool = False, r
     if await db.users.find_one({"email": (to or "").lower(), "is_demo": True}, {"_id": 1}):
         return None  # conta de demonstração (revisores das lojas): não envia e-mail real
     if marca:  # white label: cabeçalho e remetente com o nome (e a cor) de quem paga a marca própria
-        html = (f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='background:{marca.get('cor') or '#1F1F1F'}'><tr><td style='padding:14px 20px;"
+        img = f"<td style='padding:14px 0 14px 20px'><img src='{marca['logo_url']}' width='40' height='40' alt='' style='display:block;background:#fff;border-radius:6px'></td>" if marca.get("logo_url") else ""
+        html = (f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='background:{marca.get('cor') or '#1F1F1F'}'><tr>{img}<td style='padding:14px 20px;"
                 f"font-family:Arial,sans-serif;font-weight:800;font-size:22px;color:#FFFFFF'>{html_lib.escape(marca['nome'])}</td></tr></table>{html}")
     elif PUBLIC_BASE["url"]:  # cabeçalho com o logo completo em todos os e-mails
         html = (f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='background:#1F5FD6'><tr><td style='padding:14px 20px'>"
@@ -6143,6 +6144,10 @@ async def _reminder_loop():
                 await _portaria_lembrete()
             with suppress(Exception):
                 await _planejamentos_vencidos()
+            with suppress(Exception):
+                await _propostas_reenviar()
+            with suppress(Exception):
+                await _prazos_auto_avisar()
             with suppress(Exception):
                 await _caepi_atualizar()
             with suppress(Exception):
@@ -17544,6 +17549,26 @@ async def _selic_mensal() -> Optional[dict]:
     return {(y, m): v for y, m, v in (c or {}).get("valores", [])} if c else None
 
 
+async def _prazos_auto_avisar():
+    """Defesa do auto: avisa quem gerou a leitura 10 e 3 dias antes do fim do prazo de impugnação (no app e por e-mail)."""
+    hoje = datetime.now(TZ).date()
+    async for p in db.prazos_auto.find({"prazo": {"$gte": hoje.isoformat(), "$lte": (hoje + timedelta(days=10)).isoformat()}}, {"_id": 0}).limit(300):
+        falta = (date.fromisoformat(p["prazo"]) - hoje).days
+        marco = 3 if falta <= 3 else 10
+        if marco in (p.get("avisos") or []):
+            continue
+        r = await db.prazos_auto.update_one({"office_id": p["office_id"], "numero": p["numero"], "avisos": {"$ne": marco}}, {"$push": {"avisos": marco}})
+        if not r.modified_count:
+            continue
+        txt = (f"Faltam {falta} dia(s) para o fim do prazo de defesa do auto {p['numero']}{(' de ' + p['contribuinte']) if p.get('contribuinte') else ''}: "
+               f"impugnar até {date.fromisoformat(p['prazo']).strftime('%d/%m/%Y')} no e-CAC (ou pagar/parcelar com redução da multa).")
+        await _notify(p["user_id"], "Prazo da defesa do auto", txt, "prazo")
+        u = await db.users.find_one({"user_id": p["user_id"]}, {"_id": 0, "email": 1, "deletion_requested_at": 1})
+        if u and u.get("email") and not u.get("deletion_requested_at"):
+            with suppress(Exception):
+                await send_email(to=u["email"], subject=f"Prazo da defesa do auto: faltam {falta} dia(s)", html=f"<p>{_esc(txt)}</p>")
+
+
 _IDX_LEMBRETE = [False]
 
 
@@ -17667,6 +17692,12 @@ async def _motor_exec(slug: str, dados: dict) -> dict:
 
 async def _motor_guardar(slug: str, dados: dict, r: dict, user_id: str, office_id: Optional[str] = None, case_id: Optional[str] = None) -> str:
     rid = f"mr_{uuid.uuid4().hex[:14]}"
+    if slug == "mapa-auto-infracao" and office_id and _mot._data(dados.get("data_ciencia")):
+        prazo = (_mot._data(dados["data_ciencia"]) + timedelta(days=30)).isoformat()
+        chave = {"office_id": office_id, "numero": dados.get("numero") or rid}
+        ant = await db.prazos_auto.find_one(chave, {"_id": 0, "prazo": 1})
+        await db.prazos_auto.update_one(chave, {"$set": {"rid": rid, "user_id": user_id, "prazo": prazo, "contribuinte": dados.get("contribuinte") or "", "em": now_utc(),
+                                                         **({"avisos": []} if not ant or ant.get("prazo") != prazo else {})}}, upsert=True)  # prazo novo: avisos de novo
     if slug == "planejamento-empresario":  # revisão anual: um lembrete por empresário (o último planejamento reagenda)
         prox = now_utc() + timedelta(days=365)
         await db.lembretes_planejamento.update_one({"user_id": user_id, "office_id": office_id, "cliente": dados.get("cliente") or ""},
@@ -17832,6 +17863,68 @@ async def motor_res_docx(rid: str, ctx=Depends(office_ctx)):
     return Response(content=data, media_type=DOCX_MIME, headers={"Content-Disposition": f'attachment; filename="minuta_{d["slug"]}.docx"'})
 
 
+def _logo_k(office_id: str) -> str:
+    return _hmac.new(JWT_SECRET.encode(), f"logo:{office_id}".encode(), _hashlib.sha256).hexdigest()[:24]
+
+
+@api.get("/marca/{office_id}/logo.png")
+async def marca_logo_publico(office_id: str, k: str = ""):
+    """Logo do escritório para o topo dos e-mails (white label). Só responde com a taxa de marca própria ativa."""
+    off = pysecrets.compare_digest(k, _logo_k(office_id)) and await db.offices.find_one({"office_id": office_id}, {"_id": 0})
+    logo, _, ativa = await _marca(off) if off else (None, None, False)
+    if not (ativa and logo):
+        raise HTTPException(status_code=404, detail="nao_encontrado")
+    return Response(content=await run_in_threadpool(_logo_png, logo), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+def _logo_png(logo: bytes) -> bytes:
+    from PIL import Image
+    with Image.open(io.BytesIO(logo)) as im:
+        im = im.convert("RGBA")
+        im.thumbnail((160, 160))
+        b = io.BytesIO()
+        im.save(b, "PNG")
+    return b.getvalue()
+
+
+async def _proposta_email(e: dict, lembrete: bool = False) -> Optional[str]:
+    """Monta e envia o e-mail da proposta (primeiro envio ou lembrete), com a marca própria quando ativa."""
+    d = await db.motor_resultados.find_one({"rid": e["rid"], "office_id": e["office_id"]}, {"_id": 0, "dados": 1, "resultado": 1})
+    off = d and await db.offices.find_one({"office_id": e["office_id"]}, {"_id": 0})
+    if not off:
+        return None
+    logo, cor, ativa = await _marca(off)
+    nome_off = off.get("name") or "o escritório"
+    marca = {"nome": nome_off, "cor": cor, "logo_url": f"{PUBLIC_BASE['url'] or ''}/api/marca/{off['office_id']}/logo.png?k={_logo_k(off['office_id'])}" if logo else None} if ativa else None
+    base = f"{PUBLIC_BASE['url'] or ''}/api/proposta/{e['envio_id']}"
+    k = _proposta_k(e["envio_id"])
+    cli = html_lib.escape(d["dados"].get("cliente") or "")
+    res = {x["rotulo"]: x["valor"] for x in d["resultado"]["resumo"]}
+    btn = "display:inline-block;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:700;margin:4px 8px 4px 0"
+    corpo = (f"<div style='font-family:Arial,sans-serif;font-size:16px;line-height:1.5;color:#111;padding:20px'>"
+             + (f"<p><b>Lembrete:</b> a proposta abaixo ainda não foi aberta.</p>" if lembrete else "")
+             + f"<p>Olá{(', ' + cli) if cli else ''},</p><p>{html_lib.escape(nome_off)} preparou a sua proposta de planejamento previdenciário.</p>"
+             f"<p><b>Aposentadoria provável:</b> {html_lib.escape(res.get('Aposenta em', '-'))}<br/><b>Custo mensal:</b> {html_lib.escape(next((v for kk, v in res.items() if kk.startswith('Custo mensal')), '-'))}"
+             f"<br/><b>Benefício estimado:</b> {html_lib.escape(next((v for kk, v in res.items() if kk.startswith('Benefício estimado')), '-'))}</p>"
+             f"<p><a href='{base}?k={k}' style='{btn};background:#1F5FD6;color:#fff'>Abrir a proposta (PDF)</a>"
+             f"<a href='{base}/aceite?k={k}' style='{btn};background:#1E7F4F;color:#fff'>Aceitar a proposta</a></p>"
+             f"<p style='font-size:13px;color:#555'>Estimativa com as regras e a tabela do INSS em vigor. Responda este e-mail para falar com {html_lib.escape(nome_off)}.</p></div>")
+    quem = await db.users.find_one({"user_id": e["por"]}, {"_id": 0, "email": 1}) or {}
+    return await send_email(to=e["email"], subject=("Lembrete: " if lembrete else "") + f"Sua proposta de planejamento previdenciário — {nome_off}", html=corpo, force=True,
+                            reply_to=quem.get("email") or None, marca=marca)
+
+
+async def _propostas_reenviar():
+    """Proposta não aberta em 5 dias: reenvia uma vez (lembrete), com o mesmo link."""
+    if not PUBLIC_BASE["url"]:  # logo após reiniciar ainda não se sabe o endereço público: links sairiam quebrados
+        return
+    async for e in db.propostas_envios.find({"status": "enviado", "aberturas": [], "lembrete_em": None, "enviado_em": {"$lt": now_utc() - timedelta(days=5)}}, {"_id": 0}).limit(100):
+        r = await db.propostas_envios.update_one({"envio_id": e["envio_id"], "lembrete_em": None}, {"$set": {"lembrete_em": now_utc()}})
+        if r.modified_count:
+            mid = await _proposta_email(e, lembrete=True)
+            await db.propostas_envios.update_one({"envio_id": e["envio_id"]}, {"$set": {"lembrete_status": "enviado" if mid else "falhou"}})
+
+
 def _proposta_k(eid: str) -> str:
     return _hmac.new(JWT_SECRET.encode(), f"proposta:{eid}".encode(), _hashlib.sha256).hexdigest()[:32]
 
@@ -17846,8 +17939,6 @@ async def motor_propostas_enviar(body: PropostaEnvioIn, ctx=Depends(office_ctx))
     _no_apoio(ctx)
     if await db.propostas_envios.count_documents({"office_id": ctx["office_id"], "enviado_em": {"$gt": now_utc() - timedelta(days=1)}}) + len(body.envios) > 200:
         raise HTTPException(status_code=429, detail={"codigo": "MO-10", "texto": "Limite de 200 envios por dia."})
-    marca_off, nome_off = await _marca_ctx(ctx)
-    quem = await db.users.find_one({"user_id": ctx["user_id"]}, {"_id": 0, "email": 1}) or {}
     out = []
     for e in body.envios:
         rid, email = str(e.get("rid") or ""), str(e.get("email") or "").strip().lower()
@@ -17859,18 +17950,11 @@ async def motor_propostas_enviar(body: PropostaEnvioIn, ctx=Depends(office_ctx))
             out.append({"rid": rid, "email": email, "ok": False, "erro": "proposta não encontrada"})
             continue
         eid = f"pe_{uuid.uuid4().hex[:16]}"
-        link = f"{PUBLIC_BASE['url'] or ''}/api/proposta/{eid}?k={_proposta_k(eid)}"
-        cli = html_lib.escape(d["dados"].get("cliente") or "")
-        res = {x["rotulo"]: x["valor"] for x in d["resultado"]["resumo"]}
-        corpo = (f"<div style='font-family:Arial,sans-serif;font-size:16px;line-height:1.5;color:#111;padding:20px'>"
-                 f"<p>Olá{(', ' + cli) if cli else ''},</p><p>{html_lib.escape(nome_off)} preparou a sua proposta de planejamento previdenciário.</p>"
-                 f"<p><b>Aposentadoria provável:</b> {html_lib.escape(res.get('Aposenta em', '-'))}<br/><b>Custo mensal:</b> {html_lib.escape(next((v for k, v in res.items() if k.startswith('Custo mensal')), '-'))}"
-                 f"<br/><b>Benefício estimado:</b> {html_lib.escape(next((v for k, v in res.items() if k.startswith('Benefício estimado')), '-'))}</p>"
-                 f"<p><a href='{link}' style='display:inline-block;background:#1F5FD6;color:#fff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:700'>Abrir a proposta completa (PDF)</a></p>"
-                 f"<p style='font-size:13px;color:#555'>Estimativa com as regras e a tabela do INSS em vigor. Responda este e-mail para falar com {html_lib.escape(nome_off)}.</p></div>")
-        mid = await send_email(to=email, subject=f"Sua proposta de planejamento previdenciário — {nome_off}", html=corpo, force=True, reply_to=quem.get("email") or None, marca=marca_off)
-        await db.propostas_envios.insert_one({"envio_id": eid, "rid": rid, "office_id": ctx["office_id"], "por": ctx["user_id"], "email": email, "cliente": d["dados"].get("cliente") or "",
-                                              "email_id": mid, "status": "enviado" if mid else "falhou", "enviado_em": now_utc(), "aberturas": []})
+        env = {"envio_id": eid, "rid": rid, "office_id": ctx["office_id"], "por": ctx["user_id"], "email": email, "cliente": d["dados"].get("cliente") or "",
+               "status": "enviando", "enviado_em": now_utc(), "aberturas": [], "lembrete_em": None, "aceite": None}
+        await db.propostas_envios.insert_one(dict(env))
+        mid = await _proposta_email(env)
+        await db.propostas_envios.update_one({"envio_id": eid}, {"$set": {"email_id": mid, "status": "enviado" if mid else "falhou"}})
         out.append({"rid": rid, "email": email, "ok": bool(mid), "envio_id": eid, **({} if mid else {"erro": "o serviço de e-mail recusou"})})
     return {"enviados": sum(1 for x in out if x["ok"]), "resultados": out}
 
@@ -17880,9 +17964,11 @@ async def motor_propostas(ctx=Depends(office_ctx)):
     """Planejamentos do escritório (para o envio em lista) e o registro de cada envio."""
     _no_apoio(ctx)
     plans = await db.motor_resultados.find({"office_id": ctx["office_id"], "slug": "planejamento-empresario"}, {"_id": 0, "rid": 1, "dados.cliente": 1, "em": 1}).sort("em", DESCENDING).to_list(100)
-    envs = await db.propostas_envios.find({"office_id": ctx["office_id"]}, {"_id": 0, "envio_id": 1, "rid": 1, "email": 1, "cliente": 1, "status": 1, "enviado_em": 1, "aberturas": 1}).sort("enviado_em", DESCENDING).to_list(300)
+    envs = await db.propostas_envios.find({"office_id": ctx["office_id"]}, {"_id": 0, "envio_id": 1, "rid": 1, "email": 1, "cliente": 1, "status": 1, "enviado_em": 1, "aberturas": 1,
+                                                                          "lembrete_em": 1, "aceite.em": 1, "aceite.nome": 1}).sort("enviado_em", DESCENDING).to_list(300)
     return {"planejamentos": [{"rid": p["rid"], "cliente": (p.get("dados") or {}).get("cliente") or "", "em": _iso(p["em"])} for p in plans],
-            "envios": [{**_iso_all({k: v for k, v in e.items() if k != "aberturas"}), "aberto": bool(e.get("aberturas")),
+            "envios": [{**_iso_all({k: v for k, v in e.items() if k not in ("aberturas", "aceite")}), "aberto": bool(e.get("aberturas")),
+                        "aceite_em": _iso((e.get("aceite") or {}).get("em")), "aceite_nome": (e.get("aceite") or {}).get("nome"),
                         "aberto_em": _iso(e["aberturas"][0]["em"]) if e.get("aberturas") else None} for e in envs]}
 
 
@@ -17899,6 +17985,61 @@ async def proposta_publica(eid: str, req: Request, k: str = ""):
     await db.propostas_envios.update_one({"envio_id": eid}, {"$push": {"aberturas": {"em": now_utc(), "ip": _ac_ip(req)}}})
     logo, cor, ativa = await _marca(off)
     return _motor_res_pdf(d, {"nome": off.get("name") or "", "logo": logo, "cor": cor} if ativa else None, off.get("name") or "")
+
+
+def _aceite_page(msg: str, form: str = "") -> "Response":
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse("<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Aceite da proposta</title>"
+                        "<style>body{font-family:Arial,sans-serif;max-width:560px;margin:24px auto;padding:0 16px;font-size:17px;line-height:1.5;color:#111}"
+                        "input{width:100%;min-height:48px;font-size:17px;padding:8px;border:1px solid #999;border-radius:8px;box-sizing:border-box}"
+                        "button{width:100%;min-height:52px;margin-top:16px;font-size:17px;font-weight:700;background:#1E7F4F;color:#fff;border:0;border-radius:8px}"
+                        "label{display:block;margin-top:12px;font-weight:700}.box{padding:16px;border:1px solid #ccc;border-radius:12px}</style></head><body>"
+                        f"<h2>Proposta de planejamento previdenciário</h2><div class='box'>{msg}{form}</div></body></html>")
+
+
+@api.get("/proposta/{eid}/aceite")
+async def proposta_aceite_form(eid: str, k: str = ""):
+    if not pysecrets.compare_digest(k, _proposta_k(eid)):
+        raise HTTPException(status_code=404, detail="nao_encontrado")
+    e = await db.propostas_envios.find_one({"envio_id": eid}, {"_id": 0})
+    if not e:
+        raise HTTPException(status_code=404, detail="nao_encontrado")
+    if e.get("aceite"):
+        return _aceite_page(f"<p>Esta proposta já foi aceita em {_aware(e['aceite']['em']).astimezone(TZ).strftime('%d/%m/%Y às %H:%M')}.</p>")
+    off = await db.offices.find_one({"office_id": e["office_id"]}, {"_id": 0, "name": 1}) or {}
+    return _aceite_page(f"<p>{_esc(off.get('name') or 'O escritório')} enviou a proposta para {_esc(e.get('cliente') or 'você')}. "
+                        f"<a href='/api/proposta/{eid}?k={k}'>Leia a proposta (PDF)</a> antes de aceitar.</p>",
+                        f"<form method='post' action='/api/proposta/{eid}/aceite?k={k}'><label for='nome'>Seu nome completo</label><input id='nome' name='nome' required minlength='3' maxlength='120'>"
+                        "<label><input type='checkbox' name='li' value='1' required style='width:auto;min-height:auto'> Li a proposta e aceito o planejamento proposto</label>"
+                        "<button type='submit'>Aceitar a proposta</button></form>")
+
+
+@api.post("/proposta/{eid}/aceite")
+async def proposta_aceite(eid: str, req: Request, k: str = "", nome: str = Form(""), li: str = Form("")):
+    """Aceite pelo próprio link do e-mail: grava nome, data, IP, navegador e o hash do PDF aceito; avisa quem enviou."""
+    if not pysecrets.compare_digest(k, _proposta_k(eid)):
+        raise HTTPException(status_code=404, detail="nao_encontrado")
+    nome = " ".join(nome.split())[:120]
+    if len(nome) < 3 or li != "1":
+        return _aceite_page("<p style='color:#B00020'>Informe o seu nome e marque que leu a proposta.</p>", f"<p><a href='/api/proposta/{eid}/aceite?k={k}'>Voltar</a></p>")
+    e = await db.propostas_envios.find_one({"envio_id": eid}, {"_id": 0})
+    if e and e.get("aceite"):  # aceite já gravado: não regrava nem finge um novo
+        return _aceite_page(f"<p>Esta proposta já foi aceita em {_aware(e['aceite']['em']).astimezone(TZ).strftime('%d/%m/%Y às %H:%M')} por {_esc(e['aceite']['nome'])}.</p>")
+    d = e and await db.motor_resultados.find_one({"rid": e["rid"], "office_id": e["office_id"]}, {"_id": 0})
+    off = d and await db.offices.find_one({"office_id": e["office_id"]}, {"_id": 0})
+    if not off:
+        raise HTTPException(status_code=404, detail="nao_encontrado")
+    logo, cor, ativa = await _marca(off)
+    pdf = _motor_res_pdf(d, {"nome": off.get("name") or "", "logo": logo, "cor": cor} if ativa else None, off.get("name") or "").body
+    aceite = {"em": now_utc(), "nome": nome, "ip": _ac_ip(req), "navegador": (req.headers.get("user-agent") or "")[:200], "pdf_sha256": _hashlib.sha256(pdf).hexdigest()}
+    r = await db.propostas_envios.update_one({"envio_id": eid, "aceite": None}, {"$set": {"aceite": aceite, "status": "aceita"}})
+    if not r.modified_count:  # aceite simultâneo: vale o primeiro gravado
+        e = await db.propostas_envios.find_one({"envio_id": eid}, {"_id": 0, "aceite": 1})
+        return _aceite_page(f"<p>Esta proposta já foi aceita em {_aware(e['aceite']['em']).astimezone(TZ).strftime('%d/%m/%Y às %H:%M')} por {_esc(e['aceite']['nome'])}.</p>")
+    if r.modified_count:
+        await _notify(e["por"], "Proposta aceita", f"{nome} aceitou a proposta de planejamento{(' de ' + e['cliente']) if e.get('cliente') else ''} em {aceite['em'].astimezone(TZ).strftime('%d/%m/%Y %H:%M')}.", "info")
+    return _aceite_page(f"<p><b>Aceite registrado.</b> Obrigado, {_esc(nome)}. {_esc(off.get('name') or 'O escritório')} foi avisado.</p>"
+                        f"<p style='font-size:14px;color:#555'>Registro: {aceite['em'].astimezone(TZ).strftime('%d/%m/%Y %H:%M')} · código {eid}</p>")
 
 
 def _comparar(a: dict, b: dict) -> dict:

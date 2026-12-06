@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="8" time="9.960" timestamp="2026-12-06T22:42:13.042492+00:00" hostname="agent-env-a93e9415-a055-45ac-bd5c-7591034523ec"><testcase classname="tests.test_iter163_logo_lembrete_prazo_aceite" name="test_logo_publico" time="4.937" /><testcase classname="tests.test_iter163_logo_lembrete_prazo_aceite" name="test_proposta_email_marca" time="0.904" /><testcase classname="tests.test_iter163_logo_lembrete_prazo_aceite" name="test_send_email_header_img" time="0.006" /><testcase classname="tests.test_iter163_logo_lembrete_prazo_aceite" name="test_propostas_reenviar" time="0.099" /><testcase classname="tests.test_iter163_logo_lembrete_prazo_aceite" name="test_prazos_auto" time="0.671" /><testcase classname="tests.test_iter163_logo_lembrete_prazo_aceite" name="test_prazos_auto_regerar_atualiza" time="0.323"><failure message="AssertionError: prazo mudou mas avisos antigos ficaram [10, 3]: o novo prazo nunca será avisado&#10;assert [10, 3] == []&#10;  &#10;  Left contains 2 more items, first extra item: 10&#10;  &#10;  Full diff: (-: missing in left side, +: extra in left side)&#10;  - []&#10;  + [&#10;  +     10,&#10;  +     3,&#10;  + ]">E   AssertionError: prazo mudou mas avisos antigos ficaram [10, 3]: o novo prazo nunca será avisado
+    assert [10, 3] == []
+      
+      Left contains 2 more items, first extra item: 10
+      
+      Full diff: (-: missing in left side, +: extra in left side)
+      - []
+      + [
+      +     10,
+      +     3,
+      + ]</failure></testcase><testcase classname="tests.test_iter163_logo_lembrete_prazo_aceite" name="test_aceite_fluxo" time="2.879" /><testcase classname="tests.test_iter163_logo_lembrete_prazo_aceite" name="test_aceite_segundo_post_mensagem" time="0.010"><failure message="AssertionError: segundo POST mostra 'Aceite registrado. Obrigado, TEST Outro Nome' embora não tenha gravado&#10;assert 'TEST Outro Nome' not in '&lt;!doctype h...body&gt;&lt;/html&gt;'&#10;  &#10;  'TEST Outro Nome' is contained here:&#10;[+3 more lines; full report in element text]">E   AssertionError: segundo POST mostra 'Aceite registrado. Obrigado, TEST Outro Nome' embora não tenha gravado
+    assert 'TEST Outro Nome' not in '&lt;!doctype h...body&gt;&lt;/html&gt;'
+      
+      'TEST Outro Nome' is contained here:
+        &lt;!doctype html&gt;&lt;html lang='pt-BR'&gt;&lt;head&gt;&lt;meta charset='utf-8'&gt;&lt;meta name='viewport' content='width=device-width,initial-scale=1'&gt;&lt;title&gt;Aceite da proposta&lt;/title&gt;&lt;style&gt;body{font-family:Arial,sans-serif;max-width:560px;margin:24px auto;padding:0 16px;font-size:17px;line-height:1.5;color:#111}input{width:100%;min-height:48px;font-size:17px;padding:8px;border:1px solid #999;border-radius:8px;box-sizing:border-box}button{width:100%;min-height:52px;margin-top:16px;font-size:17px;font-weight:700;background:#1E7F4F;color:#fff;border:0;border-radius:...
+      
+      ...Full output truncated, use '-vv' to show</failure></testcase></testsuite></testsuites>

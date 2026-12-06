@@ -4,7 +4,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 
-const dt = (s?: string) => (s ? s.slice(0, 10).split("-").reverse().join("/") : "");
+const dt = (s?: string) => (s ? new Date(s).toLocaleDateString("pt-BR") : "");  // dia no fuso do aparelho, igual à hora
 const hora = (s?: string) => (s ? new Date(s).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "");
 
 /** Envio em lista: as propostas de planejamento do escritório, um e-mail por empresário, e o registro de cada envio. */
@@ -36,7 +36,7 @@ export function PropostasLista({ versao = 0 }: { versao?: number }) {
   return (
     <View style={s.card} testID="propostas-lista">
       <Text style={s.h}>Enviar propostas em lista</Text>
-      <Text style={s.small}>Digite o e-mail de cada empresário e envie todas de uma vez.</Text>
+      <Text style={s.small}>Digite o e-mail de cada empresário e envie todas de uma vez. O empresário pode aceitar pelo próprio e-mail; quem não abrir em 5 dias recebe um lembrete.</Text>
       <Pressable testID="propostas-atualizar" onPress={load} style={s.link} accessibilityRole="button"><Text style={s.linkT}>Atualizar lista</Text></Pressable>
       {d.planejamentos.slice(0, 30).map((p: any) => (
         <View key={p.rid} style={s.item}>
@@ -46,7 +46,7 @@ export function PropostasLista({ versao = 0 }: { versao?: number }) {
         </View>
       ))}
       <Pressable testID="propostas-enviar" onPress={enviar} disabled={busy || !n} style={[s.btn, (busy || !n) && { opacity: 0.5 }]} accessibilityRole="button">
-        {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>Enviar {n || ""} proposta{n === 1 ? "" : "s"}</Text>}
+        {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{n ? `Enviar ${n} proposta${n === 1 ? "" : "s"}` : "Enviar propostas"}</Text>}
       </Pressable>
       {msg ? <Text testID="propostas-msg" style={[s.small, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]}>{msg.t}</Text> : null}
       {d.envios.length ? (
@@ -54,8 +54,8 @@ export function PropostasLista({ versao = 0 }: { versao?: number }) {
           <Text style={s.t}>Envios da proposta</Text>
           {d.envios.slice(0, 50).map((e: any) => (
             <Text key={e.envio_id} style={s.small}>
-              {dt(e.enviado_em)} · {e.cliente || "-"} · {e.email} · <Text style={{ fontWeight: "700", color: e.status === "falhou" ? colors.error : e.aberto ? colors.success : colors.onSurface }}>
-                {e.status === "falhou" ? "falhou" : e.aberto ? `aberta em ${dt(e.aberto_em)}` : "enviada, ainda não aberta"}</Text>
+              {dt(e.enviado_em)} · {e.cliente || "-"} · {e.email} · <Text style={{ fontWeight: "700", color: e.status === "falhou" ? colors.error : e.aceite_em || e.aberto ? colors.success : colors.onSurface }}>
+                {e.status === "falhou" ? "falhou" : e.aceite_em ? `aceita em ${dt(e.aceite_em)} ${hora(e.aceite_em)} por ${e.aceite_nome}` : e.aberto ? `aberta em ${dt(e.aberto_em)}` : e.lembrete_em ? `lembrete reenviado em ${dt(e.lembrete_em)}` : "enviada, ainda não aberta"}</Text>
             </Text>
           ))}
         </View>

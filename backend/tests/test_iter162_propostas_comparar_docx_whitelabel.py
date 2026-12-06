@@ -67,6 +67,7 @@ def setup():
     for oid in C["offices"]:
         DB.propostas_envios.delete_many({"office_id": oid})
         DB.lembretes_planejamento.delete_many({"office_id": oid})
+        DB.prazos_auto.delete_many({"office_id": oid})
         DB.motor_resultados.delete_many({"office_id": oid})
         for c in ("offices", "office_members", "subscriptions", "credit_grants", "consumos", "acesso_espaco_log", "office_invites"):
             DB[c].delete_many({"office_id": oid})
