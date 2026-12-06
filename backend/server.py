@@ -1,6 +1,7 @@
 from urllib.parse import quote
 import asyncio
 import hmac as _hmac
+import html as html_lib
 import hashlib as _hashlib
 import os
 import logging
@@ -645,6 +646,31 @@ class SenhaIn(BaseModel):
 
 
 _SENHA_DUMMY = hash_password("senha-falsa-para-tempo-constante")
+
+
+class SenhaConfirmarIn(BaseModel):
+    cpf: str = Field(max_length=20)
+    codigo: str = Field(pattern=r"^[0-9]{6}$")
+    senha: str = Field(min_length=8, max_length=72)
+
+
+@api.post("/auth/senha/redefinir/confirmar")
+async def senha_reset_confirmar(body: SenhaConfirmarIn):
+    """Troca a senha esquecida com o mesmo código de 6 dígitos enviado ao e-mail (pedido em /auth/pin/redefinir/pedir)."""
+    if not re.search(r"[A-Za-z]", body.senha) or not re.search(r"\d", body.senha):
+        raise HTTPException(status_code=422, detail="senha_fraca")
+    u = await _user_por_cpf(body.cpf)
+    rec = u and await db.pin_reset_codes.find_one({"user_id": u["user_id"], "used_at": None, "expires_at": {"$gt": now_utc()}}, {"_id": 0}, sort=[("created_at", DESCENDING)])
+    if not rec or rec.get("tentativas", 0) >= 5 or not pysecrets.compare_digest(rec["code_hash"], _pin_reset_hash(body.codigo)):
+        if rec:
+            await db.pin_reset_codes.update_one({"user_id": u["user_id"], "code_hash": rec["code_hash"]}, {"$inc": {"tentativas": 1}})
+        raise HTTPException(status_code=400, detail="codigo_invalido")
+    r = await db.pin_reset_codes.update_one({"user_id": u["user_id"], "code_hash": rec["code_hash"], "used_at": None}, {"$set": {"used_at": now_utc()}})
+    if not r.modified_count:
+        raise HTTPException(status_code=400, detail="codigo_invalido")
+    await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"password_hash": hash_password(body.senha), "senha_definida_em": now_utc(),
+                                                                    "senha_falhas": 0, "senha_janela": None, "senha_bloqueio": None}})
+    return {"ok": True}
 
 
 @api.post("/auth/senha/entrar")
@@ -13580,13 +13606,49 @@ async def _ler_doc(d: dict, prompt: str, cache: str) -> dict:
             from pypdf import PdfReader
             text = "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(content)).pages)[:60000]
     try:
-        raw = await _llm_send(prompt, text, doc=True) if len(text.strip()) >= 200 else await _analyze_image_ai(content, mime, prompt)
+        if len(text.strip()) >= 200:
+            out = _json_de(await _llm_send(prompt, text, doc=True))
+        elif mime == "application/pdf" or content[:4] == b"%PDF":  # PDF de fotos (ex.: carnê inteiro): uma leitura por página, depois junta
+            pags = await run_in_threadpool(_pdf_paginas_jpeg, content, 40)
+            lim = asyncio.Semaphore(5)  # no máximo 5 páginas na IA ao mesmo tempo
+
+            async def _pag(p):
+                async with lim:
+                    return _json_de(await _analyze_image_ai(p, "image/jpeg", prompt))
+            res = await asyncio.gather(*[_pag(p) for p in pags], return_exceptions=True)  # uma página com falha não perde as outras
+            if pags and all(isinstance(r, Exception) for r in res):
+                raise res[0]
+            out = _juntar_leituras([r for r in res if isinstance(r, dict)])
+        else:
+            out = _json_de(await _analyze_image_ai(content, mime, prompt))
     except Exception as e:
         logger.warning("leitura %s falhou: %s", cache, e)
         raise HTTPException(status_code=502, detail={"codigo": "LD-01", "texto": "A leitura do documento falhou agora. Tente de novo em alguns minutos. Nada foi cobrado a mais."})
-    out = _json_de(raw)
     if out:
         await db.documents.update_one({"doc_id": d["doc_id"]}, {"$set": {cache: out}})
+    return out
+
+
+def _pdf_paginas_jpeg(data: bytes, limite: int) -> list:
+    import io
+    import pypdfium2 as pdfium
+    pdf, out = pdfium.PdfDocument(data), []
+    for i in range(min(len(pdf), limite)):
+        buf = io.BytesIO()
+        pdf[i].render(scale=1.6).to_pil().convert("RGB").save(buf, "JPEG", quality=80)
+        out.append(buf.getvalue())
+    return out
+
+
+def _juntar_leituras(partes: list) -> dict:
+    """Junta as leituras de cada página: listas somadas; campo simples fica com o primeiro valor preenchido."""
+    out: dict = {}
+    for p in partes:
+        for k, v in (p or {}).items():
+            if isinstance(v, list):
+                out.setdefault(k, []).extend(v)
+            elif v not in (None, "", {}) and not out.get(k):
+                out[k] = v
     return out
 
 
@@ -13894,6 +13956,79 @@ async def ppp_carta_assinada_get(ppp_id: str, user=Depends(get_user)):
         raise HTTPException(status_code=404, detail={"codigo": "PP-06", "texto": "Carta assinada ainda não enviada."})
     data, _ = await run_in_threadpool(_get_object_sync, o["carta_assinada"]["path"])
     return Response(content=data, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="carta_correcao_ppp_assinada.pdf"'})
+
+
+class EntregaIn(BaseModel):
+    ppp_id: str = Field(max_length=40)
+    email: EmailStr
+    empresa: str = Field("", max_length=160)
+
+
+def _entrega_k(eid: str) -> str:
+    return _hmac.new(JWT_SECRET.encode(), f"carta:{eid}".encode(), _hashlib.sha256).hexdigest()[:32]
+
+
+@api.post("/ppp/carta-correcao/enviar")
+async def ppp_carta_enviar(body: EntregaIn, user=Depends(get_user)):
+    """Envia ao RH um e-mail com o link da carta assinada; guarda data, destinatário, identificação do envio e o hash do arquivo."""
+    o = await db.ppp_analyses.find_one({"user_id": user["user_id"], "ppp_id": body.ppp_id}, {"_id": 0, "carta_assinada": 1})
+    if not (o or {}).get("carta_assinada"):
+        raise HTTPException(status_code=409, detail={"codigo": "PP-07", "texto": "Assine e envie a carta antes de mandar para a empresa."})
+    if await db.cartas_entregas.count_documents({"user_id": user["user_id"], "enviado_em": {"$gt": now_utc() - timedelta(days=1)}}) >= 5:
+        raise HTTPException(status_code=429, detail={"codigo": "PP-08", "texto": "Limite de 5 envios por dia."})
+    data, _ = await run_in_threadpool(_get_object_sync, o["carta_assinada"]["path"])
+    eid = f"ce_{uuid.uuid4().hex[:16]}"
+    link = f"{PUBLIC_BASE['url'] or ''}/api/carta/{eid}?k={_entrega_k(eid)}"
+    nome = html_lib.escape(user.get("name") or "o(a) trabalhador(a)")
+    corpo = (f"<div style='font-family:Arial,sans-serif;font-size:16px;line-height:1.5;color:#111;padding:20px'>"
+             f"<p>Prezados(as){(' da ' + html_lib.escape(body.empresa)) if body.empresa else ''},</p>"
+             f"<p>{nome} enviou, por meio do Aposentei!, uma carta assinada digitalmente pelo gov.br pedindo a correção do Perfil Profissiográfico Previdenciário (PPP).</p>"
+             f"<p><a href='{link}' style='display:inline-block;background:#1F5FD6;color:#fff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:700'>Abrir a carta (PDF)</a></p>"
+             "<p>O documento é o original assinado; a assinatura pode ser conferida em validar.iti.gov.br.</p></div>")
+    mid = await send_email(to=body.email, subject=f"Pedido de correção do PPP – {user.get('name') or 'trabalhador(a)'}", html=corpo, force=True)
+    if not mid:
+        raise HTTPException(status_code=502, detail={"codigo": "PP-09", "texto": "O e-mail não pôde ser enviado agora. Tente de novo em alguns minutos."})
+    doc = {"entrega_id": eid, "user_id": user["user_id"], "ppp_id": body.ppp_id, "para": body.email.lower(), "empresa": body.empresa.strip(),
+           "enviado_em": now_utc(), "email_id": mid, "sha256": _hashlib.sha256(data).hexdigest(), "aberturas": []}
+    await db.cartas_entregas.insert_one(dict(doc))
+    return {"ok": True, "entrega_id": eid, "enviado_em": doc["enviado_em"].isoformat()}
+
+
+@api.get("/carta/{eid}")
+async def carta_publica(eid: str, req: Request, k: str = ""):
+    """Link do e-mail do RH: entrega o PDF assinado e registra a abertura (data e IP) no comprovante."""
+    if not pysecrets.compare_digest(k, _entrega_k(eid)):
+        raise HTTPException(status_code=404, detail="nao_encontrado")
+    e = await db.cartas_entregas.find_one({"entrega_id": eid}, {"_id": 0})
+    o = e and await db.ppp_analyses.find_one({"ppp_id": e["ppp_id"]}, {"_id": 0, "carta_assinada": 1})
+    if not (o or {}).get("carta_assinada"):
+        raise HTTPException(status_code=404, detail="nao_encontrado")
+    await db.cartas_entregas.update_one({"entrega_id": eid}, {"$push": {"aberturas": {"em": now_utc(), "ip": _ac_ip(req)}}})
+    data, _ = await run_in_threadpool(_get_object_sync, o["carta_assinada"]["path"])
+    return Response(content=data, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="carta_correcao_ppp_assinada.pdf"'})
+
+
+@api.get("/ppp/carta-correcao/entregas")
+async def ppp_carta_entregas(ppp_id: str, user=Depends(get_user)):
+    rows = await db.cartas_entregas.find({"user_id": user["user_id"], "ppp_id": ppp_id}, {"_id": 0, "email_id": 0}).sort("enviado_em", DESCENDING).to_list(20)
+    return [{"entrega_id": r["entrega_id"], "para": r["para"], "enviado_em": _aware(r["enviado_em"]).isoformat(), "aberta": bool(r.get("aberturas")),
+             "aberta_em": _aware(r["aberturas"][0]["em"]).isoformat() if r.get("aberturas") else None} for r in rows]
+
+
+@api.get("/ppp/carta-correcao/comprovante/{eid}")
+async def ppp_carta_comprovante(eid: str, user=Depends(get_user)):
+    """Comprovante do envio: destinatário, data e hora, identificação do envio, hash do arquivo e as aberturas do link."""
+    e = await db.cartas_entregas.find_one({"entrega_id": eid, "user_id": user["user_id"]}, {"_id": 0})
+    if not e:
+        raise HTTPException(status_code=404, detail="nao_encontrado")
+    f = lambda d: _aware(d).astimezone(TZ).strftime("%d/%m/%Y às %H:%M:%S")
+    paras = [f"Remetente: {user.get('name') or '-'} (CPF {user.get('cpf') or '-'})", f"Destinatário: {e['para']}{' – ' + e['empresa'] if e.get('empresa') else ''}",
+             f"Enviado em: {f(e['enviado_em'])} (horário de Brasília)", f"Identificação do envio: {e['email_id']}", f"Código da entrega: {e['entrega_id']}",
+             f"Documento enviado: carta de pedido de correção do PPP, assinada digitalmente (SHA-256: {e['sha256']})", "",
+             "Aberturas do link pela empresa:"] + ([f"• {f(a['em'])}" for a in e.get("aberturas") or []] or ["• Ainda não aberto."]) + ["",
+             "O hash SHA-256 identifica o arquivo exato que foi enviado: qualquer alteração no PDF muda o código."]
+    pdf = await run_in_threadpool(_render_pdf, "Comprovante de envio da carta à empresa", paras)
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="comprovante_envio_{eid}.pdf"'})
 
 
 async def _req_pdf(user: dict, divergencias: list) -> Response:

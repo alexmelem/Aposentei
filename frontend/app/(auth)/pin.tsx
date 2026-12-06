@@ -12,6 +12,12 @@ import { useAuth } from "@/src/utils/auth";
 type Modo = "entrar" | "criar" | "pedir" | "confirmar";
 const ERRO = "Não foi possível entrar com esses dados. Confira o CPF e o PIN. Ainda não tem conta? Toque em “Criar meu acesso”.";
 const TITULO: Record<Modo, string> = { entrar: "Entrar com CPF e PIN", criar: "Criar meu acesso", pedir: "Esqueci o PIN", confirmar: "Escolher um PIN novo" };
+const LEAD_SENHA: Record<Modo, string> = {
+  entrar: "Use o CPF da sua conta e a sua senha.",
+  criar: "",
+  pedir: "Enviamos um código para o e-mail cadastrado. Ele serve só para trocar a senha, nunca para entrar.",
+  confirmar: "Digite o código do e-mail e escolha a senha nova.",
+};
 const LEAD: Record<Modo, string> = {
   entrar: "Use o CPF da sua conta e o PIN de 4 a 6 números.",
   criar: "Primeiro acesso: informe CPF, nome e escolha um PIN. Sem código e sem senha.",
@@ -41,10 +47,11 @@ export default function EntrarPin() {
   const [codigo, setCodigo] = useState("");
   const [comSenha, setComSenha] = useState(false);  // entrar com CPF + PIN ou CPF + senha
   const [senha, setSenha] = useState("");
+  const [senha2, setSenha2] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const so = (v: string, n: number) => v.replace(/\D/g, "").slice(0, n);
-  const ir = (m: Modo) => { setMsg(null); setPin(""); setPin2(""); setModo(m); };
+  const ir = (m: Modo) => { setMsg(null); setPin(""); setPin2(""); setSenha2(""); if (m === "criar") setComSenha(false); setModo(m); };
 
   const entrar = async () => {
     setBusy(true); setMsg(null);
@@ -74,6 +81,14 @@ export default function EntrarPin() {
     setMsg({ ok: true, t: "Se houver uma conta com este CPF e e-mail cadastrado, enviamos um código de 6 dígitos. Ele vale 10 minutos. Sem e-mail na conta? Fale com o suporte." });
   };
   const confirmar = async () => {
+    if (comSenha) {  // senha esquecida: mesmo código do e-mail, nova senha
+      if (senha !== senha2) { setMsg({ ok: false, t: "As duas senhas não são iguais." }); return; }
+      setBusy(true); setMsg(null);
+      try { await api("/auth/senha/redefinir/confirmar", { method: "POST", body: JSON.stringify({ cpf, codigo, senha }) }); setModo("entrar"); setCodigo(""); setSenha(""); setSenha2(""); setMsg({ ok: true, t: "Senha salva. Agora entre com o seu CPF e a senha." }); }
+      catch (e: any) { setMsg({ ok: false, t: String(e?.message || "").includes("senha_fraca") ? "Use pelo menos 8 caracteres, com letras e números." : "Código inválido ou expirado. Peça um novo código." }); }
+      finally { setBusy(false); }
+      return;
+    }
     if (pin !== pin2) { setMsg({ ok: false, t: "Os dois PINs não são iguais." }); return; }
     setBusy(true); setMsg(null);
     try { await api("/auth/pin/redefinir/confirmar", { method: "POST", body: JSON.stringify({ cpf, codigo, pin, email: email.trim() || null }) }); setModo("entrar"); setCodigo(""); setPin(""); setMsg({ ok: true, t: "PIN salvo. Agora entre com o seu CPF e o PIN." }); }
@@ -81,15 +96,15 @@ export default function EntrarPin() {
   };
   const cpfOk = cpf.replace(/\D/g, "").length === 11;
   const pode = modo === "entrar" ? cpfOk && (comSenha ? senha.length >= 8 : pin.length >= 4) : modo === "criar" ? cpfOk && nome.trim().length >= 3 && pin.length >= 4 && pin2.length >= 4 && aceite
-    : modo === "pedir" ? cpfOk : cpfOk && codigo.length === 6 && pin.length >= 4 && pin2.length >= 4;
+    : modo === "pedir" ? cpfOk : cpfOk && codigo.length === 6 && (comSenha ? senha.length >= 8 && senha2.length >= 8 : pin.length >= 4 && pin2.length >= 4);
   const acao = { entrar, criar, pedir, confirmar }[modo];
-  const rot = { entrar: "Entrar", criar: "Criar acesso e entrar", pedir: "Enviar código para o e-mail", confirmar: "Salvar PIN" }[modo];
+  const rot = { entrar: "Entrar", criar: "Criar acesso e entrar", pedir: "Enviar código para o e-mail", confirmar: comSenha ? "Salvar senha" : "Salvar PIN" }[modo];
   return (
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={s.root}>
       <ScrollView contentContainerStyle={[s.scroll, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
         <Logo size={44} horizontal />
-        <Text style={s.h1} accessibilityRole="header" testID="pin-titulo">{modo === "entrar" && comSenha ? "Entrar com CPF e senha" : TITULO[modo]}</Text>
-        <Text style={s.lead}>{LEAD[modo]}</Text>
+        <Text style={s.h1} accessibilityRole="header" testID="pin-titulo">{comSenha && modo !== "criar" ? { entrar: "Entrar com CPF e senha", pedir: "Esqueci a senha", confirmar: "Escolher uma senha nova", criar: "" }[modo] : TITULO[modo]}</Text>
+        <Text style={s.lead}>{comSenha && modo !== "criar" ? LEAD_SENHA[modo] : LEAD[modo]}</Text>
         <Text style={s.label}>CPF</Text>
         <TextInput testID="pin-cpf" value={cpf} onChangeText={(v) => { const d = v.replace(/\D/g, "").slice(0, 11); setCpf(d.replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d{1,2})$/, "$1-$2")); }} placeholder="000.000.000-00" placeholderTextColor={colors.muted} keyboardType="number-pad" style={s.input} />
         {modo === "criar" ? (<>
@@ -115,7 +130,12 @@ export default function EntrarPin() {
             ))}
           </View>
         ) : null}
-        {modo === "entrar" && comSenha ? (<>
+        {modo === "confirmar" && comSenha ? (<>
+          <Text style={s.label}>Nova senha (8 ou mais, letras e números)</Text>
+          <TextInput testID="pin-senha-nova" value={senha} onChangeText={setSenha} secureTextEntry autoCapitalize="none" autoCorrect={false} maxLength={72} style={s.input} />
+          <Text style={s.label}>Repita a nova senha</Text>
+          <TextInput testID="pin-senha-nova2" value={senha2} onChangeText={setSenha2} secureTextEntry autoCapitalize="none" autoCorrect={false} maxLength={72} style={s.input} />
+        </>) : modo === "entrar" && comSenha ? (<>
           <Text style={s.label}>Senha</Text>
           <TextInput testID="pin-senha" value={senha} onChangeText={setSenha} secureTextEntry autoCapitalize="none" autoCorrect={false} maxLength={72} style={s.input} onSubmitEditing={entrar} />
           <Text style={s.small}>Ainda não tem senha? Entre com o PIN e crie em Conta {">"} PIN e senha.</Text>
@@ -123,7 +143,7 @@ export default function EntrarPin() {
           <Text style={s.label}>{modo === "entrar" ? "PIN" : "Escolha o PIN (4 a 6 números)"}</Text>
           <TextInput testID="pin-pin" value={pin} onChangeText={(v) => setPin(so(v, 6))} keyboardType="number-pad" secureTextEntry maxLength={6} style={[s.input, s.pin]} onSubmitEditing={modo === "entrar" ? entrar : undefined} />
         </>) : null}
-        {modo === "criar" || modo === "confirmar" ? (<>
+        {modo === "criar" || (modo === "confirmar" && !comSenha) ? (<>
           <Text style={s.label}>Repita o PIN</Text>
           <TextInput testID="pin-pin2" value={pin2} onChangeText={(v) => setPin2(so(v, 6))} keyboardType="number-pad" secureTextEntry maxLength={6} style={[s.input, s.pin]} />
         </>) : null}
@@ -139,7 +159,7 @@ export default function EntrarPin() {
         {msg ? <Text style={[s.small, { color: msg.ok ? colors.success : colors.error }]} testID="pin-msg">{msg.t}</Text> : null}
         {modo === "entrar" ? (<>
           <Pressable testID="pin-criar" onPress={() => ir("criar")} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Criar meu acesso</Text></Pressable>
-          <Pressable testID="pin-esqueci" onPress={() => ir("pedir")} style={s.link}><Text style={s.linkT}>Esqueci o PIN</Text></Pressable>
+          <Pressable testID="pin-esqueci" onPress={() => ir("pedir")} style={s.link}><Text style={s.linkT}>{comSenha ? "Esqueci a senha" : "Esqueci o PIN"}</Text></Pressable>
         </>) : (
           <Pressable testID="pin-voltar-entrar" onPress={() => ir("entrar")} style={s.link}><Text style={s.linkT}>Voltar para entrar</Text></Pressable>
         )}

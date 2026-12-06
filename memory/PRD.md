@@ -563,3 +563,8 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Login: CPF + PIN ou CPF + senha (POST /auth/senha/entrar, bloqueio próprio; PUT/GET /auth/senha). Conta > PIN e senha.
 - Guias GPS/carnê/DAS: pergunta no simulador; IA lê a competência; meses pagos fora do CNIS entram sozinhos (fonte 'guia'), guia sem comprovante não conta; divergência guia_ausente_cnis no requerimento. Tipo guia_inss em Documentos.
 - Web: aba /ppp abre por URL (tabBarButton oculto), compartilhar no web (utils/compartilhar.ts), abas do escritório quebram em linhas no celular, sem "Voltar" no /escritorio web.
+
+## Dez/2026 — Iteração 153
+- Carnê: galeria com várias fotos de uma vez (até 30, "Enviando X de N"); PDF escaneado lido página por página (até 40, 5 em paralelo, página com falha não derruba as outras) e as leituras são somadas (_pdf_paginas_jpeg/_juntar_leituras).
+- Senha esquecida: mesmo código do e-mail do PIN -> POST /auth/senha/redefinir/confirmar; tela /(auth)/pin "Com senha" > "Esqueci a senha".
+- Entrega ao RH: POST /ppp/carta-correcao/enviar (e-mail com link assinado da carta), GET /carta/{eid}?k= registra abertura, GET /ppp/carta-correcao/entregas e /comprovante/{eid} (PDF com destinatário, data, id do envio, SHA-256 e aberturas). Limite 5 envios/dia.

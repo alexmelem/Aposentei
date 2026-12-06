@@ -68,8 +68,9 @@ export default function Documents() {
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  const sendFile = async (uri: string, name: string, mimeType: string) => {
-    setError(null); setNotice(null); setProblema(null); setBusy("Enviando documento...");
+  const sendFile = async (uri: string, name: string, mimeType: string, lote?: string) => {
+    if (!lote) { setError(null); setNotice(null); setProblema(null); }  // em lote, o aviso de uma página não some na próxima
+    setBusy(lote ? `Enviando ${lote}...` : "Enviando documento...");
     try {
       const token = await getToken();
       const res = await uploadForm(`${API_URL}/api/upload`, {
@@ -104,10 +105,14 @@ export default function Documents() {
   };
 
   const pickGallery = async () => {
-    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.6 });
-    if (r.canceled || !r.assets?.[0]) return;
-    const a = r.assets[0];
-    await sendFile(a.uri, a.fileName || "foto.jpg", a.mimeType || "image/jpeg");
+    // várias fotos de uma vez (ex.: todas as páginas do carnê do INSS): cada página vira um documento e a leitura junta tudo
+    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.6, allowsMultipleSelection: true, selectionLimit: 30 });
+    if (r.canceled || !r.assets?.length) return;
+    if (r.assets.length > 1) { setError(null); setNotice(null); setProblema(null); }
+    for (const [i, a] of r.assets.entries()) {
+      await sendFile(a.uri, a.fileName || `foto_${i + 1}.jpg`, a.mimeType || "image/jpeg", r.assets.length > 1 ? `${i + 1} de ${r.assets.length}` : undefined);
+    }
+    if (r.assets.length > 1) setNotice(`${r.assets.length} fotos enviadas.`);
   };
 
   const pickPdf = async () => {

@@ -1,8 +1,8 @@
-import { useState } from "react";
-import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { API_URL, getToken } from "@/src/utils/api";
+import { API_URL, api, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { msgErro } from "@/src/utils/erro";
 
@@ -14,6 +14,24 @@ export function CartaAssinada({ pppId, assinada, testID }: { pppId: string; assi
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [msgOk, setMsgOk] = useState(false);
+  const [rh, setRh] = useState({ email: "", empresa: "" });
+  const [ents, setEnts] = useState<any[]>([]);
+  const [envBusy, setEnvBusy] = useState(false);
+  const [envMsg, setEnvMsg] = useState<{ ok: boolean; t: string } | null>(null);
+  const carregar = useCallback(() => { api<any[]>(`/ppp/carta-correcao/entregas?ppp_id=${pppId}`).then(setEnts).catch(() => {}); }, [pppId]);
+  useEffect(() => {
+    if (!ok) return;
+    carregar();
+    const t = setInterval(carregar, 30000);  // atualiza quando a empresa abrir a carta
+    return () => clearInterval(t);
+  }, [ok, carregar]);
+  const enviarRh = async () => {
+    if (!/^\S+@\S+\.\S+$/.test(rh.email.trim())) { setEnvMsg({ ok: false, t: "Informe um e-mail válido do RH." }); return; }
+    setEnvBusy(true); setEnvMsg(null);
+    try { await api("/ppp/carta-correcao/enviar", { method: "POST", body: JSON.stringify({ ppp_id: pppId, email: rh.email.trim(), empresa: rh.empresa.trim() }) }); setEnvMsg({ ok: true, t: "Carta enviada. O comprovante está abaixo." }); setRh({ email: "", empresa: "" }); carregar(); }
+    catch (e: any) { setEnvMsg({ ok: false, t: msgErro(e, "Não foi possível enviar agora.") }); }
+    finally { setEnvBusy(false); }
+  };
   const abrir = async (path: string) => Linking.openURL(`${API_URL}/api${path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent((await getToken()) || "")}`);
   const enviar = async () => {
     const p = await DocumentPicker.getDocumentAsync({ type: "application/pdf", copyToCacheDirectory: true });
@@ -42,6 +60,24 @@ export function CartaAssinada({ pppId, assinada, testID }: { pppId: string; assi
           <Text style={s.btnT}>Baixar a carta assinada para entregar</Text>
         </Pressable>
       ) : null}
+      {ok ? (
+        <View style={s.passo} testID={`${testID}-rh`}>
+          <Text style={s.p}><Text style={s.n}>4. </Text>Ou envie direto ao e-mail do RH da empresa. Você recebe um comprovante com data, hora e quando a empresa abriu a carta.</Text>
+          <TextInput testID={`${testID}-rh-email`} value={rh.email} onChangeText={(v) => setRh({ ...rh, email: v })} placeholder="E-mail do RH" placeholderTextColor={colors.muted} keyboardType="email-address" autoCapitalize="none" style={s.input} />
+          <TextInput testID={`${testID}-rh-empresa`} value={rh.empresa} onChangeText={(v) => setRh({ ...rh, empresa: v })} placeholder="Nome da empresa (opcional)" placeholderTextColor={colors.muted} style={s.input} />
+          <Pressable testID={`${testID}-rh-enviar`} onPress={enviarRh} disabled={envBusy} style={s.btn} accessibilityRole="button">
+            {envBusy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>Enviar ao RH</Text>}
+          </Pressable>
+          {envMsg ? <Text style={[s.small, { color: envMsg.ok ? colors.success : colors.error }]} testID={`${testID}-rh-msg`}>{envMsg.t}</Text> : null}
+          {ents.map((e) => (
+            <View key={e.entrega_id} style={s.ent} testID={`${testID}-ent-${e.entrega_id}`}>
+              <Text style={s.p}>{e.para} · {new Date(e.enviado_em).toLocaleString("pt-BR")}</Text>
+              <Text style={[s.small, { color: e.aberta ? colors.success : colors.muted }]}>{e.aberta ? `Aberta pela empresa em ${new Date(e.aberta_em).toLocaleString("pt-BR")}` : "Ainda não aberta"}</Text>
+              <Pressable testID={`${testID}-comprovante-${e.entrega_id}`} onPress={() => abrir(`/ppp/carta-correcao/comprovante/${e.entrega_id}`)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar comprovante de envio</Text></Pressable>
+            </View>
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -61,6 +97,8 @@ const s = StyleSheet.create({
   box: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
   t: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   passo: { gap: spacing.xs },
+  input: { minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, paddingHorizontal: spacing.sm, fontSize: 16, color: colors.onSurface, backgroundColor: colors.surface },
+  ent: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, padding: spacing.sm, gap: 4 },
   p: { fontSize: 15, lineHeight: 22, color: colors.onSurface },
   n: { fontWeight: "800", color: colors.brandPrimary },
   small: { fontSize: 14, lineHeight: 20 },

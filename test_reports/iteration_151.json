@@ -1,0 +1,44 @@
+{
+  "summary": "Tested the 'iter153' features (this report is iteration_151 because the last file in test_reports was iteration_150). BACKEND: the new file tests/test_iter153_carne_senha_entrega_rh.py passed 12/12. (1) Carnê: a 3-page scanned PDF with no text (one GPS form per page, competências 04-06/2022 outside the CNIS) gave guias.lidas == 3, fora_do_cnis ['04/2022','05/2022','06/2022'] and one 'guia' vínculo from 2022-04-01 to 2022-06-30. It took 3.3 s with real AI. (2) Forgotten password: pedir returns the same answer for real and fake CPFs; weak password gives 422 senha_fraca; a wrong code gives 400 and increments tentativas; the right code works, after which /auth/senha/entrar logs in; a used code gives 400; 5 errors invalidate the code. (3) Delivery to HR: 409 PP-07 with no letter; 422 for a bad email; a real send succeeded (email_id present, sha256 matches); the entregas list is scoped to the owner; the public link gives 404 with a wrong k; with the right k it returns the same PDF and records the opening; the comprovante PDF has recipient, company, entrega id, SHA-256 and opening times, and gives 404 for another user; 429 PP-08 on the 6th send in a day. REGRESSION: iter151 + iter147 passed 26/26. The iter152 file as written ERRORS on setup with 429 muitas_tentativas, because it calls /auth/pin/criar-conta directly and hits the 10-per-hour-per-IP limit (db.contas_cpf_ip). A copy that creates accounts via conftest signup passed 7/7. FRONTEND (390x844): forgotten password flow /pin > Com senha > pin-esqueci > CPF > code + pin-senha-nova/2 > Salvar senha works end to end, including the mismatch and weak-password messages, and you can then log in. CartaAssinada step 4 works: empty-email validation, send ('Carta enviada...'), the entry appears with 'Ainda não aberta', and the comprovante button (48px tall) opens a new tab. Documents > Galeria: the file input allows multiple files; 3 PNGs were uploaded as 3 guia_inss docs and the final '3 fotos enviadas.' notice showed. BUG: the 'Enviando X de N' notice never appears.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/carta/{eid}", "issue": "Without the k query param it returns 422 (FastAPI validation) instead of 404. That differs from the wrong-k behaviour."},
+      {"endpoint": "GET /api/ppp/carta-correcao/comprovante/{eid}", "issue": "The PDF comes from _render_pdf, so it carries the header 'Estimativas matemáticas geradas por software... Não são parecer jurídico', which is out of place on a proof of delivery. The sender's CPF is printed without formatting."},
+      {"endpoint": "_ler_doc / _pdf_paginas_jpeg", "issue": "PDFs over 20 pages are silently cut to 20 (no warning to the user). All pages are sent to the AI at the same time with asyncio.gather, with no concurrency limit, and the simulation reads up to 120 guia docs in parallel, so up to 2400 simultaneous calls. If any single page fails, the whole read becomes 502 LD-01."},
+      {"endpoint": "POST /api/auth/senha/redefinir/confirmar", "issue": "No per-IP limit (unlike entrar). The only limits are 5 attempts per code and one new code per 60 s per account. Consider a daily cap per account/IP."},
+      {"endpoint": "POST /api/auth/pin/redefinir/pedir", "issue": "The email subject and body always say 'código para criar ou redefinir o PIN', even when the user started from 'Esqueci a senha'. A user resetting their password gets an email that talks about the PIN."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "documents.tsx pickGallery", "issue": "The 'Enviando X de N...' notice is never shown. Right after setNotice, sendFile() calls setNotice(null) (line 72), and React batches both updates. Observed states were only 'Enviando documento...', 'Lendo o documento...' and then '3 fotos enviadas.'. For the same reason, any problema, notice or error from one page is wiped when the next page starts, and the final 'N fotos enviadas.' overwrites the notice of the last page. Fix: let sendFile take a silent/keepNotice flag, or show progress in the busy text, and collect per-page problems.", "testID": "doc-notice", "priority": "MEDIUM"},
+      {"component": "(auth)/pin.tsx confirmar mode with comSenha", "issue": "The lead text still says 'Digite o código do e-mail e escolha o PIN novo.' on the 'Escolher uma senha nova' screen. LEAD[modo] does not account for comSenha.", "testID": "pin-titulo", "priority": "LOW"},
+      {"component": "CartaAssinada step 4", "issue": "After a successful send, the email and company fields stay filled, so the same letter is easy to send twice (and to use up the 5/day limit). The 'Ainda não aberta' status only updates when the screen reloads.", "testID": "ppp-carta-<id>-rh-enviar", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter153_carne_senha_entrega_rh.py", "/app/test_reports/pytest/iter153.xml", "/app/test_reports/scripts_iter153/ui_setup_iter153.py", "/app/test_reports/scripts_iter153/test_iter152_local.py"],
+  "action_items": [
+    "documents.tsx: make the 'Enviando X de N' progress actually show (sendFile clears notice at line 72), and keep the per-page problema/notice messages when several photos are sent.",
+    "pin.tsx: lead text in confirmar mode with comSenha should talk about the password, not the PIN.",
+    "Password reset email: neutral wording (PIN or password), or a separate subject when the request comes from 'Esqueci a senha' (needs a flag in pedir).",
+    "tests/test_iter152_senha_guias.py: criar_conta calls /auth/pin/criar-conta directly and hits the 10/h/IP limit (429) on repeat runs. Create accounts via the conftest signup shim, or remove the contas_cpf_ip record by id after each creation.",
+    "tests/conftest.py _signup_por_cpf deletes the most recent contas_cpf_ip record from ANY IP (no ip/_id filter from the response), so it may delete a real user's record. Filter by the test IP.",
+    "Optional: limit concurrency of the page-by-page AI reads (semaphore) and warn when a PDF has more than 20 pages; return 404 when k is missing on /api/carta/{eid}; drop the 'estimativas/parecer jurídico' header from the comprovante PDF."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 17.7k lines and needs splitting (carry-over).",
+    "ppp_carta_enviar: good. It checks for the signed letter, the 5/day limit, the HMAC link and the sha256, and email_id is excluded from the entregas list.",
+    "senha_reset_confirmar checks password strength before validating the code. That is fine, and it does not consume an attempt."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter153_carne_senha_entrega_rh.py (new)"],
+  "success_rate": {"backend": "100% (12/12 new + 26/26 iter151/147 + 7/7 iter152 via signup shim; original iter152 file 0/7 due to its own 429 setup)", "frontend": "~90% (all 3 flows work; 'Enviando X de N' progress not shown)"},
+  "seed_data_creation": "Only TEST accounts (deleted by id), with pin_reset_codes, ppp_analyses, cartas_entregas and documents planted for them. All deleted by user_id/doc_id. pin_falhas_ip records for test IP 34.170.12.145 were deleted (30) as allowed. Real emails were sent to test_rh_*@exemplo.com and test_it153_senha_*@exemplo.com. A leftover 'TEST It152 senha' user (user_a04689396cb0, created 14:04, before this run) was not created by me and was left alone. teste@inssfacil.com was not changed (only a successful senha login).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Test IP 34.170.12.145: /auth/pin/criar-conta allows 10/h per IP (contas_cpf_ip). Use conftest's /auth/signup shim, which deletes its own record. Writing files under /app/backend restarts the backend (uvicorn reload), so wait a few seconds before running tests. UI: a new TEST user needs users.perfil_inicial='consumidor' plus POST /api/me/private-ack before going to /ppp; otherwise the perfil-inicial modal blocks the page. CartaAssinada shows in /ppp when the analysis has conferencia (tem_conferencia).",
+  "rca_of_issue": "Missing 'Enviando X de N': documents.tsx pickGallery calls setNotice('Enviando i de N') and then immediately awaits sendFile(). sendFile runs setError(null); setNotice(null); ... synchronously before its first await. React 18 batches both updates in the same tick, so the notice ends up null."
+}
