@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Switch, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { msgErro } from "@/src/utils/erro";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { ComoObter, COMO_CNIS, COMO_CTPS } from "@/src/components/servico/ComoObter";
+import { ListaVinculos } from "@/src/components/servico/ListaVinculos";
 
 const ROT: Record<string, string> = { ausente_cnis: "Falta no CNIS", sem_fim: "Sem data de saída no CNIS", inicio: "Início diferente", fim: "Saída diferente", ausente_ctps: "Só no CNIS" };
 const br = (iso?: string | null) => (iso ? iso.split("-").reverse().join("/") : "em aberto");
@@ -27,6 +28,17 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
     catch (e: any) { setErr(msgErro(e, "Não foi possível ler agora.")); }
     finally { setBusy(false); }
   };
+  // autoalimenta: usa a última leitura; sem ela, lê o CNIS e a carteira já enviados
+  const auto = useRef(false);
+  useEffect(() => {
+    if (auto.current) return;
+    auto.current = true;
+    api<any>("/simulacao/consumidor/ultima").then((u) => {
+      if (u?.leitura?.tempo) { setR(u.leitura); if (!u.entrada) aplicar(u.leitura, false); }
+      else ler();
+    }).catch(() => {});
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const requerimento = async () => Linking.openURL(`${API_URL}/api/simulacao/consumidor/requerimento?token=${encodeURIComponent((await getToken()) || "")}`);
   const pedir = r?.divergencias?.filter((d: any) => d.tipo !== "ausente_ctps") || [];
   return (
@@ -45,7 +57,7 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
       {err ? <Text style={[s.small, { color: colors.error }]} testID={`${testID}-erro`}>{err}</Text> : null}
       {r ? (
         <View style={{ gap: spacing.sm }} testID={`${testID}-resultado`}>
-          <Text style={s.p}>Pelo CNIS: <Text style={s.b}>{Math.floor(r.tempo.cnis.tc / 12)} anos e {r.tempo.cnis.tc % 12} meses</Text> de contribuição.{r.tempo.media_centavos ? ` Média dos salários desde 07/1994: ${(r.tempo.media_centavos / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} (sem correção monetária).` : ""}</Text>
+          <Text style={s.p}>Pelo CNIS: <Text style={s.b}>{Math.floor(r.tempo.cnis.tc / 12)} anos e {r.tempo.cnis.tc % 12} meses</Text> de contribuição.{r.tempo.media_centavos ? ` Média dos salários desde 07/1994: ${(r.tempo.media_centavos / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} ${r.tempo.corrigido_ate ? `(corrigida mês a mês pelo INPC até ${r.tempo.corrigido_ate})` : "(sem correção monetária)"}.` : ""}</Text>
           {!r.tem_ctps ? <Text style={[s.small, { color: colors.warning }]}>A carteira não foi enviada: não deu para conferir se falta algum vínculo no CNIS.</Text> : null}
           {r.tempo.so_na_carteira_meses ? (
             <View style={s.row}>
@@ -61,6 +73,7 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
               <Text style={s.small}>{d.problema}</Text>
             </View>
           ))}
+          {r.vinculos?.length ? <ListaVinculos inicial={r.vinculos} onTempo={(t) => { setR({ ...r, tempo: { ...r.tempo, cnis: t, com_carteira: t, so_na_carteira_meses: 0 } }); onLido({ sexo: r.sexo || undefined, nascimento: r.nascimento || undefined, tc: t.tc, tc_ec: t.tc_ec, media_centavos: r.tempo.media_centavos }); }} testID={`${testID}-vinculos`} /> : null}
           {pedir.length ? (
             <Pressable testID={`${testID}-requerimento`} onPress={requerimento} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar o requerimento de acerto dos vínculos (PDF)</Text></Pressable>
           ) : r.tem_ctps ? <Text style={[s.small, { color: colors.success }]}>O CNIS confere com a carteira.</Text> : null}

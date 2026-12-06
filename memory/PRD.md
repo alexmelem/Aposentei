@@ -547,3 +547,12 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Acompanhamento mensal: assinatura Asaas (/subscriptions) com renovação automática; webhook estende pago_ate; suspende após vencimento + 5 dias; cancela na operadora ao estornar.
 - Vitrine por perfil: /catalogo?perfil=consumidor&para=<perfil> oculta serviços do consumidor semelhantes aos do perfil (catalogo.SEMELHANTE).
 - PPP (ppp_analise.py + caepi.py): GFIP, EPI eficaz, validade do CA na base oficial CAEPI (db.caepi, atualização semanal), EPI adequado ao agente, responsável técnico/conselho, representante legal, descrição das atividades, ruído por trecho de limite; precedentes STF 555/709, STJ 694/1083/534/1090, TNU 174/208/Súmula 68; TNU 88 e CRPS Enunciado 12 aguardam conferência da curadoria (não citados ao cliente). Usado no parecer do PPP e na conferência.
+
+## Dez/2026 — Iteração 150
+- Oferta especial: ao concluir um serviço, correlatos (CORRELATOS em server.py) com 10% por 15 dias (GET /ofertas; desconto aplicado em /servicos/{slug}/pedido, só avulso). OfertaEspecial.tsx.
+- PPP no escritório/contábil: POST /office/ppp/conferir (cobra antes da IA, devolve se a leitura falha) + ConferenciaPpp.tsx em /espaco-servico; botão "Usar crédito" oculto nas ferramentas que cobram sozinhas.
+- Precedentes: CRPS Enunciado 12 conferido; Tema 88 da TNU removido (não trata de EPI); STJ 1090 com o texto da tese.
+- Carta à empresa (ppp_analise.carta): consumidor GET /ppp/carta-correcao?ppp_id=; escritório no retorno da conferência.
+- Média corrigida pelo INPC/IBGE mês a mês (correcao.py, cache em app_settings 'inpc').
+- Simulador autoalimentado (lê a leitura salva ou os documentos ao abrir); lista editável de vínculos (ListaVinculos.tsx) e POST /simulacao/consumidor/tempo, que grava o tempo revisado.
+- Corrigido: função _hmac sombreava o módulo hmac (links assinados e /ppp davam 500) -> _hmac_acervo.

@@ -171,4 +171,12 @@ def test_unit_ppp_conferencia():
     assert "responsável pelos registros ambientais só começa depois" in t and "representante legal" in t
     ids = {p["id"] for p in r["precedentes"]}
     assert {"STF-555", "TNU-174", "TNU-208"} <= ids
-    assert "A CONFERIR PELA CURADORIA" in t  # TNU 88 e CRPS 12 não vão ao cliente sem conferência
+    assert "CRPS, Enunciado 12" in t and "Tema 88" not in t  # TNU 88 não trata de EPI: saiu da lista (iter150)
+    carta = a.carta(r, "Ana", "Empresa X", date(2026, 12, 1))
+    assert any("Código GFIP 00" in x for x in carta) and any("art. 58" in x for x in carta)
+
+
+def test_unit_media_corrigida():
+    import correcao as c
+    r = c.media_corrigida([{"competencia": "01/2025", "valor": 1000}], {(2025, 1): 1.0, (2025, 2): 1.0, (2025, 3): 0.0}, date(2025, 4, 1))
+    assert r["media_centavos"] == 101000 and r["corrigido_ate"] == "03/2025"

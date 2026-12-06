@@ -9,6 +9,7 @@ import { PECA_SLUGS, PecaGuiada } from "@/src/components/pecas/PecaGuiada";
 import { Simulador } from "@/src/components/servico/Simulador";
 import { PreparoPericia } from "@/src/components/servico/PreparoPericia";
 import { ResultadoLeitura } from "@/src/components/servico/ResultadoLeitura";
+import { OfertaEspecial } from "@/src/components/servico/OfertaEspecial";
 import { SegundoGrau } from "@/src/components/pecas/SegundoGrau";
 import { GuiaDocs, GuiaUso } from "@/src/components/servico/GuiaUso";
 
@@ -87,6 +88,7 @@ export default function Servico() {
             <Text style={s.ato}>{item.ato}</Text>
             <Text style={s.h1}>{item.nome}</Text>
             {pg.liberado ? <View style={s.ok} testID="servico-liberado"><MaterialCommunityIcons name="check-circle" size={20} color={colors.success} /><Text style={s.okT}>{ped?.isento ? "Liberado sem custo (conta interna)" : preco ? "Pagamento confirmado" : "Gratuito"}</Text></View>
+              : pg.oferta ? <View testID="servico-oferta"><Text style={[s.small, { textDecorationLine: "line-through" }]}>{brl(preco)}</Text><Text style={s.preco}>{brl(pg.oferta.preco_oferta_centavos)}</Text><Text style={[s.small, { color: colors.success, fontWeight: "700" }]}>Oferta especial: {pg.oferta.pct}% de desconto</Text></View>
               : <Text style={s.preco} testID="servico-preco">{preco ? `${brl(preco)}${assin ? (per === "anual" ? " por ano" : " por mês") : ""}` : "Gratuito"}</Text>}
             {!pg.liberado && assin && per === "anual" && preco ? <Text style={s.small} testID="servico-parcelas">Total anual {brl(preco)}, em {Math.floor(preco / 12) * 12 === preco ? `12x de ${brl(preco / 12)}` : `11x de ${brl(Math.floor(preco / 12))} e 1x de ${brl(preco - Math.floor(preco / 12) * 11)}`}</Text> : null}
             {!pg.liberado && !assin && preco ? <Text style={s.small}>Pagamento único. Sem mensalidade.</Text> : null}
@@ -133,6 +135,7 @@ export default function Servico() {
             {slug === "simulacao-beneficio" ? <Simulador url="/simulacao/consumidor" ultima="/simulacao/consumidor/ultima" documentos testID="servico-sim" /> : null}
             {slug === "revisao-beneficio" ? <ResultadoLeitura tipo="revisao" testID="servico-rev" /> : null}
             {slug === "pagamento-nao-recebido" ? <ResultadoLeitura tipo="pagamentos" testID="servico-pag" /> : null}
+            <OfertaEspecial origem={slug} testID="servico-oferta-especial" />
             <GuiaUso slug={slug} testID="servico-guia" />
             <GuiaDocs testID="servico-docs" />
             {pg.segundo?.aplica && pg.segundo.tem_primeiro ? <SegundoGrau sg={pg.segundo} slug={slug} onMudou={load} centavos={item?.preco_centavos} /> : null}

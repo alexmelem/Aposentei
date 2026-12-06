@@ -257,6 +257,7 @@ export default function Ppp({ embedded = false }: { embedded?: boolean }) {
               <>
                 <PrimaryButton testID={`ppp-pdf-${o.ppp_id}`} title="Baixar parecer em PDF" onPress={() => Linking.openURL(o.pdf_url!)} icon={<MaterialCommunityIcons name="file-pdf-box" size={26} color={colors.onBrandPrimary} />} />
                 <PrimaryButton testID={`ppp-share-${o.ppp_id}`} title="Compartilhar parecer" variant="outline" onPress={() => sharePdf(o)} icon={<MaterialCommunityIcons name="share-variant" size={24} color={colors.brandPrimary} />} />
+                {(o as any).tem_conferencia ? <PrimaryButton testID={`ppp-carta-${o.ppp_id}`} title="Carta à empresa pedindo o PPP corrigido" variant="outline" onPress={async () => Linking.openURL(`${API_URL}/api/ppp/carta-correcao?ppp_id=${o.ppp_id}&token=${encodeURIComponent((await getToken()) || "")}`)} icon={<MaterialCommunityIcons name="email-edit-outline" size={24} color={colors.brandPrimary} />} /> : null}
               </>
             ) : null}
           </View>

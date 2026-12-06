@@ -119,11 +119,10 @@ def test_representante_ausente(conf):
 
 def test_precedentes_e_curadoria(conf):
     ids = {p["id"] for p in conf["precedentes"]}
-    for need in ("STF-555", "TNU-174", "TNU-208", "TNU-88", "CRPS-12", "STJ-694"):
+    for need in ("STF-555", "TNU-174", "TNU-208", "CRPS-12", "STJ-694"):
         assert need in ids, ids
+    assert "TNU-88" not in ids  # Tema 88 da TNU não trata de EPI (iter150)
     txt = ppp_analise.texto(conf)
     for linha in txt.splitlines():
-        if linha.startswith("• TNU, Tema 88") or linha.startswith("• CRPS, Enunciado 12"):
-            assert "A CONFERIR PELA CURADORIA" in linha, linha
         if linha.startswith("• STF, Tema 555") or linha.startswith("• TNU, Tema 174") or linha.startswith("• TNU, Tema 208"):
             assert "A CONFERIR" not in linha, linha

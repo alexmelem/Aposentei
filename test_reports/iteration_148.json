@@ -1,0 +1,49 @@
+{
+  "summary": "Iter148 (oferta 10% correlatos, PPP no escritório/contabilidade, precedentes CRPS-12/TNU-88, carta de correção do PPP, média INPC, vínculos editáveis). BACKEND: regressão iter146/147/149 38/38; novo tests/test_iter150_ofertas_ppp_media_vinculos.py 14/14 (IA real): /ofertas vazio sem conclusão; com simulação concluída lista relatorio-caso 9700->8730 e relatorio-caso-especial 19700->17730 (90%), origem correta; /servicos/{slug}/pagina traz oferta só no correlato não pago (origem liberada = null); oferta some quando o correlato fica pago; perícia com em de 20 dias atrás = sem oferta, em agora = recurso-negativa. POST /office/ppp/conferir: escritorio debita 2 créditos (leitura-cnis-ppp) e contabil 3 (mapa-tecnico-tempo-especial), o mesmo arquivo de novo = repetido sem cobrar; arquivo .txt = 400 PP-01; consumidor sem escritório negado; precedentes sem TNU-88, com CRPS-12; carta com o nome do trabalhador. GET /ppp/carta-correcao: 404 PP-03 com texto sem análise, 200 PDF com análise liberada (também via ?token=). /simulacao/consumidor/documentos com CNIS sintético: 2 vínculos fonte cnis, 30 remunerações, média nominal 2420,00 (exata) -> corrigida 3224,34 pelo INPC até 10/2026. /tempo: 63 meses -> 75 com vínculo incluído, 422 SD-03 com saída antes da entrada, 402 sem pagamento. Suíte inteira depois da correção: 52/52. BUG CRÍTICO ACHADO E CORRIGIDO: server.py tinha 'def _hmac(data)' (selo do acervo) que sombreava 'import hmac as _hmac'; todo _hmac.new/_hmac.compare_digest dava AttributeError -> GET /api/ppp 500 para qualquer usuário com PPP liberado (a tela PPP e o botão da carta nunca abriam), além de links assinados (recibo, boleto, parecer.pdf, carta, confirmação de consulta) e verificação de assinatura de webhooks (Meta, linha 4499). Renomeado para _hmac_acervo (4 chamadas); testes do acervo 9/9 e /api/ppp + parecer.pdf 200 depois. FRONTEND (390x844, web): /servico/simulacao-beneficio liberado mostra 'Oferta especial: 10% de desconto' (R$ 97 -> R$ 87,30; R$ 197 -> R$ 177,30); tocar leva a /servico/relatorio-caso com o preço riscado (line-through) e o novo preço (servico-oferta). O simulador lê sozinho a leitura salva (/ultima) e preenche tc 5a3m, tc_ec 1a10m e média 3224,34; 'Seus vínculos (3)' com fontes CNIS / Só na carteira / conta até; data invertida mostra o erro SD-03; remover, incluir, editar o empregador e 'Usar estes vínculos' funcionam ('Tempo atualizado: 5 anos e 9 meses', formulário passa para 5a9m). Escritório /espaco-servico/leitura-cnis-ppp: ConferenciaPpp envia o PDF, mostra períodos, precedentes (CRPS 12, sem TNU 88) e a carta com o nome; contabilidade /espaco-servico/mapa-tecnico-tempo-especial mostra espaco-ppp. Não deu para abrir a aba /ppp no web (redireciona para a tela inicial), então o botão ppp-carta-{id} foi conferido só pela API.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/ppp (+ todos os links assinados com _rsig/_slip_sig e webhooks com _hmac.compare_digest)", "issue": "CORRIGIDO POR MIM: 'def _hmac' (server.py:12566) sombreava o módulo hmac -> AttributeError 'function' object has no attribute 'new' -> 500. Renomeado para _hmac_acervo.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "_concluidos (server.py:13649)", "issue": "Para revisao-beneficio e pagamento-nao-recebido a data de conclusão é sempre now_utc() (campo None), então a oferta 'por 15 dias' nunca expira. Use um campo de data real (ex.: pronto_em/em) gravado quando o resultado fica pronto."},
+      {"endpoint": "POST /api/simulacao/consumidor/tempo", "issue": "Grava só leitura.vinculos e não o tempo recalculado. Quando a tela é aberta de novo, a lista mostra os vínculos editados, mas 'Pelo CNIS: X anos' e o tc preenchido no formulário voltam para o valor original (no teste: editado 5a9m -> recarregado 5a3m). Grave leitura.tempo_editado {tc, tc_ec} e use isso no prefill."},
+      {"endpoint": "GET /api/ppp/carta-correcao", "issue": "Não recebe ppp_id: sempre usa a última análise liberada que tem conferência. A tela mostra o botão ppp-carta-{id} em cada parecer, então todos os botões dão a mesma carta, e análises liberadas antes desta versão (sem 'conferencia') mostram o botão, que leva a um JSON 404 no navegador."},
+      {"endpoint": "POST /api/office/ppp/conferir + /espaco/servico/{slug}/usar", "issue": "Na tela espaco-servico, 'Usar N crédito(s)' debita o serviço, e a ConferenciaPpp debita de novo pela chave tool:... (risco de cobrança dupla do mesmo atendimento). A idempotência usa o sha256 dos bytes: o mesmo PPP exportado ou escaneado de novo é cobrado outra vez."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ListaVinculos (linha das datas)", "issue": "A 2ª TextInput (Saída) passa da borda do cartão em 390px: cartão 41-349px, campo Saída 282-498px. Com isso a ScrollView rola para o lado e corta a tela. Causa: TextInput no web tem largura intrínseca e flex:1 não encolhe. Correção: minWidth: 0 em s.input (ou width:'48%'). Reference: /app/frontend/src/components/servico/ListaVinculos.tsx:70", "testID": "servico-sim-docs-vinculos-N-fim", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Vínculos editados -> reabrir o simulador", "issue": "O tempo editado não persiste (ver backend minor). Formulário e cabeçalho voltam ao tempo original lido.", "affected_testIDs": ["servico-sim-docs-resultado", "servico-sim-tc_anos"]}
+    ],
+    "design_issues": [
+      {"screen": "ListaVinculos", "issues": ["'conta até 01/06/2023' mostra um dia para uma competência: mostre 06/2023 (mm/aaaa)."]},
+      {"screen": "ConferenciaPpp", "issues": ["Não mostra quantos créditos foram consumidos (o campo consumo vem na resposta)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter150_ofertas_ppp_media_vinculos.py", "/app/backend/tests/ui_setup_iter150.py", "/app/test_reports/pytest/iter150_all.xml"],
+  "action_items": [
+    "Manter a renomeação _hmac -> _hmac_acervo (server.py:12566) e nunca reusar o nome _hmac; ela corrige o 500 em GET /api/ppp e todos os links assinados.",
+    "ListaVinculos: adicionar minWidth: 0 em s.input para a linha Entrada/Saída caber no cartão em 390px.",
+    "POST /simulacao/consumidor/tempo: gravar o tempo recalculado e usá-lo no prefill e no cabeçalho do LeituraDocs quando a tela for aberta de novo.",
+    "_concluidos: usar a data real de conclusão para revisao-beneficio e pagamento-nao-recebido, para a oferta expirar em 15 dias.",
+    "GET /ppp/carta-correcao: aceitar ppp_id e só mostrar o botão ppp-carta-{id} quando o parecer tiver conferência.",
+    "Espaço: evitar a cobrança dupla entre 'Usar N créditos' e ConferenciaPpp (consumir uma vez por atendimento).",
+    "Ver por que /ppp no web redireciona para a tela inicial para um consumidor com PPP liberado (não foi possível testar o botão da carta na tela)."
+  ],
+  "critical_code_review_comments": [
+    "server.py tem 17.392 linhas: precisa ser dividido em módulos (a colisão de nomes do _hmac é consequência disso).",
+    "office_ppp_conferir chama a IA antes de cobrar: com saldo 0 a IA roda e depois volta 402 (custo sem receita). Chame _cobrar_ferramenta em modo de pré-checagem do saldo antes.",
+    "correcao.media_corrigida: competências depois do último INPC publicado ficam com fator 1.0 (certo); competências antes de 07/1994 ficam fora (certo)."
+  ],
+  "updated_files": ["/app/backend/server.py (rename _hmac -> _hmac_acervo, 5 lines)", "/app/backend/tests/test_iter150_ofertas_ppp_media_vinculos.py (new)", "/app/backend/tests/ui_setup_iter150.py (new)"],
+  "success_rate": {"backend": "100% (52/52 after the _hmac fix; GET /api/ppp was 500 before)", "frontend": "~85% (offer + vínculos + office PPP OK; the dates-row overflow and the edited time not persisting are open; the PPP tab could not be opened on web)"},
+  "seed_data_creation": "Só usuários, escritórios, pedidos, simulações, ppp_analyses e documentos TEST_, todos apagados por id (fixture e ui_setup_iter150.py cleanup). O PDF do CNIS de teste continua no object storage (o registro do documento foi apagado).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Rode com -n 0: tests/test_iter150_* junto com iter146/147/149 (52 testes, cerca de 2 min, IA real). Não use asyncio.run(server.<fn>) em testes rodados antes do test_iter149: isso prende o cliente motor a outro loop, e o fixture _ppp_conferir devolve None. O reportlab gera bytes diferentes a cada chamada: gere o PDF uma vez só para testar 'mesmo arquivo'. UI: python tests/ui_setup_iter150.py setup (cons/esc/cont) -> localStorage 'inss_facil_token'=JSON.stringify(token); cleanup ao final.",
+  "rca_of_issue": "GET /api/ppp 500: server.py:3 'import hmac as _hmac' e server.py:12566 'def _hmac(data)' (selo do acervo) no nível do módulo. A def substitui o nome global na importação, então _rsig() -> _hmac.new levanta AttributeError. Reprodução: consumidor com ppp_analyses status 'liberado' -> GET /api/ppp -> 500 (traceback em _ppp_out -> _rsig). Correção: def renomeada para _hmac_acervo e as 4 chamadas _hmac(_canon(...)) atualizadas. Verificado: /api/ppp 200 com pdf_url, parecer.pdf 200, testes do acervo 9/9."
+}

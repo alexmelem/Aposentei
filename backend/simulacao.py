@@ -167,13 +167,13 @@ def _ate_ec(cs: set) -> int:
     return sum(1 for c in cs if c <= (2019, 11))
 
 
-def tempo_dos_vinculos(cnis: list, ctps: list, remuneracoes: list, hoje: date, ler_data) -> dict:
+def tempo_dos_vinculos(cnis: list, ctps: list, remuneracoes: list, hoje: date, ler_data, contar_remuneracoes: bool = True) -> dict:
     """Tempo de contribuição contado por competência (mês), sem contar duas vezes o mesmo mês.
     Vínculo do CNIS sem data de saída: vale até a última contribuição (remuneração) do próprio vínculo; sem ela,
     até a última competência paga do CNIS. Carteira sem baixa: vínculo ainda aberto (até hoje)."""
     rem = sorted({(int(r["competencia"][3:]), int(r["competencia"][:2])) for r in remuneracoes if len(r.get("competencia") or "") == 7})
     ult_geral = date(rem[-1][0], rem[-1][1], 1) if rem else None
-    cs_cnis, det = set(rem), []
+    cs_cnis, det = (set(rem) if contar_remuneracoes else set()), []
     for v in cnis:
         ini = ler_data(v.get("inicio"))
         if not ini:

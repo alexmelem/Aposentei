@@ -19,17 +19,15 @@ PRECEDENTES = [
     {"id": "STJ-534", "nome": "STJ, Tema 534 (REsp 1.306.113)", "assunto": "eletricidade", "conferido": True,
      "texto": "A exposição a eletricidade acima de 250 volts pode ser especial também depois de 05/03/1997, pois a lista de agentes é exemplificativa."},
     {"id": "STJ-1090", "nome": "STJ, Tema 1090", "assunto": "epi", "conferido": True,
-     "texto": "A informação de EPI eficaz no PPP pode ser contestada pelo segurado; havendo divergência ou dúvida razoável sobre a real eficácia, a conclusão favorece o reconhecimento do tempo especial."},
+     "texto": "A informação de EPI eficaz no PPP descaracteriza, em princípio, o tempo especial; cabe ao segurado provar a ineficácia (inadequação ao risco, CA irregular, falta de troca, manutenção ou treinamento). Havendo divergência ou dúvida sobre a real eficácia, a conclusão favorece o segurado."},
     {"id": "TNU-174", "nome": "TNU, Tema 174", "assunto": "ruido", "conferido": True,
      "texto": "A partir de 19/11/2003, o ruído deve ser medido pela metodologia da NHO-01 (Fundacentro) ou da NR-15, informada no PPP; se o PPP não indicar a técnica, cabe exigir o laudo (LTCAT)."},
     {"id": "TNU-208", "nome": "TNU, Tema 208", "assunto": "responsavel", "conferido": True,
      "texto": "O PPP precisa indicar o responsável técnico pelos registros ambientais para todo o período; sem isso, a prova se completa com o laudo técnico (LTCAT) ou a declaração de que as condições não mudaram."},
     {"id": "TNU-S68", "nome": "TNU, Súmula 68", "assunto": "responsavel", "conferido": True,
      "texto": "O laudo pericial não contemporâneo ao período trabalhado serve para comprovar a atividade especial."},
-    {"id": "TNU-88", "nome": "TNU, Tema 88", "assunto": "epi", "conferido": False,
-     "texto": "Indicado pelo titular para análise de EPI e tempo especial; texto a conferir pela curadoria."},
-    {"id": "CRPS-12", "nome": "CRPS, Enunciado 12", "assunto": "epi", "conferido": False,
-     "texto": "Indicado pelo titular para análise de EPI e tempo especial; texto a conferir pela curadoria."},
+    {"id": "CRPS-12", "nome": "CRPS, Enunciado 12", "assunto": "epi", "conferido": True,
+     "texto": "O fornecimento de EPI, por si só, não descaracteriza a atividade especial: só afasta o direito o EPI realmente capaz de neutralizar a nocividade. EPC ou EPI não eliminam a exposição a agentes reconhecidamente cancerígenos nem a ruído acima do limite, ainda que eficazes, e a eficácia do EPI não impede o reconhecimento de períodos trabalhados antes de 03/12/1998 (MP 1.729/98, convertida na Lei 9.732/98)."},
 ]
 
 # EPI esperado para cada tipo de agente (NR-6, Anexo I): palavras do campo EQUIPAMENTO do CA
@@ -136,7 +134,9 @@ def analisar(ppp: dict, cas: dict, hoje: date) -> dict:
             eficaz = _n(a.get("epi_eficaz"))
             if eficaz.startswith("s"):
                 assuntos.add("epi")
-                if tp != "ruido":
+                if tp != "ruido" and ini and fim <= date(1998, 12, 2):
+                    itens.append(("favoravel", f"{nome}: período anterior a 03/12/1998, quando a eficácia do EPI não afasta o tempo especial."))
+                elif tp != "ruido":
                     itens.append(("alerta", f"{nome}: o PPP declara EPI eficaz. Isso pode afastar o tempo especial, mas a eficácia pode ser contestada (CA, troca, treinamento, fiscalização do uso)."))
             nums = [re.sub(r"\D", "", str(c)) for c in a.get("ca") or [] if re.sub(r"\D", "", str(c))]
             if eficaz.startswith("s") and not nums:
@@ -185,3 +185,21 @@ def texto(r: dict) -> str:
         lin.append("PRECEDENTES SOBRE TEMPO ESPECIAL LIGADOS AOS PONTOS ACIMA:")
         lin += [f"• {x['nome']}: {x['texto']}" + ("" if x["conferido"] else " [A CONFERIR PELA CURADORIA — não citar ao cliente antes]") for x in r["precedentes"]]
     return "\n".join(lin)
+
+
+def carta(conf: dict, trabalhador: str, empresa: str, hoje: date) -> list:
+    """Carta à empresa pedindo o PPP corrigido, com os pontos que a conferência encontrou (sem os favoráveis ao segurado)."""
+    pontos = [x["texto"] for p in conf.get("periodos") or [] for x in p["itens"] if x["tipo"] == "alerta"] + list(conf.get("gerais") or [])
+    pontos += [x["texto"] for p in conf.get("periodos") or [] for x in p["itens"] if x["tipo"] == "favoravel" and ("CA " in x["texto"] or "GFIP" in x["texto"])]
+    vistos, lista = set(), []
+    for t in pontos:
+        if t not in vistos:
+            vistos.add(t); lista.append(t)
+    return ([f"À {empresa or 'empresa'}", "A/C Departamento Pessoal / Segurança do Trabalho", "",
+             f"Eu, {trabalhador or '____________________'}, ex-empregado(a) / empregado(a) desta empresa, peço a emissão do Perfil Profissiográfico Previdenciário (PPP) "
+             "corrigido, conforme a Lei nº 8.213/1991 (art. 58, § 4º), que obriga a empresa a elaborar e manter o PPP atualizado e a entregá-lo ao trabalhador.", "",
+             "Na conferência do PPP recebido, encontrei os pontos abaixo, que preciso que sejam corrigidos ou completados:", ""]
+            + [f"{i}. {t}" for i, t in enumerate(lista, 1)] +
+            ["", "Peço também a cópia do LTCAT (ou PGR/PCMSO) que serviu de base ao PPP e as fichas de entrega de EPI com o número do CA de cada equipamento.", "",
+             "Peço a entrega em até 30 dias.", "", f"Data: {hoje.strftime('%d/%m/%Y')}", "", "Assinatura: ______________________________", "",
+             "Recebido pela empresa em ____/____/______ – Nome e assinatura de quem recebeu: ______________________________"])

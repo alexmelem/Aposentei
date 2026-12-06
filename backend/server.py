@@ -8181,6 +8181,7 @@ def _ppp_out(o: dict, full: bool = False) -> dict:
     out = {k: o.get(k) for k in ("ppp_id", "status", "value", "invoice_url", "doc_ids", "files", "created_at", "paid_at", "released_at")}
     out["pdf_url"] = f"{PUBLIC_BASE['url'] or ''}/api/ppp/{o['ppp_id']}/parecer.pdf?s={_rsig('ppp', o['ppp_id'])}" if o.get("status") == "liberado" else None
     out["status_label"] = PPP_STATUS.get(o.get("status"), o.get("status"))
+    out["tem_conferencia"] = bool(o.get("conferencia"))
     out["parecer"] = o.get("parecer") if (full or o.get("status") == "liberado") else None
     if full:
         out.update({k: o.get(k) for k in ("user_id", "draft", "draft_error", "paid_manually_by", "released_by")})
@@ -12563,18 +12564,18 @@ async def _apply_validators():
 _ACERVO_KEY = _hashlib.sha256(("acervo:" + os.environ["JWT_SECRET"]).encode()).digest()  # HMAC: quem só tem acesso ao banco não recalcula o código
 
 
-def _hmac(data: str) -> str:
+def _hmac_acervo(data: str) -> str:  # não pode chamar _hmac: sombreava o módulo hmac (import hmac as _hmac)
     import hmac as _hm
     return _hm.new(_ACERVO_KEY, data.encode(), _hashlib.sha256).hexdigest()
 
 
 def _version_hash(v: dict) -> str:
     """Código de integridade (HMAC-SHA256) sobre conteúdo + memória + versão normativa + autor + número + caso + tipo."""
-    return _hmac(_canon({k: v.get(k) for k in ("case_id", "artifact_type", "version", "content", "memory", "norm_version", "author_id")}))
+    return _hmac_acervo(_canon({k: v.get(k) for k in ("case_id", "artifact_type", "version", "content", "memory", "norm_version", "author_id")}))
 
 
 def _event_hash(e: dict) -> str:
-    return _hmac(_canon({k: e.get(k) for k in ("case_id", "seq", "kind", "ref", "author_id", "prev_hash", "at")}))
+    return _hmac_acervo(_canon({k: e.get(k) for k in ("case_id", "seq", "kind", "ref", "author_id", "prev_hash", "at")}))
 
 
 async def _next_seq(key: str) -> int:
@@ -13458,7 +13459,9 @@ async def pericia_consumidor(body: PericiaIn, user=Depends(get_user)):
     if "admin" not in (user.get("role"), user.get("real_role")) and not await db.servico_pedidos.find_one(
             {"user_id": user["user_id"], "slug": "preparacao-pericia", "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}):
         raise HTTPException(status_code=402, detail="servico_nao_pago")
-    return _roteiro(body)
+    r = _roteiro(body)
+    await db.pericias.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "em": now_utc()}}, upsert=True)
+    return r
 
 
 @api.post("/office/pericia")
@@ -13574,13 +13577,153 @@ async def simulacao_documentos(user=Depends(get_user)):
                 rem.append({"competencia": c, "valor": float(r.get("valor") or 0)})
     hoje = datetime.now(TZ).date()
     t = _sim.tempo_dos_vinculos(cnis, ctps, rem, hoje, _vin._d)
+    mc = _corr.media_corrigida(rem, await _inpc(), hoje)
+    if mc.get("media_centavos"):
+        t["media_nominal_centavos"], t["media_centavos"], t["corrigido_ate"] = t["media_centavos"], mc["media_centavos"], mc["corrigido_ate"]
     comp = _vin.comparar(cnis, ctps, hoje) if ctps else None
+    lista = [{**v, "fonte": "cnis"} for v in cnis] + [{**v, "fonte": "ctps", "ultima": None} for v in ctps
+                                                      if not any(d["tipo"] != "ausente_cnis" and d.get("ctps") == v for d in (comp or {}).get("divergencias") or [])
+                                                      and any(d["tipo"] == "ausente_cnis" and d.get("ctps") == v for d in (comp or {}).get("divergencias") or [])]
     nasc = _vin._d(lc.get("nascimento"))
     out = {"nascimento": nasc.isoformat() if nasc else None, "sexo": (lc.get("sexo") or "").upper()[:1] or await _user_sexo(user["user_id"]),
            "tempo": t, "tem_ctps": bool(ctps), "divergencias": (comp or {}).get("divergencias") or [], "resumo_divergencias": (comp or {}).get("resumo"),
-           "vinculos_ctps": ctps, "lido_em": now_utc().isoformat()}
+           "vinculos_ctps": ctps, "vinculos": lista, "remuneracoes": rem, "lido_em": now_utc().isoformat()}
     await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "leitura": out}}, upsert=True)
     return out
+
+
+import correcao as _corr  # noqa: E402
+
+
+async def _inpc() -> dict:
+    """INPC mensal do IBGE (cache de 7 dias no banco)."""
+    m = await db.app_settings.find_one({"key": "inpc"}, {"_id": 0}) or {}
+    if not m.get("serie") or _aware(m["em"]) < now_utc() - timedelta(days=7):
+        with suppress(Exception):
+            async with httpx.AsyncClient(timeout=30) as hc:
+                serie = _corr.ler_sidra((await hc.get(_corr.URL)).json())
+            if serie:
+                m = {"key": "inpc", "em": now_utc(), "serie": {f"{a}-{b:02d}": v for (a, b), v in serie.items()}}
+                await db.app_settings.update_one({"key": "inpc"}, {"$set": m}, upsert=True)
+    return {(int(k[:4]), int(k[5:])): v for k, v in (m.get("serie") or {}).items()}
+
+
+class VinculoEdIn(BaseModel):
+    empregador: str = Field(min_length=1, max_length=120)
+    inicio: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    fim: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    ultima: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    fonte: str = Field("manual", pattern=r"^(cnis|ctps|manual)$")
+
+
+class TempoIn(BaseModel):
+    vinculos: List[VinculoEdIn] = Field(max_length=120)
+
+
+@api.post("/simulacao/consumidor/tempo")
+async def simulacao_tempo(body: TempoIn, user=Depends(get_user)):
+    """Recalcula o tempo com a lista de vínculos revisada pela pessoa (incluir, corrigir ou tirar), sem contar o mesmo mês duas vezes."""
+    await _pago(user, "simulacao-beneficio")
+    s = await db.simulacoes.find_one({"user_id": user["user_id"]}, {"_id": 0, "leitura": 1}) or {}
+    rem = (s.get("leitura") or {}).get("remuneracoes") or []
+    vs = [v.model_dump() for v in body.vinculos]
+    for v in vs:
+        if v["fim"] and v["fim"] < v["inicio"]:
+            raise HTTPException(status_code=422, detail={"codigo": "SD-03", "texto": f"Em {v['empregador']}, a saída está antes da entrada."})
+    t = _sim.tempo_dos_vinculos(vs, [], rem, datetime.now(TZ).date(), _vin._d, contar_remuneracoes=False)
+    novo = {"tc": t["cnis"]["tc"], "tc_ec": t["cnis"]["tc_ec"]}  # o tempo revisado passa a valer ao reabrir
+    await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"leitura.vinculos": vs, "leitura.editado_em": now_utc().isoformat(),
+                                                                           "leitura.tempo.cnis": novo, "leitura.tempo.com_carteira": novo, "leitura.tempo.so_na_carteira_meses": 0}})
+    return {"tc": t["cnis"]["tc"], "tc_ec": t["cnis"]["tc_ec"]}
+
+
+# ---------------------------------------------------------------- Oferta especial: serviços correlacionados com 10% depois de concluir um serviço
+OFERTA_PCT = 10
+OFERTA_DIAS = 15
+CORRELATOS = {"simulacao-beneficio": ["relatorio-caso", "relatorio-caso-especial"], "revisao-beneficio": ["pagamento-nao-recebido", "relatorio-caso-especial"],
+              "pagamento-nao-recebido": ["revisao-beneficio"], "recurso-negativa": ["preparacao-pericia", "relatorio-caso"], "preparacao-pericia": ["recurso-negativa"],
+              "relatorio-caso": ["simulacao-beneficio", "relatorio-caso-especial"], "relatorio-caso-especial": ["simulacao-beneficio", "revisao-beneficio"],
+              "diagnostico-caso": ["relatorio-caso", "simulacao-beneficio"]}
+
+
+async def _concluidos(user_id: str) -> dict:
+    """Serviço concluído = resultado entregue. Devolve {slug: data da conclusão}."""
+    uid, out = user_id, {}
+    for slug, coll, q, campo in (("simulacao-beneficio", "simulacoes", {"resultado": {"$ne": None}}, "em"), ("revisao-beneficio", "revisoes_consumidor", {"status": "pronto"}, None),
+                                 ("pagamento-nao-recebido", "pagamentos_consumidor", {"resultado": {"$ne": None}}, None), ("preparacao-pericia", "pericias", {}, "em"),
+                                 ("recurso-negativa", "pecas", {"office_id": None, "slug": "recurso-negativa"}, "created_at"), ("relatorio-caso", "conferences", {"status": "pronto"}, "done_at"),
+                                 ("diagnostico-caso", "triages", {}, "created_at")):
+        d = await db[coll].find_one({"user_id": uid, **q}, {"_id": 0, **({campo: 1} if campo else {"resultado.em": 1})})
+        if d:
+            v = d.get(campo) if campo else (d.get("resultado") or {}).get("em")
+            with suppress(TypeError, ValueError):
+                v = datetime.fromisoformat(v) if isinstance(v, str) else v
+            out[slug] = _aware(v) if isinstance(v, datetime) else now_utc()
+    return out
+
+
+async def _ofertas(user_id: str) -> dict:
+    """{slug ofertado: slug concluído de origem}: correlacionados ainda não contratados, até 15 dias depois da conclusão."""
+    pagos = {p["slug"] async for p in db.servico_pedidos.find({"user_id": user_id, "status": "pago"}, {"_id": 0, "slug": 1})}
+    out = {}
+    for org, quando in (await _concluidos(user_id)).items():
+        if quando < now_utc() - timedelta(days=OFERTA_DIAS):
+            continue
+        for x in CORRELATOS.get(org, []):
+            if x not in pagos and x not in out:
+                out[x] = org
+    return out
+
+
+@api.get("/ofertas")
+async def ofertas_get(user=Depends(get_user)):
+    of = await _ofertas(user["user_id"])
+    itens = {i["slug"]: i for i in _cat.vitrine_para(_cob.CATALOGO, None)}
+    return {"pct": OFERTA_PCT, "itens": [{"slug": k, "origem": v, "nome": itens[k]["nome"], "preco_centavos": itens[k].get("preco_centavos"),
+                                          "preco_oferta_centavos": int(round((itens[k].get("preco_centavos") or 0) * (100 - OFERTA_PCT) / 100))}
+                                         for k, v in of.items() if k in itens and itens[k].get("modelo") == "avulso"]}
+
+
+# ---------------------------------------------------------------- PPP: conferência técnica no escritório e carta à empresa
+FERRAMENTA_SLUG["ppp"] = {"escritorio": "leitura-cnis-ppp", "contabil": "mapa-tecnico-tempo-especial"}
+
+
+@api.post("/office/ppp/conferir")
+async def office_ppp_conferir(file: UploadFile = File(...), trabalhador: str = Form(""), case_id: str = Form(""), ctx=Depends(office_ctx)):
+    """GFIP, EPI eficaz, validade do CA (CAEPI), EPI adequado ao agente, responsável técnico, assinatura e precedentes; com a carta à empresa."""
+    _no_apoio(ctx)
+    if case_id:
+        await _case_of(case_id, ctx)
+    data = await file.read()
+    mime = "application/pdf" if data[:4] == b"%PDF" else (file.content_type or "").lower()
+    if not data or len(data) > LEITURA_IA_MAX or not (mime == "application/pdf" or mime.startswith("image/")):
+        raise HTTPException(status_code=400, detail={"codigo": "PP-01", "texto": "Envie o PPP em PDF ou foto, até 15 MB."})
+    txt = await run_in_threadpool(_texto_pdf, data) if mime == "application/pdf" else ""
+    if len(txt.strip()) < 200:
+        txt = await _analyze_image_ai(data, mime, PPP_READ_PROMPT)
+    chave = f"{ctx['office_id']}:{case_id}:{_hashlib.sha256(data).hexdigest()}"
+    consumo = await _cobrar_ferramenta(ctx, "ppp", chave)  # cobra antes da IA: sem saldo, nada é lido
+    conf = await _ppp_conferir([txt[:60000]])
+    if not conf:
+        if consumo.get("status") == "debitado" and not consumo.get("repetido"):  # leitura falhou: devolve o crédito
+            with suppress(Exception):
+                await _cob.estornar(db, ctx["office_id"], "falha_leitura", consumo_key="tool:" + _hashlib.sha256(f"ppp:{chave}".encode()).hexdigest()[:32])
+        raise HTTPException(status_code=422, detail={"codigo": "PP-02", "texto": "Não conseguimos ler os períodos deste PPP. Envie um arquivo mais nítido. O crédito foi devolvido."})
+    hoje = datetime.now(TZ).date()
+    return {"periodos": conf["periodos"], "gerais": conf["gerais"], "precedentes": conf["precedentes"], "empresa": conf["dados"].get("empresa"),
+            "carta": _pppa.carta(conf, trabalhador.strip(), conf["dados"].get("empresa") or "", hoje), "consumo": consumo}
+
+
+@api.get("/ppp/carta-correcao")
+async def ppp_carta_correcao(ppp_id: Optional[str] = None, user=Depends(get_user)):
+    """Carta à empresa pedindo o PPP corrigido, a partir da conferência técnica do parecer liberado (o indicado ou o último)."""
+    o = await db.ppp_analyses.find_one({"user_id": user["user_id"], "status": "liberado", "conferencia": {"$ne": None}, **({"ppp_id": ppp_id} if ppp_id else {})},
+                                       {"_id": 0}, sort=[("created_at", DESCENDING)])
+    if not o:
+        raise HTTPException(status_code=404, detail={"codigo": "PP-03", "texto": "A carta fica disponível depois que a análise do PPP for liberada."})
+    paras = _pppa.carta(o["conferencia"], user.get("name") or "", (o["conferencia"].get("dados") or {}).get("empresa") or "", datetime.now(TZ).date())
+    pdf = await run_in_threadpool(_render_pdf, "Pedido de correção do PPP", paras)
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="carta_correcao_ppp.pdf"'})
 
 
 async def _req_pdf(user: dict, divergencias: list) -> Response:
@@ -14571,7 +14714,7 @@ class ConflictDecisionIn(BaseModel):
 
 
 def _conflict_hash(r: dict) -> str:
-    return _hmac(_canon({k: r.get(k) for k in ("office_id", "seq", "case_id", "autor", "at", "tipo", "chave", "decisao", "motivo", "prev_hash")}))
+    return _hmac_acervo(_canon({k: r.get(k) for k in ("office_id", "seq", "case_id", "autor", "at", "tipo", "chave", "decisao", "motivo", "prev_hash")}))
 
 
 async def _case_conflict(case_id: str, office_id: str) -> dict:
@@ -14720,7 +14863,7 @@ def _hmac_eq(a, b) -> bool:
 
 def _pkg_sig(m: dict) -> str:
     """Assinatura da plataforma (HMAC): quem altera o pacote e recalcula os SHA-256 não consegue refazer a assinatura."""
-    return _hmac(_canon({k: m.get(k) for k in ("case_id", "titulo", "consent_id", "gerado_em", "sha256_conjunto")}))
+    return _hmac_acervo(_canon({k: m.get(k) for k in ("case_id", "titulo", "consent_id", "gerado_em", "sha256_conjunto")}))
 
 
 def _build_package(case: dict, vs: list, consent: dict) -> tuple:
@@ -14894,9 +15037,13 @@ async def servico_pedido(slug: str, body: ServicoPedidoIn, user=Depends(get_user
     if ativos and await db.estornos.find_one({"pedido_id": {"$in": ativos}, "estado": {"$in": list(_est.ATIVOS)}}, {"_id": 1}):
         raise HTTPException(status_code=409, detail={"codigo": "TE-12", "texto": _est.TEXTOS["TE-12"]})  # não cobra duas vezes
     cent = (item.get("preco_anual_centavos") if body.periodicidade == "anual" else item.get("preco_mensal_centavos")) if item.get("modelo") == "assinatura" else item.get("preco_centavos")
+    oferta = item.get("modelo") == "avulso" and body.grau != "segundo_grau" and slug in await _ofertas(user["user_id"])
+    if oferta and cent:
+        cent = int(round(cent * (100 - OFERTA_PCT) / 100))
     pid = f"sp_{uuid.uuid4().hex[:12]}"
     doc = {"pedido_id": pid, "user_id": user["user_id"], "slug": slug, "nome": item["nome"], "centavos": int(cent or 0), "forma": body.forma,
            "periodicidade": body.periodicidade if item.get("modelo") == "assinatura" else None, "status": "aguardando_pagamento", "created_at": now_utc(),
+           **({"oferta_especial": True, "desconto_pct": OFERTA_PCT} if oferta else {}),
            **({"grau": "segundo_grau", "nome": item["nome"] + " (segundo grau)"} if body.grau == "segundo_grau" else {})}
     if "admin" in (user.get("role"), user.get("real_role")) or not cent:  # conta interna ou serviço gratuito: liberado sem cobrança
         doc.update({"status": "pago", "isento": "admin" in (user.get("role"), user.get("real_role")), "paid_at": now_utc()})
@@ -15022,7 +15169,9 @@ async def servico_pagina(slug: str, user=Depends(get_user)):
             if ab:
                 ped["invoice_url"] = ab[0].get("invoiceUrl")
     ex = _exg.exigencias(slug, await _kinds_enviados(user["user_id"]))
-    return {"item": item, "pedido": _iso_all(ped) if ped else None, "liberado": liberado, "exigencias": ex, "pronto": _exg.pronto(ex),
+    of = await _ofertas(user["user_id"])
+    oferta = {"pct": OFERTA_PCT, "preco_oferta_centavos": int(round((item.get("preco_centavos") or 0) * (100 - OFERTA_PCT) / 100))} if slug in of and item.get("modelo") == "avulso" and not liberado else None
+    return {"item": item, "pedido": _iso_all(ped) if ped else None, "liberado": liberado, "exigencias": ex, "pronto": _exg.pronto(ex), "oferta": oferta,
             "estorno": est, "segundo": await _segundo_grau(user["user_id"], slug)}
 
 
