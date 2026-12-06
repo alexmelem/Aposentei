@@ -6,6 +6,8 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { DESTINO } from "@/src/components/home/Vitrine";
 import { CONECTADOS, OfertasPagas } from "@/src/components/home/OfertasPagas";
 import { PECA_SLUGS, PecaGuiada } from "@/src/components/pecas/PecaGuiada";
+import { Simulador } from "@/src/components/servico/Simulador";
+import { PreparoPericia } from "@/src/components/servico/PreparoPericia";
 import { SegundoGrau } from "@/src/components/pecas/SegundoGrau";
 import { GuiaDocs, GuiaUso } from "@/src/components/servico/GuiaUso";
 
@@ -49,6 +51,7 @@ export default function Servico() {
   }, [slug, user]);
   useFocusEffect(load);
 
+  const emPrep = ["revisao-beneficio", "pagamento-nao-recebido"].includes(slug);  // em preparação: não oferece pagamento
   const pagar = async (forma: string) => {
     if (!user) { await AsyncStorage.setItem("apos_login", `/servico/${slug}`); router.push("/(auth)/pin" as any); return; }
     setBusy(true); setMsg(null);
@@ -89,6 +92,7 @@ export default function Servico() {
           </View>
           {user && slug === "recurso-negativa" ? <PrazoRecurso pedirData testID="servico-prazo" /> : null}
           {slug === "recurso-negativa" && !pg.liberado ? <Text style={[s.small, { color: colors.onSurface }]} testID="servico-grau">Você está contratando o primeiro grau: o recurso contra a decisão do INSS. Se a decisão for mantida, o segundo grau é uma nova contratação.</Text> : null}
+          {["revisao-beneficio", "pagamento-nao-recebido"].includes(slug) && !pg.liberado ? <Text style={[s.small, { color: colors.warning }]} testID="servico-em-preparacao">Este serviço está em preparação e ainda não pode ser contratado. Avisaremos quando ficar pronto.</Text> : null}
           {RESULTA[slug] && !pg.liberado ? (
             <View style={s.card} testID="servico-descricao">
               <Text style={s.h2}>O que você recebe</Text>
@@ -117,10 +121,14 @@ export default function Servico() {
                 </View>
               ))}
             </>) : null}
-            <Pressable testID="servico-comecar" disabled={!pg.pronto} onPress={comecar} style={[s.btn, !pg.pronto && { opacity: 0.5 }]} accessibilityRole="button">
+{["simulacao-beneficio", "preparacao-pericia"].includes(slug) ? null : (
+                        <Pressable testID="servico-comecar" disabled={!pg.pronto} onPress={comecar} style={[s.btn, !pg.pronto && { opacity: 0.5 }]} accessibilityRole="button">
               <Text style={s.btnT}>{pg.pronto ? "Começar o serviço" : "Envie os documentos obrigatórios"}</Text>
             </Pressable>
+            )}
             {PECA_SLUGS.includes(slug) && !PECA_PROFISSIONAL.includes(slug) ? <PecaGuiada slug={slug} gerar="/pecas" listar="/pecas" arquivo={(id) => `/pecas/${id}/arquivo`} guiada testID="servico-peca" /> : null}
+            {slug === "preparacao-pericia" ? <PreparoPericia url="/pericia/consumidor" testID="servico-per" /> : null}
+            {slug === "simulacao-beneficio" ? <Simulador url="/simulacao/consumidor" ultima="/simulacao/consumidor/ultima" testID="servico-sim" /> : null}
             <GuiaUso slug={slug} testID="servico-guia" />
             <GuiaDocs testID="servico-docs" />
             {pg.segundo?.aplica && pg.segundo.tem_primeiro ? <SegundoGrau sg={pg.segundo} slug={slug} onMudou={load} centavos={item?.preco_centavos} /> : null}
@@ -144,8 +152,8 @@ export default function Servico() {
               <Pressable testID="servico-gratis" onPress={() => router.push((DESTINO[slug] || { pathname: "/(onboarding)/quiz" }) as any)} style={s.btn} accessibilityRole="button">
                 <Text style={s.btnT}>Começar grátis</Text>
               </Pressable>
-            ) : <Text style={s.h2}>Como você quer pagar?</Text>}
-            {!gratis && FORMAS.map(([f, t, d]) => (
+            ) : emPrep ? null : <Text style={s.h2}>Como você quer pagar?</Text>}
+            {!gratis && !emPrep && FORMAS.map(([f, t, d]) => (
               <Pressable key={f} testID={`servico-forma-${f}`} disabled={busy} onPress={() => pagar(f)} accessibilityRole="button" style={({ pressed }) => [s.forma, pressed && { borderColor: colors.brandPrimary }]}>
                 <View style={{ flex: 1 }}><Text style={s.formaT}>{t}</Text><Text style={s.small}>{d}</Text></View>
                 <MaterialCommunityIcons name="chevron-right" size={26} color={colors.muted} />

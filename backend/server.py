@@ -13110,6 +13110,33 @@ class CalcIn(BaseModel):
         return v
 
 
+FERRAMENTA_SLUG = {"calculo": {"escritorio": "simulacao-aposentadoria", "contabil": "simulacao-aposentadoria-trabalhador"},
+                   "simulacao": {"escritorio": "simulacao-aposentadoria", "contabil": "simulacao-aposentadoria-trabalhador"},
+                   "vinculos": {"escritorio": "correcao-vinculos"},
+                   "pericia": {"escritorio": "preparacao-pericia", "contabil": "preparacao-pericia-trabalhador"},
+                   "mapa_revisao": {"escritorio": "analise-revisao", "contabil": "revisao-beneficio-trabalhador"}}
+
+
+async def _cobrar_ferramenta(ctx: dict, ferramenta: str, chave: str) -> dict:
+    """Ferramenta do escritório consome o crédito do serviço do perfil; a mesma entrada não cobra duas vezes (chave idempotente)."""
+    if ctx.get("isento"):
+        return {"status": "isento", "creditos": 0}
+    perfil = {"empresa": "empresa", "contabil": "contabil"}.get(ctx["office"]["kind"], "escritorio")
+    slug = FERRAMENTA_SLUG[ferramenta].get(perfil)
+    if not slug:
+        raise HTTPException(status_code=403, detail="servico_fora_do_catalogo_do_perfil")
+    await _cob.garantir_boas_vindas(db, ctx["office_id"])
+    key = _hashlib.sha256(f"{ferramenta}:{chave}".encode()).hexdigest()[:32]
+    try:
+        return await _cob.consumir(db, ctx["office_id"], f"tool:{key}", slug, False, False, ctx["user_id"], perfil)
+    except KeyError:
+        raise HTTPException(status_code=403, detail="servico_fora_do_catalogo_do_perfil")
+    except LookupError:
+        raise HTTPException(status_code=409, detail="servico_provisorio")
+    except _cob.SaldoInsuficiente:
+        raise HTTPException(status_code=402, detail="saldo_insuficiente")
+
+
 @api.post("/office/calculos")
 async def office_calc(body: CalcIn, ctx=Depends(office_ctx)):
     if ctx["role"] == "apoio":
@@ -13121,7 +13148,10 @@ async def office_calc(body: CalcIn, ctx=Depends(office_ctx)):
         raise HTTPException(status_code=422, detail={"lacuna": e.serie, "faltam": e.faltam})
     except (KeyError, ValueError, TypeError, ArithmeticError, AttributeError):
         raise HTTPException(status_code=422, detail="entradas_invalidas")
-    out = {"memoria": mem, "resultado": mem["resultado"], "versao_base": base.versao}
+    if body.case_id:  # valida o caso antes de cobrar
+        await _case_of(body.case_id, ctx)
+    out = {"memoria": mem, "resultado": mem["resultado"], "versao_base": base.versao,
+           "consumo": await _cobrar_ferramenta(ctx, "calculo", f"{ctx['office_id']}:{body.case_id}:{body.regra}:{json.dumps(body.entradas, sort_keys=True, default=str)}")}
     if body.case_id:
         await _case_of(body.case_id, ctx)
         await _conflict_gate(body.case_id, ctx)
@@ -13238,6 +13268,10 @@ async def office_revisao_mapa(body: RevisaoMapaIn, ctx=Depends(office_ctx)):
         m = _rv.mapa(_rv.CATALOGO, body.dados, body.decisao.model_dump() if body.decisao else None)
     except (ArithmeticError, TypeError, AttributeError):
         raise HTTPException(status_code=422, detail="dados_invalidos")
+    if m["concluido"] and body.case_id:  # valida o caso antes de cobrar
+        await _case_of(body.case_id, ctx)
+    if m["concluido"]:  # o mapa concluído é o resultado entregue: consome o crédito (a mesma decisão não cobra duas vezes)
+        m["consumo"] = await _cobrar_ferramenta(ctx, "mapa_revisao", f"{ctx['office_id']}:{body.case_id}:{json.dumps(body.dados, sort_keys=True, default=str)}:{json.dumps(m['decisao'], sort_keys=True, default=str)}")
     if m["concluido"] and body.case_id:
         await _case_of(body.case_id, ctx)
         await _conflict_gate(body.case_id, ctx)
@@ -13253,9 +13287,129 @@ async def office_revisao_mapa(body: RevisaoMapaIn, ctx=Depends(office_ctx)):
     return m
 
 
+# ---------------------------------------------------------------- Simulação de aposentadoria (regras da EC 103/2019)
+import simulacao as _sim  # noqa: E402
+
+
+class SimIn(BaseModel):
+    sexo: str = Field(pattern=r"^(F|M)$")
+    nascimento: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    tc_anos: int = Field(ge=0, le=60)
+    tc_meses: int = Field(0, ge=0, le=11)
+    tc_ec_anos: int = Field(ge=0, le=60)
+    tc_ec_meses: int = Field(0, ge=0, le=11)
+    continua: bool = True
+    media_centavos: Optional[int] = Field(None, ge=0, le=10_000_000)
+    case_id: Optional[str] = None
+
+
+def _simular(body: SimIn) -> dict:
+    try:
+        nasc = date.fromisoformat(body.nascimento)
+    except ValueError:
+        raise HTTPException(status_code=422, detail={"codigo": "SI-01", "texto": "Data de nascimento inválida."})
+    hoje = datetime.now(TZ).date()
+    tc, tc_ec = _sim._meses(body.tc_anos, body.tc_meses), _sim._meses(body.tc_ec_anos, body.tc_ec_meses)
+    if not date(1930, 1, 1) < nasc < hoje or tc_ec > tc or tc > _sim._idade_meses(nasc, hoje) - 12 * 12:
+        raise HTTPException(status_code=422, detail={"codigo": "SI-02", "texto": "Confira os dados: o tempo em 13/11/2019 não pode ser maior que o de hoje, nem o tempo maior que a idade de trabalho."})
+    return _sim.simular(body.sexo, nasc, tc, tc_ec, hoje, body.continua, body.media_centavos)
+
+
+@api.post("/simulacao/consumidor")
+async def simulacao_consumidor(body: SimIn, user=Depends(get_user)):
+    """Serviço Simulação do meu benefício: só depois do pagamento; guarda a última simulação para rever."""
+    if "admin" not in (user.get("role"), user.get("real_role")) and not await db.servico_pedidos.find_one(
+            {"user_id": user["user_id"], "slug": "simulacao-beneficio", "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}):
+        raise HTTPException(status_code=402, detail="servico_nao_pago")
+    r = _simular(body)
+    await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "entrada": body.model_dump(exclude={"case_id"}), "resultado": r, "em": now_utc()}}, upsert=True)
+    return r
+
+
+@api.get("/simulacao/consumidor/ultima")
+async def simulacao_ultima(user=Depends(get_user)):
+    return _iso_all(await db.simulacoes.find_one({"user_id": user["user_id"]}, {"_id": 0}) or {})
+
+
+@api.post("/office/simulacao")
+async def office_simulacao(body: SimIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    if body.case_id:
+        await _case_of(body.case_id, ctx)
+    r = _simular(body)
+    r["consumo"] = await _cobrar_ferramenta(ctx, "simulacao", f"{ctx['office_id']}:{body.case_id}:{json.dumps(body.model_dump(), sort_keys=True)}")
+    return r
+
+
+# ---------------------------------------------------------------- Correção guiada de vínculos (CNIS x CTPS)
+import vinculos as _vin  # noqa: E402
+
+
+class VinculosIn(BaseModel):
+    cnis: str = Field(max_length=20000)
+    ctps: str = Field(max_length=20000)
+    case_id: Optional[str] = None
+
+
+@api.post("/office/vinculos/comparar")
+async def office_vinculos(body: VinculosIn, ctx=Depends(office_ctx)):
+    """Compara os vínculos do CNIS com os da CTPS e diz como corrigir cada divergência. Consome o crédito do serviço."""
+    _no_apoio(ctx)
+    cn, ct = _vin.ler_linhas(body.cnis), _vin.ler_linhas(body.ctps)
+    if not cn or not ct:
+        raise HTTPException(status_code=422, detail={"codigo": "VI-01", "texto": "Informe ao menos um vínculo do CNIS e um da carteira, um por linha: Empregador; dd/mm/aaaa; dd/mm/aaaa."})
+    if body.case_id:
+        await _case_of(body.case_id, ctx)
+    r = _vin.comparar(cn, ct, datetime.now(TZ).date())
+    r["consumo"] = await _cobrar_ferramenta(ctx, "vinculos", f"{ctx['office_id']}:{body.case_id}:{body.cnis}:{body.ctps}")
+    return r
+
+
+# ---------------------------------------------------------------- Preparação para a perícia
+import pericia as _per  # noqa: E402
+
+
+class PericiaIn(BaseModel):
+    tipo: str = Field(pattern=r"^(temporaria|permanente|acidente|bpc)$")
+    condicao: str = Field("", max_length=300)
+    tem_laudo: bool = True
+    data_pericia: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    trabalho: str = Field("", max_length=200)
+    case_id: Optional[str] = None
+
+
+def _roteiro(body: PericiaIn) -> dict:
+    try:
+        dp = date.fromisoformat(body.data_pericia) if body.data_pericia else None
+    except ValueError:
+        raise HTTPException(status_code=422, detail={"codigo": "PE-01", "texto": "Data da perícia inválida."})
+    return _per.roteiro(body.tipo, body.condicao.strip(), body.tem_laudo, dp, datetime.now(TZ).date(), body.trabalho.strip())
+
+
+@api.post("/pericia/consumidor")
+async def pericia_consumidor(body: PericiaIn, user=Depends(get_user)):
+    if "admin" not in (user.get("role"), user.get("real_role")) and not await db.servico_pedidos.find_one(
+            {"user_id": user["user_id"], "slug": "preparacao-pericia", "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}):
+        raise HTTPException(status_code=402, detail="servico_nao_pago")
+    return _roteiro(body)
+
+
+@api.post("/office/pericia")
+async def office_pericia(body: PericiaIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    if body.case_id:
+        await _case_of(body.case_id, ctx)
+    r = _roteiro(body)
+    r["consumo"] = await _cobrar_ferramenta(ctx, "pericia", f"{ctx['office_id']}:{body.case_id}:{json.dumps(body.model_dump(), sort_keys=True)}")
+    return r
+
+
 @api.post("/revisao/consumidor")
 async def revisao_consumidor(body: RevisaoMapaIn, user=Depends(get_user)):
-    """Canal do consumidor: doze hipóteses, sem campo de decisão e sem crédito na tela."""
+    """Canal do consumidor: doze hipóteses, sem campo de decisão e sem crédito na tela. Só depois do pagamento do serviço."""
+    if "admin" not in (user.get("role"), user.get("real_role")) and not await db.servico_pedidos.find_one(
+            {"user_id": user["user_id"], "slug": "revisao-beneficio", "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}):
+        raise HTTPException(status_code=402, detail="servico_nao_pago")
     try:
         return _rv.canal_consumidor(body.dados)
     except (ArithmeticError, TypeError, AttributeError):
@@ -14357,12 +14511,17 @@ async def _segundo_grau(user_id: str, slug: str) -> dict:
             "liberado": bool(ped and ped["status"] == "pago" and not ped.get("encerrado_cobranca")), "pode_contratar": tem_primeiro and tem_decisao}
 
 
+SERVICO_SEM_ENTREGA = {"pagamento-nao-recebido", "revisao-beneficio"}  # revisão: o motor existe, falta a tela do consumidor  # sai daqui quando o serviço passa a gerar o resultado
+
+
 @api.post("/servicos/{slug}/pedido")
 async def servico_pedido(slug: str, body: ServicoPedidoIn, user=Depends(get_user)):
     """Link de serviço do aplicativo leva ao pagamento: preço em real do catálogo do consumidor, forma escolhida pelo cliente."""
     item = next((i for i in _cat.vitrine(_cob.CATALOGO) if i["slug"] == slug), None)
     if not item:
         raise HTTPException(status_code=404, detail="servico_inexistente")
+    if slug in SERVICO_SEM_ENTREGA:  # não cobra o que ainda não entrega resultado
+        raise HTTPException(status_code=409, detail={"codigo": "SV-01", "texto": "Este serviço está em preparação e ainda não pode ser contratado."})
     if body.grau == "segundo_grau":
         sg = await _segundo_grau(user["user_id"], slug)
         if not sg.get("aplica") or not sg["tem_primeiro"]:
@@ -14485,7 +14644,9 @@ async def espaco_servico_usar(slug: str, body: EspacoUsarIn, ctx=Depends(office_
     if ctx["role"] == "apoio":
         raise HTTPException(status_code=403, detail="apoio_sem_conteudo")
     await _exigir_servico(ctx, slug)
-    if ctx.get("isento"):
+    if slug in {v for d in FERRAMENTA_SLUG.values() for v in d.values()}:  # serviço com ferramenta: o crédito sai quando o resultado é gerado, não aqui
+        r = {"key": body.key, "status": "na_ferramenta", "servico": slug, "creditos": 0, "repetido": False}
+    elif ctx.get("isento"):
         r = {"key": body.key, "status": "isento", "servico": slug, "creditos": 0, "repetido": False}
     else:
         await _cob.garantir_boas_vindas(db, ctx["office_id"])
@@ -16129,8 +16290,8 @@ async def transferencia_devolutiva(transf_id: str, body: DevolutivaIn, ctx=Depen
 async def catalogo_get(perfil: str = "consumidor"):
     """Consumidor vê preço e nunca crédito; escritório/empresa veem crédito e nunca preço de varejo; contábil é estrutura provisória."""
     c = _cob.CATALOGO
-    if perfil == "consumidor":
-        return {"perfil": perfil, "itens": _cat.vitrine(c)}
+    if perfil == "consumidor":  # serviço que ainda não entrega resultado não é oferecido
+        return {"perfil": perfil, "itens": [i for i in _cat.vitrine(c) if i["slug"] not in SERVICO_SEM_ENTREGA]}
     if perfil in ("escritorio", "empresa"):
         return {"perfil": perfil, "itens": _cat.prateleira(c, perfil), **({"faixas_planos": _cat.faixas_planos(_cob.PLANOS), "grupos": _cat.grupos(c, perfil)} if perfil == "escritorio" else {})}
     if perfil == "contabil":  # 11 de 17: os 6 bloqueados não aparecem e a rota de consumo recusa (403)

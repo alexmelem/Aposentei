@@ -1,4 +1,7 @@
 import { useCallback, useRef, useState } from "react";
+import { Simulador } from "@/src/components/servico/Simulador";
+import { CorrecaoVinculos } from "@/src/components/servico/CorrecaoVinculos";
+import { PreparoPericia } from "@/src/components/servico/PreparoPericia";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -93,6 +96,9 @@ export default function EspacoServico() {
             {casoId ? <PecaGuiada key={`${casoId}-${transf}`} slug={slug} gerar={`/office/cases/${casoId}/pecas`} listar={`/office/cases/${casoId}/pecas`} arquivo={(id) => `/office/pecas/${id}/arquivo`} extra={transf ? { transf_id: transf } : undefined} pedeRelato={!transf} revisar testID="espaco-peca" /> : null}
           </>) : null}
           {feito || (recente && !outro) ? <Pressable testID="espaco-servico-abrir" onPress={() => router.push((FERRAMENTA[slug] || (pg.papel ? "/office-empresa" : "/escritorio")) as any)} style={s.btn}><Text style={s.btnT}>Abrir o serviço e enviar os documentos</Text></Pressable> : null}
+          {["preparacao-pericia", "preparacao-pericia-trabalhador"].includes(slug) ? <PreparoPericia url="/office/pericia" caseId={casoId || undefined} testID="espaco-per" /> : null}
+          {slug === "correcao-vinculos" ? <CorrecaoVinculos caseId={casoId || undefined} testID="espaco-vin" /> : null}
+          {["simulacao-aposentadoria", "simulacao-aposentadoria-trabalhador"].includes(slug) ? <Simulador url="/office/simulacao" caseId={casoId || undefined} testID="espaco-sim" /> : null}
           <GuiaUso slug={slug} testID="espaco-servico-guia" />
           <GuiaDocs testID="espaco-servico-docs" />
         </>)}

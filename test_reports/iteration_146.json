@@ -1,0 +1,50 @@
+{
+  "summary": "Iteração 146: cobrança ligada + simulador EC 103/2019 + correção de vínculos + perícia. Backend: 15/17 testes novos passam (test_iter146_cobranca_simulador_vinculos_pericia.py). Os itens pedidos funcionam: 402 servico_nao_pago, admin isento passa, 409 SV-01, crédito debitado e sem débito repetido para a mesma entrada, mapa só debita quando concluído, 402 saldo_insuficiente, apoio recebe 403, o simulador devolve as datas e percentuais esperados, SI-02, /ultima, os 5 tipos de vínculo, VI-01, roteiro de perícia (CAT, CadÚnico, alerta sem laudo, agenda), e recurso/conferência continuam liberando. Os 2 testes que falharam são bugs reais: /office/calculos e /office/revisao/mapa debitam o crédito ANTES de validar case_id (404, mas o crédito já foi debitado). UI (390x844): servico-sim, servico-per e espaco-vin funcionam de ponta a ponta. Encontrei 3 problemas de integração na UI: (1) o SV-01 aparece como erro genérico de pagamento; (2) na tela de espaço o serviço é cobrado duas vezes ('Usar 2 crédito(s)' + o uso da ferramenta); (3) as datas do simulador podem sair até 1 mês atrasadas. Não encontrei pacotes Expo obsoletos.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/office/calculos", "issue": "_cobrar_ferramenta roda dentro do dict 'out' ANTES de _case_of/_conflict_gate. Com case_id inexistente (ou em conflito), a resposta é 404/409, mas 2 créditos já foram debitados e o resultado não foi entregue. Isso viola a regra 'o pagamento só vale para serviço que entrega resultado'. Corrigir chamando _case_of + _conflict_gate antes de cobrar. Reference: /app/backend/server.py:13151-13155", "priority": "HIGH"},
+      {"endpoint": "POST /api/office/revisao/mapa", "issue": "Mesmo bug: com concluido=true, o débito (5 créditos) acontece antes de _case_of/_conflict_gate. case_id inválido -> 404 com 5 créditos debitados. Reference: /app/backend/server.py:13269-13273", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "simulacao.simular", "issue": "A projeção avança mês a mês a partir do DIA de hoje (_add, com dia limitado a 28). A data 'cumpre_em' herda esse dia (ex.: 06/12/2028) e pode sair até ~1 mês atrasada. Exemplo: mulher nascida em 10/05/1968 faz 60a6m em 10/11/2028 e já tem 30a de contribuição em 08/2028, mas o app mostra 06/12/2028. 'idade' aparece como 06/06/2030 em vez de 10/05/2030. Calcular a data exata (a maior entre a data em que atinge a idade e a data em que atinge o tempo) ou mostrar só mês/ano. Reference: /app/backend/simulacao.py:20-22,63-66"},
+      {"endpoint": "vinculos.comparar", "issue": "Para 'sem_fim', impacto_meses diz 'Pode somar cerca de 58 meses', mas falta só a data de saída de um vínculo que já está no CNIS. Esse tempo não se soma, então o texto engana. Mostrar impacto apenas em ausente_cnis, ou mudar o texto. Reference: /app/backend/vinculos.py:90"},
+      {"endpoint": "vinculos._norm/_par", "issue": "A comparação de nomes aceita 2 palavras em comum. Como palavras como 'de'/'do' não são descartadas, 'Comercio de Alimentos X' x 'Industria de Alimentos Y' podem virar par. Linhas com data inválida são ignoradas sem aviso ao usuário."},
+      {"endpoint": "tool endpoints", "issue": "_cobrar_ferramenta não confere a trava do serviço (_esp.servico_permitido). A UI mostra as ferramentas mesmo quando espaco-servico-trava aparece."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/servico/[slug].tsx pagar()", "issue": "O 409 SV-01 não é tratado: em /servico/revisao-beneficio (e pagamento-nao-recebido) a tela mostra preço R$ 297, as formas Pix/Boleto/Cartão e, ao tocar, 'Não foi possível criar o pagamento agora. Tente de novo.'. Deveria mostrar 'Este serviço está em preparação' e esconder as formas de pagamento. OfertasPagas (home, analysis.tsx:65, quiz.tsx:322) ainda oferece esses dois serviços.", "testID": "servico-forma-PIX / servico-msg", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Espaço > correcao-vinculos / simulacao-aposentadoria / preparacao-pericia", "issue": "Cobrança dupla confirmada: o CTA 'Usar 2 crédito(s)' (POST /espaco/servico/{slug}/usar) debita 2 (saldo 8->6) e depois 'Comparar' (/office/vinculos/comparar) debita mais 2 (6->4). As ferramentas aparecem e cobram mesmo sem 'usar'. Escolher um único ponto de cobrança: esconder o botão usar para slugs com ferramenta própria, ou fazer a ferramenta reaproveitar o consumo do 'usar'.", "affected_testIDs": ["espaco-servico-usar", "espaco-vin-comparar", "espaco-sim-simular", "espaco-per-gerar"]},
+      {"flow": "/servico/simulacao-beneficio e /servico/preparacao-pericia (liberados)", "issue": "Acima da ferramenta aparece o botão desabilitado 'Envie os documentos obrigatórios' (servico-comecar), mas o simulador e o roteiro funcionam sem documentos. Isso confunde o usuário. Rever as exigências desses slugs ou o texto.", "affected_testIDs": ["servico-comecar", "servico-sim", "servico-per"]}
+    ],
+    "design_issues": [
+      {"screen": "Simulador / PreparoPericia", "issues": ["O Switch (servico-sim-continua, servico-per-laudo) mede 48x24: a altura fica abaixo de 44pt. Envolver o Switch e o rótulo num Pressable de 44pt+", "O texto 'CNIS: 01/02/2010 a em aberto' soa estranho (CorrecaoVinculos dt()). Melhor: 'desde 01/02/2010 (em aberto)'"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter146_cobranca_simulador_vinculos_pericia.py", "/app/backend/tests/ui_setup_iter146.py", "/app/test_reports/pytest/iter146.xml"],
+  "action_items": [
+    "HIGH: em office_calc e office_revisao_mapa, validar case_id (_case_of + _conflict_gate) ANTES de _cobrar_ferramenta (server.py:13151 e 13269)",
+    "HIGH: tratar o 409 SV-01 em app/servico/[slug].tsx (mostrar 'em preparação', esconder formas de pagamento) e tirar revisao-beneficio/pagamento-nao-recebido do OfertasPagas enquanto estiverem em SERVICO_SEM_ENTREGA",
+    "HIGH: acabar com a cobrança dupla na tela espaco-servico das ferramentas (botão 'Usar X crédito(s)' + débito da ferramenta)",
+    "MEDIUM: simulacao.py: calcular a data exata em que cada regra é cumprida, ou exibir só mês/ano (o dia de hoje vaza para cumpre_em e as datas podem sair 1 mês depois)",
+    "MEDIUM: vinculos.py: não mostrar 'Pode somar X meses' para sem_fim",
+    "LOW: área de toque do Switch abaixo de 44pt; texto 'a em aberto'",
+    "INFO: o teste antigo test_iteration114_servico_govbr_quiz.py criou uma cobrança Asaas REAL (pay_0_rb2493qteq7zuw, boleto R$ 97, www.asaas.com) ao rodar a regressão. O pedido local já foi apagado; cancelar essa cobrança no Asaas e mudar o teste para plantar o pedido no banco"
+  ],
+  "critical_code_review_comments": [
+    "server.py tem 16.8k linhas (muito acima de 700): os novos endpoints de simulação/vínculos/perícia deveriam ir para um router próprio",
+    "A verificação de pagamento ('admin' in role ... servico_pedidos pago) está copiada em revisao_consumidor, simulacao_consumidor e pericia_consumidor: extrair para um helper _exige_pago(user, slug)",
+    "O roteiro de perícia não é gravado (não há /pericia/consumidor/ultima, ao contrário do simulador); ao recarregar a página o resultado some"
+  ],
+  "updated_files": ["/app/backend/simulacao.py (typo: '1 mes' -> '1 mês' em _txt)", "/app/backend/tests/test_iter146_cobranca_simulador_vinculos_pericia.py (novo)", "/app/backend/tests/ui_setup_iter146.py (novo)"],
+  "success_rate": {"backend": "88% (15/17; as 2 falhas são o bug de débito antes da validação do case_id)", "frontend": "75%: simulador, perícia e vínculos funcionam; o SV-01 não é tratado e há a cobrança dupla no espaço"},
+  "seed_data_creation": "Só dados TEST_ (usuários test_it146*, escritórios 'TEST Escritório ...', servico_pedidos sp_test*). Todos foram apagados por id no fim; contagem restante = 0. Não toquei em base_aprovacoes nem na planilha.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Rode test_iter146_cobranca_simulador_vinculos_pericia.py com -n 0 (créditos: 10 de boas-vindas; calc 2, mapa 5, simulação 2, perícia 1, vínculos 2). Para a UI: python ui_setup_iter146.py setup (consumidor com pedidos pagos de simulacao-beneficio/preparacao-pericia + dono com escritório). Depois: users.perfil_inicial='consumidor'/'escritorio', POST /api/me/private-ack com o token e localStorage 'inss_facil_token' = JSON.stringify(token) via add_init_script. No fim: ui_setup_iter146.py cleanup. Testes antigos 104/114/115/130 têm falhas que já existiam antes, por mudanças de regra (lacuna de juros resolvida com base carregada, estorno de pedido isento = sem_valor_pago), não por esta iteração; o 114 chama o Asaas real.",
+  "rca_of_issue": "Débito antes da validação: em office_calc, 'consumo' é avaliado dentro do literal do dict out, antes do bloco if body.case_id; em office_revisao_mapa, o débito vem antes de _case_of. Reprodução: escritório TEST_ com saldo 10, POST /api/office/calculos {regra: juros_simples_por_faixa, entradas: {valor:1000, inicio:2022-01, fim:2022-03}, case_id:'case_inexistente_test'} -> 404, saldo 8. Correção: mover a validação do caso para antes da cobrança, como já faz office_simulacao/office_vinculos/office_pericia."
+}
