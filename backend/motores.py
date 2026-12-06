@@ -409,13 +409,41 @@ def auto(d, hoje):
         achados.append(_a("alerta", "Multa de ofício: redução de 50% pagando ou 40% parcelando em até 30 dias da ciência (Lei 8.218/1991, art. 6º). Impugnar mantém reduções menores depois."))
     achados += [_a("alerta", "Confira se a base inclui verba indenizatória (ex.: aviso prévio indenizado — STJ, Tema 478) ou verba sem habitualidade."),
                 _a("alerta", "Confira se cada competência e cada trabalhador cobrado tem prova no relatório fiscal; falta de motivação é nulidade.")]
-    return _res("Leitura do auto de infração", resumo, achados,
+    erros = [x.strip(" -•") for x in str(d.get("erros") or "").splitlines() if x.strip(" -•")]
+    contrib, cnpj, num = d.get("contribuinte") or "[razão social]", d.get("cnpj") or "[CNPJ]", d.get("numero") or "[número do auto/processo]"
+    itens, n = [], 1
+    if decaidas:
+        itens.append(f"{n}. DA DECADÊNCIA. O lançamento alcança competências fora do prazo de 5 anos (CTN, art. 173, I, e art. 150, § 4º), "
+                     f"pois a ciência ocorreu em {_dt(ci)}: {', '.join(decaidas)}. Esses valores devem ser excluídos do lançamento.")
+        n += 1
+    for e in erros:
+        itens.append(f"{n}. {e[0].upper() + e[1:]}{'' if e.endswith('.') else '.'}")
+        n += 1
+    itens.append(f"{n}. DA BASE DE CÁLCULO. Requer-se a conferência de cada rubrica incluída na base, com exclusão das verbas de natureza indenizatória "
+                 "ou sem habitualidade (ex.: aviso prévio indenizado — STJ, Tema 478), e a demonstração, trabalhador a trabalhador, do valor exigido.")
+    n += 1
+    itens.append(f"{n}. DA MOTIVAÇÃO. O relatório fiscal deve indicar, para cada competência, o fato, a prova e o dispositivo infringido; "
+                 "a falta desses elementos cerceia a defesa e gera nulidade (Decreto 70.235/1972, art. 59, II).")
+    if oficio and multa:
+        n += 1
+        itens.append(f"{n}. DA MULTA. Subsidiariamente, afastadas as competências decaídas e as verbas indevidas, a multa deve ser recalculada sobre o valor remanescente.")
+    texto = (f"ILUSTRÍSSIMO(A) SENHOR(A) DELEGADO(A) DA DELEGACIA DE JULGAMENTO DA RECEITA FEDERAL DO BRASIL\n\nAuto de infração / processo nº {num}\n\n"
+             f"{contrib}, inscrita no CNPJ sob o nº {cnpj}, cientificada em {_dt(ci)}, vem, no prazo do art. 15 do Decreto 70.235/1972, apresentar IMPUGNAÇÃO "
+             f"ao lançamento{(' (' + d['descricao'] + ')') if d.get('descricao') else ''}, no valor total de {_brl(princ + multa + juros)}, pelas razões a seguir.\n\n"
+             "I — DOS FUNDAMENTOS\n\n" + "\n\n".join(itens) +
+             "\n\nII — DOS PEDIDOS\n\nDiante do exposto, requer:\n" + "\n".join(f"{'abcde'[i]}) {p}" for i, p in enumerate(
+                 (["o reconhecimento da decadência das competências indicadas, com exclusão dos valores correspondentes;"] if decaidas else []) +
+                 ["a exclusão das verbas e valores apontados como indevidos;", "a realização de diligência/perícia, se necessária, para apurar a base de cálculo correta;",
+                  "a improcedência do lançamento, total ou parcial, e o recálculo da multa e dos juros sobre o que restar."])) + "\n\n"
+             f"Junta: auto de infração, relatório fiscal, folhas de pagamento e guias do período.\n\nTermos em que pede deferimento.\n\n{_dt(hoje)}\n\n"
+             f"_______________________\n{contrib}\nResponsável legal / procurador")
+    return _res("Leitura do auto de infração e minuta de defesa", resumo, achados,
                 [_p("e-CAC", "Abra o processo em e-CAC > Processos Digitais (e-Processo) e baixe o relatório fiscal completo."),
                  _p("Decisão", f"Escolha até {_dt(prazo)}: pagar ou parcelar com redução da multa, ou impugnar."),
                  _p("e-CAC", "Para impugnar: e-Processo > Solicitar juntada de documentos > tipo Impugnação, com a defesa em PDF e as provas."),
                  _p("Acompanhamento", "A decisão é da DRJ; cabe recurso ao CARF em 30 dias da ciência da decisão.")],
                 {"colunas": ["Competência decaída"], "linhas": [[x] for x in decaidas]} if decaidas else None,
-                aviso="Leitura técnica de apoio; a defesa é assinada pelo responsável técnico.")
+                texto=texto, aviso="Leitura técnica de apoio e minuta de impugnação: confira cada fato e assine como responsável técnico antes de protocolar no e-CAC.")
 
 
 # ---------------------------------------------------------------- advogado: carta de concessão e pagamento
@@ -750,11 +778,14 @@ ESQUEMAS = {
                              {"id": "codigo_gfip", "rotulo": "Código de exposição", "tipo": "texto"}, {"id": "epi_eficaz", "rotulo": "EPI eficaz?", "tipo": "opcao", "opcoes": _sn},
                              {"id": "ltcat_ano", "rotulo": "Ano do laudo", "tipo": "numero"}], "docs": ["ltcat", "lista_funcoes", "ppp"]},
     "auto": {"intro": "Dados do auto de infração (ou envie o auto para preencher).",
-             "campos": [{"id": "numero", "rotulo": "Número do auto/processo", "tipo": "texto"}, {"id": "data_ciencia", "rotulo": "Data da ciência", "tipo": "data"},
+             "campos": [{"id": "contribuinte", "rotulo": "Empresa autuada (razão social)", "tipo": "texto"}, {"id": "cnpj", "rotulo": "CNPJ", "tipo": "texto"},
+                        {"id": "numero", "rotulo": "Número do auto/processo", "tipo": "texto"}, {"id": "data_ciencia", "rotulo": "Data da ciência", "tipo": "data"},
+                        {"id": "descricao", "rotulo": "Infração descrita no auto", "tipo": "texto"},
                         {"id": "valor_principal", "rotulo": "Principal", "tipo": "moeda"}, {"id": "multa", "rotulo": "Multa", "tipo": "moeda"}, {"id": "juros", "rotulo": "Juros", "tipo": "moeda"},
                         {"id": "tipo_multa", "rotulo": "Tipo de multa", "tipo": "opcao", "opcoes": [{"v": "oficio", "r": "De ofício (75%)"}, {"v": "isolada", "r": "Isolada/por obrigação acessória"}]},
                         {"id": "competencia_inicial", "rotulo": "Primeira competência cobrada", "tipo": "competencia"}, {"id": "competencia_final", "rotulo": "Última competência cobrada", "tipo": "competencia"},
-                        {"id": "houve_pagamento", "rotulo": "Houve pagamento parcial no período?", "tipo": "opcao", "opcoes": _sn}], "docs": ["auto_infracao"]},
+                        {"id": "houve_pagamento", "rotulo": "Houve pagamento parcial no período?", "tipo": "opcao", "opcoes": _sn},
+                        {"id": "erros", "rotulo": "Erros encontrados no auto (um por linha)", "tipo": "texto_longo"}], "docs": ["auto_infracao"]},
     "carta": {"intro": "Dados da carta de concessão do INSS (ou envie a carta para preencher).",
               "campos": [{"id": "especie", "rotulo": "Benefício", "tipo": "opcao", "opcoes": [{"v": k, "r": v} for k, v in ESPECIES.items()]},
                          {"id": "sexo", "rotulo": "Sexo", "tipo": "opcao", "opcoes": [{"v": "m", "r": "Masculino"}, {"v": "f", "r": "Feminino"}]},
@@ -939,7 +970,7 @@ def planejamento(d, hoje):
     elif obj == "custo":
         achados.append(_a("alerta", "Objetivo de menor custo: no Simples Nacional (exceto anexo IV) o pró-labore custa só os 11% do sócio, porque a parte patronal já está no DAS."))
     achados.append(_a("alerta", "Contribuir acima do teto não aumenta a aposentadoria. A média usa todos os salários desde 07/1994; o que falta juntar pesa menos quanto mais tempo já existe."))
-    return _res("Planejamento previdenciário do empresário",
+    return _res("Planejamento previdenciário do empresário" + (f" — {d['cliente']}" if d.get("cliente") else ""),
                 [("Aposenta em", _dt(data_ap)), ("Faltam", f"{M // 12} anos e {M % 12} meses"), ("Percentual do benefício", f"{coef * 100:.0f}%"),
                  ("Base mensal para a meta", "já cumpre a regra" if not M else (_brl(base_meta) + (" (como sócio)" if mei else "")) if alcanca else "acima do teto"),
                  ("Custo mensal" + (" (como sócio)" if mei else ""), _brl(cm_meta) if M else "sem custo: já pode pedir"), ("Custo até aposentar", _brl(cm_meta * M)),
@@ -957,7 +988,8 @@ def planejamento(d, hoje):
 _FUN["planejamento"] = planejamento
 MOTOR_DE["planejamento-empresario"] = "planejamento"
 ESQUEMAS["planejamento"] = {"intro": "Seus dados de hoje, o objetivo e o valor que deseja receber: o simulador mostra quando, quanto custa e por quanto contribuir.",
-                            "campos": [{"id": "objetivo", "rotulo": "Objetivo", "tipo": "opcao", "opcoes": [{"v": "valor", "r": "Chegar ao valor desejado"}, {"v": "cedo", "r": "Aposentar o quanto antes"}, {"v": "custo", "r": "Menor custo"}]},
+                            "campos": [{"id": "cliente", "rotulo": "Nome do empresário (para a proposta)", "tipo": "texto"},
+                                       {"id": "objetivo", "rotulo": "Objetivo", "tipo": "opcao", "opcoes": [{"v": "valor", "r": "Chegar ao valor desejado"}, {"v": "cedo", "r": "Aposentar o quanto antes"}, {"v": "custo", "r": "Menor custo"}]},
                                        {"id": "sexo", "rotulo": "Sexo", "tipo": "opcao", "opcoes": [{"v": "m", "r": "Masculino"}, {"v": "f", "r": "Feminino"}]},
                                        {"id": "nascimento", "rotulo": "Nascimento", "tipo": "data"},
                                        {"id": "tempo_anos", "rotulo": "Tempo de contribuição hoje (anos)", "tipo": "numero"}, {"id": "tempo_meses", "rotulo": "e meses", "tipo": "numero"},

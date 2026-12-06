@@ -42,6 +42,7 @@ export function PortariaPanel() {
   return (
     <View style={s.card} testID="portaria-panel">
       <Text style={s.h}>Portaria anual do INSS</Text>
+      {d?.falta_ano_atual ? <Text testID="portaria-falta" style={[s.small, { color: colors.error, fontWeight: "700" }]}>A portaria de {d.ano} ainda não foi cadastrada: os cálculos do ano usam a tabela anterior.</Text> : null}
       <Text style={s.small}>Salário mínimo, faixas e teto da contribuição. Ao salvar, os valores passam a valer na hora em todos os cálculos.</Text>
       {d === null ? <ActivityIndicator color={colors.brandPrimary} /> : d === false ? <Text style={s.small}>Não foi possível carregar.</Text> : (
         <View style={{ gap: spacing.xs }} testID="portaria-tabelas">

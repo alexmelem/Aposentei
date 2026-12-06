@@ -86,7 +86,7 @@ export function MotorServico({ slug, base, caseId, testID = "motor" }: Props) {
             </Pressable>
           ))}
         </View>
-      ) : <TextInput testID={key} value={v || ""} onChangeText={set} placeholder={DICA[c.tipo] || ""} placeholderTextColor={colors.muted} keyboardType={TECLADO[c.tipo] || "default"} style={s.inp} />}
+      ) : <TextInput testID={key} value={v || ""} onChangeText={set} placeholder={DICA[c.tipo] || ""} placeholderTextColor={colors.muted} keyboardType={TECLADO[c.tipo] || "default"} multiline={c.tipo === "texto_longo"} style={[s.inp, c.tipo === "texto_longo" && s.area]} />}
     </View>
   );
 
@@ -139,12 +139,12 @@ export function MotorServico({ slug, base, caseId, testID = "motor" }: Props) {
         {busy === "calc" ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{base === "/office/motores" ? "Gerar resultado (consome o crédito)" : "Calcular"}</Text>}
       </Pressable>
       {err ? <Text style={[s.small, { color: colors.error }]} testID={`${testID}-erro`}>{err}</Text> : null}
-      {res ? <Resultado r={res} pdf={pdf} testID={`${testID}-res`} /> : null}
+      {res ? <Resultado r={res} pdf={pdf} base={base} testID={`${testID}-res`} /> : null}
     </View>
   );
 }
 
-function Resultado({ r, pdf, testID }: { r: any; pdf: (tipo?: "pdf" | "gps") => void; testID: string }) {
+function Resultado({ r, pdf, base, testID }: { r: any; pdf: (tipo?: "pdf" | "gps") => void; base: string; testID: string }) {
   return (
     <View style={s.root} testID={testID}>
       <Text style={s.h2}>{r.titulo}</Text>
@@ -179,7 +179,7 @@ function Resultado({ r, pdf, testID }: { r: any; pdf: (tipo?: "pdf" | "gps") => 
           ))}
         </View>
       ))}
-      {r.texto ? <View style={s.card} testID={`${testID}-texto`}><Text style={s.t}>Texto pronto</Text><Text selectable style={s.lead}>{r.texto}</Text></View> : null}
+      {r.texto ? <View style={s.card} testID={`${testID}-texto`}><Text style={s.t}>{/Leitura do auto/.test(r.titulo) ? "Minuta de defesa (impugnação)" : "Texto pronto"}</Text><Text selectable style={s.lead}>{r.texto}</Text></View> : null}
       <Text style={s.h2}>Passo a passo</Text>
       {r.roteiro.map((p: any, i: number) => (
         <View key={i} style={s.passo} testID={`${testID}-passo-${i}`}><View style={s.num}><Text style={s.numT}>{i + 1}</Text></View>
@@ -187,7 +187,7 @@ function Resultado({ r, pdf, testID }: { r: any; pdf: (tipo?: "pdf" | "gps") => 
       ))}
       {r.base_legal?.length ? <View style={s.card} testID={`${testID}-base-legal`}><Text style={s.t}>Base normativa</Text>{r.base_legal.map((x: string) => <Text key={x} style={s.small}>• {x}</Text>)}</View> : null}
       {r.aviso ? <Text style={s.small}>{r.aviso}</Text> : null}
-      {r.rid ? <Pressable testID={`${testID}-pdf`} onPress={() => pdf()} style={s.btn2} accessibilityRole="button"><MaterialCommunityIcons name="file-pdf-box" size={22} color={colors.brandPrimary} /><Text style={s.btn2T}>Baixar em PDF</Text></Pressable> : null}
+      {r.rid ? <Pressable testID={`${testID}-pdf`} onPress={() => pdf()} style={s.btn2} accessibilityRole="button"><MaterialCommunityIcons name="file-pdf-box" size={22} color={colors.brandPrimary} /><Text style={s.btn2T}>{/Planejamento/.test(r.titulo) && base === "/office/motores" ? "Baixar a proposta em PDF (com a sua marca)" : "Baixar em PDF"}</Text></Pressable> : null}
     </View>
   );
 }
@@ -203,6 +203,7 @@ const s = StyleSheet.create({
   celula: { flexGrow: 1, flexBasis: 150, minWidth: 140 },
   rot: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
   inp: { minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, paddingHorizontal: spacing.sm, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surface },
+  area: { minHeight: 110, paddingTop: spacing.sm, textAlignVertical: "top" },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
   chip: { minHeight: 44, maxWidth: "100%", flexShrink: 1, paddingVertical: spacing.xs, paddingHorizontal: spacing.sm, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, justifyContent: "center", backgroundColor: colors.surface },
   chipOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },

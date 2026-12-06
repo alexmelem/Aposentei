@@ -6136,6 +6136,11 @@ async def _reminder_loop():
             with suppress(Exception):
                 await _entregas_sem_resposta()
             with suppress(Exception):
+                await _portarias_sync()
+                await _portaria_lembrete()
+            with suppress(Exception):
+                await _planejamentos_vencidos()
+            with suppress(Exception):
                 await _caepi_atualizar()
             with suppress(Exception):
                 await _estornos_varrer()
@@ -17522,6 +17527,43 @@ async def _selic_mensal() -> Optional[dict]:
     return {(y, m): v for y, m, v in (c or {}).get("valores", [])} if c else None
 
 
+_IDX_LEMBRETE = [False]
+
+
+async def _planejamentos_vencidos():
+    if not _IDX_LEMBRETE[0]:
+        await db.lembretes_planejamento.create_index([("avisado", 1), ("proximo", 1)])
+        _IDX_LEMBRETE[0] = True
+    """Revisão anual: avisa no app (e por e-mail, se houver) quem fez o planejamento há um ano."""
+    async for l in db.lembretes_planejamento.find({"avisado": False, "proximo": {"$lte": now_utc()}}, {"_id": 0}).limit(200):
+        r = await db.lembretes_planejamento.update_one({"user_id": l["user_id"], "office_id": l["office_id"], "cliente": l["cliente"], "avisado": False}, {"$set": {"avisado": True, "avisado_em": now_utc()}})
+        if not r.modified_count:
+            continue
+        u = await db.users.find_one({"user_id": l["user_id"]}, {"_id": 0, "email": 1, "deleted_at": 1, "deletion_requested_at": 1})
+        if not u or u.get("deleted_at") or u.get("deletion_requested_at") or (l.get("office_id") and not await db.offices.find_one({"office_id": l["office_id"]}, {"_id": 1})):
+            continue  # conta excluída ou escritório encerrado: não avisa
+        quem = f" de {l['cliente']}" if l.get("cliente") else ""
+        await _notify(l["user_id"], "Hora de refazer o planejamento", f"Já faz um ano do planejamento previdenciário{quem}. Baixe o CNIS novo no Meu INSS e refaça a simulação com a portaria deste ano.", "lembrete")
+        if u.get("email"):
+            with suppress(Exception):
+                await send_email(to=u["email"], subject="Hora de refazer o planejamento previdenciário",
+                                 html=f"<p>Já faz um ano do planejamento previdenciário{html_lib.escape(quem)}.</p><p>Baixe o CNIS atualizado no Meu INSS e refaça o planejamento no Aposentei!: a portaria do ano muda o teto, as faixas e o custo.</p>")
+
+
+async def _portaria_lembrete():
+    """Janeiro a março: sem a tabela do ano cadastrada, avisa a equipe (no máximo uma vez por semana)."""
+    hoje = datetime.now(TZ).date()
+    if hoje.month > 3 or any(t["inicio"].startswith(f"{hoje.year}-") for t in _mot.tabelas()):
+        return
+    k = f"portaria_lembrete_{hoje.year}"
+    st = await db.app_settings.find_one({"key": k}, {"_id": 0}) or {}
+    if st.get("em") and _aware(st["em"]) > now_utc() - timedelta(days=7):
+        return
+    await db.app_settings.update_one({"key": k}, {"$set": {"key": k, "em": now_utc()}}, upsert=True)
+    await _notify_admin(f"Portaria de {hoje.year} ainda não cadastrada", [f"A tabela de contribuição de {hoje.year} (salário mínimo, faixas e teto) não está na base.",
+                                                                          "Enquanto isso, os cálculos do ano usam a tabela anterior.", "Cadastre em Admin > Base normativa > Portaria anual do INSS."])
+
+
 _PORTARIAS_EM = [None]
 
 
@@ -17549,7 +17591,9 @@ class PortariaIn(BaseModel):
 async def admin_portarias(admin=Depends(require_admin)):
     await _portarias_sync(True)
     hist = await db.portarias.find({}, {"_id": 0}).sort("em", DESCENDING).to_list(100)
-    return {"tabelas": _mot.tabelas(), "historico": [_iso_all(h) for h in hist], "cadastradas": sorted({h["inicio"] for h in hist if h["status"] == "vigente"})}
+    ano = datetime.now(TZ).year
+    return {"falta_ano_atual": not any(t["inicio"].startswith(f"{ano}-") for t in _mot.tabelas()), "ano": ano,
+            "tabelas": _mot.tabelas(), "historico": [_iso_all(h) for h in hist], "cadastradas": sorted({h["inicio"] for h in hist if h["status"] == "vigente"})}
 
 
 @api.post("/admin/portarias")
@@ -17606,6 +17650,12 @@ async def _motor_exec(slug: str, dados: dict) -> dict:
 
 async def _motor_guardar(slug: str, dados: dict, r: dict, user_id: str, office_id: Optional[str] = None, case_id: Optional[str] = None) -> str:
     rid = f"mr_{uuid.uuid4().hex[:14]}"
+    if slug == "planejamento-empresario":  # revisão anual: um lembrete por empresário (o último planejamento reagenda)
+        prox = now_utc() + timedelta(days=365)
+        await db.lembretes_planejamento.update_one({"user_id": user_id, "office_id": office_id, "cliente": dados.get("cliente") or ""},
+                                                   {"$set": {"rid": rid, "proximo": prox, "avisado": False, "em": now_utc()}}, upsert=True)
+        r["lembrete"] = prox.astimezone(TZ).strftime("%d/%m/%Y")
+        r["achados"].append({"nivel": "ok", "texto": f"Lembrete agendado: em {r['lembrete']} avisamos para refazer o planejamento com o CNIS novo e a portaria do ano."})
     await db.motor_resultados.insert_one({"rid": rid, "slug": slug, "user_id": user_id, "office_id": office_id, "case_id": case_id, "dados": dados, "resultado": r, "em": now_utc()})
     return rid
 
@@ -17722,9 +17772,10 @@ async def motor_ler_escritorio(slug: str, req: Request, ctx=Depends(office_ctx))
     return await _motor_ler(slug, await _arquivos_do_form(req), {"office_id": ctx["office_id"]})
 
 
-def _motor_res_pdf(d: dict) -> Response:
+def _motor_res_pdf(d: dict, marca: Optional[dict] = None, preparado: str = "") -> Response:
     r = d["resultado"]
-    paras = [f"{x['rotulo']}: {x['valor']}" for x in r["resumo"]] + ["Achados:"] + [f"• {a['texto']}" for a in r["achados"]]
+    plano = d["slug"] == "planejamento-empresario"
+    paras = ([f"Proposta preparada por {preparado} para {d['dados'].get('cliente') or 'o empresário'}."] if plano and preparado else []) + [f"{x['rotulo']}: {x['valor']}" for x in r["resumo"]] + ["Achados:"] + [f"• {a['texto']}" for a in r["achados"]]
     if r.get("tabela") and r["tabela"].get("linhas"):
         paras += ["Detalhe (" + " | ".join(r["tabela"]["colunas"]) + "):"] + [" | ".join(str(c) for c in ln) for ln in r["tabela"]["linhas"][:300]]
     paras += ["Passo a passo:"] + [f"{i}. {p['onde']}: {p['texto']}" for i, p in enumerate(r["roteiro"], 1)]
@@ -17739,7 +17790,8 @@ def _motor_res_pdf(d: dict) -> Response:
     if r.get("base_legal"):
         paras += ["Base normativa:"] + [f"• {x}" for x in r["base_legal"]]
     paras += [r.get("aviso") or "", f"Gerado em {_aware(d['em']).astimezone(TZ).strftime('%d/%m/%Y %H:%M')} pelo Aposentei!."]
-    pdf = _render_pdf(r["titulo"], [p for p in paras if p])
+    titulo = r["titulo"].replace("Planejamento previdenciário do empresário", "Proposta de planejamento previdenciário", 1) if plano and preparado else r["titulo"]
+    pdf = _render_pdf(titulo, [p for p in paras if p], marca=marca)
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{d["slug"]}.pdf"'})
 
 
@@ -17787,7 +17839,9 @@ async def motor_res_pdf_escritorio(rid: str, ctx=Depends(office_ctx)):
     d = await db.motor_resultados.find_one({"rid": rid, "office_id": ctx["office_id"]}, {"_id": 0})
     if not d:
         raise HTTPException(status_code=404, detail="not_found")
-    return _motor_res_pdf(d)
+    off = ctx["office"]
+    logo, cor, ativa = await _marca(off)  # logo e cor só com a marca própria ativa; o nome do escritório sai sempre
+    return _motor_res_pdf(d, {"nome": off.get("name") or "", "logo": logo, "cor": cor} if ativa else None, off.get("name") or "")
 
 
 

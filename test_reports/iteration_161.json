@@ -1,0 +1,45 @@
+{
+  "summary": "Iter161: 4 itens novos testados (backend e telas). (1) Lembrete da portaria: o teste de unidade com data simulada em 2031 confirma aviso em jan–mar, no máximo 1 vez por semana (aviso de novo depois de 8 dias), nada em abril, nada com a tabela do ano. GET /admin/portarias traz falta_ano_atual/ano; PortariaPanel mostra portaria-falta quando falta (resposta forçada a true na tela) e esconde quando não falta. (2) PDF do escritório tem a frase 'Proposta preparada por {escritório} para {cliente}'. Logo/cor só com marca_propria (cor #123456 encontrada no PDF, nome do escritório no lugar de 'Aposentei!'). DOIS DESVIOS: o título sai 'Proposta de planejamento previdenciário do empresário — {cliente}' e não 'Proposta de planejamento previdenciário — {cliente}'; o PDF do CONSUMIDOR também recebe o título 'Proposta de...'. (3) Minuta de defesa do auto de infração OK no contábil e na empresa: decadência (01/2019–11/2020 com ciência 01/12/2026, conforme CTN 173 I), erros numerados, base, motivação, multa e pedidos a–d (a–c sem decadência), PDF com o texto. Na tela: erros = TEXTAREA, cartão 'Minuta de defesa (impugnação)'. (4) Revisão anual OK: lembrete com proximo +365 dias, r.lembrete e achado 'Lembrete agendado' (consumidor e escritório, também na tela). Mesmo cliente reagenda sem duplicar. _planejamentos_vencidos avisa 1 vez (db.notifications, tipo lembrete) e marca avisado. Regressão 156–160: 117/117 passaram.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/motores/resultado/{rid}/pdf (consumidor, planejamento-empresario)", "issue": "_motor_res_pdf (server.py:17785) troca o título para 'Proposta de planejamento previdenciário...' sempre que slug == planejamento-empresario, então o PDF do consumidor também vira 'Proposta'. O pedido diz que o consumidor continua com o PDF normal. Correção: trocar o título só quando houver 'preparado' (rota do escritório)."},
+      {"endpoint": "GET /api/office/motores/resultado/{rid}/pdf (planejamento-empresario)", "issue": "O título sai 'Proposta de planejamento previdenciário do empresário — {cliente}'. O pedido era 'Proposta de planejamento previdenciário — {cliente}'. O replace mantém o 'do empresário' do título do motor (motores.py:973)."},
+      {"endpoint": "db.lembretes_planejamento", "issue": "Os lembretes não são apagados junto com motor_resultados, escritório ou usuário. Os testes de regressão 156–160 deixaram 5 lembretes órfãos (4 de escritórios/usuários TEST já apagados e 1 da conta admin alexmelem com cliente ''); eu os apaguei por rid. Fora dos testes, o risco é um usuário com a exclusão da conta já pedida receber o aviso daqui a 1 ano. Também falta índice em (avisado, proximo) para a varredura do _reminder_loop."},
+      {"endpoint": "_planejamentos_vencidos (planejamento do escritório)", "issue": "O aviso vai para o membro do escritório que gerou o planejamento (ctx user_id), não para o empresário. Se o membro sair do escritório, ele continua recebendo. Confirmar se é a regra de negócio desejada."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter161_portaria_lembrete_proposta_defesa_revisao.py",
+    "/app/backend/tests/ui_setup_iter161.py",
+    "/app/test_reports/pytest/iter161.xml",
+    "/app/test_reports/pytest/iter161_regressao.xml"
+  ],
+  "action_items": [
+    "server.py:17785 _motor_res_pdf: aplicar o título 'Proposta de planejamento...' só quando 'preparado' vier preenchido (escritório). O PDF do consumidor deve continuar 'Planejamento previdenciário do empresário'.",
+    "Título da proposta: produzir 'Proposta de planejamento previdenciário — {cliente}' (tirar 'do empresário'), como pedido. Ou confirmar com o usuário que o formato atual serve.",
+    "Apagar lembretes_planejamento quando o resultado, o escritório ou a conta forem apagados (ou ignorar no _planejamentos_vencidos o lembrete de usuário apagado ou de membro inativo). Criar índice {avisado:1, proximo:1}.",
+    "Opcional: nos testes iter156–160, apagar lembretes_planejamento por rid no teardown (hoje ficam órfãos, inclusive na conta admin)."
+  ],
+  "critical_code_review_comments": [
+    "Lógica de decadência conferida: sem pagamento, CTN 173 I (venc_y + 6, 1, 1), correto para competência 12 (vence em jan do ano seguinte). Com pagamento parcial, 150 §4º aproximado por date(y+5, m, 28), aceitável.",
+    "Pedidos usam 'abcde'[i]: hoje no máximo 4 pedidos, ok. Se entrar um 6º pedido, dá IndexError (use chr(97+i)).",
+    "server.py tem mais de 18 mil linhas e motores.py mais de 1 mil: muito acima do limite de 700 linhas (recomendação antiga, continua valendo)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter161_portaria_lembrete_proposta_defesa_revisao.py (novo)",
+    "/app/backend/tests/ui_setup_iter161.py (novo)"
+  ],
+  "success_rate": {"backend": "14/16 novos (87.5%) + regressão 117/117", "frontend": "100% (auto de infração no contábil, planejamento com lembrete, PortariaPanel com e sem falta)"},
+  "seed_data_creation": "Só contas/escritórios TEST_ (via conftest /auth/signup → CPF+PIN), apagados por id. Removidos 5 lembretes_planejamento órfãos criados pela regressão (por rid). Chave app_settings portaria_lembrete_2031 criada e apagada. Nenhuma portaria TEST vigente.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "/api/auth/signup não existe mais no server.py: tests/conftest.py converte a chamada em /auth/pin/criar-conta. Scripts fora do pytest precisam chamar criar-conta direto (limite 10/h por IP) e gravar phone no usuário para passar a tela 'Complete o seu cadastro'. Token na web: localStorage 'inss_facil_token' = JSON.stringify(token). Admin: depois de injetar o token, tocar 'Equipe de Suporte Administrativo' e ir para /admin/normas. Os testes de unidade importam server e trocam S.db por um AsyncIOMotorClient novo dentro do asyncio.run. Rode com -n 0.",
+  "rca_of_issue": "PDF do consumidor com título 'Proposta': em _motor_res_pdf, titulo = replace(...) if plano. A variável plano depende só do slug e não de 'preparado', e a rota do consumidor chama _motor_res_pdf(d) sem preparado. Correção: `if plano and preparado`."
+}
