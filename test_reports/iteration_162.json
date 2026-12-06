@@ -1,0 +1,44 @@
+{
+  "summary": "Iter162 (proposta por e-mail em lista, comparar planejamentos, minuta do auto em Word, white label). CRITICAL bug found and FIXED by T1: helper `_iso` was undefined in server.py → NameError 500 on GET /api/office/motores/propostas (always, once any planejamento exists — which also made PropostasLista silently disappear in the UI) and on both /comparar endpoints whenever a previous planejamento existed. After the fix: new backend suite 14/15 pass (only failure = white-label leak of 'Aposentei!' text in office PDFs), regression iter156-161 133/133 pass. Frontend at 390px works end to end: office planejamento → comparar side-by-side, envio por e-mail (mix of valid/invalid), 'Enviar propostas em lista' with per-plan e-mails, envios log with 'aberta em' after the public link is opened; mapa-auto-infracao shows 'Baixar a minuta em Word' and the docx URL (?token=) returns a valid .docx; consumer /servico/planejamento-empresario shows only comparar (no envio/lista/docx). No deprecated Expo packages in the reviewed files.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/office/motores/propostas, GET /api/motores/planejamento-empresario/comparar, GET /api/office/motores/planejamento-empresario/comparar", "issue": "NameError: name '_iso' is not defined (server.py _comparar and motor_propostas) → 500. FIXED by T1: added `def _iso(v)` next to `_iso_all` in server.py.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "_render_pdf / _motor_res_pdf (office PDF, public proposta)", "issue": "With marca_propria active the header correctly shows the office name/color, but the PDF still says 'Aposentei!' in the footer of every page ('Estimativas matemáticas geradas por software (Aposentei!)...') and in the last paragraph ('Gerado em ... pelo Aposentei!.'). The white-label request says to use the office brand instead of the app's. server.py _render_pdf _foot (~line 5408) and _motor_res_pdf (~line 17802)."},
+      {"endpoint": "GET /api/office/motores/resultado/{rid}/gps", "issue": "With marca_propria it shows 'Preparado por <escritório>' (OK), but the aviso text still says 'Guia preenchida pelo Aposentei!' (server.py _gps_resp)."},
+      {"endpoint": "POST /api/office/motores/propostas/enviar", "issue": "The e-mail to the empresário uses send_email, which always adds the Aposentei! logo header (server.py ~2136), even when marca_propria is active. Failed sends ('falhou') also count toward the 200/day limit."},
+      {"endpoint": "GET /api/office/motores/planejamento-empresario/comparar", "issue": "It finds the previous plan by dados.cliente. When cliente is empty, it compares against any earlier plan without a name, which may belong to a different empresário."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PropostasLista", "issue": "The list is loaded only on mount. After generating a new planejamento or sending from 'Enviar a proposta ao empresário' (PlanejamentoExtras), the new plan and the new envios don't show in 'Enviar propostas em lista' / 'Envios da proposta' until you reload.", "testID": "propostas-lista / propostas-envios", "priority": "medium"},
+      {"component": "PropostasLista", "issue": "When some e-mails are invalid, setEmails({}) clears every input, including the invalid ones the user needs to fix. Also, items with the same client name only show the date (no time), so the old and new plans for the same empresário look the same.", "testID": "propostas-email-{rid}", "priority": "low"},
+      {"component": "PropostasLista", "issue": "The button label shows 'Enviar  propostas' (double space) when no e-mail is filled.", "testID": "propostas-enviar", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter162_propostas_comparar_docx_whitelabel.py", "/app/backend/tests/ui_setup_iter162.py", "/app/test_reports/pytest/iter162.xml", "/app/test_reports/pytest/iter162_regressao.xml"],
+  "action_items": [
+    "Keep the `_iso` helper T1 added in server.py (it was missing and caused the 500s). Please review it.",
+    "White label: when marca está ativa, remove or replace 'Aposentei!' in the PDF footer (_render_pdf _foot), in the 'Gerado em ... pelo Aposentei!' line (_motor_res_pdf), in the GPS aviso and in the e-mail header of the proposta.",
+    "PropostasLista: reload after a new planejamento or a send from PlanejamentoExtras (shared refresh key or callback). Keep the failed e-mails in the inputs. Show the time or a distinguishing detail for plans with the same client.",
+    "comparar (escritório): when cliente is empty, return vazio (or match on another key) so it doesn't compare different empresários."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 18.3k lines. The 'Motores dos serviços' block should be split into its own module.",
+    "The proposta link uses PUBLIC_BASE['url'] or ''. It is filled by the request middleware, so a send triggered outside a request (job) would build a relative link.",
+    "The public /api/proposta/{eid} endpoint has no rate limit. The HMAC k is sound (wrong k → 404, verified).",
+    "Relatório de transferência white label (/office/transferencias/{id}/relatorio/{motor_id}/pdf) was only code-reviewed (it uses _marca with the ativa flag). Not exercised end to end."
+  ],
+  "updated_files": ["/app/backend/server.py (added _iso helper)", "/app/backend/tests/test_iter162_propostas_comparar_docx_whitelabel.py (new)", "/app/backend/tests/ui_setup_iter162.py (new)"],
+  "success_rate": {"backend": "93% (14/15 new, after _iso fix; 133/133 regression)", "frontend": "100% of requested flows work (3 minor UX issues)"},
+  "seed_data_creation": "Only TEST_ offices/users/pedidos/motor_resultados/propostas_envios, all deleted by id (verified 0 left). test_owner_desat office subscription was NOT touched (white label was tested on TEST offices created by the suite).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && set -a && . ./.env; . ../frontend/.env; set +a; pytest tests/test_iter162_propostas_comparar_docx_whitelabel.py -p no:cacheprovider. pypdf extracts the footer first, so header checks look for 'advogado. <nome>' vs 'advogado. Aposentei! '. Resend: delivered@resend.dev is the safe sink; @example.com was sometimes accepted and sometimes refused with 422. Both paths were handled correctly (ok/enviado or ok=false 'o serviço de e-mail recusou'/falhou). UI setup: python tests/ui_setup_iter162.py (writes /tmp/ui162.json; then set users.phone, and set perfil_inicial='consumidor' for the consumer). Clean up with `python tests/ui_setup_iter162.py limpar`. Web token: localStorage 'inss_facil_token' = JSON.stringify(token).",
+  "rca_of_issue": "Comparar/propostas 500: the new code called _iso(dt), but only _iso_all(dict) existed in server.py. Reproduced via pytest (backend log: NameError at server.py _comparar line 17903). Mitigation: added `_iso(v)` = _aware(v).isoformat() for datetimes. Verified API and UI afterwards."
+}

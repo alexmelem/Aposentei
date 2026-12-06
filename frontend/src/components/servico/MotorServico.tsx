@@ -6,16 +6,17 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { uploadForm } from "@/src/utils/upload";
+import { PlanejamentoExtras } from "./PlanejamentoExtras";
 
 type Campo = { id: string; rotulo: string; tipo: string; opcoes?: { v: string; r: string }[] };
-type Props = { slug: string; base: "/motores" | "/office/motores"; caseId?: string; testID?: string };
+type Props = { slug: string; base: "/motores" | "/office/motores"; caseId?: string; testID?: string; onResultado?: () => void };
 const NIVEL: Record<string, { icon: string; cor: string }> = {
   ok: { icon: "check-circle", cor: colors.success }, alerta: { icon: "alert", cor: colors.warning }, erro: { icon: "close-circle", cor: colors.error } };
 const TECLADO: Record<string, any> = { numero: "numeric", moeda: "decimal-pad", data: "numbers-and-punctuation", competencia: "numbers-and-punctuation" };
 const DICA: Record<string, string> = { data: "dd/mm/aaaa", competencia: "MM/AAAA", moeda: "0,00" };
 
 /** Motor do serviço: formulário (à mão ou lido do documento), resultado com achados, tabela, passo a passo e PDF. */
-export function MotorServico({ slug, base, caseId, testID = "motor" }: Props) {
+export function MotorServico({ slug, base, caseId, testID = "motor", onResultado }: Props) {
   const [esq, setEsq] = useState<any>(null);
   const [dados, setDados] = useState<Record<string, string>>({});
   const [linhas, setLinhas] = useState<Record<string, string>[]>([{}]);
@@ -54,7 +55,7 @@ export function MotorServico({ slug, base, caseId, testID = "motor" }: Props) {
     setBusy("calc"); setErr(null); setRes(null);
     try {
       const r = await api<any>(`${base}/${slug}`, { method: "POST", body: JSON.stringify({ dados: { ...dados, ...(esq?.tabela ? { linhas } : {}) }, case_id: caseId || null }) });
-      setRes(r);
+      setRes(r); onResultado?.();
     } catch (e: any) { setErr(msgErro(e, "Não foi possível calcular agora.")); } finally { setBusy(""); }
   };
 
@@ -73,7 +74,7 @@ export function MotorServico({ slug, base, caseId, testID = "motor" }: Props) {
     } catch (e: any) { setErr(msgErro(e, "Não conseguimos ler o documento. Preencha à mão.")); } finally { setBusy(""); }
   };
 
-  const pdf = async (tipo: "pdf" | "gps" = "pdf") => res?.rid && Linking.openURL(`${API_URL}/api${base}/resultado/${res.rid}/${tipo}?token=${encodeURIComponent((await getToken()) || "")}`);
+  const pdf = async (tipo: "pdf" | "gps" | "docx" = "pdf") => res?.rid && Linking.openURL(`${API_URL}/api${base}/resultado/${res.rid}/${tipo}?token=${encodeURIComponent((await getToken()) || "")}`);
 
   const campo = (c: Campo, v: string, set: (x: string) => void, key: string, celula = false) => (
     <View key={key} style={[s.campo, celula && s.celula]}>
@@ -144,7 +145,7 @@ export function MotorServico({ slug, base, caseId, testID = "motor" }: Props) {
   );
 }
 
-function Resultado({ r, pdf, base, testID }: { r: any; pdf: (tipo?: "pdf" | "gps") => void; base: string; testID: string }) {
+function Resultado({ r, pdf, base, testID }: { r: any; pdf: (tipo?: "pdf" | "gps" | "docx") => void; base: string; testID: string }) {
   return (
     <View style={s.root} testID={testID}>
       <Text style={s.h2}>{r.titulo}</Text>
@@ -188,6 +189,8 @@ function Resultado({ r, pdf, base, testID }: { r: any; pdf: (tipo?: "pdf" | "gps
       {r.base_legal?.length ? <View style={s.card} testID={`${testID}-base-legal`}><Text style={s.t}>Base normativa</Text>{r.base_legal.map((x: string) => <Text key={x} style={s.small}>• {x}</Text>)}</View> : null}
       {r.aviso ? <Text style={s.small}>{r.aviso}</Text> : null}
       {r.rid ? <Pressable testID={`${testID}-pdf`} onPress={() => pdf()} style={s.btn2} accessibilityRole="button"><MaterialCommunityIcons name="file-pdf-box" size={22} color={colors.brandPrimary} /><Text style={s.btn2T}>{/Planejamento/.test(r.titulo) && base === "/office/motores" ? "Baixar a proposta em PDF (com a sua marca)" : "Baixar em PDF"}</Text></Pressable> : null}
+      {r.rid && r.texto && base === "/office/motores" ? <Pressable testID={`${testID}-docx`} onPress={() => pdf("docx")} style={s.btn2} accessibilityRole="button"><MaterialCommunityIcons name="file-word-box" size={22} color={colors.brandPrimary} /><Text style={s.btn2T}>Baixar a minuta em Word</Text></Pressable> : null}
+      {r.rid && /Planejamento/.test(r.titulo) ? <PlanejamentoExtras rid={r.rid} office={base === "/office/motores"} testID={`${testID}-plano`} /> : null}
     </View>
   );
 }

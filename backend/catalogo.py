@@ -7,7 +7,7 @@ import unicodedata
 from pathlib import Path
 
 CSV = Path(__file__).parent / "data" / "catalogo_v1.csv"
-CONTAGEM = {"consumidor": 13, "escritorio": 19, "empresa": 7}
+CONTAGEM = {"consumidor": 13, "escritorio": 20, "empresa": 7}
 CONTABIL_NIVEIS = {"habilitado": 17, "restrito": 3, "bloqueado": 1}
 # dez/2026 (decisão do responsável pelo produto): serviços do trabalhador liberados ao contador; a peça para a Justiça segue
 # bloqueada porque é ato privativo de advogado (Lei 8.906/1994, art. 1º)
@@ -127,7 +127,7 @@ GRUPOS = {
     "escritorio": [("Leitura e conferência", ["leitura-cnis", "leitura-cnis-ppp", "conferencia-carta", "conferencia-pagamento"]),
                    ("Análise e simulação", ["correcao-vinculos", "simulacao-aposentadoria", "analise-revisao"]),
                    ("Recurso e entrega", ["recurso-indeferimento", "peca-judicial-recurso", "acao-justica", "peticao-revisao", "requerimento-pagamento", "preparacao-pericia"]),
-                   ("Imposto e contribuição", ["isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso", "planejamento-empresario"]),
+                   ("Imposto e contribuição", ["isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso", "planejamento-empresario", "mapa-auto-infracao"]),
                    ("Sem custo", ["diagnostico-caso", "acompanhamento-caso"])],
     "contabil": [("Folha e contribuição", ["conferencia-evento-folha", "conferencia-retencao", "simulacao-desoneracao", "conferencia-compensacao"]),
                  ("Risco e passivo", ["auditoria-exposicao", "diagnostico-passivo", "mapa-envelhecimento"]),

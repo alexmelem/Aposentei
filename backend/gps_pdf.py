@@ -40,10 +40,21 @@ def _guia(g: dict, nome: str, contato: str) -> Table:
     return t
 
 
-def gerar(guias: list, nome: str, contato: str, aviso: str) -> bytes:
+def gerar(guias: list, nome: str, contato: str, aviso: str, marca: dict | None = None) -> bytes:
+    """marca: white label de quem paga a taxa de marca própria (logo e nome no topo; a guia em si segue o modelo oficial)."""
     buf = BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=36, rightMargin=36, topMargin=30, bottomMargin=30, title="GPS - Guia da Previdência Social")
     story = []
+    if marca:
+        from reportlab.platypus import Image
+        nome_m = Paragraph(f"<font color='{marca.get('cor') or '#1F1F1F'}'><b>Preparado por {marca['nome']}</b></font>", _T)
+        cab = nome_m
+        if marca.get("logo"):
+            try:
+                cab = Table([[Image(BytesIO(marca["logo"]), width=36, height=36, kind="proportional"), nome_m]], colWidths=[44, 439])
+            except Exception:
+                cab = nome_m
+        story += [cab, Spacer(1, 10)]
     for i, g in enumerate(guias):
         story += [_guia(g, nome, contato), Spacer(1, 4), Paragraph(aviso, _N), Spacer(1, 6),
                   Paragraph("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - recorte aqui - - - - - - - - - - - - - -", _N), Spacer(1, 18)]

@@ -2127,18 +2127,21 @@ def _assert_safe_email(subject: str, html: str) -> None:
                 raise ValueError(f"Anchor text {m.group(1)!r} != real link host {real!r} (G3)")
 
 
-async def send_email(*, to: str, subject: str, html: str, force: bool = False, reply_to: Optional[str] = None) -> Optional[str]:
+async def send_email(*, to: str, subject: str, html: str, force: bool = False, reply_to: Optional[str] = None, marca: Optional[dict] = None) -> Optional[str]:
     _assert_safe_email(subject, html)
     if not force and await db.users.find_one({"email": (to or "").lower(), "deletion_requested_at": {"$ne": None}}, {"_id": 1}):
         return None  # conta excluída pelo cliente: não envia mais nada
     if await db.users.find_one({"email": (to or "").lower(), "is_demo": True}, {"_id": 1}):
         return None  # conta de demonstração (revisores das lojas): não envia e-mail real
-    if PUBLIC_BASE["url"]:  # cabeçalho com o logo completo em todos os e-mails
+    if marca:  # white label: cabeçalho e remetente com o nome (e a cor) de quem paga a marca própria
+        html = (f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='background:{marca.get('cor') or '#1F1F1F'}'><tr><td style='padding:14px 20px;"
+                f"font-family:Arial,sans-serif;font-weight:800;font-size:22px;color:#FFFFFF'>{html_lib.escape(marca['nome'])}</td></tr></table>{html}")
+    elif PUBLIC_BASE["url"]:  # cabeçalho com o logo completo em todos os e-mails
         html = (f"<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='background:#1F5FD6'><tr><td style='padding:14px 20px'>"
                 f"<table role='presentation' cellpadding='0' cellspacing='0'><tr><td><img src='{PUBLIC_BASE['url']}/api/logo.png' width='40' height='40' alt='' style='display:block'></td>"
                 "<td style='padding-left:10px;font-family:Arial,sans-serif;font-weight:800;font-size:24px;color:#FFFFFF'>Aposent<span style='color:#FFC928'>ei!</span></td></tr></table>"
                 f"</td></tr></table>{html}")
-    payload = {"to": [to], "subject": subject, "html": html, "from_name": "Aposentei!", **({"contact_email": reply_to} if reply_to else {})}
+    payload = {"to": [to], "subject": subject, "html": html, "from_name": (marca or {}).get("nome") or "Aposentei!", **({"contact_email": reply_to} if reply_to else {})}
     async with httpx.AsyncClient(timeout=30) as hc:
         resp = await hc.post(f"{EMAIL_BASE_URL}/api/v1/email/send", headers={"X-Email-Key": os.environ["EMERGENT_EMAIL_KEY"]}, json=payload)
     if resp.status_code >= 400:
@@ -5405,7 +5408,7 @@ def _render_pdf(title: str, paragraphs: list, sig: Optional[dict] = None, faixa:
             for i, ln in enumerate(_textwrap.wrap(faixa, 110)[:3]):
                 cv.drawCentredString(A4[0] / 2, 32 - i * 11, ln)
         else:
-            cv.drawCentredString(A4[0] / 2, 30, "Estimativas matemáticas geradas por software (Aposentei!). Não são parecer jurídico e não substituem advogado.")
+            cv.drawCentredString(A4[0] / 2, 30, f"Estimativas matemáticas geradas por software ({(marca or {}).get('nome') or 'Aposentei!'}). Não são parecer jurídico e não substituem advogado.")
         cv.restoreState()
     doc.build(story, onFirstPage=_foot, onLaterPages=_foot)
     return buf.getvalue()
@@ -15751,7 +15754,7 @@ def _motor_resumo(m: dict) -> dict:
             "docs": m.get("docs"), "contagem": s["contagem"], "pendencias": s["pendencias"], "carimbo": f"Motor {s['motor']} · base {s['base']}"}
 
 
-def _motor_pdf(user: dict, m: dict) -> bytes:
+def _motor_pdf(user: dict, m: dict, marca: Optional[dict] = None) -> bytes:
     from io import BytesIO
     from reportlab.lib.pagesizes import A4
     from reportlab.lib import colors as rlc
@@ -15768,7 +15771,15 @@ def _motor_pdf(user: dict, m: dict) -> bytes:
     body = ParagraphStyle("b", parent=ss["Normal"], fontSize=10, leading=14, textColor=tinta)
     small = ParagraphStyle("s", parent=body, fontSize=8.5, leading=12, textColor=apoio)
     h2 = ParagraphStyle("h2", parent=body, fontSize=13, leading=18, spaceBefore=10, spaceAfter=4, fontName="Helvetica-Bold")
-    story = [Paragraph("<font size=18><b>Aposent<font color='#1F5FD6'>ei!</font></b></font>", body), Spacer(1, 8),
+    if marca:  # white label: logo e nome de quem paga a taxa de marca própria no lugar da marca do app
+        from reportlab.platypus import Image as _RLI2
+        cab = [Paragraph(f"<font size=16 color='{marca.get('cor') or '#1F1F1F'}'><b>{_esc(marca['nome'])}</b></font>", body)]
+        if marca.get("logo"):
+            with suppress(Exception):
+                cab = [Table([[_RLI2(_io_bytes(marca["logo"]), width=40, height=40, kind="proportional"), cab[0]]], colWidths=[48, 420])]
+    else:
+        cab = [Paragraph("<font size=18><b>Aposent<font color='#1F5FD6'>ei!</font></b></font>", body)]
+    story = cab + [Spacer(1, 8),
              Paragraph("<b>CONFERÊNCIA DE DOCUMENTOS, REGRA POR REGRA</b>", ParagraphStyle("t", parent=ss["Title"], fontSize=14, textColor=tinta)),
              Paragraph(f"Titular: {_esc(user.get('name') or '-')} · Documentos: {_esc(rel['resumo']['documento'] or '-')} · Leitura em {lido}", body),
              Paragraph("Este relatório é uma conferência de documentos. Não é parecer jurídico e não substitui a análise de um advogado.", small)]
@@ -17219,7 +17230,9 @@ async def transferencia_relatorio(transf_id: str, motor_id: str, ctx=Depends(off
     if not m:
         raise HTTPException(status_code=404, detail="not_found")
     u = await db.users.find_one({"user_id": t["user_id"]}, {"_id": 0})
-    return Response(content=await run_in_threadpool(_motor_pdf, u or {}, m), media_type="application/pdf")
+    logo, cor, ativa = await _marca(ctx["office"])
+    marca = {"nome": ctx["office"].get("name") or "", "logo": logo, "cor": cor} if ativa else None
+    return Response(content=await run_in_threadpool(_motor_pdf, u or {}, m, marca), media_type="application/pdf")
 
 
 class DevolutivaIn(BaseModel):
@@ -17315,6 +17328,10 @@ def _billing_reader(ctx: dict):
 
 def _iso_all(r: dict) -> dict:
     return {k: (_aware(v).isoformat() if isinstance(v, datetime) else v) for k, v in r.items()}
+
+
+def _iso(v):
+    return _aware(v).isoformat() if isinstance(v, datetime) else v
 
 
 @api.get("/office/billing")
@@ -17789,22 +17806,142 @@ def _motor_res_pdf(d: dict, marca: Optional[dict] = None, preparado: str = "") -
         paras += ["Texto do requerimento:"] + r["texto"].split("\n")
     if r.get("base_legal"):
         paras += ["Base normativa:"] + [f"• {x}" for x in r["base_legal"]]
-    paras += [r.get("aviso") or "", f"Gerado em {_aware(d['em']).astimezone(TZ).strftime('%d/%m/%Y %H:%M')} pelo Aposentei!."]
+    paras += [r.get("aviso") or "", f"Gerado em {_aware(d['em']).astimezone(TZ).strftime('%d/%m/%Y %H:%M')} por {(marca or {}).get('nome') or 'Aposentei!'}."]
     titulo = r["titulo"].replace("Planejamento previdenciário do empresário", "Proposta de planejamento previdenciário", 1) if plano and preparado else r["titulo"]
     pdf = _render_pdf(titulo, [p for p in paras if p], marca=marca)
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{d["slug"]}.pdf"'})
 
 
+async def _marca_ctx(ctx) -> tuple:
+    off = ctx["office"]
+    logo, cor, ativa = await _marca(off)
+    return ({"nome": off.get("name") or "", "logo": logo, "cor": cor} if ativa else None), off.get("name") or ""
+
+
+@api.get("/office/motores/resultado/{rid}/docx")
+async def motor_res_docx(rid: str, ctx=Depends(office_ctx)):
+    """Minuta (defesa do auto e outros textos) em Word, para o responsável ajustar antes de protocolar."""
+    _no_apoio(ctx)
+    d = await db.motor_resultados.find_one({"rid": rid, "office_id": ctx["office_id"]}, {"_id": 0})
+    if not d or not d["resultado"].get("texto"):
+        raise HTTPException(status_code=404, detail={"codigo": "MO-09", "texto": "Este resultado não tem minuta para baixar em Word."})
+    marca, _ = await _marca_ctx(ctx)
+    r = d["resultado"]
+    paras = r["texto"].split("\n") + ["", "Base normativa: " + "; ".join(r.get("base_legal") or [])] if r.get("base_legal") else r["texto"].split("\n")
+    data = _render_docx("Minuta de impugnação" if d["slug"] == "mapa-auto-infracao" else r["titulo"], [p for p in paras if p.strip()], "", marca)
+    return Response(content=data, media_type=DOCX_MIME, headers={"Content-Disposition": f'attachment; filename="minuta_{d["slug"]}.docx"'})
+
+
+def _proposta_k(eid: str) -> str:
+    return _hmac.new(JWT_SECRET.encode(), f"proposta:{eid}".encode(), _hashlib.sha256).hexdigest()[:32]
+
+
+class PropostaEnvioIn(BaseModel):
+    envios: List[dict] = Field(min_length=1, max_length=50)  # [{rid, email}] — envio em lista
+
+
+@api.post("/office/motores/propostas/enviar")
+async def motor_propostas_enviar(body: PropostaEnvioIn, ctx=Depends(office_ctx)):
+    """Envia a proposta de planejamento ao e-mail do empresário (um ou vários de uma vez) com link do PDF e registro de envio e abertura."""
+    _no_apoio(ctx)
+    if await db.propostas_envios.count_documents({"office_id": ctx["office_id"], "enviado_em": {"$gt": now_utc() - timedelta(days=1)}}) + len(body.envios) > 200:
+        raise HTTPException(status_code=429, detail={"codigo": "MO-10", "texto": "Limite de 200 envios por dia."})
+    marca_off, nome_off = await _marca_ctx(ctx)
+    quem = await db.users.find_one({"user_id": ctx["user_id"]}, {"_id": 0, "email": 1}) or {}
+    out = []
+    for e in body.envios:
+        rid, email = str(e.get("rid") or ""), str(e.get("email") or "").strip().lower()
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+            out.append({"rid": rid, "email": email, "ok": False, "erro": "e-mail inválido"})
+            continue
+        d = await db.motor_resultados.find_one({"rid": rid, "office_id": ctx["office_id"], "slug": "planejamento-empresario"}, {"_id": 0, "dados": 1, "resultado": 1})
+        if not d:
+            out.append({"rid": rid, "email": email, "ok": False, "erro": "proposta não encontrada"})
+            continue
+        eid = f"pe_{uuid.uuid4().hex[:16]}"
+        link = f"{PUBLIC_BASE['url'] or ''}/api/proposta/{eid}?k={_proposta_k(eid)}"
+        cli = html_lib.escape(d["dados"].get("cliente") or "")
+        res = {x["rotulo"]: x["valor"] for x in d["resultado"]["resumo"]}
+        corpo = (f"<div style='font-family:Arial,sans-serif;font-size:16px;line-height:1.5;color:#111;padding:20px'>"
+                 f"<p>Olá{(', ' + cli) if cli else ''},</p><p>{html_lib.escape(nome_off)} preparou a sua proposta de planejamento previdenciário.</p>"
+                 f"<p><b>Aposentadoria provável:</b> {html_lib.escape(res.get('Aposenta em', '-'))}<br/><b>Custo mensal:</b> {html_lib.escape(next((v for k, v in res.items() if k.startswith('Custo mensal')), '-'))}"
+                 f"<br/><b>Benefício estimado:</b> {html_lib.escape(next((v for k, v in res.items() if k.startswith('Benefício estimado')), '-'))}</p>"
+                 f"<p><a href='{link}' style='display:inline-block;background:#1F5FD6;color:#fff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:700'>Abrir a proposta completa (PDF)</a></p>"
+                 f"<p style='font-size:13px;color:#555'>Estimativa com as regras e a tabela do INSS em vigor. Responda este e-mail para falar com {html_lib.escape(nome_off)}.</p></div>")
+        mid = await send_email(to=email, subject=f"Sua proposta de planejamento previdenciário — {nome_off}", html=corpo, force=True, reply_to=quem.get("email") or None, marca=marca_off)
+        await db.propostas_envios.insert_one({"envio_id": eid, "rid": rid, "office_id": ctx["office_id"], "por": ctx["user_id"], "email": email, "cliente": d["dados"].get("cliente") or "",
+                                              "email_id": mid, "status": "enviado" if mid else "falhou", "enviado_em": now_utc(), "aberturas": []})
+        out.append({"rid": rid, "email": email, "ok": bool(mid), "envio_id": eid, **({} if mid else {"erro": "o serviço de e-mail recusou"})})
+    return {"enviados": sum(1 for x in out if x["ok"]), "resultados": out}
+
+
+@api.get("/office/motores/propostas")
+async def motor_propostas(ctx=Depends(office_ctx)):
+    """Planejamentos do escritório (para o envio em lista) e o registro de cada envio."""
+    _no_apoio(ctx)
+    plans = await db.motor_resultados.find({"office_id": ctx["office_id"], "slug": "planejamento-empresario"}, {"_id": 0, "rid": 1, "dados.cliente": 1, "em": 1}).sort("em", DESCENDING).to_list(100)
+    envs = await db.propostas_envios.find({"office_id": ctx["office_id"]}, {"_id": 0, "envio_id": 1, "rid": 1, "email": 1, "cliente": 1, "status": 1, "enviado_em": 1, "aberturas": 1}).sort("enviado_em", DESCENDING).to_list(300)
+    return {"planejamentos": [{"rid": p["rid"], "cliente": (p.get("dados") or {}).get("cliente") or "", "em": _iso(p["em"])} for p in plans],
+            "envios": [{**_iso_all({k: v for k, v in e.items() if k != "aberturas"}), "aberto": bool(e.get("aberturas")),
+                        "aberto_em": _iso(e["aberturas"][0]["em"]) if e.get("aberturas") else None} for e in envs]}
+
+
+@api.get("/proposta/{eid}")
+async def proposta_publica(eid: str, req: Request, k: str = ""):
+    """Link do e-mail do empresário: entrega o PDF da proposta (com a marca do escritório) e registra a abertura."""
+    if not pysecrets.compare_digest(k, _proposta_k(eid)):
+        raise HTTPException(status_code=404, detail="nao_encontrado")
+    e = await db.propostas_envios.find_one({"envio_id": eid}, {"_id": 0})
+    d = e and await db.motor_resultados.find_one({"rid": e["rid"], "office_id": e["office_id"]}, {"_id": 0})
+    off = d and await db.offices.find_one({"office_id": e["office_id"]}, {"_id": 0})
+    if not off:
+        raise HTTPException(status_code=404, detail="nao_encontrado")
+    await db.propostas_envios.update_one({"envio_id": eid}, {"$push": {"aberturas": {"em": now_utc(), "ip": _ac_ip(req)}}})
+    logo, cor, ativa = await _marca(off)
+    return _motor_res_pdf(d, {"nome": off.get("name") or "", "logo": logo, "cor": cor} if ativa else None, off.get("name") or "")
+
+
+def _comparar(a: dict, b: dict) -> dict:
+    """Lado a lado: o planejamento anterior (a) e o novo (b), com o que mudou."""
+    ra, rb = {x["rotulo"]: x["valor"] for x in a["resultado"]["resumo"]}, {x["rotulo"]: x["valor"] for x in b["resultado"]["resumo"]}
+    linhas = [{"rotulo": k, "antes": ra.get(k, "-"), "agora": rb.get(k, "-"), "mudou": ra.get(k) != rb.get(k)} for k in list(dict.fromkeys(list(ra) + list(rb)))]
+    rot = {"media_atual": "Média atual", "valor_desejado": "Valor desejado", "contribuicao_atual": "Contribuição atual", "tempo_anos": "Tempo (anos)", "forma": "Forma", "objetivo": "Objetivo"}
+    entradas = [{"rotulo": v, "antes": str(a["dados"].get(k) or "-"), "agora": str(b["dados"].get(k) or "-")} for k, v in rot.items() if str(a["dados"].get(k) or "") != str(b["dados"].get(k) or "")]
+    return {"antes_em": _iso(a["em"]), "agora_em": _iso(b["em"]), "linhas": linhas, "entradas_mudaram": entradas,
+            "tabela_antes": (a["resultado"].get("base_legal") or [""])[-1], "tabela_agora": (b["resultado"].get("base_legal") or [""])[-1]}
+
+
+@api.get("/motores/planejamento-empresario/comparar")
+async def planejamento_comparar(user=Depends(get_user)):
+    ds = await db.motor_resultados.find({"user_id": user["user_id"], "office_id": None, "slug": "planejamento-empresario"}, {"_id": 0}).sort("em", DESCENDING).to_list(2)
+    if len(ds) < 2:
+        return {"vazio": True}
+    return _comparar(ds[1], ds[0])
+
+
+@api.get("/office/motores/planejamento-empresario/comparar")
+async def planejamento_comparar_escritorio(rid: str, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    b = await db.motor_resultados.find_one({"rid": rid, "office_id": ctx["office_id"], "slug": "planejamento-empresario"}, {"_id": 0})
+    if not b:
+        raise HTTPException(status_code=404, detail="not_found")
+    if not (b["dados"].get("cliente") or "").strip():  # sem o nome do empresário não dá para achar o planejamento anterior dele
+        return {"vazio": True, "sem_cliente": True}
+    a = await db.motor_resultados.find_one({"office_id": ctx["office_id"], "slug": "planejamento-empresario", "dados.cliente": b["dados"]["cliente"],
+                                            "em": {"$lt": b["em"]}}, {"_id": 0}, sort=[("em", DESCENDING)])
+    return _comparar(a, b) if a else {"vazio": True}
+
+
 import gps_pdf as _gps  # noqa: E402
 
 
-def _gps_resp(d: dict) -> Response:
+def _gps_resp(d: dict, marca: Optional[dict] = None) -> Response:
     r = d["resultado"]
     if not r.get("guias"):
         raise HTTPException(status_code=404, detail={"codigo": "MO-08", "texto": "Este resultado não tem guia para imprimir."})
-    aviso = ("Guia preenchida pelo Aposentei! no modelo oficial. Pague até a data do campo 2 (multa e juros calculados para essa data). "
+    aviso = (f"Guia preenchida por {(marca or {}).get('nome') or 'Aposentei!'} no modelo oficial. Pague até a data do campo 2 (multa e juros calculados para essa data). "
              "Se o banco pedir código de barras, gere a mesma guia no SAL da Receita (sal.rfb.gov.br) com estes dados.")
-    pdf = _gps.gerar(r["guias"], (r.get("gps") or {}).get("nome") or "", (r.get("gps") or {}).get("contato") or "", aviso)
+    pdf = _gps.gerar(r["guias"], (r.get("gps") or {}).get("nome") or "", (r.get("gps") or {}).get("contato") or "", aviso, marca)
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="gps.pdf"'})
 
 
@@ -17822,7 +17959,8 @@ async def motor_gps_escritorio(rid: str, ctx=Depends(office_ctx)):
     d = await db.motor_resultados.find_one({"rid": rid, "office_id": ctx["office_id"]}, {"_id": 0})
     if not d:
         raise HTTPException(status_code=404, detail="not_found")
-    return _gps_resp(d)
+    marca, _ = await _marca_ctx(ctx)
+    return _gps_resp(d, marca)
 
 
 @api.get("/motores/resultado/{rid}/pdf")

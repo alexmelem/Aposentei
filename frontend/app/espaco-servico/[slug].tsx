@@ -12,6 +12,7 @@ import { api } from "@/src/utils/api";
 import { PECA_SLUGS, PecaGuiada } from "@/src/components/pecas/PecaGuiada";
 import { GuiaDocs, GuiaUso } from "@/src/components/servico/GuiaUso";
 import { MotorServico } from "@/src/components/servico/MotorServico";
+import { PropostasLista } from "@/src/components/servico/PropostasLista";
 
 // ferramenta que cobra sozinha ao gerar o resultado: sem o botão "Usar crédito" (não cobra duas vezes)
 const COBRA_NA_FERRAMENTA = ["leitura-cnis-ppp", "mapa-tecnico-tempo-especial", "simulacao-aposentadoria", "simulacao-aposentadoria-trabalhador", "correcao-vinculos", "preparacao-pericia", "preparacao-pericia-trabalhador"];
@@ -31,6 +32,7 @@ export default function EspacoServico() {
   const [outro, setOutro] = useState(false);
   const [casos, setCasos] = useState<any[]>([]);
   const [casoId, setCasoId] = useState<string | null>(null);
+  const [versao, setVersao] = useState(0);
   const [transfs, setTransfs] = useState<any[]>([]);
   const [transf, setTransf] = useState<string | null>(null);
   const ehPeca = PECA_SLUGS.includes(slug);
@@ -103,7 +105,8 @@ export default function EspacoServico() {
             </>) : null}
             {casoId ? <PecaGuiada key={`${casoId}-${transf}`} slug={slug} gerar={`/office/cases/${casoId}/pecas`} listar={`/office/cases/${casoId}/pecas`} arquivo={(id) => `/office/pecas/${id}/arquivo`} extra={transf ? { transf_id: transf } : undefined} pedeRelato={!transf} revisar testID="espaco-peca" /> : null}
           </>) : null}
-          {pg.motor && pg.trava?.pode ? <MotorServico slug={slug} base="/office/motores" caseId={casoId || undefined} testID="espaco-motor" /> : null}
+          {pg.motor && pg.trava?.pode ? <MotorServico slug={slug} base="/office/motores" caseId={casoId || undefined} testID="espaco-motor" onResultado={() => setVersao((v) => v + 1)} /> : null}
+          {slug === "planejamento-empresario" && pg.trava?.pode ? <PropostasLista versao={versao} /> : null}
           {!pg.motor && (feito || (recente && !outro)) ? <Pressable testID="espaco-servico-abrir" onPress={() => router.push((FERRAMENTA[slug] || (pg.papel ? "/office-empresa" : "/escritorio")) as any)} style={s.btn}><Text style={s.btnT}>Abrir o serviço e enviar os documentos</Text></Pressable> : null}
           {["preparacao-pericia", "preparacao-pericia-trabalhador"].includes(slug) ? <PreparoPericia url="/office/pericia" caseId={casoId || undefined} testID="espaco-per" /> : null}
           {["leitura-cnis-ppp", "mapa-tecnico-tempo-especial"].includes(slug) ? <ConferenciaPpp caseId={casoId || undefined} testID="espaco-ppp" /> : null}

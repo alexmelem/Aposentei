@@ -20,6 +20,8 @@ for _p, _o in (("consumidor", 10), ("escritorio", 16), ("contabil", 18)):
                                      ("guia-contribuicao-atraso", "Guia de contribuição em atraso"))):
         SERVICOS.append({"perfil_catalogo": _p, "ordem": str(_o + _i), "slug": _sl, "nome": _nm, "espaco_exigido": _p, "cria_espaco": "sim", "status_no_espaco": "liberado",
                          "exige_registro": "nao", "registro": "", "papel_minimo": "titular" if _p == "consumidor" else "responsavel_tecnico", "acao_quando_indisponivel": "", "observacao": "dez/2026"})
+SERVICOS.append({"perfil_catalogo": "escritorio", "ordem": "20", "slug": "mapa-auto-infracao", "nome": "Leitura do auto de infração e minuta de defesa", "espaco_exigido": "escritorio",
+                 "cria_espaco": "sim", "status_no_espaco": "liberado", "exige_registro": "nao", "registro": "", "papel_minimo": "responsavel_tecnico", "acao_quando_indisponivel": "", "observacao": "dez/2026"})
 for _p, _o in (("consumidor", 13), ("escritorio", 19), ("contabil", 21), ("empresa", 7)):
     SERVICOS.append({"perfil_catalogo": _p, "ordem": str(_o), "slug": "planejamento-empresario", "nome": "Planejamento previdenciário do empresário", "espaco_exigido": _p, "cria_espaco": "sim",
                      "status_no_espaco": "liberado", "exige_registro": "nao", "registro": "", "papel_minimo": "titular" if _p == "consumidor" else "responsavel_tecnico",
