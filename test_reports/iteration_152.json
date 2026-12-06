@@ -1,0 +1,35 @@
+{
+  "summary": "Iter154 features tested (backend + UI at 390x844). (1) Duplicate guides: _guias_duplicadas works. Two different guides for the same competência are reported with vezes=2 and a_devolver=264. The same guide uploaded twice is not counted, and neither is an unpaid guide. This was also checked end to end with real AI reading of 4 PNG guides: guias.duplicadas=[{04/2022,2,264.0}]. The UI block servico-sim-docs-guias-dup shows 'Guia paga em dobro' with the refund guidance. One bug: if a guide's 'valor' is text such as 'R$ 264,00', a ValueError is raised and the endpoint would return 500. (2) Password e-mail: with send_email monkeypatched, para='senha' gives the subject 'Seu código para redefinir a senha — Aposentei!' and the body has no mention of the PIN. The default and para='pin' give 'o PIN'. para='outro' returns 422. The /pin screen sends para='senha' in 'Com senha' mode and para='pin' in PIN mode; the request was intercepted and no real e-mail was sent. (3) 30-day deadline: _entregas_sem_resposta warns once (kind='prazo', title 'A empresa não respondeu em 30 dias'), also for older deliveries that lack the new fields. It skips deliveries already answered and those under 30 days. The GET endpoint returns respondida/prazo_ate/vencido/proximos correctly. respondida returns 404 for another user's or an unknown delivery and 401 without a token; it marks the delivery and vencido becomes false. UI: the overdue delivery shows the block with the 3 next steps, the recent one shows 'Prazo para a empresa responder: até 02/01/2027.', and the 'A empresa respondeu' button marks it and updates the card. Regression: test_iter153 + test_iter151 passed 25/25.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/simulacao/consumidor/documentos (_guias_duplicadas, server.py:13725)", "issue": "round(float(g.get('valor') or 0), 2) is not protected. If the AI returns valor as text ('R$ 264,00' or '264,00') it raises ValueError and the whole reading returns 500. _guias_fora_do_cnis already protects the same conversion with suppress(TypeError, ValueError). Fix: normalize the value with a helper that tries float, then 'R$ 1.234,56' -> 1234.56, and falls back to 0.0."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "CartaAssinada (/ppp)", "issues": ["'A empresa respondeu' has no confirmation and no undo. A mis-tap removes the overdue next steps for good. Errors are also silently swallowed (.catch(() => {})), with no loading or error state.", "The delivery cards sit inside a box inside a card (3 levels of nesting), which visually compresses the content at 390px."]},
+      {"screen": "LeituraDocs (Simulação)", "issues": ["a_devolver is formatted with toFixed(2).replace('.', ','), so there is no thousands separator (R$ 1264,00). The rest of the screen uses toLocaleString pt-BR currency.", "The guidance says 'Na dúvida, ligue 135' (INSS), but the refund is handled by the Receita Federal (146). Consider citing both."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/scripts_iter154/test_iter154_dup_senha_prazo.py", "/app/test_reports/scripts_iter154/ui_setup_iter154.py", "/app/test_reports/pytest/iter154.xml"],
+  "action_items": [
+    "Protect float(valor) in _guias_duplicadas (server.py:13725) against text values: normalize 'R$ 264,00' or ignore, so the reading does not return 500.",
+    "(Optional) Add a confirmation or 'Desfazer' option to 'A empresa respondeu', with an error state in CartaAssinada.tsx:83.",
+    "(Optional) Format a_devolver with toLocaleString('pt-BR', {style:'currency', currency:'BRL'}) in LeituraDocs.tsx:71."
+  ],
+  "critical_code_review_comments": [
+    "_entregas_sem_resposta is idempotent (atomic update_one on aviso_prazo_em=None before _notify) and safe with more than one worker. The query {respondida_em: None, aviso_prazo_em: None} also matches older deliveries without these fields (verified).",
+    "In the reminder loop, _entregas_sem_resposta runs inside suppress(Exception), so failures are silent and not logged. Consider logging them.",
+    "The 30-day notification is in-app only (db.notifications). It sends no push or e-mail, so a client who does not open the app will not see it."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "93% (13/14; the 1 failure is the text-valor robustness case)", "frontend": "100%"},
+  "seed_data_creation": "TEST users (test_it154_*, test_ui154_*), ppp_test*, ce_test* deliveries, sp_test* orders, documents and simulations were created and deleted by id at the end (0 left over).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Test files are in /app/test_reports/scripts_iter154 (not in /app/backend, to avoid a uvicorn reload). They import /app/backend/tests/conftest.py, which turns /auth/signup into criar-conta by CPF with PIN 4821. To call server.* async functions from a script, use ONE persistent event loop (motor binds to the first one; asyncio.run in a new loop each time gives 'Event loop is closed'). To exercise _entregas_sem_resposta without touching real users, the test wraps server.db so the find only sees the TEST entrega_ids. UI login: /pin, PIN mode, CPF + 4821; the user needs perfil_inicial='consumidor' plus POST /me/private-ack."
+}

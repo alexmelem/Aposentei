@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="10" time="9.171" timestamp="2026-12-06T14:23:02.712279+00:00" hostname="agent-env-a93e9415-a055-45ac-bd5c-7591034523ec"><testcase classname="test_iter154_dup_senha_prazo" name="test_guias_duplicadas_unidade" time="2.497" /><testcase classname="test_iter154_dup_senha_prazo" name="test_guias_duplicadas_valor_texto_nao_quebra" time="0.000"><failure message="Failed: _guias_duplicadas quebra com valor em texto: ValueError(&quot;could not convert string to float: 'R$ 264,00'&quot;)">test_iter154_dup_senha_prazo.py:67: in test_guias_duplicadas_valor_texto_nao_quebra
+    server._guias_fora_do_cnis(guias, [])
+/app/backend/server.py:13718: in _guias_fora_do_cnis
+    "competencias": fora, "ja_no_cnis": len(comps) - len(fora), "sem_pagamento": sem_pagamento, "duplicadas": _guias_duplicadas(pagas)}
+                                                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^
+/app/backend/server.py:13725: in _guias_duplicadas
+    unicas = {(str(g.get("data_pagamento") or "").strip(), round(float(g.get("valor") or 0), 2), re.sub(r"\D", "", str(g.get("codigo_pagamento") or ""))) for g in gs}
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/app/backend/server.py:13725: in &lt;setcomp&gt;
+    unicas = {(str(g.get("data_pagamento") or "").strip(), round(float(g.get("valor") or 0), 2), re.sub(r"\D", "", str(g.get("codigo_pagamento") or ""))) for g in gs}
+                                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   ValueError: could not convert string to float: 'R$ 264,00'
+
+During handling of the above exception, another exception occurred:
+test_iter154_dup_senha_prazo.py:69: in test_guias_duplicadas_valor_texto_nao_quebra
+    pytest.fail(f"_guias_duplicadas quebra com valor em texto: {e!r}")
+E   Failed: _guias_duplicadas quebra com valor em texto: ValueError("could not convert string to float: 'R$ 264,00'")</failure></testcase><testcase classname="test_iter154_dup_senha_prazo" name="test_email_para_senha" time="0.006" /><testcase classname="test_iter154_dup_senha_prazo" name="test_email_padrao_pin" time="0.005" /><testcase classname="test_iter154_dup_senha_prazo" name="test_pedir_para_invalido_422" time="0.156" /><testcase classname="test_iter154_dup_senha_prazo" name="test_pedir_para_senha_http_200_cpf_inexistente" time="0.121" /><testcase classname="test_iter154_dup_senha_prazo" name="test_prazo_aviso_uma_vez" time="0.006" /><testcase classname="test_iter154_dup_senha_prazo" name="test_lista_entregas_campos" time="0.144" /><testcase classname="test_iter154_dup_senha_prazo" name="test_respondida_404_outro_usuario_e_marca" time="0.660" /><testcase classname="test_iter154_dup_senha_prazo" name="test_documentos_guias_duplicadas_ia" time="4.737" /></testsuite></testsuites>

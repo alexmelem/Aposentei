@@ -76,7 +76,7 @@ export default function EntrarPin() {
   };
   const pedir = async () => {
     setBusy(true); setMsg(null);
-    await api("/auth/pin/redefinir/pedir", { method: "POST", body: JSON.stringify({ cpf, email: email.trim() || null }) }).catch(() => {});
+    await api("/auth/pin/redefinir/pedir", { method: "POST", body: JSON.stringify({ cpf, email: email.trim() || null, para: comSenha ? "senha" : "pin" }) }).catch(() => {});
     setBusy(false); setModo("confirmar"); setPin("");
     setMsg({ ok: true, t: "Se houver uma conta com este CPF e e-mail cadastrado, enviamos um código de 6 dígitos. Ele vale 10 minutos. Sem e-mail na conta? Fale com o suporte." });
   };

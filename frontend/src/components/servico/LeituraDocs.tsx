@@ -65,6 +65,13 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
         <View style={{ gap: spacing.sm }} testID={`${testID}-resultado`}>
           <Text style={s.p}>Pelo CNIS: <Text style={s.b}>{anosMeses(r.tempo.cnis.tc)}</Text> de contribuição.{r.tempo.media_centavos ? ` Média dos salários desde 07/1994: ${(r.tempo.media_centavos / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} ${r.tempo.corrigido_ate ? `(corrigida mês a mês pelo INPC até ${r.tempo.corrigido_ate})` : "(sem correção monetária)"}${r.tempo.limitados_ao_teto ? `, com ${r.tempo.limitados_ao_teto} salário(s) limitado(s) ao teto do INSS da época` : ""}.` : ""}</Text>
           {r.guias?.lidas ? <Text style={[s.small, { color: colors.success }]} testID={`${testID}-guias-res`}>{r.guias.lidas} guia(s) lida(s): {r.guias.fora_do_cnis.length ? `${r.guias.fora_do_cnis.length} mês(es) fora do CNIS incluído(s) automaticamente` : "todas já constam no CNIS"}.{r.guias.sem_pagamento ? ` ${r.guias.sem_pagamento} guia(s) sem comprovante de pagamento não foram contadas.` : ""}</Text> : null}
+          {r.guias?.duplicadas?.length ? (
+            <View style={s.item} testID={`${testID}-guias-dup`}>
+              <Text style={[s.tag, { color: colors.error }]}>Guia paga em dobro</Text>
+              {r.guias.duplicadas.map((d: any) => <Text key={d.competencia} style={s.small}>{d.competencia}: paga {d.vezes} vezes{d.a_devolver ? ` · ${d.a_devolver.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} pagos a mais` : ""}</Text>)}
+              <Text style={s.small}>Você pode pedir a devolução do que pagou a mais. A restituição de contribuição é pedida à Receita Federal, no e-CAC (PER/DCOMP Web), com as duas guias e os comprovantes. Dúvidas: Receita Federal 146 (restituição) ou INSS 135.</Text>
+            </View>
+          ) : null}
           {!r.tem_ctps ? <Text style={[s.small, { color: colors.warning }]}>A carteira não foi enviada: não deu para conferir se falta algum vínculo no CNIS.</Text> : null}
           {r.tempo.so_na_carteira_meses ? (
             <View style={s.row}>

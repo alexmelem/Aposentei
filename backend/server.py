@@ -552,6 +552,7 @@ class PinEntrarIn(BaseModel):
 class PinPedirIn(BaseModel):
     cpf: str = Field(max_length=20)
     email: Optional[str] = Field(None, max_length=200)  # conta antiga sem CPF: liga o CPF à conta pelo código no e-mail
+    para: str = Field("pin", pattern=r"^(pin|senha)$")  # o e-mail fala do que a pessoa pediu para trocar
 
 
 class PinConfirmarIn(BaseModel):
@@ -784,8 +785,9 @@ async def pin_reset_pedir(body: PinPedirIn):
         cod = f"{pysecrets.randbelow(1_000_000):06d}"
         await db.pin_reset_codes.insert_one({"user_id": u["user_id"], "code_hash": _pin_reset_hash(cod), "expires_at": now_utc() + timedelta(minutes=10), "used_at": None, "tentativas": 0, "created_at": now_utc()})
         with suppress(Exception):
-            await send_email(to=u["email"], subject="Seu código para criar ou redefinir o PIN — Aposentei!",
-                             html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Seu código para criar ou redefinir o PIN é <b style='font-size:22px'>{cod}</b>. Ele vale 10 minutos.</p><p>Se não foi você, ignore este e-mail.</p>")
+            oq = "a senha" if body.para == "senha" else "o PIN"
+            await send_email(to=u["email"], subject=f"Seu código para redefinir {oq} — Aposentei!",
+                             html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Seu código para {'redefinir a senha' if body.para == 'senha' else 'criar ou redefinir o PIN'} é <b style='font-size:22px'>{cod}</b>. Ele vale 10 minutos.</p><p>Se não foi você, ignore este e-mail.</p>")
     return {"ok": True}
 
 
@@ -2125,7 +2127,7 @@ def _assert_safe_email(subject: str, html: str) -> None:
                 raise ValueError(f"Anchor text {m.group(1)!r} != real link host {real!r} (G3)")
 
 
-async def send_email(*, to: str, subject: str, html: str, force: bool = False) -> Optional[str]:
+async def send_email(*, to: str, subject: str, html: str, force: bool = False, reply_to: Optional[str] = None) -> Optional[str]:
     _assert_safe_email(subject, html)
     if not force and await db.users.find_one({"email": (to or "").lower(), "deletion_requested_at": {"$ne": None}}, {"_id": 1}):
         return None  # conta excluída pelo cliente: não envia mais nada
@@ -2136,7 +2138,7 @@ async def send_email(*, to: str, subject: str, html: str, force: bool = False) -
                 f"<table role='presentation' cellpadding='0' cellspacing='0'><tr><td><img src='{PUBLIC_BASE['url']}/api/logo.png' width='40' height='40' alt='' style='display:block'></td>"
                 "<td style='padding-left:10px;font-family:Arial,sans-serif;font-weight:800;font-size:24px;color:#FFFFFF'>Aposent<span style='color:#FFC928'>ei!</span></td></tr></table>"
                 f"</td></tr></table>{html}")
-    payload = {"to": [to], "subject": subject, "html": html, "from_name": "Aposentei!"}
+    payload = {"to": [to], "subject": subject, "html": html, "from_name": "Aposentei!", **({"contact_email": reply_to} if reply_to else {})}
     async with httpx.AsyncClient(timeout=30) as hc:
         resp = await hc.post(f"{EMAIL_BASE_URL}/api/v1/email/send", headers={"X-Email-Key": os.environ["EMERGENT_EMAIL_KEY"]}, json=payload)
     if resp.status_code >= 400:
@@ -6131,6 +6133,8 @@ async def _reminder_loop():
             await _cob.renovar_anuais(db)
             with suppress(Exception):
                 await _assinaturas_vencer()
+            with suppress(Exception):
+                await _entregas_sem_resposta()
             with suppress(Exception):
                 await _caepi_atualizar()
             with suppress(Exception):
@@ -13681,7 +13685,7 @@ def _guias_fora_do_cnis(guias: list, rem: list) -> dict:
     """Competências pagas por guia que não aparecem no CNIS: viram períodos (meses seguidos juntos) e remunerações."""
     no_cnis = {r["competencia"] for r in rem}
     comps, sal = set(), {}
-    sem_pagamento = 0
+    sem_pagamento, pagas = 0, {}
     for g in guias:
         if g.get("autenticacao") is False and not str(g.get("data_pagamento") or "").strip():  # guia emitida e não paga não conta
             sem_pagamento += 1
@@ -13691,10 +13695,11 @@ def _guias_fora_do_cnis(guias: list, rem: list) -> dict:
         if not re.fullmatch(r"(0[1-9]|1[0-2])/\d{4}", c):
             continue
         comps.add(c)
+        pagas.setdefault(c, []).append(g)
         cod = re.sub(r"\D", "", str(g.get("codigo_pagamento") or ""))
         with suppress(TypeError, ValueError):
-            if cod in ALIQ_GPS and float(g.get("valor") or 0) > 0:
-                sal[c] = round(float(g["valor"]) / ALIQ_GPS[cod], 2)
+            if cod in ALIQ_GPS and _valor_br(g.get("valor")) > 0:
+                sal[c] = round(_valor_br(g.get("valor")) / ALIQ_GPS[cod], 2)
     fora = sorted((c for c in comps if c not in no_cnis), key=lambda c: (c[3:], c[:2]))
     vs, ini, ant = [], None, None
     for c in fora + [None]:
@@ -13710,7 +13715,31 @@ def _guias_fora_do_cnis(guias: list, rem: list) -> dict:
     div = [{"tipo": "guia_ausente_cnis", "empregador": "Contribuições pagas por guia (GPS)", "competencias": fora,
             "problema": f"{len(fora)} competência(s) paga(s) por guia não aparecem no CNIS: {', '.join(fora[:12])}{'…' if len(fora) > 12 else ''}.", "ctps": None, "cnis": None}] if fora else []
     return {"vinculos": vs, "remuneracoes": [{"competencia": c, "valor": sal[c]} for c in fora if c in sal], "divergencias": div,
-            "competencias": fora, "ja_no_cnis": len(comps) - len(fora), "sem_pagamento": sem_pagamento}
+            "competencias": fora, "ja_no_cnis": len(comps) - len(fora), "sem_pagamento": sem_pagamento, "duplicadas": _guias_duplicadas(pagas)}
+
+
+def _valor_br(v) -> float:
+    """Valor lido da guia: número ou texto ("R$ 1.264,00"); ilegível = 0."""
+    if isinstance(v, (int, float)):
+        return round(float(v), 2)
+    t = re.sub(r"[^\d,.]", "", str(v or ""))
+    if "," in t:
+        t = t.replace(".", "").replace(",", ".")
+    try:
+        return round(float(t), 2)
+    except ValueError:
+        return 0.0
+
+
+def _guias_duplicadas(pagas: dict) -> list:
+    """A mesma competência paga em duas ou mais guias diferentes (a mesma guia enviada duas vezes não conta)."""
+    out = []
+    for c, gs in pagas.items():
+        unicas = {(str(g.get("data_pagamento") or "").strip(), _valor_br(g.get("valor")), re.sub(r"\D", "", str(g.get("codigo_pagamento") or ""))) for g in gs}
+        if len(unicas) > 1:
+            vals = sorted(v for _, v, _ in unicas)
+            out.append({"competencia": c, "vezes": len(unicas), "a_devolver": round(sum(vals[:-1]), 2)})  # fica a maior; o resto é pago a mais
+    return sorted(out, key=lambda x: (x["competencia"][3:], x["competencia"][:2]))
 
 
 def _vin_ia(rows) -> list:
@@ -13764,7 +13793,7 @@ async def simulacao_documentos(user=Depends(get_user)):
     nasc = _vin._d(lc.get("nascimento"))
     out = {"nascimento": nasc.isoformat() if nasc else None, "sexo": (lc.get("sexo") or "").upper()[:1] or await _user_sexo(user["user_id"]),
            "tempo": t, "tem_ctps": bool(ctps), "divergencias": ((comp or {}).get("divergencias") or []) + gv["divergencias"], "resumo_divergencias": (comp or {}).get("resumo"),
-           "guias": {"lidas": len(guias), "fora_do_cnis": gv["competencias"], "ja_no_cnis": gv["ja_no_cnis"], "sem_pagamento": gv["sem_pagamento"]},
+           "guias": {"lidas": len(guias), "fora_do_cnis": gv["competencias"], "ja_no_cnis": gv["ja_no_cnis"], "sem_pagamento": gv["sem_pagamento"], "duplicadas": gv["duplicadas"]},
            "vinculos_ctps": ctps, "vinculos": lista, "remuneracoes": rem, "lido_em": now_utc().isoformat()}
     await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "leitura": out}}, upsert=True)
     return out
@@ -13977,19 +14006,31 @@ async def ppp_carta_enviar(body: EntregaIn, user=Depends(get_user)):
     if await db.cartas_entregas.count_documents({"user_id": user["user_id"], "enviado_em": {"$gt": now_utc() - timedelta(days=1)}}) >= 5:
         raise HTTPException(status_code=429, detail={"codigo": "PP-08", "texto": "Limite de 5 envios por dia."})
     data, _ = await run_in_threadpool(_get_object_sync, o["carta_assinada"]["path"])
+    conf = (await db.ppp_analyses.find_one({"ppp_id": body.ppp_id}, {"_id": 0, "conferencia": 1}) or {}).get("conferencia") or {}
+    pontos = [x for x in _pppa.carta(conf, "", "", datetime.now(TZ).date()) if re.match(r"^\d+\. ", x)] if conf else []
     eid = f"ce_{uuid.uuid4().hex[:16]}"
     link = f"{PUBLIC_BASE['url'] or ''}/api/carta/{eid}?k={_entrega_k(eid)}"
     nome = html_lib.escape(user.get("name") or "o(a) trabalhador(a)")
+    itens_txt = [html_lib.escape(re.sub(r"^\d+\. ", "", p)) for p in pontos[:10]]
+    lis = "".join(f"<li style='margin-bottom:6px'>{t}</li>" for t in itens_txt)
     corpo = (f"<div style='font-family:Arial,sans-serif;font-size:16px;line-height:1.5;color:#111;padding:20px'>"
              f"<p>Prezados(as){(' da ' + html_lib.escape(body.empresa)) if body.empresa else ''},</p>"
-             f"<p>{nome} enviou, por meio do Aposentei!, uma carta assinada digitalmente pelo gov.br pedindo a correção do Perfil Profissiográfico Previdenciário (PPP).</p>"
-             f"<p><a href='{link}' style='display:inline-block;background:#1F5FD6;color:#fff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:700'>Abrir a carta (PDF)</a></p>"
-             "<p>O documento é o original assinado; a assinatura pode ser conferida em validar.iti.gov.br.</p></div>")
-    mid = await send_email(to=body.email, subject=f"Pedido de correção do PPP – {user.get('name') or 'trabalhador(a)'}", html=corpo, force=True)
+             f"<p><b>Solicitação:</b> {nome} pede a emissão do Perfil Profissiográfico Previdenciário (PPP) corrigido e atualizado, "
+             "conforme a carta assinada digitalmente pelo gov.br, disponível no botão abaixo.</p>"
+             f"<p><a href='{link}' style='display:inline-block;background:#1F5FD6;color:#fff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:700'>Abrir a carta assinada (PDF)</a></p>"
+             "<p><b>Objetivo:</b> comprovar junto ao INSS o tempo de trabalho com exposição a agentes nocivos (tempo especial), para fins de aposentadoria. "
+             "A empresa deve elaborar, manter atualizado e entregar o PPP ao trabalhador (Lei nº 8.213/1991, art. 58, § 4º).</p>"
+             + (f"<p><b>Resumo do pedido</b> (pontos a corrigir ou completar):</p><ul style='padding-left:20px'>{lis}</ul>" if lis else "")
+             + "<p><b>Também são pedidos:</b> cópia do LTCAT (ou PGR/PCMSO) que serviu de base ao PPP e as fichas de entrega de EPI com o número do CA de cada equipamento.</p>"
+             f"<p><b>Prazo pedido:</b> 30 dias. Para responder, use o e-mail do trabalhador{(': ' + html_lib.escape(user.get('email'))) if user.get('email') else ''}.</p>"
+             "<p style='font-size:13px;color:#555'>A assinatura da carta pode ser conferida no validador oficial do ITI (Instituto Nacional de Tecnologia da Informação). "
+             "Mensagem enviada pelo Aposentei! a pedido do trabalhador.</p></div>")
+    mid = await send_email(to=body.email, subject=f"Solicitação de emissão do PPP – {user.get('name') or 'trabalhador(a)'}", html=corpo, force=True,
+                           reply_to=user.get("email") or None)  # a empresa responde direto ao trabalhador (e-mail cadastrado, não digitado)
     if not mid:
         raise HTTPException(status_code=502, detail={"codigo": "PP-09", "texto": "O e-mail não pôde ser enviado agora. Tente de novo em alguns minutos."})
     doc = {"entrega_id": eid, "user_id": user["user_id"], "ppp_id": body.ppp_id, "para": body.email.lower(), "empresa": body.empresa.strip(),
-           "enviado_em": now_utc(), "email_id": mid, "sha256": _hashlib.sha256(data).hexdigest(), "aberturas": []}
+           "enviado_em": now_utc(), "email_id": mid, "sha256": _hashlib.sha256(data).hexdigest(), "aberturas": [], "respondida_em": None, "aviso_prazo_em": None}
     await db.cartas_entregas.insert_one(dict(doc))
     return {"ok": True, "entrega_id": eid, "enviado_em": doc["enviado_em"].isoformat()}
 
@@ -14008,11 +14049,38 @@ async def carta_publica(eid: str, req: Request, k: str = ""):
     return Response(content=data, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="carta_correcao_ppp_assinada.pdf"'})
 
 
+PRAZO_EMPRESA_DIAS = 30
+PROXIMOS_SEM_RESPOSTA = ["Denuncie a falta do PPP ao Ministério do Trabalho (gov.br > “Denúncia trabalhista”): a empresa é obrigada a fornecer o PPP (Lei 8.213/1991, art. 58, § 4º).",
+                         "Peça ao INSS que considere o tempo com outras provas (LTCAT, PPP de colegas da mesma função, laudos) ou que oficie a empresa.",
+                         "Se continuar sem resposta, um advogado pode pedir o PPP na Justiça do Trabalho."]
+
+
+async def _entregas_sem_resposta():
+    """30 dias depois do envio ao RH sem a pessoa marcar que a empresa respondeu: avisa uma vez, com o próximo passo."""
+    lim = now_utc() - timedelta(days=PRAZO_EMPRESA_DIAS)
+    async for e in db.cartas_entregas.find({"enviado_em": {"$lt": lim}, "respondida_em": None, "aviso_prazo_em": None}, {"_id": 0}):
+        r = await db.cartas_entregas.update_one({"entrega_id": e["entrega_id"], "aviso_prazo_em": None}, {"$set": {"aviso_prazo_em": now_utc()}})
+        if r.modified_count:
+            await _notify(e["user_id"], "A empresa não respondeu em 30 dias",
+                          f"A carta enviada a {e['para']} não teve resposta. Próximo passo: {PROXIMOS_SEM_RESPOSTA[0]}", "prazo")
+
+
+@api.post("/ppp/carta-correcao/entregas/{eid}/respondida")
+async def ppp_entrega_respondida(eid: str, user=Depends(get_user)):
+    r = await db.cartas_entregas.update_one({"entrega_id": eid, "user_id": user["user_id"]}, {"$set": {"respondida_em": now_utc()}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="nao_encontrado")
+    return {"ok": True}
+
+
 @api.get("/ppp/carta-correcao/entregas")
 async def ppp_carta_entregas(ppp_id: str, user=Depends(get_user)):
     rows = await db.cartas_entregas.find({"user_id": user["user_id"], "ppp_id": ppp_id}, {"_id": 0, "email_id": 0}).sort("enviado_em", DESCENDING).to_list(20)
     return [{"entrega_id": r["entrega_id"], "para": r["para"], "enviado_em": _aware(r["enviado_em"]).isoformat(), "aberta": bool(r.get("aberturas")),
-             "aberta_em": _aware(r["aberturas"][0]["em"]).isoformat() if r.get("aberturas") else None} for r in rows]
+             "aberta_em": _aware(r["aberturas"][0]["em"]).isoformat() if r.get("aberturas") else None,
+             "respondida": bool(r.get("respondida_em")), "prazo_ate": (_aware(r["enviado_em"]) + timedelta(days=PRAZO_EMPRESA_DIAS)).isoformat(),
+             "vencido": not r.get("respondida_em") and _aware(r["enviado_em"]) < now_utc() - timedelta(days=PRAZO_EMPRESA_DIAS),
+             "proximos": PROXIMOS_SEM_RESPOSTA} for r in rows]
 
 
 @api.get("/ppp/carta-correcao/comprovante/{eid}")

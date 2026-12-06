@@ -568,3 +568,9 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Carnê: galeria com várias fotos de uma vez (até 30, "Enviando X de N"); PDF escaneado lido página por página (até 40, 5 em paralelo, página com falha não derruba as outras) e as leituras são somadas (_pdf_paginas_jpeg/_juntar_leituras).
 - Senha esquecida: mesmo código do e-mail do PIN -> POST /auth/senha/redefinir/confirmar; tela /(auth)/pin "Com senha" > "Esqueci a senha".
 - Entrega ao RH: POST /ppp/carta-correcao/enviar (e-mail com link assinado da carta), GET /carta/{eid}?k= registra abertura, GET /ppp/carta-correcao/entregas e /comprovante/{eid} (PDF com destinatário, data, id do envio, SHA-256 e aberturas). Limite 5 envios/dia.
+
+## Dez/2026 — Iteração 154–155
+- Guias pagas em dobro (mesma competência em guias diferentes) com valor a devolver e orientação de restituição (Receita Federal, e-CAC PER/DCOMP; 146/135). Valor lido em texto ("R$ 1.264,00") aceito (_valor_br).
+- E-mail do código com para='pin'|'senha'.
+- Prazo de 30 dias da empresa: aviso único (notificação) com próximos passos; botão "A empresa respondeu".
+- E-mail ao RH: solicitação de emissão/correção do PPP, link da carta assinada (o serviço de e-mail não aceita anexo), objetivo (tempo especial no INSS, art. 58 § 4º), resumo dos pontos da conferência, documentos pedidos (LTCAT, fichas de EPI com CA), prazo de 30 dias; responder vai para o e-mail do trabalhador (contact_email).

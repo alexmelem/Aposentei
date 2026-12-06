@@ -73,6 +73,14 @@ export function CartaAssinada({ pppId, assinada, testID }: { pppId: string; assi
             <View key={e.entrega_id} style={s.ent} testID={`${testID}-ent-${e.entrega_id}`}>
               <Text style={s.p}>{e.para} · {new Date(e.enviado_em).toLocaleString("pt-BR")}</Text>
               <Text style={[s.small, { color: e.aberta ? colors.success : colors.muted }]}>{e.aberta ? `Aberta pela empresa em ${new Date(e.aberta_em).toLocaleString("pt-BR")}` : "Ainda não aberta"}</Text>
+              {e.respondida ? <Text style={[s.small, { color: colors.success }]}>Você marcou que a empresa respondeu.</Text>
+                : e.vencido ? (
+                  <View style={{ gap: 4 }} testID={`${testID}-vencido-${e.entrega_id}`}>
+                    <Text style={[s.small, { color: colors.error, fontWeight: "700" }]}>Passaram 30 dias sem resposta. Próximos passos:</Text>
+                    {e.proximos.map((p: string, i: number) => <Text key={i} style={s.small}>• {p}</Text>)}
+                  </View>
+                ) : <Text style={[s.small, { color: colors.muted }]}>Prazo para a empresa responder: até {new Date(e.prazo_ate).toLocaleDateString("pt-BR")}.</Text>}
+              {!e.respondida ? <Pressable testID={`${testID}-respondida-${e.entrega_id}`} onPress={() => api(`/ppp/carta-correcao/entregas/${e.entrega_id}/respondida`, { method: "POST" }).then(carregar).catch(() => {})} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>A empresa respondeu</Text></Pressable> : null}
               <Pressable testID={`${testID}-comprovante-${e.entrega_id}`} onPress={() => abrir(`/ppp/carta-correcao/comprovante/${e.entrega_id}`)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar comprovante de envio</Text></Pressable>
             </View>
           ))}
