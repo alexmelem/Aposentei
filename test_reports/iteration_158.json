@@ -1,0 +1,39 @@
+{
+  "summary": "Iter158: 2026 tables (Portaria MPS/MF 13/2026), official-format GPS (consumer + office) and year-by-year retificadora blocks for IR exemption. Regression iter156+157: 53/53 PASS. New suite test_iter158: 10/11 PASS; the only failure is a PRE-EXISTING shadowing bug (GET /api/conferencia/motor/{id}/pdf → 500). Frontend at 390px: guia form (nome/contato/NIT/data) → 'Guias prontas para imprimir (1)' card + GPS button (request to /api/motores/resultado/{rid}/gps fired); isenção form shows new fields (fonte, CNPJ, 65 anos, 13º, IR 13º), result renders 2 retificadora blocks, legible, no horizontal overflow (scrollWidth 390). GPS PDF visually checked: campos 1–12 laid out like the official model. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/conferencia/motor/{motor_id}/pdf", "issue": "500 TypeError: _motor_pdf() takes 1 positional argument but 2 were given. server.py defines def _motor_pdf(user, m) at line 15749 and AGAIN def _motor_pdf(d) at line 17654; the later one shadows the first at runtime, so the old admin 'conferência por regras' PDF route is broken. (Also async def motor_pdf is defined twice, 15831 and 17704, and class MotorIn twice, 15839 and 17494 — works today only because FastAPI binds at decoration time.) Confirmed in backend.err.log.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "motores.guia_atraso", "issue": "The payment date (default = today) is not moved to a business day. Today, 06/12/2026, is a Sunday, so the guia comes out with campo 2 = 06/12/2026 and multa/juros calculated for a day the bank can't take payment. data_pagamento=12/12/2026 (a Saturday) is also accepted as is. Move pg to the next business day or show a warning."},
+      {"endpoint": "motores.isencao_ir", "issue": "In the year of the laudo the 13º is prorated (d13*frac: R$ 5.000 → R$ 4.166,67 in the código 11 value). The 13º is paid in Nov/Dec, after the laudo, so it is normally 100% isento. Same for ir_13. Please check the business rule."},
+      {"endpoint": "gps_pdf", "issue": "Campo 2 'VENCIMENTO (uso exclusivo do INSS)' is filled with the payment date. On the official form this field is for INSS use. Acceptable, but worth a note. On the rendered page the right-hand table ends a few px below the outer box (rowHeights 22*9+40)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Imprimir as guias (GPS)", "issue": "pdf() runs Linking.openURL after await getToken(). On mobile web (iOS Safari) window.open after an await can be blocked as a popup. Works on desktop Chromium and native. Low risk.", "affected_testIDs": ["servico-motor-res-gps", "servico-motor-res-pdf"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter158_tabela2026_gps_retificadora.py", "/app/backend/tests/test_iter156_motores_servicos.py", "/app/backend/tests/test_iter157_motores_auto.py", "/app/test_reports/pytest/pytest_iter158.xml"],
+  "action_items": [
+    "HIGH: rename the second _motor_pdf (server.py:17654), e.g. to _motor_resultado_pdf, and update its two callers (17708, 17717). Also rename the duplicate motor_pdf (17704) and the second MotorIn (17494) to avoid more shadowing. Then re-run test_iter158::test_conferencia_motor_pdf_antigo.",
+    "Guia em atraso: move the payment date to the next business day (or warn) when it falls on a Saturday or Sunday.",
+    "Isenção IR: review whether the 13º in the year of the laudo should be 100% isento instead of prorated."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 18k lines. Duplicate top-level names (_motor_pdf, motor_pdf, MotorIn) caused a real regression; split the motores block into its own router module.",
+    "contrib_empregado(10000, 01/2026) = 988,09; teto 8.475,55; SM 1.621,00; AVISO_TAB cites Portaria Interministerial MPS/MF nº 13/2026. All correct.",
+    "Guias: the identificador is formatted 123.45678.90-1, codigo 1007, valor_inss + acrescimos = total, and salário 10.000 is capped at the 2026 teto (1.695,11). Competências without Selic data are left out of the guias, with an achado telling the user."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter158_tabela2026_gps_retificadora.py (new)"],
+  "success_rate": {"backend": "63/64 (98%) — 53/53 regression + 10/11 new; the 1 failure is a pre-existing shadowing bug", "frontend": "100% of requested flows"},
+  "seed_data_creation": "TEST_ users/office/credit_grant/pedidos/motor_resultados created and deleted by id in the fixture teardown; the 2 admin pedidos (sp_eb1f193d2063, sp_4778f585ef6e) and 2 UI motor_resultados (mr_6f06662b7e7840, mr_8d51bd6a97104d) created by the Playwright run were deleted by id.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "UI login: /admin-login → choose-profile → tap 'Usuário' → /servico/{slug}. The motor only shows after POST /api/servicos/{slug}/pedido (admin isento). testIDs: servico-motor-{campo}, servico-motor-l{i}-{col}, servico-motor-calcular, servico-motor-res-guias/-gps/-bloco-{i}. For PDF text use pypdf and normalize whitespace (labels wrap). Run pytest with MONGO_URL/DB_NAME exported from backend/.env.",
+  "rca_of_issue": "conferencia/motor PDF 500: Python name shadowing. The module-level def _motor_pdf(d) added for the new motores (line 17654) replaces def _motor_pdf(user, m) (line 15749). run_in_threadpool(_motor_pdf, user, m) resolves the name at call time, gets the new 1-arg function and raises TypeError. Repro: insert a conferencias_motor doc for a user and GET /api/conferencia/motor/{id}/pdf. Fix: rename one of the two functions."
+}

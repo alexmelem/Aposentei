@@ -7,14 +7,14 @@ import unicodedata
 from pathlib import Path
 
 CSV = Path(__file__).parent / "data" / "catalogo_v1.csv"
-CONTAGEM = {"consumidor": 12, "escritorio": 18, "empresa": 6}
-CONTABIL_NIVEIS = {"habilitado": 16, "restrito": 3, "bloqueado": 1}
+CONTAGEM = {"consumidor": 13, "escritorio": 19, "empresa": 7}
+CONTABIL_NIVEIS = {"habilitado": 17, "restrito": 3, "bloqueado": 1}
 # dez/2026 (decisão do responsável pelo produto): serviços do trabalhador liberados ao contador; a peça para a Justiça segue
 # bloqueada porque é ato privativo de advogado (Lei 8.906/1994, art. 1º)
 CONTABIL_LIBERADOS = ("revisao-beneficio-trabalhador", "requerimento-beneficio-trabalhador", "recurso-indeferimento-trabalhador",
                       "simulacao-aposentadoria-trabalhador", "preparacao-pericia-trabalhador")
 CONTABIL_NOVOS = [(18, "isencao-ir-doenca-grave", "Isenção de IR por doença grave", 2), (19, "restituicao-teto", "Restituição de contribuição acima do teto", 2),
-                  (20, "guia-contribuicao-atraso", "Guia de contribuição em atraso", 1)]
+                  (20, "guia-contribuicao-atraso", "Guia de contribuição em atraso", 1), (21, "planejamento-empresario", "Planejamento previdenciário do empresário", 2)]
 # nomes completos de benefício previdenciário: item de catálogo não pode se chamar assim
 NOMES_BENEFICIO = ("aposentadoria por idade", "aposentadoria por tempo", "aposentadoria especial", "aposentadoria por invalidez", "aposentadoria por incapacidade",
                    "aposentadoria da pessoa com deficiencia", "aposentadoria do professor", "aposentadoria rural", "auxilio-doenca", "auxilio doenca",
@@ -66,7 +66,7 @@ def validar(itens: dict) -> list:
             nm = _ascii(it["nome"])
             if any(b in nm for b in NOMES_BENEFICIO):
                 erros.append(f"nome_de_beneficio:{it['slug']}")
-    if len(itens.get("contabil", [])) != 20 or [sum(1 for x in itens["contabil"] if x["nivel"] == n) for n in CONTABIL_NIVEIS] != list(CONTABIL_NIVEIS.values()):
+    if len(itens.get("contabil", [])) != 21 or [sum(1 for x in itens["contabil"] if x["nivel"] == n) for n in CONTABIL_NIVEIS] != list(CONTABIL_NIVEIS.values()):
         erros.append("contagem_contabil")
     return erros
 
@@ -104,6 +104,7 @@ SEMELHANTE = {
     "preparacao-pericia": {"escritorio": ["preparacao-pericia"], "contabil": ["preparacao-pericia-trabalhador"]},
     "acompanhamento-caso": {"escritorio": ["acompanhamento-caso"]},
     **{x: {"escritorio": [x], "contabil": [x]} for x in ("isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso")},
+    "planejamento-empresario": {"escritorio": ["planejamento-empresario"], "contabil": ["planejamento-empresario"], "empresa": ["planejamento-empresario"]},
 }
 
 
@@ -126,7 +127,7 @@ GRUPOS = {
     "escritorio": [("Leitura e conferência", ["leitura-cnis", "leitura-cnis-ppp", "conferencia-carta", "conferencia-pagamento"]),
                    ("Análise e simulação", ["correcao-vinculos", "simulacao-aposentadoria", "analise-revisao"]),
                    ("Recurso e entrega", ["recurso-indeferimento", "peca-judicial-recurso", "acao-justica", "peticao-revisao", "requerimento-pagamento", "preparacao-pericia"]),
-                   ("Imposto e contribuição", ["isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso"]),
+                   ("Imposto e contribuição", ["isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso", "planejamento-empresario"]),
                    ("Sem custo", ["diagnostico-caso", "acompanhamento-caso"])],
     "contabil": [("Folha e contribuição", ["conferencia-evento-folha", "conferencia-retencao", "simulacao-desoneracao", "conferencia-compensacao"]),
                  ("Risco e passivo", ["auditoria-exposicao", "diagnostico-passivo", "mapa-envelhecimento"]),
@@ -134,7 +135,7 @@ GRUPOS = {
                  ("Tempo especial", ["mapa-tecnico-tempo-especial"]),
                  ("Serviços do trabalhador", ["requerimento-beneficio-trabalhador", "simulacao-aposentadoria-trabalhador", "revisao-beneficio-trabalhador",
                                               "recurso-indeferimento-trabalhador", "preparacao-pericia-trabalhador"]),
-                 ("Imposto e contribuição", ["isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso"])],
+                 ("Imposto e contribuição", ["isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso", "planejamento-empresario"])],
 }
 
 

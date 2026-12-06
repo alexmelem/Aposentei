@@ -15,7 +15,7 @@ import { GuiaDocs, GuiaUso } from "@/src/components/servico/GuiaUso";
 import { MotorServico } from "@/src/components/servico/MotorServico";
 
 const PECA_PROFISSIONAL = ["peca-judicial-recurso", "acao-justica", "peticao-revisao", "analise-revisao", "revisao-beneficio"];
-const COM_MOTOR = ["isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso"];
+const COM_MOTOR = ["isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso", "planejamento-empresario"];
 const COM_FERRAMENTA = ["simulacao-beneficio", "preparacao-pericia", "revisao-beneficio", "pagamento-nao-recebido", ...COM_MOTOR];  // resultado na própria página  // petição judicial: só advogado no espaço do escritório
 import { PrazoRecurso } from "@/src/components/prazos/PrazoRecurso";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -37,6 +37,7 @@ const RESULTA: Record<string, string[]> = {
   "isencao-ir-doenca-grave": ["Confere se a doença está na lista da lei e o que o laudo precisa ter", "Calcula o imposto a restituir desde a data do laudo, ano a ano (até 5 anos)", "Passo a passo do pedido no Meu INSS e da declaração retificadora", "Relatório em PDF"],
   "restituicao-teto": ["Soma os seus empregos mês a mês e compara com o teto do INSS", "Mostra quanto foi descontado a mais em cada mês", "Passo a passo do pedido de restituição na Receita", "Relatório em PDF"],
   "guia-contribuicao-atraso": ["Calcula cada mês em atraso com multa e juros (Selic)", "Código de pagamento e dados para preencher a guia", "Passo a passo para emitir e pagar no site da Receita", "Avisos sobre carência e prazo de 5 anos"],
+  "planejamento-empresario": ["Simulador com o seu objetivo, a média atual e o valor que deseja receber", "Data provável da aposentadoria e período de contribuição que falta", "Custo mensal e custo total até aposentar, comparando pró-labore, autônomo e MEI", "Quanto contribuir por mês para chegar ao valor desejado"],
   "acompanhamento-caso": ["Acompanhamento mensal do seu pedido no INSS", "Aviso quando houver exigência ou mudança", "Renovação automática a cada mês (ou ano)", "Cancela quando quiser"],
 };
 

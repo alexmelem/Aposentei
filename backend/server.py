@@ -13860,7 +13860,7 @@ async def _concluidos(user_id: str) -> dict:
                                  ("pagamento-nao-recebido", "pagamentos_consumidor", {"resultado": {"$ne": None}}, None), ("preparacao-pericia", "pericias", {}, "em"),
                                  ("recurso-negativa", "pecas", {"office_id": None, "slug": "recurso-negativa"}, "created_at"), ("relatorio-caso", "conferences", {"status": "pronto"}, "done_at"),
                                  ("diagnostico-caso", "triages", {}, "created_at"),
-                                 *((x, "motor_resultados", {"slug": x, "office_id": None}, "em") for x in ("isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso"))):
+                                 *((x, "motor_resultados", {"slug": x, "office_id": None}, "em") for x in ("isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso", "planejamento-empresario"))):
         d = await db[coll].find_one({"user_id": uid, **q}, {"_id": 0, **({campo: 1} if campo else {"resultado.em": 1})})
         if d:
             v = d.get(campo) if campo else (d.get("resultado") or {}).get("em")
@@ -15755,6 +15755,8 @@ def _motor_pdf(user: dict, m: dict) -> bytes:
     tinta, apoio, regua, destaque, ambar = (rlc.HexColor(x) for x in ("#1F1F1F", "#7C8583", "#E8E3D9", "#D0613A", "#F2A65A"))
     buf = BytesIO()
     lido = _aware(m["created_at"]).astimezone(TZ).strftime("%d/%m/%Y %H:%M")
+    if not m.get("saida"):
+        raise HTTPException(status_code=409, detail={"codigo": "MC-09", "texto": "Esta conferência ainda não tem resultado para o PDF."})
     rel = _mc.relatorio(m["saida"], ", ".join(x.upper() for x in m.get("docs") or []), "", lido)
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=48, rightMargin=48, topMargin=44, bottomMargin=60, title="Conferência regra por regra — Aposentei!")
     ss = getSampleStyleSheet()
@@ -17487,11 +17489,11 @@ import motores as _mot  # noqa: E402
 
 for _sl in _mot.MOTOR_DE:  # o crédito sai quando o resultado é gerado (mesma entrada não cobra duas vezes)
     FERRAMENTA_SLUG[f"motor:{_sl}"] = {k: _sl for k in ("escritorio", "contabil", "empresa") if any(i["slug"] == _sl for i in _cob.CATALOGO.get(k, []))}
-CORRELATOS.update({"isencao-ir-doenca-grave": ["revisao-beneficio", "restituicao-teto"], "restituicao-teto": ["guia-contribuicao-atraso", "simulacao-beneficio"],
+CORRELATOS.update({"planejamento-empresario": ["simulacao-beneficio", "guia-contribuicao-atraso"], "isencao-ir-doenca-grave": ["revisao-beneficio", "restituicao-teto"], "restituicao-teto": ["guia-contribuicao-atraso", "simulacao-beneficio"],
                    "guia-contribuicao-atraso": ["simulacao-beneficio", "relatorio-caso"]})
 
 
-class MotorIn(BaseModel):
+class MotorDadosIn(BaseModel):
     dados: dict
     case_id: Optional[str] = None
 
@@ -17520,8 +17522,77 @@ async def _selic_mensal() -> Optional[dict]:
     return {(y, m): v for y, m, v in (c or {}).get("valores", [])} if c else None
 
 
+_PORTARIAS_EM = [None]
+
+
+async def _portarias_sync(force: bool = False):
+    """Portarias cadastradas pela equipe valem na hora em todos os motores (recarrega a cada minuto e logo após salvar)."""
+    if not force and _PORTARIAS_EM[0] and _PORTARIAS_EM[0] > now_utc() - timedelta(minutes=1):
+        return
+    _mot.aplicar_portarias(await db.portarias.find({"status": "vigente"}, {"_id": 0}).sort("inicio", ASCENDING).to_list(200))
+    _PORTARIAS_EM[0] = now_utc()
+
+
+class PortariaIn(BaseModel):
+    inicio: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    norma: str = Field(min_length=8, max_length=200)
+    sm: float = Field(gt=0, lt=100000)
+    faixas: List[float] = Field(min_length=3, max_length=3)
+    teto: float = Field(gt=0, lt=1000000)
+
+    def model_post_init(self, _ctx):
+        if not self.sm <= self.faixas[0] < self.faixas[1] < self.faixas[2] < self.teto:
+            raise ValueError("faixas_fora_de_ordem")
+
+
+@api.get("/admin/portarias")
+async def admin_portarias(admin=Depends(require_admin)):
+    await _portarias_sync(True)
+    hist = await db.portarias.find({}, {"_id": 0}).sort("em", DESCENDING).to_list(100)
+    return {"tabelas": _mot.tabelas(), "historico": [_iso_all(h) for h in hist], "cadastradas": sorted({h["inicio"] for h in hist if h["status"] == "vigente"})}
+
+
+@api.post("/admin/portarias")
+async def admin_portaria_salvar(body: PortariaIn, admin=Depends(require_admin)):
+    """A equipe cadastra a portaria do ano: vale na hora nos motores e entra na base normativa (salário mínimo e teto) do simulador."""
+    doc = {**body.model_dump(), "status": "vigente", "por": admin.get("email") or admin["user_id"], "em": now_utc()}
+    await db.portarias.update_many({"inicio": body.inicio, "status": "vigente"}, {"$set": {"status": "substituida", "substituida_em": now_utc()}})
+    await db.portarias.insert_one(dict(doc))
+    meta = await db.app_settings.find_one_and_update({"key": "norm_meta"}, {"$inc": {"n": 1}}, upsert=True, return_document=ReturnDocument.AFTER)
+    v = f"base-{int(meta['n']) + 1}"
+    for serie, val in (("salario_minimo", body.sm), ("teto_contribuicao", body.teto)):
+        await db.norm_items.update_many({"serie": serie, "inicio": body.inicio, "status": "vigente"}, {"$set": {"status": "retirado", "retirado_motivo": "portaria nova", "retirado_em": now_utc()}})
+        await db.norm_items.insert_one({"serie": serie, "inicio": body.inicio, "fim": None, "valor": f"{val:.2f}", "norma": body.norma, "versao": v, "status": "vigente",
+                                        "item_id": f"ni_{uuid.uuid4().hex[:10]}", "criado_por": admin["user_id"], "aprovado_por": admin["user_id"], "aprovado_em": now_utc(), "at": now_utc()})
+    await db.audit_log.insert_one({"action": "portaria_salva", "inicio": body.inicio, "norma": body.norma, "by": admin["user_id"], "created_at": now_utc()})
+    await _portarias_sync(True)
+    return {"ok": True, "versao": v, "tabelas": _mot.tabelas()}
+
+
+@api.post("/admin/portarias/{inicio}/retirar")
+async def admin_portaria_retirar(inicio: str, admin=Depends(require_admin)):
+    """Retira a portaria cadastrada (lançamento errado): deixa de valer na hora e volta a tabela anterior."""
+    r = await db.portarias.update_many({"inicio": inicio, "status": "vigente"}, {"$set": {"status": "retirada", "retirada_em": now_utc(), "retirada_por": admin["user_id"]}})
+    if not r.modified_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    await db.norm_items.update_many({"serie": {"$in": ["salario_minimo", "teto_contribuicao"]}, "inicio": inicio, "status": "vigente", "criado_por": {"$exists": True}},
+                                    {"$set": {"status": "retirado", "retirado_motivo": "portaria retirada", "retirado_em": now_utc()}})
+    await db.audit_log.insert_one({"action": "portaria_retirada", "inicio": inicio, "by": admin["user_id"], "created_at": now_utc()})
+    await _portarias_sync(True)
+    return {"ok": True, "tabelas": _mot.tabelas()}
+
+
+@api.get("/motores/base-normativa")
+async def motores_base_normativa(user=Depends(get_user)):
+    await _portarias_sync()
+    nomes = {i["slug"]: i["nome"] for p in ("consumidor", "escritorio", "contabil", "empresa") for i in _cob.CATALOGO.get(p, [])}
+    return {"servicos": [{"slug": sl, "nome": nomes.get(sl, sl), "base_legal": _mot.BASE_LEGAL.get(m, []), "usa_tabela": m in _mot.USA_TABELA} for sl, m in _mot.MOTOR_DE.items()],
+            "tabelas": _mot.tabelas()}
+
+
 async def _motor_exec(slug: str, dados: dict) -> dict:
     m = _motor_de(slug)
+    await _portarias_sync()
     if len(json.dumps(dados, default=str)) > 60000 or len(dados.get("linhas") or []) > 600:
         raise HTTPException(status_code=413, detail={"codigo": "MO-03", "texto": "Dados demais de uma vez: divida em partes de até 600 linhas."})
     selic = await _selic_mensal() if m == "guia_atraso" else None
@@ -17585,7 +17656,7 @@ async def motor_esquema(slug: str, user=Depends(get_user)):
 
 
 @api.post("/motores/{slug}")
-async def motor_consumidor(slug: str, body: MotorIn, user=Depends(get_user)):
+async def motor_consumidor(slug: str, body: MotorDadosIn, user=Depends(get_user)):
     """Serviço do consumidor: só depois do pagamento; guarda o resultado para rever e baixar."""
     await _pago(user, slug)
     r = await _motor_exec(slug, body.dados)
@@ -17633,7 +17704,7 @@ async def motor_auto_consumidor(slug: str, user=Depends(get_user)):
 
 
 @api.post("/office/motores/{slug}")
-async def motor_escritorio(slug: str, body: MotorIn, ctx=Depends(office_ctx)):
+async def motor_escritorio(slug: str, body: MotorDadosIn, ctx=Depends(office_ctx)):
     _no_apoio(ctx)
     await _exigir_servico(ctx, slug)
     if body.case_id:
@@ -17651,7 +17722,7 @@ async def motor_ler_escritorio(slug: str, req: Request, ctx=Depends(office_ctx))
     return await _motor_ler(slug, await _arquivos_do_form(req), {"office_id": ctx["office_id"]})
 
 
-def _motor_pdf(d: dict) -> Response:
+def _motor_res_pdf(d: dict) -> Response:
     r = d["resultado"]
     paras = [f"{x['rotulo']}: {x['valor']}" for x in r["resumo"]] + ["Achados:"] + [f"• {a['texto']}" for a in r["achados"]]
     if r.get("tabela") and r["tabela"].get("linhas"):
@@ -17661,28 +17732,62 @@ def _motor_pdf(d: dict) -> Response:
         paras += ["Documentos:"] + [f"• {x['nome']}: {', '.join(x['deve_conter'])}" for x in r["documentos"]]
     if r.get("precedentes"):
         paras += ["Entendimentos aplicáveis:"] + [f"• {x}" for x in r["precedentes"]]
+    for b in r.get("blocos") or []:
+        paras += [b["titulo"] + ":"] + [f"• {x['rotulo']}: {x['valor']}" for x in b["itens"]]
     if r.get("texto"):
         paras += ["Texto do requerimento:"] + r["texto"].split("\n")
+    if r.get("base_legal"):
+        paras += ["Base normativa:"] + [f"• {x}" for x in r["base_legal"]]
     paras += [r.get("aviso") or "", f"Gerado em {_aware(d['em']).astimezone(TZ).strftime('%d/%m/%Y %H:%M')} pelo Aposentei!."]
     pdf = _render_pdf(r["titulo"], [p for p in paras if p])
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{d["slug"]}.pdf"'})
 
 
-@api.get("/motores/resultado/{rid}/pdf")
-async def motor_pdf(rid: str, user=Depends(get_user)):
+import gps_pdf as _gps  # noqa: E402
+
+
+def _gps_resp(d: dict) -> Response:
+    r = d["resultado"]
+    if not r.get("guias"):
+        raise HTTPException(status_code=404, detail={"codigo": "MO-08", "texto": "Este resultado não tem guia para imprimir."})
+    aviso = ("Guia preenchida pelo Aposentei! no modelo oficial. Pague até a data do campo 2 (multa e juros calculados para essa data). "
+             "Se o banco pedir código de barras, gere a mesma guia no SAL da Receita (sal.rfb.gov.br) com estes dados.")
+    pdf = _gps.gerar(r["guias"], (r.get("gps") or {}).get("nome") or "", (r.get("gps") or {}).get("contato") or "", aviso)
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="gps.pdf"'})
+
+
+@api.get("/motores/resultado/{rid}/gps")
+async def motor_gps(rid: str, user=Depends(get_user)):
     d = await db.motor_resultados.find_one({"rid": rid, "user_id": user["user_id"], "office_id": None}, {"_id": 0})
     if not d:
         raise HTTPException(status_code=404, detail="not_found")
-    return _motor_pdf(d)
+    return _gps_resp(d)
 
 
-@api.get("/office/motores/resultado/{rid}/pdf")
-async def motor_pdf_escritorio(rid: str, ctx=Depends(office_ctx)):
+@api.get("/office/motores/resultado/{rid}/gps")
+async def motor_gps_escritorio(rid: str, ctx=Depends(office_ctx)):
     _no_apoio(ctx)
     d = await db.motor_resultados.find_one({"rid": rid, "office_id": ctx["office_id"]}, {"_id": 0})
     if not d:
         raise HTTPException(status_code=404, detail="not_found")
-    return _motor_pdf(d)
+    return _gps_resp(d)
+
+
+@api.get("/motores/resultado/{rid}/pdf")
+async def motor_res_pdf(rid: str, user=Depends(get_user)):
+    d = await db.motor_resultados.find_one({"rid": rid, "user_id": user["user_id"], "office_id": None}, {"_id": 0})
+    if not d:
+        raise HTTPException(status_code=404, detail="not_found")
+    return _motor_res_pdf(d)
+
+
+@api.get("/office/motores/resultado/{rid}/pdf")
+async def motor_res_pdf_escritorio(rid: str, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    d = await db.motor_resultados.find_one({"rid": rid, "office_id": ctx["office_id"]}, {"_id": 0})
+    if not d:
+        raise HTTPException(status_code=404, detail="not_found")
+    return _motor_res_pdf(d)
 
 
 

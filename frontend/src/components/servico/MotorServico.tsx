@@ -73,7 +73,7 @@ export function MotorServico({ slug, base, caseId, testID = "motor" }: Props) {
     } catch (e: any) { setErr(msgErro(e, "Não conseguimos ler o documento. Preencha à mão.")); } finally { setBusy(""); }
   };
 
-  const pdf = async () => res?.rid && Linking.openURL(`${API_URL}/api${base}/resultado/${res.rid}/pdf?token=${encodeURIComponent((await getToken()) || "")}`);
+  const pdf = async (tipo: "pdf" | "gps" = "pdf") => res?.rid && Linking.openURL(`${API_URL}/api${base}/resultado/${res.rid}/${tipo}?token=${encodeURIComponent((await getToken()) || "")}`);
 
   const campo = (c: Campo, v: string, set: (x: string) => void, key: string, celula = false) => (
     <View key={key} style={[s.campo, celula && s.celula]}>
@@ -144,7 +144,7 @@ export function MotorServico({ slug, base, caseId, testID = "motor" }: Props) {
   );
 }
 
-function Resultado({ r, pdf, testID }: { r: any; pdf: () => void; testID: string }) {
+function Resultado({ r, pdf, testID }: { r: any; pdf: (tipo?: "pdf" | "gps") => void; testID: string }) {
   return (
     <View style={s.root} testID={testID}>
       <Text style={s.h2}>{r.titulo}</Text>
@@ -163,14 +163,31 @@ function Resultado({ r, pdf, testID }: { r: any; pdf: () => void; testID: string
         </View>
       ) : null}
       {r.precedentes?.length ? <View style={s.card}><Text style={s.t}>Entendimentos aplicáveis</Text>{r.precedentes.map((p: string) => <Text key={p} style={s.small}>• {p}</Text>)}</View> : null}
+      {r.guias?.length ? (
+        <View style={s.card} testID={`${testID}-guias`}>
+          <Text style={s.t}>Guias prontas para imprimir ({r.guias.length})</Text>
+          <Text style={s.small}>Modelo oficial da GPS com os campos 1 a 11 preenchidos, uma guia por mês. Multa e juros valem até a data de pagamento informada.</Text>
+          <Pressable testID={`${testID}-gps`} onPress={() => pdf("gps")} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Imprimir as guias (GPS)</Text></Pressable>
+          <Text style={s.small}>Se o banco pedir código de barras, gere a mesma guia no SAL da Receita com estes dados (passo a passo abaixo).</Text>
+        </View>
+      ) : null}
+      {(r.blocos || []).map((b: any, i: number) => (
+        <View key={i} style={s.card} testID={`${testID}-bloco-${i}`}>
+          <Text style={s.t}>{b.titulo}</Text>
+          {b.itens.map((x: any, j: number) => (
+            <View key={j} style={s.tl}><Text style={[s.small, { fontWeight: "700", color: colors.onSurface }]}>{x.rotulo}</Text><Text selectable style={s.lead}>{x.valor}</Text></View>
+          ))}
+        </View>
+      ))}
       {r.texto ? <View style={s.card} testID={`${testID}-texto`}><Text style={s.t}>Texto pronto</Text><Text selectable style={s.lead}>{r.texto}</Text></View> : null}
       <Text style={s.h2}>Passo a passo</Text>
       {r.roteiro.map((p: any, i: number) => (
         <View key={i} style={s.passo} testID={`${testID}-passo-${i}`}><View style={s.num}><Text style={s.numT}>{i + 1}</Text></View>
           <View style={{ flex: 1 }}><Text style={s.t}>{p.onde}</Text><Text style={s.lead}>{p.texto}</Text></View></View>
       ))}
+      {r.base_legal?.length ? <View style={s.card} testID={`${testID}-base-legal`}><Text style={s.t}>Base normativa</Text>{r.base_legal.map((x: string) => <Text key={x} style={s.small}>• {x}</Text>)}</View> : null}
       {r.aviso ? <Text style={s.small}>{r.aviso}</Text> : null}
-      {r.rid ? <Pressable testID={`${testID}-pdf`} onPress={pdf} style={s.btn2} accessibilityRole="button"><MaterialCommunityIcons name="file-pdf-box" size={22} color={colors.brandPrimary} /><Text style={s.btn2T}>Baixar em PDF</Text></Pressable> : null}
+      {r.rid ? <Pressable testID={`${testID}-pdf`} onPress={() => pdf()} style={s.btn2} accessibilityRole="button"><MaterialCommunityIcons name="file-pdf-box" size={22} color={colors.brandPrimary} /><Text style={s.btn2T}>Baixar em PDF</Text></Pressable> : null}
     </View>
   );
 }

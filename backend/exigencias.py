@@ -56,6 +56,7 @@ MAPA = {
     "isencao-ir-doenca-grave": [("laudo", _O), ("informe_rendimentos", _O), ("declaracao_ir", _F)],
     "restituicao-teto": [("contracheques", _O), ("guias", _F), ("cnis", _F)],
     "guia-contribuicao-atraso": [("cnis", _F), ("guias", _F)],
+    "planejamento-empresario": [("cnis", _O)],
     "requerimento-beneficio-trabalhador": [("cnis", _O), ("ctps", _F)],
     "revisao-beneficio-trabalhador": [("carta_inss", _O), ("cnis", _O)],
     "recurso-indeferimento-trabalhador": [("carta_inss", _O), ("cnis", _O)],

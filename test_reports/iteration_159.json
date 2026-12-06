@@ -1,0 +1,61 @@
+{
+  "summary": "Iter159: full regression of the motors plus new features. Backend: 148/148 PASS after 2 outdated tests in test_iter158 were fixed. The suites were iter156+157+158 (65), iter146+150 for the older tools (31: /simulacao/consumidor, /office/simulacao, /office/vinculos/comparar, /pericia/consumidor, /office/ppp/conferir), and the new test_iter159 (43). The 43 new tests cover: all 16 slugs (schema, result, base_legal, PDF) on the right profile; consumer R$397; 2 credits per run in contábil, escritório and empresa; the planejamento table (12 rows, MEI R$81,05, autônomo 20%, pró-labore 11% in Simples or 31% outside); 'acima do teto'; MO-01; GET /motores/base-normativa; and portarias (admin list, 403, 422, takes effect at once: retenção for 01/2027 went from R$988,09 to R$1.054,50). The old PDF GET /conferencia/motor/{id}/pdf now returns 200 with a real conferência. Frontend at 390px: planejamento form and result work, the 'Base normativa' card shows, the portaria panel loads, its button is disabled when fields are empty, and the out-of-order message appears. No real portaria was saved, no horizontal overflow, no deprecated Expo packages detected. Issues found: (1) a portaria withdrawn in the DB stays in effect in memory until the backend restarts; (2) the portaria panel mis-parses decimals typed with a dot; (3) the planejamento result is wrong for MEI and for people who can already retire.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "motores.aplicar_portarias / _portarias_sync (server.py:17526)", "issue": "aplicar_portarias only adds or replaces tables in the in-memory TAB_EMP, SM and NORMA_TAB. A portaria marked 'substituida' in db.portarias (or replaced) stays in effect in memory until the backend restarts. There is also no endpoint to withdraw one. Reproduced: after the test portaria for 2027-01 was marked substituida, GET /admin/portarias still listed 2027-01 with teto 9000. I restarted the backend to restore the tables (only 2019–2026 now). Likewise, replacing the built-in 2026-01 table and then withdrawing the replacement loses the original 2026 table until restart. Fix: rebuild TAB_EMP, SM and NORMA_TAB from an immutable base copy on every sync, then apply the vigente portarias.", "priority": "HIGH"},
+      {"endpoint": "POST /api/motores/planejamento-empresario (motores.planejamento)", "issue": "With forma=mei the summary shows 'Benefício estimado' and 'Base mensal para a meta' as if the person paid on any base (e.g. R$ 3.000,00 for a R$ 81,05 monthly MEI cost). MEI only gives 1 salário mínimo. ben_meta, base_meta and alcanca ignore the forma. Reproduce: sexo f, nasc 10/05/1990, tempo 0, média 1621, desejado 3000, forma mei.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/motores/planejamento-empresario", "issue": "Person who can already retire (M=0, e.g. man born 1955 with 40 years): the summary says 'Base mensal para a meta: acima do teto' and 'a meta de R$ 2.000,00 não é alcançável' while 'Benefício estimado' shows R$ 3.000,00, so the result contradicts itself. Cause: nec=None when M==0, so alcanca=False."},
+      {"endpoint": "planejamento tabela", "issue": "'Retorno do custo' uses a dot as decimal separator ('1.7 anos'), but the app is pt-BR and should show '1,7 anos'."},
+      {"endpoint": "GET /api/conferencia/motor/{id}/pdf (_motor_pdf, server.py:15758)", "issue": "Returns 200 with real data. A row without 'saida' (legacy or bad data) raises KeyError and returns 500. Use m.get('saida') or {} to be safe."},
+      {"endpoint": "POST /api/admin/portarias", "issue": "Each save bumps app_settings.norm_meta.n (base version) and inserts norm_items. The test run bumped the counter twice; that cannot be undone (no harm to the values)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PortariaPanel num()", "issue": "num() strips every '.', so a value typed with a dot decimal ('8475.55', which en-US or decimal-pad keyboards produce) becomes 847555. That still passes the backend validation (< 1.000.000, order OK), so a wrong teto would be saved and applied at once. Accept '.' as a decimal when there is no comma, or show a parsed preview before saving. Reference: /app/frontend/src/components/admin/PortariaPanel.tsx:8", "testID": "portaria-teto", "priority": "HIGH"},
+      {"component": "PortariaPanel histórico", "issue": "'Última alteração: 2027-01 por …' shows historico[0] even when that portaria is 'substituida', with no status shown. Reference: PortariaPanel.tsx:58", "testID": "portaria-panel", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/admin/normas portaria form (390px)", "issues": ["Labels that wrap ('Fim da 1ª faixa (7,5%)', 'Fim da 3ª faixa (12%)') push their input lower than the one beside it, so the two-column inputs are misaligned."]},
+      {"screen": "/servico/planejamento-empresario result", "issues": ["The scenario table renders as 12 stacked cards (~2100px tall) at 390px. Consider grouping by scenario or collapsing it."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter159_planejamento_portaria_base_legal.py",
+    "/app/backend/tests/test_iter158_tabela2026_gps_retificadora.py",
+    "/app/backend/tests/test_iter156_motores_servicos.py",
+    "/app/backend/tests/test_iter157_motores_auto.py",
+    "/app/backend/tests/test_iter146_cobranca_simulador_vinculos_pericia.py",
+    "/app/backend/tests/test_iter150_ofertas_ppp_media_vinculos.py",
+    "/app/test_reports/pytest/iter159_novo.xml",
+    "/app/test_reports/pytest/iter159_regress.xml",
+    "/app/test_reports/pytest/iter159_antigos.xml"
+  ],
+  "action_items": [
+    "HIGH: _portarias_sync/aplicar_portarias should rebuild the tables from an immutable base copy plus the vigente portarias, so that withdrawing or replacing a portaria takes effect without a restart. Optionally add POST /admin/portarias/{id}/retirar.",
+    "HIGH: planejamento with forma=mei: benefit = 1 SM; base for the meta = 'not reachable as MEI' (suggest pró-labore or complementing with code 1910). Keep resumo and achados consistent.",
+    "HIGH: PortariaPanel num(): parse '8475.55' and '8.475,55' correctly (treat '.' as the decimal when there is no comma).",
+    "MEDIUM: planejamento with M=0 (already eligible): treat the meta as reached when beneficio(base_atual) >= desejado; do not show 'acima do teto'.",
+    "LOW: 'Retorno do custo' with a comma decimal; _motor_pdf use m.get('saida') or {}; portaria history should show the status."
+  ],
+  "critical_code_review_comments": [
+    "motores.py has 974 lines (>700) and server.py over 18k: split planejamento and portarias into their own modules.",
+    "aplicar_portarias mutates module globals (TAB_EMP/SM/NORMA_TAB) and never removes entries; with more than one worker, each process syncs on its own (about every 1 min), so they can disagree briefly.",
+    "PortariaIn.model_post_init raising ValueError correctly becomes a 422 (verified).",
+    "admin_portaria_salvar retires norm_items with the same 'inicio' before inserting; fine. sm<=f1 validation OK."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter158_tabela2026_gps_retificadora.py (13º assertion updated to the new rule: R$ 55.000,00; the conferência PDF test now creates a real run via POST /admin/motor/rodar/{uid} instead of inserting a fake doc without 'saida')",
+    "/app/backend/tests/test_iter159_planejamento_portaria_base_legal.py (new)"
+  ],
+  "success_rate": {"backend": "100% (148/148 after the test fixes); 3 business-logic bugs found by manual and code checks", "frontend": "100% of the requested flows (planejamento calc + base-legal card, portaria panel disabled state + out-of-order message)"},
+  "seed_data_creation": "Only TEST_ users and offices (deleted by id) and 2 TEST_ portarias for 2027-01 (marked 'substituida', their norm_items 'retirado', nothing deleted). The backend was restarted to clear the in-memory test table; vigente portarias = 0. The admin pedido and result for the UI run were deleted by id.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run pytest with MONGO_URL/DB_NAME exported from backend/.env and EXPO_PUBLIC_BACKEND_URL, using -n 0. After any test that POSTs /admin/portarias, mark it substituida AND restart the backend (in-memory bug) until it is fixed. UI: /admin-login → profile-self (Equipe) for /admin/normas; profile-user + POST /api/servicos/{slug}/pedido (admin isento) for /servico/{slug}. Planejamento testIDs: servico-motor-{campo}, servico-motor-{campo}-{opcao}, servico-motor-calcular, servico-motor-res, servico-motor-res-base-legal, servico-motor-res-tabela.",
+  "rca_of_issue": "Portaria not reverting: aplicar_portarias(lista) does TAB_EMP[:] = [t for t in TAB_EMP if t[0] != ini] + [new] for each vigente portaria and never rebuilds from the original tables, so entries from portarias that are no longer vigente persist in memory. MEI planejamento: beneficio(base_meta) and nec are computed with the general formula whatever the forma; only the table rows special-case 'mei'."
+}
