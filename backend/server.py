@@ -13859,7 +13859,8 @@ async def _concluidos(user_id: str) -> dict:
     for slug, coll, q, campo in (("simulacao-beneficio", "simulacoes", {"resultado": {"$ne": None}}, "em"), ("revisao-beneficio", "revisoes_consumidor", {"status": "pronto"}, None),
                                  ("pagamento-nao-recebido", "pagamentos_consumidor", {"resultado": {"$ne": None}}, None), ("preparacao-pericia", "pericias", {}, "em"),
                                  ("recurso-negativa", "pecas", {"office_id": None, "slug": "recurso-negativa"}, "created_at"), ("relatorio-caso", "conferences", {"status": "pronto"}, "done_at"),
-                                 ("diagnostico-caso", "triages", {}, "created_at")):
+                                 ("diagnostico-caso", "triages", {}, "created_at"),
+                                 *((x, "motor_resultados", {"slug": x, "office_id": None}, "em") for x in ("isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso"))):
         d = await db[coll].find_one({"user_id": uid, **q}, {"_id": 0, **({campo: 1} if campo else {"resultado.em": 1})})
         if d:
             v = d.get(campo) if campo else (d.get("resultado") or {}).get("em")
@@ -15574,7 +15575,7 @@ async def espaco_servico_pagina(slug: str, ctx=Depends(office_ctx)):
     saldo = await _cob.saldo(db, ctx["office_id"])
     return {"slug": slug, "nome": nome, "trava": trava, "creditos": await _espaco_custo(ctx, slug), "saldo": saldo["total"], "isento": bool(ctx.get("isento")),
             "consumido": _iso_all({k: v for k, v in ult.items() if k in ("key", "creditos", "at")}) if ult else None,
-            "exigencias": _exg.exigencias(slug), "papel": ctx["role"]}
+            "exigencias": _exg.exigencias(slug), "papel": ctx["role"], "motor": slug in _mot.MOTOR_DE}
 
 
 class EspacoUsarIn(BaseModel):
@@ -17479,6 +17480,210 @@ async def _texts_cleanup_once():
         return
     await db.app_settings.update_one({"key": "config"}, {"$set": {"help_message": DEFAULT_CONFIG["help_message"], "govbr_steps": DEFAULT_CONFIG.get("govbr_steps")}})
     await db.lawyers.delete_many({"lawyer_id": {"$in": ["lw_ana_silva", "lw_carlos_mendes", "lw_mariana_costa", "lw_roberto_alves"]}})
+
+
+# ---------------------------------------------------------------- Motores dos serviços (contador, empresa, conferências do advogado, imposto e contribuição)
+import motores as _mot  # noqa: E402
+
+for _sl in _mot.MOTOR_DE:  # o crédito sai quando o resultado é gerado (mesma entrada não cobra duas vezes)
+    FERRAMENTA_SLUG[f"motor:{_sl}"] = {k: _sl for k in ("escritorio", "contabil", "empresa") if any(i["slug"] == _sl for i in _cob.CATALOGO.get(k, []))}
+CORRELATOS.update({"isencao-ir-doenca-grave": ["revisao-beneficio", "restituicao-teto"], "restituicao-teto": ["guia-contribuicao-atraso", "simulacao-beneficio"],
+                   "guia-contribuicao-atraso": ["simulacao-beneficio", "relatorio-caso"]})
+
+
+class MotorIn(BaseModel):
+    dados: dict
+    case_id: Optional[str] = None
+
+
+def _motor_de(slug: str) -> str:
+    m = _mot.MOTOR_DE.get(slug)
+    if not m:
+        raise HTTPException(status_code=404, detail="servico_sem_motor")
+    return m
+
+
+async def _selic_mensal() -> Optional[dict]:
+    """Selic acumulada no mês (% a.m., série 4390 do Banco Central), guardada por um dia; sem conexão, os juros ficam 'a calcular'."""
+    c = await db.indices.find_one({"serie": "selic_mensal"}, {"_id": 0})
+    if not c or _aware(c["em"]) < now_utc() - timedelta(days=1):
+        try:
+            async with httpx.AsyncClient(timeout=10) as cli:
+                r = await cli.get("https://api.bcb.gov.br/dados/serie/bcdata.sgs.4390/dados", params={"formato": "json", "dataInicial": "01/01/2019"})
+                r.raise_for_status()
+                vals = [[int(x["data"][6:10]), int(x["data"][3:5]), float(x["valor"])] for x in r.json()]
+            if vals:
+                c = {"serie": "selic_mensal", "valores": vals, "em": now_utc()}
+                await db.indices.update_one({"serie": "selic_mensal"}, {"$set": c}, upsert=True)
+        except Exception as e:
+            logger.warning("selic indisponivel: %s", e)
+    return {(y, m): v for y, m, v in (c or {}).get("valores", [])} if c else None
+
+
+async def _motor_exec(slug: str, dados: dict) -> dict:
+    m = _motor_de(slug)
+    if len(json.dumps(dados, default=str)) > 60000 or len(dados.get("linhas") or []) > 600:
+        raise HTTPException(status_code=413, detail={"codigo": "MO-03", "texto": "Dados demais de uma vez: divida em partes de até 600 linhas."})
+    selic = await _selic_mensal() if m == "guia_atraso" else None
+    try:
+        return _mot.rodar(m, dados, datetime.now(TZ).date(), selic)
+    except _mot.Entrada as e:
+        raise HTTPException(status_code=422, detail={"codigo": "MO-01", "texto": str(e)})
+    except (KeyError, ValueError, TypeError, ZeroDivisionError, AttributeError):
+        raise HTTPException(status_code=422, detail={"codigo": "MO-02", "texto": "Confira os dados informados: algum campo está em formato inválido."})
+
+
+async def _motor_guardar(slug: str, dados: dict, r: dict, user_id: str, office_id: Optional[str] = None, case_id: Optional[str] = None) -> str:
+    rid = f"mr_{uuid.uuid4().hex[:14]}"
+    await db.motor_resultados.insert_one({"rid": rid, "slug": slug, "user_id": user_id, "office_id": office_id, "case_id": case_id, "dados": dados, "resultado": r, "em": now_utc()})
+    return rid
+
+
+async def _motor_ler(slug: str, arquivos: list, cota: dict) -> dict:
+    """Autopreenchimento: lê de uma vez até 6 documentos (fotos ou PDFs), preenche o formulário e confere o que cada documento traz."""
+    m = _motor_de(slug)
+    if not arquivos:
+        raise HTTPException(status_code=422, detail={"codigo": "MO-07", "texto": "Envie ao menos um documento."})
+    if len(arquivos) > 6 or sum(len(b) for b, _ in arquivos) > 25 * 1024 * 1024 or any(not b or len(b) > 15 * 1024 * 1024 for b, _ in arquivos):
+        raise HTTPException(status_code=413, detail={"codigo": "MO-04", "texto": "Envie até 6 arquivos, cada um com até 15 MB e no máximo 25 MB somados."})
+    fs = []
+    for b, ct in arquivos:
+        ct = (ct or "").lower()
+        if ct not in ("image/jpeg", "image/jpg", "image/png", "image/webp", "application/pdf"):
+            ct = "application/pdf" if b[:4] == b"%PDF" else "image/jpeg"
+        fs.append((b, ct))
+    await _motor_limite_leitura(cota)
+    try:
+        out = _json_de(await _analyze_image_ai(fs[0][0], fs[0][1], _mot.prompt_leitura(m, len(fs)), fs[1:]))
+    except Exception as e:
+        logger.warning("motor leitura falhou: %s", e)
+        raise HTTPException(status_code=502, detail={"codigo": "MO-05", "texto": "Não conseguimos ler o documento agora. Tente de novo ou preencha à mão."})
+    dados = out.get("dados") if isinstance(out.get("dados"), dict) else {}
+    dados = {k: v for k, v in dados.items() if k == "linhas" or isinstance(v, (str, int, float))}
+    if not isinstance(dados.get("linhas"), list):
+        dados.pop("linhas", None)
+    else:
+        dados["linhas"] = [x for x in dados["linhas"] if isinstance(x, dict) and any(str(v or "").strip() for v in x.values())][:600]
+    return {"tipo_documento": str(out.get("tipo_documento") or "")[:200], "dados": dados,
+            "conferencia": [x for x in (out.get("conferencia") or []) if isinstance(x, dict)][:30]}
+
+
+async def _arquivos_do_form(req: Request) -> list:
+    form = await req.form()
+    return [(await v.read(), v.content_type) for _, v in form.multi_items() if hasattr(v, "read")]
+
+
+async def _motor_limite_leitura(q: dict):
+    if await db.motor_leituras.count_documents({**q, "em": {"$gt": now_utc() - timedelta(hours=24)}}) >= 40:
+        raise HTTPException(status_code=429, detail={"codigo": "MO-06", "texto": "Limite de leituras do dia atingido. Preencha à mão ou tente amanhã."})
+    await db.motor_leituras.insert_one({**q, "em": now_utc()})
+
+
+@api.get("/motores/{slug}/esquema")
+async def motor_esquema(slug: str, user=Depends(get_user)):
+    return {"slug": slug, **_mot.esquema(_motor_de(slug))}
+
+
+@api.post("/motores/{slug}")
+async def motor_consumidor(slug: str, body: MotorIn, user=Depends(get_user)):
+    """Serviço do consumidor: só depois do pagamento; guarda o resultado para rever e baixar."""
+    await _pago(user, slug)
+    r = await _motor_exec(slug, body.dados)
+    r["rid"] = await _motor_guardar(slug, body.dados, r, user["user_id"])
+    return r
+
+
+@api.get("/motores/{slug}/ultimo")
+async def motor_ultimo(slug: str, user=Depends(get_user)):
+    d = await db.motor_resultados.find_one({"user_id": user["user_id"], "slug": slug, "office_id": None}, {"_id": 0}, sort=[("em", DESCENDING)])
+    return _iso_all(d) if d else {}
+
+
+@api.post("/motores/{slug}/ler")
+async def motor_ler_consumidor(slug: str, req: Request, user=Depends(get_user)):
+    await _pago(user, slug)
+    return await _motor_ler(slug, await _arquivos_do_form(req), {"user_id": user["user_id"]})
+
+
+@api.post("/motores/{slug}/auto")
+async def motor_auto_consumidor(slug: str, user=Depends(get_user)):
+    """Autopreenchimento com os documentos que o cliente já enviou em Meus documentos (o mais recente de cada tipo pedido)."""
+    await _pago(user, slug)
+    kinds = [d["kind"] for d in _mot.esquema(_motor_de(slug))["documentos"]]
+    docs, vistos = [], set()
+    async for d in db.documents.find({"user_id": user["user_id"], "kind": {"$in": kinds}, "deleted_at": None, "problema": {"$ne": "ilegivel"}},
+                                     {"_id": 0, "doc_id": 1, "kind": 1, "filename": 1, "storage_path": 1, "content_type": 1}).sort("created_at", DESCENDING).limit(30):
+        if d["kind"] not in vistos and d.get("storage_path"):
+            vistos.add(d["kind"])
+            docs.append(d)
+    if not docs:
+        return {"usados": [], "dados": {}, "conferencia": [], "faltam": kinds}
+    ids = sorted(d["doc_id"] for d in docs[:6])
+    prev = await db.motor_autos.find_one({"user_id": user["user_id"], "slug": slug, "docs": ids}, {"_id": 0, "r": 1})
+    if prev:  # mesmos documentos: reaproveita a leitura (sem novo custo de IA)
+        return prev["r"]
+    arqs = []
+    for d in docs[:6]:
+        b, ct = await run_in_threadpool(_get_object_sync, d["storage_path"])
+        arqs.append((b, d.get("content_type") or ct))
+    r = await _motor_ler(slug, arqs, {"user_id": user["user_id"]})
+    r = {**r, "usados": [d.get("filename") or d["kind"] for d in docs[:6]], "faltam": [k for k in kinds if k not in vistos]}
+    await db.motor_autos.update_one({"user_id": user["user_id"], "slug": slug}, {"$set": {"docs": ids, "r": r, "em": now_utc()}}, upsert=True)
+    return r
+
+
+@api.post("/office/motores/{slug}")
+async def motor_escritorio(slug: str, body: MotorIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    await _exigir_servico(ctx, slug)
+    if body.case_id:
+        await _case_of(body.case_id, ctx)
+    r = await _motor_exec(slug, body.dados)
+    r["consumo"] = await _cobrar_ferramenta(ctx, f"motor:{slug}", f"{ctx['office_id']}:{body.case_id}:{json.dumps(body.dados, sort_keys=True, default=str)}")
+    r["rid"] = await _motor_guardar(slug, body.dados, r, ctx["user_id"], ctx["office_id"], body.case_id)
+    return r
+
+
+@api.post("/office/motores/{slug}/ler")
+async def motor_ler_escritorio(slug: str, req: Request, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    await _exigir_servico(ctx, slug)
+    return await _motor_ler(slug, await _arquivos_do_form(req), {"office_id": ctx["office_id"]})
+
+
+def _motor_pdf(d: dict) -> Response:
+    r = d["resultado"]
+    paras = [f"{x['rotulo']}: {x['valor']}" for x in r["resumo"]] + ["Achados:"] + [f"• {a['texto']}" for a in r["achados"]]
+    if r.get("tabela") and r["tabela"].get("linhas"):
+        paras += ["Detalhe (" + " | ".join(r["tabela"]["colunas"]) + "):"] + [" | ".join(str(c) for c in ln) for ln in r["tabela"]["linhas"][:300]]
+    paras += ["Passo a passo:"] + [f"{i}. {p['onde']}: {p['texto']}" for i, p in enumerate(r["roteiro"], 1)]
+    if r.get("documentos"):
+        paras += ["Documentos:"] + [f"• {x['nome']}: {', '.join(x['deve_conter'])}" for x in r["documentos"]]
+    if r.get("precedentes"):
+        paras += ["Entendimentos aplicáveis:"] + [f"• {x}" for x in r["precedentes"]]
+    if r.get("texto"):
+        paras += ["Texto do requerimento:"] + r["texto"].split("\n")
+    paras += [r.get("aviso") or "", f"Gerado em {_aware(d['em']).astimezone(TZ).strftime('%d/%m/%Y %H:%M')} pelo Aposentei!."]
+    pdf = _render_pdf(r["titulo"], [p for p in paras if p])
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{d["slug"]}.pdf"'})
+
+
+@api.get("/motores/resultado/{rid}/pdf")
+async def motor_pdf(rid: str, user=Depends(get_user)):
+    d = await db.motor_resultados.find_one({"rid": rid, "user_id": user["user_id"], "office_id": None}, {"_id": 0})
+    if not d:
+        raise HTTPException(status_code=404, detail="not_found")
+    return _motor_pdf(d)
+
+
+@api.get("/office/motores/resultado/{rid}/pdf")
+async def motor_pdf_escritorio(rid: str, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    d = await db.motor_resultados.find_one({"rid": rid, "office_id": ctx["office_id"]}, {"_id": 0})
+    if not d:
+        raise HTTPException(status_code=404, detail="not_found")
+    return _motor_pdf(d)
+
 
 
 app.include_router(api)

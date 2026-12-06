@@ -24,7 +24,7 @@ TIPOS = {
         "Identificação do auto", "Identificação do autuado", "Tempestividade", "Dos fatos apurados", "Das preliminares", "Do mérito",
         "Da prova documental", "Dos pedidos", "Fecho e encaminhamento ao profissional habilitado"], "condicionais": ["Das preliminares"]},
 }
-SLUG_TIPO = {"recurso-negativa": "recurso_guiado", "recurso-indeferimento": "recurso", "peca-judicial-recurso": "peca_judicial", "acao-justica": "peca_judicial",
+SLUG_TIPO = {"recurso-negativa": "recurso_guiado", "recurso-indeferimento": "recurso", "recurso-indeferimento-trabalhador": "recurso", "peca-judicial-recurso": "peca_judicial", "acao-justica": "peca_judicial",
              "peticao-revisao": "peticao_revisao", "analise-revisao": "peticao_revisao", "revisao-beneficio": "peticao_revisao",
              "tese-defensiva-auto": "defesa_auto", "guia-defesa-administrativa": "defesa_auto", "guia-orientacao-defesa": "defesa_auto"}
 # G2: documentos obrigatórios por serviço (Tabela 1), em tipos de documento do app

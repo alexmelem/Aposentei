@@ -29,3 +29,9 @@ empresa	Empresa	3	guia-orientacao-defesa	Guia de orientação para defesa admini
 empresa	Empresa	4	conferencia-evento-folha	Conferência entre evento declarado e folha	credito				2		
 empresa	Empresa	5	mapa-envelhecimento	Mapa de envelhecimento do quadro	credito				2		
 empresa	Empresa	6	diagnostico-passivo	Diagnóstico de passivo previdenciário	credito				4		
+consumidor	Recuperar imposto e contribuição	10	isencao-ir-doenca-grave	Isenção de IR por doença grave, com restituição	avulso	19700			2		
+consumidor	Recuperar imposto e contribuição	11	restituicao-teto	Restituição de contribuição acima do teto	avulso	19700			2		
+consumidor	Recuperar imposto e contribuição	12	guia-contribuicao-atraso	Guia de contribuição em atraso	avulso	9700			1		
+escritorio	Prateleira	16	isencao-ir-doenca-grave	Isenção de IR por doença grave	credito				2		
+escritorio	Prateleira	17	restituicao-teto	Restituição de contribuição acima do teto	credito				2		
+escritorio	Prateleira	18	guia-contribuicao-atraso	Guia de contribuição em atraso	credito				1		

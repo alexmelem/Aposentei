@@ -11,7 +11,7 @@ import { Protocolo } from "@/src/components/pecas/Protocolo";
 import { MarcaEscritorio } from "@/src/components/office/MarcaEscritorio";
 import { useAuth } from "@/src/utils/auth";
 
-export const PECA_SLUGS = ["recurso-negativa", "recurso-indeferimento", "peca-judicial-recurso", "acao-justica", "peticao-revisao", "analise-revisao", "revisao-beneficio",
+export const PECA_SLUGS = ["recurso-negativa", "recurso-indeferimento", "recurso-indeferimento-trabalhador", "peca-judicial-recurso", "acao-justica", "peticao-revisao", "analise-revisao", "revisao-beneficio",
   "tese-defensiva-auto", "guia-defesa-administrativa", "guia-orientacao-defesa"];
 const ERROS: Record<string, string> = {
   servico_nao_pago: "Este serviço ainda não foi pago.", servico_nao_consumido: "Use o crédito do serviço antes de montar a peça.",

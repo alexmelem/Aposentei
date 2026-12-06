@@ -16,6 +16,9 @@ D = {
     "auto_infracao": ("Auto de infração", "PDF ou foto do auto completo"),
     "ltcat": ("Laudos ambientais (LTCAT/PGR)", "PDF do laudo vigente no período"),
     "lista_funcoes": ("Lista de funções e setores", "Planilha com função, setor e quantidade de pessoas"),
+    "informe_rendimentos": ("Informe de rendimentos", "PDF do Meu INSS ou da fonte pagadora, um por ano"),
+    "declaracao_ir": ("Declarações do Imposto de Renda", "PDF da declaração e do recibo de cada ano"),
+    "contracheques": ("Contracheques de cada emprego", "PDF ou foto de cada mês, de todos os empregos"),
 }
 _O, _F = True, False
 MAPA = {
@@ -50,6 +53,14 @@ MAPA = {
     "diagnostico-passivo": [("folha", _O), ("guias", _O), ("ltcat", _F)],
     "mapa-envelhecimento": [("lista_funcoes", _O), ("ltcat", _F)],
     "mapa-tecnico-tempo-especial": [("ltcat", _O), ("ppp", _O)],
+    "isencao-ir-doenca-grave": [("laudo", _O), ("informe_rendimentos", _O), ("declaracao_ir", _F)],
+    "restituicao-teto": [("contracheques", _O), ("guias", _F), ("cnis", _F)],
+    "guia-contribuicao-atraso": [("cnis", _F), ("guias", _F)],
+    "requerimento-beneficio-trabalhador": [("cnis", _O), ("ctps", _F)],
+    "revisao-beneficio-trabalhador": [("carta_inss", _O), ("cnis", _O)],
+    "recurso-indeferimento-trabalhador": [("carta_inss", _O), ("cnis", _O)],
+    "simulacao-aposentadoria-trabalhador": [("cnis", _O), ("ppp", _F)],
+    "preparacao-pericia-trabalhador": [("laudo", _O), ("exame", _F)],
 }
 
 

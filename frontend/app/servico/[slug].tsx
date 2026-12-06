@@ -12,9 +12,11 @@ import { ResultadoLeitura } from "@/src/components/servico/ResultadoLeitura";
 import { OfertaEspecial } from "@/src/components/servico/OfertaEspecial";
 import { SegundoGrau } from "@/src/components/pecas/SegundoGrau";
 import { GuiaDocs, GuiaUso } from "@/src/components/servico/GuiaUso";
+import { MotorServico } from "@/src/components/servico/MotorServico";
 
 const PECA_PROFISSIONAL = ["peca-judicial-recurso", "acao-justica", "peticao-revisao", "analise-revisao", "revisao-beneficio"];
-const COM_FERRAMENTA = ["simulacao-beneficio", "preparacao-pericia", "revisao-beneficio", "pagamento-nao-recebido"];  // resultado na própria página  // petição judicial: só advogado no espaço do escritório
+const COM_MOTOR = ["isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso"];
+const COM_FERRAMENTA = ["simulacao-beneficio", "preparacao-pericia", "revisao-beneficio", "pagamento-nao-recebido", ...COM_MOTOR];  // resultado na própria página  // petição judicial: só advogado no espaço do escritório
 import { PrazoRecurso } from "@/src/components/prazos/PrazoRecurso";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
@@ -32,6 +34,9 @@ const RESULTA: Record<string, string[]> = {
   "simulacao-beneficio": ["Leitura do CNIS (com salários) e da carteira de trabalho", "Regras comuns, especial, professor, pessoa com deficiência, rural e servidor público", "Data provável em que você atinge cada regra e estimativa do valor", "Requerimento ao INSS para corrigir vínculos que faltam no CNIS"],
   "recurso-negativa": ["Leitura da carta de negativa do INSS", "Motivos da negativa e documentos que respondem a cada um", "Passo a passo para apresentar o recurso"],
   "preparacao-pericia": ["Conferência do laudo: CID, data, assinatura e CRM", "Lista do que levar no dia da perícia", "Orientação do que dizer e do que não esquecer"],
+  "isencao-ir-doenca-grave": ["Confere se a doença está na lista da lei e o que o laudo precisa ter", "Calcula o imposto a restituir desde a data do laudo, ano a ano (até 5 anos)", "Passo a passo do pedido no Meu INSS e da declaração retificadora", "Relatório em PDF"],
+  "restituicao-teto": ["Soma os seus empregos mês a mês e compara com o teto do INSS", "Mostra quanto foi descontado a mais em cada mês", "Passo a passo do pedido de restituição na Receita", "Relatório em PDF"],
+  "guia-contribuicao-atraso": ["Calcula cada mês em atraso com multa e juros (Selic)", "Código de pagamento e dados para preencher a guia", "Passo a passo para emitir e pagar no site da Receita", "Avisos sobre carência e prazo de 5 anos"],
   "acompanhamento-caso": ["Acompanhamento mensal do seu pedido no INSS", "Aviso quando houver exigência ou mudança", "Renovação automática a cada mês (ou ano)", "Cancela quando quiser"],
 };
 
@@ -135,6 +140,7 @@ export default function Servico() {
             {slug === "simulacao-beneficio" ? <Simulador url="/simulacao/consumidor" ultima="/simulacao/consumidor/ultima" documentos testID="servico-sim" /> : null}
             {slug === "revisao-beneficio" ? <ResultadoLeitura tipo="revisao" testID="servico-rev" /> : null}
             {slug === "pagamento-nao-recebido" ? <ResultadoLeitura tipo="pagamentos" testID="servico-pag" /> : null}
+            {COM_MOTOR.includes(slug) ? <MotorServico slug={slug} base="/motores" testID="servico-motor" /> : null}
             <OfertaEspecial origem={slug} testID="servico-oferta-especial" />
             <GuiaUso slug={slug} testID="servico-guia" />
             <GuiaDocs testID="servico-docs" />

@@ -10,6 +10,16 @@ from pathlib import Path
 
 _MATRIZ = json.loads((Path(__file__).parent / "data" / "matriz_servico_perfil_v1.json").read_text(encoding="utf-8"))
 SERVICOS = _MATRIZ["01_carga"]
+# dez/2026: serviços do trabalhador liberados no espaço contábil (a peça para a Justiça segue privativa de advogado) e serviços novos
+for _x in SERVICOS:
+    if _x["perfil_catalogo"] == "contabil" and _x["slug"] in ("revisao-beneficio-trabalhador", "requerimento-beneficio-trabalhador", "recurso-indeferimento-trabalhador",
+                                                              "simulacao-aposentadoria-trabalhador", "preparacao-pericia-trabalhador"):
+        _x.update({"espaco_exigido": "contabil", "status_no_espaco": "liberado", "acao_quando_indisponivel": "", "observacao": "liberado dez/2026"})
+for _p, _o in (("consumidor", 10), ("escritorio", 16), ("contabil", 18)):
+    for _i, (_sl, _nm) in enumerate((("isencao-ir-doenca-grave", "Isenção de IR por doença grave"), ("restituicao-teto", "Restituição de contribuição acima do teto"),
+                                     ("guia-contribuicao-atraso", "Guia de contribuição em atraso"))):
+        SERVICOS.append({"perfil_catalogo": _p, "ordem": str(_o + _i), "slug": _sl, "nome": _nm, "espaco_exigido": _p, "cria_espaco": "sim", "status_no_espaco": "liberado",
+                         "exige_registro": "nao", "registro": "", "papel_minimo": "titular" if _p == "consumidor" else "responsavel_tecnico", "acao_quando_indisponivel": "", "observacao": "dez/2026"})
 REGRAS = _MATRIZ["02_regras"]
 NAVEGACAO = _MATRIZ["03_navegacao"]
 

@@ -1,0 +1,44 @@
+{
+  "summary": "Tested the new service engines (motores.py plus the 'Motores dos serviços' block in server.py) on the backend and on the 390px web UI. Backend: 40 of 40 pytest pass. Covered: schema for all 15 slugs; 402 servico_nao_pago for unpaid consumers; admin order goes to pago with isento=true and each of the 3 new engines calculates; /ultimo; PDF via ?token=; MO-01 in Portuguese; catalog prices 19700/19700/9700; contabil list without peca-judicial-recurso; escritorio has the 3 new slugs; espaco pagina motor=true; /usar returns na_ferramenta for all 3 profiles; /office/motores for every slug in each profile charges credit, repeats return repetido=true and the office PDF works; other profiles' services get 403/404; Selic series 4390 cached in db.indices; late fine 0.33% per day capped at 20%; competências older than 5 years become an indemnity warning; /ler with real AI returns 200 with the field-by-field check. Values checked by hand: IR exemption 6000*10/12+6000 = R$ 11.000,00; above-teto refund 03/2025 two jobs, owed R$ 951,63, refund R$ 348,37; late GPS 01/2026 CI 20%: principal 600, fine 120, Selic interest 65,52. Frontend: the 3 pages (admin, unlocked) show servico-motor, the documents card, line add/remove, calculate, summary, findings, table, step-by-step (servico-motor-res-passo-0), the PDF button (opens a new tab), MO-01 shown as plain text, and the last result restored on reload. One layout bug: option fields (chips) outside the table grid overlap the fields below them, so some chips cannot be tapped (Doença and Categoria). Deprecated packages detected: none (no expo-av, expo-barcode-scanner or expo-background-fetch). SafeAreaView issues detected: none in the files reviewed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/motores/guia-contribuicao-atraso (motores.guia_atraso)", "issue": "Paid after the due date but in the same month (due 15/12, paid 20/12): interest = 1% (R$ 4,00 on R$ 400). Under Lei 9.430/96 art. 61 §3 (SAL rule), paying in the due month carries no interest, only the fine. Reference: /app/backend/motores.py:611-620"},
+      {"endpoint": "POST /api/motores/guia-contribuicao-atraso", "issue": "data_pagamento in the past is accepted (01/01/2020 for competência 11/2026 gives 'em dia', total = principal only). It should reject dates before today (MO-01). Reference: /app/backend/motores.py:589"},
+      {"endpoint": "POST /api/motores/isencao-ir-doenca-grave", "issue": "Rows with a future year (ano 2027 when today is 2026) are counted as 'a restituir' and added to the total. Reject ano > hoje.year. Also worth confirming legally that the full current year (2026) and the year at the limit (2021) should be shown as refundable now. Reference: /app/backend/motores.py:496-511"},
+      {"endpoint": "MO-01 message (motores._linhas)", "issue": "The error uses the internal field id, not the label: 'Linha 3: preencha o campo \"competencia\"' (no accent, not the on-screen label 'Competência (MM/AAAA)'). Reference: /app/backend/motores.py:118"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MotorServico campo outside the grid (Doença in isenção, Categoria in guia)", "issue": "The style s.campo has flexBasis:150 and flexGrow:1. In esq.campos the field sits inside s.root, which is a column, so flexBasis becomes a fixed height of 150px. Measured: Doença field 150px tall, chips block 720px. The chips spill over 'Início da doença no laudo' and the line cards, and chips such as 'Neoplasia maligna (câncer)', 'Cardiopatia grave' and 'AIDS/HIV' sit under other inputs and cannot be tapped. In the guia, the 'Facultativo' chips overlap the NIT/PIS input. Fix: use flexBasis/minWidth only for cells inside s.grade (for example a separate style s.celula), and give campos in the root only {gap:4}. Reference: /app/frontend/src/components/servico/MotorServico.tsx:163,104", "testID": "servico-motor-doenca-*, servico-motor-categoria-*", "priority": "HIGH"},
+      {"component": "MotorServico chip", "issue": "A long label ('Contribuinte individual — plano simplificado 11%') runs off the right edge at 390px because the chip text does not wrap. Add maxWidth:'100%' and flexShrink:1 to the chip and its text. Reference: /app/frontend/src/components/servico/MotorServico.tsx:167", "testID": "servico-motor-categoria-ci_11", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/servico/guia-contribuicao-atraso result", "issues": ["The summary card breaks the NIT in the middle of the number ('1234567890' / '1'): the 150px card basis is too narrow for kpiV fontSize lg. Use a smaller font for long values or a full-width card for NIT."]},
+      {"screen": "MotorServico", "issues": ["When a new calculation fails (MO-01), the previous result stays below the error. Consider clearing res or marking it as out of date.", "If /esquema fails (esq === false) the component renders nothing, with no error or retry."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter156_motores_servicos.py", "/app/test_reports/pytest/iter156.xml"],
+  "action_items": [
+    "HIGH: Fix the MotorServico field layout. s.campo flexBasis:150 must not apply to fields in the root column, because it fixes the height at 150px. Today the Doença and Categoria chips overlap the fields below and several diseases cannot be tapped on mobile.",
+    "MEDIUM: Let chip text wrap (chip maxWidth '100%', text flexShrink 1) so 'Contribuinte individual — plano simplificado 11%' fits at 390px.",
+    "LOW: guia_atraso: no interest when paid in the same month as the due date; reject data_pagamento earlier than today.",
+    "LOW: isencao_ir: reject future years; confirm the 5-year window rule (year limite = hoje.year-5 is counted).",
+    "LOW: MO-01 messages should use the field label (rotulo) instead of the id."
+  ],
+  "critical_code_review_comments": [
+    "motores.py has 775 lines (>700): split by domain (contador, empresa, advogado, imposto/contribuição).",
+    "server.py has 17,940 lines: the motores block should go into its own router module.",
+    "The PDF link puts the session token in the query string (?token=), so it ends up in history and logs. This follows the existing pattern, but a short-lived signed link would be better."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter156_motores_servicos.py (new)"],
+  "success_rate": {"backend": "100% (40/40)", "frontend": "~85%: all flows work; the chips overlap bug blocks tapping some options"},
+  "seed_data_creation": "Created TEST_ users test_it156_* and 3 TEST offices (escritorio, contabil, empresa), each with a 100-credit TEST grant, plus orders and results for the admin. All were removed by id/office_id in the teardown and by a manual clean-up (3 admin orders, 3 admin motor_resultados, 3 admin motor_leituras). No other data was changed.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin alexmelem goes to /choose-profile after login: tap 'Usuário'. The admin has no paid orders for the 3 new slugs, so /servico/{slug} shows 'Contratar serviço'. Create the order via POST /api/servicos/{slug}/pedido (it is set to pago with isento) and delete it by pedido_id afterwards. The 10 welcome credits per office are not enough for all contabil engines: insert a TEST credit_grant (see the test fixture). /espaco/servico/{slug}/usar returns the status under the 'consumo' key. The office UI (espaco-servico with espaco-motor) was not tested in the browser.",
+  "rca_of_issue": "Chip overlap: in MotorServico.tsx, campo() uses s.campo {flexBasis:150, flexGrow:1, minWidth:140}, built for the row-wrap grid (s.grade). esq.campos render the same component straight into s.root (column), where flexBasis means height. The container stays at 150px while the chips grow to about 720px and overflow onto the next siblings, which paint on top and take the clicks."
+}

@@ -1,0 +1,41 @@
+{
+  "summary": "Iter157 (autopreenchimento por documentos + correções do iter156). Backend: a regressão test_iter156_motores_servicos.py passou 40/40 e o novo test_iter157_motores_auto.py passou 13/13. A IA real respondeu 200 em todas as leituras, nenhum MO-05. O que funciona: /auto sem documentos devolve usados=[] e faltam=[laudo, informe_rendimentos, declaracao_ir]; /auto com laudo enviado por /api/upload devolve usados=[nome do arquivo], dados e conferencia; /auto dá 402 para quem não pagou. /ler e /office/.../ler aceitam file0..file5 e também 'file', dão 422 MO-07 sem arquivo e 413 MO-04 com 7 arquivos ou com arquivo acima de 15 MB. Correções confirmadas: guia paga no mês do vencimento tem juros R$ 0,00 só com multa; data de pagamento no passado vira hoje; isenção ignora 2027 com alerta; MO-01 diz 'Linha 1: preencha \"Remuneração\".'. Frontend a 390px (admin): na primeira abertura sem resultado o app chama /auto sozinho e mostra servico-motor-sem-docs. Na segunda abertura carrega o resultado antigo e não chama /auto. O botão servico-motor-auto com laudo enviado mostra servico-motor-lendo, depois servico-motor-conferencia, e preenche a doença (chip selecionado) e a data. servico-motor-ler abre o seletor com múltiplos arquivos e lê 2 PNGs: conferência com 'Lidos: ...' e linha da tabela preenchida. Os 17 chips de doença e os 5 de categoria (o de 11% tem 342px, termina em 366px) ficam dentro da tela, sem se sobrepor, com 44px ou mais de altura, todos tocáveis sem force. scrollWidth 390. Um erro de cálculo apaga o resultado antigo. Falha encontrada: a leitura por IA costuma deixar 'data_laudo' vazio. Nenhum pacote Expo descontinuado neste componente.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/motores/{slug}/ler, /api/office/motores/{slug}/ler, /auto (prompt_leitura)", "issue": "A IA deixou 'data_laudo' vazio em 3 de 4 leituras: nas 2 de vários arquivos e no /auto do teste de API. A própria conferência dizia 'data do início da doença — Aparece 10/03/2022' e depois 'A data de emissão do laudo não aparece e ficou em branco'. RCA: motores.prompt_leitura (motores.py:775-786) só manda os ids dos campos ('data_laudo'), sem os rótulos. O modelo entende 'data_laudo' como data de emissão, não como 'Início da doença no laudo'."},
+      {"endpoint": "POST /api/motores/{slug}/ler e /office/.../ler", "issue": "_motor_limite_leitura (server.py:17605, 17648) roda ANTES da validação em _motor_ler. Pedidos recusados com 422 MO-07 ou 413 MO-04 (e os 502) gastam uma das 40 leituras do dia."},
+      {"endpoint": "_motor_ler 413 MO-04", "issue": "Também há limite de 25 MB no total (server.py:17547), mas a mensagem só fala em '6 arquivos, cada um com até 15 MB'. Dois arquivos de 14 MB são recusados com um texto que não explica o motivo."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Autopreenchimento automático na abertura", "issue": "Enquanto não houver resultado salvo, toda abertura de /servico/{slug} com documentos enviados chama /auto de novo. Cada chamada é uma leitura nova por IA, gasta a cota de 40 por dia e repete a espera. Não há cache por doc_id (MotorServico.tsx:31).", "affected_testIDs": ["servico-motor-lendo", "servico-motor-conferencia"]}
+    ],
+    "design_issues": [
+      {"screen": "MotorServico (chips)", "issues": ["Chips com accessibilityRole='radio' usam accessibilityState.selected. No web não aparece aria-checked nem aria-selected, então o leitor de tela não anuncia qual opção está marcada. Use accessibilityState={{ checked }} (MotorServico.tsx:84)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter157_motores_auto.py", "/app/backend/tests/test_iter156_motores_servicos.py", "/app/test_reports/pytest/iter157.xml"],
+  "action_items": [
+    "MÉDIO: em motores.prompt_leitura, mandar o rótulo de cada campo e coluna, por exemplo '\"data_laudo\":\"\" (Início da doença no laudo — data em que a doença começou, não a data de emissão)', para a IA preencher data_laudo.",
+    "MENOR: em /ler, chamar _motor_limite_leitura só depois de validar os arquivos (quantidade e tamanho).",
+    "MENOR: incluir o limite de 25 MB no total no texto do MO-04.",
+    "MENOR: evitar uma nova leitura por IA a cada abertura quando os documentos não mudaram (guardar a última leitura por usuário, slug e doc_ids).",
+    "MENOR: nos chips, trocar accessibilityState.selected por checked."
+  ],
+  "critical_code_review_comments": [
+    "motores.py tem 787 linhas e server.py tem cerca de 17.979 linhas, acima do limite de 700. Separar os motores (contador/empresa/advogado/consumidor) e as rotas de motores em módulos.",
+    "ROTULOS.setdefault (motores.py:745-747): se o mesmo id de campo tiver rótulos diferentes em esquemas diferentes, o MO-01 usa sempre o rótulo do primeiro esquema.",
+    "aplicar() (MotorServico.tsx:38-43) grava valores de opção devolvidos pela IA mesmo quando não estão em c.opcoes. Nenhum chip fica marcado e o cálculo dá MO-01. Validar o valor contra as opções."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter157_motores_auto.py (novo)"],
+  "success_rate": {"backend": "100% (53/53)", "frontend": "100% dos fluxos pedidos (com ressalva da qualidade da leitura de data_laudo)"},
+  "seed_data_creation": "A pytest criou usuários TEST_it157, um servico_pedidos 'pago' plantado e um escritório contábil TEST, e apagou tudo por id. Na UI do admin: criei 2 pedidos (sp_02549a4c909d, sp_1c35844d2a74), 1 documento (doc_2d3af84c8ae5) e 1 resultado (mr_561c6e46ee2d43); os quatro foram apagados por id. Ficaram cerca de 3 registros em motor_leituras do admin (contadores de cota, perdem efeito em 24h).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "A rota de envio para Meus documentos é POST /api/upload (multipart file + kind), não /api/documents. Para ver o motor como admin em /servico/{slug}, antes crie o pedido com POST /api/servicos/{slug}/pedido {forma:'PIX'} (fica pago na hora) e apague depois. A UI exige escolher 'Usuário' em /choose-profile depois do admin-login. Para reutilizar a sessão, copie inss_facil_token e inss_facil_user do localStorage. A pytest roda com xdist (-n 2): use -n 0 -s para ver os prints.",
+  "rca_of_issue": "data_laudo vazio na leitura: prompt_leitura só manda as chaves de dados ('data_laudo'). O modelo lê como 'data do laudo' (emissão) e deixa vazio quando a emissão não aparece, mesmo achando a data de início da doença. Reproduzido com PNG 'LAUDO ... inicio da doenca 10/03/2022' via /ler com 2 arquivos (2 de 2) e via /auto (1 de 2). Correção: incluir os rótulos e descrições do esquema no prompt."
+}

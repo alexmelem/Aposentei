@@ -11,10 +11,12 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { PECA_SLUGS, PecaGuiada } from "@/src/components/pecas/PecaGuiada";
 import { GuiaDocs, GuiaUso } from "@/src/components/servico/GuiaUso";
+import { MotorServico } from "@/src/components/servico/MotorServico";
 
 // ferramenta que cobra sozinha ao gerar o resultado: sem o botão "Usar crédito" (não cobra duas vezes)
 const COBRA_NA_FERRAMENTA = ["leitura-cnis-ppp", "mapa-tecnico-tempo-especial", "simulacao-aposentadoria", "simulacao-aposentadoria-trabalhador", "correcao-vinculos", "preparacao-pericia", "preparacao-pericia-trabalhador"];
-const FERRAMENTA: Record<string, string> = { "leitura-cnis": "/office-tools", "leitura-cnis-ppp": "/office-tools", "correcao-vinculos": "/office-tools", "simulacao-aposentadoria": "/office-tools" };
+const FERRAMENTA: Record<string, string> = { "leitura-cnis": "/office-tools", "leitura-cnis-ppp": "/office-tools", "correcao-vinculos": "/office-tools", "simulacao-aposentadoria": "/office-tools",
+  "revisao-beneficio-trabalhador": "/office-tools" };
 type Ex = { kind: string; label: string; formato: string; obrigatorio: boolean };
 
 /** Escritório, contábil e empresa: o serviço consome crédito; consumido, mostra o documento exigido e abre a ferramenta. */
@@ -32,6 +34,7 @@ export default function EspacoServico() {
   const [transfs, setTransfs] = useState<any[]>([]);
   const [transf, setTransf] = useState<string | null>(null);
   const ehPeca = PECA_SLUGS.includes(slug);
+  const naFerramenta = COBRA_NA_FERRAMENTA.includes(slug) || !!pg?.motor;
   useFocusEffect(useCallback(() => {
     if (!ehPeca) return;
     api<any[]>("/office/cases").then((r) => { setCasos(r); setCasoId((c) => c || r[0]?.case_id || null); }).catch(() => {});
@@ -60,7 +63,7 @@ export default function EspacoServico() {
             <Text style={s.h1}>{pg.nome}</Text>
             <Text style={s.lead} testID="espaco-servico-custo">{pg.isento ? "Conta interna: sem consumo de crédito." : `${pg.creditos} crédito(s) por uso · saldo ${pg.saldo}`}</Text>
           </View>
-          {!pg.trava?.pode ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-trava">{pg.trava?.texto}</Text> : COBRA_NA_FERRAMENTA.includes(slug) ? (
+          {!pg.trava?.pode ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-trava">{pg.trava?.texto}</Text> : naFerramenta ? (
             <Text style={s.lead} testID="espaco-servico-na-ferramenta">O crédito é consumido quando o resultado é gerado, abaixo.</Text>
           ) : (feito || (recente && !outro)) ? (<>
             <View style={s.ok}><MaterialCommunityIcons name="check-circle" size={22} color={colors.success} /><Text style={s.okT} testID="espaco-servico-ok">{pg.isento ? "Liberado sem custo." : feito ? "Crédito consumido." : "Já liberado nas últimas 24 horas."}</Text></View>
@@ -100,7 +103,8 @@ export default function EspacoServico() {
             </>) : null}
             {casoId ? <PecaGuiada key={`${casoId}-${transf}`} slug={slug} gerar={`/office/cases/${casoId}/pecas`} listar={`/office/cases/${casoId}/pecas`} arquivo={(id) => `/office/pecas/${id}/arquivo`} extra={transf ? { transf_id: transf } : undefined} pedeRelato={!transf} revisar testID="espaco-peca" /> : null}
           </>) : null}
-          {feito || (recente && !outro) ? <Pressable testID="espaco-servico-abrir" onPress={() => router.push((FERRAMENTA[slug] || (pg.papel ? "/office-empresa" : "/escritorio")) as any)} style={s.btn}><Text style={s.btnT}>Abrir o serviço e enviar os documentos</Text></Pressable> : null}
+          {pg.motor && pg.trava?.pode ? <MotorServico slug={slug} base="/office/motores" caseId={casoId || undefined} testID="espaco-motor" /> : null}
+          {!pg.motor && (feito || (recente && !outro)) ? <Pressable testID="espaco-servico-abrir" onPress={() => router.push((FERRAMENTA[slug] || (pg.papel ? "/office-empresa" : "/escritorio")) as any)} style={s.btn}><Text style={s.btnT}>Abrir o serviço e enviar os documentos</Text></Pressable> : null}
           {["preparacao-pericia", "preparacao-pericia-trabalhador"].includes(slug) ? <PreparoPericia url="/office/pericia" caseId={casoId || undefined} testID="espaco-per" /> : null}
           {["leitura-cnis-ppp", "mapa-tecnico-tempo-especial"].includes(slug) ? <ConferenciaPpp caseId={casoId || undefined} testID="espaco-ppp" /> : null}
           {slug === "correcao-vinculos" ? <CorrecaoVinculos caseId={casoId || undefined} testID="espaco-vin" /> : null}

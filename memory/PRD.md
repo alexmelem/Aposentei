@@ -574,3 +574,13 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - E-mail do código com para='pin'|'senha'.
 - Prazo de 30 dias da empresa: aviso único (notificação) com próximos passos; botão "A empresa respondeu".
 - E-mail ao RH: solicitação de emissão/correção do PPP, link da carta assinada (o serviço de e-mail não aceita anexo), objetivo (tempo especial no INSS, art. 58 § 4º), resumo dos pontos da conferência, documentos pedidos (LTCAT, fichas de EPI com CA), prazo de 30 dias; responder vai para o e-mail do trabalhador (contact_email).
+
+## Dez/2026 — Iteração 156: motores dos serviços
+- backend/motores.py: motores determinísticos (entrada estruturada ou lida do documento por IA) com resumo, achados, tabela, passo a passo, documentos exigidos e PDF.
+  - Contador/empresa: conferencia-evento-folha, conferencia-retencao (tabela progressiva + teto + múltiplos vínculos), simulacao-desoneracao (Lei 14.973/2024), conferencia-compensacao (prescrição 5 anos), diagnostico-passivo (adicional 6/9/12%), mapa-envelhecimento, auditoria-exposicao (GFIP, EPI, Tema 555), mapa-auto-infracao (prazo 30 dias, redução de multa, decadência).
+  - Advogado: conferencia-carta (coeficiente EC 103, teto/piso), conferencia-pagamento e requerimento-pagamento (extrato.py + texto do requerimento).
+  - Contador — serviços do trabalhador liberados (peça para a Justiça segue bloqueada: privativa de advogado); requerimento-beneficio-trabalhador com motor.
+  - Novos (consumidor R$197/197/97, escritório e contábil 2/2/1 créditos): isencao-ir-doenca-grave (desde o laudo, até 5 anos), restituicao-teto, guia-contribuicao-atraso (GPS: código, multa 0,33%/dia até 20%, juros Selic série 4390 do BCB em cache diário).
+- Rotas: GET /api/motores/{slug}/esquema; POST /api/motores/{slug} (consumidor pago) e /api/office/motores/{slug} (crédito na geração, idempotente); POST .../ler (leitura e análise do documento, 40/dia); GET .../resultado/{rid}/pdf; GET /api/motores/{slug}/ultimo.
+- Frontend: src/components/servico/MotorServico.tsx (formulário por esquema, leitura de documento, resultado, PDF) em /servico/[slug] e /espaco-servico/[slug].
+- Iteração 157: autopreenchimento — POST /api/motores/{slug}/auto lê os documentos já enviados (o mais recente de cada tipo pedido) e preenche o formulário automaticamente na primeira abertura; /ler aceita até 6 arquivos de uma vez (campos file0..file5) e junta tudo num formulário, com análise item a item do que cada documento traz. Correções da iter156: layout das opções (largura fixa só na grade), texto das opções quebra, guia sem juros no mês do vencimento e sem data passada, IR ignora ano futuro, MO-01 com o rótulo da tela.
