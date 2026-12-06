@@ -105,7 +105,7 @@ export default function Profile() {
         <ListRow testID="profile-contact" title="Contatos e endereço" onPress={() => router.push("/contact")} />
         <ListRow testID="profile-docs" title="Meus documentos" onPress={() => router.push("/documents")} />
         <ListRow testID="profile-billing" title="Pagamentos e boletos" onPress={() => router.push("/billing")} />
-        <ListRow testID="profile-pin" title="PIN de acesso" sub="Entrar com CPF e PIN, sem esperar código" onPress={() => router.push("/pin-config" as any)} />
+        <ListRow testID="profile-pin" title="PIN e senha" sub="Entrar com CPF e PIN ou CPF e senha" onPress={() => router.push("/pin-config" as any)} />
         <ListRow testID="profile-estornos" title="Meus serviços e estornos" sub="Desistência em 7 dias e acompanhamento" onPress={() => router.push("/estornos" as any)} />
         <ListRow testID="profile-levar-advogado" title="Levar meu caso a um advogado" sub="Você escolhe o que compartilhar" onPress={() => router.push("/levar-advogado" as any)} />
         {adhesion ? <ListRow testID="profile-open-adhesion" title="Meu contrato" sub={`${adhesion.installments}x de ${Number(adhesion.installment_value || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}`} onPress={() => router.push("/(onboarding)/adhesion")} /> : null}

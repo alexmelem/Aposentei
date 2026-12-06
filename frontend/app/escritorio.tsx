@@ -1,7 +1,7 @@
 import { useAuth } from "@/src/utils/auth";
 import { PaginaCard } from "@/src/components/office/PaginaCard";
 import { useCallback, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -82,7 +82,7 @@ export default function Escritorio() {
   const owner = d?.role === "proprietario";
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Meu escritório" />
+      <ScreenHeader title="Meu escritório" noBack={Platform.OS === "web"} />
       {d ? (
         <View style={styles.bar}>
           <View style={[styles.barIn, wide && { flexDirection: "row", alignItems: "center" }]}>
@@ -90,13 +90,16 @@ export default function Escritorio() {
               <MaterialCommunityIcons name="magnify" size={22} color={colors.muted} />
               <TextInput testID="office-search" value={q} onChangeText={setQ} placeholder="Buscar cliente ou caso" placeholderTextColor={colors.muted} style={styles.searchIn} />
             </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={wide ? { flexGrow: 0, flexShrink: 1 } : undefined} contentContainerStyle={styles.tabs}>
-              {TABS.map((t) => (
+            {(() => {
+              const abas = TABS.map((t) => (
                 <Pressable key={t} testID={`office-tab-${t}`} onPress={() => setTab(t)} accessibilityRole="tab" accessibilityState={{ selected: tab === t }} style={[styles.tab, tab === t && styles.tabOn]}>
                   <Text style={[styles.tabT, tab === t && styles.tabTOn]}>{t}</Text>
                 </Pressable>
-              ))}
-            </ScrollView>
+              ));
+              // tela estreita: as abas quebram em linhas (todas visíveis, sem rolagem escondida)
+              return wide ? <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={styles.tabs}>{abas}</ScrollView>
+                : <View style={[styles.tabs, { flexWrap: "wrap" }]}>{abas}</View>;
+            })()}
           </View>
         </View>
       ) : null}

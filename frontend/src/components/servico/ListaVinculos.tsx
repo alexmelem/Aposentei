@@ -4,9 +4,10 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
+import { anosMeses } from "@/src/utils/tempo";
 
 type V = { empregador: string; inicio: string; fim: string; ultima: string; fonte: string };
-const FONTE: Record<string, string> = { cnis: "CNIS", ctps: "Só na carteira", manual: "Incluído por você" };
+const FONTE: Record<string, string> = { cnis: "CNIS", ctps: "Só na carteira", manual: "Incluído por você", guia: "Pago por guia (fora do CNIS)" };
 const br = (iso?: string | null) => (iso ? iso.slice(0, 10).split("-").reverse().join("/") : "");
 const iso = (b: string) => { const m = b.match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; };
 const mask = (v: string) => v.replace(/\D/g, "").slice(0, 8).replace(/^(\d{2})(\d)/, "$1/$2").replace(/^(\d{2})\/(\d{2})(\d)/, "$1/$2/$3");
@@ -27,7 +28,7 @@ export function ListaVinculos({ inicial, onTempo, testID }: { inicial: any[]; on
       lista.push({ empregador: v.empregador.trim(), inicio: iso(v.inicio), fim: v.fim ? iso(v.fim) : null, ultima: v.ultima ? iso(v.ultima) : null, fonte: v.fonte });
     }
     setBusy(true);
-    try { const t = await api<any>("/simulacao/consumidor/tempo", { method: "POST", body: JSON.stringify({ vinculos: lista }) }); onTempo(t); setOk(`Tempo atualizado: ${Math.floor(t.tc / 12)} anos e ${t.tc % 12} meses.`); }
+    try { const t = await api<any>("/simulacao/consumidor/tempo", { method: "POST", body: JSON.stringify({ vinculos: lista }) }); onTempo(t); setOk(`Tempo atualizado: ${anosMeses(t.tc)}.`); }
     catch (e: any) { setErr(msgErro(e, "Não foi possível recalcular agora.")); }
     finally { setBusy(false); }
   };
@@ -37,17 +38,24 @@ export function ListaVinculos({ inicial, onTempo, testID }: { inicial: any[]; on
       <Text style={s.small}>Confira todos antes de simular. Corrija uma data, inclua um vínculo que faltou ou tire um que não é seu. Saída vazia = ainda aberto (conta até a última contribuição).</Text>
       {vs.map((v, i) => (
         <View key={i} style={s.item} testID={`${testID}-${i}`}>
-          <View style={s.row}>
-            <TextInput testID={`${testID}-${i}-empregador`} value={v.empregador} onChangeText={(x) => mudar(i, "empregador", x)} style={[s.input, { flex: 1, minWidth: 0 }]} placeholder="Empregador" placeholderTextColor={colors.muted} />
+          <View style={s.head}>
+            <Text style={s.tag}>{i + 1}. {FONTE[v.fonte] || v.fonte}{!v.fim && v.ultima ? ` · conta até ${v.ultima.slice(3)}` : ""}</Text>
             <Pressable testID={`${testID}-${i}-remover`} onPress={() => setVs(vs.filter((_, j) => j !== i))} style={s.icon} accessibilityLabel="Remover vínculo" accessibilityRole="button">
               <MaterialCommunityIcons name="trash-can-outline" size={24} color={colors.error} />
             </Pressable>
           </View>
-          <View style={s.row}>
-            <TextInput testID={`${testID}-${i}-inicio`} value={v.inicio} onChangeText={(x) => mudar(i, "inicio", x)} style={[s.input, { flex: 1, minWidth: 0 }]} placeholder="Entrada" placeholderTextColor={colors.muted} keyboardType="number-pad" />
-            <TextInput testID={`${testID}-${i}-fim`} value={v.fim} onChangeText={(x) => mudar(i, "fim", x)} style={[s.input, { flex: 1, minWidth: 0 }]} placeholder="Saída" placeholderTextColor={colors.muted} keyboardType="number-pad" />
+          <Text style={s.lbl}>Empregador</Text>
+          <TextInput testID={`${testID}-${i}-empregador`} value={v.empregador} onChangeText={(x) => mudar(i, "empregador", x)} style={[s.input, { minHeight: 48, textAlignVertical: "top", paddingTop: 12, paddingBottom: 12 }]} placeholder="Nome da empresa" placeholderTextColor={colors.muted} multiline />
+          <View style={s.datas}>
+            <View style={s.col}>
+              <Text style={s.lbl}>Entrada</Text>
+              <TextInput testID={`${testID}-${i}-inicio`} value={v.inicio} onChangeText={(x) => mudar(i, "inicio", x)} style={s.input} placeholder="dd/mm/aaaa" placeholderTextColor={colors.muted} keyboardType="number-pad" maxLength={10} />
+            </View>
+            <View style={s.col}>
+              <Text style={s.lbl}>Saída</Text>
+              <TextInput testID={`${testID}-${i}-fim`} value={v.fim} onChangeText={(x) => mudar(i, "fim", x)} style={s.input} placeholder="em aberto" placeholderTextColor={colors.muted} keyboardType="number-pad" maxLength={10} />
+            </View>
           </View>
-          <Text style={s.tag}>{FONTE[v.fonte] || v.fonte}{!v.fim && v.ultima ? ` · conta até ${v.ultima.slice(3)}` : ""}</Text>
         </View>
       ))}
       <Pressable testID={`${testID}-incluir`} onPress={() => setVs([...vs, { empregador: "", inicio: "", fim: "", ultima: "", fonte: "manual" }])} style={s.btnO} accessibilityRole="button">
@@ -65,9 +73,12 @@ export function ListaVinculos({ inicial, onTempo, testID }: { inicial: any[]; on
 const s = StyleSheet.create({
   t: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   small: { fontSize: 14, lineHeight: 20, color: colors.muted },
-  row: { flexDirection: "row", gap: spacing.sm, alignItems: "center" },
-  item: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, padding: spacing.sm, gap: spacing.xs },
-  input: { minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, paddingHorizontal: spacing.sm, fontSize: 15, color: colors.onSurface },
+  head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  datas: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  col: { flexGrow: 1, flexBasis: 130, minWidth: 0, gap: 4 },
+  lbl: { fontSize: 13, fontWeight: "700", color: colors.muted },
+  item: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, padding: spacing.sm, gap: spacing.xs, overflow: "hidden" },
+  input: { minHeight: 48, width: "100%", minWidth: 0, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, paddingHorizontal: spacing.sm, fontSize: 16, color: colors.onSurface, backgroundColor: colors.surface },
   icon: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
   tag: { fontSize: 13, fontWeight: "700", color: colors.brandPrimary },
   btn: { minHeight: 52, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },

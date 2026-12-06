@@ -39,6 +39,8 @@ export default function EntrarPin() {
   useEffect(() => { AsyncStorage.getItem("convite_email").then((e) => { if (e) { setConvEmail(e); setEmail(e); } }); }, []);  // convite exige o e-mail convidado
   const [aceite, setAceite] = useState(false);
   const [codigo, setCodigo] = useState("");
+  const [comSenha, setComSenha] = useState(false);  // entrar com CPF + PIN ou CPF + senha
+  const [senha, setSenha] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const so = (v: string, n: number) => v.replace(/\D/g, "").slice(0, n);
@@ -46,8 +48,15 @@ export default function EntrarPin() {
 
   const entrar = async () => {
     setBusy(true); setMsg(null);
-    try { const r = await api<any>("/auth/pin/entrar", { method: "POST", body: JSON.stringify({ cpf, pin }) }); await signIn(r.session_token, r.user); }
-    catch { setMsg({ ok: false, t: ERRO }); } finally { setBusy(false); }
+    try {
+      const r = comSenha ? await api<any>("/auth/senha/entrar", { method: "POST", body: JSON.stringify({ cpf, senha }) })
+        : await api<any>("/auth/pin/entrar", { method: "POST", body: JSON.stringify({ cpf, pin }) });
+      await signIn(r.session_token, r.user);
+    }
+    catch (e: any) {
+      setMsg({ ok: false, t: String(e?.message || "").includes("muitas_tentativas") ? "Muitas tentativas. Aguarde 15 minutos e tente de novo."
+        : comSenha ? "Não foi possível entrar com esses dados. Confira o CPF e a senha. Sem senha? Entre com o PIN." : ERRO });
+    } finally { setBusy(false); }
   };
   const criar = async () => {
     if (pin !== pin2) { setMsg({ ok: false, t: "Os dois PINs não são iguais." }); return; }
@@ -71,7 +80,7 @@ export default function EntrarPin() {
     catch { setMsg({ ok: false, t: "Código inválido ou expirado. Peça um novo código." }); } finally { setBusy(false); }
   };
   const cpfOk = cpf.replace(/\D/g, "").length === 11;
-  const pode = modo === "entrar" ? cpfOk && pin.length >= 4 : modo === "criar" ? cpfOk && nome.trim().length >= 3 && pin.length >= 4 && pin2.length >= 4 && aceite
+  const pode = modo === "entrar" ? cpfOk && (comSenha ? senha.length >= 8 : pin.length >= 4) : modo === "criar" ? cpfOk && nome.trim().length >= 3 && pin.length >= 4 && pin2.length >= 4 && aceite
     : modo === "pedir" ? cpfOk : cpfOk && codigo.length === 6 && pin.length >= 4 && pin2.length >= 4;
   const acao = { entrar, criar, pedir, confirmar }[modo];
   const rot = { entrar: "Entrar", criar: "Criar acesso e entrar", pedir: "Enviar código para o e-mail", confirmar: "Salvar PIN" }[modo];
@@ -79,7 +88,7 @@ export default function EntrarPin() {
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={s.root}>
       <ScrollView contentContainerStyle={[s.scroll, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
         <Logo size={44} horizontal />
-        <Text style={s.h1} accessibilityRole="header" testID="pin-titulo">{TITULO[modo]}</Text>
+        <Text style={s.h1} accessibilityRole="header" testID="pin-titulo">{modo === "entrar" && comSenha ? "Entrar com CPF e senha" : TITULO[modo]}</Text>
         <Text style={s.lead}>{LEAD[modo]}</Text>
         <Text style={s.label}>CPF</Text>
         <TextInput testID="pin-cpf" value={cpf} onChangeText={(v) => { const d = v.replace(/\D/g, "").slice(0, 11); setCpf(d.replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d{1,2})$/, "$1-$2")); }} placeholder="000.000.000-00" placeholderTextColor={colors.muted} keyboardType="number-pad" style={s.input} />
@@ -97,7 +106,20 @@ export default function EntrarPin() {
           <Text style={s.label}>Código do e-mail</Text>
           <TextInput testID="pin-codigo" value={codigo} onChangeText={(v) => setCodigo(so(v, 6))} keyboardType="number-pad" maxLength={6} textContentType="oneTimeCode" style={s.input} />
         </>) : null}
-        {modo !== "pedir" ? (<>
+        {modo === "entrar" ? (
+          <View style={s.modos} accessibilityRole="radiogroup">
+            {([[false, "Com PIN"], [true, "Com senha"]] as const).map(([v, t]) => (
+              <Pressable key={t} testID={v ? "pin-modo-senha" : "pin-modo-pin"} onPress={() => { setComSenha(v); setMsg(null); }} style={[s.modo, comSenha === v && s.modoOn]} accessibilityRole="radio" accessibilityState={{ selected: comSenha === v }}>
+                <Text style={[s.modoT, comSenha === v && { color: colors.onBrandPrimary }]}>{t}</Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+        {modo === "entrar" && comSenha ? (<>
+          <Text style={s.label}>Senha</Text>
+          <TextInput testID="pin-senha" value={senha} onChangeText={setSenha} secureTextEntry autoCapitalize="none" autoCorrect={false} maxLength={72} style={s.input} onSubmitEditing={entrar} />
+          <Text style={s.small}>Ainda não tem senha? Entre com o PIN e crie em Conta {">"} PIN e senha.</Text>
+        </>) : modo !== "pedir" ? (<>
           <Text style={s.label}>{modo === "entrar" ? "PIN" : "Escolha o PIN (4 a 6 números)"}</Text>
           <TextInput testID="pin-pin" value={pin} onChangeText={(v) => setPin(so(v, 6))} keyboardType="number-pad" secureTextEntry maxLength={6} style={[s.input, s.pin]} onSubmitEditing={modo === "entrar" ? entrar : undefined} />
         </>) : null}
@@ -131,6 +153,10 @@ export default function EntrarPin() {
 }
 
 const s = StyleSheet.create({
+  modos: { flexDirection: "row", gap: spacing.sm },
+  modo: { flex: 1, minHeight: 48, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  modoOn: { backgroundColor: colors.brandPrimary },
+  modoT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary },
   root: { flex: 1, backgroundColor: colors.surface },
   scroll: { flexGrow: 1, gap: spacing.md, paddingHorizontal: spacing.lg, width: "100%", maxWidth: 520, alignSelf: "center" },
   h1: { fontSize: 30, lineHeight: 38, fontWeight: "800", color: colors.onSurface },

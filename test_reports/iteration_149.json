@@ -1,0 +1,49 @@
+{
+  "summary": "Iter149 (teto INSS, carta assinada gov.br, layout CNIS, diagnóstico web). BACKEND: novo tests/test_iter151_teto_carta_assinada.py 12/13 + regressão test_iter150 14/14 (IA real) = 26/27. Teto OK: TETO_HIST + série teto_contribuicao (2024-2026 na base); CNIS sintético com 6 salários de R$ 12.000 em 2019 -> limitados_ao_teto=6, média corrigida 6.546,78. 1 falha = bug real em correcao.teto (base NÃO prevalece quando tem a mesma data de início da tabela). Carta assinada OK: PDF sem assinatura 422 PP-05; PDF assinado com pyhanko (cert autoassinado) 200 govbr=false; PDF com marcadores injetados + 'ICP-Brasil' 200 govbr=true; GET assinada devolve o PDF (header e ?token=), 404 PP-06 antes do envio e 404 para outro usuário; GET /api/ppp traz carta_assinada=true e tem_conferencia=true; ppp inexistente/de outro usuário 404 PP-03; .txt 422. FRONTEND (web, 390x844 e 1280x800): CAUSA RAIZ do /ppp voltando para a home ACHADA E CORRIGIDA: (tabs)/_layout.tsx tinha <Tabs.Screen name=\"ppp\" options={{ href: null }} />; no expo-router 58 (web) a rota com href:null não pode ser aberta por URL e cai na rota inicial (/). Troquei por tabBarButton: () => null + tabBarItemStyle display none: /ppp abre (carga direta e via aba), barra continua com 4 abas, sem aviso de Layout. CartaAssinada no web: baixar carta (200 application/pdf com ?token=), abrir assinador (abre assinador.iti.br -> login gov.br), enviar sem assinatura mostra PP-05 em vermelho, enviar assinado mostra sucesso e botão 'Baixar a carta assinada' (200 PDF). Corrigi também a cor da mensagem (erro depois de um sucesso saía em verde). Layout CNIS (ListaVinculos) em 320/390/1280: sem rolagem horizontal, nenhum campo sai do cartão; 320 empilha entrada/saída, 390/1280 lado a lado; mensagem 'com 3 salário(s) limitado(s) ao teto do INSS da época' aparece. Varredura de 28 rotas do consumidor e 13 do escritório: todas carregam sem erro de console nem redirecionamento errado (exceto /ppp, já corrigido). Login CPF+PIN no web OK. Upload de documento no web (PDF, galeria e 'Tirar foto' abrem o seletor) OK. Escritório: adicionar cliente, criar caso, abas Carteira/Casos/Serviços/Equipe/Conta, conferência de PPP (upload .txt -> PP-01 exibido) OK. FALHAS WEB restantes: Share.share sem fallback em (tabs)/ppp.tsx:57 e :89 (Chrome/Firefox desktop não têm navigator.share: o botão não faz nada) e office-empresa.tsx:52 (mostra erro enganoso 'Não foi possível baixar'); Alert.alert em admin/index.tsx:111 (no-op no web). Pacotes obsoletos: nenhum (sem expo-av/expo-barcode-scanner/expo-background-fetch).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "correcao.teto (usado por POST /api/simulacao/consumidor/documentos)", "issue": "sorted(TETO_HIST + base) desempata pelo valor; com a mesma competência de início (ex.: base (2023,1)=7000 e tabela (2023,1)=7507,49) vence o maior, não a base. O comentário diz que a base prevalece. Correção: tab = dict(TETO_HIST); tab.update(dict(base or [])); percorrer sorted(tab.items()). Reference: /app/backend/correcao.py:32"},
+      {"endpoint": "POST /api/simulacao/consumidor/documentos", "issue": "media_nominal_centavos vem de _sim.tempo_dos_vinculos SEM o teto (teste: nominal 7.500,00 > corrigida 6.546,78). Se alguma tela ou PDF mostrar 'nominal -> corrigida', parece que a correção baixou a média. Aplicar o teto também na nominal ou devolvê-la a partir do media_corrigida. Reference: /app/backend/server.py:13584"},
+      {"endpoint": "POST /api/ppp/carta-correcao/assinada", "issue": "_pdf_assinado só procura bytes (/ByteRange, /Sig, 'ICP-Brasil', 'gov.br'); não valida a assinatura. Um PDF com os marcadores injetados recebe govbr=true (provado no teste). Para chamar de 'assinada pelo gov.br', validar com pyhanko (validate_pdf_signature + cadeia ICP-Brasil/AC Final do Governo Federal) ou ao menos ler o certificado do /Contents. Reference: /app/backend/server.py:13732-13736"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "(tabs)/ppp (web)", "issue": "CORRIGIDO: /ppp voltava para / no web por causa de href: null na Tabs.Screen", "testID": "ppp-screen", "priority": "HIGH (fixed)"},
+      {"component": "CartaAssinada", "issue": "CORRIGIDO: mensagem de erro depois de um envio com sucesso saía na cor de sucesso (usava ok em vez de um estado próprio)", "testID": "ppp-carta-<id>-msg", "priority": "LOW (fixed)"},
+      {"component": "PPP Compartilhar (web)", "issue": "Share.share sem fallback: no Chrome/Firefox desktop (navigator.share undefined) o erro é engolido e o botão não faz nada. Usar o padrão do billing.tsx:56 (copiar para a área de transferência / abrir wa.me no web). Reference: /app/frontend/app/(tabs)/ppp.tsx:57 e :89", "testID": "ppp-share-<id>, ppp-letter-share", "priority": "MEDIUM"},
+      {"component": "office-empresa Guia (web)", "issue": "Share.share no web sem navigator.share cai no catch e mostra 'Não foi possível baixar agora' (mensagem errada). Mesmo fallback do billing. Reference: /app/frontend/app/office-empresa.tsx:52", "testID": "-", "priority": "MEDIUM"},
+      {"component": "admin/index (web)", "issue": "Alert.alert('Não foi possível salvar') não aparece no react-native-web (no-op); usar mensagem na tela ou window.alert no web. Reference: /app/frontend/app/admin/index.tsx:111", "testID": "-", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/escritorio (390px)", "issues": ["Abas Equipe/Conta ficam fora da tela (rolagem horizontal da barra de abas sem indicação); considerar quebrar em 2 linhas ou mostrar sombra/seta", "Botão 'Voltar' no /escritorio (tela inicial do escritório no web) não faz nada após carga direta"]},
+      {"screen": "/servico/simulacao-beneficio ListaVinculos", "issues": ["Nome de empregador longo fica cortado no TextInput de uma linha; considerar multiline para o empregador"]},
+      {"screen": "/office-empresa", "issues": ["403 no console para perfil escritório (texto de orientação aparece; só ruído)"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter151_teto_carta_assinada.py", "/app/test_reports/pytest/iter151.xml"],
+  "action_items": [
+    "Corrigir correcao.teto para a base de normas prevalecer na mesma competência (correcao.py:32).",
+    "Aplicar o teto também em media_nominal_centavos (server.py:13584) ou não expor a nominal sem teto.",
+    "Validar de verdade a assinatura da carta (pyhanko) antes de responder govbr=true (server.py:13732).",
+    "Fallback de Share no web em (tabs)/ppp.tsx:57,89 e office-empresa.tsx:52 (copiar texto / wa.me / download).",
+    "Trocar Alert.alert por mensagem na tela no web em admin/index.tsx:111.",
+    "Opcional: abas do /escritorio em 390px; Voltar sem histórico; empregador multiline."
+  ],
+  "critical_code_review_comments": [
+    "server.py tem 17.441 linhas e escritorio/office-tools estão perto do limite; continuar extraindo módulos.",
+    "Links de PDF com ?token=<session JWT> na URL (CartaAssinada.abrir): o token de sessão fica no histórico do navegador e em logs de proxy; preferir URL assinada de curta duração como o parecer.pdf?s=.",
+    "BrandCard.load engole erros (.catch(() => {})) e o cartão some sem aviso.",
+    "Ao reenviar a carta assinada o PDF antigo no storage não é apagado (só o path é sobrescrito)."
+  ],
+  "updated_files": ["/app/frontend/app/(tabs)/_layout.tsx (ppp: href:null -> tabBarButton null + display none)", "/app/frontend/src/components/servico/CartaAssinada.tsx (estado msgOk para a cor da mensagem)", "/app/backend/tests/test_iter151_teto_carta_assinada.py (novo)"],
+  "success_rate": {"backend": "96% (26/27; 1 falha = bug real do teto)", "frontend": "~93% (web: /ppp corrigido; falham só Share no web x3 e Alert do admin)"},
+  "seed_data_creation": "Usuários/escritórios via tests/ui_setup_iter150.py + /tmp/ui151.py (ppp_analyses liberado com conferencia); tudo apagado por id (documents, office_clients, office_cases, case_events, credit_grants, acesso_espaco_log, office_members, offices, users). Objetos no storage (cartas assinadas de teste em cartas/<user>/) ficaram (sem API de remoção).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "pytest tests/test_iter151_teto_carta_assinada.py tests/test_iter150_ofertas_ppp_media_vinculos.py -n 0 (≈40s, IA real). test_iter151 tem helper assinado_pyhanko(pdf_bytes) para gerar PDF assinado. UI: python tests/ui_setup_iter150.py setup + inserir ppp_analyses liberado com conferencia (ver /tmp/ui151.py) -> localStorage 'inss_facil_token'=JSON.stringify(token). ui_setup_iter150 cleanup NÃO apaga documents/office_clients/office_cases: apagar por office_id/user_id criados. Marca própria (brand-nome/brand-logo) só aparece com marca ativa (paga) — não testado.",
+  "rca_of_issue": "/ppp no web: expo-router trata Tabs.Screen com options.href=null como rota sem link; ao abrir /ppp pela URL o navegador de abas cai na rota inicial (index) e a URL vira '/'. Reprodução: carga direta de /ppp com usuário logado -> framenavigated /ppp,/ppp,/ppp,/ . Mitigação aplicada: esconder a aba com tabBarButton: () => null e tabBarItemStyle { display: 'none' } (rota continua navegável). Verificado: /ppp abre, CartaAssinada aparece, barra mostra 4 abas, sem aviso 'Layout children must be of type Screen'."
+}

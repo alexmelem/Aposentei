@@ -115,9 +115,12 @@ def _br(iso):
 
 def requerimento(nome: str, cpf: str, divergencias: list, hoje: date) -> dict:
     """Requerimento ao INSS para incluir ou corrigir vínculos no CNIS (Lei 8.213/91, art. 29-A, § 2º). 'Só no CNIS' não entra: é conferência do segurado."""
-    itens = [x for x in divergencias if x["tipo"] in PEDIDO]
+    itens = [x for x in divergencias if x["tipo"] in PEDIDO or x["tipo"] == "guia_ausente_cnis"]
     linhas = []
     for i, x in enumerate(itens, 1):
+        if x["tipo"] == "guia_ausente_cnis":  # recolhimento próprio (GPS) que não entrou no CNIS
+            linhas.append(f"{i}. Contribuições pagas por guia (GPS): incluir no CNIS as competências {', '.join(x['competencias'])}, conforme as guias pagas anexas.")
+            continue
         ct, cn = x.get("ctps") or {}, x.get("cnis") or {}
         linhas.append(f"{i}. {x['empregador']}: " + PEDIDO[x["tipo"]].format(ci=_br(ct.get("inicio")), cf=_br(ct.get("fim")), ni=_br(cn.get("inicio")), nf=_br(cn.get("fim"))) + ".")
     paras = ["Ao Instituto Nacional do Seguro Social (INSS)", "",
@@ -127,7 +130,7 @@ def requerimento(nome: str, cpf: str, divergencias: list, hoje: date) -> dict:
              "das informações do Cadastro Nacional de Informações Sociais (CNIS), com a apresentação dos documentos que as comprovam, venho requerer:", ""] + linhas + ["",
              "Peço também que os períodos acima sejam contados no meu tempo de contribuição e na carência e que, se algum documento for considerado "
              "insuficiente, seja aberta exigência para que eu possa completar a prova antes de qualquer decisão.", "",
-             "Documentos anexos: " + DOCS + ".", "",
+             "Documentos anexos: " + ", ".join(([DOCS] if any(x["tipo"] != "guia_ausente_cnis" for x in itens) else []) + (["guias de pagamento (GPS) com o comprovante de pagamento"] if any(x["tipo"] == "guia_ausente_cnis" for x in itens) else [])) + ".", "",
              f"Local e data: ______________________, {hoje.strftime('%d/%m/%Y')}.", "", "Assinatura: __________________________________________"]
     como = ["Entre no Meu INSS (site ou aplicativo) com a sua conta gov.br.",
             "Toque em “Novo pedido” e procure por “Atualizar vínculos e remunerações”.",

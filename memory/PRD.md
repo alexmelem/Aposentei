@@ -556,3 +556,10 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Média corrigida pelo INPC/IBGE mês a mês (correcao.py, cache em app_settings 'inpc').
 - Simulador autoalimentado (lê a leitura salva ou os documentos ao abrir); lista editável de vínculos (ListaVinculos.tsx) e POST /simulacao/consumidor/tempo, que grava o tempo revisado.
 - Corrigido: função _hmac sombreava o módulo hmac (links assinados e /ppp davam 500) -> _hmac_acervo.
+
+## Dez/2026 — Iterações 151–152
+- Teto do INSS por competência antes da correção (correcao.TETO_HIST desde 07/1994 + série teto_contribuicao, que prevalece).
+- Carta à empresa assinada no assinador gratuito do gov.br (assinador.iti.br): POST/GET /ppp/carta-correcao/assinada; assinatura validada com pyhanko (integridade, cobertura total; gov.br/ICP-Brasil pelo certificado). CartaAssinada.tsx.
+- Login: CPF + PIN ou CPF + senha (POST /auth/senha/entrar, bloqueio próprio; PUT/GET /auth/senha). Conta > PIN e senha.
+- Guias GPS/carnê/DAS: pergunta no simulador; IA lê a competência; meses pagos fora do CNIS entram sozinhos (fonte 'guia'), guia sem comprovante não conta; divergência guia_ausente_cnis no requerimento. Tipo guia_inss em Documentos.
+- Web: aba /ppp abre por URL (tabBarButton oculto), compartilhar no web (utils/compartilhar.ts), abas do escritório quebram em linhas no celular, sem "Voltar" no /escritorio web.

@@ -23,7 +23,8 @@ export default function TabsLayout() {
       <Tabs.Screen name="meu-caso" options={{ title: "Meu caso", tabBarAccessibilityLabel: "Meu caso", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="file-document-outline" size={size + 2} color={color} /> }} />
       <Tabs.Screen name="documentos" options={{ title: "Documentos", tabBarAccessibilityLabel: "Documentos", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="folder-outline" size={size + 2} color={color} /> }} />
       <Tabs.Screen name="profile" options={{ title: "Conta", tabBarAccessibilityLabel: "Conta", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="account-outline" size={size + 2} color={color} /> }} />
-      <Tabs.Screen name="ppp" options={{ href: null }} />
+      {/* aba oculta: href: null fazia o web voltar para a home ao abrir /ppp */}
+      <Tabs.Screen name="ppp" options={{ tabBarButton: () => null, tabBarItemStyle: { display: "none" } }} />
     </Tabs>
   );
 }

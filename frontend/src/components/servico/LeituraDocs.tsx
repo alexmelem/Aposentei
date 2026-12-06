@@ -3,11 +3,12 @@ import { ActivityIndicator, Linking, Pressable, StyleSheet, Switch, Text, View }
 import { useRouter } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { msgErro } from "@/src/utils/erro";
+import { anosMeses } from "@/src/utils/tempo";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { ComoObter, COMO_CNIS, COMO_CTPS } from "@/src/components/servico/ComoObter";
 import { ListaVinculos } from "@/src/components/servico/ListaVinculos";
 
-const ROT: Record<string, string> = { ausente_cnis: "Falta no CNIS", sem_fim: "Sem data de saída no CNIS", inicio: "Início diferente", fim: "Saída diferente", ausente_ctps: "Só no CNIS" };
+const ROT: Record<string, string> = { guia_ausente_cnis: "Guia paga fora do CNIS", ausente_cnis: "Falta no CNIS", sem_fim: "Sem data de saída no CNIS", inicio: "Início diferente", fim: "Saída diferente", ausente_ctps: "Só no CNIS" };
 const br = (iso?: string | null) => (iso ? iso.split("-").reverse().join("/") : "em aberto");
 export type Prefill = { sexo?: string; nascimento?: string; tc: number; tc_ec: number; media_centavos?: number | null };
 
@@ -50,6 +51,11 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
         <Pressable testID={`${testID}-enviar-cnis`} onPress={() => router.push({ pathname: "/documents", params: { kind: "cnis" } } as any)} style={s.btnO}><Text style={s.btnOT}>Enviar CNIS</Text></Pressable>
         <Pressable testID={`${testID}-enviar-ctps`} onPress={() => router.push({ pathname: "/documents", params: { kind: "ctps" } } as any)} style={s.btnO}><Text style={s.btnOT}>Enviar carteira</Text></Pressable>
       </View>
+      <View style={s.guia} testID={`${testID}-guia`}>
+        <Text style={s.p}>Você já pagou o INSS por conta própria, com guia (carnê, GPS ou DAS do MEI)?</Text>
+        <Text style={s.small}>Envie a foto de cada guia paga. O app reconhece a competência e inclui sozinho o mês que não estiver no CNIS.</Text>
+        <Pressable testID={`${testID}-enviar-guia`} onPress={() => router.push({ pathname: "/documents", params: { kind: "guia_inss" } } as any)} style={s.btnO}><Text style={s.btnOT}>Sim, enviar foto das guias</Text></Pressable>
+      </View>
       <Pressable testID={`${testID}-ler`} onPress={ler} disabled={busy} style={s.btn} accessibilityRole="button">
         {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{r ? "Ler de novo" : "Ler meus documentos"}</Text>}
       </Pressable>
@@ -57,7 +63,8 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
       {err ? <Text style={[s.small, { color: colors.error }]} testID={`${testID}-erro`}>{err}</Text> : null}
       {r ? (
         <View style={{ gap: spacing.sm }} testID={`${testID}-resultado`}>
-          <Text style={s.p}>Pelo CNIS: <Text style={s.b}>{Math.floor(r.tempo.cnis.tc / 12)} anos e {r.tempo.cnis.tc % 12} meses</Text> de contribuição.{r.tempo.media_centavos ? ` Média dos salários desde 07/1994: ${(r.tempo.media_centavos / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} ${r.tempo.corrigido_ate ? `(corrigida mês a mês pelo INPC até ${r.tempo.corrigido_ate})` : "(sem correção monetária)"}.` : ""}</Text>
+          <Text style={s.p}>Pelo CNIS: <Text style={s.b}>{anosMeses(r.tempo.cnis.tc)}</Text> de contribuição.{r.tempo.media_centavos ? ` Média dos salários desde 07/1994: ${(r.tempo.media_centavos / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} ${r.tempo.corrigido_ate ? `(corrigida mês a mês pelo INPC até ${r.tempo.corrigido_ate})` : "(sem correção monetária)"}${r.tempo.limitados_ao_teto ? `, com ${r.tempo.limitados_ao_teto} salário(s) limitado(s) ao teto do INSS da época` : ""}.` : ""}</Text>
+          {r.guias?.lidas ? <Text style={[s.small, { color: colors.success }]} testID={`${testID}-guias-res`}>{r.guias.lidas} guia(s) lida(s): {r.guias.fora_do_cnis.length ? `${r.guias.fora_do_cnis.length} mês(es) fora do CNIS incluído(s) automaticamente` : "todas já constam no CNIS"}.{r.guias.sem_pagamento ? ` ${r.guias.sem_pagamento} guia(s) sem comprovante de pagamento não foram contadas.` : ""}</Text> : null}
           {!r.tem_ctps ? <Text style={[s.small, { color: colors.warning }]}>A carteira não foi enviada: não deu para conferir se falta algum vínculo no CNIS.</Text> : null}
           {r.tempo.so_na_carteira_meses ? (
             <View style={s.row}>
@@ -69,7 +76,7 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
             <View key={i} style={s.item} testID={`${testID}-div-${i}`}>
               <Text style={s.tag}>{ROT[d.tipo]}</Text>
               <Text style={s.b}>{d.empregador}</Text>
-              <Text style={s.small}>CNIS: {d.cnis ? `${br(d.cnis.inicio)} a ${br(d.cnis.fim)}` : "não consta"} · Carteira: {d.ctps ? `${br(d.ctps.inicio)} a ${br(d.ctps.fim)}` : "não consta"}</Text>
+              {d.tipo !== "guia_ausente_cnis" ? <Text style={s.small}>CNIS: {d.cnis ? `${br(d.cnis.inicio)} a ${br(d.cnis.fim)}` : "não consta"} · Carteira: {d.ctps ? `${br(d.ctps.inicio)} a ${br(d.ctps.fim)}` : "não consta"}</Text> : null}
               <Text style={s.small}>{d.problema}</Text>
             </View>
           ))}
@@ -95,6 +102,7 @@ const s = StyleSheet.create({
   btnT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onBrandPrimary },
   btnO: { flex: 1, minHeight: 48, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.sm },
   btnOT: { fontSize: 15, fontWeight: "700", color: colors.brandPrimary, textAlign: "center" },
+  guia: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, padding: spacing.sm, gap: spacing.xs },
   item: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, padding: spacing.sm, gap: 4 },
   tag: { fontSize: 13, fontWeight: "800", color: colors.warning },
 });

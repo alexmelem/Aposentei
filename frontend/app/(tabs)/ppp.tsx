@@ -1,5 +1,7 @@
+import { CartaAssinada } from "@/src/components/servico/CartaAssinada";
+import { compartilhar } from "@/src/utils/compartilhar";
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -53,7 +55,7 @@ export default function Ppp({ embedded = false }: { embedded?: boolean }) {
     } catch { setLetterErr("Não foi possível gerar a carta agora. Tente de novo."); }
     finally { setLetterBusy(false); }
   };
-  const shareLetter = async () => { try { await Share.share({ message: `Solicitação do meu PPP — ${letter.empresa.trim()}\n${letterUrl}` }); } catch {} };
+  const shareLetter = async () => { await compartilhar(`Solicitação do meu PPP — ${letter.empresa.trim()}\n${letterUrl}`, "Solicitação do PPP"); };
   const [selected, setSelected] = useState<string[]>([]);
   const [declared, setDeclared] = useState(false);
   const [busy, setBusy] = useState<"up" | "order" | "load" | null>(null);
@@ -85,7 +87,7 @@ export default function Ppp({ embedded = false }: { embedded?: boolean }) {
   };
   const sharePdf = async (o: Order) => {
     if (!o.pdf_url) return;
-    try { await Share.share({ message: `Análise do meu PPP — Aposentei!\n${o.pdf_url}` }); } catch {}
+    await compartilhar(`Análise do meu PPP — Aposentei!\n${o.pdf_url}`, "Análise do PPP");
   };
 
   const upload = async () => {
@@ -257,7 +259,7 @@ export default function Ppp({ embedded = false }: { embedded?: boolean }) {
               <>
                 <PrimaryButton testID={`ppp-pdf-${o.ppp_id}`} title="Baixar parecer em PDF" onPress={() => Linking.openURL(o.pdf_url!)} icon={<MaterialCommunityIcons name="file-pdf-box" size={26} color={colors.onBrandPrimary} />} />
                 <PrimaryButton testID={`ppp-share-${o.ppp_id}`} title="Compartilhar parecer" variant="outline" onPress={() => sharePdf(o)} icon={<MaterialCommunityIcons name="share-variant" size={24} color={colors.brandPrimary} />} />
-                {(o as any).tem_conferencia ? <PrimaryButton testID={`ppp-carta-${o.ppp_id}`} title="Carta à empresa pedindo o PPP corrigido" variant="outline" onPress={async () => Linking.openURL(`${API_URL}/api/ppp/carta-correcao?ppp_id=${o.ppp_id}&token=${encodeURIComponent((await getToken()) || "")}`)} icon={<MaterialCommunityIcons name="email-edit-outline" size={24} color={colors.brandPrimary} />} /> : null}
+                {(o as any).tem_conferencia ? <CartaAssinada pppId={o.ppp_id} assinada={(o as any).carta_assinada} testID={`ppp-carta-${o.ppp_id}`} /> : null}
               </>
             ) : null}
           </View>

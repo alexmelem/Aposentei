@@ -1,5 +1,6 @@
+import { compartilhar } from "@/src/utils/compartilhar";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
@@ -49,8 +50,8 @@ function OfficeEmpresa() {
         a.href = url; a.download = "guia-de-orientacao.txt"; a.click(); g.URL.revokeObjectURL(url);
         return;
       }
-      await Share.share({ title: "Guia de orientação", message: texto });
-    } catch { setErr("Não foi possível baixar agora. Tente de novo."); }
+      if (await compartilhar(texto, "Guia de orientação") === "falhou") setErr("Não foi possível compartilhar agora. Tente de novo.");
+    } catch { setErr("Não foi possível compartilhar agora. Tente de novo."); }
   };
 
   if (!telas) return <View style={[s.root, s.center]}><ActivityIndicator size="large" color={colors.brandPrimary} /></View>;

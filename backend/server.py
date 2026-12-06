@@ -634,6 +634,68 @@ async def pin_entrar(body: PinEntrarIn, req: Request):
     return {"session_token": make_jwt(u["user_id"]), "user": UserOut(**user_out)}
 
 
+class SenhaEntrarIn(BaseModel):
+    cpf: str = Field(max_length=20)
+    senha: str = Field(max_length=72)
+
+
+class SenhaIn(BaseModel):
+    senha: str = Field(min_length=8, max_length=72)
+    atual: Optional[str] = Field(None, max_length=72)
+
+
+_SENHA_DUMMY = hash_password("senha-falsa-para-tempo-constante")
+
+
+@api.post("/auth/senha/entrar")
+async def senha_entrar(body: SenhaEntrarIn, req: Request):
+    """CPF + senha (alternativa ao PIN). Mesma resposta para CPF inexistente, sem senha ou senha errada; bloqueio próprio
+    (5 erros em 15 min bloqueiam a senha da conta; 30 erros no mesmo IP bloqueiam o IP). Não mexe no bloqueio do PIN."""
+    t = now_utc()
+    ip = _ac_ip(req)
+    if await db.pin_falhas_ip.count_documents({"ip": ip, "em": {"$gt": t - timedelta(minutes=15)}}) >= 30:
+        raise HTTPException(status_code=429, detail="muitas_tentativas")
+    u = await _user_por_cpf(body.cpf)
+    ok = verify_password(body.senha or "", (u or {}).get("password_hash") or _SENHA_DUMMY)
+    bloq = bool(u and u.get("senha_bloqueio") and _aware(u["senha_bloqueio"]) > t)
+    if not u or not u.get("password_hash") or bloq or not ok:
+        if u and u.get("password_hash") and not bloq:
+            jan = u.get("senha_janela")
+            if not jan or (t - _aware(jan)) > timedelta(minutes=15):
+                await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"senha_janela": t, "senha_falhas": 1}})
+            else:
+                r = await db.users.find_one_and_update({"user_id": u["user_id"]}, {"$inc": {"senha_falhas": 1}}, projection={"_id": 0, "senha_falhas": 1}, return_document=ReturnDocument.AFTER)
+                if (r or {}).get("senha_falhas", 0) >= 5:
+                    await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"senha_bloqueio": t + timedelta(minutes=15)}})
+        await db.pin_falhas_ip.insert_one({"ip": ip, "em": t})
+        raise HTTPException(status_code=401, detail="credenciais_invalidas")
+    await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"senha_falhas": 0, "senha_janela": None, "last_login_at": t}})
+    user_out = {k: v for k, v in u.items() if k not in ("password_hash", "pin_hash")}
+    user_out["contact_complete"] = _contact_complete(u)
+    return {"session_token": make_jwt(u["user_id"]), "user": UserOut(**user_out)}
+
+
+@api.get("/auth/senha")
+async def senha_status(user=Depends(get_user)):
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "password_hash": 1})
+    return {"tem_senha": bool((u or {}).get("password_hash"))}
+
+
+@api.put("/auth/senha")
+async def senha_definir(body: SenhaIn, user=Depends(get_user)):
+    """Cria a senha (quem já entrou) ou troca (exige a senha atual). Só o hash é guardado."""
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "password_hash": 1, "cpf": 1})
+    if len(re.sub(r"\D", "", str((u or {}).get("cpf") or ""))) != 11:
+        raise HTTPException(status_code=409, detail="cpf_obrigatorio")
+    if (u or {}).get("password_hash") and not verify_password(body.atual or "", u["password_hash"]):
+        raise HTTPException(status_code=403, detail="senha_atual_incorreta")
+    if not re.search(r"[A-Za-z]", body.senha) or not re.search(r"\d", body.senha):
+        raise HTTPException(status_code=422, detail="senha_fraca")
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"password_hash": hash_password(body.senha), "senha_definida_em": now_utc(),
+                                                                       "senha_falhas": 0, "senha_janela": None, "senha_bloqueio": None}})
+    return {"ok": True}
+
+
 def _cpf_dv_ok(d: str) -> bool:
     if len(d) != 11 or d == d[0] * 11:
         return False
@@ -8182,6 +8244,7 @@ def _ppp_out(o: dict, full: bool = False) -> dict:
     out["pdf_url"] = f"{PUBLIC_BASE['url'] or ''}/api/ppp/{o['ppp_id']}/parecer.pdf?s={_rsig('ppp', o['ppp_id'])}" if o.get("status") == "liberado" else None
     out["status_label"] = PPP_STATUS.get(o.get("status"), o.get("status"))
     out["tem_conferencia"] = bool(o.get("conferencia"))
+    out["carta_assinada"] = bool(o.get("carta_assinada"))
     out["parecer"] = o.get("parecer") if (full or o.get("status") == "liberado") else None
     if full:
         out.update({k: o.get(k) for k in ("user_id", "draft", "draft_error", "paid_manually_by", "released_by")})
@@ -13544,6 +13607,50 @@ SIM_CTPS_PROMPT = (
     "fim vazio quando não houver data de saída. Não invente datas.")
 
 
+GUIA_PROMPT = (
+    "Você lê guias de pagamento do INSS (GPS, carnê ou DAS do MEI), em foto ou PDF. Responda SOMENTE JSON: "
+    '{"guias":[{"competencia":"mm/aaaa","codigo_pagamento":"","valor":0.0,"data_pagamento":"dd/mm/aaaa","autenticacao":true}]}. '
+    "Uma entrada por competência paga. 'autenticacao' = há autenticação bancária ou comprovante de pagamento. Não invente.")
+# código de pagamento da GPS -> alíquota sobre o salário de contribuição (para chegar ao salário a partir do valor pago)
+ALIQ_GPS = {"1007": 0.20, "1104": 0.20, "1120": 0.20, "1406": 0.20, "1457": 0.20, "1163": 0.11, "1236": 0.11, "1287": 0.11, "1473": 0.11, "1490": 0.11, "1929": 0.05, "1910": 0.05}
+
+
+def _guias_fora_do_cnis(guias: list, rem: list) -> dict:
+    """Competências pagas por guia que não aparecem no CNIS: viram períodos (meses seguidos juntos) e remunerações."""
+    no_cnis = {r["competencia"] for r in rem}
+    comps, sal = set(), {}
+    sem_pagamento = 0
+    for g in guias:
+        if g.get("autenticacao") is False and not str(g.get("data_pagamento") or "").strip():  # guia emitida e não paga não conta
+            sem_pagamento += 1
+            continue
+        c = str(g.get("competencia") or "").strip()
+        c = ("0" + c) if re.fullmatch(r"\d/\d{4}", c) else c
+        if not re.fullmatch(r"(0[1-9]|1[0-2])/\d{4}", c):
+            continue
+        comps.add(c)
+        cod = re.sub(r"\D", "", str(g.get("codigo_pagamento") or ""))
+        with suppress(TypeError, ValueError):
+            if cod in ALIQ_GPS and float(g.get("valor") or 0) > 0:
+                sal[c] = round(float(g["valor"]) / ALIQ_GPS[cod], 2)
+    fora = sorted((c for c in comps if c not in no_cnis), key=lambda c: (c[3:], c[:2]))
+    vs, ini, ant = [], None, None
+    for c in fora + [None]:
+        k = (int(c[3:]), int(c[:2])) if c else None
+        if ant and (not k or k != ((ant[0] + 1, 1) if ant[1] == 12 else (ant[0], ant[1] + 1))):
+            from calendar import monthrange
+            fim = date(ant[0], ant[1], monthrange(ant[0], ant[1])[1])
+            vs.append({"empregador": "Contribuições pagas por guia (GPS)", "inicio": date(ini[0], ini[1], 1).isoformat(), "fim": fim.isoformat(), "ultima": fim.replace(day=1).isoformat(), "fonte": "guia"})
+            ini = None
+        if k and not ini:
+            ini = k
+        ant = k
+    div = [{"tipo": "guia_ausente_cnis", "empregador": "Contribuições pagas por guia (GPS)", "competencias": fora,
+            "problema": f"{len(fora)} competência(s) paga(s) por guia não aparecem no CNIS: {', '.join(fora[:12])}{'…' if len(fora) > 12 else ''}.", "ctps": None, "cnis": None}] if fora else []
+    return {"vinculos": vs, "remuneracoes": [{"competencia": c, "valor": sal[c]} for c in fora if c in sal], "divergencias": div,
+            "competencias": fora, "ja_no_cnis": len(comps) - len(fora), "sem_pagamento": sem_pagamento}
+
+
 def _vin_ia(rows) -> list:
     out = []
     for v in rows or []:
@@ -13568,6 +13675,9 @@ async def simulacao_documentos(user=Depends(get_user)):
     ctps = []
     for l in await asyncio.gather(*[_ler_doc(d, SIM_CTPS_PROMPT, "leitura_sim") for d in await _docs_de(user["user_id"], "ctps", 6)]):  # leituras em paralelo
         ctps += _vin_ia(l.get("vinculos"))
+    guias = []
+    for l in await asyncio.gather(*[_ler_doc(d, GUIA_PROMPT, "leitura_guia") for d in await _docs_de(user["user_id"], "guia_inss", 120)]):
+        guias += [g for g in l.get("guias") or [] if isinstance(g, dict)]
     rem = []
     for r in lc.get("remuneracoes") or []:
         c = str((r or {}).get("competencia") or "").strip()
@@ -13576,17 +13686,23 @@ async def simulacao_documentos(user=Depends(get_user)):
             if re.fullmatch(r"\d{2}/\d{4}", c):
                 rem.append({"competencia": c, "valor": float(r.get("valor") or 0)})
     hoje = datetime.now(TZ).date()
+    gv = _guias_fora_do_cnis(guias, rem)  # competência paga por guia que não está no CNIS entra sozinha
+    cnis += gv["vinculos"]
+    rem += gv["remuneracoes"]
     t = _sim.tempo_dos_vinculos(cnis, ctps, rem, hoje, _vin._d)
-    mc = _corr.media_corrigida(rem, await _inpc(), hoje)
+    tetos = [((int(n["inicio"][:4]), int(n["inicio"][5:7])), float(n["valor"])) async for n in db.norm_items.find({"serie": "teto_contribuicao", "status": "vigente"}, {"_id": 0, "inicio": 1, "valor": 1})]
+    mc = _corr.media_corrigida(rem, await _inpc(), hoje, tetos)
     if mc.get("media_centavos"):
-        t["media_nominal_centavos"], t["media_centavos"], t["corrigido_ate"] = t["media_centavos"], mc["media_centavos"], mc["corrigido_ate"]
+        t["media_nominal_centavos"], t["media_centavos"], t["corrigido_ate"] = mc["media_nominal_centavos"], mc["media_centavos"], mc["corrigido_ate"]  # nominal já com o teto
+        t["limitados_ao_teto"] = mc["limitados_ao_teto"]
     comp = _vin.comparar(cnis, ctps, hoje) if ctps else None
-    lista = [{**v, "fonte": "cnis"} for v in cnis] + [{**v, "fonte": "ctps", "ultima": None} for v in ctps
+    lista = [{**v, "fonte": v.get("fonte") or "cnis"} for v in cnis] + [{**v, "fonte": "ctps", "ultima": None} for v in ctps
                                                       if not any(d["tipo"] != "ausente_cnis" and d.get("ctps") == v for d in (comp or {}).get("divergencias") or [])
                                                       and any(d["tipo"] == "ausente_cnis" and d.get("ctps") == v for d in (comp or {}).get("divergencias") or [])]
     nasc = _vin._d(lc.get("nascimento"))
     out = {"nascimento": nasc.isoformat() if nasc else None, "sexo": (lc.get("sexo") or "").upper()[:1] or await _user_sexo(user["user_id"]),
-           "tempo": t, "tem_ctps": bool(ctps), "divergencias": (comp or {}).get("divergencias") or [], "resumo_divergencias": (comp or {}).get("resumo"),
+           "tempo": t, "tem_ctps": bool(ctps), "divergencias": ((comp or {}).get("divergencias") or []) + gv["divergencias"], "resumo_divergencias": (comp or {}).get("resumo"),
+           "guias": {"lidas": len(guias), "fora_do_cnis": gv["competencias"], "ja_no_cnis": gv["ja_no_cnis"], "sem_pagamento": gv["sem_pagamento"]},
            "vinculos_ctps": ctps, "vinculos": lista, "remuneracoes": rem, "lido_em": now_utc().isoformat()}
     await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "leitura": out}}, upsert=True)
     return out
@@ -13613,7 +13729,7 @@ class VinculoEdIn(BaseModel):
     inicio: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     fim: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     ultima: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
-    fonte: str = Field("manual", pattern=r"^(cnis|ctps|manual)$")
+    fonte: str = Field("manual", pattern=r"^(cnis|ctps|manual|guia)$")
 
 
 class TempoIn(BaseModel):
@@ -13724,6 +13840,60 @@ async def ppp_carta_correcao(ppp_id: Optional[str] = None, user=Depends(get_user
     paras = _pppa.carta(o["conferencia"], user.get("name") or "", (o["conferencia"].get("dados") or {}).get("empresa") or "", datetime.now(TZ).date())
     pdf = await run_in_threadpool(_render_pdf, "Pedido de correção do PPP", paras)
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="carta_correcao_ppp.pdf"'})
+
+
+def _pdf_assinado(data: bytes) -> dict:
+    """Valida criptograficamente a assinatura do PDF (o documento não mudou depois de assinado) e identifica se o
+    certificado é do gov.br / ICP-Brasil pela cadeia do emissor. Marcador de texto não conta como assinatura."""
+    import io
+    from pyhanko.pdf_utils.reader import PdfFileReader
+    from pyhanko.sign.validation import validate_pdf_signature
+    if data[:4] != b"%PDF":
+        return {"assinado": False, "govbr": False}
+    try:
+        sigs = PdfFileReader(io.BytesIO(data), strict=False).embedded_signatures
+    except Exception:
+        return {"assinado": False, "govbr": False}
+    for sig in sigs:
+        try:
+            st = validate_pdf_signature(sig)
+        except Exception:
+            continue
+        if not st.intact or not st.coverage or "ENTIRE" not in str(st.coverage):
+            continue
+        cert = st.signing_cert
+        nomes = " ".join(str(x) for x in (cert.issuer.human_friendly, cert.subject.human_friendly)) if cert else ""
+        return {"assinado": True, "govbr": any(k in nomes for k in ("gov-br", "gov.br", "GOV.BR", "ICP-Brasil", "Governo Federal")),
+                "assinante": cert.subject.human_friendly[:200] if cert else None}
+    return {"assinado": False, "govbr": False}
+
+
+@api.post("/ppp/carta-correcao/assinada")
+async def ppp_carta_assinada(ppp_id: str = Form(...), file: UploadFile = File(...), user=Depends(get_user)):
+    """Recebe a carta assinada no assinador gratuito do gov.br e guarda junto da análise do PPP."""
+    o = await db.ppp_analyses.find_one({"user_id": user["user_id"], "ppp_id": ppp_id, "status": "liberado"}, {"_id": 0, "ppp_id": 1})
+    if not o:
+        raise HTTPException(status_code=404, detail={"codigo": "PP-03", "texto": "Análise do PPP não encontrada."})
+    data = await file.read()
+    if len(data) > 15_000_000:
+        raise HTTPException(status_code=400, detail={"codigo": "PP-04", "texto": "Arquivo acima de 15 MB."})
+    chk = await run_in_threadpool(_pdf_assinado, data)  # o pyhanko roda o próprio laço assíncrono: fora do laço do servidor
+    if not chk["assinado"]:
+        raise HTTPException(status_code=422, detail={"codigo": "PP-05", "texto": "Este PDF não tem assinatura digital. Assine no assinador do gov.br e envie o arquivo que ele gerar."})
+    path = f"{APP_NAME}/cartas/{user['user_id']}/{ppp_id}_{uuid.uuid4().hex[:6]}.pdf"
+    await run_in_threadpool(_put_object_sync, path, data, "application/pdf")
+    info = {"path": path, "em": now_utc(), "govbr": chk["govbr"], "assinante": chk.get("assinante")}
+    await db.ppp_analyses.update_one({"ppp_id": ppp_id}, {"$set": {"carta_assinada": info}})
+    return {"ok": True, "govbr": chk["govbr"], "em": info["em"].isoformat()}
+
+
+@api.get("/ppp/carta-correcao/assinada")
+async def ppp_carta_assinada_get(ppp_id: str, user=Depends(get_user)):
+    o = await db.ppp_analyses.find_one({"user_id": user["user_id"], "ppp_id": ppp_id}, {"_id": 0, "carta_assinada": 1})
+    if not (o or {}).get("carta_assinada"):
+        raise HTTPException(status_code=404, detail={"codigo": "PP-06", "texto": "Carta assinada ainda não enviada."})
+    data, _ = await run_in_threadpool(_get_object_sync, o["carta_assinada"]["path"])
+    return Response(content=data, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="carta_correcao_ppp_assinada.pdf"'})
 
 
 async def _req_pdf(user: dict, divergencias: list) -> Response:
