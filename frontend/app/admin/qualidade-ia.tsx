@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, T
 import { Stack, useFocusEffect } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { MargemIA } from "@/src/components/admin/MargemIA";
 
 const DIAS = [7, 30, 90];
 
@@ -30,6 +31,7 @@ export default function QualidadeIA() {
         </View>
       </View>
       {d === null ? <ActivityIndicator color={colors.brandPrimary} /> : d === false ? <Text style={s.p}>Não foi possível carregar.</Text> : (<>
+        <MargemIA />
         <View style={s.card} testID="qia-modelos">
           <Text style={s.t}>Uso por IA</Text>
           {d.por_modelo.length ? d.por_modelo.map((m: any) => (

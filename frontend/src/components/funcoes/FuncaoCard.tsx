@@ -102,7 +102,7 @@ function SugestaoItem({ x, pro, plano, onDone }: { x: any; pro: boolean; plano?:
   };
   const usarPlano = async () => {
     setBusy("plano"); setMsg(null);
-    try { await api<any>(`/servicos/${x.slug}/usar-ilimitado`, { method: "POST" }); setMsg({ ok: true, t: "Liberado pelo seu plano Recorrente." }); setTimeout(() => onDone?.(), 1200); }
+    try { await api<any>(`/servicos/${x.slug}/usar-ilimitado`, { method: "POST" }); setMsg({ ok: true, t: "Liberado pelo sua assinatura." }); setTimeout(() => onDone?.(), 1200); }
     catch (e: any) { setMsg({ ok: false, t: String(e?.message || "") === "limite_uso_mes" ? "Você já usou os serviços do mês no plano. Contrate avulso abaixo." : "Não foi possível liberar agora." }); }
     finally { setBusy(""); }
   };
@@ -134,7 +134,7 @@ function SugestaoItem({ x, pro, plano, onDone }: { x: any; pro: boolean; plano?:
         <View style={{ gap: spacing.xs }} testID={`sugestao-${x.slug}-pagamento`}>
           {plano && !x.gratuito ? (
             <Pressable testID={`sugestao-${x.slug}-plano`} disabled={!!busy} onPress={usarPlano} style={s.btnO} accessibilityRole="button">
-              {busy === "plano" ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.btnOT}>Liberar pelo meu plano Recorrente</Text>}
+              {busy === "plano" ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.btnOT}>Liberar pelo minha assinatura</Text>}
             </Pressable>
           ) : null}
           {x.gratuito ? (

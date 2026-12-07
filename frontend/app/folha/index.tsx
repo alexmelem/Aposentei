@@ -37,7 +37,7 @@ export default function FolhaPainel() {
       <ScrollView contentContainerStyle={[s.scroll, { paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
         {bloq ? (
           <View style={s.card} testID="folha-bloq">
-            <Text style={s.t}>Folha de pagamento: adicional do Plano Recorrente</Text>
+            <Text style={s.t}>Folha de pagamento: adicional da Assinatura</Text>
             <Text style={s.small}>R$ 100,00 por mês. Cadastre empresas e funcionários sem limite, importe a planilha, emita holerites, guias, férias, 13º e rescisão, os valores para a DCTFWeb e o DARF, os lançamentos contábeis e envie tudo ao cliente por e-mail.</Text>
             <Pressable testID="folha-bloq-planos" onPress={() => router.push("/planos" as any)} style={s.cta} accessibilityRole="button"><Text style={s.ctaT}>Adicionar a folha ao meu plano</Text></Pressable>
           </View>

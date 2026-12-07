@@ -6,12 +6,12 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 export const VANTAGENS: Record<string, { titulo: string; itens: [string, string, string][] }> = {
   consumidor: { titulo: "Por que resolver com o Aposentei!", itens: [
     ["file-search-outline", "Seu caso lido de verdade", "Lemos o seu CNIS e os documentos e mostramos o que falta, antes de você pedir o benefício."],
-    ["cash-check", "Sem pagar por consulta", "No Plano Recorrente você usa todos os serviços pagos por um valor fixo no mês."],
+    ["cash-check", "Sem pagar por consulta", "Na Assinatura você usa todos os serviços pagos por um valor fixo no mês."],
     ["account-heart-outline", "Menos fila, menos idas ao INSS", "Roteiro passo a passo para cada pedido, na linguagem de quem não é especialista."]] },
   escritorio: { titulo: "Mais casos, menos horas de conferência", itens: [
     ["timer-sand", "Horas de conferência viram minutos", "CNIS, CTPS e PPP lidos e cruzados em um só lugar, com o tempo e as pendências de cada cliente."],
     ["gavel", "Peças a partir dos fatos do caso", "Minutas montadas com os dados conferidos; você revisa e assina."],
-    ["calendar-check", "Prazos e clientes sob controle", "Painel de prazos, triagem na linguagem do advogado e serviços no Recorrente sem cobrança por serviço (peças judiciais como adicional)."]] },
+    ["calendar-check", "Prazos e clientes sob controle", "Painel de prazos, triagem na linguagem do advogado e serviços na assinatura sem cobrança por serviço (peças judiciais como adicional)."]] },
   contabil: { titulo: "A folha e o previdenciário dos clientes em um só lugar", itens: [
     ["file-table-outline", "Folha completa, do lançamento ao contábil", "Holerites, guias, Receita (DCTFWeb e DARF), lançamentos do Diário e informe de rendimentos."],
     ["email-fast-outline", "Cliente atendido sem retrabalho", "Envio por e-mail para a empresa e para cada funcionário, com recibo de quem abriu."],

@@ -41,7 +41,7 @@ export default function TesteLinks() {
           <TextInput testID="teste-email" value={f.email} onChangeText={(v) => setF({ ...f, email: v })} placeholder="E-mail para enviar (opcional)" placeholderTextColor={colors.muted} style={s.input} autoCapitalize="none" keyboardType="email-address" />
           <Pressable testID="teste-criar" onPress={criar} style={s.cta}><Text style={s.ctaT}>{f.email.trim() ? "Criar e enviar por e-mail" : "Criar link para compartilhar"}</Text></Pressable>
           {msg ? <Text testID="teste-admin-msg" selectable style={[s.d, { color: msg.ok ? colors.success : colors.error }]}>{msg.t}</Text> : null}
-          <Text style={s.d}>O link vale 7 dias para ativar e é de uso único. Ativado, libera o Plano Recorrente completo do perfil por 24 horas, sem cobrança.</Text>
+          <Text style={s.d}>O link vale 7 dias para ativar e é de uso único. Ativado, libera a Assinatura completa do perfil por 24 horas, sem cobrança.</Text>
         </View>
         {lista.map((l) => (
           <View key={l.token} style={s.card} testID={`teste-link-${l.token}`}>

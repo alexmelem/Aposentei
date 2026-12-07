@@ -123,8 +123,9 @@ def carregar(path: Path = CSV) -> dict:
             it["nome"] = (perfil != "consumidor" and NOMES_PRO.get(it["slug"])) or NOMES_CLAROS.get(it["slug"], it["nome"])
             t = tx.get(perfil, {}).get(it["slug"])  # texto comercial: o que é, vantagem do plano e resultado (sem detalhe interno do motor)
             if t:
-                it.update({"descricao": t["descricao"], "vantagem_plano": t.get("plano"), "resultado_cliente": t.get("cliente"),
-                           "resultado_profissional": t.get("profissional"), "rotulo_plano": rot.get("plano"),
+                # profissionais (dez/2026): tudo está incluído na assinatura do perfil; a vantagem do plano não se repete em cada serviço
+                it.update({"descricao": t["descricao"], "vantagem_plano": t.get("plano") if perfil == "consumidor" else None, "resultado_cliente": t.get("cliente"),
+                           "resultado_profissional": t.get("profissional"), "rotulo_plano": rot.get("plano") if perfil == "consumidor" else None,
                            "rotulo_cliente": rot.get("cliente"), "rotulo_profissional": rot.get("profissional")})
     return itens
 
@@ -160,7 +161,7 @@ def _folha(itens: dict):
             lista.insert(0, {**base, "slug": "folha-pagamento", "nome": "Folha de pagamento — cadastro, cálculo e documentos",
                              "descricao": "Cadastre empresas e funcionários ou importe a planilha, lance o mês e emita holerites, resumo, guias, férias, 13º e rescisão.",
                              "saida_permitida": "holerites, resumo da folha, guias, valores para a DCTFWeb e o DARF, lançamentos contábeis, recibos de férias e 13º, termo de rescisão",
-                             "adicional_mensal": 100.0, "modelo": "adicional_recorrente"})  # dez/2026: adicional de R$ 100/mês no Plano Recorrente
+                             "adicional_mensal": 100.0, "modelo": "adicional_recorrente"})  # dez/2026: adicional de R$ 100/mês na Assinatura
 
 
 def _v12(itens: dict):

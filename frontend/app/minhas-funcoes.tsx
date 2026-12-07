@@ -38,9 +38,9 @@ export default function MinhasFuncoes() {
       ) : (<>
         <View style={s.card} testID="funcoes-plano">
           <Text style={s.t}>Seu plano</Text>
-          <Text style={s.p}>{pl?.nome ? `${pl.nome}${pl.teste_24h ? " (teste de 24 horas)" : ""}${pl.renova ? ` · renova em ${new Date(pl.renova).toLocaleDateString("pt-BR")}` : ""}` : "Sem plano Recorrente: você paga só o serviço que usar."}</Text>
+          <Text style={s.p}>{pl?.nome ? `${pl.nome}${pl.teste_24h ? " (teste de 24 horas)" : ""}${pl.renova ? ` · renova em ${new Date(pl.renova).toLocaleDateString("pt-BR")}` : ""}` : "Sem assinatura: você paga só o serviço que usar."}</Text>
           {pl?.adicionais?.length ? pl.adicionais.map((a: any) => (
-            <Text key={a.chave} style={s.p} testID={`funcoes-adicional-${a.chave}`}>{a.ativo ? "✓" : "○"} {a.nome} · R$ {a.preco.toFixed(2).replace(".", ",")}/mês{a.ativo ? " (ativo)" : ""}</Text>
+            <Text key={a.chave} style={s.p} testID={`funcoes-adicional-${a.chave}`}>{a.ativo ? "✓" : "○"} {a.nome} · {a.preco_combo ? `R$ ${a.preco_combo.toFixed(2).replace(".", ",")}/mês (10% de desconto por usar ${a.combo_de})` : `R$ ${a.preco.toFixed(2).replace(".", ",")}/mês`}{a.ativo ? " (ativo)" : ""}</Text>
           )) : null}
           <Pressable testID="funcoes-gerenciar-plano" onPress={() => router.push((pl?.gerenciar || "/planos") as any)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>{pl?.nome ? "Gerenciar plano e adicionais" : "Ver planos"}</Text></Pressable>
         </View>

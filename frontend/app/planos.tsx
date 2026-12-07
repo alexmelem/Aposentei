@@ -10,7 +10,7 @@ const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigi
 const IA_PRECO = 129;  // adicional de IA (conversa), mensal
 const CICLOS: [string, string][] = [["mensal", "Mensal"], ["trimestral", "Trimestral"], ["semestral", "Semestral"], ["anual", "Anual"]];
 
-/** Planos Recorrentes do perfil (planilha v9): quatro ciclos com desconto crescente, usuários adicionais e marca própria sempre mensais. */
+/** Assinaturas do perfil (planilha v9): quatro ciclos com desconto crescente, usuários adicionais e marca própria sempre mensais. */
 export default function Planos() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -76,8 +76,8 @@ export default function Planos() {
       setMsg({ ok: true, t: r.isento ? "Plano ativado sem custo (conta interna)." : r.status === "pago" ? "Troca feita: o saldo do plano atual pagou o novo, que já está ativo." : r.invoice_url ? "Pedido criado. Abrimos a página de pagamento." : "Pedido criado. A equipe envia o link de pagamento." });
       if (r.invoice_url) Linking.openURL(r.invoice_url);
     } catch (e: any) {
-      const ERR: Record<string, string> = { peca_exige_recorrente: "As peças judiciais são adicional do Plano Recorrente: escolha um plano.", peca_ja_ativa: "O adicional de peças já está ativo.",
-        folha_exige_recorrente: "A folha é adicional do Plano Recorrente: escolha um plano.", folha_ja_ativa: "O adicional da folha já está ativo.", troca_nao_permitida: "Plano menor ou ciclo mais curto só na renovação." };
+      const ERR: Record<string, string> = { peca_exige_recorrente: "As peças judiciais são adicional da Assinatura: escolha um plano.", peca_ja_ativa: "O adicional de peças já está ativo.",
+        folha_exige_recorrente: "A folha é adicional da Assinatura: escolha um plano.", folha_ja_ativa: "O adicional da folha já está ativo.", troca_nao_permitida: "Plano menor ou ciclo mais curto só na renovação." };
       setMsg({ ok: false, t: ERR[String(e?.message)] || "Não foi possível criar o pedido agora." });
     }
     finally { setBusy(false); }
@@ -92,7 +92,7 @@ export default function Planos() {
           </Pressable>
           <Text style={styles.h1} accessibilityRole="header">Escolha seu plano</Text>
         </View>
-        <Text style={styles.lead}>Recorrente: acesso a qualquer serviço do seu perfil, sem cobrar por serviço. Quanto maior o ciclo, maior o desconto.</Text>
+        <Text style={styles.lead}>Assinatura: acesso a qualquer serviço do seu perfil, sem cobrar por serviço. Quanto maior o ciclo, maior o desconto.</Text>
         <Text style={styles.muted} testID="planos-uso-justo">O processamento com IA tem limite mensal de usos por causa do uso de dados. Passou do limite? Compre um pacote de usos adicionais, com preço proporcional ao plano.</Text>
 
         {sub?.bloqueado ? <Text style={[styles.lead, { color: colors.error, fontWeight: "700" }]} testID="plans-bloqueado">Uso dos serviços bloqueado por atraso. Pague a cobrança em aberto para desbloquear na hora.</Text> : null}

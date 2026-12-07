@@ -649,3 +649,10 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Combo: 10% (COMBO_PCT) no serviço avulso sugerido quando um serviço de origem (relacoes_servicos.json) está PAGO (pedido pago não isento ou uso do Recorrente). Não soma com oferta especial (vale o maior). Pedido guarda combo {origem, desconto_pct}. Sugestões trazem preco_combo_centavos/combo_de.
 - Pagar juntos: POST /api/servicos/pagar-juntos {pedido_ids>=2, forma} -> uma cobrança Asaas (externalReference lote:{id}), apaga as cobranças antigas, todos os pedidos recebem o novo payment_id; _servico_on_paid libera todos do lote. Coleção pedido_lotes. Componente PagarJuntos em /minhas-funcoes.
 - Gemini próprio salvo e testado (Flash e Pro). Push (expo-notifications + EMERGENT_PUSH_KEY + google-services.json) e Analytics (FIREBASE_WEB_API_KEY, GA_API_SECRET) já estavam integrados; o arquivo admin SDK do Firebase não é usado.
+
+## dez/2026 — Assinaturas (antigo Recorrente)
+- 'Recorrente' virou 'Assinatura' em todo o app/site. Profissionais: só assinatura; vantagem_plano por serviço removida dos perfis profissionais (banner .inc 'Tudo incluído na assinatura' em cada painel profissional da /api/conheca).
+- Consumidor: avulso em reais + 3 assinaturas: ilim_consumidor (Básico 49,90), ilim_consumidor_inter (149,90), ilim_consumidor_pro (229,90); créditos/mês = 1x, 3x, 5x o serviço mais caro (MAIOR_PF, hoje 147); 1 crédito = R$1 do preço avulso; ilim_pf_usos.creditos; pacotes adicionais POST /api/consumidor/ilimitado/creditos (slug creditos-extra-pf, valem no mês pago). Pedido da assinatura guarda plano.
+- Margem IA: GET /api/admin/ia/margem (ai_custos 30d por perfil x receita mensal), acima de 30% sugere preço; POST /api/admin/ia/margem/aplicar {perfil, mensal, responsavel} grava app_settings precos_planos + precos_planos_log; carregado no startup. Card MargemIA em /admin/qualidade-ia.
+- Combo profissional: ADICIONAL_LIGADO (folha/peca/ia) -> 10% no adicional se o escritório usou serviço ligado nos últimos 90 dias (office_billing_order e espaco_funcoes).
+- Aba Meu caso = Minhas funções.

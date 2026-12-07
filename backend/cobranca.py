@@ -22,26 +22,33 @@ ASSENTO_EXTRA = {"escritorio": 89.0, "pro": 69.0, "multi": 59.0}  # por assento,
 PLANOS_ILIMITADOS = {"advogado": 2690.0, "contador": 3290.0, "empresa": 4290.0, "escritorio": 4990.0}  # só anual (v12) — venda ainda não ligada ao checkout
 TAXAS = {"marca_propria": ("Marca própria", 149.0), "ia": ("Adicional de IA: usar os serviços conversando com a IA (150 conversas por mês)", 129.0),
          "assento": ("Usuário adicional", 89.0),
-         "folha": ("Folha de pagamento: adicional do Plano Recorrente (cadastro, cálculo, documentos e envio ao cliente)", 100.0)}
-TAXAS["peca"] = ("Peças judiciais: adicional do Plano Recorrente (minutas de peças para os casos)", 60.0)
+         "folha": ("Folha de pagamento: adicional da Assinatura (cadastro, cálculo, documentos e envio ao cliente)", 100.0)}
+TAXAS["peca"] = ("Peças judiciais: adicional da Assinatura (minutas de peças para os casos)", 60.0)
 FOLHA_KINDS = ("contabil", "empresa")
-PECA_KINDS = ("escritorio",)  # adicional de peça judicial: só no Recorrente jurídico (advogado e escritório)
-TESTE_PLANO = {"escritorio": "ilim_escritorio", "contabil": "ilim_contador", "empresa": "ilim_empresa"}  # link de teste de 24 h  # adicional da folha: só no Recorrente do contador e da empresa
+PECA_KINDS = ("escritorio",)  # adicional de peça judicial: só na assinatura jurídico (advogado e escritório)
+TESTE_PLANO = {"escritorio": "ilim_escritorio", "contabil": "ilim_contador", "empresa": "ilim_empresa"}  # link de teste de 24 h  # adicional da folha: só na assinatura do contador e da empresa
 IA_FRANQUIA = 150
 CREDITO_AVULSO = 7.0
-# planilha de assinaturas v9 (dez/2026): só os 4 Recorrentes à venda (os planos por crédito acima ficam para quem já assinou)
+# planilha de assinaturas v9 (dez/2026): só os 4 Assinaturas à venda (os planos por crédito acima ficam para quem já assinou)
 ILIMITADOS = {
-    "ilim_advogado": {"nome": "Recorrente Advogado", "assentos": 1, "anual": 2690.0, "assento_extra": 199.0, "kind": "escritorio"},
-    "ilim_escritorio": {"nome": "Recorrente Escritório", "assentos": 2, "anual": 4990.0, "assento_extra": 199.0, "kind": "escritorio"},
-    "ilim_contador": {"nome": "Recorrente Contador", "assentos": 1, "anual": 3290.0, "assento_extra": 239.0, "kind": "contabil"},
-    "ilim_empresa": {"nome": "Recorrente Empresa", "assentos": 1, "anual": 4290.0, "assento_extra": 299.0, "kind": "empresa"},
+    "ilim_advogado": {"nome": "Assinatura Advogado", "assentos": 1, "anual": 2690.0, "assento_extra": 199.0, "kind": "escritorio"},
+    "ilim_escritorio": {"nome": "Assinatura Escritório", "assentos": 2, "anual": 4990.0, "assento_extra": 199.0, "kind": "escritorio"},
+    "ilim_contador": {"nome": "Assinatura Contador", "assentos": 1, "anual": 3290.0, "assento_extra": 239.0, "kind": "contabil"},
+    "ilim_empresa": {"nome": "Assinatura Empresa", "assentos": 1, "anual": 4290.0, "assento_extra": 299.0, "kind": "empresa"},
     # consumidor (dez/2026): tabela R$ 99,90 por mês, todos os serviços pagos do consumidor; mesmos descontos por ciclo
-    "ilim_consumidor": {"nome": "Recorrente Consumidor", "assentos": 1, "anual": 959.04, "assento_extra": 0.0, "kind": "consumidor"},
+    # consumidor (dez/2026, v2): três assinaturas por crédito de IA; tabela mensal 49,90 / 149,90 / 229,90 (anual = tabela × 12 × 0,80)
+    "ilim_consumidor": {"nome": "Assinatura Básico", "assentos": 1, "anual": 479.04, "assento_extra": 0.0, "kind": "consumidor"},
+    "ilim_consumidor_inter": {"nome": "Assinatura Intermediário", "assentos": 1, "anual": 1439.04, "assento_extra": 0.0, "kind": "consumidor"},
+    "ilim_consumidor_pro": {"nome": "Assinatura Pró", "assentos": 1, "anual": 2207.04, "assento_extra": 0.0, "kind": "consumidor"},
 }
 CICLOS = {"mensal": (1, 0), "trimestral": (3, 10), "semestral": (6, 15), "anual": (12, 20)}  # meses e desconto (%) sobre o preço de tabela
-# uso justo (dez/2026): "Recorrente" = acesso a qualquer serviço do perfil sem cobrar por serviço; o processamento com IA tem limite mensal
+# uso justo (dez/2026): "Assinatura" = acesso a qualquer serviço do perfil sem cobrar por serviço; o processamento com IA tem limite mensal
 # por uso de dados. Passou do limite: pacote de usos adicionais, a preço proporcional ao plano (tabela mensal ÷ limite).
-LIMITE_MES = {"ilim_advogado": 30, "ilim_contador": 40, "ilim_empresa": 50, "ilim_escritorio": 75, "ilim_consumidor": 5}
+LIMITE_MES = {"ilim_advogado": 30, "ilim_contador": 40, "ilim_empresa": 50, "ilim_escritorio": 75,
+              # consumidor: créditos por mês (1 crédito = R$ 1 do preço avulso); o maior serviço (R$ 397) cabe 1, 3 ou 5 vezes
+              "ilim_consumidor": 147, "ilim_consumidor_inter": 441, "ilim_consumidor_pro": 735}  # recalculado abaixo pelo catálogo
+PF_PLANOS = ("ilim_consumidor", "ilim_consumidor_inter", "ilim_consumidor_pro")
+PACOTES_PF = (397, 794, 1191)  # créditos adicionais do consumidor, ao preço proporcional do plano
 PACOTES_USO = (10, 25, 50)
 TOLERANCIA_DIAS_UTEIS = 5  # atraso maior que 5 dias úteis bloqueia o uso de serviços (entrar, ver e baixar continuam)
 _C = Decimal("0.01")
@@ -52,6 +59,8 @@ def preco_uso(plano: str) -> float:
 
 
 def pacotes_uso(plano: Optional[str]) -> list:
+    if plano in PF_PLANOS:
+        return [{"creditos": n, "usos": n, "valor": round(n * tabela_mensal(plano) / LIMITE_MES[plano], 2)} for n in PACOTES_PF]
     return [{"usos": n, "valor": round(n * preco_uso(plano), 2)} for n in PACOTES_USO] if plano in LIMITE_MES else []
 
 
@@ -152,6 +161,10 @@ def exibicao_plano(plano: str, periodicidade: str) -> dict:
 PACOTES = {50: 199.0, 150: 499.0, 400: 1199.0}  # v12: validade de 12 meses
 import catalogo as _cat  # noqa: E402
 CATALOGO = _cat.carregar()
+# créditos do consumidor seguem o serviço mais caro do catálogo: Básico cabe 1 vez por mês, Intermediário 3 e Pró 5
+MAIOR_PF = max((int(round((i.get("preco_centavos") or 0) / 100)) for i in CATALOGO.get("consumidor", []) if i.get("modelo") == "avulso"), default=147)
+LIMITE_MES.update({"ilim_consumidor": MAIOR_PF, "ilim_consumidor_inter": 3 * MAIOR_PF, "ilim_consumidor_pro": 5 * MAIOR_PF})
+PACOTES_PF = (MAIOR_PF, 2 * MAIOR_PF, 3 * MAIOR_PF)
 DESCONTO_ANUAL_CONSUMIDOR = 15  # cliente (pessoa física): o anual é 15% de desconto sobre 12 mensalidades; crédito a mais é só nos planos profissionais
 for _it in CATALOGO.get("consumidor", []):
     if _it.get("modelo") == "assinatura" and _it.get("preco_mensal_centavos"):

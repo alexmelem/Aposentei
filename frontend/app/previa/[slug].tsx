@@ -58,20 +58,20 @@ export default function Previa() {
           ) : (<>
             <View style={s.box} testID="previa-preco">
               <Text style={s.lbl}>Quanto custa</Text>
-              {it.adicional_mensal ? <Text style={s.preco} testID="previa-adicional">+ {brl(it.adicional_mensal)}/mês no plano Recorrente</Text> : slug === teste ? <Text style={s.preco} testID="previa-teste">Primeiro uso grátis</Text> : <Text style={s.preco}>Incluído no plano Recorrente</Text>}
-              <Text style={s.d}>{slug === teste ? "É o seu teste grátis: depois de criar a conta, use uma vez sem custo. Depois, fica incluído no plano Recorrente." : "Acesso a qualquer serviço do seu perfil, sem cobrar por serviço. O processamento com IA tem limite mensal por uso de dados, com pacote de usos adicionais."}</Text>
+              {it.adicional_mensal ? <Text style={s.preco} testID="previa-adicional">+ {brl(it.adicional_mensal)}/mês na assinatura</Text> : slug === teste ? <Text style={s.preco} testID="previa-teste">Primeiro uso grátis</Text> : <Text style={s.preco}>Incluído na assinatura</Text>}
+              <Text style={s.d}>{slug === teste ? "É o seu teste grátis: depois de criar a conta, use uma vez sem custo. Depois, fica incluído na assinatura." : "Acesso a qualquer serviço do seu perfil, sem cobrar por serviço. O processamento com IA tem limite mensal por uso de dados, com pacote de usos adicionais."}</Text>
             </View>
-            {(() => {  // individual × Recorrente: só aparece quando o Recorrente sai mais barato por uso
+            {(() => {  // individual × Assinatura: só aparece quando a assinatura sai mais barato por uso
               const ind = !it.adicional_mensal && it.creditos && avulso ? it.creditos * avulso : 0;
               const vant = ind ? planos.filter((p: any) => p.preco_uso && p.preco_uso < ind) : [];
               return vant.length ? (
                 <View style={s.box} testID="previa-comparativo">
-                  <Text style={s.t}>Individual ou Recorrente?</Text>
+                  <Text style={s.t}>Individual ou Assinatura?</Text>
                   <View style={s.linha}><Text style={[s.d, { flex: 1 }]}>Este serviço avulso</Text><Text style={s.v} testID="previa-comp-individual">{brl(ind)}</Text></View>
                   {vant.map((p: any) => (
                     <View key={p.plano} style={s.linha}><Text style={[s.d, { flex: 1 }]}>No {p.nome}, por uso</Text><Text style={[s.v, { color: colors.success }]}>{brl(p.preco_uso)}</Text></View>
                   ))}
-                  <Text style={s.d}>No Recorrente cada uso sai {Math.round((1 - Math.min(...vant.map((p: any) => p.preco_uso)) / ind) * 100)}% mais barato, e você usa qualquer serviço do perfil.</Text>
+                  <Text style={s.d}>Na assinatura cada uso sai {Math.round((1 - Math.min(...vant.map((p: any) => p.preco_uso)) / ind) * 100)}% mais barato, e você usa qualquer serviço do perfil.</Text>
                 </View>
               ) : null;
             })()}

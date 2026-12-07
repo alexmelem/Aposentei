@@ -12,7 +12,7 @@ const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigi
 const CICLOS: [string, string][] = [["mensal", "Mensal"], ["trimestral", "Trimestral"], ["semestral", "Semestral"], ["anual", "Anual"]];
 const FORMAS: [string, string][] = [["PIX", "Pix"], ["BOLETO", "Boleto"], ["CREDIT_CARD", "Cartão"]];
 
-/** Recorrente do consumidor: todos os serviços pagos do consumidor, com os mesmos descontos por ciclo dos profissionais. */
+/** Assinatura do consumidor: todos os serviços pagos do consumidor, com os mesmos descontos por ciclo dos profissionais. */
 export default function IlimitadoConsumidor() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -31,33 +31,68 @@ export default function IlimitadoConsumidor() {
       const it = (r.itens || []).filter((i: any) => i.modelo === "avulso" && i.preco_centavos > 0);
       setServs(it); setMarc((m) => (m.length ? m : it.slice(0, 3).map((i: any) => i.slug)));
     }).catch(() => {});
-  }, [user]));
-  const c = info?.plano?.ciclos.find((x: any) => x.ciclo === ciclo);
+  }, []));
+  const [plano, setPlano] = useState("ilim_consumidor_inter");
+  const pSel = (info?.planos || []).find((p: any) => p.plano === plano) || info?.plano;
+  const c = pSel?.ciclos.find((x: any) => x.ciclo === ciclo);
+  const comprarCreditos = async (creditos: number) => {
+    setBusy(true); setMsg(null);
+    try {
+      const r = await api<any>("/consumidor/ilimitado/creditos", { method: "POST", body: JSON.stringify({ creditos, forma }) });
+      if (r.invoice_url) Linking.openURL(r.invoice_url);
+      setMsg({ ok: true, t: r.status === "pago" ? "Créditos adicionados." : "Abrimos o pagamento. Os créditos entram assim que for confirmado." });
+      api<any>("/consumidor/ilimitado").then(setInfo).catch(() => {});
+    } catch (e: any) { let t = "Não foi possível comprar agora."; try { t = JSON.parse(e.message).texto || t; } catch {} setMsg({ ok: false, t: String(e?.message) === "cpf_obrigatorio" ? "Cadastre seu CPF em Conta para comprar." : t }); }
+    finally { setBusy(false); }
+  };
   const avulso = servs.filter((i) => marc.includes(i.slug)).reduce((t, i) => t + i.preco_centavos / 100, 0);
   const economia = c ? avulso - c.por_mes : 0;  // um mês de uso: serviços marcados × mensalidade do ciclo
   const assinar = async () => {
     if (!user) { await AsyncStorage.setItem("apos_login", "/ilimitado"); router.push({ pathname: "/(auth)/pin", params: { modo: "criar" } } as any); return; }
     setBusy(true); setMsg(null);
     try {
-      const r = await api<any>("/consumidor/ilimitado/pedido", { method: "POST", body: JSON.stringify({ ciclo, forma }) });
-      if (r.status === "pago") setMsg({ ok: true, t: "Plano ativado sem custo (conta interna)." });
-      else if (r.invoice_url) { setMsg({ ok: true, t: "Abrimos a página de pagamento. O plano começa quando o pagamento cair." }); Linking.openURL(r.invoice_url); }
+      const r = await api<any>("/consumidor/ilimitado/pedido", { method: "POST", body: JSON.stringify({ plano, ciclo, forma }) });
+      if (r.status === "pago") setMsg({ ok: true, t: "Assinatura ativada sem custo (conta interna)." });
+      else if (r.invoice_url) { setMsg({ ok: true, t: "Abrimos a página de pagamento. A assinatura começa quando o pagamento cair." }); Linking.openURL(r.invoice_url); }
       else setMsg({ ok: true, t: "Pedido criado. A equipe envia o link de pagamento." });
       api<any>("/consumidor/ilimitado").then(setInfo).catch(() => {});
     } catch (e: any) {
       const m = String(e?.message || "");
-      setMsg({ ok: false, t: m === "cpf_obrigatorio" ? "Cadastre seu CPF em Conta para assinar." : m.includes("SV-02") ? "Seu plano Recorrente já está ativo." : "Não foi possível criar o pedido agora." });
+      setMsg({ ok: false, t: m === "cpf_obrigatorio" ? "Cadastre seu CPF em Conta para assinar." : m.includes("SV-02") ? "Sua assinatura já está ativa." : "Não foi possível criar o pedido agora." });
     } finally { setBusy(false); }
   };
   return (
     <View style={s.root}>
-      <ScreenHeader title="Plano Recorrente" />
+      <ScreenHeader title="Assinatura" />
       {info === null ? <ActivityIndicator style={{ marginTop: spacing.xl }} color={colors.brandPrimary} /> : info === false ? <Text style={[s.d, { padding: spacing.lg }]}>Não foi possível carregar o plano.</Text> : (
         <ScrollView contentContainerStyle={[s.scroll, { paddingBottom: insets.bottom + spacing.xl }]}>
-          <Text style={s.h1} accessibilityRole="header">{info.plano.nome}</Text>
-          <Text style={s.body}>Todos os serviços pagos para você: relatórios, simulação, revisão, recurso, perícia, isenção de IR, restituição, guia e planejamento, sem pagar por serviço.</Text>
-          <Text style={s.d} testID="ilim-limite">O Recorrente libera qualquer serviço pago para você. Pelo uso de dados no processamento com IA, vale para até {info.plano.limite_mes} serviços diferentes por mês; o limite zera todo mês. Depois disso, o serviço pode ser comprado avulso.</Text>
-          {info.ativo ? <Text style={[s.body, { color: colors.success, fontWeight: "800" }]} testID="ilim-ativo">Seu plano Recorrente está ativo{info.pedido?.pago_ate ? ` até ${new Date(info.pedido.pago_ate).toLocaleDateString("pt-BR")}` : ""}.</Text> : (<>
+          <Text style={s.h1} accessibilityRole="header">Assinaturas para você</Text>
+          <Text style={s.body}>Todos os serviços pagos ficam liberados: relatórios, simulação, revisão, recurso, perícia, isenção de IR, restituição, guia e planejamento. O uso é medido em créditos (1 crédito = R$ 1 do preço avulso), que renovam todo mês.</Text>
+          <Text style={s.d} testID="ilim-limite">O serviço mais caro usa {info.maior_servico_creditos} créditos. Básico: cabe 1 vez por mês. Intermediário: 3 vezes. Pró: 5 vezes. Acabou o crédito do mês? Compre um pacote adicional, ao preço proporcional do seu plano.</Text>
+          {info.ativo ? (<>
+            <Text style={[s.body, { color: colors.success, fontWeight: "800" }]} testID="ilim-ativo">Sua assinatura {info.uso?.plano ? (info.planos || []).find((p: any) => p.plano === info.uso.plano)?.nome?.replace("Assinatura ", "") : ""} está ativa{info.pedido?.pago_ate ? ` até ${new Date(info.pedido.pago_ate).toLocaleDateString("pt-BR")}` : ""}.</Text>
+            {info.uso ? (
+              <View style={s.box} testID="ilim-uso">
+                <Text style={s.body}>Créditos do mês: {info.uso.usados} usados de {info.uso.limite}{info.uso.extras ? ` (${info.uso.extras} adicionais)` : ""} · restam {info.uso.restante}</Text>
+                <Text style={s.lbl}>Comprar créditos adicionais</Text>
+                <View style={s.toggle}>
+                  {((info.planos || []).find((p: any) => p.plano === info.uso.plano)?.pacotes_uso || []).map((pc: any) => (
+                    <Pressable key={pc.creditos} testID={`ilim-pacote-${pc.creditos}`} disabled={busy} onPress={() => comprarCreditos(pc.creditos)} style={s.tg} accessibilityRole="button">
+                      <Text style={s.tgT}>+{pc.creditos} · {brl(pc.valor)}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            ) : null}
+          </>) : (<>
+            <View style={{ gap: spacing.sm }} accessibilityRole="radiogroup" testID="ilim-planos">
+              {(info.planos || [info.plano]).map((p: any) => (
+                <Pressable key={p.plano} testID={`ilim-plano-${p.plano}`} onPress={() => setPlano(p.plano)} accessibilityRole="radio" accessibilityState={{ checked: plano === p.plano }} style={[s.box, { minHeight: 56, alignItems: "flex-start" }, plano === p.plano && s.tgOn]}>
+                  <Text style={[s.tgT, plano === p.plano && { color: colors.onBrandPrimary }]}>{p.nome.replace("Assinatura ", "")} · {brl(p.tabela_mensal)}/mês</Text>
+                  <Text style={[s.d, plano === p.plano && { color: colors.onBrandPrimary }]}>{p.limite_mes} créditos por mês</Text>
+                </Pressable>
+              ))}
+            </View>
             {info.pedido && ["aguardando_pagamento", "aguardando_link"].includes(info.pedido.status) ? (
               <View style={[s.box, { borderColor: colors.warning }]} testID="ilim-aberto">
                 <Text style={s.body}>Você tem um pedido em aberto: {info.pedido.nome}.</Text>
@@ -95,9 +130,9 @@ export default function IlimitadoConsumidor() {
                 {c && economia > 0 ? (<>
                 <View style={s.sep} />
                 <View style={s.linha}><Text style={[s.d, { flex: 1 }]}>Pagando cada serviço no mês</Text><Text style={s.v} testID="ilim-comp-avulso">{brl(avulso)}</Text></View>
-                {c ? <View style={s.linha}><Text style={[s.d, { flex: 1 }]}>No Recorrente ({ciclo}), por mês</Text><Text style={s.v} testID="ilim-comp-plano">{brl(c.por_mes)}</Text></View> : null}
-                <Text style={[s.body, { fontWeight: "800", color: colors.success }]} testID="ilim-comp-resultado">Você economiza {brl(economia)} por mês com o Recorrente.</Text>
-                </>) : <Text style={s.d} testID="ilim-comp-dica">Marque os serviços que pretende usar: mostramos a economia quando o Recorrente sair mais barato.</Text>}
+                {c ? <View style={s.linha}><Text style={[s.d, { flex: 1 }]}>Na assinatura ({ciclo}), por mês</Text><Text style={s.v} testID="ilim-comp-plano">{brl(c.por_mes)}</Text></View> : null}
+                <Text style={[s.body, { fontWeight: "800", color: colors.success }]} testID="ilim-comp-resultado">Você economiza {brl(economia)} por mês com a assinatura.</Text>
+                </>) : <Text style={s.d} testID="ilim-comp-dica">Marque os serviços que pretende usar: mostramos a economia quando a assinatura sair mais barato.</Text>}
               </View>
             ) : null}
             <Text style={s.lbl}>Forma de pagamento</Text>

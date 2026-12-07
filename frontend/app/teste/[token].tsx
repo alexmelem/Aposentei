@@ -9,7 +9,7 @@ import { useAuth } from "@/src/utils/auth";
 
 const ERR: Record<string, string> = { link_usado: "Este link já foi usado.", link_vencido: "Este link venceu. Peça um novo à equipe.", ja_assinante: "Seu espaço já tem um plano ativo.", ja_em_teste: "Seu espaço já está em teste.", link_invalido: "Link inválido." };
 
-/** Teste grátis de 24 horas enviado pela equipe: cria a conta (se precisar), o espaço do perfil e libera o Plano Recorrente completo. */
+/** Teste grátis de 24 horas enviado pela equipe: cria a conta (se precisar), o espaço do perfil e libera a Assinatura completa. */
 export default function TesteGratis() {
   const { token } = useLocalSearchParams<{ token: string }>();
   const router = useRouter();
@@ -40,7 +40,7 @@ export default function TesteGratis() {
       <View style={s.wrap}>
         {t === null ? <ActivityIndicator color={colors.brandPrimary} /> : t === false ? <Text style={s.d} testID="teste-invalido">Link inválido.</Text> : (<>
           <Text style={s.h} testID="teste-titulo">{t.nome ? `${t.nome}, seu` : "Seu"} acesso completo por 24 horas</Text>
-          <Text style={s.d}>Perfil {t.perfil_nome}: todos os serviços do Plano Recorrente liberados por 24 horas, sem custo e sem cartão. Ao final, nada é cobrado.</Text>
+          <Text style={s.d}>Perfil {t.perfil_nome}: todos os serviços da Assinatura liberados por 24 horas, sem custo e sem cartão. Ao final, nada é cobrado.</Text>
           {!user ? <Text style={s.d}>Escolha o seu perfil e conheça os serviços sem senha. A conta só é pedida quando você for emitir um relatório ou contratar; o teste é liberado nesse momento.</Text> : null}
           {t.usado || t.vencido ? <Text style={[s.d, { color: colors.error }]} testID="teste-indisponivel">{t.usado ? "Este link já foi usado." : "Este link venceu. Peça um novo à equipe."}</Text> : (
             <Pressable testID="teste-ativar" disabled={busy || feito} onPress={ativar} style={s.cta} accessibilityRole="button"><Text style={s.ctaT}>{user ? "Ativar meu teste de 24 horas" : "Começar: escolher meu perfil"}</Text></Pressable>

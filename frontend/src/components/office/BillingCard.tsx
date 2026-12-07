@@ -54,9 +54,9 @@ export function BillingCard({ officeId, owner }: { officeId: string; owner: bool
       {d.assinatura?.ia ? <Text style={styles.small}>Consultas de IA restantes no ciclo: {d.assinatura.ia.restante} de {d.assinatura.ia.franquia}</Text> : null}
       {msg ? <Text style={[styles.small, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]}>{msg.t}</Text> : null}
       {owner ? (<>
-        <Text style={styles.label}>Plano Recorrente</Text>
+        <Text style={styles.label}>Assinatura</Text>
         <Pressable testID="billing-ver-planos" accessibilityRole="button" onPress={() => router.push("/planos" as any)} style={styles.chip}>
-          <Text style={styles.chipText}>Ver e contratar os planos Recorrente</Text>
+          <Text style={styles.chipText}>Ver e contratar os assinaturas</Text>
         </Pressable>
         <View style={styles.wrap}>
           <Chip testID="billing-ia" on={ia} label={`IA · ${brl(d.catalogo.taxas.ia.valor)}/mês`} onPress={() => setIa(!ia)} />

@@ -87,7 +87,7 @@ export default function FolhaEmpresa() {
   if (bloq) return (
     <View style={s.root}>
       <ScreenHeader title="Folha de pagamento" />
-      <View style={[s.scroll, s.card]} testID="folha-bloq"><Text style={s.t}>Folha de pagamento é um adicional do Plano Recorrente</Text><Text style={s.small}>R$ 100,00 por mês: empresas e funcionários sem limite, documentos para a Receita e o contábil e envio ao cliente.</Text>
+      <View style={[s.scroll, s.card]} testID="folha-bloq"><Text style={s.t}>Folha de pagamento é um adicional da Assinatura</Text><Text style={s.small}>R$ 100,00 por mês: empresas e funcionários sem limite, documentos para a Receita e o contábil e envio ao cliente.</Text>
         <Pressable testID="folha-bloq-planos" onPress={() => router.push("/planos" as any)} style={s.cta}><Text style={s.ctaT}>Ver planos e adicionar</Text></Pressable></View>
     </View>
   );
