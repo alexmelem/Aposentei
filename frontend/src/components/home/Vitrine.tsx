@@ -26,6 +26,9 @@ export const DESTINO: Record<string, { pathname: string; params?: any }> = {
   "preparacao-pericia": { pathname: "/(tabs)/documentos" },
   "acompanhamento-caso": { pathname: "/(tabs)/meu-caso" },
 };
+// grátis sem conta: só a triagem; o teste grátis e os demais pedem conta
+export const GRATIS_SEM_CONTA = ["diagnostico-caso"];
+const rotulo = (i: any, teste: string | null) => (GRATIS_SEM_CONTA.includes(i.slug) ? "Grátis, sem conta" : i.slug === teste ? "Teste grátis com conta" : "No plano Ilimitado");
 const PROF_T: Record<string, string> = { escritorio: "Serviços para advogados e escritórios", contabil: "Serviços para contadores", empresa: "Serviços para empresas" };
 const brl = (c?: number | null) => (c == null ? "" : c === 0 ? "Gratuito" : `R$ ${(c / 100).toFixed(2).replace(".", ",").replace(",00", "")}`);
 const slug = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
@@ -36,6 +39,7 @@ export function Vitrine() {
   const [itens, setItens] = useState<any[]>([]);
   const [aberto, setAberto] = useState<string | null>(null);
   const [prof, setProf] = useState<string | null>(null);  // visitante que escolheu perfil profissional
+  const [teste, setTeste] = useState<string | null>(null);
   const { user } = useAuth();
   useEffect(() => {
     // visitante: usa o perfil escolhido antes da tela inicial
@@ -44,20 +48,20 @@ export function Vitrine() {
         const p = !user && ["escritorio", "contabil", "empresa"].includes(u?.perfil_inicial) ? u.perfil_inicial : null;
         setProf(p);
         return api<any>(p ? `/catalogo?perfil=${p}` : catalogoConsumidor(u));
-      }).then((r) => setItens(r.itens || [])).catch(() => {});
+      }).then((r) => { setTeste(r.teste_gratis || null); setItens(r.itens || []); }).catch(() => {});
   }, [user]);
   if (!itens.length) return null;
   if (prof) return (
     <View testID="home-vitrine-prof" style={{ gap: spacing.sm }}>
       <Text style={s.h}>{PROF_T[prof]}</Text>
-      <Text style={s.sub}>Crie sua conta ou entre para usar estes serviços no seu espaço.</Text>
-      {itens.map((i) => (
-        <Pressable key={i.slug} testID={`vitrine-prof-${i.slug}`} accessibilityRole="button" accessibilityLabel={`${i.nome}. ${i.creditos ? `${i.creditos} créditos` : "Sem custo"}`}
+      <Text style={s.sub}>O que é grátis você usa já, sem conta. Os demais pedem a criação da conta.</Text>
+      {[...itens].sort((a, b) => Number(GRATIS_SEM_CONTA.includes(b.slug)) - Number(GRATIS_SEM_CONTA.includes(a.slug))).map((i) => (
+        <Pressable key={i.slug} testID={`vitrine-prof-${i.slug}`} accessibilityRole="button" accessibilityLabel={`${i.nome}. ${rotulo(i, teste)}`}
           style={({ pressed }) => [s.item, pressed && { borderColor: colors.brandPrimary }]}
           onPress={() => router.push({ pathname: "/previa/[slug]", params: { slug: i.slug, perfil: prof } } as any)}>
           <Text style={s.nome}>{i.nome}</Text>
           {i.descricao ? <Text style={s.anual} numberOfLines={2}>{i.descricao}</Text> : null}
-          <View style={s.precoBox}><Text style={s.preco}>{i.creditos ? `${i.creditos} créditos` : "Sem custo"}</Text></View>
+          <View style={s.precoBox}><Text style={s.preco}>{rotulo(i, teste)}</Text></View>
         </Pressable>
       ))}
       <Pressable testID="vitrine-prof-entrar" accessibilityRole="button" onPress={() => router.push({ pathname: "/(auth)/pin", params: { modo: "criar" } } as any)}

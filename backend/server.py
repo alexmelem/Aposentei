@@ -4114,7 +4114,7 @@ def _landing_catalogo_html() -> str:
             return f"{_brl_txt((i.get('preco_mensal_centavos') or 0) / 100)} por mês"
         if i.get("preco_centavos") is not None and i.get("perfil") == "consumidor":
             return _brl_txt(i["preco_centavos"] / 100)
-        return f"{i.get('creditos')} créditos"
+        return "Teste grátis no primeiro uso · incluído nos planos Ilimitados" if _cob.TESTE_GRATIS.get(i.get("perfil")) == i.get("slug") else "Incluído nos planos Ilimitados"
     blocos = []
     for k, t, itens in perfis:
         li = "".join(f"<li><b>{_esc(i['nome'])}</b>{_esc(i.get('descricao') or '')}<br><span class='pr'>{_esc(preco(i))}</span></li>" for i in itens)
@@ -4125,21 +4125,20 @@ def _landing_catalogo_html() -> str:
 
 
 def _landing_planos_html() -> str:
-    """Planos profissionais da página web, a partir da mesma tabela da cobrança."""
+    """Planos à venda (planilha v9: os 4 Ilimitados, em 4 ciclos), a partir da mesma tabela da cobrança."""
+    nomes = {"mensal": "Mensal", "trimestral": "Trimestral", "semestral": "Semestral", "anual": "Anual"}
     cards = []
-    for k, p in _cob.PLANOS.items():
-        extra = _cob.ASSENTO_EXTRA.get(k, _cob.TAXAS["assento"][1])
-        cards.append(f"<div class='plan{' hl' if k == 'pro' else ''}'><span class='tag'>{_esc(p['nome'].replace('Plano ', ''))}</span><h3>{_brl_txt(p['mensal'])} por mês</h3>"
-                     f"<ul><li>{p['creditos']:,} créditos por mês</li>".replace(",", ".")
-                     + f"<li>{p['assentos']} usuários ao mesmo tempo</li><li>Usuário adicional: {_brl_txt(extra)} por mês</li></ul>"
-                     f"<p class='fine'>Anual: {_brl_txt(p['anual'])} ({_brl_txt(p['anual'] / 12)} por mês).</p></div>")
-    pac = ", ".join(f"{q} créditos por {_brl_txt(v)}" for q, v in sorted(_cob.PACOTES.items()))
+    for p in _cob.ilimitados_para():
+        cic = "".join(f"<li>{nomes[c['ciclo']]}: {_brl_txt(c['por_mes'])} por mês" + (f" ({_brl_txt(c['total'])} no ciclo, {c['desconto']}% de desconto)" if c["meses"] > 1 else "") + "</li>" for c in p["ciclos"])
+        cards.append(f"<div class='plan{' hl' if p['plano'] == 'ilim_escritorio' else ''}'><span class='tag'>{_esc(p['nome'])}</span><h3>{_brl_txt(p['tabela_mensal'])} por mês</h3>"
+                     f"<ul><li>Uso ilimitado dos serviços do perfil</li><li>{p['assentos']} usuário{'s' if p['assentos'] > 1 else ''} ao mesmo tempo</li>"
+                     f"<li>Usuário adicional: {_brl_txt(p['assento_extra'])} por mês</li>{cic}</ul></div>")
     return ("<section id='planos'><div class='w'><h2>Planos para advogados, contadores e empresas</h2>"
-            "<p class='sub'>Crédito mensal para usar em qualquer serviço do seu perfil. No anual, 20% de desconto com o mesmo crédito por mês.</p>"
+            "<p class='sub'>Uso ilimitado dos serviços do seu perfil. Quanto maior o ciclo, maior o desconto: 10% no trimestral, 15% no semestral e 20% no anual.</p>"
             f"<div class='plans'>{''.join(cards)}</div>"
-            f"<p class='fine'>O serviço não para quando o crédito acaba: o uso adicional entra na fatura seguinte. Pacotes avulsos: {pac}. "
-            f"Marca própria (seu logo nos documentos e nas telas): {_brl_txt(_cob.TAXAS['marca_propria'][1])} por mês.</p></div></section>")
-_WEBAPP_DIR = ROOT_DIR / "webapp"
+            f"<p class='fine'>Adicionais são sempre mensais. Marca própria (seu logo nos documentos e nas telas): {_brl_txt(_cob.TAXAS['marca_propria'][1])} por mês. "
+            f"Com atraso de mais de {_cob.TOLERANCIA_DIAS_UTEIS} dias úteis, o uso dos serviços fica bloqueado até o pagamento; você continua entrando, vendo e baixando o que já fez. "
+            "O desbloqueio é imediato após o pagamento.</p></div></section>")
 
 
 @api.get("/web")
@@ -6183,6 +6182,8 @@ async def _reminder_loop():
             await _drive_share_once()
             await _integrity_trigger()
             await _cob.renovar_anuais(db)
+            with suppress(Exception):
+                await _cob.ciclo_cobranca(db, _renovacao_criar, _renovacao_avisar)
             with suppress(Exception):
                 await _assinaturas_vencer()
             with suppress(Exception):
@@ -15635,11 +15636,29 @@ async def espaco_servico_pagina(slug: str, ctx=Depends(office_ctx)):
     trava = _esp.servico_permitido(ctx["office"]["kind"], slug, ctx["office"].get("cnpj"), await _registro_estado(ctx["user_id"], "OAB"))
     it_cat = next((x for x in _cob.CATALOGO.get(ctx["office"]["kind"], []) if x["slug"] == slug), {})  # v12: nome comercial e descrição do catálogo
     nome = it_cat.get("nome") or next((x["nome"] for x in _esp.SERVICOS if x["slug"] == slug and x["perfil_catalogo"] == ctx["office"]["kind"]), slug)
-    ult = await db.consumos.find_one({"office_id": ctx["office_id"], "servico": slug, "status": "debitado"}, {"_id": 0}, sort=[("at", DESCENDING)])
+    ult = await db.consumos.find_one({"office_id": ctx["office_id"], "servico": slug, "status": {"$in": ["debitado", "teste_gratis", "ilimitado"]}}, {"_id": 0}, sort=[("at", DESCENDING)])
     saldo = await _cob.saldo(db, ctx["office_id"])
     return {"slug": slug, "nome": nome, "descricao": it_cat.get("descricao"), "trava": trava, "creditos": await _espaco_custo(ctx, slug), "saldo": saldo["total"], "isento": bool(ctx.get("isento")),
             "consumido": _iso_all({k: v for k, v in ult.items() if k in ("key", "creditos", "at")}) if ult else None,
-            "exigencias": _exg.exigencias(slug), "papel": ctx["role"], "motor": slug in _mot.MOTOR_DE}
+            "exigencias": _exg.exigencias(slug), "papel": ctx["role"], "motor": slug in _mot.MOTOR_DE,
+            "teste_gratis": await _teste_gratis_livre(ctx, slug),
+            **(lambda sub: {"bloqueado": bool(sub.get("bloqueado")), "ilimitado": bool(sub.get("ilimitado") and sub.get("status") == "ativa")})(
+                await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "bloqueado": 1, "ilimitado": 1, "status": 1}) or {})}
+
+
+async def _teste_gratis_livre(ctx: dict, slug: str) -> bool:
+    perfil = {"empresa": "empresa", "contabil": "contabil"}.get(ctx["office"]["kind"], "escritorio")
+    return _cob.TESTE_GRATIS.get(perfil) == slug and not await db.teste_gratis.find_one({"office_id": ctx["office_id"]}, {"_id": 1})
+
+
+@api.get("/espaco/teste-gratis")
+async def espaco_teste_gratis(ctx=Depends(office_ctx)):
+    """Serviço de teste grátis do perfil e se ainda está disponível."""
+    perfil = {"empresa": "empresa", "contabil": "contabil"}.get(ctx["office"]["kind"], "escritorio")
+    slug = _cob.TESTE_GRATIS.get(perfil)
+    it = next((x for x in _cob.CATALOGO.get(perfil, []) if x["slug"] == slug), {})
+    usado = await db.teste_gratis.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "at": 1, "servico": 1})
+    return {"slug": slug, "nome": it.get("nome") or slug, "creditos": it.get("creditos"), "disponivel": not usado, "usado_em": _iso_all(usado).get("at") if usado else None}
 
 
 class EspacoUsarIn(BaseModel):
@@ -17307,6 +17326,11 @@ async def transferencia_devolutiva(transf_id: str, body: DevolutivaIn, ctx=Depen
 
 
 
+def _planos_resumo(kind: str) -> list:
+    """Planos à venda para o perfil (v9: só os Ilimitados), com o preço de cada ciclo."""
+    return _cob.ilimitados_para(kind)
+
+
 @api.get("/catalogo")
 async def catalogo_get(perfil: str = "consumidor", para: Optional[str] = None):
     """Consumidor vê preço e nunca crédito; escritório/empresa veem crédito e nunca preço de varejo; contábil é estrutura provisória.
@@ -17315,9 +17339,9 @@ async def catalogo_get(perfil: str = "consumidor", para: Optional[str] = None):
     if perfil == "consumidor":  # serviço que ainda não entrega resultado não é oferecido
         return {"perfil": perfil, "para": para, "itens": [i for i in _cat.vitrine_para(c, para) if i["slug"] not in SERVICO_SEM_ENTREGA]}
     if perfil in ("escritorio", "empresa"):
-        return {"perfil": perfil, "itens": _cat.prateleira(c, perfil), "credito_avulso": _cob.CREDITO_AVULSO, **({"faixas_planos": _cat.faixas_planos(_cob.PLANOS), "grupos": _cat.grupos(c, perfil)} if perfil == "escritorio" else {})}
+        return {"perfil": perfil, "itens": _cat.prateleira(c, perfil), "credito_avulso": _cob.CREDITO_AVULSO, "teste_gratis": _cob.TESTE_GRATIS.get(perfil), "planos": _planos_resumo(perfil), **({"faixas_planos": _cat.faixas_planos(_cob.PLANOS), "grupos": _cat.grupos(c, perfil)} if perfil == "escritorio" else {})}
     if perfil == "contabil":  # 11 de 17: os 6 bloqueados não aparecem e a rota de consumo recusa (403)
-        return {"perfil": perfil, "itens": _cat.prateleira(c, "contabil"), "credito_avulso": _cob.CREDITO_AVULSO, "grupos": _cat.grupos(c, "contabil"), "provisorio": any(x["provisorio"] for x in c["contabil"])}
+        return {"perfil": perfil, "itens": _cat.prateleira(c, "contabil"), "credito_avulso": _cob.CREDITO_AVULSO, "teste_gratis": _cob.TESTE_GRATIS["contabil"], "planos": _planos_resumo("contabil"), "grupos": _cat.grupos(c, "contabil"), "provisorio": any(x["provisorio"] for x in c["contabil"])}
     raise HTTPException(status_code=404, detail="perfil_inexistente")
 
 
@@ -17333,16 +17357,9 @@ class BillingOrderIn(BaseModel):
     @field_validator("plano")
     @classmethod
     def _p(cls, v):
-        if v is not None and v not in _cob.PLANOS:
+        if v is not None and v not in _cob.PLANOS and v not in _cob.ILIMITADOS:
             raise ValueError("plano_invalido")
-        return v
-
-    @field_validator("periodicidade")
-    @classmethod
-    def _per(cls, v):
-        if v not in ("mensal", "anual"):
-            raise ValueError("periodicidade_invalida")
-        return v
+        return v  # periodicidade: a rota confere em _cob.CICLOS (400 ciclo_invalido)
 
 
 class ConsumeIn(BaseModel):
@@ -17407,37 +17424,102 @@ async def office_billing(ctx=Depends(office_ctx)):
             "assinatura": _iso_all(sub), "consumos": [_iso_all(c) for c in cons], "pedidos": [_iso_all(o) for o in orders], "fatura": fat,
             "catalogo": {"planos": _cob.PLANOS, "taxas": {k: {"nome": v[0], "valor": v[1]} for k, v in _cob.TAXAS.items()}, "credito_avulso": _cob.CREDITO_AVULSO,
                          "pacotes": _cob.PACOTES, "prateleira": _cat.prateleira(_cob.CATALOGO, "empresa" if ctx["office"]["kind"] == "empresa" else "escritorio"),
-                         "faixas_planos": _cat.faixas_planos(_cob.PLANOS)}}
+                         "faixas_planos": _cat.faixas_planos(_cob.PLANOS), "ilimitados": _cob.ilimitados_para(ctx["office"]["kind"]),
+                         "marca_propria": _cob.TAXAS["marca_propria"][1], "tolerancia_dias_uteis": _cob.TOLERANCIA_DIAS_UTEIS}}
 
 
 @api.post("/office/billing/orders")
 async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
     """Pedido de plano, taxas e pacote. Os créditos só entram com o pagamento confirmado."""
     _office_owner(ctx)
-    itens = _cob.montar_itens(body.plano, body.periodicidade, body.marca_propria, body.ia, body.assentos_extra, body.pacote_creditos)
+    # v9: só os planos Ilimitados do perfil estão à venda; pacote de crédito e plano por crédito saíram da venda
+    if body.plano and (body.plano not in _cob.ILIMITADOS or _cob.ILIMITADOS[body.plano]["kind"] != ctx["office"]["kind"]):
+        raise HTTPException(status_code=400, detail="plano_fora_de_venda")
+    if body.pacote_creditos:
+        raise HTTPException(status_code=400, detail="pacote_fora_de_venda")
+    if body.periodicidade not in _cob.CICLOS:
+        raise HTTPException(status_code=400, detail="ciclo_invalido")
+    sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "plano": 1}) or {}
+    plano_precos = body.plano or sub.get("plano")  # adicional avulso usa o preço do plano atual
+    itens = _cob.montar_itens(body.plano, body.periodicidade, body.marca_propria, body.ia, body.assentos_extra, 0)
+    if not body.plano:
+        itens = [dict(i, valor=_cob.preco_assento_extra(plano_precos)) if i["codigo"] == "assento" else i for i in itens]
     if not itens:
         raise HTTPException(status_code=400, detail="pedido_vazio")
+    order = await _office_order_criar(ctx["office"], ctx["user_id"], itens, body.forma, isento=bool(ctx.get("isento")))
+    if not order.get("isento"):
+        _notify_admin_bg("Novo pedido de plano do escritório", [f"Escritório: {ctx['office']['name']}", f"Total: {_brl(order['total'])}", f"Pedido {order['order_id']}"])
+    return _iso_all(order)
+
+
+async def _office_order_criar(office: dict, user_id: str, itens: list, forma: str, isento: bool = False, vencimento: Optional[date] = None, extra: Optional[dict] = None) -> dict:
+    """Cria o pedido (e a cobrança no Asaas quando há CPF); conta interna é ativada sem cobrança."""
     total = round(sum(i["valor"] for i in itens), 2)
     oid = f"bo_{uuid.uuid4().hex[:12]}"
-    order = _repo(ctx).doc({"order_id": oid, "itens": itens, "total": total, "status": "aguardando_pagamento", "forma": body.forma, "created_by": ctx["user_id"], "created_at": now_utc()})
-    if ctx.get("isento"):  # conta interna: plano ativado sem cobrança
+    order = {"order_id": oid, "office_id": office["office_id"], "itens": itens, "total": total, "status": "aguardando_pagamento", "forma": forma,
+             "created_by": user_id, "created_at": now_utc(), **(extra or {})}
+    if isento:  # conta interna: plano ativado sem cobrança
         order.update({"total": 0, "isento": True})
         await db.billing_orders.insert_one(dict(order))
         await _cob.pagar_pedido(db, oid)
-        return _iso_all({**order, "status": "pago"})
-    u = await db.users.find_one({"user_id": ctx["user_id"]}, {"_id": 0})
+        return {**order, "status": "pago"}
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0})
     if u and u.get("cpf"):  # cobrança real pelo Asaas; sem CPF/CNPJ a equipe envia o link e dá baixa manual
         try:
             cust = await _asaas_customer(u)
-            p = await _asaas("POST", "/payments", {"customer": cust, "billingType": body.forma, "value": total, "externalReference": f"office:{ctx['office_id']}",
-                                                   "dueDate": (datetime.now(TZ).date() + timedelta(days=3)).isoformat(),
-                                                   "description": f"Aposentei! — {ctx['office']['name']}: " + "; ".join(i["descricao"] for i in itens)[:400]})
+            p = await _asaas("POST", "/payments", {"customer": cust, "billingType": forma, "value": total, "externalReference": f"office:{office['office_id']}",
+                                                   "dueDate": (vencimento or (datetime.now(TZ).date() + timedelta(days=3))).isoformat(),
+                                                   "description": f"Aposentei! — {office['name']}: " + "; ".join(i["descricao"] for i in itens)[:400]})
             order.update({"asaas_payment_id": p["id"], "invoice_url": p.get("invoiceUrl")})
         except Exception as e:
             logger.warning("office billing asaas failed: %s", e)
     await db.billing_orders.insert_one(dict(order))
-    _notify_admin_bg("Novo pedido de plano do escritório", [f"Escritório: {ctx['office']['name']}", f"Total: {_brl(total)}", f"Pedido {oid}"])
-    return _iso_all(order)
+    return order
+
+
+async def _renovacao_criar(s: dict, conta: str, chave: str, venc: date) -> Optional[dict]:
+    """Cobrança da renovação, criada 5 dias antes do vencimento. No mensal, plano e adicionais vão na mesma cobrança."""
+    off = await db.offices.find_one({"office_id": s["office_id"]}, {"_id": 0})
+    if not off:
+        return None
+    mensal = s.get("periodicidade") == "mensal"
+    itens = _cob.montar_itens(s["plano"], s["periodicidade"], bool(s.get("marca_propria")) and (mensal or conta == "adicionais"), False,
+                              int(s.get("assentos_extra") or 0) if (mensal or conta == "adicionais") else 0, 0)
+    if conta == "adicionais":
+        itens = [i for i in itens if i["tipo"] != "plano"]
+    if not itens:
+        return None
+    ult = await db.billing_orders.find_one({"office_id": s["office_id"], "status": "pago"}, {"_id": 0, "forma": 1}, sort=[("created_at", DESCENDING)]) or {}
+    return await _office_order_criar(off, off["owner_user_id"], itens, ult.get("forma") or "UNDEFINED", vencimento=max(venc, datetime.now(TZ).date()),
+                                     extra={"renovacao": conta, "renovacao_chave": chave})
+
+
+_AVISO_COB = {
+    "D-5": ("Sua assinatura vence em 5 dias", "A assinatura do Aposentei! vence em {venc}. A cobrança já está disponível no link abaixo."),
+    "D0": ("Sua assinatura vence hoje", "A assinatura do Aposentei! vence hoje ({venc}). Pague pelo link abaixo para manter tudo funcionando."),
+    "D+1": ("Lembrete da sua assinatura", "Ainda não identificamos o pagamento da assinatura que venceu em {venc}. Se já pagou, desconsidere."),
+    "D+3": ("Pagamento da assinatura em aberto", "O pagamento da assinatura que venceu em {venc} continua em aberto. Use o link abaixo para pagar."),
+    "D+5": ("Aviso final: o uso dos serviços será bloqueado amanhã", "A assinatura que venceu em {venc} está com 5 dias úteis de atraso. Se não for paga hoje, o uso dos serviços fica bloqueado a partir de amanhã. Você continua entrando, vendo e baixando o que já fez."),
+    "bloqueio": ("Uso dos serviços bloqueado por atraso", "O uso dos serviços foi bloqueado porque a assinatura que venceu em {venc} passou de 5 dias úteis de atraso. Você continua entrando, vendo e baixando o que já fez. O desbloqueio é imediato após o pagamento."),
+    "pendente": ("Assinatura pendente", "A assinatura que venceu em {venc} continua em aberto e o uso dos serviços está bloqueado. Pague pelo link abaixo para desbloquear na hora."),
+}
+
+
+async def _renovacao_avisar(s: dict, etapa: str, ordem: dict, venc: date):
+    """Aviso da régua de cobrança: e-mail ao titular, WhatsApp nos passos principais e aviso no painel do espaço."""
+    assunto, txt = _AVISO_COB[etapa]
+    txt = txt.format(venc=venc.strftime("%d/%m/%Y"))
+    link = ordem.get("invoice_url") or ""
+    await db.subscriptions.update_one({"office_id": s["office_id"]}, {"$set": {"aviso_cobranca": {"etapa": etapa, "titulo": assunto, "texto": txt, "invoice_url": link or None,
+                                                                                                "vencimento": venc.isoformat(), "at": now_utc()}}})
+    off = await db.offices.find_one({"office_id": s["office_id"]}, {"_id": 0, "owner_user_id": 1}) or {}
+    u = await db.users.find_one({"user_id": off.get("owner_user_id")}, {"_id": 0, "email": 1, "phone": 1, "whatsapp": 1}) or {}
+    if u.get("email"):
+        with suppress(Exception):
+            await send_email(to=u["email"], subject=f"Aposentei! — {assunto}", html=f"<p>{_esc(txt)}</p>" + (f"<p><a href='{_esc(link)}'>Pagar a assinatura</a></p>" if link else ""))
+    if etapa in ("D0", "D+3", "D+5"):
+        with suppress(Exception):
+            await _phone_send(u.get("whatsapp") or u.get("phone"), f"{assunto}. {txt}" + (f" {link}" if link else ""), f"cob:{s['office_id']}:{etapa}:{venc.isoformat()}")
 
 
 async def _billing_on_paid(p: dict):
@@ -18183,7 +18265,7 @@ SESSAO_VIVA = timedelta(minutes=30)  # sem uso por 30 min, o assento fica livre
 async def _assentos_info(office_id: str) -> dict:
     sub = await db.subscriptions.find_one({"office_id": office_id}, {"_id": 0, "plano": 1, "assentos_extra": 1, "status": 1}) or {}
     ok = sub.get("status") not in ("suspenso_inadimplencia", "cancelado", "estornado")
-    limite = _cob.PLANOS.get(sub.get("plano") or "escritorio", _cob.PLANOS["escritorio"])["assentos"] + (min(int(sub.get("assentos_extra") or 0), 50) if ok else 0)
+    limite = _cob.assentos_do_plano(sub.get("plano")) + (min(int(sub.get("assentos_extra") or 0), 50) if ok else 0)
     vivos = await db.assento_presenca.find({"office_id": office_id, "ultimo_uso": {"$gt": now_utc() - SESSAO_VIVA}}, {"_id": 0}).sort("ultimo_uso", DESCENDING).to_list(200)
     ativos = set(await db.office_members.distinct("user_id", {"office_id": office_id, "status": "ativo"}))
     vivos = [v for v in vivos if v["user_id"] in ativos]  # membro removido não ocupa assento
@@ -18209,7 +18291,7 @@ async def office_seats(ctx=Depends(office_ctx)):
     st = await _assentos_info(ctx["office_id"])
     eu = any(x["user_id"] == ctx["user_id"] for x in st["sessoes"])
     return {**st, "sessoes": [{**_iso_all(x), "voce": x["user_id"] == ctx["user_id"]} for x in st["sessoes"]], "com_assento": eu,
-            "preco_assento_extra": _cob.ASSENTO_EXTRA.get(st["plano"], _cob.TAXAS["assento"][1]), "pode_gerir": ctx["role"] == "proprietario"}
+            "preco_assento_extra": _cob.preco_assento_extra(st["plano"]), "pode_gerir": ctx["role"] == "proprietario"}
 
 
 @api.post("/office/seats/sessions/{user_id}/close")
@@ -18240,6 +18322,10 @@ async def office_prazos_autos(ctx=Depends(office_ctx)):
 async def office_processos(ctx=Depends(office_ctx)):
     """Limite de processos do plano (planilha v12): conta casos distintos com consumo no ciclo; avisa aos 80% e não bloqueia."""
     sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "plano": 1}) or {}
+    if not sub.get("plano"):  # sem plano: não há limite de processos para mostrar
+        return {"usados": 0, "limite": 0, "alerta_80": False, "excedente": 0, "texto": ""}
+    if sub.get("plano") in _cob.ILIMITADOS:
+        return {"usados": 0, "limite": 0, "alerta_80": False, "excedente": 0, "ilimitado": True, "texto": "Uso ilimitado no seu plano"}
     lim = _cob.PLANOS.get(sub.get("plano") or "escritorio", _cob.PLANOS["escritorio"]).get("processos_mes", 0)
     ini = now_utc().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     keys = await db.consumos.distinct("key", {"office_id": ctx["office_id"], "at": {"$gte": ini}, "status": {"$ne": "estornado"}})
@@ -18251,6 +18337,12 @@ async def office_processos(ctx=Depends(office_ctx)):
 
 
 app.include_router(api)
+
+
+@app.exception_handler(_cob.Bloqueado)
+async def _bloqueado_handler(req: Request, exc):
+    from fastapi.responses import JSONResponse
+    return JSONResponse(status_code=402, content={"detail": "bloqueio_inadimplencia"})
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 from starlette.middleware.gzip import GZipMiddleware  # noqa: E402
 

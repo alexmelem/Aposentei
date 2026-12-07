@@ -6,8 +6,8 @@ Fatura: linhas só de inserção (plano, taxa, pacote, estorno); o estorno entra
 """
 import asyncio
 import hashlib
-from datetime import datetime, timedelta, timezone
-from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from datetime import date, datetime, timedelta, timezone
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from typing import Optional
 
 from pymongo import ASCENDING, ReturnDocument
@@ -24,7 +24,56 @@ TAXAS = {"marca_propria": ("Marca própria", 149.0), "ia": ("Consulta de intelig
          "assento": ("Usuário adicional", 89.0)}
 IA_FRANQUIA = 150
 CREDITO_AVULSO = 7.0
-BOAS_VINDAS = 10
+# planilha de assinaturas v9 (dez/2026): só os 4 Ilimitados à venda (os planos por crédito acima ficam para quem já assinou)
+ILIMITADOS = {
+    "ilim_advogado": {"nome": "Ilimitado Advogado", "assentos": 1, "anual": 2690.0, "assento_extra": 199.0, "kind": "escritorio"},
+    "ilim_escritorio": {"nome": "Ilimitado Escritório", "assentos": 2, "anual": 4990.0, "assento_extra": 199.0, "kind": "escritorio"},
+    "ilim_contador": {"nome": "Ilimitado Contador", "assentos": 1, "anual": 3290.0, "assento_extra": 239.0, "kind": "contabil"},
+    "ilim_empresa": {"nome": "Ilimitado Empresa", "assentos": 1, "anual": 4290.0, "assento_extra": 299.0, "kind": "empresa"},
+}
+CICLOS = {"mensal": (1, 0), "trimestral": (3, 10), "semestral": (6, 15), "anual": (12, 20)}  # meses e desconto (%) sobre o preço de tabela
+TOLERANCIA_DIAS_UTEIS = 5  # atraso maior que 5 dias úteis bloqueia o uso de serviços (entrar, ver e baixar continuam)
+_C = Decimal("0.01")
+
+
+def tabela_mensal(plano: str) -> float:
+    """Preço de tabela = total anual aprovado ÷ 0,80 ÷ 12, arredondado a 2 casas (é o preço do ciclo mensal)."""
+    return float((Decimal(str(ILIMITADOS[plano]["anual"])) / Decimal("0.8") / 12).quantize(_C, rounding=ROUND_HALF_UP))
+
+
+def preco_ciclo(plano: str, ciclo: str) -> dict:
+    """Preço no ciclo = tabela × (1 − desconto); total = preço × meses; no anual o total é o valor aprovado, fechado."""
+    meses, d = CICLOS[ciclo]
+    anual = ILIMITADOS[plano]["anual"]
+    pm = float((Decimal(str(tabela_mensal(plano))) * (100 - d) / 100).quantize(_C, rounding=ROUND_HALF_UP))
+    total = anual if ciclo == "anual" else round(pm * meses, 2)
+    return {"ciclo": ciclo, "meses": meses, "desconto": d, "por_mes": round(anual / 12, 2) if ciclo == "anual" else pm, "total": total}
+
+
+def ilimitados_para(kind: Optional[str] = None) -> list:
+    return [{"plano": k, **p, "tabela_mensal": tabela_mensal(k), "ciclos": [preco_ciclo(k, c) for c in CICLOS]}
+            for k, p in ILIMITADOS.items() if kind in (None, p["kind"])]
+
+
+def assentos_do_plano(plano: Optional[str]) -> int:
+    return (ILIMITADOS.get(plano or "") or PLANOS.get(plano or "") or PLANOS["escritorio"])["assentos"]
+
+
+def preco_assento_extra(plano: Optional[str]) -> float:
+    return ILIMITADOS[plano]["assento_extra"] if plano in ILIMITADOS else ASSENTO_EXTRA.get(plano or "", TAXAS["assento"][1])
+
+
+def dias_uteis_atraso(venc: date, hoje: date) -> int:
+    """Dias úteis (segunda a sexta) depois do vencimento, até hoje."""
+    n, d = 0, venc
+    while d < hoje:
+        d += timedelta(days=1)
+        n += d.weekday() < 5
+    return n
+
+
+BOAS_VINDAS = 10  # histórico: substituído pelo teste grátis por perfil (dez/2026); concessões antigas continuam valendo
+TESTE_GRATIS = {"escritorio": "leitura-cnis", "contabil": "conferencia-evento-folha", "empresa": "auditoria-exposicao"}  # 1 uso sem custo por espaço
 DESISTENCIA_DIAS = 7
 MULTA_CANCELAMENTO = 30  # por cento do residual do plano ou dos créditos, no cancelamento após 7 dias
 CREDITOS_POR_CASO = 27  # v12: CNIS (3) + vínculos (9) + projeção (15)
@@ -68,12 +117,18 @@ INDEXES = {
     "invoice_lines": [("key", True), ([("office_id", ASCENDING), ("ciclo", ASCENDING)], False)],
     "billing_orders": [("order_id", True), ("asaas_payment_id", False)],
     "subscriptions": [("office_id", True)],
+    "teste_gratis": [("office_id", True)],
+    "cobranca_avisos": [("key", True)],
     "office_ai_history": [([("office_id", ASCENDING), ("at", ASCENDING)], False)],
 }
 
 
 class SaldoInsuficiente(Exception):
     pass
+
+
+class Bloqueado(Exception):
+    """Assinatura com atraso acima da tolerância: uso de serviço recusado até o pagamento."""
 
 
 class FranquiaEsgotada(Exception):
@@ -146,7 +201,8 @@ async def conceder(db, office_id: str, tipo: str, creditos: int, valor_pago: flo
 
 
 async def garantir_boas_vindas(db, office_id: str) -> bool:
-    """Dez créditos de boas-vindas uma única vez (índice único em grant_id absorve chamada concorrente)."""
+    """Desligado em dez/2026: a conta nova ganha um serviço de teste grátis por perfil (TESTE_GRATIS) no lugar dos 10 créditos."""
+    return False
     try:
         await db.credit_grants.insert_one({"grant_id": f"gr_bv_{office_id}", "office_id": office_id, "tipo": "boas_vindas", "prioridade": PRIORIDADE["boas_vindas"],
                                            "concedido": BOAS_VINDAS, "bonus": 0, "quantidade": BOAS_VINDAS, "valor_pago": 0.0, "origem": "boas_vindas",
@@ -194,6 +250,24 @@ async def consumir(db, office_id: str, key: str, servico: str, reaproveita: bool
     if rascunho:
         return {"key": key, "status": "rascunho", "servico": servico, "creditos": 0, "custo_previsto": n, "repetido": False}
     doc = {"office_id": office_id, "key": key, "servico": servico, "creditos": n, "reaproveita": reaproveita, "status": "pendente", "autor": autor, "at": now()}
+    sub = await db.subscriptions.find_one({"office_id": office_id}, {"_id": 0, "bloqueado": 1, "ilimitado": 1, "status": 1}) or {}
+    if sub.get("bloqueado"):
+        raise Bloqueado()
+    if sub.get("ilimitado") and sub.get("status") == "ativa":  # plano ilimitado: registra o uso, sem crédito
+        g = {**doc, "creditos": 0, "status": "ilimitado", "custo_normal": n}
+        try:
+            await db.consumos.insert_one(dict(g))
+        except DuplicateKeyError:
+            return _out(await db.consumos.find_one({"office_id": office_id, "key": key}, {"_id": 0}), True)
+        return _out(g)
+    if n and TESTE_GRATIS.get(perfil) == servico and not await db.consumos.find_one({"office_id": office_id, "key": key}, {"_id": 1}):
+        try:  # primeiro uso do serviço de teste do perfil: sem custo, uma única vez por espaço (índice único em office_id)
+            await db.teste_gratis.insert_one({"office_id": office_id, "servico": servico, "key": key, "autor": autor, "at": now()})
+            g = {**doc, "creditos": 0, "status": "teste_gratis", "custo_normal": n}
+            await db.consumos.insert_one(dict(g))
+            return _out(g)
+        except DuplicateKeyError:
+            pass
     try:
         await db.consumos.insert_one(dict(doc))
     except DuplicateKeyError:
@@ -242,7 +316,11 @@ async def lancar(db, office_id: str, ciclo: str, tipo: str, descricao: str, valo
 
 def montar_itens(plano: Optional[str], periodicidade: str, marca_propria: bool, ia: bool, assentos_extra: int, pacote_creditos: int) -> list:
     itens = []
-    if plano:
+    if plano in ILIMITADOS:
+        pc = preco_ciclo(plano, periodicidade)
+        itens.append({"tipo": "plano", "codigo": plano, "descricao": f"{ILIMITADOS[plano]['nome']} ({periodicidade}) — uso ilimitado", "valor": pc["total"],
+                      "creditos": 0, "periodicidade": periodicidade, "meses": pc["meses"], "ilimitado": True})
+    elif plano:
         p = PLANOS[plano]
         itens.append({"tipo": "plano", "codigo": plano, "descricao": f"{p['nome']} ({periodicidade}) — {creditos_ciclo(plano, periodicidade)} créditos por ciclo",
                       "valor": p[periodicidade], "creditos": creditos_ciclo(plano, periodicidade), "periodicidade": periodicidade})
@@ -251,7 +329,7 @@ def montar_itens(plano: Optional[str], periodicidade: str, marca_propria: bool, 
     if ia:
         itens.append({"tipo": "taxa", "codigo": "ia", "descricao": TAXAS["ia"][0], "valor": TAXAS["ia"][1]})
     for i in range(assentos_extra):
-        itens.append({"tipo": "taxa", "codigo": "assento", "descricao": f"{TAXAS['assento'][0]} {i + 1}", "valor": ASSENTO_EXTRA.get(plano or "", TAXAS["assento"][1])})  # v12: preço do plano
+        itens.append({"tipo": "taxa", "codigo": "assento", "descricao": f"{TAXAS['assento'][0]} {i + 1} (mensal)", "valor": preco_assento_extra(plano)})  # v9: preço por plano, sempre mensal
     if pacote_creditos:
         valor = PACOTES.get(pacote_creditos, round(CREDITO_AVULSO * pacote_creditos, 2))
         itens.append({"tipo": "pacote", "codigo": f"pacote_{pacote_creditos}" if pacote_creditos in PACOTES else "avulso",
@@ -271,7 +349,9 @@ async def pagar_pedido(db, order_id: str) -> Optional[dict]:
     t, oid, ciclo = _aware(o["paid_at"]), o["office_id"], ciclo_de(_aware(o["paid_at"]))
     for i, it in enumerate(o["itens"]):
         await lancar(db, oid, ciclo, it["tipo"], it["descricao"], it["valor"], f"{order_id}:{i}", order_id)
-        if it["tipo"] == "plano":
+        if it["tipo"] == "plano" and it.get("ilimitado"):
+            pass  # ilimitado não concede crédito: o uso é registrado sem débito
+        elif it["tipo"] == "plano":
             anual = it["periodicidade"] == "anual"
             await conceder(db, oid, "plano", it["creditos"], round(it["valor"] / 12, 2) if anual else it["valor"],
                            f"{order_id}:{i}:1", expira_em=t + (VENCE_ANUAL if anual else VENCE_MENSAL), paid_at=t, encerra_anterior=not anual)
@@ -280,7 +360,23 @@ async def pagar_pedido(db, order_id: str) -> Optional[dict]:
     if primeira:
         upd = {"office_id": oid, "status": "ativa", "atualizado_em": now()}
         plano = next((it for it in o["itens"] if it["tipo"] == "plano"), None)
-        if plano:
+        adic = [it for it in o["itens"] if it["codigo"] in ("assento", "marca_propria")]
+        sub = await db.subscriptions.find_one({"office_id": oid}, {"_id": 0}) or {}
+        base = lambda k: max(_aware(sub[k]), t) if sub.get(k) and sub.get("ilimitado") else t  # renovação ou nova compra soma ao tempo já pago
+        if plano and plano.get("ilimitado"):
+            upd.update({"plano": plano["codigo"], "periodicidade": plano["periodicidade"], "ilimitado": True, "ciclo_inicio": t, "order_id": order_id,
+                        "pago_ate": base("pago_ate") + timedelta(days=365 if plano["meses"] == 12 else 30 * plano["meses"]), "bloqueado": False, "aviso_cobranca": None})
+        if not o.get("renovacao") and adic and (plano is None or plano.get("ilimitado")):  # compra nova soma usuários e liga a marca própria
+            upd.update({"assentos_extra": int(sub.get("assentos_extra") or 0) + sum(1 for it in adic if it["codigo"] == "assento"),
+                        "marca_propria": bool(sub.get("marca_propria")) or any(it["codigo"] == "marca_propria" for it in adic)})
+        if adic and (plano is None or plano.get("ilimitado")):
+            novo = max(base("adicionais_pago_ate"), t) + timedelta(days=30) if o.get("renovacao") else max(_aware(sub["adicionais_pago_ate"]) if sub.get("adicionais_pago_ate") else t, t + timedelta(days=30))
+            upd.update({"adicionais_pago_ate": novo, "bloqueado": False, "aviso_cobranca": None})
+        if o.get("renovacao"):  # pagou a cobrança em atraso: desbloqueio na hora (a régua bloqueia de novo se outra conta seguir em atraso)
+            upd.update({"bloqueado": False, "aviso_cobranca": None})
+        if plano and plano.get("ilimitado"):
+            pass
+        elif plano:
             upd.update({"plano": plano["codigo"], "periodicidade": plano["periodicidade"], "ciclo_inicio": t, "ciclo_n": 1, "order_id": order_id,
                         "pago_ate": t + timedelta(days=365 if plano["periodicidade"] == "anual" else 30)})
         if any(it["codigo"] == "ia" for it in o["itens"]):
@@ -289,6 +385,47 @@ async def pagar_pedido(db, order_id: str) -> Optional[dict]:
             upd["marca_propria"] = True
         await db.subscriptions.update_one({"office_id": oid}, {"$set": upd}, upsert=True)
     return o
+
+
+ETAPAS_ATRASO = {1: "D+1", 3: "D+3", 5: "D+5"}
+
+
+async def ciclo_cobranca(db, criar, avisar, hoje: Optional[date] = None) -> int:
+    """Régua da v9: D−5 aviso (e a cobrança da renovação), D0 vencimento, D+1, D+3 e D+5 lembretes; depois de 5 dias úteis, bloqueio
+    do uso de serviços e cobrança diária. O plano e os adicionais (sempre mensais) têm cada um o seu vencimento; no mensal vencem juntos."""
+    hoje = hoje or (now() - timedelta(hours=3)).date()
+    n = 0
+    async for s in db.subscriptions.find({"ilimitado": True, "status": "ativa"}, {"_id": 0}):
+        contas = [("plano", s.get("pago_ate"))]
+        if s.get("periodicidade") != "mensal" and (s.get("assentos_extra") or s.get("marca_propria")):
+            contas.append(("adicionais", s.get("adicionais_pago_ate")))
+        bloquear = False
+        for conta, venc in contas:
+            if not venc:
+                continue
+            vd = (_aware(venc) - timedelta(hours=3)).date()
+            falta = (vd - hoje).days
+            if falta > 5:
+                continue
+            chave = f"{s['office_id']}:{conta}:{vd.isoformat()}"
+            ordem = await db.billing_orders.find_one({"renovacao_chave": chave}, {"_id": 0}) or await criar(s, conta, chave, vd)
+            if not ordem or ordem.get("status") == "pago":
+                continue
+            atraso = dias_uteis_atraso(vd, hoje) if falta < 0 else 0
+            etapa = "D-5" if falta > 0 else "D0" if falta == 0 else ETAPAS_ATRASO.get(atraso) if atraso <= TOLERANCIA_DIAS_UTEIS else "bloqueio"
+            if atraso > TOLERANCIA_DIAS_UTEIS:
+                bloquear = True
+            for e in ([etapa] if etapa else []) + ([f"pendente:{hoje.isoformat()}"] if etapa == "bloqueio" else []):
+                try:
+                    await db.cobranca_avisos.insert_one({"key": f"{chave}:{e}", "office_id": s["office_id"], "etapa": e, "order_id": ordem.get("order_id"), "at": now()})
+                except DuplicateKeyError:
+                    continue
+                await avisar(s, e.split(":")[0], ordem, vd)
+                n += 1
+                break  # um aviso por dia: o bloqueio no primeiro dia, a cobrança diária depois
+        if bloquear and not s.get("bloqueado"):
+            await db.subscriptions.update_one({"office_id": s["office_id"]}, {"$set": {"bloqueado": True, "bloqueado_em": now()}})
+    return n
 
 
 async def renovar_anuais(db) -> int:

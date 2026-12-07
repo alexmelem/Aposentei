@@ -140,6 +140,10 @@ section{padding:56px 0}
 .plan ul{padding-left:22px;margin:12px 0}
 .plan li{margin:6px 0;font-size:19px}
 .fine{font-size:16px;color:var(--muted)}
+@media(max-width:640px){.menu a.v{display:none}.menu{gap:12px}.menu a{font-size:15px}.top .logo span{font-size:20px}}
+.perfis summary{padding-right:36px}
+.menu{display:flex;gap:18px;flex-wrap:wrap;justify-content:flex-end}.menu a{font-weight:800;font-size:17px;color:#fff;white-space:nowrap;text-decoration:none;padding:8px 0}.menu a:hover{text-decoration:underline}
+html{scroll-behavior:smooth}section[id]{scroll-margin-top:80px}
 .svc{list-style:none;padding:0;margin:0}.svc li{padding:10px 0;border-bottom:1px solid var(--line)}.svc li:last-child{border-bottom:0}.svc b{display:block}.svc .pr{color:#5C4300;font-weight:800;font-size:16px}
 .perfis summary{cursor:pointer;font-size:22px;font-weight:800;padding:14px 0}
 .trust{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
@@ -179,7 +183,7 @@ footer{padding:28px 20px 110px;text-align:center;font-size:16px;color:var(--mute
 <link rel="icon" type="image/png" href="/api/logo.png">
 </head>
 <body>
-<div class="topbar"><div class="top"><a class="logo" href="#"><img src="/api/logo.png" alt="" width="44" height="44"><span>Aposent<i>ei!</i></span></a><a href="#comercial" style="font-weight:800;font-size:18px;color:#fff;white-space:nowrap">▶ Ver vídeo</a></div></div>
+<div class="topbar"><div class="top"><a class="logo" href="#"><img src="/api/logo.png" alt="" width="44" height="44"><span>Aposent<i>ei!</i></span></a><nav class="menu" aria-label="Atalhos da página"><a href="#servicos">Serviços por perfil</a><a href="#planos">Planos</a><a class="v" href="#comercial">▶ Ver vídeo</a></nav></div></div>
 
 <header class="hero">
   <div class="w hero-grid">

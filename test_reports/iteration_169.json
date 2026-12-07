@@ -1,0 +1,49 @@
+{
+  "summary": "Iter169 (v9 Ilimitados, teste grátis per profile, overdue block, web page menu, visitor flow). Backend: 18 pytest tests in tests/test_iter169_ilimitados.py, 17 pass. One CRITICAL bug was found and fixed: the BillingOrderIn validators rejected every plano ilim_* (422 plano_invalido) and every trimestral/semestral periodicidade (422), so no Ilimitado plan could be ordered. After the fix and a backend restart, the order checks work. Credit plans and other profiles' plans return 400 plano_fora_de_venda. Packages return 400 pacote_fora_de_venda. An invalid cycle returns 400 ciclo_invalido. An ilim_escritorio trimestral order with 1 extra user and marca própria totals 1403.43 + 199 + 149. Admin manual payment then sets subscription ilimitado; using a service records status ilimitado with 0 credits; /office/processos shows ilimitado; /office/seats limite = 3 with preco_assento_extra 199. Prices in cobranca are correct for all 4 plans and 4 cycles. /catalogo per profile returns planos and teste_gratis. /office/billing filters by kind (marca_propria 149, tolerancia 5). A new space gets 0 credits. The free test works once: leitura-cnis via /usar; conferencia-evento-folha and auditoria-exposicao are motor services, so /usar returns na_ferramenta and the free test runs on /office/billing/consume. The 2nd use returns 402 saldo_insuficiente. With bloqueado=true, /usar and /consume return 402 bloqueio_inadimplencia while the GETs return 200. /api/conheca has nav #servicos/#planos (anchors scroll correctly), the 4 Ilimitados with their cycles, the 'Incluído nos planos Ilimitados' and 'Teste grátis no primeiro uso' labels, and no '{{'. FAILING (1): buying an extra user later (order with only assentos_extra) is paid but does not increase the seat limit. Frontend (375x667) all requested flows pass. /perfil-inicial leads to home-vitrine-prof for escritorio (20 items), contabil (20) and empresa (7) with the correct labels. /previa/diagnostico-caso shows previa-usar-gratis, which opens /quiz without an account. Other services show previa-preco, previa-planos (ciclo comparison per plan, correct prices) and previa-entrar, which opens /pin?modo=criar. /planos has the 4 cycles with correct per-month prices, plan-ilim_* filtered by profile, the extras stepper, marca, planos-bloqueio text, and plans-continue -> plans-pagamento (I did not click a payment method, so no real charge). The dashboard shows painel-teste-gratis for a new space and painel-cobranca when blocked. espaco-servico shows 'Teste grátis' / 'Incluído no seu plano Ilimitado' / the blocked text with the Usar button hidden. No page errors.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/office/billing/orders", "issue": "FIXED BY TESTER: BillingOrderIn._p accepted only _cob.PLANOS (credit plans) and _per accepted only mensal/anual, so every ilim_* order and every trimestral/semestral order returned 422. The validator now accepts PLANOS or ILIMITADOS; the cycle is checked in the route (400 ciclo_invalido).", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/office/billing/orders (assentos_extra only) + pagar_pedido", "issue": "An extra user bought later (no plano in the order) is charged at 199 and paid, but subscriptions.assentos_extra is not incremented: pagar_pedido only sets assentos_extra/marca_propria when the order contains an ilimitado plan and is not a renewal. /office/seats limite stays 3 instead of 4. The next mensal renewal also bills the old count. Reproduced by test_assento_avulso_depois."},
+      {"endpoint": "pagar_pedido (new non-renewal ilimitado order while one is active)", "issue": "base() only adds to the previous pago_ate when o.renovacao is set. If a current subscriber buys again in /planos (to change cycle or add users), pago_ate resets to now + period and the remaining paid days are lost. assentos_extra is also replaced, not added."},
+      {"endpoint": "GET /api/office/processos", "issue": "A new space with no plan shows '0 de 14 processos neste mês' (legacy credit plan 'escritorio' default). Credit plans are no longer sold, so this text is misleading."},
+      {"endpoint": "GET /api/espaco/servico/{slug}/pagina", "issue": "'consumido' only looks at status 'debitado'. After a teste_gratis or ilimitado use the page does not report the earlier use."},
+      {"endpoint": "cobranca.consumir (teste grátis)", "issue": "If teste_gratis.insert_one succeeds but consumos.insert_one then raises DuplicateKeyError (concurrent same key), the free test is used up with no consumo. Edge case."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "/planos for a space that already has an active Ilimitado", "issue": "The screen always sends plano=<selected>, so there is no way to buy only extra users or marca própria. Combined with the backend bug above, adding a user means re-buying the plan and losing the remaining time.", "affected_testIDs": ["plans-extra-mais", "plans-continue"]}
+    ],
+    "design_issues": [
+      {"screen": "/api/conheca (mobile 375)", "issues": ["Header nav wraps into 3 stacked rows around the logo ('Serviços por perfil' above, 'Planos' beside, 'Ver vídeo' below), using about 180px. Consider a compact row or a hamburger.", "In the <details> summary 'Para você e sua família (13)' the +/− icon overlaps the '(13)' text."]},
+      {"screen": "home-vitrine-prof (escritorio)", "issues": ["The only 'Grátis, sem conta' item (Triagem do caso) is 19th of 20, at the bottom. The free entry point should probably come first."]},
+      {"screen": "/quiz opened from previa-usar-gratis (professional)", "issues": ["The quiz is the consumer one ('Descobrir meu pedido', '...só para o seu pedido'), with no professional/case-triage wording."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter169_ilimitados.py", "/app/backend/tests/iter169_seed.py", "/app/backend/tests/iter169_ui_setup.py", "/app/test_reports/pytest/iter169.xml"],
+  "action_items": [
+    "Keep the BillingOrderIn validator fix (server.py around line 17357): accept plano in PLANOS or ILIMITADOS; periodicidade is checked in the route against _cob.CICLOS.",
+    "pagar_pedido: for an order with only adicionais (no plano) on an ilimitado subscription, $inc assentos_extra by the number of 'assento' items and set marca_propria. Make test_assento_avulso_depois pass.",
+    "pagar_pedido: for a new ilimitado purchase while one is still active (not a renewal), add to the remaining pago_ate (or block buying the same plan again) so paid days are not lost.",
+    "/planos: when the subscription is an active ilimitado, offer 'buy only add-ons' (order without plano), or make clear that continuing starts a new plan.",
+    "/office/processos: with no plan, return no limit text (or 'Sem plano ativo') instead of the legacy 14-processos default.",
+    "Optional UX: put 'Triagem do caso' (Grátis, sem conta) first in the escritorio vitrine; fix the conheca mobile header wrapping and the details icon overlap."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 18.6k lines (far above 700); billing/espaço routes should move to modules.",
+    "planos.tsx sends the X-Office-Id header, which office_ctx deliberately ignores and logs as an attempt (acesso_espaco_log.ignorado). Harmless, but it clutters the access log.",
+    "/espaco/servico/{slug}/usar returns 200 na_ferramenta for motor services even when blocked. The UI hides the button and the motor charge raises Bloqueado (402), so it is consistent, but the API answer is misleading.",
+    "Régua (ciclo_cobranca) reviewed: D-5/D0/D+1/D+3/D+5 by business days, bloqueio after more than 5 business days, daily 'pendente' via a per-day key, unblock on payment. If the job misses the exact business day, that D+n notice is skipped (acceptable)."
+  ],
+  "updated_files": ["/app/backend/server.py (BillingOrderIn validators)", "/app/backend/tests/test_iter169_ilimitados.py", "/app/backend/tests/iter169_seed.py", "/app/backend/tests/iter169_ui_setup.py"],
+  "success_rate": {"backend": "94% (17/18 after the validator fix; 3 more failed before it)", "frontend": "100% of requested flows (design notes only)"},
+  "seed_data_creation": "I created TEST_ Iter169 users and spaces directly in the DB plus via POST /api/offices (3 for pytest, 2 for UI), and orders without CPF (no Asaas charge). I deleted them all by id; 0 left.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: export $(grep EXPO_PUBLIC_BACKEND_URL /app/frontend/.env); cd /app/backend && pytest tests/test_iter169_ilimitados.py. The fixture creates and removes TEST_ owners per profile. It unsets the owner CPF before creating orders so no Asaas payment is made. Admin login /api/auth/login returns session_token. For UI: python tests/iter169_ui_setup.py criar prints tokens (A = new escritorio, B = blocked contabil). Set perfil_inicial and phone on the users (otherwise they redirect to /perfil-inicial or /complete-phone), set localStorage inss_facil_token=JSON.stringify(jwt) and private_ack_v6_<uid>='1'. Then run 'apagar <json>'. Motor services (conferencia-evento-folha, auditoria-exposicao) charge on /office/billing/consume, not on /usar.",
+  "rca_of_issue": "Ilimitado order 422: BillingOrderIn kept the pre-v9 validators (plano in PLANOS only; periodicidade mensal|anual). Pydantic rejected the body before the route's v9 checks ran. Fixed in the validator."
+}

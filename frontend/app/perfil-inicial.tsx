@@ -28,7 +28,7 @@ export default function PerfilInicial() {
     if (!user) {  // visitante: guarda o perfil; profissional precisa de conta para abrir o espaço
       await AsyncStorage.setItem("perfil_visitante", k).catch(() => {});
       setBusy(null);
-      router.replace((k === "consumidor" ? "/(tabs)" : "/(auth)/pin") as any);
+      router.replace("/(tabs)" as any);  // tela dos serviços do perfil: o gratuito sem conta, o resto pede cadastro
       return;
     }
     try {

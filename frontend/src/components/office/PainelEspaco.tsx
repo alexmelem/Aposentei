@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { router, useFocusEffect } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
@@ -14,10 +14,14 @@ export function PainelEspaco() {
   const [proc, setProc] = useState<any>(null);
   const [seats, setSeats] = useState<any>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [sub, setSub] = useState<any>(null);
+  const [teste, setTeste] = useState<any>(null);
   const load = useCallback(() => {
     // os usuários conectados são lidos depois das outras chamadas, que registram quem está usando agora
     Promise.allSettled([api<any>("/office/prazos-autos").then(setP).catch(() => setP({ prazos: [] })), api<any>("/office/processos").then(setProc).catch(() => setProc(null))])
       .then(() => api<any>("/office/seats").then(setSeats).catch(() => setSeats(null)));
+    api<any>("/office/billing").then((b) => setSub(b.assinatura || null)).catch(() => setSub(null));
+    api<any>("/espaco/teste-gratis").then(setTeste).catch(() => setTeste(null));
   }, []);
   useFocusEffect(load);
 
@@ -30,6 +34,19 @@ export function PainelEspaco() {
   if (p === null) return <ActivityIndicator color={colors.brandPrimary} />;
   return (
     <View style={{ gap: spacing.md }}>
+      {sub?.bloqueado || sub?.aviso_cobranca ? (
+        <View style={[s.card, { borderColor: sub.bloqueado ? colors.error : colors.warning }]} testID="painel-cobranca">
+          <Text style={[s.h, sub.bloqueado && { color: colors.error }]}>{sub.bloqueado ? "Uso dos serviços bloqueado" : sub.aviso_cobranca.titulo}</Text>
+          <Text style={s.small}>{sub.aviso_cobranca?.texto || "A assinatura está com atraso. Você continua entrando, vendo e baixando o que já fez."}</Text>
+          {sub.aviso_cobranca?.invoice_url ? <Pressable testID="painel-cobranca-pagar" onPress={() => Linking.openURL(sub.aviso_cobranca.invoice_url)} style={s.pay} accessibilityRole="button"><Text style={s.payT}>Pagar agora</Text></Pressable> : null}
+        </View>
+      ) : null}
+      {teste?.disponivel && !sub?.ilimitado ? (
+        <Pressable testID="painel-teste-gratis" onPress={() => router.push(`/espaco-servico/${teste.slug}` as any)} style={[s.card, { borderColor: colors.brandPrimary }]} accessibilityRole="button">
+          <Text style={s.h}>Seu teste grátis</Text>
+          <Text style={s.small}>Use {teste.nome} uma vez sem custo para conhecer o Aposentei!.</Text>
+        </Pressable>
+      ) : null}
       {p.prazos.length ? (
         <View style={s.card} testID="painel-prazos">
           <Text style={s.h}>Prazos de defesa dos autos</Text>
@@ -76,4 +93,6 @@ const s = StyleSheet.create({
   dot: { width: 12, height: 12, borderRadius: 6 },
   out: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.error, justifyContent: "center" },
   outT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.error },
+  pay: { minHeight: 48, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  payT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary },
 });
