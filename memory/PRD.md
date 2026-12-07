@@ -619,3 +619,7 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Iteração 183: página /api/conheca atualizada (cartões Folha de pagamento e Peças judiciais, adicionais R$ 100 e R$ 60 nos planos, catálogo mostra 'Adicional de R$ 100 por mês', FAQ do teste grátis e ciclos com desconto).
 - Links públicos (produção): página web https://inss-facil-1.emergentagent.host/api/conheca · app web https://inss-facil-1.emergentagent.host/api/web (teste grátis: /api/web/teste/{token}).
 - Iteração 184 (dez/2026): /api/conheca com abas por perfil, temas em cartões expansíveis com ícones, números exemplificativos de ganho por perfil e seção "Mais rendimento e mais qualidade". Títulos dos serviços reescritos (catalogo.NOMES_CLAROS: função + ganho). Curadoria: avaliar/corrigir/autorizar atos, teses, fichas e pontos (rascunho, aprovar, recusar com curador, registro e parecer obrigatórios; histórico em base_curadoria_log; pendências da Saúde da base abrem o item na curadoria).
+
+## dez/2026 — Textos comerciais dos serviços
+- backend/data/textos_servicos.json: por perfil e serviço, descrição (sem detalhe interno), vantagem do plano, resultado para o cliente e para o profissional; rótulos por perfil.
+- Aplicado em catalogo.carregar(); exibido em /api/conheca, previa/[slug] e servico/[slug] (componente ServicoBeneficios).

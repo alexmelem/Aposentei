@@ -3,6 +3,7 @@ import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, Vi
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
+import { ServicoBeneficios } from "@/src/components/ServicoBeneficios";
 import { DESTINO } from "@/src/components/home/Vitrine";
 import { CONECTADOS, OfertasPagas } from "@/src/components/home/OfertasPagas";
 import { PECA_SLUGS, PecaGuiada } from "@/src/components/pecas/PecaGuiada";
@@ -100,6 +101,7 @@ export default function Servico() {
             <Text style={s.ato}>{item.ato}</Text>
             <Text style={s.h1}>{item.nome}</Text>
             {item.descricao ? <Text style={s.small} testID="servico-descricao-texto">{item.descricao}</Text> : null}
+            {!pg.liberado ? <ServicoBeneficios item={item} /> : null}
             {pg.liberado ? <View style={s.ok} testID="servico-liberado"><MaterialCommunityIcons name="check-circle" size={20} color={colors.success} /><Text style={s.okT}>{ped?.isento ? "Liberado sem custo (conta interna)" : pg.ilimitado ? "Incluído no seu plano Recorrente" : preco ? "Pagamento confirmado" : "Gratuito"}</Text></View>
               : pg.oferta ? <View testID="servico-oferta"><Text style={[s.small, { textDecorationLine: "line-through" }]}>{brl(preco)}</Text><Text style={s.preco}>{brl(pg.oferta.preco_oferta_centavos)}</Text><Text style={[s.small, { color: colors.success, fontWeight: "700" }]}>Oferta especial: {pg.oferta.pct}% de desconto</Text></View>
               : <Text style={s.preco} testID="servico-preco">{preco ? `${brl(preco)}${assin ? (per === "anual" ? " por ano" : " por mês") : ""}` : "Gratuito"}</Text>}

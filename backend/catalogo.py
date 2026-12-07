@@ -42,7 +42,7 @@ NOMES_CLAROS = {
     "conferencia-pagamento": "Conferência dos pagamentos do benefício — atrasados e diferenças",
     "correcao-vinculos": "Correção de vínculos do CNIS — requerimento pronto para o INSS",
     "simulacao-aposentadoria": "Simulação de aposentadoria — todas as regras e a melhor data",
-    "analise-revisao": "Análise de revisão do benefício — as 13 hipóteses testadas",
+    "analise-revisao": "Análise de revisão do benefício — descubra se o valor pode aumentar",
     "recurso-indeferimento": "Recurso administrativo do indeferimento — montado com os fatos do caso",
     "peca-judicial-recurso": "Peça judicial a partir do recurso — minuta pronta para revisar",
     "acao-justica": "Petição inicial previdenciária — ação na Justiça com os fatos conferidos",
@@ -63,7 +63,7 @@ NOMES_CLAROS = {
     "mapa-tecnico-tempo-especial": "Mapa de tempo especial por função — base para PPP e aposentadoria",
     "requerimento-beneficio-trabalhador": "Pedido de benefício do funcionário — requerimento pronto",
     "simulacao-aposentadoria-trabalhador": "Simulação de aposentadoria do funcionário — todas as regras",
-    "revisao-beneficio-trabalhador": "Revisão do benefício do funcionário — as 13 hipóteses testadas",
+    "revisao-beneficio-trabalhador": "Revisão do benefício do funcionário — descubra se o valor pode aumentar",
     "recurso-indeferimento-trabalhador": "Recurso da negativa do funcionário — recurso administrativo pronto",
     "preparacao-pericia-trabalhador": "Preparação do funcionário para a perícia — roteiro e documentos",
 }
@@ -103,10 +103,21 @@ def carregar(path: Path = CSV) -> dict:
     _v12(itens)
     _preco_pf(itens)
     _folha(itens)
-    for lst in itens.values():  # dez/2026: títulos dizem a função do serviço + o ganho para quem usa
+    import json
+    tx = json.loads(TEXTOS.read_text(encoding="utf-8"))
+    for perfil, lst in itens.items():  # dez/2026: títulos dizem a função do serviço + o ganho para quem usa
+        rot = tx["rotulos"].get(perfil, {})
         for it in lst:
             it["nome"] = NOMES_CLAROS.get(it["slug"], it["nome"])
+            t = tx.get(perfil, {}).get(it["slug"])  # texto comercial: o que é, vantagem do plano e resultado (sem detalhe interno do motor)
+            if t:
+                it.update({"descricao": t["descricao"], "vantagem_plano": t.get("plano"), "resultado_cliente": t.get("cliente"),
+                           "resultado_profissional": t.get("profissional"), "rotulo_plano": rot.get("plano"),
+                           "rotulo_cliente": rot.get("cliente"), "rotulo_profissional": rot.get("profissional")})
     return itens
+
+
+TEXTOS = Path(__file__).parent / "data" / "textos_servicos.json"
 
 
 V12 = Path(__file__).parent / "data" / "catalogo_v12.json"

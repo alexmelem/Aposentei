@@ -4169,7 +4169,9 @@ def _landing_catalogo_html() -> str:
             grupos.setdefault(tema(k, i), []).append(i)
         cards = "".join(
             f"<details class='tema'><summary><span class='ti'>{ICO.get(g, '✨')}</span><span class='tt'><b>{_esc(g)}</b><small>{len(lst)} serviço{'s' if len(lst) > 1 else ''}</small></span></summary>"
-            + "".join(f"<div class='it'><div><b>{_esc(i['nome'].split(' — ')[0])}</b><i>{_esc(i['nome'].partition(' — ')[2])}</i><span>{_esc((i.get('descricao') or '')[:140])}</span></div><em>{_esc(preco_curto(i))}</em></div>" for i in lst)
+            + "".join(f"<div class='it'><div><b>{_esc(i['nome'].split(' — ')[0])}</b><i>{_esc(i['nome'].partition(' — ')[2])}</i><span>{_esc(i.get('descricao') or '')}</span>"
+                      + "".join(f"<p class='bn'><strong>{_esc(r)}:</strong> {_esc(v)}</p>" for r, v in ((i.get('rotulo_plano'), i.get('vantagem_plano')), (i.get('rotulo_cliente'), i.get('resultado_cliente')), (i.get('rotulo_profissional'), i.get('resultado_profissional'))) if r and v)
+                      + f"</div><em>{_esc(preco_curto(i))}</em></div>" for i in lst)
             + "</details>" for g, lst in grupos.items())
         kpis = "".join(f"<div class='kp'><b>{_esc(v)}</b><span>{_esc(d)}</span></div>" for v, d in GANHOS[k])
         abas.append(f"<input type='radio' name='pf' id='pf-{k}'{' checked' if n == 0 else ''}><label for='pf-{k}' class='tab'>{ICO_P[k]} {t.replace('Para ', '').capitalize()}</label>")

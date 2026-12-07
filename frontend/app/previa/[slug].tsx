@@ -4,6 +4,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
+import { ServicoBeneficios } from "@/src/components/ServicoBeneficios";
 import { GRATIS_SEM_CONTA } from "@/src/components/home/Vitrine";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
@@ -44,6 +45,7 @@ export default function Previa() {
           <Text style={s.h1} testID="previa-nome" accessibilityRole="header">{it.nome}</Text>
           <Text style={s.d}>Serviço para {NOME[perfil as string] || "profissionais"}.</Text>
           {it.descricao ? <Text style={s.body} testID="previa-descricao">{it.descricao}</Text> : null}
+          <ServicoBeneficios item={it} />
           {it.saida_permitida ? <Text style={s.d}>Entrega: {it.saida_permitida}.</Text> : null}
           {semConta ? (
             <View style={s.box} testID="previa-gratis">
