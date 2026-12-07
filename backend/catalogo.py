@@ -22,6 +22,53 @@ NOMES_BENEFICIO = ("aposentadoria por idade", "aposentadoria por tempo", "aposen
                    "beneficio de prestacao continuada", "bpc", "loas", "auxilio-reclusao")
 
 
+NOMES_CLAROS = {
+    "diagnostico-caso": "Descobrir o meu direito — análise inicial grátis do caso",
+    "relatorio-caso": "Raio-X do meu CNIS e da carteira — o que conta e o que falta",
+    "relatorio-caso-especial": "Raio-X com tempo especial — CNIS, carteira e PPP em um relatório",
+    "revisao-beneficio": "Conferir o valor do meu benefício — revisão da carta de concessão",
+    "pagamento-nao-recebido": "Meu pagamento não caiu — o que aconteceu e como receber",
+    "simulacao-beneficio": "Quando e com quanto eu me aposento — simulação por todas as regras",
+    "recurso-negativa": "Recorrer da negativa do INSS — recurso guiado, pronto para enviar",
+    "preparacao-pericia": "Me preparar para a perícia médica — roteiro e documentos certos",
+    "acompanhamento-caso": "Acompanhar o meu pedido no INSS — prazos e próximos passos",
+    "isencao-ir-doenca-grave": "Parar de pagar IR por doença grave — pedido de isenção e restituição",
+    "restituicao-teto": "Receber de volta o INSS pago acima do teto — cálculo e pedido",
+    "guia-contribuicao-atraso": "Pagar contribuições atrasadas — guia calculada para não perder tempo",
+    "planejamento-empresario": "Planejar a aposentadoria do sócio — pró-labore e contribuição ideais",
+    "leitura-cnis": "Leitura e conferência do CNIS — tempo e pendências em minutos",
+    "leitura-cnis-ppp": "Leitura do CNIS e do PPP — tempo comum e especial conferidos juntos",
+    "conferencia-carta": "Conferência da carta de concessão — erros de cálculo apontados",
+    "conferencia-pagamento": "Conferência dos pagamentos do benefício — atrasados e diferenças",
+    "correcao-vinculos": "Correção de vínculos do CNIS — requerimento pronto para o INSS",
+    "simulacao-aposentadoria": "Simulação de aposentadoria — todas as regras e a melhor data",
+    "analise-revisao": "Análise de revisão do benefício — as 13 hipóteses testadas",
+    "recurso-indeferimento": "Recurso administrativo do indeferimento — montado com os fatos do caso",
+    "peca-judicial-recurso": "Peça judicial a partir do recurso — minuta pronta para revisar",
+    "acao-justica": "Petição inicial previdenciária — ação na Justiça com os fatos conferidos",
+    "peticao-revisao": "Petição de revisão do benefício — com o cálculo refeito",
+    "requerimento-pagamento": "Pedido dos meses não pagos — requerimento de pagamento ao INSS",
+    "mapa-auto-infracao": "Defesa de auto de infração — leitura do auto e minuta de defesa",
+    "folha-pagamento": "Folha de pagamento completa — cálculo, holerites, guias e contábil",
+    "conferencia-evento-folha": "Conferência do eSocial com a folha — diferenças por trabalhador e mês",
+    "conferencia-retencao": "Conferência da retenção de 11% — o retido bate com o recolhido?",
+    "simulacao-desoneracao": "Simulação da desoneração da folha — qual regime custa menos",
+    "conferencia-compensacao": "Conferência de compensação previdenciária — o valor cabe na regra?",
+    "auditoria-exposicao": "Auditoria de exposição por função — risco de tempo especial e de autuação",
+    "diagnostico-passivo": "Levantamento do passivo previdenciário — risco por competência, em valores",
+    "mapa-envelhecimento": "Mapa de aposentadorias da equipe — quem se aposenta e quando",
+    "tese-defensiva-auto": "Escolha da tese de defesa do auto — a mais forte para o caso",
+    "guia-defesa-administrativa": "Defesa administrativa do auto de infração — pronta para protocolar",
+    "guia-orientacao-defesa": "Defesa administrativa do auto de infração — pronta para protocolar",
+    "mapa-tecnico-tempo-especial": "Mapa de tempo especial por função — base para PPP e aposentadoria",
+    "requerimento-beneficio-trabalhador": "Pedido de benefício do funcionário — requerimento pronto",
+    "simulacao-aposentadoria-trabalhador": "Simulação de aposentadoria do funcionário — todas as regras",
+    "revisao-beneficio-trabalhador": "Revisão do benefício do funcionário — as 13 hipóteses testadas",
+    "recurso-indeferimento-trabalhador": "Recurso da negativa do funcionário — recurso administrativo pronto",
+    "preparacao-pericia-trabalhador": "Preparação do funcionário para a perícia — roteiro e documentos",
+}
+
+
 def _ascii(t: str) -> str:
     return unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().lower()
 
@@ -56,6 +103,9 @@ def carregar(path: Path = CSV) -> dict:
     _v12(itens)
     _preco_pf(itens)
     _folha(itens)
+    for lst in itens.values():  # dez/2026: títulos dizem a função do serviço + o ganho para quem usa
+        for it in lst:
+            it["nome"] = NOMES_CLAROS.get(it["slug"], it["nome"])
     return itens
 
 

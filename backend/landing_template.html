@@ -32,6 +32,18 @@ a{color:var(--brand)}
 .pgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:20px;align-items:start}.pgrid details{margin:0;background:#fff;border:1px solid var(--line);border-radius:16px;padding:0 20px}
 @media (max-width:1024px){.vg{grid-template-columns:1fr 1fr}}
 @media (max-width:760px){.vg,.pgrid{grid-template-columns:1fr}}
+.tabs{display:flex;flex-wrap:wrap;gap:10px}.tabs>input{position:absolute;opacity:0;pointer-events:none}
+.tab{cursor:pointer;padding:12px 20px;border-radius:999px;border:1px solid var(--line);background:#fff;font-weight:800;font-size:16px;transition:background .2s}
+.pns{flex-basis:100%;margin-top:12px}.pn{display:none;animation:fd .3s ease}@keyframes fd{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.kps{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin:8px 0 18px}
+.kp{background:linear-gradient(135deg,#f3fbf6,#fff);border:1px solid var(--line);border-radius:16px;padding:16px}.kp b{display:block;font-size:26px;line-height:1.2;color:var(--brand,#0a7)}.kp span{color:var(--muted);font-size:14px}
+.temas{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;align-items:start}
+.tema{background:#fff;border:1px solid var(--line);border-radius:16px;overflow:hidden}.tema summary{list-style:none;display:flex;align-items:center;gap:14px;padding:16px 18px;cursor:pointer}
+.tema summary::-webkit-details-marker{display:none}.ti{font-size:28px}.tt{flex:1;display:flex;flex-direction:column}.tt small{color:var(--muted)}.tx{font-size:22px;font-weight:800;color:var(--muted);transition:transform .2s}
+.tema[open] .tx{transform:rotate(45deg)}.it{display:flex;gap:12px;justify-content:space-between;align-items:flex-start;padding:12px 18px;border-top:1px solid var(--line)}
+.it span{display:block;color:var(--muted);font-size:14px}.it i{display:block;font-style:normal;color:var(--brand,#0a7);font-weight:700;font-size:14px;margin:2px 0}.it em{font-style:normal;font-size:12px;font-weight:700;background:#eef7f1;border-radius:999px;padding:4px 10px;white-space:nowrap}
+.rend{margin-top:28px}.rend h3{font-size:22px;margin:0 0 6px}
+@media (max-width:760px){.temas{grid-template-columns:1fr}.tab{padding:10px 14px;font-size:14px}.it{flex-direction:column;gap:6px}.it em{max-width:none}}
 .top{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;max-width:1040px;margin:0 auto}
 .topbar{background:var(--brand)}
 .logo{font-weight:800;font-size:28px;color:#fff;text-decoration:none;display:inline-flex;align-items:center;gap:10px}

@@ -1,0 +1,44 @@
+{
+  "summary": "Iter182 review covered curadoria (avaliar/corrigir/autorizar), the /api/conheca redesign and NOMES_CLAROS. Backend: 23/23 tests pass in test_iter182_curadoria_avaliar_conheca.py. These cover the listing by tipo, so_pendentes and codigo; the 401/403 checks; the 422 for an invalid tipo or acao and the 404 for an unknown codigo; CU-04 when curador or parecer is missing or short (both aprovar and recusar); CU-01, CU-02 and CU-03; and the real flow on ponto PR-01 only: rascunho does not apply, aprovar applies and writes autorizacao plus base_curadoria_log, recusar withdraws the approval on the spot. Test data was cleaned up by codigo PR-01 and the TEST_iter182 marker, and PR-01 is back to pendente/A DEFINIR with no decision. Frontend at 390px: /admin/curadoria filters (ato/tese/ficha/ponto), Só pendentes, busca, expanding the item with all fields, the CU-04 message in the UI, Salvar correção -> 'Correção salva.', approval from the UI showing 'Aprovado · Autorizado por X (registro) em data' with the histórico, and Retirar aprovação. The /admin/base-curada -> saude-pend-item-PR-01 deep link opens /admin/curadoria?tipo=ponto&codigo=PR-01 already filtered. The /api/conheca page passes at 390 and 1440px: the 4 tabs switch the panel, there are 3 KPIs per profile, expandable themes with icons, items with title, commercial subtitle, description and short price, the 'Mais rendimento e mais qualidade' section, and no horizontal overflow. The new titles appear in the app (home Vitrine, /previa/conferencia-evento-folha?perfil=contabil) and on the web. Bugs found: 1 logic bug and 1 web nesting bug (details below).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/admin/base-curada/propostas/{tipo}/{codigo} acao=rascunho", "issue": "Saving a draft on an item already APPROVED through base_aprovacoes overwrites estado='aprovada' with 'rascunho_curador'. No reload runs, so the base looks unchanged at first. At the next _base_recarregar (any aprovar/recusar on another item, a spreadsheet upload or a restart), _aplicar_aprovacoes skips that doc and the approval disappears silently: the ato can stop being PUBLICADO, the tese can lose ENUNCIADA, the approved fields revert to the spreadsheet values, and none of this is in the history. The old 'autorizacao' also stays in the doc, so the UI keeps showing 'Autorizado por'. The UI offers 'Salvar correção' on approved items (1 ato and 1 tese are approved in base_aprovacoes today). Fix: keep the approval in effect (for example store the draft in a separate field 'rascunho' without changing estado), or require recusar before editing.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/admin/base-curada/propostas", "issue": "An item with no decision and no pending status is reported as estado='aprovada' even though nobody approved it in the curadoria (it came that way from the spreadsheet). That works, but it is ambiguous next to items that do have an autorizacao."},
+      {"endpoint": "_aplicar_aprovacoes (ponto)", "issue": "An approved ponto only gets 'responsavel'; the curador and date are not recorded on the item (they are for ato, tese and ficha). The autorizacao exists only in base_aprovacoes and the log."},
+      {"endpoint": "POST propostas aprovar/recusar", "issue": "Each decision runs _saude_rodar, which writes db.base_revisoes and changes base_divergencias (expected side effect, but it means the test leaves revision records behind)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "base-curada.tsx 'O que falta preencher'", "issue": "A Pressable (saude-pend-item-<codigo>) sits inside another Pressable (saude-pend-<k>). On web this renders <button> inside <button>, and in dev it raises the LogBox 'Console Error: <button> cannot contain a nested <button>' (app/admin/base-curada.tsx:80), whose overlay covers the next screen and blocked clicks on curadoria during the test. Fix: make the card header the only Pressable and render the list in a View outside it.", "testID": "saude-pend-pontos / saude-pend-item-*", "priority": "MEDIUM"},
+      {"component": "curadoria.tsx Item", "issue": "After aprovar or recusar, onDone runs load() after 900 ms, and load() sets setD(null), which remounts the list. The success message ('Aprovado e autorização registrada.' / 'Recusa registrada.') disappears in under 1 s and the item collapses. Keep the message or reload without unmounting.", "testID": "curadoria-<codigo>-msg", "priority": "LOW"},
+      {"component": "curadoria.tsx header", "issue": "On a recusada item the header still says 'Autorizado por X (registro) em data'. It should say 'Recusado por …' or 'Decisão de …'.", "testID": "curadoria-<codigo>-abrir", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/admin/curadoria (390px)", "issues": ["The 'Salvar e manter aprovado' button wraps onto 3 lines inside a 48px button; shorten the label or put the buttons in a column on mobile"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter182_curadoria_avaliar_conheca.py", "/app/test_reports/pytest/pytest_iter182.xml"],
+  "action_items": [
+    "HIGH: rascunho on an approved item must not revoke the approval silently. Store the draft separately and keep estado='aprovada', or block 'Salvar correção' on approved items until they are recusados.",
+    "Remove the nested Pressable in app/admin/base-curada.tsx:80-87 (button inside button on web).",
+    "Curadoria: keep the success message visible after aprovar/recusar and show 'Recusado por' on recusada items.",
+    "Optional: record curador and date on the approved ponto too."
+  ],
+  "critical_code_review_comments": [
+    "server.py:16764 upd with $set on rascunho keeps the previous 'autorizacao' and changes 'estado'; see the HIGH issue.",
+    "server.py:16707 the history reads up to 3000 logs from all items on every GET (including the GET after each POST). It works today, but filter by tipo/codigo in the query when codigo is given.",
+    "test_iter136_exigencia_curadoria_marca.py does not collect: it depends on /tmp/it133_ui.json (an old artifact). I only added autorizacao to the CU-01/02/03 tests."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter182_curadoria_avaliar_conheca.py (novo)", "/app/backend/tests/test_iter136_exigencia_curadoria_marca.py (autorizacao nos testes CU-01/02/03)", "/app/backend/tests/test_iter137_cpf_pin_conta.py (autorizacao em test_data_invalida_texto)"],
+  "success_rate": {"backend": "100% (23/23); 1 logic bug found in code review", "frontend": "~90% (flows OK; nested button and transient message)"},
+  "seed_data_creation": "None kept. Approve/recuse only on ponto PR-01 (API and UI). base_aprovacoes{tipo:ponto,codigo:PR-01} and the PR-01 logs with the TEST_iter182 marker were removed; PR-01 is back to pendente/A DEFINIR.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin token via POST /api/auth/login (equipe@inssfacil.com) -> localStorage inss_facil_token=JSON.stringify(token) -> /choose-profile -> 'Equipe de Suporte Administrativo' -> /admin/curadoria?tipo=ponto&codigo=PR-01. Going through /admin/base-curada triggers the nested-button LogBox, which blocks clicks; open curadoria by URL. The TestFluxoPonto fixture picks a pending ponto with no decision and cleans up by codigo. Note: '-k conheca' selects the whole file because of its name.",
+  "rca_of_issue": "Rascunho revoking approval: admin_proposta_decidir always $sets estado = {'rascunho':'rascunho_curador'} on the same base_aprovacoes doc, and _aplicar_aprovacoes only applies docs with estado='aprovada'. Reproduce (do not run in production): approve an item -> 'Salvar correção' -> approve/recuse any other item -> the first one returns to the spreadsheet values or pending."
+}

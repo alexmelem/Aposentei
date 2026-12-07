@@ -4139,20 +4139,57 @@ def _landing_catalogo_html() -> str:
         if i.get("preco_centavos") is not None and i.get("perfil") == "consumidor":
             return _brl_txt(i["preco_centavos"] / 100)
         return "Teste grátis no primeiro uso · incluído nos planos Recorrentes" if _cob.TESTE_GRATIS.get(i.get("perfil")) == i.get("slug") else "Incluído nos planos Recorrentes"
-    blocos = []
-    for k, t, itens in perfis:
-        li = "".join(f"<li><b>{_esc(i['nome'])}</b>{_esc(i.get('descricao') or '')}<br><span class='pr'>{_esc(preco(i))}</span></li>" for i in itens)
-        blocos.append(f"<details class='perfis' id='perfil-{k}' open><summary>{t} ({len(itens)})</summary><ul class='svc'>{li}</ul></details>")
+    ICO = {"Entender o meu caso": "🔎", "Conferir o que já foi concedido": "✅", "Projetar o resultado": "📈", "Agir": "🚀", "Recuperar imposto e contribuição": "💰",
+           "Leitura e conferência": "📄", "Análise e simulação": "🧮", "Imposto e contribuição": "💰", "Recurso e entrega": "⚖️", "Sem custo": "🎁",
+           "Folha e contribuição": "🧾", "Auto de infração": "🚨", "Risco e passivo": "🛡️", "Serviços do trabalhador": "👷", "Tempo especial": "⏱️", "PPP e laudos": "🦺"}
+    GANHOS = {  # números exemplificativos de rotinas típicas
+        "consumidor": [("5 min", "para o raio-X do CNIS, sem agendar atendimento"), ("3 em 10", "pedidos travam por documento faltando: o app avisa antes"), ("R$ 99,90", "por mês para usar todos os serviços pagos")],
+        "escritorio": [("3 h → 20 min", "conferência de CNIS, CTPS e PPP por cliente"), ("1 dia → 1 h", "da minuta da peça à revisão final"), ("≈ 80 h/mês", "liberadas num escritório com 30 casos no mês")],
+        "contabil": [("6 h → 1 h", "folha de 20 funcionários, com guias e holerites"), ("1 dia → minutos", "informes de rendimentos de toda a empresa"), ("100%", "dos descontos de INSS conferidos com o eSocial")],
+        "empresa": [("2 semanas → 2 dias", "revisão de PPP de 50 funcionários"), ("1 tela", "para folha, laudos e afastados do mês"), ("menos multas", "exposição e documentos conferidos antes da fiscalização")]}
+    ICO_P = {"consumidor": "👨‍👩‍👧", "escritorio": "⚖️", "contabil": "📊", "empresa": "🏭"}
+
+    def preco_curto(i: dict) -> str:
+        p = preco(i)
+        return (p.replace("Adicional de ", "+").replace(" por mês no Plano Recorrente", "/mês no Recorrente").replace("Teste grátis no primeiro uso · incluído nos planos Recorrentes", "1º uso grátis")
+                .replace("Incluído nos planos Recorrentes", "No Recorrente"))
+
+    def tema(k: str, i: dict) -> str:
+        if k == "consumidor":
+            return i.get("ato") or "Agir"
+        if i.get("grupo"):
+            return i["grupo"]
+        sl = i["slug"]
+        return "Folha e contribuição" if "folha" in sl or "inss" in sl else "PPP e laudos" if any(x in sl for x in ("ppp", "laudo", "ltcat", "epi", "exposi")) else "Risco e passivo"
+
+    abas, paineis = [], []
+    for n, (k, t, itens) in enumerate(perfis):
+        grupos = {}
+        for i in itens:
+            grupos.setdefault(tema(k, i), []).append(i)
+        cards = "".join(
+            f"<details class='tema'><summary><span class='ti'>{ICO.get(g, '✨')}</span><span class='tt'><b>{_esc(g)}</b><small>{len(lst)} serviço{'s' if len(lst) > 1 else ''}</small></span></summary>"
+            + "".join(f"<div class='it'><div><b>{_esc(i['nome'].split(' — ')[0])}</b><i>{_esc(i['nome'].partition(' — ')[2])}</i><span>{_esc((i.get('descricao') or '')[:140])}</span></div><em>{_esc(preco_curto(i))}</em></div>" for i in lst)
+            + "</details>" for g, lst in grupos.items())
+        kpis = "".join(f"<div class='kp'><b>{_esc(v)}</b><span>{_esc(d)}</span></div>" for v, d in GANHOS[k])
+        abas.append(f"<input type='radio' name='pf' id='pf-{k}'{' checked' if n == 0 else ''}><label for='pf-{k}' class='tab'>{ICO_P[k]} {t.replace('Para ', '').capitalize()}</label>")
+        paineis.append(f"<div class='pn pn-{k}' id='perfil-{k}'><div class='kps'>{kpis}</div><div class='temas'>{cards}</div>"
+                       f"<p class='fine'>{len(itens)} serviços organizados em {len(grupos)} temas. Toque em um tema para ver os serviços.</p></div>")
+    css_tabs = "".join(f"#pf-{k}:checked~.pns .pn-{k}{{display:block}}#pf-{k}:checked+label{{background:var(--brand,#0b5);color:#fff;border-color:transparent}}" for k, _, _ in perfis)
     vant = (("Para você e sua família", "Seu caso lido de verdade, antes de pedir o benefício; todos os serviços pagos por um valor fixo no Recorrente; roteiro passo a passo, sem filas desnecessárias."),
             ("Para advogados", "Horas de conferência de CNIS, CTPS e PPP viram minutos; peças a partir dos fatos conferidos; prazos e clientes sob controle, sem cobrança por serviço."),
             ("Para contadores", "Folha completa do lançamento ao contábil, documentos para a Receita, informe de rendimentos e envio ao cliente com recibo de leitura."),
             ("Para empresas", "PPP, laudos e exposição em ordem antes de virarem autuação; folha com acompanhamento mês a mês e menos passivo."))
     chamadas = ("<section id='vantagens'><div class='w'><h2>Por que o Aposentei!</h2><p class='sub'>Menos tempo com papel e conferência, mais tempo para o que importa: "
                 "uma plataforma que lê os documentos, cruza as informações e entrega o próximo passo pronto.</p><div class='vg'>"
-                + "".join(f"<div class='vc'><b>{t}</b><span>{d}</span></div>" for t, d in vant) + "</div></div></section>")
-    return (chamadas + "<section id='servicos'><div class='w'><h2>Serviços por perfil</h2>"
-            "<p class='sub'>Ao entrar, você escolhe o seu perfil e vê só os serviços dele. Os campos se preenchem com a leitura dos seus documentos.</p>"
-            "<div class='pgrid'>" + "".join(blocos) + "</div></div></section>")
+                + "".join(f"<div class='vc'><b>{t}</b><span>{d}</span></div>" for t, d in vant) + "</div>"
+                "<div class='rend'><h3>Mais rendimento e mais qualidade</h3><div class='kps'>"
+                "<div class='kp'><b>até 8x</b><span>mais rápido na conferência de documentos</span></div><div class='kp'><b>−70%</b><span>de retrabalho com exigência e documento faltando</span></div>"
+                "<div class='kp'><b>+40%</b><span>de casos atendidos pela mesma equipe</span></div><div class='kp'><b>0</b><span>contas feitas à mão: cálculos conferidos pelo sistema</span></div></div>"
+                "<p class='fine'>Números exemplificativos, de rotinas típicas de escritórios e contabilidades; o resultado varia com o volume e o caso.</p></div></div></section>")
+    return (chamadas + f"<style>{css_tabs}</style><section id='servicos'><div class='w'><h2>Serviços por perfil</h2>"
+            "<p class='sub'>Escolha o perfil: os serviços aparecem agrupados por tema, com o ganho de cada rotina.</p>"
+            "<div class='tabs'>" + "".join(abas) + "<div class='pns'>" + "".join(paineis) + "</div></div></div></section>")
 
 
 def _landing_planos_html() -> str:
@@ -16619,7 +16656,12 @@ async def _saude_rodar(origem: str, quem: str = "sistema") -> dict:
 
 
 PROPOSTAS_ARQ = Path(__file__).parent / "data" / "propostas_curadoria.json"
-CAMPOS_PROPOSTA = {"ato": ("numero", "data", "vigencia_inicio", "fonte", "observacao"), "tese": ("enunciado", "requisitos", "nao_afirma", "ato_fundamento")}
+CAMPOS_PROPOSTA = {"ato": ("numero", "data", "vigencia_inicio", "fonte", "observacao"), "tese": ("enunciado", "requisitos", "nao_afirma", "ato_fundamento"),
+                   "ficha": ("observacao",), "ponto": ("responsavel",)}
+
+
+def _lista_base(tipo: str) -> list:
+    return {"ato": _BASE["atos"], "tese": _BASE["teses"], "ficha": _BASE.get("indice") or [], "ponto": _BASE.get("pontos") or []}[tipo]
 
 
 def _propostas() -> dict:
@@ -16629,59 +16671,113 @@ def _propostas() -> dict:
 
 
 async def _aplicar_aprovacoes():
-    """Rascunho só vale depois do OK da curadoria: ato aprovado vira PUBLICADO e tese aprovada vira ENUNCIADA (com curador e data)."""
+    """Rascunho só vale depois do OK da curadoria: ato aprovado vira PUBLICADO, tese aprovada vira ENUNCIADA, ficha aprovada vira APROVADA e o ponto ganha responsável.
+    O nome de quem autorizou (curador responsável) fica registrado no item."""
     async for x in db.base_aprovacoes.find({"estado": "aprovada"}, {"_id": 0}):
-        lista = _BASE["atos"] if x["tipo"] == "ato" else _BASE["teses"]
-        r = next((y for y in lista if y.get("codigo") == x["codigo"]), None)
-        if r is not None:
-            r.update({k: v for k, v in (x.get("campos") or {}).items() if k in CAMPOS_PROPOSTA[x["tipo"]]})
-            r.update({"status": "PUBLICADO" if x["tipo"] == "ato" else "ENUNCIADA", "curador": _bc.CURADORIA_PADRAO,
-                      "data_curadoria": _aware(x["em"]).astimezone(TZ).date().isoformat()})
+        r = next((y for y in _lista_base(x["tipo"]) if y.get("codigo") == x["codigo"]), None) if x["tipo"] in CAMPOS_PROPOSTA else None
+        if r is None:
+            continue
+        cur = (x.get("autorizacao") or {}).get("curador") or _bc.CURADORIA_PADRAO
+        dia = _aware(x["em"]).astimezone(TZ).date().isoformat()
+        campos = {k: v for k, v in (x.get("campos") or {}).items() if k in CAMPOS_PROPOSTA[x["tipo"]] and (v or x["tipo"] in ("ato", "tese"))}
+        r.update(campos)
+        if x["tipo"] in ("ato", "tese"):
+            r.update({"status": "PUBLICADO" if x["tipo"] == "ato" else "ENUNCIADA", "curador": cur, "data_curadoria": dia})
+        elif x["tipo"] == "ficha":
+            r.update({"estado_ficha": "APROVADA", "revisor": cur, "data_revisao": dia})
+        else:
+            r.update({"curador": cur, "data_curadoria": dia})
+
+
+def _titulo_base(tipo: str, r: dict) -> str:
+    if tipo == "ato":
+        return r.get("titulo") or f"{r.get('tipo')} {r.get('numero') or ''}".strip()
+    return str(r.get("titulo") or r.get("tese") or r.get("ponto") or r.get("codigo"))
+
+
+def _pendente_base(tipo: str, r: dict) -> bool:
+    atos = {a["codigo"]: a for a in _BASE["atos"]}
+    return (not _bc.ato_publicado(r) if tipo == "ato" else not _bc.tese_enunciada(r, atos) if tipo == "tese"
+            else r.get("estado_ficha") == "PROPOSTA_PENDENTE_REVISAO" if tipo == "ficha" else not r.get("responsavel") or str(r.get("responsavel")).upper() == "A DEFINIR")
 
 
 @api.get("/admin/base-curada/propostas")
-async def admin_propostas(admin=Depends(require_admin)):
+async def admin_propostas(tipo: Optional[str] = None, so_pendentes: bool = False, codigo: Optional[str] = None, admin=Depends(require_admin)):
+    """Avaliação da curadoria: atos, teses, fichas e pontos, com o rascunho, o que falta, a autorização registrada e o histórico."""
     pr, dec = _propostas(), {(x["tipo"], x["codigo"]): x async for x in db.base_aprovacoes.find({}, {"_id": 0})}
+    hist = {}
+    async for h in db.base_curadoria_log.find({"codigo": codigo} if codigo else ({"tipo": tipo} if tipo else {}), {"_id": 0}).sort("em", DESCENDING).limit(3000):
+        hist.setdefault((h["tipo"], h["codigo"]), [])
+        if len(hist[(h["tipo"], h["codigo"])]) < 6:
+            hist[(h["tipo"], h["codigo"])].append(_iso_all(h))
     out = []
-    for tipo, lista in (("ato", _BASE["atos"]), ("tese", _BASE["teses"])):
-        for r in lista:
-            prop = (pr["atos"] if tipo == "ato" else pr["teses"]).get(r["codigo"])
-            d = dec.get((tipo, r["codigo"]))
-            if not prop and not d and (tipo == "tese" or r.get("status") == "PUBLICADO"):
+    for tp in ([tipo] if tipo in CAMPOS_PROPOSTA else list(CAMPOS_PROPOSTA)):
+        for r in _lista_base(tp):
+            if codigo and r.get("codigo") != codigo:
                 continue
-            out.append({"tipo": tipo, "codigo": r["codigo"], "titulo": r.get("titulo") or f"{r.get('tipo')} {r.get('numero') or ''}".strip(),
-                        "atual": {k: r.get(k) for k in CAMPOS_PROPOSTA[tipo]}, "proposta": (d or {}).get("campos") or ({k: r.get(k) or "" for k in CAMPOS_PROPOSTA[tipo]} if r.get("status") in ("PUBLICADO", "ENUNCIADA") else None) or prop or {k: "" for k in CAMPOS_PROPOSTA[tipo]},
-                        "estado": (d or {}).get("estado") or ("aprovada" if r.get("status") in ("PUBLICADO", "ENUNCIADA") else "rascunho" if prop else "sem_rascunho"),
+            d = dec.get((tp, r["codigo"]))
+            pend = _pendente_base(tp, r)
+            if so_pendentes and not pend and (d or {}).get("estado") != "rascunho_curador":
+                continue
+            prop = (pr["atos"] if tp == "ato" else pr["teses"]).get(r["codigo"]) if tp in ("ato", "tese") else None
+            base_campos = {k: (r.get(k) or "") for k in CAMPOS_PROPOSTA[tp]}
+            out.append({"tipo": tp, "codigo": r["codigo"], "titulo": _titulo_base(tp, r), "pendente": pend, "atual": base_campos,
+                        "proposta": (d or {}).get("rascunho") or (d or {}).get("campos") or (prop if prop else base_campos),
+                        "rascunho_pendente": bool((d or {}).get("rascunho")),
+                        "estado": (d or {}).get("estado") or ("pendente" if pend else "na_base"),
+                        "autorizacao": (d or {}).get("autorizacao"), "historico": hist.get((tp, r["codigo"]), []),
                         "em": _iso_all(d).get("em") if d else r.get("data_curadoria") or None})
     return {"itens": out, "atos_citaveis": len(_bc.atos_citaveis(_BASE)), "teses_citaveis": sum(1 for t in _BASE["teses"] if t.get("status") == "ENUNCIADA")}
 
 
+class AutorizacaoIn(BaseModel):
+    curador: str = Field(default="", max_length=120)   # nome de quem autoriza
+    registro: str = Field(default="", max_length=60)   # OAB, CRC ou outro registro profissional
+    parecer: str = Field(default="", max_length=3000)  # avaliação: por que aprova, ajusta ou recusa
+
+
 class PropostaIn(BaseModel):
-    acao: str = Field(pattern=r"^(aprovar|recusar)$")
+    acao: str = Field(pattern=r"^(aprovar|recusar|rascunho)$")
     campos: dict = {}
+    autorizacao: AutorizacaoIn = AutorizacaoIn()
 
 
 @api.post("/admin/base-curada/propostas/{tipo}/{codigo}")
 async def admin_proposta_decidir(tipo: str, codigo: str, body: PropostaIn, admin=Depends(require_admin)):
+    """Avaliar e corrigir: salvar rascunho, aprovar (com autorização registrada da curadoria) ou recusar. Tudo fica no histórico."""
     if tipo not in CAMPOS_PROPOSTA:
         raise HTTPException(status_code=422, detail="tipo_invalido")
-    if not any(y.get("codigo") == codigo for y in (_BASE["atos"] if tipo == "ato" else _BASE["teses"])):
+    if not any(y.get("codigo") == codigo for y in _lista_base(tipo)):
         raise HTTPException(status_code=404, detail="not_found")
     campos = {k: str(body.campos.get(k) or "").strip()[:2000] for k in CAMPOS_PROPOSTA[tipo]}
+    aut = {k: v.strip() for k, v in body.autorizacao.dict().items()}
+    if body.acao in ("aprovar", "recusar") and (len(aut["curador"]) < 3 or len(aut["parecer"]) < 10):
+        raise HTTPException(status_code=422, detail={"codigo": "CU-04", "texto": "Para registrar a autorização, informe o curador responsável e o parecer (mínimo de 10 letras)."})
     if body.acao == "aprovar":
-        obrig = ("numero", "data", "vigencia_inicio", "fonte") if tipo == "ato" else ("enunciado", "requisitos", "ato_fundamento")
-        falta = [k for k in obrig if not campos[k] or "PREENCHER" in campos[k].upper()]
+        obrig = {"ato": ("numero", "data", "vigencia_inicio", "fonte"), "tese": ("enunciado", "requisitos", "ato_fundamento"), "ficha": (), "ponto": ("responsavel",)}[tipo]
+        falta = [k for k in obrig if not campos[k] or "PREENCHER" in campos[k].upper() or (k == "responsavel" and campos[k].upper() == "A DEFINIR")]
         if falta:
             raise HTTPException(status_code=422, detail={"codigo": "CU-01", "texto": "Preencha antes de aprovar: " + ", ".join(falta), "faltam": falta})
         if tipo == "ato" and not all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", campos[k]) for k in ("data", "vigencia_inicio")):
             raise HTTPException(status_code=422, detail={"codigo": "CU-02", "texto": "Datas no formato AAAA-MM-DD."})
         if tipo == "tese" and not any(a.get("codigo") == campos["ato_fundamento"] for a in _BASE["atos"]):
             raise HTTPException(status_code=422, detail={"codigo": "CU-03", "texto": "Ato de fundamento não existe na base."})
-    await db.base_aprovacoes.update_one({"tipo": tipo, "codigo": codigo}, {"$set": {"tipo": tipo, "codigo": codigo, "campos": campos,
-                                        "estado": "aprovada" if body.acao == "aprovar" else "recusada", "por": admin.get("name") or admin["user_id"], "em": now_utc()}}, upsert=True)
-    await _base_recarregar()
-    await _saude_rodar(f"curadoria: {body.acao} {tipo} {codigo}", admin.get("name") or admin["user_id"])
-    return await admin_propostas(admin)
+    por = admin.get("name") or admin["user_id"]
+    estado = {"aprovar": "aprovada", "recusar": "recusada", "rascunho": "rascunho_curador"}[body.acao]
+    atual = await db.base_aprovacoes.find_one({"tipo": tipo, "codigo": codigo}, {"_id": 0, "estado": 1}) or {}
+    if body.acao == "rascunho" and atual.get("estado") == "aprovada":
+        # item aprovado: a correção fica guardada à parte e a aprovação vigente continua valendo até nova autorização
+        await db.base_aprovacoes.update_one({"tipo": tipo, "codigo": codigo}, {"$set": {"rascunho": campos, "rascunho_por": por, "rascunho_em": now_utc()}})
+    else:
+        upd = {"tipo": tipo, "codigo": codigo, "campos": campos, "estado": estado, "por": por, "em": now_utc()}
+        if body.acao != "rascunho":
+            upd["autorizacao"] = {**aut, "por_usuario": por, "em": now_utc()}
+        await db.base_aprovacoes.update_one({"tipo": tipo, "codigo": codigo}, {"$set": upd, "$unset": {"rascunho": 1, "rascunho_por": 1, "rascunho_em": 1}}, upsert=True)
+    await db.base_curadoria_log.insert_one({"tipo": tipo, "codigo": codigo, "acao": body.acao, "campos": campos, "autorizacao": aut, "por": por, "em": now_utc()})
+    if body.acao != "rascunho":
+        await _base_recarregar()
+        await _saude_rodar(f"curadoria: {body.acao} {tipo} {codigo}", aut["curador"] or por)
+    return await admin_propostas(tipo=tipo, codigo=codigo, admin=admin)
 
 
 async def _base_carregar_salva():

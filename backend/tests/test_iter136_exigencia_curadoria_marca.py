@@ -188,11 +188,11 @@ class TestCuradoria:
 
     def test_aprovar_ato_data_invalida_cu02(self, adm):
         r = requests.post(f"{BASE}/admin/base-curada/propostas/ato/AT-01", json={"acao": "aprovar", "campos": {
-            "numero": "8.213", "data": "24/07/1991", "vigencia_inicio": "1991-07-25", "fonte": "https://www.planalto.gov.br/ccivil_03/leis/l8213cons.htm"}}, headers=adm, timeout=30)
+            "numero": "8.213", "data": "24/07/1991", "vigencia_inicio": "1991-07-25", "fonte": "https://www.planalto.gov.br/ccivil_03/leis/l8213cons.htm"}, "autorizacao": {"curador": "TEST_curador", "parecer": "TEST_parecer de validacao"}}, headers=adm, timeout=30)  # iter182: CU-04 exige autorização
         assert r.status_code == 422 and r.json()["detail"]["codigo"] == "CU-02", r.text
 
     def test_aprovar_ato_campo_faltando_cu01(self, adm):
-        r = requests.post(f"{BASE}/admin/base-curada/propostas/ato/AT-01", json={"acao": "aprovar", "campos": {"numero": "8.213"}}, headers=adm, timeout=30)
+        r = requests.post(f"{BASE}/admin/base-curada/propostas/ato/AT-01", json={"acao": "aprovar", "campos": {"numero": "8.213"}, "autorizacao": {"curador": "TEST_curador", "parecer": "TEST_parecer de validacao"}}, headers=adm, timeout=30)
         assert r.status_code == 422 and r.json()["detail"]["codigo"] == "CU-01", r.text
 
     @pytest.mark.skip(reason="iter138: curadoria agora é real; não gravar em db.base_aprovacoes (aprovar/recusar mudaria a base em produção)")
@@ -210,7 +210,7 @@ class TestCuradoria:
     def test_tese_ato_inexistente_cu03(self, adm):
         lst = requests.get(f"{BASE}/admin/base-curada/propostas", headers=adm, timeout=30).json()
         t = next(x for x in lst["itens"] if x["tipo"] == "tese")  # iter138: todas aprovadas; CU-03 recusa antes de gravar
-        r = requests.post(f"{BASE}/admin/base-curada/propostas/tese/{t['codigo']}", json={"acao": "aprovar", "campos": {**t["proposta"], "ato_fundamento": "AT-999"}}, headers=adm, timeout=30)
+        r = requests.post(f"{BASE}/admin/base-curada/propostas/tese/{t['codigo']}", json={"acao": "aprovar", "campos": {**t["proposta"], "ato_fundamento": "AT-999"}, "autorizacao": {"curador": "TEST_curador", "parecer": "TEST_parecer de validacao"}}, headers=adm, timeout=30)
         assert r.status_code == 422 and r.json()["detail"]["codigo"] == "CU-03", r.text
 
     @pytest.mark.skip(reason="iter138: curadoria agora é real; não gravar em db.base_aprovacoes (aprovar/recusar mudaria a base em produção)")

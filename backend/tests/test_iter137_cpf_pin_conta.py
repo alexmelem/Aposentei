@@ -188,7 +188,7 @@ class TestCuradoria:
     def test_data_invalida_texto(self):
         adm = _login("equipe@inssfacil.com", "EquipeINSS2026")
         r = requests.post(f"{BASE}/admin/base-curada/propostas/ato/AT-01", json={"acao": "aprovar", "campos": {
-            "numero": "8.213", "data": "24/07/1991", "vigencia_inicio": "1991-07-25", "fonte": "https://www.planalto.gov.br/ccivil_03/leis/l8213cons.htm"}}, headers=adm, timeout=30)
+            "numero": "8.213", "data": "24/07/1991", "vigencia_inicio": "1991-07-25", "fonte": "https://www.planalto.gov.br/ccivil_03/leis/l8213cons.htm"}, "autorizacao": {"curador": "TEST_curador", "parecer": "TEST_parecer de validacao"}}, headers=adm, timeout=30)  # iter182: CU-04 exige autorização
         assert r.status_code == 422 and r.json()["detail"]["texto"] == "Datas no formato AAAA-MM-DD.", r.text
 
 

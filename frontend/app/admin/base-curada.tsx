@@ -53,7 +53,7 @@ export default function SaudeBase() {
 
       <View style={s.row}>
         <Btn testID="saude-revisar" label="Rodar revisão agora" busy={busy === "rev"} onPress={revisar} />
-        <Btn testID="saude-curadoria" label="Conferir e aprovar atos e teses" busy={false} onPress={() => router.push("/admin/curadoria" as any)} outline />
+        <Btn testID="saude-curadoria" label="Avaliar, corrigir e autorizar (curadoria)" busy={false} onPress={() => router.push("/admin/curadoria" as any)} outline />
       </View>
       <View style={s.row}>
         <Btn testID="saude-enviar-base" label="Enviar base preenchida" busy={busy === "base"} onPress={() => enviar("base")} outline />
@@ -77,10 +77,17 @@ export default function SaudeBase() {
 
       <Text style={s.h2}>O que falta preencher</Text>
       {PEND.map(([k, t]) => (
-        <Pressable key={k} testID={`saude-pend-${k}`} onPress={() => setAberto(aberto === k ? null : k)} style={s.card} accessibilityRole="button">
-          <Text style={s.t}>{t}: {d.pendencias[k].length}</Text>
-          {aberto === k ? d.pendencias[k].map((x: any) => <Text key={x.codigo} style={s.p}>• {x.codigo} {x.o_que || ""}: falta {x.faltam.join(", ")}</Text>) : null}
-        </Pressable>
+        <View key={k} style={s.card}>
+          <Pressable testID={`saude-pend-${k}`} onPress={() => setAberto(aberto === k ? null : k)} accessibilityRole="button" style={{ minHeight: 44, justifyContent: "center" }}>
+            <Text style={s.t}>{t}: {d.pendencias[k].length}</Text>
+          </Pressable>
+          {aberto === k ? d.pendencias[k].map((x: any) => (
+            <Pressable key={x.codigo} testID={`saude-pend-item-${x.codigo}`} accessibilityRole="button" style={{ minHeight: 44, justifyContent: "center" }}
+              onPress={() => router.push({ pathname: "/admin/curadoria", params: { tipo: { atos: "ato", teses: "tese", fichas: "ficha", pontos: "ponto" }[k] || "ato", codigo: x.codigo } } as any)}>
+              <Text style={[s.p, { color: colors.brandPrimary }]}>• {x.codigo} {x.o_que || ""}: falta {x.faltam.join(", ")} · avaliar e corrigir ›</Text>
+            </Pressable>
+          )) : null}
+        </View>
       ))}
 
       <Text style={s.h2}>Divergências abertas ({d.divergencias.length})</Text>
