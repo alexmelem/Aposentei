@@ -22,8 +22,19 @@ export default function IlimitadoConsumidor() {
   const [forma, setForma] = useState("PIX");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
-  useFocusEffect(useCallback(() => { api<any>("/consumidor/ilimitado").then(setInfo).catch(() => setInfo(false)); }, [user]));
+  const [servs, setServs] = useState<any[]>([]);
+  const [marc, setMarc] = useState<string[]>([]);
+  useFocusEffect(useCallback(() => {
+    api<any>("/consumidor/ilimitado").then(setInfo).catch(() => setInfo(false));
+    // serviços pagos avulsos do consumidor, para comparar com o plano
+    api<any>("/catalogo?perfil=consumidor").then((r) => {
+      const it = (r.itens || []).filter((i: any) => i.modelo === "avulso" && i.preco_centavos > 0);
+      setServs(it); setMarc((m) => (m.length ? m : it.slice(0, 3).map((i: any) => i.slug)));
+    }).catch(() => {});
+  }, [user]));
   const c = info?.plano?.ciclos.find((x: any) => x.ciclo === ciclo);
+  const avulso = servs.filter((i) => marc.includes(i.slug)).reduce((t, i) => t + i.preco_centavos / 100, 0);
+  const economia = c ? avulso - c.total : 0;
   const assinar = async () => {
     if (!user) { await AsyncStorage.setItem("apos_login", "/ilimitado"); router.push({ pathname: "/(auth)/pin", params: { modo: "criar" } } as any); return; }
     setBusy(true); setMsg(null);
@@ -66,6 +77,30 @@ export default function IlimitadoConsumidor() {
                 <Text style={s.d}>{c.meses > 1 ? `${brl(c.total)} a cada ${c.meses} meses · ${c.desconto}% de desconto` : "Preço de tabela, sem compromisso"}</Text>
               </View>
             ) : null}
+            {servs.length ? (
+              <View style={s.box} testID="ilim-comparar">
+                <Text style={s.lbl}>Compare: marque os serviços que você pretende usar no período</Text>
+                {servs.map((i) => {
+                  const on = marc.includes(i.slug);
+                  return (
+                    <Pressable key={i.slug} testID={`ilim-comp-${i.slug}`} onPress={() => setMarc(on ? marc.filter((x) => x !== i.slug) : [...marc, i.slug])}
+                      accessibilityRole="checkbox" accessibilityState={{ checked: on }} style={s.linha}>
+                      <View style={[s.chk, on && s.chkOn]}>{on ? <Text style={{ color: colors.onBrandPrimary, fontWeight: "800" }}>✓</Text> : null}</View>
+                      <Text style={[s.d, { flex: 1, color: colors.onSurface }]}>{i.nome}</Text>
+                      <Text style={s.v}>{brl(i.preco_centavos / 100)}</Text>
+                    </Pressable>
+                  );
+                })}
+                <View style={s.sep} />
+                <View style={s.linha}><Text style={[s.d, { flex: 1 }]}>Pagando cada serviço</Text><Text style={s.v} testID="ilim-comp-avulso">{brl(avulso)}</Text></View>
+                {c ? <View style={s.linha}><Text style={[s.d, { flex: 1 }]}>No Ilimitado ({ciclo}, {c.meses} {c.meses > 1 ? "meses" : "mês"})</Text><Text style={s.v} testID="ilim-comp-plano">{brl(c.total)}</Text></View> : null}
+                {c && marc.length ? (
+                  <Text style={[s.body, { fontWeight: "800", color: economia > 0 ? colors.success : colors.onSurface }]} testID="ilim-comp-resultado">
+                    {economia > 0 ? `Você economiza ${brl(economia)} com o Ilimitado.` : `Para esses serviços, pagar cada um sai ${brl(-economia)} mais barato. O Ilimitado compensa se você usar mais serviços no período.`}
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
             <Text style={s.lbl}>Forma de pagamento</Text>
             <View style={s.toggle} accessibilityRole="radiogroup">
               {FORMAS.map(([k, t]) => (
@@ -99,6 +134,11 @@ const s = StyleSheet.create({
   tg: { flexGrow: 1, flexBasis: "25%", minHeight: 52, paddingHorizontal: spacing.xs, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface },
   tgOn: { backgroundColor: colors.brandPrimary },
   tgT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.muted },
+  linha: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44 },
+  v: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
+  chk: { width: 26, height: 26, borderRadius: 6, borderWidth: 2, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  chkOn: { backgroundColor: colors.brandPrimary },
+  sep: { height: 1, backgroundColor: colors.border, marginVertical: spacing.xs },
   cta: { minHeight: 56, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   ctaT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary },
 });
