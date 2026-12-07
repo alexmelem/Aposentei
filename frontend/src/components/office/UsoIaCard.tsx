@@ -29,6 +29,7 @@ export function UsoIaCard() {
       <Text style={s.h}>Uso com IA neste mês</Text>
       <Text style={s.big} testID="painel-uso-n">{Math.min(u.usados, u.limite)} de {u.limite}{u.extras ? ` · ${u.extras} adicionais` : ""}</Text>
       <Text style={s.small}>O Recorrente libera qualquer serviço do seu perfil, sem cobrar por serviço. O processamento com IA tem limite de {u.limite} usos por mês por causa do uso de dados; o limite zera todo mês.</Text>
+      {!fim && u.limite && u.usados >= Math.ceil(u.limite * 0.8) ? <Text style={[s.small, { color: colors.warning, fontWeight: "700" }]} testID="painel-uso-80">Você já passou de 80% dos usos do mês. Compre um pacote para não parar antes do próximo mês.</Text> : null}
       {fim ? <Text style={[s.small, { color: colors.error, fontWeight: "700" }]} testID="painel-uso-fim">Limite do mês atingido. Compre um pacote para continuar agora.</Text> : null}
       <Text style={s.lbl}>Pacote de usos adicionais ({brl(u.preco_uso)} por uso)</Text>
       <View style={s.row}>

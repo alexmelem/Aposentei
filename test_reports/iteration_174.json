@@ -1,0 +1,41 @@
+{
+  "summary": "Retest of the iter173 Folha fixes. Backend: the iter173 regression suite passed 21/21. A new edge-case file, test_iter174_folha_edges.py, passed 7 of 12: all 5 failures are the same bug (non-finite numbers) and the other 7 checks passed (he50 '1,5' saved as 1.5, invalid and negative values rejected with 400, status order, conferida 409, abono rule, rescisão 10/12). UI, mobile 375x667: FuncDocs fields keep the full text with real typing (fdoc-inicio '01/12/2026', fdoc-data '15/12/2026', fdoc-saldo '5000'). fdoc-calcular shows fdoc-previa for férias, 13º and rescisão. fdoc-pdf requests the PDF and gets 200 application/pdf. he50 '1,5' is kept while typing and saved via folha-salvar. A PUT on a conferida folha shows 'A folha está conferida. Reabra para alterar.' The aberta→conferida→fechada→guias_pagas→reabrir buttons work, and closing again does not charge a second time. /espaco-servico/folha-pagamento has no 'não encontrado' message, and espaco-folha-abrir opens /folha. New bug: he50 'nan' or 'NaN' passes validation and gets saved, which makes the PUT return 500, and from then on GET of that month always returns 500.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "PUT /api/folha/empresas/{eid}/competencias/{comp}", "issue": "The value 'nan' or 'NaN' (any lançamento field) passes the check because float('nan') parses and both 'n < 0' and 'n > max' are False. The NaN is saved to Mongo and the response is a 500 ('Out of range float values are not JSON compliant'). From then on, every GET of that month returns 500, so the screen shows 'Não foi possível carregar a folha.' The web TextInput accepts letters, so a user can trigger this from the UI. 'inf' is already rejected by the max check. Fix: import math; reject when not math.isfinite(n) (server.py ~line 18843). Also guard the spreadsheet import path (folha_importar) the same way.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/folha/.../rescisao", "issue": "For a December exit, the 13º proporcional of the exit year is paid in full, with no deduction of the 1ª parcela already paid by 30/11 and no input for it. The termo overpays when the adiantamento was already paid."},
+      {"endpoint": "GET /api/folha/.../rescisao?pdf=true", "issue": "update_one filters only by func_id, not office_id/empresa_id. Ownership is checked earlier by _folha_func, so this is defensive only."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "FuncDocs calcular", "issue": "Every backend error shows 'Confira as datas (dd/mm/aaaa) e tente de novo.', including abono_so_com_30_dias and data_antes_admissao. Also, prev is not cleared on error, so the old preview (30 dias) stays on screen next to the error. Map the error codes (e.g. 'O abono só vale para 30 dias de férias.') and setPrev(null) in the catch. Reference: /app/frontend/src/components/folha/FuncDocs.tsx:23", "testID": "fdoc-calcular", "priority": "MEDIUM"},
+      {"component": "Folha run() on 409", "issue": "After the 409 competencia_conferida or competencia_fechada error, load() is not called. The screen keeps showing 'Situação: Aberta' with the edit fields and no Reabrir button, while the message says 'Reabra para alterar.' Call load() in the catch for these codes. Reference: /app/frontend/app/folha/[eid].tsx:37", "testID": "folha-msg", "priority": "MEDIUM"},
+      {"component": "folha-lanc fields", "issue": "After saving, he50 comes back as '1.5' (dot) instead of '1,5'. Format with the pt-BR comma when showing saved numbers. Reference: /app/frontend/app/folha/[eid].tsx:134", "testID": "folha-lanc-<func>-he50", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter173_folha.py", "/app/backend/tests/test_iter174_folha_edges.py", "/app/backend/tests/ui_setup_iter174.py", "/app/test_reports/pytest/iter174_folha.xml", "/app/test_reports/pytest/iter174_edges.xml"],
+  "action_items": [
+    "HIGH: in folha_lancar (and in the import parser), reject values that are not finite (math.isfinite) with 400 lancamento_invalido. NaN currently corrupts the month: PUT returns 500 and every later GET of that month returns 500.",
+    "MEDIUM: in FuncDocs.calcular, map backend error codes (abono_so_com_30_dias, data_antes_admissao) to clear messages and clear the old preview on error.",
+    "MEDIUM: in [eid].tsx run(), call load() after the 409 competencia_conferida or competencia_fechada error so the status card and the Reabrir button match the real state.",
+    "LOW: show saved lançamentos with a comma decimal. Consider an input to deduct the 13º 1ª parcela already paid in a December rescisão."
+  ],
+  "critical_code_review_comments": [
+    "server.py folha_lancar: float(str(vv).replace(',', '.')) accepts 'nan' and 'inf'. Only the max bound blocks inf, nothing blocks nan.",
+    "FuncDocs: Campo and Chip are now called as plain functions rather than used as components, so the typing/focus bug is fixed.",
+    "Rescisão math checked by hand: aviso 36 dias → projeção 2027-01-20; férias 10/12 (11-day fraction < 15); 13º 2026 12/12 + 2027 1/12; INSS saldo 112,50 and INSS 13º 278,60 on separate lines; fgts_mes 668 = (1500+3600+3250)*8%; multa 40% of (5000+668) = 2267,20. All correct."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter174_folha_edges.py (new)", "/app/backend/tests/ui_setup_iter174.py (new)"],
+  "success_rate": {"backend": "28/33 tests pass (all 5 failures are the NaN/Infinity validation bug)", "frontend": "~90% (all requested flows work; 3 UX issues)"},
+  "seed_data_creation": "A TEST_ contábil owner, office, empresa and funcionário were created via ui_setup_iter174.py and deleted by id (checked: 0 left). The pytest fixtures clean up their own offices.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "UI: python tests/ui_setup_iter174.py criar (prints uid/oid/tok/eid/fid; it sets perfil_inicial, phone and terms_ack). In the browser, also set localStorage 'private_ack_v6_<uid>'='1' (otherwise the 'Antes de começar' modal blocks clicks) and 'inss_facil_token'=JSON.stringify(tok). Clean up with: apagar <uid> <oid>. fdoc-pdf opens a URL with pdf=true; check it via context request capture (popup url is empty). test_iter174_folha_edges.py nan/NaN/inf/Infinity/1e400 cases will pass once isfinite validation is added.",
+  "rca_of_issue": "NaN bug: Python float('nan') parses fine, and every comparison with NaN is False, so neither bound check fires. The value is saved to Mongo as NaN. Starlette JSONResponse uses allow_nan=False, so building the response (and every later GET calculation) raises ValueError, which becomes a 500. Repro: PUT {lancamentos:{<fid>:{he50:'nan'}}}, then GET the competência → 500. Mitigation: if not math.isfinite(n): raise 400."
+}

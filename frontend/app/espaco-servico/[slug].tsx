@@ -111,11 +111,12 @@ export default function EspacoServico() {
           </>) : null}
           {pg.motor && pg.trava?.pode ? <MotorServico slug={slug} base="/office/motores" caseId={casoId || undefined} testID="espaco-motor" onResultado={() => setVersao((v) => v + 1)} /> : null}
           {slug === "planejamento-empresario" && pg.trava?.pode ? <PropostasLista versao={versao} /> : null}
-          {!pg.motor && slug !== "diagnostico-caso" && (feito || (recente && !outro)) ? <Pressable testID="espaco-servico-abrir" onPress={() => router.push((FERRAMENTA[slug] || (pg.papel ? "/office-empresa" : "/escritorio")) as any)} style={s.btn}><Text style={s.btnT}>Abrir o serviço e enviar os documentos</Text></Pressable> : null}
+          {!pg.motor && slug !== "diagnostico-caso" && slug !== "folha-pagamento" && (feito || (recente && !outro)) ? <Pressable testID="espaco-servico-abrir" onPress={() => router.push((FERRAMENTA[slug] || (pg.papel ? "/office-empresa" : "/escritorio")) as any)} style={s.btn}><Text style={s.btnT}>Abrir o serviço e enviar os documentos</Text></Pressable> : null}
           {["preparacao-pericia", "preparacao-pericia-trabalhador"].includes(slug) ? <PreparoPericia url="/office/pericia" caseId={casoId || undefined} testID="espaco-per" /> : null}
           {["leitura-cnis-ppp", "mapa-tecnico-tempo-especial"].includes(slug) ? <ConferenciaPpp caseId={casoId || undefined} testID="espaco-ppp" /> : null}
           {slug === "correcao-vinculos" ? <CorrecaoVinculos caseId={casoId || undefined} testID="espaco-vin" /> : null}
           {["simulacao-aposentadoria", "simulacao-aposentadoria-trabalhador"].includes(slug) ? <Simulador url="/office/simulacao" caseId={casoId || undefined} testID="espaco-sim" /> : null}
+          {slug === "folha-pagamento" ? <Pressable testID="espaco-folha-abrir" onPress={() => router.push("/folha" as any)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Abrir a folha de pagamento</Text></Pressable> : null}
           {slug === "diagnostico-caso" ? <Pressable testID="espaco-triagem-abrir" onPress={() => router.push({ pathname: "/(onboarding)/quiz", params: { modo: "advogado" } } as any)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Abrir a triagem do caso do cliente</Text></Pressable> : null}
           <GuiaUso slug={slug} testID="espaco-servico-guia" />
           <GuiaDocs testID="espaco-servico-docs" />

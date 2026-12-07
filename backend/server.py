@@ -56,6 +56,14 @@ api = APIRouter(prefix="/api")
 from logo_data import LOGO_PNG
 from io import BytesIO as _io_bytes
 PUBLIC_BASE = {"url": None}  # último endereço público visto (para links em e-mails enviados em segundo plano)
+import contextvars as _cv
+_AI_CTX = _cv.ContextVar("ai_ctx", default=None)  # rota, usuário e espaço da requisição: atribui o custo de IA ao serviço e ao cliente
+
+
+@app.middleware("http")
+async def _ai_ctx_mw(request, call_next):
+    _AI_CTX.set({"path": request.url.path, "office_id": request.headers.get("x-office-id"), "user_id": None})
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -423,6 +431,8 @@ async def get_user(req: Request) -> dict:
             if pr and int(payload.get("iat") or 0) < int((pr if pr.tzinfo else pr.replace(tzinfo=timezone.utc)).timestamp()):
                 raise HTTPException(status_code=401, detail="invalid_token")  # senha trocada: tokens antigos param de valer
             if user:
+                if (c := _AI_CTX.get()) is not None:
+                    c["user_id"] = user["user_id"]
                 return await _act_as(user, req.headers.get("X-Act-As") or "", req.method)
     except HTTPException:
         raise
@@ -12342,6 +12352,8 @@ async def office_ctx(req: Request, user=Depends(get_user)) -> dict:
         if (req.headers.get("x-superficie") or "").lower() == "app" and off["kind"] in OFFICE_KINDS and not plataforma_admin:  # passo 6
             raise HTTPException(status_code=403, detail=RECUSA_ESPACO)
         ctx = {"office_id": off["office_id"], "role": m["role"], "user_id": user["user_id"], "office": off, "isento": plataforma_admin}
+        if (c := _AI_CTX.get()) is not None:
+            c["office_id"] = off["office_id"]
         if not plataforma_admin and not req.url.path.startswith("/api/office/seats"):
             await _barreira_assento(off["office_id"], user["user_id"])  # planilha v12: uso simultâneo limitado aos assentos contratados
         resultado = "ok"
@@ -18531,7 +18543,470 @@ async def office_processos(ctx=Depends(office_ctx)):
 
 
 
-app.include_router(api)
+# ---------------------------------------------------------------- Custo de IA (estimativa por tokens informados pelo provedor)
+PRECO_IA_USD = [("haiku", 1.0, 5.0), ("opus", 5.0, 25.0), ("claude", 3.0, 15.0), ("gemini-3-flash", 0.5, 3.0), ("flash", 0.3, 2.5), ("gemini", 1.25, 10.0), ("gpt", 2.5, 10.0)]  # US$ por milhão (entrada, saída)
+USD_BRL = float(os.environ.get("USD_BRL", "5.5"))
+_ROTA_SERV = re.compile(r"/(?:espaco/servico|servicos|servico|espaco-servico|motor|motores)/([a-z0-9-]+)")
+
+
+def _servico_da_rota(path: str) -> str:
+    if m := _ROTA_SERV.search(path or ""):
+        return m.group(1)
+    for pre, nome in (("/api/ai/quiz", "triagem"), ("/api/office/ai", "assistente-ia"), ("/api/simulacao", "simulacao-beneficio"), ("/api/pericia", "preparacao-pericia"),
+                      ("/api/revisao", "revisao-beneficio"), ("/api/documents", "leitura-documentos"), ("/api/pecas", "pecas")):
+        if (path or "").startswith(pre):
+            return nome
+    return re.sub(r"/[0-9a-f_]{8,}|/\d+", "/:id", path or "outros")
+
+
+async def _ai_custo_registrar(provider: str, model: str, tin: int, tout: int, c: dict):
+    pi, po = next(((a, b) for k, a, b in PRECO_IA_USD if k in (model or "").lower()), (3.0, 15.0))
+    t = now_utc()
+    await db.ai_custos.insert_one({"at": t, "mes": (t - timedelta(hours=3)).strftime("%Y-%m"), "servico": _servico_da_rota(c.get("path")), "rota": c.get("path"),
+                                   "office_id": c.get("office_id"), "user_id": c.get("user_id"), "provider": provider, "model": model,
+                                   "tok_in": int(tin or 0), "tok_out": int(tout or 0), "custo_brl": round((tin * pi + tout * po) / 1e6 * USD_BRL, 4)})
+
+
+def _instalar_medidor_ia():
+    """Mede cada chamada de IA (tokens do provedor) sem mudar as chamadas: envolve a execução do LlmChat."""
+    from emergentintegrations.llm.chat import LlmChat
+    if getattr(LlmChat, "_medido", False):
+        return
+    orig = LlmChat._execute_completion
+
+    async def medido(self, messages):
+        r = await orig(self, messages)
+        with suppress(Exception):
+            u = self._extract_usage(r)
+            asyncio.get_running_loop().create_task(_ai_custo_registrar(self.provider, self.model, u.input_tokens, u.output_tokens, dict(_AI_CTX.get() or {})))
+        return r
+    LlmChat._execute_completion = medido
+    orig_stream = LlmChat.stream_message
+
+    async def stream_medido(self, user_message=None):  # respostas em fluxo (chat, triagem, CNIS): o uso vem no fim do fluxo
+        c = dict(_AI_CTX.get() or {})
+        async for ev in orig_stream(self, user_message):
+            u = getattr(ev, "usage", None)
+            if u is not None:
+                with suppress(Exception):
+                    asyncio.get_running_loop().create_task(_ai_custo_registrar(self.provider, self.model, u.input_tokens, u.output_tokens, c))
+            yield ev
+    LlmChat.stream_message = stream_medido
+    LlmChat._medido = True
+
+
+with suppress(Exception):
+    _instalar_medidor_ia()
+
+
+@api.get("/admin/custos-ia")
+async def admin_custos_ia(mes: Optional[str] = None, _=Depends(require_admin)):
+    """Custo de IA do mês por serviço e por cliente (escritório ou consumidor), com a mensalidade do plano para comparar."""
+    mes = mes or (now_utc() - timedelta(hours=3)).strftime("%Y-%m")
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", mes):
+        raise HTTPException(status_code=400, detail="mes_invalido")
+    agg = lambda k: [{"$match": {"mes": mes}}, {"$group": {"_id": k, "custo": {"$sum": "$custo_brl"}, "chamadas": {"$sum": 1}, "tok_in": {"$sum": "$tok_in"}, "tok_out": {"$sum": "$tok_out"}}}, {"$sort": {"custo": -1}}]
+    por_serv = await db.ai_custos.aggregate(agg("$servico")).to_list(200)
+    ini = datetime.strptime(mes + "-01", "%Y-%m-%d").replace(tzinfo=timezone.utc) + timedelta(hours=3)  # mês no horário de Brasília
+    fim = (ini.replace(day=28) + timedelta(days=4)).replace(day=1, hour=3)
+    usos = {r["_id"]: r["n"] async for r in db.consumos.aggregate([{"$match": {"at": {"$gte": ini, "$lt": fim}, "status": {"$in": ["debitado", "ilimitado", "ilimitado_extra", "teste_gratis"]}}},
+                                                                    {"$group": {"_id": "$servico", "n": {"$sum": 1}}}])}
+    por_cli = await db.ai_custos.aggregate(agg({"office_id": "$office_id", "user_id": {"$cond": [{"$ifNull": ["$office_id", False]}, None, "$user_id"]}})).to_list(100)
+    clientes = []
+    for r in por_cli:
+        oid, uid = r["_id"].get("office_id"), r["_id"].get("user_id")
+        if oid:
+            off = await db.offices.find_one({"office_id": oid}, {"_id": 0, "name": 1, "kind": 1}) or {}
+            sub = await db.subscriptions.find_one({"office_id": oid}, {"_id": 0, "plano": 1, "ilimitado": 1}) or {}
+            pl = sub.get("plano") if sub.get("ilimitado") else None
+            nome, tipo, mensal = off.get("name") or oid, off.get("kind") or "escritorio", _cob.tabela_mensal(pl) if pl in _cob.ILIMITADOS else None
+        elif uid:
+            u = await db.users.find_one({"user_id": uid}, {"_id": 0, "name": 1, "role": 1}) or {}
+            nome, tipo = u.get("name") or uid, "equipe" if u.get("role") == "admin" else "consumidor"
+            mensal = _cob.tabela_mensal("ilim_consumidor") if await _ilim_pf_ativo(uid) else None
+        else:
+            nome, tipo, mensal = "Visitante (sem conta)", "visitante", None
+        clientes.append({"nome": nome, "tipo": tipo, "office_id": oid, "user_id": uid, "custo": round(r["custo"], 2), "chamadas": r["chamadas"],
+                         "mensalidade": mensal, "margem": round(mensal - r["custo"], 2) if mensal else None})
+    total = round(sum(r["custo"] for r in por_serv), 2)
+    return {"mes": mes, "usd_brl": USD_BRL, "total": total, "chamadas": sum(r["chamadas"] for r in por_serv),
+            "servicos": [{"servico": r["_id"], "nome": {"triagem": "Triagem (questionário)", "assistente-ia": "Assistente de IA (conversa)", "leitura-documentos": "Leitura de documentos",
+                                                         "pecas": "Peças jurídicas"}.get(r["_id"]) or next((i["nome"] for v in _cob.CATALOGO.values() for i in v if i["slug"] == r["_id"]), r["_id"]),
+                          "custo": round(r["custo"], 2), "chamadas": r["chamadas"], "usos": usos.get(r["_id"]),
+                          "custo_por_uso": round(r["custo"] / usos[r["_id"]], 4) if usos.get(r["_id"]) else None} for r in por_serv],
+            "clientes": clientes}
+
+
+# ---------------------------------------------------------------- Folha de pagamento (contador e empresa)
+import folha as _fp
+import math
+from io import BytesIO, StringIO
+from fastapi import Query
+
+
+class FolhaEmpresaIn(BaseModel):
+    razao: str = Field(min_length=2, max_length=160)
+    cnpj: Optional[str] = Field(default=None, max_length=20)
+    regime: str = Field(default="geral", pattern=r"^(geral|simples)$")
+    rat_pct: float = Field(default=2, ge=0, le=6)
+
+
+class FolhaFuncIn(BaseModel):
+    nome: str = Field(min_length=2, max_length=160)
+    cpf: Optional[str] = Field(default=None, max_length=14)
+    cargo: Optional[str] = Field(default=None, max_length=80)
+    admissao: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    salario: float = Field(gt=0, le=1_000_000)
+    dependentes: int = Field(default=0, ge=0, le=20)
+    vt: bool = False
+    vt_valor: Optional[float] = Field(default=None, ge=0)
+    insalubridade_pct: float = Field(default=0, ge=0, le=40)
+    periculosidade: bool = False
+    ativo: bool = True
+
+
+class FolhaLancIn(BaseModel):
+    lancamentos: dict  # func_id -> {he50, he100, faltas_dias, noturno_horas, insalubridade_pct, periculosidade, outros_proventos, outros_descontos}
+
+
+def _folha_ctx(ctx: dict):
+    if ctx["office"]["kind"] not in ("contabil", "empresa"):
+        raise HTTPException(status_code=403, detail="folha_so_contador_empresa")
+
+
+async def _folha_emp(ctx: dict, eid: str) -> dict:
+    _folha_ctx(ctx)
+    e = await db.folha_empresas.find_one({"office_id": ctx["office_id"], "empresa_id": eid}, {"_id": 0})
+    if not e:
+        raise HTTPException(status_code=404, detail="empresa_nao_encontrada")
+    return e
+
+
+async def _folha_comp(ctx: dict, e: dict, comp: str) -> dict:
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", comp):
+        raise HTTPException(status_code=400, detail="competencia_invalida")
+    q = {"office_id": ctx["office_id"], "empresa_id": e["empresa_id"], "competencia": comp}
+    c = await db.folha_competencias.find_one(q, {"_id": 0})
+    if not c:
+        c = {**q, "status": "aberta", "lancamentos": {}, "criada_em": now_utc()}
+        with suppress(DuplicateKeyError):
+            await db.folha_competencias.insert_one(dict(c))
+    return c
+
+
+async def _folha_funcs(ctx: dict, eid: str, comp: Optional[str] = None) -> list:
+    fs = await db.folha_funcionarios.find({"office_id": ctx["office_id"], "empresa_id": eid}, {"_id": 0}).sort("nome", 1).to_list(2000)
+    if comp:  # na competência: ativos admitidos até o fim do mês e não demitidos antes do mês
+        fim = f"{comp}-31"
+        fs = [f for f in fs if f.get("ativo", True) and f["admissao"] <= fim and not (f.get("demissao") and f["demissao"][:7] < comp)]
+    return fs
+
+
+@api.get("/folha/empresas")
+async def folha_empresas(ctx=Depends(office_ctx)):
+    _folha_ctx(ctx)
+    return {"empresas": await db.folha_empresas.find({"office_id": ctx["office_id"]}, {"_id": 0}).sort("razao", 1).to_list(500)}
+
+
+@api.post("/folha/empresas")
+async def folha_empresa_criar(body: FolhaEmpresaIn, ctx=Depends(office_ctx)):
+    _folha_ctx(ctx)
+    e = {"empresa_id": f"fe_{uuid.uuid4().hex[:10]}", "office_id": ctx["office_id"], **body.dict(), "criada_em": now_utc()}
+    await db.folha_empresas.insert_one(dict(e))
+    return _iso_all(e)
+
+
+@api.get("/folha/empresas/{eid}/funcionarios")
+async def folha_funcs(eid: str, ctx=Depends(office_ctx)):
+    await _folha_emp(ctx, eid)
+    return {"funcionarios": await _folha_funcs(ctx, eid)}
+
+
+@api.post("/folha/empresas/{eid}/funcionarios")
+async def folha_func_criar(eid: str, body: FolhaFuncIn, ctx=Depends(office_ctx)):
+    await _folha_emp(ctx, eid)
+    f = {"func_id": f"ff_{uuid.uuid4().hex[:10]}", "office_id": ctx["office_id"], "empresa_id": eid, **body.dict(), "criado_em": now_utc()}
+    await db.folha_funcionarios.insert_one(dict(f))
+    return _iso_all(f)
+
+
+@api.put("/folha/empresas/{eid}/funcionarios/{fid}")
+async def folha_func_editar(eid: str, fid: str, body: FolhaFuncIn, ctx=Depends(office_ctx)):
+    await _folha_emp(ctx, eid)
+    r = await db.folha_funcionarios.update_one({"office_id": ctx["office_id"], "empresa_id": eid, "func_id": fid}, {"$set": body.dict()})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="funcionario_nao_encontrado")
+    return {"ok": True}
+
+
+_COLS_FOLHA = {"nome": "nome", "cpf": "cpf", "cargo": "cargo", "admissao": "admissao", "salario": "salario", "dependentes": "dependentes", "vt": "vt",
+               "he50": "he50", "he 50": "he50", "horas extras 50": "he50", "he100": "he100", "he 100": "he100", "horas extras 100": "he100", "faltas": "faltas_dias",
+               "faltas_dias": "faltas_dias", "noturno": "noturno_horas", "outros_proventos": "outros_proventos", "outros proventos": "outros_proventos",
+               "outros_descontos": "outros_descontos", "outros descontos": "outros_descontos", "insalubridade": "insalubridade_pct", "periculosidade": "periculosidade"}
+
+
+def _num(v) -> float:
+    s = str(v or "").strip().replace("R$", "").replace(" ", "")
+    if "," in s:
+        s = s.replace(".", "").replace(",", ".")
+    try:
+        n = float(s or 0)
+    except ValueError:
+        return 0.0
+    return n if math.isfinite(n) and n >= 0 else 0.0  # planilha com NaN, infinito ou negativo vira zero
+
+
+def _data_iso(v) -> Optional[str]:
+    if hasattr(v, "strftime"):
+        return v.strftime("%Y-%m-%d")
+    s = str(v or "").strip()[:10]
+    if re.fullmatch(r"\d{2}/\d{2}/\d{4}", s):
+        d, m, y = s.split("/")
+        return f"{y}-{m}-{d}"
+    return s if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s) else None
+
+
+@api.post("/folha/empresas/{eid}/importar")
+async def folha_importar(eid: str, competencia: str = Form(...), file: UploadFile = File(...), ctx=Depends(office_ctx)):
+    """Importa a planilha (CSV ou XLSX): uma linha por funcionário; cria ou atualiza pelo CPF (ou nome) e grava os lançamentos do mês."""
+    e = await _folha_emp(ctx, eid)
+    c = await _folha_comp(ctx, e, competencia)
+    if c["status"] != "aberta":
+        raise HTTPException(status_code=409, detail="competencia_fechada")
+    raw = await file.read()
+    if len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="arquivo_grande")
+    rows = []
+    try:
+        if raw[:2] == b"PK":
+            import openpyxl
+            ws = openpyxl.load_workbook(BytesIO(raw), data_only=True).active
+            it = list(ws.iter_rows(values_only=True))
+            cab = [str(x or "").strip().lower() for x in it[0]]
+            rows = [dict(zip(cab, r)) for r in it[1:] if any(x not in (None, "") for x in r)]
+        else:
+            import csv
+            txt = raw.decode("utf-8-sig", errors="replace")
+            rows = [{(k or "").strip().lower(): v for k, v in r.items()} for r in csv.DictReader(StringIO(txt), delimiter=";" if txt.count(";") > txt.count(",") else ",")]
+    except Exception:
+        raise HTTPException(status_code=422, detail="planilha_invalida")
+    existentes = await _folha_funcs(ctx, eid)
+    criados = atualizados = 0
+    erros, lanc = [], dict(c.get("lancamentos") or {})
+    for i, r in enumerate(rows, start=2):
+        d = {_COLS_FOLHA[k]: v for k, v in r.items() if k in _COLS_FOLHA}
+        nome, sal, adm = str(d.get("nome") or "").strip(), _num(d.get("salario")), _data_iso(d.get("admissao"))
+        cpf = re.sub(r"\D", "", str(d.get("cpf") or ""))
+        if not nome or sal <= 0:
+            erros.append(f"Linha {i}: falta nome ou salário"); continue
+        f = next((x for x in existentes if (cpf and re.sub(r"\D", "", x.get("cpf") or "") == cpf) or x["nome"].lower() == nome.lower()), None)
+        dados = {"nome": nome, "salario": sal, **({"cpf": cpf} if cpf else {}), **({"cargo": str(d["cargo"])} if d.get("cargo") else {}),
+                 **({"dependentes": int(_num(d["dependentes"]))} if d.get("dependentes") not in (None, "") else {}),
+                 **({"vt": str(d["vt"]).strip().lower() in ("1", "sim", "s", "true", "x")} if d.get("vt") not in (None, "") else {})}
+        if f:
+            await db.folha_funcionarios.update_one({"func_id": f["func_id"]}, {"$set": dados}); atualizados += 1; fid = f["func_id"]
+        else:
+            if not adm:
+                erros.append(f"Linha {i}: falta a data de admissão"); continue
+            fid = f"ff_{uuid.uuid4().hex[:10]}"
+            await db.folha_funcionarios.insert_one({"func_id": fid, "office_id": ctx["office_id"], "empresa_id": eid, "admissao": adm, "dependentes": 0, "vt": False,
+                                                    "ativo": True, **dados, "criado_em": now_utc()}); criados += 1
+        lanc[fid] = {k: (_num(d[k]) if k != "periculosidade" else str(d[k]).strip().lower() in ("1", "sim", "s", "true", "x"))
+                     for k in ("he50", "he100", "faltas_dias", "noturno_horas", "outros_proventos", "outros_descontos", "insalubridade_pct", "periculosidade") if d.get(k) not in (None, "")}
+    await db.folha_competencias.update_one({"office_id": ctx["office_id"], "empresa_id": eid, "competencia": competencia}, {"$set": {"lancamentos": lanc}})
+    return {"criados": criados, "atualizados": atualizados, "erros": erros[:50], "linhas": len(rows)}
+
+
+@api.get("/folha/empresas/{eid}/competencias/{comp}")
+async def folha_competencia(eid: str, comp: str, ctx=Depends(office_ctx)):
+    e = await _folha_emp(ctx, eid)
+    c = await _folha_comp(ctx, e, comp)
+    funcs = await _folha_funcs(ctx, eid, comp)
+    return {**_iso_all(c), "empresa": e, "funcionarios": funcs, "calculo": c.get("resultado") or _fp.calcular_folha(e, funcs, c.get("lancamentos") or {}, comp)}
+
+
+@api.put("/folha/empresas/{eid}/competencias/{comp}")
+async def folha_lancar(eid: str, comp: str, body: FolhaLancIn, ctx=Depends(office_ctx)):
+    e = await _folha_emp(ctx, eid)
+    c = await _folha_comp(ctx, e, comp)
+    if c["status"] != "aberta":
+        raise HTTPException(status_code=409, detail="competencia_conferida" if c["status"] == "conferida" else "competencia_fechada")
+    ok = {f["func_id"] for f in await _folha_funcs(ctx, eid)}
+    lanc = {}
+    for k, v in body.lancamentos.items():
+        if k not in ok or not isinstance(v, dict):
+            continue
+        lanc[k] = {}
+        for kk, vv in v.items():
+            if kk == "periculosidade":
+                lanc[k][kk] = bool(vv)
+            elif kk in ("he50", "he100", "faltas_dias", "noturno_horas", "outros_proventos", "outros_descontos", "insalubridade_pct") and vv not in (None, ""):
+                try:
+                    n = float(str(vv).replace(",", "."))
+                except ValueError:
+                    raise HTTPException(status_code=400, detail="lancamento_invalido")
+                if not math.isfinite(n) or n < 0 or n > (40 if kk == "insalubridade_pct" else 31 if kk == "faltas_dias" else 1_000_000):
+                    raise HTTPException(status_code=400, detail="lancamento_invalido")
+                lanc[k][kk] = n
+    await db.folha_competencias.update_one({"office_id": ctx["office_id"], "empresa_id": eid, "competencia": comp}, {"$set": {"lancamentos": lanc, "atualizada_em": now_utc()}})
+    return {"ok": True, "calculo": _fp.calcular_folha(e, await _folha_funcs(ctx, eid, comp), lanc, comp)}
+
+
+@api.post("/folha/empresas/{eid}/competencias/{comp}/status")
+async def folha_status(eid: str, comp: str, status: str = Query(pattern=r"^(aberta|conferida|fechada|guias_pagas)$"), ctx=Depends(office_ctx)):
+    """Acompanhamento: aberta → conferida → fechada (cálculo congelado e conta 1 uso do plano) → guias pagas. Reabrir volta para aberta."""
+    e = await _folha_emp(ctx, eid)
+    c = await _folha_comp(ctx, e, comp)
+    antes = {"conferida": ("aberta",), "fechada": ("aberta", "conferida"), "guias_pagas": ("fechada",), "aberta": ("conferida", "fechada", "guias_pagas", "aberta")}
+    if c["status"] not in antes[status]:  # guias pagas só depois de fechar (o fechamento é o uso do plano)
+        raise HTTPException(status_code=409, detail="ordem_de_status")
+    upd = {"status": status, f"{status}_em": now_utc()}
+    if status == "fechada" and c["status"] in ("aberta", "conferida"):
+        perfil = "empresa" if ctx["office"]["kind"] == "empresa" else "contabil"
+        if not ctx.get("isento"):
+            await _cob.consumir(db, ctx["office_id"], f"folha:{eid}:{comp}", "folha-pagamento", perfil=perfil, autor=ctx["user_id"])
+        upd["resultado"] = _fp.calcular_folha(e, await _folha_funcs(ctx, eid, comp), c.get("lancamentos") or {}, comp)
+    if status == "aberta":
+        upd["resultado"] = None
+    await db.folha_competencias.update_one({"office_id": ctx["office_id"], "empresa_id": eid, "competencia": comp}, {"$set": upd})
+    return {"ok": True, "status": status}
+
+
+def _pdf_resp(data: bytes, nome: str):
+    return Response(content=data, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{nome}"'})
+
+
+@api.get("/folha/empresas/{eid}/competencias/{comp}/pdf/{tipo}")
+async def folha_pdf(eid: str, comp: str, tipo: str, ctx=Depends(office_ctx)):
+    e = await _folha_emp(ctx, eid)
+    c = await _folha_comp(ctx, e, comp)
+    calc = c.get("resultado") or _fp.calcular_folha(e, await _folha_funcs(ctx, eid, comp), c.get("lancamentos") or {}, comp)
+    ref = comp[5:] + "/" + comp[:4]
+    b = _fp.brl
+    if tipo == "holerites":
+        blocos = []
+        for i, l in enumerate(calc["linhas"]):
+            blocos += ([("quebra",)] if i else []) + [("recibo", l, ref, {**l, "extra": f"Base INSS {b(l['base_inss'])} · FGTS do mês {b(l['fgts'])}"})]
+        return _pdf_resp(_fp.pdf("Recibo de pagamento de salário", e, blocos or [("texto", "Sem funcionários na competência.")]), f"holerites-{comp}.pdf")
+    if tipo == "resumo":
+        t = calc["totais"]
+        rows = [["Funcionário", "Bruto", "INSS", "IRRF", "FGTS", "Líquido"]] + [[l["nome"], b(l["bruto"]), b(l["inss"]), b(l["irrf"]), b(l["fgts"]), b(l["liquido"])] for l in calc["linhas"]]
+        rows.append(["Totais", b(t["bruto"]), b(t["inss_segurados"]), b(t["irrf"]), b(t["fgts"]), b(t["liquido"])])
+        blocos = [("texto", f"<b>{e['razao']}</b> · CNPJ {e.get('cnpj') or '—'} · Competência {ref} · Situação: {c['status']}"), ("tabela", "Resumo da folha", rows, [160, 72, 68, 68, 68, 72]),
+                  ("texto", f"INSS patronal, RAT e terceiros: <b>{b(t['inss_patronal'])}</b>" + (f" — {calc['nota']}" if calc.get("nota") else ""))]
+        return _pdf_resp(_fp.pdf(f"Resumo da folha {ref}", e, blocos), f"resumo-{comp}.pdf")
+    if tipo == "guias":
+        rows = [["Recolhimento", "Valor", "Vencimento"]] + [[g["guia"], b(g["valor"]), g["vencimento"][8:] + "/" + g["vencimento"][5:7] + "/" + g["vencimento"][:4]] for g in calc["guias"]]
+        passos = "".join(f"<br/>• <b>{g['guia']}</b>: {g['onde']}" for g in calc["guias"])
+        blocos = [("texto", f"<b>{e['razao']}</b> · Competência {ref}"), ("tabela", "Guias e valores a recolher", rows, [300, 90, 90]), ("texto", "Onde emitir:" + passos)]
+        return _pdf_resp(_fp.pdf(f"Guias da folha {ref}", e, blocos), f"guias-{comp}.pdf")
+    raise HTTPException(status_code=404, detail="documento_inexistente")
+
+
+async def _folha_func(ctx: dict, eid: str, fid: str) -> tuple:
+    e = await _folha_emp(ctx, eid)
+    f = await db.folha_funcionarios.find_one({"office_id": ctx["office_id"], "empresa_id": eid, "func_id": fid}, {"_id": 0})
+    if not f:
+        raise HTTPException(status_code=404, detail="funcionario_nao_encontrado")
+    return e, f
+
+
+@api.get("/folha/empresas/{eid}/funcionarios/{fid}/ferias")
+async def folha_ferias(eid: str, fid: str, inicio: str = Query(pattern=r"^\d{4}-\d{2}-\d{2}$"), dias: int = Query(default=30, ge=5, le=30),
+                       abono: bool = False, pdf: bool = False, ctx=Depends(office_ctx)):
+    """Aviso e recibo de férias: aviso com 30 dias de antecedência; pagamento até 2 dias antes do início."""
+    e, f = await _folha_func(ctx, eid, fid)
+    if abono and dias != 30:
+        raise HTTPException(status_code=400, detail="abono_so_com_30_dias")  # abono = 1/3 do período de 30 dias
+    d = _fp.ferias(f, dias, abono)
+    ini = date.fromisoformat(inicio)
+    fim = ini + timedelta(days=d["gozo"] - 1)
+    prazos = {"aviso_ate": (ini - timedelta(days=30)).isoformat(), "pagar_ate": (ini - timedelta(days=2)).isoformat(), "retorno": (fim + timedelta(days=1)).isoformat()}
+    if not pdf:
+        return {**d, **prazos}
+    fmt = lambda s: s[8:] + "/" + s[5:7] + "/" + s[:4]
+    aviso = (f"<b>Aviso de férias</b><br/>Comunicamos a {f['nome']} que suas férias serão de {fmt(inicio)} a {fmt(fim.isoformat())} ({d['gozo']} dias)"
+             + (", com abono pecuniário de 10 dias" if abono else "") + f". Retorno em {fmt(prazos['retorno'])}. Aviso entregue até {fmt(prazos['aviso_ate'])}; pagamento até {fmt(prazos['pagar_ate'])}."
+             + "<br/><br/>_______________________ Empregador &nbsp;&nbsp;&nbsp; _______________________ Empregado")
+    return _pdf_resp(_fp.pdf("Recibo de férias", e, [("texto", aviso), ("quebra",), ("recibo", f, f"Férias {fmt(inicio)}", d)]), f"ferias-{f['nome'][:20]}.pdf")
+
+
+@api.get("/folha/empresas/{eid}/funcionarios/{fid}/decimo")
+async def folha_decimo(eid: str, fid: str, ano: int = Query(ge=2000, le=2100), parcela: int = Query(ge=1, le=2), pdf: bool = False, ctx=Depends(office_ctx)):
+    e, f = await _folha_func(ctx, eid, fid)
+    d = _fp.decimo(f, ano, parcela)
+    if not pdf:
+        return d
+    return _pdf_resp(_fp.pdf(f"Recibo de 13º salário — {parcela}ª parcela", e, [("recibo", f, f"13º/{ano}", {**d, "extra": f"Prazo de pagamento: {d['prazo'][8:]}/{d['prazo'][5:7]}/{ano}."})]),
+                     f"decimo-{parcela}-{f['nome'][:20]}.pdf")
+
+
+@api.get("/folha/empresas/{eid}/funcionarios/{fid}/rescisao")
+async def folha_rescisao(eid: str, fid: str, data: str = Query(pattern=r"^\d{4}-\d{2}-\d{2}$"), motivo: str = Query(pattern=r"^(sem_justa_causa|pedido|justa_causa|acordo)$"),
+                         aviso_indenizado: bool = True, saldo_fgts: float = Query(default=0, ge=0), ferias_vencidas: bool = False, adiantamento_13: float = Query(default=0, ge=0, le=1_000_000), pdf: bool = False, ctx=Depends(office_ctx)):
+    """Termo de rescisão com verbas, multa do FGTS e prazo de 10 dias. Com pdf, registra a data de saída do funcionário."""
+    e, f = await _folha_func(ctx, eid, fid)
+    dt = date.fromisoformat(data)
+    if dt.isoformat() < f["admissao"]:
+        raise HTTPException(status_code=400, detail="data_antes_admissao")
+    d = _fp.rescisao(f, dt, motivo, aviso_indenizado, saldo_fgts, ferias_vencidas, adiantamento_13)
+    if not pdf:
+        return d
+    await db.folha_funcionarios.update_one({"func_id": fid}, {"$set": {"demissao": data, "motivo_saida": motivo}})
+    mot = {"sem_justa_causa": "Dispensa sem justa causa", "pedido": "Pedido de demissão", "justa_causa": "Dispensa por justa causa", "acordo": "Acordo (art. 484-A da CLT)"}[motivo]
+    extra = (f"Motivo: {mot} · Afastamento em {data[8:]}/{data[5:7]}/{data[:4]} · Pagamento até {d['prazo_pagamento'][8:]}/{d['prazo_pagamento'][5:7]}/{d['prazo_pagamento'][:4]}<br/>"
+             f"FGTS do mês da rescisão: {_fp.brl(d['fgts_mes'])} · Multa do FGTS: {_fp.brl(d['multa_fgts'])} (recolher no FGTS Digital) · Saque: {d['saque_fgts']}")
+    return _pdf_resp(_fp.pdf("Termo de rescisão do contrato de trabalho", e, [("recibo", f, "Rescisão", {**d, "extra": extra})]), f"rescisao-{f['nome'][:20]}.pdf")
+
+
+@api.get("/folha/painel")
+async def folha_painel(meses: int = Query(default=6, ge=1, le=12), ctx=Depends(office_ctx)):
+    """Acompanhamento mês a mês: situação da folha de cada empresa e os próximos vencimentos."""
+    _folha_ctx(ctx)
+    hoje = (now_utc() - timedelta(hours=3)).date()
+    comps = []
+    y, m = hoje.year, hoje.month
+    for _ in range(meses):
+        comps.append(f"{y}-{m:02d}")
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    emps = await db.folha_empresas.find({"office_id": ctx["office_id"]}, {"_id": 0}).sort("razao", 1).to_list(500)
+    cs = await db.folha_competencias.find({"office_id": ctx["office_id"], "competencia": {"$in": comps}}, {"_id": 0, "empresa_id": 1, "competencia": 1, "status": 1}).to_list(5000)
+    st = {(c["empresa_id"], c["competencia"]): c["status"] for c in cs}
+    linhas = []
+    for e in emps:
+        n = await db.folha_funcionarios.count_documents({"office_id": ctx["office_id"], "empresa_id": e["empresa_id"], "ativo": True, "demissao": None})
+        linhas.append({"empresa_id": e["empresa_id"], "razao": e["razao"], "funcionarios": n, "meses": [{"competencia": c, "status": st.get((e["empresa_id"], c), "nao_iniciada")} for c in comps]})
+    ant = comps[1] if len(comps) > 1 else comps[0]
+    return {"competencias": comps, "empresas": linhas, "vencimentos": {"competencia": ant, **_fp.vencimentos(ant)}}
+
+
+app.include_router(api)  # depois de todas as rotas @api (rota declarada depois do include não é registrada)
+
+
+async def _aviso_uso_80(office_id: str, usados: int, limite: int):
+    """E-mail ao titular ao chegar a 80% dos usos com IA do mês, com o link para comprar o pacote (uma vez por mês)."""
+    mes = (now_utc() - timedelta(hours=3)).strftime("%Y-%m")
+    try:
+        await db.cobranca_avisos.insert_one({"key": f"{office_id}:uso80:{mes}", "office_id": office_id, "etapa": "uso80", "at": now_utc()})
+    except DuplicateKeyError:
+        return
+    off = await db.offices.find_one({"office_id": office_id}, {"_id": 0, "name": 1, "owner_user_id": 1}) or {}
+    sub = await db.subscriptions.find_one({"office_id": office_id}, {"_id": 0, "plano": 1}) or {}
+    u = await db.users.find_one({"user_id": off.get("owner_user_id")}, {"_id": 0, "email": 1}) or {}
+    await db.subscriptions.update_one({"office_id": office_id}, {"$set": {"aviso_uso": {"usados": usados, "limite": limite, "mes": mes, "at": now_utc(), "email": bool(u.get("email"))}}})
+    if not u.get("email"):
+        return
+    link = f"{PUBLIC_BASE['url'] or ''}/escritorio"
+    pac = "".join(f"<li>+{p['usos']} usos: {_brl(p['valor'])}</li>" for p in _cob.pacotes_uso(sub.get("plano")))
+    html = (f"<p>O espaço <b>{_esc(off.get('name') or '')}</b> já usou <b>{usados} de {limite}</b> usos com IA deste mês (80%).</p>"
+            "<p>O plano Recorrente libera qualquer serviço do perfil; o processamento com IA tem limite mensal por uso de dados e zera no início do próximo mês. "
+            "Para não parar antes disso, você pode comprar um pacote de usos adicionais (eles não vencem no fim do mês):</p>"
+            f"<ul>{pac}</ul><p><a href='{_esc(link)}'>Comprar pacote no painel do espaço</a></p>")
+    with suppress(Exception):
+        await send_email(to=u["email"], subject=f"Aposentei! — 80% dos usos com IA do mês ({usados} de {limite})", html=html)
+
+
+_cob.AO_USO_80 = _aviso_uso_80
 
 
 @app.exception_handler(_cob.LimiteUso)

@@ -1,0 +1,45 @@
+{
+  "summary": "Iter172: tested the 80% AI-usage warning, the AI cost meter (db.ai_custos), GET /api/admin/custos-ia and the matching admin and espaço screens. CRITICAL BUG found and fixed: the route @api.get('/admin/custos-ia') was declared after app.include_router(api) in server.py, so it was never registered and returned 404 (the admin screen would always show 'Não foi possível carregar'). I moved include_router to after the route. After the fix: 11/12 tests pass in the new suite and 9/9 in the iter171 regression. 80% warning: 23 of 30 uses creates no warning. The 24th use creates cobranca_avisos '<oid>:uso80:<YYYY-MM>' and subscriptions.aviso_uso {24, 30}. Uses 25 and 26 do not create a new warning. The e-mail content was checked in-process with send_email stubbed: subject '(24 de 30)', packs +10 R$ 93,40 / +25 R$ 233,50 / +50 R$ 467,00, link <base>/escritorio, office name escaped. The meter works: quiz/start as a visitor is recorded as 'triagem', office/ai/ask as 'assistente-ia' with office_id and user_id, and office/motores/conferencia-carta/ler under the slug. Admin endpoint: 400 for an invalid month format, 403 for non-admin, 401 without login. UI works: the admin-open-custos-ia item (Mais > Ajustes do app), /admin/custos-ia (custos-total, custos-serv-*, custos-cli-*, month navigation) and painel-uso-80 on /escritorio at 24 of 30. Open issues: mes=2026-13 gives 500; the streaming AI routes are not metered; smaller ones are listed below. No deprecated Expo packages or SafeAreaView issues were seen in the reviewed files.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/admin/custos-ia", "issue": "FIXED BY T1: the route was declared after app.include_router(api) (server.py ~18546) and returned 404. include_router now sits after admin_custos_ia. Any @api route added after include_router will hit the same problem.", "priority": "CRITICAL"},
+      {"endpoint": "POST /api/ai/ask, /api/ai/triage-analysis, /api/cnis/analyze/{doc_id}", "issue": "These routes stream through _stream_claude -> LlmChat.stream_message, which does not call _execute_completion. Their AI cost is never written to db.ai_custos, so 'qualquer chamada de IA grava ai_custos' is not met and consumer chat and CNIS costs are under-reported.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/admin/custos-ia?mes=2026-13", "issue": "The regex \\d{4}-\\d{2} accepts month 13 or 00, then datetime.strptime raises and the endpoint returns 500. It should return 400 mes_invalido."},
+      {"endpoint": "GET /api/admin/custos-ia (usos)", "issue": "The consumos aggregation only filters at >= the 1st of the month, with no end of month, so past months count uses from every later month. It also uses UTC midnight instead of 03:00 UTC (BRT, as cobranca.inicio_mes does) and counts estornado/recusado records. As a result custo_por_uso is wrong for past months."},
+      {"endpoint": "GET /api/admin/custos-ia (nome)", "issue": "'triagem', 'assistente-ia' and other non-catalogue services fall back to the raw slug as the name. custo_por_uso is rounded to 2 decimals, so it shows R$ 0,00 for cheap calls."},
+      {"endpoint": "_aviso_uso_80", "issue": "When the owner has no e-mail, the cobranca_avisos record is inserted but subscriptions.aviso_uso is never set, and no warning is retried that month."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "UsoIaCard painel-uso-80", "issue": "The text says 'Enviamos um aviso por e-mail com os pacotes' based only on usados >= 80%, even when no e-mail was sent (no owner e-mail, or usage seeded). It could depend on the aviso_uso returned by /office/uso.", "testID": "painel-uso-80", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/admin/custos-ia", "issues": ["Wrong plural: '1 chamadas'.", "Services show raw slugs ('triagem', 'assistente-ia').", "A client whose office was deleted shows its raw office_id as the name.", "Month navigation has no guard against out-of-order responses when tapping quickly (minor)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter172_aviso80_custos_ia.py", "/app/backend/tests/iter172_aviso_email_check.py", "/app/backend/tests/iter172_ui_setup.py", "/app/test_reports/pytest/iter172.xml"],
+  "action_items": [
+    "Meter streaming AI calls: wrap LlmChat.stream_message as well, or record usage in _stream_claude, so /api/ai/ask, /api/ai/triage-analysis and /api/cnis/analyze are written to ai_custos.",
+    "Validate the month in admin_custos_ia (01-12, for example with try/strptime) so it returns 400 instead of 500.",
+    "Give the usos aggregation in admin_custos_ia an end-of-month bound, use BRT (cobranca.inicio_mes), and exclude estornado/recusado.",
+    "Add friendly names for triagem, assistente-ia and the other non-catalogue services. Use 4 decimals or show cents for custo_por_uso. Fix the '1 chamadas' plural.",
+    "Keep app.include_router(api) after every @api route (T1 moved it to after admin_custos_ia)."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 18.9k lines and should be split into modules. The include_router ordering bug is a direct result of its size.",
+    "_ai_ctx_mw uses a ContextVar with a mutable dict, and get_user/office_ctx fill in user_id and office_id. This works: tests confirmed attribution.",
+    "The 80% dedup relies on the unique index on cobranca_avisos.key, which exists. The threshold ceil(lim*0.8) is correct (24/30)."
+  ],
+  "updated_files": ["/app/backend/server.py (moved app.include_router(api) after admin_custos_ia)", "/app/backend/tests/iter169_seed.py (apagar also cleans ai_custos and motor_leituras)", "/app/backend/tests/test_iter172_aviso80_custos_ia.py (new)", "/app/backend/tests/iter172_aviso_email_check.py (new)", "/app/backend/tests/iter172_ui_setup.py (new)"],
+  "success_rate": {"backend": "92% (11/12 new + 9/9 regression, after the route fix)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "TEST_ users and offices were created directly in the DB or via API, and all were deleted by id. One orphan ai_custos row from the iter171 regression run (deleted office of_158bedee0087) was removed by office_id. Visitor quiz ai_custos rows were kept because they are real usage records with no owner.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with EXPO_PUBLIC_BACKEND_URL exported: pytest tests/test_iter172_aviso80_custos_ia.py tests/test_iter171_uso_justo_ia.py (pytest.ini uses xdist; add -o addopts='' -s to see prints). E-mail content check: python tests/iter172_aviso_email_check.py. UI: python tests/iter172_ui_setup.py criar > /tmp/x.json, set localStorage inss_facil_token=JSON.stringify(tok) and private_ack_v6_<uid>='1', open /escritorio. Admin: log in as equipe@inssfacil.com; if choose-profile shows, tap 'Equipe de Suporte Administrativo'; open admin-group-mais > admin-tab-ajustes > admin-open-custos-ia. The e-mail provider often returns 429.",
+  "rca_of_issue": "/admin/custos-ia returned 404 because FastAPI's include_router copies the router's routes at call time. admin_custos_ia was decorated with @api.get after app.include_router(api), so it never reached the app. Fix: call include_router after the last @api route."
+}

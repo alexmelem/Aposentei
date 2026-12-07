@@ -164,6 +164,9 @@ INDEXES = {
     "subscriptions": [("office_id", True)],
     "teste_gratis": [("office_id", True)],
     "cobranca_avisos": [("key", True)],
+    "folha_competencias": [([("office_id", ASCENDING), ("empresa_id", ASCENDING), ("competencia", ASCENDING)], True)],
+    "folha_funcionarios": [([("office_id", ASCENDING), ("empresa_id", ASCENDING)], False)],
+    "ai_custos": [("mes", False), ("at", False)],
     "ilim_pf_usos": [([("user_id", ASCENDING), ("slug", ASCENDING), ("mes", ASCENDING)], True)],
     "office_ai_history": [([("office_id", ASCENDING), ("at", ASCENDING)], False)],
 }
@@ -171,6 +174,9 @@ INDEXES = {
 
 class SaldoInsuficiente(Exception):
     pass
+
+
+AO_USO_80 = None  # aviso ao chegar a 80% do limite do mês (o servidor liga o e-mail)
 
 
 class LimiteUso(Exception):
@@ -320,6 +326,9 @@ async def consumir(db, office_id: str, key: str, servico: str, reaproveita: bool
             await db.consumos.insert_one(dict(g))
         except DuplicateKeyError:
             return _out(await db.consumos.find_one({"office_id": office_id, "key": key}, {"_id": 0}), True)
+        if lim and st == "ilimitado" and usados + 1 >= -(-lim * 8 // 10) and AO_USO_80:  # 80% do mês: um aviso por mês (deduplicado no servidor)
+            import asyncio
+            asyncio.get_running_loop().create_task(AO_USO_80(office_id, usados + 1, lim))
         return _out(g)
     if n and TESTE_GRATIS.get(perfil) == servico and not await db.consumos.find_one({"office_id": office_id, "key": key}, {"_id": 1}):
         try:  # primeiro uso do serviço de teste do perfil: sem custo, uma única vez por espaço (índice único em office_id)

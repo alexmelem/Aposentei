@@ -55,6 +55,7 @@ def carregar(path: Path = CSV) -> dict:
     itens["contabil"] = contabil
     _v12(itens)
     _preco_pf(itens)
+    _folha(itens)
     return itens
 
 
@@ -75,6 +76,17 @@ def _preco_pf(itens: dict):
         sim = SIMILAR_PF.get(it["slug"])
         if it["modelo"] == "avulso" and sim and esc.get(sim):
             it["preco_centavos"] = esc[sim] * PRECO_CREDITO_CENT
+
+
+def _folha(itens: dict):
+    """Folha de pagamento completa (dez/2026): cadastro, lançamentos ou planilha, holerites, resumo, guias, férias, 13º e rescisão."""
+    for perfil in ("contabil", "empresa"):
+        lista = itens.get(perfil, [])
+        base = next((x for x in lista if x["slug"] == "conferencia-evento-folha"), None)
+        if base and not any(x["slug"] == "folha-pagamento" for x in lista):
+            lista.insert(0, {**base, "slug": "folha-pagamento", "nome": "Folha de pagamento — cadastro, cálculo e documentos",
+                             "descricao": "Cadastre empresas e funcionários ou importe a planilha, lance o mês e emita holerites, resumo, guias, férias, 13º e rescisão.",
+                             "saida_permitida": "holerites, resumo da folha, guias e valores a recolher, recibos de férias e 13º, termo de rescisão"})
 
 
 def _v12(itens: dict):
@@ -169,7 +181,7 @@ GRUPOS = {
                    ("Recurso e entrega", ["recurso-indeferimento", "peca-judicial-recurso", "acao-justica", "peticao-revisao", "requerimento-pagamento", "preparacao-pericia"]),
                    ("Imposto e contribuição", ["isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso", "planejamento-empresario", "mapa-auto-infracao"]),
                    ("Sem custo", ["diagnostico-caso", "acompanhamento-caso"])],
-    "contabil": [("Folha e contribuição", ["conferencia-evento-folha", "conferencia-retencao", "simulacao-desoneracao", "conferencia-compensacao"]),
+    "contabil": [("Folha e contribuição", ["folha-pagamento", "conferencia-evento-folha", "conferencia-retencao", "simulacao-desoneracao", "conferencia-compensacao"]),
                  ("Risco e passivo", ["auditoria-exposicao", "diagnostico-passivo", "mapa-envelhecimento"]),
                  ("Auto de infração", ["mapa-auto-infracao", "tese-defensiva-auto", "guia-defesa-administrativa"]),
                  ("Tempo especial", ["mapa-tecnico-tempo-especial"]),

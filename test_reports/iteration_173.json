@@ -1,0 +1,54 @@
+{
+  "summary": "Folha de pagamento (contador) tested end-to-end. Backend: 18/21 tests in tests/test_iter173_folha.py pass. Passing: catalog (folha-pagamento first for contabil/empresa, all profiles 200), empresas CRUD + escritorio 403 folha_so_contador_empresa, funcionarios POST/PUT/GET, competencia 2026-11 math matching spec exactly (bruto 3145,45 / INSS 266,05 / IRRF 0 / FGTS 251,64 / liquido 2699,40 / patronal 874,44 / DCTFWeb 1140,49 / due dates 05/12 and 18/12), INSS 3000 -> 248,60, IRRF 6000 -> 385,10 and 10000 -> 1569,55, invalid month 400, status flow (fechada freezes the result, 1 consumo row with key folha:{eid}:{comp}, closing again does not charge twice, PUT -> 409, reopening clears the result), import from CSV ; and , and XLSX (create/update by CPF, error rows, bad file 422), PDFs with ?token= (holerites/resumo/guias, bad type 404), ferias/decimo/rescisao values, PDF and deadlines, data_antes_admissao 400, demissao recorded, painel. 3 failures are new bugs (see below). Regression: /admin/custos-ia?mes=2026-13 -> 400 and test_iter172 12/12 pass. Frontend (390x844): service page -> /folha -> create company -> company screen -> month navigation -> new employee -> entries -> save (numbers match) -> PDFs open in a new tab -> status buttons conferida/fechada/guias_pagas/reabrir -> FuncDocs ferias/decimo/rescisao previews -> edit employee all work, but with 3 UI bugs: CRITICAL loss of focus on every keystroke in the FuncDocs fields, decimals can't be typed in the entry fields, and a red 'Serviço não encontrado no catálogo.' message on /espaco-servico/folha-pagamento. No deprecated Expo packages detected (no expo-av, expo-barcode-scanner or expo-background-fetch).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "PUT /api/folha/empresas/{eid}/competencias/{comp}", "issue": "A non-numeric entry value (e.g. {he50:'abc'} or '1,5' sent as a string) returns 500 (ValueError float('abc') in folha.calcular_funcionario). The value is saved BEFORE the calculation runs, so GET of that month and the PDFs then return 500 too, and the month stays broken until it is overwritten. Validate the lancamentos values with Pydantic (a dict of a model with floats >= 0 and periculosidade bool) before update_one.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/espaco/servico/folha-pagamento/pagina", "issue": "trava = {pode:false, codigo:'servico_desconhecido'} because espacos.SERVICOS (espacos.py:94-104) has no 'folha-pagamento' row for contabil/empresa, although catalogo.py inserts it. The UI shows the red error 'Serviço não encontrado no catálogo.' above 'Abrir a folha de pagamento'."},
+      {"endpoint": "POST .../competencias/{comp}/status", "issue": "Status changes follow no order: aberta -> guias_pagas (or -> conferida -> guias_pagas) is accepted. This skips 'fechada', so no use is charged and nothing is frozen. The PDFs (holerites/resumo/guias) and ferias/13º/rescisao also have no charge or lock, so the whole service can be used without paying. Confirm the business rule (e.g. require fechada before guias_pagas, and/or charge on first PDF)."},
+      {"endpoint": "GET /api/folha/.../ferias", "issue": "dias=5..10 with abono=true gives a negative gozo (e.g. gozo -5 and 'Férias (-5 dias)' -466,67). Validate dias >= 20 when abono=true, or limit the abono to dias/3."},
+      {"endpoint": "folha.rescisao", "issue": "Proportional vacation uses round(days/30): admission 10/03/2024, exit 15/12/2026 + 36 days notice (projected 20/01/2027) gives 11/12, but under the CLT it is 10/12 (10 months + 11 days, and a fraction under 15 days does not count). INSS is calculated on saldo + 13º together (they should be separate bases), the 13º IRRF should be taxed separately, and fgts_mes leaves out the FGTS on the severance 13º."},
+      {"endpoint": "PUT .../competencias/{comp}", "issue": "Negative values (he50:-10, faltas -2) are accepted without validation."},
+      {"endpoint": "PUT .../competencias/{comp} when status=conferida", "issue": "Returns 409 'competencia_fechada' for a month that is only 'conferida' (the message says it is closed). Consider a specific code or allow editing."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "FuncDocs (férias/13º/rescisão) TextInputs", "issue": "Each TextInput loses focus after every keystroke: typing '01/12/2026' with the keyboard leaves only '0'. Cause: `Campo` (and `Chip`) are components declared INSIDE FuncDocs, so every setP re-render creates a new component type and remounts the TextInput. Fix: move Campo/Chip outside the component (pass p/setP as props) or call them as functions {campo('inicio','...')}. Users cannot fill start date, days, year, exit date or FGTS balance. Reference: /app/frontend/src/components/folha/FuncDocs.tsx:25-30", "testID": "fdoc-inicio / fdoc-dias / fdoc-ano / fdoc-data / fdoc-saldo", "priority": "CRITICAL"},
+      {"component": "Lançamentos inputs", "issue": "Decimals can't be typed: onChangeText stores Number(x.replace(',', '.')), so the trailing ',' or '.' disappears right away. Typing '1,5' gives 15 (silently wrong amount for HE, outros proventos R$ 150,50, etc.). Keep the raw string in state and convert on save. Reference: /app/frontend/app/folha/[eid].tsx:134-135", "testID": "folha-lanc-{fid}-{campo}", "priority": "HIGH"},
+      {"component": "Espaço serviço folha-pagamento", "issue": "The red text 'Serviço não encontrado no catálogo.' appears on the service page (backend trava servico_desconhecido)", "testID": "espaco-folha-abrir", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/folha/[eid]", "issues": ["The 'Cancelar' button in the employee form (folha-func-form) has no testID", "Employee form fields have no input masks for CPF or date (dd/mm/aaaa) and no client-side validation; a bad date only shows the generic 'Não foi possível concluir agora.'", "The import error message when the planilha is rejected (409 competencia_fechada or 413) always says it couldn't read the file"]}
+    ],
+    "react_native_issues": [
+      {"component": "FuncDocs inner components", "issue": "Components declared inside the render (Campo, Chip) remount on every render, so TextInput focus is lost. Reference: /app/frontend/src/components/folha/FuncDocs.tsx:25"}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter173_folha.py", "/app/backend/tests/ui_setup_iter173.py", "/app/test_reports/pytest/iter173_folha.xml"],
+  "action_items": [
+    "CRITICAL: FuncDocs.tsx: move Campo/Chip out of the component (or render via function calls) so the TextInputs keep focus while typing",
+    "HIGH: Validate PUT lancamentos values with Pydantic (numbers >= 0) before saving. Today a string makes PUT, GET and the PDFs return 500 and leaves the month broken",
+    "HIGH: [eid].tsx lançamentos: keep the raw text in state (allow '1,5') and parse to a number only on save",
+    "Add folha-pagamento to espacos.SERVICOS for contabil/empresa so /espaco/servico/folha-pagamento/pagina doesn't return servico_desconhecido",
+    "Decide on the status order (block guias_pagas without fechada) and on charging, since PDFs/ferias/13º/rescisao are free and closing can be skipped",
+    "ferias: reject abono with dias < 20 (negative gozo)",
+    "rescisao: count vacation avos by months + >= 15-day fraction, use a separate INSS/IRRF base for the 13º, and include the 13º in FGTS"
+  ],
+  "critical_code_review_comments": [
+    "server.py folha_lancar: update_one runs before calcular_folha with unvalidated values (FolhaLancIn.lancamentos: dict)",
+    "folha_status allows any status change; consumir only runs when going to fechada from aberta/conferida",
+    "PDF auth via ?token= in the URL (Linking.openURL) leaves the JWT in browser history and proxy logs; consider a short-lived signed URL",
+    "Route file app/folha/index.tsx exports shared styles `s` and ST_FOLHA that [eid].tsx and FuncDocs import; better to move them to src/ (Expo Router treats app/ files as routes)",
+    "_folha_funcs(comp) uses fim=f'{comp}-31' as a string comparison: it works, but is fragile"
+  ],
+  "updated_files": ["/app/backend/tests/test_iter173_folha.py (new)", "/app/backend/tests/ui_setup_iter173.py (new)"],
+  "success_rate": {"backend": "86% (18/21; 3 failures are real bugs)", "frontend": "~80% (all flows navigable; FuncDocs typing broken, decimal entry broken, stray error on service page)"},
+  "seed_data_creation": "TEST_ contabil and escritorio offices/users seeded directly in the DB (with a 20-credit TEST_ grant), then deleted by id together with the folha_* docs (verified 0 leftovers). No real data touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run: cd /app/backend && EXPO_PUBLIC_BACKEND_URL=... pytest tests/test_iter173_folha.py. For the UI: python tests/ui_setup_iter173.py criar, then set perfil_inicial='contabil', phone, private_app_ack_at, terms_ack_version=TERMS_VERSION on that TEST_ user (otherwise you get redirected to /perfil-inicial and the 'Antes de começar' modal), then put JSON.stringify(token) in localStorage 'inss_facil_token'. To check the FuncDocs focus bug use page.keyboard.type (fill() hides it). PDFs open in a new tab (popup url about:blank -> pdf).",
+  "rca_of_issue": "FuncDocs focus: inner component identity changes on each render, so React unmounts and remounts the TextInput. Lançamentos decimals: Number('1,') -> 1 is written back to state, so the comma disappears. 500: float() on an unvalidated string in calcular_funcionario after it was already saved. Service page error: espacos.SERVICOS has no folha-pagamento row."
+}

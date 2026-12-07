@@ -32,5 +32,5 @@ def apagar(uid, office_ids):
         db[c].delete_many({"user_id": uid})
     for oid in office_ids:
         for c in ("offices", "office_members", "subscriptions", "teste_gratis", "consumos", "credit_grants", "billing_orders", "invoice_lines",
-                  "cobranca_avisos", "acesso_espaco_log", "assento_presenca", "audit_log"):
+                  "cobranca_avisos", "acesso_espaco_log", "assento_presenca", "audit_log", "ai_custos", "motor_leituras"):
             db[c].delete_many({"office_id": oid})

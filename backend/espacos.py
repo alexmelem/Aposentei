@@ -10,6 +10,8 @@ from pathlib import Path
 
 _MATRIZ = json.loads((Path(__file__).parent / "data" / "matriz_servico_perfil_v1.json").read_text(encoding="utf-8"))
 SERVICOS = _MATRIZ["01_carga"]
+for _x in [x for x in SERVICOS if x["slug"] == "conferencia-evento-folha"]:  # dez/2026: folha de pagamento completa, mesmas regras da conferência
+    SERVICOS.append({**_x, "slug": "folha-pagamento", "nome": "Folha de pagamento", "ordem": "0", "observacao": "dez/2026"})
 # dez/2026: serviços do trabalhador liberados no espaço contábil (a peça para a Justiça segue privativa de advogado) e serviços novos
 for _x in SERVICOS:
     if _x["perfil_catalogo"] == "contabil" and _x["slug"] in ("revisao-beneficio-trabalhador", "requerimento-beneficio-trabalhador", "recurso-indeferimento-trabalhador",
