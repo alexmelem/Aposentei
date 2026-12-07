@@ -1,0 +1,62 @@
+{
+  "summary": "Iter180: textos dos serviços (admin), títulos dos perfis profissionais, /conheca, catálogo sem faixas_planos, Gemini e imagens. Backend: o novo test_iter180_textos_servicos_gemini.py passou 15/15. O fluxo rascunho→aprovar (TX-01/02/03)→publica em /catalogo e /conheca→recusar (estado continua aprovado, rascunho_recusado=true)→restaurar funciona. Não-admin recebe 401/403. gemini-key devolve ativo e os modelos (flash/pro/imagem). gemini-ativo sem chave dá 404. A chave inválida dá 400. Uma imagem existente (origem=plataforma) abre como image/jpeg via ?token=, então nenhuma imagem nova foi gerada. /ai/ask responde em SSE. Reescrevi os 6 testes antigos do catálogo para a verdade atual, sem mudar o código do app; os 5 de catálogo e o novo dão 72/72 juntos. test_iter17*/18*: 176/178 passaram; as 2 falhas vêm do Resend bloqueando e-mails de teste @example.com (problema do ambiente, não do app). test_iter156 rodado sozinho antes do ajuste: 40/41 (a única falha era o preço antigo do catálogo, já corrigido no teste); depois a nova rodada ficou bloqueada pelo limite de 10 contas novas por IP por hora (muitas_tentativas). Frontend: 390px e 1280px OK — login admin → escolher perfil → Mais → Textos dos serviços, chips de perfil (13/20), busca, abrir, salvar rascunho, aprovar sem responsável mostra o erro TX-01, aprovar com responsável publica, voltar ao padrão restaura. Configurações: gemini-key-card ('Não conectado') e imagem-ia-card com a imagem na grade (1408px carregada). /previa/folha-pagamento?perfil=contabil mostra servico-beneficios. Achado de código importante: BillingCard e profile.tsx ainda leem os planos antigos de /office/billing (catalogo.planos = Escritório/Pro/Multi, R$ 399/949/1.549) e os pacotes, mas os pedidos desses planos e pacotes voltam 400 plano_fora_de_venda/pacote_fora_de_venda. Em profile.tsx, office.plano.nome.replace() deve dar erro para quem assina um plano ilim_* (não reproduzido na tela). Pacotes proibidos não encontrados (expo-av/expo-barcode-scanner/expo-background-fetch).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/office/billing", "issue": "catalogo.planos ainda devolve cobranca.PLANOS antigos (Plano Escritório/Pro/Multi R$ 399/949/1.549), taxas.assento R$ 89 e pacotes 50/150/400, mas POST /office/billing/orders recusa esses planos (400 plano_fora_de_venda) e os pacotes (pacote_fora_de_venda). Os planos à venda (Recorrente) vêm só em catalogo.ilimitados. Além disso, catalogo.prateleira usa 'escritorio' para escritórios contábeis (server.py ~17841)."},
+      {"endpoint": "GET /api/office/motores/resultado/{rid}/pdf", "issue": "O PDF usa a descrição do primeiro perfil que tem o serviço (escritório > contábil > empresa), então o escritório contábil recebe o texto do escritório de advocacia (server.py:18482). Deveria usar o perfil do escritório."},
+      {"endpoint": "POST /api/auth/pin/criar-conta", "issue": "O limite de 10 contas por IP por hora faz as suítes de regressão (iter156 e outras que criam contas) darem ERROR em sequência. Não é bug do app, mas atrapalha a revisão completa antes de publicar."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/(tabs)/profile.tsx:50,79", "issue": "setOffice({plano: {code, ...b.catalogo.planos[code]}}): para assinatura ilim_* (Recorrente), catalogo.planos[code] é undefined, então office.plano.nome é undefined e office.plano.nome.replace(...) deve dar TypeError na aba Perfil do dono do escritório. Achado na leitura do código, não reproduzido na tela.", "testID": "profile", "priority": "HIGH"},
+      {"component": "src/components/office/BillingCard.tsx:60-66", "issue": "Os chips de plano e de pacote mostram planos e pacotes antigos que o backend recusa (plano_fora_de_venda/pacote_fora_de_venda). Deveria listar catalogo.ilimitados.", "testID": "billing-plan-*", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/admin/settings (1280px)", "issues": ["Os cards ocupam a largura toda (~1248px), sem maxWidth, ao contrário de /admin/textos-servicos (maxWidth 1000)."]},
+      {"screen": "/admin/textos-servicos (390px)", "issues": ["'Salvar rascunho' e 'Aprovar e publicar' quebram em 2 linhas dentro do botão de 48px (aceitável, mas apertado)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter180_textos_servicos_gemini.py",
+    "/app/backend/tests/test_etapa6_catalogo.py",
+    "/app/backend/tests/test_iter164_v12_catalogo_planos_assentos_prazos.py",
+    "/app/backend/tests/test_iter168_previa_landing.py",
+    "/app/backend/tests/test_iter119_planos_exibicao.py",
+    "/app/backend/tests/test_iter166_textos_usuario_planos.py",
+    "/app/backend/tests/test_iter156_motores_servicos.py",
+    "/app/test_reports/pytest/iter180_catalogo.xml",
+    "/app/test_reports/pytest/iter180_17x_18x.xml"
+  ],
+  "action_items": [
+    "HIGH: profile.tsx: buscar o plano em catalogo.ilimitados (ou proteger com office.plano?.nome) para assinaturas ilim_*; hoje office.plano.nome.replace deve quebrar.",
+    "BillingCard.tsx: listar os planos Recorrente (catalogo.ilimitados) no lugar de catalogo.planos/pacotes antigos, ou remover a escolha antiga; /office/billing pode parar de devolver PLANOS/pacotes antigos.",
+    "PDF do motor: usar a descrição do perfil do escritório (ctx.office.kind), não a primeira encontrada.",
+    "Revisão antes de publicar: para rodar a regressão completa, permitir um limite maior de criar-conta por IP no preview (ou o teste reaproveitar contas). test_iter156 precisa ser rodado de novo depois de 1h sem criar contas.",
+    "test_iter176_folha_review::test_enviar_e_links e test_iter170::test_troca_maior_pedido_pago_e_recibo falham porque o Resend bloqueia @example.com (recibo_em volta a None). Usar delivered@resend.dev nesses testes."
+  ],
+  "critical_code_review_comments": [
+    "server.py tem 20.252 linhas: muito acima do limite de 700, precisa ser dividido em módulos (textos_servicos, ai/gemini, billing).",
+    "_textos_aplicar altera _cob.CATALOGO global em memória: com mais de um worker do uvicorn, a aprovação só vale no processo que recebeu o POST até o próximo restart/aplicar. Confirmar que o backend usa 1 worker ou recarregar por requisição.",
+    "Restaurar grava estado 'padrao' e um log, mas deixa o documento em db.textos_servicos (inofensivo).",
+    "Arquivos de teste obsoletos (rotas do marketplace encerrado → 410; não apagados; o número é de chamadas às rotas encerradas): test_iteration68_med_chat(36), test_iteration75_legal_chat_lawyer_support(29), test_iteration48_laudo_cancel_refund_fee_reminder(28), test_iteration77_no_inss_legal_notify(27), test_iteration45_doctor_agenda_expiry_nf(27), test_iteration44_docreq_laudo_doctors_selfie(26), test_iteration92_sessions_procuracao_protocolo(23), test_iteration91_pro_signup_consent_fees(23), test_iteration80_legal_docs_folder_petition(21), test_iteration70_med_crm_audio_deadline_finance(20), test_iteration50_lawyer_fees_payouts(19), test_iteration78_legal_proposal_sla(18), test_iteration76_legal_assign_meetings(14), test_iteration57_smoke_review(14), test_iteration2_help_admin(14), test_iteration100_consent_selfie_bubbles(14), test_iteration73_prepublish_regression(13), test_iteration94_lawyer_docs_autentique(12), test_iteration86_lawyer_summary_docreq(12), test_iteration69_med_chat_fixes(12), test_iteration90_async_conference_mural_site(11), test_iteration72_purpose_firebase_laudo_fixes(11), test_iteration71_laudo_ai_optional(11), test_iteration3_govcred_legal_webhooks(11), test_iteration82_laudo250_petition_docx(10), test_iteration95_drive_sync_share(9), test_iteration85_doc_requests(9), test_iteration43_sign_gate_duvidas_plan_reminders(9), test_iteration12_delete_calendar_guided_docs(9), test_iteration47_laudo_gcal_demo_email_nfretry(8), test_iteration74_suporte_adm_no_video_presets(7), test_iteration46_overlap_nfparse_demo_invoices(7), test_iteration9_path_choice_video(6), test_iteration93_reminders_whatsapp_concessao(6), test_iteration8_meeting_eligibility(6), test_doctor_laudo_signature, test_laudo_real_signature_iter62, test_iteration49_laudo_refund_lock e ui_setup_iter70..95. Parcialmente obsoletos (1 a 4 chamadas): test_iteration6, 7, 19, 31, 37, 39, 56, 64, 67, 83, 84, receipt_due_rsvp_check.py. Total: 78 arquivos chamam as rotas encerradas."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_etapa6_catalogo.py",
+    "/app/backend/tests/test_iter164_v12_catalogo_planos_assentos_prazos.py",
+    "/app/backend/tests/test_iter168_previa_landing.py",
+    "/app/backend/tests/test_iter119_planos_exibicao.py",
+    "/app/backend/tests/test_iter166_textos_usuario_planos.py",
+    "/app/backend/tests/test_iter156_motores_servicos.py",
+    "/app/backend/tests/test_iter180_textos_servicos_gemini.py (novo)"
+  ],
+  "success_rate": {"backend": "Novos e catálogo reescrito: 72/72 (100%). iter17x/18x: 176/178 (98,9%; 2 falhas do ambiente de e-mail). iter156: não rodado de novo depois do ajuste (limite de contas por IP).", "frontend": "100% dos fluxos pedidos (textos, Configurações/Gemini/imagem, prévia da folha)"},
+  "seed_data_creation": "Nenhuma imagem nova (já existia img_2dc23f3b24c1). Itens aprovados nos testes e todos restaurados ao padrão: escritorio/guia-contribuicao-atraso e consumidor/restituicao-teto. Ficaram entradas de histórico em textos_servicos_log com curador TEST_Responsavel/TEST_UI Responsavel, visíveis no histórico da tela. Os testes antigos criaram contas TEST_ e as limparam no teardown.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin: equipe@inssfacil.com/EquipeINSS2026 → tela 'Como você quer entrar?' → 'Equipe de Suporte Administrativo' → chip 'Mais' → admin-open-textos-servicos. pytest.ini força -n 2; para rodar em série use -n0. criar-conta tem limite de 10 por IP por hora: rode test_iter156 sozinho e primeiro. Textos de verdade: catalogo.NOMES_CLAROS/NOMES_PRO e data/textos_servicos.json; preço PF = créditos do similar no escritório × 700 centavos.",
+  "rca_of_issue": "Falhas dos testes antigos do catálogo: mudanças de produto (v12 → NOMES_CLAROS/textos_servicos.json, preço PF = créditos×R$ 7, planos Recorrente, nova estrutura da /conheca com painéis e temas, contábil 22/21). Não são bugs do app; os testes foram reescritos. As falhas de iter170/iter176: o Resend recusa destinatário @example.com (logs: 422 undeliverable_recipient)."
+}

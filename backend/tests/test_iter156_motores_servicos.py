@@ -188,7 +188,7 @@ def test_validacao_mo01(slug, dados):
 def test_catalogo_consumidor():
     it = {i["slug"]: i for i in requests.get(f"{BASE}/catalogo", params={"perfil": "consumidor"}, timeout=30).json()["itens"]}
     pr = [it[s].get("preco_centavos") for s in ("isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso")]
-    assert pr == [46800, 46800, 15600], pr  # v12
+    assert pr == [6300, 4200, 2100], pr  # dez/2026: créditos do similar no escritório (9, 6, 3) x R$ 7
 
 
 def test_catalogo_contabil_e_escritorio():

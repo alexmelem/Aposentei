@@ -1023,6 +1023,33 @@ async def _stream_claude(session_id: str, text: str):
         system_message=SYSTEM_PROMPT + NO_INSS_RULE,
     ).with_model("anthropic", "claude-sonnet-5-5")
     buf = ""  # junta os pedaços para não quebrar "Meu INSS" entre dois pedaços; segura as 3 últimas palavras
+    own = await _gemini_own_key()
+    if own:  # Gemini próprio da equipe no chat; se falhar antes de responder, a IA da plataforma assume
+        try:
+            g = LlmChat(api_key=own, session_id=session_id, system_message=SYSTEM_PROMPT + NO_INSS_RULE).with_model("gemini", GEMINI_OWN_MODEL)
+            got = False
+            async for ev in g.stream_message(UserMessage(text=text)):
+                if isinstance(ev, TextDelta):
+                    got = True
+                    buf += ev.content
+                    cuts = [m.start() for m in re.finditer(r"\s+", buf)]
+                    if len(cuts) >= 3:
+                        out, buf = buf[:cuts[-3]], buf[cuts[-3]:]
+                        yield f"data: {_no_inss(out, False).replace(chr(10), chr(92) + 'n')}\n\n"
+                elif isinstance(ev, StreamDone):
+                    break
+            if got:
+                if buf:
+                    yield f"data: {_no_inss(buf, False).replace(chr(10), chr(92) + 'n')}\n\n"
+                yield "data: [DONE]\n\n"
+                return
+        except Exception as e:
+            if buf:  # já respondeu em parte: encerra sem misturar duas IAs
+                yield f"data: {_no_inss(buf, False).replace(chr(10), chr(92) + 'n')}\n\n"
+                yield "data: [DONE]\n\n"
+                return
+            await _gemini_own_failed(e)
+        buf = ""
     try:
         async for ev in chat.stream_message(UserMessage(text=text)):
             if isinstance(ev, TextDelta):
@@ -1041,14 +1068,16 @@ async def _stream_claude(session_id: str, text: str):
     yield "data: [DONE]\n\n"
 
 
-GEMINI_OWN_MODEL = "gemini-3-flash-preview"  # só com a assinatura própria da equipe (chave do Google AI Studio)
+GEMINI_OWN_MODEL = "gemini-3-flash-preview"  # só com a assinatura própria da equipe (chave do Google AI Studio): leitura, chat e textos curtos
+GEMINI_PRO_MODEL = "gemini-3.1-pro-preview"  # peças, relatórios e análises longas
+GEMINI_IMG_MODEL = "gemini-3.1-flash-image-preview"  # criação de imagens (Nano Banana)
 PLATFORM_MODEL = ("anthropic", "claude-sonnet-5-5")  # IA da plataforma (padrão)
 
 
 async def _gemini_own_key() -> Optional[str]:
     """Chave Gemini própria da equipe (opcional), guardada criptografada. Sem ela, o app usa só a IA da plataforma."""
     g = await db.app_settings.find_one({"key": "gemini_own"}, {"_id": 0})
-    if not g or not g.get("ct"):
+    if not g or not g.get("ct") or g.get("ativo") is False:  # a equipe pode desligar o Gemini sem apagar a chave
         return None
     try:
         return _AESGCM(_PROT_KEY).decrypt(g["nonce"], g["ct"], b"gemini_own").decode()
@@ -3272,8 +3301,8 @@ async def _llm_send(system: str, text: str, doc: bool = False, fast: bool = Fals
     if prefer:
         order = [prefer] + order
     own = await _gemini_own_key()
-    if own:  # assinatura Gemini própria da equipe: vai primeiro; se falhar, a IA da plataforma assume
-        order = [("gemini", GEMINI_OWN_MODEL)] + order
+    if own:  # assinatura Gemini própria da equipe: vai primeiro (Flash no simples, Pro em peças e textos longos); se falhar, a IA da plataforma assume
+        order = [("gemini", GEMINI_OWN_MODEL if fast or not (doc or len(text) > 6000) else GEMINI_PRO_MODEL)] + order
     last = None
     for prov, model in order:
         try:
@@ -3299,7 +3328,7 @@ class GeminiKeyIn(BaseModel):
 @api.get("/admin/ai/gemini-key")
 async def admin_gemini_get(admin=Depends(require_admin)):
     g = await db.app_settings.find_one({"key": "gemini_own"}, {"_id": 0, "ct": 0, "nonce": 0}) or {}
-    return {"configured": bool(await _gemini_own_key()), "hint": g.get("hint"), "saved_at": g.get("saved_at"), "last_error": g.get("last_error"), "last_error_at": g.get("last_error_at"),
+    return {"configured": bool(g.get("ct")), "ativo": g.get("ativo") is not False, "modelos": {"simples": GEMINI_OWN_MODEL, "dificil": GEMINI_PRO_MODEL, "imagem": GEMINI_IMG_MODEL}, "hint": g.get("hint"), "saved_at": g.get("saved_at"), "last_error": g.get("last_error"), "last_error_at": g.get("last_error_at"),
             "model": GEMINI_OWN_MODEL, "platform_model": "Claude Sonnet 5.5"}
 
 
@@ -3318,6 +3347,67 @@ async def admin_gemini_put(body: GeminiKeyIn, admin=Depends(require_admin)):
     await db.app_settings.update_one({"key": "gemini_own"}, {"$set": {"key": "gemini_own", "nonce": nonce, "ct": _AESGCM(_PROT_KEY).encrypt(nonce, key.encode(), b"gemini_own"),
                                       "hint": f"…{key[-4:]}", "saved_at": now_utc(), "saved_by": admin.get("email"), "last_error": None}}, upsert=True)
     return {"ok": True}
+
+
+class GeminiAtivoIn(BaseModel):
+    ativo: bool
+
+
+@api.put("/admin/ai/gemini-ativo")
+async def admin_gemini_ativo(body: GeminiAtivoIn, admin=Depends(require_admin)):
+    """Liga ou desliga o Gemini próprio sem apagar a chave. Desligado, o app usa só a IA da plataforma."""
+    r = await db.app_settings.update_one({"key": "gemini_own", "ct": {"$exists": True}}, {"$set": {"ativo": body.ativo, "ativo_por": admin.get("email"), "ativo_em": now_utc()}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="gemini_nao_conectado")
+    return {"ok": True, "ativo": body.ativo}
+
+
+class ImagemIAIn(BaseModel):
+    prompt: str = Field(min_length=5, max_length=2000)
+
+
+async def _gerar_imagem(prompt: str) -> tuple:
+    """Nano Banana: chave Gemini própria primeiro; se falhar, a chave universal da plataforma."""
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    own = await _gemini_own_key()
+    last = None
+    for key, origem in ([(own, "gemini_proprio")] if own else []) + [(EMERGENT_LLM_KEY, "plataforma")]:
+        try:
+            chat = LlmChat(api_key=key, session_id=f"img_{uuid.uuid4().hex[:8]}", system_message="Você cria imagens de divulgação, sem texto escrito dentro da imagem, salvo se pedido.")
+            chat.with_model("gemini", GEMINI_IMG_MODEL).with_params(modalities=["image", "text"])
+            _, imgs = await chat.send_message_multimodal_response(UserMessage(text=prompt))
+            if imgs:
+                return base64.b64decode(imgs[0]["data"]), imgs[0].get("mime_type") or "image/png", origem
+            raise RuntimeError("sem imagem")
+        except Exception as e:
+            last = e
+            if origem == "gemini_proprio":
+                await _gemini_own_failed(e)
+    raise HTTPException(status_code=502, detail=f"imagem_falhou: {str(last)[:120]}")
+
+
+@api.post("/admin/ai/imagens")
+async def admin_imagem_criar(body: ImagemIAIn, admin=Depends(require_admin)):
+    data, mime, origem = await _gerar_imagem(body.prompt.strip())
+    iid = f"img_{uuid.uuid4().hex[:12]}"
+    res = await run_in_threadpool(_put_object_sync, f"{APP_NAME}/imagens-ia/{iid}.{'jpg' if 'jpeg' in mime else 'png'}", data, mime)
+    doc = {"imagem_id": iid, "prompt": body.prompt.strip(), "storage_path": res["path"], "mime": mime, "origem": origem, "modelo": GEMINI_IMG_MODEL, "por": admin.get("email"), "em": now_utc()}
+    await db.imagens_ia.insert_one(dict(doc))
+    return _iso_all(doc)
+
+
+@api.get("/admin/ai/imagens")
+async def admin_imagens(admin=Depends(require_admin)):
+    return [_iso_all(x) async for x in db.imagens_ia.find({}, {"_id": 0}).sort("em", DESCENDING).limit(30)]
+
+
+@api.get("/admin/ai/imagens/{iid}")
+async def admin_imagem_arquivo(iid: str, admin=Depends(require_admin)):
+    x = await db.imagens_ia.find_one({"imagem_id": iid}, {"_id": 0})
+    if not x:
+        raise HTTPException(status_code=404, detail="not_found")
+    content, ctype = await run_in_threadpool(_get_object_sync, x["storage_path"])
+    return Response(content=content, media_type=ctype)
 
 
 @api.delete("/admin/ai/gemini-key")
@@ -16782,6 +16872,85 @@ async def admin_proposta_decidir(tipo: str, codigo: str, body: PropostaIn, admin
     return await admin_propostas(tipo=tipo, codigo=codigo, admin=admin)
 
 
+# ---------------------------------------------------------------- textos comerciais dos serviços: o responsável edita e aprova sem programação
+TEXTO_CAMPOS = ("nome", "descricao", "vantagem_plano", "resultado_cliente", "resultado_profissional")
+TEXTO_PADRAO = {(p, it["slug"]): {k: it.get(k) or "" for k in TEXTO_CAMPOS} for p, lst in _cob.CATALOGO.items() for it in lst}
+TEXTO_INTERNO = ("gfip", "caepi", "art. ", "artigo", "lei 8.", "ec 103", "hipótese", "competência", "sem contar", "motor", "sem somar", "código")
+
+
+def _texto_alertas(c: dict) -> list:
+    """Termos que revelam como o serviço funciona por dentro: o responsável vê o aviso antes de aprovar."""
+    t = " ".join(c.values()).lower()
+    return [x.strip() for x in TEXTO_INTERNO if x in t]
+
+
+async def _textos_aplicar():
+    """Vale o texto aprovado pelo responsável; sem aprovação, vale o texto padrão do pacote."""
+    aprov = {(x["perfil"], x["slug"]): x.get("aprovado") async for x in db.textos_servicos.find({}, {"_id": 0})}
+    for p, lst in _cob.CATALOGO.items():
+        for it in lst:
+            it.update(aprov.get((p, it["slug"])) or TEXTO_PADRAO.get((p, it["slug"]), {}))
+
+
+@api.get("/admin/textos-servicos")
+async def admin_textos(perfil: str = "consumidor", admin=Depends(require_admin)):
+    if perfil not in _cob.CATALOGO:
+        raise HTTPException(status_code=404, detail="perfil_inexistente")
+    dec = {x["slug"]: x async for x in db.textos_servicos.find({"perfil": perfil}, {"_id": 0})}
+    hist = {}
+    async for h in db.textos_servicos_log.find({"perfil": perfil}, {"_id": 0}).sort("em", DESCENDING).limit(1000):
+        if len(hist.setdefault(h["slug"], [])) < 5:
+            hist[h["slug"]].append(_iso_all(h))
+    out = []
+    for it in _cob.CATALOGO[perfil]:
+        d = dec.get(it["slug"]) or {}
+        atual = {k: it.get(k) or "" for k in TEXTO_CAMPOS}
+        prop = d.get("rascunho") or atual
+        out.append({"slug": it["slug"], "atual": atual, "proposta": prop, "rascunho_pendente": bool(d.get("rascunho")), "alertas": _texto_alertas(prop),
+                    "estado": "rascunho" if d.get("rascunho") else "aprovado" if d.get("aprovado") else d.get("estado") or "padrao", "rascunho_recusado": d.get("estado") == "recusado", "autorizacao": d.get("autorizacao"),
+                    "historico": hist.get(it["slug"], []), "rotulos": {"plano": it.get("rotulo_plano"), "cliente": it.get("rotulo_cliente"), "profissional": it.get("rotulo_profissional")}})
+    return {"perfil": perfil, "itens": out, "perfis": list(_cob.CATALOGO)}
+
+
+class TextoServicoIn(BaseModel):
+    acao: str = Field(pattern=r"^(aprovar|recusar|rascunho|restaurar)$")
+    campos: dict = {}
+    autorizacao: AutorizacaoIn = AutorizacaoIn()
+
+
+@api.post("/admin/textos-servicos/{perfil}/{slug}")
+async def admin_texto_decidir(perfil: str, slug: str, body: TextoServicoIn, admin=Depends(require_admin)):
+    """Salvar rascunho, aprovar (publica no app e na página web), recusar o rascunho ou voltar ao texto padrão; tudo com responsável e histórico."""
+    if (perfil, slug) not in TEXTO_PADRAO:
+        raise HTTPException(status_code=404, detail="not_found")
+    campos = {k: re.sub(r"\s+", " ", str(body.campos.get(k) or "")).strip()[:400] for k in TEXTO_CAMPOS}
+    aut = {k: v.strip() for k, v in body.autorizacao.dict().items()}
+    if body.acao != "rascunho" and (len(aut["curador"]) < 3 or len(aut["parecer"]) < 10):
+        raise HTTPException(status_code=422, detail={"codigo": "TX-01", "texto": "Para aprovar, recusar ou restaurar, informe o responsável e o parecer (mínimo de 10 letras)."})
+    if body.acao == "aprovar":  # rascunho pode ficar pela metade; o texto completo é exigido só na aprovação
+        if " — " not in campos["nome"] or len(campos["nome"]) < 10:
+            raise HTTPException(status_code=422, detail={"codigo": "TX-02", "texto": "O título precisa ter a função e o ganho separados por travessão ( — )."})
+        if len(campos["descricao"]) < 20:
+            raise HTTPException(status_code=422, detail={"codigo": "TX-03", "texto": "A descrição precisa ter pelo menos 20 letras."})
+    por = admin.get("name") or admin["user_id"]
+    chave = {"perfil": perfil, "slug": slug}
+    if body.acao == "rascunho":
+        await db.textos_servicos.update_one(chave, {"$set": {**chave, "rascunho": campos, "rascunho_por": por, "rascunho_em": now_utc()}}, upsert=True)
+    elif body.acao == "aprovar":
+        await db.textos_servicos.update_one(chave, {"$set": {**chave, "aprovado": campos, "estado": "aprovado", "autorizacao": {**aut, "por_usuario": por, "em": now_utc()}},
+                                                     "$unset": {"rascunho": 1, "rascunho_por": 1, "rascunho_em": 1}}, upsert=True)
+    elif body.acao == "recusar":  # descarta o rascunho; o texto publicado continua
+        await db.textos_servicos.update_one(chave, {"$set": {**chave, "estado": "recusado", "recusa": {**aut, "por_usuario": por, "em": now_utc()}},
+                                                     "$unset": {"rascunho": 1, "rascunho_por": 1, "rascunho_em": 1}}, upsert=True)
+    else:
+        await db.textos_servicos.update_one(chave, {"$set": {**chave, "estado": "padrao", "autorizacao": {**aut, "por_usuario": por, "em": now_utc()}},
+                                                     "$unset": {"aprovado": 1, "rascunho": 1, "rascunho_por": 1, "rascunho_em": 1}}, upsert=True)
+    await db.textos_servicos_log.insert_one({**chave, "acao": body.acao, "campos": campos, "autorizacao": aut, "por": por, "em": now_utc()})
+    await _textos_aplicar()
+    r = await admin_textos(perfil=perfil, admin=admin)
+    return {**r, "itens": [x for x in r["itens"] if x["slug"] == slug]}
+
+
 async def _base_carregar_salva():
     """A última planilha enviada pela tela Saúde da base vale sobre a do pacote."""
     global _BASE
@@ -17579,7 +17748,7 @@ async def catalogo_get(perfil: str = "consumidor", para: Optional[str] = None):
     if perfil == "consumidor":  # serviço que ainda não entrega resultado não é oferecido
         return {"perfil": perfil, "para": para, "itens": [i for i in _cat.vitrine_para(c, para) if i["slug"] not in SERVICO_SEM_ENTREGA]}
     if perfil in ("escritorio", "empresa"):
-        return {"perfil": perfil, "itens": _cat.prateleira(c, perfil), "credito_avulso": _cob.CREDITO_AVULSO, "teste_gratis": _cob.TESTE_GRATIS.get(perfil), "planos": _planos_resumo(perfil), **({"faixas_planos": _cat.faixas_planos(_cob.PLANOS), "grupos": _cat.grupos(c, perfil)} if perfil == "escritorio" else {})}
+        return {"perfil": perfil, "itens": _cat.prateleira(c, perfil), "credito_avulso": _cob.CREDITO_AVULSO, "teste_gratis": _cob.TESTE_GRATIS.get(perfil), "planos": _planos_resumo(perfil), **({"grupos": _cat.grupos(c, perfil)} if perfil == "escritorio" else {})}
     if perfil == "contabil":  # 11 de 17: os 6 bloqueados não aparecem e a rota de consumo recusa (403)
         return {"perfil": perfil, "itens": _cat.prateleira(c, "contabil"), "credito_avulso": _cob.CREDITO_AVULSO, "teste_gratis": _cob.TESTE_GRATIS["contabil"], "planos": _planos_resumo("contabil"), "grupos": _cat.grupos(c, "contabil"), "provisorio": any(x["provisorio"] for x in c["contabil"])}
     raise HTTPException(status_code=404, detail="perfil_inexistente")
@@ -17671,7 +17840,7 @@ async def office_billing(ctx=Depends(office_ctx)):
             "assinatura": _iso_all(sub), "consumos": [_iso_all(c) for c in cons], "pedidos": [_iso_all(o) for o in orders], "fatura": fat,
             "catalogo": {"planos": _cob.PLANOS, "taxas": {k: {"nome": v[0], "valor": v[1]} for k, v in _cob.TAXAS.items()}, "credito_avulso": _cob.CREDITO_AVULSO,
                          "pacotes": _cob.PACOTES, "prateleira": _cat.prateleira(_cob.CATALOGO, "empresa" if ctx["office"]["kind"] == "empresa" else "escritorio"),
-                         "faixas_planos": _cat.faixas_planos(_cob.PLANOS), "ilimitados": _cob.ilimitados_para(ctx["office"]["kind"]),
+                         "ilimitados": _cob.ilimitados_para(ctx["office"]["kind"]),
                          "marca_propria": _cob.TAXAS["marca_propria"][1], "tolerancia_dias_uteis": _cob.TOLERANCIA_DIAS_UTEIS,
                          "folha": _cob.TAXAS["folha"][1] if ctx["office"]["kind"] in _cob.FOLHA_KINDS else None,
                          "peca": _cob.TAXAS["peca"][1] if ctx["office"]["kind"] in _cob.PECA_KINDS else None}}
@@ -18307,10 +18476,10 @@ async def motor_ler_escritorio(slug: str, req: Request, ctx=Depends(office_ctx))
     return await _motor_ler(slug, await _arquivos_do_form(req), {"office_id": ctx["office_id"]})
 
 
-def _motor_res_pdf(d: dict, marca: Optional[dict] = None, preparado: str = "") -> Response:
+def _motor_res_pdf(d: dict, marca: Optional[dict] = None, preparado: str = "", kind: str = "escritorio") -> Response:
     r = d["resultado"]
     plano = d["slug"] == "planejamento-empresario"
-    desc = next((i.get("descricao") for p in ("escritorio", "contabil", "empresa", "consumidor") for i in _cob.CATALOGO.get(p, []) if i["slug"] == d["slug"] and i.get("descricao")), None)
+    desc = next((i.get("descricao") for p in dict.fromkeys((kind, "escritorio", "contabil", "empresa", "consumidor")) for i in _cob.CATALOGO.get(p, []) if i["slug"] == d["slug"] and i.get("descricao")), None)
     paras = ([desc] if desc else []) + ([f"Proposta preparada por {preparado} para {d['dados'].get('cliente') or 'o empresário'}."] if plano and preparado else []) + [f"{x['rotulo']}: {x['valor']}" for x in r["resumo"]] + ["Achados:"] + [f"• {a['texto']}" for a in r["achados"]]
     if r.get("tabela") and r["tabela"].get("linhas"):
         paras += ["Detalhe (" + " | ".join(r["tabela"]["colunas"]) + "):"] + [" | ".join(str(c) for c in ln) for ln in r["tabela"]["linhas"][:300]]
@@ -18472,7 +18641,7 @@ async def proposta_publica(eid: str, req: Request, k: str = ""):
         raise HTTPException(status_code=404, detail="nao_encontrado")
     await db.propostas_envios.update_one({"envio_id": eid}, {"$push": {"aberturas": {"em": now_utc(), "ip": _ac_ip(req)}}})
     logo, cor, ativa = await _marca(off)
-    return _motor_res_pdf(d, {"nome": off.get("name") or "", "logo": logo, "cor": cor} if ativa else None, off.get("name") or "")
+    return _motor_res_pdf(d, {"nome": off.get("name") or "", "logo": logo, "cor": cor} if ativa else None, off.get("name") or "", off.get("kind") or "escritorio")
 
 
 def _aceite_page(msg: str, form: str = "") -> "Response":
@@ -18518,7 +18687,7 @@ async def proposta_aceite(eid: str, req: Request, k: str = "", nome: str = Form(
     if not off:
         raise HTTPException(status_code=404, detail="nao_encontrado")
     logo, cor, ativa = await _marca(off)
-    pdf = _motor_res_pdf(d, {"nome": off.get("name") or "", "logo": logo, "cor": cor} if ativa else None, off.get("name") or "").body
+    pdf = _motor_res_pdf(d, {"nome": off.get("name") or "", "logo": logo, "cor": cor} if ativa else None, off.get("name") or "", off.get("kind") or "escritorio").body
     aceite = {"em": now_utc(), "nome": nome, "ip": _ac_ip(req), "navegador": (req.headers.get("user-agent") or "")[:200], "pdf_sha256": _hashlib.sha256(pdf).hexdigest()}
     r = await db.propostas_envios.update_one({"envio_id": eid, "aceite": None}, {"$set": {"aceite": aceite, "status": "aceita"}})
     if not r.modified_count:  # aceite simultâneo: vale o primeiro gravado
@@ -18608,7 +18777,7 @@ async def motor_res_pdf_escritorio(rid: str, ctx=Depends(office_ctx)):
         raise HTTPException(status_code=404, detail="not_found")
     off = ctx["office"]
     logo, cor, ativa = await _marca(off)  # logo e cor só com a marca própria ativa; o nome do escritório sai sempre
-    return _motor_res_pdf(d, {"nome": off.get("name") or "", "logo": logo, "cor": cor} if ativa else None, off.get("name") or "")
+    return _motor_res_pdf(d, {"nome": off.get("name") or "", "logo": logo, "cor": cor} if ativa else None, off.get("name") or "", off.get("kind") or "escritorio")
 
 
 
@@ -20048,6 +20217,8 @@ async def startup():
     with suppress(Exception):
         await db.prazos.create_index([("user_id", 1), ("tipo", 1)], unique=True)
     asyncio.create_task(_norm_seed())
+    with suppress(Exception):
+        await _textos_aplicar()
     asyncio.create_task(_marketplace_shutdown_once())
     asyncio.create_task(_texts_cleanup_once())
     app.state.weekly_task = asyncio.create_task(_weekly_loop())

@@ -47,7 +47,8 @@ export default function Profile() {
       if (!id) return setOffice(null);
       const b = await api<any>("/office/billing", { headers: { "X-Office-Id": id } }).catch(() => null);
       const code = b?.assinatura?.plano;
-      setOffice({ id, plano: code ? { code, ...b.catalogo.planos[code] } : null, renova: b?.assinatura?.pago_ate });
+      const p = code ? (b.catalogo.ilimitados || []).find((x: any) => x.plano === code) || b.catalogo.planos?.[code] : null;
+      setOffice({ id, plano: code ? { code, ...(p || {}), nome: p?.nome || "Plano ativo" } : null, renova: b?.assinatura?.pago_ate });
     }).catch(() => setOffice(null));
   }, []));
 
@@ -79,7 +80,7 @@ export default function Profile() {
             <View style={styles.pill}><Text style={styles.pillT}>{office.plano ? office.plano.nome.replace("Plano ", "") : "Sem plano"}</Text></View>
             {office.renova ? <Text style={styles.muted}>Renovação em {new Date(office.renova).toLocaleDateString("pt-BR", { day: "numeric", month: "long" })}</Text> : null}
           </View>
-          <Text style={styles.muted}>{office.plano ? `${office.plano.creditos ?? ""} créditos por ciclo.` : "Escolha um plano para o seu escritório."}</Text>
+          <Text style={styles.muted}>{office.plano ? (office.plano.creditos != null ? `${office.plano.creditos} créditos por ciclo.` : "Serviços liberados no plano Recorrente.") : "Escolha um plano para o seu escritório."}</Text>
           <Pressable testID="profile-change-plan" onPress={goPlans} accessibilityRole="button" style={styles.link}>
             <Text style={styles.linkT}>{office.plano ? "Mudar de plano" : "Escolher plano"}</Text>
           </Pressable>

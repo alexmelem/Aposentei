@@ -7,8 +7,8 @@ import unicodedata
 from pathlib import Path
 
 CSV = Path(__file__).parent / "data" / "catalogo_v1.csv"
-CONTAGEM = {"consumidor": 13, "escritorio": 20, "empresa": 7}
-CONTABIL_NIVEIS = {"habilitado": 17, "restrito": 3, "bloqueado": 1}
+CONTAGEM = {"consumidor": 13, "escritorio": 20, "empresa": 8}  # dez/2026: + folha de pagamento na empresa
+CONTABIL_NIVEIS = {"habilitado": 18, "restrito": 3, "bloqueado": 1}  # dez/2026: + folha de pagamento
 # dez/2026 (decisão do responsável pelo produto): serviços do trabalhador liberados ao contador; a peça para a Justiça segue
 # bloqueada porque é ato privativo de advogado (Lei 8.906/1994, art. 1º)
 CONTABIL_LIBERADOS = ("revisao-beneficio-trabalhador", "requerimento-beneficio-trabalhador", "recurso-indeferimento-trabalhador",
@@ -69,6 +69,18 @@ NOMES_CLAROS = {
 }
 
 
+# perfis profissionais: o título fala do serviço prestado ao cliente, não em primeira pessoa
+NOMES_PRO = {
+    "diagnostico-caso": "Triagem do caso — direito, caminho e documentos que faltam",
+    "preparacao-pericia": "Preparação do cliente para a perícia — roteiro e documentos certos",
+    "acompanhamento-caso": "Acompanhamento dos casos no INSS — prazos, exigências e andamento",
+    "isencao-ir-doenca-grave": "Isenção de IR por doença grave — pedido e restituição do cliente",
+    "restituicao-teto": "Restituição do INSS pago acima do teto — cálculo e pedido",
+    "guia-contribuicao-atraso": "Guia de contribuição em atraso — valor certo e orientação",
+    "planejamento-empresario": "Planejamento previdenciário do sócio — pró-labore e contribuição ideais",
+}
+
+
 def _ascii(t: str) -> str:
     return unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().lower()
 
@@ -108,7 +120,7 @@ def carregar(path: Path = CSV) -> dict:
     for perfil, lst in itens.items():  # dez/2026: títulos dizem a função do serviço + o ganho para quem usa
         rot = tx["rotulos"].get(perfil, {})
         for it in lst:
-            it["nome"] = NOMES_CLAROS.get(it["slug"], it["nome"])
+            it["nome"] = (perfil != "consumidor" and NOMES_PRO.get(it["slug"])) or NOMES_CLAROS.get(it["slug"], it["nome"])
             t = tx.get(perfil, {}).get(it["slug"])  # texto comercial: o que é, vantagem do plano e resultado (sem detalhe interno do motor)
             if t:
                 it.update({"descricao": t["descricao"], "vantagem_plano": t.get("plano"), "resultado_cliente": t.get("cliente"),
@@ -180,7 +192,7 @@ def validar(itens: dict) -> list:
         for it in itens.get(perfil, []):
             if " — " not in it["nome"] and it.get("descricao"):  # v12: gancho e serviço separados por travessão
                 erros.append(f"nome_sem_travessao:{it['slug']}")
-    if len(itens.get("contabil", [])) != 21 or [sum(1 for x in itens["contabil"] if x["nivel"] == n) for n in CONTABIL_NIVEIS] != list(CONTABIL_NIVEIS.values()):
+    if len(itens.get("contabil", [])) != sum(CONTABIL_NIVEIS.values()) or [sum(1 for x in itens["contabil"] if x["nivel"] == n) for n in CONTABIL_NIVEIS] != list(CONTABIL_NIVEIS.values()):
         erros.append("contagem_contabil")
     return erros
 

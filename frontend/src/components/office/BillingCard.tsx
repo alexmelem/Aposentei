@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import { router } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
@@ -9,9 +10,7 @@ const TIPO_LABEL: Record<string, string> = { plano: "Plano", taxa: "Taxa", pacot
 /** Etapa 7: créditos do escritório, pedido de plano/pacote e fatura com linhas separadas. */
 export function BillingCard({ officeId, owner }: { officeId: string; owner: boolean }) {
   const [d, setD] = useState<any>(null);
-  const [plano, setPlano] = useState<string | null>(null);
   const [ia, setIa] = useState(false);
-  const [pacote, setPacote] = useState(0);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [loadErr, setLoadErr] = useState(false);
@@ -33,10 +32,10 @@ export function BillingCard({ officeId, owner }: { officeId: string; owner: bool
   const order = async () => {
     setBusy(true); setMsg(null);
     try {
-      const r = await api<any>("/office/billing/orders", { method: "POST", body: JSON.stringify({ plano, ia, pacote_creditos: pacote }), ...h });
+      const r = await api<any>("/office/billing/orders", { method: "POST", body: JSON.stringify({ ia }), ...h });
       setMsg({ ok: true, t: r.invoice_url ? "Pedido criado. Abrimos a página de pagamento." : "Pedido criado. A equipe envia o link de pagamento." });
       if (r.invoice_url) Linking.openURL(r.invoice_url);
-      setPlano(null); setIa(false); setPacote(0); await load();
+      setIa(false); await load();
     } catch { setMsg({ ok: false, t: "Não foi possível criar o pedido agora." }); }
     finally { setBusy(false); }
   };
@@ -55,18 +54,15 @@ export function BillingCard({ officeId, owner }: { officeId: string; owner: bool
       {d.assinatura?.ia ? <Text style={styles.small}>Consultas de IA restantes no ciclo: {d.assinatura.ia.restante} de {d.assinatura.ia.franquia}</Text> : null}
       {msg ? <Text style={[styles.small, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]}>{msg.t}</Text> : null}
       {owner ? (<>
-        <Text style={styles.label}>Plano mensal</Text>
-        <View style={styles.wrap}>
-          {Object.entries<any>(d.catalogo.planos).map(([k, p]) => (
-            <Chip key={k} testID={`billing-plan-${k}`} on={plano === k} label={`${p.nome.replace("Plano ", "")} · ${p.creditos} cr · ${brl(p.mensal)}`} onPress={() => setPlano(plano === k ? null : k)} />
-          ))}
-        </View>
+        <Text style={styles.label}>Plano Recorrente</Text>
+        <Pressable testID="billing-ver-planos" accessibilityRole="button" onPress={() => router.push("/planos" as any)} style={styles.chip}>
+          <Text style={styles.chipText}>Ver e contratar os planos Recorrente</Text>
+        </Pressable>
         <View style={styles.wrap}>
           <Chip testID="billing-ia" on={ia} label={`IA · ${brl(d.catalogo.taxas.ia.valor)}/mês`} onPress={() => setIa(!ia)} />
-          {[0, ...Object.keys(d.catalogo.pacotes || {}).map(Number)].map((n) => <Chip key={n} testID={`billing-pack-${n}`} on={pacote === n} label={n ? `+${n} créditos · ${brl(d.catalogo.pacotes[n])}` : "Sem pacote"} onPress={() => setPacote(n)} />)}
         </View>
-        <Pressable testID="billing-order" accessibilityRole="button" disabled={busy || (!plano && !ia && !pacote)} onPress={order}
-          style={[styles.btn, (busy || (!plano && !ia && !pacote)) && { opacity: 0.5 }]}>
+        <Pressable testID="billing-order" accessibilityRole="button" disabled={busy || !ia} onPress={order}
+          style={[styles.btn, (busy || !ia) && { opacity: 0.5 }]}>
           <Text style={styles.btnText}>Fazer pedido</Text>
         </Pressable>
       </>) : null}

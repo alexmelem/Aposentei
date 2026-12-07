@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { StyleSheet, Text, TextInput, View } from "react-native";
+import { StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { PrimaryButton } from "../PrimaryButton";
 
-type St = { configured: boolean; hint?: string; last_error?: string | null; last_error_at?: string | null; platform_model: string };
+type St = { configured: boolean; ativo?: boolean; modelos?: { simples: string; dificil: string; imagem: string }; hint?: string; last_error?: string | null; last_error_at?: string | null; platform_model: string };
 
 /** Equipe conecta a própria assinatura do Gemini (opcional). Sem ela ou se falhar, o app usa a IA da plataforma. */
 export function GeminiKeyCard() {
@@ -18,6 +18,11 @@ export function GeminiKeyCard() {
     setBusy(true); setMsg(null);
     try { await api("/admin/ai/gemini-key", { method: "PUT", body: JSON.stringify({ api_key: key.trim() }) }); setKey(""); setMsg({ ok: true, t: "Chave testada e salva. O Gemini passa a ser usado primeiro." }); load(); }
     catch { setMsg({ ok: false, t: "A chave não funcionou. Confira no Google AI Studio e tente de novo." }); } finally { setBusy(false); }
+  };
+  const toggle = async (ativo: boolean) => {
+    setBusy(true); setMsg(null);
+    try { await api("/admin/ai/gemini-ativo", { method: "PUT", body: JSON.stringify({ ativo }) }); setMsg({ ok: true, t: ativo ? "Gemini ligado: ele é usado primeiro." : "Gemini desligado: o app usa só a IA da Emergent." }); load(); }
+    catch { setMsg({ ok: false, t: "Não foi possível mudar agora." }); } finally { setBusy(false); }
   };
   const remove = async () => {
     setBusy(true); setMsg(null);
@@ -33,6 +38,15 @@ export function GeminiKeyCard() {
       <TextInput testID="gemini-key-input" style={styles.input} value={key} onChangeText={setKey} autoCapitalize="none" autoCorrect={false} secureTextEntry
         placeholder="Chave da API do Gemini" placeholderTextColor={colors.muted} />
       <PrimaryButton testID="gemini-key-save" title="Testar e salvar" loading={busy} disabled={key.trim().length < 20} onPress={save} />
+      {st?.configured ? (
+        <View style={styles.row}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.t}>Usar o Gemini primeiro</Text>
+            <Text style={styles.muted}>Leitura, chat e textos curtos: {st.modelos?.simples}. Peças e relatórios: {st.modelos?.dificil}. Imagens: {st.modelos?.imagem}. Se falhar, usa a IA da Emergent.</Text>
+          </View>
+          <Switch testID="gemini-ativo" value={st.ativo !== false} onValueChange={toggle} disabled={busy} />
+        </View>
+      ) : null}
       {st?.configured ? <PrimaryButton testID="gemini-key-remove" title="Desconectar o Gemini" variant="outline" onPress={remove} /> : null}
       {msg ? <Text style={[styles.muted, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]} testID="gemini-key-msg">{msg.t}</Text> : null}
     </View>
@@ -42,6 +56,7 @@ export function GeminiKeyCard() {
 const styles = StyleSheet.create({
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   t: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
   muted: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 21 },
   input: { minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.sm, color: colors.onSurface, fontSize: fontSize.base },

@@ -67,10 +67,14 @@ def test_landing_novos_servicos_e_planos():
     r = requests.get(f"{BASE}/conheca", timeout=30)
     assert r.status_code == 200
     txt = _texto_visivel(r.text)
-    for w in ("Novos serviços", "isenção de IR", "acima do teto", "em atraso", "empresário", "Auto de infração", "minuta", "Painel de prazos", "Para o advogado",
-              "Planos para profissionais", "R$ 399", "R$ 949", "R$ 1.549", "200 créditos", "600 créditos", "1.200 créditos", "2 usuários", "6 usuários", "12 usuários",
-              "Usuário adicional: R$ 89", "Usuário adicional: R$ 69", "Usuário adicional: R$ 59", "20%", "R$ 3.830,40", "R$ 9.110,40", "R$ 14.870,40", "Pacotes", "R$ 149"):
+    # dez/2026: serviços novos + Planos Recorrentes (nomes e usuário adicional vindos de /api/catalogo)
+    ws = ["Isenção de IR", "acima do teto", "em atraso", "empresário", "Auto de infração", "minuta", "Planos Recorrentes", "20%"]
+    for perfil in ("escritorio", "contabil", "empresa"):
+        for p in requests.get(f"{BASE}/catalogo", params={"perfil": perfil}, timeout=30).json()["planos"]:
+            ws += [p["nome"], "Usuário adicional: R$ " + f"{p['assento_extra']:.0f}"]
+    for w in ws:
         assert w in txt, w
+    assert "R$ 399" not in txt and "Pacotes" not in txt
     low = r.text.lower()
     for w in PROIBIDOS:
         assert w not in low, w
@@ -114,15 +118,16 @@ def test_seats_preco_por_plano(plano, preco, limite):
 # item de cobrança "Usuário adicional N" e valor do usuário adicional no plano Pro (v12: R$ 69)
 def test_pedido_item_usuario_adicional():
     DB.assento_presenca.delete_many({"office_id": E["oid"]})
-    r = requests.post(f"{BASE}/office/billing/orders", json={"plano": "pro", "periodicidade": "mensal", "ia": False, "pacote_creditos": 0, "assentos_extra": 1,
+    pl = requests.get(f"{BASE}/catalogo", params={"perfil": "contabil"}, timeout=30).json()["planos"][0]  # dez/2026: só Recorrente do perfil à venda
+    r = requests.post(f"{BASE}/office/billing/orders", json={"plano": pl["plano"], "periodicidade": "mensal", "ia": False, "pacote_creditos": 0, "assentos_extra": 1,
                                                             "marca_propria": False, "forma": "PIX"}, headers=E["dono"][1], timeout=30)
     assert r.status_code == 200, r.text
     j = r.json()
     C["orders"].append(j["order_id"])
     it = [i for i in j["itens"] if i["codigo"] == "assento"]
-    assert it and it[0]["descricao"] == "Usuário adicional 1"
+    assert it and it[0]["descricao"].startswith("Usuário adicional 1")  # dez/2026: "(mensal)" no fim
     assert all("assento" not in i["descricao"].lower() and "casos completos" not in i["descricao"].lower() for i in j["itens"])
-    assert it[0]["valor"] == 69.0, f"usuário adicional no Pro cobrado a R$ {it[0]['valor']} (landing/painel dizem R$ 69)"
+    assert it[0]["valor"] == pl["assento_extra"], f"usuário adicional cobrado a R$ {it[0]['valor']} (catálogo diz R$ {pl['assento_extra']})"
 
 
 # billing: catálogo de planos com créditos e usuários (o que a tela /planos mostra)

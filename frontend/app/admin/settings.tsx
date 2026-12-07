@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { GeminiKeyCard } from "@/src/components/admin/GeminiKeyCard";
+import { ImagemIACard } from "@/src/components/admin/ImagemIACard";
 import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
@@ -81,7 +82,7 @@ export default function AdminSettings() {
     <View style={styles.root}>
       <ScreenHeader title={section === "integracoes" ? "Integrações" : "Ajustes do app"} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl, width: "100%", maxWidth: 1000, alignSelf: "center" }} keyboardShouldPersistTaps="handled">
           {msg ? <Text style={[styles.msg, { color: msg.ok ? colors.success : colors.error }]} testID="admin-settings-msg">{msg.text}</Text> : null}
           {section === "integracoes" ? integrations : (
             <>
@@ -177,6 +178,7 @@ export default function AdminSettings() {
                 <PrimaryButton testID="cfg-ai-test" title="Testar as duas IAs" variant="outline" onPress={async () => { try { const r: any = await api("/admin/ai/test", { method: "POST" }); setMsg({ ok: true, text: `Claude: ${r.anthropic} · ChatGPT: ${r.openai}` }); } catch { setMsg({ ok: false, text: "Erro ao testar IAs." }); } }} />
               </View>
               <GeminiKeyCard />
+              <ImagemIACard />
               <PrimaryButton testID="cfg-save" title="Salvar alterações" onPress={save} loading={busy} />
               {msg ? <Text style={[styles.msg, { color: msg.ok ? colors.success : colors.error }]}>{msg.text}</Text> : null}
               {integrations}

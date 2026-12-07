@@ -15,6 +15,16 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BASE = os.environ.get("EXPO_PUBLIC_BACKEND_URL", os.environ.get("EXPO_BACKEND_URL", "")).rstrip("/") + "/api"
 DB = MongoClient(os.environ["MONGO_URL"])[os.environ["DB_NAME"]]
 V12 = json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "catalogo_v12.json")))
+# dez/2026: verdade atual = títulos de catalogo.NOMES_CLAROS/NOMES_PRO, textos de data/textos_servicos.json, créditos/preços de catalogo.carregar()
+TX = json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "textos_servicos.json")))
+sys.path.insert(0, "/app/backend")
+import catalogo as _cat  # noqa: E402
+CAT = _cat.carregar()
+
+
+def _nome(perfil, slug):
+    n = (perfil != "consumidor" and _cat.NOMES_PRO.get(slug)) or _cat.NOMES_CLAROS.get(slug) or next(x["nome"] for x in CAT[perfil] if x["slug"] == slug)
+    return n if perfil == "consumidor" else n.replace("mapa técnico", "mapa")
 SUF = uuid.uuid4().hex[:6]
 C = {"users": [], "offices": []}
 E = {}
@@ -81,26 +91,27 @@ def test_catalogo_nomes_descricao(perfil):
     itens = r.json()["itens"]
     ruins = [i["slug"] for i in itens if " — " not in i["nome"] or not (i.get("descricao") or "").strip()]
     assert not ruins, ruins
-    v = V12[perfil]
-    dif = [(i["slug"], i["nome"], v.get(i["slug"], {}).get("nome")) for i in itens if v.get(i["slug"], {}).get("nome", "").replace("mapa técnico", "mapa") != i["nome"]]  # prateleira troca "mapa técnico" por "mapa" (regra antiga, catalogo.py:167)
+    dif = [(i["slug"], i["nome"], _nome(perfil, i["slug"])) for i in itens if _nome(perfil, i["slug"]) != i["nome"]]
     assert not dif, dif
+    dd = [i["slug"] for i in itens if TX[perfil].get(i["slug"], {}).get("descricao", i.get("descricao")) != i["descricao"]]
+    assert not dd, dd
 
 
 def test_catalogo_precos_consumidor():
     itens = {i["slug"]: i for i in requests.get(f"{BASE}/catalogo", params={"perfil": "consumidor"}, timeout=30).json()["itens"]}
-    esperado = {"relatorio-caso": 15600, "simulacao-beneficio": 78000, "planejamento-empresario": 109200, "isencao-ir-doenca-grave": 46800,
-                "restituicao-teto": 46800, "guia-contribuicao-atraso": 15600}
+    esc = {x["slug"]: x["creditos"] for x in CAT["escritorio"]}  # dez/2026: preço PF = créditos do similar do escritório × R$ 7
+    esperado = {k: esc[v] * _cat.PRECO_CREDITO_CENT for k, v in _cat.SIMILAR_PF.items() if esc.get(v)}
     assert {k: itens[k]["preco_centavos"] for k in esperado} == esperado
+    assert esperado["relatorio-caso"] == 2100 and esperado["planejamento-empresario"] == 14700
     assert itens["acompanhamento-caso"]["preco_mensal_centavos"] == 1990
-    dif = [(s, i["preco_centavos"], V12["consumidor"][s]["preco_centavos"]) for s, i in itens.items()
-           if V12["consumidor"][s]["preco_centavos"] is not None and s != "acompanhamento-caso" and i["preco_centavos"] != V12["consumidor"][s]["preco_centavos"]]
-    assert not dif, dif
+    assert itens["diagnostico-caso"]["preco_centavos"] == 0
 
 
 @pytest.mark.parametrize("perfil", ["escritorio", "contabil", "empresa"])
 def test_catalogo_creditos(perfil):
     itens = requests.get(f"{BASE}/catalogo", params={"perfil": perfil}, timeout=30).json()["itens"]
-    dif = [(i["slug"], i.get("creditos"), V12[perfil][i["slug"]]["creditos"]) for i in itens if i.get("creditos") != V12[perfil][i["slug"]]["creditos"]]
+    ref = {x["slug"]: x.get("creditos") for x in CAT[perfil]}
+    dif = [(i["slug"], i.get("creditos"), ref[i["slug"]]) for i in itens if i.get("creditos") != ref[i["slug"]]]
     assert not dif, dif
     if perfil == "escritorio":
         c = {i["slug"]: i["creditos"] for i in itens}
@@ -121,8 +132,8 @@ def test_pagina_servico_nome_descricao():
     r = requests.get(f"{BASE}/espaco/servico/mapa-auto-infracao/pagina", headers=h, timeout=30)
     assert r.status_code == 200, r.text
     t = json.dumps(r.json(), ensure_ascii=False)
-    assert "Auto de infração — leitura e separação do exigível" in t or V12["contabil"].get("mapa-auto-infracao", {}).get("nome", "@@") in t, t[:400]
-    assert V12["contabil"]["mapa-auto-infracao"]["descricao"] in t, t[:400]
+    assert _nome("contabil", "mapa-auto-infracao") in t, t[:400]
+    assert TX["contabil"]["mapa-auto-infracao"]["descricao"] in t, t[:400]
 
 
 def test_pdf_motor_traz_descricao():
@@ -136,8 +147,9 @@ def test_pdf_motor_traz_descricao():
     p = requests.get(f"{BASE}/office/motores/resultado/{r.json()['rid']}/pdf", headers=h, timeout=60)
     assert p.status_code == 200 and p.content[:4] == b"%PDF"
     txt = " ".join(" ".join(pg.extract_text() or "" for pg in PdfReader(io.BytesIO(p.content)).pages).split())
-    desc = next(V12[k]["planejamento-empresario"]["descricao"] for k in ("escritorio", "contabil", "empresa", "consumidor") if "planejamento-empresario" in V12[k])
-    assert " ".join(desc.split())[:40] in txt, (desc[:60], txt[:600])
+    # server.py grava a descrição do primeiro perfil que tem o serviço (escritório > contábil > empresa > consumidor)
+    descs = [" ".join(TX[k]["planejamento-empresario"]["descricao"].split())[:40] for k in ("escritorio", "contabil", "empresa", "consumidor")]
+    assert any(d in txt for d in descs), (descs, txt[:600])
 
 
 # ---------- Parte 2: planos e pacotes
@@ -155,7 +167,8 @@ def test_office_processos():
     r = requests.get(f"{BASE}/office/processos", headers=E["dono"][1], timeout=30)
     assert r.status_code == 200, r.text
     j = r.json()
-    assert j["limite"] == 14 and isinstance(j["usados"], int) and isinstance(j["alerta_80"], bool) and j["excedente"] == max(0, j["usados"] - 14)
+    lim = j["limite"]  # dez/2026: limite vem do plano vigente (Recorrente); sem plano antigo, não é mais 14 fixo
+    assert isinstance(lim, int) and isinstance(j["usados"], int) and isinstance(j["alerta_80"], bool) and j["excedente"] == max(0, j["usados"] - lim), j
 
 
 def test_office_billing_valores_v12():

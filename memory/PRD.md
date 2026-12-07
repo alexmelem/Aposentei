@@ -623,3 +623,10 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 ## dez/2026 — Textos comerciais dos serviços
 - backend/data/textos_servicos.json: por perfil e serviço, descrição (sem detalhe interno), vantagem do plano, resultado para o cliente e para o profissional; rótulos por perfil.
 - Aplicado em catalogo.carregar(); exibido em /api/conheca, previa/[slug] e servico/[slug] (componente ServicoBeneficios).
+
+## dez/2026 — Gemini
+- Chave própria do Google (Admin > Configurações) primeiro, com liga/desliga; falhou -> IA da Emergent.
+- Flash (gemini-3-flash-preview): leitura de documentos, chat, textos curtos. Pro (gemini-3.1-pro-preview): peças/relatórios (doc=True ou texto > 6000).
+- Imagens: gemini-3.1-flash-image-preview, POST/GET /api/admin/ai/imagens, salvas no object storage (coleção imagens_ia).
+## dez/2026 — Textos dos serviços pelo responsável
+- /admin/textos-servicos; GET/POST /api/admin/textos-servicos[/{perfil}/{slug}] (rascunho/aprovar/recusar/restaurar, TX-01..03); coleções textos_servicos e textos_servicos_log; aprovado aplicado em _cob.CATALOGO no startup e a cada decisão.
