@@ -1,0 +1,108 @@
+import { useState } from "react";
+import { Linking, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { useRouter } from "expo-router";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { API_URL, api } from "@/src/utils/api";
+
+/** Um serviço contratado: andamento, próximo passo, resultados (abrir, baixar, enviar por e-mail) e para onde o resultado segue. */
+export function FuncaoCard({ f, pro, tok }: { f: any; pro: boolean; tok: string }) {
+  const router = useRouter();
+  const [envio, setEnvio] = useState<string | null>(null);
+  const [email, setEmail] = useState("");
+  const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
+  const abrirServico = (slug: string) => router.push(((pro ? "/espaco-servico/" : "/servico/") + slug) as any);
+  const arquivo = (u: string) => `${API_URL}${u}${u.includes("?") ? "&" : "?"}token=${encodeURIComponent(tok)}`;
+  const enviar = async (x: any) => {
+    setMsg(null);
+    try {
+      const r = await api<any>(pro ? "/espaco/funcoes/reenviar" : "/minhas-funcoes/reenviar", { method: "POST", body: JSON.stringify({ tipo: x.tipo, id: x.id, email: email.trim() || undefined }) });
+      setMsg({ ok: true, t: `Enviado para ${r.email}. O link vale por 7 dias.` }); setEnvio(null); setEmail("");
+    } catch (e: any) { let m = "Não foi possível enviar agora."; try { m = JSON.parse(e.message).texto || m; } catch {} setMsg({ ok: false, t: m }); }
+  };
+  const acao = () => {
+    if (f.proximo?.acao === "pagar" && f.proximo.url) Linking.openURL(f.proximo.url);
+    else if (f.proximo?.acao === "documentos") router.push("/documents" as any);
+    else abrirServico(f.slug);
+  };
+  return (
+    <View style={s.card} testID={`funcao-${f.slug}`}>
+      <Text style={s.t}>{f.nome}</Text>
+      <Text style={[s.tag, { color: f.status_rotulo === "Resultado pronto" ? colors.success : colors.brandPrimary }]}>{f.status_rotulo}</Text>
+      {f.assinatura ? <Text style={s.p}>Assinatura {f.assinatura.periodicidade} · {f.assinatura.status}</Text> : null}
+      {f.proximo ? (
+        <Pressable testID={`funcao-${f.slug}-proximo`} onPress={acao} style={s.prox} accessibilityRole="button">
+          <Text style={s.proxL}>Próximo passo</Text>
+          <Text style={s.proxT}>{f.proximo.texto}</Text>
+        </Pressable>
+      ) : null}
+      {f.resultados?.map((x: any) => (
+        <View key={x.id} style={s.res} testID={`funcao-res-${x.id}`}>
+          <Text style={[s.p, { color: colors.onSurface, fontWeight: "700" }]}>{x.tipo === "peca" ? `${x.titulo || "Documento"} (versão ${x.versao || 1})` : "Resultado"} · {new Date(x.em).toLocaleDateString("pt-BR")}</Text>
+          {x.resumo?.map((l: string, i: number) => <Text key={i} style={s.p}>{l}</Text>)}
+          {x.arquivo ? (
+            <View style={s.row}>
+              <Pressable testID={`funcao-res-${x.id}-abrir`} onPress={() => Linking.openURL(arquivo(x.arquivo))} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Abrir / baixar</Text></Pressable>
+              <Pressable testID={`funcao-res-${x.id}-enviar`} onPress={() => setEnvio(envio === x.id ? null : x.id)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Enviar por e-mail</Text></Pressable>
+            </View>
+          ) : <Text style={s.p}>Leia e emita o documento no serviço para liberar o download.</Text>}
+          {envio === x.id ? (
+            <View style={{ gap: spacing.xs }}>
+              <TextInput testID={`funcao-res-${x.id}-email`} value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" style={s.input}
+                placeholder={pro ? "E-mail do cliente" : "Seu e-mail (vazio = e-mail da conta)"} placeholderTextColor={colors.muted} />
+              <Pressable testID={`funcao-res-${x.id}-confirmar`} onPress={() => enviar(x)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Enviar</Text></Pressable>
+            </View>
+          ) : null}
+        </View>
+      ))}
+      {msg ? <Text style={[s.p, { color: msg.ok ? colors.success : colors.error }]} testID={`funcao-${f.slug}-msg`}>{msg.t}</Text> : null}
+      {f.usar_em?.length ? (
+        <View style={{ gap: spacing.xs }}>
+          <Text style={s.lbl}>Usar este resultado em</Text>
+          {f.usar_em.map((u: any) => (
+            <Pressable key={u.slug} testID={`funcao-${f.slug}-usar-${u.slug}`} onPress={() => abrirServico(u.slug)} style={s.usar} accessibilityRole="button">
+              <Text style={[s.p, { color: colors.onSurface, fontWeight: "700" }]}>{u.nome.split(" — ")[0]}{u.contratado ? " ✓" : ""} ›</Text>
+              <Text style={s.p}>{u.motivo} Os documentos e a leitura já feitos são reaproveitados.</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+export function Sugestoes({ lista, pro }: { lista: any[]; pro: boolean }) {
+  const router = useRouter();
+  if (!lista?.length) return null;
+  return (
+    <View style={s.card} testID="funcoes-sugestoes">
+      <Text style={s.t}>Combina com o que você já usa</Text>
+      {lista.map((x) => (
+        <Pressable key={x.slug} testID={`sugestao-${x.slug}`} onPress={() => router.push(((pro ? "/espaco-servico/" : "/previa/") + x.slug) as any)} style={s.usar} accessibilityRole="button">
+          <Text style={[s.p, { color: colors.onSurface, fontWeight: "700" }]}>{x.nome.split(" — ")[0]} ›</Text>
+          <Text style={s.p}>{x.porque}{x.por_causa_de ? ` (por causa de: ${x.por_causa_de.split(" — ")[0]})` : ""}</Text>
+          {x.resultado ? <Text style={s.p}>O que você ganha: {x.resultado}</Text> : null}
+          {!pro && x.preco_centavos ? <Text style={s.tag}>R$ {(x.preco_centavos / 100).toFixed(2).replace(".", ",")}</Text> : null}
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  card: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: spacing.md, gap: spacing.sm },
+  t: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
+  p: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 20 },
+  lbl: { fontSize: fontSize.sm, fontWeight: "700", color: colors.muted },
+  tag: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
+  prox: { backgroundColor: colors.brandTertiary, borderRadius: radius.sm, padding: spacing.sm, minHeight: 48, gap: 2 },
+  proxL: { fontSize: 12, fontWeight: "800", color: colors.brandPrimary, textTransform: "uppercase" },
+  proxT: { fontSize: fontSize.sm, color: colors.onSurface, lineHeight: 20 },
+  res: { gap: spacing.xs, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border },
+  row: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  usar: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, padding: spacing.sm, minHeight: 48, gap: 2, backgroundColor: colors.surfaceSecondary },
+  input: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, padding: spacing.sm, minHeight: 44, color: colors.onSurface, fontSize: fontSize.sm },
+  btn: { minHeight: 48, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  btnT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onBrandPrimary },
+  btnO: { minHeight: 44, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
+  btnOT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary },
+});

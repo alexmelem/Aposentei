@@ -1,0 +1,61 @@
+{
+  "_nota": "Serviços que se completam: 'usa' = o resultado deste serviço segue para o outro (documentos e leitura já feitos são reaproveitados); o motivo aparece na sugestão de contratação.",
+  "consumidor": {
+    "diagnostico-caso": [["relatorio-caso", "O diagnóstico mostra o caminho; o raio-X confere o seu histórico mês a mês e aponta o que corrigir."], ["simulacao-beneficio", "Saiba quando e com quanto você se aposenta por cada regra."]],
+    "relatorio-caso": [["simulacao-beneficio", "Com o histórico conferido, a simulação mostra a melhor data e o valor."], ["guia-contribuicao-atraso", "Se faltou contribuição, a guia regulariza sem pagar a mais."], ["relatorio-caso-especial", "Trabalhou com insalubridade? O tempo especial pode antecipar a aposentadoria."]],
+    "relatorio-caso-especial": [["simulacao-beneficio", "Veja quanto o tempo especial antecipa a sua aposentadoria."], ["recurso-negativa", "Se o INSS negar o tempo especial, o recurso usa a mesma análise."]],
+    "simulacao-beneficio": [["acompanhamento-caso", "Quando chegar a melhor data, acompanhe o pedido até a concessão."], ["planejamento-empresario", "É sócio? Planeje o pró-labore para chegar ao valor desejado."]],
+    "revisao-beneficio": [["pagamento-nao-recebido", "Confira também se algum mês deixou de ser pago."], ["isencao-ir-doenca-grave", "Com doença grave, o benefício pode ficar livre de Imposto de Renda."]],
+    "pagamento-nao-recebido": [["revisao-beneficio", "Além dos atrasados, veja se o valor mensal está certo."]],
+    "recurso-negativa": [["preparacao-pericia", "Se o recurso pedir nova perícia, chegue preparado."], ["acompanhamento-caso", "Acompanhe os prazos e a resposta do recurso."]],
+    "preparacao-pericia": [["recurso-negativa", "Se a perícia for negativa, o recurso usa o mesmo roteiro e documentos."]],
+    "acompanhamento-caso": [["recurso-negativa", "Se o pedido for negado, o recurso aproveita o que já está no caso."]],
+    "isencao-ir-doenca-grave": [["revisao-beneficio", "Confira também se o valor do benefício está correto."]],
+    "restituicao-teto": [["relatorio-caso", "Confira se todas as contribuições aparecem no seu histórico."]],
+    "guia-contribuicao-atraso": [["simulacao-beneficio", "Depois de pagar, veja a nova data e o valor da aposentadoria."]],
+    "planejamento-empresario": [["simulacao-beneficio", "Compare o planejado com as regras de aposentadoria."], ["restituicao-teto", "Contribuiu acima do teto em mais de uma fonte? Peça de volta."]]
+  },
+  "escritorio": {
+    "diagnostico-caso": [["leitura-cnis", "A triagem indica o caminho; a leitura do CNIS confirma o tempo e as pendências."]],
+    "leitura-cnis": [["simulacao-aposentadoria", "A simulação usa a leitura já feita, sem novo envio."], ["correcao-vinculos", "As pendências encontradas viram requerimento de correção."], ["leitura-cnis-ppp", "Com PPP, o tempo especial pode antecipar a aposentadoria."]],
+    "leitura-cnis-ppp": [["simulacao-aposentadoria", "Simule com o tempo especial já conferido."], ["recurso-indeferimento", "Se negado, o recurso usa a mesma análise."]],
+    "correcao-vinculos": [["simulacao-aposentadoria", "Com os vínculos corrigidos, refaça a simulação."]],
+    "simulacao-aposentadoria": [["acompanhamento-caso", "Acompanhe o pedido até a concessão."], ["planejamento-empresario", "Cliente sócio? Planeje o pró-labore ideal."]],
+    "recurso-indeferimento": [["peca-judicial-recurso", "Se o recurso não der certo, a ação usa os mesmos fatos."], ["preparacao-pericia", "Prepare o cliente se houver nova perícia."]],
+    "peca-judicial-recurso": [["acompanhamento-caso", "Controle os prazos da ação no painel do caso."]],
+    "acao-justica": [["acompanhamento-caso", "Controle os prazos da ação no painel do caso."]],
+    "conferencia-carta": [["analise-revisao", "Erros na carta viram análise de revisão com o ganho de cada tese."]],
+    "analise-revisao": [["peticao-revisao", "A petição aproveita a análise já feita."]],
+    "conferencia-pagamento": [["requerimento-pagamento", "Os valores encontrados viram o pedido ao INSS."]],
+    "requerimento-pagamento": [["analise-revisao", "Veja também se o valor mensal pode aumentar."]],
+    "preparacao-pericia": [["recurso-indeferimento", "Se a perícia for negativa, o recurso usa o mesmo caso."]],
+    "isencao-ir-doenca-grave": [["analise-revisao", "Confira também o valor do benefício do cliente."]],
+    "restituicao-teto": [["leitura-cnis", "Confira se todas as contribuições aparecem no CNIS."]],
+    "guia-contribuicao-atraso": [["simulacao-aposentadoria", "Depois de regularizar, refaça a simulação."]],
+    "planejamento-empresario": [["simulacao-aposentadoria", "Compare o planejado com as regras."]],
+    "mapa-auto-infracao": [["acompanhamento-caso", "Controle o prazo da defesa no caso."]]
+  },
+  "contabil": {
+    "folha-pagamento": [["conferencia-evento-folha", "Confira se o eSocial bate com a folha já cadastrada."], ["simulacao-desoneracao", "Veja se outro regime reduz o custo da folha."], ["mapa-envelhecimento", "Saiba quem da equipe se aposenta nos próximos anos."]],
+    "conferencia-evento-folha": [["conferencia-retencao", "Confira também as retenções do mês."], ["diagnostico-passivo", "Diferenças antigas podem virar passivo: levante o risco."]],
+    "conferencia-retencao": [["conferencia-compensacao", "Retenções a maior podem ser compensadas dentro da regra."]],
+    "simulacao-desoneracao": [["folha-pagamento", "Aplique o regime escolhido direto na folha."]],
+    "auditoria-exposicao": [["mapa-tecnico-tempo-especial", "Transforme a exposição em mapa por função para o PPP."], ["diagnostico-passivo", "Calcule o passivo da exposição não declarada."]],
+    "mapa-auto-infracao": [["tese-defensiva-auto", "Escolha a tese de defesa mais forte."], ["guia-defesa-administrativa", "Monte a defesa pronta para protocolar."]],
+    "tese-defensiva-auto": [["guia-defesa-administrativa", "A defesa usa a tese já escolhida."]],
+    "diagnostico-passivo": [["conferencia-compensacao", "Compensações podem reduzir o valor a pagar."]],
+    "mapa-envelhecimento": [["planejamento-empresario", "Planeje também a aposentadoria dos sócios."], ["simulacao-aposentadoria-trabalhador", "Simule a aposentadoria de quem está perto."]],
+    "simulacao-aposentadoria-trabalhador": [["requerimento-beneficio-trabalhador", "Quando der direito, o pedido sai pronto."]],
+    "requerimento-beneficio-trabalhador": [["recurso-indeferimento-trabalhador", "Se negado, o recurso aproveita o pedido."]],
+    "revisao-beneficio-trabalhador": [["isencao-ir-doenca-grave", "Com doença grave, o benefício pode ficar livre de IR."]],
+    "planejamento-empresario": [["restituicao-teto", "Contribuiu acima do teto? Peça de volta."]]
+  },
+  "empresa": {
+    "folha-pagamento": [["conferencia-evento-folha", "Confira se o eSocial bate com a folha."], ["mapa-envelhecimento", "Saiba quem da equipe se aposenta nos próximos anos."]],
+    "conferencia-evento-folha": [["diagnostico-passivo", "Diferenças antigas podem virar passivo: levante o risco."]],
+    "auditoria-exposicao": [["diagnostico-passivo", "Calcule o passivo da exposição não declarada."]],
+    "mapa-auto-infracao": [["guia-orientacao-defesa", "Monte a defesa pronta para protocolar."]],
+    "mapa-envelhecimento": [["planejamento-empresario", "Planeje também a aposentadoria dos sócios."]],
+    "diagnostico-passivo": [["auditoria-exposicao", "Veja a origem do risco por função."]]
+  }
+}

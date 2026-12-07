@@ -1,0 +1,45 @@
+{
+  "summary": "Iter181: all 3 requested features work. (1) AI images on the site and profile cards: POST /admin/ai/imagens/{iid}/usar (404 for an unknown id, 422 for an invalid local, 401 without auth), GET /admin/ai/imagens-site, the public GET /site/imagens and GET /site/imagem/{local} (image/jpeg, 404 when nothing is published). /api/conheca shows the hero background-image and <img class='pimg'> in the 4 profile panels. /perfil-inicial shows perfil-{k}-imagem (72x72) when an image is published and the icon when not. Admin > Ajustes > ImagemIACard: the chips publish (✓) and remove ('Imagem retirada.'). (2) IA quality report: GET /admin/ia/qualidade?dias=7|30|90 returns por_modelo/por_finalidade/documentos. A support-chat call was recorded in por_modelo (Claude Sonnet 5.5). Older peças show 'não registrado (anterior ao registro)'. The screen /admin/qualidade-ia opens from admin-open-qualidade-ia; the 7/30/90 chips reload the data (44px tall); layout is fine at 390px and 1280px. (3) Obsolete tests: tests/obsoletos has 78 files (60 test_*.py + 18 scripts) plus LEIA-ME.md, pytest.ini has norecursedirs=obsoletos, and collection gives 1726 with no errors. Full run in /tmp/full2.log finished: 241 failed, 1240 passed, 112 skipped, 135 errors (19m46s). The causes are environment or outdated tests, none in the new features. Classification: 131 rate limit (muitas_tentativas/429, per-IP limit in the preview), about 17 still asserting 200 on retired features that now return 410, 12 retired plans (planos_encerrados/plano_fora_de_venda), 12 'Event loop is closed', 7 DuplicateKeyError cpf_unico, 12 with 402/saldo_insuficiente cascading into KeyError, 4 Cloudflare HTML, 1 transient Mongo AutoReconnect (500 on /office/marca/logo), and the rest are outdated expectations (terms v6 vs v7, iter121 credit table, sitemap 6 vs 7, conheca copy, cache-control rewritten by the ingress). All images were removed at the end (imagens-site.locais = {}).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/admin/ia/qualidade", "issue": "'dias' is clamped to 1..365 in the query, but the response echoes the raw value (dias=0 -> 0, -5 -> -5, 9999 -> 9999). Validate with Query(ge=1, le=365) or return the clamped value."},
+      {"endpoint": "GET /api/admin/ia/qualidade", "issue": "revisoes_consumidor (Relatório) is not filtered by 'desde' (the period), unlike pecas and procuracoes. drive_analyses (Petição inicial modelo, which saves 'ia') does not appear in the documents list."},
+      {"endpoint": "GET /api/admin/ia/qualidade", "issue": "PPP report (ppp_analyses.draft), conferência (triages.ai_result), Laudo and Leitura do CNIS do not save 'ia' on the document itself. They only appear aggregated in por_finalidade, so 'mostrar em cada relatório qual IA escreveu' is only partly covered (peças, revisão, procurações/docs do advogado)."},
+      {"endpoint": "_llm_send callers", "issue": "About 10 calls have no finalidade (quiz fast at server.py:3538, support chat :7924, studio :3833, help :3886, chat :7858, exigência :17330, assistente :18211, :13944). All fall under 'Resposta curta'/'Documento', mixing quiz with support. 'Peça: recurso_guiado' shows the raw key instead of a human-readable label."},
+      {"endpoint": "db.ia_registro", "issue": "No index on 'em' and no TTL. Every LLM call (including each quiz question) inserts a row and the screen aggregates with $match em, so it will slow down as the collection grows."},
+      {"endpoint": "_SITE_IMGS (in-memory cache)", "issue": "Published images are kept in process memory. With more than one worker/replica in production, the other instances stay stale until restart. Prefer reading from app_settings with a short TTL cache."},
+      {"endpoint": "GET /api/site/imagem/{local}", "issue": "The app sends Cache-Control public, max-age=3600, but the preview ingress rewrites it to no-store. Informational only, not an app bug."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Admin > Ajustes > Criar imagens com IA", "issues": ["Location chips (imagem-ia-{id}-usar-{local}) are 36px tall (chip minHeight 36), below the 44px minimum. ImagemIACard.tsx:77"]},
+      {"screen": "/admin/qualidade-ia", "issues": ["Text 'Escrito por não registrado (anterior ao registro)' reads awkwardly; suggest 'IA não registrada (peça anterior ao registro)'.", "Same finalidade appears on 2 lines for different models ('Resposta curta: Claude Haiku' and 'Resposta curta: Claude Sonnet'), which is OK but would read better grouped."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter181_imagens_site_ia_qualidade.py", "/app/test_reports/pytest/pytest_iter181.xml", "/tmp/full2.log"],
+  "action_items": [
+    "(Optional) Save 'ia' (from _IA_USO.get()) on ppp_analyses.draft, conferência/triages, laudos and CNIS reading, and list them (plus drive_analyses) in /admin/ia/qualidade.documentos, to fully cover 'cada relatório'.",
+    "Pass finalidade to all _llm_send calls (Questionário, Chat de suporte, Estúdio, Exigência, Assistente) and map 'Peça: <tipo>' to a readable label.",
+    "Create an index (and optionally a TTL of about 180 days) on db.ia_registro.em.",
+    "Clamp/validate 'dias' with Query(ge=1, le=365) and apply 'desde' to revisoes_consumidor.",
+    "Raise ImagemIACard chips to minHeight 44.",
+    "Consider reading _SITE_IMGS from the DB with a short TTL so multiple replicas stay in sync.",
+    "Full suite: also move to obsoletos the tests that assert on retired features (410/planos_encerrados): test_iteration23_cnis (gov_save), test_iteration88_compliance_v6 (gov_vault, terms v6), test_iteration10_fixed_price_billing, test_iter97_saas_gemini::test_legal_chat_403, test_iteration89_conference_directory_pro (doctors/lawyers), test_iter58_site_web_seo (medico login, cache), test_iteration66_promo_codes, test_iteration5_billing_debit. Update outdated expectations in test_iter121_creditos_prazo_pecas (credit table), test_iteration96_public_texts_sitemap (sitemap 7->6, 'Planos' now in conheca) and test_iteration38 (documentos_pessoais). The large-error suites (iter145, iter146, iter161, iter162, iteration102, iteration105, iter150, acesso_codigo, iteration103) failed in setup because of the per-IP rate limit (muitas_tentativas) and need fixtures that reuse accounts."
+  ],
+  "critical_code_review_comments": [
+    "_ia_registrar writes to a ContextVar; it works because _llm_send is awaited directly. If someone wraps it in asyncio.create_task/gather, the context is copied and the peça will lose 'ia'.",
+    "admin_imagem_usar with usar:false only removes the location if it points to the same iid (correct), and still returns 200 if it did not (idempotent).",
+    "_landing_catalogo_html uses an absolute URL ({base}) in the hero and a relative one in pimg. Both work under /api/conheca."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter181_imagens_site_ia_qualidade.py (new)"],
+  "success_rate": {"backend": "100% (15/15 new tests); full suite 1240/1728 passed, failures from environment/outdated tests", "frontend": "100% of requested flows (perfil-inicial with/without image, conheca hero/pimg, ImagemIACard chips, Qualidade da IA at 390/1280)"},
+  "seed_data_creation": "None. Images published temporarily and removed at the end. One TEST_ support-chat message on the equipe@inssfacil.com account (support_messages) plus 1 ia_registro row.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin UI login: /admin-login -> fill -> submit -> tap 'Equipe de Suporte Administrativo' -> admin-group-mais. Existing image img_2dc23f3b24c1; do NOT generate new ones. Run the new suite with -n0. Restore imagens-site.locais = {} at the end (the test fixture already does this). The preview rate limit (muitas_tentativas) breaks most of the full suite."
+}

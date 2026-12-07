@@ -630,3 +630,12 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Imagens: gemini-3.1-flash-image-preview, POST/GET /api/admin/ai/imagens, salvas no object storage (coleção imagens_ia).
 ## dez/2026 — Textos dos serviços pelo responsável
 - /admin/textos-servicos; GET/POST /api/admin/textos-servicos[/{perfil}/{slug}] (rascunho/aprovar/recusar/restaurar, TX-01..03); coleções textos_servicos e textos_servicos_log; aprovado aplicado em _cob.CATALOGO no startup e a cada decisão.
+
+## dez/2026 — Imagens no site, registro da IA, testes obsoletos
+- Imagens IA: POST /api/admin/ai/imagens/{id}/usar {local: hero|consumidor|escritorio|contabil|empresa, usar}; GET /api/admin/ai/imagens-site; públicos GET /api/site/imagens e /api/site/imagem/{local}; app_settings key imagens_site; cache _SITE_IMGS. Topo (hero) com imagem de fundo e banner .pimg em cada painel de perfil na /api/conheca; cartões de perfil-inicial no app.
+- Registro da IA: _llm_send(finalidade=...) grava db.ia_registro e _IA_USO (contextvar); peça guarda corpo['ia'] e carimbo.modelo real; revisão consumidor resultado.ia; procuracoes.ia; drive_analyses.ia. GET /api/admin/ia/qualidade?dias= ; tela /admin/qualidade-ia.
+- Testes: 78 arquivos movidos para backend/tests/obsoletos (ignorados por norecursedirs no pytest.ini), com LEIA-ME.
+
+## dez/2026 — Galeria e Minhas funções
+- Galeria: POST /api/admin/ai/imagens/{id}/galeria {galeria, legenda}; público GET /api/site/galeria/{id}; seção #galeria na /api/conheca (some sem imagens); chip 'Galeria' no ImagemIACard.
+- Minhas funções: GET /api/minhas-funcoes (PF) e GET /api/espaco/funcoes (profissional, por caso); POST /api/minhas-funcoes/reenviar e /api/espaco/funcoes/reenviar {tipo: resultado|peca, id, email} -> link 7 dias GET /api/entrega/{token} (registra aberturas, coleção entregas_links). Relações entre serviços em backend/data/relacoes_servicos.json (usar_em + sugestões com motivo). Tela /minhas-funcoes (Perfil > Minhas funções contratadas); profissional no app nativo abre no site.

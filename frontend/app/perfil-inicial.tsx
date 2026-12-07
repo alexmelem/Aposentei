@@ -1,12 +1,12 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { Logo } from "@/src/components/Logo";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { api } from "@/src/utils/api";
+import { API_URL, api } from "@/src/utils/api";
 import { useAuth } from "@/src/utils/auth";
 
 const OPCOES = [
@@ -23,6 +23,8 @@ export default function PerfilInicial() {
   const { refresh, user } = useAuth() as any;
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [imgs, setImgs] = useState<Record<string, string>>({});
+  useEffect(() => { api<Record<string, string>>("/site/imagens").then(setImgs).catch(() => {}); }, []);
   const escolher = async (k: string) => {
     setBusy(k); setErr(null);
     if (!user) {  // visitante: guarda o perfil; profissional precisa de conta para abrir o espaço
@@ -54,7 +56,8 @@ export default function PerfilInicial() {
       {OPCOES.map((o) => (
         <Pressable key={o.k} testID={`perfil-${o.k}`} disabled={!!busy} onPress={() => escolher(o.k)} accessibilityRole="button"
           style={({ pressed }) => [s.card, pressed && { borderColor: colors.brandPrimary }]}>
-          <View style={s.ic}><MaterialCommunityIcons name={o.icon as any} size={30} color={colors.brandPrimary} /></View>
+          {imgs[o.k] ? <Image source={{ uri: `${API_URL}${imgs[o.k]}` }} style={s.img} resizeMode="cover" testID={`perfil-${o.k}-imagem`} accessibilityIgnoresInvertColors />
+            : <View style={s.ic}><MaterialCommunityIcons name={o.icon as any} size={30} color={colors.brandPrimary} /></View>}
           <View style={{ flex: 1 }}><Text style={s.t}>{o.t}</Text><Text style={s.d}>{o.d}</Text></View>
           {busy === o.k ? <ActivityIndicator color={colors.brandPrimary} /> : <MaterialCommunityIcons name="chevron-right" size={26} color={colors.muted} />}
         </Pressable>
@@ -74,6 +77,7 @@ const s = StyleSheet.create({
   lead: { fontSize: fontSize.base, lineHeight: 24, color: colors.muted },
   card: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 88, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
   ic: { width: 52, height: 52, borderRadius: 26, backgroundColor: colors.brandTertiary, alignItems: "center", justifyContent: "center" },
+  img: { width: 72, height: 72, borderRadius: radius.md, backgroundColor: colors.brandTertiary },
   t: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   d: { fontSize: fontSize.sm, lineHeight: 20, color: colors.muted },
   link: { minHeight: 48, alignItems: "center", justifyContent: "center" },

@@ -104,6 +104,7 @@ export default function Profile() {
           </View>
         ) : null}
         <ListRow testID="profile-contact" title="Contatos e endereço" onPress={() => router.push("/contact")} />
+        <ListRow testID="profile-funcoes" title="Minhas funções contratadas" sub="Andamento, resultados, próximo passo e plano" onPress={() => router.push("/minhas-funcoes" as any)} />
         <ListRow testID="profile-docs" title="Meus documentos" onPress={() => router.push("/documents")} />
         <ListRow testID="profile-billing" title="Pagamentos e boletos" onPress={() => router.push("/billing")} />
         <ListRow testID="profile-pin" title="PIN e senha" sub="Entrar com CPF e PIN ou CPF e senha" onPress={() => router.push("/pin-config" as any)} />

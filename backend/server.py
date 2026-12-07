@@ -57,6 +57,7 @@ from logo_data import LOGO_PNG
 from io import BytesIO as _io_bytes
 PUBLIC_BASE = {"url": None}  # último endereço público visto (para links em e-mails enviados em segundo plano)
 import contextvars as _cv
+_IA_USO = _cv.ContextVar("ia_uso", default=None)  # qual IA escreveu o último texto da requisição (vai no carimbo da peça e no relatório)
 _AI_CTX = _cv.ContextVar("ai_ctx", default=None)  # rota, usuário e espaço da requisição: atribui o custo de IA ao serviço e ao cliente
 
 
@@ -2078,12 +2079,12 @@ async def _drive_save_analysis(user: dict, step: dict, history: list):
         facts = "\n".join([f"Benefício: {bname}", f"Nome: {u.get('name') or '[preencher]'}", f"CPF: {u.get('cpf') or '[preencher]'}",
                             f"Endereço: {u.get('address') or '[preencher]'}", f"Explicação da análise: {step.get('explicacao') or ''}"] +
                            [f"{h.get('q')} -> {h.get('a')}" for h in history][:40])
-        text = await _llm_send(PETITION_SYSTEM, facts, doc=True)
+        text = await _llm_send(PETITION_SYSTEM, facts, doc=True, finalidade="Petição inicial (modelo)")
         lines = [ln.strip() for ln in (text or "").replace("**", "").splitlines()]
         res = await _drive_save(u, f"Peticao inicial (modelo) - {stamp} - {bname}.docx",
                                 _render_docx(f"Modelo de petição inicial — {bname}", lines + ["", "Modelo gerado automaticamente para revisão do advogado responsável."]), DOCX_MIME, DRIVE_SUBPASTAS[3])
         if res:
-            await db.drive_analyses.insert_one({"user_id": u["user_id"], "kind": "peticao", "name": f"Modelo de petição inicial — {bname}", "link": res.get("link"), "file_id": res.get("file_id"), "created_at": now_utc()})
+            await db.drive_analyses.insert_one({"user_id": u["user_id"], "kind": "peticao", "name": f"Modelo de petição inicial — {bname}", "link": res.get("link"), "file_id": res.get("file_id"), "ia": _IA_USO.get(), "created_at": now_utc()})
     except Exception as e:
         logger.warning("drive analysis save failed: %s", e)
 
@@ -3290,7 +3291,19 @@ def _parse_json(raw: str) -> dict:
 
 
 
-async def _llm_send(system: str, text: str, doc: bool = False, fast: bool = False, prefer: Optional[tuple] = None) -> str:
+IA_NOMES = {"gemini-3-flash-preview": "Gemini 3 Flash", "gemini-3.1-pro-preview": "Gemini 3.1 Pro", "claude-sonnet-5-5": "Claude Sonnet 5.5",
+            "claude-haiku-5-5": "Claude Haiku 5.5", "gpt-5.2": "GPT-5.2"}
+
+
+async def _ia_registrar(prov: str, model: str, reserva: bool, finalidade: str, ms: int, doc: bool):
+    info = {"provedor": prov, "modelo": model, "nome": IA_NOMES.get(model, model), "chave": "propria" if prov == "gemini" else "emergent", "reserva": reserva}
+    _IA_USO.set(info)
+    with suppress(Exception):
+        await db.ia_registro.insert_one({**info, "finalidade": finalidade, "documento": doc, "ms": ms, "em": now_utc()})
+    return info
+
+
+async def _llm_send(system: str, text: str, doc: bool = False, fast: bool = False, prefer: Optional[tuple] = None, finalidade: str = "") -> str:
     """Envia para a IA principal (config ai_provider) e usa a outra como reserva automática.
     fast=True: modelo rápido primeiro (perguntas do questionário), com o principal de reserva."""
     from emergentintegrations.llm.chat import LlmChat, UserMessage
@@ -3304,13 +3317,15 @@ async def _llm_send(system: str, text: str, doc: bool = False, fast: bool = Fals
     if own:  # assinatura Gemini própria da equipe: vai primeiro (Flash no simples, Pro em peças e textos longos); se falhar, a IA da plataforma assume
         order = [("gemini", GEMINI_OWN_MODEL if fast or not (doc or len(text) > 6000) else GEMINI_PRO_MODEL)] + order
     last = None
-    for prov, model in order:
+    for n, (prov, model) in enumerate(order):
+        t0 = time.monotonic()
         try:
             chat = LlmChat(api_key=own if prov == "gemini" else EMERGENT_LLM_KEY, session_id=f"llm_{uuid.uuid4().hex[:8]}", system_message=system if doc else system + NO_INSS_RULE).with_model(prov, model)
             resp = await chat.send_message(UserMessage(text=text))
             out = resp.text if hasattr(resp, "text") else str(resp)
             out = out if doc else _no_inss(out)  # documentos, contratos e petições podem citar o INSS
             if out and out.strip():
+                await _ia_registrar(prov, model, n > 0, finalidade or ("Documento" if doc else "Resposta curta"), int((time.monotonic() - t0) * 1000), doc)
                 return out
         except Exception as e:
             last = e
@@ -3410,6 +3425,111 @@ async def admin_imagem_arquivo(iid: str, admin=Depends(require_admin)):
     return Response(content=content, media_type=ctype)
 
 
+SITE_LOCAIS = {"hero": "Topo da página web", "consumidor": "Perfil: você e sua família", "escritorio": "Perfil: advogados e escritórios",
+               "contabil": "Perfil: contadores", "empresa": "Perfil: empresas"}
+_SITE_GALERIA: list = []  # imagens que a equipe escolheu para a galeria da página web, na ordem escolhida
+_SITE_IMGS: dict = {}  # local -> imagem_id, carregado no startup e a cada troca (a página web é montada sem consultar o banco)
+
+
+async def _site_imgs_carregar():
+    g = await db.app_settings.find_one({"key": "imagens_site"}, {"_id": 0}) or {}
+    _SITE_IMGS.clear()
+    _SITE_IMGS.update({k: v for k, v in (g.get("locais") or {}).items() if k in SITE_LOCAIS and v})
+    _SITE_GALERIA[:] = [{"id": x["imagem_id"], "legenda": x.get("legenda") or ""} async for x in db.imagens_ia.find({"galeria": True}, {"_id": 0, "imagem_id": 1, "legenda": 1}).sort("galeria_em", ASCENDING).limit(24)]
+
+
+class ImagemUsoIn(BaseModel):
+    local: str = Field(pattern=r"^(hero|consumidor|escritorio|contabil|empresa)$")
+    usar: bool = True
+
+
+@api.post("/admin/ai/imagens/{iid}/usar")
+async def admin_imagem_usar(iid: str, body: ImagemUsoIn, admin=Depends(require_admin)):
+    """Coloca (ou tira) a imagem no topo da página web ou no cartão de um perfil, na página e no app."""
+    if not await db.imagens_ia.find_one({"imagem_id": iid}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="not_found")
+    if body.usar:
+        await db.app_settings.update_one({"key": "imagens_site"}, {"$set": {"key": "imagens_site", f"locais.{body.local}": iid, "em": now_utc(), "por": admin.get("email")}}, upsert=True)
+    else:
+        await db.app_settings.update_one({"key": "imagens_site", f"locais.{body.local}": iid}, {"$unset": {f"locais.{body.local}": 1}})
+    await _site_imgs_carregar()
+    return {"locais": dict(_SITE_IMGS), "nomes": SITE_LOCAIS}
+
+
+class GaleriaIn(BaseModel):
+    galeria: bool
+    legenda: str = Field("", max_length=140)
+
+
+@api.post("/admin/ai/imagens/{iid}/galeria")
+async def admin_imagem_galeria(iid: str, body: GaleriaIn, admin=Depends(require_admin)):
+    """Põe ou tira a imagem da galeria da página web, com legenda opcional."""
+    r = await db.imagens_ia.update_one({"imagem_id": iid}, {"$set": {"galeria": body.galeria, "legenda": body.legenda.strip(), "galeria_em": now_utc()}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    await _site_imgs_carregar()
+    return {"galeria": list(_SITE_GALERIA)}
+
+
+@api.get("/site/galeria/{iid}")
+async def site_galeria_img(iid: str):
+    if not any(x["id"] == iid for x in _SITE_GALERIA):
+        raise HTTPException(status_code=404, detail="not_found")
+    x = await db.imagens_ia.find_one({"imagem_id": iid}, {"_id": 0})
+    if not x:
+        raise HTTPException(status_code=404, detail="not_found")
+    content, ctype = await run_in_threadpool(_get_object_sync, x["storage_path"])
+    return Response(content=content, media_type=ctype, headers={"Cache-Control": "public, max-age=3600"})
+
+
+@api.get("/admin/ai/imagens-site")
+async def admin_imagens_site(admin=Depends(require_admin)):
+    return {"locais": dict(_SITE_IMGS), "nomes": SITE_LOCAIS, "galeria": list(_SITE_GALERIA)}
+
+
+@api.get("/site/imagens")
+async def site_imagens():
+    """Público: onde há imagem escolhida pela equipe (topo e cartões de perfil)."""
+    return {k: f"/api/site/imagem/{k}?v={v[-6:]}" for k, v in _SITE_IMGS.items()}
+
+
+@api.get("/site/imagem/{local}")
+async def site_imagem(local: str):
+    iid = _SITE_IMGS.get(local)
+    x = await db.imagens_ia.find_one({"imagem_id": iid}, {"_id": 0}) if iid else None
+    if not x:
+        raise HTTPException(status_code=404, detail="not_found")
+    content, ctype = await run_in_threadpool(_get_object_sync, x["storage_path"])
+    return Response(content=content, media_type=ctype, headers={"Cache-Control": "public, max-age=3600"})
+
+
+@api.get("/admin/ia/qualidade")
+async def admin_ia_qualidade(dias: int = 30, admin=Depends(require_admin)):
+    """Qual IA escreveu cada peça e relatório, quantas vezes a reserva assumiu e o tempo médio, para a equipe acompanhar a qualidade."""
+    dias = max(1, min(dias, 365))
+    desde = now_utc() - timedelta(days=dias)
+    por_modelo = [{"nome": IA_NOMES.get(x["_id"]["m"], x["_id"]["m"]), "modelo": x["_id"]["m"], "chave": "propria" if x["_id"]["p"] == "gemini" else "emergent",
+                   "usos": x["n"], "reserva": x["r"], "ms_medio": int(x["ms"] or 0)}
+                  async for x in db.ia_registro.aggregate([{"$match": {"em": {"$gte": desde}}},
+                                                           {"$group": {"_id": {"m": "$modelo", "p": "$provedor"}, "n": {"$sum": 1}, "r": {"$sum": {"$cond": ["$reserva", 1, 0]}}, "ms": {"$avg": "$ms"}}},
+                                                           {"$sort": {"n": -1}}])]
+    por_fin = [{"finalidade": x["_id"]["f"], "nome": IA_NOMES.get(x["_id"]["m"], x["_id"]["m"]), "usos": x["n"]}
+               async for x in db.ia_registro.aggregate([{"$match": {"em": {"$gte": desde}}}, {"$group": {"_id": {"f": "$finalidade", "m": "$modelo"}, "n": {"$sum": 1}}}, {"$sort": {"n": -1}}, {"$limit": 40}])]
+    docs = []
+    async for p in db.pecas.find({"created_at": {"$gte": desde}}, {"_id": 0, "peca_id": 1, "titulo": 1, "tipo": 1, "versao": 1, "created_at": 1, "ia": 1, "carimbo.modelo": 1, "validada": 1, "office_id": 1}).sort("created_at", DESCENDING).limit(60):
+        ia = p.get("ia") or {}
+        mod = ia.get("modelo")  # peças antigas não têm registro: o carimbo antigo listava as IAs possíveis, não a que escreveu
+        docs.append({"tipo": "Peça", "titulo": p.get("titulo") or p.get("tipo"), "versao": p.get("versao"), "em": p.get("created_at"), "ia": IA_NOMES.get(mod, mod) if mod else "não registrado (anterior ao registro)",
+                     "reserva": bool(ia.get("reserva")), "validada": bool(p.get("validada")), "profissional": bool(p.get("office_id"))})
+    async for r in db.revisoes_consumidor.find({"resultado.ia": {"$exists": True}, "resultado.em": {"$gte": desde.isoformat()}}, {"_id": 0, "resultado.ia": 1, "resultado.em": 1}).sort("resultado.em", DESCENDING).limit(20):
+        ia = r["resultado"].get("ia") or {}
+        docs.append({"tipo": "Relatório", "titulo": "Revisão do benefício", "em": r["resultado"].get("em"), "ia": ia.get("nome") or "não registrado", "reserva": bool(ia.get("reserva"))})
+    async for d in db.procuracoes.find({"ia": {"$exists": True}, "created_at": {"$gte": desde}}, {"_id": 0, "tipo_label": 1, "ia": 1, "created_at": 1}).sort("created_at", DESCENDING).limit(20):
+        docs.append({"tipo": "Documento", "titulo": d.get("tipo_label"), "em": d.get("created_at"), "ia": (d.get("ia") or {}).get("nome") or "não registrado", "reserva": bool((d.get("ia") or {}).get("reserva"))})
+    docs.sort(key=lambda x: str(x.get("em") or ""), reverse=True)
+    return {"dias": dias, "por_modelo": por_modelo, "por_finalidade": por_fin, "documentos": [_iso_all(x) for x in docs[:100]]}
+
+
 @api.delete("/admin/ai/gemini-key")
 async def admin_gemini_delete(admin=Depends(require_admin)):
     await db.app_settings.delete_one({"key": "gemini_own"})
@@ -3444,7 +3564,7 @@ async def _quiz_next(history: list, modo: Optional[str] = None) -> dict:
     guide = (await _get_config()).get("quiz_guidance") or ""
     system = QUIZ_PROMPT + (QUIZ_MODO_ADVOGADO if modo == "advogado" else "") + (f"\n\nORIENTAÇÕES EXTRAS DA EQUIPE (siga sempre):\n{guide}" if guide else "")
     ask = f"Perguntas e respostas até agora:\n{convo}\n\nQual o próximo passo? (JSON)"
-    step = _parse_json(await _llm_send(system, ask, fast=True))  # modelo rápido (~2 s em vez de ~5 s); o principal fica de reserva
+    step = _parse_json(await _llm_send(system, ask, fast=True, finalidade="Questionário"))  # modelo rápido (~2 s em vez de ~5 s); o principal fica de reserva
     if len(history) >= 14 and step.get("tipo") != "resultado":
         step = {"tipo": "resultado", "benefit_key": "indefinido", "benefit_name": "Precisamos conversar melhor", "explicacao": "Com as respostas não deu para ter certeza. Nossa equipe pode te ajudar.", "documentos": [], "proximos_passos": []}
     if step.get("tipo") == "resultado":  # análise preliminar gratuita: só conformidade, sem data nem valor
@@ -3739,7 +3859,7 @@ async def studio_generate(body: StudioIn, admin=Depends(require_admin)):
            "perguntas": f"Orientações atuais: {cfg.get('quiz_guidance') or '(nenhuma)'}",
            "melhoria": "Funcionalidades atuais: triagem por IA, planos (guiado 12x / jurídico 12x), documentos, assinatura, reunião com advogado, financeiro Asaas, desconto PrevSempre, atendimento IA, leads Meta, painel admin."}[body.kind]
     try:
-        out = _parse_json(await _llm_send(STUDIO_PROMPTS[body.kind], f"{ctx}\n\nPedido do administrador: {body.instruction}"))
+        out = _parse_json(await _llm_send(STUDIO_PROMPTS[body.kind], finalidade="Estúdio de divulgação", text=f"{ctx}\n\nPedido do administrador: {body.instruction}"))
     except Exception as e:
         logger.error("studio: %s", e)
         raise HTTPException(status_code=500, detail="ai_failed")
@@ -4196,7 +4316,8 @@ async def landing_page(req: Request):
             .replace("{{CNPJ}}", _esc(cfg.get("company_cnpj") or "29.242.165/0001-51"))
             .replace("{{BASE}}", base)
             .replace("{{DEPOIMENTOS}}", await _testimonials_html())
-            .replace("{{CATALOGO}}", _landing_catalogo_html())
+            .replace("{{CATALOGO}}", _landing_galeria_html(base) + _landing_catalogo_html())
+            .replace('<header class="hero">', f'<header class="hero" style="background-image:linear-gradient(rgba(16,40,90,.78),rgba(16,40,90,.78)),url({base}/api/site/imagem/hero?v={_SITE_IMGS["hero"][-6:]});background-size:cover;background-position:center">' if _SITE_IMGS.get("hero") else '<header class="hero">', 1)
             .replace("{{PLANOS}}", _landing_planos_html())
             .replace("{{GALLERY}}", "".join(
                 f"<figure class='shot'><div class='fr'><img src='{base}/api/landing-img/{n}.jpg' alt='Tela do app: {t}' loading='lazy' width='390' height='780'></div><figcaption>{t}<small>{d}</small></figcaption></figure>"
@@ -4210,6 +4331,16 @@ _LANDING_TPL: Optional[str] = None
 
 def _brl_txt(v: float) -> str:
     return "R$ " + f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".").replace(",00", "")
+
+
+def _landing_galeria_html(base: str) -> str:
+    """Galeria de imagens escolhidas pela equipe; some da página quando não há nenhuma."""
+    if not _SITE_GALERIA:
+        return ""
+    figs = "".join(f"<figure class='gia'><img src='{base}/api/site/galeria/{x['id']}' alt='{_esc(x['legenda'] or 'Imagem do Aposentei!')}' loading='lazy'>"
+                   + (f"<figcaption>{_esc(x['legenda'])}</figcaption>" if x["legenda"] else "") + "</figure>" for x in _SITE_GALERIA)
+    return ("<section id='galeria'><div class='w'><h2>Galeria</h2><p class='sub'>Quem o Aposentei! ajuda no dia a dia.</p>"
+            f"<div class='gias'>{figs}</div></div></section>")
 
 
 def _landing_catalogo_html() -> str:
@@ -4265,7 +4396,8 @@ def _landing_catalogo_html() -> str:
             + "</details>" for g, lst in grupos.items())
         kpis = "".join(f"<div class='kp'><b>{_esc(v)}</b><span>{_esc(d)}</span></div>" for v, d in GANHOS[k])
         abas.append(f"<input type='radio' name='pf' id='pf-{k}'{' checked' if n == 0 else ''}><label for='pf-{k}' class='tab'>{ICO_P[k]} {t.replace('Para ', '').capitalize()}</label>")
-        paineis.append(f"<div class='pn pn-{k}' id='perfil-{k}'><div class='kps'>{kpis}</div><div class='temas'>{cards}</div>"
+        img = f"<img class='pimg' src='/api/site/imagem/{k}?v={_SITE_IMGS[k][-6:]}' alt='{_esc(t)}' loading='lazy'>" if _SITE_IMGS.get(k) else ""
+        paineis.append(f"<div class='pn pn-{k}' id='perfil-{k}'>{img}<div class='kps'>{kpis}</div><div class='temas'>{cards}</div>"
                        f"<p class='fine'>{len(itens)} serviços organizados em {len(grupos)} temas. Toque em um tema para ver os serviços.</p></div>")
     css_tabs = "".join(f"#pf-{k}:checked~.pns .pn-{k}{{display:block}}#pf-{k}:checked+label{{background:var(--brand,#0b5);color:#fff;border-color:transparent}}" for k, _, _ in perfis)
     vant = (("Para você e sua família", "Seu caso lido de verdade, antes de pedir o benefício; todos os serviços pagos por um valor fixo no Recorrente; roteiro passo a passo, sem filas desnecessárias."),
@@ -6819,7 +6951,7 @@ async def cnis_periods(doc_id: str, user=Depends(get_user)):
     """1ª etapa: IA lê os vínculos do CNIS e aponta os que podem ser tempo especial (para o cliente confirmar a função)."""
     text = await _cnis_text(doc_id, user["user_id"])
     try:
-        raw = await _llm_send(CNIS_PERIODS_PROMPT, text)
+        raw = await _llm_send(CNIS_PERIODS_PROMPT, text, finalidade="Leitura do CNIS")
         m = re.search(r"\{[\s\S]*\}", raw or "")
         vinculos = (json.loads(m.group(0)) if m else {}).get("vinculos") or []
     except Exception as e:
@@ -7828,7 +7960,7 @@ async def support_chat(body: SupportIn, user=Depends(get_user)):
     convo = "\n".join(f"{'Cliente' if m['sender'] == 'user' else 'Equipe' if m['sender'] == 'team' else 'Atendente'}: {m['text']}" for m in reversed(hist))
     ctx = await _client_summary(user)
     try:
-        raw = await _llm_send(SUPPORT_PROMPT, f"Dados do cliente:\n{ctx}\n\nConversa até agora:\n{convo or '(início)'}\n\nCliente: {text}\nAtendente:")
+        raw = await _llm_send(SUPPORT_PROMPT, finalidade="Chat de suporte", text=f"Dados do cliente:\n{ctx}\n\nConversa até agora:\n{convo or '(início)'}\n\nCliente: {text}\nAtendente:")
     except Exception as e:
         logger.error("support chat: %s", e)
         raise HTTPException(status_code=500, detail="ai_failed")
@@ -8097,7 +8229,7 @@ async def _conference_job(user: dict, conf_id: str, docs: list, have: set, in128
     facts += (f"\n\nIN PRES/INSS 128/2022 — versão consolidada atualizada em {in128.get('atualizada_em')} ({in128.get('ultima_norma')})."
               + (f" Trechos do portal oficial:\n{exc}" if exc else " (texto do portal indisponível agora: use a versão consolidada mais recente que você conhece e cite os artigos)."))
     try:
-        out = _parse_json(await _llm_send(CONFERENCE_PROMPT, facts))
+        out = _parse_json(await _llm_send(CONFERENCE_PROMPT, facts, finalidade="Relatório: conferência"))
         if not out.get("itens"):
             raise ValueError("vazio")
     except Exception as e:
@@ -8551,7 +8683,7 @@ async def _caepi_atualizar(forcar: bool = False) -> int:
 async def _ppp_conferir(parts: list) -> Optional[dict]:
     """Extrai os campos do PPP, consulta os CAs na base CAEPI e aplica a conferência técnica (GFIP, EPI, CA, responsável, descrição)."""
     try:
-        dados = _json_de(await _llm_send(_pppa.PROMPT_EXTRACAO, "\n\n".join(parts)[:60000], doc=True))
+        dados = _json_de(await _llm_send(_pppa.PROMPT_EXTRACAO, "\n\n".join(parts)[:60000], doc=True, finalidade="Leitura do PPP"))
     except Exception as e:
         logger.warning("ppp extracao: %s", e)
         return None
@@ -8590,7 +8722,7 @@ async def _ppp_draft(ppp_id: str) -> Optional[str]:
             raise RuntimeError("sem_documentos")
         sexo = {"M": "masculino", "F": "feminino"}.get(await _user_sexo(o["user_id"]) or "", "não informado")
         conf = await _ppp_conferir(parts)
-        draft = (await _llm_send(PPP_PROMPT, doc=True, text=f"Sexo do cliente: {sexo}. Data de hoje: {datetime.now(TZ).strftime('%d/%m/%Y')}.\n\n"
+        draft = (await _llm_send(PPP_PROMPT, doc=True, finalidade="Relatório: análise do PPP", text=f"Sexo do cliente: {sexo}. Data de hoje: {datetime.now(TZ).strftime('%d/%m/%Y')}.\n\n"
                                  + (_pppa.texto(conf) + "\n\n" if conf else "") + "\n\n".join(parts))).strip()
         if conf:
             draft += "\n\n" + _pppa.texto(conf)  # a equipe vê a conferência técnica completa ao revisar
@@ -10198,7 +10330,7 @@ async def doctor_laudo_draft(order_id: str, body: Optional[LaudoAiIn] = None, us
               "o que as considerações do médico e os exames mostram, ou o que ainda falta comprovar. NÃO faça diagnóstico, NÃO escreva conclusão nem parecer "
               "(isso é do médico). Não invente dados. Máximo de 300 palavras.")
     try:
-        text = await _llm_send(LAUDO_AI_SYSTEM, prompt, doc=True)
+        text = await _llm_send(LAUDO_AI_SYSTEM, prompt, doc=True, finalidade="Laudo")
     except Exception as e:
         logger.error("laudo draft failed: %s", e)
         raise HTTPException(status_code=502, detail="ia_indisponivel")
@@ -11093,7 +11225,7 @@ async def _legal_petition_facts(c: dict) -> str:
 async def lawyer_petition_draft(client_id: str, user=Depends(require_lawyer)):
     """Rascunho de petição inicial pela IA, com base na conversa e nos documentos do cliente. O advogado revisa e assina."""
     c, lw, _ = await _legal_ctx(client_id, user)
-    text = await _llm_send(LEGAL_PETITION_SYSTEM, await _legal_petition_facts(c), doc=True)
+    text = await _llm_send(LEGAL_PETITION_SYSTEM, await _legal_petition_facts(c), doc=True, finalidade="Petição inicial do advogado")
     if not text:
         raise HTTPException(status_code=502, detail="ia_indisponivel")
     return {"text": text.replace("**", "").strip()}
@@ -12359,7 +12491,7 @@ async def lawyer_doc_create(client_id: str, body: LawyerDocIn, user=Depends(requ
                       ("Data de nascimento", c.get("birth_date") or c.get("nascimento")), ("Advogado", f"{lw.get('name')} — {lw.get('oab')}"), ("Data", datetime.now(TZ).strftime("%d/%m/%Y")),
                       ("Honorários informados pelo advogado", f"{lw.get('fee_mode') or ''} {lw.get('fee_value') or ''}".strip() if body.tipo == "contrato_honorarios" else None)) if v)
     try:
-        text = await _llm_send(LAWYER_DOC_PROMPT, f"Documento: {title}\n\nDados:\n{dados}", doc=True)
+        text = await _llm_send(LAWYER_DOC_PROMPT, f"Documento: {title}\n\nDados:\n{dados}", doc=True, finalidade="Documento do advogado: " + title)
     except Exception:
         raise HTTPException(status_code=502, detail="ia_indisponivel")
     pdf = await run_in_threadpool(_render_pdf, title, [ln.strip() for ln in text.strip().splitlines()] + ["", "Documento gerado pelo software Aposentei! a pedido do(a) advogado(a); a relação é direta entre o(a) cliente e o(a) advogado(a)."])
@@ -12367,7 +12499,7 @@ async def lawyer_doc_create(client_id: str, body: LawyerDocIn, user=Depends(requ
     path = f"{APP_NAME}/procuracoes/{c['user_id']}/{pid}.pdf"
     await run_in_threadpool(_put_object_sync, path, pdf, "application/pdf")
     await db.procuracoes.insert_one({"proc_id": pid, "tipo": body.tipo, "tipo_label": title, "user_id": c["user_id"], "lawyer_id": lw["lawyer_id"], "lawyer_name": lw.get("name"),
-                                     "path": path, "sha256": _hashlib.sha256(pdf).hexdigest(), "status": "aguardando_assinatura", "incompleto": "[COMPLETAR]" in text, "created_at": now_utc()})
+                                     "path": path, "sha256": _hashlib.sha256(pdf).hexdigest(), "status": "aguardando_assinatura", "incompleto": "[COMPLETAR]" in text, "ia": _IA_USO.get(), "created_at": now_utc()})
     # gerar de novo o mesmo tipo substitui o pendente anterior (não acumula duplicados) — só depois de criar o novo
     await db.procuracoes.delete_many({"user_id": c["user_id"], "lawyer_id": lw["lawyer_id"], "status": "aguardando_assinatura", "autentique_id": {"$exists": False},
                                       "tipo": body.tipo, "proc_id": {"$ne": pid}})
@@ -14431,7 +14563,7 @@ async def _revisao_conferir(user: dict):
     textos = [f"=== {KIND_LABEL.get(k, k)} ===\n" + json.dumps(l, ensure_ascii=False)[:15000] for (k, _), l in zip(pares, lidos)]
     lista = "\n".join(f"{h['id']}: {h['enunciado']}" for h in hs)
     try:
-        ia = _json_de(await _llm_send(REV_PROMPT, f"Hipóteses:\n{lista}\n\nDocumentos:\n" + "\n\n".join(textos), doc=True))
+        ia = _json_de(await _llm_send(REV_PROMPT, f"Hipóteses:\n{lista}\n\nDocumentos:\n" + "\n\n".join(textos), doc=True, finalidade="Relatório: revisão do benefício"))
     except Exception:
         raise HTTPException(status_code=502, detail={"codigo": "LD-01", "texto": "A conferência falhou agora. Tente de novo em alguns minutos."})
     por = {str(x.get("id")): x for x in ia.get("hipoteses") or [] if isinstance(x, dict)}
@@ -14447,7 +14579,7 @@ async def _revisao_conferir(user: dict):
     inconc = not any(x["situacao"] in ("indicio", "sem_indicio") for x in itens)
     n = sum(1 for x in itens if x["situacao"] == "indicio")
     out = {"itens": itens, "beneficio": str(ia.get("beneficio") or ""), "dib": str(ia.get("dib") or ""), "rmi": ia.get("rmi"), "linha_juridica": base["linha_juridica"],
-           "inconclusivo": inconc, "estorno": inconc, "indicios": n, "em": now_utc().isoformat(),
+           "inconclusivo": inconc, "estorno": inconc, "indicios": n, "em": now_utc().isoformat(), "ia": _IA_USO.get(),
            "resumo": (f"Encontramos {n} ponto(s) que podem aumentar o seu benefício." if n else "Não encontramos sinal de diferença com os documentos enviados.") if not inconc
            else "Com os documentos enviados não foi possível concluir. Envie os documentos que faltam; se não tiver, você pode pedir o estorno.",
            "proximos": ["Leve este relatório a um advogado de sua confiança para calcular a diferença e pedir a revisão.",
@@ -16325,13 +16457,15 @@ async def _peca_gerar(tipo: str, fatos: str, slug: str, quem: dict, responsavel:
         extra = "" if not tentativa else ("\n\nResponda apenas o JSON pedido." if not ach else
                                          "\n\nA versão anterior foi bloqueada nestes trechos; reescreva sem eles: " + "; ".join(f"{a['motivo']}: {a['trecho']}" for a in ach))
         try:
-            corpo = _pc.ler(await _llm_send(sysm, base_prompt + extra, doc=True), tipo, teses, lacunas, sementes, pontos, grau)
+            corpo = _pc.ler(await _llm_send(sysm, base_prompt + extra, doc=True, finalidade="Peça: " + {"recurso_guiado": "recurso guiado", "recurso": "recurso administrativo"}.get(tipo, tipo.replace("_", " "))), tipo, teses, lacunas, sementes, pontos, grau)
         except ValueError:
             ach = []
             continue
         ach = _bc.varrer("\n".join(p for x in corpo["secoes"] for p in x["paragrafos"]), citaveis)
         if not ach:
-            corpo["carimbo"] = _pc.carimbo("|".join(f"{a}:{b}" for a, b in [("anthropic", "claude-sonnet-5-5"), ("openai", "gpt-5.2")]), responsavel,
+            ia = _IA_USO.get() or {}
+            corpo["ia"] = ia
+            corpo["carimbo"] = _pc.carimbo(f"{ia.get('provedor', '')}:{ia.get('modelo', '')}", responsavel,
                                            now_utc().isoformat(), corpo["teses_usadas"], corpo["lacunas"], motor_id, corpo.get("grau"), _BASE["versao"])
             return corpo
     if ach:
@@ -16370,13 +16504,13 @@ async def peca_sugerir(peca_id: str, body: SugerirIn, user=Depends(get_user)):
     sec = {"titulo": p["secoes"][body.indice]["titulo"], "paragrafos": [body.texto] if body.texto.strip() else p["secoes"][body.indice]["paragrafos"]}
     sysm = _pc.SYSTEM_GUIADO if p["tipo"] == "recurso_guiado" else _pc.SYSTEM
     try:
-        r = _pc.ler_secao(await _llm_send(sysm, _pc.prompt_secao(p["tipo"], p.get("fatos") or "", sec, body.orientacao), doc=True))
+        r = _pc.ler_secao(await _llm_send(sysm, _pc.prompt_secao(p["tipo"], p.get("fatos") or "", sec, body.orientacao), doc=True, finalidade="Peça: sugestão de seção"))
     except Exception:
         raise HTTPException(status_code=502, detail="ia_indisponivel")
     ach = _bc.varrer("\n".join(r["paragrafos"]), _bc.atos_citaveis(_BASE))
     if ach:  # G6 vale também para a sugestão de uma seção
         raise HTTPException(status_code=422, detail={"codigo": "G6", "texto": "A sugestão tinha trechos proibidos e foi descartada. Peça de novo.", "trechos": ach})
-    return {"titulo": sec["titulo"], "paragrafos": r["paragrafos"], "pendencias": r["pendencias"]}
+    return {"titulo": sec["titulo"], "paragrafos": r["paragrafos"], "pendencias": r["pendencias"], "ia": _IA_USO.get()}
 
 
 @api.post("/pecas/{peca_id}/editar")
@@ -16490,7 +16624,7 @@ async def _quest_criar(dono: dict, slug: str, grau: str, tipo: str, fatos: str, 
     perg = None
     for _ in range(2):
         try:
-            perg = _pc.ler_questionario(await _llm_send(_pc.SYSTEM_QUEST, _pc.prompt_questionario(fatos, pontos, sementes, tipo), doc=True), pontos, sementes, etapas)
+            perg = _pc.ler_questionario(await _llm_send(_pc.SYSTEM_QUEST, _pc.prompt_questionario(fatos, pontos, sementes, tipo), doc=True, finalidade="Peça: questionário"), pontos, sementes, etapas)
             break
         except Exception as e:
             logger.warning("questionario falhou: %s", e)
@@ -17232,7 +17366,7 @@ async def _exigencia(p: dict, texto: str, file: Optional[UploadFile], nome: str,
                 raise HTTPException(status_code=422, detail={"codigo": "EX-02", "texto": "Arquivo vazio ou maior que 15 MB."})
             raw = await _analyze_image_ai(data, file.content_type or "application/pdf", _exi.PROMPT + (f" Observação do titular: {texto[:1500]}" if texto else ""))
         else:
-            raw = await _llm_send(_exi.PROMPT, f"Texto da exigência informado:\n{texto[:4000]}", doc=True, fast=True)
+            raw = await _llm_send(_exi.PROMPT, f"Texto da exigência informado:\n{texto[:4000]}", doc=True, fast=True, finalidade="Leitura de exigência")
         d = _exi.ler(raw)
     except HTTPException:
         raise
@@ -18113,7 +18247,7 @@ async def office_ai_ask(body: OfficeAiIn, ctx=Depends(office_ctx)):
     hist = await db.office_ai_history.find(_repo(ctx).f({"user_id": ctx["user_id"]}), {"_id": 0, "pergunta": 1, "resposta": 1}).sort("at", DESCENDING).limit(4).to_list(4)
     contexto = "".join(f"Profissional: {h['pergunta']}\nAssistente: {h['resposta']}\n" for h in reversed(hist))
     try:
-        resp = await _llm_send(system, (f"Conversa anterior:\n{contexto}\n" if contexto else "") + f"Profissional: {body.pergunta}", fast=True)
+        resp = await _llm_send(system, finalidade="Assistente do profissional", text=(f"Conversa anterior:\n{contexto}\n" if contexto else "") + f"Profissional: {body.pergunta}", fast=True)
     except Exception as e:
         logger.warning("office ai failed: %s", e)
         await _cob.ia_devolver(db, ctx["office_id"])  # falha técnica: a consulta volta para a franquia
@@ -18780,6 +18914,193 @@ async def motor_res_pdf_escritorio(rid: str, ctx=Depends(office_ctx)):
     return _motor_res_pdf(d, {"nome": off.get("name") or "", "logo": logo, "cor": cor} if ativa else None, off.get("name") or "", off.get("kind") or "escritorio")
 
 
+
+# ---------------------------------------------------------------- Minhas funções: tudo o que foi contratado, o andamento, o resultado e o próximo serviço
+RELACOES = json.loads((ROOT_DIR / "data" / "relacoes_servicos.json").read_text(encoding="utf-8"))
+PED_ROT = {"pago": "Liberado", "aguardando_pagamento": "Aguardando pagamento", "suspenso_inadimplencia": "Suspenso por falta de pagamento", "cancelado": "Cancelado", "estornado": "Estornado"}
+
+
+def _cat_item(perfil: str, slug: str) -> dict:
+    return next((i for i in _cob.CATALOGO.get(perfil, []) if i["slug"] == slug), {})
+
+
+def _usar_em(perfil: str, slug: str, usados: set) -> list:
+    return [{"slug": s2, "nome": _cat_item(perfil, s2).get("nome") or s2, "motivo": m, "contratado": s2 in usados}
+            for s2, m in RELACOES.get(perfil, {}).get(slug, []) if _cat_item(perfil, s2) and s2 in usados]
+
+
+def _sugestoes(perfil: str, usados: set) -> list:
+    out, vistos = [], set()
+    for sl in usados:
+        for s2, m in RELACOES.get(perfil, {}).get(sl, []):
+            it = _cat_item(perfil, s2)
+            if s2 in usados or s2 in vistos or not it:
+                continue
+            vistos.add(s2)
+            out.append({"slug": s2, "nome": it.get("nome") or s2, "porque": m, "por_causa_de": _cat_item(perfil, sl).get("nome") or sl,
+                        "resultado": it.get("resultado_cliente"), "preco_centavos": it.get("preco_centavos"), "modelo": it.get("modelo")})
+    return out[:6]
+
+
+def _motor_out(d: dict, base: str) -> dict:
+    r = d.get("resultado") or {}
+    return {"tipo": "resultado", "id": d["rid"], "em": _aware(d["em"]).isoformat(), "resumo": [f"{x['rotulo']}: {x['valor']}" for x in (r.get("resumo") or [])[:3]],
+            "arquivo": f"{base}/motores/resultado/{d['rid']}/pdf"}
+
+
+def _peca_mini(p: dict, base: str) -> dict:
+    pode = not (p.get("tipo") == "recurso_guiado" and not p.get("validada"))
+    return {"tipo": "peca", "id": p["peca_id"], "titulo": p.get("titulo"), "versao": p.get("versao"), "validada": bool(p.get("validada")),
+            "em": _aware(p["created_at"]).isoformat(), "arquivo": f"{base}/pecas/{p['peca_id']}/arquivo" if pode else None}
+
+
+@api.get("/minhas-funcoes")
+async def minhas_funcoes(user=Depends(get_user)):
+    """Cliente pessoa física: cada serviço contratado ou usado, como está, o próximo passo, os resultados e o que combina com ele."""
+    uid = user["user_id"]
+    peds = {}
+    for r in await db.servico_pedidos.find({"user_id": uid}, {"_id": 0}).sort("created_at", DESCENDING).to_list(200):
+        peds.setdefault(r["slug"], r)
+    mot = {}
+    for d in await db.motor_resultados.find({"user_id": uid, "office_id": None}, {"_id": 0, "dados": 0}).sort("em", DESCENDING).to_list(200):
+        mot.setdefault(d["slug"], []).append(d)
+    pec = {}
+    for p in await db.pecas.find({"user_id": uid, "office_id": None}, {"_id": 0, "fatos": 0, "secoes": 0}).sort("created_at", DESCENDING).to_list(100):
+        pec.setdefault(p.get("slug") or "recurso-negativa", []).append(p)
+    ilim = await _ilim_pf_ativo(uid)
+    kinds = await _kinds_enviados(uid)
+    slugs = [s for s in dict.fromkeys(list(peds) + list(mot) + list(pec)) if _cat_item("consumidor", s)]
+    usados = set(slugs)
+    itens = []
+    for sl in slugs:
+        it, ped = _cat_item("consumidor", sl), peds.get(sl)
+        lib = ilim or (ped and ped.get("status") == "pago") or it.get("modelo") == "gratuito" or sl in mot or sl in pec
+        res = [_motor_out(d, "/api") for d in mot.get(sl, [])[:5]] + [_peca_mini(p, "/api") for p in pec.get(sl, [])[:5]]
+        ex = _exg.exigencias(sl, kinds)
+        falta = [x["label"] for x in ex if x["obrigatorio"] and not x["enviado"]]
+        if ped and ped.get("status") == "aguardando_pagamento":
+            prox = {"texto": "Concluir o pagamento para liberar o serviço.", "acao": "pagar", "url": ped.get("invoice_url")}
+        elif not lib:
+            prox = {"texto": "Reative o serviço para continuar.", "acao": "abrir"}
+        elif res:
+            prox = {"texto": "Resultado pronto: abra, baixe ou envie por e-mail. Se algo mudou, gere de novo.", "acao": "abrir"}
+        elif falta:
+            prox = {"texto": "Envie para começar: " + ", ".join(falta) + ".", "acao": "documentos"}
+        else:
+            prox = {"texto": "Documentos completos: abra o serviço e gere o resultado.", "acao": "abrir"}
+        itens.append({"slug": sl, "nome": it.get("nome") or sl, "status": "pronto" if res else ("liberado" if lib else (ped or {}).get("status") or "liberado"),
+                      "status_rotulo": "Resultado pronto" if res else ("Em andamento" if lib else PED_ROT.get((ped or {}).get("status"), "Contratado")),
+                      "proximo": prox, "resultados": res, "usar_em": _usar_em("consumidor", sl, usados),
+                      "assinatura": {"periodicidade": ped.get("periodicidade"), "status": PED_ROT.get(ped.get("status"), ped.get("status")), "desde": _iso_all({"x": ped.get("paid_at") or ped.get("created_at")})["x"]} if ped and ped.get("periodicidade") else None})
+    return {"perfil": "consumidor", "plano": {"ativo": ilim, "nome": "Plano Recorrente da família" if ilim else None, "gerenciar": "/planos"},
+            "itens": itens, "sugestoes": _sugestoes("consumidor", usados)}
+
+
+@api.get("/espaco/funcoes")
+async def espaco_funcoes(ctx=Depends(office_ctx)):
+    """Profissional: por cliente ou caso, cada serviço usado com o resultado, o próximo serviço e o plano com os adicionais."""
+    _no_apoio(ctx)
+    kind = ctx["office"]["kind"]
+    perfil = kind if kind in ("contabil", "empresa") else "escritorio"
+    casos = await db.office_cases.find(_repo(ctx).f(), {"_id": 0}).sort("created_at", DESCENDING).to_list(200)
+    clientes = {c["client_id"]: c.get("name") async for c in db.office_clients.find({"office_id": ctx["office_id"]}, {"_id": 0, "client_id": 1, "name": 1})}
+    mot = {}
+    for d in await db.motor_resultados.find({"office_id": ctx["office_id"]}, {"_id": 0, "dados": 0}).sort("em", DESCENDING).to_list(500):
+        mot.setdefault(d.get("case_id"), {}).setdefault(d["slug"], []).append(d)
+    pec = {}
+    for p in await db.pecas.find({"office_id": ctx["office_id"]}, {"_id": 0, "fatos": 0, "secoes": 0}).sort("created_at", DESCENDING).to_list(300):
+        pec.setdefault(p.get("case_id"), {}).setdefault(p.get("slug") or "recurso-indeferimento", []).append(p)
+    def bloco(cid):
+        m, pc = mot.get(cid, {}), pec.get(cid, {})
+        slugs = list(dict.fromkeys(list(m) + list(pc)))
+        usados = set(slugs)
+        fs = []
+        for sl in slugs:
+            res = [_motor_out(d, "/api/office") for d in m.get(sl, [])[:5]] + [_peca_mini(p, "/api/office") for p in pc.get(sl, [])[:5]]
+            fs.append({"slug": sl, "nome": _cat_item(perfil, sl).get("nome") or sl, "status_rotulo": "Resultado pronto", "resultados": res,
+                       "proximo": {"texto": "Use o resultado no próximo serviço ou envie ao cliente.", "acao": "abrir"}, "usar_em": _usar_em(perfil, sl, usados)})
+        return fs, _sugestoes(perfil, usados)
+    out = []
+    for c in casos:
+        fs, sug = bloco(c["case_id"])
+        out.append({"case_id": c["case_id"], "titulo": c.get("title"), "cliente": clientes.get(c.get("client_id")), "criado_em": _aware(c["created_at"]).isoformat(),
+                    "funcoes": fs, "sugestoes": sug if fs else [{"slug": x["slug"], "nome": x.get("nome"), "porque": "Comece o caso por aqui.", "por_causa_de": None}
+                                                                 for x in _cat.prateleira(_cob.CATALOGO, perfil)[:3]]})
+    sem, sug0 = bloco(None)
+    sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
+    pl = _cob.ILIMITADOS.get(sub.get("plano") or "") or {}
+    plano = {"nome": pl.get("nome") or ("Plano ativo" if sub.get("status") == "ativa" else None), "status": sub.get("status"), "periodicidade": sub.get("periodicidade"),
+             "renova": _iso_all({"x": sub.get("pago_ate")})["x"], "teste_24h": bool(sub.get("teste_24h")), "gerenciar": "/planos",
+             "adicionais": [{"chave": k, "nome": _cob.TAXAS[k][0].split(":")[0], "preco": _cob.TAXAS[k][1], "ativo": bool((sub.get(k) or {}).get("ativa"))}
+                            for k in ("ia", "folha", "peca", "marca_propria") if k != "folha" or kind in _cob.FOLHA_KINDS if k != "peca" or kind in _cob.PECA_KINDS]}
+    return {"perfil": perfil, "plano": plano, "casos": out, "sem_caso": {"funcoes": sem, "sugestoes": sug0}}
+
+
+class ReenvioIn(BaseModel):
+    tipo: str = Field(pattern=r"^(resultado|peca)$")
+    id: str = Field(max_length=40)
+    email: Optional[str] = Field(None, max_length=200)
+
+
+async def _reenviar(tipo: str, rid: str, filtro: dict, email: str, quem: str, marca: Optional[dict] = None) -> dict:
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email or ""):
+        raise HTTPException(status_code=422, detail={"codigo": "RE-01", "texto": "Informe um e-mail válido."})
+    col = db.motor_resultados if tipo == "resultado" else db.pecas
+    d = await col.find_one({("rid" if tipo == "resultado" else "peca_id"): rid, **filtro}, {"_id": 0, "rid": 1, "peca_id": 1, "slug": 1, "titulo": 1, "tipo": 1, "validada": 1})
+    if not d:
+        raise HTTPException(status_code=404, detail="not_found")
+    if tipo == "peca" and d.get("tipo") == "recurso_guiado" and not d.get("validada"):
+        raise HTTPException(status_code=409, detail={"codigo": "CV-06", "texto": "Leia e emita o documento antes de enviar."})
+    tok = pysecrets.token_urlsafe(24)
+    await db.entregas_links.insert_one({"token": tok, "tipo": tipo, "ref": rid, "filtro": filtro, "email": email, "por": quem, "em": now_utc(), "expira": now_utc() + timedelta(days=7), "aberturas": []})
+    nome = d.get("titulo") or _cat_item("consumidor", d.get("slug") or "").get("nome") or _cat_item("escritorio", d.get("slug") or "").get("nome") or "Resultado"
+    link = f"{PUBLIC_BASE['url'] or ''}/api/entrega/{tok}"
+    try:
+        enviado = await send_email(to=email, subject=f"Seu documento: {nome}", marca=marca,
+                                   html=f"<p>Olá!</p><p>Segue o documento <b>{_esc(nome)}</b>, preparado no Aposentei!.</p><p><a href='{link}'>Abrir o documento</a></p><p>O link vale por 7 dias.</p>")
+    except Exception as e:
+        logger.warning("reenvio: %s", e)
+        enviado = None
+    if not enviado:  # o provedor recusou ou falhou: o link não vale e a tela mostra o erro
+        await db.entregas_links.delete_one({"token": tok})
+        raise HTTPException(status_code=422, detail={"codigo": "RE-02", "texto": "O e-mail não foi entregue. Confira o endereço e tente de novo."})
+    return {"ok": True, "email": email, "expira_em": (now_utc() + timedelta(days=7)).isoformat()}
+
+
+@api.post("/minhas-funcoes/reenviar")
+async def minhas_funcoes_reenviar(body: ReenvioIn, user=Depends(get_user)):
+    return await _reenviar(body.tipo, body.id, {"user_id": user["user_id"], "office_id": None}, (body.email or user.get("email") or "").strip(), user["user_id"])
+
+
+@api.post("/espaco/funcoes/reenviar")
+async def espaco_funcoes_reenviar(body: ReenvioIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    off = ctx["office"]
+    logo, cor, ativa = await _marca(off)
+    return await _reenviar(body.tipo, body.id, {"office_id": ctx["office_id"]}, (body.email or "").strip(), ctx["user_id"],
+                           {"nome": off.get("name") or "", "logo": logo, "cor": cor} if ativa else None)
+
+
+@api.get("/entrega/{token}")
+async def entrega_abrir(token: str, request: Request):
+    """Link enviado por e-mail: abre o PDF por 7 dias e registra cada abertura (recibo de leitura)."""
+    e = await db.entregas_links.find_one({"token": token}, {"_id": 0})
+    if not e or _aware(e["expira"]) < now_utc():
+        raise HTTPException(status_code=404, detail="link_expirado")
+    await db.entregas_links.update_one({"token": token}, {"$push": {"aberturas": {"em": now_utc(), "ip": request.client.host if request.client else None}}})
+    if e["tipo"] == "resultado":
+        d = await db.motor_resultados.find_one({"rid": e["ref"], **e["filtro"]}, {"_id": 0})
+        if not d:
+            raise HTTPException(status_code=404, detail="not_found")
+        off = await db.offices.find_one({"office_id": d.get("office_id")}, {"_id": 0}) if d.get("office_id") else None
+        if off:
+            logo, cor, ativa = await _marca(off)
+            return _motor_res_pdf(d, {"nome": off.get("name") or "", "logo": logo, "cor": cor} if ativa else None, off.get("name") or "", off.get("kind") or "escritorio")
+        return _motor_res_pdf(d)
+    p = await db.pecas.find_one({"peca_id": e["ref"], **e["filtro"]}, {"_id": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail="not_found")
+    return await _peca_arquivo(p, "pdf", f"link:{token[:6]}")
 
 # ---------------------------------------------------------------- Assentos (planilha v12): uso simultâneo limitado ao contratado
 SESSAO_VIVA = timedelta(minutes=30)  # sem uso por 30 min, o assento fica livre
@@ -20219,6 +20540,10 @@ async def startup():
     asyncio.create_task(_norm_seed())
     with suppress(Exception):
         await _textos_aplicar()
+    with suppress(Exception):
+        await _site_imgs_carregar()
+    with suppress(Exception):
+        await db.ia_registro.create_index([("em", -1)])
     asyncio.create_task(_marketplace_shutdown_once())
     asyncio.create_task(_texts_cleanup_once())
     app.state.weekly_task = asyncio.create_task(_weekly_loop())

@@ -319,6 +319,7 @@ export default function AdminHome() {
           <Item testID="admin-open-custos-ia" icon="chart-line" label="Custo de IA por serviço e por cliente" onPress={() => router.push("/admin/custos-ia" as any)} />
           <Item testID="admin-open-estornos" icon="cash-refund" label="Estornos (estado, prazo e decisão)" onPress={() => router.push("/admin/estornos" as any)} />
           <Item testID="admin-open-textos-servicos" icon="text-box-edit-outline" label="Textos dos serviços (editar e aprovar)" onPress={() => router.push("/admin/textos-servicos" as any)} />
+          <Item testID="admin-open-qualidade-ia" icon="robot-outline" label="Qualidade da IA (quem escreveu cada peça)" onPress={() => router.push("/admin/qualidade-ia" as any)} />
           <Item testID="admin-open-saude-base" icon="heart-pulse" label="Saúde da base (o que falta e divergências)" onPress={() => router.push("/admin/base-curada" as any)} />
           <Item testID="admin-open-normas" icon="scale-balance" label="Base normativa (carga oficial)" onPress={() => router.push("/admin/normas" as any)} />
           <Item testID="admin-open-integrity" icon="shield-alert" label="Avisos de integridade do acervo" onPress={() => router.push("/admin/integrity" as any)} />

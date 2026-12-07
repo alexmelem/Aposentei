@@ -1,0 +1,40 @@
+{
+  "summary": "Iter182: Tested the website Galeria (admin + public) and 'Minhas funções' (consumer and professional), including resend by e-mail and the delivery link. Backend: 4 new pytest tests plus 15 iter181 image regression tests, 19/19 passing. Apoio role was checked by curl: 403 on GET/POST /api/espaco/funcoes. Frontend in the Expo web preview at 390px and 1280px: all requested flows work. Galeria chip on/off with message; public image 200 when on and 404 when off; /conheca section shows when there is an image and disappears without one. Profile > Minhas funções: plan card, function card with next step, Abrir/baixar (PDF 200), e-mail invalid (RE-01 message) and valid, 'Usar este resultado em' -> /servico/{slug}, sugestões -> /previa/{slug}, Gerenciar -> /planos, empty state -> /servico/diagnostico-caso. Professional web: expandable case list, PDF, resend (empty e-mail -> RE-01), usar_em and sugestões -> /espaco-servico/{slug}. Main issues: (1) reenviar returns ok:true and the UI says 'Enviado para ...' even when the e-mail provider rejects the message (seen in the logs as 422 undeliverable_recipient); (2) the static web build backend/webapp is out of date and does not include /minhas-funcoes or the Galeria chip, so the native 'Abrir no site' button (/api/web/minhas-funcoes) will not show the new screen. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/minhas-funcoes/reenviar, POST /api/espaco/funcoes/reenviar", "issue": "_reenviar ignores the send_email return value. send_email returns None when the provider fails (logged as 'email send failed 422 undeliverable_recipient' for teste+aposentei@inssfacil.com), yet the API answers {ok:true} and the UI shows 'Enviado para X. O link vale por 7 dias.' This is a false success. Also, httpx network or timeout errors inside send_email are not caught, so the endpoint returns 500 and the entregas_links row is already inserted. Reference: server.py:19043-19058"},
+      {"endpoint": "GET /api/site/galeria/{iid}", "issue": "If the cached _SITE_GALERIA entry exists but the db.imagens_ia document is missing, x is None and x['storage_path'] raises (500). There is no delete endpoint today, so the risk is low. Also, _SITE_GALERIA/_SITE_IMGS are per-process memory, so with more than one worker or replica a toggle only shows up in the process that handled it. Reference: server.py:3474-3480"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Native 'Abrir no site' (minhas-funcoes.tsx:35)", "issue": "Opens ${API_URL}/api/web/minhas-funcoes, but the static web build in backend/webapp (built 19:22) has no minhas-funcoes route and no 'Imagem colocada na galeria' code (grep on the bundle found nothing). The professional on native, and anyone using the /api/web site, gets the old app without the new screen until scripts/build_web.sh is run again.", "testID": "funcoes-abrir-site", "priority": "HIGH"},
+      {"component": "FuncaoCard resend message", "issue": "Shows a success message even when the provider rejected the e-mail (see the backend minor issue).", "testID": "funcao-{slug}-msg", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/minhas-funcoes", "issues": ["The 'Combina com o que você já usa' suggestions repeat the same 3 services already listed in 'Usar este resultado em' on the card, so with a single function the page shows the same items twice.", "Each 'Usar este resultado em' row adds the fixed sentence 'Os documentos e a leitura já feitos são reaproveitados.', which is repetitive."]},
+      {"screen": "Admin > Configurações > Criar imagens com IA", "issues": ["The Galeria caption is the admin's image prompt (for example '...luz do fim de tarde, estilo fotográfico'), shown publicly as figcaption and alt, and it cannot be edited in the UI. Consider a caption field or no caption by default."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter182_funcoes_galeria.py", "/app/backend/tests/ui_setup_iter182.py", "/app/backend/tests/ui_setup_iter182_pro.py", "/app/test_reports/pytest/iter182.xml"],
+  "action_items": [
+    "Run /app/scripts/build_web.sh so that backend/webapp includes /minhas-funcoes and the Galeria chip (the native 'Abrir no site' depends on it).",
+    "In _reenviar, check the send_email result. If it returns None (or raises), return an error such as 502 {codigo:'RE-02', texto:'Não foi possível enviar o e-mail agora.'} and show it in the UI, or return ok with an aviso. Wrap httpx errors.",
+    "site_galeria_img: return 404 when the imagens_ia document is missing.",
+    "Optional: avoid repeating usar_em items in sugestoes, and let the admin edit the gallery caption instead of using the prompt."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 20.5k lines; the new Minhas funções block could be moved into its own module.",
+    "In espaco_funcoes, the adicionais comprehension chains two 'if' clauses; it works but is hard to read.",
+    "Owner's plano.nome is null when there is no subscription, so the button says 'Ver planos' and adicionais show as inactive. This is the expected fallback."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter182_funcoes_galeria.py", "/app/backend/tests/ui_setup_iter182.py", "/app/backend/tests/ui_setup_iter182_pro.py"],
+  "success_rate": {"backend": "100% (19/19 pytest + apoio 403 curl); 1 minor logic issue (false-success resend)", "frontend": "100% of requested flows pass in the Expo preview; stale /api/web build"},
+  "seed_data_creation": "Temporary TEST_ motor_resultados docs (consumer relatorio-caso, owner leitura-cnis on case cs_06b71c845d90) and the entregas_links they created were removed by id/ref; 0 TEST_ rows remain. img_2dc23f3b24c1 was put in and taken out of the galeria (galeria:false, legenda:'' now set on the doc); hero use unchanged.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login responses use 'session_token'. Owner UI login: set localStorage inss_facil_token = JSON.stringify(token). Admin UI: /admin-login, then choose 'Equipe de Suporte Administrativo'. On web, Linking.openURL uses window.open; stub it to capture the URL. Apoio member user_f48fd3572515 (office of_349fb33cbc80) can be used through make_jwt for read-only 403 checks. Use delivered@resend.dev for e-mail sends that are really delivered."
+}
