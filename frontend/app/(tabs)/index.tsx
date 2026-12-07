@@ -7,6 +7,7 @@ import { PrazoRecurso } from "@/src/components/prazos/PrazoRecurso";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { Vitrine } from "@/src/components/home/Vitrine";
 import { PainelPerfil } from "@/src/components/home/PainelPerfil";
+import { Vantagens } from "@/src/components/home/Vantagens";
 import { Logo } from "@/src/components/Logo";
 import { ListRow, Avatar } from "@/src/components/ui/ListRow";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -83,6 +84,7 @@ export default function Home() {
           {!user ? <Text testID="home-entrar" onPress={() => router.push("/(auth)/pin" as any)} style={[styles.lead, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline", minHeight: 44 }]} accessibilityRole="link">Já tem conta? Entrar</Text> : null}
         </View>
 
+        <Vantagens perfil={String(prof || pv || "consumidor")} />
         {prof ? <PainelPerfil kind={prof} rk={rk} /> : null}
         {prof ? <View testID="home-bloco-pf"><Text style={styles.h2}>Serviços para pessoa física</Text><Text style={styles.lead}>Para você ou sua família, com preço de consumidor.</Text></View> : null}
 

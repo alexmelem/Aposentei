@@ -23,7 +23,10 @@ PLANOS_ILIMITADOS = {"advogado": 2690.0, "contador": 3290.0, "empresa": 4290.0, 
 TAXAS = {"marca_propria": ("Marca própria", 149.0), "ia": ("Adicional de IA: usar os serviços conversando com a IA (150 conversas por mês)", 129.0),
          "assento": ("Usuário adicional", 89.0),
          "folha": ("Folha de pagamento: adicional do Plano Recorrente (cadastro, cálculo, documentos e envio ao cliente)", 100.0)}
-FOLHA_KINDS = ("contabil", "empresa")  # adicional da folha: só no Recorrente do contador e da empresa
+TAXAS["peca"] = ("Peças judiciais: adicional do Plano Recorrente (minutas de peças para os casos)", 60.0)
+FOLHA_KINDS = ("contabil", "empresa")
+PECA_KINDS = ("escritorio",)  # adicional de peça judicial: só no Recorrente jurídico (advogado e escritório)
+TESTE_PLANO = {"escritorio": "ilim_escritorio", "contabil": "ilim_contador", "empresa": "ilim_empresa"}  # link de teste de 24 h  # adicional da folha: só no Recorrente do contador e da empresa
 IA_FRANQUIA = 150
 CREDITO_AVULSO = 7.0
 # planilha de assinaturas v9 (dez/2026): só os 4 Recorrentes à venda (os planos por crédito acima ficam para quem já assinou)
@@ -308,7 +311,9 @@ async def consumir(db, office_id: str, key: str, servico: str, reaproveita: bool
     if rascunho:
         return {"key": key, "status": "rascunho", "servico": servico, "creditos": 0, "custo_previsto": n, "repetido": False}
     doc = {"office_id": office_id, "key": key, "servico": servico, "creditos": n, "reaproveita": reaproveita, "status": "pendente", "autor": autor, "at": now()}
-    sub = await db.subscriptions.find_one({"office_id": office_id}, {"_id": 0, "bloqueado": 1, "ilimitado": 1, "status": 1, "plano": 1}) or {}
+    sub = await db.subscriptions.find_one({"office_id": office_id}, {"_id": 0, "bloqueado": 1, "ilimitado": 1, "status": 1, "plano": 1, "teste_24h": 1, "pago_ate": 1}) or {}
+    if sub.get("teste_24h") and sub.get("pago_ate") and _aware(sub["pago_ate"]) < now():
+        sub = {}  # teste de 24 h acabou
     if sub.get("bloqueado"):
         raise Bloqueado()
     if sub.get("ilimitado") and sub.get("status") == "ativa":  # plano ilimitado: registra o uso, sem crédito, dentro do limite mensal
@@ -386,7 +391,7 @@ async def lancar(db, office_id: str, ciclo: str, tipo: str, descricao: str, valo
         return await db.invoice_lines.find_one({"key": key}, {"_id": 0})
 
 
-def montar_itens(plano: Optional[str], periodicidade: str, marca_propria: bool, ia: bool, assentos_extra: int, pacote_creditos: int, folha: bool = False) -> list:
+def montar_itens(plano: Optional[str], periodicidade: str, marca_propria: bool, ia: bool, assentos_extra: int, pacote_creditos: int, folha: bool = False, peca: bool = False) -> list:
     itens = []
     if plano in ILIMITADOS:
         pc = preco_ciclo(plano, periodicidade)
@@ -400,6 +405,8 @@ def montar_itens(plano: Optional[str], periodicidade: str, marca_propria: bool, 
         itens.append({"tipo": "taxa", "codigo": "marca_propria", "descricao": TAXAS["marca_propria"][0], "valor": TAXAS["marca_propria"][1]})
     if ia:
         itens.append({"tipo": "taxa", "codigo": "ia", "descricao": TAXAS["ia"][0], "valor": TAXAS["ia"][1]})
+    if peca:
+        itens.append({"tipo": "taxa", "codigo": "peca", "descricao": TAXAS["peca"][0], "valor": TAXAS["peca"][1]})
     if folha:
         itens.append({"tipo": "taxa", "codigo": "folha", "descricao": TAXAS["folha"][0], "valor": TAXAS["folha"][1]})
     for i in range(assentos_extra):
@@ -434,7 +441,7 @@ async def pagar_pedido(db, order_id: str) -> Optional[dict]:
     if primeira:
         upd = {"office_id": oid, "status": "ativa", "atualizado_em": now()}
         plano = next((it for it in o["itens"] if it["tipo"] == "plano"), None)
-        adic = [it for it in o["itens"] if it["codigo"] in ("assento", "marca_propria", "ia", "folha")]
+        adic = [it for it in o["itens"] if it["codigo"] in ("assento", "marca_propria", "ia", "folha", "peca")]
         usos = sum(int(it.get("usos") or 0) for it in o["itens"] if it["tipo"] == "pacote_usos")
         if usos:  # pacote de usos adicionais: soma aos que sobraram (não vencem no fim do mês)
             await db.subscriptions.update_one({"office_id": oid}, {"$inc": {"usos_extras": usos}})
@@ -459,6 +466,12 @@ async def pagar_pedido(db, order_id: str) -> Optional[dict]:
                         "pago_ate": t + timedelta(days=365 if plano["periodicidade"] == "anual" else 30)})
         if any(it["codigo"] == "ia" for it in o["itens"]):
             upd["ia"] = {"ativa": True, "franquia": IA_FRANQUIA, "restante": IA_FRANQUIA, "ciclo": ciclo}
+        if sub.get("teste_24h") and plano and plano.get("ilimitado"):  # comprou depois do teste: vira assinatura normal; adicionais só os comprados
+            upd["teste_24h"] = False
+            upd["folha"] = {"ativa": False}
+            upd["peca"] = {"ativa": False}
+        if any(it["codigo"] == "peca" for it in o["itens"]):
+            upd["peca"] = {"ativa": True, "desde": (sub.get("peca") or {}).get("desde") or t}
         if any(it["codigo"] == "folha" for it in o["itens"]):
             upd["folha"] = {"ativa": True, "desde": (sub.get("folha") or {}).get("desde") or t}
         if any(it["codigo"] == "marca_propria" for it in o["itens"]):
@@ -475,9 +488,9 @@ async def ciclo_cobranca(db, criar, avisar, hoje: Optional[date] = None) -> int:
     do uso de serviços e cobrança diária. O plano e os adicionais (sempre mensais) têm cada um o seu vencimento; no mensal vencem juntos."""
     hoje = hoje or (now() - timedelta(hours=3)).date()
     n = 0
-    async for s in db.subscriptions.find({"ilimitado": True, "status": "ativa"}, {"_id": 0}):
+    async for s in db.subscriptions.find({"ilimitado": True, "status": "ativa", "teste_24h": {"$ne": True}}, {"_id": 0}):  # teste grátis não gera cobrança
         contas = [("plano", s.get("pago_ate"))]
-        if s.get("periodicidade") != "mensal" and (s.get("assentos_extra") or s.get("marca_propria") or (s.get("ia") or {}).get("ativa") or (s.get("folha") or {}).get("ativa")):
+        if s.get("periodicidade") != "mensal" and (s.get("assentos_extra") or s.get("marca_propria") or (s.get("ia") or {}).get("ativa") or (s.get("folha") or {}).get("ativa") or (s.get("peca") or {}).get("ativa")):
             contas.append(("adicionais", s.get("adicionais_pago_ate")))
         bloquear = False
         for conta, venc in contas:

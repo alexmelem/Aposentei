@@ -4141,7 +4141,14 @@ def _landing_catalogo_html() -> str:
     for k, t, itens in perfis:
         li = "".join(f"<li><b>{_esc(i['nome'])}</b>{_esc(i.get('descricao') or '')}<br><span class='pr'>{_esc(preco(i))}</span></li>" for i in itens)
         blocos.append(f"<details class='perfis' id='perfil-{k}'{' open' if k == 'consumidor' else ''}><summary>{t} ({len(itens)})</summary><ul class='svc'>{li}</ul></details>")
-    return ("<section id='servicos'><div class='w' style='max-width:900px'><h2>Serviços por perfil</h2>"
+    vant = (("Para você e sua família", "Seu caso lido de verdade, antes de pedir o benefício; todos os serviços pagos por um valor fixo no Recorrente; roteiro passo a passo, sem filas desnecessárias."),
+            ("Para advogados", "Horas de conferência de CNIS, CTPS e PPP viram minutos; peças a partir dos fatos conferidos; prazos e clientes sob controle, sem cobrança por serviço."),
+            ("Para contadores", "Folha completa do lançamento ao contábil, documentos para a Receita, informe de rendimentos e envio ao cliente com recibo de leitura."),
+            ("Para empresas", "PPP, laudos e exposição em ordem antes de virarem autuação; folha com acompanhamento mês a mês e menos passivo."))
+    chamadas = ("<section id='vantagens'><div class='w' style='max-width:900px'><h2>Por que o Aposentei!</h2><p class='sub'>Menos tempo com papel e conferência, mais tempo para o que importa: "
+                "uma plataforma que lê os documentos, cruza as informações e entrega o próximo passo pronto.</p><ul class='svc'>"
+                + "".join(f"<li><b>{t}</b>{d}</li>" for t, d in vant) + "</ul></div></section>")
+    return (chamadas + "<section id='servicos'><div class='w' style='max-width:900px'><h2>Serviços por perfil</h2>"
             "<p class='sub'>Ao entrar, você escolhe o seu perfil e vê só os serviços dele. Os campos se preenchem com a leitura dos seus documentos.</p>"
             + "".join(blocos) + "</div></section>")
 
@@ -4164,6 +4171,9 @@ def _landing_planos_html() -> str:
             f"<p class='fine'>Adicional de IA: use os serviços conversando com a IA (150 conversas por mês) por {_brl_txt(_cob.TAXAS['ia'][1])} por mês. Adicionais são sempre mensais. Marca própria (seu logo nos documentos e nas telas): {_brl_txt(_cob.TAXAS['marca_propria'][1])} por mês. "
             f"Com atraso de mais de {_cob.TOLERANCIA_DIAS_UTEIS} dias úteis, o uso dos serviços fica bloqueado até o pagamento; você continua entrando, vendo e baixando o que já fez. "
             "O desbloqueio é imediato após o pagamento.</p></div></section>")
+
+
+_WEBAPP_DIR = ROOT_DIR / "webapp"
 
 
 @api.get("/web")
@@ -6222,6 +6232,8 @@ async def _reminder_loop():
                 await _propostas_reenviar()
             with suppress(Exception):
                 await _folha_ferias_avisar()
+            with suppress(Exception):
+                await _testes_expirar()
             with suppress(Exception):
                 await _prazos_auto_avisar()
             with suppress(Exception):
@@ -16414,10 +16426,20 @@ async def peca_questionario_aberto(slug: str, grau: str = "primeiro_grau", user=
     return await _quest_aberto({"user_id": user["user_id"], "office_id": None}, slug, grau)
 
 
+async def _peca_liberada(ctx: dict):
+    """Recorrente jurídico: criar a peça judicial é o adicional de R$ 60/mês (conta interna não paga)."""
+    if ctx.get("isento"):
+        return
+    sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "ilimitado": 1, "status": 1, "peca": 1}) or {}
+    if sub.get("ilimitado") and sub.get("status") == "ativa" and not (sub.get("peca") or {}).get("ativa"):
+        raise HTTPException(status_code=402, detail="peca_adicional")
+
+
 @api.post("/office/cases/{case_id}/pecas/questionario")
 async def peca_escritorio_questionario(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
     """Escritório monta o recurso junto com o cliente pelo mesmo questionário (fatos do caso compartilhado ou do relato)."""
     _no_apoio(ctx)
+    await _peca_liberada(ctx)
     tipo = _pc.SLUG_TIPO.get(body.slug)
     if not tipo:
         raise HTTPException(status_code=422, detail="servico_sem_questionario")
@@ -16830,6 +16852,7 @@ async def peca_job_estado(job_id: str, user=Depends(get_user)):
 async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
     """Escritório: com o crédito do serviço consumido nas últimas 24 h; fatos do caso compartilhado pelo cliente (se houver) e do relato."""
     _no_apoio(ctx)
+    await _peca_liberada(ctx)
     tipo = _pc.SLUG_TIPO.get(body.slug)
     if not tipo:
         raise HTTPException(status_code=422, detail="servico_sem_peca")
@@ -17472,6 +17495,7 @@ class BillingOrderIn(BaseModel):
     periodicidade: str = "mensal"
     marca_propria: bool = False
     ia: bool = False
+    peca: bool = False  # adicional de peça judicial (R$ 60/mês), só advogado e escritório com Recorrente
     folha: bool = False  # adicional da folha de pagamento (R$ 100/mês), só contador e empresa com Recorrente
     assentos_extra: int = Field(0, ge=0, le=50)
     pacote_creditos: int = Field(0, ge=0, le=500)
@@ -17548,7 +17572,8 @@ async def office_billing(ctx=Depends(office_ctx)):
                          "pacotes": _cob.PACOTES, "prateleira": _cat.prateleira(_cob.CATALOGO, "empresa" if ctx["office"]["kind"] == "empresa" else "escritorio"),
                          "faixas_planos": _cat.faixas_planos(_cob.PLANOS), "ilimitados": _cob.ilimitados_para(ctx["office"]["kind"]),
                          "marca_propria": _cob.TAXAS["marca_propria"][1], "tolerancia_dias_uteis": _cob.TOLERANCIA_DIAS_UTEIS,
-                         "folha": _cob.TAXAS["folha"][1] if ctx["office"]["kind"] in _cob.FOLHA_KINDS else None}}
+                         "folha": _cob.TAXAS["folha"][1] if ctx["office"]["kind"] in _cob.FOLHA_KINDS else None,
+                         "peca": _cob.TAXAS["peca"][1] if ctx["office"]["kind"] in _cob.PECA_KINDS else None}}
 
 
 @api.post("/office/billing/orders")
@@ -17569,9 +17594,16 @@ async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
             raise HTTPException(status_code=400, detail="folha_so_contador_empresa")
         if not body.plano and not (sub.get("ilimitado") and sub.get("status") == "ativa"):
             raise HTTPException(status_code=400, detail="folha_exige_recorrente")
-        if not body.plano and (sub.get("folha") or {}).get("ativa"):
+        if not body.plano and (sub.get("folha") or {}).get("ativa") and not sub.get("teste_24h"):
             raise HTTPException(status_code=400, detail="folha_ja_ativa")
-    itens = _cob.montar_itens(body.plano, body.periodicidade, body.marca_propria, body.ia, body.assentos_extra, 0, body.folha)
+    if body.peca:
+        if ctx["office"]["kind"] not in _cob.PECA_KINDS:
+            raise HTTPException(status_code=400, detail="peca_so_juridico")
+        if not body.plano and not (sub.get("ilimitado") and sub.get("status") == "ativa"):
+            raise HTTPException(status_code=400, detail="peca_exige_recorrente")
+        if not body.plano and (sub.get("peca") or {}).get("ativa") and not sub.get("teste_24h"):
+            raise HTTPException(status_code=400, detail="peca_ja_ativa")
+    itens = _cob.montar_itens(body.plano, body.periodicidade, body.marca_propria, body.ia, body.assentos_extra, 0, body.folha, body.peca)
     if body.pacote_usos:
         pl = body.plano or (sub.get("plano") if sub.get("ilimitado") else None)
         if body.pacote_usos not in _cob.PACOTES_USO or pl not in _cob.LIMITE_MES:
@@ -17649,7 +17681,8 @@ async def _renovacao_criar(s: dict, conta: str, chave: str, venc: date) -> Optio
     itens = _cob.montar_itens(s["plano"], s["periodicidade"], bool(s.get("marca_propria")) and (mensal or conta == "adicionais"),
                               bool((s.get("ia") or {}).get("ativa")) and (mensal or conta == "adicionais"),
                               int(s.get("assentos_extra") or 0) if (mensal or conta == "adicionais") else 0, 0,
-                              bool((s.get("folha") or {}).get("ativa")) and (mensal or conta == "adicionais"))
+                              bool((s.get("folha") or {}).get("ativa")) and (mensal or conta == "adicionais"),
+                              bool((s.get("peca") or {}).get("ativa")) and (mensal or conta == "adicionais"))
     if conta == "adicionais":
         itens = [i for i in itens if i["tipo"] != "plano"]
     if not itens:
@@ -18743,6 +18776,11 @@ async def _folha_funcs(ctx: dict, eid: str, comp: Optional[str] = None) -> list:
     if comp:  # na competência: ativos admitidos até o fim do mês e não demitidos antes do mês
         fim = f"{comp}-31"
         fs = [f for f in fs if f.get("ativo", True) and f["admissao"] <= fim and not (f.get("demissao") and f["demissao"][:7] < comp)]
+        per = {}
+        async for ev in db.folha_eventos.find({"office_id": ctx["office_id"], "empresa_id": eid, "tipo": "ferias", "valores.dias": {"$gt": 0}}, {"_id": 0, "func_id": 1, "ref": 1, "valores.dias": 1}):
+            per.setdefault(ev["func_id"], []).append({"inicio": ev["ref"], "dias": ev["valores"]["dias"]})
+        for f in fs:
+            f["ferias_periodos"] = per.get(f["func_id"], [])
     return fs
 
 
@@ -18934,7 +18972,7 @@ async def folha_pdf(eid: str, comp: str, tipo: str, ctx=Depends(office_ctx)):
     return _folha_doc(e, c, calc, tipo)
 
 
-FOLHA_DOCS = {"holerites": "Holerites", "resumo": "Resumo da folha", "guias": "Guias e valores a recolher", "receita": "Valores para a DCTFWeb e o DARF",
+FOLHA_DOCS = {"informe": "Informe de rendimentos", "holerites": "Holerites", "resumo": "Resumo da folha", "guias": "Guias e valores a recolher", "receita": "Valores para a DCTFWeb e o DARF",
               "contabil": "Lançamentos contábeis (livro Diário)", "contabil_csv": "Arquivo de lançamentos para o sistema contábil (CSV)"}
 
 
@@ -19049,6 +19087,14 @@ async def folha_doc_publico(token: str):
     if not lk or _aware_dt(lk["expira"]) < now_utc():
         raise HTTPException(status_code=404, detail="link_expirado")
     e = await db.folha_empresas.find_one({"office_id": lk["office_id"], "empresa_id": lk["empresa_id"]}, {"_id": 0})
+    if lk["tipo"] == "informe" and e:  # informe de rendimentos enviado ao funcionário
+        f = await db.folha_funcionarios.find_one({"office_id": lk["office_id"], "func_id": lk.get("func_id")}, {"_id": 0})
+        if not f:
+            raise HTTPException(status_code=404, detail="link_expirado")
+        ano = int(lk["competencia"].split("-")[1])
+        await db.folha_links.update_one({"token": token}, {"$inc": {"aberturas": 1}, "$min": {"aberto_em": now_utc()}})
+        i = await _informe_dados({"office_id": lk["office_id"]}, lk["empresa_id"], f, ano)
+        return _pdf_resp(_fp.pdf(f"Informe de rendimentos {ano}", e, _informe_blocos(e, f, i)), f"informe-{ano}.pdf")
     c = await db.folha_competencias.find_one({"office_id": lk["office_id"], "empresa_id": lk["empresa_id"], "competencia": lk["competencia"]}, {"_id": 0})
     if not e or not c or not c.get("resultado"):
         raise HTTPException(status_code=404, detail="link_expirado")
@@ -19072,7 +19118,10 @@ async def folha_ferias(eid: str, fid: str, inicio: str = Query(pattern=r"^\d{4}-
     if abono and dias != 30:
         raise HTTPException(status_code=400, detail="abono_so_com_30_dias")  # abono = 1/3 do período de 30 dias
     d = _fp.ferias(f, dias, abono)
-    ini = date.fromisoformat(inicio)
+    try:
+        ini = date.fromisoformat(inicio)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="data_invalida")
     fim = ini + timedelta(days=d["gozo"] - 1)
     prazos = {"aviso_ate": (ini - timedelta(days=30)).isoformat(), "pagar_ate": (ini - timedelta(days=2)).isoformat(), "retorno": (fim + timedelta(days=1)).isoformat()}
     sit = _fp.ferias_situacao(f, (now_utc() - timedelta(hours=3)).date())
@@ -19089,7 +19138,7 @@ async def folha_ferias(eid: str, fid: str, inicio: str = Query(pattern=r"^\d{4}-
              + (", com abono pecuniário de 10 dias" if abono else "") + f". Retorno em {fmt(prazos['retorno'])}. Aviso entregue até {fmt(prazos['aviso_ate'])}; pagamento até {fmt(prazos['pagar_ate'])}."
              + "<br/><br/>_______________________ Empregador &nbsp;&nbsp;&nbsp; _______________________ Empregado")
     trib = sum(v for k, v in d["proventos"] if not k.startswith("Abono"))
-    await _folha_evento(ctx, eid, fid, "ferias", inicio, int(inicio[:4]), {"tributavel": trib, "inss": dict(d["descontos"]).get("INSS", 0), "irrf": dict(d["descontos"]).get("IRRF", 0),
+    await _folha_evento(ctx, eid, fid, "ferias", inicio, int(inicio[:4]), {"tributavel": trib, "inss": dict(d["descontos"]).get("INSS", 0), "irrf": dict(d["descontos"]).get("IRRF", 0), "dias": d["gozo"],
                                                                         "isento": sum(v for k, v in d["proventos"] if k.startswith("Abono"))})
     return _pdf_resp(_fp.pdf("Recibo de férias", e, [("texto", aviso), ("quebra",), ("recibo", f, f"Férias {fmt(inicio)}", d)]), f"ferias-{f['nome'][:20]}.pdf")
 
@@ -19112,7 +19161,10 @@ async def folha_rescisao(eid: str, fid: str, data: str = Query(pattern=r"^\d{4}-
                          aviso_indenizado: bool = True, saldo_fgts: float = Query(default=0, ge=0), ferias_vencidas: bool = False, adiantamento_13: float = Query(default=0, ge=0, le=1_000_000), pdf: bool = False, ctx=Depends(office_ctx)):
     """Termo de rescisão com verbas, multa do FGTS e prazo de 10 dias. Com pdf, registra a data de saída do funcionário."""
     e, f = await _folha_func(ctx, eid, fid)
-    dt = date.fromisoformat(data)
+    try:
+        dt = date.fromisoformat(data)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="data_invalida")
     if dt.isoformat() < f["admissao"]:
         raise HTTPException(status_code=400, detail="data_antes_admissao")
     d = _fp.rescisao(f, dt, motivo, aviso_indenizado, saldo_fgts, ferias_vencidas, adiantamento_13)
@@ -19182,6 +19234,108 @@ async def folha_informes(eid: str, ano: int, ctx=Depends(office_ctx)):
         if i["tributaveis"] or i["decimo_bruto"] or i["isentos"]:
             blocos += ([("quebra",)] if blocos else []) + _informe_blocos(e, f, i)
     return _pdf_resp(_fp.pdf(f"Informes de rendimentos {ano}", e, blocos or [("texto", f"Nenhum funcionário com folha fechada em {ano}.")]), f"informes-{ano}.pdf")
+
+
+class FolhaInformeEnvioIn(BaseModel):
+    funcionarios: Optional[List[str]] = None  # vazio = todos com e-mail e rendimento no ano
+
+
+@api.post("/folha/empresas/{eid}/informes/{ano}/enviar")
+async def folha_informes_enviar(eid: str, ano: int, body: FolhaInformeEnvioIn, ctx=Depends(office_ctx)):
+    """Envia a cada funcionário com e-mail o próprio informe de rendimentos por link seguro (60 dias); o recibo mostra quem abriu."""
+    if not 2000 <= ano <= 2100:
+        raise HTTPException(status_code=400, detail="ano_invalido")
+    e = await _folha_emp(ctx, eid)
+    q = {"office_id": ctx["office_id"], "empresa_id": eid, **({"func_id": {"$in": body.funcionarios}} if body.funcionarios else {})}
+    enviados, sem_email, falhas = 0, [], 0
+    for f in await db.folha_funcionarios.find(q, {"_id": 0}).sort("nome", 1).to_list(2000):
+        i = await _informe_dados(ctx, eid, f, ano)
+        if not (i["tributaveis"] or i["decimo_bruto"] or i["isentos"]):
+            continue
+        em = (f.get("email") or "").strip().lower()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", em):
+            sem_email.append(f["nome"]); continue
+        if enviados or falhas:
+            await asyncio.sleep(0.6)  # ritmo do provedor de e-mail
+        link = await _folha_link(ctx, eid, f"informe-{ano}", "informe", f["func_id"], em, f["nome"])
+        ok = None
+        with suppress(Exception):
+            ok = await send_email(to=em, subject=f"Seu informe de rendimentos {ano} — {e['razao']}",
+                                  html=f"<p>Olá, {_esc(f['nome'])}! Seu informe de rendimentos do ano-calendário {ano}, para a declaração do Imposto de Renda {ano + 1}, está disponível: "
+                                       f"<a href='{link}'>abrir o informe</a>.</p><p style='font-size:12px;color:#888'>O link vale por 60 dias.</p>")
+        enviados, falhas = (enviados + 1, falhas) if ok else (enviados, falhas + 1)
+    await db.folha_empresas.update_one({"office_id": ctx["office_id"], "empresa_id": eid}, {"$set": {f"informes_envio.{ano}": {"em": now_utc(), "enviados": enviados, "falhas": falhas}}})
+    return {"enviados": enviados, "sem_email": sem_email, "falhas": falhas}
+
+
+def _esocial_inss(raw: bytes) -> dict:
+    """Lê o retorno do eSocial (S-5001, XML, vários juntos ou em ZIP) ou uma planilha CSV cpf;inss. Devolve CPF -> INSS do segurado."""
+    import zipfile
+    textos = []
+    if raw[:2] == b"PK":
+        with zipfile.ZipFile(BytesIO(raw)) as z:
+            textos = [z.read(n).decode("utf-8", errors="replace") for n in z.namelist() if n.lower().endswith(".xml")]
+    else:
+        textos = [raw.decode("utf-8-sig", errors="replace")]
+    out = {}
+    for t in textos:
+        blocos = re.split(r"<evtBasesTrab\b", t)[1:]
+        for b in blocos:
+            cpf = re.search(r"<cpfTrab>\s*(\d{11})\s*</cpfTrab>", b)
+            if not cpf:
+                continue
+            if re.search(r"<indApuracao>\s*2\s*</indApuracao>", b):
+                continue  # S-5001 do 13º (apuração anual) não entra na conferência do mês
+            vals = re.findall(r"<vrCpSeg>\s*([\d.,]+)\s*</vrCpSeg>", b) or re.findall(r"<vrDescSeg>\s*([\d.,]+)\s*</vrDescSeg>", b)  # o calculado pelo eSocial
+            out[cpf.group(1)] = sum(float(v.replace(",", ".")) for v in vals)  # o último evento do CPF vale (retificação substitui)
+        if not blocos and "<" not in t[:200]:  # CSV: cpf;inss
+            for linha in t.splitlines():
+                p = re.split(r"[;\t]", linha.strip(), maxsplit=1) if (";" in linha or "\t" in linha) else re.split(r",", linha.strip(), maxsplit=1)
+                if len(p) == 2 and len(re.sub(r"\D", "", p[0])) >= 9:  # linha de título é ignorada sozinha
+                    out[re.sub(r"\D", "", p[0]).zfill(11)] = _num(p[1].strip().strip('"'))
+    return {k: round(v, 2) for k, v in out.items()}
+
+
+@api.post("/folha/empresas/{eid}/competencias/{comp}/esocial")
+async def folha_esocial(eid: str, comp: str, file: UploadFile = File(...), ctx=Depends(office_ctx)):
+    """Recálculo do INSS: compara o desconto de cada funcionário com o que o eSocial calculou (S-5001) e aponta as diferenças."""
+    e = await _folha_emp(ctx, eid)
+    c = await _folha_comp(ctx, e, comp)
+    raw = await file.read()
+    if len(raw) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="arquivo_grande")
+    try:
+        es = _esocial_inss(raw)
+    except Exception:
+        raise HTTPException(status_code=422, detail="arquivo_invalido")
+    if not es:
+        raise HTTPException(status_code=422, detail="sem_dados_esocial")
+    await db.folha_competencias.update_one({"office_id": ctx["office_id"], "empresa_id": eid, "competencia": comp}, {"$set": {"esocial_inss": es, "esocial_em": now_utc()}})
+    return await _esocial_comparar(ctx, e, {**c, "esocial_inss": es})
+
+
+async def _esocial_comparar(ctx: dict, e: dict, c: dict) -> dict:
+    calc = c.get("resultado") or _fp.calcular_folha(e, await _folha_funcs(ctx, e["empresa_id"], c["competencia"]), c.get("lancamentos") or {}, c["competencia"])
+    es = dict(c.get("esocial_inss") or {})
+    linhas = []
+    for l in calc["linhas"]:
+        cpf = re.sub(r"\D", "", l.get("cpf") or "").zfill(11) if l.get("cpf") else None
+        v = es.pop(cpf, None) if cpf else None
+        dif = None if v is None else round(v - l["inss"], 2)
+        motivo = ("sem CPF no cadastro" if not cpf else "não veio no arquivo do eSocial" if v is None else None if abs(dif) <= 0.05 else
+                  "eSocial maior: confira outras verbas enviadas no S-1200 ou outro vínculo" if dif > 0 else "eSocial menor: confira se há outro vínculo com desconto (múltiplos vínculos) ou base diferente")
+        linhas.append({"func_id": l["func_id"], "nome": l["nome"], "cpf": cpf, "app": l["inss"], "esocial": v, "diferenca": dif, "base_app": l["base_inss"], "ok": motivo is None, "motivo": motivo})
+    extras = [{"cpf": k, "esocial": v} for k, v in es.items()]  # CPF no eSocial que não está na folha do app
+    return {"linhas": linhas, "fora_da_folha": extras, "diferencas": sum(1 for x in linhas if not x["ok"]) + len(extras), "em": _iso(c.get("esocial_em"))}
+
+
+@api.get("/folha/empresas/{eid}/competencias/{comp}/esocial")
+async def folha_esocial_ver(eid: str, comp: str, ctx=Depends(office_ctx)):
+    e = await _folha_emp(ctx, eid)
+    c = await _folha_comp(ctx, e, comp)
+    if not c.get("esocial_inss"):
+        return {"linhas": [], "fora_da_folha": [], "diferencas": 0, "em": None}
+    return await _esocial_comparar(ctx, e, c)
 
 
 @api.get("/folha/modelo-planilha")
@@ -19311,6 +19465,82 @@ async def folha_envio_situacao(eid: str, comp: str, ctx=Depends(office_ctx)):
     return {"destinos": list(dest.values())}
 
 
+class TesteLinkIn(BaseModel):
+    perfil: str = Field(pattern=r"^(escritorio|contabil|empresa)$")
+    nome: Optional[str] = Field(default=None, max_length=120)
+    email: Optional[str] = Field(default=None, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=160)
+
+
+_PERFIL_NOME = {"escritorio": "advogado e escritório", "contabil": "contador", "empresa": "empresa"}
+
+
+@api.post("/admin/teste-links")
+async def admin_teste_link_criar(body: TesteLinkIn, admin=Depends(require_admin)):
+    """Equipe: cria o link de teste grátis de 24 horas (uso único, vale 7 dias para ativar). Com e-mail, já envia."""
+    tok = pysecrets.token_urlsafe(18)
+    doc = {"token": tok, "perfil": body.perfil, "nome": body.nome, "email": (body.email or "").lower() or None, "criado_por": admin["user_id"],
+           "criado_em": now_utc(), "valido_ate": now_utc() + timedelta(days=7), "usado_em": None, "office_id": None}
+    await db.teste_links.insert_one(dict(doc))
+    url = f"{PUBLIC_BASE['url'] or ''}/teste/{tok}"
+    enviado = False
+    if doc["email"]:
+        enviado = bool(await send_email(to=doc["email"], subject="Seu teste grátis do Aposentei! (24 horas)",
+                                        html=f"<p>Olá{(', ' + _esc(body.nome)) if body.nome else ''}! Preparamos um acesso completo ao Aposentei! para {_PERFIL_NOME[body.perfil]}, "
+                                             f"liberado por 24 horas e sem custo.</p><p><a href='{url}'>Ativar meu teste grátis</a></p><p style='font-size:12px;color:#888'>O link vale por 7 dias e pode ser usado uma vez.</p>"))
+    return {"token": tok, "url": url, "enviado": enviado}
+
+
+@api.get("/admin/teste-links")
+async def admin_teste_links(admin=Depends(require_admin)):
+    rows = await db.teste_links.find({}, {"_id": 0}).sort("criado_em", DESCENDING).to_list(200)
+    base = PUBLIC_BASE["url"] or ""
+    return {"links": [{**_iso_all(r), "url": f"{base}/teste/{r['token']}"} for r in rows]}
+
+
+@api.get("/teste/{token}")
+async def teste_link_ver(token: str):
+    t = await db.teste_links.find_one({"token": token}, {"_id": 0})
+    if not t:
+        raise HTTPException(status_code=404, detail="link_invalido")
+    return {"perfil": t["perfil"], "perfil_nome": _PERFIL_NOME[t["perfil"]], "nome": t.get("nome"), "usado": bool(t.get("usado_em")),
+            "vencido": _aware_dt(t["valido_ate"]) < now_utc(), "horas": 24}
+
+
+@api.post("/teste/{token}/ativar")
+async def teste_link_ativar(token: str, user=Depends(get_user)):
+    """Ativa o teste: o espaço do perfil fica com o Plano Recorrente completo (folha e peças inclusas) por 24 horas, sem cobrança."""
+    t = await db.teste_links.find_one({"token": token}, {"_id": 0})
+    if not t:
+        raise HTTPException(status_code=404, detail="link_invalido")
+    if t.get("usado_em"):
+        raise HTTPException(status_code=409, detail="link_usado")
+    if _aware_dt(t["valido_ate"]) < now_utc():
+        raise HTTPException(status_code=410, detail="link_vencido")
+    off = await db.offices.find_one({"owner_user_id": user["user_id"], "kind": t["perfil"], "active": {"$ne": False}}, {"_id": 0})
+    if not off:
+        raise HTTPException(status_code=409, detail="crie_o_espaco")
+    sub = await db.subscriptions.find_one({"office_id": off["office_id"]}, {"_id": 0}) or {}
+    if sub.get("teste_24h") and sub.get("status") == "ativa":
+        raise HTTPException(status_code=409, detail="ja_em_teste")
+    if sub.get("status") == "ativa" and (sub.get("ilimitado") or (sub.get("plano") and sub.get("pago_ate") and _aware_dt(sub["pago_ate"]) > now_utc())):
+        raise HTTPException(status_code=409, detail="ja_assinante")  # Recorrente ou plano por crédito em vigor
+    r = await db.teste_links.update_one({"token": token, "usado_em": None}, {"$set": {"usado_em": now_utc(), "office_id": off["office_id"], "user_id": user["user_id"]}})
+    if not r.modified_count:
+        raise HTTPException(status_code=409, detail="link_usado")
+    ate = now_utc() + timedelta(hours=24)
+    await db.subscriptions.update_one({"office_id": off["office_id"]}, {"$set": {"status": "ativa", "ilimitado": True, "plano": _cob.TESTE_PLANO[t["perfil"]], "periodicidade": "mensal",
+                                                                             "pago_ate": ate, "teste_24h": True, "bloqueado": False,
+                                                                             "folha": {"ativa": t["perfil"] in _cob.FOLHA_KINDS}, "peca": {"ativa": t["perfil"] in _cob.PECA_KINDS},
+                                                                             "atualizado_em": now_utc()}}, upsert=True)
+    return {"ok": True, "office_id": off["office_id"], "ate": ate.isoformat()}
+
+
+async def _testes_expirar():
+    """Teste de 24 h vencido: volta ao estado sem plano (nada é cobrado)."""
+    await db.subscriptions.update_many({"teste_24h": True, "status": "ativa", "pago_ate": {"$lt": now_utc()}},
+                                       {"$set": {"status": "expirada", "ilimitado": False, "folha.ativa": False, "peca.ativa": False}})
+
+
 @api.get("/folha/painel")
 async def folha_painel(meses: int = Query(default=6, ge=1, le=12), ctx=Depends(office_ctx)):
     """Acompanhamento mês a mês: situação da folha de cada empresa, os próximos vencimentos e as férias perto de vencer."""
@@ -19332,7 +19562,8 @@ async def folha_painel(meses: int = Query(default=6, ge=1, le=12), ctx=Depends(o
     hj = hoje.isoformat()
     emp_n = {e["empresa_id"]: e["razao"] for e in emps}
     afast = [{"empresa_id": f["empresa_id"], "razao": emp_n.get(f["empresa_id"]), "func_id": f["func_id"], "nome": f["nome"], **{k: a.get(k) for k in ("afast_id", "tipo", "inicio", "fim", "beneficio")},
-              "tipo_nome": _fp.AFAST[a["tipo"]]}
+              "tipo_nome": _fp.AFAST[a["tipo"]], "fim_efetivo": None if _afast_fim(a).startswith("9999") else _afast_fim(a),
+              "dias_para_retorno": None if _afast_fim(a).startswith("9999") else (date.fromisoformat(_afast_fim(a)) - hoje).days + 1}
              async for f in db.folha_funcionarios.find({"office_id": ctx["office_id"], "afastamentos": {"$elemMatch": {"inicio": {"$lte": hj}, "$or": [{"fim": None}, {"fim": {"$gte": hj}}]}}}, {"_id": 0})
              for a in f["afastamentos"] if a["inicio"] <= hj <= _afast_fim(a)]
     return {"competencias": comps, "empresas": linhas, "vencimentos": {"competencia": ant, **_fp.vencimentos(ant)}, "ferias": await _ferias_alertas(ctx["office_id"], hoje), "afastados": afast}
@@ -19352,12 +19583,40 @@ async def _ferias_alertas(office_id: str, hoje: date) -> list:
 _FERIAS_AVISO = {"dia": None}
 
 
+async def _folha_retorno_avisar(hoje: date):
+    """E-mail ao titular quando o retorno de um afastado está a 7 dias ou menos (um aviso por afastamento e data)."""
+    ate = (hoje + timedelta(days=7)).isoformat()
+    por_office = {}
+    async for f in db.folha_funcionarios.find({"ativo": True, "demissao": None, "afastamentos.0": {"$exists": True}}, {"_id": 0}):
+        for a in f["afastamentos"]:
+            fim = _afast_fim(a)
+            if hoje.isoformat() <= fim <= ate:
+                try:
+                    await db.cobranca_avisos.insert_one({"key": f"{f['office_id']}:retorno:{a['afast_id']}:{fim}", "office_id": f["office_id"], "etapa": "retorno", "at": now_utc()})
+                except DuplicateKeyError:
+                    continue
+                por_office.setdefault(f["office_id"], []).append((f, a, fim))
+    fmt = lambda s: s[8:] + "/" + s[5:7] + "/" + s[:4]
+    for oid, itens in por_office.items():
+        off = await db.offices.find_one({"office_id": oid}, {"_id": 0, "owner_user_id": 1}) or {}
+        u = await db.users.find_one({"user_id": off.get("owner_user_id")}, {"_id": 0, "email": 1}) or {}
+        if not u.get("email"):
+            continue
+        li = "".join(f"<li><b>{_esc(f['nome'])}</b>: {_esc(_fp.AFAST[a['tipo']])} termina em {fmt(fim)}; retorno ao trabalho no dia seguinte</li>" for f, a, fim in itens)
+        with suppress(Exception):
+            await send_email(to=u["email"], subject="Funcionário afastado voltando ao trabalho",
+                             html=f"<p>Estes funcionários estão perto de voltar do afastamento pelo INSS. Confira a alta e lance o mês com o salário cheio:</p><ul>{li}</ul>"
+                                  f"<p><a href='{PUBLIC_BASE['url'] or ''}/folha'>Abrir a folha de pagamento</a></p>")
+
+
 async def _folha_ferias_avisar():
     """Uma vez por dia: e-mail ao titular do contador/empresa com as férias a 60 dias (ou menos) do limite; um aviso por funcionário e período."""
     hoje = (now_utc() - timedelta(hours=3)).date()
     if _FERIAS_AVISO["dia"] == hoje:
         return
     _FERIAS_AVISO["dia"] = hoje
+    with suppress(Exception):
+        await _folha_retorno_avisar(hoje)
     for oid in await db.folha_funcionarios.distinct("office_id", {"ativo": True, "demissao": None}):
         novos = []
         for a in await _ferias_alertas(oid, hoje):

@@ -62,7 +62,7 @@ export default function FolhaPainel() {
               <Text style={s.t}>Contratos suspensos por benefício do INSS</Text>
               {d.afastados.map((a: any) => (
                 <Pressable key={a.afast_id} testID={`folha-afast-${a.afast_id}`} onPress={() => router.push(`/folha/${a.empresa_id}` as any)} accessibilityRole="button">
-                  <Text style={s.small}>• {a.nome} ({a.razao}): {a.tipo_nome} desde {fmt(a.inicio)}{a.fim ? ` · retorno ${fmt(a.fim)}` : " · sem data de retorno"}</Text>
+                  <Text style={s.small}>• {a.nome} ({a.razao}): {a.tipo_nome} desde {fmt(a.inicio)}{a.fim_efetivo ? ` · termina em ${fmt(a.fim_efetivo)}${a.dias_para_retorno != null && a.dias_para_retorno <= 7 ? ` (volta em ${a.dias_para_retorno} dia${a.dias_para_retorno === 1 ? "" : "s"})` : ""}` : " · sem data de retorno"}</Text>
                 </Pressable>
               ))}
             </View>

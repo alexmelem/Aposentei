@@ -1,0 +1,50 @@
+{
+  "summary": "Iter 179 features tested (backend + frontend at 390px): month of vacation/termination, eSocial INSS check, sending income statements (informe), and return from leave. Backend: 89/89 pytest pass (test_iter173..179). I added 10 tests in test_iter179_folha_review.py. They cover vacation crossing 2 months (Jul 11 + Aug 18 days), re-emitting a receipt without a second deduction, a closed month staying frozen and recalculating when reopened, no double counting in the informe, termination month (salary 0, gone from the next month), eSocial from a ZIP of XMLs, the vrCpSeg-only fallback, an employee without CPF, CPF missing from the file, fora_da_folha, the persisted GET, CSV, 422 for an empty CSV and a corrupt ZIP, 401/403, sending the informe with a funcionarios filter (enviados=1, @example.com), the public link opening the PDF and recording the open, and 404 for an unknown token. Frontend: the folha-afastados card shows 'termina em 10/12/2026 (volta em 4 dias)'. On the folha-esocial card the summary, per-employee rows and the 'CPF ... não na folha' line render, and the upload (via file chooser) works for an invalid .txt (error message) and a CSV ('Tudo confere'). The card resets when the month changes. On folha-informes-card, 'Quem abriu' and 'Enviar' work. No horizontal overflow (scrollWidth 390) and 44px touch targets. Main problems: (1) after vacation or termination is removed from the month, the month's DCTFWeb and FGTS totals drop because the vacation and termination amounts were never added back into the guias. (2) The eSocial check uses vrDescSeg (the amount the employer reported) instead of vrCpSeg (the amount eSocial calculated). (3) The day count in February and in 31-day months. (4) An impossible date in the vacation or termination endpoints causes a 500.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/folha/empresas/{eid}/competencias/{comp} (calcular_folha) after a vacation or termination PDF", "issue": "REGRESSION. The vacation days are removed from the month's payroll, but the vacation receipt (gozo + 1/3), with its INSS, IRRF, FGTS and employer contribution, is never added to the month's guias. Reproduced in 12/2026 with 15 vacation days on a R$ 3,000 salary (receipt R$ 2,000, INSS R$ 155.69). Totals changed from FGTS 346.67 to 226.67 (should be about 386.67) and DCTFWeb from 1553.27 to 1000.17 (about R$ 700 missing). The INSS on the month's salary is also calculated without combining it with the vacation, so the progressive table is applied twice. The termination month has the same problem with the INSS/IRRF on the saldo de salário.", "priority": "HIGH"},
+      {"endpoint": "POST /api/folha/empresas/{eid}/competencias/{comp}/esocial (_esocial_inss)", "issue": "Uses vrDescSeg first and vrCpSeg only as a fallback. In S-5001, vrDescSeg is the amount the employer reported as discounted (tpValor 21, from the S-1200 itself). vrCpSeg is the amount eSocial calculated. The user asked to check against 'o que o eSocial calculou', so vrCpSeg must be the main value. Test: XML with vrCpSeg=150 and vrDescSeg=100 → the app used 100. Also, in a month with vacation, S-5001 includes the INSS on the vacation while the app line does not, so every employee with vacation gets a false 'eSocial maior'.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "folha.dias_no_mes (vacation in the month)", "issue": "The 30-day commercial month padding makes the deducted days different from the vacation days actually taken. Vacation 10/02 with 20 days → Feb deducts 21 + Mar 1 = 22 (employee loses 2 days, Feb gross 540 instead of 660). Vacation 20/07 with 30 days → Jul 11 + Aug 18 = 29 (one extra day paid). The usual practice is 30 minus the calendar vacation days in the month."},
+      {"endpoint": "GET /ferias?inicio=2026-02-30 and GET /rescisao?data=2026-02-30", "issue": "500 Internal Server Error. The regex accepts the date but date.fromisoformat fails. It should return 400 (data_invalida)."},
+      {"endpoint": "_esocial_inss CSV", "issue": "An Excel-style CSV with a comma delimiter and a quoted value (cpf,inss / 111.444.777-35,\"1.234,56\") reads INSS as 0.0. The quotes are not stripped and _num returns 0, so a false 'eSocial menor' difference appears. An unparseable value should be skipped, not turned into 0. The CSV also always drops the first line, even when there is no header."},
+      {"endpoint": "_esocial_inss XML", "issue": "Sums every evtBasesTrab for the same CPF. If the ZIP contains a monthly S-5001 and the annual 13th-salary one (indApuracao=2), or an original event plus a rectification, the INSS is counted twice. It should filter by perApur == comp and indApuracao=1."},
+      {"endpoint": "_folha_retorno_avisar", "issue": "Code review only, not run (to avoid real e-mails). The dedupe key is written before the e-mail, so if send_email fails or the owner has no e-mail, the notice is never retried. It does not check whether the folha subscription is still active. The window fim<=hoje+7 means a return in 8 days, while the docstring says 7. The unique index on cobranca_avisos.key exists in the DB."},
+      {"endpoint": "GET /api/folha/painel afastados", "issue": "The query does not filter ativo/demissao, so an employee terminated while on leave still appears in 'Contratos suspensos'."},
+      {"endpoint": "Closed month + vacation emitted later", "issue": "As designed, a closed month stays frozen. But if the folha was closed BEFORE the vacation PDF, the informe adds the full salary plus the vacation event, which is the double counting this change was meant to prevent. Consider warning in the UI when a vacation is emitted into a closed month."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/folha/[eid] InformesCard", "issues": ["'Enviar a cada funcionário' sends e-mails to every employee with one tap and no confirmation", "When nobody has a closed folha in the year, it only shows a red '0 informe(s) enviado(s).' with no explanation (for example 'Nenhum funcionário com folha fechada em 2026')", "In Nov the card shows 'Informes de rendimentos 2025'. This is by design, but it may confuse users"]},
+      {"screen": "/folha/[eid] EsocialInss", "issues": ["A negative difference is shown as 'diferença R$ -198,60'. Prefer '− R$ 198,60' or text such as 'eSocial R$ X a menos'"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter179_folha_review.py", "/app/backend/tests/ui_setup_iter179.py", "/app/test_reports/pytest/pytest_iter179.xml"],
+  "action_items": [
+    "HIGH: in calcular_folha, add the vacation and termination events of the month (folha_eventos tipo ferias/rescisao) to the guias totals: FGTS 8% on vacation + 1/3 and on the saldo, employer contribution/RAT/terceiros, INSS and IRRF from the receipts. Ideally calculate the month's INSS on the combined base (salary + vacation) as eSocial does. Then the DCTFWeb and FGTS of the month are no longer understated",
+    "HIGH: _esocial_inss must prefer vrCpSeg (calculated by eSocial) and use vrDescSeg only as a fallback, or show both. Account for the vacation INSS in the comparison so it does not create false differences",
+    "Fix dias_no_mes for vacation: use the calendar days of vacation in the month (without the +2 for Feb / -1 for 31-day months) so the total deducted equals the gozo",
+    "Return 400 for impossible dates in /ferias (inicio) and /rescisao (data) instead of 500",
+    "CSV eSocial: strip quotes, skip unparseable values instead of reading them as 0, and detect the header instead of always skipping the first line",
+    "XML eSocial: filter evtBasesTrab by perApur == comp and indApuracao == 1",
+    "_folha_retorno_avisar: write the dedupe key only after the e-mail succeeds (or delete it on failure) and check folha.ativa. Painel afastados: filter out terminated employees",
+    "UI: confirm before 'Enviar a cada funcionário', and show a clear message when no employee has income in the year"
+  ],
+  "critical_code_review_comments": [
+    "server.py is 19,858 lines (well over 700). Folha routes should move into their own module (for example routers/folha.py)",
+    "The vacation receipt and the folha calculate the progressive INSS separately for the same competência, so the total is lower than what eSocial calculates",
+    "The ferias_periodos query in _folha_funcs reads every vacation event of the company on each call. Filter by ref within comp ± 1 month"
+  ],
+  "updated_files": ["/app/backend/tests/test_iter179_folha_review.py (new)", "/app/backend/tests/ui_setup_iter179.py (new)"],
+  "success_rate": {"backend": "100% of tests pass (89/89). 2 HIGH logic issues found in review/reproduction", "frontend": "100% of the requested flows work"},
+  "seed_data_creation": "TEST_ offices created by _office() and removed by office_id at teardown; the UI data was removed with ui_setup_iter179.py cleanup. One real informe e-mail was sent to test_duda179@example.com (allowed by the request).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "UI: export EXPO_PUBLIC_BACKEND_URL; python backend/tests/ui_setup_iter179.py (writes /tmp/ui179.json with tok/uid/eid/fa/fb; sets perfil_inicial+phone). In the browser set localStorage inss_facil_token=JSON.stringify(tok) and private_ack_v6_<uid>='1'. Upload eSocial via page.expect_file_chooser + click folha-esocial-enviar. Cleanup: ui_setup_iter179.py cleanup.",
+  "rca_of_issue": "Guias understated: the iter178 change subtracts dias_ferias/resc from 'trab' in calcular_funcionario. calcular_folha builds the totals only from linhas, and _folha_evento values (receipts) are used only in the informe. Before this change the month's salary approximated the vacation pay in the guias; now it disappears. Repro: create a funcionário with salary 3000, GET comp 2026-12 (FGTS 346.67), GET /ferias?inicio=2026-12-14&dias=15&pdf=true, GET comp again (FGTS 226.67, DCTFWeb drops by R$ 553)."
+}

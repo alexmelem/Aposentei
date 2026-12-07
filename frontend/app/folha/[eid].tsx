@@ -10,6 +10,7 @@ import { uploadForm } from "@/src/utils/upload";
 import { s, ST_FOLHA } from "./index";
 import { FuncDocs } from "@/src/components/folha/FuncDocs";
 import { PlanoContas } from "@/src/components/folha/PlanoContas";
+import { EsocialInss, InformesCard } from "@/src/components/folha/Esocial";
 
 const brl = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const mesAtual = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
@@ -125,13 +126,10 @@ export default function FolhaEmpresa() {
               ))}
             </View>
             {calc?.guias?.map((g: any) => <Text key={g.guia} style={s.small}>• {g.guia}: {brl(g.valor)} até {g.vencimento.split("-").reverse().join("/")}</Text>)}
-            <View style={s.row}>
-              <Pressable testID="folha-informes" onPress={() => abrir(`/folha/empresas/${eid}/informes/${Number(comp.slice(0, 4)) - (comp.slice(5) === "12" ? 0 : 1)}`)} style={s.chip}>
-                <Text style={s.chipT}>Informes de rendimentos {Number(comp.slice(0, 4)) - (comp.slice(5) === "12" ? 0 : 1)} (todos)</Text>
-              </Pressable>
-            </View>
             <Text style={s.small}>Receita Federal: valores por código para conferir a DCTFWeb e o DARF. Contábil: lançamentos do livro Diário com provisões de férias e 13º, em PDF ou CSV para importar.</Text>
           </View>
+          <EsocialInss eid={eid as string} comp={comp} />
+          <InformesCard eid={eid as string} ano={Number(comp.slice(0, 4)) - (comp.slice(5) === "12" ? 0 : 1)} />
           <PlanoContas eid={eid as string} />
           {d.status === "fechada" || d.status === "guias_pagas" ? (
             <View style={s.card} testID="folha-envio">

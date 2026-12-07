@@ -315,6 +315,7 @@ export default function AdminHome() {
       ) : tab === "ajustes" ? (
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xl }}>
           <IntegrationHealth />
+          <Item testID="admin-open-teste-links" icon="ticket-confirmation-outline" label="Links de teste grátis (24 horas)" onPress={() => router.push("/admin/teste-links" as any)} />
           <Item testID="admin-open-custos-ia" icon="chart-line" label="Custo de IA por serviço e por cliente" onPress={() => router.push("/admin/custos-ia" as any)} />
           <Item testID="admin-open-estornos" icon="cash-refund" label="Estornos (estado, prazo e decisão)" onPress={() => router.push("/admin/estornos" as any)} />
           <Item testID="admin-open-saude-base" icon="heart-pulse" label="Saúde da base (o que falta e divergências)" onPress={() => router.push("/admin/base-curada" as any)} />

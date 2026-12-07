@@ -1,0 +1,52 @@
+{
+  "summary": "Iter180 review (link de teste 24 h, adicional de peça R$60, chamadas comerciais, regressão da folha). Backend: 16/17 new tests pass (test_iter181_teste_peca_review.py, test_iter181_folha_regressao.py, test_iter180_teste_peca.py). The older folha suites iter173-179 pass 90/91; the one failure is test_iter176::test_enviar_e_links, caused by a 429 e-mail rate limit from the email provider (environment flakiness). CRITICAL BUG: a paid purchase after or during the 24 h trial keeps teste_24h=True, plus the trial's peca/folha flags. Also found and fixed GET /api/web returning 500 (NameError _WEBAPP_DIR) — the full web version was down. Frontend on a 390px viewport: the /admin -> Ajustes -> teste-links create/list flow, the public /teste/{token} page (logged out, invalid, logged in activate, reuse blocked), /planos plans-peca checkbox -> 'Comprar só os adicionais R$60' -> PIX order created, home-vantagens by visitor profile and the landing #vantagens section all work. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "cobranca.pagar_pedido (used by POST /api/office/billing/orders payment confirmation)", "issue": "A Recorrente plan paid after or during the 24 h trial never clears subscriptions.teste_24h. Effects: (1) ciclo_cobranca skips the sub ('teste_24h': {'$ne': True}), so no renewal invoice is ever created; (2) _testes_expirar sets the paid plan to 'expirada' when pago_ate passes; (3) consumir treats it as a trial; (4) the ja_assinante guard in /teste/{token}/ativar is bypassed, so a new link resets pago_ate to now+24h and wipes the paid days. Reproduced: tests/test_iter181_teste_peca_review.py::test_compra_apos_teste_limpa_flag and tests/scripts_iter181_trial_buy.py -> {'teste_24h': True, 'peca': {'ativa': True}, 'folha': {'ativa': True}, 'adicionais_pago_ate': None}.", "priority": "CRITICAL"},
+      {"endpoint": "POST /api/teste/{token}/ativar + pagar_pedido", "issue": "The trial sets peca.ativa and folha.ativa to True. folha is set even for escritório, which is not in FOLHA_KINDS. If the client buys only the plan during the trial, both flags stay True with no adicionais_pago_ate. Result: free add-ons now, and once the teste_24h flag is fixed the next renewal adds 'peca' (R$60) and 'folha' (R$100) items the client never chose (montar_itens -> ['ilim_escritorio','peca','folha']). Also, during the trial POST {peca:true} returns peca_ja_ativa and /planos shows plans-peca-ativa, so a trial user cannot actually buy the add-on.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/web, /api/web/{path}", "issue": "Returned 500 NameError: _WEBAPP_DIR was removed in commit c248d38. FIXED by T1 (restored _WEBAPP_DIR = ROOT_DIR / 'webapp'). Now 200."},
+      {"endpoint": "backend/webapp (static build served at /api/web)", "issue": "The build is stale (index.html dated 2026-12-05). It does not contain teste/[token], home-vantagens or plans-peca. Run scripts/build_web.sh before publishing."},
+      {"endpoint": "POST /api/teste/{token}/ativar", "issue": "Only ilimitado+ativa+!teste_24h counts as ja_assinante. An office on an active credit plan (ilimitado False) gets plano/periodicidade/pago_ate overwritten by the trial. A second trial link on an office already in trial is accepted and extends it."},
+      {"endpoint": "POST /api/admin/teste-links", "issue": "The url uses PUBLIC_BASE + '/teste/{tok}' (app root), not '/api/web/teste/{tok}', even though the landing promotes /api/web as the web version. Confirm the production root serves the Expo app."},
+      {"endpoint": "test env", "issue": "Email provider 429 rate_limited makes test_iter176_folha_review::test_enviar_e_links flaky."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "teste/[token].tsx", "issue": "After a successful activation the teste-ativar button stays enabled for 1.8 s before the redirect. A second tap replaces the success message with 'Este link já foi usado.' Hide or disable it once msg.ok is set.", "testID": "teste-ativar", "priority": "low"},
+      {"component": "planos.tsx pedir()", "issue": "The catch swallows backend codes (peca_ja_ativa, peca_exige_recorrente, folha_ja_ativa...) and always shows 'Não foi possível criar o pedido agora.'", "testID": "plans-msg", "priority": "low"},
+      {"component": "admin/teste-links.tsx", "issue": "There is no copy button. On web, Share.share usually fails silently, so the admin has to select the URL text by hand. The invalid-email 422 and any other error both show the same message.", "testID": "teste-criar", "priority": "low"}
+    ],
+    "integration_issues": [
+      {"flow": "New user via trial link: Criar conta e ativar -> PIN signup -> perfil-inicial (auto escritório) -> /escritorio create space", "issue": "apos_login=/teste/{token} is only used for the consumer profile (perfil-inicial.tsx:38) and in _layout when user && inAuth. After creating the space in /escritorio the user is never sent back to /teste/{token}, so the trial is not activated unless they reopen the e-mail link. Code review only; the CPF signup was not run end to end.", "affected_testIDs": ["teste-ativar", "teste-msg"]}
+    ],
+    "design_issues": [
+      {"screen": "home-vantagens (escritório) / landing #vantagens / planos", "issues": ["Copy says 'todos os serviços no Recorrente, sem cobrança por serviço', but creating peças now costs an extra R$60/mês. Consider mentioning the add-on.", "A logged-in escritório user on (tabs)/index gets consumer copy: prof only covers contabil/empresa and pv only applies to visitors. Low impact, because those users are redirected to /escritorio."]},
+      {"screen": "planos", "issues": ["The plans-peca Pressable (role checkbox) renders without aria-checked on web: accessibilityState.checked is not mapped. Use aria-checked or role='checkbox' with checked."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter181_teste_peca_review.py", "/app/backend/tests/test_iter181_folha_regressao.py", "/app/backend/tests/scripts_iter181_trial_buy.py", "/app/backend/tests/ui_setup_iter181.py", "/app/test_reports/pytest/pytest_iter181.xml"],
+  "action_items": [
+    "CRITICAL: in cobranca.pagar_pedido, when an ilimitado plan is paid, $set teste_24h False. If the previous sub was a trial, also reset peca/folha to {'ativa': False} unless those items are in the order. Then re-run test_compra_apos_teste_limpa_flag.",
+    "Trial activation: do not set folha.ativa for escritório. Keep the trial grants separate from paid add-ons, e.g. teste_extras instead of peca.ativa/folha.ativa, so /planos and the peca_ja_ativa/folha_ja_ativa checks still let a trial user buy the add-ons.",
+    "In /teste/{token}/ativar, treat any sub with pago_ate > now and no teste_24h, and active credit plans, as ja_assinante. Decide whether a second link on an office already in trial is allowed.",
+    "New-user trial flow: after the space is created in /escritorio (or in perfil-inicial for non-consumer profiles), honour apos_login=/teste/{token} so activation resumes automatically.",
+    "Rebuild the static web app (bash /app/scripts/build_web.sh) so /api/web includes teste/[token], home-vantagens and plans-peca before publishing.",
+    "Minor UX: disable teste-ativar after success; map backend error codes in planos.pedir; add a copy-link button on admin/teste-links; mention the R$60 peça add-on in the escritório 'sem cobrança por serviço' copy."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 19,970 lines. The new teste-links, peca and folha code keeps growing the monolith; consider moving it to routers.",
+    "_peca_liberada is correctly applied to /office/cases/{id}/pecas and /pecas/questionario, and the job variant surfaces 402 via peca_jobs.detail, which PecaGuiada maps. Other peça routes (avaliar/progresso/aberto of an existing questionnaire) are not gated, which is acceptable.",
+    "In _esocial_inss the retificação 'last event wins' depends on ZIP namelist order, not on indRetif or a timestamp."
+  ],
+  "updated_files": ["/app/backend/server.py (restored _WEBAPP_DIR constant before the /web route: fixes 500 on /api/web)", "/app/backend/tests/test_iter181_teste_peca_review.py", "/app/backend/tests/test_iter181_folha_regressao.py", "/app/backend/tests/scripts_iter181_trial_buy.py", "/app/backend/tests/ui_setup_iter181.py"],
+  "success_rate": {"backend": "94% (16/17 new; 90/91 older folha suites, the 1 failure is the email-429 flake)", "frontend": "95% (all requested screens and flows work; the new-user resume flow is not verified)"},
+  "seed_data_creation": "Only TEST_ offices and users from the _office helper, plus teste_links. All were deleted by id or token afterwards (teste_links count 0). 36 orphan of_TEST* subscriptions already existed from earlier runs (12-03 and 12-07 12:45); they were not created or removed by T1.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin JWT: make_jwt(user_id of equipe@inssfacil.com). UI login: localStorage inss_facil_token = JSON.stringify(token); admin must choose 'Equipe de Suporte Administrativo' on /choose-profile; the teste-links item is under /admin?tab=ajustes. Test users need POST /api/me/private-ack plus perfil_inicial and phone in the DB to skip the onboarding gates. perfil_visitante is stored raw (not JSON). Run pagar_pedido or _testes_expirar directly with your own motor client (see _run in test_iter181_teste_peca_review.py).",
+  "rca_of_issue": "teste_24h leak: teste_link_ativar upserts {teste_24h: True, peca.ativa: True, folha.ativa: True}. cobranca.pagar_pedido builds upd without touching teste_24h, peca or folha unless those items are in the order, so the trial markers survive a paid purchase. Repro: run tests/scripts_iter181_trial_buy.py after ui_setup_iter181.py setup and activating a link. Mitigation: clear teste_24h and the trial-granted add-ons in pagar_pedido when a plan is paid."
+}

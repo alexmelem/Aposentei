@@ -86,10 +86,26 @@ def afastamento_mes(f: dict, comp: str) -> dict:
     return {"inss": min(30, inss), "acidente": min(30, acid), "maternidade": min(30, mat)}
 
 
+def dias_no_mes(ini: date, fim: date, comp: str) -> int:
+    """Dias de [ini, fim] dentro do mês, no mês comercial de 30 dias."""
+    a0, b0 = max(ini, date.fromisoformat(f"{comp}-01")), min(fim, ultimo_dia(comp))
+    n = (b0 - a0).days + 1 if b0 >= a0 else 0
+    return min(30, n + (30 - ultimo_dia(comp).day if n and b0 == ultimo_dia(comp) else 0))
+
+
 def calcular_funcionario(f: dict, lan: dict, comp: str) -> dict:
     sal_cheio = float(f.get("salario") or 0)
     af = afastamento_mes(f, comp) if f.get("afastamentos") else {"inss": 0, "acidente": 0, "maternidade": 0}
-    trab = max(0, 30 - af["inss"] - af["maternidade"])
+    # férias emitidas no app: os dias de gozo são pagos no recibo de férias, não na folha do mês (evita contar duas vezes no informe)
+    ini_m, fim_m = date.fromisoformat(f"{comp}-01"), ultimo_dia(comp)
+    fer = 0
+    for p in f.get("ferias_periodos") or []:  # dias corridos de gozo dentro do mês (fevereiro e meses de 31 dias contam o real)
+        a0, b0 = max(date.fromisoformat(p["inicio"]), ini_m), min(date.fromisoformat(p["inicio"]) + timedelta(days=int(p["dias"]) - 1), fim_m)
+        fer += (b0 - a0).days + 1 if b0 >= a0 else 0
+    fer = min(30, fer)
+    # mês da rescisão: o saldo de salário é pago no termo de rescisão
+    resc = 30 if f.get("demissao", "")[:7] == comp and f.get("motivo_saida") else 0
+    trab = max(0, 30 - af["inss"] - af["maternidade"] - fer - resc)
     sal = sal_cheio if trab == 30 else sal_cheio / 30 * trab
     smat = sal_cheio / 30 * af["maternidade"]
     hora = sal_cheio / 220
@@ -103,16 +119,23 @@ def calcular_funcionario(f: dict, lan: dict, comp: str) -> dict:
     outros_p, outros_d = float(lan.get("outros_proventos") or 0), float(lan.get("outros_descontos") or 0)
     prov = [("Salário" if trab == 30 else f"Salário ({trab} dias)", sal), ("Salário-maternidade (" + str(af["maternidade"]) + " dias)", smat), ("Horas extras", he), ("DSR sobre horas extras", dsr), ("Adicional noturno", noturno),
             ("Insalubridade", insal), ("Periculosidade", peric), ("Outros proventos", outros_p)]
-    bruto = sal + smat + he + dsr + noturno + insal + peric + outros_p - faltas
+    fer_v = sal_cheio / 30 * fer * 4 / 3  # remuneração das férias + 1/3 do mês: base do INSS, FGTS e DCTFWeb do mês (eSocial S-1200)
+    if fer_v:
+        prov.append((f"Férias + 1/3 ({fer} dias, pagas no recibo)", fer_v))
+    bruto = sal + smat + he + dsr + noturno + insal + peric + outros_p - faltas + fer_v
     vi = inss(bruto)
     ir = irrf(bruto, vi, int(f.get("dependentes") or 0))
     vt = min(sal * .06, float(f.get("vt_valor") or sal * .06)) if f.get("vt") and trab else 0
-    desc = [("Faltas", faltas), ("INSS", vi), ("IRRF", ir), ("Vale-transporte (6%)", vt), ("Outros descontos", outros_d)]
-    tot_d = vi + ir + vt + outros_d
+    fer_liq = 0.0
+    if fer_v:  # já pago no recibo de férias, com INSS e IRRF próprios: desconta o líquido e o mês recolhe só a diferença
+        vf = inss(fer_v)
+        fer_liq = fer_v - vf - irrf(fer_v, vf, int(f.get("dependentes") or 0))
+    desc = [("Faltas", faltas), ("INSS", vi), ("IRRF", ir), ("Vale-transporte (6%)", vt), ("Outros descontos", outros_d), ("Férias já pagas no recibo (líquido)", fer_liq)]
+    tot_d = vi + ir + vt + outros_d + fer_liq
     return {"func_id": f["func_id"], "nome": f.get("nome"), "cpf": f.get("cpf"), "cargo": f.get("cargo"),
             "proventos": [(k, r2(v)) for k, v in prov if v], "descontos": [(k, r2(v)) for k, v in desc if v],
             "bruto": r2(bruto), "base_inss": r2(bruto), "inss": vi, "irrf": ir, "fgts": r2((bruto + sal_cheio / 30 * af["acidente"]) * .08), "liquido": r2(bruto - tot_d),
-            "sal_maternidade": r2(smat), "dias_inss": af["inss"], "afastado": bool(af["inss"] or af["maternidade"])}
+            "sal_maternidade": r2(smat), "dias_inss": af["inss"], "afastado": bool(af["inss"] or af["maternidade"]), "dias_ferias": fer, "ferias_valor": r2(fer_v), "rescisao_no_mes": bool(resc)}
 
 
 def vencimentos(comp: str) -> dict:
@@ -150,6 +173,12 @@ def calcular_folha(empresa: dict, funcs: list, lancamentos: dict, comp: str) -> 
              {"guia": "FGTS Digital (GFD)", "valor": tot["fgts"], "vencimento": venc["fgts_digital"], "onde": "FGTS Digital → Gestão de guias → emitir guia da competência"},
              {"guia": "Salários líquidos", "valor": tot["liquido"], "vencimento": venc["salarios"], "onde": "pagamento aos empregados até o 5º dia útil"}]
     nota = "Empresa do Simples: a contribuição patronal entra no DAS (exceto anexo IV)." if simples else None
+    fers = [f"{x['nome']} ({x['dias_ferias']} dias)" for x in linhas if x.get("dias_ferias")]
+    rescs = [x["nome"] for x in linhas if x.get("rescisao_no_mes")]
+    if fers:
+        nota = ((nota + " ") if nota else "") + f"Férias no mês, pagas no recibo de férias: {', '.join(fers)}."
+    if rescs:
+        nota = ((nota + " ") if nota else "") + f"Rescisão no mês, saldo de salário pago no termo: {', '.join(rescs)}."
     afs = [x["nome"] for x in linhas if x.get("afastado")]
     if afs:
         nota = ((nota + " ") if nota else "") + f"Afastados pelo INSS no mês: {', '.join(afs)} (salário só dos dias pagos pela empresa; benefício pago pelo INSS)." + (
@@ -218,8 +247,12 @@ def informe(ano: int, linhas: list, eventos: list) -> dict:
     isento = d13 = inss13 = ir13 = 0.0
     p1 = sum(e["valores"].get("decimo", 0) for e in eventos if e["tipo"] == "decimo_1")
     tem_p2 = any(e["tipo"] in ("decimo_2", "rescisao") for e in eventos)
+    fechados = {c for c, l in linhas if l.get("ferias_valor")}
     for e in eventos:
         v = e["valores"]
+        if e["tipo"] == "ferias" and e.get("ref", "")[:7] in fechados:  # já somadas na folha fechada do mês: só o abono (isento) entra aqui
+            isento += v.get("isento", 0)
+            continue
         trib, inss_v, ir, isento = trib + v.get("tributavel", 0), inss_v + v.get("inss", 0), ir + v.get("irrf", 0), isento + v.get("isento", 0)
         d13, inss13, ir13 = d13 + v.get("decimo", 0) * (e["tipo"] != "decimo_1"), inss13 + v.get("inss_13", 0), ir13 + v.get("irrf_13", 0)
     if not tem_p2:

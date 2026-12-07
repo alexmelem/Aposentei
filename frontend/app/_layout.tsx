@@ -66,7 +66,7 @@ function Gate() {
   useEffect(() => {
     if (loading) return;
     const inAuth = segments[0] === "(auth)";
-    const isPublic = segments[0] === "fontes" || segments[0] === "convite";
+    const isPublic = segments[0] === "fontes" || segments[0] === "convite" || segments[0] === "teste";
     // tela inicial e análise preliminar grátis sem cadastro; o cadastro é pedido no resultado ou ao contratar
     const visitante = !user && ((segments[0] === "(tabs)" && (!segments[1] || segments[1] === "index")) || (segments[0] === "(onboarding)" && segments[1] === "quiz") || segments[0] === "servico" || segments[0] === "perfil-inicial" || segments[0] === "previa" || segments[0] === "ilimitado");
     const inAdmin = segments[0] === "admin";

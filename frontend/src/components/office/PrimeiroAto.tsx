@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { useRouter } from "expo-router";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
@@ -45,7 +46,10 @@ export function PrimeiroAto({ onCriado, reduzido, onCancelar, inicial }: { onCri
   const criar = async (registro?: any) => {
     if (!cat) return;
     setBusy(true); setErro(null);
-    try { await api("/espacos", { method: "POST", body: JSON.stringify({ catalogo: cat, nome, cnpj, registro }) }); onCriado(); }
+    try { await api("/espacos", { method: "POST", body: JSON.stringify({ catalogo: cat, nome, cnpj, registro }) });
+      const volta = await AsyncStorage.getItem("apos_login");  // veio do link de teste grátis: volta para ativar
+      if (volta?.startsWith("/teste/")) { router.replace(volta as any); return; }
+      onCriado(); }
     catch (e: any) {
       const m = String(e?.message || "");
       setErro(ERR[m] || registroErro(m) || "Não foi possível criar agora. Confira os dados.");

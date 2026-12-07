@@ -30,6 +30,8 @@ export default function Planos() {
   const [ia, setIa] = useState(false);
   const [folha, setFolha] = useState(false);
   const [folhaPreco, setFolhaPreco] = useState<number | null>(null);
+  const [peca, setPeca] = useState(false);
+  const [pecaPreco, setPecaPreco] = useState<number | null>(null);
   const [pagar, setPagar] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
@@ -45,7 +47,7 @@ export default function Planos() {
         const [b, m] = await Promise.all([api<any>("/office/billing", h), api<any>("/office/members", h).catch(() => null)]);
         const ps = b.catalogo.ilimitados || [];
         setPlanos(ps); setSub(b.assinatura || null); setOwner(m?.role === "proprietario");
-        setMarcaPreco(b.catalogo.marca_propria || 149); setFolhaPreco(b.catalogo.folha ?? null); setTol(b.catalogo.tolerancia_dias_uteis || 5);
+        setMarcaPreco(b.catalogo.marca_propria || 149); setFolhaPreco(b.catalogo.folha ?? null); setPecaPreco(b.catalogo.peca ?? null); setTol(b.catalogo.tolerancia_dias_uteis || 5);
         const atual = ps.find((x: any) => x.plano === b.assinatura?.plano)?.plano;
         setSel((x) => x || atual || ps[ps.length - 1]?.plano || null);  // o plano atual ou o de mais usuários do perfil
       } catch { setMsg({ ok: false, t: "Não foi possível carregar os planos. Tente de novo." }); }
@@ -54,7 +56,7 @@ export default function Planos() {
 
   const p = planos?.find((x) => x.plano === sel);
   const c = p?.ciclos.find((x: any) => x.ciclo === ciclo);
-  const adicionais = p ? extras * p.assento_extra + (marca ? marcaPreco : 0) + (ia ? IA_PRECO : 0) + (folha && folhaPreco ? folhaPreco : 0) : 0;
+  const adicionais = p ? extras * p.assento_extra + (marca ? marcaPreco : 0) + (ia ? IA_PRECO : 0) + (folha && folhaPreco ? folhaPreco : 0) + (peca && pecaPreco ? pecaPreco : 0) : 0;
   const [soAdic, setSoAdic] = useState(false);  // assinante: compra só usuários adicionais ou marca própria
   const ativo = !!sub?.ilimitado && sub?.status === "ativa" && planos?.some((x) => x.plano === sub?.plano);
   // troca no meio do ciclo: os dias que sobram do plano atual viram desconto (só para plano maior ou ciclo mais longo)
@@ -69,11 +71,15 @@ export default function Planos() {
     if (!oid || !p) return;
     setBusy(true); setMsg(null);
     try {
-      const r = await api<any>("/office/billing/orders", { method: "POST", headers: { "X-Office-Id": oid }, body: JSON.stringify({ plano: soAdic ? null : p.plano, periodicidade: soAdic ? "mensal" : ciclo, assentos_extra: extras, marca_propria: marca, ia, folha, pacote_creditos: 0, forma }) });
+      const r = await api<any>("/office/billing/orders", { method: "POST", headers: { "X-Office-Id": oid }, body: JSON.stringify({ plano: soAdic ? null : p.plano, periodicidade: soAdic ? "mensal" : ciclo, assentos_extra: extras, marca_propria: marca, ia, folha, peca, pacote_creditos: 0, forma }) });
       setPagar(false);
       setMsg({ ok: true, t: r.isento ? "Plano ativado sem custo (conta interna)." : r.status === "pago" ? "Troca feita: o saldo do plano atual pagou o novo, que já está ativo." : r.invoice_url ? "Pedido criado. Abrimos a página de pagamento." : "Pedido criado. A equipe envia o link de pagamento." });
       if (r.invoice_url) Linking.openURL(r.invoice_url);
-    } catch { setMsg({ ok: false, t: "Não foi possível criar o pedido agora." }); }
+    } catch (e: any) {
+      const ERR: Record<string, string> = { peca_exige_recorrente: "As peças judiciais são adicional do Plano Recorrente: escolha um plano.", peca_ja_ativa: "O adicional de peças já está ativo.",
+        folha_exige_recorrente: "A folha é adicional do Plano Recorrente: escolha um plano.", folha_ja_ativa: "O adicional da folha já está ativo.", troca_nao_permitida: "Plano menor ou ciclo mais curto só na renovação." };
+      setMsg({ ok: false, t: ERR[String(e?.message)] || "Não foi possível criar o pedido agora." });
+    }
     finally { setBusy(false); }
   };
 
@@ -154,6 +160,12 @@ export default function Planos() {
                 <View style={[styles.box, ia && styles.radioOn]}>{ia ? <MaterialCommunityIcons name="check" size={18} color={colors.onBrandPrimary} /> : null}</View>
                 <Text style={[styles.lead, { flex: 1 }]}>Adicional de IA: use os serviços conversando com a IA, 150 conversas por mês ({brl(IA_PRECO)} por mês)</Text>
               </Pressable>
+              {pecaPreco ? (sub?.peca?.ativa ? <Text style={styles.muted} testID="plans-peca-ativa">Peças judiciais: adicional ativo.</Text> : (
+                <Pressable testID="plans-peca" onPress={() => setPeca(!peca)} style={styles.row} accessibilityRole="checkbox" accessibilityState={{ checked: peca }}>
+                  <View style={[styles.box, peca && styles.radioOn]}>{peca ? <MaterialCommunityIcons name="check" size={18} color={colors.onBrandPrimary} /> : null}</View>
+                  <Text style={[styles.lead, { flex: 1 }]}>Peças judiciais: crie as minutas das peças a partir dos fatos de cada caso ({brl(pecaPreco)} por mês)</Text>
+                </Pressable>
+              )) : null}
               {folhaPreco ? (sub?.folha?.ativa ? <Text style={styles.muted} testID="plans-folha-ativa">Folha de pagamento: adicional ativo.</Text> : (
                 <Pressable testID="plans-folha" onPress={() => setFolha(!folha)} style={styles.row} accessibilityRole="checkbox" accessibilityState={{ checked: folha }}>
                   <View style={[styles.box, folha && styles.radioOn]}>{folha ? <MaterialCommunityIcons name="check" size={18} color={colors.onBrandPrimary} /> : null}</View>
