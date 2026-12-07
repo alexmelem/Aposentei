@@ -52,12 +52,15 @@ export function Vitrine() {
       <Text style={s.h}>{PROF_T[prof]}</Text>
       <Text style={s.sub}>Crie sua conta ou entre para usar estes serviços no seu espaço.</Text>
       {itens.map((i) => (
-        <View key={i.slug} testID={`vitrine-prof-${i.slug}`} style={s.item}>
+        <Pressable key={i.slug} testID={`vitrine-prof-${i.slug}`} accessibilityRole="button" accessibilityLabel={`${i.nome}. ${i.creditos ? `${i.creditos} créditos` : "Sem custo"}`}
+          style={({ pressed }) => [s.item, pressed && { borderColor: colors.brandPrimary }]}
+          onPress={() => router.push({ pathname: "/previa/[slug]", params: { slug: i.slug, perfil: prof } } as any)}>
           <Text style={s.nome}>{i.nome}</Text>
           {i.descricao ? <Text style={s.anual} numberOfLines={2}>{i.descricao}</Text> : null}
-        </View>
+          <View style={s.precoBox}><Text style={s.preco}>{i.creditos ? `${i.creditos} créditos` : "Sem custo"}</Text></View>
+        </Pressable>
       ))}
-      <Pressable testID="vitrine-prof-entrar" accessibilityRole="button" onPress={() => router.push("/(auth)/pin" as any)}
+      <Pressable testID="vitrine-prof-entrar" accessibilityRole="button" onPress={() => router.push({ pathname: "/(auth)/pin", params: { modo: "criar" } } as any)}
         style={({ pressed }) => [s.cta, pressed && { opacity: 0.8 }]}>
         <Text style={s.ctaT}>Criar conta ou entrar</Text>
       </Pressable>

@@ -1,0 +1,37 @@
+{
+  "summary": "Iter168: tested the visitor service preview, the profile card on the sign-up screen and the /api/conheca page. Backend: 28/28 pytest passed. Frontend: all requested flows pass. (1) Visitor with profile contabil/escritorio/empresa sees home-vitrine-prof with 20, 20 and 7 items, each showing its credits. Tapping an item opens /previa/<slug>?perfil=<p> with previa-nome, previa-descricao and previa-preco (12 credits = R$ 84, 9 = R$ 63, 27 = R$ 189, R$ 7 per credit) plus 'Planos a partir de R$ 399 por mês'. The browser back button and header-back both return to the home, and a deep link also returns to the home. previa-entrar opens /pin. (2) /pin create mode: pin-perfil shows 'Contador'. Trocar opens 4 chips (48px tall). Switching updates pin-perfil-nome and localStorage perfil_visitante. With no profile, the chips show right away under 'Escolha o perfil'. The profile is kept after Voltar and Criar again. (3) The 'Com PIN' and 'Com senha' toggles sit side by side (157x48 each) and both work. (4) Auto-apply after account creation: the UI sign-up got 429 muitas_tentativas (IP limit already used up by earlier runs). I validated it instead with a TEST_ user inserted in the DB without perfil_inicial, plus an injected token and perfil_visitante=contabil. /perfil-inicial applied it on its own (POST /me/perfil-inicial 200, DB perfil_inicial=contabil) and the user went on to /escritorio?perfil=contabil and then /complete-phone (known gate from iter167). The user was deleted afterwards. (5) Regression from iter167 passes: visitor without a profile goes to /perfil-inicial; consumidor sees home-vitrine (PF) and home-continue; home-trocar-perfil works; choosing contabil goes to /pin. No deprecated Expo packages found.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Previa deep link without ?perfil", "issue": "/previa/leitura-cnis without the perfil param calls /api/catalogo?perfil=undefined, gets 400 perfil_inexistente and shows 'Serviço não encontrado', even when perfil_visitante is saved. Shared links break. Fix: fall back to AsyncStorage perfil_visitante, or look for the slug in all professional catalogs. Reference: frontend/app/previa/[slug].tsx:21", "testID": "previa-nao-encontrado", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/(auth)/pin create mode (pin-perfil chips)", "issues": ["At 375px, the labels 'Para mim ou família' and 'Advogado ou escritório' wrap to 2 lines and are left-aligned, while 'Contador' and 'Empresa' are centered. Add textAlign:'center' to the chip Text (pin.tsx:128)."]},
+      {"screen": "Previa / Vitrine CTA", "issues": ["previa-entrar and vitrine-prof-entrar ('Criar conta ou entrar') open /pin in entrar mode. A new visitor still has to tap 'Criar meu acesso'. Consider opening create mode directly (e.g. param modo=criar), or keep as is."]},
+      {"screen": "/api/conheca", "issues": ["The page has no nav or anchor link to #servicos or #planos (the only anchors are '#' and '#comercial'). Optional."]}
+    ],
+    "react_native_issues": [
+      {"component": "Radio accessibilityState", "issue": "The pin-perfil-* chips and the pin-modo-* toggle use accessibilityRole='radio' with accessibilityState.selected, so the web output has no aria-checked. Use {checked: ...} for radios. Reference: frontend/app/(auth)/pin.tsx:127,153"}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter168_previa_landing.py", "/app/backend/tests/iter168_seed_user.py", "/app/test_reports/pytest/iter168.xml"],
+  "action_items": [
+    "LOW: previa/[slug].tsx: when the perfil param is missing, use AsyncStorage perfil_visitante, or search the escritorio, contabil and empresa catalogs, before showing 'não encontrado'.",
+    "LOW: pin.tsx chips: add textAlign:'center' to the chip label.",
+    "LOW: radio a11y: use accessibilityState {checked} instead of {selected}.",
+    "OPTIONAL: CTA 'Criar conta ou entrar' could open /pin in create mode; add nav links to #servicos and #planos on /api/conheca.",
+    "CONFIRM: in the escritorio catalog, diagnostico-caso and acompanhamento-caso have no credits. The app shows 'Sem custo' and the web shows 'Gratuito'. Check this is intended for professionals.",
+    "NOTE: CREDITO_AVULSO=7 is hardcoded in previa/[slug].tsx:10. If the backend price table changes, the two will disagree. Consider returning it from /api/catalogo."
+  ],
+  "critical_code_review_comments": [
+    "previa/[slug].tsx always fetches the plans from /catalogo?perfil=escritorio, whatever the profile. This is fine because all professionals share the same plan table.",
+    "pin.tsx lets the user create an account with no profile chosen (perfil null). In that case /perfil-inicial asks after sign-up. This is acceptable."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter168_previa_landing.py (new)", "/app/backend/tests/iter168_seed_user.py (new helper)"],
+  "success_rate": {"backend": "100%", "frontend": "100% of requested flows (sign-up UI submit blocked by IP limit 429; auto-apply validated via injected session)"},
+  "seed_data_creation": "Created 1 TEST_ user (user_ae5f5d796c5f, 'TEST_ Contador Iter168') directly in the DB, then deleted it along with its 3 acesso_espaco_log rows. The UI sign-up attempt (CPF 19973845587) was rejected with 429, so no account was created.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Visitor profile key: localStorage 'perfil_visitante'. Web token: localStorage 'inss_facil_token' = JSON.stringify(jwt). If the sign-up limit blocks you (10 per hour per IP; the conftest removes its own contas_cpf_ip record), use tests/iter168_seed_user.py criar (prints user_id and jwt) and then 'apagar <uid>' (also delete acesso_espaco_log by user_id). On /pin, the aceite checkbox needs a click at position x=14,y=24 because the center holds links."
+}

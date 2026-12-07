@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { Logo } from "@/src/components/Logo";
 import { TERMS_URL, openPrivacy } from "@/src/components/AiNotice";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -24,6 +24,7 @@ const LEAD: Record<Modo, string> = {
   pedir: "Enviamos um código para o e-mail cadastrado. Ele serve só para trocar o PIN, nunca para entrar.",
   confirmar: "Digite o código do e-mail e escolha o PIN novo.",
 };
+const PERFIS = [["consumidor", "Para mim ou família"], ["escritorio", "Advogado ou escritório"], ["contabil", "Contador"], ["empresa", "Empresa"]] as const;
 const ERROS: Record<string, string> = {
   cpf_invalido: "CPF inválido. Confira os números.", cpf_ja_cadastrado: "Já existe conta com este CPF. Entre com o PIN ou toque em “Esqueci o PIN”.",
   email_invalido: "E-mail inválido. Ele é opcional: deixe em branco se preferir.", email_em_uso: "Este e-mail já está em outra conta.",
@@ -35,7 +36,8 @@ export default function EntrarPin() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { signIn } = useAuth();
-  const [modo, setModo] = useState<Modo>("entrar");
+  const { modo: modoParam } = useLocalSearchParams<{ modo?: string }>();
+  const [modo, setModo] = useState<Modo>(modoParam === "criar" ? "criar" : "entrar");
   const [cpf, setCpf] = useState("");
   const [pin, setPin] = useState("");
   const [pin2, setPin2] = useState("");
@@ -44,6 +46,10 @@ export default function EntrarPin() {
   const [convEmail, setConvEmail] = useState("");
   useEffect(() => { AsyncStorage.getItem("convite_email").then((e) => { if (e) { setConvEmail(e); setEmail(e); } }); }, []);  // convite exige o e-mail convidado
   const [aceite, setAceite] = useState(false);
+  const [perfil, setPerfil] = useState<string | null>(null);  // perfil escolhido antes do cadastro (aplicado à conta nova)
+  const [trocar, setTrocar] = useState(false);
+  useEffect(() => { AsyncStorage.getItem("perfil_visitante").then(setPerfil); }, []);
+  const mudarPerfil = (k: string) => { setPerfil(k); setTrocar(false); AsyncStorage.setItem("perfil_visitante", k).catch(() => {}); };
   const [codigo, setCodigo] = useState("");
   const [comSenha, setComSenha] = useState(false);  // entrar com CPF + PIN ou CPF + senha
   const [senha, setSenha] = useState("");
@@ -107,6 +113,27 @@ export default function EntrarPin() {
         <Text style={s.lead}>{comSenha && modo !== "criar" ? LEAD_SENHA[modo] : LEAD[modo]}</Text>
         <Text style={s.label}>CPF</Text>
         <TextInput testID="pin-cpf" value={cpf} onChangeText={(v) => { const d = v.replace(/\D/g, "").slice(0, 11); setCpf(d.replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d{1,2})$/, "$1-$2")); }} placeholder="000.000.000-00" placeholderTextColor={colors.muted} keyboardType="number-pad" style={s.input} />
+        {modo === "criar" && !convEmail ? (
+          <View style={s.perfilBox} testID="pin-perfil">
+            <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.small}>Perfil da conta</Text>
+                <Text style={s.perfilT} testID="pin-perfil-nome">{PERFIS.find(([k]) => k === perfil)?.[1] || "Escolha o perfil"}</Text>
+              </View>
+              <Pressable testID="pin-perfil-trocar" onPress={() => setTrocar(!trocar)} style={s.link} accessibilityRole="button"><Text style={s.linkT}>{perfil ? "Trocar" : "Escolher"}</Text></Pressable>
+            </View>
+            {trocar || !perfil ? (
+              <View style={s.modos} accessibilityRole="radiogroup">
+                {PERFIS.map(([k, t]) => (
+                  <Pressable key={k} testID={`pin-perfil-${k}`} onPress={() => mudarPerfil(k)} style={[s.chip, perfil === k && s.modoOn]} accessibilityRole="radio" accessibilityState={{ checked: perfil === k }}>
+                    <Text style={[s.modoT, { fontSize: 14, textAlign: "center" }, perfil === k && { color: colors.onBrandPrimary }]}>{t}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+            <Text style={s.small}>Define os serviços que você vai ver. Depois de criada a conta, o perfil não muda.</Text>
+          </View>
+        ) : null}
         {modo === "criar" ? (<>
           <Text style={s.label}>Nome completo</Text>
           <TextInput testID="pin-nome" value={nome} onChangeText={setNome} placeholder="Como está no documento" placeholderTextColor={colors.muted} autoCapitalize="words" style={s.input} />
@@ -124,7 +151,7 @@ export default function EntrarPin() {
         {modo === "entrar" ? (
           <View style={s.modos} accessibilityRole="radiogroup">
             {([[false, "Com PIN"], [true, "Com senha"]] as const).map(([v, t]) => (
-              <Pressable key={t} testID={v ? "pin-modo-senha" : "pin-modo-pin"} onPress={() => { setComSenha(v); setMsg(null); }} style={[s.modo, comSenha === v && s.modoOn]} accessibilityRole="radio" accessibilityState={{ selected: comSenha === v }}>
+              <Pressable key={t} testID={v ? "pin-modo-senha" : "pin-modo-pin"} onPress={() => { setComSenha(v); setMsg(null); }} style={[s.modo, comSenha === v && s.modoOn]} accessibilityRole="radio" accessibilityState={{ checked: comSenha === v }}>
                 <Text style={[s.modoT, comSenha === v && { color: colors.onBrandPrimary }]}>{t}</Text>
               </Pressable>
             ))}
@@ -173,7 +200,10 @@ export default function EntrarPin() {
 }
 
 const s = StyleSheet.create({
-  modos: { flexDirection: "row", gap: spacing.sm },
+  modos: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  chip: { flexGrow: 1, flexBasis: "45%", minHeight: 48, paddingHorizontal: spacing.sm, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  perfilBox: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
+  perfilT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   modo: { flex: 1, minHeight: 48, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   modoOn: { backgroundColor: colors.brandPrimary },
   modoT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary },

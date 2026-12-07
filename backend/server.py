@@ -4084,6 +4084,8 @@ async def landing_page(req: Request):
             .replace("{{CNPJ}}", _esc(cfg.get("company_cnpj") or "29.242.165/0001-51"))
             .replace("{{BASE}}", base)
             .replace("{{DEPOIMENTOS}}", await _testimonials_html())
+            .replace("{{CATALOGO}}", _landing_catalogo_html())
+            .replace("{{PLANOS}}", _landing_planos_html())
             .replace("{{GALLERY}}", "".join(
                 f"<figure class='shot'><div class='fr'><img src='{base}/api/landing-img/{n}.jpg' alt='Tela do app: {t}' loading='lazy' width='390' height='780'></div><figcaption>{t}<small>{d}</small></figcaption></figure>"
                 for n, t, d in _GALLERY)))
@@ -4092,6 +4094,51 @@ async def landing_page(req: Request):
 
 
 _LANDING_TPL: Optional[str] = None
+
+
+def _brl_txt(v: float) -> str:
+    return "R$ " + f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".").replace(",00", "")
+
+
+def _landing_catalogo_html() -> str:
+    """Serviços da página web, separados por perfil, lidos do mesmo catálogo do app (preço em real para o consumidor, crédito para o profissional)."""
+    c = _cob.CATALOGO
+    perfis = [("consumidor", "Para você e sua família", [i for i in _cat.vitrine_para(c, None) if i["slug"] not in SERVICO_SEM_ENTREGA]),
+              ("escritorio", "Para advogados e escritórios", _cat.prateleira(c, "escritorio")),
+              ("contabil", "Para contadores", _cat.prateleira(c, "contabil")),
+              ("empresa", "Para empresas", _cat.prateleira(c, "empresa"))]
+    def preco(i: dict) -> str:
+        if i.get("modelo") == "gratuito" or (i.get("modelo") != "assinatura" and not i.get("preco_centavos") and not i.get("creditos")):
+            return "Gratuito"
+        if i.get("modelo") == "assinatura":
+            return f"{_brl_txt((i.get('preco_mensal_centavos') or 0) / 100)} por mês"
+        if i.get("preco_centavos") is not None and i.get("perfil") == "consumidor":
+            return _brl_txt(i["preco_centavos"] / 100)
+        return f"{i.get('creditos')} créditos"
+    blocos = []
+    for k, t, itens in perfis:
+        li = "".join(f"<li><b>{_esc(i['nome'])}</b>{_esc(i.get('descricao') or '')}<br><span class='pr'>{_esc(preco(i))}</span></li>" for i in itens)
+        blocos.append(f"<details class='perfis' id='perfil-{k}'{' open' if k == 'consumidor' else ''}><summary>{t} ({len(itens)})</summary><ul class='svc'>{li}</ul></details>")
+    return ("<section id='servicos'><div class='w' style='max-width:900px'><h2>Serviços por perfil</h2>"
+            "<p class='sub'>Ao entrar, você escolhe o seu perfil e vê só os serviços dele. Os campos se preenchem com a leitura dos seus documentos.</p>"
+            + "".join(blocos) + "</div></section>")
+
+
+def _landing_planos_html() -> str:
+    """Planos profissionais da página web, a partir da mesma tabela da cobrança."""
+    cards = []
+    for k, p in _cob.PLANOS.items():
+        extra = _cob.ASSENTO_EXTRA.get(k, _cob.TAXAS["assento"][1])
+        cards.append(f"<div class='plan{' hl' if k == 'pro' else ''}'><span class='tag'>{_esc(p['nome'].replace('Plano ', ''))}</span><h3>{_brl_txt(p['mensal'])} por mês</h3>"
+                     f"<ul><li>{p['creditos']:,} créditos por mês</li>".replace(",", ".")
+                     + f"<li>{p['assentos']} usuários ao mesmo tempo</li><li>Usuário adicional: {_brl_txt(extra)} por mês</li></ul>"
+                     f"<p class='fine'>Anual: {_brl_txt(p['anual'])} ({_brl_txt(p['anual'] / 12)} por mês).</p></div>")
+    pac = ", ".join(f"{q} créditos por {_brl_txt(v)}" for q, v in sorted(_cob.PACOTES.items()))
+    return ("<section id='planos'><div class='w'><h2>Planos para advogados, contadores e empresas</h2>"
+            "<p class='sub'>Crédito mensal para usar em qualquer serviço do seu perfil. No anual, 20% de desconto com o mesmo crédito por mês.</p>"
+            f"<div class='plans'>{''.join(cards)}</div>"
+            f"<p class='fine'>O serviço não para quando o crédito acaba: o uso adicional entra na fatura seguinte. Pacotes avulsos: {pac}. "
+            f"Marca própria (seu logo nos documentos e nas telas): {_brl_txt(_cob.TAXAS['marca_propria'][1])} por mês.</p></div></section>")
 _WEBAPP_DIR = ROOT_DIR / "webapp"
 
 
@@ -17268,9 +17315,9 @@ async def catalogo_get(perfil: str = "consumidor", para: Optional[str] = None):
     if perfil == "consumidor":  # serviço que ainda não entrega resultado não é oferecido
         return {"perfil": perfil, "para": para, "itens": [i for i in _cat.vitrine_para(c, para) if i["slug"] not in SERVICO_SEM_ENTREGA]}
     if perfil in ("escritorio", "empresa"):
-        return {"perfil": perfil, "itens": _cat.prateleira(c, perfil), **({"faixas_planos": _cat.faixas_planos(_cob.PLANOS), "grupos": _cat.grupos(c, perfil)} if perfil == "escritorio" else {})}
+        return {"perfil": perfil, "itens": _cat.prateleira(c, perfil), "credito_avulso": _cob.CREDITO_AVULSO, **({"faixas_planos": _cat.faixas_planos(_cob.PLANOS), "grupos": _cat.grupos(c, perfil)} if perfil == "escritorio" else {})}
     if perfil == "contabil":  # 11 de 17: os 6 bloqueados não aparecem e a rota de consumo recusa (403)
-        return {"perfil": perfil, "itens": _cat.prateleira(c, "contabil"), "grupos": _cat.grupos(c, "contabil"), "provisorio": any(x["provisorio"] for x in c["contabil"])}
+        return {"perfil": perfil, "itens": _cat.prateleira(c, "contabil"), "credito_avulso": _cob.CREDITO_AVULSO, "grupos": _cat.grupos(c, "contabil"), "provisorio": any(x["provisorio"] for x in c["contabil"])}
     raise HTTPException(status_code=404, detail="perfil_inexistente")
 
 
