@@ -20,16 +20,17 @@ export default function TesteGratis() {
   const [feito, setFeito] = useState(false);
   useEffect(() => { api<any>(`/teste/${token}`).then(setT).catch(() => setT(false)); }, [token]);
   const ativar = async () => {
-    if (!user) { await AsyncStorage.multiSet([["apos_login", `/teste/${token}`], ["perfil_visitante", t.perfil]]); router.push({ pathname: "/(auth)/pin", params: { modo: "criar" } } as any); return; }
+    // sem conta: guarda o teste e segue como visitante; ele ativa sozinho quando a pessoa criar a conta e o espaço
+    if (!user) { await AsyncStorage.setItem("teste_pendente", String(token)); router.replace("/perfil-inicial" as any); return; }
     setBusy(true); setMsg(null);
     try {
       const r = await api<any>(`/teste/${token}/ativar`, { method: "POST" });
-      setFeito(true); await AsyncStorage.removeItem("apos_login");
+      setFeito(true); await AsyncStorage.removeItem("teste_pendente");
       setMsg({ ok: true, t: `Teste liberado até ${new Date(r.ate).toLocaleString("pt-BR")}. Aproveite todos os serviços do seu perfil.` });
       setTimeout(() => router.replace("/escritorio" as any), 1800);
     } catch (e: any) {
       const m = String(e?.message || "");
-      if (m === "crie_o_espaco") { await AsyncStorage.setItem("apos_login", `/teste/${token}`); setMsg({ ok: false, t: "Primeiro crie o seu espaço profissional; depois volte a este link para ativar." }); setTimeout(() => router.push("/escritorio" as any), 1800); }
+      if (m === "crie_o_espaco") { await AsyncStorage.setItem("teste_pendente", String(token)); setMsg({ ok: true, t: "Crie o seu espaço profissional: o teste de 24 horas liberado assim que ele estiver pronto." }); setTimeout(() => router.push("/escritorio" as any), 1800); }
       else setMsg({ ok: false, t: ERR[m] || "Não foi possível ativar agora." });
     } finally { setBusy(false); }
   };
@@ -40,8 +41,9 @@ export default function TesteGratis() {
         {t === null ? <ActivityIndicator color={colors.brandPrimary} /> : t === false ? <Text style={s.d} testID="teste-invalido">Link inválido.</Text> : (<>
           <Text style={s.h} testID="teste-titulo">{t.nome ? `${t.nome}, seu` : "Seu"} acesso completo por 24 horas</Text>
           <Text style={s.d}>Perfil {t.perfil_nome}: todos os serviços do Plano Recorrente liberados por 24 horas, sem custo e sem cartão. Ao final, nada é cobrado.</Text>
+          {!user ? <Text style={s.d}>Escolha o seu perfil e conheça os serviços sem senha. A conta só é pedida quando você for emitir um relatório ou contratar; o teste é liberado nesse momento.</Text> : null}
           {t.usado || t.vencido ? <Text style={[s.d, { color: colors.error }]} testID="teste-indisponivel">{t.usado ? "Este link já foi usado." : "Este link venceu. Peça um novo à equipe."}</Text> : (
-            <Pressable testID="teste-ativar" disabled={busy || feito} onPress={ativar} style={s.cta} accessibilityRole="button"><Text style={s.ctaT}>{user ? "Ativar meu teste de 24 horas" : "Criar conta e ativar o teste"}</Text></Pressable>
+            <Pressable testID="teste-ativar" disabled={busy || feito} onPress={ativar} style={s.cta} accessibilityRole="button"><Text style={s.ctaT}>{user ? "Ativar meu teste de 24 horas" : "Começar: escolher meu perfil"}</Text></Pressable>
           )}
           {msg ? <Text testID="teste-msg" style={[s.d, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]}>{msg.t}</Text> : null}
         </>)}

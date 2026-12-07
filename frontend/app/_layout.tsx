@@ -2,7 +2,7 @@ import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 import { Stack, usePathname, useRouter, useSegments } from "expo-router";
 import { track } from "@/src/utils/analytics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ActivityIndicator, LogBox, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Alert, LogBox, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -62,6 +62,20 @@ function Gate() {
     })();
   }, [user]);
   const closeNudge = async (open: boolean) => { await AsyncStorage.setItem("pushNudgeAt", String(Date.now())); setNudge(false); if (open) Linking.openSettings(); };
+
+  // link de teste grátis guardado no modo visitante: ativa assim que houver conta e espaço profissional
+  useEffect(() => {
+    if (!user) return;
+    AsyncStorage.getItem("teste_pendente").then(async (t) => {
+      if (!t) return;
+      try {
+        const r = await api<any>(`/teste/${t}/ativar`, { method: "POST" });
+        await AsyncStorage.removeItem("teste_pendente");
+        const m = `Teste grátis liberado até ${new Date(r.ate).toLocaleString("pt-BR")}.`;
+        if (Platform.OS === "web") window.alert(m); else Alert.alert("Aposentei!", m);
+      } catch (e: any) { if (String(e?.message) !== "crie_o_espaco") AsyncStorage.removeItem("teste_pendente"); }
+    });
+  }, [user, segments[0]]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (loading) return;

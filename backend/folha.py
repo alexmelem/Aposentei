@@ -135,7 +135,8 @@ def calcular_funcionario(f: dict, lan: dict, comp: str) -> dict:
     return {"func_id": f["func_id"], "nome": f.get("nome"), "cpf": f.get("cpf"), "cargo": f.get("cargo"),
             "proventos": [(k, r2(v)) for k, v in prov if v], "descontos": [(k, r2(v)) for k, v in desc if v],
             "bruto": r2(bruto), "base_inss": r2(bruto), "inss": vi, "irrf": ir, "fgts": r2((bruto + sal_cheio / 30 * af["acidente"]) * .08), "liquido": r2(bruto - tot_d),
-            "sal_maternidade": r2(smat), "dias_inss": af["inss"], "afastado": bool(af["inss"] or af["maternidade"]), "dias_ferias": fer, "ferias_valor": r2(fer_v), "rescisao_no_mes": bool(resc)}
+            "sal_maternidade": r2(smat), "dias_inss": af["inss"], "afastado": bool(af["inss"] or af["maternidade"]), "dias_ferias": fer, "ferias_valor": r2(fer_v), "rescisao_no_mes": bool(resc),
+            "resc": (f.get("rescisao_mes") or {}) if resc else {}}
 
 
 def vencimentos(comp: str) -> dict:
@@ -159,18 +160,24 @@ def calcular_folha(empresa: dict, funcs: list, lancamentos: dict, comp: str) -> 
     bruto = sum(x["bruto"] for x in linhas)
     simples = empresa.get("regime") == "simples"
     rat = float(empresa.get("rat_pct") or 2) / 100
-    base_pat = bruto - sum(x.get("sal_maternidade", 0) for x in linhas)  # STF, Tema 72: sem contribuição patronal sobre o salário-maternidade
+    # termo de rescisão emitido no mês: saldo e 13º entram no INSS, IRRF, patronal e FGTS do mês (DCTFWeb e FGTS Digital); a multa vai na guia rescisória
+    rs = [x["resc"] for x in linhas if x.get("resc")]
+    r_base = sum(r.get("tributavel", 0) + r.get("decimo", 0) for r in rs)
+    base_pat = bruto + r_base - sum(x.get("sal_maternidade", 0) for x in linhas)  # STF, Tema 72: sem contribuição patronal sobre o salário-maternidade
     pat = 0 if simples else r2(base_pat * (PATRONAL + rat + TERCEIROS))
     tot = {"funcionarios": len(linhas), "bruto": r2(bruto), "cpp": 0 if simples else r2(base_pat * PATRONAL), "rat": 0 if simples else r2(base_pat * rat),
            "terceiros": 0 if simples else r2(base_pat * TERCEIROS), "vt": r2(sum(v for x in linhas for k, v in x["descontos"] if k.startswith("Vale"))),
-           "outros_descontos": r2(sum(v for x in linhas for k, v in x["descontos"] if k == "Outros descontos")), "inss_segurados": r2(sum(x["inss"] for x in linhas)), "irrf": r2(sum(x["irrf"] for x in linhas)),
-           "fgts": r2(sum(x["fgts"] for x in linhas)), "liquido": r2(sum(x["liquido"] for x in linhas)), "inss_patronal": pat}
+           "outros_descontos": r2(sum(v for x in linhas for k, v in x["descontos"] if k == "Outros descontos")), "inss_segurados": r2(sum(x["inss"] for x in linhas) + sum(r.get("inss", 0) + r.get("inss_13", 0) for r in rs)),
+           "irrf": r2(sum(x["irrf"] for x in linhas) + sum(r.get("irrf", 0) + r.get("irrf_13", 0) for r in rs)),
+           "fgts": r2(sum(x["fgts"] for x in linhas) + sum(r.get("fgts_mes", 0) for r in rs)), "rescisao_base": r2(r_base), "fgts_multa": r2(sum(r.get("multa", 0) for r in rs)), "liquido": r2(sum(x["liquido"] for x in linhas)), "inss_patronal": pat}
     tot["deducao_maternidade"] = r2(sum(x.get("sal_maternidade", 0) for x in linhas))  # salário-maternidade pago pela empresa: deduzido na DCTFWeb
     tot["dctfweb"] = r2(max(0, tot["inss_segurados"] + pat - tot["deducao_maternidade"]) + tot["irrf"])
     venc = vencimentos(comp)
     guias = [{"guia": "DCTFWeb (DARF): INSS dos empregados" + ("" if simples else " + patronal, RAT e terceiros") + " + IRRF", "valor": tot["dctfweb"], "vencimento": venc["inss_irrf_dctfweb"],
               "onde": "eSocial (S-1200/S-1210 e fechamento S-1299) → DCTFWeb → emitir DARF"},
              {"guia": "FGTS Digital (GFD)", "valor": tot["fgts"], "vencimento": venc["fgts_digital"], "onde": "FGTS Digital → Gestão de guias → emitir guia da competência"},
+             *([{"guia": "FGTS Digital — guia rescisória (multa do FGTS)", "valor": tot["fgts_multa"], "vencimento": "até 10 dias da saída",
+                 "onde": "FGTS Digital → Gestão de guias → guia rescisória do trabalhador"}] if tot["fgts_multa"] else []),
              {"guia": "Salários líquidos", "valor": tot["liquido"], "vencimento": venc["salarios"], "onde": "pagamento aos empregados até o 5º dia útil"}]
     nota = "Empresa do Simples: a contribuição patronal entra no DAS (exceto anexo IV)." if simples else None
     fers = [f"{x['nome']} ({x['dias_ferias']} dias)" for x in linhas if x.get("dias_ferias")]
@@ -178,7 +185,8 @@ def calcular_folha(empresa: dict, funcs: list, lancamentos: dict, comp: str) -> 
     if fers:
         nota = ((nota + " ") if nota else "") + f"Férias no mês, pagas no recibo de férias: {', '.join(fers)}."
     if rescs:
-        nota = ((nota + " ") if nota else "") + f"Rescisão no mês, saldo de salário pago no termo: {', '.join(rescs)}."
+        nota = ((nota + " ") if nota else "") + f"Rescisão no mês, saldo de salário pago no termo: {', '.join(rescs)}" + (
+            f" (verbas do termo somadas ao INSS, IRRF e FGTS do mês: base {brl(r_base)})." if r_base else ". Emita o termo de rescisão para somar as verbas às guias do mês.")
     afs = [x["nome"] for x in linhas if x.get("afastado")]
     if afs:
         nota = ((nota + " ") if nota else "") + f"Afastados pelo INSS no mês: {', '.join(afs)} (salário só dos dias pagos pela empresa; benefício pago pelo INSS)." + (

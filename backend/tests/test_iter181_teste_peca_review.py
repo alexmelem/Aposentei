@@ -86,8 +86,13 @@ def test_publico_ver():
 
 def test_ativar_regras():
     d = _link("contabil")
-    # usuário de escritório não tem espaço contábil
-    r = requests.post(f"{BASE}/teste/{d['token']}/ativar", headers=S["esc"]["h"], timeout=30)
+    # iter182: o perfil escolhido vale (qualquer espaço profissional); sem nenhum espaço -> crie_o_espaco
+    from server import make_jwt
+    import uuid as _u
+    uid = f"user_TEST{_u.uuid4().hex[:8]}"
+    seed.db.users.insert_one({"user_id": uid, "name": "TEST_ sem espaco", "role": "user"})
+    r = requests.post(f"{BASE}/teste/{d['token']}/ativar", headers={"Authorization": f"Bearer {make_jwt(uid)}"}, timeout=30)
+    seed.db.users.delete_one({"user_id": uid})
     assert r.status_code == 409 and r.json()["detail"] == "crie_o_espaco"
     # assinante pago recusado, link continua livre
     seed.db.subscriptions.insert_one({"office_id": S["c2"]["oid"], "status": "ativa", "ilimitado": True, "plano": "ilim_contador", "periodicidade": "mensal",

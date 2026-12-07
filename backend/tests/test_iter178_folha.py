@@ -83,3 +83,12 @@ def test_retorno_no_painel():
                   json={"tipo": "incapacidade", "inicio": (hoje - timedelta(days=40)).isoformat(), "fim": (hoje + timedelta(days=3)).isoformat()}, headers=H(), timeout=30)
     a = [x for x in requests.get(f"{BASE}/folha/painel", headers=H(), timeout=30).json()["afastados"] if x["func_id"] == S["fid"]][0]
     assert a["dias_para_retorno"] == 4, a
+
+
+def test_rescisao_nas_guias_do_mes():
+    """iter182: as verbas do termo emitido entram no INSS, IRRF e FGTS do mês; multa na guia rescisória."""
+    eid, fid2 = S["eid"], S["fid2"]
+    c = requests.get(f"{BASE}/folha/empresas/{eid}/competencias/2026-04", headers=H(), timeout=30).json()["calculo"]
+    t = c["totais"]
+    assert t["rescisao_base"] > 0 and t["fgts"] >= round(t["rescisao_base"] * .08, 2) - 0.02, t
+    assert "verbas do termo somadas" in c["nota"]

@@ -4140,17 +4140,17 @@ def _landing_catalogo_html() -> str:
     blocos = []
     for k, t, itens in perfis:
         li = "".join(f"<li><b>{_esc(i['nome'])}</b>{_esc(i.get('descricao') or '')}<br><span class='pr'>{_esc(preco(i))}</span></li>" for i in itens)
-        blocos.append(f"<details class='perfis' id='perfil-{k}'{' open' if k == 'consumidor' else ''}><summary>{t} ({len(itens)})</summary><ul class='svc'>{li}</ul></details>")
+        blocos.append(f"<details class='perfis' id='perfil-{k}' open><summary>{t} ({len(itens)})</summary><ul class='svc'>{li}</ul></details>")
     vant = (("Para você e sua família", "Seu caso lido de verdade, antes de pedir o benefício; todos os serviços pagos por um valor fixo no Recorrente; roteiro passo a passo, sem filas desnecessárias."),
             ("Para advogados", "Horas de conferência de CNIS, CTPS e PPP viram minutos; peças a partir dos fatos conferidos; prazos e clientes sob controle, sem cobrança por serviço."),
             ("Para contadores", "Folha completa do lançamento ao contábil, documentos para a Receita, informe de rendimentos e envio ao cliente com recibo de leitura."),
             ("Para empresas", "PPP, laudos e exposição em ordem antes de virarem autuação; folha com acompanhamento mês a mês e menos passivo."))
-    chamadas = ("<section id='vantagens'><div class='w' style='max-width:900px'><h2>Por que o Aposentei!</h2><p class='sub'>Menos tempo com papel e conferência, mais tempo para o que importa: "
-                "uma plataforma que lê os documentos, cruza as informações e entrega o próximo passo pronto.</p><ul class='svc'>"
-                + "".join(f"<li><b>{t}</b>{d}</li>" for t, d in vant) + "</ul></div></section>")
-    return (chamadas + "<section id='servicos'><div class='w' style='max-width:900px'><h2>Serviços por perfil</h2>"
+    chamadas = ("<section id='vantagens'><div class='w'><h2>Por que o Aposentei!</h2><p class='sub'>Menos tempo com papel e conferência, mais tempo para o que importa: "
+                "uma plataforma que lê os documentos, cruza as informações e entrega o próximo passo pronto.</p><div class='vg'>"
+                + "".join(f"<div class='vc'><b>{t}</b><span>{d}</span></div>" for t, d in vant) + "</div></div></section>")
+    return (chamadas + "<section id='servicos'><div class='w'><h2>Serviços por perfil</h2>"
             "<p class='sub'>Ao entrar, você escolhe o seu perfil e vê só os serviços dele. Os campos se preenchem com a leitura dos seus documentos.</p>"
-            + "".join(blocos) + "</div></section>")
+            "<div class='pgrid'>" + "".join(blocos) + "</div></div></section>")
 
 
 def _landing_planos_html() -> str:
@@ -18779,8 +18779,12 @@ async def _folha_funcs(ctx: dict, eid: str, comp: Optional[str] = None) -> list:
         per = {}
         async for ev in db.folha_eventos.find({"office_id": ctx["office_id"], "empresa_id": eid, "tipo": "ferias", "valores.dias": {"$gt": 0}}, {"_id": 0, "func_id": 1, "ref": 1, "valores.dias": 1}):
             per.setdefault(ev["func_id"], []).append({"inicio": ev["ref"], "dias": ev["valores"]["dias"]})
+        resc = {}
+        async for ev in db.folha_eventos.find({"office_id": ctx["office_id"], "empresa_id": eid, "tipo": "rescisao", "ref": {"$regex": f"^{comp}-"}}, {"_id": 0, "func_id": 1, "valores": 1}):
+            resc[ev["func_id"]] = ev["valores"]
         for f in fs:
             f["ferias_periodos"] = per.get(f["func_id"], [])
+            f["rescisao_mes"] = resc.get(f["func_id"])
     return fs
 
 
@@ -19175,7 +19179,8 @@ async def folha_rescisao(eid: str, fid: str, data: str = Query(pattern=r"^\d{4}-
     await _folha_evento(ctx, eid, fid, "rescisao", data, int(data[:4]), {
         "tributavel": sum(v for k, v in pv if k.startswith("Saldo")), "decimo": sum(v for k, v in pv if k.startswith("13º")),
         "isento": sum(v for k, v in pv if k.startswith(("Férias", "1/3", "Aviso"))),  # férias indenizadas e aviso indenizado: isentos de IR
-        "inss": ds.get("INSS sobre saldo", 0), "irrf": ds.get("IRRF sobre saldo", 0), "inss_13": ds.get("INSS sobre 13º", 0), "irrf_13": ds.get("IRRF sobre 13º", 0)})
+        "inss": ds.get("INSS sobre saldo", 0), "irrf": ds.get("IRRF sobre saldo", 0), "inss_13": ds.get("INSS sobre 13º", 0), "irrf_13": ds.get("IRRF sobre 13º", 0),
+        "fgts_mes": d.get("fgts_mes", 0), "multa": d.get("multa_fgts", 0)})
     mot = {"sem_justa_causa": "Dispensa sem justa causa", "pedido": "Pedido de demissão", "justa_causa": "Dispensa por justa causa", "acordo": "Acordo (art. 484-A da CLT)"}[motivo]
     extra = (f"Motivo: {mot} · Afastamento em {data[8:]}/{data[5:7]}/{data[:4]} · Pagamento até {d['prazo_pagamento'][8:]}/{d['prazo_pagamento'][5:7]}/{d['prazo_pagamento'][:4]}<br/>"
              f"FGTS do mês da rescisão: {_fp.brl(d['fgts_mes'])} · Multa do FGTS: {_fp.brl(d['multa_fgts'])} (recolher no FGTS Digital) · Saque: {d['saque_fgts']}")
@@ -19481,7 +19486,7 @@ async def admin_teste_link_criar(body: TesteLinkIn, admin=Depends(require_admin)
     doc = {"token": tok, "perfil": body.perfil, "nome": body.nome, "email": (body.email or "").lower() or None, "criado_por": admin["user_id"],
            "criado_em": now_utc(), "valido_ate": now_utc() + timedelta(days=7), "usado_em": None, "office_id": None}
     await db.teste_links.insert_one(dict(doc))
-    url = f"{PUBLIC_BASE['url'] or ''}/teste/{tok}"
+    url = f"{PUBLIC_BASE['url'] or ''}/api/web/teste/{tok}"  # versão web completa (abre direto no navegador)
     enviado = False
     if doc["email"]:
         enviado = bool(await send_email(to=doc["email"], subject="Seu teste grátis do Aposentei! (24 horas)",
@@ -19494,7 +19499,7 @@ async def admin_teste_link_criar(body: TesteLinkIn, admin=Depends(require_admin)
 async def admin_teste_links(admin=Depends(require_admin)):
     rows = await db.teste_links.find({}, {"_id": 0}).sort("criado_em", DESCENDING).to_list(200)
     base = PUBLIC_BASE["url"] or ""
-    return {"links": [{**_iso_all(r), "url": f"{base}/teste/{r['token']}"} for r in rows]}
+    return {"links": [{**_iso_all(r), "url": f"{base}/api/web/teste/{r['token']}"} for r in rows]}
 
 
 @api.get("/teste/{token}")
@@ -19516,7 +19521,8 @@ async def teste_link_ativar(token: str, user=Depends(get_user)):
         raise HTTPException(status_code=409, detail="link_usado")
     if _aware_dt(t["valido_ate"]) < now_utc():
         raise HTTPException(status_code=410, detail="link_vencido")
-    off = await db.offices.find_one({"owner_user_id": user["user_id"], "kind": t["perfil"], "active": {"$ne": False}}, {"_id": 0})
+    off = await db.offices.find_one({"owner_user_id": user["user_id"], "kind": t["perfil"], "active": {"$ne": False}}, {"_id": 0}) or \
+        await db.offices.find_one({"owner_user_id": user["user_id"], "kind": {"$in": list(_cob.TESTE_PLANO)}, "active": {"$ne": False}}, {"_id": 0})  # o perfil escolhido vale
     if not off:
         raise HTTPException(status_code=409, detail="crie_o_espaco")
     sub = await db.subscriptions.find_one({"office_id": off["office_id"]}, {"_id": 0}) or {}
@@ -19528,9 +19534,9 @@ async def teste_link_ativar(token: str, user=Depends(get_user)):
     if not r.modified_count:
         raise HTTPException(status_code=409, detail="link_usado")
     ate = now_utc() + timedelta(hours=24)
-    await db.subscriptions.update_one({"office_id": off["office_id"]}, {"$set": {"status": "ativa", "ilimitado": True, "plano": _cob.TESTE_PLANO[t["perfil"]], "periodicidade": "mensal",
+    await db.subscriptions.update_one({"office_id": off["office_id"]}, {"$set": {"status": "ativa", "ilimitado": True, "plano": _cob.TESTE_PLANO[off["kind"]], "periodicidade": "mensal",
                                                                              "pago_ate": ate, "teste_24h": True, "bloqueado": False,
-                                                                             "folha": {"ativa": t["perfil"] in _cob.FOLHA_KINDS}, "peca": {"ativa": t["perfil"] in _cob.PECA_KINDS},
+                                                                             "folha": {"ativa": off["kind"] in _cob.FOLHA_KINDS}, "peca": {"ativa": off["kind"] in _cob.PECA_KINDS},
                                                                              "atualizado_em": now_utc()}}, upsert=True)
     return {"ok": True, "office_id": off["office_id"], "ate": ate.isoformat()}
 

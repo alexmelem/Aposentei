@@ -27,6 +27,11 @@ html{scroll-behavior:smooth}
 body{margin:0;font-family:Arial,Helvetica,sans-serif;color:var(--ink);background:#fff;font-size:20px;line-height:1.55}
 a{color:var(--brand)}
 .w{max-width:1040px;margin:0 auto;padding:0 20px}
+@media (min-width:1200px){.w,.top{max-width:1200px}}
+.vg{display:grid;grid-template-columns:repeat(4,1fr);gap:20px}.vc{background:#fff;border:1px solid var(--line);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:8px}.vc span{color:var(--muted)}
+.pgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:20px;align-items:start}.pgrid details{margin:0;background:#fff;border:1px solid var(--line);border-radius:16px;padding:0 20px}
+@media (max-width:1024px){.vg{grid-template-columns:1fr 1fr}}
+@media (max-width:760px){.vg,.pgrid{grid-template-columns:1fr}}
 .top{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;max-width:1040px;margin:0 auto}
 .topbar{background:var(--brand)}
 .logo{font-weight:800;font-size:28px;color:#fff;text-decoration:none;display:inline-flex;align-items:center;gap:10px}
