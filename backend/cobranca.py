@@ -20,7 +20,7 @@ PLANOS = {  # planilha v12 (dez/2026): crédito proporcional ao preço (preço �
 }
 ASSENTO_EXTRA = {"escritorio": 89.0, "pro": 69.0, "multi": 59.0}  # por assento, por mês (v12)
 PLANOS_ILIMITADOS = {"advogado": 2690.0, "contador": 3290.0, "empresa": 4290.0, "escritorio": 4990.0}  # só anual (v12) — venda ainda não ligada ao checkout
-TAXAS = {"marca_propria": ("Marca própria", 149.0), "ia": ("Consulta de inteligência artificial (franquia de 150 por ciclo)", 129.0),
+TAXAS = {"marca_propria": ("Marca própria", 149.0), "ia": ("Adicional de IA: usar os serviços conversando com a IA (150 conversas por mês)", 129.0),
          "assento": ("Usuário adicional", 89.0)}
 IA_FRANQUIA = 150
 CREDITO_AVULSO = 7.0
@@ -34,8 +34,26 @@ ILIMITADOS = {
     "ilim_consumidor": {"nome": "Ilimitado Consumidor", "assentos": 1, "anual": 959.04, "assento_extra": 0.0, "kind": "consumidor"},
 }
 CICLOS = {"mensal": (1, 0), "trimestral": (3, 10), "semestral": (6, 15), "anual": (12, 20)}  # meses e desconto (%) sobre o preço de tabela
+# uso justo (dez/2026): "Ilimitado" = acesso a qualquer serviço do perfil sem cobrar por serviço; o processamento com IA tem limite mensal
+# por uso de dados. Passou do limite: pacote de usos adicionais, a preço proporcional ao plano (tabela mensal ÷ limite).
+LIMITE_MES = {"ilim_advogado": 30, "ilim_contador": 40, "ilim_empresa": 50, "ilim_escritorio": 75, "ilim_consumidor": 5}
+PACOTES_USO = (10, 25, 50)
 TOLERANCIA_DIAS_UTEIS = 5  # atraso maior que 5 dias úteis bloqueia o uso de serviços (entrar, ver e baixar continuam)
 _C = Decimal("0.01")
+
+
+def preco_uso(plano: str) -> float:
+    return round(tabela_mensal(plano) / LIMITE_MES[plano], 2)
+
+
+def pacotes_uso(plano: Optional[str]) -> list:
+    return [{"usos": n, "valor": round(n * preco_uso(plano), 2)} for n in PACOTES_USO] if plano in LIMITE_MES else []
+
+
+def inicio_mes(t: Optional[datetime] = None) -> datetime:
+    """Primeiro dia do mês corrente no horário de Brasília (o limite de uso zera todo mês)."""
+    b = (t or now()) - timedelta(hours=3)
+    return datetime(b.year, b.month, 1, 3, tzinfo=timezone.utc)
 
 
 def tabela_mensal(plano: str) -> float:
@@ -77,7 +95,8 @@ def troca_plano(sub: dict, plano: str, ciclo: str, agora: Optional[datetime] = N
 
 
 def ilimitados_para(kind: Optional[str] = None) -> list:
-    return [{"plano": k, **p, "tabela_mensal": tabela_mensal(k), "ciclos": [preco_ciclo(k, c) for c in CICLOS]}
+    return [{"plano": k, **p, "tabela_mensal": tabela_mensal(k), "ciclos": [preco_ciclo(k, c) for c in CICLOS],
+             "limite_mes": LIMITE_MES[k], "preco_uso": preco_uso(k), "pacotes_uso": pacotes_uso(k)}
             for k, p in ILIMITADOS.items() if kind in (None, p["kind"])]
 
 
@@ -145,12 +164,17 @@ INDEXES = {
     "subscriptions": [("office_id", True)],
     "teste_gratis": [("office_id", True)],
     "cobranca_avisos": [("key", True)],
+    "ilim_pf_usos": [([("user_id", ASCENDING), ("slug", ASCENDING), ("mes", ASCENDING)], True)],
     "office_ai_history": [([("office_id", ASCENDING), ("at", ASCENDING)], False)],
 }
 
 
 class SaldoInsuficiente(Exception):
     pass
+
+
+class LimiteUso(Exception):
+    """Limite mensal de uso com IA do plano atingido e sem usos adicionais."""
 
 
 class Bloqueado(Exception):
@@ -276,11 +300,22 @@ async def consumir(db, office_id: str, key: str, servico: str, reaproveita: bool
     if rascunho:
         return {"key": key, "status": "rascunho", "servico": servico, "creditos": 0, "custo_previsto": n, "repetido": False}
     doc = {"office_id": office_id, "key": key, "servico": servico, "creditos": n, "reaproveita": reaproveita, "status": "pendente", "autor": autor, "at": now()}
-    sub = await db.subscriptions.find_one({"office_id": office_id}, {"_id": 0, "bloqueado": 1, "ilimitado": 1, "status": 1}) or {}
+    sub = await db.subscriptions.find_one({"office_id": office_id}, {"_id": 0, "bloqueado": 1, "ilimitado": 1, "status": 1, "plano": 1}) or {}
     if sub.get("bloqueado"):
         raise Bloqueado()
-    if sub.get("ilimitado") and sub.get("status") == "ativa":  # plano ilimitado: registra o uso, sem crédito
-        g = {**doc, "creditos": 0, "status": "ilimitado", "custo_normal": n}
+    if sub.get("ilimitado") and sub.get("status") == "ativa":  # plano ilimitado: registra o uso, sem crédito, dentro do limite mensal
+        prev = await db.consumos.find_one({"office_id": office_id, "key": key}, {"_id": 0})
+        if prev:
+            return _out(prev, True)
+        lim = LIMITE_MES.get(sub.get("plano"), 0)
+        usados = await db.consumos.count_documents({"office_id": office_id, "status": "ilimitado", "at": {"$gte": inicio_mes()}})
+        st = "ilimitado"
+        if lim and usados >= lim:  # passou do limite: usa um uso adicional comprado em pacote
+            r = await db.subscriptions.update_one({"office_id": office_id, "usos_extras": {"$gte": 1}}, {"$inc": {"usos_extras": -1}})
+            if not r.modified_count:
+                raise LimiteUso()
+            st = "ilimitado_extra"
+        g = {**doc, "creditos": 0, "status": st, "custo_normal": n}
         try:
             await db.consumos.insert_one(dict(g))
         except DuplicateKeyError:
@@ -386,7 +421,10 @@ async def pagar_pedido(db, order_id: str) -> Optional[dict]:
     if primeira:
         upd = {"office_id": oid, "status": "ativa", "atualizado_em": now()}
         plano = next((it for it in o["itens"] if it["tipo"] == "plano"), None)
-        adic = [it for it in o["itens"] if it["codigo"] in ("assento", "marca_propria")]
+        adic = [it for it in o["itens"] if it["codigo"] in ("assento", "marca_propria", "ia")]
+        usos = sum(int(it.get("usos") or 0) for it in o["itens"] if it["tipo"] == "pacote_usos")
+        if usos:  # pacote de usos adicionais: soma aos que sobraram (não vencem no fim do mês)
+            await db.subscriptions.update_one({"office_id": oid}, {"$inc": {"usos_extras": usos}})
         sub = await db.subscriptions.find_one({"office_id": oid}, {"_id": 0}) or {}
         # renovação ou nova compra soma ao tempo já pago; na troca de plano o tempo restante já virou desconto, então começa no pagamento
         base = lambda k: t if (o.get("troca") and k == "pago_ate") else max(_aware(sub[k]), t) if sub.get(k) and sub.get("ilimitado") else t
@@ -424,7 +462,7 @@ async def ciclo_cobranca(db, criar, avisar, hoje: Optional[date] = None) -> int:
     n = 0
     async for s in db.subscriptions.find({"ilimitado": True, "status": "ativa"}, {"_id": 0}):
         contas = [("plano", s.get("pago_ate"))]
-        if s.get("periodicidade") != "mensal" and (s.get("assentos_extra") or s.get("marca_propria")):
+        if s.get("periodicidade") != "mensal" and (s.get("assentos_extra") or s.get("marca_propria") or (s.get("ia") or {}).get("ativa")):
             contas.append(("adicionais", s.get("adicionais_pago_ate")))
         bloquear = False
         for conta, venc in contas:

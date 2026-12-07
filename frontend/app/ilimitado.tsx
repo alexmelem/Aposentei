@@ -56,6 +56,7 @@ export default function IlimitadoConsumidor() {
         <ScrollView contentContainerStyle={[s.scroll, { paddingBottom: insets.bottom + spacing.xl }]}>
           <Text style={s.h1} accessibilityRole="header">{info.plano.nome}</Text>
           <Text style={s.body}>Todos os serviços pagos para você: relatórios, simulação, revisão, recurso, perícia, isenção de IR, restituição, guia e planejamento, sem pagar por serviço.</Text>
+          <Text style={s.d} testID="ilim-limite">O Ilimitado libera qualquer serviço pago para você. Pelo uso de dados no processamento com IA, vale para até {info.plano.limite_mes} serviços diferentes por mês; o limite zera todo mês. Depois disso, o serviço pode ser comprado avulso.</Text>
           {info.ativo ? <Text style={[s.body, { color: colors.success, fontWeight: "800" }]} testID="ilim-ativo">Seu plano Ilimitado está ativo{info.pedido?.pago_ate ? ` até ${new Date(info.pedido.pago_ate).toLocaleDateString("pt-BR")}` : ""}.</Text> : (<>
             {info.pedido && ["aguardando_pagamento", "aguardando_link"].includes(info.pedido.status) ? (
               <View style={[s.box, { borderColor: colors.warning }]} testID="ilim-aberto">

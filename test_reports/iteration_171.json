@@ -1,0 +1,42 @@
+{
+  "summary": "Iter171: tested fair-use limits on the Ilimitado plans, add-on usage packs, the AI add-on (chat) and the consumer Ilimitado limit of 5 services, on both backend and frontend. CRITICAL BUG found and fixed in backend/cobranca.py consumir(): the subscriptions projection left out 'plano', so LIMITE_MES.get(None)=0 and the monthly limit was never enforced. Use 31+ went through as 'ilimitado', 402 limite_uso_mes never fired and usos_extras were never used. After the one-line fix, all 9 tests in the new suite pass. Regression: 29/30 pass. The 1 failure, test_troca_maior_pedido_pago_e_recibo, comes from the e-mail provider returning 429 rate_limited, so recibo_em is reset. This is environmental, not a code regression. Frontend checks all passed: /planos, the painel UsoIaCard, /assistente-ia (LLM reply with no [[servico:]] markup, service buttons navigate), the espaço-servico limit message and its link, consumer /ilimitado, servico-usar-ilimitado and servico-ilim-limite.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/espaco/servico/{slug}/usar (cobranca.consumir)", "issue": "FIXED BY T1: projection {bloqueado, ilimitado, status} left out 'plano', so lim=0 and the monthly limit and usos_extras were never applied. Added 'plano': 1. Reference: /app/backend/cobranca.py:302", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "cobranca.consumir / POST /api/servicos/{slug}/usar-ilimitado", "issue": "The limit check is count-then-insert, not atomic. Concurrent requests near the limit can go past it by 1 or 2 uses. The unique index on ilim_pf_usos only blocks the same slug, not different slugs."},
+      {"endpoint": "POST /api/admin/billing/orders/{id}/paid (recibo)", "issue": "The e-mail provider returns 429 rate_limited during test bursts, so recibo_em resets and test_iter170 recibo assertion fails. Environmental."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "assistente-ia reply bubble", "issue": "The LLM reply contains Markdown (**bold**, numbered lists), and it shows as raw asterisks in the Text bubble. Strip or render the Markdown, or tell the model in the system prompt to reply in plain text.", "testID": "assistente-resp-0", "priority": "medium"},
+      {"component": "espaco-servico 'Usar para outro caso (novo crédito)'", "issue": "On the Ilimitado plan the wording should be 'novo uso', not 'crédito'. The page also says 'Incluído no seu plano Ilimitado.' even when the monthly limit is already reached. The limit message only appears after tapping.", "testID": "espaco-servico-outro", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/planos", "issues": ["brl() shows 'R$ 129/mês' and 'R$ 199' while other prices show cents ('R$ 9,34'). Formatting is inconsistent."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter171_uso_justo_ia.py", "/app/backend/tests/iter171_ui_setup.py", "/app/test_reports/pytest/iter171.xml", "/app/test_reports/pytest/iter171_regressao.xml"],
+  "action_items": [
+    "Review T1's fix in cobranca.consumir (added 'plano' to the subscriptions projection) and keep it.",
+    "Render or strip Markdown in assistente-ia replies, or tell the LLM to reply in plain text.",
+    "Optional: make the monthly limit check atomic (for example a counter document per office or user per month with a conditional $inc).",
+    "Optional: on the Ilimitado plan, change the 'novo crédito' wording on espaco-servico and show the limit-reached state before the user taps 'Usar'."
+  ],
+  "critical_code_review_comments": [
+    "cobranca.consumir projection bug (fixed): any later field read from sub needs to be in the projection.",
+    "server.py is 18.8k lines and should be split into modules.",
+    "office_uso counts only status 'ilimitado' (not 'ilimitado_extra') for usados. This matches consumir, so it is consistent."
+  ],
+  "updated_files": ["/app/backend/cobranca.py (projection fix)", "/app/backend/tests/test_iter170_troca_recibo_pf.py (test_ilim_pf_ativo_libera now calls usar-ilimitado first and cleans ilim_pf_usos)", "/app/backend/tests/test_iter171_uso_justo_ia.py (new)", "/app/backend/tests/iter171_ui_setup.py (new)"],
+  "success_rate": {"backend": "100% of iter171 tests after the fix (9/9). Regression 29/30, the 1 failure is the e-mail 429.", "frontend": "100% of the requested flows (6/6)"},
+  "seed_data_creation": "All TEST_ users, offices, subscriptions, consumos, orders, ilim_pf_usos and office_ai_history were created directly in the DB and deleted by id.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend: export EXPO_PUBLIC_BACKEND_URL from frontend/.env; pytest tests/test_iter171_uso_justo_ia.py tests/test_iter169_ilimitados.py tests/test_iter170_troca_recibo_pf.py. UI setup: python tests/iter171_ui_setup.py criar > /tmp/x.json creates PF (consumer Ilimitado), PF5 (5 used), ESCA (ilim_advogado without IA) and ESCB (IA active, 30 seeded usos = limit). Then set localStorage inss_facil_token=JSON.stringify(tok) and private_ack_v6_<uid>='1'. Clean up with 'apagar <json>'. On /espaco-servico/leitura-cnis, ESCB shows 'Já liberado nas últimas 24 horas' first: tap espaco-servico-outro, then espaco-servico-usar.",
+  "rca_of_issue": "Limit never enforced: consumir() read sub['plano'] from a find_one whose projection did not include plano. Reproduced with a seed of 30 consumos: the 31st use returned 200 'ilimitado', and with usos_extras=2 the status stayed 'ilimitado'. Mitigation: add 'plano': 1 to the projection, then restart the backend. Retested and it passes."
+}

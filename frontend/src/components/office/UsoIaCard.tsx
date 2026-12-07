@@ -1,0 +1,68 @@
+import { useCallback, useState } from "react";
+import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import { useFocusEffect, useRouter } from "expo-router";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { api } from "@/src/utils/api";
+
+const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** Uso com IA no mês (limite do plano Ilimitado por uso de dados), compra de pacote de usos adicionais e acesso ao assistente de IA. */
+export function UsoIaCard() {
+  const router = useRouter();
+  const [u, setU] = useState<any>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useFocusEffect(useCallback(() => { api<any>("/office/uso").then(setU).catch(() => setU(null)); }, []));
+  if (!u?.plano) return null;
+  const comprar = async (n: number) => {
+    setBusy(true); setMsg(null);
+    try {
+      const r = await api<any>("/office/billing/orders", { method: "POST", body: JSON.stringify({ pacote_usos: n, periodicidade: "mensal", forma: "UNDEFINED" }) });
+      if (r.invoice_url) Linking.openURL(r.invoice_url);
+      setMsg(r.status === "pago" ? "Usos adicionais liberados." : r.invoice_url ? "Abrimos a página de pagamento. Os usos entram quando o pagamento cair." : "Pedido criado. A equipe envia o link de pagamento.");
+      api<any>("/office/uso").then(setU).catch(() => {});
+    } catch { setMsg("Não foi possível criar o pedido agora."); } finally { setBusy(false); }
+  };
+  const fim = u.usados >= u.limite && !u.extras;
+  return (
+    <View style={[s.card, fim && { borderColor: colors.error }]} testID="painel-uso-ia">
+      <Text style={s.h}>Uso com IA neste mês</Text>
+      <Text style={s.big} testID="painel-uso-n">{Math.min(u.usados, u.limite)} de {u.limite}{u.extras ? ` · ${u.extras} adicionais` : ""}</Text>
+      <Text style={s.small}>O Ilimitado libera qualquer serviço do seu perfil, sem cobrar por serviço. O processamento com IA tem limite de {u.limite} usos por mês por causa do uso de dados; o limite zera todo mês.</Text>
+      {fim ? <Text style={[s.small, { color: colors.error, fontWeight: "700" }]} testID="painel-uso-fim">Limite do mês atingido. Compre um pacote para continuar agora.</Text> : null}
+      <Text style={s.lbl}>Pacote de usos adicionais ({brl(u.preco_uso)} por uso)</Text>
+      <View style={s.row}>
+        {u.pacotes.map((p: any) => (
+          <Pressable key={p.usos} testID={`painel-pacote-${p.usos}`} disabled={busy} onPress={() => comprar(p.usos)} accessibilityRole="button" style={({ pressed }) => [s.pk, pressed && { opacity: 0.8 }]}>
+            <Text style={s.pkN}>+{p.usos}</Text><Text style={s.small}>{brl(p.valor)}</Text>
+          </Pressable>
+        ))}
+      </View>
+      {msg ? <Text style={s.small} testID="painel-uso-msg">{msg}</Text> : null}
+      {u.ia.ativa ? (
+        <Pressable testID="painel-assistente" onPress={() => router.push("/assistente-ia" as any)} style={s.cta} accessibilityRole="button">
+          <Text style={s.ctaT}>Conversar com a IA ({u.ia.restante ?? 0} conversas restantes)</Text>
+        </Pressable>
+      ) : (
+        <Pressable testID="painel-ia-contratar" onPress={() => router.push("/planos" as any)} style={s.ghost} accessibilityRole="button">
+          <Text style={s.ghostT}>Adicional de IA: use os serviços conversando com a IA ({brl(u.ia.preco)}/mês)</Text>
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
+  h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  big: { fontSize: 24, fontWeight: "800", color: colors.onSurface },
+  small: { fontSize: fontSize.sm, lineHeight: 20, color: colors.muted },
+  lbl: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
+  row: { flexDirection: "row", gap: spacing.sm },
+  pk: { flex: 1, minHeight: 64, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface },
+  pkN: { fontSize: fontSize.lg, fontWeight: "800", color: colors.brandPrimary },
+  cta: { minHeight: 52, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
+  ctaT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary, textAlign: "center" },
+  ghost: { minHeight: 52, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
+  ghostT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary, textAlign: "center" },
+});

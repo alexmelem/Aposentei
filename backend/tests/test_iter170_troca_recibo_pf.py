@@ -35,6 +35,7 @@ def pf():
     uid, tok = seed.criar_usuario("TEST_ Iter170 PF")
     yield {"uid": uid, "tok": tok}
     seed.db.servico_pedidos.delete_many({"user_id": uid})
+    seed.db.ilim_pf_usos.delete_many({"user_id": uid})
     seed.db.quizzes.delete_many({"user_id": uid})
     seed.db.triages.delete_many({"user_id": uid})
     seed.apagar(uid, [])
@@ -134,6 +135,12 @@ def test_ilim_pf_ativo_libera(pf):
                                         "created_at": datetime.now(UTC), "paid_at": datetime.now(UTC), "pago_ate": datetime.now(UTC) + timedelta(days=20)})
     r = requests.get(f"{API}/consumidor/ilimitado", headers=H(pf["tok"]), timeout=T)
     assert r.json()["ativo"] is True, r.text
+    # uso justo (iter171): com o plano ativo o serviço só libera depois de usar-ilimitado (até 5 serviços diferentes no mês)
+    pg0 = requests.get(f"{API}/servicos/simulacao-beneficio/pagina", headers=H(pf["tok"]), timeout=T).json()
+    assert pg0["ilimitado_plano"] is True and pg0["liberado"] is False, pg0
+    for sl in ("simulacao-beneficio", "preparacao-pericia"):
+        u = requests.post(f"{API}/servicos/{sl}/usar-ilimitado", headers=H(pf["tok"]), timeout=T)
+        assert u.status_code == 200, u.text
     pg = requests.get(f"{API}/servicos/simulacao-beneficio/pagina", headers=H(pf["tok"]), timeout=T)
     assert pg.status_code == 200 and pg.json()["liberado"] is True and pg.json()["ilimitado"] is True, pg.text[:300]
     s = requests.post(f"{API}/simulacao/consumidor", json={"sexo": "F", "nascimento": "1968-03-10", "tc_anos": 28, "tc_ec_anos": 25}, headers=H(pf["tok"]), timeout=T)

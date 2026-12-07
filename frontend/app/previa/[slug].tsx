@@ -56,7 +56,7 @@ export default function Previa() {
             <View style={s.box} testID="previa-preco">
               <Text style={s.lbl}>Quanto custa</Text>
               {slug === teste ? <Text style={s.preco} testID="previa-teste">Primeiro uso grátis</Text> : <Text style={s.preco}>Incluído no plano Ilimitado</Text>}
-              <Text style={s.d}>{slug === teste ? "É o seu teste grátis: depois de criar a conta, use uma vez sem custo. Depois, fica incluído no plano Ilimitado." : "Uso ilimitado de todos os serviços do seu perfil, sem contar por serviço."}</Text>
+              <Text style={s.d}>{slug === teste ? "É o seu teste grátis: depois de criar a conta, use uma vez sem custo. Depois, fica incluído no plano Ilimitado." : "Acesso a qualquer serviço do seu perfil, sem cobrar por serviço. O processamento com IA tem limite mensal por uso de dados, com pacote de usos adicionais."}</Text>
             </View>
             {planos.length ? (
               <View style={{ gap: spacing.sm }} testID="previa-planos">
@@ -70,6 +70,7 @@ export default function Previa() {
                         <Text style={s.v}>{brl(c.por_mes)}/mês</Text>
                       </View>
                     ))}
+                    <Text style={s.d}>Até {p.limite_mes} usos com IA por mês · uso adicional {brl(p.preco_uso)} (pacotes de 10, 25 e 50).</Text>
                     <Text style={s.d}>Usuário adicional: {brl(p.assento_extra)} por mês.</Text>
                   </View>
                 ))}

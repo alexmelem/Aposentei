@@ -77,6 +77,12 @@ export default function Servico() {
     } finally { setBusy(false); }
   };
 
+  const usarIlim = async () => {
+    setBusy(true); setMsg(null);
+    try { await api<any>(`/servicos/${slug}/usar-ilimitado`, { method: "POST" }); setMsg({ ok: true, t: "Serviço liberado pelo seu plano Ilimitado." }); load(); }
+    catch (e: any) { setMsg({ ok: false, t: String(e?.message || "") === "limite_uso_mes" ? "Você já usou os serviços do mês no Ilimitado. Este serviço pode ser comprado avulso abaixo." : "Não foi possível liberar agora." }); }
+    finally { setBusy(false); }
+  };
   const item = pg?.item;
   const assin = item?.modelo === "assinatura";
   const preco = assin ? (per === "anual" ? item?.preco_anual_centavos : item?.preco_mensal_centavos) : item?.preco_centavos;
@@ -99,7 +105,14 @@ export default function Servico() {
               : <Text style={s.preco} testID="servico-preco">{preco ? `${brl(preco)}${assin ? (per === "anual" ? " por ano" : " por mês") : ""}` : "Gratuito"}</Text>}
             {!pg.liberado && assin && per === "anual" && preco ? <Text style={s.small} testID="servico-parcelas">Total anual {brl(preco)}, em {Math.floor(preco / 12) * 12 === preco ? `12x de ${brl(preco / 12)}` : `11x de ${brl(Math.floor(preco / 12))} e 1x de ${brl(preco - Math.floor(preco / 12) * 11)}`}</Text> : null}
             {!pg.liberado && !assin && preco ? <Text style={s.small}>Pagamento único. Sem mensalidade.</Text> : null}
-            {!pg.liberado && preco ? <Pressable testID="servico-ver-ilimitado" onPress={() => router.push("/ilimitado" as any)} accessibilityRole="link" style={{ minHeight: 44, justifyContent: "center" }}><Text style={[s.small, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline" }]}>Ou use este e todos os outros no Plano Ilimitado, a partir de R$ 79,92/mês</Text></Pressable> : null}
+            {!pg.liberado && pg.ilimitado_plano && pg.ilimitado_uso ? (
+              pg.ilimitado_uso.usados < pg.ilimitado_uso.limite ? (
+                <Pressable testID="servico-usar-ilimitado" disabled={busy} onPress={usarIlim} style={s.btnIlim} accessibilityRole="button">
+                  <Text style={s.btnIlimT}>Usar pelo Ilimitado ({pg.ilimitado_uso.usados} de {pg.ilimitado_uso.limite} serviços do mês)</Text>
+                </Pressable>
+              ) : <Text style={s.small} testID="servico-ilim-limite">Você já usou os {pg.ilimitado_uso.limite} serviços do mês no Ilimitado (limite por uso de dados). Este pode ser comprado avulso.</Text>
+            ) : null}
+            {!pg.liberado && preco && !pg.ilimitado_plano ? <Pressable testID="servico-ver-ilimitado" onPress={() => router.push("/ilimitado" as any)} accessibilityRole="link" style={{ minHeight: 44, justifyContent: "center" }}><Text style={[s.small, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline" }]}>Ou use este e todos os outros no Plano Ilimitado, a partir de R$ 79,92/mês</Text></Pressable> : null}
           </View>
           {user && slug === "recurso-negativa" ? <PrazoRecurso pedirData testID="servico-prazo" /> : null}
           {slug === "recurso-negativa" && !pg.liberado ? <Text style={[s.small, { color: colors.onSurface }]} testID="servico-grau">Você está contratando o primeiro grau: o recurso contra a decisão do INSS. Se a decisão for mantida, o segundo grau é uma nova contratação.</Text> : null}
@@ -195,6 +208,8 @@ const s = StyleSheet.create({
   okT: { fontSize: fontSize.base, fontWeight: "700", color: colors.success },
   lead: { fontSize: fontSize.base, lineHeight: 24, color: colors.muted },
   small: { fontSize: fontSize.sm, color: colors.muted },
+  btnIlim: { minHeight: 52, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md, marginTop: spacing.sm },
+  btnIlimT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary, textAlign: "center" },
   toggle: { flexDirection: "row", borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, overflow: "hidden" },
   tg: { flex: 1, minHeight: 52, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.sm },
   tgOn: { backgroundColor: colors.brandPrimary },

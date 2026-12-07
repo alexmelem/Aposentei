@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { UsoIaCard } from "@/src/components/office/UsoIaCard";
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { router, useFocusEffect } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -41,6 +42,7 @@ export function PainelEspaco() {
           {sub.aviso_cobranca?.invoice_url ? <Pressable testID="painel-cobranca-pagar" onPress={() => Linking.openURL(sub.aviso_cobranca.invoice_url)} style={s.pay} accessibilityRole="button"><Text style={s.payT}>Pagar agora</Text></Pressable> : null}
         </View>
       ) : null}
+      <UsoIaCard />
       {teste?.disponivel && !sub?.ilimitado ? (
         <Pressable testID="painel-teste-gratis" onPress={() => router.push(`/espaco-servico/${teste.slug}` as any)} style={[s.card, { borderColor: colors.brandPrimary }]} accessibilityRole="button">
           <Text style={s.h}>Seu teste grátis</Text>

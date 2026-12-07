@@ -4143,12 +4143,15 @@ def _landing_planos_html() -> str:
     for p in _cob.ilimitados_para():
         cic = "".join(f"<li>{nomes[c['ciclo']]}: {_brl_txt(c['por_mes'])} por mês" + (f" ({_brl_txt(c['total'])} no ciclo, {c['desconto']}% de desconto)" if c["meses"] > 1 else "") + "</li>" for c in p["ciclos"])
         cards.append(f"<div class='plan{' hl' if p['plano'] == 'ilim_escritorio' else ''}'><span class='tag'>{_esc(p['nome'])}</span><h3>{_brl_txt(p['tabela_mensal'])} por mês</h3>"
-                     f"<ul><li>Uso ilimitado dos serviços do perfil</li><li>{p['assentos']} usuário{'s' if p['assentos'] > 1 else ''} ao mesmo tempo</li>"
+                     f"<ul><li>Acesso a qualquer serviço do perfil, sem cobrar por serviço</li><li>Até {p['limite_mes']} usos com IA por mês (uso adicional {_brl_txt(p['preco_uso'])})</li>"
+                     f"<li>{p['assentos']} usuário{'s' if p['assentos'] > 1 else ''} ao mesmo tempo</li>"
                      + (f"<li>Usuário adicional: {_brl_txt(p['assento_extra'])} por mês</li>" if p["assento_extra"] else "<li>Todos os serviços pagos do consumidor</li>") + f"{cic}</ul></div>")
     return ("<section id='planos'><div class='w'><h2>Planos Ilimitados para você e para profissionais</h2>"
             "<p class='sub'>Uso ilimitado dos serviços do seu perfil. Quanto maior o ciclo, maior o desconto: 10% no trimestral, 15% no semestral e 20% no anual.</p>"
             f"<div class='plans'>{''.join(cards)}</div>"
-            f"<p class='fine'>Adicionais são sempre mensais. Marca própria (seu logo nos documentos e nas telas): {_brl_txt(_cob.TAXAS['marca_propria'][1])} por mês. "
+            "<p class='fine'><b>Ilimitado</b> é o acesso a qualquer serviço do perfil, sem cobrança por serviço. O processamento com IA tem limite mensal por uso de dados; "
+            "passou do limite, compre um pacote de 10, 25 ou 50 usos adicionais, com preço proporcional ao plano (no consumidor, o serviço extra pode ser comprado avulso).</p>"
+            f"<p class='fine'>Adicional de IA: use os serviços conversando com a IA (150 conversas por mês) por {_brl_txt(_cob.TAXAS['ia'][1])} por mês. Adicionais são sempre mensais. Marca própria (seu logo nos documentos e nas telas): {_brl_txt(_cob.TAXAS['marca_propria'][1])} por mês. "
             f"Com atraso de mais de {_cob.TOLERANCIA_DIAS_UTEIS} dias úteis, o uso dos serviços fica bloqueado até o pagamento; você continua entrando, vendo e baixando o que já fez. "
             "O desbloqueio é imediato após o pagamento.</p></div></section>")
 
@@ -13556,7 +13559,7 @@ def _simular(body: SimIn) -> dict:
 async def simulacao_consumidor(body: SimIn, user=Depends(get_user)):
     """Serviço Simulação do meu benefício: só depois do pagamento; guarda a última simulação para rever."""
     if "admin" not in (user.get("role"), user.get("real_role")) and not await db.servico_pedidos.find_one(
-            {"user_id": user["user_id"], "slug": "simulacao-beneficio", "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"]):
+            {"user_id": user["user_id"], "slug": "simulacao-beneficio", "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"], "simulacao-beneficio"):
         raise HTTPException(status_code=402, detail="servico_nao_pago")
     r = _simular(body)
     await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "entrada": body.model_dump(exclude={"case_id"}), "resultado": r, "em": now_utc()}}, upsert=True)
@@ -13626,7 +13629,7 @@ def _roteiro(body: PericiaIn) -> dict:
 @api.post("/pericia/consumidor")
 async def pericia_consumidor(body: PericiaIn, user=Depends(get_user)):
     if "admin" not in (user.get("role"), user.get("real_role")) and not await db.servico_pedidos.find_one(
-            {"user_id": user["user_id"], "slug": "preparacao-pericia", "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"]):
+            {"user_id": user["user_id"], "slug": "preparacao-pericia", "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"], "preparacao-pericia"):
         raise HTTPException(status_code=402, detail="servico_nao_pago")
     r = _roteiro(body)
     await db.pericias.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "em": now_utc()}}, upsert=True)
@@ -13647,7 +13650,7 @@ async def office_pericia(body: PericiaIn, ctx=Depends(office_ctx)):
 async def revisao_consumidor(body: RevisaoMapaIn, user=Depends(get_user)):
     """Canal do consumidor: doze hipóteses, sem campo de decisão e sem crédito na tela. Só depois do pagamento do serviço."""
     if "admin" not in (user.get("role"), user.get("real_role")) and not await db.servico_pedidos.find_one(
-            {"user_id": user["user_id"], "slug": "revisao-beneficio", "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"]):
+            {"user_id": user["user_id"], "slug": "revisao-beneficio", "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"], "revisao-beneficio"):
         raise HTTPException(status_code=402, detail="servico_nao_pago")
     try:
         return _rv.canal_consumidor(body.dados)
@@ -13661,7 +13664,7 @@ import extrato as _ext  # noqa: E402
 
 async def _pago(user: dict, slug: str):
     if "admin" not in (user.get("role"), user.get("real_role")) and not await db.servico_pedidos.find_one(
-            {"user_id": user["user_id"], "slug": slug, "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"]):
+            {"user_id": user["user_id"], "slug": slug, "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"], slug):
         raise HTTPException(status_code=402, detail="servico_nao_pago")
 
 
@@ -15552,9 +15555,34 @@ ILIM_PF = "ilimitado-consumidor"
 _ASAAS_CICLO = {"mensal": "MONTHLY", "trimestral": "QUARTERLY", "semestral": "SEMIANNUALLY", "anual": "YEARLY"}
 
 
-async def _ilim_pf_ativo(user_id: str) -> bool:
-    """Ilimitado do consumidor pago e dentro do período: libera todos os serviços pagos do consumidor."""
-    return bool(await db.servico_pedidos.find_one({"user_id": user_id, "slug": ILIM_PF, "status": "pago", "pago_ate": {"$gt": now_utc()}}, {"_id": 1}))
+async def _ilim_pf_ativo(user_id: str, slug: Optional[str] = None) -> bool:
+    """Ilimitado do consumidor pago e dentro do período. Com slug: o serviço precisa ter sido liberado pelo plano neste mês (uso justo)."""
+    if not await db.servico_pedidos.find_one({"user_id": user_id, "slug": ILIM_PF, "status": "pago", "pago_ate": {"$gt": now_utc()}}, {"_id": 1}):
+        return False
+    return True if slug is None else bool(await db.ilim_pf_usos.find_one({"user_id": user_id, "slug": slug, "mes": _cob.inicio_mes()}, {"_id": 1}))
+
+
+async def _ilim_pf_uso(user_id: str) -> dict:
+    n = await db.ilim_pf_usos.count_documents({"user_id": user_id, "mes": _cob.inicio_mes()})
+    return {"usados": n, "limite": _cob.LIMITE_MES["ilim_consumidor"]}
+
+
+@api.post("/servicos/{slug}/usar-ilimitado")
+async def servico_usar_ilimitado(slug: str, user=Depends(get_user)):
+    """Libera um serviço pago pelo Ilimitado do consumidor: até 5 serviços diferentes por mês (uso de dados); depois, compra avulsa."""
+    item = next((i for i in _cat.vitrine(_cob.CATALOGO) if i["slug"] == slug), None)
+    if not item or not (item.get("preco_centavos") or item.get("preco_mensal_centavos")):
+        raise HTTPException(status_code=404, detail="servico_inexistente")
+    if not await _ilim_pf_ativo(user["user_id"]):
+        raise HTTPException(status_code=402, detail="ilimitado_inativo")
+    if await _ilim_pf_ativo(user["user_id"], slug):
+        return {"ok": True, **await _ilim_pf_uso(user["user_id"])}
+    u = await _ilim_pf_uso(user["user_id"])
+    if u["usados"] >= u["limite"]:
+        raise HTTPException(status_code=402, detail="limite_uso_mes")
+    with suppress(DuplicateKeyError):
+        await db.ilim_pf_usos.insert_one({"user_id": user["user_id"], "slug": slug, "mes": _cob.inicio_mes(), "at": now_utc()})
+    return {"ok": True, **await _ilim_pf_uso(user["user_id"])}
 
 
 class IlimPfIn(BaseModel):
@@ -15669,7 +15697,9 @@ async def servico_pagina(slug: str, user=Depends(get_user)):
     ped = await db.servico_pedidos.find_one({"user_id": user["user_id"], "slug": slug, **GRAU_PRIMEIRO}, {"_id": 0}, sort=[("created_at", DESCENDING)])
     est = await db.estornos.find_one({"pedido_id": (ped or {}).get("pedido_id")}, {"_id": 0, "estorno_id": 1, "estado": 1}) if ped else None
     gratis = item.get("modelo") == "gratuito" or not (item.get("preco_centavos") or item.get("preco_mensal_centavos"))
-    ilim = await _ilim_pf_ativo(user["user_id"])
+    ilim_plano = await _ilim_pf_ativo(user["user_id"])
+    ilim = ilim_plano and await _ilim_pf_ativo(user["user_id"], slug)
+    uso_pf = await _ilim_pf_uso(user["user_id"]) if ilim_plano else None
     liberado = gratis or ilim or bool(ped and ped["status"] == "pago" and not ped.get("encerrado_cobranca"))
     if ped and ped["status"] == "suspenso_inadimplencia" and ped.get("subscription_id"):  # mostra a cobrança em aberto para reativar
         with suppress(Exception):
@@ -15679,7 +15709,7 @@ async def servico_pagina(slug: str, user=Depends(get_user)):
     ex = _exg.exigencias(slug, await _kinds_enviados(user["user_id"]))
     of = await _ofertas(user["user_id"])
     oferta = {"pct": OFERTA_PCT, "preco_oferta_centavos": int(round((item.get("preco_centavos") or 0) * (100 - OFERTA_PCT) / 100))} if slug in of and item.get("modelo") == "avulso" and not liberado else None
-    return {"item": item, "pedido": _iso_all(ped) if ped else None, "liberado": liberado, "ilimitado": ilim, "exigencias": ex, "pronto": _exg.pronto(ex), "oferta": oferta,
+    return {"item": item, "pedido": _iso_all(ped) if ped else None, "liberado": liberado, "ilimitado": ilim, "ilimitado_plano": ilim_plano, "ilimitado_uso": uso_pf, "exigencias": ex, "pronto": _exg.pronto(ex), "oferta": oferta,
             "estorno": est, "segundo": await _segundo_grau(user["user_id"], slug)}
 
 
@@ -15712,8 +15742,10 @@ async def espaco_servico_pagina(slug: str, ctx=Depends(office_ctx)):
             "consumido": _iso_all({k: v for k, v in ult.items() if k in ("key", "creditos", "at")}) if ult else None,
             "exigencias": _exg.exigencias(slug), "papel": ctx["role"], "motor": slug in _mot.MOTOR_DE,
             "teste_gratis": await _teste_gratis_livre(ctx, slug),
-            **(lambda sub: {"bloqueado": bool(sub.get("bloqueado")), "ilimitado": bool(sub.get("ilimitado") and sub.get("status") == "ativa")})(
-                await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "bloqueado": 1, "ilimitado": 1, "status": 1}) or {})}
+            **(lambda sub: {"bloqueado": bool(sub.get("bloqueado")), "ilimitado": bool(sub.get("ilimitado") and sub.get("status") == "ativa"),
+                            "limite_mes": _cob.LIMITE_MES.get(sub.get("plano") or "", 0), "usos_extras": int(sub.get("usos_extras") or 0)})(
+                await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "bloqueado": 1, "ilimitado": 1, "status": 1, "plano": 1, "usos_extras": 1}) or {}),
+            "usos_mes": await db.consumos.count_documents({"office_id": ctx["office_id"], "status": "ilimitado", "at": {"$gte": _cob.inicio_mes()}})}
 
 
 async def _teste_gratis_livre(ctx: dict, slug: str) -> bool:
@@ -16477,7 +16509,7 @@ async def peca_cliente(body: PecaIn, user=Depends(get_user)):
         if not sg.get("tem_decisao"):
             raise HTTPException(status_code=422, detail={"codigo": "GR-02", "texto": "Envie a decisão da Junta de Recursos que manteve a negativa."})
     qg = {"grau": "segundo_grau"} if seg else GRAU_PRIMEIRO
-    if not isento and not await db.servico_pedidos.find_one({"user_id": user["user_id"], "slug": body.slug, "status": "pago", "encerrado_cobranca": {"$ne": True}, **qg}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"]):
+    if not isento and not await db.servico_pedidos.find_one({"user_id": user["user_id"], "slug": body.slug, "status": "pago", "encerrado_cobranca": {"$ne": True}, **qg}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"], body.slug):
         raise HTTPException(status_code=402, detail="servico_nao_pago")  # ICR-11: peça de segundo grau só com contratação de segundo grau
     if await db.pecas.count_documents({"user_id": user["user_id"], "created_at": {"$gt": now_utc() - timedelta(hours=24)}}) >= 10:
         raise HTTPException(status_code=429, detail="limite_pecas_dia")
@@ -17420,6 +17452,7 @@ def _aware_dt(x):
 
 
 class BillingOrderIn(BaseModel):
+    pacote_usos: int = 0  # 10, 25 ou 50 usos adicionais com IA além do limite do mês
     plano: Optional[str] = None
     forma: str = Field(default="UNDEFINED", pattern=r"^(PIX|BOLETO|CREDIT_CARD|UNDEFINED)$")
     periodicidade: str = "mensal"
@@ -17516,6 +17549,12 @@ async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
     sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
     plano_precos = body.plano or sub.get("plano")  # adicional avulso usa o preço do plano atual
     itens = _cob.montar_itens(body.plano, body.periodicidade, body.marca_propria, body.ia, body.assentos_extra, 0)
+    if body.pacote_usos:
+        pl = body.plano or (sub.get("plano") if sub.get("ilimitado") else None)
+        if body.pacote_usos not in _cob.PACOTES_USO or pl not in _cob.LIMITE_MES:
+            raise HTTPException(status_code=400, detail="pacote_usos_invalido")
+        itens.append({"tipo": "pacote_usos", "codigo": "pacote_usos", "descricao": f"Pacote de {body.pacote_usos} usos adicionais com IA",
+                      "valor": round(body.pacote_usos * _cob.preco_uso(pl), 2), "usos": body.pacote_usos})
     if not body.plano:
         itens = [dict(i, valor=_cob.preco_assento_extra(plano_precos)) if i["codigo"] == "assento" else i for i in itens]
     if not itens:
@@ -17529,6 +17568,18 @@ async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
     if not order.get("isento"):
         _notify_admin_bg("Novo pedido de plano do escritório", [f"Escritório: {ctx['office']['name']}", f"Total: {_brl(order['total'])}", f"Pedido {order['order_id']}"])
     return _iso_all(order)
+
+
+@api.get("/office/uso")
+async def office_uso(ctx=Depends(office_ctx)):
+    """Uso com IA no mês: limite do plano, usados, usos adicionais e pacotes; e se o adicional de IA (conversa) está ativo."""
+    sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
+    pl = sub.get("plano") if sub.get("ilimitado") else None
+    usados = await db.consumos.count_documents({"office_id": ctx["office_id"], "status": "ilimitado", "at": {"$gte": _cob.inicio_mes()}})
+    ia = sub.get("ia") or {}
+    return {"plano": pl, "limite": _cob.LIMITE_MES.get(pl or "", 0), "usados": usados, "extras": int(sub.get("usos_extras") or 0),
+            "preco_uso": _cob.preco_uso(pl) if pl else None, "pacotes": _cob.pacotes_uso(pl),
+            "ia": {"ativa": bool(ia.get("ativa")), "restante": ia.get("restante"), "franquia": ia.get("franquia"), "preco": _cob.TAXAS["ia"][1]}}
 
 
 @api.get("/office/billing/troca")
@@ -17571,7 +17622,8 @@ async def _renovacao_criar(s: dict, conta: str, chave: str, venc: date) -> Optio
     if not off:
         return None
     mensal = s.get("periodicidade") == "mensal"
-    itens = _cob.montar_itens(s["plano"], s["periodicidade"], bool(s.get("marca_propria")) and (mensal or conta == "adicionais"), False,
+    itens = _cob.montar_itens(s["plano"], s["periodicidade"], bool(s.get("marca_propria")) and (mensal or conta == "adicionais"),
+                              bool((s.get("ia") or {}).get("ativa")) and (mensal or conta == "adicionais"),
                               int(s.get("assentos_extra") or 0) if (mensal or conta == "adicionais") else 0, 0)
     if conta == "adicionais":
         itens = [i for i in itens if i["tipo"] != "plano"]
@@ -17718,17 +17770,30 @@ async def office_billing_refund(body: RefundIn, ctx=Depends(office_ctx)):
 @api.post("/office/ai/ask")
 async def office_ai_ask(body: OfficeAiIn, ctx=Depends(office_ctx)):
     """Consulta de IA do escritório: franquia mensal de 150; esgotada bloqueia pergunta nova sem cobrar e o histórico fica."""
+    sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "ia": 1}) or {}
+    if not (sub.get("ia") or {}).get("ativa"):
+        raise HTTPException(status_code=402, detail="ia_nao_contratada")  # só para quem paga o adicional de IA
     try:
         await _cob.ia_debitar(db, ctx["office_id"])
     except _cob.FranquiaEsgotada:
         raise HTTPException(status_code=402, detail="franquia_esgotada")
+    perfil = {"empresa": "empresa", "contabil": "contabil"}.get(ctx["office"]["kind"], "escritorio")
+    servs = {i["slug"]: i["nome"] for i in _cob.CATALOGO.get(perfil, [])}
+    system = ("Você é o assistente de IA do Aposentei! para um profissional (advogado, contador ou empresa). Converse de forma técnica e objetiva, sem prometer resultado. "
+              "Entenda o que o profissional precisa e indique o serviço do app que resolve, escrevendo a marcação [[servico:SLUG]] (no máximo 3 por resposta). "
+              "Diga quais documentos enviar ao abrir o serviço. Responda em texto simples, sem Markdown (sem asteriscos, sem #). Serviços disponíveis (SLUG: nome):\n" + "\n".join(f"{k}: {v}" for k, v in servs.items()))
+    hist = await db.office_ai_history.find(_repo(ctx).f({"user_id": ctx["user_id"]}), {"_id": 0, "pergunta": 1, "resposta": 1}).sort("at", DESCENDING).limit(4).to_list(4)
+    contexto = "".join(f"Profissional: {h['pergunta']}\nAssistente: {h['resposta']}\n" for h in reversed(hist))
     try:
-        resp = await _llm_send("Você apoia a equipe de um escritório previdenciário com informação técnica e objetiva, sem prometer resultado.", body.pergunta, fast=True)
+        resp = await _llm_send(system, (f"Conversa anterior:\n{contexto}\n" if contexto else "") + f"Profissional: {body.pergunta}", fast=True)
     except Exception as e:
         logger.warning("office ai failed: %s", e)
         await _cob.ia_devolver(db, ctx["office_id"])  # falha técnica: a consulta volta para a franquia
         raise HTTPException(status_code=502, detail="ia_indisponivel")
-    row = _repo(ctx).doc({"user_id": ctx["user_id"], "pergunta": body.pergunta, "resposta": resp, "at": now_utc()})
+    sl = [m for m in dict.fromkeys(re.findall(r"\[\[servico:([a-z0-9-]+)\]\]", resp or "")) if m in servs][:3]
+    resp = re.sub(r"\[\[servico:([a-z0-9-]+)\]\]", lambda m: f"“{servs.get(m.group(1), m.group(1))}”", resp or "")
+    resp = re.sub(r"^#+\s*", "", re.sub(r"\*\*|__", "", resp), flags=re.M)  # sem Markdown cru na tela
+    row = _repo(ctx).doc({"user_id": ctx["user_id"], "pergunta": body.pergunta, "resposta": resp, "servicos": [{"slug": x, "nome": servs[x]} for x in sl], "at": now_utc()})
     await db.office_ai_history.insert_one(dict(row))
     return _iso_all(row)
 
@@ -18467,6 +18532,12 @@ async def office_processos(ctx=Depends(office_ctx)):
 
 
 app.include_router(api)
+
+
+@app.exception_handler(_cob.LimiteUso)
+async def _limite_handler(req: Request, exc):
+    from fastapi.responses import JSONResponse
+    return JSONResponse(status_code=402, content={"detail": "limite_uso_mes"})
 
 
 @app.exception_handler(_cob.Bloqueado)

@@ -6,7 +6,8 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
-const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 })}`;
+const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const IA_PRECO = 129;  // adicional de IA (conversa), mensal
 const CICLOS: [string, string][] = [["mensal", "Mensal"], ["trimestral", "Trimestral"], ["semestral", "Semestral"], ["anual", "Anual"]];
 
 /** Planos Ilimitados do perfil (planilha v9): quatro ciclos com desconto crescente, usuários adicionais e marca própria sempre mensais. */
@@ -26,6 +27,7 @@ export default function Planos() {
   const [ciclo, setCiclo] = useState("anual");
   const [extras, setExtras] = useState(0);
   const [marca, setMarca] = useState(false);
+  const [ia, setIa] = useState(false);
   const [pagar, setPagar] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
@@ -50,7 +52,7 @@ export default function Planos() {
 
   const p = planos?.find((x) => x.plano === sel);
   const c = p?.ciclos.find((x: any) => x.ciclo === ciclo);
-  const adicionais = p ? extras * p.assento_extra + (marca ? marcaPreco : 0) : 0;
+  const adicionais = p ? extras * p.assento_extra + (marca ? marcaPreco : 0) + (ia ? IA_PRECO : 0) : 0;
   const [soAdic, setSoAdic] = useState(false);  // assinante: compra só usuários adicionais ou marca própria
   const ativo = !!sub?.ilimitado && sub?.status === "ativa" && planos?.some((x) => x.plano === sub?.plano);
   // troca no meio do ciclo: os dias que sobram do plano atual viram desconto (só para plano maior ou ciclo mais longo)
@@ -65,7 +67,7 @@ export default function Planos() {
     if (!oid || !p) return;
     setBusy(true); setMsg(null);
     try {
-      const r = await api<any>("/office/billing/orders", { method: "POST", headers: { "X-Office-Id": oid }, body: JSON.stringify({ plano: soAdic ? null : p.plano, periodicidade: soAdic ? "mensal" : ciclo, assentos_extra: extras, marca_propria: marca, ia: false, pacote_creditos: 0, forma }) });
+      const r = await api<any>("/office/billing/orders", { method: "POST", headers: { "X-Office-Id": oid }, body: JSON.stringify({ plano: soAdic ? null : p.plano, periodicidade: soAdic ? "mensal" : ciclo, assentos_extra: extras, marca_propria: marca, ia, pacote_creditos: 0, forma }) });
       setPagar(false);
       setMsg({ ok: true, t: r.isento ? "Plano ativado sem custo (conta interna)." : r.status === "pago" ? "Troca feita: o saldo do plano atual pagou o novo, que já está ativo." : r.invoice_url ? "Pedido criado. Abrimos a página de pagamento." : "Pedido criado. A equipe envia o link de pagamento." });
       if (r.invoice_url) Linking.openURL(r.invoice_url);
@@ -82,7 +84,8 @@ export default function Planos() {
           </Pressable>
           <Text style={styles.h1} accessibilityRole="header">Escolha seu plano</Text>
         </View>
-        <Text style={styles.lead}>Uso ilimitado dos serviços do seu perfil. Quanto maior o ciclo, maior o desconto.</Text>
+        <Text style={styles.lead}>Ilimitado: acesso a qualquer serviço do seu perfil, sem cobrar por serviço. Quanto maior o ciclo, maior o desconto.</Text>
+        <Text style={styles.muted} testID="planos-uso-justo">O processamento com IA tem limite mensal de usos por causa do uso de dados. Passou do limite? Compre um pacote de usos adicionais, com preço proporcional ao plano.</Text>
 
         {sub?.bloqueado ? <Text style={[styles.lead, { color: colors.error, fontWeight: "700" }]} testID="plans-bloqueado">Uso dos serviços bloqueado por atraso. Pague a cobrança em aberto para desbloquear na hora.</Text> : null}
         {sub?.aviso_cobranca?.invoice_url ? (
@@ -126,6 +129,7 @@ export default function Planos() {
                   <Text style={styles.muted}>Uso ilimitado · {x.assentos} usuário{x.assentos > 1 ? "s" : ""} ao mesmo tempo</Text>
                   <View style={styles.priceRow}><Text style={styles.price} testID={`plan-preco-${x.plano}`}>{brl(cc.por_mes)}</Text><Text style={styles.muted}>/mês</Text></View>
                   {cc.meses > 1 ? <Text style={styles.muted}>{brl(cc.total)} no ciclo de {cc.meses} meses · {cc.desconto}% de desconto</Text> : <Text style={styles.muted}>Preço de tabela, sem compromisso</Text>}
+                  <Text style={styles.muted} testID={`plan-limite-${x.plano}`}>Até {x.limite_mes} usos com IA por mês · adicional {brl(x.preco_uso)} por uso</Text>
                   <Text style={styles.muted}>Usuário adicional: {brl(x.assento_extra)} por mês</Text>
                 </Pressable>
               );
@@ -143,6 +147,10 @@ export default function Planos() {
               <Pressable testID="plans-marca" onPress={() => setMarca(!marca)} style={styles.row} accessibilityRole="checkbox" accessibilityState={{ checked: marca }}>
                 <View style={[styles.box, marca && styles.radioOn]}>{marca ? <MaterialCommunityIcons name="check" size={18} color={colors.onBrandPrimary} /> : null}</View>
                 <Text style={[styles.lead, { flex: 1 }]}>Marca própria: seu logo nos documentos e nas telas ({brl(marcaPreco)} por mês)</Text>
+              </Pressable>
+              <Pressable testID="plans-ia" onPress={() => setIa(!ia)} style={styles.row} accessibilityRole="checkbox" accessibilityState={{ checked: ia }}>
+                <View style={[styles.box, ia && styles.radioOn]}>{ia ? <MaterialCommunityIcons name="check" size={18} color={colors.onBrandPrimary} /> : null}</View>
+                <Text style={[styles.lead, { flex: 1 }]}>Adicional de IA: use os serviços conversando com a IA, 150 conversas por mês ({brl(IA_PRECO)} por mês)</Text>
               </Pressable>
               {ciclo !== "mensal" && adicionais ? <Text style={styles.muted}>No ciclo {ciclo}, os adicionais têm cobrança mensal separada do plano.</Text> : null}
             </View>

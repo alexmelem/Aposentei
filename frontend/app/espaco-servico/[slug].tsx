@@ -52,7 +52,8 @@ export default function EspacoServico() {
     try { const r = await api<any>(`/espaco/servico/${slug}/usar`, { method: "POST", body: JSON.stringify({ key: key.current }) }); setFeito(r.exigencias); setOutro(false); key.current = `${slug}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`; load(); }
     catch (e: any) {
       const m = String(e?.message || "");
-      setErr(m === "bloqueio_inadimplencia" ? "Uso dos serviços bloqueado por atraso no pagamento. Você continua vendo e baixando o que já fez; o desbloqueio é imediato após o pagamento." :
+      setErr(m === "limite_uso_mes" ? "Uso com IA do mês atingiu o limite do seu plano. Compre um pacote de usos adicionais para continuar agora." :
+        m === "bloqueio_inadimplencia" ? "Uso dos serviços bloqueado por atraso no pagamento. Você continua vendo e baixando o que já fez; o desbloqueio é imediato após o pagamento." :
         m === "saldo_insuficiente" ? "Saldo insuficiente. Assine um plano Ilimitado para usar todos os serviços do seu perfil." : m.includes("TR-") ? (JSON.parse(m).texto || "Serviço indisponível neste espaço.") : m === "apoio_sem_conteudo" ? "O papel de apoio não usa serviços." : "Não foi possível usar o serviço agora.");
     } finally { setBusy(false); }
   };
@@ -65,21 +66,21 @@ export default function EspacoServico() {
           <View style={s.card} testID="espaco-servico-resumo">
             <Text style={s.h1}>{pg.nome}</Text>
             {pg.descricao ? <Text style={s.lead} testID="espaco-servico-descricao">{pg.descricao}</Text> : null}
-            <Text style={s.lead} testID="espaco-servico-custo">{pg.isento ? "Conta interna: sem consumo de crédito." : pg.ilimitado ? "Incluído no seu plano Ilimitado." : pg.teste_gratis ? "Teste grátis: o primeiro uso deste serviço não tem custo." : `${pg.creditos} crédito(s) por uso · saldo ${pg.saldo}`}</Text>
+            <Text style={s.lead} testID="espaco-servico-custo">{pg.isento ? "Conta interna: sem consumo de crédito." : pg.ilimitado ? (pg.limite_mes && pg.usos_mes >= pg.limite_mes ? (pg.usos_extras ? `Limite do mês atingido: este uso sai dos ${pg.usos_extras} usos adicionais.` : "Limite de usos com IA do mês atingido. Compre um pacote de usos adicionais no painel.") : `Incluído no seu plano Ilimitado · ${pg.usos_mes} de ${pg.limite_mes} usos com IA no mês.`) : pg.teste_gratis ? "Teste grátis: o primeiro uso deste serviço não tem custo." : `${pg.creditos} crédito(s) por uso · saldo ${pg.saldo}`}</Text>
           </View>
           {pg.bloqueado ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-bloqueado">Uso dos serviços bloqueado por atraso no pagamento. Você continua vendo e baixando o que já fez.</Text> : null}
           {!pg.trava?.pode ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-trava">{pg.trava?.texto}</Text> : naFerramenta ? (
             <Text style={s.lead} testID="espaco-servico-na-ferramenta">O crédito é consumido quando o resultado é gerado, abaixo.</Text>
           ) : (feito || (recente && !outro)) ? (<>
             <View style={s.ok}><MaterialCommunityIcons name="check-circle" size={22} color={colors.success} /><Text style={s.okT} testID="espaco-servico-ok">{pg.isento ? "Liberado sem custo." : feito ? "Crédito consumido." : "Já liberado nas últimas 24 horas."}</Text></View>
-            {!feito ? <Pressable testID="espaco-servico-outro" onPress={() => setOutro(true)} style={s.link}><Text style={s.linkT}>Usar para outro caso (novo crédito)</Text></Pressable> : null}
+            {!feito ? <Pressable testID="espaco-servico-outro" onPress={() => setOutro(true)} style={s.link}><Text style={s.linkT}>{pg.ilimitado || pg.isento ? "Usar para outro caso (novo uso)" : "Usar para outro caso (novo crédito)"}</Text></Pressable> : null}
           </>) : (
             <Pressable testID="espaco-servico-usar" disabled={busy} onPress={usar} style={[s.btn, busy && { opacity: 0.6 }]} accessibilityRole="button">
               <Text style={s.btnT}>{pg.isento || pg.ilimitado ? "Usar o serviço" : pg.teste_gratis ? "Usar grátis (teste)" : `Usar ${pg.creditos} crédito(s)`}</Text>
             </Pressable>
           )}
           {err ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-erro">{err}</Text> : null}
-          {err?.startsWith("Saldo") || err?.startsWith("Uso dos") || pg?.bloqueado ? <Pressable testID="espaco-servico-planos" onPress={() => router.push("/planos" as any)} style={s.link}><Text style={s.linkT}>{err?.startsWith("Saldo") ? "Ver planos" : "Pagar a assinatura"}</Text></Pressable> : null}
+          {err?.startsWith("Saldo") || err?.startsWith("Uso dos") || err?.startsWith("Uso com IA") || pg?.bloqueado ? <Pressable testID="espaco-servico-planos" onPress={() => router.push((err?.startsWith("Uso com IA") ? "/escritorio" : "/planos") as any)} style={s.link}><Text style={s.linkT}>{err?.startsWith("Saldo") ? "Ver planos" : err?.startsWith("Uso com IA") ? "Comprar usos adicionais" : "Pagar a assinatura"}</Text></Pressable> : null}
           {ex.length ? (<>
             <Text style={s.h2}>Documentos que este serviço pede</Text>
             {ex.map((d) => (
