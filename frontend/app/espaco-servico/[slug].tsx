@@ -63,6 +63,7 @@ export default function EspacoServico() {
         {pg === null ? <ActivityIndicator color={colors.brandPrimary} /> : pg === false ? <Text style={s.lead}>Serviço indisponível neste espaço.</Text> : (<>
           <View style={s.card} testID="espaco-servico-resumo">
             <Text style={s.h1}>{pg.nome}</Text>
+            {pg.descricao ? <Text style={s.lead} testID="espaco-servico-descricao">{pg.descricao}</Text> : null}
             <Text style={s.lead} testID="espaco-servico-custo">{pg.isento ? "Conta interna: sem consumo de crédito." : `${pg.creditos} crédito(s) por uso · saldo ${pg.saldo}`}</Text>
           </View>
           {!pg.trava?.pode ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-trava">{pg.trava?.texto}</Text> : naFerramenta ? (

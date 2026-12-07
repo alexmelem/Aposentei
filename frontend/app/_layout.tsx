@@ -67,9 +67,9 @@ function Gate() {
     const inAuth = segments[0] === "(auth)";
     const isPublic = segments[0] === "fontes" || segments[0] === "convite";
     // tela inicial e análise preliminar grátis sem cadastro; o cadastro é pedido no resultado ou ao contratar
-    const visitante = !user && ((segments[0] === "(tabs)" && (!segments[1] || segments[1] === "index")) || (segments[0] === "(onboarding)" && segments[1] === "quiz") || segments[0] === "servico");
+    const visitante = !user && ((segments[0] === "(tabs)" && (!segments[1] || segments[1] === "index")) || (segments[0] === "(onboarding)" && segments[1] === "quiz") || segments[0] === "servico" || segments[0] === "perfil-inicial");
     const inAdmin = segments[0] === "admin";
-    const home = user?.role === "admin" ? "/admin" : ["membro", "escritorio"].includes((user as any)?.perfil_inicial) && Platform.OS === "web" ? "/escritorio" : "/(tabs)";  // escritório e membro abrem no espaço profissional  // membro convidado entra direto no escritório (no app nativo o espaço profissional não abre)
+    const home = user?.role === "admin" ? "/admin" : ["membro", "escritorio", "contabil", "empresa"].includes((user as any)?.perfil_inicial) && Platform.OS === "web" ? "/escritorio" : "/(tabs)";  // escritório e membro abrem no espaço profissional  // membro convidado entra direto no escritório (no app nativo o espaço profissional não abre)
     if (isPublic || visitante) return;
     const staff = (user?.real_role || user?.role) === "admin";
     if (user && staff && segments[0] !== "choose-profile") {

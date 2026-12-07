@@ -1,0 +1,376 @@
+{
+ "consumidor": {
+  "diagnostico-caso": {
+   "nome": "Meu diagnóstico grátis — análise inicial do caso",
+   "descricao": "Você responde quatro perguntas e o app diz se o seu caso tem chance e qual caminho seguir. Não pede documento e não cobra.",
+   "creditos": 0,
+   "preco_centavos": null
+  },
+  "relatorio-caso": {
+   "nome": "Meu raio-X — relatório do CNIS e da carteira",
+   "descricao": "Lê o seu CNIS e a sua carteira e entrega um relatório em PDF com o tempo já reconhecido, o que falta e as três regras em que você se encaixa.",
+   "creditos": 4,
+   "preco_centavos": 15600
+  },
+  "relatorio-caso-especial": {
+   "nome": "Meu raio-X com tempo especial — relatório do CNIS, carteira e PPP",
+   "descricao": "O raio-X completo mais a leitura do PPP: aponta código GFIP errado, CA vencido, EPI sem comprovação e o que precisa voltar para a empresa.",
+   "creditos": 8,
+   "preco_centavos": 31200
+  },
+  "revisao-beneficio": {
+   "nome": "Meu benefício está correto? — revisão da carta de concessão",
+   "descricao": "Confere a carta de concessão contra o CNIS em doze pontos e mostra, em reais, quanto o benefício deveria pagar. Se houver diferença, aponta o que pedir.",
+   "creditos": 16,
+   "preco_centavos": 62400
+  },
+  "pagamento-nao-recebido": {
+   "nome": "Meu dinheiro não caiu — análise de pagamento não recebido",
+   "descricao": "Encontra os meses sem pagamento, pagos a menor ou repetidos e os descontos que precisam de autorização, com o valor de cada um e o requerimento pronto.",
+   "creditos": 10,
+   "preco_centavos": 39000
+  },
+  "simulacao-beneficio": {
+   "nome": "Quando eu me aposento? — simulação do meu benefício",
+   "descricao": "Projeta mês a mês, com as suas contribuições, a data em que cada regra da Reforma fecha e quanto da média você recebe em cada uma.",
+   "creditos": 20,
+   "preco_centavos": 78000
+  },
+  "recurso-negativa": {
+   "nome": "Vou recorrer — recurso contra a negativa do INSS",
+   "descricao": "Lê a carta de negativa, monta o recurso com os argumentos e as provas do seu caso e entrega o passo a passo do protocolo no Meu INSS.",
+   "creditos": 12,
+   "preco_centavos": 46800
+  },
+  "preparacao-pericia": {
+   "nome": "Vou passar na perícia — preparação para a perícia médica",
+   "descricao": "Diz o que levar, como descrever o seu dia e o que a perícia vai perguntar, a partir dos documentos e do histórico que você já enviou.",
+   "creditos": 6,
+   "preco_centavos": 23400
+  },
+  "acompanhamento-caso": {
+   "nome": "Quero acompanhar — acompanhamento do meu pedido",
+   "descricao": "Avisa no celular a cada mudança do pedido no Meu INSS, marca os prazos de exigência e guarda todos os documentos em um lugar.",
+   "creditos": 0,
+   "preco_centavos": 1990
+  },
+  "planejamento-empresario": {
+   "nome": "Sou empresário — planejamento previdenciário do sócio",
+   "descricao": "Simula o efeito de cada valor de pró-labore no benefício futuro e mostra quanto contribuir por quanto tempo para chegar onde você quer. Lucro distribuído não conta: o app explica por quê.",
+   "creditos": 27,
+   "preco_centavos": 109200
+  },
+  "isencao-ir-doenca-grave": {
+   "nome": "Parar de pagar imposto — isenção de IR por doença grave",
+   "descricao": "Confere se o laudo serve, calcula quanto você pagou a mais nos últimos cinco anos e entrega o pedido pronto para o INSS e para a Receita.",
+   "creditos": 12,
+   "preco_centavos": 46800
+  },
+  "restituicao-teto": {
+   "nome": "Receber o que paguei a mais — restituição de contribuição acima do teto",
+   "descricao": "Soma, mês a mês, o que foi descontado por todas as suas fontes e compara com o teto da época. A diferença é o valor a pedir de volta, já corrigido.",
+   "creditos": 12,
+   "preco_centavos": 46800
+  },
+  "guia-contribuicao-atraso": {
+   "nome": "Pagar o que ficou para trás — guia de contribuição em atraso",
+   "descricao": "Calcula cada mês em atraso com multa e juros, monta a guia no modelo oficial e explica como pagar e quando conta para a aposentadoria.",
+   "creditos": 4,
+   "preco_centavos": 15600
+  }
+ },
+ "escritorio": {
+  "diagnostico-caso": {
+   "nome": "Triagem do caso — diagnóstico e viabilidade",
+   "descricao": "Ficha de triagem em dois minutos: viabilidade, caminho e documentos que faltam. Serve para o advogado decidir se aceita o caso.",
+   "creditos": 0,
+   "preco_centavos": null
+  },
+  "leitura-cnis": {
+   "nome": "CNIS conferido — leitura e conferência do CNIS",
+   "descricao": "Leitura integral do CNIS com o tempo por competência, sem contar mês duas vezes, e o apontamento dos vínculos sem data de saída.",
+   "creditos": 3,
+   "preco_centavos": 12000
+  },
+  "leitura-cnis-ppp": {
+   "nome": "CNIS e PPP conferidos — leitura e conferência dos dois",
+   "descricao": "O CNIS conferido mais a análise do PPP período por período: GFIP, EPI eficaz, CA válido na base oficial e responsável técnico.",
+   "creditos": 6,
+   "preco_centavos": 24000
+  },
+  "correcao-vinculos": {
+   "nome": "Vínculos corrigidos — correção guiada com requerimento",
+   "descricao": "Compara CNIS e carteira, aponta cada divergência com o mês de impacto e gera o requerimento de correção citando o art. 29-A da Lei 8.213/91.",
+   "creditos": 9,
+   "preco_centavos": 36000
+  },
+  "simulacao-aposentadoria": {
+   "nome": "Projeção de aposentadoria — simulação por todas as regras",
+   "descricao": "Projeta todas as regras da EC 103 mês a mês, com a data de cada uma e o percentual da média, a partir do CNIS ou de dados informados.",
+   "creditos": 15,
+   "preco_centavos": 60000
+  },
+  "preparacao-pericia": {
+   "nome": "Perícia preparada — preparação para a perícia médica",
+   "descricao": "Roteiro de perguntas e respostas para a perícia, montado sobre o histórico do cliente e os documentos que já estão no caso.",
+   "creditos": 5,
+   "preco_centavos": 18000
+  },
+  "recurso-indeferimento": {
+   "nome": "Recurso do indeferimento — recurso administrativo montado",
+   "descricao": "Recurso administrativo montado sobre a carta de negativa, com os fatos do caso, as provas e os precedentes ligados a cada ponto.",
+   "creditos": 9,
+   "preco_centavos": 36000
+  },
+  "peca-judicial-recurso": {
+   "nome": "Peça judicial do recurso — peça para a Justiça",
+   "descricao": "Peça para levar o caso à Justiça depois do recurso administrativo, com cada parágrafo ligado a um fato ou a uma tese.",
+   "creditos": 12,
+   "preco_centavos": 48000
+  },
+  "acao-justica": {
+   "nome": "Ação na Justiça — petição inicial previdenciária",
+   "descricao": "Petição inicial em previdenciário, com o pedido, a causa de pedir e os documentos organizados por item de prova.",
+   "creditos": 15,
+   "preco_centavos": 60000
+  },
+  "conferencia-carta": {
+   "nome": "Carta conferida — conferência da carta de concessão",
+   "descricao": "Confere data de início, salário de benefício, coeficiente e carência da carta contra o CNIS e aponta o que está fora.",
+   "creditos": 6,
+   "preco_centavos": 24000
+  },
+  "conferencia-pagamento": {
+   "nome": "Pagamentos conferidos — conferência de pagamento do benefício",
+   "descricao": "Lista os meses pagos a menor, não pagos, repetidos e os descontos não autorizados, com o valor de cada um e a norma de cada caso.",
+   "creditos": 8,
+   "preco_centavos": 30000
+  },
+  "requerimento-pagamento": {
+   "nome": "Requerimento de pagamento — pedido dos meses não pagos",
+   "descricao": "Requerimento pronto para pedir os meses não pagos, com o cálculo de cada competência e a base legal do pedido.",
+   "creditos": 6,
+   "preco_centavos": 24000
+  },
+  "analise-revisao": {
+   "nome": "Revisão do benefício — análise das 13 hipóteses",
+   "descricao": "Passa a carta de concessão, o CNIS e os documentos por treze hipóteses de revisão e ordena pelo tamanho da diferença, sem somar teses.",
+   "creditos": 12,
+   "preco_centavos": 48000
+  },
+  "peticao-revisao": {
+   "nome": "Petição de revisão — peça com cálculo refeito",
+   "descricao": "Petição de revisão a partir da hipótese escolhida, com o cálculo refeito, a norma de regência e o pedido de diferenças.",
+   "creditos": 12,
+   "preco_centavos": 48000
+  },
+  "acompanhamento-caso": {
+   "nome": "Acompanhamento do caso — painel de prazos e andamento",
+   "descricao": "Painel do caso com prazo, exigência, andamento no Meu INSS e histórico de tudo o que foi entregue ao cliente.",
+   "creditos": 0,
+   "preco_centavos": null
+  },
+  "planejamento-empresario": {
+   "nome": "Aposentadoria do sócio — planejamento previdenciário do empresário",
+   "descricao": "Estudo do pró-labore ideal para o sócio: custo mês a mês contra efeito no benefício, com a data de cada regra e o custo total até lá.",
+   "creditos": 21,
+   "preco_centavos": 84000
+  },
+  "isencao-ir-doenca-grave": {
+   "nome": "Isenção de IR — laudo, retenção e pedido",
+   "descricao": "Confere o laudo, organiza o histórico de retenção dos últimos cinco anos e entrega o pedido administrativo e o cálculo do valor a recuperar.",
+   "creditos": 9,
+   "preco_centavos": 36000
+  },
+  "restituicao-teto": {
+   "nome": "Contribuição acima do teto — apuração e pedido de devolução",
+   "descricao": "Apurado mês a mês, com o teto de cada ano, o valor pago por cada fonte e a memória de cálculo pronta para o PER/DCOMP.",
+   "creditos": 6,
+   "preco_centavos": 24000
+  },
+  "guia-contribuicao-atraso": {
+   "nome": "Contribuição em atraso — cálculo e guia",
+   "descricao": "Calcula multa e juros de cada competência, gera a guia no modelo oficial e aponta o que não conta para carência.",
+   "creditos": 3,
+   "preco_centavos": 12000
+  },
+  "mapa-auto-infracao": {
+   "nome": "Auto de infração — leitura e minuta de defesa",
+   "descricao": "Lê o auto, separa o exigível do discutível, aponta o prazo de defesa e entrega a minuta de impugnação em Word.",
+   "creditos": 9,
+   "preco_centavos": 36000
+  }
+ },
+ "contabil": {
+  "conferencia-evento-folha": {
+   "nome": "Evento e folha — conferência entre declarado e folha",
+   "descricao": "Compara o que foi declarado no evento com o que está na folha e aponta a diferença por trabalhador e por competência.",
+   "creditos": 12,
+   "preco_centavos": 48000
+  },
+  "auditoria-exposicao": {
+   "nome": "Risco por função — auditoria de exposição",
+   "descricao": "Cruza os agentes de cada função com o tempo exigido e mostra em que ano cada grupo se aposenta e quanto isso custa à empresa.",
+   "creditos": 15,
+   "preco_centavos": 60000
+  },
+  "mapa-auto-infracao": {
+   "nome": "Auto de infração — leitura e separação do exigível",
+   "descricao": "Lê o auto, separa o que é exigível do que é discutível, aponta o prazo de defesa e o que a empresa precisa juntar.",
+   "creditos": 9,
+   "preco_centavos": 36000
+  },
+  "conferencia-retencao": {
+   "nome": "Retenção conferida — conferência da retenção de 11%",
+   "descricao": "Confere a retenção de 11% e a contribuição descontada do segurado contra o que foi recolhido em cada competência.",
+   "creditos": 9,
+   "preco_centavos": 36000
+  },
+  "simulacao-desoneracao": {
+   "nome": "Desoneração — simulação da folha nos dois regimes",
+   "descricao": "Compara a folha com e sem desoneração, no regime atual e no anterior, e mostra qual compensa com os números do cliente.",
+   "creditos": 12,
+   "preco_centavos": 48000
+  },
+  "diagnostico-passivo": {
+   "nome": "Passivo previdenciário — levantamento por competência",
+   "descricao": "Levanta o passivo por competência, separa o que está prescrito do que ainda pode ser cobrado e mostra o cenário de acordo.",
+   "creditos": 18,
+   "preco_centavos": 72000
+  },
+  "mapa-envelhecimento": {
+   "nome": "Idade do quadro — mapa e projeção de aposentadorias",
+   "descricao": "Distribui o quadro por faixa de idade e tempo de casa e projeta quantas aposentadorias a empresa terá nos próximos cinco anos.",
+   "creditos": 9,
+   "preco_centavos": 36000
+  },
+  "conferencia-compensacao": {
+   "nome": "Compensação conferida — conferência de compensação",
+   "descricao": "Confere se o valor compensado cabe no crédito disponível e aponta a competência em que a compensação passou do limite.",
+   "creditos": 12,
+   "preco_centavos": 48000
+  },
+  "tese-defensiva-auto": {
+   "nome": "Tese de defesa — escolha da tese do auto",
+   "descricao": "Escolhe a tese aplicável ao auto, com a norma e o precedente de cada uma, e monta o esqueleto da defesa.",
+   "creditos": 15,
+   "preco_centavos": 60000
+  },
+  "guia-defesa-administrativa": {
+   "nome": "Defesa do auto — defesa administrativa completa",
+   "descricao": "Defesa administrativa completa, com a tese escolhida, a prova por item e o pedido de cancelamento ou redução.",
+   "creditos": 12,
+   "preco_centavos": 48000
+  },
+  "mapa-tecnico-tempo-especial": {
+   "nome": "Tempo especial por função — mapa técnico",
+   "descricao": "Mapa por função e por período, com o agente, o EPI, o CA e o enquadramento legal de cada faixa de tempo.",
+   "creditos": 15,
+   "preco_centavos": 60000
+  },
+  "revisao-beneficio-trabalhador": {
+   "nome": "Revisão do benefício do trabalhador — análise das 13 hipóteses",
+   "descricao": "Para o cliente pessoa física do escritório contábil: as treze hipóteses de revisão e o valor de cada diferença.",
+   "creditos": 12,
+   "preco_centavos": 48000
+  },
+  "requerimento-beneficio-trabalhador": {
+   "nome": "Requerimento de benefício do trabalhador — pedido pronto",
+   "descricao": "Requerimento pronto para o trabalhador pedir o benefício, com o checklist de documentos por tipo de pedido.",
+   "creditos": 3,
+   "preco_centavos": 12000
+  },
+  "recurso-indeferimento-trabalhador": {
+   "nome": "Recurso de negativa do trabalhador — recurso administrativo",
+   "descricao": "Recurso administrativo para o trabalhador, com os fatos do CNIS e os precedentes aplicáveis.",
+   "creditos": 9,
+   "preco_centavos": 36000
+  },
+  "peca-judicial-recurso": {
+   "nome": "Peça para a Justiça do trabalhador — peça judicial",
+   "descricao": "Peça judicial para o trabalhador, com o pedido, a causa de pedir e a prova organizada.",
+   "creditos": 9,
+   "preco_centavos": 36000
+  },
+  "simulacao-aposentadoria-trabalhador": {
+   "nome": "Simulação de aposentadoria do trabalhador — projeção das regras",
+   "descricao": "Projeção das regras da Reforma para o trabalhador, com a data de cada uma e o percentual da média.",
+   "creditos": 9,
+   "preco_centavos": 36000
+  },
+  "preparacao-pericia-trabalhador": {
+   "nome": "Preparação para a perícia do trabalhador — roteiro",
+   "descricao": "Roteiro de preparação para a perícia do trabalhador, a partir dos documentos do caso.",
+   "creditos": 3,
+   "preco_centavos": 12000
+  },
+  "planejamento-empresario": {
+   "nome": "Aposentadoria dos sócios — planejamento previdenciário da empresa",
+   "descricao": "Estudo do pró-labore de cada sócio com o custo previdenciário total e o efeito no benefício futuro, sócio por sócio.",
+   "creditos": 21,
+   "preco_centavos": 84000
+  },
+  "isencao-ir-doenca-grave": {
+   "nome": "Isenção de IR — laudo, retenção e pedido",
+   "descricao": "Confere o laudo, organiza cinco anos de retenção e entrega o pedido e o cálculo do valor a recuperar.",
+   "creditos": 9,
+   "preco_centavos": 36000
+  },
+  "restituicao-teto": {
+   "nome": "Contribuição acima do teto — apuração e pedido de devolução",
+   "descricao": "Apurado por competência, com o teto de cada ano e a memória de cálculo pronta para o PER/DCOMP.",
+   "creditos": 9,
+   "preco_centavos": 36000
+  },
+  "guia-contribuicao-atraso": {
+   "nome": "Contribuição em atraso — cálculo e guia",
+   "descricao": "Calcula multa e juros de cada competência, gera a guia no modelo oficial e aponta o que não conta para carência.",
+   "creditos": 3,
+   "preco_centavos": 12000
+  }
+ },
+ "empresa": {
+  "auditoria-exposicao": {
+   "nome": "Risco por função — auditoria de exposição",
+   "descricao": "Cruza os agentes de cada função com o tempo exigido e mostra em que ano cada grupo se aposenta e quanto isso custa à empresa.",
+   "creditos": 20,
+   "preco_centavos": 78000
+  },
+  "mapa-auto-infracao": {
+   "nome": "Auto de infração — leitura e separação do exigível",
+   "descricao": "Lê o auto, separa o exigível do discutível, aponta o prazo de defesa e o que juntar.",
+   "creditos": 12,
+   "preco_centavos": 46800
+  },
+  "guia-orientacao-defesa": {
+   "nome": "Defesa do auto — defesa administrativa completa",
+   "descricao": "Defesa administrativa completa, com a tese, a prova por item e o pedido de cancelamento ou redução.",
+   "creditos": 16,
+   "preco_centavos": 62400
+  },
+  "conferencia-evento-folha": {
+   "nome": "Evento e folha — conferência entre declarado e folha",
+   "descricao": "Compara o evento declarado com a folha e aponta a diferença por trabalhador e por competência.",
+   "creditos": 16,
+   "preco_centavos": 62400
+  },
+  "mapa-envelhecimento": {
+   "nome": "Idade do quadro — mapa e projeção de aposentadorias",
+   "descricao": "Distribui o quadro por idade e tempo de casa e projeta quantas aposentadorias virão nos próximos cinco anos.",
+   "creditos": 12,
+   "preco_centavos": 46800
+  },
+  "diagnostico-passivo": {
+   "nome": "Passivo previdenciário — levantamento por competência",
+   "descricao": "Levanta o passivo por competência, separa o prescrito do cobrável e mostra o cenário de acordo.",
+   "creditos": 23,
+   "preco_centavos": 93600
+  },
+  "planejamento-empresario": {
+   "nome": "Aposentadoria dos sócios — planejamento previdenciário da empresa",
+   "descricao": "Estudo do pró-labore de cada sócio com o custo previdenciário total e o efeito no benefício futuro.",
+   "creditos": 27,
+   "preco_centavos": 109200
+  }
+ }
+}

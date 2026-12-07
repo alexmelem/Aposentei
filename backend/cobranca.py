@@ -13,23 +13,24 @@ from typing import Optional
 from pymongo import ASCENDING, ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
-PLANOS = {  # guia, quadro de preços
-    # crédito de cada plano aumentado em 1/3 (dez/2026), arredondado para cima; "casos" = casos completos de 10 créditos
-    "escritorio": {"nome": "Plano Escritório", "creditos": 67, "assentos": 2, "casos": 6, "mensal": 349.0, "anual": 3839.0},
-    "pro": {"nome": "Plano Pro", "creditos": 134, "assentos": 6, "casos": 13, "mensal": 649.0, "anual": 7139.0},
-    "multi": {"nome": "Plano Multi", "creditos": 267, "assentos": 12, "casos": 26, "mensal": 1149.0, "anual": 12639.0},
+PLANOS = {  # planilha v12 (dez/2026): crédito proporcional ao preço (preço ÷ 40, mínimo 3); processo completo = 27 créditos; anual com 20% de desconto
+    "escritorio": {"nome": "Plano Escritório", "creditos": 200, "assentos": 2, "casos": 7, "processos_mes": 14, "mensal": 399.0, "anual": 3830.40},
+    "pro": {"nome": "Plano Pro", "creditos": 600, "assentos": 6, "casos": 22, "processos_mes": 34, "mensal": 949.0, "anual": 9110.40},
+    "multi": {"nome": "Plano Multi", "creditos": 1200, "assentos": 12, "casos": 44, "processos_mes": 82, "mensal": 1549.0, "anual": 14870.40},
 }
+ASSENTO_EXTRA = {"escritorio": 89.0, "pro": 69.0, "multi": 59.0}  # por assento, por mês (v12)
+PLANOS_ILIMITADOS = {"advogado": 2690.0, "contador": 3290.0, "empresa": 4290.0, "escritorio": 4990.0}  # só anual (v12) — venda ainda não ligada ao checkout
 TAXAS = {"marca_propria": ("Marca própria", 149.0), "ia": ("Consulta de inteligência artificial (franquia de 150 por ciclo)", 129.0),
-         "assento": ("Assento adicional", 29.0)}
+         "assento": ("Usuário adicional", 89.0)}
 IA_FRANQUIA = 150
-CREDITO_AVULSO = 12.0
+CREDITO_AVULSO = 7.0
 BOAS_VINDAS = 10
 DESISTENCIA_DIAS = 7
 MULTA_CANCELAMENTO = 30  # por cento do residual do plano ou dos créditos, no cancelamento após 7 dias
-CREDITOS_POR_CASO = 10
+CREDITOS_POR_CASO = 27  # v12: CNIS (3) + vínculos (9) + projeção (15)
 VENCE_MENSAL = timedelta(days=30)  # plano mensal: o crédito vence quando começa o próximo ciclo
 VENCE_ANUAL = timedelta(days=60)   # plano anual: o crédito de cada mês vence em 2 ciclos
-ANUAL_ACRESCIMO = Decimal("0.15")  # AR-01: o benefício anual é crédito, nunca fração de caso
+ANUAL_ACRESCIMO = Decimal("0")  # v12: o anual é 20% de desconto no preço (PLANOS[...]["anual"]), sem crédito a mais
 
 
 def creditos_ciclo(plano: str, periodicidade: str) -> int:
@@ -49,7 +50,7 @@ def exibicao_plano(plano: str, periodicidade: str) -> dict:
             "creditos": cr, "mensal": p["mensal"], "anual": p["anual"], "parcela_anual": round(p["anual"] / 12, 2)}
 
 
-PACOTES = {20: 238.0, 55: 540.0, 115: 1000.0, 240: 1900.0}  # Prompt 6 regravado
+PACOTES = {50: 199.0, 150: 499.0, 400: 1199.0}  # v12: validade de 12 meses
 import catalogo as _cat  # noqa: E402
 CATALOGO = _cat.carregar()
 DESCONTO_ANUAL_CONSUMIDOR = 15  # cliente (pessoa física): o anual é 15% de desconto sobre 12 mensalidades; crédito a mais é só nos planos profissionais
@@ -250,7 +251,7 @@ def montar_itens(plano: Optional[str], periodicidade: str, marca_propria: bool, 
     if ia:
         itens.append({"tipo": "taxa", "codigo": "ia", "descricao": TAXAS["ia"][0], "valor": TAXAS["ia"][1]})
     for i in range(assentos_extra):
-        itens.append({"tipo": "taxa", "codigo": "assento", "descricao": f"{TAXAS['assento'][0]} {i + 1}", "valor": TAXAS["assento"][1]})
+        itens.append({"tipo": "taxa", "codigo": "assento", "descricao": f"{TAXAS['assento'][0]} {i + 1}", "valor": ASSENTO_EXTRA.get(plano or "", TAXAS["assento"][1])})  # v12: preço do plano
     if pacote_creditos:
         valor = PACOTES.get(pacote_creditos, round(CREDITO_AVULSO * pacote_creditos, 2))
         itens.append({"tipo": "pacote", "codigo": f"pacote_{pacote_creditos}" if pacote_creditos in PACOTES else "avulso",

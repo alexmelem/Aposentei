@@ -1,0 +1,32 @@
+{
+  "summary": "Quick retest of the iter164 fixes. Backend: the iter164 regression suite passed 19/19 and the new test_iter165_assentos_logout.py passed 7/7. Covered: AS-01 for the third member, logout freeing the seat right away, members with status inativo/removido/pendente not counted, and the token revoked after logout. Frontend at 390x844, logged in by CPF+PIN. (1) In /escritorio, a blocked member sees office-assento-bloqueado with the AS-01 text and office-assento-tentar, and does NOT see 'Criar espaço'. After a seat is freed, 'Tentar de novo' loads the office normally. (2) /planos shows Escritório 7, Pro 22 and Multi 44 complete cases (27 credits per case). The annual plan shows '20% a menos, com o mesmo crédito por mês' and 2 decimal places (R$ 319,20, R$ 759,20, R$ 1.239,20, total R$ 3.830,40). The monthly plan shows R$ 399, 949 and 1.549. (3) Logging out from Perfil > logout-button removed the presence document in the DB. (4) PainelEspaco appears only on the Carteira tab. The owner has no Encerrar on their own row, Encerrar on another person works, and /escritorio has no duplicate testIDs. New minor bug: after 'Tentar de novo', PainelEspaco is not reloaded.",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "POST /api/auth/logout", "issue": "delete_many({user_id}) frees the seat for every device of the same user. If the user is logged in on 2 devices, logging out on one frees the seat while the other is still in use. Its next request takes the seat back, or gets AS-01 if someone else took it. Acceptable, but worth noting."}
+  ]},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PainelEspaco in escritorio.tsx", "issue": "After the member taps office-assento-tentar and gets in, PainelEspaco is not reloaded. It still shows the old 'Assentos: 2 de 2 em uso' with the other people and without '(você)'. painel-prazos stays hidden (prazos-autos had failed with AS-01 and fell back to prazos: []) and painel-processos is missing, until the screen is focused again. load() in escritorio.tsx does not refresh the panel. Pass a refresh key, e.g. <PainelEspaco key={rk}/>, or call the panel's load from the parent.", "testID": "painel-prazos / painel-assentos", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/escritorio (mobile 390)", "issues": ["The tabs (Carteira, Casos, Serviços, Equipe, Conta) stack one per row and take about 300px before the content. Use a wrapping row of chips or a horizontal scroll."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter165_assentos_logout.py", "/app/backend/tests/test_iter164_v12_catalogo_planos_assentos_prazos.py", "/app/test_reports/pytest/iter165.xml", "/app/test_reports/pytest/iter165_assentos.xml"],
+  "action_items": [
+    "LOW: escritorio.tsx: reload PainelEspaco when load() runs, at least after office-assento-tentar, for example by remounting it with a key that changes on each load.",
+    "LOW (still open from iter164): a blocked member still sees EspacoSeletor 'Abrir outro espaço' and can create a new office. Decide whether to allow this.",
+    "LOW: the office tabs on mobile stack vertically (one tab per row)."
+  ],
+  "critical_code_review_comments": [
+    "Seats in the office_ctx barrier are not atomic: count first, then upsert (still open from iter164).",
+    "The owner (proprietário) is also blocked by AS-01. The panel still lets them free someone else's seat (Encerrar), so they are not locked out."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter165_assentos_logout.py (new)"],
+  "success_rate": {"backend": "100% (26/26)", "frontend": "95% (all requested fixes confirmed; 1 new LOW bug: panel not refreshed after retry)"},
+  "seed_data_creation": "TEST_ accounts and offices from ui_setup_iter164.py and the tests, plus fake members TEST_fake165_*. All deleted by id/office_id at the end, and assento_presenca for the test office was cleared (0 left). Note: deleted 10 rate-limit counter docs in db.contas_cpf_ip for the test IP 35.193.209.116 from the last hour (the limit of 10 accounts per hour had run out from earlier runs).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Environment: export $(grep -E '^(MONGO_URL|DB_NAME)=' backend/.env | tr -d '\"' | xargs) && export $(grep -E '^EXPO' frontend/.env | tr -d '\"' | xargs). Sourcing backend/.env breaks on line 9. Account creation is limited to 10 per hour per IP (db.contas_cpf_ip). To reproduce AS-01 without creating accounts, insert office_members with status ativo for a fake user_id plus an assento_presenca with ultimo_uso=now. UI login: /pin with the CPF from db.users and PIN 7391."
+}

@@ -14,6 +14,8 @@ import { ConflictPanel } from "@/src/components/office/ConflictPanel";
 import { BrandCard } from "@/src/components/office/BrandCard";
 import { PrimeiroAto } from "@/src/components/office/PrimeiroAto";
 import { EspacoSeletor } from "@/src/components/office/EspacoSeletor";
+import { PainelEspaco } from "@/src/components/office/PainelEspaco";
+import { msgErro } from "@/src/utils/erro";
 
 const ROLES = ["advogado", "apoio", "compliance", "contabil"] as const;
 const ERR: Record<string, string> = {
@@ -56,7 +58,9 @@ export default function Escritorio() {
   const match = (t?: string) => !q.trim() || String(t || "").toLowerCase().includes(q.trim().toLowerCase());
   const oh = (id: string | null) => (id ? { headers: { "X-Office-Id": id } } : {});
 
+  const [assento, setAssento] = useState<string | null>(null);
   const load = useCallback(async () => {
+    setAssento(null);
     try {
       const seq = ++seqRef.current;  // descarta respostas de uma troca anterior (evita lista do espaço antigo)
       const m = await api<any[]>("/offices/mine"); setMine(m);
@@ -68,7 +72,12 @@ export default function Escritorio() {
         setCases(await api<any[]>("/office/cases", oh(id))); api<any>("/protocolos").then(setProto).catch(() => {});
       } else { setD(null); setClients([]); setCases([]); }
       if (id) api<any>("/espaco/servicos").then((r) => { if (seq === seqRef.current) setServicos(r.servicos); }).catch(() => setServicos([]));
-    } catch (e: any) { if (String(e?.message) === "vinculo_encerrado") { setEncerrado(true); setCur(null); } else setMine([]); }
+    } catch (e: any) {
+      const m = String(e?.message || "");
+      if (m === "vinculo_encerrado") { setEncerrado(true); setCur(null); }
+      else if (m.includes("AS-01")) setAssento(msgErro(e, "Todos os usuários do plano do seu escritório estão conectados."));  // barrado pelo limite: não é "sem escritório"
+      else setMine([]);
+    }
   }, [cur]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
@@ -82,7 +91,7 @@ export default function Escritorio() {
   const owner = d?.role === "proprietario";
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Meu escritório" noBack={Platform.OS === "web"} />
+      <ScreenHeader title={(perfilParam || eu?.perfil_inicial) === "contabil" ? "Minha contabilidade" : (perfilParam || eu?.perfil_inicial) === "empresa" ? "Minha empresa" : "Meu escritório"} noBack={Platform.OS === "web"} />
       {d ? (
         <View style={styles.bar}>
           <View style={[styles.barIn, wide && { flexDirection: "row", alignItems: "center" }]}>
@@ -105,6 +114,13 @@ export default function Escritorio() {
       ) : null}
       <ScrollView contentContainerStyle={{ padding: wide ? spacing.xl : spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl, width: "100%", maxWidth: 1200, alignSelf: "center" }}>
         {msg ? <Text testID="office-msg" style={[styles.t, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]}>{msg.t}</Text> : null}
+        {assento ? (
+          <View style={styles.card} testID="office-assento-bloqueado">
+            <Text style={[styles.t, { color: colors.error, fontWeight: "700" }]}>{assento}</Text>
+            <PrimaryButton testID="office-assento-tentar" title="Tentar de novo" onPress={() => { setRk((x: number) => x + 1); load(); }} />
+          </View>
+        ) : null}
+        {!encerrado && tab === "Carteira" ? <PainelEspaco key={rk} /> : null}
         {encerrado ? (
           <View style={styles.card} testID="office-vinculo-encerrado">
             <Text style={styles.t}>Seu acesso a este espaço foi encerrado pelo administrador.</Text>
@@ -150,7 +166,7 @@ export default function Escritorio() {
             </>) : null}
           </View> : null}
           {tab === "Conta" && cur ? <Pressable testID="office-open-plans" style={styles.planLink} onPress={() => router.push({ pathname: "/planos", params: { office: cur } } as any)} accessibilityRole="button">
-            <View style={{ flex: 1 }}><Text style={styles.h}>Planos</Text><Text style={styles.small}>Escritório, Pro e Multi, em casos completos por ciclo</Text></View>
+            <View style={{ flex: 1 }}><Text style={styles.h}>Planos</Text><Text style={styles.small}>Escritório, Pro e Multi, com crédito mensal</Text></View>
             <MaterialCommunityIcons name="chevron-right" size={26} color={colors.muted} />
           </Pressable> : null}
           {tab === "Conta" && cur && ["proprietario", "contabil", "compliance"].includes(d.role) ? <BillingCard officeId={cur} owner={owner} /> : null}

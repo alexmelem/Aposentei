@@ -53,7 +53,31 @@ def carregar(path: Path = CSV) -> dict:
     contabil += [{"perfil": "contabil", "ordem": o, "slug": sl, "nome": nm, "nivel": "habilitado", "creditos": cr, "regra_condicional": None,
                   "saida_permitida": "documento completo", "provisorio": False} for o, sl, nm, cr in CONTABIL_NOVOS]
     itens["contabil"] = contabil
+    _v12(itens)
     return itens
+
+
+V12 = Path(__file__).parent / "data" / "catalogo_v12.json"
+
+
+def _v12(itens: dict):
+    """Planilha v12 (dez/2026): nome comercial (gancho — serviço), descrição única (prateleira, tela e PDF), créditos de consumo
+    (preço ÷ 40, mínimo 3) e preço de venda do consumidor. Slug e motor não mudam; o preço em reais nunca sai do crédito."""
+    import json
+    if not V12.exists():
+        return
+    d = json.loads(V12.read_text(encoding="utf-8"))
+    for perfil, lista in itens.items():
+        for it in lista:
+            v = d.get(perfil, {}).get(it["slug"])
+            if not v:
+                continue
+            it["nome"], it["descricao"] = v["nome"], v["descricao"]
+            if perfil == "consumidor":
+                if it["modelo"] == "avulso" and v.get("preco_centavos"):
+                    it["preco_centavos"] = v["preco_centavos"]
+            else:
+                it["creditos"] = v["creditos"]
 
 
 def validar(itens: dict) -> list:
@@ -63,9 +87,8 @@ def validar(itens: dict) -> list:
             erros.append(f"contagem_{perfil}")
     for perfil in CONTAGEM:
         for it in itens.get(perfil, []):
-            nm = _ascii(it["nome"])
-            if any(b in nm for b in NOMES_BENEFICIO):
-                erros.append(f"nome_de_beneficio:{it['slug']}")
+            if " — " not in it["nome"] and it.get("descricao"):  # v12: gancho e serviço separados por travessão
+                erros.append(f"nome_sem_travessao:{it['slug']}")
     if len(itens.get("contabil", [])) != 21 or [sum(1 for x in itens["contabil"] if x["nivel"] == n) for n in CONTABIL_NIVEIS] != list(CONTABIL_NIVEIS.values()):
         erros.append("contagem_contabil")
     return erros

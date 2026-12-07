@@ -1,0 +1,51 @@
+{
+  "summary": "Iter166 tested the new landing text, the 'assento' to 'usuário' rename and removal of 'casos completos'. Backend: 33 of 34 pytest pass (iter164 + iter165 = 26/26, new iter166 = 7/8). Landing /api/conheca has every required section and number (R$ 399/949/1.549, 200/600/1.200 créditos, 2/6/12 usuários, usuário adicional 89/69/59, annual 3.830,40/9.110,40/14.870,40, pacotes, marca própria R$ 149). It contains no 'casos completos', 'processos completos' or 'assento', in visible text or in the JSON-LD/meta tags. AS-01 and AS-02 texts use 'usuário'. Frontend at 390px: /planos (mensal, anual and pagamento screens), /escritorio (PainelEspaco, AS-01 block card, Conta > Planos card) and /profile contain no forbidden words. 'Tentar de novo' clears the block and remounts PainelEspaco. One real billing bug: the 'Usuário adicional' item is always charged R$ 89, even on Pro (R$ 69) and Multi (R$ 59). A few UX issues are listed below.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/office/billing/orders", "issue": "montar_itens charges every 'Usuário adicional N' item at TAXAS['assento'][1] = R$ 89 on every plan. The landing page, GET /office/seats (preco_assento_extra) and the PainelEspaco all quote R$ 69 for Pro and R$ 59 for Multi. Reproduced: plano=pro, assentos_extra=1 returns an item with valor 89.0. Reference: /app/backend/cobranca.py:253-254. Fix: use ASSENTO_EXTRA.get(plano, 89) (and the subscription's current plan when plano is None).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/office/billing (catalogo.faixas_planos) and cobranca.exibicao_plano", "issue": "The API still returns 'casos_completos' and 'credito_adicional_texto' ('...por cento de um caso'), and the docstrings still say 'casos completos'. The UI does not show them today, but a future client could. Reference: catalogo.py:183-187, cobranca.py:42-49."},
+      {"endpoint": "GET /api/conheca JSON-LD", "issue": "The offers.description says 'cada serviço pago uma vez, sem mensalidade', while the same page now sells monthly and annual professional plans. Reference: landing_template.html:20."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PainelEspaco", "issue": "Race condition: /office/seats is fetched at the same time as /office/prazos-autos and /office/processos, which are the calls that register the user's presence. Right after 'Tentar de novo' the panel shows 'Usuários conectados: 0 de 2' and leaves out the '(você)' line, even though the owner is now connected. Reference: /app/frontend/src/components/office/PainelEspaco.tsx:17-21. Fix: fetch seats after the other two calls settle.", "testID": "painel-assentos", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Contratar usuário adicional", "issue": "The AS-01 text says 'contrate um usuário adicional' and the PainelEspaco says 'Usuário adicional: R$ ... por mês, em Conta > Plano', but no screen offers it. BillingCard.tsx:36 and planos.tsx:53 never send assentos_extra, and the Conta tab only shows the 'Planos' card, not an item called 'Plano'. A blocked office cannot buy an extra user from the app.", "affected_testIDs": ["painel-assentos", "office-assento-bloqueado", "office-open-plans"]}
+    ],
+    "design_issues": [
+      {"screen": "/escritorio (390px)", "issues": ["On narrow screens the 5 tabs (Carteira, Casos, Serviços, Equipe, Conta) stack vertically, one per row, using about 300px above the content. The narrow-screen branch uses a View with flexWrap but no flexDirection:'row'. Reference: escritorio.tsx:110 and styles.tabs at line 267."]},
+      {"screen": "/planos", "issues": ["The Multi card shows '1200' while the landing page shows '1.200'. Format the credits with pt-BR thousand separators. Reference: planos.tsx:121."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter166_textos_usuario_planos.py", "/app/backend/tests/test_iter164_v12_catalogo_planos_assentos_prazos.py", "/app/backend/tests/test_iter165_assentos_logout.py", "/app/backend/tests/ui_setup_iter166.py", "/app/test_reports/pytest/pytest_iter166.xml", "/app/test_reports/pytest/pytest_iter164_165.xml"],
+  "action_items": [
+    "HIGH: cobranca.montar_itens must price 'Usuário adicional' per plan using ASSENTO_EXTRA (Pro R$ 69, Multi R$ 59), not a flat R$ 89.",
+    "Add a UI to contract an additional user (assentos_extra in BillingCard or /planos), or reword 'em Conta > Plano' and 'contrate um usuário adicional' so they do not point to an option that does not exist.",
+    "PainelEspaco: load /office/seats after /office/prazos-autos and /office/processos settle, so the logged-in user's presence is counted (no more '0 de 2' after 'Tentar de novo').",
+    "escritorio.tsx: add flexDirection:'row' to the narrow-screen tabs container.",
+    "planos.tsx: format credits as 1.200.",
+    "Optional: drop casos_completos and credito_adicional_texto from the faixas_planos/exibicao_plano API output, and update the JSON-LD offer description."
+  ],
+  "critical_code_review_comments": [
+    "cobranca.py:253-254 ignores the per-plan ASSENTO_EXTRA table, so the price shown and the price charged differ.",
+    "PainelEspaco.tsx fires 3 parallel requests. Two of them have side effects (they register presence) and the third reads that state, so the panel is order-dependent.",
+    "test_iter165 (before this fix): if account creation hit the 429 limit after the owner and office were created, the fixture skipped before yield and left an orphan TEST office/users. This happened once in this run. Cleaned by id: of_a8b57774ee44, user_7cf3bda6286a, user_d32a21e6051c."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter165_assentos_logout.py (AS-01 assertion now expects '2 usuários do plano conectados' and no 'assento'; on 429 it falls back to creating the TEST user in the DB with a JWT instead of skipping)",
+    "/app/backend/tests/test_iter164_v12_catalogo_planos_assentos_prazos.py (same 429 fallback)",
+    "/app/backend/tests/test_iter166_textos_usuario_planos.py (new)",
+    "/app/backend/tests/ui_setup_iter166.py (new UI setup and cleanup helper)"
+  ],
+  "success_rate": {"backend": "97% (33/34)", "frontend": "90% (all requested flows pass; 1 count race and 2 design issues)"},
+  "seed_data_creation": "None kept. The TEST_ users and offices were created and deleted by id. db.assento_presenca for of_a9afc3c07a08 (test owner's office) was cleared at the end. One billing_order was created by iter166 for a TEST office and deleted.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Account creation is limited to 10 per IP per hour (db.contas_cpf_ip) and egress IPs vary. Tests iter164, 165 and 166 now fall back to DB-created TEST users with a JWT signed with JWT_SECRET. Run them with: export MONGO_URL, DB_NAME and JWT_SECRET from backend/.env, then pytest -n 0. For UI, the test owner logs in via POST /api/auth/login (email/password). Set localStorage 'inss_facil_token' to the JSON-stringified token. ui_setup_iter166.py ocupar|liberar|um|limpar simulates AS-01 for office of_a9afc3c07a08.",
+  "rca_of_issue": "Additional-user price: montar_itens uses TAXAS['assento'] = ('Usuário adicional', 89.0) for every plan, while _assentos_info and the landing page use ASSENTO_EXTRA per plan. '0 de 2' after retry: PainelEspaco remounts and calls /office/seats concurrently with routes whose office_ctx upserts assento_presenca, so seats can be read before the upsert."
+}

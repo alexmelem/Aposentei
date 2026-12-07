@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
@@ -25,6 +26,7 @@ export const DESTINO: Record<string, { pathname: string; params?: any }> = {
   "preparacao-pericia": { pathname: "/(tabs)/documentos" },
   "acompanhamento-caso": { pathname: "/(tabs)/meu-caso" },
 };
+const PROF_T: Record<string, string> = { escritorio: "Serviços para advogados e escritórios", contabil: "Serviços para contadores", empresa: "Serviços para empresas" };
 const brl = (c?: number | null) => (c == null ? "" : c === 0 ? "Gratuito" : `R$ ${(c / 100).toFixed(2).replace(".", ",").replace(",00", "")}`);
 const slug = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
@@ -33,9 +35,34 @@ export function Vitrine() {
   const router = useRouter();
   const [itens, setItens] = useState<any[]>([]);
   const [aberto, setAberto] = useState<string | null>(null);
+  const [prof, setProf] = useState<string | null>(null);  // visitante que escolheu perfil profissional
   const { user } = useAuth();
-  useEffect(() => { api<any>(catalogoConsumidor(user)).then((r) => setItens(r.itens || [])).catch(() => {}); }, [user]);
+  useEffect(() => {
+    // visitante: usa o perfil escolhido antes da tela inicial
+    (user ? Promise.resolve(user) : AsyncStorage.getItem("perfil_visitante").then((p) => ({ perfil_inicial: p })))
+      .then((u: any) => {
+        const p = !user && ["escritorio", "contabil", "empresa"].includes(u?.perfil_inicial) ? u.perfil_inicial : null;
+        setProf(p);
+        return api<any>(p ? `/catalogo?perfil=${p}` : catalogoConsumidor(u));
+      }).then((r) => setItens(r.itens || [])).catch(() => {});
+  }, [user]);
   if (!itens.length) return null;
+  if (prof) return (
+    <View testID="home-vitrine-prof" style={{ gap: spacing.sm }}>
+      <Text style={s.h}>{PROF_T[prof]}</Text>
+      <Text style={s.sub}>Crie sua conta ou entre para usar estes serviços no seu espaço.</Text>
+      {itens.map((i) => (
+        <View key={i.slug} testID={`vitrine-prof-${i.slug}`} style={s.item}>
+          <Text style={s.nome}>{i.nome}</Text>
+          {i.descricao ? <Text style={s.anual} numberOfLines={2}>{i.descricao}</Text> : null}
+        </View>
+      ))}
+      <Pressable testID="vitrine-prof-entrar" accessibilityRole="button" onPress={() => router.push("/(auth)/pin" as any)}
+        style={({ pressed }) => [s.cta, pressed && { opacity: 0.8 }]}>
+        <Text style={s.ctaT}>Criar conta ou entrar</Text>
+      </Pressable>
+    </View>
+  );
   const atos: string[] = [];
   itens.forEach((i) => { if (!atos.includes(i.ato)) atos.push(i.ato); });
   return (
@@ -60,6 +87,7 @@ export function Vitrine() {
                     style={({ pressed }) => [s.item, pressed && { borderColor: colors.brandPrimary }]}
                     onPress={() => router.push({ pathname: "/servico/[slug]", params: { slug: i.slug } } as any)}>
                     <Text style={s.nome}>{i.nome}</Text>
+                    {i.descricao ? <Text style={s.anual} numberOfLines={3}>{i.descricao}</Text> : null}
                     <View style={s.precoBox}>
                       <Text style={s.preco}>{i.modelo === "assinatura" ? `${brl(i.preco_mensal_centavos)}/mês` : brl(i.preco_centavos)}</Text>
                       {i.modelo === "assinatura" ? <Text style={s.anual}>ou {brl(i.preco_anual_centavos)} por ano</Text> : null}
@@ -87,4 +115,6 @@ const s = StyleSheet.create({
   precoBox: { alignItems: "flex-end" },
   preco: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandTertiary },
   anual: { fontSize: 14, color: colors.muted },
+  cta: { minHeight: 52, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", marginTop: spacing.sm },
+  ctaT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary },
 });

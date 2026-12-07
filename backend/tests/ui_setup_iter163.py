@@ -20,7 +20,7 @@ if len(sys.argv) > 1 and sys.argv[1] == "limpar":
         DB.lembretes_planejamento.delete_many({"office_id": oid})
         DB.motor_resultados.delete_many({"office_id": oid})
         DB.prazos_auto.delete_many({"office_id": oid})
-        for c in ("offices", "office_members", "subscriptions", "credit_grants", "consumos", "acesso_espaco_log", "office_invites"):
+        for c in ("assento_presenca", "offices", "office_members", "subscriptions", "credit_grants", "consumos", "acesso_espaco_log", "office_invites"):
             DB[c].delete_many({"office_id": oid})
     for uid in o["users"]:
         for c in ("servico_pedidos", "user_sessions", "notifications", "motor_resultados", "lembretes_planejamento"):

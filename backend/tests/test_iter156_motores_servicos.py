@@ -79,14 +79,14 @@ def setup():
         C["offices"].append(oid)
         E[k] = (h, oid)
         from datetime import datetime as _dt
-        DB.credit_grants.insert_one({"grant_id": f"gr_test_{oid}", "office_id": oid, "tipo": "avulso", "prioridade": 2, "concedido": 100, "bonus": 0, "quantidade": 100,
+        DB.credit_grants.insert_one({"grant_id": f"gr_test_{oid}", "office_id": oid, "tipo": "avulso", "prioridade": 2, "concedido": 400, "bonus": 0, "quantidade": 400,
                                      "valor_pago": 0.0, "origem": "TEST_it156", "ativo": True, "expira_em": None, "paid_at": _dt.utcnow(), "at": _dt.utcnow()})
     yield
     DB.motor_resultados.delete_many({"rid": {"$in": C["rids"]}})
     DB.servico_pedidos.delete_many({"pedido_id": {"$in": C["pedidos"]}})
     for oid in C["offices"]:
         DB.motor_resultados.delete_many({"office_id": oid})
-        for c in ("offices", "office_members", "subscriptions", "credit_grants", "consumos", "acesso_espaco_log", "office_invites"):
+        for c in ("assento_presenca", "offices", "office_members", "subscriptions", "credit_grants", "consumos", "acesso_espaco_log", "office_invites"):
             DB[c].delete_many({"office_id": oid})
     for uid in C["users"]:
         for c in ("servico_pedidos", "user_sessions", "notifications", "motor_resultados"):
@@ -188,7 +188,7 @@ def test_validacao_mo01(slug, dados):
 def test_catalogo_consumidor():
     it = {i["slug"]: i for i in requests.get(f"{BASE}/catalogo", params={"perfil": "consumidor"}, timeout=30).json()["itens"]}
     pr = [it[s].get("preco_centavos") for s in ("isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso")]
-    assert pr == [19700, 19700, 9700], pr
+    assert pr == [46800, 46800, 15600], pr  # v12
 
 
 def test_catalogo_contabil_e_escritorio():

@@ -8,7 +8,7 @@ import { api } from "@/src/utils/api";
 
 // parcelas que fecham o total: 11 iguais e a última com o ajuste de centavos
 const parcelas = (total: number) => { const c = Math.round(total * 100), p = Math.floor(c / 12), u = c - p * 11; return u === p ? `12x de ${brl(p / 100)}` : `11x de ${brl(p / 100)} e 1x de ${brl(u / 100)}`; };
-const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 })}`;
 const DESTAQUE = "pro";
 
 /** Escolha de plano no estilo da referência: três colunas no computador; cartões empilhados com seleção e botão fixo no celular. */
@@ -28,13 +28,6 @@ export default function Planos() {
   const [semEscritorio, setSemEscritorio] = useState(false);
   const [pagar, setPagar] = useState<string | null>(null);
   const [anual, setAnual] = useState(true);
-  // AR-01 a AR-05: o benefício anual é 15% a mais de crédito, arredondado para cima; casos completos primeiro e o excedente como crédito adicional
-  const ar = (p: any) => {
-    const por = 10;  // créditos por caso completo
-    const cr = anual ? Math.ceil((p.creditos * 115) / 100) : p.creditos;
-    const extra = cr % por;
-    return { n: Math.floor(cr / por), extra: extra ? `mais crédito equivalente a ${Math.floor((extra * 100) / por)} por cento de um caso` : null };
-  };
 
   const [saldo, setSaldo] = useState<any>(null);
   const dt = (x: string) => new Date(x).toLocaleDateString("pt-BR");
@@ -76,13 +69,13 @@ export default function Planos() {
             </Pressable>
             <Text style={[styles.h1, wide && { fontSize: 44 }]} accessibilityRole="header">Escolha seu plano</Text>
           </View>
-          <Text style={[styles.lead, wide && { textAlign: "center" }]}>Capacidade em casos completos. A cobrança pode ser mensal ou anual.</Text>
+          <Text style={[styles.lead, wide && { textAlign: "center" }]}>Crédito mensal para usar em qualquer serviço do seu perfil. A cobrança pode ser mensal ou anual.</Text>
         </View>
 
         {pagar && planos ? (
           <View style={{ gap: spacing.md }} testID="plans-pagamento">
             <Text style={styles.nome}>Como você quer pagar o plano {planos[pagar].nome.replace("Plano ", "")}?</Text>
-            <Text style={styles.lead} testID="plans-pagamento-valor">{anual ? `Total anual ${brl(planos[pagar].anual)}, em ${parcelas(planos[pagar].anual)} (com ${ar(planos[pagar]).n} casos completos por mês${ar(planos[pagar]).extra ? `, ${ar(planos[pagar]).extra}` : ""}).` : `${brl(planos[pagar].mensal)} por mês, com ${planos[pagar].casos} casos completos.`} O plano começa quando o pagamento for confirmado.</Text>
+            <Text style={styles.lead} testID="plans-pagamento-valor">{anual ? `Total anual ${brl(planos[pagar].anual)}, em ${parcelas(planos[pagar].anual)}, com ${planos[pagar].creditos} créditos por mês.` : `${brl(planos[pagar].mensal)} por mês, com ${planos[pagar].creditos} créditos.`} O plano começa quando o pagamento for confirmado.</Text>
             {[["PIX", "Pix", "Confirmação em minutos"], ["BOLETO", "Boleto", "Compensa em até 3 dias úteis"], ["CREDIT_CARD", "Cartão de crédito", "Confirmação imediata"]].map(([f, t, d]) => (
               <Pressable key={f} testID={`plans-forma-${f}`} disabled={busy} onPress={() => pedir(f)} accessibilityRole="button" style={({ pressed }) => [styles.card, { flexDirection: "row", alignItems: "center", minHeight: 72 }, pressed && styles.cardOn]}>
                 <View style={{ flex: 1 }}><Text style={styles.nome}>{t}</Text><Text style={styles.muted}>{d}</Text></View>
@@ -105,7 +98,7 @@ export default function Planos() {
               </Pressable>
             ))}
           </View>
-          {anual ? <Text style={[styles.muted, wide && { textAlign: "center" }]}>No plano anual você recebe 15% a mais de crédito por mês.</Text> : null}
+          {anual ? <Text style={[styles.muted, wide && { textAlign: "center" }]}>No plano anual você paga 20% a menos, com o mesmo crédito por mês.</Text> : null}
           <Text style={[styles.muted, wide && { textAlign: "center" }]} testID="planos-vencimento">{anual ? "No anual, o crédito de cada mês vence em 2 ciclos (2 meses)." : "No mensal, o crédito do mês vence quando começa o próximo ciclo."} O crédito que vence antes é usado primeiro.</Text>
           {saldo ? (
             <View style={{ gap: 4, alignSelf: "stretch", padding: 16, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary }} testID="planos-saldo">
@@ -117,7 +110,6 @@ export default function Planos() {
           <View style={[styles.grid, wide && { flexDirection: "row", alignItems: "stretch" }]}>
             {entries.map(([k, p]) => {
               const on = sel === k;
-              const { n, extra } = ar(p);
               return (
                 <Pressable key={k} testID={`plan-${k}`} accessibilityRole="radio" accessibilityState={{ selected: on, checked: on }} onPress={() => setSel(k)} style={[styles.card, wide && styles.cardWide, on && styles.cardOn]}>
                   <View style={[styles.radio, on && styles.radioOn]} />
@@ -126,9 +118,8 @@ export default function Planos() {
                   <View style={wide ? { alignItems: "center", gap: 2, flexGrow: 1 } : { gap: spacing.xs }}>
                     <View style={wide ? { alignItems: "center" } : { flexShrink: 1 }}>
                       <Text style={styles.nome}>{p.nome.replace("Plano ", "")}</Text>
-                      <Text style={wide ? styles.casos : styles.casosM}>{n}</Text>
-                      <Text style={styles.muted}>casos completos</Text>
-                      {extra ? <Text style={styles.muted} testID={`plan-extra-${k}`}>{extra}</Text> : null}
+                      <Text style={wide ? styles.casos : styles.casosM}>{Number(p.creditos).toLocaleString("pt-BR")}</Text>
+                      <Text style={styles.muted}>créditos por mês · {p.assentos} usuários</Text>
                     </View>
                     {wide ? <View style={[styles.sep, { alignSelf: "stretch" }]} /> : null}
                     {anual ? (<View style={!wide && { alignItems: "flex-end" }} testID={`plan-anual-${k}`}>

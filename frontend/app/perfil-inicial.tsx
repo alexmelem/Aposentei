@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -20,12 +20,19 @@ const OPCOES = [
 export default function PerfilInicial() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { refresh } = useAuth() as any;
+  const { refresh, user } = useAuth() as any;
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const escolher = async (k: string) => {
     setBusy(k); setErr(null);
+    if (!user) {  // visitante: guarda o perfil; profissional precisa de conta para abrir o espaço
+      await AsyncStorage.setItem("perfil_visitante", k).catch(() => {});
+      setBusy(null);
+      router.replace((k === "consumidor" ? "/(tabs)" : "/(auth)/pin") as any);
+      return;
+    }
     try {
+      await AsyncStorage.removeItem("perfil_visitante");
       await api("/me/perfil-inicial", { method: "POST", body: JSON.stringify({ perfil: k }) });
       if (refresh) await refresh();
       const depois = k === "consumidor" ? await AsyncStorage.getItem("apos_login") : null;  // consumidor volta ao serviço que pediu o cadastro
@@ -33,6 +40,12 @@ export default function PerfilInicial() {
       router.replace((depois || (k === "consumidor" ? "/(tabs)" : { pathname: "/escritorio", params: { perfil: k } })) as any);
     } catch { setErr("Não foi possível salvar agora. Tente de novo."); } finally { setBusy(null); }
   };
+  // perfil escolhido antes do login vale para a conta nova, sem perguntar de novo
+  useEffect(() => {
+    if (!user || user.perfil_inicial) return;
+    AsyncStorage.getItem("perfil_visitante").then((k) => { if (k) escolher(k); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
   return (
     <ScrollView style={s.root} contentContainerStyle={[s.scroll, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.xl }]}>
       <Logo size={44} horizontal />

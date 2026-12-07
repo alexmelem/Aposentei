@@ -79,7 +79,7 @@ export default function Profile() {
             <View style={styles.pill}><Text style={styles.pillT}>{office.plano ? office.plano.nome.replace("Plano ", "") : "Sem plano"}</Text></View>
             {office.renova ? <Text style={styles.muted}>Renovação em {new Date(office.renova).toLocaleDateString("pt-BR", { day: "numeric", month: "long" })}</Text> : null}
           </View>
-          <Text style={styles.muted}>{office.plano ? `Capacidade de ${office.plano.casos} casos completos por ciclo.` : "Escolha um plano para o seu escritório."}</Text>
+          <Text style={styles.muted}>{office.plano ? `${office.plano.creditos ?? ""} créditos por ciclo.` : "Escolha um plano para o seu escritório."}</Text>
           <Pressable testID="profile-change-plan" onPress={goPlans} accessibilityRole="button" style={styles.link}>
             <Text style={styles.linkT}>{office.plano ? "Mudar de plano" : "Escolher plano"}</Text>
           </Pressable>

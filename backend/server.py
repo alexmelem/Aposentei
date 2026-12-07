@@ -891,6 +891,7 @@ async def logout(req: Request, user=Depends(get_user)):
     auth = req.headers.get("Authorization") or ""
     token = auth.replace("Bearer ", "").strip()
     await db.user_sessions.delete_one({"session_token": token})
+    await db.assento_presenca.delete_many({"user_id": user["user_id"]})  # sair libera o assento na hora
     await db.revoked_tokens.insert_one({"token": token, "expires_at": now_utc() + timedelta(days=31)})
     return {"ok": True}
 
@@ -12278,6 +12279,8 @@ async def office_ctx(req: Request, user=Depends(get_user)) -> dict:
         if (req.headers.get("x-superficie") or "").lower() == "app" and off["kind"] in OFFICE_KINDS and not plataforma_admin:  # passo 6
             raise HTTPException(status_code=403, detail=RECUSA_ESPACO)
         ctx = {"office_id": off["office_id"], "role": m["role"], "user_id": user["user_id"], "office": off, "isento": plataforma_admin}
+        if not plataforma_admin and not req.url.path.startswith("/api/office/seats"):
+            await _barreira_assento(off["office_id"], user["user_id"])  # planilha v12: uso simultâneo limitado aos assentos contratados
         resultado = "ok"
         return ctx
     finally:  # passo 10
@@ -15583,10 +15586,11 @@ async def _espaco_custo(ctx: dict, slug: str) -> int:
 async def espaco_servico_pagina(slug: str, ctx=Depends(office_ctx)):
     """Escritório, contábil e empresa: custo em crédito, saldo, trava do serviço e o documento exigido."""
     trava = _esp.servico_permitido(ctx["office"]["kind"], slug, ctx["office"].get("cnpj"), await _registro_estado(ctx["user_id"], "OAB"))
-    nome = next((x["nome"] for x in _esp.SERVICOS if x["slug"] == slug and x["perfil_catalogo"] == ctx["office"]["kind"]), slug)
+    it_cat = next((x for x in _cob.CATALOGO.get(ctx["office"]["kind"], []) if x["slug"] == slug), {})  # v12: nome comercial e descrição do catálogo
+    nome = it_cat.get("nome") or next((x["nome"] for x in _esp.SERVICOS if x["slug"] == slug and x["perfil_catalogo"] == ctx["office"]["kind"]), slug)
     ult = await db.consumos.find_one({"office_id": ctx["office_id"], "servico": slug, "status": "debitado"}, {"_id": 0}, sort=[("at", DESCENDING)])
     saldo = await _cob.saldo(db, ctx["office_id"])
-    return {"slug": slug, "nome": nome, "trava": trava, "creditos": await _espaco_custo(ctx, slug), "saldo": saldo["total"], "isento": bool(ctx.get("isento")),
+    return {"slug": slug, "nome": nome, "descricao": it_cat.get("descricao"), "trava": trava, "creditos": await _espaco_custo(ctx, slug), "saldo": saldo["total"], "isento": bool(ctx.get("isento")),
             "consumido": _iso_all({k: v for k, v in ult.items() if k in ("key", "creditos", "at")}) if ult else None,
             "exigencias": _exg.exigencias(slug), "papel": ctx["role"], "motor": slug in _mot.MOTOR_DE}
 
@@ -17823,7 +17827,8 @@ async def motor_ler_escritorio(slug: str, req: Request, ctx=Depends(office_ctx))
 def _motor_res_pdf(d: dict, marca: Optional[dict] = None, preparado: str = "") -> Response:
     r = d["resultado"]
     plano = d["slug"] == "planejamento-empresario"
-    paras = ([f"Proposta preparada por {preparado} para {d['dados'].get('cliente') or 'o empresário'}."] if plano and preparado else []) + [f"{x['rotulo']}: {x['valor']}" for x in r["resumo"]] + ["Achados:"] + [f"• {a['texto']}" for a in r["achados"]]
+    desc = next((i.get("descricao") for p in ("escritorio", "contabil", "empresa", "consumidor") for i in _cob.CATALOGO.get(p, []) if i["slug"] == d["slug"] and i.get("descricao")), None)
+    paras = ([desc] if desc else []) + ([f"Proposta preparada por {preparado} para {d['dados'].get('cliente') or 'o empresário'}."] if plano and preparado else []) + [f"{x['rotulo']}: {x['valor']}" for x in r["resumo"]] + ["Achados:"] + [f"• {a['texto']}" for a in r["achados"]]
     if r.get("tabela") and r["tabela"].get("linhas"):
         paras += ["Detalhe (" + " | ".join(r["tabela"]["colunas"]) + "):"] + [" | ".join(str(c) for c in ln) for ln in r["tabela"]["linhas"][:300]]
     paras += ["Passo a passo:"] + [f"{i}. {p['onde']}: {p['texto']}" for i, p in enumerate(r["roteiro"], 1)]
@@ -18124,6 +18129,80 @@ async def motor_res_pdf_escritorio(rid: str, ctx=Depends(office_ctx)):
 
 
 
+# ---------------------------------------------------------------- Assentos (planilha v12): uso simultâneo limitado ao contratado
+SESSAO_VIVA = timedelta(minutes=30)  # sem uso por 30 min, o assento fica livre
+
+
+async def _assentos_info(office_id: str) -> dict:
+    sub = await db.subscriptions.find_one({"office_id": office_id}, {"_id": 0, "plano": 1, "assentos_extra": 1, "status": 1}) or {}
+    ok = sub.get("status") not in ("suspenso_inadimplencia", "cancelado", "estornado")
+    limite = _cob.PLANOS.get(sub.get("plano") or "escritorio", _cob.PLANOS["escritorio"])["assentos"] + (min(int(sub.get("assentos_extra") or 0), 50) if ok else 0)
+    vivos = await db.assento_presenca.find({"office_id": office_id, "ultimo_uso": {"$gt": now_utc() - SESSAO_VIVA}}, {"_id": 0}).sort("ultimo_uso", DESCENDING).to_list(200)
+    ativos = set(await db.office_members.distinct("user_id", {"office_id": office_id, "status": "ativo"}))
+    vivos = [v for v in vivos if v["user_id"] in ativos]  # membro removido não ocupa assento
+    return {"plano": sub.get("plano") or "escritorio", "limite": limite, "ocupados": len(vivos), "sessoes": vivos}
+
+
+async def _barreira_assento(office_id: str, user_id: str):
+    agora = now_utc()
+    r = await db.assento_presenca.update_one({"office_id": office_id, "user_id": user_id, "ultimo_uso": {"$gt": agora - SESSAO_VIVA}}, {"$set": {"ultimo_uso": agora}})
+    if r.matched_count:  # já está com assento
+        return
+    st = await _assentos_info(office_id)
+    if st["ocupados"] >= st["limite"]:
+        raise HTTPException(status_code=403, detail={"codigo": "AS-01", "texto": f"O seu escritório já está com os {st['limite']} usuários do plano conectados. "
+                                                     "Peça a quem está conectado para sair, encerre uma sessão no painel do escritório ou contrate um usuário adicional.",
+                                                     "assentos": {"limite": st["limite"], "ocupados": st["ocupados"]}})
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "email": 1, "name": 1}) or {}
+    await db.assento_presenca.update_one({"office_id": office_id, "user_id": user_id}, {"$set": {"ultimo_uso": agora, "desde": agora, "email": u.get("email"), "nome": u.get("name")}}, upsert=True)
+
+
+@api.get("/office/seats")
+async def office_seats(ctx=Depends(office_ctx)):
+    st = await _assentos_info(ctx["office_id"])
+    eu = any(x["user_id"] == ctx["user_id"] for x in st["sessoes"])
+    return {**st, "sessoes": [{**_iso_all(x), "voce": x["user_id"] == ctx["user_id"]} for x in st["sessoes"]], "com_assento": eu,
+            "preco_assento_extra": _cob.ASSENTO_EXTRA.get(st["plano"], _cob.TAXAS["assento"][1]), "pode_gerir": ctx["role"] == "proprietario"}
+
+
+@api.post("/office/seats/sessions/{user_id}/close")
+async def office_seat_close(user_id: str, ctx=Depends(office_ctx)):
+    """Encerra o uso de um assento: a própria pessoa sempre pode; a de outro, só o titular/administrador do escritório."""
+    if user_id != ctx["user_id"] and ctx["role"] != "proprietario":
+        raise HTTPException(status_code=403, detail={"codigo": "AS-02", "texto": "Só o titular do escritório encerra a sessão de outro usuário."})
+    r = await db.assento_presenca.delete_one({"office_id": ctx["office_id"], "user_id": user_id})
+    await db.audit_log.insert_one({"action": "assento_liberado", "office_id": ctx["office_id"], "user_id": user_id, "by": ctx["user_id"], "created_at": now_utc()})
+    return {"ok": bool(r.deleted_count)}
+
+
+@api.get("/office/prazos-autos")
+async def office_prazos_autos(ctx=Depends(office_ctx)):
+    """Painel de prazos: todas as defesas de auto do espaço, da mais urgente à mais distante."""
+    hoje = datetime.now(TZ).date()
+    ps = await db.prazos_auto.find({"office_id": ctx["office_id"]}, {"_id": 0}).sort("prazo", ASCENDING).to_list(500)
+    out = []
+    for p in ps:
+        falta = (date.fromisoformat(p["prazo"]) - hoje).days
+        out.append({"numero": p["numero"], "contribuinte": p.get("contribuinte") or "", "prazo": p["prazo"], "faltam": falta, "rid": p.get("rid"),
+                    "situacao": "vencido" if falta < 0 else "urgente" if falta <= 3 else "atencao" if falta <= 10 else "no_prazo"})
+    out.sort(key=lambda x: (x["faltam"] < 0, x["faltam"] if x["faltam"] >= 0 else -x["faltam"]))  # abertos primeiro, do mais urgente; vencidos no fim
+    return {"prazos": out}
+
+
+@api.get("/office/processos")
+async def office_processos(ctx=Depends(office_ctx)):
+    """Limite de processos do plano (planilha v12): conta casos distintos com consumo no ciclo; avisa aos 80% e não bloqueia."""
+    sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "plano": 1}) or {}
+    lim = _cob.PLANOS.get(sub.get("plano") or "escritorio", _cob.PLANOS["escritorio"]).get("processos_mes", 0)
+    ini = now_utc().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    keys = await db.consumos.distinct("key", {"office_id": ctx["office_id"], "at": {"$gte": ini}, "status": {"$ne": "estornado"}})
+    usados = len({(k.split(":")[1] if k.count(":") >= 2 and k.split(":")[1] not in ("", "None") else k) for k in keys})  # um processo por caso
+    ex = max(0, usados - lim)
+    return {"usados": usados, "limite": lim, "alerta_80": bool(lim) and usados >= 0.8 * lim, "excedente": ex,
+            "texto": f"{usados} de {lim} processos neste mês" + (f" · {ex} acima do plano: o pacote de uso adicional entra na próxima fatura." if ex else "")}
+
+
+
 app.include_router(api)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 from starlette.middleware.gzip import GZipMiddleware  # noqa: E402
@@ -18342,6 +18421,8 @@ async def _acesso_indices():
         await db.acesso_codigos.create_index([("ck", ASCENDING), ("criado", DESCENDING)])
         await db.acesso_bloqueios.create_index("ate", expireAfterSeconds=3600)
         await db.acesso_sessoes.create_index("sid", unique=True)
+        await db.assento_presenca.create_index([("office_id", 1), ("user_id", 1)], unique=True)
+        await db.assento_presenca.create_index([("office_id", 1), ("ultimo_uso", -1)])
 
 
 @app.on_event("startup")

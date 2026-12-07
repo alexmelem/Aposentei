@@ -1,0 +1,66 @@
+{
+  "summary": "Tested planilha v12 parts 1-3 plus the deadlines panel (Painel de Prazos), backend and frontend at 390px. Backend: the new suite tests/test_iter164 passes 21/21. It covers the catalog names and descriptions for 4 profiles, consumer prices, credits, catalogo.validar, validar_escada, the service page, the motor PDF description, PLANOS, PACOTES, CREDITO_AVULSO, /office/billing, /office/processos, the seat barrier (AS-01, AS-02, closing sessions, 30-minute expiry, extra seat, platform admin not barred) and prazos-autos order and situacao. Regression iter156-163 passes 154/154 after updating the price and credit asserts that v12 changed on purpose. Frontend: PainelEspaco works on /escritorio (prazos in the right order, processos 0 de 14, assentos 2 de 2, 'Encerrar' frees the seat, nothing overflows 390px). The description shows on the vitrine, on /servico/{slug} and on /espaco-servico/{slug}. Bugs found: (1) a member blocked with AS-01 sees the 'Criar espaço' form on /escritorio instead of the AS-01 message; (2) /planos shows the wrong number of 'casos completos' (23/69/138), using 10 credits per case instead of 27, and money without the 2nd decimal ('R$ 319,2'). No deprecated Expo packages were checked or added in this scope.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_barreira_assento (server.py ~18143)", "issue": "Check-then-insert is not atomic. Two parallel first requests from 2 different new members can both pass when 1 seat is left, so the limit can go over by 1 or more."},
+      {"endpoint": "logout / member removal", "issue": "assento_presenca is only cleared by POST /office/seats/sessions/{uid}/close or after 30 min idle. Logging out or removing/deactivating a member keeps the seat busy for up to 30 min. _assentos_info also counts presences without checking that the membership is still active."},
+      {"endpoint": "db.assento_presenca", "issue": "No index on {office_id, user_id, ultimo_uso}, and the collection is read and written on every /api/office/* request."},
+      {"endpoint": "POST /api/offices", "issue": "A member blocked with AS-01 can still create a new office and become its owner, with 2 fresh seats and welcome credits. This can be used to get around the seat limit. Combined with the frontend bug below, the UI actually pushes them to do it."},
+      {"endpoint": "catalogo.prateleira (catalogo.py:167)", "issue": "The shelf replaces 'mapa técnico' with 'mapa', so the contabil item mapa-tecnico-tempo-especial shows 'Tempo especial por função — mapa' instead of the v12 name '... — mapa técnico'. This is an old rule, but it differs from the v12 sheet. Confirm it is wanted."},
+      {"endpoint": "GET /api/office/billing", "issue": "Offices of kind 'contabil' get the 'escritorio' shelf in catalogo.prateleira ('empresa' if kind == 'empresa' else 'escritorio'). Check that this is intended."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/planos.tsx:33 (ar)", "issue": "'casos completos' uses a hardcoded por = 10 credits per case plus a 15% annual bonus, so it shows Escritório 23, Pro 69, Multi 138. v12 uses CREDITOS_POR_CASO = 27 (backend cobranca.exibicao_plano and /office/billing faixas_planos[].anual_exibicao already do this). Use the backend anual_exibicao.casos_completos instead.", "testID": "plans-pagamento-valor", "priority": "HIGH"},
+      {"component": "app/planos.tsx:11 brl()", "issue": "minimumFractionDigits: 0 shows 'R$ 319,2' and 'Total anual R$ 3.830,4'. It should be 'R$ 319,20' and 'R$ 3.830,40'.", "testID": "", "priority": "MEDIUM"},
+      {"component": "app/planos.tsx:108", "issue": "The text 'No plano anual você recebe 15% a mais de crédito por mês' may conflict with v12 (anual = mensal×12×0,8, a 20% discount). Check with the sheet.", "testID": "", "priority": "LOW"},
+      {"component": "app/servico/[slug].tsx:96 and :108", "issue": "testID 'servico-descricao' is on 2 elements (the new description Text and the old 'O que você recebe' card). Rename one of them, e.g. servico-recebe.", "testID": "servico-descricao", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Member blocked by a seat (AS-01) opens /escritorio", "issue": "In escritorio.tsx:72 the load() catch calls setMine([]) for every error except vinculo_encerrado. On AS-01 the screen shows PrimeiroAto ('Como se chama o seu escritório contábil? … Criar espaço') as if the user had no office, and the AS-01 text is never shown. Reproduced with a TEST member while 2 seats were in use. Fix: when e.message JSON has codigo AS-01, show msgErro(e) (detail.texto) and the seat panel, not PrimeiroAto.", "affected_testIDs": ["office-msg", "painel-assentos"]},
+      {"flow": "PainelEspaco 'Encerrar' on your own row", "issue": "encerrar(uid) closes your own session and then calls load(), which hits /office/prazos-autos and /office/processos. Those calls take the seat again right away, so closing your own seat does nothing in practice. Use the own-row button only to leave, or skip the reload for yourself.", "affected_testIDs": ["assento-encerrar-{user_id}"]},
+      {"flow": "PainelEspaco when /office/prazos-autos fails", "issue": "The catch turns it into an empty list with no error message (an AS-01 block looks the same as 'no deadlines')."}
+    ],
+    "design_issues": [
+      {"screen": "/escritorio (390px)", "issues": ["PainelEspaco is outside the tab switch, so it shows on every tab (Carteira, Casos, Serviços, Equipe, Conta) and pushes the tab content down. With many deadlines the office name and selector end up far below.", "On narrow screens the tabs wrap one per line (about 300px of header), which leaves little room for the panel. This existed before.", "'vencido' and 'urgente' use the same red dot (colors.error), so you can only tell them apart by the text.", "Tapping a prazo row always goes to /espaco-servico/mapa-auto-infracao and does not open the specific result (rid is ignored)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter164_v12_catalogo_planos_assentos_prazos.py",
+    "/app/backend/tests/ui_setup_iter164.py",
+    "/app/test_reports/pytest/pytest_iter164_a.xml",
+    "/app/test_reports/pytest/pytest_iter164_b.xml"
+  ],
+  "action_items": [
+    "HIGH: escritorio.tsx:72: handle AS-01 (detail.codigo) by showing detail.texto and the seat panel. Do not fall back to setMine([]), which shows the 'Criar espaço' form.",
+    "HIGH: planos.tsx:33: drop the hardcoded 10 credits per case and use catalogo.faixas_planos[].anual_exibicao (or PLANOS.casos) from /office/billing, so 'casos completos' matches v12 (27 credits per case).",
+    "MEDIUM: planos.tsx brl(): use minimumFractionDigits: 2.",
+    "MEDIUM: free the seat on logout and when a member is removed or deactivated, or filter _assentos_info by active membership.",
+    "LOW: make _barreira_assento atomic (e.g. a findOneAndUpdate counter, or recount after the upsert and roll back if over the limit), add an index on assento_presenca, and decide whether a blocked member may create a new office (POST /offices).",
+    "LOW: PainelEspaco: show only the panel's own error message (msgErro) when prazos-autos fails, fix the own-row 'Encerrar' no-op, use a different colour for vencido, and consider showing the panel only on the Carteira tab.",
+    "LOW: remove the duplicate testID 'servico-descricao' in app/servico/[slug].tsx:108.",
+    "Confirm the 'mapa técnico' → 'mapa' replacement in catalogo.prateleira against the v12 name."
+  ],
+  "critical_code_review_comments": [
+    "office_ctx: the seat barrier runs after the role and surface checks, and admins are exempt through 'isento'. Correct, tested.",
+    "office_prazos_autos: the sort key (vencido last, by days overdue ascending) is correct. date.fromisoformat(p['prazo']) will raise a 500 if any legacy doc stores prazo as a datetime or in dd/mm/yyyy. Only the motor writes it today.",
+    "office_processos: the case key parsing k.split(':')[1] depends on the consumo key format '{office}:{case}:...'. Consumos with keys like 'tool:<hash>' each count as 1 process.",
+    "The older test teardowns (iter156-163) did not delete db.assento_presenca and left 28 orphan presences. Fixed in the tests, and the orphans (all test_it15x/16x emails, offices already deleted) were removed by _id."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter164_v12_catalogo_planos_assentos_prazos.py (new)",
+    "/app/backend/tests/ui_setup_iter164.py (new)",
+    "/app/backend/tests/test_iter156_motores_servicos.py (v12 prices 46800/46800/15600; test grant 400 credits; assento_presenca cleanup)",
+    "/app/backend/tests/test_iter159_planejamento_portaria_base_legal.py (grant 400; planejamento credits contabil 21/escritorio 21/empresa 27; consumer price 109200; v12 name check; assento_presenca cleanup)",
+    "/app/backend/tests/test_iter157,158,160,161,162,163 + ui_setup_iter161-163 (assento_presenca added to teardown)"
+  ],
+  "success_rate": {"backend": "100% (21/21 new + 154/154 regression after intentional v12 assert updates)", "frontend": "~75% (PainelEspaco, descriptions, espaco-servico OK; AS-01 screen and /planos casos/currency broken)"},
+  "seed_data_creation": "Only TEST_ accounts and offices created through /auth/pin/criar-conta; all deleted by id (ui_setup_iter164.py limpar and pytest teardown). db.assento_presenca is empty at the end.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "/auth/signup no longer exists (404). Create TEST accounts with POST /api/auth/pin/criar-conta {cpf, nome, pin, email, aceite}. Run with: set -a; . backend/.env; . frontend/.env; pytest -n 0. UI: python tests/ui_setup_iter164.py prints the users; log in on /pin with the CPF from db.users plus PIN 7391 (phone is already set). Putting the token in localStorage does not work: storage.secureSet. To reproduce AS-01 in the UI, upsert a fake assento_presenca for another user_id with ultimo_uso=now, then log in as the member. Run 'limpar' and delete orphan assento_presenca rows by _id at the end.",
+  "rca_of_issue": "AS-01 screen: escritorio.tsx load() has try { /offices/mine … /office/cases … } catch { if vinculo_encerrado … else setMine([]) }. /office/cases returns 403 with detail {codigo:'AS-01'}, so mine=[] and PrimeiroAto (create office) is rendered. /planos casos: the frontend formula uses por=10 (the old CREDITOS_POR_CASO) while v12 changed it to 27 in cobranca.py."
+}

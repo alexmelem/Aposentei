@@ -62,7 +62,7 @@ def setup():
         oid = r.json()["office_id"]
         C["offices"].append(oid)
         E[k] = (h, oid)
-        DB.credit_grants.insert_one({"grant_id": f"gr_test_{oid}", "office_id": oid, "tipo": "avulso", "prioridade": 2, "concedido": 100, "bonus": 0, "quantidade": 100,
+        DB.credit_grants.insert_one({"grant_id": f"gr_test_{oid}", "office_id": oid, "tipo": "avulso", "prioridade": 2, "concedido": 400, "bonus": 0, "quantidade": 400,
                                      "valor_pago": 0.0, "origem": "TEST_it159", "ativo": True, "expira_em": None, "paid_at": datetime.utcnow(), "at": datetime.utcnow()})
     for slug in CONSUMIDOR:
         p = requests.post(f"{BASE}/servicos/{slug}/pedido", json={"forma": "PIX"}, headers=E["adm"], timeout=30)
@@ -74,7 +74,7 @@ def setup():
     DB.servico_pedidos.delete_many({"pedido_id": {"$in": C["pedidos"]}})
     for oid in C["offices"]:
         DB.motor_resultados.delete_many({"office_id": oid})
-        for c in ("offices", "office_members", "subscriptions", "credit_grants", "consumos", "acesso_espaco_log", "office_invites"):
+        for c in ("assento_presenca", "offices", "office_members", "subscriptions", "credit_grants", "consumos", "acesso_espaco_log", "office_invites"):
             DB[c].delete_many({"office_id": oid})
     for uid in C["users"]:
         for c in ("servico_pedidos", "user_sessions", "notifications", "motor_resultados"):
@@ -151,12 +151,12 @@ def test_office_motores(kind):
 def test_planejamento_custa_2_creditos():
     pc = E.get("plan_consumo") or {}
     assert set(pc) == {"contabil", "escritorio", "empresa"}, pc
-    assert all(c.get("creditos") == 2 and c.get("status") == "debitado" for c in pc.values()), pc
+    assert {k: c.get("creditos") for k, c in pc.items()} == {"contabil": 21, "escritorio": 21, "empresa": 27} and all(c.get("status") == "debitado" for c in pc.values()), pc  # v12
 
 
 def test_catalogo_planejamento():
     it = {i["slug"]: i for i in requests.get(f"{BASE}/catalogo", params={"perfil": "consumidor"}, timeout=30).json()["itens"]}
-    assert it["planejamento-empresario"]["preco_centavos"] == 39700
+    assert it["planejamento-empresario"]["preco_centavos"] == 109200  # v12
     for p in ("contabil", "escritorio", "empresa"):
         sl = {i["slug"] for i in requests.get(f"{BASE}/catalogo", params={"perfil": p}, timeout=30).json()["itens"]}
         assert "planejamento-empresario" in sl, p
@@ -224,7 +224,7 @@ def test_base_normativa():
     j = r.json()
     sv = {s["slug"]: s for s in j["servicos"]}
     assert len(sv) == 16 and all(s["base_legal"] for s in sv.values())
-    assert sv["planejamento-empresario"]["usa_tabela"] is True and sv["planejamento-empresario"]["nome"].startswith("Planejamento")
+    assert sv["planejamento-empresario"]["usa_tabela"] is True and "planejamento" in sv["planejamento-empresario"]["nome"].lower()  # v12: gancho — serviço
     ini = [t["inicio"] for t in j["tabelas"]]
     assert ini[0] == "2019-01" and "2026-01" in ini
 

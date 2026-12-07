@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View, RefreshControl, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -48,8 +49,12 @@ export default function Home() {
   }, [user]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  // visitante: antes da tela inicial escolhe o perfil, que define os serviços mostrados
+  const [pv, setPv] = useState<string | null | undefined>(undefined);
+  useFocusEffect(useCallback(() => { if (!user) AsyncStorage.getItem("perfil_visitante").then(setPv); }, [user]));
 
-  if (Platform.OS === "web" && ["escritorio", "membro"].includes((user as any)?.perfil_inicial)) return <Redirect href={"/escritorio" as any} />;  // profissional abre no espaço dele
+  if (!user && pv === null) return <Redirect href={"/perfil-inicial" as any} />;
+  if (Platform.OS === "web" && ["escritorio", "membro", "contabil", "empresa"].includes((user as any)?.perfil_inicial)) return <Redirect href={"/escritorio" as any} />;  // profissional abre no espaço dele
   const prof = ["contabil", "empresa"].includes((user as any)?.perfil_inicial) ? ((user as any).perfil_inicial as "contabil" | "empresa") : null;
   const nextTodo = check?.items.find((i) => !i.done);
   const cont = caseInfo?.status_label
@@ -81,7 +86,7 @@ export default function Home() {
         {prof ? <PainelPerfil kind={prof} rk={rk} /> : null}
         {prof ? <View testID="home-bloco-pf"><Text style={styles.h2}>Serviços para pessoa física</Text><Text style={styles.lead}>Para você ou sua família, com preço de consumidor.</Text></View> : null}
 
-        <Pressable testID="home-continue" accessibilityRole="button" accessibilityLabel={`${cont.title}. ${cont.sub}. Continuar`}
+        {!user && pv && pv !== "consumidor" ? null : <Pressable testID="home-continue" accessibilityRole="button" accessibilityLabel={`${cont.title}. ${cont.sub}. Continuar`}
           onPress={() => router.push(cont.to as any)} style={({ pressed }) => [styles.cont, pressed && { opacity: 0.85 }]}>
           <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
             <Text style={styles.contLabel}>{triage || caseInfo ? "Continuar de onde parei" : "Comece por aqui"}</Text>
@@ -89,9 +94,15 @@ export default function Home() {
             <Text style={styles.contSub}>{cont.sub}</Text>
           </View>
           <Text style={styles.contGo}>{triage || caseInfo ? "Continuar" : "Começar"}</Text>
-        </Pressable>
+        </Pressable>}
 
         <Vitrine />
+        {!user ? (
+          <Pressable testID="home-trocar-perfil" accessibilityRole="button" style={{ minHeight: 48, justifyContent: "center", alignItems: "center" }}
+            onPress={() => router.push("/perfil-inicial" as any)}>
+            <Text style={{ color: colors.brandPrimary, fontWeight: "700", fontSize: fontSize.base, textDecorationLine: "underline" }}>Trocar perfil</Text>
+          </Pressable>
+        ) : null}
 
         <View testID="home-shortcuts">
           <Text style={styles.h2}>Atalhos</Text>

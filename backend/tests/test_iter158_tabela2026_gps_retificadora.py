@@ -65,7 +65,7 @@ def setup():
     DB.conferencias_motor.delete_many({"motor_id": {"$in": C["confs"]}})
     for oid in C["offices"]:
         DB.motor_resultados.delete_many({"office_id": oid})
-        for c in ("offices", "office_members", "subscriptions", "credit_grants", "consumos", "acesso_espaco_log", "office_invites"):
+        for c in ("assento_presenca", "offices", "office_members", "subscriptions", "credit_grants", "consumos", "acesso_espaco_log", "office_invites"):
             DB[c].delete_many({"office_id": oid})
     for uid in C["users"]:
         for c in ("servico_pedidos", "user_sessions", "notifications", "motor_resultados"):

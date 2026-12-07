@@ -52,6 +52,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signIn = useCallback(async (token: string, u: AuthUser) => {
     await saveToken(token);
     await setActAs(null);  // novo login: equipe, médico ou advogado escolhem o perfil de novo
+    if ((u as any)?.perfil_inicial) await AsyncStorage.removeItem("perfil_visitante").catch(() => {});  // conta já tem perfil: a escolha do visitante não vale para a próxima conta
     AsyncStorage.setItem(USER_KEY, JSON.stringify(u)).catch(() => {});
     setUser(u);
   }, []);

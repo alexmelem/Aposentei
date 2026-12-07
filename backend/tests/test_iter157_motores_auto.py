@@ -60,7 +60,7 @@ def setup():
     DB.servico_pedidos.delete_many({"pedido_id": {"$in": C["pedidos"]}})
     DB.documents.delete_many({"doc_id": {"$in": C["docs"]}})
     for oid in C["offices"]:
-        for c in ("offices", "office_members", "subscriptions", "credit_grants", "consumos", "acesso_espaco_log", "motor_leituras", "motor_resultados"):
+        for c in ("assento_presenca", "offices", "office_members", "subscriptions", "credit_grants", "consumos", "acesso_espaco_log", "motor_leituras", "motor_resultados"):
             DB[c].delete_many({"office_id": oid})
     for uid in C["users"]:
         for c in ("servico_pedidos", "user_sessions", "notifications", "motor_resultados", "motor_leituras", "documents"):

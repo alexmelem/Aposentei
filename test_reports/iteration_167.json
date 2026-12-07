@@ -1,0 +1,35 @@
+{
+  "summary": "Iter167 - perfil antes da tela inicial. Backend 9/9 pytest (montar_itens assento por plano 89/69/59 + padrão 89 sem plano; POST /api/me/perfil-inicial 200/422/401/409 + persistência). Frontend (web 390x844), todos os fluxos pedidos PASSARAM: visitante com storage limpo '/' -> /perfil-inicial com as 4 opções; consumidor -> tabs com Vitrine (5 caminhos) + home-trocar-perfil; trocar perfil -> contabil/empresa/escritorio -> /pin com perfil_visitante gravado; conta NOVA criada pela tela /pin depois de escolher contabil -> POST /me/perfil-inicial 200 automático (sem perguntar de novo, perfil_inicial=contabil no banco, perfil_visitante apagado) e, depois do gate PrivateAppAck + /complete-phone, cai em /escritorio no fluxo contábil; logado sem perfil e sem escolha prévia continua em /perfil-inicial (nenhum POST automático); regressão teste@inssfacil.com (consumidor) abre a home normal; /planos (dono test_owner_desat) sem 'casos completos' e com créditos 1.200 / valores 3.830,40, 14.870,40. Nenhum pageerror. Problemas menores de UX encontrados (abaixo).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Vitrine (visitante com perfil escritorio)", "issue": "Se o visitante escolhe 'Sou advogado ou escritório', é levado para /pin e depois volta para '/' (voltar/abrir o app de novo), a home não mostra nenhum serviço: GET /api/catalogo?perfil=consumidor&para=escritorio devolve 0 itens, então o bloco 'Caminhos' some. O título continua sendo o do consumidor ('O que você quer resolver hoje?'). Isso vai contra o pedido 'mostrar os serviços' do perfil. Referência: src/utils/perfil.ts:9, src/components/home/Vitrine.tsx:40-43", "testID": "home-vitrine", "priority": "MEDIUM"},
+      {"component": "perfil_visitante desatualizado", "issue": "Quando uma conta que JÁ TEM perfil (ex.: teste@inssfacil.com, consumidor) entra depois que o visitante escolheu 'escritorio', a chave localStorage perfil_visitante='escritorio' fica guardada. Depois de sair, a home do visitante usa esse perfil antigo (vitrine vazia), e a próxima conta NOVA criada no mesmo aparelho recebe 'escritorio' automaticamente e para sempre (o backend devolve 409 PF-01 em qualquer troca). Limpar perfil_visitante no login quando user.perfil_inicial já existe. Referência: app/perfil-inicial.tsx:44-48", "testID": "perfil-escritorio", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Conta nova + perfil profissional -> /escritorio", "issue": "No web, depois de 'Criar meu acesso', o perfil é aplicado, mas a primeira parada é /complete-phone (mais o aviso PrivateAppAck), porque o gate de profileOk em _layout.tsx:98 intercepta o replace para /escritorio. Só depois de salvar o telefone a pessoa cai em /escritorio. O fluxo funciona; só não é direto. Confirme se é isso que se quer.", "affected_testIDs": ["pin-acao", "complete-phone-save"]}
+    ],
+    "design_issues": [
+      {"screen": "/escritorio (perfil contabil)", "issues": ["O cabeçalho continua 'Meu escritório' enquanto o corpo diz 'Como se chama o seu escritório contábil?'. Para contábil/empresa, o título deveria ser mais neutro."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter167_perfil_visitante_assento.py", "/app/backend/tests/iter167_cpf.py", "/app/test_reports/pytest/pytest_iter167.xml"],
+  "action_items": [
+    "Visitante com perfil profissional (principalmente escritorio): mostrar na home os serviços do perfil, ou uma chamada clara 'Crie sua conta para abrir o espaço', no lugar da Vitrine vazia (catalogo para=escritorio devolve 0 itens).",
+    "Apagar a chave AsyncStorage 'perfil_visitante' em todo login que acaba numa conta com perfil_inicial já definido (ou em auth.login/logout). Assim um perfil antigo não é aplicado sem querer numa conta nova depois.",
+    "Opcional: decidir se a conta nova com perfil profissional deve pular /complete-phone no web ou se o gate deve continuar (hoje: /pin -> /complete-phone -> /escritorio).",
+    "Opcional: título do cabeçalho de /escritorio neutro para contabil/empresa."
+  ],
+  "critical_code_review_comments": [
+    "perfil-inicial.tsx:44-48 aplica o perfil guardado sem confirmação e o perfil não pode ser trocado depois (409). Dê um tempo de validade à escolha ou limpe-a no login, para não aplicar uma escolha antiga de outra pessoa no mesmo aparelho.",
+    "perfil-inicial.tsx:28-32: no caminho do visitante, AsyncStorage.setItem não tem try/catch. Se falhar, o busy fica preso (pequeno).",
+    "(tabs)/index.tsx:53-56: pv só é lido em useFocusEffect. Enquanto pv está undefined, a home do visitante aparece rapidamente antes do Redirect (pisca rápido; é aceitável)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter167_perfil_visitante_assento.py (novo)", "/app/backend/tests/iter167_cpf.py (novo, gera CPF de teste)"],
+  "success_rate": {"backend": "100% (9/9)", "frontend": "100% dos fluxos pedidos (7/7); 2 problemas de UX de gravidade média"},
+  "seed_data_creation": "1 usuário TEST criado pela tela /pin ('TEST It167 Contabil', CPF 00148544495) e mais 1 pelo pytest; os dois foram apagados por user_id. O registro de limite por IP (contas_cpf_ip) da criação pela tela continua lá. O limite de 10 contas/hora por IP já estava esgotado (criar-conta devolveu muitas_tentativas).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Visitor choice key: localStorage 'perfil_visitante'. Web token: localStorage 'inss_facil_token' = JSON.stringify(jwt) (pode injetar o token do POST /api/auth/login para o dono test_owner_desat@exemplo.com / Teste123!, perfil_inicial='anterior'). Login do consumidor: CPF 99856982901 + PIN 0482. O PrivateAppAck tem 2 caixas: clique em position x=30,y=30 em private-ack-check e private-ack-terms (no centro de private-ack-terms fica um link). conftest.py troca /auth/signup por /auth/pin/criar-conta e apaga o registro de limite por IP; com o requests direto ele não troca. Um CPF de teste válido sai de tests/iter167_cpf.py."
+}

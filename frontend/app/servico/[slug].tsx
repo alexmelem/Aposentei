@@ -93,6 +93,7 @@ export default function Servico() {
           <View style={s.card} testID="servico-resumo">
             <Text style={s.ato}>{item.ato}</Text>
             <Text style={s.h1}>{item.nome}</Text>
+            {item.descricao ? <Text style={s.small} testID="servico-descricao-texto">{item.descricao}</Text> : null}
             {pg.liberado ? <View style={s.ok} testID="servico-liberado"><MaterialCommunityIcons name="check-circle" size={20} color={colors.success} /><Text style={s.okT}>{ped?.isento ? "Liberado sem custo (conta interna)" : preco ? "Pagamento confirmado" : "Gratuito"}</Text></View>
               : pg.oferta ? <View testID="servico-oferta"><Text style={[s.small, { textDecorationLine: "line-through" }]}>{brl(preco)}</Text><Text style={s.preco}>{brl(pg.oferta.preco_oferta_centavos)}</Text><Text style={[s.small, { color: colors.success, fontWeight: "700" }]}>Oferta especial: {pg.oferta.pct}% de desconto</Text></View>
               : <Text style={s.preco} testID="servico-preco">{preco ? `${brl(preco)}${assin ? (per === "anual" ? " por ano" : " por mês") : ""}` : "Gratuito"}</Text>}
