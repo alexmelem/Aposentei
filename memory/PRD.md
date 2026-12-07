@@ -660,3 +660,8 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 ## dez/2026 — Aviso de créditos e revisão das assinaturas do cliente
 - _aviso_creditos: após usar-ilimitado, se restante <= 20% do limite ou < MAIOR_PF, 1x por mês (pf_avisos_creditos): notificação kind creditos + e-mail com link /api/web/ilimitado. /api/minhas-funcoes plano traz uso, creditos_baixos, pacotes; componente CreditosAviso compra o pacote na página.
 - _margem_planos_pf: por assinatura do consumidor (assinantes pagantes, receita, custo IA dos assinantes 30d, dias de dados); sugere preço ou créditos só com >=30 dias e >30%. POST /api/admin/ia/margem/creditos {plano, creditos, responsavel} (app_settings precos_planos.creditos, carregado no startup). Card em MargemIA.
+
+## dez/2026 — Cancelamento de assinatura
+- Cliente: POST /api/assinaturas/{pedido_id}/cancelar {motivo} (assinatura do consumidor e acompanhamento): apaga a assinatura na Asaas, grava cancelado_em, acesso até pago_ate; 409 CA-01 repetido. Avisa cliente e equipe.
+- Profissional (só proprietario): POST /api/office/assinatura/cancelar {motivo} (CA-02/CA-03/CA-01) -> subscriptions.cancelada_em; _renovacao_criar não gera nova cobrança; cobranças de renovação em aberto canceladas. POST /api/office/assinatura/reativar desfaz.
+- UI: componente CancelarAssinatura (confirmação + motivo) no cartão do plano em /minhas-funcoes e nas assinaturas de cada função; 'Desfazer cancelamento' para o profissional.

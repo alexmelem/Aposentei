@@ -6,6 +6,7 @@ import { API_URL, api, getToken } from "@/src/utils/api";
 import { FuncaoCard, Sugestoes } from "@/src/components/funcoes/FuncaoCard";
 import { PagarJuntos } from "@/src/components/funcoes/PagarJuntos";
 import { CreditosAviso } from "@/src/components/funcoes/CreditosAviso";
+import { CancelarAssinatura } from "@/src/components/funcoes/CancelarAssinatura";
 
 /** Minhas funções: tudo o que foi contratado, o andamento e o próximo passo; no profissional, organizado por cliente ou caso. */
 export default function MinhasFuncoes() {
@@ -44,7 +45,12 @@ export default function MinhasFuncoes() {
             <Text key={a.chave} style={s.p} testID={`funcoes-adicional-${a.chave}`}>{a.ativo ? "✓" : "○"} {a.nome} · {a.preco_combo ? `R$ ${a.preco_combo.toFixed(2).replace(".", ",")}/mês (10% de desconto por usar ${a.combo_de})` : `R$ ${a.preco.toFixed(2).replace(".", ",")}/mês`}{a.ativo ? " (ativo)" : ""}</Text>
           )) : null}
           {pl?.uso ? <Text style={s.p} testID="funcoes-creditos">Créditos do mês: {pl.uso.usados} usados de {pl.uso.limite} · restam {pl.uso.restante}</Text> : null}
+          {pl?.cancelada ? <Text style={[s.p, { color: colors.warning, fontWeight: "700" }]} testID="funcoes-plano-cancelada">Assinatura cancelada{pl.renova ? `: acesso até ${new Date(pl.renova).toLocaleDateString("pt-BR")}` : ""}. Nada mais será cobrado.</Text> : null}
           <Pressable testID="funcoes-gerenciar-plano" onPress={() => router.push((pl?.gerenciar || "/planos") as any)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>{pl?.nome ? "Gerenciar plano e adicionais" : "Ver planos"}</Text></Pressable>
+          {pl?.pode_cancelar ? <CancelarAssinatura id="funcoes-plano" url={pro ? "/office/assinatura/cancelar" : `/assinaturas/${pl.pedido_id}/cancelar`} acessoAte={pl.renova} onDone={load} /> : null}
+          {pro && pl?.cancelada ? (
+            <Pressable testID="funcoes-plano-reativar" onPress={() => api("/office/assinatura/reativar", { method: "POST" }).then(load).catch(() => {})} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Desfazer cancelamento</Text></Pressable>
+          ) : null}
         </View>
         {!pro && pl?.creditos_baixos && pl?.pacotes?.length ? <CreditosAviso uso={pl.uso} pacotes={pl.pacotes} onDone={load} /> : null}
         {!pro ? (<>

@@ -16053,6 +16053,61 @@ async def _assinaturas_vencer():
             await _notify(o["user_id"], "Acompanhamento suspenso", f"Não recebemos o pagamento de {o['nome']}. Pague a cobrança em aberto para reativar.", "pagamento")
 
 
+class CancelarAssIn(BaseModel):
+    motivo: str = Field("", max_length=500)
+
+
+@api.post("/assinaturas/{pedido_id}/cancelar")
+async def assinatura_pf_cancelar(pedido_id: str, body: CancelarAssIn, user=Depends(get_user)):
+    """Cliente cancela a assinatura (ou o acompanhamento): a operadora para de cobrar e o acesso continua até o fim do período já pago."""
+    o = await db.servico_pedidos.find_one({"pedido_id": pedido_id, "user_id": user["user_id"], "periodicidade": {"$ne": None}}, {"_id": 0})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    if o.get("cancelado_em"):
+        raise HTTPException(status_code=409, detail={"codigo": "CA-01", "texto": "Esta assinatura já foi cancelada."})
+    await _assinatura_cancelar(o)
+    ate = o.get("pago_ate") if o.get("status") == "pago" else None
+    await db.servico_pedidos.update_one({"pedido_id": pedido_id}, {"$set": {"cancelado_em": now_utc(), "motivo_cancelamento": body.motivo.strip(), "subscription_cancelada": o.get("subscription_id"),
+                                                                            **({} if ate else {"status": "cancelado"})}, "$unset": {"subscription_id": 1}})
+    msg = f"Assinatura cancelada. Nada mais será cobrado; o acesso continua até {_aware(ate).strftime('%d/%m/%Y')}." if ate else "Assinatura cancelada. Nada será cobrado."
+    await _notify(user["user_id"], "Assinatura cancelada", msg, "pagamento")
+    await _notify_admin("Assinatura cancelada (cliente)", [f"Pedido: {pedido_id}", f"Plano: {o.get('nome')}", f"Motivo: {body.motivo.strip() or '-'}"])
+    return {"ok": True, "acesso_ate": _aware(ate).isoformat() if ate else None, "texto": msg}
+
+
+@api.post("/office/assinatura/cancelar")
+async def office_assinatura_cancelar(body: CancelarAssIn, ctx=Depends(office_ctx)):
+    """Dono do espaço cancela a assinatura: não há nova cobrança de renovação; serviços e adicionais seguem até o fim do período pago."""
+    if ctx["role"] != "proprietario":
+        raise HTTPException(status_code=403, detail={"codigo": "CA-02", "texto": "Só o responsável pelo espaço pode cancelar a assinatura."})
+    sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0})
+    if not sub or sub.get("status") != "ativa":
+        raise HTTPException(status_code=404, detail={"codigo": "CA-03", "texto": "Não há assinatura ativa para cancelar."})
+    if sub.get("cancelada_em"):
+        raise HTTPException(status_code=409, detail={"codigo": "CA-01", "texto": "Esta assinatura já foi cancelada."})
+    await db.subscriptions.update_one({"office_id": ctx["office_id"]}, {"$set": {"cancelada_em": now_utc(), "motivo_cancelamento": body.motivo.strip(), "cancelada_por": ctx["user_id"]}})
+    with suppress(Exception):  # cobrança de renovação já emitida e ainda em aberto deixa de valer
+        async for b in db.billing_orders.find({"office_id": ctx["office_id"], "status": "aguardando_pagamento", "renovacao": {"$ne": None}}, {"_id": 0, "order_id": 1, "payment_id": 1}):
+            if b.get("payment_id"):
+                await _asaas("DELETE", f"/payments/{b['payment_id']}")
+            await db.billing_orders.update_one({"order_id": b["order_id"]}, {"$set": {"status": "cancelado", "cancelado_em": now_utc()}})
+    ate = sub.get("pago_ate")
+    msg = f"Assinatura cancelada. Não haverá nova cobrança; o acesso continua até {_aware(ate).strftime('%d/%m/%Y')}." if ate else "Assinatura cancelada. Não haverá nova cobrança."
+    await _notify_admin("Assinatura cancelada (profissional)", [f"Espaço: {ctx['office'].get('name')}", f"Plano: {sub.get('plano')}", f"Motivo: {body.motivo.strip() or '-'}"])
+    return {"ok": True, "acesso_ate": _aware(ate).isoformat() if ate else None, "texto": msg}
+
+
+@api.post("/office/assinatura/reativar")
+async def office_assinatura_reativar(ctx=Depends(office_ctx)):
+    """Desfaz o cancelamento antes do fim do período: a renovação volta a ser cobrada normalmente."""
+    if ctx["role"] != "proprietario":
+        raise HTTPException(status_code=403, detail={"codigo": "CA-02", "texto": "Só o responsável pelo espaço pode reativar a assinatura."})
+    r = await db.subscriptions.update_one({"office_id": ctx["office_id"], "cancelada_em": {"$ne": None}, "status": "ativa"}, {"$unset": {"cancelada_em": 1, "motivo_cancelamento": 1, "cancelada_por": 1}})
+    if not r.modified_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
 async def _assinatura_cancelar(pedido: dict):
     if pedido.get("subscription_id"):
         with suppress(Exception):
@@ -18178,6 +18233,8 @@ async def _office_order_criar(office: dict, user_id: str, itens: list, forma: st
 
 async def _renovacao_criar(s: dict, conta: str, chave: str, venc: date) -> Optional[dict]:
     """Cobrança da renovação, criada 5 dias antes do vencimento. No mensal, plano e adicionais vão na mesma cobrança."""
+    if s.get("cancelada_em"):  # assinatura cancelada: não gera nova cobrança; o acesso vai até o fim do período pago
+        return None
     off = await db.offices.find_one({"office_id": s["office_id"]}, {"_id": 0})
     if not off:
         return None
@@ -19161,10 +19218,15 @@ async def minhas_funcoes(user=Depends(get_user)):
                       "slug": sl, "nome": it.get("nome") or sl, "status": "pronto" if res else ("liberado" if lib else (ped or {}).get("status") or "liberado"),
                       "status_rotulo": "Resultado pronto" if res else ("Em andamento" if lib else PED_ROT.get((ped or {}).get("status"), "Contratado")),
                       "proximo": prox, "resultados": res, "usar_em": _usar_em("consumidor", sl, liberados) if lib else [],
-                      "assinatura": {"periodicidade": ped.get("periodicidade"), "status": PED_ROT.get(ped.get("status"), ped.get("status")), "desde": _iso_all({"x": ped.get("paid_at") or ped.get("created_at")})["x"]} if ped and ped.get("periodicidade") else None})
+                      "assinatura": {"periodicidade": ped.get("periodicidade"), "status": "Cancelada" if ped.get("cancelado_em") else PED_ROT.get(ped.get("status"), ped.get("status")),
+                                                     "desde": _iso_all({"x": ped.get("paid_at") or ped.get("created_at")})["x"], "pedido_id": ped["pedido_id"], "cancelada": bool(ped.get("cancelado_em")),
+                                                     "acesso_ate": _iso_all({"x": ped.get("pago_ate")})["x"], "pode_cancelar": not ped.get("cancelado_em") and ped.get("status") in ("pago", "aguardando_pagamento", "suspenso_inadimplencia")} if ped and ped.get("periodicidade") else None})
     uso = await _ilim_pf_uso(uid) if ilim else None
+    pf = await db.servico_pedidos.find_one({"user_id": uid, "slug": ILIM_PF, "status": "pago", "pago_ate": {"$gt": now_utc()}}, {"_id": 0}, sort=[("paid_at", DESCENDING)]) if ilim else None
     return {"perfil": "consumidor", "plano": {"ativo": ilim, "nome": _cob.ILIMITADOS.get((uso or {}).get("plano") or "", {}).get("nome") if ilim else None, "gerenciar": "/ilimitado",
-                                              "uso": uso, "creditos_baixos": _creditos_baixos(uso) if uso else False, "pacotes": _cob.pacotes_uso(uso["plano"]) if uso and uso.get("plano") else []},
+                                              "uso": uso, "creditos_baixos": _creditos_baixos(uso) if uso else False,
+                                              "pedido_id": (pf or {}).get("pedido_id"), "cancelada": bool((pf or {}).get("cancelado_em")), "renova": _iso_all({"x": (pf or {}).get("pago_ate")})["x"],
+                                              "pode_cancelar": bool(pf) and not pf.get("cancelado_em"), "pacotes": _cob.pacotes_uso(uso["plano"]) if uso and uso.get("plano") else []},
             "itens": itens, "sugestoes": [await _sug_combo(uid, x) for x in _sugestoes("consumidor", liberados) if x["slug"] not in usados], "combo_pct": COMBO_PCT}
 
 
@@ -19211,6 +19273,7 @@ async def espaco_funcoes(ctx=Depends(office_ctx)):
     combo = await _combo_adicionais(ctx["office_id"])
     plano = {"nome": pl.get("nome") or ("Assinatura ativa" if sub.get("status") == "ativa" else None), "status": sub.get("status"), "periodicidade": sub.get("periodicidade"),
              "renova": _iso_all({"x": sub.get("pago_ate")})["x"], "teste_24h": bool(sub.get("teste_24h")), "gerenciar": "/planos",
+             "cancelada": bool(sub.get("cancelada_em")), "pode_cancelar": sub.get("status") == "ativa" and not sub.get("cancelada_em") and ctx["role"] == "proprietario" and not sub.get("teste_24h"),
              "adicionais": [{"chave": k, "nome": _cob.TAXAS[k][0].split(":")[0], "preco": _cob.TAXAS[k][1], "ativo": bool((sub.get(k) or {}).get("ativa")),
                             "preco_combo": round(_cob.TAXAS[k][1] * (100 - COMBO_PCT) / 100, 2) if k in combo else None, "combo_de": combo.get(k)}
                             for k in ("ia", "folha", "peca", "marca_propria") if k != "folha" or kind in _cob.FOLHA_KINDS if k != "peca" or kind in _cob.PECA_KINDS]}

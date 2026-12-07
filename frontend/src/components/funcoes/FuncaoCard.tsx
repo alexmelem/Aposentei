@@ -3,6 +3,7 @@ import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, TextInput, Vie
 import { useRouter } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { API_URL, api } from "@/src/utils/api";
+import { CancelarAssinatura } from "./CancelarAssinatura";
 
 /** Um serviço contratado: andamento, próximo passo, resultados (abrir, baixar, enviar por e-mail) e para onde o resultado segue. */
 export function FuncaoCard({ f, pro, tok }: { f: any; pro: boolean; tok: string }) {
@@ -28,7 +29,8 @@ export function FuncaoCard({ f, pro, tok }: { f: any; pro: boolean; tok: string 
     <View style={s.card} testID={`funcao-${f.slug}`}>
       <Text style={s.t}>{f.nome}</Text>
       <Text style={[s.tag, { color: f.status_rotulo === "Resultado pronto" ? colors.success : colors.brandPrimary }]}>{f.status_rotulo}</Text>
-      {f.assinatura ? <Text style={s.p}>Assinatura {f.assinatura.periodicidade} · {f.assinatura.status}</Text> : null}
+      {f.assinatura ? <Text style={s.p}>Assinatura {f.assinatura.periodicidade} · {f.assinatura.status}{f.assinatura.cancelada && f.assinatura.acesso_ate ? ` · acesso até ${new Date(f.assinatura.acesso_ate).toLocaleDateString("pt-BR")}` : ""}</Text> : null}
+      {f.assinatura?.pode_cancelar && !pro ? <CancelarAssinatura id={`funcao-${f.slug}`} url={`/assinaturas/${f.assinatura.pedido_id}/cancelar`} acessoAte={f.assinatura.acesso_ate} onDone={() => router.replace("/minhas-funcoes" as any)} /> : null}
       {f.proximo && f.proximo.acao ? (
         <Pressable testID={`funcao-${f.slug}-proximo`} onPress={acao} style={s.prox} accessibilityRole="button">
           <Text style={s.proxL}>Próximo passo</Text>
