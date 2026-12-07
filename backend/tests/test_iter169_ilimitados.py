@@ -1,4 +1,4 @@
-"""Iter169: planos Ilimitados (v9), teste grátis por perfil, assinatura ilimitada, bloqueio por inadimplência e página web."""
+"""Iter169: planos Recorrentes (v9), teste grátis por perfil, assinatura ilimitada, bloqueio por inadimplência e página web."""
 import os
 import sys
 import uuid
@@ -184,9 +184,9 @@ def test_conheca():
     assert "{{" not in h
     assert 'href="#servicos"' in h or "href='#servicos'" in h
     assert 'href="#planos"' in h or "href='#planos'" in h
-    for n in ("Ilimitado Advogado", "Ilimitado Escritório", "Ilimitado Contador", "Ilimitado Empresa", "Trimestral", "Semestral", "Anual"):
+    for n in ("Recorrente Advogado", "Recorrente Escritório", "Recorrente Contador", "Recorrente Empresa", "Trimestral", "Semestral", "Anual"):
         assert n in h, n
-    assert "Incluído nos planos Ilimitados" in h and "Teste grátis no primeiro uso" in h
+    assert "Incluído nos planos Recorrentes" in h and "Teste grátis no primeiro uso" in h
     assert "R$ 280,21" in h and "R$ 519,79" in h
 
 

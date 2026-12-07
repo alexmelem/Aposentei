@@ -10,7 +10,7 @@ const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigi
 const IA_PRECO = 129;  // adicional de IA (conversa), mensal
 const CICLOS: [string, string][] = [["mensal", "Mensal"], ["trimestral", "Trimestral"], ["semestral", "Semestral"], ["anual", "Anual"]];
 
-/** Planos Ilimitados do perfil (planilha v9): quatro ciclos com desconto crescente, usuários adicionais e marca própria sempre mensais. */
+/** Planos Recorrentes do perfil (planilha v9): quatro ciclos com desconto crescente, usuários adicionais e marca própria sempre mensais. */
 export default function Planos() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -84,7 +84,7 @@ export default function Planos() {
           </Pressable>
           <Text style={styles.h1} accessibilityRole="header">Escolha seu plano</Text>
         </View>
-        <Text style={styles.lead}>Ilimitado: acesso a qualquer serviço do seu perfil, sem cobrar por serviço. Quanto maior o ciclo, maior o desconto.</Text>
+        <Text style={styles.lead}>Recorrente: acesso a qualquer serviço do seu perfil, sem cobrar por serviço. Quanto maior o ciclo, maior o desconto.</Text>
         <Text style={styles.muted} testID="planos-uso-justo">O processamento com IA tem limite mensal de usos por causa do uso de dados. Passou do limite? Compre um pacote de usos adicionais, com preço proporcional ao plano.</Text>
 
         {sub?.bloqueado ? <Text style={[styles.lead, { color: colors.error, fontWeight: "700" }]} testID="plans-bloqueado">Uso dos serviços bloqueado por atraso. Pague a cobrança em aberto para desbloquear na hora.</Text> : null}
@@ -126,7 +126,7 @@ export default function Planos() {
                 <Pressable key={x.plano} testID={`plan-${x.plano}`} accessibilityRole="radio" accessibilityState={{ checked: on }} onPress={() => setSel(x.plano)} style={[styles.card, wide && { flex: 1 }, on && styles.cardOn]}>
                   <View style={[styles.radio, on && styles.radioOn]} />
                   <Text style={styles.nome}>{x.nome}{sub?.plano === x.plano ? " · atual" : ""}</Text>
-                  <Text style={styles.muted}>Uso ilimitado · {x.assentos} usuário{x.assentos > 1 ? "s" : ""} ao mesmo tempo</Text>
+                  <Text style={styles.muted}>Acesso a qualquer serviço · {x.assentos} usuário{x.assentos > 1 ? "s" : ""} ao mesmo tempo</Text>
                   <View style={styles.priceRow}><Text style={styles.price} testID={`plan-preco-${x.plano}`}>{brl(cc.por_mes)}</Text><Text style={styles.muted}>/mês</Text></View>
                   {cc.meses > 1 ? <Text style={styles.muted}>{brl(cc.total)} no ciclo de {cc.meses} meses · {cc.desconto}% de desconto</Text> : <Text style={styles.muted}>Preço de tabela, sem compromisso</Text>}
                   <Text style={styles.muted} testID={`plan-limite-${x.plano}`}>Até {x.limite_mes} usos com IA por mês · adicional {brl(x.preco_uso)} por uso</Text>

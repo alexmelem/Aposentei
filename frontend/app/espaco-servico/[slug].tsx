@@ -54,7 +54,7 @@ export default function EspacoServico() {
       const m = String(e?.message || "");
       setErr(m === "limite_uso_mes" ? "Uso com IA do mês atingiu o limite do seu plano. Compre um pacote de usos adicionais para continuar agora." :
         m === "bloqueio_inadimplencia" ? "Uso dos serviços bloqueado por atraso no pagamento. Você continua vendo e baixando o que já fez; o desbloqueio é imediato após o pagamento." :
-        m === "saldo_insuficiente" ? "Saldo insuficiente. Assine um plano Ilimitado para usar todos os serviços do seu perfil." : m.includes("TR-") ? (JSON.parse(m).texto || "Serviço indisponível neste espaço.") : m === "apoio_sem_conteudo" ? "O papel de apoio não usa serviços." : "Não foi possível usar o serviço agora.");
+        m === "saldo_insuficiente" ? "Saldo insuficiente. Assine um plano Recorrente para usar todos os serviços do seu perfil." : m.includes("TR-") ? (JSON.parse(m).texto || "Serviço indisponível neste espaço.") : m === "apoio_sem_conteudo" ? "O papel de apoio não usa serviços." : "Não foi possível usar o serviço agora.");
     } finally { setBusy(false); }
   };
   const ex: Ex[] = feito || pg?.exigencias || [];
@@ -66,7 +66,7 @@ export default function EspacoServico() {
           <View style={s.card} testID="espaco-servico-resumo">
             <Text style={s.h1}>{pg.nome}</Text>
             {pg.descricao ? <Text style={s.lead} testID="espaco-servico-descricao">{pg.descricao}</Text> : null}
-            <Text style={s.lead} testID="espaco-servico-custo">{pg.isento ? "Conta interna: sem consumo de crédito." : pg.ilimitado ? (pg.limite_mes && pg.usos_mes >= pg.limite_mes ? (pg.usos_extras ? `Limite do mês atingido: este uso sai dos ${pg.usos_extras} usos adicionais.` : "Limite de usos com IA do mês atingido. Compre um pacote de usos adicionais no painel.") : `Incluído no seu plano Ilimitado · ${pg.usos_mes} de ${pg.limite_mes} usos com IA no mês.`) : pg.teste_gratis ? "Teste grátis: o primeiro uso deste serviço não tem custo." : `${pg.creditos} crédito(s) por uso · saldo ${pg.saldo}`}</Text>
+            <Text style={s.lead} testID="espaco-servico-custo">{pg.isento ? "Conta interna: sem consumo de crédito." : pg.ilimitado ? (pg.limite_mes && pg.usos_mes >= pg.limite_mes ? (pg.usos_extras ? `Limite do mês atingido: este uso sai dos ${pg.usos_extras} usos adicionais.` : "Limite de usos com IA do mês atingido. Compre um pacote de usos adicionais no painel.") : `Incluído no seu plano Recorrente · ${pg.usos_mes} de ${pg.limite_mes} usos com IA no mês.`) : pg.teste_gratis ? "Teste grátis: o primeiro uso deste serviço não tem custo." : `${pg.creditos} crédito(s) por uso · saldo ${pg.saldo}`}</Text>
           </View>
           {pg.bloqueado ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-bloqueado">Uso dos serviços bloqueado por atraso no pagamento. Você continua vendo e baixando o que já fez.</Text> : null}
           {!pg.trava?.pode ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-trava">{pg.trava?.texto}</Text> : naFerramenta ? (

@@ -1,4 +1,4 @@
-"""Iter170: preços do consumidor (= escritório × R$7), Ilimitado Consumidor, troca de plano no meio do ciclo, recibo da assinatura e Triagem do advogado."""
+"""Iter170: preços do consumidor (= escritório × R$7), Recorrente Consumidor, troca de plano no meio do ciclo, recibo da assinatura e Triagem do advogado."""
 import os
 import sys
 import uuid

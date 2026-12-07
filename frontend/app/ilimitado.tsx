@@ -12,7 +12,7 @@ const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigi
 const CICLOS: [string, string][] = [["mensal", "Mensal"], ["trimestral", "Trimestral"], ["semestral", "Semestral"], ["anual", "Anual"]];
 const FORMAS: [string, string][] = [["PIX", "Pix"], ["BOLETO", "Boleto"], ["CREDIT_CARD", "Cartão"]];
 
-/** Ilimitado do consumidor: todos os serviços pagos do consumidor, com os mesmos descontos por ciclo dos profissionais. */
+/** Recorrente do consumidor: todos os serviços pagos do consumidor, com os mesmos descontos por ciclo dos profissionais. */
 export default function IlimitadoConsumidor() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -46,18 +46,18 @@ export default function IlimitadoConsumidor() {
       api<any>("/consumidor/ilimitado").then(setInfo).catch(() => {});
     } catch (e: any) {
       const m = String(e?.message || "");
-      setMsg({ ok: false, t: m === "cpf_obrigatorio" ? "Cadastre seu CPF em Conta para assinar." : m.includes("SV-02") ? "Seu plano Ilimitado já está ativo." : "Não foi possível criar o pedido agora." });
+      setMsg({ ok: false, t: m === "cpf_obrigatorio" ? "Cadastre seu CPF em Conta para assinar." : m.includes("SV-02") ? "Seu plano Recorrente já está ativo." : "Não foi possível criar o pedido agora." });
     } finally { setBusy(false); }
   };
   return (
     <View style={s.root}>
-      <ScreenHeader title="Plano Ilimitado" />
+      <ScreenHeader title="Plano Recorrente" />
       {info === null ? <ActivityIndicator style={{ marginTop: spacing.xl }} color={colors.brandPrimary} /> : info === false ? <Text style={[s.d, { padding: spacing.lg }]}>Não foi possível carregar o plano.</Text> : (
         <ScrollView contentContainerStyle={[s.scroll, { paddingBottom: insets.bottom + spacing.xl }]}>
           <Text style={s.h1} accessibilityRole="header">{info.plano.nome}</Text>
           <Text style={s.body}>Todos os serviços pagos para você: relatórios, simulação, revisão, recurso, perícia, isenção de IR, restituição, guia e planejamento, sem pagar por serviço.</Text>
-          <Text style={s.d} testID="ilim-limite">O Ilimitado libera qualquer serviço pago para você. Pelo uso de dados no processamento com IA, vale para até {info.plano.limite_mes} serviços diferentes por mês; o limite zera todo mês. Depois disso, o serviço pode ser comprado avulso.</Text>
-          {info.ativo ? <Text style={[s.body, { color: colors.success, fontWeight: "800" }]} testID="ilim-ativo">Seu plano Ilimitado está ativo{info.pedido?.pago_ate ? ` até ${new Date(info.pedido.pago_ate).toLocaleDateString("pt-BR")}` : ""}.</Text> : (<>
+          <Text style={s.d} testID="ilim-limite">O Recorrente libera qualquer serviço pago para você. Pelo uso de dados no processamento com IA, vale para até {info.plano.limite_mes} serviços diferentes por mês; o limite zera todo mês. Depois disso, o serviço pode ser comprado avulso.</Text>
+          {info.ativo ? <Text style={[s.body, { color: colors.success, fontWeight: "800" }]} testID="ilim-ativo">Seu plano Recorrente está ativo{info.pedido?.pago_ate ? ` até ${new Date(info.pedido.pago_ate).toLocaleDateString("pt-BR")}` : ""}.</Text> : (<>
             {info.pedido && ["aguardando_pagamento", "aguardando_link"].includes(info.pedido.status) ? (
               <View style={[s.box, { borderColor: colors.warning }]} testID="ilim-aberto">
                 <Text style={s.body}>Você tem um pedido em aberto: {info.pedido.nome}.</Text>
@@ -94,10 +94,10 @@ export default function IlimitadoConsumidor() {
                 })}
                 <View style={s.sep} />
                 <View style={s.linha}><Text style={[s.d, { flex: 1 }]}>Pagando cada serviço</Text><Text style={s.v} testID="ilim-comp-avulso">{brl(avulso)}</Text></View>
-                {c ? <View style={s.linha}><Text style={[s.d, { flex: 1 }]}>No Ilimitado ({ciclo}, {c.meses} {c.meses > 1 ? "meses" : "mês"})</Text><Text style={s.v} testID="ilim-comp-plano">{brl(c.total)}</Text></View> : null}
+                {c ? <View style={s.linha}><Text style={[s.d, { flex: 1 }]}>No Recorrente ({ciclo}, {c.meses} {c.meses > 1 ? "meses" : "mês"})</Text><Text style={s.v} testID="ilim-comp-plano">{brl(c.total)}</Text></View> : null}
                 {c && marc.length ? (
                   <Text style={[s.body, { fontWeight: "800", color: economia > 0 ? colors.success : colors.onSurface }]} testID="ilim-comp-resultado">
-                    {economia > 0 ? `Você economiza ${brl(economia)} com o Ilimitado.` : `Para esses serviços, pagar cada um sai ${brl(-economia)} mais barato. O Ilimitado compensa se você usar mais serviços no período.`}
+                    {economia > 0 ? `Você economiza ${brl(economia)} com o Recorrente.` : `Para esses serviços, pagar cada um sai ${brl(-economia)} mais barato. O Recorrente compensa se você usar mais serviços no período.`}
                   </Text>
                 ) : null}
               </View>

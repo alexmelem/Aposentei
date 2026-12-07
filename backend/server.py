@@ -4126,7 +4126,7 @@ def _landing_catalogo_html() -> str:
             return f"{_brl_txt((i.get('preco_mensal_centavos') or 0) / 100)} por mês"
         if i.get("preco_centavos") is not None and i.get("perfil") == "consumidor":
             return _brl_txt(i["preco_centavos"] / 100)
-        return "Teste grátis no primeiro uso · incluído nos planos Ilimitados" if _cob.TESTE_GRATIS.get(i.get("perfil")) == i.get("slug") else "Incluído nos planos Ilimitados"
+        return "Teste grátis no primeiro uso · incluído nos planos Recorrentes" if _cob.TESTE_GRATIS.get(i.get("perfil")) == i.get("slug") else "Incluído nos planos Recorrentes"
     blocos = []
     for k, t, itens in perfis:
         li = "".join(f"<li><b>{_esc(i['nome'])}</b>{_esc(i.get('descricao') or '')}<br><span class='pr'>{_esc(preco(i))}</span></li>" for i in itens)
@@ -4137,7 +4137,7 @@ def _landing_catalogo_html() -> str:
 
 
 def _landing_planos_html() -> str:
-    """Planos à venda (planilha v9: os 4 Ilimitados, em 4 ciclos), a partir da mesma tabela da cobrança."""
+    """Planos à venda (planilha v9: os 4 Recorrentes, em 4 ciclos), a partir da mesma tabela da cobrança."""
     nomes = {"mensal": "Mensal", "trimestral": "Trimestral", "semestral": "Semestral", "anual": "Anual"}
     cards = []
     for p in _cob.ilimitados_para():
@@ -4146,10 +4146,10 @@ def _landing_planos_html() -> str:
                      f"<ul><li>Acesso a qualquer serviço do perfil, sem cobrar por serviço</li><li>Até {p['limite_mes']} usos com IA por mês (uso adicional {_brl_txt(p['preco_uso'])})</li>"
                      f"<li>{p['assentos']} usuário{'s' if p['assentos'] > 1 else ''} ao mesmo tempo</li>"
                      + (f"<li>Usuário adicional: {_brl_txt(p['assento_extra'])} por mês</li>" if p["assento_extra"] else "<li>Todos os serviços pagos do consumidor</li>") + f"{cic}</ul></div>")
-    return ("<section id='planos'><div class='w'><h2>Planos Ilimitados para você e para profissionais</h2>"
-            "<p class='sub'>Uso ilimitado dos serviços do seu perfil. Quanto maior o ciclo, maior o desconto: 10% no trimestral, 15% no semestral e 20% no anual.</p>"
+    return ("<section id='planos'><div class='w'><h2>Planos Recorrentes para você e para profissionais</h2>"
+            "<p class='sub'>Acesso a qualquer serviço do seu perfil, sem cobrar por serviço. Quanto maior o ciclo, maior o desconto: 10% no trimestral, 15% no semestral e 20% no anual.</p>"
             f"<div class='plans'>{''.join(cards)}</div>"
-            "<p class='fine'><b>Ilimitado</b> é o acesso a qualquer serviço do perfil, sem cobrança por serviço. O processamento com IA tem limite mensal por uso de dados; "
+            "<p class='fine'><b>Recorrente</b> é o acesso a qualquer serviço do perfil, sem cobrança por serviço. O processamento com IA tem limite mensal por uso de dados; "
             "passou do limite, compre um pacote de 10, 25 ou 50 usos adicionais, com preço proporcional ao plano (no consumidor, o serviço extra pode ser comprado avulso).</p>"
             f"<p class='fine'>Adicional de IA: use os serviços conversando com a IA (150 conversas por mês) por {_brl_txt(_cob.TAXAS['ia'][1])} por mês. Adicionais são sempre mensais. Marca própria (seu logo nos documentos e nas telas): {_brl_txt(_cob.TAXAS['marca_propria'][1])} por mês. "
             f"Com atraso de mais de {_cob.TOLERANCIA_DIAS_UTEIS} dias úteis, o uso dos serviços fica bloqueado até o pagamento; você continua entrando, vendo e baixando o que já fez. "
@@ -15556,7 +15556,7 @@ _ASAAS_CICLO = {"mensal": "MONTHLY", "trimestral": "QUARTERLY", "semestral": "SE
 
 
 async def _ilim_pf_ativo(user_id: str, slug: Optional[str] = None) -> bool:
-    """Ilimitado do consumidor pago e dentro do período. Com slug: o serviço precisa ter sido liberado pelo plano neste mês (uso justo)."""
+    """Recorrente do consumidor pago e dentro do período. Com slug: o serviço precisa ter sido liberado pelo plano neste mês (uso justo)."""
     if not await db.servico_pedidos.find_one({"user_id": user_id, "slug": ILIM_PF, "status": "pago", "pago_ate": {"$gt": now_utc()}}, {"_id": 1}):
         return False
     return True if slug is None else bool(await db.ilim_pf_usos.find_one({"user_id": user_id, "slug": slug, "mes": _cob.inicio_mes()}, {"_id": 1}))
@@ -15569,7 +15569,7 @@ async def _ilim_pf_uso(user_id: str) -> dict:
 
 @api.post("/servicos/{slug}/usar-ilimitado")
 async def servico_usar_ilimitado(slug: str, user=Depends(get_user)):
-    """Libera um serviço pago pelo Ilimitado do consumidor: até 5 serviços diferentes por mês (uso de dados); depois, compra avulsa."""
+    """Libera um serviço pago pelo Recorrente do consumidor: até 5 serviços diferentes por mês (uso de dados); depois, compra avulsa."""
     item = next((i for i in _cat.vitrine(_cob.CATALOGO) if i["slug"] == slug), None)
     if not item or not (item.get("preco_centavos") or item.get("preco_mensal_centavos")):
         raise HTTPException(status_code=404, detail="servico_inexistente")
@@ -15592,7 +15592,7 @@ class IlimPfIn(BaseModel):
 
 @api.get("/consumidor/ilimitado")
 async def ilim_pf_info(req: Request):
-    """Plano Ilimitado do consumidor: preço de cada ciclo e, com login, se está ativo."""
+    """Plano Recorrente do consumidor: preço de cada ciclo e, com login, se está ativo."""
     user = await _user_opt(req)
     ped = await db.servico_pedidos.find_one({"user_id": user["user_id"], "slug": ILIM_PF}, {"_id": 0}, sort=[("created_at", DESCENDING)]) if user else None
     return {"plano": _cob.ilimitados_para("consumidor")[0], "ativo": bool(user) and await _ilim_pf_ativo(user["user_id"]), "pedido": _iso_all(ped) if ped else None}
@@ -15600,16 +15600,16 @@ async def ilim_pf_info(req: Request):
 
 @api.post("/consumidor/ilimitado/pedido")
 async def ilim_pf_pedido(body: IlimPfIn, user=Depends(get_user)):
-    """Assinatura do Ilimitado do consumidor; a operadora gera a cobrança de cada ciclo e o pagamento estende o acesso."""
+    """Assinatura do Recorrente do consumidor; a operadora gera a cobrança de cada ciclo e o pagamento estende o acesso."""
     if await _ilim_pf_ativo(user["user_id"]):
-        raise HTTPException(status_code=409, detail={"codigo": "SV-02", "texto": "Seu plano Ilimitado já está ativo."})
+        raise HTTPException(status_code=409, detail={"codigo": "SV-02", "texto": "Seu plano Recorrente já está ativo."})
     aberto = await db.servico_pedidos.find_one({"user_id": user["user_id"], "slug": ILIM_PF, "status": {"$in": ["aguardando_pagamento", "aguardando_link"]},
                                                 "created_at": {"$gt": now_utc() - timedelta(days=3)}}, {"_id": 0}, sort=[("created_at", DESCENDING)])
     if aberto:  # pedido em aberto: devolve o mesmo link, sem criar outra assinatura
         return _iso_all(aberto)
     pc = _cob.preco_ciclo("ilim_consumidor", body.ciclo)
     pid = f"sp_{uuid.uuid4().hex[:12]}"
-    doc = {"pedido_id": pid, "user_id": user["user_id"], "slug": ILIM_PF, "nome": f"Ilimitado Consumidor ({body.ciclo})", "centavos": int(round(pc["total"] * 100)),
+    doc = {"pedido_id": pid, "user_id": user["user_id"], "slug": ILIM_PF, "nome": f"Recorrente Consumidor ({body.ciclo})", "centavos": int(round(pc["total"] * 100)),
            "forma": body.forma, "periodicidade": body.ciclo, "status": "aguardando_pagamento", "created_at": now_utc()}
     if "admin" in (user.get("role"), user.get("real_role")):  # conta interna: ativo sem cobrança
         doc.update({"status": "pago", "isento": True, "paid_at": now_utc(), "pago_ate": now_utc() + timedelta(days=CICLO_DIAS[body.ciclo])})
@@ -15621,7 +15621,7 @@ async def ilim_pf_pedido(body: IlimPfIn, user=Depends(get_user)):
         cust = await _asaas_customer(user)
         sub = await _asaas("POST", "/subscriptions", {"customer": cust, "billingType": body.forma, "value": pc["total"], "cycle": _ASAAS_CICLO[body.ciclo],
                                                       "nextDueDate": (now_utc() + timedelta(days=1)).date().isoformat(), "externalReference": f"servico:{pid}",
-                                                      "description": f"Aposentei! - Ilimitado Consumidor ({body.ciclo})"})
+                                                      "description": f"Aposentei! - Recorrente Consumidor ({body.ciclo})"})
         doc.update({"subscription_id": sub.get("id"), "renovacao_automatica": True})
         with suppress(Exception):
             first = ((await _asaas("GET", f"/subscriptions/{sub['id']}/payments")).get("data") or [None])[0]
@@ -15654,7 +15654,7 @@ async def _assinatura_on_paid(p: dict) -> bool:
     o = {**o, "status": "pago", "paid_at": o.get("paid_at") or now_utc()}
     asyncio.create_task(_drive_recibo_pagamento(o))
     ilim = o.get("slug") == ILIM_PF
-    await _notify(o["user_id"], "Pagamento confirmado" if primeiro else ("Plano Ilimitado renovado" if ilim else "Acompanhamento renovado"),
+    await _notify(o["user_id"], "Pagamento confirmado" if primeiro else ("Plano Recorrente renovado" if ilim else "Acompanhamento renovado"),
                   (f"O {o['nome']} está ativo: todos os serviços pagos liberados." if ilim else f"O serviço {o['nome']} foi liberado.") if primeiro
                   else (f"Recebemos a renovação do {o['nome']}. O plano continua ativo." if ilim else f"Recebemos a renovação de {o['nome']}. O acompanhamento continua ativo."), "pagamento")
     return True
@@ -17429,7 +17429,7 @@ async def transferencia_devolutiva(transf_id: str, body: DevolutivaIn, ctx=Depen
 
 
 def _planos_resumo(kind: str) -> list:
-    """Planos à venda para o perfil (v9: só os Ilimitados), com o preço de cada ciclo."""
+    """Planos à venda para o perfil (v9: só os Recorrentes), com o preço de cada ciclo."""
     return _cob.ilimitados_para(kind)
 
 
@@ -17539,7 +17539,7 @@ async def office_billing(ctx=Depends(office_ctx)):
 async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
     """Pedido de plano, taxas e pacote. Os créditos só entram com o pagamento confirmado."""
     _office_owner(ctx)
-    # v9: só os planos Ilimitados do perfil estão à venda; pacote de crédito e plano por crédito saíram da venda
+    # v9: só os planos Recorrentes do perfil estão à venda; pacote de crédito e plano por crédito saíram da venda
     if body.plano and (body.plano not in _cob.ILIMITADOS or _cob.ILIMITADOS[body.plano]["kind"] != ctx["office"]["kind"]):
         raise HTTPException(status_code=400, detail="plano_fora_de_venda")
     if body.pacote_creditos:
@@ -18520,7 +18520,7 @@ async def office_processos(ctx=Depends(office_ctx)):
     if not sub.get("plano"):  # sem plano: não há limite de processos para mostrar
         return {"usados": 0, "limite": 0, "alerta_80": False, "excedente": 0, "texto": ""}
     if sub.get("plano") in _cob.ILIMITADOS:
-        return {"usados": 0, "limite": 0, "alerta_80": False, "excedente": 0, "ilimitado": True, "texto": "Uso ilimitado no seu plano"}
+        return {"usados": 0, "limite": 0, "alerta_80": False, "excedente": 0, "ilimitado": True, "texto": "Uso no seu plano Recorrente"}
     lim = _cob.PLANOS.get(sub.get("plano") or "escritorio", _cob.PLANOS["escritorio"]).get("processos_mes", 0)
     ini = now_utc().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     keys = await db.consumos.distinct("key", {"office_id": ctx["office_id"], "at": {"$gte": ini}, "status": {"$ne": "estornado"}})

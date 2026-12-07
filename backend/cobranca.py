@@ -24,17 +24,17 @@ TAXAS = {"marca_propria": ("Marca própria", 149.0), "ia": ("Adicional de IA: us
          "assento": ("Usuário adicional", 89.0)}
 IA_FRANQUIA = 150
 CREDITO_AVULSO = 7.0
-# planilha de assinaturas v9 (dez/2026): só os 4 Ilimitados à venda (os planos por crédito acima ficam para quem já assinou)
+# planilha de assinaturas v9 (dez/2026): só os 4 Recorrentes à venda (os planos por crédito acima ficam para quem já assinou)
 ILIMITADOS = {
-    "ilim_advogado": {"nome": "Ilimitado Advogado", "assentos": 1, "anual": 2690.0, "assento_extra": 199.0, "kind": "escritorio"},
-    "ilim_escritorio": {"nome": "Ilimitado Escritório", "assentos": 2, "anual": 4990.0, "assento_extra": 199.0, "kind": "escritorio"},
-    "ilim_contador": {"nome": "Ilimitado Contador", "assentos": 1, "anual": 3290.0, "assento_extra": 239.0, "kind": "contabil"},
-    "ilim_empresa": {"nome": "Ilimitado Empresa", "assentos": 1, "anual": 4290.0, "assento_extra": 299.0, "kind": "empresa"},
+    "ilim_advogado": {"nome": "Recorrente Advogado", "assentos": 1, "anual": 2690.0, "assento_extra": 199.0, "kind": "escritorio"},
+    "ilim_escritorio": {"nome": "Recorrente Escritório", "assentos": 2, "anual": 4990.0, "assento_extra": 199.0, "kind": "escritorio"},
+    "ilim_contador": {"nome": "Recorrente Contador", "assentos": 1, "anual": 3290.0, "assento_extra": 239.0, "kind": "contabil"},
+    "ilim_empresa": {"nome": "Recorrente Empresa", "assentos": 1, "anual": 4290.0, "assento_extra": 299.0, "kind": "empresa"},
     # consumidor (dez/2026): tabela R$ 99,90 por mês, todos os serviços pagos do consumidor; mesmos descontos por ciclo
-    "ilim_consumidor": {"nome": "Ilimitado Consumidor", "assentos": 1, "anual": 959.04, "assento_extra": 0.0, "kind": "consumidor"},
+    "ilim_consumidor": {"nome": "Recorrente Consumidor", "assentos": 1, "anual": 959.04, "assento_extra": 0.0, "kind": "consumidor"},
 }
 CICLOS = {"mensal": (1, 0), "trimestral": (3, 10), "semestral": (6, 15), "anual": (12, 20)}  # meses e desconto (%) sobre o preço de tabela
-# uso justo (dez/2026): "Ilimitado" = acesso a qualquer serviço do perfil sem cobrar por serviço; o processamento com IA tem limite mensal
+# uso justo (dez/2026): "Recorrente" = acesso a qualquer serviço do perfil sem cobrar por serviço; o processamento com IA tem limite mensal
 # por uso de dados. Passou do limite: pacote de usos adicionais, a preço proporcional ao plano (tabela mensal ÷ limite).
 LIMITE_MES = {"ilim_advogado": 30, "ilim_contador": 40, "ilim_empresa": 50, "ilim_escritorio": 75, "ilim_consumidor": 5}
 PACOTES_USO = (10, 25, 50)
@@ -379,7 +379,7 @@ def montar_itens(plano: Optional[str], periodicidade: str, marca_propria: bool, 
     itens = []
     if plano in ILIMITADOS:
         pc = preco_ciclo(plano, periodicidade)
-        itens.append({"tipo": "plano", "codigo": plano, "descricao": f"{ILIMITADOS[plano]['nome']} ({periodicidade}) — uso ilimitado", "valor": pc["total"],
+        itens.append({"tipo": "plano", "codigo": plano, "descricao": f"{ILIMITADOS[plano]['nome']} ({periodicidade}) — acesso a qualquer serviço do perfil", "valor": pc["total"],
                       "creditos": 0, "periodicidade": periodicidade, "meses": pc["meses"], "ilimitado": True})
     elif plano:
         p = PLANOS[plano]

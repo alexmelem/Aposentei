@@ -28,7 +28,7 @@ export const DESTINO: Record<string, { pathname: string; params?: any }> = {
 };
 // grátis sem conta: só a triagem; o teste grátis e os demais pedem conta
 export const GRATIS_SEM_CONTA = ["diagnostico-caso"];
-const rotulo = (i: any, teste: string | null) => (GRATIS_SEM_CONTA.includes(i.slug) ? "Grátis, sem conta" : i.slug === teste ? "Teste grátis com conta" : "No plano Ilimitado");
+const rotulo = (i: any, teste: string | null) => (GRATIS_SEM_CONTA.includes(i.slug) ? "Grátis, sem conta" : i.slug === teste ? "Teste grátis com conta" : "No plano Recorrente");
 const PROF_T: Record<string, string> = { escritorio: "Serviços para advogados e escritórios", contabil: "Serviços para contadores", empresa: "Serviços para empresas" };
 const brl = (c?: number | null) => (c == null ? "" : c === 0 ? "Gratuito" : `R$ ${(c / 100).toFixed(2).replace(".", ",").replace(",00", "")}`);
 const slug = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
@@ -77,7 +77,7 @@ export function Vitrine() {
       <Text style={s.h}>Caminhos</Text>
       <Pressable testID="vitrine-ilimitado" accessibilityRole="button" onPress={() => router.push("/ilimitado" as any)}
         style={({ pressed }) => [s.item, { borderColor: colors.brandPrimary, marginBottom: spacing.sm }, pressed && { opacity: 0.8 }]}>
-        <Text style={s.nome}>Plano Ilimitado — todos os serviços pagos</Text>
+        <Text style={s.nome}>Plano Recorrente — todos os serviços pagos</Text>
         <Text style={s.anual}>Use todos os serviços para você sem pagar por serviço.</Text>
         <View style={s.precoBox}><Text style={s.preco}>a partir de R$ 79,92/mês</Text></View>
       </Pressable>
