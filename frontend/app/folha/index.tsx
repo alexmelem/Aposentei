@@ -19,7 +19,10 @@ export default function FolhaPainel() {
   const [err, setErr] = useState<string | null>(null);
   const [nova, setNova] = useState(false);
   const [f, setF] = useState({ razao: "", cnpj: "", regime: "geral", rat_pct: "2" });
-  const load = useCallback(() => { api<any>("/folha/painel").then(setD).catch((e) => setErr(String(e?.message) === "folha_so_contador_empresa" ? "A folha de pagamento é do espaço do contador ou da empresa." : "Não foi possível carregar.")); }, []);
+  const [bloq, setBloq] = useState(false);
+  const load = useCallback(() => {
+    api<any>("/folha/painel").then(setD).catch((e) => { const m = String(e?.message); if (m === "folha_adicional") setBloq(true); else setErr(m === "folha_so_contador_empresa" ? "A folha de pagamento é do espaço do contador ou da empresa." : "Não foi possível carregar."); });
+  }, []);
   useFocusEffect(load);
   const criar = async () => {
     if (f.razao.trim().length < 2) return;
@@ -32,11 +35,28 @@ export default function FolhaPainel() {
     <View style={s.root}>
       <ScreenHeader title="Folha de pagamento" />
       <ScrollView contentContainerStyle={[s.scroll, { paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
-        {err ? <Text style={s.err}>{err}</Text> : !d ? <ActivityIndicator color={colors.brandPrimary} /> : (<>
+        {bloq ? (
+          <View style={s.card} testID="folha-bloq">
+            <Text style={s.t}>Folha de pagamento: adicional do Plano Recorrente</Text>
+            <Text style={s.small}>R$ 100,00 por mês. Cadastre empresas e funcionários sem limite, importe a planilha, emita holerites, guias, férias, 13º e rescisão, os valores para a DCTFWeb e o DARF, os lançamentos contábeis e envie tudo ao cliente por e-mail.</Text>
+            <Pressable testID="folha-bloq-planos" onPress={() => router.push("/planos" as any)} style={s.cta} accessibilityRole="button"><Text style={s.ctaT}>Adicionar a folha ao meu plano</Text></Pressable>
+          </View>
+        ) : err ? <Text style={s.err}>{err}</Text> : !d ? <ActivityIndicator color={colors.brandPrimary} /> : (<>
           <View style={s.card} testID="folha-vencimentos">
             <Text style={s.h}>Próximos vencimentos (competência {d.vencimentos.competencia.slice(5)}/{d.vencimentos.competencia.slice(0, 4)})</Text>
             <Text style={s.small}>Salários até {fmt(d.vencimentos.salarios)} · DCTFWeb (INSS e IRRF) e FGTS Digital até {fmt(d.vencimentos.inss_irrf_dctfweb)}</Text>
           </View>
+          {d.ferias?.length ? (
+            <View style={[s.card, { borderColor: colors.warning }]} testID="folha-ferias">
+              <Text style={s.t}>Férias perto de vencer o segundo período</Text>
+              {d.ferias.map((a: any) => (
+                <Pressable key={a.func_id} testID={`folha-ferias-${a.func_id}`} onPress={() => router.push(`/folha/${a.empresa_id}` as any)} accessibilityRole="button">
+                  <Text style={[s.small, { color: a.em_dobro ? colors.error : colors.onSurface }]}>• {a.nome} ({a.razao}): conceder até {fmt(a.limite)} · {a.em_dobro ? "prazo vencido, férias em dobro" : `faltam ${a.dias_para_limite} dias`}</Text>
+                </Pressable>
+              ))}
+              <Text style={s.small}>Avisamos também por e-mail. Emitir o recibo de férias do funcionário conta o período como concedido.</Text>
+            </View>
+          ) : null}
           <Text style={s.h}>Empresas</Text>
           {d.empresas.length ? d.empresas.map((e: any) => (
             <Pressable key={e.empresa_id} testID={`folha-emp-${e.empresa_id}`} onPress={() => router.push(`/folha/${e.empresa_id}` as any)} style={s.card} accessibilityRole="button">
@@ -84,7 +104,9 @@ export default function FolhaPainel() {
 
 export const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { gap: spacing.md, padding: spacing.lg, width: "100%", maxWidth: 860, alignSelf: "center" },
+  scroll: { gap: spacing.md, padding: spacing.lg, width: "100%", maxWidth: 1200, alignSelf: "center" },
+  chk: { width: 24, height: 24, borderRadius: 6, borderWidth: 2, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  chkOn: { backgroundColor: colors.brandPrimary },
   card: { gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   t: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
@@ -100,6 +122,11 @@ export const s = StyleSheet.create({
   mes: { minWidth: 72, padding: spacing.xs, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, alignItems: "center", backgroundColor: colors.surface },
   mesL: { fontSize: 12, color: colors.muted },
   mesS: { fontSize: 12, fontWeight: "800" },
+  tiles: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.xs },
+  tile: { flexGrow: 1, minWidth: 140, padding: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  tileS: { flexGrow: 1, minWidth: 100, paddingVertical: 4, paddingHorizontal: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.surface },
+  tileL: { fontSize: 13, color: colors.muted },
+  tileV: { fontSize: 18, fontWeight: "800", color: colors.onSurface },
   cta: { minHeight: 52, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md, marginTop: spacing.sm },
   ctaT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary, textAlign: "center" },
   ghost: { minHeight: 52, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },

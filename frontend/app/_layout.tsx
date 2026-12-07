@@ -2,7 +2,7 @@ import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 import { Stack, usePathname, useRouter, useSegments } from "expo-router";
 import { track } from "@/src/utils/analytics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ActivityIndicator, LogBox, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, LogBox, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -38,6 +38,7 @@ function Gate() {
   const [nudge, setNudge] = useState(false);
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
+  const { width } = useWindowDimensions();
   useEffect(() => { if (pathname) track("screen_view", { screen_name: pathname.replace(/\/[a-z]{2,6}_[a-z0-9]{6,}/gi, "/:id").replace(/\/[0-9a-f-]{12,}/gi, "/:id") }); }, [pathname]);
 
   useEffect(() => {
@@ -109,10 +110,12 @@ function Gate() {
     );
   }
     const isAdmin = segments[0] === "admin";
-    const largo = ["escritorio", "planos", "office-tools", "office-empresa"].includes(String(segments[0]));  // telas profissionais usam a largura do computador
+    const largo = ["escritorio", "planos", "office-tools", "office-empresa", "folha", "admin"].includes(String(segments[0]));  // telas profissionais usam a largura do computador
+    // tablet e computador: a tela ocupa mais largura (sem ficar com cara de celular no meio); no celular, a largura toda
+    const maxW = width < 768 ? undefined : largo || isAdmin ? 1280 : 1040;
     return (
-    <View style={styles.webOuter}>
-      <View style={[styles.webInner, Platform.OS === "web" && { maxWidth: isAdmin ? (segments.length > 1 ? 820 : 1200) : largo ? 1280 : 640 }]}>
+    <View style={[styles.webOuter, width >= 768 && { backgroundColor: colors.surfaceTertiary }]}>
+      <View style={[styles.webInner, maxW ? { maxWidth: maxW } : null]}>
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }} />
       </View>
       {nudge ? (

@@ -34,7 +34,7 @@ export default function IlimitadoConsumidor() {
   }, [user]));
   const c = info?.plano?.ciclos.find((x: any) => x.ciclo === ciclo);
   const avulso = servs.filter((i) => marc.includes(i.slug)).reduce((t, i) => t + i.preco_centavos / 100, 0);
-  const economia = c ? avulso - c.total : 0;
+  const economia = c ? avulso - c.por_mes : 0;  // um mês de uso: serviços marcados × mensalidade do ciclo
   const assinar = async () => {
     if (!user) { await AsyncStorage.setItem("apos_login", "/ilimitado"); router.push({ pathname: "/(auth)/pin", params: { modo: "criar" } } as any); return; }
     setBusy(true); setMsg(null);
@@ -92,14 +92,12 @@ export default function IlimitadoConsumidor() {
                     </Pressable>
                   );
                 })}
+                {c && economia > 0 ? (<>
                 <View style={s.sep} />
-                <View style={s.linha}><Text style={[s.d, { flex: 1 }]}>Pagando cada serviço</Text><Text style={s.v} testID="ilim-comp-avulso">{brl(avulso)}</Text></View>
-                {c ? <View style={s.linha}><Text style={[s.d, { flex: 1 }]}>No Recorrente ({ciclo}, {c.meses} {c.meses > 1 ? "meses" : "mês"})</Text><Text style={s.v} testID="ilim-comp-plano">{brl(c.total)}</Text></View> : null}
-                {c && marc.length ? (
-                  <Text style={[s.body, { fontWeight: "800", color: economia > 0 ? colors.success : colors.onSurface }]} testID="ilim-comp-resultado">
-                    {economia > 0 ? `Você economiza ${brl(economia)} com o Recorrente.` : `Para esses serviços, pagar cada um sai ${brl(-economia)} mais barato. O Recorrente compensa se você usar mais serviços no período.`}
-                  </Text>
-                ) : null}
+                <View style={s.linha}><Text style={[s.d, { flex: 1 }]}>Pagando cada serviço no mês</Text><Text style={s.v} testID="ilim-comp-avulso">{brl(avulso)}</Text></View>
+                {c ? <View style={s.linha}><Text style={[s.d, { flex: 1 }]}>No Recorrente ({ciclo}), por mês</Text><Text style={s.v} testID="ilim-comp-plano">{brl(c.por_mes)}</Text></View> : null}
+                <Text style={[s.body, { fontWeight: "800", color: colors.success }]} testID="ilim-comp-resultado">Você economiza {brl(economia)} por mês com o Recorrente.</Text>
+                </>) : <Text style={s.d} testID="ilim-comp-dica">Marque os serviços que pretende usar: mostramos a economia quando o Recorrente sair mais barato.</Text>}
               </View>
             ) : null}
             <Text style={s.lbl}>Forma de pagamento</Text>

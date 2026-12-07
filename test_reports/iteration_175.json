@@ -1,0 +1,53 @@
+{
+  "summary": "Iter175 review of the payroll (folha) add-on. Backend: 51 pytest cases (173/174/175 suites plus the new test_iter176_folha_review.py). One CRITICAL bug was found and fixed: POST /folha/.../enviar always returned 500. After the fix, 50 of 51 pass. The remaining failure is a business-logic bug: re-emitting the férias PDF skips an acquisition period. Two tests failed once with requests exceptions and passed on rerun; that was network flakiness. Frontend (Playwright, 390/768/1280/1920): the folha-bloq paywall leads to /planos and the plans-folha checkbox works. folha-ferias alerts, folha-totais, the 6 document chips, the 'último: X' placeholders, folha-usar-anterior and folha-copiado all work. previa-adicional shows '+ R$ 100/mês'. previa-comparativo shows only when the plan is cheaper. ilim-comp-dica works. The left sidebar appears at >=1024 and mobile still has bottom tabs. Sending from the UI failed once with 502 because the e-mail provider rate-limited us (429), and the UI then showed a generic message.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/folha/empresas/{eid}/competencias/{comp}/enviar", "issue": "FIXED by T1. Always returned 500 'TypeError: can only join an iterable'. Cause: \"\".join(f\"...{await _folha_link(...)}\" for t in ...) is an async generator. Changed to a list comprehension at server.py:19005. Now 200: company e-mail plus one personal holerite link per employee with an e-mail. The personal PDF contains only that employee. All 6 public links return a PDF and an invalid token returns 404.", "priority": "CRITICAL"},
+      {"endpoint": "GET /api/folha/empresas/{eid}/funcionarios/{fid}/ferias?pdf=true", "issue": "Every PDF emission sets ferias_quitadas_ate = the current oldest open period. Downloading the same recibo twice therefore marks the NEXT period as granted (2026-01-05 -> 2027-01-05 in the test), and the alert disappears for a period that was never taken. Fractioned férias (e.g. 14 days) also mark the whole period on the first fraction. Make it idempotent: key the grant on (período, início) or only advance when the gozo covers the period, or store the granted períodos.", "priority": "HIGH"},
+      {"endpoint": "GET /api/folha/empresas/{eid}/competencias/{comp} (folha recorrente)", "issue": "_folha_comp writes the competência on any GET. The [eid] screen opens on the current month and the ‹ › buttons fetch every month on the way. Reproduced: opening the screen on 12/2026 and stepping back to 10/2026 created 2026-11 and 2026-12 empty with copiado_de=None. Those months will never get the fixed entries from the previous month. Real-world flow: in early December the contador opens the screen (Dec is created), then goes back to finish Nov, so Dec never inherits Nov's fixed entries. Fix: don't persist on GET (create on the first PUT/import/status), or re-copy the fixed entries while the month is still 'aberta' and was never edited (no atualizada_em).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /folha/.../enviar", "issue": "Employee e-mails are sent in a tight loop. The Emergent e-mail provider returned 429 rate_limited after a few sends, and the failures are silently suppressed (n is just lower). A company with 20+ employees will lose holerite e-mails. Add throttling/retry on 429 and return which employees failed. Link tokens are also inserted before send_email, so failed sends leave orphan links."},
+      {"endpoint": "POST /folha/.../enviar", "issue": "When send_email fails, the endpoint returns 502 email_nao_enviado. In the UI the user saw the generic 'Não foi possível concluir agora.' instead of the mapped ERRO_ENVIO text. Likely cause: the ingress replaces 502 bodies, so detail is lost. Use 503 or 424 and keep detail in the JSON."},
+      {"endpoint": "db.folha_links", "issue": "There is no index on token (each public doc lookup scans the collection) and no TTL for expired links."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Folha envio toggle", "issue": "The 'Mandar também o holerite a cada funcionário com e-mail' toggle looks like a filled orange CTA button, not a checkbox/switch, so its on/off state is unclear and it is easy to confuse with 'Enviar por e-mail' right below it.", "testID": "folha-envio-func", "priority": "MEDIUM"},
+      {"component": "plans-folha checkbox", "issue": "accessibilityState checked is not mapped to aria-checked on web (null). Visually it toggles correctly.", "testID": "plans-folha", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Envio ao cliente (UI)", "issue": "The 502 from the provider rate limit (429) shows the generic error text (see backend minor).", "affected_testIDs": ["folha-envio-enviar", "folha-msg"]}
+    ],
+    "design_issues": [
+      {"screen": "/folha/[eid] and /folha at 1920", "issues": ["The frame is 1280px but the content column is only ~810px, leaving large empty gutters, so the 1280px professional width is not used.", "The ScreenHeader (Voltar/title) is aligned to the 1280 frame edge while the content is centred at ~810px, so they don't line up."]},
+      {"screen": "/previa/[slug] at >=768", "issues": ["Content is capped at ~592px inside the 1040 frame."]},
+      {"screen": "(tabs) sidebar at 1280", "issues": ["The sidebar takes ~335px of the 1040 frame (too wide).", "Each tab's label is top-aligned and sits above the icon's vertical centre (misaligned)."]},
+      {"screen": "/ilimitado", "issues": ["With the default Anual cycle (R$ 959,04), even marking ALL 11 consumer services (R$ 679) never shows a saving, so the user always sees ilim-comp-dica ('Marque os serviços...') even though 3 are already ticked. Consider defaulting to Mensal or comparing per month."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter176_folha_review.py", "/app/test_reports/scripts_iter176/ui_setup_iter176.py", "/app/test_reports/pytest/pytest_iter176.xml"],
+  "action_items": [
+    "Make the férias PDF emission idempotent: re-downloading must not advance ferias_quitadas_ate again; handle fractioned férias.",
+    "Folha recorrente: stop persisting a competência on GET, or re-copy the fixed entries for untouched 'aberta' months. Consider opening the screen on the previous month (the one being processed).",
+    "Envio: throttle/retry the per-employee sends on 429, report failed employees, and use a non-502 status for email_nao_enviado so the UI can show ERRO_ENVIO.",
+    "Restyle folha-envio-func as a real checkbox/switch.",
+    "Desktop: let the folha screens use the 1280 width (or narrow the frame) and align ScreenHeader with the content; narrow the >=1024 sidebar and fix icon/label alignment.",
+    "/ilimitado: rethink the default comparison (Anual never shows a saving)."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 19.5k lines; the folha routes (~500 lines) should move to their own router module.",
+    "Accounting check OK: CSV debits = credits; Salários a pagar net = liquido; INSS a recolher = segurados + patronal; FGTS matches; the receita codes add up to totais.dctfweb.",
+    "_folha_ctx correctly requires folha.ativa + ilimitado + status ativa (402), and escritorio gets 403. Closing the folha does not create consumos. Renewal (montar_itens) includes folha. The cobranca_avisos.key unique index exists, so the férias dedupe works.",
+    "The _folha_ferias_avisar loop was not executed in tests because it iterates every office and would e-mail real users. Only the code was reviewed."
+  ],
+  "updated_files": ["/app/backend/server.py (line 19005: list comprehension in folha_enviar)", "/app/backend/tests/test_iter176_folha_review.py (new)", "/app/test_reports/scripts_iter176/ui_setup_iter176.py (new)"],
+  "success_rate": {"backend": "98% (50/51 after fix)", "frontend": "90%"},
+  "seed_data_creation": "Only TEST_ offices/users created via _office(); all deleted by office_id/user_id. Side effect: failed sends (undeliverable example.com, then 429) set app_settings.email_status.last_error, which the next successful send clears. teste@inssfacil.com was only used read-only, with a JWT for the tabs check.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "UI login for test contador accounts: set localStorage inss_facil_token=JSON.stringify(jwt) and private_ack_v6_<uid>='1'. The user also needs perfil_inicial and phone set in db.users, otherwise the app redirects to /perfil-inicial or /complete-phone. Use delivered+x@resend.dev for e-mails (example.com is rejected as undeliverable). The provider rate-limits bursts (429).",
+  "rca_of_issue": "Envio 500: an await inside a generator expression creates an async generator, which str.join cannot iterate. Férias skip: folha_ferias(pdf=true) recomputes ferias_situacao from the stored ferias_quitadas_ate and always advances to that period's end. Recorrente gap: _folha_comp inserts the document on first read, before the previous month is filled."
+}

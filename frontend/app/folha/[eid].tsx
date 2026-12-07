@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { useFocusEffect, useLocalSearchParams } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as DocumentPicker from "expo-document-picker";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
@@ -14,12 +14,16 @@ const brl = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimu
 const mesAtual = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
 const CAMPOS: [string, string][] = [["he50", "HE 50% (h)"], ["he100", "HE 100% (h)"], ["faltas_dias", "Faltas (dias)"], ["noturno_horas", "Noturno (h)"], ["outros_proventos", "Outros proventos R$"], ["outros_descontos", "Outros descontos R$"]];
 const PROX: Record<string, [string, string]> = { aberta: ["conferida", "Marcar como conferida"], conferida: ["fechada", "Fechar a folha"], fechada: ["guias_pagas", "Marcar guias pagas"] };
-const VAZIO = { nome: "", cpf: "", cargo: "", admissao: "", salario: "", dependentes: "0", vt: false };
+const VAZIO = { nome: "", cpf: "", cargo: "", admissao: "", salario: "", dependentes: "0", vt: false, email: "", ferias_quitadas_ate: "" };
+const DOCS: [string, string][] = [["holerites", "Holerites"], ["resumo", "Resumo da folha"], ["guias", "Guias e valores"], ["receita", "Receita Federal (DCTFWeb e DARF)"], ["contabil", "Lançamentos contábeis (Diário)"], ["contabil_csv", "Arquivo contábil (CSV)"]];
+const dmy = (v: string) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v.split("-").reverse().join("/") : v || "");
+const ymd = (v: string) => (/^\d{2}\/\d{2}\/\d{4}$/.test(v) ? v.split("/").reverse().join("-") : v || null);
 
 /** Folha de uma empresa: funcionários, lançamentos do mês ou planilha, cálculo, documentos e acompanhamento. */
 export default function FolhaEmpresa() {
   const insets = useSafeAreaInsets();
   const { eid } = useLocalSearchParams<{ eid: string }>();
+  const router = useRouter();
   const [comp, setComp] = useState(mesAtual());
   const [d, setD] = useState<any>(null);
   const [lanc, setLanc] = useState<Record<string, any>>({});
@@ -27,8 +31,12 @@ export default function FolhaEmpresa() {
   const [busy, setBusy] = useState(false);
   const [novo, setNovo] = useState<any>(null);
   const [aberto, setAberto] = useState<string | null>(null);
+  const [bloq, setBloq] = useState(false);
+  const [envEmail, setEnvEmail] = useState<string | null>(null);
+  const [envFunc, setEnvFunc] = useState(true);
   const load = useCallback(() => {
-    api<any>(`/folha/empresas/${eid}/competencias/${comp}`).then((r) => { setD(r); setLanc(r.lancamentos || {}); }).catch(() => setMsg({ ok: false, t: "Não foi possível carregar a folha." }));
+    api<any>(`/folha/empresas/${eid}/competencias/${comp}`).then((r) => { setD(r); setLanc(r.lancamentos || {}); setEnvEmail((x) => x ?? (r.empresa?.email || "")); })
+      .catch((e) => (String(e?.message) === "folha_adicional" ? setBloq(true) : setMsg({ ok: false, t: "Não foi possível carregar a folha." })));
   }, [eid, comp]);
   useFocusEffect(load);
   const mover = (n: number) => { const [y, m] = comp.split("-").map(Number); const x = new Date(y, m - 1 + n, 1); setComp(`${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}`); setD(null); };
@@ -37,6 +45,7 @@ export default function FolhaEmpresa() {
     try { await fn(); setMsg({ ok: true, t: ok }); load(); } catch (e: any) {
       const m = String(e?.message || "");
       if (["competencia_conferida", "competencia_fechada", "ordem_de_status"].includes(m)) load();  // mostra a situação real e o botão Reabrir
+      if (ERRO_ENVIO[m]) { setMsg({ ok: false, t: ERRO_ENVIO[m] }); return; }
       setMsg({ ok: false, t: m === "competencia_conferida" ? "A folha está conferida. Reabra para alterar." : m === "lancamento_invalido" ? "Confira os lançamentos: use só números (ex.: 1,5)." : m === "ordem_de_status" ? "Feche a folha antes de marcar as guias como pagas." : m === "competencia_fechada" ? "A folha deste mês já foi fechada. Reabra para alterar." : m === "limite_uso_mes" ? "Limite de usos com IA do mês atingido. Compre um pacote no painel." : m === "planilha_invalida" ? "Não consegui ler a planilha. Use CSV ou XLSX com a primeira linha de títulos." : "Não foi possível concluir agora." });
     } finally { setBusy(false); }
   };
@@ -55,8 +64,10 @@ export default function FolhaEmpresa() {
       load();
     } catch { setMsg({ ok: false, t: "Não foi possível enviar a planilha." }); } finally { setBusy(false); }
   };
+  const enviar = () => run(() => api(`/folha/empresas/${eid}/competencias/${comp}/enviar`, { method: "POST", body: JSON.stringify({ email: envEmail?.trim() || null, funcionarios: envFunc }) }), "Enviado ao cliente por e-mail.");
+  const usarAnterior = () => { const n: Record<string, any> = { ...lanc }; Object.entries(d?.sugestao || {}).forEach(([fid, v]: any) => { n[fid] = { ...v, ...(lanc[fid] || {}) }; }); setLanc(n); setMsg({ ok: true, t: "Valores do mês anterior preenchidos. Confira e salve." }); };
   const salvarFunc = () => run(async () => {
-    const b = { ...novo, salario: Number(String(novo.salario).replace(/\./g, "").replace(",", ".")), dependentes: Number(novo.dependentes) || 0, cpf: novo.cpf || null, cargo: novo.cargo || null,
+    const b = { ...novo, email: novo.email?.trim() || null, ferias_quitadas_ate: ymd(novo.ferias_quitadas_ate || ""), salario: Number(String(novo.salario).replace(/\./g, "").replace(",", ".")), dependentes: Number(novo.dependentes) || 0, cpf: novo.cpf || null, cargo: novo.cargo || null,
       admissao: /^\d{2}\/\d{2}\/\d{4}$/.test(novo.admissao) ? novo.admissao.split("/").reverse().join("-") : novo.admissao };
     await api(`/folha/empresas/${eid}/funcionarios${novo.func_id ? `/${novo.func_id}` : ""}`, { method: novo.func_id ? "PUT" : "POST", body: JSON.stringify(b) });
     setNovo(null);
@@ -65,6 +76,16 @@ export default function FolhaEmpresa() {
   const aberta = d?.status === "aberta";
   const calc = d?.calculo;
   const [stT, stC] = ST_FOLHA[d?.status] || ST_FOLHA.aberta;
+  const sug = d?.sugestao || {};
+  const temSug = aberta && Object.keys(sug).length > 0;
+  const ERRO_ENVIO: Record<string, string> = { empresa_sem_email: "Informe o e-mail da empresa.", feche_antes_de_enviar: "Feche a folha antes de enviar.", email_nao_enviado: "O e-mail não saiu agora. Tente de novo." };
+  if (bloq) return (
+    <View style={s.root}>
+      <ScreenHeader title="Folha de pagamento" />
+      <View style={[s.scroll, s.card]} testID="folha-bloq"><Text style={s.t}>Folha de pagamento é um adicional do Plano Recorrente</Text><Text style={s.small}>R$ 100,00 por mês: empresas e funcionários sem limite, documentos para a Receita e o contábil e envio ao cliente.</Text>
+        <Pressable testID="folha-bloq-planos" onPress={() => router.push("/planos" as any)} style={s.cta}><Text style={s.ctaT}>Ver planos e adicionar</Text></Pressable></View>
+    </View>
+  );
   return (
     <View style={s.root}>
       <ScreenHeader title={d?.empresa?.razao || "Folha da empresa"} />
@@ -77,23 +98,47 @@ export default function FolhaEmpresa() {
         {!d ? <ActivityIndicator color={colors.brandPrimary} /> : (<>
           <View style={s.card} testID="folha-status">
             <Text style={[s.t, { color: (colors as any)[stC] }]}>Situação: {stT}</Text>
-            {calc ? <Text style={s.small}>{calc.totais.funcionarios} funcionários · bruto {brl(calc.totais.bruto)} · líquido {brl(calc.totais.liquido)} · FGTS {brl(calc.totais.fgts)} · DCTFWeb {brl(calc.totais.dctfweb)}</Text> : null}
+            {calc ? (
+              <View style={s.tiles} testID="folha-totais">
+                {[["Funcionários", String(calc.totais.funcionarios)], ["Salário bruto", brl(calc.totais.bruto)], ["Líquido a pagar", brl(calc.totais.liquido)], ["DCTFWeb (INSS + IRRF)", brl(calc.totais.dctfweb)], ["FGTS", brl(calc.totais.fgts)]].map(([k, v]) => (
+                  <View key={k} style={s.tile}><Text style={s.tileL}>{k}</Text><Text style={s.tileV}>{v}</Text></View>
+                ))}
+              </View>
+            ) : null}
+            {d.copiado_de && aberta ? <Text style={s.small} testID="folha-copiado">Mês aberto com os valores fixos de {d.copiado_de.slice(5)}/{d.copiado_de.slice(0, 4)} (outros proventos e descontos, insalubridade e periculosidade).</Text> : null}
             {calc?.nota ? <Text style={s.small}>{calc.nota}</Text> : null}
             <View style={s.row}>
               {PROX[d.status] ? <Pressable testID={`folha-st-${PROX[d.status][0]}`} disabled={busy} onPress={() => status(PROX[d.status][0])} style={s.cta}><Text style={s.ctaT}>{PROX[d.status][1]}</Text></Pressable> : null}
               {!aberta ? <Pressable testID="folha-st-reabrir" disabled={busy} onPress={() => status("aberta")} style={s.ghost}><Text style={s.ghostT}>Reabrir</Text></Pressable> : null}
             </View>
-            {d.status === "conferida" ? <Text style={s.small}>Ao fechar, o cálculo fica congelado e conta 1 uso do plano.</Text> : null}
+            {d.status === "conferida" ? <Text style={s.small}>Ao fechar, o cálculo fica congelado e você pode enviar ao cliente.</Text> : null}
           </View>
           <View style={s.card} testID="folha-docs">
             <Text style={s.t}>Documentos do mês</Text>
             <View style={s.row}>
-              {[["holerites", "Holerites"], ["resumo", "Resumo da folha"], ["guias", "Guias e valores"]].map(([k, t]) => (
+              {DOCS.map(([k, t]) => (
                 <Pressable key={k} testID={`folha-pdf-${k}`} onPress={() => doc(k)} style={s.chip}><Text style={s.chipT}>{t}</Text></Pressable>
               ))}
             </View>
             {calc?.guias?.map((g: any) => <Text key={g.guia} style={s.small}>• {g.guia}: {brl(g.valor)} até {g.vencimento.split("-").reverse().join("/")}</Text>)}
+            <Text style={s.small}>Receita Federal: valores por código para conferir a DCTFWeb e o DARF. Contábil: lançamentos do livro Diário com provisões de férias e 13º, em PDF ou CSV para importar.</Text>
           </View>
+          {d.status === "fechada" || d.status === "guias_pagas" ? (
+            <View style={s.card} testID="folha-envio">
+              <Text style={s.t}>Enviar ao cliente</Text>
+              <Text style={s.small}>A empresa recebe por e-mail o resumo, os holerites, as guias, os valores da Receita e os lançamentos contábeis. Os links valem por 60 dias.</Text>
+              <Text style={s.lbl}>E-mail da empresa</Text>
+              <TextInput testID="folha-envio-email" value={envEmail || ""} onChangeText={setEnvEmail} style={s.input} keyboardType="email-address" autoCapitalize="none" placeholder="financeiro@empresa.com.br" />
+              <Pressable testID="folha-envio-func" onPress={() => setEnvFunc(!envFunc)} style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44 }} accessibilityRole="checkbox" accessibilityState={{ checked: envFunc }}>
+                <View style={[s.chk, envFunc && s.chkOn]}>{envFunc ? <Text style={{ color: colors.onBrandPrimary, fontWeight: "800" }}>✓</Text> : null}</View>
+                <Text style={[s.small, { flex: 1, color: colors.onSurface }]}>Mandar também o holerite a cada funcionário com e-mail</Text>
+              </Pressable>
+              <Pressable testID="folha-envio-enviar" disabled={busy} onPress={enviar} style={s.cta}>
+                <Text style={s.ctaT}>Enviar por e-mail</Text>
+              </Pressable>
+              {d.envio ? <Text style={s.small} testID="folha-envio-ultimo">Último envio: {new Date(d.envio.em).toLocaleString("pt-BR")} para {d.envio.para}{d.envio.funcionarios ? ` e ${d.envio.funcionarios} funcionário(s)` : ""}{d.envio.falhas ? ` · ${d.envio.falhas} e-mail(s) de funcionário não saíram; envie de novo` : ""}.</Text> : null}
+            </View>
+          ) : null}
           <View style={[s.row, { justifyContent: "space-between", alignItems: "center" }]}>
             <Text style={s.h}>Funcionários</Text>
             <View style={s.row}>
@@ -101,12 +146,13 @@ export default function FolhaEmpresa() {
               <Pressable testID="folha-func-novo" onPress={() => setNovo({ ...VAZIO })} style={s.chip}><Text style={s.chipT}>+ Funcionário</Text></Pressable>
             </View>
           </View>
+          {temSug ? <Pressable testID="folha-usar-anterior" disabled={busy} onPress={usarAnterior} style={[s.ghost, { alignSelf: "flex-start" }]}><Text style={s.ghostT}>Usar valores de {d.comp_anterior.slice(5)}/{d.comp_anterior.slice(0, 4)}</Text></Pressable> : null}
           {aberta ? <Text style={s.small}>Planilha: colunas nome, cpf, cargo, admissao, salario, dependentes, vt, he50, he100, faltas, noturno, outros_proventos, outros_descontos.</Text> : null}
           {novo ? (
             <View style={s.card} testID="folha-func-form">
-              {[["nome", "Nome"], ["cpf", "CPF"], ["cargo", "Cargo"], ["admissao", "Admissão (dd/mm/aaaa)"], ["salario", "Salário (R$)"], ["dependentes", "Dependentes para IR"]].map(([k, t]) => (
+              {[["nome", "Nome"], ["cpf", "CPF"], ["cargo", "Cargo"], ["admissao", "Admissão (dd/mm/aaaa)"], ["salario", "Salário (R$)"], ["dependentes", "Dependentes para IR"], ["email", "E-mail (recebe o holerite)"], ["ferias_quitadas_ate", "Férias concedidas até o período que termina em (dd/mm/aaaa, opcional)"]].map(([k, t]) => (
                 <View key={k}><Text style={s.lbl}>{t}</Text><TextInput testID={`folha-func-${k}`} value={String(novo[k] ?? "")} onChangeText={(v) => setNovo({ ...novo, [k]: v })} style={s.input}
-                  keyboardType={["salario", "dependentes", "cpf"].includes(k) ? "numeric" : "default"} /></View>
+                  keyboardType={["salario", "dependentes", "cpf"].includes(k) ? "numeric" : k === "email" ? "email-address" : "default"} autoCapitalize={k === "email" ? "none" : "sentences"} /></View>
               ))}
               <Pressable testID="folha-func-vt" onPress={() => setNovo({ ...novo, vt: !novo.vt })} style={[s.chip, novo.vt && s.chipOn, { alignSelf: "flex-start", marginTop: spacing.sm }]} accessibilityRole="checkbox" accessibilityState={{ checked: !!novo.vt }}>
                 <Text style={[s.chipT, novo.vt && { color: colors.onBrandPrimary }]}>Vale-transporte (desconto de 6%)</Text>
@@ -121,11 +167,19 @@ export default function FolhaEmpresa() {
           {d.funcionarios.map((f: any) => {
             const l = calc?.linhas?.find((x: any) => x.func_id === f.func_id);
             const v = lanc[f.func_id] || {};
+            const sv = sug[f.func_id] || {};
             return (
               <View key={f.func_id} style={s.card} testID={`folha-func-${f.func_id}`}>
                 <Pressable onPress={() => setAberto(aberto === f.func_id ? null : f.func_id)} accessibilityRole="button">
                   <Text style={s.t}>{f.nome}{f.demissao ? " (desligado)" : ""}</Text>
-                  <Text style={s.small}>{f.cargo || "—"} · salário {brl(f.salario)}{l ? ` · líquido ${brl(l.liquido)} (INSS ${brl(l.inss)}, IRRF ${brl(l.irrf)})` : ""}</Text>
+                  <Text style={s.small}>{f.cargo || "—"} · salário {brl(f.salario)}{f.email ? ` · ${f.email}` : ""}</Text>
+                  {l ? (
+                    <View style={s.tiles}>
+                      {[["Bruto", l.bruto], ["INSS", l.inss], ["IRRF", l.irrf], ["FGTS", l.fgts], ["Líquido", l.liquido]].map(([k, x]) => (
+                        <View key={k as string} style={s.tileS}><Text style={s.tileL}>{k}</Text><Text style={[s.tileV, { fontSize: 15 }]}>{brl(x as number)}</Text></View>
+                      ))}
+                    </View>
+                  ) : null}
                 </Pressable>
                 {aberta ? (
                   <View style={s.row}>
@@ -133,13 +187,14 @@ export default function FolhaEmpresa() {
                       <View key={k} style={{ width: 140 }}>
                         <Text style={s.small}>{t}</Text>
                         <TextInput testID={`folha-lanc-${f.func_id}-${k}`} value={v[k] != null ? String(v[k]).replace(".", ",") : ""} keyboardType="decimal-pad" style={s.input}
+                          placeholder={sv[k] != null ? `último: ${String(sv[k]).replace(".", ",")}` : "0"} placeholderTextColor={colors.muted}
                           onChangeText={(x) => setLanc({ ...lanc, [f.func_id]: { ...v, [k]: x === "" ? undefined : x } })} />
                       </View>
                     ))}
                   </View>
                 ) : null}
                 {aberto === f.func_id ? (<>
-                  <Pressable testID={`folha-func-editar-${f.func_id}`} onPress={() => setNovo({ ...f, salario: String(f.salario), dependentes: String(f.dependentes || 0) })} style={[s.chip, { alignSelf: "flex-start" }]}><Text style={s.chipT}>Editar cadastro</Text></Pressable>
+                  <Pressable testID={`folha-func-editar-${f.func_id}`} onPress={() => setNovo({ ...f, salario: String(f.salario), dependentes: String(f.dependentes || 0), email: f.email || "", ferias_quitadas_ate: dmy(f.ferias_quitadas_ate || "") })} style={[s.chip, { alignSelf: "flex-start" }]}><Text style={s.chipT}>Editar cadastro</Text></Pressable>
                   <FuncDocs eid={eid as string} f={f} onChange={load} />
                 </>) : <Text style={s.small}>Toque no nome para férias, 13º, rescisão e editar.</Text>}
               </View>

@@ -6221,6 +6221,8 @@ async def _reminder_loop():
             with suppress(Exception):
                 await _propostas_reenviar()
             with suppress(Exception):
+                await _folha_ferias_avisar()
+            with suppress(Exception):
                 await _prazos_auto_avisar()
             with suppress(Exception):
                 await _caepi_atualizar()
@@ -17470,6 +17472,7 @@ class BillingOrderIn(BaseModel):
     periodicidade: str = "mensal"
     marca_propria: bool = False
     ia: bool = False
+    folha: bool = False  # adicional da folha de pagamento (R$ 100/mês), só contador e empresa com Recorrente
     assentos_extra: int = Field(0, ge=0, le=50)
     pacote_creditos: int = Field(0, ge=0, le=500)
 
@@ -17544,7 +17547,8 @@ async def office_billing(ctx=Depends(office_ctx)):
             "catalogo": {"planos": _cob.PLANOS, "taxas": {k: {"nome": v[0], "valor": v[1]} for k, v in _cob.TAXAS.items()}, "credito_avulso": _cob.CREDITO_AVULSO,
                          "pacotes": _cob.PACOTES, "prateleira": _cat.prateleira(_cob.CATALOGO, "empresa" if ctx["office"]["kind"] == "empresa" else "escritorio"),
                          "faixas_planos": _cat.faixas_planos(_cob.PLANOS), "ilimitados": _cob.ilimitados_para(ctx["office"]["kind"]),
-                         "marca_propria": _cob.TAXAS["marca_propria"][1], "tolerancia_dias_uteis": _cob.TOLERANCIA_DIAS_UTEIS}}
+                         "marca_propria": _cob.TAXAS["marca_propria"][1], "tolerancia_dias_uteis": _cob.TOLERANCIA_DIAS_UTEIS,
+                         "folha": _cob.TAXAS["folha"][1] if ctx["office"]["kind"] in _cob.FOLHA_KINDS else None}}
 
 
 @api.post("/office/billing/orders")
@@ -17560,7 +17564,14 @@ async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
         raise HTTPException(status_code=400, detail="ciclo_invalido")
     sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
     plano_precos = body.plano or sub.get("plano")  # adicional avulso usa o preço do plano atual
-    itens = _cob.montar_itens(body.plano, body.periodicidade, body.marca_propria, body.ia, body.assentos_extra, 0)
+    if body.folha:
+        if ctx["office"]["kind"] not in _cob.FOLHA_KINDS:
+            raise HTTPException(status_code=400, detail="folha_so_contador_empresa")
+        if not body.plano and not (sub.get("ilimitado") and sub.get("status") == "ativa"):
+            raise HTTPException(status_code=400, detail="folha_exige_recorrente")
+        if not body.plano and (sub.get("folha") or {}).get("ativa"):
+            raise HTTPException(status_code=400, detail="folha_ja_ativa")
+    itens = _cob.montar_itens(body.plano, body.periodicidade, body.marca_propria, body.ia, body.assentos_extra, 0, body.folha)
     if body.pacote_usos:
         pl = body.plano or (sub.get("plano") if sub.get("ilimitado") else None)
         if body.pacote_usos not in _cob.PACOTES_USO or pl not in _cob.LIMITE_MES:
@@ -17591,7 +17602,8 @@ async def office_uso(ctx=Depends(office_ctx)):
     ia = sub.get("ia") or {}
     return {"plano": pl, "limite": _cob.LIMITE_MES.get(pl or "", 0), "usados": usados, "extras": int(sub.get("usos_extras") or 0),
             "preco_uso": _cob.preco_uso(pl) if pl else None, "pacotes": _cob.pacotes_uso(pl),
-            "ia": {"ativa": bool(ia.get("ativa")), "restante": ia.get("restante"), "franquia": ia.get("franquia"), "preco": _cob.TAXAS["ia"][1]}}
+            "ia": {"ativa": bool(ia.get("ativa")), "restante": ia.get("restante"), "franquia": ia.get("franquia"), "preco": _cob.TAXAS["ia"][1]},
+            "folha": {"ativa": bool((sub.get("folha") or {}).get("ativa")), "preco": _cob.TAXAS["folha"][1], "disponivel": ctx["office"]["kind"] in _cob.FOLHA_KINDS}}
 
 
 @api.get("/office/billing/troca")
@@ -17636,7 +17648,8 @@ async def _renovacao_criar(s: dict, conta: str, chave: str, venc: date) -> Optio
     mensal = s.get("periodicidade") == "mensal"
     itens = _cob.montar_itens(s["plano"], s["periodicidade"], bool(s.get("marca_propria")) and (mensal or conta == "adicionais"),
                               bool((s.get("ia") or {}).get("ativa")) and (mensal or conta == "adicionais"),
-                              int(s.get("assentos_extra") or 0) if (mensal or conta == "adicionais") else 0, 0)
+                              int(s.get("assentos_extra") or 0) if (mensal or conta == "adicionais") else 0, 0,
+                              bool((s.get("folha") or {}).get("ativa")) and (mensal or conta == "adicionais"))
     if conta == "adicionais":
         itens = [i for i in itens if i["tipo"] != "plano"]
     if not itens:
@@ -18649,6 +18662,11 @@ class FolhaEmpresaIn(BaseModel):
     cnpj: Optional[str] = Field(default=None, max_length=20)
     regime: str = Field(default="geral", pattern=r"^(geral|simples)$")
     rat_pct: float = Field(default=2, ge=0, le=6)
+    email: Optional[str] = Field(default=None, max_length=160)  # e-mail da empresa cliente: recebe holerites e resumo
+
+
+class FolhaEmpresaEmailIn(BaseModel):
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=160)
 
 
 class FolhaFuncIn(BaseModel):
@@ -18663,19 +18681,35 @@ class FolhaFuncIn(BaseModel):
     insalubridade_pct: float = Field(default=0, ge=0, le=40)
     periculosidade: bool = False
     ativo: bool = True
+    email: Optional[str] = Field(default=None, max_length=160)  # recebe o próprio holerite
+    ferias_quitadas_ate: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")  # fim do último período aquisitivo já concedido
 
 
 class FolhaLancIn(BaseModel):
     lancamentos: dict  # func_id -> {he50, he100, faltas_dias, noturno_horas, insalubridade_pct, periculosidade, outros_proventos, outros_descontos}
 
 
-def _folha_ctx(ctx: dict):
-    if ctx["office"]["kind"] not in ("contabil", "empresa"):
+async def _folha_ctx(ctx: dict):
+    """Folha: só contador e empresa, com o adicional da folha (R$ 100/mês) no Plano Recorrente ativo. Conta interna não paga."""
+    if ctx["office"]["kind"] not in _cob.FOLHA_KINDS:
         raise HTTPException(status_code=403, detail="folha_so_contador_empresa")
+    if ctx.get("isento"):
+        return
+    sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "folha": 1, "ilimitado": 1, "status": 1}) or {}
+    if not ((sub.get("folha") or {}).get("ativa") and sub.get("ilimitado") and sub.get("status") == "ativa"):
+        raise HTTPException(status_code=402, detail="folha_adicional")
+
+
+FOLHA_FIXOS = ("outros_proventos", "outros_descontos", "insalubridade_pct", "periculosidade")  # repetem todo mês (folha recorrente)
+
+
+def _comp_ant(comp: str) -> str:
+    y, m = map(int, comp.split("-"))
+    return f"{y - 1}-12" if m == 1 else f"{y}-{m - 1:02d}"
 
 
 async def _folha_emp(ctx: dict, eid: str) -> dict:
-    _folha_ctx(ctx)
+    await _folha_ctx(ctx)
     e = await db.folha_empresas.find_one({"office_id": ctx["office_id"], "empresa_id": eid}, {"_id": 0})
     if not e:
         raise HTTPException(status_code=404, detail="empresa_nao_encontrada")
@@ -18687,8 +18721,18 @@ async def _folha_comp(ctx: dict, e: dict, comp: str) -> dict:
         raise HTTPException(status_code=400, detail="competencia_invalida")
     q = {"office_id": ctx["office_id"], "empresa_id": e["empresa_id"], "competencia": comp}
     c = await db.folha_competencias.find_one(q, {"_id": 0})
-    if not c:
-        c = {**q, "status": "aberta", "lancamentos": {}, "criada_em": now_utc()}
+    novo = not c
+    if novo or (c["status"] == "aberta" and not c.get("atualizada_em") and not c.get("lancamentos")):
+        # mês novo (ou só visto, nunca lançado): abre com os lançamentos fixos do mês anterior; os variáveis ficam como sugestão na tela
+        ant = await db.folha_competencias.find_one({**q, "competencia": _comp_ant(comp)}, {"_id": 0, "lancamentos": 1}) or {}
+        fixos = {fid: {k: v for k, v in (l or {}).items() if k in FOLHA_FIXOS and v} for fid, l in (ant.get("lancamentos") or {}).items()}
+        fixos = {k: v for k, v in fixos.items() if v}
+        if not novo:
+            if fixos:
+                await db.folha_competencias.update_one({**q, "atualizada_em": None}, {"$set": {"lancamentos": fixos, "copiado_de": _comp_ant(comp)}})
+                c.update({"lancamentos": fixos, "copiado_de": _comp_ant(comp)})
+            return c
+        c = {**q, "status": "aberta", "lancamentos": fixos, "copiado_de": _comp_ant(comp) if fixos else None, "criada_em": now_utc()}
         with suppress(DuplicateKeyError):
             await db.folha_competencias.insert_one(dict(c))
     return c
@@ -18704,13 +18748,13 @@ async def _folha_funcs(ctx: dict, eid: str, comp: Optional[str] = None) -> list:
 
 @api.get("/folha/empresas")
 async def folha_empresas(ctx=Depends(office_ctx)):
-    _folha_ctx(ctx)
+    await _folha_ctx(ctx)
     return {"empresas": await db.folha_empresas.find({"office_id": ctx["office_id"]}, {"_id": 0}).sort("razao", 1).to_list(500)}
 
 
 @api.post("/folha/empresas")
 async def folha_empresa_criar(body: FolhaEmpresaIn, ctx=Depends(office_ctx)):
-    _folha_ctx(ctx)
+    await _folha_ctx(ctx)
     e = {"empresa_id": f"fe_{uuid.uuid4().hex[:10]}", "office_id": ctx["office_id"], **body.dict(), "criada_em": now_utc()}
     await db.folha_empresas.insert_one(dict(e))
     return _iso_all(e)
@@ -18813,7 +18857,7 @@ async def folha_importar(eid: str, competencia: str = Form(...), file: UploadFil
                                                     "ativo": True, **dados, "criado_em": now_utc()}); criados += 1
         lanc[fid] = {k: (_num(d[k]) if k != "periculosidade" else str(d[k]).strip().lower() in ("1", "sim", "s", "true", "x"))
                      for k in ("he50", "he100", "faltas_dias", "noturno_horas", "outros_proventos", "outros_descontos", "insalubridade_pct", "periculosidade") if d.get(k) not in (None, "")}
-    await db.folha_competencias.update_one({"office_id": ctx["office_id"], "empresa_id": eid, "competencia": competencia}, {"$set": {"lancamentos": lanc}})
+    await db.folha_competencias.update_one({"office_id": ctx["office_id"], "empresa_id": eid, "competencia": competencia}, {"$set": {"lancamentos": lanc, "atualizada_em": now_utc()}})
     return {"criados": criados, "atualizados": atualizados, "erros": erros[:50], "linhas": len(rows)}
 
 
@@ -18822,7 +18866,16 @@ async def folha_competencia(eid: str, comp: str, ctx=Depends(office_ctx)):
     e = await _folha_emp(ctx, eid)
     c = await _folha_comp(ctx, e, comp)
     funcs = await _folha_funcs(ctx, eid, comp)
-    return {**_iso_all(c), "empresa": e, "funcionarios": funcs, "calculo": c.get("resultado") or _fp.calcular_folha(e, funcs, c.get("lancamentos") or {}, comp)}
+    ant = await db.folha_competencias.find_one({"office_id": ctx["office_id"], "empresa_id": eid, "competencia": _comp_ant(comp)}, {"_id": 0, "lancamentos": 1}) or {}
+    return {**_iso_all(c), "empresa": e, "funcionarios": funcs, "calculo": c.get("resultado") or _fp.calcular_folha(e, funcs, c.get("lancamentos") or {}, comp),
+            "sugestao": ant.get("lancamentos") or {}, "comp_anterior": _comp_ant(comp)}
+
+
+@api.put("/folha/empresas/{eid}/email")
+async def folha_empresa_email(eid: str, body: FolhaEmpresaEmailIn, ctx=Depends(office_ctx)):
+    await _folha_emp(ctx, eid)
+    await db.folha_empresas.update_one({"office_id": ctx["office_id"], "empresa_id": eid}, {"$set": {"email": body.email.strip().lower()}})
+    return {"ok": True}
 
 
 @api.put("/folha/empresas/{eid}/competencias/{comp}")
@@ -18861,10 +18914,7 @@ async def folha_status(eid: str, comp: str, status: str = Query(pattern=r"^(aber
     if c["status"] not in antes[status]:  # guias pagas só depois de fechar (o fechamento é o uso do plano)
         raise HTTPException(status_code=409, detail="ordem_de_status")
     upd = {"status": status, f"{status}_em": now_utc()}
-    if status == "fechada" and c["status"] in ("aberta", "conferida"):
-        perfil = "empresa" if ctx["office"]["kind"] == "empresa" else "contabil"
-        if not ctx.get("isento"):
-            await _cob.consumir(db, ctx["office_id"], f"folha:{eid}:{comp}", "folha-pagamento", perfil=perfil, autor=ctx["user_id"])
+    if status == "fechada" and c["status"] in ("aberta", "conferida"):  # adicional mensal da folha: fechar não conta uso do plano
         upd["resultado"] = _fp.calcular_folha(e, await _folha_funcs(ctx, eid, comp), c.get("lancamentos") or {}, comp)
     if status == "aberta":
         upd["resultado"] = None
@@ -18881,11 +18931,20 @@ async def folha_pdf(eid: str, comp: str, tipo: str, ctx=Depends(office_ctx)):
     e = await _folha_emp(ctx, eid)
     c = await _folha_comp(ctx, e, comp)
     calc = c.get("resultado") or _fp.calcular_folha(e, await _folha_funcs(ctx, eid, comp), c.get("lancamentos") or {}, comp)
+    return _folha_doc(e, c, calc, tipo)
+
+
+FOLHA_DOCS = {"holerites": "Holerites", "resumo": "Resumo da folha", "guias": "Guias e valores a recolher", "receita": "Valores para a DCTFWeb e o DARF",
+              "contabil": "Lançamentos contábeis (livro Diário)", "contabil_csv": "Arquivo de lançamentos para o sistema contábil (CSV)"}
+
+
+def _folha_doc(e: dict, c: dict, calc: dict, tipo: str, func_id: Optional[str] = None):
+    comp = c["competencia"]
     ref = comp[5:] + "/" + comp[:4]
     b = _fp.brl
     if tipo == "holerites":
         blocos = []
-        for i, l in enumerate(calc["linhas"]):
+        for i, l in enumerate([x for x in calc["linhas"] if not func_id or x["func_id"] == func_id]):
             blocos += ([("quebra",)] if i else []) + [("recibo", l, ref, {**l, "extra": f"Base INSS {b(l['base_inss'])} · FGTS do mês {b(l['fgts'])}"})]
         return _pdf_resp(_fp.pdf("Recibo de pagamento de salário", e, blocos or [("texto", "Sem funcionários na competência.")]), f"holerites-{comp}.pdf")
     if tipo == "resumo":
@@ -18900,7 +18959,100 @@ async def folha_pdf(eid: str, comp: str, tipo: str, ctx=Depends(office_ctx)):
         passos = "".join(f"<br/>• <b>{g['guia']}</b>: {g['onde']}" for g in calc["guias"])
         blocos = [("texto", f"<b>{e['razao']}</b> · Competência {ref}"), ("tabela", "Guias e valores a recolher", rows, [300, 90, 90]), ("texto", "Onde emitir:" + passos)]
         return _pdf_resp(_fp.pdf(f"Guias da folha {ref}", e, blocos), f"guias-{comp}.pdf")
+    if tipo == "receita":
+        rec = _fp.receita(calc, e)
+        rows = [["Código", "Descrição", "Base de cálculo", "Valor"]] + [[r["codigo"], _fp.Paragraph(r["descricao"], _fp._ST), b(r["base"]), b(r["valor"])] for r in rec]
+        rows.append(["", "Total do DARF da DCTFWeb", "", b(sum(r["valor"] for r in rec))])
+        fgts = [["Recolhimento", "Base", "Valor", "Vencimento"], ["FGTS Digital (GFD) — 8%", b(calc["totais"]["bruto"]), b(calc["totais"]["fgts"]), calc["vencimentos"]["fgts_digital"][8:] + "/" + calc["vencimentos"]["fgts_digital"][5:7] + "/" + calc["vencimentos"]["fgts_digital"][:4]]]
+        blocos = [("texto", f"<b>{e['razao']}</b> · CNPJ {e.get('cnpj') or '—'} · Competência {ref} · Regime: {'Simples Nacional' if e.get('regime') == 'simples' else 'Lucro presumido/real'}"),
+                  ("tabela", "DCTFWeb: valores por código de receita", rows, [50, 230, 100, 100]), ("tabela", "FGTS Digital", fgts, [200, 100, 90, 90]),
+                  ("texto", "Use estes totais para conferir a DCTFWeb gerada pelo fechamento do eSocial (S-1299) antes de emitir o DARF. Os eventos S-1200 (remuneração) e S-1210 (pagamentos) "
+                            "devem somar a base e os descontos acima. " + (calc.get("nota") or ""))]
+        return _pdf_resp(_fp.pdf(f"Folha {ref} — Receita Federal", e, blocos), f"receita-{comp}.pdf")
+    if tipo in ("contabil", "contabil_csv"):
+        lc = _fp.contabil(calc, e)
+        if tipo == "contabil_csv":
+            body = "Data;Conta débito;Conta crédito;Valor;Histórico\n" + "".join(
+                f"{x['data']};{x['debito']};{x['credito']};{x['valor']:.2f};{x['historico']}\n".replace(f"{x['valor']:.2f}", f"{x['valor']:.2f}".replace(".", ",")) for x in lc)
+            return Response("\ufeff" + body, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="lancamentos-folha-{comp}.csv"'})
+        rows = [["Data", "Débito", "Crédito", "Valor", "Histórico"]] + [[x["data"], _fp.Paragraph(x["debito"], _fp._ST), _fp.Paragraph(x["credito"], _fp._ST), b(x["valor"]), _fp.Paragraph(x["historico"], _fp._ST)] for x in lc]
+        blocos = [("texto", f"<b>{e['razao']}</b> · CNPJ {e.get('cnpj') or '—'} · Competência {ref}"), ("tabela", "Lançamentos da folha — livro Diário", rows, [52, 130, 130, 70, 140]),
+                  ("texto", "Códigos de conta sugeridos; ajuste ao plano de contas da empresa. Provisões de férias (1/12 + 1/3) e 13º (1/12) com encargos, pelo regime de competência.")]
+        return _pdf_resp(_fp.pdf(f"Lançamentos contábeis da folha {ref}", e, blocos), f"contabil-{comp}.pdf")
     raise HTTPException(status_code=404, detail="documento_inexistente")
+
+
+class FolhaEnvioIn(BaseModel):
+    email: Optional[str] = Field(default=None, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=160)
+    funcionarios: bool = True  # também manda a cada funcionário com e-mail o próprio holerite
+
+
+_FOLHA_IDX = {"ok": False}
+
+
+async def _folha_link(ctx: dict, eid: str, comp: str, tipo: str, func_id: Optional[str] = None) -> str:
+    if not _FOLHA_IDX["ok"]:  # busca pelo token e limpeza automática dos links vencidos
+        await db.folha_links.create_index("token", unique=True)
+        await db.folha_links.create_index("expira", expireAfterSeconds=0)
+        _FOLHA_IDX["ok"] = True
+    tok = pysecrets.token_urlsafe(24)
+    await db.folha_links.insert_one({"token": tok, "office_id": ctx["office_id"], "empresa_id": eid, "competencia": comp, "tipo": tipo, "func_id": func_id,
+                                     "expira": now_utc() + timedelta(days=60), "criado_em": now_utc()})
+    return f"{PUBLIC_BASE['url'] or ''}/api/folha/doc/{tok}"
+
+
+@api.post("/folha/empresas/{eid}/competencias/{comp}/enviar")
+async def folha_enviar(eid: str, comp: str, body: FolhaEnvioIn, ctx=Depends(office_ctx)):
+    """Envio ao cliente: e-mail à empresa com resumo, guias, valores da Receita e lançamentos; a cada funcionário com e-mail, o próprio holerite.
+    Os documentos vão por link seguro (60 dias), sem precisar entrar no app."""
+    e = await _folha_emp(ctx, eid)
+    c = await _folha_comp(ctx, e, comp)
+    if c["status"] not in ("fechada", "guias_pagas"):
+        raise HTTPException(status_code=409, detail="feche_antes_de_enviar")
+    para = (body.email or e.get("email") or "").strip().lower()
+    if not para:
+        raise HTTPException(status_code=400, detail="empresa_sem_email")
+    if body.email and body.email.lower() != (e.get("email") or ""):
+        await db.folha_empresas.update_one({"empresa_id": eid, "office_id": ctx["office_id"]}, {"$set": {"email": para}})
+    ref = comp[5:] + "/" + comp[:4]
+    off = ctx["office"].get("name") or "seu contador"
+    li = "".join([f"<li><a href='{await _folha_link(ctx, eid, comp, t)}'>{FOLHA_DOCS[t]}</a></li>" for t in ("resumo", "holerites", "guias", "receita", "contabil", "contabil_csv")])
+    t = c["resultado"]["totais"]
+    ok = await send_email(to=para, subject=f"Folha de pagamento {ref} — {e['razao']}",
+                          html=f"<p>Olá! Segue a folha de pagamento de <b>{_esc(e['razao'])}</b>, competência <b>{ref}</b>, preparada por {_esc(off)}.</p>"
+                               f"<p>{t['funcionarios']} funcionário(s) · líquido a pagar {_brl(t['liquido'])} · DCTFWeb {_brl(t['dctfweb'])} · FGTS {_brl(t['fgts'])}</p>"
+                               f"<ul>{li}</ul><p style='font-size:12px;color:#888'>Os links valem por 60 dias.</p>")
+    if not ok:
+        raise HTTPException(status_code=503, detail="email_nao_enviado")
+    n = falhas = 0
+    if body.funcionarios:
+        funcs = {f["func_id"]: f for f in await _folha_funcs(ctx, eid, comp)}
+        for l in c["resultado"]["linhas"]:
+            em = (funcs.get(l["func_id"]) or {}).get("email")
+            if em and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", em):
+                await asyncio.sleep(0.6)  # ritmo do provedor de e-mail (evita recusa por excesso)
+                with suppress(Exception):
+                    falhas += 1
+                    if await send_email(to=em, subject=f"Seu holerite de {ref} — {e['razao']}",
+                                        html=f"<p>Olá, {_esc(l['nome'])}! Seu recibo de pagamento de {ref} está disponível: "
+                                             f"<a href='{await _folha_link(ctx, eid, comp, 'holerites', l['func_id'])}'>abrir o holerite</a>.</p><p>Líquido: {_brl(l['liquido'])}</p>"):
+                        n, falhas = n + 1, falhas - 1
+    env = {"em": now_utc(), "para": para, "funcionarios": n, "falhas": falhas}
+    await db.folha_competencias.update_one({"office_id": ctx["office_id"], "empresa_id": eid, "competencia": comp}, {"$set": {"envio": env}})
+    return {"ok": True, "para": para, "funcionarios": n, "falhas": falhas}
+
+
+@api.get("/folha/doc/{token}")
+async def folha_doc_publico(token: str):
+    """Documento da folha aberto pelo link do e-mail (sem login, válido por 60 dias)."""
+    lk = await db.folha_links.find_one({"token": token}, {"_id": 0})
+    if not lk or _aware_dt(lk["expira"]) < now_utc():
+        raise HTTPException(status_code=404, detail="link_expirado")
+    e = await db.folha_empresas.find_one({"office_id": lk["office_id"], "empresa_id": lk["empresa_id"]}, {"_id": 0})
+    c = await db.folha_competencias.find_one({"office_id": lk["office_id"], "empresa_id": lk["empresa_id"], "competencia": lk["competencia"]}, {"_id": 0})
+    if not e or not c or not c.get("resultado"):
+        raise HTTPException(status_code=404, detail="link_expirado")
+    return _folha_doc(e, c, c["resultado"], lk["tipo"], lk.get("func_id"))
 
 
 async def _folha_func(ctx: dict, eid: str, fid: str) -> tuple:
@@ -18922,8 +19074,15 @@ async def folha_ferias(eid: str, fid: str, inicio: str = Query(pattern=r"^\d{4}-
     ini = date.fromisoformat(inicio)
     fim = ini + timedelta(days=d["gozo"] - 1)
     prazos = {"aviso_ate": (ini - timedelta(days=30)).isoformat(), "pagar_ate": (ini - timedelta(days=2)).isoformat(), "retorno": (fim + timedelta(days=1)).isoformat()}
+    sit = _fp.ferias_situacao(f, (now_utc() - timedelta(hours=3)).date())
+    prazos["periodo_aquisitivo"] = [sit["periodo_inicio"], sit["periodo_fim"]]
     if not pdf:
         return {**d, **prazos}
+    # emitir o recibo concede dias do período mais antigo; o mesmo início não conta duas vezes; com 30 dias (inclui abono) o período fica quitado
+    if inicio not in (f.get("ferias_emitidas") or []):
+        tot = int((f.get("ferias_dias") or {}).get(sit["periodo_fim"]) or 0) + d["gozo"] + (10 if abono else 0)
+        upd = {"ferias_dias": {sit["periodo_fim"]: tot}} if tot < 30 else {"ferias_quitadas_ate": sit["periodo_fim"], "ferias_dias": {}}
+        await db.folha_funcionarios.update_one({"func_id": fid}, {"$set": upd, "$push": {"ferias_emitidas": {"$each": [inicio], "$slice": -40}}})
     fmt = lambda s: s[8:] + "/" + s[5:7] + "/" + s[:4]
     aviso = (f"<b>Aviso de férias</b><br/>Comunicamos a {f['nome']} que suas férias serão de {fmt(inicio)} a {fmt(fim.isoformat())} ({d['gozo']} dias)"
              + (", com abono pecuniário de 10 dias" if abono else "") + f". Retorno em {fmt(prazos['retorno'])}. Aviso entregue até {fmt(prazos['aviso_ate'])}; pagamento até {fmt(prazos['pagar_ate'])}."
@@ -18961,8 +19120,8 @@ async def folha_rescisao(eid: str, fid: str, data: str = Query(pattern=r"^\d{4}-
 
 @api.get("/folha/painel")
 async def folha_painel(meses: int = Query(default=6, ge=1, le=12), ctx=Depends(office_ctx)):
-    """Acompanhamento mês a mês: situação da folha de cada empresa e os próximos vencimentos."""
-    _folha_ctx(ctx)
+    """Acompanhamento mês a mês: situação da folha de cada empresa, os próximos vencimentos e as férias perto de vencer."""
+    await _folha_ctx(ctx)
     hoje = (now_utc() - timedelta(hours=3)).date()
     comps = []
     y, m = hoje.year, hoje.month
@@ -18977,7 +19136,50 @@ async def folha_painel(meses: int = Query(default=6, ge=1, le=12), ctx=Depends(o
         n = await db.folha_funcionarios.count_documents({"office_id": ctx["office_id"], "empresa_id": e["empresa_id"], "ativo": True, "demissao": None})
         linhas.append({"empresa_id": e["empresa_id"], "razao": e["razao"], "funcionarios": n, "meses": [{"competencia": c, "status": st.get((e["empresa_id"], c), "nao_iniciada")} for c in comps]})
     ant = comps[1] if len(comps) > 1 else comps[0]
-    return {"competencias": comps, "empresas": linhas, "vencimentos": {"competencia": ant, **_fp.vencimentos(ant)}}
+    return {"competencias": comps, "empresas": linhas, "vencimentos": {"competencia": ant, **_fp.vencimentos(ant)}, "ferias": await _ferias_alertas(ctx["office_id"], hoje)}
+
+
+async def _ferias_alertas(office_id: str, hoje: date) -> list:
+    emps = {e["empresa_id"]: e["razao"] async for e in db.folha_empresas.find({"office_id": office_id}, {"_id": 0, "empresa_id": 1, "razao": 1})}
+    out = []
+    async for f in db.folha_funcionarios.find({"office_id": office_id, "ativo": True, "demissao": None}, {"_id": 0}):
+        with suppress(Exception):
+            st = _fp.ferias_situacao(f, hoje)
+            if st["alerta"]:
+                out.append({"empresa_id": f["empresa_id"], "razao": emps.get(f["empresa_id"]), "func_id": f["func_id"], "nome": f["nome"], **st})
+    return sorted(out, key=lambda x: x["dias_para_limite"])
+
+
+_FERIAS_AVISO = {"dia": None}
+
+
+async def _folha_ferias_avisar():
+    """Uma vez por dia: e-mail ao titular do contador/empresa com as férias a 60 dias (ou menos) do limite; um aviso por funcionário e período."""
+    hoje = (now_utc() - timedelta(hours=3)).date()
+    if _FERIAS_AVISO["dia"] == hoje:
+        return
+    _FERIAS_AVISO["dia"] = hoje
+    for oid in await db.folha_funcionarios.distinct("office_id", {"ativo": True, "demissao": None}):
+        novos = []
+        for a in await _ferias_alertas(oid, hoje):
+            try:
+                await db.cobranca_avisos.insert_one({"key": f"{oid}:ferias:{a['func_id']}:{a['limite']}", "office_id": oid, "etapa": "ferias", "at": now_utc()})
+                novos.append(a)
+            except DuplicateKeyError:
+                continue
+        if not novos:
+            continue
+        off = await db.offices.find_one({"office_id": oid}, {"_id": 0, "owner_user_id": 1}) or {}
+        u = await db.users.find_one({"user_id": off.get("owner_user_id")}, {"_id": 0, "email": 1}) or {}
+        if not u.get("email"):
+            continue
+        fmt = lambda s: s[8:] + "/" + s[5:7] + "/" + s[:4]
+        li = "".join(f"<li><b>{_esc(a['nome'])}</b> ({_esc(a['razao'] or '')}): conceder até {fmt(a['limite'])}"
+                     + (" — <b>prazo vencido, férias em dobro</b>" if a["em_dobro"] else f" — faltam {a['dias_para_limite']} dias") + "</li>" for a in novos)
+        with suppress(Exception):
+            await send_email(to=u["email"], subject="Férias perto de vencer o segundo período",
+                             html=f"<p>Estes funcionários estão perto do limite para tirar as férias (depois dele, as férias são pagas em dobro):</p><ul>{li}</ul>"
+                                  f"<p><a href='{PUBLIC_BASE['url'] or ''}/folha'>Abrir a folha de pagamento</a></p>")
 
 
 app.include_router(api)  # depois de todas as rotas @api (rota declarada depois do include não é registrada)

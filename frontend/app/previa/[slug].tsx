@@ -21,12 +21,13 @@ export default function Previa() {
   const [it, setIt] = useState<any | null | false>(null);
   const [planos, setPlanos] = useState<any[]>([]);
   const [teste, setTeste] = useState<string | null>(null);
+  const [avulso, setAvulso] = useState(0);
   // link sem perfil: usa o perfil escolhido pelo visitante
   useEffect(() => { if (!perfilParam) AsyncStorage.getItem("perfil_visitante").then((p) => setPerfil(p && p !== "consumidor" ? p : "escritorio")); }, [perfilParam]);
   useEffect(() => {
     if (!perfil) return;
     api<any>(`/catalogo?perfil=${perfil}`).then((r) => {
-      setPlanos(r.planos || []); setTeste(r.teste_gratis || null);
+      setPlanos(r.planos || []); setTeste(r.teste_gratis || null); setAvulso(Number(r.credito_avulso) || 0);
       setIt((r.itens || []).find((i: any) => i.slug === slug) || false);
     }).catch(() => setIt(false));
   }, [slug, perfil]);
@@ -55,9 +56,23 @@ export default function Previa() {
           ) : (<>
             <View style={s.box} testID="previa-preco">
               <Text style={s.lbl}>Quanto custa</Text>
-              {slug === teste ? <Text style={s.preco} testID="previa-teste">Primeiro uso grátis</Text> : <Text style={s.preco}>Incluído no plano Recorrente</Text>}
+              {it.adicional_mensal ? <Text style={s.preco} testID="previa-adicional">+ {brl(it.adicional_mensal)}/mês no plano Recorrente</Text> : slug === teste ? <Text style={s.preco} testID="previa-teste">Primeiro uso grátis</Text> : <Text style={s.preco}>Incluído no plano Recorrente</Text>}
               <Text style={s.d}>{slug === teste ? "É o seu teste grátis: depois de criar a conta, use uma vez sem custo. Depois, fica incluído no plano Recorrente." : "Acesso a qualquer serviço do seu perfil, sem cobrar por serviço. O processamento com IA tem limite mensal por uso de dados, com pacote de usos adicionais."}</Text>
             </View>
+            {(() => {  // individual × Recorrente: só aparece quando o Recorrente sai mais barato por uso
+              const ind = !it.adicional_mensal && it.creditos && avulso ? it.creditos * avulso : 0;
+              const vant = ind ? planos.filter((p: any) => p.preco_uso && p.preco_uso < ind) : [];
+              return vant.length ? (
+                <View style={s.box} testID="previa-comparativo">
+                  <Text style={s.t}>Individual ou Recorrente?</Text>
+                  <View style={s.linha}><Text style={[s.d, { flex: 1 }]}>Este serviço avulso</Text><Text style={s.v} testID="previa-comp-individual">{brl(ind)}</Text></View>
+                  {vant.map((p: any) => (
+                    <View key={p.plano} style={s.linha}><Text style={[s.d, { flex: 1 }]}>No {p.nome}, por uso</Text><Text style={[s.v, { color: colors.success }]}>{brl(p.preco_uso)}</Text></View>
+                  ))}
+                  <Text style={s.d}>No Recorrente cada uso sai {Math.round((1 - Math.min(...vant.map((p: any) => p.preco_uso)) / ind) * 100)}% mais barato, e você usa qualquer serviço do perfil.</Text>
+                </View>
+              ) : null;
+            })()}
             {planos.length ? (
               <View style={{ gap: spacing.sm }} testID="previa-planos">
                 <Text style={s.h2}>Compare os planos</Text>
@@ -88,7 +103,7 @@ export default function Previa() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { gap: spacing.md, padding: spacing.lg, width: "100%", maxWidth: 640, alignSelf: "center" },
+  scroll: { gap: spacing.md, padding: spacing.lg, width: "100%", maxWidth: 900, alignSelf: "center" },
   tag: { alignSelf: "flex-start", backgroundColor: colors.brandTertiary, color: colors.onBrandTertiary, fontWeight: "700", fontSize: 14, borderRadius: 999, paddingHorizontal: spacing.sm, paddingVertical: 4 },
   h1: { fontSize: 26, lineHeight: 34, fontWeight: "800", color: colors.onSurface },
   h2: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },

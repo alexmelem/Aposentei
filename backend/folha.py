@@ -104,7 +104,9 @@ def calcular_folha(empresa: dict, funcs: list, lancamentos: dict, comp: str) -> 
     simples = empresa.get("regime") == "simples"
     rat = float(empresa.get("rat_pct") or 2) / 100
     pat = 0 if simples else r2(bruto * (PATRONAL + rat + TERCEIROS))
-    tot = {"funcionarios": len(linhas), "bruto": r2(bruto), "inss_segurados": r2(sum(x["inss"] for x in linhas)), "irrf": r2(sum(x["irrf"] for x in linhas)),
+    tot = {"funcionarios": len(linhas), "bruto": r2(bruto), "cpp": 0 if simples else r2(bruto * PATRONAL), "rat": 0 if simples else r2(bruto * rat),
+           "terceiros": 0 if simples else r2(bruto * TERCEIROS), "vt": r2(sum(v for x in linhas for k, v in x["descontos"] if k.startswith("Vale"))),
+           "outros_descontos": r2(sum(v for x in linhas for k, v in x["descontos"] if k == "Outros descontos")), "inss_segurados": r2(sum(x["inss"] for x in linhas)), "irrf": r2(sum(x["irrf"] for x in linhas)),
            "fgts": r2(sum(x["fgts"] for x in linhas)), "liquido": r2(sum(x["liquido"] for x in linhas)), "inss_patronal": pat}
     tot["dctfweb"] = r2(tot["inss_segurados"] + pat + tot["irrf"])
     venc = vencimentos(comp)
@@ -114,6 +116,60 @@ def calcular_folha(empresa: dict, funcs: list, lancamentos: dict, comp: str) -> 
              {"guia": "Salários líquidos", "valor": tot["liquido"], "vencimento": venc["salarios"], "onde": "pagamento aos empregados até o 5º dia útil"}]
     nota = "Empresa do Simples: a contribuição patronal entra no DAS (exceto anexo IV)." if simples else None
     return {"competencia": comp, "linhas": linhas, "totais": tot, "guias": guias, "vencimentos": venc, "nota": nota}
+
+
+def ultimo_dia(comp: str) -> date:
+    y, m = map(int, comp.split("-"))
+    return date(y, m, calendar.monthrange(y, m)[1])
+
+
+def contabil(calc: dict, empresa: dict) -> list:
+    """Lançamentos contábeis da competência (partidas dobradas), prontos para o livro Diário e para importar no sistema contábil.
+    Contas com código sugerido do plano referencial; o contador ajusta ao plano de contas da empresa."""
+    t, d = calc["totais"], ultimo_dia(calc["competencia"]).strftime("%d/%m/%Y")
+    ref = calc["competencia"][5:] + "/" + calc["competencia"][:4]
+    simples = empresa.get("regime") == "simples"
+    prov_f, prov_13 = r2(t["bruto"] / 12 * 4 / 3), r2(t["bruto"] / 12)
+    enc = r2((prov_f + prov_13) * (.08 + (0 if simples else PATRONAL + float(empresa.get("rat_pct") or 2) / 100 + TERCEIROS)))
+    L = [("3.1.1.01 Salários e ordenados (despesa)", "2.1.3.01 Salários a pagar", t["bruto"], f"Folha de pagamento {ref}"),
+         ("2.1.3.01 Salários a pagar", "2.1.4.01 INSS a recolher", t["inss_segurados"], f"INSS descontado dos empregados {ref}"),
+         ("2.1.3.01 Salários a pagar", "2.1.4.02 IRRF a recolher", t["irrf"], f"IRRF descontado dos empregados {ref}"),
+         ("2.1.3.01 Salários a pagar", "1.1.5.01 Vale-transporte a recuperar", t["vt"], f"Desconto de vale-transporte {ref}"),
+         ("2.1.3.01 Salários a pagar", "1.1.5.02 Adiantamentos a empregados", t["outros_descontos"], f"Outros descontos em folha {ref}"),
+         ("3.1.1.02 INSS patronal, RAT e terceiros (despesa)", "2.1.4.01 INSS a recolher", t["inss_patronal"], f"Contribuição da empresa {ref}"),
+         ("3.1.1.03 FGTS (despesa)", "2.1.4.03 FGTS a recolher", t["fgts"], f"FGTS da competência {ref}"),
+         ("3.1.1.04 Férias e 1/3 (despesa)", "2.1.3.02 Provisão de férias", prov_f, f"Provisão mensal de férias {ref}"),
+         ("3.1.1.05 13º salário (despesa)", "2.1.3.03 Provisão de 13º salário", prov_13, f"Provisão mensal de 13º {ref}"),
+         ("3.1.1.06 Encargos sobre provisões (despesa)", "2.1.3.04 Provisão de encargos sobre férias e 13º", enc, f"FGTS{'' if simples else ' e INSS'} sobre provisões {ref}")]
+    return [{"data": d, "debito": a, "credito": b, "valor": v, "historico": h} for a, b, v, h in L if v]
+
+
+def receita(calc: dict, empresa: dict) -> list:
+    """Valores por código de receita para conferir a DCTFWeb e o DARF (os totais do eSocial S-1200/S-1299 devem bater)."""
+    t, simples = calc["totais"], empresa.get("regime") == "simples"
+    L = [("1082", "Contribuição dos segurados empregados", t["bruto"], t["inss_segurados"])]
+    if not simples:
+        L += [("1138", "Contribuição patronal (20%)", t["bruto"], t["cpp"]), ("1646", f"GILRAT/RAT ajustado ({float(empresa.get('rat_pct') or 2):g}%)", t["bruto"], t["rat"]),
+              ("FPAS", "Outras entidades e fundos (terceiros, 5,8% — códigos conforme o FPAS da empresa)", t["bruto"], t["terceiros"])]
+    L.append(("0561", "IRRF sobre rendimentos do trabalho assalariado", t["bruto"], t["irrf"]))
+    return [{"codigo": c, "descricao": d, "base": r2(b), "valor": v} for c, d, b, v in L]
+
+
+def _mais_anos(d: date, n: int) -> date:
+    return date(d.year + n, d.month, min(d.day, 28) if d.month == 2 else d.day)
+
+
+def ferias_situacao(f: dict, hoje: date) -> dict:
+    """Período aquisitivo em aberto mais antigo e o limite para conceder as férias (fim do período concessivo, CLT art. 134).
+    Passou do limite: férias em dobro (art. 137). "Perto de vencer o 2º período" = faltam 60 dias ou menos para esse limite."""
+    base = date.fromisoformat(f["ferias_quitadas_ate"]) + timedelta(days=1) if f.get("ferias_quitadas_ate") else date.fromisoformat(f["admissao"])
+    fim_aq, limite = _mais_anos(base, 1) - timedelta(days=1), _mais_anos(base, 2) - timedelta(days=1)
+    vencidos = 0
+    while _mais_anos(base, vencidos + 1) - timedelta(days=1) < hoje and vencidos < 10:
+        vencidos += 1
+    dias = (limite - hoje).days
+    return {"periodo_inicio": base.isoformat(), "periodo_fim": fim_aq.isoformat(), "limite": limite.isoformat(), "dias_para_limite": dias,
+            "periodos_vencidos": vencidos, "alerta": vencidos >= 1 and dias <= 60, "em_dobro": dias < 0}
 
 
 def avos(inicio: date, fim: date, ano: int) -> int:

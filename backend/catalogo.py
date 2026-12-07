@@ -86,7 +86,8 @@ def _folha(itens: dict):
         if base and not any(x["slug"] == "folha-pagamento" for x in lista):
             lista.insert(0, {**base, "slug": "folha-pagamento", "nome": "Folha de pagamento — cadastro, cálculo e documentos",
                              "descricao": "Cadastre empresas e funcionários ou importe a planilha, lance o mês e emita holerites, resumo, guias, férias, 13º e rescisão.",
-                             "saida_permitida": "holerites, resumo da folha, guias e valores a recolher, recibos de férias e 13º, termo de rescisão"})
+                             "saida_permitida": "holerites, resumo da folha, guias, valores para a DCTFWeb e o DARF, lançamentos contábeis, recibos de férias e 13º, termo de rescisão",
+                             "adicional_mensal": 100.0, "modelo": "adicional_recorrente"})  # dez/2026: adicional de R$ 100/mês no Plano Recorrente
 
 
 def _v12(itens: dict):

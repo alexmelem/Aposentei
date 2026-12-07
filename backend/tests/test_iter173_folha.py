@@ -30,6 +30,8 @@ def _office(kind: str):
     seed.db.office_members.insert_one({"office_id": oid, "user_id": uid, "email": f"{uid}@example.com", "role": "proprietario", "status": "ativo", "created_at": now})
     seed.db.credit_grants.insert_one({"grant_id": f"gr_TEST_{oid}", "office_id": oid, "tipo": "compra", "prioridade": 2, "concedido": 20, "bonus": 0, "quantidade": 20,
                                       "valor_pago": 0.0, "origem": "TEST_", "ativo": True, "expira_em": None, "paid_at": now, "at": now})
+    seed.db.subscriptions.insert_one({"office_id": oid, "status": "ativa", "ilimitado": True, "plano": "ilim_contador", "periodicidade": "mensal",
+                                      "pago_ate": now + __import__("datetime").timedelta(days=30), "folha": {"ativa": True, "desde": now}})
     tok = make_jwt(uid)
     return {"uid": uid, "oid": oid, "tok": tok, "h": {"Authorization": f"Bearer {tok}"}}
 
@@ -136,7 +138,7 @@ def test_status_fluxo():
     r = requests.post(f"{url}/status", params={"status": "fechada"}, headers=H(), timeout=30)
     assert r.status_code == 200, r.text
     cons = list(seed.db.consumos.find({"office_id": S["c"]["oid"], "key": f"folha:{eid}:{COMP}"}, {"_id": 0}))
-    assert len(cons) == 1 and cons[0]["servico"] == "folha-pagamento", cons
+    assert cons == [], cons  # adicional mensal da folha (R$ 100): fechar não conta uso do plano
     c = seed.db.folha_competencias.find_one({"office_id": S["c"]["oid"], "empresa_id": eid, "competencia": COMP})
     assert c["resultado"]["totais"]["bruto"] == 3145.45
     r = requests.put(url, json={"lancamentos": {}}, headers=H(), timeout=30)
@@ -148,7 +150,7 @@ def test_status_fluxo():
     assert c["status"] == "aberta" and c.get("resultado") is None
     # fechar de novo não cobra 2x
     requests.post(f"{url}/status", params={"status": "fechada"}, headers=H(), timeout=30)
-    assert seed.db.consumos.count_documents({"office_id": S["c"]["oid"], "key": f"folha:{eid}:{COMP}"}) == 1
+    assert seed.db.consumos.count_documents({"office_id": S["c"]["oid"], "key": f"folha:{eid}:{COMP}"}) == 0  # fechar de novo também não cobra
     requests.post(f"{url}/status", params={"status": "aberta"}, headers=H(), timeout=30)
 
 

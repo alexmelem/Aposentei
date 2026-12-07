@@ -1,21 +1,27 @@
 import { Tabs } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
-import { Text } from "react-native";
+import { Text, useWindowDimensions } from "react-native";
 import { colors } from "@/src/theme";
 
 export default function TabsLayout() {
+  const { width } = useWindowDimensions();
+  const lado = width >= 1024;  // computador e tablet deitado: menu na lateral, com o nome ao lado do ícone
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
+        tabBarPosition: lado ? "left" : "bottom",
+        tabBarVariant: lado ? "material" : "uikit",
+        tabBarLabelPosition: lado ? "beside-icon" : "below-icon",
         tabBarActiveTintColor: colors.brandPrimary,
         tabBarInactiveTintColor: colors.muted,
         tabBarLabel: ({ focused, color, children }) => (
-          <Text style={{ fontSize: 14, fontWeight: focused ? "700" : "500", color, marginBottom: 4 }}>{children}</Text>
+          <Text style={{ fontSize: 14, fontWeight: focused ? "700" : "500", color, marginBottom: lado ? 0 : 4, marginLeft: lado ? 12 : 0 }}>{children}</Text>
         ),
-        tabBarIconStyle: { marginTop: 4 },
-        tabBarItemStyle: { alignSelf: "center", minHeight: 56 },
-        tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.divider, borderTopWidth: 1, minHeight: 64 },
+        tabBarIconStyle: lado ? {} : { marginTop: 4 },
+        tabBarItemStyle: lado ? { minHeight: 52, flex: 0, justifyContent: "flex-start" } : { alignSelf: "center", minHeight: 56 },
+        tabBarStyle: lado ? { backgroundColor: colors.surface, borderRightColor: colors.divider, borderRightWidth: 1, width: 200, minWidth: 200, maxWidth: 200, paddingTop: 24 }
+          : { backgroundColor: colors.surface, borderTopColor: colors.divider, borderTopWidth: 1, minHeight: 64 },
       }}
     >
       {/* Mapa de abas do consumidor: Início, Meu caso, Documentos e Conta (ícones em contorno, ativo em destaque) */}
