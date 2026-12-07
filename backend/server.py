@@ -4130,6 +4130,8 @@ def _landing_catalogo_html() -> str:
               ("contabil", "Para contadores", _cat.prateleira(c, "contabil")),
               ("empresa", "Para empresas", _cat.prateleira(c, "empresa"))]
     def preco(i: dict) -> str:
+        if i.get("adicional_mensal"):
+            return f"Adicional de {_brl_txt(i['adicional_mensal'])} por mês no Plano Recorrente"
         if i.get("modelo") == "gratuito" or (i.get("modelo") != "assinatura" and not i.get("preco_centavos") and not i.get("creditos")):
             return "Gratuito"
         if i.get("modelo") == "assinatura":
@@ -4169,6 +4171,7 @@ def _landing_planos_html() -> str:
             "<p class='fine'><b>Recorrente</b> é o acesso a qualquer serviço do perfil, sem cobrança por serviço. O processamento com IA tem limite mensal por uso de dados; "
             "passou do limite, compre um pacote de 10, 25 ou 50 usos adicionais, com preço proporcional ao plano (no consumidor, o serviço extra pode ser comprado avulso).</p>"
             f"<p class='fine'>Adicional de IA: use os serviços conversando com a IA (150 conversas por mês) por {_brl_txt(_cob.TAXAS['ia'][1])} por mês. Adicionais são sempre mensais. Marca própria (seu logo nos documentos e nas telas): {_brl_txt(_cob.TAXAS['marca_propria'][1])} por mês. "
+            f"Folha de pagamento (contador e empresa): {_brl_txt(_cob.TAXAS['folha'][1])} por mês. Peças judiciais (advogado e escritório): {_brl_txt(_cob.TAXAS['peca'][1])} por mês. "
             f"Com atraso de mais de {_cob.TOLERANCIA_DIAS_UTEIS} dias úteis, o uso dos serviços fica bloqueado até o pagamento; você continua entrando, vendo e baixando o que já fez. "
             "O desbloqueio é imediato após o pagamento.</p></div></section>")
 
