@@ -54,7 +54,8 @@ export default function Quiz() {
   const [quizId, setQuizId] = useState<string | null>(null);
   const [chave, setChave] = useState<string | null>(null);  // análise sem cadastro: chave do visitante
   const { user } = useAuth();
-  const qp = useLocalSearchParams<{ resgatar?: string }>();
+  const qp = useLocalSearchParams<{ resgatar?: string; modo?: string }>();
+  const adv = qp.modo === "advogado";  // triagem do advogado: perguntas sobre o caso do cliente, em linguagem técnica
   const [step, setStep] = useState<Step | null>(null);
   const [count, setCount] = useState(0);
   const [busy, setBusy] = useState<string | null>("Preparando as perguntas...");
@@ -83,10 +84,10 @@ export default function Quiz() {
   const start = useCallback(async (dados?: any) => {
     setError(null); setBusy("Preparando as perguntas...");
     try {
-      const r = await api<{ quiz_id: string; step: Step; count: number }>("/ai/quiz/start", { method: "POST", body: JSON.stringify(dados || {}) });
+      const r = await api<{ quiz_id: string; step: Step; count: number }>("/ai/quiz/start", { method: "POST", body: JSON.stringify({ ...(dados || {}), ...(adv ? { modo: "advogado" } : {}) }) });
       setQuizId(r.quiz_id); setStep(r.step); setCount(r.count); setChave((r as any).chave || null);
     } catch { setError("Não foi possível começar. Tente de novo."); } finally { setBusy(null); }
-  }, []);
+  }, [adv]);
   // depois do cadastro: a análise feita como visitante passa para a conta e mostra o resultado
   useEffect(() => {
     if (!user || !qp.resgatar) return;
@@ -101,7 +102,7 @@ export default function Quiz() {
   }, [user, qp.resgatar]);
   const entrarParaVer = async () => {
     await AsyncStorage.setItem("quiz_pendente", JSON.stringify({ quiz_id: quizId, chave }));
-    await AsyncStorage.setItem("apos_login", "/(onboarding)/quiz?resgatar=1");
+    await AsyncStorage.setItem("apos_login", `/(onboarding)/quiz?resgatar=1${adv ? "&modo=advogado" : ""}`);
     router.push("/(auth)/pin" as any);
   };
   const nascOk = /^\d{2}\/\d{2}\/\d{4}$/.test(perfil?.nascimento || "");
@@ -117,6 +118,7 @@ export default function Quiz() {
   };
 
   const sendPhoto = async (fromCamera: boolean) => {
+    if (adv) { setError("Na triagem do cliente, envie os documentos dele no caso, dentro do escritório. Toque em “Não tenho esse documento agora” para seguir."); return; }
     if (!user) { setError("Para enviar a foto do documento, entre ou crie sua conta grátis. Você também pode tocar em “Não tenho esse documento agora” e seguir."); return; }
     if (fromCamera) {
       let perm = await ImagePicker.getCameraPermissionsAsync();
@@ -147,7 +149,7 @@ export default function Quiz() {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title={step?.tipo === "resultado" ? "Seu resultado" : "Descobrir meu pedido"} />
+      <ScreenHeader title={adv ? (step?.tipo === "resultado" ? "Resultado da triagem" : "Triagem do caso do cliente") : step?.tipo === "resultado" ? "Seu resultado" : "Descobrir meu pedido"} />
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl, flexGrow: 1 }}>
         <AiNotice />
         {step && step.tipo !== "resultado" ? <Text style={styles.counter} testID="quiz-counter">Pergunta {count + 1}</Text> : null}
@@ -156,11 +158,11 @@ export default function Quiz() {
         {perfil ? (
           <View style={{ gap: spacing.md }} testID="quiz-perfil">
             <Text style={styles.question} accessibilityRole="header">Antes de começar</Text>
-            <Text style={styles.help}>Estes dados mudam as regras do INSS para você: idade e sexo definem a aposentadoria, e o benefício atual ou um pedido negado abrem revisão e recurso.</Text>
-            <Text style={styles.help}>Data de nascimento</Text>
+            <Text style={styles.help}>{adv ? "Dados do cliente que definem a regra aplicável: idade e sexo (regras de transição), benefício ativo (revisão) e indeferimento anterior (recurso ou ação)." : "Estes dados mudam as regras do INSS para você: idade e sexo definem a aposentadoria, e o benefício atual ou um pedido negado abrem revisão e recurso."}</Text>
+            <Text style={styles.help}>{adv ? "Data de nascimento do cliente" : "Data de nascimento"}</Text>
             <TextInput testID="quiz-nascimento" style={styles.input} value={perfil.nascimento} placeholder="dd/mm/aaaa" placeholderTextColor={colors.muted} keyboardType="number-pad" maxLength={10}
               onChangeText={(v) => { const d = v.replace(/\D/g, "").slice(0, 8); setPerfil({ ...perfil, nascimento: d.length > 4 ? `${d.slice(0, 2)}/${d.slice(2, 4)}/${d.slice(4)}` : d.length > 2 ? `${d.slice(0, 2)}/${d.slice(2)}` : d }); }} />
-            {([["Sexo", "sexo", [["F", "Feminino"], ["M", "Masculino"]]], ["Você já recebe algum benefício do INSS?", "recebe_beneficio", [[true, "Sim"], [false, "Não"]]], ["Algum pedido seu foi negado pelo INSS?", "pedido_negado", [[true, "Sim"], [false, "Não"]]]] as const).map(([t, k, ops]) => (
+            {([[adv ? "Sexo do cliente" : "Sexo", "sexo", [["F", "Feminino"], ["M", "Masculino"]]], [adv ? "O cliente já recebe benefício do INSS?" : "Você já recebe algum benefício do INSS?", "recebe_beneficio", [[true, "Sim"], [false, "Não"]]], [adv ? "O cliente teve pedido indeferido pelo INSS?" : "Algum pedido seu foi negado pelo INSS?", "pedido_negado", [[true, "Sim"], [false, "Não"]]]] as const).map(([t, k, ops]) => (
               <View key={k} style={{ gap: spacing.xs }}>
                 <Text style={styles.help}>{t}</Text>
                 <View style={{ flexDirection: "row", gap: spacing.sm }}>
@@ -173,7 +175,7 @@ export default function Quiz() {
                 </View>
               </View>
             ))}
-            <PrimaryButton testID="quiz-perfil-continuar" title="Começar as perguntas" disabled={!nascOk || !perfil.sexo} onPress={comecar} />
+            <PrimaryButton testID="quiz-perfil-continuar" title={adv ? "Começar a triagem" : "Começar as perguntas"} disabled={!nascOk || !perfil.sexo} onPress={comecar} />
           </View>
         ) : busy ? (
           <View style={styles.busy} testID="quiz-busy"><ActivityIndicator size="large" color={colors.brandPrimary} /><Text style={styles.busyText}>{busy}</Text></View>
@@ -279,26 +281,27 @@ export default function Quiz() {
           <View style={{ gap: spacing.md }} testID="quiz-bloqueado">
             <MaterialCommunityIcons name="lock-open-variant-outline" size={48} color={colors.brandPrimary} />
             <Text style={{ fontSize: 24, fontWeight: "800", color: colors.onSurface }}>Sua análise está pronta</Text>
-            <Text style={{ fontSize: fontSize.base, lineHeight: 24, color: colors.muted }}>Entre ou crie sua conta grátis para ver o resultado. É rápido: só o e-mail e um código.</Text>
-            <PrimaryButton testID="quiz-ver-resultado" title="Ver meu resultado" onPress={entrarParaVer} />
+            <Text style={{ fontSize: fontSize.base, lineHeight: 24, color: colors.muted }}>{adv ? "Entre ou crie a conta do escritório para ver o resultado da triagem. A triagem continua grátis." : "Entre ou crie sua conta grátis para ver o resultado. É rápido: só o e-mail e um código."}</Text>
+            <PrimaryButton testID="quiz-ver-resultado" title={adv ? "Ver o resultado da triagem" : "Ver meu resultado"} onPress={entrarParaVer} />
           </View>
         ) : step?.tipo === "resultado" ? (
           <View style={{ gap: spacing.md }} testID="quiz-result">
             <View style={styles.benefit}>
               <MaterialCommunityIcons name="star-circle" size={40} color={colors.onBrandPrimary} />
               <View style={{ flex: 1 }}>
-                <Text style={styles.benefitLabel}>{step.elegivel === false ? "Pelas suas respostas, ainda não cumpre as regras de" : "Pelas suas respostas, está de acordo com as regras de"}</Text>
+                <Text style={styles.benefitLabel}>{adv ? (step.elegivel === false ? "Pelas respostas, o cliente ainda não preenche os requisitos de" : "Pelas respostas, o caso do cliente se enquadra em") : step.elegivel === false ? "Pelas suas respostas, ainda não cumpre as regras de" : "Pelas suas respostas, está de acordo com as regras de"}</Text>
                 <Text style={styles.benefitName} testID="quiz-benefit">{step.benefit_name}</Text>
               </View>
             </View>
             <View style={styles.card}>
               <Text style={styles.body}>{step.explicacao}</Text>
-              <Text style={styles.note}>Análise preliminar: diz se as suas respostas estão de acordo com as regras do benefício. Não é parecer jurídico e não calcula data nem valor.</Text>
-              <PrimaryButton testID="quiz-guia-meuinss" title="Como dar entrada no Meu INSS" variant="outline" onPress={() => router.push("/govbr")}
-                icon={<MaterialCommunityIcons name="map-marker-path" size={26} color={colors.brandPrimary} />} />
+              <Text style={styles.note}>{adv ? "Triagem preliminar do enquadramento: confirme os requisitos com os documentos do cliente (CNIS, PPP, laudos). Não calcula data nem valor." : "Análise preliminar: diz se as suas respostas estão de acordo com as regras do benefício. Não é parecer jurídico e não calcula data nem valor."}</Text>
+              {adv ? <PrimaryButton testID="quiz-adv-espaco" title="Seguir com o caso no escritório" variant="outline" onPress={() => router.push("/escritorio" as any)}
+                icon={<MaterialCommunityIcons name="briefcase-outline" size={26} color={colors.brandPrimary} />} /> : <PrimaryButton testID="quiz-guia-meuinss" title="Como dar entrada no Meu INSS" variant="outline" onPress={() => router.push("/govbr")}
+                icon={<MaterialCommunityIcons name="map-marker-path" size={26} color={colors.brandPrimary} />} />}
               <ListenButton text={`${step.benefit_name}. ${step.explicacao}`} autoPlay testID="quiz-result-listen" />
             </View>
-            {step.contribuicao ? (
+            {step.contribuicao && !adv ? (
               <View style={styles.legalIdeal} testID="quiz-contribuicao">
                 <View style={styles.photoHead}><MaterialCommunityIcons name="cash-check" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>Pague o INSS antes do bebê nascer</Text></View>
                 <Text style={styles.noLaudoT}>Como você não trabalhou nem pagou o INSS nos últimos 12 meses, precisa voltar a ser segurada ANTES do parto. Basta pagar uma contribuição em dia. Não é preciso ter 10 meses pagos.</Text>
@@ -319,8 +322,8 @@ export default function Quiz() {
                 <Text style={styles.small}>Na dúvida, a nossa equipe ajuda a gerar a guia certa.</Text>
               </View>
             ) : null}
-            <OfertasPagas slugs={step.elegivel === false ? ["simulacao-beneficio", "relatorio-caso", "recurso-negativa"] : ["simulacao-beneficio", "relatorio-caso", "pagamento-nao-recebido", "preparacao-pericia"]} testID="quiz-ofertas" />
-            {step.benefit_key === "bpc" ? (
+            {adv ? null : <OfertasPagas slugs={step.elegivel === false ? ["simulacao-beneficio", "relatorio-caso", "recurso-negativa"] : ["simulacao-beneficio", "relatorio-caso", "pagamento-nao-recebido", "preparacao-pericia"]} testID="quiz-ofertas" />}
+            {step.benefit_key === "bpc" && !adv ? (
               <View style={styles.govCard} testID="quiz-cadunico">
                 <View style={styles.photoHead}><MaterialCommunityIcons name="home-account" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>Faça ou atualize o CadÚnico</Text></View>
                 <Text style={styles.noLaudoT}>Para o BPC/LOAS, o INSS exige que a família esteja no CadÚnico, com o cadastro atualizado nos últimos 2 anos. Sem isso o pedido é negado.</Text>
@@ -332,7 +335,7 @@ export default function Quiz() {
                   icon={<MaterialCommunityIcons name="open-in-new" size={26} color={colors.brandPrimary} />} />
               </View>
             ) : null}
-            {step.plano_ideal === "juridico" ? (
+            {step.plano_ideal === "juridico" && !adv ? (
               <View style={styles.legalIdeal} testID="quiz-legal-ideal">
                 <View style={styles.photoHead}><MaterialCommunityIcons name="scale-balance" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>Casos assim costumam precisar de um advogado</Text></View>
                 <Text style={styles.noLaudoT}>{step.motivo_plano || "Na sua casa moram pessoas que não entram no grupo familiar do BPC. O INSS costuma somar a renda delas e negar o pedido. Um advogado prova quem não entra na conta, no INSS ou na Justiça."}</Text>

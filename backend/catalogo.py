@@ -54,10 +54,27 @@ def carregar(path: Path = CSV) -> dict:
                   "saida_permitida": "documento completo", "provisorio": False} for o, sl, nm, cr in CONTABIL_NOVOS]
     itens["contabil"] = contabil
     _v12(itens)
+    _preco_pf(itens)
     return itens
 
 
 V12 = Path(__file__).parent / "data" / "catalogo_v12.json"
+
+
+# dez/2026: o serviço do consumidor custa o mesmo que o serviço parecido do escritório (créditos × R$ 7, o crédito avulso da cobrança)
+PRECO_CREDITO_CENT = 700
+SIMILAR_PF = {"relatorio-caso": "leitura-cnis", "relatorio-caso-especial": "leitura-cnis-ppp", "revisao-beneficio": "analise-revisao",
+              "pagamento-nao-recebido": "conferencia-pagamento", "simulacao-beneficio": "simulacao-aposentadoria", "recurso-negativa": "recurso-indeferimento",
+              "preparacao-pericia": "preparacao-pericia", "isencao-ir-doenca-grave": "isencao-ir-doenca-grave", "restituicao-teto": "restituicao-teto",
+              "guia-contribuicao-atraso": "guia-contribuicao-atraso", "planejamento-empresario": "planejamento-empresario"}
+
+
+def _preco_pf(itens: dict):
+    esc = {x["slug"]: x.get("creditos") or 0 for x in itens.get("escritorio", [])}
+    for it in itens.get("consumidor", []):
+        sim = SIMILAR_PF.get(it["slug"])
+        if it["modelo"] == "avulso" and sim and esc.get(sim):
+            it["preco_centavos"] = esc[sim] * PRECO_CREDITO_CENT
 
 
 def _v12(itens: dict):

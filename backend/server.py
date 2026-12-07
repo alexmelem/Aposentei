@@ -3329,11 +3329,20 @@ async def admin_ai_test(admin=Depends(require_admin)):
     return out
 
 
-async def _quiz_next(history: list) -> dict:
+QUIZ_MODO_ADVOGADO = """
+
+MODO ADVOGADO (vale sobre as regras de linguagem acima): quem responde é um advogado ou profissional analisando o caso de um CLIENTE, não o próprio segurado.
+- Escreva cada pergunta em terceira pessoa, sobre o cliente ("O cliente já recebe algum benefício?", "O cliente tem laudo com CID e data de início da incapacidade?").
+- Use linguagem técnica previdenciária adequada a profissional: carência, qualidade de segurado, DER, DIB, DII, tempo especial, período de graça, regra de transição, CNIS, PPP.
+- Sem tom de cartilha, sem explicar termos básicos; o campo "ajuda" pode indicar o documento ou a prova que confirma a resposta.
+- No resultado, dirija a explicação ao advogado: enquadramento, requisitos a comprovar e documentos a reunir com o cliente."""
+
+
+async def _quiz_next(history: list, modo: Optional[str] = None) -> dict:
     from emergentintegrations.llm.chat import LlmChat, UserMessage
     convo = "\n".join(f"{i+1}. {h['q']} => {h['a']}" for i, h in enumerate(history)) or "(nenhuma ainda — comece)"
     guide = (await _get_config()).get("quiz_guidance") or ""
-    system = QUIZ_PROMPT + (f"\n\nORIENTAÇÕES EXTRAS DA EQUIPE (siga sempre):\n{guide}" if guide else "")
+    system = QUIZ_PROMPT + (QUIZ_MODO_ADVOGADO if modo == "advogado" else "") + (f"\n\nORIENTAÇÕES EXTRAS DA EQUIPE (siga sempre):\n{guide}" if guide else "")
     ask = f"Perguntas e respostas até agora:\n{convo}\n\nQual o próximo passo? (JSON)"
     step = _parse_json(await _llm_send(system, ask, fast=True))  # modelo rápido (~2 s em vez de ~5 s); o principal fica de reserva
     if len(history) >= 14 and step.get("tipo") != "resultado":
@@ -3350,6 +3359,7 @@ class QuizStartIn(BaseModel):
     sexo: Optional[str] = Field(default=None, pattern=r"^(F|M)$")
     recebe_beneficio: Optional[bool] = None
     pedido_negado: Optional[bool] = None
+    modo: Optional[str] = Field(default=None, pattern=r"^advogado$")  # advogado analisando o caso de um cliente
 
 
 def _idade(nasc: str) -> Optional[int]:
@@ -3372,27 +3382,28 @@ async def quiz_start(req: Request, body: Optional[QuizStartIn] = None):
     sexo, se já recebe benefício (revisão e pagamento não recebido) e se teve pedido negado (recurso)."""
     hist = []
     b = body or QuizStartIn()
+    adv = b.modo == "advogado"  # caso de cliente: perguntas em terceira pessoa e nada gravado no cadastro de quem responde
     if b.nascimento and (idade := _idade(b.nascimento)) is not None and 0 < idade < 120:
-        hist.append({"q": "Qual a sua data de nascimento?", "a": f"{b.nascimento} ({idade} anos)"})
-        if user:
+        hist.append({"q": "Data de nascimento do cliente" if adv else "Qual a sua data de nascimento?", "a": f"{b.nascimento} ({idade} anos)"})
+        if user and not adv:
             await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"birth_date": b.nascimento}})
     if b.sexo:
-        hist.append({"q": "Sexo", "a": "feminino" if b.sexo == "F" else "masculino"})
-        if user:
+        hist.append({"q": "Sexo do cliente" if adv else "Sexo", "a": "feminino" if b.sexo == "F" else "masculino"})
+        if user and not adv:
             await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"sexo": b.sexo}})
     if b.recebe_beneficio is not None:
-        hist.append({"q": "Você já recebe algum benefício do INSS?", "a": "sim" if b.recebe_beneficio else "nao"})
+        hist.append({"q": "O cliente já recebe benefício do INSS?" if adv else "Você já recebe algum benefício do INSS?", "a": "sim" if b.recebe_beneficio else "nao"})
     if b.pedido_negado is not None:
-        hist.append({"q": "Algum pedido seu foi negado pelo INSS?", "a": "sim" if b.pedido_negado else "nao"})
+        hist.append({"q": "O cliente teve pedido indeferido pelo INSS?" if adv else "Algum pedido seu foi negado pelo INSS?", "a": "sim" if b.pedido_negado else "nao"})
     try:
-        step = await _quiz_next(hist)
+        step = await _quiz_next(hist, b.modo)
     except Exception as e:
         logger.error("quiz start: %s", e)
         raise HTTPException(status_code=500, detail="ai_failed")
     quiz_id = f"qz_{uuid.uuid4().hex[:12]}"
     chave = None if user else pysecrets.token_urlsafe(24)
     await db.quizzes.insert_one({"quiz_id": quiz_id, "user_id": user["user_id"] if user else None, "guest_hash": _hashlib.sha256(chave.encode()).hexdigest() if chave else None,
-                                 "guest_ip": None if user else _ac_ip(req), "dados": b.dict(exclude_none=True), "history": hist, "current": step, "created_at": now_utc()})
+                                 "guest_ip": None if user else _ac_ip(req), "dados": b.dict(exclude_none=True), "modo": b.modo, "history": hist, "current": step, "created_at": now_utc()})
     return {"quiz_id": quiz_id, "step": _quiz_publico(step, user), "count": 0, **({"chave": chave} if chave else {})}
 
 
@@ -3412,12 +3423,12 @@ async def quiz_resgatar(quiz_id: str, body: QuizAnswerIn, user=Depends(get_user)
                                               {"$set": {"user_id": user["user_id"], "guest_hash": None, "resgatado_em": now_utc()}}, projection={"_id": 0}, return_document=ReturnDocument.AFTER)
     if not qz:
         raise HTTPException(status_code=404, detail="not_found")
-    d = qz.get("dados") or {}
+    d = {} if qz.get("modo") == "advogado" else (qz.get("dados") or {})  # caso de cliente não vira cadastro do advogado
     novos = {k2: v for k2, v in (("birth_date", d.get("nascimento")), ("sexo", d.get("sexo"))) if v and not user.get(k2)}  # não sobrescreve o cadastro
     if novos:
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": novos})
     step = qz.get("current") or {}
-    if step.get("tipo") == "resultado":
+    if step.get("tipo") == "resultado" and qz.get("modo") != "advogado":
         await _quiz_gravar_resultado(user, quiz_id, step, qz["history"])
     return {"quiz_id": quiz_id, "step": step, "count": len(qz["history"])}
 
@@ -3459,12 +3470,13 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, req: Request):
         a = (f"Informou que o auxílio-doença terminou em {m.group(1)}. Pode haver atrasados desde o dia seguinte, sem valor calculado pelo app."
              if m else "Não lembra quando terminou o auxílio-doença")
     history = qz["history"] + [{"q": cur.get("texto", ""), "a": a}]
+    adv = qz.get("modo") == "advogado"
     try:
-        step = await _quiz_next(history)
+        step = await _quiz_next(history, qz.get("modo"))
     except Exception as e:
         logger.error("quiz answer: %s", e)
         raise HTTPException(status_code=500, detail="ai_failed")
-    if step.get("tipo") == "resultado" and step.get("orientar_contribuicao") and user:
+    if step.get("tipo") == "resultado" and step.get("orientar_contribuicao") and user and not adv:
         await db.users.update_one({"user_id": user["user_id"], "maternity_contrib.status": {"$ne": "enviado"}},
                                   {"$set": {"maternity_contrib": {"status": "pendente", "created_at": now_utc(), "reminders": 0}}})
         cfg = await _get_config()
@@ -3476,7 +3488,7 @@ async def quiz_answer(quiz_id: str, body: QuizAnswerIn, req: Request):
         step["motivo_plano"] = ("No auxílio-acidente, o INSS costuma negar dizendo que não ficou sequela. "
                                 "O advogado junta as provas do acidente e das sequelas, pede a perícia certa e cobra os atrasados, no INSS ou na Justiça.")
     await db.quizzes.update_one({"quiz_id": quiz_id}, {"$set": {"history": history, "current": step}})
-    if step.get("tipo") == "resultado" and user:
+    if step.get("tipo") == "resultado" and user and not adv:  # triagem do advogado não vira triagem pessoal dele
         await _quiz_gravar_resultado(user, quiz_id, step, history)
     return {"quiz_id": quiz_id, "step": _quiz_publico(step, user), "count": len(history)}
 
@@ -4132,8 +4144,8 @@ def _landing_planos_html() -> str:
         cic = "".join(f"<li>{nomes[c['ciclo']]}: {_brl_txt(c['por_mes'])} por mês" + (f" ({_brl_txt(c['total'])} no ciclo, {c['desconto']}% de desconto)" if c["meses"] > 1 else "") + "</li>" for c in p["ciclos"])
         cards.append(f"<div class='plan{' hl' if p['plano'] == 'ilim_escritorio' else ''}'><span class='tag'>{_esc(p['nome'])}</span><h3>{_brl_txt(p['tabela_mensal'])} por mês</h3>"
                      f"<ul><li>Uso ilimitado dos serviços do perfil</li><li>{p['assentos']} usuário{'s' if p['assentos'] > 1 else ''} ao mesmo tempo</li>"
-                     f"<li>Usuário adicional: {_brl_txt(p['assento_extra'])} por mês</li>{cic}</ul></div>")
-    return ("<section id='planos'><div class='w'><h2>Planos para advogados, contadores e empresas</h2>"
+                     + (f"<li>Usuário adicional: {_brl_txt(p['assento_extra'])} por mês</li>" if p["assento_extra"] else "<li>Todos os serviços pagos do consumidor</li>") + f"{cic}</ul></div>")
+    return ("<section id='planos'><div class='w'><h2>Planos Ilimitados para você e para profissionais</h2>"
             "<p class='sub'>Uso ilimitado dos serviços do seu perfil. Quanto maior o ciclo, maior o desconto: 10% no trimestral, 15% no semestral e 20% no anual.</p>"
             f"<div class='plans'>{''.join(cards)}</div>"
             f"<p class='fine'>Adicionais são sempre mensais. Marca própria (seu logo nos documentos e nas telas): {_brl_txt(_cob.TAXAS['marca_propria'][1])} por mês. "
@@ -13544,7 +13556,7 @@ def _simular(body: SimIn) -> dict:
 async def simulacao_consumidor(body: SimIn, user=Depends(get_user)):
     """Serviço Simulação do meu benefício: só depois do pagamento; guarda a última simulação para rever."""
     if "admin" not in (user.get("role"), user.get("real_role")) and not await db.servico_pedidos.find_one(
-            {"user_id": user["user_id"], "slug": "simulacao-beneficio", "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}):
+            {"user_id": user["user_id"], "slug": "simulacao-beneficio", "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"]):
         raise HTTPException(status_code=402, detail="servico_nao_pago")
     r = _simular(body)
     await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "entrada": body.model_dump(exclude={"case_id"}), "resultado": r, "em": now_utc()}}, upsert=True)
@@ -13614,7 +13626,7 @@ def _roteiro(body: PericiaIn) -> dict:
 @api.post("/pericia/consumidor")
 async def pericia_consumidor(body: PericiaIn, user=Depends(get_user)):
     if "admin" not in (user.get("role"), user.get("real_role")) and not await db.servico_pedidos.find_one(
-            {"user_id": user["user_id"], "slug": "preparacao-pericia", "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}):
+            {"user_id": user["user_id"], "slug": "preparacao-pericia", "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"]):
         raise HTTPException(status_code=402, detail="servico_nao_pago")
     r = _roteiro(body)
     await db.pericias.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "em": now_utc()}}, upsert=True)
@@ -13635,7 +13647,7 @@ async def office_pericia(body: PericiaIn, ctx=Depends(office_ctx)):
 async def revisao_consumidor(body: RevisaoMapaIn, user=Depends(get_user)):
     """Canal do consumidor: doze hipóteses, sem campo de decisão e sem crédito na tela. Só depois do pagamento do serviço."""
     if "admin" not in (user.get("role"), user.get("real_role")) and not await db.servico_pedidos.find_one(
-            {"user_id": user["user_id"], "slug": "revisao-beneficio", "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}):
+            {"user_id": user["user_id"], "slug": "revisao-beneficio", "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"]):
         raise HTTPException(status_code=402, detail="servico_nao_pago")
     try:
         return _rv.canal_consumidor(body.dados)
@@ -13649,7 +13661,7 @@ import extrato as _ext  # noqa: E402
 
 async def _pago(user: dict, slug: str):
     if "admin" not in (user.get("role"), user.get("real_role")) and not await db.servico_pedidos.find_one(
-            {"user_id": user["user_id"], "slug": slug, "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}):
+            {"user_id": user["user_id"], "slug": slug, "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"]):
         raise HTTPException(status_code=402, detail="servico_nao_pago")
 
 
@@ -15535,7 +15547,62 @@ async def _drive_recibo_pagamento(pedido: dict):
                           _render_pdf("Comprovante de pagamento — Aposentei!", paras), "application/pdf", DRIVE_SUBPASTAS[5])
 
 
-CICLO_DIAS = {"mensal": 30, "anual": 365}
+CICLO_DIAS = {"mensal": 30, "trimestral": 90, "semestral": 180, "anual": 365}
+ILIM_PF = "ilimitado-consumidor"
+_ASAAS_CICLO = {"mensal": "MONTHLY", "trimestral": "QUARTERLY", "semestral": "SEMIANNUALLY", "anual": "YEARLY"}
+
+
+async def _ilim_pf_ativo(user_id: str) -> bool:
+    """Ilimitado do consumidor pago e dentro do período: libera todos os serviços pagos do consumidor."""
+    return bool(await db.servico_pedidos.find_one({"user_id": user_id, "slug": ILIM_PF, "status": "pago", "pago_ate": {"$gt": now_utc()}}, {"_id": 1}))
+
+
+class IlimPfIn(BaseModel):
+    ciclo: str = Field(default="mensal", pattern=r"^(mensal|trimestral|semestral|anual)$")
+    forma: str = Field(default="PIX", pattern=r"^(PIX|BOLETO|CREDIT_CARD)$")
+
+
+@api.get("/consumidor/ilimitado")
+async def ilim_pf_info(req: Request):
+    """Plano Ilimitado do consumidor: preço de cada ciclo e, com login, se está ativo."""
+    user = await _user_opt(req)
+    ped = await db.servico_pedidos.find_one({"user_id": user["user_id"], "slug": ILIM_PF}, {"_id": 0}, sort=[("created_at", DESCENDING)]) if user else None
+    return {"plano": _cob.ilimitados_para("consumidor")[0], "ativo": bool(user) and await _ilim_pf_ativo(user["user_id"]), "pedido": _iso_all(ped) if ped else None}
+
+
+@api.post("/consumidor/ilimitado/pedido")
+async def ilim_pf_pedido(body: IlimPfIn, user=Depends(get_user)):
+    """Assinatura do Ilimitado do consumidor; a operadora gera a cobrança de cada ciclo e o pagamento estende o acesso."""
+    if await _ilim_pf_ativo(user["user_id"]):
+        raise HTTPException(status_code=409, detail={"codigo": "SV-02", "texto": "Seu plano Ilimitado já está ativo."})
+    aberto = await db.servico_pedidos.find_one({"user_id": user["user_id"], "slug": ILIM_PF, "status": {"$in": ["aguardando_pagamento", "aguardando_link"]},
+                                                "created_at": {"$gt": now_utc() - timedelta(days=3)}}, {"_id": 0}, sort=[("created_at", DESCENDING)])
+    if aberto:  # pedido em aberto: devolve o mesmo link, sem criar outra assinatura
+        return _iso_all(aberto)
+    pc = _cob.preco_ciclo("ilim_consumidor", body.ciclo)
+    pid = f"sp_{uuid.uuid4().hex[:12]}"
+    doc = {"pedido_id": pid, "user_id": user["user_id"], "slug": ILIM_PF, "nome": f"Ilimitado Consumidor ({body.ciclo})", "centavos": int(round(pc["total"] * 100)),
+           "forma": body.forma, "periodicidade": body.ciclo, "status": "aguardando_pagamento", "created_at": now_utc()}
+    if "admin" in (user.get("role"), user.get("real_role")):  # conta interna: ativo sem cobrança
+        doc.update({"status": "pago", "isento": True, "paid_at": now_utc(), "pago_ate": now_utc() + timedelta(days=CICLO_DIAS[body.ciclo])})
+        await db.servico_pedidos.insert_one(dict(doc))
+        return _iso_all(doc)
+    if not user.get("cpf"):
+        raise HTTPException(status_code=422, detail="cpf_obrigatorio")
+    try:
+        cust = await _asaas_customer(user)
+        sub = await _asaas("POST", "/subscriptions", {"customer": cust, "billingType": body.forma, "value": pc["total"], "cycle": _ASAAS_CICLO[body.ciclo],
+                                                      "nextDueDate": (now_utc() + timedelta(days=1)).date().isoformat(), "externalReference": f"servico:{pid}",
+                                                      "description": f"Aposentei! - Ilimitado Consumidor ({body.ciclo})"})
+        doc.update({"subscription_id": sub.get("id"), "renovacao_automatica": True})
+        with suppress(Exception):
+            first = ((await _asaas("GET", f"/subscriptions/{sub['id']}/payments")).get("data") or [None])[0]
+            if first:
+                doc.update({"payment_id": first.get("id"), "invoice_url": first.get("invoiceUrl")})
+    except Exception:
+        doc["status"] = "aguardando_link"  # sem provedor agora: a equipe envia o link de pagamento
+    await db.servico_pedidos.insert_one(dict(doc))
+    return _iso_all(doc)
 CARENCIA_ASSINATURA = timedelta(days=5)  # tolerância depois do vencimento antes de suspender o acompanhamento
 
 
@@ -15558,8 +15625,10 @@ async def _assinatura_on_paid(p: dict) -> bool:
                                                                         "$push": {"ciclos": {"payment_id": p.get("id"), "valor": p.get("value"), "vencimento": str(p.get("dueDate")), "pago_em": now_utc()}}})
     o = {**o, "status": "pago", "paid_at": o.get("paid_at") or now_utc()}
     asyncio.create_task(_drive_recibo_pagamento(o))
-    await _notify(o["user_id"], "Pagamento confirmado" if primeiro else "Acompanhamento renovado",
-                  f"O serviço {o['nome']} foi liberado." if primeiro else f"Recebemos a renovação de {o['nome']}. O acompanhamento continua ativo.", "pagamento")
+    ilim = o.get("slug") == ILIM_PF
+    await _notify(o["user_id"], "Pagamento confirmado" if primeiro else ("Plano Ilimitado renovado" if ilim else "Acompanhamento renovado"),
+                  (f"O {o['nome']} está ativo: todos os serviços pagos liberados." if ilim else f"O serviço {o['nome']} foi liberado.") if primeiro
+                  else (f"Recebemos a renovação do {o['nome']}. O plano continua ativo." if ilim else f"Recebemos a renovação de {o['nome']}. O acompanhamento continua ativo."), "pagamento")
     return True
 
 
@@ -15600,7 +15669,8 @@ async def servico_pagina(slug: str, user=Depends(get_user)):
     ped = await db.servico_pedidos.find_one({"user_id": user["user_id"], "slug": slug, **GRAU_PRIMEIRO}, {"_id": 0}, sort=[("created_at", DESCENDING)])
     est = await db.estornos.find_one({"pedido_id": (ped or {}).get("pedido_id")}, {"_id": 0, "estorno_id": 1, "estado": 1}) if ped else None
     gratis = item.get("modelo") == "gratuito" or not (item.get("preco_centavos") or item.get("preco_mensal_centavos"))
-    liberado = gratis or bool(ped and ped["status"] == "pago" and not ped.get("encerrado_cobranca"))
+    ilim = await _ilim_pf_ativo(user["user_id"])
+    liberado = gratis or ilim or bool(ped and ped["status"] == "pago" and not ped.get("encerrado_cobranca"))
     if ped and ped["status"] == "suspenso_inadimplencia" and ped.get("subscription_id"):  # mostra a cobrança em aberto para reativar
         with suppress(Exception):
             ab = [x for x in (await _asaas("GET", f"/subscriptions/{ped['subscription_id']}/payments")).get("data") or [] if x.get("status") in ("PENDING", "OVERDUE")]
@@ -15609,7 +15679,7 @@ async def servico_pagina(slug: str, user=Depends(get_user)):
     ex = _exg.exigencias(slug, await _kinds_enviados(user["user_id"]))
     of = await _ofertas(user["user_id"])
     oferta = {"pct": OFERTA_PCT, "preco_oferta_centavos": int(round((item.get("preco_centavos") or 0) * (100 - OFERTA_PCT) / 100))} if slug in of and item.get("modelo") == "avulso" and not liberado else None
-    return {"item": item, "pedido": _iso_all(ped) if ped else None, "liberado": liberado, "exigencias": ex, "pronto": _exg.pronto(ex), "oferta": oferta,
+    return {"item": item, "pedido": _iso_all(ped) if ped else None, "liberado": liberado, "ilimitado": ilim, "exigencias": ex, "pronto": _exg.pronto(ex), "oferta": oferta,
             "estorno": est, "segundo": await _segundo_grau(user["user_id"], slug)}
 
 
@@ -16407,7 +16477,7 @@ async def peca_cliente(body: PecaIn, user=Depends(get_user)):
         if not sg.get("tem_decisao"):
             raise HTTPException(status_code=422, detail={"codigo": "GR-02", "texto": "Envie a decisão da Junta de Recursos que manteve a negativa."})
     qg = {"grau": "segundo_grau"} if seg else GRAU_PRIMEIRO
-    if not isento and not await db.servico_pedidos.find_one({"user_id": user["user_id"], "slug": body.slug, "status": "pago", "encerrado_cobranca": {"$ne": True}, **qg}, {"_id": 1}):
+    if not isento and not await db.servico_pedidos.find_one({"user_id": user["user_id"], "slug": body.slug, "status": "pago", "encerrado_cobranca": {"$ne": True}, **qg}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"]):
         raise HTTPException(status_code=402, detail="servico_nao_pago")  # ICR-11: peça de segundo grau só com contratação de segundo grau
     if await db.pecas.count_documents({"user_id": user["user_id"], "created_at": {"$gt": now_utc() - timedelta(hours=24)}}) >= 10:
         raise HTTPException(status_code=429, detail="limite_pecas_dia")
@@ -17345,6 +17415,10 @@ async def catalogo_get(perfil: str = "consumidor", para: Optional[str] = None):
     raise HTTPException(status_code=404, detail="perfil_inexistente")
 
 
+def _aware_dt(x):
+    return x if getattr(x, "tzinfo", None) else x.replace(tzinfo=timezone.utc)
+
+
 class BillingOrderIn(BaseModel):
     plano: Optional[str] = None
     forma: str = Field(default="UNDEFINED", pattern=r"^(PIX|BOLETO|CREDIT_CARD|UNDEFINED)$")
@@ -17439,17 +17513,31 @@ async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
         raise HTTPException(status_code=400, detail="pacote_fora_de_venda")
     if body.periodicidade not in _cob.CICLOS:
         raise HTTPException(status_code=400, detail="ciclo_invalido")
-    sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "plano": 1}) or {}
+    sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
     plano_precos = body.plano or sub.get("plano")  # adicional avulso usa o preço do plano atual
     itens = _cob.montar_itens(body.plano, body.periodicidade, body.marca_propria, body.ia, body.assentos_extra, 0)
     if not body.plano:
         itens = [dict(i, valor=_cob.preco_assento_extra(plano_precos)) if i["codigo"] == "assento" else i for i in itens]
     if not itens:
         raise HTTPException(status_code=400, detail="pedido_vazio")
-    order = await _office_order_criar(ctx["office"], ctx["user_id"], itens, body.forma, isento=bool(ctx.get("isento")))
+    tr = _cob.troca_plano(sub, body.plano, body.periodicidade) if body.plano else {"troca": False}
+    if tr["troca"] and not tr["permitida"]:
+        raise HTTPException(status_code=400, detail="troca_so_para_maior")
+    if tr["troca"] and tr["credito"] > 0:
+        itens.append({"tipo": "desconto", "codigo": "troca_plano", "descricao": f"Crédito do {tr['de']['nome']} ({tr['dias_restantes']} dias restantes)", "valor": -tr["credito"]})
+    order = await _office_order_criar(ctx["office"], ctx["user_id"], itens, body.forma, isento=bool(ctx.get("isento")), extra={"troca": True, "troca_de": tr["de"], "dias_bonus": tr["dias_bonus"]} if tr["troca"] else None)
     if not order.get("isento"):
         _notify_admin_bg("Novo pedido de plano do escritório", [f"Escritório: {ctx['office']['name']}", f"Total: {_brl(order['total'])}", f"Pedido {order['order_id']}"])
     return _iso_all(order)
+
+
+@api.get("/office/billing/troca")
+async def office_billing_troca(plano: str, ciclo: str, ctx=Depends(office_ctx)):
+    """Prévia da troca de plano: quanto do plano atual vira desconto e quanto falta pagar."""
+    if plano not in _cob.ILIMITADOS or ciclo not in _cob.CICLOS or _cob.ILIMITADOS[plano]["kind"] != ctx["office"]["kind"]:
+        raise HTTPException(status_code=400, detail="plano_fora_de_venda")
+    sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
+    return _cob.troca_plano(sub, plano, ciclo)
 
 
 async def _office_order_criar(office: dict, user_id: str, itens: list, forma: str, isento: bool = False, vencimento: Optional[date] = None, extra: Optional[dict] = None) -> dict:
@@ -17458,8 +17546,8 @@ async def _office_order_criar(office: dict, user_id: str, itens: list, forma: st
     oid = f"bo_{uuid.uuid4().hex[:12]}"
     order = {"order_id": oid, "office_id": office["office_id"], "itens": itens, "total": total, "status": "aguardando_pagamento", "forma": forma,
              "created_by": user_id, "created_at": now_utc(), **(extra or {})}
-    if isento:  # conta interna: plano ativado sem cobrança
-        order.update({"total": 0, "isento": True})
+    if isento or total <= 0:  # conta interna, ou troca já paga pelo saldo do plano atual: ativa sem cobrança
+        order.update({"total": 0, "isento": bool(isento), "sem_cobranca": not isento})
         await db.billing_orders.insert_one(dict(order))
         await _cob.pagar_pedido(db, oid)
         return {**order, "status": "pago"}
@@ -17522,10 +17610,51 @@ async def _renovacao_avisar(s: dict, etapa: str, ordem: dict, venc: date):
             await _phone_send(u.get("whatsapp") or u.get("phone"), f"{assunto}. {txt}" + (f" {link}" if link else ""), f"cob:{s['office_id']}:{etapa}:{venc.isoformat()}")
 
 
+_FORMA_TXT = {"PIX": "Pix", "BOLETO": "Boleto", "CREDIT_CARD": "Cartão de crédito", "UNDEFINED": "Pix, boleto ou cartão"}
+
+
+async def _recibo_assinatura(order_id: str, manual: bool = False):
+    """Recibo por e-mail de cada pagamento da assinatura: plano, forma de pagamento, itens e período coberto. Enviado uma vez por pedido."""
+    o = await db.billing_orders.find_one_and_update({"order_id": order_id, "status": "pago", "isento": {"$ne": True}, "recibo_em": None},
+                                                    {"$set": {"recibo_em": now_utc()}}, projection={"_id": 0})
+    if not o:
+        return
+    sub = await db.subscriptions.find_one({"office_id": o["office_id"]}, {"_id": 0}) or {}
+    off = await db.offices.find_one({"office_id": o["office_id"]}, {"_id": 0, "name": 1, "owner_user_id": 1}) or {}
+    u = await db.users.find_one({"user_id": off.get("owner_user_id")}, {"_id": 0, "email": 1, "name": 1, "cpf": 1}) or {}
+    if not u.get("email"):
+        return
+    plano = next((i for i in o["itens"] if i["tipo"] == "plano"), None)
+    tem_adic = any(i["codigo"] in ("assento", "marca_propria") for i in o["itens"])
+    d = lambda x: _aware_dt(x).astimezone(TZ).strftime("%d/%m/%Y")
+    periodos = []
+    if plano and sub.get("pago_ate"):
+        ini = _aware_dt(sub["pago_ate"]) - timedelta(days=365 if plano.get("meses") == 12 else 30 * int(plano.get("meses") or 1))
+        periodos.append(f"Plano: {d(ini)} a {d(sub['pago_ate'])}")
+    if tem_adic and (sub.get("adicionais_pago_ate") or sub.get("pago_ate")):
+        fim = sub.get("adicionais_pago_ate") or sub["pago_ate"]
+        periodos.append(f"Adicionais: {d(_aware_dt(fim) - timedelta(days=30))} a {d(fim)}")
+    nome_plano = (_cob.ILIMITADOS.get((plano or {}).get("codigo")) or {}).get("nome") or (plano or {}).get("descricao") or "Adicionais da assinatura"
+    linhas = "".join(f"<tr><td style='padding:6px 8px;border-bottom:1px solid #eee'>{_esc(i['descricao'])}</td><td style='padding:6px 8px;border-bottom:1px solid #eee;text-align:right'>{('− ' + _brl(-i['valor'])) if i['valor'] < 0 else _brl(i['valor'])}</td></tr>" for i in o["itens"])
+    html = (f"<h2 style='margin:0 0 8px'>Recibo de pagamento</h2><p>Recebemos o pagamento da assinatura do Aposentei! de <b>{_esc(off.get('name') or '')}</b>.</p>"
+            f"<p><b>Plano:</b> {_esc(nome_plano)}{' (' + _esc(plano.get('periodicidade', '')) + ')' if plano else ''}<br>"
+            f"<b>Forma de pagamento:</b> {'Baixa manual pela equipe' if manual else _FORMA_TXT.get(o.get('forma') or 'UNDEFINED', 'Pix, boleto ou cartão')}<br>"
+            f"<b>Data do pagamento:</b> {d(o['paid_at'])}<br><b>Período coberto:</b> {_esc('; '.join(periodos) or '—')}<br><b>Pedido:</b> {_esc(order_id)}</p>"
+            f"<table style='border-collapse:collapse;width:100%;max-width:560px'>{linhas}<tr><td style='padding:8px'><b>Total pago</b></td><td style='padding:8px;text-align:right'><b>{_brl(o['total'])}</b></td></tr></table>"
+            "<p style='color:#666;font-size:13px'>Este recibo comprova o pagamento. A nota fiscal, quando houver, é enviada à parte.</p>")
+    try:
+        if not await send_email(to=u["email"], subject=f"Aposentei! — Recibo da assinatura ({_brl(o['total'])})", html=html):
+            raise RuntimeError("envio_sem_confirmacao")
+    except Exception as e:
+        logger.warning("recibo assinatura %s: %s", order_id, e)
+        await db.billing_orders.update_one({"order_id": order_id}, {"$set": {"recibo_em": None}})  # tenta de novo no próximo aviso de pagamento
+
+
 async def _billing_on_paid(p: dict):
     o = await db.billing_orders.find_one({"asaas_payment_id": p.get("id")}, {"_id": 0, "order_id": 1})
     if o:
         await _cob.pagar_pedido(db, o["order_id"])
+        await _recibo_assinatura(o["order_id"])
 
 
 @api.post("/admin/billing/orders/{order_id}/paid")
@@ -17534,6 +17663,7 @@ async def admin_billing_paid(order_id: str, admin=Depends(require_admin)):
     o = await _cob.pagar_pedido(db, order_id)
     if not o:
         raise HTTPException(status_code=404, detail="not_found")
+    await _recibo_assinatura(order_id, manual=True)
     await db.audit_log.insert_one({"action": "billing_paid_manual", "order_id": order_id, "by": admin["user_id"], "created_at": now_utc()})
     return {"ok": True, "status": o["status"]}
 

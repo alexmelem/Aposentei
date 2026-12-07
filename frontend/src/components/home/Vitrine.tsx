@@ -58,7 +58,7 @@ export function Vitrine() {
       {[...itens].sort((a, b) => Number(GRATIS_SEM_CONTA.includes(b.slug)) - Number(GRATIS_SEM_CONTA.includes(a.slug))).map((i) => (
         <Pressable key={i.slug} testID={`vitrine-prof-${i.slug}`} accessibilityRole="button" accessibilityLabel={`${i.nome}. ${rotulo(i, teste)}`}
           style={({ pressed }) => [s.item, pressed && { borderColor: colors.brandPrimary }]}
-          onPress={() => router.push({ pathname: "/previa/[slug]", params: { slug: i.slug, perfil: prof } } as any)}>
+          onPress={() => router.push((i.slug === "diagnostico-caso" && prof === "escritorio" ? { pathname: "/(onboarding)/quiz", params: { modo: "advogado" } } : { pathname: "/previa/[slug]", params: { slug: i.slug, perfil: prof } }) as any)}>
           <Text style={s.nome}>{i.nome}</Text>
           {i.descricao ? <Text style={s.anual} numberOfLines={2}>{i.descricao}</Text> : null}
           <View style={s.precoBox}><Text style={s.preco}>{rotulo(i, teste)}</Text></View>
@@ -75,6 +75,12 @@ export function Vitrine() {
   return (
     <View testID="home-vitrine">
       <Text style={s.h}>Caminhos</Text>
+      <Pressable testID="vitrine-ilimitado" accessibilityRole="button" onPress={() => router.push("/ilimitado" as any)}
+        style={({ pressed }) => [s.item, { borderColor: colors.brandPrimary, marginBottom: spacing.sm }, pressed && { opacity: 0.8 }]}>
+        <Text style={s.nome}>Plano Ilimitado — todos os serviços pagos</Text>
+        <Text style={s.anual}>Use todos os serviços para você sem pagar por serviço.</Text>
+        <View style={s.precoBox}><Text style={s.preco}>a partir de R$ 79,92/mês</Text></View>
+      </Pressable>
       {atos.map((ato, idx) => {
         const on = aberto === ato;
         return (

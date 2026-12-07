@@ -48,7 +48,7 @@ export default function Previa() {
             <View style={s.box} testID="previa-gratis">
               <Text style={s.preco}>Grátis, sem conta</Text>
               <Text style={s.d}>Use agora. A conta só é pedida se você quiser guardar o resultado ou seguir para os serviços do plano.</Text>
-              <Pressable testID="previa-usar-gratis" accessibilityRole="button" onPress={() => router.push("/(onboarding)/quiz" as any)} style={({ pressed }) => [s.cta, pressed && { opacity: 0.8 }]}>
+              <Pressable testID="previa-usar-gratis" accessibilityRole="button" onPress={() => router.push({ pathname: "/(onboarding)/quiz", params: perfil === "escritorio" ? { modo: "advogado" } : {} } as any)} style={({ pressed }) => [s.cta, pressed && { opacity: 0.8 }]}>
                 <Text style={s.ctaT}>Usar agora, sem conta</Text>
               </Pressable>
             </View>

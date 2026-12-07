@@ -30,6 +30,8 @@ ILIMITADOS = {
     "ilim_escritorio": {"nome": "Ilimitado Escritório", "assentos": 2, "anual": 4990.0, "assento_extra": 199.0, "kind": "escritorio"},
     "ilim_contador": {"nome": "Ilimitado Contador", "assentos": 1, "anual": 3290.0, "assento_extra": 239.0, "kind": "contabil"},
     "ilim_empresa": {"nome": "Ilimitado Empresa", "assentos": 1, "anual": 4290.0, "assento_extra": 299.0, "kind": "empresa"},
+    # consumidor (dez/2026): tabela R$ 99,90 por mês, todos os serviços pagos do consumidor; mesmos descontos por ciclo
+    "ilim_consumidor": {"nome": "Ilimitado Consumidor", "assentos": 1, "anual": 959.04, "assento_extra": 0.0, "kind": "consumidor"},
 }
 CICLOS = {"mensal": (1, 0), "trimestral": (3, 10), "semestral": (6, 15), "anual": (12, 20)}  # meses e desconto (%) sobre o preço de tabela
 TOLERANCIA_DIAS_UTEIS = 5  # atraso maior que 5 dias úteis bloqueia o uso de serviços (entrar, ver e baixar continuam)
@@ -48,6 +50,30 @@ def preco_ciclo(plano: str, ciclo: str) -> dict:
     pm = float((Decimal(str(tabela_mensal(plano))) * (100 - d) / 100).quantize(_C, rounding=ROUND_HALF_UP))
     total = anual if ciclo == "anual" else round(pm * meses, 2)
     return {"ciclo": ciclo, "meses": meses, "desconto": d, "por_mes": round(anual / 12, 2) if ciclo == "anual" else pm, "total": total}
+
+
+def dias_do_ciclo(ciclo: str) -> int:
+    return 365 if CICLOS[ciclo][0] == 12 else 30 * CICLOS[ciclo][0]
+
+
+def troca_plano(sub: dict, plano: str, ciclo: str, agora: Optional[datetime] = None) -> dict:
+    """Troca no meio do ciclo (só para plano maior ou ciclo mais longo): os dias que sobram do plano atual viram desconto no novo."""
+    agora = agora or now()
+    cur, cc = sub.get("plano"), sub.get("periodicidade")
+    if not (sub.get("ilimitado") and sub.get("status") == "ativa" and cur in ILIMITADOS and cc in CICLOS and sub.get("pago_ate")):
+        return {"troca": False}
+    if plano == cur and ciclo == cc:
+        return {"troca": False, "renovacao_antecipada": True}
+    maior = tabela_mensal(plano) > tabela_mensal(cur) or (plano == cur and CICLOS[ciclo][0] > CICLOS[cc][0])
+    novo = preco_ciclo(plano, ciclo)["total"]
+    restante = max(0.0, (_aware(sub["pago_ate"]) - agora).total_seconds() / 86400)
+    saldo = round(preco_ciclo(cur, cc)["total"] * min(restante, dias_do_ciclo(cc)) / dias_do_ciclo(cc), 2)
+    credito = min(novo, saldo)
+    # saldo maior que o preço do novo ciclo: a sobra vira dias a mais no plano novo (nada do que foi pago se perde)
+    dias_bonus = int((saldo - credito) / (novo / dias_do_ciclo(ciclo))) if saldo > novo else 0
+    return {"troca": True, "permitida": maior, "motivo": None if maior else "Plano menor ou ciclo mais curto só na renovação.",
+            "de": {"plano": cur, "nome": ILIMITADOS[cur]["nome"], "ciclo": cc}, "para": {"plano": plano, "nome": ILIMITADOS[plano]["nome"], "ciclo": ciclo},
+            "dias_restantes": round(restante), "credito": credito, "preco_novo": novo, "a_pagar": round(novo - credito, 2), "dias_bonus": dias_bonus}
 
 
 def ilimitados_para(kind: Optional[str] = None) -> list:
@@ -362,10 +388,11 @@ async def pagar_pedido(db, order_id: str) -> Optional[dict]:
         plano = next((it for it in o["itens"] if it["tipo"] == "plano"), None)
         adic = [it for it in o["itens"] if it["codigo"] in ("assento", "marca_propria")]
         sub = await db.subscriptions.find_one({"office_id": oid}, {"_id": 0}) or {}
-        base = lambda k: max(_aware(sub[k]), t) if sub.get(k) and sub.get("ilimitado") else t  # renovação ou nova compra soma ao tempo já pago
+        # renovação ou nova compra soma ao tempo já pago; na troca de plano o tempo restante já virou desconto, então começa no pagamento
+        base = lambda k: t if (o.get("troca") and k == "pago_ate") else max(_aware(sub[k]), t) if sub.get(k) and sub.get("ilimitado") else t
         if plano and plano.get("ilimitado"):
             upd.update({"plano": plano["codigo"], "periodicidade": plano["periodicidade"], "ilimitado": True, "ciclo_inicio": t, "order_id": order_id,
-                        "pago_ate": base("pago_ate") + timedelta(days=365 if plano["meses"] == 12 else 30 * plano["meses"]), "bloqueado": False, "aviso_cobranca": None})
+                        "pago_ate": base("pago_ate") + timedelta(days=(365 if plano["meses"] == 12 else 30 * plano["meses"]) + int(o.get("dias_bonus") or 0)), "bloqueado": False, "aviso_cobranca": None})
         if not o.get("renovacao") and adic and (plano is None or plano.get("ilimitado")):  # compra nova soma usuários e liga a marca própria
             upd.update({"assentos_extra": int(sub.get("assentos_extra") or 0) + sum(1 for it in adic if it["codigo"] == "assento"),
                         "marca_propria": bool(sub.get("marca_propria")) or any(it["codigo"] == "marca_propria" for it in adic)})

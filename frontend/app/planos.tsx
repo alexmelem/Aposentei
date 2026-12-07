@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -53,13 +53,21 @@ export default function Planos() {
   const adicionais = p ? extras * p.assento_extra + (marca ? marcaPreco : 0) : 0;
   const [soAdic, setSoAdic] = useState(false);  // assinante: compra só usuários adicionais ou marca própria
   const ativo = !!sub?.ilimitado && sub?.status === "ativa" && planos?.some((x) => x.plano === sub?.plano);
+  // troca no meio do ciclo: os dias que sobram do plano atual viram desconto (só para plano maior ou ciclo mais longo)
+  const [troca, setTroca] = useState<any>(null);
+  useEffect(() => {
+    setTroca(null);
+    if (!ativo || !oid || !sel) return;
+    api<any>(`/office/billing/troca?plano=${sel}&ciclo=${ciclo}`, { headers: { "X-Office-Id": oid } }).then(setTroca).catch(() => setTroca(null));
+  }, [ativo, oid, sel, ciclo]);
+  const bloqTroca = !!troca?.troca && !troca.permitida;
   const pedir = async (forma: string) => {
     if (!oid || !p) return;
     setBusy(true); setMsg(null);
     try {
       const r = await api<any>("/office/billing/orders", { method: "POST", headers: { "X-Office-Id": oid }, body: JSON.stringify({ plano: soAdic ? null : p.plano, periodicidade: soAdic ? "mensal" : ciclo, assentos_extra: extras, marca_propria: marca, ia: false, pacote_creditos: 0, forma }) });
       setPagar(false);
-      setMsg({ ok: true, t: r.isento ? "Plano ativado sem custo (conta interna)." : r.invoice_url ? "Pedido criado. Abrimos a página de pagamento." : "Pedido criado. A equipe envia o link de pagamento." });
+      setMsg({ ok: true, t: r.isento ? "Plano ativado sem custo (conta interna)." : r.status === "pago" ? "Troca feita: o saldo do plano atual pagou o novo, que já está ativo." : r.invoice_url ? "Pedido criado. Abrimos a página de pagamento." : "Pedido criado. A equipe envia o link de pagamento." });
       if (r.invoice_url) Linking.openURL(r.invoice_url);
     } catch { setMsg({ ok: false, t: "Não foi possível criar o pedido agora." }); }
     finally { setBusy(false); }
@@ -89,7 +97,7 @@ export default function Planos() {
         ) : !planos ? (msg ? <Text style={styles.err}>{msg.t}</Text> : <ActivityIndicator color={colors.brandPrimary} style={{ marginTop: spacing.xl }} />) : pagar && p && c ? (
           <View style={{ gap: spacing.md }} testID="plans-pagamento">
             <Text style={styles.nome}>Como você quer pagar o {p.nome}?</Text>
-            <Text style={styles.lead} testID="plans-pagamento-valor">{soAdic ? `Adicionais: ${brl(adicionais)} por mês` : `Plano ${CICLOS.find(([k]) => k === ciclo)?.[1].toLowerCase()}: ${brl(c.total)}`}{!soAdic && adicionais ? ` + adicionais ${brl(adicionais)} por mês` : ""}. {soAdic ? "Entram" : "O plano começa"} quando o pagamento for confirmado.</Text>
+            <Text style={styles.lead} testID="plans-pagamento-valor">{soAdic ? `Adicionais: ${brl(adicionais)} por mês` : troca?.troca ? `Troca de plano: ${brl(troca.a_pagar)} (já com ${brl(troca.credito)} de desconto)` : `Plano ${CICLOS.find(([k]) => k === ciclo)?.[1].toLowerCase()}: ${brl(c.total)}`}{!soAdic && adicionais ? ` + adicionais ${brl(adicionais)} por mês` : ""}. {soAdic ? "Entram" : "O plano começa"} quando o pagamento for confirmado.</Text>
             {[["PIX", "Pix", "Confirmação em minutos"], ["BOLETO", "Boleto", "Compensa em até 3 dias úteis"], ["CREDIT_CARD", "Cartão de crédito", "Confirmação imediata"]].map(([f, t, d]) => (
               <Pressable key={f} testID={`plans-forma-${f}`} disabled={busy} onPress={() => pedir(f)} accessibilityRole="button" style={({ pressed }) => [styles.card, { flexDirection: "row", alignItems: "center", minHeight: 72 }, pressed && styles.cardOn]}>
                 <View style={{ flex: 1 }}><Text style={styles.nome}>{t}</Text><Text style={styles.muted}>{d}</Text></View>
@@ -145,13 +153,23 @@ export default function Planos() {
           {!owner ? <Text style={styles.muted}>Só o titular do espaço pode escolher o plano.</Text> : (
             <>
             {ativo ? (
-              <Pressable testID="plans-so-adicionais" disabled={!adicionais} onPress={() => { setMsg(null); setSoAdic(true); setSel(sub.plano); setPagar(true); }} accessibilityRole="button" style={[styles.ghost, !adicionais && { opacity: 0.5 }]}>
+              <Pressable testID="plans-so-adicionais" disabled={!adicionais} onPress={() => { setMsg(null); setSoAdic(true); setSel(sub.plano); setPagar(true); }} accessibilityRole="button" style={[styles.ghost, { paddingHorizontal: spacing.lg }, !adicionais && { opacity: 0.5 }]}>
                 <Text style={styles.ghostT}>{adicionais ? `Comprar só os adicionais · ${brl(adicionais)}/mês` : "Escolha adicionais para comprar só eles"}</Text>
               </Pressable>
             ) : null}
-            {ativo ? <Text style={styles.muted}>Renovar ou trocar de ciclo soma o novo período ao tempo que você já pagou.</Text> : null}
-            <Pressable testID="plans-continue" disabled={!p || busy} onPress={() => { setMsg(null); setSoAdic(false); setPagar(true); }} accessibilityRole="button" style={({ pressed }) => [styles.cta, (pressed || !p) && { opacity: 0.8 }]}>
-              <Text style={styles.ctaT}>{p && c ? `Continuar · ${brl(c.total)}${adicionais ? ` + ${brl(adicionais)}/mês` : ""}` : "Escolha um plano"}</Text>
+            {troca?.troca ? (
+              <View style={[styles.card, { borderColor: troca.permitida ? colors.brandPrimary : colors.warning }]} testID="plans-troca">
+                <Text style={styles.nome}>Troca de plano</Text>
+                {troca.permitida ? (<>
+                  <Text style={styles.lead}>De {troca.de.nome} ({troca.de.ciclo}) para {troca.para.nome} ({troca.para.ciclo}).</Text>
+                  <Text style={styles.lead} testID="plans-troca-credito">Os {troca.dias_restantes} dias que sobram viram {brl(troca.credito)} de desconto{troca.dias_bonus ? ` e mais ${troca.dias_bonus} dias no plano novo` : ""}.</Text>
+                  <Text style={styles.nome} testID="plans-troca-pagar">A pagar agora: {brl(troca.a_pagar)}</Text>
+                  <Text style={styles.muted}>O novo plano começa assim que o pagamento cair.</Text>
+                </>) : <Text style={styles.lead} testID="plans-troca-bloqueada">{troca.motivo}</Text>}
+              </View>
+            ) : ativo ? <Text style={styles.muted}>Pagar o mesmo plano e ciclo antes do vencimento soma o novo período ao tempo que você já pagou.</Text> : null}
+            <Pressable testID="plans-continue" disabled={!p || busy || bloqTroca} onPress={() => { setMsg(null); setSoAdic(false); setPagar(true); }} accessibilityRole="button" style={({ pressed }) => [styles.cta, bloqTroca && { backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border }, pressed && { opacity: 0.8 }]}>
+              <Text style={[styles.ctaT, bloqTroca && { color: colors.onSurface }]}>{bloqTroca ? "Disponível na renovação" : troca?.troca && p ? `Trocar · ${brl(troca.a_pagar)}${adicionais ? ` + ${brl(adicionais)}/mês` : ""}` : p && c ? `Continuar · ${brl(c.total)}${adicionais ? ` + ${brl(adicionais)}/mês` : ""}` : "Escolha um plano"}</Text>
             </Pressable>
             </>
           )}
