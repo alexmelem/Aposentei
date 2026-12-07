@@ -58,28 +58,61 @@ def _dias(comp: str):
     return n - dom, dom
 
 
+AFAST = {"incapacidade": "Auxílio por incapacidade temporária (B31)", "acidente": "Auxílio por incapacidade — acidente do trabalho (B91)",
+         "maternidade": "Salário-maternidade (120 dias)", "outro": "Outro benefício do INSS"}
+
+
+def afastamento_mes(f: dict, comp: str) -> dict:
+    """Dias do mês com contrato suspenso pelo INSS (a empresa paga os 15 primeiros dias da incapacidade) e dias de salário-maternidade
+    (a empresa paga e compensa na DCTFWeb). No acidente do trabalho o FGTS continua sendo depositado (Lei 8.036, art. 15, § 5º)."""
+    ini_m, fim_m = date.fromisoformat(f"{comp}-01"), ultimo_dia(comp)
+    inss = acid = mat = 0
+    for a in f.get("afastamentos") or []:
+        ini = date.fromisoformat(a["inicio"])
+        fim = date.fromisoformat(a["fim"]) if a.get("fim") else None
+        if a["tipo"] == "maternidade":
+            fim = fim or ini + timedelta(days=119)
+        else:
+            ini = ini + timedelta(days=15) if a["tipo"] in ("incapacidade", "acidente") else ini
+        a0, b0 = max(ini, ini_m), min(fim or fim_m, fim_m)
+        n = (b0 - a0).days + 1 if b0 >= a0 else 0
+        if n and b0 == fim_m:
+            n += 30 - fim_m.day  # mês comercial de 30 dias (dia 31 não conta; fevereiro completa 30)
+        if a["tipo"] == "maternidade":
+            mat += n
+        else:
+            inss += n
+            acid += n if a["tipo"] == "acidente" else 0
+    return {"inss": min(30, inss), "acidente": min(30, acid), "maternidade": min(30, mat)}
+
+
 def calcular_funcionario(f: dict, lan: dict, comp: str) -> dict:
-    sal = float(f.get("salario") or 0)
-    hora = sal / 220
+    sal_cheio = float(f.get("salario") or 0)
+    af = afastamento_mes(f, comp) if f.get("afastamentos") else {"inss": 0, "acidente": 0, "maternidade": 0}
+    trab = max(0, 30 - af["inss"] - af["maternidade"])
+    sal = sal_cheio if trab == 30 else sal_cheio / 30 * trab
+    smat = sal_cheio / 30 * af["maternidade"]
+    hora = sal_cheio / 220
     uteis, dom = _dias(comp)
     he = hora * 1.5 * float(lan.get("he50") or 0) + hora * 2 * float(lan.get("he100") or 0)
     dsr = he / uteis * dom if uteis else 0
     noturno = hora * .2 * float(lan.get("noturno_horas") or 0)
-    insal = SALARIO_MINIMO * float(lan.get("insalubridade_pct") or f.get("insalubridade_pct") or 0) / 100
+    insal = SALARIO_MINIMO * float(lan.get("insalubridade_pct") or f.get("insalubridade_pct") or 0) / 100 * trab / 30  # proporcional aos dias pagos pela empresa
     peric = sal * .30 if (lan.get("periculosidade") or f.get("periculosidade")) else 0
     faltas = sal / 30 * float(lan.get("faltas_dias") or 0)
     outros_p, outros_d = float(lan.get("outros_proventos") or 0), float(lan.get("outros_descontos") or 0)
-    prov = [("Salário", sal), ("Horas extras", he), ("DSR sobre horas extras", dsr), ("Adicional noturno", noturno),
+    prov = [("Salário" if trab == 30 else f"Salário ({trab} dias)", sal), ("Salário-maternidade (" + str(af["maternidade"]) + " dias)", smat), ("Horas extras", he), ("DSR sobre horas extras", dsr), ("Adicional noturno", noturno),
             ("Insalubridade", insal), ("Periculosidade", peric), ("Outros proventos", outros_p)]
-    bruto = sal + he + dsr + noturno + insal + peric + outros_p - faltas
+    bruto = sal + smat + he + dsr + noturno + insal + peric + outros_p - faltas
     vi = inss(bruto)
     ir = irrf(bruto, vi, int(f.get("dependentes") or 0))
-    vt = min(sal * .06, float(f.get("vt_valor") or sal * .06)) if f.get("vt") else 0
+    vt = min(sal * .06, float(f.get("vt_valor") or sal * .06)) if f.get("vt") and trab else 0
     desc = [("Faltas", faltas), ("INSS", vi), ("IRRF", ir), ("Vale-transporte (6%)", vt), ("Outros descontos", outros_d)]
     tot_d = vi + ir + vt + outros_d
     return {"func_id": f["func_id"], "nome": f.get("nome"), "cpf": f.get("cpf"), "cargo": f.get("cargo"),
             "proventos": [(k, r2(v)) for k, v in prov if v], "descontos": [(k, r2(v)) for k, v in desc if v],
-            "bruto": r2(bruto), "base_inss": r2(bruto), "inss": vi, "irrf": ir, "fgts": r2(bruto * .08), "liquido": r2(bruto - tot_d)}
+            "bruto": r2(bruto), "base_inss": r2(bruto), "inss": vi, "irrf": ir, "fgts": r2((bruto + sal_cheio / 30 * af["acidente"]) * .08), "liquido": r2(bruto - tot_d),
+            "sal_maternidade": r2(smat), "dias_inss": af["inss"], "afastado": bool(af["inss"] or af["maternidade"])}
 
 
 def vencimentos(comp: str) -> dict:
@@ -103,24 +136,42 @@ def calcular_folha(empresa: dict, funcs: list, lancamentos: dict, comp: str) -> 
     bruto = sum(x["bruto"] for x in linhas)
     simples = empresa.get("regime") == "simples"
     rat = float(empresa.get("rat_pct") or 2) / 100
-    pat = 0 if simples else r2(bruto * (PATRONAL + rat + TERCEIROS))
-    tot = {"funcionarios": len(linhas), "bruto": r2(bruto), "cpp": 0 if simples else r2(bruto * PATRONAL), "rat": 0 if simples else r2(bruto * rat),
-           "terceiros": 0 if simples else r2(bruto * TERCEIROS), "vt": r2(sum(v for x in linhas for k, v in x["descontos"] if k.startswith("Vale"))),
+    base_pat = bruto - sum(x.get("sal_maternidade", 0) for x in linhas)  # STF, Tema 72: sem contribuição patronal sobre o salário-maternidade
+    pat = 0 if simples else r2(base_pat * (PATRONAL + rat + TERCEIROS))
+    tot = {"funcionarios": len(linhas), "bruto": r2(bruto), "cpp": 0 if simples else r2(base_pat * PATRONAL), "rat": 0 if simples else r2(base_pat * rat),
+           "terceiros": 0 if simples else r2(base_pat * TERCEIROS), "vt": r2(sum(v for x in linhas for k, v in x["descontos"] if k.startswith("Vale"))),
            "outros_descontos": r2(sum(v for x in linhas for k, v in x["descontos"] if k == "Outros descontos")), "inss_segurados": r2(sum(x["inss"] for x in linhas)), "irrf": r2(sum(x["irrf"] for x in linhas)),
            "fgts": r2(sum(x["fgts"] for x in linhas)), "liquido": r2(sum(x["liquido"] for x in linhas)), "inss_patronal": pat}
-    tot["dctfweb"] = r2(tot["inss_segurados"] + pat + tot["irrf"])
+    tot["deducao_maternidade"] = r2(sum(x.get("sal_maternidade", 0) for x in linhas))  # salário-maternidade pago pela empresa: deduzido na DCTFWeb
+    tot["dctfweb"] = r2(max(0, tot["inss_segurados"] + pat - tot["deducao_maternidade"]) + tot["irrf"])
     venc = vencimentos(comp)
     guias = [{"guia": "DCTFWeb (DARF): INSS dos empregados" + ("" if simples else " + patronal, RAT e terceiros") + " + IRRF", "valor": tot["dctfweb"], "vencimento": venc["inss_irrf_dctfweb"],
               "onde": "eSocial (S-1200/S-1210 e fechamento S-1299) → DCTFWeb → emitir DARF"},
              {"guia": "FGTS Digital (GFD)", "valor": tot["fgts"], "vencimento": venc["fgts_digital"], "onde": "FGTS Digital → Gestão de guias → emitir guia da competência"},
              {"guia": "Salários líquidos", "valor": tot["liquido"], "vencimento": venc["salarios"], "onde": "pagamento aos empregados até o 5º dia útil"}]
     nota = "Empresa do Simples: a contribuição patronal entra no DAS (exceto anexo IV)." if simples else None
+    afs = [x["nome"] for x in linhas if x.get("afastado")]
+    if afs:
+        nota = ((nota + " ") if nota else "") + f"Afastados pelo INSS no mês: {', '.join(afs)} (salário só dos dias pagos pela empresa; benefício pago pelo INSS)." + (
+            f" Salário-maternidade de {brl(tot['deducao_maternidade'])} deduzido da DCTFWeb." if tot["deducao_maternidade"] else "")
     return {"competencia": comp, "linhas": linhas, "totais": tot, "guias": guias, "vencimentos": venc, "nota": nota}
 
 
 def ultimo_dia(comp: str) -> date:
     y, m = map(int, comp.split("-"))
     return date(y, m, calendar.monthrange(y, m)[1])
+
+
+CONTAS = {  # código e nome sugeridos (plano referencial); cada empresa pode salvar o próprio plano de contas
+    "desp_salarios": "3.1.1.01 Salários e ordenados (despesa)", "salarios_pagar": "2.1.3.01 Salários a pagar", "inss_recolher": "2.1.4.01 INSS a recolher",
+    "irrf_recolher": "2.1.4.02 IRRF a recolher", "vt_recuperar": "1.1.5.01 Vale-transporte a recuperar", "adiantamentos": "1.1.5.02 Adiantamentos a empregados",
+    "desp_inss": "3.1.1.02 INSS patronal, RAT e terceiros (despesa)", "desp_fgts": "3.1.1.03 FGTS (despesa)", "fgts_recolher": "2.1.4.03 FGTS a recolher",
+    "desp_ferias": "3.1.1.04 Férias e 1/3 (despesa)", "prov_ferias": "2.1.3.02 Provisão de férias", "desp_13": "3.1.1.05 13º salário (despesa)",
+    "prov_13": "2.1.3.03 Provisão de 13º salário", "desp_encargos": "3.1.1.06 Encargos sobre provisões (despesa)", "prov_encargos": "2.1.3.04 Provisão de encargos sobre férias e 13º"}
+CONTAS_NOME = {"desp_salarios": "Despesa de salários", "salarios_pagar": "Salários a pagar", "inss_recolher": "INSS a recolher", "irrf_recolher": "IRRF a recolher",
+               "vt_recuperar": "Vale-transporte a recuperar", "adiantamentos": "Adiantamentos a empregados", "desp_inss": "Despesa de INSS da empresa",
+               "desp_fgts": "Despesa de FGTS", "fgts_recolher": "FGTS a recolher", "desp_ferias": "Despesa de férias", "prov_ferias": "Provisão de férias",
+               "desp_13": "Despesa de 13º", "prov_13": "Provisão de 13º", "desp_encargos": "Despesa de encargos sobre provisões", "prov_encargos": "Provisão de encargos"}
 
 
 def contabil(calc: dict, empresa: dict) -> list:
@@ -131,16 +182,17 @@ def contabil(calc: dict, empresa: dict) -> list:
     simples = empresa.get("regime") == "simples"
     prov_f, prov_13 = r2(t["bruto"] / 12 * 4 / 3), r2(t["bruto"] / 12)
     enc = r2((prov_f + prov_13) * (.08 + (0 if simples else PATRONAL + float(empresa.get("rat_pct") or 2) / 100 + TERCEIROS)))
-    L = [("3.1.1.01 Salários e ordenados (despesa)", "2.1.3.01 Salários a pagar", t["bruto"], f"Folha de pagamento {ref}"),
-         ("2.1.3.01 Salários a pagar", "2.1.4.01 INSS a recolher", t["inss_segurados"], f"INSS descontado dos empregados {ref}"),
-         ("2.1.3.01 Salários a pagar", "2.1.4.02 IRRF a recolher", t["irrf"], f"IRRF descontado dos empregados {ref}"),
-         ("2.1.3.01 Salários a pagar", "1.1.5.01 Vale-transporte a recuperar", t["vt"], f"Desconto de vale-transporte {ref}"),
-         ("2.1.3.01 Salários a pagar", "1.1.5.02 Adiantamentos a empregados", t["outros_descontos"], f"Outros descontos em folha {ref}"),
-         ("3.1.1.02 INSS patronal, RAT e terceiros (despesa)", "2.1.4.01 INSS a recolher", t["inss_patronal"], f"Contribuição da empresa {ref}"),
-         ("3.1.1.03 FGTS (despesa)", "2.1.4.03 FGTS a recolher", t["fgts"], f"FGTS da competência {ref}"),
-         ("3.1.1.04 Férias e 1/3 (despesa)", "2.1.3.02 Provisão de férias", prov_f, f"Provisão mensal de férias {ref}"),
-         ("3.1.1.05 13º salário (despesa)", "2.1.3.03 Provisão de 13º salário", prov_13, f"Provisão mensal de 13º {ref}"),
-         ("3.1.1.06 Encargos sobre provisões (despesa)", "2.1.3.04 Provisão de encargos sobre férias e 13º", enc, f"FGTS{'' if simples else ' e INSS'} sobre provisões {ref}")]
+    pc = {**CONTAS, **{k: v for k, v in (empresa.get("plano_contas") or {}).items() if k in CONTAS and v}}
+    L = [(pc["desp_salarios"], pc["salarios_pagar"], t["bruto"], f"Folha de pagamento {ref}"),
+         (pc["salarios_pagar"], pc["inss_recolher"], t["inss_segurados"], f"INSS descontado dos empregados {ref}"),
+         (pc["salarios_pagar"], pc["irrf_recolher"], t["irrf"], f"IRRF descontado dos empregados {ref}"),
+         (pc["salarios_pagar"], pc["vt_recuperar"], t["vt"], f"Desconto de vale-transporte {ref}"),
+         (pc["salarios_pagar"], pc["adiantamentos"], t["outros_descontos"], f"Outros descontos em folha {ref}"),
+         (pc["desp_inss"], pc["inss_recolher"], t["inss_patronal"], f"Contribuição da empresa {ref}"),
+         (pc["desp_fgts"], pc["fgts_recolher"], t["fgts"], f"FGTS da competência {ref}"),
+         (pc["desp_ferias"], pc["prov_ferias"], prov_f, f"Provisão mensal de férias {ref}"),
+         (pc["desp_13"], pc["prov_13"], prov_13, f"Provisão mensal de 13º {ref}"),
+         (pc["desp_encargos"], pc["prov_encargos"], enc, f"FGTS{'' if simples else ' e INSS'} sobre provisões {ref}")]
     return [{"data": d, "debito": a, "credito": b, "valor": v, "historico": h} for a, b, v, h in L if v]
 
 
@@ -151,8 +203,31 @@ def receita(calc: dict, empresa: dict) -> list:
     if not simples:
         L += [("1138", "Contribuição patronal (20%)", t["bruto"], t["cpp"]), ("1646", f"GILRAT/RAT ajustado ({float(empresa.get('rat_pct') or 2):g}%)", t["bruto"], t["rat"]),
               ("FPAS", "Outras entidades e fundos (terceiros, 5,8% — códigos conforme o FPAS da empresa)", t["bruto"], t["terceiros"])]
+    if t.get("deducao_maternidade"):
+        L.append(("DED", "Dedução: salário-maternidade pago pela empresa", t["deducao_maternidade"], -t["deducao_maternidade"]))
     L.append(("0561", "IRRF sobre rendimentos do trabalho assalariado", t["bruto"], t["irrf"]))
     return [{"codigo": c, "descricao": d, "base": r2(b), "valor": v} for c, d, b, v in L]
+
+
+def informe(ano: int, linhas: list, eventos: list) -> dict:
+    """Comprovante de Rendimentos Pagos e de IRRF (modelo da Receita): salários das folhas fechadas do ano, férias, 13º e rescisão emitidos no app.
+    linhas: [(competencia, linha do funcionário)]; eventos: férias/13º/rescisão gravados na emissão do recibo."""
+    trib = sum(l["bruto"] for _, l in linhas)
+    inss_v = sum(l["inss"] for _, l in linhas)
+    ir = sum(l["irrf"] for _, l in linhas)
+    isento = d13 = inss13 = ir13 = 0.0
+    p1 = sum(e["valores"].get("decimo", 0) for e in eventos if e["tipo"] == "decimo_1")
+    tem_p2 = any(e["tipo"] in ("decimo_2", "rescisao") for e in eventos)
+    for e in eventos:
+        v = e["valores"]
+        trib, inss_v, ir, isento = trib + v.get("tributavel", 0), inss_v + v.get("inss", 0), ir + v.get("irrf", 0), isento + v.get("isento", 0)
+        d13, inss13, ir13 = d13 + v.get("decimo", 0) * (e["tipo"] != "decimo_1"), inss13 + v.get("inss_13", 0), ir13 + v.get("irrf_13", 0)
+    if not tem_p2:
+        d13 += p1  # só a 1ª parcela paga no ano: entra no 13º, sem desconto (o imposto vem na 2ª)
+    meses = sorted({c for c, _ in linhas})
+    falta = [f"{m:02d}/{ano}" for m in range(1, 13) if f"{ano}-{m:02d}" not in meses]
+    return {"ano": ano, "tributaveis": r2(trib), "previdencia": r2(inss_v), "irrf": r2(ir), "isentos": r2(isento), "decimo_bruto": r2(d13),
+            "decimo_inss": r2(inss13), "decimo_liquido": r2(d13 - inss13), "decimo_irrf": r2(ir13), "meses": meses, "meses_sem_folha": falta}
 
 
 def _mais_anos(d: date, n: int) -> date:

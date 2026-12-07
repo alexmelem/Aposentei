@@ -1,0 +1,47 @@
+{
+  "summary": "Iter177 folha extras (informe de rendimentos, planilha modelo, plano de contas, recibo de envio, afastamento INSS) tested backend + mobile UI (390x844). The main agent's tests (test_iter177_folha_extras + iter176) pass: 18/18. The new review suite test_iter177_folha_review.py has 18 tests: 14 pass and 4 fail, and each failure is a real bug. UI: all requested testIDs render and work (folha-afastados card, folha-modelo, folha-informes, PlanoContas save+msg, folha-recibo list per destino, FuncDocs informe preview, Afastamentos create/alta/validation). One mobile layout bug: in an open competência the '+ Funcionário' button is pushed off-screen. No deprecated Expo packages in the reviewed files.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/folha/empresas/{eid}/funcionarios/{fid}/afastamentos (and PUT ?fim=)", "issue": "The regex ^\\d{4}-\\d{2}-\\d{2}$ lets impossible dates through (e.g. 2026-02-31, or 31/02/2026 typed in the UI and converted by iso()). The afastamento is saved with 200. After that, folha.afastamento_mes runs date.fromisoformat and raises 'ValueError: day is out of range for month'. Result: GET /competencias/{comp} and every PDF (receita, holerites…) for the WHOLE company return 500 until the record is deleted. Fix: validate with date.fromisoformat in a Pydantic validator (POST body and PUT fim), return 422/400.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "folha.calcular_funcionario (afastamento)", "issue": "Insalubridade is not prorated by worked days. If the employee has insalubridade_pct on the cadastro and is suspended the whole month (incapacidade/acidente/outro, trab=0), the folha still pays R$ 324,20 insalubridade (bruto>0, INSS/FGTS charged). Prorate insal by trab/30 for INSS suspension (folha.py:100)."},
+      {"endpoint": "GET /api/folha/painel (afastados)", "issue": "A maternidade with no 'fim' stays in 'afastados' forever. The calc caps it at 120 days (ini+119) but the painel query only checks fim None/>=today. Apply the same default fim in the painel (server.py ~19311-19314)."},
+      {"endpoint": "POST /afastamentos", "issue": "Overlapping afastamentos for the same employee are accepted (e.g. acidente from 01/06 plus incapacidade from 05/06). Days are summed and capped at 30, and the 15 company-paid days get counted again. Suggest rejecting overlaps with 409."},
+      {"endpoint": "Informe de rendimentos (correctness)", "issue": "Possible double counting. calcular_funcionario does not prorate the salary for the férias period or for the rescisão month. If the month of férias or of rescisão is closed in the folha, the informe counts the full monthly salary plus the férias/saldo de salário events. Worth confirming the expected flow (salary only for days not in férias / prorate up to demissão)."},
+      {"endpoint": "folha.calcular_folha (maternidade)", "issue": "Patronal CPP/RAT/terceiros are calculated on bruto, which includes salário-maternidade. STF Tema 72 (RE 576.967) ruled the CPP on salário-maternidade unconstitutional, so the patronal base should exclude sal_maternidade."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "/folha/[eid] Funcionários header", "issue": "When the competência is open, the chips row (Baixar planilha modelo + Importar planilha + '+ Funcionário') does not wrap at 390px. Measured: folha-importar ends at x=409 and folha-func-novo starts at x=421 (viewport 390, overflow hidden). '+ Funcionário' is clipped/unreachable on mobile. Fix: flexWrap on the inner row / let the header row wrap (app/folha/[eid].tsx:159-165).", "testID": "folha-func-novo", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Afastamentos", "issues": ["The 'Desfazer' button (fafast-del-*) removes the afastamento with no confirmation", "The return input (fafast-ret-*) keeps the typed date after 'Registrar retorno' succeeds"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter177_folha_review.py", "/app/backend/tests/test_iter177_folha_extras.py", "/app/backend/tests/ui_setup_iter177.py", "/app/test_reports/pytest/iter177_review.xml"],
+  "action_items": [
+    "HIGH: Validate real calendar dates for afastamento inicio/fim (POST body + PUT ?fim). Today 2026-02-31 is saved and breaks the whole company's folha/PDFs with 500.",
+    "HIGH: Make the Funcionários header chips wrap on mobile so '+ Funcionário' is visible when the competência is open.",
+    "Prorate insalubridade by days worked during an INSS suspension.",
+    "Painel 'afastados': apply the 120-day default end for maternidade without fim.",
+    "Reject overlapping afastamentos for the same employee.",
+    "Review informe/folha double counting in months with férias or rescisão; optionally exclude sal_maternidade from the patronal base (STF Tema 72).",
+    "Optional: confirm before 'Desfazer' an afastamento; clear the return input after success."
+  ],
+  "critical_code_review_comments": [
+    "server.py is ~19.7k lines; folha routes (~600 lines) should be moved to their own router module.",
+    "folha_informes runs 2 queries per employee (N+1). Acceptable for small companies; consider batching.",
+    "Recibo de envio: dedupe is per (destino, tipo). If a funcionário's e-mail equals the empresa e-mail, the empresa 'holerites' entry and the employee's own holerite collide."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter177_folha_review.py (new)", "/app/backend/tests/ui_setup_iter177.py (new)", "/app/backend/tests/cleanup_iter177_leak.py (new, removed 2 leaked TEST_ users by ID)"],
+  "success_rate": {"backend": "82% (37/41 incl. existing iter176/177 suites; 4 real bugs)", "frontend": "92% (all flows work; 1 layout bug)"},
+  "seed_data_creation": "TEST_ contador offices created via _office() and ui_setup_iter177.py; all removed by office_id/token after the run. No e-mails were sent (folha_links seeded directly instead of calling /enviar).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "UI login: python backend/tests/ui_setup_iter177.py criar (export EXPO_PUBLIC_BACKEND_URL). It prints uid/tok/eid/fid/aid. Set localStorage inss_facil_token=JSON.stringify(tok) and private_ack_v6_<uid>='1'. The data has an afastamento today, a closed folha 2026-01 with envio and seeded links. Tap the employee via [data-testid=folha-func-<fid>] >> text, not get_by_text globally, because the folha note also contains the name. Cleanup: ui_setup_iter177.py apagar <uid> <oid>.",
+  "rca_of_issue": "500 on competência: FolhaAfastIn/folha_afast_retorno only validate the date format with a regex. afastamento_mes calls date.fromisoformat on every folha calc, so one invalid stored date raises ValueError for every competência of that company. Repro: POST afastamento {tipo:'outro', inicio:'2026-02-31'} → 200, then GET /competencias/2026-06 → 500. Mitigation: Pydantic field_validator with date.fromisoformat, and the same check on PUT fim."
+}

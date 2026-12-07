@@ -57,6 +57,16 @@ export default function FolhaPainel() {
               <Text style={s.small}>Avisamos também por e-mail. Emitir o recibo de férias do funcionário conta o período como concedido.</Text>
             </View>
           ) : null}
+          {d.afastados?.length ? (
+            <View style={s.card} testID="folha-afastados">
+              <Text style={s.t}>Contratos suspensos por benefício do INSS</Text>
+              {d.afastados.map((a: any) => (
+                <Pressable key={a.afast_id} testID={`folha-afast-${a.afast_id}`} onPress={() => router.push(`/folha/${a.empresa_id}` as any)} accessibilityRole="button">
+                  <Text style={s.small}>• {a.nome} ({a.razao}): {a.tipo_nome} desde {fmt(a.inicio)}{a.fim ? ` · retorno ${fmt(a.fim)}` : " · sem data de retorno"}</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
           <Text style={s.h}>Empresas</Text>
           {d.empresas.length ? d.empresas.map((e: any) => (
             <Pressable key={e.empresa_id} testID={`folha-emp-${e.empresa_id}`} onPress={() => router.push(`/folha/${e.empresa_id}` as any)} style={s.card} accessibilityRole="button">

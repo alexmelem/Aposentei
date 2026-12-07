@@ -9,6 +9,7 @@ import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { s, ST_FOLHA } from "./index";
 import { FuncDocs } from "@/src/components/folha/FuncDocs";
+import { PlanoContas } from "@/src/components/folha/PlanoContas";
 
 const brl = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const mesAtual = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
@@ -34,6 +35,7 @@ export default function FolhaEmpresa() {
   const [bloq, setBloq] = useState(false);
   const [envEmail, setEnvEmail] = useState<string | null>(null);
   const [envFunc, setEnvFunc] = useState(true);
+  const [recibo, setRecibo] = useState<any[] | null>(null);
   const load = useCallback(() => {
     api<any>(`/folha/empresas/${eid}/competencias/${comp}`).then((r) => { setD(r); setLanc(r.lancamentos || {}); setEnvEmail((x) => x ?? (r.empresa?.email || "")); })
       .catch((e) => (String(e?.message) === "folha_adicional" ? setBloq(true) : setMsg({ ok: false, t: "Não foi possível carregar a folha." })));
@@ -64,6 +66,8 @@ export default function FolhaEmpresa() {
       load();
     } catch { setMsg({ ok: false, t: "Não foi possível enviar a planilha." }); } finally { setBusy(false); }
   };
+  const verRecibo = () => api<any>(`/folha/empresas/${eid}/competencias/${comp}/envio`).then((r) => setRecibo(r.destinos)).catch(() => setRecibo([]));
+  const abrir = async (path: string) => Linking.openURL(`${API_URL}/api${path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent((await getToken()) || "")}`);
   const enviar = () => run(() => api(`/folha/empresas/${eid}/competencias/${comp}/enviar`, { method: "POST", body: JSON.stringify({ email: envEmail?.trim() || null, funcionarios: envFunc }) }), "Enviado ao cliente por e-mail.");
   const usarAnterior = () => { const n: Record<string, any> = { ...lanc }; Object.entries(d?.sugestao || {}).forEach(([fid, v]: any) => { n[fid] = { ...v, ...(lanc[fid] || {}) }; }); setLanc(n); setMsg({ ok: true, t: "Valores do mês anterior preenchidos. Confira e salve." }); };
   const salvarFunc = () => run(async () => {
@@ -121,8 +125,14 @@ export default function FolhaEmpresa() {
               ))}
             </View>
             {calc?.guias?.map((g: any) => <Text key={g.guia} style={s.small}>• {g.guia}: {brl(g.valor)} até {g.vencimento.split("-").reverse().join("/")}</Text>)}
+            <View style={s.row}>
+              <Pressable testID="folha-informes" onPress={() => abrir(`/folha/empresas/${eid}/informes/${Number(comp.slice(0, 4)) - (comp.slice(5) === "12" ? 0 : 1)}`)} style={s.chip}>
+                <Text style={s.chipT}>Informes de rendimentos {Number(comp.slice(0, 4)) - (comp.slice(5) === "12" ? 0 : 1)} (todos)</Text>
+              </Pressable>
+            </View>
             <Text style={s.small}>Receita Federal: valores por código para conferir a DCTFWeb e o DARF. Contábil: lançamentos do livro Diário com provisões de férias e 13º, em PDF ou CSV para importar.</Text>
           </View>
+          <PlanoContas eid={eid as string} />
           {d.status === "fechada" || d.status === "guias_pagas" ? (
             <View style={s.card} testID="folha-envio">
               <Text style={s.t}>Enviar ao cliente</Text>
@@ -136,12 +146,20 @@ export default function FolhaEmpresa() {
               <Pressable testID="folha-envio-enviar" disabled={busy} onPress={enviar} style={s.cta}>
                 <Text style={s.ctaT}>Enviar por e-mail</Text>
               </Pressable>
+              {d.envio ? <Pressable testID="folha-recibo" onPress={verRecibo} style={[s.chip, { alignSelf: "flex-start" }]}><Text style={s.chipT}>Ver quem abriu os documentos</Text></Pressable> : null}
+              {recibo ? (recibo.length ? recibo.map((g: any) => (
+                <View key={g.destino} style={{ gap: 2 }} testID={`folha-recibo-${g.destino}`}>
+                  <Text style={[s.small, { color: colors.onSurface, fontWeight: "700" }]}>{g.nome ? `${g.nome} · ` : ""}{g.destino}</Text>
+                  {g.docs.map((x: any) => <Text key={x.tipo} style={[s.small, { color: x.aberto_em ? colors.success : colors.muted }]}>• {x.nome}: {x.aberto_em ? `aberto em ${new Date(x.aberto_em).toLocaleString("pt-BR")}${x.aberturas > 1 ? ` (${x.aberturas} vezes)` : ""}` : "ainda não aberto"}</Text>)}
+                </View>
+              )) : <Text style={s.small}>Nenhum envio registrado.</Text>) : null}
               {d.envio ? <Text style={s.small} testID="folha-envio-ultimo">Último envio: {new Date(d.envio.em).toLocaleString("pt-BR")} para {d.envio.para}{d.envio.funcionarios ? ` e ${d.envio.funcionarios} funcionário(s)` : ""}{d.envio.falhas ? ` · ${d.envio.falhas} e-mail(s) de funcionário não saíram; envie de novo` : ""}.</Text> : null}
             </View>
           ) : null}
           <View style={[s.row, { justifyContent: "space-between", alignItems: "center" }]}>
             <Text style={s.h}>Funcionários</Text>
-            <View style={s.row}>
+            <View style={[s.row, { flexShrink: 1 }]}>
+              {aberta ? <Pressable testID="folha-modelo" onPress={() => abrir("/folha/modelo-planilha")} style={s.chip}><Text style={s.chipT}>Baixar planilha modelo</Text></Pressable> : null}
               {aberta ? <Pressable testID="folha-importar" disabled={busy} onPress={importar} style={s.chip}><Text style={s.chipT}>Importar planilha</Text></Pressable> : null}
               <Pressable testID="folha-func-novo" onPress={() => setNovo({ ...VAZIO })} style={s.chip}><Text style={s.chipT}>+ Funcionário</Text></Pressable>
             </View>
@@ -171,7 +189,7 @@ export default function FolhaEmpresa() {
             return (
               <View key={f.func_id} style={s.card} testID={`folha-func-${f.func_id}`}>
                 <Pressable onPress={() => setAberto(aberto === f.func_id ? null : f.func_id)} accessibilityRole="button">
-                  <Text style={s.t}>{f.nome}{f.demissao ? " (desligado)" : ""}</Text>
+                  <Text style={s.t}>{f.nome}{f.demissao ? " (desligado)" : ""}{l?.afastado ? " · afastado pelo INSS" : ""}</Text>
                   <Text style={s.small}>{f.cargo || "—"} · salário {brl(f.salario)}{f.email ? ` · ${f.email}` : ""}</Text>
                   {l ? (
                     <View style={s.tiles}>
