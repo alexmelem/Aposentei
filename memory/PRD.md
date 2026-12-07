@@ -644,3 +644,8 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Em /minhas-funcoes cada sugestão tem botão Contratar (Pix/Boleto/Cartão na própria página -> POST /api/servicos/{slug}/pedido), Liberar agora (grátis, 1 toque) e Liberar pelo plano Recorrente (usar-ilimitado). Profissional: Usar agora.
 - Recusa da Asaas agora vira 422 PG-01/PG-02 (Pix indisponível) em vez de 502. Liberações pelo plano (ilim_pf_usos) aparecem em Minhas funções.
 - ATENÇÃO: a conta Asaas configurada é de produção e não tem chave Pix cadastrada.
+
+## dez/2026 — Combo e pagar juntos
+- Combo: 10% (COMBO_PCT) no serviço avulso sugerido quando um serviço de origem (relacoes_servicos.json) está PAGO (pedido pago não isento ou uso do Recorrente). Não soma com oferta especial (vale o maior). Pedido guarda combo {origem, desconto_pct}. Sugestões trazem preco_combo_centavos/combo_de.
+- Pagar juntos: POST /api/servicos/pagar-juntos {pedido_ids>=2, forma} -> uma cobrança Asaas (externalReference lote:{id}), apaga as cobranças antigas, todos os pedidos recebem o novo payment_id; _servico_on_paid libera todos do lote. Coleção pedido_lotes. Componente PagarJuntos em /minhas-funcoes.
+- Gemini próprio salvo e testado (Flash e Pro). Push (expo-notifications + EMERGENT_PUSH_KEY + google-services.json) e Analytics (FIREBASE_WEB_API_KEY, GA_API_SECRET) já estavam integrados; o arquivo admin SDK do Firebase não é usado.

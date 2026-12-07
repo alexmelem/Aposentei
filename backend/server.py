@@ -3342,8 +3342,8 @@ class GeminiKeyIn(BaseModel):
 
 @api.get("/admin/ai/gemini-key")
 async def admin_gemini_get(admin=Depends(require_admin)):
-    g = await db.app_settings.find_one({"key": "gemini_own"}, {"_id": 0, "ct": 0, "nonce": 0}) or {}
-    return {"configured": bool(g.get("ct")), "ativo": g.get("ativo") is not False, "modelos": {"simples": GEMINI_OWN_MODEL, "dificil": GEMINI_PRO_MODEL, "imagem": GEMINI_IMG_MODEL}, "hint": g.get("hint"), "saved_at": g.get("saved_at"), "last_error": g.get("last_error"), "last_error_at": g.get("last_error_at"),
+    g = await db.app_settings.find_one({"key": "gemini_own"}, {"_id": 0, "nonce": 0}) or {}
+    return {"configured": bool(g.pop("ct", None)), "ativo": g.get("ativo") is not False, "modelos": {"simples": GEMINI_OWN_MODEL, "dificil": GEMINI_PRO_MODEL, "imagem": GEMINI_IMG_MODEL}, "hint": g.get("hint"), "saved_at": g.get("saved_at"), "last_error": g.get("last_error"), "last_error_at": g.get("last_error_at"),
             "model": GEMINI_OWN_MODEL, "platform_model": "Claude Sonnet 5.5"}
 
 
@@ -15781,12 +15781,18 @@ async def servico_pedido(slug: str, body: ServicoPedidoIn, user=Depends(get_user
         raise HTTPException(status_code=409, detail={"codigo": "TE-12", "texto": _est.TEXTOS["TE-12"]})  # não cobra duas vezes
     cent = (item.get("preco_anual_centavos") if body.periodicidade == "anual" else item.get("preco_mensal_centavos")) if item.get("modelo") == "assinatura" else item.get("preco_centavos")
     oferta = item.get("modelo") == "avulso" and body.grau != "segundo_grau" and slug in await _ofertas(user["user_id"])
+    combo = await _combo_origem(user["user_id"], slug) if item.get("modelo") == "avulso" and body.grau != "segundo_grau" and not (oferta and OFERTA_PCT > COMBO_PCT) else None
+    if combo:
+        oferta = False  # vale o maior desconto, nunca os dois somados
     if oferta and cent:
         cent = int(round(cent * (100 - OFERTA_PCT) / 100))
+    if combo and cent:
+        cent = int(round(cent * (100 - COMBO_PCT) / 100))
     pid = f"sp_{uuid.uuid4().hex[:12]}"
     doc = {"pedido_id": pid, "user_id": user["user_id"], "slug": slug, "nome": item["nome"], "centavos": int(cent or 0), "forma": body.forma,
            "periodicidade": body.periodicidade if item.get("modelo") == "assinatura" else None, "status": "aguardando_pagamento", "created_at": now_utc(),
            **({"oferta_especial": True, "desconto_pct": OFERTA_PCT} if oferta else {}),
+           **({"combo": {"origem": combo, "desconto_pct": COMBO_PCT}, "desconto_pct": COMBO_PCT} if combo else {}),
            **({"grau": "segundo_grau", "nome": item["nome"] + " (segundo grau)"} if body.grau == "segundo_grau" else {})}
     if "admin" in (user.get("role"), user.get("real_role")) or not cent:  # conta interna ou serviço gratuito: liberado sem cobrança
         doc.update({"status": "pago", "isento": "admin" in (user.get("role"), user.get("real_role")), "paid_at": now_utc()})
@@ -15971,9 +15977,11 @@ async def _assinatura_cancelar(pedido: dict):
 async def _servico_on_paid(p: dict):
     if await _assinatura_on_paid(p):
         return
-    o = await db.servico_pedidos.find_one_and_update({"payment_id": p.get("id"), "status": {"$in": ["aguardando_pagamento", "aguardando_link"]}},
-                                                     {"$set": {"status": "pago", "paid_at": now_utc()}}, projection={"_id": 0}, return_document=ReturnDocument.AFTER)
-    if o:
+    while True:  # cobrança única de vários serviços (pagar juntos): libera cada pedido do lote
+        o = await db.servico_pedidos.find_one_and_update({"$or": [{"payment_id": p.get("id")}, {"cobrancas_anteriores.payment_id": p.get("id")}], "status": {"$in": ["aguardando_pagamento", "aguardando_link"]}},
+                                                         {"$set": {"status": "pago", "paid_at": now_utc()}}, projection={"_id": 0}, return_document=ReturnDocument.AFTER)
+        if not o:
+            break
         asyncio.create_task(_drive_recibo_pagamento(o))
         await _notify(o["user_id"], "Pagamento confirmado", f"O serviço {o['nome']} foi liberado. Veja os documentos que ele pede.", "pagamento")
 
@@ -18959,6 +18967,55 @@ def _peca_mini(p: dict, base: str) -> dict:
             "em": _aware(p["created_at"]).isoformat(), "arquivo": f"{base}/pecas/{p['peca_id']}/arquivo" if pode else None}
 
 
+COMBO_PCT = 10  # desconto do serviço sugerido quando o serviço de origem já está pago
+
+
+async def _combo_origem(uid: str, slug: str) -> Optional[str]:
+    """Serviço pago do cliente que leva a esta sugestão (relacoes_servicos.json); só pago conta, pedido aguardando pagamento não dá desconto."""
+    origens = [s1 for s1, rel in RELACOES.get("consumidor", {}).items() if any(s2 == slug for s2, _ in rel)]
+    if not origens:
+        return None
+    pago = await db.servico_pedidos.find_one({"user_id": uid, "slug": {"$in": origens}, "status": "pago", "isento": {"$ne": True}}, {"_id": 0, "slug": 1})
+    if not pago and await _ilim_pf_ativo(uid):
+        pago = await db.ilim_pf_usos.find_one({"user_id": uid, "slug": {"$in": origens}}, {"_id": 0, "slug": 1})
+    return pago["slug"] if pago else None
+
+
+class PagarJuntosIn(BaseModel):
+    pedido_ids: List[str] = Field(max_length=20)
+    forma: str = Field(default="BOLETO", pattern=r"^(PIX|BOLETO|CREDIT_CARD)$")
+
+
+@api.post("/servicos/pagar-juntos")
+async def servicos_pagar_juntos(body: PagarJuntosIn, user=Depends(get_user)):
+    """O cliente marca os serviços aguardando pagamento e paga tudo numa cobrança só; as cobranças separadas são canceladas."""
+    ids = list(dict.fromkeys(body.pedido_ids))
+    peds = await db.servico_pedidos.find({"user_id": user["user_id"], "pedido_id": {"$in": ids}, "status": "aguardando_pagamento", "periodicidade": None, "lote_id": None}, {"_id": 0}).to_list(20)
+    if len(peds) != len(ids) or len(peds) < 2:
+        raise HTTPException(status_code=422, detail={"codigo": "PJ-01", "texto": "Marque pelo menos dois serviços avulsos que ainda aguardam pagamento."})
+    total = sum(int(p["centavos"]) for p in peds)
+    lid = f"lt_{uuid.uuid4().hex[:12]}"
+    try:
+        cust = await _asaas_customer(user)
+        pay = await _asaas("POST", "/payments", {"customer": cust, "billingType": body.forma, "value": round(total / 100, 2), "externalReference": f"lote:{lid}",
+                                                 "dueDate": (now_utc() + timedelta(days=3)).date().isoformat(), "description": "Aposentei! - " + "; ".join(p["nome"].split(" — ")[0] for p in peds)[:480]})
+    except HTTPException as e:
+        if e.status_code == 502:
+            pix = body.forma == "PIX" and "pix" in str(e.detail).lower()
+            raise HTTPException(status_code=422, detail={"codigo": "PG-02" if pix else "PG-01",
+                                                         "texto": "O Pix está indisponível no momento. Escolha Boleto ou Cartão." if pix else "A operadora recusou o pagamento agora. Tente outra forma de pagamento."})
+        raise
+    for p in peds:  # a cobrança antiga deixa de valer para o cliente não pagar duas vezes
+        if p.get("payment_id"):
+            with suppress(Exception):
+                await _asaas("DELETE", f"/payments/{p['payment_id']}")
+    for p in peds:  # guarda a cobrança antiga: se o cliente pagar a antiga mesmo assim, o serviço é liberado
+        await db.servico_pedidos.update_one({"pedido_id": p["pedido_id"]}, {"$set": {"payment_id": pay.get("id"), "invoice_url": pay.get("invoiceUrl"), "forma": body.forma, "lote_id": lid},
+                                                                           "$push": {"cobrancas_anteriores": {"payment_id": p.get("payment_id"), "invoice_url": p.get("invoice_url"), "em": now_utc(), "motivo": "pagar_juntos"}}})
+    await db.pedido_lotes.insert_one({"lote_id": lid, "user_id": user["user_id"], "pedido_ids": ids, "centavos": total, "payment_id": pay.get("id"), "invoice_url": pay.get("invoiceUrl"), "forma": body.forma, "em": now_utc()})
+    return {"lote_id": lid, "centavos": total, "invoice_url": pay.get("invoiceUrl"), "servicos": [p["nome"] for p in peds]}
+
+
 @api.get("/minhas-funcoes")
 async def minhas_funcoes(user=Depends(get_user)):
     """Cliente pessoa física: cada serviço contratado ou usado, como está, o próximo passo, os resultados e o que combina com ele."""
@@ -18986,7 +19043,7 @@ async def minhas_funcoes(user=Depends(get_user)):
         ex = _exg.exigencias(sl, kinds)
         falta = [x["label"] for x in ex if x["obrigatorio"] and not x["enviado"]]
         if not lib and ped and ped.get("status") == "aguardando_pagamento":
-            prox = {"texto": "Concluir o pagamento para liberar o serviço.", "acao": "pagar", "url": ped.get("invoice_url")}
+            prox = {"texto": "Pagar a cobrança única com os outros serviços juntados." if ped.get("lote_id") else "Concluir o pagamento para liberar o serviço.", "acao": "pagar", "url": ped.get("invoice_url")}
         elif not lib and ped and ped.get("status") == "aguardando_link":
             prox = {"texto": "A equipe envia o link de pagamento por e-mail ou WhatsApp.", "acao": None}
         elif not lib:
@@ -18997,12 +19054,20 @@ async def minhas_funcoes(user=Depends(get_user)):
             prox = {"texto": "Envie para começar: " + ", ".join(falta) + ".", "acao": "documentos"}
         else:
             prox = {"texto": "Documentos completos: abra o serviço e gere o resultado.", "acao": "abrir"}
-        itens.append({"slug": sl, "nome": it.get("nome") or sl, "status": "pronto" if res else ("liberado" if lib else (ped or {}).get("status") or "liberado"),
+        itens.append({"pedido_id": (ped or {}).get("pedido_id"), "pendente_centavos": ped["centavos"] if not lib and ped and ped.get("status") == "aguardando_pagamento" and not ped.get("periodicidade") and not ped.get("lote_id") else None,
+                      "slug": sl, "nome": it.get("nome") or sl, "status": "pronto" if res else ("liberado" if lib else (ped or {}).get("status") or "liberado"),
                       "status_rotulo": "Resultado pronto" if res else ("Em andamento" if lib else PED_ROT.get((ped or {}).get("status"), "Contratado")),
                       "proximo": prox, "resultados": res, "usar_em": _usar_em("consumidor", sl, liberados) if lib else [],
                       "assinatura": {"periodicidade": ped.get("periodicidade"), "status": PED_ROT.get(ped.get("status"), ped.get("status")), "desde": _iso_all({"x": ped.get("paid_at") or ped.get("created_at")})["x"]} if ped and ped.get("periodicidade") else None})
     return {"perfil": "consumidor", "plano": {"ativo": ilim, "nome": "Plano Recorrente da família" if ilim else None, "gerenciar": "/planos"},
-            "itens": itens, "sugestoes": [x for x in _sugestoes("consumidor", liberados) if x["slug"] not in usados]}
+            "itens": itens, "sugestoes": [await _sug_combo(uid, x) for x in _sugestoes("consumidor", liberados) if x["slug"] not in usados], "combo_pct": COMBO_PCT}
+
+
+async def _sug_combo(uid: str, x: dict) -> dict:
+    o = await _combo_origem(uid, x["slug"]) if x.get("modelo") == "avulso" and x.get("preco_centavos") else None
+    if o:
+        x.update({"preco_combo_centavos": int(round(x["preco_centavos"] * (100 - COMBO_PCT) / 100)), "combo_pct": COMBO_PCT, "combo_de": _cat_item("consumidor", o).get("nome") or o})
+    return x
 
 
 @api.get("/espaco/funcoes")

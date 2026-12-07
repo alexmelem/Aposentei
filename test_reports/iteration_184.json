@@ -1,0 +1,42 @@
+{
+  "summary": "Iter184: Desconto no Combo (10%) e Pagar Pendentes juntos. Backend 100%: 5 testes novos (HTTP + in-process com _asaas/_asaas_customer/_notify/_drive_recibo mockados, NENHUMA cobrança real) + regressão iter182/iter183 (15 passed, 1 skipped por design: chave Asaas de produção). Frontend /minhas-funcoes testado em 390px e 1280px com POST /api/servicos/pagar-juntos interceptado (sucesso e 422 PG-02): o card, as caixas de marcar, o total, os botões de forma de pagamento e as mensagens funcionam. Bugs: em 390px o bloco de preço do combo fica largo demais e a página rola para o lado; as caixas de marcar não têm aria-checked; depois de juntar, o card continua aparecendo e a cobrança paga antes não é guardada.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/servicos/pagar-juntos", "issue": "Depois de juntar, os pedidos continuam 'aguardando_pagamento' (agora com lote_id). Por isso /minhas-funcoes ainda manda pendente_centavos e o card aparece de novo. Se o cliente juntar outra vez só ALGUNS pedidos do lote, a cobrança do lote é apagada (DELETE) e os pedidos que ficaram de fora continuam apontando para um payment_id cancelado. Sugestão: tirar do pendente os pedidos que já têm lote_id (ou mostrar 'Cobrança única criada'), ou recusar a junção parcial de um lote que já existe."},
+      {"endpoint": "POST /api/servicos/pagar-juntos", "issue": "cobrancas_anteriores grava só {em, motivo}, sem o payment_id antigo. Se o cliente já tinha pago a cobrança antiga (ou pagar antes do DELETE, que é engolido por suppress), o webhook desse pagamento não acha mais nenhum pedido em _servico_on_paid: o cliente paga e o serviço não é liberado. Guardar o payment_id antigo e procurar por ele no on_paid, ou fazer GET do status antes de juntar."},
+      {"endpoint": "POST /api/servicos/pagar-juntos", "issue": "Com só 1 id, quem responde é o Pydantic (min_length=2): 422 com uma lista de erros, sem {codigo:'PJ-01'}. O review pedia PJ-01. No app não aparece, porque a UI só mostra os botões com 2 ou mais marcados."},
+      {"endpoint": "POST /api/servicos/{slug}/pedido", "issue": "OFERTA_PCT == COMBO_PCT == 10. Quando há oferta especial, ela ganha e o pedido grava oferta_especial em vez de combo (o preço é o mesmo e os descontos não somam, OK). Mas a conta de teste real tem oferta ativa vinda de diagnostico-caso, e a sugestão mostra '10% de desconto por já ter <origem>', enquanto o pedido grava oferta_especial. O rótulo não bate com o que fica registrado (cosmético)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "FuncaoCard Sugestao combo price block", "issue": "Em 390px a View testID sugestao-{slug}-combo mede 461px de largura (vai até x=507). A linha '10% de desconto por já ter Raio-X do meu CNIS e da carteira' não quebra e o ScrollView minhas-funcoes rola para o lado (scrollWidth 507 > 390). Correção: dar flexShrink:1 / flexGrow:1 / flexBasis (ex.: 200) / minWidth:0 à View do combo em FuncaoCard.tsx:123. Em 1280px fica certo.", "testID": "sugestao-simulacao-beneficio-combo", "priority": "HIGH"},
+      {"component": "PagarJuntos checkbox", "issue": "Com react-native-web 0.21 o accessibilityState={{checked}} não vira atributo: o DOM tem role=checkbox mas não tem aria-checked, então o leitor de tela não sabe se está marcado. Adicionar aria-checked={on}, como em app/familia.tsx:110. Referência: src/components/funcoes/PagarJuntos.tsx:39", "testID": "pagar-juntos-{slug}", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Pagar juntos -> recarregar", "issue": "A lista `sel` começa uma vez só, com useState(pend.map(...)), e não muda quando itens muda depois do onDone/load. Um pedido pendente novo não vem marcado e ids antigos podem continuar na lista. Junto com o problema do backend acima, o card continua aparecendo depois de uma junção que deu certo.", "affected_testIDs": ["pagar-juntos", "pagar-juntos-total"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter184_combo_pagar_juntos.py", "/app/backend/tests/ui_setup_iter184.py", "/app/test_reports/pytest/iter184.xml"],
+  "action_items": [
+    "HIGH: FuncaoCard.tsx:123: a View do combo precisa encolher (flexShrink:1, flexGrow:1, flexBasis ~200, minWidth:0) para o texto do desconto quebrar linha e a página não rolar para o lado em 390px.",
+    "MEDIUM: pagar-juntos: não oferecer de novo os pedidos que já têm lote_id (ou mostrar a cobrança única aberta) e bloquear a junção parcial de um lote existente.",
+    "MEDIUM: pagar-juntos: guardar o payment_id antigo em cobrancas_anteriores e fazer _servico_on_paid achar o pedido por esse id também, para quem pagou a cobrança antiga.",
+    "LOW: PagarJuntos.tsx: adicionar aria-checked={on} e acertar `sel` quando itens mudar (useEffect).",
+    "LOW: pagar-juntos com 1 id: devolver PJ-01 de forma consistente (validar na função em vez de usar min_length)."
+  ],
+  "critical_code_review_comments": [
+    "server.py tem 20650 linhas e precisa ser dividido (repetido).",
+    "servicos_pagar_juntos repete o bloco de mapeamento PG-01/PG-02 de servico_pedido: extrair para uma função auxiliar.",
+    "Linking.openURL(invoice_url) depois de um await pode ser bloqueado como pop-up no navegador; deixar também um link/botão na mensagem de sucesso."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter184_combo_pagar_juntos.py (new)", "/app/backend/tests/ui_setup_iter184.py (new)"],
+  "success_rate": {"backend": "100% (5/5 new + 10/10 regression, 1 skipped by design)", "frontend": "~80% (all flows work; 1 HIGH layout overflow at 390px, 1 a11y)"},
+  "seed_data_creation": "Só pedidos TEST_sp_* do cliente teste e do user_id fictício TEST_outro_user, motor_resultados TEST_* e pedido_lotes lt_*. Tudo foi apagado pelos ids. O cliente teste ficou com 0 pedidos, 0 lotes e 0 motores, como estava antes. Seis pedidos TEST_pd_* de outros usuários são de iterações anteriores e não foram mexidos.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Rodar: cd /app/backend && python -m pytest tests/test_iter184_combo_pagar_juntos.py -n0. Para a UI: python tests/ui_setup_iter184.py setup|cleanup (relatorio-caso pago + recurso-negativa e guia aguardando). Interceptar **/api/servicos/pagar-juntos com page.route para nunca cobrar de verdade. A conta teste tem oferta especial ativa (diagnostico-caso -> simulacao-beneficio), por isso o teste em processo faz monkeypatch de _ofertas."
+}

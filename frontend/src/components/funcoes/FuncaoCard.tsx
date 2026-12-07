@@ -119,7 +119,13 @@ function SugestaoItem({ x, pro, plano, onDone }: { x: any; pro: boolean; plano?:
         {x.resultado ? <Text style={s.p}>O que você ganha: {x.resultado}</Text> : null}
       </Pressable>
       <View style={[s.row, { alignItems: "center" }]}>
-        {!pro ? <Text style={s.tag}>{x.gratuito ? "Grátis" : preco ? `${brl(preco)}${x.modelo === "assinatura" ? "/mês" : ""}` : ""}</Text> : null}
+        {!pro && !x.gratuito && x.preco_combo_centavos ? (
+          <View style={{ gap: 0, flexGrow: 1, flexShrink: 1, flexBasis: 200, minWidth: 0 }} testID={`sugestao-${x.slug}-combo`}>
+            <Text style={[s.p, { textDecorationLine: "line-through" }]}>{brl(x.preco_centavos)}</Text>
+            <Text style={s.tag}>{brl(x.preco_combo_centavos)}</Text>
+            <Text style={[s.p, { color: colors.success, fontWeight: "700" }]}>{x.combo_pct}% de desconto por já ter {String(x.combo_de).split(" — ")[0]}</Text>
+          </View>
+        ) : !pro ? <Text style={s.tag}>{x.gratuito ? "Grátis" : preco ? `${brl(preco)}${x.modelo === "assinatura" ? "/mês" : ""}` : ""}</Text> : null}
         <Pressable testID={`sugestao-${x.slug}-contratar`} disabled={!!busy} onPress={contratar} style={[s.btn, { flex: 1, minWidth: 160, maxWidth: 320, paddingHorizontal: spacing.md }]} accessibilityRole="button">
           {busy && x.gratuito ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{pro ? "Usar agora" : x.gratuito ? "Liberar agora" : plano ? "Liberar ou contratar" : "Contratar"}</Text>}
         </Pressable>

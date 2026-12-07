@@ -4,6 +4,7 @@ import { Stack, useFocusEffect, useRouter } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { FuncaoCard, Sugestoes } from "@/src/components/funcoes/FuncaoCard";
+import { PagarJuntos } from "@/src/components/funcoes/PagarJuntos";
 
 /** Minhas funções: tudo o que foi contratado, o andamento e o próximo passo; no profissional, organizado por cliente ou caso. */
 export default function MinhasFuncoes() {
@@ -44,6 +45,7 @@ export default function MinhasFuncoes() {
           <Pressable testID="funcoes-gerenciar-plano" onPress={() => router.push((pl?.gerenciar || "/planos") as any)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>{pl?.nome ? "Gerenciar plano e adicionais" : "Ver planos"}</Text></Pressable>
         </View>
         {!pro ? (<>
+          <PagarJuntos itens={d.itens} onDone={load} />
           {d.itens.length ? d.itens.map((f: any) => <FuncaoCard key={f.slug} f={f} pro={false} tok={tok} />) : (
             <View style={s.card}><Text style={s.p}>Você ainda não contratou nenhum serviço. Comece pelo diagnóstico grátis.</Text>
               <Pressable testID="funcoes-comecar" onPress={() => router.push("/servico/diagnostico-caso" as any)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Fazer o diagnóstico grátis</Text></Pressable></View>
