@@ -15812,7 +15812,11 @@ async def servico_pedido(slug: str, body: ServicoPedidoIn, user=Depends(get_user
             pay = await _asaas("POST", "/payments", {"customer": cust, "billingType": body.forma, "value": round(cent / 100, 2), "externalReference": f"servico:{pid}",
                                                      "dueDate": (now_utc() + timedelta(days=3)).date().isoformat(), "description": f"Aposentei! - {item['nome']}"})
             doc.update({"payment_id": pay.get("id"), "invoice_url": pay.get("invoiceUrl")})
-    except HTTPException:
+    except HTTPException as e:
+        if e.status_code == 502:  # a operadora recusou: 502 seria trocado pela página do gateway; o cliente recebe o motivo e outra saída
+            pix = body.forma == "PIX" and "pix" in str(e.detail).lower()
+            raise HTTPException(status_code=422, detail={"codigo": "PG-02" if pix else "PG-01",
+                                                         "texto": "O Pix está indisponível no momento. Escolha Boleto ou Cartão." if pix else "A operadora recusou o pagamento agora. Tente outra forma de pagamento."})
         raise
     except Exception:
         doc["status"] = "aguardando_link"  # sem provedor agora: a equipe envia o link de pagamento
@@ -18917,7 +18921,7 @@ async def motor_res_pdf_escritorio(rid: str, ctx=Depends(office_ctx)):
 
 # ---------------------------------------------------------------- Minhas funções: tudo o que foi contratado, o andamento, o resultado e o próximo serviço
 RELACOES = json.loads((ROOT_DIR / "data" / "relacoes_servicos.json").read_text(encoding="utf-8"))
-PED_ROT = {"pago": "Liberado", "aguardando_pagamento": "Aguardando pagamento", "suspenso_inadimplencia": "Suspenso por falta de pagamento", "cancelado": "Cancelado", "estornado": "Estornado"}
+PED_ROT = {"pago": "Liberado", "aguardando_pagamento": "Aguardando pagamento", "aguardando_link": "Aguardando link de pagamento", "suspenso_inadimplencia": "Suspenso por falta de pagamento", "cancelado": "Cancelado", "estornado": "Estornado"}
 
 
 def _cat_item(perfil: str, slug: str) -> dict:
@@ -18938,7 +18942,8 @@ def _sugestoes(perfil: str, usados: set) -> list:
                 continue
             vistos.add(s2)
             out.append({"slug": s2, "nome": it.get("nome") or s2, "porque": m, "por_causa_de": _cat_item(perfil, sl).get("nome") or sl,
-                        "resultado": it.get("resultado_cliente"), "preco_centavos": it.get("preco_centavos"), "modelo": it.get("modelo")})
+                        "resultado": it.get("resultado_cliente"), "preco_centavos": it.get("preco_centavos"), "modelo": it.get("modelo"),
+                        "preco_mensal_centavos": it.get("preco_mensal_centavos"), "gratuito": it.get("modelo") == "gratuito" or not (it.get("preco_centavos") or it.get("preco_mensal_centavos"))})
     return out[:6]
 
 
@@ -18968,18 +18973,22 @@ async def minhas_funcoes(user=Depends(get_user)):
     for p in await db.pecas.find({"user_id": uid, "office_id": None}, {"_id": 0, "fatos": 0, "secoes": 0}).sort("created_at", DESCENDING).to_list(100):
         pec.setdefault(p.get("slug") or "recurso-negativa", []).append(p)
     ilim = await _ilim_pf_ativo(uid)
+    pelo_plano = {x["slug"] async for x in db.ilim_pf_usos.find({"user_id": uid, "mes": _cob.inicio_mes()}, {"_id": 0, "slug": 1})} if ilim else set()
     kinds = await _kinds_enviados(uid)
-    slugs = [s for s in dict.fromkeys(list(peds) + list(mot) + list(pec)) if _cat_item("consumidor", s)]
-    usados = set(slugs)
+    slugs = [s for s in dict.fromkeys(list(peds) + list(pelo_plano) + list(mot) + list(pec)) if _cat_item("consumidor", s)]
+    usados = set(slugs)  # já aparece em Minhas funções: não volta como sugestão
+    liberados = {sl for sl in slugs if sl in mot or sl in pec or sl in pelo_plano or (peds.get(sl) or {}).get("status") == "pago" or _cat_item("consumidor", sl).get("modelo") == "gratuito"}
     itens = []
     for sl in slugs:
         it, ped = _cat_item("consumidor", sl), peds.get(sl)
-        lib = ilim or (ped and ped.get("status") == "pago") or it.get("modelo") == "gratuito" or sl in mot or sl in pec
+        lib = sl in liberados
         res = [_motor_out(d, "/api") for d in mot.get(sl, [])[:5]] + [_peca_mini(p, "/api") for p in pec.get(sl, [])[:5]]
         ex = _exg.exigencias(sl, kinds)
         falta = [x["label"] for x in ex if x["obrigatorio"] and not x["enviado"]]
-        if ped and ped.get("status") == "aguardando_pagamento":
+        if not lib and ped and ped.get("status") == "aguardando_pagamento":
             prox = {"texto": "Concluir o pagamento para liberar o serviço.", "acao": "pagar", "url": ped.get("invoice_url")}
+        elif not lib and ped and ped.get("status") == "aguardando_link":
+            prox = {"texto": "A equipe envia o link de pagamento por e-mail ou WhatsApp.", "acao": None}
         elif not lib:
             prox = {"texto": "Reative o serviço para continuar.", "acao": "abrir"}
         elif res:
@@ -18990,10 +18999,10 @@ async def minhas_funcoes(user=Depends(get_user)):
             prox = {"texto": "Documentos completos: abra o serviço e gere o resultado.", "acao": "abrir"}
         itens.append({"slug": sl, "nome": it.get("nome") or sl, "status": "pronto" if res else ("liberado" if lib else (ped or {}).get("status") or "liberado"),
                       "status_rotulo": "Resultado pronto" if res else ("Em andamento" if lib else PED_ROT.get((ped or {}).get("status"), "Contratado")),
-                      "proximo": prox, "resultados": res, "usar_em": _usar_em("consumidor", sl, usados),
+                      "proximo": prox, "resultados": res, "usar_em": _usar_em("consumidor", sl, liberados) if lib else [],
                       "assinatura": {"periodicidade": ped.get("periodicidade"), "status": PED_ROT.get(ped.get("status"), ped.get("status")), "desde": _iso_all({"x": ped.get("paid_at") or ped.get("created_at")})["x"]} if ped and ped.get("periodicidade") else None})
     return {"perfil": "consumidor", "plano": {"ativo": ilim, "nome": "Plano Recorrente da família" if ilim else None, "gerenciar": "/planos"},
-            "itens": itens, "sugestoes": _sugestoes("consumidor", usados)}
+            "itens": itens, "sugestoes": [x for x in _sugestoes("consumidor", liberados) if x["slug"] not in usados]}
 
 
 @api.get("/espaco/funcoes")

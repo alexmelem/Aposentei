@@ -48,7 +48,7 @@ export default function MinhasFuncoes() {
             <View style={s.card}><Text style={s.p}>Você ainda não contratou nenhum serviço. Comece pelo diagnóstico grátis.</Text>
               <Pressable testID="funcoes-comecar" onPress={() => router.push("/servico/diagnostico-caso" as any)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Fazer o diagnóstico grátis</Text></Pressable></View>
           )}
-          <Sugestoes lista={d.sugestoes} pro={false} />
+          <Sugestoes lista={d.sugestoes} pro={false} plano={!!pl?.ativo} onDone={load} />
         </>) : (<>
           <Text style={s.lbl}>Por cliente ou caso</Text>
           {d.casos.length ? d.casos.map((c: any) => (
@@ -59,7 +59,7 @@ export default function MinhasFuncoes() {
               </Pressable>
               {aberto === c.case_id ? (<>
                 {c.funcoes.map((f: any) => <FuncaoCard key={f.slug} f={f} pro tok={tok} />)}
-                <Sugestoes lista={c.sugestoes} pro />
+                <Sugestoes lista={c.sugestoes} pro titulo={c.funcoes.length ? undefined : "Para começar este caso"} />
               </>) : null}
             </View>
           )) : <View style={s.card}><Text style={s.p}>Nenhum caso ainda. Crie um caso no escritório para organizar os serviços por cliente.</Text></View>}

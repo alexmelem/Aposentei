@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Linking, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useRouter } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { API_URL, api } from "@/src/utils/api";
@@ -29,11 +29,16 @@ export function FuncaoCard({ f, pro, tok }: { f: any; pro: boolean; tok: string 
       <Text style={s.t}>{f.nome}</Text>
       <Text style={[s.tag, { color: f.status_rotulo === "Resultado pronto" ? colors.success : colors.brandPrimary }]}>{f.status_rotulo}</Text>
       {f.assinatura ? <Text style={s.p}>Assinatura {f.assinatura.periodicidade} · {f.assinatura.status}</Text> : null}
-      {f.proximo ? (
+      {f.proximo && f.proximo.acao ? (
         <Pressable testID={`funcao-${f.slug}-proximo`} onPress={acao} style={s.prox} accessibilityRole="button">
           <Text style={s.proxL}>Próximo passo</Text>
           <Text style={s.proxT}>{f.proximo.texto}</Text>
         </Pressable>
+      ) : f.proximo ? (
+        <View style={s.prox} testID={`funcao-${f.slug}-proximo`}>
+          <Text style={s.proxL}>Próximo passo</Text>
+          <Text style={s.proxT}>{f.proximo.texto}</Text>
+        </View>
       ) : null}
       {f.resultados?.map((x: any) => (
         <View key={x.id} style={s.res} testID={`funcao-res-${x.id}`}>
@@ -70,20 +75,89 @@ export function FuncaoCard({ f, pro, tok }: { f: any; pro: boolean; tok: string 
   );
 }
 
-export function Sugestoes({ lista, pro }: { lista: any[]; pro: boolean }) {
+const brl = (c: number) => `R$ ${(c / 100).toFixed(2).replace(".", ",")}`;
+const FORMAS: [string, string][] = [["PIX", "Pix"], ["BOLETO", "Boleto"], ["CREDIT_CARD", "Cartão"]];
+
+/** Sugestão com contratação em um toque: escolhe a forma e o pagamento abre na hora, sem sair da página. */
+function SugestaoItem({ x, pro, plano, onDone }: { x: any; pro: boolean; plano?: boolean; onDone?: () => void }) {
   const router = useRouter();
+  const [aberto, setAberto] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
+  const preco = x.modelo === "assinatura" ? x.preco_mensal_centavos : x.preco_centavos;
+  const pagar = async (forma: string) => {
+    setBusy(forma); setMsg(null);
+    try {
+      const r = await api<any>(`/servicos/${x.slug}/pedido`, { method: "POST", body: JSON.stringify({ forma, periodicidade: "mensal" }) });
+      if (r.status === "pago") { setMsg({ ok: true, t: "Serviço liberado. Ele já aparece nas suas funções." }); setTimeout(() => onDone?.(), 1200); return; }
+      if (r.invoice_url) Linking.openURL(r.invoice_url);
+      setMsg({ ok: true, t: r.invoice_url ? "Abrimos o pagamento. Assim que for confirmado, o serviço fica liberado aqui." : "Pedido registrado. A equipe envia o link de pagamento." });
+      setTimeout(() => onDone?.(), 2500);
+    } catch (e: any) {
+      const m = String(e?.message || "");
+      let t = "Não foi possível abrir o pagamento agora. Tente de novo.";
+      try { t = JSON.parse(m).texto || t; } catch {}
+      setMsg({ ok: false, t: m === "cpf_obrigatorio" ? "Para pagar, precisamos do seu CPF. Complete em Perfil > Dados pessoais." : m.includes("TE-12") ? "Existe um estorno em análise neste serviço. Contrate de novo quando ele for concluído." : m.includes("SV-02") ? "Você já tem este serviço ativo." : t });
+    } finally { setBusy(""); }
+  };
+  const usarPlano = async () => {
+    setBusy("plano"); setMsg(null);
+    try { await api<any>(`/servicos/${x.slug}/usar-ilimitado`, { method: "POST" }); setMsg({ ok: true, t: "Liberado pelo seu plano Recorrente." }); setTimeout(() => onDone?.(), 1200); }
+    catch (e: any) { setMsg({ ok: false, t: String(e?.message || "") === "limite_uso_mes" ? "Você já usou os serviços do mês no plano. Contrate avulso abaixo." : "Não foi possível liberar agora." }); }
+    finally { setBusy(""); }
+  };
+  const contratar = () => {
+    if (pro) { router.push(("/espaco-servico/" + x.slug) as any); return; }
+    if (x.gratuito) { pagar("PIX"); return; }  // grátis: um toque libera
+    setAberto(!aberto);
+  };
+  return (
+    <View style={s.usar} testID={`sugestao-${x.slug}`}>
+      <Pressable onPress={() => router.push(((pro ? "/espaco-servico/" : "/previa/") + x.slug) as any)} accessibilityRole="link" testID={`sugestao-${x.slug}-detalhes`} style={{ gap: 2 }}>
+        <Text style={[s.p, { color: colors.onSurface, fontWeight: "700" }]}>{x.nome.split(" — ")[0]} ›</Text>
+        <Text style={s.p}>{x.porque}{x.por_causa_de ? ` (por causa de: ${x.por_causa_de.split(" — ")[0]})` : ""}</Text>
+        {x.resultado ? <Text style={s.p}>O que você ganha: {x.resultado}</Text> : null}
+      </Pressable>
+      <View style={[s.row, { alignItems: "center" }]}>
+        {!pro ? <Text style={s.tag}>{x.gratuito ? "Grátis" : preco ? `${brl(preco)}${x.modelo === "assinatura" ? "/mês" : ""}` : ""}</Text> : null}
+        <Pressable testID={`sugestao-${x.slug}-contratar`} disabled={!!busy} onPress={contratar} style={[s.btn, { flex: 1, minWidth: 160, maxWidth: 320, paddingHorizontal: spacing.md }]} accessibilityRole="button">
+          {busy && x.gratuito ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{pro ? "Usar agora" : x.gratuito ? "Liberar agora" : plano ? "Liberar ou contratar" : "Contratar"}</Text>}
+        </Pressable>
+      </View>
+      {aberto ? (
+        <View style={{ gap: spacing.xs }} testID={`sugestao-${x.slug}-pagamento`}>
+          {plano && !x.gratuito ? (
+            <Pressable testID={`sugestao-${x.slug}-plano`} disabled={!!busy} onPress={usarPlano} style={s.btnO} accessibilityRole="button">
+              {busy === "plano" ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.btnOT}>Liberar pelo meu plano Recorrente</Text>}
+            </Pressable>
+          ) : null}
+          {x.gratuito ? (
+            <Pressable testID={`sugestao-${x.slug}-liberar`} disabled={!!busy} onPress={() => pagar("PIX")} style={s.btnO} accessibilityRole="button">
+              {busy ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.btnOT}>Confirmar</Text>}
+            </Pressable>
+          ) : (<>
+            <Text style={s.lbl}>Pagar com</Text>
+            <View style={s.row}>
+              {FORMAS.map(([f, t]) => (
+                <Pressable key={f} testID={`sugestao-${x.slug}-forma-${f}`} disabled={!!busy} onPress={() => pagar(f)} style={[s.btnO, { flex: 1, minWidth: 90 }]} accessibilityRole="button">
+                  {busy === f ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.btnOT}>{t}</Text>}
+                </Pressable>
+              ))}
+            </View>
+          </>)}
+        </View>
+      ) : null}
+      {msg ? <Text style={[s.p, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]} testID={`sugestao-${x.slug}-msg`}>{msg.t}</Text> : null}
+    </View>
+  );
+}
+
+export function Sugestoes({ lista, pro, plano, onDone, titulo }: { lista: any[]; pro: boolean; plano?: boolean; onDone?: () => void; titulo?: string }) {
   if (!lista?.length) return null;
   return (
     <View style={s.card} testID="funcoes-sugestoes">
-      <Text style={s.t}>Combina com o que você já usa</Text>
-      {lista.map((x) => (
-        <Pressable key={x.slug} testID={`sugestao-${x.slug}`} onPress={() => router.push(((pro ? "/espaco-servico/" : "/previa/") + x.slug) as any)} style={s.usar} accessibilityRole="button">
-          <Text style={[s.p, { color: colors.onSurface, fontWeight: "700" }]}>{x.nome.split(" — ")[0]} ›</Text>
-          <Text style={s.p}>{x.porque}{x.por_causa_de ? ` (por causa de: ${x.por_causa_de.split(" — ")[0]})` : ""}</Text>
-          {x.resultado ? <Text style={s.p}>O que você ganha: {x.resultado}</Text> : null}
-          {!pro && x.preco_centavos ? <Text style={s.tag}>R$ {(x.preco_centavos / 100).toFixed(2).replace(".", ",")}</Text> : null}
-        </Pressable>
-      ))}
+      <Text style={s.t}>{titulo || "Combina com o que você já usa"}</Text>
+      {lista.map((x) => <SugestaoItem key={x.slug} x={x} pro={pro} plano={plano} onDone={onDone} />)}
     </View>
   );
 }

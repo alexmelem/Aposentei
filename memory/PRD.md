@@ -639,3 +639,8 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 ## dez/2026 — Galeria e Minhas funções
 - Galeria: POST /api/admin/ai/imagens/{id}/galeria {galeria, legenda}; público GET /api/site/galeria/{id}; seção #galeria na /api/conheca (some sem imagens); chip 'Galeria' no ImagemIACard.
 - Minhas funções: GET /api/minhas-funcoes (PF) e GET /api/espaco/funcoes (profissional, por caso); POST /api/minhas-funcoes/reenviar e /api/espaco/funcoes/reenviar {tipo: resultado|peca, id, email} -> link 7 dias GET /api/entrega/{token} (registra aberturas, coleção entregas_links). Relações entre serviços em backend/data/relacoes_servicos.json (usar_em + sugestões com motivo). Tela /minhas-funcoes (Perfil > Minhas funções contratadas); profissional no app nativo abre no site.
+
+## dez/2026 — Contratar sugestão
+- Em /minhas-funcoes cada sugestão tem botão Contratar (Pix/Boleto/Cartão na própria página -> POST /api/servicos/{slug}/pedido), Liberar agora (grátis, 1 toque) e Liberar pelo plano Recorrente (usar-ilimitado). Profissional: Usar agora.
+- Recusa da Asaas agora vira 422 PG-01/PG-02 (Pix indisponível) em vez de 502. Liberações pelo plano (ilim_pf_usos) aparecem em Minhas funções.
+- ATENÇÃO: a conta Asaas configurada é de produção e não tem chave Pix cadastrada.
