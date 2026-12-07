@@ -5,6 +5,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { FuncaoCard, Sugestoes } from "@/src/components/funcoes/FuncaoCard";
 import { PagarJuntos } from "@/src/components/funcoes/PagarJuntos";
+import { CreditosAviso } from "@/src/components/funcoes/CreditosAviso";
 
 /** Minhas funções: tudo o que foi contratado, o andamento e o próximo passo; no profissional, organizado por cliente ou caso. */
 export default function MinhasFuncoes() {
@@ -42,8 +43,10 @@ export default function MinhasFuncoes() {
           {pl?.adicionais?.length ? pl.adicionais.map((a: any) => (
             <Text key={a.chave} style={s.p} testID={`funcoes-adicional-${a.chave}`}>{a.ativo ? "✓" : "○"} {a.nome} · {a.preco_combo ? `R$ ${a.preco_combo.toFixed(2).replace(".", ",")}/mês (10% de desconto por usar ${a.combo_de})` : `R$ ${a.preco.toFixed(2).replace(".", ",")}/mês`}{a.ativo ? " (ativo)" : ""}</Text>
           )) : null}
+          {pl?.uso ? <Text style={s.p} testID="funcoes-creditos">Créditos do mês: {pl.uso.usados} usados de {pl.uso.limite} · restam {pl.uso.restante}</Text> : null}
           <Pressable testID="funcoes-gerenciar-plano" onPress={() => router.push((pl?.gerenciar || "/planos") as any)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>{pl?.nome ? "Gerenciar plano e adicionais" : "Ver planos"}</Text></Pressable>
         </View>
+        {!pro && pl?.creditos_baixos && pl?.pacotes?.length ? <CreditosAviso uso={pl.uso} pacotes={pl.pacotes} onDone={load} /> : null}
         {!pro ? (<>
           <PagarJuntos itens={d.itens} onDone={load} />
           {d.itens.length ? d.itens.map((f: any) => <FuncaoCard key={f.slug} f={f} pro={false} tok={tok} />) : (

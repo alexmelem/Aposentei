@@ -15900,7 +15900,33 @@ async def servico_usar_ilimitado(slug: str, user=Depends(get_user)):
         raise HTTPException(status_code=402, detail="limite_uso_mes")
     with suppress(DuplicateKeyError):
         await db.ilim_pf_usos.insert_one({"user_id": user["user_id"], "slug": slug, "mes": _cob.inicio_mes(), "creditos": cr, "at": now_utc()})
-    return {"ok": True, **await _ilim_pf_uso(user["user_id"])}
+    u = await _ilim_pf_uso(user["user_id"])
+    asyncio.create_task(_aviso_creditos(user, u))
+    return {"ok": True, **u}
+
+
+AVISO_CREDITOS_PCT = 20  # avisa quando sobrar 20% ou menos dos créditos do mês (ou não couber o maior serviço)
+
+
+def _creditos_baixos(u: dict) -> bool:
+    return bool(u and u.get("limite")) and (u["restante"] <= u["limite"] * AVISO_CREDITOS_PCT / 100 or u["restante"] < _cob.MAIOR_PF)
+
+
+async def _aviso_creditos(user: dict, u: dict):
+    """Uma vez por mês: créditos acabando -> aviso no app e por e-mail, com o pacote adicional pronto para comprar."""
+    if not _creditos_baixos(u):
+        return
+    if await db.pf_avisos_creditos.find_one({"user_id": user["user_id"], "mes": _cob.inicio_mes()}):
+        return
+    await db.pf_avisos_creditos.insert_one({"user_id": user["user_id"], "mes": _cob.inicio_mes(), "restante": u["restante"], "em": now_utc()})
+    pac = (_cob.pacotes_uso(u.get("plano") or "") or [{}])[0]
+    txt = f"Restam {u['restante']} de {u['limite']} créditos neste mês. Para continuar usando, compre {pac.get('creditos')} créditos por {_brl_txt(pac.get('valor') or 0)}."
+    await _notify(user["user_id"], "Seus créditos estão acabando", txt, "creditos")
+    if user.get("email"):
+        link = f"{PUBLIC_BASE['url'] or ''}/api/web/ilimitado"
+        with suppress(Exception):
+            await send_email(to=user["email"], subject="Seus créditos do mês estão acabando",
+                             html=f"<p>Olá!</p><p>{_esc(txt)}</p><p><a href='{link}'>Comprar créditos adicionais</a></p><p>Os créditos da assinatura renovam no próximo mês.</p>")
 
 
 class IlimPfIn(BaseModel):
@@ -19136,7 +19162,9 @@ async def minhas_funcoes(user=Depends(get_user)):
                       "status_rotulo": "Resultado pronto" if res else ("Em andamento" if lib else PED_ROT.get((ped or {}).get("status"), "Contratado")),
                       "proximo": prox, "resultados": res, "usar_em": _usar_em("consumidor", sl, liberados) if lib else [],
                       "assinatura": {"periodicidade": ped.get("periodicidade"), "status": PED_ROT.get(ped.get("status"), ped.get("status")), "desde": _iso_all({"x": ped.get("paid_at") or ped.get("created_at")})["x"]} if ped and ped.get("periodicidade") else None})
-    return {"perfil": "consumidor", "plano": {"ativo": ilim, "nome": "Assinatura da família" if ilim else None, "gerenciar": "/planos"},
+    uso = await _ilim_pf_uso(uid) if ilim else None
+    return {"perfil": "consumidor", "plano": {"ativo": ilim, "nome": _cob.ILIMITADOS.get((uso or {}).get("plano") or "", {}).get("nome") if ilim else None, "gerenciar": "/ilimitado",
+                                              "uso": uso, "creditos_baixos": _creditos_baixos(uso) if uso else False, "pacotes": _cob.pacotes_uso(uso["plano"]) if uso and uso.get("plano") else []},
             "itens": itens, "sugestoes": [await _sug_combo(uid, x) for x in _sugestoes("consumidor", liberados) if x["slug"] not in usados], "combo_pct": COMBO_PCT}
 
 
@@ -19397,6 +19425,51 @@ async def _precos_planos_carregar():
     for k, anual in (g.get("anual") or {}).items():
         if k in _cob.ILIMITADOS:
             _cob.ILIMITADOS[k]["anual"] = float(anual)
+    for k, cr in (g.get("creditos") or {}).items():  # créditos do mês ajustados pela equipe (assinaturas do consumidor)
+        if k in _cob.PF_PLANOS:
+            _cob.LIMITE_MES[k] = int(cr)
+
+
+async def _margem_planos_pf(desde) -> list:
+    """Revisão por assinatura do consumidor: quantos assinam, quanto pagam, quanto a IA custou para eles e há quantos dias há dados."""
+    ativos = await db.servico_pedidos.find({"slug": ILIM_PF, "status": "pago", "isento": {"$ne": True}, "pago_ate": {"$gt": now_utc()}}, {"_id": 0, "user_id": 1, "plano": 1, "paid_at": 1}).to_list(5000)
+    out = []
+    for pl in _cob.PF_PLANOS:
+        subs = [a for a in ativos if (a.get("plano") or "ilim_consumidor") == pl]
+        uids = list({a["user_id"] for a in subs})
+        custo = sum([r["c"] async for r in db.ai_custos.aggregate([{"$match": {"at": {"$gte": desde}, "user_id": {"$in": uids}, "office_id": None}}, {"$group": {"_id": None, "c": {"$sum": "$custo_brl"}}}])]) if uids else 0
+        mensal = _cob.tabela_mensal(pl)
+        receita = round(mensal * len(uids), 2)
+        mais_antigo = min((_aware(a["paid_at"]) for a in subs if a.get("paid_at")), default=None)
+        dias = (now_utc() - mais_antigo).days if mais_antigo else 0
+        pct = round(custo / receita * 100, 1) if receita else None
+        acima = bool(receita) and custo > MARGEM_LIMITE * receita
+        maduro = dias >= 30  # a revisão só sugere depois de um mês de uso real
+        sug = {}
+        if acima and maduro:
+            por_ass = custo / len(uids)
+            sug = {"mensal_sugerido": math.ceil(por_ass / MARGEM_LIMITE) - 0.1, "creditos_sugeridos": max(1, int(_cob.LIMITE_MES[pl] * MARGEM_LIMITE * receita / custo))}
+        out.append({"plano": pl, "nome": _cob.ILIMITADOS[pl]["nome"], "assinantes": len(uids), "mensal": mensal, "creditos": _cob.LIMITE_MES[pl], "receita_mes": receita,
+                    "custo_ia": round(custo, 2), "pct": pct, "dias_dados": dias, "acima": acima, "maduro": maduro, **sug,
+                    "aviso": ("Sem assinantes pagantes ainda." if not uids else f"Aguardando 1 mês de uso real ({dias} de 30 dias)." if not maduro
+                              else f"A IA consumiu {pct}% do que este plano paga. Ajuste o preço ou os créditos." if acima else "Dentro da margem.")})
+    return out
+
+
+class CreditosPlanoIn(BaseModel):
+    plano: str = Field(pattern=r"^ilim_consumidor(_inter|_pro)?$")
+    creditos: int = Field(ge=10, le=100000)
+    responsavel: str = Field(min_length=3, max_length=120)
+
+
+@api.post("/admin/ia/margem/creditos")
+async def admin_ia_margem_creditos(body: CreditosPlanoIn, admin=Depends(require_admin)):
+    """Em vez do preço, a equipe ajusta os créditos do mês da assinatura (vale a partir de agora)."""
+    antes = _cob.LIMITE_MES[body.plano]
+    await db.app_settings.update_one({"key": "precos_planos"}, {"$set": {"key": "precos_planos", f"creditos.{body.plano}": body.creditos}}, upsert=True)
+    await db.precos_planos_log.insert_one({"perfil": "consumidor", "plano": body.plano, "creditos_antes": antes, "creditos_depois": body.creditos, "responsavel": body.responsavel.strip(), "por": admin.get("email"), "em": now_utc()})
+    await _precos_planos_carregar()
+    return {"ok": True, "plano": body.plano, "creditos": _cob.LIMITE_MES[body.plano]}
 
 
 @api.get("/admin/ia/margem")
@@ -19430,7 +19503,7 @@ async def admin_ia_margem(admin=Depends(require_admin)):
         out.append({"perfil": k, "nome": nome, "custo_ia": c, "receita_mes": rc, "pct": pct, "acima": bool(fator), "planos": planos,
                     "aviso": (f"A IA consumiu {pct}% do que o perfil pagou no mês (limite {int(MARGEM_LIMITE * 100)}%). Sugerimos reajustar as assinaturas." if fator
                               else ("Sem receita no período para comparar." if not rc else "Dentro da margem."))})
-    return {"limite_pct": int(MARGEM_LIMITE * 100), "perfis": out}
+    return {"limite_pct": int(MARGEM_LIMITE * 100), "perfis": out, "planos_consumidor": await _margem_planos_pf(desde)}
 
 
 class PrecosPlanosIn(BaseModel):

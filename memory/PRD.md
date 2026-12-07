@@ -656,3 +656,7 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Margem IA: GET /api/admin/ia/margem (ai_custos 30d por perfil x receita mensal), acima de 30% sugere preço; POST /api/admin/ia/margem/aplicar {perfil, mensal, responsavel} grava app_settings precos_planos + precos_planos_log; carregado no startup. Card MargemIA em /admin/qualidade-ia.
 - Combo profissional: ADICIONAL_LIGADO (folha/peca/ia) -> 10% no adicional se o escritório usou serviço ligado nos últimos 90 dias (office_billing_order e espaco_funcoes).
 - Aba Meu caso = Minhas funções.
+
+## dez/2026 — Aviso de créditos e revisão das assinaturas do cliente
+- _aviso_creditos: após usar-ilimitado, se restante <= 20% do limite ou < MAIOR_PF, 1x por mês (pf_avisos_creditos): notificação kind creditos + e-mail com link /api/web/ilimitado. /api/minhas-funcoes plano traz uso, creditos_baixos, pacotes; componente CreditosAviso compra o pacote na página.
+- _margem_planos_pf: por assinatura do consumidor (assinantes pagantes, receita, custo IA dos assinantes 30d, dias de dados); sugere preço ou créditos só com >=30 dias e >30%. POST /api/admin/ia/margem/creditos {plano, creditos, responsavel} (app_settings precos_planos.creditos, carregado no startup). Card em MargemIA.
