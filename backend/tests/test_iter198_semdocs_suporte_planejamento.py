@@ -34,6 +34,8 @@ def setup():
     assert r.status_code == 200, r.text
     E["cli"] = {"Authorization": f"Bearer {r.json()['session_token']}"}
     E["uid"] = DB.users.find_one({"email": "teste@inssfacil.com"})["user_id"]
+    E["t0"] = datetime.now(timezone.utc)
+
     pre = DB.docs_aceites.count_documents({"user_id": E["uid"]})
     assert pre == 0, "cliente já tinha aceite; teste não pode sobrescrever"
     for slug in ("planejamento-empresario", "relatorio-caso-especial"):
@@ -47,6 +49,7 @@ def setup():
     DB.motor_resultados.delete_many({"rid": {"$in": E["rids"]}})
     DB.lembretes_planejamento.delete_many({"user_id": E["uid"], "cliente": {"$regex": "^TEST_ 198"}})
     DB.support_messages.delete_many({"message_id": {"$in": E["msgs"]}})
+    DB.notifications.delete_many({"user_id": E["uid"], "title": "Você seguiu sem alguns documentos", "created_at": {"$gte": E.get("t0") or datetime.now(timezone.utc)}})  # iter199: seguir-sem-docs agora notifica
 
 
 # --- chat de suporte: serviços encerrados

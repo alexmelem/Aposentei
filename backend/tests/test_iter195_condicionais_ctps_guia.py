@@ -55,7 +55,7 @@ def esq(slug):
 def test_planejamento_se_campos():
     j = esq("planejamento-empresario")
     se = {c["id"]: c["se"] for c in j["campos"] if c.get("se")}
-    assert set(se) == {"valor_desejado", "contribuicao_atual", "simples", "pcd_cuidados", "pcd_locomocao", "pcd_trabalho", "pcd_laudo", "reduzida_anos"}, se
+    assert set(se) == {"valor_desejado", "contribuicao_atual", "simples", "pcd_cuidados", "pcd_locomocao", "pcd_trabalho", "pcd_laudo", "reduzida_anos", "rpps_trazer", "rpps_anos", "socio_remunerado", "socio_anos"}, se
     assert se["valor_desejado"] == {"objetivo": ["meta"]}
     assert se["simples"] == {"forma": ["pro_labore"]}
     for k in ("pcd_cuidados", "pcd_locomocao", "pcd_trabalho"):

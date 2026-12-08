@@ -22,6 +22,7 @@ TAB_EMP = [((2019, 1), "unica", [(1751.81, .08), (2919.72, .09), (5839.45, .11)]
            ((2024, 1), "prog", [(1412.00, .075), (2666.68, .09), (4000.03, .12), (7786.02, .14)]),
            ((2025, 1), "prog", [(1518.00, .075), (2793.88, .09), (4190.83, .12), (8157.41, .14)]),
            ((2026, 1), "prog", [(1621.00, .075), (2902.84, .09), (4354.27, .12), (8475.55, .14)])]
+TETO_TXT = "8.475,55"  # teto do RGPS em 2026 (Portaria Interministerial MPS/MF 13/2026)
 SM = {2019: 998.00, 2020: 1045.00, 2021: 1100.00, 2022: 1212.00, 2023: 1320.00, 2024: 1412.00, 2025: 1518.00, 2026: 1621.00}
 AVISO_TAB = ("Tabelas de 2019 a 2026 pelas portarias interministeriais anuais (2026: Portaria Interministerial MPS/MF nº 13, de 9/1/2026 — "
              "salário mínimo R$ 1.621,00 e teto R$ 8.475,55). Fora desse período, confira a tabela do ano.")
@@ -171,8 +172,41 @@ def _res(titulo, resumo, achados, roteiro, tabela=None, texto=None, precedentes=
     blocos = list(blocos or [])
     if not any(b.get("titulo") == "Resumo executivo" for b in blocos):
         blocos.insert(0, topo)
+    todo = " ".join([titulo, aviso or "", *(x.get("texto", "") for x in achados), *(f"{x.get('onde', '')} {x.get('texto', '')}" for x in roteiro),
+                     *(f"{i.get('rotulo', '')} {i.get('valor', '')}" for b in blocos for i in b.get("itens", []))])
+    gl = [{"rotulo": t, "valor": v} for t, rx, v in GLOSSARIO if re.search(rx, todo)]
+    if gl:
+        blocos.append({"titulo": "Palavras deste relatório, em linguagem simples", "itens": gl})
     return {"titulo": titulo, "resumo": [{"rotulo": a, "valor": b} for a, b in resumo], "achados": achados, "roteiro": roteiro,
             "tabela": tabela, "texto": texto, "precedentes": precedentes or [], "aviso": aviso, "blocos": blocos}
+
+
+GLOSSARIO = [  # termo, onde aparece, explicação simples (vai no fim de todo relatório que usar o termo)
+    ("CNIS", r"\bCNIS\b", "o extrato do INSS com todos os seus empregos e contribuições. Baixe no Meu INSS."),
+    ("CTPS", r"\bCTPS\b|[Cc]arteira de [Tt]rabalho", "a carteira de trabalho, de papel ou digital, onde ficam os contratos de emprego."),
+    ("PPP", r"\bPPP\b", "formulário que a empresa preenche contando os riscos do trabalho (barulho, química, eletricidade, hospital). Faz esse tempo contar a mais."),
+    ("Tempo especial", r"[Tt]empo especial|[Aa]posentadoria especial|[Aa]tividade especial", "tempo de trabalho com risco à saúde, que pode contar a mais ou antecipar a aposentadoria."),
+    ("Qualidade de segurado", r"qualidade de segurado", "estar protegido pelo INSS: quem para de contribuir perde essa proteção depois de alguns meses."),
+    ("Carência", r"\bcarência\b", "número mínimo de meses pagos para ter direito a um benefício."),
+    ("Teto do INSS", r"\bteto\b", f"o maior valor que o INSS considera para desconto e para benefício (R$ {TETO_TXT} em 2026)."),
+    ("Salário de contribuição", r"[Ss]alário de contribuição", "o valor sobre o qual o INSS é descontado ou pago todo mês."),
+    ("Meu INSS", r"Meu INSS", "app e site do governo (meu.inss.gov.br) onde se pedem benefícios e documentos, com a conta gov.br."),
+    ("e-CAC", r"e-CAC", "site da Receita Federal (cav.receita.fazenda.gov.br) para pedidos, respostas e declarações, com a conta gov.br."),
+    ("DIRPF / declaração retificadora", r"DIRPF|retificadora", "a declaração do Imposto de Renda; a retificadora é a mesma declaração enviada de novo, corrigida."),
+    ("PER/DCOMP", r"PER/DCOMP", "pedido de devolução (restituição) ou compensação de imposto pago a mais, feito no site da Receita."),
+    ("Malha fina / intimação", r"[Mm]alha|[Ii]ntimação", "quando a Receita separa a declaração para conferir e pede documentos; tem prazo para responder."),
+    ("Exigência", r"[Ee]xigência", "pedido de documento feito pelo INSS ou pela Receita durante a análise; sem resposta no prazo (em regra 30 dias), o pedido pode ser encerrado."),
+    ("DTC", r"\bDTC\b", "Declaração de Tempo de Contribuição: o RH da prefeitura ou órgão público declara o tempo em que você contribuiu para o INSS."),
+    ("CTC", r"\bCTC\b", "Certidão de Tempo de Contribuição: o regime próprio dos servidores certifica o tempo para levar ao INSS."),
+    ("Regime próprio (RPPS)", r"RPPS|[Rr]egime próprio", "a previdência própria dos servidores efetivos (instituto de previdência do município, estado ou União), separada do INSS."),
+    ("Pró-labore", r"[Pp]ró-labore", "a retirada mensal do sócio pelo trabalho na empresa; sobre ela se paga o INSS."),
+    ("DAS / PGDAS-D", r"\bDAS\b|PGDAS", "a guia única do Simples Nacional e o sistema onde ela é calculada todo mês."),
+    ("RBT12", r"RBT12", "o faturamento somado dos últimos 12 meses, que define a faixa do Simples."),
+    ("Fator R", r"Fator R", "a folha de pagamento (com pró-labore) dividida pelo faturamento; acima de 28% o imposto do Simples fica menor."),
+    ("DCTFWeb / eSocial", r"DCTFWeb|eSocial", "sistemas do governo onde a empresa informa a folha e os impostos sobre ela."),
+    ("CBS e IBS", r"\bCBS\b|\bIBS\b", "os novos impostos da reforma tributária que substituem PIS, COFINS, ICMS e ISS aos poucos, até 2033."),
+    ("Selic", r"Selic", "a taxa de juros oficial; corrige o valor que a Receita devolve."),
+]
 
 
 def _a(nivel, texto):
@@ -872,6 +906,8 @@ ESQUEMAS = {
 
 # o que cada documento precisa ter (análise do documento enviado e lista "o que separar")
 DOC_REQ = {
+    "dtc": ("DTC e DTS (prefeitura ou órgão público)", ["períodos de entrada e saída", "cargo", "assinatura do responsável do RH", "dados do órgão (CNPJ)"]),
+    "ctc": ("CTC do regime próprio (servidor)", ["períodos certificados", "tempo líquido em dias", "assinatura e homologação do instituto de previdência"]),
     "folha": ("Folha de pagamento", ["competência", "nome e CPF de cada trabalhador", "remuneração e base de INSS", "desconto de INSS"]),
     "esocial": ("Relatório de eventos do eSocial/DCTFWeb", ["competência", "base de cálculo declarada", "contribuição declarada", "recibo de transmissão"]),
     "guias": ("Guias pagas (DARF/GPS)", ["competência", "código de pagamento", "valor", "autenticação ou comprovante de pagamento"]),
@@ -895,7 +931,15 @@ for _e in ESQUEMAS.values():
         ROTULOS.setdefault(_f["id"], re.sub(r"\s*\(.*\)$", "", _f["rotulo"]))
 
 
-COMO_OBTER = {"ctps": ["Carteira digital: abra o app Carteira de Trabalho Digital (ou o site gov.br/trabalho) e entre com a conta gov.br.",
+COMO_OBTER = {"dtc": ["O que é: a DTC (Declaração de Tempo de Contribuição) é feita pelo RH da prefeitura ou do órgão público e confirma o tempo em que você trabalhou lá contribuindo para o INSS (contratado, comissionado ou temporário).",
+                       "A DTS (Declaração de Tempo de Serviço) vem junto: mostra o cargo, as datas de entrada e saída e as faltas ou licenças.",
+                       "Como pedir: vá ao RH (Gestão de Pessoas) do órgão, ou ao protocolo da prefeitura, com RG, CPF e número do PIS/PASEP, e peça a DTC no modelo do INSS (Anexo IV da IN PRES/INSS 128/2022) e a DTS.",
+                       "Confira se tem a assinatura do responsável, o carimbo ou assinatura gov.br e todos os períodos. Envie aqui e, depois, no Meu INSS junto do pedido."],
+              "ctc": ["O que é: a CTC (Certidão de Tempo de Contribuição) é feita pelo regime próprio dos servidores (instituto de previdência do município, estado ou União) e leva o seu tempo de servidor efetivo para o INSS.",
+                      "Como pedir: no instituto de previdência ou no RH do órgão, peça a CTC para averbar no INSS. Você pode pedir só uma parte do tempo (os anos que faltam para a regra).",
+                      "Atenção: o tempo levado para o INSS sai do regime próprio e não pode ser usado nos dois lugares. Se ainda pensa em se aposentar como servidor, leve só o necessário.",
+                      "Envie a CTC aqui e, depois, no Meu INSS, no pedido de aposentadoria ou de 'Averbação de tempo de contribuição'."],
+              "ctps": ["Carteira digital: abra o app Carteira de Trabalho Digital (ou o site gov.br/trabalho) e entre com a conta gov.br.",
                         "Toque em 'Contratos', depois no ícone de compartilhar (ou 'Enviar/Exportar') e escolha 'PDF'. Envie esse PDF aqui.",
                         "Carteira física (de papel): fotografe a página da foto, a de qualificação e cada página de contrato, com boa luz e sem cortar as bordas.",
                         "Pode enviar até 6 arquivos de uma vez; a leitura preenche os vínculos sozinha e você só confere.",
@@ -1017,7 +1061,14 @@ def planejamento(d, hoje):
     bonus = int(round(esp_ec * (fator - 1)))
     continua = not str(d.get("ainda_na_condicao") or "s").lower().startswith("n")
     parados = () if continua else ("esp", "mag", "pcd", "rur")
+    orgao = str(d.get("orgao_publico") or "nao")
+    rpps_m = int(_n(d.get("rpps_anos")) * 12) if orgao in ("rpps", "ambos") and str(d.get("rpps_trazer") or "") in ("sim", "parte") else 0
     cenarios = [("Regra comum (sem condição especial)", "geral", tc, tc_ec, {})]
+    socio_m = int(_n(d.get("socio_anos")) * 12) if str(d.get("socio_sem_inss") or "") == "sim" and str(d.get("socio_remunerado") or "") == "sim" else 0
+    if socio_m:
+        cenarios.append((f"Pagando o INSS atrasado do tempo de sócio (+{_mtxt(socio_m)}, precisa pagar e provar)", "geral", tc + socio_m, tc_ec + socio_m, {}))
+    if rpps_m:
+        cenarios.append((f"Com o tempo de servidor trazido do regime próprio (+{_mtxt(rpps_m)}, precisa de CTC)", "geral", tc + rpps_m, tc_ec + rpps_m, {}))
     if esp_m:
         if bonus:
             cenarios.append((f"Com o tempo de trabalho com risco contando a mais (+{_mtxt(bonus)}, precisa de PPP)", "geral", tc + bonus, tc_ec + bonus, {}))
@@ -1038,6 +1089,7 @@ def planejamento(d, hoje):
     escolha = [x for x in sims if obj in ("cedo", "custo") or not x[0].startswith("Trabalhador(a) rural")] or sims
     if sem_ppp and not com_algum:  # sem nenhum PPP o tempo especial não foi analisado: o resultado principal fica sem ele
         escolha = [x for x in escolha if "precisa de PPP" not in x[0]] or escolha
+    escolha = [x for x in escolha if "precisa de CTC" not in x[0] and "precisa pagar e provar" not in x[0]] or escolha  # o tempo do regime próprio só entra se o cliente decidir trazer
     melhor_c = min(escolha, key=lambda x: (x[1][0]["cumpre_em"], -(x[1][0].get("percentual") or 0)))
     regras, tc_calc = melhor_c[1], melhor_c[2]
     alvo_idade = int(_n(d.get("idade_pretendida")))
@@ -1052,14 +1104,16 @@ def planejamento(d, hoje):
     _meses_txt = _mtxt
     d0 = date.fromisoformat(base_c[1][0]["cumpre_em"])
     infl = {"titulo": "Influência das condições especiais", "itens": []}
+    opc = ("precisa de CTC", "precisa pagar e provar")  # cenários que dependem de decisão do cliente: não são "condição especial"
+    cond = [x for x in sims if not any(o in x[0] for o in opc)]
     for nome_c, rs, _t in sims:
         dc = date.fromisoformat(rs[0]["cumpre_em"])
         dif = (d0.year - dc.year) * 12 + d0.month - dc.month
-        infl["itens"].append({"rotulo": nome_c + (" — a que mais antecipa" if (nome_c, rs, _t) == melhor_c and len(sims) > 1 else ""),
+        infl["itens"].append({"rotulo": nome_c + (" — a que mais antecipa" if (nome_c, rs, _t) == melhor_c and len(cond) > 1 else ""),
                               "valor": f"{_dt(dc)} ({rs[0]['nome']}) · " + (f"{rs[0]['percentual']}% da média" if rs[0].get("percentual") else "1 salário mínimo") + (f" · {_meses_txt(dif)} antes da regra comum" if dif > 0 else " · sem antecipação" if nome_c != base_c[0] else "")})
-    if len(sims) > 1:
+    if len(cond) > 1:
         infl["itens"].append({"rotulo": "Premissa", "valor": "considera que você continua na condição especial até a data" if continua else "considera só o tempo já cumprido na condição especial (não continua nela)"})
-    if len(sims) == 1:
+    if len(cond) == 1:
         infl["itens"].append({"rotulo": "Nenhuma situação que antecipa", "valor": "trabalho com risco à saúde, deficiência, ser professor ou trabalhar no campo podem antecipar a aposentadoria e aumentar o valor; informe se for o seu caso."})
     N = min(tc, max(0, (hoje.year - 1994) * 12 + hoje.month - 7))  # salários desde 07/1994 entram na média
 
@@ -1114,6 +1168,27 @@ def planejamento(d, hoje):
         achados.append(_a("alerta", "Você marcou deficiência, mas a data do primeiro laudo está vazia ou no futuro: informe a data para o tempo entrar no cálculo."))
     if red and not red_m:
         achados.append(_a("alerta", "Você marcou categoria com tempo reduzido, mas não informou os anos nela: o tempo não entrou no cálculo."))
+    if orgao in ("rgps", "ambos"):
+        achados.append(_a("alerta", "Você trabalhou em prefeitura ou órgão público contribuindo para o INSS: peça ao RH a DTC (Declaração de Tempo de Contribuição) e a DTS (Declaração de Tempo de Serviço). "
+                                    "Muitas vezes esse tempo não aparece certo no extrato do INSS (IN PRES/INSS 128/2022, Anexo IV)."))
+        extra_rot.append(_p("RH da prefeitura ou órgão", "Peça a DTC e a DTS de cada período, assinadas pelo responsável, e anexe no Meu INSS junto do pedido (IN PRES/INSS 128/2022, Anexo IV)."))
+    if orgao in ("rpps", "ambos"):
+        trazer = str(d.get("rpps_trazer") or "")
+        if trazer in ("sim", "parte"):
+            extra_rot.append(_p("Instituto de previdência do servidor", f"Peça a CTC (Certidão de Tempo de Contribuição) {'só dos ' + _mtxt(rpps_m) + ' que vai trazer' if trazer == 'parte' else 'do tempo de servidor'} para averbar no INSS (Lei 8.213/1991, art. 94; Portaria MTP 1.467/2022)."))
+            extra_rot.append(_p("Meu INSS", "Com a CTC em mãos, peça 'Averbação de tempo de contribuição' ou anexe no pedido de aposentadoria (Decreto 3.048/1999, art. 130)."))
+        else:
+            achados.append(_a("ok", "Você tem tempo de servidor no regime próprio e escolheu não trazer agora: ele continua lá para a aposentadoria de servidor. Se quiser trazer depois, é preciso a CTC."))
+    if str(d.get("socio_sem_inss") or "") == "sim":
+        if socio_m:
+            achados.append(_a("alerta", f"Os {_mtxt(socio_m)} como sócio sem INSS só contam se você pagar as contribuições atrasadas e provar que trabalhou e recebia pela empresa (pró-labore ou retirada). "
+                                        "Para o sócio, administrador ou não, o INSS não presume o desconto na própria empresa (Lei 8.212/1991, art. 45-A; Lei 10.666/2003, art. 4º)."))
+            achados.append(_a("alerta", "Esse tempo conta para a aposentadoria, mas não conta como carência (meses mínimos), porque foi pago em atraso (Lei 8.213/1991, art. 27, II). "
+                                        "E gera dívida (passivo) para a empresa: os 20% de INSS dela sobre o pró-labore dos últimos 5 anos, com multa e juros, se ela não estiver no Simples."))
+            extra_rot.append(_p("Meu INSS", "Peça 'Cálculo de contribuições em atraso (indenização)' do período de sócio, anexando o contrato social, as alterações e as provas do pró-labore ou das retiradas (IN PRES/INSS 128/2022; Lei 8.212/1991, art. 45-A)."))
+            extra_rot.append(_p("Contabilidade", "Peça ao contador o cálculo do passivo da empresa sobre o pró-labore não declarado (20% patronal dos últimos 5 anos, com multa e juros) e a regularização na DCTFWeb (Lei 8.212/1991, art. 22, III; CTN, art. 173)."))
+        else:
+            achados.append(_a("ok", "Sócio que não trabalhava na empresa nem recebia pró-labore não tinha obrigação de pagar INSS: esse tempo não conta e não dá para pagar atrasado. Daqui em diante, pode contribuir como facultativo (Lei 8.212/1991, art. 12, V, f)."))
     fora = [v for v in d.get("linhas") or [] if str(v.get("no_cnis") or "") == "nao"]
     if fora:
         achados.insert(0, _a("alerta", f"{len(fora)} vínculo{'s' if len(fora) > 1 else ''} da carteira não aparece{'m' if len(fora) > 1 else ''} no CNIS (" + "; ".join(str(v.get("empresa") or "vínculo") for v in fora[:5])
@@ -1168,6 +1243,31 @@ def planejamento(d, hoje):
             pc = (rs[0].get("percentual") or coef * 100) / 100
             comp_esp["itens"].append({"rotulo": rot_c, "valor": f"aposenta em {_dt(date.fromisoformat(rs[0]['cumpre_em']))} ({rs[0]['nome']}) · {pc * 100:.0f}% da média · {docs}"
                                       + (" · ainda não conferido (falta o PPP)" if rot_c.startswith("Com") and sem_ppp and not com_algum else "")})
+    comp_socio = None
+    sim_socio = next((x for x in sims if "precisa pagar e provar" in x[0]), None)
+    if sim_socio:
+        d_sem, d_com = date.fromisoformat(base_c[1][0]["cumpre_em"]), date.fromisoformat(sim_socio[1][0]["cumpre_em"])
+        ganho_s = max(0, (d_sem.year - d_com.year) * 12 + d_sem.month - d_com.month)
+        indeniz = round(media * .20 * socio_m * 1.6, 2)  # art. 45-A: 20% da média dos maiores salários, com juros (até 50%) e multa de 10%
+        comp_socio = {"titulo": "Tempo de sócio sem INSS: vale pagar o atrasado?", "itens": [
+            {"rotulo": "Sem pagar", "valor": f"aposenta em {_dt(d_sem)} ({base_c[1][0]['nome']})"},
+            {"rotulo": f"Pagando {_mtxt(socio_m)} em atraso", "valor": f"aposenta em {_dt(d_com)} ({sim_socio[1][0]['nome']})" + (f" · antecipa {_mtxt(ganho_s)}" if ganho_s else " · não antecipa")},
+            {"rotulo": "Custo estimado para você", "valor": f"cerca de {_brl(indeniz)} (20% da sua média por mês, com multa e juros); o valor exato sai no cálculo do Meu INSS"},
+            {"rotulo": "Dívida da empresa (passivo)", "valor": "a empresa fica devendo os 20% dela sobre o pró-labore dos últimos 5 anos, com multa e juros (fora do Simples); acerte com o contador antes de pedir"},
+            {"rotulo": "Sugestão", "valor": "vale a pena pagar só os meses que antecipam a regra." if ganho_s else "não compensa pagar: a data da aposentadoria não muda."}]}
+    comp_rpps = None
+    sim_rpps = next((x for x in sims if "precisa de CTC" in x[0]), None)
+    if sim_rpps:
+        d_sem, d_com = date.fromisoformat(base_c[1][0]["cumpre_em"]), date.fromisoformat(sim_rpps[1][0]["cumpre_em"])
+        ganho_m = max(0, (d_sem.year - d_com.year) * 12 + d_sem.month - d_com.month)
+        comp_rpps = {"titulo": "Trazer o tempo do regime próprio vale a pena?", "itens": [
+            {"rotulo": "Sem trazer", "valor": f"aposenta em {_dt(d_sem)} ({base_c[1][0]['nome']})"},
+            {"rotulo": f"Trazendo {_mtxt(rpps_m)} com a CTC", "valor": f"aposenta em {_dt(d_com)} ({sim_rpps[1][0]['nome']})"},
+            {"rotulo": "Sugestão", "valor": (f"vale a pena: antecipa {_mtxt(ganho_m)}. Traga só o tempo que falta para a regra; o resto fica no regime próprio." if ganho_m else
+                                             "não antecipa a aposentadoria no INSS: talvez seja melhor deixar o tempo no regime próprio.")},
+            {"rotulo": "Cuidado", "valor": "o tempo trazido sai do regime próprio e muda a contagem para a aposentadoria de servidor; um mesmo período não conta nos dois lugares (Lei 8.213/1991, art. 96)."}]}
+        if ganho_m:
+            achados.append(_a("ok", f"Trazer {_mtxt(rpps_m)} do regime próprio com a CTC antecipa a aposentadoria no INSS em {_mtxt(ganho_m)}. Lembre: esse tempo deixa de contar como servidor."))
     resumo_exec = {"titulo": "Resumo executivo", "itens": [
         {"rotulo": "Hoje", "valor": f"{anos:.0f} anos de contribuição, média de {_brl(media)}, contribuindo como {FORMAS[forma].split(' (')[0].lower()}."},
         {"rotulo": "Regra usada", "valor": f"{melhor_c[0]}: {r0['nome']}" + (" (a condição que mais antecipa)" if melhor_c is not base_c else "")},
@@ -1219,7 +1319,7 @@ def planejamento(d, hoje):
                 {"colunas": ["Cenário", "Forma", "Base", "Custo mensal", "Custo até aposentar", "Benefício estimado", "Retorno do custo"], "linhas": linhas},
                 aviso="Estimativa com a regra de transição mais próxima, valores de hoje (sem correção nem reajuste) e coeficiente da EC 103/2019."
                 + (" O tempo de trabalho com risco não foi conferido sem o formulário PPP: a conta com ele só vale se a empresa confirmar." if sem_ppp else ""),
-                blocos=[resumo_exec, infl] + ([comp_esp] if comp_esp else []) + [pag, reg, adia, protecao, cron])
+                blocos=[resumo_exec, infl] + ([comp_esp] if comp_esp else []) + ([comp_rpps] if comp_rpps else []) + ([comp_socio] if comp_socio else []) + [pag, reg, adia, protecao, cron])
 
 
 _FUN["planejamento"] = planejamento
@@ -1254,6 +1354,15 @@ ESQUEMAS["planejamento"] = {"intro": "Seus dados de hoje, o objetivo e o valor q
                                        {"se": {"pcd": ["leve", "moderada", "grave", "nao_sei"]}, "id": "pcd_laudo", "rotulo": "Data do primeiro laudo da deficiência", "tipo": "data"},
                                        {"id": "categoria_reduzida", "rotulo": "Categoria com tempo reduzido?", "tipo": "opcao", "opcoes": [{"v": "nao", "r": "Não"}, {"v": "professor", "r": "Professor(a) da educação infantil, fundamental ou médio"}, {"v": "rural", "r": "Trabalhador(a) rural"}]},
                                        {"se": {"categoria_reduzida": ["professor", "rural"]}, "id": "reduzida_anos", "rotulo": "Anos nessa categoria (magistério ou rural)", "tipo": "numero"},
+                                       {"id": "socio_sem_inss", "rotulo": "Já foi sócio de empresa e trabalhou nela sem pagar INSS?", "tipo": "opcao", "opcoes": [{"v": "nao", "r": "Não"}, {"v": "sim", "r": "Sim"}]},
+                                       {"se": {"socio_sem_inss": ["sim"]}, "id": "socio_remunerado", "rotulo": "Nesse tempo recebia pró-labore ou retirada pelo trabalho?", "tipo": "opcao", "opcoes": [{"v": "sim", "r": "Sim, recebia"}, {"v": "nao", "r": "Não, só era sócio (sem trabalhar ou sem receber)"}]},
+                                       {"se": {"socio_remunerado": ["sim"]}, "id": "socio_anos", "rotulo": "Quantos anos trabalhou como sócio sem INSS", "tipo": "numero"},
+                                       {"id": "orgao_publico", "rotulo": "Já trabalhou em prefeitura, estado ou outro órgão público?", "tipo": "opcao", "opcoes": [
+                                           {"v": "nao", "r": "Não"}, {"v": "rgps", "r": "Sim, contratado, comissionado ou temporário (descontava INSS)"},
+                                           {"v": "rpps", "r": "Sim, servidor concursado com previdência própria"}, {"v": "ambos", "r": "Sim, dos dois jeitos"}]},
+                                       {"se": {"orgao_publico": ["rpps", "ambos"]}, "id": "rpps_trazer", "rotulo": "Quer trazer tempo de servidor para a aposentadoria no INSS?", "tipo": "opcao", "opcoes": [
+                                           {"v": "sim", "r": "Sim, todo o tempo"}, {"v": "parte", "r": "Só uma parte (o que falta para a regra)"}, {"v": "nao", "r": "Não, vou deixar no regime próprio"}]},
+                                       {"se": {"rpps_trazer": ["sim", "parte"]}, "id": "rpps_anos", "rotulo": "Quantos anos de servidor quer trazer", "tipo": "numero"},
                                        {"id": "ainda_na_condicao", "rotulo": "Ainda trabalha nessa situação (com risco à saúde, com a deficiência, como professor ou no campo)?", "tipo": "opcao", "opcoes": [{"v": "s", "r": "Sim, continuo"}, {"v": "n", "r": "Não, só o tempo que já tenho"}]}],
                             "tabela": [{"id": "empresa", "rotulo": "Empresa", "tipo": "texto"}, {"id": "inicio", "rotulo": "Início", "tipo": "data"}, {"id": "fim", "rotulo": "Fim (vazio se atual)", "tipo": "data"},
                                        {"id": "funcao", "rotulo": "Função na carteira", "tipo": "texto"},
@@ -1264,7 +1373,7 @@ ESQUEMAS["planejamento"] = {"intro": "Seus dados de hoje, o objetivo e o valor q
                             "instrucao": ("Em 'linhas', liste cada vínculo do CNIS e da carteira (empresa, início, fim, função). Marque especial = sim quando a função ou a atividade costuma ter agente nocivo "
                                           "(ex.: soldador, eletricista, frentista, vigilante armado, enfermeiro, técnico de radiologia, motorista de caminhão ou ônibus até 1995, metalúrgico, mineiro, "
                                           "trabalho com ruído, químicos ou agentes biológicos) ou quando o CNIS traz indicador de atividade especial; senão, especial = nao. Marque no_cnis = nao quando o vínculo está na carteira mas não aparece no CNIS. Deixe ppp vazio."),
-                            "docs": ["cnis", "ctps", "ppp"]}
+                            "docs": ["cnis", "ctps", "ppp", "dtc", "ctc"]}
 for _f in ESQUEMAS["planejamento"]["campos"] + ESQUEMAS["planejamento"]["tabela"]:
     ROTULOS.setdefault(_f["id"], re.sub(r"\s*\(.*\)$", "", _f["rotulo"]))
 

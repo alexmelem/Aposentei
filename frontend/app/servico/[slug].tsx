@@ -59,6 +59,7 @@ export default function Servico() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [pedeCpf, setPedeCpf] = useState<string | null>(null);  // forma escolhida, esperando o CPF
+  const [atualizar, setAtualizar] = useState<string | null>(null);  // documento já enviado que o cliente quer trocar
   const desde = useAssinaturaDesde();
   const { user } = useAuth();
   // visitante vê o serviço e o preço; o cadastro é pedido ao contratar
@@ -157,8 +158,10 @@ export default function Servico() {
                   <MaterialCommunityIcons name={d.enviado ? "check-circle" : "file-upload-outline"} size={26} color={d.enviado ? colors.success : colors.brandPrimary} />
                   <View style={{ flex: 1, gap: 4 }}>
                     <Text style={s.formaT}>{d.label}{d.essencial ? " (essencial)" : d.obrigatorio ? "" : " (se tiver)"}</Text>
-                    <Text style={s.small}>{d.enviado ? "Recebido" : d.formato}</Text>
-                    {!d.enviado ? <EnviarDoc kind={d.kind} onSent={load} testID={`exig-enviar-${d.kind}`} /> : null}
+                    <Text style={s.small}>{d.enviado ? "Recebido (já está em Meus documentos e vale para todos os serviços)" : d.formato}</Text>
+                    {!d.enviado ? <EnviarDoc kind={d.kind} onSent={load} testID={`exig-enviar-${d.kind}`} />
+                      : atualizar === d.kind ? <EnviarDoc kind={d.kind} onSent={() => { setAtualizar(null); load(); }} testID={`exig-atualizar-${d.kind}`} />
+                      : <Pressable testID={`exig-novo-${d.kind}`} onPress={() => setAtualizar(d.kind)} style={{ minHeight: 44, justifyContent: "center" }} accessibilityRole="button"><Text style={[s.small, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline" }]}>Enviar arquivo novo (atualizar)</Text></Pressable>}
                   </View>
                 </View>
               ))}
@@ -181,7 +184,7 @@ export default function Servico() {
             {COM_MOTOR.includes(slug) ? <MotorServico slug={slug} base="/motores" testID="servico-motor" /> : null}
             <OfertaEspecial origem={slug} testID="servico-oferta-especial" />
             <GuiaUso slug={slug} testID="servico-guia" />
-            <GuiaDocs testID="servico-docs" enviados={pg.enviados} so={ex.length ? ex.map((d) => d.kind) : undefined} />
+            <GuiaDocs testID="servico-docs" enviados={pg.enviados} so={ex.length ? ex.map((d) => d.kind).filter((k) => !COM_MOTOR.includes(slug) || !["dtc", "ctc"].includes(k)) : undefined} />
             {pg.segundo?.aplica && pg.segundo.tem_primeiro ? <SegundoGrau sg={pg.segundo} slug={slug} onMudou={load} centavos={item?.preco_centavos} /> : null}
             {CONECTADOS[slug] ? <OfertasPagas slugs={CONECTADOS[slug]} titulo="Deixe seu resultado mais completo" testID="servico-conectados" /> : null}
             {ped?.status === "pago" && preco && !ped?.isento ? <Pressable testID="servico-estorno" onPress={() => router.push("/estornos" as any)} style={s.link}><Text style={s.linkT}>{pg.estorno ? "Acompanhar estorno" : "Desistir ou pedir estorno"}</Text></Pressable> : null}

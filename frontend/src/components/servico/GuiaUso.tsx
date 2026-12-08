@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 
-type Guia = { titulo: string; passos: string[] };
+type Guia = { titulo: string; passos: string[]; kind?: string };
 const G: [RegExp, Guia][] = [
   [/judicial|acao-justica|peticao/, { titulo: "Como usar a petição", passos: [
     "Revise o texto com o advogado responsável, que assina e protocola.",
@@ -43,30 +43,40 @@ const PADRAO: Guia = { titulo: "Como usar o resultado", passos: [
   "Se tiver dúvida, fale com o suporte pelo app."] };
 
 const DOCS: Guia[] = [
-  { titulo: "Como obter o CNIS", passos: [
+  { kind: "cnis", titulo: "Como obter o CNIS", passos: [
     "Abra o Meu INSS (site meu.inss.gov.br ou aplicativo) e entre com a sua conta gov.br.",
     "Na tela inicial, toque em Extrato de contribuição (CNIS).",
     "Escolha Baixar PDF e salve o arquivo no celular ou no computador.",
     "Envie o PDF aqui mesmo, no espaço do CNIS desta tela."] },
-  { titulo: "Como obter o PPP", passos: [
+  { kind: "ppp", titulo: "Como obter o PPP", passos: [
     "O que é: o PPP é um formulário que a empresa preenche contando os riscos do seu trabalho (barulho, produtos químicos, eletricidade, hospital). Com ele, esse tempo pode contar a mais para a aposentadoria.",
     "Pelo celular (empregos de 2023 em diante): no app Meu INSS, procure 'PPP' e baixe o PDF que a empresa enviou.",
     "Empregos mais antigos: peça o PPP por escrito ao RH da empresa. Ela é obrigada a entregar, assinado e com o carimbo e o CNPJ.",
     "Se a empresa fechou, peça ajuda ao sindicato da sua profissão.",
     "Envie aqui mesmo, no espaço do PPP desta tela, o arquivo ou a foto legível de todas as páginas."] },
+  { kind: "dtc", titulo: "Trabalhou em prefeitura ou órgão público? DTC e DTS", passos: [
+    "Se você era contratado, comissionado ou temporário e descontava INSS, peça ao RH do órgão a DTC (Declaração de Tempo de Contribuição) e a DTS (Declaração de Tempo de Serviço).",
+    "A DTC confirma o tempo de contribuição ao INSS; a DTS mostra o cargo, as datas e as faltas ou licenças. Muitas vezes esse tempo não aparece certo no extrato do INSS.",
+    "Leve RG, CPF e o número do PIS/PASEP. Peça a DTC no modelo do INSS (Anexo IV da IN PRES/INSS 128/2022), assinada pelo responsável.",
+    "Envie aqui e, depois, anexe no Meu INSS junto do pedido."] },
+  { kind: "ctc", titulo: "Foi servidor concursado? CTC", passos: [
+    "Se foi servidor efetivo com previdência própria (regime próprio), esse tempo só vai para o INSS com a CTC (Certidão de Tempo de Contribuição).",
+    "Peça no instituto de previdência ou no RH do órgão. Dá para trazer só uma parte do tempo, só o que falta para completar a regra.",
+    "Atenção: o tempo trazido sai do regime próprio e muda a contagem para se aposentar como servidor; o mesmo período não conta nos dois lugares.",
+    "Envie a CTC aqui e, depois, no Meu INSS, em 'Averbação de tempo de contribuição' ou no pedido de aposentadoria."] },
 ];
 
 /** Passo a passo de como obter o CNIS e o PPP, lembrado em todos os serviços e na tela de documentos. */
 export function GuiaDocs({ testID = "guia-docs", enviados = [], so }: { testID?: string; enviados?: string[]; so?: string[] }) {
   const [aberto, setAberto] = useState<number | null>(null);
-  const falta = DOCS.map((g, k) => ({ g, k, kind: k === 0 ? "cnis" : "ppp" })).filter(({ kind }) => !enviados.includes(kind) && (!so || so.includes(kind)));  // só o que o serviço pede e ainda não foi enviado
+  const falta = DOCS.map((g, k) => ({ g, k, kind: g.kind as string })).filter(({ kind }) => !enviados.includes(kind) && (so ? so.includes(kind) : kind === "cnis" || kind === "ppp"));  // só o que o serviço pede e ainda não foi enviado
   if (!falta.length) return null;
   return (
     <View style={s.card} testID={testID}>
       <Text style={s.h}>Documentos: como obter</Text>
       {falta.map(({ g, k }) => (
         <View key={g.titulo} style={{ gap: spacing.xs }}>
-          <Pressable onPress={() => setAberto(aberto === k ? null : k)} style={s.head} accessibilityRole="button" testID={`${testID}-${k === 0 ? "cnis" : "ppp"}`}>
+          <Pressable onPress={() => setAberto(aberto === k ? null : k)} style={s.head} accessibilityRole="button" testID={`${testID}-${g.kind}`}>
             <MaterialCommunityIcons name="file-document-outline" size={22} color={colors.brandPrimary} />
             <Text style={[s.p, { fontWeight: "700" }]}>{g.titulo}</Text>
             <MaterialCommunityIcons name={aberto === k ? "chevron-up" : "chevron-down"} size={22} color={colors.muted} />

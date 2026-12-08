@@ -1240,6 +1240,8 @@ async def upload_document(
         "detected_type": None,
     }
     await db.documents.insert_one(doc)
+    if kind not in ("cnis", "ppp"):  # CNIS e PPP só contam depois de lidos: o aviso sai pela varredura (_semdocs_lembrar)
+        asyncio.create_task(_semdocs_recebido(user["user_id"], kind))
     asyncio.create_task(_drive_save_document(user, dict(doc), data))
     asyncio.create_task(_legal_docs_received(user["user_id"], doc["filename"]))
     asyncio.create_task(_peca_revisao_auto(user["user_id"], kind))
@@ -6361,6 +6363,8 @@ async def _reminder_loop():
                 await _prazos_avisar()
             with suppress(Exception):
                 await _exigencias_avisar()
+            with suppress(Exception):
+                await _semdocs_lembrar()
             with suppress(Exception):
                 await _acompanhamento_once()
             await _laudo_reminders_once()
@@ -16098,6 +16102,26 @@ async def servico_pagina(slug: str, user=Depends(get_user)):
             "estorno": est, "segundo": await _segundo_grau(user["user_id"], slug), "enviados": sorted(enviados)}
 
 
+async def _semdocs_recebido(user_id: str, kind: str):
+    """Chegou um documento que o cliente tinha deixado para depois: avisa para refazer o resultado do serviço."""
+    async for a in db.docs_aceites.find({"user_id": user_id, "faltando": kind}, {"_id": 0, "slug": 1}):
+        await db.docs_aceites.update_one({"user_id": user_id, "slug": a["slug"]}, {"$pull": {"faltando": kind}})
+        nome_s = (_cat_item("consumidor", a["slug"]) or {}).get("nome") or "o serviço"
+        await _notify(user_id, "Documento recebido: refaça o resultado", f"Recebemos {_exg.D.get(kind, (kind,))[0].split(' (')[0]}. Abra {nome_s} e gere o resultado de novo para usar o documento.", "doc_recebido")
+
+
+async def _semdocs_lembrar():
+    """3 dias depois de seguir sem documento, lembra uma vez de enviar e refazer o resultado."""
+    async for a in db.docs_aceites.find({"faltando": {"$in": ["cnis", "ppp"]}}, {"_id": 0, "user_id": 1, "faltando": 1}):
+        for k in set(a["faltando"]) & {"cnis", "ppp"} & await _kinds_enviados(a["user_id"]):  # CNIS/PPP já lido e legível
+            await _semdocs_recebido(a["user_id"], k)
+    async for a in db.docs_aceites.find({"faltando.0": {"$exists": True}, "lembrete_at": None, "at": {"$lte": now_utc() - timedelta(days=3)}}, {"_id": 0}):
+        nomes = ", ".join(_exg.D[k][0].split(" (")[0] for k in a["faltando"] if k in _exg.D)
+        nome_s = (_cat_item("consumidor", a["slug"]) or {}).get("nome") or "o serviço"
+        await _notify(a["user_id"], "Lembrete: falta documento", f"{nome_s} foi feito sem: {nomes}. Envie na página do serviço e refaça o resultado; sem eles o resultado pode estar diferente do real.", "doc_pendente")
+        await db.docs_aceites.update_one({"user_id": a["user_id"], "slug": a["slug"]}, {"$set": {"lembrete_at": now_utc()}})
+
+
 class SemDocsIn(BaseModel):
     aceito: bool
 
@@ -16111,8 +16135,13 @@ async def servico_seguir_sem_docs(slug: str, body: SemDocsIn, user=Depends(get_u
     if any(x["essencial"] and not x["enviado"] for x in ex):
         raise HTTPException(status_code=400, detail="documento_essencial")
     falt = [x["kind"] for x in ex if x["obrigatorio"] and not x["enviado"]]
-    await db.docs_aceites.update_one({"user_id": user["user_id"], "slug": slug},
-                                     {"$set": {"faltando": falt, "at": now_utc(), "texto": _exg.AVISO_SEM_DOC}}, upsert=True)
+    antes = await db.docs_aceites.find_one_and_update({"user_id": user["user_id"], "slug": slug},
+                                                      {"$set": {"faltando": falt, "at": now_utc(), "texto": _exg.AVISO_SEM_DOC, "lembrete_at": None}}, upsert=True)
+    if antes:  # já tinha aceitado: não repete o aviso
+        return {"ok": True, "faltando": falt}
+    nomes = ", ".join(_exg.D[k][0].split(" (")[0] for k in falt)
+    nome_s = (_cat_item("consumidor", slug) or {}).get("nome") or "o serviço"
+    await _notify(user["user_id"], "Você seguiu sem alguns documentos", f"Em {nome_s} faltou: {nomes}. Quando tiver, envie na página do serviço e refaça o resultado para ele ficar mais preciso.", "doc_pendente")
     return {"ok": True, "faltando": falt}
 
 

@@ -104,7 +104,7 @@ def test_teto_cada_passo_cita_norma():
 # ---- Planejamento do empresário
 def test_planejamento_esquema():
     e = esq("planejamento-empresario")
-    assert "ppp" in e["como_obter"] and any("PPP digital" in t for t in e["como_obter"]["ppp"])
+    assert "ppp" in e["como_obter"] and any("Meu INSS" in t for t in e["como_obter"]["ppp"])  # iter198: texto simplificado (sem "PPP digital")
     assert any("CNIS" in t for t in e["como_obter"]["ctps"])
     assert any(c["id"] == "no_cnis" for c in e["tabela"])
 

@@ -19,6 +19,7 @@ const DICA: Record<string, string> = { data: "dd/mm/aaaa", competencia: "MM/AAAA
 /** Motor do serviço: formulário (à mão ou lido do documento), resultado com achados, tabela, passo a passo e PDF. */
 export function MotorServico({ slug, base, caseId, testID = "motor", onResultado }: Props) {
   const [esq, setEsq] = useState<any>(null);
+  const [como, setComo] = useState<string | null>(null);  // guia "como conseguir" aberto (um por vez)
   const [dados, setDados] = useState<Record<string, string>>({});
   const [linhas, setLinhas] = useState<Record<string, string>[]>([{}]);
   const [res, setRes] = useState<any>(null);
@@ -53,7 +54,11 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
   };
 
   // pergunta que não se aplica (pela resposta de outra) some do formulário e não vai no cálculo
-  const visivel = (c: any) => !c.se || Object.entries(c.se as Record<string, string[]>).some(([k, vs]) => vs.includes(String(dados[k] ?? "")));
+  // em cadeia: se a pergunta que controla esta também sumiu, esta some junto
+  const visivel = (c: any, n = 0): boolean => !c.se || (n < 5 && Object.entries(c.se as Record<string, string[]>).some(([k, vs]) => {
+    const pai = (esq?.campos || []).find((x: any) => x.id === k);
+    return vs.includes(String(dados[k] ?? "")) && (!pai || visivel(pai, n + 1));
+  }));
   const calcular = async () => {
     setBusy("calc"); setErr(null); setRes(null);
     try {
@@ -107,8 +112,11 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
           {esq.documentos.map((d: any) => <Text key={d.kind} style={s.small}>• <Text style={{ fontWeight: "700", color: colors.onSurface }}>{d.nome}:</Text> {d.deve_conter.join(", ")}</Text>)}
           {Object.entries(esq.como_obter || {}).map(([k, passos]: [string, any]) => (
             <View key={k} style={s.comoBox} testID={`${testID}-como-${k}`}>
-              <Text style={s.t}>Como conseguir: {(esq.documentos.find((d: any) => d.kind === k)?.nome || k).split(" (")[0]}</Text>
-              {passos.map((p: string, i: number) => <Text key={i} style={s.small}>{i + 1}. {p}</Text>)}
+              <Pressable onPress={() => setComo((c) => (c === k ? null : k))} style={s.comoHead} accessibilityRole="button" accessibilityState={{ expanded: como === k }} testID={`${testID}-como-${k}-toggle`}>
+                <Text style={[s.t, { flex: 1 }]}>Como conseguir: {(esq.documentos.find((d: any) => d.kind === k)?.nome || k).split(" (")[0]}</Text>
+                <MaterialCommunityIcons name={como === k ? "chevron-up" : "chevron-down"} size={24} color={colors.brandPrimary} />
+              </Pressable>
+              {como === k ? passos.map((p: string, i: number) => <Text key={i} style={s.small}>{i + 1}. {p}</Text>) : null}
             </View>
           ))}
         </View>
@@ -134,7 +142,7 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
           <Text style={s.small}>Campos preenchidos pela leitura. Confira cada um antes de calcular.</Text>
         </View>
       ) : null}
-      {(esq.campos || []).filter(visivel).map((c: Campo) => campo(c, dados[c.id], (x) => setDados((d) => ({ ...d, [c.id]: x })), `${testID}-${c.id}`))}
+      {(esq.campos || []).filter((c: any) => visivel(c)).map((c: Campo) => campo(c, dados[c.id], (x) => setDados((d) => ({ ...d, [c.id]: x })), `${testID}-${c.id}`))}
       {esq.tabela ? (<>
         <Text style={s.t} testID={`${testID}-tabela-titulo`}>{esq.tabela_titulo || "Linhas da tabela"}</Text>
         {esq.tabela_ajuda ? <Text style={s.small}>{esq.tabela_ajuda}</Text> : null}
@@ -206,6 +214,7 @@ function Resultado({ r, pdf, base, slug, testID }: { r: any; pdf: (tipo?: "pdf" 
 
 const s = StyleSheet.create({
   root: { gap: spacing.md },
+  comoHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44 },
   comoBox: { gap: 4, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   h2: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   t: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },

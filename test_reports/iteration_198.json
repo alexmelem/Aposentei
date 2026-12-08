@@ -1,0 +1,48 @@
+{
+  "summary": "Tested the planejamento-empresario updates: the public body (RGPS/RPPS) questions with DTC/DTS and CTC, the partner who worked without INSS, the plain-language glossary at the end of the motor reports, the reminder for a client who went ahead without a document, the 'already sent' documents with the update link, and the collapsible 'Como conseguir' guides. Backend: new pytest test_iter199 passed 10/10. Regression for iters 197-198 passed 25/26 after one stale assertion was updated; the one failure is a known false positive of the LLM regex. Frontend (390x844): every requested flow works. The 'Recebido (já está em Meus documentos...)' text and the exig-novo-ctps link showed up, and tapping the link opened the Foto/PDF upload (exig-atualizar-ctps). The servico-motor-como-{cnis,ctps,ppp,dtc,ctc}-toggle cards start closed and open/close one at a time. The DTC/CTC guides in GuiaDocs (servico-docs-dtc/ctc) can be opened and closed. The rpps_trazer, rpps_anos, socio_remunerado and socio_anos fields appear only when their condition is met. The UI result showed the blocks 'Trazer o tempo do regime próprio vale a pena?' and 'Tempo de sócio sem INSS: vale pagar o atrasado?' and ended with the 'Palavras deste relatório, em linguagem simples' block (DTC, CTC, RPPS, Carência...). In the UI, SemDocsAceite created the notification 'Você seguiu sem alguns documentos' on /notifications. /support -> /contact and /api/conheca 301 -> /api/web/ still work. 4 minor issues found (see below).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/motores/planejamento-empresario (block 'Influência das condições especiais')", "issue": "When the only extra scenarios are the partner one (socio) or the RPPS one, the block labels 'Regra comum (sem condição especial)' as '— a que mais antecipa', even though the partner scenario retires 1 year 2 months earlier. It also adds 'Premissa: considera que você continua na condição especial até a data' when there is no special condition at all. Cause: melhor_c excludes the CTC/sócio scenarios, but len(sims)>1 still triggers the premise and the label (motores.py:1110-1113)."},
+      {"endpoint": "_semdocs_recebido (server.py:16104) / POST /api/upload", "issue": "On upload, the kind is removed from docs_aceites.faltando right away (and the 'refaça' notification is sent), even for cnis/ppp. Those kinds only count as sent after they are read (_kinds_enviados), and an unreadable file never counts. As a result, the page can still show the CNIS as missing while the reminder is already gone."},
+      {"endpoint": "motores._res GLOSSARIO", "issue": "The glossary search only looks at titulo/aviso/achados/roteiro/blocos. Terms that appear only in 'resumo' or 'tabela' (column headers/rows) get no explanation. Example: in enquadramento the 'Simples Nacional' / Anexo terms come only from the resumo."},
+      {"endpoint": "POST /api/servicos/{slug}/seguir-sem-docs", "issue": "Each call creates a new 'Você seguiu sem alguns documentos' notification, with no deduplication. Calling it again creates duplicates (seen after the regression run plus the UI run)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MotorServico conditional fields", "issue": "Visibility is not chained. If you set socio_sem_inss=sim and socio_remunerado=sim, then switch socio_sem_inss back to 'nao', socio_remunerado hides but socio_anos stays visible as an orphan field. The same happens with orgao_publico -> rpps_trazer -> rpps_anos. visivel() (MotorServico.tsx:57) only checks the direct parent and not whether that parent is visible. The calculation is not affected, because the backend checks the root answer.", "testID": "servico-motor-socio_anos", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/servico/planejamento-empresario", "issues": [
+        "Labels show two parentheses in a row: 'DTC e DTS (se trabalhou em prefeitura ou órgão público) (se tiver)' and 'CTC do regime próprio (se foi servidor concursado) (se tiver)'. Either drop '(se tiver)' when the label already has a condition, or shorten exigencias.D.",
+        "The DTC/CTC/CNIS guides appear twice on the same page: GuiaDocs (servico-docs-*) and MotorServico 'Como conseguir' (servico-motor-como-*), with almost the same text in two places."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter199_glossario_rpps_socio_semdocs.py", "/app/test_reports/pytest/pytest_iter199.xml", "/app/backend/tests/ui_setup_iter198.py"],
+  "action_items": [
+    "planejamento: in 'Influência das condições especiais', do not tag the common rule as 'a que mais antecipa' when a CTC or sócio scenario antecipates more (or explain that they are optional), and add 'Premissa' only when there is a real special condition (esp/pcd/professor/rural).",
+    "_semdocs_recebido: for cnis/ppp, remove the kind from faltando and notify only after the document has been read (analysis present and not 'ilegivel').",
+    "MotorServico visivel(): make visibility chained (also require the parent field to be visible), and clear the values of hidden dependent fields.",
+    "Optional: also search resumo/tabela for glossary terms; deduplicate the seguir-sem-docs notification; remove the double parentheses in the DTC/CTC labels; avoid showing the same DTC/CTC guide twice on the service page."
+  ],
+  "critical_code_review_comments": [
+    "server.py has ~21k lines and motores.py 1400 lines, far above the 700-line guideline (known; split modules).",
+    "_semdocs_recebido is fire-and-forget (asyncio.create_task) with no error logging; if it fails, the reminder is lost silently.",
+    "The partner cost estimate uses media*20%*months*1.6 (a fixed 60% multa+juros), which is labelled as an estimate. Fine, but the multiplier is hardcoded."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter199_glossario_rpps_socio_semdocs.py (new)",
+    "/app/backend/tests/test_iter197_api_reforma_teto_conheca.py (stale assertion 'PPP digital' -> 'Meu INSS' after the simple-language rewrite)",
+    "/app/backend/tests/test_iter198_semdocs_suporte_planejamento.py (teardown now deletes the seguir-sem-docs notification it creates)"
+  ],
+  "success_rate": {"backend": "100% (10/10 new); regression 25/26, the one failure is an LLM regex false positive", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Temporary isento pedidos (TEST198ui/TEST199), docs_aceites, one TEST_199_cnis.pdf document, motor_resultados and notifications. All were deleted by id/filter at the end; the client again has 0 aceites and 0 pedidos.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use the admin (equipe@inssfacil.com) for /api/motores/* calls (no payment needed). For client flows, run python3 /app/backend/tests/ui_setup_iter198.py up/down and log in at /pin with CPF 99856982901 + PIN 0482. The upload route is POST /api/upload (multipart file + kind), not /api/documents/upload. test_iter198 support-chat regex gives a false positive on 'não temos ... médicos cadastrados'. For enquadramento, Fator R only appears with atividade=servico_fator_r.",
+  "rca_of_issue": ""
+}
