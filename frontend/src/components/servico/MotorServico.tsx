@@ -159,6 +159,7 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
       <Pressable testID={`${testID}-calcular`} onPress={calcular} disabled={!!busy} style={[s.btn, busy && { opacity: 0.6 }]} accessibilityRole="button">
         {busy === "calc" ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{base === "/office/motores" ? (esq.usa_ia === false ? "Gerar resultado (sem custo de IA na assinatura)" : "Gerar resultado (consome o crédito)") : "Calcular"}</Text>}
       </Pressable>
+      {busy === "ler" ? <Text style={s.small} testID={`${testID}-aguarde`}>Aguarde: estamos lendo os seus documentos para preencher. O botão Calcular libera em instantes.</Text> : null}
       {err ? <Text style={[s.small, { color: colors.error }]} testID={`${testID}-erro`}>{err}</Text> : null}
       {res ? <Resultado r={res} pdf={pdf} base={base} slug={slug} testID={`${testID}-res`} /> : null}
     </View>

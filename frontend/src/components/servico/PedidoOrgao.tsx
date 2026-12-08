@@ -25,7 +25,7 @@ export function PedidoOrgao({ tipos, testID = "pedido-orgao" }: { tipos: ("dtc" 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const gerar = async () => {
-    setBusy(true); setMsg("");
+    setBusy(true); setMsg(""); setRes(null);
     try { setRes(await api<any>("/pedidos-orgao", { method: "POST", body: JSON.stringify({ tipo, ...d }) })); }
     catch (e: any) { setMsg(String(e?.message || "") === "muitos_pedidos" ? "Muitos pedidos seguidos. Espere um pouco e tente de novo." : "Não foi possível gerar agora. Confira os campos e tente de novo."); }
     finally { setBusy(false); }
@@ -53,7 +53,7 @@ export function PedidoOrgao({ tipos, testID = "pedido-orgao" }: { tipos: ("dtc" 
         {CAMPOS.filter((c) => !c.so || c.so === tipo).map((c) => (
           <View key={c.id} style={{ gap: 4 }}>
             <Text style={s.lbl}>{c.rotulo}</Text>
-            <TextInput testID={`${testID}-${c.id}`} value={d[c.id] || ""} onChangeText={(x) => setD((o) => ({ ...o, [c.id]: c.id === "parte_anos" ? x.replace(/[^\d,]/g, "").slice(0, 4) : x }))} keyboardType={c.id === "parte_anos" ? "numeric" : "default"} accessibilityLabel={c.rotulo} style={s.input} placeholderTextColor={colors.muted} />
+            <TextInput testID={`${testID}-${c.id}`} value={d[c.id] || ""} onChangeText={(x) => setD((o) => ({ ...o, [c.id]: c.id === "parte_anos" ? x.replace(/\D/g, "").slice(0, 2) : x }))} keyboardType={c.id === "parte_anos" ? "number-pad" : "default"} accessibilityLabel={c.rotulo} style={s.input} placeholderTextColor={colors.muted} />
           </View>
         ))}
         <Pressable testID={`${testID}-gerar`} onPress={gerar} disabled={busy} style={[s.btn, busy && { opacity: 0.6 }]} accessibilityRole="button">

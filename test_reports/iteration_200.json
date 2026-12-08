@@ -1,0 +1,42 @@
+{
+  "summary": "Iter201 (report file iteration_200). Tested on the PREVIEW at 390x844, logged in with CPF + senha. Backend: 8/8 pytest passed. The pedidos-orgao text has the CPF as 998.569.829-01 and says 'até hoje' when fim = atual/hoje; parte_anos 'abc'/'123'/'3a' -> 422; the docx is a valid file. _pedidos_orgao_cobrar was called directly with pymongo-seeded data: a pedido 31 days old sends ONE 'Cobre o RH...' notification naming the órgão and sets cobrado_at; a second run sends nothing; a pedido 5 days old is left alone; when the document (kind ctc) arrived after the pedido there is no notification but cobrado_at is still set. guia_atraso socio_20 with 03/2019 + 03/2025: the indenização line is 20% of the média (R$ 800 + 10% multa + 0.5%/month juros capped at 50%); 03/2025 has multa and Selic juros; the sócio/passivo and indenização achados are there; 1 GPS guia. Frontend: planejamento Sim + 'Não, só era sócio' hides socio_anos and shows the facultativo block (11% R$ 178,31, 20% R$ 324,20, meta R$ 520,83, teto R$ 1.695,11). Sim + 'Sim, recebia' + 4 anos shows 'Tempo de sócio sem INSS: vale pagar o atrasado?' (sem pagar vs pagando, custo, passivo da empresa, sugestão) and the 'Aqui no app' step pointing to 'Guia de contribuição em atraso'; the facultativo block goes away. 'Deixe seu resultado mais completo' shows 'Calcular o atrasado · R$ 21' and the tap opens /servico/guia-contribuicao-atraso. The Pedido ao órgão card opens; DTC shows the formatted CPF, 'até hoje' and Anexo IV; Baixar em Word -> GET docx 200; Copiar texto -> clipboard has the text and 'Texto copiado.' shows; switching to CTC clears the text and the message; 'somente 3 anos' and art. 94 are in the CTC text. Guia page: 'Sua média de salários...' shows only for socio_20/ci_20; the month-by-month table matches the API; the GPS button -> GET /gps 200. All core flows pass. Only minor issues found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/pedidos-orgao", "issue": "parte_anos '0' is accepted and gives 'somente 0 anos'. The pattern also allows decimals ('1,5'). This is cosmetic."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PedidoOrgao parte_anos", "issue": "The field is not digits-only. The filter keeps commas (/[^\\d,]/), so typing '3a,b5x9' gives '3,59' and '1,,2' stays as is. The backend then rejects it (422) and the UI shows only the generic 'Não foi possível gerar agora. Confira os campos...'. The previous CTC text also stays visible under the error, so the user can copy or download an old pedido. Reference: /app/frontend/src/components/servico/PedidoOrgao.tsx:56,30", "testID": "servico-pedido-orgao-parte_anos", "priority": "LOW"},
+      {"component": "MotorServico Calcular while auto-read runs", "issue": "On first visit the form auto-calls /motores/{slug}/auto, which takes about 10s with documents. During that time the Calcular button is disabled (busy='ler') without saying why. A user who fills the form fast and taps Calcular gets nothing. In my first run this happened and no POST was sent. Reference: /app/frontend/src/components/servico/MotorServico.tsx:34,157", "testID": "servico-motor-calcular", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "servico motor result (table 'Detalhe' and small texts)", "issues": ["colors.muted #7C8583 on surfaceSecondary #FDF8F1 has 3.59:1 contrast, below WCAG AA (4.5:1) for 14px text. The table values (Salário/Principal/Multa/Juros) use it, and this app targets older users."]},
+      {"screen": "servico conectados (planejamento)", "issue_note": "", "issues": ["The 'Calcular o atrasado · R$ 21' offer still shows a price when the user already has guia-contribuicao-atraso unlocked."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter201_pedido_orgao_cobrar_guia_socio.py", "/app/backend/tests/ui_setup_iter201.py", "/app/test_reports/pytest/iter201.xml"],
+  "action_items": [
+    "PedidoOrgao: make parte_anos digits-only (x.replace(/\\D/g,'').slice(0,2)) and use keyboardType='number-pad', or allow only one comma and one decimal digit to match the backend pattern.",
+    "PedidoOrgao.gerar: on error, call setRes(null) so the old text and the Word/Copiar buttons are not shown with the error. Map 422 to 'Confira o campo de anos (só números)'.",
+    "MotorServico: while auto-read is running, show a hint next to Calcular ('Aguarde a leitura dos documentos...'), or let Calcular run anyway.",
+    "(Optional) Darken colors.muted to at least #5F6866 so text reaches 4.5:1 on #FDF8F1.",
+    "(Optional) Hide the price in OfertasPagas for services already unlocked."
+  ],
+  "critical_code_review_comments": [
+    "_pedidos_orgao_cobrar sets cobrado_at even when the document already arrived, so it never runs again for that pedido. This is fine. It runs inside the reminder loop wrapped in suppress(Exception).",
+    "The docx, gps and pdf downloads pass the session token as ?token= in the URL. The token then shows up in the uvicorn access logs (seen in backend.out.log) and in the browser history. Consider short-lived download tokens.",
+    "uvicorn --reload watches /app/backend/tests. Creating a test file restarted the backend (14:18:51), so it can interrupt requests in flight while tests are being written.",
+    "server.py is more than 21,000 lines; it should be split."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter201_pedido_orgao_cobrar_guia_socio.py (new)", "/app/backend/tests/ui_setup_iter201.py (new: unlocks both slugs; down also deletes motor_autos)"],
+  "success_rate": {"backend": "100% (8/8)", "frontend": "100% of the requested flows (2 minor UX bugs)"},
+  "seed_data_creation": "TEST servico_pedidos for planejamento-empresario and guia-contribuicao-atraso (isento). Also TEST pedidos_orgao, motor_resultados, lembretes_planejamento, motor_autos and notifications. All were deleted by id or t0 at the end (verified: pedidos_orgao=0, servico_pedidos TEST201=0, motor_autos=0).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: /pin -> pin-cpf 99856982901 -> pin-modo-senha -> pin-senha teste123 -> pin-acao. Unlock with python3 /app/backend/tests/ui_setup_iter201.py up and clean up with 'down'. WAIT for [data-testid=servico-motor-lendo] to be hidden before filling the motor form, because the auto-read disables Calcular. The auto-read of the test user's CNIS always fails (bad PDF), and the failure is cached in motor_autos. Table inputs are servico-motor-l{i}-{campo}; add a line with servico-motor-add. Result testIDs: servico-motor-res, -res-tabela, -res-guias, -res-gps. To call _pedidos_orgao_cobrar from pytest, use a single event loop (the Motor client is bound to the first loop).",
+  "rca_of_issue": ""
+}
