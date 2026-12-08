@@ -1,0 +1,50 @@
+{
+  "summary": "Iter193. Backend: 17/17 in the new test_iter193_enquadramento_sem_ia.py pass, and the regression test_iter192 passes 15/15. Covered: catalog (conferencia-enquadramento for contabil in the group 'Imposto e contribuição' and for empresa; validar==[]; usa_ia False for the motors and simulations), the enquadramento motor via POST /office/motores as a TEST_ contabil and a TEST_ empresa office, the PDF, comércio monofásico, presumido, RBT12>4,8 mi, the planejamento schema/prompt, ressalva sem PPP, com PPP and nao_sei, plus the subscription cost logic (consumir SEM_IA custo 0, leitura-cnis increases usage, _cobrar_leitura_ia charges 1 credit and does not charge again for the same file, _pf_creditos 0, and an office motor under an ilimitado subscription costs 0). Frontend at 390px: the professional vitrine labels 'Liberado na assinatura' and 'Na assinatura · usa IA' are correct; servico-sem-ia appears on /servico/planejamento-empresario and restituicao-teto (consumer CPF login) and not on relatorio-caso; the planejamento form (espaco-servico) shows the 4 Simples options and the vínculos table with especial and ppp, has no tempo especial questions, and calculates with the Ressalva and the 'Com e sem o tempo especial' block. Edge probes found logic issues in the regime comparison and with mixed PPP. Deprecated packages detected: none.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "enquadramento.enquadramento (regime comparison)", "issue": "For comércio or indústria, icms_efetivo defaults to 0. Presumido and Real then get no ICMS, while the Simples DAS keeps its ICMS share, so the app recommends the wrong regime. Example: comércio with RBT12 2 mi, margem 8 and ICMS left blank says 'Lucro Presumido sairia R$ 38.400 mais barato'. With ICMS 7%, Presumido costs R$ 300.300 against R$ 198.700 for the Simples. Reference: enquadramento.py:47,129", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "enquadramento (Simples above the R$ 3,6 mi sublimit)", "issue": "Faixa 6 has an ISS/ICMS share of 0, so the DAS correctly leaves it out. But simples = das adds nothing for the ISS/ICMS paid outside the DAS, so the Simples cost in the comparison is understated (servico_iii at 4,2 mi: R$ 210 mil of ISS missing). enquadramento.py:132-134"},
+      {"endpoint": "motores.planejamento (mixed PPP)", "issue": "With 2 special vínculos, one ppp=enviar and one ppp=sem, the main result drops all of the tempo especial: 'Aposenta em' becomes 08/04/2040, the same as without any vínculo. The vínculo that has a PPP should still count. Also, 'Com o tempo especial' sums both vínculos. motores.py:954-988"},
+      {"endpoint": "enquadramento", "issue": "iss_municipal=0 is replaced by 5% (`or 5`). The premissas text shows 'ISS de 5,00%' even though the user typed 0. enquadramento.py:46"},
+      {"endpoint": "enquadramento (MEI)", "issue": "When regime_atual is MEI and faturamento is over R$ 81 mil, the app raises the 'precisa migrar' error, but then also says 'O regime atual (MEI) é o de menor custo'. The two messages contradict each other."},
+      {"endpoint": "enquadramento (notes)", "issue": "In the note error message the rates come out as '2.5%', '3.5%' (decimal point instead of the Brazilian comma). enquadramento.py:92"},
+      {"endpoint": "server._motor_ler / _cobrar_leitura_ia", "issue": "The credit is charged before the AI call. If the reading fails (502 MO-05), the credit is not refunded. Retrying the same file is not charged again, which only partly mitigates this. server.py:18893"},
+      {"endpoint": "POST /api/auth/signup", "issue": "Returns 404 (the route no longer exists). Older regression tests (iter156 and others) still create users through it; the new iter193 test uses /auth/pin/criar-conta instead."},
+      {"endpoint": "background drive share", "issue": "Repeated WARNING 'drive share equipe@inssfacil.com: HttpError 403' in backend.err.log. Not related to these features."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Vitrine OBJ_PROF", "issue": "conferencia-enquadramento appears under 'Outros serviços' in the contabil and empresa vitrine. The backend groups it under 'Imposto e contribuição', but the frontend OBJ_PROF list does not include the slug. src/components/home/Vitrine.tsx:44-55", "testID": "vitrine-prof-conferencia-enquadramento", "priority": "low"},
+      {"component": "MotorServico calcular button", "issue": "On /office/motores the button always reads 'Gerar resultado (consome o crédito)', even for subscribers, for whom motors are 'Liberado na assinatura' and cost nothing. MotorServico.tsx:141", "testID": "espaco-motor-calcular", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Planejamento form (MotorServico)", "issues": ["The vínculos table has no title or explanation (only 'Linha 1'). Add a heading such as 'Vínculos do CNIS e da carteira'."]},
+      {"screen": "Vitrine cards", "issues": ["The text 'Liberado na assinatura' is shown in the large price style and wraps onto 2 lines at 390px."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter193_enquadramento_sem_ia.py", "/app/backend/tests/ui193_setup.py", "/app/test_reports/pytest/pytest_iter193.xml"],
+  "action_items": [
+    "HIGH: in enquadramento, for comércio and indústria, make icms_efetivo required or use a realistic default; alternatively, take the ICMS share out of the DAS when comparing. Do the same for ISS when it is not entered.",
+    "Add the ISS/ICMS paid outside the DAS to the Simples cost when RBT12 > 3,6 mi.",
+    "Planejamento: with mixed PPP, keep the vínculos that have ppp=enviar in the main result and leave out only the ones without PPP.",
+    "Handle iss_municipal=0 explicitly (use `is None` instead of `or 5`). Remove the 'regime atual MEI é o de menor custo' message when MEI is over the limit. Format note rates with a comma.",
+    "Frontend: add conferencia-enquadramento to OBJ_PROF.contabil ('Imposto e contribuição') and OBJ_PROF.empresa. Make the office calcular button text depend on whether the service is SEM_IA or a subscription is active. Add a title to the vínculos table.",
+    "Optional: refund the reading credit when the AI call fails."
+  ],
+  "critical_code_review_comments": [
+    "SEM_IA is filled in by mutating a module global (server.py:18679 `_cob.SEM_IA.update(_mot.MOTOR_DE)`). It works because cobranca and server share the same object, but anything that uses cobranca without importing server sees only the 6 base slugs.",
+    "server.py has 21k lines, motores.py 1.2k: files are well above the 700-line guideline."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter193_enquadramento_sem_ia.py (new)", "/app/backend/tests/ui193_setup.py (new, UI setup/cleanup helper)"],
+  "success_rate": {"backend": "100% (17/17 iter193 + 15/15 iter192) — logic edge issues reported", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Only TEST_ data: users created via /auth/pin/criar-conta, TEST It193 offices (contabil/empresa) with avulso TEST_ grants, fake TEST_off193_* subscriptions, and motor results. All deleted by id; a leftover check found 0. No real billing was created.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with -n 0, one module per process: iter192 and iter193 each create a module-level asyncio loop, so running both in one process gives 'Event loop is closed'. /auth/signup no longer exists; create accounts with /auth/pin/criar-conta (generated valid CPF). To reach /espaco-servico/{slug} in the UI with a new TEST user: POST /me/private-ack, set perfil_inicial and phone on the TEST user, then put localStorage 'inss_facil_token' = JSON.stringify(token). Consumer /servico/{slug} shows the motor only after payment.",
+  "rca_of_issue": "ICMS bias: tributo_local = base_trib * icms, and icms = _n(icms_efetivo)/100 = 0 when left blank. The Simples DAS includes its ICMS share (fx[3]) but Presumido and Real get 0 ICMS, so the cheapest regime flips to Presumido. Repro: rodar('enquadramento', {atividade: comercio, regime_atual: simples, receita_12m: 2000000, folha_12m: 150000, margem_lucro: 8})."
+}

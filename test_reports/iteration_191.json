@@ -1,0 +1,45 @@
+{
+  "summary": "Iter191 tested Escritório settings, the removal of the partner lawyer (Apoio Jurídico), steps the client can mark as done (PassosMarcaveis), the preview text, the integrations link and subscriber follow-up notices. Backend: 9 of 10 pytest tests pass. GET/PUT /api/passos works: [0,1,9] with total 3 saves [0,1] and returns faltam 1. One user cannot see another user's steps, external URLs are dropped, total 0 returns 422 and calls without login return 401. _assinante, _acomp_avisar (once per key, subscribers only) and _acompanhamento_once (runs without error; a 4-day-old pending passos_feitos creates 'Passos pendentes no seu relatório' only for the subscriber, with no repeat) all work. A consumer motor run (_motor_guardar with office_id None, and also through the real POST /api/motores) creates 'Seu relatório está pronto' only for subscribers. Push fails silently in preview (EMERGENT_PUSH_KEY 401), which is expected. The one failure: POST /api/adhesion with_lawyer=true returns 410 with detail 'planos_encerrados' instead of 'apoio_juridico_encerrado'. Cause: plans_closed=True (the default) is checked first. Frontend at 390px: espaco-seletor comes before office-quiz; espaco-atual is clamped to 2 lines; the button says 'Outro'. clientes-novo and clientes-vazio-cadastrar open clientes-form inside the tab with office-client-name focused. Adding 'TEST_ Cliente 191' closes the form and the client shows in the list. Cancelar closes the form. Admin > Mais: no 'juridico' tab; admin-open-integrations comes before integration-health. /admin/settings has none of the 6 removed cfg fields. /adhesion has no lawyer or upgrade options (it redirects home because plans are closed). /previa/revisao-beneficio?perfil=consumidor shows 'Serviço para você e a sua família.'. CRITICAL BUG FOUND AND FIXED: the MotorServico result crashed the consumer /servico/{slug} screen ('slug is not defined' in the Resultado sub-component). After the fix, servico-motor-res-passos, relatorio-plano and servico-rev-passos all work: tapping marks a step with a check, the progress text reads 'X de N feitos · faltam N para pedir o benefício' and then 'Tudo feito…', and the marks stay after a reload. /minhas-funcoes with an active plan shows funcoes-avisos, which opens /notifications and lists the new notice. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/adhesion", "issue": "with_lawyer=true returns 410 'planos_encerrados', not 'apoio_juridico_encerrado', because the plans_closed check (server.py:7646) runs before the with_lawyer check (7648). The status code is right but the detail is not the requested one."},
+      {"endpoint": "_assinante (server.py:17694)", "issue": "An office subscription counts if ilimitado=True and status=ativa, which also includes 24h trials (teste_24h). The credits loop excludes teste_24h. Confirm this is intended."},
+      {"endpoint": "_acomp_bg (server.py:17710)", "issue": "asyncio.create_task is called without keeping a reference, so the task can be garbage-collected before it finishes (see the Python docs)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MotorServico Resultado", "issue": "FIXED BY T1: ReferenceError 'slug is not defined' when rendering a consumer motor result, which showed the 'Algo deu errado' screen on /servico/isencao-ir-doenca-grave. Resultado used slug in the PassosMarcaveis url prop without receiving it. Now passed as a prop.", "testID": "servico-motor-res-passos", "priority": "CRITICAL"}
+    ],
+    "integration_issues": [
+      {"flow": "ResultadoLeitura passos", "issue": "refId is fixed per type (`leitura:revisao` / `leitura:pagamentos`), so a new revisão or pagamentos report inherits the steps marked on the previous one. Use an id per report.", "affected_testIDs": ["servico-rev-passos", "servico-pag-passos"]}
+    ],
+    "design_issues": [
+      {"screen": "PassosMarcaveis", "issues": ["The step Pressable has accessibilityRole=checkbox, but aria-checked is not exposed on web (it was None). Minor accessibility issue."]},
+      {"screen": "escritorio clientes-form", "issues": ["'Cancelar' uses small muted text: low emphasis and contrast. Consider an outline or text button with brand color."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter191_passos_avisos.py", "/app/backend/tests/scripts_iter191/ui_seed.py", "/app/test_reports/pytest/iter191.xml"],
+  "action_items": [
+    "In save_adhesion, check body.with_lawyer before plans_closed so the API returns 410 'apoio_juridico_encerrado' (or update the spec).",
+    "ResultadoLeitura: use a refId per report (for example the revisão or pagamentos doc id) instead of `leitura:${tipo}`.",
+    "Keep a reference to the tasks created in _acomp_bg (for example a module-level set with add_done_callback(discard)).",
+    "Leftover lawyer code (low priority): adhesion.tsx still reads the ?lawyer=1 param, which leads to a 410, and has an 'adhesion-schedule' button for legacy with_lawyer adhesions. admin/client/[id].tsx still has the 'Requisitar documentos (Apoio Jurídico)' card, shown only for legacy with_lawyer adhesions.",
+    "Review the MotorServico fix (slug prop passed to Resultado) and keep it."
+  ],
+  "critical_code_review_comments": [
+    "MotorServico.tsx Resultado used `slug` from the parent scope. This crashed every consumer motor result; office results were not affected because `base === '/office/motores'` short-circuits first.",
+    "PassosMarcaveis sends the full state with every tap and does not handle errors (catch(() => {})). Quick taps can save out of order, and a failed save is silent.",
+    "_acompanhamento_once runs the passos loop over every passos_feitos older than 3 days on every cycle and calls _assinante for each one, including non-subscribers. Fine at the current volume.",
+    "server.py has 21k lines and admin/settings.tsx shows a TS error for 'price_ad_self'. Both are already known."
+  ],
+  "updated_files": ["/app/frontend/src/components/servico/MotorServico.tsx"],
+  "success_rate": {"backend": "90% (9/10)", "frontend": "100% after the MotorServico fix (it crashed before the fix)"},
+  "seed_data_creation": "All temporary and deleted by id (verified 0 left): user_TEST_* users with a servico_pedidos TEST_ped_* (ILIM_PF paid, DB only, no Asaas charge), plus their passos_feitos, notifications and acomp_avisos. Equipe admin: sp_TEST_it191_* pedidos (isento, plus ILIM_PF), motor_resultados mr_b1308ce74cf44f, revisoes_consumidor TEST, conference conf_TEST_iter191, passos_feitos for those refs, and notification ntf_00ad84f2f3. Office client 'TEST_ Cliente 191' (oc_3284e189d8b9) was deleted. The client's passos_feitos TEST_ref_* were deleted.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use the token in localStorage: set 'inss_facil_token' = JSON.stringify(session_token) and 'inss_facil_user'. Get the token from POST /api/auth/login (email) or /api/auth/senha/entrar (CPF). The equipe admin must choose 'Usuário' on /choose-profile to see the consumer screens. To make the admin a subscriber, insert an ilimitado-consumidor servico_pedidos with status pago and pago_ate in the future (scripts_iter191/ui_seed.py seed|clean). Run pytest with -n 0. The motor passos testID is servico-motor-res-passos-passo-N.",
+  "rca_of_issue": "MotorServico crash: the Resultado sub-component (MotorServico.tsx:149) referenced `slug` in `url={base === '/office/motores' ? '/escritorio' : `/servico/${slug}`}` but slug is only defined in the MotorServico props. On the consumer base the else branch ran, threw a ReferenceError and the ErrorBoundary showed 'Algo deu errado'. Fix: pass slug={slug} to Resultado."
+}

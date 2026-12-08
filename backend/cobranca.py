@@ -255,6 +255,11 @@ def validar_escada() -> list:
     return erros
 
 
+# serviços só de cálculo (sem IA): liberados na assinatura, não gastam crédito; a leitura de documento por IA gasta à parte
+SEM_IA = {"simulacao-aposentadoria", "simulacao-aposentadoria-trabalhador", "simulacao-beneficio", "folha-pagamento", "diagnostico-caso", "acompanhamento-caso"}
+CUSTO_LEITURA_IA = 1
+
+
 def custo(servico: str, reaproveita: bool = False, perfil: str = "escritorio", funcoes: int = 0) -> int:
     return _cat.consumir_credito(CATALOGO, perfil, servico, reaproveita, funcoes)
 
@@ -337,6 +342,8 @@ async def consumir(db, office_id: str, key: str, servico: str, reaproveita: bool
         prev = await db.consumos.find_one({"office_id": office_id, "key": key}, {"_id": 0})
         if prev:
             return _out(prev, True)
+        if servico in SEM_IA:  # só cálculo: liberado na assinatura, não conta no uso de IA
+            n = 0
         lim = LIMITE_MES.get(sub.get("plano"), 0)
         usados = await creditos_usados_mes(db, office_id)
         st = "ilimitado"

@@ -1,3 +1,4 @@
+import { SemDocsAceite } from "@/src/components/servico/SemDocsAceite";
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -33,7 +34,7 @@ const brl = (c?: number | null) => (c == null ? "" : `R$ ${(c / 100).toFixed(2).
 const RESULTA: Record<string, string[]> = {
   "diagnostico-caso": ["Perguntas simples sobre a sua vida de trabalho", "Diz se o seu caso está de acordo com as regras de um benefício", "Guia para dar entrada no Meu INSS"],
   "relatorio-caso": ["Leitura do seu CNIS, vínculo por vínculo", "Tempo de contribuição e carência conferidos", "O que falta comprovar e como corrigir", "Relatório em PDF para guardar ou levar ao advogado"],
-  "relatorio-caso-especial": ["Tudo do Relatório do meu caso", "Conferência do PPP: agentes, intensidade, técnica e EPI", "Períodos de atividade especial que podem contar a mais", "Relatório em PDF"],
+  "relatorio-caso-especial": ["Tudo do Relatório do meu caso", "Conferência do PPP, o formulário da empresa sobre os riscos do seu trabalho", "Tempo de trabalho com risco à saúde que pode contar a mais", "Relatório em PDF"],
   "revisao-beneficio": ["Conferência da carta de concessão com o seu CNIS", "Períodos, salários e datas que ficaram de fora", "Lista do que pode ser revisto, com o trecho de cada documento", "Relatório em PDF"],
   "pagamento-nao-recebido": ["Conferência do extrato de pagamento mês a mês", "Meses não pagos, pagos a menor ou em dobro", "Descontos sem autorização", "Relatório em PDF"],
   "simulacao-beneficio": ["Leitura do CNIS (com salários) e da carteira de trabalho", "Regras comuns, especial, professor, pessoa com deficiência, rural e servidor público", "Data provável em que você atinge cada regra e estimativa do valor", "Requerimento ao INSS para corrigir vínculos que faltam no CNIS"],
@@ -47,7 +48,7 @@ const RESULTA: Record<string, string[]> = {
 };
 
 const FORMAS = [["PIX", "Pix", "Confirmação em minutos"], ["BOLETO", "Boleto", "Compensa em até 3 dias úteis"], ["CREDIT_CARD", "Cartão de crédito", "Confirmação imediata"]];
-type Ex = { kind: string; label: string; formato: string; obrigatorio: boolean; enviado: boolean };
+type Ex = { kind: string; label: string; formato: string; obrigatorio: boolean; essencial?: boolean; enviado: boolean };
 
 /** Serviço pago: primeiro o pagamento; confirmado, a página do serviço com o documento exigido para começar. */
 export default function Servico() {
@@ -93,6 +94,7 @@ export default function Servico() {
   const item = pg?.item;
   const assin = item?.modelo === "assinatura";
   const preco = assin ? (per === "anual" ? item?.preco_anual_centavos : item?.preco_mensal_centavos) : item?.preco_centavos;
+  const cred = item?.usa_ia === false ? 0 : Math.round((item?.preco_centavos || item?.preco_mensal_centavos || 0) / 100);
   const ped = pg?.pedido;
   const gratis = !!item && (item.modelo === "gratuito" || !(item.preco_centavos || item.preco_mensal_centavos));  // diagnóstico: sem pagamento e sem cadastro
   const aguardando = ped && ["aguardando_pagamento", "aguardando_link", "suspenso_inadimplencia"].includes(ped.status) && !pg?.liberado;
@@ -116,10 +118,11 @@ export default function Servico() {
               : <Text style={s.preco} testID="servico-preco">{preco ? `${brl(preco)}${assin ? (per === "anual" ? " por ano" : " por mês") : ""}` : "Gratuito"}</Text>}
             {!pg.liberado && assin && per === "anual" && preco ? <Text style={s.small} testID="servico-parcelas">Total anual {brl(preco)}, em {Math.floor(preco / 12) * 12 === preco ? `12x de ${brl(preco / 12)}` : `11x de ${brl(Math.floor(preco / 12))} e 1x de ${brl(preco - Math.floor(preco / 12) * 11)}`}</Text> : null}
             {!pg.liberado && !assin && preco ? <Text style={s.small}>Pagamento único. Sem mensalidade.</Text> : null}
+            {pg.item?.usa_ia === false ? <Text style={s.small} testID="servico-sem-ia">Na assinatura este serviço é liberado: é só cálculo e não gasta créditos de IA. Só a leitura automática dos documentos gasta 1 crédito.</Text> : null}
             {!pg.liberado && pg.ilimitado_plano && pg.ilimitado_uso ? (
-              (pg.ilimitado_uso.restante ?? 0) >= Math.round((pg.item?.preco_centavos || pg.item?.preco_mensal_centavos || 0) / 100) ? (
+              (pg.ilimitado_uso.restante ?? 0) >= cred ? (
                 <Pressable testID="servico-usar-ilimitado" disabled={busy} onPress={usarIlim} style={s.btnIlim} accessibilityRole="button">
-                  <Text style={s.btnIlimT}>Usar pela assinatura ({Math.round((pg.item?.preco_centavos || pg.item?.preco_mensal_centavos || 0) / 100)} créditos · restam {pg.ilimitado_uso.restante} no mês)</Text>
+                  <Text style={s.btnIlimT}>{cred ? `Usar pela assinatura (${cred} créditos de IA · restam ${pg.ilimitado_uso.restante} no mês)` : "Usar pela assinatura (liberado: só cálculo, não gasta créditos de IA)"}</Text>
                 </Pressable>
               ) : (<View testID="servico-ilim-limite" style={{ gap: spacing.xs }}>
                 <Text style={s.small}>Os créditos do mês não cobrem este serviço (restam {pg.ilimitado_uso.restante}). Compre um pacote adicional aqui mesmo ou pague avulso abaixo.</Text>
@@ -153,7 +156,7 @@ export default function Servico() {
                 <View key={d.kind} style={s.doc} testID={`exig-${d.kind}`}>
                   <MaterialCommunityIcons name={d.enviado ? "check-circle" : "file-upload-outline"} size={26} color={d.enviado ? colors.success : colors.brandPrimary} />
                   <View style={{ flex: 1, gap: 4 }}>
-                    <Text style={s.formaT}>{d.label}{d.obrigatorio ? "" : " (se tiver)"}</Text>
+                    <Text style={s.formaT}>{d.label}{d.essencial ? " (essencial)" : d.obrigatorio ? "" : " (se tiver)"}</Text>
                     <Text style={s.small}>{d.enviado ? "Recebido" : d.formato}</Text>
                     {!d.enviado ? <EnviarDoc kind={d.kind} onSent={load} testID={`exig-enviar-${d.kind}`} /> : null}
                   </View>
@@ -161,12 +164,13 @@ export default function Servico() {
               ))}
               <View style={[s.ok, { borderWidth: 1, borderRadius: radius.md, padding: spacing.sm, borderColor: faltam.length ? colors.warning : colors.success }]} testID="servico-docs-status">
                 <MaterialCommunityIcons name={faltam.length ? "alert-circle-outline" : "check-circle"} size={20} color={faltam.length ? colors.warning : colors.success} />
-                <Text style={s.okT}>{faltam.length ? `Ainda falta enviar: ${faltam.map((d) => d.label).join(", ")}.` : ex.some((d) => !d.enviado) ? "Documentos obrigatórios recebidos. Se tiver os opcionais, envie para um resultado mais completo." : "Todos os documentos recebidos."}</Text>
+                <Text style={[s.okT, faltam.length ? { color: colors.onSurface } : null]}>{faltam.length ? `Ainda falta enviar: ${faltam.map((d) => d.label).join(", ")}.` : ex.some((d) => !d.enviado) ? "Documentos obrigatórios recebidos. Se tiver os opcionais, envie para um resultado mais completo." : "Todos os documentos recebidos."}</Text>
               </View>
+              <SemDocsAceite slug={slug} ex={ex} aviso={pg.aviso_sem_docs} aceito={!!pg.aceite_sem_docs} onDone={load} />
             </>) : null}
             {ferramenta ? null : (
               <Pressable testID="servico-comecar" disabled={!pg.pronto} onPress={comecar} style={[s.btn, !pg.pronto && { opacity: 0.5 }]} accessibilityRole="button">
-                <Text style={s.btnT}>{!pg.pronto ? "Envie os documentos obrigatórios acima" : relatorio ? "Ir para o relatório (já pago)" : "Começar o serviço"}</Text>
+                <Text style={s.btnT}>{!pg.pronto ? (ex.some((d) => d.essencial && !d.enviado) ? "Envie o documento essencial acima" : "Envie os documentos ou aceite seguir sem eles") : relatorio ? "Ir para o relatório (já pago)" : "Começar o serviço"}</Text>
               </Pressable>
             )}
             {PECA_SLUGS.includes(slug) && !PECA_PROFISSIONAL.includes(slug) ? <PecaGuiada slug={slug} gerar="/pecas" listar="/pecas" arquivo={(id) => `/pecas/${id}/arquivo`} guiada testID="servico-peca" /> : null}

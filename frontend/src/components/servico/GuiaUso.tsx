@@ -49,10 +49,10 @@ const DOCS: Guia[] = [
     "Escolha Baixar PDF e salve o arquivo no celular ou no computador.",
     "Envie o PDF aqui mesmo, no espaço do CNIS desta tela."] },
   { titulo: "Como obter o PPP", passos: [
-    "Peça o PPP (Perfil Profissiográfico Previdenciário) ao RH ou ao departamento pessoal de cada empresa onde trabalhou com agente nocivo.",
-    "A empresa é obrigada a entregar, assinado pelo responsável e com o carimbo e o CNPJ dela.",
-    "Se a empresa fechou, procure o sindicato da categoria ou o síndico da falência.",
-    "Confira se o PPP tem o período, o cargo, os agentes e o nome do responsável técnico.",
+    "O que é: o PPP é um formulário que a empresa preenche contando os riscos do seu trabalho (barulho, produtos químicos, eletricidade, hospital). Com ele, esse tempo pode contar a mais para a aposentadoria.",
+    "Pelo celular (empregos de 2023 em diante): no app Meu INSS, procure 'PPP' e baixe o PDF que a empresa enviou.",
+    "Empregos mais antigos: peça o PPP por escrito ao RH da empresa. Ela é obrigada a entregar, assinado e com o carimbo e o CNPJ.",
+    "Se a empresa fechou, peça ajuda ao sindicato da sua profissão.",
     "Envie aqui mesmo, no espaço do PPP desta tela, o arquivo ou a foto legível de todas as páginas."] },
 ];
 

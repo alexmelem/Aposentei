@@ -1,0 +1,38 @@
+{
+  "summary": "Iteration 195. Backend: the new file test_iter195_condicionais_ctps_guia.py passes 10 of 10. Regressions run one file at a time with -n 0: iter194 19/19 and iter192 15/15 pass. iter193 could not run: the fixture calls POST /auth/pin/criar-conta, which is limited to 10 per IP per hour (429 muitas_tentativas). This is an environment limit, not an app bug. Planejamento schema: the fields with 'se' are exactly valor_desejado, contribuicao_atual, simples, pcd_cuidados/locomocao/trabalho, pcd_laudo, reduzida_anos and ainda_na_condicao. como_obter has cnis and ctps (Carteira Digital > Contratos > PDF; photos of the paper card). The ctps document name mentions both photo and PDF. Enquadramento schema: anexo_declarado and aliquota_aplicada depend on simples, iss_municipal on serviços, and icms_efetivo/receita_monofasica_pct on comércio/indústria. Frontend at 390px, office user, /espaco-servico/planejamento-empresario: meta shows valor_desejado and maior hides it; autonomo hides simples; the pcd_* questions show only with nao_sei; pcd_laudo shows only when there is a disability; the espaco-motor-como-ctps card shows steps 1 to 4. The intercepted POST did not include valor_desejado, simples, pcd_* or pcd_laudo after they were hidden. The result shows 'Mês a mês, no vencimento' and 'Como emitir a guia' (SAL, Meu INSS, 1007/1163, DCTFWeb). The Autônomo step says 'Não pague vários meses de uma vez' and the Resumo executivo says 'pagos mês a mês'. On the enquadramento screen, switching servico_iii to comercio hides ISS and shows ICMS and monofásico; anexo/alíquota show only with simples. MEI with R$150k shows only the limit erro, without 'menor custo'. Retests of 194 all pass: PPP mixed texts, the pcd nao_sei alert with no answers, tabela_titulo 'Imposto retido em cada ano', exigências starting with a capital letter (normal/malha/intimação), and the button text 'Gerar resultado (sem custo de IA na assinatura)'. The backend also ignores hidden fields sent straight to the API. Consumer CPF 998.569.829-01: the planejamento-empresario service is behind the paywall (R$147), so the motor does not render; this was not tested because it needs a real purchase. The same MotorServico component was validated on the office flow. Only minor content issues were found. No deprecated packages (expo-av, expo-barcode-scanner, expo-background-fetch).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "motores planejamento, ainda_na_condicao (motores.py:1228 and 995-996)", "issue": "The label says 'atividade especial, deficiência ou categoria' and the answer also turns off 'esp' (parados). But the 'se' only covers pcd or categoria_reduzida. A client whose only condition is tempo especial (vínculos marked especial in the table) never sees the question, and the calculation always assumes 'continua'. Either remove 'atividade especial' from the label, or show the question when there is a vínculo especial (the frontend can check linhas)."},
+      {"endpoint": "motores planejamento, Simulação de pagamento (motores.py:1171-1174)", "issue": "With periodicidade_pag=trimestral, the block title is '(trimestral)' and 'Atenção' allows quarterly payment, but 'Mês a mês, no vencimento' says 'a contribuição é paga todo mês, até o dia 15 do mês seguinte'. Adjust the text when per != mensal (for example, 'quarterly on the minimum: by the 15th of the month after the quarter')."},
+      {"endpoint": "motores planejamento, 'Como emitir a guia' (motores.py:1172)", "issue": "The text says 'Autônomo ou facultativo ... código (1007 = 20%; 1163 = 11% no mínimo)'. 1007 and 1163 are contribuinte individual codes. Facultativo uses 1406 (20%) and 1473 (11%). It also says a late payment 'não conta para a carência'. Under Lei 8.213 art. 27, II, a late payment counts for carência when made before losing qualidade de segurado; only payments made after the first one on time count. Check the legal wording."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Enquadramento result (espaco-motor-res) at 390px", "issues": ["The 'Menor custo' KPI is cut off as 'Simples Nacional …'. numberOfLines=2 plus adjustsFontSizeToFit has no effect on web (MotorServico.tsx:165). Consider numberOfLines=3 or a smaller kpiV for long values."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter195_condicionais_ctps_guia.py", "/app/backend/tests/scripts_iter195/probe.py", "/app/backend/tests/ui195_setup.py", "/app/test_reports/pytest/pytest_iter195.xml"],
+  "action_items": [
+    "ainda_na_condicao: align the label with the 'se' (or show it when a table row has especial=sim and is current) so a client with only tempo especial can answer 'não continuo'.",
+    "Simulação de pagamento: when periodicidade is trimestral/semestral, do not say 'paga todo mês' in 'Mês a mês, no vencimento'.",
+    "Como emitir a guia: list the facultativo codes (1406/1473) separately from contribuinte individual (1007/1163), and check the carência wording for late payments.",
+    "Optional: the KPI text is cut off on web for long values (MotorServico.tsx:165)."
+  ],
+  "critical_code_review_comments": [
+    "MotorServico.visivel uses OR across the keys of 'se' (some). This is correct for ainda_na_condicao, but future fields that need AND would be misread. Document it in the schema.",
+    "Hidden values stay in the local state. They are filtered only in calcular(). OK, but if the user goes back to the option, the old value comes back silently (for example, ISS 5 after comercio → servico_iii). This is acceptable, and the user can see it.",
+    "Backend ignores hidden fields sent straight to the API (pcd_* with pcd=nao, simples with autonomo, valor_desejado with maior, ISS/anexo with comércio+presumido), so the frontend filter is not the only protection."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter195_condicionais_ctps_guia.py", "/app/backend/tests/scripts_iter195/probe.py", "/app/backend/tests/ui195_setup.py"],
+  "success_rate": {"backend": "100% (10/10 new; iter194 19/19, iter192 15/15; iter193 not run because of the criar-conta IP rate limit)", "frontend": "100% of the office flows tested; consumer motor not reachable without purchase"},
+  "seed_data_creation": "ui195_setup.py inserts a TEST user directly in the DB with a JWT (this avoids the criar-conta IP limit), a contabil office and 400 avulso credits. Everything was removed with 'cleanup'. The pytest admin POST rid was deleted in teardown.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest one file at a time with '-n 0' (pytest.ini adds xdist). POST /auth/pin/criar-conta is limited to 10 per IP per hour. If it returns 429, use tests/ui195_setup.py (it inserts the user and mints a JWT with JWT_SECRET) and set localStorage 'inss_facil_token'=JSON.stringify(tok), then open /espaco-servico/{slug}. The admin on /servico/* first gets a profile chooser, and the consumer planejamento-empresario page is behind a paywall.",
+  "rca_of_issue": ""
+}

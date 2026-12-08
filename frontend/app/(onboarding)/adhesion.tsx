@@ -42,19 +42,14 @@ export default function Adhesion() {
   useEffect(() => { api<any>(`/plan-options${promoOk ? `?promo=${encodeURIComponent(promoOk.code)}` : ""}`).then(setPo).catch(() => {}); }, [done, promoOk]);
   const pr = po?.promo;
   const selfPrice = pr && po?.options?.app ? po.options.app.label : `${p.n}x de ${p.self}`;
-  const lawyerPrice = pr && po?.options?.lawyer ? po.options.lawyer.label : `${p.n}x de ${p.lawyer}`;
-  const retroLaw = pr ? pr.retro_pct : cfg?.retro_pct ?? 20;
   const retroSelf = pr ? pr.retro_pct_self : cfg?.retro_pct_self ?? 10;
-  const upLabel = po?.upgrade?.label || `+ ${p.n}x de ${p.upgrade}`;
-  const upgrading = !!current && !current.with_lawyer && withLawyer === true && !done;
 
   useEffect(() => {
     api("/adhesion").then((a: any) => {
       if (!a) { router.replace("/(tabs)" as any); return; }  // marketplace encerrado: sem contrato anterior volta ao início
       setCurrent(a);
-      if (a && !(lawyerParam === "1" && !a.with_lawyer)) { setDone(a); setWithLawyer(a.with_lawyer); setAgree(true); setAuthDiscount(true); }
-      else if (lawyerParam === "1") setWithLawyer(true);
-      else if (lawyerParam === "0") setWithLawyer(false);
+      if (a) { setDone(a); setWithLawyer(a.with_lawyer); setAgree(true); setAuthDiscount(true); }
+      else setWithLawyer(false);
     }).catch(() => {});
   }, [lawyerParam]);
 
@@ -84,31 +79,12 @@ export default function Adhesion() {
         <PlansVideo />
         <PrimaryButton testID="adhesion-doubts-chat" title="Tirar dúvidas sobre os planos no chat" variant="outline" onPress={() => router.push({ pathname: "/support", params: { topic: "planos" } })}
           icon={<MaterialCommunityIcons name="chat-question" size={24} color={colors.brandPrimary} />} />
-        {upgrading ? (
-          <Option testID="adhesion-option-upgrade" selected onPress={() => {}} icon="rocket-launch"
-            title="Upgrade para Apoio Jurídico" price={upLabel}
-            lines={["Um advogado assume o seu caso", "Acompanhamento na Junta de Recursos do INSS e na Justiça Federal", "Chat com o advogado: texto, áudio e documentos", "Reunião por vídeo à parte (R$ 150,00)", "Somado ao seu plano atual"]}
-            note={`+ ${retroLaw}% sobre o valor retroativo (atrasados) recebido, no INSS ou na Justiça.`} />
-        ) : (
-          <>
-            <Text style={styles.section}>Qual plano combina com você?</Text>
-            <Option testID="adhesion-option-self" selected={withLawyer === false} onPress={() => !done && setWithLawyer(false)} icon="cellphone-check"
-              title="Contratação da Equipe de Suporte Administrativo" price={selfPrice}
-              lines={["Passo a passo simples, no seu ritmo", "Conferência dos seus documentos", "Acompanhamento semanal no Meu INSS"]}
-              note={`+ ${retroSelf}% sobre o valor retroativo (atrasados) recebido.`} />
-            <Option testID="adhesion-option-lawyer" selected={withLawyer === true} onPress={() => !done && setWithLawyer(true)} icon="scale-balance" badge="MAIS COMPLETO"
-              title="Apoio Jurídico Completo" price={lawyerPrice}
-              lines={["Equipe de Suporte Administrativo + advogado conveniado", "Chat com o advogado: texto, áudio e documentos", "Reunião por vídeo à parte (R$ 150,00)", "Junta de Recursos do INSS e Justiça Federal incluídos"]}
-              note={`+ ${retroLaw}% sobre o valor retroativo (atrasados) recebido, no INSS ou na Justiça.`} />
-          </>
-        )}
+        <Text style={styles.section}>Seu plano</Text>
+        <Option testID="adhesion-option-self" selected={withLawyer === false} onPress={() => !done && setWithLawyer(false)} icon="cellphone-check"
+          title="Contratação da Equipe de Suporte Administrativo" price={selfPrice}
+          lines={["Passo a passo simples, no seu ritmo", "Conferência dos seus documentos", "Acompanhamento semanal no Meu INSS"]}
+          note={`+ ${retroSelf}% sobre o valor retroativo (atrasados) recebido.`} />
 
-        {withLawyer === false && !upgrading ? (
-          <View style={styles.warn} testID="adhesion-crps-note">
-            <MaterialCommunityIcons name="gavel" size={28} color={colors.warning} />
-            <Text style={styles.warnText}>Recurso ou ação na Justiça só no plano Apoio Jurídico.</Text>
-          </View>
-        ) : null}
 
         <View style={styles.promoBox} testID="adhesion-promo">
           <Text style={styles.promoTitle}>Tem um código de desconto?</Text>
@@ -160,7 +136,7 @@ export default function Adhesion() {
             </Pressable>
           </View>
         ) : (
-          <PrimaryButton testID="adhesion-submit" title={upgrading ? "Quero o upgrade" : "Quero este plano"} onPress={submit} loading={saving} />
+          <PrimaryButton testID="adhesion-submit" title="Quero este plano" onPress={submit} loading={saving} />
         )}
       </ScrollView>
     </View>

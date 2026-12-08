@@ -134,7 +134,7 @@ def simular(sexo: str, nascimento: date, tc_hoje: int, tc_na_ec: int, hoje: date
         d = _add(hoje, i)
         if i and continua:
             for k in ("tc", "esp", "mag", "pcd", "sp", "cargo"):
-                if k == "tc" or st[k]:
+                if k == "tc" or (st[k] and k not in x.get("parados", ())):
                     st[k] += 1
             if categoria == "rural" and st["rur"]:
                 st["rur"] += 1

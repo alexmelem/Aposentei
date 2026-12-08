@@ -603,20 +603,39 @@ def isencao_ir(d, hoje):
                           (f" · o IR de {_brl(ir13)} retido sobre o 13º, em regra, não volta pela declaração: peça pelo PER/DCOMP Web" if ir13 else "")})
         if idoso:
             itens.append({"rotulo": "Isentos > código 10 (parcela isenta de 65 anos ou mais)", "valor": "Retire a parcela de 65 anos da mesma fonte para não lançar o mesmo valor duas vezes"})
+        if ano >= 2026 and rend and rend / 12 <= 5000:
+            itens.append({"rotulo": "IR 2026 (Lei 15.270/2025)", "valor": "Com renda até R$ 5.000 por mês, o imposto já é zerado pela redução da tabela; a isenção por doença ainda protege o 13º e as rendas acima disso"})
         itens.append({"rotulo": "Resultado esperado", "valor": f"Restituição de cerca de {_brl(v)} neste ano (mais a Selic), se não houver outra renda tributável"})
         blocos.append({"titulo": f"Retificadora {ano + 1} (ano-calendário {ano})", "itens": itens})
     achados.insert(0, _a("ok" if tot else "alerta", f"Restituição estimada: {_brl(tot)} desde {_dt(dl)}, mais a Selic que a Receita acrescenta." if tot else "Não há imposto a restituir nos anos informados."))
     achados += [_a("alerta", "A isenção vale para aposentadoria, pensão e reforma. Salário de quem ainda trabalha continua tributado (STJ, Tema 1.037)."),
                 _a("alerta", "No ano do laudo, a conta é proporcional aos meses a partir do mês do laudo; confira os informes mês a mês se a renda variou.")]
+    achados.append(_a("ok", "Desde janeiro de 2026, quem ganha até R$ 5.000 por mês já não paga IR, e entre R$ 5.000,01 e R$ 7.350 paga menos (Lei 15.270/2025). "
+                      "A isenção por doença grave continua valendo para qualquer valor de aposentadoria, pensão ou reforma (Lei 7.713/1988, art. 6º, XIV)."))
     if ult:
         achados.append(_a("ok", f"Daqui em diante, deixa de ser retido cerca de {_brl(ult / 12)} por mês."))
+    sit = d.get("situacao_receita") or "normal"
+    pz = _data(d.get("prazo_exigencia"))
+    exig = {"titulo": "Exigências da Receita e do INSS", "itens": [
+        {"rotulo": "Laudo", "valor": "Laudo de serviço médico oficial com CID, data do início da doença e validade (se a doença for controlável). Sem ele o INSS e a Receita negam a isenção."},
+        {"rotulo": "Para cada ano retificado", "valor": "Informe de rendimentos do ano, recibo da declaração original e a retificadora transmitida (guarde os três juntos)."},
+        {"rotulo": "Pedido no INSS", "valor": "Protocolo do pedido de isenção no Meu INSS; a fonte para de reter a partir do mês seguinte à aprovação."}]}
+    if sit in ("malha", "intimacao"):
+        resta = (pz - hoje).days if pz else None
+        exig["itens"].insert(0, {"rotulo": "Situação", "valor": ("Declaração retida em malha: aguarde a intimação ou antecipe a entrega dos documentos no e-CAC (Meu Imposto de Renda > Pendências de malha)."
+                                                                if sit == "malha" else "Intimação recebida: responda no e-CAC (Processos Digitais) ou no endereço indicado, dentro do prazo.")
+                                                               + (f" Prazo: {_dt(pz)} ({'vencido' if resta < 0 else f'faltam {resta} dias'})." if pz else "")})
+        achados.insert(0, _a("erro" if pz and (pz - hoje).days <= 5 else "alerta", "Exigência da Receita em aberto: responda com o laudo oficial, os informes e a retificadora de cada ano"
+                             + (f" até {_dt(pz)}." if pz else ".")))
+    exig["itens"].append({"rotulo": "Se a Receita discordar", "valor": "Apresente impugnação em até 30 dias da notificação de lançamento, com o laudo e as súmulas do STJ (598 e 627) (Decreto 70.235/1972, art. 15)."})
+    blocos.insert(0, exig)
     return _res("Isenção de IR por doença grave", [("Doença", d["doenca"]), ("Desde", _dt(dl)), ("Restituição estimada", _brl(tot))], achados,
-                [_p("Médico", "Obtenha laudo de serviço médico oficial (SUS, INSS, perícia do Estado/Município) com CID, data do início da doença e, se for controlável, prazo de validade."),
-                 _p("Meu INSS ou fonte pagadora", "Peça a isenção: no Meu INSS, Novo pedido > 'Isenção de Imposto de Renda' e anexe o laudo. Previdência privada ou regime próprio: peça ao RH/fundo."),
-                 _p("Programa do IR", "Para cada ano a restituir, faça a declaração retificadora: mova os proventos para 'Rendimentos Isentos' > item 'Pensão, proventos de aposentadoria ou reforma por moléstia grave'."),
-                 _p("Programa do IR", "Em 'Rendimentos Tributáveis', mantenha a fonte pagadora com rendimento zero e o imposto retido do informe: é ele que volta."),
-                 _p("e-CAC", "Acompanhe em 'Meu Imposto de Renda'; a restituição sai nos lotes, com Selic."),
-                 _p("Se negar", "Negada a isenção ou passados os 5 anos administrativos, cabe ação na Justiça Federal; lá o laudo particular serve (STJ, Súmula 598).")],
+                [_p("Médico", "Obtenha laudo de serviço médico oficial (SUS, INSS, perícia do Estado/Município) com CID, data do início da doença e, se for controlável, prazo de validade (Lei 9.250/1995, art. 30)."),
+                 _p("Meu INSS ou fonte pagadora", "Peça a isenção: no Meu INSS, Novo pedido > 'Isenção de Imposto de Renda' e anexe o laudo. Previdência privada ou regime próprio: peça ao RH/fundo (Lei 7.713/1988, art. 6º, XIV)."),
+                 _p("Programa do IR", "Para cada ano a restituir, faça a declaração retificadora: mova os proventos para 'Rendimentos Isentos' > item 'Pensão, proventos de aposentadoria ou reforma por moléstia grave' (IN RFB 1.500/2014, art. 6º, II)."),
+                 _p("Programa do IR", "Em 'Rendimentos Tributáveis', mantenha a fonte pagadora com rendimento zero e o imposto retido do informe: é ele que volta (CTN, art. 165)."),
+                 _p("e-CAC", "Acompanhe em 'Meu Imposto de Renda'; a restituição sai nos lotes, com Selic (Lei 9.250/1995, art. 39, § 4º)."),
+                 _p("Se negar", "Negada a isenção ou passados os 5 anos administrativos (CTN, art. 168), cabe ação na Justiça Federal; lá o laudo particular serve (STJ, Súmula 598).")],
                 {"colunas": ["Ano", "IR retido", "Parte isenta", "A restituir", "Situação"], "linhas": linhas},
                 precedentes=["STJ, Súmula 598: laudo oficial é dispensável em juízo se a doença estiver provada.",
                              "STJ, Súmula 627: não é preciso ter sintomas atuais nem recidiva para manter a isenção.",
@@ -656,12 +675,24 @@ def restituicao_teto(d, hoje):
     achados.insert(0, _a("ok" if tot else "alerta", f"Contribuição acima do teto a restituir: {_brl(tot)} (sem a Selic)." if tot else "Não há contribuição acima do teto nos meses informados."))
     if tot:
         achados.append(_a("alerta", "Contribuição acima do teto não aumenta a aposentadoria: o INSS considera só até o teto."))
+    sit, pz = d.get("situacao_receita") or "normal", _data(d.get("prazo_exigencia"))
+    exig = {"titulo": "Exigências da Receita e retificações", "itens": [
+        {"rotulo": "Para o pedido", "valor": "Contracheques ou folha de cada vínculo, guias pagas e o CNIS com remunerações de cada mês pedido (IN RFB 2.055/2021)."},
+        {"rotulo": "Retificar a DIRPF", "valor": "Se a contribuição foi deduzida na declaração do IR, faça a retificadora do ano depois que a restituição for paga: a parte devolvida deixa de ser dedução (Lei 9.250/1995, art. 8º, II, d)."},
+        {"rotulo": "Retificar a GFIP/DCTFWeb", "valor": "Se o excesso veio de erro da empresa (desconto acima do teto), peça a ela a retificação da DCTFWeb/eSocial do mês antes do pedido (IN RFB 2.005/2021)."}]}
+    if sit in ("malha", "intimacao"):
+        exig["itens"].insert(0, {"rotulo": "Situação", "valor": ("Pedido em análise com pendência: responda no e-CAC (Processos Digitais) com os documentos de cada mês." if sit == "malha" else "Intimação recebida: responda no e-CAC, dentro do prazo, com contracheques, guias e CNIS.")
+                                                               + (f" Prazo: {_dt(pz)} ({'vencido' if (pz - hoje).days < 0 else f'faltam {(pz - hoje).days} dias'})." if pz else "")})
+        achados.insert(0, _a("erro" if pz and (pz - hoje).days <= 5 else "alerta", "Exigência da Receita em aberto: responda com os documentos de cada mês" + (f" até {_dt(pz)}." if pz else ".")))
+    exig["itens"].append({"rotulo": "Se a Receita negar", "valor": "Apresente manifestação de inconformidade em até 30 dias da ciência do despacho, com a planilha mês a mês deste relatório (Lei 9.430/1996, art. 74, § 9º)."})
     return _res("Restituição de contribuição acima do teto", [("Meses conferidos", str(len(linhas))), ("A restituir", _brl(tot))], achados,
-                [_p("Documentos", "Junte os contracheques (ou a folha) de cada vínculo e as guias pagas, mês a mês."),
-                 _p("e-CAC", "Faça o pedido de restituição de contribuição previdenciária paga a maior na Receita Federal (PER/DCOMP Web, ou processo digital no e-CAC com o formulário de restituição)."),
-                 _p("Prazo", "Peça até 5 anos de cada pagamento; meses mais antigos estão prescritos."),
-                 _p("Daqui em diante", "Entregue a cada empregador a declaração da remuneração do outro vínculo: o desconto passa a parar no teto.")],
-                {"colunas": ["Competência", "Vínculos", "Remuneração total", "Teto", "Devido", "Descontado", "Excesso", "Situação"], "linhas": linhas}, aviso=AVISO_TAB)
+                [_p("Documentos", "Junte os contracheques (ou a folha) de cada vínculo e as guias pagas, mês a mês (Lei 8.212/1991, art. 28, § 5º: o desconto somado para no teto)."),
+                 _p("e-CAC", "Faça o pedido de restituição de contribuição previdenciária paga a maior na Receita Federal (PER/DCOMP Web, ou processo digital no e-CAC com o formulário de restituição) (IN RFB 2.055/2021, art. 3º)."),
+                 _p("Prazo", "Peça até 5 anos de cada pagamento; meses mais antigos estão prescritos (CTN, art. 168, I)."),
+                 _p("Exigência", "Se a Receita pedir documentos, responda no e-CAC dentro do prazo, mês a mês, com contracheque, guia e CNIS (IN RFB 2.055/2021)."),
+                 _p("Programa do IR", "Recebida a restituição, retifique a DIRPF do ano em que a contribuição foi deduzida, reduzindo a dedução pelo valor devolvido (Lei 9.250/1995, art. 8º, II, d)."),
+                 _p("Daqui em diante", "Entregue a cada empregador a declaração da remuneração do outro vínculo: o desconto passa a parar no teto (IN RFB 2.110/2022).")],
+                {"colunas": ["Competência", "Vínculos", "Remuneração total", "Teto", "Devido", "Descontado", "Excesso", "Situação"], "linhas": linhas}, aviso=AVISO_TAB, blocos=[exig])
 
 
 # ---------------------------------------------------------------- guia de contribuição em atraso (GPS)
@@ -819,11 +850,16 @@ ESQUEMAS = {
                    "campos": [{"id": "doenca", "rotulo": "Doença", "tipo": "opcao", "opcoes": [{"v": x, "r": x} for x in DOENCAS]},
                               {"id": "data_laudo", "rotulo": "Início da doença no laudo (data do diagnóstico; se não houver, a data do laudo)", "tipo": "data"},
                               {"id": "nome_fonte", "rotulo": "Fonte pagadora (vazio = INSS)", "tipo": "texto"}, {"id": "cnpj_fonte", "rotulo": "CNPJ da fonte pagadora (vazio = INSS)", "tipo": "texto"},
-                              {"id": "tem_65", "rotulo": "Tem 65 anos ou mais?", "tipo": "opcao", "opcoes": _sn}],
+                              {"id": "tem_65", "rotulo": "Tem 65 anos ou mais?", "tipo": "opcao", "opcoes": _sn},
+                              {"id": "situacao_receita", "rotulo": "Situação na Receita", "tipo": "opcao", "opcoes": [{"v": "normal", "r": "Normal (sem pendência)"}, {"v": "malha", "r": "Declaração em malha fina"}, {"v": "intimacao", "r": "Recebi intimação ou exigência"}]},
+                              {"se": {"situacao_receita": ["malha", "intimacao"]}, "id": "prazo_exigencia", "rotulo": "Prazo para responder (se houver)", "tipo": "data"}],
+                   "tabela_titulo": "Imposto retido em cada ano", "tabela_ajuda": "Um ano por linha, com os valores do informe de rendimentos. A leitura do informe preenche sozinha.",
                    "tabela": [{"id": "ano", "rotulo": "Ano", "tipo": "numero"}, {"id": "rendimento", "rotulo": "Rendimento tributável da aposentadoria", "tipo": "moeda"},
                               {"id": "ir_retido", "rotulo": "IR retido no ano", "tipo": "moeda"}, {"id": "decimo_terceiro", "rotulo": "13º salário (opcional)", "tipo": "moeda"},
                               {"id": "ir_13", "rotulo": "IR retido no 13º (opcional)", "tipo": "moeda"}], "docs": ["laudo", "informe_rendimentos", "declaracao_ir"]},
     "restituicao_teto": {"intro": "Uma linha por vínculo e competência, com a remuneração e o INSS descontado (ou pago na guia).",
+                         "campos": [{"id": "situacao_receita", "rotulo": "Situação na Receita", "tipo": "opcao", "opcoes": [{"v": "normal", "r": "Ainda não pedi ou sem pendência"}, {"v": "malha", "r": "Pedido com pendência"}, {"v": "intimacao", "r": "Recebi intimação ou exigência"}]},
+                                     {"se": {"situacao_receita": ["malha", "intimacao"]}, "id": "prazo_exigencia", "rotulo": "Prazo para responder (se houver)", "tipo": "data"}],
                          "tabela": [_comp_f, {"id": "tipo", "rotulo": "Tipo", "tipo": "opcao", "opcoes": [{"v": "empregado", "r": "Empregado"}, {"v": "contribuinte", "r": "Contribuinte individual"}]},
                                     {"id": "remuneracao", "rotulo": "Remuneração", "tipo": "moeda"}, {"id": "descontado", "rotulo": "INSS descontado/pago", "tipo": "moeda"},
                                     {"id": "aliquota", "rotulo": "Alíquota CI (20 ou 11)", "tipo": "numero"}], "docs": ["contracheques", "guias"]},
@@ -845,7 +881,7 @@ DOC_REQ = {
     "auto_infracao": ("Auto de infração", ["número do auto/processo", "data da ciência", "competências cobradas", "principal, multa e juros", "relatório fiscal"]),
     "carta_inss": ("Carta de concessão", ["espécie e número do benefício", "DER e DIB", "salário de benefício", "renda mensal inicial", "tempo considerado"]),
     "cnis": ("CNIS", ["vínculos com início e fim", "remunerações mês a mês", "indicadores de pendência"]),
-    "ctps": ("Carteira de Trabalho", ["contratos com admissão e saída", "função", "anotações de salário"]),
+    "ctps": ("Carteira de Trabalho (foto das páginas do modelo físico ou PDF da digital)", ["contratos com admissão e saída", "função", "anotações de salário"]),
     "extrato_pagamento": ("Extrato de pagamento", ["competência", "valor bruto e líquido", "descontos"]),
     "laudo": ("Laudo médico", ["nome do paciente", "doença e CID", "data do início da doença", "nome, assinatura e CRM", "serviço médico oficial (para o pedido administrativo)"]),
     "informe_rendimentos": ("Informe de rendimentos", ["ano-calendário", "CNPJ da fonte pagadora", "rendimento tributável", "imposto retido"]),
@@ -859,9 +895,21 @@ for _e in ESQUEMAS.values():
         ROTULOS.setdefault(_f["id"], re.sub(r"\s*\(.*\)$", "", _f["rotulo"]))
 
 
+COMO_OBTER = {"ctps": ["Carteira digital: abra o app Carteira de Trabalho Digital (ou o site gov.br/trabalho) e entre com a conta gov.br.",
+                        "Toque em 'Contratos', depois no ícone de compartilhar (ou 'Enviar/Exportar') e escolha 'PDF'. Envie esse PDF aqui.",
+                        "Carteira física (de papel): fotografe a página da foto, a de qualificação e cada página de contrato, com boa luz e sem cortar as bordas.",
+                        "Pode enviar até 6 arquivos de uma vez; a leitura preenche os vínculos sozinha e você só confere.",
+                        "Confira cada emprego: algumas empresas assinam a carteira mas não pagam o INSS, e esse emprego não aparece no extrato do Meu INSS (CNIS). Se for o seu caso, marque 'Não' em 'Aparece no extrato do INSS?' para o app mostrar como corrigir."],
+              "ppp": ["O que é: o PPP é um formulário que a empresa preenche contando os riscos do seu trabalho (barulho, produtos químicos, eletricidade, hospital). Com ele, esse tempo pode contar a mais para a aposentadoria.",
+                      "Pelo celular (empregos de 2023 em diante): no app Meu INSS, procure 'PPP' e baixe o PDF que a empresa enviou.",
+                      "Empregos mais antigos ou se não aparecer: peça o PPP por escrito ao RH da empresa. A empresa é obrigada a entregar (Lei 8.213/1991, art. 58, § 4º).",
+                      "Empresa fechada: peça ajuda ao sindicato da sua profissão; também dá para usar o laudo de uma empresa com o mesmo tipo de trabalho."],
+              "cnis": ["Entre no Meu INSS (app ou meu.inss.gov.br) com a conta gov.br.", "Toque em 'Extrato de Contribuição (CNIS)' e escolha 'Relações Previdenciárias e Remunerações'.", "Baixe o PDF e envie aqui."]}
+
+
 def esquema(motor: str) -> dict:
     e = ESQUEMAS[motor]
-    return {**{k: v for k, v in e.items() if k != "docs"}, "documentos": [{"kind": k, "nome": DOC_REQ[k][0], "deve_conter": DOC_REQ[k][1]} for k in e["docs"]]}
+    return {**{k: v for k, v in e.items() if k not in ("docs", "instrucao")}, "usa_ia": False, "como_obter": {k: COMO_OBTER[k] for k in e["docs"] if k in COMO_OBTER}, "documentos": [{"kind": k, "nome": DOC_REQ[k][0], "deve_conter": DOC_REQ[k][1]} for k in e["docs"]]}
 
 
 _FUN = {"folha_esocial": folha_esocial, "retencao": retencao, "desoneracao": desoneracao, "compensacao": compensacao, "passivo": passivo,
@@ -896,7 +944,7 @@ def prompt_leitura(motor: str, n: int = 1) -> str:
             "Leia o documento e responda SOMENTE um JSON: {\"tipo_documento\":\"\",\"dados\":{" + ",".join(f'"{c}":""' for c in campos) +
             (',"linhas":[{' + ",".join(f'"{c}":""' for c in cols) + "}]" if cols else "") + "},\"conferencia\":[{\"item\":\"\",\"ok\":true,\"observacao\":\"\"}]}. "
             "Regras: nunca invente; o que não aparece fica vazio. Datas em dd/mm/aaaa, competências em MM/AAAA, valores como no documento. "
-            f"Significado de cada campo: {sentido}. "
+            f"Significado de cada campo: {sentido}. " + (e.get("instrucao", "") + " " if e.get("instrucao") else "") +
             f"Em 'conferencia', diga item a item se o documento traz o que é exigido: {' | '.join(req)}. Opções válidas: " +
             "; ".join(f"{f['id']} = {', '.join(o['v'] for o in f['opcoes'])}" for f in e.get("campos", []) + e.get("tabela", []) if f.get("opcoes")))
 
@@ -911,6 +959,12 @@ def _custo_mensal(forma: str, base: float, simples: bool, mn: float) -> float:
     if forma == "autonomo":
         return round(base * .20, 2)
     return round(base * .11 + (0 if simples else base * .20), 2)  # 11% do sócio + 20% patronal fora do Simples (no Simples, exceto anexo IV, a CPP está no DAS)
+
+
+def _mtxt(m: int) -> str:
+    a, mm = m // 12, m % 12
+    ta, tm = f"{a} ano{'s' if a != 1 else ''}", f"{mm} {'mês' if mm == 1 else 'meses'}"
+    return (ta + (f" e {tm}" if mm else "")) if a else tm
 
 
 def planejamento(d, hoje):
@@ -935,17 +989,78 @@ def planejamento(d, hoje):
     tc = int(anos * 12 + _n(d.get("tempo_meses")))
     meses_desde_ec = max(0, (hoje.year - 2019) * 12 + hoje.month - 11)
     tc_ec = int(_n(d.get("tempo_2019_anos")) * 12) if str(d.get("tempo_2019_anos") or "").strip() else max(0, tc - meses_desde_ec)
-    sim = _sim.simular(sexo, nasc, tc, min(tc_ec, tc), hoje, True, int(media * 100), "geral", {})
-    regras = [r for r in sim["regras"] if r.get("cumpre_em")]
-    if not regras:
+    tc_ec = min(tc_ec, tc)
+    # condições que reduzem o tempo: atividade especial, deficiência (LC 142/2013), professor ou rural
+    # tempo especial: o app identifica pelos vínculos lidos do CNIS e da carteira (função); o cliente só diz se manda o PPP
+    vinc_esp = []
+    for v in d.get("linhas") or []:
+        if not str(v.get("especial") or "").lower().startswith("s"):
+            continue
+        ini, fim = _data(v.get("inicio")), _data(v.get("fim")) or hoje
+        if ini and fim > ini:
+            vinc_esp.append({**v, "meses": (fim.year - ini.year) * 12 + fim.month - ini.month, "ini": ini, "fim": fim, "com_ppp": str(v.get("ppp") or "").startswith("enviar")})
+    com_algum = any(v["com_ppp"] for v in vinc_esp)  # PPP misto: o cálculo usa só os vínculos com PPP
+    esp_m = min(sum(v["meses"] for v in vinc_esp if v["com_ppp"] or not com_algum), tc)
+    sem_ppp = [v for v in vinc_esp if not v["com_ppp"]]
+    esp_tipo = "ppp" if esp_m else None
+    grau = 25
+    pcd_g = d.get("pcd") if d.get("pcd") in ("leve", "moderada", "grave") else None
+    if d.get("pcd") == "nao_sei":  # estimativa pelas respostas de funcionalidade (o grau oficial sai da avaliação do INSS, IF-BrA)
+        pts = sum({"sozinho": 3, "adaptacao": 2, "ajuda": 1, "depende": 0}.get(str(d.get(k) or ""), 3) for k in ("pcd_cuidados", "pcd_locomocao", "pcd_trabalho"))
+        pcd_g = "grave" if pts <= 3 else "moderada" if pts <= 5 else "leve" if pts <= 8 else None
+    laudo = _data(d.get("pcd_laudo"))
+    pcd_m = min(tc, max(0, (hoje.year - laudo.year) * 12 + hoje.month - laudo.month)) if pcd_g and laudo else 0
+    red = d.get("categoria_reduzida") if d.get("categoria_reduzida") in ("professor", "rural") else None
+    red_m = min(int(_n(d.get("reduzida_anos")) * 12), tc) if red else 0
+    fator = {25: (1.4, 1.2), 20: (1.75, 1.5), 15: (2.33, 2.0)}[grau][1 if sexo == "f" else 0]
+    esp_ec = min(esp_m, tc_ec)  # só o tempo especial até 13/11/2019 pode ser convertido em comum
+    bonus = int(round(esp_ec * (fator - 1)))
+    continua = not str(d.get("ainda_na_condicao") or "s").lower().startswith("n")
+    parados = () if continua else ("esp", "mag", "pcd", "rur")
+    cenarios = [("Regra comum (sem condição especial)", "geral", tc, tc_ec, {})]
+    if esp_m:
+        if bonus:
+            cenarios.append((f"Com o tempo de trabalho com risco contando a mais (+{_mtxt(bonus)}, precisa de PPP)", "geral", tc + bonus, tc_ec + bonus, {}))
+        cenarios.append(("Aposentadoria especial: 25 anos de trabalho com risco (precisa de PPP)", "especial", tc, tc_ec, {"esp": esp_m, "grau_especial": grau, "parados": parados}))
+    if pcd_m:
+        cenarios.append((f"Pessoa com deficiência ({pcd_g})", "pcd", tc, tc_ec, {"pcd": pcd_m, "grau_deficiencia": pcd_g, "parados": parados}))
+    if red_m:
+        cenarios.append(("Professor(a) da educação básica" if red == "professor" else "Trabalhador(a) rural", red, tc, tc_ec, {"mag": red_m, "parados": parados} if red == "professor" else {"rur": red_m, "parados": parados}))
+    sims = []
+    for nome_c, cat, t1, t2, ex in cenarios:
+        rs = [x for x in _sim.simular(sexo, nasc, t1, t2, hoje, True, int(media * 100), cat, ex)["regras"] if x.get("cumpre_em")]
+        if rs:
+            sims.append((nome_c, sorted(rs, key=lambda x: (x["cumpre_em"], -(x.get("percentual") or 0))), t1))
+    if not sims:
         raise Entrada("Com esses dados não há regra cumprida nos próximos 45 anos; confira o tempo e a data de nascimento.")
+    base_c = sims[0]
+    # rural paga 1 salário mínimo: só vira a regra usada quando o objetivo é aposentar cedo ou gastar menos
+    escolha = [x for x in sims if obj in ("cedo", "custo") or not x[0].startswith("Trabalhador(a) rural")] or sims
+    if sem_ppp and not com_algum:  # sem nenhum PPP o tempo especial não foi analisado: o resultado principal fica sem ele
+        escolha = [x for x in escolha if "precisa de PPP" not in x[0]] or escolha
+    melhor_c = min(escolha, key=lambda x: (x[1][0]["cumpre_em"], -(x[1][0].get("percentual") or 0)))
+    regras, tc_calc = melhor_c[1], melhor_c[2]
     alvo_idade = int(_n(d.get("idade_pretendida")))
     alvo = date(nasc.year + alvo_idade, nasc.month, min(nasc.day, 28)) if alvo_idade else None
     r0 = regras[0]
     data_ap = max(date.fromisoformat(r0["cumpre_em"]), alvo) if alvo else date.fromisoformat(r0["cumpre_em"])
     M = max((data_ap.year - hoje.year) * 12 + data_ap.month - hoje.month, 0)
-    anos_ap = (tc + M) // 12
-    coef = min(.60 + .02 * max(anos_ap - (15 if sexo == "f" else 20), 0), 1.0)
+    anos_ap = (tc_calc + M) // 12
+    coef = (r0["percentual"] / 100) if r0.get("percentual") else min(.60 + .02 * max(anos_ap - (15 if sexo == "f" else 20), 0), 1.0)
+    coef = min(max(coef, .6), 1.0)
+
+    _meses_txt = _mtxt
+    d0 = date.fromisoformat(base_c[1][0]["cumpre_em"])
+    infl = {"titulo": "Influência das condições especiais", "itens": []}
+    for nome_c, rs, _t in sims:
+        dc = date.fromisoformat(rs[0]["cumpre_em"])
+        dif = (d0.year - dc.year) * 12 + d0.month - dc.month
+        infl["itens"].append({"rotulo": nome_c + (" — a que mais antecipa" if (nome_c, rs, _t) == melhor_c and len(sims) > 1 else ""),
+                              "valor": f"{_dt(dc)} ({rs[0]['nome']}) · " + (f"{rs[0]['percentual']}% da média" if rs[0].get("percentual") else "1 salário mínimo") + (f" · {_meses_txt(dif)} antes da regra comum" if dif > 0 else " · sem antecipação" if nome_c != base_c[0] else "")})
+    if len(sims) > 1:
+        infl["itens"].append({"rotulo": "Premissa", "valor": "considera que você continua na condição especial até a data" if continua else "considera só o tempo já cumprido na condição especial (não continua nela)"})
+    if len(sims) == 1:
+        infl["itens"].append({"rotulo": "Nenhuma situação que antecipa", "valor": "trabalho com risco à saúde, deficiência, ser professor ou trabalhar no campo podem antecipar a aposentadoria e aumentar o valor; informe se for o seu caso."})
     N = min(tc, max(0, (hoje.year - 1994) * 12 + hoje.month - 7))  # salários desde 07/1994 entram na média
 
     def beneficio(base):
@@ -975,7 +1090,7 @@ def planejamento(d, hoje):
     cm_meta = _custo_mensal(forma_meta, base_meta, simples, mn)
     ben_meta = beneficio(base_meta)
     cm_mei = _custo_mensal("mei", mn, simples, mn)
-    achados = [_a("ok", f"Data provável: {_dt(data_ap)} ({r0['nome'] if not alvo or data_ap == date.fromisoformat(r0['cumpre_em']) else f'idade pretendida de {alvo_idade} anos'}), em {M // 12} anos e {M % 12} meses."),
+    achados = [_a("ok", f"Data provável: {_dt(data_ap)} ({r0['nome'] if not alvo or data_ap == date.fromisoformat(r0['cumpre_em']) else f'idade pretendida de {alvo_idade} anos'}), em {_mtxt(M) if M else '0 meses'}."),
                _a("ok" if alcanca else "erro", (f"Já cumpre a regra: a estimativa de hoje é {_brl(beneficio(media))}, acima da meta de {_brl(desejado)}." if not M else
                                                 f"Para receber {_brl(desejado)}, contribua sobre {_brl(base_meta)} por mês até lá" + (" como sócio (pró-labore)." if mei else "."))
                   if alcanca else ((f"Já cumpre a regra: a estimativa de hoje é {_brl(beneficio(media))}, abaixo da meta de {_brl(desejado)}" +
@@ -994,6 +1109,40 @@ def planejamento(d, hoje):
     elif obj == "custo":
         achados.append(_a("alerta", "Objetivo de menor custo: no Simples Nacional (exceto anexo IV) o pró-labore custa só os 11% do sócio, porque a parte patronal já está no DAS."))
     achados.append(_a("alerta", "Contribuir acima do teto não aumenta a aposentadoria. A média usa todos os salários desde 07/1994; o que falta juntar pesa menos quanto mais tempo já existe."))
+    extra_rot = []
+    if pcd_g and not pcd_m:
+        achados.append(_a("alerta", "Você marcou deficiência, mas a data do primeiro laudo está vazia ou no futuro: informe a data para o tempo entrar no cálculo."))
+    if red and not red_m:
+        achados.append(_a("alerta", "Você marcou categoria com tempo reduzido, mas não informou os anos nela: o tempo não entrou no cálculo."))
+    fora = [v for v in d.get("linhas") or [] if str(v.get("no_cnis") or "") == "nao"]
+    if fora:
+        achados.insert(0, _a("alerta", f"{len(fora)} vínculo{'s' if len(fora) > 1 else ''} da carteira não aparece{'m' if len(fora) > 1 else ''} no CNIS (" + "; ".join(str(v.get("empresa") or "vínculo") for v in fora[:5])
+                             + "): a empresa pode ter registrado sem recolher. Confirme e peça o acerto no Meu INSS com a carteira e os holerites; até lá o tempo pode não contar."))
+        extra_rot.append(_p("Meu INSS", "Peça 'Atualização de vínculos e remunerações' para cada vínculo fora do CNIS, anexando carteira, holerites ou termo de rescisão (Decreto 3.048/1999, art. 19)."))
+    if vinc_esp:
+        achados.append(_a("alerta", f"Pela função anotada na carteira, {len(vinc_esp)} emprego{'s' if len(vinc_esp) > 1 else ''} pode{'m' if len(vinc_esp) > 1 else ''} ter sido de trabalho com risco à saúde ({_meses_txt(esp_m)}). Esse tempo pode contar a mais para a aposentadoria (é o chamado tempo especial), mas a empresa precisa confirmar os riscos num formulário chamado PPP: "
+                          + "; ".join(f"{v.get('empresa') or 'vínculo'} ({_dt(v['ini'])} a {_dt(v['fim'])}{', ' + v['funcao'] if v.get('funcao') else ''})" for v in vinc_esp[:6]) + "."))
+        if any(v["ini"] < date(1995, 4, 29) for v in vinc_esp):
+            achados.append(_a("ok", "Até 28/04/1995, algumas profissões contam a mais só pelo que está escrito na carteira, mesmo sem o formulário PPP (Decretos 53.831/1964 e 83.080/1979)."))
+        extra_rot.append(_p("Aqui no app", "Peça à empresa o formulário PPP de cada emprego marcado (ou baixe no Meu INSS) e envie na Análise do PPP: o app confere se o risco e a medição estão certos para o tempo contar a mais (Lei 8.213/1991, art. 58)."))
+    if sem_ppp:
+        achados.insert(0, _a("alerta", f"Atenção: o tempo de trabalho com risco à saúde não foi conferido, porque o formulário PPP não foi enviado ({len(sem_ppp)} emprego{'s' if len(sem_ppp) > 1 else ''}). " + ("O resultado principal conta a mais só os empregos com PPP; a conta dos demais" if com_algum else "O resultado principal usa só o tempo normal; a conta com esse tempo a mais") + f" aparece na comparação e só vale se a empresa entregar o PPP."))
+    if str(d.get("simples") or "") == "nao_sei":
+        achados.append(_a("alerta", "Você não sabe se a empresa está no Simples: o custo foi calculado como fora dele (com os 20% da empresa). Confira no DAS ou com o contador; no Simples o custo costuma ser menor."))
+    if esp_m and bonus:
+        achados.append(_a("ok", f"O trabalho com risco à saúde até 13/11/2019 conta a mais: soma {_meses_txt(bonus)} ao seu tempo (multiplicado por {str(fator).replace('.', ',')}). Depois da Reforma da Previdência, esse acréscimo acabou."))
+    if d.get("pcd") == "nao_sei" and not pcd_g:
+        achados.append(_a("alerta", "Você marcou deficiência sem saber o grau, mas não respondeu as 3 perguntas: a deficiência não entrou no cálculo."))
+    if pcd_m and d.get("pcd") == "nao_sei":
+        achados.append(_a("alerta", f"Grau estimado pelas suas respostas: {pcd_g}. O grau oficial é dado pela avaliação médica e social do INSS (IF-BrA): leve, moderada ou grave conforme a pontuação das atividades do dia a dia."))
+    if pcd_m:
+        achados.append(_a("alerta", f"Tempo como pessoa com deficiência contado desde o primeiro laudo ({_dt(laudo)}): {_meses_txt(pcd_m)}. O grau ({pcd_g}) é confirmado na avaliação médica e social do INSS (LC 142/2013)."))
+        extra_rot.append(_p("Laudos", "Junte o primeiro laudo e os seguintes, com CID e data: eles provam desde quando existe a deficiência (LC 142/2013, art. 4º)."))
+    if red == "professor" and red_m:
+        achados.append(_a("alerta", f"Magistério informado ({_meses_txt(red_m)}): só conta o tempo em sala de aula, direção ou coordenação na educação infantil, no ensino fundamental ou médio."))
+        extra_rot.append(_p("Escola", "Peça a declaração do tempo de magistério com o cargo e o nível de ensino de cada período (CF, art. 201, § 8º)."))
+    elif red == "rural" and red_m:
+        achados.append(_a("alerta", f"Atividade rural informada ({_meses_txt(red_m)}): a aposentadoria rural é de 1 salário mínimo e o tempo precisa de documentos do período (notas, ITR, sindicato)."))
     # forma que mais compensa para a meta: menor custo por real de benefício (MEI só se a meta for 1 salário mínimo)
     opc = [(f, _custo_mensal(f, mn if f == "mei" else base_meta, simples, mn), mn if f == "mei" else beneficio(base_meta)) for f in FORMAS if f != "mei" or desejado <= mn]
     melhor = min(opc, key=lambda x: x[1] / x[2] if x[2] else 9e9)
@@ -1008,16 +1157,29 @@ def planejamento(d, hoje):
         mf = (media * N + min(base_meta, tt) * (M + 12 * k)) / (N + M + 12 * k) if N + M + 12 * k else base_meta
         adia["itens"].append({"rotulo": f"+{k} ano{'s' if k > 1 else ''} ({_dt(date(data_ap.year + k, data_ap.month, min(data_ap.day, 28)))})",
                               "valor": f"{ck * 100:.0f}% · cerca de {_brl(min(max(mf * ck, mn), tt))} por mês · custo extra {_brl(cm_meta * 12 * k)}"})
+    comp_esp = None
+    if vinc_esp:
+        com = min([x for x in sims if "precisa de PPP" in x[0]] or [base_c], key=lambda x: x[1][0]["cumpre_em"])
+        comp_esp = {"titulo": "Com e sem o tempo de trabalho com risco", "itens": []}
+        n_com = len(vinc_esp) - len(sem_ppp)
+        docs_com = (f"usa o PPP de {n_com} emprego{'s' if n_com > 1 else ''}; {len(sem_ppp)} sem PPP não conferido{'s' if len(sem_ppp) > 1 else ''}" if com_algum and sem_ppp
+                    else f"precisa do formulário PPP de {len(vinc_esp)} emprego{'s' if len(vinc_esp) > 1 else ''}")
+        for rot_c, (nm, rs, _t), docs in (("Só o tempo normal", base_c, "não precisa de documento a mais"), ("Com o tempo de risco contando a mais" + (" (empregos com PPP)" if com_algum and sem_ppp else ""), com, docs_com)):
+            pc = (rs[0].get("percentual") or coef * 100) / 100
+            comp_esp["itens"].append({"rotulo": rot_c, "valor": f"aposenta em {_dt(date.fromisoformat(rs[0]['cumpre_em']))} ({rs[0]['nome']}) · {pc * 100:.0f}% da média · {docs}"
+                                      + (" · ainda não conferido (falta o PPP)" if rot_c.startswith("Com") and sem_ppp and not com_algum else "")})
     resumo_exec = {"titulo": "Resumo executivo", "itens": [
         {"rotulo": "Hoje", "valor": f"{anos:.0f} anos de contribuição, média de {_brl(media)}, contribuindo como {FORMAS[forma].split(' (')[0].lower()}."},
+        {"rotulo": "Regra usada", "valor": f"{melhor_c[0]}: {r0['nome']}" + (" (a condição que mais antecipa)" if melhor_c is not base_c else "")},
         {"rotulo": "Objetivo", "valor": {"meta": f"receber {_brl(desejado)} por mês", "maior": "o maior valor possível (contribuir sobre o teto)", "cedo": "aposentar o quanto antes", "custo": "gastar o mínimo com o INSS"}.get(obj, f"receber {_brl(desejado)} por mês")},
         {"rotulo": "Recomendação", "valor": (f"contribuir sobre {_brl(base_meta)} como {FORMAS[melhor[0]].split(' (')[0].lower()} até {_dt(data_ap)}" if M and alcanca else
                                             "pedir a aposentadoria já, na regra indicada" if not M else "contribuir sobre o teto e complementar com previdência privada")},
-        {"rotulo": "Investimento total", "valor": f"{_brl(cm_meta * M)} até aposentar; o benefício devolve esse valor em cerca de {f'{cm_meta * M / ben_meta / 12:.1f}'.replace('.', ',')} anos" if M and ben_meta else "sem custo adicional"}]}
+        {"rotulo": "Investimento total", "valor": f"{_brl(cm_meta * M)} até aposentar, pagos mês a mês ({_brl(cm_meta)} por mês, no vencimento); o benefício devolve esse valor em cerca de {f'{cm_meta * M / ben_meta / 12:.1f}'.replace('.', ',')} anos" if M and ben_meta else "sem custo adicional"}]}
     protecao = {"titulo": "Proteção enquanto contribui", "itens": [
         {"rotulo": "Incapacidade", "valor": "contribuindo em dia, o empresário mantém direito a auxílio por incapacidade e aposentadoria por invalidez (carência de 12 meses)."},
         {"rotulo": "Família", "valor": "a pensão por morte para os dependentes depende da qualidade de segurado: não deixe passar mais de 12 meses sem contribuir."},
-        {"rotulo": "Distribuição de lucros", "valor": "lucro distribuído não paga INSS, mas também não conta para a aposentadoria; só o pró-labore entra na média."}]}
+        {"rotulo": "Distribuição de lucros", "valor": "lucro distribuído não paga INSS, mas também não conta para a aposentadoria; só o pró-labore entra na média (Lei 8.212/1991, art. 28)."},
+        {"rotulo": "IR sobre lucros (desde 2026)", "valor": "acima de R$ 50 mil por mês da mesma empresa, a empresa retém 10% de IR sobre todo o valor pago no mês; e renda anual acima de R$ 600 mil paga imposto mínimo de até 10% na declaração (Lei 15.270/2025). Compare pró-labore e lucro com o seu contador."}]}
     # simulação de pagamento: mensal, trimestral ou semestral, sempre mantendo a qualidade de segurado
     meses_p = {"mensal": 1, "trimestral": 3, "semestral": 6}
     forma_s = forma_meta if forma_meta != "mei" else "pro_labore"
@@ -1035,26 +1197,29 @@ def planejamento(d, hoje):
         achados.append(_a("ok" if beneficio(bo) >= desejado else "alerta", f"Com até {_brl(orc)} por mês, a maior base possível é {_brl(bo)}, para um benefício de cerca de {_brl(beneficio(bo))}"
                           + ("; cobre o objetivo." if beneficio(bo) >= desejado else f"; para o objetivo de {_brl(desejado)} seriam {_brl(cm_meta)} por mês.")))
     pag["itens"].append({"rotulo": "Qualidade de segurado", "valor": "pague cada parcela até o vencimento: assim você nunca fica mais de 12 meses sem contribuir e mantém a proteção de incapacidade e a pensão da família."})
+    pag["itens"].append({"rotulo": "Mês a mês, no vencimento", "valor": ("a contribuição é paga todo mês, até o dia 15 do mês seguinte (ou na folha do pró-labore)." if per == "mensal" else f"no {per} sobre o salário mínimo, cada guia vence no dia 15 do mês seguinte ao fim do período; nos demais casos, todo mês até o dia 15.") + " O valor do investimento não pode ser pago de uma vez: pago atrasado tem multa e juros e, depois da perda da qualidade de segurado, não conta para a carência (Lei 8.213/1991, art. 27, II)."})
+    pag["itens"].append({"rotulo": "Como emitir a guia", "valor": "Autônomo ou facultativo: no site do SAL da Receita (sal.rfb.gov.br) ou no Meu INSS > 'Emitir guia de pagamento', informe o NIT, o código (contribuinte individual: 1007 = 20%, 1163 = 11% no mínimo; facultativo: 1406 = 20%, 1473 = 11%), a competência e o valor da base; pague no banco ou pelo Pix do código de barras. Sócio com pró-labore: a empresa desconta 11% e paga pela DCTFWeb (DARF) até o dia 20."})
     if per != "mensal":
-        pag["itens"].append({"rotulo": "Atenção", "valor": f"o pagamento {per} na guia só vale para quem contribui sobre o salário mínimo (contribuinte individual ou facultativo); acima do mínimo, a guia é mensal. Pagar adiantado vários meses de uma vez é permitido."})
+        pag["itens"].append({"rotulo": "Atenção", "valor": f"o pagamento {per} na guia só vale para quem contribui sobre o salário mínimo (contribuinte individual ou facultativo); acima do mínimo, a guia é mensal. Mesmo no trimestral, cada competência tem o seu código e vencimento."})
     cron = {"titulo": "Cronograma", "itens": [{"rotulo": "Agora", "valor": "ajustar o pró-labore ou a guia para a base indicada"},
                                              {"rotulo": "Todo ano (janeiro)", "valor": "refazer o planejamento com o novo teto e o CNIS atualizado"},
                                              {"rotulo": _dt(date(max(data_ap.year - 1, hoje.year), data_ap.month, 1)), "valor": "conferir o CNIS e corrigir pendências antes do pedido"},
                                              {"rotulo": _dt(data_ap), "valor": "pedir a aposentadoria no Meu INSS"}]}
     return _res("Planejamento previdenciário do empresário" + (f" — {d['cliente']}" if d.get("cliente") else ""),
-                [("Aposenta em", _dt(data_ap)), ("Faltam", f"{M // 12} anos e {M % 12} meses"), ("Percentual do benefício", f"{coef * 100:.0f}%"),
+                [("Aposenta em", _dt(data_ap)), ("Faltam", _mtxt(M) if M else "já pode pedir"), ("Percentual do benefício", f"{coef * 100:.0f}%"),
                  ("Base mensal para a meta", "já cumpre a regra" if not M else (_brl(base_meta) + (" (como sócio)" if mei else "")) if alcanca else "acima do teto"),
                  ("Custo mensal" + (" (como sócio)" if mei else ""), _brl(cm_meta) if M else "sem custo: já pode pedir"), ("Custo até aposentar", _brl(cm_meta * M)),
                  ("Benefício estimado" + (" contribuindo para a meta" if mei else ""), _brl(ben_meta))] +
                 ([("Benefício como MEI", _brl(mn)), ("Custo como MEI até aposentar", _brl(cm_mei * M))] if mei else []) + [("Média atual", _brl(media))],
-                achados, [_p("Meu INSS", "Baixe o CNIS com remunerações para confirmar o tempo e a média usados aqui."),
-                          _p("Contabilidade", "Ajuste o pró-labore (ou o salário de contribuição do autônomo) para a base indicada; no pró-labore, a empresa retém 11% e recolhe pela DCTFWeb."),
-                          _p("Autônomo", "Sem pró-labore: pague a GPS código 1007 (20%) até o dia 15 do mês seguinte."),
-                          _p("Revisão anual", "Refaça o planejamento todo ano, com a portaria nova e o CNIS atualizado."),
-                          _p("Antes de pedir", "Perto da data, simule de novo e peça a aposentadoria no Meu INSS na data em que a regra for cumprida.")],
+                achados, [_p("Meu INSS", "Baixe o CNIS com remunerações para confirmar o tempo e a média usados aqui (Decreto 3.048/1999, art. 19).")] + extra_rot + [
+                          _p("Contabilidade", "Ajuste o pró-labore (ou o salário de contribuição do autônomo) para a base indicada; no pró-labore, a empresa retém 11% e recolhe pela DCTFWeb (Lei 8.212/1991, art. 21 e Lei 10.666/2003, art. 4º)."),
+                          _p("Autônomo", "Sem pró-labore: emita a guia todo mês no SAL da Receita (sal.rfb.gov.br) ou no Meu INSS > 'Emitir guia de pagamento': NIT, código 1007 (20%), competência e valor; pague até o dia 15 do mês seguinte. Não pague vários meses de uma vez (Lei 8.212/1991, arts. 21 e 30, II)."),
+                          _p("Revisão anual", "Refaça o planejamento todo ano, com a portaria nova e o CNIS atualizado (Portaria Interministerial MPS/MF 13/2026)."),
+                          _p("Antes de pedir", "Perto da data, simule de novo e peça a aposentadoria no Meu INSS na data em que a regra for cumprida (EC 103/2019, arts. 15 a 20).")],
                 {"colunas": ["Cenário", "Forma", "Base", "Custo mensal", "Custo até aposentar", "Benefício estimado", "Retorno do custo"], "linhas": linhas},
-                aviso="Estimativa com a regra de transição mais próxima, valores de hoje (sem correção nem reajuste) e coeficiente da EC 103/2019.",
-                blocos=[resumo_exec, pag, reg, adia, protecao, cron])
+                aviso="Estimativa com a regra de transição mais próxima, valores de hoje (sem correção nem reajuste) e coeficiente da EC 103/2019."
+                + (" O tempo de trabalho com risco não foi conferido sem o formulário PPP: a conta com ele só vale se a empresa confirmar." if sem_ppp else ""),
+                blocos=[resumo_exec, infl] + ([comp_esp] if comp_esp else []) + [pag, reg, adia, protecao, cron])
 
 
 _FUN["planejamento"] = planejamento
@@ -1067,15 +1232,40 @@ ESQUEMAS["planejamento"] = {"intro": "Seus dados de hoje, o objetivo e o valor q
                                        {"id": "sexo", "rotulo": "Sexo", "tipo": "opcao", "opcoes": [{"v": "m", "r": "Masculino"}, {"v": "f", "r": "Feminino"}]},
                                        {"id": "nascimento", "rotulo": "Nascimento", "tipo": "data"},
                                        {"id": "tempo_anos", "rotulo": "Tempo de contribuição hoje (anos)", "tipo": "numero"}, {"id": "tempo_meses", "rotulo": "e meses", "tipo": "numero"},
-                                       {"id": "tempo_2019_anos", "rotulo": "Tempo em 13/11/2019 (anos, opcional)", "tipo": "numero"},
-                                       {"id": "media_atual", "rotulo": "Média atual dos salários (CNIS)", "tipo": "moeda"},
-                                       {"id": "valor_desejado", "rotulo": "Aposentadoria que deseja por mês (no objetivo de alcançar um valor; até o teto)", "tipo": "moeda"},
+                                       {"id": "tempo_2019_anos", "rotulo": "Tempo de contribuição em 13/11/2019, data da Reforma (anos, opcional: está no extrato do INSS)", "tipo": "numero"},
+                                       {"id": "media_atual", "rotulo": "Média dos salários (está no extrato do Meu INSS, o CNIS)", "tipo": "moeda"},
+                                       {"se": {"objetivo": ["meta"]}, "id": "valor_desejado", "rotulo": "Aposentadoria que deseja por mês (no objetivo de alcançar um valor; até o teto)", "tipo": "moeda"},
                                        {"id": "forma", "rotulo": "Como contribui hoje", "tipo": "opcao", "opcoes": [{"v": k, "r": v} for k, v in FORMAS.items()]},
-                                       {"id": "contribuicao_atual", "rotulo": "Pró-labore ou salário de contribuição atual", "tipo": "moeda"},
-                                       {"id": "simples", "rotulo": "Empresa no Simples Nacional (exceto anexo IV)?", "tipo": "opcao", "opcoes": _sn},
-                                       {"id": "idade_pretendida", "rotulo": "Idade em que pretende se aposentar (opcional)", "tipo": "numero"}],
-                            "docs": ["cnis"]}
-for _f in ESQUEMAS["planejamento"]["campos"]:
+                                       {"se": {"forma": ["pro_labore", "autonomo"]}, "id": "contribuicao_atual", "rotulo": "Pró-labore ou salário de contribuição atual", "tipo": "moeda"},
+                                       {"se": {"forma": ["pro_labore"]}, "id": "simples", "rotulo": "A empresa paga o imposto pelo Simples Nacional (guia DAS)?", "tipo": "opcao", "opcoes": [
+                                           {"v": "sim", "r": "Sim (comércio, indústria ou serviço como TI, saúde, consultoria, manutenção)"},
+                                           {"v": "anexo4", "r": "Sim, e a atividade é construção, limpeza, vigilância ou advocacia"},
+                                           {"v": "nao", "r": "Não (Lucro Presumido ou Real)"}, {"v": "nao_sei", "r": "Não sei (veja na guia DAS ou pergunte ao contador)"}]},
+                                       {"id": "idade_pretendida", "rotulo": "Idade em que pretende se aposentar (opcional)", "tipo": "numero"},
+                                       {"id": "pcd", "rotulo": "É pessoa com deficiência? (o INSS define o grau na avaliação médica e social)", "tipo": "opcao", "opcoes": [{"v": "nao", "r": "Não"},
+                                           {"v": "leve", "r": "Leve: faz quase tudo sozinho, com pequenas adaptações (ex.: perda parcial de visão ou audição, amputação de dedos)"},
+                                           {"v": "moderada", "r": "Moderada: precisa de adaptação ou ajuda em parte das tarefas (ex.: usa muleta ou prótese, baixa visão importante)"},
+                                           {"v": "grave", "r": "Grave: depende de outra pessoa ou de equipamento na maior parte do dia (ex.: cadeira de rodas, cegueira total)"},
+                                           {"v": "nao_sei", "r": "Tenho deficiência, mas não sei o grau: responda as 3 perguntas abaixo"}]},
+                                       *[{"se": {"pcd": ["nao_sei"]}, "id": k, "rotulo": r, "tipo": "opcao", "opcoes": [{"v": "sozinho", "r": "Faço sozinho"}, {"v": "adaptacao", "r": "Faço com adaptação ou aparelho"},
+                                                                                           {"v": "ajuda", "r": "Preciso de ajuda às vezes"}, {"v": "depende", "r": "Dependo de outra pessoa"}]}
+                                         for k, r in (("pcd_cuidados", "Se não sabe o grau: cuidar de si (banho, vestir, comer)"), ("pcd_locomocao", "Se não sabe o grau: sair de casa e se locomover"),
+                                                      ("pcd_trabalho", "Se não sabe o grau: trabalhar e se comunicar"))],
+                                       {"se": {"pcd": ["leve", "moderada", "grave", "nao_sei"]}, "id": "pcd_laudo", "rotulo": "Data do primeiro laudo da deficiência", "tipo": "data"},
+                                       {"id": "categoria_reduzida", "rotulo": "Categoria com tempo reduzido?", "tipo": "opcao", "opcoes": [{"v": "nao", "r": "Não"}, {"v": "professor", "r": "Professor(a) da educação infantil, fundamental ou médio"}, {"v": "rural", "r": "Trabalhador(a) rural"}]},
+                                       {"se": {"categoria_reduzida": ["professor", "rural"]}, "id": "reduzida_anos", "rotulo": "Anos nessa categoria (magistério ou rural)", "tipo": "numero"},
+                                       {"id": "ainda_na_condicao", "rotulo": "Ainda trabalha nessa situação (com risco à saúde, com a deficiência, como professor ou no campo)?", "tipo": "opcao", "opcoes": [{"v": "s", "r": "Sim, continuo"}, {"v": "n", "r": "Não, só o tempo que já tenho"}]}],
+                            "tabela": [{"id": "empresa", "rotulo": "Empresa", "tipo": "texto"}, {"id": "inicio", "rotulo": "Início", "tipo": "data"}, {"id": "fim", "rotulo": "Fim (vazio se atual)", "tipo": "data"},
+                                       {"id": "funcao", "rotulo": "Função na carteira", "tipo": "texto"},
+                                       {"id": "especial", "rotulo": "Trabalho com risco à saúde? (barulho, química, eletricidade, hospital...)", "tipo": "opcao", "opcoes": [{"v": "sim", "r": "Sim, pode contar a mais"}, {"v": "nao", "r": "Não"}]},
+                                       {"id": "no_cnis", "rotulo": "Aparece no extrato do INSS (CNIS)?", "tipo": "opcao", "opcoes": [{"v": "sim", "r": "Sim"}, {"v": "nao", "r": "Não (só na carteira)"}]},
+                                       {"se": {"especial": ["sim"]}, "id": "ppp", "rotulo": "Formulário da empresa sobre os riscos (PPP)", "tipo": "opcao", "opcoes": [{"v": "enviar", "r": "Vou enviar o PPP"}, {"v": "sem", "r": "Seguir sem ele por enquanto"}]}],
+                            "tabela_titulo": "Seus empregos", "tabela_ajuda": "O app preenche lendo o extrato do INSS e a carteira de trabalho, e marca os empregos que podem ter risco à saúde pela função. Esse tempo pode contar a mais, mas a empresa precisa confirmar num formulário chamado PPP. Em cada emprego marcado, diga se vai enviar o PPP ou seguir sem ele.",
+                            "instrucao": ("Em 'linhas', liste cada vínculo do CNIS e da carteira (empresa, início, fim, função). Marque especial = sim quando a função ou a atividade costuma ter agente nocivo "
+                                          "(ex.: soldador, eletricista, frentista, vigilante armado, enfermeiro, técnico de radiologia, motorista de caminhão ou ônibus até 1995, metalúrgico, mineiro, "
+                                          "trabalho com ruído, químicos ou agentes biológicos) ou quando o CNIS traz indicador de atividade especial; senão, especial = nao. Marque no_cnis = nao quando o vínculo está na carteira mas não aparece no CNIS. Deixe ppp vazio."),
+                            "docs": ["cnis", "ctps", "ppp"]}
+for _f in ESQUEMAS["planejamento"]["campos"] + ESQUEMAS["planejamento"]["tabela"]:
     ROTULOS.setdefault(_f["id"], re.sub(r"\s*\(.*\)$", "", _f["rotulo"]))
 
 # ---------------------------------------------------------------- base normativa de cada serviço (mostrada no resultado e na tela da equipe)
@@ -1098,3 +1288,6 @@ BASE_LEGAL = {
     "guia_atraso": ["Lei 8.212/1991, arts. 21, 30, II, e 45-A", "Lei 9.430/1996, art. 61 (multa e juros)", "Lei 8.213/1991, art. 27, II (carência)", "Decreto 3.048/1999, arts. 216 e 239"],
     "planejamento": ["EC 103/2019, arts. 15 a 20 e 26", "Lei 8.212/1991, arts. 21, 22 e 28", "LC 123/2006, art. 13, VI (CPP no Simples)", "LC 123/2006, art. 18-A, § 3º, IV (MEI)"],
 }
+
+
+import enquadramento  # noqa: E402,F401  (registra o motor de enquadramento tributário)

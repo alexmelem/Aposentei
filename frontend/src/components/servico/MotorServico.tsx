@@ -7,6 +7,7 @@ import { API_URL, api, getToken } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { uploadForm } from "@/src/utils/upload";
 import { PlanejamentoExtras } from "./PlanejamentoExtras";
+import { PassosMarcaveis } from "./PassosMarcaveis";
 
 type Campo = { id: string; rotulo: string; tipo: string; opcoes?: { v: string; r: string }[] };
 type Props = { slug: string; base: "/motores" | "/office/motores"; caseId?: string; testID?: string; onResultado?: () => void };
@@ -51,10 +52,13 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
     } catch (e: any) { setErr(msgErro(e, "Não conseguimos ler os seus documentos agora. Envie um arquivo ou preencha à mão.")); } finally { setBusy(""); }
   };
 
+  // pergunta que não se aplica (pela resposta de outra) some do formulário e não vai no cálculo
+  const visivel = (c: any) => !c.se || Object.entries(c.se as Record<string, string[]>).some(([k, vs]) => vs.includes(String(dados[k] ?? "")));
   const calcular = async () => {
     setBusy("calc"); setErr(null); setRes(null);
     try {
-      const r = await api<any>(`${base}/${slug}`, { method: "POST", body: JSON.stringify({ dados: { ...dados, ...(esq?.tabela ? { linhas } : {}) }, case_id: caseId || null }) });
+      const vis = Object.fromEntries(Object.entries(dados).filter(([k]) => { const c = (esq?.campos || []).find((x: any) => x.id === k); return !c || visivel(c); }));
+      const r = await api<any>(`${base}/${slug}`, { method: "POST", body: JSON.stringify({ dados: { ...vis, ...(esq?.tabela ? { linhas } : {}) }, case_id: caseId || null }) });
       setRes(r); onResultado?.();
     } catch (e: any) { setErr(msgErro(e, "Não foi possível calcular agora.")); } finally { setBusy(""); }
   };
@@ -101,6 +105,12 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
         <View style={s.card} testID={`${testID}-docs`}>
           <Text style={s.t}>O que cada documento precisa ter</Text>
           {esq.documentos.map((d: any) => <Text key={d.kind} style={s.small}>• <Text style={{ fontWeight: "700", color: colors.onSurface }}>{d.nome}:</Text> {d.deve_conter.join(", ")}</Text>)}
+          {Object.entries(esq.como_obter || {}).map(([k, passos]: [string, any]) => (
+            <View key={k} style={s.comoBox} testID={`${testID}-como-${k}`}>
+              <Text style={s.t}>Como conseguir: {(esq.documentos.find((d: any) => d.kind === k)?.nome || k).split(" (")[0]}</Text>
+              {passos.map((p: string, i: number) => <Text key={i} style={s.small}>{i + 1}. {p}</Text>)}
+            </View>
+          ))}
         </View>
       ) : null}
       <Text style={s.t}>Preencher automaticamente</Text>
@@ -124,28 +134,30 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
           <Text style={s.small}>Campos preenchidos pela leitura. Confira cada um antes de calcular.</Text>
         </View>
       ) : null}
-      {(esq.campos || []).map((c: Campo) => campo(c, dados[c.id], (x) => setDados((d) => ({ ...d, [c.id]: x })), `${testID}-${c.id}`))}
+      {(esq.campos || []).filter(visivel).map((c: Campo) => campo(c, dados[c.id], (x) => setDados((d) => ({ ...d, [c.id]: x })), `${testID}-${c.id}`))}
       {esq.tabela ? (<>
+        <Text style={s.t} testID={`${testID}-tabela-titulo`}>{esq.tabela_titulo || "Linhas da tabela"}</Text>
+        {esq.tabela_ajuda ? <Text style={s.small}>{esq.tabela_ajuda}</Text> : null}
         {linhas.map((ln, i) => (
           <View key={i} style={s.linha} testID={`${testID}-linha-${i}`}>
             <View style={s.linhaTop}><Text style={s.t}>Linha {i + 1}</Text>
               {linhas.length > 1 ? <Pressable testID={`${testID}-remover-${i}`} onPress={() => setLinhas((l) => l.filter((_, j) => j !== i))} style={s.mini} accessibilityLabel="Remover linha"><MaterialCommunityIcons name="trash-can-outline" size={22} color={colors.error} /></Pressable> : null}
             </View>
-            <View style={s.grade}>{esq.tabela.map((c: Campo) => campo(c, ln[c.id], (x) => setLinhas((l) => l.map((r, j) => (j === i ? { ...r, [c.id]: x } : r))), `${testID}-l${i}-${c.id}`, true))}</View>
+            <View style={s.grade}>{esq.tabela.filter((c: any) => !c.se || Object.entries(c.se as Record<string, string[]>).some(([k, vs]) => vs.includes(String(ln[k] ?? "")))).map((c: Campo) => campo(c, ln[c.id], (x) => setLinhas((l) => l.map((r, j) => (j === i ? { ...r, [c.id]: x } : r))), `${testID}-l${i}-${c.id}`, true))}</View>
           </View>
         ))}
         <Pressable testID={`${testID}-add`} onPress={() => setLinhas((l) => [...l, { ...(l[l.length - 1]?.tipo ? { tipo: l[l.length - 1].tipo } : {}) }])} style={s.link}><Text style={s.linkT}>+ Incluir linha</Text></Pressable>
       </>) : null}
       <Pressable testID={`${testID}-calcular`} onPress={calcular} disabled={!!busy} style={[s.btn, busy && { opacity: 0.6 }]} accessibilityRole="button">
-        {busy === "calc" ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{base === "/office/motores" ? "Gerar resultado (consome o crédito)" : "Calcular"}</Text>}
+        {busy === "calc" ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{base === "/office/motores" ? (esq.usa_ia === false ? "Gerar resultado (sem custo de IA na assinatura)" : "Gerar resultado (consome o crédito)") : "Calcular"}</Text>}
       </Pressable>
       {err ? <Text style={[s.small, { color: colors.error }]} testID={`${testID}-erro`}>{err}</Text> : null}
-      {res ? <Resultado r={res} pdf={pdf} base={base} testID={`${testID}-res`} /> : null}
+      {res ? <Resultado r={res} pdf={pdf} base={base} slug={slug} testID={`${testID}-res`} /> : null}
     </View>
   );
 }
 
-function Resultado({ r, pdf, base, testID }: { r: any; pdf: (tipo?: "pdf" | "gps" | "docx") => void; base: string; testID: string }) {
+function Resultado({ r, pdf, base, slug, testID }: { r: any; pdf: (tipo?: "pdf" | "gps" | "docx") => void; base: string; slug: string; testID: string }) {
   return (
     <View style={s.root} testID={testID}>
       <Text style={s.h2}>{r.titulo}</Text>
@@ -181,11 +193,8 @@ function Resultado({ r, pdf, base, testID }: { r: any; pdf: (tipo?: "pdf" | "gps
         </View>
       ))}
       {r.texto ? <View style={s.card} testID={`${testID}-texto`}><Text style={s.t}>{/Leitura do auto/.test(r.titulo) ? "Minuta de defesa (impugnação)" : "Texto pronto"}</Text><Text selectable style={s.lead}>{r.texto}</Text></View> : null}
-      <Text style={s.h2}>Passo a passo de aplicação</Text>
-      {r.roteiro.map((p: any, i: number) => (
-        <View key={i} style={s.passo} testID={`${testID}-passo-${i}`}><View style={s.num}><Text style={s.numT}>{i + 1}</Text></View>
-          <View style={{ flex: 1 }}><Text style={s.t}>{p.onde}</Text><Text style={s.lead}>{p.texto}</Text></View></View>
-      ))}
+      <PassosMarcaveis refId={r.rid ? `motor:${r.rid}` : undefined} passos={(r.roteiro || []).map((p: any) => ({ titulo: p.onde, texto: p.texto }))}
+        titulo={r.titulo || "Relatório"} url={base === "/office/motores" ? "/escritorio" : `/servico/${slug}`} testID={`${testID}-passos`} />
       {r.base_legal?.length ? <View style={s.card} testID={`${testID}-base-legal`}><Text style={s.t}>Base normativa</Text>{r.base_legal.map((x: string) => <Text key={x} style={s.small}>• {x}</Text>)}</View> : null}
       {r.aviso ? <Text style={s.small}>{r.aviso}</Text> : null}
       {r.rid ? <Pressable testID={`${testID}-pdf`} onPress={() => pdf()} style={s.btn2} accessibilityRole="button"><MaterialCommunityIcons name="file-pdf-box" size={22} color={colors.brandPrimary} /><Text style={s.btn2T}>{/Planejamento/.test(r.titulo) && base === "/office/motores" ? "Baixar a proposta em PDF (com a sua marca)" : "Baixar em PDF"}</Text></Pressable> : null}
@@ -197,6 +206,7 @@ function Resultado({ r, pdf, base, testID }: { r: any; pdf: (tipo?: "pdf" | "gps
 
 const s = StyleSheet.create({
   root: { gap: spacing.md },
+  comoBox: { gap: 4, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   h2: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   t: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
   lead: { fontSize: fontSize.base, lineHeight: 24, color: colors.onSurface },

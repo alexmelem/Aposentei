@@ -47,6 +47,7 @@ export default function Escritorio() {
   const [proto, setProto] = useState<any>(null);
   const [check, setCheck] = useState<Record<string, boolean>>({});
   const [tab, setTab] = useState<(typeof TABS)[number]>("Carteira");
+  const [novoCli, setNovoCli] = useState(false);
   const [q, setQ] = useState("");
   const [outro, setOutro] = useState(false);
   const { perfil: perfilParam } = useLocalSearchParams<{ perfil?: string }>();
@@ -92,6 +93,17 @@ export default function Escritorio() {
   };
 
   const owner = d?.role === "proprietario";
+  const formCli = (foco: boolean) => (
+    <>
+      <Text style={[styles.h, !foco && { marginTop: spacing.md }]}>Novo cliente</Text>
+      <TextInput testID="office-client-name" autoFocus={foco} style={styles.input} value={cli.name} onChangeText={(v) => setCli({ ...cli, name: v })} placeholder="Nome do cliente" placeholderTextColor={colors.muted} />
+      <TextInput testID="office-client-contact" style={styles.input} value={cli.contact} onChangeText={(v) => setCli({ ...cli, contact: v })} placeholder="Contato" placeholderTextColor={colors.muted} />
+      <PrimaryButton testID="office-client-add" title="Adicionar cliente" variant="outline" loading={busy} disabled={cli.name.trim().length < 2}
+        onPress={() => run(() => api("/office/clients", { method: "POST", body: JSON.stringify(cli), ...oh(cur) }), "Cliente adicionado.", () => { setCli({ name: "", contact: "" }); setNovoCli(false); })} />
+      {foco ? <Pressable testID="clientes-form-cancelar" onPress={() => setNovoCli(false)} style={{ minHeight: 44, justifyContent: "center", alignItems: "center" }} accessibilityRole="button"><Text style={styles.small}>Cancelar</Text></Pressable> : null}
+    </>
+  );
+
   return (
     <View style={styles.root}>
       <ScreenHeader title={(perfilParam || eu?.perfil_inicial) === "contabil" ? "Minha contabilidade" : (perfilParam || eu?.perfil_inicial) === "empresa" ? "Minha empresa" : "Meu escritório"} noBack={Platform.OS === "web"} />
@@ -123,6 +135,9 @@ export default function Escritorio() {
             <PrimaryButton testID="office-assento-tentar" title="Tentar de novo" onPress={() => { setRk((x: number) => x + 1); load(); }} />
           </View>
         ) : null}
+        {mine && mine.length && !outro ? (
+          <EspacoSeletor recarregar={rk} sujo={!!(cli.name || caseTitle || inv.email)} onTrocou={(id) => { setCli({ name: "", contact: "" }); setCaseTitle(""); setTab("Carteira"); setCur(id); }} onAbrirOutro={() => setOutro(true)} />
+        ) : null}
         {!encerrado && tab === "Carteira" ? <QuizPerfil perfil={String(perfilParam || d?.office?.kind || perfilIni || "escritorio")} testID="office-quiz" noEspaco /> : null}
         {!encerrado && tab === "Carteira" ? <PainelEspaco key={rk} /> : null}
         {encerrado ? (
@@ -130,9 +145,6 @@ export default function Escritorio() {
             <Text style={styles.t}>Seu acesso a este espaço foi encerrado pelo administrador.</Text>
             <PrimaryButton testID="office-encerrado-ok" title="Entendi" onPress={() => { setEncerrado(false); setRk(rk + 1); load(); }} />
           </View>
-        ) : null}
-        {mine && mine.length && !outro ? (
-          <EspacoSeletor recarregar={rk} sujo={!!(cli.name || caseTitle || inv.email)} onTrocou={(id) => { setCli({ name: "", contact: "" }); setCaseTitle(""); setTab("Carteira"); setCur(id); }} onAbrirOutro={() => setOutro(true)} />
         ) : null}
         {mine && (!mine.length || outro) ? (
           <PrimeiroAto inicial={perfilIni} reduzido={outro} onCancelar={() => setOutro(false)} onCriado={() => { setOutro(false); setCur(null); setRk(rk + 1); setMsg({ ok: true, t: "Espaço criado." }); load(); }} />
@@ -224,13 +236,10 @@ export default function Escritorio() {
               </View>
             ))}
             {!clients.length ? <Text style={styles.small}>Nenhum cliente ainda.</Text> : null}
-            <Text style={[styles.h, { marginTop: spacing.md }]}>Novo cliente</Text>
-            <TextInput testID="office-client-name" style={styles.input} value={cli.name} onChangeText={(v) => setCli({ ...cli, name: v })} placeholder="Nome do cliente" placeholderTextColor={colors.muted} />
-            <TextInput testID="office-client-contact" style={styles.input} value={cli.contact} onChangeText={(v) => setCli({ ...cli, contact: v })} placeholder="Contato" placeholderTextColor={colors.muted} />
-            <PrimaryButton testID="office-client-add" title="Adicionar cliente" variant="outline" loading={busy} disabled={cli.name.trim().length < 2}
-              onPress={() => run(() => api("/office/clients", { method: "POST", body: JSON.stringify(cli), ...oh(cur) }), "Cliente adicionado.", () => setCli({ name: "", contact: "" }))} />
+            {formCli(false)}
           </View> : null}
-          {tab === "Clientes" ? <ClientesServicos clients={clients} onCadastrar={() => setTab("Carteira")} /> : null}
+          {tab === "Clientes" && novoCli ? <View style={[styles.card, { borderColor: colors.brandPrimary }]} testID="clientes-form">{formCli(true)}</View> : null}
+          {tab === "Clientes" ? <ClientesServicos clients={clients} onCadastrar={() => setNovoCli(true)} /> : null}
           {tab === "Casos" ? <View style={styles.card} testID="office-cases">
             <Text style={styles.h}>Casos (acervo com versões)</Text>
             <Text style={styles.small}>Cada análise vira uma versão nova, que não pode ser editada, com código de integridade e histórico.</Text>

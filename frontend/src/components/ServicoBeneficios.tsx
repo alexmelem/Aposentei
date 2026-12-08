@@ -26,7 +26,7 @@ export function ServicoBeneficios({ item }: { item: any }) {
 }
 
 const s = StyleSheet.create({
-  box: { gap: spacing.sm, backgroundColor: colors.surfaceSecondary, borderRadius: radius.md, padding: spacing.md, borderWidth: 1, borderColor: colors.border },
+  box: { gap: spacing.sm, backgroundColor: colors.surface, borderRadius: radius.md, padding: spacing.md, borderWidth: 1, borderColor: colors.border },
   row: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start" },
   rot: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
   txt: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22 },

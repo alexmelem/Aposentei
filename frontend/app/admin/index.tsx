@@ -12,7 +12,6 @@ import { fmtDate } from "@/src/utils/format";
 import { FinancePanel } from "@/src/components/admin/FinancePanel";
 import { PromoCodesPanel } from "@/src/components/admin/PromoCodesPanel";
 import { SupportChatsPanel } from "@/src/components/admin/SupportChatsPanel";
-import { LegalChatsPanel } from "@/src/components/admin/LegalChatsPanel";
 import { CreditsPanel } from "@/src/components/admin/CreditsPanel";
 import { AiStudioPanel } from "@/src/components/admin/AiStudioPanel";
 import { IntegrationHealth } from "@/src/components/admin/IntegrationHealth";
@@ -25,7 +24,7 @@ const CFILTERS = [
   { k: "em_preparacao", l: "Preparando" }, { k: "protocolado", l: "Protocolado" }, { k: "em_analise", l: "Em análise" }, { k: "exigencia", l: "Exigência" }, { k: "pericia_agendada", l: "Perícia" }, { k: "avaliacao_social_agendada", l: "Avaliação social" },
   { k: "deferido", l: "Aprovado" }, { k: "indeferido", l: "Negado" }, { k: "recurso", l: "Recurso" }, { k: "judicial", l: "Na Justiça" }, { k: "rescindido", l: "Rescindido" },
 ];
-type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "ppp" | "assinaturas" | "depoimentos" | "financeiro" | "cupons" | "duvidas" | "juridico" | "creditos" | "estudio" | "ajustes";
+type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "ppp" | "assinaturas" | "depoimentos" | "financeiro" | "cupons" | "duvidas" | "creditos" | "estudio" | "ajustes";
 const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: "tarefas", label: "Tarefas pendentes", icon: "clipboard-check-multiple" },
   { key: "duvidas", label: "Dúvidas sobre o app", icon: "chat-question" },
@@ -300,8 +299,6 @@ export default function AdminHome() {
         <FinancePanel bottom={insets.bottom} />
       ) : tab === "duvidas" ? (
         <SupportChatsPanel bottom={insets.bottom} />
-      ) : tab === "juridico" ? (
-        <LegalChatsPanel bottom={insets.bottom} />
       ) : tab === "creditos" ? (
         <CreditsPanel bottom={insets.bottom} />
       ) : tab === "cupons" ? (
@@ -312,8 +309,8 @@ export default function AdminHome() {
       ) : tab === "ajustes" ? (
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xl }}>
           <Text style={styles.secao}>Integrações e chaves</Text>
-          <IntegrationHealth />
           <Item testID="admin-open-integrations" icon="key-variant" label="Chaves de integração: Gemini, Asaas e Google Agenda" onPress={() => router.push({ pathname: "/admin/settings", params: { section: "integracoes" } })} />
+          <IntegrationHealth />
           <Text style={styles.secao}>Assinaturas e cobrança</Text>
           <Item testID="admin-open-custos-ia" icon="chart-line" label="Custo de IA por perfil e margem das assinaturas" onPress={() => router.push("/admin/custos-ia" as any)} />
           <Item testID="admin-open-teste-links" icon="ticket-confirmation-outline" label="Links de teste grátis (24 horas)" onPress={() => router.push("/admin/teste-links" as any)} />

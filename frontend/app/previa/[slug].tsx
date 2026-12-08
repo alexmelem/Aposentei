@@ -10,7 +10,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
 const brl = (v: number) => `R$ ${v.toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".").replace(",00", "")}`;
-const NOME: Record<string, string> = { escritorio: "advogados e escritórios", contabil: "contadores", empresa: "empresas" };
+const NOME: Record<string, string> = { consumidor: "você e a sua família", escritorio: "advogados e escritórios", contabil: "contadores", empresa: "empresas" };
 const CICLO: Record<string, string> = { mensal: "Mensal", trimestral: "Trimestral", semestral: "Semestral", anual: "Anual" };
 
 /** Prévia do serviço profissional para o visitante: o que faz, o que entrega e em quais planos entra, antes de criar a conta. */

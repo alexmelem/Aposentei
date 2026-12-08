@@ -4,7 +4,7 @@ empresa), a página do serviço mostra o que precisa ser enviado. Os tipos usam 
 D = {
     "cnis": ("CNIS (extrato do INSS)", "PDF baixado do Meu INSS ou foto nítida de todas as páginas"),
     "ppp": ("PPP (da empresa)", "PDF ou foto de todas as páginas, com assinatura"),
-    "ctps": ("Carteira de Trabalho", "Foto das páginas de contrato ou PDF da carteira digital"),
+    "ctps": ("Carteira de Trabalho", "Foto das páginas de contrato (modelo de papel) ou PDF exportado do app Carteira de Trabalho Digital"),
     "carta_inss": ("Carta do INSS (concessão ou negativa)", "PDF do Meu INSS ou foto da carta inteira"),
     "extrato_pagamento": ("Extrato de pagamento do benefício", "PDF do Meu INSS (extrato de pagamento)"),
     "laudo": ("Laudo médico", "Foto ou PDF com CID, data, assinatura e CRM"),
@@ -19,6 +19,9 @@ D = {
     "informe_rendimentos": ("Informe de rendimentos", "PDF do Meu INSS ou da fonte pagadora, um por ano"),
     "declaracao_ir": ("Declarações do Imposto de Renda", "PDF da declaração e do recibo de cada ano"),
     "contracheques": ("Contracheques de cada emprego", "PDF ou foto de cada mês, de todos os empregos"),
+    "nf": ("Notas fiscais emitidas", "XML ou PDF das notas do mês (ou do período a conferir)"),
+    "pgdas": ("Extrato do PGDAS-D ou DAS", "PDF do extrato do Simples do último mês, com o RBT12"),
+    "cartao_cnpj": ("Cartão CNPJ", "PDF do comprovante de inscrição (Receita Federal)"),
 }
 _O, _F = True, False
 MAPA = {
@@ -56,7 +59,8 @@ MAPA = {
     "isencao-ir-doenca-grave": [("laudo", _O), ("informe_rendimentos", _O), ("declaracao_ir", _F)],
     "restituicao-teto": [("contracheques", _O), ("guias", _F), ("cnis", _F)],
     "guia-contribuicao-atraso": [("cnis", _F), ("guias", _F)],
-    "planejamento-empresario": [("cnis", _O)],
+    "planejamento-empresario": [("cnis", _O), ("ctps", _F)],
+    "conferencia-enquadramento": [("nf", _O), ("pgdas", _O), ("cartao_cnpj", _F)],
     "requerimento-beneficio-trabalhador": [("cnis", _O), ("ctps", _F)],
     "revisao-beneficio-trabalhador": [("carta_inss", _O), ("cnis", _O)],
     "recurso-indeferimento-trabalhador": [("carta_inss", _O), ("cnis", _O)],
@@ -65,11 +69,30 @@ MAPA = {
 }
 
 
+# Documento essencial: é o próprio objeto do serviço (sem ele não há o que ler ou conferir). Os demais "obrigatórios" não travam:
+# o cliente pode seguir sem eles, aceitando que o resultado fica menos preciso e que vai precisar comprovar depois.
+ESSENCIAL = {
+    "relatorio-caso": {"cnis"}, "relatorio-caso-especial": {"cnis"}, "leitura-cnis": {"cnis"}, "leitura-cnis-ppp": {"cnis"},
+    "revisao-beneficio": {"carta_inss"}, "analise-revisao": {"carta_inss"}, "peticao-revisao": {"carta_inss"}, "revisao-beneficio-trabalhador": {"carta_inss"},
+    "recurso-negativa": {"carta_inss"}, "recurso-indeferimento": {"carta_inss"}, "peca-judicial-recurso": {"carta_inss"}, "recurso-indeferimento-trabalhador": {"carta_inss"},
+    "acao-justica": {"carta_inss"}, "conferencia-carta": {"carta_inss"},
+    "pagamento-nao-recebido": {"extrato_pagamento"}, "conferencia-pagamento": {"extrato_pagamento"}, "requerimento-pagamento": {"extrato_pagamento"},
+    "correcao-vinculos": {"ctps"}, "preparacao-pericia": {"laudo"}, "preparacao-pericia-trabalhador": {"laudo"}, "isencao-ir-doenca-grave": {"laudo"},
+    "auditoria-exposicao": {"ltcat"}, "mapa-tecnico-tempo-especial": {"ppp"}, "mapa-envelhecimento": {"lista_funcoes"},
+    "mapa-auto-infracao": {"auto_infracao"}, "guia-orientacao-defesa": {"auto_infracao"}, "guia-defesa-administrativa": {"auto_infracao"}, "tese-defensiva-auto": {"auto_infracao"},
+    "conferencia-evento-folha": {"folha"}, "conferencia-retencao": {"folha"}, "simulacao-desoneracao": {"folha"}, "diagnostico-passivo": {"folha"},
+    "conferencia-compensacao": {"guias"}, "restituicao-teto": {"contracheques"}, "conferencia-enquadramento": {"nf"},
+}
+AVISO_SEM_DOC = ("Sem esses documentos o resultado pode ficar diferente do real (distorcido), e o que não foi conferido vai precisar ser comprovado depois, "
+                 "no Meu INSS, na Receita ou na Justiça. Você pode enviar a qualquer momento nesta mesma tela para refazer o resultado.")
+
+
 def exigencias(slug: str, enviados: set | None = None) -> list:
     """Lista fechada por serviço; serviço sem exigência (diagnóstico, acompanhamento) devolve lista vazia."""
-    enviados = enviados or set()
-    return [{"kind": k, "label": D[k][0], "formato": D[k][1], "obrigatorio": o, "enviado": k in enviados} for k, o in MAPA.get(slug, [])]
+    enviados, ess = enviados or set(), ESSENCIAL.get(slug, set())
+    return [{"kind": k, "label": D[k][0], "formato": D[k][1], "obrigatorio": o, "essencial": k in ess, "enviado": k in enviados} for k, o in MAPA.get(slug, [])]
 
 
-def pronto(lista: list) -> bool:
-    return all(x["enviado"] for x in lista if x["obrigatorio"])
+def pronto(lista: list, aceite: bool = False) -> bool:
+    """Só o documento essencial trava. Os outros obrigatórios travam até o cliente aceitar seguir sem eles."""
+    return all(x["enviado"] for x in lista if x["essencial"]) and (aceite or all(x["enviado"] for x in lista if x["obrigatorio"]))

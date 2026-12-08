@@ -1,0 +1,40 @@
+{
+  "summary": "Iteration 194. Backend: the new file test_iter194_isencao_pcd_enquadramento.py passes 19 of 19. Regressions also pass when each file is run on its own: iter193 17/17 and iter192 15/15. Isenção de IR: the schema has situacao_receita (normal/malha/intimacao) and prazo_exigencia (data). The 'Exigências da Receita e do INSS' block always appears (Laudo, Para cada ano retificado, Pedido no INSS, Se a Receita discordar with 30 dias). With malha, the e-CAC path is shown. With intimacao and a deadline of 5 days or less (or already past), the first finding is an erro that shows the deadline date. A deadline of 6 or more days gives an alerta. The 'Retificadora AAAA' blocks are kept. The admin POST returns a rid and the PDF is generated (%PDF). Planejamento: pcd has the options nao/leve/moderada/grave/nao_sei, with the criteria in the text, plus pcd_cuidados, pcd_locomocao and pcd_trabalho (sozinho/adaptacao/ajuda/depende). With nao_sei, the grade is estimated (adaptacao+ajuda+adaptacao=moderada, depende+ajuda+ajuda=grave) and used in the calculation (same date as choosing moderada). The alert 'Grau estimado pelas suas respostas' appears. With mixed PPP, the main result equals the one with only the vínculo that has a PPP, and the ressalva is kept. The schema has tabela_titulo and no 'instrucao'. Enquadramento retests: comércio without ICMS uses 7% (Simples R$198.700 < Presumido R$314.200). ISS 0 entered counts as 0. Above 3,6 mi the Simples adds ISS (+R$200k at 5% of 4 mi). Note rates use a comma. A failed AI reading returns 502 and charges nothing. Frontend at 390px: on the contábil vitrine, conferencia-enquadramento is in 'Imposto e contribuição'; on the empresa vitrine it is in 'Impostos da empresa'; no 'Outros serviços' group. Labels show 'Sem custo de IA' and 'Usa créditos de IA'. espaco-motor-tabela-titulo shows 'Seus vínculos de trabalho'. The full UI flow for nao_sei + Gerar resultado shows the 'Grau estimado: moderada' alert. The UI flow for Isenção with intimacao + a deadline 3 days away shows the erro first and the Exigências block. On the consumer service page, servico-beneficios is rgb(255,255,255) inside servico-resumo rgb(253,248,241). Open issues: (1) the 193 item about the MEI 'menor custo' message is still not fixed; (2) with mixed PPP the texts contradict the result; (3) the office button text says 'liberado na assinatura' but debited 21 credits from an office without a subscription; (4) minor items. No deprecated packages found (expo-av, expo-barcode-scanner, expo-background-fetch).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "motores enquadramento (enquadramento.py:129-132)", "issue": "Item from iter193 NOT fixed: with regime_atual=mei and RBT12 above R$81 mil (e.g. 150 mil), the result shows the erro 'passa o limite do MEI' and also the ok 'O regime atual (MEI) é o de menor custo'. The else branch runs because 'mei' is mapped to 'simples'. Suppress this message when MEI is over the limit."},
+      {"endpoint": "motores planejamento, mixed PPP (motores.py:1093 and 1121-1129)", "issue": "The calculation is correct: the main result uses only the vínculo with a PPP (08/12/2038, same as the case with only vínculo 1). The texts contradict it: (a) the Ressalva says 'O resultado principal não usa o tempo especial', but here it uses part of it; (b) in the 'Com e sem o tempo especial' block, the 'Com o tempo especial' row shows the date with only one vínculo (08/12/2038) but says 'precisa do PPP de 2 vínculos · não analisado (sem PPP)'. There is no scenario with both vínculos (08/08/2031). When com_algum is true, the Ressalva should say the main result counts only the vínculos that have a PPP, and the comparison should show 'with every PPP'."},
+      {"endpoint": "motores planejamento pcd=nao_sei", "issue": "With nao_sei and none of the 3 questions answered (with a laudo date), the score is 9 and the grade is None. The deficiency is ignored without any alert. Warn the user to answer the 3 questions."},
+      {"endpoint": "motores isencao_ir esquema", "issue": "No tabela_titulo, so the form shows the generic 'Linhas da tabela'. Suggestion: 'Imposto retido por ano (informe de rendimentos)'. Also, the values in the Exigências block start with a lowercase letter ('laudo de serviço…', 'intimação recebida…')."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MotorServico calcular button (office)", "issue": "For an office WITHOUT a subscription (avulso credits only), the button for a SEM_IA service (planejamento-empresario) says 'Gerar resultado (liberado na assinatura)', but the run debited 21 credits (consumos status 'debitado'). The text depends only on esq.usa_ia, not on whether a subscription is active. This was a 193 action item and is still open. Reference: /app/frontend/src/components/servico/MotorServico.tsx:143", "testID": "espaco-motor-calcular", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter194_isencao_pcd_enquadramento.py", "/app/backend/tests/ui194_setup.py", "/app/test_reports/pytest/pytest_iter194.xml"],
+  "action_items": [
+    "enquadramento.py:129-132: do not show 'O regime atual (MEI) é o de menor custo' when regime=mei and RBT12 > 81 mil.",
+    "motores.py planejamento: when PPP is mixed (com_algum and sem_ppp), change the Ressalva to say that the main result counts the tempo especial only from the vínculos with a PPP. In 'Com e sem o tempo especial', show the scenario with every PPP sent (all vínculos) and fix the count in 'precisa do PPP de N vínculos'.",
+    "MotorServico.tsx:143: base the office button text on whether a subscription is active (for example, 'Gerar resultado (usa N créditos)' when there is no subscription).",
+    "Planejamento pcd=nao_sei with no answers: add an alert asking the user to answer the 3 questions.",
+    "Optional: tabela_titulo for isencao_ir; start the Exigências values with a capital letter."
+  ],
+  "critical_code_review_comments": [
+    "_motor_ler: _cobrar_leitura_ia is now called after a successful _analyze_image_ai. On failure it returns 502 MO-05 and no consumos row is written (verified). The _motor_limite_leitura counter still counts the failed attempt (acceptable).",
+    "isencao_ir: (pz - hoje).days <= 5 also covers a deadline that has passed (erro), and the item text shows 'vencido'. Correct.",
+    "server.py has 21k lines and motores.py 1.2k lines, above the 700-line guideline."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter194_isencao_pcd_enquadramento.py (new)", "/app/backend/tests/ui194_setup.py (new)"],
+  "success_rate": {"backend": "100% (19/19 new; 17/17 iter193; 15/15 iter192), with 3 minor logic/text issues", "frontend": "95% (all requested checks pass; 1 misleading button text)"},
+  "seed_data_creation": "TEST_ contábil office and user (ui194_setup), a fake office TEST_off194_* and admin motor results. All deleted by id/office_id, including lembretes_planejamento. No real charge was created.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest one file per process (module-level asyncio loop). Office UI: python tests/ui194_setup.py setup|cleanup, then localStorage 'inss_facil_token'=JSON.stringify(tok) and open /espaco-servico/{slug}. Visitor vitrine: localStorage 'perfil_visitante'='contabil'|'empresa' on '/'. Consumer: POST /api/auth/senha/entrar {cpf:'99856982901', senha:'teste123'}; /servico/isencao-ir-doenca-grave is not unlocked, so servico-beneficios shows.",
+  "rca_of_issue": "MEI message: in the else branch of the comparison, regime 'mei' is mapped to 'simples', so when Simples is the cheapest the ok message is shown even over the MEI limit. Mixed PPP: the Ressalva text (line 1093) does not depend on com_algum, and the 'Com' row of the comparison takes the best scenario from the sims, which only use the vínculos with a PPP when the PPP is mixed."
+}

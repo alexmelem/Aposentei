@@ -1,0 +1,41 @@
+{
+  "summary": "Iter196 retest (backend + frontend). API: 17/18 new tests in test_iter197_api_reforma_teto_conheca.py pass. Unit test_iter196 passes 5/5. Results: /api/conheca returns 301 to /api/web/ (keeps ?ref=, cleans ref). Legal pages return 200. Sitemap no longer lists conheca. restituicao-teto schema shows situacao_receita/prazo_exigencia with the 'se' rule. The 'Exigências da Receita e retificações' block works, and so do the DIRPF/e-CAC steps. Planejamento como_obter has ppp (PPP digital) and ctps confirms links missing from CNIS, plus the no_cnis column, alert and step. Enquadramento has clientes/lucros_mes and the reforma/dividendos blocks (IRRF R$ 8.000 on 80k; exempt at 50k). Isenção IR cites Lei 15.270/2025. The one failure: e-CAC step of restituicao-teto cites no norm. Frontend (390x844, Expo and /api/web): the /support card 'Termos e formulários' has 5 buttons, each 44px tall. 4 open /api/termos, /api/privacidade, /api/isencao, /api/excluir-conta in a new tab, and 'Fale conosco' goes to /contact. In the restituição-teto form, prazo is hidden at start and for 'normal', and shown for malha/intimacao. The result shows the exigências block with the deadline countdown. In the planejamento form, como_obter ppp/ctps and the no_cnis chips show, and the result has the CNIS alert and the 'Atualização de vínculos' step.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/motores/restituicao-teto", "issue": "Roteiro step 'e-CAC' (motores.py:693) cites no norm. Request (3) asks every step to cite its norm. Suggest adding (IN RFB 2.055/2021, arts. 3º e 89 or similar)."},
+      {"endpoint": "POST /api/motores/planejamento-empresario", "issue": "None of the 6 roteiro steps cite a norm (CNIS, 'Atualização de vínculos e remunerações' at motores.py:1120, pró-labore, SAL, annual review, request). Fix this if 'citar a norma em cada passo dos relatórios' covers all reports. Example: Lei 8.213/1991 art. 29-A / Decreto 3.048/1999 art. 19 for the vínculos step."},
+      {"endpoint": "POST /api/motores/restituicao-teto (bloco Exigências)", "issue": "Items 'Para o pedido', 'Retificar a DIRPF' and 'Retificar a GFIP/DCTFWeb' cite no norm. Only 'Se a Receita negar' does."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MotorServico planejamento table", "issue": "'PPP deste vínculo' shows on every vínculo even when especial=nao or is unset. The table columns do not apply the 'se' rule (MotorServico.tsx:146 maps esq.tabela without visivel per line).", "testID": "servico-motor-l0-ppp-enviar", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/support", "issues": ["'Fale conosco' leads to /contact, titled 'Seus contatos', which is the user's own phone/address form and not a way to write to the team. This works as specified but the label does not match the screen. Consider renaming it ('Meus contatos') or pointing it to a real message form or the support chat."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter197_api_reforma_teto_conheca.py", "/app/backend/tests/scripts_iter197_normas.py", "/app/backend/tests/test_iter196_reforma_teto_conheca.py", "/app/test_reports/pytest/pytest_iter197.xml"],
+  "action_items": [
+    "Add a norm citation to the restituicao_teto 'e-CAC' roteiro step (motores.py:693).",
+    "Decide whether planejamento roteiro steps need norm citations. All 6 currently have none (motores.py ~1110-1125).",
+    "Optional: apply the 'se' rule to table columns (PPP only when especial=sim) in MotorServico.tsx:146.",
+    "Optional: rename 'Fale conosco' or point it to a real message form."
+  ],
+  "critical_code_review_comments": [
+    "support.tsx:97 compares item.sender === 'team', but type Msg only allows 'user'|'ai'. Add 'team' to the type.",
+    "/conheca redirect strips unsafe characters from ref (tested with <script>). Good.",
+    "conferencia-enquadramento exists only in the contabil/empresa catalogs. /servico/conferencia-enquadramento returns 404 'Serviço não encontrado' for consumers. This is expected (office service), but Vitrine.tsx:49 lists the slug in a consumer-like group. Check that it is filtered out.",
+    "No deprecated Expo packages found (expo-av, expo-barcode-scanner, expo-background-fetch)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter197_api_reforma_teto_conheca.py", "/app/backend/tests/scripts_iter197_normas.py"],
+  "success_rate": {"backend": "94% (17/18 new API tests; 5/5 unit)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Temporary: admin (equipe) servico_pedidos isentos for restituicao-teto and planejamento-empresario (created via UI 'conta interna'), motor_resultados and lembretes_planejamento 'TEST_ 197*'. All deleted by id/rid after the tests.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use admin equipe@inssfacil.com via /admin-login, then profile-user, to open paid services. On a service page, servico-forma-PIX unlocks it at no cost (creates servico_pedidos; delete it afterwards). Motor form testIDs: servico-motor-<campo>, servico-motor-l<i>-<col>, servico-motor-calcular, servico-motor-res-bloco-<i>. Test user CPF 99856982901 + PIN 0482 works on /pin and /api/web/pin.",
+  "rca_of_issue": ""
+}

@@ -42,11 +42,11 @@ export function EspacoSeletor({ onTrocou, onAbrirOutro, sujo, recarregar }: {
     <View style={s.bar} testID="espaco-seletor">
       <View style={s.ico}><MaterialCommunityIcons name="office-building-outline" size={24} color={colors.brandPrimary} /></View>
       <Pressable disabled={!varios} onPress={() => setAberto(true)} accessibilityRole={varios ? "button" : "text"} accessibilityLabel={`${atual.nome}, ${atual.tipo_label}${varios ? ". Trocar de espaço" : ""}`} style={s.cur}>
-        <Text style={s.nome} numberOfLines={1} testID="espaco-atual">{atual.nome}</Text>
+        <Text style={s.nome} numberOfLines={2} testID="espaco-atual">{atual.nome}</Text>
         <Text style={s.tag}>{atual.tipo_label}</Text>
       </Pressable>
       {varios ? <Pressable testID="espaco-trocar" onPress={() => setAberto(true)} style={s.act} accessibilityRole="button" accessibilityLabel="Trocar de espaço"><MaterialCommunityIcons name="swap-horizontal" size={20} color={colors.brandPrimary} /><Text style={s.actT}>Trocar</Text></Pressable>
-        : <Pressable testID="espaco-abrir-outro" onPress={onAbrirOutro} style={s.act} accessibilityRole="button" accessibilityLabel="Abrir outro espaço"><MaterialCommunityIcons name="plus" size={20} color={colors.brandPrimary} /><Text style={s.actT}>Outro espaço</Text></Pressable>}
+        : <Pressable testID="espaco-abrir-outro" onPress={onAbrirOutro} style={s.act} accessibilityRole="button" accessibilityLabel="Abrir outro espaço"><MaterialCommunityIcons name="plus" size={20} color={colors.brandPrimary} /><Text style={s.actT}>Outro</Text></Pressable>}
 
       <Modal visible={aberto} transparent animationType="fade" onRequestClose={() => setAberto(false)}>
         <Pressable style={s.overlay} onPress={() => setAberto(false)}>

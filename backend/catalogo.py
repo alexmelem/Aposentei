@@ -7,8 +7,8 @@ import unicodedata
 from pathlib import Path
 
 CSV = Path(__file__).parent / "data" / "catalogo_v1.csv"
-CONTAGEM = {"consumidor": 13, "escritorio": 20, "empresa": 8}  # dez/2026: + folha de pagamento na empresa
-CONTABIL_NIVEIS = {"habilitado": 18, "restrito": 3, "bloqueado": 1}  # dez/2026: + folha de pagamento
+CONTAGEM = {"consumidor": 13, "escritorio": 20, "empresa": 9}  # dez/2026: + folha de pagamento na empresa
+CONTABIL_NIVEIS = {"habilitado": 19, "restrito": 3, "bloqueado": 1}  # dez/2026: + folha de pagamento
 # dez/2026 (decisão do responsável pelo produto): serviços do trabalhador liberados ao contador; a peça para a Justiça segue
 # bloqueada porque é ato privativo de advogado (Lei 8.906/1994, art. 1º)
 CONTABIL_LIBERADOS = ("revisao-beneficio-trabalhador", "requerimento-beneficio-trabalhador", "recurso-indeferimento-trabalhador",
@@ -50,6 +50,7 @@ NOMES_CLAROS = {
     "requerimento-pagamento": "Pedido dos meses não pagos — requerimento de pagamento ao INSS",
     "mapa-auto-infracao": "Defesa de auto de infração — leitura do auto e minuta de defesa",
     "folha-pagamento": "Folha de pagamento completa — cálculo, holerites, guias e contábil",
+    "conferencia-enquadramento": "Enquadramento tributário — o anexo, a alíquota e o regime estão certos?",
     "conferencia-evento-folha": "Conferência do eSocial com a folha — diferenças por trabalhador e mês",
     "conferencia-retencao": "Conferência da retenção de 11% — o retido bate com o recolhido?",
     "simulacao-desoneracao": "Simulação da desoneração da folha — qual regime custa menos",
@@ -115,6 +116,7 @@ def carregar(path: Path = CSV) -> dict:
     _v12(itens)
     _preco_pf(itens)
     _folha(itens)
+    _enquadramento(itens)
     import json
     tx = json.loads(TEXTOS.read_text(encoding="utf-8"))
     for perfil, lst in itens.items():  # dez/2026: títulos dizem a função do serviço + o ganho para quem usa
@@ -162,6 +164,17 @@ def _folha(itens: dict):
                              "descricao": "Cadastre empresas e funcionários ou importe a planilha, lance o mês e emita holerites, resumo, guias, férias, 13º e rescisão.",
                              "saida_permitida": "holerites, resumo da folha, guias, valores para a DCTFWeb e o DARF, lançamentos contábeis, recibos de férias e 13º, termo de rescisão",
                              "adicional_mensal": 100.0, "modelo": "adicional_recorrente"})  # dez/2026: adicional de R$ 100/mês na Assinatura
+
+
+def _enquadramento(itens: dict):
+    """Conferência de enquadramento tributário (dez/2026): notas, anexo, Fator R, alíquota e comparação Simples x Presumido x Real."""
+    for perfil in ("contabil", "empresa"):
+        lista = itens.get(perfil, [])
+        base = next((x for x in lista if x["slug"] == "conferencia-evento-folha"), None)
+        if base and not any(x["slug"] == "conferencia-enquadramento" for x in lista):
+            lista.append({**base, "slug": "conferencia-enquadramento", "ordem": 99, "creditos": 9, "nome": "Enquadramento tributário — conferência das notas, do anexo e da alíquota",
+                          "descricao": "Lê as notas fiscais e o extrato do Simples, confere anexo, Fator R e alíquota, compara Simples, Presumido e Real e entrega a cartilha do que fazer.",
+                          "saida_permitida": "relatório de enquadramento, comparação de regimes e cartilha de passo a passo", "modelo": base.get("modelo")})
 
 
 def _v12(itens: dict):
@@ -262,7 +275,7 @@ GRUPOS = {
                  ("Tempo especial", ["mapa-tecnico-tempo-especial"]),
                  ("Serviços do trabalhador", ["requerimento-beneficio-trabalhador", "simulacao-aposentadoria-trabalhador", "revisao-beneficio-trabalhador",
                                               "recurso-indeferimento-trabalhador", "preparacao-pericia-trabalhador"]),
-                 ("Imposto e contribuição", ["isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso", "planejamento-empresario"])],
+                 ("Imposto e contribuição", ["conferencia-enquadramento", "isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso", "planejamento-empresario"])],
 }
 
 

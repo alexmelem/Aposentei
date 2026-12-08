@@ -53,6 +53,11 @@ export default function MinhasFuncoes() {
             <Pressable testID="funcoes-plano-reativar" onPress={() => api("/office/assinatura/reativar", { method: "POST" }).then(load).catch(() => {})} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Desfazer cancelamento</Text></Pressable>
           ) : null}
         </View>
+        {pl?.ativo ? (
+          <Pressable testID="funcoes-avisos" onPress={() => router.push("/notifications")} style={s.btnO} accessibilityRole="button">
+            <Text style={s.btnOT}>Avisos de acompanhamento (no app e no celular)</Text>
+          </Pressable>
+        ) : null}
         {!pro && pl?.creditos_baixos && pl?.pacotes?.length ? <CreditosAviso uso={pl.uso} pacotes={pl.pacotes} onDone={load} /> : null}
         {!pro ? (<>
           <ProximoPasso itens={d.itens} />

@@ -690,3 +690,19 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 ## Iter 190 (dez/2026)
 - Todo relatório tem a seção "Passo a passo de aplicação": nos motores (_res usa um roteiro padrão quando o motor não traz um), na conferência CNIS/PPP (_plano_conf: plano da IA ou montado a partir dos pontos pendentes, sempre terminando com os passos de pedido no Meu INSS), no regra por regra, no PPP, na revisão e nos pagamentos (PDF e tela).
 - Carrossel da home: painel escuro com o nome do objetivo e "N opções · deslize para ver"; o 1º serviço tem destaque e o selo "Comece por aqui".
+
+## Iter 191–194 (dez/2026)
+- Escritório: seletor de espaço no topo, nome em 2 linhas, formulário de novo cliente na própria aba Clientes. Advogado conveniado e Apoio Jurídico removidos (o POST /adhesion com advogado devolve 410).
+- Passos que se marcam (PassosMarcaveis, /api/passos/{ref}) nos relatórios, com o progresso "faltam N para pedir o benefício".
+- Avisos para assinantes (no app e push): relatório pronto, documento ou passo parado há 3 dias, prazo e créditos acabando (_acompanhamento_once, acomp_avisos). O push só funciona no app publicado.
+- Planejamento: pcd (com critérios de grau e um mini-questionário), professor ou rural, e o tempo especial vindo dos vínculos lidos (CNIS e carteira), com o PPP de cada vínculo, a ressalva e a comparação com e sem o tempo especial. A pergunta do Simples ficou em linguagem simples.
+- Novo serviço conferencia-enquadramento (enquadramento.py), nos perfis contábil e empresa: notas, anexo, Fator R, alíquota, Simples x Presumido x Real e a cartilha.
+- Isenção de IR: bloco de exigências (malha, intimação e prazo) e as retificadoras de cada ano.
+- Serviços só de cálculo (cobranca.SEM_IA) não gastam créditos na assinatura; a leitura por IA gasta 1 crédito.
+- Dez/2026 (iter196): página /api/conheca retirada (301 para /api/web/, mantém ?ref=); Search Console meta agora no /api/web; links do rodapé, sitemap, robots e indicação apontam para /api/web/. Apoio (support.tsx) ganhou "Termos e formulários" (Termos, Privacidade, Isenção, Fale conosco, Excluir conta).
+- Restituição acima do teto: campos situacao_receita/prazo_exigencia, bloco "Exigências da Receita e retificações" (DIRPF, DCTFWeb/eSocial, manifestação de inconformidade) e passos com norma.
+- Guias: PPP digital (Meu INSS/eSocial) em como_obter; CTPS pede confirmar vínculos fora do CNIS; planejamento tem coluna no_cnis e alerta + passo "Atualização de vínculos".
+- Reforma tributária/IR: enquadramento com bloco da reforma (teste 2026, CBS 2027, fim do regime de caixa no Simples, opção IBS/CBS por fora e prazos Res. CGSN 194/2026), campos clientes e lucros_mes (IRRF 10% acima de R$ 50 mil/mês e imposto mínimo — Lei 15.270/2025); isenção IR cita isenção até R$ 5 mil de 2026; cada passo cita a norma.
+- Atendente virtual (SUPPORT_PROMPT): lista de serviços do catálogo do consumidor + regra de serviços encerrados (mural, advogado/médico, Apoio Jurídico, consulta médica); resumo do cliente sem plano jurídico antigo; avisos antigos de mural/médico apagados.
+- Planejamento em linguagem simples: "trabalho com risco à saúde (tempo especial)", "formulário da empresa sobre os riscos (PPP)", "extrato do INSS (CNIS)"; coluna PPP só aparece quando o emprego tem risco.
+- Documentos: exigencias.ESSENCIAL (o documento que é o objeto do serviço) é o único que trava; os demais obrigatórios liberam com aceite (POST /api/servicos/{slug}/seguir-sem-docs {aceito:true}, coleção docs_aceites; componente SemDocsAceite com caixa "Entendi..." e aviso de distorção e comprovação).

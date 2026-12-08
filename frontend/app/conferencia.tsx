@@ -161,7 +161,7 @@ export default function Conferencia() {
                   </View>
                 );
               })}
-              <RelatorioExtra r={last.result} />
+              <RelatorioExtra r={last.result} confId={last.conf_id} />
               {last.result.sintese?.length ? (<>
                 <Text style={[styles.b, { marginTop: spacing.sm }]}>Síntese matemática</Text>
                 {last.result.sintese.map((s, i) => <Text key={i} style={styles.t}>• {s.item}: <Text style={{ fontWeight: "800" }}>{s.efeito}</Text></Text>)}

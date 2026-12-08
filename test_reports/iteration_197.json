@@ -1,0 +1,44 @@
+{
+  "summary": "Tested support chat (closed services), simple wording in the planejamento schema and result, the essential vs non-essential document rule (pagina / seguir-sem-docs), and the frontend flows on /servico/{slug}, /support and the planejamento table. Backend: 9/9 pytest passed. Over 8 LLM runs the chat never offered the mural, a lawyer or doctor from the app, Apoio Jurídico or a medical consultation. Every reply pointed to the share code, and most also named a current service. One run failed only because the regex was too strict about how the reply says the service is gone ('não fazem mais parte'), so it was relaxed. Frontend: every requested flow passed in a 390x844 viewport. One run had the semdocs-aceite card, then marcar, which enabled seguir, then semdocs-aceito and an enabled servico-comecar that navigated to /conferencia. Another had semdocs-essencial with servico-comecar disabled. The PPP chips only show when 'Trabalho com risco à saúde' = Sim. The result has the block 'Com e sem o tempo de trabalho com risco'. No internal instruction text appears anywhere. The 'Meus dados de contato' button on /support opens /contact.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/support/chat", "issue": "SUPPORT_PROMPT still tells the LLM to append [INTERESSE:juridico] when the person wants a lawyer. support_chat then writes users.pro_interest/pro_interest_at and emits needs_lawyer=true in the support.message webhook. This is leftover from the closed lawyer marketplace (pro_interest is not read anywhere else). It ran on the test account during this test and updated pro_interest_at."},
+      {"endpoint": "GET /api/minhas-funcoes", "issue": "After the client accepts to continue without the non-essential docs, the next step says 'Documentos completos. Gere o resultado agora.' (server.py ~19316), but PPP/CNIS is still missing. Suggested wording: 'Você escolheu seguir sem: X. Gere o resultado agora.'"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/servico/{slug}", "issues": [
+        "servico-docs-status: 'Ainda falta enviar: ...' uses the success color (s.okT = colors.success, green) with a warning icon and border. A pending state shows in green. Use a neutral or warning text color when faltam.length.",
+        "SemDocsAceite aviso/checkbox text uses colors.muted #7C8583 on a white surface, about 3.8:1 contrast. That is below 4.5:1 for 15px body text, on a legal-acceptance text read by elderly users. Use onSurface for the checkbox label and the aviso.",
+        "For motor services (planejamento-empresario, restituicao-teto...) servico-comecar is hidden (COM_FERRAMENTA) and the motor form never depends on pronto. The semdocs card is informational only on those pages. This is fine with the 'do not block' rule, but the acceptance has no visible effect there."
+      ]},
+      {"screen": "/support", "issues": ["Old AI messages sent before the marketplace closed still show in the history, e.g. '...é o advogado que a senhora escolher no nosso diretório. A senhora pode contratar um...'. They are also sent to the LLM as context (last 12 messages). Consider hiding or marking AI replies created before 03/12/2026, or adding a note that those services were closed."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter198_semdocs_suporte_planejamento.py", "/app/backend/tests/ui_setup_iter198.py", "/app/test_reports/pytest/pytest_iter198.xml"],
+  "action_items": [
+    "Remove the [INTERESSE:juridico] instruction from SUPPORT_PROMPT and the pro_interest / needs_lawyer handling in support_chat (marketplace closed).",
+    "minhas_funcoes: when docs_aceites exists for the slug, do not say 'Documentos completos'. Say the client chose to continue without the listed docs.",
+    "servico/[slug].tsx servico-docs-status: do not use the success color for the 'Ainda falta enviar' text.",
+    "SemDocsAceite: raise the text contrast (muted #7C8583 is about 3.8:1).",
+    "Optional: hide or mark pre-closure AI messages in /support history."
+  ],
+  "critical_code_review_comments": [
+    "exigencias.pronto() and seguir-sem-docs are correct: an essential doc always blocks, accepting needs aceito=true, and docs_aceites stores what is missing plus the warning text.",
+    "_kinds_enviados counts CNIS/PPP only after they are read (analysis). An uploaded but unread CNIS still shows as an essential doc missing, which is expected but could confuse the client. Consider a 'lendo' state.",
+    "MotorServico sends a hidden ppp value in linhas when especial is changed back to 'nao'. The backend ignores ppp when especial is not 'sim' (motores.py:997), so there is no effect.",
+    "server.py is 21k lines and motores.py 1.3k lines: well above the 700-line guideline."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter198_semdocs_suporte_planejamento.py (new)", "/app/backend/tests/ui_setup_iter198.py (new)"],
+  "success_rate": {"backend": "100% (9/9; one earlier LLM assertion flake caused by a strict test regex)", "frontend": "100% of requested flows"},
+  "flaky_tests": ["test_support_chat_servicos_encerrados: 1 failure in 8 LLM runs. The test regex did not accept 'não fazem mais parte' (now relaxed). The content was correct."],
+  "seed_data_creation": "Temporary data for teste@inssfacil.com: servico_pedidos sp_TEST198* (isento, pago) for planejamento-empresario, relatorio-caso-especial and correcao-vinculos; docs_aceites; a fake read CNIS doc doc_TEST198cnis; motor_resultados and lembretes_planejamento 'TEST_ 198*'; support_messages from the chat tests. All deleted by id afterwards. Checked: 0 pedidos, 0 aceites, 0 motor_resultados, 0 lembretes and 8 original support messages left. Side effect: users.pro_interest_at on the test account was updated by the chat (see minor issue).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "To unlock a paid consumer service for the client, run python3 /app/backend/tests/ui_setup_iter198.py up (pedidos isentos); 'cnis' inserts a fake read CNIS, and 'down' removes everything. Log in on the UI at /pin with CPF 99856982901 + PIN 0482 (perfil-consumidor on /perfil-inicial does not lead straight to /pin). correcao-vinculos is not in the consumer vitrine (pagina returns nothing). The test client has no read CNIS, so CNIS-essential services show semdocs-essencial."
+}

@@ -89,20 +89,15 @@ export default function AdminSettings() {
               <View style={styles.card}>
                 <Text style={styles.h}>Honorários</Text>
                 <Row label="Contratação da Equipe de Suporte Administrativo — valor total (R$)" testID="cfg-price-self" value={String(cfg.price_self ?? "")} onChange={(v) => set("price_self", v.replace(/[^\d.,]/g, ""))} numeric />
-                <Row label="Plano apoio jurídico — valor total (R$)" testID="cfg-price-lawyer" value={String(cfg.price_lawyer ?? "")} onChange={(v) => set("price_lawyer", v.replace(/[^\d.,]/g, ""))} numeric />
-                <Row label="Mudança Equipe de Suporte Administrativo → Jurídico (R$)" testID="cfg-price-upgrade" value={String(cfg.price_upgrade ?? "")} onChange={(v) => set("price_upgrade", v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Salário-Maternidade — valor (R$)" testID="cfg-price-maternity" value={String(cfg.price_maternity ?? 1621)} onChange={(v) => set("price_maternity", v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Salário-Maternidade — nº de parcelas" testID="cfg-maternity-installments" value={String(cfg.maternity_installments ?? 1)} onChange={(v) => set("maternity_installments", v.replace(/[^\d]/g, ""))} numeric />
                 <Row label="Auxílio-Doença — Equipe de Suporte Administrativo (R$, parcela única)" testID="cfg-price-ad-self" value={String(cfg.price_ad_self ?? 1621)} onChange={(v) => set("price_ad_self", v.replace(/[^\d.,]/g, ""))} numeric />
-                <Row label="Auxílio-Doença — Apoio Jurídico (R$)" testID="cfg-price-ad-lawyer" value={String(cfg.price_ad_lawyer ?? 3242)} onChange={(v) => set("price_ad_lawyer", v.replace(/[^\d.,]/g, ""))} numeric />
-                <Row label="Auxílio-Doença — Apoio Jurídico (nº de parcelas)" testID="cfg-ad-lawyer-installments" value={String(cfg.ad_lawyer_installments ?? 2)} onChange={(v) => set("ad_lawyer_installments", v.replace(/[^\d]/g, ""))} numeric />
                 <Row label="Desconto no cartão de crédito (%)" testID="cfg-card-discount" value={String(cfg.card_discount_pct ?? 10)} onChange={(v) => set("card_discount_pct", v.replace(/[^\d]/g, ""))} numeric />
                 <Row label="Cartão parcelado — máximo de parcelas" testID="cfg-card-max" value={String((cfg as any).card_max_installments ?? 3)} onChange={(v) => set("card_max_installments" as any, v.replace(/[^\d]/g, ""))} numeric />
                 <Row label="Cartão parcelado — juros ao mês repassados (%)" testID="cfg-card-interest" value={String((cfg as any).card_interest_pct ?? 2.99)} onChange={(v) => set("card_interest_pct" as any, v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Link do app na Google Play (https://...)" testID="cfg-play-url" value={(cfg as any).play_store_url || ""} onChange={(v) => set("play_store_url" as any, v.trim())} />
                 <Row label="Link do app na App Store (https://...)" testID="cfg-ios-url" value={(cfg as any).app_store_url || ""} onChange={(v) => set("app_store_url" as any, v.trim())} />
                 <Row label="Indicação Premiada — desconto do amigo em 1 crédito da Conferência (%, 0 a 90)" testID="cfg-referral-pct" value={String((cfg as any).referral_discount_pct ?? 20)} onChange={(v) => set("referral_discount_pct" as any, v.replace(/[^\d.,]/g, ""))} numeric />
-                <Row label="Apoio Jurídico — % sobre o retroativo" testID="cfg-retro-pct" value={String((cfg as any).retro_pct ?? 20)} onChange={(v) => set("retro_pct" as any, v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Equipe de Suporte Administrativo — % sobre o retroativo (todos os clientes do plano)" testID="cfg-retro-pct-self" value={String(cfg.retro_pct_self ?? 10)} onChange={(v) => set("retro_pct_self", v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Análise do PPP com parecer (R$)" testID="cfg-price-ppp" value={String((cfg as any).price_ppp_analysis ?? 300)} onChange={(v) => set("price_ppp_analysis" as any, v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Apoio para emitir o CNIS (R$)" testID="cfg-price-cnis" value={String((cfg as any).price_cnis_support ?? 100)} onChange={(v) => set("price_cnis_support" as any, v.replace(/[^\d.,]/g, ""))} numeric />
@@ -130,7 +125,6 @@ export default function AdminSettings() {
                 <Row label="Mensagem do 'Preciso de ajuda'" testID="cfg-help-message" value={cfg.help_message} onChange={(v) => set("help_message", v)} multiline />
                 <Row label="Telefone de atendimento" testID="cfg-support-phone" value={cfg.support_phone} onChange={(v) => set("support_phone", v)} />
                 <Row label="WhatsApp do sistema (chatbot) — vira botão no balão, o número não aparece" testID="cfg-system-phone" value={(cfg as any).system_phone || ""} onChange={(v) => set("system_phone" as any, v)} />
-                <Row label="Valor mínimo da reunião do advogado (R$)" testID="cfg-min-lawyer" value={String((cfg as any).min_price_lawyer ?? 150)} onChange={(v) => set("min_price_lawyer" as any, v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="Valor mínimo da consulta médica (R$)" testID="cfg-min-doctor" value={String((cfg as any).min_price_doctor ?? 250)} onChange={(v) => set("min_price_doctor" as any, v.replace(/[^\d.,]/g, ""))} numeric />
                 <Row label="E-mail da equipe (recebe todos os pedidos novos)" testID="cfg-notify-email" value={cfg.notify_email || ""} onChange={(v) => set("notify_email", v.trim())} />
               </View>
@@ -150,7 +144,7 @@ export default function AdminSettings() {
               </View>
               <View style={styles.card}>
                 <Text style={styles.h}>Empresa contratada (aparece nos contratos)</Text>
-                <Text style={styles.muted}>Empresa de tecnologia (software). Advogados e médicos são profissionais independentes cadastrados.</Text>
+                <Text style={styles.muted}>Empresa de tecnologia (software).</Text>
                 <Row label="Razão social" testID="cfg-office-name" value={cfg.office_name || ""} onChange={(v) => set("office_name" as any, v)} />
                 <Row label="CNPJ" testID="cfg-company-cnpj" value={(cfg as any).company_cnpj || ""} onChange={(v) => set("company_cnpj" as any, v)} />
                 <Row label="Sócio / representante (único signatário)" testID="cfg-company-rep" value={(cfg as any).company_rep_name || ""} onChange={(v) => set("company_rep_name" as any, v)} />

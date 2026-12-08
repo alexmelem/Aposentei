@@ -378,7 +378,8 @@ KIND_LABEL = {"rg": "RG ou CNH", "cpf": "CPF", "comprovante": "Comprovante de re
               "certidao_obito": "Certidão de óbito", "certidao_nascimento": "Certidão de nascimento (ou termo de guarda/adoção)",
               "certidao_casamento": "Certidão de casamento", "guia_inss": "Comprovante de pagamento do INSS (guia)", "foto_paciente": "Foto para o médico", "audio_paciente": "Áudio para o médico", "outros": "Outro documento",
               "carta_inss": "Carta do INSS (concessão ou negativa)", "extrato_pagamento": "Extrato de pagamento do benefício",
-              "decisao_junta": "Decisão da Junta de Recursos (recurso negado)"}
+              "decisao_junta": "Decisão da Junta de Recursos (recurso negado)",
+              "nf": "Notas fiscais emitidas", "pgdas": "Extrato do PGDAS-D ou DAS", "cartao_cnpj": "Cartão CNPJ"}
 SAME_KIND = {"laudo": ("laudo", "atestado"), "rg": ("rg", "cnh")}
 
 
@@ -2389,7 +2390,7 @@ async def integrations_health(admin=Depends(require_admin)):
         return (True, "Entrar com Apple ativo") if os.environ.get("APPLE_AUDIENCES") else (False, "Entrar com Apple não configurado")
 
     async def search_console():
-        return (True, "Código de verificação publicado na página Conheça") if _gsv_value() else (False, "Falta o código da Tag HTML do Search Console")
+        return (True, "Código de verificação publicado no app web") if _gsv_value() else (False, "Falta o código da Tag HTML do Search Console")
 
     checks = [("asaas", "Asaas — pagamentos", asaas), ("autentique", "Autentique — assinaturas", autentique),
               ("google", "Google Agenda", google), ("drive", "Google Drive", drive), ("email", "E-mails", email),
@@ -2517,7 +2518,7 @@ class HelpRequestIn(BaseModel):
 async def _client_summary(user: dict) -> str:
     lines = [f"Cliente: {user.get('name')} | E-mail: {user.get('email')} | Tel: {user.get('phone') or '-'} | CPF: {user.get('cpf') or '-'}"]
     lines.append(f"WhatsApp: {user.get('whatsapp') or '-'} | Melhor horário: {user.get('best_time') or '-'} | Origem: {user.get('source') or 'direto'}")
-    if user.get("path_choice"):
+    if user.get("path_choice") and user["path_choice"] not in ("advogado", "app"):
         lines.append("Escolha após a análise: " + {"sozinho": "continuar sozinho no Meu INSS", "app": "Contratação da Equipe de Suporte Administrativo", "maternidade": "ajuda no salário-maternidade", "advogado": "apoio jurídico"}.get(user["path_choice"], "continuar com a ajuda do app"))
     if user.get("endereco"):
         lines.append(f"Endereço: {user['endereco']}")
@@ -2528,10 +2529,6 @@ async def _client_summary(user: dict) -> str:
             lines.append(f"Resumo da IA: {t['ai_explanation']}")
         if t.get("qa"):
             lines.append("Respostas: " + "; ".join(f"{x['q']} -> {x['a']}" for x in t["qa"][:15]))
-    adh = await db.adhesions.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("accepted_at", DESCENDING)])
-    if adh:
-        n = adh.get("installments") or 12
-        lines.append(f"Plano: {'Apoio jurídico' if adh['with_lawyer'] else 'Contratação da Equipe de Suporte Administrativo'} — {n}x de {_brl(float(adh.get('price') or 0) / n)}{' (mudou de plano)' if adh.get('upgraded') else ''}")
     docs = await db.documents.find({"user_id": user["user_id"]}, {"_id": 0, "kind": 1, "detected_type": 1}).to_list(50)
     if docs:
         lines.append("Documentos enviados: " + ", ".join(d.get("detected_type") or d["kind"] for d in docs))
@@ -4086,7 +4083,7 @@ async def disclaimer_page(req: Request):
 <h2>Cláusula 5ª — Disposições finais</h2>
 <p>5.1. Este Termo pode ser atualizado a qualquer momento; a versão vigente estará sempre disponível em <a href='{base}/api/isencao'>{base}/api/isencao</a>, no app (Perfil e “Ver fontes oficiais”) e no site.</p>
 <p>5.2. Dúvidas: {_esc(contato)}. Fica eleito o foro do domicílio do consumidor, nos termos do CDC.</p>
-<p class='muted'><a href='{base}/api/termos'>Termos de Uso</a> · <a href='{base}/api/privacidade'>Política de Privacidade</a> · <a href='{base}/api/conheca'>Conheça o Aposentei!</a></p></div>""")
+<p class='muted'><a href='{base}/api/termos'>Termos de Uso</a> · <a href='{base}/api/privacidade'>Política de Privacidade</a> · <a href='{base}/api/web/'>Abrir o Aposentei!</a></p></div>""")
 
 
 
@@ -4133,7 +4130,7 @@ async def terms_page(req: Request):
 <h2>9. Responsabilidade</h2><p>Não respondemos por decisões do INSS, instabilidade dos sistemas do governo, nem por informações ou documentos incorretos enviados por você.</p>
 <h2>10. Alterações e foro</h2><p>Podemos atualizar estes termos e avisaremos no app; continuar usando o app após a atualização é entendido como aceite tácito da nova versão. Vale a lei brasileira; fica eleito o foro do domicílio do consumidor.</p>
 <h2>11. Contato</h2><p>{_esc(emp)} — CNPJ {_esc(cnpj)}<br>Contato: {_esc(contato)}</p>
-<p class='muted'><a href='{base}/api/privacidade'>Política de Privacidade</a> · <a href='{base}/api/conheca'>Conheça o Aposentei!</a></p></div>""")
+<p class='muted'><a href='{base}/api/privacidade'>Política de Privacidade</a> · <a href='{base}/api/web/'>Abrir o Aposentei!</a></p></div>""")
 
 
 
@@ -4257,7 +4254,7 @@ async def privacy_page(req: Request):
 <li><b>Ferramentas do Google (Google Tag Manager e Google Ads):</b> no site, usamos cookies e identificadores do Google para medir visitas e a eficácia dos nossos anúncios (por exemplo, saber se alguém chegou pelo anúncio e se cadastrou). Esses dados são de navegação (páginas vistas, aparelho, origem do acesso) e <b>não incluem</b> seus documentos, laudos, CPF ou dados do pedido. Base legal: legítimo interesse (art. 7º, IX, da LGPD). Você pode recusar ou apagar esses cookies nas configurações do navegador e desativar anúncios personalizados em <a href='https://adssettings.google.com'>adssettings.google.com</a>. Mais detalhes: <a href='https://policies.google.com/technologies/partner-sites?hl=pt-BR'>como o Google usa dados de sites parceiros</a>.</li>
 <li><b>Não vendemos</b> dados de navegação nem dados pessoais.</li>
 <li>Ao sair da conta, a sessão é apagada do aparelho. Você também pode limpar esses dados nas configurações do navegador ou desinstalando o app.</li>
-<li>O vídeo e as imagens da página “Conheça o Aposentei!” são servidos pelo nosso próprio servidor.</li></ul>
+<li>As imagens do site são servidas pelo nosso próprio servidor.</li></ul>
 <h2>8. Segurança</h2><ul>
 <li>Conexão sempre criptografada (HTTPS) entre o app, o site e os nossos servidores.</li>
 <li>Senhas guardadas de forma irreversível (hash) — nem a equipe consegue vê-las.</li>
@@ -4275,191 +4272,19 @@ async def privacy_page(req: Request):
 <h2>11. Crianças</h2><p>O app é destinado a maiores de 18 anos. Dados de menores (por exemplo, filhos no salário-maternidade ou dependentes na pensão) são tratados apenas pelo responsável legal e para o pedido.</p>
 <h2>12. Mudanças nesta política</h2><p>Se mudarmos algo importante, avisaremos no app e por e-mail antes de valer. A data da última atualização fica no topo desta página.</p>
 <h2>13. Contato do encarregado (DPO)</h2><p>{_esc(emp)} — CNPJ {_esc(cnpj)}<br>Responsável: {_esc(cfg.get('company_rep_name') or 'Alex Albuquerque Jorge Melem')}<br>Contato: {_esc(contato)}</p>
-<p class='muted'><a href='{base}/api/termos'>Termos de Uso</a> · <a href='{base}/api/excluir-conta'>Excluir minha conta pela internet</a> · <a href='{base}/api/conheca'>Conheça o Aposentei!</a></p></div>""")
+<p class='muted'><a href='{base}/api/termos'>Termos de Uso</a> · <a href='{base}/api/excluir-conta'>Excluir minha conta pela internet</a> · <a href='{base}/api/web/'>Abrir o Aposentei!</a></p></div>""")
 
 
 @api.get("/conheca")
 async def landing_page(req: Request):
-    """Página pública de divulgação com botão para baixar o app."""
-    cfg = await _get_config()
-    base = _public_base(req)
-    ua = (req.headers.get("user-agent") or "").lower()
-    play, ios = cfg.get("play_store_url") or "", cfg.get("app_store_url") or ""
-    wa = re.sub(r"\D", "", cfg.get("whatsapp_number") or "5591988065060")
-    # O app chega às lojas em janeiro de 2027; até lá (e depois também) dá para usar tudo pelo site, na versão web em /api/web.
-    web = f"{base}/api/web/"
-    store = ("<div class='soon' style='margin-top:12px;padding:12px 16px;border-radius:14px;background:#FFF4CC;color:#111318;font-weight:800;font-size:18px'>"
-             "📱 O app estará disponível na Google Play e na App Store a partir de janeiro de 2027. Enquanto isso, use tudo pelo site — "
-             "a mesma conta funciona no app depois.</div>")
-    btns = [(f"<a class='btn p' href='{web}'><b>Clique aqui</b> e faça sua análise grátis pelo site</a>{store}", f"<a class='btn p' href='{web}'><b>Clique aqui</b> e comece agora pelo site</a>{store}")]
-    ref = re.sub(r"[^A-Z0-9]", "", (req.query_params.get("ref") or "").upper())[:8]
-    if ref:
-        btns = [(h.replace(web, f"{web}?ref={ref}"), f.replace(web, f"{web}?ref={ref}")) for h, f in btns]
-    ref_html = (f"<div class='ref'>🎁 Você foi indicado! Ao criar a conta, use o código <b>{ref}</b> e ganhe desconto.</div>" if ref else "")
-    wa_label = f"({wa[2:4]}) {wa[4:9]}-{wa[9:]}" if len(wa) == 13 else wa
-    from urllib.parse import quote as _q
-    wa_url = f"https://wa.me/{wa}?text=" + _q("Olá! Vi a página do Aposentei! e quero saber se tenho direito a um benefício.")
-    global _LANDING_TPL
-    if _LANDING_TPL is None:
-        _LANDING_TPL = (ROOT_DIR / "landing_template.html").read_text(encoding="utf-8")
-    _gsv = os.environ.get("GOOGLE_SITE_VERIFICATION", "").strip()
-    _m = re.search(r'content\s*=\s*["\']([^"\']+)["\']', _gsv)
-    _gsv = (_m.group(1) if _m else _gsv).strip()
-    html = (_LANDING_TPL.replace("{{REF}}", ref_html)
-            .replace("</head>", (f'<meta name="google-site-verification" content="{_esc(_gsv)}">{FIREBASE_TAG}</head>'
-                                 if re.fullmatch(r"[A-Za-z0-9_\-]{20,80}", _gsv) else f"{FIREBASE_TAG}</head>"), 1)
-            .replace("{{BTNS_HERO}}", "".join(h for h, _ in btns))
-            .replace("{{BTNS_FINAL}}", "".join(f for _, f in btns))
-            .replace("{{WA_URL}}", _esc(wa_url)).replace("{{WA_LABEL}}", wa_label)
-            .replace("{{RETRO}}", f"{float(cfg.get('retro_pct', 20) or 0):g}")
-            .replace("{{RETRO_SELF}}", f"{float(cfg.get('retro_pct_self', 10) or 0):g}")
-            .replace("{{EMPRESA}}", _esc(_empresa(cfg)))
-            .replace("{{CNPJ}}", _esc(cfg.get("company_cnpj") or "29.242.165/0001-51"))
-            .replace("{{BASE}}", base)
-            .replace("{{DEPOIMENTOS}}", await _testimonials_html())
-            .replace("{{CATALOGO}}", _landing_galeria_html(base) + _landing_catalogo_html())
-            .replace('<header class="hero">', f'<header class="hero" style="background-image:linear-gradient(rgba(16,40,90,.78),rgba(16,40,90,.78)),url({base}/api/site/imagem/hero?v={_SITE_IMGS["hero"][-6:]});background-size:cover;background-position:center">' if _SITE_IMGS.get("hero") else '<header class="hero">', 1)
-            .replace("{{PLANOS}}", _landing_planos_html())
-            .replace("{{GALLERY}}", "".join(
-                f"<figure class='shot'><div class='fr'><img src='{base}/api/landing-img/{n}.jpg' alt='Tela do app: {t}' loading='lazy' width='390' height='780'></div><figcaption>{t}<small>{d}</small></figcaption></figure>"
-                for n, t, d in _GALLERY)))
-    from fastapi.responses import HTMLResponse
-    return HTMLResponse(html)
-
-
-_LANDING_TPL: Optional[str] = None
+    """A página Conheça foi retirada: quem abre o link antigo (ou de indicação) vai direto para o app na web."""
+    from fastapi.responses import RedirectResponse
+    ref = re.sub(r"[^A-Za-z0-9_\-]", "", req.query_params.get("ref") or "")[:40]
+    return RedirectResponse(f"{_public_base(req)}/api/web/" + (f"?ref={ref}" if ref else ""), status_code=301)
 
 
 def _brl_txt(v: float) -> str:
     return "R$ " + f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".").replace(",00", "")
-
-
-def _landing_galeria_html(base: str) -> str:
-    """Galeria de imagens escolhidas pela equipe; some da página quando não há nenhuma."""
-    if not _SITE_GALERIA:
-        return ""
-    figs = "".join(f"<figure class='gia'><img src='{base}/api/site/galeria/{x['id']}' alt='{_esc(x['legenda'] or 'Imagem do Aposentei!')}' loading='lazy'>"
-                   + (f"<figcaption>{_esc(x['legenda'])}</figcaption>" if x["legenda"] else "") + "</figure>" for x in _SITE_GALERIA)
-    return ("<section id='galeria'><div class='w'><h2>Galeria</h2><p class='sub'>Quem o Aposentei! ajuda no dia a dia.</p>"
-            f"<div class='gias'>{figs}</div></div></section>")
-
-
-def _landing_catalogo_html() -> str:
-    """Serviços da página web, separados por perfil, lidos do mesmo catálogo do app (preço em real para o consumidor, crédito para o profissional)."""
-    c = _cob.CATALOGO
-    perfis = [("consumidor", "Para você e sua família", [i for i in _cat.vitrine_para(c, None) if i["slug"] not in SERVICO_SEM_ENTREGA]),
-              ("escritorio", "Para advogados e escritórios", _cat.prateleira(c, "escritorio")),
-              ("contabil", "Para contadores", _cat.prateleira(c, "contabil")),
-              ("empresa", "Para empresas", _cat.prateleira(c, "empresa"))]
-    def preco(i: dict) -> str:
-        if i.get("adicional_mensal"):
-            return f"Adicional de {_brl_txt(i['adicional_mensal'])} por mês na Assinatura"
-        if i.get("modelo") == "gratuito" or (i.get("modelo") != "assinatura" and not i.get("preco_centavos") and not i.get("creditos")):
-            return "Gratuito"
-        if i.get("modelo") == "assinatura":
-            return f"{_brl_txt((i.get('preco_mensal_centavos') or 0) / 100)} por mês"
-        if i.get("preco_centavos") is not None and i.get("perfil") == "consumidor":
-            return _brl_txt(i["preco_centavos"] / 100)
-        return "Teste grátis no primeiro uso · incluído nas assinaturas" if _cob.TESTE_GRATIS.get(i.get("perfil")) == i.get("slug") else "Incluído nas assinaturas"
-    ICO = {"Entender o meu caso": "🔎", "Conferir o que já foi concedido": "✅", "Projetar o resultado": "📈", "Agir": "🚀", "Recuperar imposto e contribuição": "💰",
-           "Leitura e conferência": "📄", "Análise e simulação": "🧮", "Imposto e contribuição": "💰", "Recurso e entrega": "⚖️", "Sem custo": "🎁",
-           "Folha e contribuição": "🧾", "Auto de infração": "🚨", "Risco e passivo": "🛡️", "Serviços do trabalhador": "👷", "Tempo especial": "⏱️", "PPP e laudos": "🦺"}
-    GANHOS = {  # números exemplificativos de rotinas típicas
-        "consumidor": [("5 min", "para o raio-X do CNIS, sem agendar atendimento"), ("3 em 10", "pedidos travam por documento faltando: o app avisa antes"), (_brl_txt(_cob.ilimitados_para("consumidor")[0]["tabela_mensal"]), "por mês para usar todos os serviços pagos")],
-        "escritorio": [("3 h → 20 min", "conferência de CNIS, CTPS e PPP por cliente"), ("1 dia → 1 h", "da minuta da peça à revisão final"), ("≈ 80 h/mês", "liberadas num escritório com 30 casos no mês")],
-        "contabil": [("6 h → 1 h", "folha de 20 funcionários, com guias e holerites"), ("1 dia → minutos", "informes de rendimentos de toda a empresa"), ("100%", "dos descontos de INSS conferidos com o eSocial")],
-        "empresa": [("2 semanas → 2 dias", "revisão de PPP de 50 funcionários"), ("1 tela", "para folha, laudos e afastados do mês"), ("menos multas", "exposição e documentos conferidos antes da fiscalização")]}
-    ICO_P = {"consumidor": "👨‍👩‍👧", "escritorio": "⚖️", "contabil": "📊", "empresa": "🏭"}
-    # posicionamento de cada perfil: o eixo, o diferencial e, no rodapé, o que o produto não faz
-    EIXO = {
-        "consumidor": ("O seu tempo de contribuição pode valer mais.",
-                       "Corrigir o cadastro antecipa a aposentadoria e aumenta o valor. Diferente da calculadora do Meu INSS, o app confere o documento, não só o número: mostra o que falta comprovar e prepara o pedido e o recurso.",
-                       "Não substitui o advogado nem faz o pedido por você no INSS; você decide e protocola com o material pronto."),
-        "escritorio": ("O caso se decide no documento, não no cálculo.",
-                       "Você já tem simulador e calculadora. O que falta é quem leia CNIS e PPP linha por linha e diga onde está o ponto que sustenta ou derruba cada período: 48 pontos no CNIS, 58 no PPP e 32 regras de conferência, cada um com a página e o trecho de origem.",
-                       "Não protocola no INSS nem na Justiça e não substitui a sua análise jurídica: entrega a conferência e a minuta para você revisar e assinar."),
-        "contabil": ("A sua folha já tem a prova. Falta transformar em documento.",
-                     "Você é o único que tem folha, eSocial, GFIP e os dados que alimentam o PPP. O Aposentei! é a sua empresa de conferência, não outro sistema de folha: passivo por competência e tempo especial por função, com preço por auditoria.",
-                     "Não transmite ao eSocial nem substitui o seu sistema de folha: confere e gera os documentos."),
-        "empresa": ("O passivo previdenciário não aparece no balanço.",
-                    "Ele nasce de competências antigas, de PPP assinado sem conferência e de exposição não declarada. Veja o risco antes da fiscalização, com auditoria de exposição, passivo e defesa do auto de infração.",
-                    "Não transmite ao eSocial e não substitui o laudo técnico (LTCAT) nem a defesa feita por advogado.")}
-
-    def preco_curto(i: dict) -> str:
-        p = preco(i)
-        return (p.replace("Adicional de ", "+").replace(" por mês na Assinatura", "/mês na assinatura").replace("Teste grátis no primeiro uso · incluído nas assinaturas", "1º uso grátis")
-                .replace("Incluído nas assinaturas", "Na assinatura"))
-
-    def tema(k: str, i: dict) -> str:
-        if k == "consumidor":
-            return i.get("ato") or "Agir"
-        if i.get("grupo"):
-            return i["grupo"]
-        sl = i["slug"]
-        return "Folha e contribuição" if "folha" in sl or "inss" in sl else "PPP e laudos" if any(x in sl for x in ("ppp", "laudo", "ltcat", "epi", "exposi")) else "Risco e passivo"
-
-    abas, paineis = [], []
-    for n, (k, t, itens) in enumerate(perfis):
-        grupos = {}
-        for i in itens:
-            grupos.setdefault(tema(k, i), []).append(i)
-        cards = "".join(
-            f"<details class='tema'><summary><span class='ti'>{ICO.get(g, '✨')}</span><span class='tt'><b>{_esc(g)}</b><small>{len(lst)} serviço{'s' if len(lst) > 1 else ''}</small></span></summary>"
-            + "".join(f"<div class='it'><div><b>{_esc(i['nome'].split(' — ')[0])}</b><i>{_esc(i['nome'].partition(' — ')[2])}</i><span>{_esc(i.get('descricao') or '')}</span>"
-                      + "".join(f"<p class='bn'><strong>{_esc(r)}:</strong> {_esc(v)}</p>" for r, v in ((i.get('rotulo_plano'), i.get('vantagem_plano')), (i.get('rotulo_cliente'), i.get('resultado_cliente')), (i.get('rotulo_profissional'), i.get('resultado_profissional'))) if r and v)
-                      + f"</div><em>{_esc(preco_curto(i))}</em></div>" for i in lst)
-            + "</details>" for g, lst in grupos.items())
-        kpis = "".join(f"<div class='kp'><b>{_esc(v)}</b><span>{_esc(d)}</span></div>" for v, d in GANHOS[k])
-        abas.append(f"<input type='radio' name='pf' id='pf-{k}'{' checked' if n == 0 else ''}><label for='pf-{k}' class='tab'>{ICO_P[k]} {t.replace('Para ', '').capitalize()}</label>")
-        img = f"<img class='pimg' src='/api/site/imagem/{k}?v={_SITE_IMGS[k][-6:]}' alt='{_esc(t)}' loading='lazy'>" if _SITE_IMGS.get(k) else ""
-        inc = (f"<p class='inc'><b>Tudo incluído na assinatura:</b> os {sum(len(v) for v in grupos.values())} serviços abaixo estão no pacote do perfil, "
-               "limitados só pelos créditos do mês. Use quantos precisar e combine um com o outro.</p>") if k != "consumidor" else ""
-        ex = EIXO[k]
-        paineis.append(f"<div class='pn pn-{k}' id='perfil-{k}'>{img}<h3 class='eixo'>{_esc(ex[0])}</h3><p class='sub'>{_esc(ex[1])}</p>{inc}<div class='kps'>{kpis}</div><div class='temas'>{cards}</div>"
-                       f"<p class='fine'>{len(itens)} serviços organizados em {len(grupos)} temas. Toque em um tema para ver os serviços.</p>"
-                       f"<p class='fine'><b>O que o Aposentei! não faz:</b> {_esc(ex[2])} Todos os resultados partem do documento e citam a página e o trecho de origem.</p></div>")
-    css_tabs = "".join(f"#pf-{k}:checked~.pns .pn-{k}{{display:block}}#pf-{k}:checked+label{{background:var(--brand,#0b5);color:#fff;border-color:transparent}}" for k, _, _ in perfis)
-    vant = (("Para você e sua família", EIXO["consumidor"][0] + " O app confere o documento, mostra o que falta comprovar e prepara o pedido. Serviço avulso ou assinatura."),
-            ("Para advogados", EIXO["escritorio"][0] + " CNIS e PPP lidos linha por linha, com a página e o trecho que sustentam ou derrubam cada período."),
-            ("Para contadores", EIXO["contabil"][0] + " Conferência de passivo por competência e de tempo especial por função, com preço por auditoria."),
-            ("Para empresas", EIXO["empresa"][0] + " Auditoria de exposição, passivo e defesa do auto antes da fiscalização."))
-    chamadas = ("<section id='vantagens'><div class='w'><h2>Por que o Aposentei!</h2><p class='sub'>Todos os perfis partem do documento, não do cálculo: "
-                "uma plataforma que lê os documentos, cruza as informações e entrega o próximo passo pronto.</p><div class='vg'>"
-                + "".join(f"<div class='vc'><b>{t}</b><span>{d}</span></div>" for t, d in vant) + "</div>"
-                "<div class='rend'><h3>Mais rendimento e mais qualidade</h3><div class='kps'>"
-                "<div class='kp'><b>até 8x</b><span>mais rápido na conferência de documentos</span></div><div class='kp'><b>−70%</b><span>de retrabalho com exigência e documento faltando</span></div>"
-                "<div class='kp'><b>+40%</b><span>de casos atendidos pela mesma equipe</span></div><div class='kp'><b>0</b><span>contas feitas à mão: cálculos conferidos pelo sistema</span></div></div>"
-                "<p class='fine'>Números exemplificativos, de rotinas típicas de escritórios e contabilidades; o resultado varia com o volume e o caso.</p></div></div></section>")
-    return (chamadas + f"<style>{css_tabs}</style><section id='servicos'><div class='w'><h2>Serviços por perfil</h2>"
-            "<p class='sub'>Escolha o perfil: os serviços aparecem agrupados por tema, com o ganho de cada rotina.</p>"
-            "<div class='tabs'>" + "".join(abas) + "<div class='pns'>" + "".join(paineis) + "</div></div></div></section>")
-
-
-def _landing_planos_html() -> str:
-    """As três assinaturas (iguais em todos os perfis), com os créditos de IA de cada perfil, a partir da mesma tabela da cobrança."""
-    nomes = {"mensal": "Mensal", "trimestral": "Trimestral", "semestral": "Semestral", "anual": "Anual"}
-    perfis = (("consumidor", "ilim_consumidor", "Você e sua família"), ("escritorio", "ilim_escritorio", "Advogados e escritórios"),
-              ("contabil", "ilim_contador", "Contadores"), ("empresa", "ilim_empresa", "Empresas"))
-    cards = []
-    for suf, nivel, _a, _m, _s in _cob.NIVEIS:
-        p = _cob.ilimitados_para("consumidor")[[n[0] for n in _cob.NIVEIS].index(suf)]
-        cic = "".join(f"<li>{nomes[c['ciclo']]}: {_brl_txt(c['por_mes'])} por mês" + (f" ({_brl_txt(c['total'])} no ciclo, {c['desconto']}% de desconto)" if c["meses"] > 1 else "") + "</li>" for c in p["ciclos"])
-        cred = "".join(f"<li>{rot}: {_cob.LIMITE_MES[b + suf]} créditos de IA por mês" + (f", {_cob.ILIMITADOS[b + suf]['assentos']} usuário{'s' if _cob.ILIMITADOS[b + suf]['assentos'] > 1 else ''}" if k != "consumidor" else "") + "</li>"
-                       for k, b, rot in perfis)
-        extra = "<li><b>Incluídos:</b> IA com a sua marca (logo nos documentos e nas telas) e peças adicionais</li>" if suf == "_pro" else ""
-        cards.append(f"<div class='plan{' hl' if suf == '_inter' else ''}'><span class='tag'>Assinatura {nivel}</span><h3>{_brl_txt(p['tabela_mensal'])} por mês</h3>"
-                     f"<ul><li>Todos os serviços do seu perfil, sem pagar por serviço</li>{cred}{extra}{cic}</ul></div>")
-    return ("<section id='planos'><div class='w'><h2>Assinaturas: o mesmo preço para todos os perfis</h2>"
-            "<p class='sub'>Use todos os serviços do seu perfil. Os créditos de IA do mês definem quanto você usa; acabou, compre um pacote adicional. "
-            "Quanto maior o ciclo, maior o desconto: <b>10% no semestral</b> e <b>20% no anual</b>.</p>"
-            f"<div class='plans'>{''.join(cards)}</div>"
-            "<p class='fine'>O Básico cabe o serviço de maior crédito do perfil uma vez por mês; o Intermediário, três vezes; o Pró, cinco. "
-            "Os créditos valem para qualquer serviço, várias vezes, até somar o total do mês. Para quem não quer assinar, o consumidor também pode pagar cada serviço avulso.</p>"
-            f"<p class='fine'>Adicionais mensais (no Pró, marca própria e peças já vêm incluídas): marca própria {_brl_txt(_cob.TAXAS['marca_propria'][1])}, "
-            f"peças judiciais {_brl_txt(_cob.TAXAS['peca'][1])} (advogado e escritório), folha de pagamento {_brl_txt(_cob.TAXAS['folha'][1])} (contador e empresa), "
-            f"conversa com a IA {_brl_txt(_cob.TAXAS['ia'][1])}. Usuário adicional nos perfis profissionais: {_brl_txt(_cob.ILIMITADOS['ilim_escritorio']['assento_extra'])} por mês. "
-            f"Com atraso de mais de {_cob.TOLERANCIA_DIAS_UTEIS} dias úteis, o uso dos serviços fica bloqueado até o pagamento; você continua entrando, vendo e baixando o que já fez. "
-            "O desbloqueio é imediato após o pagamento.</p></div></section>")
 
 
 _WEBAPP_DIR = ROOT_DIR / "webapp"
@@ -4483,7 +4308,9 @@ async def web_app(req: Request, path: str = ""):
     idx = _WEBAPP_DIR / "index.html"
     if not idx.is_file():
         raise HTTPException(status_code=404, detail="web_indisponivel")
-    html = idx.read_text(encoding="utf-8").replace("</head>", f"{FIREBASE_TAG}</head>", 1)
+    _gsv = _gsv_value()
+    meta = f'<meta name="google-site-verification" content="{_esc(_gsv)}">' if _gsv else ""
+    html = idx.read_text(encoding="utf-8").replace("</head>", f"{meta}{FIREBASE_TAG}</head>", 1)
     return Response(content=html, media_type="text/html", headers={"Cache-Control": "no-cache"})
 
 
@@ -4494,7 +4321,7 @@ SITE_UPDATED = "2026-12-05"  # data da última mudança do conteúdo público (d
 async def sitemap(req: Request):
     base = _public_base(req)
     lm = SITE_UPDATED
-    urls = [("/api/conheca", "1.0", "weekly"), ("/api/web/", "0.9", "weekly"), ("/api/web/conferencia", "0.7", "weekly"),
+    urls = [("/api/web/", "1.0", "weekly"), ("/api/web/conferencia", "0.7", "weekly"),
             ("/api/termos", "0.3", "monthly"), ("/api/privacidade", "0.3", "monthly"), ("/api/isencao", "0.3", "monthly")]
     body = "".join(f"<url><loc>{base}{u}</loc><lastmod>{lm}</lastmod><changefreq>{c}</changefreq><priority>{p}</priority></url>" for u, p, c in urls)
     return Response(f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{body}</urlset>', media_type="application/xml")
@@ -4502,7 +4329,7 @@ async def sitemap(req: Request):
 
 @api.get("/robots.txt")
 async def robots(req: Request):
-    return Response(f"User-agent: *\nAllow: /api/conheca\nAllow: /api/web/\nAllow: /api/termos\nAllow: /api/privacidade\nAllow: /api/isencao\nAllow: /api/landing-img/\nDisallow: /api/admin\nDisallow: /api/files/\nSitemap: {_public_base(req)}/api/sitemap.xml\n", media_type="text/plain")
+    return Response(f"User-agent: *\nAllow: /api/web/\nAllow: /api/termos\nAllow: /api/privacidade\nAllow: /api/isencao\nAllow: /api/landing-img/\nDisallow: /api/admin\nDisallow: /api/files/\nSitemap: {_public_base(req)}/api/sitemap.xml\n", media_type="text/plain")
 _GALLERY = [("analise", "Análise grátis", "Perguntas de Sim ou Não"), ("inicio", "Tudo em um lugar", "Seu pedido passo a passo"),
             ("documentos", "Envie pela câmera", "Um espaço para cada documento"), ("andamento", "Acompanhe o resultado", "Avisos no app e por e-mail"),
             ("financeiro", "Você no controle", "Pague só o que usar")]
@@ -5326,7 +5153,7 @@ async def referral_info(req: Request, user=Depends(get_user)):
     friends = await db.referrals.find({"referrer_id": user["user_id"], "bonus_credits": {"$gt": 0}}, {"_id": 0, "friend_name": 1, "at": 1}).sort("at", DESCENDING).to_list(100)
     bought = bool(await db.credit_ledger.find_one({"user_id": user["user_id"], "kind": "RECARGA_B2C", "status": "pago"}, {"_id": 1}))
     pct = float((await _get_config()).get("referral_discount_pct") or 0)
-    return {"code": code, "link": f"{_public_base(req)}/api/conheca?ref={code}", "pct": pct, "earned": len(friends), "price": await _credit_price(),
+    return {"code": code, "link": f"{_public_base(req)}/api/web/?ref={code}", "pct": pct, "earned": len(friends), "price": await _credit_price(),
             "friends": [{"name": (f.get("friend_name") or "Amigo").split(" ")[0], "at": f["at"]} for f in friends],
             "can_apply": not u.get("referred_by") and not bought, "referred": bool(u.get("referred_by")), "discount_pending": bool(u.get("referred_by") and not bought)}
 
@@ -6079,6 +5906,7 @@ async def _notify(user_id: str, title: str, body: str, kind: str = "info"):
 
 
 async def _send_upgrade_offer(user_id: str, status: str):
+    return  # oferta de Apoio Jurídico (advogado conveniado) encerrada
     """INSS pediu documentos ou negou: oferece o Apoio Jurídico (uma vez por situação) a quem ainda não tem advogado."""
     if (await _get_config()).get("plans_closed"):  # dossiê v6: indica o diretório de advogados (sem plano da plataforma)
         if await db.users.find_one_and_update({"user_id": user_id, f"dir_offer_{status}": None, "responsible_lawyer_id": None}, {"$set": {f"dir_offer_{status}": now_utc()}}):
@@ -6533,6 +6361,8 @@ async def _reminder_loop():
                 await _prazos_avisar()
             with suppress(Exception):
                 await _exigencias_avisar()
+            with suppress(Exception):
+                await _acompanhamento_once()
             await _laudo_reminders_once()
             await _exam_reminders_once()
             await _laudo_sign_poll_once()
@@ -7640,6 +7470,8 @@ async def plan_options(promo: Optional[str] = None, user=Depends(get_user)):
 
 @api.post("/adhesion", response_model=AdhesionOut)
 async def save_adhesion(body: AdhesionIn, user=Depends(get_user)):
+    if body.with_lawyer:
+        raise HTTPException(status_code=410, detail="apoio_juridico_encerrado")  # advogado conveniado saiu do app
     if (await _get_config()).get("plans_closed"):
         raise HTTPException(status_code=410, detail="planos_encerrados")
     if not body.accepted:
@@ -7947,17 +7779,22 @@ SUPPORT_PROMPT = (
     "Você é a atendente virtual (IA) do Aposentei!, um software que ajuda pessoas simples (muitas idosas) a entender e organizar o próprio caso no INSS. "
     "Fale em português do Brasil, com frases curtas, simples e com carinho. Responda em no máximo 4 frases. Nunca prometa aprovação nem valor de benefício. "
     "O Aposentei! é plataforma de tecnologia: não presta advocacia, não indica advogado ou médico e não cobra percentual de atrasados. "
-    "SERVIÇOS DO APLICATIVO, sempre com preço em real e nunca em crédito: Diagnóstico do meu caso (gratuito); Relatório do meu caso; "
-    "Relatório do meu caso mais atividade especial; Análise guiada de revisão do benefício; Análise guiada de pagamento não recebido; "
-    "Simulação do meu benefício; Recurso guiado contra a negativa do INSS; Preparação para a perícia médica; Acompanhamento do meu caso (mensal, cancela em um toque). "
-    "Os serviços ficam em quatro caminhos na tela inicial: Entender o meu caso, Conferir o que já foi concedido, Projetar o resultado e Agir. "
+    "Os serviços ficam nos caminhos da tela inicial; a lista atual vem em SERVIÇOS DO APLICATIVO, sempre com preço em real e nunca em crédito. "
+    "Há assinatura (Básico R$ 49,90, Intermediário R$ 149,90 e Pró R$ 229,90 por mês; semestral com 10% e anual com 20% de desconto) e, só para o consumidor, compra avulsa. "
+    "O QUE NÃO EXISTE MAIS NO APP (nunca ofereça nem diga que existe): mural de pedidos, diretório ou contratação de advogado, advogado conveniado, Apoio Jurídico, "
+    "consulta médica, médico cadastrado, laudo feito por médico do app, teleconsulta e planos antigos com percentual de atrasados. "
+    "Se a conversa anterior ou os dados do cliente falarem nisso, explique com calma que esses serviços foram encerrados e mostre o serviço atual que ajuda. "
     "SEU PAPEL: 1) explicar para que serve cada serviço e qual documento ele usa (CNIS, PPP, carteira de trabalho, carta do INSS, extrato de pagamento, laudo); "
     "2) ajudar no envio de documentos e na qualidade da foto (luz natural, folha inteira, sem reflexo); 3) explicar pagamento, entrega do relatório e cancelamento. "
     "NUNCA faça consultoria: não diga se a pessoa tem direito, não opine sobre prazos ou estratégia e não interprete laudos. "
-    "Se a pessoa quiser levar o caso a um advogado, explique que ela pode gerar um código de compartilhamento do caso, escolhendo o que mostrar. "
+    "Se a pessoa quiser levar o caso a um advogado ou médico de confiança dela, explique que ela pode gerar um código de compartilhamento do caso, escolhendo o que mostrar; o app não indica profissionais. "
     "Nunca peça a senha do gov.br no chat. Profissionais (escritório, contábil, empresa) usam o site, não o aplicativo. "
-    "Ao FINAL da resposta, em linha separada, inclua [INTERESSE:juridico] quando a pessoa quiser falar com advogado. Não explique a marca."
+    "Não use marcações entre colchetes."
 )
+
+
+MARKETPLACE_FIM = datetime(2026, 12, 4, tzinfo=timezone.utc)  # serviços de advogado/médico encerrados em 03/12/2026
+_ENCERRADOS = re.compile(r"advogad|médic|mural|diret[óo]rio|apoio jur", re.I)
 
 
 class SupportIn(BaseModel):
@@ -7967,7 +7804,7 @@ class SupportIn(BaseModel):
 @api.get("/support/chat")
 async def support_history(user=Depends(get_user)):
     rows = await db.support_messages.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(200)
-    return list(reversed(rows))
+    return [m for m in reversed(rows) if not (m["sender"] == "ai" and m["created_at"].replace(tzinfo=timezone.utc) < MARKETPLACE_FIM and _ENCERRADOS.search(m.get("text") or ""))]
 
 
 @api.post("/support/chat")
@@ -7981,30 +7818,28 @@ async def support_chat(body: SupportIn, user=Depends(get_user)):
         _notify_admin_bg("Nova dúvida no chat de atendimento", [f"Cliente: {user.get('name') or '-'} ({user.get('email') or '-'})", f"Mensagem: {text[:200]}"])
         mine.pop("_id", None); mine.pop("user_id", None)
         return {"user": mine, "reply": None}  # a equipe está conversando: a IA espera
-    hist = await db.support_messages.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(12)
+    hist = [m for m in await db.support_messages.find({"user_id": user["user_id"], "created_at": {"$gte": MARKETPLACE_FIM}}, {"_id": 0}).sort("created_at", DESCENDING).to_list(12)]
     convo = "\n".join(f"{'Cliente' if m['sender'] == 'user' else 'Equipe' if m['sender'] == 'team' else 'Atendente'}: {m['text']}" for m in reversed(hist))
     ctx = await _client_summary(user)
     try:
-        raw = await _llm_send(SUPPORT_PROMPT, finalidade="Chat de suporte", text=f"Dados do cliente:\n{ctx}\n\nConversa até agora:\n{convo or '(início)'}\n\nCliente: {text}\nAtendente:")
+        servs = "; ".join(f"{i['nome']}" + (f" ({_brl(i['preco_centavos'] / 100)})" if i.get("preco_centavos") else "") for i in _cob.CATALOGO.get("consumidor", []))
+        raw = await _llm_send(SUPPORT_PROMPT + f" SERVIÇOS DO APLICATIVO (consumidor): {servs}.", finalidade="Chat de suporte", text=f"Dados do cliente:\n{ctx}\n\nConversa até agora:\n{convo or '(início)'}\n\nCliente: {text}\nAtendente:")
     except Exception as e:
         logger.error("support chat: %s", e)
         raise HTTPException(status_code=500, detail="ai_failed")
-    mi, mm = re.search(r"\[INTERESSE:(juridico|medico)\]", raw), re.search(r"\[MODALIDADE:(chat|video)\]", raw)
-    interest, mode = (mi.group(1) if mi else None), (mm.group(1) if mm else None)
+    interest, mode = None, None  # marketplace encerrado: não registra mais interesse em advogado ou médico
     handoff = bool(re.search(r"falar com (uma )?pessoa|humano|atendente de verdade", text, re.I))
     reply = re.sub(r"\[(INTERESSE|MODALIDADE):[a-z]+\]|\[ADVOGADO\]", "", raw).strip()
-    if interest or mode:
-        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {k: v for k, v in (("pro_interest", interest), ("pro_interest_mode", mode)) if v} | {"pro_interest_at": now_utc()}})
     t = now_utc()
     mine = {"message_id": f"sm_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], "sender": "user", "text": text, "created_at": t}
     bot = {"message_id": f"sm_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], "sender": "ai", "text": reply, "handoff": handoff, "interest": interest, "mode": mode, "created_at": t + timedelta(milliseconds=1)}
     await db.support_messages.insert_many([dict(mine), dict(bot)])
     _emit_bg("support.message", {"user_id": user["user_id"], "client": {"name": user.get("name"), "email": user.get("email"), "phone": user.get("phone")},
-                                 "question": text, "answer": reply, "needs_lawyer": bool(interest == "juridico"), "interest": interest, "mode": mode})
+                                 "question": text, "answer": reply})
     return {"user": {k: v for k, v in mine.items() if k != "user_id"}, "reply": {k: v for k, v in bot.items() if k != "user_id"}}
 
 
-USER_COLLECTIONS = ("drive_analyses", "chat_reports", "ai_reports", "ppp_analyses", "doc_requests", "chat_blocks", "rescissions", "cnis_support", "guia_support", "retirement_alerts", "documents", "user_sessions", "chat_messages", "debit_auth", "adhesions", "cases", "triages", "billing_locks", "quizzes",
+USER_COLLECTIONS = ("docs_aceites", "drive_analyses", "chat_reports", "ai_reports", "ppp_analyses", "doc_requests", "chat_blocks", "rescissions", "cnis_support", "guia_support", "retirement_alerts", "documents", "user_sessions", "chat_messages", "debit_auth", "adhesions", "cases", "triages", "billing_locks", "quizzes",
                     "billings", "notifications", "support_messages", "gov_credentials", "appointments", "testimonials", "legal_messages", "legal_meetings",
                     "legal_doc_requests", "cnis_extraction_logs", "conferences", "credit_ledger", "laudo_orders", "procuracoes", "consents", "protocolo_service")
 
@@ -8319,6 +8154,7 @@ async def _conference_job(user: dict, conf_id: str, docs: list, have: set, in128
         out["motor_id"] = _m["motor_id"]
         out["tempo_conferido"] = _tempo_conferido(_m["saida"], user.get("sexo"))
     await db.conferences.update_one({"conf_id": conf_id}, {"$set": {"status": "pronto", "result": out, "done_at": now_utc()}})
+    _acomp_bg(user["user_id"], f"rel:{conf_id}", "Seu relatório está pronto", "A conferência dos seus documentos terminou. Veja o passo a passo do que fazer agora.", "/conferencia")
     if not via:  # incluída no serviço pago: não aparece como débito de crédito
         await db.credit_ledger.insert_one({"entry_id": f"cl_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "kind": "CONSUMO_CONFERENCIA", "qty": -1, "status": "debitado",
                                            "ref": conf_id, "created_at": now_utc()})
@@ -8620,7 +8456,7 @@ def _delete_page(msg: str = "", ok: bool = False):
     return _page("Excluir conta — Aposentei!", f"""<style>{_WEB_FORM_CSS}</style><div class='w'><h1>Excluir minha conta</h1>
 <div class='card'><p><b>Como funciona:</b> o acesso é encerrado na hora e o login do Meu INSS é apagado. A equipe valida o pedido em até 7 dias; sem pendências (pagamentos ou processos em andamento), a conta e os dados são apagados e você recebe um e-mail com o resultado. Guardamos apenas o que a lei obriga (por exemplo, dados fiscais).</p>
 <p>Também é possível excluir pelo app: <b>Perfil &gt; Excluir minha conta</b>.</p></div>{body}
-<p class='muted'><a href='/api/termos'>Termos de Uso</a> · <a href='/api/privacidade'>Política de Privacidade</a> · <a href='/api/conheca'>Conheça o Aposentei!</a></p></div>""")
+<p class='muted'><a href='/api/termos'>Termos de Uso</a> · <a href='/api/privacidade'>Política de Privacidade</a> · <a href='/api/web/'>Abrir o Aposentei!</a></p></div>""")
 
 
 @api.get("/excluir-conta")
@@ -14686,6 +14522,7 @@ async def _revisao_conferir(user: dict):
                         "O prazo para pedir revisão é de 10 anos, contados do mês seguinte ao primeiro pagamento (Lei 8.213/1991, art. 103).",
                         "No Meu INSS, a revisão é pedida em “Novo pedido” > “Revisão”."]}
     await db.revisoes_consumidor.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "resultado": out, "status": "pronto"}}, upsert=True)
+    _acomp_bg(user["user_id"], f"rel:rev:{uuid.uuid4().hex[:8]}", "Seu relatório está pronto", "A conferência para revisão do benefício terminou. Veja o passo a passo.", "/servico/revisao-beneficio")
     return out
 
 
@@ -14742,6 +14579,7 @@ async def pagamentos_analisar(user=Depends(get_user)):
     r = _ext.analisar(unicos, datetime.now(TZ).date(), ini)
     r.update({"beneficio": ben, "estorno": r["inconclusivo"], "em": now_utc().isoformat()})
     await db.pagamentos_consumidor.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "resultado": r}}, upsert=True)
+    _acomp_bg(user["user_id"], f"rel:pag:{uuid.uuid4().hex[:8]}", "Seu relatório está pronto", "A conferência dos pagamentos do benefício terminou. Veja o passo a passo.", "/servico/pagamento-nao-recebido")
     return r
 
 
@@ -15416,7 +15254,7 @@ h1{{margin:0;color:{cor};font-size:28px;line-height:1.2}}.k{{color:#55524C;margi
 <div class='card'><h2>Sobre</h2>{sobre}</div>
 <div class='card'><h2>Como compartilhar o seu caso com a gente</h2><ol><li>Baixe o app Aposentei! e entre com o seu CPF e um PIN.</li><li>Envie a carta do INSS, o CNIS e os seus documentos.</li>
 <li>Em “Levar ao advogado”, gere o código e escolha o que podemos ver.</li><li>Mande o código para nós{" pelo WhatsApp" if pg.get("whatsapp") else ""}. Você pode cancelar o acesso quando quiser.</li></ol>
-<a class='btn' href='/api/conheca?ref={_esc(pg["slug"])}'>Conhecer o app Aposentei!</a></div>
+<a class='btn' href='/api/web/?ref={_esc(pg["slug"])}'>Conhecer o app Aposentei!</a></div>
 <p class='f'>Página do escritório publicada no Aposentei!. As informações são de responsabilidade do escritório.</p></div></body></html>"""
     return HTMLResponse(html, headers={"Cache-Control": "public, max-age=300"})
 
@@ -15968,7 +15806,10 @@ async def _ilim_pf_plano(user_id: str) -> Optional[str]:
 
 
 def _pf_creditos(item: dict) -> int:
-    """Crédito do serviço na assinatura do consumidor = preço avulso em reais (o maior serviço do catálogo vale o seu preço em créditos)."""
+    """Crédito do serviço na assinatura do consumidor = preço avulso em reais (o maior serviço do catálogo vale o seu preço em créditos).
+    Serviço só de cálculo (sem IA) não gasta crédito."""
+    if item.get("slug") in _cob.SEM_IA:
+        return 0
     return int(round((item.get("preco_centavos") or item.get("preco_mensal_centavos") or 0) / 100))
 
 
@@ -16020,6 +15861,7 @@ async def _aviso_creditos(user: dict, u: dict):
     pac = (_cob.pacotes_uso(u.get("plano") or "") or [{}])[0]
     txt = f"Restam {u['restante']} de {u['limite']} créditos neste mês. Para continuar usando, compre {pac.get('creditos')} créditos por {_brl_txt(pac.get('valor') or 0)}."
     await _notify(user["user_id"], "Seus créditos estão acabando", txt, "creditos")
+    await _push_safe(user["user_id"], "Seus créditos estão acabando", txt, "/ilimitado")
     if user.get("email"):
         link = f"{PUBLIC_BASE['url'] or ''}/api/web/ilimitado"
         with suppress(Exception):
@@ -16249,10 +16091,29 @@ async def servico_pagina(slug: str, user=Depends(get_user)):
                 ped["invoice_url"] = ab[0].get("invoiceUrl")
     enviados = await _kinds_enviados(user["user_id"])
     ex = _exg.exigencias(slug, enviados)
+    aceite = await db.docs_aceites.find_one({"user_id": user["user_id"], "slug": slug}, {"_id": 0, "faltando": 1, "at": 1})
     of = await _ofertas(user["user_id"])
     oferta = {"pct": OFERTA_PCT, "preco_oferta_centavos": int(round((item.get("preco_centavos") or 0) * (100 - OFERTA_PCT) / 100))} if slug in of and item.get("modelo") == "avulso" and not liberado else None
-    return {"item": item, "pedido": _iso_all(ped) if ped else None, "liberado": liberado, "ilimitado": ilim, "ilimitado_plano": ilim_plano, "ilimitado_uso": uso_pf, "ilimitado_pacotes": _cob.pacotes_uso(uso_pf["plano"]) if uso_pf and uso_pf.get("plano") else [], "exigencias": ex, "pronto": _exg.pronto(ex), "oferta": oferta,
+    return {"item": item, "pedido": _iso_all(ped) if ped else None, "liberado": liberado, "ilimitado": ilim, "ilimitado_plano": ilim_plano, "ilimitado_uso": uso_pf, "ilimitado_pacotes": _cob.pacotes_uso(uso_pf["plano"]) if uso_pf and uso_pf.get("plano") else [], "exigencias": ex, "pronto": _exg.pronto(ex, bool(aceite)), "aceite_sem_docs": _iso_all(aceite) if aceite else None, "aviso_sem_docs": _exg.AVISO_SEM_DOC, "oferta": oferta,
             "estorno": est, "segundo": await _segundo_grau(user["user_id"], slug), "enviados": sorted(enviados)}
+
+
+class SemDocsIn(BaseModel):
+    aceito: bool
+
+
+@api.post("/servicos/{slug}/seguir-sem-docs")
+async def servico_seguir_sem_docs(slug: str, body: SemDocsIn, user=Depends(get_user)):
+    """O cliente aceita seguir sem os documentos que não são essenciais: o resultado pode ficar distorcido e vai exigir comprovação."""
+    if not body.aceito:
+        raise HTTPException(status_code=400, detail="aceite_obrigatorio")
+    ex = _exg.exigencias(slug, await _kinds_enviados(user["user_id"]))
+    if any(x["essencial"] and not x["enviado"] for x in ex):
+        raise HTTPException(status_code=400, detail="documento_essencial")
+    falt = [x["kind"] for x in ex if x["obrigatorio"] and not x["enviado"]]
+    await db.docs_aceites.update_one({"user_id": user["user_id"], "slug": slug},
+                                     {"$set": {"faltando": falt, "at": now_utc(), "texto": _exg.AVISO_SEM_DOC}}, upsert=True)
+    return {"ok": True, "faltando": falt}
 
 
 @api.get("/servicos/pedidos")
@@ -17673,6 +17534,100 @@ async def _exigencias_avisar():
                 if r.modified_count:
                     quando = "vence hoje" if resta == 0 else f"vence em {resta} dia{'s' if resta > 1 else ''} ({date.fromisoformat(ex['prazo_ate']).strftime('%d/%m/%Y')})"
                     await _notify(p["user_id"], "Prazo da exigência do INSS", f"O prazo para cumprir a exigência do seu recurso {quando}. Abra o recurso, copie a resposta e anexe os documentos no Meu INSS.", "prazo")
+                    await _push_safe(p["user_id"], "Prazo da exigência do INSS", f"O prazo {quando}. Toque para responder.", "/minhas-funcoes")
+
+
+# ---------------------------------------------------------------- Acompanhamento do assinante: aviso no app + notificação no celular
+async def _assinante(uid: str) -> bool:
+    """Consumidor com assinatura em dia, ou membro ativo de um espaço com assinatura ativa."""
+    if await _ilim_pf_ativo(uid):
+        return True
+    offs = [m["office_id"] async for m in db.office_members.find({"user_id": uid, "status": "ativo"}, {"_id": 0, "office_id": 1})]
+    return bool(offs) and bool(await db.subscriptions.find_one({"office_id": {"$in": offs}, "ilimitado": True, "status": "ativa", "teste_24h": {"$ne": True}}, {"_id": 1}))
+
+
+async def _acomp_avisar(uid: str, chave: str, titulo: str, texto: str, url: str, kind: str = "acompanhamento", so_assinante: bool = True) -> bool:
+    """Um aviso por chave (sem repetir): grava no app e manda para o celular."""
+    if not uid or (so_assinante and not await _assinante(uid)):
+        return False
+    try:
+        await db.acomp_avisos.insert_one({"user_id": uid, "chave": chave, "em": now_utc()})
+    except DuplicateKeyError:
+        return False
+    await _notify(uid, titulo, texto, kind)
+    await _push_safe(uid, titulo, texto, url)
+    return True
+
+
+def _acomp_bg(uid: str, chave: str, titulo: str, texto: str, url: str):
+    async def _go():
+        with suppress(Exception):
+            await _acomp_avisar(uid, chave, titulo, texto, url, "relatorio")
+    t = asyncio.create_task(_go())
+    _ACOMP_TASKS.add(t)
+    t.add_done_callback(_ACOMP_TASKS.discard)
+
+
+_ACOMP_TASKS: set = set()
+
+
+async def _acompanhamento_once():
+    """Assinantes: documento ou passo parado há 3 dias (lembra a cada 3 dias) e créditos do espaço acabando (uma vez por mês)."""
+    agora, ciclo = now_utc(), int(now_utc().timestamp() // (3 * 86400))
+    async for sb in db.ilim_pf_usos.aggregate([{"$match": {"mes": _cob.inicio_mes()}}, {"$group": {"_id": "$user_id"}}]):
+        uid = sb["_id"]
+        if not await _ilim_pf_ativo(uid):
+            continue
+        with suppress(Exception):
+            d = await minhas_funcoes({"user_id": uid})
+            for it in d["itens"]:
+                px = it.get("proximo") or {}
+                if px.get("acao") == "documentos" or (px.get("passo") == 3 and not it.get("resultados")):
+                    with suppress(DuplicateKeyError):
+                        await db.acomp_avisos.insert_one({"user_id": uid, "chave": f"visto:{it['slug']}", "em": agora})
+                    v = await db.acomp_avisos.find_one({"user_id": uid, "chave": f"visto:{it['slug']}"}, {"_id": 0, "em": 1})
+                    if v and _aware(v["em"]) <= agora - timedelta(days=3):
+                        nome = it["nome"].split(" — ")[0]
+                        await _acomp_avisar(uid, f"pend:{it['slug']}:{ciclo}", f"Falta pouco: {nome}",
+                                            ("Ainda falta enviar: " + px["texto"].split(": ", 1)[-1]) if px.get("acao") == "documentos" else "Os documentos estão completos. Gere o relatório para saber o próximo passo.",
+                                            f"/servico/{it['slug']}")
+    async for pf in db.passos_feitos.find({"atualizado_em": {"$lte": agora - timedelta(days=3)}}, {"_id": 0}):
+        falta = int(pf.get("total") or 0) - len(pf.get("feitos") or [])
+        if falta > 0:
+            await _acomp_avisar(pf["user_id"], f"passos:{pf['ref']}:{ciclo}", "Passos pendentes no seu relatório",
+                                f"Faltam {falta} passo{'s' if falta > 1 else ''} de {pf['total']} em {pf.get('titulo') or 'um relatório'}. Marque o que já fez e siga para o pedido.", pf.get("url") or "/minhas-funcoes")
+    async for sb in db.subscriptions.find({"ilimitado": True, "status": "ativa", "teste_24h": {"$ne": True}}, {"_id": 0, "office_id": 1, "plano": 1, "usos_extras": 1}):
+        lim = _cob.LIMITE_MES.get(sb.get("plano") or "", 0) + int(sb.get("usos_extras") or 0)
+        if not lim:
+            continue
+        resta = lim - await _cob.creditos_usados_mes(db, sb["office_id"])
+        if resta <= lim * AVISO_CREDITOS_PCT / 100:
+            o = await db.offices.find_one({"office_id": sb["office_id"]}, {"_id": 0, "owner_user_id": 1})
+            await _acomp_avisar((o or {}).get("owner_user_id"), f"cred:{sb['office_id']}:{_cob.inicio_mes()}", "Os créditos de IA do espaço estão acabando",
+                                f"Restam {max(resta, 0)} de {lim} créditos neste mês. Compre um pacote adicional em Conta para não parar os serviços.", "/escritorio", "creditos")
+
+
+class PassosIn(BaseModel):
+    feitos: List[int] = Field(default_factory=list, max_length=40)
+    total: int = Field(ge=1, le=40)
+    titulo: str = Field(default="", max_length=160)
+    url: str = Field(default="", max_length=200)
+
+
+@api.get("/passos/{ref}")
+async def passos_get(ref: str, user=Depends(get_user)):
+    d = await db.passos_feitos.find_one({"user_id": user["user_id"], "ref": ref[:120]}, {"_id": 0, "feitos": 1})
+    return {"feitos": (d or {}).get("feitos") or []}
+
+
+@api.put("/passos/{ref}")
+async def passos_put(ref: str, body: PassosIn, user=Depends(get_user)):
+    """O cliente marca cada passo do relatório como feito; os pendentes viram lembrete depois de 3 dias parados."""
+    feitos = sorted({i for i in body.feitos if 0 <= i < body.total})
+    await db.passos_feitos.update_one({"user_id": user["user_id"], "ref": ref[:120]},
+                                      {"$set": {"feitos": feitos, "total": body.total, "titulo": body.titulo, "url": body.url if body.url.startswith("/") else "", "atualizado_em": now_utc()},
+                                       "$setOnInsert": {"criado_em": now_utc()}}, upsert=True)
+    return {"feitos": feitos, "faltam": body.total - len(feitos)}
 
 
 @api.post("/pecas/{peca_id}/exigencia/{ex_id}/cumprida")
@@ -18569,6 +18524,10 @@ async def _texts_cleanup_once():
 # ---------------------------------------------------------------- Motores dos serviços (contador, empresa, conferências do advogado, imposto e contribuição)
 import motores as _mot  # noqa: E402
 
+_cob.SEM_IA.update(_mot.MOTOR_DE)  # motores de cálculo não usam IA: liberados na assinatura
+for _lst in _cob.CATALOGO.values():
+    for _it in _lst:
+        _it["usa_ia"] = _it["slug"] not in _cob.SEM_IA  # a tela mostra "liberado na assinatura" ou "usa créditos de IA"
 for _sl in _mot.MOTOR_DE:  # o crédito sai quando o resultado é gerado (mesma entrada não cobra duas vezes)
     FERRAMENTA_SLUG[f"motor:{_sl}"] = {k: _sl for k in ("escritorio", "contabil", "empresa") if any(i["slug"] == _sl for i in _cob.CATALOGO.get(k, []))}
 CORRELATOS.update({"planejamento-empresario": ["simulacao-beneficio", "guia-contribuicao-atraso"], "isencao-ir-doenca-grave": ["revisao-beneficio", "restituicao-teto"], "restituicao-teto": ["guia-contribuicao-atraso", "simulacao-beneficio"],
@@ -18760,6 +18719,8 @@ async def _motor_guardar(slug: str, dados: dict, r: dict, user_id: str, office_i
         r["lembrete"] = prox.astimezone(TZ).strftime("%d/%m/%Y")
         r["achados"].append({"nivel": "ok", "texto": f"Lembrete agendado: em {r['lembrete']} avisamos para refazer o planejamento com o CNIS novo e a portaria do ano."})
     await db.motor_resultados.insert_one({"rid": rid, "slug": slug, "user_id": user_id, "office_id": office_id, "case_id": case_id, "dados": dados, "resultado": r, "em": now_utc()})
+    if not office_id:  # profissional gera e já vê; o consumidor recebe o aviso para voltar ao relatório
+        _acomp_bg(user_id, f"rel:{rid}", "Seu relatório está pronto", f"{r.get('titulo') or 'O resultado'} saiu. Veja o passo a passo de aplicação.", f"/servico/{slug}")
     return rid
 
 
@@ -18782,6 +18743,7 @@ async def _motor_ler(slug: str, arquivos: list, cota: dict) -> dict:
     except Exception as e:
         logger.warning("motor leitura falhou: %s", e)
         raise HTTPException(status_code=502, detail={"codigo": "MO-05", "texto": "Não conseguimos ler o documento agora. Tente de novo ou preencha à mão."})
+    await _cobrar_leitura_ia(cota, slug, fs)  # só gasta o crédito quando a leitura deu certo
     dados = out.get("dados") if isinstance(out.get("dados"), dict) else {}
     dados = {k: v for k, v in dados.items() if k == "linhas" or isinstance(v, (str, int, float))}
     if not isinstance(dados.get("linhas"), list):
@@ -18795,6 +18757,33 @@ async def _motor_ler(slug: str, arquivos: list, cota: dict) -> dict:
 async def _arquivos_do_form(req: Request) -> list:
     form = await req.form()
     return [(await v.read(), v.content_type) for _, v in form.multi_items() if hasattr(v, "read")]
+
+
+async def _cobrar_leitura_ia(cota: dict, slug: str, fs: list):
+    """A leitura do documento usa IA: na assinatura gasta CUSTO_LEITURA_IA crédito (o mesmo arquivo não cobra duas vezes)."""
+    h = _hashlib.sha256(b"".join(b[:200000] for b, _ in fs)).hexdigest()[:24]
+    n = _cob.CUSTO_LEITURA_IA
+    if cota.get("office_id"):
+        sub = await db.subscriptions.find_one({"office_id": cota["office_id"]}, {"_id": 0, "ilimitado": 1, "status": 1, "plano": 1}) or {}
+        if not (sub.get("ilimitado") and sub.get("status") == "ativa") or await db.consumos.find_one({"office_id": cota["office_id"], "key": f"leitura:{h}"}, {"_id": 1}):
+            return
+        lim = _cob.LIMITE_MES.get(sub.get("plano") or "", 0)
+        st = "ilimitado"
+        if lim and await _cob.creditos_usados_mes(db, cota["office_id"]) + n > lim:
+            r = await db.subscriptions.update_one({"office_id": cota["office_id"], "usos_extras": {"$gte": n}}, {"$inc": {"usos_extras": -n}})
+            if not r.modified_count:
+                raise HTTPException(status_code=402, detail={"codigo": "MO-07", "texto": "Os créditos de IA do mês acabaram. Compre um pacote adicional ou preencha à mão (o cálculo segue liberado)."})
+            st = "ilimitado_extra"
+        with suppress(DuplicateKeyError):
+            await db.consumos.insert_one({"office_id": cota["office_id"], "key": f"leitura:{h}", "servico": f"leitura:{slug}", "creditos": 0, "status": st, "custo_normal": n, "at": now_utc()})
+    elif cota.get("user_id") and await _ilim_pf_ativo(cota["user_id"]):
+        u = await _ilim_pf_uso(cota["user_id"])
+        if await db.ilim_pf_usos.find_one({"user_id": cota["user_id"], "slug": f"leitura:{h}", "mes": _cob.inicio_mes()}, {"_id": 1}):
+            return
+        if u["usados"] + n > u["limite"]:
+            raise HTTPException(status_code=402, detail={"codigo": "MO-07", "texto": "Os créditos de IA do mês acabaram. Compre um pacote adicional ou preencha à mão (o cálculo segue liberado)."})
+        with suppress(DuplicateKeyError):
+            await db.ilim_pf_usos.insert_one({"user_id": cota["user_id"], "slug": f"leitura:{h}", "mes": _cob.inicio_mes(), "creditos": n, "at": now_utc()})
 
 
 async def _motor_limite_leitura(q: dict):
@@ -19301,6 +19290,7 @@ async def minhas_funcoes(user=Depends(get_user)):
     pelo_plano = {x["slug"] async for x in db.ilim_pf_usos.find({"user_id": uid, "mes": _cob.inicio_mes()}, {"_id": 0, "slug": 1})} if ilim else set()
     kinds = await _kinds_enviados(uid)
     slugs = [s for s in dict.fromkeys(list(peds) + list(pelo_plano) + list(mot) + list(pec)) if _cat_item("consumidor", s)]
+    aceites = {a["slug"] async for a in db.docs_aceites.find({"user_id": user["user_id"]}, {"_id": 0, "slug": 1})}
     usados = set(slugs)  # já aparece em Minhas funções: não volta como sugestão
     liberados = {sl for sl in slugs if sl in mot or sl in pec or sl in pelo_plano or (peds.get(sl) or {}).get("status") == "pago" or _cat_item("consumidor", sl).get("modelo") == "gratuito"}
     itens = []
@@ -19309,7 +19299,7 @@ async def minhas_funcoes(user=Depends(get_user)):
         lib = sl in liberados
         res = [_motor_out(d, "/api") for d in mot.get(sl, [])[:5]] + [_peca_mini(p, "/api") for p in pec.get(sl, [])[:5]]
         ex = _exg.exigencias(sl, kinds)
-        falta = [x["label"] for x in ex if x["obrigatorio"] and not x["enviado"]]
+        falta = [x["label"] for x in ex if (x["essencial"] if sl in aceites else x["obrigatorio"]) and not x["enviado"]]
         usar = _usar_em("consumidor", sl, liberados) if lib else []
         if not lib and ped and ped.get("status") == "aguardando_pagamento":
             prox = {"passo": 1, "texto": "Pagar a cobrança única com os outros serviços juntados." if ped.get("lote_id") else "Concluir o pagamento para liberar o serviço.", "acao": "pagar", "url": ped.get("invoice_url"), "botao": "Pagar agora"}
@@ -19324,7 +19314,7 @@ async def minhas_funcoes(user=Depends(get_user)):
         elif falta:
             prox = {"passo": 2, "texto": "Envie na página do serviço: " + ", ".join(falta) + ".", "acao": "documentos", "botao": "Enviar documentos"}
         else:
-            prox = {"passo": 3, "texto": "Documentos completos. Gere o resultado agora.", "acao": "abrir", "botao": "Gerar o resultado"}
+            prox = {"passo": 3, "texto": "Você escolheu seguir sem alguns documentos; o resultado pode ficar menos preciso. Gere o resultado agora." if sl in aceites and any(x["obrigatorio"] and not x["enviado"] for x in ex) else "Documentos completos. Gere o resultado agora.", "acao": "abrir", "botao": "Gerar o resultado"}
         prox["total"] = 4
         itens.append({"pedido_id": (ped or {}).get("pedido_id"), "pendente_centavos": ped["centavos"] if not lib and ped and ped.get("status") == "aguardando_pagamento" and not ped.get("periodicidade") and not ped.get("lote_id") else None,
                       "slug": sl, "nome": it.get("nome") or sl, "status": "pronto" if res else ("liberado" if lib else (ped or {}).get("status") or "liberado"),
@@ -20826,6 +20816,8 @@ INDEXES: dict[str, list[IndexModel]] = {
     "share_links": [IndexModel([("token", ASCENDING)], name="token", unique=True)],
     "norm_items": [IndexModel([("serie", ASCENDING), ("inicio", ASCENDING), ("versao", ASCENDING)], name="serie_inicio_versao", unique=True), IndexModel([("status", ASCENDING)], name="status")],
     "ai_reports": [IndexModel([("created_at", DESCENDING)], name="date")],
+    "acomp_avisos": [IndexModel([("user_id", ASCENDING), ("chave", ASCENDING)], name="user_chave", unique=True)],
+    "passos_feitos": [IndexModel([("user_id", ASCENDING), ("ref", ASCENDING)], name="user_ref", unique=True), IndexModel([("atualizado_em", ASCENDING)], name="atualizado")],
     "audit_log": [IndexModel([("created_at", DESCENDING)], name="date")],
     # Desempenho: consultas que rodam a cada poucos segundos (chats) ou em toda tela do painel
     "legal_messages": [IndexModel([("user_id", ASCENDING), ("created_at", ASCENDING)], name="user_date"), IndexModel([("sender", ASCENDING), ("created_at", DESCENDING)], name="sender_date")],

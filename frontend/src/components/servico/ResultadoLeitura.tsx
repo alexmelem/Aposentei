@@ -5,6 +5,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { ComoObter, Passo } from "@/src/components/servico/ComoObter";
 import { msgErro } from "@/src/utils/erro";
+import { PassosMarcaveis } from "./PassosMarcaveis";
 
 const COR: Record<string, string> = { indicio: colors.success, sem_indicio: colors.muted, precisa_documento: colors.warning, sem_pagamento: colors.error, a_menor: colors.warning, em_dobro: colors.warning, desconto: colors.error };
 
@@ -73,10 +74,8 @@ export function ResultadoLeitura({ tipo, testID }: { tipo: "revisao" | "pagament
           {(r.achados || []).map((a: any, i: number) => (
             <View key={i} style={s.item} testID={`${testID}-achado-${i}`}><Text style={[s.tag, { color: COR[a.tipo] }]}>{{ sem_pagamento: "Sem pagamento", a_menor: "Pago a menor", em_dobro: "Repetido", desconto: "Desconto para conferir" }[a.tipo as string]}</Text><Text style={s.p}>{a.texto}</Text></View>
           ))}
-          <View style={s.item} testID={`${testID}-passos`}>
-            <Text style={[s.p, { fontWeight: "800" }]}>Passo a passo de aplicação</Text>
-            {[...(r.proximos || r.como_pedir || []), ...((r.proximos || r.como_pedir || []).some((p: string) => /meu inss/i.test(p)) ? [] : [r.proximos ? "Pedir a revisão no Meu INSS (serviço “Revisão”), anexando este relatório e os documentos que faltavam." : "Fazer o pedido no Meu INSS anexando este relatório."]), r.proximos ? "Acompanhar o pedido e responder exigências em até 30 dias; o prazo para pedir revisão é de 10 anos desde o primeiro pagamento." : "Acompanhar o pedido no Meu INSS e responder exigências em até 30 dias."].map((p: string, i: number) => <Text key={i} style={s.p}>{i + 1}. {p}</Text>)}
-          </View>
+          <PassosMarcaveis refId={`leitura:${tipo}:${Array.from(String(r.resumo || "") + (r.periodo || r.dib || "")).reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(36)}`} titulo={tipo === "revisao" ? "Revisão do benefício" : "Pagamentos do benefício"} url={`/servico/${tipo === "revisao" ? "revisao-beneficio" : "pagamento-nao-recebido"}`} testID={`${testID}-passos`}
+            passos={[...(r.proximos || r.como_pedir || []), ...((r.proximos || r.como_pedir || []).some((p: string) => /meu inss/i.test(p)) ? [] : [r.proximos ? "Pedir a revisão no Meu INSS (serviço “Revisão”), anexando este relatório e os documentos que faltavam." : "Fazer o pedido no Meu INSS anexando este relatório."]), r.proximos ? "Acompanhar o pedido e responder exigências em até 30 dias; o prazo para pedir revisão é de 10 anos desde o primeiro pagamento." : "Acompanhar o pedido no Meu INSS e responder exigências em até 30 dias."].map((p: string) => ({ titulo: p }))} />
           <Pressable testID={`${testID}-pdf`} onPress={pdf} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar relatório em PDF</Text></Pressable>
           <Text style={s.small}>{r.linha_juridica || "Documento de apoio. Não substitui a análise de um advogado."}</Text>
         </View>

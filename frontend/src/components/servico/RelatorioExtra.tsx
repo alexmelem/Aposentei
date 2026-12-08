@@ -1,8 +1,9 @@
 import { StyleSheet, Text, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { PassosMarcaveis } from "./PassosMarcaveis";
 
 /** Partes do relatório que deixam o caso direcionado: resumo simples, tempo, cenários e plano de ação em ordem. */
-export function RelatorioExtra({ r }: { r: any }) {
+export function RelatorioExtra({ r, confId }: { r: any; confId?: string }) {
   if (!r?.resumo_cliente && !r?.tempo && !r?.cenarios?.length && !r?.plano_acao?.length) return null;
   const tp = r.tempo || {};
   return (
@@ -23,19 +24,8 @@ export function RelatorioExtra({ r }: { r: any }) {
         </View>
       ) : null}
       {r.plano_acao?.length ? (
-        <View style={[s.box, { borderColor: colors.brandPrimary }]} testID="relatorio-plano">
-          <Text style={s.h}>Passo a passo de aplicação</Text>
-          {r.plano_acao.map((p: any, i: number) => (
-            <View key={i} style={s.passo} testID={`relatorio-passo-${i}`}>
-              <View style={s.num}><Text style={s.numT}>{i + 1}</Text></View>
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text style={[s.t, { fontWeight: "800" }]}>{p.passo}</Text>
-                <Text style={s.small}>{[p.onde, p.prazo].filter(Boolean).join(" · ")}</Text>
-                {p.por_que ? <Text style={s.small}>{p.por_que}</Text> : null}
-              </View>
-            </View>
-          ))}
-        </View>
+        <PassosMarcaveis refId={confId ? `conf:${confId}` : undefined} titulo="Conferência do CNIS/PPP" url="/conferencia" testID="relatorio-plano"
+          passos={r.plano_acao.map((p: any) => ({ titulo: p.passo, texto: [p.onde, p.prazo].filter(Boolean).join(" · "), extra: p.por_que }))} />
       ) : null}
     </View>
   );

@@ -46,12 +46,13 @@ const OBJ_PROF: Record<string, Obj[]> = {
     { t: "Fiscalização", sub: "Exposição, auto e defesa", icon: "shield-check", slugs: ["auditoria-exposicao", "mapa-auto-infracao", "tese-defensiva-auto", "guia-defesa-administrativa"] },
     { t: "Custo e risco", sub: "Desoneração, passivo e equipe", icon: "chart-bar", slugs: ["simulacao-desoneracao", "diagnostico-passivo", "mapa-envelhecimento", "mapa-tecnico-tempo-especial", "planejamento-empresario"] },
     { t: "Trabalhador", sub: "Benefício, recurso e perícia do funcionário", icon: "account-hard-hat", slugs: ["revisao-beneficio-trabalhador", "requerimento-beneficio-trabalhador", "recurso-indeferimento-trabalhador", "simulacao-aposentadoria-trabalhador", "preparacao-pericia-trabalhador"] },
-    { t: "Imposto e contribuição", sub: "Isenção, restituição e guias", icon: "cash-refund", slugs: ["isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso"] },
+    { t: "Imposto e contribuição", sub: "Isenção, restituição e guias", icon: "cash-refund", slugs: ["conferencia-enquadramento", "isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso"] },
   ],
   empresa: [
     { t: "Folha e eSocial", sub: "Folha do mês e conferência", icon: "file-table", slugs: ["folha-pagamento", "conferencia-evento-folha"] },
     { t: "Fiscalização", sub: "Exposição, auto e defesa", icon: "shield-check", slugs: ["auditoria-exposicao", "mapa-auto-infracao", "guia-orientacao-defesa"] },
     { t: "Risco e planejamento", sub: "Passivo, equipe e sócios", icon: "chart-bar", slugs: ["diagnostico-passivo", "mapa-envelhecimento", "planejamento-empresario"] },
+    { t: "Impostos da empresa", sub: "Notas, anexo, alíquota e regime", icon: "receipt-text-check", slugs: ["conferencia-enquadramento"] },
   ],
 };
 const PROF_T: Record<string, string> = { escritorio: "advogados e escritórios", contabil: "contadores", empresa: "empresas" };
@@ -96,7 +97,7 @@ export function Vitrine() {
   const abrir = (i: any) => router.push((prof
     ? (i.slug === "diagnostico-caso" && prof === "escritorio" ? { pathname: "/(onboarding)/quiz", params: { modo: "advogado" } } : { pathname: "/previa/[slug]", params: { slug: i.slug, perfil: prof } })
     : { pathname: "/servico/[slug]", params: { slug: i.slug } }) as any);
-  const rotulo = (i: any) => GRATIS_SEM_CONTA.includes(i.slug) ? (prof ? "Grátis, sem conta" : "Gratuito") : prof ? (i.slug === teste ? "Teste grátis com conta" : "Na assinatura")
+  const rotulo = (i: any) => GRATIS_SEM_CONTA.includes(i.slug) ? (prof ? "Grátis, sem conta" : "Gratuito") : prof ? (i.slug === teste ? "Teste grátis com conta" : i.usa_ia === false ? "Sem custo de IA" : "Usa créditos de IA")
     : i.modelo === "assinatura" ? `${brl(i.preco_mensal_centavos)}/mês` : brl(i.preco_centavos);
   const sel = objs.find((o) => o.t === aberto);
 

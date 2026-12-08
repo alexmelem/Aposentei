@@ -1,0 +1,42 @@
+{
+  "summary": "Iter192 tested the planejamento-empresario motor with the new special conditions, plus retests from 191. Backend: 13 of 15 pytest tests pass. Schema: all 8 new fields have the right options. Bloco 2 'Influência das condições especiais' is always there. With no condition it shows the regra comum and the tip. PPP with 15 anos (man born 10/03/1975, 25 anos, média 5000): it shows the conversion (+5 anos e 11 meses), the special retirement with 25 anos, and which one brings the date forward most. 'Aposenta em' follows the best condition (08/12/2036). PPP gives the 'Análise do PPP' alert and the 'Aqui no app' step. Categoria gives the 28/04/1995 alert with the profession and the 'Carteira de trabalho' step. PcD moderada with laudo 01/01/2005 brings the date forward (08/01/2034) and gives the alert with the laudo date and the 'Laudos' step. Professor with 20 anos brings the date forward and gives the 'Escola' step. _mtxt is correct. PDFs return 200 and contain the influence block. Retests: POST /api/adhesion with with_lawyer=true returns 410 'apoio_juridico_encerrado'. _assinante ignores the teste_24h subscription. ResultadoLeitura uses a refId of leitura:tipo:hash. Two failures, both real bugs: (1) 'Faltam' and the 'Data provável' alert do not use _mtxt, so they show '7 anos e 1 meses' and '10 anos e 0 meses'. (2) Floating-point truncation: 15 anos × 0,4 should be exactly 6 anos but shows '5 anos e 11 meses'. Frontend at 390px: as admin (Usuário profile, with a paid TEST_ order only in the DB) /servico/planejamento-empresario shows all the new questions as chips or inputs. Calculating shows bloco-1 with every scenario, the alerts, the steps (Carteira de trabalho, Laudos, Escola) and the PDF button. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/motores/planejamento-empresario (motores.py:1025, 1111)", "issue": "'Faltam' uses f'{M//12} anos e {M%12} meses' and 'Data provável ... em X anos e Y meses' does the same, instead of _mtxt. The output reads '7 anos e 1 meses', '10 anos e 0 meses' and '0 anos e 0 meses', and it shows in the UI and the PDF."},
+      {"endpoint": "motores.planejamento (motores.py:957)", "issue": "bonus = int(esp_ec * (fator - 1)). Because 1.4 - 1 = 0.39999…, 180 meses gives 71 instead of 72, so the conversion of 15 anos at fator 1,4 shows '+5 anos e 11 meses' when it should be '+6 anos'. Use round(esp_ec * fator) - esp_ec or Decimal."},
+      {"endpoint": "motores.planejamento (motores.py:946-947)", "issue": "With especial=categoria (no PPP), especial_anos is not limited to the period up to 28/04/1995. A man born in 1975 with especial_anos=30 converts 7 anos e 1 mês, and the 'Aposentadoria especial' scenario comes out as the best option (2031), even though the alert says only time up to 1995 counts."},
+      {"endpoint": "motores.planejamento / simulacao.simular(continua=True)", "issue": "The 'Aposentadoria especial', PcD and professor scenarios assume the special or teaching time keeps growing until the date. For example, PPP with 15 anos reaches 25 anos of special time only in 2036. For an empresário on pró-labore this is often not true. The form does not ask whether the person still works in that activity, and the result does not show this assumption."},
+      {"endpoint": "motores.planejamento", "issue": "pcd=leve/moderada/grave without pcd_laudo (or with a future laudo), and professor without reduzida_anos, are dropped with no alert asking for the missing data. especial=ppp without especial_anos produces 'Tempo especial informado (0 meses)'."},
+      {"endpoint": "motores.planejamento (bloco de influência)", "issue": "For the rural scenario the value reads '-% da média', because the percentual is None."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/servico/planejamento-empresario (MotorServico)", "issues": ["The follow-up questions (especial_anos, grau_especial, especial_funcao, pcd_laudo, reduzida_anos) always show, even when 'Não' is selected. This makes a long form. Show them only when the related answer is 'Sim'.", "'Faltam 7 anos e 1 meses' is grammatically wrong in the resumo KPI."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter192_planejamento_condicoes.py", "/app/backend/tests/scripts_iter192/ui_seed.py", "/app/backend/tests/scripts_iter192/probe.py", "/app/backend/tests/scripts_iter192/edge.py", "/app/test_reports/pytest/pytest_iter192.xml"],
+  "action_items": [
+    "motores.py:1025 and 1111: use _mtxt(M) for 'Faltam' and for 'Data provável ... em …'. When M=0, show something like 'já pode pedir'.",
+    "motores.py:957: compute the conversion bonus without truncation, e.g. bonus = round(esp_ec * fator) - esp_ec, so that 15 anos × 1,4 gives +6 anos. Then update the expected text in the spec and tests.",
+    "For especial=categoria, limit the special time to the period up to 28/04/1995 (based on the date of birth, e.g. from age 14 or 18). Also do not offer 'Aposentadoria especial' as the best option based on time after 1995 without PPP.",
+    "Consider asking whether the person still works in the special activity or still teaches (or simulate without accumulating the time), and show this assumption in the influence block.",
+    "Warn when pcd is given without a laudo date, or with a future one, and when ppp or professor is given without the number of years.",
+    "Optional: in MotorServico, show the follow-up fields only when the parent answer is not 'nao'."
+  ],
+  "critical_code_review_comments": [
+    "planejamento: base_c = sims[0] assumes the regra comum always has a rule within 45 anos. If it has none, another scenario becomes the 'base' and the labels and differences become misleading.",
+    "_meses_txt = _mtxt is a redundant alias. 'Faltam' and the achado should use it too.",
+    "motores.py is 1175 lines (more than 700): consider splitting the planejamento motor into its own module."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "87% (13/15)", "frontend": "100% of the requested flows"},
+  "seed_data_creation": "Only TEST_ data, all deleted by id or unique key: motor_resultados (by rid), lembretes_planejamento (cliente 'TEST_ Empresario 192' / 'TEST_ UI 192' for the equipe admin), office_members/subscriptions/users TEST_ for _assinante, and servico_pedidos sp_TEST_it192_planejamento (only in the DB, no real charge; removed with ui_seed.py clean).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest tests/test_iter192_planejamento_condicoes.py with -n 0. The admin equipe bypasses _pago on the API. For the UI, the admin has to choose 'Usuário' on /choose-profile and needs a paid servico_pedidos for planejamento-empresario (scripts_iter192/ui_seed.py seed|clean). The motor testIDs are servico-motor-{campo} for inputs and servico-motor-{campo}-{valor} for chips, plus servico-motor-calcular, servico-motor-res-bloco-1 (influence) and servico-motor-res-passos. Each motor run upserts lembretes_planejamento keyed by user, office and cliente, so clean it."
+}

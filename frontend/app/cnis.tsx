@@ -176,7 +176,7 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
             <Text style={styles.dateFine}>Você ainda não completou a regra. Esta data é uma previsão, contando que você continue contribuindo, e pode mudar conforme a documentação.</Text>
             {!alert.prebooked ? (
               <>
-                <Text style={styles.dateFine}>Quer deixar tudo pronto? Escolha um advogado cadastrado ou use o pedido automatizado no dia em que você completar.</Text>
+                <Text style={styles.dateFine}>Quer deixar tudo pronto? Use o pedido automatizado no dia em que você completar.</Text>
                 <Pressable testID="cnis-prebook" onPress={prebook} disabled={busy === "book"} style={styles.dateBtn} accessibilityRole="button">
                   {busy === "book" ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={styles.dateBtnT}>Deixar meu pedido contratado para {alertDate}</Text>}
                 </Pressable>

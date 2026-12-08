@@ -1,15 +1,40 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View, AppState } from "react-native";
+import { useCallback, useRef, useState } from "react";
+import { ActivityIndicator, FlatList, Linking, Pressable, StyleSheet, Text, TextInput, View, AppState } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import { useFocusEffect, useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { ListenButton } from "@/src/components/ListenButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { api } from "@/src/utils/api";
+import { api, API_URL } from "@/src/utils/api";
 
-type Msg = { message_id: string; sender: "user" | "ai"; text: string; handoff?: boolean; interest?: "juridico" | "medico" | null; mode?: "chat" | "video" | null; created_at: string };
+type Msg = { message_id: string; sender: "user" | "ai" | "team"; text: string; handoff?: boolean; interest?: "juridico" | "medico" | null; mode?: "chat" | "video" | null; created_at: string };
+
+const LINKS: { label: string; icon: string; url?: string; rota?: string }[] = [
+  { label: "Termos de Uso", icon: "file-document-outline", url: "/api/termos" },
+  { label: "Privacidade", icon: "shield-lock-outline", url: "/api/privacidade" },
+  { label: "Isenção de responsabilidade", icon: "scale-balance", url: "/api/isencao" },
+  { label: "Meus dados de contato", icon: "card-account-phone-outline", rota: "/contact" },
+  { label: "Excluir minha conta", icon: "account-remove-outline", url: "/api/excluir-conta" },
+];
+
+function TermosFormularios() {
+  return (
+    <View style={styles.links} testID="support-links">
+      <Text style={styles.linksTitle}>Termos e formulários</Text>
+      <View style={styles.linksRow}>
+        {LINKS.map((l) => (
+          <Pressable key={l.label} testID={`support-link-${l.icon}`} style={styles.link} accessibilityRole="link"
+            onPress={() => (l.rota ? router.push(l.rota as any) : Linking.openURL(`${API_URL}${l.url}`))}>
+            <MaterialCommunityIcons name={l.icon as any} size={20} color={colors.brandPrimary} />
+            <Text style={styles.linkText}>{l.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
 
 const SUGGESTIONS = ["Qual benefício eu tenho direito?", "Quais documentos preciso?", "Como assino a procuração?"];
 
@@ -54,6 +79,7 @@ export default function Support() {
           keyExtractor={(m) => m.message_id}
           onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
           contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, flexGrow: 1 }}
+          ListHeaderComponent={<TermosFormularios />}
           ListEmptyComponent={
             <View style={styles.empty} testID="support-empty">
               <MaterialCommunityIcons name="robot-happy" size={56} color={colors.brandPrimary} />
@@ -89,6 +115,11 @@ export default function Support() {
 }
 
 const styles = StyleSheet.create({
+  links: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, marginBottom: spacing.sm },
+  linksTitle: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
+  linksRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  link: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  linkText: { fontSize: 15, fontWeight: "700", color: colors.brandPrimary },
   teamLabel: { fontSize: 14, fontWeight: "800", color: colors.brandPrimary },
   root: { flex: 1, backgroundColor: colors.surface },
   empty: { alignItems: "center", gap: spacing.sm, marginTop: spacing.lg },
