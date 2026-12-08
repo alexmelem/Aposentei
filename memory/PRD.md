@@ -665,3 +665,13 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Cliente: POST /api/assinaturas/{pedido_id}/cancelar {motivo} (assinatura do consumidor e acompanhamento): apaga a assinatura na Asaas, grava cancelado_em, acesso até pago_ate; 409 CA-01 repetido. Avisa cliente e equipe.
 - Profissional (só proprietario): POST /api/office/assinatura/cancelar {motivo} (CA-02/CA-03/CA-01) -> subscriptions.cancelada_em; _renovacao_criar não gera nova cobrança; cobranças de renovação em aberto canceladas. POST /api/office/assinatura/reativar desfaz.
 - UI: componente CancelarAssinatura (confirmação + motivo) no cartão do plano em /minhas-funcoes e nas assinaturas de cada função; 'Desfazer cancelamento' para o profissional.
+
+## dez/2026 — Fluxo contínuo do serviço
+- Envio de documento na própria página do serviço (EnviarDoc: foto/PDF + leitura), status 'Ainda falta enviar' / 'Todos recebidos' e botão 'Ir para o relatório (já pago)'. Serviços com ferramenta/peça não mandam para outra aba.
+- Sem cobrança dupla: conferência (/conferencia) incluída no serviço pago (relatorio-caso, -especial, revisao-beneficio, pagamento-nao-recebido) ou usado pela assinatura: 2 conferências por serviço (CONF_POR_SERVICO); GET /api/credits devolve 'incluidas'.
+- CPF na hora do pagamento (CpfNaHora) no serviço e na conferência; segue o pagamento sem sair da tela.
+- Preço 'a partir de' da assinatura vem de /api/consumidor/ilimitado (igual ao site, R$ 49,90/mês); site sem valor fixo.
+- Documento já enviado não é pedido de novo (GuiaDocs/CnisPppGuide usam o que foi enviado).
+- Tela inicial: botão 'Trocar perfil' para todos (visitante e logado), acima dos serviços.
+- Correções iter185: conferência incluída não grava débito no histórico; CNIS/PPP só contam como recebidos depois de lidos (analysis); EnviarDoc avisa quando não conseguiu ler; removido botão que levava a Documentos na conferência; CPF com dígito verificador.
+- Mini questionário (QuizPerfil) no início do perfil: até 4 perguntas por perfil (consumidor, escritório, contábil, empresa), indica o serviço principal e abre a página dele; resultado guardado (refazer). Na tela inicial e no /escritorio (aba Carteira).

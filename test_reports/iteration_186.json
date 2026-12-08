@@ -1,0 +1,42 @@
+{
+  "summary": "Iter186: retest of the 3 bugs from iter185, the adjustments, and the new QuizPerfil. Backend: 12/12 new pytest tests passed. They include 2 real AI conferences, about 25 s each. A conference paid through the order (via set, conferencias_usadas=1) writes NO CONSUMO_CONFERENCIA. One paid with a standalone credit writes qty -1 'debitado'. CNIS/PPP with null or empty analysis do not count in /servicos/{slug}/pagina (enviados, exigencias[].enviado, pronto=false) or in /conference/requirements (has_cnis/has_ppp false, missing=[cnis,ppp]). Once analysis exists they do count, and documents other than CNIS/PPP still count without a reading. All slugs in the quiz exist in /api/catalogo for the 4 profiles. iter185 regression: 15/15 (skipped the test that starts 3 AIs). Frontend at 390px: (a) Visitor consumer quiz. 'Ainda não' > 'Se o meu CNIS está certo' > 'Sim' gives Raio-X com tempo especial at R$ 42 (same as the catalog). Voltar works. The result persists after reload. 'Ver o serviço' opens /servico/relatorio-caso-especial and 'Refazer' restarts. 'Sim, já recebo' > 'O valor parece baixo' gives revisao-beneficio at R$ 84, the same on the service page. (b) Visitors with the contabil, empresa and escritorio profiles see their own questions, with no price, and 'Ver o serviço' opens /previa/{slug}?perfil=... (c) Service page relatorio-caso with an unread CNIS: 'Foto'/'PDF' buttons below the name, servico-docs-status with a 1px border, GuiaDocs without 'Como obter o PPP'. A real upload with /analyze forced to 500 shows 'Recebemos o arquivo, mas não conseguimos ler...' and stays 'Ainda falta enviar'. (d) /conferencia: no conference-go-docs. With a triage that requires CNIS+PPP, CnisPppGuide shows inline Foto/PDF for cnis and ppp, conference-run is disabled, and the reading-error message appears inside the guide. (e) CpfNaHora: servico-cpf-invalido appears for 123.456.789-00 and 111.111.111-11, and the button is disabled for an invalid or incomplete CPF and enabled for a valid one. (f) home-trocar-perfil is visible and vitrine-ilimitado-preco shows 'a partir de R$ 49,90/mês'. BUGS: (1) In /escritorio > Carteira the professional test_owner_desat@exemplo.com sees the CONSUMER quiz ('Você já recebe algum benefício do INSS?'), because perfil_inicial='anterior' maps to 'consumidor'. With ?perfil=escritorio it correctly shows 'Em que fase está o caso do cliente?'. (2) Dead end in /conferencia when the client has no triage requiring CNIS (need_cnis=false) and has no CNIS that was read: CnisPppGuide does not appear, 'Gerar meu relatório' is enabled, and tapping it gives 'Envie primeiro o seu CNIS ou PPP (foto ou PDF) aqui acima.' with nothing above to send.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_conference_job (server.py:8294)", "issue": "Conference included in the service: it now writes nothing to credit_ledger. That works, but the client history has no record of the included conference (optional: a 'CONFERENCIA_INCLUIDA' entry with qty 0)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "escritorio.tsx:124 QuizPerfil office-quiz", "issue": "perfil={perfilParam || eu?.perfil_inicial || 'escritorio'}. For professionals with perfil_inicial='anterior' (accounts created before 04/12) QuizPerfil maps this to 'consumidor'. The office shows the consumer quiz and 'Ver o serviço' would open /servico/{slug} for the consumer. Reproduced with test_owner_desat@exemplo.com.", "testID": "office-quiz", "priority": "HIGH"},
+      {"component": "conferencia.tsx:97/117 + CnisPppGuide.tsx:31", "issue": "CnisPppGuide only appears when r.missing has items, and missing depends on need_cnis/need_ppp from the triage. A client without a triage (or whose triage does not require CNIS) and without a CNIS/PPP that was read gets no upload option. conference-run stays enabled and returns 400 sem_cnis_ppp with the message 'aqui acima', which points to nothing. Reproduced with a TEST_ user who had a paid relatorio-caso and an unread CNIS.", "testID": "conference-run", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/escritorio (390px)", "issues": ["Tab bar (Carteira/Casos/Serviços/Equipe/Conta) is stacked vertically on narrow screens: styles.tabs has no flexDirection:'row' (escritorio.tsx:111/269). It takes about 300px and pushes office-quiz down."]},
+      {"screen": "/conferencia CnisPppGuide (390px)", "issues": ["Foto/PDF sit in the same row as 'Abrir Meu INSS', which wraps to 2 lines. The reading-error message gets squeezed into a column about 150px wide. Suggestion: put Foto/PDF on their own line below the button."]},
+      {"screen": "/servico/[slug] GuiaDocs", "issues": ["Step 4 of 'Como obter o CNIS/PPP' still says 'No Aposentei!, vá em Documentos...'. That contradicts sending on the service page itself (GuiaUso.tsx:49/56)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter186_conf_ledger_enviados_quiz.py", "/app/backend/tests/ui_setup_iter186.py", "/app/test_reports/pytest/pytest_iter186.xml"],
+  "action_items": [
+    "escritorio.tsx:124: pass the office profile, e.g. perfil={String(perfilParam || d?.office?.kind || perfilIni || 'escritorio')}, so that 'anterior' (or any perfil_inicial that is not a professional one) never becomes 'consumidor' inside the office.",
+    "conferencia.tsx/CnisPppGuide: when there is no CNIS/PPP that was read (has_cnis=false and has_ppp=false), show the inline send for CNIS even if need_cnis=false, and/or disable conference-run (or switch to 'Envie o CNIS'). Today the button returns 400 sem_cnis_ppp and the message points to an upload that does not exist.",
+    "escritorio.tsx:111: add flexDirection:'row' to the tab bar on narrow screens (flexWrap without row has no effect).",
+    "CnisPppGuide.tsx:43-44: Foto/PDF on their own line below 'Abrir Meu INSS', with the error message at full width.",
+    "GuiaUso.tsx:49/56: change 'vá em Documentos' to 'envie aqui mesmo, nesta tela'."
+  ],
+  "critical_code_review_comments": [
+    "_kinds_enviados and _cnis_ppp_requirements now match what conference_run accepts (analysis not null/empty). Consistent.",
+    "EnviarDoc: the error message has no testID (suggestion: `${testID}-erro`).",
+    "QuizPerfil: price formatted with .replace(',00','') gives 'R$ 42', while other places use 'R$ 49,90'. This matches the service page (R$ 84), so it is consistent but has no cents."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter186_conf_ledger_enviados_quiz.py (new)", "/app/backend/tests/ui_setup_iter186.py (new)"],
+  "success_rate": {"backend": "100% (12/12 new + 15/15 iter185 regression)", "frontend": "~88% (all requested items OK; 2 bugs: consumer quiz in the office for a legacy profile and the dead end in /conferencia without triage)"},
+  "seed_data_creation": "TEST_u186* users (pytest + 2 UI users) with TEST_ orders, documents, triages and conferences. All removed by user_id (0 left). The 2 PDFs uploaded in the UI stayed in object storage (records deleted). No real Asaas charge was made (POST /pedido and /profile intercepted after the 422). Accounts in test_credentials were not changed. The quiz writes only to AsyncStorage.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest tests/test_iter186_conf_ledger_enviados_quiz.py -n0 (about 60 s, 2 real AI conferences, creates and deletes its TEST_ user). UI: python tests/ui_setup_iter186.py setup|cleanup; tokens in /tmp/ui186.json; inject localStorage 'inss_facil_token'=JSON.stringify(token) and 'private_ack_v6_<uid>'='1'. To force the reading error, use page.route('**/api/documents/*/analyze') -> 500. Office profile: test_owner_desat has perfil_inicial='anterior' (POST /api/auth/login email/password returns session_token). A new visitor lands on /perfil-inicial: tap perfil-{consumidor|contabil|empresa|escritorio}.",
+  "rca_of_issue": "Office quiz: QuizPerfil.PERFIL = {anterior:'consumidor', membro:'escritorio'}. escritorio.tsx passes eu.perfil_inicial ('anterior') before the 'escritorio' default, so the consumer tree is used. Conferência dead end: CnisPppGuide returns null when r.missing is empty, and missing only lists what the triage requires. conference_run, however, requires at least one CNIS/PPP that was read, whatever the triage says (400 sem_cnis_ppp)."
+}

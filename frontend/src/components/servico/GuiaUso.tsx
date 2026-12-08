@@ -38,7 +38,7 @@ const G: [RegExp, Guia][] = [
 const PADRAO: Guia = { titulo: "Como usar o resultado", passos: [
   "Leia o resultado com calma e confira os seus dados.",
   "Veja o que já está comprovado e o que ainda falta comprovar.",
-  "Envie em Documentos o que estiver faltando para deixar o resultado mais completo.",
+  "Envie nesta mesma tela o que estiver faltando para deixar o resultado mais completo.",
   "Baixe o PDF e guarde: ele registra a data e os documentos usados.",
   "Se tiver dúvida, fale com o suporte pelo app."] };
 
@@ -47,22 +47,24 @@ const DOCS: Guia[] = [
     "Abra o Meu INSS (site meu.inss.gov.br ou aplicativo) e entre com a sua conta gov.br.",
     "Na tela inicial, toque em Extrato de contribuição (CNIS).",
     "Escolha Baixar PDF e salve o arquivo no celular ou no computador.",
-    "No Aposentei!, vá em Documentos, escolha CNIS e envie o PDF."] },
+    "Envie o PDF aqui mesmo, no espaço do CNIS desta tela."] },
   { titulo: "Como obter o PPP", passos: [
     "Peça o PPP (Perfil Profissiográfico Previdenciário) ao RH ou ao departamento pessoal de cada empresa onde trabalhou com agente nocivo.",
     "A empresa é obrigada a entregar, assinado pelo responsável e com o carimbo e o CNPJ dela.",
     "Se a empresa fechou, procure o sindicato da categoria ou o síndico da falência.",
     "Confira se o PPP tem o período, o cargo, os agentes e o nome do responsável técnico.",
-    "No Aposentei!, vá em Documentos, escolha PPP e envie o arquivo ou a foto legível de todas as páginas."] },
+    "Envie aqui mesmo, no espaço do PPP desta tela, o arquivo ou a foto legível de todas as páginas."] },
 ];
 
 /** Passo a passo de como obter o CNIS e o PPP, lembrado em todos os serviços e na tela de documentos. */
-export function GuiaDocs({ testID = "guia-docs" }: { testID?: string }) {
+export function GuiaDocs({ testID = "guia-docs", enviados = [], so }: { testID?: string; enviados?: string[]; so?: string[] }) {
   const [aberto, setAberto] = useState<number | null>(null);
+  const falta = DOCS.map((g, k) => ({ g, k, kind: k === 0 ? "cnis" : "ppp" })).filter(({ kind }) => !enviados.includes(kind) && (!so || so.includes(kind)));  // só o que o serviço pede e ainda não foi enviado
+  if (!falta.length) return null;
   return (
     <View style={s.card} testID={testID}>
       <Text style={s.h}>Documentos: como obter</Text>
-      {DOCS.map((g, k) => (
+      {falta.map(({ g, k }) => (
         <View key={g.titulo} style={{ gap: spacing.xs }}>
           <Pressable onPress={() => setAberto(aberto === k ? null : k)} style={s.head} accessibilityRole="button" testID={`${testID}-${k === 0 ? "cnis" : "ppp"}`}>
             <MaterialCommunityIcons name="file-document-outline" size={22} color={colors.brandPrimary} />

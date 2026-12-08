@@ -6,6 +6,7 @@ import { Redirect, useFocusEffect, useRouter } from "expo-router";
 import { PrazoRecurso } from "@/src/components/prazos/PrazoRecurso";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { Vitrine } from "@/src/components/home/Vitrine";
+import { QuizPerfil } from "@/src/components/home/QuizPerfil";
 import { PainelPerfil } from "@/src/components/home/PainelPerfil";
 import { Vantagens } from "@/src/components/home/Vantagens";
 import { Logo } from "@/src/components/Logo";
@@ -17,6 +18,8 @@ import { api } from "@/src/utils/api";
 type TriageOut = { triage_id: string; recommended_benefit?: string | null; benefit_name?: string | null; created_at: string };
 
 /** Tela inicial no estilo das referências: pergunta grande, cartão "continuar de onde parei", Caminhos em linhas e atalhos. */
+const PERFIL_NOME: Record<string, string> = { consumidor: "Você e sua família", anterior: "Você e sua família", escritorio: "Advogados e escritórios", membro: "Advogados e escritórios", contabil: "Contadores", empresa: "Empresas" };
+
 export default function Home() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -98,13 +101,14 @@ export default function Home() {
           <Text style={styles.contGo}>{triage || caseInfo ? "Continuar" : "Começar"}</Text>
         </Pressable>}
 
+        <Pressable testID="home-trocar-perfil" accessibilityRole="button" accessibilityLabel="Trocar de perfil" onPress={() => router.push("/perfil-inicial" as any)}
+          style={({ pressed }) => [styles.trocar, pressed && { opacity: 0.8 }]}>
+          <MaterialCommunityIcons name="account-switch" size={22} color={colors.brandPrimary} />
+          <Text style={styles.trocarT}>Serviços para: {PERFIL_NOME[String(prof || (user as any)?.perfil_inicial || pv || "consumidor")] || "Você e sua família"}</Text>
+          <Text style={styles.trocarL}>Trocar perfil</Text>
+        </Pressable>
+        <QuizPerfil perfil={String(prof || (user as any)?.perfil_inicial || pv || "consumidor")} testID="home-quiz" />
         <Vitrine />
-        {!user ? (
-          <Pressable testID="home-trocar-perfil" accessibilityRole="button" style={{ minHeight: 48, justifyContent: "center", alignItems: "center" }}
-            onPress={() => router.push("/perfil-inicial" as any)}>
-            <Text style={{ color: colors.brandPrimary, fontWeight: "700", fontSize: fontSize.base, textDecorationLine: "underline" }}>Trocar perfil</Text>
-          </Pressable>
-        ) : null}
 
         <View testID="home-shortcuts">
           <Text style={styles.h2}>Atalhos</Text>
@@ -145,6 +149,9 @@ function countdown(from: string, to: string) {
 }
 
 const styles = StyleSheet.create({
+  trocar: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 48, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, backgroundColor: colors.surface, marginBottom: spacing.sm },
+  trocarT: { flex: 1, fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
+  trocarL: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary, textDecorationLine: "underline" },
   root: { flex: 1, backgroundColor: colors.surface },
   scroll: { gap: spacing.xl, width: "100%", maxWidth: 760, alignSelf: "center", paddingBottom: spacing.xxl },
   top: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 48 },

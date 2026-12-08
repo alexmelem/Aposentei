@@ -1,4 +1,5 @@
 from urllib.parse import quote
+from bson import ObjectId
 import asyncio
 import hmac as _hmac
 import html as html_lib
@@ -4364,7 +4365,7 @@ def _landing_catalogo_html() -> str:
            "Leitura e conferência": "📄", "Análise e simulação": "🧮", "Imposto e contribuição": "💰", "Recurso e entrega": "⚖️", "Sem custo": "🎁",
            "Folha e contribuição": "🧾", "Auto de infração": "🚨", "Risco e passivo": "🛡️", "Serviços do trabalhador": "👷", "Tempo especial": "⏱️", "PPP e laudos": "🦺"}
     GANHOS = {  # números exemplificativos de rotinas típicas
-        "consumidor": [("5 min", "para o raio-X do CNIS, sem agendar atendimento"), ("3 em 10", "pedidos travam por documento faltando: o app avisa antes"), ("R$ 99,90", "por mês para usar todos os serviços pagos")],
+        "consumidor": [("5 min", "para o raio-X do CNIS, sem agendar atendimento"), ("3 em 10", "pedidos travam por documento faltando: o app avisa antes"), (_brl_txt(_cob.ilimitados_para("consumidor")[0]["tabela_mensal"]), "por mês para usar todos os serviços pagos")],
         "escritorio": [("3 h → 20 min", "conferência de CNIS, CTPS e PPP por cliente"), ("1 dia → 1 h", "da minuta da peça à revisão final"), ("≈ 80 h/mês", "liberadas num escritório com 30 casos no mês")],
         "contabil": [("6 h → 1 h", "folha de 20 funcionários, com guias e holerites"), ("1 dia → minutos", "informes de rendimentos de toda a empresa"), ("100%", "dos descontos de INSS conferidos com o eSocial")],
         "empresa": [("2 semanas → 2 dias", "revisão de PPP de 50 funcionários"), ("1 tela", "para folha, laudos e afastados do mês"), ("menos multas", "exposição e documentos conferidos antes da fiscalização")]}
@@ -8106,7 +8107,7 @@ async def _cnis_ppp_requirements(user_id: str) -> dict:
     qa = " ".join(f"{x.get('q')} {x.get('a')}" for x in (t.get("qa") or []) if isinstance(x, dict)).lower()
     special = bool(a.get("trabalho_perigoso")) or ben == "aposentadoria_especial" or any(w in qa for w in ("insalubr", "periculos", "especial", "ruído", "agente nocivo"))
     contrib = special or ben in CONTRIB_BENEFITS or bool(a.get("trabalhou_com_carteira")) or int(a.get("anos_contribuicao") or 0) > 0 or any(w in qa for w in ("carteira assinada", "contribu", "carnê", "mei"))
-    have = {d["kind"] async for d in db.documents.find({"user_id": user_id, "kind": {"$in": ["cnis", "ppp"]}, "deleted_at": None}, {"_id": 0, "kind": 1})}
+    have = {d["kind"] async for d in db.documents.find({"user_id": user_id, "kind": {"$in": ["cnis", "ppp"]}, "deleted_at": None, "analysis": {"$nin": [None, ""]}}, {"_id": 0, "kind": 1})}
     return {"need_cnis": contrib, "need_ppp": special, "has_cnis": "cnis" in have, "has_ppp": "ppp" in have,
             "missing": [k for k, need in (("cnis", contrib), ("ppp", special)) if need and k not in have]}
 
@@ -8135,7 +8136,8 @@ async def credits_get(user=Depends(get_user)):
     hist = await db.credit_ledger.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(50)
     confs = await db.conferences.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(20)
     iso = lambda r: {**r, **{k: r[k].isoformat() for k in ("created_at", "paid_at") if r.get(k)}}
-    return {"balance": int((u or {}).get("ai_credits") or 0), "price": await _credit_price(), "history": [iso(h) for h in hist], "conferences": [iso(c) for c in confs]}
+    return {"balance": int((u or {}).get("ai_credits") or 0), "price": await _credit_price(), "history": [iso(h) for h in hist],
+            "conferences": [iso({k: v for k, v in c.items() if k != "via"}) for c in confs], "incluidas": await _conf_incluida(user["user_id"])}
 
 
 class CreditBuyIn(BaseModel):
@@ -8209,15 +8211,43 @@ async def conference_run(user=Depends(get_user)):
     if req["need_ppp"] and "ppp" not in have:
         raise HTTPException(status_code=400, detail="falta_ppp")
     in128 = await _in128_check()  # verificação de atualização da IN 128 antes de emitir a conferência
-    if not await db.users.find_one_and_update({"user_id": user["user_id"], "ai_credits": {"$gte": 1}}, {"$inc": {"ai_credits": -1}}):
+    via = await _conf_consumir(user["user_id"])  # serviço já pago (ou pela assinatura): não cobra de novo
+    if not via and not await db.users.find_one_and_update({"user_id": user["user_id"], "ai_credits": {"$gte": 1}}, {"$inc": {"ai_credits": -1}}):
         raise HTTPException(status_code=402, detail="sem_creditos")
     conf_id = f"cf_{uuid.uuid4().hex[:10]}"
-    await db.conferences.insert_one({"conf_id": conf_id, "user_id": user["user_id"], "status": "processando", "result": {"itens": []}, "docs": sorted(have), "created_at": now_utc()})
-    asyncio.create_task(_conference_job(user, conf_id, docs, have, in128))
+    await db.conferences.insert_one({"conf_id": conf_id, "user_id": user["user_id"], "status": "processando", "result": {"itens": []}, "docs": sorted(have), "via": via, "created_at": now_utc()})
+    asyncio.create_task(_conference_job(user, conf_id, docs, have, in128, via))
     return Response(status_code=202, content=json.dumps({"conf_id": conf_id, "status": "processando"}), media_type="application/json")
 
 
-async def _conference_job(user: dict, conf_id: str, docs: list, have: set, in128: dict):
+CONF_SLUGS = ("relatorio-caso", "relatorio-caso-especial", "revisao-beneficio", "pagamento-nao-recebido")
+CONF_POR_SERVICO = 2  # a conferência inicial e a refeita depois de enviar o que faltou
+
+
+def _conf_filtros(uid: str) -> list:
+    lim = {"$not": {"$gte": CONF_POR_SERVICO}}
+    return [("servico_pedidos", {"user_id": uid, "slug": {"$in": list(CONF_SLUGS)}, "status": "pago", "encerrado_cobranca": {"$ne": True}, "conferencias_usadas": lim}),
+            ("ilim_pf_usos", {"user_id": uid, "slug": {"$in": list(CONF_SLUGS)}, "mes": _cob.inicio_mes(), "conferencias_usadas": lim})]
+
+
+async def _conf_incluida(uid: str) -> int:
+    """Quantas conferências o cliente ainda faz sem pagar de novo (incluídas no serviço contratado)."""
+    n = 0
+    for col, f in _conf_filtros(uid):
+        async for r in db[col].find(f, {"_id": 0, "conferencias_usadas": 1}):
+            n += CONF_POR_SERVICO - int(r.get("conferencias_usadas") or 0)
+    return n
+
+
+async def _conf_consumir(uid: str) -> Optional[dict]:
+    for col, f in _conf_filtros(uid):
+        r = await db[col].find_one_and_update(f, {"$inc": {"conferencias_usadas": 1}}, projection={"_id": 1}, sort=[("_id", 1)])
+        if r:
+            return {"col": col, "id": str(r["_id"])}
+    return None
+
+
+async def _conference_job(user: dict, conf_id: str, docs: list, have: set, in128: dict, via: Optional[dict] = None):
     """Roda em segundo plano (a IA leva ~1 min, mais que o limite do gateway). O app consulta /credits até ficar pronto."""
     t = await db.triages.find_one({"user_id": user["user_id"]}, {"_id": 0}, sort=[("created_at", DESCENDING)]) or {}
     facts = "\n".join([f"Respostas do cliente: {json.dumps(t.get('answers') or [], ensure_ascii=False, default=str)[:3000]}"] +
@@ -8236,7 +8266,10 @@ async def _conference_job(user: dict, conf_id: str, docs: list, have: set, in128
             raise ValueError("vazio")
     except Exception as e:
         logger.error("conference %s failed: %s", conf_id, e)
-        await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"ai_credits": 1}})  # devolve o crédito
+        if via:  # devolve a conferência incluída no serviço
+            await db[via["col"]].update_one({"_id": ObjectId(via["id"])}, {"$inc": {"conferencias_usadas": -1}})
+        else:
+            await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"ai_credits": 1}})  # devolve o crédito
         await db.conferences.update_one({"conf_id": conf_id}, {"$set": {"status": "erro", "error": "ia_indisponivel"}})
         return
     for it in out.get("itens") or []:  # checklist de correção: só os itens "Não Cumprido" pedem documentos
@@ -8258,8 +8291,9 @@ async def _conference_job(user: dict, conf_id: str, docs: list, have: set, in128
         out["motor_id"] = _m["motor_id"]
         out["tempo_conferido"] = _tempo_conferido(_m["saida"], user.get("sexo"))
     await db.conferences.update_one({"conf_id": conf_id}, {"$set": {"status": "pronto", "result": out, "done_at": now_utc()}})
-    await db.credit_ledger.insert_one({"entry_id": f"cl_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "kind": "CONSUMO_CONFERENCIA", "qty": -1, "status": "debitado",
-                                       "ref": conf_id, "created_at": now_utc()})
+    if not via:  # incluída no serviço pago: não aparece como débito de crédito
+        await db.credit_ledger.insert_one({"entry_id": f"cl_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "kind": "CONSUMO_CONFERENCIA", "qty": -1, "status": "debitado",
+                                           "ref": conf_id, "created_at": now_utc()})
     await _notify(user["user_id"], "Conferência pronta", "A conferência do seu CNIS/PPP está pronta. Veja em Conferência por IA.", "info")
 
 
@@ -16127,7 +16161,8 @@ async def _servico_on_paid(p: dict):
 
 
 async def _kinds_enviados(user_id: str) -> set:
-    return {d["kind"] async for d in db.documents.find({"user_id": user_id, "deleted_at": None, "problema": {"$ne": "ilegivel"}}, {"_id": 0, "kind": 1})}
+    return {d["kind"] async for d in db.documents.find({"user_id": user_id, "deleted_at": None, "problema": {"$ne": "ilegivel"}}, {"_id": 0, "kind": 1, "analysis": 1})
+            if d["kind"] not in ("cnis", "ppp") or d.get("analysis")}  # CNIS/PPP só contam depois de lidos
 
 
 @api.get("/servicos/{slug}/pagina")
@@ -16148,11 +16183,12 @@ async def servico_pagina(slug: str, user=Depends(get_user)):
             ab = [x for x in (await _asaas("GET", f"/subscriptions/{ped['subscription_id']}/payments")).get("data") or [] if x.get("status") in ("PENDING", "OVERDUE")]
             if ab:
                 ped["invoice_url"] = ab[0].get("invoiceUrl")
-    ex = _exg.exigencias(slug, await _kinds_enviados(user["user_id"]))
+    enviados = await _kinds_enviados(user["user_id"])
+    ex = _exg.exigencias(slug, enviados)
     of = await _ofertas(user["user_id"])
     oferta = {"pct": OFERTA_PCT, "preco_oferta_centavos": int(round((item.get("preco_centavos") or 0) * (100 - OFERTA_PCT) / 100))} if slug in of and item.get("modelo") == "avulso" and not liberado else None
     return {"item": item, "pedido": _iso_all(ped) if ped else None, "liberado": liberado, "ilimitado": ilim, "ilimitado_plano": ilim_plano, "ilimitado_uso": uso_pf, "exigencias": ex, "pronto": _exg.pronto(ex), "oferta": oferta,
-            "estorno": est, "segundo": await _segundo_grau(user["user_id"], slug)}
+            "estorno": est, "segundo": await _segundo_grau(user["user_id"], slug), "enviados": sorted(enviados)}
 
 
 @api.get("/servicos/pedidos")

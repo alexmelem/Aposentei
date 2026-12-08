@@ -1,0 +1,29 @@
+{
+  "summary": "Iter187 quick frontend retest at 390px. Bug 1 FIXED: in /escritorio > Carteira, test_owner_desat (perfil_inicial='anterior') sees office-quiz with 'Em que fase está o caso do cliente?' and not the consumer question. The result (diagnostico-caso) opens. Bug 2 FIXED: in /conferencia a TEST_ client with a paid relatorio-caso, an unread CNIS and no triage (requirements missing=[], has_cnis/has_ppp=false) now sees cnis-ppp-guide-cnis with Foto/PDF (cnis-ppp-guide-send-cnis-foto/-pdf, 44px tall). conference-run is aria-disabled and a tap does nothing. A real upload with /analyze forced to 500 shows 'Recebemos o arquivo, mas não conseguimos ler...' at full width, and the button stays disabled. Adjustments OK: the office tabs are in a row (Carteira/Casos/Serviços on line 1, Equipe/Conta on line 2, about 112px in total, down from about 300px). 'Abrir Meu INSS' (full width) and Foto/PDF are on separate lines. GuiaDocs step 4 now says 'Envie o PDF aqui mesmo, no espaço do CNIS desta tela', with no 'vá em Documentos'. Regression OK: the visitor consumer home-quiz 'Ainda não' > 'Se o meu CNIS está certo' > 'Sim' gives Raio-X com tempo especial R$ 42 with Ver o serviço and Refazer.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "office-quiz > Ver o serviço (logged-in professional)", "issue": "QuizPerfil.tsx:76 sends every non-consumer profile to /previa/{slug}?perfil=escritorio, the visitor page ('Grátis, sem conta', 'Usar agora, sem conta'). Inside /escritorio, a logged-in owner would expect the service from their own space (e.g. /espaco-servico/{slug}), keeping the service flow continuous as the user asked. Low priority.", "affected_testIDs": ["office-quiz-abrir"]}
+    ],
+    "design_issues": [
+      {"screen": "/conferencia CnisPppGuide", "issues": ["When the CNIS is asked for only because there is no CNIS/PPP that was read (no triage), the card still says 'A sua análise tem contribuição ou vínculo de trabalho', which assumes a triage the client does not have. Optional copy: 'Para conferir, a IA precisa do seu CNIS'."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter187.py"],
+  "action_items": [
+    "(Low) QuizPerfil.tsx:76: when the user is logged in and inside an office/space, open /espaco-servico/{slug} (or the equivalent in-space route) instead of /previa.",
+    "(Optional) CnisPppGuide: generic 'why' text when need_cnis=false and the CNIS is asked for only because nothing was read."
+  ],
+  "critical_code_review_comments": [
+    "escritorio.tsx:124 now uses perfilParam || office.kind || perfilIni || 'escritorio'. perfilIni filters out 'anterior'. Correct.",
+    "CnisPppGuide.tsx:31 adds a fallback that asks for the CNIS when nothing was read. conferencia.tsx:116 disables the button when !has_cnis && !has_ppp. This matches the backend 400 sem_cnis_ppp."
+  ],
+  "updated_files": ["/app/backend/tests/ui_setup_iter187.py (new, copy of iter186 setup)"],
+  "success_rate": {"backend": "not requested", "frontend": "100% of requested items (2 bugs fixed, 3 adjustments OK, regression OK)"},
+  "seed_data_creation": "TEST_u187a/b users (a: paid TEST_ relatorio-caso order + an unread CNIS, plus 1 PDF uploaded through the UI). All removed by user_id with ui_setup_iter187.py cleanup. The PDF uploaded through the UI may stay in object storage. Accounts in test_credentials were not changed. The quiz writes only to AsyncStorage/localStorage.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "UI setup: cd /app/backend/tests && python ui_setup_iter187.py setup|cleanup (tokens in /tmp/ui187.json). Inject localStorage 'inss_facil_token'=JSON.stringify(token) and 'private_ack_v6_<uid>'='1'. Professional login: page.request.post /api/auth/login {email,password} gives session_token (urllib gets 403, so use page.request). Force a reading error: page.route('**/api/documents/*/analyze') -> 500."
+}

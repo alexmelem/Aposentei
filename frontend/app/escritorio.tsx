@@ -16,6 +16,7 @@ import { PrimeiroAto } from "@/src/components/office/PrimeiroAto";
 import { EspacoSeletor } from "@/src/components/office/EspacoSeletor";
 import { PainelEspaco } from "@/src/components/office/PainelEspaco";
 import { msgErro } from "@/src/utils/erro";
+import { QuizPerfil } from "@/src/components/home/QuizPerfil";
 
 const ROLES = ["advogado", "apoio", "compliance", "contabil"] as const;
 const ERR: Record<string, string> = {
@@ -120,6 +121,7 @@ export default function Escritorio() {
             <PrimaryButton testID="office-assento-tentar" title="Tentar de novo" onPress={() => { setRk((x: number) => x + 1); load(); }} />
           </View>
         ) : null}
+        {!encerrado && tab === "Carteira" ? <QuizPerfil perfil={String(perfilParam || d?.office?.kind || perfilIni || "escritorio")} testID="office-quiz" noEspaco /> : null}
         {!encerrado && tab === "Carteira" ? <PainelEspaco key={rk} /> : null}
         {encerrado ? (
           <View style={styles.card} testID="office-vinculo-encerrado">
@@ -264,7 +266,7 @@ const styles = StyleSheet.create({
   barIn: { width: "100%", maxWidth: 1200, alignSelf: "center", paddingHorizontal: spacing.md, paddingTop: spacing.sm, gap: spacing.sm },
   search: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 48, paddingHorizontal: spacing.sm, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceTertiary },
   searchIn: { flex: 1, minHeight: 44, fontSize: fontSize.sm, color: colors.onSurface },
-  tabs: { gap: spacing.xs },
+  tabs: { flexDirection: "row", gap: spacing.xs },
   tab: { minHeight: 52, paddingHorizontal: spacing.md, justifyContent: "center", borderBottomWidth: 3, borderBottomColor: "transparent" },
   tabOn: { borderBottomColor: colors.brandPrimary },
   tabT: { fontSize: fontSize.sm, fontWeight: "600", color: colors.muted },

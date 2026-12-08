@@ -14,6 +14,9 @@ import { OfertaEspecial } from "@/src/components/servico/OfertaEspecial";
 import { SegundoGrau } from "@/src/components/pecas/SegundoGrau";
 import { GuiaDocs, GuiaUso } from "@/src/components/servico/GuiaUso";
 import { MotorServico } from "@/src/components/servico/MotorServico";
+import { EnviarDoc } from "@/src/components/servico/EnviarDoc";
+import { CpfNaHora } from "@/src/components/servico/CpfNaHora";
+import { useAssinaturaDesde } from "@/src/utils/assinaturaDesde";
 
 const PECA_PROFISSIONAL = ["peca-judicial-recurso", "acao-justica", "peticao-revisao", "analise-revisao", "revisao-beneficio"];
 const COM_MOTOR = ["isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso", "planejamento-empresario"];
@@ -53,6 +56,8 @@ export default function Servico() {
   const [per, setPer] = useState<"mensal" | "anual">("mensal");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
+  const [pedeCpf, setPedeCpf] = useState<string | null>(null);  // forma escolhida, esperando o CPF
+  const desde = useAssinaturaDesde();
   const { user } = useAuth();
   // visitante vê o serviço e o preço; o cadastro é pedido ao contratar
   const load = useCallback(() => {
@@ -63,16 +68,16 @@ export default function Servico() {
 
   const pagar = async (forma: string) => {
     if (!user) { await AsyncStorage.setItem("apos_login", `/servico/${slug}`); router.push("/(auth)/pin" as any); return; }
-    setBusy(true); setMsg(null);
+    setBusy(true); setMsg(null); setPedeCpf(null);
     try {
       const r = await api<any>(`/servicos/${slug}/pedido`, { method: "POST", body: JSON.stringify({ forma, periodicidade: per }) });
       if (r.status === "pago") { setMsg({ ok: true, t: r.isento ? "Liberado sem custo (conta interna)." : "Serviço liberado." }); load(); return; }
       if (r.invoice_url) Linking.openURL(r.invoice_url);
-      setMsg({ ok: true, t: r.invoice_url ? "Abrimos a página de pagamento. Quando o pagamento for confirmado, esta tela mostra os documentos do serviço." : "Pedido registrado. A equipe envia o link de pagamento." });
+      setMsg({ ok: true, t: r.invoice_url ? "Abrimos a página de pagamento. Quando o pagamento for confirmado, você envia os documentos aqui mesmo." : "Pedido registrado. A equipe envia o link de pagamento." });
       load();
     } catch (e: any) {
       const m = String(e?.message || "");
-      if (m === "cpf_obrigatorio") setMsg({ ok: false, t: "Para pagar, precisamos do seu CPF. Complete em Conta > Dados pessoais." });
+      if (m === "cpf_obrigatorio") setPedeCpf(forma);
       else if (m.includes("TE-12")) setMsg({ ok: false, t: "Existe um estorno em análise neste caso. Você poderá contratar de novo quando ele for concluído." });
       else setMsg({ ok: false, t: "Não foi possível criar o pagamento agora. Tente de novo." });
     } finally { setBusy(false); }
@@ -91,6 +96,9 @@ export default function Servico() {
   const gratis = !!item && (item.modelo === "gratuito" || !(item.preco_centavos || item.preco_mensal_centavos));  // diagnóstico: sem pagamento e sem cadastro
   const aguardando = ped && ["aguardando_pagamento", "aguardando_link", "suspenso_inadimplencia"].includes(ped.status) && !pg?.liberado;
   const ex: Ex[] = pg?.exigencias || [];
+  const faltam = ex.filter((d) => d.obrigatorio && !d.enviado);
+  const ferramenta = COM_FERRAMENTA.includes(slug) || PECA_SLUGS.includes(slug);  // o resultado sai nesta tela
+  const relatorio = DESTINO[slug]?.pathname === "/conferencia";
   const comecar = () => router.push((DESTINO[slug] || { pathname: "/(tabs)" }) as any);
   return (
     <View style={s.root}>
@@ -114,7 +122,7 @@ export default function Servico() {
                 </Pressable>
               ) : <Pressable testID="servico-ilim-limite" onPress={() => router.push("/ilimitado" as any)} accessibilityRole="button"><Text style={s.small}>Os créditos do mês não cobrem este serviço (restam {pg.ilimitado_uso.restante}). Compre um pacote adicional de créditos ou pague avulso. Toque para ver os pacotes.</Text></Pressable>
             ) : null}
-            {!pg.liberado && preco && !pg.ilimitado_plano ? <Pressable testID="servico-ver-ilimitado" onPress={() => router.push("/ilimitado" as any)} accessibilityRole="link" style={{ minHeight: 44, justifyContent: "center" }}><Text style={[s.small, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline" }]}>Ou use este e todos os outros na Assinatura, a partir de R$ 79,92/mês</Text></Pressable> : null}
+            {!pg.liberado && preco && !pg.ilimitado_plano ? <Pressable testID="servico-ver-ilimitado" onPress={() => router.push("/ilimitado" as any)} accessibilityRole="link" style={{ minHeight: 44, justifyContent: "center" }}><Text style={[s.small, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline" }]}>Ou use este e todos os outros na Assinatura{desde ? `, a partir de ${desde}` : ""}</Text></Pressable> : null}
           </View>
           {user && slug === "recurso-negativa" ? <PrazoRecurso pedirData testID="servico-prazo" /> : null}
           {slug === "recurso-negativa" && !pg.liberado ? <Text style={[s.small, { color: colors.onSurface }]} testID="servico-grau">Você está contratando o primeiro grau: o recurso contra a decisão do INSS. Se a decisão for mantida, o segundo grau é uma nova contratação.</Text> : null}
@@ -136,22 +144,26 @@ export default function Servico() {
           {pg.liberado ? (<>
             {ex.length ? (<>
               <Text style={s.h2}>Documentos que este serviço pede</Text>
-              <Text style={s.small}>Envie os obrigatórios para começar. Foto nítida, com luz natural e a folha inteira, ou o PDF.</Text>
+              <Text style={s.small}>Envie aqui mesmo. Foto nítida, com luz natural e a folha inteira, ou o PDF.</Text>
               {ex.map((d) => (
                 <View key={d.kind} style={s.doc} testID={`exig-${d.kind}`}>
                   <MaterialCommunityIcons name={d.enviado ? "check-circle" : "file-upload-outline"} size={26} color={d.enviado ? colors.success : colors.brandPrimary} />
-                  <View style={{ flex: 1 }}>
+                  <View style={{ flex: 1, gap: 4 }}>
                     <Text style={s.formaT}>{d.label}{d.obrigatorio ? "" : " (se tiver)"}</Text>
                     <Text style={s.small}>{d.enviado ? "Recebido" : d.formato}</Text>
+                    {!d.enviado ? <EnviarDoc kind={d.kind} onSent={load} testID={`exig-enviar-${d.kind}`} /> : null}
                   </View>
-                  {!d.enviado ? <Pressable testID={`exig-enviar-${d.kind}`} onPress={() => router.push({ pathname: "/documents", params: { kind: d.kind } } as any)} style={s.mini} accessibilityRole="button"><Text style={s.miniT}>Enviar</Text></Pressable> : null}
                 </View>
               ))}
+              <View style={[s.ok, { borderWidth: 1, borderRadius: radius.md, padding: spacing.sm, borderColor: faltam.length ? colors.warning : colors.success }]} testID="servico-docs-status">
+                <MaterialCommunityIcons name={faltam.length ? "alert-circle-outline" : "check-circle"} size={20} color={faltam.length ? colors.warning : colors.success} />
+                <Text style={s.okT}>{faltam.length ? `Ainda falta enviar: ${faltam.map((d) => d.label).join(", ")}.` : ex.some((d) => !d.enviado) ? "Documentos obrigatórios recebidos. Se tiver os opcionais, envie para um resultado mais completo." : "Todos os documentos recebidos."}</Text>
+              </View>
             </>) : null}
-{COM_FERRAMENTA.includes(slug) ? null : (
-                        <Pressable testID="servico-comecar" disabled={!pg.pronto} onPress={comecar} style={[s.btn, !pg.pronto && { opacity: 0.5 }]} accessibilityRole="button">
-              <Text style={s.btnT}>{pg.pronto ? "Começar o serviço" : "Envie os documentos obrigatórios"}</Text>
-            </Pressable>
+            {ferramenta ? null : (
+              <Pressable testID="servico-comecar" disabled={!pg.pronto} onPress={comecar} style={[s.btn, !pg.pronto && { opacity: 0.5 }]} accessibilityRole="button">
+                <Text style={s.btnT}>{!pg.pronto ? "Envie os documentos obrigatórios acima" : relatorio ? "Ir para o relatório (já pago)" : "Começar o serviço"}</Text>
+              </Pressable>
             )}
             {PECA_SLUGS.includes(slug) && !PECA_PROFISSIONAL.includes(slug) ? <PecaGuiada slug={slug} gerar="/pecas" listar="/pecas" arquivo={(id) => `/pecas/${id}/arquivo`} guiada testID="servico-peca" /> : null}
             {slug === "preparacao-pericia" ? <PreparoPericia url="/pericia/consumidor" testID="servico-per" /> : null}
@@ -161,7 +173,7 @@ export default function Servico() {
             {COM_MOTOR.includes(slug) ? <MotorServico slug={slug} base="/motores" testID="servico-motor" /> : null}
             <OfertaEspecial origem={slug} testID="servico-oferta-especial" />
             <GuiaUso slug={slug} testID="servico-guia" />
-            <GuiaDocs testID="servico-docs" />
+            <GuiaDocs testID="servico-docs" enviados={pg.enviados} so={ex.length ? ex.map((d) => d.kind) : undefined} />
             {pg.segundo?.aplica && pg.segundo.tem_primeiro ? <SegundoGrau sg={pg.segundo} slug={slug} onMudou={load} centavos={item?.preco_centavos} /> : null}
             {CONECTADOS[slug] ? <OfertasPagas slugs={CONECTADOS[slug]} titulo="Deixe seu resultado mais completo" testID="servico-conectados" /> : null}
             {ped?.status === "pago" && preco && !ped?.isento ? <Pressable testID="servico-estorno" onPress={() => router.push("/estornos" as any)} style={s.link}><Text style={s.linkT}>{pg.estorno ? "Acompanhar estorno" : "Desistir ou pedir estorno"}</Text></Pressable> : null}
@@ -184,6 +196,7 @@ export default function Servico() {
                 <Text style={s.btnT}>Começar grátis</Text>
               </Pressable>
             ) : <Text style={s.h2}>Como você quer pagar?</Text>}
+            {pedeCpf ? <CpfNaHora onOk={() => pagar(pedeCpf)} testID="servico-cpf" /> : null}
             {!gratis && FORMAS.map(([f, t, d]) => (
               <Pressable key={f} testID={`servico-forma-${f}`} disabled={busy} onPress={() => pagar(f)} accessibilityRole="button" style={({ pressed }) => [s.forma, pressed && { borderColor: colors.brandPrimary }]}>
                 <View style={{ flex: 1 }}><Text style={s.formaT}>{t}</Text><Text style={s.small}>{d}</Text></View>

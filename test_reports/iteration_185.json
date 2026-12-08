@@ -1,0 +1,46 @@
+{
+  "summary": "Iter185: o relatório vem incluído no serviço pago (sem cobrança dupla), envio do documento na própria página do serviço, CPF pedido na hora do pagamento, preço da assinatura R$ 49,90 e troca de perfil na tela inicial. Backend: 16/16 testes pytest passaram (com um usuário TEST_ criado e apagado no fim; NENHUMA cobrança Asaas real). Frontend testado em 390px: todos os itens pedidos funcionam. Visitante e logado veem home-trocar-perfil acima da vitrine e ele abre /perfil-inicial. vitrine-ilimitado-preco e servico-ver-ilimitado mostram 'R$ 49,90/mês'. Os preços são iguais no catálogo, na página do serviço, na vitrine e no /api/conheca. No relatorio-caso pago, os botões Foto/PDF aparecem na própria tela; o upload de um PDF real mudou o status e o botão virou 'Ir para o relatório (já pago)'. Em /conferencia aparece o card 'Incluído', sem botões de compra, e 'Gerar meu relatório' rodou de ponta a ponta: a IA terminou em cerca de 25 s, o saldo de 2 conferências caiu para 1 e nenhum crédito foi cobrado. O card de CPF na hora funciona: aparece após o 422 cpf_obrigatorio, mostra o erro de CPF em uso, salva e retoma o pagamento (2ª chamada interceptada). Bugs: (1) o histórico de créditos registra CONSUMO_CONFERENCIA -1 'debitado' mesmo quando a conferência estava incluída no serviço; (2) a página do serviço diz 'Todos os documentos recebidos', mas a conferência exige a leitura feita (analysis) e responde 400 sem_cnis_ppp mandando para a tela Documentos (reproduzido na conta teste); (3) o botão conference-go-docs ainda leva para /documents mesmo com o CNIS já enviado. Nenhum pacote Expo descontinuado encontrado.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/conference (_conference_job)", "issue": "Ao terminar, sempre grava em credit_ledger {kind:'CONSUMO_CONFERENCIA', qty:-1, status:'debitado'}, inclusive quando via != None (incluída no serviço pago, nenhum crédito debitado). O histórico do cliente mostra crédito consumido (parece a cobrança dupla que o usuário reclamou) e /api/admin/credits 'consumidos' conta a mais. Verificado: 3 conferências via pedido geraram 3 entradas -1. Ref: server.py:8294", "priority": "HIGH"},
+      {"endpoint": "GET /api/servicos/{slug}/pagina + POST /api/conference", "issue": "Exigências e 'pronto' usam _kinds_enviados (qualquer documento não ilegível), mas a conferência exige documents.analysis não nulo. Conta teste (3 CNIS com analysis=null): a página do serviço mostra 'Todos os documentos recebidos' e 'Ir para o relatório (já pago)'; depois, em /conferencia, 'Gerar meu relatório' responde 400 sem_cnis_ppp com 'Envie primeiro o seu CNIS ou PPP ... na tela Documentos'. Isso contraria os pedidos 1 e 5. /conference/requirements has_cnis também conta documento sem leitura. Ref: server.py:8203-8206, 16162-16185", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "PUT /api/profile (cpf)", "issue": "CPF validado só pelo tamanho (11 dígitos), sem dígito verificador; o card 'CPF na hora' aceita qualquer número de 11 dígitos. Ref: server.py:~1594"},
+      {"endpoint": "_conf_incluida (assinatura)", "issue": "Na assinatura, a conferência só conta como incluída se houver ilim_pf_usos do mês para o slug (o cliente tocou 'Usar pela assinatura'). Um assinante que vai direto para /conferencia vê a compra de crédito. Confirmar se é o comportamento desejado."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "conferencia.tsx conference-go-docs", "issue": "Sem conferência anterior, o botão 'Enviar CNIS ou PPP (foto ou PDF)' leva para /documents mesmo com o CNIS já enviado e o serviço pago. Isso contraria 'enviar na própria página' e 'não pedir de novo'. Ref: app/conferencia.tsx:192", "testID": "conference-go-docs", "priority": "MEDIUM"},
+      {"component": "conferencia.tsx mensagens", "issue": "Os erros 'sem_cnis_ppp' (manda para a 'tela Documentos') e o de falha da IA ('O seu crédito foi devolvido') aparecem também quando a conferência está incluída no serviço; o texto deveria dizer que a conferência incluída foi devolvida. Ref: app/conferencia.tsx:52,60", "testID": "conference-msg", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Serviço pago -> documentos 'Recebido' -> Ir para o relatório -> Gerar meu relatório", "issue": "Falha com 400 sem_cnis_ppp quando o CNIS foi enviado mas não tem leitura (analysis nula), embora a página do serviço tenha dito 'Todos os documentos recebidos' (ver backend critical #2).", "affected_testIDs": ["servico-docs-status", "servico-comecar", "conference-run", "conference-msg"]}
+    ],
+    "design_issues": [
+      {"screen": "/servico/{slug} (liberado)", "issues": ["Em 390px, a linha exig-{kind} fica com a coluna do nome com cerca de 110px porque Foto e PDF ficam lado a lado; o texto quebra em 4 a 5 linhas. Sugestão: colocar os botões abaixo do texto.", "servico-docs-status usa s.ok com borderColor mas sem borderWidth, então a borda de aviso/sucesso não aparece (servico/[slug].tsx:158).", "GuiaDocs no relatorio-caso mostra 'Como obter o PPP', que este serviço não pede.", "O card CpfNaHora aparece acima da lista de formas e não rola até ficar visível; ao tocar em Cartão (o último), ele pode ficar fora da tela."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter185_conf_incluida_precos.py", "/app/backend/tests/ui_setup_iter185.py", "/app/backend/tests/iter185_state_check.py", "/app/test_reports/pytest/pytest_iter185.xml"],
+  "action_items": [
+    "_conference_job (server.py:8294): quando via != None, não gravar CONSUMO_CONFERENCIA -1 'debitado'; gravar por exemplo kind 'CONFERENCIA_INCLUIDA' qty 0 com a referência do pedido, e manter o admin 'consumidos' só com créditos de verdade.",
+    "Alinhar 'enviado' com o que a conferência aceita: em POST /conference, ler na hora os CNIS/PPP com analysis nula (ou tentar ler de novo), ou devolver para esses documentos um estado 'em leitura / reenviar' nas exigências da página do serviço e em /conference/requirements.",
+    "conferencia.tsx: trocar a navegação de conference-go-docs para /documents pelo EnviarDoc inline (ou esconder quando has_cnis); trocar a mensagem 'na tela Documentos' por envio inline.",
+    "conferencia.tsx: quando incluidas > 0, dizer que a conferência incluída foi devolvida, e não 'o seu crédito foi devolvido'.",
+    "Menores: borderWidth no servico-docs-status; botões Foto/PDF abaixo do texto em 390px; validar o dígito verificador do CPF; rolar até o card CpfNaHora quando ele aparecer."
+  ],
+  "critical_code_review_comments": [
+    "server.py tem cerca de 20.9 mil linhas: muito acima do limite de 700 linhas; dividir em módulos.",
+    "_conf_consumir: find_one_and_update atômico com conferencias_usadas $not $gte 2 está correto (sem corrida); a devolução em caso de falha usa $inc -1 no documento certo.",
+    "EnviarDoc ignora a falha do analyze (.catch(() => {})) e chama onSent; o documento aparece como 'Recebido' sem leitura, e é a causa da integração quebrada."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter185_conf_incluida_precos.py", "/app/backend/tests/ui_setup_iter185.py", "/app/backend/tests/iter185_state_check.py"],
+  "success_rate": {"backend": "100% (16/16 pytest)", "frontend": "90% (todos os itens pedidos passaram; 1 fluxo de integração quebra quando o documento não tem leitura)"},
+  "seed_data_creation": "Usuários TEST_u185* (com JWT assinado) e pedidos TEST_sp185_* (incluindo 1 na conta teste) foram criados e TODOS apagados no fim, junto com documentos, conferências, notificações, ledger, conferencias_motor e ai_custos desses usuários. A conta teste não foi alterada (0 pedidos, conferências = 1, como antes). Os arquivos do upload de teste podem ter ficado no object storage/Drive.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Rodar: cd /app/backend && python -m pytest tests/test_iter185_conf_incluida_precos.py -n0 (cria e apaga o usuário TEST_; POST /conference dispara a IA em segundo plano, então rode de novo a limpeza por user_id ~1 min depois: conferencias_motor/ai_custos/notifications/credit_ledger). UI: python tests/ui_setup_iter185.py setup|cleanup; tokens em /tmp/ui185.json; injete localStorage 'inss_facil_token'=JSON.stringify(token) e 'private_ack_v6_<uid>'='1'. Os usuários TEST_ precisam de phone (profileOk). Visitante novo cai em /perfil-inicial: toque perfil-consumidor. Para o CPF na hora, intercepte a 2ª chamada POST /api/servicos/{slug}/pedido para não cobrar no Asaas.",
+  "rca_of_issue": "Relatório 'incluído' falhando: GET /servicos/{slug}/pagina -> _kinds_enviados conta documentos com analysis nula (leitura que falhou ou nunca rodou: EnviarDoc engole o erro do analyze). POST /conference filtra d.get('analysis') e responde 400 sem_cnis_ppp. Para reproduzir: conta teste + pedido relatorio-caso pago -> /servico/relatorio-caso mostra 'Todos os documentos recebidos' -> /conferencia -> Gerar meu relatório -> 400. Correção: ler na hora ou marcar como 'em leitura'. Ledger: _conference_job:8294 grava o débito sem olhar 'via'."
+}

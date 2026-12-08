@@ -7,6 +7,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { useAuth } from "@/src/utils/auth";
 import { catalogoConsumidor } from "@/src/utils/perfil";
+import { useAssinaturaDesde } from "@/src/utils/assinaturaDesde";
 
 const ATO_SUB: Record<string, string> = {
   "Entender o meu caso": "Diagnóstico e relatório do seu CNIS",
@@ -41,6 +42,7 @@ export function Vitrine() {
   const [prof, setProf] = useState<string | null>(null);  // visitante que escolheu perfil profissional
   const [teste, setTeste] = useState<string | null>(null);
   const { user } = useAuth();
+  const desde = useAssinaturaDesde();
   useEffect(() => {
     // visitante: usa o perfil escolhido antes da tela inicial
     (user ? Promise.resolve(user) : AsyncStorage.getItem("perfil_visitante").then((p) => ({ perfil_inicial: p })))
@@ -79,7 +81,7 @@ export function Vitrine() {
         style={({ pressed }) => [s.item, { borderColor: colors.brandPrimary, marginBottom: spacing.sm }, pressed && { opacity: 0.8 }]}>
         <Text style={s.nome}>Assinatura — todos os serviços pagos</Text>
         <Text style={s.anual}>Use todos os serviços para você sem pagar por serviço.</Text>
-        <View style={s.precoBox}><Text style={s.preco}>a partir de R$ 79,92/mês</Text></View>
+        {desde ? <View style={s.precoBox}><Text style={s.preco} testID="vitrine-ilimitado-preco">a partir de {desde}</Text></View> : null}
       </Pressable>
       {atos.map((ato, idx) => {
         const on = aberto === ato;

@@ -12,6 +12,7 @@ import { uploadForm } from "@/src/utils/upload";
 import { CnisPppGuide, type Req } from "@/src/components/CnisPppGuide";
 import { TempoConferido } from "@/src/components/conferencia/TempoConferido";
 import { CONECTADOS, OfertasPagas } from "@/src/components/home/OfertasPagas";
+import { CpfNaHora } from "@/src/components/servico/CpfNaHora";
 
 const brl = (v: number) => `R$ ${Number(v || 0).toFixed(2).replace(".", ",")}`;
 type Task = { tipo: string; descricao: string; done?: boolean };
@@ -22,7 +23,8 @@ type Conf = { conf_id: string; created_at: string; result: { beneficio?: string;
 /** Conferência formal por IA (créditos pré-pagos): cada requisito da lei como Cumprido / Não Cumprido + síntese matemática. Sem parecer jurídico. */
 export default function Conferencia() {
   const router = useRouter();
-  const [d, setD] = useState<{ balance: number; price: number; history: any[]; conferences: Conf[] } | null>(null);
+  const [d, setD] = useState<{ balance: number; price: number; history: any[]; conferences: Conf[]; incluidas: number } | null>(null);
+  const [pedeCpf, setPedeCpf] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [req, setReq] = useState<Req | null>(null);
@@ -33,7 +35,7 @@ export default function Conferencia() {
   const buy = async (qty: number, installments = 1) => {
     setBusy(installments > 1 ? "buy2x" : `buy${qty}`); setMsg(null);
     try { const r = await api<any>("/credits/buy", { method: "POST", body: JSON.stringify({ qty, installments }) }); if (r.invoice_url) Linking.openURL(r.invoice_url); setMsg({ ok: true, t: "Pague por PIX ou cartão. Os créditos entram sozinhos depois do pagamento." }); load(); }
-    catch (e: any) { setMsg({ ok: false, t: String(e?.message || "").includes("cpf") ? "Complete o seu CPF no Perfil para comprar." : "Não foi possível gerar o pagamento." }); }
+    catch (e: any) { if (String(e?.message || "").includes("cpf")) { setPedeCpf(installments); return; } setMsg({ ok: false, t: "Não foi possível gerar o pagamento." }); }
     finally { setBusy(null); }
   };
   const run = async () => {
@@ -47,7 +49,7 @@ export default function Conferencia() {
         const c = x?.conferences?.find((k: any) => k.conf_id === r.conf_id);
         if (c && c.status !== "processando") {
           setD(x);
-          setMsg(c.status === "erro" ? { ok: false, t: "A IA não conseguiu agora. O seu crédito foi devolvido." } : { ok: true, t: "Conferência pronta. Veja abaixo." });
+          setMsg(c.status === "erro" ? { ok: false, t: x?.incluidas > 0 ? "A IA não conseguiu agora. A conferência continua incluída no seu serviço: tente de novo." : "A IA não conseguiu agora. O seu crédito foi devolvido." } : { ok: true, t: "Conferência pronta. Veja abaixo." });
           return;
         }
       }
@@ -55,7 +57,7 @@ export default function Conferencia() {
     }
     catch (e: any) {
       const k = String(e?.message || "");
-      setMsg({ ok: false, t: k.includes("falta_cnis") ? "A sua análise tem contribuição ou vínculo de trabalho: envie o CNIS antes (veja como acima)." : k.includes("falta_ppp") ? "A sua análise tem tempo especial: envie também o PPP (veja como acima)." : k.includes("sem_cnis_ppp") ? "Envie primeiro o seu CNIS ou PPP (foto ou PDF) na tela Documentos." : k.includes("sem_creditos") ? "Você não tem créditos. Compre abaixo." : "A IA não conseguiu agora. O seu crédito foi devolvido." });
+      setMsg({ ok: false, t: k.includes("falta_cnis") ? "A sua análise tem contribuição ou vínculo de trabalho: envie o CNIS antes (veja como acima)." : k.includes("falta_ppp") ? "A sua análise tem tempo especial: envie também o PPP (veja como acima)." : k.includes("sem_cnis_ppp") ? "Envie primeiro o seu CNIS ou PPP (foto ou PDF) aqui acima." : k.includes("sem_creditos") ? "Você não tem créditos. Compre abaixo." : "A IA não conseguiu agora. Tente de novo." });
     } finally { setBusy(null); }
   };
   const last = d?.conferences?.find((c: any) => !c.status || c.status === "pronto");
@@ -79,7 +81,7 @@ export default function Conferencia() {
       if (!up.ok) throw new Error("upload");
       const doc = await up.json();
       await api(`/conference/${last!.conf_id}/docs`, { method: "POST", body: JSON.stringify({ item: i, doc: j, doc_id: (doc as any).doc_id }) });
-      setMsg({ ok: true, t: "Documento enviado. A equipe foi avisada e ele já está em Documentos." }); load();
+      setMsg({ ok: true, t: "Documento enviado e já guardado nos seus documentos." }); load();
     } catch { setMsg({ ok: false, t: "Não foi possível enviar o documento. Tente de novo." }); }
     finally { setBusy(null); }
   };
@@ -94,18 +96,31 @@ export default function Conferencia() {
         {req?.in128 ? <Text style={styles.small} testID="in128-version">IN 128 conferida no portal oficial do INSS antes de cada análise · versão atualizada em {req.in128.atualizada_em} ({req.in128.ultima_norma})</Text> : null}
         <CnisPppGuide onReq={onReq} />
         {!d ? <ActivityIndicator color={colors.brandPrimary} /> : (<>
-          <View style={styles.wallet} testID="credits-wallet">
-            <MaterialCommunityIcons name="wallet" size={26} color={colors.brandPrimary} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.b} testID="credits-balance">{d.balance} crédito(s)</Text>
-              <Text style={styles.small}>1 crédito = análise do CNIS/PPP e emissão do CNIS · {brl(d.price)} (PIX ou cartão, ou cartão em até 2x com a taxa do parcelamento)</Text>
+          {d.incluidas > 0 ? (
+            <View style={styles.wallet} testID="conference-incluida">
+              <MaterialCommunityIcons name="check-decagram" size={26} color={colors.success} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.b}>Incluído no serviço que você já pagou</Text>
+                <Text style={styles.small}>Nada a pagar aqui. {d.incluidas === 1 ? "Resta 1 conferência" : `Restam ${d.incluidas} conferências`} (a primeira e a refeita depois de enviar o que faltar).</Text>
+              </View>
             </View>
-          </View>
-          <PrimaryButton testID="conference-run" title="Conferir meu CNIS/PPP (1 crédito)" loading={busy === "run"} disabled={!!busy || d.balance < 1 || !!req?.missing?.length} onPress={run} />
-          <View style={styles.row}>
-            <View style={{ flex: 1 }}><PrimaryButton testID="credits-buy-1" title={`Comprar à vista (${brl(d.price)})`} variant="outline" loading={busy === "buy1"} disabled={!!busy} onPress={() => buy(1)} /></View>
-            <View style={{ flex: 1 }}><PrimaryButton testID="credits-buy-2x" title="1 crédito em 2x" variant="outline" loading={busy === "buy2x"} disabled={!!busy} onPress={() => buy(1, 2)} /></View>
-          </View>
+          ) : (
+            <View style={styles.wallet} testID="credits-wallet">
+              <MaterialCommunityIcons name="wallet" size={26} color={colors.brandPrimary} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.b} testID="credits-balance">{d.balance} crédito(s)</Text>
+                <Text style={styles.small}>1 crédito = análise do CNIS/PPP e emissão do CNIS · {brl(d.price)} (PIX ou cartão, ou cartão em até 2x com a taxa do parcelamento)</Text>
+              </View>
+            </View>
+          )}
+          <PrimaryButton testID="conference-run" title={d.incluidas > 0 ? "Gerar meu relatório" : "Conferir meu CNIS/PPP (1 crédito)"} loading={busy === "run"} disabled={!!busy || (d.incluidas < 1 && d.balance < 1) || !!req?.missing?.length || (!!req && !req.has_cnis && !req.has_ppp)} onPress={run} />
+          {d.incluidas > 0 ? null : (
+            <View style={styles.row}>
+              <View style={{ flex: 1 }}><PrimaryButton testID="credits-buy-1" title={`Comprar à vista (${brl(d.price)})`} variant="outline" loading={busy === "buy1"} disabled={!!busy} onPress={() => buy(1)} /></View>
+              <View style={{ flex: 1 }}><PrimaryButton testID="credits-buy-2x" title="1 crédito em 2x" variant="outline" loading={busy === "buy2x"} disabled={!!busy} onPress={() => buy(1, 2)} /></View>
+            </View>
+          )}
+          {pedeCpf ? <CpfNaHora onOk={() => { const q = pedeCpf; setPedeCpf(null); buy(1, q); }} testID="credits-cpf" /> : null}
           {pending?.invoice_url ? <Pressable testID="credits-pending" onPress={() => Linking.openURL(pending.invoice_url)}><Text style={styles.link}>Pagamento em aberto ({brl(pending.value)}) — toque para pagar</Text></Pressable> : null}
           {msg ? <Text style={[styles.small, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]} testID="conference-msg">{msg.t}</Text> : null}
           {last ? (
@@ -174,7 +189,7 @@ export default function Conferencia() {
                 icon={<MaterialCommunityIcons name="file-check-outline" size={24} color={colors.brandPrimary} />} /> : null}
               <Text style={styles.small}>Estimativas geradas por software com base na Lei 8.213/91 e na IN PRES/INSS 128/2022. Não são parecer jurídico e não substituem advogado.</Text>
             </View>
-          ) : <PrimaryButton testID="conference-go-docs" title="Enviar CNIS ou PPP (foto ou PDF)" variant="secondary" onPress={() => router.push("/documents")} />}
+          ) : null}
         </>)}
       </ScrollView>
     </View>
