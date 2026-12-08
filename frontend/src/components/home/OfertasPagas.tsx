@@ -17,6 +17,7 @@ const OFERTAS: { slug: string; balao: string; acao: string; mensal?: boolean }[]
   { slug: "pagamento-nao-recebido", balao: "Tem valor que o INSS não pagou?", acao: "Conferir os pagamentos" },
   { slug: "recurso-negativa", balao: "O INSS negou seu pedido? Monte o recurso passo a passo.", acao: "Preparar o recurso" },
   { slug: "preparacao-pericia", balao: "Vai passar por perícia? Chegue preparado.", acao: "Preparar a perícia" },
+  { slug: "guia-contribuicao-atraso", balao: "Tem INSS atrasado (como sócio ou autônomo)? Veja o valor mês a mês e a guia pronta.", acao: "Calcular o atrasado" },
   { slug: "acompanhamento-caso", balao: "Quer que a gente acompanhe o seu pedido todo mês?", acao: "Acompanhar meu caso", mensal: true },
 ];
 /** Serviços que se conectam: depois de um serviço, o próximo deixa o resultado mais completo. */
@@ -30,6 +31,7 @@ export const CONECTADOS: Record<string, string[]> = {
   "recurso-negativa": ["relatorio-caso", "preparacao-pericia", "acompanhamento-caso"],
   "preparacao-pericia": ["recurso-negativa", "acompanhamento-caso"],
   "acompanhamento-caso": ["relatorio-caso", "simulacao-beneficio"],
+  "planejamento-empresario": ["guia-contribuicao-atraso", "simulacao-beneficio"],
   conferencia: ["relatorio-caso-especial", "simulacao-beneficio", "revisao-beneficio", "acompanhamento-caso"],
 };
 const brl = (c?: number | null) => (c == null ? "" : `R$ ${(c / 100).toFixed(2).replace(".", ",").replace(",00", "")}`);

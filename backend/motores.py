@@ -730,7 +730,7 @@ def restituicao_teto(d, hoje):
 
 
 # ---------------------------------------------------------------- guia de contribuição em atraso (GPS)
-CATEGORIAS = {"ci_20": ("1007", "Contribuinte individual — 20%", .20), "ci_11": ("1163", "Contribuinte individual — plano simplificado 11%", .11),
+CATEGORIAS = {"socio_20": ("1007", "Sócio com pró-labore (contribuinte individual) — 20%", .20), "ci_20": ("1007", "Contribuinte individual — 20%", .20), "ci_11": ("1163", "Contribuinte individual — plano simplificado 11%", .11),
               "fac_20": ("1406", "Facultativo — 20%", .20), "fac_11": ("1473", "Facultativo — plano simplificado 11%", .11),
               "baixa_renda": ("1929", "Facultativo de baixa renda — 5%", .05)}
 
@@ -755,8 +755,18 @@ def guia_atraso(d, hoje, selic: dict | None = None):
     linhas, tot, achados, sem_juros, guias = [], 0.0, [], False, []
     nit = re.sub(r"\D", "", str(d.get("nit") or ""))
     nit_fmt = f"{nit[:3]}.{nit[3:8]}.{nit[8:10]}-{nit[10:]}" if len(nit) == 11 else (d.get("nit") or "")
+    media_ind = _n(d.get("media_indenizacao"))
+    t_hoje, ind_tot = teto((hoje.year, hoje.month)) or 0, 0.0
     for r in sorted(rows, key=lambda x: _comp(x["competencia"])):
         c = _comp(r["competencia"])
+        if date(c[0] + 5, c[1], 28) < pg and media_ind and aliq >= .20:  # mais de 5 anos: indenização (Lei 8.212/1991, art. 45-A)
+            venc = _vencimento(c)
+            princ = round(min(media_ind, t_hoje) * .20, 2)
+            meses = (pg.year - venc.year) * 12 + pg.month - venc.month
+            juros, multa = round(princ * min(meses * .005, .50), 2), round(princ * .10, 2)
+            ind_tot += princ + juros + multa
+            linhas.append([_ct(c), _brl(min(media_ind, t_hoje)), _brl(princ), _brl(multa), _brl(juros), _brl(princ + juros + multa), _dt(venc), "indenização: peça o cálculo no Meu INSS"])
+            continue
         mn, tt = sm(c), teto(c)
         if not mn:
             achados.append(_a("alerta", f"{_ct(c)}: fora das tabelas de 2019 a 2026; peça o cálculo no INSS."))
@@ -792,6 +802,13 @@ def guia_atraso(d, hoje, selic: dict | None = None):
         linhas.append([_ct(c), _brl(base), _brl(princ), _brl(multa), _brl(juros) if juros is not None else "a calcular", _brl(total), _dt(venc), f"{dias} dias de atraso"])
         if juros is not None:
             guias.append({"competencia": _ct(c), "codigo": cod, "identificador": nit_fmt, "valor_inss": princ, "acrescimos": round(multa + juros, 2), "total": total, "vencimento": _dt(pg)})
+    if ind_tot:
+        tot += ind_tot
+        achados.append(_a("alerta", f"Meses com mais de 5 anos: estimativa de indenização de {_brl(ind_tot)} (20% da sua média, juros de 0,5% ao mês até 50% e multa de 10%). "
+                                    "Não se paga por guia comum: peça no Meu INSS 'Cálculo de contribuição em atraso (indenização)' com as provas do trabalho (Lei 8.212/1991, art. 45-A, §§ 1º a 3º)."))
+    if d.get("categoria") == "socio_20":
+        achados.append(_a("alerta", "Sócio: o INSS não presume que a própria empresa descontou; o tempo só conta depois de pago e com prova do pró-labore (contrato social, recibos, extratos). "
+                                    "A empresa também fica devendo os 20% dela sobre o pró-labore, se não estiver no Simples: acerte com o contador (Lei 8.212/1991, arts. 22, III, e 45-A)."))
     if d.get("categoria", "").startswith("fac") or d.get("categoria") == "baixa_renda":
         achados.append(_a("alerta", "Facultativo só pode pagar em atraso enquanto mantém a qualidade de segurado (em regra, até 6 meses sem contribuir)."))
     if d.get("categoria") in ("ci_11", "fac_11", "baixa_renda"):
@@ -900,7 +917,8 @@ ESQUEMAS = {
     "guia_atraso": {"intro": "Escolha a categoria e as competências em atraso; sai a guia preenchida e o passo a passo para pagar.",
                     "campos": [{"id": "categoria", "rotulo": "Categoria", "tipo": "opcao", "opcoes": [{"v": k, "r": v[1]} for k, v in CATEGORIAS.items()]},
                                {"id": "nome", "rotulo": "Nome completo (campo 1 da guia)", "tipo": "texto"}, {"id": "contato", "rotulo": "Telefone e endereço (campo 1)", "tipo": "texto"},
-                               {"id": "nit", "rotulo": "NIT/PIS", "tipo": "texto"}, {"id": "data_pagamento", "rotulo": "Vai pagar em (dd/mm/aaaa)", "tipo": "data"}],
+                               {"id": "nit", "rotulo": "NIT/PIS", "tipo": "texto"}, {"id": "data_pagamento", "rotulo": "Vai pagar em (dd/mm/aaaa)", "tipo": "data"},
+                               {"se": {"categoria": ["socio_20", "ci_20"]}, "id": "media_indenizacao", "rotulo": "Sua média de salários (para meses com mais de 5 anos; está no extrato do INSS)", "tipo": "moeda"}],
                     "tabela": [_comp_f, {"id": "salario", "rotulo": "Salário de contribuição (20%)", "tipo": "moeda"}], "docs": ["cnis", "guias"]},
 }
 
@@ -1200,6 +1218,7 @@ def planejamento(d, hoje):
             achados.append(_a("alerta", "Esse tempo conta para a aposentadoria, mas não conta como carência (meses mínimos), porque foi pago em atraso (Lei 8.213/1991, art. 27, II). "
                                         "E gera dívida (passivo) para a empresa: os 20% de INSS dela sobre o pró-labore dos últimos 5 anos, com multa e juros, se ela não estiver no Simples."))
             extra_rot.append(_p("Meu INSS", "Peça 'Cálculo de contribuições em atraso (indenização)' do período de sócio, anexando o contrato social, as alterações e as provas do pró-labore ou das retiradas (IN PRES/INSS 128/2022; Lei 8.212/1991, art. 45-A)."))
+            extra_rot.append(_p("Aqui no app", "Abra 'Guia de contribuição em atraso', escolha 'Sócio com pró-labore' e inclua cada mês: sai o valor mês a mês com multa e juros e a guia pronta para pagar (Lei 8.212/1991, art. 35)."))
             extra_rot.append(_p("Contabilidade", "Peça ao contador o cálculo do passivo da empresa sobre o pró-labore não declarado (20% patronal dos últimos 5 anos, com multa e juros) e a regularização na DCTFWeb (Lei 8.212/1991, art. 22, III; CTN, art. 173)."))
         else:
             achados.append(_a("ok", "Sócio que não trabalhava na empresa nem recebia pró-labore não tinha obrigação de pagar INSS: esse tempo não conta e não dá para pagar atrasado. Daqui em diante, pode contribuir como facultativo (Lei 8.212/1991, art. 12, V, f)."))

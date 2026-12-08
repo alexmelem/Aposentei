@@ -6366,6 +6366,8 @@ async def _reminder_loop():
             with suppress(Exception):
                 await _semdocs_lembrar()
             with suppress(Exception):
+                await _pedidos_orgao_cobrar()
+            with suppress(Exception):
                 await _acompanhamento_once()
             await _laudo_reminders_once()
             await _exam_reminders_once()
@@ -16110,6 +16112,19 @@ async def _semdocs_recebido(user_id: str, kind: str):
         await _notify(user_id, "Documento recebido: refaça o resultado", f"Recebemos {_exg.D.get(kind, (kind,))[0].split(' (')[0]}. Abra {nome_s} e gere o resultado de novo para usar o documento.", "doc_recebido")
 
 
+async def _pedidos_orgao_cobrar():
+    """30 dias depois de gerar o pedido de DTC/DTS ou CTC sem o documento chegar: lembra uma vez de cobrar o RH ou o instituto."""
+    async for p in db.pedidos_orgao.find({"cobrado_at": None, "at": {"$lte": now_utc() - timedelta(days=30)}}, {"_id": 0, "pid": 1, "user_id": 1, "tipo": 1, "at": 1, "dados": 1}):
+        if not await db.documents.find_one({"user_id": p["user_id"], "kind": p["tipo"], "deleted_at": None, "created_at": {"$gte": p["at"]}}, {"_id": 1}):
+            quem = "o RH" if p["tipo"] == "dtc" else "o instituto de previdência"
+            doc = "a DTC e a DTS" if p["tipo"] == "dtc" else "a CTC"
+            org = (p.get("dados") or {}).get("orgao") or ""
+            await _notify(p["user_id"], f"Cobre {quem}: {doc} ainda não chegou",
+                          f"Já se passaram 30 dias do seu pedido{(' a ' + org) if org else ''}. Ligue ou vá até {quem}, informe a data do pedido e peça o prazo por escrito. "
+                          "Quando receber, envie na página do serviço para refazer o resultado.", "doc_pendente")
+        await db.pedidos_orgao.update_one({"pid": p["pid"]}, {"$set": {"cobrado_at": now_utc()}})
+
+
 async def _semdocs_lembrar():
     """3 dias depois de seguir sem documento, lembra uma vez de enviar e refazer o resultado."""
     async for a in db.docs_aceites.find({"faltando": {"$in": ["cnis", "ppp"]}}, {"_id": 0, "user_id": 1, "faltando": 1}):
@@ -16146,7 +16161,7 @@ async def pedido_orgao_criar(body: PedidoOrgaoIn, user=Depends(get_user)):
     cpf = f"{cpf[:3]}.{cpf[3:6]}.{cpf[6:9]}-{cpf[9:]}" if len(cpf) == 11 else cpf
     r = _ped.montar(body.model_dump(), user.get("name") or "", cpf, (now_utc() - timedelta(hours=3)).date())  # data de Brasília
     pid = f"po_{uuid.uuid4().hex[:10]}"
-    await db.pedidos_orgao.insert_one({"pid": pid, "user_id": user["user_id"], **r, "dados": body.model_dump(), "at": now_utc()})
+    await db.pedidos_orgao.insert_one({"pid": pid, "user_id": user["user_id"], **r, "dados": body.model_dump(), "at": now_utc(), "cobrado_at": None})
     return {"pid": pid, **r}
 
 
