@@ -158,8 +158,21 @@ def _linhas(d: dict, *obrig) -> list:
 
 def _res(titulo, resumo, achados, roteiro, tabela=None, texto=None, precedentes=None, aviso="", blocos=None) -> dict:
     """blocos: [{"titulo", "itens": [{"rotulo", "valor"}]}] — ex.: o que lançar em cada campo da declaração retificadora."""
+    roteiro = list(roteiro or []) or [_p("Aqui no app", "Confira os pontos acima e envie o que faltar para uma nova conferência."),
+                                      _p("No órgão responsável", "Aplique a correção indicada e guarde o comprovante."),
+                                      _p("Depois", "Acompanhe o pedido e responda exigências no prazo.")]
+    erros = [x for x in achados if x.get("nivel") == "erro"]
+    alertas = [x for x in achados if x.get("nivel") == "alerta"]
+    sit = ("Há pontos que pedem correção antes de seguir." if erros else "Tudo certo nos pontos conferidos; veja os cuidados indicados." if alertas else "Tudo certo nos pontos conferidos.")
+    topo = {"titulo": "Resumo do resultado", "itens": [{"rotulo": "Situação", "valor": sit},
+                                                       {"rotulo": "Pontos que pedem ação", "valor": f"{len(erros)} a corrigir · {len(alertas)} de atenção"}]
+            + ([{"rotulo": "Mais importante", "valor": erros[0]["texto"]}] if erros else [])
+            + ([{"rotulo": "O que fazer primeiro", "valor": f"{roteiro[0]['onde']}: {roteiro[0]['texto']}"}] if roteiro else [])}
+    blocos = list(blocos or [])
+    if not any(b.get("titulo") == "Resumo executivo" for b in blocos):
+        blocos.insert(0, topo)
     return {"titulo": titulo, "resumo": [{"rotulo": a, "valor": b} for a, b in resumo], "achados": achados, "roteiro": roteiro,
-            "tabela": tabela, "texto": texto, "precedentes": precedentes or [], "aviso": aviso, "blocos": blocos or []}
+            "tabela": tabela, "texto": texto, "precedentes": precedentes or [], "aviso": aviso, "blocos": blocos}
 
 
 def _a(nivel, texto):
@@ -907,10 +920,16 @@ def planejamento(d, hoje):
     forma = d.get("forma") if d.get("forma") in FORMAS else "pro_labore"
     base_atual = _n(d.get("contribuicao_atual"))
     simples = str(d.get("simples") or "").lower().startswith("s")
-    if not nasc or anos < 0 or media <= 0 or desejado <= 0:
-        raise Entrada("Informe nascimento, tempo de contribuição, média atual dos salários e o valor que deseja receber.")
+    obj = {"valor": "meta"}.get(d.get("objetivo") or "meta", d.get("objetivo") or "meta")  # meta | maior | custo | cedo
+    per = d.get("periodicidade_pag") if d.get("periodicidade_pag") in ("mensal", "trimestral", "semestral") else "mensal"
+    orc = _n(d.get("orcamento"))
+    if not nasc or anos < 0 or media <= 0 or (obj == "meta" and desejado <= 0):
+        raise Entrada("Informe nascimento, tempo de contribuição, média atual dos salários" + (" e o valor que deseja receber." if obj == "meta" else "."))
     c = (hoje.year, hoje.month)
     tt, mn = teto(c) or 0, sm(c) or 0
+    if obj != "meta" or desejado <= 0:  # menor custo: contribuir sobre o mínimo; maior valor: sobre o teto
+        desejado = mn if obj == "custo" else tt
+    desejado = min(desejado, tt)  # a meta fica dentro do teto do INSS
     if not tt:
         raise Entrada("Tabela do ano atual não cadastrada: peça à equipe para atualizar a portaria.")
     tc = int(anos * 12 + _n(d.get("tempo_meses")))
@@ -939,6 +958,10 @@ def planejamento(d, hoje):
         base_meta = min(max(nec, mn), tt)
     else:  # já cumpre a regra: a média de hoje define o valor
         alcanca, base_meta = beneficio(media) >= desejado, media
+    if obj == "maior":  # maior valor: contribuir sobre o teto; a meta passa a ser o que o teto entrega
+        base_meta, alcanca, desejado = tt, True, beneficio(tt)
+    elif obj == "custo":
+        base_meta, alcanca, desejado = mn, True, beneficio(mn)
     cen = [("Contribuição atual", base_atual or mn), ("Para a meta", base_meta), ("Salário mínimo", mn), ("Teto", tt)]
     linhas = []
     for nome, b in cen:
@@ -952,7 +975,6 @@ def planejamento(d, hoje):
     cm_meta = _custo_mensal(forma_meta, base_meta, simples, mn)
     ben_meta = beneficio(base_meta)
     cm_mei = _custo_mensal("mei", mn, simples, mn)
-    obj = d.get("objetivo") or "valor"
     achados = [_a("ok", f"Data provável: {_dt(data_ap)} ({r0['nome'] if not alvo or data_ap == date.fromisoformat(r0['cumpre_em']) else f'idade pretendida de {alvo_idade} anos'}), em {M // 12} anos e {M % 12} meses."),
                _a("ok" if alcanca else "erro", (f"Já cumpre a regra: a estimativa de hoje é {_brl(beneficio(media))}, acima da meta de {_brl(desejado)}." if not M else
                                                 f"Para receber {_brl(desejado)}, contribua sobre {_brl(base_meta)} por mês até lá" + (" como sócio (pró-labore)." if mei else "."))
@@ -967,9 +989,58 @@ def planejamento(d, hoje):
         achados.append(_a("alerta", "MEI e plano de 11% dão direito só a aposentadoria de 1 salário mínimo por idade; para mais, contribua como sócio (pró-labore) ou complemente (código 1910 para MEI)."))
     if obj == "cedo":
         achados.append(_a("alerta", "Objetivo de se aposentar cedo: confira a regra dos pontos e a de idade progressiva na simulação completa; cada ano a mais de contribuição soma 2% no valor."))
+    elif obj == "maior":
+        achados.append(_a("alerta", f"Objetivo de maior valor: contribuir sobre o teto ({_brl(tt)}) leva a estimativa a {_brl(beneficio(tt))}; acima do teto não aumenta a aposentadoria."))
     elif obj == "custo":
         achados.append(_a("alerta", "Objetivo de menor custo: no Simples Nacional (exceto anexo IV) o pró-labore custa só os 11% do sócio, porque a parte patronal já está no DAS."))
     achados.append(_a("alerta", "Contribuir acima do teto não aumenta a aposentadoria. A média usa todos os salários desde 07/1994; o que falta juntar pesa menos quanto mais tempo já existe."))
+    # forma que mais compensa para a meta: menor custo por real de benefício (MEI só se a meta for 1 salário mínimo)
+    opc = [(f, _custo_mensal(f, mn if f == "mei" else base_meta, simples, mn), mn if f == "mei" else beneficio(base_meta)) for f in FORMAS if f != "mei" or desejado <= mn]
+    melhor = min(opc, key=lambda x: x[1] / x[2] if x[2] else 9e9)
+    achados.insert(1, _a("ok", f"Forma que mais compensa para a meta: {FORMAS[melhor[0]]}, com {_brl(melhor[1])} por mês para um benefício estimado de {_brl(melhor[2])}."))
+    # regras de aposentadoria possíveis, da mais próxima à mais distante
+    reg = {"titulo": "Regras de aposentadoria possíveis", "itens": [{"rotulo": r["nome"], "valor": f"{_dt(date.fromisoformat(r['cumpre_em']))} · {r.get('percentual') or '-'}% da média"
+                                                                   + (f" · cerca de {_brl(min(max(r['valor_estimado_centavos'] / 100, mn), tt))}" if r.get("valor_estimado_centavos") else "")} for r in regras[:5]]}
+    # esperar mais: cada ano a mais soma 2% no percentual (até 100%)
+    adia = {"titulo": "Se esperar mais para pedir", "itens": []}
+    for k in (1, 2, 3, 5):
+        ck = min(coef + .02 * k, 1.0)
+        mf = (media * N + min(base_meta, tt) * (M + 12 * k)) / (N + M + 12 * k) if N + M + 12 * k else base_meta
+        adia["itens"].append({"rotulo": f"+{k} ano{'s' if k > 1 else ''} ({_dt(date(data_ap.year + k, data_ap.month, min(data_ap.day, 28)))})",
+                              "valor": f"{ck * 100:.0f}% · cerca de {_brl(min(max(mf * ck, mn), tt))} por mês · custo extra {_brl(cm_meta * 12 * k)}"})
+    resumo_exec = {"titulo": "Resumo executivo", "itens": [
+        {"rotulo": "Hoje", "valor": f"{anos:.0f} anos de contribuição, média de {_brl(media)}, contribuindo como {FORMAS[forma].split(' (')[0].lower()}."},
+        {"rotulo": "Objetivo", "valor": {"meta": f"receber {_brl(desejado)} por mês", "maior": "o maior valor possível (contribuir sobre o teto)", "cedo": "aposentar o quanto antes", "custo": "gastar o mínimo com o INSS"}.get(obj, f"receber {_brl(desejado)} por mês")},
+        {"rotulo": "Recomendação", "valor": (f"contribuir sobre {_brl(base_meta)} como {FORMAS[melhor[0]].split(' (')[0].lower()} até {_dt(data_ap)}" if M and alcanca else
+                                            "pedir a aposentadoria já, na regra indicada" if not M else "contribuir sobre o teto e complementar com previdência privada")},
+        {"rotulo": "Investimento total", "valor": f"{_brl(cm_meta * M)} até aposentar; o benefício devolve esse valor em cerca de {f'{cm_meta * M / ben_meta / 12:.1f}'.replace('.', ',')} anos" if M and ben_meta else "sem custo adicional"}]}
+    protecao = {"titulo": "Proteção enquanto contribui", "itens": [
+        {"rotulo": "Incapacidade", "valor": "contribuindo em dia, o empresário mantém direito a auxílio por incapacidade e aposentadoria por invalidez (carência de 12 meses)."},
+        {"rotulo": "Família", "valor": "a pensão por morte para os dependentes depende da qualidade de segurado: não deixe passar mais de 12 meses sem contribuir."},
+        {"rotulo": "Distribuição de lucros", "valor": "lucro distribuído não paga INSS, mas também não conta para a aposentadoria; só o pró-labore entra na média."}]}
+    # simulação de pagamento: mensal, trimestral ou semestral, sempre mantendo a qualidade de segurado
+    meses_p = {"mensal": 1, "trimestral": 3, "semestral": 6}
+    forma_s = forma_meta if forma_meta != "mei" else "pro_labore"
+    cen_p = [("Menor custo (salário mínimo)", mn), ("Maior valor (teto)", tt), ] + ([(f"Objetivo de {_brl(desejado)}", base_meta)] if obj == "meta" else [])
+    if orc > 0:  # até quanto quer investir por mês: a maior base que cabe no orçamento
+        aliq = _custo_mensal(forma_s, 1000.0, simples, mn) / 1000.0 or .2
+        cen_p.append((f"Orçamento de {_brl(orc)} por mês", min(max(orc / aliq, mn), tt)))
+    pag = {"titulo": f"Simulação de pagamento ({per})", "itens": []}
+    for nome, b in cen_p:
+        cm = _custo_mensal(forma_s, b, simples, mn)
+        pag["itens"].append({"rotulo": nome, "valor": f"base {_brl(b)} · {_brl(cm)} por mês" + (f" · {_brl(cm * meses_p[per])} a cada {meses_p[per]} meses" if per != "mensal" else "")
+                             + f" · benefício de cerca de {_brl(beneficio(b))}"})
+    if orc > 0:
+        bo = min(max(orc / (_custo_mensal(forma_s, 1000.0, simples, mn) / 1000.0 or .2), mn), tt)
+        achados.append(_a("ok" if beneficio(bo) >= desejado else "alerta", f"Com até {_brl(orc)} por mês, a maior base possível é {_brl(bo)}, para um benefício de cerca de {_brl(beneficio(bo))}"
+                          + ("; cobre o objetivo." if beneficio(bo) >= desejado else f"; para o objetivo de {_brl(desejado)} seriam {_brl(cm_meta)} por mês.")))
+    pag["itens"].append({"rotulo": "Qualidade de segurado", "valor": "pague cada parcela até o vencimento: assim você nunca fica mais de 12 meses sem contribuir e mantém a proteção de incapacidade e a pensão da família."})
+    if per != "mensal":
+        pag["itens"].append({"rotulo": "Atenção", "valor": f"o pagamento {per} na guia só vale para quem contribui sobre o salário mínimo (contribuinte individual ou facultativo); acima do mínimo, a guia é mensal. Pagar adiantado vários meses de uma vez é permitido."})
+    cron = {"titulo": "Cronograma", "itens": [{"rotulo": "Agora", "valor": "ajustar o pró-labore ou a guia para a base indicada"},
+                                             {"rotulo": "Todo ano (janeiro)", "valor": "refazer o planejamento com o novo teto e o CNIS atualizado"},
+                                             {"rotulo": _dt(date(max(data_ap.year - 1, hoje.year), data_ap.month, 1)), "valor": "conferir o CNIS e corrigir pendências antes do pedido"},
+                                             {"rotulo": _dt(data_ap), "valor": "pedir a aposentadoria no Meu INSS"}]}
     return _res("Planejamento previdenciário do empresário" + (f" — {d['cliente']}" if d.get("cliente") else ""),
                 [("Aposenta em", _dt(data_ap)), ("Faltam", f"{M // 12} anos e {M % 12} meses"), ("Percentual do benefício", f"{coef * 100:.0f}%"),
                  ("Base mensal para a meta", "já cumpre a regra" if not M else (_brl(base_meta) + (" (como sócio)" if mei else "")) if alcanca else "acima do teto"),
@@ -982,20 +1053,23 @@ def planejamento(d, hoje):
                           _p("Revisão anual", "Refaça o planejamento todo ano, com a portaria nova e o CNIS atualizado."),
                           _p("Antes de pedir", "Perto da data, simule de novo e peça a aposentadoria no Meu INSS na data em que a regra for cumprida.")],
                 {"colunas": ["Cenário", "Forma", "Base", "Custo mensal", "Custo até aposentar", "Benefício estimado", "Retorno do custo"], "linhas": linhas},
-                aviso="Estimativa com a regra de transição mais próxima, valores de hoje (sem correção nem reajuste) e coeficiente da EC 103/2019.")
+                aviso="Estimativa com a regra de transição mais próxima, valores de hoje (sem correção nem reajuste) e coeficiente da EC 103/2019.",
+                blocos=[resumo_exec, pag, reg, adia, protecao, cron])
 
 
 _FUN["planejamento"] = planejamento
 MOTOR_DE["planejamento-empresario"] = "planejamento"
 ESQUEMAS["planejamento"] = {"intro": "Seus dados de hoje, o objetivo e o valor que deseja receber: o simulador mostra quando, quanto custa e por quanto contribuir.",
                             "campos": [{"id": "cliente", "rotulo": "Nome do empresário (para a proposta)", "tipo": "texto"},
-                                       {"id": "objetivo", "rotulo": "Objetivo", "tipo": "opcao", "opcoes": [{"v": "valor", "r": "Chegar ao valor desejado"}, {"v": "cedo", "r": "Aposentar o quanto antes"}, {"v": "custo", "r": "Menor custo"}]},
+                                       {"id": "objetivo", "rotulo": "Objetivo", "tipo": "opcao", "opcoes": [{"v": "meta", "r": "Alcançar um valor (digito quanto quero receber)"}, {"v": "maior", "r": "Maior valor possível"}, {"v": "custo", "r": "Menor custo"}, {"v": "cedo", "r": "Aposentar o quanto antes"}]},
+                                       {"id": "periodicidade_pag", "rotulo": "Como prefere pagar", "tipo": "opcao", "opcoes": [{"v": "mensal", "r": "Mensal"}, {"v": "trimestral", "r": "Trimestral"}, {"v": "semestral", "r": "Semestral"}]},
+                                       {"id": "orcamento", "rotulo": "Até quanto quer investir por mês (opcional)", "tipo": "moeda"},
                                        {"id": "sexo", "rotulo": "Sexo", "tipo": "opcao", "opcoes": [{"v": "m", "r": "Masculino"}, {"v": "f", "r": "Feminino"}]},
                                        {"id": "nascimento", "rotulo": "Nascimento", "tipo": "data"},
                                        {"id": "tempo_anos", "rotulo": "Tempo de contribuição hoje (anos)", "tipo": "numero"}, {"id": "tempo_meses", "rotulo": "e meses", "tipo": "numero"},
                                        {"id": "tempo_2019_anos", "rotulo": "Tempo em 13/11/2019 (anos, opcional)", "tipo": "numero"},
                                        {"id": "media_atual", "rotulo": "Média atual dos salários (CNIS)", "tipo": "moeda"},
-                                       {"id": "valor_desejado", "rotulo": "Aposentadoria que deseja (por mês)", "tipo": "moeda"},
+                                       {"id": "valor_desejado", "rotulo": "Aposentadoria que deseja por mês (no objetivo de alcançar um valor; até o teto)", "tipo": "moeda"},
                                        {"id": "forma", "rotulo": "Como contribui hoje", "tipo": "opcao", "opcoes": [{"v": k, "r": v} for k, v in FORMAS.items()]},
                                        {"id": "contribuicao_atual", "rotulo": "Pró-labore ou salário de contribuição atual", "tipo": "moeda"},
                                        {"id": "simples", "rotulo": "Empresa no Simples Nacional (exceto anexo IV)?", "tipo": "opcao", "opcoes": _sn},

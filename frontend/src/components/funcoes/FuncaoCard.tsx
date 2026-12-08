@@ -6,7 +6,7 @@ import { API_URL, api } from "@/src/utils/api";
 import { CancelarAssinatura } from "./CancelarAssinatura";
 
 /** Um serviço contratado: andamento, próximo passo, resultados (abrir, baixar, enviar por e-mail) e para onde o resultado segue. */
-export function FuncaoCard({ f, pro, tok }: { f: any; pro: boolean; tok: string }) {
+export function FuncaoCard({ f, pro, tok, sugestoes = [], plano, onDone }: { f: any; pro: boolean; tok: string; sugestoes?: any[]; plano?: boolean; onDone?: () => void }) {
   const router = useRouter();
   const [envio, setEnvio] = useState<string | null>(null);
   const [email, setEmail] = useState("");
@@ -22,8 +22,8 @@ export function FuncaoCard({ f, pro, tok }: { f: any; pro: boolean; tok: string 
   };
   const acao = () => {
     if (f.proximo?.acao === "pagar" && f.proximo.url) Linking.openURL(f.proximo.url);
-    else if (f.proximo?.acao === "documentos") router.push("/documents" as any);
-    else abrirServico(f.slug);
+    else if (f.proximo?.acao === "servico" && f.proximo.slug) abrirServico(f.proximo.slug);
+    else abrirServico(f.slug);  // documentos e resultado: tudo na página do serviço
   };
   return (
     <View style={s.card} testID={`funcao-${f.slug}`}>
@@ -32,10 +32,12 @@ export function FuncaoCard({ f, pro, tok }: { f: any; pro: boolean; tok: string 
       {f.assinatura ? <Text style={s.p}>Assinatura {f.assinatura.periodicidade} · {f.assinatura.status}{f.assinatura.cancelada && f.assinatura.acesso_ate ? ` · acesso até ${new Date(f.assinatura.acesso_ate).toLocaleDateString("pt-BR")}` : ""}</Text> : null}
       {f.assinatura?.pode_cancelar && !pro ? <CancelarAssinatura id={`funcao-${f.slug}`} url={`/assinaturas/${f.assinatura.pedido_id}/cancelar`} acessoAte={f.assinatura.acesso_ate} onDone={() => router.replace("/minhas-funcoes" as any)} /> : null}
       {f.proximo && f.proximo.acao ? (
-        <Pressable testID={`funcao-${f.slug}-proximo`} onPress={acao} style={s.prox} accessibilityRole="button">
-          <Text style={s.proxL}>Próximo passo</Text>
+        <View style={s.prox} testID={`funcao-${f.slug}-proximo`}>
+          <Text style={s.proxL}>Próximo passo{f.proximo.passo ? ` · ${f.proximo.passo} de ${f.proximo.total}` : ""}</Text>
+          {f.proximo.passo ? <View style={s.trilha}>{Array.from({ length: f.proximo.total }).map((_, i) => <View key={i} style={[s.seg, i < f.proximo.passo && { backgroundColor: colors.brandPrimary }]} />)}</View> : null}
           <Text style={s.proxT}>{f.proximo.texto}</Text>
-        </Pressable>
+          <Pressable testID={`funcao-${f.slug}-proximo-btn`} onPress={acao} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>{f.proximo.botao || "Continuar"}</Text></Pressable>
+        </View>
       ) : f.proximo ? (
         <View style={s.prox} testID={`funcao-${f.slug}-proximo`}>
           <Text style={s.proxL}>Próximo passo</Text>
@@ -73,6 +75,7 @@ export function FuncaoCard({ f, pro, tok }: { f: any; pro: boolean; tok: string 
           ))}
         </View>
       ) : null}
+      {f.resultados?.length && sugestoes.length ? <Sugestoes lista={sugestoes} pro={pro} plano={plano} onDone={onDone} titulo="Serviço concluído: combina com este resultado" /> : null}
     </View>
   );
 }
@@ -176,7 +179,9 @@ const s = StyleSheet.create({
   p: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 20 },
   lbl: { fontSize: fontSize.sm, fontWeight: "700", color: colors.muted },
   tag: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
-  prox: { backgroundColor: colors.brandTertiary, borderRadius: radius.sm, padding: spacing.sm, minHeight: 48, gap: 2 },
+  prox: { backgroundColor: colors.brandTertiary, borderRadius: radius.sm, padding: spacing.sm, minHeight: 48, gap: spacing.xs },
+  trilha: { flexDirection: "row", gap: 4 },
+  seg: { flex: 1, height: 6, borderRadius: 3, backgroundColor: colors.border },
   proxL: { fontSize: 12, fontWeight: "800", color: colors.brandPrimary, textTransform: "uppercase" },
   proxT: { fontSize: fontSize.sm, color: colors.onSurface, lineHeight: 20 },
   res: { gap: spacing.xs, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border },

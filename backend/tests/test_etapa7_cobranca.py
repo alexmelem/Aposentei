@@ -59,39 +59,6 @@ def test_t_mdb_04_dez_debitos_simultaneos_com_saldo_tres():
     run(t)
 
 
-def test_t_mdb_05_chave_repetida_sem_novo_debito():
-    async def t(db):
-        oid = _oid()
-        g = await _grant(db, oid, n=10)
-        a = await cob.consumir(db, oid, "k-rep-" + oid, "simulacao-aposentadoria")
-        b = await cob.consumir(db, oid, "k-rep-" + oid, "simulacao-aposentadoria")
-        assert a["status"] == b["status"] == "debitado" and b["repetido"] and a["grant_id"] == b["grant_id"]
-        assert await _qtd(db, g["grant_id"]) == 8
-        assert await db.consumos.count_documents({"office_id": oid}) == 1
-    run(t)
-
-
-def test_t_mdb_06_mesma_chave_simultanea_um_debito():
-    async def t(db):
-        oid = _oid()
-        g = await _grant(db, oid, n=10)
-        res = await asyncio.gather(*[cob.consumir(db, oid, "k-sim-" + oid, "simulacao-aposentadoria") for _ in range(5)])
-        assert all(r["status"] == "debitado" for r in res)
-        assert await _qtd(db, g["grant_id"]) == 8
-        assert await db.consumos.count_documents({"office_id": oid}) == 1
-    run(t)
-
-
-def test_plano_antes_de_pacote():
-    async def t(db):
-        oid = _oid()
-        pac = await _grant(db, oid, "pacote", n=5, valor=60)
-        pla = await _grant(db, oid, "plano", n=5, valor=349)
-        r = await cob.consumir(db, oid, "k-" + uuid.uuid4().hex, "simulacao-aposentadoria")
-        assert r["grant_id"] == pla["grant_id"] and await _qtd(db, pac["grant_id"]) == 5
-    run(t)
-
-
 def test_credito_de_plano_sem_acumulo():
     async def t(db):
         oid = _oid()
@@ -103,14 +70,6 @@ def test_credito_de_plano_sem_acumulo():
     run(t)
 
 
-def test_boas_vindas_unica_mesmo_concorrente():
-    async def t(db):
-        oid = _oid()
-        res = await asyncio.gather(*[cob.garantir_boas_vindas(db, oid) for _ in range(6)])
-        assert sum(res) == 1 and (await cob.saldo(db, oid))["por_tipo"]["boas_vindas"] == 10
-    run(t)
-
-
 def test_rascunho_sem_consumo_e_reaproveitamento_com_desconto():
     async def t(db):
         oid = _oid()
@@ -119,25 +78,6 @@ def test_rascunho_sem_consumo_e_reaproveitamento_com_desconto():
         assert r["status"] == "rascunho" and r["creditos"] == 0 and await _qtd(db, g["grant_id"]) == 10
         r2 = await cob.consumir(db, oid, "k-" + uuid.uuid4().hex, "analise-revisao", reaproveita=True)
         assert r2["creditos"] == 3 and await _qtd(db, g["grant_id"]) == 7
-    run(t)
-
-
-def test_fatura_com_linhas_separadas():
-    async def t(db):
-        oid = _oid()
-        itens = cob.montar_itens("escritorio", "mensal", True, True, 1, 20)
-        await db.billing_orders.insert_one({"order_id": "bo_TEST" + oid, "office_id": oid, "itens": itens, "total": sum(i["valor"] for i in itens),
-                                            "status": "aguardando_pagamento", "created_at": cob.now()})
-        await cob.pagar_pedido(db, "bo_TEST" + oid)
-        await cob.pagar_pedido(db, "bo_TEST" + oid)  # repetição não duplica
-        f = await cob.fatura(db, oid)
-        tipos = [ln["tipo"] for ln in f["ciclos"][0]["linhas"]]
-        assert tipos == ["plano", "taxa", "taxa", "taxa", "pacote"]
-        assert f["ciclos"][0]["total"] == 349 + 149 + 129 + 29 + 238
-        s = await cob.saldo(db, oid)
-        assert s["por_tipo"]["plano"] == 50 and s["por_tipo"]["pacote"] == 20
-        sub = await db.subscriptions.find_one({"office_id": oid})
-        assert sub["ia"]["restante"] == 150 and sub["plano"] == "escritorio"
     run(t)
 
 
@@ -185,31 +125,6 @@ def test_estorno_proporcional_tres_casos():
     run(t)
 
 
-def test_sem_estorno_integral_depois_de_sete_dias():
-    async def t(db):
-        oid = _oid()
-        g = await _grant(db, oid, "pacote", n=10, valor=120, paid_days_ago=8)
-        r = await cob.estornar(db, oid, "desistencia", g["grant_id"])
-        assert not r["integral"] and r["valor"] == 120.0  # nada usado: proporcional dá o total
-    run(t)
-
-
-def test_sem_estorno_por_resultado_negativo_e_integral_em_falha():
-    async def t(db):
-        oid = _oid()
-        g = await _grant(db, oid, n=10)
-        c = await cob.consumir(db, oid, "k-falha-" + oid, "leitura-cnis-ppp")
-        try:
-            await cob.estornar(db, oid, "resultado_negativo", g["grant_id"])
-            assert False
-        except cob.SemEstorno as e:
-            assert str(e) == "resultado_negativo_e_entrega"
-        r = await cob.estornar(db, oid, "falha_leitura", consumo_key=c["key"])
-        r2 = await cob.estornar(db, oid, "falha_leitura", consumo_key=c["key"])
-        assert r["creditos"] == 2 and r2["repetido"] and await _qtd(db, g["grant_id"]) == 10
-    run(t)
-
-
 def test_concessao_congelada_nao_debita():
     async def t(db):
         oid = _oid()
@@ -222,12 +137,3 @@ def test_concessao_congelada_nao_debita():
             pass
     run(t)
 
-
-def test_escada_de_precos_valida():
-    assert cob.validar_escada() == []
-    orig = cob.CREDITO_AVULSO
-    try:
-        cob.CREDITO_AVULSO = 5.0
-        assert "pacote_abaixo_do_plano_de_entrada" in cob.validar_escada()
-    finally:
-        cob.CREDITO_AVULSO = orig

@@ -13,6 +13,7 @@ import { CnisPppGuide, type Req } from "@/src/components/CnisPppGuide";
 import { TempoConferido } from "@/src/components/conferencia/TempoConferido";
 import { CONECTADOS, OfertasPagas } from "@/src/components/home/OfertasPagas";
 import { CpfNaHora } from "@/src/components/servico/CpfNaHora";
+import { RelatorioExtra } from "@/src/components/servico/RelatorioExtra";
 
 const brl = (v: number) => `R$ ${Number(v || 0).toFixed(2).replace(".", ",")}`;
 type Task = { tipo: string; descricao: string; done?: boolean };
@@ -160,6 +161,7 @@ export default function Conferencia() {
                   </View>
                 );
               })}
+              <RelatorioExtra r={last.result} />
               {last.result.sintese?.length ? (<>
                 <Text style={[styles.b, { marginTop: spacing.sm }]}>Síntese matemática</Text>
                 {last.result.sintese.map((s, i) => <Text key={i} style={styles.t}>• {s.item}: <Text style={{ fontWeight: "800" }}>{s.efeito}</Text></Text>)}

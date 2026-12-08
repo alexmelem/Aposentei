@@ -181,7 +181,7 @@ function Resultado({ r, pdf, base, testID }: { r: any; pdf: (tipo?: "pdf" | "gps
         </View>
       ))}
       {r.texto ? <View style={s.card} testID={`${testID}-texto`}><Text style={s.t}>{/Leitura do auto/.test(r.titulo) ? "Minuta de defesa (impugnação)" : "Texto pronto"}</Text><Text selectable style={s.lead}>{r.texto}</Text></View> : null}
-      <Text style={s.h2}>Passo a passo</Text>
+      <Text style={s.h2}>Passo a passo de aplicação</Text>
       {r.roteiro.map((p: any, i: number) => (
         <View key={i} style={s.passo} testID={`${testID}-passo-${i}`}><View style={s.num}><Text style={s.numT}>{i + 1}</Text></View>
           <View style={{ flex: 1 }}><Text style={s.t}>{p.onde}</Text><Text style={s.lead}>{p.texto}</Text></View></View>

@@ -1,0 +1,52 @@
+{
+  "summary": "Iteration 189: retest of the 188 items plus the new changes. Backend: 9 of 9 new pytest tests pass, and the 17 iter188 regression tests still pass. All six 188 retests pass: /conheca has no 'trimestral' and no 'recebe direto pelo app'; ilimitado with ciclo trimestral returns 422; aguardando_link gives proximo.botao 'Ver o serviço'; on /planos the Pró plan hides plans-marca and plans-peca, shows plans-pro-inclui, and the total is R$ 2.207,04 with no add-ons (Básico shows +R$ 209,00/mês); /previa?perfil=escritorio has no 'Este serviço avulso' and no 'No Assinatura' (the text is now 'Incluído na assinatura'); the Clientes tab calls /api/espaco/funcoes with no X-Office-Id. The planejamento-empresario engine works: the schema has objetivo (meta/maior/custo/cedo), periodicidade_pag (mensal/trimestral/semestral) and orcamento. The 'Simulação de pagamento (periodicidade)' block shows menor custo, maior valor, Objetivo (only when the objetivo is meta) and Orçamento, plus Qualidade de segurado and Atenção (Atenção only when not mensal). valor_desejado is required only for meta, and a meta of R$ 50.000 is capped at the teto. Frontend at 390px: on the Home, the quiz (y=610) comes before the vitrine (986), which comes before home-vantagens (1922). Tapping an objective shows objetivo-* right below that card's row and scrolls to it. On /escritorio the 6 office-tab-* pills (with icons, 44px tall) sit in one row that scrolls sideways (724 of 358 px). espaco-seletor is a compact card with 'Outro espaço' (one space). The Clientes tab shows clientes-novo and clientes-vazio, and both clientes-vazio-cadastrar and clientes-novo switch to Carteira. Admin > Mais > Ajustes shows the 4 sections in order, and admin-open-integrations opens 'Chaves de integração' with gemini-key-card, Asaas and Google Agenda. Only design and minor issues were found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "motores.planejamento (motores.py:1036)", "issue": "When periodicidade_pag=semestral, the 'Atenção' item still says 'o pagamento trimestral na guia...'. Semestral is not an INSS guia periodicity, so the text should cover semestral, for example 'pagar 6 meses adiantados'."},
+      {"endpoint": "motores.planejamento (motores.py:1010)", "issue": "Resumo executivo > Objetivo: the dict uses the key 'valor' and has no 'maior' entry. With objetivo=maior it shows 'receber R$ 4.991,08 por mês' instead of 'maior valor possível (teto)'. The 'valor' key is dead code because obj is already normalized to 'meta'."},
+      {"endpoint": "POST /api/office/motores/planejamento-empresario", "issue": "Not tested through the office route, because it charges credits. It was tested through /api/motores as admin, which uses the same _motor_exec."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/escritorio (390px)", "issues": [
+        "On the Carteira tab, espaco-seletor shows only after office-quiz and PainelEspaco, at y≈1022, below the fold. On Clientes and the other tabs it is at the top. Render it right under the tabs on every tab.",
+        "espaco-seletor: the space name is cut to 'Escritório …' because the 'Outro espaço' button takes the width. Use an icon-only or smaller button, or let the name wrap to 2 lines.",
+        "clientes-vazio-cadastrar and clientes-novo switch to Carteira, but the add-client form (office-client-name) is at y≈1306, far below the fold under the quiz. Scroll to or focus office-client-name after switching.",
+        "Tabs use accessibilityState selected, but no aria-selected shows on web. This is minor for accessibility only."
+      ]},
+      {"screen": "/planos", "issues": [
+        "The Pró card says 'Inclui IA com a sua marca e peças adicionais', but the 'Adicional de IA' checkbox (R$ 129) is still offered. The text reads as if the AI add-on is included; make it 'Inclui marca própria e peças adicionais'.",
+        "If marca or peça was ticked before choosing Pró, those flags stay true and are still sent in POST /office/billing/orders (planos.tsx:75). The backend does not charge them (validated in iter188), but send marca_propria: marca && !proInclui and peca: peca && !proInclui."
+      ]},
+      {"screen": "/previa/[slug]", "issues": ["With ?perfil=consumidor the page says 'Serviço para profissionais.' (NOME has no consumidor key, previa/[slug].tsx:46)."]},
+      {"screen": "Admin > Mais > Ajustes", "issues": ["admin-open-integrations sits below the long 'Estado das integrações' card (≈850px of scrolling). Put the 'Chaves de integração' link above IntegrationHealth.", "The Gemini card text mentions 'IA da Emergent' (admin-only)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter189_retestes_planejamento.py", "/app/test_reports/pytest/pytest_iter189.xml"],
+  "action_items": [
+    "escritorio.tsx: render EspacoSeletor above QuizPerfil/PainelEspaco on the Carteira tab, so it sits right under the tabs.",
+    "escritorio.tsx: when onCadastrar fires from ClientesServicos, scroll to or focus office-client-name.",
+    "EspacoSeletor.tsx: stop the space name from being cut to 'Escritório …' at 390px (compact icon button or 2-line name).",
+    "motores.py:1036: adjust the 'Atenção' text for semestral. motores.py:1010: add a 'maior' label to Resumo executivo > Objetivo.",
+    "planos.tsx: send marca_propria and peca as false when a _pro plan is selected, and reword the 'Inclui IA com a sua marca' copy.",
+    "previa/[slug].tsx:46: handle perfil=consumidor ('Serviço para você e sua família').",
+    "Leftovers from the closed lawyer/doctor marketplace (needs a product decision): admin/settings.tsx still has price_lawyer / 'Apoio Jurídico' / 'Auxílio-Doença — Apoio Jurídico' / retro_pct fields; admin/index.tsx keeps the dead 'juridico' tab (LegalChatsPanel import, Tab type); (onboarding)/adhesion.tsx still sells 'advogado conveniado' plans. Remove these if they are retired."
+  ],
+  "critical_code_review_comments": [
+    "motores.py planejamento: aliq is computed twice (lines 1023 and 1031). Extract it once.",
+    "motores.py planejamento: 'Orçamento' above the teto cost is capped at the teto, so its line repeats 'Maior valor' with the label 'Orçamento de R$ 1.000,00'. That is fine, but it could say 'cobre o teto'.",
+    "admin/index.tsx: 'juridico' is still in the Tab type and render switch, but not in TABS or GROUPS (dead code)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter189_retestes_planejamento.py"],
+  "success_rate": {"backend": "100% (9/9 new + 17/17 iter188 regression)", "frontend": "100% of the requested flows work; 7 design/minor issues"},
+  "seed_data_creation": "TEST_u189* users and TEST_sp189* pedidos were created directly in the DB, and motor_resultados were created by the admin's planejamento runs. All were deleted by id (verified 0 left). No Asaas charge was created.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "UI login on web: set localStorage 'inss_facil_token' = JSON.stringify(session_token) from POST /api/auth/login. Admin then lands on /choose-profile; click the text 'Equipe de Suporte Administrativo'. Admin section headers use uppercase textTransform (innerText is uppercase). test_owner_desat has 1 space (of_a9afc3c07a08) and 0 clients, so clientes-vazio shows. Admin can run /api/motores/{slug} without paying.",
+  "rca_of_issue": ""
+}

@@ -16,6 +16,7 @@ import { GuiaDocs, GuiaUso } from "@/src/components/servico/GuiaUso";
 import { MotorServico } from "@/src/components/servico/MotorServico";
 import { EnviarDoc } from "@/src/components/servico/EnviarDoc";
 import { CpfNaHora } from "@/src/components/servico/CpfNaHora";
+import { CreditosAviso } from "@/src/components/funcoes/CreditosAviso";
 import { useAssinaturaDesde } from "@/src/utils/assinaturaDesde";
 
 const PECA_PROFISSIONAL = ["peca-judicial-recurso", "acao-justica", "peticao-revisao", "analise-revisao", "revisao-beneficio"];
@@ -86,7 +87,7 @@ export default function Servico() {
   const usarIlim = async () => {
     setBusy(true); setMsg(null);
     try { await api<any>(`/servicos/${slug}/usar-ilimitado`, { method: "POST" }); setMsg({ ok: true, t: "Serviço liberado pelo sua assinatura." }); load(); }
-    catch (e: any) { setMsg({ ok: false, t: String(e?.message || "") === "limite_uso_mes" ? "Você já usou os serviços do mês na assinatura. Este serviço pode ser comprado avulso abaixo." : "Não foi possível liberar agora." }); }
+    catch (e: any) { setMsg({ ok: false, t: String(e?.message || "") === "limite_uso_mes" ? "Os créditos do mês acabaram. Compre um pacote adicional acima ou pague este serviço avulso." : "Não foi possível liberar agora." }); }
     finally { setBusy(false); }
   };
   const item = pg?.item;
@@ -120,7 +121,10 @@ export default function Servico() {
                 <Pressable testID="servico-usar-ilimitado" disabled={busy} onPress={usarIlim} style={s.btnIlim} accessibilityRole="button">
                   <Text style={s.btnIlimT}>Usar pela assinatura ({Math.round((pg.item?.preco_centavos || pg.item?.preco_mensal_centavos || 0) / 100)} créditos · restam {pg.ilimitado_uso.restante} no mês)</Text>
                 </Pressable>
-              ) : <Pressable testID="servico-ilim-limite" onPress={() => router.push("/ilimitado" as any)} accessibilityRole="button"><Text style={s.small}>Os créditos do mês não cobrem este serviço (restam {pg.ilimitado_uso.restante}). Compre um pacote adicional de créditos ou pague avulso. Toque para ver os pacotes.</Text></Pressable>
+              ) : (<View testID="servico-ilim-limite" style={{ gap: spacing.xs }}>
+                <Text style={s.small}>Os créditos do mês não cobrem este serviço (restam {pg.ilimitado_uso.restante}). Compre um pacote adicional aqui mesmo ou pague avulso abaixo.</Text>
+                {pg.ilimitado_pacotes?.length ? <CreditosAviso uso={pg.ilimitado_uso} pacotes={pg.ilimitado_pacotes} onDone={load} /> : null}
+              </View>)
             ) : null}
             {!pg.liberado && preco && !pg.ilimitado_plano ? <Pressable testID="servico-ver-ilimitado" onPress={() => router.push("/ilimitado" as any)} accessibilityRole="link" style={{ minHeight: 44, justifyContent: "center" }}><Text style={[s.small, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline" }]}>Ou use este e todos os outros na Assinatura{desde ? `, a partir de ${desde}` : ""}</Text></Pressable> : null}
           </View>

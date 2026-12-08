@@ -73,7 +73,10 @@ export function ResultadoLeitura({ tipo, testID }: { tipo: "revisao" | "pagament
           {(r.achados || []).map((a: any, i: number) => (
             <View key={i} style={s.item} testID={`${testID}-achado-${i}`}><Text style={[s.tag, { color: COR[a.tipo] }]}>{{ sem_pagamento: "Sem pagamento", a_menor: "Pago a menor", em_dobro: "Repetido", desconto: "Desconto para conferir" }[a.tipo as string]}</Text><Text style={s.p}>{a.texto}</Text></View>
           ))}
-          {(r.proximos || r.como_pedir || []).map((p: string, i: number) => <Text key={i} style={s.small}>• {p}</Text>)}
+          <View style={s.item} testID={`${testID}-passos`}>
+            <Text style={[s.p, { fontWeight: "800" }]}>Passo a passo de aplicação</Text>
+            {[...(r.proximos || r.como_pedir || []), ...((r.proximos || r.como_pedir || []).some((p: string) => /meu inss/i.test(p)) ? [] : [r.proximos ? "Pedir a revisão no Meu INSS (serviço “Revisão”), anexando este relatório e os documentos que faltavam." : "Fazer o pedido no Meu INSS anexando este relatório."]), r.proximos ? "Acompanhar o pedido e responder exigências em até 30 dias; o prazo para pedir revisão é de 10 anos desde o primeiro pagamento." : "Acompanhar o pedido no Meu INSS e responder exigências em até 30 dias."].map((p: string, i: number) => <Text key={i} style={s.p}>{i + 1}. {p}</Text>)}
+          </View>
           <Pressable testID={`${testID}-pdf`} onPress={pdf} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar relatório em PDF</Text></Pressable>
           <Text style={s.small}>{r.linha_juridica || "Documento de apoio. Não substitui a análise de um advogado."}</Text>
         </View>

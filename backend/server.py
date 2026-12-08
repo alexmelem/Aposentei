@@ -4360,7 +4360,7 @@ def _landing_catalogo_html() -> str:
             return f"{_brl_txt((i.get('preco_mensal_centavos') or 0) / 100)} por mês"
         if i.get("preco_centavos") is not None and i.get("perfil") == "consumidor":
             return _brl_txt(i["preco_centavos"] / 100)
-        return "Teste grátis no primeiro uso · incluído nos assinaturas" if _cob.TESTE_GRATIS.get(i.get("perfil")) == i.get("slug") else "Incluído nos assinaturas"
+        return "Teste grátis no primeiro uso · incluído nas assinaturas" if _cob.TESTE_GRATIS.get(i.get("perfil")) == i.get("slug") else "Incluído nas assinaturas"
     ICO = {"Entender o meu caso": "🔎", "Conferir o que já foi concedido": "✅", "Projetar o resultado": "📈", "Agir": "🚀", "Recuperar imposto e contribuição": "💰",
            "Leitura e conferência": "📄", "Análise e simulação": "🧮", "Imposto e contribuição": "💰", "Recurso e entrega": "⚖️", "Sem custo": "🎁",
            "Folha e contribuição": "🧾", "Auto de infração": "🚨", "Risco e passivo": "🛡️", "Serviços do trabalhador": "👷", "Tempo especial": "⏱️", "PPP e laudos": "🦺"}
@@ -4370,11 +4370,25 @@ def _landing_catalogo_html() -> str:
         "contabil": [("6 h → 1 h", "folha de 20 funcionários, com guias e holerites"), ("1 dia → minutos", "informes de rendimentos de toda a empresa"), ("100%", "dos descontos de INSS conferidos com o eSocial")],
         "empresa": [("2 semanas → 2 dias", "revisão de PPP de 50 funcionários"), ("1 tela", "para folha, laudos e afastados do mês"), ("menos multas", "exposição e documentos conferidos antes da fiscalização")]}
     ICO_P = {"consumidor": "👨‍👩‍👧", "escritorio": "⚖️", "contabil": "📊", "empresa": "🏭"}
+    # posicionamento de cada perfil: o eixo, o diferencial e, no rodapé, o que o produto não faz
+    EIXO = {
+        "consumidor": ("O seu tempo de contribuição pode valer mais.",
+                       "Corrigir o cadastro antecipa a aposentadoria e aumenta o valor. Diferente da calculadora do Meu INSS, o app confere o documento, não só o número: mostra o que falta comprovar e prepara o pedido e o recurso.",
+                       "Não substitui o advogado nem faz o pedido por você no INSS; você decide e protocola com o material pronto."),
+        "escritorio": ("O caso se decide no documento, não no cálculo.",
+                       "Você já tem simulador e calculadora. O que falta é quem leia CNIS e PPP linha por linha e diga onde está o ponto que sustenta ou derruba cada período: 48 pontos no CNIS, 58 no PPP e 32 regras de conferência, cada um com a página e o trecho de origem.",
+                       "Não protocola no INSS nem na Justiça e não substitui a sua análise jurídica: entrega a conferência e a minuta para você revisar e assinar."),
+        "contabil": ("A sua folha já tem a prova. Falta transformar em documento.",
+                     "Você é o único que tem folha, eSocial, GFIP e os dados que alimentam o PPP. O Aposentei! é a sua empresa de conferência, não outro sistema de folha: passivo por competência e tempo especial por função, com preço por auditoria.",
+                     "Não transmite ao eSocial nem substitui o seu sistema de folha: confere e gera os documentos."),
+        "empresa": ("O passivo previdenciário não aparece no balanço.",
+                    "Ele nasce de competências antigas, de PPP assinado sem conferência e de exposição não declarada. Veja o risco antes da fiscalização, com auditoria de exposição, passivo e defesa do auto de infração.",
+                    "Não transmite ao eSocial e não substitui o laudo técnico (LTCAT) nem a defesa feita por advogado.")}
 
     def preco_curto(i: dict) -> str:
         p = preco(i)
-        return (p.replace("Adicional de ", "+").replace(" por mês na Assinatura", "/mês na assinatura").replace("Teste grátis no primeiro uso · incluído nos assinaturas", "1º uso grátis")
-                .replace("Incluído nos assinaturas", "Na assinatura"))
+        return (p.replace("Adicional de ", "+").replace(" por mês na Assinatura", "/mês na assinatura").replace("Teste grátis no primeiro uso · incluído nas assinaturas", "1º uso grátis")
+                .replace("Incluído nas assinaturas", "Na assinatura"))
 
     def tema(k: str, i: dict) -> str:
         if k == "consumidor":
@@ -4400,14 +4414,16 @@ def _landing_catalogo_html() -> str:
         img = f"<img class='pimg' src='/api/site/imagem/{k}?v={_SITE_IMGS[k][-6:]}' alt='{_esc(t)}' loading='lazy'>" if _SITE_IMGS.get(k) else ""
         inc = (f"<p class='inc'><b>Tudo incluído na assinatura:</b> os {sum(len(v) for v in grupos.values())} serviços abaixo estão no pacote do perfil, "
                "limitados só pelos créditos do mês. Use quantos precisar e combine um com o outro.</p>") if k != "consumidor" else ""
-        paineis.append(f"<div class='pn pn-{k}' id='perfil-{k}'>{img}{inc}<div class='kps'>{kpis}</div><div class='temas'>{cards}</div>"
-                       f"<p class='fine'>{len(itens)} serviços organizados em {len(grupos)} temas. Toque em um tema para ver os serviços.</p></div>")
+        ex = EIXO[k]
+        paineis.append(f"<div class='pn pn-{k}' id='perfil-{k}'>{img}<h3 class='eixo'>{_esc(ex[0])}</h3><p class='sub'>{_esc(ex[1])}</p>{inc}<div class='kps'>{kpis}</div><div class='temas'>{cards}</div>"
+                       f"<p class='fine'>{len(itens)} serviços organizados em {len(grupos)} temas. Toque em um tema para ver os serviços.</p>"
+                       f"<p class='fine'><b>O que o Aposentei! não faz:</b> {_esc(ex[2])} Todos os resultados partem do documento e citam a página e o trecho de origem.</p></div>")
     css_tabs = "".join(f"#pf-{k}:checked~.pns .pn-{k}{{display:block}}#pf-{k}:checked+label{{background:var(--brand,#0b5);color:#fff;border-color:transparent}}" for k, _, _ in perfis)
-    vant = (("Para você e sua família", "Seu caso lido de verdade, antes de pedir o benefício; todos os serviços pagos por um valor fixo na assinatura; roteiro passo a passo, sem filas desnecessárias."),
-            ("Para advogados", "Horas de conferência de CNIS, CTPS e PPP viram minutos; peças a partir dos fatos conferidos; prazos e clientes sob controle, sem cobrança por serviço."),
-            ("Para contadores", "Folha completa do lançamento ao contábil, documentos para a Receita, informe de rendimentos e envio ao cliente com recibo de leitura."),
-            ("Para empresas", "PPP, laudos e exposição em ordem antes de virarem autuação; folha com acompanhamento mês a mês e menos passivo."))
-    chamadas = ("<section id='vantagens'><div class='w'><h2>Por que o Aposentei!</h2><p class='sub'>Menos tempo com papel e conferência, mais tempo para o que importa: "
+    vant = (("Para você e sua família", EIXO["consumidor"][0] + " O app confere o documento, mostra o que falta comprovar e prepara o pedido. Serviço avulso ou assinatura."),
+            ("Para advogados", EIXO["escritorio"][0] + " CNIS e PPP lidos linha por linha, com a página e o trecho que sustentam ou derrubam cada período."),
+            ("Para contadores", EIXO["contabil"][0] + " Conferência de passivo por competência e de tempo especial por função, com preço por auditoria."),
+            ("Para empresas", EIXO["empresa"][0] + " Auditoria de exposição, passivo e defesa do auto antes da fiscalização."))
+    chamadas = ("<section id='vantagens'><div class='w'><h2>Por que o Aposentei!</h2><p class='sub'>Todos os perfis partem do documento, não do cálculo: "
                 "uma plataforma que lê os documentos, cruza as informações e entrega o próximo passo pronto.</p><div class='vg'>"
                 + "".join(f"<div class='vc'><b>{t}</b><span>{d}</span></div>" for t, d in vant) + "</div>"
                 "<div class='rend'><h3>Mais rendimento e mais qualidade</h3><div class='kps'>"
@@ -4420,22 +4436,28 @@ def _landing_catalogo_html() -> str:
 
 
 def _landing_planos_html() -> str:
-    """Planos à venda (planilha v9: os 4 Assinaturas, em 4 ciclos), a partir da mesma tabela da cobrança."""
+    """As três assinaturas (iguais em todos os perfis), com os créditos de IA de cada perfil, a partir da mesma tabela da cobrança."""
     nomes = {"mensal": "Mensal", "trimestral": "Trimestral", "semestral": "Semestral", "anual": "Anual"}
+    perfis = (("consumidor", "ilim_consumidor", "Você e sua família"), ("escritorio", "ilim_escritorio", "Advogados e escritórios"),
+              ("contabil", "ilim_contador", "Contadores"), ("empresa", "ilim_empresa", "Empresas"))
     cards = []
-    for p in _cob.ilimitados_para():
+    for suf, nivel, _a, _m, _s in _cob.NIVEIS:
+        p = _cob.ilimitados_para("consumidor")[[n[0] for n in _cob.NIVEIS].index(suf)]
         cic = "".join(f"<li>{nomes[c['ciclo']]}: {_brl_txt(c['por_mes'])} por mês" + (f" ({_brl_txt(c['total'])} no ciclo, {c['desconto']}% de desconto)" if c["meses"] > 1 else "") + "</li>" for c in p["ciclos"])
-        cards.append(f"<div class='plan{' hl' if p['plano'] == 'ilim_escritorio' else ''}'><span class='tag'>{_esc(p['nome'])}</span><h3>{_brl_txt(p['tabela_mensal'])} por mês</h3>"
-                     f"<ul><li>Acesso a qualquer serviço do perfil, sem cobrar por serviço</li><li>Até {p['limite_mes']} usos com IA por mês (uso adicional {_brl_txt(p['preco_uso'])})</li>"
-                     f"<li>{p['assentos']} usuário{'s' if p['assentos'] > 1 else ''} ao mesmo tempo</li>"
-                     + (f"<li>Usuário adicional: {_brl_txt(p['assento_extra'])} por mês</li>" if p["assento_extra"] else f"<li>Todos os serviços pagos, {p['limite_mes']} créditos por mês</li>") + f"{cic}</ul></div>")
-    return ("<section id='planos'><div class='w'><h2>Assinaturas para você e para profissionais</h2>"
-            "<p class='sub'>Acesso a qualquer serviço do seu perfil, sem cobrar por serviço. Quanto maior o ciclo, maior o desconto: 10% no trimestral, 15% no semestral e 20% no anual.</p>"
+        cred = "".join(f"<li>{rot}: {_cob.LIMITE_MES[b + suf]} créditos de IA por mês" + (f", {_cob.ILIMITADOS[b + suf]['assentos']} usuário{'s' if _cob.ILIMITADOS[b + suf]['assentos'] > 1 else ''}" if k != "consumidor" else "") + "</li>"
+                       for k, b, rot in perfis)
+        extra = "<li><b>Incluídos:</b> IA com a sua marca (logo nos documentos e nas telas) e peças adicionais</li>" if suf == "_pro" else ""
+        cards.append(f"<div class='plan{' hl' if suf == '_inter' else ''}'><span class='tag'>Assinatura {nivel}</span><h3>{_brl_txt(p['tabela_mensal'])} por mês</h3>"
+                     f"<ul><li>Todos os serviços do seu perfil, sem pagar por serviço</li>{cred}{extra}{cic}</ul></div>")
+    return ("<section id='planos'><div class='w'><h2>Assinaturas: o mesmo preço para todos os perfis</h2>"
+            "<p class='sub'>Use todos os serviços do seu perfil. Os créditos de IA do mês definem quanto você usa; acabou, compre um pacote adicional. "
+            "Quanto maior o ciclo, maior o desconto: <b>10% no semestral</b> e <b>20% no anual</b>.</p>"
             f"<div class='plans'>{''.join(cards)}</div>"
-            "<p class='fine'><b>Assinatura</b> é o acesso a qualquer serviço do perfil, sem cobrança por serviço. O processamento com IA tem limite mensal por uso de dados; "
-            "passou do limite, compre um pacote de 10, 25 ou 50 usos adicionais, com preço proporcional ao plano (no consumidor, o serviço extra pode ser comprado avulso).</p>"
-            f"<p class='fine'>Adicional de IA: use os serviços conversando com a IA (150 conversas por mês) por {_brl_txt(_cob.TAXAS['ia'][1])} por mês. Adicionais são sempre mensais. Marca própria (seu logo nos documentos e nas telas): {_brl_txt(_cob.TAXAS['marca_propria'][1])} por mês. "
-            f"Folha de pagamento (contador e empresa): {_brl_txt(_cob.TAXAS['folha'][1])} por mês. Peças judiciais (advogado e escritório): {_brl_txt(_cob.TAXAS['peca'][1])} por mês. "
+            "<p class='fine'>O Básico cabe o serviço de maior crédito do perfil uma vez por mês; o Intermediário, três vezes; o Pró, cinco. "
+            "Os créditos valem para qualquer serviço, várias vezes, até somar o total do mês. Para quem não quer assinar, o consumidor também pode pagar cada serviço avulso.</p>"
+            f"<p class='fine'>Adicionais mensais (no Pró, marca própria e peças já vêm incluídas): marca própria {_brl_txt(_cob.TAXAS['marca_propria'][1])}, "
+            f"peças judiciais {_brl_txt(_cob.TAXAS['peca'][1])} (advogado e escritório), folha de pagamento {_brl_txt(_cob.TAXAS['folha'][1])} (contador e empresa), "
+            f"conversa com a IA {_brl_txt(_cob.TAXAS['ia'][1])}. Usuário adicional nos perfis profissionais: {_brl_txt(_cob.ILIMITADOS['ilim_escritorio']['assento_extra'])} por mês. "
             f"Com atraso de mais de {_cob.TOLERANCIA_DIAS_UTEIS} dias úteis, o uso dos serviços fica bloqueado até o pagamento; você continua entrando, vendo e baixando o que já fez. "
             "O desbloqueio é imediato após o pagamento.</p></div></section>")
 
@@ -8036,7 +8058,13 @@ CONFERENCE_PROMPT = (
     '"aproveitados":["período ou item que pode ser usado"],"nao_aproveitados":["período ou item que não pode ser usado ainda e por quê"]}}')
 CONFERENCE_PROMPT += (" Sempre refaça a análise do cliente no campo 'reanalise': parta das respostas já dadas e substitua o que o cliente declarou pelos dados dos documentos, "
                       "contando só o que pode ser aproveitado (vínculos e remunerações válidos do CNIS; períodos especiais só com PPP válido). "
-                      "Quando receber trechos atualizados da IN 128 do portal oficial, eles prevalecem sobre o que você lembra.")
+                      "Quando receber trechos atualizados da IN 128 do portal oficial, eles prevalecem sobre o que você lembra."
+                      " Para o relatório ficar completo e direcionado, inclua também no mesmo JSON: "
+                      "'resumo_cliente' (3 a 4 frases simples, sem termos técnicos, dizendo onde o cliente está, o que mais pesa e o que fazer primeiro); "
+                      "'tempo' ({\"reconhecido\":\"anos e meses que contam hoje\",\"carencia\":\"meses de carência\",\"falta\":\"o que falta para a regra mais próxima\",\"regra_mais_proxima\":\"nome e data provável\"}); "
+                      "'cenarios' (lista de até 3: {\"nome\":\"Se corrigir as pendências|Sem corrigir|Esperando mais\",\"resultado\":\"efeito em data ou valor\"}); "
+                      "'plano_acao' (lista em ordem de prioridade, até 6: {\"passo\":\"ação objetiva\",\"onde\":\"Meu INSS|empregador|cartório|aqui no app\",\"prazo\":\"quando fazer\",\"por_que\":\"o ganho\"}). "
+                      "Nunca prometa resultado; quando faltar dado, diga qual documento resolve.")
 
 IN128_URL = "https://portalin.inss.gov.br/in"
 IN128_KNOWN = {"atualizada_em": "12/08/2026", "ultima_norma": "Instrução Normativa nº 212, de 6 de Agosto de 2026", "verificada_em": "2026-11-27T11:00:00+00:00"}
@@ -8137,7 +8165,7 @@ async def credits_get(user=Depends(get_user)):
     confs = await db.conferences.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(20)
     iso = lambda r: {**r, **{k: r[k].isoformat() for k in ("created_at", "paid_at") if r.get(k)}}
     return {"balance": int((u or {}).get("ai_credits") or 0), "price": await _credit_price(), "history": [iso(h) for h in hist],
-            "conferences": [iso({k: v for k, v in c.items() if k != "via"}) for c in confs], "incluidas": await _conf_incluida(user["user_id"])}
+            "conferences": [iso({**{k: v for k, v in c.items() if k != "via"}, **({"result": {**c["result"], "plano_acao": _plano_conf(c["result"])}} if isinstance(c.get("result"), dict) and c["result"].get("itens") else {})}) for c in confs], "incluidas": await _conf_incluida(user["user_id"])}
 
 
 class CreditBuyIn(BaseModel):
@@ -8326,6 +8354,28 @@ async def conference_doc_sent(conf_id: str, body: ConfDocIn, user=Depends(get_us
     return {**c, "created_at": c["created_at"].isoformat()}
 
 
+def _plano_conf(r: dict) -> list:
+    """Passo a passo de aplicação garantido: usa o plano da IA ou monta a partir dos requisitos não cumpridos."""
+    if [x for x in r.get("plano_acao") or [] if isinstance(x, dict)]:
+        return [x for x in r["plano_acao"] if isinstance(x, dict)]
+    passos = []
+    for it in r.get("itens") or []:
+        if str(it.get("situacao") or "").lower().startswith("cumprido"):
+            continue
+        docs = [d.get("descricao") or KIND_LABEL.get(d.get("tipo"), "") for d in it.get("documentos") or [] if not d.get("done")]
+        passos.append({"passo": it.get("como_corrigir") or f"Resolver: {it.get('requisito') or 'requisito pendente'}",
+                       "onde": "aqui no app" if docs else "Meu INSS", "prazo": "antes de pedir o benefício",
+                       "por_que": ("Envie: " + "; ".join(x for x in docs if x)) if docs else (it.get("consequencia") or "")})
+    passos = passos[:5] + [{"passo": "Conferir de novo o relatório com os documentos novos", "onde": "aqui no app", "prazo": "depois de enviar", "por_que": "confirma que nada ficou pendente"},
+               {"passo": "Fazer o pedido no Meu INSS, anexando este relatório e os documentos", "onde": "Meu INSS", "prazo": "quando tudo estiver cumprido", "por_que": "o pedido sai completo e evita exigência"},
+               {"passo": "Acompanhar o pedido e responder qualquer exigência em até 30 dias", "onde": "Meu INSS", "prazo": "toda semana", "por_que": "exigência sem resposta faz o pedido ser negado"}]
+    return passos
+
+
+def _passos_pdf(passos: list) -> list:
+    return ["", "PASSO A PASSO DE APLICAÇÃO"] + [f"{i}. {p}" for i, p in enumerate([x for x in passos if x], 1)]
+
+
 def _conference_pdf(user: dict, c: dict) -> bytes:
     from io import BytesIO
     from reportlab.lib.pagesizes import A4
@@ -8345,7 +8395,19 @@ def _conference_pdf(user: dict, c: dict) -> bytes:
     story = [head, Spacer(1, 10), Paragraph("<b>CONFERÊNCIA DO CNIS / PPP</b>", ParagraphStyle("t", parent=ss["Title"], fontSize=15)),
              Paragraph(f"Cliente: {_esc(user.get('name') or '-')} — CPF {_fmt_cpf(user.get('cpf'))}<br/>Benefício: {_esc(r.get('beneficio') or '-')}<br/>"
                        f"Documentos conferidos: {_esc(', '.join(x.upper() for x in c.get('docs') or []))} · Gerado em {when}", body), Spacer(1, 8),
-             Paragraph("Itens conferidos", h2)]
+             ]
+    if r.get("resumo_cliente"):
+        story += [Paragraph("Em poucas palavras", h2), Paragraph(_esc(r["resumo_cliente"]), body)]
+    tp = r.get("tempo") if isinstance(r.get("tempo"), dict) else {}
+    lin = [(k, tp.get(c)) for k, c in (("Tempo que conta", "reconhecido"), ("Carência", "carencia"), ("Regra mais próxima", "regra_mais_proxima"), ("O que falta", "falta")) if tp.get(c)]
+    if lin:
+        story += [Paragraph("Seu tempo hoje", h2)] + [Paragraph(f"<b>{k}:</b> {_esc(str(v))}", body) for k, v in lin]
+    if r.get("cenarios"):
+        story += [Paragraph("Cenários", h2)] + [Paragraph(f"<b>{_esc(x.get('nome') or '')}:</b> {_esc(x.get('resultado') or '')}", body) for x in r["cenarios"] if isinstance(x, dict)]
+    story += [Paragraph("Passo a passo de aplicação", h2)] + [Paragraph(f"<b>{i}. {_esc(x.get('passo') or '')}</b> — {_esc(' · '.join(v for v in (x.get('onde'), x.get('prazo')) if v))}"
+                                                                    + (f"<br/><font size=9>{_esc(x['por_que'])}</font>" if x.get("por_que") else ""), body)
+                                                          for i, x in enumerate(_plano_conf(r), 1)]
+    story.append(Paragraph("Itens conferidos", h2))
     for i, it in enumerate(r.get("itens") or [], 1):
         ok = str(it.get("situacao") or "").lower().startswith("cumprido")
         cell = [Paragraph(f"<b>{i}. {_esc(it.get('requisito') or '')}</b> — <font color='{'#1E7A3C' if ok else '#B3261E'}'><b>{'Cumprido' if ok else 'Não Cumprido'}</b></font>", body)]
@@ -8823,6 +8885,11 @@ async def ppp_pdf(ppp_id: str, s: str = ""):
     paras = [f"Cliente: {u.get('name') or '-'} – CPF {_fmt_cpf(u.get('cpf'))}", f"Documento(s) analisado(s): {', '.join(o.get('files') or []) or '-'}",
              f"Data do parecer: {rel.astimezone(TZ).strftime('%d/%m/%Y')}", ""]
     paras += [ln.strip() for ln in (o.get("parecer") or "").splitlines() if ln.strip()]
+    paras += _passos_pdf(["Ler os pontos do parecer marcados como falha ou dúvida.",
+                          "Pedir à empresa (RH ou segurança do trabalho) a correção do PPP nesses pontos, por escrito, levando este parecer.",
+                          "Se a empresa não corrigir, pedir o LTCAT ou laudo ambiental do período e guardar holerites com adicional de insalubridade ou periculosidade.",
+                          "Enviar o PPP corrigido aqui no app para uma nova conferência.",
+                          "Fazer o pedido no Meu INSS anexando o PPP, o laudo e este parecer; responder exigências em até 30 dias."])
     paras += ["", f"Análise técnica gerada por software pelo aplicativo {_empresa(cfg)}, com base na Lei 8.213/1991, no Decreto 3.048/1999 e na IN PRES/INSS 128/2022.",
               "Não é parecer jurídico e não substitui a orientação de um advogado."]
     pdf = await run_in_threadpool(_render_pdf, "ANÁLISE TÉCNICA DO PPP – PERFIL PROFISSIOGRÁFICO PREVIDENCIÁRIO", paras)
@@ -12695,7 +12762,6 @@ async def office_create(body: OfficeIn, user=Depends(get_user)):
     await db.offices.insert_one({"office_id": oid, "name": body.name.strip(), "kind": body.kind, "owner_user_id": user["user_id"], "active": True, "created_at": now_utc()})
     await db.office_members.insert_one({"office_id": oid, "user_id": user["user_id"], "email": user.get("email"), "role": "proprietario", "status": "ativo", "created_at": now_utc()})
     await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"perfil": body.kind}})
-    await _cob.garantir_boas_vindas(db, oid)
     return {"office_id": oid}
 
 
@@ -12852,7 +12918,6 @@ async def espaco_criar(body: EspacoIn, req: Request, user=Depends(get_user)):
     await db.offices.insert_one({"office_id": oid, "name": nome or f"Empresa {cnpj[:8]}", "kind": body.catalogo, "cnpj": cnpj or None,
                                  "owner_user_id": user["user_id"], "active": True, "created_at": now_utc(), "origem": "primeiro_ato"})
     await db.office_members.insert_one({"office_id": oid, "user_id": user["user_id"], "email": user.get("email"), "role": "proprietario", "status": "ativo", "created_at": now_utc()})
-    await _cob.garantir_boas_vindas(db, oid)
     await _gravar_espaco_ativo(req, user, oid)  # o espaço recém-criado vira o ativo da sessão
     return {"office_id": oid, "kind": body.catalogo}
 
@@ -13678,7 +13743,6 @@ async def _cobrar_ferramenta(ctx: dict, ferramenta: str, chave: str) -> dict:
     slug = FERRAMENTA_SLUG[ferramenta].get(perfil)
     if not slug:
         raise HTTPException(status_code=403, detail="servico_fora_do_catalogo_do_perfil")
-    await _cob.garantir_boas_vindas(db, ctx["office_id"])
     key = _hashlib.sha256(f"{ferramenta}:{chave}".encode()).hexdigest()[:32]
     try:
         return await _cob.consumir(db, ctx["office_id"], f"tool:{key}", slug, False, False, ctx["user_id"], perfil)
@@ -14644,7 +14708,8 @@ async def revisao_pdf(user=Depends(get_user)):
     for x in r["itens"]:
         paras += [f"{x['hipotese']} — {x['rotulo']}", x["motivo"] or "", (f"Trecho: “{x['trecho']}”" if x["trecho"] else ""),
                   ("Falta: " + ", ".join(f["nome"] for f in x["faltam"])) if x["faltam"] else "", ""]
-    paras += ["Próximos passos:"] + [f"• {p}" for p in r["proximos"]] + ["", r["linha_juridica"]]
+    paras += _passos_pdf(list(r.get("proximos") or []) + ["Pedir a revisão no Meu INSS (serviço “Revisão”), anexando este relatório e os documentos que faltavam.",
+                                                        "Acompanhar o pedido e responder exigências em até 30 dias; o prazo para pedir revisão é de 10 anos desde o primeiro pagamento."]) + ["", r["linha_juridica"]]
     pdf = await run_in_threadpool(_render_pdf, "Conferência para revisão do benefício", [p for p in paras if p is not None])
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="revisao_beneficio.pdf"'})
 
@@ -14692,7 +14757,7 @@ async def pagamentos_pdf(user=Depends(get_user)):
     if not r:
         raise HTTPException(status_code=404, detail="sem_resultado")
     paras = [f"Titular: {user.get('name') or '-'}", f"Benefício: {r.get('beneficio') or '-'} · Período lido: {r.get('periodo') or '-'}", "", r["resumo"], ""]
-    paras += [f"• {a['texto']}" for a in r["achados"]] + ["", "Como pedir:"] + [f"• {x}" for x in r.get("como_pedir") or []]
+    paras += [f"• {a['texto']}" for a in r["achados"]] + _passos_pdf(list(r.get("como_pedir") or []) + ["Acompanhar o pedido no Meu INSS e responder exigências em até 30 dias."])
     paras += ["", "Documento de apoio feito a partir do extrato enviado. Não substitui a análise de um advogado."]
     pdf = await run_in_threadpool(_render_pdf, "Conferência de pagamentos do benefício", paras)
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="pagamentos_beneficio.pdf"'})
@@ -15140,7 +15205,6 @@ async def case_tool_save(case_id: str, body: FerramentaIn, ctx=Depends(office_ct
         raise HTTPException(status_code=403, detail="servico_de_beneficio_do_trabalhador")
     funcoes = len(e.get("funcoes") or []) if body.ferramenta == "auditoria_empresa" else 0
     key = f"caso:{case_id}:{servico}"
-    await _cob.garantir_boas_vindas(db, ctx["office_id"])
     try:
         cons = ({"key": key, "status": "isento", "servico": servico, "creditos": 0, "repetido": False} if ctx.get("isento")  # conta interna: sem custo
                 else await _cob.consumir(db, ctx["office_id"], key, servico, False, False, ctx["user_id"], perfil, funcoes))
@@ -15965,7 +16029,7 @@ async def _aviso_creditos(user: dict, u: dict):
 
 class IlimPfIn(BaseModel):
     plano: str = Field(default="ilim_consumidor", pattern=r"^ilim_consumidor(_inter|_pro)?$")
-    ciclo: str = Field(default="mensal", pattern=r"^(mensal|trimestral|semestral|anual)$")
+    ciclo: str = Field(default="mensal", pattern=r"^(mensal|semestral|anual)$")
     forma: str = Field(default="PIX", pattern=r"^(PIX|BOLETO|CREDIT_CARD)$")
 
 
@@ -16187,7 +16251,7 @@ async def servico_pagina(slug: str, user=Depends(get_user)):
     ex = _exg.exigencias(slug, enviados)
     of = await _ofertas(user["user_id"])
     oferta = {"pct": OFERTA_PCT, "preco_oferta_centavos": int(round((item.get("preco_centavos") or 0) * (100 - OFERTA_PCT) / 100))} if slug in of and item.get("modelo") == "avulso" and not liberado else None
-    return {"item": item, "pedido": _iso_all(ped) if ped else None, "liberado": liberado, "ilimitado": ilim, "ilimitado_plano": ilim_plano, "ilimitado_uso": uso_pf, "exigencias": ex, "pronto": _exg.pronto(ex), "oferta": oferta,
+    return {"item": item, "pedido": _iso_all(ped) if ped else None, "liberado": liberado, "ilimitado": ilim, "ilimitado_plano": ilim_plano, "ilimitado_uso": uso_pf, "ilimitado_pacotes": _cob.pacotes_uso(uso_pf["plano"]) if uso_pf and uso_pf.get("plano") else [], "exigencias": ex, "pronto": _exg.pronto(ex), "oferta": oferta,
             "estorno": est, "segundo": await _segundo_grau(user["user_id"], slug), "enviados": sorted(enviados)}
 
 
@@ -16223,7 +16287,7 @@ async def espaco_servico_pagina(slug: str, ctx=Depends(office_ctx)):
             **(lambda sub: {"bloqueado": bool(sub.get("bloqueado")), "ilimitado": bool(sub.get("ilimitado") and sub.get("status") == "ativa"),
                             "limite_mes": _cob.LIMITE_MES.get(sub.get("plano") or "", 0), "usos_extras": int(sub.get("usos_extras") or 0)})(
                 await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "bloqueado": 1, "ilimitado": 1, "status": 1, "plano": 1, "usos_extras": 1}) or {}),
-            "usos_mes": await db.consumos.count_documents({"office_id": ctx["office_id"], "status": "ilimitado", "at": {"$gte": _cob.inicio_mes()}})}
+            "usos_mes": await _cob.creditos_usados_mes(db, ctx["office_id"])}
 
 
 async def _teste_gratis_livre(ctx: dict, slug: str) -> bool:
@@ -16256,7 +16320,6 @@ async def espaco_servico_usar(slug: str, body: EspacoUsarIn, ctx=Depends(office_
     elif ctx.get("isento"):
         r = {"key": body.key, "status": "isento", "servico": slug, "creditos": 0, "repetido": False}
     else:
-        await _cob.garantir_boas_vindas(db, ctx["office_id"])
         perfil = {"empresa": "empresa", "contabil": "contabil"}.get(ctx["office"]["kind"], "escritorio")
         try:
             r = await _cob.consumir(db, ctx["office_id"], f"svc:{body.key}", slug, False, False, ctx["user_id"], perfil)
@@ -16455,6 +16518,13 @@ def _motor_pdf(user: dict, m: dict, marca: Optional[dict] = None) -> bytes:
     bloco("Comprovados", rel["comprovados"], tinta)
     bloco("Divergências", rel["divergencias"], destaque)
     bloco("Pendências", rel["pendencias"], ambar)
+    acoes = [f"{x['regra']['nome']}: {(x.get('pendencia') or {}).get('acao') or 'conferir a divergência e corrigir o dado na origem'}" for x in rel["divergencias"] + rel["pendencias"]
+             if not (x.get("pendencia") or {}).get("dispensada")][:7]
+    acoes += ["Enviar aqui no app os documentos que resolvem cada ponto acima e rodar a conferência de novo.",
+              "Com tudo comprovado, pedir no Meu INSS o acerto do cadastro ou o benefício, anexando este relatório.",
+              "Acompanhar o pedido e responder exigências em até 30 dias."]
+    story.append(Paragraph("Passo a passo de aplicação", h2))
+    story += [Paragraph(f"<b>{i}.</b> {_esc(a)}", body) for i, a in enumerate(acoes, 1)]
 
     def foot(cv, _d):
         cv.saveState(); cv.setFont("Helvetica", 7.5); cv.setFillColor(apoio)
@@ -18081,7 +18151,7 @@ def _aware_dt(x):
 
 
 class BillingOrderIn(BaseModel):
-    pacote_usos: int = 0  # 10, 25 ou 50 usos adicionais com IA além do limite do mês
+    pacote_usos: int = 0  # créditos adicionais (1, 2 ou 3 vezes o crédito do Básico) além do limite do mês
     plano: Optional[str] = None
     forma: str = Field(default="UNDEFINED", pattern=r"^(PIX|BOLETO|CREDIT_CARD|UNDEFINED)$")
     periodicidade: str = "mensal"
@@ -18095,7 +18165,7 @@ class BillingOrderIn(BaseModel):
     @field_validator("plano")
     @classmethod
     def _p(cls, v):
-        if v is not None and v not in _cob.PLANOS and v not in _cob.ILIMITADOS:
+        if v is not None and v not in _cob.PLANOS and v not in _cob.ILIMITADOS:  # plano antigo: a rota responde plano_fora_de_venda
             raise ValueError("plano_invalido")
         return v  # periodicidade: a rota confere em _cob.CICLOS (400 ciclo_invalido)
 
@@ -18149,7 +18219,6 @@ def _iso(v):
 async def office_billing(ctx=Depends(office_ctx)):
     """Saldo por tipo, assinatura, fatura com linhas separadas e últimos consumos (o escritório vê crédito; o consumidor nunca)."""
     _billing_reader(ctx)
-    await _cob.garantir_boas_vindas(db, ctx["office_id"])
     s = await _cob.saldo(db, ctx["office_id"])
     sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
     cons = await db.consumos.find(_repo(ctx).f(), {"_id": 0}).sort("at", DESCENDING).limit(50).to_list(50)
@@ -18173,7 +18242,7 @@ async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
     """Pedido de plano, taxas e pacote. Os créditos só entram com o pagamento confirmado."""
     _office_owner(ctx)
     # v9: só os assinaturas do perfil estão à venda; pacote de crédito e plano por crédito saíram da venda
-    if body.plano and (body.plano not in _cob.ILIMITADOS or _cob.ILIMITADOS[body.plano]["kind"] != ctx["office"]["kind"]):
+    if body.plano and (body.plano not in _cob.ILIMITADOS or _cob.ILIMITADOS[body.plano]["kind"] != ctx["office"]["kind"] or _cob.ILIMITADOS[body.plano].get("legado")):
         raise HTTPException(status_code=400, detail="plano_fora_de_venda")
     if body.pacote_creditos:
         raise HTTPException(status_code=400, detail="pacote_fora_de_venda")
@@ -18201,9 +18270,9 @@ async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
              if i.get("codigo") in combo else i for i in itens]
     if body.pacote_usos:
         pl = body.plano or (sub.get("plano") if sub.get("ilimitado") else None)
-        if body.pacote_usos not in _cob.PACOTES_USO or pl not in _cob.LIMITE_MES:
+        if pl not in _cob.LIMITE_MES or body.pacote_usos not in [x["creditos"] for x in _cob.pacotes_uso(pl)]:
             raise HTTPException(status_code=400, detail="pacote_usos_invalido")
-        itens.append({"tipo": "pacote_usos", "codigo": "pacote_usos", "descricao": f"Pacote de {body.pacote_usos} usos adicionais com IA",
+        itens.append({"tipo": "pacote_usos", "codigo": "pacote_usos", "descricao": f"Pacote de {body.pacote_usos} créditos adicionais de IA",
                       "valor": round(body.pacote_usos * _cob.preco_uso(pl), 2), "usos": body.pacote_usos})
     if not body.plano:
         itens = [dict(i, valor=_cob.preco_assento_extra(plano_precos)) if i["codigo"] == "assento" else i for i in itens]
@@ -18225,7 +18294,7 @@ async def office_uso(ctx=Depends(office_ctx)):
     """Uso com IA no mês: limite do plano, usados, usos adicionais e pacotes; e se o adicional de IA (conversa) está ativo."""
     sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
     pl = sub.get("plano") if sub.get("ilimitado") else None
-    usados = await db.consumos.count_documents({"office_id": ctx["office_id"], "status": "ilimitado", "at": {"$gte": _cob.inicio_mes()}})
+    usados = await _cob.creditos_usados_mes(db, ctx["office_id"])
     ia = sub.get("ia") or {}
     return {"plano": pl, "limite": _cob.LIMITE_MES.get(pl or "", 0), "usados": usados, "extras": int(sub.get("usos_extras") or 0),
             "preco_uso": _cob.preco_uso(pl) if pl else None, "pacotes": _cob.pacotes_uso(pl),
@@ -18275,7 +18344,11 @@ async def _renovacao_criar(s: dict, conta: str, chave: str, venc: date) -> Optio
     if not off:
         return None
     mensal = s.get("periodicidade") == "mensal"
-    itens = _cob.montar_itens(s["plano"], s["periodicidade"], bool(s.get("marca_propria")) and (mensal or conta == "adicionais"),
+    plano = _cob.plano_renovacao(s["plano"])  # assinatura antiga: renova já na nova (o valor antigo vale até o fim do ciclo pago)
+    if plano not in _cob.ILIMITADOS:
+        plano = None
+    per = s["periodicidade"] if s.get("periodicidade") in _cob.CICLOS else "mensal"  # ciclo antigo (trimestral) renova no mensal
+    itens = _cob.montar_itens(plano, per if plano else "mensal", bool(s.get("marca_propria")) and (mensal or conta == "adicionais"),
                               bool((s.get("ia") or {}).get("ativa")) and (mensal or conta == "adicionais"),
                               int(s.get("assentos_extra") or 0) if (mensal or conta == "adicionais") else 0, 0,
                               bool((s.get("folha") or {}).get("ativa")) and (mensal or conta == "adicionais"),
@@ -18391,7 +18464,6 @@ async def office_billing_consume(body: ConsumeIn, ctx=Depends(office_ctx)):
         reap = bool(await db.artifact_versions.find_one(_repo(ctx).f({"version_id": body.reaproveita_versao_id}), {"_id": 1}))
         if not reap:
             raise HTTPException(status_code=404, detail="versao_nao_encontrada")
-    await _cob.garantir_boas_vindas(db, ctx["office_id"])
     try:
         perfil = {"empresa": "empresa", "contabil": "contabil"}.get(ctx["office"]["kind"], "escritorio")
         if perfil == "empresa" and _emp.servico_de_beneficio(body.servico):
@@ -18810,7 +18882,7 @@ def _motor_res_pdf(d: dict, marca: Optional[dict] = None, preparado: str = "", k
     paras = ([desc] if desc else []) + ([f"Proposta preparada por {preparado} para {d['dados'].get('cliente') or 'o empresário'}."] if plano and preparado else []) + [f"{x['rotulo']}: {x['valor']}" for x in r["resumo"]] + ["Achados:"] + [f"• {a['texto']}" for a in r["achados"]]
     if r.get("tabela") and r["tabela"].get("linhas"):
         paras += ["Detalhe (" + " | ".join(r["tabela"]["colunas"]) + "):"] + [" | ".join(str(c) for c in ln) for ln in r["tabela"]["linhas"][:300]]
-    paras += ["Passo a passo:"] + [f"{i}. {p['onde']}: {p['texto']}" for i, p in enumerate(r["roteiro"], 1)]
+    paras += ["Passo a passo de aplicação:"] + [f"{i}. {p['onde']}: {p['texto']}" for i, p in enumerate(r["roteiro"], 1)]
     if r.get("documentos"):
         paras += ["Documentos:"] + [f"• {x['nome']}: {', '.join(x['deve_conter'])}" for x in r["documentos"]]
     if r.get("precedentes"):
@@ -19238,22 +19310,26 @@ async def minhas_funcoes(user=Depends(get_user)):
         res = [_motor_out(d, "/api") for d in mot.get(sl, [])[:5]] + [_peca_mini(p, "/api") for p in pec.get(sl, [])[:5]]
         ex = _exg.exigencias(sl, kinds)
         falta = [x["label"] for x in ex if x["obrigatorio"] and not x["enviado"]]
+        usar = _usar_em("consumidor", sl, liberados) if lib else []
         if not lib and ped and ped.get("status") == "aguardando_pagamento":
-            prox = {"texto": "Pagar a cobrança única com os outros serviços juntados." if ped.get("lote_id") else "Concluir o pagamento para liberar o serviço.", "acao": "pagar", "url": ped.get("invoice_url")}
+            prox = {"passo": 1, "texto": "Pagar a cobrança única com os outros serviços juntados." if ped.get("lote_id") else "Concluir o pagamento para liberar o serviço.", "acao": "pagar", "url": ped.get("invoice_url"), "botao": "Pagar agora"}
         elif not lib and ped and ped.get("status") == "aguardando_link":
-            prox = {"texto": "A equipe envia o link de pagamento por e-mail ou WhatsApp.", "acao": None}
+            prox = {"passo": 1, "texto": "A equipe envia o link de pagamento por e-mail ou WhatsApp. Assim que chegar, pague para liberar.", "acao": "abrir", "botao": "Ver o serviço"}
         elif not lib:
-            prox = {"texto": "Reative o serviço para continuar.", "acao": "abrir"}
+            prox = {"passo": 1, "texto": "Reative o serviço para continuar.", "acao": "abrir", "botao": "Reativar"}
+        elif res and usar:
+            prox = {"passo": 4, "texto": f"Resultado pronto. Agora use em: {usar[0].get('nome') or usar[0].get('slug')}.", "acao": "servico", "slug": usar[0].get("slug"), "botao": "Continuar"}
         elif res:
-            prox = {"texto": "Resultado pronto: abra, baixe ou envie por e-mail. Se algo mudou, gere de novo.", "acao": "abrir"}
+            prox = {"passo": 4, "texto": "Resultado pronto: abra, baixe ou envie por e-mail. Se algo mudou, gere de novo.", "acao": "abrir", "botao": "Abrir o resultado"}
         elif falta:
-            prox = {"texto": "Envie para começar: " + ", ".join(falta) + ".", "acao": "documentos"}
+            prox = {"passo": 2, "texto": "Envie na página do serviço: " + ", ".join(falta) + ".", "acao": "documentos", "botao": "Enviar documentos"}
         else:
-            prox = {"texto": "Documentos completos: abra o serviço e gere o resultado.", "acao": "abrir"}
+            prox = {"passo": 3, "texto": "Documentos completos. Gere o resultado agora.", "acao": "abrir", "botao": "Gerar o resultado"}
+        prox["total"] = 4
         itens.append({"pedido_id": (ped or {}).get("pedido_id"), "pendente_centavos": ped["centavos"] if not lib and ped and ped.get("status") == "aguardando_pagamento" and not ped.get("periodicidade") and not ped.get("lote_id") else None,
                       "slug": sl, "nome": it.get("nome") or sl, "status": "pronto" if res else ("liberado" if lib else (ped or {}).get("status") or "liberado"),
                       "status_rotulo": "Resultado pronto" if res else ("Em andamento" if lib else PED_ROT.get((ped or {}).get("status"), "Contratado")),
-                      "proximo": prox, "resultados": res, "usar_em": _usar_em("consumidor", sl, liberados) if lib else [],
+                      "proximo": prox, "resultados": res, "usar_em": usar,
                       "assinatura": {"periodicidade": ped.get("periodicidade"), "status": "Cancelada" if ped.get("cancelado_em") else PED_ROT.get(ped.get("status"), ped.get("status")),
                                                      "desde": _iso_all({"x": ped.get("paid_at") or ped.get("created_at")})["x"], "pedido_id": ped["pedido_id"], "cancelada": bool(ped.get("cancelado_em")),
                                                      "acesso_ate": _iso_all({"x": ped.get("pago_ate")})["x"], "pode_cancelar": not ped.get("cancelado_em") and ped.get("status") in ("pago", "aguardando_pagamento", "suspenso_inadimplencia")} if ped and ped.get("periodicidade") else None})
@@ -19294,13 +19370,15 @@ async def espaco_funcoes(ctx=Depends(office_ctx)):
         fs = []
         for sl in slugs:
             res = [_motor_out(d, "/api/office") for d in m.get(sl, [])[:5]] + [_peca_mini(p, "/api/office") for p in pc.get(sl, [])[:5]]
-            fs.append({"slug": sl, "nome": _cat_item(perfil, sl).get("nome") or sl, "status_rotulo": "Resultado pronto", "resultados": res,
-                       "proximo": {"texto": "Use o resultado no próximo serviço ou envie ao cliente.", "acao": "abrir"}, "usar_em": _usar_em(perfil, sl, usados)})
+            ue = _usar_em(perfil, sl, usados)
+            prox = ({"passo": 4, "total": 4, "texto": f"Resultado pronto. Próximo serviço do caso: {ue[0].get('nome') or ue[0].get('slug')}.", "acao": "servico", "slug": ue[0].get("slug"), "botao": "Continuar o caso"} if ue
+                    else {"passo": 4, "total": 4, "texto": "Resultado pronto: envie ao cliente ou baixe o documento.", "acao": "abrir", "botao": "Abrir o resultado"})
+            fs.append({"slug": sl, "nome": _cat_item(perfil, sl).get("nome") or sl, "status_rotulo": "Resultado pronto", "resultados": res, "proximo": prox, "usar_em": ue})
         return fs, _sugestoes(perfil, usados)
     out = []
     for c in casos:
         fs, sug = bloco(c["case_id"])
-        out.append({"case_id": c["case_id"], "titulo": c.get("title"), "cliente": clientes.get(c.get("client_id")), "criado_em": _aware(c["created_at"]).isoformat(),
+        out.append({"case_id": c["case_id"], "titulo": c.get("title"), "client_id": c.get("client_id"), "cliente": clientes.get(c.get("client_id")), "criado_em": _aware(c["created_at"]).isoformat(),
                     "funcoes": fs, "sugestoes": sug if fs else [{"slug": x["slug"], "nome": x.get("nome"), "porque": "Comece o caso por aqui.", "por_causa_de": None}
                                                                  for x in _cat.prateleira(_cob.CATALOGO, perfil)[:3]]})
     sem, sug0 = bloco(None)
@@ -19449,7 +19527,7 @@ async def office_processos(ctx=Depends(office_ctx)):
     if not sub.get("plano"):  # sem plano: não há limite de processos para mostrar
         return {"usados": 0, "limite": 0, "alerta_80": False, "excedente": 0, "texto": ""}
     if sub.get("plano") in _cob.ILIMITADOS:
-        return {"usados": 0, "limite": 0, "alerta_80": False, "excedente": 0, "ilimitado": True, "texto": "Uso no sua assinatura"}
+        return {"usados": 0, "limite": 0, "alerta_80": False, "excedente": 0, "ilimitado": True, "texto": "Uso na sua assinatura"}
     lim = _cob.PLANOS.get(sub.get("plano") or "escritorio", _cob.PLANOS["escritorio"]).get("processos_mes", 0)
     ini = now_utc().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     keys = await db.consumos.distinct("key", {"office_id": ctx["office_id"], "at": {"$gte": ini}, "status": {"$ne": "estornado"}})

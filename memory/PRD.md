@@ -675,3 +675,18 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Tela inicial: botão 'Trocar perfil' para todos (visitante e logado), acima dos serviços.
 - Correções iter185: conferência incluída não grava débito no histórico; CNIS/PPP só contam como recebidos depois de lidos (analysis); EnviarDoc avisa quando não conseguiu ler; removido botão que levava a Documentos na conferência; CPF com dígito verificador.
 - Mini questionário (QuizPerfil) no início do perfil: até 4 perguntas por perfil (consumidor, escritório, contábil, empresa), indica o serviço principal e abre a página dele; resultado guardado (refazer). Na tela inicial e no /escritorio (aba Carteira).
+
+## dez/2026 — Assinaturas iguais, vitrine por objetivo, próximo passo, relatórios e posicionamento
+- Preços: todos os perfis com Básico R$ 49,90, Intermediário R$ 149,90 e Pró R$ 229,90 (cobranca.NIVEIS; chaves ilim_{consumidor,escritorio,contador,empresa}{,_inter,_pro}). Créditos = maior serviço do perfil × 1/3/5 (consumidor 147/441/735; escritório e contábil 21/63/105; empresa 27/81/135). Consumo profissional soma custo_normal em créditos (creditos_usados_mes); pacotes = 1/2/3 × crédito do Básico. Pró inclui marca própria e peças (INCLUI_PRO). Usuário adicional R$ 49,90.
+- Ciclos: mensal, semestral −10
+## dez/2026 — Assinaturas iguais, vitrine por objetivo, próximo passo, relatórios e posicionamento
+- Preços: todos os perfis com Básico R$ 49,90, Intermediário R$ 149,90 e Pró R$ 229,90 (cobranca.NIVEIS). Créditos = maior serviço do perfil x 1/3/5. Consumo profissional soma créditos (creditos_usados_mes). Pró inclui marca própria e peças. Usuário adicional R$ 49,90.
+- Ciclos: mensal, semestral -10%, anual -20% (trimestral legado renova no mensal). ilim_advogado e planos por crédito = legado, renovam no ilim_escritorio.
+- Removidos: boas-vindas, PLANOS_ILIMITADOS, PACOTES_USO, testes antigos de planos por crédito.
+- Vitrine por objetivo (cartões + serviços deslizantes). Minhas funções: "Seu próximo passo" + passo X de 4; ofertas só na função concluída; pacote de créditos na página do serviço.
+- Aba Clientes no /escritorio. Relatórios: planejamento do empresário completo; conferência com resumo, tempo, cenários e plano de ação; "Resumo do resultado" em todos os motores.
+- Posicionamento por perfil (site EIXO e app Vantagens) com rodapé do que o produto não faz. Preços não mudaram com o posicionamento (decisão do usuário).
+
+## Iter 190 (dez/2026)
+- Todo relatório tem a seção "Passo a passo de aplicação": nos motores (_res usa um roteiro padrão quando o motor não traz um), na conferência CNIS/PPP (_plano_conf: plano da IA ou montado a partir dos pontos pendentes, sempre terminando com os passos de pedido no Meu INSS), no regra por regra, no PPP, na revisão e nos pagamentos (PDF e tela).
+- Carrossel da home: painel escuro com o nome do objetivo e "N opções · deslize para ver"; o 1º serviço tem destaque e o selo "Comece por aqui".

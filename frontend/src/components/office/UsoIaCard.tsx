@@ -19,19 +19,19 @@ export function UsoIaCard() {
     try {
       const r = await api<any>("/office/billing/orders", { method: "POST", body: JSON.stringify({ pacote_usos: n, periodicidade: "mensal", forma: "UNDEFINED" }) });
       if (r.invoice_url) Linking.openURL(r.invoice_url);
-      setMsg(r.status === "pago" ? "Usos adicionais liberados." : r.invoice_url ? "Abrimos a página de pagamento. Os usos entram quando o pagamento cair." : "Pedido criado. A equipe envia o link de pagamento.");
+      setMsg(r.status === "pago" ? "Créditos adicionais liberados." : r.invoice_url ? "Abrimos a página de pagamento. Os créditos entram quando o pagamento cair." : "Pedido criado. A equipe envia o link de pagamento.");
       api<any>("/office/uso").then(setU).catch(() => {});
     } catch { setMsg("Não foi possível criar o pedido agora."); } finally { setBusy(false); }
   };
   const fim = u.usados >= u.limite && !u.extras;
   return (
     <View style={[s.card, fim && { borderColor: colors.error }]} testID="painel-uso-ia">
-      <Text style={s.h}>Uso com IA neste mês</Text>
+      <Text style={s.h}>Créditos de IA neste mês</Text>
       <Text style={s.big} testID="painel-uso-n">{Math.min(u.usados, u.limite)} de {u.limite}{u.extras ? ` · ${u.extras} adicionais` : ""}</Text>
-      <Text style={s.small}>A assinatura libera qualquer serviço do seu perfil, sem cobrar por serviço. O processamento com IA tem limite de {u.limite} usos por mês por causa do uso de dados; o limite zera todo mês.</Text>
-      {!fim && u.limite && u.usados >= Math.ceil(u.limite * 0.8) ? <Text style={[s.small, { color: colors.warning, fontWeight: "700" }]} testID="painel-uso-80">Você já passou de 80% dos usos do mês. Compre um pacote para não parar antes do próximo mês.</Text> : null}
+      <Text style={s.small}>A assinatura libera qualquer serviço do seu perfil, sem cobrar por serviço. Cada serviço usa os créditos dele; são {u.limite} créditos por mês, renovados todo mês.</Text>
+      {!fim && u.limite && u.usados >= Math.ceil(u.limite * 0.8) ? <Text style={[s.small, { color: colors.warning, fontWeight: "700" }]} testID="painel-uso-80">Você já usou mais de 80% dos créditos do mês. Compre um pacote para não parar antes do próximo mês.</Text> : null}
       {fim ? <Text style={[s.small, { color: colors.error, fontWeight: "700" }]} testID="painel-uso-fim">Limite do mês atingido. Compre um pacote para continuar agora.</Text> : null}
-      <Text style={s.lbl}>Pacote de usos adicionais ({brl(u.preco_uso)} por uso)</Text>
+      <Text style={s.lbl}>Pacote de créditos adicionais</Text>
       <View style={s.row}>
         {u.pacotes.map((p: any) => (
           <Pressable key={p.usos} testID={`painel-pacote-${p.usos}`} disabled={busy} onPress={() => comprar(p.usos)} accessibilityRole="button" style={({ pressed }) => [s.pk, pressed && { opacity: 0.8 }]}>

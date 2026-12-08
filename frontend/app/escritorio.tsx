@@ -17,6 +17,7 @@ import { EspacoSeletor } from "@/src/components/office/EspacoSeletor";
 import { PainelEspaco } from "@/src/components/office/PainelEspaco";
 import { msgErro } from "@/src/utils/erro";
 import { QuizPerfil } from "@/src/components/home/QuizPerfil";
+import { ClientesServicos } from "@/src/components/office/ClientesServicos";
 
 const ROLES = ["advogado", "apoio", "compliance", "contabil"] as const;
 const ERR: Record<string, string> = {
@@ -24,7 +25,8 @@ const ERR: Record<string, string> = {
   ja_convidado: "Esse e-mail já foi convidado.", convite_invalido: "Código inválido, vencido ou de outro e-mail.", membro_nao_encontrado: "Usuário não encontrado.",
   sem_permissao: "Seu papel não permite esta ação.", acesso_recusado: "Seu papel não permite esta ação.",
 };
-const TABS = ["Carteira", "Casos", "Serviços", "Equipe", "Conta"] as const;
+const TABS = ["Carteira", "Clientes", "Casos", "Serviços", "Equipe", "Conta"] as const;
+const TAB_ICON: Record<string, string> = { Carteira: "view-dashboard-outline", Clientes: "account-group-outline", Casos: "folder-account-outline", "Serviços": "toolbox-outline", Equipe: "account-tie-outline", Conta: "cog-outline" };
 const ROLE_LABEL: Record<string, string> = { proprietario: "Proprietário", advogado: "Advogado", apoio: "Apoio", compliance: "Compliance", contabil: "Contábil" };
 
 /** Etapa 1: escritório (ou contábil/empresa), equipe com papéis fechados e clientes isolados por escritório. */
@@ -103,12 +105,12 @@ export default function Escritorio() {
             {(() => {
               const abas = TABS.map((t) => (
                 <Pressable key={t} testID={`office-tab-${t}`} onPress={() => setTab(t)} accessibilityRole="tab" accessibilityState={{ selected: tab === t }} style={[styles.tab, tab === t && styles.tabOn]}>
+                  <MaterialCommunityIcons name={TAB_ICON[t] as any} size={18} color={tab === t ? colors.onBrandPrimary : colors.muted} />
                   <Text style={[styles.tabT, tab === t && styles.tabTOn]}>{t}</Text>
                 </Pressable>
               ));
-              // tela estreita: as abas quebram em linhas (todas visíveis, sem rolagem escondida)
-              return wide ? <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={styles.tabs}>{abas}</ScrollView>
-                : <View style={[styles.tabs, { flexWrap: "wrap" }]}>{abas}</View>;
+              // abas em uma linha só, deslizando para o lado (pílulas com ícone)
+              return <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={styles.tabs}>{abas}</ScrollView>;
             })()}
           </View>
         </View>
@@ -228,6 +230,7 @@ export default function Escritorio() {
             <PrimaryButton testID="office-client-add" title="Adicionar cliente" variant="outline" loading={busy} disabled={cli.name.trim().length < 2}
               onPress={() => run(() => api("/office/clients", { method: "POST", body: JSON.stringify(cli), ...oh(cur) }), "Cliente adicionado.", () => setCli({ name: "", contact: "" }))} />
           </View> : null}
+          {tab === "Clientes" ? <ClientesServicos clients={clients} onCadastrar={() => setTab("Carteira")} /> : null}
           {tab === "Casos" ? <View style={styles.card} testID="office-cases">
             <Text style={styles.h}>Casos (acervo com versões)</Text>
             <Text style={styles.small}>Cada análise vira uma versão nova, que não pode ser editada, com código de integridade e histórico.</Text>
@@ -266,11 +269,11 @@ const styles = StyleSheet.create({
   barIn: { width: "100%", maxWidth: 1200, alignSelf: "center", paddingHorizontal: spacing.md, paddingTop: spacing.sm, gap: spacing.sm },
   search: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 48, paddingHorizontal: spacing.sm, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceTertiary },
   searchIn: { flex: 1, minHeight: 44, fontSize: fontSize.sm, color: colors.onSurface },
-  tabs: { flexDirection: "row", gap: spacing.xs },
-  tab: { minHeight: 52, paddingHorizontal: spacing.md, justifyContent: "center", borderBottomWidth: 3, borderBottomColor: "transparent" },
-  tabOn: { borderBottomColor: colors.brandPrimary },
-  tabT: { fontSize: fontSize.sm, fontWeight: "600", color: colors.muted },
-  tabTOn: { color: colors.onSurface, fontWeight: "800" },
+  tabs: { flexDirection: "row", gap: spacing.xs, paddingBottom: spacing.sm },
+  tab: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: spacing.md, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  tabOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
+  tabT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.muted },
+  tabTOn: { color: colors.onBrandPrimary, fontWeight: "800" },
   trow: { flexDirection: "row", alignItems: "center", minHeight: 52, borderBottomWidth: 1, borderBottomColor: colors.divider, gap: spacing.sm },
   thead: { minHeight: 40 },
   th: { fontSize: 13, fontWeight: "700", letterSpacing: 1, color: colors.muted },

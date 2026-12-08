@@ -25,7 +25,7 @@ const CFILTERS = [
   { k: "em_preparacao", l: "Preparando" }, { k: "protocolado", l: "Protocolado" }, { k: "em_analise", l: "Em análise" }, { k: "exigencia", l: "Exigência" }, { k: "pericia_agendada", l: "Perícia" }, { k: "avaliacao_social_agendada", l: "Avaliação social" },
   { k: "deferido", l: "Aprovado" }, { k: "indeferido", l: "Negado" }, { k: "recurso", l: "Recurso" }, { k: "judicial", l: "Na Justiça" }, { k: "rescindido", l: "Rescindido" },
 ];
-type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "ppp" | "assinaturas" | "depoimentos" | "financeiro" | "cupons" | "duvidas" | "juridico" | "creditos" | "estudio" | "advogados" | "medicos" | "ajustes";
+type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "ppp" | "assinaturas" | "depoimentos" | "financeiro" | "cupons" | "duvidas" | "juridico" | "creditos" | "estudio" | "ajustes";
 const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: "tarefas", label: "Tarefas pendentes", icon: "clipboard-check-multiple" },
   { key: "duvidas", label: "Dúvidas sobre o app", icon: "chat-question" },
@@ -84,7 +84,7 @@ export default function AdminHome() {
     const my = ++reqId.current; // ignora respostas atrasadas de uma aba anterior
     setLoading(true); setData([]);
     try {
-      const path = t === "tarefas" ? "/admin/tasks" : t === "pedidos" ? "/admin/requests" : t === "clientes" ? "/admin/clients" : t === "advogados" ? "/admin/lawyers" : t === "cnis" ? "/admin/cnis-support" : t === "ppp" ? "/admin/ppp" : t === "assinaturas" ? "/admin/signatures" : t === "depoimentos" ? "/admin/testimonials" : null;
+      const path = t === "tarefas" ? "/admin/tasks" : t === "pedidos" ? "/admin/requests" : t === "clientes" ? "/admin/clients" : t === "cnis" ? "/admin/cnis-support" : t === "ppp" ? "/admin/ppp" : t === "assinaturas" ? "/admin/signatures" : t === "depoimentos" ? "/admin/testimonials" : null;
       const rows = path ? await api<any[]>(path) : [];
       if (my === reqId.current) setData(rows);
       api<any>("/admin/finance").then((f) => setLate(f.delinquent_count || 0)).catch(() => {});
@@ -308,23 +308,25 @@ export default function AdminHome() {
         <PromoCodesPanel bottom={insets.bottom} />
       ) : tab === "estudio" ? (
         <AiStudioPanel bottom={insets.bottom} />
-      ) : tab === "medicos" ? (
-        <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xl }} testID="admin-medicos">
-          <Item testID="admin-medicos-list" icon="account-multiple" label="Médicos cadastrados, novos médicos e consultórios, consultas e repasse ao médico" onPress={() => router.push("/admin/doctors")} />
-        </ScrollView>
+
       ) : tab === "ajustes" ? (
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xl }}>
+          <Text style={styles.secao}>Integrações e chaves</Text>
           <IntegrationHealth />
+          <Item testID="admin-open-integrations" icon="key-variant" label="Chaves de integração: Gemini, Asaas e Google Agenda" onPress={() => router.push({ pathname: "/admin/settings", params: { section: "integracoes" } })} />
+          <Text style={styles.secao}>Assinaturas e cobrança</Text>
+          <Item testID="admin-open-custos-ia" icon="chart-line" label="Custo de IA por perfil e margem das assinaturas" onPress={() => router.push("/admin/custos-ia" as any)} />
           <Item testID="admin-open-teste-links" icon="ticket-confirmation-outline" label="Links de teste grátis (24 horas)" onPress={() => router.push("/admin/teste-links" as any)} />
-          <Item testID="admin-open-custos-ia" icon="chart-line" label="Custo de IA por serviço e por cliente" onPress={() => router.push("/admin/custos-ia" as any)} />
-          <Item testID="admin-open-estornos" icon="cash-refund" label="Estornos (estado, prazo e decisão)" onPress={() => router.push("/admin/estornos" as any)} />
+          <Item testID="admin-open-estornos" icon="cash-refund" label="Cancelamentos e estornos (estado, prazo e decisão)" onPress={() => router.push("/admin/estornos" as any)} />
+          <Text style={styles.secao}>Serviços, textos e relatórios</Text>
           <Item testID="admin-open-textos-servicos" icon="text-box-edit-outline" label="Textos dos serviços (editar e aprovar)" onPress={() => router.push("/admin/textos-servicos" as any)} />
-          <Item testID="admin-open-qualidade-ia" icon="robot-outline" label="Qualidade da IA (quem escreveu cada peça)" onPress={() => router.push("/admin/qualidade-ia" as any)} />
-          <Item testID="admin-open-saude-base" icon="heart-pulse" label="Saúde da base (o que falta e divergências)" onPress={() => router.push("/admin/base-curada" as any)} />
+          <Item testID="admin-open-qualidade-ia" icon="robot-outline" label="Qualidade da IA (quem escreveu cada relatório e peça)" onPress={() => router.push("/admin/qualidade-ia" as any)} />
+          <Item testID="admin-open-settings" icon="tune" label="Valores, textos, imagens do site e tutorial" onPress={() => router.push("/admin/settings")} />
+          <Text style={styles.secao}>Base normativa e acervo</Text>
           <Item testID="admin-open-normas" icon="scale-balance" label="Base normativa (carga oficial)" onPress={() => router.push("/admin/normas" as any)} />
+          <Item testID="admin-open-saude-base" icon="heart-pulse" label="Saúde da base (o que falta e divergências)" onPress={() => router.push("/admin/base-curada" as any)} />
           <Item testID="admin-open-integrity" icon="shield-alert" label="Avisos de integridade do acervo" onPress={() => router.push("/admin/integrity" as any)} />
-          <Item testID="admin-open-settings" icon="tune" label="Valores, textos e tutorial" onPress={() => router.push("/admin/settings")} />
-          <Item testID="admin-open-integrations" icon="google" label="Google Agenda e Asaas" onPress={() => router.push({ pathname: "/admin/settings", params: { section: "integracoes" } })} />
+          <Text style={styles.secao}>Ver como cliente</Text>
           <Item testID="admin-open-client-app" icon="cellphone" label="Ver o app como cliente" onPress={() => router.push("/(tabs)")} />
         </ScrollView>
       ) : loading ? (
@@ -354,15 +356,7 @@ export default function AdminHome() {
                 ))}
               </ScrollView>
             </View>
-          ) : tab === "advogados" ? (
-            <View style={{ gap: spacing.sm }}>
-              <Pressable testID="admin-add-lawyer" style={styles.addBtn} onPress={() => router.push("/admin/lawyer")}>
-                <MaterialCommunityIcons name="plus-circle" size={26} color={colors.onBrandSecondary} /><Text style={styles.addText}>Cadastrar advogado</Text>
-              </Pressable>
-              <Pressable testID="admin-lawyer-payouts" style={styles.addBtn} onPress={() => router.push("/admin/lawyer-payouts")}>
-                <MaterialCommunityIcons name="cash-fast" size={26} color={colors.onBrandSecondary} /><Text style={styles.addText}>Repasses aos advogados (PIX)</Text>
-              </Pressable>
-            </View>
+
           ) : tab === "pedidos" ? (
             <View>
               <View style={styles.viewToggle}>
@@ -394,6 +388,7 @@ function Item({ icon, label, onPress, testID }: { icon: any; label: string; onPr
 }
 
 const styles = StyleSheet.create({
+  secao: { fontSize: 13, fontWeight: "800", color: colors.muted, textTransform: "uppercase", marginTop: spacing.md },
   subChip: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: spacing.md, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   subChipOn: { borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
   subChipText: { fontSize: fontSize.sm, fontWeight: "700", color: colors.muted },

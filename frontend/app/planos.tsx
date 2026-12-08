@@ -8,7 +8,7 @@ import { api } from "@/src/utils/api";
 
 const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const IA_PRECO = 129;  // adicional de IA (conversa), mensal
-const CICLOS: [string, string][] = [["mensal", "Mensal"], ["trimestral", "Trimestral"], ["semestral", "Semestral"], ["anual", "Anual"]];
+const CICLOS: [string, string][] = [["mensal", "Mensal"], ["semestral", "Semestral −10%"], ["anual", "Anual −20%"]];
 
 /** Assinaturas do perfil (planilha v9): quatro ciclos com desconto crescente, usuários adicionais e marca própria sempre mensais. */
 export default function Planos() {
@@ -56,7 +56,8 @@ export default function Planos() {
 
   const p = planos?.find((x) => x.plano === sel);
   const c = p?.ciclos.find((x: any) => x.ciclo === ciclo);
-  const adicionais = p ? extras * p.assento_extra + (marca ? marcaPreco : 0) + (ia ? IA_PRECO : 0) + (folha && folhaPreco ? folhaPreco : 0) + (peca && pecaPreco ? pecaPreco : 0) : 0;
+  const proInclui = !!sel?.endsWith("_pro");  // no Pró, marca própria e peças já vêm incluídas
+  const adicionais = p ? extras * p.assento_extra + (marca && !proInclui ? marcaPreco : 0) + (ia ? IA_PRECO : 0) + (folha && folhaPreco ? folhaPreco : 0) + (peca && pecaPreco && !proInclui ? pecaPreco : 0) : 0;
   const [soAdic, setSoAdic] = useState(false);  // assinante: compra só usuários adicionais ou marca própria
   const ativo = !!sub?.ilimitado && sub?.status === "ativa" && planos?.some((x) => x.plano === sub?.plano);
   // troca no meio do ciclo: os dias que sobram do plano atual viram desconto (só para plano maior ou ciclo mais longo)
@@ -108,7 +109,7 @@ export default function Planos() {
         ) : !planos ? (msg ? <Text style={styles.err}>{msg.t}</Text> : <ActivityIndicator color={colors.brandPrimary} style={{ marginTop: spacing.xl }} />) : pagar && p && c ? (
           <View style={{ gap: spacing.md }} testID="plans-pagamento">
             <Text style={styles.nome}>Como você quer pagar o {p.nome}?</Text>
-            <Text style={styles.lead} testID="plans-pagamento-valor">{soAdic ? `Adicionais: ${brl(adicionais)} por mês` : troca?.troca ? `Troca de plano: ${brl(troca.a_pagar)} (já com ${brl(troca.credito)} de desconto)` : `Plano ${CICLOS.find(([k]) => k === ciclo)?.[1].toLowerCase()}: ${brl(c.total)}`}{!soAdic && adicionais ? ` + adicionais ${brl(adicionais)} por mês` : ""}. {soAdic ? "Entram" : "O plano começa"} quando o pagamento for confirmado.</Text>
+            <Text style={styles.lead} testID="plans-pagamento-valor">{soAdic ? `Adicionais: ${brl(adicionais)} por mês` : troca?.troca ? `Troca de plano: ${brl(troca.a_pagar)} (já com ${brl(troca.credito)} de desconto)` : `Plano ${CICLOS.find(([k]) => k === ciclo)?.[1].split(" ")[0].toLowerCase()}: ${brl(c.total)}`}{!soAdic && adicionais ? ` + adicionais ${brl(adicionais)} por mês` : ""}. {soAdic ? "Entram" : "O plano começa"} quando o pagamento for confirmado.</Text>
             {[["PIX", "Pix", "Confirmação em minutos"], ["BOLETO", "Boleto", "Compensa em até 3 dias úteis"], ["CREDIT_CARD", "Cartão de crédito", "Confirmação imediata"]].map(([f, t, d]) => (
               <Pressable key={f} testID={`plans-forma-${f}`} disabled={busy} onPress={() => pedir(f)} accessibilityRole="button" style={({ pressed }) => [styles.card, { flexDirection: "row", alignItems: "center", minHeight: 72 }, pressed && styles.cardOn]}>
                 <View style={{ flex: 1 }}><Text style={styles.nome}>{t}</Text><Text style={styles.muted}>{d}</Text></View>
@@ -134,10 +135,11 @@ export default function Planos() {
                 <Pressable key={x.plano} testID={`plan-${x.plano}`} accessibilityRole="radio" accessibilityState={{ checked: on }} onPress={() => setSel(x.plano)} style={[styles.card, wide && { flex: 1 }, on && styles.cardOn]}>
                   <View style={[styles.radio, on && styles.radioOn]} />
                   <Text style={styles.nome}>{x.nome}{sub?.plano === x.plano ? " · atual" : ""}</Text>
-                  <Text style={styles.muted}>Acesso a qualquer serviço · {x.assentos} usuário{x.assentos > 1 ? "s" : ""} ao mesmo tempo</Text>
+                  <Text style={styles.muted}>Todos os serviços do perfil · {x.assentos} usuário{x.assentos > 1 ? "s" : ""} ao mesmo tempo</Text>
                   <View style={styles.priceRow}><Text style={styles.price} testID={`plan-preco-${x.plano}`}>{brl(cc.por_mes)}</Text><Text style={styles.muted}>/mês</Text></View>
                   {cc.meses > 1 ? <Text style={styles.muted}>{brl(cc.total)} no ciclo de {cc.meses} meses · {cc.desconto}% de desconto</Text> : <Text style={styles.muted}>Preço de tabela, sem compromisso</Text>}
-                  <Text style={styles.muted} testID={`plan-limite-${x.plano}`}>Até {x.limite_mes} usos com IA por mês · adicional {brl(x.preco_uso)} por uso</Text>
+                  <Text style={styles.muted} testID={`plan-limite-${x.plano}`}>{x.limite_mes} créditos de IA por mês, para usar em qualquer serviço · pacote adicional disponível</Text>
+                  {x.plano.endsWith("_pro") ? <Text style={[styles.muted, { color: colors.success, fontWeight: "700" }]} testID={`plan-inclui-${x.plano}`}>Inclui marca própria (seu logo) e peças adicionais</Text> : null}
                   <Text style={styles.muted}>Usuário adicional: {brl(x.assento_extra)} por mês</Text>
                 </Pressable>
               );
@@ -152,15 +154,16 @@ export default function Planos() {
                 <Text style={styles.nome} testID="plans-extra-n">{extras}</Text>
                 <Pressable testID="plans-extra-mais" onPress={() => setExtras(Math.min(50, extras + 1))} style={styles.step} accessibilityRole="button" accessibilityLabel="Mais um usuário"><Text style={styles.stepT}>+</Text></Pressable>
               </View>
-              <Pressable testID="plans-marca" onPress={() => setMarca(!marca)} style={styles.row} accessibilityRole="checkbox" accessibilityState={{ checked: marca }}>
+              {proInclui ? <Text style={[styles.muted, { color: colors.success, fontWeight: "700" }]} testID="plans-pro-inclui">Marca própria e peças adicionais já incluídas no Pró.</Text> : null}
+              {proInclui ? null : <Pressable testID="plans-marca" onPress={() => setMarca(!marca)} style={styles.row} accessibilityRole="checkbox" accessibilityState={{ checked: marca }}>
                 <View style={[styles.box, marca && styles.radioOn]}>{marca ? <MaterialCommunityIcons name="check" size={18} color={colors.onBrandPrimary} /> : null}</View>
                 <Text style={[styles.lead, { flex: 1 }]}>Marca própria: seu logo nos documentos e nas telas ({brl(marcaPreco)} por mês)</Text>
-              </Pressable>
+              </Pressable>}
               <Pressable testID="plans-ia" onPress={() => setIa(!ia)} style={styles.row} accessibilityRole="checkbox" accessibilityState={{ checked: ia }}>
                 <View style={[styles.box, ia && styles.radioOn]}>{ia ? <MaterialCommunityIcons name="check" size={18} color={colors.onBrandPrimary} /> : null}</View>
                 <Text style={[styles.lead, { flex: 1 }]}>Adicional de IA: use os serviços conversando com a IA, 150 conversas por mês ({brl(IA_PRECO)} por mês)</Text>
               </Pressable>
-              {pecaPreco ? (sub?.peca?.ativa ? <Text style={styles.muted} testID="plans-peca-ativa">Peças judiciais: adicional ativo.</Text> : (
+              {pecaPreco && !proInclui ? (sub?.peca?.ativa ? <Text style={styles.muted} testID="plans-peca-ativa">Peças judiciais: adicional ativo.</Text> : (
                 <Pressable testID="plans-peca" onPress={() => setPeca(!peca)} style={styles.row} accessibilityRole="checkbox" accessibilityState={{ checked: peca }}>
                   <View style={[styles.box, peca && styles.radioOn]}>{peca ? <MaterialCommunityIcons name="check" size={18} color={colors.onBrandPrimary} /> : null}</View>
                   <Text style={[styles.lead, { flex: 1 }]}>Peças judiciais: crie as minutas das peças a partir dos fatos de cada caso ({brl(pecaPreco)} por mês)</Text>

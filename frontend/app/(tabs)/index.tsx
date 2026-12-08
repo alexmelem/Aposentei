@@ -87,7 +87,6 @@ export default function Home() {
           {!user ? <Text testID="home-entrar" onPress={() => router.push("/(auth)/pin" as any)} style={[styles.lead, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline", minHeight: 44 }]} accessibilityRole="link">Já tem conta? Entrar</Text> : null}
         </View>
 
-        <Vantagens perfil={String(prof || pv || "consumidor")} />
         {prof ? <PainelPerfil kind={prof} rk={rk} /> : null}
         {prof ? <View testID="home-bloco-pf"><Text style={styles.h2}>Serviços para pessoa física</Text><Text style={styles.lead}>Para você ou sua família, com preço de consumidor.</Text></View> : null}
 
@@ -109,6 +108,7 @@ export default function Home() {
         </Pressable>
         <QuizPerfil perfil={String(prof || (user as any)?.perfil_inicial || pv || "consumidor")} testID="home-quiz" />
         <Vitrine />
+        <Vantagens perfil={String(prof || pv || "consumidor")} />
 
         <View testID="home-shortcuts">
           <Text style={styles.h2}>Atalhos</Text>

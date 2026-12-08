@@ -43,23 +43,21 @@ def espacos():
 
 # ---------------- cobranca.py: preços v9
 def test_precos_ilimitados():
+    """v3 (dez/2026): todos os perfis com Básico 49,90, Intermediário 149,90 e Pró 229,90; Pró inclui marca própria e peças."""
     import cobranca as c
-    assert c.tabela_mensal("ilim_advogado") == 280.21
-    tri, sem, an = (c.preco_ciclo("ilim_advogado", k) for k in ("trimestral", "semestral", "anual"))
-    assert (tri["por_mes"], tri["total"]) == (252.19, 756.57)
-    assert (sem["por_mes"], sem["total"]) == (238.18, 1429.08)
-    assert (an["por_mes"], an["total"]) == (224.17, 2690.0)
-    assert [c.tabela_mensal(k) for k in ("ilim_escritorio", "ilim_contador", "ilim_empresa")] == [519.79, 342.71, 446.88]
-    assert [c.preco_ciclo(k, "anual")["total"] for k in ("ilim_escritorio", "ilim_contador", "ilim_empresa")] == [4990.0, 3290.0, 4290.0]
-    assert [c.ILIMITADOS[k]["assentos"] for k in ("ilim_advogado", "ilim_escritorio", "ilim_contador", "ilim_empresa")] == [1, 2, 1, 1]
-    assert [c.ILIMITADOS[k]["assento_extra"] for k in ("ilim_advogado", "ilim_escritorio", "ilim_contador", "ilim_empresa")] == [199, 199, 239, 299]
+    for b in ("ilim_escritorio", "ilim_contador", "ilim_empresa", "ilim_consumidor"):
+        assert [c.tabela_mensal(b + s) for s in ("", "_inter", "_pro")] == [49.9, 149.9, 229.9]
+        assert [c.preco_ciclo(b + s, "anual")["total"] for s in ("", "_inter", "_pro")] == [479.04, 1439.04, 2207.04]
+        assert c.LIMITE_MES[b + "_inter"] == 3 * c.LIMITE_MES[b] and c.LIMITE_MES[b + "_pro"] == 5 * c.LIMITE_MES[b]
+    assert c.ILIMITADOS["ilim_advogado"]["legado"] and c.plano_renovacao("ilim_advogado") == "ilim_escritorio"
+    assert {i["codigo"] for i in c.montar_itens("ilim_escritorio_pro", "mensal", True, False, 0, 0, False, True)} == {"ilim_escritorio_pro"}
     assert c.TAXAS["marca_propria"][1] == 149.0 and c.TOLERANCIA_DIAS_UTEIS == 5
 
 
 # ---------------- GET /api/catalogo por perfil
-@pytest.mark.parametrize("perfil,teste,planos", [("escritorio", "leitura-cnis", {"ilim_advogado", "ilim_escritorio"}),
-                                                  ("contabil", "conferencia-evento-folha", {"ilim_contador"}),
-                                                  ("empresa", "auditoria-exposicao", {"ilim_empresa"})])
+@pytest.mark.parametrize("perfil,teste,planos", [("escritorio", "leitura-cnis", {"ilim_escritorio", "ilim_escritorio_inter", "ilim_escritorio_pro"}),
+                                                  ("contabil", "conferencia-evento-folha", {"ilim_contador", "ilim_contador_inter", "ilim_contador_pro"}),
+                                                  ("empresa", "auditoria-exposicao", {"ilim_empresa", "ilim_empresa_inter", "ilim_empresa_pro"})])
 def test_catalogo_planos_teste(perfil, teste, planos):
     r = requests.get(f"{API}/catalogo", params={"perfil": perfil}, timeout=T)
     assert r.status_code == 200
@@ -73,7 +71,7 @@ def test_catalogo_planos_teste(perfil, teste, planos):
 
 # ---------------- GET /api/office/billing
 def test_billing_catalogo_filtrado(espacos):
-    for kind, esperados in (("escritorio", {"ilim_advogado", "ilim_escritorio"}), ("contabil", {"ilim_contador"}), ("empresa", {"ilim_empresa"})):
+    for kind, esperados in (("escritorio", {"ilim_escritorio", "ilim_escritorio_inter", "ilim_escritorio_pro"}), ("contabil", {"ilim_contador", "ilim_contador_inter", "ilim_contador_pro"}), ("empresa", {"ilim_empresa", "ilim_empresa_inter", "ilim_empresa_pro"})):
         r = requests.get(f"{API}/office/billing", headers=H(espacos[kind]["tok"]), timeout=T)
         assert r.status_code == 200, r.text
         cat = r.json()["catalogo"]
@@ -97,7 +95,7 @@ def test_pedido_recusas(espacos, body, detail):
 
 
 def test_pedido_periodicidade_invalida(espacos):
-    r = requests.post(f"{API}/office/billing/orders", json={"plano": "ilim_advogado", "periodicidade": "bienal"}, headers=H(espacos["escritorio"]["tok"]), timeout=T)
+    r = requests.post(f"{API}/office/billing/orders", json={"plano": "ilim_escritorio", "periodicidade": "bienal"}, headers=H(espacos["escritorio"]["tok"]), timeout=T)
     assert r.status_code == 400, f"{r.status_code} {r.text}"
 
 
@@ -109,8 +107,8 @@ def test_pedido_ilimitado_trimestral(espacos):
     assert r.status_code == 200, f"{r.status_code} {r.text}"
     o = r.json()
     vals = {i["codigo"]: i["valor"] for i in o["itens"]}
-    assert vals == {"ilim_escritorio": round(467.81 * 3, 2), "marca_propria": 149.0, "assento": 199.0}, o["itens"]
-    assert o["total"] == round(467.81 * 3 + 149 + 199, 2)
+    assert vals == {"ilim_escritorio": round(44.91 * 3, 2), "marca_propria": 149.0, "assento": 49.9}, o["itens"]
+    assert o["total"] == round(44.91 * 3 + 149 + 49.9, 2)
     espacos["escritorio"]["order"] = o["order_id"]
 
 
@@ -152,7 +150,7 @@ def test_ilimitado_ativo(espacos, admin_tok):
     p = requests.get(f"{API}/office/processos", headers=H(e["tok"]), timeout=T).json()
     assert p["ilimitado"] is True
     s = requests.get(f"{API}/office/seats", headers=H(e["tok"]), timeout=T).json()
-    assert s["limite"] == 3 and s["preco_assento_extra"] == 199.0, s
+    assert s["limite"] == 2 and s["preco_assento_extra"] == 49.9, s
     pg = requests.get(f"{API}/espaco/servico/leitura-cnis/pagina", headers=H(e["tok"]), timeout=T).json()
     assert pg["ilimitado"] is True
 
@@ -184,10 +182,10 @@ def test_conheca():
     assert "{{" not in h
     assert 'href="#servicos"' in h or "href='#servicos'" in h
     assert 'href="#planos"' in h or "href='#planos'" in h
-    for n in ("Recorrente Advogado", "Recorrente Escritório", "Recorrente Contador", "Recorrente Empresa", "Trimestral", "Semestral", "Anual"):
+    for n in ("Assinatura Básico", "Assinatura Intermediário", "Assinatura Pró", "Trimestral", "Semestral", "Anual"):
         assert n in h, n
-    assert "Incluído nos planos Recorrentes" in h and "Teste grátis no primeiro uso" in h
-    assert "R$ 280,21" in h and "R$ 519,79" in h
+    assert "R$ 49,90" in h and "R$ 149,90" in h and "R$ 229,90" in h
+    assert "R$ 280,21" not in h and "R$ 519,79" not in h and "Recorrente" not in h
 
 
 # ---------------- Usuário adicional comprado depois (sem plano no pedido) deve aumentar o limite de assentos
@@ -197,7 +195,7 @@ def test_assento_avulso_depois(espacos, admin_tok):
         pytest.skip("sem ilimitado ativo")
     r = requests.post(f"{API}/office/billing/orders", json={"assentos_extra": 1}, headers=H(e["tok"]), timeout=T)
     assert r.status_code == 200, r.text
-    assert [i["valor"] for i in r.json()["itens"]] == [199.0]
+    assert [i["valor"] for i in r.json()["itens"]] == [49.9]
     assert requests.post(f"{API}/admin/billing/orders/{r.json()['order_id']}/paid", headers=H(admin_tok), timeout=T).status_code == 200
     s = requests.get(f"{API}/office/seats", headers=H(e["tok"]), timeout=T).json()
-    assert s["limite"] == 4, f"limite continua {s['limite']} após comprar +1 usuário"
+    assert s["limite"] == 3, f"limite continua {s['limite']} após comprar +1 usuário"

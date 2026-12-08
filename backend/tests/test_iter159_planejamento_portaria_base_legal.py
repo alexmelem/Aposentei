@@ -156,7 +156,7 @@ def test_planejamento_custa_2_creditos():
 
 def test_catalogo_planejamento():
     it = {i["slug"]: i for i in requests.get(f"{BASE}/catalogo", params={"perfil": "consumidor"}, timeout=30).json()["itens"]}
-    assert it["planejamento-empresario"]["preco_centavos"] == 109200  # v12
+    assert it["planejamento-empresario"]["preco_centavos"] == 14700  # dez/2026
     for p in ("contabil", "escritorio", "empresa"):
         sl = {i["slug"] for i in requests.get(f"{BASE}/catalogo", params={"perfil": p}, timeout=30).json()["itens"]}
         assert "planejamento-empresario" in sl, p

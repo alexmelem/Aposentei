@@ -7,6 +7,7 @@ import { FuncaoCard, Sugestoes } from "@/src/components/funcoes/FuncaoCard";
 import { PagarJuntos } from "@/src/components/funcoes/PagarJuntos";
 import { CreditosAviso } from "@/src/components/funcoes/CreditosAviso";
 import { CancelarAssinatura } from "@/src/components/funcoes/CancelarAssinatura";
+import { ProximoPasso } from "@/src/components/funcoes/ProximoPasso";
 
 /** Minhas funções: tudo o que foi contratado, o andamento e o próximo passo; no profissional, organizado por cliente ou caso. */
 export default function MinhasFuncoes() {
@@ -41,9 +42,9 @@ export default function MinhasFuncoes() {
         <View style={s.card} testID="funcoes-plano">
           <Text style={s.t}>Seu plano</Text>
           <Text style={s.p}>{pl?.nome ? `${pl.nome}${pl.teste_24h ? " (teste de 24 horas)" : ""}${pl.renova ? ` · renova em ${new Date(pl.renova).toLocaleDateString("pt-BR")}` : ""}` : "Sem assinatura: você paga só o serviço que usar."}</Text>
-          {pl?.adicionais?.length ? pl.adicionais.map((a: any) => (
-            <Text key={a.chave} style={s.p} testID={`funcoes-adicional-${a.chave}`}>{a.ativo ? "✓" : "○"} {a.nome} · {a.preco_combo ? `R$ ${a.preco_combo.toFixed(2).replace(".", ",")}/mês (10% de desconto por usar ${a.combo_de})` : `R$ ${a.preco.toFixed(2).replace(".", ",")}/mês`}{a.ativo ? " (ativo)" : ""}</Text>
-          )) : null}
+          {pl?.adicionais?.filter((a: any) => a.ativo).map((a: any) => (
+            <Text key={a.chave} style={s.p} testID={`funcoes-adicional-${a.chave}`}>✓ {a.nome} (ativo)</Text>
+          ))}
           {pl?.uso ? <Text style={s.p} testID="funcoes-creditos">Créditos do mês: {pl.uso.usados} usados de {pl.uso.limite} · restam {pl.uso.restante}</Text> : null}
           {pl?.cancelada ? <Text style={[s.p, { color: colors.warning, fontWeight: "700" }]} testID="funcoes-plano-cancelada">Assinatura cancelada{pl.renova ? `: acesso até ${new Date(pl.renova).toLocaleDateString("pt-BR")}` : ""}. Nada mais será cobrado.</Text> : null}
           <Pressable testID="funcoes-gerenciar-plano" onPress={() => router.push((pl?.gerenciar || "/planos") as any)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>{pl?.nome ? "Gerenciar plano e adicionais" : "Ver planos"}</Text></Pressable>
@@ -54,12 +55,12 @@ export default function MinhasFuncoes() {
         </View>
         {!pro && pl?.creditos_baixos && pl?.pacotes?.length ? <CreditosAviso uso={pl.uso} pacotes={pl.pacotes} onDone={load} /> : null}
         {!pro ? (<>
+          <ProximoPasso itens={d.itens} />
           <PagarJuntos itens={d.itens} onDone={load} />
-          {d.itens.length ? d.itens.map((f: any) => <FuncaoCard key={f.slug} f={f} pro={false} tok={tok} />) : (
+          {d.itens.length ? d.itens.map((f: any) => <FuncaoCard key={f.slug} f={f} pro={false} tok={tok} sugestoes={f.resultados?.length ? d.sugestoes.filter((x: any) => x.por_causa_de === f.nome) : []} plano={!!pl?.ativo} onDone={load} />) : (
             <View style={s.card}><Text style={s.p}>Você ainda não contratou nenhum serviço. Comece pelo diagnóstico grátis.</Text>
               <Pressable testID="funcoes-comecar" onPress={() => router.push("/servico/diagnostico-caso" as any)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Fazer o diagnóstico grátis</Text></Pressable></View>
           )}
-          <Sugestoes lista={d.sugestoes} pro={false} plano={!!pl?.ativo} onDone={load} />
         </>) : (<>
           <Text style={s.lbl}>Por cliente ou caso</Text>
           {d.casos.length ? d.casos.map((c: any) => (
@@ -69,8 +70,8 @@ export default function MinhasFuncoes() {
                 <Text style={s.p}>{c.funcoes.length ? `${c.funcoes.length} serviço(s) usado(s)` : "Nenhum serviço usado ainda"}</Text>
               </Pressable>
               {aberto === c.case_id ? (<>
-                {c.funcoes.map((f: any) => <FuncaoCard key={f.slug} f={f} pro tok={tok} />)}
-                <Sugestoes lista={c.sugestoes} pro titulo={c.funcoes.length ? undefined : "Para começar este caso"} />
+                {c.funcoes.map((f: any) => <FuncaoCard key={f.slug} f={f} pro tok={tok} sugestoes={c.sugestoes.filter((x: any) => x.por_causa_de === f.nome)} />)}
+                {c.funcoes.length ? null : <Sugestoes lista={c.sugestoes} pro titulo="Para começar este caso" />}
               </>) : null}
             </View>
           )) : <View style={s.card}><Text style={s.p}>Nenhum caso ainda. Crie um caso no escritório para organizar os serviços por cliente.</Text></View>}

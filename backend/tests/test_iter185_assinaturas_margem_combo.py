@@ -104,8 +104,7 @@ def test_nomes_planos():
     sys.path.insert(0, "/app/backend")
     import cobranca
     todos = {v["nome"] for v in cobranca.ILIMITADOS.values()}
-    for n in ("Assinatura Advogado", "Assinatura Escritório", "Assinatura Contador", "Assinatura Empresa"):
-        assert n in todos, (n, todos)
+    assert {"Assinatura Básico", "Assinatura Intermediário", "Assinatura Pró"} <= todos, todos
 
 
 # --- Planos do consumidor

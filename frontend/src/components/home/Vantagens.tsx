@@ -3,23 +3,23 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 
 // Chamadas comerciais por perfil: a vantagem do Aposentei! e o ganho de tempo e de tranquilidade para quem usa
-export const VANTAGENS: Record<string, { titulo: string; itens: [string, string, string][] }> = {
-  consumidor: { titulo: "Por que resolver com o Aposentei!", itens: [
-    ["file-search-outline", "Seu caso lido de verdade", "Lemos o seu CNIS e os documentos e mostramos o que falta, antes de você pedir o benefício."],
-    ["cash-check", "Sem pagar por consulta", "Na Assinatura você usa todos os serviços pagos por um valor fixo no mês."],
-    ["account-heart-outline", "Menos fila, menos idas ao INSS", "Roteiro passo a passo para cada pedido, na linguagem de quem não é especialista."]] },
-  escritorio: { titulo: "Mais casos, menos horas de conferência", itens: [
-    ["timer-sand", "Horas de conferência viram minutos", "CNIS, CTPS e PPP lidos e cruzados em um só lugar, com o tempo e as pendências de cada cliente."],
-    ["gavel", "Peças a partir dos fatos do caso", "Minutas montadas com os dados conferidos; você revisa e assina."],
-    ["calendar-check", "Prazos e clientes sob controle", "Painel de prazos, triagem na linguagem do advogado e serviços na assinatura sem cobrança por serviço (peças judiciais como adicional)."]] },
-  contabil: { titulo: "A folha e o previdenciário dos clientes em um só lugar", itens: [
-    ["file-table-outline", "Folha completa, do lançamento ao contábil", "Holerites, guias, Receita (DCTFWeb e DARF), lançamentos do Diário e informe de rendimentos."],
-    ["email-fast-outline", "Cliente atendido sem retrabalho", "Envio por e-mail para a empresa e para cada funcionário, com recibo de quem abriu."],
-    ["shield-check-outline", "Menos risco de erro", "Conferência do INSS com o eSocial, alerta de férias vencendo e controle de afastados."]] },
-  empresa: { titulo: "Menos passivo trabalhista e previdenciário", itens: [
-    ["clipboard-check-outline", "PPP, laudos e exposição em ordem", "Documentos conferidos antes de virarem autuação ou processo."],
-    ["file-table-outline", "Folha sem planilhas soltas", "Cálculo, documentos e guias do mês com acompanhamento mês a mês."],
-    ["account-group-outline", "Equipe com mais tranquilidade", "Funcionários atendidos com informação clara sobre afastamentos, férias e aposentadoria."]] },
+export const VANTAGENS: Record<string, { titulo: string; itens: [string, string, string][]; nao: string }> = {
+  consumidor: { titulo: "O seu tempo de contribuição pode valer mais", nao: "O app não faz o pedido por você no INSS nem substitui o advogado: você decide e protocola com o material pronto.", itens: [
+    ["calendar-arrow-left", "Aposentar antes e receber mais", "Corrigir o cadastro antecipa a aposentadoria e aumenta o valor do benefício."],
+    ["file-search-outline", "Confere o documento, não só o número", "Diferente da calculadora do Meu INSS: mostra o que falta comprovar, com a página e o trecho de origem."],
+    ["file-document-edit-outline", "Pedido e recurso prontos", "Avulso, a partir de R$ 21, ou na assinatura com todos os serviços."]] },
+  escritorio: { titulo: "O caso se decide no documento, não no cálculo", nao: "Não protocola no INSS nem na Justiça e não substitui a sua análise jurídica.", itens: [
+    ["file-find-outline", "CNIS e PPP lidos linha por linha", "48 pontos no CNIS, 58 no PPP e 32 regras de conferência."],
+    ["format-quote-close", "Cada ponto com página e trecho", "Onde está o que sustenta ou derruba cada período, pronto para a peça."],
+    ["gavel", "Da conferência à minuta", "Você revisa e assina; todos os serviços na assinatura, limitados pelos créditos."]] },
+  contabil: { titulo: "A sua folha já tem a prova. Falta transformar em documento", nao: "Não transmite ao eSocial nem substitui o seu sistema de folha.", itens: [
+    ["database-check-outline", "Você já tem os dados", "Folha, eSocial, GFIP e o que alimenta o PPP estão com você."],
+    ["clipboard-search-outline", "Empresa de conferência", "Não é outro sistema de folha: é auditoria, com preço por auditoria."],
+    ["chart-timeline-variant", "Duas frentes", "Passivo por competência e tempo especial por função."]] },
+  empresa: { titulo: "O passivo previdenciário não aparece no balanço", nao: "Não transmite ao eSocial e não substitui o LTCAT nem a defesa feita por advogado.", itens: [
+    ["history", "Onde ele nasce", "Competências antigas, PPP assinado sem conferência e exposição não declarada."],
+    ["radar", "Veja antes da fiscalização", "Auditoria de exposição e de passivo, com o risco em valores."],
+    ["shield-check-outline", "Defesa do auto de infração", "Mapa do auto, tese e orientação da defesa a partir dos documentos."]] },
 };
 
 export function Vantagens({ perfil }: { perfil: string }) {
@@ -35,11 +35,13 @@ export function Vantagens({ perfil }: { perfil: string }) {
           </View>
         ))}
       </View>
+      <Text style={st.nao} testID="home-vantagens-nao">Tudo parte do documento e cita a página e o trecho de origem. {v.nao}</Text>
     </View>
   );
 }
 
 const st = StyleSheet.create({
+  nao: { fontSize: 13, color: colors.muted, lineHeight: 18 },
   box: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },

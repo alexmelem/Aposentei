@@ -9,7 +9,7 @@ import { api } from "@/src/utils/api";
 import { useAuth } from "@/src/utils/auth";
 
 const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const CICLOS: [string, string][] = [["mensal", "Mensal"], ["trimestral", "Trimestral"], ["semestral", "Semestral"], ["anual", "Anual"]];
+const CICLOS: [string, string][] = [["mensal", "Mensal"], ["semestral", "Semestral −10%"], ["anual", "Anual −20%"]];
 const FORMAS: [string, string][] = [["PIX", "Pix"], ["BOLETO", "Boleto"], ["CREDIT_CARD", "Cartão"]];
 
 /** Assinatura do consumidor: todos os serviços pagos do consumidor, com os mesmos descontos por ciclo dos profissionais. */
@@ -110,6 +110,7 @@ export default function IlimitadoConsumidor() {
             {c ? (
               <View style={s.box} testID="ilim-preco">
                 <Text style={s.preco}>{brl(c.por_mes)}<Text style={s.d}> /mês</Text></Text>
+                {ciclo !== "anual" && pSel?.ciclos ? <Text style={[s.d, { color: colors.success, fontWeight: "700" }]} testID="ilim-reforco-anual">No anual, você paga {brl(pSel.ciclos.find((x: any) => x.ciclo === "anual").por_mes)} por mês e economiza {brl((pSel.tabela_mensal - pSel.ciclos.find((x: any) => x.ciclo === "anual").por_mes) * 12)} no ano (20% de desconto).</Text> : null}
                 <Text style={s.d}>{c.meses > 1 ? `${brl(c.total)} a cada ${c.meses} meses · ${c.desconto}% de desconto` : "Preço de tabela, sem compromisso"}</Text>
               </View>
             ) : null}

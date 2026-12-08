@@ -80,11 +80,11 @@ export default function AdminSettings() {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title={section === "integracoes" ? "Integrações" : "Ajustes do app"} />
+      <ScreenHeader title={section === "integracoes" ? "Chaves de integração" : "Ajustes do app"} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl, width: "100%", maxWidth: 1000, alignSelf: "center" }} keyboardShouldPersistTaps="handled">
           {msg ? <Text style={[styles.msg, { color: msg.ok ? colors.success : colors.error }]} testID="admin-settings-msg">{msg.text}</Text> : null}
-          {section === "integracoes" ? integrations : (
+          {section === "integracoes" ? <><Text style={styles.muted}>Chaves de integração: a chave do Gemini fica guardada com segurança e só aparece mascarada; Asaas e Google Agenda logo abaixo.</Text><GeminiKeyCard />{integrations}</> : (
             <>
               <View style={styles.card}>
                 <Text style={styles.h}>Honorários</Text>

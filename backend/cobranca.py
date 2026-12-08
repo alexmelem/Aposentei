@@ -19,7 +19,6 @@ PLANOS = {  # planilha v12 (dez/2026): crédito proporcional ao preço (preço �
     "multi": {"nome": "Plano Multi", "creditos": 1200, "assentos": 12, "casos": 44, "processos_mes": 82, "mensal": 1549.0, "anual": 14870.40},
 }
 ASSENTO_EXTRA = {"escritorio": 89.0, "pro": 69.0, "multi": 59.0}  # por assento, por mês (v12)
-PLANOS_ILIMITADOS = {"advogado": 2690.0, "contador": 3290.0, "empresa": 4290.0, "escritorio": 4990.0}  # só anual (v12) — venda ainda não ligada ao checkout
 TAXAS = {"marca_propria": ("Marca própria", 149.0), "ia": ("Adicional de IA: usar os serviços conversando com a IA (150 conversas por mês)", 129.0),
          "assento": ("Usuário adicional", 89.0),
          "folha": ("Folha de pagamento: adicional da Assinatura (cadastro, cálculo, documentos e envio ao cliente)", 100.0)}
@@ -29,27 +28,33 @@ PECA_KINDS = ("escritorio",)  # adicional de peça judicial: só na assinatura j
 TESTE_PLANO = {"escritorio": "ilim_escritorio", "contabil": "ilim_contador", "empresa": "ilim_empresa"}  # link de teste de 24 h  # adicional da folha: só na assinatura do contador e da empresa
 IA_FRANQUIA = 150
 CREDITO_AVULSO = 7.0
-# planilha de assinaturas v9 (dez/2026): só os 4 Assinaturas à venda (os planos por crédito acima ficam para quem já assinou)
-ILIMITADOS = {
-    "ilim_advogado": {"nome": "Assinatura Advogado", "assentos": 1, "anual": 2690.0, "assento_extra": 199.0, "kind": "escritorio"},
-    "ilim_escritorio": {"nome": "Assinatura Escritório", "assentos": 2, "anual": 4990.0, "assento_extra": 199.0, "kind": "escritorio"},
-    "ilim_contador": {"nome": "Assinatura Contador", "assentos": 1, "anual": 3290.0, "assento_extra": 239.0, "kind": "contabil"},
-    "ilim_empresa": {"nome": "Assinatura Empresa", "assentos": 1, "anual": 4290.0, "assento_extra": 299.0, "kind": "empresa"},
-    # consumidor (dez/2026): tabela R$ 99,90 por mês, todos os serviços pagos do consumidor; mesmos descontos por ciclo
-    # consumidor (dez/2026, v2): três assinaturas por crédito de IA; tabela mensal 49,90 / 149,90 / 229,90 (anual = tabela × 12 × 0,80)
-    "ilim_consumidor": {"nome": "Assinatura Básico", "assentos": 1, "anual": 479.04, "assento_extra": 0.0, "kind": "consumidor"},
-    "ilim_consumidor_inter": {"nome": "Assinatura Intermediário", "assentos": 1, "anual": 1439.04, "assento_extra": 0.0, "kind": "consumidor"},
-    "ilim_consumidor_pro": {"nome": "Assinatura Pró", "assentos": 1, "anual": 2207.04, "assento_extra": 0.0, "kind": "consumidor"},
-}
-CICLOS = {"mensal": (1, 0), "trimestral": (3, 10), "semestral": (6, 15), "anual": (12, 20)}  # meses e desconto (%) sobre o preço de tabela
+# dez/2026 (v3): todos os perfis com as mesmas três assinaturas — Básico R$ 49,90, Intermediário R$ 149,90 e Pró R$ 229,90 por mês
+# (anual = tabela × 12 × 0,80). Uso de IA limitado por créditos, com pacote adicional. No Pró, marca própria e peças adicionais já vêm incluídas.
+NIVEIS = (("", "Básico", 479.04, 1, 1), ("_inter", "Intermediário", 1439.04, 3, 3), ("_pro", "Pró", 2207.04, 5, 5))  # sufixo, nome, anual, x créditos, assentos
+BASE_KIND = {"ilim_consumidor": "consumidor", "ilim_escritorio": "escritorio", "ilim_contador": "contabil", "ilim_empresa": "empresa"}
+ILIMITADOS = {f"{b}{suf}": {"nome": f"Assinatura {nome}", "nivel": nome, "assentos": 1 if k == "consumidor" else ass, "anual": anual,
+                             "assento_extra": 0.0 if k == "consumidor" else 49.90, "kind": k, "multiplo": m}
+              for b, k in BASE_KIND.items() for suf, nome, anual, m, ass in NIVEIS}
+# assinatura antiga: quem já paga segue no valor até o fim do ciclo; na renovação passa para a nova (com aviso)
+ILIMITADOS["ilim_advogado"] = {"nome": "Assinatura Advogado (antiga)", "assentos": 1, "anual": 2690.0, "assento_extra": 199.0, "kind": "escritorio", "legado": True, "multiplo": 1}
+LEGADO_PARA = {"ilim_advogado": "ilim_escritorio", **{k: "ilim_escritorio" for k in ("escritorio", "pro", "multi")}}
+INCLUI_PRO = ("marca_propria", "peca")  # já vêm na assinatura Pró
+
+
+def plano_renovacao(plano: Optional[str]) -> Optional[str]:
+    return LEGADO_PARA.get(plano or "", plano)
+
+
+def eh_pro(plano: Optional[str]) -> bool:
+    return bool(plano) and plano.endswith("_pro") and plano in ILIMITADOS
+CICLOS = {"mensal": (1, 0), "semestral": (6, 10), "anual": (12, 20)}  # dez/2026: semestral −10% e anual −20% como incentivo para ciclos longos
+CICLOS_ANTIGOS = {"trimestral": (3, 10)}  # só para quem já paga trimestral: na renovação passa para o mensal
+_ciclo = lambda c: CICLOS.get(c) or CICLOS_ANTIGOS[c]  # meses e desconto (%) sobre o preço de tabela
 # uso justo (dez/2026): "Assinatura" = acesso a qualquer serviço do perfil sem cobrar por serviço; o processamento com IA tem limite mensal
 # por uso de dados. Passou do limite: pacote de usos adicionais, a preço proporcional ao plano (tabela mensal ÷ limite).
-LIMITE_MES = {"ilim_advogado": 30, "ilim_contador": 40, "ilim_empresa": 50, "ilim_escritorio": 75,
-              # consumidor: créditos por mês (1 crédito = R$ 1 do preço avulso); o maior serviço (R$ 397) cabe 1, 3 ou 5 vezes
-              "ilim_consumidor": 147, "ilim_consumidor_inter": 441, "ilim_consumidor_pro": 735}  # recalculado abaixo pelo catálogo
+LIMITE_MES: dict = {}  # créditos por mês, calculados abaixo pelo catálogo (o maior serviço do consumidor cabe 1, 3 ou 5 vezes)
 PF_PLANOS = ("ilim_consumidor", "ilim_consumidor_inter", "ilim_consumidor_pro")
 PACOTES_PF = (397, 794, 1191)  # créditos adicionais do consumidor, ao preço proporcional do plano
-PACOTES_USO = (10, 25, 50)
 TOLERANCIA_DIAS_UTEIS = 5  # atraso maior que 5 dias úteis bloqueia o uso de serviços (entrar, ver e baixar continuam)
 _C = Decimal("0.01")
 
@@ -61,7 +66,10 @@ def preco_uso(plano: str) -> float:
 def pacotes_uso(plano: Optional[str]) -> list:
     if plano in PF_PLANOS:
         return [{"creditos": n, "usos": n, "valor": round(n * tabela_mensal(plano) / LIMITE_MES[plano], 2)} for n in PACOTES_PF]
-    return [{"usos": n, "valor": round(n * preco_uso(plano), 2)} for n in PACOTES_USO] if plano in LIMITE_MES else []
+    if plano not in LIMITE_MES:
+        return []
+    b = LIMITE_MES[plano] // ILIMITADOS[plano]["multiplo"]  # pacote = 1, 2 ou 3 vezes o crédito do Básico
+    return [{"creditos": n, "usos": n, "valor": round(n * preco_uso(plano), 2)} for n in (b, 2 * b, 3 * b)]
 
 
 def inicio_mes(t: Optional[datetime] = None) -> datetime:
@@ -77,7 +85,7 @@ def tabela_mensal(plano: str) -> float:
 
 def preco_ciclo(plano: str, ciclo: str) -> dict:
     """Preço no ciclo = tabela × (1 − desconto); total = preço × meses; no anual o total é o valor aprovado, fechado."""
-    meses, d = CICLOS[ciclo]
+    meses, d = _ciclo(ciclo)
     anual = ILIMITADOS[plano]["anual"]
     pm = float((Decimal(str(tabela_mensal(plano))) * (100 - d) / 100).quantize(_C, rounding=ROUND_HALF_UP))
     total = anual if ciclo == "anual" else round(pm * meses, 2)
@@ -85,18 +93,18 @@ def preco_ciclo(plano: str, ciclo: str) -> dict:
 
 
 def dias_do_ciclo(ciclo: str) -> int:
-    return 365 if CICLOS[ciclo][0] == 12 else 30 * CICLOS[ciclo][0]
+    return 365 if _ciclo(ciclo)[0] == 12 else 30 * _ciclo(ciclo)[0]
 
 
 def troca_plano(sub: dict, plano: str, ciclo: str, agora: Optional[datetime] = None) -> dict:
     """Troca no meio do ciclo (só para plano maior ou ciclo mais longo): os dias que sobram do plano atual viram desconto no novo."""
     agora = agora or now()
     cur, cc = sub.get("plano"), sub.get("periodicidade")
-    if not (sub.get("ilimitado") and sub.get("status") == "ativa" and cur in ILIMITADOS and cc in CICLOS and sub.get("pago_ate")):
+    if not (sub.get("ilimitado") and sub.get("status") == "ativa" and cur in ILIMITADOS and (cc in CICLOS or cc in CICLOS_ANTIGOS) and sub.get("pago_ate")):
         return {"troca": False}
     if plano == cur and ciclo == cc:
         return {"troca": False, "renovacao_antecipada": True}
-    maior = tabela_mensal(plano) > tabela_mensal(cur) or (plano == cur and CICLOS[ciclo][0] > CICLOS[cc][0])
+    maior = tabela_mensal(plano) > tabela_mensal(cur) or (plano == cur and CICLOS[ciclo][0] > _ciclo(cc)[0])
     novo = preco_ciclo(plano, ciclo)["total"]
     restante = max(0.0, (_aware(sub["pago_ate"]) - agora).total_seconds() / 86400)
     saldo = round(preco_ciclo(cur, cc)["total"] * min(restante, dias_do_ciclo(cc)) / dias_do_ciclo(cc), 2)
@@ -111,7 +119,7 @@ def troca_plano(sub: dict, plano: str, ciclo: str, agora: Optional[datetime] = N
 def ilimitados_para(kind: Optional[str] = None) -> list:
     return [{"plano": k, **p, "tabela_mensal": tabela_mensal(k), "ciclos": [preco_ciclo(k, c) for c in CICLOS],
              "limite_mes": LIMITE_MES[k], "preco_uso": preco_uso(k), "pacotes_uso": pacotes_uso(k)}
-            for k, p in ILIMITADOS.items() if kind in (None, p["kind"])]
+            for k, p in ILIMITADOS.items() if kind in (None, p["kind"]) and not p.get("legado")]
 
 
 def assentos_do_plano(plano: Optional[str]) -> int:
@@ -131,7 +139,6 @@ def dias_uteis_atraso(venc: date, hoje: date) -> int:
     return n
 
 
-BOAS_VINDAS = 10  # histórico: substituído pelo teste grátis por perfil (dez/2026); concessões antigas continuam valendo
 TESTE_GRATIS = {"escritorio": "leitura-cnis", "contabil": "conferencia-evento-folha", "empresa": "auditoria-exposicao"}  # 1 uso sem custo por espaço
 DESISTENCIA_DIAS = 7
 MULTA_CANCELAMENTO = 30  # por cento do residual do plano ou dos créditos, no cancelamento após 7 dias
@@ -163,7 +170,9 @@ import catalogo as _cat  # noqa: E402
 CATALOGO = _cat.carregar()
 # créditos do consumidor seguem o serviço mais caro do catálogo: Básico cabe 1 vez por mês, Intermediário 3 e Pró 5
 MAIOR_PF = max((int(round((i.get("preco_centavos") or 0) / 100)) for i in CATALOGO.get("consumidor", []) if i.get("modelo") == "avulso"), default=147)
-LIMITE_MES.update({"ilim_consumidor": MAIOR_PF, "ilim_consumidor_inter": 3 * MAIOR_PF, "ilim_consumidor_pro": 5 * MAIOR_PF})
+# profissional: a mesma regra no crédito do perfil — o serviço de maior crédito cabe 1 (Básico), 3 (Intermediário) ou 5 (Pró) vezes por mês
+MAIOR_KIND = {"consumidor": MAIOR_PF, **{k: max((int(i.get("creditos") or 0) for i in CATALOGO.get(k, [])), default=27) for k in ("escritorio", "contabil", "empresa")}}
+LIMITE_MES.update({k: MAIOR_KIND[p["kind"]] * p["multiplo"] for k, p in ILIMITADOS.items()})
 PACOTES_PF = (MAIOR_PF, 2 * MAIOR_PF, 3 * MAIOR_PF)
 DESCONTO_ANUAL_CONSUMIDOR = 15  # cliente (pessoa física): o anual é 15% de desconto sobre 12 mensalidades; crédito a mais é só nos planos profissionais
 for _it in CATALOGO.get("consumidor", []):
@@ -274,16 +283,11 @@ async def conceder(db, office_id: str, tipo: str, creditos: int, valor_pago: flo
     return doc
 
 
-async def garantir_boas_vindas(db, office_id: str) -> bool:
-    """Desligado em dez/2026: a conta nova ganha um serviço de teste grátis por perfil (TESTE_GRATIS) no lugar dos 10 créditos."""
-    return False
-    try:
-        await db.credit_grants.insert_one({"grant_id": f"gr_bv_{office_id}", "office_id": office_id, "tipo": "boas_vindas", "prioridade": PRIORIDADE["boas_vindas"],
-                                           "concedido": BOAS_VINDAS, "bonus": 0, "quantidade": BOAS_VINDAS, "valor_pago": 0.0, "origem": "boas_vindas",
-                                           "ativo": True, "expira_em": None, "paid_at": now(), "at": now()})
-        return True
-    except DuplicateKeyError:
-        return False
+async def creditos_usados_mes(db, office_id: str) -> int:
+    """Créditos da assinatura já usados no mês (cada serviço consome o seu custo em créditos)."""
+    r = await db.consumos.aggregate([{"$match": {"office_id": office_id, "status": "ilimitado", "at": {"$gte": inicio_mes()}}},
+                                     {"$group": {"_id": None, "t": {"$sum": {"$ifNull": ["$custo_normal", 1]}}}}]).to_list(1)
+    return int(r[0]["t"]) if r else 0
 
 
 def _vigente(t: datetime) -> dict:
@@ -334,10 +338,10 @@ async def consumir(db, office_id: str, key: str, servico: str, reaproveita: bool
         if prev:
             return _out(prev, True)
         lim = LIMITE_MES.get(sub.get("plano"), 0)
-        usados = await db.consumos.count_documents({"office_id": office_id, "status": "ilimitado", "at": {"$gte": inicio_mes()}})
+        usados = await creditos_usados_mes(db, office_id)
         st = "ilimitado"
-        if lim and usados >= lim:  # passou do limite: usa um uso adicional comprado em pacote
-            r = await db.subscriptions.update_one({"office_id": office_id, "usos_extras": {"$gte": 1}}, {"$inc": {"usos_extras": -1}})
+        if lim and usados + n > lim:  # passou dos créditos do mês: usa os créditos adicionais comprados em pacote
+            r = await db.subscriptions.update_one({"office_id": office_id, "usos_extras": {"$gte": n}}, {"$inc": {"usos_extras": -n}})
             if not r.modified_count:
                 raise LimiteUso()
             st = "ilimitado_extra"
@@ -346,7 +350,7 @@ async def consumir(db, office_id: str, key: str, servico: str, reaproveita: bool
             await db.consumos.insert_one(dict(g))
         except DuplicateKeyError:
             return _out(await db.consumos.find_one({"office_id": office_id, "key": key}, {"_id": 0}), True)
-        if lim and st == "ilimitado" and usados + 1 >= -(-lim * 8 // 10) and AO_USO_80:  # 80% do mês: um aviso por mês (deduplicado no servidor)
+        if lim and st == "ilimitado" and usados + n >= -(-lim * 8 // 10) and AO_USO_80:  # 80% do mês: um aviso por mês (deduplicado no servidor)
             import asyncio
             asyncio.get_running_loop().create_task(AO_USO_80(office_id, usados + 1, lim))
         return _out(g)
@@ -414,6 +418,8 @@ def montar_itens(plano: Optional[str], periodicidade: str, marca_propria: bool, 
         p = PLANOS[plano]
         itens.append({"tipo": "plano", "codigo": plano, "descricao": f"{p['nome']} ({periodicidade}) — {creditos_ciclo(plano, periodicidade)} créditos por ciclo",
                       "valor": p[periodicidade], "creditos": creditos_ciclo(plano, periodicidade), "periodicidade": periodicidade})
+    if eh_pro(plano):  # incluídos no Pró: não cobra à parte
+        marca_propria = peca = False
     if marca_propria:
         itens.append({"tipo": "taxa", "codigo": "marca_propria", "descricao": TAXAS["marca_propria"][0], "valor": TAXAS["marca_propria"][1]})
     if ia:
@@ -483,6 +489,9 @@ async def pagar_pedido(db, order_id: str) -> Optional[dict]:
             upd["teste_24h"] = False
             upd["folha"] = {"ativa": False}
             upd["peca"] = {"ativa": False}
+        if plano and plano.get("ilimitado") and eh_pro(plano["codigo"]):  # Pró: marca própria e peças adicionais incluídas
+            upd["marca_propria"] = True
+            upd["peca"] = {"ativa": True, "desde": (sub.get("peca") or {}).get("desde") or t, "incluida": True}
         if any(it["codigo"] == "peca" for it in o["itens"]):
             upd["peca"] = {"ativa": True, "desde": (sub.get("peca") or {}).get("desde") or t}
         if any(it["codigo"] == "folha" for it in o["itens"]):

@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -9,12 +9,6 @@ import { useAuth } from "@/src/utils/auth";
 import { catalogoConsumidor } from "@/src/utils/perfil";
 import { useAssinaturaDesde } from "@/src/utils/assinaturaDesde";
 
-const ATO_SUB: Record<string, string> = {
-  "Entender o meu caso": "Diagnóstico e relatório do seu CNIS",
-  "Conferir o que já foi concedido": "Revisão e pagamento não recebido",
-  "Projetar o resultado": "Simulação do seu benefício",
-  Agir: "Recurso, perícia e acompanhamento",
-};
 // Destino real de cada serviço do consumidor (antes todos abriam o atendimento)
 export const DESTINO: Record<string, { pathname: string; params?: any }> = {
   "diagnostico-caso": { pathname: "/(onboarding)/quiz" },
@@ -29,14 +23,46 @@ export const DESTINO: Record<string, { pathname: string; params?: any }> = {
 };
 // grátis sem conta: só a triagem; o teste grátis e os demais pedem conta
 export const GRATIS_SEM_CONTA = ["diagnostico-caso"];
-const rotulo = (i: any, teste: string | null) => (GRATIS_SEM_CONTA.includes(i.slug) ? "Grátis, sem conta" : i.slug === teste ? "Teste grátis com conta" : "Na assinatura");
-const PROF_T: Record<string, string> = { escritorio: "Serviços para advogados e escritórios", contabil: "Serviços para contadores", empresa: "Serviços para empresas" };
-const brl = (c?: number | null) => (c == null ? "" : c === 0 ? "Gratuito" : `R$ ${(c / 100).toFixed(2).replace(".", ",").replace(",00", "")}`);
-const slug = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
-/** "Caminhos" da tela inicial: os quatro atos do consumidor; tocar abre os serviços daquele ato, com preço em real (nunca crédito). */
+type Obj = { t: string; sub: string; icon: string; slugs?: string[] };
+// objetivos do consumidor seguem o "ato" do catálogo; nos perfis profissionais, agrupados pelo que o profissional quer resolver
+const OBJ_PF: Record<string, Omit<Obj, "t">> = {
+  "Entender o meu caso": { sub: "Descobrir o direito e conferir o CNIS", icon: "magnify" },
+  "Conferir o que já foi concedido": { sub: "Valor do benefício e pagamento atrasado", icon: "cash-check" },
+  "Projetar o resultado": { sub: "Quando e com quanto se aposentar", icon: "chart-line" },
+  Agir: { sub: "Recurso, perícia e acompanhamento", icon: "gavel" },
+  "Recuperar imposto e contribuição": { sub: "Isenção, restituição e guias", icon: "cash-refund" },
+};
+const OBJ_PROF: Record<string, Obj[]> = {
+  escritorio: [
+    { t: "Atender e diagnosticar", sub: "Primeiro atendimento e leitura do CNIS", icon: "account-search", slugs: ["diagnostico-caso", "leitura-cnis", "leitura-cnis-ppp", "correcao-vinculos"] },
+    { t: "Planejar", sub: "Aposentadoria e planejamento do empresário", icon: "chart-line", slugs: ["simulacao-aposentadoria", "planejamento-empresario", "guia-contribuicao-atraso"] },
+    { t: "Recorrer e ajuizar", sub: "Recurso, perícia e ação", icon: "gavel", slugs: ["recurso-indeferimento", "peca-judicial-recurso", "acao-justica", "preparacao-pericia", "acompanhamento-caso"] },
+    { t: "Revisar o concedido", sub: "Carta, pagamento e revisão", icon: "cash-check", slugs: ["conferencia-carta", "conferencia-pagamento", "requerimento-pagamento", "analise-revisao", "peticao-revisao"] },
+    { t: "Tributário e empresas", sub: "Isenção, restituição e auto", icon: "cash-refund", slugs: ["isencao-ir-doenca-grave", "restituicao-teto", "mapa-auto-infracao"] },
+  ],
+  contabil: [
+    { t: "Folha e eSocial", sub: "Folha do mês e conferências", icon: "file-table", slugs: ["folha-pagamento", "conferencia-evento-folha", "conferencia-retencao", "conferencia-compensacao"] },
+    { t: "Fiscalização", sub: "Exposição, auto e defesa", icon: "shield-check", slugs: ["auditoria-exposicao", "mapa-auto-infracao", "tese-defensiva-auto", "guia-defesa-administrativa"] },
+    { t: "Custo e risco", sub: "Desoneração, passivo e equipe", icon: "chart-bar", slugs: ["simulacao-desoneracao", "diagnostico-passivo", "mapa-envelhecimento", "mapa-tecnico-tempo-especial", "planejamento-empresario"] },
+    { t: "Trabalhador", sub: "Benefício, recurso e perícia do funcionário", icon: "account-hard-hat", slugs: ["revisao-beneficio-trabalhador", "requerimento-beneficio-trabalhador", "recurso-indeferimento-trabalhador", "simulacao-aposentadoria-trabalhador", "preparacao-pericia-trabalhador"] },
+    { t: "Imposto e contribuição", sub: "Isenção, restituição e guias", icon: "cash-refund", slugs: ["isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso"] },
+  ],
+  empresa: [
+    { t: "Folha e eSocial", sub: "Folha do mês e conferência", icon: "file-table", slugs: ["folha-pagamento", "conferencia-evento-folha"] },
+    { t: "Fiscalização", sub: "Exposição, auto e defesa", icon: "shield-check", slugs: ["auditoria-exposicao", "mapa-auto-infracao", "guia-orientacao-defesa"] },
+    { t: "Risco e planejamento", sub: "Passivo, equipe e sócios", icon: "chart-bar", slugs: ["diagnostico-passivo", "mapa-envelhecimento", "planejamento-empresario"] },
+  ],
+};
+const PROF_T: Record<string, string> = { escritorio: "advogados e escritórios", contabil: "contadores", empresa: "empresas" };
+const brl = (c?: number | null) => (c == null ? "" : c === 0 ? "Gratuito" : `R$ ${(c / 100).toFixed(2).replace(".", ",").replace(",00", "")}`);
+const slugify = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+const preco = (i: any) => (i.modelo === "assinatura" ? (i.preco_mensal_centavos ?? null) : (i.preco_centavos ?? null));
+
+/** Serviços por objetivo: cartões grandes para escolher o objetivo e, dentro dele, os serviços em cartões deslizantes. */
 export function Vitrine() {
   const router = useRouter();
+  const { width } = useWindowDimensions();
   const [itens, setItens] = useState<any[]>([]);
   const [aberto, setAberto] = useState<string | null>(null);
   const [prof, setProf] = useState<string | null>(null);  // visitante que escolheu perfil profissional
@@ -44,92 +70,132 @@ export function Vitrine() {
   const { user } = useAuth();
   const desde = useAssinaturaDesde();
   useEffect(() => {
-    // visitante: usa o perfil escolhido antes da tela inicial
     (user ? Promise.resolve(user) : AsyncStorage.getItem("perfil_visitante").then((p) => ({ perfil_inicial: p })))
       .then((u: any) => {
         const p = !user && ["escritorio", "contabil", "empresa"].includes(u?.perfil_inicial) ? u.perfil_inicial : null;
-        setProf(p);
+        setProf(p); setAberto(null);
         return api<any>(p ? `/catalogo?perfil=${p}` : catalogoConsumidor(u));
       }).then((r) => { setTeste(r.teste_gratis || null); setItens(r.itens || []); }).catch(() => {});
   }, [user]);
   if (!itens.length) return null;
-  if (prof) return (
-    <View testID="home-vitrine-prof" style={{ gap: spacing.sm }}>
-      <Text style={s.h}>{PROF_T[prof]}</Text>
-      <Text style={s.sub}>O que é grátis você usa já, sem conta. Os demais pedem a criação da conta.</Text>
-      {[...itens].sort((a, b) => Number(GRATIS_SEM_CONTA.includes(b.slug)) - Number(GRATIS_SEM_CONTA.includes(a.slug))).map((i) => (
-        <Pressable key={i.slug} testID={`vitrine-prof-${i.slug}`} accessibilityRole="button" accessibilityLabel={`${i.nome}. ${rotulo(i, teste)}`}
-          style={({ pressed }) => [s.item, pressed && { borderColor: colors.brandPrimary }]}
-          onPress={() => router.push((i.slug === "diagnostico-caso" && prof === "escritorio" ? { pathname: "/(onboarding)/quiz", params: { modo: "advogado" } } : { pathname: "/previa/[slug]", params: { slug: i.slug, perfil: prof } }) as any)}>
-          <Text style={s.nome}>{i.nome}</Text>
-          {i.descricao ? <Text style={s.anual} numberOfLines={2}>{i.descricao}</Text> : null}
-          <View style={s.precoBox}><Text style={s.preco}>{rotulo(i, teste)}</Text></View>
-        </Pressable>
-      ))}
-      <Pressable testID="vitrine-prof-entrar" accessibilityRole="button" onPress={() => router.push({ pathname: "/(auth)/pin", params: { modo: "criar" } } as any)}
-        style={({ pressed }) => [s.cta, pressed && { opacity: 0.8 }]}>
-        <Text style={s.ctaT}>Criar conta ou entrar</Text>
-      </Pressable>
-    </View>
-  );
-  const atos: string[] = [];
-  itens.forEach((i) => { if (!atos.includes(i.ato)) atos.push(i.ato); });
+
+  const porSlug = Object.fromEntries(itens.map((i) => [i.slug, i]));
+  let objs: (Obj & { lista: any[] })[];
+  if (prof) {
+    const usados = new Set<string>();
+    objs = (OBJ_PROF[prof] || []).map((o) => { const l = (o.slugs || []).map((x) => porSlug[x]).filter(Boolean); l.forEach((i) => usados.add(i.slug)); return { ...o, lista: l }; });
+    const resto = itens.filter((i) => !usados.has(i.slug));
+    if (resto.length) objs.push({ t: "Outros serviços", sub: "Mais ferramentas do perfil", icon: "dots-grid", lista: resto });
+  } else {
+    const atos: string[] = [];
+    itens.forEach((i) => { if (!atos.includes(i.ato)) atos.push(i.ato); });
+    objs = atos.map((a) => ({ t: a, sub: OBJ_PF[a]?.sub || "", icon: OBJ_PF[a]?.icon || "star-outline", lista: itens.filter((i) => i.ato === a) }));
+  }
+  objs = objs.filter((o) => o.lista.length);
+  const col = width >= 900 ? 3 : 2;
+  const abrir = (i: any) => router.push((prof
+    ? (i.slug === "diagnostico-caso" && prof === "escritorio" ? { pathname: "/(onboarding)/quiz", params: { modo: "advogado" } } : { pathname: "/previa/[slug]", params: { slug: i.slug, perfil: prof } })
+    : { pathname: "/servico/[slug]", params: { slug: i.slug } }) as any);
+  const rotulo = (i: any) => GRATIS_SEM_CONTA.includes(i.slug) ? (prof ? "Grátis, sem conta" : "Gratuito") : prof ? (i.slug === teste ? "Teste grátis com conta" : "Na assinatura")
+    : i.modelo === "assinatura" ? `${brl(i.preco_mensal_centavos)}/mês` : brl(i.preco_centavos);
+  const sel = objs.find((o) => o.t === aberto);
+
   return (
-    <View testID="home-vitrine">
-      <Text style={s.h}>Caminhos</Text>
-      <Pressable testID="vitrine-ilimitado" accessibilityRole="button" onPress={() => router.push("/ilimitado" as any)}
-        style={({ pressed }) => [s.item, { borderColor: colors.brandPrimary, marginBottom: spacing.sm }, pressed && { opacity: 0.8 }]}>
-        <Text style={s.nome}>Assinatura — todos os serviços pagos</Text>
-        <Text style={s.anual}>Use todos os serviços para você sem pagar por serviço.</Text>
-        {desde ? <View style={s.precoBox}><Text style={s.preco} testID="vitrine-ilimitado-preco">a partir de {desde}</Text></View> : null}
+    <View testID={prof ? "home-vitrine-prof" : "home-vitrine"} style={{ gap: spacing.md }}>
+      <Text style={s.h}>{prof ? `Serviços para ${PROF_T[prof]}` : "O que você quer resolver?"}</Text>
+      <Pressable testID="vitrine-ilimitado" accessibilityRole="button" onPress={() => router.push((prof ? { pathname: "/(auth)/pin", params: { modo: "criar" } } : "/ilimitado") as any)}
+        style={({ pressed }) => [s.banner, pressed && { opacity: 0.9 }]}>
+        <MaterialCommunityIcons name="crown-outline" size={30} color={colors.onBrandPrimary} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={s.bannerT}>Assinatura: todos os serviços</Text>
+          <Text style={s.bannerS} testID="vitrine-ilimitado-preco">Básico, Intermediário ou Pró{desde ? ` · a partir de ${desde}` : ""}</Text>
+        </View>
+        <MaterialCommunityIcons name="chevron-right" size={26} color={colors.onBrandPrimary} />
       </Pressable>
-      {atos.map((ato, idx) => {
-        const on = aberto === ato;
+      {Array.from({ length: Math.ceil(objs.length / col) }).map((_, r) => {
+        const linha = objs.slice(r * col, r * col + col);
         return (
-          <View key={ato} style={[s.ato, idx === atos.length - 1 && !on && { borderBottomWidth: 0 }]}>
-            <Pressable testID={`caminho-${slug(ato)}`} accessibilityRole="button" accessibilityState={{ expanded: on }} accessibilityLabel={`${ato}. ${ATO_SUB[ato] || ""}`}
-              onPress={() => setAberto(on ? null : ato)} style={({ pressed }) => [s.row, pressed && { opacity: 0.7 }]}>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={s.t}>{ato}</Text>
-                {ATO_SUB[ato] ? <Text style={s.sub}>{ATO_SUB[ato]}</Text> : null}
-              </View>
-              <MaterialCommunityIcons name={on ? "chevron-down" : "chevron-right"} size={28} color={colors.muted} />
-            </Pressable>
-            {on ? (
-              <View style={s.items}>
-                {itens.filter((i) => i.ato === ato).map((i) => (
-                  <Pressable key={i.slug} testID={`vitrine-${i.slug}`} accessibilityRole="button" accessibilityLabel={`${i.nome}. ${brl(i.preco_centavos ?? i.preco_mensal_centavos)}`}
-                    style={({ pressed }) => [s.item, pressed && { borderColor: colors.brandPrimary }]}
-                    onPress={() => router.push({ pathname: "/servico/[slug]", params: { slug: i.slug } } as any)}>
-                    <Text style={s.nome}>{i.nome}</Text>
-                    {i.descricao ? <Text style={s.anual} numberOfLines={3}>{i.descricao}</Text> : null}
-                    <View style={s.precoBox}>
-                      <Text style={s.preco}>{i.modelo === "assinatura" ? `${brl(i.preco_mensal_centavos)}/mês` : brl(i.preco_centavos)}</Text>
-                      {i.modelo === "assinatura" ? <Text style={s.anual}>ou {brl(i.preco_anual_centavos)} por ano</Text> : null}
-                    </View>
+          <View key={r} style={{ gap: spacing.sm }}>
+            <View style={s.grid}>
+              {linha.map((o) => {
+                const on = aberto === o.t;
+                const ps = o.lista.map(preco).filter((x: any) => x);
+                return (
+                  <Pressable key={o.t} testID={`caminho-${slugify(o.t)}`} accessibilityRole="button" accessibilityState={{ expanded: on }} accessibilityLabel={`${o.t}. ${o.sub}`}
+                    onPress={() => setAberto(on ? null : o.t)} style={({ pressed }) => [s.obj, { width: `${100 / col - 2}%` as any }, on && s.objOn, pressed && { opacity: 0.85 }]}>
+                    <View style={[s.ic, on && { backgroundColor: colors.brandPrimary }]}><MaterialCommunityIcons name={o.icon as any} size={26} color={on ? colors.onBrandPrimary : colors.brandPrimary} /></View>
+                    <Text style={s.objT}>{o.t}</Text>
+                    <Text style={s.objS} numberOfLines={2}>{o.sub}</Text>
+                    <Text style={s.objN}>{o.lista.length} {o.lista.length === 1 ? "serviço" : "serviços"}{!prof && ps.length ? ` · desde ${brl(Math.min(...ps))}` : ""}</Text>
                   </Pressable>
-                ))}
+                );
+              })}
+            </View>
+            {sel && linha.includes(sel) ? (
+              <View testID={`objetivo-${slugify(sel.t)}`} style={s.painel}>
+                <View style={s.painelTopo}>
+                  <MaterialCommunityIcons name={sel.icon as any} size={20} color={colors.onSurfaceInverse} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.painelT} numberOfLines={2}>{sel.t}</Text>
+                    <Text style={s.painelN}>{sel.lista.length} {sel.lista.length === 1 ? "opção" : "opções"} · deslize para ver</Text>
+                  </View>
+                </View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm, paddingRight: spacing.lg }}>
+                  {sel.lista.map((i, k) => (
+                    <Pressable key={i.slug} testID={`vitrine-${prof ? "prof-" : ""}${i.slug}`} accessibilityRole="button" accessibilityLabel={`${i.nome}. ${rotulo(i)}`} onPress={() => abrir(i)}
+                      style={({ pressed }) => [s.card, k === 0 && s.cardTop, pressed && { opacity: 0.9 }]}>
+                      {k === 0 ? <View style={s.selo}><MaterialCommunityIcons name="star" size={14} color={colors.onAccent} /><Text style={s.seloT}>Comece por aqui</Text></View> : null}
+                      <Text style={s.nome} numberOfLines={3}>{i.nome.split(" — ")[0]}</Text>
+                      {i.resultado_cliente || i.descricao ? <Text style={s.desc} numberOfLines={4}>{i.resultado_cliente || i.descricao}</Text> : null}
+                      <View style={{ flex: 1 }} />
+                      <Text style={s.preco}>{rotulo(i)}</Text>
+                      <View style={s.ver}><Text style={s.verT}>Ver o serviço</Text><MaterialCommunityIcons name="arrow-right" size={18} color={colors.brandPrimary} /></View>
+                    </Pressable>
+                  ))}
+                </ScrollView>
               </View>
             ) : null}
           </View>
         );
       })}
+      {sel ? null : <Text style={s.dica}>Toque num objetivo para ver os serviços.</Text>}
+      {prof ? (
+        <Pressable testID="vitrine-prof-entrar" accessibilityRole="button" onPress={() => router.push({ pathname: "/(auth)/pin", params: { modo: "criar" } } as any)}
+          style={({ pressed }) => [s.cta, pressed && { opacity: 0.8 }]}>
+          <Text style={s.ctaT}>Criar conta ou entrar</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
 
 const s = StyleSheet.create({
-  h: { fontSize: fontSize.lg, fontWeight: "700", color: colors.onSurface, marginBottom: spacing.xs },
-  ato: { borderBottomWidth: 1, borderBottomColor: colors.divider },
-  row: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 76, paddingVertical: spacing.md },
-  t: { fontSize: fontSize.lg, fontWeight: "700", color: colors.onSurface },
-  sub: { fontSize: fontSize.sm, color: colors.muted, marginTop: 4, lineHeight: 22 },
-  items: { gap: spacing.sm, paddingBottom: spacing.md },
-  item: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.sm, minHeight: 64, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },
-  nome: { flexGrow: 1, flexShrink: 1, flexBasis: 160, fontSize: fontSize.base, fontWeight: "600", color: colors.onSurface },
-  precoBox: { alignItems: "flex-end" },
-  preco: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandTertiary },
-  anual: { fontSize: 14, color: colors.muted },
-  cta: { minHeight: 52, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", marginTop: spacing.sm },
+  h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  h2: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
+  banner: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md, minHeight: 72, borderRadius: radius.lg, backgroundColor: colors.brandPrimary },
+  bannerT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary },
+  bannerS: { fontSize: fontSize.sm, color: colors.onBrandPrimary, marginTop: 2 },
+  grid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: spacing.sm },
+  obj: { minHeight: 150, padding: spacing.md, gap: 6, borderRadius: radius.lg, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },
+  objOn: { borderColor: colors.brandPrimary, borderWidth: 2, backgroundColor: colors.brandTertiary },
+  ic: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: colors.brandTertiary },
+  objT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface, lineHeight: 22 },
+  objS: { fontSize: 14, color: colors.muted, lineHeight: 19 },
+  objN: { fontSize: 13, fontWeight: "700", color: colors.onBrandTertiary },
+  painel: { gap: spacing.sm, padding: spacing.sm, paddingBottom: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surfaceInverse },
+  painelTopo: { flexDirection: "row", alignItems: "center", gap: spacing.xs, paddingHorizontal: spacing.xs, minHeight: 32 },
+  painelT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurfaceInverse },
+  painelN: { fontSize: 13, color: colors.onSurfaceInverse, opacity: 0.8 },
+  cardTop: { borderColor: colors.accent, borderWidth: 2 },
+  selo: { flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: 12, backgroundColor: colors.accent },
+  seloT: { fontSize: 12, fontWeight: "800", color: colors.onAccent },
+  card: { width: 220, minHeight: 210, padding: spacing.md, gap: spacing.xs, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  nome: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface, lineHeight: 22 },
+  desc: { fontSize: 14, color: colors.muted, lineHeight: 20 },
+  preco: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onBrandTertiary },
+  ver: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 32 },
+  verT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
+  dica: { fontSize: fontSize.sm, color: colors.muted, textAlign: "center" },
+  cta: { minHeight: 52, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   ctaT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary },
 });

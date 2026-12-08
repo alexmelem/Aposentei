@@ -40,13 +40,13 @@ export function EspacoSeletor({ onTrocou, onAbrirOutro, sujo, recarregar }: {
 
   return (
     <View style={s.bar} testID="espaco-seletor">
+      <View style={s.ico}><MaterialCommunityIcons name="office-building-outline" size={24} color={colors.brandPrimary} /></View>
       <Pressable disabled={!varios} onPress={() => setAberto(true)} accessibilityRole={varios ? "button" : "text"} accessibilityLabel={`${atual.nome}, ${atual.tipo_label}${varios ? ". Trocar de espaço" : ""}`} style={s.cur}>
         <Text style={s.nome} numberOfLines={1} testID="espaco-atual">{atual.nome}</Text>
         <Text style={s.tag}>{atual.tipo_label}</Text>
-        {varios ? <MaterialCommunityIcons name="chevron-down" size={22} color={colors.muted} /> : null}
       </Pressable>
-      {varios ? <Pressable testID="espaco-trocar" onPress={() => setAberto(true)} style={s.act} accessibilityRole="button"><Text style={s.actT}>Trocar de espaço</Text></Pressable>
-        : <Pressable testID="espaco-abrir-outro" onPress={onAbrirOutro} style={s.act} accessibilityRole="button"><Text style={s.actT}>Abrir outro espaço</Text></Pressable>}
+      {varios ? <Pressable testID="espaco-trocar" onPress={() => setAberto(true)} style={s.act} accessibilityRole="button" accessibilityLabel="Trocar de espaço"><MaterialCommunityIcons name="swap-horizontal" size={20} color={colors.brandPrimary} /><Text style={s.actT}>Trocar</Text></Pressable>
+        : <Pressable testID="espaco-abrir-outro" onPress={onAbrirOutro} style={s.act} accessibilityRole="button" accessibilityLabel="Abrir outro espaço"><MaterialCommunityIcons name="plus" size={20} color={colors.brandPrimary} /><Text style={s.actT}>Outro espaço</Text></Pressable>}
 
       <Modal visible={aberto} transparent animationType="fade" onRequestClose={() => setAberto(false)}>
         <Pressable style={s.overlay} onPress={() => setAberto(false)}>
@@ -83,12 +83,13 @@ export function EspacoSeletor({ onTrocou, onAbrirOutro, sujo, recarregar }: {
 }
 
 const s = StyleSheet.create({
-  bar: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.sm, minHeight: 52 },
-  cur: { flexDirection: "row", alignItems: "center", gap: spacing.xs, flexShrink: 1, minHeight: 48 },
-  nome: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface, flexShrink: 1 },
-  tag: { fontSize: 14, color: colors.muted, borderWidth: 1, borderColor: colors.border, borderRadius: radius.pill, paddingHorizontal: spacing.sm, paddingVertical: 2 },
-  act: { minHeight: 48, justifyContent: "center", paddingHorizontal: spacing.xs, alignSelf: "flex-start" },
-  actT: { fontSize: fontSize.base, fontWeight: "600", color: colors.brandPrimary },
+  bar: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 64, padding: spacing.sm, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
+  ico: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: colors.brandTertiary },
+  cur: { flex: 1, minWidth: 0, gap: 2, minHeight: 44, justifyContent: "center" },
+  nome: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
+  tag: { fontSize: 13, color: colors.muted },
+  act: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: 22, borderWidth: 1, borderColor: colors.brandPrimary },
+  actT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary },
   overlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center", padding: spacing.lg },
   sheet: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.lg, gap: spacing.sm, width: "100%", maxWidth: 480, alignSelf: "center" },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },

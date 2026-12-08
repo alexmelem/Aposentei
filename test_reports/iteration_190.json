@@ -1,0 +1,46 @@
+{
+  "summary": "Iter190 tested the 'Passo a passo de aplicação' (step-by-step) section in every report, plus the new dark carousel on the home screen. Backend: 30 of 31 tests pass. _plano_conf works: it uses the AI's plano_acao, otherwise builds the steps from the unmet items and adds 3 final steps. GET /api/credits returns plano_acao for every conference that has itens. _conference_pdf without a plan, ppp_pdf, revisao_pdf (with and without 'proximos'), pagamentos_pdf and _motor_res_pdf (4 engines) all generate and contain the heading (in uppercase for the _render_pdf ones). motores._res with an empty roteiro returns 3 default steps. All 16 engines on /api/motores (admin) return a roteiro with at least 1 step. One failure: _motor_pdf has the heading but cuts off the 3 final steps (Meu INSS / 30 dias) when the conference has 10 or more divergences or pending items. Frontend at 390px: MotorServico title OK with 6 numbered steps; RelatorioExtra (relatorio-plano) shows 4 numbered steps; ResultadoLeitura servico-rev-passos and servico-pag-passos show the numbered steps. On the home screen, tapping a goal card opens the dark panel (bg #1C1F23, white text, contrast OK) with icon, name and 'N opções · deslize'. The first card has the amber 2px border and the 'Mais procurado' badge. Service names show without the part after ' — '. Tapping the same card again closes the panel, and tapping a service opens /servico/[slug]. Problem found: the goal name in the dark panel header is cut off with an ellipsis for 3 of the 5 goals. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_motor_pdf (server.py ~16520, GET conferência regra por regra PDF)", "issue": "acoes[:10] runs after the 3 final steps are appended. When there are 10 or more divergences or pending items (common: the real saida in DB has 10), the steps 'Enviar aqui no app…', 'pedir no Meu INSS…' and 'Acompanhar… 30 dias' are dropped from the step-by-step. Reproduced with a real saida from db.conferencias_motor."},
+      {"endpoint": "_plano_conf (server.py:8372)", "issue": "passos[:8] runs after the 3 final steps are appended. With 6 or more unmet items, the final 'Fazer o pedido no Meu INSS' and 'Acompanhar… 30 dias' steps are cut off (7 pending items → the last step is 'Conferir de novo'). This affects /api/credits, the conference PDF and RelatorioExtra."},
+      {"endpoint": "motores._res (motores.py:167-170)", "issue": "The summary block 'topo' ('O que fazer primeiro') is computed before the default roteiro is applied. When roteiro is empty, the summary has no 'O que fazer primeiro' line even though 3 default steps exist."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Home Vitrine dark panel (objetivo-<slug>) at 390px", "issues": [
+        "painelT has numberOfLines={1} and shares the row with '3 opções · deslize', leaving only 162px. 'Recuperar imposto e contribuição' (needs 292px), 'Conferir o que já foi concedido' (265px) and 'Entender o meu caso' (170px) are cut off with '…'. Use numberOfLines={2} or move the 'N opções · deslize' text below the title.",
+        "The 'Mais procurado' badge goes on whatever item is first in catalog order (k===0), not on real popularity data (e.g. 'Recorrer da negativa do INSS'). This may be a misleading claim; consider a data-driven flag or a neutral label like 'Comece por aqui'."
+      ]},
+      {"screen": "ResultadoLeitura (servico-rev-passos / servico-pag-passos)", "issues": [
+        "The screen adds 1 generic final step ('Faça o pedido no Meu INSS… 30 dias'), but the PDF adds different final steps (revisão: 2 specific steps, including the 10-year deadline). The screen and the PDF disagree. Also, if proximos/como_pedir already contain a 'pedir no Meu INSS' step, the screen shows it twice (seen with the TEST data: '1. TEST pedir no Meu INSS / 2. Faça o pedido no Meu INSS…')."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter190_passo_a_passo.py", "/app/backend/tests/scripts_iter190/", "/app/test_reports/pytest/pytest_iter190.xml"],
+  "action_items": [
+    "_motor_pdf: keep the 3 final steps no matter how many items there are, e.g. acoes = itens[:7] + finais.",
+    "_plano_conf: same fix, e.g. passos[:5] + 3 final steps (or take the AI plan as is).",
+    "Vitrine.tsx painelT: allow 2 lines or put 'N opções · deslize' on its own line so goal names are not cut off at 390px.",
+    "ResultadoLeitura: use the same final steps as revisao_pdf/pagamentos_pdf (better: have the backend return them) and avoid repeating a 'pedir no Meu INSS' step.",
+    "Optional: motores._res should compute 'O que fazer primeiro' after applying the default roteiro.",
+    "Optional: decide whether 'Mais procurado' should come from data or use a neutral label."
+  ],
+  "critical_code_review_comments": [
+    "Two separate places (_plano_conf, _motor_pdf) cut the step list after the generic final steps are added, so the 'apply in Meu INSS' steps disappear exactly when the case has the most problems.",
+    "The final steps are hardcoded separately in revisao_pdf, pagamentos_pdf, ppp_pdf, _motor_pdf and ResultadoLeitura.tsx with different wording (DRY). A shared helper would keep the screen and the PDF the same.",
+    "server.py is still more than 21k lines (above the 700-line file guideline)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter190_passo_a_passo.py (new)", "/app/backend/tests/scripts_iter190/* (new helper scripts)"],
+  "success_rate": {"backend": "97% (30/31)", "frontend": "100% of the requested checks passed; 2 design issues"},
+  "seed_data_creation": "Temporary TEST data, all deleted by id afterwards (checked: 0 left). conferences conf_test_*/conf_TEST_iter190; motor_resultados rids from the admin API runs; revisoes_consumidor/pagamentos_consumidor docs for equipe admin (resumo 'TEST resumo …'); servico_pedidos sp_TEST_it190_* (status pago, isento, DB only, no real charge). The planejamento lembrete now uses cliente 'TEST_it190'. The first run used cliente '' and that lembrete was deleted by rid; the equipe admin had no other lembretes afterwards.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "To see the paid-service screens as the equipe admin: log in via /(auth)/admin-login, choose 'Usuário' on /choose-profile, and insert servico_pedidos with status 'pago' + isento (see scripts_iter190/ui_pedidos.py). The MotorServico result testIDs are servico-motor-res-passo-N (not servico-motor-passo-N). Client login: /(auth)/pin, CPF 99856982901, tab 'Com senha', password teste123. Run tests with -n 0.",
+  "rca_of_issue": "_motor_pdf: acoes = pendências + 3 final steps, then acoes[:10]. _plano_conf: passos = unmet items + 3 final steps, then passos[:8]. Either cut runs after the final steps are appended, so the final steps are the first to go."
+}

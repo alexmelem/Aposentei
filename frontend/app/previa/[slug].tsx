@@ -61,20 +61,6 @@ export default function Previa() {
               {it.adicional_mensal ? <Text style={s.preco} testID="previa-adicional">+ {brl(it.adicional_mensal)}/mês na assinatura</Text> : slug === teste ? <Text style={s.preco} testID="previa-teste">Primeiro uso grátis</Text> : <Text style={s.preco}>Incluído na assinatura</Text>}
               <Text style={s.d}>{slug === teste ? "É o seu teste grátis: depois de criar a conta, use uma vez sem custo. Depois, fica incluído na assinatura." : "Acesso a qualquer serviço do seu perfil, sem cobrar por serviço. O processamento com IA tem limite mensal por uso de dados, com pacote de usos adicionais."}</Text>
             </View>
-            {(() => {  // individual × Assinatura: só aparece quando a assinatura sai mais barato por uso
-              const ind = !it.adicional_mensal && it.creditos && avulso ? it.creditos * avulso : 0;
-              const vant = ind ? planos.filter((p: any) => p.preco_uso && p.preco_uso < ind) : [];
-              return vant.length ? (
-                <View style={s.box} testID="previa-comparativo">
-                  <Text style={s.t}>Individual ou Assinatura?</Text>
-                  <View style={s.linha}><Text style={[s.d, { flex: 1 }]}>Este serviço avulso</Text><Text style={s.v} testID="previa-comp-individual">{brl(ind)}</Text></View>
-                  {vant.map((p: any) => (
-                    <View key={p.plano} style={s.linha}><Text style={[s.d, { flex: 1 }]}>No {p.nome}, por uso</Text><Text style={[s.v, { color: colors.success }]}>{brl(p.preco_uso)}</Text></View>
-                  ))}
-                  <Text style={s.d}>Na assinatura cada uso sai {Math.round((1 - Math.min(...vant.map((p: any) => p.preco_uso)) / ind) * 100)}% mais barato, e você usa qualquer serviço do perfil.</Text>
-                </View>
-              ) : null;
-            })()}
             {planos.length ? (
               <View style={{ gap: spacing.sm }} testID="previa-planos">
                 <Text style={s.h2}>Compare os planos</Text>
@@ -87,7 +73,7 @@ export default function Previa() {
                         <Text style={s.v}>{brl(c.por_mes)}/mês</Text>
                       </View>
                     ))}
-                    <Text style={s.d}>Até {p.limite_mes} usos com IA por mês · uso adicional {brl(p.preco_uso)} (pacotes de 10, 25 e 50).</Text>
+                    <Text style={s.d}>{p.limite_mes} créditos de IA por mês para qualquer serviço · pacote adicional disponível.{p.plano.endsWith("_pro") ? " Inclui IA com a sua marca e peças adicionais." : ""}</Text>
                     <Text style={s.d}>Usuário adicional: {brl(p.assento_extra)} por mês.</Text>
                   </View>
                 ))}
