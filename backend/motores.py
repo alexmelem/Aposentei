@@ -1144,6 +1144,18 @@ def planejamento(d, hoje):
     cm_meta = _custo_mensal(forma_meta, base_meta, simples, mn)
     ben_meta = beneficio(base_meta)
     cm_mei = _custo_mensal("mei", mn, simples, mn)
+    comp_fac = None
+    if str(d.get("socio_sem_inss") or "") == "sim" and str(d.get("socio_remunerado") or "") == "nao":
+        # sócio que não trabalha na empresa (só cotista, sem pró-labore): pode contribuir como facultativo
+        bases = [("Plano simplificado (11% do mínimo)", mn, .11), ("20% sobre o salário mínimo", mn, .20)] + \
+                ([("20% sobre a base da meta", base_meta, .20)] if mn + 1 < base_meta < tt - 1 else []) + [("20% sobre o teto", tt, .20)]
+        comp_fac = {"titulo": "Sócio que não trabalha na empresa: contribuir como facultativo", "itens": [
+            {"rotulo": "Quem pode", "valor": "o sócio que só tem cotas, sem trabalhar nem receber pró-labore, não é obrigado a pagar INSS, mas pode pagar como facultativo e voltar a contar tempo (Lei 8.212/1991, art. 14; Decreto 3.048/1999, art. 11)."}]
+            + [{"rotulo": nome, "valor": f"{_brl(round(b * al, 2))} por mês" + (f" · {_brl(round(b * al * M, 2))} até aposentar" if M else "")
+                + (" · dá direito só à aposentadoria por idade, de 1 salário mínimo; para usar o tempo em outras regras, complemente 9% depois" if al == .11 else f" · aposentadoria estimada de {_brl(beneficio(b))}")} for nome, b, al in bases]
+            + [{"rotulo": "Sem contribuir", "valor": "o tempo para de contar e, depois de 6 meses sem pagar, você perde a proteção do INSS (auxílio por incapacidade e pensão para a família) (Lei 8.213/1991, art. 15, VI)."},
+               {"rotulo": "Como pagar", "valor": "guia GPS no Meu INSS ou no site sal.rfb.gov.br, todo mês até o dia 15: código 1406 (20%) ou 1473 (11%), com o seu NIT. Não dá para pagar meses passados como facultativo."}]}
+        fac_txt = (f"Como facultativo, contribuir sobre o mínimo custa {_brl(round(mn * .11, 2))} (11%, só aposentadoria por idade) ou {_brl(round(mn * .20, 2))} (20%) por mês; sobre o teto, {_brl(round(tt * .20, 2))}. Veja o quadro 'contribuir como facultativo'.")
     achados = [_a("ok", f"Data provável: {_dt(data_ap)} ({r0['nome'] if not alvo or data_ap == date.fromisoformat(r0['cumpre_em']) else f'idade pretendida de {alvo_idade} anos'}), em {_mtxt(M) if M else '0 meses'}."),
                _a("ok" if alcanca else "erro", (f"Já cumpre a regra: a estimativa de hoje é {_brl(beneficio(media))}, acima da meta de {_brl(desejado)}." if not M else
                                                 f"Para receber {_brl(desejado)}, contribua sobre {_brl(base_meta)} por mês até lá" + (" como sócio (pró-labore)." if mei else "."))
@@ -1168,6 +1180,8 @@ def planejamento(d, hoje):
         achados.append(_a("alerta", "Você marcou deficiência, mas a data do primeiro laudo está vazia ou no futuro: informe a data para o tempo entrar no cálculo."))
     if red and not red_m:
         achados.append(_a("alerta", "Você marcou categoria com tempo reduzido, mas não informou os anos nela: o tempo não entrou no cálculo."))
+    if comp_fac:
+        achados.append(_a("ok", fac_txt))
     if orgao in ("rgps", "ambos"):
         achados.append(_a("alerta", "Você trabalhou em prefeitura ou órgão público contribuindo para o INSS: peça ao RH a DTC (Declaração de Tempo de Contribuição) e a DTS (Declaração de Tempo de Serviço). "
                                     "Muitas vezes esse tempo não aparece certo no extrato do INSS (IN PRES/INSS 128/2022, Anexo IV)."))
@@ -1319,7 +1333,7 @@ def planejamento(d, hoje):
                 {"colunas": ["Cenário", "Forma", "Base", "Custo mensal", "Custo até aposentar", "Benefício estimado", "Retorno do custo"], "linhas": linhas},
                 aviso="Estimativa com a regra de transição mais próxima, valores de hoje (sem correção nem reajuste) e coeficiente da EC 103/2019."
                 + (" O tempo de trabalho com risco não foi conferido sem o formulário PPP: a conta com ele só vale se a empresa confirmar." if sem_ppp else ""),
-                blocos=[resumo_exec, infl] + ([comp_esp] if comp_esp else []) + ([comp_rpps] if comp_rpps else []) + ([comp_socio] if comp_socio else []) + [pag, reg, adia, protecao, cron])
+                blocos=[resumo_exec, infl] + ([comp_esp] if comp_esp else []) + ([comp_rpps] if comp_rpps else []) + ([comp_socio] if comp_socio else []) + ([comp_fac] if comp_fac else []) + [pag, reg, adia, protecao, cron])
 
 
 _FUN["planejamento"] = planejamento
@@ -1354,7 +1368,7 @@ ESQUEMAS["planejamento"] = {"intro": "Seus dados de hoje, o objetivo e o valor q
                                        {"se": {"pcd": ["leve", "moderada", "grave", "nao_sei"]}, "id": "pcd_laudo", "rotulo": "Data do primeiro laudo da deficiência", "tipo": "data"},
                                        {"id": "categoria_reduzida", "rotulo": "Categoria com tempo reduzido?", "tipo": "opcao", "opcoes": [{"v": "nao", "r": "Não"}, {"v": "professor", "r": "Professor(a) da educação infantil, fundamental ou médio"}, {"v": "rural", "r": "Trabalhador(a) rural"}]},
                                        {"se": {"categoria_reduzida": ["professor", "rural"]}, "id": "reduzida_anos", "rotulo": "Anos nessa categoria (magistério ou rural)", "tipo": "numero"},
-                                       {"id": "socio_sem_inss", "rotulo": "Já foi sócio de empresa e trabalhou nela sem pagar INSS?", "tipo": "opcao", "opcoes": [{"v": "nao", "r": "Não"}, {"v": "sim", "r": "Sim"}]},
+                                       {"id": "socio_sem_inss", "rotulo": "Já foi sócio de empresa sem pagar INSS?", "tipo": "opcao", "opcoes": [{"v": "nao", "r": "Não"}, {"v": "sim", "r": "Sim"}]},
                                        {"se": {"socio_sem_inss": ["sim"]}, "id": "socio_remunerado", "rotulo": "Nesse tempo recebia pró-labore ou retirada pelo trabalho?", "tipo": "opcao", "opcoes": [{"v": "sim", "r": "Sim, recebia"}, {"v": "nao", "r": "Não, só era sócio (sem trabalhar ou sem receber)"}]},
                                        {"se": {"socio_remunerado": ["sim"]}, "id": "socio_anos", "rotulo": "Quantos anos trabalhou como sócio sem INSS", "tipo": "numero"},
                                        {"id": "orgao_publico", "rotulo": "Já trabalhou em prefeitura, estado ou outro órgão público?", "tipo": "opcao", "opcoes": [

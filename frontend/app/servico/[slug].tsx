@@ -1,3 +1,4 @@
+import { PedidoOrgao } from "@/src/components/servico/PedidoOrgao";
 import { SemDocsAceite } from "@/src/components/servico/SemDocsAceite";
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -169,6 +170,7 @@ export default function Servico() {
                 <MaterialCommunityIcons name={faltam.length ? "alert-circle-outline" : "check-circle"} size={20} color={faltam.length ? colors.warning : colors.success} />
                 <Text style={[s.okT, faltam.length ? { color: colors.onSurface } : null]}>{faltam.length ? `Ainda falta enviar: ${faltam.map((d) => d.label).join(", ")}.` : ex.some((d) => !d.enviado) ? "Documentos obrigatórios recebidos. Se tiver os opcionais, envie para um resultado mais completo." : "Todos os documentos recebidos."}</Text>
               </View>
+              {ex.some((d) => d.kind === "dtc" || d.kind === "ctc") ? <PedidoOrgao tipos={["dtc", "ctc"]} testID="servico-pedido-orgao" /> : null}
               <SemDocsAceite slug={slug} ex={ex} aviso={pg.aviso_sem_docs} aceito={!!pg.aceite_sem_docs} onDone={load} />
             </>) : null}
             {ferramenta ? null : (

@@ -1,0 +1,49 @@
+{
+  "summary": "Iter200 features (report file iteration_199 = next free number). Backend: 14/14 pytest passed for the planejamento facultativo block and the pedidos-orgao API. With socio_sem_inss=sim and socio_remunerado=nao, the block 'Sócio que não trabalha na empresa: contribuir como facultativo' has these lines: Quem pode, 11% do mínimo (R$ 178,31), 20% do mínimo (R$ 324,20), meta (R$ 520,83, only when the meta is between the mínimo and the teto) and teto (R$ 1.695,11). Each line shows cost per month, cost until retirement and estimated retirement; costs go up in order. It also has Sem contribuir and Como pagar (1406/1473), plus the ok achado 'Como facultativo...'. The block is absent when remunerado=sim or when sócio is not answered, and the meta line is absent when the meta is above the teto. POST /api/pedidos-orgao: DTC text has DTC + DTS + Anexo IV IN 128/2022 + the user's name and CPF + the órgão, cargo, dates and cidade. CTC with parte_anos=3 says 'somente 3 anos', 'emissão fracionada' and cites Lei 8.213/1991 art. 94. An invalid tipo, a missing tipo or an over-long field -> 422. No auth -> 401. GET docx?token=: 200, a valid Word file with the DTC text. Another user's token -> 404. Frontend (390x844, logged in with CPF + senha, service unlocked): the servico-pedido-orgao card opens, DTC/CTC switch works, parte_anos shows only for CTC, 'Gerar o pedido' shows the text (with placeholders when the form is empty), 'Baixar em Word' downloads pedido_dtc.docx (200), and 'Copiar texto' puts the text on the clipboard and shows 'Texto copiado.'. Planejamento form: Sim -> socio_remunerado shows -> 'Não, só era sócio' (socio_anos stays hidden) -> Calcular shows the facultativo block with the same numbers as the API. Only minor issues found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/pedidos-orgao", "issue": "CPF is printed unformatted ('CPF 99856982901'); a formal request should use 998.569.829-01."},
+      {"endpoint": "POST /api/pedidos-orgao", "issue": "parte_anos accepts any string up to 5 chars (e.g. 'abc' -> 'certifique somente abc anos'); there is no numeric validation."},
+      {"endpoint": "POST /api/pedidos-orgao", "issue": "The date line uses now_utc().date(). After 21:00 Brasília time the request is dated the next day; use America/Sao_Paulo."},
+      {"endpoint": "pedidos_orgao.montar", "issue": "Grammar: with fim='atual' the text reads 'de 01/03/2005 a atual'. Suggest 'até hoje' / 'até a presente data'."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PedidoOrgao signature line", "issue": "The 31-underscore signature line wraps at 390px, leaving a stray '_' on the next line inside the text box.", "testID": "servico-pedido-orgao-texto", "priority": "low"},
+      {"component": "PedidoOrgao msg", "issue": "'Texto copiado.' stays on screen after switching DTC/CTC (the result is cleared but msg is not).", "testID": "servico-pedido-orgao-tipo-dtc", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/servico/planejamento-empresario > PedidoOrgao", "issues": [
+        "The DTC/CTC radio chips render without aria-checked/aria-selected, and the toggle without aria-expanded: accessibilityState is not passed through on web. Use the aria-checked/aria-expanded props.",
+        "The parte_anos input has no keyboardType='number-pad' (no inputmode on web).",
+        "Planejamento question wording conflict: 'Já foi sócio de empresa e trabalhou nela sem pagar INSS?' is followed by the option 'Não, só era sócio (sem trabalhar...)'. Rephrase the first question to 'Já foi sócio de empresa sem pagar INSS?'."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter200_facultativo_pedido_orgao.py", "/app/backend/tests/ui_setup_iter200.py", "/app/test_reports/pytest/pytest_iter200.xml"],
+  "action_items": [
+    "Format the CPF (000.000.000-00) in the pedidos-orgao text.",
+    "Validate parte_anos as digits only (backend Field pattern '^\\d{0,2}$') and set keyboardType='number-pad' on the input.",
+    "Date the pedido with the America/Sao_Paulo date instead of the UTC date.",
+    "Shorten the signature underscores (or use a View border line) so the line does not wrap on a 390px screen.",
+    "Clear msg when switching tipo in PedidoOrgao.",
+    "(Optional) Use aria-checked/aria-expanded props so screen readers get the toggle state on web.",
+    "(Optional) Reword the socio_sem_inss question so it does not conflict with the 'Não, só era sócio (sem trabalhar)' option."
+  ],
+  "critical_code_review_comments": [
+    "pedido_orgao_docx correctly scopes by user_id (404 for another user) and excludes _id; pedidos_orgao is in USER_COLLECTIONS, so it is erased when the account is deleted.",
+    "POST /pedidos-orgao has no rate limit and is not tied to service unlock; any logged-in user can create unlimited records. Low risk, but consider a per-user cap.",
+    "MotorServico auto-runs the AI document read on every visit while the user has no saved result. Each of the 4 page loads in this run triggered a Gemini read that failed on a corrupt leftover test PDF (cnis_test.pdf, from earlier iterations, not created by this run): 'PDFium: Data format error'. Not new, but repeated AI calls/credits on each visit are worth checking.",
+    "server.py is >21k lines; continue extracting modules (pedidos_orgao.py is a good example)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter200_facultativo_pedido_orgao.py (new)", "/app/backend/tests/ui_setup_iter200.py (new)"],
+  "success_rate": {"backend": "100% (14/14)", "frontend": "100% of requested flows (minor cosmetic issues only)"},
+  "seed_data_creation": "Temporary TEST_ servico_pedidos (isento) for planejamento-empresario; pedidos_orgao, motor_resultados and lembretes_planejamento created during the tests were all deleted by id (verified 0 left for the client). No accounts were created.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Client login in the UI: /pin -> pin-cpf 99856982901 -> 'Com senha' -> pin-senha teste123 -> pin-acao. Unlock the service with python3 /app/backend/tests/ui_setup_iter200.py up and clean up with 'down' (it deletes pedidos_orgao/motor_resultados created after 'up'; motor_resultados uses the field 'em', not created_at). The pytest ini forces xdist; use -n0 to see -s prints. Motor testIDs: servico-motor-{campo} and servico-motor-{campo}-{valor}; result blocks are servico-motor-res-bloco-{i}. Use the equipe admin token as the 'other user' for 404 checks."
+}

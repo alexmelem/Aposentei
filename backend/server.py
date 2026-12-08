@@ -7843,7 +7843,7 @@ async def support_chat(body: SupportIn, user=Depends(get_user)):
     return {"user": {k: v for k, v in mine.items() if k != "user_id"}, "reply": {k: v for k, v in bot.items() if k != "user_id"}}
 
 
-USER_COLLECTIONS = ("docs_aceites", "drive_analyses", "chat_reports", "ai_reports", "ppp_analyses", "doc_requests", "chat_blocks", "rescissions", "cnis_support", "guia_support", "retirement_alerts", "documents", "user_sessions", "chat_messages", "debit_auth", "adhesions", "cases", "triages", "billing_locks", "quizzes",
+USER_COLLECTIONS = ("pedidos_orgao", "docs_aceites", "drive_analyses", "chat_reports", "ai_reports", "ppp_analyses", "doc_requests", "chat_blocks", "rescissions", "cnis_support", "guia_support", "retirement_alerts", "documents", "user_sessions", "chat_messages", "debit_auth", "adhesions", "cases", "triages", "billing_locks", "quizzes",
                     "billings", "notifications", "support_messages", "gov_credentials", "appointments", "testimonials", "legal_messages", "legal_meetings",
                     "legal_doc_requests", "cnis_extraction_logs", "conferences", "credit_ledger", "laudo_orders", "procuracoes", "consents", "protocolo_service")
 
@@ -16122,6 +16122,43 @@ async def _semdocs_lembrar():
         await db.docs_aceites.update_one({"user_id": a["user_id"], "slug": a["slug"]}, {"$set": {"lembrete_at": now_utc()}})
 
 
+import pedidos_orgao as _ped  # noqa: E402
+
+
+class PedidoOrgaoIn(BaseModel):
+    tipo: str = Field(pattern="^(dtc|ctc)$")
+    orgao: str = Field(default="", max_length=200)
+    cargo: str = Field(default="", max_length=120)
+    matricula: str = Field(default="", max_length=40)
+    pis: str = Field(default="", max_length=20)
+    inicio: str = Field(default="", max_length=20)
+    fim: str = Field(default="", max_length=20)
+    cidade: str = Field(default="", max_length=80)
+    parte_anos: str = Field(default="", max_length=5, pattern=r"^\d{0,2}([.,]\d)?$")
+
+
+@api.post("/pedidos-orgao")
+async def pedido_orgao_criar(body: PedidoOrgaoIn, user=Depends(get_user)):
+    """Pedido pronto de DTC/DTS (RH do órgão) ou CTC (instituto do servidor) para o cliente imprimir e entregar."""
+    if await db.pedidos_orgao.count_documents({"user_id": user["user_id"], "at": {"$gte": now_utc() - timedelta(hours=1)}}) >= 20:
+        raise HTTPException(status_code=429, detail="muitos_pedidos")
+    cpf = re.sub(r"\D", "", user.get("cpf") or "")
+    cpf = f"{cpf[:3]}.{cpf[3:6]}.{cpf[6:9]}-{cpf[9:]}" if len(cpf) == 11 else cpf
+    r = _ped.montar(body.model_dump(), user.get("name") or "", cpf, (now_utc() - timedelta(hours=3)).date())  # data de Brasília
+    pid = f"po_{uuid.uuid4().hex[:10]}"
+    await db.pedidos_orgao.insert_one({"pid": pid, "user_id": user["user_id"], **r, "dados": body.model_dump(), "at": now_utc()})
+    return {"pid": pid, **r}
+
+
+@api.get("/pedidos-orgao/{pid}/docx")
+async def pedido_orgao_docx(pid: str, user=Depends(get_user)):
+    d = await db.pedidos_orgao.find_one({"pid": pid, "user_id": user["user_id"]}, {"_id": 0})
+    if not d:
+        raise HTTPException(status_code=404, detail="not_found")
+    return Response(content=_render_docx(d["titulo"], d["paragrafos"]), media_type=DOCX_MIME,
+                    headers={"Content-Disposition": f'attachment; filename="pedido_{d["tipo"]}.docx"'})
+
+
 class SemDocsIn(BaseModel):
     aceito: bool
 
@@ -18862,13 +18899,20 @@ async def motor_auto_consumidor(slug: str, user=Depends(get_user)):
         return {"usados": [], "dados": {}, "conferencia": [], "faltam": kinds}
     ids = sorted(d["doc_id"] for d in docs[:6])
     prev = await db.motor_autos.find_one({"user_id": user["user_id"], "slug": slug, "docs": ids}, {"_id": 0, "r": 1})
-    if prev:  # mesmos documentos: reaproveita a leitura (sem novo custo de IA)
+    if prev:  # mesmos documentos: reaproveita a leitura, ou a falha dela (sem novo custo de IA a cada visita)
         return prev["r"]
     arqs = []
     for d in docs[:6]:
         b, ct = await run_in_threadpool(_get_object_sync, d["storage_path"])
         arqs.append((b, d.get("content_type") or ct))
-    r = await _motor_ler(slug, arqs, {"user_id": user["user_id"]})
+    try:
+        r = await _motor_ler(slug, arqs, {"user_id": user["user_id"]})
+    except HTTPException as e:
+        if e.status_code in (402, 429):  # sem crédito ou limite: pode tentar de novo depois
+            raise
+        falha = {"usados": [], "dados": {}, "conferencia": [], "faltam": kinds, "erro": "leitura_falhou"}
+        await db.motor_autos.update_one({"user_id": user["user_id"], "slug": slug}, {"$set": {"docs": ids, "r": falha, "em": now_utc()}}, upsert=True)
+        return falha
     r = {**r, "usados": [d.get("filename") or d["kind"] for d in docs[:6]], "faltam": [k for k in kinds if k not in vistos]}
     await db.motor_autos.update_one({"user_id": user["user_id"], "slug": slug}, {"$set": {"docs": ids, "r": r, "em": now_utc()}}, upsert=True)
     return r
