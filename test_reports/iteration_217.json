@@ -1,0 +1,37 @@
+{
+  "summary": "Iter217: all 4 requests work end to end. Backend: 27/27 new tests pass (tests/test_iter217_bpc_acidente_pdf_aniversario.py), and the 43 tests from iter214/215/216 still pass with no changes. (1) Rule dates now fall on the birthday day: born 05/03/1970 gives dates like 05/12/2033 and 05/03/2035. Birthday on day 31 is cut to the last day of the month. A sweep found no future date earlier than today. (2) grau_especial 15/20/25 changes the special rules (16 years with risk: grau 15 = already qualifies at 80%, grau 20 = 05/12/2030 at 78%, grau 25 = 05/12/2035 at 88%). Alerts read 'Faltam 7 anos ... completar os 25 anos' and 'Faltam 2 anos ... 20 anos' and explain the calculation. Special time above the total is capped at the total. An invalid grau falls back to 25. The LTCAT points (engineer/doctor signature, 80/90/85 dB, NHO-01, IBUTG/NHO-06, EPI and Tema 555, habitual and permanent) appear only for beneficio=especial. (3) The client PDF (pdftotext and a rendered image) has the 'Compare as regras' section with one line and bar per rule (name, date, value per month, % of the average, 'chega antes', 'maior valor'), plus the table 'Valor estimado em cada regra'. The layout is clean. (4) The catalog has bpc-loas and auxilio-acidente under 'Pedir e recorrer' with usa_ia=false and creditos_ia=0, and unlocking with the subscription records 0 credits. The BPC and auxilio_acidente engines check all the required points. Frontend at 390x844: Home shows the 'Novo' badge and distinct icons (hand-heart, bandage) after the 'Pedir e recorrer' group is opened. /servico/bpc-loas and /servico/auxilio-acidente calculate and show the result. In the requirement form, 'Tipo de risco (anos exigidos)' with 25/20/15 appears only for especial, and choosing 20 shows the rows on the birthday day and the 'Faltam 2 anos ... 20 anos' alert in the UI. No page errors.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "motores.requerimento_beneficio (line 686)", "issue": "The message when tempo_especial_anos is missing always says 'aposentadoria especial de 25 anos', even when grau_especial=15 or 20 is chosen."},
+      {"endpoint": "motores.bpc", "issue": "With tipo=idoso and no nascimento, the engine shows 'Idade: ? anos' as an error instead of asking for the birth date (no input validation)."},
+      {"endpoint": "BASE_LEGAL requerimento_beneficio", "issue": "The PDF 'Base normativa' footer for aposentadoria especial does not cite IN PRES/INSS 128/2022 or EC 103/2019, although the LTCAT points rely on them."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Home / Vitrine", "issues": ["The 'Novo' badge for BPC and Auxílio-acidente only shows after the user opens 'Pedir e recorrer', and both cards come last in that group (order 15/16, about 2000px down). For the request to highlight the new services, consider a banner or chip on the closed group card, or moving them to the top of the group."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter217_bpc_acidente_pdf_aniversario.py", "/app/test_reports/pytest/iter217.xml"],
+  "action_items": [
+    "Optional: make the 'informe o tempo com risco' message use the chosen grau instead of a fixed 25 years (motores.py:686).",
+    "Optional: make the BPC engine require nascimento when tipo=idoso.",
+    "Optional: add IN 128/2022 and EC 103/2019 to the base_legal of requerimento_beneficio for the especial case.",
+    "Optional UX: make the 'Novo' highlight visible on the Home without opening the 'Pedir e recorrer' group."
+  ],
+  "critical_code_review_comments": [
+    "motores.py is 1613 lines (more than 700): consider splitting the engines into modules (existing debt).",
+    "'import calendar' sits inside requerimento_beneficio: move it to the top of the file.",
+    "The birthday-day adjustment uses calendar.monthrange correctly (no invalid dates)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter217_bpc_acidente_pdf_aniversario.py"],
+  "success_rate": {"backend": "100% (27/27 new + 43/43 regression)", "frontend": "100% of the requested flows"},
+  "seed_data_creation": "ui_setup_iter208.py up/down was used (subscription pedido and usos removed). The motor_resultados created by the test and UI runs were removed by rid. No credits or e-mails were used.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "pytest.ini uses xdist: run single files with -n0. The API test fixture runs ui_setup_iter208.py up and calls POST /api/servicos/{slug}/usar-ilimitado for bpc-loas, auxilio-acidente and requerimento-beneficio before POST /api/motores/{slug}; without that it returns 402 servico_nao_pago. UI testIDs: caminho-pedir-e-recorrer (opens the group), vitrine-novo-{slug}, vitrine-{slug}; form servico-motor-tipo-idoso, servico-motor-pessoas, servico-motor-renda_familia, servico-motor-cadunico-sim, servico-motor-categoria-empregado, servico-motor-sequela-sim, servico-motor-data_cessacao, servico-motor-grau_especial-{25|20|15}; results servico-motor-res-resumo, servico-motor-res-tabela, servico-motor-res-achado-N. The form keeps the last answers from /motores/{slug}/ultimo."
+}

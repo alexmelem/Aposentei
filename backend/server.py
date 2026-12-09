@@ -7913,7 +7913,10 @@ async def account_hard_delete(body: DeleteAccountIn, req: Request, user=Depends(
 CONFERENCE_PROMPT = (
     "Você é um software de conferência FORMAL de documentos previdenciários. Recebe o texto lido do CNIS e/ou do PPP e as respostas do cliente. "
     "Base normativa obrigatória: Lei 8.213/91, EC 103/2019, Decreto 3.048/99 e a Instrução Normativa PRES/INSS nº 128/2022 (cite o artigo da IN 128 sempre que houver); "
-    "pode usar normas complementares (Portarias DIRBEN/INSS 990 e 991/2022, Lei 10.666/2003, LC 123/2006, Lei 8.212/91, NR-15/NR-09, Lei 13.846/2019). "
+    "considere as alterações da IN 128 pelas IN PRES/INSS 170/2024, 188/2025 (tempo de contribuição, atividade abaixo da idade legal, carência do salário-maternidade — ADI 2.110 — e CTC) e 203/2026 (novo requerimento); "
+    "pode usar normas complementares: Portarias DIRBEN/INSS 990/2022 (Livro I, CNIS), 991/2022 (Livro II, concessão), 992/2022 (Livro III, manutenção, pagamento e prova de vida), 993/2022 (Livro IV, processo administrativo, procuração, exigências e prazos), "
+    "994/2022 (Livro V, acumulação), 995/2022 (Livro VI, acordos internacionais), 996/2022 (Livro VII, recursos ao CRPS), 997/2022 (Livro VIII, revisão), 998/2022 (Livro IX, COMPREV) e 999/2022 (Livro X, reabilitação); IN PRES/INSS 138/2022 (consignado); IN INSS 74/2014 (cobrança de valores); "
+    "Lei 10.666/2003, LC 123/2006, Lei 8.212/91, NR-15/NR-09, Lei 13.846/2019. "
     "Decomponha cada requisito OBJETIVO aplicável ao benefício (idade, tempo de contribuição, carência, pontos, regras de transição, "
     "indicadores do CNIS como PEXT, PREC-MENOR-MIN, AEXT-VI, IREM-INDPEND, vínculos sem data de saída, remunerações ausentes, e campos formais e limites do PPP: "
     "responsável técnico, NIT, GFIP/código, agente nocivo, intensidade x limite, EPI eficaz, técnica de medição, períodos) e classifique cada item ISOLADAMENTE como 'Cumprido' ou 'Não Cumprido'. "

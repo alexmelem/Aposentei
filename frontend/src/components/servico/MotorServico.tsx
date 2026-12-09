@@ -13,6 +13,7 @@ import { CampoForm, DO_DOC, type Campo } from "./CampoForm";
 import { ConferenciaGuiada } from "./ConferenciaGuiada";
 import { ComparaCnis } from "./ComparaCnis";
 import { GraficoRegras } from "./GraficoRegras";
+import { GraficoCumprimento } from "./GraficoCumprimento";
 
 import { PlanejamentoExtras } from "./PlanejamentoExtras";
 import { PassosMarcaveis } from "./PassosMarcaveis";
@@ -244,6 +245,7 @@ function Resultado({ r, pdf, base, slug, testID }: { r: any; pdf: (tipo?: "pdf" 
   return (
     <View style={s.root} testID={testID}>
       <RelatorioTopo titulo={r.titulo} rid={r.rid} cliente={r.cliente} emitido={r.em} resumo={r.resumo || []} pendencias={(r.achados || []).filter((a: any) => a.nivel !== "ok").length} testID={testID} />
+      {r.cumprimento ? <GraficoCumprimento c={r.cumprimento} testID={`${testID}-cumprimento`} /> : null}
       {r.achados.map((a: any, i: number) => (
         <View key={i} style={s.ach} testID={`${testID}-achado-${i}`}><MaterialCommunityIcons name={(NIVEL[a.nivel] || NIVEL.alerta).icon as any} size={22} color={(NIVEL[a.nivel] || NIVEL.alerta).cor} /><Text style={[s.lead, { flex: 1 }]}>{a.texto}</Text></View>
       ))}

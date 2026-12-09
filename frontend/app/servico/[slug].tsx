@@ -21,7 +21,7 @@ import { CreditosAviso } from "@/src/components/funcoes/CreditosAviso";
 import { useAssinaturaDesde } from "@/src/utils/assinaturaDesde";
 
 const PECA_PROFISSIONAL = ["peca-judicial-recurso", "acao-justica", "peticao-revisao", "analise-revisao", "revisao-beneficio"];
-const COM_MOTOR = ["isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso", "planejamento-empresario", "requerimento-beneficio"];
+const COM_MOTOR = ["isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso", "planejamento-empresario", "requerimento-beneficio", "bpc-loas", "auxilio-acidente"];
 const COM_FERRAMENTA = ["simulacao-beneficio", "preparacao-pericia", "revisao-beneficio", "pagamento-nao-recebido", ...COM_MOTOR];  // resultado na própria página  // petição judicial: só advogado no espaço do escritório
 import { PrazoRecurso } from "@/src/components/prazos/PrazoRecurso";
 import { colors, fontSize, radius, spacing } from "@/src/theme";

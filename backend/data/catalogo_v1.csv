@@ -7,6 +7,8 @@ consumidor	Conferir o que já foi concedido	5	pagamento-nao-recebido	Análise gu
 consumidor	Projetar o resultado	6	simulacao-beneficio	Simulação do meu benefício	avulso	39700			2		
 consumidor	Agir	7	recurso-negativa	Recurso guiado contra a negativa do INSS	avulso	19700			2		
 consumidor	Agir	14	requerimento-beneficio	Pedido do meu benefício com valor estimado	avulso	9700			1		
+consumidor	Agir	15	bpc-loas	BPC/LOAS: benefício de 1 salário mínimo	avulso	0			0		
+consumidor	Agir	16	auxilio-acidente	Auxílio-acidente por sequela	avulso	0			0		
 consumidor	Agir	8	preparacao-pericia	Preparação para a perícia médica	avulso	14700			1		
 consumidor	Agir	9	acompanhamento-caso	Acompanhamento do meu caso	assinatura		1990	14900	0		cobrança recorrente, sem crédito
 escritorio	Prateleira	1	diagnostico-caso	Diagnóstico do caso	credito				0		

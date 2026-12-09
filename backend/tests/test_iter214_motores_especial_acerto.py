@@ -105,10 +105,10 @@ class TestRequerimento:
     def test_valores_no_minimo_e_teto(self):
         mn, tt = motores.sm((HOJE.year, HOJE.month)), motores.teto((HOJE.year, HOJE.month))
         r = self.res(beneficio="idade", sexo="f", nascimento="05/03/1960", tempo_anos=15, media_atual=1000)
-        vals = [l[3] for l in r["tabela"]["linhas"]]
+        vals = [l[3] for l in r["tabela"]["linhas"] if l[3].startswith("R$")]
         assert all(v == motores._brl(mn) for v in vals)
         r2 = self.res(beneficio="tempo", sexo="f", nascimento="05/03/1962", tempo_anos=40, media_atual=50000)
-        assert all(v == motores._brl(tt) for v in [l[3] for l in r2["tabela"]["linhas"]])
+        assert all(v == motores._brl(tt) for v in [l[3] for l in r2["tabela"]["linhas"] if l[3].startswith("R$")])
 
     def test_sem_nascimento_alerta(self):
         r = self.res(beneficio="tempo", sexo="m", tempo_anos=35, media_atual=4000)
@@ -130,5 +130,5 @@ class TestRequerimento:
         e = motores.esquema("requerimento_beneficio")
         cs = {c["id"]: c for c in e["campos"]}
         for k in ("sexo", "nascimento", "tempo_anos", "media_atual"):
-            assert cs[k]["se"] == {"beneficio": ["idade", "tempo", "especial"]}
+            assert cs[k]["se"] == {"beneficio": ["idade", "tempo", "especial", "pcd"]}
         assert "CNIS" in (motores.ESQUEMAS["requerimento_beneficio"].get("instrucao") or "")  # instrucao é só para a leitura (esquema público a remove)

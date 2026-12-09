@@ -69,13 +69,40 @@ def gerar(r: dict, *, logo_png: bytes | None, nome_marca: str = "Aposentei!", cl
         if b.get("titulo") == "Resumo executivo" and res:
             continue
         story += [_secao(b["titulo"], [Paragraph(f"<b>{_e(x['rotulo'])}</b><br/>{_e(str(x['valor']))}", ST["b"]) for x in b.get("itens") or []]), Spacer(1, 12)]
+    cp = r.get("cumprimento")
+    if cp and cp.get("itens"):  # regra mais vantajosa: carência, tempo e idade (tem x precisa) e o valor
+        valor = f"R$ {cp['valor']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") + " por mês" if cp.get("valor") else "valor pelo fator previdenciário"
+        lin = [Paragraph(f"<b>{_e(cp['regra'])}</b> — {valor}" + (f" ({cp['percentual']}% da média)" if cp.get("percentual") is not None else "") + f" · {_e(cp['data'])}", ST["b"])]
+        for it in cp["itens"]:
+            cor = OK if it["ok"] else ALERTA
+            bw = max(6, (W - 40) * it["pct"] / 100)
+            barra = Table([["", ""]], colWidths=[bw, max(1, W - 40 - bw)], rowHeights=[9])
+            barra.setStyle(TableStyle([("BACKGROUND", (0, 0), (0, 0), cor), ("BACKGROUND", (1, 0), (1, 0), CREME)]))
+            lin += [Paragraph(f"<font color='{'#1E6B47' if it['ok'] else '#8A5A00'}'><b>{'✓ cumprido' if it['ok'] else '! falta'}</b></font> <b>{_e(it['rotulo'])}</b>: tem {_e(it['tem'])} · precisa {_e(it['precisa'])}", ST["b"]), barra]
+        story += [_secao("A regra mais vantajosa para você", lin), Spacer(1, 12)]
+    graf = r.get("grafico") or []
+    if graf:  # comparação das regras: uma barra por regra, com data e valor
+        mx = max([g["valor"] for g in graf] + [1])
+        i_maior = max(range(len(graf)), key=lambda i: graf[i]["valor"])
+        lin = []
+        for i, g in enumerate(graf):
+            cor = DEST if i == 0 else C.HexColor("#E9B23C") if i == i_maior else C.HexColor("#4F8C8A")
+            bw = max(8, (W - 40) * g["valor"] / mx)
+            barra = Table([["", ""]], colWidths=[bw, max(1, W - 40 - bw)], rowHeights=[9])
+            barra.setStyle(TableStyle([("BACKGROUND", (0, 0), (0, 0), cor), ("BACKGROUND", (1, 0), (1, 0), CREME)]))
+            selo = " · chega antes" if i == 0 else ""
+            selo += " · maior valor" if i == i_maior else ""
+            valor = f"R$ {g['valor']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+            lin.append(Paragraph(f"<b>{_e(g['regra'])}</b> — {_e(g['data'])}: <b>{valor} por mês</b> ({g['percentual']}% da média){_e(selo)}", ST["b"]))
+            lin.append(barra)
+        story += [_secao("Compare as regras", lin), Spacer(1, 12)]
     tab = r.get("tabela") or {}
     if tab.get("linhas"):
         cols = tab["colunas"]
         dados = [[_p(c, "bb") for c in cols]] + [[_p(c) for c in ln] for ln in tab["linhas"][:300]]
         t = Table(dados, colWidths=[W / len(cols)] * len(cols), repeatRows=1)
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), CLARO), ("GRID", (0, 0), (-1, -1), 0.5, REGUA), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
-        story += [_p("Detalhe", "h"), Spacer(1, 6), t, Spacer(1, 12)]
+        story += [_p(tab.get("titulo") or "Detalhe", "h"), Spacer(1, 6), t, Spacer(1, 12)]
     rot = r.get("roteiro") or []
     if rot:
         story += [_secao("Passo a passo de aplicação", [Paragraph(f"<b>{i}. {_e(p.get('onde') or '')}</b> — {_e(p.get('texto') or '')}", ST["b"]) for i, p in enumerate(rot, 1)]), Spacer(1, 12)]

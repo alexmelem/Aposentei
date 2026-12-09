@@ -60,11 +60,12 @@ const brl = (c?: number | null) => (c == null ? "" : c === 0 ? "Gratuito" : `R$ 
 // ícone de cada serviço pelo assunto do nome/slug (o primeiro que combinar)
 const ICONES: [RegExp, string][] = [
   [/cnis|vinculo|ctps/, "file-account-outline"], [/pericia/, "stethoscope"], [/recurso|peca|(^|-)acao(-|$)|tese|defesa/, "gavel"],
-  [/pagamento|carta|revisao/, "cash-check"], [/simulacao|planejamento|aposentadoria/, "chart-line"], [/requerimento-beneficio/, "file-send-outline"], [/folha|esocial|evento/, "file-table-outline"],
+  [/pagamento|carta|revisao/, "cash-check"], [/simulacao|planejamento|aposentadoria/, "chart-line"], [/requerimento-beneficio/, "file-send-outline"], [/bpc-loas/, "hand-heart-outline"], [/auxilio-acidente/, "bandage"], [/folha|esocial|evento/, "file-table-outline"],
   [/isencao|restituicao|imposto|enquadramento|retencao|compensacao/, "cash-refund"], [/guia|contribuicao/, "receipt-text-outline"],
   [/auto-infracao|exposicao|auditoria|fiscal/, "shield-search"], [/passivo|envelhecimento|desoneracao|risco/, "chart-bar"],
   [/especial|ppp/, "hard-hat"], [/acompanhamento/, "timeline-clock-outline"], [/diagnostico|relatorio|caso/, "clipboard-search-outline"],
 ];
+const NOVOS = ["bpc-loas", "auxilio-acidente"];  // serviços novos ganham o selo "Novo"
 const iconeDe = (i: any) => ICONES.find(([r]) => r.test(i.slug))?.[1] || "file-document-outline";
 const slugify = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
@@ -155,6 +156,7 @@ export function Vitrine() {
                     <View key={i.slug} style={[s.card, { width: `${(100 - 2 * (scol - 1)) / scol}%` as any }, k === 0 && s.cardTop]}>
                     <Pressable testID={`vitrine-${prof ? "prof-" : ""}${i.slug}`} accessibilityRole="button" accessibilityLabel={`${i.nome}. ${rotulo(i)}`} onPress={() => abrir(i)}
                       style={({ pressed }) => [{ gap: spacing.xs }, pressed && { opacity: 0.85 }]}>
+                      {NOVOS.includes(i.slug) ? <View style={[s.selo, s.seloNovo]} testID={`vitrine-novo-${i.slug}`}><MaterialCommunityIcons name="new-box" size={14} color={colors.onBrandPrimary} /><Text style={[s.seloT, { color: colors.onBrandPrimary }]}>Novo</Text></View> : null}
                       {k === 0 ? <View style={s.selo}><MaterialCommunityIcons name="star" size={14} color={colors.onAccent} /><Text style={s.seloT}>Comece aqui</Text></View> : null}
                       <View style={s.icS}><MaterialCommunityIcons name={iconeDe(i) as any} size={28} color={colors.brandPrimary} /></View>
                       <Text style={s.nome}>{i.nome.split(" — ")[0]}</Text>
@@ -212,6 +214,7 @@ function MaisInfo({ i, prof, testID }: { i: any; prof: boolean; testID: string }
 }
 
 const s = StyleSheet.create({
+  seloNovo: { backgroundColor: colors.success },
   gancho: { fontSize: 14, fontWeight: "700", color: colors.onBrandTertiary, lineHeight: 19 },
   descR: { fontWeight: "800", color: colors.onSurface },
   info: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", minHeight: 36, paddingHorizontal: spacing.sm, borderRadius: radius.pill, backgroundColor: colors.brandTertiary },

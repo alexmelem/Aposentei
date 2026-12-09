@@ -31,6 +31,8 @@ NOMES_CLAROS = {
     "simulacao-beneficio": "Quando e com quanto eu me aposento — simulação por todas as regras",
     "recurso-negativa": "Recorrer da negativa do INSS — recurso guiado, pronto para enviar",
     "requerimento-beneficio": "Pedir o meu benefício ao INSS — documentos, passo a passo e valor estimado",
+    "bpc-loas": "BPC/LOAS — 1 salário mínimo para idoso ou pessoa com deficiência de baixa renda",
+    "auxilio-acidente": "Auxílio-acidente — indenização mensal por sequela de acidente, junto com o salário",
     "preparacao-pericia": "Me preparar para a perícia médica — roteiro e documentos certos",
     "acompanhamento-caso": "Acompanhar o meu pedido no INSS — prazos e próximos passos",
     "isencao-ir-doenca-grave": "Parar de pagar IR por doença grave — pedido de isenção e restituição",
@@ -144,7 +146,7 @@ PRECO_CREDITO_CENT = 700
 SIMILAR_PF = {"relatorio-caso": "leitura-cnis", "relatorio-caso-especial": "leitura-cnis-ppp", "revisao-beneficio": "analise-revisao",
               "pagamento-nao-recebido": "conferencia-pagamento", "simulacao-beneficio": "simulacao-aposentadoria", "recurso-negativa": "recurso-indeferimento",
               "preparacao-pericia": "preparacao-pericia", "isencao-ir-doenca-grave": "isencao-ir-doenca-grave", "restituicao-teto": "restituicao-teto",
-              "guia-contribuicao-atraso": "guia-contribuicao-atraso", "planejamento-empresario": "planejamento-empresario", "requerimento-beneficio": "requerimento-pagamento"}
+              "guia-contribuicao-atraso": "guia-contribuicao-atraso", "planejamento-empresario": "planejamento-empresario", "requerimento-beneficio": "requerimento-pagamento", "bpc-loas": "requerimento-pagamento", "auxilio-acidente": "requerimento-pagamento"}
 
 
 def _preco_pf(itens: dict):

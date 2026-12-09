@@ -21,6 +21,9 @@ def _add(d: date, meses: int) -> date:
     return date(d.year + y, m + 1, min(d.day, 28))
 
 
+import calendar
+
+
 def _idade_meses(nasc: date, em: date) -> int:
     return (em.year - nasc.year) * 12 + em.month - nasc.month - (1 if em.day < nasc.day else 0)
 
@@ -138,7 +141,8 @@ def simular(sexo: str, nascimento: date, tc_hoje: int, tc_na_ec: int, hoje: date
                     st[k] += 1
             if categoria == "rural" and st["rur"]:
                 st["rur"] += 1
-        st["idade"] = _idade_meses(nascimento, d)
+        # hoje: idade exata; meses seguintes: idade completada dentro do mês (a data exata sai no dia do aniversário)
+        st["idade"] = _idade_meses(nascimento, d if i == 0 else date(d.year, d.month, calendar.monthrange(d.year, d.month)[1]))
         for k, r in regras.items():
             if not r["cumpre_em"] and r["ok"](st, d):
                 coef = r["coef"](st)
@@ -146,6 +150,27 @@ def simular(sexo: str, nascimento: date, tc_hoje: int, tc_na_ec: int, hoje: date
                           "valor_estimado_centavos": int(media_centavos * coef / 100) if media_centavos and coef else None})
         if all(r["cumpre_em"] for r in regras.values()):
             break
+    # direito adquirido: regras antigas cumpridas até 13/11/2019 (EC 103/2019, art. 3º) — conferidas com o tempo e a idade daquela data
+    ec = date(2019, 11, 13)
+    if nascimento < ec and categoria in ("geral", "especial", "professor", "pcd"):
+        id_ec = _idade_meses(nascimento, ec)
+        antigas = {
+            "adq_85_95": ("Direito adquirido: regra 86/96 (sem fator)", f"Até 13/11/2019: {30 if mulher else 35} anos de contribuição e idade + tempo somando {86 if mulher else 96} pontos (Lei 8.213/1991, art. 29-C). 100% da média, sem fator previdenciário.",
+                          tc_na_ec >= exig_tc and id_ec + tc_na_ec >= (86 if mulher else 96) * 12, 100),
+            "adq_tempo": ("Direito adquirido: aposentadoria por tempo (com fator)", f"Até 13/11/2019: {30 if mulher else 35} anos de contribuição, sem idade mínima. O valor usa o fator previdenciário (Lei 8.213/1991, art. 29, I).",
+                          tc_na_ec >= exig_tc, None),
+            "adq_idade": ("Direito adquirido: idade (regra antiga)", f"Até 13/11/2019: {60 if mulher else 65} anos de idade e 15 anos de contribuição; 70% + 1% por ano de contribuição (Lei 8.213/1991, arts. 48 e 50).",
+                          id_ec >= (60 if mulher else 65) * 12 and tc_na_ec >= 180, min(70 + tc_na_ec // 12, 100)),
+        }
+        if categoria == "especial":
+            g = int(x.get("grau_especial") or 25)
+            esp_ec = max(0, int(x.get("esp") or 0) - max(0, tc_hoje - tc_na_ec))
+            antigas["adq_especial"] = (f"Direito adquirido: especial de {g} anos (regra antiga)", f"Até 13/11/2019: {g} anos de atividade especial, sem idade mínima e com 100% da média (Lei 8.213/1991, art. 57).", esp_ec >= g * 12, 100)
+        for k, (nome, det, ok, coef) in antigas.items():
+            if ok:
+                regras[k] = {"nome": nome, "detalhe": det, "obs": "Regra antiga: a média usa os 80% maiores salários desde 07/1994, o que costuma aumentar o valor. Peça ao INSS o melhor benefício.",
+                             "salario_minimo": False, "cumpre_em": ec.isoformat(), "ja_cumpre": True, "idade": _txt(id_ec), "contribuicao": _txt(tc_na_ec), "percentual": coef,
+                             "valor_estimado_centavos": int(media_centavos * coef / 100) if media_centavos and coef else None, "adquirido": True}
     lista = [{"regra": k, **{a: b for a, b in v.items() if a not in ("ok", "coef")}} for k, v in regras.items()]
     lista.sort(key=lambda r: r["cumpre_em"] or "9999")
     prim = next((r for r in lista if r["cumpre_em"]), None)

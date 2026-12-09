@@ -4,6 +4,7 @@ isenção de IR por doença grave, restituição de contribuição acima do teto
 Entrada estruturada (preenchida à mão ou pela leitura do documento), cálculo determinístico, roteiro passo a passo e
 conferência dos documentos. Nada é inventado: o que falta vira aviso; valores de tabela vêm das portarias anuais.
 """
+import calendar
 import re
 from datetime import date, timedelta
 
@@ -568,6 +569,7 @@ def pagamento(d, hoje, requerimento=False):
 BENEFICIOS = {
     "idade": ("Aposentadoria por idade", ["Documento com foto e CPF", "CNIS", "Carteira de Trabalho", "Carnês de contribuição, se houver"]),
     "tempo": ("Aposentadoria (regras de transição)", ["Documento com foto e CPF", "CNIS", "Carteira de Trabalho", "Certidão de tempo de serviço público, se houver"]),
+    "pcd": ("Aposentadoria da pessoa com deficiência", ["Documento com foto e CPF", "CNIS", "Carteira de Trabalho", "Laudos médicos com CID e data de início da deficiência", "Relatórios de tratamento e exames"]),
     "especial": ("Aposentadoria especial", ["Documento com foto e CPF", "CNIS", "Carteira de Trabalho", "PPP de cada empresa", "LTCAT, se a empresa fornecer"]),
     "incapacidade": ("Benefício por incapacidade", ["Documento com foto e CPF", "Laudo médico com CID, data e CRM", "Exames e atestados", "Carteira de Trabalho"]),
     "pensao": ("Pensão por morte", ["Certidão de óbito", "Documento do dependente", "Certidão de casamento ou prova de união estável", "Documentos do falecido"]),
@@ -576,38 +578,148 @@ BENEFICIOS = {
 }
 
 
+# ---------------------------------------------------------------- BPC/LOAS (Lei 8.742/1993, arts. 20 a 21-A)
+def bpc(d, hoje):
+    c = (hoje.year, hoje.month)
+    mn = sm(c) or 0
+    pessoas, renda = max(1, int(_n(d.get("pessoas")) or 1)), _n(d.get("renda_familia"))
+    nasc, tipo = _data(d.get("nascimento")), d.get("tipo") or ""
+    if tipo not in ("idoso", "deficiencia"):
+        raise Entrada("Escolha se o pedido é por idade (65 anos ou mais) ou por deficiência.")
+    if tipo == "idoso" and not nasc:
+        raise Entrada("Informe a data de nascimento: o BPC do idoso exige 65 anos ou mais.")
+    per = round(renda / pessoas, 2)
+    idade = (_meses(nasc, hoje) // 12) if nasc else None
+    ach, resumo = [], [("Valor do benefício", f"{_brl(mn)} por mês (1 salário mínimo)"), ("Renda por pessoa da família", _brl(per)), ("Limite", f"{_brl(mn / 4)} (1/4 do salário mínimo)")]
+    if tipo == "idoso":
+        ach.append(_a("ok" if idade is not None and idade >= 65 else "erro", f"Idade: {idade if idade is not None else '?'} anos. O BPC do idoso exige 65 anos ou mais (art. 20)."))
+    else:
+        ach.append(_a("alerta", "Deficiência: o INSS faz perícia médica e avaliação social. Leve laudos com CID, exames e relatórios que mostrem a dificuldade no dia a dia (impedimento de longo prazo, 2 anos ou mais)."))
+    if per <= mn / 4:
+        ach.append(_a("ok", f"A renda por pessoa ({_brl(per)}) está dentro do limite de 1/4 do salário mínimo: o critério de renda é cumprido."))
+    elif per <= mn / 2:
+        ach.append(_a("alerta", f"A renda por pessoa ({_brl(per)}) passa de 1/4, mas fica até 1/2 salário mínimo: ainda é possível, provando gastos com remédios, fraldas, tratamento e alimentação especial e o grau de vulnerabilidade (art. 20, §11, e art. 20-B)."))
+    else:
+        ach.append(_a("erro", f"A renda por pessoa ({_brl(per)}) passa de 1/2 salário mínimo: o pedido tende a ser negado. Confira quem entra na conta: não somam BPC ou aposentadoria de 1 salário mínimo de outro idoso ou pessoa com deficiência da casa (art. 20, §14)."))
+    ach.append(_a("ok" if d.get("cadunico") == "sim" else "erro", "Cadastro Único (CadÚnico): " + ("feito; confira se foi atualizado nos últimos 2 anos." if d.get("cadunico") == "sim" else "obrigatório antes do pedido. Faça ou atualize no CRAS da sua cidade.")))
+    ach.append(_a("alerta", "O BPC não paga 13º nem deixa pensão. Não pode ser recebido junto com aposentadoria ou pensão (exceto pensão especial de natureza indenizatória)."))
+    return _res("BPC/LOAS: benefício de 1 salário mínimo", resumo, ach,
+                [_p("CRAS", "Faça ou atualize o Cadastro Único da família com CPF de todos da casa."),
+                 _p("Meu INSS", f"Toque em 'Novo pedido' e pesquise 'Benefício Assistencial {'ao Idoso' if tipo == 'idoso' else 'à Pessoa com Deficiência'}'."),
+                 _p("Meu INSS", "Anexe documento com foto e CPF de todos, comprovante de residência" + (" e laudos médicos com CID." if tipo == "deficiencia" else ".")),
+                 _p("Depois", "Acompanhe em 'Consultar pedidos'. " + ("Compareça à perícia médica e à avaliação social nas datas marcadas." if tipo == "deficiencia" else "Responda exigências em até 30 dias."))])
+
+
+# ---------------------------------------------------------------- auxílio-acidente (Lei 8.213/1991, art. 86)
+def auxilio_acidente(d, hoje):
+    cat, seq = d.get("categoria") or "", d.get("sequela") or ""
+    media = _n(d.get("media_atual"))
+    cess = _data(d.get("data_cessacao"))
+    ach = []
+    if cat in ("individual", "facultativo"):
+        ach.append(_a("erro", "Contribuinte individual (autônomo, MEI, empresário) e facultativo não têm direito ao auxílio-acidente pela lei atual (Lei 8.213/1991, art. 18, §1º)."))
+    else:
+        ach.append(_a("ok", "Sua categoria tem direito: empregado, empregado doméstico, trabalhador avulso e segurado especial (rural)."))
+    ach.append(_a("ok" if seq == "sim" else "erro", "Sequela: " + ("o acidente deixou sequela que reduz a capacidade para o trabalho que você fazia. É isso que dá direito, mesmo continuando a trabalhar." if seq == "sim" else "sem sequela que reduza a capacidade para o seu trabalho não há auxílio-acidente.")))
+    ach.append(_a("alerta", "Vale para acidente de qualquer natureza (trabalho, trânsito, em casa) e para doença do trabalho. Não precisa de carência."))
+    resumo = [("Valor", f"50% do salário de benefício{f': {_brl(round(media * 0.5, 2))} por mês' if media else ''}")]
+    if cess:
+        resumo.append(("Começa em", _dt(cess + timedelta(days=1)) + " (dia seguinte ao fim do auxílio por incapacidade)"))
+        anos = _meses(cess, hoje) // 12
+        ach.append(_a("alerta" if anos >= 5 else "ok", f"Atrasados: pedindo agora, você pode receber até 5 anos para trás{' (parte mais antiga já prescreveu)' if anos >= 5 else ''} (art. 103, parágrafo único)."))
+    ach.append(_a("ok", "Pode receber junto com o salário. O valor para quando você se aposentar (e entra na média da aposentadoria)."))
+    return _res("Auxílio-acidente: indenização por sequela", resumo, ach,
+                [_p("Separe", "CAT (se foi no trabalho), laudos e exames com a sequela, comunicado de fim do auxílio por incapacidade e carteira de trabalho."),
+                 _p("Meu INSS", "Toque em 'Novo pedido' e pesquise 'Auxílio-Acidente'. Se o INSS negou na alta do auxílio, peça recurso em até 30 dias."),
+                 _p("Perícia", "Na perícia, mostre o que mudou no seu trabalho depois do acidente (força, movimento, visão, audição)."),
+                 _p("Depois", "Se o INSS negar, o recurso ou a ação judicial são caminhos comuns nesse benefício.")])
+
+
+# pontos que o INSS confere no PPP e no LTCAT (IN PRES/INSS 128/2022; Decreto 3.048/1999, art. 68 e anexo IV; NR-15; NHO-01 e NHO-06 da Fundacentro)
+LTCAT_PONTOS = [
+    "LTCAT: o laudo precisa ser assinado por engenheiro de segurança ou médico do trabalho, com data, setor, função e o agente de risco medido. O PPP deve repetir o que está no laudo.",
+    "Ruído: conta como especial acima de 80 dB até 05/03/1997, 90 dB até 18/11/2003 e 85 dB depois. A partir de 19/11/2003 a medição deve seguir a NHO-01 (dose/NEN), e o PPP precisa dizer a técnica usada.",
+    "Calor e químicos: calor medido pelo IBUTG (NHO-06); químicos com o nome do produto e a concentração (ou avaliação qualitativa para os cancerígenos, como benzeno e amianto).",
+    "EPI: para ruído, o protetor não tira o direito (STF, Tema 555). Para os demais agentes, se o PPP marcar 'EPI eficaz: S', o INSS pode negar: guarde provas de que o equipamento não eliminava o risco.",
+    "Habitual e permanente: o PPP deve mostrar que a exposição era parte da rotina do trabalho, não ocasional. Confira também se há responsável pelos registros ambientais em cada período.",
+]
+
+
+def _cumprimento(regras, m, grau, gd, tc, tc_ec, esp, pcd, nasc, hoje) -> dict:
+    """Regra mais vantajosa (maior valor; empate: a que chega antes) e quanto falta de cada requisito: carência, tempo e idade."""
+    ok_v = [r for r in regras if r.get("valor_estimado_centavos")] or regras
+    bv = max(ok_v, key=lambda r: (r.get("valor_estimado_centavos") or 0, -int(r["cumpre_em"].replace("-", ""))))
+    k, ano_c, idade = bv.get("regra", ""), int(bv["cumpre_em"][:4]), _meses(nasc, hoje)
+    idade_req = {"idade": 62 if m else 65, "pedagio_100": 57 if m else 60, "pcd_idade": 55 if m else 60, "adq_idade": 60 if m else 65,
+                 "idade_progressiva": _sim._idade_progressiva(ano_c, m) / 12, "especial_idade": {15: 55, 20: 58, 25: 60}.get(grau, 60)}.get(k)
+    tempo_req = {"idade": 15, "pcd_idade": 15, "adq_idade": 15, "pedagio_100": (30 if m else 35) + max(0, (30 if m else 35) * 12 - tc_ec) / 12,
+                 "especial_pontos": grau, "especial_idade": grau, "adq_especial": grau, "pcd_tempo": {"grave": 20, "moderada": 24, "leve": 28}[gd] + (0 if m else 5)}.get(k, 30 if m else 35)
+    tipo = "especial" if "especial" in k else "pcd" if k.startswith("pcd") else ""
+    tem_t = esp if tipo == "especial" else pcd if tipo == "pcd" else tc
+    fmt = lambda a: _mtxt(int(round(a * 12)))
+    return {"regra": bv["nome"], "data": "já cumpre" if bv.get("ja_cumpre") else _dt(date.fromisoformat(bv["cumpre_em"])),
+            "valor": (bv.get("valor_estimado_centavos") or 0) / 100, "percentual": bv.get("percentual"),
+            "itens": [{"rotulo": "Carência", "tem": f"{tc} contribuições", "precisa": "180 contribuições (15 anos)", "ok": tc >= 180, "pct": min(100, round(tc / 180 * 100))},
+                      {"rotulo": "Tempo de contribuição" + (" especial" if tipo == "especial" else " com deficiência" if tipo == "pcd" else ""), "tem": _mtxt(tem_t), "precisa": fmt(tempo_req),
+                       "ok": tem_t >= tempo_req * 12, "pct": min(100, round(tem_t / max(1, tempo_req * 12) * 100))},
+                      {"rotulo": "Idade", "tem": _mtxt(idade), "precisa": fmt(idade_req) if idade_req else "não exige idade mínima" + (" (soma pontos: idade + tempo)" if "pontos" in k else ""),
+                       "ok": (not idade_req) or idade >= idade_req * 12, "pct": min(100, round(idade / (idade_req * 12) * 100)) if idade_req else 100}]}
+
+
 def requerimento_beneficio(d, hoje):
     b = BENEFICIOS.get(d.get("beneficio"))
     if not b:
         raise Entrada("Escolha o benefício.")
     nome, docs = b
-    resumo, est, tabela, grafico = [("Benefício", nome), ("Documentos", str(len(docs)))], [], None, None
+    resumo, est, tabela, grafico, out_cumpr = [("Benefício", nome), ("Documentos", str(len(docs)))], [], None, None, None
+    grau, gd, esp, pcd, tc_ec = 25, "leve", 0, 0, 0
     media, anos, sexo = _n(d.get("media_atual")), _n(d.get("tempo_anos")), str(d.get("sexo") or "")
-    if d.get("beneficio") in ("idade", "tempo", "especial"):
+    if d.get("beneficio") in ("idade", "tempo", "especial", "pcd"):
         nasc = _data(d.get("nascimento"))
         if media > 0 and anos > 0 and sexo in ("m", "f") and nasc:
             tc = int(anos * 12)
             tc_ec = max(0, tc - _meses(date(2019, 11, 13), hoje))  # tempo em 13/11/2019, supondo contribuição contínua desde então
-            esp = int(_n(d.get("tempo_especial_anos")) * 12) if d.get("beneficio") == "especial" else 0  # regra especial: 25 anos com risco + pontos ou idade mínima (EC 103/2019, arts. 19 e 21)
-            regras = [r for r in _sim.simular(sexo, nasc, tc, tc_ec, hoje, True, int(media * 100), "especial" if esp else "geral", {"esp": esp, "grau_especial": 25} if esp else {})["regras"]
+            grau = int(d.get("grau_especial") or 25) if str(d.get("grau_especial") or "25") in ("15", "20", "25") else 25
+            esp = min(int(_n(d.get("tempo_especial_anos")) * 12), tc) if d.get("beneficio") == "especial" else 0  # nunca maior que o tempo total
+            if esp and esp < grau * 12:
+                est.append(_a("alerta", f"Faltam {_mtxt(grau * 12 - esp)} de trabalho com risco para completar os {grau} anos da aposentadoria especial. A conta das regras especiais supõe que você "
+                                        f"continua nesse trabalho, com PPP, até completar; se parar antes, valem só as regras gerais (o tempo com risco ainda conta a mais até 13/11/2019)."))
+            # regra especial: 15, 20 ou 25 anos com risco + pontos ou idade mínima (EC 103/2019, arts. 19 e 21; Decreto 3.048/1999, anexo IV)
+            pcd = min(int(_n(d.get("tempo_pcd_anos")) * 12), tc) if d.get("beneficio") == "pcd" else 0  # LC 142/2013
+            gd = d.get("grau_deficiencia") if d.get("grau_deficiencia") in ("grave", "moderada", "leve") else "leve"
+            cat, ex = ("especial", {"esp": esp, "grau_especial": grau}) if esp else ("pcd", {"pcd": pcd, "grau_deficiencia": gd}) if pcd else ("geral", {})
+            if d.get("beneficio") == "pcd":
+                est.append(_a("alerta", "Pessoa com deficiência (LC 142/2013): por tempo, 20/24/28 anos (mulher) ou 25/29/33 (homem) conforme o grau grave/moderado/leve, sem idade mínima e com 100% da média; "
+                                        "por idade, 55 (mulher) ou 60 (homem) com 15 anos de contribuição na condição de deficiência. O grau é definido na avaliação médica e social do INSS." + ("" if pcd else " Informe o tempo com deficiência para ver essas regras.")))
+            regras = [r for r in _sim.simular(sexo, nasc, tc, tc_ec, hoje, True, int(media * 100), cat, ex)["regras"]
                       if r.get("cumpre_em") and _meses(nasc, date.fromisoformat(r["cumpre_em"])) <= 80 * 12]  # regra só alcançada depois dos 80 anos não ajuda
+            for r in regras:  # data exata: o mês da regra, no dia do aniversário (as regras contam idade e tempo mês a mês)
+                if r.get("adquirido") or r.get("ja_cumpre"):
+                    continue
+                y, m, _ = map(int, r["cumpre_em"].split("-"))
+                r["cumpre_em"] = date(y, m, min(nasc.day, calendar.monthrange(y, m)[1])).isoformat()
             c = (hoje.year, hoje.month)
             for r in regras:  # o benefício fica entre o salário mínimo e o teto do INSS (Lei 8.213/1991, arts. 29, §2º, e 33)
-                r["valor_estimado_centavos"] = int(round(max(sm(c) or 0, min(teto(c) or 1e9, (r.get("valor_estimado_centavos") or 0) / 100)) * 100))
+                if r.get("percentual") is not None:  # regra com fator previdenciário: valor depende do fator (sem estimativa)
+                    r["valor_estimado_centavos"] = int(round(max(sm(c) or 0, min(teto(c) or 1e9, (r.get("valor_estimado_centavos") or 0) / 100)) * 100))
             regras.sort(key=lambda r: (r["cumpre_em"], -(r.get("percentual") or 0)))
             if regras:
-                b = regras[0]
+                b = next((r for r in regras if r.get("valor_estimado_centavos")), regras[0])  # a primeira regra com valor estimado (regra com fator não tem)
                 v = (b.get("valor_estimado_centavos") or 0) / 100
                 resumo.append(("Valor estimado da aposentadoria", f"{_brl(v)} por mês ({b['nome']}, a partir de {_dt(date.fromisoformat(b['cumpre_em']))})"))
                 tabela = {"titulo": "Valor estimado em cada regra", "colunas": ["Regra", "Quando cumpre", "Percentual", "Valor estimado"],
-                          "linhas": [[r["nome"], "já cumpre" if r.get("ja_cumpre") else _dt(date.fromisoformat(r["cumpre_em"])), f"{r.get('percentual') or 0}%",
-                                      _brl((r.get("valor_estimado_centavos") or 0) / 100)] for r in regras]}
+                          "linhas": [[r["nome"], "já cumpre" if r.get("ja_cumpre") else _dt(date.fromisoformat(r["cumpre_em"])), f"{r['percentual']}%" if r.get("percentual") is not None else "fator previdenciário",
+                                      _brl(r["valor_estimado_centavos"] / 100) if r.get("valor_estimado_centavos") else "depende do fator"] for r in regras]}
                 est.append(_a("ok", f"Estimativa com os documentos enviados (idade, {int(anos)} anos de contribuição e média de {_brl(media)}): veja a tabela com cada regra de transição "
                                     "(idade, idade mínima progressiva, pontos e pedágio). O valor final é calculado pelo INSS e muda se faltar vínculo ou salário no CNIS (EC 103/2019, arts. 15 a 20 e 26)."))
                 grafico = [{"regra": r["nome"], "data": "já cumpre" if r.get("ja_cumpre") else _dt(date.fromisoformat(r["cumpre_em"])),
-                            "valor": (r.get("valor_estimado_centavos") or 0) / 100, "percentual": r.get("percentual") or 0} for r in regras]
+                            "valor": (r.get("valor_estimado_centavos") or 0) / 100, "percentual": r.get("percentual") or 0} for r in regras if r.get("valor_estimado_centavos")]
+                out_cumpr = _cumprimento(regras, sexo == "f", grau, gd, tc, tc_ec, esp, pcd, nasc, hoje)
+                resumo.append(("Regra mais vantajosa", f"{out_cumpr['regra']}: " + (f"{_brl(out_cumpr['valor'])} por mês" if out_cumpr["valor"] else "valor pelo fator previdenciário")))
+                if d.get("beneficio") == "especial":
+                    est += [_a("alerta", x) for x in LTCAT_PONTOS]
                 if d.get("beneficio") == "especial" and not esp:
-                    est.append(_a("alerta", "Informe o tempo de trabalho com risco (com PPP ou pela função até 28/04/1995) para incluir a aposentadoria especial de 25 anos na comparação."))
+                    est.append(_a("alerta", f"Informe o tempo de trabalho com risco (com PPP ou pela função até 28/04/1995) para incluir a aposentadoria especial de {grau} anos na comparação."))
             else:
                 est.append(_a("alerta", "Com esses dados nenhuma regra é cumprida nos próximos anos: confira o tempo e a data de nascimento."))
         else:
@@ -622,6 +734,8 @@ def requerimento_beneficio(d, hoje):
                  _p("Meu INSS", "Anote o número do protocolo e acompanhe em 'Consultar pedidos'; responda exigência em até 30 dias.")], tabela)
     if grafico:
         out["grafico"] = grafico  # comparação visual: data e valor de cada regra lado a lado
+    if out_cumpr:
+        out["cumprimento"] = out_cumpr  # requisitos da regra mais vantajosa: carência, tempo, idade e valor
     return out
 
 
@@ -929,13 +1043,30 @@ ESQUEMAS = {
                                "campos": [{"id": "titular", "rotulo": "Nome do titular", "tipo": "texto"}, {"id": "nb", "rotulo": "Número do benefício", "tipo": "texto"},
                                           {"id": "inicio", "rotulo": "Desde (MM/AAAA, opcional)", "tipo": "competencia"}],
                                "tabela": [_comp_f, {"id": "bruto", "rotulo": "Valor bruto", "tipo": "moeda"}, {"id": "liquido", "rotulo": "Valor líquido", "tipo": "moeda"}], "docs": ["extrato_pagamento"]},
+    "bpc": {"intro": "Responda sobre a família e a renda: o app mostra se cabe o BPC (1 salário mínimo) e o passo a passo.", "docs": [],
+            "campos": [{"id": "tipo", "rotulo": "O pedido é por", "tipo": "opcao", "opcoes": [{"v": "idoso", "r": "Idade (65 anos ou mais)"}, {"v": "deficiencia", "r": "Deficiência"}]},
+                       {"id": "nascimento", "rotulo": "Data de nascimento", "tipo": "data"},
+                       {"id": "pessoas", "rotulo": "Quantas pessoas moram na casa (contando você)", "tipo": "numero"},
+                       {"id": "renda_familia", "rotulo": "Renda total da família por mês (R$)", "tipo": "moeda"},
+                       {"id": "cadunico", "rotulo": "Tem Cadastro Único (CadÚnico) atualizado?", "tipo": "opcao", "opcoes": [{"v": "sim", "r": "Sim"}, {"v": "nao", "r": "Não"}]}]},
+    "auxilio_acidente": {"intro": "Responda sobre o acidente e a sequela: o app mostra se tem direito, o valor e como pedir.", "docs": ["cnis", "ctps"],
+                         "instrucao": "Do CNIS, tire a média dos salários de contribuição desde 07/1994 e a data de fim do último auxílio por incapacidade.",
+                         "campos": [{"id": "categoria", "rotulo": "Como você trabalhava no acidente", "tipo": "opcao", "opcoes": [{"v": "empregado", "r": "Empregado(a) com carteira"}, {"v": "domestico", "r": "Empregado(a) doméstico(a)"}, {"v": "avulso", "r": "Avulso"}, {"v": "especial", "r": "Rural (segurado especial)"}, {"v": "individual", "r": "Autônomo, MEI ou empresário"}, {"v": "facultativo", "r": "Facultativo"}]},
+                                    {"id": "sequela", "rotulo": "Ficou sequela que atrapalha o seu trabalho?", "tipo": "opcao", "opcoes": [{"v": "sim", "r": "Sim"}, {"v": "nao", "r": "Não"}]},
+                                    {"id": "data_cessacao", "rotulo": "Quando terminou o auxílio por incapacidade (se recebeu)", "tipo": "data"},
+                                    {"id": "media_atual", "rotulo": "Média dos salários de contribuição (R$)", "tipo": "moeda"}]},
     "requerimento_beneficio": {"intro": "Escolha o benefício: sai a lista de documentos, o passo a passo do pedido e, nas aposentadorias, o valor estimado em cada regra (envie o CNIS para preencher).",
                                "campos": [{"id": "beneficio", "rotulo": "Benefício", "tipo": "opcao", "opcoes": [{"v": k, "r": v[0]} for k, v in BENEFICIOS.items()]},
-                                          {"id": "sexo", "rotulo": "Sexo", "tipo": "opcao", "opcoes": [{"v": "m", "r": "Masculino"}, {"v": "f", "r": "Feminino"}], "se": {"beneficio": ["idade", "tempo", "especial"]}},
-                                          {"id": "nascimento", "rotulo": "Nascimento", "tipo": "data", "se": {"beneficio": ["idade", "tempo", "especial"]}},
-                                          {"id": "tempo_anos", "rotulo": "Tempo de contribuição hoje (anos)", "tipo": "numero", "se": {"beneficio": ["idade", "tempo", "especial"]}},
-                                          {"id": "media_atual", "rotulo": "Média dos salários de contribuição (R$)", "tipo": "moeda", "se": {"beneficio": ["idade", "tempo", "especial"]}},
-                                          {"id": "tempo_especial_anos", "rotulo": "Tempo de trabalho com risco (anos, com PPP ou enquadramento)", "tipo": "numero", "se": {"beneficio": ["especial"]}}],
+                                          {"id": "sexo", "rotulo": "Sexo", "tipo": "opcao", "opcoes": [{"v": "m", "r": "Masculino"}, {"v": "f", "r": "Feminino"}], "se": {"beneficio": ["idade", "tempo", "especial", "pcd"]}},
+                                          {"id": "nascimento", "rotulo": "Nascimento", "tipo": "data", "se": {"beneficio": ["idade", "tempo", "especial", "pcd"]}},
+                                          {"id": "tempo_anos", "rotulo": "Tempo de contribuição hoje (anos)", "tipo": "numero", "se": {"beneficio": ["idade", "tempo", "especial", "pcd"]}},
+                                          {"id": "media_atual", "rotulo": "Média dos salários de contribuição (R$)", "tipo": "moeda", "se": {"beneficio": ["idade", "tempo", "especial", "pcd"]}},
+                                          {"id": "tempo_especial_anos", "rotulo": "Tempo de trabalho com risco (anos, com PPP ou enquadramento)", "tipo": "numero", "se": {"beneficio": ["especial"]}},
+                                          {"id": "grau_especial", "rotulo": "Tipo de risco (anos exigidos)", "tipo": "opcao", "se": {"beneficio": ["especial"]},
+                                           "opcoes": [{"v": "25", "r": "25 anos: ruído, calor, químicos, hospital, eletricidade (o mais comum)"}, {"v": "20", "r": "20 anos: amianto ou mina de superfície"}, {"v": "15", "r": "15 anos: mina subterrânea, na frente de trabalho"}]},
+                                          {"id": "tempo_pcd_anos", "rotulo": "Tempo de contribuição com a deficiência (anos)", "tipo": "numero", "se": {"beneficio": ["pcd"]}},
+                                          {"id": "grau_deficiencia", "rotulo": "Grau da deficiência (o INSS confirma na avaliação)", "tipo": "opcao", "se": {"beneficio": ["pcd"]},
+                                           "opcoes": [{"v": "grave", "r": "Grave"}, {"v": "moderada", "r": "Moderada"}, {"v": "leve", "r": "Leve"}]}],
                                "docs": ["cnis", "ctps"], "instrucao": "Do CNIS, tire o nascimento, o tempo total de contribuição em anos e a média de todos os salários de contribuição desde 07/1994."},
     "isencao_ir": {"intro": "Informe a doença, a data de início que está no laudo e, de cada ano, o imposto retido no informe de rendimentos da aposentadoria ou pensão.",
                    "campos": [{"id": "doenca", "rotulo": "Doença", "tipo": "opcao", "opcoes": [{"v": x, "r": x} for x in DOENCAS]},
@@ -1016,7 +1147,7 @@ def esquema(motor: str) -> dict:
 
 _FUN = {"folha_esocial": folha_esocial, "retencao": retencao, "desoneracao": desoneracao, "compensacao": compensacao, "passivo": passivo,
         "envelhecimento": envelhecimento, "exposicao": exposicao, "auto": auto, "carta": carta, "pagamento": pagamento,
-        "pagamento_requerimento": lambda d, h: pagamento(d, h, True), "requerimento_beneficio": requerimento_beneficio,
+        "pagamento_requerimento": lambda d, h: pagamento(d, h, True), "requerimento_beneficio": requerimento_beneficio, "bpc": bpc, "auxilio_acidente": auxilio_acidente,
         "isencao_ir": isencao_ir, "restituicao_teto": restituicao_teto}
 
 
@@ -1031,7 +1162,7 @@ def rodar(motor: str, dados: dict, hoje: date, selic: dict | None = None) -> dic
 MOTOR_DE = {"conferencia-evento-folha": "folha_esocial", "conferencia-retencao": "retencao", "simulacao-desoneracao": "desoneracao", "conferencia-compensacao": "compensacao",
             "diagnostico-passivo": "passivo", "mapa-envelhecimento": "envelhecimento", "auditoria-exposicao": "exposicao", "mapa-auto-infracao": "auto",
             "conferencia-carta": "carta", "conferencia-pagamento": "pagamento", "requerimento-pagamento": "pagamento_requerimento",
-            "requerimento-beneficio-trabalhador": "requerimento_beneficio", "requerimento-beneficio": "requerimento_beneficio",
+            "requerimento-beneficio-trabalhador": "requerimento_beneficio", "requerimento-beneficio": "requerimento_beneficio", "bpc-loas": "bpc", "auxilio-acidente": "auxilio_acidente",
             "isencao-ir-doenca-grave": "isencao_ir", "restituicao-teto": "restituicao_teto", "guia-contribuicao-atraso": "guia_atraso"}
 
 
@@ -1497,6 +1628,25 @@ for _f in ESQUEMAS["planejamento"]["campos"] + ESQUEMAS["planejamento"]["tabela"
     ROTULOS.setdefault(_f["id"], re.sub(r"\s*\(.*\)$", "", _f["rotulo"]))
 
 # ---------------------------------------------------------------- base normativa de cada serviço (mostrada no resultado e na tela da equipe)
+# normas do INSS usadas pelo sistema (dez/2026); a IN 128/2022 é a base geral e as Portarias DIRBEN 990 a 999/2022 são os "Livros" que a detalham
+IN128 = "IN PRES/INSS 128/2022 (alterada pelas IN 170/2024, 188/2025 e 203/2026)"
+NORMAS_INSS = {
+    "IN PRES/INSS 128/2022": "Regras gerais de direito previdenciário: do CNIS à concessão, manutenção e revisão (substituiu a IN 77/2015).",
+    "IN PRES/INSS 170/2024 e 188/2025": "Ajustes na IN 128: tempo de contribuição, atividade abaixo da idade legal, carência do salário-maternidade (ADI 2.110) e CTC.",
+    "IN PRES/INSS 203/2026": "Ajuste na IN 128: limites para novo requerimento em situações específicas do processo administrativo.",
+    "Portaria DIRBEN/INSS 990/2022 (Livro I)": "Cadastro, administração e retificação de informações do segurado no CNIS.",
+    "Portaria DIRBEN/INSS 991/2022 (Livro II)": "Reconhecimento de direitos e concessão de benefícios do RGPS.",
+    "Portaria DIRBEN/INSS 992/2022 (Livro III)": "Manutenção de benefícios: pagamento, prova de vida e bloqueios.",
+    "Portaria DIRBEN/INSS 993/2022 (Livro IV)": "Processo administrativo previdenciário: procuração, exigências e prazos.",
+    "Portaria DIRBEN/INSS 994/2022 (Livro V)": "Acumulação de benefícios.",
+    "Portaria DIRBEN/INSS 995/2022 (Livro VI)": "Acordos internacionais de previdência.",
+    "Portaria DIRBEN/INSS 996/2022 (Livro VII)": "Recursos administrativos ao CRPS.",
+    "Portaria DIRBEN/INSS 997/2022 (Livro VIII)": "Revisão de benefícios.",
+    "Portaria DIRBEN/INSS 998/2022 (Livro IX)": "Compensação previdenciária (COMPREV).",
+    "Portaria DIRBEN/INSS 999/2022 (Livro X)": "Reabilitação profissional.",
+    "IN PRES/INSS 138/2022": "Empréstimo e crédito consignado em benefícios (atualizada pelas IN 181, 190 e 191).",
+    "IN INSS 74/2014": "Apuração e cobrança de valores devidos ao INSS (benefício pago indevidamente).",
+}
 USA_TABELA = {"retencao", "restituicao_teto", "guia_atraso", "carta", "planejamento"}
 BASE_LEGAL = {
     "folha_esocial": ["Lei 8.212/1991, arts. 22, 28 e 32", "Decreto 3.048/1999, art. 225", "IN RFB 2.005/2021 (DCTFWeb)", "Leiautes do eSocial S-1200 e S-1299"],
@@ -1504,17 +1654,19 @@ BASE_LEGAL = {
     "desoneracao": ["Lei 12.546/2011, arts. 7º a 9º", "Lei 14.973/2024 (reoneração gradual 2025–2028)", "IN RFB 2.053/2021"],
     "compensacao": ["Lei 8.212/1991, art. 89", "CTN, arts. 165 e 168", "Lei 9.430/1996, art. 74", "IN RFB 2.055/2021"],
     "passivo": ["Lei 8.212/1991, art. 22, II", "Lei 8.213/1991, art. 57, §§ 6º e 7º", "Lei 9.430/1996, art. 44 (multa de ofício)", "CTN, art. 173 (decadência)"],
-    "envelhecimento": ["EC 103/2019, arts. 15 a 20 (regras de transição)", "Lei 8.213/1991, art. 48"],
-    "exposicao": ["Lei 8.213/1991, arts. 57 e 58", "Decreto 3.048/1999, Anexo IV", "NR-15 e NR-1 (PGR)", "STF, Tema 555 (ARE 664.335)"],
+    "envelhecimento": ["EC 103/2019, arts. 15 a 20 (regras de transição)", "Lei 8.213/1991, art. 48", IN128, "Portaria DIRBEN/INSS 991/2022 (Livro II)"],
+    "exposicao": ["Lei 8.213/1991, arts. 57 e 58", "Decreto 3.048/1999, Anexo IV", "NR-15 e NR-1 (PGR)", "STF, Tema 555 (ARE 664.335)", IN128 + " (atividade especial, PPP e LTCAT)"],
     "auto": ["Decreto 70.235/1972, arts. 15 a 17", "Lei 8.218/1991, art. 6º (redução da multa)", "CTN, arts. 150, § 4º, e 173, I", "STJ, Tema 478"],
-    "carta": ["EC 103/2019, art. 26 (cálculo do benefício)", "Lei 8.213/1991, arts. 29, 33 e 103", "Decreto 3.048/1999, art. 32"],
-    "pagamento": ["Lei 8.213/1991, arts. 41-A e 103, parágrafo único", "Decreto 3.048/1999, art. 166"],
-    "pagamento_requerimento": ["Lei 8.213/1991, arts. 41-A e 103, parágrafo único", "Lei 9.784/1999, art. 49 (prazo de decisão)"],
-    "requerimento_beneficio": ["Lei 8.213/1991, arts. 42 a 80", "Decreto 3.048/1999, art. 176", "Portaria DIRBEN/INSS 991/2022"],
+    "carta": ["EC 103/2019, art. 26 (cálculo do benefício)", "Lei 8.213/1991, arts. 29, 33 e 103", "Decreto 3.048/1999, art. 32", IN128, "Portaria DIRBEN/INSS 997/2022 (Livro VIII, revisão)"],
+    "pagamento": ["Lei 8.213/1991, arts. 41-A e 103, parágrafo único", "Decreto 3.048/1999, art. 166", "Portaria DIRBEN/INSS 992/2022 (Livro III, pagamento e bloqueios)", "IN PRES/INSS 138/2022 (consignado)", "IN INSS 74/2014 (cobrança de valores)"],
+    "pagamento_requerimento": ["Lei 8.213/1991, arts. 41-A e 103, parágrafo único", "Lei 9.784/1999, art. 49 (prazo de decisão)", "Portaria DIRBEN/INSS 992/2022 (Livro III)", "Portaria DIRBEN/INSS 993/2022 (Livro IV, prazos e exigências)"],
+    "bpc": ["Lei 8.742/1993, arts. 20 a 21-A", "Decreto 6.214/2007", "Lei 14.176/2021", IN128, "Portaria DIRBEN/INSS 991/2022 (Livro II)", "Portaria DIRBEN/INSS 994/2022 (Livro V, acumulação)"],
+    "auxilio_acidente": ["Lei 8.213/1991, arts. 18, §1º, 26, I, 86 e 103", "Decreto 3.048/1999, art. 104", IN128, "Portaria DIRBEN/INSS 991/2022 (Livro II)", "Portaria DIRBEN/INSS 994/2022 (Livro V, acumulação)", "Portaria DIRBEN/INSS 999/2022 (Livro X, reabilitação)"],
+    "requerimento_beneficio": ["Lei 8.213/1991, arts. 42 a 80", "Decreto 3.048/1999, art. 176", "Portaria DIRBEN/INSS 991/2022", "EC 103/2019, arts. 15 a 21 e 26", "Decreto 3.048/1999, art. 68 e Anexo IV (especial)", "LC 142/2013 (pessoa com deficiência)", IN128, "Portaria DIRBEN/INSS 993/2022 (Livro IV, processo administrativo)"],
     "isencao_ir": ["Lei 7.713/1988, art. 6º, XIV e XXI", "Lei 9.250/1995, art. 30", "Decreto 9.580/2018 (RIR), art. 35, II, b", "STJ, Súmulas 598 e 627; Tema 1.037", "STF, ADI 6.025"],
     "restituicao_teto": ["Lei 8.212/1991, arts. 28, § 5º, e 89", "Decreto 3.048/1999, art. 216, § 26", "CTN, arts. 165 e 168", "IN RFB 2.055/2021"],
-    "guia_atraso": ["Lei 8.212/1991, arts. 21, 30, II, e 45-A", "Lei 9.430/1996, art. 61 (multa e juros)", "Lei 8.213/1991, art. 27, II (carência)", "Decreto 3.048/1999, arts. 216 e 239"],
-    "planejamento": ["EC 103/2019, arts. 15 a 20 e 26", "Lei 8.212/1991, arts. 21, 22 e 28", "LC 123/2006, art. 13, VI (CPP no Simples)", "LC 123/2006, art. 18-A, § 3º, IV (MEI)"],
+    "guia_atraso": ["Lei 8.212/1991, arts. 21, 30, II, e 45-A", "Lei 9.430/1996, art. 61 (multa e juros)", "Lei 8.213/1991, art. 27, II (carência)", "Decreto 3.048/1999, arts. 216 e 239", IN128 + " (recolhimento em atraso e indenização)", "Portaria DIRBEN/INSS 990/2022 (Livro I, CNIS)"],
+    "planejamento": ["EC 103/2019, arts. 15 a 20 e 26", "Lei 8.212/1991, arts. 21, 22 e 28", "LC 123/2006, art. 13, VI (CPP no Simples)", "LC 123/2006, art. 18-A, § 3º, IV (MEI)", IN128 + " (tempo de contribuição e CTC)", "Portaria DIRBEN/INSS 990/2022 (Livro I, acerto do CNIS)", "Portaria DIRBEN/INSS 998/2022 (Livro IX, COMPREV/CTC)"],
 }
 
 

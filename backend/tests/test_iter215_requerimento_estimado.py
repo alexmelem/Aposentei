@@ -61,7 +61,7 @@ class TestMotorRequerimento:
 
     def test_teto_para_media_alta(self):
         r = _res(beneficio="tempo", sexo="m", nascimento="10/05/1960", tempo_anos="45", media_atual="20000")
-        assert max(_brl2f(l[3]) for l in r["tabela"]["linhas"]) <= M.teto((2026, 12)) + 0.01
+        assert max(_brl2f(l[3]) for l in r["tabela"]["linhas"] if l[3].startswith("R$")) <= M.teto((2026, 12)) + 0.01
 
     @pytest.mark.parametrize("faltando", ["nascimento", "media_atual", "tempo_anos", "sexo"])
     def test_sem_dados_alerta_cnis(self, faltando):

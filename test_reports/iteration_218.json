@@ -1,0 +1,55 @@
+{
+  "summary": "Iter218 checked (A) the INSS legal basis, (B) acquired-right rules, (C) the 'regra mais vantajosa' card and PDF and (D) the disability (PcD) retirement. Backend: 26 of 29 new tests pass (tests/test_iter218_direito_adquirido_pcd_cumprimento.py). The 3 failures are real bugs, explained below. The 70 regression tests from iter214-217 all pass. (A) BASE_LEGAL has the right portarias in every motor. NORMAS_INSS exists. CONFERENCE_PROMPT cites IN 170/188/203 and Portarias 990-999, but 995 is left out (also missing from NORMAS_INSS). (B) simular adds 'Direito adquirido: regra 86/96 (sem fator)', 'aposentadoria por tempo (com fator)', 'idade (regra antiga)' and 'especial de N anos', each with cumpre_em 2019-11-13, ja_cumpre and adquirido=True. People with nothing in 2019 get none of these rules. Planejamento still runs. (C)/(D) For the PcD benefit, the PcD rules (LC 142) and the alert show up. 'cumprimento' always has 3 items (Carência, Tempo, Idade) and picks the highest value. The PDF has 'A regra mais vantajosa para você' before 'Compare as regras', with cumprido/falta and tem/precisa. The table shows 'fator previdenciário'/'depende do fator'. UI at 390x844: the PcD option shows the time-with-disability and grau fields. The card servico-motor-res-cumprimento shows the value and 3 bars (item-0..2) above the 'Compare as regras' chart (servico-motor-res-grafico), with no cut or overflowing text. Bugs found: (1) the 'Valor estimado da aposentadoria' summary shows 'R$ 0,00 por mês' when the first rule is the acquired-right rule with fator; (2) age-based dates land 1 month late when today's day is before the birth day, or when the birth day is 29-31; (3) planejamento shows '100%' and 'Aposenta em 13/11/2019' for the rule with fator. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "motores.requerimento_beneficio (resumo 'Valor estimado da aposentadoria')", "issue": "Case: man, 10/05/1965, 43 years of contribution, average R$ 4.000. The rules are sorted by (cumpre_em, -percentual), so regras[0] is 'Direito adquirido: aposentadoria por tempo (com fator)'. Its valor_estimado_centavos is None, and the summary shows 'R$ 0,00 por mês (Direito adquirido: aposentadoria por tempo (com fator), a partir de 13/11/2019)'. Also seen in the UI. Fix: use the first rule that has a value (or the cumprimento rule) for that summary line. Reference: motores.py:706-709", "priority": "HIGH"},
+      {"endpoint": "simulacao.simular + requerimento_beneficio (dates by birthday)", "issue": "Dates based on age come out 1 month late. Born 10/05/1975 with today = 09/12/2026: 'Aposentadoria por idade' shows 10/06/2040 instead of 10/05/2040. Born 30/05/1975: always 30/06/2040, even when today is the 30th. Root cause: simular walks month by month on day min(hoje.day, 28) (_add), and _idade_meses subtracts a month when em.day < nasc.day. requerimento_beneficio then only moves the day to nasc.day and keeps the late month. Fix: count age by month (ignore the day) inside the loop, or run the loop on day = nasc.day. Reference: simulacao.py:20-26 and 160-170; motores.py:696-700", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "motores.planejamento", "issue": "When the first rule is 'Direito adquirido: aposentadoria por tempo (com fator)' (percentual None), the summary shows 'Percentual do benefício: 100%', 'Aposenta em 13/11/2019' and 'Data provável: 13/11/2019 ..., em 0 meses'. It still recommends a monthly contribution ('Forma que mais compensa ... R$ 932,31 por mês') even though the person can already retire."},
+      {"endpoint": "motores.NORMAS_INSS / server.CONFERENCE_PROMPT", "issue": "Portaria DIRBEN/INSS 995/2022 (Livro VI, Acordos Internacionais) is missing, so the list is not really 990 to 999."},
+      {"endpoint": "motores.BASE_LEGAL['requerimento_beneficio']", "issue": "LC 142/2013 is not listed, even though the PcD benefit is supported (it only appears in the alerts)."},
+      {"endpoint": "motores._cumprimento", "issue": "For adq_85_95 the Idade item says only 'não exige idade mínima', without '(soma pontos: idade + tempo)', because the key has no 'pontos'. Rule idade (art. 18) asks 15 years for men in all cases; the permanent rule for people who joined after 13/11/2019 asks 20 years."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "requerimento-beneficio > Aposentadoria (tempo) with acquired right", "issue": "The summary card shows 'Valor estimado da aposentadoria R$ 0,00 por mês' (backend bug 1). The table shows 'Aposentadoria por idade 10/06/2030' for someone born 10/05/1965 (backend bug 2).", "affected_testIDs": ["servico-motor-res-resumo", "servico-motor-res-tabela"]}
+    ],
+    "design_issues": [
+      {"screen": "/servico/requerimento-beneficio result", "issues": ["The 'A regra mais vantajosa para você' card renders after all the achados and 'Separe:' alerts (about y=2600px at 390x844). This is the key answer: move it right after the summary.", "The tempo_pcd_anos and grau_deficiencia fields have no hint (lightbulb) button, unlike the other fields."]}
+    ],
+    "react_native_issues": []
+  },
+  "missing_retirement_rules": [
+    "Transição da EC 20/1998 (art. 9º): aposentadoria proporcional com 53/48 anos + 30/25 anos + pedágio de 40%, e direito adquirido à proporcional/integral até 16/12/1998",
+    "Direito adquirido do professor até 13/11/2019 (25/30 anos de magistério com fator; pontos 81/91 do art. 29-C, § 3º)",
+    "Direito adquirido rural (55/60 anos + 15 anos rurais até 2019) e híbrida pela regra antiga (60 anos para a mulher); as categorias rural e servidor não recebem regras adquiridas",
+    "Servidor: direito adquirido e transições das EC 41/2003 e 47/2005 (art. 6º da EC 41, art. 3º da EC 47)",
+    "requerimento_beneficio cobre apenas idade/tempo/especial/pcd: faltam professor, rural, híbrida e servidor (existem só em simulacao/planejamento)",
+    "PcD: tempo misto (conversão do tempo comum ou com deficiência por grau, Decreto 3.048, art. 70-E) e mudança de grau ao longo do tempo",
+    "Especial: conversão do tempo especial em comum até 13/11/2019 (1,4 homem / 1,2 mulher) nas regras gerais de requerimento_beneficio (o alerta menciona, a conta não usa)",
+    "Observação: não existe pedágio de 50% do professor na EC 103 (o art. 17 não tem redução para professor), então não é uma regra que falta"
+  ],
+  "test_report_links": ["/app/backend/tests/test_iter218_direito_adquirido_pcd_cumprimento.py", "/app/test_reports/pytest/iter218.xml", "/app/test_reports/pytest/iter218_regressao.xml"],
+  "action_items": [
+    "Fix the 'Valor estimado da aposentadoria' summary so it never uses a fator rule with no value (motores.py:706-709)",
+    "Fix the month-late age dates (simulacao._add/_idade_meses in the loop, then the day rewrite in motores.py:696-700). Re-run test_data_idade_no_mes_do_aniversario",
+    "planejamento: do not show 100% or a contribution plan when the first rule is the acquired-right rule with fator",
+    "Add Portaria 995/2022 (Livro VI) to NORMAS_INSS and CONFERENCE_PROMPT, and LC 142/2013 to BASE_LEGAL['requerimento_beneficio']",
+    "Move GraficoCumprimento right after the summary in MotorServico.Resultado",
+    "Optional: add the missing rules listed in missing_retirement_rules"
+  ],
+  "critical_code_review_comments": [
+    "server.py is 21k lines and motores.py 1.6k lines: should be split into modules",
+    "_cumprimento picks rules with a value (clamped to the salário mínimo and the teto) and leaves out fator rules. This is correct for 'maior valor', but the regras[0] summary does not follow the same logic"
+  ],
+  "updated_files": ["/app/backend/tests/test_iter218_direito_adquirido_pcd_cumprimento.py"],
+  "success_rate": {"backend": "26/29 new tests (90%) + 70/70 regression", "frontend": "100% of the requested UI checks; 2 data bugs visible (come from the backend)"},
+  "seed_data_creation": "Temporary subscription from ui_setup_iter208.py up/down, removed. The motor_resultados created by the tests and the UI were deleted by rid. The 'last answers' of teste@inssfacil.com in requerimento-beneficio were overwritten by the UI run (beneficio=tempo, 10/05/1965, 43 years, 4000).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with -n0 (pytest.ini uses xdist and the ui_setup files share /tmp/iter208_ui.json). The 3 failing tests in iter218 are intentional (bugs). UI: login /pin > pin-cpf 99856982901 > pin-modo-senha > pin-senha teste123 > pin-acao; /servico/requerimento-beneficio > servico-usar-ilimitado; fields servico-motor-beneficio-pcd, -sexo-m, -nascimento, -tempo_anos, -media_atual, -tempo_pcd_anos, -grau_deficiencia-{grave|moderada|leve}, -calcular; result servico-motor-res-cumprimento(-valor, -item-0..2), servico-motor-res-grafico, servico-motor-res-resumo, servico-motor-res-tabela. The environment date was 09/12/2026, which makes bug 2 show up.",
+  "rca_of_issue": "Bug 2: simular builds each month with _add(hoje, i), with the day capped at 28 and taken from today. _idade_meses(nasc, d) subtracts 1 month when d.day < nasc.day, so the age threshold is reached in the month after the birthday. requerimento_beneficio rewrites only the day (nasc.day) and keeps that late month. Reproduce: M.rodar('requerimento_beneficio', {beneficio:'idade', sexo:'m', nascimento:'10/05/1975', tempo_anos:'20', media_atual:'4000'}, date(2026,12,9)) gives 10/06/2040."
+}
