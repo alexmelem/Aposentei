@@ -1,0 +1,44 @@
+{
+  "summary": "Tested the 'Não sei qual escolher' lightbulb help at 390x844. Consumer requerimento-beneficio (teste@inssfacil.com) works: beneficio, sexo, grau_especial and grau_deficiencia show the -nao-sei pill (44px tall). The pill opens the -balao with the intro and an explanation for each option (-como-escolher). Picking an option closes the balloon, and only one balloon is open at a time. Focusing tempo_especial/magisterio/rural/1998/pcd shows the detailed tips. No text is cut, nothing overflows horizontally and there are no page errors. Office Simulador (test_owner_desat) works: espaco-sim-cat-ajuda opens a 6-option panel and switches to 'Fechar a ajuda'. grau-esp and grau-pcd help also works and the chips are 44-48px tall. Generic lightbulb text shows on option fields without specific help (bpc-loas tipo, auxilio-acidente sequela). HIGH bug: AJUDA_OPCOES is looked up by field id only, so 'categoria' (written for the Simulador) also appears on other motors. In auxilio-acidente it shows WRONG help: the option 'Rural (segurado especial)' (v=especial) is explained as 'Trabalho com ruído alto, calor, químicos... PPP', and the intro tells the user to pick 'Comum', which is not an option. Backend: test_iter223 10/10 pass.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "AjudaEscolha AJUDA_OPCOES['categoria'] reused by CampoForm (auxilio-acidente field 'categoria')", "issue": "Key collision. The auxilio-acidente options are empregado/domestico/avulso/especial/individual/facultativo. The panel shows the Simulador intro (\"Na dúvida, use 'Comum'\", but there is no Comum option) and explains 'Rural (segurado especial)' with the special-activity text (ruído/calor/PPP). This is misleading legal guidance. Verified in the UI. Reference: src/components/servico/CampoForm.tsx:89, AjudaEscolha.tsx:26", "testID": "servico-motor-categoria-nao-sei / servico-motor-categoria-como-escolher", "priority": "HIGH"},
+      {"component": "CampoForm in guia-contribuicao-atraso (field 'categoria', keys socio_20/ci_20/fac_20/fac_11/baixa_renda)", "issue": "Found in code review, not checked in the UI (the service was not contracted for the test user). No option matches AJUDA_OPCOES.categoria, so the 'Não sei qual escolher' pill would open a panel with only the wrong 'use Comum' intro and no items. Reference: backend/motores.py:1132, CampoForm.tsx:89", "testID": "servico-motor-categoria-nao-sei", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/servico/requerimento-beneficio (beneficio help)", "issues": [
+        "PainelAjuda sits inside the balloon's icon row (balloon padding + 20px icon + panel padding), so at 390px it is only 260px wide and about 2050px tall for 11 options. The user must scroll a lot to get back to the chips. Suggest rendering the panel full width below the balloon text, or making each item tappable to select that option.",
+        "The balloon generic text and the panel intro repeat each other (grau_deficiencia: 'Escolha o que mais parece com o seu dia a dia' appears twice)."
+      ]},
+      {"screen": "grau_especial / grau_deficiencia panels (motor and Simulador)", "issues": ["Every item title repeats as the first words of its description ('25 anos: ruído...' then '25 anos: o mais comum...'; 'Grave' then 'Grave: depende...'). Remove the prefix from the itens text."]},
+      {"screen": "CampoForm lightbulb (-dica)", "issues": ["The icon button is 36x36. hitSlop is ignored on react-native-web, so the web touch target is below 44px. Use width/height 44."]},
+      {"screen": "Simulador", "issues": ["The technical number inputs (Anos de atividade especial, magistério, rural, com deficiência, serviço público, Tempo em 13/11/2019, Média) have no lightbulb tips, even though CampoForm has detailed tips for the same concepts. This conflicts with the user's request to always show the lamp on technical criteria."]},
+      {"screen": "Generic option tip", "issues": ["The generic text says '...explique no campo de observação', but the motor forms checked (bpc-loas, auxilio-acidente) have no observation field."]}
+    ],
+    "react_native_issues": [
+      {"component": "AjudaEscolha accessibilityState.expanded", "issue": "aria-expanded is not rendered on web (attribute was None). Add the aria-expanded prop for web accessibility. Reference: src/components/servico/AjudaEscolha.tsx:64"}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter223_ficha_calculo_pendencias.py"],
+  "action_items": [
+    "HIGH: Scope AJUDA_OPCOES per context. Rename the Simulador key to 'categoria_simulador' (Simulador.tsx:75). Add a correct help entry for the auxilio-acidente 'categoria' (empregado/doméstico/avulso/segurado especial have the right; individual/facultativo do not). Either add one for guia_atraso categoria or show the 'Não sei' pill only when at least one option has an item.",
+    "Move PainelAjuda out of the balloon icon row in CampoForm so it uses full width (or make items tappable to select).",
+    "Remove the duplicated title prefix from the grau_especial/grau_deficiencia itens texts.",
+    "Make the CampoForm -dica icon 44x44 (hitSlop does not work on web).",
+    "Add lightbulb tips to the Simulador technical inputs (EXTRA fields, Tempo em 13/11/2019, Média).",
+    "Note: the office Simulador 'Simular' returned 'Créditos insuficientes' for test_owner_desat. The office has no credits, so the simulation result could not be checked there."
+  ],
+  "critical_code_review_comments": [
+    "AJUDA_OPCOES.grau alias (AjudaEscolha.tsx:55) is not used by any motor field id, so it is dead code.",
+    "CampoForm looks up help with AJUDA_OPCOES[c.id] only, with no check of slug or option values. Any future field id 'categoria'/'sexo'/'beneficio' with different values will silently show wrong help."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (10/10 iter223)", "frontend": "85% (help UI works in requerimento-beneficio and Simulador; wrong help on auxilio-acidente categoria)"},
+  "seed_data_creation": "None. Only read and UI interactions were done; no Simulador or motor computation was submitted successfully.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login by setting localStorage 'inss_facil_token' to the JSON string of session_token from POST /api/auth/login. Motor testIDs: servico-motor-{campo}-nao-sei / -dica / -balao / -como-escolher / -{valor}. Simulador: espaco-sim-cat-ajuda, espaco-sim-cat-como-escolher, espaco-sim-grau-esp-ajuda, espaco-sim-grau-pcd-ajuda. The help is tested on /servico/auxilio-acidente (categoria field). guia-contribuicao-atraso is not contracted for teste@inssfacil.com.",
+  "rca_of_issue": "The wrong help on auxilio-acidente happens because CampoForm.tsx:89 takes AJUDA_OPCOES[c.id] for any option field. 'categoria' was added for the Simulador (values geral/especial/...) but the auxilio-acidente motor also has a field with id 'categoria' and the value 'especial' means segurado especial (rural). Steps: log in as teste@inssfacil.com, open /servico/auxilio-acidente and tap 'Não sei qual escolher' under 'Como você trabalhava no acidente'. Fix: use a separate key for the Simulador and add correct per-field help."
+}

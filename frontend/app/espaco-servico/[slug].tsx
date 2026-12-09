@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Simulador } from "@/src/components/servico/Simulador";
 import { CorrecaoVinculos } from "@/src/components/servico/CorrecaoVinculos";
 import { ConferenciaPpp } from "@/src/components/office/ConferenciaPpp";
@@ -23,7 +23,9 @@ type Ex = { kind: string; label: string; formato: string; obrigatorio: boolean }
 /** Escritório, contábil e empresa: o serviço consome crédito; consumido, mostra o documento exigido e abre a ferramenta. */
 export default function EspacoServico() {
   const router = useRouter();
-  const { slug = "" } = useLocalSearchParams<{ slug: string }>();
+  const { slug = "", cliente } = useLocalSearchParams<{ slug: string; cliente?: string }>();
+  const [doCliente, setDoCliente] = useState<any>(null);  // dados do CNIS lido na ficha do cliente
+  useEffect(() => { if (cliente) api<any>(`/office/clients/${cliente}/calculo-dados`).then(setDoCliente).catch(() => setDoCliente(false)); }, [cliente]);
   const [pg, setPg] = useState<any>(null);
   const [feito, setFeito] = useState<Ex[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -109,13 +111,19 @@ export default function EspacoServico() {
             </>) : null}
             {casoId ? <PecaGuiada key={`${casoId}-${transf}`} slug={slug} gerar={`/office/cases/${casoId}/pecas`} listar={`/office/cases/${casoId}/pecas`} arquivo={(id) => `/office/pecas/${id}/arquivo`} extra={transf ? { transf_id: transf } : undefined} pedeRelato={!transf} revisar testID="espaco-peca" /> : null}
           </>) : null}
-          {pg.motor && pg.trava?.pode ? <MotorServico slug={slug} base="/office/motores" caseId={casoId || undefined} testID="espaco-motor" onResultado={() => setVersao((v) => v + 1)} /> : null}
+          {doCliente ? (
+            <View style={s.ok} testID="espaco-do-cliente">
+              <MaterialCommunityIcons name="account-check-outline" size={22} color={colors.success} />
+              <Text style={[s.small, { flex: 1 }]}>Preenchido com o CNIS da ficha de {doCliente.cliente}. {(doCliente.avisos || []).join(" ")}</Text>
+            </View>
+          ) : doCliente === false ? <Text style={[s.small, { color: colors.error }]} testID="espaco-do-cliente-erro">Não foi possível trazer os dados da ficha do cliente. Leia o CNIS na ficha primeiro.</Text> : null}
+          {pg.motor && pg.trava?.pode ? <MotorServico slug={slug} base="/office/motores" caseId={casoId || undefined} testID="espaco-motor" onResultado={() => setVersao((v) => v + 1)} inicial={doCliente?.dados} /> : null}
           {slug === "planejamento-empresario" && pg.trava?.pode ? <PropostasLista versao={versao} /> : null}
           {!pg.motor && slug !== "diagnostico-caso" && slug !== "folha-pagamento" && (feito || (recente && !outro)) ? <Pressable testID="espaco-servico-abrir" onPress={() => router.push((FERRAMENTA[slug] || (pg.papel ? "/office-empresa" : "/escritorio")) as any)} style={s.btn}><Text style={s.btnT}>Abrir o serviço e enviar os documentos</Text></Pressable> : null}
           {["preparacao-pericia", "preparacao-pericia-trabalhador"].includes(slug) ? <PreparoPericia url="/office/pericia" caseId={casoId || undefined} testID="espaco-per" /> : null}
           {["leitura-cnis-ppp", "mapa-tecnico-tempo-especial"].includes(slug) ? <ConferenciaPpp caseId={casoId || undefined} testID="espaco-ppp" /> : null}
           {slug === "correcao-vinculos" ? <CorrecaoVinculos caseId={casoId || undefined} testID="espaco-vin" /> : null}
-          {["simulacao-aposentadoria", "simulacao-aposentadoria-trabalhador"].includes(slug) ? <Simulador url="/office/simulacao" caseId={casoId || undefined} testID="espaco-sim" /> : null}
+          {["simulacao-aposentadoria", "simulacao-aposentadoria-trabalhador"].includes(slug) ? <Simulador url="/office/simulacao" caseId={casoId || undefined} testID="espaco-sim" prefill={doCliente?.prefill} /> : null}
           {slug === "folha-pagamento" ? <Pressable testID="espaco-folha-abrir" onPress={() => router.push("/folha" as any)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Abrir a folha de pagamento</Text></Pressable> : null}
           {slug === "diagnostico-caso" ? <Pressable testID="espaco-triagem-abrir" onPress={() => router.push({ pathname: "/(onboarding)/quiz", params: { modo: "advogado" } } as any)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Abrir a triagem do caso do cliente</Text></Pressable> : null}
           <GuiaUso slug={slug} testID="espaco-servico-guia" />

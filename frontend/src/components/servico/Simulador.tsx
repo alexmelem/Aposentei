@@ -4,6 +4,16 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { LeituraDocs, Prefill } from "@/src/components/servico/LeituraDocs";
+import { AjudaEscolha, DicaCampo } from "@/src/components/servico/AjudaEscolha";
+
+const DICA_EX: Record<string, string> = {
+  esp: "Some só os períodos com risco à saúde (ruído, calor, químicos, hospital, eletricidade), comprovados por PPP ou pela função anotada na carteira até 28/04/1995.",
+  mag: "Some só o tempo como professor(a) de educação infantil, fundamental ou médio, em sala de aula ou direção/coordenação na escola. Faculdade não conta.",
+  pcd: "Some só o tempo trabalhado depois que a deficiência começou (data do laudo).",
+  sp: "Some o tempo como servidor efetivo (concursado) em qualquer órgão público: União, estado ou município. Está na certidão de tempo de contribuição (CTC).",
+  cargo: "Tempo no cargo em que vai se aposentar (precisa de pelo menos 5 anos). Está no histórico funcional do órgão.",
+  rur: "Tempo na roça, pesca ou extrativismo com a família, sem empregados. Comprova com autodeclaração e documentos do período (bloco de produtor, ITR, sindicato).",
+};
 
 const brl = (c: number) => (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
@@ -17,7 +27,7 @@ const EXTRA: Record<string, [string, string][]> = {
 };
 
 /** Simulação de aposentadoria (EC 103/2019): quando cada regra é cumprida e o percentual da média. Serve ao consumidor e ao escritório. */
-export function Simulador({ url, headers, caseId, ultima, documentos, testID }: { url: string; headers?: Record<string, string>; caseId?: string; ultima?: string; documentos?: boolean; testID: string }) {
+export function Simulador({ url, headers, caseId, ultima, documentos, testID, prefill }: { url: string; headers?: Record<string, string>; caseId?: string; ultima?: string; documentos?: boolean; testID: string; prefill?: Prefill | null }) {
   const [f, setF] = useState({ sexo: "F", nascimento: "", tc_anos: "", tc_meses: "", tc_ec_anos: "", tc_ec_meses: "", media: "", continua: true });
   const [cat, setCat] = useState<string>("geral");
   const [ex, setEx] = useState<Record<string, string>>({ grau_especial: "25", grau_deficiencia: "leve" });
@@ -25,6 +35,7 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID }: 
     tc_anos: String(Math.floor(p.tc / 12)), tc_meses: String(p.tc % 12), tc_ec_anos: String(Math.floor(p.tc_ec / 12)), tc_ec_meses: String(p.tc_ec % 12),
     media: p.media_centavos ? (p.media_centavos / 100).toFixed(2).replace(".", ",") : o.media }));
   const [r, setR] = useState<any>(null);
+  useEffect(() => { if (prefill) lido(prefill); }, [prefill]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   useEffect(() => {
@@ -70,6 +81,7 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID }: 
       <Text style={s.small}>O app mostra quando você cumpre cada regra de aposentadoria e quanto da média recebe em cada uma.</Text>
       {documentos ? <LeituraDocs onLido={lido} testID={`${testID}-docs`} /> : null}
       <Text style={s.sec}>Tipo de aposentadoria</Text>
+      <AjudaEscolha id="categoria_simulador" opcoes={CATS.map(([v, r]) => ({ v, r }))} testID={`${testID}-cat`} />
       <View style={s.wrap}>
         {CATS.map(([k, t]) => (
           <Pressable key={k} testID={`${testID}-cat-${k}`} onPress={() => setCat(k)} style={[s.chipS, cat === k && s.chipOn]} accessibilityRole="radio" accessibilityState={{ selected: cat === k }}>
@@ -77,11 +89,12 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID }: 
           </Pressable>
         ))}
       </View>
-      {cat === "especial" ? <Opc testID={`${testID}-grau-esp`} rot="A atividade especial dá direito com" val={ex.grau_especial} ops={[["15", "15 anos"], ["20", "20 anos"], ["25", "25 anos"]]} on={(v) => setEx({ ...ex, grau_especial: v })} /> : null}
-      {cat === "pcd" ? <Opc testID={`${testID}-grau-pcd`} rot="Grau da deficiência" val={ex.grau_deficiencia} ops={[["leve", "Leve"], ["moderada", "Moderada"], ["grave", "Grave"]]} on={(v) => setEx({ ...ex, grau_deficiencia: v })} /> : null}
+      {cat === "especial" ? <Opc ajuda="grau_especial" testID={`${testID}-grau-esp`} rot="A atividade especial dá direito com" val={ex.grau_especial} ops={[["15", "15 anos"], ["20", "20 anos"], ["25", "25 anos"]]} on={(v) => setEx({ ...ex, grau_especial: v })} /> : null}
+      {cat === "pcd" ? <Opc ajuda="grau_deficiencia" testID={`${testID}-grau-pcd`} rot="Grau da deficiência" val={ex.grau_deficiencia} ops={[["leve", "Leve"], ["moderada", "Moderada"], ["grave", "Grave"]]} on={(v) => setEx({ ...ex, grau_deficiencia: v })} /> : null}
       {(EXTRA[cat] || []).map(([k, rot]) => (
         <View key={k} style={{ gap: 4 }}>
           <Text style={s.lbl}>{rot}</Text>
+          {DICA_EX[k] ? <DicaCampo texto={DICA_EX[k]} testID={`${testID}-ex-${k}`} /> : null}
           <TextInput testID={`${testID}-ex-${k}`} value={ex[k] || ""} onChangeText={(v) => setEx({ ...ex, [k]: v.replace(/[^\d,]/g, "").slice(0, 5) })} placeholder="ex.: 12" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={s.input} />
         </View>
       ))}
@@ -96,7 +109,9 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID }: 
       <Text style={s.sec}>Tempo de contribuição hoje</Text>
       <View style={s.row}>{In("tc_anos", "Anos", "ex.: 28")}{In("tc_meses", "Meses", "ex.: 4")}</View>
       <Text style={s.sec}>Tempo em 13/11/2019 (dia da Reforma)</Text>
+      <DicaCampo testID={`${testID}-tc-ec`} texto="Some no CNIS os períodos de contribuição até 13/11/2019 (data da Reforma da Previdência). Esse número define os pedágios e o direito adquirido às regras antigas. Envie o CNIS para o app calcular." />
       <View style={s.row}>{In("tc_ec_anos", "Anos", "ex.: 21")}{In("tc_ec_meses", "Meses", "ex.: 0")}</View>
+      <DicaCampo testID={`${testID}-media`} texto="Média de todos os salários de contribuição desde 07/1994, corrigidos pela inflação (INPC). Aparece no CNIS; enviando o extrato, o app calcula." />
       {In("media", "Média dos seus salários (opcional, R$)", "ex.: 3.000,00")}
       <View style={s.row}>
         <Text style={[s.small, { flex: 1 }]}>Vou continuar contribuindo todo mês</Text>
@@ -127,10 +142,11 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID }: 
   );
 }
 
-function Opc({ rot, val, ops, on, testID }: { rot: string; val: string; ops: [string, string][]; on: (v: string) => void; testID: string }) {
+function Opc({ rot, val, ops, on, testID, ajuda }: { rot: string; val: string; ops: [string, string][]; on: (v: string) => void; testID: string; ajuda?: string }) {
   return (
     <View style={{ gap: 4 }} testID={testID}>
       <Text style={s.lbl}>{rot}</Text>
+      {ajuda ? <AjudaEscolha id={ajuda} opcoes={ops.map(([v, r]) => ({ v, r }))} testID={testID} /> : null}
       <View style={s.row}>{ops.map(([k, t]) => (
         <Pressable key={k} testID={`${testID}-${k}`} onPress={() => on(k)} style={[s.chip, val === k && s.chipOn]} accessibilityRole="radio" accessibilityState={{ selected: val === k }}>
           <Text style={[s.chipT, val === k && { color: colors.onBrandPrimary }]}>{t}</Text>

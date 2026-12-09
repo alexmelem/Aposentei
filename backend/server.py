@@ -21063,6 +21063,53 @@ async def ficha_cnis_regularizado(cid: str, vid: int, body: RegularizadoIn, ctx=
     return await ficha_cliente(cid, ctx)
 
 
+async def _ficha_analise(cid: str, ctx: dict) -> tuple:
+    c = await _cliente_do_escritorio(cid, ctx)
+    cn = await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0}) or {}
+    if not cn.get("leitura"):
+        raise HTTPException(status_code=422, detail={"codigo": "FC-07", "texto": "Leia o CNIS do cliente na ficha primeiro."})
+    return c, cn, _ficha.analisar(cn["leitura"], datetime.now(TZ).date(), cn.get("regularizados"))
+
+
+@api.get("/office/clients/{cid}/calculo-dados")
+async def ficha_calculo_dados(cid: str, ctx=Depends(office_ctx)):
+    """Dados do CNIS lido na ficha para preencher sozinho a simulação e o pedido de benefício (média corrigida pelo INPC)."""
+    c, cn, a = await _ficha_analise(cid, ctx)
+    soma: dict = {}
+    for v in a["vinculos"]:  # dois vínculos no mesmo mês: soma os salários (o teto é aplicado na média)
+        for x in v["remuneracoes"]:
+            ano_mes = (int(x["competencia"][3:]), int(x["competencia"][:2]))
+            if x["valor"] and (x["status"] == "ok" or (x["status"] == "abaixo_minimo" and ano_mes < (2019, 11))):  # abaixo do mínimo depois da Reforma não conta
+                soma[x["competencia"]] = soma.get(x["competencia"], 0) + x["valor"]
+    rem = [{"competencia": c, "valor": round(v, 2)} for c, v in soma.items()]
+    hoje = datetime.now(TZ).date()
+    tetos = [((int(n["inicio"][:4]), int(n["inicio"][5:7])), float(n["valor"])) async for n in db.norm_items.find({"serie": "teto_contribuicao", "status": "vigente"}, {"_id": 0, "inicio": 1, "valor": 1})]
+    mc = _corr.media_corrigida(rem, await _inpc(), hoje, tetos) if rem else {}
+    nasc = _vin._d(a.get("nascimento"))
+    media = (mc.get("media_centavos") or 0) / 100
+    um = lambda m: f"{m / 12:.2f}".replace(".", ",")
+    dados = {k: v for k, v in {"nascimento": nasc.strftime("%d/%m/%Y") if nasc else "", "tempo_anos": um(a["tc_meses"]), "tempo_2019_anos": um(a["tc_ec_meses"]),
+                               "tempo_1998_anos": um(a["tc98_meses"]) if a["tc98_meses"] else "", "media_atual": f"{media:.2f}".replace(".", ",") if media else ""}.items() if v}
+    return {"cliente": c["name"], "dados": dados, "prefill": {"nascimento": nasc.isoformat() if nasc else None, "tc": a["tc_meses"], "tc_ec": a["tc_ec_meses"],
+                                                              "media_centavos": mc.get("media_centavos")},
+            "avisos": (["Há vínculos com pendência: o cálculo usa o tempo do CNIS como está; confira a linha do tempo."] if a["pendencias"] else []) + ["Confira o sexo do cliente antes de calcular."]}
+
+
+@api.get("/office/clients/{cid}/pendencias.pdf")
+async def ficha_pendencias_pdf(cid: str, ctx=Depends(office_ctx)):
+    c, cn, a = await _ficha_analise(cid, ctx)
+    marca, nome_esc = await _marca_ctx(ctx)
+    logo = None
+    if marca and marca.get("logo"):
+        with suppress(Exception):
+            logo = _io_bytes(marca["logo"]).getvalue()
+    agora = datetime.now(TZ)
+    pdf = await run_in_threadpool(lambda: _relpdf.gerar(_ficha.relatorio(c["name"], a), logo_png=logo if marca else _logo_bytes(), nome_marca=(marca or {}).get("nome") or "Aposentei!",
+                                                        cliente=c["name"], doc_id=f"#{cid[-8:].upper()}", emissao=agora.strftime("%d/%m/%Y"),
+                                                        descricao="Vínculos do CNIS com pendências, ações para regularizar e pedidos prontos para o Meu INSS."))
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="pendencias-cnis.pdf"'})
+
+
 app.include_router(api)  # depois de todas as rotas @api (rota declarada depois do include não é registrada)
 
 

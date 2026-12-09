@@ -1,0 +1,30 @@
+{
+  "summary": "Retested the iteration_224 fixes at 390x844 (frontend only). HIGH fix verified: on /servico/auxilio-acidente (teste@inssfacil.com), 'Como você trabalhava no acidente' > 'Não sei qual escolher' now shows the correct acidente help (Lei 8.213 art. 18 §1º). 'Rural (segurado especial)' is explained as roça/pesca/extrativismo with family. Individual and facultativo say there is no right. The panel closes after picking an option. ajudaDe chooses the help entry whose itens cover every option, so guia-contribuicao-atraso gets the second 'categoria' entry; checked in code only, because that service is not contracted for the test user. PainelAjuda is now full width below the balloon (316px, the same width as the balloon, instead of 260px before). The CampoForm lightbulb is 44x44 with aria-expanded=true. The grau_deficiencia items no longer repeat the title. Regression on requerimento-beneficio passed: beneficio (11 items), sexo (2), grau_especial (3) and grau_deficiencia (3) panels work and only one panel is open at a time. Office Simulador (test_owner_desat, /espaco-servico/simulacao-aposentadoria): the 'Como saber?' DicaCampo works for esp, mag, pcd and rur. Each button is 44px tall, aria-expanded toggles, the label switches to 'Fechar a dica' and the text is correct. espaco-sim-tc-ec-dica and espaco-sim-media-dica also work, and the cat help shows 6 items. Bug: servidor category inputs 'sp' (Anos de serviço público) and 'cargo' (Anos no cargo atual) have NO dica, because DICA_EX in Simulador.tsx:9-14 has no sp or cargo entry. Consumer /servico/simulacao-beneficio is not contracted for teste@inssfacil.com (the 'Contratar serviço' page shows), so the consumer Simulador was not tested in the UI. It uses the same component. No page errors and no horizontal overflow (scrollWidth 390).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Simulador DICA_EX (servidor category)", "issue": "No 'Como saber?' tip on the 'Anos de serviço público' (sp) or 'Anos no cargo atual' (cargo) inputs. DICA_EX has only esp/mag/pcd/rur. Reference: src/components/servico/Simulador.tsx:9-14", "testID": "espaco-sim-ex-sp-dica / espaco-sim-ex-cargo-dica (missing)", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "grau_especial panel", "issues": ["Minor repetition: the item title '25 anos: ruído, calor, químicos, hospital, eletricidade (o mais comum)' is followed by a description that starts with 'O mais comum. Ruído... calor... químicos...', which repeats it. The '15 anos' title says 'frente de trabalho' and its text says 'frente de produção'."]},
+      {"screen": "requerimento-beneficio beneficio help", "issues": ["Full width now, but the 11-item panel is still about 1656px tall at 390px. Optional: make the items tappable to select, or collapse them."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [
+    "Add DICA_EX entries for 'sp' (serviço público: tempo como servidor efetivo em regime próprio, certidão de tempo de contribuição/CTC) and 'cargo' (tempo no cargo efetivo atual, exigido nas regras de transição do servidor) in Simulador.tsx.",
+    "Optional: remove the leftover repetition in the grau_especial '25' item text ('O mais comum.')."
+  ],
+  "critical_code_review_comments": [
+    "ajudaDe() requires every option to be covered. If a future field gains a new option, its help disappears silently with no warning. Consider a dev-time console.warn.",
+    "DicaCampo testIDs use the pattern `${testID}-ex-${k}-dica`. They don't collide with the input testID `${testID}-ex-${k}` (verified, count=1)."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (not requested)", "frontend": "95% (all retested fixes work; servidor sp/cargo tips missing)"},
+  "seed_data_creation": "None. These were read-only UI interactions; no simulation was submitted.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Log in by setting localStorage 'inss_facil_token' to the JSON string of session_token from POST /api/auth/login. Motor: servico-motor-{campo}-nao-sei / -dica / -balao / -como-escolher. Simulador: espaco-sim-cat-ajuda, espaco-sim-ex-{esp|mag|pcd|rur|sp|cargo}-dica(-texto), espaco-sim-tc-ec-dica, espaco-sim-media-dica. simulacao-beneficio and guia-contribuicao-atraso are not contracted for teste@inssfacil.com."
+}

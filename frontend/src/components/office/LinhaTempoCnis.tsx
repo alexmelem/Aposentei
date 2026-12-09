@@ -1,8 +1,13 @@
-import { useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useEffect, useState } from "react";
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { api } from "@/src/utils/api";
+import { API_URL, api, getToken } from "@/src/utils/api";
+import { compartilhar } from "@/src/utils/compartilhar";
+
+const REQ = ["requerimento-beneficio", "requerimento-beneficio-trabalhador"];
+const SIM = ["simulacao-aposentadoria", "simulacao-aposentadoria-trabalhador"];
 import { msgErro } from "@/src/utils/erro";
 
 const COR: Record<string, string> = { ok: colors.success, alerta: colors.warning, erro: colors.error };
@@ -23,6 +28,13 @@ export function LinhaTempoCnis({ cid, cnis, temCnis, onAtualizar }: { cid: strin
   const [aberto, setAberto] = useState<number | null>(null);
   const [filtro, setFiltro] = useState<(typeof FILTROS)[number]>("Todos os meses");
   const [verTudo, setVerTudo] = useState(false);
+  const [servs, setServs] = useState<string[]>([]);
+  const router = useRouter();
+  useEffect(() => { api<any>("/espaco/servicos").then((r) => setServs((r.servicos || []).filter((x: any) => x.pode).map((x: any) => x.slug))).catch(() => setServs([])); }, []);
+  const req = REQ.find((x) => servs.includes(x));
+  const sim = SIM.find((x) => servs.includes(x));
+  const abrirServico = (slug: string) => router.push({ pathname: "/espaco-servico/[slug]", params: { slug, cliente: cid } } as any);
+  const baixarPdf = async () => Linking.openURL(`${API_URL}/api/office/clients/${cid}/pendencias.pdf?token=${encodeURIComponent((await getToken()) || "")}`);
 
   const ler = async () => {
     setBusy(true); setErro("");
@@ -81,6 +93,16 @@ export function LinhaTempoCnis({ cid, cnis, temCnis, onAtualizar }: { cid: strin
                         {v.pendencias.map((p: any) => <Text key={p.sigla} style={s.p}>• <Text style={s.b}>{p.sigla}:</Text> {p.texto}</Text>)}
                       </View>
                     ) : null}
+                    {v.pedido ? (
+                      <View style={s.pedido} testID={`ficha-vinculo-${v.id}-pedido`}>
+                        <Text style={s.t}>Pedido de acerto pronto (Meu INSS)</Text>
+                        <Text style={s.p} selectable>{v.pedido}</Text>
+                        <Text style={s.p}>Em Meu INSS &gt; "Atualização de vínculos e remunerações", cole o texto e anexe os documentos.</Text>
+                        <Pressable testID={`ficha-vinculo-${v.id}-copiar`} onPress={() => compartilhar(v.pedido, "Pedido de acerto do CNIS")} style={s.outline} accessibilityRole="button">
+                          <Text style={s.outlineT}>Copiar ou enviar o pedido</Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
                     {v.acoes.length ? (<>
                       <Text style={s.t}>Ações para regularizar</Text>
                       {v.acoes.map((a: string) => <View key={a} style={s.acao}><MaterialCommunityIcons name="checkbox-blank-outline" size={18} color={colors.muted} /><Text style={[s.p, { flex: 1 }]}>{a}</Text></View>)}
@@ -114,6 +136,11 @@ export function LinhaTempoCnis({ cid, cnis, temCnis, onAtualizar }: { cid: strin
             </View>
           );
         })}
+        <View style={s.acoesTopo}>
+          {sim ? <Pressable testID="ficha-usar-simulacao" onPress={() => abrirServico(sim)} style={[s.cta, { flexGrow: 1 }]} accessibilityRole="button"><Text style={s.ctaT}>Simular aposentadoria com estes dados</Text></Pressable> : null}
+          {req ? <Pressable testID="ficha-usar-pedido" onPress={() => abrirServico(req)} style={[s.cta, { flexGrow: 1 }]} accessibilityRole="button"><Text style={s.ctaT}>Fazer o pedido de benefício com estes dados</Text></Pressable> : null}
+          <Pressable testID="ficha-pdf-pendencias" onPress={baixarPdf} style={[s.outline, { flexGrow: 1 }]} accessibilityRole="button"><Text style={s.outlineT}>Baixar relatório de pendências (PDF)</Text></Pressable>
+        </View>
         <Pressable testID="ficha-cnis-reler" onPress={ler} disabled={busy} style={s.outline} accessibilityRole="button">
           {busy ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.outlineT}>Ler de novo (CNIS mais recente)</Text>}
         </Pressable>
@@ -149,6 +176,8 @@ const s = StyleSheet.create({
   remSt: { fontSize: 12, fontWeight: "800", textAlign: "right", maxWidth: 130 },
   cta: { minHeight: 48, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
   ctaT: { color: colors.onBrandPrimary, fontWeight: "800", fontSize: fontSize.sm, textAlign: "center" },
+  pedido: { gap: spacing.xs, padding: spacing.sm, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
+  acoesTopo: { gap: spacing.sm },
   outline: { minHeight: 44, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
-  outlineT: { color: colors.brandPrimary, fontWeight: "800", fontSize: fontSize.sm },
+  outlineT: { color: colors.brandPrimary, fontWeight: "800", fontSize: fontSize.sm, textAlign: "center" },
 });

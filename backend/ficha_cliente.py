@@ -95,7 +95,7 @@ def analisar(leitura: dict, hoje: date, regularizados: list | None = None) -> di
         fim_c = fim or (date(ult[0], ult[1], 1) if ult else None) or ini
         fim_c = min(fim_c, hoje)
         meses = _meses(ini, fim_c) if fim_c >= ini else [(ini.year, ini.month)]
-        todos |= set(meses)
+        nao_conta = set()
         ind = [str(x).upper()[:30] for x in (v.get("indicadores") or []) if x][:8]
         linhas, sem, abaixo, abaixo_pos = [], 0, 0, 0
         for k, c in enumerate(meses):
@@ -115,6 +115,8 @@ def analisar(leitura: dict, hoje: date, regularizados: list | None = None) -> di
             if st == "abaixo_minimo":
                 abaixo += 1
                 abaixo_pos += c >= (2019, 11)
+                if c >= (2019, 11):
+                    nao_conta.add(c)  # depois da Reforma, mês abaixo do mínimo só conta com complemento
             linhas.append({"competencia": f"{c[1]:02d}/{c[0]}", "valor": val, "status": st, "minimo": mn, "indicadores": ri})
         pend, acoes = [], []
         if any(x.startswith(("PEXT", "AEXT", "PREM-EXT")) for x in ind):
@@ -136,16 +138,56 @@ def analisar(leitura: dict, hoje: date, regularizados: list | None = None) -> di
             pend.append({"sigla": "PREC-MENOR-MIN", "texto": f"{abaixo} mês(es) com recolhimento abaixo do mínimo" +
                          (f"; {abaixo_pos} depois de 13/11/2019 não contam como tempo sem complemento (EC 103/2019, art. 29)." if abaixo_pos else ".")})
             acoes += ["Complementar a contribuição até o mínimo (DARF/GPS complementar) ou agrupar competências"]
+        todos |= set(meses) - nao_conta
         status = "ok" if not pend or i in reg else ("erro" if abaixo_pos or (not fim and not ult) else "alerta")
         vals = [x["valor"] for x in linhas if x["valor"] and x["status"] == "ok"]
         vs.append({"id": i, "empregador": str(v.get("empregador") or "Empregador não identificado")[:120], "cnpj": str(v.get("cnpj") or "")[:20],
                    "inicio": ini.isoformat(), "fim": fim.isoformat() if fim else None, "indicadores": ind, "tempo": _txt(len(meses)), "meses": len(meses),
                    "status": status, "regularizado": i in reg, "pendencias": pend, "acoes": list(dict.fromkeys(acoes)),
-                   "media": round(sum(vals) / len(vals), 2) if vals else None, "remuneracoes": linhas[::-1],
+                   "media": round(sum(vals) / len(vals), 2) if vals else None, "pedido": _pedido(v, ini, fim, pend) if pend and i not in reg else None, "remuneracoes": linhas[::-1],
                    "contagem": {"pendencia": sum(1 for x in linhas if x["status"] not in ("ok", "antes_1994")), "ok": sum(1 for x in linhas if x["status"] == "ok")}})
     vs.sort(key=lambda x: x["inicio"], reverse=True)
     return {"vinculos": vs, "tempo_total": _txt(len(todos)), "pendencias": sum(1 for x in vs if x["status"] != "ok"),
-            "nascimento": (leitura or {}).get("nascimento") or None}
+            "nascimento": (leitura or {}).get("nascimento") or None,
+            "tc_meses": len(todos), "tc_ec_meses": sum(1 for c in todos if c <= (2019, 11)), "tc98_meses": sum(1 for c in todos if c <= (1998, 12))}
+
+
+def _pedido(v: dict, ini: date, fim, pend: list) -> str:
+    """Texto pronto para o Meu INSS > 'Atualização de vínculos e remunerações', conforme as pendências do vínculo."""
+    emp, cnpj = str(v.get("empregador") or "(empresa)"), str(v.get("cnpj") or "").strip()
+    per = f"de {ini.strftime('%d/%m/%Y')} a {fim.strftime('%d/%m/%Y') if fim else '(data da saída)'}"
+    sig = {p["sigla"] for p in pend}
+    pede = []
+    if "PEXT" in sig:
+        pede.append("a validação do vínculo e das remunerações marcados como extemporâneos (indicador PEXT)")
+    if "Data fim ausente" in sig:
+        pede.append("a inclusão da data de saída do vínculo")
+    if "Sem contribuição" in sig or "Sem remunerações" in sig:
+        pede.append("a inclusão das remunerações que faltam no período")
+    if "PREC-MENOR-MIN" in sig:
+        pede.append("a revisão das remunerações abaixo do mínimo (ou a orientação para complementar a contribuição)")
+    docs = "carteira de trabalho (contrato e baixa), termo de rescisão, extrato do FGTS e holerites"
+    return (f"Solicito {', '.join(pede) or 'o acerto do vínculo'} com a empresa {emp}" + (f" (CNPJ {cnpj})" if cnpj else "") + f", {per}, conforme os documentos anexos ({docs}), "
+            "com o cômputo do tempo e das remunerações no CNIS (Decreto 3.048/1999, art. 19; IN PRES/INSS 128/2022).")
+
+
+def relatorio(cliente: str, a: dict) -> dict:
+    """Dados para o PDF de pendências (mesmo formato do relatório dos serviços)."""
+    pend = [v for v in a["vinculos"] if v["status"] != "ok"]
+    achados = [{"nivel": "erro" if v["status"] == "erro" else "alerta", "texto": f"{v['empregador']} ({v['inicio'][8:]}/{v['inicio'][5:7]}/{v['inicio'][:4]}): " + "; ".join(p["texto"].rstrip(".") for p in v["pendencias"]) + "."} for v in pend]
+    achados += [{"nivel": "ok", "texto": f"{v['empregador']}: " + ("regularizado." if v["regularizado"] else "vínculo regular.")} for v in a["vinculos"] if v["status"] == "ok"]
+    blocos = [{"titulo": f"Ações para regularizar: {v['empregador']}", "itens": [{"rotulo": f"{k}.", "valor": x} for k, x in enumerate(v["acoes"], 1)] +
+               ([{"rotulo": "Pedido pronto para o Meu INSS", "valor": v["pedido"]}] if v.get("pedido") else [])} for v in pend if v["acoes"]]
+    linhas = [[v["empregador"], f"{v['inicio'][8:]}/{v['inicio'][5:7]}/{v['inicio'][:4]}", (f"{v['fim'][8:]}/{v['fim'][5:7]}/{v['fim'][:4]}" if v["fim"] else "sem saída"), v["tempo"],
+               {"ok": "Regular", "alerta": "Atenção", "erro": "Pendência grave"}[v["status"]], ", ".join(p["sigla"] for p in v["pendencias"]) or "-"] for v in a["vinculos"]]
+    return {"titulo": "Pendências do CNIS", "resumo": [{"rotulo": "Tempo total", "valor": a["tempo_total"]}, {"rotulo": "Vínculos", "valor": str(len(a["vinculos"]))},
+                                                       {"rotulo": "Com pendência", "valor": str(len(pend))}, {"rotulo": "Regulares", "valor": str(len(a["vinculos"]) - len(pend))}],
+            "achados": achados, "blocos": blocos, "tabela": {"titulo": "Linha do tempo dos vínculos", "colunas": ["Vínculo", "Início", "Fim", "Tempo", "Situação", "Indicadores"], "linhas": linhas},
+            "roteiro": [{"onde": "Meu INSS", "texto": "Entre em 'Atualização de vínculos e remunerações', escolha o vínculo, cole o pedido pronto e anexe os documentos de cada um."},
+                        {"onde": "Acompanhamento", "texto": "Confira o andamento em 'Consultar pedidos'; se o INSS pedir mais documentos (exigência), responda no prazo."}],
+            "base_legal": ["Decreto 3.048/1999, art. 19", "IN PRES/INSS 128/2022", "Portaria DIRBEN/INSS 990/2022 (Livro I)", "EC 103/2019, art. 29"],
+            "aviso": "Relatório feito com a leitura do CNIS enviado. Confira os dados com o extrato original antes de pedir o acerto."}
+
 
 
 def checklist(docs: list, cnis_ok: bool) -> dict:

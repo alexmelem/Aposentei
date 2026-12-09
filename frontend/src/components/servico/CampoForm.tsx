@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { PainelAjuda, ajudaDe } from "@/src/components/servico/AjudaEscolha";
 
 export type Campo = { id: string; rotulo: string; tipo: string; opcoes?: { v: string; r: string }[]; ajuda?: string };
 
@@ -49,6 +50,14 @@ const DICAS: Record<string, string> = {
   orgao_publico: "Conta trabalho em prefeitura, estado ou outro órgão público, mesmo como contratado.",
   socio_sem_inss: "Marque Sim se já teve empresa (como sócio) em algum período sem pagar INSS.",
   pcd: "Se tem deficiência, a aposentadoria pode sair mais cedo. O INSS confirma em avaliação.",
+  tempo_especial_anos: "Tempo trabalhado exposto a risco à saúde (ruído, calor, químicos, hospital, eletricidade). Comprova com o PPP de cada empresa; até 28/04/1995 também vale a função anotada na carteira (ex.: soldador, motorista de caminhão, enfermeira). Some só esses períodos.",
+  tempo_magisterio_anos: "Some só o tempo como professor(a) de educação infantil, fundamental ou médio (sala de aula, direção, coordenação ou orientação na escola). Comprova com declaração da escola ou CTPS. Faculdade não conta.",
+  tempo_rural_anos: "Tempo trabalhando na roça, pesca ou extrativismo com a família, sem empregados (segurado especial). Comprova com autodeclaração e documentos do período: bloco de produtor, contrato de arrendamento, certidão com profissão de lavrador, ITR, sindicato rural.",
+  tempo_1998_anos: "Tempo de contribuição até 16/12/1998 (data da EC 20). Serve para ver a aposentadoria proporcional. Está no CNIS: some os vínculos até essa data. Pode deixar em branco.",
+  tempo_pcd_anos: "Tempo que você trabalhou ou contribuiu já tendo a deficiência. Some só os períodos depois que a deficiência começou (está no laudo).",
+  grau_especial: "Escolha pelo tipo de risco que aparece no PPP (campo do agente nocivo).",
+  grau_deficiencia: "Escolha o que mais parece com o seu dia a dia. O grau final é definido pela perícia do INSS.",
+  beneficio: "Escolha o benefício que você quer pedir.",
 };
 const DICA_TIPO: Record<string, string> = {
   data: "Digite no formato dia/mês/ano, por exemplo 05/03/2010.",
@@ -77,7 +86,8 @@ export function CampoForm({ c, v, set, testID, celula = false, onAuto }: { c: Ca
   };
   const doc = onAuto && !celula ? DO_DOC[c.id] : undefined;
   const [foco, setFoco] = useState(false);
-  const texto = c.ajuda || DICAS[c.id] || DICA_TIPO[c.tipo];
+  const comoEscolher = c.opcoes ? ajudaDe(c.id, c.opcoes) : undefined;
+  const texto = c.ajuda || DICAS[c.id] || DICA_TIPO[c.tipo] || (c.opcoes ? "Escolha a opção que mais combina com a sua situação. Se nenhuma servir exatamente, escolha a mais parecida." : undefined);
   const ok = String(v ?? "").trim() !== "";
   return (
     <View style={[s.campo, celula && s.celula, foco && s.campoFoco]} testID={`${testID}-box`}>
@@ -85,7 +95,7 @@ export function CampoForm({ c, v, set, testID, celula = false, onAuto }: { c: Ca
         {ok ? <MaterialCommunityIcons name="check-circle" size={18} color={colors.success} /> : null}
         <Text style={s.rot}>{c.rotulo}</Text>
         {texto ? (
-          <Pressable testID={`${testID}-dica`} onPressIn={(e) => e.preventDefault?.()} onPress={() => setDica(!dica)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Dica: ${c.rotulo}`} style={[s.ic, dica && s.icOn]}>
+          <Pressable testID={`${testID}-dica`} onPressIn={(e) => e.preventDefault?.()} onPress={() => setDica(!dica)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Dica: ${c.rotulo}`} accessibilityState={{ expanded: dica }} aria-expanded={dica} style={[s.ic, dica && s.icOn]}>
             <MaterialCommunityIcons name="lightbulb-on-outline" size={18} color={dica ? colors.onBrandPrimary : colors.brandPrimary} />
           </Pressable>
         ) : null}
@@ -96,6 +106,13 @@ export function CampoForm({ c, v, set, testID, celula = false, onAuto }: { c: Ca
           <MaterialCommunityIcons name="lightbulb-on" size={20} color={colors.brandPrimary} />
           <Text style={s.balaoT}>{texto}</Text>
         </View>
+      ) : null}
+      {dica && comoEscolher ? <PainelAjuda a={comoEscolher} opcoes={c.opcoes || []} testID={testID} /> : null}
+      {comoEscolher && !dica ? (
+        <Pressable testID={`${testID}-nao-sei`} onPress={() => setDica(true)} style={s.naoSei} accessibilityRole="button">
+          <MaterialCommunityIcons name="lightbulb-on-outline" size={16} color={colors.brandPrimary} />
+          <Text style={s.naoSeiT}>Não sei qual escolher</Text>
+        </Pressable>
       ) : null}
       {doc && !String(v ?? "").trim() ? (
         <Pressable testID={`${testID}-seguro`} onPress={onAuto} hitSlop={6} accessibilityRole="button" style={s.seguro}>
@@ -131,7 +148,7 @@ const s = StyleSheet.create({
   celula: { flexGrow: 1, flexBasis: 220, minWidth: 200 },
   topo: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 32 },
   rot: { flex: 1, fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface, lineHeight: 22 },
-  ic: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: colors.brandTertiary },
+  ic: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: colors.brandTertiary },
   icOn: { backgroundColor: colors.brandPrimary },
   balao: { flexDirection: "row", gap: spacing.xs, alignItems: "flex-start", padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.brandTertiary, borderLeftWidth: 4, borderLeftColor: colors.brandPrimary },
   seta: { position: "absolute", top: -7, right: 14, width: 14, height: 14, backgroundColor: colors.brandTertiary, transform: [{ rotate: "45deg" }] },
@@ -141,6 +158,8 @@ const s = StyleSheet.create({
   area: { minHeight: 110, paddingTop: spacing.sm, textAlignVertical: "top" },
   seguro: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.success },
   seguroT: { fontSize: 14, fontWeight: "700", color: colors.success, flexShrink: 1 },
+  naoSei: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.pill, backgroundColor: colors.brandTertiary },
+  naoSeiT: { fontSize: 14, fontWeight: "700", color: colors.brandPrimary },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
   chip: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 48, maxWidth: "100%", flexShrink: 1, paddingVertical: spacing.xs, paddingHorizontal: spacing.sm, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   chipOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },

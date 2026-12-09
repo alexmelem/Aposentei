@@ -23,12 +23,12 @@ const ESP_ENQ = /motorista de (onibus|ônibus|caminh|carreta)|cobrador de (onibu
 const antesDe95 = (d: string) => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(d.trim()); return !!m && `${m[3]}${m[2]}${m[1]}` <= "19950428"; };
 const ESP_RISCO = new RegExp(ESP_ENQ.source + "|motorista|frentista|mec[aâ]nic|pintor|caldeir|serralheir|marcene|operador de (m[aá]quina|empilhadeira|caldeira|prensa)|prensista|produ[cç][aã]o|hospital|laborat|coletor|gari|agente de sa[uú]de|radiolog|raio|frigor[ií]fic|a[cç]ougue|galvan|petroqu|refinaria|usina", "i");
 
-type Props = { slug: string; base: "/motores" | "/office/motores"; caseId?: string; testID?: string; onResultado?: () => void };
+type Props = { slug: string; base: "/motores" | "/office/motores"; caseId?: string; testID?: string; onResultado?: () => void; inicial?: Record<string, string> | null };
 const NIVEL: Record<string, { icon: string; cor: string }> = {
   ok: { icon: "check-circle", cor: colors.success }, alerta: { icon: "alert", cor: colors.warning }, erro: { icon: "close-circle", cor: colors.error } };
 
 /** Motor do serviço: formulário (à mão ou lido do documento), resultado com achados, tabela, passo a passo e PDF. */
-export function MotorServico({ slug, base, caseId, testID = "motor", onResultado }: Props) {
+export function MotorServico({ slug, base, caseId, testID = "motor", onResultado, inicial }: Props) {
   const [esq, setEsq] = useState<any>(null);
   const [como, setComo] = useState<string | null>(null);  // guia "como conseguir" aberto (um por vez)
   const [dados, setDados] = useState<Record<string, string>>({});
@@ -50,6 +50,7 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug, base]);
 
+  useEffect(() => { if (inicial) aplicar({ dados: inicial, tipo_documento: "CNIS da ficha do cliente" }); }, [inicial]);
   const aplicar = (j: any) => {
     const { linhas: ls, ...rest } = j.dados || {};
     setDados((d) => ({ ...d, ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== "" && v != null).map(([k, v]) => [k, String(v)])) }));

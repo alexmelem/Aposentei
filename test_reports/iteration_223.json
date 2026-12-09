@@ -1,0 +1,47 @@
+{
+  "summary": "Tested the three new ficha features: Usar no Cálculo (calculo-dados plus prefill), Pedido de Acerto (pedido text per job) and Relatório de Pendências (PDF). Backend: the new file test_iter223_ficha_calculo_pendencias.py passes 10 of 10 tests: 4 pure-logic tests and 6 endpoint tests at the public URL. The endpoint tests used a real AI reading of the fake CNIS PDF from iter222. tc_meses was 12: ALFA has 10 months minus 08/2021, which is below the minimum after the Reforma, and BETA has 3. tc_ec_meses was 0 and tc98_meses was absent. nascimento was 15/04/1975 (ISO 1975-04-15). The INPC-corrected média was R$ 3.111,63; the nominal average is R$ 2.466,67. Every pending job had a 'Solicito…' pedido with the CNPJ and the period, and a regularizado job had pedido=null. FC-07 was returned for calculo-dados and pendencias.pdf on a client with no CNIS. A missing client returned 404, and another office got 404 too. pendencias.pdf returned a valid 2-page PDF with the Bearer header and with ?token=, and 401/403 with no auth. UI at 390x844: test_owner_desat (escritório) sees ficha-usar-simulacao and ficha-pdf-pendencias, but ficha-usar-pedido is HIDDEN. The escritório catalog has no requerimento-beneficio or requerimento-beneficio-trabalhador; it has only simulacao-aposentadoria (pode=true) and requerimento-pagamento. The vínculo detail shows ficha-vinculo-{id}-pedido. ficha-vinculo-{id}-copiar copied the text to the clipboard and showed the alert. ficha-pdf-pendencias calls window.open(.../pendencias.pdf?token=…, _blank), and that URL returns application/pdf 200. ficha-usar-simulacao opens /espaco-servico/simulacao-aposentadoria?cliente=… with the espaco-do-cliente banner, and the Simulador fields were filled in (15/04/1975, 1 a 0 m, 0 a 0 m, 3111,63). Tapping Simular returned 'Créditos insuficientes.' because the test office has no credits. To test the pedido flow, I created a TEST contábil space. Its ficha showed both buttons. ficha-usar-pedido opened requerimento-beneficio-trabalhador with the banner, and after I chose the benefit 'tempo' the MotorServico fields were filled in (nascimento 01/01/1970, tempo_anos 1,3, tempo_2019_anos 0,1, media_atual 3131,03). No page errors. All test data was deleted.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/office/clients/{cid}/calculo-dados", "issue": "Concurrent jobs: rem gets one entry per job per competência, and media_corrigida averages each entry on its own. For a client with 2 simultaneous jobs, the salaries should first be added per competência (then capped at the teto), so today the média comes out much too low. Group rem by competência before calling _corr.media_corrigida."},
+      {"endpoint": "GET /api/office/clients/{cid}/calculo-dados", "issue": "The média includes competências with status abaixo_minimo after 11/2019. EC 103/2019 art. 29 says these do not count for any purpose unless complemented, and they are already removed from tc. Keep only status 'ok' (or abaixo_minimo before 11/2019)."},
+      {"endpoint": "GET /api/office/clients/{cid}/calculo-dados", "issue": "dados.tempo_anos and tempo_2019_anos are rounded to 1 decimal of a year, which loses up to 0.6 month. For example, tc=16 months becomes '1,3', which the motor turns into int(1.3*12)=15 months, 1 month short. That can change which regra is met in requerimento-beneficio. Send 2 decimals or send months."},
+      {"endpoint": "ficha_cliente.relatorio (PDF)", "issue": "The achados text joins pendência texts that already end in '.' with '; ', so it prints 'no extrato.; 1 mês(es)…'. Strip the trailing period or join with ' '."},
+      {"endpoint": "ficha_cliente.analisar tc_meses", "issue": "Months with status sem_contribuicao or sem_remuneracao_no_extrato still count in tc_meses. This is fine for an empregado (the contribution is presumed), but not for a 'Contribuinte individual' or facultativo, where an unpaid month does not count. Consider excluding those months for CI/facultativo."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "LinhaTempoCnis Usar no pedido", "issue": "In an ESCRITÓRIO space the button 'Fazer o pedido de benefício com estes dados' never appears. REQ only lists requerimento-beneficio and requerimento-beneficio-trabalhador. requerimento-beneficio is a consumer slug, and requerimento-beneficio-trabalhador is only in the contábil catalog (catalogo.py:249). So feature (1), 'preencher o pedido de benefício', does not exist for escritórios. Add a requerimento-beneficio service to the escritório catalog, or map it to an existing escritório slug.", "testID": "ficha-usar-pedido", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Ficha > Fazer o pedido (MotorServico)", "issue": "The banner says the form was 'Preenchido com o CNIS', but nascimento, tempo and média stay hidden until the user picks a Benefício, because the fields depend on se.beneficio. Preselect beneficio (for example 'tempo' or 'idade') in the prefill, or tell the user to choose the benefit.", "affected_testIDs": ["espaco-do-cliente", "espaco-motor-beneficio-tempo", "espaco-motor-tempo_anos"]}
+    ],
+    "design_issues": [
+      {"screen": "Ficha > Linha do tempo", "issues": ["s.outlineT has no textAlign:'center'. 'Copiar ou enviar o pedido' and 'Baixar relatório de pendências (PDF)' wrap onto 2 lines at 390px and sit left-aligned, almost touching the 44px-high border. Add textAlign center and paddingVertical 8."]},
+      {"screen": "espaco-servico Simulador (office)", "issues": ["The label 'Média dos seus salários' speaks to the client in the second person, but the office is simulating for its client."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter223_ficha_calculo_pendencias.py", "/app/backend/tests/ui_setup_iter223_contabil.py", "/app/test_reports/pytest/pytest_iter223.xml"],
+  "action_items": [
+    "Make 'Usar no pedido de benefício' available to escritórios: today ficha-usar-pedido only appears in contábil spaces, because the escritório catalog has no requerimento-beneficio slug.",
+    "calculo-dados: add up salaries per competência across concurrent jobs (then cap at the teto) before media_corrigida, and leave out abaixo_minimo months after 11/2019 from the média.",
+    "calculo-dados: send the tempo with more precision (months, or 2 decimals) so the motor does not lose a month.",
+    "MotorServico prefill from the ficha: preselect the beneficio, or show a hint, so the prefilled fields can be seen.",
+    "relatorio(): fix the '.;' punctuation in achados.",
+    "LinhaTempoCnis: center the text in outline buttons (textAlign center)."
+  ],
+  "critical_code_review_comments": [
+    "server.py ficha_calculo_dados: rem is built per job, so concurrent jobs are not added together per competência (see the minor backend issue).",
+    "espaco-servico/[slug].tsx: if calculo-dados fails (FC-07), the screen still shows the service with a red note. This is fine, but the message does not say which error happened.",
+    "LinhaTempoCnis.tsx: the REQ/SIM constants are declared between import statements (lines 9-10, before the msgErro import). This is cosmetic.",
+    "The ficha CNIS reading charged 1 credit to the office of test_owner_desat for the real AI reading (expected)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter223_ficha_calculo_pendencias.py (new)", "/app/backend/tests/ui_setup_iter223_contabil.py (new helper)"],
+  "success_rate": {"backend": "100% (10/10)", "frontend": "90% (all flows worked; the pedido button is not available for escritório)"},
+  "seed_data_creation": "Created TEST_Cliente Calculo iter223 and TEST_Cliente SemCnis iter223 in the office of test_owner_desat, plus a TEST contábil space (test_cont223_*@example.org, office 'TEST Cont223 Esc') with the client TEST_Func Cont223, a CNIS document record and a CNIS reading inserted straight into the DB. All of it was deleted by id afterwards.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with KEEP_CLIENT=1 to keep the escritório test client (its cid is written to /tmp/iter223_cli.json); delete it afterwards. To test the pedido/MotorServico prefill, use the contábil space: python tests/ui_setup_iter223_contabil.py (it creates a user through the conftest signup shim, then a space and a client with the CNIS reading inserted in the DB), and 'python tests/ui_setup_iter223_contabil.py cleanup' removes it. The new user needs POST /api/me/private-ack and perfil_inicial set in the DB, or the UI blocks on 'Antes de começar' and /perfil-inicial. /api/auth/signup no longer exists; tests/conftest.py rewrites it to pin/criar-conta. The test_owner_desat office has no credits, so Simular returns 'Créditos insuficientes.'"
+}
