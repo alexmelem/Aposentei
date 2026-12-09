@@ -85,6 +85,13 @@
           "photosPermission": "Envie fotos dos seus documentos"
         }
       ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Fotografe seus documentos para o pedido",
+          "recordAudioAndroid": false
+        }
+      ],
       "expo-apple-authentication",
       "expo-asset",
       [

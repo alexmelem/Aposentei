@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -32,6 +32,7 @@ export default function IlimitadoConsumidor() {
       setServs(it); setMarc((m) => (m.length ? m : it.slice(0, 3).map((i: any) => i.slug)));
     }).catch(() => {});
   }, []));
+  const { width } = useWindowDimensions();
   const [plano, setPlano] = useState("ilim_consumidor_inter");
   const pSel = (info?.planos || []).find((p: any) => p.plano === plano) || info?.plano;
   const c = pSel?.ciclos.find((x: any) => x.ciclo === ciclo);
@@ -85,9 +86,9 @@ export default function IlimitadoConsumidor() {
               </View>
             ) : null}
           </>) : (<>
-            <View style={{ gap: spacing.sm }} accessibilityRole="radiogroup" testID="ilim-planos">
+            <View style={{ gap: spacing.sm, flexDirection: width >= 760 ? "row" : "column" }} accessibilityRole="radiogroup" testID="ilim-planos">
               {(info.planos || [info.plano]).map((p: any) => (
-                <Pressable key={p.plano} testID={`ilim-plano-${p.plano}`} onPress={() => setPlano(p.plano)} accessibilityRole="radio" accessibilityState={{ checked: plano === p.plano }} style={[s.box, { minHeight: 56, alignItems: "flex-start" }, plano === p.plano && s.tgOn]}>
+                <Pressable key={p.plano} testID={`ilim-plano-${p.plano}`} onPress={() => setPlano(p.plano)} accessibilityRole="radio" accessibilityState={{ checked: plano === p.plano }} style={[s.box, { minHeight: 56, alignItems: "flex-start" }, width >= 760 && { flex: 1, minHeight: 96 }, plano === p.plano && s.tgOn]}>
                   <Text style={[s.tgT, plano === p.plano && { color: colors.onBrandPrimary }]}>{p.nome.replace("Assinatura ", "")} · {brl(p.tabela_mensal)}/mês</Text>
                   <Text style={[s.d, plano === p.plano && { color: colors.onBrandPrimary }]}>{p.limite_mes} créditos por mês</Text>
                 </Pressable>
@@ -156,7 +157,7 @@ export default function IlimitadoConsumidor() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { gap: spacing.md, padding: spacing.lg, width: "100%", maxWidth: 640, alignSelf: "center" },
+  scroll: { gap: spacing.md, padding: spacing.lg, width: "100%", maxWidth: 1000, alignSelf: "center" },
   h1: { fontSize: 26, lineHeight: 34, fontWeight: "800", color: colors.onSurface },
   body: { fontSize: fontSize.base, lineHeight: 24, color: colors.onSurface },
   d: { fontSize: fontSize.sm, lineHeight: 20, color: colors.muted, fontWeight: "400" },

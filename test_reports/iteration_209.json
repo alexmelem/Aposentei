@@ -1,0 +1,30 @@
+{
+  "summary": "Frontend-only test at 390x844 and 1280x800 with the test client logged in by CPF + senha. Also tested the visitor vitrine for the escritorio, contabil and empresa profiles. 'MAIS SEGURO' (CNIS/CTPS autofill): on /servico/planejamento-empresario the pill {testID}-auto 'Mais seguro: preencher lendo o CNIS' shows on the empty fields nascimento, tempo_anos, tempo_meses, tempo_2019_anos and media_atual. It also shows on contribuicao_atual once forma=pro_labore is chosen. The pill disappears when the field is filled and comes back when the field is cleared. Tapping it opens the file chooser (multiple=true); no file was sent. The table card servico-motor-tabela-auto 'Mais seguro: deixe o app ler o CNIS e a carteira' opens the file chooser. No table cell (l0-*) shows the individual pill. The 'Suas respostas' text explains 'Mais seguro'. ITERATION 208 FIXES: Home has 0 nested [role=button] (consumer, plus visitor escritorio/contabil/empresa at 390 and 1280) and no nested-button console error or red toast. The card body vitrine-{slug} and vitrine-ver-{slug} navigate to /servico/{slug}. The lamp vitrine-info-{slug} sits outside both, stays 36px tall, keeps 'Mais info' on one line (nowrap) and toggles its text without navigating. ICONS (checked by glyph codepoint): simulacao-beneficio, simulacao-aposentadoria(-trabalhador) and simulacao-desoneracao show chart-line, mapa-auto-infracao shows shield-search and conferencia-compensacao shows cash-refund. Gavel now appears only on recurso, peca, acao-justica, tese and defesa. CAMERA (fake device, /documents ctps): the text reads 'Encaixe a página da carteira dentro da moldura, sem cortar as bordas' and the 4 frame corners are gold rgb(233,178,60). BALÃO: only one is open at a time whether opened by lamp or by focus. With the input focused, the lamp closes the balão, focus stays on the lamp and it does not reopen; tapping again reopens it. There is no horizontal overflow at 390 or 1280 and no pageerror. NEW BUG: moving focus from one input to another logs 'Cannot update a component (CampoForm) while rendering a different component (CampoForm)' and shows the red error toast on the service form.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CampoForm single-balão logic", "issue": "Focusing input B while input A is focused with its balão open triggers the React error 'Cannot update a component (`CampoForm`) while rendering a different component (`CampoForm`)' and the red error toast. Reproduction: /servico/planejamento-empresario, tap servico-motor-tempo_meses and then servico-motor-cliente. Root cause: CampoForm.tsx:71-75 calls fecharAberto() (the other instance's setDicaRaw) inside a setState updater function. Because B already has a pending setFoco update, React runs the updater lazily during B's render, so A gets updated during B's render.", "testID": "servico-motor-{campo}", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/servico/* form (CampoForm)", "issues": ["The 'Mais seguro' pill ({testID}-auto) is 36px tall with no hitSlop, below the 44px touch target. Use minHeight 44 or hitSlop 6."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter208.py (up/down used for the subscription)"],
+  "action_items": [
+    "CampoForm.tsx:71-75: move the side effect out of the setState updater. Example: const fechar = useRef(() => setDicaRaw(false)).current; const abrir = () => { if (fecharAberto && fecharAberto !== fechar) fecharAberto(); fecharAberto = fechar; setDicaRaw(true); }. Use abrir in onFocus and when the lamp toggles on. Alternatively, use useEffect(() => { if (dica) {...} }, [dica]). Also clear fecharAberto on unmount if it equals fechar.",
+    "Optional: raise the 'Mais seguro' pill to minHeight 44 or add hitSlop."
+  ],
+  "critical_code_review_comments": [
+    "CampoForm module-level fecharAberto is never cleared on unmount, so it can point to an unmounted instance. This is harmless in React 18 but untidy.",
+    "MotorServico's main button testID 'servico-motor-auto' shares the '-auto' suffix with the field pills ({testID}-auto). Selectors like [data-testid$='-auto'] match both. Minor."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "95% (all requested items pass; 1 new console error/toast on focus change)"},
+  "seed_data_creation": "Ran ui_setup_iter208.py up (TEST_ Básico pedido) and then down (removed the pedido and 1 uso). No documents uploaded, no AI credits used, no e-mails sent.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: /(auth)/pin, 'Com senha', pin-cpf 99856982901, pin-senha teste123, pin-acao. Service form: python3 /app/backend/tests/ui_setup_iter208.py up, tap servico-usar-ilimitado if shown, then run 'down'. For the visitor profile, set localStorage perfil_visitante=escritorio/contabil/empresa and reload /. File chooser check: page.expect_file_chooser. To reproduce the setState error: focus servico-motor-tempo_meses, then click servico-motor-cliente.",
+  "rca_of_issue": "CampoForm.setDica wraps setDicaRaw with an updater that calls another component's setState (fecharAberto). React only computes updaters eagerly when the fiber has no pending updates. On a focus change, B's setFoco(true) is queued first, so B's setDica updater runs during B's render and calls A's setDicaRaw(false), which raises the 'setState in render' warning. The fix is to perform the close-other call in the event handler before setDicaRaw(true)."
+}

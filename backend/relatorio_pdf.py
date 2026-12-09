@@ -8,7 +8,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-TINTA, ESCURO, CREME, REGUA, DEST, CLARO, OK, ALERTA = (C.HexColor(x) for x in ("#1F1F1F", "#1C1F23", "#FDF8F1", "#E8E3D9", "#D0613A", "#F6F4F1", "#1E6B47", "#8A5A00"))
+TINTA, ESCURO, CREME, REGUA, DEST, CLARO, OK, ALERTA = (C.HexColor(x) for x in ("#1F1F1F", "#1E2F55", "#F4F8F8", "#D9E3E6", "#24396B", "#EEF3F4", "#1E6B47", "#8A5A00"))
 W = A4[0] - 80  # largura útil (margens de 40)
 P = lambda n, **k: ParagraphStyle(n, fontName=k.pop("font", "Helvetica"), textColor=k.pop("cor", TINTA), **k)
 ST = {"t": P("t", fontSize=20, leading=25, font="Helvetica-Bold"), "sub": P("sub", fontSize=11, leading=15, cor=C.HexColor("#4A4F55")),

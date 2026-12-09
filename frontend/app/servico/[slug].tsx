@@ -227,7 +227,7 @@ export default function Servico() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: 640, alignSelf: "center" },
+  scroll: { padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: 960, alignSelf: "center" },
   card: { padding: spacing.lg, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border, gap: spacing.xs },
   ato: { fontSize: fontSize.sm, fontWeight: "600", color: colors.brandPrimary },
   h1: { fontSize: 26, lineHeight: 32, fontWeight: "800", color: colors.onSurface },

@@ -8,32 +8,32 @@ export type ColorScheme = "light" | "dark";
 
 const light = {
   // Surfaces
-  // Sistema visual dos documentos v1.0 (papel #FFFFFF, tinta #1F1F1F, apoio #7C8583, régua #E8E3D9, destaque #D0613A): fundo branco, cartões creme, tinta grafite e destaque terracota
+  // Cores do logo: azul-marinho (destaque principal), verde-azulado e verde-claro (apoio) e dourado (selos e realces)
   surface: "#FFFFFF",
   onSurface: "#1F1F1F",
-  surfaceSecondary: "#FDF8F1",
+  surfaceSecondary: "#F4F8F8",
   onSurfaceSecondary: "#1C1F23",
-  surfaceTertiary: "#F6F4F1",
+  surfaceTertiary: "#EEF3F4",
   onSurfaceTertiary: "#1C1F23",
-  surfaceInverse: "#1C1F23",
+  surfaceInverse: "#1E2F55",
   onSurfaceInverse: "#FFFFFF",
-  muted: "#7C8583",
+  muted: "#56656A",
 
-  brand: "#D0613A",
+  brand: "#24396B",
   onBrand: "#FFFFFF",
-  brandPrimary: "#D0613A",
+  brandPrimary: "#24396B",
   onBrandPrimary: "#FFFFFF",
-  brandSecondary: "#1C1F23",
+  brandSecondary: "#4F8C8A",
   onBrandSecondary: "#FFFFFF",
-  brandTertiary: "#FCE6D2",
-  onBrandTertiary: "#A9441F",
-  accent: "#F4B35E",
+  brandTertiary: "#E3EEF0",
+  onBrandTertiary: "#1E3F5C",
+  accent: "#E9B23C",
   onAccent: "#1C1F23",
 
   // Degradê suave do destaque (usado só em pequenos detalhes)
-  gradientStart: "#D0613A",
-  gradientMid: "#D96A40",
-  gradientEnd: "#E8875A",
+  gradientStart: "#24396B",
+  gradientMid: "#3A5F7A",
+  gradientEnd: "#4F8C8A",
   onGradient: "#FFFFFF",
 
   // Status
@@ -43,13 +43,13 @@ const light = {
   onWarning: "#FFFFFF",
   error: "#B42318",
   onError: "#FFFFFF",
-  info: "#8B3A2E",
+  info: "#2F6B78",
   onInfo: "#FFFFFF",
 
   // Lines
-  border: "#E8E3D9",
-  borderStrong: "#1C1F23",
-  divider: "#E8E3D9",
+  border: "#D9E3E6",
+  borderStrong: "#1E2F55",
+  divider: "#D9E3E6",
 };
 
 export type ThemeColors = typeof light;

@@ -35,7 +35,7 @@ NOMES_CLAROS = {
     "isencao-ir-doenca-grave": "Parar de pagar IR por doença grave — pedido de isenção e restituição",
     "restituicao-teto": "Receber de volta o INSS pago acima do teto — cálculo e pedido",
     "guia-contribuicao-atraso": "Pagar contribuições atrasadas — guia calculada para não perder tempo",
-    "planejamento-empresario": "Planejar a aposentadoria do sócio — pró-labore e contribuição ideais",
+    "planejamento-empresario": "Planejamento Previdenciário do Empresário — pró-labore e contribuição ideais",
     "leitura-cnis": "Leitura e conferência do CNIS — tempo e pendências em minutos",
     "leitura-cnis-ppp": "Leitura do CNIS e do PPP — tempo comum e especial conferidos juntos",
     "conferencia-carta": "Conferência da carta de concessão — erros de cálculo apontados",
@@ -78,7 +78,7 @@ NOMES_PRO = {
     "isencao-ir-doenca-grave": "Isenção de IR por doença grave — pedido e restituição do cliente",
     "restituicao-teto": "Restituição do INSS pago acima do teto — cálculo e pedido",
     "guia-contribuicao-atraso": "Guia de contribuição em atraso — valor certo e orientação",
-    "planejamento-empresario": "Planejamento previdenciário do sócio — pró-labore e contribuição ideais",
+    "planejamento-empresario": "Planejamento Previdenciário do Empresário — pró-labore e contribuição ideais",
 }
 
 

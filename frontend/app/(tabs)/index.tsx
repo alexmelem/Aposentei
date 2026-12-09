@@ -153,7 +153,7 @@ const styles = StyleSheet.create({
   trocarT: { flex: 1, fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
   trocarL: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary, textDecorationLine: "underline" },
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { gap: spacing.xl, width: "100%", maxWidth: 760, alignSelf: "center", paddingBottom: spacing.xxl },
+  scroll: { gap: spacing.xl, width: "100%", maxWidth: 1100, alignSelf: "center", paddingBottom: spacing.xxl },
   top: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 48 },
   headBlock: { gap: spacing.sm },
   h1: { fontSize: 34, lineHeight: 42, fontWeight: "800", color: colors.onSurface },

@@ -1,0 +1,42 @@
+{
+  "summary": "Frontend-only test (Playwright at 390x844, 700, 760, 768, 1099, 1100 and 1280x800) of the service icon grid, guided photo and desktop layout. WORKING: (1) Home Vitrine, both as a visitor (consumidor) and logged in. Every caminho-* opens objetivo-* with service cards in a grid and a 52px icon chosen by subject. Columns are 2 at 390, 3 at 700/768/1099 and 4 at 1100/1280. 'Comece aqui' appears only on the first card. Tapping a card opens /servico/[slug] (checked isencao-ir-doenca-grave and recurso-negativa). (2) Visitor with perfil_visitante=escritorio sees home-vitrine-prof with the same grid (5 objectives, 'Recorrer e ajuizar' = 5 cards). A card opens /previa/[slug]?perfil=escritorio. (3) In /documents, doc-take-photo opens foto-guiada. Without permission it shows foto-guiada-permissao with foto-guiada-permitir and foto-guiada-cancelar; 'Agora não' closes it. After the camera was granted plus 'Permitir câmera', foto-guiada-moldura (301x418), foto-guiada-tirar (76px) and foto-guiada-fechar (48px) appear over a live fake camera, and fechar closes it with no crash. (4) EnviarDoc on /servico/isencao-ir-doenca-grave (released with a TEST_ subscription): exig-enviar-{kind}-camera/-foto/-pdf all 44px high in one row; Câmera opens FotoGuiada (both permission screen and frame) and closes cleanly. (5) /servico/[slug] max 960, /documents and /ilimitado max 1000, /profile maxWidth 1000. /ilimitado shows 3 plans side by side at 1280 and 760 (3x229-309px) and stacked at 390 (3x342px). (6) No horizontal overflow (scrollWidth == clientWidth) at 390 or 1280 on home, ilimitado, documents, profile or servico. No page errors. ISSUES: the 'Comece aqui' badge overflows the first card; home content never reaches 1100px because the root shell caps (tabs) at 1040; space-between leaves gaps in partial grid rows; muted text contrast is low. No deprecated Expo packages found (no expo-av, expo-barcode-scanner or expo-background-fetch).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Vitrine 'Comece aqui' badge (first service card)", "issue": "The badge overflows the card. At 390 the card's right edge is 189px but the badge ends at 215px, so the text is cut to 'Comece ac' and spills into the gap/next card. At 1100-1280 it overflows by 6px (cards are only 173px wide). Root cause: the row 'icon 52px + badge' uses justifyContent space-between with no flexWrap or flexShrink and no numberOfLines. Card inner width is about 137px, but the badge needs about 105px plus 52px plus the gap. Fix: put the badge on its own line (absolute top-right inside the card, or below the icon), or allow flexShrink:1 + numberOfLines={1}. Reference: src/components/home/Vitrine.tsx:156-158", "testID": "vitrine-diagnostico-caso / vitrine-prof-recurso-indeferimento", "priority": "MEDIUM"},
+      {"component": "Vitrine grid columns use the window width, not the container width", "issue": "scol = width>=1100 ? 4 : ... uses useWindowDimensions. On desktop the panel is only 776px wide: the 1040px shell, minus the 200px sidebar, minus padding. So 4 columns give 173px cards that are narrower than the 3-column cards at 1099 (236px). This also causes the badge overflow. Compute columns from the container width (onLayout) or use breakpoints based on about 776px. Reference: src/components/home/Vitrine.tsx:104-105", "testID": "objetivo-*", "priority": "MEDIUM"},
+      {"component": "Vitrine grid partial rows (objectives and services)", "issue": "s.grid uses justifyContent:'space-between'. When the last row has 2 items in a 3-column grid, they sit at the far left and far right with an empty middle. Seen at 1280 on the objectives row (cards at x=352 and x=885), and it also happens with 5 services in 3 columns at 700-1099. Use flex-start + a fixed columnGap, or fill the row with empty placeholders. Reference: src/components/home/Vitrine.tsx:190", "testID": "home-vitrine-prof, objetivo-*", "priority": "LOW"},
+      {"component": "Vitrine service name word break at 390", "issue": "'Acompanhamento dos casos no INSS' breaks mid-word as 'Acompanhament / o' inside the 153px card (fontSize 15, 800 weight). Consider fontSize 14 or a 1-column layout below about 360px.", "testID": "vitrine-prof-acompanhamento-caso", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Desktop 1280x800 (home)", "issues": ["Home ScrollView maxWidth 1100 has no effect: app/_layout.tsx:129 caps every non-'largo' route, including (tabs), servico, documents and ilimitado, at 1040px, and the tab sidebar takes 200px. The home column is effectively 840px (vitrine 776px), and about 240px of the 1280 screen is left as grey margins. If 'use more of the wide screen' is the goal, add '(tabs)' (and maybe servico/documents/ilimitado) to the 'largo' list, or raise the cap."]},
+      {"screen": "Global muted text", "issues": ["colors.muted #7C8583 on surfaceSecondary #FDF8F1 is about 3.6:1, below WCAG AA 4.5:1 for small text. Used in Vitrine card descriptions (13px), objective subtitles and ilimitado plan text for unselected plans (looks faded)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["Playwright browser_automation scripts (inline, this iteration)", "/app/backend/tests/ui_setup_iter202.py (used up/down for TEST_ subscription)"],
+  "action_items": [
+    "Fix the 'Comece aqui' badge overflow in Vitrine.tsx:156-158 (own line/absolute position or flexShrink + numberOfLines).",
+    "Base the Vitrine service columns on the container width (onLayout) instead of the window width: 4 columns at 1280 gives 173px cards inside a 776px panel.",
+    "Change s.grid justifyContent space-between to flex-start + columnGap so partial rows don't leave a hole in the middle.",
+    "Decide on the desktop width: app/_layout.tsx:129 caps (tabs)/servico/documents/ilimitado at 1040, so home maxWidth 1100 never applies.",
+    "documents.tsx: camDenied is never set to true now (line 99 only sets false), so the 'camera-denied' block (lines 169-173) is dead code. Remove it or wire it up.",
+    "documents.tsx:122: pass titulo to FotoGuiada based on the selected kind (CNIS/CTPS), as EnviarDoc does. Right now it always says 'documento'.",
+    "FotoGuiada.tirar: add a catch with a user-facing message. takePictureAsync rejection is currently unhandled.",
+    "Optional: improve contrast of colors.muted for small text."
+  ],
+  "critical_code_review_comments": [
+    "FotoGuiada.tsx:17-24: try/finally with no catch. A camera error rejects with no feedback to the user.",
+    "FotoGuiada.tsx:38: Linking.openSettings() is unsupported on web. The 'bloqueada' path would throw on the web preview.",
+    "On web the fake camera preview appeared mirrored (facing='back' on a desktop webcam). Web-only, cosmetic.",
+    "Vitrine.tsx:71 docstring still says 'cartões deslizantes' (stale).",
+    "documents.tsx dead state camDenied/permBox after the FotoGuiada migration."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "88% - all requested flows work; 1 medium visual bug (badge overflow) and a desktop width cap that does not match the spec"},
+  "seed_data_creation": "Temporarily created a TEST_ subscription order via /app/backend/tests/ui_setup_iter202.py up (sp_TEST202ui_737174) and released isencao-ir-doenca-grave (non-AI, 0 credits). Cleaned up with 'down': pedido 1 and usos 2 deleted (usos filtered by created_at >= t0 for the test user). No documents uploaded, no AI used, no e-mails.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Visitor: open /perfil-inicial and tap perfil-consumidor, or set localStorage perfil_visitante=escritorio and reload / for home-vitrine-prof. Logged-in user: /(auth)/pin, pin-modo-senha, CPF 99856982901, senha teste123, pin-acao. Guided camera: page.context.grant_permissions(['camera']), then tap foto-guiada-permitir; headless chromium provides a fake camera, so foto-guiada-moldura shows. For EnviarDoc run ui_setup_iter202.py up, open /servico/isencao-ir-doenca-grave, tap servico-usar-ilimitado (no AI credit), use exig-enviar-informe_rendimentos-camera, then run 'down'. The test user already has a laudo document (user data, untouched)."
+}

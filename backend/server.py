@@ -16445,7 +16445,7 @@ def _motor_pdf(user: dict, m: dict, marca: Optional[dict] = None) -> bytes:
     from reportlab.lib import colors as rlc
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
-    tinta, apoio, regua, destaque, ambar = (rlc.HexColor(x) for x in ("#1F1F1F", "#7C8583", "#E8E3D9", "#D0613A", "#F2A65A"))
+    tinta, apoio, regua, destaque, ambar = (rlc.HexColor(x) for x in ("#1F1F1F", "#56656A", "#D9E3E6", "#24396B", "#E9B23C"))
     buf = BytesIO()
     lido = _aware(m["created_at"]).astimezone(TZ).strftime("%d/%m/%Y %H:%M")
     if not m.get("saida"):

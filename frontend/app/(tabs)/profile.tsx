@@ -156,7 +156,7 @@ export default function Profile() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { gap: spacing.md, paddingBottom: spacing.xxl, width: "100%", maxWidth: 760, alignSelf: "center" },
+  scroll: { gap: spacing.md, paddingBottom: spacing.xxl, width: "100%", maxWidth: 1000, alignSelf: "center" },
   title: { fontSize: 34, fontWeight: "800", color: colors.onSurface },
   head: { flexDirection: "row", alignItems: "center", gap: spacing.lg, paddingVertical: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.divider },
   name: { fontSize: fontSize.lg, fontWeight: "700", color: colors.onSurface },

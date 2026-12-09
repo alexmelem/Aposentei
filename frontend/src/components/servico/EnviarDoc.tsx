@@ -5,11 +5,13 @@ import * as ImagePicker from "expo-image-picker";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
+import { FotoGuiada } from "./FotoGuiada";
 
 /** Envio do documento na própria tela do serviço: foto ou PDF, já lido pelo app. */
 export function EnviarDoc({ kind, onSent, testID }: { kind: string; onSent: () => void; testID: string }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [cam, setCam] = useState(false);
   const enviar = async (file: { uri: string; name: string; mimeType: string }) => {
     setBusy(true); setErr(null);
     try {
@@ -34,16 +36,18 @@ export function EnviarDoc({ kind, onSent, testID }: { kind: string; onSent: () =
   return (
     <View style={{ gap: 4 }}>
       <View style={s.row}>
-        <Pressable testID={`${testID}-foto`} onPress={foto} style={s.mini} accessibilityRole="button"><Text style={s.miniT}>Foto</Text></Pressable>
+        <Pressable testID={`${testID}-camera`} onPress={() => setCam(true)} style={s.mini} accessibilityRole="button"><Text style={s.miniT}>Câmera</Text></Pressable>
+        <Pressable testID={`${testID}-foto`} onPress={foto} style={s.mini} accessibilityRole="button"><Text style={s.miniT}>Galeria</Text></Pressable>
         <Pressable testID={`${testID}-pdf`} onPress={pdf} style={s.mini} accessibilityRole="button"><Text style={s.miniT}>PDF</Text></Pressable>
       </View>
+      <FotoGuiada visible={cam} onClose={() => setCam(false)} onFoto={enviar} titulo={kind === "cnis" ? "o CNIS" : kind === "ctps" ? "a página da carteira" : "o documento"} />
       {err ? <Text style={[s.small, { color: colors.error }]}>{err}</Text> : null}
     </View>
   );
 }
 
 const s = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
+  row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.xs },
   mini: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   miniT: { color: colors.onBrandPrimary, fontWeight: "800", fontSize: fontSize.sm },
   small: { fontSize: fontSize.sm, color: colors.muted },

@@ -2,22 +2,20 @@ import { LinearGradient } from "expo-linear-gradient";
 import { RelatorioTopo, SecaoCard } from "@/src/components/servico/RelatorioTopo";
 import { AppLinks, APP_DO_DOC } from "@/src/components/servico/AppLinks";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { uploadForm } from "@/src/utils/upload";
+import { CampoForm, DO_DOC, type Campo } from "./CampoForm";
 import { PlanejamentoExtras } from "./PlanejamentoExtras";
 import { PassosMarcaveis } from "./PassosMarcaveis";
 
-type Campo = { id: string; rotulo: string; tipo: string; opcoes?: { v: string; r: string }[] };
 type Props = { slug: string; base: "/motores" | "/office/motores"; caseId?: string; testID?: string; onResultado?: () => void };
 const NIVEL: Record<string, { icon: string; cor: string }> = {
   ok: { icon: "check-circle", cor: colors.success }, alerta: { icon: "alert", cor: colors.warning }, erro: { icon: "close-circle", cor: colors.error } };
-const TECLADO: Record<string, any> = { numero: "numeric", moeda: "decimal-pad", data: "numbers-and-punctuation", competencia: "numbers-and-punctuation" };
-const DICA: Record<string, string> = { data: "dd/mm/aaaa", competencia: "MM/AAAA", moeda: "0,00" };
 
 /** Motor do serviço: formulário (à mão ou lido do documento), resultado com achados, tabela, passo a passo e PDF. */
 export function MotorServico({ slug, base, caseId, testID = "motor", onResultado }: Props) {
@@ -90,20 +88,7 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
 
   const pdf = async (tipo: "pdf" | "gps" | "docx" = "pdf") => res?.rid && Linking.openURL(`${API_URL}/api${base}/resultado/${res.rid}/${tipo}?token=${encodeURIComponent((await getToken()) || "")}`);
 
-  const campo = (c: Campo, v: string, set: (x: string) => void, key: string, celula = false) => (
-    <View key={key} style={[s.campo, celula && s.celula]}>
-      <Text style={s.rot}>{c.rotulo}</Text>
-      {c.opcoes ? (
-        <View style={s.chips}>
-          {c.opcoes.map((o) => (
-            <Pressable key={o.v} testID={`${key}-${o.v}`} onPress={() => set(o.v)} accessibilityRole="radio" accessibilityState={{ checked: v === o.v }} style={[s.chip, v === o.v && s.chipOn]}>
-              <Text style={[s.chipT, v === o.v && { color: colors.onBrandPrimary }]}>{o.r}</Text>
-            </Pressable>
-          ))}
-        </View>
-      ) : <TextInput testID={key} value={v || ""} onChangeText={set} placeholder={DICA[c.tipo] || ""} placeholderTextColor={colors.muted} keyboardType={TECLADO[c.tipo] || "default"} multiline={c.tipo === "texto_longo"} style={[s.inp, c.tipo === "texto_longo" && s.area]} />}
-    </View>
-  );
+  const campo = (c: Campo, v: string, set: (x: string) => void, key: string, celula = false) => <CampoForm key={key} c={c} v={v} set={set} testID={key} celula={celula} onAuto={busy ? undefined : ler} />;
 
   if (esq === null) return <ActivityIndicator color={colors.brandPrimary} />;
   if (esq === false) return null;
@@ -158,19 +143,36 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
           <Text style={s.small}>Campos preenchidos pela leitura. Confira cada um antes de calcular.</Text>
         </View>
       ) : null}
+      <View style={s.secao}>
+        <MaterialCommunityIcons name="form-select" size={22} color={colors.brandPrimary} />
+        <View style={{ flex: 1 }}>
+          <Text style={s.secaoT}>Suas respostas</Text>
+          <Text style={s.small}>Toque na lâmpada ou no campo para ver uma dica. Onde aparecer "Mais seguro", o app lê o dado direto do documento.</Text>
+        </View>
+      </View>
       {(esq.campos || []).filter((c: any) => visivel(c)).map((c: Campo) => campo(c, dados[c.id], (x) => setDados((d) => ({ ...d, [c.id]: x })), `${testID}-${c.id}`))}
       {esq.tabela ? (<>
         <Text style={s.t} testID={`${testID}-tabela-titulo`}>{esq.tabela_titulo || "Linhas da tabela"}</Text>
         {esq.tabela_ajuda ? <Text style={s.small}>{esq.tabela_ajuda}</Text> : null}
+        {esq.tabela.some((c: any) => DO_DOC[c.id]) ? (
+          <Pressable testID={`${testID}-tabela-auto`} onPress={ler} disabled={!!busy} accessibilityRole="button" style={s.seguroBox}>
+            <MaterialCommunityIcons name="shield-check-outline" size={26} color={colors.success} />
+            <View style={{ flex: 1 }}>
+              <Text style={s.t}>Mais seguro: deixe o app ler o CNIS e a carteira</Text>
+              <Text style={s.small}>As datas e empresas vêm direto do documento, sem erro de digitação. Toque para enviar.</Text>
+            </View>
+            <MaterialCommunityIcons name="chevron-right" size={24} color={colors.success} />
+          </Pressable>
+        ) : null}
         {linhas.map((ln, i) => (
           <View key={i} style={s.linha} testID={`${testID}-linha-${i}`}>
-            <View style={s.linhaTop}><Text style={s.t}>{/emprego|v[ií]nculo|trabalho/i.test(esq.tabela_titulo || "") ? "Trabalho" : "Item"} {i + 1}</Text>
+            <View style={s.linhaTop}><View style={s.linhaN}><MaterialCommunityIcons name={/emprego|v[ií]nculo|trabalho/i.test(esq.tabela_titulo || "") ? "briefcase-outline" : "format-list-numbered"} size={20} color={colors.onBrandPrimary} /></View><Text style={[s.t, { flex: 1 }]}>{/emprego|v[ií]nculo|trabalho/i.test(esq.tabela_titulo || "") ? "Trabalho" : "Item"} {i + 1}{ln.empresa ? ` · ${ln.empresa}` : ""}</Text>
               {linhas.length > 1 ? <Pressable testID={`${testID}-remover-${i}`} onPress={() => setLinhas((l) => l.filter((_, j) => j !== i))} style={s.mini} accessibilityLabel="Remover"><MaterialCommunityIcons name="trash-can-outline" size={22} color={colors.error} /></Pressable> : null}
             </View>
             <View style={s.grade}>{esq.tabela.filter((c: any) => !c.se || Object.entries(c.se as Record<string, string[]>).some(([k, vs]) => vs.includes(String(ln[k] ?? "")))).map((c: Campo) => campo(c, ln[c.id], (x) => setLinhas((l) => l.map((r, j) => (j === i ? { ...r, [c.id]: x } : r))), `${testID}-l${i}-${c.id}`, true))}</View>
           </View>
         ))}
-        <Pressable testID={`${testID}-add`} onPress={() => setLinhas((l) => [...l, { ...(l[l.length - 1]?.tipo ? { tipo: l[l.length - 1].tipo } : {}) }])} style={s.link}><Text style={s.linkT}>{/emprego|v[ií]nculo|trabalho/i.test(esq.tabela_titulo || "") ? "+ Incluir trabalho" : "+ Incluir outro"}</Text></Pressable>
+        <Pressable testID={`${testID}-add`} onPress={() => setLinhas((l) => [...l, { ...(l[l.length - 1]?.tipo ? { tipo: l[l.length - 1].tipo } : {}) }])} style={s.add} accessibilityRole="button"><MaterialCommunityIcons name="plus-circle-outline" size={22} color={colors.brandPrimary} /><Text style={s.linkT}>{/emprego|v[ií]nculo|trabalho/i.test(esq.tabela_titulo || "") ? "Incluir trabalho" : "Incluir outro"}</Text></Pressable>
       </>) : null}
       <Pressable testID={`${testID}-calcular`} onPress={calcular} disabled={!!busy} style={[s.btnG, busy && { opacity: 0.6 }]} accessibilityRole="button">
         <LinearGradient colors={[colors.gradientStart, colors.gradientEnd]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.btnGIn}>
@@ -258,17 +260,13 @@ const s = StyleSheet.create({
   lead: { fontSize: fontSize.base, lineHeight: 24, color: colors.onSurface },
   small: { fontSize: fontSize.sm, lineHeight: 20, color: colors.muted },
   card: { padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border, gap: spacing.xs },
-  campo: { gap: 4 },
-  celula: { flexGrow: 1, flexBasis: 150, minWidth: 140 },
-  rot: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
-  inp: { minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, paddingHorizontal: spacing.sm, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surface },
-  area: { minHeight: 110, paddingTop: spacing.sm, textAlignVertical: "top" },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
-  chip: { minHeight: 44, maxWidth: "100%", flexShrink: 1, paddingVertical: spacing.xs, paddingHorizontal: spacing.sm, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, justifyContent: "center", backgroundColor: colors.surface },
-  chipOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
-  chipT: { fontSize: fontSize.sm, fontWeight: "600", color: colors.onSurface, flexShrink: 1 },
-  linha: { padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, gap: spacing.sm, backgroundColor: colors.surfaceSecondary },
-  linhaTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  seguroBox: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.success, backgroundColor: colors.surface },
+  secao: { flexDirection: "row", gap: spacing.sm, alignItems: "center", paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.divider },
+  secaoT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  linha: { padding: spacing.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 4, borderLeftColor: colors.brandPrimary, gap: spacing.sm, backgroundColor: colors.surfaceSecondary },
+  linhaTop: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  linhaN: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  add: { minHeight: 52, flexDirection: "row", gap: spacing.xs, alignItems: "center", justifyContent: "center", borderRadius: radius.md, borderWidth: 2, borderStyle: "dashed", borderColor: colors.brandPrimary },
   grade: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   mini: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
   btn: { minHeight: 56, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },

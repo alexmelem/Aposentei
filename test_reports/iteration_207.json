@@ -1,0 +1,45 @@
+{
+  "summary": "Frontend only. Tested /servico/planejamento-empresario logged in as the test client (CPF+senha) at 390x844 and 1280x800, Home vitrine at 390, 1099 and 1280, and /documents guided photo with a fake camera. Working: CampoForm cards with large label, lightbulb ({id}-dica, 36px, toggles on/off), balão ({id}-balao, bg #FCE6D2, 4px left border in primary #D0613A, arrow under the lamp). The balão opens on lamp tap and on input focus. Focused card border and input border (2px) turn primary. A green check appears once a field is filled. Options render as 48px pill radios and the selected one is filled primary. 'Suas respostas' section header is shown. Passo bar goes 1→2 after filling. Table: 'Trabalho N' with briefcase icon, 4px primary left border, title becomes 'Trabalho 1 · TEST_Metalurgica' after typing. Dashed 'Incluir trabalho' adds Trabalho 2 and the 44x44 trash removes it. ppp field appears when especial=sim. Cells are 305px (1 column) on mobile and 3x284px columns on desktop. Home objective panel now has a light background (brandTertiary) with a primary border and dark text. Service cards are 240px at both 1099 and 1280 (panel 776, 3 columns), so the column fix works. 'Comece aqui' badge sits above the icon inside the card. Incomplete service rows are left-aligned on mobile and desktop. /documents frame title changes with the kind: CNIS / página da carteira / documento. No horizontal overflow and no pageerrors on any screen. Issues found: the objective (caminho-*) grid still leaves a hole in the middle on desktop. Wrong Portuguese gender in the CTPS camera text. Balões opened by focus never close, so they pile up. Web focus outline is black. Radio pills have no aria-checked.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Vitrine objective grid (caminho-*)", "issue": "At 1099 and 1280 (col=3), the 2nd row has 2 cards at x=262/794 (x=352/885 at 1280), which leaves a hole in the middle. Cause: Vitrine.tsx:189 s.grid still uses justifyContent 'space-between'. The iter206 fix was only applied to gridS (services). Use flex-start + columnGap, as gridS does.", "testID": "caminho-pedir-e-recorrer / caminho-recuperar-imposto-e-contribuicao", "priority": "MEDIUM"},
+      {"component": "FotoGuiada title (CTPS)", "issue": "Shows 'Encaixe o página da carteira inteiro dentro da moldura' (wrong gender). FotoGuiada.tsx:54 hardcodes 'o ... inteiro'. Pass the full phrase, or the article and adjective, e.g. 'a página da carteira inteira'. Reference: app/documents.tsx:121", "testID": "foto-guiada-moldura", "priority": "MEDIUM"},
+      {"component": "CampoForm balão on focus", "issue": "A balão opened by focus never closes on blur or when the next field is focused. After focusing 5 fields in a row, all 5 balões were open, which clutters the form and works against 'fácil interpretação'. Suggest closing on blur when it was opened by focus, or keeping only one open at a time. Reference: CampoForm.tsx:93", "testID": "servico-motor-*-balao", "priority": "MEDIUM"},
+      {"component": "CampoForm label 'e meses'", "issue": "Each field is now its own card, so the tempo_meses card reads 'e meses' on its own. The label only made sense next to 'Tempo de contribuição hoje (anos)'. Reference: backend/motores.py:1367", "testID": "servico-motor-tempo_meses-box", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Serviço (CampoForm)", "issues": [
+        "Web: a focused TextInput shows the browser default outline (auto 1px rgb(16,16,16)) over the primary 2px border, so the field looks black when focused. Add outlineStyle:'none' (web), or set outlineColor to primary.",
+        "Some fields have no tip, so no lamp is shown: objetivo, periodicidade_pag ('Como prefere pagar'), forma, categoria_reduzida, ainda_na_condicao. Coverage is inconsistent (18/24 cards have a lamp).",
+        "On desktop, opening a balão in one cell stretches every cell in that row (align stretch), which leaves empty space in the neighbouring cards. Cosmetic.",
+        "The lamp's visual size is 36x36. hitSlop gives 56 on native, but RN-web ignores hitSlop, so the web target is 36px (<44).",
+        "colors.muted #7C8583 on white is about 3.9:1 (below AA) and is used for small helper text and card descriptions."
+      ]},
+      {"screen": "FotoGuiada", "issues": ["The error message reuses the s.dicaP hint style (same white text, no icon or colour), so a failed capture is hard to notice. The erro state also isn't cleared when the modal closes and reopens."]}
+    ],
+    "react_native_issues": [
+      {"component": "Radio pills accessibility", "issue": "accessibilityState={{checked}} is not rendered as aria-checked on web (role=radio, aria-checked=null). Use the aria-checked prop. Reference: /app/frontend/src/components/servico/CampoForm.tsx:83"}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter207.py"],
+  "action_items": [
+    "Vitrine.tsx:189 s.grid: change justifyContent 'space-between' to flex-start + columnGap (same as gridS) so the objective cards' 2nd row on desktop has no hole.",
+    "FotoGuiada: fix the grammar for CTPS ('Encaixe a página da carteira inteira'). Pass a full sentence or a gendered article from documents.tsx and EnviarDoc.",
+    "CampoForm: close a balão that was opened by focus on blur, or allow one balão at a time, so tips don't pile up.",
+    "CampoForm web: remove the default focus outline (outlineStyle none) so the primary border is visible.",
+    "CampoForm radio pills: add aria-checked for web accessibility.",
+    "Optional: rename the 'e meses' label (e.g. 'Meses além dos anos'), add tips to the option fields that have none, and style the FotoGuiada error distinctly."
+  ],
+  "critical_code_review_comments": [
+    "MotorServico: on first visit with no 'ultimo', auto() runs and for this user returns the cached 'leitura_falhou'. The red servico-motor-erro message then shows on every visit until the user taps 'Usar meus documentos já enviados'. This was already the behaviour before this change, but it is the first thing seen on the redesigned screen.",
+    "MotorServico.tsx:159/165: the regex /emprego|v[ií]nculo|trabalho/ is evaluated three times per render. Extract it into a const."
+  ],
+  "updated_files": ["/app/backend/tests/ui_setup_iter207.py (new: copy of iter202 setup with its own state file)"],
+  "success_rate": {"backend": "N/A", "frontend": "88% (22/25 checks passed; failing: caminho grid hole, CTPS grammar, balões pile up)"},
+  "seed_data_creation": "Ran ui_setup_iter207.py up (TEST_ assinatura pedido sp_TEST207ui_d868f1) and then down. Down deleted the pedido and the 1 ilim_pf_usos created by tapping servico-usar-ilimitado. No calculation was run, no photo was taken or uploaded, and no AI credit was used (the auto reading came from the cache).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Motor testIDs are prefixed 'servico-motor-' (e.g. servico-motor-sexo-dica / -balao / -box, servico-motor-l0-empresa, servico-motor-add, servico-motor-remover-1). Before opening the service, run python3 /app/backend/tests/ui_setup_iter207.py up, tap servico-usar-ilimitado, and run 'down' at the end. Login: /(auth)/pin, 'Com senha', pin-cpf 99856982901, pin-senha teste123, pin-acao. Camera: grant_permissions(['camera']), then doc-req-ctps, doc-take-photo, foto-guiada-permitir. Do not tap foto-guiada-tirar, because it uploads a document."
+}

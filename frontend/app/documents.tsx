@@ -14,6 +14,7 @@ import { HelpButton } from "@/src/components/HelpButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
+import { FotoGuiada } from "@/src/components/servico/FotoGuiada";
 import { DocsResponsibility } from "@/src/components/PreviewNotice";
 import { ReportAnswer } from "@/src/components/ReportAnswer";
 import { LaudoCheck, type LaudoCheckData } from "@/src/components/LaudoCheck";
@@ -60,7 +61,6 @@ export default function Documents() {
   const [docs, setDocs] = useState<Doc[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [camDenied, setCamDenied] = useState(false);
 
   const load = useCallback(async () => {
     try { setDocs(await api<Doc[]>("/documents")); } catch {}
@@ -93,16 +93,9 @@ export default function Documents() {
     finally { setBusy(null); }
   };
 
-  const takePhoto = async () => {
-    let perm = await ImagePicker.getCameraPermissionsAsync();
-    if (!perm.granted && perm.canAskAgain) perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) { setCamDenied(true); return; }
-    setCamDenied(false);
-    const r = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.6 });
-    if (r.canceled || !r.assets?.[0]) return;
-    const a = r.assets[0];
-    await sendFile(a.uri, a.fileName || "foto.jpg", a.mimeType || "image/jpeg");
-  };
+  // câmera com moldura (a própria tela da câmera explica e pede a permissão)
+  const [guiada, setGuiada] = useState(false);
+  const takePhoto = () => setGuiada(true);
 
   const pickGallery = async () => {
     // várias fotos de uma vez (ex.: todas as páginas do carnê do INSS): cada página vira um documento e a leitura junta tudo
@@ -125,7 +118,8 @@ export default function Documents() {
   return (
     <View style={styles.root}>
       <ScreenHeader title="Meus documentos" noBack={segs[0] === "(tabs)"} />
-      <ScrollView ref={scrollRef} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
+      <FotoGuiada visible={guiada} onClose={() => setGuiada(false)} onFoto={(f) => sendFile(f.uri, f.name, f.mimeType)} titulo={kind === "cnis" ? "o CNIS" : kind === "ctps" ? "a página da carteira" : "o documento"} />
+      <ScrollView ref={scrollRef} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, width: "100%", maxWidth: 1000, alignSelf: "center", paddingBottom: insets.bottom + spacing.xl }}>
         <GuiaDocs testID="documentos-como-obter" />
         {problema ? (
           <View style={styles.problema} testID={`doc-problema-${problema.tipo}`} accessibilityLiveRegion="assertive">
@@ -171,12 +165,6 @@ export default function Documents() {
             <PrimaryButton testID="doc-pick-file" title="Enviar arquivo PDF" variant="outline" onPress={pickPdf} icon={<MaterialCommunityIcons name="file-pdf-box" size={28} color={colors.brandPrimary} />} />
           </>
         )}
-        {camDenied ? (
-          <View style={styles.permBox} testID="camera-denied">
-            <Text style={styles.permText}>Precisamos da câmera para fotografar seus documentos. Libere nas configurações do celular.</Text>
-            <PrimaryButton testID="open-settings" title="Abrir configurações" variant="outline" onPress={() => Linking.openSettings()} />
-          </View>
-        ) : null}
         {error ? <Text style={styles.err} testID="doc-error">{error}</Text> : null}
         {notice ? <View style={styles.notice} testID="doc-notice"><MaterialCommunityIcons name="folder-move" size={28} color={colors.warning} /><Text style={styles.noticeT}>{notice}</Text></View> : null}
         <HelpButton step="Anexar documentos" testID="documents-help" />

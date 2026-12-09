@@ -1,0 +1,44 @@
+{
+  "summary": "Frontend-only test at 390x844, 1099 and 1280x800. Covered: visitor with the escritorio profile and the test client logged in with CPF+senha. Checked home vitrine, /servico/planejamento-empresario, /servico/simulacao-beneficio, /documents (fake camera), /ilimitado, /profile, /meu-caso, /documentos and /(auth)/pin. THEME: a scan of computed DOM colors found no orange or terracotta (#D0613A/#E8875A/#FCE6D2) on any of these screens, and a source scan found no hardcoded orange in app/ or src/. The only warm color left is the status warning #8A5A00 (dark amber), used on warning notices such as 'Ainda falta enviar', 'Falta algo no laudo' and the profile notice. That is fine. Navy #24396B accent, gold 'Comece aqui' badge and the 'Ver resultado' button gradient linear-gradient(#24396B to #4F8C8A) were all confirmed. CATALOG: /api/catalogo for escritorio, contabil, empresa and consumidor all return 'Planejamento Previdenciário do Empresário — pró-labore e contribuição ideais'. VITRINE: 20 escritorio cards plus the consumer cards show the name, the subtitle and the full 'O que faz:' text, with no clamped or overflowing text. The lamp vitrine-info-{slug} (131x36) toggles vitrine-info-{slug}-texto ('O que você recebe', 'Para o seu cliente', 'Na assinatura', 'Custo') without navigating. Tapping the card navigates (/previa/... for the visitor, /servico/... when logged in). ITERATION 207 FIXES: the objective grid is left-aligned at 1099 and 1280 (row 2 at the same x as row 1, no hole). The 'Meses além dos anos (0 a 11)' label is present. The input focus has outline none and a 2px navy border. A balão opened by focus closes on blur, and moving focus to another input leaves only that field's balão open. Radios have aria-checked. There is no horizontal overflow and no pageerror at 390 or 1280. ISSUES: (1) The lamp Pressable (role=button) is nested inside the card Pressable (role=button). This makes a <button> inside a <button>, and React DOM logs 'cannot be a descendant of <button> ... hydration error', which shows as the red '2' error toast on Home. (2) The camera text says 'Encaixe a página da carteira (ela toda) inteiro dentro da moldura': wrong gender ('inteiro' instead of 'inteira') and redundant. (3) Vitrine ICONES regex /acao/ matches simulACAO, infrACAO and compensACAO, so the simulation, desoneração, auto de infração and compensação cards show a gavel icon. (4) CampoForm: when the input is focused, tapping the lamp does not close the balão (blur closes it, then onPress reopens it). Balões opened with the lamp are never auto-closed, so three were open at once. (5) The FotoGuiada frame corners use navy #24396B on the dark camera feed and are barely visible.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "motor leitura (servico auto-read)", "issue": "Opening /servico/planejamento-empresario as the test client shows the red message 'Não conseguimos ler os seus documentos agora...'. The backend log has 'motor leitura falhou: Failed to load document (PDFium: Data format error)', caused by an invalid stored test PDF for the test user. This is test data, not this change."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Vitrine card + MaisInfo", "issue": "Nested <button>: Pressable vitrine-info-{slug} (accessibilityRole=button) is rendered inside the card Pressable (accessibilityRole=button). On web, React logs 'In HTML, <button> cannot be a descendant of <button>. This will cause a hydration error', and the dev error toast '2' appears on Home. Ref: src/components/home/Vitrine.tsx:153-156 and 186", "testID": "vitrine-info-{slug}", "priority": "MEDIUM"},
+      {"component": "Vitrine iconeDe", "issue": "The regex /recurso|peca|acao|tese|defesa/ matches the substring 'acao' inside simulacao, infracao and compensacao. As a result simulacao-aposentadoria, simulacao-beneficio, simulacao-desoneracao, simulacao-aposentadoria-trabalhador, mapa-auto-infracao and conferencia-compensacao get the gavel icon instead of chart-line, shield-search or cash-refund. Ref: src/components/home/Vitrine.tsx:76", "testID": "vitrine-prof-simulacao-aposentadoria", "priority": "LOW"},
+      {"component": "CampoForm lamp", "issue": "While the input is focused, tapping the lamp ({id}-dica) cannot close the balão: blur sets dica=false, then onPress toggles it back to true. Balões opened with the lamp also never close when another field gets focus, so three balões were open at the same time. Ref: src/components/servico/CampoForm.tsx:71,98", "testID": "servico-motor-cliente-dica", "priority": "LOW"},
+      {"component": "FotoGuiada text", "issue": "The text reads 'Encaixe a página da carteira (ela toda) inteiro dentro da moldura'. 'inteiro' does not agree with 'página' and duplicates '(ela toda)'. Suggested text: 'Encaixe a página da carteira inteira dentro da moldura'. Ref: FotoGuiada.tsx:54 and the titulo prop in app/documents.tsx:121 and src/components/servico/EnviarDoc.tsx:43", "testID": "foto-guiada", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "FotoGuiada (camera)", "issues": ["The frame corners (s.canto borderColor colors.brandPrimary #24396B) are nearly invisible on a real or dark camera feed. Use colors.accent #E9B23C or white. Ref: FotoGuiada.tsx:92"]},
+      {"screen": "Home / Conta avatar", "issues": ["The gold person icon on the light avatar circle has low contrast (~2:1). It is decorative, so this is minor."]},
+      {"screen": "Home vitrine 390", "issues": ["In the 2-column cards (155px) the 'Mais informações' pill wraps to 2 lines. It still works; a shorter label ('Mais info') or a full-width pill would look cleaner."]},
+      {"screen": "CampoForm periodicidade_pag", "issues": ["The tip says 'todo mês ou a cada três meses', but the options include Semestral."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/scan_orange.py", "/app/backend/tests/ui_setup_iter208.py"],
+  "action_items": [
+    "Vitrine.tsx: stop nesting buttons. Move MaisInfo outside the card Pressable (for example a View wrapper holding a Pressable for the card body and the lamp as a sibling), or drop accessibilityRole='button' on one of them, so web renders no <button> inside a <button>.",
+    "Vitrine.tsx:76 ICONES: anchor 'acao' (e.g. /(^|-)acao(-|$)/) or reorder so simulacao, infracao and compensacao get the intended icons.",
+    "FotoGuiada: fix the CTPS sentence to 'Encaixe a página da carteira inteira dentro da moldura'. Pass the full phrase from documents.tsx and EnviarDoc.tsx, or a gendered adjective.",
+    "FotoGuiada.tsx:92: make the frame corners gold (colors.accent) or white so they show on the camera feed.",
+    "CampoForm: close or toggle the balão correctly when the lamp is tapped while the input is focused (e.g. onPressIn flag or preventDefault on mousedown). Optionally keep a single open balão per form."
+  ],
+  "critical_code_review_comments": [
+    "theme.ts: the palette is fully migrated to the logo colors. No orange left in app/ or src/ (source scan plus computed-style scan).",
+    "Consumer objective title 'Planejar a aposentadoria' (Vitrine OBJ_PF, QuizPerfil, cobranca.ATO_NOVO) was kept. Only the service name planejamento-empresario was renamed. Confirm this matches the user's request (1)."
+  ],
+  "updated_files": ["/app/backend/tests/scan_orange.py (new)", "/app/backend/tests/ui_setup_iter208.py (new, copy of iter207 setup)"],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "88%"},
+  "seed_data_creation": "ui_setup_iter208.py up/down: temporary TEST208ui Básico subscription for teste@inssfacil.com. Removed afterwards (pedido 1, usos 1 deleted).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: /(auth)/pin, 'Com senha', pin-cpf 99856982901, pin-senha teste123, pin-acao. Visitor escritorio: /perfil-inicial, perfil-escritorio. Cards are vitrine-prof-{slug} (visitor) or vitrine-{slug} (logged in), the lamp is vitrine-info-{slug} and the balão is -texto. Service forms: run python3 /app/backend/tests/ui_setup_iter208.py up, tap servico-usar-ilimitado, then run 'down'. Orange scan: python3 /app/backend/tests/scan_orange.py. Nested-button check: document.querySelectorAll('[role=button] [role=button]').",
+  "rca_of_issue": "The nested-button error comes from MaisInfo (Pressable role=button) placed inside the card Pressable (role=button) in Vitrine.tsx. The icon bug is unanchored regex substring matching. The lamp cannot close the balão because onBlur (setDica(false)) fires before onPress (toggle back to true)."
+}

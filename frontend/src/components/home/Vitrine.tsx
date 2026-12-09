@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -57,6 +57,15 @@ const OBJ_PROF: Record<string, Obj[]> = {
 };
 const PROF_T: Record<string, string> = { escritorio: "advogados e escritórios", contabil: "contadores", empresa: "empresas" };
 const brl = (c?: number | null) => (c == null ? "" : c === 0 ? "Gratuito" : `R$ ${(c / 100).toFixed(2).replace(".", ",").replace(",00", "")}`);
+// ícone de cada serviço pelo assunto do nome/slug (o primeiro que combinar)
+const ICONES: [RegExp, string][] = [
+  [/cnis|vinculo|ctps/, "file-account-outline"], [/pericia/, "stethoscope"], [/recurso|peca|(^|-)acao(-|$)|tese|defesa/, "gavel"],
+  [/pagamento|carta|revisao/, "cash-check"], [/simulacao|planejamento|aposentadoria/, "chart-line"], [/folha|esocial|evento/, "file-table-outline"],
+  [/isencao|restituicao|imposto|enquadramento|retencao|compensacao/, "cash-refund"], [/guia|contribuicao/, "receipt-text-outline"],
+  [/auto-infracao|exposicao|auditoria|fiscal/, "shield-search"], [/passivo|envelhecimento|desoneracao|risco/, "chart-bar"],
+  [/especial|ppp/, "hard-hat"], [/acompanhamento/, "timeline-clock-outline"], [/diagnostico|relatorio|caso/, "clipboard-search-outline"],
+];
+const iconeDe = (i: any) => ICONES.find(([r]) => r.test(i.slug))?.[1] || "file-document-outline";
 const slugify = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
 /** Serviços por objetivo: cartões grandes para escolher o objetivo e, dentro dele, os serviços em cartões deslizantes. */
@@ -67,6 +76,7 @@ export function Vitrine() {
   const [aberto, setAberto] = useState<string | null>(null);
   const [prof, setProf] = useState<string | null>(null);  // visitante que escolheu perfil profissional
   const [teste, setTeste] = useState<string | null>(null);
+  const [larg, setLarg] = useState(0);  // largura real do painel (no computador a barra lateral ocupa parte da tela)
   const { user } = useAuth();
   const desde = useAssinaturaDesde();
   useEffect(() => {
@@ -93,6 +103,7 @@ export function Vitrine() {
   }
   objs = objs.filter((o) => o.lista.length);
   const col = width >= 900 ? 3 : 2;
+  const scol = (larg || width) >= 1000 ? 4 : (larg || width) >= 640 ? 3 : 2;  // serviços em grade de cartões com ícone
   const abrir = (i: any) => router.push((prof
     ? (i.slug === "diagnostico-caso" && prof === "escritorio" ? { pathname: "/(onboarding)/quiz", params: { modo: "advogado" } } : { pathname: "/previa/[slug]", params: { slug: i.slug, perfil: prof } })
     : { pathname: "/servico/[slug]", params: { slug: i.slug } }) as any);
@@ -101,7 +112,7 @@ export function Vitrine() {
   const sel = objs.find((o) => o.t === aberto);
 
   return (
-    <View testID={prof ? "home-vitrine-prof" : "home-vitrine"} style={{ gap: spacing.md }}>
+    <View testID={prof ? "home-vitrine-prof" : "home-vitrine"} style={{ gap: spacing.md }} onLayout={(e) => setLarg(e.nativeEvent.layout.width)}>
       <Text style={s.h}>{prof ? `Serviços para ${PROF_T[prof]}` : "O que você quer resolver?"}</Text>
       <Pressable testID="vitrine-ilimitado" accessibilityRole="button" onPress={() => router.push((prof ? { pathname: "/(auth)/pin", params: { modo: "criar" } } : "/ilimitado") as any)}
         style={({ pressed }) => [s.banner, pressed && { opacity: 0.9 }]}>
@@ -121,10 +132,10 @@ export function Vitrine() {
                 const on = aberto === o.t;
                 return (
                   <Pressable key={o.t} testID={`caminho-${slugify(o.t)}`} accessibilityRole="button" accessibilityState={{ expanded: on }} accessibilityLabel={`${o.t}. ${o.sub}`}
-                    onPress={() => setAberto(on ? null : o.t)} style={({ pressed }) => [s.obj, { width: `${100 / col - 2}%` as any }, on && s.objOn, pressed && { opacity: 0.85 }]}>
+                    onPress={() => setAberto(on ? null : o.t)} style={({ pressed }) => [s.obj, { width: `${(100 - 2 * (col - 1)) / col}%` as any }, on && s.objOn, pressed && { opacity: 0.85 }]}>
                     <View style={[s.ic, on && { backgroundColor: colors.brandPrimary }]}><MaterialCommunityIcons name={o.icon as any} size={26} color={on ? colors.onBrandPrimary : colors.brandPrimary} /></View>
                     <Text style={s.objT}>{o.t}</Text>
-                    <Text style={s.objS} numberOfLines={2}>{o.sub}</Text>
+                    <Text style={s.objS}>{o.sub}</Text>
                     <Text style={s.objN}>{o.lista.length} {o.lista.length === 1 ? "serviço" : "serviços"}{!prof ? " · na assinatura" : ""}</Text>
                   </Pressable>
                 );
@@ -133,25 +144,32 @@ export function Vitrine() {
             {sel && linha.includes(sel) ? (
               <View testID={`objetivo-${slugify(sel.t)}`} style={s.painel}>
                 <View style={s.painelTopo}>
-                  <MaterialCommunityIcons name={sel.icon as any} size={20} color={colors.onSurfaceInverse} />
+                  <MaterialCommunityIcons name={sel.icon as any} size={20} color={colors.brandPrimary} />
                   <View style={{ flex: 1 }}>
-                    <Text style={s.painelT} numberOfLines={2}>{sel.t}</Text>
-                    <Text style={s.painelN}>{sel.lista.length} {sel.lista.length === 1 ? "opção" : "opções"} · deslize para ver</Text>
+                    <Text style={s.painelT}>{sel.t}</Text>
+                    <Text style={s.painelN}>{sel.lista.length} {sel.lista.length === 1 ? "opção" : "opções"} · toque para abrir</Text>
                   </View>
                 </View>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm, paddingRight: spacing.lg }}>
+                <View style={s.gridS}>
                   {sel.lista.map((i, k) => (
-                    <Pressable key={i.slug} testID={`vitrine-${prof ? "prof-" : ""}${i.slug}`} accessibilityRole="button" accessibilityLabel={`${i.nome}. ${rotulo(i)}`} onPress={() => abrir(i)}
-                      style={({ pressed }) => [s.card, k === 0 && s.cardTop, pressed && { opacity: 0.9 }]}>
-                      {k === 0 ? <View style={s.selo}><MaterialCommunityIcons name="star" size={14} color={colors.onAccent} /><Text style={s.seloT}>Comece por aqui</Text></View> : null}
-                      <Text style={s.nome} numberOfLines={3}>{i.nome.split(" — ")[0]}</Text>
-                      {i.resultado_cliente || i.descricao ? <Text style={s.desc} numberOfLines={4}>{i.resultado_cliente || i.descricao}</Text> : null}
-                      <View style={{ flex: 1 }} />
-                      <Text style={s.preco}>{rotulo(i)}</Text>
-                      <View style={s.ver}><Text style={s.verT}>Ver o serviço</Text><MaterialCommunityIcons name="arrow-right" size={18} color={colors.brandPrimary} /></View>
+                    <View key={i.slug} style={[s.card, { width: `${(100 - 2 * (scol - 1)) / scol}%` as any }, k === 0 && s.cardTop]}>
+                    <Pressable testID={`vitrine-${prof ? "prof-" : ""}${i.slug}`} accessibilityRole="button" accessibilityLabel={`${i.nome}. ${rotulo(i)}`} onPress={() => abrir(i)}
+                      style={({ pressed }) => [{ gap: spacing.xs }, pressed && { opacity: 0.85 }]}>
+                      {k === 0 ? <View style={s.selo}><MaterialCommunityIcons name="star" size={14} color={colors.onAccent} /><Text style={s.seloT}>Comece aqui</Text></View> : null}
+                      <View style={s.icS}><MaterialCommunityIcons name={iconeDe(i) as any} size={28} color={colors.brandPrimary} /></View>
+                      <Text style={s.nome}>{i.nome.split(" — ")[0]}</Text>
+                      {i.nome.includes(" — ") ? <Text style={s.gancho}>{i.nome.split(" — ")[1]}</Text> : null}
+                      {i.descricao ? <Text style={s.desc}><Text style={s.descR}>O que faz: </Text>{i.descricao}</Text> : null}
                     </Pressable>
+                      <MaisInfo i={i} prof={!!prof} testID={`vitrine-info-${i.slug}`} />
+                      <View style={{ flex: 1 }} />
+                      <Pressable onPress={() => abrir(i)} accessibilityRole="link" accessibilityLabel={`Ver o serviço ${i.nome.split(" — ")[0]}`} style={{ gap: 4 }} testID={`vitrine-ver-${i.slug}`}>
+                        <Text style={s.preco}>{rotulo(i)}</Text>
+                        <View style={s.ver}><Text style={s.verT}>Ver o serviço</Text><MaterialCommunityIcons name="arrow-right" size={18} color={colors.brandPrimary} /></View>
+                      </Pressable>
+                    </View>
                   ))}
-                </ScrollView>
+                </View>
               </View>
             ) : null}
           </View>
@@ -168,30 +186,63 @@ export function Vitrine() {
   );
 }
 
+/** Botão da lâmpada: abre e fecha as informações completas do serviço, sem cortar o texto. */
+function MaisInfo({ i, prof, testID }: { i: any; prof: boolean; testID: string }) {
+  const [on, setOn] = useState(false);
+  const recebe = prof ? i.resultado_profissional : i.resultado_cliente;
+  const itens = [
+    recebe ? ["O que você recebe", recebe] : null,
+    prof && i.resultado_cliente ? [i.rotulo_cliente || "Para o seu cliente", i.resultado_cliente] : null,
+    i.vantagem_plano ? ["Na assinatura", i.vantagem_plano] : null,
+    ["Custo", i.usa_ia === false || i.creditos_ia === 0 ? "Incluído na assinatura, sem gastar crédito." : "Usa 1 crédito de IA da sua assinatura."],
+  ].filter(Boolean) as string[][];
+  return (
+    <View style={{ gap: spacing.xs }}>
+      <Pressable testID={testID} onPress={() => setOn((x) => !x)} accessibilityRole="button" accessibilityState={{ expanded: on }} hitSlop={6} style={[s.info, on && s.infoOn]}>
+        <MaterialCommunityIcons name={on ? "lightbulb-on" : "lightbulb-on-outline"} size={18} color={on ? colors.onBrandPrimary : colors.brandPrimary} />
+        <Text style={[s.infoT, on && { color: colors.onBrandPrimary }]} numberOfLines={1}>{on ? "Fechar" : "Mais info"}</Text>
+      </Pressable>
+      {on ? (
+        <View style={s.balao} testID={`${testID}-texto`}>
+          {itens.map(([t, x]) => <Text key={t} style={s.desc}><Text style={s.descR}>{t}: </Text>{x}</Text>)}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
+  gancho: { fontSize: 14, fontWeight: "700", color: colors.onBrandTertiary, lineHeight: 19 },
+  descR: { fontWeight: "800", color: colors.onSurface },
+  info: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", minHeight: 36, paddingHorizontal: spacing.sm, borderRadius: radius.pill, backgroundColor: colors.brandTertiary },
+  infoOn: { backgroundColor: colors.brandPrimary },
+  infoT: { fontSize: 14, fontWeight: "800", color: colors.brandPrimary },
+  balao: { gap: 6, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.brandTertiary, borderLeftWidth: 4, borderLeftColor: colors.brandPrimary },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   h2: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   banner: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md, minHeight: 72, borderRadius: radius.lg, backgroundColor: colors.brandPrimary },
   bannerT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary },
   bannerS: { fontSize: fontSize.sm, color: colors.onBrandPrimary, marginTop: 2 },
-  grid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: spacing.sm },
+  grid: { flexDirection: "row", flexWrap: "wrap", columnGap: "2%" as any, rowGap: spacing.sm },
   obj: { minHeight: 150, padding: spacing.md, gap: 6, borderRadius: radius.lg, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },
   objOn: { borderColor: colors.brandPrimary, borderWidth: 2, backgroundColor: colors.brandTertiary },
   ic: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: colors.brandTertiary },
   objT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface, lineHeight: 22 },
   objS: { fontSize: 14, color: colors.muted, lineHeight: 19 },
   objN: { fontSize: 13, fontWeight: "700", color: colors.onBrandTertiary },
-  painel: { gap: spacing.sm, padding: spacing.sm, paddingBottom: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surfaceInverse },
+  painel: { gap: spacing.sm, padding: spacing.sm, paddingBottom: spacing.md, borderRadius: radius.lg, backgroundColor: colors.brandTertiary, borderWidth: 1, borderColor: colors.brandPrimary },
+  gridS: { flexDirection: "row", flexWrap: "wrap", columnGap: "2%" as any, rowGap: spacing.sm },
   painelTopo: { flexDirection: "row", alignItems: "center", gap: spacing.xs, paddingHorizontal: spacing.xs, minHeight: 32 },
-  painelT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurfaceInverse },
-  painelN: { fontSize: 13, color: colors.onSurfaceInverse, opacity: 0.8 },
+  painelT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
+  painelN: { fontSize: 13, color: colors.onBrandTertiary },
   cardTop: { borderColor: colors.accent, borderWidth: 2 },
   selo: { flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: 12, backgroundColor: colors.accent },
   seloT: { fontSize: 12, fontWeight: "800", color: colors.onAccent },
-  card: { width: 220, minHeight: 210, padding: spacing.md, gap: spacing.xs, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  nome: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface, lineHeight: 22 },
-  desc: { fontSize: 14, color: colors.muted, lineHeight: 20 },
-  preco: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onBrandTertiary },
+  icS: { width: 52, height: 52, borderRadius: radius.md, alignItems: "center", justifyContent: "center", backgroundColor: colors.brandTertiary },
+  card: { minHeight: 200, padding: spacing.sm, gap: spacing.xs, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  nome: { fontSize: 15, fontWeight: "800", color: colors.onSurface, lineHeight: 20 },
+  desc: { fontSize: 14, color: colors.onSurface, lineHeight: 20 },
+  preco: { fontSize: 13, fontWeight: "800", color: colors.onBrandTertiary },
   ver: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 32 },
   verT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
   dica: { fontSize: fontSize.sm, color: colors.muted, textAlign: "center" },
