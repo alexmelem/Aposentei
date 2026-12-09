@@ -81,7 +81,7 @@ export function ajudaDe(id: string, opcoes: { v: string }[]): Ajuda | undefined 
 }
 
 /** Botão de lâmpada com o painel "Como escolher" (opções com detalhe). */
-export function AjudaEscolha({ id, opcoes, testID }: { id: string; opcoes: { v: string; r: string }[]; testID: string }) {
+export function AjudaEscolha({ id, opcoes, testID, valor, onEscolher }: { id: string; opcoes: { v: string; r: string }[]; testID: string; valor?: string; onEscolher?: (v: string) => void }) {
   const [on, setOn] = useState(false);
   const a = ajudaDe(id, opcoes);
   if (!a) return null;
@@ -91,7 +91,7 @@ export function AjudaEscolha({ id, opcoes, testID }: { id: string; opcoes: { v: 
         <MaterialCommunityIcons name="lightbulb-on-outline" size={18} color={on ? colors.onBrandPrimary : colors.brandPrimary} />
         <Text style={[s.btnT, on && { color: colors.onBrandPrimary }]}>{on ? "Fechar a ajuda" : "Não sei qual escolher"}</Text>
       </Pressable>
-      {on ? <PainelAjuda a={a} opcoes={opcoes} testID={testID} /> : null}
+      {on ? <PainelAjuda a={a} opcoes={opcoes} testID={testID} valor={valor} onEscolher={onEscolher ? (v) => { onEscolher(v); setOn(false); } : undefined} /> : null}
     </View>
   );
 }
@@ -110,16 +110,24 @@ export function DicaCampo({ texto, testID }: { texto: string; testID: string }) 
   );
 }
 
-export function PainelAjuda({ a, opcoes, testID }: { a: Ajuda; opcoes: { v: string; r: string }[]; testID: string }) {
+/** Lista "como escolher": cada explicação é um cartão; tocar nele já escolhe a opção (sem rolar até os botões). */
+export function PainelAjuda({ a, opcoes, testID, valor, onEscolher }: { a: Ajuda; opcoes: { v: string; r: string }[]; testID: string; valor?: string; onEscolher?: (v: string) => void }) {
   return (
     <View style={s.painel} testID={`${testID}-como-escolher`}>
-      <Text style={s.intro}>{a.intro}</Text>
-      {opcoes.filter((o) => a.itens[o.v]).map((o) => (
-        <View key={o.v} style={s.item}>
-          <Text style={s.nome}>{o.r}</Text>
-          <Text style={s.txt}>{a.itens[o.v]}</Text>
-        </View>
-      ))}
+      <Text style={s.intro}>{a.intro}{onEscolher ? " Toque na que combina com você." : ""}</Text>
+      {opcoes.filter((o) => a.itens[o.v]).map((o) => {
+        const on = valor === o.v;
+        return (
+          <Pressable key={o.v} testID={`${testID}-explica-${o.v}`} disabled={!onEscolher} onPress={() => onEscolher?.(o.v)} accessibilityRole={onEscolher ? "radio" : undefined}
+            accessibilityState={{ checked: on }} style={({ pressed }) => [s.item, onEscolher && s.itemToque, on && s.itemOn, pressed && { opacity: 0.85 }]}>
+            <View style={s.itemTopo}>
+              {onEscolher ? <MaterialCommunityIcons name={on ? "radiobox-marked" : "radiobox-blank"} size={20} color={on ? colors.brandPrimary : colors.muted} /> : null}
+              <Text style={[s.nome, { flex: 1 }]}>{o.r}</Text>
+            </View>
+            <Text style={s.txt}>{a.itens[o.v]}</Text>
+          </Pressable>
+        );
+      })}
     </View>
   );
 }
@@ -131,6 +139,9 @@ const s = StyleSheet.create({
   painel: { gap: spacing.sm, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.brandTertiary, borderLeftWidth: 4, borderLeftColor: colors.brandPrimary },
   intro: { fontSize: fontSize.sm, lineHeight: 21, color: colors.onSurface, fontWeight: "600" },
   item: { gap: 2, paddingTop: spacing.xs, borderTopWidth: 1, borderTopColor: colors.border },
+  itemToque: { padding: spacing.sm, borderTopWidth: 0, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, minHeight: 48 },
+  itemOn: { borderColor: colors.brandPrimary, borderWidth: 2 },
+  itemTopo: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
   nome: { fontSize: fontSize.sm, fontWeight: "800", color: colors.onSurface },
-  txt: { fontSize: fontSize.sm, lineHeight: 20, color: colors.onSurface },
+  txt: { fontSize: 13, lineHeight: 19, color: colors.onSurface },
 });

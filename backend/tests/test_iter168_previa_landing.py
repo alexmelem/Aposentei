@@ -44,7 +44,7 @@ def test_catalogo_escritorio_sem_faixas_antigas():
 
 
 # Página web: serviços por perfil (contábil 21 = 22 menos a peça judicial bloqueada)
-@pytest.mark.parametrize("k,n", [("consumidor", 13), ("escritorio", 20), ("contabil", 21), ("empresa", 8)])
+@pytest.mark.parametrize("k,n", [("consumidor", 13), ("escritorio", 21), ("contabil", 21), ("empresa", 8)])
 def test_conheca_blocos_perfil(html, k, n):
     b = _bloco(html, k)
     assert sum(int(x) for x in re.findall(r"<small>(\d+) serviços?</small>", b)) == n

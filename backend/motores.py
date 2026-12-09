@@ -742,7 +742,7 @@ def requerimento_beneficio(d, hoje):
                           "linhas": [[r["nome"], "já cumpre" if r.get("ja_cumpre") else _dt(date.fromisoformat(r["cumpre_em"])), (f"{str(r['percentual']).replace('.', ',')}% (fator {str(r['fator']).replace('.', ',')})" if r.get("fator") else f"{r['percentual']}%") if r.get("percentual") is not None else "salário mínimo" if r.get("rural_sm") else "fator previdenciário",
                                       _brl(r["valor_estimado_centavos"] / 100) if r.get("valor_estimado_centavos") else "informe a média dos salários" if not media else "depende do fator"] for r in regras]}
                 if media > 0:
-                    est.append(_a("ok", f"Estimativa com os documentos enviados (idade, {int(anos)} anos de contribuição e média de {_brl(media)}): veja a tabela com cada regra de transição "
+                    est.append(_a("ok", f"Estimativa com os documentos enviados (idade, {int(anos)} ano{'s' if int(anos) != 1 else ''} de contribuição e média de {_brl(media)}): veja a tabela com cada regra de transição "
                                         "(idade, idade mínima progressiva, pontos e pedágio). O valor final é calculado pelo INSS e muda se faltar vínculo ou salário no CNIS (EC 103/2019, arts. 15 a 20 e 26)."))
                 else:
                     est.append(_a("ok", f"Estimativa com {_mtxt(rur)} de atividade rural: o trabalhador rural (segurado especial) recebe um salário mínimo. Para ver a híbrida (rural + urbana), informe o tempo urbano e a média dos salários."))
@@ -1205,7 +1205,7 @@ def rodar(motor: str, dados: dict, hoje: date, selic: dict | None = None) -> dic
 MOTOR_DE = {"conferencia-evento-folha": "folha_esocial", "conferencia-retencao": "retencao", "simulacao-desoneracao": "desoneracao", "conferencia-compensacao": "compensacao",
             "diagnostico-passivo": "passivo", "mapa-envelhecimento": "envelhecimento", "auditoria-exposicao": "exposicao", "mapa-auto-infracao": "auto",
             "conferencia-carta": "carta", "conferencia-pagamento": "pagamento", "requerimento-pagamento": "pagamento_requerimento",
-            "requerimento-beneficio-trabalhador": "requerimento_beneficio", "requerimento-beneficio": "requerimento_beneficio", "bpc-loas": "bpc", "auxilio-acidente": "auxilio_acidente",
+            "requerimento-beneficio-trabalhador": "requerimento_beneficio", "requerimento-beneficio-cliente": "requerimento_beneficio", "requerimento-beneficio": "requerimento_beneficio", "bpc-loas": "bpc", "auxilio-acidente": "auxilio_acidente",
             "isencao-ir-doenca-grave": "isencao_ir", "restituicao-teto": "restituicao_teto", "guia-contribuicao-atraso": "guia_atraso"}
 
 

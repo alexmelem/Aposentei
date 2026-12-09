@@ -1,0 +1,42 @@
+{
+  "summary": "Tested the new service cards in Meu escritório > Serviços (owner test_owner_desat) at 390x844 and 1280 wide, plus GET /api/espaco/servicos. The cards render grouped by grupo heading. Each card has an icon, title + subtitle, credits pill, 'Saiba mais' lightbulb that toggles the description, and 'Usar o serviço' that opens /espaco-servico/{slug}. Layout is 1 column on mobile (no text truncation, no horizontal scroll) and 2 columns at 1280. BUG FIXED: the subtitle never appeared because in espaco_servicos the '**servico_permitido(...)' spread came after 'nome', and its short 'nome' overwrote the catalog name that has ' — '. The spread now comes first, and the subtitles show. Regression: ficha-usar-pedido still opens /espaco-servico/requerimento-beneficio-cliente?cliente=..., and the Ferramentas card (office-open-tools) still opens /office-tools. Open issues: the credits on the cards do not match the service page, and requerimento-beneficio-cliente has no description.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/espaco/servicos", "issue": "requerimento-beneficio-cliente returns descricao=null. data/textos_servicos.json has no escritorio entry for this slug, so the card has no 'Saiba mais' button."},
+      {"endpoint": "GET /api/espaco/servicos vs GET /api/espaco/servico/{slug}/pagina", "issue": "Credit values disagree. The list returns the catalog CSV 'creditos' (simulacao-aposentadoria 15, leitura-cnis 3, correcao-vinculos 9), but the service page and the real charge use _cob.custo(), which is 0 for SEM_IA and 1 for the rest. The card says '15 crédito(s)' while the page says '0 crédito(s) por uso'."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ServicosEspaco credits pill", "issue": "The pill shows catalog credits, which differ from what is actually charged (see backend minor). This misleads users about cost.", "testID": "servico-simulacao-aposentadoria", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Meu escritório > Serviços", "issues": [
+        "Services in the 'Sem custo' group show the pill 'Na assinatura' (creditos 0). The wording does not match the group heading. Consider 'Sem custo'.",
+        "On wide screens, the card without 'Saiba mais' (requerimento-beneficio-cliente) has a different internal layout from its row neighbor, so the CTAs are not aligned. Minor.",
+        "There is no loading or error state for the service list. If GET /espaco/servicos fails, setServicos([]) shows nothing and no message (escritorio.tsx:83, 195)."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter227_servicos_cards.py", "/app/test_reports/pytest/pytest_iter227.xml"],
+  "action_items": [
+    "Make the credits pill use the real cost. Either return creditos = _cob.custo(slug, False, perfil) in espaco_servicos, or align the catalog and custo(). Today the cards say 15/9/3 while the service page and the real charge say 0/1.",
+    "Add an escritorio description for requerimento-beneficio-cliente in data/textos_servicos.json so its card gets 'Saiba mais'.",
+    "Optional: show 'Sem custo' instead of 'Na assinatura' for creditos 0, and add loading and error states for the service list.",
+    "Side effect of my fix: PainelPerfil (src/components/home/PainelPerfil.tsx:94) also uses /espaco/servicos nome, so its tiles (contabil/empresa) now show the full 'Title — subtitle'. Split on ' — ' there if you want short titles."
+  ],
+  "critical_code_review_comments": [
+    "server.py espaco_servicos: '**servico_permitido' was spread after 'nome' and overwrote it with the short espacos.SERVICOS name (fixed by moving the spread first).",
+    "Unavailable-state UI (Indisponível pill, servico-declarar-*/servico-abrir-* buttons) was only code-reviewed. Every service is pode=true for the test office."
+  ],
+  "updated_files": ["/app/backend/server.py (espaco_servicos: spread order)", "/app/backend/tests/test_iter227_servicos_cards.py"],
+  "success_rate": {"backend": "87.5% (7/8; the failure is the missing descricao for requerimento-beneficio-cliente)", "frontend": "100% of tested flows after the nome fix"},
+  "seed_data_creation": "Temporary TEST_ client from test_iter223 (KEEP_CLIENT=1), cid oc_b828d135a7c2. Deleted with ui_setup_iter222_ficha.py cleanup.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: set localStorage 'inss_facil_token' to the JSON string of session_token from POST /api/auth/login. Card testIDs: servico-{slug}, servico-info-{slug}, servico-desc-{slug}, servico-usar-{slug}. Clients tab: clientes-{cid}-abrir, then ficha-usar-pedido. tests/test_iteration113 TestBilling order tests fail with plano_fora_de_venda (pre-existing, unrelated).",
+  "rca_of_issue": "The subtitle was missing because the dict literal had 'nome' first and then **_esp.servico_permitido(...). servico_permitido returns {'pode', 'nome', 'papel_minimo'}, so its short nome won. Moving the spread first fixes it."
+}

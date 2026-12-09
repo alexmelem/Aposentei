@@ -1,0 +1,41 @@
+{
+  "summary": "Tested (1) the shorter help: the 'Não sei qual escolher' cards select the option in CampoForm (client /servico/requerimento-beneficio and office MotorServico) and in the Simulador (categoria, grau especial, grau deficiência). (2) The new escritório service requerimento-beneficio-cliente: catalog, espaço trava, ficha button, prefill and motor. CRITICAL bug found and fixed: the slug was never registered in espacos.SERVICOS. Because of that, GET /api/espaco/servicos did not list it, servico_permitido returned 'servico_desconhecido', the ficha-usar-pedido button never appeared, and POST /api/office/motores/requerimento-beneficio-cliente returned 403. After the one-entry fix, the whole flow works up to the calculation. The calculation returns 402 saldo_insuficiente because the test office has no credits or subscription (expected). The motor logic was checked in-process with the prefilled data and returns a valid result.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/espaco/servicos, GET /api/espaco/servico/requerimento-beneficio-cliente(/pagina), POST /api/office/motores/requerimento-beneficio-cliente", "issue": "The new slug was missing from espacos.SERVICOS (built from data/matriz_servico_perfil_v1.json '01_carga' plus code appends). servico_permitido returned pode=false / servico_desconhecido and the motor returned 403. FIXED by T1: appended an escritorio entry (ordem 21, liberado, papel_minimo responsavel_tecnico) in /app/backend/espacos.py, next to the mapa-auto-infracao append.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/espaco/servico/requerimento-beneficio-cliente/pagina", "issue": "Shows creditos=0 ('0 crédito(s) por uso · saldo 0'), but the catalog/CSV says 1 crédito, and Gerar resultado still fails with 'Créditos insuficientes.' for an office without credits. Cause: server.py:18752 adds every motor slug to SEM_IA, so the effective cost is 0, yet a plan or balance is still required. This is the same pre-existing pattern as simulacao-aposentadoria (catalog 15). The UI message is contradictory."},
+      {"endpoint": "motores.requerimento_beneficio", "issue": "Grammar in a finding: 'Estimativa com os documentos enviados (idade, 1 anos de contribuição ...)'. It should say '1 ano'."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CampoForm help → card select", "issue": "After you tap a card far down the list (e.g. 'rural'), the panel collapses and the page does not scroll to the field. The selected chip ends up under the sticky header (top -25px..23px at 390x844), so the user does not see what was picked. Suggest scrolling the field or the selected chip into view after onEscolher.", "testID": "servico-motor-beneficio-explica-rural", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Simulador (espaco-sim)", "issues": ["Unlike CampoForm, the categoria chips stay visible under the open help panel (AjudaEscolha does not hide them). Selecting still works, but the behavior differs from CampoForm."]},
+      {"screen": "PainelAjuda cards", "issues": ["On web the cards have role=radio but no aria-checked (accessibilityState.checked is not mapped by RNW on Pressable). The chips set aria-checked explicitly, so add aria-checked={on} to the cards for screen readers."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter226_pedido_escritorio.py", "/app/backend/tests/test_iter223_ficha_calculo_pendencias.py", "/app/test_reports/pytest/pytest_iter226.xml", "/app/test_reports/pytest/pytest_iter226_all.xml"],
+  "action_items": [
+    "Review T1's fix in /app/backend/espacos.py (SERVICOS.append for requerimento-beneficio-cliente). Keep it, or move it into data/matriz_servico_perfil_v1.json. Any future escritorio service also needs this registration, not only catalogo_v1.csv/catalogo.py.",
+    "Make the cost message consistent for motor services that are 'liberado na assinatura': the page says 0 credits but the calculation answers 'Créditos insuficientes.' Show 'precisa de plano ativo' instead, or align with the catalog's 1 crédito.",
+    "Optional: scroll the selected option into view after a help card is tapped (CampoForm and Simulador).",
+    "Optional: add aria-checked to the PainelAjuda cards; fix the '1 anos' pluralization in requerimento_beneficio."
+  ],
+  "critical_code_review_comments": [
+    "LinhaTempoCnis REQ falls back to 'requerimento-beneficio' (a consumidor slug), which is never present in /espaco/servicos for an escritório. That is harmless but dead code.",
+    "CampoForm: when the help panel is open, both the short balão (DICAS.beneficio) and the full panel show. The balão is redundant there."
+  ],
+  "updated_files": ["/app/backend/espacos.py", "/app/backend/tests/test_iter226_pedido_escritorio.py"],
+  "success_rate": {"backend": "100% after fix (iter226: 6 passed, 1 skipped for no credits; iter223 regression 10/10; the only failures are the 2 known pre-existing ones in test_etapa6_catalogo.py on consumidor/contabil counts)", "frontend": "100% of the requested flows (cards select and close in CampoForm on client and office, Simulador categoria/grau especial/grau PcD, ficha-usar-pedido, espaco-do-cliente banner, prefill). The calculation is blocked by credits."},
+  "seed_data_creation": "Created the TEST_ clients 'TEST_Cliente Calculo iter223' (oc_f86bd5171b58) and 'TEST_Cliente Pedido iter226', each with a fake CNIS. Both were deleted by id. No motor result was stored (402 before saving).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Log in by setting localStorage 'inss_facil_token' to the JSON string of the session_token from POST /api/auth/login. The office MotorServico prefix is espaco-motor-{campo} (e.g. espaco-motor-beneficio-nao-sei / -explica-tempo). The client prefix is servico-motor-{campo}. Simulador: espaco-sim-cat-ajuda / -cat-explica-{k}, espaco-sim-grau-esp-ajuda / -explica-{15|20|25}, espaco-sim-grau-pcd-ajuda / -explica-{leve|moderada|grave}. Run KEEP_CLIENT=1 pytest test_iter223... to keep a client with a CNIS read (cid in /tmp/iter223_cli.json), then 'python tests/ui_setup_iter222_ficha.py cleanup <cid>'. The test_owner_desat office has saldo 0, so motor calculations return 402.",
+  "rca_of_issue": "Root cause: espacos.SERVICOS is the source for the espaço trava (servico_permitido) and for /api/espaco/servicos. It is built from matriz_servico_perfil_v1.json plus manual appends, and the new slug was added only to catalogo_v1.csv, catalogo.py GRUPOS/SEMELHANTE and motores.MOTOR_DE. To reproduce before the fix: python -c \"import espacos;print(espacos.servico_permitido('escritorio','requerimento-beneficio-cliente',None,None))\" returned servico_desconhecido. Mitigation: append the escritorio entry (done)."
+}

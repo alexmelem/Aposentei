@@ -107,7 +107,7 @@ export function CampoForm({ c, v, set, testID, celula = false, onAuto }: { c: Ca
           <Text style={s.balaoT}>{texto}</Text>
         </View>
       ) : null}
-      {dica && comoEscolher ? <PainelAjuda a={comoEscolher} opcoes={c.opcoes || []} testID={testID} /> : null}
+      {dica && comoEscolher ? <PainelAjuda a={comoEscolher} opcoes={c.opcoes || []} testID={testID} valor={v} onEscolher={(x) => { set(x); setDica(false); }} /> : null}
       {comoEscolher && !dica ? (
         <Pressable testID={`${testID}-nao-sei`} onPress={() => setDica(true)} style={s.naoSei} accessibilityRole="button">
           <MaterialCommunityIcons name="lightbulb-on-outline" size={16} color={colors.brandPrimary} />
@@ -120,7 +120,7 @@ export function CampoForm({ c, v, set, testID, celula = false, onAuto }: { c: Ca
           <Text style={s.seguroT}>Mais seguro: preencher lendo o {doc}</Text>
         </Pressable>
       ) : null}
-      {c.opcoes ? (
+      {c.opcoes && dica && comoEscolher ? null : c.opcoes ? (
         <View style={s.chips}>
           {c.opcoes.map((o) => {
             const on = v === o.v;

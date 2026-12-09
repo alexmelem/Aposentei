@@ -66,7 +66,7 @@ const ICONES: [RegExp, string][] = [
   [/especial|ppp/, "hard-hat"], [/acompanhamento/, "timeline-clock-outline"], [/diagnostico|relatorio|caso/, "clipboard-search-outline"],
 ];
 const NOVOS = ["bpc-loas", "auxilio-acidente"];  // serviços novos ganham o selo "Novo"
-const iconeDe = (i: any) => ICONES.find(([r]) => r.test(i.slug))?.[1] || "file-document-outline";
+export const iconeDe = (i: any) => ICONES.find(([r]) => r.test(i.slug))?.[1] || "file-document-outline";
 const slugify = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
 /** Serviços por objetivo: cartões grandes para escolher o objetivo e, dentro dele, os serviços em cartões deslizantes. */

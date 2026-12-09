@@ -38,7 +38,7 @@ def _post(adm, perfil, slug, acao, campos=None, aut=None):
 
 
 # ---- listagem por perfil + acesso
-@pytest.mark.parametrize("perfil,n", [("consumidor", 13), ("escritorio", 20), ("contabil", 22), ("empresa", 8)])
+@pytest.mark.parametrize("perfil,n", [("consumidor", 13), ("escritorio", 21), ("contabil", 22), ("empresa", 8)])
 def test_lista_textos_por_perfil(adm, perfil, n):
     r = requests.get(f"{BASE}/admin/textos-servicos", params={"perfil": perfil}, headers=adm, timeout=30)
     assert r.status_code == 200

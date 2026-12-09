@@ -13,7 +13,7 @@ I = cat.carregar()
 
 # dez/2026: contagem atual 13/20/8 e contábil 22 carregados (18 habilitados, 3 restritos, 1 bloqueado = peça judicial)
 def test_contagem_atual_e_contabil_18_3_1():
-    assert {k: len(v) for k, v in I.items()} == {"consumidor": 13, "escritorio": 20, "empresa": 8, "contabil": 22}
+    assert {k: len(v) for k, v in I.items()} == {"consumidor": 13, "escritorio": 21, "empresa": 8, "contabil": 22}
     niveis = [x["nivel"] for x in I["contabil"]]
     assert (niveis.count("habilitado"), niveis.count("restrito"), niveis.count("bloqueado")) == (18, 3, 1)
     assert [x["slug"] for x in I["contabil"] if x["nivel"] == "bloqueado"] == ["peca-judicial-recurso"]

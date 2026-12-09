@@ -6,7 +6,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { compartilhar } from "@/src/utils/compartilhar";
 
-const REQ = ["requerimento-beneficio", "requerimento-beneficio-trabalhador"];
+const REQ = ["requerimento-beneficio-cliente", "requerimento-beneficio", "requerimento-beneficio-trabalhador"];
 const SIM = ["simulacao-aposentadoria", "simulacao-aposentadoria-trabalhador"];
 import { msgErro } from "@/src/utils/erro";
 

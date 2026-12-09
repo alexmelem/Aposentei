@@ -20,6 +20,7 @@ import { msgErro } from "@/src/utils/erro";
 import { QuizPerfil } from "@/src/components/home/QuizPerfil";
 import { ClientesServicos } from "@/src/components/office/ClientesServicos";
 import { PainelInicio } from "@/src/components/office/PainelInicio";
+import { ServicosEspaco } from "@/src/components/office/ServicosEspaco";
 
 const ROLES = ["advogado", "apoio", "compliance", "contabil"] as const;
 const ERR: Record<string, string> = {
@@ -191,23 +192,7 @@ export default function Escritorio() {
           {tab === "Conta" && cur && owner ? <ExcluirEspaco officeId={cur} /> : null}
           {tab === "Conta" && cur && d.role !== "apoio" ? <BrandCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" && cur && d.role !== "apoio" ? <PaginaCard officeId={cur} owner={owner} /> : null}
-          {tab === "Serviços" && servicos.length ? (
-            <View style={styles.card} testID="office-servicos">
-              <Text style={styles.h}>Serviços deste espaço</Text>
-              {servicos.map((x) => (
-                <View key={x.slug} style={styles.mrow} testID={`servico-${x.slug}`}>
-                  {x.pode ? <Pressable testID={`servico-usar-${x.slug}`} onPress={() => router.push({ pathname: "/espaco-servico/[slug]", params: { slug: x.slug } } as any)} accessibilityRole="button" style={{ minHeight: 44, justifyContent: "center" }}>
-                    <Text style={[styles.t, { textDecorationLine: "underline" }]}>{x.nome} ›</Text>
-                  </Pressable> : <Text style={styles.t}>{x.nome}</Text>}
-                  {!x.pode ? (<>
-                    <Text style={styles.small}>{x.texto}</Text>
-                    {x.codigo === "TR-04" ? <Pressable testID={`servico-declarar-${x.slug}`} onPress={() => router.push("/registro" as any)} style={styles.planLink2}><Text style={styles.linkT2}>Declarar registro</Text></Pressable> : null}
-                    {x.codigo === "TR-01" ? <Pressable testID={`servico-abrir-${x.slug}`} onPress={() => setOutro(true)} style={styles.planLink2}><Text style={styles.linkT2}>{x.oferta || "Abrir o espaço correto"}</Text></Pressable> : null}
-                  </>) : null}
-                </View>
-              ))}
-            </View>
-          ) : null}
+          {tab === "Serviços" && servicos.length ? <ServicosEspaco servicos={servicos} wide={wide} onAbrirOutro={() => setOutro(true)} /> : null}
           {tab === "Serviços" && cur && d.role !== "apoio" ? (
             <View style={styles.card} testID="office-tools-links">
               <Text style={styles.h}>Ferramentas</Text>

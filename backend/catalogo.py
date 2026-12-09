@@ -7,7 +7,7 @@ import unicodedata
 from pathlib import Path
 
 CSV = Path(__file__).parent / "data" / "catalogo_v1.csv"
-CONTAGEM = {"consumidor": 13, "escritorio": 20, "empresa": 9}  # dez/2026: + folha de pagamento na empresa
+CONTAGEM = {"consumidor": 13, "escritorio": 21, "empresa": 9}  # dez/2026: + folha de pagamento na empresa
 CONTABIL_NIVEIS = {"habilitado": 19, "restrito": 3, "bloqueado": 1}  # dez/2026: + folha de pagamento
 # dez/2026 (decisão do responsável pelo produto): serviços do trabalhador liberados ao contador; a peça para a Justiça segue
 # bloqueada porque é ato privativo de advogado (Lei 8.906/1994, art. 1º)
@@ -66,6 +66,7 @@ NOMES_CLAROS = {
     "guia-orientacao-defesa": "Defesa administrativa do auto de infração — pronta para protocolar",
     "mapa-tecnico-tempo-especial": "Mapa de tempo especial por função — base para PPP e aposentadoria",
     "requerimento-beneficio-trabalhador": "Pedido de benefício do funcionário — requerimento pronto",
+    "requerimento-beneficio-cliente": "Pedido de benefício do cliente — requerimento pronto e valor estimado em cada regra",
     "simulacao-aposentadoria-trabalhador": "Simulação de aposentadoria do funcionário — todas as regras",
     "revisao-beneficio-trabalhador": "Revisão do benefício do funcionário — descubra se o valor pode aumentar",
     "recurso-indeferimento-trabalhador": "Recurso da negativa do funcionário — recurso administrativo pronto",
@@ -246,7 +247,7 @@ SEMELHANTE = {
     "recurso-negativa": {"escritorio": ["recurso-indeferimento"], "contabil": ["recurso-indeferimento-trabalhador"]},
     "preparacao-pericia": {"escritorio": ["preparacao-pericia"], "contabil": ["preparacao-pericia-trabalhador"]},
     "acompanhamento-caso": {"escritorio": ["acompanhamento-caso"]},
-    "requerimento-beneficio": {"contabil": ["requerimento-beneficio-trabalhador"]},
+    "requerimento-beneficio": {"escritorio": ["requerimento-beneficio-cliente"], "contabil": ["requerimento-beneficio-trabalhador"]},
     **{x: {"escritorio": [x], "contabil": [x]} for x in ("isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso")},
     "planejamento-empresario": {"escritorio": ["planejamento-empresario"], "contabil": ["planejamento-empresario"], "empresa": ["planejamento-empresario"]},
 }
@@ -269,7 +270,7 @@ def vitrine(itens: dict) -> list:
 # grupos do Prompt de Adaptação de Layout v1 (ordem fixa); bloqueado do contábil não aparece em menu nem busca
 GRUPOS = {
     "escritorio": [("Leitura e conferência", ["leitura-cnis", "leitura-cnis-ppp", "conferencia-carta", "conferencia-pagamento"]),
-                   ("Análise e simulação", ["correcao-vinculos", "simulacao-aposentadoria", "analise-revisao"]),
+                   ("Análise e simulação", ["correcao-vinculos", "simulacao-aposentadoria", "requerimento-beneficio-cliente", "analise-revisao"]),
                    ("Recurso e entrega", ["recurso-indeferimento", "peca-judicial-recurso", "acao-justica", "peticao-revisao", "requerimento-pagamento", "preparacao-pericia"]),
                    ("Imposto e contribuição", ["isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso", "planejamento-empresario", "mapa-auto-infracao"]),
                    ("Sem custo", ["diagnostico-caso", "acompanhamento-caso"])],

@@ -81,7 +81,7 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID, pr
       <Text style={s.small}>O app mostra quando você cumpre cada regra de aposentadoria e quanto da média recebe em cada uma.</Text>
       {documentos ? <LeituraDocs onLido={lido} testID={`${testID}-docs`} /> : null}
       <Text style={s.sec}>Tipo de aposentadoria</Text>
-      <AjudaEscolha id="categoria_simulador" opcoes={CATS.map(([v, r]) => ({ v, r }))} testID={`${testID}-cat`} />
+      <AjudaEscolha id="categoria_simulador" opcoes={CATS.map(([v, r]) => ({ v, r }))} testID={`${testID}-cat`} valor={cat} onEscolher={setCat} />
       <View style={s.wrap}>
         {CATS.map(([k, t]) => (
           <Pressable key={k} testID={`${testID}-cat-${k}`} onPress={() => setCat(k)} style={[s.chipS, cat === k && s.chipOn]} accessibilityRole="radio" accessibilityState={{ selected: cat === k }}>
@@ -146,7 +146,7 @@ function Opc({ rot, val, ops, on, testID, ajuda }: { rot: string; val: string; o
   return (
     <View style={{ gap: 4 }} testID={testID}>
       <Text style={s.lbl}>{rot}</Text>
-      {ajuda ? <AjudaEscolha id={ajuda} opcoes={ops.map(([v, r]) => ({ v, r }))} testID={testID} /> : null}
+      {ajuda ? <AjudaEscolha id={ajuda} opcoes={ops.map(([v, r]) => ({ v, r }))} testID={testID} valor={val} onEscolher={on} /> : null}
       <View style={s.row}>{ops.map(([k, t]) => (
         <Pressable key={k} testID={`${testID}-${k}`} onPress={() => on(k)} style={[s.chip, val === k && s.chipOn]} accessibilityRole="radio" accessibilityState={{ selected: val === k }}>
           <Text style={[s.chipT, val === k && { color: colors.onBrandPrimary }]}>{t}</Text>

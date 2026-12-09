@@ -12835,8 +12835,11 @@ async def espaco_servicos(ctx=Depends(office_ctx)):
     """Catálogo do espaço resolvido na sessão, cada serviço com a trava já aplicada (pode ou recusa com texto TR)."""
     oab = await _registro_estado(ctx["user_id"], "OAB")
     kind = ctx["office"]["kind"]
-    return {"kind": kind, "servicos": [{"slug": x["slug"], "nome": x["nome"], "ordem": int(x["ordem"] or 0),
-                                        **_esp.servico_permitido(kind, x["slug"], ctx["office"].get("cnpj"), oab)}
+    prat = {it["slug"]: it for it in _cat.prateleira(_cob.CATALOGO, kind)} if kind in _cob.CATALOGO else {}  # descrição, créditos e grupo para os cartões
+    return {"kind": kind, "servicos": [{**_esp.servico_permitido(kind, x["slug"], ctx["office"].get("cnpj"), oab),  # trava primeiro: o "nome" curto dela não sobrepõe o nome do catálogo
+                                        "slug": x["slug"], "nome": (prat.get(x["slug"]) or {}).get("nome") or x["nome"], "ordem": int(x["ordem"] or 0),
+                                        "descricao": (prat.get(x["slug"]) or {}).get("descricao"), "creditos": await _espaco_custo(ctx, x["slug"]),  # o mesmo custo da página do serviço e da cobrança
+                                        "grupo": (prat.get(x["slug"]) or {}).get("grupo")}
                                        for x in _esp.SERVICOS if x["perfil_catalogo"] == kind]}
 
 

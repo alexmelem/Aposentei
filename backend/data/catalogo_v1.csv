@@ -42,3 +42,4 @@ consumidor	Projetar o resultado	13	planejamento-empresario	Planejamento previden
 escritorio	Prateleira	19	planejamento-empresario	Planejamento previdenciário do empresário	credito				2		
 empresa	Prateleira	7	planejamento-empresario	Planejamento previdenciário do sócio	credito				2		
 escritorio	Prateleira	20	mapa-auto-infracao	Leitura do auto de infração e minuta de defesa	credito				2		
+escritorio	Prateleira	21	requerimento-beneficio-cliente	Pedido de benefício do cliente	credito				1		
