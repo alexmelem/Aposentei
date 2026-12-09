@@ -81,11 +81,11 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
     } catch (e: any) { setErr(msgErro(e, "Não foi possível calcular agora.")); } finally { setBusy(""); }
   };
 
-  const ler = async () => {
+  const ler = async (): Promise<boolean> => {
     setErr(null);
     const p = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"], copyToCacheDirectory: true, multiple: true });
-    if (p.canceled || !p.assets?.length) return;
-    if (p.assets.length > 6) { setErr("Escolha até 6 arquivos de cada vez."); return; }
+    if (p.canceled || !p.assets?.length) return false;
+    if (p.assets.length > 6) { setErr("Escolha até 6 arquivos de cada vez."); return false; }
     setBusy("ler");
     try {
       const files = Object.fromEntries(p.assets.map((a, i) => [`file${i}`, { uri: a.uri, name: a.name, mimeType: a.mimeType || "application/pdf" }]));
@@ -93,7 +93,8 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
       const j = await r.json();
       if (!r.ok) throw new Error(JSON.stringify(j.detail || ""));
       aplicar({ ...j, usados: p.assets.map((a) => a.name) });
-    } catch (e: any) { setErr(msgErro(e, "Não conseguimos ler o documento. Preencha à mão.")); } finally { setBusy(""); }
+      return true;
+    } catch (e: any) { setErr(msgErro(e, "Não conseguimos ler o documento. Preencha à mão.")); return false; } finally { setBusy(""); }
   };
 
   const pdf = async (tipo: "pdf" | "gps" | "docx" = "pdf") => res?.rid && Linking.openURL(`${API_URL}/api${base}/resultado/${res.rid}/${tipo}?token=${encodeURIComponent((await getToken()) || "")}`);
@@ -198,6 +199,14 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
             ) : ln.funcao && ESP_RISCO.test(ln.funcao) ? (
               <View style={s.espHint} testID={`${testID}-esp-ppp-${i}`}><MaterialCommunityIcons name="file-alert-outline" size={18} color={colors.warning} /><Text style={[s.small, { flex: 1, color: colors.onSurface }]}>Essa função pode ter tempo especial. Para contar, envie o PPP da empresa: o app lê sozinho.</Text></View>
             ) : null}
+            {ln.funcao && ESP_RISCO.test(ln.funcao) && !/guarda[- ]livros/i.test(ln.funcao) && !String(ln.especial || "").toLowerCase().startsWith("n") && (!ln.fim || !antesDe95(ln.fim)) ? (ln.ppp === "enviar" ? (
+              <View style={s.espHint} testID={`${testID}-ppp-ok-${i}`}><MaterialCommunityIcons name="check-circle" size={18} color={colors.success} /><Text style={[s.small, { flex: 1, color: colors.onSurface }]}>PPP enviado para este trabalho: o tempo com risco entra no cálculo.</Text>
+                <Pressable testID={`${testID}-ppp-desmarcar-${i}`} onPress={() => setLinhas((l) => l.map((x, j) => (j === i ? { ...x, ppp: "" } : x)))} hitSlop={8} style={{ minHeight: 44, justifyContent: "center" }} accessibilityRole="button"><Text style={s.linkT}>Desmarcar</Text></Pressable></View>
+            ) : (
+              <Pressable testID={`${testID}-ppp-anexar-${i}`} disabled={!!busy} onPress={async () => { if (await ler()) setLinhas((l) => l.map((x, j) => (j === i ? { ...x, ppp: "enviar" } : x))); }} accessibilityRole="button" style={s.pppBt}>
+                <MaterialCommunityIcons name="paperclip" size={20} color={colors.onBrandPrimary} /><Text style={s.pppBtT}>Anexar o PPP deste trabalho</Text>
+              </Pressable>
+            )) : null}
           </View>
         ))}
         <Pressable testID={`${testID}-add`} onPress={() => setLinhas((l) => [...l, { ...(l[l.length - 1]?.tipo ? { tipo: l[l.length - 1].tipo } : {}) }])} style={s.add} accessibilityRole="button"><MaterialCommunityIcons name="plus-circle-outline" size={22} color={colors.brandPrimary} /><Text style={s.linkT}>{/emprego|v[ií]nculo|trabalho/i.test(esq.tabela_titulo || "") ? "Incluir trabalho" : "Incluir outro"}</Text></Pressable>
@@ -239,7 +248,7 @@ function Resultado({ r, pdf, base, slug, testID }: { r: any; pdf: (tipo?: "pdf" 
       ))}
       {r.tabela?.linhas?.length ? (
         <View style={s.card} testID={`${testID}-tabela`}>
-          <Text style={s.t}>Detalhe</Text>
+          <Text style={s.t}>{r.tabela.titulo || "Detalhe"}</Text>
           {r.tabela.linhas.slice(0, 120).map((ln: string[], i: number) => (
             <View key={i} style={s.tl}>{ln.map((c, j) => <Text key={j} style={s.small}><Text style={{ fontWeight: "700" }}>{r.tabela.colunas[j]}: </Text>{c}</Text>)}</View>
           ))}
@@ -293,6 +302,8 @@ const s = StyleSheet.create({
   secaoT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   linha: { padding: spacing.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 4, borderLeftColor: colors.brandPrimary, gap: spacing.sm, backgroundColor: colors.surfaceSecondary },
   linhaTop: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  pppBt: { flexDirection: "row", gap: spacing.xs, alignItems: "center", justifyContent: "center", minHeight: 48, borderRadius: radius.md, backgroundColor: colors.brandPrimary },
+  pppBtT: { color: colors.onBrandPrimary, fontWeight: "800", fontSize: fontSize.base },
   espHint: { flexDirection: "row", gap: spacing.xs, alignItems: "center", padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   linhaN: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   add: { minHeight: 52, flexDirection: "row", gap: spacing.xs, alignItems: "center", justifyContent: "center", borderRadius: radius.md, borderWidth: 2, borderStyle: "dashed", borderColor: colors.brandPrimary },

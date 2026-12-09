@@ -30,6 +30,7 @@ NOMES_CLAROS = {
     "pagamento-nao-recebido": "Meu pagamento não caiu — o que aconteceu e como receber",
     "simulacao-beneficio": "Quando e com quanto eu me aposento — simulação por todas as regras",
     "recurso-negativa": "Recorrer da negativa do INSS — recurso guiado, pronto para enviar",
+    "requerimento-beneficio": "Pedir o meu benefício ao INSS — documentos, passo a passo e valor estimado",
     "preparacao-pericia": "Me preparar para a perícia médica — roteiro e documentos certos",
     "acompanhamento-caso": "Acompanhar o meu pedido no INSS — prazos e próximos passos",
     "isencao-ir-doenca-grave": "Parar de pagar IR por doença grave — pedido de isenção e restituição",
@@ -143,7 +144,7 @@ PRECO_CREDITO_CENT = 700
 SIMILAR_PF = {"relatorio-caso": "leitura-cnis", "relatorio-caso-especial": "leitura-cnis-ppp", "revisao-beneficio": "analise-revisao",
               "pagamento-nao-recebido": "conferencia-pagamento", "simulacao-beneficio": "simulacao-aposentadoria", "recurso-negativa": "recurso-indeferimento",
               "preparacao-pericia": "preparacao-pericia", "isencao-ir-doenca-grave": "isencao-ir-doenca-grave", "restituicao-teto": "restituicao-teto",
-              "guia-contribuicao-atraso": "guia-contribuicao-atraso", "planejamento-empresario": "planejamento-empresario"}
+              "guia-contribuicao-atraso": "guia-contribuicao-atraso", "planejamento-empresario": "planejamento-empresario", "requerimento-beneficio": "requerimento-pagamento"}
 
 
 def _preco_pf(itens: dict):
@@ -243,6 +244,7 @@ SEMELHANTE = {
     "recurso-negativa": {"escritorio": ["recurso-indeferimento"], "contabil": ["recurso-indeferimento-trabalhador"]},
     "preparacao-pericia": {"escritorio": ["preparacao-pericia"], "contabil": ["preparacao-pericia-trabalhador"]},
     "acompanhamento-caso": {"escritorio": ["acompanhamento-caso"]},
+    "requerimento-beneficio": {"contabil": ["requerimento-beneficio-trabalhador"]},
     **{x: {"escritorio": [x], "contabil": [x]} for x in ("isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso")},
     "planejamento-empresario": {"escritorio": ["planejamento-empresario"], "contabil": ["planejamento-empresario"], "empresa": ["planejamento-empresario"]},
 }

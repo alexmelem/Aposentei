@@ -581,19 +581,32 @@ def requerimento_beneficio(d, hoje):
     if not b:
         raise Entrada("Escolha o benefício.")
     nome, docs = b
-    resumo, est = [("Benefício", nome), ("Documentos", str(len(docs)))], []
+    resumo, est, tabela = [("Benefício", nome), ("Documentos", str(len(docs)))], [], None
     media, anos, sexo = _n(d.get("media_atual")), _n(d.get("tempo_anos")), str(d.get("sexo") or "")
     if d.get("beneficio") in ("idade", "tempo", "especial"):
-        c = (hoje.year, hoje.month)
-        if media > 0 and anos > 0 and sexo in ("m", "f"):  # EC 103/2019, art. 26: 60% da média + 2% por ano acima de 20 (homem) ou 15 (mulher)
-            base = 15 if sexo == "f" else 20
-            coef = min(1.0, 0.6 + 0.02 * max(0, int(anos) - base))
-            valor = max(sm(c) or 0, min(teto(c) or media, round(media * coef, 2)))
-            resumo.append(("Valor estimado da aposentadoria", _brl(valor) + " por mês"))
-            est.append(_a("ok", f"Estimativa com os documentos enviados: média de {_brl(media)} × {int(coef * 100)}% ({int(anos)} anos de contribuição) = {_brl(valor)} por mês, "
-                                "dentro do mínimo e do teto do INSS (EC 103/2019, art. 26). O valor final é calculado pelo INSS e muda se faltar vínculo ou salário no CNIS."))
+        nasc = _data(d.get("nascimento"))
+        if media > 0 and anos > 0 and sexo in ("m", "f") and nasc:
+            tc = int(anos * 12)
+            tc_ec = max(0, tc - _meses(date(2019, 11, 13), hoje))  # tempo em 13/11/2019, supondo contribuição contínua desde então
+            regras = [r for r in _sim.simular(sexo, nasc, tc, tc_ec, hoje, True, int(media * 100), "geral", {})["regras"]
+                      if r.get("cumpre_em") and _meses(nasc, date.fromisoformat(r["cumpre_em"])) <= 80 * 12]  # regra só alcançada depois dos 80 anos não ajuda
+            c = (hoje.year, hoje.month)
+            for r in regras:  # o benefício fica entre o salário mínimo e o teto do INSS (Lei 8.213/1991, arts. 29, §2º, e 33)
+                r["valor_estimado_centavos"] = int(round(max(sm(c) or 0, min(teto(c) or 1e9, (r.get("valor_estimado_centavos") or 0) / 100)) * 100))
+            regras.sort(key=lambda r: (r["cumpre_em"], -(r.get("percentual") or 0)))
+            if regras:
+                b = regras[0]
+                v = (b.get("valor_estimado_centavos") or 0) / 100
+                resumo.append(("Valor estimado da aposentadoria", f"{_brl(v)} por mês ({b['nome']}, a partir de {_dt(date.fromisoformat(b['cumpre_em']))})"))
+                tabela = {"titulo": "Valor estimado em cada regra", "colunas": ["Regra", "Quando cumpre", "Percentual", "Valor estimado"],
+                          "linhas": [[r["nome"], "já cumpre" if r.get("ja_cumpre") else _dt(date.fromisoformat(r["cumpre_em"])), f"{r.get('percentual') or 0}%",
+                                      _brl((r.get("valor_estimado_centavos") or 0) / 100)] for r in regras]}
+                est.append(_a("ok", f"Estimativa com os documentos enviados (idade, {int(anos)} anos de contribuição e média de {_brl(media)}): veja a tabela com cada regra de transição "
+                                    "(idade, idade mínima progressiva, pontos e pedágio). O valor final é calculado pelo INSS e muda se faltar vínculo ou salário no CNIS (EC 103/2019, arts. 15 a 20 e 26)."))
+            else:
+                est.append(_a("alerta", "Com esses dados nenhuma regra é cumprida nos próximos anos: confira o tempo e a data de nascimento."))
         else:
-            est.append(_a("alerta", "Envie o CNIS com remunerações (ou preencha tempo e média) para ver a estimativa do valor da aposentadoria."))
+            est.append(_a("alerta", "Envie o CNIS com remunerações (ou preencha nascimento, tempo e média) para ver o valor estimado em cada regra."))
     return _res(f"Requerimento: {nome}", resumo,
                 est + [_a("alerta", "A data do pedido (DER) define o início dos atrasados: pedir cedo protege o trabalhador, mesmo com documento faltando.")] +
                 [_a("alerta", f"Separe: {x}.") for x in docs],
@@ -601,7 +614,7 @@ def requerimento_beneficio(d, hoje):
                  _p("Meu INSS", f"Toque em 'Novo pedido' e pesquise '{nome}'."),
                  _p("Meu INSS", "Atualize telefone e e-mail; marque se há atividade especial, rural ou deficiência."),
                  _p("Meu INSS", "Anexe os documentos em PDF legível, um por arquivo, e envie."),
-                 _p("Meu INSS", "Anote o número do protocolo e acompanhe em 'Consultar pedidos'; responda exigência em até 30 dias.")])
+                 _p("Meu INSS", "Anote o número do protocolo e acompanhe em 'Consultar pedidos'; responda exigência em até 30 dias.")], tabela)
 
 
 # ---------------------------------------------------------------- isenção de IR por doença grave (Lei 7.713/1988, art. 6º, XIV e XXI)
@@ -908,7 +921,7 @@ ESQUEMAS = {
                                "campos": [{"id": "titular", "rotulo": "Nome do titular", "tipo": "texto"}, {"id": "nb", "rotulo": "Número do benefício", "tipo": "texto"},
                                           {"id": "inicio", "rotulo": "Desde (MM/AAAA, opcional)", "tipo": "competencia"}],
                                "tabela": [_comp_f, {"id": "bruto", "rotulo": "Valor bruto", "tipo": "moeda"}, {"id": "liquido", "rotulo": "Valor líquido", "tipo": "moeda"}], "docs": ["extrato_pagamento"]},
-    "requerimento_beneficio": {"intro": "Escolha o benefício: sai a lista de documentos e o passo a passo do pedido.",
+    "requerimento_beneficio": {"intro": "Escolha o benefício: sai a lista de documentos, o passo a passo do pedido e, nas aposentadorias, o valor estimado em cada regra (envie o CNIS para preencher).",
                                "campos": [{"id": "beneficio", "rotulo": "Benefício", "tipo": "opcao", "opcoes": [{"v": k, "r": v[0]} for k, v in BENEFICIOS.items()]},
                                           {"id": "sexo", "rotulo": "Sexo", "tipo": "opcao", "opcoes": [{"v": "m", "r": "Masculino"}, {"v": "f", "r": "Feminino"}], "se": {"beneficio": ["idade", "tempo", "especial"]}},
                                           {"id": "nascimento", "rotulo": "Nascimento", "tipo": "data", "se": {"beneficio": ["idade", "tempo", "especial"]}},
@@ -1009,7 +1022,7 @@ def rodar(motor: str, dados: dict, hoje: date, selic: dict | None = None) -> dic
 MOTOR_DE = {"conferencia-evento-folha": "folha_esocial", "conferencia-retencao": "retencao", "simulacao-desoneracao": "desoneracao", "conferencia-compensacao": "compensacao",
             "diagnostico-passivo": "passivo", "mapa-envelhecimento": "envelhecimento", "auditoria-exposicao": "exposicao", "mapa-auto-infracao": "auto",
             "conferencia-carta": "carta", "conferencia-pagamento": "pagamento", "requerimento-pagamento": "pagamento_requerimento",
-            "requerimento-beneficio-trabalhador": "requerimento_beneficio",
+            "requerimento-beneficio-trabalhador": "requerimento_beneficio", "requerimento-beneficio": "requerimento_beneficio",
             "isencao-ir-doenca-grave": "isencao_ir", "restituicao-teto": "restituicao_teto", "guia-contribuicao-atraso": "guia_atraso"}
 
 

@@ -6,6 +6,7 @@
     "empresa": {"plano": "Com o plano", "cliente": "Para a empresa", "profissional": "Para o RH e o financeiro"}
   },
   "consumidor": {
+    "requerimento-beneficio": {"descricao": "Você escolhe o benefício e recebe a lista de documentos, o passo a passo do pedido no Meu INSS e, com o CNIS, o valor estimado em cada regra.", "plano": "Incluído na assinatura: usa 1 crédito de IA só quando o app lê os seus documentos.", "cliente": "Pedido certo de primeira, sabendo quanto deve receber."},
     "diagnostico-caso": {"descricao": "Você responde algumas perguntas simples e descobre se tem direito a algum benefício e qual o próximo passo.", "plano": "Grátis para todos. Com a assinatura, o diagnóstico vira um caso acompanhado do começo ao fim.", "cliente": "Clareza em minutos, sem pagar nada e sem precisar juntar documentos."},
     "relatorio-caso": {"descricao": "Relatório claro sobre o seu histórico de contribuições: o tempo que já conta, o que está faltando e as regras de aposentadoria que servem para você.", "plano": "Com a assinatura, o relatório é atualizado sempre que entrar uma contribuição nova.", "cliente": "Saber onde você está e o que fazer, sem depender de fila nem de atendimento."},
     "relatorio-caso-especial": {"descricao": "O relatório completo do seu histórico somado à análise dos documentos do trabalho com insalubridade ou periculosidade.", "plano": "Com a assinatura, você acompanha o pedido de correção à empresa até a aposentadoria.", "cliente": "Tempo especial reconhecido mais cedo e aposentadoria antecipada quando a lei permite."},

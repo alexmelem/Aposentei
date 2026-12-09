@@ -1,0 +1,44 @@
+{
+  "summary": "Iter215: all 3 requested features work end to end. (1) motores.requerimento_beneficio returns 'Valor estimado da aposentadoria' with the best rule and date, plus the per-rule table [Regra, Quando cumpre, Percentual, Valor estimado] from simulacao.simular. Values stay between the minimum wage and the INSS ceiling. Without sexo, nascimento, tempo or média it shows the 'Envie o CNIS' alert and no table. iter214 tests: 16/16 pass. New tests: 14/14 pass. (2) The consumer catalog has requerimento-beneficio under 'Pedir e recorrer' with its description. The Home vitrine card opens /servico/requerimento-beneficio. The form shows Sexo, Nascimento, Tempo and Média only after choosing 'tempo'. The result shows the estimate and the 4-rule table. It uses 0 AI credits (ilim_pf_usos creditos=0). (3) PPP button: Frentista 2000-2010 shows servico-motor-ppp-anexar-0 (305x48). Tapping it opens the file chooser (no file sent) and then shows ppp-ok-0. Auxiliar administrativo shows nothing. Soldador 1988-1994 shows only esp-enq, no button. Soldador 1990-2000 shows enq + button. Soldador 1998 with no end date shows esp-ppp + button. No deprecated Expo packages.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "motores.requerimento_beneficio (beneficio='especial')", "issue": "For 'Aposentadoria especial' the estimate only runs the general transition rules (simular(..., 'geral', {}) with no esp months). There is no special-retirement rule (25 years special + points). The table shown for this benefit can mislead."},
+      {"endpoint": "motores.requerimento_beneficio", "issue": "Rules reached at implausible ages still appear. Example: woman, 16 years of contributions, 'Pedágio de 100%' in 10/01/2062 (age 99). Option: filter out rules past a horizon (for example age > 80 or more than 20 years ahead)."},
+      {"endpoint": "simulacao.simular (used by the estimate)", "issue": "'Quando cumpre' moves forward from today's day of the month. A man born 10/05/1963 turns 65 on 10/05/2028, but the UI showed 09/06/2028 (today = 09/12/2026), so the date can be up to 1 month late."},
+      {"endpoint": "catalogo.SIMILAR_PF", "issue": "'requerimento-beneficio' is priced from 'requerimento-pagamento' (pagamento não recebido), giving R$ 42 avulso. catalogo_v1.csv lists 9700. Confirm the intended similar service and price."},
+      {"endpoint": "motores esquema requerimento_beneficio.intro", "issue": "The intro still says 'sai a lista de documentos e o passo a passo do pedido'. It does not mention the estimated value or that it needs nascimento, tempo and média."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MotorServico Resultado table", "issue": "The table header is hardcoded as 'Detalhe' (MotorServico.tsx:249), so the backend title 'Valor estimado em cada regra' never shows. Fix: {r.tabela.titulo || 'Detalhe'}.", "testID": "servico-motor-res-tabela", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "PPP button -> calculation", "issue": "onPress sets ppp='enviar' BEFORE the picker opens. If the user cancels, the row stays 'PPP marcado' with no way to unmark. The backend then counts the post-1995 special time as if a PPP was sent. Verified in python: Frentista 2000-2010 moved from 10/05/2035 at 92% to 10/01/2035 at 100%. Also, when a file is read, aplicar() can replace linhas from the document and drop the ppp flag.", "affected_testIDs": ["servico-motor-ppp-anexar-0", "servico-motor-ppp-ok-0"]},
+      {"flow": "PPP button visibility", "issue": "The button ignores the row's especial='nao' answer. The backend skips rows marked 'Não', so the button can show on a row that will never count.", "affected_testIDs": ["servico-motor-ppp-anexar-{i}"]}
+    ],
+    "design_issues": [
+      {"screen": "Home vitrine", "issues": ["The 'Pedir e recorrer' path subtitle is 'Recurso, perícia e acompanhamento' and does not mention the benefit request", "The requerimento-beneficio card falls back to the generic file-document-outline icon (no ICONES regex matches 'requerimento')"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter215_requerimento_estimado.py", "/app/backend/tests/test_iter214_motores_especial_acerto.py", "/app/test_reports/pytest/iter215.xml"],
+  "action_items": [
+    "MEDIUM MotorServico.tsx:204: set ppp='enviar' only after the picker returns files (or after /ler succeeds), and add a 'desmarcar' option on ppp-ok. Keep the row's ppp flag when aplicar() replaces linhas.",
+    "MEDIUM MotorServico.tsx:249: render r.tabela.titulo instead of the hardcoded 'Detalhe'.",
+    "LOW MotorServico.tsx:201: hide the PPP button when ln.especial === 'nao'.",
+    "LOW motores.requerimento_beneficio: for beneficio='especial', add the special-retirement rule (or label the table as general rules). Filter out rules reached at implausible ages.",
+    "LOW Confirm the SIMILAR_PF price mapping (requerimento-pagamento -> R$ 42) and update the esquema intro to mention the estimate."
+  ],
+  "critical_code_review_comments": [
+    "Backend server.py is about 19k lines and motores.py 1511 lines, far over the 700-line guideline (pre-existing).",
+    "Push notification fails in the logs (EMERGENT_PUSH_KEY invalid, non-blocking, pre-existing)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter215_requerimento_estimado.py"],
+  "success_rate": {"backend": "100% (30/30 pytest)", "frontend": "100% of requested flows (issues above are refinements)"},
+  "seed_data_creation": "Temporary subscription via tests/ui_setup_iter208.py up/down (removed: pedido 1, usos 2). Deleted motor_resultados mr_1cf3bc4486e344 and its 'Seu relatório está pronto' notification. /auto was intercepted, /ler blocked, no file sent, 0 AI credits used.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: POST /api/auth/senha/entrar {cpf:99856982901, senha:teste123}, then put the session_token in localStorage 'inss_facil_token' (JSON-encoded). Run tests/ui_setup_iter208.py up, then tap servico-usar-ilimitado (0 credits for these calc services). Intercept /api/motores/*/auto. Result testIDs: servico-motor-res-tabela, servico-motor-res-achado-{i}. Vitrine: tap caminho-pedir-e-recorrer, then vitrine-requerimento-beneficio. Run pytest with -n0 to see prints."
+}

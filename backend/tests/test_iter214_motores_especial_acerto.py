@@ -94,21 +94,25 @@ class TestRequerimento:
     def res(self, **d):
         return motores.rodar("requerimento_beneficio", d, HOJE)
 
-    def test_tempo_homem(self):
-        r = self.res(beneficio="tempo", sexo="m", tempo_anos=35, media_atual=4000)
-        rs = dict((x[0], x[1]) if isinstance(x, (list, tuple)) else (x.get("rotulo"), x.get("valor")) for x in r["resumo"])
-        print(rs, txt(r)[:600])
-        assert rs.get("Valor estimado da aposentadoria", "").startswith("R$ 3.600,00")  # 60%+30% = 90%
+    def test_tempo_homem_regras(self):
+        r = self.res(beneficio="tempo", sexo="m", nascimento="05/03/1965", tempo_anos=34, media_atual=4000)
+        rs = dict((x.get("rotulo"), x.get("valor")) for x in r["resumo"])
+        assert rs.get("Valor estimado da aposentadoria", "").startswith("R$ ")
+        nomes = [l[0] for l in r["tabela"]["linhas"]]
+        assert any("pontos" in n.lower() for n in nomes) and any("idade" in n.lower() for n in nomes)
         assert "Estimativa com os documentos enviados" in txt(r)
 
-    def test_idade_mulher_minimo_e_teto(self):
-        r = self.res(beneficio="idade", sexo="f", tempo_anos=15, media_atual=1000)
-        rs = dict((x[0], x[1]) if isinstance(x, (list, tuple)) else (x.get("rotulo"), x.get("valor")) for x in r["resumo"])
-        mn = motores.sm((2026, 12))
-        assert rs["Valor estimado da aposentadoria"].startswith(motores._brl(mn))
-        r2 = self.res(beneficio="especial", sexo="f", tempo_anos=40, media_atual=50000)
-        rs2 = dict((x[0], x[1]) if isinstance(x, (list, tuple)) else (x.get("rotulo"), x.get("valor")) for x in r2["resumo"])
-        assert rs2["Valor estimado da aposentadoria"].startswith(motores._brl(motores.teto((2026, 12))))
+    def test_valores_no_minimo_e_teto(self):
+        mn, tt = motores.sm((HOJE.year, HOJE.month)), motores.teto((HOJE.year, HOJE.month))
+        r = self.res(beneficio="idade", sexo="f", nascimento="05/03/1960", tempo_anos=15, media_atual=1000)
+        vals = [l[3] for l in r["tabela"]["linhas"]]
+        assert all(v == motores._brl(mn) for v in vals)
+        r2 = self.res(beneficio="tempo", sexo="f", nascimento="05/03/1962", tempo_anos=40, media_atual=50000)
+        assert all(v == motores._brl(tt) for v in [l[3] for l in r2["tabela"]["linhas"]])
+
+    def test_sem_nascimento_alerta(self):
+        r = self.res(beneficio="tempo", sexo="m", tempo_anos=35, media_atual=4000)
+        assert "Envie o CNIS" in txt(r) and r.get("tabela") is None
 
     def test_sem_media_alerta(self):
         r = self.res(beneficio="tempo", sexo="m", tempo_anos=35)

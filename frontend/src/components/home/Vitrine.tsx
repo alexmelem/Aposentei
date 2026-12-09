@@ -60,7 +60,7 @@ const brl = (c?: number | null) => (c == null ? "" : c === 0 ? "Gratuito" : `R$ 
 // ícone de cada serviço pelo assunto do nome/slug (o primeiro que combinar)
 const ICONES: [RegExp, string][] = [
   [/cnis|vinculo|ctps/, "file-account-outline"], [/pericia/, "stethoscope"], [/recurso|peca|(^|-)acao(-|$)|tese|defesa/, "gavel"],
-  [/pagamento|carta|revisao/, "cash-check"], [/simulacao|planejamento|aposentadoria/, "chart-line"], [/folha|esocial|evento/, "file-table-outline"],
+  [/pagamento|carta|revisao/, "cash-check"], [/simulacao|planejamento|aposentadoria/, "chart-line"], [/requerimento-beneficio/, "file-send-outline"], [/folha|esocial|evento/, "file-table-outline"],
   [/isencao|restituicao|imposto|enquadramento|retencao|compensacao/, "cash-refund"], [/guia|contribuicao/, "receipt-text-outline"],
   [/auto-infracao|exposicao|auditoria|fiscal/, "shield-search"], [/passivo|envelhecimento|desoneracao|risco/, "chart-bar"],
   [/especial|ppp/, "hard-hat"], [/acompanhamento/, "timeline-clock-outline"], [/diagnostico|relatorio|caso/, "clipboard-search-outline"],
