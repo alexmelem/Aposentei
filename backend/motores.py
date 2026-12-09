@@ -1009,7 +1009,9 @@ def prompt_leitura(motor: str, n: int = 1) -> str:
             f"Significado de cada campo: {sentido}. " + (e.get("instrucao", "") + " " if e.get("instrucao") else "") +
             (("Comparação carteira x CNIS: se entre os documentos houver a carteira de trabalho (CTPS) E o extrato do INSS (CNIS), monte em 'linhas' os vínculos da carteira e marque no_cnis='sim' quando o mesmo emprego (mesma empresa e datas parecidas) aparece no CNIS e no_cnis='nao' quando não aparece. "
               "Inclua também no JSON a chave \"comparacao\":[{\"empresa\":\"\",\"inicio\":\"\",\"fim\":\"\",\"situacao\":\"\",\"observacao\":\"\"}] com situacao = falta_no_cnis (só na carteira), datas_diferentes (está nos dois, mas início ou fim não batem), "
-              "sem_remuneracao (está no CNIS sem salários de algum período) ou confere. Se só houver um dos dois documentos, deixe comparacao vazia. ") if "no_cnis" in cols else "") +
+              "sem_remuneracao (está no CNIS sem salários de algum período) ou confere. Se só houver um dos dois documentos, deixe comparacao vazia. "
+              "Quando carteira e CNIS divergirem, use em 'linhas' o dado MAIS VANTAJOSO para a pessoa (início mais antigo, fim mais recente, vínculo que só aparece em um deles) "
+              "e acrescente na linha a chave \"divergencia\" descrevendo os dois valores (ex.: 'Carteira: 01/02/1995 a 10/10/2005; CNIS: 01/03/1995 a 10/10/2004'). ") if "no_cnis" in cols else "") +
             f"Em 'conferencia', diga item a item se o documento traz o que é exigido: {' | '.join(req)}. Opções válidas: " +
             "; ".join(f"{f['id']} = {', '.join(o['v'] for o in f['opcoes'])}" for f in e.get("campos", []) + e.get("tabela", []) if f.get("opcoes")))
 
@@ -1225,6 +1227,12 @@ def planejamento(d, hoje):
             extra_rot.append(_p("Contabilidade", "Peça ao contador o cálculo do passivo da empresa sobre o pró-labore não declarado (20% patronal dos últimos 5 anos, com multa e juros) e a regularização na DCTFWeb (Lei 8.212/1991, art. 22, III; CTN, art. 173)."))
         else:
             achados.append(_a("ok", "Sócio que não trabalhava na empresa nem recebia pró-labore não tinha obrigação de pagar INSS: esse tempo não conta e não dá para pagar atrasado. Daqui em diante, pode contribuir como facultativo (Lei 8.212/1991, art. 12, V, f)."))
+    diverg = [v for v in d.get("linhas") or [] if str(v.get("divergencia") or "").strip()]
+    if diverg:
+        achados.insert(0, _a("alerta", f"Carteira e CNIS não batem em {len(diverg)} trabalho{'s' if len(diverg) > 1 else ''}. O cálculo usou o dado mais vantajoso para você ("
+                             + "; ".join(f"{v.get('empresa') or 'vínculo'}: {str(v['divergencia'])[:160]}" for v in diverg[:5])
+                             + "). Esse resultado só vale se o INSS aceitar a correção: comprove com a carteira, holerites ou termo de rescisão antes de pedir a aposentadoria."))
+        extra_rot.append(_p("Meu INSS", "Peça 'Atualização de vínculos e remunerações' para cada trabalho com datas diferentes, anexando a carteira, holerites, termo de rescisão ou declaração da empresa (Decreto 3.048/1999, art. 19; IN PRES/INSS 128/2022)."))
     fora = [v for v in d.get("linhas") or [] if str(v.get("no_cnis") or "") == "nao"]
     if fora:
         achados.insert(0, _a("alerta", f"{len(fora)} vínculo{'s' if len(fora) > 1 else ''} da carteira não aparece{'m' if len(fora) > 1 else ''} no CNIS (" + "; ".join(str(v.get("empresa") or "vínculo") for v in fora[:5])

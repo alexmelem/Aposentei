@@ -5,9 +5,9 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 type Linha = { empresa: string; inicio: string; fim: string; situacao: string; observacao: string };
 const SIT: Record<string, { t: string; icon: string; cor: string; passo: string }> = {
   falta_no_cnis: { t: "Está na carteira, mas falta no CNIS", icon: "alert-circle", cor: colors.error,
-    passo: "No Meu INSS, peça 'Atualização de vínculos e remunerações' e anexe a página da carteira, holerites ou o termo de rescisão. Até lá, esse tempo pode não contar." },
+    passo: "O cálculo contou esse trabalho, mas o INSS só aceita depois da comprovação: no Meu INSS, peça 'Atualização de vínculos e remunerações' e anexe a página da carteira, holerites ou o termo de rescisão." },
   datas_diferentes: { t: "Datas diferentes entre carteira e CNIS", icon: "calendar-alert", cor: colors.warning,
-    passo: "Confira as datas na carteira. Se o CNIS estiver errado, peça a correção no Meu INSS com a carteira e o termo de rescisão." },
+    passo: "O cálculo usou as datas mais vantajosas para você. Para valer, comprove no Meu INSS: peça 'Atualização de vínculos e remunerações' com a carteira, holerites ou o termo de rescisão." },
   sem_remuneracao: { t: "No CNIS, mas sem salários em algum período", icon: "cash-remove", cor: colors.warning,
     passo: "Peça à empresa os holerites desse período e solicite no Meu INSS a inclusão das remunerações." },
 };
