@@ -4559,7 +4559,7 @@ async def admin_update_client(user_id: str, body: ClientUpdateIn, admin=Depends(
         cpf = re.sub(r"\D", "", body.cpf)
         if cpf and len(cpf) != 11:
             raise HTTPException(status_code=400, detail="cpf_invalido")
-        await _cpf_livre(cpf, user["user_id"])
+        await _cpf_livre(cpf, user_id)
         upd["cpf"] = cpf  
     if body.phone is not None:
         upd["phone"] = re.sub(r"\D", "", body.phone)
@@ -17756,6 +17756,40 @@ async def _acompanhamento_once():
             o = await db.offices.find_one({"office_id": sb["office_id"]}, {"_id": 0, "owner_user_id": 1})
             await _acomp_avisar((o or {}).get("owner_user_id"), f"cred:{sb['office_id']}:{_cob.inicio_mes()}", "Os créditos de IA do espaço estão acabando",
                                 f"Restam {max(resta, 0)} de {lim} créditos neste mês. Compre um pacote adicional em Conta para não parar os serviços.", "/escritorio", "creditos")
+    with suppress(Exception):
+        await _retorno_avisar()
+
+
+RETORNO_DIAS = 3  # dias depois do cancelamento para o convite gentil de volta (uma vez só)
+RETORNO_TXT = ("Sentimos a sua falta", "Seus documentos, relatórios e o histórico dos serviços continuam guardados com segurança. "
+               "Se quiser voltar, é só assinar de novo: tudo estará do jeito que você deixou.")
+
+
+async def _retorno_avisar():
+    """Quem cancelou: 3 dias depois, um convite gentil para voltar (no app, no celular e por e-mail), sem repetir e sem insistir."""
+    lim = now_utc() - timedelta(days=RETORNO_DIAS)
+    alvo = [(o["user_id"], o["pedido_id"], "/ilimitado") async for o in db.servico_pedidos.find(
+        {"slug": ILIM_PF, "cancelado_em": {"$gte": lim - timedelta(days=60), "$lte": lim}, "retorno_aviso_em": None}, {"_id": 0, "user_id": 1, "pedido_id": 1}).limit(200)]
+    async for sb in db.subscriptions.find({"cancelada_em": {"$gte": lim - timedelta(days=60), "$lte": lim}, "retorno_aviso_em": None}, {"_id": 0, "office_id": 1}).limit(200):
+        o = await db.offices.find_one({"office_id": sb["office_id"]}, {"_id": 0, "owner_user_id": 1})
+        if o and o.get("owner_user_id"):
+            alvo.append((o["owner_user_id"], sb["office_id"], "/planos"))
+    vistos = set()  # no máximo um convite por pessoa (cancelamentos de até 60 dias)
+    for uid, ref, url in alvo:
+        col = db.subscriptions if url == "/planos" else db.servico_pedidos
+        await col.update_one({"office_id": ref} if url == "/planos" else {"pedido_id": ref}, {"$set": {"retorno_aviso_em": now_utc()}})
+        if uid in vistos or await db.acomp_avisos.find_one({"user_id": uid, "chave": {"$regex": "^volta:"}}, {"_id": 1}):
+            continue
+        vistos.add(uid)
+        if await _assinante(uid):  # já voltou: não manda
+            continue
+        u = await db.users.find_one({"user_id": uid}, {"_id": 0, "email": 1, "name": 1, "deletion_requested_at": 1})
+        if u is None or u.get("deletion_requested_at"):
+            continue
+        if await _acomp_avisar(uid, f"volta:{ref}", RETORNO_TXT[0], RETORNO_TXT[1], url, "retorno", so_assinante=False) and u.get("email"):
+            with suppress(Exception):
+                await send_email(to=u["email"], subject="Sentimos a sua falta — Aposentei!",
+                                 html=f"<p>Olá, {_esc((u.get('name') or '').split(' ')[0])}!</p><p>{RETORNO_TXT[1]}</p><p>Obrigado por ter usado o Aposentei!</p>")
 
 
 class PassosIn(BaseModel):

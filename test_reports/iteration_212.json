@@ -1,0 +1,41 @@
+{
+  "summary": "Conferência Guiada (frontend /servico/planejamento-empresario, /auto interceptado via page.route; sem créditos de IA) e Aviso de Retorno (_retorno_avisar, chamado direto com db-proxy restrito a TEST_ e push/e-mail substituídos) testados. Core flows OK: cartão 1 de 3 com barra, título e valor lido; Está certo avança; Corrigir→Salvar grava no formulário (tempo_anos 28→30, l0-empresa→ACME NOVA SA, título 'Trabalho 1 · ACME NOVA SA'); 'Trabalho 1 · ACME LTDA' mostra Empresa/Início/Fim/Função; 'Tudo conferido' com 'Você corrigiu N dado(s)' e Rever (volta a 1 de 3); Conferir depois fecha o cartão. Backend: convite único 'Sentimos a sua falta' (notificação + push /ilimitado + e-mail) para quem cancelou há >3 dias; 2ª execução e _acompanhamento_once não repetem; quem voltou, cancelado <3 dias e conta em exclusão não recebem; dono de escritório com subscriptions.cancelada_em >3 dias recebe com /planos; o hook em _acompanhamento_once funciona. Encontrados 1 bug de média gravidade (corrigir campo de opção vira texto livre inválido) e 2 menores. Corrigi um NameError antigo em PUT /api/admin/clients/{id} (erro 500 ao gravar CPF). Regressão: /api/office/billing com X-Office-Id responde 200.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_retorno_avisar (server.py:17771-17777)", "issue": "Gera um convite por pedido/assinatura cancelada, não por pessoa. Quem tem 2 pedidos ILIM_PF cancelados há mais de 3 dias recebe 2 notificações 'Sentimos a sua falta' e 2 e-mails na mesma rodada (confirmado: test_dois_pedidos_cancelados_um_aviso). A consulta também não tem limite de idade do cancelamento, então na primeira rodada após o deploy todo cancelamento antigo (de meses atrás) recebe o convite. No banco atual não há nenhum pendente (0 pedidos e 0 assinaturas), então hoje não há rajada."},
+      {"endpoint": "PUT /api/admin/clients/{user_id}", "issue": "CORRIGIDO: a linha 4562 usava a variável indefinida `user` (ruff F821), o que dava NameError e erro 500 sempre que o admin gravava um CPF. Agora usa user_id; testado com usuário TEST_."},
+      {"endpoint": "lint", "issue": "ruff --select F mostra 8 avisos antigos (F811 Response, F401 LlmChat/UserMessage, F841 res/loc/of, F541) que não vêm desta entrega. ESLint em MotorServico.tsx:37 dá 1 erro antigo (react-hooks/immutability: `auto` é usado antes de ser declarado). ConferenciaGuiada.tsx passa no lint."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ConferenciaGuiada — Corrigir em campo de opção (sexo, objetivo, forma...)", "issue": "No modo edição aparece um TextInput livre preenchido com o rótulo ('Feminino'). O texto digitado vai cru para dados[c.id]: digitar 'Masculino' grava sexo='Masculino' em vez de 'm', e os dois botões do formulário (servico-motor-sexo-m/f) ficam desmarcados. O cálculo recebe um valor inválido. Para campos com c.opcoes, use chips com os valores de opção em vez do TextInput. Referência: MotorServico.tsx:153, ConferenciaGuiada.tsx:41", "testID": "servico-motor-guiada-edit-Sexo", "priority": "MEDIUM"},
+      {"component": "ConferenciaGuiada — Conferir depois", "issue": "'Conferir depois, direto no formulário' leva ao cartão 'Tudo conferido / Agora é só seguir para o resultado', mesmo sem nada ter sido conferido. A mensagem engana. Melhor esconder o cartão ou mostrar um texto diferente quando o cliente pulou. Referência: ConferenciaGuiada.tsx:56", "testID": "servico-motor-guiada-pular", "priority": "LOW"},
+      {"component": "ConferenciaGuiada — contagem", "issue": "Salvar conta como correção mesmo sem nenhuma mudança no valor. Referência: ConferenciaGuiada.tsx:48", "testID": "servico-motor-guiada-salvar", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "ConferenciaGuiada", "issues": ["Nos itens de um campo só, o título do item e o rótulo do campo repetem o mesmo texto ('Nascimento' / 'Nascimento').", "Na web, o alvo de toque de 'Rever' tem 44x32 e o de 'Conferir depois' tem minHeight 32. O hitSlop só cobre o nativo; use minHeight 44."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter212_retorno_aviso.py", "/app/backend/tests/test_iter212_admin_cliente_cpf.py", "/app/test_reports/pytest/pytest_iter212_retorno.xml"],
+  "action_items": [
+    "ConferenciaGuiada: para campos com opcoes, troque o TextInput de edição por chips/radios que gravem o valor da opção (o.v), não o texto digitado.",
+    "_retorno_avisar: no máximo um convite por usuário (por exemplo, chave volta:{uid} ou só o pedido cancelado mais recente). Avalie também limitar a idade do cancelamento (por exemplo, até 30 dias).",
+    "ConferenciaGuiada: 'Conferir depois' não deve mostrar 'Tudo conferido'. Salvar sem mudança não deve contar como correção. Rever e Conferir depois com minHeight 44.",
+    "Opcional: lint antigo (MotorServico.tsx:37 auto antes da declaração; avisos F do ruff)."
+  ],
+  "critical_code_review_comments": [
+    "_retorno_avisar marca retorno_aviso_em antes de checar _assinante. Quem já voltou fica marcado e nunca recebe, o que é intencional. O retorno_aviso_em da assinatura do escritório nunca é zerado, então um segundo cancelamento do mesmo escritório não recebe convite.",
+    "MotorServico.aplicar substitui todas as linhas ao reler, então correções da conferência e linhas incluídas à mão se perdem ao tocar de novo em 'Usar meus documentos já enviados'."
+  ],
+  "updated_files": ["/app/backend/server.py (linha 4562: user['user_id'] -> user_id)", "/app/backend/tests/test_iter212_retorno_aviso.py", "/app/backend/tests/test_iter212_admin_cliente_cpf.py"],
+  "success_rate": {"backend": "86% (6/7; falha só o caso de 2 pedidos cancelados do mesmo usuário)", "frontend": "90% (fluxo guiado completo OK; bug no Corrigir de campo de opção)"},
+  "seed_data_creation": "Pedido TEST208 via ui_setup_iter208.py up/down (removidos 1 pedido e 1 uso). Usuários, pedidos, escritórios e assinaturas TEST_u212/TEST_ped212/TEST_of212 criados e apagados pelos ids; sobras conferidas = 0.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Rode test_iter211_acomp_assinatura.py e test_iter212_retorno_aviso.py em processos SEPARADOS (os dois trocam server.db e o event loop; juntos dão 11 erros). Use -n 0. O proxy em test_iter212 restringe find/aggregate de TODAS as coleções aos ids TEST_ para não avisar usuários reais. UI: injete o token de /api/auth/senha/entrar (session_token) em localStorage 'inss_facil_token' e intercepte */api/motores/planejamento-empresario/auto* antes do goto, porque o MotorServico chama auto() sozinho na montagem quando /ultimo vem vazio.",
+  "rca_of_issue": "Bug do campo de opção: em MotorServico.tsx:153 o valor mostrado é o rótulo da opção, mas o set grava direto em dados[c.id], e a ConferenciaGuiada sempre edita com TextInput. Convite duplicado: _retorno_avisar monta a lista por pedido_id e usa a chave volta:{ref}, sem deduplicar por user_id."
+}

@@ -10,6 +10,7 @@ import { API_URL, api, getToken } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { uploadForm } from "@/src/utils/upload";
 import { CampoForm, DO_DOC, type Campo } from "./CampoForm";
+import { ConferenciaGuiada } from "./ConferenciaGuiada";
 import { PlanejamentoExtras } from "./PlanejamentoExtras";
 import { PassosMarcaveis } from "./PassosMarcaveis";
 
@@ -25,6 +26,7 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
   const [linhas, setLinhas] = useState<Record<string, string>[]>([{}]);
   const [res, setRes] = useState<any>(null);
   const [conf, setConf] = useState<any>(null);
+  const [lidos, setLidos] = useState<{ campos: string[]; linhas: number; v: number }>({ campos: [], linhas: 0, v: 0 });  // o que veio da leitura, para a conferência guiada
   const [busy, setBusy] = useState<"" | "calc" | "ler">("");
   const consumidor = base === "/motores";
   const [err, setErr] = useState<string | null>(null);
@@ -43,6 +45,7 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
     const { linhas: ls, ...rest } = j.dados || {};
     setDados((d) => ({ ...d, ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== "" && v != null).map(([k, v]) => [k, String(v)])) }));
     if (Array.isArray(ls) && ls.length) setLinhas(ls.map((r: any) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v == null ? "" : String(v)]))));
+    setLidos((x) => ({ campos: Object.entries(rest).filter(([, v]) => v !== "" && v != null).map(([k]) => k), linhas: Array.isArray(ls) ? ls.length : 0, v: x.v + 1 }));
     setConf(j);
   };
 
@@ -143,11 +146,23 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
           <Text style={s.small}>Campos preenchidos pela leitura. Confira cada um antes de calcular.</Text>
         </View>
       ) : null}
+      {esq && (lidos.campos.length || lidos.linhas) ? (
+        <ConferenciaGuiada key={lidos.v} testID={`${testID}-guiada`} itens={[
+          ...(esq.campos || []).filter((c: any) => lidos.campos.includes(c.id) && visivel(c)).map((c: any) => ({
+            key: c.id, titulo: c.rotulo,
+            campos: [{ rotulo: c.rotulo, opcoes: c.opcoes, bruto: c.opcoes ? dados[c.id] || "" : undefined, valor: c.opcoes ? (c.opcoes.find((o: any) => o.v === dados[c.id])?.r || dados[c.id] || "") : dados[c.id] || "", set: (v: string) => setDados((d) => ({ ...d, [c.id]: v })) }],
+          })),
+          ...linhas.slice(0, lidos.linhas).map((ln, k) => ({
+            key: `linha-${k}`, titulo: `${/emprego|v[ií]nculo|trabalho/i.test(esq.tabela_titulo || "") ? "Trabalho" : "Item"} ${k + 1}${ln.empresa ? ` · ${ln.empresa}` : ""}`,
+            campos: (esq.tabela || []).filter((c: any) => !c.opcoes).slice(0, 4).map((c: any) => ({ rotulo: c.rotulo, valor: ln[c.id] || "", set: (v: string) => setLinhas((l) => l.map((x, j) => (j === k ? { ...x, [c.id]: v } : x))) })),
+          })),
+        ]} />
+      ) : null}
       <View style={s.secao}>
         <MaterialCommunityIcons name="form-select" size={22} color={colors.brandPrimary} />
         <View style={{ flex: 1 }}>
           <Text style={s.secaoT}>Suas respostas</Text>
-          <Text style={s.small}>Toque na lâmpada ou no campo para ver uma dica. Onde aparecer "Mais seguro", o app lê o dado direto do documento.</Text>
+          <Text style={s.small}>Toque na lâmpada ou no campo para ver uma dica. Onde aparecer “Mais seguro”, o app lê o dado direto do documento.</Text>
         </View>
       </View>
       {(esq.campos || []).filter((c: any) => visivel(c)).map((c: Campo) => campo(c, dados[c.id], (x) => setDados((d) => ({ ...d, [c.id]: x })), `${testID}-${c.id}`))}
