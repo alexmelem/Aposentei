@@ -60,7 +60,7 @@ class TestDireitoAdquirido:
             assert k in r and r[k]["nome"] == nome
             assert r[k]["cumpre_em"] == "2019-11-13" and r[k]["ja_cumpre"] is True and r[k]["adquirido"] is True
         assert r["adq_85_95"]["percentual"] == 100 and r["adq_85_95"]["valor_estimado_centavos"] == 500000
-        assert r["adq_tempo"]["percentual"] is None and r["adq_tempo"]["valor_estimado_centavos"] is None
+        assert 0 < r["adq_tempo"]["fator"] < 2 and r["adq_tempo"]["valor_estimado_centavos"] == int(500000 * r["adq_tempo"]["percentual"] / 100)
 
     def test_homem_35_sem_pontos(self):
         r = _sim("M", date(1965, 1, 1), 43 * 12, 36 * 12)  # 54 anos em 2019: 90 pontos
@@ -136,7 +136,7 @@ class TestPcdCumprimento:
         lin = {l[0]: l for l in r["tabela"]["linhas"]}
         assert "Direito adquirido: aposentadoria por tempo (com fator)" in lin, list(lin)
         l = lin["Direito adquirido: aposentadoria por tempo (com fator)"]
-        assert l[2] == "fator previdenciário" and l[3] == "depende do fator"
+        assert "fator" in l[2] and l[3].startswith("R$")
 
     def test_valor_estimado_resumo_nao_zero(self):
         # BUG candidato: a 1ª regra (mais cedo) é a do fator: o resumo "Valor estimado" não deve mostrar R$ 0,00

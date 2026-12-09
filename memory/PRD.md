@@ -731,3 +731,9 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Iter218 fix: resumo usa a 1ª regra com valor (regra com fator não mostra R$ 0); idade nas simulações conta no mês do aniversário (datas exatas); Portaria 995 e LC 142 incluídas; cartão 'A regra mais vantajosa' logo após o resumo.
 - Iter219: proporcional EC 20/1998, professor 81/91 e com fator, idade rural antiga (direito adquirido); conversão do tempo especial até 2019 (1,4/1,2; 1,75/1,5; 2,33/2,0) somada às regras gerais no requerimento; requerimento com professor, rural e híbrida (tempo de magistério/rural; rural = 1 salário mínimo; carência soma atividade rural).
 - Iter219 fix: proporcional usa tempo até 16/12/1998 informado (campo tempo_1998_anos); híbrida/rural não contam o mês duas vezes; conversão só do tempo especial até 2019 (inclui direito adquirido convertido); adq_rural = salário mínimo; resumo do relatório sem corte de texto.
+
+## Dez/2026 — iter 220/221
+- Fator previdenciário (Lei 8.213/91, art. 29 §7º-9º; sobrevida IBGE aproximada) aplicado em pedágio 50%, direito adquirido por tempo, proporcional EC 20/1998 e professor (com fator). Tabela mostra "xx,x% (fator 0,xxx)" + valor.
+- requerimento_beneficio: campo tempo_2019_anos (lido do CNIS, com limite mínimo) e tempo_1998_anos (tempo/professor); leitura do CNIS preenche ambos; cache de autoleitura versionado pelo esquema.
+- Rural sem média: estimativa de 1 salário mínimo.
+- Meu escritório redesenhado: aba Início (saudação, KPIs, ações rápidas, atualizações recentes), Clientes em cartões (iniciais, filtros, WhatsApp/ligar, ficha com etapas, abrir caso para o cliente), Casos em cartões com escolha do cliente.

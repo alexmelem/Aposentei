@@ -1,0 +1,34 @@
+{
+  "summary": "I retested the fixes from iteration 220 and all of them pass. Backend: the new test file test_iter221_caso_cliente_rural_clamp.py passes 11/11, and the regression files iter214-220 pass 81/81 after I updated one outdated assertion in iter216 (the chart items now carry the 'sm' key on purpose). UI at 390px, logged in as test_owner_desat: (1) in Clientes, a client with no case shows clientes-{id}-abrir-caso; tapping it sends POST /api/office/cases with client_id and title 'Atendimento de <nome>' and shows 'Caso aberto para o cliente.'. The card pill then reads 'Cadastro · 0 serviço(s)' and the ficha lists the case. (2) In Casos, the chip office-case-cliente-{id} links a new case to the client (client_id is in the POST); title and chip reset after saving. (3) office-search shows only on the Casos tab (absent on Início and Clientes) and filters cases. (4) Início > Importar CNIS opens /office-tools?office=..&aba=leitura with 'CNIS e PPP' selected. (5) The 'Casos' KPI label is not cut off (scrollWidth equals clientWidth). (6) Requerimento rural with only tempo_rural_anos shows R$ 1.621,00 'salário mínimo' in GraficoRegras and in the table. (7) A too-low tempo_2019_anos is raised to at least tc minus the months since 13/11/2019, and a too-high one is capped at tc. (8) The motor_autos cache lookup and both upserts include 'v' (a hash of prompt_leitura). I checked (8) by code review and unit tests only, not with a live AI reading. Two minor wording issues remain in the rural-only result.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/motores/requerimento-beneficio (rural, only tempo_rural_anos)", "issue": "The 'ok' finding says 'Estimativa com os documentos enviados (idade, 0 anos de contribuição e média de R$ 0,00)...regras de transição' (motores.py:744). This is misleading for a rural worker; it should say the benefit is 1 salário mínimo based on rural time."},
+      {"endpoint": "POST /api/motores/requerimento-beneficio (rural, no média)", "issue": "The table also shows the row 'Aposentadoria híbrida (rural + urbana) | 10/05/2029 | 60% | depende do fator'. With média=0 the value is missing because there is no média, not because of a fator. The text should say 'informe a média', or the row should be hidden when média is 0."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Escritório > Casos", "issues": ["The client chip office-case-cliente-{id} does not expose aria-selected on web (accessibilityState.selected is not mapped). It works visually and functionally, but screen readers get no selected state. Using accessibilityRole='radio' or aria-selected would fix it."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter221_caso_cliente_rural_clamp.py", "/app/test_reports/pytest/pytest_iter221.xml"],
+  "action_items": [
+    "Optional: for rural-only input, rewrite the 'Estimativa com os documentos enviados (idade, 0 anos...)' text (motores.py:744).",
+    "Optional: for híbrida with media=0, show 'informe a média' instead of 'depende do fator'."
+  ],
+  "critical_code_review_comments": [
+    "escritorio.tsx remounts ClientesServicos with key={cases.length}, so /espaco/funcoes reloads after a case is opened. As a side effect the open ficha collapses after creating a case (aberto state is reset).",
+    "case_create correctly checks that client_id belongs to the same office (404 cliente_nao_encontrado).",
+    "There is no DELETE route for office cases or clients, so tests have to clean up directly in the DB."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter216_especial_grafico_preco.py (added 'sm' to the expected chart keys)", "/app/backend/tests/test_iter221_caso_cliente_rural_clamp.py (new)"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "I created 1 TEST_ client and 5 TEST_ cases (3 via pytest, 2 via UI), plus their case_events and case_heads, and 1 motor_resultados entry for teste@inssfacil.com. I deleted all of them by id afterwards.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login with POST /api/auth/login, which returns 'session_token' (not 'token'). Store it with localStorage.setItem('inss_facil_token', JSON.stringify(tok)). The office test_owner_desat (of_a9afc3c07a08) has 0 clients and 1 case ('Caso teste ferramentas'). Office cases and clients have no DELETE API; clean up in mongo via office_cases, case_events, case_heads and office_clients by id. Running the requerimento motor in the UI saves a motor_resultados entry for the user; delete it by _id. Run pytest with -n 0."
+}

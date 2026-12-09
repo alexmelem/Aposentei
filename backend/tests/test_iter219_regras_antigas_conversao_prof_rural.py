@@ -49,7 +49,7 @@ class TestDireitoAdquiridoAntigo:
         tc_ec = 27 * 12
         r = _sim("F", date(1965, 1, 1), tc_ec, "professor", {"mag": tc_ec + DESDE_EC})
         assert r["adq_professor_pontos"]["nome"] == "Direito adquirido: professor 81/91 (sem fator)" and r["adq_professor_pontos"]["percentual"] == 100
-        assert r["adq_professor"]["nome"] == "Direito adquirido: professor (com fator)" and r["adq_professor"]["percentual"] is None
+        assert r["adq_professor"]["nome"] == "Direito adquirido: professor (com fator)" and r["adq_professor"]["fator"] > 0
 
     def test_professor_sem_magisterio_suficiente(self):
         tc_ec = 20 * 12

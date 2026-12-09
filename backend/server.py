@@ -19063,7 +19063,8 @@ async def motor_auto_consumidor(slug: str, tentar: int = 0, user=Depends(get_use
     if not docs:
         return {"usados": [], "dados": {}, "conferencia": [], "faltam": kinds}
     ids = sorted(d["doc_id"] for d in docs[:6])
-    prev = await db.motor_autos.find_one({"user_id": user["user_id"], "slug": slug, "docs": ids}, {"_id": 0, "r": 1})
+    v_esq = _hashlib.sha256(_mot.prompt_leitura(_motor_de(slug)).encode()).hexdigest()[:12]  # mudou o formulário: lê de novo
+    prev = await db.motor_autos.find_one({"user_id": user["user_id"], "slug": slug, "docs": ids, "v": v_esq}, {"_id": 0, "r": 1})
     if prev and not (tentar and prev["r"].get("erro")):  # mesmos documentos: reaproveita a leitura (ou a falha, até o cliente pedir nova tentativa)
         return prev["r"]
     arqs = []
@@ -19076,10 +19077,10 @@ async def motor_auto_consumidor(slug: str, tentar: int = 0, user=Depends(get_use
         if e.status_code in (402, 429):  # sem crédito ou limite: pode tentar de novo depois
             raise
         falha = {"usados": [], "dados": {}, "conferencia": [], "faltam": kinds, "erro": "leitura_falhou"}
-        await db.motor_autos.update_one({"user_id": user["user_id"], "slug": slug}, {"$set": {"docs": ids, "r": falha, "em": now_utc()}}, upsert=True)
+        await db.motor_autos.update_one({"user_id": user["user_id"], "slug": slug}, {"$set": {"docs": ids, "v": v_esq, "r": falha, "em": now_utc()}}, upsert=True)
         return falha
     r = {**r, "usados": [d.get("filename") or d["kind"] for d in docs[:6]], "faltam": [k for k in kinds if k not in vistos]}
-    await db.motor_autos.update_one({"user_id": user["user_id"], "slug": slug}, {"$set": {"docs": ids, "r": r, "em": now_utc()}}, upsert=True)
+    await db.motor_autos.update_one({"user_id": user["user_id"], "slug": slug}, {"$set": {"docs": ids, "v": v_esq, "r": r, "em": now_utc()}}, upsert=True)
     return r
 
 

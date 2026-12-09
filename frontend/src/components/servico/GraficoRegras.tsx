@@ -30,7 +30,7 @@ export function GraficoRegras({ pontos, testID = "grafico-regras" }: { pontos: P
             </View>
             <View style={s.cab}>
               <Text style={s.valor}>{brl(p.valor)} por mês</Text>
-              <Text style={s.pct}>{p.percentual}% da média</Text>
+              <Text style={s.pct}>{p.sm ? "salário mínimo" : `${String(p.percentual).replace(".", ",")}% da média`}</Text>
             </View>
             {i === 0 || i === iMaior ? (
               <View style={s.selos}>

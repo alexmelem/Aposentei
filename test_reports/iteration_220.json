@@ -1,0 +1,52 @@
+{
+  "summary": "Backend: regression iter214/215/217/218/219 = 114/114 passed; new tests/test_iter220_fator_tempo2019_esquema.py = 12/12 passed (fator previdenciário formula, mulher +5 / professora +10 / professor +5, percentual = base×fator with R$ value on pedagio_50 / adq_tempo / adq_proporcional / adq_professor, no 'depende do fator' left, tempo_2019_anos overrides estimate, schema GET /api/motores/requerimento-beneficio/esquema has tempo_2019_anos + tempo_1998_anos (tempo/professor) and the instruction mentions both). Real AI read of a made-up CNIS (POST /api/motores/requerimento-beneficio/ler) returned tempo_anos 36.9, tempo_2019_anos 29.8 (expected ~29.87), tempo_1998_anos 8.9 (expected ~8.96), media 2799.48 (correct). Frontend 390x844: /escritorio logged in as test_owner_desat. Início works: office-ola 'Olá, Dono', the 3 KPIs, 3 quick actions and recent updates; each KPI and action switches to the right tab, new client opens clientes-form, Importar CNIS opens /office-tools?office=... Clientes works: created 2 TEST_ clients through the UI, initials avatar, search by name and by contact, the 'Nenhum cliente encontrado' empty state, chips Todos / Com serviço / Sem caso, WhatsApp opens wa.me/55..., ligar is shown only for phone contacts, ficha opens and closes with the Cadastro/Documentos/Cálculo/Pedido steps. Casos shows cards with an icon. Pedido de benefício: conditional fields are correct for professor (magistério, 2019, 1998), rural and híbrida (rural, 2019) and tempo (2019, 1998). Calculating professor, rural and híbrida shows the table with fator ('57,8% (fator 0,5778)', R$ 2.312,00), salário mínimo for rural, and the híbrida percentages. No page errors.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/motores/requerimento-beneficio (rural)", "issue": "A pure rural worker (segurado especial) with tempo_anos=0 or no media_atual gets no estimate at all: only 'Envie o CNIS com remunerações...'. The rural rule pays 1 salário mínimo and needs neither urban contributions nor a média. Cause: motores.py:689 requires media>0 and anos>0 for every benefit."},
+      {"endpoint": "POST /api/motores/requerimento-beneficio", "issue": "tempo_2019_anos only has an upper cap (min with tc). There is no lower bound: tc_ec must be at least tc minus the months elapsed since 13/11/2019, because periods cannot be counted twice. A low value misread by the AI (e.g. tc=38, tempo_2019=10) is accepted and gives wrong direito adquirido and pedágio results. Suggested fix at motores.py:694: tc_ec = max(tc - _meses(date(2019,11,13), hoje), min(...))."},
+      {"endpoint": "POST /api/motores/{slug}/auto", "issue": "The motor_autos cache is keyed only by user, slug and doc_ids (server.py ~19064). Users whose CNIS was read before this change get the old cached reading without tempo_2019_anos / tempo_1998_anos, so 'Tempo antigo pelo CNIS' does not fill in until they upload a new document. Add a schema/prompt version to the cache key."},
+      {"endpoint": "grafico (requerimento rural)", "issue": "The grafico item for the rural salário-mínimo rule sends percentual 0, so the chart shows '0% da média' under 'Aposentadoria rural por idade'. It should say 'salário mínimo' (motores.py grafico uses r.get('percentual') or 0)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PainelInicio KPI", "issue": "At 390px the label 'Casos abertos' is cut to 'Casos ab…' (numberOfLines=1 in a 111px card). Use a shorter label ('Casos') or allow 2 lines.", "testID": "office-kpi-casos", "priority": "LOW"},
+      {"component": "GraficoCumprimento (rural)", "issue": "Shows '0% da média' for the rural rule (backend sends percentual 0).", "testID": "servico-motor-res-grafico-barra-0", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Client ficha steps / 'Com serviço' filter", "issue": "The office UI cannot link a case to a client. 'Abrir caso' (escritorio.tsx:245) sends only {title}, and office-tools does not send client_id either, although POST /api/office/cases accepts client_id. So every client stays 'Sem caso aberto', the steps never move past Cadastro and the 'Com serviço' chip is always empty. Add a client picker when opening a case, or 'Abrir caso' inside the client ficha.", "affected_testIDs": ["office-acao-novo-caso", "clientes-filtro-Com serviço", "clientes-{id}-ficha"]},
+      {"flow": "Top search bar", "issue": "office-search ('Buscar cliente ou caso') only filters cases on the Casos tab (escritorio.tsx:227). On Início and Clientes it does nothing, and Clientes has a second search box (clientes-busca), so the screen shows two search bars. Pass q to ClientesServicos/PainelInicio or show the top bar only on Casos.", "affected_testIDs": ["office-search", "clientes-busca"]}
+    ],
+    "design_issues": [
+      {"screen": "Escritório > Casos", "issues": ["'Verificar integridade' (large, 20px+ text) and 'Checar conflito' (small) are stacked with very different sizes. Make them consistent."]},
+      {"screen": "Escritório > Início > Importar CNIS", "issues": ["Opens /office-tools on the 'Captura' tab, not 'CNIS e PPP'. Deep-link to the CNIS tab."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter220_fator_tempo2019_esquema.py", "/app/backend/tests/iter220_cnis_leitura_probe.py", "/app/test_reports/pytest/iter220.xml"],
+  "action_items": [
+    "Let the office link a case to a client (client picker in 'Abrir caso' or a button in the client ficha that sends client_id), so the ficha steps and the 'Com serviço' filter work.",
+    "Make the top office-search filter clients and recent updates too, or hide it outside the Casos tab, to avoid two search bars on Clientes.",
+    "Rural benefit: give the salário-mínimo estimate even without urban contributions or média (motores.py:689).",
+    "Add a lower bound to tempo_2019_anos: tc_ec >= tc - months since 13/11/2019 (motores.py:694).",
+    "Add a schema/prompt version to the motor_autos cache key so old cached CNIS readings get tempo_2019_anos / tempo_1998_anos.",
+    "Chart: show 'salário mínimo' instead of '0% da média' for the rural rule.",
+    "Shorten the 'Casos abertos' KPI label so it is not cut at 390px.",
+    "Optional: deep-link 'Importar CNIS' to the 'CNIS e PPP' tab of office-tools."
+  ],
+  "critical_code_review_comments": [
+    "fator_previdenciario: the bonus `(5 if mulher else 5) if professor` gives the right totals (professora +10, professor +5), but the expression is misleading. Write it as `+5 if professor`.",
+    "In regras antigas the fator is computed with age and tc at 13/11/2019, and pedágio 50% uses age and tc at fulfilment. Both are consistent with the law.",
+    "Values of the old rules use the média of all salaries; the obs text says the INSS uses the 80% highest, so the estimate is conservative. This is acceptable because the obs explains it.",
+    "Old CNIS times (until 2019 and until 1998) are summed by the AI from the prompt, not computed in code from the vínculos. The test reading was accurate, but a code check or calculation from dados.linhas would be more robust.",
+    "motores.py is 1712 lines, over the 700-line guideline. Split by motor."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter220_fator_tempo2019_esquema.py (new)", "/app/backend/tests/iter220_cnis_leitura_probe.py (new)"],
+  "success_rate": {"backend": "100% (126/126 pytest; the 4 minor issues are logic gaps)", "frontend": "~90% (all requested flows work; 2 integration gaps + 2 small UI issues)"},
+  "seed_data_creation": "Created 2 TEST_ office clients for test_owner_desat (oc_324ae48cdde3, oc_8c8f555d8e1c) and 3 motor_resultados for teste@inssfacil.com, all deleted by id afterwards. ui_setup_iter208 up/down was used for the Básico plan; down removed the pedido and the usos (1 AI reading).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login on web: POST /api/auth/login {email,password} (works for test_owner_desat@exemplo.com / Teste123!) or /api/auth/senha/entrar {cpf:99856982901, senha:teste123}, then localStorage.setItem('inss_facil_token', JSON.stringify(token)) and open /escritorio or /servico/requerimento-beneficio. The motor slug in the URL is requerimento-beneficio (hyphen); underscore returns 404. The esquema endpoint needs auth. pytest.ini uses xdist; run single files with -n 0. Motor testIDs: servico-motor-{campo}, servico-motor-beneficio-{v}, servico-motor-calcular, servico-motor-res-tabela.",
+  "rca_of_issue": ""
+}

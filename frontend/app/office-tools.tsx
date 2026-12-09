@@ -28,9 +28,9 @@ function Chip({ on, t, onPress, testID }: { on: boolean; t: string; onPress: () 
 /** Etapa 16: ferramentas do escritório (captura, leitura por ponto, tempo especial e prova substituta). */
 function OfficeTools() {
   const insets = useSafeAreaInsets();
-  const { office } = useLocalSearchParams<{ office: string }>();
+  const { office, aba: abaIni } = useLocalSearchParams<{ office: string; aba?: string }>();
   const h = { headers: { "X-Office-Id": String(office || "") } };
-  const [aba, setAba] = useState<Aba>("captura");
+  const [aba, setAba] = useState<Aba>((ABAS.find((a) => a.k === abaIni)?.k || "captura") as Aba);
   const [res, setRes] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

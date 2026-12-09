@@ -2,7 +2,7 @@ import { ExcluirEspaco } from "@/src/components/office/ExcluirEspaco";
 import { useAuth } from "@/src/utils/auth";
 import { PaginaCard } from "@/src/components/office/PaginaCard";
 import { useCallback, useRef, useState } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -19,6 +19,7 @@ import { PainelEspaco } from "@/src/components/office/PainelEspaco";
 import { msgErro } from "@/src/utils/erro";
 import { QuizPerfil } from "@/src/components/home/QuizPerfil";
 import { ClientesServicos } from "@/src/components/office/ClientesServicos";
+import { PainelInicio } from "@/src/components/office/PainelInicio";
 
 const ROLES = ["advogado", "apoio", "compliance", "contabil"] as const;
 const ERR: Record<string, string> = {
@@ -27,7 +28,8 @@ const ERR: Record<string, string> = {
   sem_permissao: "Seu papel não permite esta ação.", acesso_recusado: "Seu papel não permite esta ação.",
 };
 const TABS = ["Carteira", "Clientes", "Casos", "Serviços", "Equipe", "Conta"] as const;
-const TAB_ICON: Record<string, string> = { Carteira: "view-dashboard-outline", Clientes: "account-group-outline", Casos: "folder-account-outline", "Serviços": "toolbox-outline", Equipe: "account-tie-outline", Conta: "cog-outline" };
+const TAB_LABEL: Record<string, string> = { Carteira: "Início" };
+const TAB_ICON: Record<string, string> = { Carteira: "home-outline", Clientes: "account-group-outline", Casos: "folder-account-outline", "Serviços": "toolbox-outline", Equipe: "account-tie-outline", Conta: "cog-outline" };
 const ROLE_LABEL: Record<string, string> = { proprietario: "Proprietário", advogado: "Advogado", apoio: "Apoio", compliance: "Compliance", contabil: "Contábil" };
 
 /** Etapa 1: escritório (ou contábil/empresa), equipe com papéis fechados e clientes isolados por escritório. */
@@ -45,6 +47,7 @@ export default function Escritorio() {
   const [lastCode, setLastCode] = useState<string | null>(null);
   const [cases, setCases] = useState<any[]>([]);
   const [caseTitle, setCaseTitle] = useState("");
+  const [caseCli, setCaseCli] = useState<string | null>(null);
   const [proto, setProto] = useState<any>(null);
   const [check, setCheck] = useState<Record<string, boolean>>({});
   const [tab, setTab] = useState<(typeof TABS)[number]>("Carteira");
@@ -96,9 +99,9 @@ export default function Escritorio() {
   const owner = d?.role === "proprietario";
   const formCli = (foco: boolean) => (
     <>
-      <Text style={[styles.h, !foco && { marginTop: spacing.md }]}>Novo cliente</Text>
+      <Text style={styles.h}>Novo cliente</Text>
       <TextInput testID="office-client-name" autoFocus={foco} style={styles.input} value={cli.name} onChangeText={(v) => setCli({ ...cli, name: v })} placeholder="Nome do cliente" placeholderTextColor={colors.muted} />
-      <TextInput testID="office-client-contact" style={styles.input} value={cli.contact} onChangeText={(v) => setCli({ ...cli, contact: v })} placeholder="Contato" placeholderTextColor={colors.muted} />
+      <TextInput testID="office-client-contact" style={styles.input} value={cli.contact} onChangeText={(v) => setCli({ ...cli, contact: v })} placeholder="Telefone com DDD ou e-mail" placeholderTextColor={colors.muted} />
       <PrimaryButton testID="office-client-add" title="Adicionar cliente" variant="outline" loading={busy} disabled={cli.name.trim().length < 2}
         onPress={() => run(() => api("/office/clients", { method: "POST", body: JSON.stringify(cli), ...oh(cur) }), "Cliente adicionado.", () => { setCli({ name: "", contact: "" }); setNovoCli(false); })} />
       {foco ? <Pressable testID="clientes-form-cancelar" onPress={() => setNovoCli(false)} style={{ minHeight: 44, justifyContent: "center", alignItems: "center" }} accessibilityRole="button"><Text style={styles.small}>Cancelar</Text></Pressable> : null}
@@ -111,15 +114,15 @@ export default function Escritorio() {
       {d ? (
         <View style={styles.bar}>
           <View style={[styles.barIn, wide && { flexDirection: "row", alignItems: "center" }]}>
-            <View style={[styles.search, wide && { flex: 1, minWidth: 280, maxWidth: 520 }]}>
+            {tab === "Casos" ? <View style={[styles.search, wide && { flex: 1, minWidth: 280, maxWidth: 520 }]}>
               <MaterialCommunityIcons name="magnify" size={22} color={colors.muted} />
-              <TextInput testID="office-search" value={q} onChangeText={setQ} placeholder="Buscar cliente ou caso" placeholderTextColor={colors.muted} style={styles.searchIn} />
-            </View>
+              <TextInput testID="office-search" value={q} onChangeText={setQ} placeholder="Buscar caso" placeholderTextColor={colors.muted} style={styles.searchIn} />
+            </View> : null}
             {(() => {
               const abas = TABS.map((t) => (
                 <Pressable key={t} testID={`office-tab-${t}`} onPress={() => setTab(t)} accessibilityRole="tab" accessibilityState={{ selected: tab === t }} style={[styles.tab, tab === t && styles.tabOn]}>
                   <MaterialCommunityIcons name={TAB_ICON[t] as any} size={18} color={tab === t ? colors.onBrandPrimary : colors.muted} />
-                  <Text style={[styles.tabT, tab === t && styles.tabTOn]}>{t}</Text>
+                  <Text style={[styles.tabT, tab === t && styles.tabTOn]}>{TAB_LABEL[t] || t}</Text>
                 </Pressable>
               ));
               // abas em uma linha só, deslizando para o lado (pílulas com ícone)
@@ -139,8 +142,6 @@ export default function Escritorio() {
         {mine && mine.length && !outro ? (
           <EspacoSeletor recarregar={rk} sujo={!!(cli.name || caseTitle || inv.email)} onTrocou={(id) => { setCli({ name: "", contact: "" }); setCaseTitle(""); setTab("Carteira"); setCur(id); }} onAbrirOutro={() => setOutro(true)} />
         ) : null}
-        {!encerrado && tab === "Carteira" ? <QuizPerfil perfil={String(perfilParam || d?.office?.kind || perfilIni || "escritorio")} testID="office-quiz" noEspaco /> : null}
-        {!encerrado && tab === "Carteira" ? <PainelEspaco key={rk} /> : null}
         {encerrado ? (
           <View style={styles.card} testID="office-vinculo-encerrado">
             <Text style={styles.t}>Seu acesso a este espaço foi encerrado pelo administrador.</Text>
@@ -216,38 +217,24 @@ export default function Escritorio() {
                 onPress={() => router.push({ pathname: "/office-empresa", params: { office: cur } } as any)} /> : null}
             </View>
           ) : null}
-          {tab === "Carteira" ? <View style={styles.card} testID="office-clients">
-            <Text style={styles.h1}>Carteira</Text>
-            <Text style={styles.small}>Clientes do escritório, do mais recente ao mais antigo.</Text>
-            {wide && clients.length ? (
-              <View style={[styles.trow, styles.thead]}>
-                {["Cliente", "Contato", "Situação", "Desde"].map((h) => <Text key={h} style={[styles.th, styles.cell]}>{h.toUpperCase()}</Text>)}
-              </View>
-            ) : null}
-            {clients.filter((c) => match(c.name) || match(c.contact)).map((c) => wide ? (
-              <View key={c.client_id} style={styles.trow} testID={`office-client-${c.client_id}`}>
-                <Text style={[styles.t, styles.cell]} numberOfLines={1}>{c.name}</Text>
-                <Text style={[styles.t, styles.cell]} numberOfLines={1}>{c.contact || "sem contato"}</Text>
-                <Text style={[styles.t, styles.cell]} numberOfLines={1}>{c.situation || "-"}</Text>
-                <Text style={[styles.t, styles.cell]}>{new Date(c.created_at).toLocaleDateString("pt-BR")}</Text>
-              </View>
-            ) : (
-              <View key={c.client_id} style={styles.mrow} testID={`office-client-${c.client_id}`}>
-                <Text style={styles.t}>{c.name}</Text>
-                <Text style={styles.small}>{c.contact || "sem contato"}{c.situation ? ` · ${c.situation}` : ""}</Text>
-              </View>
-            ))}
-            {!clients.length ? <Text style={styles.small}>Nenhum cliente ainda.</Text> : null}
-            {formCli(false)}
-          </View> : null}
+          {tab === "Carteira" ? <PainelInicio nome={eu?.name} escritorio={d.office?.name} clients={clients} cases={cases} wide={wide}
+            onNovoCliente={() => { setTab("Clientes"); setNovoCli(true); }} onImportarCnis={() => router.push({ pathname: "/office-tools", params: { office: cur, aba: "leitura" } } as any)}
+            onNovoCaso={() => setTab("Casos")} onVerClientes={() => setTab("Clientes")} onVerCasos={() => setTab("Casos")} /> : null}
           {tab === "Clientes" && novoCli ? <View style={[styles.card, { borderColor: colors.brandPrimary }]} testID="clientes-form">{formCli(true)}</View> : null}
-          {tab === "Clientes" ? <ClientesServicos clients={clients} onCadastrar={() => setNovoCli(true)} /> : null}
+          {tab === "Clientes" ? <ClientesServicos key={cases.length} clients={clients} onCadastrar={() => setNovoCli(true)}
+            onAbrirCaso={(c) => run(() => api("/office/cases", { method: "POST", body: JSON.stringify({ title: `Atendimento de ${c.name}`, client_id: c.client_id }), ...oh(cur) }), "Caso aberto para o cliente.")} /> : null}
           {tab === "Casos" ? <View style={styles.card} testID="office-cases">
             <Text style={styles.h}>Casos (acervo com versões)</Text>
             <Text style={styles.small}>Cada análise vira uma versão nova, que não pode ser editada, com código de integridade e histórico.</Text>
             {cases.filter((c) => match(c.title)).map((c) => (
-              <View key={c.case_id} style={styles.member}>
-                <Text style={styles.t}>{c.title} · {c.versions} versão(ões)</Text>
+              <View key={c.case_id} style={styles.caseCard}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
+                  <View style={styles.caseIcon}><MaterialCommunityIcons name="folder-account-outline" size={22} color={colors.brandPrimary} /></View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={[styles.t, { fontWeight: "700" }]} numberOfLines={2}>{c.title}</Text>
+                    <Text style={styles.small}>{c.versions} versão(ões) da análise</Text>
+                  </View>
+                </View>
                 <PrimaryButton testID={`office-verify-${c.case_id}`} title={check[c.case_id] === undefined ? "Verificar integridade" : check[c.case_id] ? "Íntegro ✓" : "Adulterado ✗"}
                   variant={check[c.case_id] === false ? "danger" : "outline"}
                   onPress={() => api<any>(`/office/cases/${c.case_id}/verify`, oh(cur)).then((r) => setCheck((k) => ({ ...k, [c.case_id]: r.ok })))
@@ -255,9 +242,20 @@ export default function Escritorio() {
                 {cur ? <ConflictPanel officeId={cur} caseId={c.case_id} /> : null}
               </View>
             ))}
+            {clients.length ? (<>
+              <Text style={styles.small}>Cliente do caso</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs }}>
+                {clients.map((c) => (
+                  <Pressable key={c.client_id} testID={`office-case-cliente-${c.client_id}`} onPress={() => setCaseCli(caseCli === c.client_id ? null : c.client_id)} accessibilityRole="button" accessibilityState={{ selected: caseCli === c.client_id }}
+                    style={[styles.tab, caseCli === c.client_id && styles.tabOn]}>
+                    <Text style={[styles.tabT, caseCli === c.client_id && styles.tabTOn]}>{c.name}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </>) : null}
             <TextInput testID="office-case-title" style={styles.input} value={caseTitle} onChangeText={setCaseTitle} placeholder="Título do caso" placeholderTextColor={colors.muted} />
             <PrimaryButton testID="office-case-add" title="Abrir caso" variant="outline" loading={busy} disabled={caseTitle.trim().length < 2}
-              onPress={() => run(() => api("/office/cases", { method: "POST", body: JSON.stringify({ title: caseTitle }), ...oh(cur) }), "Caso aberto.", () => setCaseTitle(""))} />
+              onPress={() => run(() => api("/office/cases", { method: "POST", body: JSON.stringify({ title: caseTitle, ...(caseCli ? { client_id: caseCli } : {}) }), ...oh(cur) }), "Caso aberto.", () => { setCaseTitle(""); setCaseCli(null); })} />
           </View> : null}
           {tab === "Serviços" && proto ? (
             <View style={styles.card} testID="office-protocols">
@@ -267,15 +265,18 @@ export default function Escritorio() {
             </View>
           ) : null}
         </>) : null}
+        {!encerrado && tab === "Carteira" ? <PainelEspaco key={rk} /> : null}
+        {!encerrado && tab === "Carteira" ? <QuizPerfil perfil={String(perfilParam || d?.office?.kind || perfilIni || "escritorio")} testID="office-quiz" noEspaco /> : null}
       </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.surface },
+  root: { flex: 1, backgroundColor: colors.surfaceSecondary },
+  caseCard: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  caseIcon: { width: 44, height: 44, borderRadius: 10, backgroundColor: colors.brandTertiary, alignItems: "center", justifyContent: "center" },
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  h1: { fontSize: 32, fontWeight: "800", color: colors.onSurface },
   bar: { borderBottomWidth: 1, borderBottomColor: colors.divider, backgroundColor: colors.surface },
   barIn: { width: "100%", maxWidth: 1200, alignSelf: "center", paddingHorizontal: spacing.md, paddingTop: spacing.sm, gap: spacing.sm },
   search: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 48, paddingHorizontal: spacing.sm, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceTertiary },
@@ -285,10 +286,6 @@ const styles = StyleSheet.create({
   tabOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
   tabT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.muted },
   tabTOn: { color: colors.onBrandPrimary, fontWeight: "800" },
-  trow: { flexDirection: "row", alignItems: "center", minHeight: 52, borderBottomWidth: 1, borderBottomColor: colors.divider, gap: spacing.sm },
-  thead: { minHeight: 40 },
-  th: { fontSize: 13, fontWeight: "700", letterSpacing: 1, color: colors.muted },
-  cell: { flex: 1, minWidth: 0 },
   mrow: { minHeight: 64, justifyContent: "center", paddingVertical: spacing.xs, borderBottomWidth: 1, borderBottomColor: colors.divider },
   planLink2: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start" },
   linkT2: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary },
@@ -296,7 +293,6 @@ const styles = StyleSheet.create({
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   t: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 24 },
   small: { fontSize: fontSize.sm, color: colors.muted },
-  member: { gap: spacing.xs, paddingVertical: spacing.xs, borderBottomWidth: 1, borderBottomColor: colors.border },
   memberRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.xs, borderBottomWidth: 1, borderBottomColor: colors.border },
   memberInfo: { flex: 1, minWidth: 0 },
   smallBtn: { flexShrink: 0, minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 2, borderColor: colors.error, alignItems: "center", justifyContent: "center" },

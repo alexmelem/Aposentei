@@ -64,7 +64,7 @@ class TestGrafico:
         g, t = r.get("grafico"), r["tabela"]["linhas"]
         assert isinstance(g, list) and len(g) == len(t)
         for p, l in zip(g, t):
-            assert set(p) == {"regra", "data", "valor", "percentual"}
+            assert set(p) == {"regra", "data", "valor", "percentual", "sm"}  # iter221: 'sm' (salário mínimo, rural) adicionado
             assert p["regra"] == l[0] and p["data"] == l[1]
             assert f"{p['percentual']}%" == l[2]
             assert isinstance(p["valor"], (int, float)) and p["valor"] > 0
