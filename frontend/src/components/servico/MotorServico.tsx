@@ -12,6 +12,7 @@ import { uploadForm } from "@/src/utils/upload";
 import { CampoForm, DO_DOC, type Campo } from "./CampoForm";
 import { ConferenciaGuiada } from "./ConferenciaGuiada";
 import { ComparaCnis } from "./ComparaCnis";
+import { GraficoRegras } from "./GraficoRegras";
 
 import { PlanejamentoExtras } from "./PlanejamentoExtras";
 import { PassosMarcaveis } from "./PassosMarcaveis";
@@ -246,6 +247,7 @@ function Resultado({ r, pdf, base, slug, testID }: { r: any; pdf: (tipo?: "pdf" 
       {r.achados.map((a: any, i: number) => (
         <View key={i} style={s.ach} testID={`${testID}-achado-${i}`}><MaterialCommunityIcons name={(NIVEL[a.nivel] || NIVEL.alerta).icon as any} size={22} color={(NIVEL[a.nivel] || NIVEL.alerta).cor} /><Text style={[s.lead, { flex: 1 }]}>{a.texto}</Text></View>
       ))}
+      {r.grafico?.length ? <GraficoRegras pontos={r.grafico} testID={`${testID}-grafico`} /> : null}
       {r.tabela?.linhas?.length ? (
         <View style={s.card} testID={`${testID}-tabela`}>
           <Text style={s.t}>{r.tabela.titulo || "Detalhe"}</Text>

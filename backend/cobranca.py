@@ -304,7 +304,7 @@ def validar_escada() -> list:
 
 
 # serviços só de cálculo (sem IA): liberados na assinatura, não gastam crédito; a leitura de documento por IA gasta à parte
-SEM_IA = {"simulacao-aposentadoria", "simulacao-aposentadoria-trabalhador", "simulacao-beneficio", "folha-pagamento", "diagnostico-caso", "acompanhamento-caso"}
+SEM_IA = {"simulacao-aposentadoria", "requerimento-beneficio", "simulacao-aposentadoria-trabalhador", "simulacao-beneficio", "folha-pagamento", "diagnostico-caso", "acompanhamento-caso"}
 CUSTO_LEITURA_IA = 1
 
 

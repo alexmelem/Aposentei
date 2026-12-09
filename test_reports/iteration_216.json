@@ -1,0 +1,42 @@
+{
+  "summary": "Iter216: all 3 requests work end to end. (1) Backend: requerimento_beneficio with beneficio='especial' and tempo_especial_anos=25 adds the rows 'Especial: regra dos pontos' and 'Especial: idade mínima' to the general rules (5 rows for a man born 05/03/1970 with 25 years and a R$ 4000 average; 6 rows for a woman). Without tempo_especial_anos, no Especial rows appear and the alert asking for the time with risk is shown. The field is ignored for beneficio='tempo'. The 'grafico' key has the same rows as the table, with keys {regra, data, valor, percentual}. The schema field tempo_especial_anos has se={beneficio:[especial]}. iter214, iter215 and the new iter216 tests pass: 43/43. (2) UI at /servico/requerimento-beneficio (subscriber via ui_setup_iter208 up, then servico-usar-ilimitado): the especial form shows the tempo_especial_anos field. Calculating renders servico-motor-res-grafico with 5 bars (barra-0..4), each with value, %, date and rule name, plus the legend 'Chega antes' / 'Maior valor'. The table titled 'Valor estimado em cada regra' follows. The usage record has creditos=0. Nothing overflows the card at 390 or 1280. At 390 there are two visual problems (see design_issues). (3) Price: the consumer catalog returns usa_ia=false and creditos_ia=0. Before using the subscription, the service screen shows 'Na assinatura · sem crédito'; after, it shows 'Incluído na sua assinatura'. No R$ 42 or R$ 97 appears. On Home, the only R$ figure is R$ 49,90/mês (the plan) and the vitrine card says 'Na assinatura · sem crédito'. /admin/settings shows only plans, extras and AI packs, with no per-service price. No deprecated Expo packages.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/catalogo?perfil=consumidor", "issue": "requerimento-beneficio still returns preco_centavos=4200 (set by catalogo._preco_pf from SIMILAR_PF 'requerimento-pagamento' × R$7). The UI does not show it. It is still used as the 'not free' flag, and it would show crossed out if an oferta (pg.oferta / OfertaEspecial.tsx:25) were ever created for this slug."},
+      {"endpoint": "motores.requerimento_beneficio (especial)", "issue": "There is no check that tempo_especial_anos <= tempo_anos. For example, 30 years of special time with 25 years total is accepted and gives the same result as 25. With tempo_especial < 25 (for example 10), the Especial rows are still shown, dated when 25 years of continuous risk work would be reached (10/12/2041, age 71). No premise text says that continuous risk work is assumed."},
+      {"endpoint": "simulacao (all rules)", "issue": "Dates use today's day of the month, not the birth date. For someone born 05/03/1970, 'Especial: idade mínima' shows 09/03/2030 and 'Aposentadoria por idade' shows 09/03/2035, but the birthdays are 05/03. This is pre-existing month-level precision."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "GraficoRegras value label", "issue": "At 390px the value above each bar is cut off ('R$ 2.96…', 'R$ 3.04…'): the text is 65px wide in a 55px column. adjustsFontSizeToFit has no effect on web. Fix: use a compact format (e.g. 'R$ 2.960' with no cents, or 'R$ 2,9 mil'), a smaller font when there are 5 or more bars, or wrap to 2 lines. GraficoRegras.tsx:23", "testID": "servico-motor-res-grafico-barra-N", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/servico/requerimento-beneficio – Compare as regras (390px)", "issues": [
+        "The bars do not share a baseline. grafico uses alignItems:'flex-end' and the rule name under each bar has 2 or 3 lines. The column 'Aposentadoria por idade' (2 lines) has its track 16px lower than the others (barra-2 y=410 vs 394), so the % and date rows are misaligned. Fix: alignItems:'flex-start' on the grafico row, or a fixed minHeight/numberOfLines on the rule label. GraficoRegras.tsx:46,55",
+        "Adjacent dates at 12px almost touch at 390px ('09/02/202909/03/2030'). Add a horizontal gap or padding.",
+        "Edge case: when the first bar (earliest) is also the highest value, it is colored only as 'Chega antes' and no bar shows the 'Maior valor' color, but the legend still lists it. GraficoRegras.tsx:25"
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter216_especial_grafico_preco.py", "/app/test_reports/pytest/iter216.xml"],
+  "action_items": [
+    "GraficoRegras: stop the value labels from being cut off at 390px (compact BRL format or wrap) and align the bars on a common baseline (alignItems flex-start or a fixed-height rule label).",
+    "Optional: show the 'Maior valor' color or label even when the earliest rule is also the highest.",
+    "Optional: limit tempo_especial_anos to at most tempo_anos and add a premise note when tempo_especial < 25 ('considera que você continua no trabalho com risco').",
+    "Optional: drop preco_centavos for SEM_IA consumer services in the catalog, or make sure no oferta can show a crossed-out R$ 42."
+  ],
+  "critical_code_review_comments": [
+    "motores.py is 1521 lines and catalogo/server.py are very large. Consider splitting.",
+    "frontend/yarn.lock shows as untracked in git."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter216_especial_grafico_preco.py"],
+  "success_rate": {"backend": "100% (43/43)", "frontend": "95% (functionality OK; 1 label-truncation bug + alignment issue at 390px)"},
+  "seed_data_creation": "ui_setup_iter208.py up/down: test subscription pedido and 1 ilim_pf_usos record (creditos=0) were created and then deleted. No AI credits used: /api/motores/*/auto was aborted. No documents or e-mails were sent.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Client login: /(auth)/pin, tap pin-modo-senha, CPF 99856982901 / teste123. Run ui_setup_iter208.py up, tap servico-usar-ilimitado, and route-abort **/api/motores/*/auto**. Form testIDs: servico-motor-beneficio-especial, servico-motor-sexo-m, servico-motor-nascimento, servico-motor-tempo_anos, servico-motor-media_atual, servico-motor-tempo_especial_anos, servico-motor-calcular. Results: servico-motor-res-grafico(-barra-N), servico-motor-res-tabela. Admin: after admin-login, tap 'Equipe de Suporte Administrativo' on /choose-profile, then go to /admin/settings (testID cfg-precos)."
+}

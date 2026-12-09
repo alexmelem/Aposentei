@@ -581,14 +581,15 @@ def requerimento_beneficio(d, hoje):
     if not b:
         raise Entrada("Escolha o benefício.")
     nome, docs = b
-    resumo, est, tabela = [("Benefício", nome), ("Documentos", str(len(docs)))], [], None
+    resumo, est, tabela, grafico = [("Benefício", nome), ("Documentos", str(len(docs)))], [], None, None
     media, anos, sexo = _n(d.get("media_atual")), _n(d.get("tempo_anos")), str(d.get("sexo") or "")
     if d.get("beneficio") in ("idade", "tempo", "especial"):
         nasc = _data(d.get("nascimento"))
         if media > 0 and anos > 0 and sexo in ("m", "f") and nasc:
             tc = int(anos * 12)
             tc_ec = max(0, tc - _meses(date(2019, 11, 13), hoje))  # tempo em 13/11/2019, supondo contribuição contínua desde então
-            regras = [r for r in _sim.simular(sexo, nasc, tc, tc_ec, hoje, True, int(media * 100), "geral", {})["regras"]
+            esp = int(_n(d.get("tempo_especial_anos")) * 12) if d.get("beneficio") == "especial" else 0  # regra especial: 25 anos com risco + pontos ou idade mínima (EC 103/2019, arts. 19 e 21)
+            regras = [r for r in _sim.simular(sexo, nasc, tc, tc_ec, hoje, True, int(media * 100), "especial" if esp else "geral", {"esp": esp, "grau_especial": 25} if esp else {})["regras"]
                       if r.get("cumpre_em") and _meses(nasc, date.fromisoformat(r["cumpre_em"])) <= 80 * 12]  # regra só alcançada depois dos 80 anos não ajuda
             c = (hoje.year, hoje.month)
             for r in regras:  # o benefício fica entre o salário mínimo e o teto do INSS (Lei 8.213/1991, arts. 29, §2º, e 33)
@@ -603,11 +604,15 @@ def requerimento_beneficio(d, hoje):
                                       _brl((r.get("valor_estimado_centavos") or 0) / 100)] for r in regras]}
                 est.append(_a("ok", f"Estimativa com os documentos enviados (idade, {int(anos)} anos de contribuição e média de {_brl(media)}): veja a tabela com cada regra de transição "
                                     "(idade, idade mínima progressiva, pontos e pedágio). O valor final é calculado pelo INSS e muda se faltar vínculo ou salário no CNIS (EC 103/2019, arts. 15 a 20 e 26)."))
+                grafico = [{"regra": r["nome"], "data": "já cumpre" if r.get("ja_cumpre") else _dt(date.fromisoformat(r["cumpre_em"])),
+                            "valor": (r.get("valor_estimado_centavos") or 0) / 100, "percentual": r.get("percentual") or 0} for r in regras]
+                if d.get("beneficio") == "especial" and not esp:
+                    est.append(_a("alerta", "Informe o tempo de trabalho com risco (com PPP ou pela função até 28/04/1995) para incluir a aposentadoria especial de 25 anos na comparação."))
             else:
                 est.append(_a("alerta", "Com esses dados nenhuma regra é cumprida nos próximos anos: confira o tempo e a data de nascimento."))
         else:
             est.append(_a("alerta", "Envie o CNIS com remunerações (ou preencha nascimento, tempo e média) para ver o valor estimado em cada regra."))
-    return _res(f"Requerimento: {nome}", resumo,
+    out = _res(f"Requerimento: {nome}", resumo,
                 est + [_a("alerta", "A data do pedido (DER) define o início dos atrasados: pedir cedo protege o trabalhador, mesmo com documento faltando.")] +
                 [_a("alerta", f"Separe: {x}.") for x in docs],
                 [_p("Meu INSS", "Entre com a conta gov.br do trabalhador (ou com procuração cadastrada)."),
@@ -615,6 +620,9 @@ def requerimento_beneficio(d, hoje):
                  _p("Meu INSS", "Atualize telefone e e-mail; marque se há atividade especial, rural ou deficiência."),
                  _p("Meu INSS", "Anexe os documentos em PDF legível, um por arquivo, e envie."),
                  _p("Meu INSS", "Anote o número do protocolo e acompanhe em 'Consultar pedidos'; responda exigência em até 30 dias.")], tabela)
+    if grafico:
+        out["grafico"] = grafico  # comparação visual: data e valor de cada regra lado a lado
+    return out
 
 
 # ---------------------------------------------------------------- isenção de IR por doença grave (Lei 7.713/1988, art. 6º, XIV e XXI)
@@ -926,7 +934,8 @@ ESQUEMAS = {
                                           {"id": "sexo", "rotulo": "Sexo", "tipo": "opcao", "opcoes": [{"v": "m", "r": "Masculino"}, {"v": "f", "r": "Feminino"}], "se": {"beneficio": ["idade", "tempo", "especial"]}},
                                           {"id": "nascimento", "rotulo": "Nascimento", "tipo": "data", "se": {"beneficio": ["idade", "tempo", "especial"]}},
                                           {"id": "tempo_anos", "rotulo": "Tempo de contribuição hoje (anos)", "tipo": "numero", "se": {"beneficio": ["idade", "tempo", "especial"]}},
-                                          {"id": "media_atual", "rotulo": "Média dos salários de contribuição (R$)", "tipo": "moeda", "se": {"beneficio": ["idade", "tempo", "especial"]}}],
+                                          {"id": "media_atual", "rotulo": "Média dos salários de contribuição (R$)", "tipo": "moeda", "se": {"beneficio": ["idade", "tempo", "especial"]}},
+                                          {"id": "tempo_especial_anos", "rotulo": "Tempo de trabalho com risco (anos, com PPP ou enquadramento)", "tipo": "numero", "se": {"beneficio": ["especial"]}}],
                                "docs": ["cnis", "ctps"], "instrucao": "Do CNIS, tire o nascimento, o tempo total de contribuição em anos e a média de todos os salários de contribuição desde 07/1994."},
     "isencao_ir": {"intro": "Informe a doença, a data de início que está no laudo e, de cada ano, o imposto retido no informe de rendimentos da aposentadoria ou pensão.",
                    "campos": [{"id": "doenca", "rotulo": "Doença", "tipo": "opcao", "opcoes": [{"v": x, "r": x} for x in DOENCAS]},
