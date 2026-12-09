@@ -58,7 +58,7 @@ export function ConferenciaGuiada({ itens, testID = "conf-guiada" }: { itens: It
               {c.opcoes.map((o) => {
                 const on = (c.bruto ?? c.valor) === o.v;
                 return (
-                  <Pressable key={o.v} testID={`${testID}-op-${o.v}`} onPress={() => c.set(o.v)} accessibilityRole="radio" accessibilityState={{ checked: on }} style={[s.chip, on && s.chipOn]}>
+                  <Pressable key={o.v} testID={`${testID}-op-${o.v}`} onPress={() => c.set(o.v)} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} style={[s.chip, on && s.chipOn]}>
                     <Text style={[s.chipT, on && { color: colors.onBrandPrimary }]}>{o.r}</Text>
                   </Pressable>
                 );

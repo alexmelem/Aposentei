@@ -1,0 +1,43 @@
+{
+  "summary": "Iter 213: tested the work-card x CNIS comparison and the return offer (10%). Backend: 7 in-process tests (no AI, Asaas, e-mail or push calls), 6 passed and 1 failed (a real bug). The iter212 regression suite passed 5/5. Leitura: prompt_leitura only adds the 'comparacao' instruction and key to schemas with a no_cnis column. _motor_ler cleans up 'comparacao': it keeps only the 5 fields, cuts text to 160 characters, turns values into strings, drops anything that is not an object or has an invalid situacao, and returns [] when the key is missing. Retorno: _retorno_avisar saves desconto_retorno {pct:10, ate:+30d, usado_em:None}. The notification and e-mail mention '10% de desconto na primeira mensalidade'. GET /api/consumidor/ilimitado (public URL) returns desconto_retorno=10. The first ilim_pf_pedido gets desconto = 10% of por_mes and lower centavos, and the first payment is PUT to the operator with the reduced value. A second order gets no discount, and GET then returns desconto_retorno=null. POST /office/billing/orders from an owner without an active plan includes an item of tipo 'desconto' (negative) and a lower total; the second order has no discount. BUG: an order that fails (no CPF -> 422) uses up the discount anyway, seen in the backend and the UI. Frontend (390x844): the servico-motor-compara card shows its title, the summary '2 pontos precisam de atenção · 1 confere', a red item (rgb 180,35,24) 'Está na carteira, mas falta no CNIS' with 'O que fazer' (Meu INSS / Atualização de vínculos) and an amber item for different dates with its note. The card does not show when comparacao is empty. Guided check: an option field (Sexo) shows chips servico-motor-guiada-op-m/f (44px) with no TextInput. Choosing op-f and Salvar updates the form (servico-motor-sexo-f aria-checked=true) and moves to 2 of 3. A correction without changes does not count ('Você corrigiu 1 dado'). Rever works. 'Conferir depois' shows 'Confira no formulário' with 'Conferir agora', which goes back to 1 of 3. /ilimitado shows ilim-desconto-retorno (green, 10%) for a TEST_ user without an active plan. All TEST_ data was removed (users, orders, billing_orders, offices, notifications, audit_log, usos).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/consumidor/ilimitado/pedido", "issue": "_desconto_retorno (find_one_and_update that sets usado_em) runs at server.py:15987, BEFORE the cpf_obrigatorio check (15994). A user without a CPF gets 422 'Cadastre seu CPF' and loses the 10% for good. Reproduced in the UI: after tapping ilim-assinar without a CPF and reloading, the ilim-desconto-retorno banner is gone.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/office/billing/orders", "issue": "_desconto_retorno is used up at server.py:18441, before the checks that can still reject the order: 'troca_so_para_maior' (18447) and 'pedido_vazio' (18444). It is also used up when ctx.isento (internal account, total 0). The discount is lost if the order is rejected."},
+      {"endpoint": "POST /api/consumidor/ilimitado/pedido", "issue": "If the PUT /payments/{id} that applies the discount to the first payment fails, the failure is swallowed (suppress(Exception), 16002-16007). The order is saved with desconto_retorno and lower centavos, but the operator charges the full price."},
+      {"endpoint": "_retorno_avisar", "issue": "desconto_retorno is saved (17808) even when _acomp_avisar returns False (the invite was not delivered). Harmless but inconsistent."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ConferenciaGuiada option chips", "issue": "The Pressable has accessibilityRole='radio' and accessibilityState.checked, but on web aria-checked is null (CampoForm passes aria-checked={on} explicitly; ConferenciaGuiada.tsx:61 does not). Screen readers will not announce which option is selected.", "testID": "servico-motor-guiada-op-*", "priority": "low"}
+    ],
+    "integration_issues": [
+      {"flow": "Return offer for office owners", "issue": "The office invite points to /planos, but /planos (and the office billing GET) never show that a 10% discount is available. The discount appears only as an item in the order. Only app/ilimitado.tsx reads desconto_retorno.", "affected_testIDs": []}
+    ],
+    "design_issues": [
+      {"screen": "/ilimitado", "issues": ["The banner gives only the % (10%). The plan cards/price (ilim-preco) do not show the discounted first-month value, so users cannot see what they will actually pay."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter213_compara_cnis_desconto_retorno.py", "/app/backend/tests/ui_setup_iter213.py", "/app/test_reports/pytest/iter213.xml"],
+  "action_items": [
+    "HIGH: In ilim_pf_pedido, check the CPF (and anything else that can fail) BEFORE calling _desconto_retorno. Better: read the offer without consuming it, and set usado_em only after the order is saved, or roll back usado_em if the order fails.",
+    "In office_billing_order, use up the discount only after the troca_so_para_maior/pedido_vazio checks, and skip it for isento ctx.",
+    "If the PUT of the discounted first payment fails, do not save the discount silently: log it or set the order to aguardando_link.",
+    "Add aria-checked={on} to the ConferenciaGuiada option chips (ConferenciaGuiada.tsx:61).",
+    "Optional: show the return discount on /planos for office owners, and the first-month price after the discount on /ilimitado."
+  ],
+  "critical_code_review_comments": [
+    "ComparaCnis treats any situacao that is not in SIT as 'confere'. This is safe only because the backend filters situacao. Keep that filter.",
+    "server.py is 21k+ lines (well above 700). Keep splitting it into modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter213_compara_cnis_desconto_retorno.py (new)", "/app/backend/tests/ui_setup_iter213.py (new)"],
+  "success_rate": {"backend": "86% (6/7; the failure is a real bug)", "frontend": "100% of requested flows (compara card, no-comparison case, guided check with options, Conferir depois, ilim-desconto-retorno)"},
+  "seed_data_creation": "Temporary TEST_ users, offices and orders were created and then deleted by id. The ui_setup_iter208 up/down pedido and usos were also deleted. The teste@inssfacil.com account was not changed (desconto_retorno=None).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run test_iter213 with -n 0 in its own process (it swaps server.db with a TEST_-only proxy just for _retorno_avisar and replaces _asaas/_asaas_customer/_push_safe/send_email/_notify_admin_bg). TEST_ users need unique CPFs (index cpf_unico). UI: the token in localStorage 'inss_facil_token' must be JSON-encoded (JSON.stringify), because storage.web serializes values. On /servico/planejamento-empresario, intercept /auto AND /ultimo ({}), then tap servico-usar-ilimitado if it shows. A fresh TEST_ user needs POST /api/me/private-ack, the 'Para mim ou minha família' profile and a users.phone before /ilimitado opens (ui_setup_iter213 + those steps)."
+}

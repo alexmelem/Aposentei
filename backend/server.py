@@ -15926,7 +15926,13 @@ async def ilim_pf_info(req: Request):
     planos = _cob.ilimitados_para("consumidor")
     maior = max((_pf_creditos(i) for i in _cob.CATALOGO.get("consumidor", []) if i.get("modelo") == "avulso"), default=_cob.MAIOR_PF)
     return {"plano": planos[0], "planos": planos, "maior_servico_creditos": maior, "ativo": ativo, "pedido": _iso_all(ped) if ped else None,
-            "uso": await _ilim_pf_uso(user["user_id"]) if ativo else None}
+            "uso": await _ilim_pf_uso(user["user_id"]) if ativo else None, "desconto_retorno": await _oferta_retorno(user) if user and not ativo else None}
+
+
+async def _oferta_retorno(user: dict) -> Optional[int]:
+    """Desconto de volta ainda válido (% da primeira mensalidade) para mostrar na tela de assinatura."""
+    u = await db.users.find_one({"user_id": user["user_id"], "desconto_retorno.usado_em": None, "desconto_retorno.ate": {"$gt": now_utc()}}, {"_id": 0, "desconto_retorno": 1})
+    return int(u["desconto_retorno"]["pct"]) if u else None
 
 
 class PfCreditosIn(BaseModel):
@@ -15978,6 +15984,9 @@ async def ilim_pf_pedido(body: IlimPfIn, user=Depends(get_user)):
     nome_pl = _cob.ILIMITADOS[body.plano]["nome"]
     doc = {"pedido_id": pid, "user_id": user["user_id"], "slug": ILIM_PF, "plano": body.plano, "nome": f"{nome_pl} ({body.ciclo})", "centavos": int(round(pc["total"] * 100)),
            "forma": body.forma, "periodicidade": body.ciclo, "status": "aguardando_pagamento", "created_at": now_utc()}
+    desc = 0.0 if "admin" in (user.get("role"), user.get("real_role")) else await _desconto_retorno(user["user_id"], pc["por_mes"])
+    if desc:  # quem voltou pelo convite: desconto só na primeira cobrança
+        doc.update({"desconto_retorno": desc, "centavos": int(round((pc["total"] - desc) * 100))})
     if "admin" in (user.get("role"), user.get("real_role")):  # conta interna: ativo sem cobrança
         doc.update({"status": "pago", "isento": True, "paid_at": now_utc(), "pago_ate": now_utc() + timedelta(days=CICLO_DIAS[body.ciclo])})
         await db.servico_pedidos.insert_one(dict(doc))
@@ -15994,9 +16003,17 @@ async def ilim_pf_pedido(body: IlimPfIn, user=Depends(get_user)):
             first = ((await _asaas("GET", f"/subscriptions/{sub['id']}/payments")).get("data") or [None])[0]
             if first:
                 doc.update({"payment_id": first.get("id"), "invoice_url": first.get("invoiceUrl")})
+                if desc:
+                    try:
+                        await _asaas("PUT", f"/payments/{first['id']}", {"value": round(pc["total"] - desc, 2), "dueDate": first.get("dueDate")})
+                    except Exception:  # a operadora não aceitou o valor com desconto: cobra o cheio e o desconto continua guardado
+                        logger.warning("desconto de volta não aplicado no Asaas (pedido %s)", pid)
+                        doc.update({"centavos": int(round(pc["total"] * 100))}); doc.pop("desconto_retorno", None); desc = 0.0
     except Exception:
         doc["status"] = "aguardando_link"  # sem provedor agora: a equipe envia o link de pagamento
     await db.servico_pedidos.insert_one(dict(doc))
+    if desc:
+        await _desconto_retorno_usar(user["user_id"], pid)  # só depois do pedido gravado
     return _iso_all(doc)
 CARENCIA_ASSINATURA = timedelta(days=5)  # tolerância depois do vencimento antes de suspender o acompanhamento
 
@@ -17761,8 +17778,20 @@ async def _acompanhamento_once():
 
 
 RETORNO_DIAS = 3  # dias depois do cancelamento para o convite gentil de volta (uma vez só)
+RETORNO_PCT, RETORNO_VALIDADE = 10, timedelta(days=30)  # desconto na primeira mensalidade de quem volta (vale 30 dias)
 RETORNO_TXT = ("Sentimos a sua falta", "Seus documentos, relatórios e o histórico dos serviços continuam guardados com segurança. "
-               "Se quiser voltar, é só assinar de novo: tudo estará do jeito que você deixou.")
+               f"Se quiser voltar, assine de novo nos próximos 30 dias com {RETORNO_PCT}% de desconto na primeira mensalidade: tudo estará do jeito que você deixou.")
+
+
+async def _desconto_retorno(uid: str, por_mes: float) -> float:
+    """Valor do desconto de volta (10% da primeira mensalidade). Só consulta: marque com _desconto_retorno_usar depois que o pedido for gravado."""
+    u = await db.users.find_one({"user_id": uid, "desconto_retorno.usado_em": None, "desconto_retorno.ate": {"$gt": now_utc()}}, {"_id": 0, "desconto_retorno": 1})
+    return round(por_mes * int(((u or {}).get("desconto_retorno") or {}).get("pct") or 0) / 100, 2)
+
+
+async def _desconto_retorno_usar(uid: str, ref: str) -> bool:
+    r = await db.users.update_one({"user_id": uid, "desconto_retorno.usado_em": None}, {"$set": {"desconto_retorno.usado_em": now_utc(), "desconto_retorno.pedido": ref}})
+    return bool(r.modified_count)
 
 
 async def _retorno_avisar():
@@ -17786,6 +17815,7 @@ async def _retorno_avisar():
         u = await db.users.find_one({"user_id": uid}, {"_id": 0, "email": 1, "name": 1, "deletion_requested_at": 1})
         if u is None or u.get("deletion_requested_at"):
             continue
+        await db.users.update_one({"user_id": uid}, {"$set": {"desconto_retorno": {"pct": RETORNO_PCT, "ate": now_utc() + RETORNO_VALIDADE, "usado_em": None}}})
         if await _acomp_avisar(uid, f"volta:{ref}", RETORNO_TXT[0], RETORNO_TXT[1], url, "retorno", so_assinante=False) and u.get("email"):
             with suppress(Exception):
                 await send_email(to=u["email"], subject="Sentimos a sua falta — Aposentei!",
@@ -18417,6 +18447,10 @@ async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
                       "valor": _cob.PACOTES_IA[body.pacote_usos], "usos": body.pacote_usos})
     if not body.plano:
         itens = [dict(i, valor=_cob.preco_assento_extra(plano_precos)) if i["codigo"] == "assento" else i for i in itens]
+    elif not ctx.get("isento") and (not sub.get("ilimitado") or sub.get("status") != "ativa" or sub.get("cancelada_em")):
+        desc = await _desconto_retorno(ctx["user_id"], _cob.preco_ciclo(body.plano, body.periodicidade)["por_mes"])
+        if desc:  # dono que voltou pelo convite: 10% da primeira mensalidade
+            itens.append({"tipo": "desconto", "codigo": "desconto_retorno", "descricao": f"Desconto de volta ({RETORNO_PCT}% da primeira mensalidade)", "valor": -desc})
     if not itens:
         raise HTTPException(status_code=400, detail="pedido_vazio")
     tr = _cob.troca_plano(sub, body.plano, body.periodicidade) if body.plano else {"troca": False}
@@ -18427,6 +18461,8 @@ async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
     order = await _office_order_criar(ctx["office"], ctx["user_id"], itens, body.forma, isento=bool(ctx.get("isento")), extra={"troca": True, "troca_de": tr["de"], "dias_bonus": tr["dias_bonus"]} if tr["troca"] else None)
     if not order.get("isento"):
         _notify_admin_bg("Novo pedido de plano do escritório", [f"Escritório: {ctx['office']['name']}", f"Total: {_brl(order['total'])}", f"Pedido {order['order_id']}"])
+    if any(i.get("codigo") == "desconto_retorno" for i in itens):
+        await _desconto_retorno_usar(ctx["user_id"], order["order_id"])  # só depois do pedido gravado
     return _iso_all(order)
 
 
@@ -18940,8 +18976,10 @@ async def _motor_ler(slug: str, arquivos: list, cota: dict) -> dict:
         dados.pop("linhas", None)
     else:
         dados["linhas"] = [x for x in dados["linhas"] if isinstance(x, dict) and any(str(v or "").strip() for v in x.values())][:600]
+    comp = [{k: str(x.get(k) or "")[:160] for k in ("empresa", "inicio", "fim", "situacao", "observacao")} for x in (out.get("comparacao") or []) if isinstance(x, dict)]
     return {"tipo_documento": str(out.get("tipo_documento") or "")[:200], "dados": dados,
-            "conferencia": [x for x in (out.get("conferencia") or []) if isinstance(x, dict)][:30]}
+            "conferencia": [x for x in (out.get("conferencia") or []) if isinstance(x, dict)][:30],
+            "comparacao": [x for x in comp if x["situacao"] in ("falta_no_cnis", "datas_diferentes", "sem_remuneracao", "confere")][:80]}
 
 
 async def _arquivos_do_form(req: Request) -> list:

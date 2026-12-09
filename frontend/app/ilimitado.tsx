@@ -69,6 +69,7 @@ export default function IlimitadoConsumidor() {
         <ScrollView contentContainerStyle={[s.scroll, { paddingBottom: insets.bottom + spacing.xl }]}>
           <Text style={s.h1} accessibilityRole="header">Assinaturas para você</Text>
           <Text style={s.body}>Todos os serviços pagos ficam liberados: relatórios, simulação, revisão, recurso, perícia, isenção de IR, restituição, guia e planejamento. Cada serviço que usa IA gasta 1 crédito; os de cálculo não gastam. Os créditos renovam todo mês e não acumulam.</Text>
+          {info.desconto_retorno ? <Text style={[s.body, { color: colors.success, fontWeight: "800" }]} testID="ilim-desconto-retorno">Que bom ter você de volta! Assinando agora, a primeira mensalidade sai com {info.desconto_retorno}% de desconto.</Text> : null}
           <Text style={s.d} testID="ilim-limite">Básico: 5 créditos por mês. Intermediário: 10. Pró: 20. Acabou? Compre um pacote: {((info.planos || [])[0]?.pacotes_uso || []).map((x: any) => `${x.creditos} créditos por R$ ${Number(x.valor).toFixed(2).replace(".", ",")}`).join(", ")}.</Text>
           {info.ativo ? (<>
             <Text style={[s.body, { color: colors.success, fontWeight: "800" }]} testID="ilim-ativo">Sua assinatura {info.uso?.plano ? (info.planos || []).find((p: any) => p.plano === info.uso.plano)?.nome?.replace("Assinatura ", "") : ""} está ativa{info.pedido?.pago_ate ? ` até ${new Date(info.pedido.pago_ate).toLocaleDateString("pt-BR")}` : ""}.</Text>

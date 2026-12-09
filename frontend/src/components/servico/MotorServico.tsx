@@ -11,6 +11,7 @@ import { msgErro } from "@/src/utils/erro";
 import { uploadForm } from "@/src/utils/upload";
 import { CampoForm, DO_DOC, type Campo } from "./CampoForm";
 import { ConferenciaGuiada } from "./ConferenciaGuiada";
+import { ComparaCnis } from "./ComparaCnis";
 import { PlanejamentoExtras } from "./PlanejamentoExtras";
 import { PassosMarcaveis } from "./PassosMarcaveis";
 
@@ -146,6 +147,7 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
           <Text style={s.small}>Campos preenchidos pela leitura. Confira cada um antes de calcular.</Text>
         </View>
       ) : null}
+      {conf?.comparacao?.length ? <ComparaCnis itens={conf.comparacao} testID={`${testID}-compara`} /> : null}
       {esq && (lidos.campos.length || lidos.linhas) ? (
         <ConferenciaGuiada key={lidos.v} testID={`${testID}-guiada`} itens={[
           ...(esq.campos || []).filter((c: any) => lidos.campos.includes(c.id) && visivel(c)).map((c: any) => ({
