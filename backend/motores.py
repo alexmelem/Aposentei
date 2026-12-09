@@ -648,6 +648,31 @@ LTCAT_PONTOS = [
 ]
 
 
+
+def _tempo_reforma(d: dict, tc: int, hoje: date) -> tuple:
+    """Tempo em 13/11/2019: o do CNIS (ou informado) vale como está; identifica contribuição contínua ou meses vazios depois da Reforma.
+    Sem esse dado, estima supondo contribuição contínua e avisa."""
+    desde = _meses(date(2019, 11, 13), hoje)  # meses passados desde a Reforma
+    if not str(d.get("tempo_2019_anos") or "").strip():
+        return max(0, tc - desde), [_a("alerta", "Sem o tempo até 13/11/2019, supomos que você contribuiu todo mês desde a Reforma. Se houve meses sem pagar, o tempo até a Reforma é maior e o pedágio muda: "
+                                                 "envie o CNIS ou informe esse tempo para a conta exata.")]
+    tc_ec, av = int(round(_n(d.get("tempo_2019_anos")) * 12)), []
+    if tc_ec > tc:
+        av.append(_a("alerta", f"O tempo até a Reforma ({_mtxt(tc_ec)}) é maior que o tempo total ({_mtxt(tc)}): usamos o tempo total. Confira os dois no CNIS."))
+        tc_ec = tc
+    pos = tc - tc_ec  # tempo contribuído depois da Reforma
+    if pos > desde + 1:
+        av.append(_a("alerta", f"O tempo depois da Reforma ({_mtxt(pos)}) passa dos {_mtxt(desde)} que se passaram desde 13/11/2019: confira o tempo total e o tempo até a Reforma "
+                               "(dois trabalhos no mesmo mês contam uma vez só)."))
+    elif pos >= desde - 1:
+        av.append(_a("ok", f"Contribuição contínua desde a Reforma: {_mtxt(pos)} pagos depois de 13/11/2019, sem meses vazios. As regras de transição contam esse tempo seguido "
+                           "e as datas futuras supõem que você continua contribuindo todo mês."))
+    else:
+        av.append(_a("alerta", f"Depois da Reforma há {_mtxt(desde - pos)} sem contribuição (pagou {_mtxt(pos)} dos {_mtxt(desde)} desde 13/11/2019). A simulação usa o tempo do CNIS "
+                               f"({_mtxt(tc_ec)} até a Reforma + {_mtxt(pos)} depois). As datas futuras supõem que você volta a contribuir todo mês: cada mês sem pagar adia as regras. "
+                               "Se houver trabalho nesses meses que não aparece no CNIS, peça o acerto para somar o tempo."))
+    return tc_ec, av
+
 def _cumprimento(regras, m, grau, gd, tc, tc_ec, esp, pcd, nasc, hoje, mag=0, rur=0) -> dict:
     """Regra mais vantajosa (maior valor; empate: a que chega antes) e quanto falta de cada requisito: carência, tempo e idade."""
     ok_v = [r for r in regras if r.get("valor_estimado_centavos")] or regras
@@ -689,24 +714,23 @@ def requerimento_beneficio(d, hoje):
         nasc = _data(d.get("nascimento"))
         so_rural = d.get("beneficio") == "rural" and _n(d.get("tempo_rural_anos")) > 0  # trabalhador rural: 1 salário mínimo, sem média nem tempo urbano
         if ((media > 0 and anos > 0) or so_rural) and sexo in ("m", "f") and nasc:
-            tc = int(anos * 12)
-            tc_ec = max(0, tc - _meses(date(2019, 11, 13), hoje))  # tempo em 13/11/2019, supondo contribuição contínua desde então
-            if str(d.get("tempo_2019_anos") or "").strip():  # tempo em 13/11/2019 lido do CNIS (ou informado)
-                tc_ec = min(max(int(_n(d.get("tempo_2019_anos")) * 12), tc - _meses(date(2019, 11, 13), hoje)), tc)  # nunca menos que o tempo de hoje menos os meses desde a Reforma
+            tc = int(round(anos * 12))
+            tc_ec, av = _tempo_reforma(d, tc, hoje)
+            est += av
             grau = int(d.get("grau_especial") or 25) if str(d.get("grau_especial") or "25") in ("15", "20", "25") else 25
-            esp = min(int(_n(d.get("tempo_especial_anos")) * 12), tc) if d.get("beneficio") == "especial" else 0  # nunca maior que o tempo total
+            esp = min(int(round(_n(d.get("tempo_especial_anos")) * 12)), tc) if d.get("beneficio") == "especial" else 0  # nunca maior que o tempo total
             if esp and esp < grau * 12:
                 est.append(_a("alerta", f"Faltam {_mtxt(grau * 12 - esp)} de trabalho com risco para completar os {grau} anos da aposentadoria especial. A conta das regras especiais supõe que você "
                                         f"continua nesse trabalho, com PPP, até completar; se parar antes, valem só as regras gerais (o tempo com risco ainda conta a mais até 13/11/2019)."))
             # regra especial: 15, 20 ou 25 anos com risco + pontos ou idade mínima (EC 103/2019, arts. 19 e 21; Decreto 3.048/1999, anexo IV)
-            pcd = min(int(_n(d.get("tempo_pcd_anos")) * 12), tc) if d.get("beneficio") == "pcd" else 0  # LC 142/2013
+            pcd = min(int(round(_n(d.get("tempo_pcd_anos")) * 12)), tc) if d.get("beneficio") == "pcd" else 0  # LC 142/2013
             gd = d.get("grau_deficiencia") if d.get("grau_deficiencia") in ("grave", "moderada", "leve") else "leve"
-            mag = min(int(_n(d.get("tempo_magisterio_anos")) * 12), tc) if d.get("beneficio") == "professor" else 0
-            rur = int(_n(d.get("tempo_rural_anos")) * 12) if d.get("beneficio") in ("rural", "hibrida") else 0
+            mag = min(int(round(_n(d.get("tempo_magisterio_anos")) * 12)), tc) if d.get("beneficio") == "professor" else 0
+            rur = int(round(_n(d.get("tempo_rural_anos")) * 12)) if d.get("beneficio") in ("rural", "hibrida") else 0
             cat, ex = (("especial", {"esp": esp, "grau_especial": grau}) if esp else ("pcd", {"pcd": pcd, "grau_deficiencia": gd}) if pcd
                        else ("professor", {"mag": mag}) if mag else ("rural", {"rur": rur, "segue_rural": d.get("beneficio") == "rural"}) if rur else ("geral", {}))
             if _n(d.get("tempo_1998_anos")):
-                ex["tc98"] = min(int(_n(d.get("tempo_1998_anos")) * 12), tc_ec)
+                ex["tc98"] = min(int(round(_n(d.get("tempo_1998_anos")) * 12)), tc_ec)
             if d.get("beneficio") == "pcd":
                 est.append(_a("alerta", "Pessoa com deficiência (LC 142/2013): por tempo, 20/24/28 anos (mulher) ou 25/29/33 (homem) conforme o grau grave/moderado/leve, sem idade mínima e com 100% da média; "
                                         "por idade, 55 (mulher) ou 60 (homem) com 15 anos de contribuição na condição de deficiência. O grau é definido na avaliação médica e social do INSS." + ("" if pcd else " Informe o tempo com deficiência para ver essas regras.")))
@@ -1279,10 +1303,8 @@ def planejamento(d, hoje):
     desejado = min(desejado, tt)  # a meta fica dentro do teto do INSS
     if not tt:
         raise Entrada("Tabela do ano atual não cadastrada: peça à equipe para atualizar a portaria.")
-    tc = int(anos * 12 + _n(d.get("tempo_meses")))
-    meses_desde_ec = max(0, (hoje.year - 2019) * 12 + hoje.month - 11)
-    tc_ec = int(_n(d.get("tempo_2019_anos")) * 12) if str(d.get("tempo_2019_anos") or "").strip() else max(0, tc - meses_desde_ec)
-    tc_ec = min(tc_ec, tc)
+    tc = int(round(anos * 12 + _n(d.get("tempo_meses"))))
+    tc_ec, aviso_reforma = _tempo_reforma(d, tc, hoje)
     # condições que reduzem o tempo: atividade especial, deficiência (LC 142/2013), professor ou rural
     # tempo especial: o app identifica pelos vínculos lidos do CNIS e da carteira (função); o cliente só diz se manda o PPP
     # a função anotada (lida ou digitada) já indica: até 28/04/1995 conta por enquadramento (sem PPP); depois, só com o PPP
@@ -1310,16 +1332,16 @@ def planejamento(d, hoje):
     laudo = _data(d.get("pcd_laudo"))
     pcd_m = min(tc, max(0, (hoje.year - laudo.year) * 12 + hoje.month - laudo.month)) if pcd_g and laudo else 0
     red = d.get("categoria_reduzida") if d.get("categoria_reduzida") in ("professor", "rural") else None
-    red_m = min(int(_n(d.get("reduzida_anos")) * 12), tc) if red else 0
+    red_m = min(int(round(_n(d.get("reduzida_anos")) * 12)), tc) if red else 0
     fator = {25: (1.4, 1.2), 20: (1.75, 1.5), 15: (2.33, 2.0)}[grau][1 if sexo == "f" else 0]
     esp_ec = min(esp_m, tc_ec)  # só o tempo especial até 13/11/2019 pode ser convertido em comum
     bonus = int(round(esp_ec * (fator - 1)))
     continua = not str(d.get("ainda_na_condicao") or "s").lower().startswith("n")
     parados = () if continua else ("esp", "mag", "pcd", "rur")
     orgao = str(d.get("orgao_publico") or "nao")
-    rpps_m = int(_n(d.get("rpps_anos")) * 12) if orgao in ("rpps", "ambos") and str(d.get("rpps_trazer") or "") in ("sim", "parte") else 0
+    rpps_m = int(round(_n(d.get("rpps_anos")) * 12)) if orgao in ("rpps", "ambos") and str(d.get("rpps_trazer") or "") in ("sim", "parte") else 0
     cenarios = [("Regra comum (sem condição especial)", "geral", tc, tc_ec, {})]
-    socio_m = int(_n(d.get("socio_anos")) * 12) if str(d.get("socio_sem_inss") or "") == "sim" and str(d.get("socio_remunerado") or "") == "sim" else 0
+    socio_m = int(round(_n(d.get("socio_anos")) * 12)) if str(d.get("socio_sem_inss") or "") == "sim" and str(d.get("socio_remunerado") or "") == "sim" else 0
     if socio_m:
         cenarios.append((f"Pagando o INSS atrasado do tempo de sócio (+{_mtxt(socio_m)}, precisa pagar e provar)", "geral", tc + socio_m, tc_ec + socio_m, {}))
     if rpps_m:
@@ -1434,6 +1456,7 @@ def planejamento(d, hoje):
         achados.append(_a("alerta", f"Objetivo de maior valor: contribuir sobre o teto ({_brl(tt)}) leva a estimativa a {_brl(beneficio(tt))}; acima do teto não aumenta a aposentadoria."))
     elif obj == "custo":
         achados.append(_a("alerta", "Objetivo de menor custo: no Simples Nacional (exceto anexo IV) o pró-labore custa só os 11% do sócio, porque a parte patronal já está no DAS."))
+    achados += aviso_reforma
     achados.append(_a("alerta", "Contribuir acima do teto não aumenta a aposentadoria. A média usa todos os salários desde 07/1994; o que falta juntar pesa menos quanto mais tempo já existe."))
     extra_rot = []
     if pcd_g and not pcd_m:

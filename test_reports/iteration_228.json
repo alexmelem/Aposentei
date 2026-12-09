@@ -1,0 +1,29 @@
+{
+  "summary": "Backend only. (1) CNIS re-read on the ficha: works. When a saved reading has no vínculos ({'vinculos': []}) it is ignored and the AI reads the document again. That reading returned the ALFA/BETA vínculos and was saved in office_client_docs.leitura_ficha and office_client_cnis. A saved reading with vínculos is reused without calling the AI or the daily limit. A document that is not a CNIS returns 422 FC-05: no reading is saved ($unset), nothing is charged (no consumos row) and a retry reads with the AI again. (2) requerimento_beneficio with tempo_2019_anos: works. The informed time is used as is (capped at the total). Each notice was checked: continuous contribution (with 1-month tolerance), months without contribution after the Reform, time after the Reform longer than the months passed, and the 'supomos que você contribuiu' notice when tempo_2019_anos is missing. Rules change accordingly: 34y total/33y at the Reform shows Pedágio 50% on 10/12/2028, which is missing in the estimated case. 36y/35.5y shows 'Direito adquirido... já cumpre', also missing in the estimated case. Regression: iter215/218/219/220/221 = 95 passed (iter221 included); iter222/223 = 21 passed. New file: 15 tests, 14 passed. The 1 failure is a rounding bug found while testing.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/office/clients/{cid}/calculo-dados -> motores.requerimento_beneficio", "issue": "calculo-dados sends times in years with 2 decimals (um(): f'{m/12:.2f}'). The motor rebuilds months with int(_n(x)*12), which truncates. Every month count ≡ 1, 4, 7 or 10 (mod 12) loses 1 month: 1→0, 13→12, 421→420. That is 160 of the values 1..479. This affects tempo_anos (tc) and tempo_2019_anos (tc_ec), so the time until 13/11/2019 taken from the CNIS is not used exactly; dates and the direito adquirido / pedágio limits can shift by 1 month. The same int() is used in planejamento (motores.py ~line 1299) and for tempo_especial/pcd/magisterio/rural/1998."},
+      {"endpoint": "motores.requerimento_beneficio", "issue": "When tempo_2019_anos is larger than tempo_anos (e.g. 40 > 30), the code silently caps it at the total. The only message shown is 'Depois da Reforma há 7 anos e 1 mês sem contribuição (pagou 0 meses...)'. There is no warning that the time until the Reform is larger than the total time."},
+      {"endpoint": "motores.planejamento", "issue": "It already uses tempo_2019_anos as informed, but has no continuous / months-without-contribution notices like requerimento_beneficio (consistency, low priority)."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": [], "react_native_issues": []},
+  "test_report_links": ["/app/backend/tests/test_iter228_cnis_reler_tempo2019.py", "/app/test_reports/pytest/iter228.xml", "/app/test_reports/pytest/iter228_reg_a.xml", "/app/test_reports/pytest/iter228_reg_b.xml"],
+  "action_items": [
+    "In motores.py use int(round(_n(x) * 12)) instead of int(_n(x) * 12) for tempo_anos, tempo_2019_anos, tempo_1998_anos, tempo_especial/pcd/magisterio/rural_anos (requerimento_beneficio and planejamento). Alternative: have calculo-dados send more decimals. Then test_iter228::test_arredondamento_prefill will pass.",
+    "Optional: add a warning when tempo_2019_anos > tempo_anos instead of capping it silently."
+  ],
+  "critical_code_review_comments": [
+    "ficha_cnis_ler: the two consecutive 'if not (d.get(\"leitura_ficha\") or {}).get(\"vinculos\")' checks could be merged into one (cosmetic).",
+    "ficha_cnis_ler: each failed reading (FC-05) still uses 1 of the 40 daily readings (motor_leituras). This is acceptable, but repeated retries of a document that is not a CNIS use up the daily limit.",
+    "server.py is 21k lines and motores.py 1.7k lines: well above the 700-line guideline."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter228_cnis_reler_tempo2019.py"],
+  "success_rate": {"backend": "99% (130/131; the only failure is the rounding bug)", "frontend": "not tested"},
+  "seed_data_creation": "None kept. TEST_ clients, docs, cnis and consumos created by iter228 were deleted by id; motor_leituras counter rows (office_id + timestamp) stay and drop out of the 24h window.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "test_iter228 uses HOJE=10/12/2026 (85 months since the Reform). The re-read test sets leitura_ficha={'vinculos':[]} in Mongo, then checks the motor_leituras count (+1 = AI called) and the consumos key leitura:{sha256(doc_id)[:24]}. A PDF with non-CNIS text produces a real FC-05 from the AI.",
+  "rca_of_issue": "Rounding: ficha_calculo_dados um(m) = f'{m/12:.2f}', so 13 months becomes '1,08', and 1.08*12 = 12.96. requerimento_beneficio then does int(12.96) = 12, losing one month. Fix: round() before int()."
+}

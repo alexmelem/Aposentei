@@ -21035,11 +21035,12 @@ async def ficha_cnis_ler(cid: str, ctx=Depends(office_ctx)):
     if not d:
         raise HTTPException(status_code=422, detail={"codigo": "FC-04", "texto": "Envie o CNIS do cliente no checklist de documentos."})
     cota = {"office_id": ctx["office_id"]}
-    if not d.get("leitura_ficha"):
+    if not (d.get("leitura_ficha") or {}).get("vinculos"):
         await _motor_limite_leitura(cota)
+    if not (d.get("leitura_ficha") or {}).get("vinculos"):
+        d.pop("leitura_ficha", None)  # leitura anterior sem vínculos: lê de novo com a IA
     out = await _ler_doc({**d, "doc_id": f"ficha:{d['doc_id']}"}, _ficha.PROMPT_CNIS, "leitura_ficha")  # não grava em documents (id que não existe lá)
-    if out:
-        await db.office_client_docs.update_one({"doc_id": d["doc_id"]}, {"$set": {"leitura_ficha": out}})  # ler de novo o mesmo arquivo não chama a IA
+    await db.office_client_docs.update_one({"doc_id": d["doc_id"]}, {"$set": {"leitura_ficha": out}} if (out or {}).get("vinculos") else {"$unset": {"leitura_ficha": ""}})  # só guarda leitura útil
     ant = await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "doc_id": 1, "regularizados": 1}) or {}
     if not (out or {}).get("vinculos"):
         raise HTTPException(status_code=422, detail={"codigo": "FC-05", "texto": "Não conseguimos ler os vínculos. Envie o CNIS completo baixado do Meu INSS (com remunerações)."})

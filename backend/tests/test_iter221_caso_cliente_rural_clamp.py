@@ -88,14 +88,22 @@ class TestRuralSoTempoRural:
 
 # Piso do tempo em 13/11/2019: tc - meses desde a Reforma
 class TestPisoTempo2019:
-    def test_baixo_igual_ao_padrao(self):
-        base = dict(beneficio="tempo", sexo="m", nascimento="10/05/1966", tempo_anos="42", media_atual="5000")
-        a, b = _req(**base, tempo_2019_anos="1"), _req(**base)
-        assert a["tabela"]["linhas"] == b["tabela"]["linhas"]
+    def test_cnis_vale_como_esta(self):
+        """Tempo até a Reforma do CNIS é usado como está (sem supor contribuição contínua)."""
+        base = dict(beneficio="tempo", sexo="m", nascimento="10/05/1966", tempo_anos="35", media_atual="5000")
+        a, b = _req(**base, tempo_2019_anos="32"), _req(**base)
+        assert a["tabela"]["linhas"] != b["tabela"]["linhas"]
+        assert "sem contribuição" in str(a)
 
-    def test_baixo_ainda_tem_pedagio50(self):
-        r = _req(beneficio="tempo", sexo="m", nascimento="10/05/1966", tempo_anos="42", tempo_2019_anos="1", media_atual="5000")
-        assert any("50%" in l[0] for l in r["tabela"]["linhas"]), r["tabela"]["linhas"]
+    def test_continua_identificada(self):
+        from datetime import date
+        desde = M._meses(date(2019, 11, 13), date.today())
+        r = _req(beneficio="tempo", sexo="m", nascimento="10/05/1966", tempo_anos=f"{(30 * 12 + desde) / 12:.2f}", tempo_2019_anos="30", media_atual="5000")
+        assert "Contribuição contínua desde a Reforma" in str(r)
+
+    def test_sem_cnis_avisa_suposicao(self):
+        r = _req(beneficio="tempo", sexo="m", nascimento="10/05/1966", tempo_anos="42", media_atual="5000")
+        assert "supomos que você contribuiu todo mês desde a Reforma" in str(r)
 
     def test_alto_limitado_ao_total(self):
         base = dict(beneficio="tempo", sexo="m", nascimento="10/05/1966", tempo_anos="30", media_atual="5000")

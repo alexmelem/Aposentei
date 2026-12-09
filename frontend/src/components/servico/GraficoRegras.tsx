@@ -2,7 +2,7 @@ import { StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 
-type Ponto = { regra: string; data: string; valor: number; percentual: number };
+type Ponto = { sm?: boolean; regra: string; data: string; valor: number; percentual: number };
 const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 /** Gráfico de barras deitadas: uma linha por regra, com nome, data e valor completo (cabe em qualquer celular). */
