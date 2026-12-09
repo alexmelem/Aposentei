@@ -1364,7 +1364,7 @@ ESQUEMAS["planejamento"] = {"intro": "Seus dados de hoje, o objetivo e o valor q
                                        {"id": "orcamento", "rotulo": "Até quanto quer investir por mês (opcional)", "tipo": "moeda"},
                                        {"id": "sexo", "rotulo": "Sexo", "tipo": "opcao", "opcoes": [{"v": "m", "r": "Masculino"}, {"v": "f", "r": "Feminino"}]},
                                        {"id": "nascimento", "rotulo": "Nascimento", "tipo": "data"},
-                                       {"id": "tempo_anos", "rotulo": "Tempo de contribuição hoje (anos)", "tipo": "numero"}, {"id": "tempo_meses", "rotulo": "Meses além dos anos (0 a 11)", "tipo": "numero"},
+                                       {"id": "tempo_anos", "rotulo": "Tempo de contribuição hoje (anos)", "tipo": "numero"}, {"id": "tempo_meses", "rotulo": "Meses além dos anos (1 a 12)", "tipo": "numero"},
                                        {"id": "tempo_2019_anos", "rotulo": "Tempo de contribuição em 13/11/2019, data da Reforma (anos, opcional: está no extrato do INSS)", "tipo": "numero"},
                                        {"id": "media_atual", "rotulo": "Média dos salários (está no extrato do Meu INSS, o CNIS)", "tipo": "moeda"},
                                        {"se": {"objetivo": ["meta"]}, "id": "valor_desejado", "rotulo": "Aposentadoria que deseja por mês (no objetivo de alcançar um valor; até o teto)", "tipo": "moeda"},

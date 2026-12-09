@@ -20,7 +20,7 @@ const DICAS: Record<string, string> = {
   sexo: "As regras de idade e tempo do INSS são diferentes para homens e mulheres.",
   nascimento: "Sua data de nascimento, como está no documento de identidade.",
   tempo_anos: "Some todo o tempo em que pagou INSS. Está no extrato do Meu INSS (CNIS). Não sabe? Envie o CNIS que o app calcula.",
-  tempo_meses: "Os meses que sobram além dos anos completos (de 0 a 11).",
+  tempo_meses: "Os meses que sobram além dos anos completos (de 1 a 12).",
   tempo_2019_anos: "Tempo que você tinha em 13/11/2019. Se não souber, deixe em branco que o app estima.",
   media_atual: "A média dos seus salários de contribuição. Aparece no extrato do Meu INSS. Pode deixar em branco.",
   valor_desejado: "Quanto gostaria de receber por mês de aposentadoria.",

@@ -78,7 +78,7 @@ export function PainelEspaco() {
               {seats.pode_gerir && !x.voce ? <Pressable testID={`assento-encerrar-${x.user_id}`} onPress={() => encerrar(x.user_id)} style={s.out} accessibilityRole="button"><Text style={s.outT}>Encerrar</Text></Pressable> : null}
             </View>
           ))}
-          <Text style={s.small}>Usuário adicional: R$ {Number(seats.preco_assento_extra).toFixed(2).replace(".", ",")} por mês, em Conta &gt; Plano.</Text>
+          <Text style={s.small}>Usuário extra: R$ {Number(seats.preco_assento_extra).toFixed(2).replace(".", ",")} por mês, em Conta &gt; Plano.</Text>
           {msg ? <Text style={[s.small, { color: colors.error }]}>{msg}</Text> : null}
         </View>
       ) : null}

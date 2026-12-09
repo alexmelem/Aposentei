@@ -10,7 +10,6 @@ import { api } from "@/src/utils/api";
 const KINDS = [
   { key: "textos", label: "Textos do app", icon: "format-text", ph: "Ex.: deixe a tela inicial mais animada e convidativa para idosos" },
   { key: "perguntas", label: "Perguntas da análise", icon: "clipboard-list", ph: "Ex.: melhore as perguntas do BPC sobre renda da família" },
-  { key: "melhoria", label: "Melhoria do app", icon: "lightbulb-on", ph: "Ex.: quero que o cliente receba lembrete no WhatsApp antes da perícia" },
 ] as const;
 const STATUS: Record<string, { label: string; color: string }> = {
   rascunho: { label: "Rascunho", color: colors.warning },
@@ -24,7 +23,7 @@ const FIELD_LABEL: Record<string, string> = {
   prompt: "Prompt pronto para o Emergent", como_aplicar: "Como aplicar", riscos: "Cuidados",
 };
 
-/** Estúdio IA: a IA gera rascunhos (textos, perguntas, melhorias + prompt) e o admin aprova. */
+/** Estúdio IA: a IA gera rascunhos (textos e perguntas) e o admin aprova. */
 export function AiStudioPanel({ bottom }: { bottom: number }) {
   const [kind, setKind] = useState<string>("textos");
   const [text, setText] = useState("");

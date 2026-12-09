@@ -74,7 +74,7 @@ export default function Previa() {
                       </View>
                     ))}
                     <Text style={s.d}>{p.limite_mes} créditos de IA por mês para qualquer serviço · pacote adicional disponível.{p.plano.endsWith("_pro") ? " Inclui IA com a sua marca e peças adicionais." : ""}</Text>
-                    <Text style={s.d}>Usuário adicional: {brl(p.assento_extra)} por mês.</Text>
+                    <Text style={s.d}>Usuário extra: {brl(p.assento_extra)} por mês.</Text>
                   </View>
                 ))}
               </View>

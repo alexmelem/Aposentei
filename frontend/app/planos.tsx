@@ -7,10 +7,9 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
 const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const IA_PRECO = 129;  // adicional de IA (conversa), mensal
 const CICLOS: [string, string][] = [["mensal", "Mensal"], ["semestral", "Semestral −10%"], ["anual", "Anual −20%"]];
 
-/** Assinaturas do perfil (planilha v9): quatro ciclos com desconto crescente, usuários adicionais e marca própria sempre mensais. */
+/** Assinaturas do perfil (planilha v9): quatro ciclos com desconto crescente, usuários extras e marca própria sempre mensais. */
 export default function Planos() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -21,6 +20,7 @@ export default function Planos() {
   const [planos, setPlanos] = useState<any[] | null>(null);
   const [owner, setOwner] = useState(false);
   const [sub, setSub] = useState<any>(null);
+  const [iaPreco, setIaPreco] = useState(129);
   const [marcaPreco, setMarcaPreco] = useState(149);
   const [tol, setTol] = useState(5);
   const [sel, setSel] = useState<string | null>(null);
@@ -47,7 +47,7 @@ export default function Planos() {
         const [b, m] = await Promise.all([api<any>("/office/billing", h), api<any>("/office/members", h).catch(() => null)]);
         const ps = b.catalogo.ilimitados || [];
         setPlanos(ps); setSub(b.assinatura || null); setOwner(m?.role === "proprietario");
-        setMarcaPreco(b.catalogo.marca_propria || 149); setFolhaPreco(b.catalogo.folha ?? null); setPecaPreco(b.catalogo.peca ?? null); setTol(b.catalogo.tolerancia_dias_uteis || 5);
+        setMarcaPreco(b.catalogo.marca_propria || 149); setIaPreco(b.catalogo.ia_preco ?? 129); setFolhaPreco(b.catalogo.folha ?? null); setPecaPreco(b.catalogo.peca ?? null); setTol(b.catalogo.tolerancia_dias_uteis || 5);
         const atual = ps.find((x: any) => x.plano === b.assinatura?.plano)?.plano;
         setSel((x) => x || atual || ps[ps.length - 1]?.plano || null);  // o plano atual ou o de mais usuários do perfil
       } catch { setMsg({ ok: false, t: "Não foi possível carregar os planos. Tente de novo." }); }
@@ -57,8 +57,8 @@ export default function Planos() {
   const p = planos?.find((x) => x.plano === sel);
   const c = p?.ciclos.find((x: any) => x.ciclo === ciclo);
   const proInclui = !!sel?.endsWith("_pro");  // no Pró, marca própria e peças já vêm incluídas
-  const adicionais = p ? extras * p.assento_extra + (marca && !proInclui ? marcaPreco : 0) + (ia ? IA_PRECO : 0) + (folha && folhaPreco ? folhaPreco : 0) + (peca && pecaPreco && !proInclui ? pecaPreco : 0) : 0;
-  const [soAdic, setSoAdic] = useState(false);  // assinante: compra só usuários adicionais ou marca própria
+  const adicionais = p ? extras * p.assento_extra + (marca && !proInclui ? marcaPreco : 0) + (ia ? iaPreco : 0) + (folha && folhaPreco ? folhaPreco : 0) + (peca && pecaPreco && !proInclui ? pecaPreco : 0) : 0;
+  const [soAdic, setSoAdic] = useState(false);  // assinante: compra só usuários extras ou marca própria
   const ativo = !!sub?.ilimitado && sub?.status === "ativa" && planos?.some((x) => x.plano === sub?.plano);
   // troca no meio do ciclo: os dias que sobram do plano atual viram desconto (só para plano maior ou ciclo mais longo)
   const [troca, setTroca] = useState<any>(null);
@@ -94,7 +94,7 @@ export default function Planos() {
           <Text style={styles.h1} accessibilityRole="header">Escolha seu plano</Text>
         </View>
         <Text style={styles.lead}>Assinatura: acesso a qualquer serviço do seu perfil, sem cobrar por serviço. Quanto maior o ciclo, maior o desconto.</Text>
-        <Text style={styles.muted} testID="planos-uso-justo">Cada serviço que usa IA gasta 1 crédito: Básico 5, Intermediário 10 e Pró 20 por mês (não acumulam). Acabou? Pacotes de 5 créditos por R$ 49,90, 10 por R$ 99,80 ou 20 por R$ 199,60.</Text>
+        <Text style={styles.muted} testID="planos-uso-justo">Cada serviço que usa IA gasta 1 crédito: Básico 5, Intermediário 10 e Pró 20 por mês (não acumulam). Acabou? Pacotes de {((planos || [])[0]?.pacotes_uso || []).map((x: any) => `${x.creditos} créditos por ${brl(x.valor)}`).join(", ")}.</Text>
 
         {sub?.bloqueado ? <Text style={[styles.lead, { color: colors.error, fontWeight: "700" }]} testID="plans-bloqueado">Uso dos serviços bloqueado por atraso. Pague a cobrança em aberto para desbloquear na hora.</Text> : null}
         {sub?.aviso_cobranca?.invoice_url ? (
@@ -140,7 +140,7 @@ export default function Planos() {
                   {cc.meses > 1 ? <Text style={styles.muted}>{brl(cc.total)} no ciclo de {cc.meses} meses · {cc.desconto}% de desconto</Text> : <Text style={styles.muted}>Preço de tabela, sem compromisso</Text>}
                   <Text style={styles.muted} testID={`plan-limite-${x.plano}`}>{x.limite_mes} créditos de IA por mês, para usar em qualquer serviço · pacote adicional disponível</Text>
                   {x.plano.endsWith("_pro") ? <Text style={[styles.muted, { color: colors.success, fontWeight: "700" }]} testID={`plan-inclui-${x.plano}`}>Inclui marca própria (seu logo) e peças adicionais</Text> : null}
-                  <Text style={styles.muted}>Usuário adicional: {brl(x.assento_extra)} por mês</Text>
+                  <Text style={styles.muted}>Usuário extra: {brl(x.assento_extra)} por mês</Text>
                 </Pressable>
               );
             })}
@@ -149,7 +149,7 @@ export default function Planos() {
             <View style={styles.card} testID="plans-adicionais">
               <Text style={styles.nome}>Adicionais (sempre mensais)</Text>
               <View style={styles.row}>
-                <Text style={[styles.lead, { flex: 1 }]}>Usuários adicionais ({brl(p.assento_extra)} cada)</Text>
+                <Text style={[styles.lead, { flex: 1 }]}>Usuários extras ({brl(p.assento_extra)} cada)</Text>
                 <Pressable testID="plans-extra-menos" onPress={() => setExtras(Math.max(0, extras - 1))} style={styles.step} accessibilityRole="button" accessibilityLabel="Menos um usuário"><Text style={styles.stepT}>−</Text></Pressable>
                 <Text style={styles.nome} testID="plans-extra-n">{extras}</Text>
                 <Pressable testID="plans-extra-mais" onPress={() => setExtras(Math.min(50, extras + 1))} style={styles.step} accessibilityRole="button" accessibilityLabel="Mais um usuário"><Text style={styles.stepT}>+</Text></Pressable>
@@ -161,7 +161,7 @@ export default function Planos() {
               </Pressable>}
               <Pressable testID="plans-ia" onPress={() => setIa(!ia)} style={styles.row} accessibilityRole="checkbox" accessibilityState={{ checked: ia }}>
                 <View style={[styles.box, ia && styles.radioOn]}>{ia ? <MaterialCommunityIcons name="check" size={18} color={colors.onBrandPrimary} /> : null}</View>
-                <Text style={[styles.lead, { flex: 1 }]}>Adicional de IA: use os serviços conversando com a IA, 150 conversas por mês ({brl(IA_PRECO)} por mês)</Text>
+                <Text style={[styles.lead, { flex: 1 }]}>Adicional de IA: use os serviços conversando com a IA, 150 conversas por mês ({brl(iaPreco)} por mês)</Text>
               </Pressable>
               {pecaPreco && !proInclui ? (sub?.peca?.ativa ? <Text style={styles.muted} testID="plans-peca-ativa">Peças judiciais: adicional ativo.</Text> : (
                 <Pressable testID="plans-peca" onPress={() => setPeca(!peca)} style={styles.row} accessibilityRole="checkbox" accessibilityState={{ checked: peca }}>

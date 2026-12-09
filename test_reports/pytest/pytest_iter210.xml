@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="12" time="5.161" timestamp="2026-12-09T11:55:49.765332+00:00" hostname="agent-env-a93e9415-a055-45ac-bd5c-7591034523ec"><testcase classname="tests.test_iter210_admin_precos" name="test_get_precos" time="0.705" /><testcase classname="tests.test_iter210_admin_precos" name="test_no_auth" time="0.423" /><testcase classname="tests.test_iter210_admin_precos" name="test_non_admin" time="0.676" /><testcase classname="tests.test_iter210_admin_precos" name="test_consumidor_tabela_match" time="0.136" /><testcase classname="tests.test_iter210_admin_precos" name="test_put_and_propagate" time="0.679" /><testcase classname="tests.test_iter210_admin_precos" name="test_partial_put" time="0.136" /><testcase classname="tests.test_iter210_admin_precos" name="test_invalid_string" time="0.476" /><testcase classname="tests.test_iter210_admin_precos" name="test_negative_rejected" time="0.351"><failure message="AssertionError: negativos são ignorados silenciosamente (200) em vez de 400&#10;assert 200 == 400&#10; +  where 200 = &lt;Response [200]&gt;.status_code">tests/test_iter210_admin_precos.py:123: in test_negative_rejected
+    assert r.status_code == 400, "negativos são ignorados silenciosamente (200) em vez de 400"
+E   AssertionError: negativos são ignorados silenciosamente (200) em vez de 400
+E   assert 200 == 400
+E    +  where 200 = &lt;Response [200]&gt;.status_code</failure></testcase><testcase classname="tests.test_iter210_admin_precos" name="test_partial_apply_on_error" time="0.444"><failure message="AssertionError: aplicação parcial em memória antes do erro (não persistida no db)&#10;assert {'planos': {'... 130.0}}, ...} == {'planos': {'... 130.0}}, ...}&#10;  &#10;  Omitting 4 identical items, use -vv to show&#10;  Differing items:&#10;  {'planos': {'Básico': 49.9, 'Intermediário': 777.0, 'Pró': 239.9}} != {'planos': {'Básico': 49.9, 'Intermediário': 159.9, 'Pró': 239.9}}&#10;  &#10;  Full diff: (-: missing in left side, +: extra in left side)&#10;    {...&#10;  &#10;  ...Full output truncated, use '-vv' to show">tests/test_iter210_admin_precos.py:133: in test_partial_apply_on_error
+    assert after == before, "aplicação parcial em memória antes do erro (não persistida no db)"
+E   AssertionError: aplicação parcial em memória antes do erro (não persistida no db)
+E   assert {'planos': {'... 130.0}}, ...} == {'planos': {'... 130.0}}, ...}
+E     
+E     Omitting 4 identical items, use -vv to show
+E     Differing items:
+E     {'planos': {'Básico': 49.9, 'Intermediário': 777.0, 'Pró': 239.9}} != {'planos': {'Básico': 49.9, 'Intermediário': 159.9, 'Pró': 239.9}}
+E     
+E     Full diff: (-: missing in left side, +: extra in left side)
+E       {...
+E     
+E     ...Full output truncated, use '-vv' to show</failure></testcase><testcase classname="tests.test_iter210_admin_precos" name="test_unknown_pacote_key" time="0.120" /><testcase classname="tests.test_iter210_admin_precos" name="test_studio_melhoria_rejected" time="0.147" /><testcase classname="tests.test_iter210_admin_precos" name="test_restore" time="0.446" /></testsuite></testsuites>

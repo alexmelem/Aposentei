@@ -1,0 +1,45 @@
+{
+  "summary": "Iter210 tested: admin prices page (GET/PUT /api/admin/precos), propagation to subscription plans, removal of 'Melhoria do app' from Estúdio IA, 'Usuário extra' wording, and the '1 a 12' months label. Backend: 10/12 pytest passed. The core flow works. GET returns the per-level plans, the discounts (semestral 10, anual 20), usuario_extra, the 4 extras and pacotes_ia 5/10/20. PUT persists to db.config _id=precos and is used right away by /api/consumidor/ilimitado (tabela_mensal and ciclos) and by /api/catalogo?perfil=escritorio (tabela_mensal and assento_extra). Non-admin gets 403 and no auth gets 401/403. kind=melhoria gets 400 tipo_invalido. Validation has gaps: negative values are silently ignored with a 200 instead of a 400. An invalid field applies the earlier valid fields in memory before returning 400. 'inf'/'1e400' is accepted, persisted, and makes GET /admin/precos return 500. Frontend: the cfg-precos card renders all 11 editable fields, and the semestral/anual numbers update live. preco-salvar works and shows preco-msg. The Honorários card and the one-off prices are gone. Studio shows only 'Textos do app' and 'Perguntas da análise'. The previa page shows 'Usuário extra'. UI bugs: an empty field saves R$ 0,00, and a dot decimal ('49.90') saves R$ 4.990,00. All prices restored to the originals at the end (verified via API and the db).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "PUT /api/admin/precos", "issue": "A non-finite value such as 'inf' or '1e400' (float() accepts it) is applied and persisted to db.config. The JSON response and every later GET /api/admin/precos then fail with 500 'Out of range float values are not JSON compliant'. Plan pricing breaks until another valid PUT. Reproduced and then restored. Fix: reject values with math.isfinite and add an upper bound.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "PUT /api/admin/precos", "issue": "Negative values (planos, usuario_extra, extras, pacotes_ia) and a plan value of 0 are silently skipped and the call returns 200 with the unchanged values. The request asked for 400. aplicar_precos only uses `continue` or `if >= 0`."},
+      {"endpoint": "PUT /api/admin/precos", "issue": "Not atomic. In {planos:{Intermediário:777}, extras:{folha:'x'}}, the plan is applied in memory and then ValueError gives 400 without persisting. Memory then differs from the db (Intermediário charged at 777) until the 60s reload. Validate the whole body first, then apply."},
+      {"endpoint": "PUT /api/admin/precos", "issue": "body is a raw dict with no Pydantic model (no type or range validation). Unknown plan names and extra keys are ignored silently."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PrecosAssinatura num()", "issue": "Typing '49.90' (dot as decimal) saves R$ 4990,00. num() strips every '.' as a thousands separator, and the input filter allows dots. Reproduced on preco-ia-5. Reference: /app/frontend/src/components/admin/PrecosAssinatura.tsx:10,46", "testID": "preco-ia-5", "priority": "HIGH"},
+      {"component": "PrecosAssinatura salvar()", "issue": "An empty field becomes Number('') = 0 and passes validation. Clearing 'Peças judiciais' saved R$ 0,00 with a success message, which makes the extra free. Empty plan fields are sent as 0 and ignored silently by the backend. Reject empty or 0 values. Reference: PrecosAssinatura.tsx:32-34", "testID": "preco-extra-peca", "priority": "HIGH"},
+      {"component": "PrecosAssinatura brl()", "issue": "No thousands separator: shows 'R$ 1439,04' and 'R$ 2207,04' instead of 'R$ 1.439,04'. Use toLocaleString('pt-BR').", "testID": "preco-calc-Pró", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Editable extras -> client screens", "issue": "planos.tsx hardcodes IA_PRECO = 129 (line 10). Changing 'Adicional de IA' in admin leaves the plans screen showing 129 while the backend charges TAXAS['ia']. Pack prices are also hardcoded text in planos.tsx:97 (testID planos-uso-justo) and ilimitado.tsx:72 (ilim-limite): 'R$ 49,90 / 99,80 / 199,60'. Read them from the API.", "affected_testIDs": ["plans-adicionais", "planos-uso-justo", "ilim-limite"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter210_admin_precos.py", "/app/test_reports/pytest/pytest_iter210.xml"],
+  "action_items": [
+    "Backend PUT /admin/precos: validate the whole body before applying anything (Pydantic model or pre-pass). Reject non-finite values with math.isfinite, negative values, 0 for plans and packs, and absurd values (upper bound). Return 400 instead of skipping silently.",
+    "PrecosAssinatura.tsx: parse decimals correctly. If the value has a ',' treat '.' as a thousands separator; otherwise treat '.' as the decimal. Block empty fields (and 0 for plans and packs) with the error message.",
+    "planos.tsx: replace the hardcoded IA_PRECO=129 with the value from the API (TAXAS['ia']). Make the pack prices in planos.tsx:97 and ilimitado.tsx:72 dynamic (pacotes_ia).",
+    "Optional: format brl() with a thousands separator in PrecosAssinatura."
+  ],
+  "critical_code_review_comments": [
+    "server.py studio_generate still keeps the 'melhoria' prompt in STUDIO_PROMPTS and its ctx dict, and AiStudioPanel still has a 'melhoria' branch (title 'Aprovar'). It is blocked correctly and is only dead code; old 'melhoria' drafts show without a label (KINDS.find returns undefined).",
+    "Client-side semestral calc (m*6*0.9) can differ by a few cents from the backend, which rounds the monthly price before multiplying by 6. It matches for the current values.",
+    "Prices are in-process global state reloaded every 60s. Fine with --workers 1, but other instances can lag by up to 60s.",
+    "Planejamento: the API (/api/motores/planejamento-empresario/esquema) returns rotulo 'Meses além dos anos (1 a 12)' and CampoForm.tsx:23 has the hint '(de 1 a 12)'. The UI form is gated behind a subscription for teste@inssfacil.com and the admin, so it was not seen rendered. The engine does anos*12+meses with no range validation, so 12 works and 0 is still accepted."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter210_admin_precos.py"],
+  "success_rate": {"backend": "83% (10/12)", "frontend": "80% (core flows OK; 2 input-parsing bugs, 1 hardcoded-price integration gap)"},
+  "seed_data_creation": "None. Prices were changed temporarily and restored to the originals (Básico 49.9, Intermediário 149.9, Pró 229.9, usuario_extra 49.9, marca_propria 149, peca 60, folha 100, ia 129, pacotes 49.9/99.8/199.6), checked via GET and db.config. No AI credits used, no e-mails sent.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin UI login: /admin-login, then choose-profile 'profile-self' to reach /admin; Mais = admin-group-mais; Estúdio = admin-tab-estudio; Ajustes = admin-tab-ajustes; then admin-open-settings. Client: /pin, CPF 99856982901, pin-modo-senha, password teste123. test_iter210_admin_precos.py restores prices in its fixture teardown and in test_restore. Always restore the prices after testing.",
+  "rca_of_issue": "Silent negatives and partial apply: cobranca.aplicar_precos validates and mutates field by field (continue / if >= 0), and the endpoint catches ValueError only after the earlier fields were mutated. Infinity: float('1e400') = inf passes '>= 0'; Mongo stores it, but Starlette JSON (allow_nan=False) raises a 500 on serialization. UI 4990: num() does replace(/\\./g,'') before replacing ',' with '.'."
+}

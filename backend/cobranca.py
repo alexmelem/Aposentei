@@ -20,7 +20,7 @@ PLANOS = {  # planilha v12 (dez/2026): crédito proporcional ao preço (preço �
 }
 ASSENTO_EXTRA = {"escritorio": 89.0, "pro": 69.0, "multi": 59.0}  # por assento, por mês (v12)
 TAXAS = {"marca_propria": ("Marca própria", 149.0), "ia": ("Adicional de IA: usar os serviços conversando com a IA (150 conversas por mês)", 129.0),
-         "assento": ("Usuário adicional", 89.0),
+         "assento": ("Usuário extra", 89.0),
          "folha": ("Folha de pagamento: adicional da Assinatura (cadastro, cálculo, documentos e envio ao cliente)", 100.0)}
 TAXAS["peca"] = ("Peças judiciais: adicional da Assinatura (minutas de peças para os casos)", 60.0)
 FOLHA_KINDS = ("contabil", "empresa")
@@ -163,6 +163,48 @@ def exibicao_plano(plano: str, periodicidade: str) -> dict:
 
 
 PACOTES = {50: 199.0, 150: 499.0, 400: 1199.0}  # v12: validade de 12 meses
+
+
+# valores editáveis pelo admin (página de valores): planos por nível, usuários extras, adicionais e pacotes de IA
+EXTRAS_EDITAVEIS = ("marca_propria", "peca", "folha", "ia")
+
+
+def precos_atuais() -> dict:
+    nivel = {p["nivel"]: k for k, p in ILIMITADOS.items() if p.get("kind") == "escritorio" and not p.get("legado")}
+    return {"planos": {n: tabela_mensal(k) for n, k in nivel.items()},
+            "descontos": {c: d for c, (_, d) in CICLOS.items()},
+            "usuario_extra": ILIMITADOS[nivel["Básico"]]["assento_extra"],
+            "extras": {k: {"nome": TAXAS[k][0].split(":")[0], "valor": TAXAS[k][1]} for k in EXTRAS_EDITAVEIS},
+            "pacotes_ia": {str(n): v for n, v in PACOTES_IA.items()}}
+
+
+def _valor(v, minimo: float) -> float:
+    import math
+    x = float(v)
+    if not math.isfinite(x) or x < minimo or x > 100000:
+        raise ValueError("valor_invalido")
+    return round(x, 2)
+
+
+def aplicar_precos(p: dict) -> None:
+    """Aplica os valores salvos pelo admin. Confere tudo antes (ou aplica tudo, ou nada). O anual = mensal × 12 com 20% de desconto."""
+    niveis = {pl.get("nivel") for pl in ILIMITADOS.values() if not pl.get("legado")}
+    planos = {n: _valor(v, 0.01) for n, v in (p.get("planos") or {}).items() if n in niveis}
+    extra = None if p.get("usuario_extra") is None else _valor(p["usuario_extra"], 0)
+    extras = {k: _valor(v, 0) for k, v in (p.get("extras") or {}).items() if k in EXTRAS_EDITAVEIS}
+    pacotes = {int(n): _valor(v, 0.01) for n, v in (p.get("pacotes_ia") or {}).items() if int(n) in PACOTES_IA}
+    for nome, m in planos.items():
+        for pl in ILIMITADOS.values():
+            if pl.get("nivel") == nome and not pl.get("legado"):
+                pl["anual"] = round(m * 12 * 0.8, 2)  # tabela_mensal() devolve exatamente o mensal informado
+    if extra is not None:
+        for pl in ILIMITADOS.values():
+            if pl.get("kind") != "consumidor" and not pl.get("legado"):
+                pl["assento_extra"] = extra
+        TAXAS["assento"] = (TAXAS["assento"][0], extra)
+    for k, v in extras.items():
+        TAXAS[k] = (TAXAS[k][0], v)
+    PACOTES_IA.update(pacotes)
 import catalogo as _cat  # noqa: E402
 CATALOGO = _cat.carregar()
 ATO_NOVO = {"Projetar o resultado": "Planejar a aposentadoria", "Agir": "Pedir e recorrer"}  # dez/2026: nomes mais claros dos grupos

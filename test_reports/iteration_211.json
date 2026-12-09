@@ -1,0 +1,51 @@
+{
+  "summary": "Iter211: avisos de acompanhamento atrelados a assinatura ativa + correções de /admin/precos. CRÍTICO achado e corrigido: o novo helper _espaco_ativo(office_id) (server.py ~17689) tinha o mesmo nome do helper de sessão _espaco_ativo(req, user) (~12553) e o sobrescrevia → TODA rota com Depends(office_ctx) (/office/members, /office/clients, /office/billing → tela planos.tsx etc.) dava 500 'TypeError: _espaco_ativo() takes 1 positional argument but 2 were given'. Renomeado para _espaco_assinatura_ativa (def + 2 usos em _prazos_auto_avisar/_planejamentos_vencidos); rotas voltaram a 200. Depois da correção: as 9 varreduras (_retirement_alerts_once, _entregas_sem_resposta, _pedidos_orgao_cobrar, _semdocs_lembrar, _prazos_avisar, _exigencias_avisar, _prazos_auto_avisar, _planejamentos_vencidos, _acompanhamento_once) notificam SÓ o assinante ativo (consumidor e membro de espaço); cancelado (cancelado_em/cancelada_em preenchido, mesmo com pago_ate no futuro) e sem assinatura NÃO recebem (10/10). Teste com proxy do db que restringe as varreduras aos dados TEST_ semeados; _push_safe e send_email substituídos (nada real enviado); dados limpos. /admin/precos: inf/Infinity/nan, negativos, 0 em plano/pacote, >100000, '49,90' em string, null → 400 sem aplicar nada (12/12 casos). planos_lista/pacotes_string (tipo não-objeto) → 500 (minor). iter210 12/12 ok. Frontend /admin/settings cfg-precos: '49.90' e '49,90' salvam R$ 49,90; vazio, '0', '0,00' em plano e '0' em pacote bloqueiam com mensagem, sem chamar a API. planos.tsx (escritório) e ilimitado.tsx (consumidor) mostram pacote 5 = R$ 55,55 e IA adicional = R$ 133,00 depois de alterados no admin (vêm da API). Preços ORIGINAIS restaurados e conferidos no GET e em db.config. Achado extra: _planejamentos_vencidos pula assinantes SEM e-mail (contas CPF+PIN).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "Todas as rotas com Depends(office_ctx) (/api/office/members, /api/office/clients, /api/office/billing, ...)", "issue": "500 TypeError: o novo _espaco_ativo(office_id) sobrescrevia _espaco_ativo(req, user). CORRIGIDO pelo testador (renomeado para _espaco_assinatura_ativa). Main agent: manter o nome novo e conferir se não há outro nome duplicado (ex.: rodar pyflakes F811).", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "_planejamentos_vencidos (server.py ~18746)", "issue": "users.find_one com projeção {_id:0,email:1,deleted_at:1,deletion_requested_at:1} devolve {} para usuário sem e-mail (e-mail é opcional no CPF+PIN) → 'if not u' faz continue → assinante ativo sem e-mail nunca recebe o lembrete anual no app, e o lembrete já fica marcado avisado=True. Correção: projeção com user_id:1 ou trocar 'not u' por 'u is None'. Teste: test_planejamento_assinante_sem_email (falha)."},
+      {"endpoint": "PUT /api/admin/precos", "issue": "planos/pacotes_ia/extras com tipo não-objeto (lista ou string) → 500 (AttributeError em .items(), fora do except TypeError/ValueError). Deveria ser 400. Nada é aplicado. Também: true/false é aceito como 1/0 (float(bool)); chave de plano ou pacote desconhecida (ex.: pacotes_ia '7') é ignorada sem erro."},
+      {"endpoint": "_folha_ferias_avisar / _folha_retorno_avisar, _weekly_digest_once", "issue": "Avisos de acompanhamento (e-mail de férias do contador/empresa e resumo semanal do caso) NÃO passam por _assinante/_espaco_assinatura_ativa → continuam saindo depois do cancelamento. Confirmar se entram na regra 'avisos só com assinatura ativa'."},
+      {"endpoint": "_espaco_assinatura_ativa", "issue": "Ao contrário de _assinante, não filtra ilimitado=True nem teste_24h → um espaço em teste de 24h recebe aviso de prazo do auto e do planejamento. Confirmar se é o esperado."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "planos.tsx (escritório) antes da correção", "issue": "/office/billing e /office/members davam 500 (bug do nome duplicado) → a tela de planos e o painel do escritório ficavam quebrados. Funciona depois da correção.", "affected_testIDs": ["planos-uso-justo"]}
+    ],
+    "design_issues": [
+      {"screen": "PrecosAssinatura (admin)", "issues": ["'1.439' sem vírgula vira 1,439 (o ponto é lido como decimal), enquanto '1.439,04' é lido certo. Pode confundir quem usa ponto de milhar sem centavos. Baixa prioridade.", "Com o campo do plano vazio ou 0, a linha de cálculo mostra 'Semestral R$ 0,00 · Anual R$ 0,00' (só visual, o salvar é bloqueado)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter211_acomp_assinatura.py",
+    "/app/backend/tests/test_iter211_admin_precos_limites.py",
+    "/app/backend/tests/test_iter210_admin_precos.py",
+    "/app/test_reports/pytest/iter211_all.xml"
+  ],
+  "action_items": [
+    "Manter o rename _espaco_ativo(office_id) → _espaco_assinatura_ativa (server.py) e procurar outras redefinições (pyflakes server.py | grep 'redefinition').",
+    "_planejamentos_vencidos: não pular assinante sem e-mail (projeção com user_id ou 'if u is None').",
+    "PUT /admin/precos: validar que planos/extras/pacotes_ia são dict (ou capturar AttributeError) → 400; recusar bool.",
+    "Decidir se _folha_ferias_avisar/_folha_retorno_avisar e _weekly_digest_once também devem parar após o cancelamento."
+  ],
+  "critical_code_review_comments": [
+    "server.py tem 21k linhas. A colisão de nome que derrubou office_ctx vem disso; dividir em módulos ou rodar lint F811 no CI.",
+    "_espaco_assinatura_ativa não usa os mesmos filtros de _assinante (ilimitado, teste_24h)."
+  ],
+  "updated_files": [
+    "/app/backend/server.py (rename _espaco_ativo(office_id) → _espaco_assinatura_ativa + 2 usos)",
+    "/app/backend/tests/test_iter211_acomp_assinatura.py (novo)",
+    "/app/backend/tests/test_iter211_admin_precos_limites.py (novo)"
+  ],
+  "success_rate": {"backend": "35/38 (92%) após correção do 500 crítico; as 3 falhas são bugs minor reportados", "frontend": "100% (admin preços + planos + ilimitado)"},
+  "seed_data_creation": "Usuários/escritórios/assinaturas TEST_u_*/TEST_of_* semeados e apagados pelos ids no teardown (conferido: nada ficou). Preços alterados de forma temporária (55,55/133) e restaurados aos originais.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Rodar com -n 0 (xdist ativo por padrão). O teste das varreduras importa server e troca server.db por um proxy que restringe find/aggregate aos ids TEST_ (para não avisar usuários reais) e substitui _push_safe/send_email. Token na web: localStorage 'inss_facil_token' = JSON.stringify(token); admin cai em 'Como você quer entrar?' → tocar em 'Equipe de Suporte Administrativo'.",
+  "rca_of_issue": "Python resolve o nome global na hora da chamada. A segunda 'async def _espaco_ativo(office_id)', no fim do módulo, substituiu a primeira, e office_ctx (await _espaco_ativo(req, user)) passou a chamar a de 1 parâmetro → TypeError → 500. Reproduzido com GET /api/office/members = 500 (dono test_owner_desat) e TypeError no backend.err.log. Mitigação: rename + restart; agora 200."
+}

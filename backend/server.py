@@ -3852,7 +3852,7 @@ class StudioIn(BaseModel):
 
 @api.post("/admin/ai-studio/generate")
 async def studio_generate(body: StudioIn, admin=Depends(require_admin)):
-    if body.kind not in STUDIO_PROMPTS:
+    if body.kind not in STUDIO_PROMPTS or body.kind == "melhoria":  # sugestão de melhoria do app por IA foi retirada
         raise HTTPException(status_code=400, detail="tipo_invalido")
     cfg = await _get_config()
     ctx = {"textos": f"Textos atuais: {json.dumps({k: cfg.get(k) for k in ('welcome_title', 'welcome_text', 'help_message')}, ensure_ascii=False)}",
@@ -4427,6 +4427,35 @@ _APPLE_SVG = ("<svg width='28' height='32' viewBox='0 0 384 512' aria-hidden='tr
 async def public_config():
     c = await _get_config()
     return {k: v for k, v in c.items() if k not in PRIVATE_CONFIG_KEYS}
+
+
+@api.get("/admin/precos")
+async def admin_get_precos(admin=Depends(require_admin)):
+    return _cob.precos_atuais()
+
+
+@api.put("/admin/precos")
+async def admin_put_precos(body: dict, admin=Depends(require_admin)):
+    for k in ("planos", "extras", "pacotes_ia"):
+        v = body.get(k)
+        if v is not None and (not isinstance(v, dict) or any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in v.values())):
+            raise HTTPException(400, "valor_invalido")
+    if isinstance(body.get("usuario_extra"), bool) or (body.get("usuario_extra") is not None and not isinstance(body["usuario_extra"], (int, float))):
+        raise HTTPException(400, "valor_invalido")
+    try:
+        _cob.aplicar_precos(body)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "valor_invalido")
+    atual = _cob.precos_atuais()
+    await db.config.update_one({"_id": "precos"}, {"$set": {k: atual[k] for k in ("planos", "usuario_extra", "pacotes_ia")} | {"extras": {k: v["valor"] for k, v in atual["extras"].items()}}}, upsert=True)
+    await db.audit_log.insert_one({"action": "precos_alterados", "by": admin.get("id") or admin.get("user_id"), "valores": body, "created_at": now_utc()})
+    return atual
+
+
+async def _carregar_precos():
+    p = await db.config.find_one({"_id": "precos"}, {"_id": 0})
+    if p:
+        _cob.aplicar_precos(p)
 
 
 @api.get("/admin/config")
@@ -6100,7 +6129,7 @@ async def _weekly_digest_once():
     cutoff = now_utc() - timedelta(days=7)
     async for c in db.cases.find({"$or": [{"last_weekly_at": {"$lt": cutoff}}, {"last_weekly_at": {"$exists": False}}]}, {"_id": 0}):
         u = await db.users.find_one({"user_id": c["user_id"]}, {"_id": 0})
-        if not u:
+        if not u or not await _assinante(c["user_id"]):
             continue
         label = CASE_STATUS.get(c.get("status"), "Em andamento")
         last = (c.get("updates") or [{}])[-1]
@@ -6880,6 +6909,8 @@ async def _cnis_stream(user_id: str, session_id: str, prompt: str):
 async def _retirement_alerts_once():
     today = datetime.now(TZ).date().isoformat()
     async for a in db.retirement_alerts.find({"notified": False, "date": {"$lte": today}}, {"_id": 0}):
+        if not await _assinante(a["user_id"]):
+            continue
         r = await db.retirement_alerts.update_one({"user_id": a["user_id"], "notified": False}, {"$set": {"notified": True, "notified_at": now_utc()}})
         if not r.modified_count:
             continue
@@ -14371,6 +14402,8 @@ async def _entregas_sem_resposta():
     """30 dias depois do envio ao RH sem a pessoa marcar que a empresa respondeu: avisa uma vez, com o próximo passo."""
     lim = now_utc() - timedelta(days=PRAZO_EMPRESA_DIAS)
     async for e in db.cartas_entregas.find({"enviado_em": {"$lt": lim}, "respondida_em": None, "aviso_prazo_em": None}, {"_id": 0}):
+        if not await _assinante(e["user_id"]):
+            continue
         r = await db.cartas_entregas.update_one({"entrega_id": e["entrega_id"], "aviso_prazo_em": None}, {"$set": {"aviso_prazo_em": now_utc()}})
         if r.modified_count:
             await _notify(e["user_id"], "A empresa não respondeu em 30 dias",
@@ -16112,6 +16145,8 @@ async def _semdocs_recebido(user_id: str, kind: str):
     """Chegou um documento que o cliente tinha deixado para depois: avisa para refazer o resultado do serviço."""
     async for a in db.docs_aceites.find({"user_id": user_id, "faltando": kind}, {"_id": 0, "slug": 1}):
         await db.docs_aceites.update_one({"user_id": user_id, "slug": a["slug"]}, {"$pull": {"faltando": kind}})
+        if not await _assinante(user_id):  # assinatura cancelada: sem avisos de acompanhamento
+            continue
         nome_s = (_cat_item("consumidor", a["slug"]) or {}).get("nome") or "o serviço"
         await _notify(user_id, "Documento recebido: refaça o resultado", f"Recebemos {_exg.D.get(kind, (kind,))[0].split(' (')[0]}. Abra {nome_s} e gere o resultado de novo para usar o documento.", "doc_recebido")
 
@@ -16119,6 +16154,8 @@ async def _semdocs_recebido(user_id: str, kind: str):
 async def _pedidos_orgao_cobrar():
     """30 dias depois de gerar o pedido de DTC/DTS ou CTC sem o documento chegar: lembra uma vez de cobrar o RH ou o instituto."""
     async for p in db.pedidos_orgao.find({"cobrado_at": None, "at": {"$lte": now_utc() - timedelta(days=30)}}, {"_id": 0, "pid": 1, "user_id": 1, "tipo": 1, "at": 1, "dados": 1}):
+        if not await _assinante(p["user_id"]):
+            continue
         if not await db.documents.find_one({"user_id": p["user_id"], "kind": p["tipo"], "deleted_at": None, "created_at": {"$gte": p["at"]}}, {"_id": 1}):
             quem = "o RH" if p["tipo"] == "dtc" else "o instituto de previdência"
             doc = "a DTC e a DTS" if p["tipo"] == "dtc" else "a CTC"
@@ -16135,6 +16172,8 @@ async def _semdocs_lembrar():
         for k in set(a["faltando"]) & {"cnis", "ppp"} & await _kinds_enviados(a["user_id"]):  # CNIS/PPP já lido e legível
             await _semdocs_recebido(a["user_id"], k)
     async for a in db.docs_aceites.find({"faltando.0": {"$exists": True}, "lembrete_at": None, "at": {"$lte": now_utc() - timedelta(days=3)}}, {"_id": 0}):
+        if not await _assinante(a["user_id"]):
+            continue
         nomes = ", ".join(_exg.D[k][0].split(" (")[0] for k in a["faltando"] if k in _exg.D)
         nome_s = (_cat_item("consumidor", a["slug"]) or {}).get("nome") or "o serviço"
         await _notify(a["user_id"], "Lembrete: falta documento", f"{nome_s} foi feito sem: {nomes}. Envie na página do serviço e refaça o resultado; sem eles o resultado pode estar diferente do real.", "doc_pendente")
@@ -16426,7 +16465,7 @@ async def _prazos_avisar():
     hoje = datetime.now(TZ).date()
     async for p in db.prazos.find({"tipo": "recurso"}, {"_id": 0}):
         resta = (date.fromisoformat(p["data_carta"]) + timedelta(days=PRAZO_RECURSO_DIAS) - hoje).days
-        if resta in PRAZO_AVISOS and resta not in (p.get("avisos") or []):
+        if resta in PRAZO_AVISOS and resta not in (p.get("avisos") or []) and await _assinante(p["user_id"]):
             r = await db.prazos.update_one({"user_id": p["user_id"], "tipo": "recurso", "avisos": {"$ne": resta}}, {"$push": {"avisos": resta}})
             if r.modified_count:
                 await _notify(p["user_id"], "Prazo do recurso", _prazo_out(p)["prazo"]["texto"] + (" Toque para preparar o recurso." if resta > 0 else ""), "prazo")
@@ -17634,7 +17673,7 @@ async def _exigencias_avisar():
             if ex.get("cumprida_em") or not ex.get("prazo_ate"):
                 continue
             resta = (date.fromisoformat(ex["prazo_ate"]) - hoje).days
-            if resta in EXIG_AVISOS and resta not in (ex.get("avisos") or []):
+            if resta in EXIG_AVISOS and resta not in (ex.get("avisos") or []) and await _assinante(p["user_id"]):
                 r = await db.pecas.update_one({"peca_id": p["peca_id"], "exigencias": {"$elemMatch": {"id": ex["id"], "avisos": {"$ne": resta}}}},
                                               {"$push": {"exigencias.$.avisos": resta}})
                 if r.modified_count:
@@ -17645,11 +17684,17 @@ async def _exigencias_avisar():
 
 # ---------------------------------------------------------------- Acompanhamento do assinante: aviso no app + notificação no celular
 async def _assinante(uid: str) -> bool:
-    """Consumidor com assinatura em dia, ou membro ativo de um espaço com assinatura ativa."""
-    if await _ilim_pf_ativo(uid):
+    """Consumidor com assinatura em dia e NÃO cancelada, ou membro ativo de um espaço com assinatura ativa e não cancelada.
+    Cancelou: o acesso segue até o fim do período pago, mas os avisos de acompanhamento param na hora."""
+    if await db.servico_pedidos.find_one({"user_id": uid, "slug": ILIM_PF, "status": "pago", "pago_ate": {"$gt": now_utc()}, "cancelado_em": None}, {"_id": 1}):
         return True
     offs = [m["office_id"] async for m in db.office_members.find({"user_id": uid, "status": "ativo"}, {"_id": 0, "office_id": 1})]
-    return bool(offs) and bool(await db.subscriptions.find_one({"office_id": {"$in": offs}, "ilimitado": True, "status": "ativa", "teste_24h": {"$ne": True}}, {"_id": 1}))
+    return bool(offs) and bool(await db.subscriptions.find_one({"office_id": {"$in": offs}, "ilimitado": True, "status": "ativa", "cancelada_em": None, "teste_24h": {"$ne": True}}, {"_id": 1}))
+
+
+async def _espaco_assinatura_ativa(office_id: Optional[str]) -> bool:
+    """Espaço profissional com assinatura ativa (os avisos de acompanhamento só seguem enquanto a assinatura está ativa)."""
+    return bool(office_id) and bool(await db.subscriptions.find_one({"office_id": office_id, "status": "ativa", "cancelada_em": None, "teste_24h": {"$ne": True}}, {"_id": 1}))
 
 
 async def _acomp_avisar(uid: str, chave: str, titulo: str, texto: str, url: str, kind: str = "acompanhamento", so_assinante: bool = True) -> bool:
@@ -17682,7 +17727,7 @@ async def _acompanhamento_once():
     agora, ciclo = now_utc(), int(now_utc().timestamp() // (3 * 86400))
     async for sb in db.ilim_pf_usos.aggregate([{"$match": {"mes": _cob.inicio_mes()}}, {"$group": {"_id": "$user_id"}}]):
         uid = sb["_id"]
-        if not await _ilim_pf_ativo(uid):
+        if not await _assinante(uid):
             continue
         with suppress(Exception):
             d = await minhas_funcoes({"user_id": uid})
@@ -17702,7 +17747,7 @@ async def _acompanhamento_once():
         if falta > 0:
             await _acomp_avisar(pf["user_id"], f"passos:{pf['ref']}:{ciclo}", "Passos pendentes no seu relatório",
                                 f"Faltam {falta} passo{'s' if falta > 1 else ''} de {pf['total']} em {pf.get('titulo') or 'um relatório'}. Marque o que já fez e siga para o pedido.", pf.get("url") or "/minhas-funcoes")
-    async for sb in db.subscriptions.find({"ilimitado": True, "status": "ativa", "teste_24h": {"$ne": True}}, {"_id": 0, "office_id": 1, "plano": 1, "usos_extras": 1}):
+    async for sb in db.subscriptions.find({"ilimitado": True, "status": "ativa", "cancelada_em": None, "teste_24h": {"$ne": True}}, {"_id": 0, "office_id": 1, "plano": 1, "usos_extras": 1}):
         lim = _cob.LIMITE_MES.get(sb.get("plano") or "", 0) + int(sb.get("usos_extras") or 0)
         if not lim:
             continue
@@ -18294,7 +18339,7 @@ async def office_billing(ctx=Depends(office_ctx)):
             "catalogo": {"planos": _cob.PLANOS, "taxas": {k: {"nome": v[0], "valor": v[1]} for k, v in _cob.TAXAS.items()}, "credito_avulso": _cob.CREDITO_AVULSO,
                          "pacotes": _cob.PACOTES, "prateleira": _cat.prateleira(_cob.CATALOGO, "empresa" if ctx["office"]["kind"] == "empresa" else "escritorio"),
                          "ilimitados": _cob.ilimitados_para(ctx["office"]["kind"]),
-                         "marca_propria": _cob.TAXAS["marca_propria"][1], "tolerancia_dias_uteis": _cob.TOLERANCIA_DIAS_UTEIS,
+                         "marca_propria": _cob.TAXAS["marca_propria"][1], "ia_preco": _cob.TAXAS["ia"][1], "tolerancia_dias_uteis": _cob.TOLERANCIA_DIAS_UTEIS,
                          "folha": _cob.TAXAS["folha"][1] if ctx["office"]["kind"] in _cob.FOLHA_KINDS else None,
                          "peca": _cob.TAXAS["peca"][1] if ctx["office"]["kind"] in _cob.PECA_KINDS else None}}
 
@@ -18676,7 +18721,7 @@ async def _prazos_auto_avisar():
     async for p in db.prazos_auto.find({"prazo": {"$gte": hoje.isoformat(), "$lte": (hoje + timedelta(days=10)).isoformat()}}, {"_id": 0}).limit(300):
         falta = (date.fromisoformat(p["prazo"]) - hoje).days
         marco = 3 if falta <= 3 else 10
-        if marco in (p.get("avisos") or []):
+        if marco in (p.get("avisos") or []) or not await _espaco_assinatura_ativa(p.get("office_id")):
             continue
         r = await db.prazos_auto.update_one({"office_id": p["office_id"], "numero": p["numero"], "avisos": {"$ne": marco}}, {"$push": {"avisos": marco}})
         if not r.modified_count:
@@ -18699,11 +18744,13 @@ async def _planejamentos_vencidos():
         _IDX_LEMBRETE[0] = True
     """Revisão anual: avisa no app (e por e-mail, se houver) quem fez o planejamento há um ano."""
     async for l in db.lembretes_planejamento.find({"avisado": False, "proximo": {"$lte": now_utc()}}, {"_id": 0}).limit(200):
+        if not (await _espaco_assinatura_ativa(l.get("office_id")) if l.get("office_id") else await _assinante(l["user_id"])):
+            continue
         r = await db.lembretes_planejamento.update_one({"user_id": l["user_id"], "office_id": l["office_id"], "cliente": l["cliente"], "avisado": False}, {"$set": {"avisado": True, "avisado_em": now_utc()}})
         if not r.modified_count:
             continue
         u = await db.users.find_one({"user_id": l["user_id"]}, {"_id": 0, "email": 1, "deleted_at": 1, "deletion_requested_at": 1})
-        if not u or u.get("deleted_at") or u.get("deletion_requested_at") or (l.get("office_id") and not await db.offices.find_one({"office_id": l["office_id"]}, {"_id": 1})):
+        if u is None or u.get("deleted_at") or u.get("deletion_requested_at") or (l.get("office_id") and not await db.offices.find_one({"office_id": l["office_id"]}, {"_id": 1})):
             continue  # conta excluída ou escritório encerrado: não avisa
         quem = f" de {l['cliente']}" if l.get("cliente") else ""
         await _notify(l["user_id"], "Hora de refazer o planejamento", f"Já faz um ano do planejamento previdenciário{quem}. Baixe o CNIS novo no Meu INSS e refaça a simulação com a portaria deste ano.", "lembrete")
@@ -19603,7 +19650,7 @@ async def _barreira_assento(office_id: str, user_id: str):
     st = await _assentos_info(office_id)
     if st["ocupados"] >= st["limite"]:
         raise HTTPException(status_code=403, detail={"codigo": "AS-01", "texto": f"O seu escritório já está com os {st['limite']} usuários do plano conectados. "
-                                                     "Peça a quem está conectado para sair, encerre uma sessão no painel do escritório ou contrate um usuário adicional.",
+                                                     "Peça a quem está conectado para sair, encerre uma sessão no painel do escritório ou contrate um usuário extra.",
                                                      "assentos": {"limite": st["limite"], "ocupados": st["ocupados"]}})
     u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "email": 1, "name": 1}) or {}
     await db.assento_presenca.update_one({"office_id": office_id, "user_id": user_id}, {"$set": {"ultimo_uso": agora, "desde": agora, "email": u.get("email"), "nome": u.get("name")}}, upsert=True)
@@ -20783,6 +20830,8 @@ async def _folha_retorno_avisar(hoje: date):
                 por_office.setdefault(f["office_id"], []).append((f, a, fim))
     fmt = lambda s: s[8:] + "/" + s[5:7] + "/" + s[:4]
     for oid, itens in por_office.items():
+        if not await _espaco_assinatura_ativa(oid):  # assinatura cancelada: sem avisos de acompanhamento
+            continue
         off = await db.offices.find_one({"office_id": oid}, {"_id": 0, "owner_user_id": 1}) or {}
         u = await db.users.find_one({"user_id": off.get("owner_user_id")}, {"_id": 0, "email": 1}) or {}
         if not u.get("email"):
@@ -20803,6 +20852,8 @@ async def _folha_ferias_avisar():
     with suppress(Exception):
         await _folha_retorno_avisar(hoje)
     for oid in await db.folha_funcionarios.distinct("office_id", {"ativo": True, "demissao": None}):
+        if not await _espaco_assinatura_ativa(oid):
+            continue
         novos = []
         for a in await _ferias_alertas(oid, hoje):
             try:
@@ -21120,6 +21171,16 @@ async def startup():
     asyncio.create_task(_bases.gravar(db))
     app.state.index_task = asyncio.create_task(ensure_indexes())
     asyncio.create_task(_cob.ensure_indexes(db))
+    await _carregar_precos()
+
+    async def _recarregar_precos():  # com mais de uma instância no ar, todas passam a usar os valores salvos em até 1 minuto
+        while True:
+            await asyncio.sleep(60)
+            try:
+                await _carregar_precos()
+            except Exception:
+                logger.exception("precos: falha ao recarregar")
+    asyncio.create_task(_recarregar_precos())
     await db.estornos.create_index("ativo_key", unique=True, sparse=True)
     # contas que já existiam antes da escolha do primeiro acesso não são desviadas para ela
     await db.users.update_many({"perfil_inicial": None, "created_at": {"$lt": datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc)}}, {"$set": {"perfil_inicial": "anterior"}})
