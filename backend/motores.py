@@ -569,6 +569,9 @@ def pagamento(d, hoje, requerimento=False):
 BENEFICIOS = {
     "idade": ("Aposentadoria por idade", ["Documento com foto e CPF", "CNIS", "Carteira de Trabalho", "Carnês de contribuição, se houver"]),
     "tempo": ("Aposentadoria (regras de transição)", ["Documento com foto e CPF", "CNIS", "Carteira de Trabalho", "Certidão de tempo de serviço público, se houver"]),
+    "professor": ("Aposentadoria do professor", ["Documento com foto e CPF", "CNIS", "Carteira de Trabalho", "Declaração da escola com o tempo de magistério (educação infantil, fundamental ou médio)", "Diploma ou habilitação"]),
+    "rural": ("Aposentadoria rural por idade", ["Documento com foto e CPF", "Autodeclaração do segurado especial (rural)", "Documentos do período rural (bloco de notas, ITR, contrato de arrendamento, ficha do sindicato)"]),
+    "hibrida": ("Aposentadoria híbrida (rural + urbana)", ["Documento com foto e CPF", "CNIS", "Carteira de Trabalho", "Autodeclaração rural e documentos do período rural"]),
     "pcd": ("Aposentadoria da pessoa com deficiência", ["Documento com foto e CPF", "CNIS", "Carteira de Trabalho", "Laudos médicos com CID e data de início da deficiência", "Relatórios de tratamento e exames"]),
     "especial": ("Aposentadoria especial", ["Documento com foto e CPF", "CNIS", "Carteira de Trabalho", "PPP de cada empresa", "LTCAT, se a empresa fornecer"]),
     "incapacidade": ("Benefício por incapacidade", ["Documento com foto e CPF", "Laudo médico com CID, data e CRM", "Exames e atestados", "Carteira de Trabalho"]),
@@ -645,7 +648,7 @@ LTCAT_PONTOS = [
 ]
 
 
-def _cumprimento(regras, m, grau, gd, tc, tc_ec, esp, pcd, nasc, hoje) -> dict:
+def _cumprimento(regras, m, grau, gd, tc, tc_ec, esp, pcd, nasc, hoje, mag=0, rur=0) -> dict:
     """Regra mais vantajosa (maior valor; empate: a que chega antes) e quanto falta de cada requisito: carência, tempo e idade."""
     ok_v = [r for r in regras if r.get("valor_estimado_centavos")] or regras
     bv = max(ok_v, key=lambda r: (r.get("valor_estimado_centavos") or 0, -int(r["cumpre_em"].replace("-", ""))))
@@ -654,13 +657,19 @@ def _cumprimento(regras, m, grau, gd, tc, tc_ec, esp, pcd, nasc, hoje) -> dict:
                  "idade_progressiva": _sim._idade_progressiva(ano_c, m) / 12, "especial_idade": {15: 55, 20: 58, 25: 60}.get(grau, 60)}.get(k)
     tempo_req = {"idade": 15, "pcd_idade": 15, "adq_idade": 15, "pedagio_100": (30 if m else 35) + max(0, (30 if m else 35) * 12 - tc_ec) / 12,
                  "especial_pontos": grau, "especial_idade": grau, "adq_especial": grau, "pcd_tempo": {"grave": 20, "moderada": 24, "leve": 28}[gd] + (0 if m else 5)}.get(k, 30 if m else 35)
-    tipo = "especial" if "especial" in k else "pcd" if k.startswith("pcd") else ""
-    tem_t = esp if tipo == "especial" else pcd if tipo == "pcd" else tc
+    if "rural" in k or k == "hibrida":
+        tempo_req, idade_req = 15, (55 if m else 60) if "rural" in k else (62 if m else 65)
+    elif "prof" in k:
+        tempo_req = 25 if m else 30
+    k = k.replace("_conv", "")
+    tipo = "especial" if "especial" in k else "pcd" if k.startswith("pcd") else "rural" if "rural" in k else "hibrida" if k == "hibrida" else "professor" if "prof" in k else ""
+    tem_t = {"especial": esp, "pcd": pcd, "rural": rur, "hibrida": tc + rur, "professor": mag}.get(tipo, tc)
+    car = tc + rur if tipo in ("rural", "hibrida") else tc  # atividade rural conta como carência (Lei 8.213/1991, art. 39, I, e art. 48, §§ 2º e 3º)
     fmt = lambda a: _mtxt(int(round(a * 12)))
     return {"regra": bv["nome"], "data": "já cumpre" if bv.get("ja_cumpre") else _dt(date.fromisoformat(bv["cumpre_em"])),
             "valor": (bv.get("valor_estimado_centavos") or 0) / 100, "percentual": bv.get("percentual"),
-            "itens": [{"rotulo": "Carência", "tem": f"{tc} contribuições", "precisa": "180 contribuições (15 anos)", "ok": tc >= 180, "pct": min(100, round(tc / 180 * 100))},
-                      {"rotulo": "Tempo de contribuição" + (" especial" if tipo == "especial" else " com deficiência" if tipo == "pcd" else ""), "tem": _mtxt(tem_t), "precisa": fmt(tempo_req),
+            "itens": [{"rotulo": "Carência", "tem": f"{car} " + ("meses (contribuições + atividade rural)" if tipo in ("rural", "hibrida") else "contribuições"), "precisa": "180 meses (15 anos)", "ok": car >= 180, "pct": min(100, round(car / 180 * 100))},
+                      {"rotulo": {"especial": "Tempo de contribuição especial", "pcd": "Tempo de contribuição com deficiência", "rural": "Tempo rural", "hibrida": "Tempo rural + urbano", "professor": "Tempo de magistério"}.get(tipo, "Tempo de contribuição"), "tem": _mtxt(tem_t), "precisa": fmt(tempo_req),
                        "ok": tem_t >= tempo_req * 12, "pct": min(100, round(tem_t / max(1, tempo_req * 12) * 100))},
                       {"rotulo": "Idade", "tem": _mtxt(idade), "precisa": fmt(idade_req) if idade_req else "não exige idade mínima" + (" (soma pontos: idade + tempo)" if "pontos" in k else ""),
                        "ok": (not idade_req) or idade >= idade_req * 12, "pct": min(100, round(idade / (idade_req * 12) * 100)) if idade_req else 100}]}
@@ -674,7 +683,7 @@ def requerimento_beneficio(d, hoje):
     resumo, est, tabela, grafico, out_cumpr = [("Benefício", nome), ("Documentos", str(len(docs)))], [], None, None, None
     grau, gd, esp, pcd, tc_ec = 25, "leve", 0, 0, 0
     media, anos, sexo = _n(d.get("media_atual")), _n(d.get("tempo_anos")), str(d.get("sexo") or "")
-    if d.get("beneficio") in ("idade", "tempo", "especial", "pcd"):
+    if d.get("beneficio") in ("idade", "tempo", "especial", "pcd", "professor", "rural", "hibrida"):
         nasc = _data(d.get("nascimento"))
         if media > 0 and anos > 0 and sexo in ("m", "f") and nasc:
             tc = int(anos * 12)
@@ -687,12 +696,27 @@ def requerimento_beneficio(d, hoje):
             # regra especial: 15, 20 ou 25 anos com risco + pontos ou idade mínima (EC 103/2019, arts. 19 e 21; Decreto 3.048/1999, anexo IV)
             pcd = min(int(_n(d.get("tempo_pcd_anos")) * 12), tc) if d.get("beneficio") == "pcd" else 0  # LC 142/2013
             gd = d.get("grau_deficiencia") if d.get("grau_deficiencia") in ("grave", "moderada", "leve") else "leve"
-            cat, ex = ("especial", {"esp": esp, "grau_especial": grau}) if esp else ("pcd", {"pcd": pcd, "grau_deficiencia": gd}) if pcd else ("geral", {})
+            mag = min(int(_n(d.get("tempo_magisterio_anos")) * 12), tc) if d.get("beneficio") == "professor" else 0
+            rur = int(_n(d.get("tempo_rural_anos")) * 12) if d.get("beneficio") in ("rural", "hibrida") else 0
+            cat, ex = (("especial", {"esp": esp, "grau_especial": grau}) if esp else ("pcd", {"pcd": pcd, "grau_deficiencia": gd}) if pcd
+                       else ("professor", {"mag": mag}) if mag else ("rural", {"rur": rur, "segue_rural": d.get("beneficio") == "rural"}) if rur else ("geral", {}))
+            if _n(d.get("tempo_1998_anos")):
+                ex["tc98"] = min(int(_n(d.get("tempo_1998_anos")) * 12), tc_ec)
             if d.get("beneficio") == "pcd":
                 est.append(_a("alerta", "Pessoa com deficiência (LC 142/2013): por tempo, 20/24/28 anos (mulher) ou 25/29/33 (homem) conforme o grau grave/moderado/leve, sem idade mínima e com 100% da média; "
                                         "por idade, 55 (mulher) ou 60 (homem) com 15 anos de contribuição na condição de deficiência. O grau é definido na avaliação médica e social do INSS." + ("" if pcd else " Informe o tempo com deficiência para ver essas regras.")))
             regras = [r for r in _sim.simular(sexo, nasc, tc, tc_ec, hoje, True, int(media * 100), cat, ex)["regras"]
                       if r.get("cumpre_em") and _meses(nasc, date.fromisoformat(r["cumpre_em"])) <= 80 * 12]  # regra só alcançada depois dos 80 anos não ajuda
+            if esp:  # conversão do tempo especial em comum até 13/11/2019 (EC 103/2019, art. 25, § 2º; Decreto 3.048/1999, art. 70): soma o tempo a mais nas regras gerais
+                f = {25: (1.4, 1.2), 20: (1.75, 1.5), 15: (2.33, 2.0)}[grau][1 if sexo == "f" else 0]
+                esp_ec = min(max(0, esp - (tc - tc_ec)), tc_ec)  # tempo especial até 13/11/2019 (o que passou depois não converte)
+                bonus = int(round(esp_ec * (f - 1)))
+                if bonus:
+                    conv = [dict(r, nome=r["nome"] + " (com tempo especial convertido)", regra=r.get("regra", "") + "_conv") for r in _sim.simular(sexo, nasc, tc + bonus, tc_ec + bonus, hoje, True, int(media * 100), "geral", {})["regras"]
+                            if r.get("cumpre_em") and _meses(nasc, date.fromisoformat(r["cumpre_em"])) <= 80 * 12]  # inclui direito adquirido com o tempo convertido
+                    regras += conv
+                    est.append(_a("ok", f"Conversão do tempo especial: {_mtxt(esp_ec)} com risco até 13/11/2019 × {str(f).replace('.', ',')} = mais {_mtxt(bonus)} de contribuição nas regras gerais "
+                                        "(EC 103/2019, art. 25, § 2º; Decreto 3.048/1999, art. 70). Depois da Reforma o tempo especial não é mais convertido."))
             for r in regras:  # data exata: o mês da regra, no dia do aniversário (as regras contam idade e tempo mês a mês)
                 if r.get("adquirido") or r.get("ja_cumpre"):
                     continue
@@ -700,7 +724,9 @@ def requerimento_beneficio(d, hoje):
                 r["cumpre_em"] = date(y, m, min(nasc.day, calendar.monthrange(y, m)[1])).isoformat()
             c = (hoje.year, hoje.month)
             for r in regras:  # o benefício fica entre o salário mínimo e o teto do INSS (Lei 8.213/1991, arts. 29, §2º, e 33)
-                if r.get("percentual") is not None:  # regra com fator previdenciário: valor depende do fator (sem estimativa)
+                if ("rural" in (r.get("regra") or "") or r.get("salario_minimo")) and not r.get("valor_estimado_centavos") and r.get("percentual") is None and "rural" in (r.get("regra") or ""):  # rural: 1 salário mínimo
+                    r["valor_estimado_centavos"], r["percentual"], r["rural_sm"] = int(round((sm(c) or 0) * 100)), None, True
+                if r.get("valor_estimado_centavos"):  # regra com fator previdenciário: valor depende do fator (sem estimativa)
                     r["valor_estimado_centavos"] = int(round(max(sm(c) or 0, min(teto(c) or 1e9, (r.get("valor_estimado_centavos") or 0) / 100)) * 100))
             regras.sort(key=lambda r: (r["cumpre_em"], -(r.get("percentual") or 0)))
             if regras:
@@ -708,16 +734,20 @@ def requerimento_beneficio(d, hoje):
                 v = (b.get("valor_estimado_centavos") or 0) / 100
                 resumo.append(("Valor estimado da aposentadoria", f"{_brl(v)} por mês ({b['nome']}, a partir de {_dt(date.fromisoformat(b['cumpre_em']))})"))
                 tabela = {"titulo": "Valor estimado em cada regra", "colunas": ["Regra", "Quando cumpre", "Percentual", "Valor estimado"],
-                          "linhas": [[r["nome"], "já cumpre" if r.get("ja_cumpre") else _dt(date.fromisoformat(r["cumpre_em"])), f"{r['percentual']}%" if r.get("percentual") is not None else "fator previdenciário",
+                          "linhas": [[r["nome"], "já cumpre" if r.get("ja_cumpre") else _dt(date.fromisoformat(r["cumpre_em"])), f"{r['percentual']}%" if r.get("percentual") is not None else "salário mínimo" if r.get("rural_sm") else "fator previdenciário",
                                       _brl(r["valor_estimado_centavos"] / 100) if r.get("valor_estimado_centavos") else "depende do fator"] for r in regras]}
                 est.append(_a("ok", f"Estimativa com os documentos enviados (idade, {int(anos)} anos de contribuição e média de {_brl(media)}): veja a tabela com cada regra de transição "
                                     "(idade, idade mínima progressiva, pontos e pedágio). O valor final é calculado pelo INSS e muda se faltar vínculo ou salário no CNIS (EC 103/2019, arts. 15 a 20 e 26)."))
                 grafico = [{"regra": r["nome"], "data": "já cumpre" if r.get("ja_cumpre") else _dt(date.fromisoformat(r["cumpre_em"])),
                             "valor": (r.get("valor_estimado_centavos") or 0) / 100, "percentual": r.get("percentual") or 0} for r in regras if r.get("valor_estimado_centavos")]
-                out_cumpr = _cumprimento(regras, sexo == "f", grau, gd, tc, tc_ec, esp, pcd, nasc, hoje)
+                out_cumpr = _cumprimento(regras, sexo == "f", grau, gd, tc, tc_ec, esp, pcd, nasc, hoje, mag, rur)
                 resumo.append(("Regra mais vantajosa", f"{out_cumpr['regra']}: " + (f"{_brl(out_cumpr['valor'])} por mês" if out_cumpr["valor"] else "valor pelo fator previdenciário")))
                 if d.get("beneficio") == "especial":
                     est += [_a("alerta", x) for x in LTCAT_PONTOS]
+                if d.get("beneficio") in ("rural", "hibrida") and not rur:
+                    est.append(_a("alerta", "Informe o tempo de atividade rural para ver as regras rural e híbrida (o INSS exige prova: autodeclaração e documentos do período)."))
+                if d.get("beneficio") == "professor" and not mag:
+                    est.append(_a("alerta", "Informe o tempo de magistério (educação infantil, fundamental ou médio) para ver as regras do professor."))
                 if d.get("beneficio") == "especial" and not esp:
                     est.append(_a("alerta", f"Informe o tempo de trabalho com risco (com PPP ou pela função até 28/04/1995) para incluir a aposentadoria especial de {grau} anos na comparação."))
             else:
@@ -1057,13 +1087,16 @@ ESQUEMAS = {
                                     {"id": "media_atual", "rotulo": "Média dos salários de contribuição (R$)", "tipo": "moeda"}]},
     "requerimento_beneficio": {"intro": "Escolha o benefício: sai a lista de documentos, o passo a passo do pedido e, nas aposentadorias, o valor estimado em cada regra (envie o CNIS para preencher).",
                                "campos": [{"id": "beneficio", "rotulo": "Benefício", "tipo": "opcao", "opcoes": [{"v": k, "r": v[0]} for k, v in BENEFICIOS.items()]},
-                                          {"id": "sexo", "rotulo": "Sexo", "tipo": "opcao", "opcoes": [{"v": "m", "r": "Masculino"}, {"v": "f", "r": "Feminino"}], "se": {"beneficio": ["idade", "tempo", "especial", "pcd"]}},
-                                          {"id": "nascimento", "rotulo": "Nascimento", "tipo": "data", "se": {"beneficio": ["idade", "tempo", "especial", "pcd"]}},
-                                          {"id": "tempo_anos", "rotulo": "Tempo de contribuição hoje (anos)", "tipo": "numero", "se": {"beneficio": ["idade", "tempo", "especial", "pcd"]}},
-                                          {"id": "media_atual", "rotulo": "Média dos salários de contribuição (R$)", "tipo": "moeda", "se": {"beneficio": ["idade", "tempo", "especial", "pcd"]}},
+                                          {"id": "sexo", "rotulo": "Sexo", "tipo": "opcao", "opcoes": [{"v": "m", "r": "Masculino"}, {"v": "f", "r": "Feminino"}], "se": {"beneficio": ["idade", "tempo", "especial", "pcd", "professor", "rural", "hibrida"]}},
+                                          {"id": "nascimento", "rotulo": "Nascimento", "tipo": "data", "se": {"beneficio": ["idade", "tempo", "especial", "pcd", "professor", "rural", "hibrida"]}},
+                                          {"id": "tempo_anos", "rotulo": "Tempo de contribuição hoje (anos)", "tipo": "numero", "se": {"beneficio": ["idade", "tempo", "especial", "pcd", "professor", "rural", "hibrida"]}},
+                                          {"id": "media_atual", "rotulo": "Média dos salários de contribuição (R$)", "tipo": "moeda", "se": {"beneficio": ["idade", "tempo", "especial", "pcd", "professor", "rural", "hibrida"]}},
                                           {"id": "tempo_especial_anos", "rotulo": "Tempo de trabalho com risco (anos, com PPP ou enquadramento)", "tipo": "numero", "se": {"beneficio": ["especial"]}},
                                           {"id": "grau_especial", "rotulo": "Tipo de risco (anos exigidos)", "tipo": "opcao", "se": {"beneficio": ["especial"]},
                                            "opcoes": [{"v": "25", "r": "25 anos: ruído, calor, químicos, hospital, eletricidade (o mais comum)"}, {"v": "20", "r": "20 anos: amianto ou mina de superfície"}, {"v": "15", "r": "15 anos: mina subterrânea, na frente de trabalho"}]},
+                                          {"id": "tempo_magisterio_anos", "rotulo": "Tempo de magistério (anos de sala de aula)", "tipo": "numero", "se": {"beneficio": ["professor"]}},
+                                          {"id": "tempo_rural_anos", "rotulo": "Tempo de atividade rural (anos)", "tipo": "numero", "se": {"beneficio": ["rural", "hibrida"]}},
+                                          {"id": "tempo_1998_anos", "rotulo": "Tempo de contribuição até 16/12/1998 (anos, opcional: analisa a proporcional)", "tipo": "numero", "se": {"beneficio": ["tempo"]}},
                                           {"id": "tempo_pcd_anos", "rotulo": "Tempo de contribuição com a deficiência (anos)", "tipo": "numero", "se": {"beneficio": ["pcd"]}},
                                           {"id": "grau_deficiencia", "rotulo": "Grau da deficiência (o INSS confirma na avaliação)", "tipo": "opcao", "se": {"beneficio": ["pcd"]},
                                            "opcoes": [{"v": "grave", "r": "Grave"}, {"v": "moderada", "r": "Moderada"}, {"v": "leve", "r": "Leve"}]}],

@@ -46,7 +46,7 @@ export function RelatorioTopo({ titulo, rid, cliente, emitido, resumo, pendencia
                 <View style={s.ic}><MaterialCommunityIcons name={icone(`${x.rotulo} ${x.valor}`) as any} size={24} color={colors.onBrandTertiary} /></View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={s.kpiR}>{x.rotulo}</Text>
-                  <Text style={s.kpiV} numberOfLines={3}>{x.valor}</Text>
+                  <Text style={s.kpiV}>{x.valor}</Text>
                 </View>
               </View>
             ))}

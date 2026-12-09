@@ -130,5 +130,5 @@ class TestRequerimento:
         e = motores.esquema("requerimento_beneficio")
         cs = {c["id"]: c for c in e["campos"]}
         for k in ("sexo", "nascimento", "tempo_anos", "media_atual"):
-            assert cs[k]["se"] == {"beneficio": ["idade", "tempo", "especial", "pcd"]}
+            assert cs[k]["se"] == {"beneficio": ["idade", "tempo", "especial", "pcd", "professor", "rural", "hibrida"]}
         assert "CNIS" in (motores.ESQUEMAS["requerimento_beneficio"].get("instrucao") or "")  # instrucao é só para a leitura (esquema público a remove)

@@ -136,10 +136,11 @@ def simular(sexo: str, nascimento: date, tc_hoje: int, tc_na_ec: int, hoje: date
     for i in range(0, 12 * 45 + 1):
         d = _add(hoje, i)
         if i and continua:
+            rural_segue = categoria == "rural" and st["rur"] and x.get("segue_rural")
             for k in ("tc", "esp", "mag", "pcd", "sp", "cargo"):
-                if k == "tc" or (st[k] and k not in x.get("parados", ())):
+                if (k == "tc" and not rural_segue) or (k != "tc" and st[k] and k not in x.get("parados", ())):
                     st[k] += 1
-            if categoria == "rural" and st["rur"]:
+            if rural_segue:  # cada mês conta uma vez só: no rural (se continua no campo) ou no urbano
                 st["rur"] += 1
         # hoje: idade exata; meses seguintes: idade completada dentro do mês (a data exata sai no dia do aniversário)
         st["idade"] = _idade_meses(nascimento, d if i == 0 else date(d.year, d.month, calendar.monthrange(d.year, d.month)[1]))
@@ -152,7 +153,7 @@ def simular(sexo: str, nascimento: date, tc_hoje: int, tc_na_ec: int, hoje: date
             break
     # direito adquirido: regras antigas cumpridas até 13/11/2019 (EC 103/2019, art. 3º) — conferidas com o tempo e a idade daquela data
     ec = date(2019, 11, 13)
-    if nascimento < ec and categoria in ("geral", "especial", "professor", "pcd"):
+    if nascimento < ec and categoria in ("geral", "especial", "professor", "pcd", "rural"):
         id_ec = _idade_meses(nascimento, ec)
         antigas = {
             "adq_85_95": ("Direito adquirido: regra 86/96 (sem fator)", f"Até 13/11/2019: {30 if mulher else 35} anos de contribuição e idade + tempo somando {86 if mulher else 96} pontos (Lei 8.213/1991, art. 29-C). 100% da média, sem fator previdenciário.",
@@ -162,14 +163,32 @@ def simular(sexo: str, nascimento: date, tc_hoje: int, tc_na_ec: int, hoje: date
             "adq_idade": ("Direito adquirido: idade (regra antiga)", f"Até 13/11/2019: {60 if mulher else 65} anos de idade e 15 anos de contribuição; 70% + 1% por ano de contribuição (Lei 8.213/1991, arts. 48 e 50).",
                           id_ec >= (60 if mulher else 65) * 12 and tc_na_ec >= 180, min(70 + tc_na_ec // 12, 100)),
         }
+        # proporcional da EC 20/1998 (art. 9º): 53/48 anos, 30/25 de contribuição + pedágio de 40% do que faltava em 16/12/1998; 70% + 5% por ano a mais, com fator
+        base = (25 if mulher else 30) * 12
+        tc98 = int(x.get("tc98") or 0)  # tempo até 16/12/1998 informado (CNIS); sem ele a regra proporcional não é analisada
+        req_p = base + (int(0.4 * (base - tc98)) if tc98 < base else 0)
+        if tc98 > 0 and tc_na_ec < exig_tc:
+            antigas["adq_proporcional"] = ("Direito adquirido: proporcional (EC 20/1998)", f"Até 13/11/2019: {48 if mulher else 53} anos de idade e {_txt(req_p)} de contribuição ({25 if mulher else 30} anos + pedágio de 40% do que faltava em 16/12/1998). Valor de 70% + 5% por ano a mais, com fator previdenciário.",
+                                           id_ec >= (48 if mulher else 53) * 12 and tc_na_ec >= req_p, min(100, 70 + 5 * ((tc_na_ec - req_p) // 12)))
+        if categoria == "professor":
+            mag_ec = int(x.get("mag_ec") or 0)
+            antigas["adq_professor_pontos"] = ("Direito adquirido: professor 81/91 (sem fator)", f"Até 13/11/2019: {25 if mulher else 30} anos de magistério e idade + tempo somando {81 if mulher else 91} pontos (Lei 8.213/1991, art. 29-C, § 3º).",
+                                               mag_ec >= (25 if mulher else 30) * 12 and id_ec + tc_na_ec >= (81 if mulher else 91) * 12, 100)
+            antigas["adq_professor"] = ("Direito adquirido: professor (com fator)", f"Até 13/11/2019: {25 if mulher else 30} anos de magistério, sem idade mínima. O valor usa o fator previdenciário (Lei 8.213/1991, art. 56).",
+                                        mag_ec >= (25 if mulher else 30) * 12, None)
+        if categoria == "rural":
+            rur_ec = max(0, int(x.get("rur") or 0) - max(0, tc_hoje - tc_na_ec))
+            antigas["adq_rural"] = ("Direito adquirido: idade rural (regra antiga)", f"Até 13/11/2019: {55 if mulher else 60} anos de idade e 15 anos de atividade rural; 1 salário mínimo (Lei 8.213/1991, art. 48, § 1º).",
+                                    id_ec >= (55 if mulher else 60) * 12 and rur_ec >= 180, None)
+            antigas["adq_rural"] += ("sm",)
         if categoria == "especial":
             g = int(x.get("grau_especial") or 25)
             esp_ec = max(0, int(x.get("esp") or 0) - max(0, tc_hoje - tc_na_ec))
             antigas["adq_especial"] = (f"Direito adquirido: especial de {g} anos (regra antiga)", f"Até 13/11/2019: {g} anos de atividade especial, sem idade mínima e com 100% da média (Lei 8.213/1991, art. 57).", esp_ec >= g * 12, 100)
-        for k, (nome, det, ok, coef) in antigas.items():
+        for k, (nome, det, ok, coef, *sm_) in antigas.items():
             if ok:
                 regras[k] = {"nome": nome, "detalhe": det, "obs": "Regra antiga: a média usa os 80% maiores salários desde 07/1994, o que costuma aumentar o valor. Peça ao INSS o melhor benefício.",
-                             "salario_minimo": False, "cumpre_em": ec.isoformat(), "ja_cumpre": True, "idade": _txt(id_ec), "contribuicao": _txt(tc_na_ec), "percentual": coef,
+                             "salario_minimo": bool(sm_), "cumpre_em": ec.isoformat(), "ja_cumpre": True, "idade": _txt(id_ec), "contribuicao": _txt(tc_na_ec), "percentual": coef,
                              "valor_estimado_centavos": int(media_centavos * coef / 100) if media_centavos and coef else None, "adquirido": True}
     lista = [{"regra": k, **{a: b for a, b in v.items() if a not in ("ok", "coef")}} for k, v in regras.items()]
     lista.sort(key=lambda r: r["cumpre_em"] or "9999")
