@@ -59,7 +59,7 @@ export default function Planos() {
   const proInclui = !!sel?.endsWith("_pro");  // no Pró, marca própria e peças já vêm incluídas
   const adicionais = p ? extras * p.assento_extra + (marca && !proInclui ? marcaPreco : 0) + (ia ? iaPreco : 0) + (folha && folhaPreco ? folhaPreco : 0) + (peca && pecaPreco && !proInclui ? pecaPreco : 0) : 0;
   const [soAdic, setSoAdic] = useState(false);  // assinante: compra só usuários extras ou marca própria
-  const ativo = !!sub?.ilimitado && sub?.status === "ativa" && planos?.some((x) => x.plano === sub?.plano);
+  const ativo = (!!sub?.ilimitado && sub?.status === "ativa" && planos?.some((x) => x.plano === sub?.plano)) || (!!sub?.conta && sub?.status === "ativa");  // assinatura de outro espaço da conta também vale aqui
   // troca no meio do ciclo: os dias que sobram do plano atual viram desconto (só para plano maior ou ciclo mais longo)
   const [troca, setTroca] = useState<any>(null);
   useEffect(() => {
@@ -94,7 +94,7 @@ export default function Planos() {
           <Text style={styles.h1} accessibilityRole="header">Escolha seu plano</Text>
         </View>
         <Text style={styles.lead}>Assinatura: acesso a qualquer serviço do seu perfil, sem cobrar por serviço. Quanto maior o ciclo, maior o desconto.</Text>
-        <Text style={styles.muted} testID="planos-uso-justo">Cada serviço que usa IA gasta 1 crédito: Básico 5, Intermediário 10 e Pró 20 por mês (não acumulam). Acabou? Pacotes de {((planos || [])[0]?.pacotes_uso || []).map((x: any) => `${x.creditos} créditos por ${brl(x.valor)}`).join(", ")}.</Text>
+        <Text style={styles.muted} testID="planos-uso-justo">Cada serviço que usa IA gasta 1 crédito: Básico 5, Intermediário 10 e Pró 20 por mês (não acumulam).{((planos || [])[0]?.pacotes_uso || []).length ? ` Acabou? Pacotes de ${((planos || [])[0]?.pacotes_uso || []).map((x: any) => `${x.creditos} créditos por ${brl(x.valor)}`).join(", ")}.` : ""}</Text>
 
         {sub?.bloqueado ? <Text style={[styles.lead, { color: colors.error, fontWeight: "700" }]} testID="plans-bloqueado">Uso dos serviços bloqueado por atraso. Pague a cobrança em aberto para desbloquear na hora.</Text> : null}
         {sub?.aviso_cobranca?.invoice_url ? (
@@ -103,8 +103,9 @@ export default function Planos() {
 
         {semEscritorio ? (
           <View style={{ gap: spacing.md }}>
-            <Text style={styles.lead}>Os planos são para escritórios, contabilidades e empresas. Crie o seu espaço para escolher um plano.</Text>
-            <Pressable testID="plans-go-office" style={styles.cta} onPress={() => router.push("/escritorio" as any)}><Text style={styles.ctaT}>Criar meu espaço</Text></Pressable>
+            <Text style={styles.lead}>Para você e sua família, assine pelo plano pessoal. Para escritório, contabilidade ou empresa, crie o seu espaço e escolha o plano.</Text>
+            <Pressable testID="plans-go-pessoal" style={styles.cta} onPress={() => router.push("/ilimitado" as any)}><Text style={styles.ctaT}>Assinar para mim ou minha família</Text></Pressable>
+            <Pressable testID="plans-go-office" style={styles.cta} onPress={() => router.push("/escritorio" as any)}><Text style={styles.ctaT}>Criar meu espaço profissional</Text></Pressable>
           </View>
         ) : !planos ? (msg ? <Text style={styles.err}>{msg.t}</Text> : <ActivityIndicator color={colors.brandPrimary} style={{ marginTop: spacing.xl }} />) : pagar && p && c ? (
           <View style={{ gap: spacing.md }} testID="plans-pagamento">

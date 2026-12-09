@@ -111,7 +111,8 @@ export default function Escritorio() {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title={(perfilParam || eu?.perfil_inicial) === "contabil" ? "Minha contabilidade" : (perfilParam || eu?.perfil_inicial) === "empresa" ? "Minha empresa" : "Meu escritório"} onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/profile" as any))} />
+      <ScreenHeader title={(perfilParam || eu?.perfil_inicial) === "contabil" ? "Minha contabilidade" : (perfilParam || eu?.perfil_inicial) === "empresa" ? "Minha empresa" : "Meu escritório"} onBack={() => router.replace("/(tabs)/profile" as any)}
+        acao={{ texto: "Trocar perfil", icone: "account-switch-outline", testID: "office-trocar-perfil", onPress: () => router.push("/perfil-inicial" as any) }} />
       {d ? (
         <View style={styles.bar}>
           <View style={[styles.barIn, wide && { flexDirection: "row", alignItems: "center" }]}>

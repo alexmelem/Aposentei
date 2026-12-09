@@ -539,12 +539,18 @@ class PerfilInicialIn(BaseModel):
 
 
 @api.post("/me/perfil-inicial")
-async def perfil_inicial(body: PerfilInicialIn, user=Depends(get_user)):
+async def perfil_inicial(body: PerfilInicialIn, req: Request, user=Depends(get_user)):
     """Primeiro acesso: a pessoa diz como vai usar o app. Profissional segue para criar o espaço (ou entrar por convite)."""
-    r = await db.users.update_one({"user_id": user["user_id"], "perfil_inicial": {"$in": [None, "anterior"]}}, {"$set": {"perfil_inicial": body.perfil, "perfil_inicial_em": now_utc()}})
-    if not r.matched_count:  # o perfil do primeiro acesso não é trocado por aqui (outros espaços se criam em Conta)
-        raise HTTPException(status_code=409, detail={"codigo": "PF-01", "texto": "O seu perfil já foi escolhido. Para usar de outro jeito, crie um espaço em Conta."})
-    return {"ok": True, "perfil": body.perfil}
+    """Também troca de perfil a qualquer momento (sem sair da conta nem pedir senha): o espaço do mesmo tipo, se já existir, vira o ativo."""
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"perfil_inicial": body.perfil, "perfil_inicial_em": now_utc()}})
+    espaco = None
+    if body.perfil != "consumidor":
+        for m, o in await _vinculos_ativos(user["user_id"]):
+            if o.get("kind") == body.perfil:
+                espaco = o["office_id"]
+                await _gravar_espaco_ativo(req, user, espaco)
+                break
+    return {"ok": True, "perfil": body.perfil, "espaco": espaco}
 
 
 # ---------------------------------------------------------------- Entrar com PIN (e-mail + PIN de 4 a 6 dígitos; sem SMS nem WhatsApp)
@@ -4454,6 +4460,9 @@ async def admin_put_precos(body: dict, admin=Depends(require_admin)):
 
 async def _carregar_precos():
     p = await db.config.find_one({"_id": "precos"}, {"_id": 0})
+    if p and not p.get("migr_usuario_extra_4990"):  # dez/2026: usuário extra passa a custar R$ 49,90 (uma vez; depois o admin pode mudar)
+        await db.config.update_one({"_id": "precos"}, {"$set": {"usuario_extra": 49.90, "migr_usuario_extra_4990": True}})
+        p["usuario_extra"] = 49.90
     if p:
         _cob.aplicar_precos(p)
 
@@ -12608,7 +12617,8 @@ async def office_ctx(req: Request, user=Depends(get_user)) -> dict:
         plataforma_admin = "admin" in (user.get("role"), user.get("real_role"))
         if (req.headers.get("x-superficie") or "").lower() == "app" and off["kind"] in OFFICE_KINDS and not plataforma_admin:  # passo 6
             raise HTTPException(status_code=403, detail=RECUSA_ESPACO)
-        ctx = {"office_id": off["office_id"], "role": m["role"], "user_id": user["user_id"], "office": off, "isento": plataforma_admin}
+        ctx = {"office_id": off["office_id"], "role": m["role"], "user_id": user["user_id"], "office": off, "isento": plataforma_admin,
+               "cobra_office_id": await _office_cobranca(off["office_id"], [v[0]["office_id"] for v in vins])}
         if (c := _AI_CTX.get()) is not None:
             c["office_id"] = off["office_id"]
         if not plataforma_admin and not req.url.path.startswith("/api/office/seats"):
@@ -12618,6 +12628,15 @@ async def office_ctx(req: Request, user=Depends(get_user)) -> dict:
     finally:  # passo 10
         await db.acesso_espaco_log.insert_one({"at": now_utc(), "user_id": user["user_id"], "office_id": (ctx or {}).get("office_id"), "rota": req.url.path,
                                                "metodo": req.method, "papel": (ctx or {}).get("role"), "resultado": resultado, "ignorado": tentou or None})
+
+
+async def _office_cobranca(office_id: str, meus: list) -> str:
+    """Assinatura vale para a conta: num espaço sem assinatura, os créditos saem do outro espaço da pessoa que tem assinatura ativa."""
+    if await _espaco_assinatura_ativa(office_id):
+        return office_id
+    sub = await db.subscriptions.find_one({"office_id": {"$in": [o for o in meus if o != office_id]}, "status": "ativa", "cancelada_em": None, "teste_24h": {"$ne": True}},
+                                          {"_id": 0, "office_id": 1}, sort=[("ciclo_inicio", DESCENDING)])
+    return sub["office_id"] if sub else office_id
 
 
 def _office_owner(ctx: dict):
@@ -13624,7 +13643,7 @@ async def _cobrar_ferramenta(ctx: dict, ferramenta: str, chave: str) -> dict:
         raise HTTPException(status_code=403, detail="servico_fora_do_catalogo_do_perfil")
     key = _hashlib.sha256(f"{ferramenta}:{chave}".encode()).hexdigest()[:32]
     try:
-        return await _cob.consumir(db, ctx["office_id"], f"tool:{key}", slug, False, False, ctx["user_id"], perfil)
+        return await _cob.consumir(db, ctx.get("cobra_office_id") or ctx["office_id"], f"tool:{key}", slug, False, False, ctx["user_id"], perfil)
     except KeyError:
         raise HTTPException(status_code=403, detail="servico_fora_do_catalogo_do_perfil")
     except LookupError:
@@ -14663,7 +14682,7 @@ class CapturaIn(BaseModel):
 
 @api.post("/office/captura/avaliar")
 async def office_captura(body: CapturaIn, ctx=Depends(office_ctx)):
-    s = await _cob.saldo(db, ctx["office_id"])
+    s = await _cob.saldo(db, ctx.get("cobra_office_id") or ctx["office_id"])
     return _cap.avaliar(body.paginas, s["total"])
 
 
@@ -15090,7 +15109,7 @@ async def case_tool_save(case_id: str, body: FerramentaIn, ctx=Depends(office_ct
     key = f"caso:{case_id}:{servico}"
     try:
         cons = ({"key": key, "status": "isento", "servico": servico, "creditos": 0, "repetido": False} if ctx.get("isento")  # conta interna: sem custo
-                else await _cob.consumir(db, ctx["office_id"], key, servico, False, False, ctx["user_id"], perfil, funcoes))
+                else await _cob.consumir(db, ctx.get("cobra_office_id") or ctx["office_id"], key, servico, False, False, ctx["user_id"], perfil, funcoes))
     except KeyError:
         raise HTTPException(status_code=422, detail="servico_fora_do_catalogo_do_perfil")
     except PermissionError:
@@ -15843,14 +15862,26 @@ _ASAAS_CICLO = {"mensal": "MONTHLY", "trimestral": "QUARTERLY", "semestral": "SE
 
 async def _ilim_pf_ativo(user_id: str, slug: Optional[str] = None) -> bool:
     """Assinatura do consumidor pago e dentro do período. Com slug: o serviço precisa ter sido liberado pelo plano neste mês (uso justo)."""
-    if not await db.servico_pedidos.find_one({"user_id": user_id, "slug": ILIM_PF, "status": "pago", "pago_ate": {"$gt": now_utc()}}, {"_id": 1}):
+    if not await db.servico_pedidos.find_one({"user_id": user_id, "slug": ILIM_PF, "status": "pago", "pago_ate": {"$gt": now_utc()}}, {"_id": 1}) and not await _sub_espaco_da_conta(user_id):
         return False
     return True if slug is None else bool(await db.ilim_pf_usos.find_one({"user_id": user_id, "slug": slug, "mes": _cob.inicio_mes()}, {"_id": 1}))
 
 
+async def _sub_espaco_da_conta(user_id: str) -> Optional[dict]:
+    """Assinatura ativa de um espaço profissional da pessoa (vale também nos serviços pessoais)."""
+    offs = [m["office_id"] async for m in db.office_members.find({"user_id": user_id, "status": "ativo"}, {"_id": 0, "office_id": 1})]
+    if not offs:
+        return None
+    return await db.subscriptions.find_one({"office_id": {"$in": offs}, "status": "ativa", "cancelada_em": None, "teste_24h": {"$ne": True}},
+                                           {"_id": 0, "office_id": 1, "plano": 1}, sort=[("ciclo_inicio", DESCENDING)])
+
+
 async def _ilim_pf_plano(user_id: str) -> Optional[str]:
     o = await db.servico_pedidos.find_one({"user_id": user_id, "slug": ILIM_PF, "status": "pago", "pago_ate": {"$gt": now_utc()}}, {"_id": 0, "plano": 1}, sort=[("paid_at", DESCENDING)])
-    return ((o or {}).get("plano") or "ilim_consumidor") if o else None
+    if o:
+        return (o or {}).get("plano") or "ilim_consumidor"
+    sub = await _sub_espaco_da_conta(user_id)
+    return (sub.get("plano") or "ilim_escritorio") if sub else None
 
 
 def _pf_creditos(item: dict) -> int:
@@ -15867,7 +15898,11 @@ async def _ilim_pf_uso(user_id: str) -> dict:
     usados = sum([int(x.get("creditos") or 0) async for x in db.ilim_pf_usos.find({"user_id": user_id, "mes": ini}, {"_id": 0, "creditos": 1})])
     extras = sum([int(x.get("creditos") or 0) async for x in db.servico_pedidos.find({"user_id": user_id, "slug": "creditos-extra-pf", "status": "pago", "paid_at": {"$gte": ini}}, {"_id": 0, "creditos": 1})])
     pl = await _ilim_pf_plano(user_id)
-    lim = _cob.LIMITE_MES.get(pl or "", 0) + extras
+    lim = _cob.LIMITE_MES.get(pl or "", 5 if pl else 0) + extras
+    if pl and not await db.servico_pedidos.find_one({"user_id": user_id, "slug": ILIM_PF, "status": "pago", "pago_ate": {"$gt": now_utc()}}, {"_id": 1}):
+        sub = await _sub_espaco_da_conta(user_id)  # assinatura do espaço: os créditos são os mesmos (soma o que o espaço já usou no mês)
+        if sub:
+            usados += await _cob.creditos_usados_mes(db, sub["office_id"])
     return {"usados": usados, "limite": lim, "extras": extras, "plano": pl, "restante": max(0, lim - usados), "unidade": "créditos"}
 
 
@@ -16308,15 +16343,15 @@ async def espaco_servico_pagina(slug: str, ctx=Depends(office_ctx)):
     it_cat = next((x for x in _cob.CATALOGO.get(ctx["office"]["kind"], []) if x["slug"] == slug), {})  # v12: nome comercial e descrição do catálogo
     nome = it_cat.get("nome") or next((x["nome"] for x in _esp.SERVICOS if x["slug"] == slug and x["perfil_catalogo"] == ctx["office"]["kind"]), slug)
     ult = await db.consumos.find_one({"office_id": ctx["office_id"], "servico": slug, "status": {"$in": ["debitado", "teste_gratis", "ilimitado"]}}, {"_id": 0}, sort=[("at", DESCENDING)])
-    saldo = await _cob.saldo(db, ctx["office_id"])
+    saldo = await _cob.saldo(db, ctx.get("cobra_office_id") or ctx["office_id"])
     return {"slug": slug, "nome": nome, "descricao": it_cat.get("descricao"), "trava": trava, "creditos": await _espaco_custo(ctx, slug), "saldo": saldo["total"], "isento": bool(ctx.get("isento")),
             "consumido": _iso_all({k: v for k, v in ult.items() if k in ("key", "creditos", "at")}) if ult else None,
             "exigencias": _exg.exigencias(slug), "papel": ctx["role"], "motor": slug in _mot.MOTOR_DE,
             "teste_gratis": await _teste_gratis_livre(ctx, slug),
             **(lambda sub: {"bloqueado": bool(sub.get("bloqueado")), "ilimitado": bool(sub.get("ilimitado") and sub.get("status") == "ativa"),
                             "limite_mes": _cob.LIMITE_MES.get(sub.get("plano") or "", 0), "usos_extras": int(sub.get("usos_extras") or 0)})(
-                await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "bloqueado": 1, "ilimitado": 1, "status": 1, "plano": 1, "usos_extras": 1}) or {}),
-            "usos_mes": await _cob.creditos_usados_mes(db, ctx["office_id"])}
+                await db.subscriptions.find_one({"office_id": ctx.get("cobra_office_id") or ctx["office_id"]}, {"_id": 0, "bloqueado": 1, "ilimitado": 1, "status": 1, "plano": 1, "usos_extras": 1}) or {}),
+            "usos_mes": await _cob.creditos_usados_mes(db, ctx.get("cobra_office_id") or ctx["office_id"])}
 
 
 async def _teste_gratis_livre(ctx: dict, slug: str) -> bool:
@@ -16351,7 +16386,7 @@ async def espaco_servico_usar(slug: str, body: EspacoUsarIn, ctx=Depends(office_
     else:
         perfil = {"empresa": "empresa", "contabil": "contabil"}.get(ctx["office"]["kind"], "escritorio")
         try:
-            r = await _cob.consumir(db, ctx["office_id"], f"svc:{body.key}", slug, False, False, ctx["user_id"], perfil)
+            r = await _cob.consumir(db, ctx.get("cobra_office_id") or ctx["office_id"], f"svc:{body.key}", slug, False, False, ctx["user_id"], perfil)
         except KeyError:
             raise HTTPException(status_code=422, detail="servico_fora_do_catalogo_do_perfil")
         except LookupError:
@@ -18396,8 +18431,8 @@ def _iso(v):
 async def office_billing(ctx=Depends(office_ctx)):
     """Saldo por tipo, assinatura, fatura com linhas separadas e últimos consumos (o escritório vê crédito; o consumidor nunca)."""
     _billing_reader(ctx)
-    s = await _cob.saldo(db, ctx["office_id"])
-    sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
+    s = await _cob.saldo(db, ctx.get("cobra_office_id") or ctx["office_id"])
+    sub = await db.subscriptions.find_one({"office_id": ctx.get("cobra_office_id") or ctx["office_id"]}, {"_id": 0}) or {}  # assinatura da conta (pode ser de outro espaço)
     cons = await db.consumos.find(_repo(ctx).f(), {"_id": 0}).sort("at", DESCENDING).limit(50).to_list(50)
     orders = await db.billing_orders.find(_repo(ctx).f(), {"_id": 0}).sort("created_at", DESCENDING).limit(20).to_list(20)
     fat = await _cob.fatura(db, ctx["office_id"])
@@ -18405,7 +18440,7 @@ async def office_billing(ctx=Depends(office_ctx)):
         c["linhas"] = [_iso_all(x) for x in c["linhas"]]
     return {"saldo": {"total": s["total"], "por_tipo": s["por_tipo"], "concessoes": [_iso_all(g) for g in s["concessoes"]],
                       "vencimentos": [_iso_all(v) for v in s["vencimentos"]], "vence_em_7_dias": s["vence_em_7_dias"]},
-            "assinatura": _iso_all(sub), "consumos": [_iso_all(c) for c in cons], "pedidos": [_iso_all(o) for o in orders], "fatura": fat,
+            "assinatura": {**_iso_all(sub), **({"conta": True} if sub and (ctx.get("cobra_office_id") or ctx["office_id"]) != ctx["office_id"] else {})}, "consumos": [_iso_all(c) for c in cons], "pedidos": [_iso_all(o) for o in orders], "fatura": fat,
             "catalogo": {"planos": _cob.PLANOS, "taxas": {k: {"nome": v[0], "valor": v[1]} for k, v in _cob.TAXAS.items()}, "credito_avulso": _cob.CREDITO_AVULSO,
                          "pacotes": _cob.PACOTES, "prateleira": _cat.prateleira(_cob.CATALOGO, "empresa" if ctx["office"]["kind"] == "empresa" else "escritorio"),
                          "ilimitados": _cob.ilimitados_para(ctx["office"]["kind"]),
@@ -18653,7 +18688,7 @@ async def office_billing_consume(body: ConsumeIn, ctx=Depends(office_ctx)):
             raise HTTPException(status_code=403, detail="servico_de_beneficio_do_trabalhador")
         if ctx.get("isento"):  # administrador interno: todas as funções sem custo
             return {"key": body.key, "status": "isento", "servico": body.servico, "creditos": 0, "repetido": False}
-        return await _cob.consumir(db, ctx["office_id"], body.key, body.servico, reap, body.rascunho, ctx["user_id"], perfil, body.funcoes)
+        return await _cob.consumir(db, ctx.get("cobra_office_id") or ctx["office_id"], body.key, body.servico, reap, body.rascunho, ctx["user_id"], perfil, body.funcoes)
     except KeyError:
         raise HTTPException(status_code=422, detail="servico_fora_do_catalogo_do_perfil")
     except PermissionError:
@@ -18753,6 +18788,12 @@ async def _texts_cleanup_once():
 import motores as _mot  # noqa: E402
 
 _cob.SEM_IA.update(_mot.MOTOR_DE)  # motores de cálculo não usam IA: liberados na assinatura
+for _itens_ in _cob.CATALOGO.values():  # as tabelas mostram 0 crédito também para esses serviços (mesma regra da cobrança)
+    for _it_ in _itens_:
+        if isinstance(_it_, dict) and _it_.get("slug") in _cob.SEM_IA and _it_.get("creditos") is not None:
+            _it_["creditos"] = 0
+            if _it_.get("creditos_reaproveitamento") is not None:
+                _it_["creditos_reaproveitamento"] = 0
 for _lst in _cob.CATALOGO.values():
     for _it in _lst:
         _it["usa_ia"] = _it["slug"] not in _cob.SEM_IA  # a tela mostra "liberado na assinatura" ou "usa créditos de IA"
@@ -21112,6 +21153,55 @@ async def ficha_pendencias_pdf(cid: str, ctx=Depends(office_ctx)):
                                                         cliente=c["name"], doc_id=f"#{cid[-8:].upper()}", emissao=agora.strftime("%d/%m/%Y"),
                                                         descricao="Vínculos do CNIS com pendências, ações para regularizar e pedidos prontos para o Meu INSS."))
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="pendencias-cnis.pdf"'})
+
+
+@api.get("/guia-site/{arquivo}")
+async def guia_site(arquivo: str):
+    """Guia público para criar o site do Aposentei! (PDF ou Markdown)."""
+    tipos = {"guia-site-aposentei.pdf": "application/pdf", "guia-site-aposentei.md": "text/markdown; charset=utf-8"}
+    if arquivo not in tipos:
+        raise HTTPException(status_code=404, detail="not_found")
+    return Response(content=(Path(__file__).parent / "data" / arquivo).read_bytes(), media_type=tipos[arquivo],
+                    headers={"Content-Disposition": f'attachment; filename="{arquivo}"'})
+
+
+@api.get("/assinar")
+async def pagina_assinar(req: Request):
+    """Página pública de assinatura (para o site): planos, ciclos com desconto e botão que abre o app no navegador na tela de planos."""
+    base = _public_base(req)
+    pr = _cob.precos_atuais()
+    cred = _cob.CREDITOS_NIVEL
+    desc = pr["descontos"]
+    cards = ""
+    for nome, mensal in pr["planos"].items():
+        destaque = nome == "Intermediário"
+        precos = {c: round(mensal * (1 - d / 100), 2) for c, d in desc.items()}
+        cards += (f"<div class='card{' top' if destaque else ''}'>" + ("<span class='selo'>Mais escolhido</span>" if destaque else "") +
+                  f"<h2>{_esc(nome)}</h2><p class='preco' data-m='{precos.get('mensal')}' data-s='{precos.get('semestral')}' data-a='{precos.get('anual')}'>{_brl_txt(mensal)}<small>/mês</small></p>"
+                  f"<p><b>{cred.get(nome, 5)} créditos de IA</b> por mês</p><ul><li>Todos os serviços sem IA liberados</li><li>1 crédito por serviço com IA</li>"
+                  f"<li>Usuário extra: {_brl_txt(pr['usuario_extra'])}/mês</li><li>Vale em todos os perfis</li></ul>"
+                  f"<a class='btn' href='{base}/api/web/planos'>Assinar o {_esc(nome)}</a></div>")
+    html = f"""<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>
+<title>Assinar o Aposentei!</title><style>
+body{{margin:0;font-family:system-ui,Arial,sans-serif;background:#F4F8F8;color:#1F1F1F;font-size:18px}}
+header{{background:#24396B;color:#fff;padding:32px 20px;text-align:center}}header h1{{margin:0 0 8px;font-size:30px}}
+main{{max-width:1080px;margin:0 auto;padding:24px 16px}}.ciclos{{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin:8px 0 24px}}
+.ciclos button{{min-height:48px;padding:0 20px;border-radius:24px;border:2px solid #24396B;background:#fff;color:#24396B;font-size:16px;font-weight:700;cursor:pointer}}
+.ciclos button.on{{background:#24396B;color:#fff}}.grade{{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}}
+.card{{background:#fff;border:1px solid #D9E3E6;border-radius:16px;padding:24px;position:relative}}.card.top{{border:3px solid #E9B23C}}
+.selo{{position:absolute;top:-14px;left:24px;background:#E9B23C;color:#1C1F23;font-weight:800;font-size:14px;padding:4px 12px;border-radius:12px}}
+h2{{color:#24396B;margin:0 0 8px}}.preco{{font-size:34px;font-weight:800;margin:0 0 8px}}.preco small{{font-size:16px;color:#56656A}}
+ul{{padding-left:20px;color:#1F1F1F;line-height:1.6}}.btn{{display:block;text-align:center;min-height:52px;line-height:52px;border-radius:12px;background:#24396B;color:#fff;font-weight:800;text-decoration:none;margin-top:16px}}
+.pc{{text-align:center;margin:32px 0}}.pc a{{color:#24396B;font-weight:800;font-size:20px}}.muted{{color:#56656A;font-size:15px;text-align:center}}
+</style></head><body><header><h1>Assine o Aposentei!</h1><p>Somente assinatura. Os créditos renovam todo mês e não acumulam.</p></header><main>
+<div class='ciclos'><button class='on' data-c='m'>Mensal</button><button data-c='s'>Semestral −{desc.get('semestral', 10)}%</button><button data-c='a'>Anual −{desc.get('anual', 20)}%</button></div>
+<div class='grade'>{cards}</div>
+<div class='pc'><a href='{base}/api/web/'>Usar o Aposentei! no computador →</a></div>
+<p class='muted'>Ao tocar em assinar, entre com o CPF e o PIN (ou crie o seu acesso). O pagamento é feito na tela de planos do app.
+ <a href='{base}/api/termos'>Termos de Uso</a> · <a href='{base}/api/privacidade'>Privacidade</a></p></main>
+<script>document.querySelectorAll('.ciclos button').forEach(function(b){{b.onclick=function(){{document.querySelectorAll('.ciclos button').forEach(function(x){{x.classList.remove('on')}});b.classList.add('on');
+document.querySelectorAll('.preco').forEach(function(p){{var v=parseFloat(p.dataset[b.dataset.c]);p.innerHTML='R$ '+v.toFixed(2).replace('.',',')+'<small>/mês</small>'}})}}}})</script></body></html>"""
+    return Response(content=html, media_type="text/html", headers={"Cache-Control": "no-cache"})
 
 
 app.include_router(api)  # depois de todas as rotas @api (rota declarada depois do include não é registrada)

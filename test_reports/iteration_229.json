@@ -1,0 +1,47 @@
+{
+  "summary": "Backend and frontend tested. Ran tests/test_iter229_assinar_creditos_perfil.py: 9 of 11 pass. These work: the public page /api/assinar (3 plans, prices, credits, Mensal/Semestral/Anual buttons, links), /api/web/ and /api/web/planos (logged out -> PIN -> back to /planos), CATALOGO credits and usuario_extra 49.9, /me/perfil-inicial re-choice (no 409, the professional space becomes active, session stays valid), consuming a service in a space with no subscription (the consumos row is written to the other space that has the subscription, status ilimitado), and consumer services unlocked by the office subscription (plan ilim_escritorio, limit 5, office usage counted). UI (Expo preview, 390x844): switching profile from home-trocar-perfil and office-trocar-perfil never asked for a PIN or password, for both the consumer (PIN login) and the office owner. Leaving Meu escritório does not log out. 2 bugs found: (1) the catalog tables still show 1 credit for calculation-engine services that are actually free; (2) in a space covered by another space's subscription, the service page and Planos still show 'saldo 0' and offer to buy a plan.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/catalogo, /api/office/billing (catalogo.prateleira), any table built from cobranca.CATALOGO[...]['creditos']", "issue": "Calculation-engine services (motores.MOTOR_DE, e.g. conferencia-carta, conferencia-pagamento, requerimento-pagamento, isencao-ir-doenca-grave, restituicao-teto, guia-contribuicao-atraso, mapa-auto-infracao, planejamento-empresario, auditoria-exposicao, conferencia-evento-folha...) show creditos=1 even though usa_ia=false and the real charge is 0. Cause: cobranca.py:310-316 sets creditos when the module loads, and server.py:18790 only adds MOTOR_DE to SEM_IA afterwards. /api/espaco/servicos and the service page show 0 (_cob.custo), so the two screens disagree.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/espaco/servico/{slug}/pagina", "issue": "In a space without its own subscription that is covered by the account's other space (cobra_office_id), the page returns ilimitado=false, limite_mes=0, usos_mes=0, saldo=0. Cause: server.py:16353-16354 reads subscriptions and creditos_usados_mes with ctx['office_id'] instead of ctx['cobra_office_id']. The consumption itself works."},
+      {"endpoint": "GET /api/office/billing and the Planos screen", "issue": "The 'assinatura' field is read from ctx['office_id'] (server.py:18435). The second space looks like it has no subscription and /planos offers to buy a new plan, so the user may pay twice."},
+      {"endpoint": "_ilim_pf_uso / cobranca.creditos_usados_mes", "issue": "The shared limit only works one way. The consumer side adds the office's monthly usage, but the office side (consumir) ignores ilim_pf_usos. Example: consumer uses 3, office can still use 5, so 8 > 5 in total for the same subscription."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "espaco-servico/[slug]", "issue": "In a space covered by the shared subscription, the page shows '1 crédito(s) por uso · saldo 0' and the button 'Usar 1 crédito(s)' instead of 'Incluído na sua assinatura'. Verified with TEST user and 2 spaces.", "testID": "espaco-servico-custo", "priority": "MEDIUM"},
+      {"component": "planos.tsx", "issue": "When the user has no space, the text reads 'Acabou? Pacotes de .' because the package list is empty.", "testID": "planos-uso-justo", "priority": "LOW"},
+      {"component": "escritorio.tsx header-back (web, professional profile)", "issue": "Voltar does nothing in practice: router.back or replace goes to (tabs), and (tabs)/index.tsx:61 sends professional profiles back to /escritorio. This is not a logout, but it looks like a dead button.", "testID": "header-back", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "/api/assinar -> 'Assinar o Básico' -> /api/web/planos for a consumer (pessoa física)", "issue": "A logged-in user with no professional space sees 'Os planos são para escritórios... Crie o seu espaço'. A consumer coming from the Hostinger site gets no consumer plan (no link to /ilimitado).", "affected_testIDs": ["planos-uso-justo"]}
+    ],
+    "design_issues": [
+      {"screen": "Meu escritório (no space yet)", "issues": ["Two back arrows: the header 'Voltar' plus a second arrow inside the create-space form."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter229_assinar_creditos_perfil.py", "/app/test_reports/pytest/iter229.xml"],
+  "action_items": [
+    "Set creditos=0 (and creditos_reaproveitamento) for the motor slugs after server.py:18790 (_cob.SEM_IA.update(_mot.MOTOR_DE)), e.g. in the same loop that sets usa_ia, so the catalog tables match the real charge.",
+    "Use ctx.get('cobra_office_id') or ctx['office_id'] for the subscription lookup and creditos_usados_mes in /espaco/servico/{slug}/pagina (server.py:16353-16354). Show the shared subscription in /office/billing and /planos so the user is not offered a second plan.",
+    "Count ilim_pf_usos in the office-side limit (cobranca.consumir / creditos_usados_mes) when the consumer uses the office subscription, so the shared limit applies both ways.",
+    "Planos with no space: hide or fix the empty 'Pacotes de .' text, and give consumers a path to the consumer subscription (/ilimitado) when they come from /api/assinar.",
+    "Optional: on web, make header-back on /escritorio for professional profiles do something meaningful, or hide it.",
+    "Stale tests failing (unrelated to this iteration): test_etapa6_catalogo (2), test_iter122 (3). Update or retire them."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 21.5k lines; the credit fields are changed in place in two different modules (cobranca.py and server.py), which caused the catalog mismatch.",
+    "perfil_inicial endpoint has two docstrings (the second one is a no-op string)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter229_assinar_creditos_perfil.py"],
+  "success_rate": {"backend": "82% (9/11)", "frontend": "85%"},
+  "seed_data_creation": "TEST_Compartilha and TEST_CompartilhaUI users, each with 2 spaces (TEST_Esp_* / TEST_UI_*) and a TEST subscription. All deleted by id. perfil_inicial restored: teste@inssfacil.com='escritorio', test_owner_desat='anterior' (both values as found before testing).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: pytest tests/test_iter229_assinar_creditos_perfil.py -n0 (pytest.ini adds xdist). Owner login: POST /api/auth/login {email,password}. On web, inject the token with localStorage 'inss_facil_token' = JSON.stringify(token). There are 2 header-back elements in the DOM (stacked screens), so use ':visible'. The fixture builds the shared-subscription setup directly in Mongo (subscriptions insert with status ativa, ilimitado, plano ilim_escritorio).",
+  "rca_of_issue": "Catalog credits: cobranca.py rewrites creditos when it is imported, but the motor slugs only join SEM_IA later in server.py, so their creditos stay at 1 while custo() returns 0. Shared subscription display: office_ctx computes cobra_office_id, but the page, billing and planos still read the subscription of ctx['office_id']."
+}

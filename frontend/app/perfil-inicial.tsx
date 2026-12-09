@@ -52,7 +52,7 @@ export default function PerfilInicial() {
     <ScrollView style={s.root} contentContainerStyle={[s.scroll, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.xl }]}>
       <Logo size={44} horizontal />
       <Text style={s.h1} accessibilityRole="header">Como você vai usar o Aposentei!?</Text>
-      <Text style={s.lead}>Escolha uma opção. Você pode criar outros espaços depois, em Conta.</Text>
+      <Text style={s.lead}>{user?.perfil_inicial ? "Troque quando quiser, sem sair da conta: a sua assinatura vale em todos os perfis." : "Escolha uma opção. Você pode trocar de perfil quando quiser."}</Text>
       {OPCOES.map((o) => (
         <Pressable key={o.k} testID={`perfil-${o.k}`} disabled={!!busy} onPress={() => escolher(o.k)} accessibilityRole="button"
           style={({ pressed }) => [s.card, pressed && { borderColor: colors.brandPrimary }]}>

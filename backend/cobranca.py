@@ -18,9 +18,9 @@ PLANOS = {  # planilha v12 (dez/2026): crédito proporcional ao preço (preço �
     "pro": {"nome": "Plano Pro", "creditos": 600, "assentos": 6, "casos": 22, "processos_mes": 34, "mensal": 949.0, "anual": 9110.40},
     "multi": {"nome": "Plano Multi", "creditos": 1200, "assentos": 12, "casos": 44, "processos_mes": 82, "mensal": 1549.0, "anual": 14870.40},
 }
-ASSENTO_EXTRA = {"escritorio": 89.0, "pro": 69.0, "multi": 59.0}  # por assento, por mês (v12)
+ASSENTO_EXTRA = {"escritorio": 49.90, "pro": 49.90, "multi": 49.90}  # por assento, por mês (v12)
 TAXAS = {"marca_propria": ("Marca própria", 149.0), "ia": ("Adicional de IA: usar os serviços conversando com a IA (150 conversas por mês)", 129.0),
-         "assento": ("Usuário extra", 89.0),
+         "assento": ("Usuário extra", 49.90),
          "folha": ("Folha de pagamento: adicional da Assinatura (cadastro, cálculo, documentos e envio ao cliente)", 100.0)}
 TAXAS["peca"] = ("Peças judiciais: adicional da Assinatura (minutas de peças para os casos)", 60.0)
 FOLHA_KINDS = ("contabil", "empresa")
@@ -304,8 +304,16 @@ def validar_escada() -> list:
 
 
 # serviços só de cálculo (sem IA): liberados na assinatura, não gastam crédito; a leitura de documento por IA gasta à parte
-SEM_IA = {"simulacao-aposentadoria", "requerimento-beneficio", "bpc-loas", "simulacao-aposentadoria-trabalhador", "simulacao-beneficio", "folha-pagamento", "diagnostico-caso", "acompanhamento-caso"}
+SEM_IA = {"simulacao-aposentadoria", "requerimento-beneficio", "requerimento-beneficio-cliente", "requerimento-beneficio-trabalhador", "bpc-loas", "auxilio-acidente", "simulacao-aposentadoria-trabalhador", "simulacao-beneficio", "folha-pagamento", "diagnostico-caso", "acompanhamento-caso"}
 CUSTO_LEITURA_IA = 1
+# as tabelas mostram o crédito que de fato é cobrado: 1 por serviço com IA, 0 nos serviços só de cálculo (o valor antigo do CSV fica em creditos_tabela_antiga)
+for _perfil, _itens in CATALOGO.items():
+    for _it in _itens:
+        if isinstance(_it, dict) and _it.get("slug") and _it.get("creditos") is not None:
+            _it["creditos_tabela_antiga"] = _it["creditos"]
+            _it["creditos"] = 0 if _it["slug"] in SEM_IA else 1
+            if _it.get("creditos_reaproveitamento") is not None:
+                _it["creditos_reaproveitamento"] = _it["creditos"]
 
 
 def custo(servico: str, reaproveita: bool = False, perfil: str = "escritorio", funcoes: int = 0) -> int:

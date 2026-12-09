@@ -101,7 +101,11 @@ function Gate() {
       });
       return;
     }
-    if (!user && !inAuth) router.replace("/(auth)/pin" as any);
+    if (!user && !inAuth) {
+      // link do site (ex.: /planos): depois de entrar, volta para a tela pedida
+      if (["planos", "billing", "servico", "escritorio", "ilimitado"].includes(segments[0] as string)) AsyncStorage.setItem("apos_login", pathname);
+      router.replace("/(auth)/pin" as any);
+    }
     else if (user && inAuth) AsyncStorage.multiGet(["convite_pendente", "apos_login"]).then(([[, t], [, depois]]) => {  // volta ao convite ou à tela que pediu o cadastro
       if (t) { AsyncStorage.multiRemove(["convite_pendente", "convite_email"]); router.replace(`/convite/${t}` as any); }
       else if (user.role !== "admin" && !(user as any).perfil_inicial && !staff) router.replace("/perfil-inicial" as any);  // primeiro o perfil (o destino guardado segue depois)
