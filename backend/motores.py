@@ -934,7 +934,7 @@ DOC_REQ = {
     "ppp": ("PPP", ["períodos e funções", "agentes e intensidade", "EPI e CA", "responsável técnico e assinatura"]),
     "auto_infracao": ("Auto de infração", ["número do auto/processo", "data da ciência", "competências cobradas", "principal, multa e juros", "relatório fiscal"]),
     "carta_inss": ("Carta de concessão", ["espécie e número do benefício", "DER e DIB", "salário de benefício", "renda mensal inicial", "tempo considerado"]),
-    "cnis": ("CNIS", ["vínculos com início e fim", "remunerações mês a mês", "indicadores de pendência"]),
+    "cnis": ("CNIS com remunerações", ["vínculos com início e fim", "remunerações mês a mês", "indicadores de pendência"]),
     "ctps": ("Carteira de Trabalho (foto das páginas do modelo físico ou PDF da digital)", ["contratos com admissão e saída", "função", "anotações de salário"]),
     "extrato_pagamento": ("Extrato de pagamento", ["competência", "valor bruto e líquido", "descontos"]),
     "laudo": ("Laudo médico", ["nome do paciente", "doença e CID", "data do início da doença", "nome, assinatura e CRM", "serviço médico oficial (para o pedido administrativo)"]),
@@ -966,7 +966,7 @@ COMO_OBTER = {"dtc": ["O que é: a DTC (Declaração de Tempo de Contribuição)
                       "Pelo celular (empregos de 2023 em diante): no app Meu INSS, procure 'PPP' e baixe o PDF que a empresa enviou.",
                       "Empregos mais antigos ou se não aparecer: peça o PPP por escrito ao RH da empresa. A empresa é obrigada a entregar (Lei 8.213/1991, art. 58, § 4º).",
                       "Empresa fechada: peça ajuda ao sindicato da sua profissão; também dá para usar o laudo de uma empresa com o mesmo tipo de trabalho."],
-              "cnis": ["Entre no Meu INSS (app ou meu.inss.gov.br) com a conta gov.br.", "Toque em 'Extrato de Contribuição (CNIS)' e escolha 'Relações Previdenciárias e Remunerações'.", "Baixe o PDF e envie aqui."]}
+              "cnis": ["Entre no Meu INSS (app ou meu.inss.gov.br) com a conta gov.br.", "Toque em 'Extrato de Contribuição (CNIS)' e escolha o extrato COM REMUNERAÇÕES ('Relações Previdenciárias e Remunerações'); o extrato simples, sem os salários, não serve.", "Baixe o PDF e envie aqui."]}
 
 
 def esquema(motor: str) -> dict:

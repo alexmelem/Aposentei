@@ -373,7 +373,7 @@ DETECTED_KIND = {"laudo_medico": "laudo", "laudo": "laudo", "rg": "rg", "cnh": "
                  "certidao_casamento": "certidao_casamento", "cat": "cat", "guia_inss": "guia_inss", "gps": "guia_inss",
                  "carta_inss": "carta_inss", "carta_concessao": "carta_inss", "carta_indeferimento": "carta_inss", "extrato_pagamento": "extrato_pagamento", "hiscre": "extrato_pagamento"}
 KIND_LABEL = {"rg": "RG ou CNH", "cpf": "CPF", "comprovante": "Comprovante de residência", "laudo": "Laudo médico", "atestado": "Atestado médico",
-              "exame": "Exames", "receita": "Receitas", "cnis": "CNIS (extrato do INSS)", "ctps": "Carteira de Trabalho", "ppp": "PPP (da empresa)",
+              "exame": "Exames", "receita": "Receitas", "cnis": "CNIS com remunerações (extrato do INSS)", "ctps": "Carteira de Trabalho", "ppp": "PPP (da empresa)",
               "cadunico": "CadÚnico (Folha Resumo)", "cat": "CAT (acidente de trabalho)", "contrato_trabalho": "Contrato de trabalho",
               "certidao_obito": "Certidão de óbito", "certidao_nascimento": "Certidão de nascimento (ou termo de guarda/adoção)",
               "certidao_casamento": "Certidão de casamento", "guia_inss": "Comprovante de pagamento do INSS (guia)", "foto_paciente": "Foto para o médico", "audio_paciente": "Áudio para o médico", "outros": "Outro documento",
@@ -6671,7 +6671,7 @@ async def pending_items(user=Depends(get_user)):
     if b in MEDICAL_BENEFITS and not await db.documents.find_one({"user_id": user["user_id"], "kind": {"$in": ["laudo", "atestado"]}}, {"_id": 1}):
         out.append({"key": "laudo", "title": "Enviar o laudo médico", "text": "Para analisar a doença, o acidente ou a deficiência, envie o laudo médico. Não tem laudo? Veja como conseguir.", "route": "/laudo"})
     if await _needs_cnis(user["user_id"]):
-        out.append({"key": "cnis", "title": "Anexar o CNIS", "text": "Você informou que já trabalhou ou contribuiu. Envie o seu CNIS (extrato do INSS) para conferirmos o seu tempo.", "route": "/cnis"})
+        out.append({"key": "cnis", "title": "Anexar o CNIS", "text": "Você informou que já trabalhou ou contribuiu. Envie o seu CNIS com remunerações (extrato do INSS com os salários) para conferirmos o seu tempo.", "route": "/cnis"})
     if b == "bpc" and not await db.documents.find_one({"user_id": user["user_id"], "kind": "cadunico"}, {"_id": 1}):
         out.append({"key": "cadunico", "title": "CadÚnico atualizado", "text": "Para o BPC, envie a Folha Resumo do CadÚnico atualizada (pegue no CRAS).", "route": "/documents?kind=cadunico"})
     if adh:
@@ -15701,7 +15701,8 @@ async def _segundo_grau(user_id: str, slug: str) -> dict:
             "liberado": bool(ped and ped["status"] == "pago" and not ped.get("encerrado_cobranca")), "pode_contratar": tem_primeiro and tem_decisao}
 
 
-SERVICO_SEM_ENTREGA: set = set()  # serviço que ainda não gera resultado entra aqui e sai da venda
+SERVICO_SEM_ENTREGA: set = set()
+ADICIONAIS_PF: set = set()  # peças e documentos extras vendidos à parte (o profissional compra pelo espaço dele)  # serviço que ainda não gera resultado entra aqui e sai da venda
 
 
 @api.post("/servicos/{slug}/pedido")
@@ -15710,6 +15711,8 @@ async def servico_pedido(slug: str, body: ServicoPedidoIn, user=Depends(get_user
     item = next((i for i in _cat.vitrine(_cob.CATALOGO) if i["slug"] == slug), None)
     if not item:
         raise HTTPException(status_code=404, detail="servico_inexistente")
+    if item.get("modelo") == "avulso" and slug not in ADICIONAIS_PF:  # v4: sem compra avulsa; os serviços entram pela assinatura (1 crédito de IA)
+        raise HTTPException(status_code=409, detail={"codigo": "SV-02", "texto": "Este serviço faz parte da assinatura. Assine um plano para usar (gasta 1 crédito de IA)."})
     if slug in SERVICO_SEM_ENTREGA:  # não cobra o que ainda não entrega resultado
         raise HTTPException(status_code=409, detail={"codigo": "SV-01", "texto": "Este serviço está em preparação e ainda não pode ser contratado."})
     if body.grau == "segundo_grau":
@@ -15814,9 +15817,9 @@ async def _ilim_pf_plano(user_id: str) -> Optional[str]:
 def _pf_creditos(item: dict) -> int:
     """Crédito do serviço na assinatura do consumidor = preço avulso em reais (o maior serviço do catálogo vale o seu preço em créditos).
     Serviço só de cálculo (sem IA) não gasta crédito."""
-    if item.get("slug") in _cob.SEM_IA:
+    if item.get("slug") in _cob.SEM_IA or not (item.get("preco_centavos") or item.get("preco_mensal_centavos")):
         return 0
-    return int(round((item.get("preco_centavos") or item.get("preco_mensal_centavos") or 0) / 100))
+    return 1  # v4: 1 crédito por serviço que usa IA
 
 
 async def _ilim_pf_uso(user_id: str) -> dict:
@@ -15854,7 +15857,7 @@ AVISO_CREDITOS_PCT = 20  # avisa quando sobrar 20% ou menos dos créditos do mê
 
 
 def _creditos_baixos(u: dict) -> bool:
-    return bool(u and u.get("limite")) and (u["restante"] <= u["limite"] * AVISO_CREDITOS_PCT / 100 or u["restante"] < _cob.MAIOR_PF)
+    return bool(u and u.get("limite")) and (u["restante"] <= u["limite"] * AVISO_CREDITOS_PCT / 100 or u["restante"] < 1)
 
 
 async def _aviso_creditos(user: dict, u: dict):
@@ -16099,7 +16102,8 @@ async def servico_pagina(slug: str, user=Depends(get_user)):
     ex = _exg.exigencias(slug, enviados)
     aceite = await db.docs_aceites.find_one({"user_id": user["user_id"], "slug": slug}, {"_id": 0, "faltando": 1, "at": 1})
     of = await _ofertas(user["user_id"])
-    oferta = {"pct": OFERTA_PCT, "preco_oferta_centavos": int(round((item.get("preco_centavos") or 0) * (100 - OFERTA_PCT) / 100))} if slug in of and item.get("modelo") == "avulso" and not liberado else None
+    oferta = {"pct": OFERTA_PCT, "preco_oferta_centavos": int(round((item.get("preco_centavos") or 0) * (100 - OFERTA_PCT) / 100))} if False else None  # v4: sem preço avulso, sem oferta de desconto
+    item = {**item, "creditos_ia": _pf_creditos(item)}
     return {"item": item, "pedido": _iso_all(ped) if ped else None, "liberado": liberado, "ilimitado": ilim, "ilimitado_plano": ilim_plano, "ilimitado_uso": uso_pf, "ilimitado_pacotes": _cob.pacotes_uso(uso_pf["plano"]) if uso_pf and uso_pf.get("plano") else [], "exigencias": ex, "pronto": _exg.pronto(ex, bool(aceite)), "aceite_sem_docs": _iso_all(aceite) if aceite else None, "aviso_sem_docs": _exg.AVISO_SEM_DOC, "oferta": oferta,
             "estorno": est, "segundo": await _segundo_grau(user["user_id"], slug), "enviados": sorted(enviados)}
 
@@ -16138,6 +16142,7 @@ async def _semdocs_lembrar():
 
 
 import pedidos_orgao as _ped  # noqa: E402
+import relatorio_pdf as _relpdf  # noqa: E402
 
 
 class PedidoOrgaoIn(BaseModel):
@@ -16172,6 +16177,26 @@ async def pedido_orgao_docx(pid: str, user=Depends(get_user)):
         raise HTTPException(status_code=404, detail="not_found")
     return Response(content=_render_docx(d["titulo"], d["paragrafos"]), media_type=DOCX_MIME,
                     headers={"Content-Disposition": f'attachment; filename="pedido_{d["tipo"]}.docx"'})
+
+
+class ExcluirEspacoIn(BaseModel):
+    confirmar: str
+
+
+@api.post("/office/excluir")
+async def office_excluir(body: ExcluirEspacoIn, ctx=Depends(office_ctx)):
+    """O proprietário exclui o espaço (escritório, contabilidade ou empresa) que criou. Assinatura ativa precisa ser cancelada antes."""
+    if ctx["role"] != "proprietario":
+        raise HTTPException(status_code=403, detail="so_proprietario")
+    if body.confirmar.strip().upper() != "EXCLUIR":
+        raise HTTPException(status_code=400, detail="confirmacao_invalida")
+    sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "status": 1, "isento": 1, "plano": 1}) or {}
+    if sub.get("status") == "ativa" and sub.get("plano") and not sub.get("isento"):
+        raise HTTPException(status_code=409, detail="cancele_a_assinatura")
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"excluido_em": now_utc(), "status": "excluido", "active": False}})
+    await db.office_members.update_many({"office_id": ctx["office_id"]}, {"$set": {"status": "removido", "saida_em": now_utc() - timedelta(days=8)}})
+    await db.users.update_many({"espaco_ativo": ctx["office_id"]}, {"$unset": {"espaco_ativo": ""}})
+    return {"ok": True}
 
 
 class SemDocsIn(BaseModel):
@@ -18174,7 +18199,8 @@ async def catalogo_get(perfil: str = "consumidor", para: Optional[str] = None):
     para=<perfil profissional>: a vitrine do consumidor sem os serviços que esse perfil já tem de forma semelhante."""
     c = _cob.CATALOGO
     if perfil == "consumidor":  # serviço que ainda não entrega resultado não é oferecido
-        return {"perfil": perfil, "para": para, "itens": [i for i in _cat.vitrine_para(c, para) if i["slug"] not in SERVICO_SEM_ENTREGA]}
+        return {"perfil": perfil, "para": para, "so_assinatura": True,
+                "itens": [{**i, "creditos_ia": _pf_creditos(i)} for i in _cat.vitrine_para(c, para) if i["slug"] not in SERVICO_SEM_ENTREGA]}
     if perfil in ("escritorio", "empresa"):
         return {"perfil": perfil, "itens": _cat.prateleira(c, perfil), "credito_avulso": _cob.CREDITO_AVULSO, "teste_gratis": _cob.TESTE_GRATIS.get(perfil), "planos": _planos_resumo(perfil), **({"grupos": _cat.grupos(c, perfil)} if perfil == "escritorio" else {})}
     if perfil == "contabil":  # 11 de 17: os 6 bloqueados não aparecem e a rota de consumo recusa (403)
@@ -18309,7 +18335,7 @@ async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
         if pl not in _cob.LIMITE_MES or body.pacote_usos not in [x["creditos"] for x in _cob.pacotes_uso(pl)]:
             raise HTTPException(status_code=400, detail="pacote_usos_invalido")
         itens.append({"tipo": "pacote_usos", "codigo": "pacote_usos", "descricao": f"Pacote de {body.pacote_usos} créditos adicionais de IA",
-                      "valor": round(body.pacote_usos * _cob.preco_uso(pl), 2), "usos": body.pacote_usos})
+                      "valor": _cob.PACOTES_IA[body.pacote_usos], "usos": body.pacote_usos})
     if not body.plano:
         itens = [dict(i, valor=_cob.preco_assento_extra(plano_precos)) if i["codigo"] == "assento" else i for i in itens]
     if not itens:
@@ -18799,6 +18825,8 @@ async def _motor_guardar(slug: str, dados: dict, r: dict, user_id: str, office_i
                                                    {"$set": {"rid": rid, "proximo": prox, "avisado": False, "em": now_utc()}}, upsert=True)
         r["lembrete"] = prox.astimezone(TZ).strftime("%d/%m/%Y")
         r["achados"].append({"nivel": "ok", "texto": f"Lembrete agendado: em {r['lembrete']} avisamos para refazer o planejamento com o CNIS novo e a portaria do ano."})
+    r["cliente"] = str(dados.get("cliente") or dados.get("nome") or "")[:120]  # o mesmo nome no app e no PDF
+    r["em"] = now_utc().isoformat()
     await db.motor_resultados.insert_one({"rid": rid, "slug": slug, "user_id": user_id, "office_id": office_id, "case_id": case_id, "dados": dados, "resultado": r, "em": now_utc()})
     if not office_id:  # profissional gera e já vê; o consumidor recebe o aviso para voltar ao relatório
         _acomp_bg(user_id, f"rel:{rid}", "Seu relatório está pronto", f"{r.get('titulo') or 'O resultado'} saiu. Veja o passo a passo de aplicação.", f"/servico/{slug}")
@@ -18900,7 +18928,7 @@ async def motor_ler_consumidor(slug: str, req: Request, user=Depends(get_user)):
 
 
 @api.post("/motores/{slug}/auto")
-async def motor_auto_consumidor(slug: str, user=Depends(get_user)):
+async def motor_auto_consumidor(slug: str, tentar: int = 0, user=Depends(get_user)):
     """Autopreenchimento com os documentos que o cliente já enviou em Meus documentos (o mais recente de cada tipo pedido)."""
     await _pago(user, slug)
     kinds = [d["kind"] for d in _mot.esquema(_motor_de(slug))["documentos"]]
@@ -18914,7 +18942,7 @@ async def motor_auto_consumidor(slug: str, user=Depends(get_user)):
         return {"usados": [], "dados": {}, "conferencia": [], "faltam": kinds}
     ids = sorted(d["doc_id"] for d in docs[:6])
     prev = await db.motor_autos.find_one({"user_id": user["user_id"], "slug": slug, "docs": ids}, {"_id": 0, "r": 1})
-    if prev:  # mesmos documentos: reaproveita a leitura, ou a falha dela (sem novo custo de IA a cada visita)
+    if prev and not (tentar and prev["r"].get("erro")):  # mesmos documentos: reaproveita a leitura (ou a falha, até o cliente pedir nova tentativa)
         return prev["r"]
     arqs = []
     for d in docs[:6]:
@@ -18972,8 +19000,23 @@ def _motor_res_pdf(d: dict, marca: Optional[dict] = None, preparado: str = "", k
         paras += ["Base normativa:"] + [f"• {x}" for x in r["base_legal"]]
     paras += [r.get("aviso") or "", f"Gerado em {_aware(d['em']).astimezone(TZ).strftime('%d/%m/%Y %H:%M')} por {(marca or {}).get('nome') or 'Aposentei!'}."]
     titulo = r["titulo"].replace("Planejamento previdenciário do empresário", "Proposta de planejamento previdenciário", 1) if plano and preparado else r["titulo"]
-    pdf = _render_pdf(titulo, [p for p in paras if p], marca=marca)
+    logo = None
+    if marca and marca.get("logo"):
+        with suppress(Exception):
+            logo = _io_bytes(marca["logo"]).getvalue()
+    try:
+        pdf = _relpdf.gerar({**r, "titulo": titulo}, logo_png=logo if marca else _logo_bytes(), nome_marca=(marca or {}).get("nome") or "Aposentei!",
+                            cliente=str(d["dados"].get("cliente") or d["dados"].get("nome") or ""), doc_id=f"#{d['rid'][-8:].upper()}",
+                            emissao=_aware(d["em"]).astimezone(TZ).strftime("%d/%m/%Y"), descricao=desc or "")
+    except Exception:  # nunca deixa o cliente sem o PDF: cai no modelo simples
+        logging.exception("relatorio_pdf")
+        pdf = _render_pdf(titulo, [p for p in paras if p], marca=marca)
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{d["slug"]}.pdf"'})
+
+
+def _logo_bytes():
+    b = _io_bytes(LOGO_PNG)
+    return b.getvalue() if hasattr(b, "getvalue") else b
 
 
 async def _marca_ctx(ctx) -> tuple:
@@ -19680,9 +19723,7 @@ async def _precos_planos_carregar():
     for k, anual in (g.get("anual") or {}).items():
         if k in _cob.ILIMITADOS:
             _cob.ILIMITADOS[k]["anual"] = float(anual)
-    for k, cr in (g.get("creditos") or {}).items():  # créditos do mês ajustados pela equipe (assinaturas do consumidor)
-        if k in _cob.PF_PLANOS:
-            _cob.LIMITE_MES[k] = int(cr)
+    # v4 (dez/2026): créditos fixos por nível (5, 10 e 20) em todas as contas; ajuste antigo da equipe não vale mais
 
 
 async def _margem_planos_pf(desde) -> list:

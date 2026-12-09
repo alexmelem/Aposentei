@@ -82,7 +82,7 @@ export function QuizPerfil({ perfil: p0, testID = "quiz-perfil", noEspaco = fals
         <View style={s.head}><MaterialCommunityIcons name="star-circle" size={24} color={colors.brandPrimary} /><Text style={s.tag}>O serviço principal para você</Text></View>
         <Text style={s.h} testID={`${testID}-resultado`}>{it?.nome || "Carregando…"}</Text>
         {it?.resultado || it?.descricao ? <Text style={s.p} numberOfLines={3}>{it.resultado || it.descricao}</Text> : null}
-        {perfil === "consumidor" && preco ? <Text style={s.preco}>{`R$ ${(preco / 100).toFixed(2).replace(".", ",").replace(",00", "")}${it.modelo === "assinatura" ? "/mês" : ""}`}</Text> : perfil === "consumidor" && it ? <Text style={s.preco}>Gratuito</Text> : null}
+        {perfil === "consumidor" && preco ? <Text style={s.preco}>{it.modelo === "assinatura" ? `R$ ${(preco / 100).toFixed(2).replace(".", ",").replace(",00", "")}/mês` : it.creditos_ia === 0 ? "Na assinatura · sem crédito" : "Na assinatura · 1 crédito de IA"}</Text> : perfil === "consumidor" && it ? <Text style={s.preco}>Gratuito</Text> : null}
         <Pressable testID={`${testID}-abrir`} onPress={() => abrir(fim)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Ver o serviço</Text></Pressable>
         <Pressable testID={`${testID}-refazer`} onPress={refazer} style={s.link} accessibilityRole="button"><Text style={s.linkT}>Refazer as perguntas</Text></Pressable>
       </>) : (<>

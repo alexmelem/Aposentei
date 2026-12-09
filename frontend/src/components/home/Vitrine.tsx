@@ -29,8 +29,8 @@ type Obj = { t: string; sub: string; icon: string; slugs?: string[] };
 const OBJ_PF: Record<string, Omit<Obj, "t">> = {
   "Entender o meu caso": { sub: "Descobrir o direito e conferir o CNIS", icon: "magnify" },
   "Conferir o que já foi concedido": { sub: "Valor do benefício e pagamento atrasado", icon: "cash-check" },
-  "Projetar o resultado": { sub: "Quando e com quanto se aposentar", icon: "chart-line" },
-  Agir: { sub: "Recurso, perícia e acompanhamento", icon: "gavel" },
+  "Planejar a aposentadoria": { sub: "Quando e com quanto se aposentar", icon: "chart-line" },
+  "Pedir e recorrer": { sub: "Recurso, perícia e acompanhamento", icon: "gavel" },
   "Recuperar imposto e contribuição": { sub: "Isenção, restituição e guias", icon: "cash-refund" },
 };
 const OBJ_PROF: Record<string, Obj[]> = {
@@ -58,7 +58,6 @@ const OBJ_PROF: Record<string, Obj[]> = {
 const PROF_T: Record<string, string> = { escritorio: "advogados e escritórios", contabil: "contadores", empresa: "empresas" };
 const brl = (c?: number | null) => (c == null ? "" : c === 0 ? "Gratuito" : `R$ ${(c / 100).toFixed(2).replace(".", ",").replace(",00", "")}`);
 const slugify = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
-const preco = (i: any) => (i.modelo === "assinatura" ? (i.preco_mensal_centavos ?? null) : (i.preco_centavos ?? null));
 
 /** Serviços por objetivo: cartões grandes para escolher o objetivo e, dentro dele, os serviços em cartões deslizantes. */
 export function Vitrine() {
@@ -98,7 +97,7 @@ export function Vitrine() {
     ? (i.slug === "diagnostico-caso" && prof === "escritorio" ? { pathname: "/(onboarding)/quiz", params: { modo: "advogado" } } : { pathname: "/previa/[slug]", params: { slug: i.slug, perfil: prof } })
     : { pathname: "/servico/[slug]", params: { slug: i.slug } }) as any);
   const rotulo = (i: any) => GRATIS_SEM_CONTA.includes(i.slug) ? (prof ? "Grátis, sem conta" : "Gratuito") : prof ? (i.slug === teste ? "Teste grátis com conta" : i.usa_ia === false ? "Sem custo de IA" : "Usa créditos de IA")
-    : i.modelo === "assinatura" ? `${brl(i.preco_mensal_centavos)}/mês` : brl(i.preco_centavos);
+    : i.modelo === "assinatura" ? `${brl(i.preco_mensal_centavos)}/mês` : i.creditos_ia === 0 ? "Na assinatura · sem crédito" : "Na assinatura · 1 crédito";
   const sel = objs.find((o) => o.t === aberto);
 
   return (
@@ -120,14 +119,13 @@ export function Vitrine() {
             <View style={s.grid}>
               {linha.map((o) => {
                 const on = aberto === o.t;
-                const ps = o.lista.map(preco).filter((x: any) => x);
                 return (
                   <Pressable key={o.t} testID={`caminho-${slugify(o.t)}`} accessibilityRole="button" accessibilityState={{ expanded: on }} accessibilityLabel={`${o.t}. ${o.sub}`}
                     onPress={() => setAberto(on ? null : o.t)} style={({ pressed }) => [s.obj, { width: `${100 / col - 2}%` as any }, on && s.objOn, pressed && { opacity: 0.85 }]}>
                     <View style={[s.ic, on && { backgroundColor: colors.brandPrimary }]}><MaterialCommunityIcons name={o.icon as any} size={26} color={on ? colors.onBrandPrimary : colors.brandPrimary} /></View>
                     <Text style={s.objT}>{o.t}</Text>
                     <Text style={s.objS} numberOfLines={2}>{o.sub}</Text>
-                    <Text style={s.objN}>{o.lista.length} {o.lista.length === 1 ? "serviço" : "serviços"}{!prof && ps.length ? ` · desde ${brl(Math.min(...ps))}` : ""}</Text>
+                    <Text style={s.objN}>{o.lista.length} {o.lista.length === 1 ? "serviço" : "serviços"}{!prof ? " · na assinatura" : ""}</Text>
                   </Pressable>
                 );
               })}

@@ -19,7 +19,7 @@ const SLOTS: Slot[] = [
   { key: "cpf", kind: "cpf", title: "CPF", hint: "Como obter: fotografe o cartão do CPF. Se o número já aparece no RG ou na CNH, pode pular. Sem o cartão, emita o comprovante grátis no site da Receita Federal.", ai: true },
   { key: "comprovante", kind: "comprovante", title: "Comprovante de residência", hint: "Como obter: fotografe uma conta de luz, água, gás ou telefone dos últimos 3 meses, no seu nome ou de alguém da família.", ai: true },
   { key: "ctps", kind: "ctps", title: "Carteira de Trabalho", hint: "Como obter: fotografe TODAS as páginas anotadas — a página da foto, a qualificação civil e cada contrato de trabalho (e anotações gerais). Se tem a Carteira de Trabalho Digital, abra o app, toque em “Enviar” e salve o PDF.", multi: true, pdf: true, ai: true },
-  { key: "cnis", kind: "cnis", title: "CNIS (extrato do INSS)", hint: "Como obter: entre no app ou site Meu INSS com sua conta gov.br, toque em “Extrato de Contribuição (CNIS)” e em “Baixar PDF”. Envie o PDF aqui.", pdf: true, paid: true },
+  { key: "cnis", kind: "cnis", title: "CNIS com remunerações (extrato do INSS)", hint: "Como obter: entre no app ou site Meu INSS com sua conta gov.br, toque em “Extrato de Contribuição (CNIS)” e em “Baixar PDF”. Envie o PDF aqui.", pdf: true, paid: true },
 ];
 const SKIP = /^(rg ou cnh e cpf|rg ou cnh|cpf|comprovante de resid[eê]ncia|carteira de trabalho( \(todas as páginas anotadas\))?|carteira de trabalho ou cnis|cnis( \(extrato do meu inss\))?)$/i;
 const FIELDS: { k: string; l: string; num?: boolean }[] = [

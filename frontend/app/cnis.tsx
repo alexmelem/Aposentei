@@ -164,7 +164,7 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
       {embedded ? null : <ScreenHeader title="Aposentadoria por tempo" />}
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <ScrollView ref={scrollRef} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
-        <Text style={styles.lead}>Envie o seu CNIS (extrato do INSS). O app calcula seu tempo de contribuição, verifica tempo especial pela sua profissão e mostra a regra de aposentadoria mais perto para você.</Text>
+        <Text style={styles.lead}>Envie o seu CNIS com remunerações (extrato do INSS com os salários). O app calcula seu tempo de contribuição, verifica tempo especial pela sua profissão e mostra a regra de aposentadoria mais perto para você.</Text>
         <AiNotice />
 
         {alert?.future && busy !== "calc" ? (

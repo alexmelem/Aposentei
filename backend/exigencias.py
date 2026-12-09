@@ -2,7 +2,7 @@
 empresa), a página do serviço mostra o que precisa ser enviado. Os tipos usam os mesmos códigos de Meus documentos."""
 
 D = {
-    "cnis": ("CNIS (extrato do INSS)", "PDF baixado do Meu INSS ou foto nítida de todas as páginas"),
+    "cnis": ("CNIS com remunerações (extrato do INSS)", "PDF do Meu INSS: Extrato de contribuição > Relações Previdenciárias e Remunerações"),
     "ppp": ("PPP (formulário da empresa sobre os riscos do trabalho)", "PDF ou foto de todas as páginas, com assinatura"),
     "ctps": ("Carteira de Trabalho", "Foto das páginas de contrato (modelo de papel) ou PDF exportado do app Carteira de Trabalho Digital"),
     "carta_inss": ("Carta do INSS (concessão ou negativa)", "PDF do Meu INSS ou foto da carta inteira"),

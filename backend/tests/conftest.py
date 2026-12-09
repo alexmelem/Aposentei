@@ -78,7 +78,7 @@ def _pedido_sem_cobranca(self, url, args, kwargs):
     slug = _re.search(r"/servicos/([^/]+)/pedido", url).group(1)
     pre = _orig_request(self, "GET", url.split("/api/")[0] + f"/api/catalogo?perfil=consumidor", timeout=30).json().get("itens", [])
     it = next((i for i in pre if i["slug"] == slug), None)
-    if not it or not (it.get("preco_centavos") or it.get("preco_mensal_centavos")):
+    if not it or it.get("modelo") == "avulso" or not (it.get("preco_centavos") or it.get("preco_mensal_centavos")):  # v4: avulso responde 409 SV-02 sem cobrar
         return _orig_request(self, "POST", url, *args, **kwargs)  # inexistente, em preparação ou gratuito: o app responde sem cobrar
     if not u.get("cpf"):
         return _orig_request(self, "POST", url, *args, **kwargs)

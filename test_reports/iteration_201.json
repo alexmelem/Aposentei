@@ -1,0 +1,27 @@
+{
+  "summary": "Frontend test at 390x844. Logged in as the client with CPF 998.569.829-01 and password teste123. Services were unlocked with ui_setup_iter201.py up and cleaned up with down. All 4 requested items PASS: (1) /servico/planejamento-empresario: the toggle servico-motor-como-cnis-toggle says 'Como conseguir: CNIS com remunerações'. Its steps include 'COM REMUNERAÇÕES', and the button servico-motor-como-cnis-apps-meuinss ('Abrir Meu INSS', 44px high) opens a popup at https://meu.inss.gov.br/#/login. The ctps toggle shows 'Abrir Carteira de Trabalho Digital' (servico-motor-como-ctps-apps-ctps), which opens servicos.mte.gov.br. The accordion keeps only one section open at a time. (2) GuiaDocs servico-docs-cnis 'Como obter o CNIS com remunerações' shows step 2 with 'COM REMUNERAÇÕES' and the button servico-docs-cnis-apps-meuinss, which opens meu.inss.gov.br. /documents (documentos-como-obter-cnis/ppp) also shows the Meu INSS button. (3) servico-docs-status shows 'Ainda falta enviar: CNIS com remunerações (extrato do INSS).' The motor list shows 'CNIS com remunerações:'. /cnis shows 'Envie o seu CNIS com remunerações'. (4) The AppLinks code picks the link with Platform.OS: ios goes to apps.apple.com id1243048358 / id1295257499, android goes to Play Store br.gov.dataprev.meuinss / br.gov.dataprev.carteiradigital, and web goes to the site. Native store links were checked in code only, not on a device.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/servico/planejamento-empresario (MotorServico como-ctps)", "issues": ["The 'Abrir Carteira de Trabalho Digital' button (297px wide, x 54 to 351) reaches past the right edge of the comoBox card at 390px. On narrower screens (320px) it will overflow. Suggestion: add flexShrink:1 to the AppLinks Text (s.t) or a maxWidth:'100%' on the btn with text wrapping. Reference: /app/frontend/src/components/servico/AppLinks.tsx:35-36"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter201.py"],
+  "action_items": [
+    "(Minor) AppLinks: let the button text wrap or shrink so 'Abrir/Baixar ou abrir Carteira de Trabalho Digital' does not reach past the card. On native the text is longer ('Baixar ou abrir ...'), so the risk is higher.",
+    "(Optional) /cnis: the cnis-open-meuinss button (app/cnis.tsx:208) always opens https://meu.inss.gov.br, even on iOS/Android. To match the request ('baixar ou abrir o app'), consider using <AppLinks apps={['meuinss']} /> there."
+  ],
+  "critical_code_review_comments": [
+    "AppLinks.tsx: Linking.openURL is called without catch. A rejection on native would go unhandled. Low risk with https URLs."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "100% (4/4 requested items)"},
+  "seed_data_creation": "Used ui_setup_iter201.py up (2 TEST pedidos, isento). down removed: pedidos 2, motor_autos 1. No accounts created.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Log in at /pin: tap pin-modo-senha, fill pin-cpf and pin-senha, tap pin-acao. Motor testIDs: servico-motor-como-{kind}-toggle and servico-motor-como-{kind}-apps-{meuinss|ctps}. GuiaDocs: servico-docs-{kind} and servico-docs-{kind}-apps-meuinss. On web the buttons open a popup (new tab).",
+  "rca_of_issue": ""
+}

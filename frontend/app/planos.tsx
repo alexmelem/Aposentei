@@ -94,7 +94,7 @@ export default function Planos() {
           <Text style={styles.h1} accessibilityRole="header">Escolha seu plano</Text>
         </View>
         <Text style={styles.lead}>Assinatura: acesso a qualquer serviço do seu perfil, sem cobrar por serviço. Quanto maior o ciclo, maior o desconto.</Text>
-        <Text style={styles.muted} testID="planos-uso-justo">O processamento com IA tem limite mensal de usos por causa do uso de dados. Passou do limite? Compre um pacote de usos adicionais, com preço proporcional ao plano.</Text>
+        <Text style={styles.muted} testID="planos-uso-justo">Cada serviço que usa IA gasta 1 crédito: Básico 5, Intermediário 10 e Pró 20 por mês (não acumulam). Acabou? Pacotes de 5 créditos por R$ 49,90, 10 por R$ 99,80 ou 20 por R$ 199,60.</Text>
 
         {sub?.bloqueado ? <Text style={[styles.lead, { color: colors.error, fontWeight: "700" }]} testID="plans-bloqueado">Uso dos serviços bloqueado por atraso. Pague a cobrança em aberto para desbloquear na hora.</Text> : null}
         {sub?.aviso_cobranca?.invoice_url ? (

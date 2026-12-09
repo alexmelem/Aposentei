@@ -1,0 +1,43 @@
+{
+  "summary": "Frontend-only test of the more visible autofill box, the '+ Incluir trabalho' label and the /escritorio Voltar fallback, at 390x844 and 1280x800. I logged in as the client (CPF + senha) on /servico/planejamento-empresario, after unlocking it through a TEST_ Básico subscription that was then removed. The box servico-motor-auto-box shows a 2px brandPrimary border (rgb 208,97,58), a tertiary background, an icon, the title 'Comece por aqui: o app preenche para você', the help text, a filled 56px 'Enviar documentos para preencher' button (-ler), a white 52px bordered 'Usar meus documentos já enviados' button (-auto) and the photo tip. Tapping -auto works without a crash; it used a cached /auto result, so no AI cost. Tapping -ler opens the file picker (multiple=true); no file was uploaded, to avoid AI cost. The 'Seus empregos' table shows '+ Incluir trabalho'; adding and removing a row works. All other motor tables resolve to '+ Incluir outro' (checked against all ESQUEMAS). Voltar on /escritorio with no history goes to /profile for a web professional, on mobile and desktop, so the iter204 loop is fixed. Excluir espaço also lands on /profile. No page errors and no horizontal overflow at either viewport. Main problem: the cached result of a failed reading is shown as 'Você ainda não enviou os documentos', even though the client has CNIS and CTPS uploaded.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/motores/{slug}/auto", "issue": "When a reading fails, the failure is cached in motor_autos for that set of documents ('or the failure of it'). Every later tap on 'Usar meus documentos já enviados' returns the same failure and never tries again until the documents change. The client has no way to retry."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MotorServico auto result", "issue": "If /auto returns {usados: [], erro: 'leitura_falhou'}, auto() calls setConf({vazio: true}), and the screen shows 'Você ainda não enviou os documentos deste serviço'. This happens even though the user HAS documents of the required kinds. Reproduced with teste@inssfacil.com (has cnis and ctps; motor_autos for planejamento-empresario has erro='leitura_falhou'). It should say the reading failed and suggest sending a clearer photo or filling in by hand. Reference: MotorServico.tsx:55,148", "testID": "servico-motor-sem-docs", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/servico/planejamento-empresario (MotorServico)", "issues": [
+        "The 'Comece por aqui' box starts about 1085px below the top of the motor at 390px width (absolute Y 3153). It comes after the 'O que cada documento precisa ter' card (845px tall with 5 'Como conseguir' entries). The title says 'start here', but the user has to scroll past a long list first. Consider moving the box above the docs card, or collapsing that card.",
+        "The primary filled button ('Enviar documentos para preencher') comes after the secondary 'Usar meus documentos já enviados'. For clients who already uploaded documents this order is fine; just confirm it is intended.",
+        "Table rows still say 'Linha 1', 'Linha 2' and the delete icon's accessibilityLabel is 'Remover linha', while the add button now says '+ Incluir trabalho'. Use 'Trabalho 1' and 'Remover trabalho' for employment tables (MotorServico.tsx:165-166).",
+        "ListaVinculos (used in LeituraDocs) still shows '+ Incluir vínculo' for an employment list. For consistency with the user's request, consider '+ Incluir trabalho' (ListaVinculos.tsx:62)."
+      ]},
+      {"screen": "Excluir espaço", "issues": ["After deleting, the app goes to /profile correctly but shows no confirmation message (still open from iter204)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/scripts_iter205_check.py", "/app/backend/tests/scripts_iter205_autos.py", "/app/backend/tests/scripts_iter205_owner_flags.py", "/app/backend/tests/ui_setup_iter202.py", "/app/backend/tests/ui_setup_iter204_office.py"],
+  "action_items": [
+    "MotorServico.auto(): when j.erro === 'leitura_falhou', show a 'could not read your documents' message instead of conf.vazio, which says no documents were sent.",
+    "Backend /motores/{slug}/auto: allow a retry after a cached 'leitura_falhou' (for example, do not reuse a failure result when the user taps manually, or let it expire).",
+    "Consider rendering the 'Comece por aqui' box before the 'O que cada documento precisa ter' card, so the autofill call to action is the first thing in the motor.",
+    "Rename the 'Linha N' row header and 'Remover linha' label in employment tables to match '+ Incluir trabalho'. Optionally change ListaVinculos '+ Incluir vínculo' to '+ Incluir trabalho'."
+  ],
+  "critical_code_review_comments": [
+    "The office motor (base /office/motores) only shows the -ler button inside the box; that is correct, since the auto flow is consumer only.",
+    "The 'Comece por aqui' lead text says 'Envie a foto ou o PDF'. The -ler button opens a multi-file picker limited to 6 files; this matches the text."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "not tested (frontend only)", "frontend": "92% (all 5 requested checks pass; 1 misleading message after a failed reading)"},
+  "seed_data_creation": "Temporary only, all removed: a TEST_ Básico subscription order plus 1 ilim_pf_usos record (ui_setup_iter202 up/down), and a TEST_ Iter204 UI owner with its office (ui_setup_iter204_office up/down; the office was deleted through the UI). No real data was changed. The motor_autos cache for teste and planejamento-empresario existed before this run and was not changed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Client motor UI: run python tests/ui_setup_iter202.py up. Log in at /(auth)/pin with pin-modo-senha, CPF 99856982901 and senha teste123. Open /servico/planejamento-empresario, tap servico-usar-ilimitado, then use the servico-motor-* testIDs (auto-box, auto, ler, add, linha-N, remover-N). Finish with 'down'. Tapping -auto is free while motor_autos is cached. Do NOT upload files through -ler, because it costs AI. Office owner: run ui_setup_iter204_office.py up, then scripts_iter205_owner_flags.py to skip the modals, log in with the printed CPF + PIN 4821, and finish with 'down'.",
+  "rca_of_issue": "Misleading 'sem docs' message: backend /auto returns usados=[] together with erro='leitura_falhou' for a failed (cached) reading. The frontend only checks usados.length, so it treats the failure the same as having no documents."
+}

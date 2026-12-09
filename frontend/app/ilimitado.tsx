@@ -28,7 +28,7 @@ export default function IlimitadoConsumidor() {
     api<any>("/consumidor/ilimitado").then(setInfo).catch(() => setInfo(false));
     // serviços pagos avulsos do consumidor, para comparar com o plano
     api<any>("/catalogo?perfil=consumidor").then((r) => {
-      const it = (r.itens || []).filter((i: any) => i.modelo === "avulso" && i.preco_centavos > 0);
+      const it = (r.itens || []).filter((i: any) => i.modelo === "avulso");
       setServs(it); setMarc((m) => (m.length ? m : it.slice(0, 3).map((i: any) => i.slug)));
     }).catch(() => {});
   }, []));
@@ -45,8 +45,8 @@ export default function IlimitadoConsumidor() {
     } catch (e: any) { let t = "Não foi possível comprar agora."; try { t = JSON.parse(e.message).texto || t; } catch {} setMsg({ ok: false, t: String(e?.message) === "cpf_obrigatorio" ? "Cadastre seu CPF em Conta para comprar." : t }); }
     finally { setBusy(false); }
   };
-  const avulso = servs.filter((i) => marc.includes(i.slug)).reduce((t, i) => t + i.preco_centavos / 100, 0);
-  const economia = c ? avulso - c.por_mes : 0;  // um mês de uso: serviços marcados × mensalidade do ciclo
+  const usaCred = servs.filter((i) => marc.includes(i.slug)).reduce((t, i) => t + (i.creditos_ia ?? 1), 0);  // 1 crédito por serviço que usa IA
+  const limPlano = (info?.planos || []).find((p: any) => p.plano === plano)?.limite_mes ?? 0;
   const assinar = async () => {
     if (!user) { await AsyncStorage.setItem("apos_login", "/ilimitado"); router.push({ pathname: "/(auth)/pin", params: { modo: "criar" } } as any); return; }
     setBusy(true); setMsg(null);
@@ -67,8 +67,8 @@ export default function IlimitadoConsumidor() {
       {info === null ? <ActivityIndicator style={{ marginTop: spacing.xl }} color={colors.brandPrimary} /> : info === false ? <Text style={[s.d, { padding: spacing.lg }]}>Não foi possível carregar o plano.</Text> : (
         <ScrollView contentContainerStyle={[s.scroll, { paddingBottom: insets.bottom + spacing.xl }]}>
           <Text style={s.h1} accessibilityRole="header">Assinaturas para você</Text>
-          <Text style={s.body}>Todos os serviços pagos ficam liberados: relatórios, simulação, revisão, recurso, perícia, isenção de IR, restituição, guia e planejamento. O uso é medido em créditos (1 crédito = R$ 1 do preço avulso), que renovam todo mês.</Text>
-          <Text style={s.d} testID="ilim-limite">O serviço mais caro usa {info.maior_servico_creditos} créditos. Básico: cabe 1 vez por mês. Intermediário: 3 vezes. Pró: 5 vezes. Acabou o crédito do mês? Compre um pacote adicional, ao preço proporcional do seu plano.</Text>
+          <Text style={s.body}>Todos os serviços pagos ficam liberados: relatórios, simulação, revisão, recurso, perícia, isenção de IR, restituição, guia e planejamento. Cada serviço que usa IA gasta 1 crédito; os de cálculo não gastam. Os créditos renovam todo mês e não acumulam.</Text>
+          <Text style={s.d} testID="ilim-limite">Básico: 5 créditos por mês. Intermediário: 10. Pró: 20. Acabou? Compre um pacote: 5 créditos por R$ 49,90, 10 por R$ 99,80 ou 20 por R$ 199,60.</Text>
           {info.ativo ? (<>
             <Text style={[s.body, { color: colors.success, fontWeight: "800" }]} testID="ilim-ativo">Sua assinatura {info.uso?.plano ? (info.planos || []).find((p: any) => p.plano === info.uso.plano)?.nome?.replace("Assinatura ", "") : ""} está ativa{info.pedido?.pago_ate ? ` até ${new Date(info.pedido.pago_ate).toLocaleDateString("pt-BR")}` : ""}.</Text>
             {info.uso ? (
@@ -116,7 +116,7 @@ export default function IlimitadoConsumidor() {
             ) : null}
             {servs.length ? (
               <View style={s.box} testID="ilim-comparar">
-                <Text style={s.lbl}>Compare: marque os serviços que você pretende usar no período</Text>
+                <Text style={s.lbl}>Marque os serviços que pretende usar no mês: cada um que usa IA gasta 1 crédito</Text>
                 {servs.map((i) => {
                   const on = marc.includes(i.slug);
                   return (
@@ -124,16 +124,14 @@ export default function IlimitadoConsumidor() {
                       accessibilityRole="checkbox" accessibilityState={{ checked: on }} style={s.linha}>
                       <View style={[s.chk, on && s.chkOn]}>{on ? <Text style={{ color: colors.onBrandPrimary, fontWeight: "800" }}>✓</Text> : null}</View>
                       <Text style={[s.d, { flex: 1, color: colors.onSurface }]}>{i.nome}</Text>
-                      <Text style={s.v}>{brl(i.preco_centavos / 100)}</Text>
+                      <Text style={s.v}>{i.creditos_ia === 0 ? "sem crédito" : "1 crédito"}</Text>
                     </Pressable>
                   );
                 })}
-                {c && economia > 0 ? (<>
                 <View style={s.sep} />
-                <View style={s.linha}><Text style={[s.d, { flex: 1 }]}>Pagando cada serviço no mês</Text><Text style={s.v} testID="ilim-comp-avulso">{brl(avulso)}</Text></View>
-                {c ? <View style={s.linha}><Text style={[s.d, { flex: 1 }]}>Na assinatura ({ciclo}), por mês</Text><Text style={s.v} testID="ilim-comp-plano">{brl(c.por_mes)}</Text></View> : null}
-                <Text style={[s.body, { fontWeight: "800", color: colors.success }]} testID="ilim-comp-resultado">Você economiza {brl(economia)} por mês com a assinatura.</Text>
-                </>) : <Text style={s.d} testID="ilim-comp-dica">Marque os serviços que pretende usar: mostramos a economia quando a assinatura sair mais barato.</Text>}
+                <Text style={[s.body, { fontWeight: "800", color: usaCred <= limPlano ? colors.success : colors.warning }]} testID="ilim-comp-resultado">
+                  {usaCred <= limPlano ? `Você usaria ${usaCred} de ${limPlano} créditos do mês: este plano cobre.` : `Você usaria ${usaCred} créditos e este plano tem ${limPlano}: escolha um plano maior ou compre um pacote adicional.`}
+                </Text>
               </View>
             ) : null}
             <Text style={s.lbl}>Forma de pagamento</Text>

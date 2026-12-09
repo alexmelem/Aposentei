@@ -1,0 +1,45 @@
+{
+  "summary": "Retest of iter202 plus the new report design. Backend: 13/13 pytest pass (test_iter203_pacote_escritorio_pdf_grupos.py). The office pack (POST /office/billing/orders pacote_usos) now costs R$ 49,90 / 99,80 / 199,60 on both Intermediário and Pró, and 7 is refused. The consumer catalog uses the groups 'Planejar a aposentadoria' and 'Pedir e recorrer'. acompanhamento-caso is modelo avulso with creditos_ia 0, no monthly price, and a one-off order returns 409 SV-02. GET /motores/resultado/{rid}/pdf (also with ?token=) and /office/.../pdf with the office's own brand return a valid PDF in the new layout. Checked by text extraction and by rendering the pages; there were no relatorio_pdf exceptions in the logs, so it did not fall back to the old model. Frontend at 390x844: the consumer home shows the new group names and 'N serviços · na assinatura' cards, with no 'desde R$' and no 'Avulso'. Vantagens and /ilimitado have the new text, with no '1 crédito = R$ 1'. Wording is correct: 'pela sua assinatura', 'Incluído na sua assinatura', '1 crédito de IA'. /servico/planejamento-empresario as a subscriber: the gradient 'Ver resultado' button with an arrow works (342x56). The result shows the dark band, the seal, the large title, the record card with the masked CPF ***.569.829-**, the RESUMO DO RESULTADO grid with icons, 7 section cards, and the tickable step list (1 de 5 feitos). The PDF opens in a new tab. Bugs: the step chip never shows 'Passo 1 de 3 · Documentos'; the seal always says 'Análise concluída' even when there are points needing attention; the 'Cliente' in the app's record card differs from the PDF. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/motores/resultado/{rid}/pdf (relatorio_pdf.py)", "issue": "Layout: _secao has no repeatRows=1. A long section split across pages loses its header: on page 4, 'Palavras deste relatório' sits alone at the bottom and its items continue on page 5 with no header. KeepTogether on sections with ≤6 items leaves big blank areas (page 1 is half empty; 6 pages for planejamento). No page numbers."},
+      {"endpoint": "relatorio_pdf.py:43,52", "issue": "Plural written as 'ponto(s)': '2 PONTO(S) DE ATENÇÃO' and '2 ponto(s) pedem atenção'. The app already uses proper singular/plural ('ponto pede' / 'pontos pedem')."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MotorServico PassoBarra", "issue": "The step chip never shows 'Passo 1 de 3 · Documentos'. A fresh form opens at 'Passo 2 de 3 · Perguntas' with the 2nd segment filled before anything is typed. Cause: MotorServico.tsx:110 uses `Object.keys(dados).length || linhas.length ? 2 : 1`, and linhas starts as [{}] (line 27), so linhas.length is always 1. Fix: count only rows with a filled value (linhas.some(l => Object.values(l).some(Boolean))).", "testID": "servico-motor-passo", "priority": "MEDIUM"},
+      {"component": "RelatorioTopo selo", "issue": "The seal is hard-coded to 'Análise concluída' (RelatorioTopo.tsx:30) even when Situação says '2 pontos pedem atenção'. The PDF seal shows '2 PONTO(S) DE ATENÇÃO'. Make it depend on pendencias.", "testID": "servico-motor-res-topo", "priority": "MEDIUM"},
+      {"component": "RelatorioTopo ficha", "issue": "Cliente and CPF come from the logged-in user (useAuth, RelatorioTopo.tsx:35-36), but the title and the PDF use dados.cliente. On planejamento-empresario with cliente='TEST_ Iter203 UI', the app shows 'Cliente: Maria Teste' while the PDF shows 'Cliente: TEST_ Iter203 UI'. Emissão uses the device's current date (hoje()) instead of the result date (d.em), so reopening an old result shows today's date. The PDF ficha has no CPF while the app does.", "testID": "servico-motor-res-ficha", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Resultado (RelatorioTopo)", "issues": ["Icon matching: 'Custo até aposentar' gets the calendar icon because /aposenta/ is tested before custo (RelatorioTopo.tsx:8-11). Check cost before date, or match on the label only."]},
+      {"screen": "/servico/[slug] subscriber", "issues": ["Button 'Usar pela assinatura (liberado: só cálculo, não gasta créditos de IA)' wraps to 3 lines with tight vertical padding.", "acompanhamento-caso is described as 'é só cálculo', but it is monitoring of the case, not a calculation. Adjust the copy for this slug."]},
+      {"screen": "Home (Vantagens contabil)", "issues": ["Vantagens.tsx:17 still says 'com preço por auditoria'. This is stale under the v4 subscription-only model."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter203_pacote_escritorio_pdf_grupos.py", "/app/test_reports/pytest/iter203.xml"],
+  "action_items": [
+    "MotorServico.tsx:110: the step counter must ignore the empty initial row so that 'Passo 1 de 3 · Documentos' shows on a fresh form",
+    "RelatorioTopo.tsx:30: the seal should say 'N ponto(s) de atenção' (warning style) when pendencias > 0, like the PDF",
+    "RelatorioTopo: pass cliente (dados.cliente || user.name) and the result date (em) from the motor result so the app ficha matches the PDF; consider adding the masked CPF to the PDF ficha",
+    "relatorio_pdf.py: add repeatRows=1 in _secao, write proper singular/plural instead of 'ponto(s)', and consider page numbers",
+    "Copy: acompanhamento-caso 'só cálculo' text; Vantagens contabil 'preço por auditoria'",
+    "Optional: fix the icon regex order in RelatorioTopo (cost vs date)"
+  ],
+  "critical_code_review_comments": [
+    "_motor_res_pdf silently falls back to the old _render_pdf if relatorio_pdf fails (only logging.exception). This is fine for the user, but add a metric or alert so regressions are not hidden.",
+    "cobranca.py mutates CATALOGO at import (ATO_NOVO, acompanhamento-caso to avulso with preco_centavos 1990). preco_centavos is still exposed for a service that is no longer sold on its own. Harmless because the one-off order returns 409, but it could resurface in other UIs.",
+    "server.py:18196 comment ('1, 2 ou 3 vezes o crédito do Básico') is outdated; the packs are now fixed at 5/10/20."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter203_pacote_escritorio_pdf_grupos.py (new)"],
+  "success_rate": {"backend": "100% (13/13)", "frontend": "~85% (all requested flows work; 3 medium UI bugs in the step chip and report header)"},
+  "seed_data_creation": "Temporary data only, all removed. Backend tests: TEST_ office users and offices (escritorio inter/pro), their billing_orders and motor_resultados, and an isento planejamento pedido for teste@inssfacil.com. UI: ui_setup_iter202.py up/down, plus 1 motor_resultado, 1 lembrete and 1 passos_feitos (rid mr_771d42138bd749), all deleted. No real charge was made and no low-credit e-mail was triggered.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest tests/test_iter203_pacote_escritorio_pdf_grupos.py; it cleans up after itself. For UI: ui_setup_iter202.py up, log in at /(auth)/pin (pin-modo-senha, pin-cpf 99856982901, pin-senha teste123, pin-acao), open /servico/planejamento-empresario, click servico-usar-ilimitado, fill servico-motor-cliente/objetivo-meta/sexo-m/nascimento/tempo_anos/media_atual/forma-pro_labore, then click servico-motor-calcular. Result testIDs: servico-motor-res-topo/-ficha/-resumo/-bloco-N/-passos-passo-N/-pdf. Afterwards delete motor_resultados, lembretes_planejamento and passos_feitos for the new rid, then run ui_setup_iter202.py down. The visitor root URL goes to /perfil-inicial; click perfil-consumidor to reach the consumer home.",
+  "rca_of_issue": "Passo chip: linhas is initialised to [{}], so linhas.length is truthy from the first render and the step is always 2. Seal: the RelatorioTopo seal text is a constant and ignores pendencias. Ficha mismatch: the app reads Cliente/CPF from the auth context, while the backend PDF uses dados.cliente and the em timestamp."
+}

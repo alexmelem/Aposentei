@@ -1,3 +1,4 @@
+import { AppLinks, APP_DO_DOC } from "@/src/components/servico/AppLinks";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -43,9 +44,9 @@ const PADRAO: Guia = { titulo: "Como usar o resultado", passos: [
   "Se tiver dúvida, fale com o suporte pelo app."] };
 
 const DOCS: Guia[] = [
-  { kind: "cnis", titulo: "Como obter o CNIS", passos: [
+  { kind: "cnis", titulo: "Como obter o CNIS com remunerações", passos: [
     "Abra o Meu INSS (site meu.inss.gov.br ou aplicativo) e entre com a sua conta gov.br.",
-    "Na tela inicial, toque em Extrato de contribuição (CNIS).",
+    "Na tela inicial, toque em Extrato de contribuição (CNIS) e escolha o extrato COM REMUNERAÇÕES (Relações Previdenciárias e Remunerações). O extrato simples não serve: sem os salários não dá para calcular.",
     "Escolha Baixar PDF e salve o arquivo no celular ou no computador.",
     "Envie o PDF aqui mesmo, no espaço do CNIS desta tela."] },
   { kind: "ppp", titulo: "Como obter o PPP", passos: [
@@ -84,6 +85,7 @@ export function GuiaDocs({ testID = "guia-docs", enviados = [], so }: { testID?:
           {aberto === k ? g.passos.map((p, i) => (
             <View key={i} style={s.row}><View style={s.num}><Text style={s.numT}>{i + 1}</Text></View><Text style={s.p}>{p}</Text></View>
           )) : null}
+          {aberto === k ? <AppLinks apps={APP_DO_DOC[g.kind || ""] || []} testID={`${testID}-${g.kind}-apps`} /> : null}
         </View>
       ))}
     </View>

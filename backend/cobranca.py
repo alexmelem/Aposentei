@@ -27,7 +27,7 @@ FOLHA_KINDS = ("contabil", "empresa")
 PECA_KINDS = ("escritorio",)  # adicional de peça judicial: só na assinatura jurídico (advogado e escritório)
 TESTE_PLANO = {"escritorio": "ilim_escritorio", "contabil": "ilim_contador", "empresa": "ilim_empresa"}  # link de teste de 24 h  # adicional da folha: só na assinatura do contador e da empresa
 IA_FRANQUIA = 150
-CREDITO_AVULSO = 7.0
+CREDITO_AVULSO = 9.98  # v4: preço de 1 crédito nos pacotes adicionais (5 por R$ 49,90)
 # dez/2026 (v3): todos os perfis com as mesmas três assinaturas — Básico R$ 49,90, Intermediário R$ 149,90 e Pró R$ 229,90 por mês
 # (anual = tabela × 12 × 0,80). Uso de IA limitado por créditos, com pacote adicional. No Pró, marca própria e peças adicionais já vêm incluídas.
 NIVEIS = (("", "Básico", 479.04, 1, 1), ("_inter", "Intermediário", 1439.04, 3, 3), ("_pro", "Pró", 2207.04, 5, 5))  # sufixo, nome, anual, x créditos, assentos
@@ -64,12 +64,9 @@ def preco_uso(plano: str) -> float:
 
 
 def pacotes_uso(plano: Optional[str]) -> list:
-    if plano in PF_PLANOS:
-        return [{"creditos": n, "usos": n, "valor": round(n * tabela_mensal(plano) / LIMITE_MES[plano], 2)} for n in PACOTES_PF]
     if plano not in LIMITE_MES:
         return []
-    b = LIMITE_MES[plano] // ILIMITADOS[plano]["multiplo"]  # pacote = 1, 2 ou 3 vezes o crédito do Básico
-    return [{"creditos": n, "usos": n, "valor": round(n * preco_uso(plano), 2)} for n in (b, 2 * b, 3 * b)]
+    return [{"creditos": n, "usos": n, "valor": v} for n, v in PACOTES_IA.items()]
 
 
 def inicio_mes(t: Optional[datetime] = None) -> datetime:
@@ -168,11 +165,20 @@ def exibicao_plano(plano: str, periodicidade: str) -> dict:
 PACOTES = {50: 199.0, 150: 499.0, 400: 1199.0}  # v12: validade de 12 meses
 import catalogo as _cat  # noqa: E402
 CATALOGO = _cat.carregar()
+ATO_NOVO = {"Projetar o resultado": "Planejar a aposentadoria", "Agir": "Pedir e recorrer"}  # dez/2026: nomes mais claros dos grupos
+for _it in CATALOGO.get("consumidor", []):
+    _it["ato"] = ATO_NOVO.get(_it.get("ato") or "", _it.get("ato"))
+    if _it.get("slug") == "acompanhamento-caso" and _it.get("modelo") == "assinatura":  # v4: entra na assinatura, sem mensalidade à parte
+        _it.update(modelo="avulso", preco_centavos=_it.get("preco_mensal_centavos") or 1990, preco_mensal_centavos=None, preco_anual_centavos=None)
 # créditos do consumidor seguem o serviço mais caro do catálogo: Básico cabe 1 vez por mês, Intermediário 3 e Pró 5
 MAIOR_PF = max((int(round((i.get("preco_centavos") or 0) / 100)) for i in CATALOGO.get("consumidor", []) if i.get("modelo") == "avulso"), default=147)
 # profissional: a mesma regra no crédito do perfil — o serviço de maior crédito cabe 1 (Básico), 3 (Intermediário) ou 5 (Pró) vezes por mês
 MAIOR_KIND = {"consumidor": MAIOR_PF, **{k: max((int(i.get("creditos") or 0) for i in CATALOGO.get(k, [])), default=27) for k in ("escritorio", "contabil", "empresa")}}
-LIMITE_MES.update({k: MAIOR_KIND[p["kind"]] * p["multiplo"] for k, p in ILIMITADOS.items()})
+# dez/2026 (v4): sem compra avulsa. Todas as contas: Básico 5, Intermediário 10 e Pró 20 créditos de IA por mês (não acumulam);
+# cada serviço que usa IA gasta 1 crédito; serviço só de cálculo não gasta.
+CREDITOS_NIVEL = {"Básico": 5, "Intermediário": 10, "Pró": 20}
+LIMITE_MES.update({k: CREDITOS_NIVEL.get(p.get("nivel") or "", 5) for k, p in ILIMITADOS.items()})
+PACOTES_IA = {5: 49.90, 10: 99.80, 20: 199.60}  # pacote adicional de créditos de IA, igual para todas as contas (vale no mês da compra)
 PACOTES_PF = (MAIOR_PF, 2 * MAIOR_PF, 3 * MAIOR_PF)
 DESCONTO_ANUAL_CONSUMIDOR = 15  # cliente (pessoa física): o anual é 15% de desconto sobre 12 mensalidades; crédito a mais é só nos planos profissionais
 for _it in CATALOGO.get("consumidor", []):
@@ -261,7 +267,8 @@ CUSTO_LEITURA_IA = 1
 
 
 def custo(servico: str, reaproveita: bool = False, perfil: str = "escritorio", funcoes: int = 0) -> int:
-    return _cat.consumir_credito(CATALOGO, perfil, servico, reaproveita, funcoes)
+    _cat.consumir_credito(CATALOGO, perfil, servico, reaproveita, funcoes)  # valida (serviço existe, não está bloqueado nem provisório)
+    return 0 if servico in SEM_IA else 1  # v4: 1 crédito por serviço que usa IA
 
 
 async def ensure_indexes(db):

@@ -1,3 +1,6 @@
+import { LinearGradient } from "expo-linear-gradient";
+import { RelatorioTopo, SecaoCard } from "@/src/components/servico/RelatorioTopo";
+import { AppLinks, APP_DO_DOC } from "@/src/components/servico/AppLinks";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
@@ -45,11 +48,13 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
     setConf(j);
   };
 
-  const auto = async () => {
+  const auto = async (tentar = false) => {
     setBusy("ler"); setErr(null);
     try {
-      const j = await api<any>(`/motores/${slug}/auto`, { method: "POST" });
-      if (j.usados?.length) aplicar(j); else setConf({ vazio: true, faltam: j.faltam });
+      const j = await api<any>(`/motores/${slug}/auto${tentar ? "?tentar=1" : ""}`, { method: "POST" });
+      if (j.usados?.length) aplicar(j);
+      else if (j.erro) setErr("Não conseguimos ler os seus documentos agora. Toque em \"Usar meus documentos já enviados\" para tentar de novo, envie uma foto mais nítida ou preencha à mão.");
+      else setConf({ vazio: true, faltam: j.faltam });
     } catch (e: any) { setErr(msgErro(e, "Não conseguimos ler os seus documentos agora. Envie um arquivo ou preencha à mão.")); } finally { setBusy(""); }
   };
 
@@ -104,8 +109,28 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
   if (esq === false) return null;
   return (
     <View style={s.root} testID={testID}>
-      <Text style={s.h2}>Preencher e calcular</Text>
-      <Text style={s.small}>{esq.intro}</Text>
+      <PassoBarra passo={res ? 3 : Object.values(dados).some((v) => String(v ?? "").trim()) || linhas.some((l) => Object.values(l).some((v) => String(v ?? "").trim())) ? 2 : 1} testID={`${testID}-passo`} />
+      <Text style={s.h1}>{res ? "Resultado pronto" : "Preencher e calcular"}</Text>
+      <Text style={s.lead}>{esq.intro}</Text>
+      <View style={s.autoBox} testID={`${testID}-auto-box`}>
+      <View style={{ flexDirection: "row", gap: spacing.sm, alignItems: "center" }}>
+        <View style={s.autoIc}><MaterialCommunityIcons name="file-document-multiple-outline" size={26} color={colors.onBrandPrimary} /></View>
+        <View style={{ flex: 1 }}>
+          <Text style={s.autoT}>Comece por aqui: o app preenche para você</Text>
+          <Text style={s.lead}>Envie a foto ou o PDF dos documentos (até 6 de uma vez). O app lê, preenche os campos abaixo e você só confere.</Text>
+        </View>
+      </View>
+      {busy === "ler" ? <View style={s.ach} testID={`${testID}-lendo`}><ActivityIndicator color={colors.brandPrimary} /><Text style={s.small}>Lendo os documentos e preenchendo os campos…</Text></View> : null}
+      {consumidor ? (
+        <Pressable testID={`${testID}-auto`} onPress={() => auto(true)} disabled={!!busy} style={[s.btn2, s.btnBranco, busy && { opacity: 0.6 }]} accessibilityRole="button">
+          <MaterialCommunityIcons name="folder-account-outline" size={24} color={colors.brandPrimary} /><Text style={s.btn2T}>Usar meus documentos já enviados</Text>
+        </Pressable>
+      ) : null}
+      <Pressable testID={`${testID}-ler`} onPress={ler} disabled={!!busy} style={[s.btn, { flexDirection: "row", gap: spacing.xs }, busy && { opacity: 0.6 }]} accessibilityRole="button">
+        <MaterialCommunityIcons name="camera-plus-outline" size={24} color={colors.onBrandPrimary} /><Text style={s.btnT}>Enviar documentos para preencher</Text>
+      </Pressable>
+      <Text style={s.small}>Dica: foto com boa luz, a folha inteira e sem cortes. Não tem o documento agora? Preencha à mão abaixo.</Text>
+      </View>
       {esq.documentos?.length ? (
         <View style={s.card} testID={`${testID}-docs`}>
           <Text style={s.t}>O que cada documento precisa ter</Text>
@@ -117,20 +142,11 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
                 <MaterialCommunityIcons name={como === k ? "chevron-up" : "chevron-down"} size={24} color={colors.brandPrimary} />
               </Pressable>
               {como === k ? passos.map((p: string, i: number) => <Text key={i} style={s.small}>{i + 1}. {p}</Text>) : null}
+              {como === k ? <AppLinks apps={APP_DO_DOC[k] || []} testID={`${testID}-como-${k}-apps`} /> : null}
             </View>
           ))}
         </View>
       ) : null}
-      <Text style={s.t}>Preencher automaticamente</Text>
-      {busy === "ler" ? <View style={s.ach} testID={`${testID}-lendo`}><ActivityIndicator color={colors.brandPrimary} /><Text style={s.small}>Lendo os documentos e preenchendo os campos…</Text></View> : null}
-      {consumidor ? (
-        <Pressable testID={`${testID}-auto`} onPress={auto} disabled={!!busy} style={[s.btn2, busy && { opacity: 0.6 }]} accessibilityRole="button">
-          <MaterialCommunityIcons name="folder-account-outline" size={22} color={colors.brandPrimary} /><Text style={s.btn2T}>Usar meus documentos já enviados</Text>
-        </Pressable>
-      ) : null}
-      <Pressable testID={`${testID}-ler`} onPress={ler} disabled={!!busy} style={[s.btn2, busy && { opacity: 0.6 }]} accessibilityRole="button">
-        <MaterialCommunityIcons name="file-search-outline" size={22} color={colors.brandPrimary} /><Text style={s.btn2T}>Enviar documentos para preencher (até 6)</Text>
-      </Pressable>
       {conf?.vazio ? <Text style={s.small} testID={`${testID}-sem-docs`}>Você ainda não enviou os documentos deste serviço. Envie acima ou em Meus documentos, ou preencha à mão.</Text> : conf ? (
         <View style={s.card} testID={`${testID}-conferencia`}>
           <Text style={s.t}>Análise do documento{conf.tipo_documento ? `: ${conf.tipo_documento}` : ""}</Text>
@@ -148,16 +164,21 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
         {esq.tabela_ajuda ? <Text style={s.small}>{esq.tabela_ajuda}</Text> : null}
         {linhas.map((ln, i) => (
           <View key={i} style={s.linha} testID={`${testID}-linha-${i}`}>
-            <View style={s.linhaTop}><Text style={s.t}>Linha {i + 1}</Text>
-              {linhas.length > 1 ? <Pressable testID={`${testID}-remover-${i}`} onPress={() => setLinhas((l) => l.filter((_, j) => j !== i))} style={s.mini} accessibilityLabel="Remover linha"><MaterialCommunityIcons name="trash-can-outline" size={22} color={colors.error} /></Pressable> : null}
+            <View style={s.linhaTop}><Text style={s.t}>{/emprego|v[ií]nculo|trabalho/i.test(esq.tabela_titulo || "") ? "Trabalho" : "Item"} {i + 1}</Text>
+              {linhas.length > 1 ? <Pressable testID={`${testID}-remover-${i}`} onPress={() => setLinhas((l) => l.filter((_, j) => j !== i))} style={s.mini} accessibilityLabel="Remover"><MaterialCommunityIcons name="trash-can-outline" size={22} color={colors.error} /></Pressable> : null}
             </View>
             <View style={s.grade}>{esq.tabela.filter((c: any) => !c.se || Object.entries(c.se as Record<string, string[]>).some(([k, vs]) => vs.includes(String(ln[k] ?? "")))).map((c: Campo) => campo(c, ln[c.id], (x) => setLinhas((l) => l.map((r, j) => (j === i ? { ...r, [c.id]: x } : r))), `${testID}-l${i}-${c.id}`, true))}</View>
           </View>
         ))}
-        <Pressable testID={`${testID}-add`} onPress={() => setLinhas((l) => [...l, { ...(l[l.length - 1]?.tipo ? { tipo: l[l.length - 1].tipo } : {}) }])} style={s.link}><Text style={s.linkT}>+ Incluir linha</Text></Pressable>
+        <Pressable testID={`${testID}-add`} onPress={() => setLinhas((l) => [...l, { ...(l[l.length - 1]?.tipo ? { tipo: l[l.length - 1].tipo } : {}) }])} style={s.link}><Text style={s.linkT}>{/emprego|v[ií]nculo|trabalho/i.test(esq.tabela_titulo || "") ? "+ Incluir trabalho" : "+ Incluir outro"}</Text></Pressable>
       </>) : null}
-      <Pressable testID={`${testID}-calcular`} onPress={calcular} disabled={!!busy} style={[s.btn, busy && { opacity: 0.6 }]} accessibilityRole="button">
-        {busy === "calc" ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{base === "/office/motores" ? (esq.usa_ia === false ? "Gerar resultado (sem custo de IA na assinatura)" : "Gerar resultado (consome o crédito)") : "Calcular"}</Text>}
+      <Pressable testID={`${testID}-calcular`} onPress={calcular} disabled={!!busy} style={[s.btnG, busy && { opacity: 0.6 }]} accessibilityRole="button">
+        <LinearGradient colors={[colors.gradientStart, colors.gradientEnd]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.btnGIn}>
+          {busy === "calc" ? <ActivityIndicator color={colors.onBrandPrimary} /> : (<>
+            <Text style={s.btnT}>{base === "/office/motores" ? (esq.usa_ia === false ? "Gerar resultado (sem custo de IA na assinatura)" : "Gerar resultado (consome o crédito)") : "Ver resultado"}</Text>
+            <MaterialCommunityIcons name="arrow-right" size={22} color={colors.onBrandPrimary} />
+          </>)}
+        </LinearGradient>
       </Pressable>
       {busy === "ler" ? <Text style={s.small} testID={`${testID}-aguarde`}>Aguarde: estamos lendo os seus documentos para preencher. O botão Calcular libera em instantes.</Text> : null}
       {err ? <Text style={[s.small, { color: colors.error }]} testID={`${testID}-erro`}>{err}</Text> : null}
@@ -166,13 +187,23 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
   );
 }
 
+const PASSOS = ["Documentos", "Perguntas", "Resultado"];
+/** Passo X de 3 com barra segmentada (padrão das telas de referência). */
+function PassoBarra({ passo, testID }: { passo: number; testID: string }) {
+  return (
+    <View style={{ gap: spacing.xs }} testID={testID} accessibilityLabel={`Passo ${passo} de 3: ${PASSOS[passo - 1]}`}>
+      <View style={s.passoChip}><Text style={s.passoChipT}>Passo {passo} de 3 · {PASSOS[passo - 1]}</Text></View>
+      <View style={{ flexDirection: "row", gap: 6 }}>
+        {PASSOS.map((_, i) => <View key={i} style={[s.seg, { backgroundColor: i < passo ? colors.brandPrimary : colors.border }]} />)}
+      </View>
+    </View>
+  );
+}
+
 function Resultado({ r, pdf, base, slug, testID }: { r: any; pdf: (tipo?: "pdf" | "gps" | "docx") => void; base: string; slug: string; testID: string }) {
   return (
     <View style={s.root} testID={testID}>
-      <Text style={s.h2}>{r.titulo}</Text>
-      <View style={s.resumo}>
-        {r.resumo.map((x: any) => <View key={x.rotulo} style={s.kpi}><Text style={s.small}>{x.rotulo}</Text><Text style={s.kpiV} numberOfLines={2} adjustsFontSizeToFit>{x.valor}</Text></View>)}
-      </View>
+      <RelatorioTopo titulo={r.titulo} rid={r.rid} cliente={r.cliente} emitido={r.em} resumo={r.resumo || []} pendencias={(r.achados || []).filter((a: any) => a.nivel !== "ok").length} testID={testID} />
       {r.achados.map((a: any, i: number) => (
         <View key={i} style={s.ach} testID={`${testID}-achado-${i}`}><MaterialCommunityIcons name={(NIVEL[a.nivel] || NIVEL.alerta).icon as any} size={22} color={(NIVEL[a.nivel] || NIVEL.alerta).cor} /><Text style={[s.lead, { flex: 1 }]}>{a.texto}</Text></View>
       ))}
@@ -193,13 +224,8 @@ function Resultado({ r, pdf, base, slug, testID }: { r: any; pdf: (tipo?: "pdf" 
           <Text style={s.small}>Se o banco pedir código de barras, gere a mesma guia no SAL da Receita com estes dados (passo a passo abaixo).</Text>
         </View>
       ) : null}
-      {(r.blocos || []).map((b: any, i: number) => (
-        <View key={i} style={s.card} testID={`${testID}-bloco-${i}`}>
-          <Text style={s.t}>{b.titulo}</Text>
-          {b.itens.map((x: any, j: number) => (
-            <View key={j} style={s.tl}><Text style={[s.small, { fontWeight: "700", color: colors.onSurface }]}>{x.rotulo}</Text><Text selectable style={s.lead}>{x.valor}</Text></View>
-          ))}
-        </View>
+      {(r.blocos || []).filter((b: any) => b.titulo !== "Resumo executivo" || !(r.resumo || []).length).map((b: any, i: number) => (
+        <SecaoCard key={i} titulo={b.titulo} itens={b.itens} testID={`${testID}-bloco-${i}`} />
       ))}
       {r.texto ? <View style={s.card} testID={`${testID}-texto`}><Text style={s.t}>{/Leitura do auto/.test(r.titulo) ? "Minuta de defesa (impugnação)" : "Texto pronto"}</Text><Text selectable style={s.lead}>{r.texto}</Text></View> : null}
       <PassosMarcaveis refId={r.rid ? `motor:${r.rid}` : undefined} passos={(r.roteiro || []).map((p: any) => ({ titulo: p.onde, texto: p.texto }))}
@@ -215,6 +241,16 @@ function Resultado({ r, pdf, base, slug, testID }: { r: any; pdf: (tipo?: "pdf" 
 
 const s = StyleSheet.create({
   root: { gap: spacing.md },
+  autoBox: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
+  autoIc: { width: 48, height: 48, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  autoT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  btnBranco: { backgroundColor: colors.surface, borderWidth: 2 },
+  h1: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface, lineHeight: 34 },
+  passoChip: { alignSelf: "flex-start", paddingHorizontal: spacing.sm, minHeight: 32, justifyContent: "center", borderRadius: radius.pill, borderWidth: 1, borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
+  passoChipT: { fontSize: 15, fontWeight: "700", color: colors.onBrandTertiary },
+  seg: { flex: 1, height: 6, borderRadius: 3 },
+  btnG: { borderRadius: radius.md, overflow: "hidden" },
+  btnGIn: { minHeight: 56, flexDirection: "row", gap: spacing.xs, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
   comoHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44 },
   comoBox: { gap: 4, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   h2: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
@@ -241,9 +277,6 @@ const s = StyleSheet.create({
   btn2T: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary },
   link: { minHeight: 48, alignItems: "center", justifyContent: "center" },
   linkT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary },
-  resumo: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  kpi: { flexGrow: 1, flexBasis: 150, minWidth: 0, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border, gap: 2 },
-  kpiV: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   ach: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start" },
   tl: { paddingVertical: spacing.xs, borderTopWidth: 1, borderTopColor: colors.divider },
   passo: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start" },

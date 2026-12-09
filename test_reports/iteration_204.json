@@ -1,0 +1,41 @@
+{
+  "summary": "Retest of the three iter203 report bugs plus the new 'delete space' feature. Backend: 22/22 pytest pass (new test_iter204_relatorio_excluir_espaco.py 9/9, and the iter203 suite 13/13 re-run). Frontend at 390x844 as a subscriber on /servico/planejamento-empresario: the empty form shows 'Passo 1 de 3 · Documentos', typing the client name changes it to 'Passo 2 de 3 · Perguntas', and after calculating it shows 'Passo 3 de 3 · Resultado'. The seal reads '2 pontos de atenção' and Situação reads '2 pontos pedem atenção'. The record card shows Cliente = the name typed in the form and Documento #39842645. The PDF of the same rid has the same Cliente, '2 PONTOS DE ATENÇÃO', '2 pontos pedem atenção' and no '(s)'. Unit renders confirm the 0/1/3 wording and that the section header repeats after a page break. Delete space: on the web, /escritorio shows the 'Voltar' header button (86x48). The owner's Conta tab shows 'Excluir este espaço' (324x44). 'Excluir de vez' stays disabled until EXCLUIR is typed, then deletes the space: the DB gets status=excluido and the member is marked removido. The API returns 400 for a wrong confirmation, 403 for a non-owner and 409 for a paid active subscription; after a delete the space is gone from GET /espacos and /office/members returns 403. Found: the 'Voltar' button does nothing on the web for professional users who land on /escritorio; the Emissão date can differ between the app and the PDF when the device is not on Brasília time; with no client name the app and the PDF show different Cliente values; offices.active stays True after a delete. No deprecated Expo packages.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/excluir", "issue": "Only sets status='excluido' and excluido_em. offices.active stays True, and about 30 db.offices.find queries in server.py filter on active=True, not on status (e.g. admin lists and crons). Only the public page (server.py:15220) checks for 'excluido'. A deleted space can still appear in those queries."},
+      {"endpoint": "POST /api/office/excluir", "issue": "The X-Office-Id header sent by ExcluirEspaco.tsx is ignored by office_ctx, which uses the session's active space. This is safe today because the selector switches the session through /espacos/ativo, but the header is misleading."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "escritorio.tsx header Voltar (web)", "issue": "Professional users (perfil_inicial escritorio/contabil/empresa/membro) land on /escritorio after login, so there is no history. onBack calls router.replace('/(tabs)'), and (tabs)/index.tsx:61 redirects web professionals straight back to /escritorio. Reproduced: log in, click header-back, and the URL stays /escritorio. Fix: send them to /(tabs)/profile or another real destination instead of /(tabs).", "testID": "header-back", "priority": "HIGH"},
+      {"component": "RelatorioTopo Emissão", "issue": "The app uses new Date(r.em).toLocaleDateString('pt-BR'), which follows the device timezone. The PDF formats in America/Sao_Paulo. Reproduced: result at 2026-12-09T00:38Z shows 09/12/2026 in the app (UTC browser) and 08/12/2026 in the PDF. Fix: pass timeZone 'America/Sao_Paulo', or have the backend return a ready-made emissao string. Reference: src/components/servico/RelatorioTopo.tsx:36", "testID": "servico-motor-res-ficha", "priority": "MEDIUM"},
+      {"component": "RelatorioTopo Cliente fallback", "issue": "With no cliente/nome in the form, the app shows Cliente = user.name and the masked CPF, but the PDF has no Cliente line (server.py ~19009 passes ''). The app and the PDF differ in this case. Reference: RelatorioTopo.tsx:18,35", "testID": "servico-motor-res-ficha", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/escritorio after deleting the space", "issues": ["No success message ('Espaço excluído'). router.replace('/(tabs)') bounces back to /escritorio, which silently shows the 'Como se chama o seu escritório?' form.", "The PrimeiroAto form shows a second back arrow under the header's 'Voltar', so there are two back controls."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter204_relatorio_excluir_espaco.py", "/app/backend/tests/ui_setup_iter204_office.py", "/app/backend/tests/ui_check_iter204_pdf.py", "/app/test_reports/pytest/iter204.xml"],
+  "action_items": [
+    "Fix 'Voltar' on /escritorio for web professionals: the fallback must not be /(tabs), which redirects back to /escritorio (e.g. use /(tabs)/profile).",
+    "Format Emissão in the America/Sao_Paulo timezone in RelatorioTopo, or send a formatted emissao from the backend, so the app and the PDF always match.",
+    "Make the Cliente fallback the same in the app and the PDF when no client name is given: either the PDF also uses the logged-in user's name, or the app hides it.",
+    "office_excluir: also set active=False, or make every office query respect status 'excluido'.",
+    "Show a confirmation message after deleting a space."
+  ],
+  "critical_code_review_comments": [
+    "server.py is over 21k lines and needs to be split into modules.",
+    "ExcluirEspaco sends an X-Office-Id header that the backend ignores by design (office_ctx). Remove it to avoid confusion."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (22/22)", "frontend": "90% (all requested flows work; Voltar is a no-op for web professionals with no history)"},
+  "seed_data_creation": "Temporary only, all deleted: TEST_ Iter204 owner/support users and offices (pytest and UI), a TEST_ Básico subscription order via ui_setup_iter202 (up/down), and motor_resultados/lembretes for the rids created. 0 TEST_ Iter204 users or offices left. No real spaces were touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "pytest tests/test_iter204_relatorio_excluir_espaco.py cleans up after itself. Office UI: python tests/ui_setup_iter204_office.py up creates an owner with CPF + PIN 4821 and an office. To skip the modals, set private_app_ack_at, terms_ack_at, perfil_inicial='escritorio' and phone on that user in the DB. Log in at /(auth)/pin (pin-cpf, pin-pin, pin-acao), open /escritorio, then office-tab-Conta and espaco-excluir-abrir/-txt/-confirmar; finish with 'down'. Report UI: ui_setup_iter202.py up, then also fill servico-motor-valor_desejado (needed when objetivo is meta), then ui_check_iter204_pdf.py [limpar], then ui_setup_iter202.py down.",
+  "rca_of_issue": "Voltar no-op: escritorio.tsx:110 onBack falls back to router.replace('/(tabs)'), and (tabs)/index.tsx:61 returns <Redirect href='/escritorio'> for web professionals, which loops. Date mismatch: the client side uses toLocaleDateString without a timeZone, while the server side uses astimezone(TZ)."
+}

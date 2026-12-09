@@ -1,0 +1,52 @@
+{
+  "summary": "Tested the v4 billing model (no one-off purchase; Básico/Intermediário/Pró subscriptions with 5/10/20 AI credits) on the backend (14 pytest cases) and on the frontend at 390x844 (visitor, client without subscription, subscribed client). The core flows work: plans, prices, cycles, the same credit packs on all 4 profiles, creditos_ia, 409 SV-02 on one-off orders, spending 1 credit (0 for calculation), 402 limite_uso_mes, pack 5 accepted / 7 refused, subscription orders for an internal account, the office motor spending 0, and the /servico and /ilimitado screens. Bugs found: (1) the office pack POST /office/billing/orders {pacote_usos} charges n × preco_uso(plano), so 5 credits cost R$ 74,95 on Intermediário and R$ 57,50 on Pró instead of R$ 49,90. (2) The home page still shows one-off prices ('3 serviços · desde R$ 21', 'Avulso, a partir de R$ 21'). (3) The /ilimitado text describes the old model. (4) Wording and gender errors. (5) acompanhamento-caso is still sold as its own R$ 19,90/month subscription, and its toggle says 20% while the backend applies 15%.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/office/billing/orders {pacote_usos}", "issue": "server.py:18317 charges round(pacote_usos * _cob.preco_uso(pl), 2). Intermediário: 5 credits = R$ 74,95 (should be R$ 49,90). Pró: 5 credits = R$ 57,50. Only Básico matches. The catalog shows pacotes_uso at R$ 49,90/99,80/199,60, so the office is charged a different price from the one shown. Fix: use the 'valor' from _cob.pacotes_uso(pl) / PACOTES_IA[n].", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/catalogo (profissionais) + GET /api/consumidor/ilimitado", "issue": "Responses still include preco_uso (9.98/14.99/11.5 per credit) and credito_avulso 9.98, which are leftovers of the old proportional pricing. The office catalog items still have 'creditos': 3 (CSV) while the real cost is 1. These fields are not shown on screen today, but they are misleading for any consumer of the API."},
+      {"endpoint": "GET /api/ofertas", "issue": "Still returns a 10% discount on one-off price (preco_oferta_centavos) for 'avulso' items, which can no longer be bought (the OfertaEspecial component looks unused). Dead code / stale offer."},
+      {"endpoint": "cobranca.consumir (ilimitado)", "issue": "The 80% warning calls AO_USO_80(office_id, usados + 1, lim) and should pass usados + n (with n=1 this has no effect today). The comments in server.py:18195 and :15817 still describe the old rule (preço avulso em reais / 1-3 vezes o crédito do Básico)."},
+      {"endpoint": "POST /api/servicos/acompanhamento-caso/pedido", "issue": "acompanhamento-caso is still sold as its own subscription (R$ 19,90/month, annual 15% off via DESCONTO_ANUAL_CONSUMIDOR). The user said the subscription plans would be the only payment option, so confirm whether this product should stay."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Vitrine (home) objective cards", "issue": "The cards show '3 serviços · desde R$ 21', '· desde R$ 56', '· desde R$ 105'. preco() at src/components/home/Vitrine.tsx:61 still uses preco_centavos for avulso items (line 130). Expected: no one-off price (e.g. 'Na assinatura').", "testID": "caminho-*", "priority": "HIGH"},
+      {"component": "Vantagens (home)", "issue": "src/components/home/Vantagens.tsx:10 still says 'Avulso, a partir de R$ 21, ou na assinatura com todos os serviços.'", "testID": "", "priority": "HIGH"},
+      {"component": "/ilimitado intro", "issue": "app/ilimitado.tsx:70-71 describes the old model: '1 crédito = R$ 1 do preço avulso' and 'O serviço mais caro usa 1 créditos. Básico: cabe 1 vez por mês. Intermediário: 3 vezes. Pró: 5 vezes ... ao preço proporcional do seu plano'. This contradicts 5/10/20 credits, 1 credit per AI service and the fixed packs.", "testID": "ilim-limite", "priority": "HIGH"},
+      {"component": "/servico/[slug] after limite_uso_mes", "issue": "[slug].tsx:92 says 'Compre um pacote adicional acima ou pague este serviço avulso.', but one-off purchase no longer exists.", "testID": "servico-msg", "priority": "MEDIUM"},
+      {"component": "/servico/[slug] usar button", "issue": "Shows 'Usar pela assinatura (1 créditos de IA · restam 5 no mês)'. Plural error at [slug].tsx:129.", "testID": "servico-usar-ilimitado", "priority": "LOW"},
+      {"component": "/servico/[slug] texts", "issue": "Gender typos: 'Incluído no sua assinatura' (line 117) and 'Serviço liberado pelo sua assinatura.' (line 91). Should be 'na sua' / 'pela sua'.", "testID": "servico-liberado / servico-msg", "priority": "LOW"},
+      {"component": "/servico/acompanhamento-caso toggle", "issue": "The toggle label says 'Anual · 20% de desconto' ([slug].tsx:203), but preco_anual_centavos=20298 is a 15% discount (DESCONTO_ANUAL_CONSUMIDOR=15).", "testID": "servico-anual", "priority": "MEDIUM"},
+      {"component": "Other stale copy", "issue": "app/planos.tsx:97 says 'preço proporcional ao plano'. src/components/funcoes/FuncaoCard.tsx:111 says 'Contrate avulso abaixo.'", "testID": "planos-uso-justo", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/ilimitado (active subscription)", "issues": ["The pack buttons ilim-pacote-5/10/20 are 102px wide, so the text wraps awkwardly ('+5 · R$' / '49,90'). The muted grey text on the light background also reads as disabled, so the buttons don't look like call-to-action buttons."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter202_creditos_ia_assinatura.py", "/app/backend/tests/ui_setup_iter202.py", "/app/test_reports/pytest/pytest_iter202.xml"],
+  "action_items": [
+    "Fix office pack price: server.py:18317 must use the pack value from _cob.pacotes_uso(pl) (R$ 49,90/99,80/199,60) instead of n*preco_uso(pl)",
+    "Remove one-off prices from the home page: Vitrine.tsx:61/130 ('desde R$ X') and Vantagens.tsx:10 ('Avulso, a partir de R$ 21')",
+    "Rewrite the /ilimitado intro (ilimitado.tsx:70-71) for the new model: Básico 5, Intermediário 10, Pró 20 credits per month; 1 credit per AI service; calculation-only services free; packs of 5/10/20 at R$ 49,90/99,80/199,60, the same for every plan",
+    "Fix [slug].tsx:92 limit message (remove 'pague este serviço avulso'), line 129 plural ('1 crédito'), lines 91/117 gender ('pela/na sua assinatura')",
+    "Decide on acompanhamento-caso: keep it as its own R$ 19,90 subscription or put it inside the plans. If kept, align the 'Anual · 20%' label with the backend's 15% (or change DESCONTO_ANUAL_CONSUMIDOR)",
+    "Clean up stale copy in planos.tsx:97 and FuncaoCard.tsx:111. Optionally drop preco_uso/credito_avulso from API responses and the avulso offer in GET /ofertas"
+  ],
+  "critical_code_review_comments": [
+    "server.py has 21k lines and cobranca.py is large; consider splitting billing code out of server.py",
+    "The test harness tests/conftest.py _pedido_sem_cobranca faked a 200 response for 'avulso' items, which hid the new 409 SV-02 and left fake orders in the database. I fixed it to pass avulso items through to the server (no Asaas call happens because the server rejects them first)",
+    "PACOTES_PF and MAIOR_PF/MAIOR_KIND in cobranca.py are leftovers of the old model and appear unused"
+  ],
+  "updated_files": ["/app/backend/tests/conftest.py (avulso items no longer faked by the no-charge shim)", "/app/backend/tests/test_iter202_creditos_ia_assinatura.py (new)", "/app/backend/tests/ui_setup_iter202.py (new)"],
+  "success_rate": {"backend": "93% (13/14)", "frontend": "75% (core flows OK; stale one-off prices/copy on home and /ilimitado)"},
+  "seed_data_creation": "Temporary only, and all removed by id: TEST_sp_* paid subscription order for teste@inssfacil.com, and admin (equipe) isento orders for subscription + 5-credit pack. TEST_ users/offices (escritorio, contabil) were created directly in the DB via iter169_seed and deleted. ilim_pf_usos and 'Seus créditos estão acabando' notifications created by the tests were deleted. Fake conftest orders sp_9b571467014b, sp_bc66a5bf6b54, sp_f2f40da173f8, sp_0c2858696766, sp_7f8c65328db3 and sp_a9c6a0691daa were also deleted. Side effect: the credits-ending warning email was really sent to teste@inssfacil.com while I exhausted the credits.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest tests/test_iter202_creditos_ia_assinatura.py; all tests clean up after themselves. To activate the client subscription without charging, insert a paid servico_pedidos doc (slug ilimitado-consumidor, plano ilim_consumidor, pago_ate in the future), or use ui_setup_iter202.py up/down. The admin equipe@inssfacil.com is isento for /consumidor/ilimitado/pedido and /creditos. Don't call /consumidor/ilimitado/creditos with valid packs as the client: it creates a real Asaas payment. Log in at /pin: pin-modo-senha, pin-cpf 99856982901, pin-senha teste123, pin-acao. The old iter171/iter193 tests expect the previous model and are expected to fail.",
+  "rca_of_issue": "Office pack price: the order code (server.py:18312-18317) was not updated when PACOTES_IA replaced the proportional pricing; it still multiplies by preco_uso = tabela_mensal/limite, which differs per plan (9.98/14.99/11.495). Home prices: the Vitrine 'desde' helper and the Vantagens copy were not migrated from preco_centavos."
+}

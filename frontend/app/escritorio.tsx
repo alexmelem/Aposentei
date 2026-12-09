@@ -1,3 +1,4 @@
+import { ExcluirEspaco } from "@/src/components/office/ExcluirEspaco";
 import { useAuth } from "@/src/utils/auth";
 import { PaginaCard } from "@/src/components/office/PaginaCard";
 import { useCallback, useRef, useState } from "react";
@@ -106,7 +107,7 @@ export default function Escritorio() {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title={(perfilParam || eu?.perfil_inicial) === "contabil" ? "Minha contabilidade" : (perfilParam || eu?.perfil_inicial) === "empresa" ? "Minha empresa" : "Meu escritório"} noBack={Platform.OS === "web"} />
+      <ScreenHeader title={(perfilParam || eu?.perfil_inicial) === "contabil" ? "Minha contabilidade" : (perfilParam || eu?.perfil_inicial) === "empresa" ? "Minha empresa" : "Meu escritório"} onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/profile" as any))} />
       {d ? (
         <View style={styles.bar}>
           <View style={[styles.barIn, wide && { flexDirection: "row", alignItems: "center" }]}>
@@ -186,6 +187,7 @@ export default function Escritorio() {
             <MaterialCommunityIcons name="chevron-right" size={26} color={colors.muted} />
           </Pressable> : null}
           {tab === "Conta" && cur && ["proprietario", "contabil", "compliance"].includes(d.role) ? <BillingCard officeId={cur} owner={owner} /> : null}
+          {tab === "Conta" && cur && owner ? <ExcluirEspaco officeId={cur} /> : null}
           {tab === "Conta" && cur && d.role !== "apoio" ? <BrandCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" && cur && d.role !== "apoio" ? <PaginaCard officeId={cur} owner={owner} /> : null}
           {tab === "Serviços" && servicos.length ? (

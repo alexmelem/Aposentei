@@ -59,7 +59,7 @@ export function ListaVinculos({ inicial, onTempo, testID }: { inicial: any[]; on
         </View>
       ))}
       <Pressable testID={`${testID}-incluir`} onPress={() => setVs([...vs, { empregador: "", inicio: "", fim: "", ultima: "", fonte: "manual" }])} style={s.btnO} accessibilityRole="button">
-        <Text style={s.btnOT}>+ Incluir vínculo</Text>
+        <Text style={s.btnOT}>+ Incluir trabalho</Text>
       </Pressable>
       {err ? <Text style={[s.small, { color: colors.error }]} testID={`${testID}-erro`}>{err}</Text> : null}
       {ok ? <Text style={[s.small, { color: colors.success }]} testID={`${testID}-ok`}>{ok}</Text> : null}

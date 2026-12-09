@@ -67,7 +67,7 @@ export function OfertasPagas({ slugs, titulo = "Próximo passo", testID = "ofert
   const router = useRouter();
   const [preco, setPreco] = useState<Record<string, number> | null>(null);
   const { user } = useAuth();
-  useEffect(() => { api<any>(catalogoConsumidor(user)).then((r) => setPreco(Object.fromEntries((r.itens || []).map((i: any) => [i.slug, i.preco_centavos || i.preco_mensal_centavos])))).catch(() => setPreco({})); }, [user]);
+  useEffect(() => { api<any>(catalogoConsumidor(user)).then((r) => setPreco(Object.fromEntries((r.itens || []).map((i: any) => [i.slug, i.modelo === "assinatura" ? i.preco_mensal_centavos : 0])))).catch(() => setPreco({})); }, [user]);
   // só oferece o que está na vitrine deste perfil (o semelhante do perfil profissional fica no espaço dele)
   const lista = (slugs ? slugs.map((x) => OFERTAS.find((o) => o.slug === x)).filter(Boolean) as typeof OFERTAS : OFERTAS.slice(0, 6)).filter((o) => !preco || o.slug in preco);
   if (!preco) return null;
