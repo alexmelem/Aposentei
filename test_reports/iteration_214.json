@@ -1,0 +1,47 @@
+{
+  "summary": "Iter214: tempo especial (enquadramento/PPP), pedido de acerto do CNIS e valor estimado no requerimento. I ran 15 pytest tests that call motores directly, with no AI: 14 pass and 1 fails. The UI was tested at 390x844 on /servico/planejamento-empresario (as subscriber, with /auto and /ultimo intercepted so no AI credit was spent). The hints appear, the calculation runs, and the report shows the enquadramento finding, 'Envie o PPP', the CNIS alert and the 'Pedido pronto' step. One HIGH logic bug: when the job runs past 1995 and there is no PPP, the enquadramento months are NOT used in the main result, although the report says they are. The consumer requerimento page does not exist, so it could not be tested.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "motores.planejamento (POST /api/motores/planejamento-empresario)", "issue": "Mixed case: Soldador from 01/02/1988 to 10/10/2005, no PPP. The finding says 'Tempo especial por enquadramento: 7 anos e 2 meses já usado no cálculo', but the main result is identical to 'auxiliar administrativo' (92%, same date). The scenario label uses prova='precisa de PPP' because esp_m includes the months after 1995, and escolha drops every 'precisa de PPP' scenario when sem_ppp and not com_algum (motores.py:1132, 1150-1151). The 86 enquadramento months are thrown away. The same report shows 'O resultado principal usa só o tempo normal' next to 'já usado no cálculo', which contradicts it. Control: Soldador ending 28/04/1995 gives 98%, so enquadramento is used there.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "motores.requerimento_beneficio", "issue": "The estimate applies 60% + 2%/year to every 'tempo' rule, but the transition rules differ: pedágio 100% pays 100% and pedágio 50% uses the fator previdenciário. 'nascimento' is collected but not used (the minimum age for 'idade' is not checked). The value is labeled as an estimate, so this is acceptable for now."},
+      {"endpoint": "motores.planejamento Pedido pronto", "issue": "A divergence always produces 'correção das datas do vínculo', even when the mismatch is in the company, the function or the pay. When the end date is empty the text reads '... a atual' (suggest 'até hoje')."},
+      {"endpoint": "motores.ENQ_FUNCOES", "issue": "The 'guarda' pattern also matches 'guarda-livros' (a bookkeeper), which is a false positive for enquadramento. 'qu[ií]mic' and 'm[eé]dic' are also broad."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MotorServico enquadramento hint", "issue": "The start-date regex /\\d{2}\\/\\d{2}\\/(19[0-8]\\d|199[0-5])$/ accepts any date in 1995. Soldador starting 01/06/1995 shows servico-motor-esp-enq-0 ('conta como tempo especial... já usa no cálculo'), but the backend gives 0 enquadramento months (it must start on or before 28/04/1995). Reference: frontend/src/components/servico/MotorServico.tsx:194", "testID": "servico-motor-esp-enq-0", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Requerimento de benefício (consumer /servico)", "issue": "The only slug with the requerimento_beneficio motor is 'requerimento-beneficio-trabalhador', which is in the contábil catalog. As consumer, GET /api/servicos/requerimento-beneficio-trabalhador/pagina returns servico_inexistente, and the slug is not in COM_MOTOR in app/servico/[slug].tsx:24. No consumer /servico page shows the new sexo/nascimento/tempo/média fields. There is also no office with perfil_catalogo='contabil' in the DB, so the office UI could not be tested. The esquema API is correct: the 4 fields have se={beneficio:[idade,tempo,especial]}.", "affected_testIDs": ["servico-motor-sexo", "servico-motor-tempo_anos", "servico-motor-media_atual"]},
+      {"flow": "Planejamento: asking for the PPP", "issue": "The 'ppp' field (Vou enviar o PPP) only appears when especial='sim'. Rows detected only by function can never be marked as 'with PPP'. The esp-ppp hint says 'envie o PPP: o app lê sozinho', but it has no button to attach or read the PPP.", "affected_testIDs": ["servico-motor-esp-ppp-0"]}
+    ],
+    "design_issues": [
+      {"screen": "/servico/planejamento-empresario", "issues": ["A Soldador row from 1988 to 2005 shows only the enquadramento hint (green). It does not say that the part after 28/04/1995 needs the PPP; the backend report does say this.", "The 'Pedido pronto' step says 'Copie no Meu INSS', but PassosMarcaveis has no selectable text and no Copy button, so copying is hard on mobile."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter214_motores_especial_acerto.py", "/app/test_reports/pytest/iter214.xml"],
+  "action_items": [
+    "HIGH motores.py:1104-1151: when a row has enquadramento months but no PPP, use the enquadramento months in the main result. Option: add a scenario with only enq_m (labeled 'por enquadramento da função, com a carteira') that escolha keeps, and keep the full esp_m one as 'precisa de PPP'. Then adjust the 'O resultado principal usa só o tempo normal' alert so it does not contradict 'já usado no cálculo'.",
+    "MotorServico.tsx:194: show the enq hint only when the start date is on or before 28/04/1995 (parse the date). When the end date is after 1995, or empty, also show the PPP hint for the later part.",
+    "Expose the requerimento de benefício with the estimate to the consumer: add a consumer catalog slug, map it in MOTOR_DE and add it to COM_MOTOR. Otherwise the request 'Página /servico do requerimento' is not met.",
+    "Allow PPP = 'enviar' (or a 'Enviar PPP' button that calls ler) on rows detected by function, not only when especial='sim'.",
+    "Make the 'Pedido pronto' text selectable or add a Copy button.",
+    "Optional: tighten the 'guarda' regex (exclude guarda-livros) and use the right percentage for the 'tempo' transition rules in requerimento_beneficio."
+  ],
+  "critical_code_review_comments": [
+    "motores.py has 1496 lines (more than 700): split planejamento and its regexes into a separate module.",
+    "The ESP_ENQ/ESP_RISCO regexes are duplicated in the frontend and backend and can drift apart. Have the esquema send them, or send the hint from the backend.",
+    "Opening a MotorServico page with no previous result calls /auto, which can spend AI reading credits on documents the user already sent. This is expected behavior but costly."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter214_motores_especial_acerto.py (new)"],
+  "success_rate": {"backend": "93% (14/15; the failing test is the real enquadramento bug)", "frontend": "~85% (hints: 3/3 core cases pass, 1 edge case fails; calculation and report pass; requerimento page does not exist for the consumer)"},
+  "seed_data_creation": "Ran ui_setup_iter208 up and then down (TEST_ subscription and usos removed). Deleted my motor_resultados (rid mr_014cf1dd2fbc4b) and the 'Seu relatório está pronto' notification it created. No other data was changed.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest tests/test_iter214_motores_especial_acerto.py (pure python, no DB). UI: log in with POST /api/auth/senha/entrar {cpf:99856982901, senha:teste123}, which returns session_token. Put it in localStorage 'inss_facil_token' JSON-encoded. Intercept /api/motores/*/auto and /ultimo, then tap servico-usar-ilimitado. Row testIDs are servico-motor-l{i}-{empresa|inicio|fim|funcao|especial-sim|no_cnis-nao}; calculate with servico-motor-calcular. Afterwards delete the motor_resultados by rid and the 'Seu relatório está pronto' notification.",
+  "rca_of_issue": "Repro: motores.rodar('planejamento', {sexo:m, nascimento:10/05/1968, tempo_anos:30, media_atual:4000, objetivo:maior, forma:pro_labore, linhas:[{inicio:01/02/1988, fim:10/10/2005, funcao:Soldador}]}). Percentual is 92%, the same as with a common function. Cause: esp_m = enq_m + post-1995 months (not com_algum), so esp_m != enq_m and prova='precisa de PPP'. Lines 1150-1151 then remove those scenarios, so enq_m never reaches the main result."
+}

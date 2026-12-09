@@ -581,8 +581,21 @@ def requerimento_beneficio(d, hoje):
     if not b:
         raise Entrada("Escolha o benefício.")
     nome, docs = b
-    return _res(f"Requerimento: {nome}", [("Benefício", nome), ("Documentos", str(len(docs)))],
-                [_a("alerta", "A data do pedido (DER) define o início dos atrasados: pedir cedo protege o trabalhador, mesmo com documento faltando.")] +
+    resumo, est = [("Benefício", nome), ("Documentos", str(len(docs)))], []
+    media, anos, sexo = _n(d.get("media_atual")), _n(d.get("tempo_anos")), str(d.get("sexo") or "")
+    if d.get("beneficio") in ("idade", "tempo", "especial"):
+        c = (hoje.year, hoje.month)
+        if media > 0 and anos > 0 and sexo in ("m", "f"):  # EC 103/2019, art. 26: 60% da média + 2% por ano acima de 20 (homem) ou 15 (mulher)
+            base = 15 if sexo == "f" else 20
+            coef = min(1.0, 0.6 + 0.02 * max(0, int(anos) - base))
+            valor = max(sm(c) or 0, min(teto(c) or media, round(media * coef, 2)))
+            resumo.append(("Valor estimado da aposentadoria", _brl(valor) + " por mês"))
+            est.append(_a("ok", f"Estimativa com os documentos enviados: média de {_brl(media)} × {int(coef * 100)}% ({int(anos)} anos de contribuição) = {_brl(valor)} por mês, "
+                                "dentro do mínimo e do teto do INSS (EC 103/2019, art. 26). O valor final é calculado pelo INSS e muda se faltar vínculo ou salário no CNIS."))
+        else:
+            est.append(_a("alerta", "Envie o CNIS com remunerações (ou preencha tempo e média) para ver a estimativa do valor da aposentadoria."))
+    return _res(f"Requerimento: {nome}", resumo,
+                est + [_a("alerta", "A data do pedido (DER) define o início dos atrasados: pedir cedo protege o trabalhador, mesmo com documento faltando.")] +
                 [_a("alerta", f"Separe: {x}.") for x in docs],
                 [_p("Meu INSS", "Entre com a conta gov.br do trabalhador (ou com procuração cadastrada)."),
                  _p("Meu INSS", f"Toque em 'Novo pedido' e pesquise '{nome}'."),
@@ -896,7 +909,12 @@ ESQUEMAS = {
                                           {"id": "inicio", "rotulo": "Desde (MM/AAAA, opcional)", "tipo": "competencia"}],
                                "tabela": [_comp_f, {"id": "bruto", "rotulo": "Valor bruto", "tipo": "moeda"}, {"id": "liquido", "rotulo": "Valor líquido", "tipo": "moeda"}], "docs": ["extrato_pagamento"]},
     "requerimento_beneficio": {"intro": "Escolha o benefício: sai a lista de documentos e o passo a passo do pedido.",
-                               "campos": [{"id": "beneficio", "rotulo": "Benefício", "tipo": "opcao", "opcoes": [{"v": k, "r": v[0]} for k, v in BENEFICIOS.items()]}], "docs": ["cnis", "ctps"]},
+                               "campos": [{"id": "beneficio", "rotulo": "Benefício", "tipo": "opcao", "opcoes": [{"v": k, "r": v[0]} for k, v in BENEFICIOS.items()]},
+                                          {"id": "sexo", "rotulo": "Sexo", "tipo": "opcao", "opcoes": [{"v": "m", "r": "Masculino"}, {"v": "f", "r": "Feminino"}], "se": {"beneficio": ["idade", "tempo", "especial"]}},
+                                          {"id": "nascimento", "rotulo": "Nascimento", "tipo": "data", "se": {"beneficio": ["idade", "tempo", "especial"]}},
+                                          {"id": "tempo_anos", "rotulo": "Tempo de contribuição hoje (anos)", "tipo": "numero", "se": {"beneficio": ["idade", "tempo", "especial"]}},
+                                          {"id": "media_atual", "rotulo": "Média dos salários de contribuição (R$)", "tipo": "moeda", "se": {"beneficio": ["idade", "tempo", "especial"]}}],
+                               "docs": ["cnis", "ctps"], "instrucao": "Do CNIS, tire o nascimento, o tempo total de contribuição em anos e a média de todos os salários de contribuição desde 07/1994."},
     "isencao_ir": {"intro": "Informe a doença, a data de início que está no laudo e, de cada ano, o imposto retido no informe de rendimentos da aposentadoria ou pensão.",
                    "campos": [{"id": "doenca", "rotulo": "Doença", "tipo": "opcao", "opcoes": [{"v": x, "r": x} for x in DOENCAS]},
                               {"id": "data_laudo", "rotulo": "Início da doença no laudo (data do diagnóstico; se não houver, a data do laudo)", "tipo": "data"},
@@ -1034,6 +1052,18 @@ def _mtxt(m: int) -> str:
     return (ta + (f" e {tm}" if mm else "")) if a else tm
 
 
+import re as _re
+# funções que contam como tempo especial só pelo nome anotado na carteira, até 28/04/1995 (enquadramento: Decretos 53.831/1964 e 83.080/1979)
+ENQ_FUNCOES = _re.compile(r"(?!guarda[- ]livros)(?:motorista de (onibus|ônibus|caminh|carreta)|cobrador de (onibus|ônibus)|tratorista|vigilante|vigia|guarda|enfermeir|auxiliar de enfermagem|t[eé]cnic[oa] de enfermagem|m[eé]dic|dentista|odont|eletricista|soldador|forneiro|fundidor|metal[uú]rgic|mineiro|minera[cç]|qu[ií]mic|laboratorista|bombeiro|aeronauta|piloto|comiss[aá]ri[oa] de bordo|telefonista|torneiro|pintor a pistola|jateador)", _re.I)
+# funções com risco provável depois de 1995: o tempo especial só conta com o formulário PPP da empresa
+RISCO_FUNCOES = _re.compile(ENQ_FUNCOES.pattern + r"|motorista|frentista|mec[aâ]nic|pintor|caldeir|serralheir|marcene|operador de (m[aá]quina|empilhadeira|caldeira|prensa)|prensista|produ[cç][aã]o|hospital|laborat|coletor|gari|agente de sa[uú]de|radiolog|raio|frigor[ií]fic|a[cç]ougue|galvan|petroqu|refinaria|usina", _re.I)
+FIM_ENQ = date(1995, 4, 28)
+
+
+def _meses(a, b) -> int:
+    return max(0, (b.year - a.year) * 12 + b.month - a.month)
+
+
 def planejamento(d, hoje):
     nasc = _data(d.get("nascimento"))
     sexo = "f" if str(d.get("sexo") or "").lower().startswith("f") else "m"
@@ -1059,16 +1089,22 @@ def planejamento(d, hoje):
     tc_ec = min(tc_ec, tc)
     # condições que reduzem o tempo: atividade especial, deficiência (LC 142/2013), professor ou rural
     # tempo especial: o app identifica pelos vínculos lidos do CNIS e da carteira (função); o cliente só diz se manda o PPP
+    # a função anotada (lida ou digitada) já indica: até 28/04/1995 conta por enquadramento (sem PPP); depois, só com o PPP
     vinc_esp = []
     for v in d.get("linhas") or []:
-        if not str(v.get("especial") or "").lower().startswith("s"):
+        func = str(v.get("funcao") or "")
+        marcado = str(v.get("especial") or "").lower().startswith("s")
+        if not (marcado or RISCO_FUNCOES.search(func)) or str(v.get("especial") or "").lower().startswith("n"):
             continue
         ini, fim = _data(v.get("inicio")), _data(v.get("fim")) or hoje
         if ini and fim > ini:
-            vinc_esp.append({**v, "meses": (fim.year - ini.year) * 12 + fim.month - ini.month, "ini": ini, "fim": fim, "com_ppp": str(v.get("ppp") or "").startswith("enviar")})
+            enq = _meses(ini, min(fim, FIM_ENQ)) if ENQ_FUNCOES.search(func) and ini <= FIM_ENQ else 0
+            vinc_esp.append({**v, "meses": _meses(ini, fim), "enq_m": enq, "ini": ini, "fim": fim, "auto": not marcado,
+                             "com_ppp": str(v.get("ppp") or "").startswith("enviar")})
     com_algum = any(v["com_ppp"] for v in vinc_esp)  # PPP misto: o cálculo usa só os vínculos com PPP
-    esp_m = min(sum(v["meses"] for v in vinc_esp if v["com_ppp"] or not com_algum), tc)
-    sem_ppp = [v for v in vinc_esp if not v["com_ppp"]]
+    enq_m = min(sum(v["enq_m"] for v in vinc_esp), tc)  # enquadramento: entra no cálculo sem precisar de PPP
+    esp_m = min(sum(v["enq_m"] + ((v["meses"] - v["enq_m"]) if (v["com_ppp"] or not com_algum) else 0) for v in vinc_esp), tc)
+    sem_ppp = [v for v in vinc_esp if not v["com_ppp"] and v["meses"] > v["enq_m"]]
     esp_tipo = "ppp" if esp_m else None
     grau = 25
     pcd_g = d.get("pcd") if d.get("pcd") in ("leve", "moderada", "grave") else None
@@ -1093,9 +1129,14 @@ def planejamento(d, hoje):
     if rpps_m:
         cenarios.append((f"Com o tempo de servidor trazido do regime próprio (+{_mtxt(rpps_m)}, precisa de CTC)", "geral", tc + rpps_m, tc_ec + rpps_m, {}))
     if esp_m:
+        prova = "por enquadramento da função, com a carteira" if esp_m == enq_m else "precisa de PPP"
         if bonus:
-            cenarios.append((f"Com o tempo de trabalho com risco contando a mais (+{_mtxt(bonus)}, precisa de PPP)", "geral", tc + bonus, tc_ec + bonus, {}))
-        cenarios.append(("Aposentadoria especial: 25 anos de trabalho com risco (precisa de PPP)", "especial", tc, tc_ec, {"esp": esp_m, "grau_especial": grau, "parados": parados}))
+            cenarios.append((f"Com o tempo de trabalho com risco contando a mais (+{_mtxt(bonus)}, {prova})", "geral", tc + bonus, tc_ec + bonus, {}))
+        cenarios.append((f"Aposentadoria especial: 25 anos de trabalho com risco ({prova})", "especial", tc, tc_ec, {"esp": esp_m, "grau_especial": grau, "parados": parados}))
+        if enq_m and esp_m != enq_m:  # parte já garantida pela carteira (enquadramento até 28/04/1995): o resultado principal pode usar sem PPP
+            b_enq = int(round(min(enq_m, tc_ec) * (fator - 1)))
+            if b_enq:
+                cenarios.append((f"Com o tempo especial por enquadramento contando a mais (+{_mtxt(b_enq)}, por enquadramento da função, com a carteira)", "geral", tc + b_enq, tc_ec + b_enq, {}))
     if pcd_m:
         cenarios.append((f"Pessoa com deficiência ({pcd_g})", "pcd", tc, tc_ec, {"pcd": pcd_m, "grau_deficiencia": pcd_g, "parados": parados}))
     if red_m:
@@ -1234,10 +1275,22 @@ def planejamento(d, hoje):
                              + "). Esse resultado só vale se o INSS aceitar a correção: comprove com a carteira, holerites ou termo de rescisão antes de pedir a aposentadoria."))
         extra_rot.append(_p("Meu INSS", "Peça 'Atualização de vínculos e remunerações' para cada trabalho com datas diferentes, anexando a carteira, holerites, termo de rescisão ou declaração da empresa (Decreto 3.048/1999, art. 19; IN PRES/INSS 128/2022)."))
     fora = [v for v in d.get("linhas") or [] if str(v.get("no_cnis") or "") == "nao"]
+    for v in (fora + [x for x in diverg if x not in fora])[:10]:  # pedido de acerto pronto, um por trabalho, para colar no Meu INSS
+        acao = "a inclusão do vínculo" if v in fora else "a correção das datas do vínculo"
+        extra_rot.append(_p("Pedido pronto", f"Copie no Meu INSS > 'Atualização de vínculos e remunerações': \"Solicito {acao} com a empresa {v.get('empresa') or '(nome da empresa)'}"
+                             + (f", função {v.get('funcao')}" if v.get("funcao") else "") + f", de {v.get('inicio') or '__/__/____'} a {v.get('fim') or 'atual'}, conforme a carteira de trabalho"
+                             + " e os documentos anexos (holerites, termo de rescisão ou declaração da empresa), com o cômputo do tempo e das remunerações no CNIS (Decreto 3.048/1999, art. 19).\""))
     if fora:
         achados.insert(0, _a("alerta", f"{len(fora)} vínculo{'s' if len(fora) > 1 else ''} da carteira não aparece{'m' if len(fora) > 1 else ''} no CNIS (" + "; ".join(str(v.get("empresa") or "vínculo") for v in fora[:5])
                              + "): a empresa pode ter registrado sem recolher. Confirme e peça o acerto no Meu INSS com a carteira e os holerites; até lá o tempo pode não contar."))
         extra_rot.append(_p("Meu INSS", "Peça 'Atualização de vínculos e remunerações' para cada vínculo fora do CNIS, anexando carteira, holerites ou termo de rescisão (Decreto 3.048/1999, art. 19)."))
+    if enq_m:
+        achados.insert(0, _a("ok", f"Tempo especial por enquadramento: {_mtxt(enq_m)} já usado no cálculo, pela função anotada até 28/04/1995 ("
+                             + "; ".join(f"{v.get('empresa') or 'vínculo'} — {v.get('funcao')}" for v in vinc_esp if v["enq_m"])[:400]
+                             + "). Para esse período basta a carteira de trabalho; não precisa do PPP (Decretos 53.831/1964 e 83.080/1979; Lei 9.032/1995)."))
+    if sem_ppp:
+        achados.insert(0, _a("alerta", f"Envie o PPP de {len(sem_ppp)} emprego{'s' if len(sem_ppp) > 1 else ''} com possível trabalho com risco depois de 28/04/1995 ("
+                             + "; ".join(f"{v.get('empresa') or 'vínculo'}" for v in sem_ppp[:5]) + "). Anexe acima: o app lê o PPP sozinho e refaz a conta do tempo especial."))
     if vinc_esp:
         achados.append(_a("alerta", f"Pela função anotada na carteira, {len(vinc_esp)} emprego{'s' if len(vinc_esp) > 1 else ''} pode{'m' if len(vinc_esp) > 1 else ''} ter sido de trabalho com risco à saúde ({_meses_txt(esp_m)}). Esse tempo pode contar a mais para a aposentadoria (é o chamado tempo especial), mas a empresa precisa confirmar os riscos num formulário chamado PPP: "
                           + "; ".join(f"{v.get('empresa') or 'vínculo'} ({_dt(v['ini'])} a {_dt(v['fim'])}{', ' + v['funcao'] if v.get('funcao') else ''})" for v in vinc_esp[:6]) + "."))
@@ -1245,7 +1298,7 @@ def planejamento(d, hoje):
             achados.append(_a("ok", "Até 28/04/1995, algumas profissões contam a mais só pelo que está escrito na carteira, mesmo sem o formulário PPP (Decretos 53.831/1964 e 83.080/1979)."))
         extra_rot.append(_p("Aqui no app", "Peça à empresa o formulário PPP de cada emprego marcado (ou baixe no Meu INSS) e envie na Análise do PPP: o app confere se o risco e a medição estão certos para o tempo contar a mais (Lei 8.213/1991, art. 58)."))
     if sem_ppp:
-        achados.insert(0, _a("alerta", f"Atenção: o tempo de trabalho com risco à saúde não foi conferido, porque o formulário PPP não foi enviado ({len(sem_ppp)} emprego{'s' if len(sem_ppp) > 1 else ''}). " + ("O resultado principal conta a mais só os empregos com PPP; a conta dos demais" if com_algum else "O resultado principal usa só o tempo normal; a conta com esse tempo a mais") + f" aparece na comparação e só vale se a empresa entregar o PPP."))
+        achados.insert(0, _a("alerta", f"Atenção: o tempo de trabalho com risco à saúde não foi conferido, porque o formulário PPP não foi enviado ({len(sem_ppp)} emprego{'s' if len(sem_ppp) > 1 else ''}). " + ("O resultado principal conta a mais só os empregos com PPP; a conta dos demais" if com_algum else "O resultado principal já conta o tempo por enquadramento (até 28/04/1995); a conta com o restante do tempo a mais" if enq_m else "O resultado principal usa só o tempo normal; a conta com esse tempo a mais") + f" aparece na comparação e só vale se a empresa entregar o PPP."))
     if str(d.get("simples") or "") == "nao_sei":
         achados.append(_a("alerta", "Você não sabe se a empresa está no Simples: o custo foi calculado como fora dele (com os 20% da empresa). Confira no DAS ou com o contador; no Simples o custo costuma ser menor."))
     if esp_m and bonus:

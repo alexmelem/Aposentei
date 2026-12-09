@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import * as Clipboard from "expo-clipboard";
 
 type Passo = { titulo: string; texto?: string; extra?: string };
 
@@ -39,7 +40,12 @@ export function PassosMarcaveis({ refId, passos, titulo, url, testID }: { refId?
             </View>
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={[s.t, on && s.riscado]}>{p.titulo}</Text>
-              {p.texto ? <Text style={s.small}>{p.texto}</Text> : null}
+              {p.texto ? <Text style={s.small} selectable>{p.texto}</Text> : null}
+              {p.titulo === "Pedido pronto" && p.texto ? (
+                <Pressable testID={`${testID}-copiar-${i}`} onPress={() => Clipboard.setStringAsync((p.texto.match(/"([^"]+)"/) || [])[1] || p.texto)} hitSlop={6} accessibilityRole="button" style={s.copiar}>
+                  <MaterialCommunityIcons name="content-copy" size={18} color={colors.brandPrimary} /><Text style={s.copiarT}>Copiar pedido</Text>
+                </Pressable>
+              ) : null}
               {p.extra ? <Text style={s.small}>{p.extra}</Text> : null}
             </View>
           </Pressable>
@@ -51,6 +57,8 @@ export function PassosMarcaveis({ refId, passos, titulo, url, testID }: { refId?
 }
 
 const s = StyleSheet.create({
+  copiar: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.pill, backgroundColor: colors.brandTertiary },
+  copiarT: { color: colors.brandPrimary, fontWeight: "800", fontSize: fontSize.sm },
   box: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.brandPrimary, backgroundColor: colors.surface },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   barra: { height: 8, borderRadius: 4, backgroundColor: colors.surfaceSecondary, overflow: "hidden" },

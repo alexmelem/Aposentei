@@ -12,8 +12,14 @@ import { uploadForm } from "@/src/utils/upload";
 import { CampoForm, DO_DOC, type Campo } from "./CampoForm";
 import { ConferenciaGuiada } from "./ConferenciaGuiada";
 import { ComparaCnis } from "./ComparaCnis";
+
 import { PlanejamentoExtras } from "./PlanejamentoExtras";
 import { PassosMarcaveis } from "./PassosMarcaveis";
+
+// mesmas regras do cálculo (motores.py): enquadramento pela função até 28/04/1995; depois, risco provável que pede o PPP
+const ESP_ENQ = /motorista de (onibus|ônibus|caminh|carreta)|cobrador de (onibus|ônibus)|tratorista|vigilante|vigia|guarda|enfermeir|auxiliar de enfermagem|t[eé]cnic[oa] de enfermagem|m[eé]dic|dentista|odont|eletricista|soldador|forneiro|fundidor|metal[uú]rgic|mineiro|minera[cç]|qu[ií]mic|laboratorista|bombeiro|aeronauta|piloto|comiss[aá]ri[oa] de bordo|telefonista|torneiro|pintor a pistola|jateador/i;
+const antesDe95 = (d: string) => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(d.trim()); return !!m && `${m[3]}${m[2]}${m[1]}` <= "19950428"; };
+const ESP_RISCO = new RegExp(ESP_ENQ.source + "|motorista|frentista|mec[aâ]nic|pintor|caldeir|serralheir|marcene|operador de (m[aá]quina|empilhadeira|caldeira|prensa)|prensista|produ[cç][aã]o|hospital|laborat|coletor|gari|agente de sa[uú]de|radiolog|raio|frigor[ií]fic|a[cç]ougue|galvan|petroqu|refinaria|usina", "i");
 
 type Props = { slug: string; base: "/motores" | "/office/motores"; caseId?: string; testID?: string; onResultado?: () => void };
 const NIVEL: Record<string, { icon: string; cor: string }> = {
@@ -187,6 +193,11 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
               {linhas.length > 1 ? <Pressable testID={`${testID}-remover-${i}`} onPress={() => setLinhas((l) => l.filter((_, j) => j !== i))} style={s.mini} accessibilityLabel="Remover"><MaterialCommunityIcons name="trash-can-outline" size={22} color={colors.error} /></Pressable> : null}
             </View>
             <View style={s.grade}>{esq.tabela.filter((c: any) => !c.se || Object.entries(c.se as Record<string, string[]>).some(([k, vs]) => vs.includes(String(ln[k] ?? "")))).map((c: Campo) => campo(c, ln[c.id], (x) => setLinhas((l) => l.map((r, j) => (j === i ? { ...r, [c.id]: x } : r))), `${testID}-l${i}-${c.id}`, true))}</View>
+            {ln.funcao && !/guarda[- ]livros/i.test(ln.funcao) && ESP_ENQ.test(ln.funcao) && (!ln.inicio || antesDe95(ln.inicio)) ? (
+              <View style={s.espHint} testID={`${testID}-esp-enq-${i}`}><MaterialCommunityIcons name="hard-hat" size={18} color={colors.success} /><Text style={[s.small, { flex: 1, color: colors.onSurface }]}>Essa função conta como tempo especial até 28/04/1995 só pela carteira (enquadramento). O app já usa no cálculo.{!ln.fim || !antesDe95(ln.fim) ? " Depois dessa data, para contar, envie o PPP da empresa (o app lê sozinho)." : ""}</Text></View>
+            ) : ln.funcao && ESP_RISCO.test(ln.funcao) ? (
+              <View style={s.espHint} testID={`${testID}-esp-ppp-${i}`}><MaterialCommunityIcons name="file-alert-outline" size={18} color={colors.warning} /><Text style={[s.small, { flex: 1, color: colors.onSurface }]}>Essa função pode ter tempo especial. Para contar, envie o PPP da empresa: o app lê sozinho.</Text></View>
+            ) : null}
           </View>
         ))}
         <Pressable testID={`${testID}-add`} onPress={() => setLinhas((l) => [...l, { ...(l[l.length - 1]?.tipo ? { tipo: l[l.length - 1].tipo } : {}) }])} style={s.add} accessibilityRole="button"><MaterialCommunityIcons name="plus-circle-outline" size={22} color={colors.brandPrimary} /><Text style={s.linkT}>{/emprego|v[ií]nculo|trabalho/i.test(esq.tabela_titulo || "") ? "Incluir trabalho" : "Incluir outro"}</Text></Pressable>
@@ -282,6 +293,7 @@ const s = StyleSheet.create({
   secaoT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   linha: { padding: spacing.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 4, borderLeftColor: colors.brandPrimary, gap: spacing.sm, backgroundColor: colors.surfaceSecondary },
   linhaTop: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  espHint: { flexDirection: "row", gap: spacing.xs, alignItems: "center", padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   linhaN: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   add: { minHeight: 52, flexDirection: "row", gap: spacing.xs, alignItems: "center", justifyContent: "center", borderRadius: radius.md, borderWidth: 2, borderStyle: "dashed", borderColor: colors.brandPrimary },
   grade: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
