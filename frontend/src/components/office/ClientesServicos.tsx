@@ -4,6 +4,7 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, getToken } from "@/src/utils/api";
 import { FuncaoCard } from "@/src/components/funcoes/FuncaoCard";
+import { FichaCliente } from "@/src/components/office/FichaCliente";
 
 const ETAPAS = ["Cadastro", "Documentos", "Cálculo", "Pedido"] as const;
 const FILTROS = ["Todos", "Com serviço", "Sem caso"] as const;
@@ -118,6 +119,7 @@ export function ClientesServicos({ clients, onCadastrar, onAbrirCaso }: { client
                     <Pressable testID={`clientes-${c.client_id}-abrir-caso`} onPress={() => onAbrirCaso(c)} style={s.cta} accessibilityRole="button"><Text style={s.novoT}>Abrir caso para este cliente</Text></Pressable>
                   </View>
                 )}
+                <FichaCliente cid={c.client_id} />
               </View>
             ) : null}
           </View>
@@ -140,7 +142,7 @@ const s = StyleSheet.create({
   p: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 20 },
   caso: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary, flex: 1 },
   casoRow: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
-  cli: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: spacing.md, gap: spacing.md },
+  cli: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: spacing.sm, gap: spacing.md },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   rowMain: { flex: 1, flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 56 },
   av: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.brandTertiary, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border },

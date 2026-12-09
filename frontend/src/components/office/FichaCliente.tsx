@@ -1,0 +1,22 @@
+import { useCallback, useEffect, useState } from "react";
+import { ActivityIndicator, Text, View } from "react-native";
+import { colors, fontSize, spacing } from "@/src/theme";
+import { api } from "@/src/utils/api";
+import { FichaDocumentos } from "@/src/components/office/FichaDocumentos";
+import { LinhaTempoCnis } from "@/src/components/office/LinhaTempoCnis";
+
+/** Ficha do cliente: checklist de documentos e linha do tempo do CNIS (com remunerações de cada vínculo). */
+export function FichaCliente({ cid }: { cid: string }) {
+  const [d, setD] = useState<any>(null);
+  const load = useCallback(() => { api<any>(`/office/clients/${cid}/ficha`).then(setD).catch(() => setD(false)); }, [cid]);
+  useEffect(() => { load(); }, [load]);
+  if (d === null) return <ActivityIndicator color={colors.brandPrimary} />;
+  if (d === false) return <Text style={{ fontSize: fontSize.sm, color: colors.error }}>Não foi possível carregar a ficha. Tente de novo.</Text>;
+  const temCnis = d.checklist.itens.some((x: any) => x.kind === "cnis" && x.arquivos.length);
+  return (
+    <View style={{ gap: spacing.md }}>
+      <LinhaTempoCnis cid={cid} cnis={d.cnis} temCnis={temCnis} onAtualizar={setD} />
+      <FichaDocumentos cid={cid} checklist={d.checklist} onMudou={load} />
+    </View>
+  );
+}

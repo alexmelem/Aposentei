@@ -20951,6 +20951,117 @@ async def _folha_ferias_avisar():
                              html=f"<p>Estes funcionários estão perto do limite para tirar as férias (depois dele, as férias são pagas em dobro):</p><ul>{li}</ul>"
                                   f"<p><a href='{PUBLIC_BASE['url'] or ''}/folha'>Abrir a folha de pagamento</a></p>")
 
+# ---------------------------------------------------------------- Ficha do cliente: checklist de documentos e linha do tempo do CNIS
+import ficha_cliente as _ficha  # noqa: E402
+
+
+async def _cliente_do_escritorio(cid: str, ctx: dict) -> dict:
+    c = await db.office_clients.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "client_id": 1, "name": 1})
+    if not c:
+        raise HTTPException(status_code=404, detail="cliente_nao_encontrado")
+    return c
+
+
+@api.get("/office/clients/{cid}/ficha")
+async def ficha_cliente(cid: str, ctx=Depends(office_ctx)):
+    await _cliente_do_escritorio(cid, ctx)
+    docs = await db.office_client_docs.find(_repo(ctx).f({"client_id": cid, "deleted_at": None}), {"_id": 0}).sort("created_at", DESCENDING).to_list(200)
+    for d in docs:
+        d["created_at"] = _aware(d["created_at"]).isoformat()
+    cn = await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0}) or {}
+    tem_cnis = any(d["kind"] == "cnis" for d in docs)
+    linha = _ficha.analisar(cn["leitura"], datetime.now(TZ).date(), cn.get("regularizados")) if cn.get("leitura") and tem_cnis else None
+    if linha:
+        linha["lido_em"] = _aware(cn["lido_em"]).isoformat()
+    return {"checklist": _ficha.checklist(docs, bool(linha and linha["vinculos"])), "cnis": linha}
+
+
+@api.post("/office/clients/{cid}/docs")
+async def ficha_doc_enviar(cid: str, file: UploadFile = File(...), kind: str = Form(...), ctx=Depends(office_ctx)):
+    await _cliente_do_escritorio(cid, ctx)
+    if kind not in _ficha.KINDS:
+        raise HTTPException(status_code=422, detail={"codigo": "FC-01", "texto": "Tipo de documento inválido."})
+    data = await file.read()
+    if not data or len(data) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail={"codigo": "FC-02", "texto": "Envie um arquivo de até 20 MB."})
+    ct = (file.content_type or "").lower()
+    if data[:4] == b"%PDF":
+        ct = "application/pdf"
+    elif data[:3] == b"\xff\xd8\xff":
+        ct = "image/jpeg"
+    elif data[:8] == b"\x89PNG\r\n\x1a\n":
+        ct = "image/png"
+    elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        ct = "image/webp"
+    else:
+        raise HTTPException(status_code=415, detail={"codigo": "FC-06", "texto": "Envie uma foto (JPG, PNG) ou um PDF."})
+    doc_id = f"ocd_{uuid.uuid4().hex[:12]}"
+    ext = "pdf" if ct == "application/pdf" else ct.split("/")[-1].replace("jpeg", "jpg")
+    try:
+        r = await run_in_threadpool(_put_object_sync, f"{APP_NAME}/office/{ctx['office_id']}/{cid}/{doc_id}.{ext}", data, ct)
+    except requests.HTTPError:
+        raise HTTPException(status_code=500, detail={"codigo": "FC-03", "texto": "Não foi possível guardar o arquivo agora. Tente de novo."})
+    await db.office_client_docs.insert_one(_repo(ctx).doc({"doc_id": doc_id, "client_id": cid, "kind": kind, "filename": file.filename or f"{kind}.{ext}",
+                                                           "storage_path": r["path"], "content_type": ct, "size": len(data), "created_by": ctx["user_id"], "created_at": now_utc(), "deleted_at": None}))
+    return {"doc_id": doc_id}
+
+
+@api.get("/office/clients/{cid}/docs/{doc_id}")
+async def ficha_doc_baixar(cid: str, doc_id: str, ctx=Depends(office_ctx)):
+    d = await db.office_client_docs.find_one(_repo(ctx).f({"client_id": cid, "doc_id": doc_id, "deleted_at": None}), {"_id": 0})
+    if not d:
+        raise HTTPException(status_code=404, detail="not_found")
+    content, ctype = await run_in_threadpool(_get_object_sync, d["storage_path"])
+    return Response(content=content, media_type=d.get("content_type") or ctype)
+
+
+@api.delete("/office/clients/{cid}/docs/{doc_id}")
+async def ficha_doc_apagar(cid: str, doc_id: str, ctx=Depends(office_ctx)):
+    r = await db.office_client_docs.update_one(_repo(ctx).f({"client_id": cid, "doc_id": doc_id, "deleted_at": None}), {"$set": {"deleted_at": now_utc()}})
+    if not r.modified_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
+@api.post("/office/clients/{cid}/cnis/ler")
+async def ficha_cnis_ler(cid: str, ctx=Depends(office_ctx)):
+    """Lê o CNIS mais recente do cliente (1 crédito de leitura; o mesmo arquivo não cobra de novo) e monta a linha do tempo."""
+    _no_apoio(ctx)
+    await _cliente_do_escritorio(cid, ctx)
+    d = await db.office_client_docs.find_one(_repo(ctx).f({"client_id": cid, "kind": "cnis", "deleted_at": None}), {"_id": 0}, sort=[("created_at", DESCENDING)])
+    if not d:
+        raise HTTPException(status_code=422, detail={"codigo": "FC-04", "texto": "Envie o CNIS do cliente no checklist de documentos."})
+    cota = {"office_id": ctx["office_id"]}
+    if not d.get("leitura_ficha"):
+        await _motor_limite_leitura(cota)
+    out = await _ler_doc({**d, "doc_id": f"ficha:{d['doc_id']}"}, _ficha.PROMPT_CNIS, "leitura_ficha")  # não grava em documents (id que não existe lá)
+    if out:
+        await db.office_client_docs.update_one({"doc_id": d["doc_id"]}, {"$set": {"leitura_ficha": out}})  # ler de novo o mesmo arquivo não chama a IA
+    ant = await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "doc_id": 1, "regularizados": 1}) or {}
+    if not (out or {}).get("vinculos"):
+        raise HTTPException(status_code=422, detail={"codigo": "FC-05", "texto": "Não conseguimos ler os vínculos. Envie o CNIS completo baixado do Meu INSS (com remunerações)."})
+    await _cobrar_leitura_ia(cota, "ficha-cnis", [(d["doc_id"].encode(), "")])  # só cobra quando a leitura deu certo
+    await db.office_client_cnis.update_one(_repo(ctx).f({"client_id": cid}), {"$set": {**_repo(ctx).f({"client_id": cid}), "doc_id": d["doc_id"], "leitura": out,
+                                                                                        "regularizados": ant.get("regularizados") or [] if ant.get("doc_id") == d["doc_id"] else [], "lido_em": now_utc()}}, upsert=True)
+    return await ficha_cliente(cid, ctx)
+
+
+class RegularizadoIn(BaseModel):
+    regularizado: bool = True
+
+
+@api.post("/office/clients/{cid}/cnis/vinculos/{vid}/regularizado")
+async def ficha_cnis_regularizado(cid: str, vid: int, body: RegularizadoIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    cn = await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "leitura": 1})
+    if not cn or not (0 <= vid < len((cn.get("leitura") or {}).get("vinculos") or [])):
+        raise HTTPException(status_code=404, detail="not_found")
+    op = {"$addToSet": {"regularizados": vid}} if body.regularizado else {"$pull": {"regularizados": vid}}
+    r = await db.office_client_cnis.update_one(_repo(ctx).f({"client_id": cid}), op)
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return await ficha_cliente(cid, ctx)
+
 
 app.include_router(api)  # depois de todas as rotas @api (rota declarada depois do include não é registrada)
 

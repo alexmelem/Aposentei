@@ -1,0 +1,154 @@
+import { useState } from "react";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { api } from "@/src/utils/api";
+import { msgErro } from "@/src/utils/erro";
+
+const COR: Record<string, string> = { ok: colors.success, alerta: colors.warning, erro: colors.error };
+const ICON: Record<string, string> = { ok: "check-circle", alerta: "alert", erro: "alert-octagon" };
+const REM: Record<string, { t: string; fg: string }> = {
+  ok: { t: "OK", fg: colors.success }, sem_contribuicao: { t: "Sem contribuição", fg: colors.warning }, abaixo_minimo: { t: "Abaixo do mínimo", fg: colors.error },
+  sem_remuneracao_no_extrato: { t: "Sem salário no extrato", fg: colors.warning }, antes_1994: { t: "Antes de 07/1994", fg: colors.muted },
+};
+const FILTROS = ["Todos os meses", "Com pendência", "Conferidos"] as const;
+const FID: Record<string, string> = { "Todos os meses": "todos", "Com pendência": "pendencia", Conferidos: "ok" };
+const brl = (v: number) => `R$ ${v.toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
+const dt = (iso?: string | null) => (iso ? iso.split("-").reverse().join("/") : "--/--/----");
+
+/** Linha do tempo do CNIS: vínculos do mais recente ao mais antigo, com cor por pendência, ações e remunerações mês a mês. */
+export function LinhaTempoCnis({ cid, cnis, temCnis, onAtualizar }: { cid: string; cnis: any; temCnis: boolean; onAtualizar: (d: any) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [erro, setErro] = useState("");
+  const [aberto, setAberto] = useState<number | null>(null);
+  const [filtro, setFiltro] = useState<(typeof FILTROS)[number]>("Todos os meses");
+  const [verTudo, setVerTudo] = useState(false);
+
+  const ler = async () => {
+    setBusy(true); setErro("");
+    try { onAtualizar(await api(`/office/clients/${cid}/cnis/ler`, { method: "POST" })); }
+    catch (e: any) { setErro(msgErro(e, "Não foi possível ler o CNIS agora. Tente de novo.")); } finally { setBusy(false); }
+  };
+  const regularizar = async (vid: number, v: boolean) => {
+    try { onAtualizar(await api(`/office/clients/${cid}/cnis/vinculos/${vid}/regularizado`, { method: "POST", body: JSON.stringify({ regularizado: v }) })); }
+    catch (e: any) { setErro(msgErro(e, "Não foi possível salvar agora.")); }
+  };
+
+  return (
+    <View style={s.card} testID="ficha-cnis">
+      <Text style={s.h}>Linha do tempo do CNIS</Text>
+      {!cnis ? (
+        <View style={{ gap: spacing.sm }}>
+          <Text style={s.p}>{temCnis ? "O CNIS já foi enviado. Leia o extrato para ver cada vínculo, as pendências e os salários mês a mês (usa 1 crédito de leitura)." : "Envie o CNIS no checklist de documentos para montar a linha do tempo."}</Text>
+          {temCnis ? <Pressable testID="ficha-cnis-ler" onPress={ler} disabled={busy} style={s.cta} accessibilityRole="button">
+            {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.ctaT}>Ler CNIS e montar a linha do tempo</Text>}
+          </Pressable> : null}
+        </View>
+      ) : (<>
+        <View style={s.resumo}>
+          <View><Text style={s.p}>Tempo total</Text><Text style={s.total} testID="ficha-cnis-total">{cnis.tempo_total}</Text></View>
+          <View style={[s.badge, { backgroundColor: cnis.pendencias ? colors.surfaceTertiary : colors.brandTertiary }]}>
+            <Text style={[s.badgeT, { color: cnis.pendencias ? colors.warning : colors.success }]}>{cnis.pendencias ? `${cnis.pendencias} pendência(s)` : "Sem pendências"}</Text>
+          </View>
+        </View>
+        {cnis.vinculos.map((v: any, i: number) => {
+          const on = aberto === v.id;
+          const rems = v.remuneracoes.filter((r: any) => filtro === "Todos os meses" || (filtro === "Conferidos" ? r.status === "ok" : !["ok", "antes_1994"].includes(r.status)));
+          return (
+            <View key={v.id} style={s.linha} testID={`ficha-vinculo-${v.id}`}>
+              <View style={s.trilhoCol}>
+                <MaterialCommunityIcons name={ICON[v.status] as any} size={22} color={COR[v.status]} />
+                {i < cnis.vinculos.length - 1 ? <View style={s.trilho} /> : null}
+              </View>
+              <View style={[s.vin, on && { borderColor: colors.brandPrimary }]}>
+                <Pressable testID={`ficha-vinculo-${v.id}-abrir`} onPress={() => { setAberto(on ? null : v.id); setVerTudo(false); }} accessibilityRole="button" accessibilityState={{ expanded: on }} style={{ gap: 4, minHeight: 44 }}>
+                  <Text style={s.t}>{v.empregador}</Text>
+                  <Text style={s.p}>{dt(v.inicio)} a {dt(v.fim)} · {v.tempo}</Text>
+                  {v.regularizado ? <Text style={[s.tag, { color: colors.success }]}>Regularizado</Text>
+                    : v.pendencias.length ? <Text style={[s.tag, { color: COR[v.status] }]} numberOfLines={2}>{v.pendencias.map((p: any) => p.sigla).join(" · ")}</Text>
+                    : <Text style={[s.tag, { color: colors.success }]}>Vínculo regular</Text>}
+                </Pressable>
+                {on ? (
+                  <View style={{ gap: spacing.sm }} testID={`ficha-vinculo-${v.id}-detalhe`}>
+                    <View style={s.info}>
+                      {v.cnpj ? <Text style={s.p}>CNPJ: {v.cnpj}</Text> : null}
+                      <Text style={s.p}>Remuneração média: <Text style={s.t}>{v.media ? brl(v.media) : "sem salários conferidos"}</Text></Text>
+                      {v.indicadores.length ? <Text style={s.p}>Indicadores: {v.indicadores.join(", ")}</Text> : null}
+                    </View>
+                    {v.pendencias.length ? (
+                      <View style={[s.alerta, { borderColor: COR[v.status] }]}>
+                        <Text style={[s.t, { color: COR[v.status] }]}>Alertas do CNIS</Text>
+                        {v.pendencias.map((p: any) => <Text key={p.sigla} style={s.p}>• <Text style={s.b}>{p.sigla}:</Text> {p.texto}</Text>)}
+                      </View>
+                    ) : null}
+                    {v.acoes.length ? (<>
+                      <Text style={s.t}>Ações para regularizar</Text>
+                      {v.acoes.map((a: string) => <View key={a} style={s.acao}><MaterialCommunityIcons name="checkbox-blank-outline" size={18} color={colors.muted} /><Text style={[s.p, { flex: 1 }]}>{a}</Text></View>)}
+                      <Pressable testID={`ficha-vinculo-${v.id}-regularizar`} onPress={() => regularizar(v.id, !v.regularizado)} style={v.regularizado ? s.outline : s.cta} accessibilityRole="button">
+                        <Text style={v.regularizado ? s.outlineT : s.ctaT}>{v.regularizado ? "Desfazer regularizado" : "Marcar como regularizado"}</Text>
+                      </Pressable>
+                    </>) : null}
+                    <Text style={s.t}>Remunerações e salários</Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs }}>
+                      {FILTROS.map((f) => (
+                        <Pressable key={f} testID={`ficha-rem-filtro-${FID[f]}`} onPress={() => { setFiltro(f); setVerTudo(false); }} style={[s.chip, filtro === f && s.chipOn]} accessibilityRole="button" accessibilityState={{ selected: filtro === f }}>
+                          <Text style={[s.chipT, filtro === f && { color: colors.onBrandPrimary }]}>{f === "Com pendência" ? `${f} (${v.contagem.pendencia})` : f}</Text>
+                        </Pressable>
+                      ))}
+                    </ScrollView>
+                    {(verTudo ? rems : rems.slice(0, 24)).map((r: any) => {
+                      const st = REM[r.status] || REM.ok;
+                      return (
+                        <View key={r.competencia} style={s.rem} testID={`ficha-rem-${v.id}-${r.competencia}`}>
+                          <Text style={s.comp}>{r.competencia}</Text>
+                          <Text style={[s.t, { flex: 1 }]}>{r.valor ? brl(r.valor) : "—"}</Text>
+                          <Text style={[s.remSt, { color: st.fg }]}>{st.t}</Text>
+                        </View>
+                      );
+                    })}
+                    {!rems.length ? <Text style={s.p}>Nenhum mês neste filtro.</Text> : null}
+                    {rems.length > 24 && !verTudo ? <Pressable testID={`ficha-rem-${v.id}-mais`} onPress={() => setVerTudo(true)} style={s.outline} accessibilityRole="button"><Text style={s.outlineT}>Ver todos os {rems.length} meses</Text></Pressable> : null}
+                  </View>
+                ) : null}
+              </View>
+            </View>
+          );
+        })}
+        <Pressable testID="ficha-cnis-reler" onPress={ler} disabled={busy} style={s.outline} accessibilityRole="button">
+          {busy ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.outlineT}>Ler de novo (CNIS mais recente)</Text>}
+        </Pressable>
+      </>)}
+      {erro ? <Text style={[s.p, { color: colors.error }]} testID="ficha-cnis-erro">{erro}</Text> : null}
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  card: { gap: spacing.sm, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  t: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
+  b: { fontWeight: "800", color: colors.onSurface },
+  p: { fontSize: 13, color: colors.muted, lineHeight: 19 },
+  resumo: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },
+  total: { fontSize: 22, fontWeight: "800", color: colors.onSurface },
+  badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
+  badgeT: { fontSize: 12, fontWeight: "800" },
+  linha: { flexDirection: "row", gap: spacing.xs },
+  trilhoCol: { width: 22, alignItems: "center", paddingTop: spacing.sm },
+  trilho: { flex: 1, width: 2, backgroundColor: colors.border, marginTop: 4 },
+  vin: { flex: 1, minWidth: 0, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, gap: spacing.sm, marginBottom: spacing.sm },
+  tag: { fontSize: 12, fontWeight: "800" },
+  info: { gap: 4, padding: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.surfaceSecondary },
+  alerta: { gap: 4, padding: spacing.sm, borderRadius: radius.sm, borderWidth: 1, backgroundColor: colors.surfaceTertiary },
+  acao: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 32 },
+  chip: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: 20, borderWidth: 1, borderColor: colors.border, justifyContent: "center" },
+  chipOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
+  chipT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
+  rem: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44, borderBottomWidth: 1, borderBottomColor: colors.divider },
+  comp: { width: 72, fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
+  remSt: { fontSize: 12, fontWeight: "800", textAlign: "right", maxWidth: 130 },
+  cta: { minHeight: 48, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
+  ctaT: { color: colors.onBrandPrimary, fontWeight: "800", fontSize: fontSize.sm, textAlign: "center" },
+  outline: { minHeight: 44, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
+  outlineT: { color: colors.brandPrimary, fontWeight: "800", fontSize: fontSize.sm },
+});

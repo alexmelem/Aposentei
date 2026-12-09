@@ -1,0 +1,45 @@
+{
+  "summary": "Tested the new client ficha in Meu escritório > Clientes: the checklist of documents, the CNIS timeline and the month-by-month pay list of each job. Backend: the new file test_iter222_ficha_cliente.py passes 11 of 11 tests. It covers 6 pure-logic tests (ficha_cliente.analisar, checklist and sm_de) and 5 tests against the endpoints at the public URL. The CNIS reading was a real AI reading of a fake CNIS PDF made with reportlab. The AI found both jobs and listed them newest first. ALFA had status erro: 06/2021 was flagged sem_contribuicao and 08/2021 abaixo_minimo, and 02/2021 (the first month) was not flagged by its value. BETA (PEXT) had status alerta. The CNIS item showed Validado. Marking a job as regularizado changed its status to ok and saved; undoing it brought erro back. A second TEST office got 404 on all 6 ficha endpoints. UI at 390x844, logged in as test_owner_desat: opening the client card showed ficha-cnis and ficha-documentos. The Enviar menu showed Tirar foto, Galeria and PDF. Uploading a PNG and a PDF changed the pills to Enviado and the progress to 40% (2 of 5). After the upload, ficha-cnis-ler appeared; tapping it built the timeline (Tempo total 1a 1m, 2 pendência(s), warning and error icons). Opening a job showed the CNPJ, the average pay, the alerts, the actions and the 'Marcar como regularizado' button. The filter 'Com pendência (2)' showed 08/2021 'Abaixo do mínimo' and 06/2021 'Sem contribuição'; 'Conferidos' showed 8 months. Regularizar and Desfazer updated the tag and the summary badge. Viewing a file opened it in a new tab; removing a file brought back Pendente and 20%. Tirar foto opened the guided camera dialog. No page errors. All bugs found are minor.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/clients/{cid}/cnis/ler", "issue": "Reading again ('Ler de novo') always sets regularizados to [], even for the same doc_id, so the office loses its 'regularizado' marks. Keep them when the doc_id has not changed."},
+      {"endpoint": "POST /api/office/clients/{cid}/cnis/ler", "issue": "_ler_doc writes its cache to db.documents with doc_id 'ficha:<id>', and no document has that id, so nothing is cached. Every re-read calls the LLM again (cost and about 15 s). It is not charged twice, because the charge is deduplicated by the doc_id hash. Cache the reading in office_client_docs instead."},
+      {"endpoint": "POST /api/office/clients/{cid}/cnis/ler", "issue": "_motor_limite_leitura counts the attempt before the reading runs, so failed readings (LD-01 or FC-05) use up the 40 readings per day."},
+      {"endpoint": "POST /api/office/clients/{cid}/cnis/vinculos/{vid}/regularizado", "issue": "vid is not checked against the list of jobs. Any number (for example 999) returns 200 and is saved in regularizados."},
+      {"endpoint": "POST /api/office/clients/{cid}/docs", "issue": "A file of an unsupported type (txt, docx and so on) is not rejected. Its content type is silently changed to image/jpeg and it is stored. Return 415/422 unless the file is a PDF or an image."},
+      {"endpoint": "DELETE /api/office/clients/{cid}/docs/{doc_id}", "issue": "After the only CNIS is removed, the timeline (office_client_cnis) is still shown while the checklist shows CNIS Pendente. 'Ler de novo' then returns FC-04."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Clientes > ficha > Documentos", "issues": ["The line '1 arquivo(s) · enviado em dd/mm/aaaa' (numberOfLines=1) is cut off at 390px, so the date cannot be read."]},
+      {"screen": "Clientes > ficha > Linha do tempo (job opened)", "issues": ["The job detail sits inside 3 nested cards, which leaves about 230px of content width. 'Marcar como regularizado' wraps onto 2 lines and the average-pay value moves to a second line.", "The filter chips (s.chip) have minHeight 40, below the 44pt touch target."]}
+    ],
+    "react_native_issues": [
+      {"component": "LinhaTempoCnis filter chip testIDs", "issue": "The testIDs contain spaces and accents (ficha-rem-filtro-Todos os meses, ficha-rem-filtro-Com pendência). They work but break easily. Reference: /app/frontend/src/components/office/LinhaTempoCnis.tsx:93"}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter222_ficha_cliente.py", "/app/backend/tests/ui_setup_iter222_ficha.py", "/app/test_reports/pytest/pytest_iter222.xml"],
+  "action_items": [
+    "Keep regularizados when 'Ler de novo' reads the same CNIS doc_id.",
+    "Cache the CNIS reading for the ficha in office_client_docs so a re-read does not call the LLM again.",
+    "Check vid against the number of jobs in the regularizado endpoint.",
+    "Reject uploads that are not PDF or image instead of storing them as image/jpeg.",
+    "Optional: clear or mark the timeline as outdated when the CNIS doc is removed. Use slug testIDs for the filter chips (todos/pendencia/conferidos). Make the chips at least 44px tall. Let the 'enviado em' line wrap or shorten it. Reduce the nesting padding in the job detail."
+  ],
+  "critical_code_review_comments": [
+    "Isolation is correct: every query uses _repo(ctx).f, and both _cliente_do_escritorio and the doc lookups return 404 to other offices.",
+    "The charge happens only after a successful reading. Because of how _cobrar_leitura_ia works, an office without an active 'ilimitado' subscription (like the test office) is never charged, so the actual credit debit could not be checked live. I only checked that motor_leituras goes up by 1, plus the code path.",
+    "Job ids are the index in the AI reading, so they change on every re-read. This is another reason regularizados must be reset or remapped carefully."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter222_ficha_cliente.py (new)", "/app/backend/tests/ui_setup_iter222_ficha.py (new)"],
+  "success_rate": {"backend": "100% (11/11)", "frontend": "100% of the flows tested"},
+  "seed_data_creation": "Created TEST_ clients (pytest fixture and UI setup), their office_client_docs and office_client_cnis, and one TEST user with an office for the isolation test. All were deleted by id afterwards. The stored file objects and the motor_leituras counter rows for of_a9afc3c07a08 were left in place.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Log in with POST /api/auth/login using test_owner_desat@exemplo.com / Teste123! and read session_token. For the UI, put it in localStorage 'inss_facil_token' as a JSON string, go to /escritorio and use office-tab-Clientes > clientes-{cid}-abrir. Run 'python ui_setup_iter222_ficha.py' to create a TEST client plus /tmp/TEST_cnis_iter222.pdf and /tmp/TEST_rg_iter222.png, and 'python ui_setup_iter222_ficha.py cleanup <cid>' to delete it. On web, the Galeria and PDF options open a file chooser (use page.expect_file_chooser). A real CNIS reading takes about 15 s. The pytest run uses xdist, so prints are captured.",
+  "rca_of_issue": ""
+}
