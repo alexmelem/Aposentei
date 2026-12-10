@@ -4,6 +4,7 @@ import Purchases, { LOG_LEVEL } from "react-native-purchases";
 import type { CustomerInfo, PurchasesPackage } from "react-native-purchases";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/src/utils/auth";
+import { api } from "@/src/utils/api";
 
 const REVENUECAT_TEST_API_KEY = process.env.EXPO_PUBLIC_REVENUECAT_TEST_API_KEY;
 const REVENUECAT_IOS_API_KEY = process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY;
@@ -11,7 +12,7 @@ const REVENUECAT_ANDROID_API_KEY = process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_AP
 
 export const REVENUECAT_ENTITLEMENT_IDENTIFIER = "pro"; // entitlement_lookup_key do setup
 
-export const rcEnabled = Platform.OS === "ios" || (Platform.OS === "web" && __DEV__); // só Apple (iPhone); a prévia web usa a Test Store
+export const rcEnabled = Platform.OS !== "web" || __DEV__; // Apple (iPhone) e Google Play (Android); a prévia web usa a Test Store
 export const rcTeste = Platform.OS === "web" || __DEV__; // compras simuladas (Test Store)
 
 function getRevenueCatApiKey() {
@@ -84,7 +85,12 @@ function useSubscriptionContext() {
   const purchaseMutation = useMutation({
     mutationFn: async (pkg: PurchasesPackage) => {
       if (!uid || rcIdentityRef.current !== uid) throw new Error("identity_not_ready");
-      const { customerInfo } = await Purchases.purchasePackage(pkg);
+      const { customerInfo, transaction } = await Purchases.purchasePackage(pkg);
+      // o servidor confere a compra direto na Apple/Google e libera o plano e os créditos na hora
+      const tx = (transaction as any)?.transactionIdentifier;
+      if (tx && Platform.OS !== "web") {
+        await api("/loja/confirmar", { method: "POST", body: JSON.stringify({ plataforma: Platform.OS === "ios" ? "apple" : "google", transacao: tx }) }).catch(() => {});
+      }
       return customerInfo;
     },
     // o listener nem sempre dispara (web/Test Store): atualiza o cache para a tela mostrar a assinatura ativa na hora

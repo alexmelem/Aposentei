@@ -72,6 +72,11 @@ function IlimitadoConsumidorTela() {
       {info === null ? <ActivityIndicator style={{ marginTop: spacing.xl }} color={colors.brandPrimary} /> : info === false ? <Text style={[s.d, { padding: spacing.lg }]}>Não foi possível carregar o plano.</Text> : (
         <ScrollView contentContainerStyle={[s.scroll, { paddingBottom: insets.bottom + spacing.xl }]}>
           <Text style={s.h1} accessibilityRole="header">Assinaturas para você</Text>
+          {Platform.OS === "android" && !info.ativo ? (
+            <Pressable testID="ilim-google-play" onPress={() => router.push("/assinar-loja" as any)} style={{ minHeight: 48, justifyContent: "center" }} accessibilityRole="button">
+              <Text style={[s.body, { color: colors.brandPrimary, fontWeight: "800", textDecorationLine: "underline" }]}>Prefere pagar pelo Google Play? Toque aqui</Text>
+            </Pressable>
+          ) : null}
           <Text style={s.body}>Todos os serviços pagos ficam liberados: relatórios, simulação, revisão, recurso, perícia, isenção de IR, restituição, guia e planejamento. Cada serviço que usa IA gasta 1 crédito; os de cálculo não gastam. Os créditos renovam todo mês e não acumulam.</Text>
           {info.desconto_retorno ? <Text style={[s.body, { color: colors.success, fontWeight: "800" }]} testID="ilim-desconto-retorno">Que bom ter você de volta! Assinando agora, a primeira mensalidade sai com {info.desconto_retorno}% de desconto.</Text> : null}
           <Text style={s.d} testID="ilim-limite">Básico: 5 créditos por mês. Intermediário: 10. Pró: 20. Acabou? Compre um pacote: {((info.planos || [])[0]?.pacotes_uso || []).map((x: any) => `${x.creditos} créditos por R$ ${Number(x.valor).toFixed(2).replace(".", ",")}`).join(", ")}.</Text>

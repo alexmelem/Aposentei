@@ -107,7 +107,7 @@ export default function Profile() {
         <ListRow testID="profile-contact" title="Contatos e endereço" onPress={() => router.push("/contact")} />
         <ListRow testID="profile-funcoes" title="Minhas funções contratadas" sub="Andamento, resultados, próximo passo e plano" onPress={() => router.push("/minhas-funcoes" as any)} />
         <ListRow testID="profile-docs" title="Meus documentos" onPress={() => router.push("/documents")} />
-        {compraApple() ? <ListRow testID="profile-assinar-loja" title="Assinatura" sub="Compra no App com a Apple" onPress={() => router.push("/assinar-loja" as any)} /> : null}
+        {compraApple() || Platform.OS === "android" ? <ListRow testID="profile-assinar-loja" title="Assinatura" sub={Platform.OS === "android" ? "Pelo Google Play" : "Compra no App com a Apple"} onPress={() => router.push("/assinar-loja" as any)} /> : null}
         {compraNoApp() ? <ListRow testID="profile-billing" title="Pagamentos e boletos" onPress={() => router.push("/billing")} /> : null}
         <ListRow testID="profile-pin" title="PIN e senha" sub="Entrar com CPF e PIN ou CPF e senha" onPress={() => router.push("/pin-config" as any)} />
         <ListRow testID="profile-estornos" title="Meus serviços e estornos" sub="Desistência em 7 dias e acompanhamento" onPress={() => router.push("/estornos" as any)} />

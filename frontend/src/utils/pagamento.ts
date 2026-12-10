@@ -9,13 +9,14 @@ import { api } from "@/src/utils/api";
  */
 export async function abrirPagamento(url?: string | null, cliente: "novo" | "atual" = "novo") {
   if (!url) return;
-  if (Platform.OS === "ios") {
+  if (Platform.OS !== "web") {
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const iap = require("expo-iap");
       const tipo = cliente === "novo" ? "acquisition" : "services";
+      // iPhone: aviso da Apple + token; Android: cobrança alternativa do Google Play + externalTransactionToken
       const r = await iap.openExternalPurchaseLink({ url, apple: { tokenType: tipo } });
-      if (r?.reportToken) api("/compra-externa/token", { method: "POST", body: JSON.stringify({ token: r.reportToken, tipo, url }) }).catch(() => {});
+      if (r?.reportToken) api("/compra-externa/token", { method: "POST", body: JSON.stringify({ token: r.reportToken, tipo, url, plataforma: Platform.OS === "ios" ? "apple" : "google" }) }).catch(() => {});
       if (r?.status === "opened" || r?.status === "cancelled") return;  // a Apple abriu o link, ou o cliente desistiu no aviso
     } catch {
       // módulo nativo indisponível (Expo Go): segue para o link

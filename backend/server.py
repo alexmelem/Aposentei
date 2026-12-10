@@ -11595,13 +11595,132 @@ class TokenCompraExternaIn(BaseModel):
     token: str = Field(min_length=10, max_length=4000)
     tipo: str = Field(default="services", max_length=20)
     url: str = Field(default="", max_length=600)
+    plataforma: str = Field(default="apple", pattern="^(apple|google)$")
 
 
 @api.post("/compra-externa/token")
 async def compra_externa_token(body: TokenCompraExternaIn, user=Depends(get_user)):
-    """Guarda o token da Apple de cada ida ao pagamento pelo Asaas: base do relatório mensal à Apple (External Purchase Server API, até o dia 15)."""
-    await db.apple_compra_externa.insert_one({"user_id": user["user_id"], "token": body.token, "tipo": body.tipo, "url": body.url[:600], "em": now_utc(), "reportado": False})
+    """Token de cada ida ao pagamento pelo Asaas a partir do app: Apple (relatório mensal até o dia 15) ou Google (externalTransactions)."""
+    await db.apple_compra_externa.insert_one({"user_id": user["user_id"], "token": body.token, "tipo": body.tipo, "plataforma": body.plataforma,
+                                              "url": body.url[:600], "em": now_utc(), "reportado": False})
     return {"ok": True}
+
+
+class ConfirmarLojaIn(BaseModel):
+    plataforma: str = Field(pattern="^(apple|google)$")
+    transacao: str = Field(min_length=5, max_length=600)  # Apple: transactionId; Google: purchaseToken
+
+
+async def _ativar_plano_loja(uid: str, plataforma: str, produto: str, original: str, expira: datetime) -> dict:
+    """Assinatura confirmada pela loja vira o mesmo pedido pago que o Asaas cria: plano e créditos liberados na hora."""
+    plano, ciclo = _lojas.plano_do_produto(produto)
+    pid = f"{plataforma}_{re.sub(r'[^A-Za-z0-9]', '', original)[:40]}"
+    doc = {"pedido_id": pid, "user_id": uid, "slug": ILIM_PF, "plano": plano, "nome": f"{_cob.ILIMITADOS[plano]['nome']} ({ciclo})", "periodicidade": ciclo,
+           "forma": plataforma, "origem_loja": plataforma, "produto_loja": produto, "status": "pago", "pago_ate": expira, "atualizado_em": now_utc()}
+    await db.servico_pedidos.update_one({"pedido_id": pid}, {"$set": doc, "$setOnInsert": {"created_at": now_utc(), "paid_at": now_utc()}}, upsert=True)
+    return {"ok": True, "plano": plano, "ciclo": ciclo, "pago_ate": expira.isoformat()}
+
+
+@api.post("/loja/confirmar")
+async def loja_confirmar(body: ConfirmarLojaIn, user=Depends(get_user)):
+    """O app manda o identificador da compra; o servidor confere direto na Apple/Google antes de liberar."""
+    try:
+        if body.plataforma == "apple":
+            if not _lojas.apple_configurada():
+                raise HTTPException(status_code=503, detail="loja_nao_configurada")
+            t = await _lojas.apple_transacao(body.transacao)
+            if t.get("bundleId") != _lojas.BUNDLE or t.get("revocationDate"):
+                raise HTTPException(status_code=422, detail="compra_invalida")
+            expira = datetime.fromtimestamp(int(t.get("expiresDate") or 0) / 1000, tz=timezone.utc)
+            dono = await db.servico_pedidos.find_one({"pedido_id": f"apple_{re.sub(r'[^A-Za-z0-9]', '', str(t['originalTransactionId']))[:40]}"}, {"_id": 0, "user_id": 1})
+            if dono and dono["user_id"] != user["user_id"]:
+                raise HTTPException(status_code=409, detail="compra_de_outra_conta")
+            if expira <= now_utc():
+                raise HTTPException(status_code=422, detail="assinatura_expirada")
+            return await _ativar_plano_loja(user["user_id"], "apple", t.get("productId") or "", str(t["originalTransactionId"]), expira)
+        if not _lojas.google_configurada():
+            raise HTTPException(status_code=503, detail="loja_nao_configurada")
+        g = await _lojas.google_assinatura(body.transacao)
+        li = (g.get("lineItems") or [{}])[0]
+        if g.get("subscriptionState") not in ("SUBSCRIPTION_STATE_ACTIVE", "SUBSCRIPTION_STATE_IN_GRACE_PERIOD"):
+            raise HTTPException(status_code=422, detail="assinatura_inativa")
+        expira = datetime.fromisoformat(str(li.get("expiryTime")).replace("Z", "+00:00"))
+        original = g.get("linkedPurchaseToken") or body.transacao
+        dono = await db.servico_pedidos.find_one({"pedido_id": f"google_{re.sub(r'[^A-Za-z0-9]', '', original)[:40]}"}, {"_id": 0, "user_id": 1})
+        if dono and dono["user_id"] != user["user_id"]:
+            raise HTTPException(status_code=409, detail="compra_de_outra_conta")
+        return await _ativar_plano_loja(user["user_id"], "google", li.get("productId") or "", original, expira)
+    except httpx.HTTPError as e:
+        logger.warning("loja confirmar: %s", e)
+        raise HTTPException(status_code=502, detail="loja_indisponivel")
+
+
+@api.post("/loja/apple/notificacoes")
+async def loja_apple_notificacoes(req: Request):
+    """App Store Server Notifications V2: renovação, cancelamento e reembolso. A transação é sempre conferida de novo na Apple."""
+    try:
+        corpo = await req.json()
+        dados = _lojas._payload_jws(corpo["signedPayload"]).get("data") or {}
+        tid = _lojas._payload_jws(dados["signedTransactionInfo"]).get("transactionId") if dados.get("signedTransactionInfo") else None
+        if not tid or not _lojas.apple_configurada():
+            return {"ok": True}
+        t = await _lojas.apple_transacao(str(tid))  # fonte da verdade: a própria Apple
+        pid = f"apple_{re.sub(r'[^A-Za-z0-9]', '', str(t['originalTransactionId']))[:40]}"
+        expira = datetime.fromtimestamp(int(t.get("expiresDate") or 0) / 1000, tz=timezone.utc)
+        upd = {"pago_ate": now_utc() if t.get("revocationDate") else expira, "atualizado_em": now_utc()}
+        if t.get("revocationDate"):
+            upd["status"] = "reembolsado"
+        await db.servico_pedidos.update_one({"pedido_id": pid}, {"$set": upd})
+    except Exception as e:
+        logger.warning("apple notificacao: %s", e)
+    return {"ok": True}
+
+
+async def _relatorios_lojas_once():
+    """Relatório das vendas feitas pelo Asaas a partir do app: Apple (mês anterior, até o dia 15) e Google (logo após o pagamento)."""
+    hoje = now_utc()
+    ini_mes = hoje.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    async for tk in db.apple_compra_externa.find({"reportado": False}).limit(500):
+        pagos = [p async for p in db.servico_pedidos.find({"user_id": tk["user_id"], "status": "pago", "paid_at": {"$gte": tk["em"]}, "origem_loja": None,
+                                                           "isento": {"$ne": True}}, {"_id": 0}).limit(20)]
+        try:
+            if tk.get("plataforma") == "google":
+                if not _lojas.google_configurada() or not pagos:
+                    continue
+                cod, txt = await _lojas.google_transacao_externa(pagos[0], tk["token"])
+            else:
+                if not _lojas.apple_configurada() or tk["em"] >= ini_mes or hoje.day > 15 and tk["em"] < ini_mes - timedelta(days=40):
+                    continue  # só o mês fechado; atrasados além do prazo ficam para a equipe
+                epid = _lojas.apple_purchase_id(tk["token"])
+                if not epid:
+                    await db.apple_compra_externa.update_one({"_id": tk["_id"]}, {"$set": {"reportado": True, "resultado": "token_invalido"}})
+                    continue
+                cod, txt = await _lojas.apple_relatorio(epid, [_lojas.linha_apple(p) for p in pagos if p["paid_at"] < ini_mes])
+            await db.apple_compra_externa.update_one({"_id": tk["_id"]}, {"$set": {"reportado": cod < 300, "resultado": f"{cod} {txt}", "enviado_em": now_utc()}})
+        except Exception as e:
+            logger.warning("relatorio loja: %s", e)
+
+
+async def _relatorios_lojas_loop():
+    while True:
+        await asyncio.sleep(600)
+        with suppress(Exception):
+            await _relatorios_lojas_once()
+        await asyncio.sleep(6 * 3600)
+
+
+@app.on_event("startup")
+async def _start_relatorios_lojas():
+    asyncio.create_task(_relatorios_lojas_loop())
+
+
+@api.get("/admin/lojas/relatorios")
+async def admin_lojas_relatorios(admin=Depends(require_admin)):
+    """Equipe: situação dos relatórios à Apple e ao Google e das chaves configuradas."""
+    agg = {f"{x['_id'][0]}_{'enviado' if x['_id'][1] else 'pendente'}": x["n"] async for x in db.apple_compra_externa.aggregate(
+        [{"$group": {"_id": [{"$ifNull": ["$plataforma", "apple"]}, "$reportado"], "n": {"$sum": 1}}}])}
+    return {"apple_configurada": _lojas.apple_configurada(), "google_configurada": _lojas.google_configurada(), "tokens": agg,
+            "assinaturas_loja": await db.servico_pedidos.count_documents({"origem_loja": {"$in": ["apple", "google"]}, "status": "pago", "pago_ate": {"$gt": now_utc()}})}
 
 
 # ---------------------------------------------------------------- Pedidos de suporte: mensagem do usuário para a equipe (tela de apoio)
@@ -16843,6 +16962,7 @@ async def admin_motor_dispensar(motor_id: str, body: DispensaIn, admin=Depends(r
 import pecas as _pc  # noqa: E402
 import textwrap as _textwrap  # noqa: E402
 import base_curada as _bc  # noqa: E402
+import lojas as _lojas  # noqa: E402
 import saude as _sd  # noqa: E402
 for _n in ("SYSTEM_PROMPT", "PETITION_SYSTEM", "LEGAL_PETITION_SYSTEM", "LAUDO_AI_SYSTEM", "SUPPORT_PROMPT", "CONFERENCE_PROMPT", "LEITURA_SYSTEM", "QUIZ_PROMPT"):
     if _n in globals() and _bc.REGRAS_IA not in globals()[_n]:

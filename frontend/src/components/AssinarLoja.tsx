@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import type { PurchasesPackage } from "react-native-purchases";
@@ -58,7 +58,7 @@ export function AssinarLoja() {
           </View>
         ) : null}
         {/* identidade visual oficial da Compra no App com a Apple (kit da Apple, BR-PT) */}
-        <Image source={require("@/assets/images/apple-compra-no-app-preto.png")} style={s.selo} resizeMode="contain" accessibilityLabel="Compra no App com a Apple" testID="assinar-loja-selo-apple" />
+        {Platform.OS !== "android" ? <Image source={require("@/assets/images/apple-compra-no-app-preto.png")} style={s.selo} resizeMode="contain" accessibilityLabel="Compra no App com a Apple" testID="assinar-loja-selo-apple" /> : null}
         <Text style={s.lead}>Escolha o plano. Os créditos renovam todo mês e não acumulam; serviços sem IA ficam liberados.</Text>
         <View style={s.abas}>
           {PLANOS.map(([n, d]) => (
@@ -84,6 +84,7 @@ export function AssinarLoja() {
           ))}
         {rcEnabled ? <PrimaryButton testID="assinar-loja-restaurar" title="Restaurar compras" variant="outline" loading={isRestoring} onPress={restaurar} /> : null}
         {msg ? <Text style={[s.p, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]} testID="assinar-loja-msg">{msg.t}</Text> : null}
+        {Platform.OS === "android" ? <Text style={s.small} testID="assinar-loja-acrescimo">Pelo Google Play o valor tem acréscimo de 15%. Pelo Pix, boleto ou cartão (Asaas) vale o preço normal.</Text> : null}
         <Text style={s.small}>A assinatura renova sozinha no fim de cada período e pode ser cancelada a qualquer momento nas configurações da sua conta da loja.</Text>
       </ScrollView>
       <Modal transparent visible={!!conf} animationType="fade" onRequestClose={() => setConf(null)}>
