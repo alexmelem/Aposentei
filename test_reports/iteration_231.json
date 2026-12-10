@@ -1,0 +1,41 @@
+{
+  "summary": "Iter231 tested: (1) Outros perfis on Home (consumer teste@ via CPF+PIN UI login, and owner as consumer) and Meu escritório > Serviços (owner): collapsed groups, lazy /catalogo?perfil=X, toggle, Usar -> POST /me/perfil-inicial -> /servico/[slug] (consumidor), /espaco-servico/[slug] (owner escritorio), /escritorio?perfil=empresa (no space) all PASS. (2) help-guia: 8 items, accordion expand/collapse PASS. (3) Desktop full width FAIL: at 1440 and 1920 content is still capped at 1040px (home/profile/servico/espaco-servico) and 1280px (escritorio, admin curadoria) by the root wrapper in app/_layout.tsx:133, so the per-screen maxWidth 1800 never takes effect. (4) Curadoria: analysis block (Texto, Aplicação jurídica, Lógica ✓/✗, veredito) PASS; novo form with tipo chips, real AI read of a PDF decision (Tema 1031 STJ) filled all fields, Incluir created TS-02, list switched to busca=TS-02 in 'rascunho_curador' state PASS. Backend: new pytest 16/16 pass; regression iter229+iter230 21/21 pass.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/admin/base-curada/novo", "issue": "The code (TS-xx/AT-xx) is max+1 over the in-memory list, and db.base_itens_novos has no unique index on (tipo,codigo). Two admins clicking at the same moment can get the same code."},
+      {"endpoint": "POST /api/admin/base-curada/anexo", "issue": "The AI returns ato_fundamento as free text (e.g. 'Lei 8.213/1991, art. 57') instead of a base AT-xx code. Every tese filled from an attachment therefore shows ✗ 'Norma de fundamento existente' until the curator types the code by hand. Suggest matching the cited norm to _BASE['atos'] (number/title) and returning the AT code."},
+      {"endpoint": "POST /api/admin/base-curada/novo", "issue": "orgao and numero_decisao are saved only on the item (orgao/processo) and are not in CAMPOS_PROPOSTA. After the item is created they cannot be edited in the curadoria list and are not shown in AnaliseItem. The 'data' field from the attachment is also dropped."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/_layout.tsx webInner maxW", "issue": "Desktop does NOT use the full width. Line 133 sets maxW = largo||isAdmin ? 1280 : 1040, which wraps every screen. Measured: /, /profile, /servico/diagnostico-caso and /espaco-servico/leitura-cnis are capped at about 1040px. /escritorio and /admin/curadoria are capped at 1280px (curadoria card is 1248px at 1920). This is the same at 1440 and 1920. The new maxWidth:1800 in the screens has no effect.", "testID": "espaco-seletor, servico-resumo, curadoria-*", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "OutrosPerfis", "issues": ["When a profile has no space yet, Usar sends the user to /escritorio?perfil=X (the create-space form) without the chosen slug. After creating the space, the user does not land on the service they picked."]},
+      {"screen": "AnaliseItem", "issues": ["The rule 'Curador responsável e parecer (mín. 10 letras)' is hardcoded ok:true, so it always shows ✓ and the verdict says 'Pode ser aprovado' even before curador/parecer are filled. Tie it to the a.curador/a.parecer state.", "The 'existente e aprovada na base' rule checks d.atos, which holds every ato with a code, not only approved ones. Either the label or the check is wrong."]},
+      {"screen": "help", "issues": ["The header title is still 'Tirar dúvidas sobre a contratação'. Consider a more general title now that the page also has the app guide (minor)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter231_outros_perfis_curadoria_novo.py", "/app/test_reports/pytest/pytest_iter231.xml"],
+  "action_items": [
+    "HIGH: app/_layout.tsx:133 - raise or remove the 1040/1280 web cap (e.g. 1800) so that desktop screens really use the full width, as the user asked. Then rebuild /api/web.",
+    "Curadoria anexo: map the AI's ato_fundamento to an existing AT-xx code (or show a picker), so that teses read from an attachment can be approved.",
+    "AnaliseItem: compute the curador/parecer rule from the actual inputs instead of always ✓.",
+    "OutrosPerfis: pass the slug when redirecting to /escritorio?perfil=X, so the user opens that service after creating the space.",
+    "base-curada/novo: add a unique index on base_itens_novos(tipo,codigo) and retry on duplicate."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 21.6k lines: far beyond the 700-line guideline.",
+    "New base items are appended to the in-memory _BASE and reloaded on startup. This works with --workers 1 but would diverge with more than one worker."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter231_outros_perfis_curadoria_novo.py (new)"],
+  "success_rate": {"backend": "100% (37/37 incl. regression)", "frontend": "~85% (all flows pass; desktop full-width requirement fails)"},
+  "seed_data_creation": "Created TS-01, AT-xx x2 (pytest) and TS-02 (UI) with TEST_iter231 titles. All were deleted from base_itens_novos/base_aprovacoes by code, and the backend was restarted (verified gone). perfil_inicial was restored to teste=anterior and owner=escritorio, as the main agent asked. NOTE: when testing started the DB actually held teste=escritorio and owner=anterior (swapped), probably left over from an earlier run.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin UI: put the token from POST /api/auth/login into localStorage 'inss_facil_token' (JSON string) and 'aposentei_act_as'='\"self\"' to skip the role chooser. For the consumer, log in through /pin (pin-cpf 99856982901, pin-pin 0482, pin-acao). New curadoria items live in memory: restart the backend after deleting them from the DB."
+}

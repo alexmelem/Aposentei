@@ -158,7 +158,7 @@ export default function IlimitadoConsumidor() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { gap: spacing.md, padding: spacing.lg, width: "100%", maxWidth: 1000, alignSelf: "center" },
+  scroll: { gap: spacing.md, padding: spacing.lg, width: "100%", maxWidth: 1800, alignSelf: "center" },
   h1: { fontSize: 26, lineHeight: 34, fontWeight: "800", color: colors.onSurface },
   body: { fontSize: fontSize.base, lineHeight: 24, color: colors.onSurface },
   d: { fontSize: fontSize.sm, lineHeight: 20, color: colors.muted, fontWeight: "400" },

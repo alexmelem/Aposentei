@@ -136,7 +136,7 @@ export default function EspacoServico() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: 960, alignSelf: "center" },
+  scroll: { padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: 1800, alignSelf: "center" },
   card: { padding: spacing.lg, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border, gap: spacing.xs },
   h1: { fontSize: 24, lineHeight: 30, fontWeight: "800", color: colors.onSurface },
   h2: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },

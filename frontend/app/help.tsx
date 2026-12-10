@@ -13,6 +13,7 @@ import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { MicButton } from "@/src/components/MicButton";
 import { useConfig } from "@/src/utils/config";
+import { GuiaFuncoes } from "@/src/components/help/GuiaFuncoes";
 
 export default function Help() {
   const { step, reschedule, purpose } = useLocalSearchParams<{ step?: string; reschedule?: string; purpose?: string }>();
@@ -137,6 +138,7 @@ export default function Help() {
             <MaterialCommunityIcons name={duvidas ? "account-question" : "account-tie"} size={40} color={colors.onBrandPrimary} />
             <Text style={styles.infoText} testID="help-message">{msg}</Text>
           </View>
+          <GuiaFuncoes />
           <ListenButton text={msg + " Escolha abaixo o melhor dia e horário para você."} testID="help-listen" />
           <SlotPicker value={slot} onChange={setSlot} reloadKey={reload} />
           {!reschedule ? <>

@@ -3,6 +3,8 @@ import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, T
 import { Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { AnaliseItem } from "@/src/components/admin/AnaliseItem";
+import { NovoItemBase } from "@/src/components/admin/NovoItemBase";
 
 const ROT: Record<string, string> = { numero: "Número", data: "Data do ato (AAAA-MM-DD)", vigencia_inicio: "Início da vigência (AAAA-MM-DD)", fonte: "Fonte oficial",
   observacao: "Observação", enunciado: "Enunciado", requisitos: "Requisitos", nao_afirma: "O que não afirma", ato_fundamento: "Ato de fundamento (AT-xx)", responsavel: "Responsável pelo ponto" };
@@ -44,14 +46,15 @@ export default function Curadoria() {
           <Text style={[s.p, pend && { color: colors.onBrandPrimary }]}>Só pendentes</Text>
         </Pressable>
       </View>
+      <NovoItemBase onCriado={(c, t) => { setTipo(t); setPend(false); setBusca(c); }} />
       <TextInput testID="curadoria-busca" value={busca} onChangeText={setBusca} placeholder="Buscar por código ou título" placeholderTextColor={colors.muted} style={s.input} />
       {d === null ? <ActivityIndicator color={colors.brandPrimary} /> : d === false ? <Text style={s.p}>Não foi possível abrir a curadoria.</Text>
-        : itens.length ? itens.map((x: any) => <Item key={`${x.tipo}-${x.codigo}`} x={x} onDone={load} />) : <Text style={s.p} testID="curadoria-vazio">Nada pendente aqui.</Text>}
+        : itens.length ? itens.map((x: any) => <Item key={`${x.tipo}-${x.codigo}`} x={x} onDone={load} atos={d.atos || {}} />) : <Text style={s.p} testID="curadoria-vazio">Nada pendente aqui.</Text>}
     </ScrollView>
   );
 }
 
-function Item({ x, onDone }: { x: any; onDone: () => void }) {
+function Item({ x, onDone, atos }: { x: any; onDone: () => void; atos: Record<string, string> }) {
   const [f, setF] = useState<Record<string, string>>(x.proposta || {});
   const [a, setA] = useState({ curador: x.autorizacao?.curador || "", registro: x.autorizacao?.registro || "", parecer: "" });
   const [busy, setBusy] = useState("");
@@ -75,6 +78,7 @@ function Item({ x, onDone }: { x: any; onDone: () => void }) {
         {x.autorizacao?.curador ? <Text style={s.p}>{x.estado === "recusada" ? "Recusado por" : "Autorizado por"} {x.autorizacao.curador}{x.autorizacao.registro ? ` (${x.autorizacao.registro})` : ""}{x.autorizacao.em ? ` em ${new Date(x.autorizacao.em).toLocaleDateString("pt-BR")}` : ""}</Text> : null}
       </Pressable>
       {aberto ? (<>
+        <AnaliseItem x={x} f={f} atos={atos} aut={a} />
         {Object.keys(f).map((k) => (
           <View key={k} style={{ gap: 4 }}>
             <Text style={s.lbl}>{ROT[k] || k}</Text>
@@ -117,7 +121,7 @@ function Item({ x, onDone }: { x: any; onDone: () => void }) {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surfaceSecondary },
-  body: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl, width: "100%", maxWidth: 1000, alignSelf: "center" },
+  body: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl, width: "100%", maxWidth: 1800, alignSelf: "center" },
   card: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: spacing.md, gap: spacing.sm },
   aut: { gap: spacing.sm, padding: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.surfaceSecondary },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },

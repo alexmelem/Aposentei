@@ -1,0 +1,30 @@
+{
+  "summary": "Backend-only test of Créditos Unificados (shared balance). Created a new suite, tests/test_iter230_creditos_unificados.py, with 11 tests and ran it with -n0 alongside the iter229 and iter202 regression suites. All 35 tests pass. Verified with temporary data: a user whose office A has a subscription (ilim_escritorio, 5 credits) uses 3 personal credits through usar-ilimitado. Those ilim_pf_usos rows have office_id=A. /office/uso then reports usados=3, and so does office B, which has no subscription and is billed through A (cobra_office_id). The office can consume exactly 2 more; the 3rd attempt returns 402 limite_uso_mes, and /espaco/servico/{slug}/pagina shows usos_mes=5. Personal usage then reports usados=5 and restante=0 with no double count, and a 4th personal service returns 402. Re-using a personal service already unlocked this month is not charged again. The reverse order also works: office uses 4, personal can use only 1, then gets 402. A user with their own PF plan: personal rows get office_id=None, office usage stays 0, and office usage does not count against the personal plan. All temporary data was deleted afterwards, and a check confirmed nothing was left behind.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/motores/{slug}/ler (server.py:19155) and POST /api/office/clients/{cid}/cnis/ler (server.py:21086)", "issue": "The AI-reading charge uses cota={'office_id': ctx['office_id']} instead of cobra_office_id. In an office without its own subscription that is billed through another office of the account, _cobrar_leitura_ia finds no active subscription and returns without charging. The reading is therefore free and does not reduce the shared balance. Found by code review, not exercised (it would need real AI calls)."},
+      {"endpoint": "_ilim_pf_uso (server.py:15903)", "issue": "The shared balance is asymmetric for extra credits. The personal limit uses LIMITE_MES[office plan] + the user's own creditos-extra-pf packs and ignores the office's usos_extras. The office side does the opposite: consumir uses usos_extras once the plan limit is reached and ignores the PF packs. After an office buys a credit pack, the personal side still shows 0 remaining and blocks."},
+      {"endpoint": "_sub_espaco_da_conta (server.py:15878)", "issue": "Only checks that office_members.status is 'ativo'. Unlike _vinculos_ativos and office_ctx, it does not check offices.active, so a deactivated office's subscription could still pay for personal services."},
+      {"endpoint": "POST /api/servicos/{slug}/usar-ilimitado", "issue": "Possible race (existed before this change): the limit check (_ilim_pf_uso) and the insert are not atomic. Concurrent personal and office requests could exceed the 5-credit monthly limit by one or more."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": [], "react_native_issues": []},
+  "test_report_links": ["/app/backend/tests/test_iter230_creditos_unificados.py", "/app/test_reports/pytest/pytest_iter230.xml"],
+  "action_items": [
+    "Use ctx.get('cobra_office_id') or ctx['office_id'] in the cota of the office AI reading endpoints (server.py:19155 and 21086), so the shared subscription pays for and limits them.",
+    "Optional: make extra credits shared both ways. Include the office's usos_extras in the personal limit when the office pays, and handle the extra-credit debit for personal services.",
+    "Optional: in _sub_espaco_da_conta, filter to offices.active == True."
+  ],
+  "critical_code_review_comments": [
+    "creditos_usados_mes correctly sums consumos (status ilimitado) plus ilim_pf_usos rows for the office in the current month. _ilim_pf_uso counts only rows with office_id None (this also matches legacy rows without the field) plus the office usage, so nothing is counted twice.",
+    "_pf_office returns None when the user has their own PF plan, which keeps PF usage out of the office."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter230_creditos_unificados.py"],
+  "success_rate": {"backend": "100% (35/35, including the iter229 and iter202 regression suites)", "frontend": "not tested (backend only)"},
+  "seed_data_creation": "Temporary TEST_Unif* users, offices, subscriptions and servico_pedidos were created per module and deleted afterwards, matched by the ids returned at creation.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with: pytest -n0 tests/test_iter230_creditos_unificados.py. The PF slug list comes from catalogo.vitrine (avulso, with IA). Office consumption goes through /api/espaco/servico/{slug}/usar and skips na_ferramenta slugs.",
+  "rca_of_issue": ""
+}

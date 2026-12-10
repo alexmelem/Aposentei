@@ -15867,6 +15867,14 @@ async def _ilim_pf_ativo(user_id: str, slug: Optional[str] = None) -> bool:
     return True if slug is None else bool(await db.ilim_pf_usos.find_one({"user_id": user_id, "slug": slug, "mes": _cob.inicio_mes()}, {"_id": 1}))
 
 
+async def _pf_office(user_id: str) -> Optional[str]:
+    """Espaço que paga os serviços pessoais (quando não há plano pessoal próprio): o uso entra no saldo desse espaço."""
+    if await db.servico_pedidos.find_one({"user_id": user_id, "slug": ILIM_PF, "status": "pago", "pago_ate": {"$gt": now_utc()}}, {"_id": 1}):
+        return None
+    sub = await _sub_espaco_da_conta(user_id)
+    return sub["office_id"] if sub else None
+
+
 async def _sub_espaco_da_conta(user_id: str) -> Optional[dict]:
     """Assinatura ativa de um espaço profissional da pessoa (vale também nos serviços pessoais)."""
     offs = [m["office_id"] async for m in db.office_members.find({"user_id": user_id, "status": "ativo"}, {"_id": 0, "office_id": 1})]
@@ -15895,12 +15903,12 @@ def _pf_creditos(item: dict) -> int:
 async def _ilim_pf_uso(user_id: str) -> dict:
     """Créditos do mês: os do plano mais os pacotes adicionais pagos no mês; cada serviço liberado consome o seu crédito."""
     ini = _cob.inicio_mes()
-    usados = sum([int(x.get("creditos") or 0) async for x in db.ilim_pf_usos.find({"user_id": user_id, "mes": ini}, {"_id": 0, "creditos": 1})])
+    usados = sum([int(x.get("creditos") or 0) async for x in db.ilim_pf_usos.find({"user_id": user_id, "mes": ini, "office_id": None}, {"_id": 0, "creditos": 1})])
     extras = sum([int(x.get("creditos") or 0) async for x in db.servico_pedidos.find({"user_id": user_id, "slug": "creditos-extra-pf", "status": "pago", "paid_at": {"$gte": ini}}, {"_id": 0, "creditos": 1})])
     pl = await _ilim_pf_plano(user_id)
     lim = _cob.LIMITE_MES.get(pl or "", 5 if pl else 0) + extras
     if pl and not await db.servico_pedidos.find_one({"user_id": user_id, "slug": ILIM_PF, "status": "pago", "pago_ate": {"$gt": now_utc()}}, {"_id": 1}):
-        sub = await _sub_espaco_da_conta(user_id)  # assinatura do espaço: os créditos são os mesmos (soma o que o espaço já usou no mês)
+        sub = await _sub_espaco_da_conta(user_id)  # assinatura do espaço: saldo único (o uso do espaço já inclui os serviços pessoais pagos por ele)
         if sub:
             usados += await _cob.creditos_usados_mes(db, sub["office_id"])
     return {"usados": usados, "limite": lim, "extras": extras, "plano": pl, "restante": max(0, lim - usados), "unidade": "créditos"}
@@ -15921,7 +15929,7 @@ async def servico_usar_ilimitado(slug: str, user=Depends(get_user)):
     if u["usados"] + cr > u["limite"]:
         raise HTTPException(status_code=402, detail="limite_uso_mes")
     with suppress(DuplicateKeyError):
-        await db.ilim_pf_usos.insert_one({"user_id": user["user_id"], "slug": slug, "mes": _cob.inicio_mes(), "creditos": cr, "at": now_utc()})
+        await db.ilim_pf_usos.insert_one({"user_id": user["user_id"], "slug": slug, "mes": _cob.inicio_mes(), "creditos": cr, "at": now_utc(), "office_id": await _pf_office(user["user_id"])})
     u = await _ilim_pf_uso(user["user_id"])
     asyncio.create_task(_aviso_creditos(user, u))
     return {"ok": True, **u}
@@ -17270,12 +17278,14 @@ async def admin_propostas(tipo: Optional[str] = None, so_pendentes: bool = False
             prop = (pr["atos"] if tp == "ato" else pr["teses"]).get(r["codigo"]) if tp in ("ato", "tese") else None
             base_campos = {k: (r.get(k) or "") for k in CAMPOS_PROPOSTA[tp]}
             out.append({"tipo": tp, "codigo": r["codigo"], "titulo": _titulo_base(tp, r), "pendente": pend, "atual": base_campos,
+                        "origem": {k: r.get(k) for k in ("orgao", "processo", "data_decisao", "fundamento_texto") if r.get(k)} or None,
                         "proposta": (d or {}).get("rascunho") or (d or {}).get("campos") or (prop if prop else base_campos),
                         "rascunho_pendente": bool((d or {}).get("rascunho")),
                         "estado": (d or {}).get("estado") or ("pendente" if pend else "na_base"),
                         "autorizacao": (d or {}).get("autorizacao"), "historico": hist.get((tp, r["codigo"]), []),
                         "em": _iso_all(d).get("em") if d else r.get("data_curadoria") or None})
-    return {"itens": out, "atos_citaveis": len(_bc.atos_citaveis(_BASE)), "teses_citaveis": sum(1 for t in _BASE["teses"] if t.get("status") == "ENUNCIADA")}
+    return {"itens": out, "atos_citaveis": len(_bc.atos_citaveis(_BASE)), "teses_citaveis": sum(1 for t in _BASE["teses"] if t.get("status") == "ENUNCIADA"),
+            "atos": {a["codigo"]: _titulo_base("ato", a) for a in _bc.atos_citaveis(_BASE) if a.get("codigo")}}  # só normas aprovadas/citáveis valem de fundamento
 
 
 class AutorizacaoIn(BaseModel):
@@ -18510,9 +18520,9 @@ async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
 @api.get("/office/uso")
 async def office_uso(ctx=Depends(office_ctx)):
     """Uso com IA no mês: limite do plano, usados, usos adicionais e pacotes; e se o adicional de IA (conversa) está ativo."""
-    sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
+    sub = await db.subscriptions.find_one({"office_id": ctx.get("cobra_office_id") or ctx["office_id"]}, {"_id": 0}) or {}
     pl = sub.get("plano") if sub.get("ilimitado") else None
-    usados = await _cob.creditos_usados_mes(db, ctx["office_id"])
+    usados = await _cob.creditos_usados_mes(db, ctx.get("cobra_office_id") or ctx["office_id"])
     ia = sub.get("ia") or {}
     return {"plano": pl, "limite": _cob.LIMITE_MES.get(pl or "", 0), "usados": usados, "extras": int(sub.get("usos_extras") or 0),
             "preco_uso": _cob.preco_uso(pl) if pl else None, "pacotes": _cob.pacotes_uso(pl),
@@ -19058,7 +19068,7 @@ async def _cobrar_leitura_ia(cota: dict, slug: str, fs: list):
         if u["usados"] + n > u["limite"]:
             raise HTTPException(status_code=402, detail={"codigo": "MO-07", "texto": "Os créditos de IA do mês acabaram. Compre um pacote adicional ou preencha à mão (o cálculo segue liberado)."})
         with suppress(DuplicateKeyError):
-            await db.ilim_pf_usos.insert_one({"user_id": cota["user_id"], "slug": f"leitura:{h}", "mes": _cob.inicio_mes(), "creditos": n, "at": now_utc()})
+            await db.ilim_pf_usos.insert_one({"user_id": cota["user_id"], "slug": f"leitura:{h}", "mes": _cob.inicio_mes(), "creditos": n, "at": now_utc(), "office_id": await _pf_office(cota["user_id"])})
 
 
 async def _motor_limite_leitura(q: dict):
@@ -19144,7 +19154,7 @@ async def motor_escritorio(slug: str, body: MotorDadosIn, ctx=Depends(office_ctx
 async def motor_ler_escritorio(slug: str, req: Request, ctx=Depends(office_ctx)):
     _no_apoio(ctx)
     await _exigir_servico(ctx, slug)
-    return await _motor_ler(slug, await _arquivos_do_form(req), {"office_id": ctx["office_id"]})
+    return await _motor_ler(slug, await _arquivos_do_form(req), {"office_id": ctx.get("cobra_office_id") or ctx["office_id"]})
 
 
 def _motor_res_pdf(d: dict, marca: Optional[dict] = None, preparado: str = "", kind: str = "escritorio") -> Response:
@@ -21075,7 +21085,7 @@ async def ficha_cnis_ler(cid: str, ctx=Depends(office_ctx)):
     d = await db.office_client_docs.find_one(_repo(ctx).f({"client_id": cid, "kind": "cnis", "deleted_at": None}), {"_id": 0}, sort=[("created_at", DESCENDING)])
     if not d:
         raise HTTPException(status_code=422, detail={"codigo": "FC-04", "texto": "Envie o CNIS do cliente no checklist de documentos."})
-    cota = {"office_id": ctx["office_id"]}
+    cota = {"office_id": ctx.get("cobra_office_id") or ctx["office_id"]}
     if not (d.get("leitura_ficha") or {}).get("vinculos"):
         await _motor_limite_leitura(cota)
     if not (d.get("leitura_ficha") or {}).get("vinculos"):
@@ -21202,6 +21212,88 @@ ul{{padding-left:20px;color:#1F1F1F;line-height:1.6}}.btn{{display:block;text-al
 <script>document.querySelectorAll('.ciclos button').forEach(function(b){{b.onclick=function(){{document.querySelectorAll('.ciclos button').forEach(function(x){{x.classList.remove('on')}});b.classList.add('on');
 document.querySelectorAll('.preco').forEach(function(p){{var v=parseFloat(p.dataset[b.dataset.c]);p.innerHTML='R$ '+v.toFixed(2).replace('.',',')+'<small>/mês</small>'}})}}}})</script></body></html>"""
     return Response(content=html, media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+
+# ---------------------------------------------------------------- Curadoria: incluir teses, decisões e normas (também por anexo)
+NOVO_PREFIXO = {"ato": "AT", "tese": "TS"}
+PROMPT_ANEXO = {
+    "tese": "Você lê uma decisão judicial ou administrativa, súmula, tema repetitivo ou parecer. Responda SOMENTE JSON: "
+            '{"titulo":"título curto da tese","enunciado":"o que a decisão afirma, em linguagem clara","requisitos":"requisitos para aplicar (lista em texto)",'
+            '"nao_afirma":"o que a decisão NÃO afirma (limites)","ato_fundamento":"norma citada (ex.: Lei 8.213/1991, art. 57)","orgao":"tribunal ou órgão","numero":"número do processo/tema/súmula","data":"AAAA-MM-DD"}. Não invente.',
+    "ato": "Você lê uma lei, decreto, instrução normativa, portaria ou ato normativo. Responda SOMENTE JSON: "
+           '{"titulo":"nome do ato","numero":"número","data":"AAAA-MM-DD","vigencia_inicio":"AAAA-MM-DD","fonte":"órgão e publicação (ex.: DOU de ...)","observacao":"o que regula, em 2 frases"}. Não invente.',
+}
+
+
+class NovoBaseIn(BaseModel):
+    tipo: str = Field(pattern=r"^(ato|tese)$")
+    titulo: str = Field(min_length=3, max_length=200)
+    campos: dict = {}
+
+
+async def _carregar_novos_base():
+    async for n in db.base_itens_novos.find({}, {"_id": 0}):
+        lst = _lista_base(n["tipo"])
+        if not any(x.get("codigo") == n["codigo"] for x in lst):
+            lst.append({**n["item"]})
+
+
+@app.on_event("startup")
+async def _startup_novos_base():
+    with suppress(Exception):
+        await db.base_itens_novos.create_index([("tipo", 1), ("codigo", 1)], unique=True)  # código único mesmo com dois admins ao mesmo tempo
+        await _carregar_novos_base()
+
+
+@api.post("/admin/base-curada/novo")
+async def admin_base_novo(body: NovoBaseIn, admin=Depends(require_admin)):
+    """Inclui uma tese/decisão ou norma nova: entra como pendente e só vale depois de aprovada pela curadoria."""
+    pre = NOVO_PREFIXO[body.tipo]
+    usados = [int(m.group(1)) for x in _lista_base(body.tipo) if (m := re.fullmatch(pre + r"-(\d+)", str(x.get("codigo") or "")))]
+    codigo = f"{pre}-{(max(usados) if usados else 0) + 1:02d}"
+    campos = {k: str(body.campos.get(k) or "").strip()[:2000] for k in CAMPOS_PROPOSTA[body.tipo]}
+    item = {"codigo": codigo, "titulo": body.titulo.strip(), **({"tese": body.titulo.strip(), "status": "PROPOSTA"} if body.tipo == "tese" else {"tipo": "Ato"}), **campos,
+            "origem": "curadoria", "orgao": str(body.campos.get("orgao") or "")[:200], "processo": str(body.campos.get("numero_decisao") or "")[:120],
+            "data_decisao": str(body.campos.get("data") or "")[:10] if body.tipo == "tese" else None, "fundamento_texto": str(body.campos.get("ato_fundamento_texto") or "")[:300]}
+    _lista_base(body.tipo).append(item)
+    await db.base_itens_novos.insert_one({"tipo": body.tipo, "codigo": codigo, "item": item, "por": admin.get("name") or admin["user_id"], "em": now_utc()})
+    await db.base_aprovacoes.update_one({"tipo": body.tipo, "codigo": codigo}, {"$set": {"tipo": body.tipo, "codigo": codigo, "campos": campos, "estado": "rascunho_curador",
+                                                                                       "por": admin.get("name") or admin["user_id"], "em": now_utc()}}, upsert=True)
+    return {"codigo": codigo}
+
+
+@api.post("/admin/base-curada/anexo")
+async def admin_base_anexo(file: UploadFile = File(...), tipo: str = Form("tese"), admin=Depends(require_admin)):
+    """Lê a decisão ou norma anexada (PDF ou foto) e devolve os campos para conferir antes de incluir."""
+    if tipo not in PROMPT_ANEXO:
+        raise HTTPException(status_code=422, detail="tipo_invalido")
+    data = await file.read()
+    if not data or len(data) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail={"codigo": "CU-05", "texto": "Envie um arquivo de até 20 MB."})
+    text = ""
+    if data[:4] == b"%PDF":
+        with suppress(Exception):
+            from pypdf import PdfReader
+            text = "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(data)).pages)[:60000]
+    try:
+        if len(text.strip()) >= 200:
+            out = _json_de(await _llm_send(PROMPT_ANEXO[tipo], text, doc=True))
+        elif data[:4] == b"%PDF":
+            pags = await run_in_threadpool(_pdf_paginas_jpeg, data, 6)
+            out = _json_de(await _analyze_image_ai(pags[0], "image/jpeg", PROMPT_ANEXO[tipo])) if pags else {}
+        else:
+            out = _json_de(await _analyze_image_ai(data, (file.content_type or "image/jpeg"), PROMPT_ANEXO[tipo]))
+    except Exception as e:
+        logger.error("anexo curadoria: %s", e)
+        out = {}
+    if isinstance(out, dict) and tipo == "tese" and out.get("ato_fundamento"):  # norma em texto livre -> código AT-xx da base (pelo número do ato)
+        txt = re.sub(r"\D", "", str(out["ato_fundamento"]).split(",")[0])
+        cand = next((a for a in _bc.atos_citaveis(_BASE) if a.get("numero") and re.sub(r"\D", "", str(a["numero"])) and re.sub(r"\D", "", str(a["numero"])) in txt), None)
+        if cand:
+            out["ato_fundamento_texto"], out["ato_fundamento"] = out["ato_fundamento"], cand["codigo"]
+    if not isinstance(out, dict) or not any(out.values()):
+        raise HTTPException(status_code=422, detail={"codigo": "CU-06", "texto": "Não conseguimos ler o anexo. Envie o PDF da decisão (com texto) ou uma foto nítida."})
+    return {"campos": {k: str(v or "") for k, v in out.items()}}
 
 
 app.include_router(api)  # depois de todas as rotas @api (rota declarada depois do include não é registrada)

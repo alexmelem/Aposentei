@@ -349,7 +349,9 @@ async def creditos_usados_mes(db, office_id: str) -> int:
     """Créditos da assinatura já usados no mês (cada serviço consome o seu custo em créditos)."""
     r = await db.consumos.aggregate([{"$match": {"office_id": office_id, "status": "ilimitado", "at": {"$gte": inicio_mes()}}},
                                      {"$group": {"_id": None, "t": {"$sum": {"$ifNull": ["$custo_normal", 1]}}}}]).to_list(1)
-    return int(r[0]["t"]) if r else 0
+    pf = await db.ilim_pf_usos.aggregate([{"$match": {"office_id": office_id, "mes": inicio_mes()}},  # serviços pessoais pagos pela assinatura deste espaço (saldo único da conta)
+                                          {"$group": {"_id": None, "t": {"$sum": {"$ifNull": ["$creditos", 0]}}}}]).to_list(1)
+    return (int(r[0]["t"]) if r else 0) + (int(pf[0]["t"]) if pf else 0)
 
 
 def _vigente(t: datetime) -> dict:

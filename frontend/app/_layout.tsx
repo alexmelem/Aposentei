@@ -130,7 +130,7 @@ function Gate() {
     const isAdmin = segments[0] === "admin";
     const largo = ["escritorio", "planos", "office-tools", "office-empresa", "folha", "admin"].includes(String(segments[0]));  // telas profissionais usam a largura do computador
     // tablet e computador: a tela ocupa mais largura (sem ficar com cara de celular no meio); no celular, a largura toda
-    const maxW = width < 768 ? undefined : largo || isAdmin ? 1280 : 1040;
+    const maxW: number | undefined = undefined;  // computador: usa a largura toda da tela (cada tela organiza as próprias colunas)
     return (
     <View style={[styles.webOuter, width >= 768 && { backgroundColor: colors.surfaceTertiary }]}>
       <View style={[styles.webInner, maxW ? { maxWidth: maxW } : null]}>

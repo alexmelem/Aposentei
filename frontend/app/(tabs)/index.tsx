@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Redirect, useFocusEffect, useRouter } from "expo-router";
 import { PrazoRecurso } from "@/src/components/prazos/PrazoRecurso";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { OutrosPerfis } from "@/src/components/home/OutrosPerfis";
 import { Vitrine } from "@/src/components/home/Vitrine";
 import { QuizPerfil } from "@/src/components/home/QuizPerfil";
 import { PainelPerfil } from "@/src/components/home/PainelPerfil";
@@ -108,6 +109,7 @@ export default function Home() {
         </Pressable>
         <QuizPerfil perfil={String(prof || (user as any)?.perfil_inicial || pv || "consumidor")} testID="home-quiz" />
         <Vitrine />
+        {user ? <OutrosPerfis atual={(user as any)?.perfil_inicial === "anterior" ? "consumidor" : String((user as any)?.perfil_inicial || "consumidor")} testID="home-outros-perfis" /> : null}
         <Vantagens perfil={String(prof || pv || "consumidor")} />
 
         <View testID="home-shortcuts">
@@ -153,7 +155,7 @@ const styles = StyleSheet.create({
   trocarT: { flex: 1, fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
   trocarL: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary, textDecorationLine: "underline" },
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { gap: spacing.xl, width: "100%", maxWidth: 1100, alignSelf: "center", paddingBottom: spacing.xxl },
+  scroll: { gap: spacing.xl, width: "100%", maxWidth: 1800, alignSelf: "center", paddingBottom: spacing.xxl },
   top: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 48 },
   headBlock: { gap: spacing.sm },
   h1: { fontSize: 34, lineHeight: 42, fontWeight: "800", color: colors.onSurface },

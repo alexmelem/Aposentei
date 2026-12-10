@@ -21,6 +21,7 @@ import { QuizPerfil } from "@/src/components/home/QuizPerfil";
 import { ClientesServicos } from "@/src/components/office/ClientesServicos";
 import { PainelInicio } from "@/src/components/office/PainelInicio";
 import { ServicosEspaco } from "@/src/components/office/ServicosEspaco";
+import { OutrosPerfis } from "@/src/components/home/OutrosPerfis";
 
 const ROLES = ["advogado", "apoio", "compliance", "contabil"] as const;
 const ERR: Record<string, string> = {
@@ -133,7 +134,7 @@ export default function Escritorio() {
           </View>
         </View>
       ) : null}
-      <ScrollView contentContainerStyle={{ padding: wide ? spacing.xl : spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl, width: "100%", maxWidth: 1200, alignSelf: "center" }}>
+      <ScrollView contentContainerStyle={{ padding: wide ? spacing.xl : spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl, width: "100%", maxWidth: 1800, alignSelf: "center" }}>
         {msg ? <Text testID="office-msg" style={[styles.t, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]}>{msg.t}</Text> : null}
         {assento ? (
           <View style={styles.card} testID="office-assento-bloqueado">
@@ -194,6 +195,7 @@ export default function Escritorio() {
           {tab === "Conta" && cur && d.role !== "apoio" ? <BrandCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" && cur && d.role !== "apoio" ? <PaginaCard officeId={cur} owner={owner} /> : null}
           {tab === "Serviços" && servicos.length ? <ServicosEspaco servicos={servicos} wide={wide} onAbrirOutro={() => setOutro(true)} /> : null}
+          {tab === "Serviços" ? <OutrosPerfis atual={String(d.office?.kind || "escritorio")} testID="office-outros-perfis" /> : null}
           {tab === "Serviços" && cur && d.role !== "apoio" ? (
             <View style={styles.card} testID="office-tools-links">
               <Text style={styles.h}>Ferramentas</Text>
@@ -264,7 +266,7 @@ const styles = StyleSheet.create({
   caseIcon: { width: 44, height: 44, borderRadius: 10, backgroundColor: colors.brandTertiary, alignItems: "center", justifyContent: "center" },
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   bar: { borderBottomWidth: 1, borderBottomColor: colors.divider, backgroundColor: colors.surface },
-  barIn: { width: "100%", maxWidth: 1200, alignSelf: "center", paddingHorizontal: spacing.md, paddingTop: spacing.sm, gap: spacing.sm },
+  barIn: { width: "100%", maxWidth: 1800, alignSelf: "center", paddingHorizontal: spacing.md, paddingTop: spacing.sm, gap: spacing.sm },
   search: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 48, paddingHorizontal: spacing.sm, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceTertiary },
   searchIn: { flex: 1, minHeight: 44, fontSize: fontSize.sm, color: colors.onSurface },
   tabs: { flexDirection: "row", gap: spacing.xs, paddingBottom: spacing.sm },
