@@ -9,7 +9,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
-import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { compraNoApp } from "@/src/utils/compras";
 import { SemCompraIos } from "@/src/components/SemCompraIos";
 
 const money = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -116,5 +116,5 @@ const styles = StyleSheet.create({
 
 /** iPhone: sem compra no app (diretriz 3.1.1 da Apple). */
 export default function Referral() {
-  return COMPRA_NO_APP ? <ReferralTela /> : <SemCompraIos rota="referral" titulo="Indique e ganhe" />;
+  return compraNoApp() ? <ReferralTela /> : <SemCompraIos rota="referral" titulo="Indique e ganhe" />;
 }

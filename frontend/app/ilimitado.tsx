@@ -8,6 +8,9 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { useAuth } from "@/src/utils/auth";
 import { AssinarLoja } from "@/src/components/AssinarLoja";
+import { SemCompraIos } from "@/src/components/SemCompraIos";
+import { compraApple, modoCompra } from "@/src/utils/compras";
+import { abrirPagamento } from "@/src/utils/pagamento";
 
 const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const CICLOS: [string, string][] = [["mensal", "Mensal"], ["semestral", "Semestral −10%"], ["anual", "Anual −20%"]];
@@ -41,7 +44,7 @@ function IlimitadoConsumidorTela() {
     setBusy(true); setMsg(null);
     try {
       const r = await api<any>("/consumidor/ilimitado/creditos", { method: "POST", body: JSON.stringify({ creditos, forma }) });
-      if (r.invoice_url) Linking.openURL(r.invoice_url);
+      if (r.invoice_url) abrirPagamento(r.invoice_url);
       setMsg({ ok: true, t: r.status === "pago" ? "Créditos adicionados." : "Abrimos o pagamento. Os créditos entram assim que for confirmado." });
       api<any>("/consumidor/ilimitado").then(setInfo).catch(() => {});
     } catch (e: any) { let t = "Não foi possível comprar agora."; try { t = JSON.parse(e.message).texto || t; } catch {} setMsg({ ok: false, t: String(e?.message) === "cpf_obrigatorio" ? "Cadastre seu CPF em Conta para comprar." : t }); }
@@ -55,7 +58,7 @@ function IlimitadoConsumidorTela() {
     try {
       const r = await api<any>("/consumidor/ilimitado/pedido", { method: "POST", body: JSON.stringify({ plano, ciclo, forma }) });
       if (r.status === "pago") setMsg({ ok: true, t: "Assinatura ativada sem custo (conta interna)." });
-      else if (r.invoice_url) { setMsg({ ok: true, t: "Abrimos a página de pagamento. A assinatura começa quando o pagamento cair." }); Linking.openURL(r.invoice_url); }
+      else if (r.invoice_url) { setMsg({ ok: true, t: "Abrimos a página de pagamento. A assinatura começa quando o pagamento cair." }); abrirPagamento(r.invoice_url); }
       else setMsg({ ok: true, t: "Pedido criado. A equipe envia o link de pagamento." });
       api<any>("/consumidor/ilimitado").then(setInfo).catch(() => {});
     } catch (e: any) {
@@ -69,11 +72,6 @@ function IlimitadoConsumidorTela() {
       {info === null ? <ActivityIndicator style={{ marginTop: spacing.xl }} color={colors.brandPrimary} /> : info === false ? <Text style={[s.d, { padding: spacing.lg }]}>Não foi possível carregar o plano.</Text> : (
         <ScrollView contentContainerStyle={[s.scroll, { paddingBottom: insets.bottom + spacing.xl }]}>
           <Text style={s.h1} accessibilityRole="header">Assinaturas para você</Text>
-          {Platform.OS === "android" && !info.ativo ? (
-            <Pressable testID="ilim-google-play" onPress={() => router.push("/assinar-loja" as any)} style={{ minHeight: 48, justifyContent: "center" }} accessibilityRole="button">
-              <Text style={[s.body, { color: colors.brandPrimary, fontWeight: "800", textDecorationLine: "underline" }]}>Prefere pagar pelo Google Play? Toque aqui</Text>
-            </Pressable>
-          ) : null}
           <Text style={s.body}>Todos os serviços pagos ficam liberados: relatórios, simulação, revisão, recurso, perícia, isenção de IR, restituição, guia e planejamento. Cada serviço que usa IA gasta 1 crédito; os de cálculo não gastam. Os créditos renovam todo mês e não acumulam.</Text>
           {info.desconto_retorno ? <Text style={[s.body, { color: colors.success, fontWeight: "800" }]} testID="ilim-desconto-retorno">Que bom ter você de volta! Assinando agora, a primeira mensalidade sai com {info.desconto_retorno}% de desconto.</Text> : null}
           <Text style={s.d} testID="ilim-limite">Básico: 5 créditos por mês. Intermediário: 10. Pró: 20. Acabou? Compre um pacote: {((info.planos || [])[0]?.pacotes_uso || []).map((x: any) => `${x.creditos} créditos por R$ ${Number(x.valor).toFixed(2).replace(".", ",")}`).join(", ")}.</Text>
@@ -104,7 +102,7 @@ function IlimitadoConsumidorTela() {
             {info.pedido && ["aguardando_pagamento", "aguardando_link"].includes(info.pedido.status) ? (
               <View style={[s.box, { borderColor: colors.warning }]} testID="ilim-aberto">
                 <Text style={s.body}>Você tem um pedido em aberto: {info.pedido.nome}.</Text>
-                {info.pedido.invoice_url ? <Pressable testID="ilim-aberto-pagar" onPress={() => Linking.openURL(info.pedido.invoice_url)} style={s.cta} accessibilityRole="button"><Text style={s.ctaT}>Pagar o pedido em aberto</Text></Pressable>
+                {info.pedido.invoice_url ? <Pressable testID="ilim-aberto-pagar" onPress={() => abrirPagamento(info.pedido.invoice_url)} style={s.cta} accessibilityRole="button"><Text style={s.ctaT}>Pagar o pedido em aberto</Text></Pressable>
                   : <Text style={s.d}>A equipe envia o link de pagamento.</Text>}
               </View>
             ) : null}
@@ -184,8 +182,8 @@ const s = StyleSheet.create({
   ctaT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary },
 });
 
-/** iPhone: assinatura pela App Store; Android e web: Asaas. */
+/** iPhone: Compra no App com a Apple ou Asaas, conforme a regra da Apple; Android e web: Asaas. */
 export default function IlimitadoConsumidor() {
-  // iPhone: assinatura pela App Store; Android e web: Asaas completo (Pix, boleto, cartão) e, no Android, também o Google Play
-  return Platform.OS === "ios" ? <AssinarLoja /> : <IlimitadoConsumidorTela />;
+  // iPhone: Compra no App com a Apple ou Asaas (regra da Apple no Brasil); Android e web: Asaas completo (Pix, boleto, cartão)
+  return compraApple() ? <AssinarLoja /> : modoCompra() === "nenhum" ? <SemCompraIos titulo="Assinatura" rota="ilimitado" /> : <IlimitadoConsumidorTela />;
 }

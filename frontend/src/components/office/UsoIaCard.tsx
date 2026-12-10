@@ -3,7 +3,8 @@ import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
-import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { compraNoApp } from "@/src/utils/compras";
+import { abrirPagamento } from "@/src/utils/pagamento";
 
 const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -19,7 +20,7 @@ export function UsoIaCard() {
     setBusy(true); setMsg(null);
     try {
       const r = await api<any>("/office/billing/orders", { method: "POST", body: JSON.stringify({ pacote_usos: n, periodicidade: "mensal", forma: "UNDEFINED" }) });
-      if (r.invoice_url) Linking.openURL(r.invoice_url);
+      if (r.invoice_url) abrirPagamento(r.invoice_url);
       setMsg(r.status === "pago" ? "Créditos adicionais liberados." : r.invoice_url ? "Abrimos a página de pagamento. Os créditos entram quando o pagamento cair." : "Pedido criado. A equipe envia o link de pagamento.");
       api<any>("/office/uso").then(setU).catch(() => {});
     } catch { setMsg("Não foi possível criar o pedido agora."); } finally { setBusy(false); }
@@ -45,7 +46,7 @@ export function UsoIaCard() {
         <Pressable testID="painel-assistente" onPress={() => router.push("/assistente-ia" as any)} style={s.cta} accessibilityRole="button">
           <Text style={s.ctaT}>Conversar com a IA ({u.ia.restante ?? 0} conversas restantes)</Text>
         </Pressable>
-      ) : !COMPRA_NO_APP ? null : (
+      ) : !compraNoApp() ? null : (
         <Pressable testID="painel-ia-contratar" onPress={() => router.push("/planos" as any)} style={s.ghost} accessibilityRole="button">
           <Text style={s.ghostT}>Adicional de IA: use os serviços conversando com a IA ({brl(u.ia.preco)}/mês)</Text>
         </Pressable>

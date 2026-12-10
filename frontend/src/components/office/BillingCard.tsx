@@ -3,7 +3,8 @@ import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
-import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { compraNoApp } from "@/src/utils/compras";
+import { abrirPagamento } from "@/src/utils/pagamento";
 
 const brl = (v: number) => `${v < 0 ? "-" : ""}R$ ${Math.abs(v).toFixed(2).replace(".", ",")}`;
 const TIPO_LABEL: Record<string, string> = { plano: "Plano", taxa: "Taxa", pacote: "Pacote", estorno: "Estorno" };
@@ -35,7 +36,7 @@ export function BillingCard({ officeId, owner }: { officeId: string; owner: bool
     try {
       const r = await api<any>("/office/billing/orders", { method: "POST", body: JSON.stringify({ ia }), ...h });
       setMsg({ ok: true, t: r.invoice_url ? "Pedido criado. Abrimos a página de pagamento." : "Pedido criado. A equipe envia o link de pagamento." });
-      if (r.invoice_url) Linking.openURL(r.invoice_url);
+      if (r.invoice_url) abrirPagamento(r.invoice_url);
       setIa(false); await load();
     } catch { setMsg({ ok: false, t: "Não foi possível criar o pedido agora." }); }
     finally { setBusy(false); }
@@ -54,7 +55,7 @@ export function BillingCard({ officeId, owner }: { officeId: string; owner: bool
       <Text style={styles.small}>Plano {d.saldo.por_tipo.plano} · Boas-vindas {d.saldo.por_tipo.boas_vindas} · Pacote {d.saldo.por_tipo.pacote}. O crédito do plano é usado primeiro.</Text>
       {d.assinatura?.ia ? <Text style={styles.small}>Consultas de IA restantes no ciclo: {d.assinatura.ia.restante} de {d.assinatura.ia.franquia}</Text> : null}
       {msg ? <Text style={[styles.small, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]}>{msg.t}</Text> : null}
-      {owner && COMPRA_NO_APP ? (<>
+      {owner && compraNoApp() ? (<>
         <Text style={styles.label}>Assinatura</Text>
         <Pressable testID="billing-ver-planos" accessibilityRole="button" onPress={() => router.push("/planos" as any)} style={styles.chip}>
           <Text style={styles.chipText}>Ver e contratar os assinaturas</Text>
@@ -68,7 +69,7 @@ export function BillingCard({ officeId, owner }: { officeId: string; owner: bool
         </Pressable>
       </>) : null}
       {(d.pedidos || []).filter((o: any) => o.status === "aguardando_pagamento").map((o: any) => (
-        <Pressable key={o.order_id} testID={`billing-pending-${o.order_id}`} disabled={!o.invoice_url} onPress={() => o.invoice_url && Linking.openURL(o.invoice_url)} style={styles.line}>
+        <Pressable key={o.order_id} testID={`billing-pending-${o.order_id}`} disabled={!o.invoice_url} onPress={() => o.invoice_url && abrirPagamento(o.invoice_url)} style={styles.line}>
           <Text style={[styles.small, { flex: 1 }]}>Pedido aguardando pagamento{o.invoice_url ? " (toque para pagar)" : ""}</Text>
           <Text style={[styles.small, { fontWeight: "700", color: colors.warning }]}>{brl(o.total)}</Text>
         </Pressable>

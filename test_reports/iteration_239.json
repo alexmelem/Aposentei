@@ -1,0 +1,46 @@
+{
+  "summary": "Web regression (mode 'externo') and code review of the new purchase rules: Apple on iPhone, Asaas on Android and web. Backend: 5/5 pytest pass. POST /api/compra-externa/token returns {ok:true}, saves to apple_compra_externa (user_id, tipo, url, reportado=false), and returns 401 without login and 422 for a short token or a URL longer than 600 chars. The test record was deleted. Web at 390x844, logged in as Maria (CPF + senha): /ilimitado shows the Asaas screen. Her account has an active Básico plan, so the screen shows ilim-ativo, ilim-uso and the credit packs +5/+10/+20. A new TEST_ user (CPF + PIN) sees the 3 plans (R$ 49,90 / 149,90 / 229,90), the Mensal/Semestral/Anual cycles, Pix/Boleto/Cartão, and 'Assinar · R$ 149,90'. No Google Play text or link anywhere (checked page HTML). ilim-assinar created the order. Asaas is not set up in the preview (no ASAAS_API_KEY), so there was no invoice_url and the message was 'Pedido criado. A equipe envia o link de pagamento.' I added an invoice_url to the TEST user's own order. ilim-aberto-pagar then called window.open('https://sandbox.asaas.com/i/TEST_iter239'), so abrirPagamento falls back to Linking.openURL on web. Conta: profile-assinar-loja is hidden; profile-billing, profile-plans and profile-referral are shown. servico/revisao-beneficio shows servico-assinar, which goes to /ilimitado. /planos shows plans-go-pessoal and plans-go-office. /conferencia shows credits-buy-1 and credits-buy-2x. /assinar-loja (Test Store) shows the Apple badge (assinar-loja-selo-apple, 264x33, image loaded 528x66, aria-label 'Compra no App com a Apple'), the Básico/Intermediário/Pró tabs, Restaurar, and no site card. No expo-iap or page errors in the browser console or Metro log. Code review found a CRITICAL bug: the Gate in _layout.tsx does NOT wait for the purchase mode on iOS. The line 'if (!modoOk) return null' sits inside the notifications useEffect instead of the render. There are also gaps in the Apple flow in pagamento.ts and billing.tsx.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/compra-externa/token", "issue": "Tokens are only stored (reportado=false). Nothing reports them to Apple's External Purchase Server API (monthly report, by the 15th). Must be built before using External Purchase in production."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "iOS startup gate (code only)", "issue": "app/_layout.tsx:61 'if (!modoOk) return null' is inside the notifications useEffect, not in the Gate render. Effects: (1) on iPhone the screens render right away with the default MODO 'apple' before resolverModoCompra finishes. compraApple()/compraNoApp() are not reactive, so screens already mounted (home, profile) keep the wrong mode until they re-render. (2) On iOS this effect returns null on first run, so the notification listener tapSub is never removed. (3) React warns in dev because an effect returned null. Fix: delete line 61 and add 'if (!modoOk) return <splash/>' next to 'if (loading)' (line 137).", "affected_testIDs": ["splash"]},
+      {"flow": "iOS external purchase (code only)", "issue": "src/utils/compras.ts:32-33 also sets 'externo' when only isExternalPurchaseLinkAvailable (canOpen) is true. src/utils/pagamento.ts only handles the isEligible branch and the canPresent branch. If only canOpen is true, it calls Linking.openURL with no Apple notice. Add a canOpen branch that uses expo-iap openExternalPurchaseLink, the current API that shows the disclosure, opens the link and returns the token. Or drop canOpen from resolverModoCompra.", "affected_testIDs": []},
+      {"flow": "Billing card payment (iOS externo)", "issue": "app/billing.tsx:50 calls Linking.openURL(r.url) directly instead of abrirPagamento. In iPhone 'externo' mode the card payment opens with no Apple notice and no token.", "affected_testIDs": []}
+    ],
+    "design_issues": [
+      {"screen": "/assinar-loja", "issues": ["The 'Intermediário' tab title is cut off as 'Intermed…' at 390px on web, because adjustsFontSizeToFit does nothing on web. Known from iter 238.", "Test Store prices still show in USD ($9.99 / $79.99), and only $rc_monthly and $rc_annual exist. Known provisioning issue."]}
+    ],
+    "react_native_issues": [
+      {"component": "expo-iap deprecated APIs", "issue": "canPresentExternalPurchaseNoticeIOS, presentExternalPurchaseNoticeSheetIOS, presentExternalPurchaseLinkIOS and isEligibleForExternalPurchaseCustomLinkIOS are @deprecated in expo-iap 6.7.3 and will be removed in client protocol 2.0.0. Replacements: isExternalPurchaseLinkAvailable and openExternalPurchaseLink. Reference: /app/frontend/src/utils/pagamento.ts:16-25, /app/frontend/src/utils/compras.ts:32"}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_compra_externa_iter239.py", "/app/test_reports/pytest/pytest_iter239.xml"],
+  "action_items": [
+    "CRITICAL: app/_layout.tsx: move the modoOk wait out of the notifications useEffect (line 61) into the Gate render (after 'if (loading)'), so the iPhone waits for resolverModoCompra. Consider a timeout (Promise.race of about 3s, fallback 'apple') so the app cannot hang if the native call never resolves.",
+    "src/utils/pagamento.ts: handle the canOpen-only case (isExternalPurchaseLinkAvailable) with openExternalPurchaseLink, or remove canOpen from resolverModoCompra. Plan the move off the deprecated expo-iap APIs.",
+    "src/utils/pagamento.ts:19: the token type is always 'services'. Apple expects 'acquisition' for new customers and 'services' for existing ones. Pick it per user.",
+    "app/billing.tsx:50: use abrirPagamento(r.url) instead of Linking.openURL(r.url).",
+    "The canPresent/presentNoticeSheet (ExternalPurchase) branch needs the com.apple.developer.storekit.external-purchase entitlement and the SKExternalPurchase=['br'] Info.plist key. app.config.js only adds custom-purchase-link.allowed-regions, so that branch will always be false. Either add the expo-iap plugin option iosAlternativeBilling {countries:['br']} or drop the branch.",
+    "Remove the stale Google Play comments: app/ilimitado.tsx:187, src/components/AssinarLoja.tsx:21, app/assinar-loja.tsx:3. Update /app/memory/revenuecat.md, which still says the actionable link is 'não implementado' and mentions Android.",
+    "Policy note: Android still links react-native-purchases (Play Billing) but sells digital services only through Asaas. If the app is on Google Play, check the Play Payments policy (alternative billing in Brazil requires enrolling in the program)."
+  ],
+  "critical_code_review_comments": [
+    "_layout.tsx:61 misplaced early return. The Gate does not wait for the mode on iOS (see integration_issues).",
+    "compras.ts: Purchases.canMakePayments runs before checking whether RevenueCat is configured. That works because it is a static StoreKit check, and failures are caught and fall through. OK.",
+    "ilimitado.tsx:188 and other screens read modoCompra() synchronously. They only stay correct if the Gate really blocks rendering until it resolves, which it currently does not.",
+    "server.py:11603 body.url[:600] is redundant with Field(max_length=600). Harmless."
+  ],
+  "updated_files": ["/app/backend/tests/test_compra_externa_iter239.py (new)"],
+  "success_rate": {"backend": "100% (5/5)", "frontend": "100% of web regression checks passed; 1 critical iOS code bug found in review (cannot be run on web)"},
+  "seed_data_creation": "Created TEST_ user user_75591d64a7b5 (CPF 68865228334, PIN 1357) with 1 servico_pedidos record (invoice_url set manually to sandbox TEST URL), plus 1 apple_compra_externa token. All deleted by user_id/token afterwards (users, audit_log, servico_pedidos, apple_compra_externa). Maria Teste's data was not modified.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Asaas is not set up in the preview (no ASAAS_API_KEY), so orders come back without invoice_url. To test abrirPagamento on web, set invoice_url on the TEST user's own servico_pedidos record and click ilim-aberto-pagar. Hook window.open via add_init_script. Maria (99856982901 / teste123, 'Com senha') has an active Básico plan, so /ilimitado shows ilim-uso instead of the plans. Use python3 /app/backend/tests/helpers_rc_test_user_setup.py to get a fresh user without a plan (PIN 1357). The iOS flows (resolverModoCompra, Apple notices) can only be checked by code review or on TestFlight.",
+  "rca_of_issue": "Gate wait bug: commit added 'if (!modoOk) return null' inside the useEffect that sets up the notification listeners (lines 56-63) instead of the component body. Reproduce by reading the code: on iOS modoOk starts false, Gate still renders <Stack/>, and the effect returns null without cleanup. Fix: delete line 61; add 'if (!modoOk) return (<View style={styles.loading} testID=\"splash\"><ActivityIndicator .../></View>);' right after the 'if (loading)' block."
+}

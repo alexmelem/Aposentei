@@ -11590,6 +11590,20 @@ async def admin_support_reply(user_id: str, body: SupportIn, admin=Depends(requi
     return m
 
 
+# ---------------------------------------------------------------- Compra externa no iPhone (Brasil, iOS 26.5)
+class TokenCompraExternaIn(BaseModel):
+    token: str = Field(min_length=10, max_length=4000)
+    tipo: str = Field(default="services", max_length=20)
+    url: str = Field(default="", max_length=600)
+
+
+@api.post("/compra-externa/token")
+async def compra_externa_token(body: TokenCompraExternaIn, user=Depends(get_user)):
+    """Guarda o token da Apple de cada ida ao pagamento pelo Asaas: base do relatório mensal à Apple (External Purchase Server API, até o dia 15)."""
+    await db.apple_compra_externa.insert_one({"user_id": user["user_id"], "token": body.token, "tipo": body.tipo, "url": body.url[:600], "em": now_utc(), "reportado": False})
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- Pedidos de suporte: mensagem do usuário para a equipe (tela de apoio)
 ASSUNTOS_SUPORTE = {"acesso": "Entrar na conta ou PIN", "pagamento": "Assinatura, pagamento ou créditos", "servico": "Um serviço não funcionou",
                     "documento": "Leitura de documento ou relatório", "outro": "Outro assunto"}

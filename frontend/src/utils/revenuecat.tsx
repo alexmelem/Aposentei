@@ -11,7 +11,7 @@ const REVENUECAT_ANDROID_API_KEY = process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_AP
 
 export const REVENUECAT_ENTITLEMENT_IDENTIFIER = "pro"; // entitlement_lookup_key do setup
 
-export const rcEnabled = Platform.OS !== "web" || __DEV__; // a prévia web usa a Test Store
+export const rcEnabled = Platform.OS === "ios" || (Platform.OS === "web" && __DEV__); // só Apple (iPhone); a prévia web usa a Test Store
 export const rcTeste = Platform.OS === "web" || __DEV__; // compras simuladas (Test Store)
 
 function getRevenueCatApiKey() {

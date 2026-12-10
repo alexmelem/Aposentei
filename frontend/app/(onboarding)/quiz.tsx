@@ -19,7 +19,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { LaudoCheck, type LaudoCheckData } from "@/src/components/LaudoCheck";
-import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { compraNoApp } from "@/src/utils/compras";
 
 type Step =
   | { tipo: "pergunta"; texto: string; ajuda?: string }
@@ -312,7 +312,7 @@ export default function Quiz() {
                   icon={<MaterialCommunityIcons name="open-in-new" size={26} color={colors.brandPrimary} />} />
                 <PrimaryButton testID="quiz-contribuicao-send" title="Já paguei: enviar o comprovante" variant="secondary" onPress={() => router.push({ pathname: "/documents", params: { kind: "guia_inss" } })}
                   icon={<MaterialCommunityIcons name="upload" size={26} color={colors.onBrandSecondary} />} />
-                {COMPRA_NO_APP ? <PrimaryButton testID="quiz-contribuicao-team" title={`Quero que a equipe gere a guia (R$ ${guiaPrice})`} variant="outline" onPress={() => router.push("/guia")}
+                {compraNoApp() ? <PrimaryButton testID="quiz-contribuicao-team" title={`Quero que a equipe gere a guia (R$ ${guiaPrice})`} variant="outline" onPress={() => router.push("/guia")}
                   icon={<MaterialCommunityIcons name="account-tie" size={26} color={colors.brandPrimary} />} /> : null}
                 <Text style={styles.small}>Na dúvida, a nossa equipe ajuda a gerar a guia certa.</Text>
               </View>

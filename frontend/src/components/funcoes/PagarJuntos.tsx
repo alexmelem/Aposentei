@@ -2,14 +2,15 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
-import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { compraNoApp } from "@/src/utils/compras";
+import { abrirPagamento } from "@/src/utils/pagamento";
 
 const brl = (c: number) => `R$ ${(c / 100).toFixed(2).replace(".", ",")}`;
 const FORMAS: [string, string][] = [["PIX", "Pix"], ["BOLETO", "Boleto"], ["CREDIT_CARD", "Cartão"]];
 
 /** Serviços aguardando pagamento: o cliente marca quais quer juntar e paga tudo numa cobrança só. */
 export function PagarJuntos(p: { itens: any[]; onDone: () => void }) {
-  return COMPRA_NO_APP ? <PagarJuntosCompra {...p} /> : null;  // iPhone: sem pagamento no app
+  return compraNoApp() ? <PagarJuntosCompra {...p} /> : null;  // iPhone: sem pagamento no app
 }
 
 function PagarJuntosCompra({ itens, onDone }: { itens: any[]; onDone: () => void }) {
@@ -26,7 +27,7 @@ function PagarJuntosCompra({ itens, onDone }: { itens: any[]; onDone: () => void
     setBusy(forma); setMsg(null);
     try {
       const r = await api<any>("/servicos/pagar-juntos", { method: "POST", body: JSON.stringify({ pedido_ids: sel, forma }) });
-      if (r.invoice_url) Linking.openURL(r.invoice_url);
+      if (r.invoice_url) abrirPagamento(r.invoice_url);
       setMsg({ ok: true, t: `Cobrança única de ${brl(r.centavos)} criada para ${r.servicos.length} serviços. As cobranças separadas foram canceladas.` });
       setTimeout(onDone, 2500);
     } catch (e: any) {

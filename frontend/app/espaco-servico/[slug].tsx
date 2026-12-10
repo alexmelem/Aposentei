@@ -13,7 +13,7 @@ import { PECA_SLUGS, PecaGuiada } from "@/src/components/pecas/PecaGuiada";
 import { GuiaDocs, GuiaUso } from "@/src/components/servico/GuiaUso";
 import { MotorServico } from "@/src/components/servico/MotorServico";
 import { PropostasLista } from "@/src/components/servico/PropostasLista";
-import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { compraNoApp } from "@/src/utils/compras";
 
 // ferramenta que cobra sozinha ao gerar o resultado: sem o botão "Usar crédito" (não cobra duas vezes)
 const COBRA_NA_FERRAMENTA = ["leitura-cnis-ppp", "mapa-tecnico-tempo-especial", "simulacao-aposentadoria", "simulacao-aposentadoria-trabalhador", "correcao-vinculos", "preparacao-pericia", "preparacao-pericia-trabalhador"];
@@ -83,7 +83,7 @@ export default function EspacoServico() {
             </Pressable>
           )}
           {err ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-erro">{err}</Text> : null}
-          {COMPRA_NO_APP && (err?.startsWith("Saldo") || err?.startsWith("Uso dos") || err?.startsWith("Os créditos") || pg?.bloqueado) ? <Pressable testID="espaco-servico-planos" onPress={() => router.push((err?.startsWith("Os créditos") ? "/escritorio" : "/planos") as any)} style={s.link}><Text style={s.linkT}>{err?.startsWith("Saldo") ? "Ver planos" : err?.startsWith("Os créditos") ? "Comprar usos adicionais" : "Pagar a assinatura"}</Text></Pressable> : null}
+          {compraNoApp() && (err?.startsWith("Saldo") || err?.startsWith("Uso dos") || err?.startsWith("Os créditos") || pg?.bloqueado) ? <Pressable testID="espaco-servico-planos" onPress={() => router.push((err?.startsWith("Os créditos") ? "/escritorio" : "/planos") as any)} style={s.link}><Text style={s.linkT}>{err?.startsWith("Saldo") ? "Ver planos" : err?.startsWith("Os créditos") ? "Comprar usos adicionais" : "Pagar a assinatura"}</Text></Pressable> : null}
           {ex.length ? (<>
             <Text style={s.h2}>Documentos que este serviço pede</Text>
             {ex.map((d) => (

@@ -4,13 +4,14 @@ import { useRouter } from "expo-router";
 import { PecaGuiada } from "@/src/components/pecas/PecaGuiada";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
-import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { compraNoApp } from "@/src/utils/compras";
+import { abrirPagamento } from "@/src/utils/pagamento";
 
 const FORMAS = [["PIX", "Pix"], ["BOLETO", "Boleto"], ["CREDIT_CARD", "Cartão"]];
 
 /** Segundo grau (ICR-10/11): nova contratação, pelo mesmo preço, liberada quando a decisão da Junta que manteve a negativa foi enviada. */
 export function SegundoGrau(p: { sg: any; slug: string; onMudou: () => void; centavos?: number }) {
-  return COMPRA_NO_APP || p.sg?.pedido?.status === "pago" ? <SegundoGrauTela {...p} /> : null;  // iPhone: sem contratação no app
+  return compraNoApp() || p.sg?.pedido?.status === "pago" ? <SegundoGrauTela {...p} /> : null;  // iPhone: sem contratação no app
 }
 
 function SegundoGrauTela({ sg, slug, onMudou, centavos }: { sg: any; slug: string; onMudou: () => void; centavos?: number }) {
@@ -22,7 +23,7 @@ function SegundoGrauTela({ sg, slug, onMudou, centavos }: { sg: any; slug: strin
     setBusy(true); setMsg(null);
     try {
       const r = await api<any>(`/servicos/${slug}/pedido`, { method: "POST", body: JSON.stringify({ forma, grau: "segundo_grau" }) });
-      if (r.invoice_url) Linking.openURL(r.invoice_url);
+      if (r.invoice_url) abrirPagamento(r.invoice_url);
       setMsg({ ok: true, t: r.status === "pago" ? "Segundo grau liberado." : r.invoice_url ? "Abrimos a página de pagamento." : "Pedido registrado. A equipe envia o link de pagamento." });
       onMudou();
     } catch (e: any) {
@@ -49,7 +50,7 @@ function SegundoGrauTela({ sg, slug, onMudou, centavos }: { sg: any; slug: strin
         </Pressable>
       ) : ped && ["aguardando_pagamento", "aguardando_link"].includes(ped.status) ? (<>
         <Text style={s.p}>2. Pagamento do segundo grau aguardando confirmação.</Text>
-        {ped.invoice_url ? <Pressable testID="segundo-grau-abrir" onPress={() => Linking.openURL(ped.invoice_url)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Abrir a página de pagamento</Text></Pressable> : null}
+        {ped.invoice_url ? <Pressable testID="segundo-grau-abrir" onPress={() => abrirPagamento(ped.invoice_url)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Abrir a página de pagamento</Text></Pressable> : null}
       </>) : (<>
         <Text style={s.p}>2. Contrate o segundo grau:</Text>
         <View style={s.row}>

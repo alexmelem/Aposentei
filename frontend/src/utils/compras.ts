@@ -1,8 +1,38 @@
 import { Platform } from "react-native";
 
 /**
- * Compras de conteúdo digital (planos, créditos, usos adicionais e serviços pagos) não são feitas no app do iPhone:
- * a Apple não aceita pagamento por fora nesses casos (diretriz 3.1.1). No iPhone as telas e botões de compra ficam escondidos
- * e não há link nem convite para comprar fora; quem já assina usa normalmente.
+ * Modo de compra (regra da Apple para apps com os entitlements de External Purchase, Brasil — iOS 26.5):
+ * 1) canMakePayments falso -> não oferecer compra nenhuma ("nenhum");
+ * 2) canOpen, canPresent ou isEligible verdadeiro -> só compra externa (Asaas, em reais) ("externo");
+ * 3) todos falsos e canMakePayments verdadeiro -> só Compra no App com a Apple ("apple").
+ * Android e web: sempre Asaas ("externo"). Resolvido uma vez na abertura do app (Gate no _layout).
  */
-export const COMPRA_NO_APP = Platform.OS !== "ios";
+export type ModoCompra = "externo" | "apple" | "nenhum";
+let MODO: ModoCompra = Platform.OS === "ios" ? "apple" : "externo";
+
+export const modoCompra = () => MODO;
+/** Asaas (Pix, boleto, cartão) liberado neste aparelho. */
+export const compraNoApp = () => MODO === "externo";
+/** Compra no App com a Apple (RevenueCat) liberada neste aparelho. */
+export const compraApple = () => MODO === "apple";
+
+export async function resolverModoCompra(): Promise<ModoCompra> {
+  if (Platform.OS !== "ios") return (MODO = "externo");
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const Purchases = require("react-native-purchases").default;
+    if (!(await Purchases.canMakePayments())) return (MODO = "nenhum");
+  } catch {
+    // sem como checar: segue para os passos seguintes
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const iap = require("expo-iap");
+    const sim = async (f: any) => { try { return !!(await f?.()); } catch { return false; } };
+    // canOpen / canPresent / isEligible reunidos na API atual do expo-iap (a mesma usada para abrir o link com o aviso da Apple)
+    MODO = (await sim(iap.isExternalPurchaseLinkAvailable)) ? "externo" : "apple";
+  } catch {
+    MODO = "apple";  // módulo nativo indisponível (Expo Go): só a Compra no App com a Apple
+  }
+  return MODO;
+}

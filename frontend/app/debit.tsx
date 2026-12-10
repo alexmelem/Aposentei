@@ -8,7 +8,7 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { plans, useConfig } from "@/src/utils/config";
-import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { compraNoApp } from "@/src/utils/compras";
 import { SemCompraIos } from "@/src/components/SemCompraIos";
 
 const BLOCKED = ["AC", "RO", "TO"];
@@ -163,5 +163,5 @@ const styles = StyleSheet.create({
 
 /** iPhone: sem compra no app (diretriz 3.1.1 da Apple). */
 export default function Debit() {
-  return COMPRA_NO_APP ? <DebitTela /> : <SemCompraIos rota="debit" titulo="Desconto automático" />;
+  return compraNoApp() ? <DebitTela /> : <SemCompraIos rota="debit" titulo="Desconto automático" />;
 }

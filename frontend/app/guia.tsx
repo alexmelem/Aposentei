@@ -9,7 +9,8 @@ import { ListenButton } from "@/src/components/ListenButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { useConfig } from "@/src/utils/config";
-import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { compraNoApp } from "@/src/utils/compras";
+import { abrirPagamento } from "@/src/utils/pagamento";
 
 type Sup = { status: string; invoice_url?: string; value: number } | null;
 const STATUS: Record<string, string> = {
@@ -40,7 +41,7 @@ export default function Guia() {
     try {
       const r = await api<any>("/guia/support", { method: "POST", body: JSON.stringify({ cpf: hasCpf ? null : cpf }) });
       setSup(r);
-      if (r.invoice_url) Linking.openURL(r.invoice_url);
+      if (r.invoice_url) abrirPagamento(r.invoice_url);
     } catch (e: any) {
       setErr(String(e?.message || "").includes("pagamento_indisponivel") ? "Pagamento indisponível no momento. Fale com a equipe." : "Não foi possível criar o pagamento. Tente de novo.");
     } finally { setBusy(false); }
@@ -65,12 +66,12 @@ export default function Guia() {
               <View style={styles.card} testID="guia-status">
                 <Text style={styles.h}>Seu pedido</Text>
                 <Text style={styles.t}>{STATUS[sup.status] || sup.status}</Text>
-                {COMPRA_NO_APP && sup.status === "aguardando_pagamento" && sup.invoice_url ? (
-                  <PrimaryButton testID="guia-pay" title={`Abrir pagamento (R$ ${price})`} onPress={() => Linking.openURL(sup.invoice_url!)} />
+                {compraNoApp() && sup.status === "aguardando_pagamento" && sup.invoice_url ? (
+                  <PrimaryButton testID="guia-pay" title={`Abrir pagamento (R$ ${price})`} onPress={() => abrirPagamento(sup.invoice_url!)} />
                 ) : null}
                 {sup.status === "guia_anexada" ? <PrimaryButton testID="guia-open-docs" title="Ver a guia em Meus documentos" onPress={() => router.push("/documents")} /> : null}
               </View>
-            ) : !COMPRA_NO_APP ? null : (
+            ) : !compraNoApp() ? null : (
               <View style={styles.card}>
                 {!hasCpf ? (
                   <>

@@ -16,7 +16,8 @@ import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { SpecialWorkQuestion, SpecialWork } from "@/src/components/SpecialWorkQuestion";
 import { ReportAnswer } from "@/src/components/ReportAnswer";
-import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { compraNoApp } from "@/src/utils/compras";
+import { abrirPagamento } from "@/src/utils/pagamento";
 
 type Order = { ppp_id: string; status: "aguardando_pagamento" | "pago" | "liberado"; status_label: string; value: number; invoice_url?: string | null; files?: string[]; created_at: string; released_at?: string | null; parecer?: string | null; pdf_url?: string | null; lawyer_name?: string | null; lawyer_oab?: string | null };
 type PppDoc = { doc_id: string; filename: string; created_at: string };
@@ -117,7 +118,7 @@ export default function Ppp({ embedded = false }: { embedded?: boolean }) {
       const o = await api<Order>("/ppp", { method: "POST", body: JSON.stringify({ doc_ids: selected, declared: true }) });
       setAgain(false); setSelected([]); setDeclared(false);
       await load();
-      if (o.invoice_url) Linking.openURL(o.invoice_url);
+      if (o.invoice_url) abrirPagamento(o.invoice_url);
     } catch (e: any) { setErr(ERR[e.message] || "Não foi possível registrar o pedido agora. Tente de novo."); }
     finally { setBusy(null); }
   };
@@ -201,8 +202,8 @@ export default function Ppp({ embedded = false }: { embedded?: boolean }) {
           <View style={styles.card} testID="ppp-waiting-payment">
             <Text style={styles.h}>Falta o pagamento</Text>
             <Text style={styles.t}>Recebemos o seu PPP{open.files?.length ? ` (${open.files.length} arquivo${open.files.length > 1 ? "s" : ""})` : ""}. A análise começa a ser feita assim que o pagamento de {brl(open.value)} for confirmado.</Text>
-            {!COMPRA_NO_APP ? null : open.invoice_url ? (
-              <PrimaryButton testID="ppp-pay" title={`Pagar ${brl(open.value)} (boleto, PIX ou cartão)`} onPress={() => Linking.openURL(open.invoice_url!)}
+            {!compraNoApp() ? null : open.invoice_url ? (
+              <PrimaryButton testID="ppp-pay" title={`Pagar ${brl(open.value)} (boleto, PIX ou cartão)`} onPress={() => abrirPagamento(open.invoice_url!)}
                 icon={<MaterialCommunityIcons name="cash-multiple" size={26} color={colors.onBrandPrimary} />} />
             ) : (
               <Text style={styles.warn} testID="ppp-pay-offline">O pagamento on-line não está disponível agora. Nossa equipe vai entrar em contato para combinar o pagamento.</Text>
@@ -219,7 +220,7 @@ export default function Ppp({ embedded = false }: { embedded?: boolean }) {
           </View>
         ) : null}
 
-        {showForm && COMPRA_NO_APP ? (
+        {showForm && compraNoApp() ? (
           <View style={styles.card} testID="ppp-form">
             <Text style={styles.h}>1. Envie o seu PPP</Text>
             <Text style={styles.t}>Peça o PPP no RH da empresa onde trabalhou. Pode ser PDF ou foto bem nítida de todas as páginas.</Text>

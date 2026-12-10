@@ -2,14 +2,15 @@ import { useState } from "react";
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
-import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { compraNoApp } from "@/src/utils/compras";
+import { abrirPagamento } from "@/src/utils/pagamento";
 
 const brl = (v: number) => `R$ ${v.toFixed(2).replace(".", ",")}`;
 const FORMAS: [string, string][] = [["PIX", "Pix"], ["BOLETO", "Boleto"], ["CREDIT_CARD", "Cartão"]];
 
 /** Créditos do mês acabando: aviso com o pacote adicional pronto para comprar, sem sair da página. */
 export function CreditosAviso(p: { uso: any; pacotes: any[]; onDone: () => void }) {
-  return COMPRA_NO_APP ? <CreditosAvisoCompra {...p} /> : null;  // iPhone: sem compra de créditos no app
+  return compraNoApp() ? <CreditosAvisoCompra {...p} /> : null;  // iPhone: sem compra de créditos no app
 }
 
 function CreditosAvisoCompra({ uso, pacotes, onDone }: { uso: any; pacotes: any[]; onDone: () => void }) {
@@ -20,7 +21,7 @@ function CreditosAvisoCompra({ uso, pacotes, onDone }: { uso: any; pacotes: any[
     setBusy(forma); setMsg(null);
     try {
       const r = await api<any>("/consumidor/ilimitado/creditos", { method: "POST", body: JSON.stringify({ creditos: pac, forma }) });
-      if (r.invoice_url) Linking.openURL(r.invoice_url);
+      if (r.invoice_url) abrirPagamento(r.invoice_url);
       setMsg({ ok: true, t: r.status === "pago" ? "Créditos adicionados." : "Abrimos o pagamento. Os créditos entram assim que for confirmado." });
       setTimeout(onDone, 2000);
     } catch (e: any) {

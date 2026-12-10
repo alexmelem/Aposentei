@@ -5,8 +5,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
-import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { compraNoApp } from "@/src/utils/compras";
 import { SemCompraIos } from "@/src/components/SemCompraIos";
+import { abrirPagamento } from "@/src/utils/pagamento";
 
 const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const CICLOS: [string, string][] = [["mensal", "Mensal"], ["semestral", "Semestral −10%"], ["anual", "Anual −20%"]];
@@ -77,7 +78,7 @@ function PlanosTela() {
       const r = await api<any>("/office/billing/orders", { method: "POST", headers: { "X-Office-Id": oid }, body: JSON.stringify({ plano: soAdic ? null : p.plano, periodicidade: soAdic ? "mensal" : ciclo, assentos_extra: extras, marca_propria: marca, ia, folha, peca, pacote_creditos: 0, forma }) });
       setPagar(false);
       setMsg({ ok: true, t: r.isento ? "Plano ativado sem custo (conta interna)." : r.status === "pago" ? "Troca feita: o saldo do plano atual pagou o novo, que já está ativo." : r.invoice_url ? "Pedido criado. Abrimos a página de pagamento." : "Pedido criado. A equipe envia o link de pagamento." });
-      if (r.invoice_url) Linking.openURL(r.invoice_url);
+      if (r.invoice_url) abrirPagamento(r.invoice_url);
     } catch (e: any) {
       const ERR: Record<string, string> = { peca_exige_recorrente: "As peças judiciais são adicional da Assinatura: escolha um plano.", peca_ja_ativa: "O adicional de peças já está ativo.",
         folha_exige_recorrente: "A folha é adicional da Assinatura: escolha um plano.", folha_ja_ativa: "O adicional da folha já está ativo.", troca_nao_permitida: "Plano menor ou ciclo mais curto só na renovação." };
@@ -100,7 +101,7 @@ function PlanosTela() {
 
         {sub?.bloqueado ? <Text style={[styles.lead, { color: colors.error, fontWeight: "700" }]} testID="plans-bloqueado">Uso dos serviços bloqueado por atraso. Pague a cobrança em aberto para desbloquear na hora.</Text> : null}
         {sub?.aviso_cobranca?.invoice_url ? (
-          <Pressable testID="plans-pagar-aberto" onPress={() => Linking.openURL(sub.aviso_cobranca.invoice_url)} style={styles.cta} accessibilityRole="button"><Text style={styles.ctaT}>Pagar a cobrança em aberto</Text></Pressable>
+          <Pressable testID="plans-pagar-aberto" onPress={() => abrirPagamento(sub.aviso_cobranca.invoice_url)} style={styles.cta} accessibilityRole="button"><Text style={styles.ctaT}>Pagar a cobrança em aberto</Text></Pressable>
         ) : null}
 
         {semEscritorio ? (
@@ -246,5 +247,5 @@ const styles = StyleSheet.create({
 
 /** iPhone: sem compra no app (diretriz 3.1.1 da Apple). */
 export default function Planos() {
-  return COMPRA_NO_APP ? <PlanosTela /> : <SemCompraIos rota="planos" titulo="Planos" />;
+  return compraNoApp() ? <PlanosTela /> : <SemCompraIos rota="planos" titulo="Planos" />;
 }

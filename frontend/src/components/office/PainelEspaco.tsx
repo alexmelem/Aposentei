@@ -5,7 +5,8 @@ import { router, useFocusEffect } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
-import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { compraNoApp } from "@/src/utils/compras";
+import { abrirPagamento } from "@/src/utils/pagamento";
 
 const COR: Record<string, string> = { vencido: colors.onSurface, urgente: colors.error, atencao: colors.warning, no_prazo: colors.success };
 const dt = (iso: string) => iso.split("-").reverse().join("/");
@@ -40,7 +41,7 @@ export function PainelEspaco() {
         <View style={[s.card, { borderColor: sub.bloqueado ? colors.error : colors.warning }]} testID="painel-cobranca">
           <Text style={[s.h, sub.bloqueado && { color: colors.error }]}>{sub.bloqueado ? "Uso dos serviços bloqueado" : sub.aviso_cobranca.titulo}</Text>
           <Text style={s.small}>{sub.aviso_cobranca?.texto || "A assinatura está com atraso. Você continua entrando, vendo e baixando o que já fez."}</Text>
-          {COMPRA_NO_APP && sub.aviso_cobranca?.invoice_url ? <Pressable testID="painel-cobranca-pagar" onPress={() => Linking.openURL(sub.aviso_cobranca.invoice_url)} style={s.pay} accessibilityRole="button"><Text style={s.payT}>Pagar agora</Text></Pressable> : null}
+          {compraNoApp() && sub.aviso_cobranca?.invoice_url ? <Pressable testID="painel-cobranca-pagar" onPress={() => abrirPagamento(sub.aviso_cobranca.invoice_url)} style={s.pay} accessibilityRole="button"><Text style={s.payT}>Pagar agora</Text></Pressable> : null}
         </View>
       ) : null}
       <UsoIaCard />

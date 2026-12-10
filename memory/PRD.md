@@ -765,3 +765,9 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Android: Asaas completo (Pix, boleto, cartão) em todas as telas + opção "pagar pelo Google Play" (/assinar-loja).
 - Web: só Asaas. Pacotes BRL: mensal 49,90, semestral 269,46, anual 479,04 (ver memory/revenuecat.md).
 - PENDENTE: assinatura feita na loja ainda não libera o plano/créditos no backend (playbook gerenciado não prevê webhook). Semestral não aparece na Test Store; Test Store mostra preços em dólar.
+
+## Dez/2026 — Pagamentos (regra da Apple no Brasil, iOS 26.5)
+- Reais pelo Asaas (Pix, boleto, cartão) em Android, web e no iPhone quando a Apple libera compra externa; Compra no App com a Apple (RevenueCat, inclusive compras em dólar fora do Brasil) quando não libera. Google Play removido.
+- Ordem da Apple em src/utils/compras.ts (canMakePayments -> API de compra externa -> Apple). Aviso da Apple + token via expo-iap openExternalPurchaseLink (src/utils/pagamento.ts); tokens em apple_compra_externa.
+- Entitlement com.apple.developer.storekit.custom-purchase-link.allowed-regions=["br"] e plugin expo-iap em app.config.js. Selo oficial BR-PT em assets/images.
+- PENDENTE: relatório mensal dos tokens à Apple; compra pela Apple não libera créditos no backend.

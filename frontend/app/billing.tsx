@@ -9,8 +9,9 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { planName, useConfig } from "@/src/utils/config";
-import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { compraNoApp } from "@/src/utils/compras";
 import { SemCompraIos } from "@/src/components/SemCompraIos";
+import { abrirPagamento } from "@/src/utils/pagamento";
 
 const money = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const date = (d?: string) => (d ? d.split("-").reverse().join("/") : "");
@@ -46,7 +47,7 @@ function BillingTela() {
   };
   const payCard = async (id: string, n: number) => {
     setCardBusy(id); setCardErr(null);
-    try { const r = await api<any>(`/billing/card/${id}`, { method: "POST", body: JSON.stringify({ installments: n }) }); setCardOpts(null); if (r.url) Linking.openURL(r.url); load(); }
+    try { const r = await api<any>(`/billing/card/${id}`, { method: "POST", body: JSON.stringify({ installments: n }) }); setCardOpts(null); if (r.url) abrirPagamento(r.url, "atual"); load(); }
     catch { setCardErr(id); } finally { setCardBusy(null); }
   };
   const copyPix = async (id: string) => {
@@ -86,7 +87,7 @@ function BillingTela() {
         <Text style={styles.text}>Vence em {date(p.due_date)}</Text>
         {isNext ? (
           <>
-            {p.bank_slip_url || p.invoice_url ? <PrimaryButton testID={`billing-open-${p.kind}-${p.installment_number}`} title="Ver e imprimir boleto" onPress={() => Linking.openURL(p.bank_slip_url || p.invoice_url)} /> : null}
+            {p.bank_slip_url || p.invoice_url ? <PrimaryButton testID={`billing-open-${p.kind}-${p.installment_number}`} title="Ver e imprimir boleto" onPress={() => abrirPagamento(p.bank_slip_url || p.invoice_url)} /> : null}
             {p.billing_type !== "CREDIT_CARD" && cardOpts?.id !== p.asaas_payment_id ? <PrimaryButton testID={`billing-card-${p.kind}-${p.installment_number}`} title={`Pagar com cartão (à vista ${cardPct}% de desconto ou parcelado)`} variant="secondary" loading={cardBusy === p.asaas_payment_id} onPress={() => showCard(p.asaas_payment_id)} /> : null}
             {cardOpts?.id === p.asaas_payment_id ? (
               <View style={styles.cardBox} testID="billing-card-options">
@@ -193,5 +194,5 @@ const styles = StyleSheet.create({
 
 /** iPhone: sem compra no app (diretriz 3.1.1 da Apple). */
 export default function Billing() {
-  return COMPRA_NO_APP ? <BillingTela /> : <SemCompraIos rota="billing" titulo="Pagamentos" />;
+  return compraNoApp() ? <BillingTela /> : <SemCompraIos rota="billing" titulo="Pagamentos" />;
 }

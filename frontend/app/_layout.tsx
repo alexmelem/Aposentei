@@ -18,6 +18,7 @@ import { colors } from "@/src/theme";
 import { PrivateAppAck } from "@/src/components/PrivateAppAck";
 import { iaAdiado } from "@/src/utils/iaConsent";
 import { initializeRevenueCat, SubscriptionProvider } from "@/src/utils/revenuecat";
+import { resolverModoCompra } from "@/src/utils/compras";
 
 // compras pela App Store / Google Play (RevenueCat): configurado uma vez, antes de qualquer tela
 try {
@@ -45,6 +46,13 @@ function Gate() {
   const router = useRouter();
   const segments = useSegments();
   const [nudge, setNudge] = useState(false);
+  const [modoOk, setModoOk] = useState(Platform.OS !== "ios");  // iPhone: decide Apple x compra externa antes das telas de compra
+  useEffect(() => {
+    if (modoOk) return;
+    const t = setTimeout(() => setModoOk(true), 3000);  // a Apple não respondeu: segue no modo padrão (Compra no App com a Apple)
+    resolverModoCompra().finally(() => { clearTimeout(t); setModoOk(true); });
+    return () => clearTimeout(t);
+  }, [modoOk]);
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
   const { width } = useWindowDimensions();
@@ -130,7 +138,7 @@ function Gate() {
     });
   }, [user, loading, segments]);
 
-  if (loading) {
+  if (loading || !modoOk) {  // iPhone: espera a Apple dizer se a compra é pela Apple ou externa
     return (
       <View style={styles.loading} testID="splash">
         <ActivityIndicator size="large" color={colors.brandPrimary} />

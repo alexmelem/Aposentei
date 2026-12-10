@@ -22,7 +22,7 @@ import { ClientesServicos } from "@/src/components/office/ClientesServicos";
 import { PainelInicio } from "@/src/components/office/PainelInicio";
 import { ServicosEspaco } from "@/src/components/office/ServicosEspaco";
 import { OutrosPerfis } from "@/src/components/home/OutrosPerfis";
-import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { compraNoApp } from "@/src/utils/compras";
 
 const ROLES = ["advogado", "apoio", "compliance", "contabil"] as const;
 const ERR: Record<string, string> = {
@@ -193,7 +193,7 @@ export default function Escritorio() {
               {lastCode ? <Text style={styles.small} selectable testID="office-last-code">Código do último convite (vale 7 dias): {lastCode}</Text> : null}
             </>) : null}
           </View> : null}
-          {COMPRA_NO_APP && tab === "Conta" && cur ? <Pressable testID="office-open-plans" style={styles.planLink} onPress={() => router.push({ pathname: "/planos", params: { office: cur } } as any)} accessibilityRole="button">
+          {compraNoApp() && tab === "Conta" && cur ? <Pressable testID="office-open-plans" style={styles.planLink} onPress={() => router.push({ pathname: "/planos", params: { office: cur } } as any)} accessibilityRole="button">
             <View style={{ flex: 1 }}><Text style={styles.h}>Planos</Text><Text style={styles.small}>Escritório, Pro e Multi, com crédito mensal</Text></View>
             <MaterialCommunityIcons name="chevron-right" size={26} color={colors.muted} />
           </Pressable> : null}

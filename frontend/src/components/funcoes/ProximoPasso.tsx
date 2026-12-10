@@ -2,7 +2,8 @@ import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { compraNoApp } from "@/src/utils/compras";
+import { abrirPagamento } from "@/src/utils/pagamento";
 
 // o que falta fazer primeiro: pagar > enviar documentos > gerar o resultado > usar o resultado
 const ORDEM: Record<string, number> = { pagar: 0, documentos: 1, abrir: 2, servico: 3 };
@@ -10,11 +11,11 @@ const ORDEM: Record<string, number> = { pagar: 0, documentos: 1, abrir: 2, servi
 /** Topo de Minhas funções: o passo mais urgente entre todos os serviços, com um botão que leva direto à ação. */
 export function ProximoPasso({ itens }: { itens: any[] }) {
   const router = useRouter();
-  const pend = itens.filter((f) => f.proximo?.acao && f.status !== "pronto" && (COMPRA_NO_APP || f.proximo.acao !== "pagar")).sort((a, b) => (ORDEM[a.proximo.acao] ?? 9) - (ORDEM[b.proximo.acao] ?? 9));
-  const f = pend[0] || itens.find((x) => x.proximo?.acao && (COMPRA_NO_APP || x.proximo.acao !== "pagar"));  // iPhone: sem passo de pagamento
+  const pend = itens.filter((f) => f.proximo?.acao && f.status !== "pronto" && (compraNoApp() || f.proximo.acao !== "pagar")).sort((a, b) => (ORDEM[a.proximo.acao] ?? 9) - (ORDEM[b.proximo.acao] ?? 9));
+  const f = pend[0] || itens.find((x) => x.proximo?.acao && (compraNoApp() || x.proximo.acao !== "pagar"));  // iPhone: sem passo de pagamento
   if (!f) return null;
   const ir = () => {
-    if (f.proximo.acao === "pagar" && f.proximo.url) Linking.openURL(f.proximo.url);
+    if (f.proximo.acao === "pagar" && f.proximo.url) abrirPagamento(f.proximo.url);
     else router.push(("/servico/" + (f.proximo.acao === "servico" && f.proximo.slug ? f.proximo.slug : f.slug)) as any);
   };
   return (

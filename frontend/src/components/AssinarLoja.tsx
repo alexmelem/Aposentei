@@ -1,11 +1,10 @@
 import { useState } from "react";
-import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import type { PurchasesPackage } from "react-native-purchases";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
-import { PagarNoSite } from "@/src/components/PagarNoSite";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { rcEnabled, rcTeste, useSubscription } from "@/src/utils/revenuecat";
 
@@ -19,7 +18,7 @@ const ORDEM = Object.keys(PACOTES);
 const PLANOS: [string, string][] = [["Básico", "5 créditos de IA por mês"], ["Intermediário", "10 créditos de IA por mês"], ["Pró", "20 créditos de IA por mês"]];
 const rotulo = (pkg: PurchasesPackage) => (PACOTES[pkg.identifier] ? `${PACOTES[pkg.identifier][0]} · ${PACOTES[pkg.identifier][1]}` : pkg.product.title);
 
-/** Assinatura pela App Store / Google Play, com preços vindos da loja. */
+/** Assinatura pela App Store, com preços vindos da loja. */
 export function AssinarLoja() {
   const insets = useSafeAreaInsets();
   const { offerings, isSubscribed, identityReady, purchaseIdentityError, isLoading, purchase, restore, isPurchasing, isRestoring, customerInfo } = useSubscription();
@@ -58,18 +57,20 @@ export function AssinarLoja() {
             {ativa?.expirationDate ? <Text style={s.p}>Renova em {new Date(ativa.expirationDate).toLocaleDateString("pt-BR")}.</Text> : null}
           </View>
         ) : null}
+        {/* identidade visual oficial da Compra no App com a Apple (kit da Apple, BR-PT) */}
+        <Image source={require("@/assets/images/apple-compra-no-app-preto.png")} style={s.selo} resizeMode="contain" accessibilityLabel="Compra no App com a Apple" testID="assinar-loja-selo-apple" />
         <Text style={s.lead}>Escolha o plano. Os créditos renovam todo mês e não acumulam; serviços sem IA ficam liberados.</Text>
         <View style={s.abas}>
           {PLANOS.map(([n, d]) => (
             <Pressable key={n} testID={`assinar-loja-plano-${n}`} onPress={() => setPlano(n)} style={[s.aba, plano === n && s.abaOn]} accessibilityRole="tab" accessibilityState={{ selected: plano === n }}>
-              <Text style={[s.abaT, plano === n && { color: colors.onBrandPrimary }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{n}</Text>
+              <Text style={[s.abaT, plano === n && { color: colors.onBrandPrimary }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{n === "Intermediário" ? "Interm." : n}</Text>
               <Text style={[s.abaD, plano === n && { color: colors.onBrandPrimary }]}>{d}</Text>
             </Pressable>
           ))}
         </View>
         {!rcEnabled ? <Text style={s.p}>A assinatura pela loja é feita no app do celular.</Text>
           : isLoading ? <ActivityIndicator color={colors.brandPrimary} />
-          : !pacotes.length ? <Text style={s.p} testID="assinar-loja-indisponivel">As opções de assinatura pela loja não estão disponíveis agora. Tente de novo mais tarde{Platform.OS === "ios" ? " ou contrate pelo site, abaixo" : ""}.</Text>
+          : !pacotes.length ? <Text style={s.p} testID="assinar-loja-indisponivel">As opções de assinatura pela loja não estão disponíveis agora. Tente de novo mais tarde.</Text>
           : !doPlano.length ? <Text style={s.p} testID="assinar-loja-plano-vazio">O plano {plano} ainda não está disponível pela loja. Tente de novo mais tarde.</Text>
           : doPlano.map((pkg) => (
             <Pressable key={pkg.identifier} testID={`assinar-loja-${pkg.identifier}`} disabled={!identityReady || isPurchasing || pkgAtivo?.identifier === pkg.identifier} onPress={() => setConf(pkg)}
@@ -83,9 +84,6 @@ export function AssinarLoja() {
           ))}
         {rcEnabled ? <PrimaryButton testID="assinar-loja-restaurar" title="Restaurar compras" variant="outline" loading={isRestoring} onPress={restaurar} /> : null}
         {msg ? <Text style={[s.p, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]} testID="assinar-loja-msg">{msg.t}</Text> : null}
-        {Platform.OS === "ios" ? (
-          <PagarNoSite testID="assinar-loja-site" texto="Créditos adicionais, usuários extras e pagamento por Pix ou boleto não estão disponíveis pela App Store. Você pode contratá-los no site do Aposentei!." />
-        ) : null}
         <Text style={s.small}>A assinatura renova sozinha no fim de cada período e pode ser cancelada a qualquer momento nas configurações da sua conta da loja.</Text>
       </ScrollView>
       <Modal transparent visible={!!conf} animationType="fade" onRequestClose={() => setConf(null)}>
@@ -109,6 +107,7 @@ const s = StyleSheet.create({
   lead: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   row: { flexDirection: "row", alignItems: "center", minHeight: 72 },
+  selo: { width: 264, height: 33, alignSelf: "center" },
   abas: { flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" },
   aba: { flexGrow: 1, flexBasis: 96, flexShrink: 1, minHeight: 64, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center", gap: 2 },
   abaOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },

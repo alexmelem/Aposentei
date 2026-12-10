@@ -9,7 +9,7 @@ import { PagarJuntos } from "@/src/components/funcoes/PagarJuntos";
 import { CreditosAviso } from "@/src/components/funcoes/CreditosAviso";
 import { CancelarAssinatura } from "@/src/components/funcoes/CancelarAssinatura";
 import { ProximoPasso } from "@/src/components/funcoes/ProximoPasso";
-import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { compraNoApp } from "@/src/utils/compras";
 
 /** Minhas funções: tudo o que foi contratado, o andamento e o próximo passo; no profissional, organizado por cliente ou caso. */
 export default function MinhasFuncoes() {
@@ -50,7 +50,7 @@ export default function MinhasFuncoes() {
           ))}
           {pl?.uso ? <Text style={s.p} testID="funcoes-creditos">Créditos do mês: {pl.uso.usados} usados de {pl.uso.limite} · restam {pl.uso.restante}</Text> : null}
           {pl?.cancelada ? <Text style={[s.p, { color: colors.warning, fontWeight: "700" }]} testID="funcoes-plano-cancelada">Assinatura cancelada{pl.renova ? `: acesso até ${new Date(pl.renova).toLocaleDateString("pt-BR")}` : ""}. Nada mais será cobrado.</Text> : null}
-          {COMPRA_NO_APP ? <Pressable testID="funcoes-gerenciar-plano" onPress={() => router.push((pl?.gerenciar || "/planos") as any)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>{pl?.nome ? "Gerenciar plano e adicionais" : "Ver planos"}</Text></Pressable> : null}
+          {compraNoApp() ? <Pressable testID="funcoes-gerenciar-plano" onPress={() => router.push((pl?.gerenciar || "/planos") as any)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>{pl?.nome ? "Gerenciar plano e adicionais" : "Ver planos"}</Text></Pressable> : null}
           {pl?.pode_cancelar ? <CancelarAssinatura id="funcoes-plano" url={pro ? "/office/assinatura/cancelar" : `/assinaturas/${pl.pedido_id}/cancelar`} acessoAte={pl.renova} onDone={load} /> : null}
           {pro && pl?.cancelada ? (
             <Pressable testID="funcoes-plano-reativar" onPress={() => api("/office/assinatura/reativar", { method: "POST" }).then(load).catch(() => {})} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Desfazer cancelamento</Text></Pressable>

@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
-import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { compraNoApp } from "@/src/utils/compras";
 
 export const ST_FOLHA: Record<string, [string, string]> = {
   nao_iniciada: ["—", "muted"], aberta: ["Aberta", "warning"], conferida: ["Conferida", "brandPrimary"], fechada: ["Fechada", "success"], guias_pagas: ["Guias pagas", "success"],
@@ -40,7 +40,7 @@ export default function FolhaPainel() {
           <View style={s.card} testID="folha-bloq">
             <Text style={s.t}>Folha de pagamento: adicional da Assinatura</Text>
             <Text style={s.small}>R$ 100,00 por mês. Cadastre empresas e funcionários sem limite, importe a planilha, emita holerites, guias, férias, 13º e rescisão, os valores para a DCTFWeb e o DARF, os lançamentos contábeis e envie tudo ao cliente por e-mail.</Text>
-            {COMPRA_NO_APP ? <Pressable testID="folha-bloq-planos" onPress={() => router.push("/planos" as any)} style={s.cta} accessibilityRole="button"><Text style={s.ctaT}>Adicionar a folha ao meu plano</Text></Pressable> : null}
+            {compraNoApp() ? <Pressable testID="folha-bloq-planos" onPress={() => router.push("/planos" as any)} style={s.cta} accessibilityRole="button"><Text style={s.ctaT}>Adicionar a folha ao meu plano</Text></Pressable> : null}
           </View>
         ) : err ? <Text style={s.err}>{err}</Text> : !d ? <ActivityIndicator color={colors.brandPrimary} /> : (<>
           <View style={s.card} testID="folha-vencimentos">
