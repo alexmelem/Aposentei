@@ -9,6 +9,7 @@ import { ListenButton } from "@/src/components/ListenButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { useConfig } from "@/src/utils/config";
+import { COMPRA_NO_APP } from "@/src/utils/compras";
 
 type Sup = { status: string; invoice_url?: string; value: number } | null;
 const STATUS: Record<string, string> = {
@@ -64,12 +65,12 @@ export default function Guia() {
               <View style={styles.card} testID="guia-status">
                 <Text style={styles.h}>Seu pedido</Text>
                 <Text style={styles.t}>{STATUS[sup.status] || sup.status}</Text>
-                {sup.status === "aguardando_pagamento" && sup.invoice_url ? (
+                {COMPRA_NO_APP && sup.status === "aguardando_pagamento" && sup.invoice_url ? (
                   <PrimaryButton testID="guia-pay" title={`Abrir pagamento (R$ ${price})`} onPress={() => Linking.openURL(sup.invoice_url!)} />
                 ) : null}
                 {sup.status === "guia_anexada" ? <PrimaryButton testID="guia-open-docs" title="Ver a guia em Meus documentos" onPress={() => router.push("/documents")} /> : null}
               </View>
-            ) : (
+            ) : !COMPRA_NO_APP ? null : (
               <View style={styles.card}>
                 {!hasCpf ? (
                   <>

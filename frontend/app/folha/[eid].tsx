@@ -11,6 +11,7 @@ import { s, ST_FOLHA } from "./index";
 import { FuncDocs } from "@/src/components/folha/FuncDocs";
 import { PlanoContas } from "@/src/components/folha/PlanoContas";
 import { EsocialInss, InformesCard } from "@/src/components/folha/Esocial";
+import { COMPRA_NO_APP } from "@/src/utils/compras";
 
 const brl = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const mesAtual = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
@@ -88,7 +89,7 @@ export default function FolhaEmpresa() {
     <View style={s.root}>
       <ScreenHeader title="Folha de pagamento" />
       <View style={[s.scroll, s.card]} testID="folha-bloq"><Text style={s.t}>Folha de pagamento é um adicional da Assinatura</Text><Text style={s.small}>R$ 100,00 por mês: empresas e funcionários sem limite, documentos para a Receita e o contábil e envio ao cliente.</Text>
-        <Pressable testID="folha-bloq-planos" onPress={() => router.push("/planos" as any)} style={s.cta}><Text style={s.ctaT}>Ver planos e adicionar</Text></Pressable></View>
+        {COMPRA_NO_APP ? <Pressable testID="folha-bloq-planos" onPress={() => router.push("/planos" as any)} style={s.cta}><Text style={s.ctaT}>Ver planos e adicionar</Text></Pressable> : null}</View>
     </View>
   );
   return (

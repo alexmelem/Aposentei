@@ -19,6 +19,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { LaudoCheck, type LaudoCheckData } from "@/src/components/LaudoCheck";
+import { COMPRA_NO_APP } from "@/src/utils/compras";
 
 type Step =
   | { tipo: "pergunta"; texto: string; ajuda?: string }
@@ -63,7 +64,6 @@ export default function Quiz() {
   const [camDenied, setCamDenied] = useState(false);
   const [noLaudo, setNoLaudo] = useState(false);
   const [noCnis, setNoCnis] = useState(false);
-  const cnisPrice = Number(useConfig()?.price_cnis_support ?? 100).toFixed(2).replace(".", ",");
   const guiaPrice = Number(useConfig()?.price_guia_support ?? 50).toFixed(2).replace(".", ",");
   const router = useRouter();
   const isLaudo = step?.tipo === "foto" && (step.documento === "laudo" || /laudo|atestado/i.test(step.texto));
@@ -257,11 +257,6 @@ export default function Quiz() {
                   ))}
                   <PrimaryButton testID="quiz-no-cnis-meuinss" title="Abrir o Meu INSS" variant="secondary" onPress={() => Linking.openURL("https://meu.inss.gov.br")}
                     icon={<MaterialCommunityIcons name="open-in-new" size={26} color={colors.onBrandSecondary} />} />
-                  <View style={styles.photoHead}><MaterialCommunityIcons name="account-tie" size={36} color={colors.brandPrimary} /><Text style={styles.noLaudoH}>Ou a nossa equipe emite para você</Text></View>
-                  <Text style={styles.noLaudoT}>Nossa equipe entra no seu Meu INSS, emite e analisa o CNIS para você por R$ {cnisPrice} (boleto, cartão ou PIX).</Text>
-                  <ListenButton text={`Nossa equipe pode emitir o seu CNIS por ${cnisPrice} reais.`} testID="quiz-no-cnis-listen" />
-                  <PrimaryButton testID="quiz-no-cnis-order" title="Quero que a equipe emita meu CNIS" onPress={() => router.push({ pathname: "/cnis", params: { apoio: "1" } })}
-                    icon={<MaterialCommunityIcons name="file-document-check" size={26} color={colors.onBrandPrimary} />} />
                   <PrimaryButton testID="quiz-no-cnis-continue" title="Continuar as perguntas" variant="outline" onPress={() => answer("sem_cnis")} />
                 </View>
               ) : (
@@ -317,8 +312,8 @@ export default function Quiz() {
                   icon={<MaterialCommunityIcons name="open-in-new" size={26} color={colors.brandPrimary} />} />
                 <PrimaryButton testID="quiz-contribuicao-send" title="Já paguei: enviar o comprovante" variant="secondary" onPress={() => router.push({ pathname: "/documents", params: { kind: "guia_inss" } })}
                   icon={<MaterialCommunityIcons name="upload" size={26} color={colors.onBrandSecondary} />} />
-                <PrimaryButton testID="quiz-contribuicao-team" title={`Quero que a equipe gere a guia (R$ ${guiaPrice})`} variant="outline" onPress={() => router.push("/guia")}
-                  icon={<MaterialCommunityIcons name="account-tie" size={26} color={colors.brandPrimary} />} />
+                {COMPRA_NO_APP ? <PrimaryButton testID="quiz-contribuicao-team" title={`Quero que a equipe gere a guia (R$ ${guiaPrice})`} variant="outline" onPress={() => router.push("/guia")}
+                  icon={<MaterialCommunityIcons name="account-tie" size={26} color={colors.brandPrimary} />} /> : null}
                 <Text style={styles.small}>Na dúvida, a nossa equipe ajuda a gerar a guia certa.</Text>
               </View>
             ) : null}

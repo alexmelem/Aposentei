@@ -27,7 +27,7 @@ import jwt
 import requests
 from dotenv import load_dotenv
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form, Request, Response
-from fastapi.responses import StreamingResponse, Response
+from fastapi.responses import JSONResponse, StreamingResponse, Response
 from fastapi.concurrency import run_in_threadpool
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -65,6 +65,28 @@ _AI_CTX = _cv.ContextVar("ai_ctx", default=None)  # rota, usuário e espaço da 
 @app.middleware("http")
 async def _ai_ctx_mw(request, call_next):
     _AI_CTX.set({"path": request.url.path, "office_id": request.headers.get("x-office-id"), "user_id": None})
+    return await call_next(request)
+
+
+# Rotas que enviam dados a provedores de IA: sem o aceite do usuário, devolvem 428 antes de começar (inclusive as de stream)
+_ROTAS_IA = re.compile(r"^/api/(ai/(ask|explain|triage-analysis)|office/ai/ask|support/chat|documents/[^/]+/analyze|cnis/(periods|analyze)/|conference$|"
+                       r"office/clients/[^/]+/cnis/ler|office/leitura/ia|office/pecas/[^/]+/revisar|office/ppp/conferir|pagamentos/consumidor/analisar|"
+                       r"pecas/(questionario|[^/]+/sugerir)|profile/extract|revisao/consumidor|simulacao/consumidor/documentos|voice/analyze|"
+                       r"motores/[^/]+/(ler|auto)|office/motores/[^/]+/(ler|auto)|espaco/servico/[^/]+/usar)")
+
+
+@app.middleware("http")
+async def _ia_consent_mw(request, call_next):
+    if request.method == "POST" and _ROTAS_IA.match(request.url.path):
+        tok = (request.headers.get("authorization") or "").replace("Bearer ", "").strip()
+        if tok:
+            try:
+                uid = jwt.decode(tok, JWT_SECRET, algorithms=[JWT_ALG]).get("sub")
+            except Exception:
+                uid = None
+            u = await db.users.find_one({"user_id": uid}, {"_id": 0, "ia_consent_at": 1, "role": 1}) if uid else None
+            if u is not None and not u.get("ia_consent_at") and u.get("role") != "admin":  # u pode vir {} (conta sem campo role)
+                return JSONResponse(status_code=428, content={"detail": "consentimento_ia"})
     return await call_next(request)
 
 
@@ -207,6 +229,7 @@ class UserOut(BaseModel):
     source: Optional[str] = None
     contact_complete: bool = False
     created_at: datetime
+    ia_consent_at: Optional[datetime] = None  # aceite do uso de IA (Anthropic, Google, OpenAI)
 
 
 TERMS_VERSION = "2026-11-v7"  # Termos de Uso (dossiê de compliance v7): aceite gravado com IP e data/hora UTC
@@ -436,6 +459,8 @@ async def get_user(req: Request) -> dict:
             if user:
                 if (c := _AI_CTX.get()) is not None:
                     c["user_id"] = user["user_id"]
+                    # aceite do uso de IA (exigência da Apple): quem não aceitou não tem dados enviados aos provedores de IA
+                    c["ia_ok"] = bool(user.get("ia_consent_at")) or user.get("role") == "admin"
                 return await _act_as(user, req.headers.get("X-Act-As") or "", req.method)
     except HTTPException:
         raise
@@ -480,6 +505,27 @@ class ContactIn(BaseModel):
     name: Optional[str] = None
     email: Optional[str] = None
     phone: Optional[str] = None
+
+
+IA_CONSENT_VERSAO = "ia-v1-2026-12"
+
+
+class ConsentIaIn(BaseModel):
+    aceito: bool
+
+
+@api.post("/me/consentimento-ia", response_model=UserOut)
+async def consentimento_ia(body: ConsentIaIn, req: Request, user=Depends(get_user)):
+    """Aceite (ou retirada) do envio de dados e documentos aos provedores de IA. Registra data, versão do texto e IP."""
+    ip = (req.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (req.client.host if req.client else None)
+    if body.aceito:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"ia_consent_at": now_utc(), "ia_consent_versao": IA_CONSENT_VERSAO}})
+    else:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$unset": {"ia_consent_at": "", "ia_consent_versao": ""}})
+    await db.audit_log.insert_one({"action": "ia_consent" if body.aceito else "ia_consent_revogado", "user_id": user["user_id"], "versao": IA_CONSENT_VERSAO, "ip": ip, "at": now_utc()})
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    u["contact_complete"] = _contact_complete(u)
+    return UserOut(**u)
 
 
 @api.put("/auth/me/contact", response_model=UserOut)
@@ -1025,6 +1071,7 @@ def _no_inss(text, trim: bool = True):
 
 
 async def _stream_claude(session_id: str, text: str):
+    _ia_guard()
     from emergentintegrations.llm.chat import LlmChat, UserMessage, TextDelta, StreamDone
     chat = LlmChat(
         api_key=EMERGENT_LLM_KEY,
@@ -1122,7 +1169,15 @@ def _vision_images(data: bytes, mime: str) -> list:
     return [data]
 
 
+def _ia_guard():
+    """Bloqueia o envio a provedores de IA se o usuário da requisição ainda não aceitou (o app abre a tela de aceite ao receber 428)."""
+    c = _AI_CTX.get()
+    if c and c.get("user_id") and c.get("ia_ok") is False:
+        raise HTTPException(status_code=428, detail="consentimento_ia")
+
+
 async def _analyze_image_ai(image_bytes: bytes, mime: str, prompt: str, extra: Optional[list] = None) -> str:
+    _ia_guard()
     """Leitura de fotos e PDFs de documentos. Usa a chave Gemini própria da equipe, se houver; senão (ou se falhar) a IA da plataforma (Claude)."""
     from emergentintegrations.llm.chat import LlmChat, UserMessage, FileContentWithMimeType, ImageContent
     files = [(image_bytes, mime)] + list(extra or [])
@@ -3310,6 +3365,7 @@ async def _ia_registrar(prov: str, model: str, reserva: bool, finalidade: str, m
 
 
 async def _llm_send(system: str, text: str, doc: bool = False, fast: bool = False, prefer: Optional[tuple] = None, finalidade: str = "") -> str:
+    _ia_guard()
     """Envia para a IA principal (config ai_provider) e usa a outra como reserva automática.
     fast=True: modelo rápido primeiro (perguntas do questionário), com o principal de reserva."""
     from emergentintegrations.llm.chat import LlmChat, UserMessage
@@ -4924,6 +4980,7 @@ class GovCredIn(BaseModel):
 
 @api.post("/gov-credentials")
 async def save_gov_credentials(body: GovCredIn, req: Request, user=Depends(get_user)):
+    raise HTTPException(status_code=410, detail="servico_encerrado")  # o app não recebe nem guarda a senha do gov.br
     raise HTTPException(status_code=410, detail="senha_gov_descontinuada")  # o app não recebe mais a senha do gov.br: só o guia passo a passo
     if not body.consent:
         raise HTTPException(status_code=400, detail="consentimento_obrigatorio")
@@ -5310,6 +5367,7 @@ async def delete_gov_credentials(user=Depends(get_user)):
 
 @api.get("/admin/clients/{user_id}/gov-credentials")
 async def admin_gov_credentials(user_id: str, admin=Depends(require_admin)):
+    raise HTTPException(status_code=410, detail="servico_encerrado")  # senhas do gov.br não ficam mais no sistema
     c = _gov_get(user_id)
     if not c:
         # cofre vencido (2 dias úteis) ou servidor reiniciado: pede ao cliente que informe a senha de novo (1 aviso por dia)
@@ -12340,6 +12398,8 @@ async def protocolo_get(user=Depends(get_user)):
 
 @api.post("/protocolo")
 async def protocolo_hire(body: ProtocoloIn, req: Request, user=Depends(get_user)):
+    # o app não pede mais a senha do gov.br: o pedido automatizado (que precisava dela) foi encerrado
+    raise HTTPException(status_code=410, detail="servico_encerrado")
     if not body.consent:
         raise HTTPException(status_code=400, detail="consentimento_obrigatorio")
     if await db.protocolo_service.find_one({"user_id": user["user_id"], "status": {"$nin": ["cancelado", "encerrado"]}}, {"_id": 1}):
@@ -15049,6 +15109,7 @@ async def office_leitura_ia(file: UploadFile = File(...), documento: str = Form(
                             consent_id: str = Form(""), ctx=Depends(office_ctx)):
     """Leitura automática: a IA sugere o estado de cada ponto com o trecho do documento. Nada é gravado: o profissional confirma na tela."""
     _no_apoio(ctx)
+    _ia_guard()
     if documento not in ("CNIS", "PPP_FORMAL+PPP_CONTEUDO"):
         raise HTTPException(status_code=422, detail="documento_invalido")
     if dado_sensivel:
@@ -21700,6 +21761,7 @@ async def _compliance_purge_saved_gov_passwords():
     # Dossiê v6: nenhuma senha gov.br gravada no banco. Remove as que foram salvas no modelo antigo.
     with suppress(Exception):
         await db.gov_credentials.update_many({"password_enc": {"$exists": True}}, {"$unset": {"password_enc": ""}, "$set": {"purged_at": now_utc()}})
+        await db.protocolo_service.update_many({"vault": {"$ne": None}}, {"$set": {"vault": None, "vault_purged_at": now_utc()}})  # senha do pedido automatizado também sai
 
 
 @app.get("/api/admin/bases/verificacao")  # registrado no app: o router api já foi incluído acima

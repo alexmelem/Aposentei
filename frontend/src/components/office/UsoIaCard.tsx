@@ -3,6 +3,7 @@ import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { COMPRA_NO_APP } from "@/src/utils/compras";
 
 const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -44,7 +45,7 @@ export function UsoIaCard() {
         <Pressable testID="painel-assistente" onPress={() => router.push("/assistente-ia" as any)} style={s.cta} accessibilityRole="button">
           <Text style={s.ctaT}>Conversar com a IA ({u.ia.restante ?? 0} conversas restantes)</Text>
         </Pressable>
-      ) : (
+      ) : !COMPRA_NO_APP ? null : (
         <Pressable testID="painel-ia-contratar" onPress={() => router.push("/planos" as any)} style={s.ghost} accessibilityRole="button">
           <Text style={s.ghostT}>Adicional de IA: use os serviços conversando com a IA ({brl(u.ia.preco)}/mês)</Text>
         </Pressable>

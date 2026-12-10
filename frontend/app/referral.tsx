@@ -9,11 +9,13 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { SemCompraIos } from "@/src/components/SemCompraIos";
 
 const money = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /** Indicação Premiada da Conferência do CNIS/PPP: o amigo ganha desconto na 1ª compra de créditos e quem indicou ganha 1 crédito. */
-export default function Referral() {
+function ReferralTela() {
   const insets = useSafeAreaInsets();
   const [r, setR] = useState<any>(null);
   const [code, setCode] = useState("");
@@ -111,3 +113,8 @@ const styles = StyleSheet.create({
   waText: { color: "#FFFFFF", fontSize: fontSize.lg, fontWeight: "800" },
   link: { fontSize: fontSize.sm, color: colors.brandPrimary, backgroundColor: colors.surface, borderRadius: radius.sm, padding: spacing.sm },
 });
+
+/** iPhone: sem compra no app (diretriz 3.1.1 da Apple). */
+export default function Referral() {
+  return COMPRA_NO_APP ? <ReferralTela /> : <SemCompraIos titulo="Indique e ganhe" />;
+}

@@ -1,0 +1,52 @@
+{
+  "summary": "Testei as 4 correções pedidas pela Apple (backend com pytest e frontend com Playwright em tela de celular 390x844), além de uma regressão rápida. FUNCIONANDO: (1) Telefone opcional: conta nova só com nome não vai para /complete-phone; em /complete-phone o rótulo diz 'Telefone com DDD (opcional)' e salvar só com o nome funciona (PUT /auth/me/contact). (2) Aceite da IA: depois de escolher o perfil, quem tem nome e não aceitou vai para /consentimento-ia. 'Agora não' volta para o Início e a tela não reabre ao navegar. Conta > profile-ia mostra 'Aceite pendente' ou 'Aceito'; 'Concordo' grava o aceite, e com aceite aparecem a data e o botão 'Retirar o aceite', que remove o aceite. No backend, POST /me/consentimento-ia grava e apaga ia_consent_at e ia_consent_versao e registra no audit_log; o admin não é bloqueado; /office/leitura/ia devolve 428. Sem aceite, nada é enviado à IA. (3) gov.br: /protocolo, /gov-credentials e /admin/clients/{id}/gov-credentials devolvem 410 servico_encerrado; o banco não tem password_enc nem vault; cnis.tsx não tem campo de senha; /protocolo redireciona para /govbr. (4) Regressão: login do cliente, Início, Conta, Documentos, envio do CNIS e cálculo com aceite (resultado aparece) e Meu escritório funcionam. FALHOU: o 428 consentimento_ia quase nunca chega ao app. As rotas do consumidor capturam o erro com 'except Exception' e devolvem outra coisa: /ai/explain e /support/chat dão 500 ai_failed; /documents/{id}/analyze dá 500 ai_analysis_failed; /cnis/periods dá 200 com vinculos vazio; /cnis/analyze (stream) dá 500. Por isso a tela de aceite não reabre: no CNIS sem aceite o usuário só vê 'Não foi possível calcular agora'. No iOS ainda há botões de compra sem a proteção COMPRA_NO_APP (lista em action_items). Backend: 15 de 20 testes passaram (75%). Frontend: 9 de 10 fluxos passaram (90%).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/ai/explain, POST /api/support/chat", "issue": "Sem aceite, devolvem 500 ai_failed em vez de 428 consentimento_ia. O 'except Exception' (server.py ~3956 e ~7909) captura o HTTPException do _ia_guard.", "priority": "HIGH"},
+      {"endpoint": "POST /api/documents/{doc_id}/analyze", "issue": "Sem aceite, devolve 500 ai_analysis_failed. O except em server.py:1359 captura o 428.", "priority": "HIGH"},
+      {"endpoint": "POST /api/cnis/periods/{doc_id}", "issue": "Sem aceite, devolve 200 com vinculos:[]. O 428 é engolido em server.py:6893, então o app não reabre a tela de aceite.", "priority": "HIGH"},
+      {"endpoint": "POST /api/cnis/analyze/{doc_id} (também /ai/ask e /ai/triage-analysis, que usam _stream_claude)", "issue": "_ia_guard só roda dentro do gerador do StreamingResponse, depois que a resposta já começou, e o resultado é 500. Rode _ia_guard() na rota antes de devolver o StreamingResponse.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/profile/extract (server.py:1593) e outros que chamam _analyze_image_ai/_llm_send dentro de try/except Exception (14081-14094, 21449-21454, 8705, 17806...)", "issue": "Engolem o 428 sem avisar (devolvem vazio ou None)."},
+      {"endpoint": "get_user, caminho de sessão antiga (server.py:447-459)", "issue": "Esse caminho (token em user_sessions) não preenche _AI_CTX user_id/ia_ok, então o _ia_guard não bloqueia. Hoje o risco é baixo: nada novo insere em user_sessions."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CNIS cálculo sem aceite", "issue": "Mostra 'Não foi possível calcular agora. Tente de novo.' em vez de reabrir /consentimento-ia. Causas: o backend não devolve 428 no stream e o streamSSE (src/utils/stream.ts:14) não trata 428 (só o api.ts:66 trata).", "testID": "cnis-calc", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Ação de IA recebe 428 e reabre a tela de aceite", "issue": "Não funciona no CNIS (envio e cálculo), Documentos > analisar, explicar pergunta e chat de suporte, porque o backend devolve 500 ou 200 vazio. Só funciona em rotas que chamam _ia_guard antes do try (ex.: /office/leitura/ia).", "affected_testIDs": ["cnis-send", "cnis-calc", "consentimento-ia"]}
+    ],
+    "design_issues": [
+      {"screen": "consentimento-ia", "issues": ["Nos tópicos, o ícone 'circle-small' fica pequeno e fraco ao lado do texto; um ícone de check ou marcador de 8–10px ficaria mais legível."]},
+      {"screen": "admin/client/[id]", "issues": ["Texto desatualizado na linha 268: 'Use o “Acesso gov.br do cliente” acima…', mas esse card foi removido."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter235_apple_requisitos.py", "/app/backend/tests/test_iter235_office_ia.py", "/app/backend/tests/iter235_ui_setup.py", "/app/test_reports/pytest/iter235.xml"],
+  "action_items": [
+    "HIGH: Fazer o 428 consentimento_ia chegar ao app. Opção A: criar uma dependência require_ia_consent (ou chamar _ia_guard() no início da rota, antes do try) em todas as rotas de IA do consumidor: /documents/{id}/analyze, /profile/extract, /cnis/periods, /cnis/analyze, /ai/ask, /ai/triage-analysis, /ai/explain, /support/chat, quiz, PPP, conferência, leitura de anexos, exigência etc. Opção B: pôr 'except HTTPException: raise' antes de cada 'except Exception' nos pontos que chamam _llm_send/_analyze_image_ai.",
+    "HIGH: Nas rotas de stream (cnis_analyze, ai_ask, ai_triage), rodar _ia_guard() antes do StreamingResponse e tratar 428 em src/utils/stream.ts:14 (res.status===428 → router.push('/consentimento-ia')).",
+    "iOS (diretriz 3.1.1), compras ainda sem COMPRA_NO_APP: app/servico/[slug].tsx:192 mostra <SegundoGrau>, que tem o botão contratar (src/components/pecas/SegundoGrau.tsx:16-20: POST /servicos/{slug}/pedido e Linking.openURL(invoice_url)).",
+    "iOS: src/components/funcoes/ProximoPasso.tsx:16 abre a URL de pagamento quando acao==='pagar' (usado sem proteção em app/minhas-funcoes.tsx:66).",
+    "iOS: app/conferencia.tsx:38/120/125 compra créditos (/credits/buy, credits-buy-*, credits-pending abre invoice_url). A tela é acessível por (tabs)/index.tsx:123 (go-conferencia) e pela Vitrine.",
+    "iOS: app/(tabs)/ppp.tsx:119/204/244 pedir e pagar a análise do PPP (ppp-order, ppp-pay). Acessível por cnis.tsx:229.",
+    "iOS: app/guia.tsx:42/68/81 pagar a guia (guia-order, guia-pay). Acessível por app/(onboarding)/quiz.tsx:320, botão com preço 'Quero que a equipe gere a guia (R$ …)'. O preço também aparece em quiz.tsx:261 ('por R$ {cnisPrice} (boleto, cartão ou PIX)').",
+    "iOS (rever): src/components/home/Vitrine.tsx:119 mostra o banner 'Assinatura … a partir de R$' para profissional (COMPRA_NO_APP || prof). Os preços em rotulo() (Vitrine.tsx:111-112/172) aparecem sem proteção. app/rescission.tsx:48 fala em 'pague por boleto, PIX'. app/_layout.tsx:47 abre links http de notificações, que podem ser de pagamento. app/(onboarding)/adhesion.tsx mostra o valor do contrato. Decidir se esses casos se encaixam na exigência.",
+    "Baixa: remover o texto desatualizado em app/admin/client/[id].tsx:268."
+  ],
+  "critical_code_review_comments": [
+    "O _ia_guard levanta HTTPException, que é subclasse de Exception, e dezenas de pontos que chamam _llm_send/_analyze_image_ai envolvem a chamada em 'except Exception'. O bloqueio funciona (nada vai para a IA), mas a resposta vira 500 ou fica vazia.",
+    "_ia_guard dentro de geradores de stream nunca vira 428 para o cliente.",
+    "server.py tem 21.8 mil linhas; precisa ser dividido em módulos."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter235_apple_requisitos.py", "/app/backend/tests/test_iter235_office_ia.py", "/app/backend/tests/iter235_ui_setup.py"],
+  "success_rate": {"backend": "75% (15/20; as 5 falhas são todas o 428 engolido)", "frontend": "90% (9/10 fluxos; falha: reabrir a tela de aceite ao receber 428)"},
+  "seed_data_creation": "Criei usuários TEST_ por CPF+PIN ('TEST_ Sem Telefone' e 'TEST_ UI Sem Fone'), com documentos de CNIS TEST_ e registros no audit_log. Apaguei tudo pelos user_id. teste@inssfacil.com (CPF 99856982901) e test_owner_desat ficaram COM aceite (ia_consent_at definido).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Usuário sem aceite: crie com iter235_ui_setup.py (CPF+PIN 4821) e apague com '--cleanup <user_id>'. Fluxo do app para usuário novo: aviso de app privado (clicar nas caixas com position 30,30), depois /perfil-inicial (perfil-consumidor), depois /consentimento-ia. Token na web: localStorage 'inss_facil_token' = JSON.stringify(token). test_owner_desat não tem CPF: entrar injetando o token. O teste 'admin não bloqueado' passa com equipe@inssfacil.com. Rode de novo test_iter235_apple_requisitos.py depois da correção. Os 5 testes que esperam 428 devem passar.",
+  "rca_of_issue": "Para reproduzir: usuário sem aceite faz POST /api/ai/explain {text:'...'} e recebe 500 ai_failed. O log mostra 'explain: 428: consentimento_ia' e 'vision analyze error: 428: consentimento_ia'. Causa: o 'except Exception' ao redor de _llm_send/_analyze_image_ai captura o HTTPException(428) do _ia_guard. Nas rotas de stream, o guard roda dentro do gerador, depois do início da resposta. Correção: checar o aceite no início da rota (dependência) ou relançar HTTPException nos excepts; no front, tratar 428 também em stream.ts."
+}

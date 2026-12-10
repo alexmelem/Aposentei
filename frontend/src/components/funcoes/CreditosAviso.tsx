@@ -2,12 +2,17 @@ import { useState } from "react";
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { COMPRA_NO_APP } from "@/src/utils/compras";
 
 const brl = (v: number) => `R$ ${v.toFixed(2).replace(".", ",")}`;
 const FORMAS: [string, string][] = [["PIX", "Pix"], ["BOLETO", "Boleto"], ["CREDIT_CARD", "Cartão"]];
 
 /** Créditos do mês acabando: aviso com o pacote adicional pronto para comprar, sem sair da página. */
-export function CreditosAviso({ uso, pacotes, onDone }: { uso: any; pacotes: any[]; onDone: () => void }) {
+export function CreditosAviso(p: { uso: any; pacotes: any[]; onDone: () => void }) {
+  return COMPRA_NO_APP ? <CreditosAvisoCompra {...p} /> : null;  // iPhone: sem compra de créditos no app
+}
+
+function CreditosAvisoCompra({ uso, pacotes, onDone }: { uso: any; pacotes: any[]; onDone: () => void }) {
   const [pac, setPac] = useState<number>(pacotes?.[0]?.creditos || 0);
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);

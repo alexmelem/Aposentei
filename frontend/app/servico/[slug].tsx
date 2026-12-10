@@ -28,6 +28,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useAuth } from "@/src/utils/auth";
+import { COMPRA_NO_APP } from "@/src/utils/compras";
 
 const brl = (c?: number | null) => (c == null ? "" : `R$ ${(c / 100).toFixed(2).replace(".", ",").replace(",00", "")}`);
 // o que cada serviço entrega, mostrado na página de pagamento
@@ -118,7 +119,7 @@ export default function Servico() {
               : pg.oferta ? <View testID="servico-oferta"><Text style={[s.small, { textDecorationLine: "line-through" }]}>{brl(preco)}</Text><Text style={s.preco}>{brl(pg.oferta.preco_oferta_centavos)}</Text><Text style={[s.small, { color: colors.success, fontWeight: "700" }]}>Oferta especial: {pg.oferta.pct}% de desconto</Text></View>
               : <Text style={s.preco} testID="servico-preco">{!preco ? "Gratuito" : assin ? `${brl(preco)}${per === "anual" ? " por ano" : " por mês"}` : cred ? "Na assinatura · 1 crédito de IA" : "Na assinatura · sem crédito"}</Text>}
             {!pg.liberado && assin && per === "anual" && preco ? <Text style={s.small} testID="servico-parcelas">Total anual {brl(preco)}, em {Math.floor(preco / 12) * 12 === preco ? `12x de ${brl(preco / 12)}` : `11x de ${brl(Math.floor(preco / 12))} e 1x de ${brl(preco - Math.floor(preco / 12) * 11)}`}</Text> : null}
-            {!pg.liberado && !assin && preco && !pg.ilimitado_plano ? (
+            {COMPRA_NO_APP && !pg.liberado && !assin && preco && !pg.ilimitado_plano ? (
               <Pressable testID="servico-assinar" onPress={() => router.push("/ilimitado" as any)} style={s.btnIlim} accessibilityRole="button">
                 <Text style={s.btnIlimT}>Assinar para usar{desde ? ` (a partir de ${desde})` : ""}</Text>
               </Pressable>) : null}
@@ -129,11 +130,11 @@ export default function Servico() {
                   <Text style={s.btnIlimT}>{cred ? `Usar pela assinatura (${cred} ${cred === 1 ? "crédito" : "créditos"} de IA · restam ${pg.ilimitado_uso.restante} no mês)` : "Usar pela assinatura (liberado: só cálculo, não gasta créditos de IA)"}</Text>
                 </Pressable>
               ) : (<View testID="servico-ilim-limite" style={{ gap: spacing.xs }}>
-                <Text style={s.small}>Os créditos do mês acabaram (restam {pg.ilimitado_uso.restante}). Compre um pacote adicional aqui mesmo; os créditos do plano renovam no próximo mês.</Text>
+                <Text style={s.small}>Os créditos do mês acabaram (restam {pg.ilimitado_uso.restante}). {COMPRA_NO_APP ? "Compre um pacote adicional aqui mesmo; o" : "O"}s créditos do plano renovam no próximo mês.</Text>
                 {pg.ilimitado_pacotes?.length ? <CreditosAviso uso={pg.ilimitado_uso} pacotes={pg.ilimitado_pacotes} onDone={load} /> : null}
               </View>)
             ) : null}
-            {!pg.liberado && preco && assin && !pg.ilimitado_plano ? <Pressable testID="servico-ver-ilimitado" onPress={() => router.push("/ilimitado" as any)} accessibilityRole="link" style={{ minHeight: 44, justifyContent: "center" }}><Text style={[s.small, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline" }]}>Ou use este e todos os outros na Assinatura{desde ? `, a partir de ${desde}` : ""}</Text></Pressable> : null}
+            {COMPRA_NO_APP && !pg.liberado && preco && assin && !pg.ilimitado_plano ? <Pressable testID="servico-ver-ilimitado" onPress={() => router.push("/ilimitado" as any)} accessibilityRole="link" style={{ minHeight: 44, justifyContent: "center" }}><Text style={[s.small, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline" }]}>Ou use este e todos os outros na Assinatura{desde ? `, a partir de ${desde}` : ""}</Text></Pressable> : null}
           </View>
           {user && slug === "recurso-negativa" ? <PrazoRecurso pedirData testID="servico-prazo" /> : null}
           {slug === "recurso-negativa" && !pg.liberado ? <Text style={[s.small, { color: colors.onSurface }]} testID="servico-grau">Você está contratando o primeiro grau: o recurso contra a decisão do INSS. Se a decisão for mantida, o segundo grau é uma nova contratação.</Text> : null}
@@ -189,14 +190,14 @@ export default function Servico() {
             <GuiaUso slug={slug} testID="servico-guia" />
             <GuiaDocs testID="servico-docs" enviados={pg.enviados} so={ex.length ? ex.map((d) => d.kind).filter((k) => !COM_MOTOR.includes(slug) || !["dtc", "ctc"].includes(k)) : undefined} />
             {pg.segundo?.aplica && pg.segundo.tem_primeiro ? <SegundoGrau sg={pg.segundo} slug={slug} onMudou={load} centavos={item?.preco_centavos} /> : null}
-            {CONECTADOS[slug] ? <OfertasPagas slugs={CONECTADOS[slug]} titulo="Deixe seu resultado mais completo" testID="servico-conectados" /> : null}
+            {CONECTADOS[slug] && COMPRA_NO_APP ? <OfertasPagas slugs={CONECTADOS[slug]} titulo="Deixe seu resultado mais completo" testID="servico-conectados" /> : null}
             {ped?.status === "pago" && preco && !ped?.isento ? <Pressable testID="servico-estorno" onPress={() => router.push("/estornos" as any)} style={s.link}><Text style={s.linkT}>{pg.estorno ? "Acompanhar estorno" : "Desistir ou pedir estorno"}</Text></Pressable> : null}
           </>) : aguardando ? (<>
             <Text style={s.lead} testID="servico-aguardando">Aguardando a confirmação do pagamento. Assim que for confirmado, esta tela mostra os documentos que o serviço pede.</Text>
-            {ped.invoice_url ? <Pressable testID="servico-abrir-pagamento" onPress={() => Linking.openURL(ped.invoice_url)} style={s.btn}><Text style={s.btnT}>Abrir a página de pagamento</Text></Pressable> : null}
+            {ped.invoice_url && COMPRA_NO_APP ? <Pressable testID="servico-abrir-pagamento" onPress={() => Linking.openURL(ped.invoice_url)} style={s.btn}><Text style={s.btnT}>Abrir a página de pagamento</Text></Pressable> : null}
             <Pressable testID="servico-conferir" onPress={load} style={s.link}><Text style={s.linkT}>Já paguei, conferir de novo</Text></Pressable>
           </>) : (<>
-            {assin ? (
+            {assin && COMPRA_NO_APP ? (
               <View style={s.toggle}>
                 {(["mensal", "anual"] as const).map((p) => (
                   <Pressable key={p} testID={`servico-${p}`} onPress={() => setPer(p)} accessibilityRole="radio" accessibilityState={{ selected: per === p }} style={[s.tg, per === p && s.tgOn]}>
@@ -209,9 +210,9 @@ export default function Servico() {
               <Pressable testID="servico-gratis" onPress={() => router.push((DESTINO[slug] || { pathname: "/(onboarding)/quiz" }) as any)} style={s.btn} accessibilityRole="button">
                 <Text style={s.btnT}>Começar grátis</Text>
               </Pressable>
-            ) : assin ? <Text style={s.h2}>Como você quer pagar?</Text> : null}
+            ) : assin && COMPRA_NO_APP ? <Text style={s.h2}>Como você quer pagar?</Text> : null}
             {pedeCpf ? <CpfNaHora onOk={() => pagar(pedeCpf)} testID="servico-cpf" /> : null}
-            {!gratis && assin && FORMAS.map(([f, t, d]) => (
+            {!gratis && assin && COMPRA_NO_APP && FORMAS.map(([f, t, d]) => (
               <Pressable key={f} testID={`servico-forma-${f}`} disabled={busy} onPress={() => pagar(f)} accessibilityRole="button" style={({ pressed }) => [s.forma, pressed && { borderColor: colors.brandPrimary }]}>
                 <View style={{ flex: 1 }}><Text style={s.formaT}>{t}</Text><Text style={s.small}>{d}</Text></View>
                 <MaterialCommunityIcons name="chevron-right" size={26} color={colors.muted} />

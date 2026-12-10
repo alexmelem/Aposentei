@@ -9,17 +9,15 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
-import { PasswordInput } from "@/src/components/PasswordInput";
-import { GovConsent } from "@/src/components/GovConsent";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { useConfig } from "@/src/utils/config";
+import { COMPRA_NO_APP } from "@/src/utils/compras";
 import { uploadForm } from "@/src/utils/upload";
 import { streamSSE } from "@/src/utils/stream";
 import { PreviewNotice } from "@/src/components/PreviewNotice";
 import { SpecialWorkQuestion, SpecialWork } from "@/src/components/SpecialWorkQuestion";
 import { ReportAnswer } from "@/src/components/ReportAnswer";
-import { GovWarning } from "@/src/components/GovWarning";
 
 const STEPS = [
   "Abra o aplicativo ou o site Meu INSS (meu.inss.gov.br).",
@@ -44,26 +42,19 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
   const [sexo, setSexo] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [err, setErr] = useState<string | null>(null);
-  const [showGov, setShowGov] = useState(false);
-  const [login, setLogin] = useState("");
-  const [password, setPassword] = useState("");
-  const [has2fa, setHas2fa] = useState<boolean | null>(null);
-  const [consent, setConsent] = useState(false);
-  const [confirmDel, setConfirmDel] = useState(false);
   const [special, setSpecial] = useState<SpecialWork | null>(null);
   const saveSpecial = (v: SpecialWork) => { setSpecial(v); setErr(null); api("/special-work", { method: "POST", body: JSON.stringify(v) }).catch(() => {}); };
   const cnisPrice = Number(useConfig()?.price_cnis_support ?? 100).toFixed(2).replace(".", ",");
   const { apoio } = useLocalSearchParams<{ apoio?: string }>();
   const scrollRef = useRef<ScrollView>(null);
   const [helpY, setHelpY] = useState<number | null>(null);
-  useEffect(() => { if (apoio === "1") setShowGov(true); }, [apoio]);
   const scrolled = useRef(false);
   useEffect(() => {
     if (apoio === "1" && helpY != null && !scrolled.current) { scrolled.current = true; setTimeout(() => scrollRef.current?.scrollTo({ y: helpY, animated: true }), 300); }
   }, [apoio, helpY]);
 
   useFocusEffect(useCallback(() => {
-    api<any>("/cnis/support").then((s) => { setStatus(s); setSexo((x) => x ?? s.sexo); setSpecial((x) => x ?? s.special_work ?? null); if (s.gov_login) setLogin(s.gov_login); }).catch(() => {});
+    api<any>("/cnis/support").then((s) => { setStatus(s); setSexo((x) => x ?? s.sexo); setSpecial((x) => x ?? s.special_work ?? null); }).catch(() => {});
   }, []));
 
   const readPeriods = async (id: string) => {
@@ -108,42 +99,12 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
 
   const upd = (i: number, p: Partial<Vinculo>) => setVinculos((vs) => (vs || []).map((v, j) => (j === i ? { ...v, ...p } : v)));
 
-  const support = async () => {
-    setErr(null);
-    if (!status?.gov_saved) {
-      if (!login.trim() || !password) return setErr("Digite o CPF e a senha do Meu INSS (gov.br).");
-      if (has2fa === null) return setErr("Responda se sua conta pede código no celular.");
-      if (!consent) return setErr("Marque que você concorda com a guarda e o uso dos seus dados.");
-    }
-    setBusy("pay");
-    try {
-      if (!status?.gov_saved) {
-        await api("/gov-credentials", { method: "POST", body: JSON.stringify({ login: login.trim(), password, has_2fa: has2fa, consent }) });
-        setPassword("");
-        setStatus((s: any) => ({ ...s, gov_saved: true, gov_login: login.trim() }));
-      }
-      const r = await api<any>("/cnis/support", { method: "POST" });
-      setStatus((s: any) => ({ ...s, gov_saved: true, support: r }));
-      setShowGov(false);
-      if (r.invoice_url) Linking.openURL(r.invoice_url);
-    } catch (e: any) {
-      setErr(({ cpf_obrigatorio: "Cadastre seu CPF no Perfil antes de pedir o apoio.", gov_obrigatorio: "Informe o login do Meu INSS." } as any)[e.message] || "Pagamento indisponível agora. Tente mais tarde.");
-    } finally { setBusy(null); }
-  };
-
   const authorize = async () => {
     setBusy("auth"); setErr(null);
     try {
       const a = await api<any>("/cnis/support/authorize", { method: "POST", body: JSON.stringify({ accepted: true }) });
       setStatus((s: any) => ({ ...s, auth_text: null, support: { ...s.support, authorization: a } }));
     } catch { setErr("Não foi possível assinar agora. Tente de novo."); } finally { setBusy(null); }
-  };
-
-  const removeGov = async () => {
-    if (!confirmDel) return setConfirmDel(true);
-    setErr(null); setConfirmDel(false);
-    try { await api("/gov-credentials", { method: "DELETE" }); setStatus((s: any) => ({ ...s, gov_saved: false, gov_login: null })); setLogin(""); setConsent(false); setShowGov(true); }
-    catch { setErr("Não foi possível excluir. Tente de novo."); }
   };
 
   const prebook = async () => {
@@ -245,7 +206,7 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
           </View>
         )}
 
-        {err && !(showGov || status?.gov_saved) ? <Text style={styles.err} testID="cnis-error">{err}</Text> : null}
+        {err ? <Text style={styles.err} testID="cnis-error">{err}</Text> : null}
         {busy === "calc" && !clean ? <View style={styles.row}><ActivityIndicator color={colors.brandPrimary} /><Text style={styles.t}>Calculando todas as regras...</Text></View> : null}
         {clean ? (
           <View style={styles.card} testID="cnis-result">
@@ -288,7 +249,7 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
                 </View>
               ) : null}
               {sup.authorization ? <Text style={styles.fine2} testID="cnis-auth-done">Autorização assinada em {new Date(sup.authorization.at).toLocaleString("pt-BR")}.</Text> : null}
-              {sup.status === "aguardando_pagamento" && sup.invoice_url ? <PrimaryButton testID="cnis-support-pay" title={`Abrir pagamento (R$ ${cnisPrice})`} variant="secondary" onPress={() => Linking.openURL(sup.invoice_url)} /> : null}
+              {COMPRA_NO_APP && sup.status === "aguardando_pagamento" && sup.invoice_url ? <PrimaryButton testID="cnis-support-pay" title={`Abrir pagamento (R$ ${cnisPrice})`} variant="secondary" onPress={() => Linking.openURL(sup.invoice_url)} /> : null}
             </>
           ) : (
             <>

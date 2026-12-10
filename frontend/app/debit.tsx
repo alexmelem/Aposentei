@@ -8,6 +8,8 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { plans, useConfig } from "@/src/utils/config";
+import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { SemCompraIos } from "@/src/components/SemCompraIos";
 
 const BLOCKED = ["AC", "RO", "TO"];
 const ERR: Record<string, string> = {
@@ -17,7 +19,7 @@ const ERR: Record<string, string> = {
   precisa_autorizar: "Marque as duas confirmações para continuar.",
 };
 
-export default function Debit() {
+function DebitTela() {
   const p = plans(useConfig());
   const insets = useSafeAreaInsets();
   const [cur, setCur] = useState<any>(null);
@@ -158,3 +160,8 @@ const styles = StyleSheet.create({
   linkBtn: { minHeight: 48, justifyContent: "center" },
   link: { color: colors.brandSecondary, fontSize: fontSize.base, fontWeight: "700", textAlign: "center", textDecorationLine: "underline", paddingVertical: spacing.sm },
 });
+
+/** iPhone: sem compra no app (diretriz 3.1.1 da Apple). */
+export default function Debit() {
+  return COMPRA_NO_APP ? <DebitTela /> : <SemCompraIos titulo="Desconto automático" />;
+}

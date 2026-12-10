@@ -16,6 +16,7 @@ import { getActAs } from "@/src/utils/api";
 import "@/src/utils/source";
 import { colors } from "@/src/theme";
 import { PrivateAppAck } from "@/src/components/PrivateAppAck";
+import { iaAdiado } from "@/src/utils/iaConsent";
 
 LogBox.ignoreAllLogs(true);
 
@@ -80,7 +81,7 @@ function Gate() {
   useEffect(() => {
     if (loading) return;
     const inAuth = segments[0] === "(auth)";
-    const isPublic = segments[0] === "fontes" || segments[0] === "convite" || segments[0] === "teste";
+    const isPublic = ["fontes", "convite", "teste", "gratis", "govbr"].includes(segments[0] as string);  // gratis: serviços sem conta reunidos
     // tela inicial e análise preliminar grátis sem cadastro; o cadastro é pedido no resultado ou ao contratar
     const visitante = !user && ((segments[0] === "(tabs)" && (!segments[1] || segments[1] === "index")) || (segments[0] === "(onboarding)" && segments[1] === "quiz") || segments[0] === "servico" || segments[0] === "perfil-inicial" || segments[0] === "previa" || segments[0] === "ilimitado");
     const inAdmin = segments[0] === "admin";
@@ -115,6 +116,7 @@ function Gate() {
     });
     else if (user && inAdmin && user.role !== "admin") router.replace(home as any);
     else if (user && !user.real_role && !["admin", "doctor", "lawyer"].includes(user.role || "") && !profileOk(user) && !["complete-phone", "perfil-inicial"].includes(segments[0] as string) && !(segments[0] === "(onboarding)" && segments[1] === "quiz")) router.replace("/complete-phone" as any);
+    else if (user && !staff && profileOk(user) && !(user as any).ia_consent_at && !iaAdiado.v && !["consentimento-ia", "complete-phone", "perfil-inicial", "convite"].includes(segments[0] as string)) router.push("/consentimento-ia" as any);  // aceite da IA antes da primeira análise (Apple)
     else if (user && profileOk(user) && segments[0] === "complete-phone") AsyncStorage.getItem("apos_login").then((d) => {
       if (d) { AsyncStorage.removeItem("apos_login"); router.replace(d as any); } else router.replace(home as any);
     });
@@ -163,8 +165,8 @@ export function ErrorBoundary({ retry }: { error: Error; retry: () => Promise<vo
   );
 }
 
-// Nome, e-mail e telefone são obrigatórios para usar qualquer tela (app e web).
-const profileOk = (u: any) => !!(u?.name || "").trim() && !!u?.phone;  // e-mail é opcional: a entrada é CPF + PIN
+// Só o nome é obrigatório para usar o app; telefone e e-mail são opcionais (pedido da Apple: telefone opcional).
+const profileOk = (u: any) => !!(u?.name || "").trim();
 
 export default function RootLayout() {
   return (

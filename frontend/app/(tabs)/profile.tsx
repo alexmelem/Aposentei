@@ -10,6 +10,7 @@ import { ListRow, SectionLabel, Avatar } from "@/src/components/ui/ListRow";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
 import { api } from "@/src/utils/api";
+import { COMPRA_NO_APP } from "@/src/utils/compras";
 
 const PFIELDS = [
   { key: "cpf", label: "CPF", ph: "Só números", kb: "number-pad" },
@@ -106,7 +107,7 @@ export default function Profile() {
         <ListRow testID="profile-contact" title="Contatos e endereço" onPress={() => router.push("/contact")} />
         <ListRow testID="profile-funcoes" title="Minhas funções contratadas" sub="Andamento, resultados, próximo passo e plano" onPress={() => router.push("/minhas-funcoes" as any)} />
         <ListRow testID="profile-docs" title="Meus documentos" onPress={() => router.push("/documents")} />
-        <ListRow testID="profile-billing" title="Pagamentos e boletos" onPress={() => router.push("/billing")} />
+        {COMPRA_NO_APP ? <ListRow testID="profile-billing" title="Pagamentos e boletos" onPress={() => router.push("/billing")} /> : null}
         <ListRow testID="profile-pin" title="PIN e senha" sub="Entrar com CPF e PIN ou CPF e senha" onPress={() => router.push("/pin-config" as any)} />
         <ListRow testID="profile-estornos" title="Meus serviços e estornos" sub="Desistência em 7 dias e acompanhamento" onPress={() => router.push("/estornos" as any)} />
         <ListRow testID="profile-levar-advogado" title="Levar meu caso a um advogado" sub="Você escolhe o que compartilhar" onPress={() => router.push("/levar-advogado" as any)} />
@@ -116,10 +117,11 @@ export default function Profile() {
       <View>
         <SectionLabel>Preferências</SectionLabel>
         <ListRow testID="profile-office" title="Dados do escritório" sub="Equipe, clientes, casos e marca própria" onPress={() => router.push("/escritorio" as any)} />
-        <ListRow testID="profile-plans" title="Planos para escritório" sub="Escritório, Pro e Multi" onPress={goPlans} />
-        <ListRow testID="profile-referral" title="Indique e ganhe" onPress={() => router.push("/referral")} />
+        {COMPRA_NO_APP ? <ListRow testID="profile-plans" title="Planos para escritório" sub="Escritório, Pro e Multi" onPress={goPlans} /> : null}
+        {COMPRA_NO_APP ? <ListRow testID="profile-referral" title="Indique e ganhe" onPress={() => router.push("/referral")} /> : null}
         <ListRow testID="profile-govbr" title="Como usar o Meu INSS" onPress={() => router.push("/govbr")} />
         <ListRow testID="profile-privacy" title="Privacidade e dados" onPress={openPrivacy} />
+        <ListRow testID="profile-ia" title="Uso de inteligência artificial" sub={(user as any)?.ia_consent_at ? "Aceito · toque para ver ou retirar" : "Aceite pendente"} onPress={() => router.push("/consentimento-ia" as any)} />
         {user?.role === "admin" ? <ListRow testID="profile-admin" title="Painel da equipe" onPress={() => router.push("/admin")} /> : null}
         <View style={{ marginTop: spacing.md }}><SwitchProfile /></View>
       </View>

@@ -4,6 +4,7 @@ import { useRouter } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { API_URL, api } from "@/src/utils/api";
 import { CancelarAssinatura } from "./CancelarAssinatura";
+import { COMPRA_NO_APP } from "@/src/utils/compras";
 
 /** Um serviço contratado: andamento, próximo passo, resultados (abrir, baixar, enviar por e-mail) e para onde o resultado segue. */
 export function FuncaoCard({ f, pro, tok, sugestoes = [], plano, onDone }: { f: any; pro: boolean; tok: string; sugestoes?: any[]; plano?: boolean; onDone?: () => void }) {
@@ -131,9 +132,9 @@ function SugestaoItem({ x, pro, plano, onDone }: { x: any; pro: boolean; plano?:
             <Text style={[s.p, { color: colors.success, fontWeight: "700" }]}>{x.combo_pct}% de desconto por já ter {String(x.combo_de).split(" — ")[0]}</Text>
           </View>
         ) : !pro ? <Text style={s.tag}>{x.gratuito ? "Grátis" : preco ? (x.modelo === "assinatura" ? `${brl(preco)}/mês` : "Na assinatura") : ""}</Text> : null}
-        <Pressable testID={`sugestao-${x.slug}-contratar`} disabled={!!busy} onPress={contratar} style={[s.btn, { flex: 1, minWidth: 160, maxWidth: 320, paddingHorizontal: spacing.md }]} accessibilityRole="button">
-          {busy && x.gratuito ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{pro ? "Usar agora" : x.gratuito ? "Liberar agora" : plano ? "Liberar ou contratar" : "Contratar"}</Text>}
-        </Pressable>
+        {pro || x.gratuito || plano || COMPRA_NO_APP ? <Pressable testID={`sugestao-${x.slug}-contratar`} disabled={!!busy} onPress={contratar} style={[s.btn, { flex: 1, minWidth: 160, maxWidth: 320, paddingHorizontal: spacing.md }]} accessibilityRole="button">
+          {busy && x.gratuito ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{pro ? "Usar agora" : x.gratuito ? "Liberar agora" : plano ? (COMPRA_NO_APP ? "Liberar ou contratar" : "Liberar") : "Contratar"}</Text>}
+        </Pressable> : null}
       </View>
       {aberto ? (
         <View style={{ gap: spacing.xs }} testID={`sugestao-${x.slug}-pagamento`}>
@@ -146,7 +147,7 @@ function SugestaoItem({ x, pro, plano, onDone }: { x: any; pro: boolean; plano?:
             <Pressable testID={`sugestao-${x.slug}-liberar`} disabled={!!busy} onPress={() => pagar("PIX")} style={s.btnO} accessibilityRole="button">
               {busy ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.btnOT}>Confirmar</Text>}
             </Pressable>
-          ) : (<>
+          ) : !COMPRA_NO_APP ? null : (<>
             <Text style={s.lbl}>Pagar com</Text>
             <View style={s.row}>
               {FORMAS.map(([f, t]) => (

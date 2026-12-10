@@ -4,11 +4,16 @@ import { useRouter } from "expo-router";
 import { PecaGuiada } from "@/src/components/pecas/PecaGuiada";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { COMPRA_NO_APP } from "@/src/utils/compras";
 
 const FORMAS = [["PIX", "Pix"], ["BOLETO", "Boleto"], ["CREDIT_CARD", "Cartão"]];
 
 /** Segundo grau (ICR-10/11): nova contratação, pelo mesmo preço, liberada quando a decisão da Junta que manteve a negativa foi enviada. */
-export function SegundoGrau({ sg, slug, onMudou, centavos }: { sg: any; slug: string; onMudou: () => void; centavos?: number }) {
+export function SegundoGrau(p: { sg: any; slug: string; onMudou: () => void; centavos?: number }) {
+  return COMPRA_NO_APP || p.sg?.pedido?.status === "pago" ? <SegundoGrauTela {...p} /> : null;  // iPhone: sem contratação no app
+}
+
+function SegundoGrauTela({ sg, slug, onMudou, centavos }: { sg: any; slug: string; onMudou: () => void; centavos?: number }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);

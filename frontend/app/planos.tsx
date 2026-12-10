@@ -5,12 +5,14 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { SemCompraIos } from "@/src/components/SemCompraIos";
 
 const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const CICLOS: [string, string][] = [["mensal", "Mensal"], ["semestral", "Semestral −10%"], ["anual", "Anual −20%"]];
 
 /** Assinaturas do perfil (planilha v9): quatro ciclos com desconto crescente, usuários extras e marca própria sempre mensais. */
-export default function Planos() {
+function PlanosTela() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { width } = useWindowDimensions();
@@ -241,3 +243,8 @@ const styles = StyleSheet.create({
   ghost: { minHeight: 56, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.onSurface, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface },
   ghostT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
 });
+
+/** iPhone: sem compra no app (diretriz 3.1.1 da Apple). */
+export default function Planos() {
+  return COMPRA_NO_APP ? <PlanosTela /> : <SemCompraIos titulo="Planos" />;
+}

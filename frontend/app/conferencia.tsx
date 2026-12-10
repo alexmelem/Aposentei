@@ -14,6 +14,7 @@ import { TempoConferido } from "@/src/components/conferencia/TempoConferido";
 import { CONECTADOS, OfertasPagas } from "@/src/components/home/OfertasPagas";
 import { CpfNaHora } from "@/src/components/servico/CpfNaHora";
 import { RelatorioExtra } from "@/src/components/servico/RelatorioExtra";
+import { COMPRA_NO_APP } from "@/src/utils/compras";
 
 const brl = (v: number) => `R$ ${Number(v || 0).toFixed(2).replace(".", ",")}`;
 type Task = { tipo: string; descricao: string; done?: boolean };
@@ -115,14 +116,14 @@ export default function Conferencia() {
             </View>
           )}
           <PrimaryButton testID="conference-run" title={d.incluidas > 0 ? "Gerar meu relatório" : "Conferir meu CNIS/PPP (1 crédito)"} loading={busy === "run"} disabled={!!busy || (d.incluidas < 1 && d.balance < 1) || !!req?.missing?.length || (!!req && !req.has_cnis && !req.has_ppp)} onPress={run} />
-          {d.incluidas > 0 ? null : (
+          {d.incluidas > 0 || !COMPRA_NO_APP ? null : (
             <View style={styles.row}>
               <View style={{ flex: 1 }}><PrimaryButton testID="credits-buy-1" title={`Comprar à vista (${brl(d.price)})`} variant="outline" loading={busy === "buy1"} disabled={!!busy} onPress={() => buy(1)} /></View>
               <View style={{ flex: 1 }}><PrimaryButton testID="credits-buy-2x" title="1 crédito em 2x" variant="outline" loading={busy === "buy2x"} disabled={!!busy} onPress={() => buy(1, 2)} /></View>
             </View>
           )}
           {pedeCpf ? <CpfNaHora onOk={() => { const q = pedeCpf; setPedeCpf(null); buy(1, q); }} testID="credits-cpf" /> : null}
-          {pending?.invoice_url ? <Pressable testID="credits-pending" onPress={() => Linking.openURL(pending.invoice_url)}><Text style={styles.link}>Pagamento em aberto ({brl(pending.value)}) — toque para pagar</Text></Pressable> : null}
+          {COMPRA_NO_APP && pending?.invoice_url ? <Pressable testID="credits-pending" onPress={() => Linking.openURL(pending.invoice_url)}><Text style={styles.link}>Pagamento em aberto ({brl(pending.value)}) — toque para pagar</Text></Pressable> : null}
           {msg ? <Text style={[styles.small, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]} testID="conference-msg">{msg.t}</Text> : null}
           {last ? (
             <View style={styles.card} testID="conference-result">

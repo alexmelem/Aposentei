@@ -3,6 +3,7 @@ import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { COMPRA_NO_APP } from "@/src/utils/compras";
 
 const brl = (v: number) => `${v < 0 ? "-" : ""}R$ ${Math.abs(v).toFixed(2).replace(".", ",")}`;
 const TIPO_LABEL: Record<string, string> = { plano: "Plano", taxa: "Taxa", pacote: "Pacote", estorno: "Estorno" };
@@ -53,7 +54,7 @@ export function BillingCard({ officeId, owner }: { officeId: string; owner: bool
       <Text style={styles.small}>Plano {d.saldo.por_tipo.plano} · Boas-vindas {d.saldo.por_tipo.boas_vindas} · Pacote {d.saldo.por_tipo.pacote}. O crédito do plano é usado primeiro.</Text>
       {d.assinatura?.ia ? <Text style={styles.small}>Consultas de IA restantes no ciclo: {d.assinatura.ia.restante} de {d.assinatura.ia.franquia}</Text> : null}
       {msg ? <Text style={[styles.small, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]}>{msg.t}</Text> : null}
-      {owner ? (<>
+      {owner && COMPRA_NO_APP ? (<>
         <Text style={styles.label}>Assinatura</Text>
         <Pressable testID="billing-ver-planos" accessibilityRole="button" onPress={() => router.push("/planos" as any)} style={styles.chip}>
           <Text style={styles.chipText}>Ver e contratar os assinaturas</Text>

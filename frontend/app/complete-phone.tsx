@@ -7,7 +7,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { useAuth } from "@/src/utils/auth";
 
-/** Nome, e-mail e telefone são obrigatórios: quem não tiver algum deles completa aqui antes de usar o app. */
+/** Só o nome é obrigatório; e-mail e telefone são opcionais (servem para avisos e recuperação do PIN). */
 export default function CompleteProfile() {
   const insets = useSafeAreaInsets();
   const { user, setUser, signOut } = useAuth() as any;
@@ -24,7 +24,7 @@ export default function CompleteProfile() {
     const body: Record<string, string> = {};
     if (needName) { if (name.trim().length < 3) return setErr("Digite o seu nome completo."); body.name = name.trim(); }
     if (needEmail && email.trim()) { if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email.trim())) return setErr("Digite um e-mail válido."); body.email = email.trim(); }  // e-mail opcional (recibos e recuperação do PIN)
-    if (needPhone) { const d = phone.replace(/\D/g, ""); if (d.length < 10 || d.length > 11) return setErr("Digite o telefone com DDD. Ex.: (91) 98888-7777"); body.phone = d; }
+    if (needPhone && phone.trim()) { const d = phone.replace(/\D/g, ""); if (d.length < 10 || d.length > 11) return setErr("Digite o telefone com DDD. Ex.: (91) 98888-7777"); body.phone = d; }  // telefone opcional
     setBusy(true); setErr(null);
     try { const u = await api("/auth/me/contact", { method: "PUT", body: JSON.stringify(body) }); setUser?.(u); }
     catch (e: any) {
@@ -38,13 +38,13 @@ export default function CompleteProfile() {
       <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + spacing.xl, paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
         <MaterialCommunityIcons name="account-check" size={56} color={colors.brandPrimary} />
         <Text style={styles.h}>Complete o seu cadastro</Text>
-        <Text style={styles.t}>Usamos esses dados para avisar você sobre o seu pedido no INSS.</Text>
+        <Text style={styles.t}>Só o nome é obrigatório. Telefone e e-mail são opcionais e servem para avisar você sobre o seu pedido.</Text>
         {needName ? (<View style={styles.field}><Text style={styles.label}>Nome completo</Text>
           <TextInput testID="complete-name-input" style={styles.input} value={name} onChangeText={(v) => { setName(v); setErr(null); }} autoComplete="name" placeholder="Seu nome" placeholderTextColor={colors.muted} /></View>) : null}
         {needEmail ? (<View style={styles.field}><Text style={styles.label}>E-mail (opcional)</Text>
           <TextInput testID="complete-email-input" style={styles.input} value={email} onChangeText={(v) => { setEmail(v); setErr(null); }} keyboardType="email-address" autoCapitalize="none" autoComplete="email" placeholder="voce@exemplo.com (opcional)" placeholderTextColor={colors.muted} /></View>) : null}
-        {needPhone ? (<View style={styles.field}><Text style={styles.label}>Telefone com DDD</Text>
-          <TextInput testID="complete-phone-input" style={styles.input} value={phone} onChangeText={(v) => { setPhone(v); setErr(null); }} keyboardType="phone-pad" autoComplete="tel" placeholder="(91) 98888-7777" placeholderTextColor={colors.muted} maxLength={16} /></View>) : null}
+        {needPhone ? (<View style={styles.field}><Text style={styles.label}>Telefone com DDD (opcional)</Text>
+          <TextInput testID="complete-phone-input" style={styles.input} value={phone} onChangeText={(v) => { setPhone(v); setErr(null); }} keyboardType="phone-pad" autoComplete="tel" placeholder="(91) 98888-7777 (opcional)" placeholderTextColor={colors.muted} maxLength={16} /></View>) : null}
         {err ? <Text style={styles.err} testID="complete-phone-error">{err}</Text> : null}
         <PrimaryButton testID="complete-phone-save" title="Continuar" onPress={save} loading={busy} />
         <PrimaryButton testID="complete-phone-logout" title="Sair" variant="outline" onPress={() => signOut?.()} />

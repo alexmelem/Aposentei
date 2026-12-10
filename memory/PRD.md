@@ -753,3 +753,9 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Removidos restos do marketplace: assinatura de procuração (/sign redireciona), repasses, chats jurídicos, perfis médico/advogado.
 - Telas mais leves: serviços do escritório e documentos em grupos recolhíveis; "Meu caso" com área segura.
 - Caso compartilhado por código mostra os resultados de serviços do cliente com PDF.
+
+## Dez/2026 — iteração 235+ (exigências da Apple e página grátis)
+- Telefone opcional (só nome obrigatório). Aceite da IA: /consentimento-ia + POST /api/me/consentimento-ia; middleware _ia_consent_mw devolve 428 nas rotas de IA sem aceite; app abre a tela ao receber 428 (api.ts e stream.ts). Conta > Uso de inteligência artificial permite retirar.
+- iPhone: COMPRA_NO_APP (src/utils/compras.ts) esconde compras/pagamentos; rotas planos/ilimitado/billing/debit/referral mostram SemCompraIos.
+- gov.br: formulário de senha removido do CNIS; /protocolo e /gov-credentials retornam 410; senhas guardadas apagadas no startup; emissão do CNIS pela equipe removida do quiz.
+- Página pública /gratis reúne os serviços grátis sem conta (link na tela de entrada e no Início do visitante); /govbr passou a ser pública.

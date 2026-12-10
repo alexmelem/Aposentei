@@ -1,4 +1,5 @@
 import { Platform } from "react-native";
+import { router } from "expo-router";
 import { storage } from "@/src/utils/storage";
 
 const KEY = "inss_facil_token";
@@ -61,6 +62,8 @@ export async function api<T = any>(path: string, opts: RequestInit = {}): Promis
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (!res.ok) {
     const d = data?.detail ?? data?.message;
+    // aceite do uso de IA ainda não dado: abre a tela de aceite antes de qualquer dado ir aos provedores de IA
+    if (res.status === 428 && d === "consentimento_ia") setTimeout(() => router.push("/consentimento-ia" as any), 0);
     throw new Error(d && typeof d === "object" ? JSON.stringify(d) : d || `HTTP ${res.status}`);
   }
   return data as T;

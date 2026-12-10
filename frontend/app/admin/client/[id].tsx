@@ -63,7 +63,6 @@ export default function AdminClient() {
     finally { setBusy(false); }
   };
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [gov, setGov] = useState<any>(null);
   const [caseInfo, setCaseInfo] = useState<any>(null);
   const [caseStatus, setCaseStatus] = useState<string | null>(null);
   const [confirmDel, setConfirmDel] = useState(false);
@@ -91,9 +90,6 @@ export default function AdminClient() {
     } catch { setCaseMsg({ ok: false, text: "Erro ao atualizar andamento." }); } finally { setBusy(false); }
   };
 
-  const showGov = async () => {
-    try { setGov(await api(`/admin/clients/${id}/gov-credentials`)); } catch { setMsg({ ok: false, text: "O cliente ainda não cadastrou o acesso gov.br." }); }
-  };
   const genDocs = async () => {
     setBusy(true); setMsg(null);
     try { await api(`/admin/clients/${id}/legal-docs`, { method: "POST" }); setMsg({ ok: true, text: "Documentos gerados e salvos." }); await load(); }
@@ -252,19 +248,6 @@ export default function AdminClient() {
             <TextInput testID="admin-case-text" style={[styles.input, { minHeight: 80, textAlignVertical: "top", paddingTop: 8 }]} multiline value={caseText} onChangeText={setCaseText} placeholder="Mensagem simples para o cliente" placeholderTextColor={colors.muted} />
             <PrimaryButton testID="admin-case-save" title="Atualizar e avisar cliente" onPress={saveCase} loading={busy} disabled={!caseStatus} />
             {caseMsg ? <Text testID="admin-case-msg" style={{ fontSize: 16, fontWeight: "700", color: caseMsg.ok ? colors.success : colors.error }}>{caseMsg.text}</Text> : null}
-          </View>
-
-          <View style={styles.card}>
-            <Text style={styles.h}>Acesso gov.br do cliente</Text>
-            {gov ? (
-              <View style={{ gap: 4 }} testID="admin-gov-creds">
-                <Text style={styles.line} selectable>Login: {gov.login}</Text>
-                <Text style={styles.line} selectable>Senha: {gov.password}</Text>
-                <Text style={[styles.line, gov.has_2fa && { color: colors.warning, fontWeight: "700" }]}>{gov.has_2fa ? "Tem verificação em 2 etapas: ligue para o cliente pedir o código." : "Sem verificação em 2 etapas."}</Text>
-              </View>
-            ) : (
-              <PrimaryButton testID="admin-show-gov" title="Ver acesso gov.br" variant="outline" onPress={showGov} />
-            )}
           </View>
 
           {d.guia_support ? (

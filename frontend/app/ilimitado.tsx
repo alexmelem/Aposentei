@@ -7,13 +7,15 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { useAuth } from "@/src/utils/auth";
+import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { SemCompraIos } from "@/src/components/SemCompraIos";
 
 const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const CICLOS: [string, string][] = [["mensal", "Mensal"], ["semestral", "Semestral −10%"], ["anual", "Anual −20%"]];
 const FORMAS: [string, string][] = [["PIX", "Pix"], ["BOLETO", "Boleto"], ["CREDIT_CARD", "Cartão"]];
 
 /** Assinatura do consumidor: todos os serviços pagos do consumidor, com os mesmos descontos por ciclo dos profissionais. */
-export default function IlimitadoConsumidor() {
+function IlimitadoConsumidorTela() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { user } = useAuth() as any;
@@ -177,3 +179,8 @@ const s = StyleSheet.create({
   cta: { minHeight: 56, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   ctaT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary },
 });
+
+/** iPhone: sem compra no app (diretriz 3.1.1 da Apple). */
+export default function IlimitadoConsumidor() {
+  return COMPRA_NO_APP ? <IlimitadoConsumidorTela /> : <SemCompraIos titulo="Assinatura" />;
+}

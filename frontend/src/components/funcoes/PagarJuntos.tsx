@@ -2,12 +2,17 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { COMPRA_NO_APP } from "@/src/utils/compras";
 
 const brl = (c: number) => `R$ ${(c / 100).toFixed(2).replace(".", ",")}`;
 const FORMAS: [string, string][] = [["PIX", "Pix"], ["BOLETO", "Boleto"], ["CREDIT_CARD", "Cartão"]];
 
 /** Serviços aguardando pagamento: o cliente marca quais quer juntar e paga tudo numa cobrança só. */
-export function PagarJuntos({ itens, onDone }: { itens: any[]; onDone: () => void }) {
+export function PagarJuntos(p: { itens: any[]; onDone: () => void }) {
+  return COMPRA_NO_APP ? <PagarJuntosCompra {...p} /> : null;  // iPhone: sem pagamento no app
+}
+
+function PagarJuntosCompra({ itens, onDone }: { itens: any[]; onDone: () => void }) {
   const pend = itens.filter((f) => f.pendente_centavos && f.pedido_id);
   const chave = pend.map((f) => f.pedido_id).join(",");
   const [sel, setSel] = useState<string[]>(pend.map((f) => f.pedido_id));

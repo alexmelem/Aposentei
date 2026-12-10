@@ -15,6 +15,7 @@ import { ListRow, Avatar } from "@/src/components/ui/ListRow";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
 import { api } from "@/src/utils/api";
+import { COMPRA_NO_APP } from "@/src/utils/compras";
 
 type TriageOut = { triage_id: string; recommended_benefit?: string | null; benefit_name?: string | null; created_at: string };
 
@@ -86,6 +87,7 @@ export default function Home() {
           <Text style={styles.lead}>{user?.name ? `Olá, ${user.name.split(" ")[0]}. ` : ""}{prof ? "Suas ferramentas estão logo abaixo." : "Escolha por onde começar."}</Text>
           {user && !prof ? <PrazoRecurso testID="home-prazo" /> : null}
           {!user ? <Text testID="home-entrar" onPress={() => router.push("/(auth)/pin" as any)} style={[styles.lead, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline", minHeight: 44 }]} accessibilityRole="link">Já tem conta? Entrar</Text> : null}
+          {!user ? <Text testID="home-gratis" onPress={() => router.push("/gratis" as any)} style={[styles.lead, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline", minHeight: 44 }]} accessibilityRole="link">Ver tudo o que é grátis e sem conta</Text> : null}
         </View>
 
         {prof ? <PainelPerfil kind={prof} rk={rk} /> : null}
@@ -122,9 +124,9 @@ export default function Home() {
             <ListRow testID="go-conferencia" title="Conferência por IA" sub="CNIS e PPP conferidos item por item" onPress={() => router.push("/conferencia" as any)} />
             {String(triage?.recommended_benefit || "").startsWith("aposentadoria") ? <ListRow testID="go-cnis" title="Quando vou me aposentar?" sub="Enviar CNIS e ver a data provável" onPress={() => router.push("/cnis")} /> : null}
             <ListRow testID="go-notifications" title="Andamento do pedido" sub="Avisos do andamento" onPress={() => router.push("/notifications")} />
-            <ListRow testID="go-billing" title="Meu financeiro" sub="Pagamentos e boletos" onPress={() => router.push("/billing")} />
+            {COMPRA_NO_APP ? <ListRow testID="go-billing" title="Meu financeiro" sub="Pagamentos e boletos" onPress={() => router.push("/billing")} /> : null}
             <ListRow testID="go-govbr" title="Como entrar no Meu INSS" sub="Passo a passo" onPress={() => router.push("/govbr")} />
-            <ListRow testID="go-referral" title="Indique e ganhe" sub="Desconto na Conferência do CNIS/PPP" onPress={() => router.push("/referral")} />
+            {COMPRA_NO_APP ? <ListRow testID="go-referral" title="Indique e ganhe" sub="Desconto na Conferência do CNIS/PPP" onPress={() => router.push("/referral")} /> : null}
             {story ? <ListRow testID="go-testimonial" title={story === "novo" ? "Conte sua história" : "Meu depoimento"} sub={story === "novo" ? "Seu benefício saiu! Deixe seu depoimento" : story === "aprovado" ? "Publicado na nossa página" : story === "recusado" ? "Não publicado. Escreva de novo" : "Aguardando aprovação"} onPress={() => router.push("/testimonial")} /> : null}
           </>) : null}
           <Pressable testID="home-more" onPress={() => setMore(!more)} style={styles.more} accessibilityRole="button" accessibilityState={{ expanded: more }}>

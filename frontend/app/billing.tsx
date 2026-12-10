@@ -9,12 +9,14 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { planName, useConfig } from "@/src/utils/config";
+import { COMPRA_NO_APP } from "@/src/utils/compras";
+import { SemCompraIos } from "@/src/components/SemCompraIos";
 
 const money = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const date = (d?: string) => (d ? d.split("-").reverse().join("/") : "");
 const PAID = ["RECEIVED", "CONFIRMED", "RECEIVED_IN_CASH"];
 
-export default function Billing() {
+function BillingTela() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const [adh, setAdh] = useState<any>(null);
@@ -188,3 +190,8 @@ const styles = StyleSheet.create({
   moreBtn: { minHeight: 48, alignItems: "center", justifyContent: "center" },
   moreText: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary, textDecorationLine: "underline" },
 });
+
+/** iPhone: sem compra no app (diretriz 3.1.1 da Apple). */
+export default function Billing() {
+  return COMPRA_NO_APP ? <BillingTela /> : <SemCompraIos titulo="Pagamentos" />;
+}

@@ -8,6 +8,7 @@ import { api } from "@/src/utils/api";
 import { useAuth } from "@/src/utils/auth";
 import { catalogoConsumidor } from "@/src/utils/perfil";
 import { useAssinaturaDesde } from "@/src/utils/assinaturaDesde";
+import { COMPRA_NO_APP } from "@/src/utils/compras";
 
 // Destino real de cada serviço do consumidor (antes todos abriam o atendimento)
 export const DESTINO: Record<string, { pathname: string; params?: any }> = {
@@ -115,6 +116,7 @@ export function Vitrine() {
   return (
     <View testID={prof ? "home-vitrine-prof" : "home-vitrine"} style={{ gap: spacing.md }} onLayout={(e) => setLarg(e.nativeEvent.layout.width)}>
       <Text style={s.h}>{prof ? `Serviços para ${PROF_T[prof]}` : "O que você quer resolver?"}</Text>
+      {COMPRA_NO_APP || prof ? (
       <Pressable testID="vitrine-ilimitado" accessibilityRole="button" onPress={() => router.push((prof ? { pathname: "/(auth)/pin", params: { modo: "criar" } } : "/ilimitado") as any)}
         style={({ pressed }) => [s.banner, pressed && { opacity: 0.9 }]}>
         <MaterialCommunityIcons name="crown-outline" size={30} color={colors.onBrandPrimary} />
@@ -124,6 +126,7 @@ export function Vitrine() {
         </View>
         <MaterialCommunityIcons name="chevron-right" size={26} color={colors.onBrandPrimary} />
       </Pressable>
+      ) : null}
       {Array.from({ length: Math.ceil(objs.length / col) }).map((_, r) => {
         const linha = objs.slice(r * col, r * col + col);
         return (

@@ -193,6 +193,7 @@ export default function EntrarPin() {
         {modo === "pedir" || modo === "confirmar" ? (
           <Pressable testID="pin-suporte" onPress={() => router.push("/(auth)/ajuda" as any)} style={s.link}><Text style={s.linkT}>Sem acesso ao e-mail? Falar com o suporte</Text></Pressable>
         ) : null}
+        <Pressable testID="pin-gratis" onPress={() => router.push("/gratis" as any)} style={s.link}><Text style={s.linkT}>Usar os serviços grátis sem conta</Text></Pressable>
         <Pressable testID="go-admin-login" onPress={() => router.push("/(auth)/admin-login" as any)} style={s.link}><Text style={s.equipe}>Acesso da equipe</Text></Pressable>
       </ScrollView>
     </KeyboardAvoidingView>

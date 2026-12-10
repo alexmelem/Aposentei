@@ -69,7 +69,6 @@ export default function GovBr() {
             </View>
           </View>
         ) : null}
-        <PrimaryButton testID="govbr-go-protocolo" title="Prefere o pedido automatizado? Veja aqui" variant="outline" onPress={() => router.push("/protocolo" as any)} />
       </ScrollView>
     </View>
   );
