@@ -69,7 +69,7 @@ async def apple_transacao(transaction_id: str) -> dict:
     base = "https://api.storekit-sandbox.itunes.apple.com" if _sandbox() else "https://api.storekit.itunes.apple.com"
     async with httpx.AsyncClient(timeout=20) as c:
         r = await c.get(f"{base}/inApps/v1/transactions/{transaction_id}", headers={"Authorization": f"Bearer {_apple_jwt()}"})
-        if r.status_code == 404 and not _sandbox():  # compra de teste (TestFlight) cai no sandbox
+        if r.status_code in (401, 404) and not _sandbox():  # compra de teste (TestFlight) cai no sandbox
             r = await c.get(f"https://api.storekit-sandbox.itunes.apple.com/inApps/v1/transactions/{transaction_id}", headers={"Authorization": f"Bearer {_apple_jwt()}"})
         r.raise_for_status()
         return _payload_jws(r.json()["signedTransactionInfo"])
