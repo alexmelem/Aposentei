@@ -184,7 +184,7 @@ const s = StyleSheet.create({
   ctaT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary },
 });
 
-/** iPhone: sem compra no app (diretriz 3.1.1 da Apple). */
+/** iPhone: assinatura pela App Store; Android e web: Asaas. */
 export default function IlimitadoConsumidor() {
   // iPhone: assinatura pela App Store; Android e web: Asaas completo (Pix, boleto, cartão) e, no Android, também o Google Play
   return Platform.OS === "ios" ? <AssinarLoja /> : <IlimitadoConsumidorTela />;

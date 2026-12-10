@@ -1,0 +1,32 @@
+{
+  "summary": "Short retest on the web preview (RevenueCat Test Store) at 390x844 and 360x800 with a new TEST_ user (CPF 94369447569, PIN 1357). The product re-upsert DID NOT take effect in the preview. The SDK still logs 'Could not find product data for product ids: pro.six_month, pro.intermediario_mensal, pro.intermediario_semestral, pro.intermediario_anual, pro.pro_mensal, pro.pro_semestral, pro.pro_anual'. Packages per tab: Básico has only $rc_monthly ($9.99) and $rc_annual ($79.99); $rc_six_month is missing. Intermediário has none. Pró has none. Prices still show in USD. Because Intermediário had no packages, intermediario_mensal could NOT be bought. As a fallback, I checked the new logic with Básico Mensal. Confirm modal: 'Básico · Mensal: $9.99'. Assinar opens the Test Store dialog and 'Test valid purchase' shows 'Compra simulada concluída'. The active card reads 'Assinatura ativa pela loja: Básico · Mensal' with 'Renova em 10/12/2026'. Only $rc_monthly is disabled (aria-disabled, opacity 0.5, tapping it does not open the modal). $rc_annual stays tappable: it opens the modal 'Básico · Anual · 20% de desconto: $79.99' and Cancelar closes it. During the purchase the spinner appears ONLY on $rc_monthly (all cards are disabled while isPurchasing, as expected). Empty plan tabs (Intermediário, Pró) now show assinar-loja-plano-vazio ('O plano X ainda não está disponível pela loja...'). At 360px the tab texts are not clipped (scrollWidth == clientWidth). However, 'Intermediário' is 101.36px wide in a 101.34px tab, so it overflows the tab padding and touches the borders. Deprecated packages detected: none.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "RevenueCat Test Store products", "issue": "The re-upsert did not fix the preview. 7 of 9 packages still have no product data (pro.six_month, pro.intermediario_mensal/semestral/anual, pro.pro_mensal/semestral/anual), so the Intermediário and Pró tabs are empty and Básico Semestral is missing. Prices still show in USD ($9.99/$79.99). The USD display may be because the Test Store picks the currency by browser region; not verified. Likely cause: the products were upserted under different store identifiers, or with no Test Store price, and are not attached to the packages of the current offering. The packages still point to the 'pro.*' IDs.", "testID": "assinar-loja-plano-Intermediário", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/assinar-loja", "issues": ["At 360px the 'Intermediário' tab label (101.36px) is as wide as the whole tab (101.34px). It overflows the 8px padding and touches the borders. It is not clipped at 360px but will clip at 320px. Use fontSize.xs on narrow screens, or numberOfLines={1} with adjustsFontSizeToFit, or a smaller tab padding.", "The active card shows 'Renova em 10/12/2026' (today) for a monthly sandbox subscription. This is expected because Test Store renewals are accelerated; on a real store it will show the correct date."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/helpers_rc_test_user_setup.py"],
+  "action_items": [
+    "HIGH: In RevenueCat, check that the Test Store products for pro.six_month, intermediario_* and pro_* exist with the EXACT store identifiers that the offering 'default' packages reference ('pro.intermediario_mensal', etc.), have a Test Store price, and are attached to those packages. Retest after the SDK no longer logs 'Could not find product data'. The re-upsert in this iteration was not reflected.",
+    "LOW: Make the 'Intermediário' tab label fit at 320-360px (smaller font, or adjustsFontSizeToFit/numberOfLines)."
+  ],
+  "critical_code_review_comments": [
+    "AssinarLoja.tsx:73 adds the per-plan empty message (assinar-loja-plano-vazio). Verified.",
+    "AssinarLoja.tsx:46 pkgAtivo matches by entitlement productIdentifier or activeSubscriptions. The active label is correct ('Básico · Mensal'). Only the active package is disabled (line 75). Verified.",
+    "AssinarLoja.tsx:81 spinner keyed on comprando === pkg.identifier. Verified that it shows only on the card being bought.",
+    "All 3 plans still share the single 'pro' entitlement, so isSubscribed cannot tell the plan apart for backend crediting. That depends on the backend (still open from iteration 236: store purchases do not grant plan or credits)."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "80% (empty-plan message, active label, single-disabled option, spinner and 360px layout OK; Intermediário/Pró/Semestral products are still missing, so the intermediario_mensal purchase could not be tested)"},
+  "seed_data_creation": "Created TEST_ user 'TEST_RC Comprador237' (user_2c0da9ded85a, CPF 94369447569, PIN 1357) and made a simulated Básico Mensal purchase in the Test Store. Deleted from MongoDB by user_id: users (1) and audit_log (2). The simulated RevenueCat sandbox subscriber remains (no real charge).",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Use python3 /app/backend/tests/helpers_rc_test_user_setup.py to create a user, log in at /pin with CPF + PIN 1357, then go to /assinar-loja. To find missing products, check the browser console for 'Could not find product data'. Test Store dialog button: 'Test valid purchase'. Delete the user afterwards by user_id from users and audit_log.",
+  "rca_of_issue": "The SDK (purchases-js, Test Store key) drops packages whose product has no Test Store product data. The offering's packages still reference pro.six_month, pro.intermediario_* and pro.pro_*, and the Test Store returns nothing for them, so only $rc_monthly and $rc_annual reach availablePackages."
+}

@@ -11,7 +11,7 @@ export function SemCompraIos({ titulo = "Planos e créditos", rota = "planos" }:
       <ScreenHeader title={titulo} />
       <View style={s.box}>
         <MaterialCommunityIcons name="information-outline" size={48} color={colors.brandPrimary} />
-        <Text style={s.t}>Esta opção não está disponível pela App Store.</Text>
+        <Text style={s.t}>Esta opção não é vendida pela App Store.</Text>
         <Text style={s.p}>Os serviços que já estão na sua conta continuam liberados normalmente.</Text>
         <PagarNoSite rota={rota} />
       </View>
