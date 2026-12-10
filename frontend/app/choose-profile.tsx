@@ -9,7 +9,7 @@ import { useAuth } from "@/src/utils/auth";
 
 type P = { key: string; kind: "admin" | "doctor" | "lawyer" | "user"; title: string; sub: string };
 const ICON: Record<P["kind"], string> = { admin: "shield-account", doctor: "stethoscope", lawyer: "scale-balance", user: "account" };
-const HOME: Record<P["kind"], string> = { admin: "/admin", doctor: "/doctor", lawyer: "/lawyer", user: "/(tabs)" };
+const HOME: Record<P["kind"], string> = { admin: "/admin", doctor: "/(tabs)", lawyer: "/(tabs)", user: "/(tabs)" };  // perfis de médico e advogado saíram do app
 
 /** Depois do login: quem é da equipe, médico ou advogado escolhe em qual perfil entrar. A equipe pode entrar em todos. */
 export default function ChooseProfile() {
@@ -21,7 +21,7 @@ export default function ChooseProfile() {
   const [err, setErr] = useState<string | null>(null);
 
   const [loadErr, setLoadErr] = useState(false);
-  const load = () => { setLoadErr(false); setRows(null); api<{ profiles: P[] }>("/auth/profiles").then((r) => setRows(r.profiles)).catch(() => { setRows([]); setLoadErr(true); }); };
+  const load = () => { setLoadErr(false); setRows(null); api<{ profiles: P[] }>("/auth/profiles").then((r) => setRows(r.profiles.filter((p) => p.kind === "admin" || p.kind === "user"))).catch(() => { setRows([]); setLoadErr(true); }); };
   useEffect(load, []);
 
   const pick = async (p: P) => {

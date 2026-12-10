@@ -108,11 +108,12 @@ def servico_permitido(kind: str, slug: str, cnpj: str | None, registro_oab_estad
         if not outros:
             return {"pode": False, "codigo": "servico_desconhecido", "texto": "Serviço não encontrado no catálogo."}
         if all(s["perfil_catalogo"] == "consumidor" for s in outros):
-            return recusa("TR-02")
+            return {**recusa("TR-02"), "nome": outros[0].get("nome")}
         alvo = next(s["perfil_catalogo"] for s in outros if s["perfil_catalogo"] != "consumidor")
         r = recusa("TR-01", espaco_correto=alvo, oferta=f"Abrir {NOME_ESPACO[alvo]}")
         if alvo != "escritorio":
             r["texto"] = f"Este serviço roda no {NOME_ESPACO[alvo]}. Quer abrir esse espaço agora?"
+        r["nome"] = next((s.get("nome") for s in outros if s["perfil_catalogo"] == alvo), None)  # título legível, não o código
         return r
     if x["status_no_espaco"] == "bloqueado":
         return recusa(x.get("acao_quando_indisponivel") or "TR-01", espaco_correto=x["espaco_exigido"], oferta=f"Abrir {NOME_ESPACO[x['espaco_exigido']]}")

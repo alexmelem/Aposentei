@@ -56,10 +56,12 @@ export default function Escritorio() {
   const [novoCli, setNovoCli] = useState(false);
   const [q, setQ] = useState("");
   const [outro, setOutro] = useState(false);
-  const { perfil: perfilParam } = useLocalSearchParams<{ perfil?: string }>();
+  const { perfil: perfilParam, servico: servicoParam } = useLocalSearchParams<{ perfil?: string; servico?: string }>();
   const { user: eu } = useAuth() as any;
   const perfilIni = perfilParam || (["escritorio", "contabil", "empresa"].includes(eu?.perfil_inicial) ? eu.perfil_inicial : undefined);  // não pergunta de novo o que já foi escolhido
   const [encerrado, setEncerrado] = useState(false);
+  // veio de "Serviços dos outros perfis" sem espaço desse tipo: mostra a criação e depois abre o serviço
+  const faltaEspaco = !!(servicoParam && perfilParam && mine && mine.length && !mine.some((m: any) => m.kind === perfilParam));
   const [servicos, setServicos] = useState<any[]>([]);
   const [rk, setRk] = useState(0);
   const seqRef = useRef(0);
@@ -114,7 +116,7 @@ export default function Escritorio() {
     <View style={styles.root}>
       <ScreenHeader title={(perfilParam || eu?.perfil_inicial) === "contabil" ? "Minha contabilidade" : (perfilParam || eu?.perfil_inicial) === "empresa" ? "Minha empresa" : "Meu escritório"} onBack={() => router.replace("/(tabs)/profile" as any)}
         acao={{ texto: "Trocar perfil", icone: "account-switch-outline", testID: "office-trocar-perfil", onPress: () => router.push("/perfil-inicial" as any) }} />
-      {d ? (
+      {d && !faltaEspaco ? (
         <View style={styles.bar}>
           <View style={[styles.barIn, wide && { flexDirection: "row", alignItems: "center" }]}>
             {tab === "Casos" ? <View style={[styles.search, wide && { flex: 1, minWidth: 280, maxWidth: 520 }]}>
@@ -142,7 +144,7 @@ export default function Escritorio() {
             <PrimaryButton testID="office-assento-tentar" title="Tentar de novo" onPress={() => { setRk((x: number) => x + 1); load(); }} />
           </View>
         ) : null}
-        {mine && mine.length && !outro ? (
+        {mine && mine.length && !outro && !faltaEspaco ? (
           <EspacoSeletor recarregar={rk} sujo={!!(cli.name || caseTitle || inv.email)} onTrocou={(id) => { setCli({ name: "", contact: "" }); setCaseTitle(""); setTab("Carteira"); setCur(id); }} onAbrirOutro={() => setOutro(true)} />
         ) : null}
         {encerrado ? (
@@ -151,11 +153,15 @@ export default function Escritorio() {
             <PrimaryButton testID="office-encerrado-ok" title="Entendi" onPress={() => { setEncerrado(false); setRk(rk + 1); load(); }} />
           </View>
         ) : null}
-        {mine && (!mine.length || outro) ? (
-          <PrimeiroAto inicial={perfilIni} reduzido={outro} onCancelar={() => setOutro(false)} onCriado={() => { setOutro(false); setCur(null); setRk(rk + 1); setMsg({ ok: true, t: "Espaço criado." }); load(); }} />
+        {mine && (!mine.length || outro || faltaEspaco) ? (
+          <PrimeiroAto inicial={perfilIni} reduzido={outro || faltaEspaco} onCancelar={() => { setOutro(false); if (faltaEspaco) router.back(); }} onCriado={() => {
+            setOutro(false); setCur(null); setRk(rk + 1); setMsg({ ok: true, t: "Espaço criado." });
+            if (servicoParam) router.replace({ pathname: "/espaco-servico/[slug]", params: { slug: String(servicoParam) } } as any);  // volta sozinho ao serviço escolhido
+            else load();
+          }} />
         ) : null}
 
-        {d && !outro ? (<>
+        {d && !outro && !faltaEspaco ? (<>
           {tab === "Equipe" ? <View style={styles.card} testID="office-team">
             <Text style={styles.h}>{d.office.name}</Text>
             <Text style={styles.small}>Seu papel: {ROLE_LABEL[d.role]}</Text>
@@ -194,6 +200,7 @@ export default function Escritorio() {
           {tab === "Conta" && cur && owner ? <ExcluirEspaco officeId={cur} /> : null}
           {tab === "Conta" && cur && d.role !== "apoio" ? <BrandCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" && cur && d.role !== "apoio" ? <PaginaCard officeId={cur} owner={owner} /> : null}
+          {tab === "Conta" ? <PrimaryButton testID="office-ajuda" title="Ajuda e suporte" variant="outline" onPress={() => router.push("/help" as any)} /> : null}
           {tab === "Serviços" && servicos.length ? <ServicosEspaco servicos={servicos} wide={wide} onAbrirOutro={() => setOutro(true)} /> : null}
           {tab === "Serviços" ? <OutrosPerfis atual={String(d.office?.kind || "escritorio")} testID="office-outros-perfis" /> : null}
           {tab === "Serviços" && cur && d.role !== "apoio" ? (
@@ -253,8 +260,8 @@ export default function Escritorio() {
             </View>
           ) : null}
         </>) : null}
-        {!encerrado && tab === "Carteira" ? <PainelEspaco key={rk} /> : null}
-        {!encerrado && tab === "Carteira" ? <QuizPerfil perfil={String(perfilParam || d?.office?.kind || perfilIni || "escritorio")} testID="office-quiz" noEspaco /> : null}
+        {!encerrado && !faltaEspaco && tab === "Carteira" ? <PainelEspaco key={rk} /> : null}
+        {!encerrado && !faltaEspaco && tab === "Carteira" ? <QuizPerfil perfil={String(perfilParam || d?.office?.kind || perfilIni || "escritorio")} testID="office-quiz" noEspaco /> : null}
       </ScrollView>
     </View>
   );

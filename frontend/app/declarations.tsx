@@ -70,7 +70,7 @@ export default function Declarations() {
       body.grupo_familiar = { renda_propria: own, membros: ms };
     }
     setBusy(true);
-    try { await api("/declarations", { method: "POST", body: JSON.stringify(body) }); router.replace("/sign"); }
+    try { await api("/declarations", { method: "POST", body: JSON.stringify(body) }); router.replace("/documents"); }
     catch { setErr("Não foi possível salvar. Confira as respostas e tente de novo."); }
     finally { setBusy(false); }
   };
@@ -87,8 +87,8 @@ export default function Declarations() {
           {info.blocked_missing?.length ? <PersonalDocsGate missing={info.blocked_missing} /> : null}
           {info.blocked_missing?.length ? null : info.needed.length === 0 ? (
             <View style={styles.card} testID="decl-none">
-              <Text style={styles.t}>Para o seu pedido não há perguntas. Falta só ler e assinar os documentos.</Text>
-              <PrimaryButton testID="decl-go-sign" title="Ler e assinar documentos" onPress={() => router.replace("/sign")} />
+              <Text style={styles.t}>Para o seu pedido não há perguntas. Continue enviando os seus documentos.</Text>
+              <PrimaryButton testID="decl-go-sign" title="Ir para Documentos" onPress={() => router.replace("/documents")} />
             </View>
           ) : null}
 

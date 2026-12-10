@@ -42,6 +42,25 @@ export function PecaApoio({ p, testID }: { p: any; testID: string }) {
   );
 }
 
+/** Teses aprovadas que o documento usou, com o texto e a norma de cada uma. */
+export function PecaFundamentos({ p, testID }: { p: any; testID: string }) {
+  if (!p.fundamentos?.length) return null;
+  return (
+    <View style={{ gap: spacing.sm }} testID={`${testID}-fundamentos`}>
+      <Text style={s.sec}>Teses e normas usadas neste documento</Text>
+      {p.fundamentos.map((f: any, i: number) => (
+        <View key={`${f.titulo}-${i}`} style={s.cand} testID={`${testID}-fundamento-${i}`}>
+          <Text style={s.tag}>tese aprovada</Text>
+          <Text style={s.t}>{f.titulo}</Text>
+          {f.decisao ? <Text style={[s.small, { color: colors.onSurface }]}>Decisão: {f.decisao}</Text> : null}
+          <Text style={[s.small, { color: colors.onSurface }]}>{f.enunciado}</Text>
+          <Text style={s.small}>Norma: {f.norma}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 /** Ciclo de vida (CV-01 a CV-11): validar trava a versão; a edição passa a ser no arquivo baixado. */
 export function ValidarPeca({ p, url, onDone, onBaixar, testID }: { p: any; url: string; onDone: () => void; onBaixar: () => void; testID: string }) {
   const [aberto, setAberto] = useState(false);

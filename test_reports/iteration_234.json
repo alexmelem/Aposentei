@@ -1,0 +1,48 @@
+{
+  "summary": "Iter234 retest of the iter233 fixes plus regression. Backend: 13/16 passed (new test_iter234_reteste.py and the iter233 suite). UI checked at 390x844, plus /help at 1440. PASS: /sign redirects to /documents. All buttons that led to /sign are gone or retargeted (docs-go-sign is absent; declarations and fill-data no longer show *-go-sign). Admin > Financeiro has no repasses error. /help has exactly 4 sections (mensagem, guia, codigo, atendente) with no video or scheduling text, and is centered at 946px on desktop. escritorio?perfil=empresa&servico=folha-pagamento shows only the 'Qual é a empresa?' form: no tab bar, no painel-teste-gratis, no painel-assentos, no quiz. The 'Meu caso' tab label is correct (no 'Minhas funções') and funcoes-avisos has 16px side padding. Office Serviços has 5 groups (servicos-grupo-0 open, the others closed with counts), and the scroll dropped to 1.9k px. In Documentos, docs-todos-tipos is collapsed (12 kinds when opened) and the categories toggle (docs-cat-toggle-*); the scroll dropped to about 3k px. office-transferencia shows 'Carta de pedido do PPP' and drops repeated identical files. Support requests work end to end in the UI: the client sends one in /help, the admin replies in admin-tab-suporte, and the client gets status respondido with the reply. The client code to lawyer flow works by API and UI. FAIL: /espaco-servico/[slug] for a service of another profile still shows the raw slug ('folha-pagamento', 'auditoria-exposicao') as the title. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/espaco/servico/{slug}/pagina", "issue": "STILL FAILING (iter233 retest). 'nome' returns the slug for other-profile services (folha-pagamento, auditoria-exposicao, simulacao-desoneracao for kind=escritorio). The fix was only applied to GET /api/espaco/servico/{slug} (servico_permitido now returns nome='Folha de pagamento'). The screen app/espaco-servico/[slug].tsx:69 renders pg.nome from /pagina. Fix server.py:16414: nome = it_cat.get('nome') or trava.get('nome') or next((x['nome'] for x in _esp.SERVICOS if x['slug']==slug), slug). Also look up it_cat in every CATALOGO profile so 'descricao' is filled. It also shows '0 crédito(s) por uso · saldo 0' for a service that cannot run in this space; hide the cost line when trava.pode is false."},
+      {"endpoint": "GET /api/office/transferencias/{id} (itens 'relatorio')", "issue": "The client shares 'Relatório do caso' but the lawyer sees 'O cliente ainda não tem relatório.' teste@inssfacil.com has 5 motor_resultados (slug requerimento-beneficio, the consumer's MotorServico reports and PDFs). The handler only reads db.conferences (status pronto, 0 rows) and db.conferencias_motor (0 rows). Consider including motor_resultados with office_id None (server.py ~18355)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/espaco-servico/[slug].tsx header card", "issue": "Title shows the raw slug 'auditoria-exposicao' / 'folha-pagamento' (backend /pagina nome, see above).", "testID": "espaco-servico-resumo", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Client code -> lawyer, item Relatório", "issue": "The lawyer sees 'O cliente ainda não tem relatório' although the client has generated reports (motor_resultados).", "affected_testIDs": ["transf-aberto"]}
+    ],
+    "design_issues": [
+      {"screen": "Documentos (documents.tsx:192)", "issues": ["Generated documents (GENERATED kinds, e.g. 8 'Carta para a empresa pedir o PPP (gerada)' cards) render uncollapsed after the 3 categories. 'Documentos enviados (20)' = 1+5+6 in categories + 8 loose cards. Put them in their own collapsible group, e.g. 'Gerados pelo app (8)'. GENERATED still lists procuracao/termo_representacao/declaracao de contratação labels from the removed lawyer hiring flow."]},
+      {"screen": "Meu caso tab (minhas-funcoes.tsx)", "issues": ["No screen title: the tab has headerShown:false and minhas-funcoes has no ScreenHeader or top safe-area inset. Content starts directly with the 'Seu plano' card at y=16. On a native iPhone/Android it will sit under the status bar or notch. Other tabs (Documentos) have 'Meus documentos' with insets. Add a ScreenHeader 'Meu caso' or paddingTop: insets.top.", "body maxWidth 1800 (line 97): cards stay very wide on desktop. Use about 980 like /help."]},
+      {"screen": "escritorio ?perfil=empresa create form", "issues": ["Two back affordances stacked: the header 'Voltar' and a second bare arrow icon above 'Qual é a empresa?'. Drop one."]},
+      {"screen": "Still open from iter233 (not in this retest scope)", "issues": ["Office tab row at 390 shows about 3 of 6 chips, and admin sub-tab chips are cut ('Pedidos de suporte' at the edge), with no scroll affordance.", "Admin header 'Painel da equipe' still wraps to 2 lines at 390.", "help 'Mensagem para a equipe' title wraps 2 lines at 390 (acceptable)."]}
+    ],
+    "react_native_issues": [
+      {"component": "SafeArea Meu caso tab", "issue": "minhas-funcoes.tsx renders a bare ScrollView inside (tabs) with headerShown:false and no useSafeAreaInsets top padding. Content will sit under the status bar on native. Reference: /app/frontend/app/minhas-funcoes.tsx:34 and /app/frontend/app/(tabs)/_layout.tsx:12"}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter234_reteste.py", "/app/backend/tests/test_iter233_suporte_transferencia.py", "/app/test_reports/pytest/pytest_iter234.xml"],
+  "action_items": [
+    "MEDIUM: server.py:16414 (/espaco/servico/{slug}/pagina): take nome from trava['nome'] or from any _esp.SERVICOS or CATALOGO profile, not only ctx.office.kind. Also hide the '0 crédito(s) por uso · saldo 0' line when trava.pode is false.",
+    "MEDIUM: office transferência 'relatorio' should include the client's motor_resultados (office_id None). Today the lawyer sees 'O cliente ainda não tem relatório'.",
+    "MEDIUM: Meu caso tab: add a ScreenHeader 'Meu caso' or a top safe-area inset in minhas-funcoes.tsx, and reduce body maxWidth from 1800 to about 980.",
+    "LOW: documents.tsx:192: put the generated docs in a collapsible group and drop the GENERATED labels left over from lawyer hiring (procuração, termo, declaração de contratação).",
+    "LOW cleanup: PlanQuestions.tsx is no longer imported anywhere (it was only used in the old sign.tsx), so the 'Mandar mensagem para a equipe' button cannot be reached. Delete it or mount it on the plans screen. adhesion.tsx:27 still calls /legal-docs/status (410, silently caught). admin/client/[id].tsx:97 genDocs posts /admin/clients/{id}/legal-docs (410), now unused. choose-profile.tsx:12 HOME still maps doctor->/doctor and lawyer->/lawyer.",
+    "LOW: the escritorio empresa create form shows two back arrows. The declarations lead says 'preparamos os documentos para você assinar', which is fine only if signing outside the app is intended.",
+    "Test-data hygiene: the iter233 test teardown for notifications uses a '_test_skip' filter that never matches, so 'A equipe respondeu' notifications pile up. teste@inssfacil.com also has 8 leftover 'Carta pedido de PPP - TEST_...' carta_ppp docs from earlier runs (not created in this iteration)."
+  ],
+  "critical_code_review_comments": [
+    "The nome fallback was fixed in espacos.servico_permitido but not in the /pagina handler that the screen actually reads. Fix both the same way, or derive one from the other.",
+    "transferencia_abrir dedupes by (kind, filename). Good. Docs with the same kind but different filenames still list separately, which is correct."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter234_reteste.py (new)"],
+  "success_rate": {"backend": "81% (13/16; 3 fails = /pagina nome for 3 slugs)", "frontend": "~92% (11/12 requested checks pass; espaco-servico title fails)"},
+  "seed_data_creation": "Created and deleted by id: 2 TEST_ carta_ppp documents (pytest), transferências (pytest + tr_c29df6a065 via UI), support pedidos (pytest + sp_55a45bbea0cf via UI), and 5 related notifications and 4 transferencia_tentativas created since 16:58 today. Pedido sp_b300b1995133 'TEST_ não consegui gerar o relatório' and tr_16ca1da6ba were not mine and were left. TS-01..04 untouched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Tokens: POST /api/auth/senha/entrar {cpf:'99856982901', senha:'teste123'} (client); /api/auth/login for equipe and test_owner_desat. Web: localStorage 'inss_facil_token' = JSON.stringify(token). Admin: tap 'Equipe de Suporte Administrativo', then admin-group-* and admin-tab-*. After a reply, a pedido leaves the 'Em aberto' filter. The help 'mensagem' section is open by default. Rerun tests/test_iter234_reteste.py::TestNomeServico after the /pagina fix.",
+  "rca_of_issue": "espaco-servico title: server.py:16413-16414 builds nome from CATALOGO[ctx.office.kind] and from _esp.SERVICOS filtered by perfil_catalogo == office kind, so other-profile slugs fall back to the slug. The iter233 fix added nome to servico_permitido (espacos.py:111-116) and it is present in 'trava', but the handler does not use trava['nome']."
+}

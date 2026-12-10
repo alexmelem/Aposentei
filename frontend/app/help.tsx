@@ -1,156 +1,59 @@
-import { useEffect, useState } from "react";
-import { Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ReactNode, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
-import { ListenButton } from "@/src/components/ListenButton";
-import { SlotPicker, PickedSlot } from "@/src/components/SlotPicker";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { api, API_URL, getToken } from "@/src/utils/api";
-import { uploadForm } from "@/src/utils/upload";
-import { MicButton } from "@/src/components/MicButton";
-import { useConfig } from "@/src/utils/config";
 import { GuiaFuncoes } from "@/src/components/help/GuiaFuncoes";
+import { PedidoSuporte } from "@/src/components/help/PedidoSuporte";
 
+/** Seção recolhível da página de apoio: só um assunto aberto por vez, para a tela não ficar cheia. */
+function Secao({ id, icon, titulo, sub, aberta, onToggle, children }: { id: string; icon: string; titulo: string; sub: string; aberta: boolean; onToggle: () => void; children: ReactNode }) {
+  return (
+    <View style={styles.sec}>
+      <Pressable testID={`help-sec-${id}`} onPress={onToggle} style={styles.secCab} accessibilityRole="button" accessibilityState={{ expanded: aberta }}>
+        <MaterialCommunityIcons name={icon as any} size={28} color={colors.brandPrimary} />
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={styles.secT}>{titulo}</Text>
+          <Text style={styles.secSub}>{sub}</Text>
+        </View>
+        <MaterialCommunityIcons name={aberta ? "chevron-up" : "chevron-down"} size={26} color={colors.muted} />
+      </Pressable>
+      {aberta ? <View style={styles.secBody}>{children}</View> : null}
+    </View>
+  );
+}
+
+/** Página de apoio: mensagem para a equipe, guia das funções, código para o advogado e atendente. */
 export default function Help() {
-  const { step, reschedule, purpose } = useLocalSearchParams<{ step?: string; reschedule?: string; purpose?: string }>();
-  const duvidas = true; // reunião com advogado saiu do escopo: a tela de ajuda é só para dúvidas do app
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const cfg = useConfig();
-  const [slot, setSlot] = useState<PickedSlot>(null);
-  const [note, setNote] = useState("");
-  const [audioSent, setAudioSent] = useState(false);
-  const sendAudio = async (uri: string) => {
-    try {
-      const t = await getToken();
-      const web = Platform.OS === "web";
-      const r = await uploadForm(`${API_URL}/api/upload`, { headers: { Authorization: `Bearer ${t}` }, fields: { kind: "audio_agendamento" },
-        files: { file: { uri, name: web ? "audio-agendamento.webm" : "audio-agendamento.m4a", mimeType: web ? "audio/webm" : "audio/m4a" } } });
-      if (r.ok) setAudioSent(true);
-    } catch {}
-  };
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
-  const [reload, setReload] = useState(0);
-  const [elig, setElig] = useState<any>(null);
-  useEffect(() => {
-    if (duvidas) { setElig({ eligible: true }); return; }
-    api("/meeting-eligibility").then(setElig).catch(() => setElig({ eligible: false, reason: "erro" }));
-  }, [duvidas]);
-  const msg = duvidas
-    ? "Converse com a nossa equipe por vídeo e tire as suas dúvidas sobre o uso do app, sem compromisso. Escolha o melhor dia e horário."
-    : cfg?.help_message || "As suas informações e documentos ficam disponíveis para o advogado que você contratou. Ele fala com você no dia e horário que você escolher.";
-
-  const confirm = async () => {
-    if (!slot) return setError("Escolha o dia e o horário.");
-    setError(null); setSaving(true);
-    try {
-      if (reschedule) await api(`/appointments/${reschedule}/reschedule`, { method: "POST", body: JSON.stringify({ slot_start: slot.start }) });
-      else await api("/help-requests", { method: "POST", body: JSON.stringify({ step: duvidas ? "Dúvidas sobre o app" : step || "Pedido no INSS", slot_start: slot.start, note: note.trim() || undefined, purpose: duvidas ? "duvidas" : undefined }) });
-      setDone(slot.label);
-    } catch (e: any) {
-      if (String(e.message).includes("horario_indisponivel")) { setError("Esse horário acabou de ser ocupado. Escolha outro."); setReload((r) => r + 1); }
-      else if (String(e.message).includes("duvidas_ja_agendada")) setError("Você já tem uma conversa marcada para tirar dúvidas. Veja em Minhas reuniões.");
-      else if (String(e.message).includes("reuniao_nao_paga")) setError("A reunião por vídeo é paga antes, direto ao advogado. Pague em Meu advogado e depois escolha o horário.");
-      else if (String(e.message).includes("falta_assinatura")) setError("Assine o contrato antes de marcar a reunião com advogado.");
-      else setError("Não foi possível agendar. Tente de novo.");
-    } finally { setSaving(false); }
-  };
-
-  if (!elig) return <View style={styles.root}><ScreenHeader title="Reunião com advogado" /></View>;
-
-  if (elig.eligible && elig.legal_unpaid && !duvidas && !reschedule) {
-    return (
-      <View style={styles.root}>
-        <ScreenHeader title="Reunião com advogado" />
-        <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} testID="help-legal-unpaid">
-          <Text style={{ fontSize: 20, fontWeight: "800", color: colors.onSurface }}>Primeiro, pague a reunião</Text>
-          <Text style={{ fontSize: 18, color: colors.onSurface, lineHeight: 26 }}>A reunião por vídeo tem o valor definido pelo seu advogado e é paga pelo app direto na conta dele. Depois do pagamento, você volta aqui e escolhe o horário.</Text>
-          <PrimaryButton testID="help-legal-pay" title="Ir para Meu advogado" onPress={() => router.replace("/juridico" as any)} />
-        </ScrollView>
-      </View>
-    );
-  }
-
-  if (!elig.eligible) {
-    const needAnalysis = elig.reason === "falta_analise";
-    const needSign = elig.reason === "falta_assinatura";
-    const t = needAnalysis
-      ? "A reunião com advogado é marcada depois da análise do seu benefício. Faça a análise primeiro."
-      : needSign
-        ? "Falta pouco! Envie seus documentos e assine o contrato. Logo depois da assinatura você escolhe a data da reunião com o advogado."
-        : "Para marcar uma reunião, escolha um advogado cadastrado no diretório ou publique o seu pedido no mural. Quando ele aceitar, você contrata e paga direto a ele.";
-    return (
-      <View style={styles.root}>
-        <ScreenHeader title="Reunião com advogado" />
-        <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
-          <View style={styles.doneBox} testID="help-locked">
-            <MaterialCommunityIcons name="lock-clock" size={56} color={colors.brandPrimary} />
-            <Text style={styles.doneText}>{t}</Text>
-            <ListenButton text={t} testID="help-locked-listen" />
-          </View>
-          {needAnalysis
-            ? <PrimaryButton testID="help-go-analysis" title="Fazer a análise" onPress={() => router.replace("/(onboarding)/quiz")} />
-            : needSign
-              ? <PrimaryButton testID="help-go-sign" title="Enviar documentos e assinar" onPress={() => router.replace("/fill-data")} />
-              : null}
-          {!needSign ? <PrimaryButton testID="help-go-doubts" title="Tirar dúvidas sobre o app" variant="outline" onPress={() => router.replace({ pathname: "/help", params: { purpose: "duvidas" } })} /> : null}
-          <PrimaryButton testID="help-go-support" title="Tirar dúvidas com a atendente" variant="outline" onPress={() => router.replace("/support")} />
-        </ScrollView>
-      </View>
-    );
-  }
-
-  if (done) {
-    const text = reschedule ? `Reunião remarcada para ${done}. O link para entrar continua o mesmo.`
-      : duvidas ? `Conversa marcada para ${done}. Nossa equipe vai tirar suas dúvidas sobre o uso do app. O link para entrar fica em Minhas reuniões.`
-      : `Recebemos o seu pedido de ajuda. Todas as suas informações foram encaminhadas para o advogado. Ele vai falar com você na ${done}, pelo Google Meet. Nossa equipe dará um retorno em até 2 dias úteis.`;
-    return (
-      <View style={styles.root}>
-        <ScreenHeader title={reschedule ? "Reunião remarcada" : duvidas ? "Conversa marcada" : "Ajuda agendada"} />
-        <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
-          <View style={styles.doneBox} testID="help-done">
-            <MaterialCommunityIcons name="check-circle" size={64} color={colors.success} />
-            <Text style={styles.doneTitle}>Pronto!</Text>
-            <Text style={styles.doneText}>{text}</Text>
-            <ListenButton text={text} autoPlay testID="help-done-listen" />
-          </View>
-          <View style={styles.tip}><MaterialCommunityIcons name="bell-ring" size={26} color={colors.brandPrimary} /><Text style={styles.tipText}>Você também verá a reunião em “Minhas reuniões”. Não precisa fazer mais nada agora.</Text></View>
-          <PrimaryButton testID="help-go-home" title="Voltar ao início" onPress={() => router.replace("/(tabs)")} />
-
-        </ScrollView>
-      </View>
-    );
-  }
-
+  const [aberta, setAberta] = useState<string | null>("mensagem");
+  const tg = (k: string) => setAberta(aberta === k ? null : k);
   return (
     <View style={styles.root}>
-      <ScreenHeader title={reschedule ? "Remarcar reunião" : duvidas ? "Tirar dúvidas sobre a contratação" : "Agendar reunião com advogado"} />
+      <ScreenHeader title="Ajuda e suporte" />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
-          {step ? <View style={styles.stepTag}><Text style={styles.stepTagText} testID="help-step">Etapa: {step}</Text></View> : null}
-          <View style={styles.info}>
-            <MaterialCommunityIcons name={duvidas ? "account-question" : "account-tie"} size={40} color={colors.onBrandPrimary} />
-            <Text style={styles.infoText} testID="help-message">{msg}</Text>
-          </View>
-          <GuiaFuncoes />
-          <ListenButton text={msg + " Escolha abaixo o melhor dia e horário para você."} testID="help-listen" />
-          <SlotPicker value={slot} onChange={setSlot} reloadKey={reload} />
-          {!reschedule ? <>
-            <Text style={styles.label}>Quer contar algo? (opcional)</Text>
-            <TextInput testID="help-note" style={styles.input} value={note} onChangeText={setNote} multiline placeholder="Ex: não consegui anexar o laudo" placeholderTextColor={colors.muted} />
-            <MicButton testID="help-mic" label="Mandar áudio" onRecorded={sendAudio} onText={(t) => setNote((n) => (n ? `${n} ${t}` : t))} />
-            {audioSent ? <Text style={styles.chosen} testID="help-audio-sent">Áudio enviado para a equipe. O texto do que você falou aparece acima.</Text> : null}
-          </> : null}
-          {slot ? <Text style={styles.chosen} testID="help-chosen">Escolhido: {slot.label}</Text> : null}
-          {error ? <Text style={styles.err} testID="help-error">{error}</Text> : null}
-          <PrimaryButton testID="help-confirm" title={reschedule ? "Confirmar novo horário" : "Confirmar horário"} onPress={confirm} loading={saving} disabled={!slot}
-            icon={<MaterialCommunityIcons name="calendar-check" size={26} color={colors.onBrandPrimary} />} />
+        <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl, width: "100%", maxWidth: 980, alignSelf: "center" }} keyboardShouldPersistTaps="handled" testID="help-page">
+          <Text style={styles.lead}>Escolha como prefere ser ajudado.</Text>
+          <Secao id="mensagem" icon="email-edit-outline" titulo="Mensagem para a equipe" sub="Pedidos de suporte, com resposta aqui" aberta={aberta === "mensagem"} onToggle={() => tg("mensagem")}>
+            <PedidoSuporte />
+          </Secao>
+          <Secao id="guia" icon="book-open-variant" titulo="Como usar o app" sub="Perfis, créditos, documentos e relatórios" aberta={aberta === "guia"} onToggle={() => tg("guia")}>
+            <GuiaFuncoes />
+          </Secao>
+          <Secao id="codigo" icon="key-chain-variant" titulo="Código para o advogado" sub="Compartilhar ou abrir um cálculo por código" aberta={aberta === "codigo"} onToggle={() => tg("codigo")}>
+            <Text style={styles.p}>Você é cliente? Gere um código de 6 dígitos e passe ao seu advogado. Ele vê só o que você marcar, e você pode cancelar quando quiser.</Text>
+            <PrimaryButton testID="help-gerar-codigo" title="Gerar código para o advogado" variant="outline" onPress={() => router.push("/levar-advogado" as any)} />
+            <Text style={styles.p}>Você é advogado com Meu escritório? Digite o código que o cliente enviou para abrir o cálculo e os documentos dele no Meu escritório.</Text>
+            <PrimaryButton testID="help-inserir-codigo" title="Inserir código do cliente" variant="outline" onPress={() => router.push("/office-transferencia" as any)} />
+          </Secao>
+          <Secao id="atendente" icon="chat-processing-outline" titulo="Tirar dúvidas na hora" sub="A atendente responde e chama a equipe se precisar" aberta={aberta === "atendente"} onToggle={() => tg("atendente")}>
+            <PrimaryButton testID="help-go-support" title="Abrir conversa com a atendente" onPress={() => router.push("/support")} />
+          </Secao>
         </ScrollView>
       </KeyboardAvoidingView>
     </View>
@@ -159,17 +62,17 @@ export default function Help() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  stepTag: { alignSelf: "flex-start", backgroundColor: colors.surfaceTertiary, paddingHorizontal: spacing.sm, paddingVertical: 6, borderRadius: radius.sm },
-  stepTagText: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
-  info: { flexDirection: "row", gap: spacing.md, alignItems: "center", padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.brandPrimary },
-  infoText: { flex: 1, color: colors.onBrandPrimary, fontSize: fontSize.base, lineHeight: 28, fontWeight: "600" },
+  lead: { fontSize: fontSize.base, color: colors.muted, lineHeight: 24 },
+  sec: { borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, overflow: "hidden" },
+  secCab: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md, minHeight: 64 },
+  secT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  secSub: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 20 },
+  secBody: { gap: spacing.sm, paddingHorizontal: spacing.md, paddingBottom: spacing.md },
+  p: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
   label: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
-  input: { minHeight: 90, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, fontSize: fontSize.lg, color: colors.onSurface, backgroundColor: colors.surfaceSecondary, textAlignVertical: "top" },
-  chosen: { fontSize: fontSize.lg, fontWeight: "800", color: colors.brandSecondary, textAlign: "center" },
+  input: { minHeight: 90, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surfaceSecondary, textAlignVertical: "top" },
+  chosen: { fontSize: fontSize.base, fontWeight: "800", color: colors.brandSecondary, textAlign: "center" },
   err: { color: colors.error, fontSize: fontSize.base, fontWeight: "600", textAlign: "center" },
-  doneBox: { alignItems: "center", gap: spacing.sm, padding: spacing.lg, borderRadius: radius.lg, backgroundColor: colors.brandTertiary },
-  doneTitle: { fontSize: fontSize.xxl, fontWeight: "800", color: colors.onSurface },
-  doneText: { fontSize: fontSize.lg, color: colors.onSurface, lineHeight: 32, textAlign: "center" },
-  tip: { flexDirection: "row", gap: spacing.sm, alignItems: "center", padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border },
-  tipText: { flex: 1, fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
+  doneBox: { alignItems: "center", gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.brandTertiary },
+  doneText: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26, textAlign: "center" },
 });

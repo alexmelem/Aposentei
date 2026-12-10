@@ -744,3 +744,12 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - iter 228/229: Releitura do CNIS na ficha quando a leitura anterior veio sem vínculos (cache só com vínculos). Tempo até 13/11/2019 do CNIS usado como está (_tempo_reforma em motores.py, também no planejamento), com avisos: contribuição contínua, meses vazios após a Reforma, tempo maior que o total; sem o dado, estimativa contínua com aviso. Anos→meses com round().
 - iter 230: Créditos das tabelas = cobrança real (0 sem IA / 1 com IA; antigo em creditos_tabela_antiga); usuário extra R$ 49,90 (migração única em config.precos). Troca de perfil livre (/me/perfil-inicial sem 409; ativa espaço do mesmo tipo), botão 'Trocar perfil' no Meu escritório; assinatura vale para a conta (ctx cobra_office_id: espaço sem assinatura usa o espaço assinado; assinatura de espaço libera serviços pessoais somando o uso). Página pública /api/assinar; web /api/web refeita; apos_login guarda planos/billing/servico/escritorio. Guia: scripts/guia_pdf.py.
 - iter 231: Saldo único (ilim_pf_usos.office_id; creditos_usados_mes soma pessoais), leituras IA do escritório cobram cobra_office_id. Serviços dos outros perfis recolhidos (OutrosPerfis.tsx) na Início e no Meu escritório > Serviços (Usar troca perfil e abre). Apoio: GuiaFuncoes. Telas largas maxWidth 1800. Curadoria: AnaliseItem (texto, aplicação jurídica, lógica de aprovação), NovoItemBase (incluir tese/norma, leitura por anexo: POST /api/admin/base-curada/novo e /anexo; db.base_itens_novos carregado no startup).
+
+## Dez/2026 — iterações 232–234
+- Temas TNU 213, 211, 383 e 317 na análise do PPP (ppp_analise.py) e semeados como pendentes na curadoria (TS-01..04); só decisões aprovadas podem ser citadas nas peças (base_curada.DECISOES).
+- Peças mostram "Teses e normas usadas neste documento" (fundamentos: título, decisão, texto, norma).
+- Serviço de outro perfil sem espaço: cria o espaço e abre o serviço sozinho (escritorio?perfil=&servico=).
+- Ajuda e suporte (/help): mensagem para a equipe (POST/GET /api/suporte/pedidos; admin em Tarefas > Pedidos de suporte), guia, código para o advogado, atendente. Conversa por vídeo removida.
+- Removidos restos do marketplace: assinatura de procuração (/sign redireciona), repasses, chats jurídicos, perfis médico/advogado.
+- Telas mais leves: serviços do escritório e documentos em grupos recolhíveis; "Meu caso" com área segura.
+- Caso compartilhado por código mostra os resultados de serviços do cliente com PDF.

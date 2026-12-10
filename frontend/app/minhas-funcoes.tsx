@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Stack, useFocusEffect, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { FuncaoCard, Sugestoes } from "@/src/components/funcoes/FuncaoCard";
@@ -12,6 +13,7 @@ import { ProximoPasso } from "@/src/components/funcoes/ProximoPasso";
 /** Minhas funções: tudo o que foi contratado, o andamento e o próximo passo; no profissional, organizado por cliente ou caso. */
 export default function MinhasFuncoes() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [d, setD] = useState<any>(null);
   const [pro, setPro] = useState(false);
   const [tok, setTok] = useState("");
@@ -30,8 +32,8 @@ export default function MinhasFuncoes() {
   useFocusEffect(load);
   const pl = d?.plano;
   return (
-    <ScrollView style={s.root} contentContainerStyle={s.body} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="minhas-funcoes">
-      <Stack.Screen options={{ title: "Minhas funções" }} />
+    <ScrollView style={s.root} contentContainerStyle={[s.body, { paddingTop: insets.top + spacing.md }]} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="minhas-funcoes">
+      <Stack.Screen options={{ title: "Meu caso" }} />
       {d === null ? <ActivityIndicator color={colors.brandPrimary} /> : d === false ? <Text style={s.p}>Não foi possível carregar. Puxe para tentar de novo.</Text> : d.nativo ? (
         <View style={s.card}>
           <Text style={s.t}>Funções do escritório</Text>
@@ -94,13 +96,13 @@ export default function MinhasFuncoes() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surfaceSecondary },
-  body: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl, width: "100%", maxWidth: 1800, alignSelf: "center" },
+  body: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl, width: "100%", maxWidth: 1200, alignSelf: "center" },
   card: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: spacing.md, gap: spacing.sm },
   t: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   p: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 20 },
   lbl: { fontSize: fontSize.sm, fontWeight: "800", color: colors.muted, textTransform: "uppercase" },
   btn: { minHeight: 48, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   btnT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onBrandPrimary },
-  btnO: { minHeight: 48, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
-  btnOT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary },
+  btnO: { minHeight: 48, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  btnOT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary, textAlign: "center", lineHeight: 22 },
 });

@@ -11532,6 +11532,68 @@ async def admin_support_reply(user_id: str, body: SupportIn, admin=Depends(requi
     return m
 
 
+# ---------------------------------------------------------------- Pedidos de suporte: mensagem do usuário para a equipe (tela de apoio)
+ASSUNTOS_SUPORTE = {"acesso": "Entrar na conta ou PIN", "pagamento": "Assinatura, pagamento ou créditos", "servico": "Um serviço não funcionou",
+                    "documento": "Leitura de documento ou relatório", "outro": "Outro assunto"}
+
+
+class PedidoSuporteIn(BaseModel):
+    assunto: str = Field(default="outro", max_length=20)
+    mensagem: str = Field(min_length=5, max_length=3000)
+
+
+class RespostaSuporteIn(BaseModel):
+    resposta: str = Field(default="", max_length=3000)
+    concluir: bool = False
+
+
+def _pedido_out(p: dict) -> dict:
+    p = _iso_all(p)
+    p["assunto_nome"] = ASSUNTOS_SUPORTE.get(p.get("assunto"), "Outro assunto")
+    return p
+
+
+@api.post("/suporte/pedidos")
+async def suporte_pedido_criar(body: PedidoSuporteIn, user=Depends(get_user)):
+    abertos = await db.support_pedidos.count_documents({"user_id": user["user_id"], "status": "aberto"})
+    if abertos >= 5:
+        raise HTTPException(status_code=429, detail="Você já tem 5 pedidos em aberto. Aguarde a resposta da equipe.")
+    p = {"pedido_id": f"sp_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], "nome": user.get("name"), "email": user.get("email"),
+         "assunto": body.assunto if body.assunto in ASSUNTOS_SUPORTE else "outro", "mensagem": body.mensagem.strip(), "status": "aberto",
+         "respostas": [], "criado_em": now_utc(), "atualizado_em": now_utc()}
+    await db.support_pedidos.insert_one(dict(p))
+    return _pedido_out(p)
+
+
+@api.get("/suporte/pedidos")
+async def suporte_pedidos_meus(user=Depends(get_user)):
+    return [_pedido_out(p) async for p in db.support_pedidos.find({"user_id": user["user_id"]}, {"_id": 0}).sort("criado_em", DESCENDING).limit(30)]
+
+
+@api.get("/admin/suporte/pedidos")
+async def admin_suporte_pedidos(status: Optional[str] = None, admin=Depends(require_admin)):
+    q = {"status": status} if status in ("aberto", "respondido", "concluido") else {}
+    return [_pedido_out(p) async for p in db.support_pedidos.find(q, {"_id": 0}).sort("atualizado_em", DESCENDING).limit(300)]
+
+
+@api.post("/admin/suporte/pedidos/{pedido_id}")
+async def admin_suporte_responder(pedido_id: str, body: RespostaSuporteIn, admin=Depends(require_admin)):
+    p = await db.support_pedidos.find_one({"pedido_id": pedido_id}, {"_id": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail="Pedido não encontrado")
+    txt = body.resposta.strip()
+    if not txt and not body.concluir:
+        raise HTTPException(status_code=422, detail="Escreva a resposta")
+    upd: dict = {"status": "concluido" if body.concluir else "respondido", "atualizado_em": now_utc()}
+    op: dict = {"$set": upd}
+    if txt:
+        op["$push"] = {"respostas": {"texto": txt, "por": admin.get("name") or "Equipe Aposentei!", "em": now_utc()}}
+        await _notify(p["user_id"], "A equipe respondeu", "Seu pedido de suporte foi respondido. Abra Ajuda > Mensagem para a equipe.", "chat")
+        asyncio.create_task(_push_safe(p["user_id"], "A equipe respondeu", "Seu pedido de suporte foi respondido.", "/help"))
+    await db.support_pedidos.update_one({"pedido_id": pedido_id}, op)
+    return _pedido_out(await db.support_pedidos.find_one({"pedido_id": pedido_id}, {"_id": 0}))
+
+
 # ---------------------------------------------------------------- Nota Fiscal (módulo pronto, desligado)
 def _nf_retryable(i: Optional[dict]) -> bool:
     """Pode reenviar: deu erro, ou ficou 'enviando' por mais de 10 min (servidor caiu no meio do envio)."""
@@ -16349,7 +16411,8 @@ async def espaco_servico_pagina(slug: str, ctx=Depends(office_ctx)):
     """Escritório, contábil e empresa: custo em crédito, saldo, trava do serviço e o documento exigido."""
     trava = _esp.servico_permitido(ctx["office"]["kind"], slug, ctx["office"].get("cnpj"), await _registro_estado(ctx["user_id"], "OAB"))
     it_cat = next((x for x in _cob.CATALOGO.get(ctx["office"]["kind"], []) if x["slug"] == slug), {})  # v12: nome comercial e descrição do catálogo
-    nome = it_cat.get("nome") or next((x["nome"] for x in _esp.SERVICOS if x["slug"] == slug and x["perfil_catalogo"] == ctx["office"]["kind"]), slug)
+    nome = it_cat.get("nome") or trava.get("nome") or next((x["nome"] for x in _esp.SERVICOS if x["slug"] == slug and x["perfil_catalogo"] == ctx["office"]["kind"]), None) \
+        or next((x["nome"] for x in _esp.SERVICOS if x["slug"] == slug), None) or slug.replace("-", " ").capitalize()  # nome legível mesmo para serviço de outro perfil
     ult = await db.consumos.find_one({"office_id": ctx["office_id"], "servico": slug, "status": {"$in": ["debitado", "teste_gratis", "ilimitado"]}}, {"_id": 0}, sort=[("at", DESCENDING)])
     saldo = await _cob.saldo(db, ctx.get("cobra_office_id") or ctx["office_id"])
     return {"slug": slug, "nome": nome, "descricao": it_cat.get("descricao"), "trava": trava, "creditos": await _espaco_custo(ctx, slug), "saldo": saldo["total"], "isento": bool(ctx.get("isento")),
@@ -16854,7 +16917,7 @@ async def peca_editar(peca_id: str, body: RevisarIn, user=Depends(get_user)):
     if ach:  # G6 também no texto do titular: o documento não sai com promessa, julgado ou norma fora da base
         raise HTTPException(status_code=422, detail={"codigo": "G6", "texto": "Retire os trechos apontados antes de salvar.", "trechos": ach})
     n = await db.pecas.count_documents({"user_id": user["user_id"], "office_id": None, "slug": p["slug"]}) + 1
-    novo = {**{k: p[k] for k in ("user_id", "office_id", "slug", "tipo", "motor_id", "titulo", "aviso", "fatos", "especie", "especie_chave", "degradado", "lacunas", "teses_usadas", "carimbo", "pontos", "candidatas", "grau") if k in p},
+    novo = {**{k: p[k] for k in ("user_id", "office_id", "slug", "tipo", "motor_id", "titulo", "aviso", "fatos", "especie", "especie_chave", "degradado", "lacunas", "teses_usadas", "fundamentos", "carimbo", "pontos", "candidatas", "grau") if k in p},
             "secoes": [{"titulo": x.titulo.strip(), "paragrafos": [y.strip()[:4000] for y in x.paragrafos if y.strip()]} for x in body.secoes],
             "pendencias": [x.strip()[:300] for x in body.pendencias if x.strip()], "editado_pelo_titular": True, "base_peca_id": peca_id,
             "peca_id": f"pc_{uuid.uuid4().hex[:10]}", "versao": n, "created_at": now_utc()}
@@ -16926,6 +16989,7 @@ def _peca_out(p: dict) -> dict:
     out["pontos"] = [{"codigo": f"p{i}", "ponto": x["ponto"], "documento": _pc.limpar(x.get("documento") or ""), "pergunta": _pc.limpar(x.get("pergunta") or ""), "estado": x["estado"]}
                      for i, x in enumerate(p.get("pontos") or [])]
     out["carimbo"] = {k: c.get(k) for k in ("motor", "base", "gerado_em", "responsavel", "curadoria")} if c else None
+    out["fundamentos"] = [{k: f.get(k) for k in ("titulo", "enunciado", "norma", "decisao")} for f in p.get("fundamentos") or []]  # teses aprovadas usadas, sem código interno
     out["anexos"] = _pc.anexos(p) if p.get("tipo") in ("recurso", "recurso_guiado") else []
     return _iso_all(out)
 
@@ -17243,6 +17307,8 @@ async def _aplicar_aprovacoes():
             r.update({"estado_ficha": "APROVADA", "revisor": cur, "data_revisao": dia})
         else:
             r.update({"curador": cur, "data_curadoria": dia})
+    # só decisão aprovada (tese ENUNCIADA com órgão e número) pode ser citada nas peças
+    _bc.DECISOES = [d for t in _BASE["teses"] if t.get("status") == "ENUNCIADA" and (d := _bc.decisao_ref(t))]
 
 
 def _titulo_base(tipo: str, r: dict) -> str:
@@ -17433,6 +17499,8 @@ async def _base_recarregar():
         nova = _bc.carregar(io.BytesIO(b["bytes"]) if b else _bc.ARQ, io.BytesIO(i["bytes"]) if i else _bc.ARQ_INDICE)
         nova["versao"] = b["versao"] if b else _BASE["versao"]
         _BASE = nova
+    with suppress(Exception):
+        await _carregar_novos_base()  # teses e normas incluídas pela curadoria continuam na base depois de recarregar
     await _aplicar_aprovacoes()
 
 
@@ -17656,7 +17724,7 @@ async def peca_revisar(peca_id: str, body: RevisarIn, ctx=Depends(office_ctx)):
     ach = _bc.varrer("\n".join(y for x in secoes for y in x["paragrafos"]), _bc.atos_citaveis(_BASE))
     if ach:  # G6 também na revisão do advogado
         raise HTTPException(status_code=422, detail={"codigo": "G6", "texto": "Retire os trechos apontados antes de salvar.", "trechos": ach})
-    corpo = {**{k: p[k] for k in ("degradado", "lacunas", "teses_usadas", "carimbo", "pontos", "candidatas", "grau") if k in p}, "titulo": p["titulo"], "secoes": secoes, "pendencias": pend, "aviso": "Versão revisada pelo advogado." if not pend else _pc.AVISO,
+    corpo = {**{k: p[k] for k in ("degradado", "lacunas", "teses_usadas", "fundamentos", "carimbo", "pontos", "candidatas", "grau") if k in p}, "titulo": p["titulo"], "secoes": secoes, "pendencias": pend, "aviso": "Versão revisada pelo advogado." if not pend else _pc.AVISO,
              "revisado_por": ctx["office"]["name"], "revisado_em": now_utc(), "base_peca_id": peca_id}
     out = None
     if p.get("office_id"):
@@ -18289,13 +18357,21 @@ async def transferencia_abrir(transf_id: str, ctx=Depends(office_ctx)):
         confs = await db.conferences.find({"user_id": t["user_id"], "status": "pronto"}, {"_id": 0, "conf_id": 1, "created_at": 1, "result.beneficio": 1}).sort("created_at", DESCENDING).to_list(10)
         mots = await db.conferencias_motor.find({"user_id": t["user_id"]}, {"_id": 0, "entrada": 0}).sort("created_at", DESCENDING).to_list(5)
         out["relatorio"] = {"conferencias": [_iso_all({"conf_id": c["conf_id"], "created_at": c["created_at"], "beneficio": (c.get("result") or {}).get("beneficio")}) for c in confs],
-                            "motor": [_motor_resumo(m) for m in mots]}
+                            "motor": [_motor_resumo(m) for m in mots],
+                            # resultados dos serviços que o cliente usou (simulação, planejamento, revisão...), com PDF
+                            "resultados": [{"rid": r["rid"], "slug": r["slug"], "nome": next((x["nome"] for x in _esp.SERVICOS if x["slug"] == r["slug"]), r["slug"].replace("-", " ").capitalize()),
+                                            "em": r["em"].isoformat() if isinstance(r.get("em"), datetime) else r.get("em")}
+                                           async for r in db.motor_resultados.find({"user_id": t["user_id"], "office_id": None}, {"_id": 0, "rid": 1, "slug": 1, "em": 1}).sort("em", DESCENDING).limit(20)]}
     if "relatorio" in t["itens"]:
         out["pecas"] = [_peca_out(x) for x in await db.pecas.find({"user_id": t["user_id"], "office_id": None}, {"_id": 0, "fatos": 0}).sort("created_at", DESCENDING).to_list(20)]
     if "documentos" in t["itens"]:
         docs = await db.documents.find({"user_id": t["user_id"], "deleted_at": None, "generated": {"$ne": True}, "legal_internal": {"$ne": True}},
                                        {"_id": 0, "doc_id": 1, "kind": 1, "filename": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(100)
-        out["documentos"] = [{**_iso_all(d), "tipo": KIND_LABEL.get(d["kind"], d["kind"])} for d in docs]
+        vistos, unicos = set(), []
+        for d in docs:  # o mesmo arquivo enviado várias vezes aparece uma vez só (o mais recente)
+            if (d["kind"], d.get("filename")) not in vistos:
+                vistos.add((d["kind"], d.get("filename"))); unicos.append(d)
+        out["documentos"] = [{**_iso_all(d), "tipo": KIND_LABEL.get(d["kind"]) or {"carta_ppp": "Carta de pedido do PPP"}.get(d["kind"]) or "Documento"} for d in unicos]
     if "mapa_prova" in t["itens"]:
         m = await db.conferencias_motor.find_one({"user_id": t["user_id"]}, {"_id": 0, "entrada": 1}, sort=[("created_at", DESCENDING)])
         ent = (m or {}).get("entrada") or {}
@@ -18316,6 +18392,20 @@ async def transferencia_documento(transf_id: str, doc_id: str, ctx=Depends(offic
         raise HTTPException(status_code=404, detail="not_found")
     content, ctype = await run_in_threadpool(_get_object_sync, d["storage_path"])
     return Response(content=content, media_type=ctype)
+
+
+@api.get("/office/transferencias/{transf_id}/resultado/{rid}/pdf")
+async def transferencia_resultado_pdf(transf_id: str, rid: str, ctx=Depends(office_ctx)):
+    """Resultado de serviço do cliente compartilhado com o escritório (simulação, planejamento etc.)."""
+    t = await _tr_vinculada(transf_id, ctx)
+    if "relatorio" not in t["itens"]:
+        raise HTTPException(status_code=403, detail="fora_do_escopo")
+    d = await db.motor_resultados.find_one({"rid": rid, "user_id": t["user_id"], "office_id": None}, {"_id": 0})
+    if not d:
+        raise HTTPException(status_code=404, detail="not_found")
+    logo, cor, ativa = await _marca(ctx["office"])
+    off = ctx["office"]
+    return _motor_res_pdf(d, {"nome": off.get("name") or "", "logo": logo, "cor": cor} if ativa else None, off.get("name") or "", off.get("kind") or "escritorio")
 
 
 @api.get("/office/transferencias/{transf_id}/relatorio/{motor_id}/pdf")
@@ -21238,11 +21328,51 @@ async def _carregar_novos_base():
             lst.append({**n["item"]})
 
 
+# Temas da TNU sobre tempo especial: entram na curadoria como pendentes (texto oficial da tese); só fundamentam peças depois de aprovados
+TEMAS_TNU = [
+    {"titulo": "Tema 213 da TNU: eficácia do EPI no PPP", "processo": "Tema 213 - PEDILEF 0004439-44.2010.4.03.6318/SP", "data_decisao": "2020-06-19",
+     "enunciado": "I - A informação no Perfil Profissiográfico Previdenciário (PPP) sobre a existência de equipamento de proteção individual (EPI) eficaz pode ser fundamentadamente desafiada pelo segurado perante a Justiça Federal, desde que exista impugnação específica do formulário na causa de pedir, onde tenham sido motivadamente alegados: (i.) a ausência de adequação ao risco da atividade; (ii.) a inexistência ou irregularidade do certificado de conformidade; (iii.) o descumprimento das normas de manutenção, substituição e higienização; (iv.) a ausência ou insuficiência de orientação e treinamento sobre o uso adequado, guarda e conservação; ou (v.) qualquer outro motivo capaz de conduzir à conclusão da ineficácia do EPI. II - Considerando que o Equipamento de Proteção Individual (EPI) apenas obsta a concessão do reconhecimento do trabalho em condições especiais quando for realmente capaz de neutralizar o agente nocivo, havendo divergência real ou dúvida razoável sobre a sua real eficácia, provocadas por impugnação fundamentada e consistente do segurado, o período trabalhado deverá ser reconhecido como especial.",
+     "requisitos": "PPP com EPI declarado eficaz; impugnação específica do formulário (EPI inadequado ao risco, CA inexistente ou irregular, falta de manutenção, troca ou higienização, falta de treinamento, ou outro motivo de ineficácia); prova ou indício do motivo alegado.",
+     "nao_afirma": "Não afirma que o EPI eficaz é sempre afastado: sem impugnação específica e fundamentada, a informação do PPP prevalece. Não se aplica ao ruído, tratado pelo STF no Tema 555."},
+    {"titulo": "Tema 211 da TNU: exposição a agentes biológicos", "processo": "Tema 211 - PEDILEF 0501219-30.2017.4.05.8500/SE", "data_decisao": "2019-12-12",
+     "enunciado": "Para aplicação do artigo 57, §3.º, da Lei n.º 8.213/91 a agentes biológicos, exige-se a probabilidade da exposição ocupacional, avaliando-se, de acordo com a profissiografia, o seu caráter indissociável da produção do bem ou da prestação do serviço, independente de tempo mínimo de exposição durante a jornada.",
+     "requisitos": "Exposição a agentes biológicos descrita no PPP ou no LTCAT; profissiografia que mostre a exposição como parte indissociável do trabalho (ex.: atendimento a pacientes, coleta de lixo, esgoto).",
+     "nao_afirma": "Não dispensa a prova da exposição pela descrição das atividades; não reconhece o tempo especial só pelo nome do cargo nem afasta, por si, a informação de EPI eficaz."},
+    {"titulo": "Tema 383 da TNU: EPI eficaz e profissionais de saúde em hospital", "processo": "Tema 383 - PEDILEF 1004356-32.2019.4.01.3802/MG", "data_decisao": "2026-09-24",
+     "enunciado": "I - A informação de equipamento de proteção individual (EPI) eficaz constante do Perfil Profissiográfico Previdenciário (PPP) não obsta o reconhecimento da especialidade do trabalho dos profissionais de saúde, como médicos, enfermeiros, técnicos e auxiliares de enfermagem, fisioterapeutas e farmacêuticos que, no exercício habitual de suas atribuições, em ambiente hospitalar, realizem ou auxiliem diretamente procedimentos geradores de aerossol (intubação orotraqueal, ventilação não invasiva, aspiração de vias aéreas, reanimação cardiopulmonar, traqueostomia, broncoscopia e similares), prestem atendimento em caráter de urgência ou emergência em setores críticos (CTI/UTI, pronto-socorro e centro cirúrgico) ou atuem em setores/alas destinadas a pacientes com suspeita ou confirmação de doenças infectocontagiosas. II - Quanto aos profissionais de saúde em ambiente hospitalar, com exposição habitual e permanente a agentes biológicos (Temas 205 e 211/TNU) fora das hipóteses do item I, a informação de eficácia do EPI no PPP somente pode ser desconsiderada mediante impugnação específica e fundamentada, nos termos dos temas 213 da Turma Nacional de Uniformização e 1090 do Superior Tribunal de Justiça.",
+     "requisitos": "Profissional de saúde em ambiente hospitalar exposto a agentes biológicos; PPP ou LTCAT que descreva procedimento gerador de aerossol, atendimento de urgência em setor crítico (CTI/UTI, pronto-socorro, centro cirúrgico) ou atuação em ala de doenças infectocontagiosas. Fora dessas hipóteses, impugnação específica do EPI.",
+     "nao_afirma": "Não reconhece o tempo especial só pelo cargo; não se aplica a trabalhadores de limpeza e higienização hospitalar; fora do item I, o EPI eficaz só é afastado com impugnação específica."},
+    {"titulo": "Tema 317 da TNU: dosimetria do ruído e menção à NHO-01 ou NR-15", "processo": "Tema 317 - PEDILEF 5000648-28.2020.4.02.5002/ES", "data_decisao": "2025-09-18",
+     "enunciado": "A menção à dose, dosímetro ou dosimetria no PPP não é suficiente para se concluir pela observância das determinações da Norma de Higiene Ocupacional (NHO-01) da FUNDACENTRO e/ou da NR-15, nos termos do Tema 174 da TNU. É necessário menção expressa às referidas normas para indicar que as técnicas e metodologias utilizadas na aferição do ruído seguiram todos os seus preceitos.",
+     "requisitos": "Período com ruído a partir de 19/11/2003; PPP que indique a técnica de medição. Sem menção expressa à NHO-01 ou à NR-15, pedir o PPP corrigido ou o LTCAT com a norma usada.",
+     "nao_afirma": "Não afasta o ruído medido antes de 19/11/2003 nem impede provar a metodologia pelo LTCAT; não trata do EPI no ruído (STF, Tema 555)."},
+]
+
+
+async def _semear_temas_tnu():
+    """Inclui uma vez cada tema na curadoria, como pendente; se a curadoria já tem o tema (pelo número), não duplica."""
+    await db.base_aprovacoes.update_many({"por": "Inclusão inicial (temas da TNU)", "estado": "rascunho_curador"}, {"$set": {"estado": "pendente"}})
+    for t in TEMAS_TNU:
+        num = t["processo"].split(" - ")[0]
+        if await db.base_itens_novos.find_one({"tipo": "tese", "item.processo": {"$regex": f"^{num}\\b"}}, {"_id": 1}):
+            continue
+        usados = [int(m.group(1)) for x in _lista_base("tese") if (m := re.fullmatch(r"TS-(\d+)", str(x.get("codigo") or "")))]
+        usados += [int(m.group(1)) async for x in db.base_itens_novos.find({"tipo": "tese"}, {"_id": 0, "codigo": 1}) if (m := re.fullmatch(r"TS-(\d+)", x["codigo"]))]
+        codigo = f"TS-{(max(usados) if usados else 0) + 1:02d}"
+        campos = {"enunciado": t["enunciado"], "requisitos": t["requisitos"], "nao_afirma": t["nao_afirma"], "ato_fundamento": "AT-01"}
+        item = {"codigo": codigo, "titulo": t["titulo"], "tese": t["titulo"], "status": "PROPOSTA", **campos, "origem": "curadoria", "orgao": "TNU - Turma Nacional de Uniformização",
+                "processo": t["processo"], "data_decisao": t["data_decisao"], "fundamento_texto": "Lei 8.213/1991, arts. 57 e 58", "atos_apoio": "AT-12"}
+        await db.base_itens_novos.insert_one({"tipo": "tese", "codigo": codigo, "item": item, "por": "Inclusão inicial (temas da TNU)", "em": now_utc()})
+        await db.base_aprovacoes.update_one({"tipo": "tese", "codigo": codigo}, {"$setOnInsert": {"tipo": "tese", "codigo": codigo, "campos": campos, "estado": "pendente",
+                                                                                             "por": "Inclusão inicial (temas da TNU)", "em": now_utc()}}, upsert=True)
+
+
 @app.on_event("startup")
 async def _startup_novos_base():
     with suppress(Exception):
         await db.base_itens_novos.create_index([("tipo", 1), ("codigo", 1)], unique=True)  # código único mesmo com dois admins ao mesmo tempo
-        await _carregar_novos_base()
+        await _semear_temas_tnu()
+        await _base_recarregar()
 
 
 @api.post("/admin/base-curada/novo")

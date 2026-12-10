@@ -177,6 +177,7 @@ def ler(raw: str, tipo: str, teses: list | None = None, lacunas: list | None = N
     return {"titulo": (f"Relatório de fatos e lacunas: {nome}" if degradado and tipo != "recurso_guiado" else str(d.get("titulo") or nome))[:200], "secoes": secoes,
             "pendencias": pend, "aviso": AVISO_GUIADO if tipo == "recurso_guiado" else AVISO, "degradado": degradado,
             "lacunas": lacunas if degradado else [], "teses_usadas": [f"{t['codigo']} v{t.get('versao') or '1'}" for t in teses],
+            "fundamentos": _bc.fundamentos(teses, {m.group(1).upper() for x in secoes for o in x["origens"] if (m := re.match(r"tese:\s*([A-Za-z]+-\d+)", o.strip(), re.I))}),
             "pontos": mapa, "candidatas": cand, "grau": (grau or "primeiro_grau") if tipo in ("recurso", "recurso_guiado") else None,
             "resposta": _bc.RESPOSTAS["sem_tese"] if degradado else _bc.RESPOSTAS["citavel"]}
 
@@ -247,6 +248,11 @@ def paragrafos(p: dict, interno: bool = True) -> list:
         out.append("MAPA DOS PONTOS DE RECURSO")
         out.extend(f"• {x['codigo']} {x['ponto']}: " + (f"sustentado ({x['ancora']})" if x["estado"] == "sustentado" else f"levantado, falta documento ({x.get('documento') or '-'})")
                    for x in p["pontos"])
+        out.append("")
+    if p.get("fundamentos"):
+        out.append("TESES E NORMAS USADAS NESTE DOCUMENTO")
+        for f in p["fundamentos"]:
+            out.append(f"• {f['titulo']}" + (f" ({f['decisao']})" if f.get("decisao") else "") + f": {f['enunciado']} Norma: {f['norma']}.")
         out.append("")
     if not interno and p.get("tipo") in ("recurso", "recurso_guiado"):
         out.append("DOCUMENTOS PARA ANEXAR AO RECURSO")

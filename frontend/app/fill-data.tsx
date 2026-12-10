@@ -107,7 +107,7 @@ export default function FillData() {
         <View style={[styles.done, { margin: spacing.md }]} testID="fill-done">
           <MaterialCommunityIcons name="file-sign" size={56} color={colors.success} />
           <Text style={styles.doneText}>Pronto! A procuração, o termo e o contrato já foram preenchidos com os seus dados.</Text>
-          <PrimaryButton testID="fill-go-sign" title="Conferir e assinar" onPress={() => router.replace("/sign")} />
+          <PrimaryButton testID="fill-go-sign" title="Ver meus documentos" onPress={() => router.replace("/documents")} />
         </View>
       </View>
     );

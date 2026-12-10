@@ -3,7 +3,7 @@ import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, TextInput, Vie
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
-import { PecaApoio, ValidarPeca } from "@/src/components/pecas/PecaApoio";
+import { PecaApoio, PecaFundamentos, ValidarPeca } from "@/src/components/pecas/PecaApoio";
 import { QuestResp, Questionario } from "@/src/components/pecas/Questionario";
 import { PecaEditor } from "@/src/components/pecas/PecaEditor";
 import { EmitirPeca } from "@/src/components/pecas/EmitirPeca";
@@ -144,6 +144,7 @@ function PecaGuiadaCorpo({ user,  slug, gerar, listar, arquivo, extra, pedeRelat
             <Pressable testID={`${testID}-docx`} onPress={() => abrir(p.peca_id, "docx")} style={s.btnO}><Text style={s.btnOT}>Baixar Word</Text></Pressable>
           </View>}
           <Text style={s.small}>{p.aviso}</Text>
+          <PecaFundamentos p={p} testID={testID} />
           <PecaApoio p={p} testID={testID} />
           {!guiada && p.validada && (p.tipo === "recurso" || p.tipo === "recurso_guiado") ? <Protocolo p={p} profissional onNova={load} testID={testID} /> : null}
           {guiada ? null : <ValidarPeca p={p} url={guiada ? `/pecas/${p.peca_id}/validar` : `/office/pecas/${p.peca_id}/validar`} onDone={() => { setEditando(false); load(); }} onBaixar={() => abrir(p.peca_id, "docx")} testID={testID} />}

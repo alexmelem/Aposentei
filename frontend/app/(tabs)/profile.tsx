@@ -126,7 +126,7 @@ export default function Profile() {
 
       <View>
         <SectionLabel>Ajuda</SectionLabel>
-        <ListRow testID="profile-support" title="Falar com o suporte" onPress={() => router.push("/support")} />
+        <ListRow testID="profile-support" title="Ajuda e suporte" sub="Mensagem para a equipe, guia do app e atendente" onPress={() => router.push("/help" as any)} />
         <ListRow testID="profile-terms" title="Termos e privacidade" onPress={() => Linking.openURL(TERMS_URL)} />
         <ListRow testID="profile-fontes" title="Termo de isenção, aviso legal e fontes oficiais" sub="Ver aviso legal e todas as fontes oficiais" onPress={() => router.push("/fontes")} />
       </View>

@@ -23,8 +23,6 @@ export default function Adhesion() {
   const [done, setDone] = useState<any>(null);
   const [current, setCurrent] = useState<any>(null);
   const [govPending, setGovPending] = useState(false);
-  const [signed, setSigned] = useState(false);
-  useEffect(() => { if (done) api<any>("/legal-docs/status").then((s) => setSigned((s?.documents || []).length > 0 && s.documents.every((d: any) => d.signed))).catch(() => {}); }, [done]);
   useEffect(() => { if (done) api<any>("/gov-credentials").then((g) => setGovPending(!g?.saved)).catch(() => {}); }, [done]);
   const [error, setError] = useState<string | null>(null);
   const [promo, setPromo] = useState("");
@@ -124,11 +122,9 @@ export default function Adhesion() {
             <Text style={styles.doneText} testID="adhesion-status">{done.rescinded_at ? `${planName(done)} — contrato rescindido` : `${planName(done)} confirmado!`}</Text>
             {!done.rescinded_at ? <Text style={styles.exText}>{done.installments > 1 ? `Parcelas: ${done.installments}x de` : "Pagamento único de"} {Number(done.installment_value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} — só depois da concessão.</Text> : null}
             {!done.rescinded_at && done.promo_code ? <Text style={styles.promoOk} testID="adhesion-done-promo">Código {done.promo_code} aplicado: {done.promo_pct}% de desconto{done.retro_pct != null ? ` (atrasados: ${done.retro_pct}%)` : ""}.</Text> : null}
-            {done.with_lawyer && signed ? <PrimaryButton testID="adhesion-schedule" title="Escolher data da reunião com advogado" onPress={() => router.push({ pathname: "/help", params: { step: "Apoio jurídico contratado" } })} /> : null}
             {!done.rescinded_at ? (<>
             <PrimaryButton testID="adhesion-fill-data" title="Enviar meus documentos (a IA preenche o contrato)" onPress={() => router.push("/fill-data")}
               icon={<MaterialCommunityIcons name="camera" size={26} color={colors.onBrandPrimary} />} />
-            <PrimaryButton testID="adhesion-go-sign" title="Assinar procuração e documentos" variant="secondary" onPress={() => router.push("/sign")} />
             <PrimaryButton testID="adhesion-next-docs" title="Enviar documentos" variant="outline" onPress={() => router.replace("/documents")} />
             </>) : null}
             <Pressable testID="adhesion-rescind" onPress={() => router.push("/rescission")} style={styles.link} accessibilityRole="button">

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Linking, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { PendingPros } from "./PendingPros";
 import { WhatsAppSync } from "@/src/components/WhatsAppSync";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
@@ -20,7 +19,6 @@ export function CreditsPanel({ bottom }: { bottom: number }) {
   const t = d.totals;
   return (
     <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: bottom + spacing.xl }} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="admin-credits">
-      <PendingPros />
       <WhatsAppSync />
       <PrimaryButton testID="admin-compliance-pdf" title="Baixar dossiê de compliance (PDF)" variant="outline" onPress={async () => { const tk = await getToken(); Linking.openURL(`${API_URL}/api/admin/compliance.pdf?token=${encodeURIComponent(tk || "")}`); }} />
       <View style={styles.grid}>

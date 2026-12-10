@@ -107,7 +107,7 @@ def teses_da_familia(base: dict, tipo: str) -> tuple:
     cod = FAMILIA[tipo][1]
     alvo = [t for t in base["teses"] if t.get("codigo") == cod]
     # além da tese da peça, as teses de impugnação (F-) e as de conferência/revisão (CF-, RV-) fundamentam o recurso e a peça judicial
-    pref = ("F-", "CF-", "RV-") if cod in ("PAR-01", "PAR-02") else ()
+    pref = ("F-", "CF-", "RV-", "TS-") if cod in ("PAR-01", "PAR-02") else ()  # TS-: teses e decisões incluídas e aprovadas pela curadoria
     ligadas = [t for t in base["teses"] if pref and str(t.get("codigo") or "").startswith(pref)]
     ok = [dict(t, ato=atos[t["ato_fundamento"]], apoio=atos_apoio(t, atos)) for t in alvo + ligadas if tese_enunciada(t, atos)]
     return ok, [t["codigo"] for t in alvo if not tese_enunciada(t, atos)] or ([] if alvo else [cod])
@@ -117,8 +117,38 @@ def atos_citaveis(base: dict) -> list:
     return [a for a in base["atos"] if ato_publicado(a)]
 
 
+# Decisões aprovadas pela curadoria (tema/súmula com órgão): só elas podem ser citadas, pelo número e órgão registrados
+DECISOES: list = []
+_ORGAO_NOME = {"TNU": "Turma Nacional de Uniformiza\\w+", "STJ": "Superior Tribunal de Justi\\w+", "STF": "Supremo Tribunal Federal"}
+
+
+def decisao_ref(t: dict) -> dict | None:
+    """Tese de origem judicial aprovada: devolve número do tema/súmula, sigla do órgão e processo."""
+    org = str(t.get("orgao") or "").upper()
+    sig = next((k for k in _ORGAO_NOME if k in org or _ORGAO_NOME[k].split("\\")[0].upper() in org), "")
+    m = re.search(r"(Tema|S[úu]mula)\s*(?:n[ºo°.]*\s*)?(\d+)", str(t.get("processo") or "") + " " + str(t.get("titulo") or ""), re.I)
+    if not sig or not m:
+        return None
+    proc = re.search(r"PEDILEF\s*[\d.\-/A-Z]+|REsp\s*[\d.]+|ARE\s*[\d.]+|RE\s*[\d.]+", str(t.get("processo") or ""))
+    return {"tipo": m.group(1).capitalize().replace("Sumula", "Súmula"), "numero": m.group(2), "orgao": sig, "processo": proc.group(0).strip(" /") if proc else ""}
+
+
+def _sem_decisoes(texto: str) -> str:
+    """Retira do texto as citações de decisões aprovadas (ex.: "Tema 213 da TNU", "TNU, Tema 213", o número do processo)."""
+    for d in DECISOES:
+        org = f"(?:{d['orgao']}|{_ORGAO_NOME[d['orgao']]})"
+        tp = "Tema" if d["tipo"] == "Tema" else "S[úu]mula"
+        ref = rf"{tp}\s*(?:n[ºo°.]*\s*)?{d['numero']}\b"
+        texto = re.sub(rf"(?:\b(?:a|o|da|do|pela|pelo)\s+)?{org}\s*,?\s*(?:[a-zçãéêíóõú]+\s+){{0,4}}{ref}", " ", texto, flags=re.I)  # "a TNU decidiu no Tema 213"
+        texto = re.sub(rf"{ref}(?:\s*(?:/|,|-|da|do|pela|pelo)\s*(?:a\s+|o\s+)?{org})?", " ", texto, flags=re.I)
+        if d.get("processo"):
+            texto = texto.replace(d["processo"], " ")
+    return texto
+
+
 def varrer(texto: str, citaveis: list) -> list:
-    """G6: varredura bloqueante. Devolve os trechos acusados com o motivo."""
+    """G6: varredura bloqueante. Devolve os trechos acusados com o motivo. Decisão aprovada pela curadoria pode ser citada."""
+    texto = _sem_decisoes(texto)
     achados = []
     for rx, motivo in ((_JURIS, "citação de julgado"), (_PROMESSA, "promessa ou garantia de resultado"), (_PERCENT, "percentual de êxito"),
                        (_GENERICA, "norma genérica sem identificação"), (_PRAZO_ORGAO, "promessa de prazo de órgão"), (_DINHEIRO, "valor calculado")):
@@ -163,16 +193,20 @@ def _frase(t, n: int = 220) -> str:
 
 
 def _ato_txt(a: dict) -> str:
-    return f"{a.get('tipo')} {a.get('numero')} de {a.get('data')}"
+    d = str(a.get("data") or "")
+    d = f"{d[8:10]}/{d[5:7]}/{d[:4]}" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) else d  # dd/mm/aaaa para o leitor
+    return f"{a.get('tipo')} {a.get('numero')} de {d}"
 
 
 def bloco_teses(teses: list) -> str:
     if not teses:
         return ""
-    return ("TESES DA BASE (use somente estas, pelo código; cite o ato pelo tipo, número e data, ex.: Lei nº 8.213, de 24/07/1991). "
+    return ("TESES DA BASE (use somente estas, pelo código; a tese marcada com 'decisão' é exceção à regra de não citar julgado: cite só aquela decisão, do jeito indicado; cite o ato pelo tipo, número e data, ex.: Lei nº 8.213, de 24/07/1991). "
             "No texto ao titular nunca escreva versão (v1), 'a base registra', 'nível de verificação' nem códigos internos:\n") + "\n".join(
         f"{t['codigo']} v{t.get('versao') or '1'}: {t['enunciado']} | requisitos: {t['requisitos']} | não afirma: {t.get('nao_afirma') or '-'} | "
         f"ato: {_ato_txt(t['ato'])}"
+        + (f" | decisão: pode citar exatamente como \"{d['tipo']} {d['numero']} da {d['orgao']}\"" + (f" ({d['processo']})" if d.get("processo") else "")
+           if (d := decisao_ref(t)) and t.get("status") == "ENUNCIADA" else "")
         + ("".join(f" | apoio: {_ato_txt(x)} ({_frase(x.get('observacao'))})" for x in t.get("apoio") or []))
         for t in teses) + ("\nAtos de apoio: cite junto com o ato principal quando o caso tratar do assunto descrito; enunciado do CRPS só quando o benefício for o do enunciado, e então use o que o enunciado afirma como argumento. "
         "Escreva como o titular escreveria: nunca 'como apoio', 'tese', 'fundamento da camada' nem regras internas de montagem.")
@@ -222,6 +256,19 @@ RESPOSTAS = {
     "sem_tese": ("O que o seu documento mostra é um ponto que a nossa base ainda não cobre. Vou te entregar o que foi encontrado e o que falta, em formato de conferência, "
                  "sem indicar caminho. Assim você não recebe uma direção que a base não sustenta, e o que eu te dou continua sendo útil para a conversa com um advogado."),
 }
+
+
+def fundamentos(teses: list, usados: set) -> list:
+    """Teses aprovadas que a peça usou (origem tese:<código> em algum parágrafo), com o texto e a norma: vão ao fim do documento."""
+    out = []
+    for t in teses:
+        if t["codigo"] not in usados:
+            continue
+        d = decisao_ref(t)
+        out.append({"codigo": t["codigo"], "titulo": t.get("titulo") or t.get("tese") or t["codigo"], "enunciado": t.get("enunciado") or "",
+                    "norma": _ato_txt(t["ato"]) + "".join(f"; {_ato_txt(x)}" for x in t.get("apoio") or []),
+                    "decisao": f"{d['tipo']} {d['numero']} da {d['orgao']}" + (f" ({d['processo']})" if d.get("processo") else "") if d else ""})
+    return out
 
 
 def ressalva(data_txt: str) -> str:

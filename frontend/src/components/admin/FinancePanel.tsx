@@ -4,7 +4,6 @@ import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
-import { SplitReport } from "@/src/components/admin/SplitReport";
 
 const brl = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const dt = (d?: string) => (d ? d.split("-").reverse().join("/") : "-");
@@ -58,8 +57,6 @@ export function FinancePanel({ bottom }: { bottom: number }) {
         <Box label="A vencer" value={brl(t.open)} color={colors.info} />
         <Box label="Em atraso" value={brl(t.overdue)} color={colors.error} />
       </View>
-
-      <SplitReport />
 
       <ClosePlans />
 

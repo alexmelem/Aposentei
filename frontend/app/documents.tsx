@@ -54,6 +54,8 @@ export default function Documents() {
   const insets = useSafeAreaInsets();
   const { kind: qKind } = useLocalSearchParams<{ kind?: string }>();
   const [kind, setKind] = useState(qKind || "rg");
+  const [todos, setTodos] = useState(false);  // lista completa de tipos fica recolhida
+  const [cats, setCats] = useState<string[]>([]);  // documentos enviados, recolhidos por categoria
   const [reqs, setReqs] = useState<{ required: Req[]; optional: Req[] }>({ required: [], optional: [] });
   const [notice, setNotice] = useState<string | null>(null);
   const [problema, setProblema] = useState<{ tipo: string; titulo: string; texto: string; dica?: string | null } | null>(null);
@@ -145,8 +147,11 @@ export default function Documents() {
             </View>
           </View>
         ) : null)}
-        <Text style={styles.sub}>Todos os tipos</Text>
-        {CATS.map((c) => (
+        <Pressable testID="docs-todos-tipos" onPress={() => setTodos(!todos)} style={styles.toggle} accessibilityRole="button" accessibilityState={{ expanded: todos }}>
+          <Text style={[styles.sub, { flex: 1 }]}>Outro tipo de documento</Text>
+          <MaterialCommunityIcons name={todos ? "chevron-up" : "chevron-down"} size={26} color={colors.muted} />
+        </Pressable>
+        {todos && CATS.map((c) => (
           <View key={c.key} style={styles.kinds}>
             {KINDS.filter((k) => k.cat === c.key).map((k) => (
               <Pressable key={k.key} testID={`doc-kind-${k.key}`} onPress={() => setKind(k.key)} style={[styles.kind, kind === k.key && styles.kindOn]}>
@@ -171,20 +176,27 @@ export default function Documents() {
 
         <Text style={styles.label}>Documentos enviados ({docs.length})</Text>
         {docs.length === 0 ? <Text style={styles.empty} testID="docs-empty">Nenhum documento ainda.</Text> : null}
-        {docs.some((d) => GENERATED[d.kind]) ? (
-          <PrimaryButton testID="docs-go-sign" title="Ler e assinar procuração e documentos" variant="secondary" onPress={() => router.push("/sign")}
-            icon={<MaterialCommunityIcons name="draw-pen" size={26} color={colors.onBrandSecondary} />} />
-        ) : null}
         {CATS.map((c) => {
           const list = docs.filter((d) => !GENERATED[d.kind] && catOf(d.kind) === c.key);
           return list.length ? (
             <View key={c.key} style={{ gap: spacing.sm }} testID={`docs-cat-${c.key}`}>
-              <View style={styles.catHead}><MaterialCommunityIcons name={c.icon as any} size={26} color={colors.brandPrimary} /><Text style={styles.sub}>{c.label} ({list.length})</Text></View>
-              {list.map((d) => <DocCard key={d.doc_id} d={d} />)}
+              <Pressable testID={`docs-cat-toggle-${c.key}`} onPress={() => setCats((x) => (x.includes(c.key) ? x.filter((y) => y !== c.key) : [...x, c.key]))} style={[styles.catHead, styles.toggle]} accessibilityRole="button" accessibilityState={{ expanded: cats.includes(c.key) }}>
+                <MaterialCommunityIcons name={c.icon as any} size={26} color={colors.brandPrimary} />
+                <Text style={[styles.sub, { flex: 1 }]}>{c.label} ({list.length})</Text>
+                <MaterialCommunityIcons name={cats.includes(c.key) ? "chevron-up" : "chevron-down"} size={26} color={colors.muted} />
+              </Pressable>
+              {cats.includes(c.key) ? list.map((d) => <DocCard key={d.doc_id} d={d} />) : null}
             </View>
           ) : null;
         })}
-        {docs.filter((d) => GENERATED[d.kind]).map((d) => <DocCard key={d.doc_id} d={d} />)}
+        {docs.some((d) => GENERATED[d.kind]) ? (
+          <Pressable testID="docs-cat-toggle-gerados" onPress={() => setCats((x) => (x.includes("gerados") ? x.filter((y) => y !== "gerados") : [...x, "gerados"]))} style={[styles.catHead, styles.toggle]} accessibilityRole="button" accessibilityState={{ expanded: cats.includes("gerados") }}>
+            <MaterialCommunityIcons name="file-document-edit-outline" size={26} color={colors.brandPrimary} />
+            <Text style={[styles.sub, { flex: 1 }]}>Cartas geradas pelo app ({docs.filter((d) => GENERATED[d.kind]).length})</Text>
+            <MaterialCommunityIcons name={cats.includes("gerados") ? "chevron-up" : "chevron-down"} size={26} color={colors.muted} />
+          </Pressable>
+        ) : null}
+        {cats.includes("gerados") ? docs.filter((d) => GENERATED[d.kind]).map((d) => <DocCard key={d.doc_id} d={d} />) : null}
       </ScrollView>
     </View>
   );
@@ -224,6 +236,7 @@ function DocCard({ d }: { d: Doc }) {
 }
 
 const styles = StyleSheet.create({
+  toggle: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 52, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   problema: { gap: spacing.sm, padding: spacing.lg, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
   problemaT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   problemaS: { fontSize: fontSize.base, lineHeight: 24, color: colors.onSurface },

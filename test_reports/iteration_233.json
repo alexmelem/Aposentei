@@ -1,0 +1,58 @@
+{
+  "summary": "Iter233. Backend: 18/18 passed (new test_iter233_suporte_transferencia.py + iter232 regression, skipping the backend restart test). Support requests work end to end: user creates one, admin replies, admin concludes, user sees the reply. Client code to lawyer works end to end: client generates the code, test_owner_desat opens the case in /office-transferencia, and the code is single-use. The iter232 ppp_analise and base_curada retests pass. UI checked at 390x844 and 1440x900 on client, office, contábil/empresa spaces and the admin area. The new /help screen with 5 collapsible sections works. Reports (motor PDF, conference PDF) open with readable content. Problems found: /sign (Documentos > 'Ler e assinar procuração e documentos') spins forever because /api/legal-docs/status returns 410. The admin Financeiro tab shows a split-report error (410). The iter232 escritorio ?perfil=empresa retest still shows the PainelEspaco and QuizPerfil under the create form. /espaco-servico/[slug] shows the raw slug as the title for 18 services from other profiles. Tab label and layout problems are listed below. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/espaco/servico/{slug}/pagina", "issue": "For an office whose kind is not the service's profile (e.g. escritorio opening folha-pagamento, auditoria-exposicao, simulacao-desoneracao, *-trabalhador; 18 slugs), 'nome' falls back to the slug (server.py ~16413-16414: it only looks in CATALOGO[ctx.office.kind]). Fallback should search all catalogs."},
+      {"endpoint": "base_curada._ato_txt", "issue": "Formats 'YYYY-MM-DD' to dd/mm/aaaa (OK) but a datetime string like '2022-03-28T00:00:00' is printed raw. Edge case: parse the first 10 chars."},
+      {"endpoint": "server.py marketplace dead code", "issue": "The /lawyers, /appointments, /doctor/*, /admin/pros/* handlers are still in server.py (blocked by the 410 middleware). Text at ~11909 still says 'Você já aparece no diretório e no mural'. This is dead code from the removed services and should be deleted. server.py is >21k lines."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/sign.tsx (Assinar documentos)", "issue": "Infinite spinner: calls /api/legal-docs/status and /legal-docs/autentique, both blocked by the 410 marketplace_encerrado middleware. Reached from Documentos (docs-go-sign 'Ler e assinar procuração e documentos', app/documents.tsx:175), declarations.tsx:73/91 (decl-go-sign), fill-data.tsx:110 (fill-go-sign) and adhesion.tsx:130. This is left over from hiring a lawyer (procuração). Remove the buttons and screen, or give it a working endpoint.", "testID": "docs-go-sign", "priority": "HIGH"},
+      {"component": "Admin > Financeiro (FinancePanel > SplitReport)", "issue": "Shows 'Não foi possível carregar o relatório de repasses.' because /api/admin/finance/split-report returns 410 (marketplace repasses). Remove SplitReport from src/components/admin/FinancePanel.tsx. LegalChatsPanel.tsx (/admin/legal-chats, also 410) is dead too.", "testID": "admin-tab-financeiro", "priority": "HIGH"},
+      {"component": "escritorio.tsx ?perfil=empresa&servico=folha-pagamento (iter232 retest)", "issue": "PARTIAL FAIL. The EspacoSeletor is gone, but the office tab bar (Início/Clientes/Casos/...), PainelEspaco (painel-teste-gratis, painel-assentos 'Usuários conectados 1 de 2' of the current escritório) and QuizPerfil still render under the 'Qual é a empresa?' form. Lines 263-264 and the tab bar (~120-130) need '&& !faltaEspaco'.", "testID": "painel-teste-gratis", "priority": "MEDIUM"},
+      {"component": "/espaco-servico/[slug] title", "issue": "The header card shows the raw slug ('auditoria-exposicao', 'folha-pagamento') plus '0 crédito(s) por uso' for services of another profile (backend nome fallback, see backend minor).", "testID": "espaco-servico", "priority": "MEDIUM"},
+      {"component": "Tab 'Meu caso' label", "issue": "app/minhas-funcoes.tsx:34 <Stack.Screen options={{title:'Minhas funções'}}/> overrides the tab title when rendered inside (tabs)/meu-caso. At 390 the label wraps to 2 lines ('Minhas / funções'). On desktop it overflows the sidebar pill (text taller than its highlight). It also no longer matches 'Meu caso'.", "testID": "meu-caso tab", "priority": "MEDIUM"},
+      {"component": "help.tsx 'Código para o advogado' > help-inserir-codigo", "issue": "Shown to consumers. A consumer tapping it gets /office-transferencia 'Esta área é para profissionais'. Show it only to professionals, or rename it 'Sou advogado: inserir código'.", "testID": "help-inserir-codigo", "priority": "LOW"},
+      {"component": "office-transferencia opened case", "issue": "Document labels show raw keys ('carta_ppp: Carta pedido de PPP ...'), while others are humanized ('CNIS com remunerações (extrato do INSS)'). The list also repeats the same CNIS many times with no grouping or collapsing.", "testID": "transf-aberto", "priority": "LOW"},
+      {"component": "help.tsx reschedule branch", "issue": "help.tsx:58 posts /appointments/{id}/reschedule, which returns 410. Dead path, remove it.", "testID": "help-confirm", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Meu caso (minhas-funcoes.tsx)", "issues": ["Button style btnO (line 104) has no paddingHorizontal: 'Avisos de acompanhamento (no app e no celular)' text touches the border at 390 and wraps 2 lines (funcoes-avisos, also funcoes-gerenciar-plano/funcoes-plano-reativar).", "12px labels 'Próximo passo · N de 4' (raise to 14)."]},
+      {"screen": "Documentos tab", "issues": ["Very long: ~12.6k px scroll (~15 screens) and ~8.8k chars at 390. Group the document list into collapsible sections (Enviados / Faltando / Assinar) or tabs."]},
+      {"screen": "Meu escritório > Serviços", "issues": ["~5.9k px scroll with 43 texts at 12-13px ('Sem gastar crédito', descriptions). Use collapsible groups by area or a carousel per category, with min 14px font.", "6 office tabs (Carteira…Conta) in a horizontal scroller: only 3 fit at 390 and there is no scroll affordance. Same for admin group/sub-tab chips ('Pedidos de suporte' is cut at the edge)."]},
+      {"screen": "Home / Início", "issues": ["'N serviços · na assinatura' at 13px; 'Tudo parte do documento e cita a página' 13px."]},
+      {"screen": "Touch targets", "issues": ["AiNotice 'Saiba mais' link 68x15 (Documentos, PPP, CNIS): src/components/AiNotice.tsx:19, wrap in Pressable with hitSlop/minHeight 44.", "profile-official-notice-links-inss / -meuinss links 17px tall on Conta."]},
+      {"screen": "Typography (global)", "issues": ["Multi-line titles use lineHeight 1.2 (18/21.6, 22/26.4, 28/33.6), e.g. Meu caso service titles, Documentos items, help section titles, 'Painel da equipe'. Use >=1.3 (18/24, 22/30) for wrapped titles to ease reading."]},
+      {"screen": "Desktop 1440x900", "issues": ["/help, /admin, /admin/curadoria and /admin/base-curada stretch to full width (textarea 1374px, curadoria input 1408px). Add maxWidth ~960 centered like Documentos (968). Meu caso cards are 1208px wide, so lines are too long to read comfortably.", "Admin header 'Painel da equipe' wraps 2 lines at 390 with the e-mail squeezed underneath."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter233_suporte_transferencia.py", "/app/backend/tests/test_iter232_temas_tnu_fundamentos.py", "/app/test_reports/pytest/pytest_iter233.xml"],
+  "action_items": [
+    "HIGH: /sign is a dead screen (410 legal-docs). Remove docs-go-sign (documents.tsx:175), decl-go-sign/redirect (declarations.tsx:73,91), fill-go-sign (fill-data.tsx:110), adhesion-go-sign, or reimplement without legal-docs.",
+    "HIGH: Remove SplitReport from the admin FinancePanel (410 split-report error visible in Admin > Financeiro). Delete LegalChatsPanel.",
+    "MEDIUM: escritorio.tsx add !faltaEspaco to the tab bar, PainelEspaco (line 263) and QuizPerfil (line 264) (iter232 retest still failing).",
+    "MEDIUM: server.py /espaco/servico/{slug}/pagina: take nome from any CATALOGO profile or _esp.SERVICOS regardless of kind (18 slugs show raw slug).",
+    "MEDIUM: minhas-funcoes.tsx:34: don't set the Stack title when embedded in the tab (tab label becomes 'Minhas funções' and wraps or overflows).",
+    "Design: add paddingHorizontal 16 to btnO in minhas-funcoes.tsx; lineHeight >=1.3 for multi-line titles; min font 14 for 12-13px labels; 44px targets for AiNotice 'Saiba mais' and profile official links.",
+    "Design: collapse the long Documentos list and the Office Serviços tab into collapsible groups; add maxWidth to /help, admin and curadoria on desktop.",
+    "Cleanup of old services: choose-profile.tsx HOME has /doctor and /lawyer routes (screens no longer exist); MedicalCard.tsx:10 comment; help.tsx reschedule /appointments; server.py dead marketplace handlers and 'diretório e mural' text (~11909).",
+    "Low: hide help-inserir-codigo for consumers; humanize doc type 'carta_ppp' in office-transferencia; _ato_txt handle datetime strings."
+  ],
+  "critical_code_review_comments": [
+    "MotorServico.tsx:103 opens the PDF with the JWT in the query string (?token=...). The token can leak to browser history and proxy logs. Prefer a short-lived download ticket (there is /office/pdf/{ticket}).",
+    "server.py is >21k lines with dead marketplace code. Split it into modules.",
+    "Support pedidos: limit of 5 open per user OK, Pydantic validation OK, _id excluded OK. admin GET has no pagination beyond limit 300."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter233_suporte_transferencia.py (new)"],
+  "success_rate": {"backend": "100% (18/18)", "frontend": "~75% (new flows pass; /sign, admin Financeiro, escritorio faltaEspaco and espaco-servico title fail)"},
+  "seed_data_creation": "None kept. Created and deleted: support pedidos (API + sp_67141206f81a), transferências (API + tr_441dcddaf8), related notifications, transferencia_tentativas of the last 40 min for test_owner_desat, and 2 support_messages (atendente test). Pedido sp_b300b1995133 'TEST_ não consegui gerar o relatório' was NOT created by me and was left. TS-01..04 untouched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Tokens: POST /api/auth/senha/entrar {cpf:'99856982901', senha:'teste123'} for the client; /api/auth/login for equipe and test_owner_desat. Web: localStorage 'inss_facil_token' = JSON.stringify(token). The equipe account opens a profile selector first (tap 'Equipe de Suporte Administrativo'). The help 'mensagem' section is OPEN by default (tapping it closes it). aria-expanded is not rendered, so check for [data-testid=suporte-pedido]. Office test_owner_desat has 0 clients, so the ficha/pendências PDF could not be tested via UI. Motor PDF: /api/motores/resultado/mr_cea94531150844/pdf?token=. Admin tabs: admin-group-{tarefas,clientes,servicos,financeiro,mais} then admin-tab-{key}.",
+  "rca_of_issue": "/sign spinner and Financeiro error: the MARKETPLACE_OFF_PREFIXES middleware (server.py ~85-93) returns 410 for /api/legal-docs and /api/admin/finance/split-report. The frontend screens using them were not removed, and sign.tsx has no error state, so it keeps spinning."
+}

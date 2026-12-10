@@ -1,0 +1,43 @@
+{
+  "summary": "Iter232: Temas 213/211/383/317 da TNU no PPP, semeadura e aprovação na curadoria, varrer com decisão aprovada, fundamentos nas peças e 'Voltar ao serviço'. Backend: 12/13 pytest passaram (tests/test_iter232_temas_tnu_fundamentos.py). Casos A–E do PPP passaram. TS-01..04 semeados uma vez só, sem duplicar depois de 3 reinícios. Aprovar TS-04 deixa estado 'aprovada' e pendente=false mesmo depois de reiniciar o backend; o estado original foi restaurado depois. O varrer aceita Tema 213/TNU em 5 formas de escrita e continua acusando o Tema 1090 do STJ. pecas.ler/paragrafos/_peca_out passaram, e GET /api/pecas devolve fundamentos sem código. O teste que falhou é um caso extra que eu escrevi: profissional que não é de saúde é tratado como profissional de saúde no Tema 383. Frontend (390x844): 'Usar' num serviço de empresa para test_owner_desat (que só tem escritório) leva a /escritorio?perfil=empresa&servico=folha-pagamento, mostra o PrimeiroAto (primeiro-ato-pedido-empresa) e, ao criar, abre sozinho /espaco-servico/folha-pagamento. O bloco servico-peca-fundamentos aparece com tese, decisão, enunciado e norma, sem o código TS-01. A tela /admin/curadoria (aba Teses, Só pendentes) mostra TS-01..04 com o texto. A regressão iter231 passou (16/16). Nenhum pacote obsoleto encontrado nos arquivos revisados.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "ppp_analise._saude_hospital/_saude_critica (Tema 383)", "issue": "A busca por palavras dá falsos positivos. 'enferm' (em _PROF_SAUDE) também casa com o setor 'Enfermaria', 'medic' casa com 'médico' ou 'medicamentos' na descrição, e 'farmac' casa com 'Farmácia hospitalar'. Resultado: Auxiliar de limpeza no setor Enfermaria, Almoxarife na Farmácia hospitalar e Recepcionista do Pronto-socorro ('encaminha ao atendimento médico') são tratados como profissionais de saúde. O recepcionista ainda cai em setor crítico, então recebe 'favoravel: EPI eficaz não afasta o tempo especial' e o alerta de EPI eficaz some. O Tema 383 exclui expressamente a limpeza hospitalar. Para reproduzir: tests/test_iter232_temas_tnu_fundamentos.py::TestPPPTemasTNU::test_limpeza_hospitalar_em_enfermaria."},
+      {"endpoint": "ppp_analise.analisar (precedentes)", "issue": "TNU-213 entra em qualquer período com EPI eficaz 'S', inclusive quando o único agente é ruído (ex.: caso C). O próprio texto do Tema 213 diz que ele não se aplica ao ruído (STF, Tema 555). Além disso, TNU-317 entra quando a técnica está vazia (ramo genérico 'ruido_tecnica'), embora o Tema 317 trate só da menção a dose/dosimetria."},
+      {"endpoint": "base_curada.varrer", "issue": "Uma frase natural como 'a TNU decidiu no Tema 213' continua acusada como 'citação de julgado', mesmo com o Tema 213 aprovado. Isso pode barrar peças pela G6 quando a IA escreve dessa forma."},
+      {"endpoint": "tests/test_iter231 cleanup / _BASE em memória", "issue": "A limpeza do teste iter231 apaga o TS-05 do banco, mas não recarrega a base em memória. Até o próximo reinício, a curadoria mostrava um TS-05 fantasma. Eu reiniciei o backend para tirar. É um problema do teste, não do produto."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/escritorio?perfil=empresa&servico=...", "issues": ["Durante a criação do espaço de empresa (faltaEspaco), o cabeçalho diz 'Minha empresa', mas abaixo do formulário continuam aparecendo o EspacoSeletor e o painel inteiro do escritório atual ('Olá, Dono / Escritório Teste Desativar', Ações rápidas). Isso confunde: o ideal é esconder o painel (d && !outro && !faltaEspaco) enquanto o formulário estiver aberto."]},
+      {"screen": "PecaFundamentos (servico-peca-fundamentos)", "issues": ["A norma aparece com data no formato ISO ('Lei 8.213/1991 de 1991-07-24'). Num app PT-BR o esperado é dd/mm/aaaa. Vem de base_curada._ato_txt e também vai para o PDF/DOCX."]},
+      {"screen": "/admin/curadoria (Teses)", "issues": ["Os temas recém-semeados mostram 'Correção salva, falta autorizar', porque o estado é rascunho_curador, embora nenhum curador tenha corrigido nada. Um rótulo como 'Incluído, falta autorizar' seria mais claro."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter232_temas_tnu_fundamentos.py", "/app/test_reports/pytest/pytest_iter232.xml"],
+  "action_items": [
+    "ppp_analise: reconhecer o profissional de saúde só pela função/CBO (não pelo setor) e excluir limpeza/higienização, recepção e almoxarifado. Exemplo: aplicar _PROF_SAUDE apenas em p['funcao'] e p['cbo'], com uma lista de exclusão. Trocar 'enferm' por 'enfermeir'/'enfermagem' e 'medic' por 'medico' como função.",
+    "ppp_analise: não incluir TNU-213 quando o EPI eficaz é só de ruído; incluir TNU-317 só no ramo de dose/dosimetria (usar outro assunto no ramo genérico de técnica ausente).",
+    "escritorio.tsx: esconder o EspacoSeletor e o painel do espaço atual enquanto faltaEspaco estiver ativo.",
+    "base_curada._ato_txt: formatar a data como dd/mm/aaaa.",
+    "(Opcional) base_curada._sem_decisoes: aceitar também a forma '<órgão> ... no Tema N' com palavras no meio."
+  ],
+  "critical_code_review_comments": [
+    "server.py tem mais de 21.000 linhas, muito acima do limite de 700. TEMAS_TNU/_semear_temas_tnu poderiam ir para um módulo próprio (ex.: base_curada_seed.py).",
+    "_startup_novos_base põe create_index, _semear_temas_tnu e _base_recarregar no mesmo suppress(Exception). Se o create_index falhar, a semeadura e o recarregamento são pulados sem nenhum aviso. Melhor separar e registrar o erro em log.",
+    "_semear_temas_tnu só evita duplicar pelo regex '^Tema N' em item.processo. Se a curadoria já tiver incluído o mesmo tema com o processo sem o prefixo 'Tema N', ele é duplicado.",
+    "ppp_analise._tem: as palavras longas casam como prefixo, sem limite de palavra no fim, e por isso dão os falsos positivos descritos acima."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter232_temas_tnu_fundamentos.py (novo)"],
+  "success_rate": {"backend": "92% (12/13; a falha é um bug real de falso positivo no Tema 383)", "frontend": "100% (3/3 fluxos: Voltar ao serviço, PecaFundamentos, curadoria com TS-01..04)"},
+  "seed_data_creation": "Dados temporários, todos apagados pelo id: espaço TEST_Empresa Iter232 (of_e03ef0af34ae) e seu membro; peça pc_TEST232 e pedido sp_TEST232 para teste@inssfacil.com (para ver o bloco de fundamentos); TS-04 aprovado e depois restaurado em base_aprovacoes para o documento original (rascunho_curador), com o log TEST_Curador apagado. O perfil_inicial de test_owner_desat voltou para 'escritorio'. O backend foi reiniciado 3 vezes. Ficaram registros de _saude_rodar em base_revisoes, gerados pela aprovação de teste.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "TS-01..04 estão em db.base_itens_novos, pendentes (rascunho_curador): não apagar. Para ver PecaFundamentos no cliente, a página /servico/<slug> precisa estar liberada: crie um servico_pedidos {status:'pago'} TEST e uma peça com fundamentos, e apague depois. Token no web: localStorage 'inss_facil_token' = JSON.stringify(token). A conta equipe abre primeiro um seletor de perfil (tocar 'Equipe de Suporte Administrativo'). Na curadoria, o filtro padrão é 'Leis e normas': clique em curadoria-filtro-tese.",
+  "rca_of_issue": "Falso positivo no Tema 383: _saude_hospital junta funcao, setor, descricao e cbo num só texto e procura nele prefixos como 'enferm', 'medic' e 'farmac'. Por isso o setor 'Enfermaria' ou a palavra 'médico' na descrição fazem qualquer trabalhador do hospital ser tratado como profissional de saúde. Correção: procurar a profissão só em funcao/cbo e aplicar uma lista de exclusão."
+}

@@ -28,7 +28,7 @@ export function OutrosPerfis({ atual, testID = "outros-perfis" }: { atual: strin
       await refresh();
       if (p === "consumidor") router.push({ pathname: "/servico/[slug]", params: { slug } } as any);
       else if (r.espaco) router.push({ pathname: "/espaco-servico/[slug]", params: { slug } } as any);
-      else router.push({ pathname: "/escritorio", params: { perfil: p } } as any);  // ainda sem espaço desse tipo: cria e depois usa
+      else router.push({ pathname: "/escritorio", params: { perfil: p, servico: slug } } as any);  // ainda sem espaço desse tipo: cria e abre o serviço sozinho
     } catch { /* fica na tela */ } finally { setBusy(""); }
   };
   return (

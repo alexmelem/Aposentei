@@ -11,6 +11,8 @@ const TOPICOS: [string, string, string][] = [
   ["lightbulb-on-outline", "Não sei qual escolher", "Em toda escolha técnica (tipo de aposentadoria, grau do tempo especial, deficiência) toque na lâmpada: cada opção é explicada e, ao tocar na explicação, ela já fica escolhida."],
   ["chart-timeline-variant", "Simulação e pedido de benefício", "Comparamos todas as regras, inclusive as antigas (direito adquirido, proporcional, professor, rural e híbrida), com a data pelo dia do aniversário e o valor estimado. O tempo até 13/11/2019 vem do CNIS; meses sem contribuição depois da Reforma são avisados."],
   ["folder-account-outline", "Ficha do cliente (profissionais)", "Em Meu escritório > Clientes, abra o cliente: checklist de documentos com progresso, linha do tempo do CNIS com pendências por cor, salários mês a mês, pedido de acerto pronto e relatório de pendências em PDF."],
+  ["key-chain-variant", "Código para o advogado", "O cliente gera um código de 6 dígitos em Conta > Levar meu caso a um advogado e escolhe o que compartilhar. O advogado digita o código em Meu escritório > Abrir caso de cliente por código e vê o cálculo e os documentos."],
+  ["email-edit-outline", "Pedir suporte à equipe", "Em Ajuda e suporte > Mensagem para a equipe, escolha o assunto e escreva. A resposta aparece ali mesmo, em Meus pedidos."],
   ["monitor", "Usar no computador", "Abra o Aposentei! no navegador do computador com a mesma conta. A tela usa toda a largura, com mais colunas."],
 ];
 

@@ -11,6 +11,7 @@ type Serv = { slug: string; nome: string; descricao?: string; creditos?: number;
 export function ServicosEspaco({ servicos, wide, onAbrirOutro }: { servicos: Serv[]; wide: boolean; onAbrirOutro: () => void }) {
   const router = useRouter();
   const [aberto, setAberto] = useState<string | null>(null);
+  const [gAberto, setGAberto] = useState<string[]>([]);  // grupos recolhidos: só o primeiro abre sozinho
   const grupos: [string, Serv[]][] = [];
   for (const x of servicos) {
     const g = x.grupo || "Serviços";
@@ -19,10 +20,16 @@ export function ServicosEspaco({ servicos, wide, onAbrirOutro }: { servicos: Ser
   }
   return (
     <View style={{ gap: spacing.lg }} testID="office-servicos">
-      {grupos.map(([g, lista]) => (
+      {grupos.map(([g, lista], gi) => {
+        const aberta = gAberto.includes(g) !== (gi === 0);
+        return (
         <View key={g} style={{ gap: spacing.sm }}>
-          <Text style={s.grupo}>{g}</Text>
-          <View style={s.grade}>
+          <Pressable testID={`servicos-grupo-${gi}`} onPress={() => setGAberto((x) => (x.includes(g) ? x.filter((y) => y !== g) : [...x, g]))} style={s.grupoCab} accessibilityRole="button" accessibilityState={{ expanded: aberta }}>
+            <Text style={s.grupo}>{g}</Text>
+            <Text style={s.grupoN}>{lista.length} serviço{lista.length > 1 ? "s" : ""}</Text>
+            <MaterialCommunityIcons name={aberta ? "chevron-up" : "chevron-down"} size={26} color={colors.muted} />
+          </Pressable>
+          {aberta ? <View style={s.grade}>
             {lista.map((x) => {
               const [titulo, sub] = x.nome.split(" — ");
               const info = aberto === x.slug;
@@ -59,15 +66,18 @@ export function ServicosEspaco({ servicos, wide, onAbrirOutro }: { servicos: Ser
                 </View>
               );
             })}
-          </View>
+          </View> : null}
         </View>
-      ))}
+        );
+      })}
     </View>
   );
 }
 
 const s = StyleSheet.create({
-  grupo: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  grupo: { flex: 1, fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface, lineHeight: 26 },
+  grupoCab: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 56, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  grupoN: { fontSize: fontSize.sm, color: colors.muted },
   grade: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   card: { width: "100%", gap: spacing.sm, justifyContent: "space-between", padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   cardWide: { width: "48.5%" },
@@ -75,9 +85,9 @@ const s = StyleSheet.create({
   topo: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm },
   icone: { width: 48, height: 48, borderRadius: 12, backgroundColor: colors.brandTertiary, alignItems: "center", justifyContent: "center" },
   titulo: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface, lineHeight: 22 },
-  sub: { fontSize: 13, color: colors.muted, lineHeight: 19, marginTop: 2 },
+  sub: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 21, marginTop: 2 },
   meta: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.xs, flexWrap: "wrap" },
-  pill: { fontSize: 12, fontWeight: "800", color: colors.onBrandTertiary, backgroundColor: colors.brandTertiary, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, overflow: "hidden" },
+  pill: { fontSize: 14, fontWeight: "800", color: colors.onBrandTertiary, backgroundColor: colors.brandTertiary, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, overflow: "hidden" },
   pillOff: { color: colors.muted, backgroundColor: colors.surface },
   info: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, paddingHorizontal: spacing.sm },
   infoT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary },

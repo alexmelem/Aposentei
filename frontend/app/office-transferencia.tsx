@@ -54,7 +54,12 @@ function OfficeTransferencia() {
                   <Text style={s.linkT}>Conferência regra por regra ({m.contagem.comprovado} comprovados, {m.contagem.divergente} divergentes, {m.contagem.ausente} pendentes)</Text>
                 </Pressable>
               ))}
-              {!aberto.relatorio.motor.length ? <Text style={s.small}>O cliente ainda não tem relatório.</Text> : null}
+              {(aberto.relatorio.resultados || []).map((r: any) => (
+                <Pressable key={r.rid} testID={`transf-res-${r.rid}`} onPress={() => baixar(`/office/transferencias/${aberto.transf_id}/resultado/${r.rid}/pdf`)} style={s.link}>
+                  <Text style={s.linkT}>{r.nome}{r.em ? ` · ${new Date(r.em).toLocaleDateString("pt-BR")}` : ""} (PDF)</Text>
+                </Pressable>
+              ))}
+              {!aberto.relatorio.motor.length && !(aberto.relatorio.resultados || []).length ? <Text style={s.small}>O cliente ainda não tem relatório.</Text> : null}
             </>) : null}
             {aberto.pecas?.length ? (<>
               <Text style={s.t}>Minutas do cliente</Text>
