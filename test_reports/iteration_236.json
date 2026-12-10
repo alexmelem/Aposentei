@@ -1,0 +1,48 @@
+{
+  "summary": "Web preview (390x844) RevenueCat Test Store flow + Asaas regression. After login (CPF+senha), /assinar-loja shows 'Ambiente de teste' notice, Restaurar compras and site card (web). Found and FIXED a blocking bug: every package card was permanently disabled because identityReady relied on customerInfo.originalAppUserId, which stays '$RCAnonymousID:...' after logIn aliasing (confirmed via RC API: subscriber user_8d064c01ccbb has original_app_user_id=$RCAnonymousID:e1f6...). Also FIXED: after a successful purchase the 'Assinatura ativa pela loja' card only showed after reload (purchase/restore did not update the query cache). After fixes: confirm modal opens/cancels, Assinar opens Test Store dialog, 'Test valid purchase' -> 'Compra simulada concluída' + assinar-loja-ativa shown immediately, cards disabled; Restaurar -> 'Compras restauradas.'; Purchases.logIn (POST /v1/subscribers/identify) is called with the account user_id. Remaining: six-month package missing in Test Store (product pro.six_month not found -> only 2 cards), Test Store prices are $9.99/$79.99 (USD, not R$49,90/R$479,04), and the store subscription is NOT synced to the backend (no webhook/endpoint; /api/consumidor/ilimitado stays ativo=false after store purchase -> buyer gets no AI credits). Regression OK: web /ilimitado shows Asaas screen (planos, ciclos, Pix/Boleto/Cartão, Assinar), /planos, Início, Conta (no profile-assinar-loja row on web), Meu escritório open with no RevenueCat console errors. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "(missing) RevenueCat -> backend sync", "issue": "No backend integration for store purchases (grep 'revenuecat' in backend = 0). After a Test Store purchase, GET /api/consumidor/ilimitado still returns ativo=false, uso=null, so the Básico plan (5 AI credits/month) is never unlocked for store subscribers. Need RevenueCat webhook (or server-side verification via integration proxy) mapping entitlement 'pro' -> plano ilim_consumidor_basico for app_user_id=user_id, plus handling of renewal/expiration/cancel.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "/api/office/* and /api/espaco/teste-gratis", "issue": "On /escritorio a consumer without office triggers 6x 403 (prazos-autos, teste-gratis, processos, billing, uso, seats). Screen renders fine; requests should be skipped when there is no office."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "AssinarLoja package list", "issue": "Only 2 options render (Mensal, Anual). $rc_six_month missing: RevenueCat SDK logs 'Could not find product data for product ids: pro.six_month' -> the Test Store product for the six-month package is not configured/attached.", "testID": "assinar-loja-$rc_six_month", "priority": "HIGH"},
+      {"component": "AssinarLoja prices", "issue": "Test Store prices are $9.99 (monthly) and $79.99 (annual) in USD, not R$49,90 / R$479,04 configured for the plan. Test Store products need BRL prices matching memory/revenuecat.md.", "testID": "assinar-loja-$rc_monthly", "priority": "MEDIUM"},
+      {"component": "AssinarLoja identity gating (FIXED by T1)", "issue": "All package cards were disabled (aria-disabled=true) and purchase would throw identity_not_ready because identityReady used originalAppUserId, which stays $RCAnonymousID after Purchases.logIn aliasing. Fixed by tracking the logged-in RC user in state/ref after logIn succeeds.", "testID": "assinar-loja-$rc_monthly", "priority": "CRITICAL"},
+      {"component": "AssinarLoja active state after purchase (FIXED by T1)", "issue": "After successful purchase, assinar-loja-ativa did not appear until reload (customerInfo listener not firing in web Test Store). Fixed with onSuccess setQueryData for purchase and restore.", "testID": "assinar-loja-ativa", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Store purchase -> app entitlement", "issue": "Store subscription is only shown in AssinarLoja; nothing else in the app reads useSubscription/isSubscribed and the backend never learns about it, so credits/plan are not granted.", "affected_testIDs": ["assinar-loja-ativa", "ilim-ativo"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/helpers_rc_test_user.py"],
+  "action_items": [
+    "CRITICAL: sync RevenueCat purchases to the backend (webhook endpoint under /api, or server-side check) so entitlement 'pro' activates the Básico plan (5 AI credits) for the user_id and handles renewal/expiry/cancel; show it in /api/consumidor/ilimitado.",
+    "Configure the Test Store product pro.six_month and attach it to package $rc_six_month in offering 'default' (currently missing -> only 2 cards).",
+    "Set Test Store product prices in BRL (49,90 / 269,46 / 479,04) so the preview shows real prices.",
+    "Review T1 fix in src/utils/revenuecat.tsx (identityReady via rcUser state; purchase guard via rcIdentityRef; onSuccess setQueryData for purchase/restore).",
+    "Minor: Purchases.logIn is called twice per login (effect re-runs before rcIdentityRef is set) - guard with an in-flight ref.",
+    "Minor: SITE url hardcoded in src/components/AssinarLoja.tsx:14 ('https://inss-facil-1.emergentagent.host/api/web/ilimitado'); derive from env.",
+    "Minor: skip /api/office/* calls on /escritorio when the user has no office (403 noise)."
+  ],
+  "critical_code_review_comments": [
+    "revenuecat.tsx: originalAppUserId is not a valid 'identified' signal (RC keeps the anonymous id as original after aliasing) - fixed.",
+    "revenuecat.tsx: rcEnabled = Platform.OS !== 'web' || __DEV__ -> on production web build RC is disabled (OK: web uses Asaas). Keys: test key used on web/dev, iOS/Android keys in release - OK.",
+    "_layout.tsx: initializeRevenueCat at module scope in try/catch; SubscriptionProvider inside AuthProvider - OK.",
+    "AssinarLoja.tsx: site card only when Platform.OS === 'android' || 'web' - no site link on iOS - OK. ilimitado.tsx: web -> Asaas, native -> AssinarLoja - OK. profile.tsx:110 row profile-assinar-loja only when Platform.OS !== 'web' - OK (verified absent on web).",
+    "No Alert usage in the reviewed files. No deprecated packages (expo-av/expo-barcode-scanner/expo-background-fetch) in package.json."
+  ],
+  "updated_files": ["/app/frontend/src/utils/revenuecat.tsx", "/app/backend/tests/helpers_rc_test_user.py"],
+  "success_rate": {"backend": "N/A (frontend testing requested)", "frontend": "80% (store flow works after T1 fixes; six-month package missing, USD prices, no backend sync)"},
+  "seed_data_creation": "Created TEST_ user 'TEST_RC Comprador' (user_02328ce1e3d5, CPF 50413852547) for a fresh purchase; deleted by user_id afterwards. Test Store (sandbox) simulated subscriptions now exist in RevenueCat for user_8d064c01ccbb (teste@inssfacil.com, monthly) and user_02328ce1e3d5 (annual) - simulated only, no real charge.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "teste@inssfacil.com already has an active Test Store 'pro' entitlement (cards disabled, assinar-loja-ativa visible) and an active Asaas Básico (so /ilimitado shows ilim-ativo, not the Pix/boleto form). To test a fresh purchase/Asaas form, create a TEST_ CPF+PIN user (helpers_rc_test_user.py), then POST /api/me/private-ack, /api/me/perfil-inicial {perfil:'consumidor'}, /api/me/consentimento-ia {aceito:true}. Test Store dialog button text: 'Test valid purchase'.",
+  "rca_of_issue": "Cards disabled: RevenueCat logIn on an anonymous installation aliases the anonymous id to the app user id; the subscriber's original_app_user_id stays '$RCAnonymousID:...' (verified via GET /v1/subscribers/user_8d064c01ccbb). identityReady = !originalAppUserId.startsWith('$RCAnonymousID:') was therefore always false and purchaseMutation always threw identity_not_ready. Mitigation applied: identity considered ready only when logIn(uid) resolved (rcUser state / rcIdentityRef)."
+}

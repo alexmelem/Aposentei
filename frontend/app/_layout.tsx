@@ -17,6 +17,14 @@ import "@/src/utils/source";
 import { colors } from "@/src/theme";
 import { PrivateAppAck } from "@/src/components/PrivateAppAck";
 import { iaAdiado } from "@/src/utils/iaConsent";
+import { initializeRevenueCat, SubscriptionProvider } from "@/src/utils/revenuecat";
+
+// compras pela App Store / Google Play (RevenueCat): configurado uma vez, antes de qualquer tela
+try {
+  initializeRevenueCat();
+} catch (err) {
+  console.warn("RevenueCat unavailable:", err);
+}
 
 LogBox.ignoreAllLogs(true);
 
@@ -175,7 +183,9 @@ export default function RootLayout() {
         <QueryClientProvider client={queryClient}>
           <KeyboardProvider>
             <AuthProvider>
-              <Gate />
+              <SubscriptionProvider>
+                <Gate />
+              </SubscriptionProvider>
             </AuthProvider>
           </KeyboardProvider>
         </QueryClientProvider>

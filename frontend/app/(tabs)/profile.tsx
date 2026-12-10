@@ -2,7 +2,7 @@ import { SwitchProfile } from "@/src/components/SwitchProfile";
 import { useCallback, useState } from "react";
 import { openPrivacy, TERMS_URL } from "@/src/components/AiNotice";
 import { OfficialNotice } from "@/src/components/OfficialNotice";
-import { Linking, ScrollView, StyleSheet, Text, View, Pressable, TextInput, useWindowDimensions } from "react-native";
+import { Linking, Platform, ScrollView, StyleSheet, Text, View, Pressable, TextInput, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
@@ -107,6 +107,7 @@ export default function Profile() {
         <ListRow testID="profile-contact" title="Contatos e endereço" onPress={() => router.push("/contact")} />
         <ListRow testID="profile-funcoes" title="Minhas funções contratadas" sub="Andamento, resultados, próximo passo e plano" onPress={() => router.push("/minhas-funcoes" as any)} />
         <ListRow testID="profile-docs" title="Meus documentos" onPress={() => router.push("/documents")} />
+        {Platform.OS !== "web" ? <ListRow testID="profile-assinar-loja" title="Assinatura pela loja" sub={Platform.OS === "ios" ? "Pela App Store" : "Pelo Google Play"} onPress={() => router.push("/assinar-loja" as any)} /> : null}
         {COMPRA_NO_APP ? <ListRow testID="profile-billing" title="Pagamentos e boletos" onPress={() => router.push("/billing")} /> : null}
         <ListRow testID="profile-pin" title="PIN e senha" sub="Entrar com CPF e PIN ou CPF e senha" onPress={() => router.push("/pin-config" as any)} />
         <ListRow testID="profile-estornos" title="Meus serviços e estornos" sub="Desistência em 7 dias e acompanhamento" onPress={() => router.push("/estornos" as any)} />

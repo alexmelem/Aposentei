@@ -759,3 +759,9 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - iPhone: COMPRA_NO_APP (src/utils/compras.ts) esconde compras/pagamentos; rotas planos/ilimitado/billing/debit/referral mostram SemCompraIos.
 - gov.br: formulário de senha removido do CNIS; /protocolo e /gov-credentials retornam 410; senhas guardadas apagadas no startup; emissão do CNIS pela equipe removida do quiz.
 - Página pública /gratis reúne os serviços grátis sem conta (link na tela de entrada e no Início do visitante); /govbr passou a ser pública.
+
+## Dez/2026 — RevenueCat (App Store / Google Play)
+- iPhone: /ilimitado e Conta > Assinatura pela loja abrem AssinarLoja (só App Store, sem link externo).
+- Android: Asaas completo (Pix, boleto, cartão) em todas as telas + opção "pagar pelo Google Play" (/assinar-loja).
+- Web: só Asaas. Pacotes BRL: mensal 49,90, semestral 269,46, anual 479,04 (ver memory/revenuecat.md).
+- PENDENTE: assinatura feita na loja ainda não libera o plano/créditos no backend (playbook gerenciado não prevê webhook). Semestral não aparece na Test Store; Test Store mostra preços em dólar.

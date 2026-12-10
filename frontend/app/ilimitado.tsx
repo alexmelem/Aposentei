@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -7,8 +7,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { useAuth } from "@/src/utils/auth";
-import { COMPRA_NO_APP } from "@/src/utils/compras";
-import { SemCompraIos } from "@/src/components/SemCompraIos";
+import { AssinarLoja } from "@/src/components/AssinarLoja";
 
 const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const CICLOS: [string, string][] = [["mensal", "Mensal"], ["semestral", "Semestral −10%"], ["anual", "Anual −20%"]];
@@ -70,6 +69,11 @@ function IlimitadoConsumidorTela() {
       {info === null ? <ActivityIndicator style={{ marginTop: spacing.xl }} color={colors.brandPrimary} /> : info === false ? <Text style={[s.d, { padding: spacing.lg }]}>Não foi possível carregar o plano.</Text> : (
         <ScrollView contentContainerStyle={[s.scroll, { paddingBottom: insets.bottom + spacing.xl }]}>
           <Text style={s.h1} accessibilityRole="header">Assinaturas para você</Text>
+          {Platform.OS === "android" && !info.ativo ? (
+            <Pressable testID="ilim-google-play" onPress={() => router.push("/assinar-loja" as any)} style={{ minHeight: 48, justifyContent: "center" }} accessibilityRole="button">
+              <Text style={[s.body, { color: colors.brandPrimary, fontWeight: "800", textDecorationLine: "underline" }]}>Prefere pagar pelo Google Play? Toque aqui</Text>
+            </Pressable>
+          ) : null}
           <Text style={s.body}>Todos os serviços pagos ficam liberados: relatórios, simulação, revisão, recurso, perícia, isenção de IR, restituição, guia e planejamento. Cada serviço que usa IA gasta 1 crédito; os de cálculo não gastam. Os créditos renovam todo mês e não acumulam.</Text>
           {info.desconto_retorno ? <Text style={[s.body, { color: colors.success, fontWeight: "800" }]} testID="ilim-desconto-retorno">Que bom ter você de volta! Assinando agora, a primeira mensalidade sai com {info.desconto_retorno}% de desconto.</Text> : null}
           <Text style={s.d} testID="ilim-limite">Básico: 5 créditos por mês. Intermediário: 10. Pró: 20. Acabou? Compre um pacote: {((info.planos || [])[0]?.pacotes_uso || []).map((x: any) => `${x.creditos} créditos por R$ ${Number(x.valor).toFixed(2).replace(".", ",")}`).join(", ")}.</Text>
@@ -182,5 +186,6 @@ const s = StyleSheet.create({
 
 /** iPhone: sem compra no app (diretriz 3.1.1 da Apple). */
 export default function IlimitadoConsumidor() {
-  return COMPRA_NO_APP ? <IlimitadoConsumidorTela /> : <SemCompraIos titulo="Assinatura" />;
+  // iPhone: assinatura pela App Store; Android e web: Asaas completo (Pix, boleto, cartão) e, no Android, também o Google Play
+  return Platform.OS === "ios" ? <AssinarLoja /> : <IlimitadoConsumidorTela />;
 }
