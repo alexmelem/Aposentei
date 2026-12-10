@@ -19,3 +19,5 @@ Memória da integração via integration proxy (nunca chamar a API REST do Reven
 
 ## Store-side (usuário): credenciais .p8 e JSON do Play no dashboard; criar produtos com os mesmos IDs no App Store Connect e Play Console; testar via TestFlight/teste interno.
 ## App: src/utils/revenuecat.tsx (SubscriptionProvider/useSubscription), init no _layout.tsx, logIn no AuthProvider, tela app/assinar-loja.tsx.
+- iPhone: o que a App Store não vende (Intermediário, Pró, créditos, usuários extras, Pix/boleto) mostra aviso + "Abrir o site para pagar" (PagarNoSite, rota /api/web/<tela>). SemCompraIos também oferece o site.
+- PENDENTE: compra na loja não libera plano/créditos no backend (playbook gerenciado proíbe webhook/estado no servidor).

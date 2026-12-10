@@ -116,5 +116,5 @@ const styles = StyleSheet.create({
 
 /** iPhone: sem compra no app (diretriz 3.1.1 da Apple). */
 export default function Referral() {
-  return COMPRA_NO_APP ? <ReferralTela /> : <SemCompraIos titulo="Indique e ganhe" />;
+  return COMPRA_NO_APP ? <ReferralTela /> : <SemCompraIos rota="referral" titulo="Indique e ganhe" />;
 }

@@ -163,5 +163,5 @@ const styles = StyleSheet.create({
 
 /** iPhone: sem compra no app (diretriz 3.1.1 da Apple). */
 export default function Debit() {
-  return COMPRA_NO_APP ? <DebitTela /> : <SemCompraIos titulo="Desconto automático" />;
+  return COMPRA_NO_APP ? <DebitTela /> : <SemCompraIos rota="debit" titulo="Desconto automático" />;
 }

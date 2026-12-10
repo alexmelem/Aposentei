@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import type { PurchasesPackage } from "react-native-purchases";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { PagarNoSite } from "@/src/components/PagarNoSite";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { rcEnabled, rcTeste, useSubscription } from "@/src/utils/revenuecat";
 
@@ -47,7 +48,7 @@ export function AssinarLoja() {
         <Text style={s.lead}>Plano Básico: 5 créditos de IA por mês, renovados todo mês. Serviços sem IA ficam liberados.</Text>
         {!rcEnabled ? <Text style={s.p}>A assinatura pela loja é feita no app do celular.</Text>
           : isLoading ? <ActivityIndicator color={colors.brandPrimary} />
-          : !pacotes.length ? <Text style={s.p} testID="assinar-loja-indisponivel">As opções de assinatura não estão disponíveis agora. Tente de novo mais tarde.</Text>
+          : !pacotes.length ? <Text style={s.p} testID="assinar-loja-indisponivel">As opções de assinatura pela loja não estão disponíveis agora. Tente de novo mais tarde{Platform.OS === "ios" ? " ou contrate pelo site, abaixo" : ""}.</Text>
           : pacotes.map((pkg) => (
             <Pressable key={pkg.identifier} testID={`assinar-loja-${pkg.identifier}`} disabled={!identityReady || isPurchasing || isSubscribed} onPress={() => setConf(pkg)}
               style={({ pressed }) => [s.card, s.row, pressed && { opacity: 0.85 }, (!identityReady || isSubscribed) && { opacity: 0.5 }]} accessibilityRole="button">
@@ -60,6 +61,9 @@ export function AssinarLoja() {
           ))}
         {rcEnabled ? <PrimaryButton testID="assinar-loja-restaurar" title="Restaurar compras" variant="outline" loading={isRestoring} onPress={restaurar} /> : null}
         {msg ? <Text style={[s.p, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]} testID="assinar-loja-msg">{msg.t}</Text> : null}
+        {Platform.OS === "ios" ? (
+          <PagarNoSite testID="assinar-loja-site" texto="Pela App Store está disponível só o plano Básico. Os planos Intermediário e Pró, os créditos adicionais, os usuários extras e o pagamento por Pix ou boleto não estão disponíveis pela loja: contrate pelo site do Aposentei!." />
+        ) : null}
         <Text style={s.small}>A assinatura renova sozinha no fim de cada período e pode ser cancelada a qualquer momento nas configurações da sua conta da loja.</Text>
       </ScrollView>
       <Modal transparent visible={!!conf} animationType="fade" onRequestClose={() => setConf(null)}>
