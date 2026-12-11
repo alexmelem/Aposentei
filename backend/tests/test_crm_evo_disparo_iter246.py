@@ -125,11 +125,14 @@ class TestEvolution:
     def test_estado_sem_conexao(self, E):
         db.offices.update_one({"office_id": E["oid"]}, {"$set": {"wa": None}})
         j = requests.get(f"{API}/office/whatsapp", headers=_h(E["tok"]), timeout=30).json()
-        assert j["evolution_disponivel"] is False and j["evo_custo"] == 2 and j["provedor"] is None and j["configurado"] is False
+        # iter247: EVOLUTION_API_URL/KEY agora existem no .env (servidor ainda inválido) -> evolution_disponivel acompanha o ambiente
+        assert isinstance(j["evolution_disponivel"], bool)
+        assert j["evo_custo"] == 2 and j["provedor"] is None and j["configurado"] is False
 
     def test_conectar_indisponivel(self, E):
         r = requests.post(f"{API}/office/whatsapp/evolution", headers=_h(E["tok"]), timeout=30)
-        assert r.status_code == 409 and r.json()["detail"] == "evolution_indisponivel"
+        # sem servidor -> 409 evolution_indisponivel; servidor salvo que não é Evolution -> 424 whatsapp_indisponivel
+        assert (r.status_code, r.json()["detail"]) in ((409, "evolution_indisponivel"), (424, "whatsapp_indisponivel")), r.text
         assert requests.post(f"{API}/office/whatsapp/evolution", headers=_h(E["mtok"]), timeout=30).status_code == 403
 
     def test_webhook_evolution(self, E):

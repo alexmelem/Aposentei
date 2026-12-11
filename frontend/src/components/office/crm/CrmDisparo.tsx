@@ -6,8 +6,9 @@ import { colors, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { cs } from "./estilo";
+import { CrmAvisos } from "./CrmAvisos";
 
-const STATUS: Record<string, string> = { enviando: "Enviando", concluido: "Concluído", cancelado: "Cancelado", pausado: "Pausado (WhatsApp desconectado)" };
+const STATUS: Record<string, string> = { enviando: "Enviando", concluido: "Concluído", cancelado: "Cancelado", pausado: "Pausado: WhatsApp desconectado" };
 
 /** Disparo em massa pelo WhatsApp para as pessoas das etapas escolhidas, enviado aos poucos. */
 export function CrmDisparo() {
@@ -37,12 +38,14 @@ export function CrmDisparo() {
       setTexto(""); setEts([]); setConfirmar(false); loadLista();
     } catch (e) { setMsg({ ok: false, t: msgErro(e) }); } finally { setBusy(false); }
   };
+  const retomar = async (id: string) => { try { await api(`/office/crm/disparos/${id}/retomar`, { method: "POST" }); loadLista(); } catch (e) { setMsg({ ok: false, t: msgErro(e) }); } };
   const cancelar = async (id: string) => { try { await api(`/office/crm/disparos/${id}/cancelar`, { method: "POST" }); loadLista(); } catch (e) { setMsg({ ok: false, t: msgErro(e) }); } };
   if (!funil) return msg ? <Text style={cs.err}>{msg.t}</Text> : <ActivityIndicator color={colors.brandPrimary} />;
   const minutos = previa ? Math.max(1, Math.ceil((previa.total * 9) / 60)) : 0;
 
   return (
     <View style={{ gap: spacing.sm }} testID="crm-disparo">
+      <CrmAvisos />
       <View style={cs.card}>
         <Text style={cs.label}>1. Para quem</Text>
         {funil.funis.map((f: any) => (
@@ -89,7 +92,7 @@ export function CrmDisparo() {
         <View key={d.disparo_id} style={cs.card} testID={`disp-${d.disparo_id}`}>
           <View style={cs.row}>
             <Text style={[cs.nome, { fontSize: 16 }]} numberOfLines={1}>{d.etapas_nomes.join(", ")}</Text>
-            <Text style={[cs.p, { fontWeight: "700", color: d.status === "concluido" && !d.enviados ? colors.error : d.status === "concluido" ? colors.success : d.status === "enviando" ? colors.warning : colors.muted }]}>{d.status === "concluido" && !d.enviados && d.falhas ? "Não enviado" : STATUS[d.status] || d.status}</Text>
+            <Text style={[cs.p, { fontWeight: "700", color: d.status === "concluido" && !d.enviados ? colors.error : d.status === "concluido" ? colors.success : d.status === "enviando" ? colors.warning : colors.muted }]}>{d.status === "concluido" && !d.enviados && d.falhas ? "Não enviado" : d.status === "pausado" ? `Pausado: ${d.motivo === "whatsapp_vencido" ? "conexão vencida" : d.motivo === "provedor_fora" ? "WhatsApp sem resposta" : "WhatsApp desconectado"}` : STATUS[d.status] || d.status}</Text>
           </View>
           <Text style={cs.p} numberOfLines={2}>{d.texto}</Text>
           <View style={{ height: 8, borderRadius: 4, backgroundColor: colors.surfaceTertiary, overflow: "hidden" }}>
@@ -97,6 +100,8 @@ export function CrmDisparo() {
           </View>
           <Text style={cs.p}>{d.enviados} de {d.total} enviadas{d.falhas ? ` · ${d.falhas} falharam` : ""} · {new Date(d.criado_em).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</Text>
           {d.falhas_nomes?.length ? <Text style={cs.p} numberOfLines={2}>Falharam: {d.falhas_nomes.join(", ")}</Text> : null}
+          {d.status === "pausado" ? <PrimaryButton testID={`disp-retomar-${d.disparo_id}`} title={`Retomar (${d.pendentes} faltam)`} variant="outline" onPress={() => retomar(d.disparo_id)} /> : null}
+          {d.status === "enviando" && d.motivo === "provedor_fora" ? <Text style={[cs.p, { color: colors.warning }]}>O WhatsApp não respondeu. Nova tentativa em alguns minutos.</Text> : null}
           {d.status === "enviando" || d.status === "pausado" ? <Pressable testID={`disp-cancelar-${d.disparo_id}`} onPress={() => cancelar(d.disparo_id)} style={[cs.mover, { marginLeft: 0 }]}>
             <MaterialCommunityIcons name="stop-circle-outline" size={20} color={colors.error} /><Text style={[cs.moverT, { color: colors.error }]}>Parar envio</Text>
           </Pressable> : null}

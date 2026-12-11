@@ -1,0 +1,42 @@
+{
+  "summary": "Iter247: tested the automatic stage notice (Aviso automático de etapa: GET/PUT /office/crm/avisos plus the background send when a stage changes), Resume paused disparo (POST /disparos/{id}/retomar) with the worker's provedor_fora backoff, and a quick retest of the iter246 fixes. Backend: 26/26 pytest pass (11 new + 15 from iter246; 2 iter246 tests changed because the Evolution URL is now saved). In a unit test with a fake send, _crm_aviso_etapa fills {nome}, {etapa} and {espaco}, removes an empty {nome} cleanly ('Olá! ...'), skips an expired Evolution, and saves the message, conversation and 'Aviso automático de etapa:' history entry. With the fake Evolution the stage change still returns 200 in under 3 s; the send fails only in the log (424) and nothing is saved. Nothing is sent when WhatsApp is missing, the notice is off, or the stage text is empty. Resume: owner only, 409 when WhatsApp is missing, 404 when not paused, 409 when another disparo is running. The worker skips people already marked 'enviado' and, after 3 failures in a row, sets motivo provedor_fora and waits 10 min. Frontend at 390px: the crm-avisos card works (switch on → 'Avisos salvos.', editor shows 10 crm-aviso-{key} fields with empty captação and the default text elsewhere, saving persists). disp-retomar shows 'Retomar (3 faltam)' and tapping it switches to Enviando; the provedor_fora warning appears; 'Não enviado' shows in red. The 3 funnel cards are not cut off and have different icons. wa-erro shows 'Desconectar' for Evolution, members see the 'venceu' warning, members have no Disparo tab, and moving a stage in the UI triggers a notice attempt. Main remaining issue: the provedor_fora logic still marks 2 of every 3 people as failed in each 10-minute cycle and never stops.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_disp_passo (worker)", "issue": "With the provider down, the first 2 failures of each 3-failure streak are saved as 'falha' for good. Only the 3rd stays 'pendente'. After the 10-min wait the counter goes back to 0, so each cycle marks 2 more people as failed. The disparo stays 'enviando' forever, retrying every 10 min, and never becomes 'pausado', so the Retomar button never appears. Resume also never retries people marked 'falha'. Seen: destinos [enviado, falha, enviado, falha, pendente, pendente], falhas=2 after resuming."},
+      {"endpoint": "POST /api/office/crm/disparos/{id}/retomar and the worker", "issue": "Neither checks Evolution payment (_evo_pago / wa_evo_ate). Resume with an expired wa_evo_ate returns 200 and the worker sends anyway, skipping the monthly charge that POST /disparos enforces (402 saldo_insuficiente)."},
+      {"endpoint": "PATCH /api/office/crm/clientes/{cid}", "issue": "The task from asyncio.create_task(_crm_aviso_etapa(...)) is not kept anywhere, so it can be garbage-collected before it finishes. Keep tasks in a module-level set and discard them when done. There is also no throttle: moving the same client back and forth sends one WhatsApp message per move."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CrmDisparo STATUS label", "issue": "A paused disparo always shows 'Pausado: WhatsApp desconectado', whatever the motivo is.", "testID": "disp-{id}", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "CRM > Disparo em massa > crm-avisos", "issues": ["The Switch crm-avisos-ativo is 40x20 px, below the 44 px minimum touch target. Wrap it in a 44 px hit area.", "CrmAvisos ignores pode_editar. Harmless today because only the owner sees the Disparo tab, but it should hide the switch and editor when pode_editar is false.", "No confirmation after Retomar succeeds. The card just changes to 'Enviando'."]},
+      {"screen": "CRM funnel cards at 390px", "issues": ["'Pós-atendimento' wraps to 2 lines, so its card is taller than Captação and Trabalho. Text is not cut off; this is cosmetic only."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_crm_avisos_retomar_iter247.py", "/app/backend/tests/test_crm_evo_disparo_iter246.py", "/app/backend/tests/ui_setup_iter247_avisos.py", "/app/test_reports/pytest/pytest_iter247.xml"],
+  "action_items": [
+    "_disp_passo: when the 3rd failure in a row happens, put the previous 2 'falha' entries of the streak back to 'pendente' (and lower falhas). After a few 10-min cycles that still fail, set status 'pausado' with motivo provedor_fora so the owner sees Retomar. Optionally let Retomar also retry 'falha' entries.",
+    "disp_retomar (and the worker): check Evolution payment the same way POST /disparos does (_evo_pago, 402 saldo_insuficiente), or pause with motivo 'whatsapp_vencido'.",
+    "crm_cliente_editar: keep a reference to the background aviso task. Consider a per-client cooldown for stage notices.",
+    "CrmDisparo: show the paused label based on motivo. CrmAvisos: give the switch a 44 px touch area and respect pode_editar."
+  ],
+  "critical_code_review_comments": [
+    "_crm_aviso_etapa is wrapped in try/except, so a provider failure only writes a log line ('aviso de etapa ...: 424: whatsapp_indisponivel') and never breaks the stage change. Good.",
+    "PUT /office/crm/avisos only saves known stage keys and trims each text to 1000 characters. Turning the switch on from the UI sends the default texts, so the notice works right away.",
+    "server.py is about 23.2k lines and should be split into modules (CRM, WhatsApp, disparo).",
+    "Iter246 fixes confirmed: history names the destination funnel ('Contratado: enviado para Trabalho (Documentação).'); CancelledError is re-raised in the sugerir handler (server.py:22389-22393); the preview endpoint is owner only; an empty {nome} gives 'Olá! ...'."
+  ],
+  "updated_files": ["/app/backend/tests/test_crm_avisos_retomar_iter247.py (new)", "/app/backend/tests/ui_setup_iter247_avisos.py (new)", "/app/backend/tests/test_crm_evo_disparo_iter246.py (TestEvolution now accepts a saved but invalid Evolution server: 424 whatsapp_indisponivel)"],
+  "success_rate": {"backend": "100% (26/26)", "frontend": "100% of tested flows (see minor design notes)"},
+  "seed_data_creation": "Created TEST_ offices, users, clients and disparos (dp_TEST*) only. All of them were removed. of_a9afc3c07a08 is unchanged: no crm_avisos (so off), wa unchanged.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && pytest -n 0 tests/test_crm_avisos_retomar_iter247.py tests/test_crm_evo_disparo_iter246.py (about 80 s; the worker waits for 3 failures). TestAvisoUnidade imports server.py in-process and replaces _wa_envio_bruto with a fake to cover the successful send path. UI: python tests/ui_setup_iter247_avisos.py setup writes /tmp/ui_iter247.json (tok, mtok, dp = paused disparo with 2 enviado and 3 pendente, dn = fully failed). Set localStorage 'inss_facil_token' to JSON.stringify(tok), open /escritorio, tap office-tab-CRM, then crm-aba-disparo. Clean up with 'clean'. The live backend has an Evolution server configured but it is invalid, so sends fail with 424 whatsapp_indisponivel. Stage keys (escritorio): triagem, proposta, contrato, documentacao, analise, protocolo, acompanhamento, recurso, ativo, concluido.",
+  "rca_of_issue": "provedor_fora still marks people as failed: in _disp_passo, failures 1 and 2 of a streak go through the normal path that sets destinos.{i}.status='falha' and adds 1 to falhas. Only the 3rd failure 'continue's before that update and sets falhas_seguidas back to 0. So each 10-min cycle permanently fails 2 people, and with no status change to 'pausado' the cycle never ends."
+}

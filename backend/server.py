@@ -21930,6 +21930,9 @@ async def crm_cliente_editar(cid: str, body: CrmClientePatch, ctx=Depends(crm_ct
                else f"Etapa: {m['etapas'][antes]} → {m['etapas'][mud['etapa']]}.")
         await db.office_crm_contatos.insert_one(_repo(ctx).doc({"contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": cid, "tipo": "sistema",
                                                                 "texto": txt, "por": ctx["user_id"], "em": now_utc()}))
+        t = asyncio.create_task(_crm_aviso_etapa(ctx["office_id"], cid, mud["etapa"], m["etapas"][mud["etapa"]], ctx["user_id"]))
+        _CRM_TAREFAS_BG.add(t)
+        t.add_done_callback(_CRM_TAREFAS_BG.discard)
     return {"ok": True}
 
 
@@ -22513,6 +22516,68 @@ async def crm_painel(meses: int = 6, ctx=Depends(crm_ctx)):
             "termos": m["termos"]}
 
 
+# ---- Aviso automático de etapa pelo WhatsApp
+_CRM_TAREFAS_BG: set = set()  # guarda os envios de aviso em andamento (evita coleta antes de terminar)
+CRM_AVISO_PADRAO = "Olá, {nome}! Seu atendimento com {espaco} avançou para a etapa: {etapa}. Qualquer dúvida, é só responder por aqui."
+
+
+class CrmAvisosIn(BaseModel):
+    ativo: bool
+    textos: dict[str, str] = Field(default_factory=dict)  # etapa -> texto ("" = não avisar nessa etapa)
+
+
+@api.get("/office/crm/avisos")
+async def crm_avisos(ctx=Depends(crm_ctx)):
+    m = _crm_m(ctx)
+    o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "crm_avisos": 1}) or {}
+    av = o.get("crm_avisos") or {}
+    textos = av.get("textos")
+    if textos is None:  # padrão: avisa em todas as etapas depois da captação
+        textos = {k: ("" if m["funil_da"][k] == "captacao" else CRM_AVISO_PADRAO) for k in m["etapas"]}
+    return {"ativo": bool(av.get("ativo")), "etapas": [{"key": k, "label": v, "funil": m["funis"][m["funil_da"][k]][0], "texto": textos.get(k, "")} for k, v in m["etapas"].items()],
+            "pode_editar": _crm_tudo(ctx)}
+
+
+@api.put("/office/crm/avisos")
+async def crm_avisos_salvar(body: CrmAvisosIn, ctx=Depends(crm_ctx)):
+    if not _crm_tudo(ctx):
+        raise HTTPException(status_code=403, detail="so_proprietario")
+    m = _crm_m(ctx)
+    textos = {k: (body.textos.get(k) or "").strip()[:1000] for k in m["etapas"]}
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"crm_avisos": {"ativo": body.ativo, "textos": textos}}})
+    return {"ok": True}
+
+
+async def _crm_aviso_etapa(oid: str, cid: str, etapa: str, etapa_nome: str, por: str):
+    """Manda o aviso da nova etapa ao cliente, se o espaço ativou e o WhatsApp está conectado (falha não trava a mudança de etapa)."""
+    try:
+        o = await db.offices.find_one({"office_id": oid}, {"_id": 0, "office_id": 1, "name": 1, "wa": 1, "wa_evo_ate": 1, "crm_avisos": 1}) or {}
+        av = o.get("crm_avisos") or {}
+        modelo = (av.get("textos") or {}).get(etapa, "")
+        if not av.get("ativo") or not modelo or not (_wa_evo(o) or _wa_creds(o)):
+            return
+        if _wa_evo(o) and not (o.get("wa_evo_ate") and _aware(o["wa_evo_ate"]) > now_utc()):
+            return
+        c = await db.office_clients.find_one({"office_id": oid, "client_id": cid}, {"_id": 0, "name": 1, "whatsapp": 1, "contact": 1})
+        fone = _wa_fone((c or {}).get("whatsapp") or (c or {}).get("contact") or "")
+        if len(fone) < 12:
+            return
+        if await db.office_wa_msgs.find_one({"office_id": oid, "phone": fone, "aviso_etapa": {"$exists": True}, "em": {"$gt": now_utc() - timedelta(minutes=10)}}, {"_id": 1}):
+            return  # já avisou há menos de 10 min (vai e volta de etapa não vira enxurrada de mensagens)
+        primeiro = ((c or {}).get("name") or "").strip().split(" ")[0]
+        texto = modelo.replace("{etapa}", etapa_nome).replace("{espaco}", o.get("name") or "")
+        texto = texto.replace("{nome}", primeiro) if primeiro else re.sub(r"\s+([,.!?])", r"\1", re.sub(r",?\s*\{nome\}\s*,?", " ", texto)).strip()
+        mid = await _wa_envio_bruto(o, fone, texto)
+        with suppress(DuplicateKeyError):
+            await db.office_wa_msgs.insert_one({"office_id": oid, "phone": fone, "msg_id": mid, "de_mim": True, "texto": texto, "aviso_etapa": etapa, "em": now_utc()})
+        await db.office_wa_conversas.update_one({"office_id": oid, "phone": fone}, {"$set": {"ultima": texto, "ultima_em": now_utc()},
+                                                "$setOnInsert": {"office_id": oid, "phone": fone, "client_id": cid, "nome": (c or {}).get("name") or "", "criada_em": now_utc()}}, upsert=True)
+        await db.office_crm_contatos.insert_one({"office_id": oid, "contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": cid, "tipo": "whatsapp",
+                                                 "texto": f"Aviso automático de etapa: {texto}", "por": por, "em": now_utc()})
+    except Exception as e:
+        logger.warning("aviso de etapa %s/%s: %s", oid, cid, e)
+
+
 # ---- Disparo em massa pelo WhatsApp (por etapa), enviado aos poucos para proteger o número
 class DisparoIn(BaseModel):
     texto: str = Field(min_length=5, max_length=2000)
@@ -22571,7 +22636,8 @@ async def disp_criar(body: DisparoIn, ctx=Depends(crm_ctx)):
 
 def _disp_out(d: dict) -> dict:
     return {"disparo_id": d["disparo_id"], "texto": d["texto"], "etapas_nomes": d.get("etapas_nomes") or [], "total": d["total"], "enviados": d["enviados"],
-            "falhas": d["falhas"], "status": d["status"], "criado_em": _aware(d["criado_em"]).isoformat(),
+            "falhas": d["falhas"], "status": d["status"], "criado_em": _aware(d["criado_em"]).isoformat(), "motivo": d.get("motivo"),
+            "pendentes": sum(1 for x in d.get("destinos", []) if x["status"] in ("pendente", "adiado")),
             "falhas_nomes": [x["nome"] for x in d.get("destinos", []) if x["status"] == "falha"][:20]}
 
 
@@ -22592,12 +22658,37 @@ async def disp_cancelar(did: str, ctx=Depends(crm_ctx)):
     return {"ok": True}
 
 
+@api.post("/office/crm/disparos/{did}/retomar")
+async def disp_retomar(did: str, ctx=Depends(crm_ctx)):
+    """Retoma um disparo pausado: segue só para quem ainda não recebeu."""
+    if not _crm_tudo(ctx):
+        raise HTTPException(status_code=403, detail="so_proprietario")
+    o = await _wa_office(ctx)
+    if not (_wa_evo(o) or _wa_creds(o)):
+        raise HTTPException(status_code=409, detail="whatsapp_nao_conectado")
+    if _wa_evo(o) and not await _evo_pago(ctx, o, cobrar=o.get("wa_evo_renovar", True)):
+        raise HTTPException(status_code=402, detail="saldo_insuficiente")
+    if await db.office_crm_disparos.find_one({"office_id": ctx["office_id"], "status": "enviando", "disparo_id": {"$ne": did}}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="disparo_em_andamento")
+    r = await db.office_crm_disparos.update_one({"office_id": ctx["office_id"], "disparo_id": did, "status": "pausado"},
+                                                {"$set": {"status": "enviando", "proximo_em": now_utc(), "falhas_seguidas": 0, "ciclos_fora": 0, "motivo": None}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
 async def _disp_passo() -> None:
     """Envia a próxima mensagem de cada disparo em andamento (intervalo aleatório de 6 a 12 s por número)."""
     async for d in db.office_crm_disparos.find({"status": "enviando", "proximo_em": {"$lte": now_utc()}}, {"_id": 0}).limit(50):
         i = next((k for k, x in enumerate(d["destinos"]) if x["status"] == "pendente"), None)
         if i is None:
-            await db.office_crm_disparos.update_one({"disparo_id": d["disparo_id"]}, {"$set": {"status": "concluido", "fim_em": now_utc()}})
+            adiados = [k for k, x in enumerate(d["destinos"]) if x["status"] == "adiado"]
+            nova = [k for k in adiados if int(d["destinos"][k].get("tentativas") or 0) < 3]
+            if nova:  # nova rodada para quem falhou (até 3 tentativas por número)
+                await db.office_crm_disparos.update_one({"disparo_id": d["disparo_id"]}, {"$set": {f"destinos.{k}.status": "pendente" for k in nova}})
+                continue
+            await db.office_crm_disparos.update_one({"disparo_id": d["disparo_id"]}, {"$set": {**{f"destinos.{k}.status": "falha" for k in adiados}, "status": "concluido", "fim_em": now_utc()},
+                                                                                      "$inc": {"falhas": len(adiados)}})
             continue
         lock = await db.office_crm_disparos.update_one({"disparo_id": d["disparo_id"], "proximo_em": d["proximo_em"], "status": "enviando"},
                                                        {"$set": {"proximo_em": now_utc() + timedelta(seconds=random.randint(6, 12))}})
@@ -22610,21 +22701,31 @@ async def _disp_passo() -> None:
         if not o or not (_wa_evo(o) or _wa_creds(o)):
             await db.office_crm_disparos.update_one({"disparo_id": d["disparo_id"]}, {"$set": {"status": "pausado", "motivo": "whatsapp_desconectado"}})
             continue
+        if _wa_evo(o) and not (o.get("wa_evo_ate") and _aware(o["wa_evo_ate"]) > now_utc()):
+            await db.office_crm_disparos.update_one({"disparo_id": d["disparo_id"]}, {"$set": {"status": "pausado", "motivo": "whatsapp_vencido"}})
+            continue
         try:
             mid = await _wa_envio_bruto(o, x["phone"], texto)
             st = "enviado"
         except Exception as e:
             logger.warning("disparo %s %s: %s", d["disparo_id"], x["phone"], e)
-            mid, st = None, "falha"
+            # o número volta para a fila (até 3 tentativas); nada é dado como perdido enquanto o WhatsApp está fora
             seguidas = int(d.get("falhas_seguidas") or 0) + 1
-            if seguidas >= 3:  # provedor fora do ar: pausa em vez de queimar a lista; volta sozinho em 10 min
-                await db.office_crm_disparos.update_one({"disparo_id": d["disparo_id"]}, {"$set": {"falhas_seguidas": 0, "proximo_em": now_utc() + timedelta(minutes=10),
-                                                                                                    "motivo": "provedor_fora"}})
-                continue
-            await db.office_crm_disparos.update_one({"disparo_id": d["disparo_id"]}, {"$set": {"falhas_seguidas": seguidas}})
+            upd = {f"destinos.{i}.status": "adiado", f"destinos.{i}.tentativas": int(x.get("tentativas") or 0) + 1, "falhas_seguidas": seguidas}
+            if seguidas >= 3:  # 3 seguidas: o provedor deve estar fora; espera 10 min e, após 3 ciclos assim, pausa (Retomar)
+                ciclos = int(d.get("ciclos_fora") or 0) + 1
+                upd.update({"falhas_seguidas": 0, "ciclos_fora": ciclos, "motivo": "provedor_fora",
+                            f"destinos.{i}.tentativas": int(x.get("tentativas") or 0)})  # esta tentativa não conta para o número
+                upd.update({"status": "pausado"} if ciclos >= 3 else {"proximo_em": now_utc() + timedelta(minutes=10)})
+                for k, y in enumerate(d["destinos"]):  # os que falharam nesta sequência voltam sem perder tentativa
+                    if y["status"] == "adiado" and k != i:
+                        upd[f"destinos.{k}.status"] = "pendente"
+                        upd[f"destinos.{k}.tentativas"] = max(0, int(y.get("tentativas") or 0) - 1)
+            await db.office_crm_disparos.update_one({"disparo_id": d["disparo_id"]}, {"$set": upd})
+            continue
         await db.office_crm_disparos.update_one({"disparo_id": d["disparo_id"]}, {"$set": {f"destinos.{i}.status": st, f"destinos.{i}.em": now_utc(),
-                                                                                           **({"falhas_seguidas": 0} if st == "enviado" else {})},
-                                                                                  "$inc": {"enviados" if st == "enviado" else "falhas": 1}})
+                                                                                           "falhas_seguidas": 0, "ciclos_fora": 0, "motivo": None},
+                                                                                  "$inc": {"enviados": 1}})
         if mid:
             oid = d["office_id"]
             with suppress(DuplicateKeyError):
