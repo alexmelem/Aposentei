@@ -68,6 +68,7 @@ export default function EntrarPin() {
     }
     catch (e: any) {
       setMsg({ ok: false, t: String(e?.message || "").includes("muitas_tentativas") ? "Muitas tentativas. Aguarde 15 minutos e tente de novo."
+        : String(e?.message || "").includes("conta_bloqueada") ? "Sua conta está bloqueada. Fale com a equipe pelo e-mail de suporte."
         : comSenha ? "Não foi possível entrar com esses dados. Confira o CPF e a senha. Sem senha? Entre com o PIN." : ERRO });
     } finally { setBusy(false); }
   };

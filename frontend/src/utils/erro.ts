@@ -9,6 +9,15 @@ export function msgErro(e: any, padrao = "Não foi possível concluir agora. Ten
   } catch {}
   if (/^HTTP 5\d\d/.test(m) || m === "Failed to fetch" || m.includes("Network")) return "O servidor demorou para responder. Tente de novo em um minuto.";
   if (m === "saldo_insuficiente") return "Créditos insuficientes.";
+  if (m === "conta_bloqueada") return "Sua conta está bloqueada. Fale com a equipe pelo e-mail de suporte.";
+  if (m === "crm_inativo") return "O CRM deste espaço não está ativo. Ative por 2 créditos ao mês na aba CRM.";
+  if (m === "whatsapp_nao_conectado") return "Conecte o WhatsApp do espaço primeiro.";
+  if (m === "whatsapp_indisponivel") return "O WhatsApp não respondeu agora. Confira os dados da Z-API e tente de novo.";
+  if (m === "area_invalida") return "Escolha uma das áreas da lista.";
+  if (m === "ai_failed") return "A IA não conseguiu responder agora. Tente de novo em instantes.";
+  if (m === "conversa_vazia") return "Esta conversa ainda não tem mensagens.";
+  if (m === "so_proprietario") return "Só o proprietário pode fazer isso.";
+  if (m === "responsavel_invalido") return "Escolha alguém da equipe ativa.";
   if (m === "servico_nao_pago") return "Este serviço ainda não foi pago.";
   if (!m || /^HTTP \d/.test(m) || /^[a-z_]+$/.test(m)) return padrao;
   return m;

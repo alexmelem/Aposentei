@@ -1,0 +1,50 @@
+{
+  "summary": "Iteration 241. Retest of the 9 fixes from iteration 240 and test of the new two-funnel CRM (Captação and Trabalho). Backend: 28 of 28 pytest tests pass in /app/backend/tests/test_crm_funis_iter241.py. Frontend at 390px: funnel cards switch the stage tabs. 'Iniciar trabalho' moves the client to Documentação without opening the detail sheet. The Mover etapa sheet lists all 9 stages under both funnel headings. Search shows 'Trabalho · Análise e cálculo'. The detail history shows the hiring entry and 'Etapa: A → B'. There are 0 nested <button> elements and 0 console errors. The floating Novo cliente / Nova tarefa buttons work. Responsável highlights the current user by default. A task already past due today shows 'Atrasada'. Motivo no longer overflows. A blocked user is logged out to /pin. Credit adjustment and the new-client wizard still work. Issues found: 1) A blocked user who tries to enter by PIN or password sees the generic 'confira o CPF e o PIN' message, not the blocked-account message. 2) The floating button covers the last card's 'Mover etapa' even at max scroll. 3) The stage tabs keep their horizontal scroll when the funnel changes, so the first stage is cut off. 4) The backend counters (atrasadas/hoje) still compare only the date, so the header says '2 vence(m) hoje' while the cards say 'Atrasada'. 5) A client created directly in a Trabalho stage has no contratado_em. 6) The funnel card titles are cut off at 390px. I fixed one bug: the 'Iniciar trabalho' icon name did not exist and rendered '?'. No deprecated Expo packages.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/office/crm/tarefas", "issue": "The 'atrasadas' and 'hoje' counters compare only the date (server.py:21866-21867). A task whose time already passed today counts in 'hoje' and not in 'atrasadas'. The UI header shows '2 vence(m) hoje' while both cards show 'Atrasada • 11/12'. Use prazo < now for atrasadas, and the same day with prazo >= now for hoje."},
+      {"endpoint": "POST /api/office/crm/clientes", "issue": "Creating a client directly in a Trabalho stage does not set contratado_em and writes no hiring history entry (server.py:21766). This happens in the UI when the Novo cliente FAB is used while the Trabalho funnel is active (the etapa comes from the selected tab). Seen with TEST_UI Wizard Trabalho: etapa documentacao, no contratado_em."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CrmFunil 'Iniciar trabalho' icon", "issue": "The icon name 'briefcase-arrow-right-outline' does not exist in MaterialDesignIcons and rendered '?'. FIXED by changing it to 'briefcase-plus-outline'. Reference: src/components/office/crm/CrmFunil.tsx:78", "testID": "crm-iniciar-*", "priority": "LOW"},
+      {"component": "Floating CRM button", "issue": "At max scroll the FAB (top 776, left 185) still covers the last card's 'Mover etapa' button (751-795). The ScrollView paddingBottom is insets.bottom+spacing.xl (escritorio.tsx:142), which is smaller than the FAB height plus its offset (52+16). On the Contrato tab it also covers the 'Iniciar trabalho' button. Add about 96px of bottom padding when tab === 'CRM'.", "testID": "crm-novo-lead / crm-nova-tarefa", "priority": "MEDIUM"},
+      {"component": "CrmFunil stage tabs", "issue": "The horizontal ScrollView keeps its scroll offset when the funnel changes. Steps: in Captação select Contrato, then tap Funil de trabalho. The Documentação tab starts at x=-25 and shows as 'cumentação'. Reset the scroll with a ref (scrollTo x=0) in trocarFunil, or set key={funil} on the ScrollView. Reference: CrmFunil.tsx:54", "testID": "crm-etapa-*", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Blocked account login (PIN and password)", "issue": "The backend correctly returns 403 conta_bloqueada, but pin.tsx:69-71 only handles muitas_tentativas. A blocked user sees 'Não foi possível entrar com esses dados. Confira o CPF e o PIN…' and keeps retrying. Map conta_bloqueada to msgErro (erro.ts:12 already has the text). Also, after the auth.tsx logout the /pin screen gives no reason.", "affected_testIDs": ["pin-cpf", "pin-pin"]}
+    ],
+    "design_issues": [
+      {"screen": "Meu escritório > CRM (390px)", "issues": [
+        "The funnel card titles are cut off: 'Funil de ca…' / 'Funil de tra…'. Use the short label ('Captação' / 'Trabalho') or allow 2 lines.",
+        "The client detail sheet does not show the client's funnel, stage or contratado_em date.",
+        "The Opcoes chips (responsável, tipo, etc.) do not set accessibilityState selected. The selection is shown only by color.",
+        "The CrmFunil.tsx:13 doc comment still lists the old stages (Em curso)."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_crm_funis_iter241.py", "/app/test_reports/pytest/pytest_iter241.xml"],
+  "action_items": [
+    "pin.tsx:69-71: show the conta_bloqueada message (msgErro) for PIN and password login instead of the generic error. Optionally show a notice on /pin after auth.tsx logs a blocked user out.",
+    "escritorio.tsx:142: increase the ScrollView paddingBottom when the CRM tab is active (about insets.bottom+96) so the FAB does not cover the last card's actions.",
+    "CrmFunil.tsx:54: reset the stage-tab horizontal scroll when the funnel changes (key={funil} or scrollTo).",
+    "GET /office/crm/tarefas: compute atrasadas/hoje by timestamp, matching seloPrazo.",
+    "POST /office/crm/clientes: when etapa is in the Trabalho funnel, set contratado_em and add the 'Contratado' history entry (or the frontend should always create clients in Captação).",
+    "Shorten the funnel card titles at 390px."
+  ],
+  "critical_code_review_comments": [
+    "Lembrete retry logic checked: 4 failures increment email_falhas and set avisado_app, the 5th failure closes the task with avisado_em. No duplicate in-app notification. Verified by pytest with send_email monkeypatched.",
+    "moverPara / Iniciar trabalho has no busy state. Double taps can send two PATCH requests (the second is a no-op because the etapa is unchanged, so no duplicate history).",
+    "The old test file test_crm_escritorio_iter240.py still asserts 'em_curso' and will now fail by design. Use test_crm_funis_iter241.py instead."
+  ],
+  "updated_files": ["/app/frontend/src/components/office/crm/CrmFunil.tsx (icon name fix)", "/app/backend/tests/test_crm_funis_iter241.py (new)"],
+  "success_rate": {"backend": "100% (28/28)", "frontend": "about 88% (15 of 17 checks pass; open issues: blocked-login message, FAB overlap)"},
+  "seed_data_creation": "Created TEST_ clients, a task, TEST users and a TEST office member for the UI run, then deleted all of them by id. 'Carlos Teste CRM' (oc_04be4bec1fb4) is untouched (documentacao). The pytest fixture creates and cleans up its own data.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Owner UI session: POST /api/auth/login, then localStorage.setItem('inss_facil_token', JSON.stringify(token)) and open /escritorio, then office-tab-CRM. Folha sheets animate in: wait about 1.5s and scroll_into_view before clicking. The owner office of_a9afc3c07a08 has only 1 active member, so the Responsável chips appear only after you insert a TEST member in office_members. Run pytest with -n 0.",
+  "rca_of_issue": "Blocked login message: the backend returns detail 'conta_bloqueada' (403), but the catch block in pin.tsx maps every error other than muitas_tentativas to the generic ERRO text."
+}

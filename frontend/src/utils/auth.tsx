@@ -44,7 +44,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       AsyncStorage.setItem(USER_KEY, JSON.stringify(u)).catch(() => {});
     } catch (e: any) {
       // Só sai da conta se o servidor disser que a sessão não vale mais (401); falha de internet usa os dados guardados.
-      if (/401|invalid_token|missing_token|expired|revoked|user_not_found/i.test(String(e?.message || ""))) { await clearToken(); AsyncStorage.removeItem(USER_KEY).catch(() => {}); setUser(null); }
+      if (/401|invalid_token|missing_token|expired|revoked|user_not_found|conta_bloqueada/i.test(String(e?.message || ""))) { await clearToken(); AsyncStorage.removeItem(USER_KEY).catch(() => {}); setUser(null); }
       else { const c = await AsyncStorage.getItem(USER_KEY).catch(() => null); if (c) setUser(JSON.parse(c)); }
     } finally { setLoading(false); }
   }, []);

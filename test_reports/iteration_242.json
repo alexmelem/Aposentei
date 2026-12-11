@@ -1,0 +1,43 @@
+{
+  "summary": "Iteration 242: tested the CRM models per space type (escritorio / contabil / empresa), retested the 8 iter241 fixes and ran an escritório regression. Backend: 41/41 tests pass. The new file test_crm_modelos_iter242.py has 13 tests. The iter241 suite has 28 tests; I updated one history-text assertion there to the new wording 'Contratado: enviado a Trabalho (Documentação).'. Each profile returns its own funnel and stage names, categories, areas and termos from GET /office/crm/funil, GET /office/crm/tarefas and GET /office/crm/clientes/{cid}. Switching with POST /espacos/ativo changes the names right away, and clients are isolated between spaces. In the UI at 390px, both the contábil and empresa spaces show the right title, tabs, floating button, handoff button, areas, task categories and placeholders. Switching from the header 'Trocar' button works. The owner (test_owner_desat) still sees the legal names, and the active space is unchanged. All 8 iter241 fixes are confirmed. Found 7 minor wording/UI issues, listed below. No console errors.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST/PATCH /api/office/crm/clientes", "issue": "History text 'enviado a Carteira' / 'enviado a Trabalho' / 'enviado a Execução' reads oddly in Portuguese. It should use the article: 'à Carteira', 'ao Trabalho', 'à Execução'. A simpler fix is 'enviado para Carteira'."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "escritorio.tsx ScreenHeader", "issue": "The page title comes from user.perfil_inicial, not from the active space. After switching from a contábil space to an empresa space, the header still says 'Minha contabilidade'. Reference: /app/frontend/app/escritorio.tsx:120 (use d?.office?.kind first).", "testID": "office-tab-CRM", "priority": "MEDIUM"},
+      {"component": "CrmFunil funnel cards", "issue": "The plural is built as `${T.pessoa.toLowerCase()}(es)`, which gives '1 cliente(es)' in the escritório and contábil spaces. 'colaborador(es)' is correct. Reference: CrmFunil.tsx:51.", "testID": "crm-funil-captacao", "priority": "LOW"},
+      {"component": "CrmNovoCliente step 2", "issue": "The processo input placeholder is hardcoded to the CNJ number '0010423-88.2024.5.02.0001' even when the label is 'CNPJ ou CPF da empresa' (contábil) or 'Matrícula ou nº do benefício' (empresa). The step label 'Caso/Processo' and the subtitle 'Cadastro de cliente/colaborador e caso' are also still legal terms. Reference: CrmNovoCliente.tsx:41, :66.", "testID": "crm-novo-processo", "priority": "LOW"},
+      {"component": "CrmClienteDetalhe", "issue": "The status line always says 'Em andamento' or 'Em captação' and does not use the profile's funnel label (Prospecção/Carteira, Solicitações/Execução). Reference: CrmClienteDetalhe.tsx:42.", "testID": "crm-detalhe", "priority": "LOW"},
+      {"component": "CrmFunil search", "issue": "The placeholder 'Buscar por nome, CPF ou processo' is not adapted to the profile (it could use T.processo). Reference: CrmFunil.tsx:41.", "testID": "crm-busca", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "CRM funil (empresa/contábil, 390px)", "issues": ["Before scrolling, the floating 'Novo colaborador' button covers the 'Iniciar execução' button of the first card. At max scroll there is no overlap; the extra space was verified.", "Area chips get testIDs with spaces and accents (e.g. 'crm-novo-area-Pessoa física (IRPF)'), which makes them fragile for automation. Consider slugging them.", "The first area is preselected ('✓ MEI', '✓ Aposentadoria'). A user who skips this step can save a wrong area without noticing."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_crm_modelos_iter242.py", "/app/backend/tests/test_crm_funis_iter241.py", "/app/backend/tests/ui_setup_iter242_modelos.py", "/app/test_reports/pytest/pytest_iter242.xml"],
+  "action_items": [
+    "escritorio.tsx:120: base the header title on the active space kind (d.office.kind), not on perfil_inicial.",
+    "CrmFunil.tsx:51: fix the plural ('cliente(s)' / 'colaborador(es)'). For example, use T.pessoas when count != 1.",
+    "CrmNovoCliente.tsx:66: make the processo placeholder profile-aware. Add a term such as 'processo_ex'. Also adapt the 'Caso/Processo' step label and the 'e caso' subtitle.",
+    "CrmClienteDetalhe.tsx:42: show the funnel label from the model instead of the fixed 'Em andamento' / 'Em captação'.",
+    "Backend history text: change 'enviado a {funil}' to 'enviado para {funil}'.",
+    "Optional: adapt the search placeholder (CrmFunil.tsx:41) and slug the area testIDs."
+  ],
+  "critical_code_review_comments": [
+    "_crm_m() caches 'etapas'/'funil_da' by mutating the global CRM_MODELOS dicts on first use. This is harmless under asyncio, but computing them once at import time would be cleaner.",
+    "_crm_etapa() validates against the escritório keys only. This is fine because the keys are shared, but it would break if a profile ever got its own keys.",
+    "The ficha checklist in step 3 (CNIS etc.) is the same for every profile. Check that it makes sense for contábil clients."
+  ],
+  "updated_files": ["/app/backend/tests/test_crm_funis_iter241.py (one history-text assertion updated to the new wording)", "/app/backend/tests/test_crm_modelos_iter242.py (new)", "/app/backend/tests/ui_setup_iter242_modelos.py (new)"],
+  "success_rate": {"backend": "100% (41/41)", "frontend": "~90% (all requested flows work; 5 minor wording/UI issues)"},
+  "seed_data_creation": "TEST users, TEST contábil/empresa spaces, clients and tasks were created and then deleted by id. A blocked TEST user (user_TEST_blk242) was also created and deleted. No seed or real data was changed. test_owner_desat's active space is still 'Escritório Teste Desativar'.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "UI test user for contábil/empresa: run `python tests/ui_setup_iter242_modelos.py setup`, which writes a JWT and office ids to /tmp/ui_iter242.json. Then set perfil_inicial, terms_ack_at/terms_ack_version='2026-11-v7', ia_consent_at/ia_consent_versao='ia-v1-2026-12' and private_app_ack_at on the user doc. Without them the PrivateAppAck, perfil-inicial and AI-consent screens block /escritorio. Set the token with localStorage.setItem('inss_facil_token', JSON.stringify(tok)), then open office-tab-CRM. Switch spaces with the 'Trocar' button in the office card or with POST /api/espacos/ativo. Clean up with `ui_setup_iter242_modelos.py clean`. Run pytest with -n 0."
+}

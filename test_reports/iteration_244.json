@@ -1,0 +1,45 @@
+{
+  "summary": "Iteration 244 retested the iter243 fixes. Backend: 29 of 30 tests pass (new iter244 suite 10/11; iter243 suite 19/19 after test maintenance); in an earlier run the iter241 and iter242 CRM suites also passed. All 8 requested fixes are verified. (1) PUT /office/whatsapp with fake data returns 424 whatsapp_indisponivel, nothing is saved, GET still returns configurado:false and the owner still gets the form. GET with saved credentials that fail returns 200 {configurado:true, erro:true}, and the screen shows wa-erro with 'Tentar de novo' and 'Trocar dados'; wa-trocar removes the saved data (wa=None). (2) The 424 JSON gets through Cloudflare and the app shows 'O WhatsApp não respondeu agora. Confira os dados da Z-API e tente de novo.' /enviar with failing credentials also returns 424. (3) A second /crm/ativar does not charge again (same date, same balance, 1 charge record). (4) Two rounds of 8 parallel requests during auto-renewal all got 200 and were charged 2 credits exactly once per round. (5) A team member's list only shows conversations without a client or with their own client. Detail, sugerir and enviar on another member's conversation return 404. The owner sees everything. (6) An area outside the profile list returns 422 area_invalida; a valid or empty area is accepted. (7) A 428 consentimento_ia raised inside the route (reached with ?token=, which skips the middleware) gives the credit back. A normal sugerir charges 1 credit. (8) With conversations and no connection, the form is collapsed into wa-mostrar-conectar and a tap opens it. The list shows the contact name and 'Cadastro: <client>'. The chat shows the contact name with '<phone> · Cadastro: <client>' below. The 424 in the console is expected. No other console errors. Not testable: the QR state (needs a real Z-API instance; wa-trocar is in the code at CrmWhatsApp.tsx:44) and the ai_failed 424 path (no way to make the LLM fail; checked in the code at server.py:22235). No deprecated Expo packages found in the reviewed file.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "crm_ctx (auto-renewal)", "issue": "The crm_renovando lock is never cleared after _crm_ativar (success or failure). If the plan expires again within 1 minute, or the winning request fails with saldo_insuficiente and the user buys credits within 1 minute, every request waits 3 s and gets 402 crm_inativo. Fix: $unset crm_renovando in a finally after _crm_ativar. Reproduced in test_trava_nao_liberada."},
+      {"endpoint": "POST /api/office/crm/ativar (idempotent)", "issue": "The first call returns ate with microseconds (…56.273420), the repeat call returns the date read back from Mongo with milliseconds (…56.273000). Same moment, different string. Return the stored value (truncate to ms) so a client comparing strings gets the same date."},
+      {"endpoint": "PUT /api/office/whatsapp", "issue": "If /status passes but /update-webhook-received fails, the credentials are already saved and the call returns 424. Rare edge case; consider rolling back or returning the state with erro."},
+      {"endpoint": "POST /api/office/whatsapp/conversas/{phone}/sugerir", "issue": "except BaseException also catches asyncio.CancelledError and turns it into a 424 instead of re-raising. Use Exception plus a separate CancelledError branch that refunds and re-raises."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CrmWhatsApp wa-trocar", "issue": "When conversations exist, 'Trocar dados' does the DELETE and then lands on the collapsed wa-mostrar-conectar notice, not the form. The user has to tap once more. Fix: call setVerForm(true) in desligar.", "testID": "wa-trocar", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "CRM > WhatsApp (wa-erro, 390px)", "issues": ["'Tentar de novo' and 'Trocar dados' wrap to 2 lines and become 80px-tall buttons side by side. Stack them or use shorter labels."]},
+      {"screen": "CRM > WhatsApp", "issues": ["Once wa-mostrar-conectar is expanded there is no way to collapse the form again; the chevron-down hints that it toggles."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_crm_wa_fixes_iter244.py", "/app/backend/tests/test_crm_cobranca_whatsapp_iter243.py", "/app/backend/tests/ui_setup_iter244_wa_fixes.py", "/app/test_reports/pytest/pytest_iter244.xml"],
+  "action_items": [
+    "crm_ctx: clear crm_renovando ($unset) after _crm_ativar in a finally block, so a failed or recent renewal does not block access for 1 minute.",
+    "crm_ativar_rota: return ate with the same precision as stored (ms) on both the first call and the repeat call.",
+    "CrmWhatsApp.desligar: setVerForm(true) so 'Trocar dados' opens the form directly when conversations exist.",
+    "wa-erro buttons: stack them vertically or shorten the labels at 390px.",
+    "Optional: in loadSt catch, use the real role and not a pode_configurar:true fallback, so a team member does not see a form that will return 403."
+  ],
+  "critical_code_review_comments": [
+    "server.py:21764-21770: the lock is taken but never released; suppress(HTTPException) hides saldo_insuficiente and the lock stays for 60 s.",
+    "server.py:22229: except BaseException is too broad (catches CancelledError).",
+    "server.py:22111-22114: credentials are saved before the webhook update, so that failure leaves the data saved.",
+    "CrmWhatsApp.tsx:127: if GET /office/whatsapp fails, team members get pode_configurar:true.",
+    "server.py is 22.7k lines (well above the 700-line guideline)."
+  ],
+  "updated_files": ["/app/backend/tests/test_crm_cobranca_whatsapp_iter243.py (test maintenance: 502->424, area 'Aposentadoria'->'Previdenciário' because area_invalida is now enforced)", "/app/backend/tests/test_crm_wa_fixes_iter244.py (new)", "/app/backend/tests/ui_setup_iter244_wa_fixes.py (new)"],
+  "success_rate": {"backend": "97% (29/30; the only failure is the minor lock edge case)", "frontend": "100% of the requested UI fixes verified (QR state not reachable without real Z-API)"},
+  "seed_data_creation": "Only TEST users and offices with test grants and conversations. All removed by fixture teardown and 'ui_setup_iter244_wa_fixes.py clean'. of_a9afc3c07a08 left unchanged (wa={segredo:'segtest123', instance_id:'x'}).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: pytest -n 0 tests/test_crm_wa_fixes_iter244.py tests/test_crm_cobranca_whatsapp_iter243.py. UI: python tests/ui_setup_iter244_wa_fixes.py setup (CRM active, 2 conversations, one linked, no WA), 'setbad' saves encrypted failing credentials (shows wa-erro), 'state' prints offices.wa, 'clean' removes everything. The localStorage token must be JSON-stringified: localStorage.setItem('inss_facil_token', JSON.stringify(tok)). Then go to /escritorio > office-tab-CRM > crm-aba-whatsapp. Adding a 3rd member to a test office hits the seat limit AS-01 (2 users) when using ?token=.",
+  "rca_of_issue": "Lock edge case: crm_ctx sets crm_renovando=now and never unsets it. The lock filter only lets a request in when crm_renovando is None or older than 1 min. Repro: let the CRM expire, make one request (it renews), set crm_ativo_ate to the past again within 60 s, make another request: 402. Fix: unset in a finally."
+}

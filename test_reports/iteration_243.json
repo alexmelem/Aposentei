@@ -1,0 +1,57 @@
+{
+  "summary": "Iteration 243 tested CRM billing (2 credits a month), the space's WhatsApp (Z-API webhook, inbox, AI suggestion, creating a client from a conversation), the web UI at 390px and 1280px, and a regression of the iter241/242 CRM. Backend: 57 of 60 tests pass (iter243 suite 16/19; iter241+242 suites 41/41 after test maintenance). Billing works. GET /office/crm/estado returns the right fields, and with the CRM inactive the funil, tarefas, clientes and whatsapp routes all return 402 crm_inativo. Activating takes 2 credits and runs 30 days; without balance it returns 402 saldo_insuficiente; a team member gets 403. Turning off auto-renew plus an expired date blocks access and charges nothing. Auto-renew with 6 parallel requests charged 2 credits exactly once, but 1 of the 6 requests got a temporary 402. The webhook works: wrong secret gives 404, duplicate messageId is ignored, groups are ignored, a message without senderName keeps the sender name, the unread count goes to 0 when the chat is opened, and messages on linked conversations go into the client history. AI suggest charges 1 credit and returns an area from the profile list, a valid stage and a summary. Cadastrar creates the client with whatsapp = phone or links an existing client_id, and saves the conversation in history. Spaces are isolated. FAILURE: PUT /office/whatsapp with fake credentials does not return a usable error. Cloudflare replaces the backend's 502 JSON with its own HTML page, so the frontend shows 'O servidor demorou para responder'. The fake credentials also stay saved, so every later GET /office/whatsapp returns 502. After a reload, the OWNER sees 'O WhatsApp ainda não foi conectado. Peça ao proprietário do espaço.' with no form and no Desconectar button, and is locked out. UI: the inactive card (cost, balance, activate button), the active line with the auto-renew switch, the 3 tabs, the connection form, the inbox, the chat, the Cadastrar sheet with AI fill, the 'Já está cadastrado' link mode and the 1280 two-column layout all work. The iter242 regression passes for contábil (title 'Minha contabilidade', plurals, search, detail line 'Carteira · Implantação'). No console errors. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "PUT /api/office/whatsapp + GET /api/office/whatsapp", "issue": "If Z-API rejects the credentials, the wa document (fake instance_id and token) is already saved before _wa_call fails. Every later GET /office/whatsapp calls Z-API /status and returns 502, so the WhatsApp tab is permanently broken for that space and the only fix is DELETE (the UI has no button for it in this state). Fix: on PUT, save only after /update-webhook-received succeeds, or restore the previous wa on failure. In GET, catch the Z-API error and return {configurado:true, conectado:false, erro:'whatsapp_indisponivel', pode_configurar} instead of raising.", "priority": "HIGH"},
+      {"endpoint": "PUT /api/office/whatsapp (and all _wa_call / sugerir ai_failed 502s)", "issue": "HTTP 502 responses never reach the client with the JSON body. Through the preview ingress/Cloudflare, the 502 {detail:'whatsapp_indisponivel'} is replaced by Cloudflare's 'Bad gateway' HTML page, so the friendly mapping in erro.ts never runs and users see 'O servidor demorou para responder'. Use a non-5xx code such as 424 or 409 for whatsapp_indisponivel, and also for ai_failed in /sugerir.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "crm_ctx auto-renew", "issue": "Credits are charged exactly once (good), but requests running in parallel while the lock is held get 402 crm_inativo (1 of 6 in the test), so the UI may briefly show 'O CRM deste espaço não está ativo'. Consider re-reading crm_ativo_ate (or waiting briefly) when the lock is lost."},
+      {"endpoint": "POST /api/office/crm/ativar", "issue": "It is not idempotent and is allowed while the CRM is already active. Two clicks or parallel calls charge 2+2 credits and stack 60 days. Reject it when already active (or require explicit 'antecipar')."},
+      {"endpoint": "GET /api/office/whatsapp/conversas (+/conversas/{phone})", "issue": "Team members (non-owners) see every conversation in the space and the names of linked clients (filter is _repo(ctx).f, not _crm_cli_f). This is inconsistent with the CRM rule that members only see their assigned clients."},
+      {"endpoint": "POST /api/office/whatsapp/conversas/{phone}/cadastrar", "issue": "The area is not checked against the profile areas ('Aposentadoria' was accepted for escritorio). Also, if _llm_send raises an HTTPException inside /sugerir, the 1 credit is not refunded (only generic exceptions are refunded)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CrmWhatsApp loadSt error fallback", "issue": "If GET /office/whatsapp fails, st becomes {configurado:false, pode_configurar:false}, so the owner is told to 'Peça ao proprietário' and cannot reconnect. In the QR state (configurado && !conectado) there is also no Desconectar or 'trocar dados' button. Reference: /app/frontend/src/components/office/crm/CrmWhatsApp.tsx:113, :24-34", "testID": "crm-whatsapp", "priority": "HIGH"},
+      {"component": "Conversation list / chat header", "issue": "A conversation linked to an existing client shows the client name instead of the contact name. When 2 phones (e.g. 'TEST Beatriz Ramos' linked to 'TEST Carlos Pereira') are linked to the same client, both list items read 'TEST Carlos Pereira'. Show the contact name plus 'vinculado a X'. The chat also has no link or indicator to the linked client. Reference: CrmWhatsApp.tsx:138,152", "testID": "wa-conversa-{phone}", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Conectar WhatsApp with invalid Z-API data", "issue": "The error shown is 'O servidor demorou para responder' instead of 'O WhatsApp não respondeu agora. Confira os dados da Z-API' (the 502 body is swallowed by Cloudflare). After a reload the tab is locked (see backend critical).", "affected_testIDs": ["wa-salvar", "wa-conectar"]}
+    ],
+    "design_issues": [
+      {"screen": "CRM > WhatsApp (390px and 1280px)", "issues": ["While not connected, the large connection form (about 600px tall) always sits above the inbox and the chat. At 390px the first conversation starts at y≈1180 and the open chat sits under the form. At 1280px the list starts at the bottom of the screen. Collapse the form into a card or button when conversations exist."]},
+      {"screen": "CRM inactive", "issues": ["The header still says 'Etapas do atendimento / Funil de captação e clientes' above the 'Ative o CRM' card. Consider a neutral title."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_crm_cobranca_whatsapp_iter243.py", "/app/backend/tests/ui_setup_iter243_crm_wa.py", "/app/test_reports/pytest/pytest_iter243.xml"],
+  "action_items": [
+    "PUT /office/whatsapp: do not keep credentials Z-API rejected (save after success or roll back). GET /office/whatsapp: never raise on Z-API failure; return configurado:true, conectado:false, erro.",
+    "Replace the 502 status for whatsapp_indisponivel (and ai_failed in /sugerir) with a non-5xx code (e.g. 424 or 409) so the JSON detail reaches the app through Cloudflare.",
+    "CrmWhatsApp: on loadSt error keep pode_configurar from the role (or estado.pode) and show the form plus a retry. Add 'Desconectar / trocar dados' in the QR state.",
+    "crm_ctx: avoid the temporary 402 for requests that lose the renewal lock. Make /crm/ativar reject or be idempotent while the CRM is active.",
+    "Decide whether team members should only see conversations for their own clients (_crm_cli_f).",
+    "UX: in the inbox, show the contact name plus the linked client; collapse the connection form when conversations exist."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 22.7k lines (well past the 700-line rule). The CRM and WhatsApp blocks should move into their own modules.",
+    "_wa_conectar writes offices.wa before validating it with Z-API, so a failed validation leaves the record in a broken state.",
+    "_cob.debitar needs a single grant with quantidade >= n, so a balance of 2 split across 2 grants of 1 returns saldo_insuficiente even though estado shows saldo 2 (already existing behavior; affects the 2-credit CRM charge).",
+    "The webhook is public with only the URL secret. There is no body size or rate limit; consider limiting it."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_crm_cobranca_whatsapp_iter243.py (new)",
+    "/app/backend/tests/ui_setup_iter243_crm_wa.py (new)",
+    "/app/backend/tests/test_crm_modelos_iter242.py (fixture activates the CRM on TEST offices; wording 'enviado para' / 'cadastrado direto em')",
+    "/app/backend/tests/test_crm_funis_iter241.py (TEST other office gets crm_ativo_ate; wording 'enviado para Trabalho')",
+    "/app/backend/tests/ui_setup_iter242_modelos.py (activates the CRM and sets the ack/consent fields on the TEST user)"
+  ],
+  "success_rate": {"backend": "95% (57/60; 3 failures = 2 WhatsApp connect bugs + 1 renewal race)", "frontend": "90% (all flows work; WhatsApp error/lockout after a failed connection)"},
+  "seed_data_creation": "Only TEST_ users, offices, grants (origem TEST_iter243*), conversations and clients, all deleted by id. Owner office of_a9afc3c07a08 untouched: CRM active until 2027-01-10, wa segtest123 kept, grant gr_437aa731152f4b1aa5c0 still at 7.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: pytest -n 0 tests/test_crm_cobranca_whatsapp_iter243.py tests/test_crm_funis_iter241.py tests/test_crm_modelos_iter242.py. For UI: python tests/ui_setup_iter243_crm_wa.py setup writes /tmp/ui_iter243.json (TEST user, escritório with the CRM inactive, 5 credits, a webhook secret and 2 conversations). Set localStorage 'inss_facil_token' to the token, open /escritorio > office-tab-CRM, and clean up with 'clean'. The test user needs ia_consent_at/ia_consent_versao, otherwise /sugerir returns 428. Use the EXPO_PUBLIC_BACKEND_URL domain (the *.preview.emergentcf.cloud domain returns 403). New offices need crm_ativo_ate set (or POST /office/crm/ativar with credits) before any /office/crm/* call.",
+  "rca_of_issue": "WhatsApp lockout: wa_conectar runs update_one({$set:{wa}}) and then _wa_call. On a Z-API 400 ('Instance not found') it raises 502 but the bad wa stays saved. Then wa_estado -> _wa_creds is truthy -> _wa_call('/status') -> 502. The frontend loadSt catch sets {configurado:false, pode_configurar:false}, so the owner is shown 'Peça ao proprietário'. Steps to reproduce: PUT /api/office/whatsapp {instance_id:'TESTINSTANCE123', instance_token:'TESTTOKEN12345'}, then GET /api/office/whatsapp returns 502 HTML."
+}

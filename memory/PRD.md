@@ -771,3 +771,11 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Ordem da Apple em src/utils/compras.ts (canMakePayments -> API de compra externa -> Apple). Aviso da Apple + token via expo-iap openExternalPurchaseLink (src/utils/pagamento.ts); tokens em apple_compra_externa.
 - Entitlement com.apple.developer.storekit.custom-purchase-link.allowed-regions=["br"] e plugin expo-iap em app.config.js. Selo oficial BR-PT em assets/images.
 - PENDENTE: relatório mensal dos tokens à Apple; compra pela Apple não libera créditos no backend.
+
+## CRM (dez/2026)
+- Meu escritório > aba CRM: funil por etapa (Triagem, Proposta, Contrato, Em curso, Concluído), cadastro em 3 passos (dados, caso/processo, documentos), mover etapa, WhatsApp/ligar, ficha com histórico de contatos, serviços do app usados (casos, peças, documentos, CNIS) e tarefas; Tarefas e prazos por categoria com lembrete no app e e-mail (loop 30 min). Dono vê tudo; equipe vê só os seus.
+- Área da equipe > Clientes > Usuários e assinaturas: plano + origem (Asaas/App Store/Google Play), ajuste de créditos com motivo, bloquear/reativar (get_user devolve 403 conta_bloqueada). Pedidos de suporte com etapa "Em atendimento" (assumir/reabrir).
+- APIs: /api/office/crm/{funil,clientes,clientes/{cid},clientes/{cid}/contatos,tarefas,tarefas/{tid}}, /api/admin/crm/usuarios[/{uid}[/creditos|/bloqueio]], /api/admin/suporte/pedidos/{id}/etapa
+- CRM por perfil (CRM_MODELOS: escritorio/contabil/empresa): mesmos recursos, nomes de funis/etapas/categorias/áreas/termos do perfil. Dois funis: captação -> trabalho (botão de passagem no último estágio).
+- CRM cobra 2 créditos/mês do saldo único do espaço (POST /office/crm/ativar, renovação automática no 1º acesso após vencer; /office/crm/estado; isento grátis). Rotas /office/crm/* e /office/whatsapp/* exigem CRM ativo (402 crm_inativo).
+- WhatsApp no CRM (só web): cada espaço conecta a própria Z-API (PUT /office/whatsapp {instance_id, instance_token, client_token}; token cifrado AES-GCM; webhook /api/whatsapp/entrada/{office_id}/{segredo}); caixa de conversas, resposta, IA sugere nome/área/etapa/resumo (1 crédito, estorno se falhar), cadastrar/vincular e conversa salva no histórico; mensagens seguintes de conversa vinculada entram no histórico.

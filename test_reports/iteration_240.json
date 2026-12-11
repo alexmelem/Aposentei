@@ -1,0 +1,47 @@
+{
+  "summary": "Iteration 240. I tested the new office CRM (funnel, clients, contact history, services, tasks with reminders, visibility rules) and the support-area CRM (users and subscriptions, credits, blocking, support request stages) on both backend and frontend. Backend: 19/19 pytest cases passed. They cover the funnel, client create/patch/get, contacts, task CRUD with logical delete, the reminder function, member-only visibility (403 so_proprietario), isolation between offices, admin user filters and search, credits (409 on negative balance), block/reactivate (403 conta_bloqueada, admin cannot be blocked) and support stage em_atendimento with responsavel_nome. Frontend at 390x844 and 1920x1080: CRM tab, stage tabs with counters, the 3-step wizard (client created with case and fees), moving stage through the sheet, client detail (history, services, tasks), registering a contact, creating a task (due-date badge 'Amanhã' yellow, 'Vence hoje' red), checking it off and removing it, admin user search, credit adjustment, block and reactivate, and the support filter 'Em atendimento' with 'Assumir atendimento'. All of these work. Problems found: a blocked user can still log in, and the frontend does not handle conta_bloqueada; nested <button> on the web in the CRM client card; the 'Motivo' input overflows the card in the admin panel at 390px; the 'Novo cliente' button does not float. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/auth/login (also /auth/pin/entrar and /auth/senha/entrar)", "issue": "A blocked user (bloqueado=True) gets 200 and a session_token. Only the next authenticated call returns 403 conta_bloqueada. The block should be refused at login with a clear message. Reproduced with tests/iter240_bloqueio_login_probe.py."},
+      {"endpoint": "POST /api/admin/crm/usuarios/{uid}/creditos", "issue": "A positive delta for a user_id that does not exist returns 409 'O usuário não tem esse saldo para retirar' instead of 404."},
+      {"endpoint": "GET /api/office/crm/clientes/{cid}", "issue": "For a non-owner, the 'tarefas' list returns every task of the client, including tasks assigned to other members. This conflicts with 'equipe vê só os seus'. In the same way, GET /office/crm/tarefas shows cliente_nome of clients the member cannot see."},
+      {"endpoint": "GET /api/admin/crm/usuarios", "issue": "The list is capped at 200 rows with no pagination. CPF search only matches CPFs stored as digits."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CrmFunil client card", "issue": "On the web the card Pressable (accessibilityRole=button) contains other Pressables with role button (crm-wa, crm-tel, crm-mover). This renders <button> inside <button>: a React hydration error and the red error counter in dev. Clicking still works. Fix: remove accessibilityRole='button' from the outer card, or use a View with an inner Pressable. Reference: src/components/office/crm/CrmFunil.tsx:51", "testID": "crm-cliente-*", "priority": "MEDIUM"},
+      {"component": "UsuariosCrmPanel credit adjustment", "issue": "At 390px the 'Motivo' TextInput (flex:1) overflows past the card's right edge. On the web a TextInput needs minWidth:0. Reference: src/components/admin/UsuariosCrmPanel.tsx:73", "testID": "admin-usuario-cred-motivo", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Blocked account", "issue": "src/utils/auth.tsx:47 only clears the session on 401 or invalid_token. On 403 conta_bloqueada it keeps the cached user, so a blocked user stays inside the app and every screen shows errors. Expected: a dedicated 'Conta bloqueada' screen or logout with the msgErro message.", "affected_testIDs": []}
+    ],
+    "design_issues": [
+      {"screen": "Meu escritório > CRM", "issues": ["'Novo cliente' and 'Nova tarefa' (crm-novo-lead / crm-nova-tarefa) are not floating: they sit inline after the list (alignSelf flex-end). With many cards the user must scroll to the end. The model asks for a floating button.", "A task whose due time has already passed today still shows 'Vence hoje • HH:MM' (seloPrazo compares only the date). Consider 'Atrasada' once the time has passed.", "When a stage further right is selected, the stage tabs scroll horizontally and cut off 'Triagem' at 390px. Acceptable, but there is no visual scroll hint."]},
+      {"screen": "Admin > Usuários e assinaturas", "issues": ["After reactivating an account, the block reason field keeps the old text (motivoB is not reset)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_crm_escritorio_iter240.py", "/app/backend/tests/iter240_bloqueio_login_probe.py", "/app/test_reports/pytest/pytest_iter240.xml"],
+  "action_items": [
+    "Refuse login for blocked users in /auth/login, /auth/pin/entrar and /auth/senha/entrar (403 conta_bloqueada), and handle 403 conta_bloqueada in AuthProvider.refresh (src/utils/auth.tsx:47) with logout or a block screen.",
+    "Remove the nested <button> in the CRM card (CrmFunil.tsx:51): take accessibilityRole='button' off the outer Pressable or restructure.",
+    "Add minWidth:0 to the 'Motivo' input in UsuariosCrmPanel.tsx:73 (overflow at 390px).",
+    "Make 'Novo cliente' and 'Nova tarefa' floating buttons (position absolute over the list), as in the model.",
+    "Filter the tasks in GET /office/crm/clientes/{cid} by _crm_tar_f for non-owners. Return 404 in the credits endpoint when the user does not exist."
+  ],
+  "critical_code_review_comments": [
+    "get_user correctly applies conta_bloqueada on both the JWT and session paths, and exempts admins.",
+    "In CrmNovoCliente and CrmTarefas the 'Responsável' option shows equipe[0] as selected while f.responsavel is '' (the backend saves it as the current user). If the first member is not the owner, the screen shows one person and saves another.",
+    "_crm_lembretes_uma_vez swallows _notify/send_email errors with suppress(Exception) and marks avisado_em anyway, so a failed email is never retried and is not logged.",
+    "The task error state (err) is shared between the list and the form, so an error from the form stays on the list after the form is closed."
+  ],
+  "updated_files": ["/app/backend/tests/test_crm_escritorio_iter240.py (new)", "/app/backend/tests/iter240_bloqueio_login_probe.py (new)"],
+  "success_rate": {"backend": "100% (19/19)", "frontend": "~95% (all flows work; nested-button hydration error and overflow found)"},
+  "seed_data_creation": "Temporary TEST_ users, a TEST_ office and members, TEST_ clients, tasks and contacts. All removed by id at the end. Support request sp_b300b1995133 had its status restored to 'aberto' and its responsavel to null, but its atualizado_em was changed by the tests. The reminder function marked avisado_em on the existing task 'Protocolar contestação' and created an in-app notification for test_owner_desat; the loop would do the same.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Owner session in the UI: POST /api/auth/login, then localStorage.setItem('inss_facil_token', JSON.stringify(token)) and open /escritorio. Admin: /admin-login, then choose 'Equipe de Suporte Administrativo'; groups admin-group-*, sub-tabs admin-tab-usuarios and admin-tab-suporte. Sheets (Folha) need scroll_into_view before clicking. The pytest creates its member and second office directly in Mongo with JWTs minted from JWT_SECRET; run with -n 0.",
+  "rca_of_issue": "Blocking at login: the login routes do not check user.bloqueado, and AuthProvider.refresh treats 403 as an offline error and keeps the cached user. Reproduce: block a user, log in (200), then /auth/me returns 403."
+}

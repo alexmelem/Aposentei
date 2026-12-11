@@ -4,8 +4,8 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
-const FILTROS: [string, string][] = [["aberto", "Em aberto"], ["respondido", "Respondidos"], ["concluido", "Concluídos"], ["", "Todos"]];
-const STATUS: Record<string, string> = { aberto: "Em aberto", respondido: "Respondido", concluido: "Concluído" };
+const FILTROS: [string, string][] = [["aberto", "Em aberto"], ["em_atendimento", "Em atendimento"], ["respondido", "Respondidos"], ["concluido", "Concluídos"], ["", "Todos"]];
+const STATUS: Record<string, string> = { aberto: "Em aberto", em_atendimento: "Em atendimento", respondido: "Respondido", concluido: "Concluído" };
 
 /** Equipe: pedidos de suporte enviados pela tela de apoio, com resposta e conclusão. */
 export function SuportePedidosPanel({ bottom }: { bottom: number }) {
@@ -23,6 +23,11 @@ export function SuportePedidosPanel({ bottom }: { bottom: number }) {
     try { await api(`/admin/suporte/pedidos/${id}`, { method: "POST", body: JSON.stringify({ resposta: resp[id] || "", concluir }) }); setResp({ ...resp, [id]: "" }); load(); }
     catch { setErr("Não foi possível salvar a resposta."); } finally { setBusy(null); }
   };
+  const etapa = async (id: string, status: string) => {
+    setBusy(id); setErr(null);
+    try { await api(`/admin/suporte/pedidos/${id}/etapa`, { method: "POST", body: JSON.stringify({ status }) }); load(); }
+    catch { setErr("Não foi possível mudar a etapa."); } finally { setBusy(null); }
+  };
   return (
     <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: bottom + spacing.xl }} keyboardShouldPersistTaps="handled"
       refreshControl={<RefreshControl refreshing={false} onRefresh={load} tintColor={colors.brandPrimary} />} testID="admin-suporte-pedidos">
@@ -37,7 +42,9 @@ export function SuportePedidosPanel({ bottom }: { bottom: number }) {
       {!rows ? <ActivityIndicator color={colors.brandPrimary} /> : !rows.length ? <Text style={s.p}>Nenhum pedido aqui.</Text> : rows.map((p) => (
         <View key={p.pedido_id} style={s.card} testID={`admin-suporte-${p.pedido_id}`}>
           <Text style={s.t}>{p.nome || p.email || "Usuário"} · {p.assunto_nome}</Text>
-          <Text style={s.small}>{STATUS[p.status]} · {new Date(p.criado_em).toLocaleString("pt-BR")}{p.email ? ` · ${p.email}` : ""}</Text>
+          <Text style={s.small}>{STATUS[p.status]}{p.responsavel_nome && p.status !== "aberto" ? ` com ${p.responsavel_nome}` : ""} · {new Date(p.criado_em).toLocaleString("pt-BR")}{p.email ? ` · ${p.email}` : ""}</Text>
+          {p.status === "aberto" ? <PrimaryButton testID={`admin-suporte-assumir-${p.pedido_id}`} title="Assumir atendimento" variant="outline" loading={busy === p.pedido_id} onPress={() => etapa(p.pedido_id, "em_atendimento")} /> : null}
+          {p.status === "concluido" ? <PrimaryButton testID={`admin-suporte-reabrir-${p.pedido_id}`} title="Reabrir" variant="outline" loading={busy === p.pedido_id} onPress={() => etapa(p.pedido_id, "em_atendimento")} /> : null}
           <Text style={s.p}>{p.mensagem}</Text>
           {(p.respostas || []).map((r: any, i: number) => <Text key={i} style={s.resp}>Equipe ({r.por}): {r.texto}</Text>)}
           {p.status !== "concluido" ? <>

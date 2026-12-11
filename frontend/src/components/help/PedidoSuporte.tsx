@@ -6,7 +6,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
 const ASSUNTOS: [string, string][] = [["acesso", "Entrar na conta ou PIN"], ["pagamento", "Assinatura ou créditos"], ["servico", "Um serviço não funcionou"], ["documento", "Documento ou relatório"], ["outro", "Outro assunto"]];
-const STATUS: Record<string, string> = { aberto: "Aguardando a equipe", respondido: "Respondido", concluido: "Concluído" };
+const STATUS: Record<string, string> = { aberto: "Aguardando a equipe", em_atendimento: "Em atendimento", respondido: "Respondido", concluido: "Concluído" };
 const dia = (s?: string) => (s ? new Date(s).toLocaleDateString("pt-BR") : "");
 
 /** Pedido de suporte: o usuário escreve para a equipe e acompanha as respostas aqui mesmo. */

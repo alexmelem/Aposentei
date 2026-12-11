@@ -23,6 +23,7 @@ import { PainelInicio } from "@/src/components/office/PainelInicio";
 import { ServicosEspaco } from "@/src/components/office/ServicosEspaco";
 import { OutrosPerfis } from "@/src/components/home/OutrosPerfis";
 import { compraNoApp } from "@/src/utils/compras";
+import { CrmEscritorio } from "@/src/components/office/crm/CrmEscritorio";
 
 const ROLES = ["advogado", "apoio", "compliance", "contabil"] as const;
 const ERR: Record<string, string> = {
@@ -30,9 +31,9 @@ const ERR: Record<string, string> = {
   ja_convidado: "Esse e-mail já foi convidado.", convite_invalido: "Código inválido, vencido ou de outro e-mail.", membro_nao_encontrado: "Usuário não encontrado.",
   sem_permissao: "Seu papel não permite esta ação.", acesso_recusado: "Seu papel não permite esta ação.",
 };
-const TABS = ["Carteira", "Clientes", "Casos", "Serviços", "Equipe", "Conta"] as const;
+const TABS = ["Carteira", "CRM", "Clientes", "Casos", "Serviços", "Equipe", "Conta"] as const;
 const TAB_LABEL: Record<string, string> = { Carteira: "Início" };
-const TAB_ICON: Record<string, string> = { Carteira: "home-outline", Clientes: "account-group-outline", Casos: "folder-account-outline", "Serviços": "toolbox-outline", Equipe: "account-tie-outline", Conta: "cog-outline" };
+const TAB_ICON: Record<string, string> = { Carteira: "home-outline", CRM: "view-column-outline", Clientes: "account-group-outline", Casos: "folder-account-outline", "Serviços": "toolbox-outline", Equipe: "account-tie-outline", Conta: "cog-outline" };
 const ROLE_LABEL: Record<string, string> = { proprietario: "Proprietário", advogado: "Advogado", apoio: "Apoio", compliance: "Compliance", contabil: "Contábil" };
 
 /** Etapa 1: escritório (ou contábil/empresa), equipe com papéis fechados e clientes isolados por escritório. */
@@ -72,6 +73,7 @@ export default function Escritorio() {
   const oh = (id: string | null) => (id ? { headers: { "X-Office-Id": id } } : {});
 
   const [assento, setAssento] = useState<string | null>(null);
+  const [crmFab, setCrmFab] = useState<{ label: string; onPress: () => void } | null>(null);
   const load = useCallback(async () => {
     setAssento(null);
     try {
@@ -115,7 +117,7 @@ export default function Escritorio() {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title={(perfilParam || eu?.perfil_inicial) === "contabil" ? "Minha contabilidade" : (perfilParam || eu?.perfil_inicial) === "empresa" ? "Minha empresa" : "Meu escritório"} onBack={() => router.replace("/(tabs)/profile" as any)}
+      <ScreenHeader title={(d?.office?.kind || perfilParam || eu?.perfil_inicial) === "contabil" ? "Minha contabilidade" : (d?.office?.kind || perfilParam || eu?.perfil_inicial) === "empresa" ? "Minha empresa" : "Meu escritório"} onBack={() => router.replace("/(tabs)/profile" as any)}
         acao={{ texto: "Trocar perfil", icone: "account-switch-outline", testID: "office-trocar-perfil", onPress: () => router.push("/perfil-inicial" as any) }} />
       {d && !faltaEspaco ? (
         <View style={styles.bar}>
@@ -137,7 +139,7 @@ export default function Escritorio() {
           </View>
         </View>
       ) : null}
-      <ScrollView contentContainerStyle={{ padding: wide ? spacing.xl : spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl, width: "100%", maxWidth: 1800, alignSelf: "center" }}>
+      <ScrollView contentContainerStyle={{ padding: wide ? spacing.xl : spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl + (tab === "CRM" ? 96 : 0), width: "100%", maxWidth: 1800, alignSelf: "center" }}>
         {msg ? <Text testID="office-msg" style={[styles.t, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]}>{msg.t}</Text> : null}
         {assento ? (
           <View style={styles.card} testID="office-assento-bloqueado">
@@ -216,6 +218,7 @@ export default function Escritorio() {
           {tab === "Carteira" ? <PainelInicio nome={eu?.name} escritorio={d.office?.name} clients={clients} cases={cases} wide={wide}
             onNovoCliente={() => { setTab("Clientes"); setNovoCli(true); }} onImportarCnis={() => router.push({ pathname: "/office-tools", params: { office: cur, aba: "leitura" } } as any)}
             onNovoCaso={() => setTab("Casos")} onVerClientes={() => setTab("Clientes")} onVerCasos={() => setTab("Casos")} /> : null}
+          {tab === "CRM" ? <CrmEscritorio key={cur || ""} wide={wide} onFab={setCrmFab} /> : null}
           {tab === "Clientes" && novoCli ? <View style={[styles.card, { borderColor: colors.brandPrimary }]} testID="clientes-form">{formCli(true)}</View> : null}
           {tab === "Clientes" ? <ClientesServicos key={cases.length} clients={clients} onCadastrar={() => setNovoCli(true)}
             onAbrirCaso={(c) => run(() => api("/office/cases", { method: "POST", body: JSON.stringify({ title: `Atendimento de ${c.name}`, client_id: c.client_id }), ...oh(cur) }), "Caso aberto para o cliente.")} /> : null}
@@ -264,12 +267,22 @@ export default function Escritorio() {
         {!encerrado && !faltaEspaco && tab === "Carteira" ? <PainelEspaco key={rk} /> : null}
         {!encerrado && !faltaEspaco && tab === "Carteira" ? <QuizPerfil perfil={String(perfilParam || d?.office?.kind || perfilIni || "escritorio")} testID="office-quiz" noEspaco /> : null}
       </ScrollView>
+      {tab === "CRM" && crmFab ? (  // botão flutuante do CRM (Novo cliente / Nova tarefa), como no modelo
+        <Pressable testID={crmFab.label === "Nova tarefa" ? "crm-nova-tarefa" : "crm-novo-lead"} onPress={crmFab.onPress} accessibilityRole="button"
+          style={[styles.fab, { bottom: insets.bottom + spacing.md }]}>
+          <MaterialCommunityIcons name="plus" size={22} color={colors.accent} />
+          <Text style={styles.fabT}>{crmFab.label}</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surfaceSecondary },
+  fab: { position: "absolute", right: spacing.md, flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 52, paddingHorizontal: spacing.lg, borderRadius: 999,
+    backgroundColor: colors.surfaceInverse, borderWidth: 2, borderColor: colors.accent, elevation: 6, shadowColor: "#000", shadowOpacity: 0.2, shadowRadius: 8, shadowOffset: { width: 0, height: 3 } },
+  fabT: { fontSize: fontSize.base, fontWeight: "800", color: colors.accent },
   caseCard: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   caseIcon: { width: 44, height: 44, borderRadius: 10, backgroundColor: colors.brandTertiary, alignItems: "center", justifyContent: "center" },
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },

@@ -13,6 +13,7 @@ import { FinancePanel } from "@/src/components/admin/FinancePanel";
 import { PromoCodesPanel } from "@/src/components/admin/PromoCodesPanel";
 import { SupportChatsPanel } from "@/src/components/admin/SupportChatsPanel";
 import { SuportePedidosPanel } from "@/src/components/admin/SuportePedidosPanel";
+import { UsuariosCrmPanel } from "@/src/components/admin/UsuariosCrmPanel";
 import { CreditsPanel } from "@/src/components/admin/CreditsPanel";
 import { AiStudioPanel } from "@/src/components/admin/AiStudioPanel";
 import { IntegrationHealth } from "@/src/components/admin/IntegrationHealth";
@@ -25,13 +26,14 @@ const CFILTERS = [
   { k: "em_preparacao", l: "Preparando" }, { k: "protocolado", l: "Protocolado" }, { k: "em_analise", l: "Em análise" }, { k: "exigencia", l: "Exigência" }, { k: "pericia_agendada", l: "Perícia" }, { k: "avaliacao_social_agendada", l: "Avaliação social" },
   { k: "deferido", l: "Aprovado" }, { k: "indeferido", l: "Negado" }, { k: "recurso", l: "Recurso" }, { k: "judicial", l: "Na Justiça" }, { k: "rescindido", l: "Rescindido" },
 ];
-type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "ppp" | "assinaturas" | "depoimentos" | "financeiro" | "cupons" | "duvidas" | "suporte" | "creditos" | "estudio" | "ajustes";
+type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "ppp" | "assinaturas" | "depoimentos" | "financeiro" | "cupons" | "duvidas" | "suporte" | "creditos" | "estudio" | "ajustes" | "usuarios";
 const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: "tarefas", label: "Tarefas pendentes", icon: "clipboard-check-multiple" },
   { key: "duvidas", label: "Dúvidas sobre o app", icon: "chat-question" },
   { key: "suporte", label: "Pedidos de suporte", icon: "email-alert-outline" },
   { key: "creditos", label: "Créditos", icon: "wallet" },
   { key: "clientes", label: "Clientes", icon: "account-group" },
+  { key: "usuarios", label: "Usuários e assinaturas", icon: "account-cog" },
   { key: "cnis", label: "Pedidos CNIS", icon: "file-search" },
   { key: "ppp", label: "Pareceres PPP", icon: "file-certificate" },
   { key: "assinaturas", label: "Assinaturas", icon: "draw-pen" },
@@ -44,7 +46,7 @@ const TABS: { key: Tab; label: string; icon: any }[] = [
 // Abas agrupadas: menos botões no topo; cada grupo mostra suas sub-abas.
 const GROUPS: { key: string; label: string; icon: any; tabs: Tab[] }[] = [
   { key: "tarefas", label: "Tarefas", icon: "clipboard-check-multiple", tabs: ["tarefas", "suporte", "duvidas", "creditos"] },
-  { key: "clientes", label: "Clientes", icon: "account-group", tabs: ["clientes", "assinaturas"] },
+  { key: "clientes", label: "Clientes", icon: "account-group", tabs: ["usuarios", "clientes", "assinaturas"] },
   { key: "servicos", label: "Serviços", icon: "briefcase-check", tabs: ["cnis", "ppp", "depoimentos"] },
   { key: "financeiro", label: "Financeiro", icon: "cash-multiple", tabs: ["financeiro", "cupons"] },
   { key: "mais", label: "Mais", icon: "dots-horizontal-circle", tabs: ["estudio", "ajustes"] },
@@ -301,6 +303,8 @@ export default function AdminHome() {
         <FinancePanel bottom={insets.bottom} />
       ) : tab === "duvidas" ? (
         <SupportChatsPanel bottom={insets.bottom} />
+      ) : tab === "usuarios" ? (
+        <UsuariosCrmPanel bottom={insets.bottom} />
       ) : tab === "suporte" ? (
         <SuportePedidosPanel bottom={insets.bottom} />
       ) : tab === "creditos" ? (

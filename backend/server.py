@@ -72,7 +72,7 @@ async def _ai_ctx_mw(request, call_next):
 _ROTAS_IA = re.compile(r"^/api/(ai/(ask|explain|triage-analysis)|office/ai/ask|support/chat|documents/[^/]+/analyze|cnis/(periods|analyze)/|conference$|"
                        r"office/clients/[^/]+/cnis/ler|office/leitura/ia|office/pecas/[^/]+/revisar|office/ppp/conferir|pagamentos/consumidor/analisar|"
                        r"pecas/(questionario|[^/]+/sugerir)|profile/extract|revisao/consumidor|simulacao/consumidor/documentos|voice/analyze|"
-                       r"motores/[^/]+/(ler|auto)|office/motores/[^/]+/(ler|auto)|espaco/servico/[^/]+/usar)")
+                       r"motores/[^/]+/(ler|auto)|office/motores/[^/]+/(ler|auto)|espaco/servico/[^/]+/usar|office/whatsapp/conversas/[^/]+/sugerir)")
 
 
 @app.middleware("http")
@@ -132,6 +132,12 @@ def verify_password(pw: str, hashed: str) -> bool:
         return bcrypt.checkpw(pw.encode(), hashed.encode())
     except Exception:
         return False
+
+
+def _barrar_bloqueada(u: dict):
+    """Conta bloqueada pela equipe não recebe sessão nova."""
+    if u.get("bloqueado") and u.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="conta_bloqueada")
 
 
 def make_jwt(user_id: str) -> str:
@@ -453,6 +459,8 @@ async def get_user(req: Request) -> dict:
             user = await db.users.find_one({"user_id": user_id}, {"_id": 0})
             if user and user.get("deletion_requested_at"):
                 raise HTTPException(status_code=401, detail="invalid_token")
+            if user and user.get("bloqueado") and user.get("role") != "admin":
+                raise HTTPException(status_code=403, detail="conta_bloqueada")  # bloqueada pela equipe na área de apoio
             pr = (user or {}).get("password_reset_at")
             if pr and int(payload.get("iat") or 0) < int((pr if pr.tzinfo else pr.replace(tzinfo=timezone.utc)).timestamp()):
                 raise HTTPException(status_code=401, detail="invalid_token")  # senha trocada: tokens antigos param de valer
@@ -478,6 +486,8 @@ async def get_user(req: Request) -> dict:
     user = await db.users.find_one({"user_id": session["user_id"]}, {"_id": 0})
     if not user or user.get("deletion_requested_at"):
         raise HTTPException(status_code=401, detail="user_not_found")
+    if user.get("bloqueado") and user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="conta_bloqueada")
     return await _act_as(user, req.headers.get("X-Act-As") or "", req.method)
 
 
@@ -574,6 +584,7 @@ async def login(body: LoginIn):
     user = await db.users.find_one({"email": body.email.lower()}, {"_id": 0})
     if not user or user.get("deletion_requested_at") or not user.get("password_hash") or not verify_password(body.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="invalid_credentials")
+    _barrar_bloqueada(user)
     token = make_jwt(user["user_id"])
     user_out = {k: v for k, v in user.items() if k != "password_hash"}
     user_out["contact_complete"] = _contact_complete(user)
@@ -696,6 +707,7 @@ async def pin_entrar(body: PinEntrarIn, req: Request):
         await db.pin_falhas_ip.insert_one({"ip": ip, "em": t})
         raise HTTPException(status_code=401, detail="credenciais_invalidas")
     await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"pin_falhas": 0, "pin_janela": None, "last_login_at": t}})
+    _barrar_bloqueada(u)
     user_out = {k: v for k, v in u.items() if k not in ("password_hash", "pin_hash")}
     user_out["contact_complete"] = _contact_complete(u)
     return {"session_token": make_jwt(u["user_id"]), "user": UserOut(**user_out)}
@@ -762,6 +774,7 @@ async def senha_entrar(body: SenhaEntrarIn, req: Request):
         await db.pin_falhas_ip.insert_one({"ip": ip, "em": t})
         raise HTTPException(status_code=401, detail="credenciais_invalidas")
     await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"senha_falhas": 0, "senha_janela": None, "last_login_at": t}})
+    _barrar_bloqueada(u)
     user_out = {k: v for k, v in u.items() if k not in ("password_hash", "pin_hash")}
     user_out["contact_complete"] = _contact_complete(u)
     return {"session_token": make_jwt(u["user_id"]), "user": UserOut(**user_out)}
@@ -11763,7 +11776,7 @@ async def suporte_pedidos_meus(user=Depends(get_user)):
 
 @api.get("/admin/suporte/pedidos")
 async def admin_suporte_pedidos(status: Optional[str] = None, admin=Depends(require_admin)):
-    q = {"status": status} if status in ("aberto", "respondido", "concluido") else {}
+    q = {"status": status} if status in ("aberto", "em_atendimento", "respondido", "concluido") else {}
     return [_pedido_out(p) async for p in db.support_pedidos.find(q, {"_id": 0}).sort("atualizado_em", DESCENDING).limit(300)]
 
 
@@ -21618,6 +21631,783 @@ async def admin_base_anexo(file: UploadFile = File(...), tipo: str = Form("tese"
             out["ato_fundamento_texto"], out["ato_fundamento"] = out["ato_fundamento"], cand["codigo"]
     if not isinstance(out, dict) or not any(out.values()):
         raise HTTPException(status_code=422, detail={"codigo": "CU-06", "texto": "Não conseguimos ler o anexo. Envie o PDF da decisão (com texto) ou uma foto nítida."})
+
+# ---------------------------------------------------------------- CRM do Meu escritório (funil, tarefas, histórico) e da área de apoio (usuários)
+# Mesmo CRM para os três perfis; muda só o modelo (nomes das etapas, das atividades e das áreas). Funis internos: captacao -> trabalho.
+CRM_MODELOS = {
+    "escritorio": {
+        "funis": {"captacao": ("Captação", {"triagem": "Triagem", "proposta": "Proposta", "contrato": "Contrato"}),
+                  "trabalho": ("Trabalho", {"documentacao": "Documentação", "analise": "Análise e cálculo", "protocolo": "Protocolo / ajuizamento",
+                                            "acompanhamento": "Acompanhamento", "recurso": "Recurso", "concluido": "Concluído"})},
+        "categorias": {"peticao": "Petições", "audiencia": "Audiências", "diligencia": "Diligências", "prazo": "Prazos", "outro": "Outras"},
+        "areas": ["Previdenciário", "Trabalhista", "Direito Civil", "Família", "Tributário", "Empresarial", "Outra"],
+        "termos": {"pessoa": "Cliente", "pessoas": "Clientes", "valor": "Honorários", "iniciar": "Iniciar trabalho", "processo": "Número do processo (CNJ)", "processo_ex": "0010423-88.2024.5.02.0001", "caso": "Caso/Processo",
+                   "contratado": "Contratado", "titulo_funil": "Etapas do atendimento", "sub_funil": "Funil de captação e clientes",
+                   "titulo_tarefas": "Fluxo do escritório", "sub_tarefas": "Prazos e tarefas da equipe", "status_ex": "Ex.: Aguardando assinatura",
+                   "tarefa_ex": "Ex.: Protocolar contestação"}},
+    "contabil": {
+        "funis": {"captacao": ("Prospecção", {"triagem": "Contato inicial", "proposta": "Proposta de honorários", "contrato": "Contrato"}),
+                  "trabalho": ("Carteira", {"documentacao": "Implantação", "analise": "Escrituração do mês", "protocolo": "Obrigações e guias",
+                                            "acompanhamento": "Fechamento", "recurso": "Pendências com o cliente", "concluido": "Encerrado"})},
+        "categorias": {"peticao": "Obrigações acessórias", "audiencia": "Guias e impostos", "diligencia": "Folha e eSocial", "prazo": "Documentos do cliente", "outro": "Outras"},
+        "areas": ["MEI", "Simples Nacional", "Lucro Presumido", "Lucro Real", "Pessoa física (IRPF)", "Abertura de empresa", "Folha de pagamento", "Outra"],
+        "termos": {"pessoa": "Cliente", "pessoas": "Clientes", "valor": "Mensalidade", "iniciar": "Iniciar atendimento", "processo": "CNPJ ou CPF da empresa", "processo_ex": "00.000.000/0001-00", "caso": "Empresa e regime",
+                   "contratado": "Contrato assinado", "titulo_funil": "Carteira de clientes", "sub_funil": "Prospecção e clientes ativos",
+                   "titulo_tarefas": "Rotina contábil", "sub_tarefas": "Obrigações, guias e prazos da equipe", "status_ex": "Ex.: Aguardando documentos",
+                   "tarefa_ex": "Ex.: Enviar DAS de dezembro"}},
+    "empresa": {
+        "funis": {"captacao": ("Solicitações", {"triagem": "Nova solicitação", "proposta": "Levantamento", "contrato": "Aprovada"}),
+                  "trabalho": ("Execução", {"documentacao": "Documentos (PPP, laudos)", "analise": "Análise", "protocolo": "Envio ao INSS / eSocial",
+                                            "acompanhamento": "Acompanhamento", "recurso": "Pendências", "concluido": "Concluída"})},
+        "categorias": {"peticao": "PPP e laudos", "audiencia": "Afastamentos e INSS", "diligencia": "eSocial", "prazo": "Rescisões", "outro": "Outras"},
+        "areas": ["Aposentadoria", "Afastamento / auxílio", "PPP e insalubridade", "Rescisão", "Admissão", "Acidente de trabalho", "Outra"],
+        "termos": {"pessoa": "Colaborador", "pessoas": "Colaboradores", "valor": "Custo estimado", "iniciar": "Iniciar execução", "processo": "Matrícula ou nº do benefício", "processo_ex": "Ex.: 001234", "caso": "Solicitação",
+                   "contratado": "Solicitação aprovada", "titulo_funil": "Solicitações dos colaboradores", "sub_funil": "Demandas e execução",
+                   "titulo_tarefas": "Rotina do RH", "sub_tarefas": "Prazos e tarefas da equipe", "status_ex": "Ex.: Aguardando laudo",
+                   "tarefa_ex": "Ex.: Emitir PPP do colaborador"}},
+}
+_CRM_ANTIGAS = {"em_curso": "documentacao"}  # etapa da versão anterior
+
+
+def _crm_m(ctx: dict) -> dict:
+    m = CRM_MODELOS.get((ctx.get("office") or {}).get("kind") or "escritorio", CRM_MODELOS["escritorio"])
+    if "etapas" not in m:
+        m["etapas"] = {k: v for _, (_, et) in m["funis"].items() for k, v in et.items()}
+        m["funil_da"] = {k: f for f, (_, et) in m["funis"].items() for k in et}
+    return m
+CRM_CONTATOS = {"ligacao": "Ligação", "whatsapp": "WhatsApp", "email": "E-mail", "reuniao": "Reunião", "nota": "Anotação"}
+_CRM_CAMPOS = ("name", "cpf", "whatsapp", "email", "area", "processo", "honorarios", "etapa", "status", "responsavel", "situation")
+
+
+class CrmClienteIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    cpf: str = Field("", max_length=20)
+    whatsapp: str = Field("", max_length=40)
+    email: str = Field("", max_length=120)
+    area: str = Field("", max_length=60)
+    processo: str = Field("", max_length=40)
+    honorarios: Optional[float] = Field(None, ge=0, le=100_000_000)
+    etapa: str = Field("triagem")
+    status: str = Field("", max_length=60)
+    responsavel: Optional[str] = None
+    situation: str = Field("", max_length=2000)
+
+
+class CrmClientePatch(BaseModel):
+    name: Optional[str] = Field(None, min_length=2, max_length=120)
+    cpf: Optional[str] = Field(None, max_length=20)
+    whatsapp: Optional[str] = Field(None, max_length=40)
+    email: Optional[str] = Field(None, max_length=120)
+    area: Optional[str] = Field(None, max_length=60)
+    processo: Optional[str] = Field(None, max_length=40)
+    honorarios: Optional[float] = Field(None, ge=0, le=100_000_000)
+    etapa: Optional[str] = None
+    status: Optional[str] = Field(None, max_length=60)
+    responsavel: Optional[str] = None
+    situation: Optional[str] = Field(None, max_length=2000)
+
+
+class CrmContatoIn(BaseModel):
+    tipo: str = Field("nota")
+    texto: str = Field(min_length=1, max_length=3000)
+
+
+class CrmTarefaIn(BaseModel):
+    titulo: str = Field(min_length=2, max_length=160)
+    categoria: str = Field("outro")
+    client_id: Optional[str] = None
+    processo: str = Field("", max_length=40)
+    responsavel: Optional[str] = None
+    prazo: datetime
+    lembrete_email: bool = True
+
+
+class CrmTarefaPatch(BaseModel):
+    feito: Optional[bool] = None
+    titulo: Optional[str] = Field(None, min_length=2, max_length=160)
+    categoria: Optional[str] = None
+    responsavel: Optional[str] = None
+    prazo: Optional[datetime] = None
+    lembrete_email: Optional[bool] = None
+
+
+CRM_CUSTO_MES = 2  # créditos por mês para manter o CRM ativo no espaço
+
+
+async def _crm_cobrar(ctx: dict, n: int) -> Optional[str]:
+    """Debita créditos do saldo único do espaço (sem cobrança para conta isenta). Devolve o grant para estorno."""
+    if ctx.get("isento"):
+        return None
+    try:
+        return await _cob.debitar(db, ctx.get("cobra_office_id") or ctx["office_id"], n)
+    except _cob.SaldoInsuficiente:
+        raise HTTPException(status_code=402, detail="saldo_insuficiente")
+
+
+async def _crm_ativar(ctx: dict) -> datetime:
+    o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "crm_ativo_ate": 1})
+    base = max(now_utc(), _aware(o["crm_ativo_ate"])) if o and o.get("crm_ativo_ate") else now_utc()
+    gid = await _crm_cobrar(ctx, CRM_CUSTO_MES)
+    ate = base + timedelta(days=30)
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"crm_ativo_ate": ate, "crm_renovar": True}})
+    await db.office_crm_cobrancas.insert_one({"office_id": ctx["office_id"], "creditos": 0 if ctx.get("isento") else CRM_CUSTO_MES, "grant_id": gid,
+                                              "por": ctx["user_id"], "ate": ate, "em": now_utc()})
+    return ate
+
+
+async def crm_ctx(ctx=Depends(office_ctx)) -> dict:
+    """O CRM fica ativo por 30 dias a cada 2 créditos; renova sozinho no primeiro acesso depois do vencimento, se houver saldo."""
+    o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "crm_ativo_ate": 1, "crm_renovar": 1})
+    if o and o.get("crm_ativo_ate") and _aware(o["crm_ativo_ate"]) > now_utc():
+        return ctx
+    if o and o.get("crm_ativo_ate") and o.get("crm_renovar"):
+        lock = await db.offices.update_one({"office_id": ctx["office_id"], "crm_ativo_ate": o["crm_ativo_ate"],
+                                            "$or": [{"crm_renovando": None}, {"crm_renovando": {"$lt": now_utc() - timedelta(minutes=1)}}]},
+                                           {"$set": {"crm_renovando": now_utc()}})
+        if lock.modified_count:
+            try:
+                await _crm_ativar(ctx)
+                return ctx
+            except HTTPException:
+                pass
+            finally:
+                await db.offices.update_one({"office_id": ctx["office_id"]}, {"$unset": {"crm_renovando": ""}})
+        else:  # outra requisição está renovando agora: espera o resultado dela
+            for _ in range(30):
+                await asyncio.sleep(0.1)
+                o2 = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "crm_ativo_ate": 1})
+                if o2 and o2.get("crm_ativo_ate") and _aware(o2["crm_ativo_ate"]) > now_utc():
+                    return ctx
+    raise HTTPException(status_code=402, detail="crm_inativo")
+
+
+@api.get("/office/crm/estado")
+async def crm_estado(ctx=Depends(office_ctx)):
+    o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "crm_ativo_ate": 1, "crm_renovar": 1})
+    ate = _aware(o["crm_ativo_ate"]) if o and o.get("crm_ativo_ate") else None
+    sd = await _cob.saldo(db, ctx.get("cobra_office_id") or ctx["office_id"])
+    return {"ativo": bool(ate and ate > now_utc()), "ate": ate.isoformat() if ate else None, "renovar": bool((o or {}).get("crm_renovar")),
+            "custo": CRM_CUSTO_MES, "saldo": sd["total"], "isento": bool(ctx.get("isento")), "pode": ctx["role"] == "proprietario" or bool(ctx.get("isento"))}
+
+
+class CrmRenovarIn(BaseModel):
+    renovar: bool
+
+
+@api.post("/office/crm/ativar")
+async def crm_ativar_rota(ctx=Depends(office_ctx)):
+    if ctx["role"] != "proprietario" and not ctx.get("isento"):
+        raise HTTPException(status_code=403, detail="so_proprietario")
+    o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "crm_ativo_ate": 1})
+    if o and o.get("crm_ativo_ate") and _aware(o["crm_ativo_ate"]) > now_utc():  # já ativo (clique duplo): não cobra de novo
+        return {"ativo": True, "ate": _aware(o["crm_ativo_ate"]).isoformat(timespec="milliseconds")}
+    ate = await _crm_ativar(ctx)
+    return {"ativo": True, "ate": ate.isoformat(timespec="milliseconds")}
+
+
+@api.post("/office/crm/renovacao")
+async def crm_renovacao(body: CrmRenovarIn, ctx=Depends(office_ctx)):
+    if ctx["role"] != "proprietario" and not ctx.get("isento"):
+        raise HTTPException(status_code=403, detail="so_proprietario")
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"crm_renovar": body.renovar}})
+    return {"ok": True}
+
+
+def _crm_tudo(ctx: dict) -> bool:
+    return ctx["role"] == "proprietario" or bool(ctx.get("isento"))
+
+
+def _crm_cli_f(ctx: dict, extra: Optional[dict] = None) -> dict:
+    """Dono vê todos os clientes; cada pessoa da equipe vê os atribuídos a ela (ou os que cadastrou sem responsável)."""
+    q = _repo(ctx).f(extra)
+    if not _crm_tudo(ctx):
+        q["$or"] = [{"responsavel": ctx["user_id"]}, {"responsavel": None, "created_by": ctx["user_id"]}]
+    return q
+
+
+def _crm_tar_f(ctx: dict, extra: Optional[dict] = None) -> dict:
+    q = _repo(ctx).f({**(extra or {}), "apagada_em": None})
+    if not _crm_tudo(ctx):
+        q["responsavel"] = ctx["user_id"]
+    return q
+
+
+async def _crm_equipe(ctx: dict) -> list:
+    rows = await db.office_members.find(_repo(ctx).f({"status": "ativo", "user_id": {"$ne": None}}), {"_id": 0, "user_id": 1, "email": 1, "role": 1}).to_list(200)
+    nomes = {u["user_id"]: u.get("name") async for u in db.users.find({"user_id": {"$in": [r["user_id"] for r in rows]}}, {"_id": 0, "user_id": 1, "name": 1})}
+    return [{"user_id": r["user_id"], "email": r.get("email"), "role": r["role"], "nome": nomes.get(r["user_id"]) or (r.get("email") or "").split("@")[0]} for r in rows]
+
+
+async def _crm_resp(ctx: dict, resp: Optional[str]) -> str:
+    """Só o dono atribui a outra pessoa; o responsável precisa ser da equipe ativa."""
+    if not resp or resp == ctx["user_id"] or not _crm_tudo(ctx):
+        return ctx["user_id"]
+    if not await db.office_members.find_one(_repo(ctx).f({"user_id": resp, "status": "ativo"}), {"_id": 1}):
+        raise HTTPException(status_code=422, detail="responsavel_invalido")
+    return resp
+
+
+def _crm_etapa(c: dict) -> str:
+    e = _CRM_ANTIGAS.get(c.get("etapa") or "", c.get("etapa"))
+    return e if e in CRM_MODELOS["escritorio"]["funis"]["captacao"][1] or e in CRM_MODELOS["escritorio"]["funis"]["trabalho"][1] else "triagem"
+
+
+def _crm_cli_out(c: dict, nomes: dict, abertas: dict, m: dict) -> dict:
+    return {"client_id": c["client_id"], "name": c.get("name"), "cpf": c.get("cpf") or "", "whatsapp": c.get("whatsapp") or "",
+            "email": c.get("email") or "", "contact": c.get("contact") or "", "area": c.get("area") or "", "processo": c.get("processo") or "",
+            "honorarios": c.get("honorarios"), "etapa": _crm_etapa(c), "etapa_nome": m["etapas"][_crm_etapa(c)], "funil": m["funil_da"][_crm_etapa(c)], "funil_nome": m["funis"][m["funil_da"][_crm_etapa(c)]][0], "status": c.get("status") or "",
+            "contratado_em": _aware(c["contratado_em"]).isoformat() if c.get("contratado_em") else None,
+            "responsavel": c.get("responsavel") or c.get("created_by"), "responsavel_nome": nomes.get(c.get("responsavel") or c.get("created_by")) or "",
+            "situation": c.get("situation") or "", "tarefas_abertas": abertas.get(c["client_id"], 0),
+            "created_at": _aware(c["created_at"]).isoformat() if c.get("created_at") else None,
+            "atualizado_em": _aware(c["crm_atualizado_em"]).isoformat() if c.get("crm_atualizado_em") else None}
+
+
+@api.get("/office/crm/funil")
+async def crm_funil(ctx=Depends(crm_ctx)):
+    rows = await db.office_clients.find(_crm_cli_f(ctx), {"_id": 0, "analysis": 0}).sort("created_at", DESCENDING).to_list(1000)
+    equipe = await _crm_equipe(ctx)
+    nomes = {e["user_id"]: e["nome"] for e in equipe}
+    abertas: dict = {}
+    async for t in db.office_crm_tarefas.find(_crm_tar_f(ctx, {"feito": False, "client_id": {"$ne": None}}), {"_id": 0, "client_id": 1}):
+        abertas[t["client_id"]] = abertas.get(t["client_id"], 0) + 1
+    m = _crm_m(ctx)
+    clientes = [_crm_cli_out(c, nomes, abertas, m) for c in rows]
+    return {"modelo": {"tipo": (ctx.get("office") or {}).get("kind") or "escritorio", "areas": m["areas"], "termos": m["termos"]},
+            "etapas": [{"key": k, "label": v, "funil": m["funil_da"][k], "count": sum(1 for c in clientes if c["etapa"] == k)} for k, v in m["etapas"].items()],
+            "funis": [{"key": f, "label": lbl, "count": sum(1 for c in clientes if c["funil"] == f),
+                       "etapas": [{"key": k, "label": v, "count": sum(1 for c in clientes if c["etapa"] == k)} for k, v in et.items()]} for f, (lbl, et) in m["funis"].items()],
+            "clientes": clientes, "equipe": equipe, "ve_tudo": _crm_tudo(ctx), "eu": ctx["user_id"]}
+
+
+@api.post("/office/crm/clientes")
+async def crm_cliente_criar(body: CrmClienteIn, ctx=Depends(crm_ctx)):
+    m = _crm_m(ctx)
+    if body.etapa not in m["etapas"]:
+        raise HTTPException(status_code=422, detail="etapa_invalida")
+    if body.area and body.area not in m["areas"]:
+        raise HTTPException(status_code=422, detail="area_invalida")
+    cid = f"oc_{uuid.uuid4().hex[:12]}"
+    resp = await _crm_resp(ctx, body.responsavel)
+    doc = {**body.model_dump(), "name": body.name.strip(), "responsavel": resp, "client_id": cid, "contact": (body.whatsapp or body.email).strip(),
+           "analysis": None, "created_by": ctx["user_id"], "created_at": now_utc(), "crm_atualizado_em": now_utc(),
+           **({"contratado_em": now_utc()} if m["funil_da"][body.etapa] == "trabalho" else {})}
+    await db.office_clients.insert_one(_repo(ctx).doc(doc))
+    if body.processo.strip():  # o processo informado no cadastro já abre o caso do cliente
+        await db.office_cases.insert_one(_repo(ctx).doc({"case_id": f"case_{uuid.uuid4().hex[:12]}", "client_id": cid, "processo": body.processo.strip(),
+                                                         "title": f"{body.area or 'Caso'} · {body.processo.strip()}", "responsavel": resp,
+                                                         "created_at": now_utc(), "created_by": ctx["user_id"]}))
+    await db.office_crm_contatos.insert_one(_repo(ctx).doc({"contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": cid, "tipo": "sistema",
+                                                            "texto": (f"{m['termos']['pessoa']} cadastrado direto em {m['funis']['trabalho'][0]} ({m['etapas'][body.etapa]})." if m["funil_da"][body.etapa] == "trabalho"
+                                                                      else f"{m['termos']['pessoa']} cadastrado na etapa {m['etapas'][body.etapa]}."), "por": ctx["user_id"], "em": now_utc()}))
+    return {"client_id": cid}
+
+
+@api.patch("/office/crm/clientes/{cid}")
+async def crm_cliente_editar(cid: str, body: CrmClientePatch, ctx=Depends(crm_ctx)):
+    c = await db.office_clients.find_one(_crm_cli_f(ctx, {"client_id": cid}), {"_id": 0, "etapa": 1, "responsavel": 1, "contratado_em": 1})
+    if not c:
+        raise HTTPException(status_code=404, detail="not_found")
+    mud = {k: v for k, v in body.model_dump(exclude_unset=True).items() if k in _CRM_CAMPOS}
+    m = _crm_m(ctx)
+    if "etapa" in mud and mud["etapa"] not in m["etapas"]:
+        raise HTTPException(status_code=422, detail="etapa_invalida")
+    if "responsavel" in mud:
+        if not _crm_tudo(ctx):
+            raise HTTPException(status_code=403, detail="so_proprietario")
+        mud["responsavel"] = await _crm_resp(ctx, mud["responsavel"])
+    if not mud:
+        return {"ok": True}
+    antes = _crm_etapa(c)
+    extra = {"contratado_em": now_utc()} if mud.get("etapa") and m["funil_da"][mud["etapa"]] == "trabalho" and m["funil_da"][antes] == "captacao" else {}
+    await db.office_clients.update_one(_repo(ctx).f({"client_id": cid}), {"$set": {**mud, **extra, "crm_atualizado_em": now_utc()}})
+    if mud.get("etapa") and mud["etapa"] != antes:
+        txt = (f"{m['termos']['contratado']}: enviado para {m['funis']['trabalho'][0]} ({m['etapas'][mud['etapa']]})." if extra
+               else f"Etapa: {m['etapas'][antes]} → {m['etapas'][mud['etapa']]}.")
+        await db.office_crm_contatos.insert_one(_repo(ctx).doc({"contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": cid, "tipo": "sistema",
+                                                                "texto": txt, "por": ctx["user_id"], "em": now_utc()}))
+    return {"ok": True}
+
+
+@api.get("/office/crm/clientes/{cid}")
+async def crm_cliente_ver(cid: str, ctx=Depends(crm_ctx)):
+    c = await db.office_clients.find_one(_crm_cli_f(ctx, {"client_id": cid}), {"_id": 0, "analysis": 0})
+    if not c:
+        raise HTTPException(status_code=404, detail="not_found")
+    equipe = await _crm_equipe(ctx)
+    nomes = {e["user_id"]: e["nome"] for e in equipe}
+    contatos = [{**_iso_all(x), "por_nome": nomes.get(x.get("por")) or "", "tipo_nome": CRM_CONTATOS.get(x["tipo"], "Sistema")}
+                async for x in db.office_crm_contatos.find(_repo(ctx).f({"client_id": cid}), {"_id": 0}).sort("em", DESCENDING).limit(200)]
+    tarefas = [{**_iso_all(t), "responsavel_nome": nomes.get(t.get("responsavel")) or ""}
+               async for t in db.office_crm_tarefas.find(_crm_tar_f(ctx, {"client_id": cid}), {"_id": 0}).sort("prazo", ASCENDING).limit(100)]
+    # serviços do app já feitos para este cliente: casos, peças, documentos e leitura do CNIS
+    servicos = []
+    casos = await db.office_cases.find(_repo(ctx).f({"client_id": cid}), {"_id": 0, "case_id": 1, "title": 1, "created_at": 1}).to_list(50)
+    for k in casos:
+        servicos.append({"tipo": "Caso aberto", "titulo": k.get("title") or "Caso", "em": _aware(k["created_at"]).isoformat() if k.get("created_at") else None})
+    if casos:
+        async for p in db.pecas.find({"office_id": ctx["office_id"], "case_id": {"$in": [k["case_id"] for k in casos]}}, {"_id": 0, "tipo": 1, "titulo": 1, "created_at": 1}).limit(50):
+            servicos.append({"tipo": "Peça / relatório", "titulo": p.get("titulo") or str(p.get("tipo") or "Peça").replace("_", " ").capitalize(),
+                             "em": _aware(p["created_at"]).isoformat() if p.get("created_at") else None})
+    async for d in db.office_client_docs.find(_repo(ctx).f({"client_id": cid, "deleted_at": None}), {"_id": 0, "kind": 1, "filename": 1, "created_at": 1}).limit(100):
+        servicos.append({"tipo": "Documento enviado", "titulo": d.get("filename") or d.get("kind"), "em": _aware(d["created_at"]).isoformat() if d.get("created_at") else None})
+    cn = await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "lido_em": 1})
+    if cn and cn.get("lido_em"):
+        servicos.append({"tipo": "Leitura do CNIS", "titulo": "Linha do tempo dos vínculos", "em": _aware(cn["lido_em"]).isoformat()})
+    servicos.sort(key=lambda s: s.get("em") or "", reverse=True)
+    m = _crm_m(ctx)
+    return {"cliente": _crm_cli_out(c, nomes, {cid: sum(1 for t in tarefas if not t.get("feito"))}, m), "termos": m["termos"], "contatos": contatos, "tarefas": tarefas,
+            "servicos": servicos, "equipe": equipe, "ve_tudo": _crm_tudo(ctx)}
+
+
+@api.post("/office/crm/clientes/{cid}/contatos")
+async def crm_contato(cid: str, body: CrmContatoIn, ctx=Depends(crm_ctx)):
+    if body.tipo not in CRM_CONTATOS:
+        raise HTTPException(status_code=422, detail="tipo_invalido")
+    if not await db.office_clients.find_one(_crm_cli_f(ctx, {"client_id": cid}), {"_id": 1}):
+        raise HTTPException(status_code=404, detail="not_found")
+    await db.office_crm_contatos.insert_one(_repo(ctx).doc({"contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": cid, "tipo": body.tipo,
+                                                            "texto": body.texto.strip(), "por": ctx["user_id"], "em": now_utc()}))
+    await db.office_clients.update_one(_repo(ctx).f({"client_id": cid}), {"$set": {"crm_atualizado_em": now_utc()}})
+    return {"ok": True}
+
+
+def _crm_prazo(p: datetime) -> datetime:
+    return p if p.tzinfo else p.replace(tzinfo=TZ)
+
+
+@api.get("/office/crm/tarefas")
+async def crm_tarefas(ctx=Depends(crm_ctx)):
+    equipe = await _crm_equipe(ctx)
+    nomes = {e["user_id"]: e["nome"] for e in equipe}
+    rows = await db.office_crm_tarefas.find(_crm_tar_f(ctx), {"_id": 0}).sort([("feito", ASCENDING), ("prazo", ASCENDING)]).to_list(1000)
+    clis = {c["client_id"]: c.get("name") async for c in db.office_clients.find(_repo(ctx).f({"client_id": {"$in": list({r["client_id"] for r in rows if r.get("client_id")})}}), {"_id": 0, "client_id": 1, "name": 1})}
+    out = [{**_iso_all(r), "cliente_nome": clis.get(r.get("client_id")) or "", "responsavel_nome": nomes.get(r.get("responsavel")) or ""} for r in rows]
+    hoje = datetime.now(TZ).date()
+    abertas = [r for r in rows if not r.get("feito")]
+    return {"categorias": [{"key": k, "label": v, "count": sum(1 for r in abertas if r.get("categoria") == k)} for k, v in _crm_m(ctx)["categorias"].items()],
+            "tarefas": out, "equipe": equipe, "ve_tudo": _crm_tudo(ctx), "eu": ctx["user_id"], "termos": _crm_m(ctx)["termos"],
+            "atrasadas": sum(1 for r in abertas if _aware(r["prazo"]) < now_utc()),
+            "hoje": sum(1 for r in abertas if _aware(r["prazo"]) >= now_utc() and _aware(r["prazo"]).astimezone(TZ).date() == hoje)}
+
+
+@api.post("/office/crm/tarefas")
+async def crm_tarefa_criar(body: CrmTarefaIn, ctx=Depends(crm_ctx)):
+    if body.categoria not in _crm_m(ctx)["categorias"]:
+        raise HTTPException(status_code=422, detail="categoria_invalida")
+    if body.client_id and not await db.office_clients.find_one(_crm_cli_f(ctx, {"client_id": body.client_id}), {"_id": 1}):
+        raise HTTPException(status_code=404, detail="not_found")
+    tid = f"tf_{uuid.uuid4().hex[:12]}"
+    await db.office_crm_tarefas.insert_one(_repo(ctx).doc({"tarefa_id": tid, "titulo": body.titulo.strip(), "categoria": body.categoria, "client_id": body.client_id or None,
+                                                           "processo": body.processo.strip(), "responsavel": await _crm_resp(ctx, body.responsavel),
+                                                           "prazo": _crm_prazo(body.prazo).astimezone(timezone.utc), "lembrete_email": body.lembrete_email, "feito": False,
+                                                           "avisado_em": None, "created_by": ctx["user_id"], "created_at": now_utc()}))
+    return {"tarefa_id": tid}
+
+
+@api.patch("/office/crm/tarefas/{tid}")
+async def crm_tarefa_editar(tid: str, body: CrmTarefaPatch, ctx=Depends(crm_ctx)):
+    if not await db.office_crm_tarefas.find_one(_crm_tar_f(ctx, {"tarefa_id": tid}), {"_id": 1}):
+        raise HTTPException(status_code=404, detail="not_found")
+    mud = body.model_dump(exclude_unset=True)
+    if "categoria" in mud and mud["categoria"] not in _crm_m(ctx)["categorias"]:
+        raise HTTPException(status_code=422, detail="categoria_invalida")
+    if "responsavel" in mud:
+        mud["responsavel"] = await _crm_resp(ctx, mud["responsavel"])
+    if mud.get("prazo"):
+        mud["prazo"] = _crm_prazo(mud["prazo"]).astimezone(timezone.utc)
+        mud["avisado_em"] = None  # prazo novo: o lembrete vale de novo
+    if "feito" in mud:
+        mud["feito_em"] = now_utc() if mud["feito"] else None
+    if mud:
+        await db.office_crm_tarefas.update_one(_repo(ctx).f({"tarefa_id": tid}), {"$set": mud})
+    return {"ok": True}
+
+
+@api.delete("/office/crm/tarefas/{tid}")
+async def crm_tarefa_apagar(tid: str, ctx=Depends(crm_ctx)):
+    r = await db.office_crm_tarefas.update_one(_crm_tar_f(ctx, {"tarefa_id": tid}), {"$set": {"apagada_em": now_utc(), "apagada_por": ctx["user_id"]}})  # exclusão lógica
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
+# ---- WhatsApp do espaço no CRM (só na versão web): conexão por QR code (Z-API do próprio espaço), caixa de conversas e cadastro pela conversa
+class WaConectarIn(BaseModel):
+    instance_id: str = Field(min_length=8, max_length=64)
+    instance_token: str = Field(min_length=8, max_length=64)
+    client_token: str = Field("", max_length=64)
+
+
+class WaEnviarIn(BaseModel):
+    texto: str = Field(min_length=1, max_length=4000)
+
+
+class WaCadastrarIn(BaseModel):
+    client_id: Optional[str] = None  # vincular a alguém já cadastrado
+    name: str = Field("", max_length=120)
+    area: str = Field("", max_length=60)
+    etapa: str = Field("triagem")
+    resumo: str = Field("", max_length=3000)
+
+
+def _wa_fone(p: str) -> str:
+    d = re.sub(r"\D", "", p or "")
+    return d if d.startswith("55") or len(d) > 11 else ("55" + d if len(d) >= 10 else d)
+
+
+def _wa_creds(o: dict) -> Optional[tuple]:
+    w = (o or {}).get("wa") or {}
+    if not w.get("instance_id") or not w.get("ct"):
+        return None
+    tok = _AESGCM(_PROT_KEY).decrypt(w["nonce"], w["ct"], o["office_id"].encode()).decode()
+    ctk = _AESGCM(_PROT_KEY).decrypt(w["cnonce"], w["cct"], o["office_id"].encode()).decode() if w.get("cct") else ""
+    return w["instance_id"], tok, ctk
+
+
+async def _wa_call(o: dict, method: str, path: str, body: Optional[dict] = None, creds: Optional[tuple] = None) -> dict:
+    c = creds or _wa_creds(o)
+    if not c:
+        raise HTTPException(status_code=409, detail="whatsapp_nao_conectado")
+    async with httpx.AsyncClient(timeout=20) as hc:
+        r = await hc.request(method, ZAPI.format(i=c[0], t=c[1]) + path, json=body, headers={"Client-Token": c[2]} if c[2] else {})
+    if r.status_code >= 400:
+        logger.warning("zapi %s %s: %s", path, r.status_code, r.text[:200])
+        raise HTTPException(status_code=424, detail="whatsapp_indisponivel")  # 424: o proxy não troca a mensagem como faz com 5xx
+    return r.json() if r.content else {}
+
+
+async def _wa_office(ctx: dict) -> dict:
+    return await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "office_id": 1, "wa": 1, "kind": 1}) or {"office_id": ctx["office_id"]}
+
+
+@api.get("/office/whatsapp")
+async def wa_estado(ctx=Depends(crm_ctx)):
+    o = await _wa_office(ctx)
+    pode = ctx["role"] == "proprietario" or bool(ctx.get("isento"))
+    if not _wa_creds(o):
+        return {"configurado": False, "conectado": False, "qr": None, "pode_configurar": pode}
+    try:
+        st = await _wa_call(o, "GET", "/status")
+        if st.get("connected"):
+            return {"configurado": True, "conectado": True, "qr": None, "pode_configurar": pode}
+        q = await _wa_call(o, "GET", "/qr-code/image") if pode else {}
+        return {"configurado": True, "conectado": False, "qr": q.get("value"), "pode_configurar": pode}
+    except (HTTPException, httpx.HTTPError):
+        return {"configurado": True, "conectado": False, "qr": None, "erro": True, "pode_configurar": pode}
+
+
+@api.put("/office/whatsapp")
+async def wa_conectar(body: WaConectarIn, req: Request, ctx=Depends(crm_ctx)):
+    if ctx["role"] != "proprietario" and not ctx.get("isento"):
+        raise HTTPException(status_code=403, detail="so_proprietario")
+    oid = ctx["office_id"]
+    teste = (body.instance_id.strip(), body.instance_token.strip(), body.client_token.strip())
+    try:  # confere na Z-API antes de salvar: dados recusados não ficam gravados
+        await _wa_call({}, "GET", "/status", creds=teste)
+    except httpx.HTTPError:
+        raise HTTPException(status_code=424, detail="whatsapp_indisponivel")
+    n1, n2 = os.urandom(12), os.urandom(12)
+    wa = {"instance_id": body.instance_id.strip(), "nonce": n1, "ct": _AESGCM(_PROT_KEY).encrypt(n1, body.instance_token.strip().encode(), oid.encode()),
+          "segredo": uuid.uuid4().hex, "por": ctx["user_id"], "em": now_utc()}
+    if body.client_token.strip():
+        wa.update({"cnonce": n2, "cct": _AESGCM(_PROT_KEY).encrypt(n2, body.client_token.strip().encode(), oid.encode())})
+    await db.offices.update_one({"office_id": oid}, {"$set": {"wa": wa}})
+    o = await _wa_office(ctx)
+    url = f"{_public_base(req)}/api/whatsapp/entrada/{oid}/{wa['segredo']}"
+    try:
+        await _wa_call(o, "PUT", "/update-webhook-received", {"value": url})  # mensagens recebidas
+    except HTTPException:
+        await db.offices.update_one({"office_id": oid}, {"$set": {"wa": None}})  # sem webhook não adianta guardar
+        raise
+    with suppress(HTTPException):
+        await _wa_call(o, "PUT", "/update-notify-sent-by-me", {"notifySentByMe": True})  # o que a equipe responde pelo celular também entra
+    return await wa_estado(ctx)
+
+
+@api.delete("/office/whatsapp")
+async def wa_desligar(ctx=Depends(crm_ctx)):
+    if ctx["role"] != "proprietario" and not ctx.get("isento"):
+        raise HTTPException(status_code=403, detail="so_proprietario")
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"wa": None, "wa_desligado_em": now_utc()}})  # as conversas ficam guardadas
+    return {"ok": True}
+
+
+@api.post("/whatsapp/entrada/{oid}/{segredo}")
+async def wa_entrada(oid: str, segredo: str, req: Request):
+    """Webhook da Z-API do espaço: guarda a mensagem na caixa do CRM e, se a conversa já é de um cliente, no histórico dele."""
+    o = await db.offices.find_one({"office_id": oid}, {"_id": 0, "wa": 1})
+    if not o or not (o.get("wa") or {}).get("segredo") or not _hmac.compare_digest(o["wa"]["segredo"], segredo):
+        raise HTTPException(status_code=404, detail="not_found")
+    try:
+        b = await req.json()
+    except Exception:
+        return {"ok": True}
+    if b.get("type") != "ReceivedCallback" or b.get("isGroup") or b.get("isNewsletter") or not b.get("phone"):
+        return {"ok": True}
+    fone = _wa_fone(str(b["phone"]))
+    txt = ((b.get("text") or {}).get("message") or (b.get("image") or {}).get("caption") or (b.get("document") or {}).get("fileName")
+           or ("[áudio]" if b.get("audio") else "[imagem]" if b.get("image") else "[documento]" if b.get("document") else "[mensagem]"))[:4000]
+    de_mim = bool(b.get("fromMe"))
+    em = datetime.fromtimestamp(int(b["momment"]) / 1000, tz=timezone.utc) if str(b.get("momment") or "").isdigit() else now_utc()
+    mid = str(b.get("messageId") or uuid.uuid4().hex)
+    try:
+        await db.office_wa_msgs.insert_one({"office_id": oid, "phone": fone, "msg_id": mid, "de_mim": de_mim, "texto": txt, "em": em})
+    except DuplicateKeyError:
+        return {"ok": True}
+    nome = "" if de_mim else (b.get("senderName") or b.get("chatName") or "")[:120]
+    upd = {"$set": {"ultima": txt, "ultima_em": em, **({"nome": nome} if nome else {})},
+           "$setOnInsert": {"office_id": oid, "phone": fone, "client_id": None, "criada_em": now_utc()}}
+    if not de_mim:
+        upd["$inc"] = {"nao_lidas": 1}
+    cv = await db.office_wa_conversas.find_one_and_update({"office_id": oid, "phone": fone}, upd, upsert=True, return_document=ReturnDocument.AFTER, projection={"_id": 0})
+    if cv.get("client_id"):
+        await db.office_crm_contatos.insert_one({"office_id": oid, "contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": cv["client_id"], "tipo": "whatsapp",
+                                                 "texto": f"{'Equipe' if de_mim else 'Mensagem recebida'}: {txt}", "por": None, "em": em})
+    return {"ok": True}
+
+
+@api.get("/office/whatsapp/conversas")
+async def wa_conversas(ctx=Depends(crm_ctx)):
+    rows = await db.office_wa_conversas.find({"office_id": ctx["office_id"]}, {"_id": 0}).sort("ultima_em", DESCENDING).to_list(300)
+    if not _crm_tudo(ctx):  # equipe vê conversas sem cadastro e as dos próprios clientes
+        meus = set(await db.office_clients.distinct("client_id", _crm_cli_f(ctx)))
+        rows = [r for r in rows if not r.get("client_id") or r["client_id"] in meus]
+    clis = {c["client_id"]: c.get("name") async for c in db.office_clients.find(_repo(ctx).f({"client_id": {"$in": [r["client_id"] for r in rows if r.get("client_id")]}}),
+                                                                                {"_id": 0, "client_id": 1, "name": 1})}
+    return [{**_iso_all(r), "cliente_nome": clis.get(r.get("client_id")) or ""} for r in rows]
+
+
+async def _wa_conversa(ctx: dict, phone: str) -> dict:
+    cv = await db.office_wa_conversas.find_one({"office_id": ctx["office_id"], "phone": phone}, {"_id": 0})
+    if not cv or (cv.get("client_id") and not _crm_tudo(ctx) and not await db.office_clients.find_one(_crm_cli_f(ctx, {"client_id": cv["client_id"]}), {"_id": 1})):
+        raise HTTPException(status_code=404, detail="not_found")
+    return cv
+
+
+@api.get("/office/whatsapp/conversas/{phone}")
+async def wa_conversa(phone: str, ctx=Depends(crm_ctx)):
+    cv = await _wa_conversa(ctx, phone)
+    msgs = [_iso_all(m) async for m in db.office_wa_msgs.find({"office_id": ctx["office_id"], "phone": phone}, {"_id": 0}).sort("em", DESCENDING).limit(200)]
+    await db.office_wa_conversas.update_one({"office_id": ctx["office_id"], "phone": phone}, {"$set": {"nao_lidas": 0}})
+    nome = None
+    if cv.get("client_id"):
+        c = await db.office_clients.find_one(_repo(ctx).f({"client_id": cv["client_id"]}), {"_id": 0, "name": 1})
+        nome = (c or {}).get("name")
+    return {"conversa": {**_iso_all(cv), "cliente_nome": nome or ""}, "mensagens": list(reversed(msgs))}
+
+
+@api.post("/office/whatsapp/conversas/{phone}/enviar")
+async def wa_enviar(phone: str, body: WaEnviarIn, ctx=Depends(crm_ctx)):
+    cv = await _wa_conversa(ctx, phone)
+    r = await _wa_call(await _wa_office(ctx), "POST", "/send-text", {"phone": phone, "message": body.texto.strip()})
+    mid = str(r.get("messageId") or r.get("zaapId") or uuid.uuid4().hex)
+    with suppress(DuplicateKeyError):  # o eco do webhook (enviado por mim) tem o mesmo id e não duplica
+        await db.office_wa_msgs.insert_one({"office_id": ctx["office_id"], "phone": phone, "msg_id": mid, "de_mim": True, "texto": body.texto.strip(),
+                                            "por": ctx["user_id"], "em": now_utc()})
+        if cv.get("client_id"):
+            await db.office_crm_contatos.insert_one(_repo(ctx).doc({"contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": cv["client_id"], "tipo": "whatsapp",
+                                                                    "texto": f"Equipe: {body.texto.strip()}", "por": ctx["user_id"], "em": now_utc()}))
+    await db.office_wa_conversas.update_one({"office_id": ctx["office_id"], "phone": phone}, {"$set": {"ultima": body.texto.strip(), "ultima_em": now_utc()}})
+    return {"ok": True}
+
+
+async def _wa_transcricao(ctx: dict, phone: str, n: int = 60) -> str:
+    msgs = [m async for m in db.office_wa_msgs.find({"office_id": ctx["office_id"], "phone": phone}, {"_id": 0, "de_mim": 1, "texto": 1, "em": 1}).sort("em", DESCENDING).limit(n)]
+    return "\n".join(f"{_aware(m['em']).astimezone(TZ).strftime('%d/%m %H:%M')} {'Equipe' if m['de_mim'] else 'Contato'}: {m['texto']}" for m in reversed(msgs))
+
+
+@api.post("/office/whatsapp/conversas/{phone}/sugerir")
+async def wa_sugerir(phone: str, ctx=Depends(crm_ctx)):
+    """IA lê a conversa e sugere nome, área, etapa e resumo para o cadastro (1 crédito; devolvido se a IA falhar)."""
+    cv = await _wa_conversa(ctx, phone)
+    m = _crm_m(ctx)
+    conv = await _wa_transcricao(ctx, phone)
+    if not conv:
+        raise HTTPException(status_code=422, detail="conversa_vazia")
+    gid = await _crm_cobrar(ctx, 1)
+    sistema = ("Você organiza o CRM de um " + {"contabil": "escritório de contabilidade", "empresa": "RH de empresa"}.get((ctx.get("office") or {}).get("kind") or "", "escritório de advocacia") +
+               ". Leia a conversa de WhatsApp e responda só um JSON: {\"nome\": nome completo do contato se aparecer (senão vazio), "
+               f"\"area\": uma de {json.dumps(m['areas'], ensure_ascii=False)}, \"etapa\": uma de {json.dumps(list(m['etapas'].keys()))} "
+               f"(significados: {json.dumps(m['etapas'], ensure_ascii=False)}), \"status\": situação em até 6 palavras, "
+               "\"resumo\": resumo objetivo em até 5 frases do que a pessoa precisa e do que foi combinado}. Não invente dados.")
+    try:
+        raw = await _llm_send(sistema, conv, fast=True, finalidade="crm_whatsapp")
+        r = json.loads(re.search(r"\{[\s\S]*\}", raw).group(0))
+    except Exception as e:  # qualquer falha (inclusive falta de aceite da IA) devolve o crédito
+        logger.warning("crm whatsapp sugerir: %s", e)
+        if gid:
+            await db.credit_grants.update_one({"grant_id": gid}, {"$inc": {"quantidade": 1}})  # estorno
+        if isinstance(e, HTTPException):
+            raise
+        raise HTTPException(status_code=424, detail="ai_failed")
+    return {"nome": str(r.get("nome") or cv.get("nome") or "")[:120], "area": r.get("area") if r.get("area") in m["areas"] else m["areas"][-1],
+            "etapa": r.get("etapa") if r.get("etapa") in m["etapas"] else "triagem", "status": str(r.get("status") or "")[:60],
+            "resumo": str(r.get("resumo") or "")[:3000], "creditos": 0 if ctx.get("isento") else 1}
+
+
+@api.post("/office/whatsapp/conversas/{phone}/cadastrar")
+async def wa_cadastrar(phone: str, body: WaCadastrarIn, ctx=Depends(crm_ctx)):
+    """Cria o cadastro no CRM a partir da conversa (ou vincula a alguém já cadastrado) e salva a conversa no histórico."""
+    cv = await _wa_conversa(ctx, phone)
+    if body.client_id:
+        if not await db.office_clients.find_one(_crm_cli_f(ctx, {"client_id": body.client_id}), {"_id": 1}):
+            raise HTTPException(status_code=404, detail="not_found")
+        cid = body.client_id
+    else:
+        if len(body.name.strip()) < 2:
+            raise HTTPException(status_code=422, detail="Informe o nome")
+        cid = (await crm_cliente_criar(CrmClienteIn(name=body.name.strip(), whatsapp=phone, area=body.area, etapa=body.etapa, situation=body.resumo), ctx))["client_id"]
+    await db.office_wa_conversas.update_one({"office_id": ctx["office_id"], "phone": phone}, {"$set": {"client_id": cid, "vinculada_em": now_utc()}})
+    conv = await _wa_transcricao(ctx, phone, 40)
+    texto = (f"Resumo: {body.resumo.strip()}\n\n" if body.resumo.strip() else "") + f"Conversa do WhatsApp ({phone}):\n{conv}"
+    await db.office_crm_contatos.insert_one(_repo(ctx).doc({"contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": cid, "tipo": "whatsapp",
+                                                            "texto": texto[:6000], "por": ctx["user_id"], "em": now_utc()}))
+    return {"client_id": cid, "nome": body.name or cv.get("nome")}
+
+
+async def _crm_lembretes_uma_vez():
+    """Tarefas que vencem hoje (ou já venceram) e ainda não foram avisadas: aviso no app e, se marcado, e-mail ao responsável."""
+    fim_hoje = datetime.combine(datetime.now(TZ).date() + timedelta(days=1), datetime.min.time(), tzinfo=TZ).astimezone(timezone.utc)
+    async for t in db.office_crm_tarefas.find({"feito": False, "avisado_em": None, "apagada_em": None, "prazo": {"$lt": fim_hoje}}, {"_id": 0}).limit(500):
+        quando = _aware(t["prazo"]).astimezone(TZ)
+        txt = f"{t['titulo']}: vence {quando.strftime('%d/%m às %H:%M')}."
+        with suppress(Exception):
+            if not t.get("avisado_app"):
+                await _notify(t["responsavel"], "Prazo do escritório", txt, "info")
+        if t.get("lembrete_email"):
+            u = await db.users.find_one({"user_id": t["responsavel"]}, {"_id": 0, "email": 1, "name": 1})
+            if u and u.get("email"):
+                try:
+                    await send_email(to=u["email"], subject=f"Prazo hoje: {t['titulo']}",
+                                     html=f"<p>Olá{(', ' + _esc(u.get('name') or '')) if u.get('name') else ''}.</p><p>A tarefa <b>{_esc(t['titulo'])}</b> "
+                                          f"vence em <b>{quando.strftime('%d/%m/%Y às %H:%M')}</b>.</p><p>Abra o app &gt; CRM &gt; Tarefas e prazos para concluir.</p>")
+                except Exception as e:  # tenta de novo na próxima volta (até 5 vezes), sem repetir o aviso no app
+                    logger.warning("lembrete CRM e-mail falhou %s: %s", t["tarefa_id"], e)
+                    if int(t.get("email_falhas") or 0) < 4:
+                        await db.office_crm_tarefas.update_one({"tarefa_id": t["tarefa_id"]}, {"$inc": {"email_falhas": 1}, "$set": {"avisado_app": True}})
+                        continue
+        await db.office_crm_tarefas.update_one({"tarefa_id": t["tarefa_id"]}, {"$set": {"avisado_em": now_utc()}})
+
+
+async def _crm_lembretes_loop():
+    while True:
+        with suppress(Exception):
+            await _crm_lembretes_uma_vez()
+        await asyncio.sleep(1800)
+
+
+@app.on_event("startup")
+async def _startup_crm():
+    with suppress(Exception):
+        await db.office_crm_tarefas.create_index([("office_id", 1), ("responsavel", 1), ("prazo", 1)])
+        await db.office_crm_contatos.create_index([("office_id", 1), ("client_id", 1), ("em", -1)])
+        await db.office_wa_msgs.create_index([("office_id", 1), ("msg_id", 1)], unique=True)
+        await db.office_wa_msgs.create_index([("office_id", 1), ("phone", 1), ("em", -1)])
+        await db.office_wa_conversas.create_index([("office_id", 1), ("phone", 1)], unique=True)
+    app.state.crm_task = asyncio.create_task(_crm_lembretes_loop())
+
+
+class CrmCreditoIn(BaseModel):
+    delta: int = Field(ge=-1000, le=1000)
+    motivo: str = Field(min_length=3, max_length=300)
+
+
+class CrmBloqueioIn(BaseModel):
+    bloquear: bool
+    motivo: str = Field("", max_length=300)
+
+
+async def _crm_planos(uids: list) -> dict:
+    out: dict = {}
+    async for p in db.servico_pedidos.find({"user_id": {"$in": uids}, "slug": ILIM_PF, "status": "pago", "pago_ate": {"$gt": now_utc()}},
+                                           {"_id": 0, "user_id": 1, "nome": 1, "plano": 1, "forma": 1, "origem_loja": 1, "pago_ate": 1}):
+        out[p["user_id"]] = {"nome": p.get("nome") or p.get("plano"), "origem": {"apple": "App Store", "google": "Google Play"}.get(p.get("origem_loja") or "", "Asaas"),
+                             "pago_ate": _aware(p["pago_ate"]).isoformat()}
+    return out
+
+
+@api.get("/admin/crm/usuarios")
+async def admin_crm_usuarios(q: str = "", filtro: str = "todos", admin=Depends(require_admin)):
+    f: dict = {"deletion_requested_at": None}
+    if q.strip():
+        rx = {"$regex": re.escape(q.strip()), "$options": "i"}
+        f["$or"] = [{"name": rx}, {"email": rx}, {"cpf": {"$regex": re.escape(re.sub(r"\D", "", q))}} if re.sub(r"\D", "", q) else {"name": rx}]
+    if filtro == "bloqueados":
+        f["bloqueado"] = True
+    if filtro in ("assinantes", "loja"):
+        qp = {"slug": ILIM_PF, "status": "pago", "pago_ate": {"$gt": now_utc()}, **({"origem_loja": {"$in": ["apple", "google"]}} if filtro == "loja" else {})}
+        f["user_id"] = {"$in": await db.servico_pedidos.distinct("user_id", qp)}
+    rows = await db.users.find(f, {"_id": 0, "user_id": 1, "name": 1, "email": 1, "cpf": 1, "ai_credits": 1, "bloqueado": 1, "bloqueado_motivo": 1, "role": 1, "created_at": 1}) \
+        .sort("created_at", DESCENDING).to_list(200)
+    planos = await _crm_planos([r["user_id"] for r in rows])
+    espacos: dict = {}
+    async for m in db.office_members.find({"user_id": {"$in": [r["user_id"] for r in rows]}, "status": "ativo"}, {"_id": 0, "user_id": 1}):
+        espacos[m["user_id"]] = espacos.get(m["user_id"], 0) + 1
+    return [{**_iso_all(r), "ai_credits": int(r.get("ai_credits") or 0), "bloqueado": bool(r.get("bloqueado")), "plano": planos.get(r["user_id"]),
+             "espacos": espacos.get(r["user_id"], 0)} for r in rows]
+
+
+@api.get("/admin/crm/usuarios/{uid}")
+async def admin_crm_usuario(uid: str, admin=Depends(require_admin)):
+    u = await db.users.find_one({"user_id": uid}, {"_id": 0, "user_id": 1, "name": 1, "email": 1, "phone": 1, "ai_credits": 1, "bloqueado": 1, "bloqueado_motivo": 1, "created_at": 1})
+    if not u:
+        raise HTTPException(status_code=404, detail="not_found")
+    mov = [_iso_all(r) async for r in db.credit_ledger.find({"user_id": uid}, {"_id": 0}).sort("created_at", DESCENDING).limit(20)]
+    ped = [_pedido_out(p) async for p in db.support_pedidos.find({"user_id": uid}, {"_id": 0}).sort("criado_em", DESCENDING).limit(10)]
+    mems = await db.office_members.find({"user_id": uid, "status": "ativo"}, {"_id": 0, "office_id": 1, "role": 1}).to_list(20)
+    offs = {o["office_id"]: o.get("name") async for o in db.offices.find({"office_id": {"$in": [m["office_id"] for m in mems]}}, {"_id": 0, "office_id": 1, "name": 1})}
+    return {**_iso_all(u), "ai_credits": int(u.get("ai_credits") or 0), "bloqueado": bool(u.get("bloqueado")), "plano": (await _crm_planos([uid])).get(uid),
+            "movimentos": mov, "pedidos": ped, "espacos": [{"nome": offs.get(m["office_id"]) or "Espaço", "papel": m["role"]} for m in mems]}
+
+
+@api.post("/admin/crm/usuarios/{uid}/creditos")
+async def admin_crm_creditos(uid: str, body: CrmCreditoIn, admin=Depends(require_admin)):
+    if not body.delta:
+        raise HTTPException(status_code=422, detail="Informe quantos créditos somar ou tirar")
+    if not await db.users.find_one({"user_id": uid}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="not_found")
+    u = await db.users.find_one_and_update({"user_id": uid, **({"ai_credits": {"$gte": -body.delta}} if body.delta < 0 else {})},
+                                           {"$inc": {"ai_credits": body.delta}}, return_document=ReturnDocument.AFTER, projection={"_id": 0, "ai_credits": 1})
+    if not u:
+        raise HTTPException(status_code=409, detail="O usuário não tem esse saldo para retirar")
+    await db.credit_ledger.insert_one({"ledger_id": f"cl_{uuid.uuid4().hex[:12]}", "user_id": uid, "kind": "AJUSTE_EQUIPE", "qty": body.delta, "status": "pago",
+                                       "motivo": body.motivo.strip(), "by": admin["user_id"], "by_name": admin.get("name"), "created_at": now_utc()})
+    with suppress(Exception):
+        await _notify(uid, "Créditos ajustados", f"A equipe {'somou' if body.delta > 0 else 'retirou'} {abs(body.delta)} crédito(s): {body.motivo.strip()}", "info")
+    return {"ai_credits": int(u.get("ai_credits") or 0)}
+
+
+@api.post("/admin/crm/usuarios/{uid}/bloqueio")
+async def admin_crm_bloqueio(uid: str, body: CrmBloqueioIn, admin=Depends(require_admin)):
+    u = await db.users.find_one({"user_id": uid}, {"_id": 0, "role": 1})
+    if not u:
+        raise HTTPException(status_code=404, detail="not_found")
+    if body.bloquear and (uid == admin["user_id"] or u.get("role") == "admin"):
+        raise HTTPException(status_code=403, detail="Contas da equipe não podem ser bloqueadas aqui")
+    await db.users.update_one({"user_id": uid}, {"$set": {"bloqueado": body.bloquear, "bloqueado_motivo": body.motivo.strip() if body.bloquear else None,
+                                                          "bloqueado_em": now_utc() if body.bloquear else None, "bloqueado_por": admin["user_id"]}})
+    await db.audit_log.insert_one({"action": "conta_bloqueada" if body.bloquear else "conta_reativada", "patient_id": uid, "by": admin["user_id"],
+                                   "motivo": body.motivo.strip(), "created_at": now_utc()})
+    return {"ok": True, "bloqueado": body.bloquear}
+
+
+class EtapaSuporteIn(BaseModel):
+    status: str = Field(pattern="^(aberto|em_atendimento|respondido|concluido)$")
+
+
+@api.post("/admin/suporte/pedidos/{pedido_id}/etapa")
+async def admin_suporte_etapa(pedido_id: str, body: EtapaSuporteIn, admin=Depends(require_admin)):
+    """Etapas do pedido de suporte: em aberto, em atendimento (com responsável), respondido e concluído."""
+    upd = {"status": body.status, "atualizado_em": now_utc()}
+    if body.status == "em_atendimento":
+        upd.update({"responsavel_id": admin["user_id"], "responsavel_nome": admin.get("name") or "Equipe"})
+    r = await db.support_pedidos.update_one({"pedido_id": pedido_id}, {"$set": upd})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="Pedido não encontrado")
+    return _pedido_out(await db.support_pedidos.find_one({"pedido_id": pedido_id}, {"_id": 0}))
+
+
     return {"campos": {k: str(v or "") for k, v in out.items()}}
 
 
