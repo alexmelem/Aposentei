@@ -35,7 +35,7 @@ SYS = ("Você é curador de uma base de teses previdenciárias brasileiras. Escr
 
 
 async def main():
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    from ia_compat.chat import LlmChat, UserMessage
     base = bc.carregar()
     atos = "\n".join(f"{c}: {a['tipo']} {v['numero']} ({v['observacao']})" for c, v in ATOS.items() for a in base["atos"] if a["codigo"] == c)
     atos += "\nAT-13: Portaria MPS 125/2026, Regimento Interno do CRPS (recursos administrativos)"

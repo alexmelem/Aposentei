@@ -40,9 +40,18 @@ ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
 
 # ---------------------------------------------------------------- Mongo
-mongo_url = os.environ["MONGO_URL"]
+# DATABASE_URL (deploy próprio, ex.: Dokploy) ou MONGO_URL (ambiente original); DB_NAME opcional se o nome vier na própria URL
+mongo_url = os.environ.get("DATABASE_URL") or os.environ["MONGO_URL"]
 client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ["DB_NAME"]]
+def _nome_banco() -> str:
+    try:
+        return client.get_default_database().name
+    except Exception:
+        return "aposentei"
+
+
+_db_name = os.environ.get("DB_NAME") or _nome_banco()
+db = client[_db_name]
 
 # ---------------------------------------------------------------- Env
 JWT_SECRET = os.environ["JWT_SECRET"]
@@ -50,6 +59,9 @@ JWT_ALG = "HS256"
 EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY", "")
 STORAGE_BASE = (os.environ.get("INTEGRATION_PROXY_URL") or "").strip() or "https://integrations.emergentagent.com"
 STORAGE_URL = STORAGE_BASE.rstrip("/") + "/objstore/api/v1/storage"
+# STORAGE_MODE=local guarda os arquivos em disco (STORAGE_DIR, use um volume persistente no Docker); sem isso, usa o armazenamento da plataforma original
+STORAGE_MODE = (os.environ.get("STORAGE_MODE") or ("emergent" if EMERGENT_LLM_KEY.startswith("sk-emergent-") else "local")).lower()
+STORAGE_DIR = Path(os.environ.get("STORAGE_DIR") or (ROOT_DIR / "uploads"))
 APP_NAME = "inss-facil"
 
 # ---------------------------------------------------------------- App
@@ -160,8 +172,21 @@ def _init_storage_sync() -> str:
     return _storage_key
 
 
+def _local_path(path: str) -> Path:
+    alvo = (STORAGE_DIR / path).resolve()
+    if not str(alvo).startswith(str(STORAGE_DIR.resolve())):
+        raise HTTPException(status_code=400, detail="caminho_invalido")
+    return alvo
+
+
 def _put_object_sync(path: str, data: bytes, content_type: str) -> dict:
     global _storage_key
+    if STORAGE_MODE == "local":
+        alvo = _local_path(path)
+        alvo.parent.mkdir(parents=True, exist_ok=True)
+        alvo.write_bytes(data)
+        alvo.with_name(alvo.name + ".ctype").write_text(content_type or "application/octet-stream")
+        return {"path": path, "size": len(data)}
     key = _init_storage_sync()
     resp = requests.put(
         f"{STORAGE_URL}/objects/{path}",
@@ -183,6 +208,14 @@ def _put_object_sync(path: str, data: bytes, content_type: str) -> dict:
 
 
 def _get_object_sync(path: str) -> tuple[bytes, str]:
+    if STORAGE_MODE == "local":
+        alvo = _local_path(path)
+        if not alvo.exists():
+            r404 = requests.Response()
+            r404.status_code = 404
+            raise requests.HTTPError(f"404 not found: {path}", response=r404)
+        ct = alvo.with_name(alvo.name + ".ctype")
+        return alvo.read_bytes(), ct.read_text() if ct.exists() else "application/octet-stream"
     key = _init_storage_sync()
     resp = requests.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
     resp.raise_for_status()
@@ -1087,7 +1120,7 @@ def _no_inss(text, trim: bool = True):
 
 async def _stream_claude(session_id: str, text: str):
     _ia_guard()
-    from emergentintegrations.llm.chat import LlmChat, UserMessage, TextDelta, StreamDone
+    from ia_compat.chat import LlmChat, UserMessage, TextDelta, StreamDone
     chat = LlmChat(
         api_key=EMERGENT_LLM_KEY,
         session_id=session_id,
@@ -1200,7 +1233,7 @@ def _ia_guard():
 async def _analyze_image_ai(image_bytes: bytes, mime: str, prompt: str, extra: Optional[list] = None) -> str:
     _ia_guard()
     """Leitura de fotos e PDFs de documentos. Usa a chave Gemini própria da equipe, se houver; senão (ou se falhar) a IA da plataforma (Claude)."""
-    from emergentintegrations.llm.chat import LlmChat, UserMessage, FileContentWithMimeType, ImageContent
+    from ia_compat.chat import LlmChat, UserMessage, FileContentWithMimeType, ImageContent
     files = [(image_bytes, mime)] + list(extra or [])
     own = await _gemini_own_key()
     if own:
@@ -2271,7 +2304,12 @@ async def send_email(*, to: str, subject: str, html: str, force: bool = False, r
                 f"</td></tr></table>{html}")
     payload = {"to": [to], "subject": subject, "html": html, "from_name": (marca or {}).get("nome") or "Aposentei!", **({"contact_email": reply_to} if reply_to else {})}
     async with httpx.AsyncClient(timeout=30) as hc:
-        resp = await hc.post(f"{EMAIL_BASE_URL}/api/v1/email/send", headers={"X-Email-Key": os.environ["EMERGENT_EMAIL_KEY"]}, json=payload)
+        if not os.environ.get("EMERGENT_EMAIL_KEY") and os.environ.get("RESEND_API_KEY"):  # deploy próprio: Resend oficial (EMAIL_FROM = remetente do domínio verificado)
+            resp = await hc.post("https://api.resend.com/emails", headers={"Authorization": f"Bearer {os.environ['RESEND_API_KEY']}"},
+                                 json={"from": f"{payload['from_name']} <{os.environ.get('EMAIL_FROM') or 'onboarding@resend.dev'}>", "to": [to], "subject": subject, "html": html,
+                                       **({"reply_to": reply_to} if reply_to else {})})
+        else:
+            resp = await hc.post(f"{EMAIL_BASE_URL}/api/v1/email/send", headers={"X-Email-Key": os.environ.get("EMERGENT_EMAIL_KEY", "")}, json=payload)
     if resp.status_code >= 400:
         try:
             code = resp.json().get("code", "")
@@ -2459,7 +2497,7 @@ async def integrations_health(admin=Depends(require_admin)):
     async def email():
         cfg = await _get_config()
         st = (await db.app_settings.find_one({"key": "email_status"})) or {}
-        if not os.environ.get("EMERGENT_EMAIL_KEY"):
+        if not (os.environ.get("EMERGENT_EMAIL_KEY") or os.environ.get("RESEND_API_KEY")):
             return False, "Envio de e-mail não configurado"
         if not cfg.get("notify_email"):
             return False, "Informe abaixo o e-mail da equipe para receber os avisos"
@@ -3389,7 +3427,7 @@ async def _llm_send(system: str, text: str, doc: bool = False, fast: bool = Fals
     _ia_guard()
     """Envia para a IA principal (config ai_provider) e usa a outra como reserva automática.
     fast=True: modelo rápido primeiro (perguntas do questionário), com o principal de reserva."""
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    from ia_compat.chat import LlmChat, UserMessage
     cfg = await _get_config()
     order = [("openai", "gpt-5.2"), ("anthropic", "claude-sonnet-5-5")] if cfg.get("ai_provider") == "gpt" else [("anthropic", "claude-sonnet-5-5"), ("openai", "gpt-5.2")]
     if fast:
@@ -3433,7 +3471,7 @@ async def admin_gemini_get(admin=Depends(require_admin)):
 @api.put("/admin/ai/gemini-key")
 async def admin_gemini_put(body: GeminiKeyIn, admin=Depends(require_admin)):
     """A equipe conecta a própria assinatura do Gemini. A chave é testada antes de salvar e fica criptografada."""
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    from ia_compat.chat import LlmChat, UserMessage
     key = body.api_key.strip()
     try:
         r = await LlmChat(api_key=key, session_id=f"gk_{uuid.uuid4().hex[:6]}", system_message="Responda só OK").with_model("gemini", GEMINI_OWN_MODEL).send_message(UserMessage(text="teste"))
@@ -3466,7 +3504,7 @@ class ImagemIAIn(BaseModel):
 
 async def _gerar_imagem(prompt: str) -> tuple:
     """Nano Banana: chave Gemini própria primeiro; se falhar, a chave universal da plataforma."""
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    from ia_compat.chat import LlmChat, UserMessage
     own = await _gemini_own_key()
     last = None
     for key, origem in ([(own, "gemini_proprio")] if own else []) + [(EMERGENT_LLM_KEY, "plataforma")]:
@@ -3622,7 +3660,7 @@ async def admin_gemini_delete(admin=Depends(require_admin)):
 @api.post("/admin/ai/test")
 async def admin_ai_test(admin=Depends(require_admin)):
     out = {}
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    from ia_compat.chat import LlmChat, UserMessage
     for prov, model in [("anthropic", "claude-sonnet-5-5"), ("openai", "gpt-5.2")]:
         try:
             r = await LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"t_{uuid.uuid4().hex[:6]}", system_message="Responda só OK").with_model(prov, model).send_message(UserMessage(text="teste"))
@@ -3642,7 +3680,7 @@ MODO ADVOGADO (vale sobre as regras de linguagem acima): quem responde é um adv
 
 
 async def _quiz_next(history: list, modo: Optional[str] = None) -> dict:
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    from ia_compat.chat import LlmChat, UserMessage
     convo = "\n".join(f"{i+1}. {h['q']} => {h['a']}" for i, h in enumerate(history)) or "(nenhuma ainda — comece)"
     guide = (await _get_config()).get("quiz_guidance") or ""
     system = QUIZ_PROMPT + (QUIZ_MODO_ADVOGADO if modo == "advogado" else "") + (f"\n\nORIENTAÇÕES EXTRAS DA EQUIPE (siga sempre):\n{guide}" if guide else "")
@@ -7830,7 +7868,7 @@ async def chat_threads(user=Depends(get_user)):
 async def voice_transcribe(audio: UploadFile = File(...), user=Depends(get_user)):
     """Transcribe audio to Portuguese text using OpenAI Whisper."""
     import tempfile
-    from emergentintegrations.llm.openai import OpenAISpeechToText
+    from ia_compat.voz import OpenAISpeechToText
     data = await audio.read()
     if len(data) < 2000:
         raise HTTPException(status_code=400, detail="audio_too_short")
@@ -8501,7 +8539,7 @@ async def admin_support_history(user_id: str, admin=Depends(require_admin)):
 @api.get("/voice/tts")
 async def voice_tts(text: str, user=Depends(get_user)):
     """Generate MP3 audio for AI reply (GET so audio players can stream it via ?token=)."""
-    from emergentintegrations.llm.openai import OpenAITextToSpeech
+    from ia_compat.voz import OpenAITextToSpeech
     try:
         tts = OpenAITextToSpeech(api_key=EMERGENT_LLM_KEY)
         audio_bytes = await tts.generate_speech(text=text[:2000], model="tts-1", voice="nova", speed=0.9, response_format="mp3")
@@ -10671,7 +10709,7 @@ async def _med_deadline_once():
 async def med_chat_audio(order_id: str, audio: UploadFile = File(...), user=Depends(get_user)):
     """Paciente manda áudio: fica guardado e chega transcrito ao médico."""
     import tempfile
-    from emergentintegrations.llm.openai import OpenAISpeechToText
+    from ia_compat.voz import OpenAISpeechToText
     o, role = await _med_access(order_id, user)
     if role != "paciente":
         raise HTTPException(status_code=403, detail="so_paciente")
@@ -11186,7 +11224,7 @@ async def legal_chat_send(key: str, body: MedMsgIn, user=Depends(get_user)):
 @api.post("/legal-chat/{key}/audio")
 async def legal_chat_audio(key: str, audio: UploadFile = File(...), user=Depends(get_user)):
     import tempfile
-    from emergentintegrations.llm.openai import OpenAISpeechToText
+    from ia_compat.voz import OpenAISpeechToText
     c, lw, role = await _legal_ctx(key, user)
     if not lw or role not in ("paciente", "medico") or not await _legal_active(c["user_id"]) or (role == "paciente" and not c.get("legal_terms_at")):
         raise HTTPException(status_code=403, detail="nao_permitido")
@@ -15519,7 +15557,7 @@ async def calib_propor(file: UploadFile = File(...), documento: str = Form("CNIS
     texto = await run_in_threadpool(_texto_pdf, data) if mime == "application/pdf" else ""
     try:
         if len(texto.strip()) > 300:
-            from emergentintegrations.llm.chat import LlmChat, UserMessage
+            from ia_compat.chat import LlmChat, UserMessage
             chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"calib_{uuid.uuid4().hex[:8]}", system_message=LEITURA_SYSTEM).with_model(*PLATFORM_MODEL)
             r = await chat.send_message(UserMessage(text=f"{prompt}\n\nDocumento:\n{texto[:80000]}"))
             raw = r.text if hasattr(r, "text") else str(r)
@@ -15642,7 +15680,7 @@ async def office_leitura_ia(file: UploadFile = File(...), documento: str = Form(
     natureza = "nativo" if len(texto.strip()) > 300 else "imagem"
     try:
         if natureza == "nativo":  # PDF com texto: lê o texto inteiro (até 40 páginas), mais fiel que a imagem
-            from emergentintegrations.llm.chat import LlmChat, UserMessage
+            from ia_compat.chat import LlmChat, UserMessage
             chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"leit_{uuid.uuid4().hex[:8]}", system_message=LEITURA_SYSTEM).with_model(*PLATFORM_MODEL)
             r = await chat.send_message(UserMessage(text=f"{prompt}\n\nDocumento:\n{texto[:80000]}"))
             raw = r.text if hasattr(r, "text") else str(r)
@@ -20528,7 +20566,7 @@ async def _ai_custo_registrar(provider: str, model: str, tin: int, tout: int, c:
 
 def _instalar_medidor_ia():
     """Mede cada chamada de IA (tokens do provedor) sem mudar as chamadas: envolve a execução do LlmChat."""
-    from emergentintegrations.llm.chat import LlmChat
+    from ia_compat.chat import LlmChat
     if getattr(LlmChat, "_medido", False):
         return
     orig = LlmChat._execute_completion
@@ -23599,8 +23637,12 @@ async def startup():
     except Exception as e:
         logger.error("legacy plans purge failed: %s", e)
     try:
-        await run_in_threadpool(_init_storage_sync)
-        logger.info("Object storage initialized")
+        if STORAGE_MODE == "local":
+            STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+            logger.info("Object storage local: %s", STORAGE_DIR)
+        else:
+            await run_in_threadpool(_init_storage_sync)
+            logger.info("Object storage initialized")
     except Exception as e:
         logger.warning("Storage init deferred: %s", e)
 
@@ -23611,3 +23653,8 @@ async def shutdown():
     with suppress(asyncio.CancelledError):
         await app.state.index_task
     client.close()
+
+
+if __name__ == "__main__":  # python server.py (o Procfile usa o uvicorn direto)
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8000")))

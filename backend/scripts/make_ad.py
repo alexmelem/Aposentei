@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 from dotenv import load_dotenv
-from emergentintegrations.llm.openai import OpenAITextToSpeech
+from ia_compat.voz import OpenAITextToSpeech
 from playwright.async_api import async_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
