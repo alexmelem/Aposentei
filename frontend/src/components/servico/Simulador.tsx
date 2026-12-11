@@ -5,6 +5,7 @@ import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { LeituraDocs, Prefill } from "@/src/components/servico/LeituraDocs";
 import { AjudaEscolha, DicaCampo } from "@/src/components/servico/AjudaEscolha";
+import { EmitirRelatorio } from "@/src/components/servico/EmitirRelatorio";
 
 const DICA_EX: Record<string, string> = {
   esp: "Some só os períodos com risco à saúde (ruído, calor, químicos, hospital, eletricidade), comprovados por PPP ou pela função anotada na carteira até 28/04/1995.",
@@ -136,6 +137,13 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID, pr
             </View>
           ))}
           {r.avisos.map((a: string, i: number) => <Text key={i} style={s.small}>• {a}</Text>)}
+          <EmitirRelatorio titulo="Simulação da aposentadoria" servico="simulacao" testID={`${testID}-relatorio`} linhas={() => [
+            `Tipo: ${CATS.find(([k]) => k === cat)?.[1] || cat} · ${f.sexo === "F" ? "Mulher" : "Homem"} · nascimento ${f.nascimento}`,
+            `Tempo de contribuição hoje: ${f.tc_anos} anos e ${f.tc_meses || 0} meses · em 13/11/2019: ${f.tc_ec_anos} anos e ${f.tc_ec_meses || 0} meses${f.media ? ` · média R$ ${f.media}` : ""}`, "",
+            r.primeira ? `PRIMEIRA REGRA: ${r.primeira.nome}, ${r.primeira.ja_cumpre ? "já cumpre hoje" : `em ${dt(r.primeira.cumpre_em)}`}.` : "Nenhuma regra é cumprida nos próximos 45 anos com esses dados.", "",
+            ...r.regras.flatMap((x: any) => [`${x.nome}: ${x.cumpre_em ? `${x.ja_cumpre ? "já cumpre hoje" : `cumpre em ${dt(x.cumpre_em)}`} · ${x.idade} de idade · ${x.contribuicao} de contribuição` : "não cumpre com esses dados"}`
+              + (x.cumpre_em && x.percentual ? ` · ${x.percentual}% da média${x.valor_estimado_centavos ? ` (cerca de ${brl(x.valor_estimado_centavos)})` : ""}` : ""), `   ${x.detalhe || ""}`]),
+            "", ...r.avisos.map((a: string) => `• ${a}`)]} />
         </View>
       ) : null}
     </View>

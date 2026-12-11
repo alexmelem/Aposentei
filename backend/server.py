@@ -394,7 +394,7 @@ DOC_CATEGORY = {
     "certidao_nascimento": "pessoais", "certidao_obito": "pessoais",
     "laudo": "medicos", "atestado": "medicos", "exame": "medicos", "receita": "medicos", "foto_paciente": "medicos",
     "cnis": "comprovacao", "ctps": "comprovacao", "ppp": "comprovacao", "cadunico": "comprovacao", "cat": "comprovacao", "guia_inss": "comprovacao", "contrato_trabalho": "comprovacao",
-    "carta_inss": "comprovacao", "extrato_pagamento": "comprovacao",
+    "carta_inss": "comprovacao", "extrato_pagamento": "comprovacao", "ltcat": "comprovacao",
 }
 # tipo identificado pela leitura automática -> tópico (kind) do app
 DETECTED_KIND = {"laudo_medico": "laudo", "laudo": "laudo", "rg": "rg", "cnh": "rg", "cpf": "cpf", "cnis": "cnis", "comprovante_residencia": "comprovante",
@@ -409,7 +409,8 @@ KIND_LABEL = {"rg": "RG ou CNH", "cpf": "CPF", "comprovante": "Comprovante de re
               "certidao_casamento": "Certidão de casamento", "guia_inss": "Comprovante de pagamento do INSS (guia)", "foto_paciente": "Foto para o médico", "audio_paciente": "Áudio para o médico", "outros": "Outro documento",
               "carta_inss": "Carta do INSS (concessão ou negativa)", "extrato_pagamento": "Extrato de pagamento do benefício",
               "decisao_junta": "Decisão da Junta de Recursos (recurso negado)",
-              "nf": "Notas fiscais emitidas", "pgdas": "Extrato do PGDAS-D ou DAS", "cartao_cnpj": "Cartão CNPJ"}
+              "nf": "Notas fiscais emitidas", "pgdas": "Extrato do PGDAS-D ou DAS", "cartao_cnpj": "Cartão CNPJ",
+              "ltcat": "LTCAT (laudo das condições do ambiente de trabalho)"}
 SAME_KIND = {"laudo": ("laudo", "atestado"), "rg": ("rg", "cnh")}
 
 
@@ -1170,15 +1171,21 @@ async def _gemini_own_failed(e: Exception):
     await db.app_settings.update_one({"key": "gemini_own"}, {"$set": upd})
 
 
+import threading as _threading  # noqa: E402
+_PDFIUM_LOCK = _threading.Lock()  # pdfium não é thread-safe: renderizar PDFs em paralelo no threadpool derruba o processo (segfault/double free)
+
+
 def _vision_images(data: bytes, mime: str) -> list:
     """Claude lê imagens: PDFs viram imagens (até 6 páginas)."""
     if mime == "application/pdf" or data[:4] == b"%PDF":
         import pypdfium2 as pdfium
-        pdf, out = pdfium.PdfDocument(data), []
-        for i in range(min(len(pdf), 6)):
-            buf = io.BytesIO()
-            pdf[i].render(scale=1.6).to_pil().convert("RGB").save(buf, "JPEG", quality=85)
-            out.append(buf.getvalue())
+        with _PDFIUM_LOCK:
+            pdf, out = pdfium.PdfDocument(data), []
+            for i in range(min(len(pdf), 6)):
+                buf = io.BytesIO()
+                pdf[i].render(scale=1.6).to_pil().convert("RGB").save(buf, "JPEG", quality=85)
+                out.append(buf.getvalue())
+            pdf.close()
         return out
     return [data]
 
@@ -8012,6 +8019,10 @@ CONFERENCE_PROMPT = (
     '"sintese":[{"item":"...","efeito":"..."}],"conclusao":"...","normas":["Lei 8.213/91","IN PRES/INSS 128/2022","..."],'
     '"reanalise":{"beneficio":"benefício mais provável com os documentos","elegivel":true,"explicacao":"nova análise do cliente em 3 a 5 frases simples, usando as respostas já dadas e SÓ os períodos/itens aproveitáveis dos documentos",'
     '"aproveitados":["período ou item que pode ser usado"],"nao_aproveitados":["período ou item que não pode ser usado ainda e por quê"]}}')
+CONFERENCE_PROMPT += (" A análise é SEMPRE EM FAVOR DO SEGURADO (in dubio pro misero): procure ativamente os pontos favoráveis a ele (vínculo da carteira que falta no CNIS, "
+                      "período especial enquadrável, conversão de tempo especial até 13/11/2019, direito adquirido, regra de transição mais vantajosa) e liste-os em "
+                      "'pontos_favoraveis' (lista de textos, com a norma). Em 'como_corrigir', proponha só correções que melhorem o resultado do segurado; nunca sugira corrigir algo que já está a favor dele. "
+                      "Quando houver PPP, inclua 'conclusao_especial': {\"possibilidade\":\"Possível|Possível em parte|Não possível com os documentos atuais\",\"fundamento\":\"texto objetivo com a norma\"}.")
 CONFERENCE_PROMPT += (" Sempre refaça a análise do cliente no campo 'reanalise': parta das respostas já dadas e substitua o que o cliente declarou pelos dados dos documentos, "
                       "contando só o que pode ser aproveitado (vínculos e remunerações válidos do CNIS; períodos especiais só com PPP válido). "
                       "Quando receber trechos atualizados da IN 128 do portal oficial, eles prevalecem sobre o que você lembra."
@@ -8184,7 +8195,7 @@ async def admin_credits(admin=Depends(require_admin)):
 @api.post("/conference")
 async def conference_run(user=Depends(get_user)):
     """Consome 1 crédito e confere o CNIS/PPP item por item (Cumprido / Não Cumprido) com a síntese matemática. Sem parecer jurídico."""
-    docs = await db.documents.find({"user_id": user["user_id"], "kind": {"$in": ["cnis", "ppp"]}, "deleted_at": None}, {"_id": 0, "kind": 1, "analysis": 1, "filename": 1}).to_list(10)
+    docs = await db.documents.find({"user_id": user["user_id"], "kind": {"$in": ["cnis", "ppp", "ctps", "ltcat"]}, "deleted_at": None}, {"_id": 0, "kind": 1, "analysis": 1, "filename": 1}).to_list(16)
     docs = [d for d in docs if d.get("analysis")]
     if not docs:
         raise HTTPException(status_code=400, detail="sem_cnis_ppp")
@@ -8241,11 +8252,19 @@ async def _conference_job(user: dict, conf_id: str, docs: list, have: set, in128
             conf = await _ppp_conferir([f"PPP ({d.get('filename')}):\n{d['analysis'][:20000]}" for d in docs if d["kind"] == "ppp"])
             if conf:
                 facts += "\n\n" + _pppa.texto(conf) + "\nUse esta conferência técnica nos itens do PPP; não cite os precedentes marcados 'A CONFERIR PELA CURADORIA'."
+    if "ctps" in have:
+        facts += ("\n\nCompare os vínculos do CNIS com os da CARTEIRA DE TRABALHO: aponte cada divergência (vínculo que falta no CNIS, data de início ou de saída diferente, "
+                  "vínculo sem data de saída) e diga qual fonte dá o maior tempo, com o pedido de acerto no Meu INSS.")
+    if "ltcat" in have:
+        facts += ("\n\nUse o LTCAT para confirmar ou contestar o PPP: agente nocivo, intensidade/concentração, técnica de medição, EPI eficaz e período avaliado. "
+                  "Aponte onde o PPP diverge do LTCAT.")
     exc = _in128_excerpts(in128.get("text") or "", sorted(have))
     facts += (f"\n\nIN PRES/INSS 128/2022 — versão consolidada atualizada em {in128.get('atualizada_em')} ({in128.get('ultima_norma')})."
               + (f" Trechos do portal oficial:\n{exc}" if exc else " (texto do portal indisponível agora: use a versão consolidada mais recente que você conhece e cite os artigos)."))
     try:
-        out = _parse_json(await _llm_send(CONFERENCE_PROMPT, facts, finalidade="Relatório: conferência"))
+        crits = _crit.lista(have, "conferencia+tempo_especial" if "ppp" in have else "conferencia")  # critérios fixos do pedido: todos respondidos
+        out = _parse_json(await _llm_send(CONFERENCE_PROMPT + _crit.prompt(crits), facts, finalidade="Relatório: conferência"))
+        out["criterios"] = _crit.normalizar(crits, out.get("criterios"))
         if not out.get("itens"):
             raise ValueError("vazio")
     except Exception as e:
@@ -8384,8 +8403,18 @@ def _conference_pdf(user: dict, c: dict) -> bytes:
     if r.get("sintese"):
         story.append(Paragraph("Síntese matemática", h2))
         story += [Paragraph(f"• {_esc(s.get('item') or '')}: <b>{_esc(s.get('efeito') or '')}</b>", body) for s in r["sintese"] if isinstance(s, dict)]
+    if r.get("criterios"):
+        story.append(Paragraph("Critérios do pedido", h2))
+        story += [Paragraph(f"• {_esc(c['criterio'])} — {_esc(c['resposta'])} <b>[{'Favorável' if c.get('favoravel') else 'Não verificado' if c.get('favoravel') is None else 'Desfavorável'}]</b>"
+                            + (f" ({_esc(c['base_legal'])})" if c.get("base_legal") else ""), body) for c in r["criterios"] if isinstance(c, dict)]
+    if r.get("pontos_favoraveis"):
+        story.append(Paragraph("Pontos a favor do segurado", h2))
+        story += [Paragraph(f"• {_esc(str(x))}", body) for x in r["pontos_favoraveis"][:20]]
     if r.get("conclusao"):
         story += [Paragraph("Conclusão", h2), Paragraph(_esc(r["conclusao"]), body)]
+    ce = r.get("conclusao_especial") if isinstance(r.get("conclusao_especial"), dict) else None
+    if ce and ce.get("possibilidade"):
+        story += [Paragraph("Conclusão sobre o tempo especial", h2), Paragraph(f"<b>{_esc(ce['possibilidade'])}</b>. {_esc(ce.get('fundamento') or '')}", body)]
     ra = r.get("reanalise") if isinstance(r.get("reanalise"), dict) else None
     if ra:
         story += [Paragraph("Nova análise com os seus documentos", h2), Paragraph(f"<b>{_esc(ra.get('beneficio') or '')}</b> — {_esc(ra.get('explicacao') or '')}", body)]
@@ -13124,11 +13153,27 @@ async def espaco_servicos(ctx=Depends(office_ctx)):
     oab = await _registro_estado(ctx["user_id"], "OAB")
     kind = ctx["office"]["kind"]
     prat = {it["slug"]: it for it in _cat.prateleira(_cob.CATALOGO, kind)} if kind in _cob.CATALOGO else {}  # descrição, créditos e grupo para os cartões
-    return {"kind": kind, "servicos": [{**_esp.servico_permitido(kind, x["slug"], ctx["office"].get("cnpj"), oab),  # trava primeiro: o "nome" curto dela não sobrepõe o nome do catálogo
-                                        "slug": x["slug"], "nome": (prat.get(x["slug"]) or {}).get("nome") or x["nome"], "ordem": int(x["ordem"] or 0),
-                                        "descricao": (prat.get(x["slug"]) or {}).get("descricao"), "creditos": await _espaco_custo(ctx, x["slug"]),  # o mesmo custo da página do serviço e da cobrança
-                                        "grupo": (prat.get(x["slug"]) or {}).get("grupo")}
-                                       for x in _esp.SERVICOS if x["perfil_catalogo"] == kind]}
+    GRUPO_OUTRO = {"escritorio": "Do escritório de advocacia", "contabil": "Da contabilidade", "empresa": "Da empresa"}
+    proprios = []
+    for x in _esp.SERVICOS:
+        if x["perfil_catalogo"] != kind:
+            continue
+        tr = _esp.servico_permitido(kind, x["slug"], ctx["office"].get("cnpj"), oab)  # trava primeiro: o "nome" curto dela não sobrepõe o nome do catálogo
+        proprios.append({**tr, "slug": x["slug"], "nome": (prat.get(x["slug"]) or {}).get("nome") or x["nome"], "ordem": int(x["ordem"] or 0) + (1000 if tr.get("outro_perfil") else 0),
+                         "descricao": (prat.get(x["slug"]) or {}).get("descricao"), "creditos": await _espaco_custo(ctx, x["slug"]),  # o mesmo custo da página do serviço e da cobrança
+                         "grupo": GRUPO_OUTRO.get(tr.get("outro_perfil")) or (prat.get(x["slug"]) or {}).get("grupo")})
+    # dez/2026: serviços dos outros perfis, usados no mesmo espaço (sem criar outra empresa ou escritório)
+    vistos, outros = {x["slug"] for x in proprios}, []
+    for x in _esp.SERVICOS:
+        if x["perfil_catalogo"] in ("consumidor", kind) or x["slug"] in vistos or x["status_no_espaco"] == "bloqueado":
+            continue
+        vistos.add(x["slug"])
+        it = next((i for i in _cob.CATALOGO.get(x["perfil_catalogo"], []) if i["slug"] == x["slug"]), {})
+        tr = _esp.servico_permitido(kind, x["slug"], ctx["office"].get("cnpj"), oab)
+        if tr.get("pode"):
+            outros.append({**tr, "slug": x["slug"], "nome": it.get("nome") or x["nome"], "ordem": 1000 + int(x["ordem"] or 0), "descricao": it.get("descricao"),
+                           "creditos": await _espaco_custo(ctx, x["slug"]), "grupo": GRUPO_OUTRO.get(x["perfil_catalogo"], "De outro perfil"), "outro_perfil": x["perfil_catalogo"]})
+    return {"kind": kind, "servicos": proprios + outros}
 
 
 @api.get("/espaco/servico/{slug}")
@@ -13908,6 +13953,8 @@ async def _cobrar_ferramenta(ctx: dict, ferramenta: str, chave: str) -> dict:
         return {"status": "isento", "creditos": 0}
     perfil = {"empresa": "empresa", "contabil": "contabil"}.get(ctx["office"]["kind"], "escritorio")
     slug = FERRAMENTA_SLUG[ferramenta].get(perfil)
+    if not slug:  # ferramenta de outro perfil usada no mesmo espaço: cobra o serviço do perfil dono, do saldo deste espaço
+        perfil, slug = next(((p, v) for p, v in FERRAMENTA_SLUG[ferramenta].items()), (perfil, None))
     if not slug:
         raise HTTPException(status_code=403, detail="servico_fora_do_catalogo_do_perfil")
     key = _hashlib.sha256(f"{ferramenta}:{chave}".encode()).hexdigest()[:32]
@@ -14272,11 +14319,13 @@ async def _ler_doc(d: dict, prompt: str, cache: str) -> dict:
 def _pdf_paginas_jpeg(data: bytes, limite: int) -> list:
     import io
     import pypdfium2 as pdfium
-    pdf, out = pdfium.PdfDocument(data), []
-    for i in range(min(len(pdf), limite)):
-        buf = io.BytesIO()
-        pdf[i].render(scale=1.6).to_pil().convert("RGB").save(buf, "JPEG", quality=80)
-        out.append(buf.getvalue())
+    with _PDFIUM_LOCK:  # pdfium não é thread-safe
+        pdf, out = pdfium.PdfDocument(data), []
+        for i in range(min(len(pdf), limite)):
+            buf = io.BytesIO()
+            pdf[i].render(scale=1.6).to_pil().convert("RGB").save(buf, "JPEG", quality=80)
+            out.append(buf.getvalue())
+        pdf.close()
     return out
 
 
@@ -14388,6 +14437,13 @@ def _vin_ia(rows) -> list:
     return out[:80]
 
 
+def _vin_meses(v: Optional[dict], hoje) -> int:
+    if not v or not _vin._d(v.get("inicio")):
+        return 0
+    a, b = _vin._d(v["inicio"]), min(_vin._d(v.get("fim")) or _vin._d(v.get("ultima")) or hoje, hoje)
+    return max(0, (b.year - a.year) * 12 + b.month - a.month + 1)
+
+
 @api.post("/simulacao/consumidor/documentos")
 async def simulacao_documentos(user=Depends(get_user)):
     """Lê o CNIS (com remunerações) e a carteira: tempo de contribuição, tempo em 13/11/2019, média e divergências entre os dois."""
@@ -14399,6 +14455,8 @@ async def simulacao_documentos(user=Depends(get_user)):
     cnis = _vin_ia(lc.get("vinculos"))
     if not cnis:
         raise HTTPException(status_code=422, detail={"codigo": "SD-02", "texto": "Não conseguimos ler os vínculos do CNIS. Envie o PDF baixado do Meu INSS (CNIS com remunerações)."})
+    ids = [cn[0]["doc_id"]] + [d["doc_id"] for d in await _docs_de(user["user_id"], "ctps", 6)] + [d["doc_id"] for d in await _docs_de(user["user_id"], "guia_inss", 120)]
+    await _cobrar_leitura_ia({"user_id": user["user_id"]}, "simulacao-beneficio", [("|".join(ids).encode(), "")])  # leitura por IA: 1 crédito (os mesmos documentos não cobram de novo)
     ctps = []
     for l in await asyncio.gather(*[_ler_doc(d, SIM_CTPS_PROMPT, "leitura_sim") for d in await _docs_de(user["user_id"], "ctps", 6)]):  # leituras em paralelo
         ctps += _vin_ia(l.get("vinculos"))
@@ -14423,6 +14481,11 @@ async def simulacao_documentos(user=Depends(get_user)):
         t["media_nominal_centavos"], t["media_centavos"], t["corrigido_ate"] = mc["media_nominal_centavos"], mc["media_centavos"], mc["corrigido_ate"]  # nominal já com o teto
         t["limitados_ao_teto"] = mc["limitados_ao_teto"]
     comp = _vin.comparar(cnis, ctps, hoje) if ctps else None
+    for d in (comp or {}).get("divergencias") or []:  # melhor tempo: em cada divergência, a fonte que conta mais meses
+        mc = _vin_meses(d.get("cnis"), hoje)
+        mt = _vin_meses(d.get("ctps"), hoje)
+        d["meses_cnis"], d["meses_ctps"] = mc, mt
+        d["melhor"] = "ctps" if mt > mc else "cnis"
     lista = [{**v, "fonte": v.get("fonte") or "cnis"} for v in cnis] + [{**v, "fonte": "ctps", "ultima": None} for v in ctps
                                                       if not any(d["tipo"] != "ausente_cnis" and d.get("ctps") == v for d in (comp or {}).get("divergencias") or [])
                                                       and any(d["tipo"] == "ausente_cnis" and d.get("ctps") == v for d in (comp or {}).get("divergencias") or [])]
@@ -14476,7 +14539,10 @@ async def simulacao_tempo(body: TempoIn, user=Depends(get_user)):
     t = _sim.tempo_dos_vinculos(vs, [], rem, datetime.now(TZ).date(), _vin._d, contar_remuneracoes=False)
     novo = {"tc": t["cnis"]["tc"], "tc_ec": t["cnis"]["tc_ec"]}  # o tempo revisado passa a valer ao reabrir
     await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"leitura.vinculos": vs, "leitura.editado_em": now_utc().isoformat(),
-                                                                           "leitura.tempo.cnis": novo, "leitura.tempo.com_carteira": novo, "leitura.tempo.so_na_carteira_meses": 0}})
+                                                                           "leitura.tempo.cnis": novo, "leitura.tempo.com_carteira": novo, "leitura.tempo.so_na_carteira_meses": 0},
+                                                                  # preenchimento à mão sem leitura anterior: cria o registro com o resto vazio
+                                                                  "$setOnInsert": {"leitura.divergencias": [], "leitura.tem_ctps": False, "leitura.guias": {}, "leitura.vinculos_ctps": [],
+                                                                                   "leitura.remuneracoes": [], "leitura.manual": True}}, upsert=True)
     return {"tc": t["cnis"]["tc"], "tc_ec": t["cnis"]["tc_ec"]}
 
 
@@ -14556,6 +14622,222 @@ async def office_ppp_conferir(file: UploadFile = File(...), trabalhador: str = F
     hoje = datetime.now(TZ).date()
     return {"periodos": conf["periodos"], "gerais": conf["gerais"], "precedentes": conf["precedentes"], "empresa": conf["dados"].get("empresa"),
             "carta": _pppa.carta(conf, trabalhador.strip(), conf["dados"].get("empresa") or "", hoje), "consumo": consumo}
+
+
+# ---------------------------------------------------------------- Relatório do serviço (todo serviço contratado emite o seu relatório, sem custo extra)
+class RelatorioIn(BaseModel):
+    titulo: str = Field(min_length=3, max_length=160)
+    servico: str = Field("", max_length=80)
+    linhas: List[str] = Field(min_length=1, max_length=400)
+
+
+@api.post("/relatorio")
+async def relatorio_criar(body: RelatorioIn, user=Depends(get_user)):
+    """Guarda o resultado já gerado na tela (a IA, se houve, já foi cobrada no próprio serviço) e devolve o id para baixar o PDF."""
+    rel_id = f"rel_{uuid.uuid4().hex[:12]}"
+    await db.relatorios.insert_one({"rel_id": rel_id, "user_id": user["user_id"], "titulo": body.titulo.strip(), "servico": body.servico,
+                                    "linhas": [str(x)[:3000] for x in body.linhas], "created_at": now_utc()})
+    return {"rel_id": rel_id}
+
+
+@api.get("/relatorio/{rel_id}/pdf")
+async def relatorio_pdf(rel_id: str, user=Depends(get_user)):
+    o = await db.relatorios.find_one({"rel_id": rel_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    paras = [f"Emitido em {datetime.now(TZ).strftime('%d/%m/%Y %H:%M')} para {user.get('name') or 'o usuário'}.", ""] + o["linhas"] + \
+        ["", "Relatório gerado pelo Aposentei! com os dados informados e os documentos enviados. Não substitui a decisão do INSS nem o trabalho de um profissional."]
+    pdf = await run_in_threadpool(_render_pdf, o["titulo"], paras)
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="relatorio.pdf"'})
+
+
+# ---------------------------------------------------------------- Tempo especial: CNIS + CTPS + PPP + LTCAT, relatório padronizado (e parecer no escritório)
+import tempo_especial as _te  # noqa: E402
+import criterios as _crit  # noqa: E402
+
+
+async def _te_texto(data: bytes, mime: str) -> str:
+    if mime == "application/pdf" or data[:4] == b"%PDF":
+        txt = await run_in_threadpool(_texto_pdf, data)
+        if len(txt.strip()) >= 200:
+            return txt[:60000]
+        pags = await run_in_threadpool(_pdf_paginas_jpeg, data, 12)
+        partes = await asyncio.gather(*[_analyze_image_ai(p, "image/jpeg", _te.TRANSCREVE) for p in pags], return_exceptions=True)
+        return "\n".join(p for p in partes if isinstance(p, str))[:60000]
+    return (await _analyze_image_ai(data, mime, _te.TRANSCREVE))[:60000]
+
+
+async def _te_doc_texto(d: dict) -> str:
+    if d.get("texto_te"):
+        return d["texto_te"]
+    content, mime = await run_in_threadpool(_get_object_sync, d["storage_path"])
+    t = await _te_texto(content, d.get("content_type") or mime)
+    await db.documents.update_one({"doc_id": d["doc_id"]}, {"$set": {"texto_te": t}})
+    return t
+
+
+async def _te_job(te_id: str, partes: list, advogado: bool, estorno: Optional[dict] = None):
+    """Em segundo plano (a leitura dos documentos e a IA passam do limite do gateway). partes = [(tipo, doc do banco | (bytes, mime))]."""
+    try:
+        async def _txt(x):
+            return await _te_doc_texto(x) if isinstance(x, dict) else await _te_texto(*x)
+        textos = await asyncio.gather(*[_txt(x) for _, x in partes])
+        lidos = [(k, t) for (k, _), t in zip(partes, textos) if (t or "").strip()]
+        facts = "\n\n".join(f"{k.upper()} nº {i + 1}:\n{t[:30000]}" for i, (k, t) in enumerate(lidos))
+        ppp = [t for k, t in lidos if k == "ppp"]
+        if ppp:
+            with suppress(Exception):
+                conf = await _ppp_conferir([f"PPP:\n{t[:20000]}" for t in ppp])
+                if conf:
+                    facts += "\n\nCONFERÊNCIA TÉCNICA AUTOMÁTICA DO PPP:\n" + _pppa.texto(conf)
+        crits = _crit.lista({k for k, _ in lidos}, "tempo_especial")
+        out = _json_de(await _llm_send(_te.PROMPT + (_te.PARECER if advogado else "") + _crit.prompt(crits), facts[:160000], doc=True, finalidade="Tempo especial"))
+        if not out.get("itens") and not out.get("periodos"):
+            raise ValueError("vazio")
+        res = {**_te.normalizar(out, advogado), "criterios": _crit.normalizar(crits, out.get("criterios"))}
+        await db.tempo_especial.update_one({"te_id": te_id}, {"$set": {"status": "pronto", "resultado": res, "pronto_em": now_utc()}})
+    except Exception as e:
+        logger.error("tempo especial %s: %s", te_id, e)
+        await db.tempo_especial.update_one({"te_id": te_id}, {"$set": {"status": "erro"}})
+        if estorno:
+            with suppress(Exception):
+                await _cob.estornar(db, estorno["office_id"], "falha_leitura", consumo_key=estorno["key"])
+
+
+def _te_out(o: dict) -> dict:
+    return {"te_id": o["te_id"], "status": o["status"], "resultado": o.get("resultado"), "documentos": o.get("documentos"), "criado_em": _iso(o.get("created_at"))}
+
+
+_TE_TAREFAS: set = set()  # referência às análises em segundo plano (o Python não descarta a tarefa no meio)
+TE_FALTA = {"cnis": "o CNIS", "ctps": "a Carteira de Trabalho", "ppp": "o PPP"}
+
+
+@api.post("/tempo-especial/consumidor")
+async def te_consumidor(user=Depends(get_user)):
+    """Analisa juntos o CNIS, a carteira, os PPPs e os LTCATs já enviados em Meus documentos."""
+    await _pago(user, "relatorio-caso-especial")
+    docs = {k: await _docs_de(user["user_id"], k, n) for k, n in (("cnis", 1), ("ctps", 6), ("ppp", 6), ("ltcat", 4))}
+    falta = [TE_FALTA[k] for k in ("cnis", "ctps", "ppp") if not docs[k]]
+    if falta:
+        raise HTTPException(status_code=422, detail={"codigo": "TE-01", "texto": f"Anexe primeiro {', '.join(falta)}. O LTCAT é opcional (se houver)."})
+    te_id = f"te_{uuid.uuid4().hex[:12]}"
+    partes = [(k, d) for k in ("cnis", "ctps", "ppp", "ltcat") for d in docs[k]]
+    await db.tempo_especial.insert_one({"te_id": te_id, "user_id": user["user_id"], "office_id": None, "status": "processando",
+                                        "documentos": {k: len(v) for k, v in docs.items()}, "created_at": now_utc()})
+    _TE_TAREFAS.add(t := asyncio.create_task(_te_job(te_id, partes, False)))
+    t.add_done_callback(_TE_TAREFAS.discard)
+    return Response(status_code=202, content=json.dumps({"te_id": te_id, "status": "processando"}), media_type="application/json")
+
+
+@api.get("/tempo-especial/consumidor/ultimo")
+async def te_consumidor_ultimo(user=Depends(get_user)):
+    o = await db.tempo_especial.find_one({"user_id": user["user_id"], "office_id": None}, {"_id": 0}, sort=[("created_at", DESCENDING)])
+    return _te_out(o) if o else {}
+
+
+@api.get("/tempo-especial/consumidor/{te_id}")
+async def te_consumidor_ver(te_id: str, user=Depends(get_user)):
+    o = await db.tempo_especial.find_one({"te_id": te_id, "user_id": user["user_id"], "office_id": None}, {"_id": 0})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    return _te_out(o)
+
+
+@api.post("/office/tempo-especial")
+async def te_office(cnis: List[UploadFile] = File(None), ctps: List[UploadFile] = File(None), ppp: List[UploadFile] = File(None),
+                    ltcat: List[UploadFile] = File(None), case_id: str = Form(""), ctx=Depends(office_ctx)):
+    """Escritório, contabilidade e empresa: anexa tudo primeiro e analisa junto. No escritório de advocacia sai também a minuta do parecer."""
+    _no_apoio(ctx)
+    if case_id:
+        await _case_of(case_id, ctx)
+    grupos, h = {}, _hashlib.sha256()
+    for k, lst in (("cnis", cnis), ("ctps", ctps), ("ppp", ppp), ("ltcat", ltcat)):
+        grupos[k] = []
+        for f in (lst or [])[:6]:
+            data = await f.read()
+            mime = "application/pdf" if data[:4] == b"%PDF" else (f.content_type or "").lower()
+            if not data or len(data) > LEITURA_IA_MAX or not (mime == "application/pdf" or mime.startswith("image/")):
+                raise HTTPException(status_code=400, detail={"codigo": "TE-02", "texto": "Envie cada documento em PDF ou foto, até 15 MB."})
+            h.update(k.encode() + data)
+            grupos[k].append((data, mime))
+    falta = [TE_FALTA[k] for k in ("cnis", "ctps", "ppp") if not grupos[k]]
+    if falta:
+        raise HTTPException(status_code=422, detail={"codigo": "TE-01", "texto": f"Anexe primeiro {', '.join(falta)}. O LTCAT é opcional (se houver)."})
+    chave = f"te:{ctx['office_id']}:{case_id}:{h.hexdigest()}"
+    consumo = await _cobrar_ferramenta(ctx, "ppp", chave)  # cobra antes da IA; se a leitura falhar, devolve
+    est = {"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "key": "tool:" + _hashlib.sha256(f"ppp:{chave}".encode()).hexdigest()[:32]} \
+        if consumo.get("status") == "debitado" and not consumo.get("repetido") else None
+    te_id = f"te_{uuid.uuid4().hex[:12]}"
+    advogado = ctx["office"]["kind"] == "escritorio"
+    await db.tempo_especial.insert_one({"te_id": te_id, "user_id": ctx["user_id"], "office_id": ctx["office_id"], "case_id": case_id or None, "status": "processando",
+                                        "advogado": advogado, "documentos": {k: len(v) for k, v in grupos.items()}, "created_at": now_utc()})
+    _TE_TAREFAS.add(t := asyncio.create_task(_te_job(te_id, [(k, x) for k in ("cnis", "ctps", "ppp", "ltcat") for x in grupos[k]], advogado, est)))
+    t.add_done_callback(_TE_TAREFAS.discard)
+    return Response(status_code=202, content=json.dumps({"te_id": te_id, "status": "processando", "consumo": consumo}, default=str), media_type="application/json")
+
+
+def _te_pdf(o: dict) -> list:
+    r = o.get("resultado") or {}
+    if o.get("status") != "pronto" or not r:
+        raise HTTPException(status_code=409, detail={"codigo": "TE-03", "texto": "O relatório fica pronto depois da análise."})
+    c = r.get("conclusao") or {}
+    paras = [f"Segurado: {r.get('segurado') or '-'}", f"Documentos analisados: " + ", ".join(f"{k.upper()} ({v})" for k, v in (o.get("documentos") or {}).items() if v), "",
+             f"CONCLUSÃO: {c.get('possibilidade')}", f"Tempo especial reconhecível: {c.get('tempo_especial') or '-'}",
+             f"Convertido em tempo comum (até 13/11/2019): {c.get('tempo_convertido') or '-'}", c.get("fundamento") or "", ""]
+    if r.get("pontos_favoraveis"):
+        paras += ["PONTOS A FAVOR DO SEGURADO"] + [f"• {x}" for x in r["pontos_favoraveis"]] + [""]
+    if r.get("criterios"):
+        paras += ["CRITÉRIOS DO PEDIDO (todos respondidos)"] + [f"• {c['criterio']} — {c['resposta']} [{'FAVORÁVEL' if c['favoravel'] else 'NÃO VERIFICADO' if c['favoravel'] is None else 'DESFAVORÁVEL'}]"
+                                                              + (f" ({c['base_legal']})" if c.get("base_legal") else "") for c in r["criterios"]] + [""]
+    paras += ["REQUISITOS CONFERIDOS (requisito | documento | base legal | situação)"]
+    for i, x in enumerate(r.get("itens") or [], 1):
+        paras += [f"{i}. {x['requisito']} | {x['documento']} | {x['base_legal'] or '-'} | {x['situacao'].upper()}", f"   {x['detalhe']}" if x.get("detalhe") else "",
+                  f"   A favor: {x['favoravel']}" if x.get("favoravel") else ""]
+    if r.get("periodos"):
+        paras += ["", "PERÍODOS ANALISADOS"] + [f"• {p['empresa']} — {p['inicio']} a {p['fim'] or 'atual'} — {p['agente']} {p['enquadramento']} — {p['base_legal']} — {p['situacao'].upper()}"
+                                             + (f" — falta: {p['pendencia']}" if p.get("pendencia") else "") for p in r["periodos"]]
+    if c.get("proximos_passos"):
+        paras += ["", "PRÓXIMOS PASSOS"] + [f"{i}. {x}" for i, x in enumerate(c["proximos_passos"], 1)]
+    pe = r.get("pedidos") or {}
+    if pe.get("empresa") or pe.get("inss"):
+        paras += ["", "PEDIDOS (só o que melhora o resultado do segurado)"] + [f"• À empresa: {x}" for x in pe.get("empresa") or []] + [f"• Ao INSS: {x}" for x in pe.get("inss") or []]
+    pa = r.get("parecer")
+    if pa:
+        paras += ["", "PARECER JURÍDICO — MINUTA PARA REVISÃO", pa.get("aviso") or "", "Ementa: " + (pa.get("ementa") or ""), "Relatório: " + (pa.get("relatorio") or ""), "Fundamentação:"] \
+            + list(pa.get("fundamentacao") or []) + ["Conclusão: " + (pa.get("conclusao") or "")] + [f"Conferir: {x}" for x in pa.get("ressalvas") or []]
+    paras += ["", r.get("aviso") or ""]
+    return [x for x in paras if x is not None]
+
+
+async def _te_pdf_resp(o: dict) -> Response:
+    pdf = await run_in_threadpool(_render_pdf, "Relatório de tempo especial", _te_pdf(o))
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="relatorio_tempo_especial.pdf"'})
+
+
+@api.get("/tempo-especial/consumidor/{te_id}/pdf")
+async def te_consumidor_pdf(te_id: str, user=Depends(get_user)):
+    o = await db.tempo_especial.find_one({"te_id": te_id, "user_id": user["user_id"], "office_id": None}, {"_id": 0})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    return await _te_pdf_resp(o)
+
+
+@api.get("/office/tempo-especial/{te_id}/pdf")
+async def te_office_pdf(te_id: str, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    o = await db.tempo_especial.find_one({"te_id": te_id, "office_id": ctx["office_id"]}, {"_id": 0})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    return await _te_pdf_resp(o)
+
+
+@api.get("/office/tempo-especial/{te_id}")
+async def te_office_ver(te_id: str, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    o = await db.tempo_especial.find_one({"te_id": te_id, "office_id": ctx["office_id"]}, {"_id": 0})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    return _te_out(o)
 
 
 @api.get("/ppp/carta-correcao")
@@ -16606,19 +16888,29 @@ async def servico_pedidos_meus(user=Depends(get_user)):
              "pode_desistir": r["status"] == "pago" and _est.arrependimento_ok(_aware(r.get("paid_at") or r["created_at"]), t)} for r in rows]
 
 
+def _perfil_servico(ctx: dict, slug: str) -> str:
+    """Perfil do catálogo que cobra o serviço: o do espaço; se o serviço for de outro perfil, o catálogo dele (o crédito sai do mesmo espaço)."""
+    proprio = {"empresa": "empresa", "contabil": "contabil"}.get(ctx["office"]["kind"], "escritorio")
+    if any(i["slug"] == slug for i in _cob.CATALOGO.get(proprio, [])):
+        return proprio
+    return next((p for p in ("escritorio", "contabil", "empresa") if any(i["slug"] == slug for i in _cob.CATALOGO.get(p, []))), proprio)
+
+
 async def _espaco_custo(ctx: dict, slug: str) -> int:
-    perfil = {"empresa": "empresa", "contabil": "contabil"}.get(ctx["office"]["kind"], "escritorio")
-    try:
-        return _cob.custo(slug, False, perfil)
-    except Exception:
-        return 0
+    perfil = _perfil_servico(ctx, slug)
+    for p in dict.fromkeys([perfil, "escritorio", "contabil", "empresa"]):  # serviço bloqueado no próprio catálogo: custo do perfil que o oferece
+        try:
+            return _cob.custo(slug, False, p)
+        except Exception:
+            continue
+    return 0
 
 
 @api.get("/espaco/servico/{slug}/pagina")
 async def espaco_servico_pagina(slug: str, ctx=Depends(office_ctx)):
     """Escritório, contábil e empresa: custo em crédito, saldo, trava do serviço e o documento exigido."""
     trava = _esp.servico_permitido(ctx["office"]["kind"], slug, ctx["office"].get("cnpj"), await _registro_estado(ctx["user_id"], "OAB"))
-    it_cat = next((x for x in _cob.CATALOGO.get(ctx["office"]["kind"], []) if x["slug"] == slug), {})  # v12: nome comercial e descrição do catálogo
+    it_cat = next((x for x in _cob.CATALOGO.get(_perfil_servico(ctx, slug), []) if x["slug"] == slug), {})  # v12: nome comercial e descrição do catálogo
     nome = it_cat.get("nome") or trava.get("nome") or next((x["nome"] for x in _esp.SERVICOS if x["slug"] == slug and x["perfil_catalogo"] == ctx["office"]["kind"]), None) \
         or next((x["nome"] for x in _esp.SERVICOS if x["slug"] == slug), None) or slug.replace("-", " ").capitalize()  # nome legível mesmo para serviço de outro perfil
     ult = await db.consumos.find_one({"office_id": ctx["office_id"], "servico": slug, "status": {"$in": ["debitado", "teste_gratis", "ilimitado"]}}, {"_id": 0}, sort=[("at", DESCENDING)])
@@ -16663,7 +16955,7 @@ async def espaco_servico_usar(slug: str, body: EspacoUsarIn, ctx=Depends(office_
     elif ctx.get("isento"):
         r = {"key": body.key, "status": "isento", "servico": slug, "creditos": 0, "repetido": False}
     else:
-        perfil = {"empresa": "empresa", "contabil": "contabil"}.get(ctx["office"]["kind"], "escritorio")
+        perfil = _perfil_servico(ctx, slug)
         try:
             r = await _cob.consumir(db, ctx.get("cobra_office_id") or ctx["office_id"], f"svc:{body.key}", slug, False, False, ctx["user_id"], perfil)
         except KeyError:

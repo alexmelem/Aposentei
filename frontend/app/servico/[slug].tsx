@@ -16,6 +16,7 @@ import { SegundoGrau } from "@/src/components/pecas/SegundoGrau";
 import { GuiaDocs, GuiaUso } from "@/src/components/servico/GuiaUso";
 import { MotorServico } from "@/src/components/servico/MotorServico";
 import { EnviarDoc } from "@/src/components/servico/EnviarDoc";
+import { AnaliseEspecial } from "@/src/components/servico/AnaliseEspecial";
 import { CpfNaHora } from "@/src/components/servico/CpfNaHora";
 import { CreditosAviso } from "@/src/components/funcoes/CreditosAviso";
 import { useAssinaturaDesde } from "@/src/utils/assinaturaDesde";
@@ -106,6 +107,29 @@ export default function Servico() {
   const ferramenta = COM_FERRAMENTA.includes(slug) || PECA_SLUGS.includes(slug);  // o resultado sai nesta tela
   const relatorio = DESTINO[slug]?.pathname === "/conferencia";
   const comecar = () => router.push((DESTINO[slug] || { pathname: "/(tabs)" }) as any);
+  // primeiro anexa (já antes de contratar), depois o serviço analisa todos juntos
+  const docsBloco = user && pg && ex.length ? (<>
+              <Text style={s.h2}>Documentos que este serviço pede</Text>
+              <Text style={s.small}>Envie aqui mesmo. Foto nítida, com luz natural e a folha inteira, ou o PDF.</Text>
+              {ex.map((d) => (
+                <View key={d.kind} style={s.doc} testID={`exig-${d.kind}`}>
+                  <MaterialCommunityIcons name={d.enviado ? "check-circle" : "file-upload-outline"} size={26} color={d.enviado ? colors.success : colors.brandPrimary} />
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <Text style={s.formaT}>{d.label}{d.essencial ? " (essencial)" : d.obrigatorio ? "" : " (se tiver)"}</Text>
+                    <Text style={s.small}>{d.enviado ? "Recebido (já está em Meus documentos e vale para todos os serviços)" : d.formato}</Text>
+                    {!d.enviado ? <EnviarDoc kind={d.kind} onSent={load} testID={`exig-enviar-${d.kind}`} />
+                      : atualizar === d.kind ? <EnviarDoc kind={d.kind} onSent={() => { setAtualizar(null); load(); }} testID={`exig-atualizar-${d.kind}`} />
+                      : <Pressable testID={`exig-novo-${d.kind}`} onPress={() => setAtualizar(d.kind)} style={{ minHeight: 44, justifyContent: "center" }} accessibilityRole="button"><Text style={[s.small, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline" }]}>Enviar arquivo novo (atualizar)</Text></Pressable>}
+                  </View>
+                </View>
+              ))}
+              <View style={[s.ok, { borderWidth: 1, borderRadius: radius.md, padding: spacing.sm, borderColor: faltam.length ? colors.warning : colors.success }]} testID="servico-docs-status">
+                <MaterialCommunityIcons name={faltam.length ? "alert-circle-outline" : "check-circle"} size={20} color={faltam.length ? colors.warning : colors.success} />
+                <Text style={[s.okT, faltam.length ? { color: colors.onSurface } : null]}>{faltam.length ? `Ainda falta enviar: ${faltam.map((d) => d.label).join(", ")}.` : ex.some((d) => !d.enviado) ? "Documentos obrigatórios recebidos. Se tiver os opcionais, envie para um resultado mais completo." : "Todos os documentos recebidos."}</Text>
+              </View>
+              {ex.some((d) => d.kind === "dtc" || d.kind === "ctc") ? <PedidoOrgao tipos={["dtc", "ctc"]} testID="servico-pedido-orgao" /> : null}
+              {pg.liberado ? <SemDocsAceite slug={slug} ex={ex} aviso={pg.aviso_sem_docs} aceito={!!pg.aceite_sem_docs} onDone={load} /> : null}
+            </>) : null;
   return (
     <View style={s.root}>
       <ScreenHeader title={pg?.liberado ? "Seu serviço" : pg?.item && !(pg.item.preco_centavos || pg.item.preco_mensal_centavos) ? "Serviço gratuito" : "Contratar serviço"} />
@@ -153,30 +177,10 @@ export default function Servico() {
             </View>
           ) : null}
           {msg ? <Text style={[s.lead, { color: msg.ok ? colors.success : colors.error }]} testID="servico-msg">{msg.t}</Text> : null}
+          {!pg.liberado && docsBloco ? <View style={s.card} testID="servico-docs-antes"><Text style={s.small}>Já pode anexar os documentos. A análise de todos eles começa assim que o serviço for liberado.</Text>{docsBloco}</View> : null}
 
           {pg.liberado ? (<>
-            {ex.length ? (<>
-              <Text style={s.h2}>Documentos que este serviço pede</Text>
-              <Text style={s.small}>Envie aqui mesmo. Foto nítida, com luz natural e a folha inteira, ou o PDF.</Text>
-              {ex.map((d) => (
-                <View key={d.kind} style={s.doc} testID={`exig-${d.kind}`}>
-                  <MaterialCommunityIcons name={d.enviado ? "check-circle" : "file-upload-outline"} size={26} color={d.enviado ? colors.success : colors.brandPrimary} />
-                  <View style={{ flex: 1, gap: 4 }}>
-                    <Text style={s.formaT}>{d.label}{d.essencial ? " (essencial)" : d.obrigatorio ? "" : " (se tiver)"}</Text>
-                    <Text style={s.small}>{d.enviado ? "Recebido (já está em Meus documentos e vale para todos os serviços)" : d.formato}</Text>
-                    {!d.enviado ? <EnviarDoc kind={d.kind} onSent={load} testID={`exig-enviar-${d.kind}`} />
-                      : atualizar === d.kind ? <EnviarDoc kind={d.kind} onSent={() => { setAtualizar(null); load(); }} testID={`exig-atualizar-${d.kind}`} />
-                      : <Pressable testID={`exig-novo-${d.kind}`} onPress={() => setAtualizar(d.kind)} style={{ minHeight: 44, justifyContent: "center" }} accessibilityRole="button"><Text style={[s.small, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline" }]}>Enviar arquivo novo (atualizar)</Text></Pressable>}
-                  </View>
-                </View>
-              ))}
-              <View style={[s.ok, { borderWidth: 1, borderRadius: radius.md, padding: spacing.sm, borderColor: faltam.length ? colors.warning : colors.success }]} testID="servico-docs-status">
-                <MaterialCommunityIcons name={faltam.length ? "alert-circle-outline" : "check-circle"} size={20} color={faltam.length ? colors.warning : colors.success} />
-                <Text style={[s.okT, faltam.length ? { color: colors.onSurface } : null]}>{faltam.length ? `Ainda falta enviar: ${faltam.map((d) => d.label).join(", ")}.` : ex.some((d) => !d.enviado) ? "Documentos obrigatórios recebidos. Se tiver os opcionais, envie para um resultado mais completo." : "Todos os documentos recebidos."}</Text>
-              </View>
-              {ex.some((d) => d.kind === "dtc" || d.kind === "ctc") ? <PedidoOrgao tipos={["dtc", "ctc"]} testID="servico-pedido-orgao" /> : null}
-              <SemDocsAceite slug={slug} ex={ex} aviso={pg.aviso_sem_docs} aceito={!!pg.aceite_sem_docs} onDone={load} />
-            </>) : null}
+            {["relatorio-caso-especial", "simulacao-beneficio"].includes(slug) ? <SemDocsAceite slug={slug} ex={ex} aviso={pg.aviso_sem_docs} aceito={!!pg.aceite_sem_docs} onDone={load} /> : docsBloco}
             {ferramenta ? null : (
               <Pressable testID="servico-comecar" disabled={!pg.pronto} onPress={comecar} style={[s.btn, !pg.pronto && { opacity: 0.5 }]} accessibilityRole="button">
                 <Text style={s.btnT}>{!pg.pronto ? (ex.some((d) => d.essencial && !d.enviado) ? "Envie o documento essencial acima" : "Envie os documentos ou aceite seguir sem eles") : relatorio ? "Ir para o relatório (já pago)" : "Começar o serviço"}</Text>
@@ -184,6 +188,7 @@ export default function Servico() {
             )}
             {PECA_SLUGS.includes(slug) && !PECA_PROFISSIONAL.includes(slug) ? <PecaGuiada slug={slug} gerar="/pecas" listar="/pecas" arquivo={(id) => `/pecas/${id}/arquivo`} guiada testID="servico-peca" /> : null}
             {slug === "preparacao-pericia" ? <PreparoPericia url="/pericia/consumidor" testID="servico-per" /> : null}
+            {slug === "relatorio-caso-especial" ? <AnaliseEspecial modo="consumidor" testID="servico-especial" /> : null}
             {slug === "simulacao-beneficio" ? <Simulador url="/simulacao/consumidor" ultima="/simulacao/consumidor/ultima" documentos testID="servico-sim" /> : null}
             {slug === "revisao-beneficio" ? <ResultadoLeitura tipo="revisao" testID="servico-rev" /> : null}
             {slug === "pagamento-nao-recebido" ? <ResultadoLeitura tipo="pagamentos" testID="servico-pag" /> : null}

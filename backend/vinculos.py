@@ -113,9 +113,32 @@ def _br(iso):
     return "-".join(reversed(iso.split("-"))).replace("-", "/") if iso else "(em aberto)"
 
 
+def _meses(v, hoje: date) -> int:
+    a = _d((v or {}).get("inicio"))
+    if not a:
+        return 0
+    b = min(_d(v.get("fim")) or _d(v.get("ultima")) or hoje, hoje)
+    return max(0, (b.year - a.year) * 12 + b.month - a.month + 1)
+
+
+def favoravel(x: dict, hoje: date) -> bool:
+    """A divergência é a favor do segurado quando a carteira dá mais tempo que o CNIS (vínculo que falta, início antes, saída depois, saída ausente)."""
+    if x["tipo"] == "ausente_cnis":
+        return True
+    if x["tipo"] == "sem_fim":
+        return bool(x.get("impacto_meses"))
+    ct, cn = x.get("ctps") or {}, x.get("cnis") or {}
+    if x["tipo"] == "inicio":
+        return bool(_d(ct.get("inicio")) and _d(cn.get("inicio")) and _d(ct["inicio"]) < _d(cn["inicio"]))
+    if x["tipo"] == "fim":
+        return bool(_d(ct.get("fim")) and _d(cn.get("fim")) and _d(ct["fim"]) > _d(cn["fim"]))
+    return _meses(ct, hoje) > _meses(cn, hoje)
+
+
 def requerimento(nome: str, cpf: str, divergencias: list, hoje: date) -> dict:
     """Requerimento ao INSS para incluir ou corrigir vínculos no CNIS (Lei 8.213/91, art. 29-A, § 2º). 'Só no CNIS' não entra: é conferência do segurado."""
-    itens = [x for x in divergencias if x["tipo"] in PEDIDO or x["tipo"] == "guia_ausente_cnis"]
+    # só pede ao INSS o acerto que melhora o resultado do segurado (mais tempo ou mais competências); o que reduziria fica de fora
+    itens = [x for x in divergencias if x["tipo"] == "guia_ausente_cnis" or (x["tipo"] in PEDIDO and favoravel(x, hoje))]
     linhas = []
     for i, x in enumerate(itens, 1):
         if x["tipo"] == "guia_ausente_cnis":  # recolhimento próprio (GPS) que não entrou no CNIS

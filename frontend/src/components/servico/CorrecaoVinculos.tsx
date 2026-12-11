@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { msgErro } from "@/src/utils/erro";
 import { api } from "@/src/utils/api";
+import { EmitirRelatorio } from "./EmitirRelatorio";
 
 const dt = (iso?: string | null) => (iso ? iso.split("-").reverse().join("/") : "hoje (em aberto)");
 const ROT: Record<string, string> = { ausente_cnis: "Falta no CNIS", sem_fim: "Sem data de saída no CNIS", inicio: "Início diferente", fim: "Saída diferente", ausente_ctps: "Só no CNIS" };
@@ -56,6 +57,9 @@ export function CorrecaoVinculos({ caseId, testID }: { caseId?: string; testID: 
               <Text style={s.small}>Documentos: {x.documentos}.</Text>
             </View>
           ))}
+          <EmitirRelatorio titulo="Correção de vínculos (CNIS x Carteira)" servico="correcao-vinculos" testID={`${testID}-relatorio`} linhas={() => [r.resumo, "",
+            ...r.divergencias.flatMap((x: any, i: number) => [`${i + 1}. ${ROT[x.tipo]} — ${x.empregador}`, `   CNIS: ${x.cnis ? `${dt(x.cnis.inicio)} a ${dt(x.cnis.fim)}` : "não consta"} · Carteira: ${x.ctps ? `${dt(x.ctps.inicio)} a ${dt(x.ctps.fim)}` : "não consta"}`,
+              `   ${x.problema}`, `   Como corrigir: ${x.como_corrigir}`, `   Documentos: ${x.documentos}`])]} />
           {r.divergencias.some((x: any) => x.tipo !== "ausente_ctps") ? (
             <Pressable testID={`${testID}-requerimento`} onPress={requerimento} disabled={busy} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Montar o requerimento ao INSS</Text></Pressable>
           ) : null}

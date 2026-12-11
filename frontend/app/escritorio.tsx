@@ -21,7 +21,6 @@ import { QuizPerfil } from "@/src/components/home/QuizPerfil";
 import { ClientesServicos } from "@/src/components/office/ClientesServicos";
 import { PainelInicio } from "@/src/components/office/PainelInicio";
 import { ServicosEspaco } from "@/src/components/office/ServicosEspaco";
-import { OutrosPerfis } from "@/src/components/home/OutrosPerfis";
 import { compraNoApp } from "@/src/utils/compras";
 import { CrmEscritorio } from "@/src/components/office/crm/CrmEscritorio";
 
@@ -205,7 +204,6 @@ export default function Escritorio() {
           {tab === "Conta" && cur && d.role !== "apoio" ? <PaginaCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" ? <PrimaryButton testID="office-ajuda" title="Ajuda e suporte" variant="outline" onPress={() => router.push("/help" as any)} /> : null}
           {tab === "Serviços" && servicos.length ? <ServicosEspaco servicos={servicos} wide={wide} onAbrirOutro={() => setOutro(true)} /> : null}
-          {tab === "Serviços" ? <OutrosPerfis atual={String(d.office?.kind || "escritorio")} testID="office-outros-perfis" /> : null}
           {tab === "Serviços" && cur && d.role !== "apoio" ? (
             <View style={styles.card} testID="office-tools-links">
               <Text style={styles.h}>Ferramentas</Text>

@@ -270,8 +270,17 @@ def tempo_dos_vinculos(cnis: list, ctps: list, remuneracoes: list, hoje: date, l
         if ini:
             cs_ctps |= _comps(ini, min(ler_data(v.get("fim")) or hoje, hoje))
     cs_tudo = cs_cnis | cs_ctps
+    # "confiar na carteira": vínculo do CNIS que tem par na carteira vale pelas datas da carteira; o resto do CNIS continua
+    def _cobre(v, w):
+        a, b = ler_data(v.get("inicio")), ler_data(v.get("fim_considerado") or v.get("fim")) or hoje
+        c, d = ler_data(w.get("inicio")), ler_data(w.get("fim")) or hoje
+        return bool(a and c and a <= d and c <= b)
+    trocados = [v for v in det if any(_cobre(v, w) for w in ctps)]
+    fora = set().union(*[_comps(ler_data(v["inicio"]), ler_data(v["fim_considerado"])) for v in trocados]) if trocados else set()
+    cs_cart = cs_ctps | (cs_cnis - fora)
     soma = [int(round(float(r["valor"]) * 100)) for r in remuneracoes
             if len(r.get("competencia") or "") == 7 and (int(r["competencia"][3:]), int(r["competencia"][:2])) >= (1994, 7) and float(r.get("valor") or 0) > 0]
     return {"cnis": {"tc": len(cs_cnis), "tc_ec": _ate_ec(cs_cnis)}, "com_carteira": {"tc": len(cs_tudo), "tc_ec": _ate_ec(cs_tudo)},
+            "so_carteira": {"tc": len(cs_cart), "tc_ec": _ate_ec(cs_cart)} if ctps else None,
             "so_na_carteira_meses": len(cs_tudo - cs_cnis), "vinculos_cnis": det,
             "media_centavos": (sum(soma) // len(soma)) if soma else None, "competencias_com_salario": len(soma)}

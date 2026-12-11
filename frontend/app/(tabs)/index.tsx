@@ -87,7 +87,13 @@ export default function Home() {
           <Text style={styles.lead}>{user?.name ? `Olá, ${user.name.split(" ")[0]}. ` : ""}{prof ? "Suas ferramentas estão logo abaixo." : "Escolha por onde começar."}</Text>
           {user && !prof ? <PrazoRecurso testID="home-prazo" /> : null}
           {!user ? <Text testID="home-entrar" onPress={() => router.push("/(auth)/pin" as any)} style={[styles.lead, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline", minHeight: 44 }]} accessibilityRole="link">Já tem conta? Entrar</Text> : null}
-          {!user ? <Text testID="home-gratis" onPress={() => router.push("/gratis" as any)} style={[styles.lead, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline", minHeight: 44 }]} accessibilityRole="link">Ver tudo o que é grátis e sem conta</Text> : null}
+          {!user ? (
+            <Pressable testID="home-gratis" onPress={() => router.push("/gratis" as any)} accessibilityRole="button"
+              style={({ pressed }) => [{ gap: 4, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.success, backgroundColor: colors.surfaceSecondary, marginTop: spacing.sm }, pressed && { opacity: 0.85 }]}>
+              <Text style={{ fontSize: fontSize.lg, fontWeight: "800", color: colors.success }}>Usar grátis, sem conta</Text>
+              <Text style={[styles.lead, { color: colors.onSurface }]}>Serviços que não precisam de cadastro: descobrir o seu direito, Meu INSS passo a passo e mais.</Text>
+            </Pressable>
+          ) : null}
         </View>
 
         {prof ? <PainelPerfil kind={prof} rk={rk} /> : null}

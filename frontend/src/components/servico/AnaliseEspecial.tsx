@@ -1,0 +1,127 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import * as DocumentPicker from "expo-document-picker";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { API_URL, api, getToken } from "@/src/utils/api";
+import { uploadForm, LocalFile } from "@/src/utils/upload";
+import { msgErro } from "@/src/utils/erro";
+import { EnviarDoc } from "./EnviarDoc";
+import { RelatorioEspecial } from "./RelatorioEspecial";
+
+const SLOTS = [
+  { kind: "cnis", t: "CNIS com remunerações", d: "PDF do Meu INSS (Relações Previdenciárias e Remunerações)", obr: true, varios: false },
+  { kind: "ctps", t: "Carteira de Trabalho", d: "Fotos das páginas de contrato ou PDF da Carteira Digital", obr: true, varios: true },
+  { kind: "ppp", t: "PPP de cada empresa", d: "PDF ou fotos de todas as páginas, com assinatura", obr: true, varios: true },
+  { kind: "ltcat", t: "LTCAT (se houver)", d: "Laudo do ambiente de trabalho, pedido ao RH junto com o PPP", obr: false, varios: true },
+] as const;
+
+/** Tempo especial: primeiro anexa o CNIS, a carteira, o PPP e o LTCAT (se houver), depois o app analisa tudo junto e emite o relatório. */
+export function AnaliseEspecial({ modo, caseId, testID }: { modo: "consumidor" | "espaco"; caseId?: string; testID: string }) {
+  const base = modo === "consumidor" ? "/tempo-especial/consumidor" : "/office/tempo-especial";
+  const [enviados, setEnviados] = useState<Record<string, number>>({});  // consumidor: o que já está em Meus documentos
+  const [locais, setLocais] = useState<Record<string, LocalFile[]>>({});  // espaço: arquivos escolhidos, enviados juntos na análise
+  const [job, setJob] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const timer = useRef<any>(null);
+
+  const carregarDocs = useCallback(() => {
+    if (modo !== "consumidor") return;
+    api<any[]>("/documents").then((ds) => {
+      const n: Record<string, number> = {};
+      for (const d of ds || []) n[d.kind] = (n[d.kind] || 0) + 1;
+      setEnviados(n);
+    }).catch(() => {});
+  }, [modo]);
+  const acompanhar = useCallback((id: string) => {
+    clearTimeout(timer.current);
+    api<any>(`${base}/${id}`).then((o) => {
+      setJob(o);
+      if (o.status === "processando") timer.current = setTimeout(() => acompanhar(id), 5000);
+      else if (o.status === "erro") setErr("Não foi possível concluir a análise. Confira se os arquivos estão legíveis e tente de novo. Se houve cobrança, o crédito foi devolvido.");
+    }).catch(() => { timer.current = setTimeout(() => acompanhar(id), 8000); });
+  }, [base]);
+  useEffect(() => {
+    carregarDocs();
+    if (modo === "consumidor") api<any>(`${base}/ultimo`).then((o) => { if (o?.te_id) { setJob(o); if (o.status === "processando") acompanhar(o.te_id); } }).catch(() => {});
+    return () => clearTimeout(timer.current);
+  }, [modo, base, carregarDocs, acompanhar]);
+
+  const tem = (k: string) => (modo === "consumidor" ? (enviados[k] || 0) : (locais[k]?.length || 0));
+  const faltam = SLOTS.filter((x) => x.obr && !tem(x.kind));
+  const escolher = async (kind: string, varios: boolean) => {
+    const p = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"], multiple: varios, copyToCacheDirectory: true });
+    if (p.canceled || !p.assets?.length) return;
+    const novos = p.assets.map((a) => ({ uri: a.uri, name: a.name, mimeType: a.mimeType || (a.name?.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/jpeg") }));
+    setLocais((x) => ({ ...x, [kind]: varios ? [...(x[kind] || []), ...novos].slice(0, 6) : novos.slice(0, 1) }));
+  };
+  const analisar = async () => {
+    setBusy(true); setErr("");
+    try {
+      let r: any;
+      if (modo === "consumidor") r = await api<any>(base, { method: "POST" });
+      else {
+        const files: Record<string, LocalFile[]> = {};
+        for (const x of SLOTS) if (locais[x.kind]?.length) files[x.kind] = locais[x.kind];
+        const resp = await uploadForm(`${API_URL}/api${base}`, { fields: { case_id: caseId || "" }, files, headers: { Authorization: `Bearer ${await getToken()}` } });
+        r = await resp.json().catch(() => null);
+        if (!resp.ok) throw new Error(r?.detail && typeof r.detail === "object" ? r.detail.texto || JSON.stringify(r.detail) : String(r?.detail || `HTTP ${resp.status}`));
+      }
+      setJob({ te_id: r.te_id, status: "processando" });
+      acompanhar(r.te_id);
+    } catch (e: any) { setErr(msgErro(e, "Não foi possível iniciar a análise agora.")); }
+    finally { setBusy(false); }
+  };
+  const pdf = async () => Linking.openURL(`${API_URL}/api${base}/${job.te_id}/pdf?token=${encodeURIComponent((await getToken()) || "")}`);
+  const rodando = job?.status === "processando";
+
+  return (
+    <View style={s.card} testID={testID}>
+      <Text style={s.h}>Análise de tempo especial</Text>
+      <Text style={s.small}>1. Anexe cada documento no seu espaço. 2. Toque em analisar: o app lê tudo junto, cruza os documentos a seu favor e emite o relatório com a base legal de cada ponto.</Text>
+      {SLOTS.map((x) => (
+        <View key={x.kind} style={s.slot} testID={`${testID}-slot-${x.kind}`}>
+          <MaterialCommunityIcons name={tem(x.kind) ? "check-circle" : "file-upload-outline"} size={26} color={tem(x.kind) ? colors.success : colors.brandPrimary} />
+          <View style={{ flex: 1, gap: 4 }}>
+            <Text style={s.t}>{x.t}</Text>
+            <Text style={s.small}>{tem(x.kind) ? `${tem(x.kind)} arquivo(s) anexado(s)` : x.d}</Text>
+            {modo === "consumidor"
+              ? <EnviarDoc kind={x.kind} onSent={carregarDocs} testID={`${testID}-enviar-${x.kind}`} />
+              : (<View style={s.row}>
+                  <Pressable testID={`${testID}-anexar-${x.kind}`} onPress={() => escolher(x.kind, x.varios)} style={s.mini} accessibilityRole="button"><Text style={s.miniT}>{tem(x.kind) && x.varios ? "Anexar mais" : tem(x.kind) ? "Trocar" : "Anexar"}</Text></Pressable>
+                  {tem(x.kind) ? <Pressable testID={`${testID}-limpar-${x.kind}`} onPress={() => setLocais((l) => ({ ...l, [x.kind]: [] }))} style={s.link} accessibilityRole="button"><Text style={s.linkT}>Remover</Text></Pressable> : null}
+                </View>)}
+            {modo === "espaco" && locais[x.kind]?.length ? <Text style={s.small} numberOfLines={2}>{locais[x.kind].map((f) => f.name).join(", ")}</Text> : null}
+          </View>
+        </View>
+      ))}
+      <Pressable testID={`${testID}-analisar`} onPress={analisar} disabled={busy || rodando || faltam.length > 0} style={[s.btn, (busy || rodando || faltam.length > 0) && { opacity: 0.5 }]} accessibilityRole="button">
+        {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{faltam.length ? `Falta anexar: ${faltam.map((x) => x.t).join(", ")}` : job?.status === "pronto" ? "Analisar de novo" : "Analisar todos os documentos"}</Text>}
+      </Pressable>
+      {rodando ? <View style={s.row} testID={`${testID}-rodando`}><ActivityIndicator color={colors.brandPrimary} /><Text style={[s.small, { flex: 1 }]}>Lendo e cruzando os documentos. Pode levar alguns minutos; pode sair desta tela.</Text></View> : null}
+      {err ? <Text style={[s.small, { color: colors.error }]} testID={`${testID}-erro`}>{err}</Text> : null}
+      {job?.status === "pronto" && job.resultado ? (<>
+        <RelatorioEspecial r={job.resultado} testID={`${testID}-relatorio`} />
+        <Pressable testID={`${testID}-pdf`} onPress={pdf} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar o relatório em PDF</Text></Pressable>
+      </>) : null}
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
+  h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  t: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
+  small: { fontSize: 14, lineHeight: 20, color: colors.muted },
+  slot: { flexDirection: "row", gap: spacing.sm, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  row: { flexDirection: "row", alignItems: "center", gap: spacing.sm, flexWrap: "wrap" },
+  mini: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  miniT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onBrandPrimary },
+  link: { minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.sm },
+  linkT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary, textDecorationLine: "underline" },
+  btn: { minHeight: 52, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
+  btnT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary, textAlign: "center" },
+  btnO: { minHeight: 48, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  btnOT: { fontSize: 15, fontWeight: "700", color: colors.brandPrimary },
+});

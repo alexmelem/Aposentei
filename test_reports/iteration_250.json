@@ -1,0 +1,38 @@
+{
+  "summary": "Iter250: retest of the iter249 fixes plus the new 'Critérios do pedido' feature. Backend 14/14: the new file test_iter250 passes 5/5 and the iter249 regression file passes 9/9 (it was 8/9 before; the /tempo persistence fix now passes). (1) criterios.lista/normalizar unit tests: order is docs then pedido, and a missing criterion comes back as 'Não verificado...' with favoravel=null. (2) POST /simulacao/consumidor/tempo for a user who never read documents now creates the record (upsert) with manual=true, divergencias=[], tem_ctps=false and guias={}. GET /ultima returns it with tempo.cnis.tc=120, and a second call updates the same record instead of duplicating it. (3) The conference PDF has the 'Critérios do pedido' section with the Favorável and Não verificado tags. (4) A REAL AI job: POST /office/tempo-especial with small text PDFs (TEST_ CNIS, CTPS, PPP) returned 202 and was 'pronto' in about 60s. The result has 21 criteria in the exact expected order (cnis 6 + ctps 4 + ppp 7 + tempo_especial 4): 17 favorable, 4 unfavorable, 0 not verified, each with resposta. The office TE PDF returns 200 and contains 'CRITÉRIOS DO PEDIDO'. Frontend at 390x844: FIX1 passes: manual mode with no prior reading, incluir + fill + usar shows 'Tempo atualizado: 10 anos e 0 meses', tc_anos=10, and the typed row stays. FIX2 passes: after reload the screen opens in manual mode with the row and tc=10, and switching to docs mode shows the result with no crash and no pageerror. FIX3 passes: 0 exig-* elements, only the 3 LeituraDocs slots. CriteriosLista passes on both screens. servico-especial-relatorio-criterios starts collapsed and shows 'Critérios do pedido (17) 1 favorável · 1 desfavorável · 15 não verificado(s)'; opened, it shows 17 items with Favorável/Desfavorável/Não verificado tags and base_legal, and it collapses again. conference-criterios shows (9) 1·0·8 and the tags. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "criterios.prompt", "issue": "The prompt tells the AI to use favoravel=false when the document does not allow an answer. Unanswerable criteria then count as 'Desfavorável', and 'Não verificado' only appears when the AI leaves the id out. Ask for favoravel=null in that case and keep None in normalizar."},
+      {"endpoint": "criterios.normalizar", "issue": "bool(x.get('favoravel')) turns the string 'false' or 'não' into True. Accept only real booleans (or 'true'/'false' strings) and treat anything else as None."},
+      {"endpoint": "_conference_job", "issue": "When a PPP is present, crits = lista(have, 'tempo_especial'), so the conference's own criteria (cf_beneficio, cf_requisitos, cf_acerto) are dropped from that report. If they should stay, use the sum of both pedidos."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/servico/simulacao-beneficio (docs mode after a manual entry)", "issues": ["The result says 'Pelo CNIS: 10 anos' and warns 'A carteira não foi enviada' for data that was typed by hand (leitura.manual=true). The 'Analisar de novo' button is enabled with no CNIS attached because r exists, so tapping it only returns the SD-01 error. Consider labelling it 'Pelos vínculos informados' and keeping the button disabled while !docs.cnis."]},
+      {"screen": "/conferencia CriteriosLista header", "issues": ["Inside the narrower card the subtitle wraps to 2 lines and sits close to the bottom border of the 56px header. Add vertical padding (paddingVertical: spacing.sm)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter250_criterios_tempo_manual.py", "/app/backend/tests/ui_setup_iter250.py", "/app/test_reports/pytest/pytest_iter250.xml"],
+  "action_items": [
+    "Optional: in criterios.prompt, ask for favoravel=null when the document does not allow an answer, and in normalizar keep None instead of bool(); harden the string parsing.",
+    "Optional: decide whether a conference with a PPP should also carry the cf_* criteria.",
+    "Optional: on /servico/simulacao-beneficio [slug].tsx:183 SemDocsAceite is now hidden too (it lived inside docsBloco). Confirm this is intended.",
+    "Optional: label the manual reading as 'Pelos vínculos informados' in LeituraDocs docs mode, and disable 'Analisar de novo' when no CNIS is attached."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 23.5k lines: well beyond the 700-line guideline (pre-existing).",
+    "_te_pdf: the comprehension variable 'c' shadows the conclusão 'c' from the outer scope. It is harmless in Python 3 (comprehension scope) but confusing; rename it to cr."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter250_criterios_tempo_manual.py", "/app/backend/tests/ui_setup_iter250.py"],
+  "success_rate": {"backend": "100% (14/14)", "frontend": "100% (FIX1, FIX2, FIX3, CriteriosLista TE + conferência)"},
+  "seed_data_creation": "Only TEST_ data: users TEST_u250*, office TEST_off250*, conference TEST_conf250*, tempo_especial TEST_te250*, and the UI user TEST_u249ui_* from ui_setup_iter249. All deleted by id; a count after cleanup was 0. One real AI call (the office TE job) was made on an exempt internal TEST_ admin account, so no credits were charged.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "ui_setup_iter250.py setup|cleanup wraps ui_setup_iter249 and also plants a ready tempo_especial (17 criteria) and a conference (9 criteria) with no AI; the token is in /tmp/ui249.json. For a real TE job with no charge: a TEST_ user with role=admin (ctx isento) plus an office kind=escritorio and an office_members row with role proprietario. Text PDFs of 200+ characters skip the AI transcription step. The job takes about 60s.",
+  "rca_of_issue": "The iter249 bugs are confirmed fixed: the SEM_VINCULOS constant keeps the reference stable (LeituraDocs.tsx:11/66), /tempo now writes with upsert plus $setOnInsert of safe fields (server.py:14541-14545), and the docsBloco list is hidden for simulacao-beneficio ([slug].tsx:183)."
+}

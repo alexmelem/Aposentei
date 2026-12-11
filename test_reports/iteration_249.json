@@ -1,0 +1,41 @@
+{
+  "summary": "Iter249 retest of the iter248 fixes plus the new manual-vs-documents choice in the retirement simulator. Backend: 27/28 pytest pass (iter190 file 19/19 + new iter249 file 8/9). Contabil 'peca-judicial-recurso' now comes in the 'Do escritório de advocacia' group with numeric creditos. The TE PDFs (consumidor + office) return 409 TE-03 when not ready and 200 %PDF when ready, and 5 concurrent office PDFs + health check all succeeded, so the backend did not hang. /simulacao/consumidor/documentos charges 1 IA credit to a PF subscriber, does not charge twice for the same documents, charges again for a new CNIS, returns 402 MO-07 when credits run out, does not charge avulso buyers, and SD-01 without docs does not charge. /tempo (manual) costs nothing, computes tc=120 months and returns SD-03 when exit < entry. BUG: /tempo does not persist when the user never read documents. Frontend (390x844): mode cards servico-sim-docs-modo-docs/manual show the right labels. In manual mode ListaVinculos shows with incluir; filling in Empresa X 01/01/2000-31/12/2009 and tapping usar fills tc_anos=10/tc_ec_anos=10 with 'Tempo atualizado: 10 anos e 0 meses'. Docs mode (CNIS with cached reading) runs Analisar -> resultado -> tc 20; manual edit after a reading persists across reload. BUGS: in manual mode with no prior reading, the typed vínculo list empties right after 'usar', and on reload tc/vínculos are gone. Escritório > Serviços: office-outros-perfis removed; only collapsed groups (incl. Da empresa 7 / Da contabilidade 11). relatorio-caso-especial liberado: no exig-* list, only servico-especial upload area (GuiaDocs is only 'como obter'); not liberado: servico-docs-antes with exig-cnis/ppp/ctps/ltcat. No deprecated Expo packages detected in the reviewed files.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/simulacao/consumidor/tempo", "issue": "db.simulacoes.update_one has no upsert: a user who fills in vínculos manually without ever reading documents (no simulacoes doc) gets the right tc in the response, but nothing is saved. After a reload /simulacao/consumidor/ultima returns {} and the manual work is lost. Fix: upsert, BUT LeituraDocs then does setR(u.leitura) and renders r.divergencias.map / r.tempo.media_centavos in docs mode, so the upserted leitura must include safe defaults (divergencias: [], tem_ctps: false, tempo: {cnis, com_carteira}, guias: {}) or the frontend must guard. Test: test_iter249...::test_tempo_manual_sem_custo_e_persistido (fails)."},
+      {"endpoint": "POST /api/simulacao/consumidor/documentos", "issue": "_cobrar_leitura_ia runs AFTER the CNIS AI read (_ler_doc), so when the subscriber has no credits the platform has already paid for the AI call before returning 402 MO-07. The result is cached in the doc, so a later retry is free. Consider checking the balance before the read."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "LeituraDocs manual mode -> ListaVinculos", "issue": "With no prior reading (r=null) the parent passes inicial={r?.vinculos || []}, a NEW array on every render. ListaVinculos' useEffect([inicial]) then resets vs to []. After tapping 'Usar estes vínculos', onLido re-renders the parent and the list the user typed vanishes ('Seus vínculos (0)'), though the ok message and tc fields stay. Any LeituraDocs re-render (e.g. the async /documents or /ultima load finishing while the user types) also wipes the list. Fix: stable empty constant (const VAZIO: any[] = [] outside the component) or useMemo, and/or only reset when the content changes. Reference: /app/frontend/src/components/servico/LeituraDocs.tsx:65, ListaVinculos.tsx:21", "testID": "servico-sim-docs-manual", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Simulação manual (no documents) -> reload", "issue": "After reload, tc_anos is empty and manual mode shows 'Seus vínculos (0)': manual vínculos are not persisted (backend /tempo has no upsert, see backend minor).", "affected_testIDs": ["servico-sim-docs-manual", "servico-sim-tc_anos"]}
+    ],
+    "design_issues": [
+      {"screen": "/servico/simulacao-beneficio (liberado)", "issues": ["Same duplicate-upload pattern that was just removed from relatorio-caso-especial: the generic exig-* list (exig-cnis, exig-ctps, exig-ppp, exig-ltcat, exig-dtc, exig-ctc) is rendered above LeituraDocs, which has its own cnis/ctps/guia_inss slots. As a result, the mode choice '1. Como informar o seu tempo?' sits ~2700px down the page and the manual option is hard to find. Consider hiding docsBloco for simulacao-beneficio when liberado, as done for relatorio-caso-especial ([slug].tsx:183).", "The docs-mode card always says '1 crédito de IA', but avulso buyers (no subscription) are not charged (verified). Consider showing the cost only for subscribers.", "After a manual edit, switching back to docs mode still shows 'Pelo CNIS: 20 anos' (stale r) while the simulator holds 10 anos. After reload the backend has overwritten leitura.tempo.cnis with the manual value, so 'Pelo CNIS' then shows the manual total (mislabeled)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter249_simulacao_docs_cobranca_te_pdf.py", "/app/backend/tests/test_iter190_tempo_especial_relatorio_outros_perfis.py", "/app/backend/tests/ui_setup_iter249.py", "/app/test_reports/pytest/pytest_iter249.xml"],
+  "action_items": [
+    "LeituraDocs.tsx:65: pass a stable array to ListaVinculos inicial (module-level const or useMemo) so the manual list is not wiped after 'usar' or on re-renders.",
+    "POST /simulacao/consumidor/tempo: persist with upsert, and make the upserted leitura safe for LeituraDocs (divergencias: [], tem_ctps: false, guias: {}), or guard r.divergencias / r.tempo in the frontend.",
+    "Hide the generic exig-* upload list on /servico/simulacao-beneficio when liberado (LeituraDocs already has the slots), as done for relatorio-caso-especial.",
+    "Optional: check the IA credit balance before the CNIS AI read in /simulacao/consumidor/documentos, and show the '1 crédito de IA' label only to subscribers."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 23.5k lines and should be split by domain.",
+    "_te_pdf(o) is evaluated in the event loop (so the TE-03 HTTPException propagates correctly) and _render_pdf runs in the threadpool; this is correct.",
+    "_PDFIUM_LOCK is still present in _vision_images and _pdf_paginas_jpeg (kept)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter249_simulacao_docs_cobranca_te_pdf.py (new)", "/app/backend/tests/ui_setup_iter249.py (new)"],
+  "success_rate": {"backend": "96% (27/28)", "frontend": "~85%: 5/6 requested flows pass; manual mode has the list-reset and persistence bugs"},
+  "seed_data_creation": "Only TEST_ users, servico_pedidos, ilim_pf_usos, documents (with cached leitura_sim, so no real AI), tempo_especial and offices, inserted directly and deleted by id/user_id (0 leftovers verified). No seeded or real data modified. teste@inssfacil.com and test_owner_desat were only used read-only (login + page views).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "To test the simulator without AI cost, plant a documents row kind=cnis with leitura_sim cached (needs a size int field, otherwise GET /documents returns 500 on DocumentOut validation; storage_path can be dummy). The PF-subscriber charge needs a servico_pedidos slug='ilimitado-consumidor' status=pago pago_ate>now plus ilim_pf_usos slug='simulacao-beneficio' in the current mes. ui_setup_iter249.py creates a liberado user with the ack fields (no modal); token goes in localStorage 'inss_facil_token' = JSON.stringify(jwt).",
+  "rca_of_issue": "Manual list reset: LeituraDocs passes `r?.vinculos || []`, so with r=null every render creates a new [] reference; ListaVinculos has useEffect(() => setVs(map(inicial)), [inicial]), so any parent re-render (onLido -> parent setState) resets the local list. Not persisted: simulacao_tempo uses update_one without upsert=True, so nothing is written when the user has no simulacoes document. Repro: liberado user with no docs -> manual -> incluir -> Empresa X 01/01/2000-31/12/2009 -> usar -> the list shows 0 items, then reload -> tc empty."
+}

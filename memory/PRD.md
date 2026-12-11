@@ -784,3 +784,13 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - 3º funil "pos" por perfil (Pós-atendimento/Relacionamento/Histórico): Clientes ativos + Processos finalizados (chave concluido). Contratação = sair de captação pela 1ª vez.
 - WhatsApp via Evolution API (servidor único da Aposentei: secrets EVOLUTION_API_URL + EVOLUTION_API_KEY; instância aposentei_{office_id}; webhook MESSAGES_UPSERT no mesmo /api/whatsapp/entrada) custa +2 créditos/mês (wa_evo_ate, renovação automática); Z-API do espaço sem custo extra. POST /office/whatsapp/evolution, /evolution/renovacao.
 - Disparo em massa (web, só dono): /office/crm/disparos/previa, POST /office/crm/disparos {texto, etapas} (até 300, 1 por vez), worker _disp_loop envia 1 msg a cada 6-12 s por disparo, cancelar; mensagens vão para conversas e histórico.
+
+## Dez/2026 — iterações 248–250 (documentos, tempo especial, outros perfis)
+- Primeiro anexa, depois analisa: espaços individuais de anexo já antes da contratação (servico-docs-antes); LeituraDocs não lê sozinho.
+- Simulação: modo "Anexar documentos" (leitura por IA, 1 crédito via _cobrar_leitura_ia) ou "Preencher os vínculos" (sem custo, salvo com upsert). Escolha Melhor tempo / Confiar no CNIS / Confiar na carteira (tempo.so_carteira; divergência com melhor/meses).
+- Tempo especial (tempo_especial.py): CNIS + CTPS + PPP obrigatórios, LTCAT opcional; /tempo-especial/consumidor e /office/tempo-especial (segundo plano, PDF). Análise a favor do segurado, relatório padronizado (base legal, Cumprido/Não Cumprido, conclusão), parecer jurídico no espaço kind=escritorio, pedidos só favoráveis.
+- Critérios fixos por documento/pedido (criterios.py), todos respondidos com favorável/desfavorável/não verificado (conferência e tempo especial).
+- Requerimento ao INSS e carta PPP só pedem correções favoráveis (vinculos.favoravel).
+- Espaços usam serviços dos outros perfis sem criar outro espaço (espacos.servico_permitido outro_perfil; _perfil_servico).
+- Relatório PDF genérico /relatorio (Simulador, Perícia, Correção de vínculos), sem crédito extra.
+- Entrada sem conta em destaque (pin-gratis-destaque, home-gratis). QuizPerfil some depois do primeiro uso.

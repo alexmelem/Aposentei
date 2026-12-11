@@ -244,7 +244,7 @@ def texto(r: dict) -> str:
 def carta(conf: dict, trabalhador: str, empresa: str, hoje: date) -> list:
     """Carta à empresa pedindo o PPP corrigido, com os pontos que a conferência encontrou (sem os favoráveis ao segurado)."""
     pontos = [x["texto"] for p in conf.get("periodos") or [] for x in p["itens"] if x["tipo"] == "alerta"] + list(conf.get("gerais") or [])
-    pontos += [x["texto"] for p in conf.get("periodos") or [] for x in p["itens"] if x["tipo"] == "favoravel" and ("CA " in x["texto"] or "GFIP" in x["texto"])]
+    # só pede o que, corrigido, favorece o segurado: o que já está a favor dele não é questionado
     vistos, lista = set(), []
     for t in pontos:
         if t not in vistos:
@@ -252,7 +252,8 @@ def carta(conf: dict, trabalhador: str, empresa: str, hoje: date) -> list:
     return ([f"À {empresa or 'empresa'}", "A/C Departamento Pessoal / Segurança do Trabalho", "",
              f"Eu, {trabalhador or '____________________'}, ex-empregado(a) / empregado(a) desta empresa, peço a emissão do Perfil Profissiográfico Previdenciário (PPP) "
              "corrigido, conforme a Lei nº 8.213/1991 (art. 58, § 4º), que obriga a empresa a elaborar e manter o PPP atualizado e a entregá-lo ao trabalhador.", "",
-             "Na conferência do PPP recebido, encontrei os pontos abaixo, que preciso que sejam corrigidos ou completados:", ""]
+             "Na conferência do PPP recebido, encontrei omissões e inconsistências que deixam de registrar a exposição real do meu trabalho. "
+             "Peço que sejam corrigidas ou completadas, com base no LTCAT e nas medições do período, os pontos abaixo:", ""]
             + [f"{i}. {t}" for i, t in enumerate(lista, 1)] +
             ["", "Peço também a cópia do LTCAT (ou PGR/PCMSO) que serviu de base ao PPP e as fichas de entrega de EPI com o número do CA de cada equipamento.", "",
              "Peço a entrega em até 30 dias.", "", f"Data: {hoje.strftime('%d/%m/%Y')}", "", "Assinatura: ______________________________", "",

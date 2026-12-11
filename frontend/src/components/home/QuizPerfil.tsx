@@ -63,19 +63,20 @@ export function QuizPerfil({ perfil: p0, testID = "quiz-perfil", noEspaco = fals
   const [trilha, setTrilha] = useState<No[]>([ARVORE[perfil]]);
   const [fim, setFim] = useState<string | null>(null);
   const [itens, setItens] = useState<Record<string, any>>({});
+  const [oculto, setOculto] = useState(true);  // depois do primeiro uso o questionário não aparece mais
   useEffect(() => {
     setTrilha([ARVORE[perfil]]); setFim(null);
-    AsyncStorage.getItem(chave).then((v) => { if (v) setFim(v); }).catch(() => {});
+    AsyncStorage.getItem(chave).then((v) => setOculto(!!v)).catch(() => setOculto(false));
     api<any>(`/catalogo?perfil=${perfil}`).then((r) => setItens(Object.fromEntries((r.itens || []).map((i: any) => [i.slug, i])))).catch(() => {});
   }, [perfil, chave]);
   const no = trilha[trilha.length - 1];
   const escolher = (alvo: No | string) => {
     if (typeof alvo === "string") { setFim(alvo); AsyncStorage.setItem(chave, alvo).catch(() => {}); } else setTrilha([...trilha, alvo]);
   };
-  const refazer = () => { setTrilha([ARVORE[perfil]]); setFim(null); AsyncStorage.removeItem(chave).catch(() => {}); };
-  const abrir = (slug: string) => router.push((noEspaco ? { pathname: "/espaco-servico/[slug]", params: { slug } } : perfil === "consumidor" ? { pathname: "/servico/[slug]", params: { slug } } : { pathname: "/previa/[slug]", params: { slug, perfil } }) as any);
+  const abrir = (slug: string) => { setOculto(true); router.push((noEspaco ? { pathname: "/espaco-servico/[slug]", params: { slug } } : perfil === "consumidor" ? { pathname: "/servico/[slug]", params: { slug } } : { pathname: "/previa/[slug]", params: { slug, perfil } }) as any); };
   const it = fim ? itens[fim] : null;
   const preco = it ? (it.modelo === "assinatura" ? it.preco_mensal_centavos : it.preco_centavos) : null;
+  if (oculto) return null;
   return (
     <View style={s.card} testID={testID}>
       {fim ? (<>
@@ -84,8 +85,7 @@ export function QuizPerfil({ perfil: p0, testID = "quiz-perfil", noEspaco = fals
         {it?.resultado || it?.descricao ? <Text style={s.p} numberOfLines={3}>{it.resultado || it.descricao}</Text> : null}
         {perfil === "consumidor" && preco ? <Text style={s.preco}>{it.modelo === "assinatura" ? `R$ ${(preco / 100).toFixed(2).replace(".", ",").replace(",00", "")}/mês` : it.creditos_ia === 0 ? "Na assinatura · sem crédito" : "Na assinatura · 1 crédito de IA"}</Text> : perfil === "consumidor" && it ? <Text style={s.preco}>Gratuito</Text> : null}
         <Pressable testID={`${testID}-abrir`} onPress={() => abrir(fim)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Ver o serviço</Text></Pressable>
-        <Pressable testID={`${testID}-refazer`} onPress={refazer} style={s.link} accessibilityRole="button"><Text style={s.linkT}>Refazer as perguntas</Text></Pressable>
-      </>) : (<>
+              </>) : (<>
         <View style={s.head}>
           <MaterialCommunityIcons name="help-circle-outline" size={24} color={colors.brandPrimary} />
           <Text style={s.tag}>Qual serviço você precisa? · pergunta {trilha.length}</Text>

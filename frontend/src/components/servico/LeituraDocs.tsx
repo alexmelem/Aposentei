@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, StyleSheet, Switch, Text, View } from "react-native";
-import { useRouter } from "expo-router";
+import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { msgErro } from "@/src/utils/erro";
 import { anosMeses } from "@/src/utils/tempo";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { ComoObter, COMO_CNIS, COMO_CTPS } from "@/src/components/servico/ComoObter";
 import { ListaVinculos } from "@/src/components/servico/ListaVinculos";
+import { EnviarDoc } from "@/src/components/servico/EnviarDoc";
+
+const SEM_VINCULOS: any[] = [];  // referência fixa: a lista digitada não se perde a cada render
+type Base = "melhor" | "cnis" | "ctps";
+const BASES: [Base, string, string][] = [["melhor", "Melhor tempo", "o app escolhe, em cada vínculo, o que dá mais tempo"], ["cnis", "Confiar no CNIS", "conta só o que está no INSS"], ["ctps", "Confiar na carteira", "vale a data da carteira quando os dois divergem"]];
+const SLOTS = [["cnis", "CNIS com remunerações", "PDF do Meu INSS"], ["ctps", "Carteira de Trabalho", "Fotos das páginas de contrato ou PDF da Carteira Digital"], ["guia_inss", "Guias pagas por conta própria (se tiver)", "Carnê, GPS ou DAS do MEI: o mês que não estiver no CNIS entra sozinho"]];
 
 const ROT: Record<string, string> = { guia_ausente_cnis: "Guia paga fora do CNIS", ausente_cnis: "Falta no CNIS", sem_fim: "Sem data de saída no CNIS", inicio: "Início diferente", fim: "Saída diferente", ausente_ctps: "Só no CNIS" };
 const br = (iso?: string | null) => (iso ? iso.split("-").reverse().join("/") : "em aberto");
@@ -14,50 +19,64 @@ export type Prefill = { sexo?: string; nascimento?: string; tc: number; tc_ec: n
 
 /** Simulador alimentado pelo CNIS (com remunerações) e pela carteira: lê, mostra divergências e gera o requerimento de acerto. */
 export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; testID: string }) {
-  const router = useRouter();
   const [r, setR] = useState<any>(null);
-  const [comCarteira, setComCarteira] = useState(false);
+  const [base, setBase] = useState<Base>("melhor");
+  const [modo, setModo] = useState<"docs" | "manual">("docs");
+  const [docs, setDocs] = useState<Record<string, number>>({});
+  const carregarDocs = () => api<any[]>("/documents").then((ds) => { const n: Record<string, number> = {}; for (const d of ds || []) n[d.kind] = (n[d.kind] || 0) + 1; setDocs(n); }).catch(() => {});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const aplicar = (x: any, cart: boolean) => {
-    const t = cart ? x.tempo.com_carteira : x.tempo.cnis;
+  const tempoDe = (x: any, b: Base) => (b === "melhor" ? x.tempo.com_carteira : b === "ctps" ? x.tempo.so_carteira || x.tempo.com_carteira : x.tempo.cnis);
+  const aplicar = (x: any, b: Base) => {
+    const t = tempoDe(x, b);
     onLido({ sexo: x.sexo || undefined, nascimento: x.nascimento || undefined, tc: t.tc, tc_ec: t.tc_ec, media_centavos: x.tempo.media_centavos });
   };
   const ler = async () => {
     setBusy(true); setErr("");
-    try { const x = await api<any>("/simulacao/consumidor/documentos", { method: "POST" }); setR(x); aplicar(x, comCarteira); }
+    try { const x = await api<any>("/simulacao/consumidor/documentos", { method: "POST" }); setR(x); aplicar(x, base); }
     catch (e: any) { setErr(msgErro(e, "Não foi possível ler agora.")); }
     finally { setBusy(false); }
   };
-  // autoalimenta: usa a última leitura; sem ela, lê o CNIS e a carteira já enviados
+  // primeiro anexa, depois analisa: só reaproveita a última leitura; a nova leitura sai quando o cliente pedir
   const auto = useRef(false);
   useEffect(() => {
     if (auto.current) return;
     auto.current = true;
+    carregarDocs();
     api<any>("/simulacao/consumidor/ultima").then((u) => {
-      if (u?.leitura?.tempo) { setR(u.leitura); if (!u.entrada) aplicar(u.leitura, false); }
-      else ler();
+      if (u?.leitura?.tempo) { setR(u.leitura); if (u.leitura.manual) setModo("manual"); if (!u.entrada) aplicar(u.leitura, "melhor"); }
     }).catch(() => {});
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const requerimento = async () => Linking.openURL(`${API_URL}/api/simulacao/consumidor/requerimento?token=${encodeURIComponent((await getToken()) || "")}`);
-  const pedir = r?.divergencias?.filter((d: any) => d.tipo !== "ausente_ctps") || [];
+  // o requerimento ao INSS só pede o que melhora o resultado (a carteira dá mais tempo, ou a guia falta no CNIS)
+  const pedir = r?.divergencias?.filter((d: any) => d.tipo === "guia_ausente_cnis" || (d.tipo !== "ausente_ctps" && d.melhor !== "cnis")) || [];
   return (
     <View style={s.box} testID={testID}>
-      <Text style={s.t}>1. Envie o CNIS e a carteira</Text>
-      <Text style={s.small}>O app lê o seu tempo e os seus salários direto dos documentos. Vínculo sem data de saída conta até a última contribuição que aparece no CNIS.</Text>
+      <Text style={s.t}>1. Como informar o seu tempo?</Text>
+      <View style={s.row} accessibilityRole="radiogroup">
+        {([["docs", "Anexar documentos", "O app lê e preenche sozinho · 1 crédito de IA"], ["manual", "Preencher os vínculos", "Você digita cada trabalho · sem custo"]] as const).map(([m, t, d]) => (
+          <Pressable key={m} testID={`${testID}-modo-${m}`} onPress={() => setModo(m)} style={[s.item, { flex: 1 }, modo === m && { borderColor: colors.brandPrimary, borderWidth: 2 }]} accessibilityRole="radio" accessibilityState={{ selected: modo === m }}>
+            <Text style={s.b}>{modo === m ? "● " : "○ "}{t}</Text>
+            <Text style={s.small}>{d}</Text>
+          </Pressable>
+        ))}
+      </View>
+      {modo === "manual" ? (
+        <ListaVinculos inicial={r?.vinculos || SEM_VINCULOS} onTempo={(t) => onLido({ sexo: r?.sexo || undefined, nascimento: r?.nascimento || undefined, tc: t.tc, tc_ec: t.tc_ec, media_centavos: r?.tempo?.media_centavos })} testID={`${testID}-manual`} />
+      ) : (<>
+      <Text style={s.t}>Anexe o CNIS e a carteira</Text>
+      <Text style={s.small}>Anexe cada documento no seu espaço. Depois toque em analisar: o app lê tudo junto e aponta as divergências entre o CNIS e a carteira.</Text>
       <ComoObter titulo="Como conseguir o CNIS e a carteira" itens={[COMO_CNIS, COMO_CTPS]} testID={`${testID}-como`} />
-      <View style={s.row}>
-        <Pressable testID={`${testID}-enviar-cnis`} onPress={() => router.push({ pathname: "/documents", params: { kind: "cnis" } } as any)} style={s.btnO}><Text style={s.btnOT}>Enviar CNIS</Text></Pressable>
-        <Pressable testID={`${testID}-enviar-ctps`} onPress={() => router.push({ pathname: "/documents", params: { kind: "ctps" } } as any)} style={s.btnO}><Text style={s.btnOT}>Enviar carteira</Text></Pressable>
-      </View>
-      <View style={s.guia} testID={`${testID}-guia`}>
-        <Text style={s.p}>Você já pagou o INSS por conta própria, com guia (carnê, GPS ou DAS do MEI)?</Text>
-        <Text style={s.small}>Envie a foto de cada guia paga. O app reconhece a competência e inclui sozinho o mês que não estiver no CNIS.</Text>
-        <Pressable testID={`${testID}-enviar-guia`} onPress={() => router.push({ pathname: "/documents", params: { kind: "guia_inss" } } as any)} style={s.btnO}><Text style={s.btnOT}>Sim, enviar foto das guias</Text></Pressable>
-      </View>
-      <Pressable testID={`${testID}-ler`} onPress={ler} disabled={busy} style={s.btn} accessibilityRole="button">
-        {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{r ? "Ler de novo" : "Ler meus documentos"}</Text>}
+      {SLOTS.map(([k, t, d]) => (
+        <View key={k} style={s.guia} testID={`${testID}-slot-${k}`}>
+          <Text style={s.b}>{docs[k] ? "✓ " : ""}{t}</Text>
+          <Text style={s.small}>{docs[k] ? `${docs[k]} arquivo(s) anexado(s)` : d}</Text>
+          <EnviarDoc kind={k} onSent={carregarDocs} testID={`${testID}-enviar-${k}`} />
+        </View>
+      ))}
+      <Pressable testID={`${testID}-ler`} onPress={ler} disabled={busy || (!docs.cnis && !r)} style={[s.btn, (busy || (!docs.cnis && !r)) && { opacity: 0.5 }]} accessibilityRole="button">
+        {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{!docs.cnis && !r ? "Anexe o CNIS para analisar" : r ? "Analisar de novo" : "Analisar todos os documentos"}</Text>}
       </Pressable>
       {busy ? <Text style={s.small}>Lendo os documentos. Pode levar até um minuto.</Text> : null}
       {err ? <Text style={[s.small, { color: colors.error }]} testID={`${testID}-erro`}>{err}</Text> : null}
@@ -73,18 +92,27 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
             </View>
           ) : null}
           {!r.tem_ctps ? <Text style={[s.small, { color: colors.warning }]}>A carteira não foi enviada: não deu para conferir se falta algum vínculo no CNIS.</Text> : null}
-          {r.tempo.so_na_carteira_meses ? (
-            <View style={s.row}>
-              <Text style={[s.small, { flex: 1 }]}>Contar também {r.tempo.so_na_carteira_meses} meses que estão só na carteira (depois do acerto no INSS)</Text>
-              <Switch testID={`${testID}-com-carteira`} value={comCarteira} onValueChange={(v) => { setComCarteira(v); aplicar(r, v); }} trackColor={{ true: colors.brandPrimary }} />
+          {r.tem_ctps ? (
+            <View style={{ gap: spacing.xs }} testID={`${testID}-base`}>
+              <Text style={s.b}>Qual tempo usar na simulação?</Text>
+              {BASES.map(([b, t, d]) => {
+                const tt = tempoDe(r, b);
+                return (
+                  <Pressable key={b} testID={`${testID}-base-${b}`} onPress={() => { setBase(b); aplicar(r, b); }} style={[s.item, base === b && { borderColor: colors.brandPrimary, borderWidth: 2 }]} accessibilityRole="radio" accessibilityState={{ selected: base === b }}>
+                    <Text style={s.b}>{base === b ? "● " : "○ "}{t}{b === "melhor" ? " (recomendado)" : ""}: {anosMeses(tt.tc)}</Text>
+                    <Text style={s.small}>{d}</Text>
+                  </Pressable>
+                );
+              })}
             </View>
           ) : null}
-          {r.divergencias.map((d: any, i: number) => (
+          {(r.divergencias || []).map((d: any, i: number) => (
             <View key={i} style={s.item} testID={`${testID}-div-${i}`}>
               <Text style={s.tag}>{ROT[d.tipo]}</Text>
               <Text style={s.b}>{d.empregador}</Text>
               {d.tipo !== "guia_ausente_cnis" ? <Text style={s.small}>CNIS: {d.cnis ? `${br(d.cnis.inicio)} a ${br(d.cnis.fim)}` : "não consta"} · Carteira: {d.ctps ? `${br(d.ctps.inicio)} a ${br(d.ctps.fim)}` : "não consta"}</Text> : null}
               <Text style={s.small}>{d.problema}</Text>
+              {d.melhor && d.tipo !== "guia_ausente_cnis" ? <Text style={[s.small, { color: colors.success, fontWeight: "700" }]}>No melhor tempo vale {d.melhor === "ctps" ? "a carteira" : "o CNIS"} ({d.melhor === "ctps" ? d.meses_ctps : d.meses_cnis} meses).</Text> : null}
             </View>
           ))}
           {r.vinculos?.length ? <ListaVinculos inicial={r.vinculos} onTempo={(t) => { setR({ ...r, tempo: { ...r.tempo, cnis: t, com_carteira: t, so_na_carteira_meses: 0 } }); onLido({ sexo: r.sexo || undefined, nascimento: r.nascimento || undefined, tc: t.tc, tc_ec: t.tc_ec, media_centavos: r.tempo.media_centavos }); }} testID={`${testID}-vinculos`} /> : null}
@@ -93,6 +121,7 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
           ) : r.tem_ctps ? <Text style={[s.small, { color: colors.success }]}>O CNIS confere com a carteira.</Text> : null}
         </View>
       ) : null}
+      </>)}
       <Text style={s.t}>2. Confira os dados e simule</Text>
     </View>
   );

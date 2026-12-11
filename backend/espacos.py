@@ -109,13 +109,15 @@ def servico_permitido(kind: str, slug: str, cnpj: str | None, registro_oab_estad
             return {"pode": False, "codigo": "servico_desconhecido", "texto": "Serviço não encontrado no catálogo."}
         if all(s["perfil_catalogo"] == "consumidor" for s in outros):
             return {**recusa("TR-02"), "nome": outros[0].get("nome")}
-        alvo = next(s["perfil_catalogo"] for s in outros if s["perfil_catalogo"] != "consumidor")
-        r = recusa("TR-01", espaco_correto=alvo, oferta=f"Abrir {NOME_ESPACO[alvo]}")
-        if alvo != "escritorio":
-            r["texto"] = f"Este serviço roda no {NOME_ESPACO[alvo]}. Quer abrir esse espaço agora?"
-        r["nome"] = next((s.get("nome") for s in outros if s["perfil_catalogo"] == alvo), None)  # título legível, não o código
-        return r
+        # dez/2026: o espaço usa os serviços dos outros perfis sem criar outro espaço (o crédito sai do próprio espaço)
+        alvo = next((s for s in outros if s["perfil_catalogo"] != "consumidor" and s["status_no_espaco"] != "bloqueado"), None)
+        if not alvo:
+            return {**recusa("TR-01"), "nome": outros[0].get("nome")}
+        return {"pode": True, "nome": alvo.get("nome"), "papel_minimo": alvo.get("papel_minimo"), "outro_perfil": alvo["perfil_catalogo"]}
     if x["status_no_espaco"] == "bloqueado":
+        alvo = next((s for s in SERVICOS if s["slug"] == slug and s["perfil_catalogo"] not in ("consumidor", kind) and s["status_no_espaco"] != "bloqueado"), None)
+        if alvo:
+            return {"pode": True, "nome": alvo.get("nome"), "papel_minimo": alvo.get("papel_minimo"), "outro_perfil": alvo["perfil_catalogo"]}
         return recusa(x.get("acao_quando_indisponivel") or "TR-01", espaco_correto=x["espaco_exigido"], oferta=f"Abrir {NOME_ESPACO[x['espaco_exigido']]}")
     # Registro na Ordem ou no conselho é declaratório e opcional: nunca trava serviço (decisão do responsável pelo produto, dez/2026)
     return {"pode": True, "nome": x["nome"], "papel_minimo": x["papel_minimo"]}

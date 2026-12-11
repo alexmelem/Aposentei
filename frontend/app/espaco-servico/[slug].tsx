@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Simulador } from "@/src/components/servico/Simulador";
 import { CorrecaoVinculos } from "@/src/components/servico/CorrecaoVinculos";
 import { ConferenciaPpp } from "@/src/components/office/ConferenciaPpp";
+import { AnaliseEspecial } from "@/src/components/servico/AnaliseEspecial";
 import { PreparoPericia } from "@/src/components/servico/PreparoPericia";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -122,6 +123,7 @@ export default function EspacoServico() {
           {slug === "planejamento-empresario" && pg.trava?.pode ? <PropostasLista versao={versao} /> : null}
           {!pg.motor && slug !== "diagnostico-caso" && slug !== "folha-pagamento" && (feito || (recente && !outro)) ? <Pressable testID="espaco-servico-abrir" onPress={() => router.push((FERRAMENTA[slug] || (pg.papel ? "/office-empresa" : "/escritorio")) as any)} style={s.btn}><Text style={s.btnT}>Abrir o serviço e enviar os documentos</Text></Pressable> : null}
           {["preparacao-pericia", "preparacao-pericia-trabalhador"].includes(slug) ? <PreparoPericia url="/office/pericia" caseId={casoId || undefined} testID="espaco-per" /> : null}
+          {["leitura-cnis-ppp", "mapa-tecnico-tempo-especial"].includes(slug) ? <AnaliseEspecial modo="espaco" caseId={casoId || undefined} testID="espaco-especial" /> : null}
           {["leitura-cnis-ppp", "mapa-tecnico-tempo-especial"].includes(slug) ? <ConferenciaPpp caseId={casoId || undefined} testID="espaco-ppp" /> : null}
           {slug === "correcao-vinculos" ? <CorrecaoVinculos caseId={casoId || undefined} testID="espaco-vin" /> : null}
           {["simulacao-aposentadoria", "simulacao-aposentadoria-trabalhador"].includes(slug) ? <Simulador url="/office/simulacao" caseId={casoId || undefined} testID="espaco-sim" prefill={doCliente?.prefill} /> : null}

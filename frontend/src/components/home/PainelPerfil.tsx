@@ -33,7 +33,7 @@ export function PainelPerfil({ kind, rk = 0 }: { kind: Kind; rk?: number }) {
         kind === "contabil" ? api<any[]>("/office/clients").catch(() => []) : Promise.resolve([]),
         api<any>("/office/billing").catch(() => null),
       ]);
-      setSt({ ok: true, suspenso, nome: off.name, servicos: (sv.servicos || []).sort((a: any, b: any) => a.ordem - b.ordem), clientes: cl || [], saldo: bi?.saldo?.total ?? null });
+      setSt({ ok: true, suspenso, nome: off.name, servicos: (sv.servicos || []).filter((x: any) => !x.outro_perfil).sort((a: any, b: any) => a.ordem - b.ordem), clientes: cl || [], saldo: bi?.saldo?.total ?? null });
     } catch { setSt({ ok: false, erro: true, servicos: [], clientes: [], saldo: null }); }
   }, [kind]);
   useEffect(() => { if (rk) load(); }, [rk, load]);
@@ -97,6 +97,7 @@ export function PainelPerfil({ kind, rk = 0 }: { kind: Kind; rk?: number }) {
           ))}
         </View>
         {!st.servicos.length ? <Text style={s.sub}>Nenhum serviço disponível neste espaço.</Text> : null}
+        <ListRow testID="painel-outros-perfis" title="Serviços dos outros perfis" sub="Use no mesmo espaço, sem criar outra empresa ou escritório" onPress={() => router.push("/escritorio")} />
         {kind === "contabil" ? <ListRow testID="painel-ler-cnis" title="Ler CNIS e PPP" sub="Leitura dos documentos dos clientes" onPress={() => router.push("/office-tools" as any)} />
           : <ListRow testID="painel-empresa-ppp" title="Guia de orientação da empresa" sub="Perguntas sobre exposição, PPP e laudos" onPress={() => router.push("/office-empresa" as any)} />}
       </View>

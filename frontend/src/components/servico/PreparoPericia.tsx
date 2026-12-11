@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { EmitirRelatorio } from "./EmitirRelatorio";
 
 const TIPOS = [["temporaria", "Auxílio-doença"], ["permanente", "Invalidez"], ["acidente", "Acidente"], ["bpc", "BPC/LOAS"]];
 
@@ -58,6 +59,9 @@ export function PreparoPericia({ url, caseId, testID }: { url: string; caseId?: 
           {lista("Perguntas que o perito costuma fazer", r.perguntas, "perguntas", true)}
           {lista("Depois da perícia", r.depois, "depois", true)}
           <Text style={s.small}>{r.aviso}</Text>
+          <EmitirRelatorio titulo="Preparação para a perícia" servico="preparacao-pericia" testID={`${testID}-relatorio`} linhas={() => [
+            ...(r.agenda ? [r.agenda, ""] : []), "O QUE LEVAR", ...(r.levar || []).map((x: string) => `☐ ${x}`), "", "COMO SE PREPARAR", ...(r.preparo || []).map((x: string, i: number) => `${i + 1}. ${x}`),
+            "", "PERGUNTAS QUE O PERITO COSTUMA FAZER", ...(r.perguntas || []).map((x: string, i: number) => `${i + 1}. ${x}`), "", "DEPOIS DA PERÍCIA", ...(r.depois || []).map((x: string, i: number) => `${i + 1}. ${x}`), "", r.aviso || ""]} />
         </View>
       ) : null}
     </View>

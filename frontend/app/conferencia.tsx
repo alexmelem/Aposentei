@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { CriteriosLista } from "@/src/components/servico/CriteriosLista";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -21,7 +22,7 @@ const brl = (v: number) => `R$ ${Number(v || 0).toFixed(2).replace(".", ",")}`;
 type Task = { tipo: string; descricao: string; done?: boolean };
 type Item = { requisito: string; situacao: string; base_legal?: string; detalhe?: string; consequencia?: string; como_corrigir?: string; documentos?: Task[] };
 type Reanalise = { beneficio?: string; elegivel?: boolean; explicacao?: string; aproveitados?: string[]; nao_aproveitados?: string[] };
-type Conf = { conf_id: string; created_at: string; result: { beneficio?: string; itens: Item[]; sintese?: { item: string; efeito: string }[]; conclusao?: string; normas?: string[]; reanalise?: Reanalise; in128?: { atualizada_em?: string; ultima_norma?: string; status?: string } } };
+type Conf = { conf_id: string; created_at: string; result: { beneficio?: string; itens: Item[]; sintese?: { item: string; efeito: string }[]; conclusao?: string; normas?: string[]; reanalise?: Reanalise; pontos_favoraveis?: string[]; criterios?: any[]; conclusao_especial?: { possibilidade?: string; fundamento?: string }; in128?: { atualizada_em?: string; ultima_norma?: string; status?: string } } };
 
 /** Conferência formal por IA (créditos pré-pagos): cada requisito da lei como Cumprido / Não Cumprido + síntese matemática. Sem parecer jurídico. */
 export default function Conferencia() {
@@ -168,6 +169,19 @@ export default function Conferencia() {
                 <Text style={[styles.b, { marginTop: spacing.sm }]}>Síntese matemática</Text>
                 {last.result.sintese.map((s, i) => <Text key={i} style={styles.t}>• {s.item}: <Text style={{ fontWeight: "800" }}>{s.efeito}</Text></Text>)}
               </>) : null}
+              {last.result.criterios?.length ? <CriteriosLista itens={last.result.criterios} testID="conference-criterios" /> : null}
+              {last.result.pontos_favoraveis?.length ? (
+                <View style={styles.conclusion} testID="conference-favoraveis">
+                  <Text style={styles.b}>Pontos a seu favor</Text>
+                  {last.result.pontos_favoraveis.map((x, i) => <Text key={i} style={styles.t}>• {x}</Text>)}
+                </View>
+              ) : null}
+              {last.result.conclusao_especial?.possibilidade ? (
+                <View style={styles.conclusion} testID="conference-especial">
+                  <Text style={styles.b}>Tempo especial: {last.result.conclusao_especial.possibilidade}</Text>
+                  {last.result.conclusao_especial.fundamento ? <Text style={styles.t}>{last.result.conclusao_especial.fundamento}</Text> : null}
+                </View>
+              ) : null}
               {last.result.reanalise ? (
                 <View style={styles.conclusion} testID="conference-reanalise">
                   <Text style={styles.b}>Nova análise com os seus documentos</Text>

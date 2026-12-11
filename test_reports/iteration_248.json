@@ -1,0 +1,46 @@
+{
+  "summary": "Iter248 (tempo especial CNIS+CTPS+PPP+LTCAT, relatório PDF, serviços de outros perfis no espaço, destaque grátis, quiz único). Backend: 18/19 pytest pass (new file test_iter190_...). CRITICAL bug found and FIXED: POST /api/office/tempo-especial with scanned/low-text PDFs crashed the whole backend process ('double free or corruption') because pypdfium2 (not thread-safe) was rendering several PDFs concurrently in the threadpool (asyncio.gather in _te_job -> _pdf_paginas_jpeg). Reproduced standalone (segfault exit 139) and fixed with a global threading.Lock around pdfium rendering in server.py (_vision_images and _pdf_paginas_jpeg); after the fix 202/GET/409 flows pass and backend stays up. Remaining backend bug: contabil space lists 'peca-judicial-recurso' with outro_perfil='escritorio' but grupo=null and creditos=0. Frontend (390x844): all requested flows verified - pin-gratis-destaque -> /gratis, home-gratis (anon) -> /gratis, servico-docs-antes with exig-cnis/ppp/ctps/ltcat before liberar, servico-especial slots + analisar disabled with 'Falta anexar…', simulacao-beneficio servico-sim-docs slots cnis/ctps/guia_inss + ler disabled ('Anexe o CNIS para analisar'), QuizPerfil hidden after completion+reload (quiz_perfil_consumidor saved), escritório aba Serviços shows collapsed groups 'Da empresa'(7)/'Da contabilidade'(11), espaco-servico/leitura-cnis-ppp shows espaco-especial with anexar-<kind>. Not verified end-to-end (needs real AI/results): LeituraDocs base-melhor/cnis/ctps options, *-relatorio buttons after Simulador/PreparoPericia/CorrecaoVinculos results (code-reviewed only). No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/office/tempo-especial (and any concurrent PDF->image render: _te_job, _vision_images)", "issue": "FIXED BY T1: pypdfium2 concurrent rendering in threadpool crashed uvicorn worker (double free / segfault) -> whole API down (every request timed out). Fix: _PDFIUM_LOCK threading.Lock around PdfDocument/render + pdf.close(). Main agent should keep this fix and consider sequential rendering for large jobs.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/espaco/servicos (kind=contabil)", "issue": "'peca-judicial-recurso' comes in the 'proprios' list (bloqueado in contabil, so servico_permitido returns outro_perfil='escritorio') with grupo=null and creditos=0; frontend puts it in a generic 'Serviços' group. Should be in 'Do escritório de advocacia' with the escritório cost (_perfil_servico/prat lookup misses it)."},
+      {"endpoint": "POST /api/office/tempo-especial", "issue": "Re-sending the same files is idempotent for the credit (same consumo key) but starts a NEW background AI job each time (duplicate AI spend). Consider returning the existing te_id for the same chave."},
+      {"endpoint": "_te_pdf", "issue": "_render_pdf called synchronously inside async route (te_consumidor_pdf/te_office_pdf) - blocks event loop; use run_in_threadpool like /relatorio/{id}/pdf."},
+      {"endpoint": "asyncio.create_task(_te_job...)", "issue": "Task reference not kept; Python may GC pending tasks. Keep a set of background tasks."},
+      {"endpoint": "GET /api/relatorio/{id}/pdf?token= , /tempo-especial/.../pdf?token=", "issue": "JWT in query string is written to access logs (seen in backend log). Pre-existing pattern; consider short-lived download token."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Escritório > Serviços > OutrosPerfis block (office-outros-perfis)", "issue": "The old OutrosPerfis block is still rendered below the new collapsed groups, duplicating the other-profile services. Its 'usar' calls POST /me/perfil-inicial (changes the user's profile) and, when there is no space of that kind, routes to /escritorio?perfil=..&servico=.. which opens space creation - contradicts requirement 3 (use without creating a new company). Remove it from the office tab or route to /espaco-servico/[slug] in the current space.", "affected_testIDs": ["office-outros-perfis", "office-outros-perfis-contabil-abrir", "office-outros-perfis-empresa-abrir"]}
+    ],
+    "design_issues": [
+      {"screen": "/servico/relatorio-caso-especial (liberado)", "issues": ["Two upload areas for the same documents on the same page: the exigências block (exig-cnis/ppp/ctps/ltcat) and AnaliseEspecial slots (servico-especial-enviar-*). Confusing for the elderly target user; keep only one."]},
+      {"screen": "Escritório > Serviços groups", "issues": ["accessibilityState expanded not exposed (aria-expanded null) on servicos-grupo-* headers - minor a11y."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter190_tempo_especial_relatorio_outros_perfis.py", "/app/backend/tests/ui_setup_iter190.py", "/app/test_reports/pytest/pytest_iter190.xml"],
+  "action_items": [
+    "Keep the pdfium thread lock fix in server.py (_PDFIUM_LOCK); review any other native libs used concurrently in threadpool.",
+    "Fix grupo/creditos for other-profile services that are 'bloqueado' in the current kind (e.g. contabil 'peca-judicial-recurso').",
+    "Remove/adjust OutrosPerfis in the escritório Serviços tab so it never changes perfil-inicial nor sends the user to create another space.",
+    "Avoid duplicate upload UI on liberado relatorio-caso-especial page.",
+    "Make /office/tempo-especial reuse existing job for identical files; run _render_pdf in threadpool in _te_pdf; keep references to background tasks."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 23.5k lines - should be split by domain (tempo especial, relatório, espaço).",
+    "EmitirRelatorio opens the PDF with Linking.openURL after an await - on mobile web Safari this can be blocked as a popup.",
+    "QuizPerfil only saves quiz_perfil_<perfil> when the user reaches the final answer; abandoning mid-way shows it again (acceptable, but note)."
+  ],
+  "updated_files": ["/app/backend/server.py (pdfium thread lock in _vision_images and _pdf_paginas_jpeg)", "/app/backend/tests/test_iter190_tempo_especial_relatorio_outros_perfis.py", "/app/backend/tests/ui_setup_iter190.py"],
+  "success_rate": {"backend": "95% (18/19) after the crash fix", "frontend": "100% of verified flows (2 flows only code-reviewed)"},
+  "seed_data_creation": "Only TEST_ users/offices/credit_grants/servico_pedidos created directly in DB and deleted by id (verified 0 leftovers). No seeded data modified.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Test users need ia_consent_at (else 428 consentimento_ia) and private_app_ack_at+terms_ack_at+terms_ack_version='2026-11-v7' (else 'Antes de começar' modal blocks UI). Web token injection works: localStorage 'inss_facil_token' = JSON.stringify(jwt). TEST_ offices need a credit_grants row (tipo pacote) to get 202 from /office/tempo-especial. teste@inssfacil.com is NOT liberado for relatorio-caso-especial/simulacao-beneficio (use ui_setup_iter190.py).",
+  "rca_of_issue": "Backend crash: _te_job gathers _te_texto for every doc; PDFs with <200 chars of text go to _pdf_paginas_jpeg via run_in_threadpool, so 3+ pypdfium2 renders ran in parallel threads. pdfium is not thread-safe -> heap corruption 'double free or corruption (out)' killed the uvicorn worker; supervisor still showed RUNNING (reloader pid) while all requests hung. Repro: /tmp/pdfium_conc.py (ThreadPoolExecutor rendering 8 PDFs) -> exit 139; with lock -> OK. Mitigation applied: global threading.Lock."
+}

@@ -112,6 +112,12 @@ export default function EntrarPin() {
         <Logo size={44} horizontal />
         <Text style={s.h1} accessibilityRole="header" testID="pin-titulo">{comSenha && modo !== "criar" ? { entrar: "Entrar com CPF e senha", pedir: "Esqueci a senha", confirmar: "Escolher uma senha nova", criar: "" }[modo] : TITULO[modo]}</Text>
         <Text style={s.lead}>{comSenha && modo !== "criar" ? LEAD_SENHA[modo] : LEAD[modo]}</Text>
+        {modo === "entrar" ? (
+          <Pressable testID="pin-gratis-destaque" onPress={() => router.push("/gratis" as any)} style={s.gratis} accessibilityRole="button">
+            <Text style={s.gratisT}>Usar grátis, sem conta</Text>
+            <Text style={s.gratisS}>Descobrir o seu direito, aprender a usar o Meu INSS e conhecer os serviços, sem cadastro.</Text>
+          </Pressable>
+        ) : null}
         <Text style={s.label}>CPF</Text>
         <TextInput testID="pin-cpf" value={cpf} onChangeText={(v) => { const d = v.replace(/\D/g, "").slice(0, 11); setCpf(d.replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d{1,2})$/, "$1-$2")); }} placeholder="000.000.000-00" placeholderTextColor={colors.muted} keyboardType="number-pad" style={s.input} />
         {modo === "criar" && !convEmail ? (
@@ -222,6 +228,9 @@ const s = StyleSheet.create({
   btnOT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary },
   small: { fontSize: 14, lineHeight: 20, color: colors.muted },
   link: { minHeight: 48, justifyContent: "center", alignSelf: "center" },
+  gratis: { gap: 4, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.success, backgroundColor: colors.surfaceSecondary, minHeight: 72, justifyContent: "center" },
+  gratisT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.success },
+  gratisS: { fontSize: fontSize.sm, lineHeight: 20, color: colors.onSurface },
   linkT: { fontSize: fontSize.base, fontWeight: "600", color: colors.brandPrimary, textAlign: "center" },
   linkIn: { color: colors.brandPrimary, fontWeight: "700" },
   equipe: { fontSize: 14, color: colors.muted },
