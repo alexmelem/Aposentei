@@ -74,6 +74,7 @@ export function AnaliseEspecial({ modo, caseId, testID }: { modo: "consumidor" |
     finally { setBusy(false); }
   };
   const pdf = async () => Linking.openURL(`${API_URL}/api${base}/${job.te_id}/pdf?token=${encodeURIComponent((await getToken()) || "")}`);
+  const parecer = async (formato: "docx" | "pdf") => Linking.openURL(`${API_URL}/api${base}/${job.te_id}/parecer?formato=${formato}&token=${encodeURIComponent((await getToken()) || "")}`);
   const rodando = job?.status === "processando";
 
   return (
@@ -104,6 +105,10 @@ export function AnaliseEspecial({ modo, caseId, testID }: { modo: "consumidor" |
       {job?.status === "pronto" && job.resultado ? (<>
         <RelatorioEspecial r={job.resultado} testID={`${testID}-relatorio`} />
         <Pressable testID={`${testID}-pdf`} onPress={pdf} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar o relatório em PDF</Text></Pressable>
+        {job.resultado.parecer ? (<>
+          <Pressable testID={`${testID}-parecer-docx`} onPress={() => parecer("docx")} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar o parecer em Word (editável)</Text></Pressable>
+          <Pressable testID={`${testID}-parecer-pdf`} onPress={() => parecer("pdf")} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar o parecer em PDF</Text></Pressable>
+        </>) : null}
       </>) : null}
     </View>
   );

@@ -1,0 +1,42 @@
+{
+  "summary": "Iter251: tested the Word/PDF parecer download. Backend 11/11 passed on the new test_iter251_parecer_word.py, and the regression files test_iter250 and test_iter249 passed 14/14. Office endpoint (GET /api/office/tempo-especial/{id}/parecer): returns a DOCX with the right MIME type and an attachment disposition. The file opens with python-docx and contains EMENTA, FUNDAMENTAÇÃO, CONCLUSÃO, 'É o parecer.' and 'OAB nº' plus the user and office name. formato=pdf works and is served inline. ?token= auth works and docx is the default format. Errors: not ready or ready with no parecer returns 409 TE-04, another office returns 404, no auth returns 401. A contabil office gets the parecer técnico with no OAB. Consumer endpoint: parecer técnico with no OAB and the technical disclaimer. Another user gets 404, and a TE that belongs to an office gets 404 here. Conference endpoint: Word and PDF include the items, critérios, pontos a favor, conclusão and the tempo especial line. The 'como corrigir' text is left out for items marked Cumprido. Another user or a conference that is not ready gets 404. Real _te_job with AI: the escritorio run gave parecer.tipo=juridico and the contabil run gave tecnico. Frontend at 390x844 passed 3/3 flows. (1) /servico/relatorio-caso-especial: the 'Parecer técnico' header shows and the servico-especial-parecer-docx and -pdf buttons open the right URLs, which return 200 docx and 200 pdf. (2) /conferencia: conference-parecer-docx and -pdf sit next to conference-pdf and return 200 docx and pdf. (3) /espaco-servico/mapa-tecnico-tempo-especial with a real upload of CNIS, CTPS and PPP and a real AI run: 'Parecer jurídico (minuta para revisão)' shows, espaco-especial-parecer-docx and -pdf appear, and the Word file has the full legal structure with the signature line '<name> – <office> – OAB nº ________'.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/conference/{conf_id}/parecer", "issue": "The backend only finds conferences with status 'pronto'. But conferencia.tsx:67 picks `last` with `!c.status || c.status === 'pronto'`, so it also accepts old conferences that have no status field (1 such record is in the DB today). For those, the parecer buttons appear and then open a raw {detail:'not_found'} 404. GET /conference/{id}/pdf has no status filter. Fix: accept {status: {$in: ['pronto', null]}}, or match the frontend filter."},
+      {"endpoint": "GET /api/conference/{conf_id}/parecer", "issue": "It uses c['created_at'] directly (server.py:8456). A document without created_at would raise a KeyError and return 500. All records have it today, so this is defensive only."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Conferência > baixar parecer (old conference)", "issue": "The buttons show for a conference with no status, but the backend returns 404 (see backend minor).", "affected_testIDs": ["conference-parecer-docx", "conference-parecer-pdf"]}
+    ],
+    "design_issues": [
+      {"screen": "/conferencia", "issues": ["'Baixar parecer em Word (editável)' (PrimaryButton outline) wraps to 2 lines and is left-aligned at 80px tall, while the 'Baixar parecer em PDF' button below is centered on 1 line at 64px. The pair looks inconsistent; a shorter label such as 'Parecer em Word (editável)' would fix it."]},
+      {"screen": "RelatorioEspecial (parecer técnico, consumer)", "issues": ["The ressalvas heading 'Conferir antes de assinar' (RelatorioEspecial.tsx:96) also shows for the consumer's parecer técnico, which nobody signs. Use 'Pontos a conferir' when tipo === 'tecnico'."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter251_parecer_word.py", "/app/backend/tests/ui_setup_iter251.py", "/app/test_reports/pytest/pytest_iter251.xml"],
+  "action_items": [
+    "Line up the conference status filter: conference_parecer requires status 'pronto' but the frontend `last` also accepts conferences with no status, so those get a 404.",
+    "Optional: in conference_parecer use c.get('created_at') with a fallback.",
+    "Optional: on /conferencia shorten the Word button label so the two parecer buttons match.",
+    "Optional: in RelatorioEspecial change the ressalvas heading for tipo 'tecnico'."
+  ],
+  "critical_code_review_comments": [
+    "_te_parecer_resp builds the title from parecer.tipo and the office endpoint adds 'OAB nº' only for jurídico. Both are correct and match _te_job (advogado = kind == 'escritorio'; normalizar(..., tecnico=not advogado)).",
+    "The JWT is passed in the download URL (?token=), which is the same pattern as the existing PDF links. Tokens can end up in proxy and history logs; a short-lived signed URL (like _rsig, already used for PPP) would be safer.",
+    "The OAB line is always blank ('OAB nº ________'), even when the lawyer's OAB might be known. This is fine for an editable draft.",
+    "server.py is 23.6k lines (well above the 700-line guideline). This is not new, but splitting it into modules is overdue.",
+    "Side effect seen: creating a TEST_ office causes 'drive share ... HttpError 403' warnings in the backend log. Drive folders are created for test offices. This is not new."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter251_parecer_word.py (new)", "/app/backend/tests/ui_setup_iter251.py (new)"],
+  "success_rate": {"backend": "100% (11/11 new + 14/14 regression)", "frontend": "100% (3/3 flows)"},
+  "seed_data_creation": "Only TEST_ users, offices, tempo_especial and conferences were created. All were deleted by id, and the check afterwards found 0 left.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "ui_setup_iter251.py setup|cleanup wraps ui_setup_iter249. It plants a consumer TE (pronto, parecer técnico) and a ready conference for that user (token in /tmp/ui249.json), plus an escritorio office whose owner has role=admin and is exempt (token 'otok' in /tmp/ui251.json). For the office UI, set localStorage 'aposentei_act_as' = JSON 'self', otherwise the admin gets sent to /choose-profile. In modo espaco, AnaliseEspecial does not load the last job, so you must upload real files with page.expect_file_chooser on espaco-especial-anexar-{cnis,ctps,ppp} (text PDFs in /tmp/TEST_*.pdf); the AI run takes about 45-60s. Override window.open in an init script to capture the download URLs.",
+  "rca_of_issue": ""
+}

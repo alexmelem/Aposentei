@@ -15,7 +15,7 @@ export function CriteriosLista({ itens, testID }: { itens: C[]; testID: string }
     <View style={{ gap: spacing.sm }} testID={testID}>
       <Pressable testID={`${testID}-abrir`} onPress={() => setAberto(!aberto)} style={s.cab} accessibilityRole="button" accessibilityState={{ expanded: aberto }}>
         <View style={{ flex: 1 }}>
-          <Text style={s.t}>Critérios do pedido ({itens.length})</Text>
+          <Text style={s.t}>Critérios legais do pedido ({itens.length})</Text>
           <Text style={s.small}>{fav} favorável(is) · {itens.length - fav - nv} desfavorável(is){nv ? ` · ${nv} não verificado(s)` : ""}</Text>
         </View>
         <MaterialCommunityIcons name={aberto ? "chevron-up" : "chevron-down"} size={24} color={colors.muted} />
@@ -26,7 +26,8 @@ export function CriteriosLista({ itens, testID }: { itens: C[]; testID: string }
           <View key={c.id} style={[s.item, { borderLeftColor: cor }]} testID={`${testID}-${c.id}`}>
             <Text style={s.b}>{c.criterio}</Text>
             <Text style={s.p}>{c.resposta}</Text>
-            <Text style={[s.tag, { color: cor }]}>{c.favoravel === true ? "Favorável" : c.favoravel === false ? "Desfavorável" : "Não verificado"}{c.base_legal ? ` · ${c.base_legal}` : ""}</Text>
+            <Text style={[s.tag, { color: cor }]}>{c.favoravel === true ? "Favorável" : c.favoravel === false ? "Desfavorável" : "Não verificado"}</Text>
+            {c.base_legal ? <Text style={s.small}>Exigência legal: {c.base_legal}</Text> : null}
           </View>
         );
       }) : null}

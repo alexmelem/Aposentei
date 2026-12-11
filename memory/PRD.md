@@ -794,3 +794,5 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Espaços usam serviços dos outros perfis sem criar outro espaço (espacos.servico_permitido outro_perfil; _perfil_servico).
 - Relatório PDF genérico /relatorio (Simulador, Perícia, Correção de vínculos), sem crédito extra.
 - Entrada sem conta em destaque (pin-gratis-destaque, home-gratis). QuizPerfil some depois do primeiro uso.
+- Iter251+: parecer para download em Word (editável) e PDF — tempo especial (jurídico no escritório com linha OAB; técnico para contabilidade, empresa e consumidor) e conferência de documentos (/conference/{id}/parecer).
+- Critérios (criterios.py) agora têm a exigência legal fixa de cada um (Lei 8.213/91, Decreto 3.048/99, EC 103/2019, IN 128/2022, temas), usada no prompt e como base_legal padrão.

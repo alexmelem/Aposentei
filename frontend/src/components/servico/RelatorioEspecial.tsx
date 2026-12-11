@@ -82,7 +82,7 @@ export function RelatorioEspecial({ r, testID }: { r: any; testID: string }) {
       {r.parecer ? (<>
         <Pressable testID={`${testID}-ver-parecer`} onPress={() => setVerParecer(!verParecer)} style={[s.cab, { borderColor: colors.brandPrimary }]} accessibilityRole="button" accessibilityState={{ expanded: verParecer }}>
           <MaterialCommunityIcons name="gavel" size={22} color={colors.brandPrimary} />
-          <Text style={[s.t, { flex: 1, color: colors.brandPrimary }]}>Parecer jurídico (minuta para revisão)</Text>
+          <Text style={[s.t, { flex: 1, color: colors.brandPrimary }]}>{r.parecer.tipo === "tecnico" ? "Parecer técnico" : "Parecer jurídico (minuta para revisão)"}</Text>
           <MaterialCommunityIcons name={verParecer ? "chevron-up" : "chevron-down"} size={24} color={colors.brandPrimary} />
         </Pressable>
         {verParecer ? (
@@ -93,7 +93,7 @@ export function RelatorioEspecial({ r, testID }: { r: any; testID: string }) {
             <Text style={s.b}>Fundamentação</Text>
             {r.parecer.fundamentacao?.map((x: string, i: number) => <Text key={i} selectable style={s.p}>{x}</Text>)}
             <Text style={s.b}>Conclusão</Text><Text selectable style={s.p}>{r.parecer.conclusao}</Text>
-            {r.parecer.ressalvas?.length ? <><Text style={s.b}>Conferir antes de assinar</Text>{r.parecer.ressalvas.map((x: string, i: number) => <Text key={i} style={s.p}>• {x}</Text>)}</> : null}
+            {r.parecer.ressalvas?.length ? <><Text style={s.b}>{r.parecer.tipo === "tecnico" ? "Pontos a conferir" : "Conferir antes de assinar"}</Text>{r.parecer.ressalvas.map((x: string, i: number) => <Text key={i} style={s.p}>• {x}</Text>)}</> : null}
           </View>
         ) : null}
       </>) : null}

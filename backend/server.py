@@ -8437,6 +8437,35 @@ def _conference_pdf(user: dict, c: dict) -> bytes:
     return buf.getvalue()
 
 
+@api.get("/conference/{conf_id}/parecer")
+async def conference_parecer(conf_id: str, formato: str = "docx", user=Depends(get_user)):
+    """Parecer técnico da análise dos documentos (a partir do resultado já gerado, sem nova IA): Word editável ou PDF."""
+    c = await db.conferences.find_one({"conf_id": conf_id, "user_id": user["user_id"], "status": {"$nin": ["processando", "erro"]}}, {"_id": 0})
+    if not c or not (c.get("result") or {}).get("itens"):
+        raise HTTPException(status_code=404, detail="not_found")
+    r = c.get("result") or {}
+    itens = [x for x in r.get("itens") or [] if isinstance(x, dict)]
+    fund = [f"{i}. {x.get('requisito')}: {x.get('situacao')}. {x.get('detalhe') or ''}" + (f" Base legal: {x['base_legal']}." if x.get("base_legal") else "")
+            + (f" Como corrigir: {x['como_corrigir']}" if x.get("como_corrigir") and not str(x.get("situacao") or "").lower().startswith("cumprido") else "")
+            for i, x in enumerate(itens, 1)]
+    crit = [f"• {x['criterio']} — {x['resposta']} ({'favorável' if x.get('favoravel') else 'não verificado' if x.get('favoravel') is None else 'desfavorável'})"
+            for x in r.get("criterios") or [] if isinstance(x, dict)]
+    ce = r.get("conclusao_especial") if isinstance(r.get("conclusao_especial"), dict) else {}
+    paras = [f"Interessado(a): {user.get('name') or '____________________'}", f"Assunto: análise dos documentos previdenciários ({', '.join(c.get('docs') or [])})", "",
+             "EMENTA", f"{r.get('beneficio') or 'Benefício previdenciário'}. " + (r.get("resumo_cliente") or ""), "", "I – RELATÓRIO",
+             f"Foram analisados os documentos enviados{(' em ' + _aware(c['created_at']).astimezone(TZ).strftime('%d/%m/%Y')) if c.get('created_at') else ''}, item por item, à luz das exigências legais e sempre a favor do segurado.", "",
+             "II – FUNDAMENTAÇÃO"] + fund + ((["", "Critérios do pedido:"] + crit) if crit else []) + \
+        ((["", "Pontos a favor do segurado:"] + [f"• {x}" for x in r.get("pontos_favoraveis") or []]) if r.get("pontos_favoraveis") else []) + \
+        ["", "III – CONCLUSÃO", r.get("conclusao") or ""] + ([f"Tempo especial: {ce.get('possibilidade')}. {ce.get('fundamento') or ''}"] if ce.get("possibilidade") else []) + \
+        ["", f"Local e data: ____________________, {datetime.now(TZ).strftime('%d/%m/%Y')}", "", "______________________________", "Responsável", "",
+         "Parecer técnico gerado por IA a partir dos documentos enviados. Não é parecer jurídico e não substitui a decisão do INSS."]
+    if formato == "pdf":
+        return Response(content=await run_in_threadpool(_render_pdf, "Parecer técnico – análise dos documentos", paras), media_type="application/pdf",
+                        headers={"Content-Disposition": 'inline; filename="parecer_documentos.pdf"'})
+    return Response(content=await run_in_threadpool(_render_docx, "Parecer técnico – análise dos documentos", paras), media_type=DOCX_MIME,
+                    headers={"Content-Disposition": 'attachment; filename="parecer_documentos.docx"'})
+
+
 @api.get("/conference/{conf_id}/pdf")
 async def conference_pdf(conf_id: str, user=Depends(get_user)):
     c = await db.conferences.find_one({"conf_id": conf_id, "user_id": user["user_id"]}, {"_id": 0})
@@ -14691,10 +14720,10 @@ async def _te_job(te_id: str, partes: list, advogado: bool, estorno: Optional[di
                 if conf:
                     facts += "\n\nCONFERÊNCIA TÉCNICA AUTOMÁTICA DO PPP:\n" + _pppa.texto(conf)
         crits = _crit.lista({k for k, _ in lidos}, "tempo_especial")
-        out = _json_de(await _llm_send(_te.PROMPT + (_te.PARECER if advogado else "") + _crit.prompt(crits), facts[:160000], doc=True, finalidade="Tempo especial"))
+        out = _json_de(await _llm_send(_te.PROMPT + (_te.PARECER if advogado else _te.PARECER_TEC) + _crit.prompt(crits), facts[:160000], doc=True, finalidade="Tempo especial"))
         if not out.get("itens") and not out.get("periodos"):
             raise ValueError("vazio")
-        res = {**_te.normalizar(out, advogado), "criterios": _crit.normalizar(crits, out.get("criterios"))}
+        res = {**_te.normalizar(out, advogado, tecnico=not advogado), "criterios": _crit.normalizar(crits, out.get("criterios"))}
         await db.tempo_especial.update_one({"te_id": te_id}, {"$set": {"status": "pronto", "resultado": res, "pronto_em": now_utc()}})
     except Exception as e:
         logger.error("tempo especial %s: %s", te_id, e)
@@ -14812,6 +14841,52 @@ def _te_pdf(o: dict) -> list:
 async def _te_pdf_resp(o: dict) -> Response:
     pdf = await run_in_threadpool(_render_pdf, "Relatório de tempo especial", _te_pdf(o))
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="relatorio_tempo_especial.pdf"'})
+
+
+def _te_parecer_paras(o: dict, quem: str = "") -> list:
+    pa = (o.get("resultado") or {}).get("parecer")
+    if o.get("status") != "pronto" or not pa:
+        raise HTTPException(status_code=409, detail={"codigo": "TE-04", "texto": "O parecer fica disponível depois que a análise terminar."})
+    jur = pa.get("tipo") != "tecnico"
+    seg = (o.get("resultado") or {}).get("segurado") or "____________________"
+    return ([f"Interessado(a): {seg}", f"Assunto: reconhecimento de tempo especial (Lei 8.213/91, arts. 57 e 58)", "", "EMENTA", pa.get("ementa") or "", "",
+             "I – RELATÓRIO", pa.get("relatorio") or "", "", "II – FUNDAMENTAÇÃO"] + list(pa.get("fundamentacao") or []) +
+            ["", "III – CONCLUSÃO", pa.get("conclusao") or ""] +
+            (["", "Pontos a conferir:"] + [f"• {x}" for x in pa.get("ressalvas") or []] if pa.get("ressalvas") else []) +
+            ["", "É o parecer." if jur else "", "", f"Local e data: ____________________, {datetime.now(TZ).strftime('%d/%m/%Y')}", "",
+             "______________________________", quem or ("Advogado(a) responsável – OAB nº ________" if jur else "Responsável"), "", pa.get("aviso") or ""])
+
+
+async def _te_parecer_resp(o: dict, formato: str, quem: str = "") -> Response:
+    paras = _te_parecer_paras(o, quem)
+    jur = (o.get("resultado") or {}).get("parecer", {}).get("tipo") != "tecnico"
+    titulo = "Parecer jurídico – tempo especial" if jur else "Parecer técnico – tempo especial"
+    if formato == "pdf":
+        return Response(content=await run_in_threadpool(_render_pdf, titulo, paras), media_type="application/pdf",
+                        headers={"Content-Disposition": 'inline; filename="parecer_tempo_especial.pdf"'})
+    return Response(content=await run_in_threadpool(_render_docx, titulo, paras), media_type=DOCX_MIME,
+                    headers={"Content-Disposition": 'attachment; filename="parecer_tempo_especial.docx"'})
+
+
+@api.get("/tempo-especial/consumidor/{te_id}/parecer")
+async def te_consumidor_parecer(te_id: str, formato: str = "docx", user=Depends(get_user)):
+    o = await db.tempo_especial.find_one({"te_id": te_id, "user_id": user["user_id"], "office_id": None}, {"_id": 0})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    return await _te_parecer_resp(o, formato)
+
+
+@api.get("/office/tempo-especial/{te_id}/parecer")
+async def te_office_parecer(te_id: str, formato: str = "docx", ctx=Depends(office_ctx)):
+    """Parecer em Word (editável, para o advogado ajustar e assinar) ou PDF."""
+    _no_apoio(ctx)
+    o = await db.tempo_especial.find_one({"te_id": te_id, "office_id": ctx["office_id"]}, {"_id": 0})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    u = await db.users.find_one({"user_id": ctx["user_id"]}, {"_id": 0, "name": 1})
+    jur = ((o.get("resultado") or {}).get("parecer") or {}).get("tipo") != "tecnico"
+    quem = f"{(u or {}).get('name') or 'Responsável'} – {ctx['office'].get('name') or ''}" + (" – OAB nº ________" if jur else "")
+    return await _te_parecer_resp(o, formato, quem)
 
 
 @api.get("/tempo-especial/consumidor/{te_id}/pdf")

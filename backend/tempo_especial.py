@@ -39,8 +39,17 @@ PARECER = (
     "Não invente número de processo; se não tiver certeza de um precedente, marque 'conferir'."
 )
 
+PARECER_TEC = (
+    " Inclua também no mesmo JSON o campo 'parecer' — PARECER TÉCNICO previdenciário sobre o tempo especial, em linguagem clara e objetiva, "
+    "para o usuário baixar e guardar ou levar a um profissional: "
+    '"parecer":{"ementa":"...","relatorio":"síntese dos documentos analisados","fundamentacao":["parágrafo com a norma aplicada a cada ponto"],'
+    '"conclusao":"conclusão técnica sobre o reconhecimento do tempo especial","ressalvas":["ponto que precisa ser comprovado ou conferido"]}. '
+    "Não é parecer jurídico: não indique estratégia processual."
+)
+
 AVISO = ("Análise técnica automática, feita a favor do segurado, a partir dos documentos enviados. Não substitui a decisão do INSS nem o trabalho de um advogado.")
 AVISO_PARECER = "Minuta gerada por IA para revisão: o parecer só vale depois de conferido e assinado pelo advogado responsável."
+AVISO_PARECER_TEC = "Parecer técnico gerado por IA a partir dos documentos enviados. Não é parecer jurídico e não substitui a decisão do INSS."
 
 SIT = ("Cumprido", "Não Cumprido")
 POSS = ("Possível", "Possível em parte", "Não possível com os documentos atuais")
@@ -50,7 +59,7 @@ def _s(v, n=1200) -> str:
     return str(v or "").strip()[:n]
 
 
-def normalizar(out: dict, advogado: bool) -> dict:
+def normalizar(out: dict, advogado: bool, tecnico: bool = False) -> dict:
     """Formato fixo do relatório: campos ausentes viram vazios e a situação só aceita Cumprido ou Não Cumprido."""
     def sit(v):
         return "Cumprido" if _s(v).lower().startswith("cumprido") else "Não Cumprido"
@@ -77,8 +86,9 @@ def normalizar(out: dict, advogado: bool) -> dict:
          "cumpridos": sum(1 for x in itens if x["situacao"] == "Cumprido"), "nao_cumpridos": sum(1 for x in itens if x["situacao"] != "Cumprido"),
          "meses_especiais": sum(p["meses"] for p in per if p["situacao"] == "Cumprido"), "aviso": AVISO}
     pa = out.get("parecer") if isinstance(out.get("parecer"), dict) else None
-    if advogado and pa:
+    if (advogado or tecnico) and pa:
         r["parecer"] = {"ementa": _s(pa.get("ementa"), 1500), "relatorio": _s(pa.get("relatorio"), 4000),
                         "fundamentacao": [_s(p, 2500) for p in pa.get("fundamentacao") or [] if _s(p)][:15],
-                        "conclusao": _s(pa.get("conclusao"), 3000), "ressalvas": [_s(p, 600) for p in pa.get("ressalvas") or [] if _s(p)][:10], "aviso": AVISO_PARECER}
+                        "conclusao": _s(pa.get("conclusao"), 3000), "ressalvas": [_s(p, 600) for p in pa.get("ressalvas") or [] if _s(p)][:10],
+                        "tipo": "juridico" if advogado else "tecnico", "aviso": AVISO_PARECER if advogado else AVISO_PARECER_TEC}
     return r

@@ -66,6 +66,7 @@ export default function Conferencia() {
   };
   const last = d?.conferences?.find((c: any) => !c.status || c.status === "pronto");
   const pdf = async () => { const t = await getToken(); Linking.openURL(`${API_URL}/api/conference/${last!.conf_id}/pdf?token=${encodeURIComponent(t || "")}`); };
+  const parecer = async (formato: "docx" | "pdf") => { const t = await getToken(); Linking.openURL(`${API_URL}/api/conference/${last!.conf_id}/parecer?formato=${formato}&token=${encodeURIComponent(t || "")}`); };
   const sendDoc = async (i: number, j: number, task: Task, photo: boolean) => {
     const key = `doc-${i}-${j}`;
     let file: { uri: string; name?: string; mimeType?: string } | null = null;
@@ -200,6 +201,8 @@ export default function Conferencia() {
               ) : null}
               <TempoConferido testID="conference-tempo" />
               <OfertasPagas slugs={CONECTADOS.conferencia} titulo="Deixe sua conferência mais completa" testID="conference-conectados" />
+              <PrimaryButton testID="conference-parecer-docx" title="Parecer em Word" variant="outline" onPress={() => parecer("docx")} />
+              <PrimaryButton testID="conference-parecer-pdf" title="Parecer em PDF" variant="outline" onPress={() => parecer("pdf")} />
               <PrimaryButton testID="conference-pdf" title="Baixar relatório em PDF" variant="secondary" onPress={pdf}
                 icon={<MaterialCommunityIcons name="file-pdf-box" size={24} color={colors.brandPrimary} />} />
               {(last.result as any).motor_id ? <PrimaryButton testID="conference-motor-pdf" title="Conferência regra por regra (PDF)" variant="outline"
