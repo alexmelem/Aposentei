@@ -1,0 +1,56 @@
+{
+  "summary": "Iteration 245 tested Respostas Prontas (WhatsApp quick replies), Painel do Funil, and a retest of the iter244 low-priority fixes. Backend: 19/19 tests in the new iter245 suite pass, and 11/11 in the iter244 suite pass (test_trava_nao_liberada now passes). Respostas: each profile gets its own default texts (escritório has 4 titles; contábil and empresa have their own). 'espaco' and pode_editar are correct (owner true, member false). PUT trims and saves, and GET (also for a member) returns the saved list. An empty list is accepted. Validation: title of 1 or 41 characters, text of 1001 characters, or 21 items each return 422; 40/1000/20 is accepted. Member PUT returns 403 so_proprietario. With the CRM inactive, GET, PUT and painel return 402 crm_inativo. Painel: 3, 6 and 12 months are correct for novos, contratados, honorarios, conversao, honorarios_periodo and honorarios_em_andamento (concluido is excluded), plus etapas and por_responsavel, using seeded created_at and contratado_em values. meses is clamped to 3..12, a non-number returns 422, and a member gets 403. A PATCH from captação to trabalho counts as contratado. The contábil profile returns termos.valor 'Mensalidade'. The renewal lock is now released even when renewal fails for lack of credit. UI at 390px and 1280px: crm-aba-painel is visible only to the owner, the 4 cards and the chart show correct values, and switching 3/6/12 changes the bar count to 3/6/12. Contábil shows 'Mensalidade contratados' and 'Contrato assinado'. WhatsApp: the 4 wa-resposta chips appear without a connection. A tap fills wa-texto with the first name and the space name. The owner's edit form (edit, remove, new, save) saves to the DB and updates the chips. A member sees the chips but not the edit button. Iter244 fixes verified: wa-erro buttons are stacked (324x64 each), wa-trocar opens the form directly, the pode_configurar fallback is false (code), except Exception (code), and the webhook-failure rollback (code). ONE MEDIUM BUG: when the conversation has no WhatsApp contact name (conversa.nome is empty) but is linked to a client, {nome} becomes empty. Results: 'Olá,! Aqui é do …' and 'para analisarmos…' in lowercase. This is exactly the case of the reviewer's conversation 5511912345678 (nome '' / cliente_nome 'Maria Souza'). No deprecated Expo packages in the reviewed files.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /office/whatsapp/conversas/{phone}/sugerir", "issue": "Now except Exception, so asyncio.CancelledError (client disconnect) no longer gives the credit back. The iter244 suggestion was a separate CancelledError branch that refunds and re-raises."},
+      {"endpoint": "PUT /office/whatsapp", "issue": "If the webhook update fails, wa is set to None. Credentials that were connected and working before (a 'Trocar dados' attempt with new data) are lost too. Consider restoring the previous wa document instead of None."},
+      {"endpoint": "GET /office/billing", "issue": "Returns 403 for a team member on every /escritorio load (console noise). Outside this iteration's scope."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CrmWhatsApp -> CrmRespostas nome", "issue": "CrmWhatsApp.tsx:182 passes conv.conversa.nome only. For conversations without senderName but linked to a client (conversa.cliente_nome), {nome} is replaced with ''. Results: 'Olá,! Aqui é do TEST_UI…' and 'para analisarmos o seu caso…' with a lowercase start. Reproduced in the UI, and the same happens on the reviewer's conversation 5511912345678 (nome '' / cliente_nome 'Maria Souza'). Fix: nome={conv?.conversa?.cliente_nome || conv?.conversa?.nome || ''}. Possibly prefer the client name when it exists, and fall back to neutral wording if both are empty.", "testID": "wa-resposta-0", "priority": "medium"},
+      {"component": "CrmRespostas salvar error", "issue": "An invalid save (1-character title) shows the generic 'Confira os dados digitados.'. The specific fallback (2 to 40 characters, up to 1,000) is never shown because msgErro maps the 422 to a generic message.", "testID": "wa-resp-salvar", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "CRM > Painel (390px, 12 months)", "issues": ["Month labels are cut to 'ja…', 'f…', 'm…' (numberOfLines=1 at about 20px per column). Show only the month initial or every other label, or scroll horizontally when there are 12 months on mobile."]},
+      {"screen": "CRM > WhatsApp chat (390px)", "issues": ["wa-respostas-editar (pencil) sits at the end of the horizontal chip row, at x≈765, off-screen. The owner must scroll sideways to find it. Put it first, or next to the lightning icon.", "Tapping a chip replaces any text already typed in wa-texto without warning.", "wa-texto stays about 50px tall, so long quick replies (Pedido de documentos) show only about 2 lines."]},
+      {"screen": "CRM > Painel (contábil)", "issues": ["'Mensalidade contratados' has a gender/number mismatch (should be 'Mensalidades contratadas'). The month line reads '1 fechados'. The 'trabalhos ainda não concluídos' subtitle uses law-office wording."]},
+      {"screen": "CRM > WhatsApp (team member)", "issues": ["A member sees 'WhatsApp desconectado. Toque para conectar e responder.' but cannot connect (pode_configurar false). The wording should say to ask the owner."]},
+      {"screen": "Respostas form", "issues": ["The sub-text only mentions {nome}; {espaco} is used in the defaults but not explained."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_crm_respostas_painel_iter245.py",
+    "/app/backend/tests/test_crm_wa_fixes_iter244.py",
+    "/app/backend/tests/ui_setup_iter245_painel.py",
+    "/app/test_reports/pytest/pytest_iter245.xml"
+  ],
+  "action_items": [
+    "CrmWhatsApp.tsx:182: pass the client name as a fallback (conv.conversa.cliente_nome || conv.conversa.nome) to CrmRespostas, so {nome} is not empty for linked conversations. Also handle the empty-name case in preencher: today it gives 'Olá,!' and a lowercase start.",
+    "CrmPainel: make the month labels readable at 390px with 12 months.",
+    "CrmRespostas: move the edit pencil to the start of the chip row (it is off-screen at 390px). Show a specific validation message on 422.",
+    "Optional: wording for contábil ('Mensalidades contratadas', singular/plural in the month lines). Member wording on the collapsed connect card.",
+    "Optional backend: refund the credit on CancelledError in sugerir. Restore the previous wa on webhook failure in PUT /office/whatsapp."
+  ],
+  "critical_code_review_comments": [
+    "server.py:22350: honorarios_em_andamento adds the full 'honorarios' of every trabalho-stage client. For contábil this is a monthly fee, so the label 'em andamento' is fine, but the value is MRR, not money left to receive.",
+    "server.py:22326: painel loads up to 5000 clients into memory with no aggregation. Fine for now; use $group with an aggregation pipeline if offices grow.",
+    "server.py:22237: except Exception no longer catches CancelledError, so a cancelled request keeps the 1 credit it charged.",
+    "CrmRespostas.tsx:20: a load error (e.g. 402) silently hides the row (setD(null)). Acceptable, but there is no retry.",
+    "server.py is about 22.9k lines (well above the 700-line guideline)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_crm_respostas_painel_iter245.py (new)",
+    "/app/backend/tests/ui_setup_iter245_painel.py (new; setup | setbad | state | clean)"
+  ],
+  "success_rate": {"backend": "100% (30/30: iter245 19/19 + iter244 11/11)", "frontend": "about 90% (all requested flows work; 1 medium bug: empty {nome} for linked conversations without a contact name)"},
+  "seed_data_creation": "Only TEST users, offices, credit grants, clients and conversations, created by fixtures and ui_setup_iter245_painel.py. All removed (verified: 0 leftovers). of_a9afc3c07a08 not modified: no crm_respostas field, wa={segredo:'segtest123', instance_id:'x'}.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && pytest -n 0 tests/test_crm_respostas_painel_iter245.py tests/test_crm_wa_fixes_iter244.py. UI: python tests/ui_setup_iter245_painel.py setup writes /tmp/ui_iter245.json with tok (owner), mtok (member) and ctok (contábil owner). The escritório office has 3 conversations: 5511988880001 has senderName and no client; 5521977770002 is linked; 5531966660003 has no senderName and is linked to 'TEST Joana Lima' (use it to check the {nome} fallback). It also has 3 clients with honorarios. Then set localStorage 'inss_facil_token' = JSON.stringify(tok), open /escritorio > office-tab-CRM > crm-aba-painel or crm-aba-whatsapp. Conversation rows use testID wa-conversa-{phone}. 'setbad' shows wa-erro. 'clean' removes everything. Owner login via API: POST /api/auth/login returns session_token.",
+  "rca_of_issue": "Empty {nome}: the GET /office/whatsapp/conversas/{phone} payload has conversa.nome (the WhatsApp senderName, '' when the webhook has none) and conversa.cliente_nome (the linked CRM client). CrmWhatsApp passes only conversa.nome to CrmRespostas, so preencher replaces {nome} with ''. The cleanup regexes then produce 'Olá,!' and strip the leading ', ' to leave a lowercase start."
+}

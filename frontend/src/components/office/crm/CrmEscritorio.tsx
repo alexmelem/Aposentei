@@ -8,6 +8,7 @@ import { CrmFunil } from "./CrmFunil";
 import { CrmTarefas } from "./CrmTarefas";
 import { CrmAtivacao } from "./CrmAtivacao";
 import { CrmWhatsApp } from "./CrmWhatsApp";
+import { CrmPainel } from "./CrmPainel";
 import { cs, TERMOS_PADRAO } from "./estilo";
 
 type Fab = (a: { label: string; onPress: () => void } | null) => void;
@@ -20,11 +21,11 @@ export function CrmEscritorio({ wide, onFab }: { wide: boolean; onFab?: Fab }) {
   const [err, setErr] = useState<string | null>(null);
   const load = useCallback(() => api<any>("/office/crm/estado").then((r) => { setEstado(r); setErr(null); }).catch((e) => setErr(msgErro(e))), []);
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { if (!estado?.ativo || aba === "whatsapp") onFab?.(null); }, [estado, aba, onFab]);
+  useEffect(() => { if (!estado?.ativo || aba === "whatsapp" || aba === "painel") onFab?.(null); }, [estado, aba, onFab]);
 
-  const abas: [string, string][] = [["funil", t.pessoas], ["tarefas", "Tarefas e prazos"], ...(Platform.OS === "web" ? [["whatsapp", "WhatsApp"] as [string, string]] : [])];
-  const titulo = aba === "funil" ? t.titulo_funil : aba === "tarefas" ? t.titulo_tarefas : "Conversas do WhatsApp";
-  const sub = aba === "funil" ? t.sub_funil : aba === "tarefas" ? t.sub_tarefas : "Responda e cadastre a partir da conversa";
+  const abas: [string, string][] = [["funil", t.pessoas], ["tarefas", "Tarefas e prazos"], ...(Platform.OS === "web" ? [["whatsapp", "WhatsApp"] as [string, string]] : []), ...(estado?.pode ? [["painel", "Painel"] as [string, string]] : [])];
+  const titulo = aba === "funil" ? t.titulo_funil : aba === "tarefas" ? t.titulo_tarefas : aba === "painel" ? "Painel do funil" : "Conversas do WhatsApp";
+  const sub = aba === "funil" ? t.sub_funil : aba === "tarefas" ? t.sub_tarefas : aba === "painel" ? "Entradas, contratações e valores por mês" : "Responda e cadastre a partir da conversa";
   return (
     <View style={{ gap: spacing.sm }} testID="crm-escritorio">
       <View style={cs.head}>
@@ -38,7 +39,7 @@ export function CrmEscritorio({ wide, onFab }: { wide: boolean; onFab?: Fab }) {
         <Opcoes itens={abas} valor={aba} onMudar={setAba} prefixo="crm-aba" />
         {aba === "funil" ? <CrmFunil wide={wide} onFab={onFab} onTermos={setT} />
           : aba === "tarefas" ? <CrmTarefas wide={wide} onFab={onFab} onTermos={setT} />
-          : <CrmWhatsApp wide={wide} />}
+          : aba === "painel" ? <CrmPainel wide={wide} /> : <CrmWhatsApp wide={wide} />}
       </>}
     </View>
   );

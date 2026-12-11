@@ -7,6 +7,7 @@ import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { Folha, Opcoes } from "./Folha";
 import { cs } from "./estilo";
+import { CrmRespostas } from "./CrmRespostas";
 
 const fone = (p: string) => (p.length >= 12 ? `+${p.slice(0, 2)} (${p.slice(2, 4)}) ${p.slice(4, -4)}-${p.slice(-4)}` : p);
 
@@ -177,12 +178,14 @@ export function CrmWhatsApp({ wide }: { wide: boolean }) {
           </View>
         ))}
       </ScrollView>
-      {conectado ? <View style={cs.row}>
-        <TextInput testID="wa-texto" style={[cs.input, { flex: 1 }]} value={texto} onChangeText={setTexto} placeholder="Escreva a resposta" placeholderTextColor={colors.muted} onSubmitEditing={enviar} />
+      {!conectado ? <Text style={cs.p}>Conecte o WhatsApp para enviar as respostas.</Text> : null}
+      <CrmRespostas nome={conv?.conversa?.cliente_nome || conv?.conversa?.nome || ""} onUsar={setTexto} />
+      <View style={cs.row}>
+        <TextInput testID="wa-texto" multiline style={[cs.input, { flex: 1 }]} value={texto} onChangeText={setTexto} placeholder="Escreva a resposta" placeholderTextColor={colors.muted} onSubmitEditing={enviar} />
         <Pressable testID="wa-enviar" onPress={enviar} style={[cs.icone, { backgroundColor: colors.brandPrimary }]} accessibilityLabel="Enviar">
           <MaterialCommunityIcons name="send" size={22} color={colors.onBrandPrimary} />
         </Pressable>
-      </View> : <Text style={cs.p}>Conecte o WhatsApp para responder.</Text>}
+      </View>
     </View>
   ) : null;
 
@@ -191,7 +194,7 @@ export function CrmWhatsApp({ wide }: { wide: boolean }) {
       {!conectado ? (lista.length && !verForm && !st.configurado ? (
         <Pressable testID="wa-mostrar-conectar" onPress={() => setVerForm(true)} style={[cs.card, cs.row]}>
           <MaterialCommunityIcons name="whatsapp" size={22} color="#25D366" />
-          <Text style={[cs.t, { flex: 1 }]}>WhatsApp desconectado. Toque para conectar e responder.</Text>
+          <Text style={[cs.t, { flex: 1 }]}>{st.pode_configurar ? "WhatsApp desconectado. Toque para conectar e responder." : "WhatsApp desconectado. Peça ao proprietário para conectar."}</Text>
           <MaterialCommunityIcons name="chevron-down" size={22} color={colors.muted} />
         </Pressable>
       ) : <Conectar st={st} onMudou={loadSt} onDesligar={desligar} />) : (

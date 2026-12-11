@@ -22102,6 +22102,7 @@ async def wa_conectar(body: WaConectarIn, req: Request, ctx=Depends(crm_ctx)):
     if ctx["role"] != "proprietario" and not ctx.get("isento"):
         raise HTTPException(status_code=403, detail="so_proprietario")
     oid = ctx["office_id"]
+    anterior = (await db.offices.find_one({"office_id": oid}, {"_id": 0, "wa": 1}) or {}).get("wa")
     teste = (body.instance_id.strip(), body.instance_token.strip(), body.client_token.strip())
     try:  # confere na Z-API antes de salvar: dados recusados não ficam gravados
         await _wa_call({}, "GET", "/status", creds=teste)
@@ -22118,7 +22119,7 @@ async def wa_conectar(body: WaConectarIn, req: Request, ctx=Depends(crm_ctx)):
     try:
         await _wa_call(o, "PUT", "/update-webhook-received", {"value": url})  # mensagens recebidas
     except HTTPException:
-        await db.offices.update_one({"office_id": oid}, {"$set": {"wa": None}})  # sem webhook não adianta guardar
+        await db.offices.update_one({"office_id": oid}, {"$set": {"wa": anterior}})  # sem webhook, volta a conexão anterior
         raise
     with suppress(HTTPException):
         await _wa_call(o, "PUT", "/update-notify-sent-by-me", {"notifySentByMe": True})  # o que a equipe responde pelo celular também entra
@@ -22234,7 +22235,7 @@ async def wa_sugerir(phone: str, ctx=Depends(crm_ctx)):
     try:
         raw = await _llm_send(sistema, conv, fast=True, finalidade="crm_whatsapp")
         r = json.loads(re.search(r"\{[\s\S]*\}", raw).group(0))
-    except Exception as e:  # qualquer falha (inclusive falta de aceite da IA) devolve o crédito
+    except (Exception, asyncio.CancelledError) as e:  # qualquer falha (inclusive aceite da IA ou cancelamento) devolve o crédito
         logger.warning("crm whatsapp sugerir: %s", e)
         if gid:
             await db.credit_grants.update_one({"grant_id": gid}, {"$inc": {"quantidade": 1}})  # estorno
@@ -22264,6 +22265,102 @@ async def wa_cadastrar(phone: str, body: WaCadastrarIn, ctx=Depends(crm_ctx)):
     await db.office_crm_contatos.insert_one(_repo(ctx).doc({"contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": cid, "tipo": "whatsapp",
                                                             "texto": texto[:6000], "por": ctx["user_id"], "em": now_utc()}))
     return {"client_id": cid, "nome": body.name or cv.get("nome")}
+
+
+# ---- Respostas prontas do WhatsApp e painel do funil
+CRM_RESPOSTAS_PADRAO = {
+    "escritorio": [
+        ("Boas-vindas", "Olá, {nome}! Aqui é do {espaco}. Recebemos sua mensagem e já vamos te atender."),
+        ("Pedido de documentos", "{nome}, para analisarmos o seu caso, envie por aqui: documento com foto (RG ou CNH), CPF, comprovante de residência, carteira de trabalho e o extrato do CNIS (Meu INSS)."),
+        ("Agendar conversa", "{nome}, podemos conversar por ligação? Me diga o melhor dia e horário para você."),
+        ("Documentos recebidos", "Recebemos seus documentos, {nome}. Obrigado! Vamos analisar e te damos retorno em breve."),
+    ],
+    "contabil": [
+        ("Boas-vindas", "Olá, {nome}! Aqui é da {espaco}. Recebemos sua mensagem e já vamos te atender."),
+        ("Documentos do mês", "{nome}, para fecharmos o mês, envie por aqui as notas fiscais, os extratos bancários e as informações da folha."),
+        ("Guia disponível", "{nome}, sua guia já está disponível. Pague até o vencimento para evitar multa e juros."),
+        ("Documentos recebidos", "Recebemos seus documentos, {nome}. Obrigado! Avisamos assim que o fechamento estiver pronto."),
+    ],
+    "empresa": [
+        ("Boas-vindas", "Olá, {nome}! Aqui é do RH da {espaco}. Recebemos sua solicitação e já vamos te atender."),
+        ("Pedido de documentos", "{nome}, para seguirmos com a sua solicitação, envie por aqui: documento com foto, carteira de trabalho e atestados ou laudos que tiver."),
+        ("Solicitação em andamento", "{nome}, sua solicitação está em andamento. Avisamos por aqui assim que houver novidade."),
+        ("Documentos recebidos", "Recebemos seus documentos, {nome}. Obrigado!"),
+    ],
+}
+
+
+class CrmRespostaIn(BaseModel):
+    titulo: str = Field(min_length=2, max_length=40)
+    texto: str = Field(min_length=2, max_length=1000)
+
+
+class CrmRespostasIn(BaseModel):
+    respostas: list[CrmRespostaIn] = Field(max_length=20)
+
+
+@api.get("/office/crm/respostas")
+async def crm_respostas(ctx=Depends(crm_ctx)):
+    o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "crm_respostas": 1, "name": 1, "kind": 1}) or {}
+    rs = o.get("crm_respostas")
+    if rs is None:
+        rs = [{"titulo": t, "texto": x} for t, x in CRM_RESPOSTAS_PADRAO.get(o.get("kind") or "escritorio", CRM_RESPOSTAS_PADRAO["escritorio"])]
+    return {"respostas": rs, "espaco": o.get("name") or "", "pode_editar": ctx["role"] == "proprietario" or bool(ctx.get("isento"))}
+
+
+@api.put("/office/crm/respostas")
+async def crm_respostas_salvar(body: CrmRespostasIn, ctx=Depends(crm_ctx)):
+    if ctx["role"] != "proprietario" and not ctx.get("isento"):
+        raise HTTPException(status_code=403, detail="so_proprietario")
+    rs = [{"titulo": r.titulo.strip(), "texto": r.texto.strip()} for r in body.respostas]
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"crm_respostas": rs}})
+    return {"respostas": rs}
+
+
+@api.get("/office/crm/painel")
+async def crm_painel(meses: int = 6, ctx=Depends(crm_ctx)):
+    """Painel do dono: quantos entram e quantos são contratados por mês, e quanto somam os honorários."""
+    if not _crm_tudo(ctx):
+        raise HTTPException(status_code=403, detail="so_proprietario")
+    meses = max(3, min(12, meses))
+    m = _crm_m(ctx)
+    rows = await db.office_clients.find(_repo(ctx).f(), {"_id": 0, "client_id": 1, "created_at": 1, "contratado_em": 1, "honorarios": 1, "etapa": 1,
+                                                          "responsavel": 1, "created_by": 1}).to_list(5000)
+    hoje = datetime.now(TZ)
+    chaves = []
+    y, mo = hoje.year, hoje.month
+    for _ in range(meses):
+        chaves.append(f"{y:04d}-{mo:02d}")
+        y, mo = (y - 1, 12) if mo == 1 else (y, mo - 1)
+    chaves.reverse()
+    mes = {k: {"mes": k, "novos": 0, "contratados": 0, "honorarios": 0.0} for k in chaves}
+    ch = lambda d: _aware(d).astimezone(TZ).strftime("%Y-%m") if d else None  # noqa: E731
+    por_etapa = {k: 0 for k in m["etapas"]}
+    carteira = 0.0
+    nomes = {e["user_id"]: e["nome"] for e in await _crm_equipe(ctx)}
+    resp: dict = {}
+    for c in rows:
+        e = _crm_etapa(c)
+        por_etapa[e] += 1
+        h = float(c.get("honorarios") or 0)
+        if (k := ch(c.get("created_at"))) in mes:
+            mes[k]["novos"] += 1
+        if (k := ch(c.get("contratado_em"))) in mes:
+            mes[k]["contratados"] += 1
+            mes[k]["honorarios"] += h
+        if m["funil_da"][e] == "trabalho" and e != "concluido":
+            carteira += h
+        if c.get("contratado_em"):
+            r = resp.setdefault(c.get("responsavel") or c.get("created_by"), {"contratados": 0, "honorarios": 0.0})
+            r["contratados"] += 1
+            r["honorarios"] += h
+    lista = [mes[k] for k in chaves]
+    novos, contr = sum(x["novos"] for x in lista), sum(x["contratados"] for x in lista)
+    return {"meses": lista, "total_novos": novos, "total_contratados": contr, "honorarios_periodo": round(sum(x["honorarios"] for x in lista), 2),
+            "conversao": round(100 * contr / novos) if novos else 0, "honorarios_em_andamento": round(carteira, 2),
+            "etapas": [{"key": k, "label": v, "funil": m["funis"][m["funil_da"][k]][0], "count": por_etapa[k]} for k, v in m["etapas"].items()],
+            "por_responsavel": sorted([{"nome": nomes.get(u) or "Ex-membro", **v} for u, v in resp.items()], key=lambda x: -x["honorarios"]),
+            "termos": m["termos"]}
 
 
 async def _crm_lembretes_uma_vez():
