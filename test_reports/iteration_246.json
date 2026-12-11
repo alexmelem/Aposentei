@@ -1,0 +1,58 @@
+{
+  "summary": "Iteration 246 tested the Pós-atendimento funnels, the Evolution API WhatsApp backend (no server configured), Evolution billing (_evo_pago), the Evolution webhook, bulk messaging (Disparo em massa: backend, worker and UI), and the iter245 fixes. Backend: 15/15 in the new iter246 suite. The iter245 suite is 19/19 after 2 outdated assertions were updated (painel etapas now include Pós-atendimento/Relacionamento, which is expected). The iter244 suite is 11/11. Funnels: escritório has Captação/Trabalho/Pós-atendimento (Clientes ativos, Processos finalizados), contábil has Relacionamento (Clientes ativos, Contratos encerrados), and empresa has Histórico (Colaboradores ativos, Casos finalizados). 'concluido' is no longer in Trabalho. A legacy client with etapa concluido appears in pos. contratado_em is set only the first time (captação→ativo, then back to triagem and on to documentacao keeps the original value). Evolution: GET /office/whatsapp returns evolution_disponivel:false, evo_custo:2 and provedor:null. POST /office/whatsapp/evolution returns 409 evolution_indisponivel for the owner and 403 for a member. The webhook handles messages.upsert and MESSAGES_UPSERT, conversation, extendedTextMessage, and pushName as the name. messageTimestamp is in seconds. @lid uses remoteJidAlt, @g.us is ignored, a duplicate id is ignored, and a wrong segredo returns 404. _evo_pago: an expired month with renovar=true charges 2 credits once (one cobranças doc tipo whatsapp_evolution, wa_evo_ate +30d, and a second GET does not charge again). renovar=false returns sem_credito with no charge. With no balance it returns sem_credito:true and wa_evo_ate is restored. An exempt (admin) owner gets evo_custo 0 and no charge. Disparo: 409 whatsapp_nao_conectado, 422 etapa_invalida, 422 sem_destinatarios, 422 for a short text, 403 for a member on POST, GET list and cancelar, 409 disparo_em_andamento, and cancelar returns 200 and then 404. Previa: total 2, sem_whatsapp 1, nomes are correct, and an 11-digit phone gets 55 added. Worker with a fake Evolution WhatsApp: every attempt becomes 'falha' and the disparo ends 'concluido' with falhas=2 and falhas_nomes listed. The gap between sends was within 6-12 s. UI at 390px: the 3 funnel cards fit (scrollWidth 390, about 111px each), but the labels are cut to 'Ca…', 'Tra…', 'Pó…'. The Pós tab shows Clientes ativos (3) and Processos finalizados (1). wa-escolher shows 'Conectar pelo app' with 2 créditos/mês and wa-evo-indisponivel 'Em preparação…'. wa-escolher-zapi opens the form, and wa-voltar-escolha (324x44) goes back. wa-sem-credito appears, and Renovar shows the clear evolution_indisponivel message. A member does not get the Disparo or Painel tabs. Disparo full flow: disp-etapa-* chips (44px), disp-previa '3 pessoa(s) com WhatsApp · 1 sem número válido…', disp-revisar (disabled until etapas and text are set) leads to disp-confirmar and disp-msg. The list shows progress and disp-cancelar (324x44), and disp-revisar is disabled while a send is running. After about 30 s the list shows 'Concluído 0 de 3 enviadas · 3 falharam' with names. A second disparo was cancelled and shows 'Cancelado'. Iter245 retest: {nome} now uses cliente_nome, the pencil is at the start of the chip row (x=61), 12-month labels are initials (J F M…), the member wording says 'Peça ao proprietário', the sugerir refund also covers CancelledError (code), and the webhook failure restores the previous wa (code). No deprecated Expo packages.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST/PATCH /office/crm/clientes (history text)", "issue": "server.py:~21900 and ~21930 always use m['funis']['trabalho'][0]. A client created in or moved to Pós-atendimento gets 'Cliente cadastrado direto em Trabalho (Clientes ativos).' and 'Contratado: enviado para Trabalho (Processos finalizados).' (verified in office_crm_contatos). Use m['funis'][m['funil_da'][etapa]][0]."},
+      {"endpoint": "_disp_passo worker", "issue": "If the provider is down (Evolution 409/424, or Z-API offline), every destination is marked 'falha' one by one. A 300-person disparo burns through as failures in about 45 minutes, with no pause or retry. Consider pausing after N consecutive provider errors. Also, 'pausado' is terminal: there is no resume endpoint or UI, and it cannot be cancelled."},
+      {"endpoint": "_disp_passo {nome} removal", "issue": "re.sub(r',?\\s*\\{nome\\}\\s*,?', ' ') has no punctuation cleanup (the frontend preencher has it). 'Olá, {nome}! …' becomes 'Olá ! …' for a client without a name. Low impact because names are usually required."},
+      {"endpoint": "GET /office/crm/disparos/previa", "issue": "Not owner-restricted (POST, list and cancel are). A member can call it and gets counts or names of their own clients. Low."},
+      {"endpoint": "POST /office/whatsapp/conversas/{phone}/sugerir", "issue": "except (Exception, asyncio.CancelledError) refunds, then raises HTTPException 424 instead of re-raising CancelledError. This swallows task cancellation. Re-raise CancelledError after the refund."},
+      {"endpoint": "POST /whatsapp/entrada (Evolution)", "issue": "reactionMessage, protocolMessage (edit or delete) and similar upserts are stored as '[mensagem]' and increment nao_lidas. Consider ignoring message types that are not content."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CrmFunil funnel cards (390px)", "issue": "The 3 cards fit, but the labels are truncated to 'Ca…', 'Tra…', 'Pó…' (an icon plus a numberOfLines=1 label in about 111px). Users can't tell the funnels apart. Stack the icon above the label, use shorter labels or a smaller font, or allow 2 lines. Trabalho and Pós also use the same icon (briefcase-check-outline). Reference: CrmFunil.tsx:46-49", "testID": "crm-funil-pos", "priority": "medium"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "CRM > Disparo em massa", "issues": ["A disparo where every send failed (0 de 3 enviadas · 3 falharam) shows 'Concluído' in green, and the progress bar is full in accent colour. Show 'Concluído com falhas' or an error colour, and show failures in a separate bar colour.", "The success disp-msg 'Disparo iniciado…' stays after the disparo finishes."]},
+      {"screen": "CRM > WhatsApp (Evolution)", "issues": ["wa-erro for provedor evolution still shows the button label 'Trocar dados', which disconnects. Use 'Usar minha conta Z-API' or 'Cancelar conexão' for evolution.", "A member sees 'O WhatsApp ainda não foi conectado' when the Evolution month has expired (sem_credito), but it is configured. Say that the connection has expired and to ask the owner.", "wa-respostas-editar pencil is 52x40 (below the 44px minimum touch target)."]},
+      {"screen": "CRM > Painel (contábil)", "issues": ["The sub-text 'trabalhos ainda não concluídos' (CrmPainel.tsx:39) is still law-office wording for all profiles. The 'em andamento' value excludes Pós/Relacionamento 'Clientes ativos', so contábil MRR from active clients is not counted."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_crm_evo_disparo_iter246.py",
+    "/app/backend/tests/ui_setup_iter246_disparo.py",
+    "/app/backend/tests/test_crm_respostas_painel_iter245.py",
+    "/app/backend/tests/test_crm_wa_fixes_iter244.py",
+    "/app/test_reports/pytest/pytest_iter246.xml"
+  ],
+  "action_items": [
+    "CrmFunil.tsx:46-49: make the funnel labels readable at 390px (now 'Ca…/Tra…/Pó…'). Use a distinct icon for Pós-atendimento.",
+    "server.py crm_cliente_criar/editar history text: use the destination funnel name instead of always funis['trabalho'].",
+    "Disparo worker: pause on repeated provider errors instead of failing everyone. Add resume or cancel for 'pausado'.",
+    "CrmDisparo: use a different status label or colour when falhas == total (or > 0). Clear disp-msg when the disparo finishes.",
+    "Optional: punctuation cleanup for empty {nome} in _disp_passo; owner check on disparos/previa; re-raise CancelledError in sugerir; evolution wording on wa-erro and for the member when expired; 44px pencil; contábil painel sub-text."
+  ],
+  "critical_code_review_comments": [
+    "_evo_pago is called from GET /office/whatsapp for any role, so a member's visit (or the 20 s polling) can trigger the 2-credit renewal. The find_one_and_update lock keeps it to one charge (verified). Acceptable, but undocumented.",
+    "_disp_passo does not check wa_evo_ate (the paid month) while sending; only POST checks it. A long disparo can continue a bit after the month ends. Negligible.",
+    "_disp_loop is wrapped in suppress(Exception) with no logging. A bug in _disp_passo would fail silently every 3 s. Log the exception.",
+    "CrmRespostas salvar catch maps every error (including 403 or network) to the validation message. Fine for 422 only.",
+    "server.py is now about 23.1k lines (well above the 700-line guideline)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_crm_evo_disparo_iter246.py (new)",
+    "/app/backend/tests/ui_setup_iter246_disparo.py (new; setup | nowa | semcredito | evo | state | clean)",
+    "/app/backend/tests/test_crm_respostas_painel_iter245.py (updated 2 assertions to the new 3-funnel model)"
+  ],
+  "success_rate": {"backend": "100% (45/45: iter246 15/15, iter245 19/19, iter244 11/11)", "frontend": "about 90% (all requested flows work; medium issue: funnel card labels truncated at 390px)"},
+  "seed_data_creation": "TEST users, offices, credit grants, clients, conversations and disparos only, created by fixtures and ui_setup_iter246_disparo.py. All removed (verified: 0 leftovers, 0 disparos 'enviando'). of_a9afc3c07a08 not modified: wa={segredo:'segtest123', instance_id:'x'}, no disparos.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && pytest -n 0 tests/test_crm_evo_disparo_iter246.py tests/test_crm_respostas_painel_iter245.py tests/test_crm_wa_fixes_iter244.py (the disparo test waits about 25 s for the worker). UI: python tests/ui_setup_iter246_disparo.py setup writes /tmp/ui_iter246.json with tok (owner) and mtok (member). Clients: 3 in ativo (1 without a phone), 1 in concluido, 1 in triagem. Set localStorage 'inss_facil_token' = JSON.stringify(tok), open /escritorio, then office-tab-CRM, then crm-aba-disparo or crm-aba-whatsapp. Modes: 'evo' (fake Evolution with a paid month, so disparos run and fail), 'semcredito' (expired, 0 balance, shows wa-sem-credito), 'nowa', and 'clean'. The Evolution server is not configured (EVOLUTION_API_URL/KEY missing), so a real QR or send cannot be tested yet.",
+  "rca_of_issue": "Funnel label truncation: CrmFunil puts a 22px icon and the label in one row with numberOfLines=1, inside flex:1 cards (3 cards at 390px, about 111px each, minus padding), leaving about 45px for text. History text: crm_cliente_criar/editar format the message with m['funis']['trabalho'][0] whenever the destination funnel is not captação, which predates the new 'pos' funnel."
+}

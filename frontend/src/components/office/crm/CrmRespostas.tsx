@@ -4,7 +4,6 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
-import { msgErro } from "@/src/utils/erro";
 import { Folha } from "./Folha";
 import { cs } from "./estilo";
 
@@ -35,7 +34,7 @@ export function CrmRespostas({ nome, onUsar }: { nome: string; onUsar: (t: strin
     <View style={{ gap: 4 }} testID="wa-respostas">
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs, alignItems: "center" }} keyboardShouldPersistTaps="handled">
         <MaterialCommunityIcons name="lightning-bolt-outline" size={20} color={colors.warning} />
-        {d.pode_editar ? <Pressable testID="wa-respostas-editar" onPress={() => { setRs(d.respostas.map((r) => ({ ...r }))); setErr(null); setEditar(true); }} style={[cs.chip, { minHeight: 40 }]} accessibilityLabel="Editar respostas prontas">
+        {d.pode_editar ? <Pressable testID="wa-respostas-editar" onPress={() => { setRs(d.respostas.map((r) => ({ ...r }))); setErr(null); setEditar(true); }} style={[cs.chip, { minHeight: 44 }]} accessibilityLabel="Editar respostas prontas">
           <MaterialCommunityIcons name="pencil-outline" size={18} color={colors.onSurface} />
         </Pressable> : null}
         {d.respostas.map((r, i) => (

@@ -200,7 +200,7 @@ class TestPainel:
         cnt = {e["key"]: e["count"] for e in d["etapas"]}
         assert cnt["triagem"] == 1 and cnt["documentacao"] == 1 and cnt["concluido"] == 1 and cnt["analise"] == 1 and cnt["proposta"] == 1
         assert sum(cnt.values()) == 5
-        assert {e["funil"] for e in d["etapas"]} == {"Captação", "Trabalho"}
+        assert {e["funil"] for e in d["etapas"]} == {"Captação", "Trabalho", "Pós-atendimento"}
         pr = {r["nome"]: r for r in d["por_responsavel"]}
         print(d["por_responsavel"])
         assert pr["TEST_Membro Painel"]["contratados"] == 1 and pr["TEST_Membro Painel"]["honorarios"] == 3000
@@ -221,7 +221,7 @@ class TestPainel:
         assert d.status_code == 200, d.text
         j = d.json()
         assert j["termos"]["valor"] == "Mensalidade" and j["total_novos"] == 0 and j["conversao"] == 0
-        assert {e["funil"] for e in j["etapas"]} == {"Prospecção", "Carteira"}
+        assert {e["funil"] for e in j["etapas"]} == {"Prospecção", "Carteira", "Relacionamento"}
 
 
 class TestTravaRenovacao:

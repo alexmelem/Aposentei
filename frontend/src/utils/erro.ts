@@ -15,6 +15,10 @@ export function msgErro(e: any, padrao = "Não foi possível concluir agora. Ten
   if (m === "whatsapp_indisponivel") return "O WhatsApp não respondeu agora. Confira os dados da Z-API e tente de novo.";
   if (m === "area_invalida") return "Escolha uma das áreas da lista.";
   if (m === "ai_failed") return "A IA não conseguiu responder agora. Tente de novo em instantes.";
+  if (m === "evolution_indisponivel") return "A conexão pelo app ainda não está disponível. Use a sua conta Z-API.";
+  if (m === "disparo_em_andamento") return "Já há um disparo em andamento. Espere terminar ou pare o envio.";
+  if (m === "sem_destinatarios") return "Ninguém nas etapas escolhidas tem WhatsApp válido.";
+  if (m === "disparo_grande") return "Máximo de 300 pessoas por disparo. Escolha menos etapas.";
   if (m === "conversa_vazia") return "Esta conversa ainda não tem mensagens.";
   if (m === "so_proprietario") return "Só o proprietário pode fazer isso.";
   if (m === "responsavel_invalido") return "Escolha alguém da equipe ativa.";

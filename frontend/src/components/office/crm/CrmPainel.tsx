@@ -36,7 +36,7 @@ export function CrmPainel({ wide }: { wide: boolean }) {
         <Numero testID="crm-painel-novos" titulo={`${T.pessoas} novos`} valor={String(d.total_novos)} sub={`nos últimos ${meses} meses`} />
         <Numero testID="crm-painel-contratados" titulo={T.contratado === "Contratado" ? "Contratados" : T.contratado} valor={String(d.total_contratados)} sub={`${d.conversao}% dos que entraram`} />
         <Numero testID="crm-painel-honorarios" titulo={`${T.valor} no período`} valor={money(d.honorarios_periodo) || "R$ 0,00"} sub={`nos últimos ${meses} meses`} />
-        <Numero testID="crm-painel-andamento" titulo={`${T.valor} em andamento`} valor={money(d.honorarios_em_andamento) || "R$ 0,00"} sub="trabalhos ainda não concluídos" />
+        <Numero testID="crm-painel-andamento" titulo={`${T.valor} em andamento`} valor={money(d.honorarios_em_andamento) || "R$ 0,00"} sub="em andamento, sem os finalizados" />
       </View>
       <View style={cs.card} testID="crm-painel-grafico">
         <Text style={cs.label}>Por mês</Text>

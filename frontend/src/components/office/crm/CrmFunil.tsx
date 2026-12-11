@@ -43,12 +43,12 @@ export function CrmFunil({ wide, onFab, onTermos }: { wide: boolean; onFab?: (a:
       {!busca ? <View style={cs.row} testID="crm-funis">
         {d.funis.map((f: any) => (
           <Pressable key={f.key} testID={`crm-funil-${f.key}`} onPress={() => trocarFunil(f.key)} accessibilityRole="tab" accessibilityState={{ selected: funil === f.key }}
-            style={[cs.card, { flex: 1, minHeight: 64, gap: 2, paddingVertical: spacing.xs }, funil === f.key && { borderColor: colors.accent, borderWidth: 2, backgroundColor: colors.surface }]}>
-            <View style={cs.row}>
-              <MaterialCommunityIcons name={f.key === "captacao" ? "account-search-outline" : "briefcase-check-outline"} size={22} color={funil === f.key ? colors.warning : colors.muted} />
-              <Text style={[cs.nome, { fontSize: 16 }]} numberOfLines={1}>{f.label}</Text>
+            style={[cs.card, { flex: 1, minHeight: 64, gap: 2, paddingVertical: spacing.xs, paddingHorizontal: spacing.xs, alignItems: wide ? "flex-start" : "center" }, funil === f.key && { borderColor: colors.accent, borderWidth: 2, backgroundColor: colors.surface }]}>
+            <View style={[cs.row, { gap: 4 }, !wide && { flexDirection: "column" }]}>
+              <MaterialCommunityIcons name={f.key === "captacao" ? "account-search-outline" : f.key === "trabalho" ? "briefcase-outline" : "account-heart-outline"} size={22} color={funil === f.key ? colors.warning : colors.muted} />
+              <Text style={[cs.nome, { fontSize: wide ? 16 : 14, flex: wide ? 1 : 0, textAlign: wide ? "left" : "center" }]} numberOfLines={2}>{f.label}</Text>
             </View>
-            <Text style={cs.p}>{f.count} {f.count === 1 ? T.pessoa.toLowerCase() : T.pessoas.toLowerCase()}</Text>
+            <Text style={[cs.p, !wide && { fontSize: 13, textAlign: "center" }]}>{f.count} {f.count === 1 ? T.pessoa.toLowerCase() : T.pessoas.toLowerCase()}</Text>
           </Pressable>
         ))}
       </View> : null}
