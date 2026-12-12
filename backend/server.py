@@ -22659,87 +22659,14 @@ async def _wa_call(o: dict, method: str, path: str, body: Optional[dict] = None,
 
 
 async def _wa_office(ctx: dict) -> dict:
-    return await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "office_id": 1, "wa": 1, "kind": 1, "wa_evo_ate": 1, "wa_evo_renovar": 1}) or {"office_id": ctx["office_id"]}
-
-
-# Evolution API: servidor único da Aposentei (EVOLUTION_API_URL + EVOLUTION_API_KEY); cada espaço ganha a própria instância e só lê o QR code.
-EVO_CUSTO_MES = 2  # créditos por mês, além do CRM (a Z-API do próprio espaço não tem custo extra)
-
-
-def _evo_cfg() -> Optional[tuple]:
-    u, k = os.environ.get("EVOLUTION_API_URL", "").strip().rstrip("/"), os.environ.get("EVOLUTION_API_KEY", "").strip()
-    if u and not u.startswith(("http://", "https://")):
-        u = "https://" + u  # endereço salvo sem o https://
-    return (u, k) if u and k else None
-
-
-def _evo_inst(oid: str) -> str:
-    return f"aposentei_{oid}"
-
-
-def _wa_evo(o: dict) -> bool:
-    return ((o or {}).get("wa") or {}).get("provedor") == "evolution"
-
-
-async def _evo_call(method: str, path: str, body: Optional[dict] = None, ok404: bool = False) -> dict:
-    cfg = _evo_cfg()
-    if not cfg:
-        raise HTTPException(status_code=409, detail="evolution_indisponivel")
-    try:
-        async with httpx.AsyncClient(timeout=25) as hc:
-            r = await hc.request(method, cfg[0] + path, json=body, headers={"apikey": cfg[1]})
-    except httpx.HTTPError as e:
-        logger.warning("evolution %s: %s", path, e)
-        raise HTTPException(status_code=424, detail="whatsapp_indisponivel")
-    if r.status_code >= 400 and not (ok404 and r.status_code in (403, 404)):
-        logger.warning("evolution %s %s: %s", path, r.status_code, r.text[:200])
-        raise HTTPException(status_code=424, detail="whatsapp_indisponivel")
-    with suppress(ValueError):
-        return r.json() if r.content else {}
-    return {}
-
-
-async def _evo_pago(ctx: dict, o: dict, cobrar: bool) -> bool:
-    """Mês da conexão pelo servidor da Aposentei pago? Se vencido e autorizado, cobra 2 créditos (uma vez só)."""
-    ate = _aware(o["wa_evo_ate"]) if o.get("wa_evo_ate") else None
-    if ctx.get("isento") or (ate and ate > now_utc()):
-        return True
-    if not cobrar:
-        return False
-    novo = now_utc() + timedelta(days=30)
-    lock = await db.offices.find_one_and_update({"office_id": ctx["office_id"], "wa_evo_ate": o.get("wa_evo_ate")}, {"$set": {"wa_evo_ate": novo}})
-    if not lock:  # outra requisição já renovou
-        return True
-    try:
-        gid = await _crm_cobrar(ctx, EVO_CUSTO_MES)
-    except HTTPException:
-        await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"wa_evo_ate": o.get("wa_evo_ate")}})
-        return False
-    await db.office_crm_cobrancas.insert_one({"office_id": ctx["office_id"], "tipo": "whatsapp_evolution", "creditos": EVO_CUSTO_MES, "grant_id": gid,
-                                              "por": ctx["user_id"], "ate": novo, "em": now_utc()})
-    return True
+    return await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "office_id": 1, "wa": 1, "kind": 1}) or {"office_id": ctx["office_id"]}
 
 
 @api.get("/office/whatsapp")
 async def wa_estado(ctx=Depends(crm_ctx)):
     o = await _wa_office(ctx)
     pode = ctx["role"] == "proprietario" or bool(ctx.get("isento"))
-    base = {"pode_configurar": pode, "evolution_disponivel": bool(_evo_cfg()), "evo_custo": 0 if ctx.get("isento") else EVO_CUSTO_MES,
-            "provedor": "evolution" if _wa_evo(o) else ("zapi" if _wa_creds(o) else None),
-            "evo_ate": _aware(o["wa_evo_ate"]).isoformat() if o.get("wa_evo_ate") else None, "evo_renovar": o.get("wa_evo_renovar", True)}
-    if _wa_evo(o):
-        if not await _evo_pago(ctx, o, cobrar=o.get("wa_evo_renovar", True)):
-            return {**base, "configurado": True, "conectado": False, "qr": None, "sem_credito": True}
-        inst = o["wa"]["instance"]
-        try:
-            st = await _evo_call("GET", f"/instance/connectionState/{inst}")
-            if ((st.get("instance") or {}).get("state")) == "open":
-                return {**base, "configurado": True, "conectado": True, "qr": None}
-            q = await _evo_call("GET", f"/instance/connect/{inst}") if pode else {}
-            b64 = q.get("base64") or ""
-            return {**base, "configurado": True, "conectado": False, "qr": b64 if b64.startswith("data:") or not b64 else f"data:image/png;base64,{b64}"}
-        except HTTPException:
-            return {**base, "configurado": True, "conectado": False, "qr": None, "erro": True}
+    base = {"pode_configurar": pode, "provedor": "zapi" if _wa_creds(o) else None}
     if not _wa_creds(o):
         return {**base, "configurado": False, "conectado": False, "qr": None}
     try:
@@ -22750,44 +22677,6 @@ async def wa_estado(ctx=Depends(crm_ctx)):
         return {**base, "configurado": True, "conectado": False, "qr": q.get("value")}
     except (HTTPException, httpx.HTTPError):
         return {**base, "configurado": True, "conectado": False, "qr": None, "erro": True}
-
-
-class EvoRenovarIn(BaseModel):
-    renovar: bool
-
-
-@api.post("/office/whatsapp/evolution")
-async def wa_evolution_conectar(req: Request, ctx=Depends(crm_ctx)):
-    """Conecta pelo servidor da Aposentei: cria a instância do espaço, liga o webhook e cobra 2 créditos pelo mês."""
-    if ctx["role"] != "proprietario" and not ctx.get("isento"):
-        raise HTTPException(status_code=403, detail="so_proprietario")
-    if not _evo_cfg():
-        raise HTTPException(status_code=409, detail="evolution_indisponivel")
-    oid = ctx["office_id"]
-    o = await _wa_office(ctx)
-    pago = await _evo_pago(ctx, o, cobrar=False)
-    if not pago and not ctx.get("isento"):
-        sd = await _cob.saldo(db, ctx.get("cobra_office_id") or oid)
-        if sd["total"] < EVO_CUSTO_MES:
-            raise HTTPException(status_code=402, detail="saldo_insuficiente")
-    inst, segredo = _evo_inst(oid), uuid.uuid4().hex
-    url = f"{_public_base(req)}/api/whatsapp/entrada/{oid}/{segredo}"
-    await _evo_call("POST", "/instance/create", {"instanceName": inst, "qrcode": True, "integration": "WHATSAPP-BAILEYS"}, ok404=True)  # 403: já existe
-    await _evo_call("POST", f"/webhook/set/{inst}", {"webhook": {"enabled": True, "url": url, "byEvents": False, "base64": False, "events": ["MESSAGES_UPSERT"]}})
-    await db.offices.update_one({"office_id": oid}, {"$set": {"wa": {"provedor": "evolution", "instance": inst, "segredo": segredo, "por": ctx["user_id"], "em": now_utc()},
-                                                              "wa_evo_renovar": True}})
-    if not pago and not await _evo_pago(ctx, await _wa_office(ctx), cobrar=True):
-        await db.offices.update_one({"office_id": oid}, {"$set": {"wa": None}})
-        raise HTTPException(status_code=402, detail="saldo_insuficiente")
-    return await wa_estado(ctx)
-
-
-@api.post("/office/whatsapp/evolution/renovacao")
-async def wa_evolution_renovacao(body: EvoRenovarIn, ctx=Depends(crm_ctx)):
-    if ctx["role"] != "proprietario" and not ctx.get("isento"):
-        raise HTTPException(status_code=403, detail="so_proprietario")
-    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"wa_evo_renovar": body.renovar}})
-    return {"ok": True}
 
 
 @api.put("/office/whatsapp")
@@ -22824,10 +22713,6 @@ async def wa_desligar(ctx=Depends(crm_ctx)):
     if ctx["role"] != "proprietario" and not ctx.get("isento"):
         raise HTTPException(status_code=403, detail="so_proprietario")
     o = await _wa_office(ctx)
-    if _wa_evo(o):  # libera o número no servidor da Aposentei (o mês já pago continua valendo se reconectar)
-        with suppress(HTTPException):
-            await _evo_call("DELETE", f"/instance/logout/{o['wa']['instance']}", ok404=True)
-            await _evo_call("DELETE", f"/instance/delete/{o['wa']['instance']}", ok404=True)
     await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"wa": None, "wa_desligado_em": now_utc()}})  # as conversas ficam guardadas
     return {"ok": True}
 
@@ -22842,32 +22727,14 @@ async def wa_entrada(oid: str, segredo: str, req: Request):
         b = await req.json()
     except Exception:
         return {"ok": True}
-    if str(b.get("event") or "").lower().replace("_", ".") == "messages.upsert":  # Evolution API
-        dd = b.get("data") or {}
-        k = dd.get("key") or {}
-        jid = str(k.get("remoteJidAlt") if "@lid" in str(k.get("remoteJid")) and k.get("remoteJidAlt") else k.get("remoteJid") or "")
-        if not jid or not jid.endswith("@s.whatsapp.net"):
-            return {"ok": True}  # grupos, status e canais ficam de fora
-        msg = dd.get("message") or {}
-        fone = _wa_fone(jid.split("@")[0])
-        txt = (msg.get("conversation") or (msg.get("extendedTextMessage") or {}).get("text") or (msg.get("imageMessage") or {}).get("caption")
-               or (msg.get("videoMessage") or {}).get("caption") or (msg.get("documentMessage") or {}).get("fileName")
-               or ("[áudio]" if msg.get("audioMessage") else "[imagem]" if msg.get("imageMessage") else "[documento]" if msg.get("documentMessage")
-                   else "[mensagem]"))[:4000]
-        de_mim = bool(k.get("fromMe"))
-        ts = dd.get("messageTimestamp")
-        em = datetime.fromtimestamp(int(ts), tz=timezone.utc) if str(ts or "").isdigit() else now_utc()
-        mid = str(k.get("id") or uuid.uuid4().hex)
-        b = {"senderName": dd.get("pushName") or ""}
-    else:  # Z-API
-        if b.get("type") != "ReceivedCallback" or b.get("isGroup") or b.get("isNewsletter") or not b.get("phone"):
-            return {"ok": True}
-        fone = _wa_fone(str(b["phone"]))
-        txt = ((b.get("text") or {}).get("message") or (b.get("image") or {}).get("caption") or (b.get("document") or {}).get("fileName")
-               or ("[áudio]" if b.get("audio") else "[imagem]" if b.get("image") else "[documento]" if b.get("document") else "[mensagem]"))[:4000]
-        de_mim = bool(b.get("fromMe"))
-        em = datetime.fromtimestamp(int(b["momment"]) / 1000, tz=timezone.utc) if str(b.get("momment") or "").isdigit() else now_utc()
-        mid = str(b.get("messageId") or uuid.uuid4().hex)
+    if b.get("type") != "ReceivedCallback" or b.get("isGroup") or b.get("isNewsletter") or not b.get("phone"):
+        return {"ok": True}
+    fone = _wa_fone(str(b["phone"]))
+    txt = ((b.get("text") or {}).get("message") or (b.get("image") or {}).get("caption") or (b.get("document") or {}).get("fileName")
+           or ("[áudio]" if b.get("audio") else "[imagem]" if b.get("image") else "[documento]" if b.get("document") else "[mensagem]"))[:4000]
+    de_mim = bool(b.get("fromMe"))
+    em = datetime.fromtimestamp(int(b["momment"]) / 1000, tz=timezone.utc) if str(b.get("momment") or "").isdigit() else now_utc()
+    mid = str(b.get("messageId") or uuid.uuid4().hex)
     try:
         await db.office_wa_msgs.insert_one({"office_id": oid, "phone": fone, "msg_id": mid, "de_mim": de_mim, "texto": txt, "em": em})
     except DuplicateKeyError:
@@ -22915,10 +22782,7 @@ async def wa_conversa(phone: str, ctx=Depends(crm_ctx)):
 
 
 async def _wa_envio_bruto(o: dict, phone: str, texto: str) -> str:
-    """Envia um texto pelo provedor do espaço (Evolution ou Z-API) e devolve o id da mensagem."""
-    if _wa_evo(o):
-        r = await _evo_call("POST", f"/message/sendText/{o['wa']['instance']}", {"number": phone, "text": texto})
-        return str((r.get("key") or {}).get("id") or uuid.uuid4().hex)
+    """Envia um texto pela Z-API do espaço e devolve o id da mensagem."""
     r = await _wa_call(o, "POST", "/send-text", {"phone": phone, "message": texto})
     return str(r.get("messageId") or r.get("zaapId") or uuid.uuid4().hex)
 
@@ -22927,8 +22791,6 @@ async def _wa_envio_bruto(o: dict, phone: str, texto: str) -> str:
 async def wa_enviar(phone: str, body: WaEnviarIn, ctx=Depends(crm_ctx)):
     cv = await _wa_conversa(ctx, phone)
     o = await _wa_office(ctx)
-    if _wa_evo(o) and not await _evo_pago(ctx, o, cobrar=o.get("wa_evo_renovar", True)):
-        raise HTTPException(status_code=402, detail="saldo_insuficiente")
     mid = await _wa_envio_bruto(o, phone, body.texto.strip())
     with suppress(DuplicateKeyError):  # o eco do webhook (enviado por mim) tem o mesmo id e não duplica
         await db.office_wa_msgs.insert_one({"office_id": ctx["office_id"], "phone": phone, "msg_id": mid, "de_mim": True, "texto": body.texto.strip(),
@@ -23125,12 +22987,10 @@ async def crm_avisos_salvar(body: CrmAvisosIn, ctx=Depends(crm_ctx)):
 async def _crm_aviso_etapa(oid: str, cid: str, etapa: str, etapa_nome: str, por: str):
     """Manda o aviso da nova etapa ao cliente, se o espaço ativou e o WhatsApp está conectado (falha não trava a mudança de etapa)."""
     try:
-        o = await db.offices.find_one({"office_id": oid}, {"_id": 0, "office_id": 1, "name": 1, "wa": 1, "wa_evo_ate": 1, "crm_avisos": 1}) or {}
+        o = await db.offices.find_one({"office_id": oid}, {"_id": 0, "office_id": 1, "name": 1, "wa": 1, "crm_avisos": 1}) or {}
         av = o.get("crm_avisos") or {}
         modelo = (av.get("textos") or {}).get(etapa, "")
-        if not av.get("ativo") or not modelo or not (_wa_evo(o) or _wa_creds(o)):
-            return
-        if _wa_evo(o) and not (o.get("wa_evo_ate") and _aware(o["wa_evo_ate"]) > now_utc()):
+        if not av.get("ativo") or not modelo or not _wa_creds(o):
             return
         c = await db.office_clients.find_one({"office_id": oid, "client_id": cid}, {"_id": 0, "name": 1, "whatsapp": 1, "contact": 1})
         fone = _wa_fone((c or {}).get("whatsapp") or (c or {}).get("contact") or "")
@@ -23190,10 +23050,8 @@ async def disp_criar(body: DisparoIn, ctx=Depends(crm_ctx)):
     if any(e not in m["etapas"] for e in body.etapas):
         raise HTTPException(status_code=422, detail="etapa_invalida")
     o = await _wa_office(ctx)
-    if not (_wa_evo(o) or _wa_creds(o)):
+    if not _wa_creds(o):
         raise HTTPException(status_code=409, detail="whatsapp_nao_conectado")
-    if _wa_evo(o) and not await _evo_pago(ctx, o, cobrar=o.get("wa_evo_renovar", True)):
-        raise HTTPException(status_code=402, detail="saldo_insuficiente")
     if await db.office_crm_disparos.find_one({"office_id": ctx["office_id"], "status": "enviando"}, {"_id": 1}):
         raise HTTPException(status_code=409, detail="disparo_em_andamento")
     dest, sem = await _disp_destinos(ctx, body.etapas)
@@ -23238,10 +23096,8 @@ async def disp_retomar(did: str, ctx=Depends(crm_ctx)):
     if not _crm_tudo(ctx):
         raise HTTPException(status_code=403, detail="so_proprietario")
     o = await _wa_office(ctx)
-    if not (_wa_evo(o) or _wa_creds(o)):
+    if not _wa_creds(o):
         raise HTTPException(status_code=409, detail="whatsapp_nao_conectado")
-    if _wa_evo(o) and not await _evo_pago(ctx, o, cobrar=o.get("wa_evo_renovar", True)):
-        raise HTTPException(status_code=402, detail="saldo_insuficiente")
     if await db.office_crm_disparos.find_one({"office_id": ctx["office_id"], "status": "enviando", "disparo_id": {"$ne": did}}, {"_id": 1}):
         raise HTTPException(status_code=409, detail="disparo_em_andamento")
     r = await db.office_crm_disparos.update_one({"office_id": ctx["office_id"], "disparo_id": did, "status": "pausado"},
@@ -23271,12 +23127,9 @@ async def _disp_passo() -> None:
         x = d["destinos"][i]
         primeiro = (x["nome"] or "").strip().split(" ")[0]
         texto = d["texto"].replace("{nome}", primeiro) if primeiro else re.sub(r"\s+([,.!?])", r"\1", re.sub(r",?\s*\{nome\}\s*,?", " ", d["texto"])).strip()
-        o = await db.offices.find_one({"office_id": d["office_id"]}, {"_id": 0, "office_id": 1, "wa": 1, "wa_evo_ate": 1})
-        if not o or not (_wa_evo(o) or _wa_creds(o)):
+        o = await db.offices.find_one({"office_id": d["office_id"]}, {"_id": 0, "office_id": 1, "wa": 1})
+        if not o or not _wa_creds(o):
             await db.office_crm_disparos.update_one({"disparo_id": d["disparo_id"]}, {"$set": {"status": "pausado", "motivo": "whatsapp_desconectado"}})
-            continue
-        if _wa_evo(o) and not (o.get("wa_evo_ate") and _aware(o["wa_evo_ate"]) > now_utc()):
-            await db.office_crm_disparos.update_one({"disparo_id": d["disparo_id"]}, {"$set": {"status": "pausado", "motivo": "whatsapp_vencido"}})
             continue
         try:
             mid = await _wa_envio_bruto(o, x["phone"], texto)

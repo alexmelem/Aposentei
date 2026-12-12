@@ -21,7 +21,7 @@ O projeto não depende mais de pacotes privados. Tudo em `backend/requirements.t
 7. Teste: `https://api.seudominio.com.br/api/catalogo` deve responder 200.
 8. Webhooks externos devem apontar para o novo domínio:
    - Asaas: `https://api.seudominio.com.br/api/webhooks/asaas`;
-   - RevenueCat, Meta, Evolution e Z-API: o mesmo domínio novo.
+   - RevenueCat, Meta e Z-API: o mesmo domínio novo.
 
 ## 3. Frontend — diretório-base `/frontend`
 O frontend web é o Expo exportado como site estático e servido pelo nginx.

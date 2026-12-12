@@ -782,7 +782,7 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Respostas prontas do WhatsApp (GET/PUT /office/crm/respostas; padrão por perfil; {nome} e {espaco}); um toque coloca o texto na resposta; dono edita.
 - Painel do funil (GET /office/crm/painel?meses=3|6|12, só dono/isento): novos e contratados por mês, conversão, honorários contratados e em andamento, por etapa e por responsável. Aba "Painel" no CRM.
 - 3º funil "pos" por perfil (Pós-atendimento/Relacionamento/Histórico): Clientes ativos + Processos finalizados (chave concluido). Contratação = sair de captação pela 1ª vez.
-- WhatsApp via Evolution API (servidor único da Aposentei: secrets EVOLUTION_API_URL + EVOLUTION_API_KEY; instância aposentei_{office_id}; webhook MESSAGES_UPSERT no mesmo /api/whatsapp/entrada) custa +2 créditos/mês (wa_evo_ate, renovação automática); Z-API do espaço sem custo extra. POST /office/whatsapp/evolution, /evolution/renovacao.
+- WhatsApp do CRM: só Z-API (conta do próprio espaço, sem custo extra no app). Evolution API removida a pedido do usuário (dez/2026).
 - Disparo em massa (web, só dono): /office/crm/disparos/previa, POST /office/crm/disparos {texto, etapas} (até 300, 1 por vez), worker _disp_loop envia 1 msg a cada 6-12 s por disparo, cancelar; mensagens vão para conversas e histórico.
 
 ## Dez/2026 — iterações 248–250 (documentos, tempo especial, outros perfis)
