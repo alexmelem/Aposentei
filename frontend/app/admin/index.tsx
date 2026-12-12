@@ -330,6 +330,7 @@ export default function AdminHome() {
           <Item testID="admin-open-settings" icon="tune" label="Valores, textos, imagens do site e tutorial" onPress={() => router.push("/admin/settings")} />
           <Text style={styles.secao}>Base normativa e acervo</Text>
           <Item testID="admin-open-normas" icon="scale-balance" label="Base normativa (carga oficial)" onPress={() => router.push("/admin/normas" as any)} />
+          <Item testID="admin-open-calibracao" icon="target" label="Calibrar leitura de documento (CNIS e PPP)" onPress={() => router.push("/admin/calibracao" as any)} />
           <Item testID="admin-open-saude-base" icon="heart-pulse" label="Saúde da base (o que falta e divergências)" onPress={() => router.push("/admin/base-curada" as any)} />
           <Item testID="admin-open-integrity" icon="shield-alert" label="Avisos de integridade do acervo" onPress={() => router.push("/admin/integrity" as any)} />
           <Text style={styles.secao}>Ver como cliente</Text>

@@ -15700,6 +15700,13 @@ async def _calibrados(aba: str) -> dict:
     return out
 
 
+def _local_txt(loc: Optional[dict]) -> str:
+    """Posição indicada pela equipe na calibração, como dica de onde ler."""
+    if not isinstance(loc, dict):
+        return ""
+    return f" · fica na página {loc.get('pagina', 1)}, cerca de {round(loc.get('x', 0) * 100)}% da esquerda e {round(loc.get('y', 0) * 100)}% do topo"
+
+
 _CALIB_PROMPT = (
     "Você calibra um protocolo de conferência de {doc} a partir de UM documento real. Para cada código abaixo (bloco e tipo de achado), "
     "proponha: 'descricao' (o que conferir, até 120 caracteres), 'rotulo_ancora' (o rótulo literal como aparece no documento), "
@@ -15766,7 +15773,8 @@ async def calib_list(admin=Depends(require_admin)):
                {"$group": {"_id": "$codigo", "docs": {"$sum": 1}, "casou": {"$sum": {"$cond": ["$casou", 1, 0]}}}}])}
         out[aba] = {"propostas": [{**_iso_all(p), "docs": met.get(p["codigo"], {}).get("docs", 0), "casou": met.get(p["codigo"], {}).get("casou", 0)} for p in props],
                     "sem_casar_3_docs": sorted(c for c, m in met.items() if m["docs"] >= 3 and not m["casou"]),
-                    "amostras": len(await db.calibracao_amostras.distinct("amostra", {"aba": aba}))}
+                    "amostras": len(await db.calibracao_amostras.distinct("amostra", {"aba": aba})),
+                    "linhas": [{"codigo": x["codigo"], "bloco": x.get("bloco")} for x in _bases.carga()["abas"][aba]["linhas"] if str(x.get("amostravel") or "").upper() != "NAO"]}
     return out
 
 
@@ -15782,6 +15790,36 @@ async def calib_aprovar(body: CalibAprovarIn, admin=Depends(require_admin)):
     r = await db.bases_calibracao.update_many({"aba": body.aba, "codigo": {"$in": body.codigos}, "status": "quarentena", "descricao": {"$ne": None}},
                                               {"$set": {"status": "aprovado", "aprovado_por": admin["user_id"], "aprovado_em": now_utc()}})
     return {"ok": True, "aprovados": r.modified_count}
+
+
+class CalibApontarIn(BaseModel):
+    aba: str
+    codigo: str = Field(min_length=2, max_length=20)
+    pagina: int = Field(1, ge=1, le=40)
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    rotulo_ancora: Optional[str] = Field(None, max_length=120)
+    descricao: Optional[str] = Field(None, max_length=160)
+
+
+@api.post("/admin/calibracao/apontar")
+async def calib_apontar(body: CalibApontarIn, admin=Depends(require_admin)):
+    """A equipe toca sobre a imagem do documento e indica onde fica o ponto (página e posição relativa); pode corrigir rótulo e descrição.
+    Ponto novo entra em quarentena; ponto já aprovado só ganha a posição (continua aprovado)."""
+    if body.aba not in ("03_protocolo_cnis", "04_protocolo_ppp"):
+        raise HTTPException(status_code=422, detail="aba_invalida")
+    if body.codigo not in {x["codigo"] for x in _bases.carga()["abas"][body.aba]["linhas"]}:
+        raise HTTPException(status_code=422, detail="codigo_invalido")
+    st = {"aba": body.aba, "codigo": body.codigo, "local": {"pagina": body.pagina, "x": round(body.x, 3), "y": round(body.y, 3)},
+          "apontado_por": admin["user_id"], "apontado_em": now_utc()}
+    if (body.rotulo_ancora or "").strip():
+        st["rotulo_ancora"] = body.rotulo_ancora.strip()
+    if (body.descricao or "").strip():
+        st["descricao"] = body.descricao.strip()
+    with suppress(Exception):
+        await db.bases_calibracao.create_index([("aba", ASCENDING), ("codigo", ASCENDING)], unique=True)
+    await db.bases_calibracao.update_one({"aba": body.aba, "codigo": body.codigo}, {"$set": st, "$setOnInsert": {"status": "quarentena", "at": now_utc()}}, upsert=True)
+    return {"ok": True, "ponto": _iso_all(await db.bases_calibracao.find_one({"aba": body.aba, "codigo": body.codigo}, {"_id": 0}))}
 
 
 @api.post("/admin/calibracao/rejeitar")
@@ -15842,7 +15880,7 @@ async def office_leitura_ia(file: UploadFile = File(...), documento: str = Form(
                 "aviso": "A leitura automática aguarda a calibração dos pontos (descrição e âncora) na base. Marque os pontos à mão por enquanto."}
     pts = [p for p in pts if p["codigo"] in calib]
     prompt = _LEITURA_IA_PROMPT.format(doc="CNIS" if documento == "CNIS" else "PPP", pontos="\n".join(
-        f"{p['codigo']} · {calib[p['codigo']]['descricao']} · procure: {calib[p['codigo']].get('rotulo_ancora') or ''} {calib[p['codigo']].get('expressao_alternativa') or ''}" for p in pts))
+        f"{p['codigo']} · {calib[p['codigo']]['descricao']} · procure: {calib[p['codigo']].get('rotulo_ancora') or ''} {calib[p['codigo']].get('expressao_alternativa') or ''}{_local_txt(calib[p['codigo']].get('local'))}" for p in pts))
     texto = await run_in_threadpool(_texto_pdf, data) if mime == "application/pdf" else ""
     natureza = "nativo" if len(texto.strip()) > 300 else "imagem"
     try:

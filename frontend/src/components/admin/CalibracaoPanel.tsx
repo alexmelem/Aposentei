@@ -4,6 +4,7 @@ import * as DocumentPicker from "expo-document-picker";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
+import { ApontarDocumento } from "./ApontarDocumento";
 
 const ABAS = [{ k: "03_protocolo_cnis", doc: "CNIS", t: "CNIS (48 pontos)" }, { k: "04_protocolo_ppp", doc: "PPP_FORMAL+PPP_CONTEUDO", t: "PPP (58 pontos)" }];
 
@@ -61,7 +62,7 @@ export function CalibracaoPanel() {
       </Pressable>
       {fila.slice(0, ver).map((p: any) => (
         <View key={p.codigo} style={s.ponto} testID={`calib-ponto-${p.codigo}`}>
-          <Text style={[s.small, { flexGrow: 1, flexShrink: 1, flexBasis: 200 }]}>{p.codigo} · {p.descricao} · procura “{p.rotulo_ancora}”{p.ancora_conferida === false ? " (foto: rótulo não conferido no texto)" : ""}</Text>
+          <Text style={[s.small, { flexGrow: 1, flexShrink: 1, flexBasis: 200 }]}>{p.codigo} · {p.descricao} · procura “{p.rotulo_ancora}”{p.local ? ` · pág. ${p.local.pagina}, marcado na imagem` : ""}{p.ancora_conferida === false ? " (foto: rótulo não conferido no texto)" : ""}</Text>
           <View style={s.wrap}>
             <Pressable testID={`calib-ok-${p.codigo}`} accessibilityRole="button" disabled={!!busy} onPress={() => aprovar([p.codigo])} style={s.mini}><Text style={s.outlineT}>Aprovar</Text></Pressable>
             <Pressable testID={`calib-no-${p.codigo}`} accessibilityRole="button" disabled={!!busy} onPress={() => rejeitar([p.codigo])} style={[s.mini, { borderColor: colors.error }]}><Text style={[s.outlineT, { color: colors.error }]}>Rejeitar</Text></Pressable>
@@ -74,6 +75,7 @@ export function CalibracaoPanel() {
       </Pressable> : null}
       {cur.sem_casar_3_docs.length ? <Text style={[s.small, { color: colors.warning }]}>Sem rótulo em 3 documentos (revisar o ponto): {cur.sem_casar_3_docs.join(", ")}</Text> : null}
       {msg ? <Text testID="calib-msg" style={s.small}>{msg}</Text> : null}
+      <ApontarDocumento aba={aba.k} linhas={cur.linhas || []} propostas={cur.propostas} onSalvo={load} />
     </View>
   );
 }
