@@ -81,17 +81,17 @@ export function CalibracaoPanel() {
 }
 
 const s = StyleSheet.create({
-  card: { gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
-  t: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
-  small: { fontSize: fontSize.sm, color: colors.muted },
+  card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  t: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  small: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 20 },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
-  chip: { minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, justifyContent: "center" },
+  chip: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, justifyContent: "center" },
   chipOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
   chipT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
   btn: { minHeight: 48, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   btnT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onBrandPrimary },
   outline: { minHeight: 44, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
-  ponto: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.xs, paddingVertical: spacing.xs, borderBottomWidth: 1, borderBottomColor: colors.divider },
+  ponto: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.xs, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },
   mini: { minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   outlineT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary },
 });

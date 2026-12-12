@@ -9,6 +9,7 @@ import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { CaseSaveBar } from "@/src/components/office/CaseSaveBar";
 import { SoProfissional } from "@/src/components/office/SoProfissional";
+import { VerPontoLido } from "@/src/components/office/VerPontoLido";
 
 type Aba = "captura" | "leitura" | "ppp" | "prova";
 const ABAS: { k: Aba; t: string }[] = [{ k: "captura", t: "Captura" }, { k: "leitura", t: "CNIS e PPP" }, { k: "ppp", t: "Tempo especial" }, { k: "prova", t: "Sem PPP" }];
@@ -47,6 +48,7 @@ function OfficeTools() {
   const [manual, setManual] = useState(false);
   const [calib, setCalib] = useState(false);
   const [qual, setQual] = useState<any>(null);
+  const [arqLido, setArqLido] = useState<{ uri: string; name: string; mimeType?: string | null } | null>(null);
   const nSug = sug ? Object.values(sug).filter((v: any) => v.estado !== "nao_verificavel").length : 0;
   const [ultima, setUltima] = useState<{ f: string; e: any } | null>(null);
   // ppp e prova
@@ -84,7 +86,7 @@ function OfficeTools() {
         headers: { Authorization: `Bearer ${await getToken()}`, "X-Office-Id": String(office || "") } });
       const j = await resp.json().catch(() => null);
       if (!resp.ok) throw new Error(String(j?.detail || resp.status));
-      setSug(j.sugestoes); setConferi(false); setQual(j.qualidade_foto); setCalib(!!j.aguardando_calibracao);
+      setSug(j.sugestoes); setArqLido(a); setConferi(false); setQual(j.qualidade_foto); setCalib(!!j.aguardando_calibracao);
       if (j.aguardando_calibracao) setManual(true);
       setMarc(Object.fromEntries(Object.entries(j.sugestoes as Record<string, any>).filter(([, v]) => v.estado !== "nao_verificavel").map(([k, v]) => [k, v.estado])));
     } catch (e: any) {
@@ -140,6 +142,7 @@ function OfficeTools() {
               <View style={[s.check, conferi && s.chipOn]} /><Text style={[s.small, { flex: 1 }]}>Conferi a leitura no documento</Text>
             </Pressable> : null}
           </View>) : null}
+          {sug && arqLido ? <VerPontoLido arq={arqLido} sug={sug} office={String(office || "")} /> : null}
           <Pressable testID="tools-manual-toggle" style={s.link} onPress={() => setManual(!manual)}>
             <Text style={s.outlineT}>{manual ? "Esconder ajuste ponto a ponto" : "Ajustar pontos à mão"}</Text>
           </Pressable>

@@ -15855,6 +15855,45 @@ def _texto_pdf(data: bytes) -> str:
         return ""
 
 
+def _pagina_pdf_png(data: bytes, pagina: int) -> tuple:
+    """Desenha uma página do PDF como imagem PNG (para apontar ou ver onde o dado foi lido). Devolve (png, total_de_paginas)."""
+    import pypdfium2 as pdfium
+    pdf = pdfium.PdfDocument(data)
+    try:
+        total = len(pdf)
+        pg = pdf[max(0, min(pagina, total) - 1)]
+        img = pg.render(scale=1.6).to_pil()
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", optimize=True)
+        return buf.getvalue(), total
+    finally:
+        pdf.close()
+
+
+async def _pagina_resp(file: UploadFile, pagina: int) -> dict:
+    data = await file.read()
+    if not data or len(data) > LEITURA_IA_MAX or data[:4] != b"%PDF":
+        raise HTTPException(status_code=400, detail="arquivo_invalido")
+    try:
+        png, total = await run_in_threadpool(_pagina_pdf_png, data, max(1, pagina))
+    except Exception as e:
+        logger.warning("pdf pagina: %s", e)
+        raise HTTPException(status_code=400, detail="pdf_ilegivel")
+    return {"imagem": "data:image/png;base64," + base64.b64encode(png).decode(), "pagina": min(max(1, pagina), total), "paginas": total}
+
+
+@api.post("/admin/calibracao/pagina")
+async def calib_pagina(file: UploadFile = File(...), pagina: int = Form(1), admin=Depends(require_admin)):
+    """Página do PDF como imagem, para a equipe tocar onde fica cada ponto."""
+    return await _pagina_resp(file, pagina)
+
+
+@api.post("/office/leitura/pagina")
+async def office_leitura_pagina(file: UploadFile = File(...), pagina: int = Form(1), ctx=Depends(office_ctx)):
+    """Página do PDF como imagem, para o escritório ver o lugar de onde veio cada dado lido."""
+    return await _pagina_resp(file, pagina)
+
+
 @api.post("/office/leitura/ia")
 async def office_leitura_ia(file: UploadFile = File(...), documento: str = Form("CNIS"), dado_sensivel: bool = Form(False),
                             consent_id: str = Form(""), ctx=Depends(office_ctx)):
@@ -15908,7 +15947,8 @@ async def office_leitura_ia(file: UploadFile = File(...), documento: str = Form(
             conf = min(Decimal(str(x.get("confianca", "0"))), teto) if est != "nao_verificavel" else Decimal("0")
         except ArithmeticError:
             conf = Decimal("0")
-        sug[p["codigo"]] = {"estado": est, "ancora": anc if est != "nao_verificavel" else "", "confianca": str(max(conf, Decimal("0")))}
+        sug[p["codigo"]] = {"estado": est, "ancora": anc if est != "nao_verificavel" else "", "confianca": str(max(conf, Decimal("0"))),
+                            "local": calib[p["codigo"]].get("local") if est != "nao_verificavel" else None}  # lugar marcado na calibração
     n_sug = sum(1 for s in sug.values() if s["estado"] != "nao_verificavel")
     aba = "03_protocolo_cnis" if documento == "CNIS" else "04_protocolo_ppp"
     return {"documento": documento, "natureza": natureza, "teto_confianca": str(teto), "sugestoes": sug, "sugeridos": n_sug,
