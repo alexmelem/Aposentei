@@ -41,7 +41,8 @@ export async function actHeaders(): Promise<Record<string, string>> {
 
 /** Versão web publicada pelo servidor em /api/web (site): usa o mesmo endereço do site para a API. */
 export const WEB_BASE = typeof window !== "undefined" && window.location?.pathname?.startsWith("/api/web") ? "/api/web" : "";
-export const API_URL = (WEB_BASE ? window.location.origin : (process.env.EXPO_PUBLIC_BACKEND_URL || "")).replace(/\/+$/, "");
+// EXPO_PUBLIC_SERVIDOR_URL: servidor único (site, web e celular usam os mesmos dados). Sem ela, o servidor do ambiente.
+export const API_URL = (WEB_BASE ? window.location.origin : (process.env.EXPO_PUBLIC_SERVIDOR_URL || process.env.EXPO_PUBLIC_BACKEND_URL || "")).replace(/\/+$/, "").replace(/\/api$/, "");
 
 // Link de indicação no site (?ref=CODIGO): guarda antes do redirecionamento para o cadastro, que perde a query.
 if (typeof window !== "undefined" && window.location?.search) {

@@ -1596,6 +1596,42 @@ async def require_admin(user=Depends(get_user)) -> dict:
     return user
 
 
+# ---------------------------------------------------------------- Migração para o servidor próprio (só o administrador principal, ADMIN_EMAIL)
+async def _dono_plataforma(user=Depends(require_admin)) -> dict:
+    if (user.get("email") or "").lower() != (os.environ.get("ADMIN_EMAIL") or "").strip().lower():
+        raise HTTPException(status_code=403, detail="so_administrador_principal")
+    return user
+
+
+@api.get("/admin/migracao/colecoes")
+async def migracao_colecoes(admin=Depends(_dono_plataforma)):
+    nomes = sorted(n for n in await db.list_collection_names() if not n.startswith("system."))
+    return {"banco": db.name, "colecoes": [{"nome": n, "total": await db[n].estimated_document_count()} for n in nomes]}
+
+
+@api.get("/admin/migracao/dados")
+async def migracao_dados(colecao: str, depois: str = "", limite: int = 500, admin=Depends(_dono_plataforma)):
+    """Uma página da coleção, em ordem de _id, no formato estendido do Mongo (mantém datas e ids)."""
+    from bson import json_util
+    if colecao.startswith("system.") or colecao not in await db.list_collection_names():
+        raise HTTPException(status_code=404, detail="colecao_inexistente")
+    filtro = {"_id": {"$gt": json_util.loads(depois)}} if depois else {}
+    docs = await db[colecao].find(filtro).sort("_id", ASCENDING).limit(max(1, min(limite, 1000))).to_list(None)
+    return Response(content=json_util.dumps({"docs": docs, "ultimo": docs[-1]["_id"] if docs else None}, json_options=json_util.CANONICAL_JSON_OPTIONS),
+                    media_type="application/json")
+
+
+@api.get("/admin/migracao/arquivo")
+async def migracao_arquivo(path: str, admin=Depends(_dono_plataforma)):
+    if not path.startswith(f"{APP_NAME}/") or ".." in path:
+        raise HTTPException(status_code=400, detail="caminho_invalido")
+    try:
+        data, ct = await run_in_threadpool(_get_object_sync, path)
+    except Exception:
+        raise HTTPException(status_code=404, detail="arquivo_inexistente")
+    return Response(content=data, media_type=ct or "application/octet-stream")
+
+
 async def _seed_admin():
     email = (os.environ.get("ADMIN_EMAIL") or "").strip().lower()
     password = os.environ.get("ADMIN_PASSWORD") or ""
