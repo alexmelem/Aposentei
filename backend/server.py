@@ -4485,7 +4485,7 @@ async def pagina_baixar(req: Request):
     from fastapi.responses import HTMLResponse
     import html as _h
     cfg = await _get_config()
-    base = str(req.base_url).rstrip("/").replace("http://", "https://")
+    base = _public_base(req).rstrip("/")
     web = f"{base}/api/web/?origem=site"
     bots = [f'<a class="b web" href="{_h.escape(web)}">💻 Usar no navegador</a>']
     for k, rot in (("play_store_url", "▶ Baixar na Google Play"), ("app_store_url", " Baixar na App Store")):

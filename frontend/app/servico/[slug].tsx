@@ -244,7 +244,7 @@ const s = StyleSheet.create({
   okT: { fontSize: fontSize.base, fontWeight: "700", color: colors.success },
   lead: { fontSize: fontSize.base, lineHeight: 24, color: colors.muted },
   small: { fontSize: fontSize.sm, color: colors.muted },
-  btnIlim: { minHeight: 52, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md, marginTop: spacing.sm },
+  btnIlim: { minHeight: 52, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md, paddingVertical: spacing.sm, marginTop: spacing.sm },
   btnIlimT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary, textAlign: "center" },
   toggle: { flexDirection: "row", borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, overflow: "hidden" },
   tg: { flex: 1, minHeight: 52, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.sm },

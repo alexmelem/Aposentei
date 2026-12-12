@@ -97,7 +97,7 @@ export function LinhaTempoCnis({ cid, cnis, temCnis, onAtualizar }: { cid: strin
                       <View style={s.pedido} testID={`ficha-vinculo-${v.id}-pedido`}>
                         <Text style={s.t}>Pedido de acerto pronto (Meu INSS)</Text>
                         <Text style={s.p} selectable>{v.pedido}</Text>
-                        <Text style={s.p}>Em Meu INSS &gt; "Atualização de vínculos e remunerações", cole o texto e anexe os documentos.</Text>
+                        <Text style={s.p}>Em Meu INSS &gt; “Atualização de vínculos e remunerações”, cole o texto e anexe os documentos.</Text>
                         <Pressable testID={`ficha-vinculo-${v.id}-copiar`} onPress={() => compartilhar(v.pedido, "Pedido de acerto do CNIS")} style={s.outline} accessibilityRole="button">
                           <Text style={s.outlineT}>Copiar ou enviar o pedido</Text>
                         </Pressable>

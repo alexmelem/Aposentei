@@ -1,0 +1,41 @@
+{
+  "summary": "Iter252 general review (backend + frontend at 390x844). Backend: 21/22 passed in the new test_iter252_revisao_geral.py, plus a sweep of every GET route with no path parameter (186 routes x client/team/office-owner accounts): 0 responses with 5xx. Working: CPF+password login (/auth/senha/entrar), CPF+PIN login (/auth/pin/entrar), team login, owner login, /catalogo, /credits, /servicos/{slug}/pagina, /admin/canais (all 5 channels, totals consistent, 401/403 for a client), CRM (funnel, create client, change stage, note, task create/complete/soft-delete, painel/respostas/avisos/disparos/conversas), /office/whatsapp neutral (provedor null|zapi, no 'evolution' and no 'sem_credito'), old Evolution routes return 404, manual simulation (200 with valid data, 422 with an invalid date), free report PDF (POST /relatorio -> PDF, credits unchanged). ONE BUG: in /api/baixar the 'Usar no navegador' button and the favicon point to the INTERNAL cluster host (https://...cluster-5.preview.emergentcf.cloud/api/web/...), which returns 403 for the user. The Google Play and App Store buttons show 'em breve' because the URLs are not saved in config. Frontend: CPF+PIN and CPF+password login -> client home; /planos; /servico/simulacao-beneficio (Usar pela assinatura -> simulator -> result with every rule -> 'relatório' button opens /api/relatorio/{id}/pdf); team login -> choose-profile -> /admin and 11 admin screens (canais, settings, custos-ia, estornos, teste-links, normas, curadoria, integrity, qualidade-ia, textos-servicos, base-curada) with no errors; Meu Escritório: space selector, CRM tabs (Clientes, Tarefas, WhatsApp, Disparo, Painel), WhatsApp tab shows only the Z-API setup (no Evolution, no '2 créditos'), Conectar button disabled while fields are empty (no request sent), conversation opens. 0 console errors and 0 API 5xx during the UI runs. Deprecated packages: none (no expo-av, expo-barcode-scanner or expo-background-fetch). SafeAreaView issues: none detected.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/baixar", "issue": "Links built from str(req.base_url) (server.py:4488) produce the internal cluster host (inss-facil-1--5mquyybl.cluster-5.preview.emergentcf.cloud). The main 'Usar no navegador' button and the favicon point there and return 403 to the user. Use _public_base(req) (as the other routes do) instead of req.base_url.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/whatsapp/status", "issue": "Does not exist (404). The neutral status is GET /api/office/whatsapp (works; provedor null|zapi). Only informational, no action needed."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Página /api/baixar -> Usar no navegador", "issue": "The button opens the internal host (403). Same cause as the backend bug.", "affected_testIDs": []}
+    ],
+    "design_issues": [
+      {"screen": "/servico/[slug] (simulacao-beneficio)", "issues": ["The 'Usar pela assinatura (liberado: só cálculo, não gasta créditos de IA)' button has 3 lines of text with minHeight 52 and no paddingVertical (s.btnIlim, app/servico/[slug].tsx:247), so the text touches the top and bottom edges. Add paddingVertical: spacing.sm or shorten the label."]},
+      {"screen": "Meu Escritório > CRM > WhatsApp", "issues": ["The CRM activation banner ('CRM ativo até ... · 2 créditos por mês') stays above every tab, including WhatsApp. This is correct (it is the CRM cost), but it can confuse anyone expecting the WhatsApp screen to never mention credits. Optional: hide it or shorten it on the WhatsApp tab."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter252_revisao_geral.py", "/app/backend/tests/sweep_get_500_iter252.py", "/app/test_reports/pytest/pytest_iter252.xml"],
+  "action_items": [
+    "HIGH: server.py:4488 pagina_baixar: replace `base = str(req.base_url)...` with `base = _public_base(req)` so the 'Usar no navegador' button and the favicon use the public domain (today they point to *.cluster-5.preview.emergentcf.cloud -> 403). Retest: tests/test_iter252_revisao_geral.py::TestBaixar::test_baixar_link_usa_dominio_publico.",
+    "Optional: add paddingVertical to s.btnIlim in app/servico/[slug].tsx (3-line text touches the edges).",
+    "Optional (security): EmitirRelatorio opens /api/relatorio/{id}/pdf?token=<session JWT>. The long-lived session token goes into the URL (history, logs, sharing). Prefer a signed short-lived link (as _rsig does for the PPP)."
+  ],
+  "critical_code_review_comments": [
+    "server.py has 23,684 lines: very large monolith; split it into modules (auth, crm, whatsapp, admin, billing).",
+    "Relatório PDF via ?token= passes the full session JWT in the URL (src/components/servico/EmitirRelatorio.tsx:14).",
+    "pagina_baixar is the only route that uses req.base_url to build public links; every other route uses _public_base/PUBLIC_BASE.",
+    "No trace of Evolution in the backend or in the CRM components (grep clean). The comment in CrmEscritorio.tsx:17 mentions 2 credits/month for the CRM (correct)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter252_revisao_geral.py (new)", "/app/backend/tests/sweep_get_500_iter252.py (new)"],
+  "success_rate": {"backend": "95% (21/22; 1 failure = /api/baixar link to the internal host); GET sweep 186 routes x 3 accounts with no 5xx", "frontend": "95% (every flow requested works; only the /baixar link is broken)"},
+  "seed_data_creation": "Nothing permanent. Temporary CRM client 'TEST_Cliente CRM 252' (+ note/task) and TEST_ reports were removed by id. Side effects on test accounts: the 'última simulação' of teste@inssfacil.com and of equipe@inssfacil.com was overwritten by the simulation (upsert in db.simulacoes); the 'Usar pela assinatura' button for simulacao-beneficio was pressed for teste@inssfacil.com (service with no AI credit).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login returns 'session_token' (not 'token'). Web: localStorage 'inss_facil_token' = JSON.stringify(token); for the team, choose-profile -> profile-self or localStorage 'aposentei_act_as'=JSON 'self'. Owner test_owner_desat has only 1 space (of_a9afc3c07a08, CRM active until 10/01/2027), so switching spaces could only be checked through the selector (espaco-seletor/espaco-atual). The CRM PATCH etapa uses keys from /office/crm/funil etapas[].key. There is no route to delete a CRM client: the test cleans up through pymongo by client_id. The browser_automation tool rewrites screenshot paths with f-strings: use fixed names.",
+  "rca_of_issue": "/api/baixar: the HTML is built with str(req.base_url), which behind the Kubernetes ingress is the internal host (cluster-5.preview.emergentcf.cloud) and not the x-forwarded-host. Reproduce: curl $EXPO_PUBLIC_BACKEND_URL/api/baixar | grep href -> internal host; opening it gives 403. Mitigation: use _public_base(req)."
+}
