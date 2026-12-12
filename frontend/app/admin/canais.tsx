@@ -54,7 +54,7 @@ export default function Canais() {
               <Text style={s.small}>{r.descricao || (r.tipo === "espaço" ? "Plano do espaço" : "Plano do cliente")}{r.quando ? ` · ${new Date(r.quando).toLocaleDateString("pt-BR")}` : ""}</Text>
             </View>
           ))}
-          <Text style={s.small}>O canal é registrado a partir de agora, no primeiro acesso de cada pessoa. Cadastros e pagamentos anteriores aparecem como “Sem registro”.</Text>
+          <Text style={s.small}>{"O canal é registrado a partir de agora, no primeiro acesso de cada pessoa. Cadastros e pagamentos anteriores aparecem como “Sem registro”."}</Text>
         </>)}
       </ScrollView>
     </View>
