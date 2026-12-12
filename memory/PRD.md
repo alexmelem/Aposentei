@@ -796,3 +796,6 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Entrada sem conta em destaque (pin-gratis-destaque, home-gratis). QuizPerfil some depois do primeiro uso.
 - Iter251+: parecer para download em Word (editável) e PDF — tempo especial (jurídico no escritório com linha OAB; técnico para contabilidade, empresa e consumidor) e conferência de documentos (/conference/{id}/parecer).
 - Critérios (criterios.py) agora têm a exigência legal fixa de cada um (Lei 8.213/91, Decreto 3.048/99, EC 103/2019, IN 128/2022, temas), usada no prompt e como base_legal padrão.
+- Deploy independente (VPS/Dokploy): ia_compat (LiteLLM público) no lugar de emergentintegrations; DATABASE_URL; STORAGE_MODE=local; Resend; Procfile/Dockerfiles; .env.example; DEPLOY_DOKPLOY.md.
+- Servidor único escolhido pelo usuário: api.aposenteiapp.com.br (VPS). Site de apresentação: aposenteiapp.com.br (Hostinger), botão -> https://api.aposenteiapp.com.br/api/web/. App usa EXPO_PUBLIC_SERVIDOR_URL (ainda NÃO definida: definir só depois da migração).
+- Migração: /api/admin/migracao/{colecoes,dados,arquivo} (só ADMIN_EMAIL) + backend/scripts/migrar_de_emergent.py (roda no VPS, upsert por _id, copia arquivos). Testado localmente: 397 usuários idênticos.
