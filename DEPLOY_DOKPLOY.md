@@ -29,7 +29,7 @@ O frontend web é o Expo exportado como site estático e servido pelo nginx.
 2. **Build Arguments** (entram no build; o app lê só a URL pública, nunca localhost):
    - `EXPO_PUBLIC_BACKEND_URL=https://api.seudominio.com.br` (sem `/api` no fim);
    - `EXPO_PUBLIC_REVENUECAT_IOS_API_KEY` e `EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY` (opcionais).
-3. **Domains**: ex. `app.seudominio.com.br`, porta do container **80**.
+3. **Domains**: ex. `app.seudominio.com.br`, porta do container **3000** (servido pelo `serve`).
 4. Os apps de celular (Android/iOS) continuam sendo gerados pelo EAS/Expo, com a mesma variável `EXPO_PUBLIC_BACKEND_URL` apontando para o backend novo.
 
 ## 4. Teste local antes de subir
