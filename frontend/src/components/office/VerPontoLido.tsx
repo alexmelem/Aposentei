@@ -6,7 +6,9 @@ import { PaginaMarcada } from "@/src/components/PaginaMarcada";
 
 /** Mostra ao escritório o lugar da página de onde veio cada dado lido (lugar marcado pela equipe na calibração). */
 export function VerPontoLido({ arq, sug, office }: { arq: Arquivo; sug: Record<string, any>; office: string }) {
-  const itens = Object.entries(sug).filter(([, v]) => v.estado !== "nao_verificavel" && v.local);
+  const lidos = Object.entries(sug).filter(([, v]) => v.estado !== "nao_verificavel");
+  const nLidos = lidos.length;
+  const itens = lidos.filter(([, v]) => v.local);
   const [cod, setCod] = useState<string | null>(null);
   const [img, setImg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -28,7 +30,7 @@ export function VerPontoLido({ arq, sug, office }: { arq: Arquivo; sug: Record<s
   return (
     <View style={s.box} testID="tools-ver-ponto">
       <Text style={s.t}>Onde cada dado foi lido</Text>
-      <Text style={s.small}>Toque num ponto para ver o lugar na página.</Text>
+      <Text style={s.small}>Toque num ponto para ver o lugar na página.{itens.length < nLidos ? ` ${nLidos - itens.length} ponto(s) lido(s) ainda sem lugar marcado pela equipe.` : ""}</Text>
       <View style={s.wrap}>{itens.map(([c, v]) => (
         <Pressable key={c} testID={`tools-ver-${c}`} accessibilityRole="button" onPress={() => ver(c)} style={[s.chip, cod === c && s.chipOn]}>
           <Text style={[s.chipT, cod === c && { color: colors.onBrandPrimary }]}>{c} · pág. {v.local.pagina || 1}</Text>

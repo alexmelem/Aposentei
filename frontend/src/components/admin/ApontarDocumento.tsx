@@ -14,6 +14,7 @@ export function ApontarDocumento({ aba, linhas, propostas, onSalvo }: { aba: str
   const [img, setImg] = useState<string | null>(null);
   const [paginas, setPaginas] = useState(1);
   const [pagina, setPagina] = useState(1);
+  const [pagTxt, setPagTxt] = useState("1");
   const [cod, setCod] = useState<string | null>(null);
   const [mark, setMark] = useState<{ x: number; y: number } | null>(null);
   const [rotulo, setRotulo] = useState("");
@@ -30,11 +31,12 @@ export function ApontarDocumento({ aba, linhas, propostas, onSalvo }: { aba: str
     const r = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"], copyToCacheDirectory: true });
     if (r.canceled || !r.assets?.[0]) return;
     const a = r.assets[0];
-    setArq(a); setMark(null); setMsg(null); setPagina(1); setPaginas(1);
+    setArq(a); setMark(null); setMsg(null); setPagina(1); setPagTxt("1"); setPaginas(1);
     if (ehPdf(a)) { setImg(null); desenhar(a, 1); } else setImg(a.uri);
   };
   const irPara = (n: number) => {
-    setMark(null);
+    const p = cod ? propostas.find((x) => x.codigo === cod) : null;
+    setMark(p?.local && p.local.pagina === n ? { x: p.local.x, y: p.local.y } : null);
     if (arq && ehPdf(arq)) desenhar(arq, n); else setPagina(n);
   };
   const escolher = (c: string) => {
@@ -72,8 +74,8 @@ export function ApontarDocumento({ aba, linhas, propostas, onSalvo }: { aba: str
             <Pressable testID="calib-apontar-prox" accessibilityRole="button" disabled={pagina >= paginas || !!busy} onPress={() => irPara(pagina + 1)} style={[s.mini, pagina >= paginas && s.off]}><Text style={s.outlineT}>Próxima ›</Text></Pressable>
           </> : <>
             <Text style={s.label}>Esta imagem é a página</Text>
-            <TextInput testID="calib-apontar-pagina" style={[s.input, { width: 64 }]} value={String(pagina)} keyboardType="number-pad"
-              onChangeText={(v) => irPara(Math.max(1, Math.min(40, parseInt(v.replace(/\D/g, ""), 10) || 1)))} />
+            <TextInput testID="calib-apontar-pagina" style={[s.input, { width: 64 }]} value={pagTxt} keyboardType="number-pad"
+              onChangeText={(v) => { const t = v.replace(/\D/g, "").slice(0, 2); setPagTxt(t); const n = parseInt(t, 10); if (n >= 1 && n <= 40) irPara(n); }} />
           </>}
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs }}>

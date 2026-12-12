@@ -15862,7 +15862,8 @@ def _pagina_pdf_png(data: bytes, pagina: int) -> tuple:
     try:
         total = len(pdf)
         pg = pdf[max(0, min(pagina, total) - 1)]
-        img = pg.render(scale=1.6).to_pil()
+        w, h = pg.get_size()
+        img = pg.render(scale=min(1.6, 2000 / max(w, h, 1))).to_pil()  # lado maior até ~2000 px (página gigante não estoura a memória)
         buf = io.BytesIO()
         img.save(buf, format="PNG", optimize=True)
         return buf.getvalue(), total
@@ -15891,6 +15892,7 @@ async def calib_pagina(file: UploadFile = File(...), pagina: int = Form(1), admi
 @api.post("/office/leitura/pagina")
 async def office_leitura_pagina(file: UploadFile = File(...), pagina: int = Form(1), ctx=Depends(office_ctx)):
     """Página do PDF como imagem, para o escritório ver o lugar de onde veio cada dado lido."""
+    _no_apoio(ctx)
     return await _pagina_resp(file, pagina)
 
 

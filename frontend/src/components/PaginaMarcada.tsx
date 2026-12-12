@@ -32,7 +32,7 @@ export function PaginaMarcada({ uri, marcas, onToque, testID }: { uri: string; m
 }
 
 const s = StyleSheet.create({
-  box: { width: "100%", borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, overflow: "hidden", backgroundColor: colors.surface },
+  box: { width: "100%", maxWidth: 720, alignSelf: "center", borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, overflow: "hidden", backgroundColor: colors.surface },
   dot: { position: "absolute" },
   forte: { borderWidth: 3, borderColor: colors.error, backgroundColor: "transparent" },
   fraca: { borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: "transparent" },

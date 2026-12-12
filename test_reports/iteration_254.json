@@ -1,0 +1,42 @@
+{
+  "summary": "Tested PDF pages in calibration and 'Onde cada dado foi lido' (VerPontoLido). Backend: 12/12 pytest passed. POST /api/admin/calibracao/pagina returns a data:image/png page plus pagina/paginas. Out-of-range pages are clamped (9->2, 0->1, -5->1). Non-PDF returns 400 arquivo_invalido, a corrupt PDF returns 400 pdf_ilegivel, a client account gets 403 and no login gets 401. POST /api/office/leitura/pagina returns 200 for the office owner, 401 without login, 403 for a client with no office and 400 for non-PDF. Frontend at 390px and 1920px: /admin/calibracao opens a 3-page PDF and shows 'Página 1 de 3'. Próxima/Anterior change the page image, and Próxima is disabled on the last page. After choosing CN-01 and tapping the page, the mark appears exactly where tapped (130.6,539.3 expected vs 131,539). Saving stored local {pagina:2,x:0.299,y:0.399}. The image flow still works: the page field calib-apontar-pagina=2 was saved with pagina 2, and the earlier point shows as a faint dot. VerPontoLido was tested with the /api/office/leitura/ia response MOCKED IN THE BROWSER only (no AI call). Chips appear only for points with a location that the AI found, the quote is shown, and the mark lands at the right relative spot (0.302,0.4 and 0.701,0.2). Pages are cached per page and tapping the chip again hides the image. Found and FIXED one bug: after reading a second document, VerPontoLido kept showing the FIRST document's page images (stale cache/img state). Fix: key={arqLido.uri}; retest passed. bases_calibracao was restored to its exact snapshot (23 docs, 0 with local). No deprecated Expo packages in the changed files.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_pagina_pdf_png (both /pagina routes)", "issue": "Renders at a fixed scale=1.6 with no pixel cap. A valid PDF under 15 MB with a huge page (for example 14400x14400 pt) would render at about 23000x23000 px and use GBs of RAM, which could crash the backend. Cap the output size, e.g. scale=min(1.6, 2000/max(w,h)). Not executed, to avoid crashing the shared server."},
+      {"endpoint": "POST /api/office/leitura/pagina", "issue": "No _no_apoio(ctx) and no rate limit, unlike /office/leitura/ia. It costs no AI, but it is CPU-heavy. Consider whether the apoio role should have access, and add throttling."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "VerPontoLido (office-tools)", "issue": "Stale page images from the previous document after a new 'Ler o documento com IA'. Cause: the internal cache/img/cod state was keyed only by page number and the component stayed mounted. FIXED by T1 with key={arqLido.uri} in app/office-tools.tsx:145, then retested.", "testID": "tools-ver-pagina", "priority": "HIGH (fixed)"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "office-tools CNIS e PPP (desktop 1920)", "issues": ["The PaginaMarcada page fills the whole card width (1794x2540 px). The 28 px mark is tiny and the user has to scroll a lot. Add a maxWidth (~640-720) and center it (also on /admin/calibracao, where the image is 892x1264)."]},
+      {"screen": "office-tools CNIS e PPP", "issues": ["The copy 'O detalhe de cada ponto sai só no relatório (PDF)' now contradicts the new 'Onde cada dado foi lido' box, which shows the quote and the location on screen.", "'Leitura pronta: 3 ponto(s)' is shown but only points with a calibrated location appear in 'Onde cada dado foi lido', with no note about the rest."]},
+      {"screen": "/admin/calibracao (image mode)", "issues": ["The calib-apontar-pagina input forces an empty value to 1 on every keystroke. Backspace then typing '3' gives '13', so it is hard to replace the digit. Clamp onBlur instead.", "On a PDF, moving to another page clears the selected point's mark even when its saved location is on the new page. escolher() restores it but irPara() does not."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration254_pdf_pagina.py", "/app/test_reports/pytest/pytest_iter254.xml"],
+  "action_items": [
+    "Cap the render size in _pagina_pdf_png (max ~2000 px on the longest side) to avoid memory blowup on PDFs with huge pages.",
+    "Limit PaginaMarcada width on desktop (maxWidth ~700, alignSelf center).",
+    "Update or remove the copy 'O detalhe de cada ponto sai só no relatório (PDF)' in office-tools now that VerPontoLido shows the details.",
+    "Optional: in ApontarDocumento.irPara, restore the mark of the selected point if its local.pagina equals the new page. Clamp calib-apontar-pagina onBlur.",
+    "Optional: decide on _no_apoio and throttling for /office/leitura/pagina."
+  ],
+  "critical_code_review_comments": [
+    "office_leitura_ia sets 'local' only when the estado is not nao_verificavel, and _calibrados merges the approved local onto the spreadsheet points. Logic is correct (code review; the AI was not called).",
+    "VerPontoLido: in-flight requests are not cancelled. Tapping two chips quickly on different pages could show the slower response under the other chip. Minor.",
+    "server.py is >23k lines; split modules (pre-existing)."
+  ],
+  "updated_files": ["/app/frontend/app/office-tools.tsx (key={arqLido.uri} on VerPontoLido)", "/app/backend/tests/test_iteration254_pdf_pagina.py (new)"],
+  "success_rate": {"backend": "100% (12/12)", "frontend": "100% after the 1 fix (calibration PDF/image flows, VerPontoLido with a mocked AI response)"},
+  "seed_data_creation": "None persisted. CN-01 and CN-02 local entries saved through the UI were reverted by restoring the full bases_calibracao snapshot (23 docs, 0 with local, none created or deleted).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin: inject localStorage inss_facil_token=JSON token, open /admin/calibracao, pick 'Equipe de Suporte Administrativo' on choose-profile, then reopen /admin/calibracao. Office owner: /office-tools?office=of_a9afc3c07a08&aba=leitura. Mock **/api/office/leitura/ia with page.route to test VerPontoLido without spending AI. Use expect_file_chooser for DocumentPicker. Snapshot/restore script pattern: /tmp/it254/snap.py (pickle of bases_calibracao).",
+  "rca_of_issue": "VerPontoLido stale pages: the component is rendered as {sug && arqLido ? <VerPontoLido .../> : null} with no key. Reading a new document keeps it mounted, so cache[pageNumber] and img from the old file are reused. Fix: remount per file with key={arqLido.uri}."
+}
