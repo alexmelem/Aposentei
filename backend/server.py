@@ -20,7 +20,7 @@ import secrets as pysecrets
 from contextlib import suppress
 from pathlib import Path
 from datetime import date, datetime, timezone, timedelta
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 import bcrypt
 import httpx
@@ -14777,6 +14777,85 @@ async def office_ppp_conferir(file: UploadFile = File(...), trabalhador: str = F
     hoje = datetime.now(TZ).date()
     return {"periodos": conf["periodos"], "gerais": conf["gerais"], "precedentes": conf["precedentes"], "empresa": conf["dados"].get("empresa"),
             "carta": _pppa.carta(conf, trabalhador.strip(), conf["dados"].get("empresa") or "", hoje), "consumo": consumo}
+
+
+# ---------------------------------------------------------------- Integra Contador (Serpro): preparado, ainda não ativo
+import integra_contador as _ic  # noqa: E402
+
+IC_REQUISITOS = [
+    ("conta_serpro", "Conta e contratação na Loja Serpro", "Contratar o Integra Contador na Loja Serpro (cobrança pós-paga por consulta)."),
+    ("ecnpj", "Certificado digital e-CNPJ válido", "e-CNPJ do escritório (procurador) válido; no modelo software-house, também o do Aposentei!."),
+    ("procuracao", "Procuração eletrônica no e-CAC", "Procuração ativa no e-CAC de cada cliente para o escritório, com os serviços fiscais e contábeis (LGPD e sigilo fiscal)."),
+    ("credenciais", "Credenciais da API (Consumer Key e Secret)", "Geradas na área do cliente Serpro e guardadas com segurança no servidor (nunca no app)."),
+    ("sistema", "Sistema compatível", "O Aposentei! consome as APIs do Serpro com certificado A1 e senha configurados no servidor."),
+]
+
+
+async def _ic_estado(ctx: dict) -> dict:
+    o = await db.integra_contador.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
+    conf = o.get("confirmacoes") or {}
+    auto = {"credenciais": _ic.credenciais_ok(), "sistema": _ic.certificado_ok() and _ic.credenciais_ok()}
+    req = [{"id": i, "titulo": t, "texto": x, "ok": bool(auto[i]) if i in auto else bool(conf.get(i)), "automatico": i in auto} for i, t, x in IC_REQUISITOS]
+    return {"ativo": _ic.ativo(), "pronto": _ic.ativo() and all(r["ok"] for r in req), "requisitos": req, "cnpj_autor": o.get("cnpj_autor") or ctx["office"].get("cnpj") or "",
+            "servicos": [{"id": k, "nome": v["nome"], "tipo": v["tipo"]} for k, v in _ic.SERVICOS.items()],
+            "aviso": "Integração preparada e ainda não ativa. Ela será ligada pela equipe quando a contratação no Serpro e o certificado estiverem prontos."}
+
+
+def _ic_contabil(ctx: dict):
+    _no_apoio(ctx)
+    if ctx["office"]["kind"] != "contabil":
+        raise HTTPException(status_code=403, detail={"codigo": "IC-01", "texto": "O Integra Contador é do espaço da contabilidade."})
+
+
+@api.get("/office/integra-contador")
+async def ic_ver(ctx=Depends(office_ctx)):
+    _ic_contabil(ctx)
+    return await _ic_estado(ctx)
+
+
+class IcIn(BaseModel):
+    cnpj_autor: str = Field("", max_length=20)
+    confirmacoes: Dict[str, bool] = Field(default_factory=dict)
+
+
+@api.put("/office/integra-contador")
+async def ic_salvar(body: IcIn, ctx=Depends(office_ctx)):
+    _ic_contabil(ctx)
+    if ctx["role"] != "proprietario":
+        raise HTTPException(status_code=403, detail="so_dono")
+    cnpj = _ic.so_digitos(body.cnpj_autor)
+    if cnpj and len(cnpj) != 14:
+        raise HTTPException(status_code=400, detail={"codigo": "IC-02", "texto": "Informe o CNPJ do escritório com 14 dígitos."})
+    conf = {k: bool(v) for k, v in body.confirmacoes.items() if k in ("conta_serpro", "ecnpj", "procuracao")}
+    await db.integra_contador.update_one({"office_id": ctx["office_id"]}, {"$set": {"cnpj_autor": cnpj, "confirmacoes": conf, "atualizado_em": now_utc(), "por": ctx["user_id"]}}, upsert=True)
+    return await _ic_estado(ctx)
+
+
+class IcChamadaIn(BaseModel):
+    servico: str
+    contribuinte: str = Field(min_length=11, max_length=20)
+    dados: Dict[str, Any] = Field(default_factory=dict)
+
+
+@api.post("/office/integra-contador/chamar")
+async def ic_chamar(body: IcChamadaIn, ctx=Depends(office_ctx)):
+    _ic_contabil(ctx)
+    est = await _ic_estado(ctx)
+    if not est["ativo"]:
+        raise HTTPException(status_code=503, detail={"codigo": "IC-00", "texto": est["aviso"]})
+    if not est["pronto"]:
+        raise HTTPException(status_code=409, detail={"codigo": "IC-03", "texto": "Faltam requisitos: " + ", ".join(r["titulo"] for r in est["requisitos"] if not r["ok"])})
+    sv = _ic.SERVICOS.get(body.servico)
+    if not sv or len(_ic.so_digitos(est["cnpj_autor"])) != 14:
+        raise HTTPException(status_code=400, detail={"codigo": "IC-04", "texto": "Serviço ou CNPJ do escritório inválido."})
+    try:
+        r = await run_in_threadpool(_ic.chamar, sv["tipo"], est["cnpj_autor"], body.contribuinte, sv, body.dados)
+    except Exception as e:
+        logger.warning("integra contador: %s", e)
+        raise HTTPException(status_code=502, detail={"codigo": "IC-05", "texto": "O Serpro não respondeu agora. Tente de novo em instantes."})
+    await db.integra_contador_log.insert_one({"office_id": ctx["office_id"], "user_id": ctx["user_id"], "servico": body.servico,
+                                              "contribuinte": _ic.so_digitos(body.contribuinte)[-4:], "status_http": r["status_http"], "em": now_utc()})
+    return r
 
 
 # ---------------------------------------------------------------- Relatório do serviço (todo serviço contratado emite o seu relatório, sem custo extra)

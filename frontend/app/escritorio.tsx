@@ -1,4 +1,5 @@
 import { ExcluirEspaco } from "@/src/components/office/ExcluirEspaco";
+import { IntegraContadorCard } from "@/src/components/office/IntegraContadorCard";
 import { useAuth } from "@/src/utils/auth";
 import { PaginaCard } from "@/src/components/office/PaginaCard";
 import { useCallback, useRef, useState } from "react";
@@ -200,6 +201,7 @@ export default function Escritorio() {
           </Pressable> : null}
           {tab === "Conta" && cur && ["proprietario", "contabil", "compliance"].includes(d.role) ? <BillingCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" && cur && owner ? <ExcluirEspaco officeId={cur} /> : null}
+          {tab === "Conta" && cur && d.role !== "apoio" && d.office?.kind === "contabil" ? <IntegraContadorCard owner={owner} /> : null}
           {tab === "Conta" && cur && d.role !== "apoio" ? <BrandCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" && cur && d.role !== "apoio" ? <PaginaCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" ? <PrimaryButton testID="office-ajuda" title="Ajuda e suporte" variant="outline" onPress={() => router.push("/help" as any)} /> : null}
