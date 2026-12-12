@@ -41,7 +41,9 @@ load_dotenv(ROOT_DIR / ".env")
 
 # ---------------------------------------------------------------- Mongo
 # DATABASE_URL (deploy próprio, ex.: Dokploy) ou MONGO_URL (ambiente original); DB_NAME opcional se o nome vier na própria URL
-mongo_url = os.environ.get("DATABASE_URL") or os.environ["MONGO_URL"]
+mongo_url = os.environ.get("DATABASE_URL") or os.environ.get("MONGO_URL") or ""
+if not mongo_url:
+    raise RuntimeError("Defina DATABASE_URL com a URL do MongoDB (ex.: mongodb://usuario:senha@mongo:27017/aposentei?authSource=admin). Veja .env.example.")
 client = AsyncIOMotorClient(mongo_url)
 def _nome_banco() -> str:
     try:
@@ -54,7 +56,9 @@ _db_name = os.environ.get("DB_NAME") or _nome_banco()
 db = client[_db_name]
 
 # ---------------------------------------------------------------- Env
-JWT_SECRET = os.environ["JWT_SECRET"]
+JWT_SECRET = os.environ.get("JWT_SECRET") or ""
+if not JWT_SECRET:
+    raise RuntimeError("Defina JWT_SECRET (texto longo e aleatório). Veja .env.example.")
 JWT_ALG = "HS256"
 EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY", "")
 STORAGE_BASE = (os.environ.get("INTEGRATION_PROXY_URL") or "").strip() or "https://integrations.emergentagent.com"
@@ -12610,7 +12614,7 @@ PROTOCOLO_CONSENT_TEXT = (
     "Declaro ciência e anuência com a contratação eletrônica: este aceite, com data, hora e IP, vale como assinatura, e este instrumento constitui título executivo extrajudicial "
     "(CPC, art. 784, III e § 4º), podendo gerar execução em caso de inadimplemento.")
 if not os.environ.get("PROTOCOL_VAULT_KEY"):
-    raise RuntimeError("PROTOCOL_VAULT_KEY ausente: o cofre do pedido automatizado não pode usar chave padrão")
+    raise RuntimeError("Defina PROTOCOL_VAULT_KEY (base64 de 32 bytes; comando em .env.example): o cofre do pedido automatizado não pode usar chave padrão")
 _PROT_KEY = base64.b64decode(os.environ["PROTOCOL_VAULT_KEY"])
 
 
@@ -13403,7 +13407,7 @@ async def _apply_validators():
             await db.create_collection(c, validator=spec, validationLevel="strict", validationAction="error")
 
 
-_ACERVO_KEY = _hashlib.sha256(("acervo:" + os.environ["JWT_SECRET"]).encode()).digest()  # HMAC: quem só tem acesso ao banco não recalcula o código
+_ACERVO_KEY = _hashlib.sha256(("acervo:" + JWT_SECRET).encode()).digest()  # HMAC: quem só tem acesso ao banco não recalcula o código
 
 
 def _hmac_acervo(data: str) -> str:  # não pode chamar _hmac: sombreava o módulo hmac (import hmac as _hmac)
