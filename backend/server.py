@@ -15696,7 +15696,11 @@ async def _calibrados(aba: str) -> dict:
     """Pontos com descritivo: os da planilha (FECHADO/PROVISORIO) e os aprovados pela equipe na calibração automática (provisórios)."""
     out = {x["codigo"]: x for x in _bases.ativos(aba) if x.get("descricao")}
     async for c in db.bases_calibracao.find({"aba": aba, "status": "aprovado"}, {"_id": 0}):
-        out.setdefault(c["codigo"], {**c, "provisorio": True})
+        if c["codigo"] in out:
+            if c.get("local"):
+                out[c["codigo"]] = {**out[c["codigo"]], "local": c["local"]}  # lugar marcado pela equipe vale também para ponto da planilha
+        else:
+            out[c["codigo"]] = {**c, "provisorio": True}
     return out
 
 
@@ -15808,7 +15812,7 @@ async def calib_apontar(body: CalibApontarIn, admin=Depends(require_admin)):
     Ponto novo entra em quarentena; ponto já aprovado só ganha a posição (continua aprovado)."""
     if body.aba not in ("03_protocolo_cnis", "04_protocolo_ppp"):
         raise HTTPException(status_code=422, detail="aba_invalida")
-    if body.codigo not in {x["codigo"] for x in _bases.carga()["abas"][body.aba]["linhas"]}:
+    if body.codigo not in {x["codigo"] for x in _bases.carga()["abas"][body.aba]["linhas"] if str(x.get("amostravel") or "").upper() != "NAO"}:
         raise HTTPException(status_code=422, detail="codigo_invalido")
     st = {"aba": body.aba, "codigo": body.codigo, "local": {"pagina": body.pagina, "x": round(body.x, 3), "y": round(body.y, 3)},
           "apontado_por": admin["user_id"], "apontado_em": now_utc()}

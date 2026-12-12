@@ -62,7 +62,7 @@ export function CalibracaoPanel() {
       </Pressable>
       {fila.slice(0, ver).map((p: any) => (
         <View key={p.codigo} style={s.ponto} testID={`calib-ponto-${p.codigo}`}>
-          <Text style={[s.small, { flexGrow: 1, flexShrink: 1, flexBasis: 200 }]}>{p.codigo} · {p.descricao} · procura “{p.rotulo_ancora}”{p.local ? ` · pág. ${p.local.pagina}, marcado na imagem` : ""}{p.ancora_conferida === false ? " (foto: rótulo não conferido no texto)" : ""}</Text>
+          <Text style={[s.small, { flexGrow: 1, flexShrink: 1, flexBasis: 200 }]}>{p.codigo} · {p.descricao || "sem descrição (preencha em Apontar onde ler)"}{p.rotulo_ancora ? ` · procura “${p.rotulo_ancora}”` : ""}{p.local ? ` · pág. ${p.local.pagina}, marcado na imagem` : ""}{p.ancora_conferida === false ? " (foto: rótulo não conferido no texto)" : ""}</Text>
           <View style={s.wrap}>
             <Pressable testID={`calib-ok-${p.codigo}`} accessibilityRole="button" disabled={!!busy} onPress={() => aprovar([p.codigo])} style={s.mini}><Text style={s.outlineT}>Aprovar</Text></Pressable>
             <Pressable testID={`calib-no-${p.codigo}`} accessibilityRole="button" disabled={!!busy} onPress={() => rejeitar([p.codigo])} style={[s.mini, { borderColor: colors.error }]}><Text style={[s.outlineT, { color: colors.error }]}>Rejeitar</Text></Pressable>

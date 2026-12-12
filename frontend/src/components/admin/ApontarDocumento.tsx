@@ -67,7 +67,12 @@ export function ApontarDocumento({ aba, linhas, propostas, onSalvo }: { aba: str
         {cod ? <Text style={s.small}>{linhas.find((l) => l.codigo === cod)?.bloco || ""} · toque na imagem onde está este ponto.</Text> : <Text style={s.small}>Escolha um ponto acima.</Text>}
         <View onLayout={(e) => setLarg(e.nativeEvent.layout.width)} style={{ width: "100%" }}>
           {alt ? (
-            <Pressable testID="calib-apontar-imagem" disabled={!cod} onPress={(e) => setMark({ x: Math.min(1, Math.max(0, e.nativeEvent.locationX / larg)), y: Math.min(1, Math.max(0, e.nativeEvent.locationY / alt)) })}>
+            <Pressable testID="calib-apontar-imagem" disabled={!cod} onPress={(e) => {
+              const ne: any = e.nativeEvent;  // web (react-native-web): evento do DOM sem locationX; usa offsetX/offsetY
+              const lx = ne.locationX ?? ne.offsetX, ly = ne.locationY ?? ne.offsetY;
+              if (!Number.isFinite(lx) || !Number.isFinite(ly)) return;
+              setMark({ x: Math.min(1, Math.max(0, lx / larg)), y: Math.min(1, Math.max(0, ly / alt)) });
+            }}>
               <Image source={{ uri: img.uri }} style={{ width: larg, height: alt, borderRadius: radius.sm }} resizeMode="contain" />
               {marcados.map((p) => (
                 <View key={p.codigo} pointerEvents="none" style={[s.dot, s.dotOld, { left: p.local.x * larg - 8, top: p.local.y * alt - 8 }]} />

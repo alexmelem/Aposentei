@@ -1,0 +1,38 @@
+{
+  "summary": "Tested the move of 'Calibrar leitura de documento' to its own team screen (/admin/calibracao), the 'Apontar onde ler' tap-on-image flow, the POST /api/admin/calibracao/apontar endpoint, GET linhas/local, _local_txt in the reading prompt (code review + unit test), and hiding the CRM cost notice on the WhatsApp tab. Backend: 13/13 pytest passed. Frontend: found a CRITICAL bug on web. Tapping the image put the mark at the top-left corner and saving failed with 'Não foi possível salvar o lugar.'. Cause: on react-native-web, Pressable onPress nativeEvent has no locationX/locationY, so x/y were NaN, which was sent as null and the backend returned 422. I applied a 4-line fix (fall back to offsetX/offsetY plus a finite-number guard) and retested. Now the mark lands exactly where tapped (114,585 vs 114,584.8), saving shows 'Lugar do ponto CN-01 salvo...', the chip shows 'CN-01 ✓', the old point shows as a small dot, and the queue shows 'pág. 1, marcado na imagem'. /admin/normas no longer has the calibration panel. CRM: crm-ativo is hidden on WhatsApp and visible on Clientes (funil), Tarefas and Painel. Real DB restored: bases_calibracao has 23 docs and 0 with 'local'.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/admin/calibracao/apontar", "issue": "Accepts codes marked amostravel=NAO (e.g. CN-03, CN-11, PF-08). GET 'linhas' leaves these out and calib_propor skips them. Validate against the same filter."},
+      {"endpoint": "_calibrados()", "issue": "Latent: planilha points with descricao take priority (setdefault), so a 'local' set by the team on such a point is never used in the IA prompt. Today no planilha row has descricao, so nothing is affected yet."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ApontarDocumento image tap", "issue": "FIXED BY T1: on web e.nativeEvent.locationX/locationY were undefined. The mark was drawn at 0,0 and save sent x:null,y:null, which returned 422.", "testID": "calib-apontar-imagem", "priority": "CRITICAL (fixed)"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "CalibracaoPanel queue", "issues": ["A point created only by 'apontar' with empty rótulo/descrição shows as 'CN-xx ·  · procura “”' in the queue. Show a placeholder like 'sem descrição'.", "CRM: hiding CrmAtivacao on the WhatsApp tab makes the tab chips jump up when switching tabs (minor layout shift)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration253_calib_apontar.py", "/app/test_reports/pytest/pytest_iter253.xml"],
+  "action_items": [
+    "Review the T1 fix in ApontarDocumento.tsx onPress (locationX ?? offsetX). Keep it, or measure the layout and use pageX - layoutX for cross-platform precision.",
+    "Optional: in calib_apontar, reject codes with amostravel=NAO with codigo_invalido.",
+    "Optional: show a placeholder in the calibration queue for points with no descricao/rotulo_ancora."
+  ],
+  "critical_code_review_comments": [
+    "_local_txt is correctly appended to each point line in office_leitura_ia (server.py:15883). It returns '' for a non-dict and gives page plus x%/y% percentages. It only applies to points with status 'aprovado' (via _calibrados).",
+    "calib_apontar keeps status 'aprovado' on approved points ($setOnInsert quarentena only for new ones). x/y are rounded to 3 decimals. The Pydantic bounds work: x>1, pagina=0 and x=null all return 422.",
+    "Rejecting a quarantined point also deletes its saved 'local'. That is acceptable, but worth knowing."
+  ],
+  "updated_files": ["/app/frontend/src/components/admin/ApontarDocumento.tsx", "/app/backend/tests/test_iteration253_calib_apontar.py"],
+  "success_rate": {"backend": "100% (13/13)", "frontend": "100% after T1 fix (tap-to-mark failed before the fix)"},
+  "seed_data_creation": "None kept. bases_calibracao was snapshotted before the tests and restored exactly afterwards (23 docs, 0 with local/apontado_por). The pytest file also restores its own snapshot.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin: /(auth)/admin-login, then pick 'Equipe de Suporte Administrativo' on choose-profile, then admin-group-mais > admin-tab-ajustes > admin-open-calibracao (or go straight to /admin/calibracao). Office owner: inject localStorage 'inss_facil_token' = JSON string of the session_token from /api/auth/login, then /escritorio > office-tab-CRM. Snapshot/restore bases_calibracao before UI tests (see /tmp/snap.py pattern).",
+  "rca_of_issue": "react-native-web Pressable passes the DOM MouseEvent as nativeEvent, which has offsetX/offsetY but no locationX/locationY. Dividing undefined by the width gave NaN; Math.min/max kept the NaN; JSON.stringify(NaN) gives null; Pydantic float returned 422. Repro: open an image, pick CN-01, tap the image, save. Mitigation: use ne.locationX ?? ne.offsetX (and the same for Y) and ignore non-finite values."
+}
