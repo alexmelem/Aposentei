@@ -20615,7 +20615,8 @@ def _instalar_medidor_ia():
         r = await orig(self, messages)
         with suppress(Exception):
             u = self._extract_usage(r)
-            asyncio.get_running_loop().create_task(_ai_custo_registrar(self.provider, self.model, u.input_tokens, u.output_tokens, dict(_AI_CTX.get() or {})))
+            _TE_TAREFAS.add(t := asyncio.get_running_loop().create_task(_ai_custo_registrar(self.provider, self.model, u.input_tokens, u.output_tokens, dict(_AI_CTX.get() or {}))))
+            t.add_done_callback(_TE_TAREFAS.discard)
         return r
     LlmChat._execute_completion = medido
     orig_stream = LlmChat.stream_message
@@ -20626,7 +20627,8 @@ def _instalar_medidor_ia():
             u = getattr(ev, "usage", None)
             if u is not None:
                 with suppress(Exception):
-                    asyncio.get_running_loop().create_task(_ai_custo_registrar(self.provider, self.model, u.input_tokens, u.output_tokens, c))
+                    _TE_TAREFAS.add(t := asyncio.get_running_loop().create_task(_ai_custo_registrar(self.provider, self.model, u.input_tokens, u.output_tokens, c)))
+                    t.add_done_callback(_TE_TAREFAS.discard)
             yield ev
     LlmChat.stream_message = stream_medido
     LlmChat._medido = True
@@ -23677,6 +23679,8 @@ async def startup():
     except Exception as e:
         logger.error("legacy plans purge failed: %s", e)
     try:
+        if not EMERGENT_LLM_KEY.startswith("sk-emergent-") and not os.environ.get("IA_MODELOS"):
+            logger.warning("IA: sem a chave da plataforma e sem IA_MODELOS — confira se os nomes de modelo existem na sua conta de cada provedor (veja DEPLOY_DOKPLOY.md)")
         if STORAGE_MODE == "local":
             STORAGE_DIR.mkdir(parents=True, exist_ok=True)
             logger.info("Object storage local: %s", STORAGE_DIR)

@@ -55,4 +55,5 @@ uvicorn server:app --host 0.0.0.0 --port ${PORT:-8000}
 | Arquivos antigos | Os documentos já enviados no ambiente original não são copiados sozinhos para o disco novo | — |
 
 `IA_MODELOS` serve para trocar um nome de modelo pelo nome oficial do provedor, caso ele não exista na sua conta. Exemplo:
-`{"claude-sonnet-5-5":"claude-sonnet-4-5","claude-haiku-5-5":"claude-haiku-4-5","gpt-5.2":"gpt-5"}`
+`{"claude-sonnet-5-5":"<sonnet oficial>","claude-haiku-5-5":"<haiku oficial>","gpt-5.2":"<gpt oficial>","gemini-3-flash-preview":"<gemini flash oficial>","gemini-3.1-pro-preview":"<gemini pro oficial>","gemini-3.1-flash-image-preview":"<gemini imagem oficial>"}`
+Confira os nomes exatos na página de modelos de cada provedor. Sem esse ajuste, um nome inexistente faz a IA responder com erro, e o backend avisa no log ao iniciar.

@@ -39,9 +39,9 @@ export function AnaliseEspecial({ modo, caseId, testID }: { modo: "consumidor" |
     api<any>(`${base}/${id}`).then((o) => {
       setJob(o);
       if (o.status === "processando") timer.current = setTimeout(() => acompanhar(id), 5000);
-      else if (o.status === "erro") setErr("Não foi possível concluir a análise. Confira se os arquivos estão legíveis e tente de novo. Se houve cobrança, o crédito foi devolvido.");
+      else if (o.status === "erro") setErr(modo === "espaco" ? "Não foi possível concluir a análise. Confira se os arquivos estão legíveis e tente de novo. O crédito desta análise foi devolvido." : "Não foi possível concluir a análise. Confira se os arquivos estão legíveis e tente de novo.");
     }).catch(() => { timer.current = setTimeout(() => acompanhar(id), 8000); });
-  }, [base]);
+  }, [base, modo]);
   useEffect(() => {
     carregarDocs();
     if (modo === "consumidor") api<any>(`${base}/ultimo`).then((o) => { if (o?.te_id) { setJob(o); if (o.status === "processando") acompanhar(o.te_id); } }).catch(() => {});

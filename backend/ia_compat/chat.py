@@ -90,14 +90,16 @@ class LlmChat:
         return {**parametros(self.provider, self.model, self.api_key, self.custom_headers), "messages": messages, **self.extra_params}
 
     def _add_user(self, m: UserMessage):
-        if m.text:
-            self.messages.append({"role": "user", "content": [{"type": "text", "text": m.text}]})
+        """Texto e anexos numa única mensagem do usuário (os provedores nativos exigem papéis alternados)."""
+        partes = [{"type": "text", "text": m.text}] if m.text else []
         for c in m.file_contents:
             if c.content_type == "image":
                 url = f"data:{ImageContent.get_mime_type(c.file_content_base64)};base64,{c.file_content_base64}"
-                self.messages.append({"role": "user", "content": [{"type": "image_url", "image_url": {"url": url}}]})
+                partes.append({"type": "image_url", "image_url": {"url": url}})
             else:
-                self.messages.append({"role": "user", "content": [{"type": "file", "file": {"file_data": f"data:{c.content_type};base64,{c.file_content_base64}"}}]})
+                partes.append({"type": "file", "file": {"file_data": f"data:{c.content_type};base64,{c.file_content_base64}"}})
+        if partes:
+            self.messages.append({"role": "user", "content": partes})
 
     def _extract_usage(self, raw: Any) -> Usage:
         return _usage(raw)
