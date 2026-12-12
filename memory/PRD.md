@@ -797,5 +797,7 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Iter251+: parecer para download em Word (editável) e PDF — tempo especial (jurídico no escritório com linha OAB; técnico para contabilidade, empresa e consumidor) e conferência de documentos (/conference/{id}/parecer).
 - Critérios (criterios.py) agora têm a exigência legal fixa de cada um (Lei 8.213/91, Decreto 3.048/99, EC 103/2019, IN 128/2022, temas), usada no prompt e como base_legal padrão.
 - Deploy independente (VPS/Dokploy): ia_compat (LiteLLM público) no lugar de emergentintegrations; DATABASE_URL; STORAGE_MODE=local; Resend; Procfile/Dockerfiles; .env.example; DEPLOY_DOKPLOY.md.
-- Servidor único escolhido pelo usuário: api.aposenteiapp.com.br (VPS). Site de apresentação: aposenteiapp.com.br (Hostinger), botão -> https://api.aposenteiapp.com.br/api/web/. App usa EXPO_PUBLIC_SERVIDOR_URL (ainda NÃO definida: definir só depois da migração).
+- (CANCELADO pelo usuário) Servidor único no VPS. DECISÃO FINAL: app + banco ficam na Emergent; Hostinger só hospeda o site aposenteiapp.com.br, cujo botão leva à versão web https://inss-facil-1.emergentagent.host/api/web/?origem=site. Antes: Site de apresentação: aposenteiapp.com.br (Hostinger), botão -> https://api.aposenteiapp.com.br/api/web/. App usa EXPO_PUBLIC_SERVIDOR_URL (ainda NÃO definida: definir só depois da migração).
 - Migração: /api/admin/migracao/{colecoes,dados,arquivo} (só ADMIN_EMAIL) + backend/scripts/migrar_de_emergent.py (roda no VPS, upsert por _id, copia arquivos). Testado localmente: 397 usuários idênticos.
+
+- Painel da equipe por canal: /admin/canais (site, web, Android, iPhone), header X-Canal; ?origem=site marca quem veio do site.
