@@ -1,0 +1,19 @@
+<!-- Aposentei! — botões para colar no site (Hostinger: bloco "HTML personalizado / Incorporar código").
+     Os botões das lojas aparecem sozinhos quando a equipe salvar os links em Área da equipe → Valores, textos, imagens do site. -->
+<div id="aposentei-botoes" style="display:flex;flex-wrap:wrap;gap:12px;justify-content:center;font-family:system-ui,sans-serif">
+  <a href="https://inss-facil-1.emergentagent.host/api/web/?origem=site"
+     style="padding:16px 24px;border-radius:14px;background:#1F5FD6;color:#fff;font-weight:800;font-size:18px;text-decoration:none">💻 Usar no navegador</a>
+</div>
+<script>
+  fetch("https://inss-facil-1.emergentagent.host/api/config").then(function (r) { return r.json(); }).then(function (c) {
+    var caixa = document.getElementById("aposentei-botoes");
+    [["play_store_url", "▶ Baixar na Google Play"], ["app_store_url", " Baixar na App Store"]].forEach(function (x) {
+      var u = (c[x[0]] || "").trim();
+      if (u.indexOf("https://") !== 0) return;
+      var a = document.createElement("a");
+      a.href = u; a.textContent = x[1];
+      a.style.cssText = "padding:16px 24px;border-radius:14px;background:#131418;color:#fff;font-weight:800;font-size:18px;text-decoration:none";
+      caixa.appendChild(a);
+    });
+  }).catch(function () {});
+</script>

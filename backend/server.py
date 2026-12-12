@@ -4479,6 +4479,28 @@ def _brl_txt(v: float) -> str:
 _WEBAPP_DIR = ROOT_DIR / "webapp"
 
 
+@api.get("/baixar")
+async def pagina_baixar(req: Request):
+    """Página pública "Use o Aposentei!": versão web e, quando a equipe salvar os links, Google Play e App Store."""
+    from fastapi.responses import HTMLResponse
+    import html as _h
+    cfg = await _get_config()
+    base = str(req.base_url).rstrip("/").replace("http://", "https://")
+    web = f"{base}/api/web/?origem=site"
+    bots = [f'<a class="b web" href="{_h.escape(web)}">💻 Usar no navegador</a>']
+    for k, rot in (("play_store_url", "▶ Baixar na Google Play"), ("app_store_url", " Baixar na App Store")):
+        u = (cfg.get(k) or "").strip()
+        bots.append(f'<a class="b loja" href="{_h.escape(u)}">{rot}</a>' if u.startswith("https://") else f'<span class="b off">{rot.split(" ", 1)[1]} — em breve</span>')
+    return HTMLResponse(f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aposentei! — use o app</title><link rel="icon" href="{base}/api/web/favicon.ico">
+<style>body{{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#F5F7FB;color:#131418}}
+main{{max-width:520px;margin:0 auto;padding:40px 20px;text-align:center}}h1{{font-size:28px;margin:8px 0}}p{{font-size:17px;line-height:1.5;color:#4A4F5C}}
+.b{{display:block;margin:14px 0;padding:16px;border-radius:14px;font-size:18px;font-weight:800;text-decoration:none}}
+.web{{background:#1F5FD6;color:#fff}}.loja{{background:#131418;color:#fff}}.off{{background:#E6E9F0;color:#6B7180}}</style></head>
+<body><main><h1>Aposent<span style="color:#1F5FD6">ei!</span></h1><p>Use no navegador agora ou baixe o app no celular. A conta e os dados são os mesmos em todos.</p>
+{''.join(bots)}</main></body></html>""")
+
+
 @api.get("/web")
 @api.get("/web/{path:path}")
 async def web_app(req: Request, path: str = ""):
