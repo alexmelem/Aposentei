@@ -49,6 +49,16 @@ if (typeof window !== "undefined" && window.location?.search) {
   const r = new URLSearchParams(window.location.search).get("ref");
   if (r) try { window.sessionStorage.setItem("aposentei_ref", r.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8)); } catch {}
 }
+// Canal de uso (site, app no navegador, Android, iPhone): a equipe vê no painel de onde vêm cadastros e pagamentos
+export const CANAL: string = (() => {
+  if (Platform.OS !== "web") return Platform.OS;
+  try {
+    const o = new URLSearchParams(window.location.search).get("origem") || "";
+    if (o === "site" || /aposentei(app)?\.com\.br/.test(document.referrer || "")) window.sessionStorage?.setItem("aposentei_canal", "site");
+    return window.sessionStorage?.getItem("aposentei_canal") || "web";
+  } catch { return "web"; }
+})();
+
 export const savedRef = (): string => { try { return (typeof window !== "undefined" && window.sessionStorage?.getItem("aposentei_ref")) || ""; } catch { return ""; } };
 
 export async function api<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
@@ -56,6 +66,7 @@ export async function api<T = any>(path: string, opts: RequestInit = {}): Promis
   const headers: Record<string, string> = { "Content-Type": "application/json", ...(opts.headers as any) };
   if (token) headers.Authorization = `Bearer ${token}`;
   Object.assign(headers, await actHeaders());
+  headers["X-Canal"] = CANAL;
   headers["X-Superficie"] = Platform.OS === "web" ? "site" : "app"; // Regra 07, passo 6: o aplicativo só opera espaço consumidor
   const res = await fetch(`${API_URL}/api${path}`, { ...opts, headers });
   const text = await res.text();

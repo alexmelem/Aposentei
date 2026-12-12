@@ -474,6 +474,22 @@ class AIAskIn(BaseModel):
 
 
 # ---------------------------------------------------------------- Auth deps
+CANAIS = {"site": "Site (aposenteiapp.com.br)", "web": "App no navegador", "android": "Celular Android", "ios": "iPhone"}
+_CANAL = _cv.ContextVar("canal", default="")
+
+
+async def _registrar_canal(user: dict, req: Request):
+    """Guarda de onde a pessoa usa o app (site, web, Android, iPhone): o primeiro canal vira o canal do cadastro."""
+    canal = (req.headers.get("X-Canal") or "").strip().lower()
+    if canal not in CANAIS:
+        return
+    _CANAL.set(canal)
+    if user.get("canal_cadastro") and canal in (user.get("canais") or []):
+        return
+    await db.users.update_one({"user_id": user["user_id"]}, {"$addToSet": {"canais": canal},
+                                                             **({"$set": {"canal_cadastro": canal}} if not user.get("canal_cadastro") else {})})
+
+
 async def get_user(req: Request) -> dict:
     auth = req.headers.get("Authorization") or req.headers.get("authorization") or ""
     token = auth.replace("Bearer ", "").strip()
@@ -508,6 +524,8 @@ async def get_user(req: Request) -> dict:
                     c["user_id"] = user["user_id"]
                     # aceite do uso de IA (exigência da Apple): quem não aceitou não tem dados enviados aos provedores de IA
                     c["ia_ok"] = bool(user.get("ia_consent_at")) or user.get("role") == "admin"
+                with suppress(Exception):
+                    await _registrar_canal(user, req)
                 return await _act_as(user, req.headers.get("X-Act-As") or "", req.method)
     except HTTPException:
         raise
@@ -1594,6 +1612,50 @@ async def require_admin(user=Depends(get_user)) -> dict:
     if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="admin_only")
     return user
+
+
+# ---------------------------------------------------------------- Painel da equipe: cadastros e pagamentos por canal
+PAGO_ASAAS = ("RECEIVED", "CONFIRMED", "RECEIVED_IN_CASH")
+
+
+@api.get("/admin/canais")
+async def admin_canais(dias: int = 30, admin=Depends(require_admin)):
+    """Num só painel: cadastros e pagamentos vindos do site, do app no navegador, do Android e do iPhone (mesmo banco para todos)."""
+    desde = now_utc() - timedelta(days=max(1, min(dias, 3650)))
+    nomes = {**CANAIS, "": "Sem registro (antes do painel)"}
+    cad = {k: 0 for k in nomes}
+    async for u in db.users.find({"created_at": {"$gte": desde}, "role": {"$nin": ["admin"]}}, {"_id": 0, "canal_cadastro": 1}):
+        cad[u.get("canal_cadastro") or ""] = cad.get(u.get("canal_cadastro") or "", 0) + 1
+    canal_user: dict = {}
+
+    async def canal_de(uid):
+        if uid not in canal_user:
+            u = await db.users.find_one({"user_id": uid}, {"_id": 0, "canal_cadastro": 1}) if uid else None
+            canal_user[uid] = (u or {}).get("canal_cadastro") or ""
+        return canal_user[uid]
+    pag = {k: {"quantidade": 0, "valor": 0.0} for k in nomes}
+    recentes = []
+    async for o in db.billing_orders.find({"status": "pago", "paid_at": {"$gte": desde}, "isento": {"$ne": True}}, {"_id": 0}):
+        c = o.get("canal") or await canal_de(o.get("created_by"))
+        pag[c]["quantidade"] += 1
+        pag[c]["valor"] += float(o.get("total") or 0)
+        recentes.append({"quando": o.get("paid_at"), "canal": c, "valor": float(o.get("total") or 0), "descricao": "; ".join(i.get("descricao", "") for i in o.get("itens") or [])[:120], "tipo": "espaço"})
+    async for b in db.billings.find({"payments.status": {"$in": list(PAGO_ASAAS)}}, {"_id": 0, "user_id": 1, "plan": 1, "payments": 1, "created_at": 1}):
+        c = await canal_de(b.get("user_id"))
+        for p in b.get("payments") or []:
+            quando = p.get("paid_at") or p.get("payment_date") or b.get("created_at")
+            if isinstance(quando, str):
+                with suppress(ValueError):
+                    quando = datetime.fromisoformat(quando)
+            if p.get("status") not in PAGO_ASAAS or not isinstance(quando, datetime) or _aware(quando) < desde:
+                continue
+            pag[c]["quantidade"] += 1
+            pag[c]["valor"] += float(p.get("value") or 0)
+            recentes.append({"quando": quando, "canal": c, "valor": float(p.get("value") or 0), "descricao": f"Plano {b.get('plan') or ''}".strip(), "tipo": "cliente"})
+    recentes.sort(key=lambda x: _aware(x["quando"]), reverse=True)
+    return {"dias": dias, "canais": [{"canal": k, "nome": v, "cadastros": cad.get(k, 0), "pagamentos": pag[k]["quantidade"], "valor": round(pag[k]["valor"], 2)} for k, v in nomes.items()],
+            "total": {"cadastros": sum(cad.values()), "pagamentos": sum(x["quantidade"] for x in pag.values()), "valor": round(sum(x["valor"] for x in pag.values()), 2)},
+            "recentes": [{**x, "quando": _iso(x["quando"]), "canal_nome": nomes.get(x["canal"], x["canal"])} for x in recentes[:30]]}
 
 
 # ---------------------------------------------------------------- Migração para o servidor próprio (só o administrador principal, ADMIN_EMAIL)
@@ -19288,7 +19350,7 @@ async def _office_order_criar(office: dict, user_id: str, itens: list, forma: st
     total = round(sum(i["valor"] for i in itens), 2)
     oid = f"bo_{uuid.uuid4().hex[:12]}"
     order = {"order_id": oid, "office_id": office["office_id"], "itens": itens, "total": total, "status": "aguardando_pagamento", "forma": forma,
-             "created_by": user_id, "created_at": now_utc(), **(extra or {})}
+             "created_by": user_id, "created_at": now_utc(), "canal": _CANAL.get() or None, **(extra or {})}
     if isento or total <= 0:  # conta interna, ou troca já paga pelo saldo do plano atual: ativa sem cobrança
         order.update({"total": 0, "isento": bool(isento), "sem_cobranca": not isento})
         await db.billing_orders.insert_one(dict(order))
