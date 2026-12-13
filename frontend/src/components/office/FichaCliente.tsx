@@ -4,6 +4,7 @@ import { colors, fontSize, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { FichaDocumentos } from "@/src/components/office/FichaDocumentos";
 import { LinhaTempoCnis } from "@/src/components/office/LinhaTempoCnis";
+import { PastaCliente } from "@/src/components/office/PastaCliente";
 
 /** Ficha do cliente: checklist de documentos e linha do tempo do CNIS (com remunerações de cada vínculo). */
 export function FichaCliente({ cid }: { cid: string }) {
@@ -16,6 +17,7 @@ export function FichaCliente({ cid }: { cid: string }) {
   return (
     <View style={{ gap: spacing.md }}>
       <LinhaTempoCnis cid={cid} cnis={d.cnis} temCnis={temCnis} onAtualizar={setD} />
+      <PastaCliente docs={d.pasta || []} />
       <FichaDocumentos cid={cid} checklist={d.checklist} onMudou={load} />
     </View>
   );

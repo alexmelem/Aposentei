@@ -20659,6 +20659,26 @@ async def motor_ler_consumidor(slug: str, req: Request, user=Depends(get_user)):
     return await _motor_ler_consulta(slug, req, user["user_id"], None, {"user_id": user["user_id"]})
 
 
+async def _medias_do_cnis(user_id: str) -> dict:
+    """Médias corrigidas (100% e 80% maiores) a partir do CNIS mais recente do cliente (leitura guardada no documento)."""
+    d = await db.documents.find_one({"user_id": user_id, "kind": "cnis", "deleted_at": None, "problema": {"$ne": "ilegivel"}, "storage_path": {"$exists": True}},
+                                    {"_id": 0}, sort=[("created_at", DESCENDING)])
+    if not d:
+        return {}
+    lc = await _ler_doc(d, SIM_CNIS_PROMPT, "leitura_sim")
+    rem = []
+    for x in lc.get("remuneracoes") or []:
+        c = str((x or {}).get("competencia") or "").strip()
+        c = ("0" + c) if re.fullmatch(r"\d/\d{4}", c) else c
+        with suppress(TypeError, ValueError):
+            if re.fullmatch(r"\d{2}/\d{4}", c) and float(x.get("valor") or 0) > 0:
+                rem.append({"competencia": c, "valor": float(x["valor"])})
+    if not rem:
+        return {}
+    tetos = [((int(n["inicio"][:4]), int(n["inicio"][5:7])), float(n["valor"])) async for n in db.norm_items.find({"serie": "teto_contribuicao", "status": "vigente"}, {"_id": 0, "inicio": 1, "valor": 1})]
+    return _corr.media_corrigida(rem, await _inpc(), datetime.now(TZ).date(), tetos)
+
+
 @api.post("/motores/{slug}/auto")
 async def motor_auto_consumidor(slug: str, tentar: int = 0, user=Depends(get_user)):
     """Autopreenchimento com os documentos que o cliente já enviou em Meus documentos (o mais recente de cada tipo pedido)."""
@@ -20690,6 +20710,14 @@ async def motor_auto_consumidor(slug: str, tentar: int = 0, user=Depends(get_use
         await db.motor_autos.update_one({"user_id": user["user_id"], "slug": slug}, {"$set": {"docs": ids, "v": v_esq, "r": falha, "em": now_utc()}}, upsert=True)
         return falha
     r = {**r, "usados": [d.get("filename") or d["kind"] for d in docs[:6]], "faltam": [k for k in kinds if k not in vistos]}
+    campos = {c["id"] for c in _mot.esquema(_motor_de(slug)).get("campos") or []}
+    if "media_80" in campos and not (r.get("dados") or {}).get("media_80"):  # cliente direto: a média dos 80% maiores sai sozinha do CNIS enviado
+        with suppress(Exception):
+            mc = await _medias_do_cnis(user["user_id"])
+            if mc.get("media_80_centavos"):
+                r["dados"] = {**(r.get("dados") or {}), "media_80": f"{mc['media_80_centavos'] / 100:.2f}".replace(".", ",")}
+                if not r["dados"].get("media_atual") and mc.get("media_centavos"):
+                    r["dados"]["media_atual"] = f"{mc['media_centavos'] / 100:.2f}".replace(".", ",")
     await db.motor_autos.update_one({"user_id": user["user_id"], "slug": slug}, {"$set": {"docs": ids, "v": v_esq, "r": r, "em": now_utc()}}, upsert=True)
     c = await _consulta(slug, user["user_id"])
     await _consulta_set(c, leitura=r, lido_em=now_utc(), docs_meus=r["usados"])
@@ -22592,7 +22620,25 @@ async def ficha_cliente(cid: str, ctx=Depends(office_ctx)):
     linha = _ficha.analisar(cn["leitura"], datetime.now(TZ).date(), cn.get("regularizados")) if cn.get("leitura") and tem_cnis else None
     if linha:
         linha["lido_em"] = _aware(cn["lido_em"]).isoformat()
-    return {"checklist": _ficha.checklist(docs, bool(linha and linha["vinculos"])), "cnis": linha}
+    return {"checklist": _ficha.checklist(docs, bool(linha and linha["vinculos"])), "cnis": linha, "pasta": await _pasta_cliente(cid, ctx, docs, cn)}
+
+
+async def _pasta_cliente(cid: str, ctx: dict, docs: list, cn: dict) -> list:
+    """Pasta do cliente: todos os documentos (ficha e casos), quando chegaram e quando foram lidos/analisados."""
+    iso = lambda x: _aware(x).isoformat() if isinstance(x, datetime) else (x or None)
+    out = []
+    for d in docs:
+        lido = cn.get("lido_em") if cn.get("doc_id") == d["doc_id"] else d.get("leitura_ficha_em")
+        out.append({"doc_id": d["doc_id"], "kind": d["kind"], "tipo": KIND_LABEL.get(d["kind"], d["kind"].upper()), "arquivo": d.get("filename") or "", "origem": "Ficha do cliente",
+                    "enviado_em": iso(d.get("created_at")), "lido_em": iso(lido), "lido": bool(lido or d.get("leitura_ficha")), "ilegivel": d.get("problema") == "ilegivel"})
+    casos = {c["case_id"]: c.get("title") or "Caso" for c in await db.office_cases.find(_repo(ctx).f({"client_id": cid}), {"_id": 0, "case_id": 1, "title": 1}).to_list(50)}
+    if casos:
+        async for d in db.documents.find({"case_id": {"$in": list(casos)}, "deleted_at": None},
+                                         {"_id": 0, "doc_id": 1, "kind": 1, "filename": 1, "created_at": 1, "analyzed_at": 1, "updated_at": 1, "analysis": 1, "case_id": 1, "problema": 1}).sort("created_at", DESCENDING).limit(200):
+            lido = d.get("analyzed_at") or (d.get("updated_at") if d.get("analysis") else None)
+            out.append({"doc_id": d["doc_id"], "kind": d.get("kind") or "", "tipo": KIND_LABEL.get(d.get("kind"), str(d.get("kind") or "Documento").upper()), "arquivo": d.get("filename") or "",
+                        "origem": f"Caso: {casos.get(d['case_id'])}", "enviado_em": iso(d.get("created_at")), "lido_em": iso(lido), "lido": bool(d.get("analysis")), "ilegivel": d.get("problema") == "ilegivel"})
+    return sorted(out, key=lambda x: x["enviado_em"] or "", reverse=True)
 
 
 @api.post("/office/clients/{cid}/docs")
@@ -22656,7 +22702,7 @@ async def ficha_cnis_ler(cid: str, ctx=Depends(office_ctx)):
     if not (d.get("leitura_ficha") or {}).get("vinculos"):
         d.pop("leitura_ficha", None)  # leitura anterior sem vínculos: lê de novo com a IA
     out = await _ler_doc({**d, "doc_id": f"ficha:{d['doc_id']}"}, _ficha.PROMPT_CNIS, "leitura_ficha")  # não grava em documents (id que não existe lá)
-    await db.office_client_docs.update_one({"doc_id": d["doc_id"]}, {"$set": {"leitura_ficha": out}} if (out or {}).get("vinculos") else {"$unset": {"leitura_ficha": ""}})  # só guarda leitura útil
+    await db.office_client_docs.update_one({"doc_id": d["doc_id"]}, {"$set": {"leitura_ficha": out, "leitura_ficha_em": now_utc()}} if (out or {}).get("vinculos") else {"$unset": {"leitura_ficha": ""}})  # só guarda leitura útil
     ant = await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "doc_id": 1, "regularizados": 1}) or {}
     if not (out or {}).get("vinculos"):
         raise HTTPException(status_code=422, detail={"codigo": "FC-05", "texto": "Não conseguimos ler os vínculos. Envie o CNIS completo baixado do Meu INSS (com remunerações)."})

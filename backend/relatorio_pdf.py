@@ -157,16 +157,8 @@ def gerar(r: dict, *, logo_png: bytes | None, nome_marca: str = "Aposentei!", cl
     if r.get("criterios"):
         story += [_criterios(r["criterios"]), Spacer(1, 12)]
     graf = r.get("grafico") or []
-    if graf:  # comparação das regras: uma barra por regra
-        mx = max([g["valor"] for g in graf] + [1])
-        i_maior = max(range(len(graf)), key=lambda i: graf[i]["valor"])
-        lin = []
-        for i, g in enumerate(graf):
-            selo_g = (" · chega antes" if i == 0 else "") + (" · maior valor" if i == i_maior else "")
-            valor = f"R$ {g['valor']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-            lin += [Spacer(1, 6), Paragraph(f"<b>{_e(g['regra'])}</b> — {_e(g['data'])}: <b>{valor} por mês</b> ({g['percentual']}% da média){_e(selo_g)}", ST["b"]),
-                    Spacer(1, 3), _barra(100 * g["valor"] / mx, W - 24, AZUL_V if i == 0 else AMARELO if i == i_maior else C.HexColor("#8DA2D8"))]
-        story += [_secao("Compare as regras", lin), Spacer(1, 12)]
+    if graf:
+        story += [KeepTogether([_comparar(graf, (r.get("cumprimento") or {}).get("regra"))]), Spacer(1, 12)]
     tab = r.get("tabela") or {}
     if tab.get("linhas"):
         cols = tab["colunas"]
@@ -272,3 +264,41 @@ def _criterios(cs):
         lin += [_linha([corpo, sl], [iw - 102, 102], [("VALIGN", (0, 0), (-1, -1), "TOP"), ("ALIGN", (1, 0), (1, 0), "RIGHT")]),
                 Table([[""]], colWidths=[iw], rowHeights=[8], style=[("LINEBELOW", (0, 0), (-1, -1), 0.5, BORDA)]), Spacer(1, 4)]
     return _card(lin)
+
+
+def _meses_ate(data: str) -> int:
+    """Meses de espera até a data da regra (0 = já cumpre)."""
+    import datetime as _dtm
+    try:
+        d, m, a = (int(x) for x in str(data).split("/"))
+    except (TypeError, ValueError):
+        return 0
+    h = _dtm.date.today()
+    return max(0, (a - h.year) * 12 + (m - h.month) - (1 if d < h.day and (a, m) == (h.year, h.month) else 0))
+
+
+def _comparar(graf, melhor_nome=None):
+    """Lado a lado: à esquerda quando cada regra cumpre (barra menor = chega antes), à direita o valor por mês; a melhor em destaque."""
+    iw = W - 24
+    mx_v = max([g["valor"] for g in graf] + [1])
+    mx_t = max([_meses_ate(g.get("data")) for g in graf] + [1])
+    i_best = next((i for i, g in enumerate(graf) if g["regra"] == melhor_nome), max(range(len(graf)), key=lambda i: graf[i]["valor"]))
+    cw = [iw * 0.34, iw * 0.33, iw * 0.33]
+    hd = ParagraphStyle("hd", parent=ST["s"], fontName=FB, textColor=TINTA)
+    linhas = [[Paragraph("Regra", hd), Paragraph("Quando cumpre (barra menor = chega antes)", hd), Paragraph("Valor por mês", hd)]]
+    est = [("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LINEBELOW", (0, 0), (-1, 0), 0.8, BORDA), ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+           ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4)]
+    for i, g in enumerate(graf, 1):
+        best = i - 1 == i_best
+        mt = _meses_ate(g.get("data"))
+        valor = f"R$ {g['valor']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        nome = Paragraph(("<font color='#3D2E00'><b>★ MELHOR</b></font><br/>" if best else "") + f"<b>{_e(g['regra'])}</b>", ST["b"])
+        tempo = [Paragraph(f"<b>{_e(g.get('data') or '')}</b>" + (f" · {mt // 12}a {mt % 12}m" if mt else " · já"), ST["s"]),
+                 _barra(100 * mt / mx_t if mt else 2, cw[1] - 10, AMARELO if best else C.HexColor("#8DA2D8"), 7)]
+        val = [Paragraph(f"<b>{valor}</b> · {str(g.get('percentual') or '').replace('.', ',')}%", ST["s"]), _barra(100 * g["valor"] / mx_v, cw[2] - 10, AMARELO if best else AZUL_V, 7)]
+        linhas.append([nome, tempo, val])
+        if best:
+            est += [("BACKGROUND", (0, i), (-1, i), C.HexColor("#FFF6D6")), ("BOX", (0, i), (-1, i), 1.2, AMARELO)]
+    t = Table(linhas, colWidths=cw)
+    t.setStyle(TableStyle(est))
+    return _card([_p("Compare as regras: data e valor lado a lado", "h"), _p("A linha em amarelo é a regra mais vantajosa (maior valor; no empate, a que chega antes).", "s"), Spacer(1, 6), t])
