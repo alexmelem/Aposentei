@@ -22967,7 +22967,7 @@ async def crm_ctx(ctx=Depends(office_ctx)) -> dict:
 @api.get("/office/crm/estado")
 async def crm_estado(ctx=Depends(office_ctx)):
     ok, nivel = await _crm_plano(ctx)
-    return {"ativo": ok, "nivel": nivel, "isento": bool(ctx.get("isento")), "pode": ctx["role"] == "proprietario" or bool(ctx.get("isento")),
+    return {"ativo": ok, "nivel": nivel, "office_id": ctx["office_id"], "isento": bool(ctx.get("isento")), "pode": ctx["role"] == "proprietario" or bool(ctx.get("isento")),
             "planos": ["Intermediário", "Pró"]}
 
 

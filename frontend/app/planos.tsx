@@ -8,6 +8,7 @@ import { api } from "@/src/utils/api";
 import { compraNoApp } from "@/src/utils/compras";
 import { SemCompraIos } from "@/src/components/SemCompraIos";
 import { abrirPagamento } from "@/src/utils/pagamento";
+import { ComparativoPlanos } from "@/src/components/planos/ComparativoPlanos";
 
 const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const CICLOS: [string, string][] = [["mensal", "Mensal"], ["semestral", "Semestral −10%"], ["anual", "Anual −20%"]];
@@ -18,7 +19,7 @@ function PlanosTela() {
   const router = useRouter();
   const { width } = useWindowDimensions();
   const wide = width >= 820;
-  const { office } = useLocalSearchParams<{ office?: string }>();
+  const { office, nivel } = useLocalSearchParams<{ office?: string; nivel?: string }>();  // nivel=inter: vem do aviso do CRM, já escolhe o Intermediário
   const [oid, setOid] = useState<string | null>(office || null);
   const [planos, setPlanos] = useState<any[] | null>(null);
   const [owner, setOwner] = useState(false);
@@ -52,10 +53,11 @@ function PlanosTela() {
         setPlanos(ps); setSub(b.assinatura || null); setOwner(m?.role === "proprietario");
         setMarcaPreco(b.catalogo.marca_propria || 149); setIaPreco(b.catalogo.ia_preco ?? 129); setFolhaPreco(b.catalogo.folha ?? null); setPecaPreco(b.catalogo.peca ?? null); setTol(b.catalogo.tolerancia_dias_uteis || 5);
         const atual = ps.find((x: any) => x.plano === b.assinatura?.plano)?.plano;
-        setSel((x) => x || atual || ps[ps.length - 1]?.plano || null);  // o plano atual ou o de mais usuários do perfil
+        const pedido = nivel ? ps.find((x: any) => x.plano.endsWith(`_${nivel}`))?.plano : null;
+        setSel((x) => x || pedido || atual || ps[ps.length - 1]?.plano || null);  // o plano atual ou o de mais usuários do perfil
       } catch { setMsg({ ok: false, t: "Não foi possível carregar os planos. Tente de novo." }); }
     })();
-  }, [office]));
+  }, [office, nivel]));
 
   const p = planos?.find((x) => x.plano === sel);
   const c = p?.ciclos.find((x: any) => x.ciclo === ciclo);
@@ -99,6 +101,7 @@ function PlanosTela() {
         <Text style={styles.lead}>Assinatura: acesso a qualquer serviço do seu perfil, sem cobrar por serviço. Quanto maior o ciclo, maior o desconto.</Text>
         <Text style={styles.muted} testID="planos-uso-justo">Cada serviço que usa IA gasta 1 crédito: Básico 5, Intermediário 10 e Pró 20 por mês (não acumulam).{((planos || [])[0]?.pacotes_uso || []).length ? ` Acabou? Pacotes de ${((planos || [])[0]?.pacotes_uso || []).map((x: any) => `${x.creditos} créditos por ${brl(x.valor)}`).join(", ")}.` : ""}</Text>
         <Text style={styles.muted} testID="planos-crm">Serviços vendidos só pela assinatura (sem compra avulsa). O CRM vem incluído no Intermediário e no Pró. Adicionais (marca própria, IA por conversa, folha de pagamento e peças judiciais): R$ 49,90 por mês cada.</Text>
+        {planos?.length ? <ComparativoPlanos planos={planos} sel={sel} atual={sub?.plano} onEscolher={(x) => { setSel(x); setSoAdic(false); }} /> : null}
 
         {sub?.bloqueado ? <Text style={[styles.lead, { color: colors.error, fontWeight: "700" }]} testID="plans-bloqueado">Uso dos serviços bloqueado por atraso. Pague a cobrança em aberto para desbloquear na hora.</Text> : null}
         {sub?.aviso_cobranca?.invoice_url ? (
