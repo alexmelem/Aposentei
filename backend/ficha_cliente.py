@@ -88,6 +88,17 @@ def aplicar_ajustes(leitura: dict, aj: dict | None) -> dict:
             vs.append(v)
     vs += [{"empregador": x.get("empregador") or "Vínculo incluído", "inicio": x.get("inicio"), "fim": x.get("fim") or "", "remuneracoes": [], "origem": "manual"}
            for x in aj.get("incluidos") or []]
+    for k, mudas in (aj.get("remuneracoes") or {}).items():  # remunerações corrigidas ou incluídas à mão, mês a mês
+        i = int(k)
+        if i >= len(vs) or not vs[i].get("inicio"):
+            continue
+        atuais = {str(r.get("competencia")): r for r in vs[i].get("remuneracoes") or [] if isinstance(r, dict)}
+        for comp, val in mudas.items():
+            if val is None:
+                atuais.pop(comp, None)
+            else:
+                atuais[comp] = {"competencia": comp, "valor": float(val), "indicadores": ["AJUSTE-MANUAL"]}
+        vs[i] = {**vs[i], "remuneracoes": list(atuais.values())}
     return {**(leitura or {}), "vinculos": vs}
 
 

@@ -36,7 +36,8 @@ _BASE = (list(TAB_EMP), dict(SM), dict(NORMA_TAB))  # tabelas de fábrica; porta
 
 
 def aplicar_portarias(lista: list):
-    """Portarias cadastradas pela equipe valem na hora: substituem (ou acrescentam) a tabela da competência inicial.
+    """
+from contextlib import suppressPortarias cadastradas pela equipe valem na hora: substituem (ou acrescentam) a tabela da competência inicial.
     Sempre parte das tabelas de fábrica, então portaria retirada deixa de valer na próxima sincronização."""
     TAB_EMP[:] = list(_BASE[0])
     SM.clear(); SM.update(_BASE[1])
@@ -538,12 +539,34 @@ def carta(d, hoje):
     der = _data(d.get("der"))
     if der and dib > der:
         achados.append(_a("erro", f"DIB ({_dt(dib)}) depois da DER ({_dt(der)}): o benefício deveria começar na data do pedido, com atrasados desde a DER."))
-    return _res("Conferência da carta de concessão", [("Coeficiente aplicável", f"{coef * 100:.0f}%"), ("Renda esperada", _brl(esperado)), ("Renda da carta", _brl(rmi)),
-                                                     ("Diferença mensal", _brl(dif))], achados,
+    resumo = [("Coeficiente aplicável", f"{coef * 100:.0f}%"), ("Renda esperada", _brl(esperado)), ("Renda da carta", _brl(rmi)), ("Diferença mensal", _brl(dif))]
+    # revisão pelo melhor benefício: refaz todas as regras NA DATA DA APOSENTADORIA (DIB) com o tempo e as médias lidas (CNIS, CTPS, PPP/LTCAT)
+    melhor = None
+    if d.get("nascimento") and (_n(d.get("media_atual")) or _n(d.get("media_80")) or sb):
+        with suppress(Entrada, KeyError, ValueError, TypeError):
+            ben = "especial" if esp == "especial" or _n(d.get("tempo_especial_anos")) >= 15 else "idade" if esp == "idade" else "tempo"
+            sim = requerimento_beneficio({"beneficio": ben, "nascimento": d["nascimento"], "sexo": "m" if h else "f", "media_atual": d.get("media_atual") or sb,
+                                          "media_80": d.get("media_80"), "tempo_anos": d.get("tempo_anos"), "tempo_2019_anos": d.get("tempo_2019_anos") or d.get("tempo_anos"),
+                                          "tempo_especial_anos": d.get("tempo_especial_anos"), "grau_especial": d.get("grau_especial") or "25"}, dib)
+            melhor = sim.get("cumprimento")
+    if melhor and melhor.get("valor"):
+        ganho = round(melhor["valor"] - rmi, 2)
+        resumo.append(("Melhor regra na DIB", f"{melhor['regra']}: {_brl(melhor['valor'])}"))
+        if ganho > 1:
+            achados.insert(0, _a("erro", f"POSITIVO PARA A REVISÃO: na data da aposentadoria ({_dt(dib)}) a regra mais vantajosa era '{melhor['regra']}', com {_brl(melhor['valor'])} por mês — "
+                                         f"{_brl(ganho)} a mais que a carta ({_brl(rmi)}). Direito ao melhor benefício (STF, Tema 334; Lei 8.213/1991, art. 122)."))
+        else:
+            achados.insert(0, _a("ok", f"Revisão não indicada pelo melhor benefício: na DIB nenhuma regra dava valor maior que a carta ({_brl(rmi)})."))
+        if _n(d.get("tempo_especial_anos")) and esp != "especial":
+            achados.append(_a("alerta", f"Há {_n(d.get('tempo_especial_anos')):g} ano(s) com possibilidade de enquadramento especial (PPP/LTCAT): convertido em comum até 13/11/2019, aumenta o tempo e pode aumentar o valor (Lei 8.213/1991, art. 57, § 5º)."))
+    out = _res("Conferência da carta de concessão e revisão", resumo, achados,
                 [_p("Meu INSS", "Baixe a carta de concessão com a memória de cálculo e o CNIS com remunerações."),
                  _p("Conferência", "Compare salário a salário do período básico de cálculo; salário faltando muda a média."),
                  _p("Meu INSS", "Divergência confirmada: Novo pedido > 'Revisão' — prazo de 10 anos do primeiro pagamento (Lei 8.213/1991, art. 103)."),
                  _p("Recurso", "Benefício concedido há menos de 30 dias: cabe recurso à Junta de Recursos.")])
+    if melhor:
+        out.update({k: sim[k] for k in ("regras_analise", "grafico", "cumprimento", "tabela") if sim.get(k)})
+    return out
 
 
 def pagamento(d, hoje, requerimento=False):
@@ -1166,7 +1189,13 @@ ESQUEMAS = {
                          {"id": "der", "rotulo": "Data do pedido (DER)", "tipo": "data"}, {"id": "dib", "rotulo": "Início do benefício (DIB)", "tipo": "data"},
                          {"id": "salario_beneficio", "rotulo": "Salário de benefício", "tipo": "moeda"}, {"id": "rmi", "rotulo": "Renda mensal inicial", "tipo": "moeda"},
                          {"id": "tempo_anos", "rotulo": "Tempo de contribuição (anos)", "tipo": "numero"}, {"id": "anos_especial", "rotulo": "Especial de 15 anos? (15 ou vazio)", "tipo": "numero"},
-                         {"id": "media_calculada", "rotulo": "Sua média dos salários (opcional)", "tipo": "moeda"}], "docs": ["carta_inss", "cnis"]},
+                         {"id": "media_calculada", "rotulo": "Sua média dos salários (opcional)", "tipo": "moeda"},
+                         {"id": "nascimento", "rotulo": "Data de nascimento (para comparar todas as regras na DIB)", "tipo": "data", "opcional": True},
+                         {"id": "tempo_2019_anos", "rotulo": "Tempo até 13/11/2019 (anos, opcional)", "tipo": "numero", "opcional": True},
+                         {"id": "media_atual", "rotulo": "Média de 100% dos salários (opcional)", "tipo": "moeda", "opcional": True},
+                         {"id": "media_80", "rotulo": "Média dos 80% maiores salários (opcional)", "tipo": "moeda", "opcional": True},
+                         {"id": "tempo_especial_anos", "rotulo": "Tempo com possibilidade de enquadramento especial (anos, PPP/LTCAT, opcional)", "tipo": "numero", "opcional": True}],
+              "docs": ["carta_inss", "cnis", "ctps", "ppp", "ltcat"]},
     "pagamento": {"intro": "Uma linha por mês do extrato de pagamento.",
                   "campos": [{"id": "inicio", "rotulo": "Desde (MM/AAAA, opcional)", "tipo": "competencia"}],
                   "tabela": [_comp_f, {"id": "bruto", "rotulo": "Valor bruto", "tipo": "moeda"}, {"id": "liquido", "rotulo": "Valor líquido", "tipo": "moeda"}], "docs": ["extrato_pagamento", "carta_inss"]},

@@ -9,6 +9,7 @@ import { compartilhar } from "@/src/utils/compartilhar";
 const REQ = ["requerimento-beneficio-cliente", "requerimento-beneficio", "requerimento-beneficio-trabalhador"];
 const SIM = ["simulacao-aposentadoria", "simulacao-aposentadoria-trabalhador"];
 import { FichaVinculosEditor } from "@/src/components/office/FichaVinculosEditor";
+import { FichaRemuneracoes } from "@/src/components/office/FichaRemuneracoes";
 import { msgErro } from "@/src/utils/erro";
 
 const COR: Record<string, string> = { ok: colors.success, alerta: colors.warning, erro: colors.error };
@@ -120,6 +121,7 @@ export function LinhaTempoCnis({ cid, cnis, temCnis, onAtualizar }: { cid: strin
                       </Pressable>
                     </>) : null}
                     <Text style={s.t}>Remunerações e salários</Text>
+                    <FichaRemuneracoes cid={cid} vid={v.id} onSalvo={onAtualizar} />
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs }}>
                       {FILTROS.map((f) => (
                         <Pressable key={f} testID={`ficha-rem-filtro-${FID[f]}`} onPress={() => { setFiltro(f); setVerTudo(false); }} style={[s.chip, filtro === f && s.chipOn]} accessibilityRole="button" accessibilityState={{ selected: filtro === f }}>

@@ -22922,7 +22922,36 @@ async def ficha_cnis_ajustar(cid: str, body: VinculosAjustesIn, ctx=Depends(offi
         novo = {"empregador": v.empregador.strip()[:160] or o.get("empregador"), "inicio": ini.strftime("%d/%m/%Y"), "fim": fim.strftime("%d/%m/%Y") if fim else ""}
         if (novo["empregador"], _vin._d(novo["inicio"]), _vin._d(novo["fim"])) != (o.get("empregador"), _vin._d(o.get("inicio")), _vin._d(o.get("fim"))):
             ed[str(v.id)] = novo
-    await db.office_client_cnis.update_one(_repo(ctx).f({"client_id": cid}), {"$set": {"ajustes": {"editados": ed, "removidos": rem, "incluidos": inc, "por": ctx["user_id"], "em": now_utc()}}})
+    await db.office_client_cnis.update_one(_repo(ctx).f({"client_id": cid}), {"$set": {"ajustes": {"editados": ed, "removidos": rem, "incluidos": inc, "por": ctx["user_id"], "em": now_utc(),
+                                                                                                   "remuneracoes": (ant.get("remuneracoes") or {}) if body.vinculos else {}}}})
+    return await ficha_cliente(cid, ctx)
+
+
+class RemuneracaoAjusteIn(BaseModel):
+    competencia: str = Field(..., pattern=r"^(0[1-9]|1[0-2])/\d{4}$")
+    valor: Optional[float] = Field(None, ge=0, le=10_000_000)  # vazio = tirar a competência
+
+
+class RemuneracoesIn(BaseModel):
+    itens: List[RemuneracaoAjusteIn] = Field(..., min_length=1, max_length=600)
+
+
+@api.put("/office/clients/{cid}/cnis/vinculos/{vid}/remuneracoes")
+async def ficha_remuneracoes(cid: str, vid: int, body: RemuneracoesIn, ctx=Depends(office_ctx)):
+    """Análise mista: corrigir uma remuneração lida errada ou incluir remunerações mês a mês (inclusive em vínculo incluído à mão)."""
+    _no_apoio(ctx)
+    cn = await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "leitura": 1, "ajustes": 1})
+    if not cn or not (cn.get("leitura") or {}).get("vinculos"):
+        raise HTTPException(status_code=422, detail={"codigo": "FC-07", "texto": "Leia o CNIS do cliente antes de corrigir as remunerações."})
+    if not 0 <= vid < len(_ficha.aplicar_ajustes(cn["leitura"], cn.get("ajustes"))["vinculos"]):
+        raise HTTPException(status_code=404, detail="vinculo_nao_encontrado")
+    aj = cn.get("ajustes") or {}
+    rems = aj.get("remuneracoes") or {}
+    atual = rems.get(str(vid)) or {}
+    for it in body.itens:
+        atual[it.competencia] = round(it.valor, 2) if it.valor is not None else None
+    rems[str(vid)] = atual
+    await db.office_client_cnis.update_one(_repo(ctx).f({"client_id": cid}), {"$set": {"ajustes.remuneracoes": rems, "ajustes.em": now_utc()}})
     return await ficha_cliente(cid, ctx)
 
 
