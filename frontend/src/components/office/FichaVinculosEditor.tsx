@@ -5,14 +5,14 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 
-type V = { id: number | null; empregador: string; inicio: string; fim: string; removido: boolean; origem: string };
+type V = { id: number | null; empregador: string; inicio: string; fim: string; removido: boolean; origem: string; manual?: boolean };
 const br = (iso?: string | null) => (iso ? iso.slice(0, 10).split("-").reverse().join("/") : "");
 const mask = (v: string) => v.replace(/\D/g, "").slice(0, 8).replace(/^(\d{2})(\d)/, "$1/$2").replace(/^(\d{2})\/(\d{2})(\d)/, "$1/$2/$3");
 const ok = (b: string) => /^\d{2}\/\d{2}\/\d{4}$/.test(b);
 
 /** Análise mista na ficha: corrigir, tirar ou incluir vínculos sobre a leitura automática do CNIS. */
 export function FichaVinculosEditor({ cid, vinculos, onSalvo, onFechar }: { cid: string; vinculos: any[]; onSalvo: (d: any) => void; onFechar: () => void }) {
-  const [vs, setVs] = useState<V[]>(() => vinculos.map((v) => ({ id: v.origem === "manual" ? null : v.id, empregador: v.empregador || "", inicio: br(v.inicio), fim: br(v.fim), removido: false, origem: v.origem || "cnis" })));
+  const [vs, setVs] = useState<V[]>(() => vinculos.map((v) => ({ id: v.id, manual: v.origem === "manual", empregador: v.empregador || "", inicio: br(v.inicio), fim: br(v.fim), removido: false, origem: v.origem || "cnis" })));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const mudar = (i: number, k: "empregador" | "inicio" | "fim", x: string) => (setErr(""), setVs(vs.map((v, j) => (j === i ? { ...v, [k]: k === "empregador" ? x : mask(x) } : v))));
@@ -40,7 +40,7 @@ export function FichaVinculosEditor({ cid, vinculos, onSalvo, onFechar }: { cid:
       ) : (
         <View key={i} style={s.item} testID={`ficha-editor-${i}`}>
           <View style={s.head}>
-            <Text style={s.tag}>{i + 1}. {v.id === null ? "Incluído à mão" : v.origem === "editado" ? "Corrigido" : "Lido do CNIS"}</Text>
+            <Text style={s.tag}>{i + 1}. {v.id === null || v.manual ? "Incluído à mão" : v.origem === "editado" ? "Corrigido" : "Lido do CNIS"}</Text>
             <Pressable onPress={() => setVs(vs.map((x, j) => (j === i ? { ...x, removido: true } : x)))} style={s.icon} accessibilityLabel="Tirar vínculo" accessibilityRole="button" testID={`ficha-editor-${i}-tirar`}>
               <MaterialCommunityIcons name="trash-can-outline" size={24} color={colors.error} />
             </Pressable>

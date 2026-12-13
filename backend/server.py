@@ -5291,7 +5291,7 @@ async def _promo_valid(code: Optional[str]) -> Optional[dict]:
 async def _rateio_split(user_id: str) -> dict:
     """Código com dono: o Asaas separa a % dele em cada pagamento do cliente indicado, enquanto ele pagar."""
     u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "promo_code": 1})
-    p = await db.promo_codes.find_one({"code": _norm_code((u or {}).get("promo_code"))}, {"_id": 0, "parceiro_wallet": 1, "rateio_pct": 1}) if (u or {}).get("promo_code") else None
+    p = await db.promo_codes.find_one({"code": _norm_code((u or {}).get("promo_code")), "active": True}, {"_id": 0, "parceiro_wallet": 1, "rateio_pct": 1}) if (u or {}).get("promo_code") else None
     if not p or not p.get("parceiro_wallet") or not p.get("rateio_pct"):
         return {}
     return {"split": [{"walletId": p["parceiro_wallet"], "percentualValue": float(p["rateio_pct"])}]}
@@ -5479,7 +5479,7 @@ async def admin_promo_create(body: PromoIn, admin=Depends(require_admin)):
     if body.pct is None:
         raise HTTPException(status_code=400, detail="percentual_invalido")
     _check_promo_fields(body)
-    if await db.promo_codes.find_one({"code": code}) or await db.users.find_one({"referral_code": code}, {"_id": 1}):
+    if await db.promo_codes.find_one({"code": code}) or await db.campanhas.find_one({"code": code}) or await db.users.find_one({"referral_code": code}, {"_id": 1}):
         raise HTTPException(status_code=409, detail="codigo_ja_existe")
     doc = {"code": code, "pct": round(float(body.pct), 2), "active": True if body.active is None else body.active,
            "valid_until": body.valid_until or None, "note": (body.note or "").strip()[:120] or None, "created_at": now_utc(), "created_by": admin.get("email"),
@@ -14483,7 +14483,7 @@ def _simular(body: SimIn) -> dict:
 async def simulacao_consumidor(body: SimIn, user=Depends(get_user)):
     """Serviço Simulação do meu benefício: só depois do pagamento; guarda a última simulação para rever."""
     if "admin" not in (user.get("role"), user.get("real_role")) and not await db.servico_pedidos.find_one(
-            {"user_id": user["user_id"], "slug": "simulacao-beneficio", "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"], "simulacao-beneficio"):
+            {"user_id": user["user_id"], "slug": "simulacao-beneficio", "status": "pago", "encerrado_cobranca": {"$ne": True}, "$or": [{"campanha_ate": {"$exists": False}}, {"campanha_ate": {"$gt": now_utc()}}]}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"], "simulacao-beneficio"):
         raise HTTPException(status_code=402, detail="servico_nao_pago")
     r = _simular(body)
     await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "entrada": body.model_dump(exclude={"case_id"}), "resultado": r, "em": now_utc()}}, upsert=True)
@@ -14553,7 +14553,7 @@ def _roteiro(body: PericiaIn) -> dict:
 @api.post("/pericia/consumidor")
 async def pericia_consumidor(body: PericiaIn, user=Depends(get_user)):
     if "admin" not in (user.get("role"), user.get("real_role")) and not await db.servico_pedidos.find_one(
-            {"user_id": user["user_id"], "slug": "preparacao-pericia", "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"], "preparacao-pericia"):
+            {"user_id": user["user_id"], "slug": "preparacao-pericia", "status": "pago", "encerrado_cobranca": {"$ne": True}, "$or": [{"campanha_ate": {"$exists": False}}, {"campanha_ate": {"$gt": now_utc()}}]}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"], "preparacao-pericia"):
         raise HTTPException(status_code=402, detail="servico_nao_pago")
     r = _roteiro(body)
     await db.pericias.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "em": now_utc()}}, upsert=True)
@@ -14574,7 +14574,7 @@ async def office_pericia(body: PericiaIn, ctx=Depends(office_ctx)):
 async def revisao_consumidor(body: RevisaoMapaIn, user=Depends(get_user)):
     """Canal do consumidor: doze hipóteses, sem campo de decisão e sem crédito na tela. Só depois do pagamento do serviço."""
     if "admin" not in (user.get("role"), user.get("real_role")) and not await db.servico_pedidos.find_one(
-            {"user_id": user["user_id"], "slug": "revisao-beneficio", "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"], "revisao-beneficio"):
+            {"user_id": user["user_id"], "slug": "revisao-beneficio", "status": "pago", "encerrado_cobranca": {"$ne": True}, "$or": [{"campanha_ate": {"$exists": False}}, {"campanha_ate": {"$gt": now_utc()}}]}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"], "revisao-beneficio"):
         raise HTTPException(status_code=402, detail="servico_nao_pago")
     try:
         return _rv.canal_consumidor(body.dados)
@@ -14905,9 +14905,14 @@ async def _concluidos(user_id: str) -> dict:
     return out
 
 
+def _camp_vencida(ped: Optional[dict]) -> bool:
+    """Pedido grátis de campanha depois da data de acesso: não libera mais o serviço."""
+    return bool(ped and ped.get("campanha_ate") and _aware(ped["campanha_ate"]) <= now_utc())
+
+
 async def _ofertas(user_id: str) -> dict:
     """{slug ofertado: slug concluído de origem}: correlacionados ainda não contratados, até 15 dias depois da conclusão."""
-    pagos = {p["slug"] async for p in db.servico_pedidos.find({"user_id": user_id, "status": "pago"}, {"_id": 0, "slug": 1})}
+    pagos = {p["slug"] async for p in db.servico_pedidos.find({"user_id": user_id, "status": "pago"}, {"_id": 0, "slug": 1, "campanha_ate": 1}) if not _camp_vencida(p)}
     out = {}
     for org, quando in (await _concluidos(user_id)).items():
         if quando < now_utc() - timedelta(days=OFERTA_DIAS):
@@ -16963,7 +16968,7 @@ async def _segundo_grau(user_id: str, slug: str) -> dict:
     tem_decisao = bool(await db.documents.find_one({"user_id": user_id, "kind": "decisao_junta", "deleted_at": None}, {"_id": 1}))
     ped = await db.servico_pedidos.find_one({"user_id": user_id, "slug": slug, "grau": "segundo_grau"}, {"_id": 0}, sort=[("created_at", DESCENDING)])
     return {"aplica": True, "tem_primeiro": tem_primeiro, "tem_decisao": tem_decisao, "pedido": _iso_all(ped) if ped else None,
-            "liberado": bool(ped and ped["status"] == "pago" and not ped.get("encerrado_cobranca")), "pode_contratar": tem_primeiro and tem_decisao}
+            "liberado": bool(ped and ped["status"] == "pago" and not ped.get("encerrado_cobranca") and not _camp_vencida(ped)), "pode_contratar": tem_primeiro and tem_decisao}
 
 
 SERVICO_SEM_ENTREGA: set = set()
@@ -17398,7 +17403,7 @@ async def servico_pagina(slug: str, user=Depends(get_user)):
     ilim_plano = await _ilim_pf_ativo(user["user_id"])
     ilim = ilim_plano and await _ilim_pf_ativo(user["user_id"], slug)
     uso_pf = await _ilim_pf_uso(user["user_id"]) if ilim_plano else None
-    liberado = gratis or ilim or bool(ped and ped["status"] == "pago" and not ped.get("encerrado_cobranca"))
+    liberado = gratis or ilim or bool(ped and ped["status"] == "pago" and not ped.get("encerrado_cobranca") and not _camp_vencida(ped))
     if ped and ped["status"] == "suspenso_inadimplencia" and ped.get("subscription_id"):  # mostra a cobrança em aberto para reativar
         with suppress(Exception):
             ab = [x for x in (await _asaas("GET", f"/subscriptions/{ped['subscription_id']}/payments")).get("data") or [] if x.get("status") in ("PENDING", "OVERDUE")]
@@ -17541,8 +17546,8 @@ async def servico_pedidos_meus(user=Depends(get_user)):
     rows = await db.servico_pedidos.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", DESCENDING).to_list(100)
     ests = {e["pedido_id"]: e async for e in db.estornos.find({"user_id": user["user_id"]}, {"_id": 0, "pedido_id": 1, "estorno_id": 1, "estado": 1})}
     t = now_utc()
-    return [{**_iso_all(r), "estorno": ests.get(r["pedido_id"]), "pode_cancelar": r["status"] == "pago" and bool(r.get("periodicidade")) and not _est.arrependimento_ok(_aware(r.get("paid_at") or r["created_at"]), t),
-             "pode_desistir": r["status"] == "pago" and _est.arrependimento_ok(_aware(r.get("paid_at") or r["created_at"]), t)} for r in rows]
+    return [{**_iso_all(r), "estorno": ests.get(r["pedido_id"]), "pode_cancelar": r["status"] == "pago" and r.get("forma") != "campanha" and bool(r.get("periodicidade")) and not _est.arrependimento_ok(_aware(r.get("paid_at") or r["created_at"]), t),
+             "pode_desistir": r["status"] == "pago" and r.get("forma") != "campanha" and _est.arrependimento_ok(_aware(r.get("paid_at") or r["created_at"]), t)} for r in rows]
 
 
 def _perfil_servico(ctx: dict, slug: str) -> str:
@@ -21358,7 +21363,7 @@ async def minhas_funcoes(user=Depends(get_user)):
     slugs = [s for s in dict.fromkeys(list(peds) + list(pelo_plano) + list(mot) + list(pec)) if _cat_item("consumidor", s)]
     aceites = {a["slug"] async for a in db.docs_aceites.find({"user_id": user["user_id"]}, {"_id": 0, "slug": 1})}
     usados = set(slugs)  # já aparece em Minhas funções: não volta como sugestão
-    liberados = {sl for sl in slugs if sl in mot or sl in pec or sl in pelo_plano or (peds.get(sl) or {}).get("status") == "pago" or _cat_item("consumidor", sl).get("modelo") == "gratuito"}
+    liberados = {sl for sl in slugs if sl in mot or sl in pec or sl in pelo_plano or ((peds.get(sl) or {}).get("status") == "pago" and not _camp_vencida(peds.get(sl))) or _cat_item("consumidor", sl).get("modelo") == "gratuito"}
     itens = []
     for sl in slugs:
         it, ped = _cat_item("consumidor", sl), peds.get(sl)
@@ -22887,6 +22892,7 @@ class VinculoAjusteIn(BaseModel):
     inicio: str = Field(..., max_length=10)
     fim: str = Field("", max_length=10)
     removido: bool = False
+    manual: bool = False  # vínculo incluído antes à mão (id = posição atual na lista)
 
 
 class VinculosAjustesIn(BaseModel):
@@ -22905,7 +22911,17 @@ async def ficha_cnis_ajustar(cid: str, body: VinculosAjustesIn, ctx=Depends(offi
     enviados = {v.id for v in body.vinculos if v.id is not None}
     # tirados antes ficam tirados (o editor não os mostra); lista vazia = voltar à leitura automática
     ed, rem, inc = {}, ([x for x in ant.get("removidos") or [] if x not in enviados] if body.vinculos else []), []
+    rems_ant, rems_novo = ant.get("remuneracoes") or {}, {}
     for v in body.vinculos:
+        if v.manual and v.id is not None:  # incluído à mão: a posição muda quando outro é tirado — leva junto as remunerações e o regularizado
+            if not v.removido:
+                if str(v.id) in rems_ant:
+                    rems_novo[str(len(orig) + len(inc))] = rems_ant[str(v.id)]
+                v = v.model_copy(update={"id": None})
+            else:
+                continue
+        elif v.id is not None and str(v.id) in rems_ant:
+            rems_novo[str(v.id)] = rems_ant[str(v.id)]
         ini, fim = _vin._d(v.inicio), _vin._d(v.fim) if v.fim else None
         if not v.removido and (not ini or (v.fim and not fim) or (fim and fim < ini)):
             raise HTTPException(status_code=422, detail={"codigo": "FC-08", "texto": f"Confira as datas de {v.empregador or 'um vínculo'} (dd/mm/aaaa, saída depois da entrada)."})
@@ -22923,7 +22939,7 @@ async def ficha_cnis_ajustar(cid: str, body: VinculosAjustesIn, ctx=Depends(offi
         if (novo["empregador"], _vin._d(novo["inicio"]), _vin._d(novo["fim"])) != (o.get("empregador"), _vin._d(o.get("inicio")), _vin._d(o.get("fim"))):
             ed[str(v.id)] = novo
     await db.office_client_cnis.update_one(_repo(ctx).f({"client_id": cid}), {"$set": {"ajustes": {"editados": ed, "removidos": rem, "incluidos": inc, "por": ctx["user_id"], "em": now_utc(),
-                                                                                                   "remuneracoes": (ant.get("remuneracoes") or {}) if body.vinculos else {}}}})
+                                                                                                   "remuneracoes": rems_novo if body.vinculos else {}}}})
     return await ficha_cliente(cid, ctx)
 
 
