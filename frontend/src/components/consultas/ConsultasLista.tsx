@@ -18,8 +18,8 @@ export function ConsultasLista({ modo, limite = 30, titulo, vazio, verTodas, tes
 
   const abrir = (c: any) => {
     if (modo === "consumidor") router.push(`/servico/${c.slug}` as any);
-    else if (FERRAMENTA.includes(c.slug)) router.push({ pathname: "/office-tools", params: { aba: "leitura" } } as any);
-    else router.push({ pathname: "/espaco-servico/[slug]", params: { slug: c.slug, ...(c.client_id ? { cliente: c.client_id } : {}) } } as any);
+    else if (FERRAMENTA.includes(c.slug)) router.push({ pathname: "/office-tools", params: { aba: "leitura", doc: c.slug === "leitura-ppp" ? "ppp" : "cnis" } } as any);
+    else router.push({ pathname: "/espaco-servico/[slug]", params: { slug: c.slug, ...(c.client_id ? { cliente: c.client_id } : {}), ...(c.case_id ? { caso: c.case_id } : {}) } } as any);
   };
   const arquivar = async (c: any) => {
     setItens((x) => (x || []).filter((y) => y.consulta_id !== c.consulta_id));

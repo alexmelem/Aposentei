@@ -14997,10 +14997,10 @@ async def te_office(cnis: List[UploadFile] = File(None), ctps: List[UploadFile] 
             grupos[k].append((data, mime))
     cq = await _consulta(slug, ctx["user_id"], ctx["office_id"], case_id or None) if slug else None
     if cq:  # o que foi anexado antes (e continua lá ao recarregar a página) entra na análise
-        await _consulta_guardar(cq, [(b, m, f"{k}.{'pdf' if 'pdf' in m else 'jpg'}", k) for k in grupos for b, m in grupos[k]])
+        await _consulta_guardar(cq, [(b, m, f"{k}.{'pdf' if 'pdf' in m else 'jpg'}", k) for k in grupos for b, m in grupos[k]], TE_ARQ_MAX)
         for k in grupos:
             grupos[k] = []
-        for b, m, a in await _consulta_bytes(cq, limite=CONSULTA_ARQ_MAX):
+        for b, m, a in await _consulta_bytes(cq, limite=TE_ARQ_MAX):
             if a.get("kind") in grupos and len(grupos[a["kind"]]) < 6:
                 h.update(a["kind"].encode() + b)
                 grupos[a["kind"]].append((b, m))
@@ -20065,7 +20065,8 @@ async def _arquivos_do_form(req: Request) -> list:
 
 
 # ---------------------------------------------------------------- consultas em andamento (arquivos e leituras guardados no servidor)
-CONSULTA_ARQ_MAX = 12
+CONSULTA_ARQ_MAX = 6  # o mesmo limite da leitura: todos os arquivos guardados entram juntos
+TE_ARQ_MAX = 20  # tempo especial: CNIS + até 6 de cada (carteira, PPP) + LTCAT
 
 
 def _nome_servico(slug: str) -> str:
@@ -20086,19 +20087,26 @@ async def _consulta(slug: str, user_id: str, office_id: Optional[str] = None, ca
     c = await db.consultas.find_one(q, {"_id": 0})
     if c or not criar:
         return c
-    c = {**q, "consulta_id": f"cq_{uuid.uuid4().hex[:12]}", "user_id": user_id, "titulo": _nome_servico(slug), "arquivos": [], "criado_em": now_utc(), "atualizado_em": now_utc()}
-    await db.consultas.insert_one(dict(c))
-    return c
+    with suppress(Exception):  # uma só consulta aberta por serviço e caso, mesmo com envios ao mesmo tempo
+        await db.consultas.create_index([("office_id", ASCENDING), ("user_id", ASCENDING), ("slug", ASCENDING), ("case_id", ASCENDING)], unique=True,
+                                        name="uma_aberta", partialFilterExpression={"status": "em_andamento"})
+    novo = {"consulta_id": f"cq_{uuid.uuid4().hex[:12]}", "titulo": _nome_servico(slug), "arquivos": [], "criado_em": now_utc()}
+    if office_id:
+        novo["user_id"] = user_id
+    with suppress(DuplicateKeyError):
+        await db.consultas.update_one(q, {"$setOnInsert": novo, "$set": {"atualizado_em": now_utc()}}, upsert=True)
+    return await db.consultas.find_one(q, {"_id": 0})
 
 
 async def _consulta_set(c: dict, **campos):
     await db.consultas.update_one({"consulta_id": c["consulta_id"]}, {"$set": {**campos, "atualizado_em": now_utc()}})
 
 
-async def _consulta_guardar(c: dict, arqs: list) -> list:
+async def _consulta_guardar(c: dict, arqs: list, maximo: int = CONSULTA_ARQ_MAX) -> list:
     """Guarda os arquivos (bytes, tipo, nome, kind) na consulta; o mesmo arquivo não entra duas vezes."""
-    lista = list(c.get("arquivos") or [])
-    hashes = {a.get("hash") for a in lista}
+    atual = await db.consultas.find_one({"consulta_id": c["consulta_id"]}, {"_id": 0, "arquivos": 1}) or {}
+    hashes = {a.get("hash") for a in atual.get("arquivos") or []}
+    novos = []
     for b, ct, nome, kind in arqs:
         h = _hashlib.sha256(b).hexdigest()[:20]
         if h in hashes:
@@ -20108,11 +20116,19 @@ async def _consulta_guardar(c: dict, arqs: list) -> list:
         aid = f"ca_{uuid.uuid4().hex[:12]}"
         path = f"{APP_NAME}/consultas/{c['consulta_id']}/{aid}.{'pdf' if 'pdf' in ct else 'jpg'}"
         await run_in_threadpool(_put_object_sync, path, b, ct)
-        lista.append({"arq_id": aid, "nome": (nome or "documento")[:120], "kind": kind or "", "content_type": ct, "storage_path": path, "hash": h, "tamanho": len(b), "em": now_utc()})
-    lista = lista[-CONSULTA_ARQ_MAX:]
-    c["arquivos"] = lista
-    await _consulta_set(c, arquivos=lista)
-    return lista
+        novos.append({"arq_id": aid, "nome": (nome or "documento")[:120], "kind": kind or _kind_do_nome(nome), "content_type": ct, "storage_path": path, "hash": h, "tamanho": len(b), "em": now_utc()})
+    if novos:  # $push atômico: dois envios ao mesmo tempo não se apagam
+        await db.consultas.update_one({"consulta_id": c["consulta_id"]}, {"$push": {"arquivos": {"$each": novos, "$slice": -maximo}}, "$set": {"atualizado_em": now_utc()}})
+    c["arquivos"] = ((await db.consultas.find_one({"consulta_id": c["consulta_id"]}, {"_id": 0, "arquivos": 1})) or {}).get("arquivos") or []
+    return c["arquivos"]
+
+
+def _kind_do_nome(nome: Optional[str]) -> str:
+    n = (nome or "").lower()
+    for k, ps in (("cnis", ("cnis", "extrato")), ("ctps", ("ctps", "carteira")), ("ppp", ("ppp",)), ("ltcat", ("ltcat", "laudo")), ("holerite", ("holerite", "contracheque")), ("carne", ("carne", "carnê", "gps"))):
+        if any(p in n for p in ps):
+            return k
+    return ""
 
 
 async def _consulta_bytes(c: dict, kinds: Optional[list] = None, limite: int = 6) -> list:
@@ -20171,6 +20187,7 @@ async def consulta_servico(slug: str, user=Depends(get_user)):
 
 @api.get("/office/consultas/servico/{slug}")
 async def consulta_servico_espaco(slug: str, case_id: str = "", ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
     return _consulta_out(await _consulta(slug, ctx["user_id"], ctx["office_id"], case_id or None, criar=False))
 
 
@@ -20193,7 +20210,7 @@ async def consulta_arquivos_espaco(slug: str, req: Request, ctx=Depends(office_c
     if not arqs:
         raise HTTPException(status_code=422, detail="sem_arquivo")
     c = await _consulta(slug, ctx["user_id"], ctx["office_id"], case_id)
-    await _consulta_guardar(c, arqs)
+    await _consulta_guardar(c, arqs, TE_ARQ_MAX if slug in ("leitura-cnis-ppp", "mapa-tecnico-tempo-especial") else CONSULTA_ARQ_MAX)
     return _consulta_out(c)
 
 
@@ -20205,9 +20222,9 @@ async def _consulta_dona(cid: str, user: dict, ctx: Optional[dict]) -> dict:
 
 
 async def _consulta_tirar(c: dict, arq_id: str) -> dict:
-    lista = [a for a in c.get("arquivos") or [] if a["arq_id"] != arq_id]
-    await _consulta_set(c, arquivos=lista)
-    return _consulta_out({**c, "arquivos": lista})
+    """Tira o arquivo; a leitura antiga deixa de valer (não vai mais para o relatório) até ler de novo."""
+    await db.consultas.update_one({"consulta_id": c["consulta_id"]}, {"$pull": {"arquivos": {"arq_id": arq_id}}, "$set": {"atualizado_em": now_utc()}, "$unset": {"leitura": "", "lido_em": ""}})
+    return _consulta_out(await db.consultas.find_one({"consulta_id": c["consulta_id"]}, {"_id": 0}))
 
 
 @api.delete("/consultas/{cid}/arquivos/{arq_id}")
@@ -20253,6 +20270,7 @@ async def consulta_arquivo(cid: str, arq_id: str, pagina: int = 0, user=Depends(
 
 @api.get("/office/consultas/{cid}/arquivos/{arq_id}")
 async def consulta_arquivo_espaco(cid: str, arq_id: str, pagina: int = 0, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
     return await _consulta_arquivo(await _consulta_dona(cid, {"user_id": ctx["user_id"]}, ctx), arq_id, pagina)
 
 
@@ -20340,7 +20358,9 @@ async def _motor_ler_consulta(slug: str, req: Request, user_id: str, office_id: 
     if novos:
         await _consulta_guardar(c, [x for x in novos if x[0] and len(x[0]) <= 15 * 1024 * 1024])
     todos = await _consulta_bytes(c)
-    r = await _motor_ler(slug, [(b, ct) for b, ct, _ in todos] or [(b, ct) for b, ct, _, _ in novos], cota)
+    if not todos:
+        raise HTTPException(status_code=422, detail={"codigo": "MO-07", "texto": "Envie ao menos um documento."})
+    r = await _motor_ler(slug, [(b, ct) for b, ct, _ in todos], cota)
     r["usados"] = [a["nome"] for _, _, a in todos]
     r["consulta_id"] = c["consulta_id"]
     r["arquivos"] = _consulta_out(c)["arquivos"]

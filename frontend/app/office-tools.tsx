@@ -29,7 +29,7 @@ function Chip({ on, t, onPress, testID }: { on: boolean; t: string; onPress: () 
 /** Etapa 16: ferramentas do escritório (captura, leitura por ponto, tempo especial e prova substituta). */
 function OfficeTools() {
   const insets = useSafeAreaInsets();
-  const { office, aba: abaIni } = useLocalSearchParams<{ office: string; aba?: string }>();
+  const { office, aba: abaIni, doc: docIni } = useLocalSearchParams<{ office: string; aba?: string; doc?: string }>();
   const h = { headers: { "X-Office-Id": String(office || "") } };
   const [aba, setAba] = useState<Aba>((ABAS.find((a) => a.k === abaIni)?.k || "captura") as Aba);
   const [res, setRes] = useState<any>(null);
@@ -39,7 +39,7 @@ function OfficeTools() {
   const [pags, setPags] = useState("10");
   const [nat, setNat] = useState("imagem");
   // leitura
-  const [doc, setDoc] = useState<"CNIS" | "PPP_FORMAL+PPP_CONTEUDO">("CNIS");
+  const [doc, setDoc] = useState<"CNIS" | "PPP_FORMAL+PPP_CONTEUDO">(docIni === "ppp" ? "PPP_FORMAL+PPP_CONTEUDO" : "CNIS");
   const [blocos, setBlocos] = useState<Record<string, string[]>>({});
   const [marc, setMarc] = useState<Record<string, string>>({});
   const [sug, setSug] = useState<Record<string, any> | null>(null);

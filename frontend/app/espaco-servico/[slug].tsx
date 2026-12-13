@@ -25,7 +25,7 @@ type Ex = { kind: string; label: string; formato: string; obrigatorio: boolean }
 /** Escritório, contábil e empresa: o serviço consome crédito; consumido, mostra o documento exigido e abre a ferramenta. */
 export default function EspacoServico() {
   const router = useRouter();
-  const { slug = "", cliente } = useLocalSearchParams<{ slug: string; cliente?: string }>();
+  const { slug = "", cliente, caso } = useLocalSearchParams<{ slug: string; cliente?: string; caso?: string }>();
   const [doCliente, setDoCliente] = useState<any>(null);  // dados do CNIS lido na ficha do cliente
   useEffect(() => { if (cliente) api<any>(`/office/clients/${cliente}/calculo-dados`).then(setDoCliente).catch(() => setDoCliente(false)); }, [cliente]);
   const [pg, setPg] = useState<any>(null);
@@ -41,11 +41,14 @@ export default function EspacoServico() {
   const [transf, setTransf] = useState<string | null>(null);
   const ehPeca = PECA_SLUGS.includes(slug);
   const naFerramenta = COBRA_NA_FERRAMENTA.includes(slug) || !!pg?.motor;
-  useFocusEffect(useCallback(() => {
+  useFocusEffect(useCallback(() => {  // o caso do cliente: arquivos, leituras e relatórios ficam guardados por caso
+    api<any[]>("/office/cases").then((r) => {
+      setCasos(r);
+      setCasoId((c) => c || (caso && r.find((x) => x.case_id === caso)?.case_id) || (cliente && r.find((x) => x.client_id === cliente)?.case_id) || (ehPeca ? r[0]?.case_id : null) || null);
+    }).catch(() => {});
     if (!ehPeca) return;
-    api<any[]>("/office/cases").then((r) => { setCasos(r); setCasoId((c) => c || r[0]?.case_id || null); }).catch(() => {});
     api<any[]>("/office/transferencias").then((r) => setTransfs(r.filter((t) => t.status === "vinculada" && t.itens.includes("relatorio")))).catch(() => {});
-  }, [ehPeca]));
+  }, [ehPeca, caso, cliente]));
   const load = useCallback(() => { api<any>(`/espaco/servico/${slug}/pagina`).then(setPg).catch(() => setPg(false)); }, [slug]);
   useFocusEffect(load);
   // já consumido nas últimas 24 h: mostra o serviço liberado e só cobra de novo se o usuário pedir "usar para outro caso"
@@ -119,7 +122,17 @@ export default function EspacoServico() {
               <Text style={[s.small, { flex: 1 }]}>Preenchido com o CNIS da ficha de {doCliente.cliente}. {(doCliente.avisos || []).join(" ")}</Text>
             </View>
           ) : doCliente === false ? <Text style={[s.small, { color: colors.error }]} testID="espaco-do-cliente-erro">Não foi possível trazer os dados da ficha do cliente. Leia o CNIS na ficha primeiro.</Text> : null}
-          {pg.motor && pg.trava?.pode ? <MotorServico slug={slug} base="/office/motores" caseId={casoId || undefined} testID="espaco-motor" onResultado={() => setVersao((v) => v + 1)} inicial={doCliente?.dados} /> : null}
+          {!ehPeca && casos.length && pg.trava?.pode ? (<View style={{ gap: spacing.xs }} testID="espaco-caso">
+            <Text style={s.h2}>Cliente / caso</Text>
+            <Text style={s.small}>Escolha o caso: os documentos, as leituras e o relatório ficam guardados nele.</Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
+              <Pressable testID="espaco-caso-nenhum" onPress={() => setCasoId(null)} style={[s.chip, !casoId && s.chipOn]}><Text style={[s.small, !casoId && { color: colors.onBrandPrimary }]}>Sem caso</Text></Pressable>
+              {casos.slice(0, 20).map((c) => (
+                <Pressable key={c.case_id} testID={`espaco-caso-${c.case_id}`} onPress={() => setCasoId(c.case_id)} style={[s.chip, casoId === c.case_id && s.chipOn]}><Text style={[s.small, casoId === c.case_id && { color: colors.onBrandPrimary }]}>{c.title}</Text></Pressable>
+              ))}
+            </View>
+          </View>) : null}
+          {pg.motor && pg.trava?.pode ? <MotorServico key={casoId || "sem-caso"} slug={slug} base="/office/motores" caseId={casoId || undefined} testID="espaco-motor" onResultado={() => setVersao((v) => v + 1)} inicial={doCliente?.dados} /> : null}
           {slug === "planejamento-empresario" && pg.trava?.pode ? <PropostasLista versao={versao} /> : null}
           {!pg.motor && slug !== "diagnostico-caso" && slug !== "folha-pagamento" && (feito || (recente && !outro)) ? <Pressable testID="espaco-servico-abrir" onPress={() => router.push((FERRAMENTA[slug] || (pg.papel ? "/office-empresa" : "/escritorio")) as any)} style={s.btn}><Text style={s.btnT}>Abrir o serviço e enviar os documentos</Text></Pressable> : null}
           {["preparacao-pericia", "preparacao-pericia-trabalhador"].includes(slug) ? <PreparoPericia url="/office/pericia" caseId={casoId || undefined} testID="espaco-per" /> : null}
