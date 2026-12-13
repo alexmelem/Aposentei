@@ -10,6 +10,7 @@ type Passo = { titulo: string; texto?: string; extra?: string };
 /** Passo a passo de aplicação que o cliente marca como feito; mostra quanto falta para pedir o benefício. */
 export function PassosMarcaveis({ refId, passos, titulo, url, testID }: { refId?: string; passos: Passo[]; titulo: string; url: string; testID: string }) {
   const [feitos, setFeitos] = useState<number[]>([]);
+  const [aberto, setAberto] = useState(false);
   useEffect(() => {
     if (!refId) return;
     api<any>(`/passos/${encodeURIComponent(refId)}`).then((r) => setFeitos(r.feitos || [])).catch(() => {});
@@ -25,12 +26,15 @@ export function PassosMarcaveis({ refId, passos, titulo, url, testID }: { refId?
   if (!total) return null;
   return (
     <View style={s.box} testID={testID}>
-      <Text style={s.h}>Passo a passo de aplicação</Text>
+      <Pressable testID={`${testID}-toggle`} onPress={() => setAberto(!aberto)} style={s.cab} accessibilityRole="button" accessibilityState={{ expanded: aberto }}>
+        <Text style={[s.h, { flex: 1 }]}>Passo a passo de aplicação</Text>
+        <MaterialCommunityIcons name={aberto ? "chevron-up" : "chevron-down"} size={26} color={colors.muted} />
+      </Pressable>
       <View style={s.barra}><View style={[s.cheia, { width: `${Math.round((ok / total) * 100)}%` }]} /></View>
       <Text style={[s.prog, !falta && { color: colors.success }]} testID={`${testID}-progresso`}>
         {falta ? `${ok} de ${total} feitos · falta${falta > 1 ? "m" : ""} ${falta} para pedir o benefício` : "Tudo feito: você está pronto para pedir o benefício."}
       </Text>
-      {passos.map((p, i) => {
+      {aberto ? passos.map((p, i) => {
         const on = feitos.includes(i);
         return (
           <Pressable key={i} testID={`${testID}-passo-${i}`} onPress={() => marcar(i)} accessibilityRole="checkbox" accessibilityState={{ checked: on }}
@@ -50,8 +54,8 @@ export function PassosMarcaveis({ refId, passos, titulo, url, testID }: { refId?
             </View>
           </Pressable>
         );
-      })}
-      <Text style={s.small}>Toque em um passo para marcar como feito.</Text>
+      }) : null}
+      <Text style={s.small}>{aberto ? "Toque em um passo para marcar como feito." : "Toque no título para ver os passos."}</Text>
     </View>
   );
 }
@@ -59,6 +63,7 @@ export function PassosMarcaveis({ refId, passos, titulo, url, testID }: { refId?
 const s = StyleSheet.create({
   copiar: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.pill, backgroundColor: colors.brandTertiary },
   copiarT: { color: colors.brandPrimary, fontWeight: "800", fontSize: fontSize.sm },
+  cab: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44 },
   box: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.brandPrimary, backgroundColor: colors.surface },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   barra: { height: 8, borderRadius: 4, backgroundColor: colors.surfaceSecondary, overflow: "hidden" },

@@ -1,6 +1,7 @@
 import { StyleSheet, Text, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { PassosMarcaveis } from "./PassosMarcaveis";
+import { Recolhivel } from "./Recolhivel";
 
 /** Partes do relatório que deixam o caso direcionado: resumo simples, tempo, cenários e plano de ação em ordem. */
 export function RelatorioExtra({ r, confId }: { r: any; confId?: string }) {
@@ -10,18 +11,16 @@ export function RelatorioExtra({ r, confId }: { r: any; confId?: string }) {
     <View style={{ gap: spacing.sm }} testID="relatorio-extra">
       {r.resumo_cliente ? <View style={s.box} testID="relatorio-resumo"><Text style={s.h}>Em poucas palavras</Text><Text style={s.t}>{r.resumo_cliente}</Text></View> : null}
       {tp.reconhecido || tp.falta ? (
-        <View style={s.box} testID="relatorio-tempo">
-          <Text style={s.h}>Seu tempo hoje</Text>
+        <Recolhivel titulo="Seu tempo hoje" resumo={tp.reconhecido ? `Tempo que conta: ${tp.reconhecido}` : undefined} testID="relatorio-tempo">
           {[["Tempo que conta", tp.reconhecido], ["Carência", tp.carencia], ["Regra mais próxima", tp.regra_mais_proxima], ["O que falta", tp.falta]].filter(([, v]) => v).map(([k, v]) => (
             <View key={k} style={s.linha}><Text style={s.k}>{k}</Text><Text style={s.v}>{v}</Text></View>
           ))}
-        </View>
+        </Recolhivel>
       ) : null}
       {r.cenarios?.length ? (
-        <View style={s.box} testID="relatorio-cenarios">
-          <Text style={s.h}>Cenários</Text>
+        <Recolhivel titulo={`Cenários (${r.cenarios.length})`} testID="relatorio-cenarios">
           {r.cenarios.map((c: any, i: number) => <View key={i} style={s.linha}><Text style={s.k}>{c.nome}</Text><Text style={s.v}>{c.resultado}</Text></View>)}
-        </View>
+        </Recolhivel>
       ) : null}
       {r.plano_acao?.length ? (
         <PassosMarcaveis refId={confId ? `conf:${confId}` : undefined} titulo="Conferência do CNIS/PPP" url="/conferencia" testID="relatorio-plano"

@@ -6,6 +6,7 @@ import { API_URL, api, getToken } from "@/src/utils/api";
 import { ComoObter, Passo } from "@/src/components/servico/ComoObter";
 import { msgErro } from "@/src/utils/erro";
 import { PassosMarcaveis } from "./PassosMarcaveis";
+import { Recolhivel } from "./Recolhivel";
 
 const COR: Record<string, string> = { indicio: colors.success, sem_indicio: colors.muted, precisa_documento: colors.warning, sem_pagamento: colors.error, a_menor: colors.warning, em_dobro: colors.warning, desconto: colors.error };
 
@@ -59,6 +60,7 @@ export function ResultadoLeitura({ tipo, testID }: { tipo: "revisao" | "pagament
         <View style={{ gap: spacing.sm }} testID={`${testID}-resultado`}>
           <Text style={[s.res, { color: r.inconclusivo ? colors.warning : colors.onSurface }]}>{r.resumo}</Text>
           {r.inconclusivo ? <Pressable testID={`${testID}-estorno`} onPress={() => router.push("/estornos" as any)} style={s.link}><Text style={s.linkT}>Pedir o estorno</Text></Pressable> : null}
+          {r.itens?.length ? <Recolhivel titulo={`Pontos conferidos (${r.itens.length})`} resumo={r.indicios ? `${r.indicios} com sinal de diferença` : undefined} testID={`${testID}-itens`}>
           {(r.itens || []).map((x: any) => (
             <View key={x.id} style={s.item} testID={`${testID}-item-${x.id}`}>
               <Text style={[s.tag, { color: COR[x.situacao] }]}>{x.rotulo}</Text>
@@ -72,9 +74,12 @@ export function ResultadoLeitura({ tipo, testID }: { tipo: "revisao" | "pagament
               ))}
             </View>
           ))}
+          </Recolhivel> : null}
+          {r.achados?.length ? <Recolhivel titulo={`O que encontramos (${r.achados.length})`} testID={`${testID}-achados`}>
           {(r.achados || []).map((a: any, i: number) => (
             <View key={i} style={s.item} testID={`${testID}-achado-${i}`}><Text style={[s.tag, { color: COR[a.tipo] }]}>{{ sem_pagamento: "Sem pagamento", a_menor: "Pago a menor", em_dobro: "Repetido", desconto: "Desconto para conferir" }[a.tipo as string]}</Text><Text style={s.p}>{a.texto}</Text></View>
           ))}
+          </Recolhivel> : null}
           <PassosMarcaveis refId={`leitura:${tipo}:${Array.from(String(r.resumo || "") + (r.periodo || r.dib || "")).reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(36)}`} titulo={tipo === "revisao" ? "Revisão do benefício" : "Pagamentos do benefício"} url={`/servico/${tipo === "revisao" ? "revisao-beneficio" : "pagamento-nao-recebido"}`} testID={`${testID}-passos`}
             passos={[...(r.proximos || r.como_pedir || []), ...((r.proximos || r.como_pedir || []).some((p: string) => /meu inss/i.test(p)) ? [] : [r.proximos ? "Pedir a revisão no Meu INSS (serviço “Revisão”), anexando este relatório e os documentos que faltavam." : "Fazer o pedido no Meu INSS anexando este relatório."]), r.proximos ? "Acompanhar o pedido e responder exigências em até 30 dias; o prazo para pedir revisão é de 10 anos desde o primeiro pagamento." : "Acompanhar o pedido no Meu INSS e responder exigências em até 30 dias."].map((p: string) => ({ titulo: p }))} />
           <Pressable testID={`${testID}-pdf`} onPress={pdf} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar relatório em PDF</Text></Pressable>

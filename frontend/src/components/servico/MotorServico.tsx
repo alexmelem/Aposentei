@@ -18,6 +18,7 @@ import { RegrasAnalise } from "./RegrasAnalise";
 
 import { PlanejamentoExtras } from "./PlanejamentoExtras";
 import { PassosMarcaveis } from "./PassosMarcaveis";
+import { Recolhivel } from "./Recolhivel";
 
 // mesmas regras do cálculo (motores.py): enquadramento pela função até 28/04/1995; depois, risco provável que pede o PPP
 const ESP_ENQ = /motorista de (onibus|ônibus|caminh|carreta)|cobrador de (onibus|ônibus)|tratorista|vigilante|vigia|guarda|enfermeir|auxiliar de enfermagem|t[eé]cnic[oa] de enfermagem|m[eé]dic|dentista|odont|eletricista|soldador|forneiro|fundidor|metal[uú]rgic|mineiro|minera[cç]|qu[ií]mic|laboratorista|bombeiro|aeronauta|piloto|comiss[aá]ri[oa] de bordo|telefonista|torneiro|pintor a pistola|jateador/i;
@@ -299,19 +300,20 @@ function Resultado({ r, pdf, base, slug, testID }: { r: any; pdf: (tipo?: "pdf" 
           <Text style={[s.small, { flex: 1 }]}>Já estão na pasta do cliente: {r.documentos_enviados.join(", ")}. Não precisa enviar de novo.</Text>
         </View>
       ) : null}
+      {r.achados?.length ? <Recolhivel titulo={`Avisos da análise (${r.achados.length})`} resumo={(r.achados || []).filter((a: any) => a.nivel !== "ok").length ? `${(r.achados || []).filter((a: any) => a.nivel !== "ok").length} ponto(s) de atenção` : "Nenhum ponto de atenção"} testID={`${testID}-achados`}>
       {r.achados.map((a: any, i: number) => (
         <View key={i} style={s.ach} testID={`${testID}-achado-${i}`}><MaterialCommunityIcons name={(NIVEL[a.nivel] || NIVEL.alerta).icon as any} size={22} color={(NIVEL[a.nivel] || NIVEL.alerta).cor} /><Text style={[s.lead, { flex: 1 }]}>{a.texto}</Text></View>
       ))}
+      </Recolhivel> : null}
       {r.grafico?.length ? <GraficoRegras pontos={r.grafico} testID={`${testID}-grafico`} /> : null}
       {r.tabela?.linhas?.length ? (
-        <View style={s.card} testID={`${testID}-tabela`}>
-          <Text style={s.t}>{r.tabela.titulo || "Detalhe"}</Text>
+        <Recolhivel titulo={r.tabela.titulo || "Detalhe"} testID={`${testID}-tabela`}>
           {r.tabela.linhas.slice(0, 120).map((ln: string[], i: number) => (
             <View key={i} style={s.tl}>{ln.map((c, j) => <Text key={j} style={s.small}><Text style={{ fontWeight: "700" }}>{r.tabela.colunas[j]}: </Text>{c}</Text>)}</View>
           ))}
-        </View>
+        </Recolhivel>
       ) : null}
-      {r.precedentes?.length ? <View style={s.card}><Text style={s.t}>Entendimentos aplicáveis</Text>{r.precedentes.map((p: string) => <Text key={p} style={s.small}>• {p}</Text>)}</View> : null}
+      {r.precedentes?.length ? <Recolhivel titulo={`Entendimentos aplicáveis (${r.precedentes.length})`} testID={`${testID}-precedentes`}>{r.precedentes.map((p: string) => <Text key={p} style={s.small}>• {p}</Text>)}</Recolhivel> : null}
       {r.guias?.length ? (
         <View style={s.card} testID={`${testID}-guias`}>
           <Text style={s.t}>Guias prontas para imprimir ({r.guias.length})</Text>
@@ -326,7 +328,7 @@ function Resultado({ r, pdf, base, slug, testID }: { r: any; pdf: (tipo?: "pdf" 
       {r.texto ? <View style={s.card} testID={`${testID}-texto`}><Text style={s.t}>{/Leitura do auto/.test(r.titulo) ? "Minuta de defesa (impugnação)" : "Texto pronto"}</Text><Text selectable style={s.lead}>{r.texto}</Text></View> : null}
       <PassosMarcaveis refId={r.rid ? `motor:${r.rid}` : undefined} passos={(r.roteiro || []).map((p: any) => ({ titulo: p.onde, texto: p.texto }))}
         titulo={r.titulo || "Relatório"} url={base === "/office/motores" ? "/escritorio" : `/servico/${slug}`} testID={`${testID}-passos`} />
-      {r.base_legal?.length ? <View style={s.card} testID={`${testID}-base-legal`}><Text style={s.t}>Base normativa</Text>{r.base_legal.map((x: string) => <Text key={x} style={s.small}>• {x}</Text>)}</View> : null}
+      {r.base_legal?.length ? <Recolhivel titulo={`Base normativa (${r.base_legal.length})`} testID={`${testID}-base-legal`}>{r.base_legal.map((x: string) => <Text key={x} style={s.small}>• {x}</Text>)}</Recolhivel> : null}
       {r.aviso ? <Text style={s.small}>{r.aviso}</Text> : null}
       {r.rid ? <Pressable testID={`${testID}-pdf`} onPress={() => pdf()} style={s.btn2} accessibilityRole="button"><MaterialCommunityIcons name="file-pdf-box" size={22} color={colors.brandPrimary} /><Text style={s.btn2T}>{/Planejamento/.test(r.titulo) && base === "/office/motores" ? "Baixar a proposta em PDF (com a sua marca)" : "Baixar em PDF"}</Text></Pressable> : null}
       {r.rid && r.texto && base === "/office/motores" ? <Pressable testID={`${testID}-docx`} onPress={() => pdf("docx")} style={s.btn2} accessibilityRole="button"><MaterialCommunityIcons name="file-word-box" size={22} color={colors.brandPrimary} /><Text style={s.btn2T}>Baixar a minuta em Word</Text></Pressable> : null}

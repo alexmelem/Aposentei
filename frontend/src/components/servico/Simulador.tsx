@@ -6,6 +6,7 @@ import { msgErro } from "@/src/utils/erro";
 import { LeituraDocs, Prefill } from "@/src/components/servico/LeituraDocs";
 import { AjudaEscolha, DicaCampo } from "@/src/components/servico/AjudaEscolha";
 import { EmitirRelatorio } from "@/src/components/servico/EmitirRelatorio";
+import { Recolhivel } from "./Recolhivel";
 
 const DICA_EX: Record<string, string> = {
   esp: "Some só os períodos com risco à saúde (ruído, calor, químicos, hospital, eletricidade), comprovados por PPP ou pela função anotada na carteira até 28/04/1995.",
@@ -136,7 +137,7 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID, pr
               {x.obs ? <Text style={[s.small, { color: colors.warning }]}>{x.obs}</Text> : null}
             </View>
           ))}
-          {r.avisos.map((a: string, i: number) => <Text key={i} style={s.small}>• {a}</Text>)}
+          {r.avisos?.length ? <Recolhivel titulo={`Avisos sobre a simulação (${r.avisos.length})`} testID={`${testID}-avisos`}>{r.avisos.map((a: string, i: number) => <Text key={i} style={s.small}>• {a}</Text>)}</Recolhivel> : null}
           <EmitirRelatorio titulo="Simulação da aposentadoria" servico="simulacao" testID={`${testID}-relatorio`} linhas={() => [
             `Tipo: ${CATS.find(([k]) => k === cat)?.[1] || cat} · ${f.sexo === "F" ? "Mulher" : "Homem"} · nascimento ${f.nascimento}`,
             `Tempo de contribuição hoje: ${f.tc_anos} anos e ${f.tc_meses || 0} meses · em 13/11/2019: ${f.tc_ec_anos} anos e ${f.tc_ec_meses || 0} meses${f.media ? ` · média R$ ${f.media}` : ""}`, "",

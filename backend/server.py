@@ -14997,14 +14997,63 @@ async def simulacao_remuneracoes(body: RemuneracoesIn, user=Depends(get_user)):
         else:
             atuais[it.competencia] = {"competencia": it.competencia, "valor": round(it.valor, 2), "manual": True}
     rem = sorted(atuais.values(), key=lambda r: (r["competencia"][3:], r["competencia"][:2]))
+    mc, st = await _sim_medias(rem)
+    await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": st})
+    return {"remuneracoes": rem, "media_centavos": mc.get("media_centavos"), "media_80_centavos": mc.get("media_80_centavos"), "competencias": len(rem)}
+
+
+async def _sim_medias(rem: list):
+    """Médias corrigidas (todas e 80% maiores) e os campos a gravar na leitura da simulação."""
     tetos = [((int(n["inicio"][:4]), int(n["inicio"][5:7])), float(n["valor"])) async for n in db.norm_items.find({"serie": "teto_contribuicao", "status": "vigente"}, {"_id": 0, "inicio": 1, "valor": 1})]
     mc = _corr.media_corrigida(rem, await _inpc(), datetime.now(TZ).date(), tetos) if rem else {}
     st = {"leitura.remuneracoes": rem, "leitura.editado_em": now_utc().isoformat()}
     if mc.get("media_centavos") or not rem:  # sem índice de correção: não apaga a média que já existia
         st.update({"leitura.tempo.media_centavos": mc.get("media_centavos"), "leitura.tempo.media_80_centavos": mc.get("media_80_centavos"),
                    "leitura.tempo.corrigido_ate": mc.get("corrigido_ate"), "leitura.tempo.limitados_ao_teto": mc.get("limitados_ao_teto")})
-    await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": st})
-    return {"remuneracoes": rem, "media_centavos": mc.get("media_centavos"), "media_80_centavos": mc.get("media_80_centavos"), "competencias": len(rem)}
+    return mc, st
+
+
+class GuiasManuaisIn(BaseModel):
+    de: str = Field(..., pattern=r"^(0[1-9]|1[0-2])/\d{4}$")
+    ate: Optional[str] = Field(None, pattern=r"^(0[1-9]|1[0-2])/\d{4}$")  # vazio = só o mês "de"
+    valor: float = Field(..., gt=0, le=1_000_000)
+    tipo: str = Field("pago", pattern=r"^(pago|salario)$")  # valor pago na guia ou salário de contribuição
+    codigo: Optional[str] = Field(None, max_length=6)
+
+
+@api.post("/simulacao/consumidor/guias")
+async def simulacao_guias(body: GuiasManuaisIn, user=Depends(get_user)):
+    """Contribuições pagas por guia (GPS, carnê) lançadas à mão: um mês ou um período inteiro com o mesmo valor. Viram tempo e remunerações."""
+    await _pago(user, "simulacao-beneficio")
+    a, b = (int(body.de[3:]), int(body.de[:2])), (int((body.ate or body.de)[3:]), int((body.ate or body.de)[:2]))
+    if b < a:
+        raise HTTPException(status_code=422, detail={"codigo": "SG-01", "texto": "O mês final está antes do mês inicial."})
+    meses, k = [], a
+    while k <= b:
+        meses.append(f"{k[1]:02d}/{k[0]}")
+        k = (k[0] + 1, 1) if k[1] == 12 else (k[0], k[1] + 1)
+    if len(meses) > 600:
+        raise HTTPException(status_code=422, detail={"codigo": "SG-02", "texto": "Lance no máximo 50 anos de uma vez."})
+    cod = re.sub(r"\D", "", body.codigo or "")
+    sal = round(body.valor if body.tipo == "salario" else body.valor / ALIQ_GPS.get(cod, 0.20), 2)
+    s = (await db.simulacoes.find_one({"user_id": user["user_id"]}, {"_id": 0, "leitura": 1}) or {}).get("leitura") or {}
+    rem0 = [r for r in s.get("remuneracoes") or [] if isinstance(r, dict) and r.get("competencia")]
+    ja = {r["competencia"] for r in rem0 if not r.get("guia")}  # mês que já está no CNIS não é contado duas vezes
+    g = _guias_fora_do_cnis([{"competencia": c, "autenticacao": True, "data_pagamento": "manual"} for c in meses], rem0)  # só meses novos viram período
+    atuais = {r["competencia"]: r for r in rem0}
+    for c in g["competencias"] + [c for c in meses if atuais.get(c, {}).get("guia")]:  # mês já lançado por guia: corrige o valor
+        atuais[c] = {"competencia": c, "valor": sal, "manual": True, "guia": True}
+    rem = sorted(atuais.values(), key=lambda r: (r["competencia"][3:], r["competencia"][:2]))
+    vs = [v for v in s.get("vinculos") or [] if isinstance(v, dict)]
+    vs += [v for v in g["vinculos"] if not any(x.get("fonte") == "guia" and x.get("inicio") == v["inicio"] and x.get("fim") == v["fim"] for x in vs)]
+    t = _sim.tempo_dos_vinculos(vs, [], rem, datetime.now(TZ).date(), _vin._d, contar_remuneracoes=False)
+    novo = {"tc": t["cnis"]["tc"], "tc_ec": t["cnis"]["tc_ec"]}
+    mc, st = await _sim_medias(rem)
+    st.update({"leitura.vinculos": vs, "leitura.tempo.cnis": novo, "leitura.tempo.com_carteira": novo, "leitura.tempo.so_na_carteira_meses": 0})
+    await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], **st},
+                                   "$setOnInsert": {"leitura.divergencias": [], "leitura.tem_ctps": False, "leitura.guias": {}, "leitura.vinculos_ctps": [], "leitura.manual": True}}, upsert=True)
+    return {**novo, "vinculos": vs, "remuneracoes": rem, "media_centavos": mc.get("media_centavos"), "media_80_centavos": mc.get("media_80_centavos"),
+            "incluidos": len(g["competencias"]), "ja_no_cnis": len([c for c in meses if c in ja]), "salario": sal}
 
 
 # ---------------------------------------------------------------- Oferta especial: serviços correlacionados com 10% depois de concluir um serviço
@@ -15244,14 +15293,16 @@ async def _te_job(te_id: str, partes: list, advogado: bool, estorno: Optional[di
         await db.tempo_especial.update_one({"te_id": te_id}, {"$set": {"status": "pronto", "resultado": res, "pronto_em": now_utc()}})
     except Exception as e:
         logger.error("tempo especial %s: %s", te_id, e)
-        await db.tempo_especial.update_one({"te_id": te_id}, {"$set": {"status": "erro"}})
+        sem_saldo = "budget" in str(e).lower() or "exceeded" in str(e).lower()
+        await db.tempo_especial.update_one({"te_id": te_id}, {"$set": {"status": "erro", "erro": "O serviço de leitura por IA está sem saldo agora. Tente de novo mais tarde; nada foi cobrado." if sem_saldo
+                                                                       else "Não foi possível concluir a análise. Confira se os arquivos estão legíveis e tente de novo."}})
         if estorno:
             with suppress(Exception):
                 await _cob.estornar(db, estorno["office_id"], "falha_leitura", consumo_key=estorno["key"])
 
 
 def _te_out(o: dict) -> dict:
-    return {"te_id": o["te_id"], "status": o["status"], "resultado": o.get("resultado"), "documentos": o.get("documentos"), "criado_em": _iso(o.get("created_at"))}
+    return {"te_id": o["te_id"], "status": o["status"], "erro": o.get("erro"), "resultado": o.get("resultado"), "documentos": o.get("documentos"), "criado_em": _iso(o.get("created_at"))}
 
 
 _TE_TAREFAS: set = set()  # referência às análises em segundo plano (o Python não descarta a tarefa no meio)

@@ -1,4 +1,5 @@
-import { StyleSheet, Text, View } from "react-native";
+import { useState } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { LogoMark } from "@/src/components/LogoMark";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -60,17 +61,21 @@ export function RelatorioTopo({ titulo, rid, cliente, emitido, resumo, pendencia
 
 /** Cartão de seção do relatório: cabeçalho em faixa clara e pares rótulo/valor. */
 export function SecaoCard({ titulo, itens, testID }: { titulo: string; itens: { rotulo: string; valor: string }[]; testID?: string }) {
+  const [aberto, setAberto] = useState(false);
   return (
     <View style={s.secao} testID={testID}>
-      <View style={s.secaoH}><Text style={s.secaoT}>{titulo}</Text></View>
-      <View style={{ padding: spacing.md, gap: spacing.sm }}>
+      <Pressable onPress={() => setAberto(!aberto)} style={[s.secaoH, { flexDirection: "row", alignItems: "center", minHeight: 48 }]} accessibilityRole="button" accessibilityState={{ expanded: aberto }} testID={testID ? `${testID}-toggle` : undefined}>
+        <Text style={[s.secaoT, { flex: 1 }]}>{titulo}</Text>
+        <MaterialCommunityIcons name={aberto ? "chevron-up" : "chevron-down"} size={24} color={colors.muted} />
+      </Pressable>
+      {aberto ? <View style={{ padding: spacing.md, gap: spacing.sm }}>
         {itens.map((x, j) => (
           <View key={j} style={{ gap: 2 }}>
             <Text style={s.par}>{x.rotulo}</Text>
             <Text selectable style={s.val}>{x.valor}</Text>
           </View>
         ))}
-      </View>
+      </View> : null}
     </View>
   );
 }

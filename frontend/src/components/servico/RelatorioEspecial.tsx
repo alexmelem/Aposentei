@@ -4,13 +4,14 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { CriteriosLista } from "./CriteriosLista";
 import { LtcatCard } from "./LtcatCard";
+import { Recolhivel } from "./Recolhivel";
 
 const cor = (sit: string) => (sit === "Cumprido" ? colors.success : colors.error);
 const corPoss = (p: string) => (p === "Possível" ? colors.success : p === "Possível em parte" ? colors.warning : colors.error);
 
 /** Relatório padronizado do tempo especial: conclusão, pontos a favor, requisitos com base legal e Cumprido/Não Cumprido, períodos, pedidos e parecer. */
 export function RelatorioEspecial({ r, testID }: { r: any; testID: string }) {
-  const [verItens, setVerItens] = useState(true);
+  const [verItens, setVerItens] = useState(false);
   const [verParecer, setVerParecer] = useState(false);
   const c = r.conclusao || {};
   return (
@@ -27,12 +28,11 @@ export function RelatorioEspecial({ r, testID }: { r: any; testID: string }) {
       <LtcatCard l={r.ltcat} testID={`${testID}-ltcat`} />
       <CriteriosLista itens={r.criterios} testID={`${testID}-criterios`} />
       {r.pontos_favoraveis?.length ? (
-        <View style={s.box} testID={`${testID}-favoraveis`}>
-          <Text style={s.t}>Pontos a favor do segurado</Text>
+        <Recolhivel titulo={`Pontos a favor do segurado (${r.pontos_favoraveis.length})`} testID={`${testID}-favoraveis`}>
           {r.pontos_favoraveis.map((x: string, i: number) => (
             <View key={i} style={s.row}><MaterialCommunityIcons name="check-circle-outline" size={18} color={colors.success} /><Text style={[s.p, { flex: 1 }]}>{x}</Text></View>
           ))}
-        </View>
+        </Recolhivel>
       ) : null}
 
       <Pressable testID={`${testID}-ver-itens`} onPress={() => setVerItens(!verItens)} style={s.cab} accessibilityRole="button" accessibilityState={{ expanded: verItens }}>
@@ -52,8 +52,7 @@ export function RelatorioEspecial({ r, testID }: { r: any; testID: string }) {
       )) : null}
 
       {r.periodos?.length ? (
-        <View style={{ gap: spacing.sm }} testID={`${testID}-periodos`}>
-          <Text style={s.t}>Períodos analisados</Text>
+        <Recolhivel titulo={`Períodos analisados (${r.periodos.length})`} testID={`${testID}-periodos`}>
           {r.periodos.map((p: any, i: number) => (
             <View key={i} style={s.item}>
               <View style={s.row}>
@@ -65,20 +64,19 @@ export function RelatorioEspecial({ r, testID }: { r: any; testID: string }) {
               {p.pendencia ? <Text style={[s.p, { color: colors.warning }]}>Falta: {p.pendencia}</Text> : null}
             </View>
           ))}
-        </View>
+        </Recolhivel>
       ) : null}
 
       {c.proximos_passos?.length ? (
-        <View style={s.box}><Text style={s.t}>Próximos passos</Text>{c.proximos_passos.map((x: string, i: number) => <Text key={i} style={s.p}>{i + 1}. {x}</Text>)}</View>
+        <Recolhivel titulo={`Próximos passos (${c.proximos_passos.length})`} testID={`${testID}-proximos`}>{c.proximos_passos.map((x: string, i: number) => <Text key={i} style={s.p}>{i + 1}. {x}</Text>)}</Recolhivel>
       ) : null}
       {r.pedidos?.empresa?.length || r.pedidos?.inss?.length ? (
-        <View style={s.box} testID={`${testID}-pedidos`}>
-          <Text style={s.t}>O que pedir (só o que melhora o seu resultado)</Text>
+        <Recolhivel titulo="O que pedir (só o que melhora o seu resultado)" testID={`${testID}-pedidos`}>
           {r.pedidos.empresa?.length ? <Text style={s.b}>À empresa</Text> : null}
           {r.pedidos.empresa?.map((x: string, i: number) => <Text key={`e${i}`} style={s.p}>• {x}</Text>)}
           {r.pedidos.inss?.length ? <Text style={s.b}>Ao INSS</Text> : null}
           {r.pedidos.inss?.map((x: string, i: number) => <Text key={`i${i}`} style={s.p}>• {x}</Text>)}
-        </View>
+        </Recolhivel>
       ) : null}
 
       {r.parecer ? (<>

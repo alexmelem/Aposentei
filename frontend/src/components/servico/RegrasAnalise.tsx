@@ -11,13 +11,17 @@ const pctRegra = (x: Regra) => (x.cumpre ? 100 : Math.min(...(x.itens.length ? x
 /** Todas as regras analisadas: barra de cada regra (cumpre ou quanto já tem) e, ao tocar, o que falta em cada requisito. */
 export function RegrasAnalise({ regras, testID = "regras-analise" }: { regras: Regra[]; testID?: string }) {
   const [aberta, setAberta] = useState<number | null>(null);
+  const [ver, setVer] = useState(false);
   if (!regras?.length) return null;
   const ok = regras.filter((x) => x.cumpre).length;
   return (
     <View style={s.card} testID={testID}>
-      <Text style={s.t} accessibilityRole="header">Todas as regras analisadas</Text>
-      <Text style={s.small}>{ok} de {regras.length} regra(s) cumprida(s) hoje. Toque numa regra para ver o que falta.</Text>
-      {regras.map((x, i) => {
+      <Pressable testID={`${testID}-toggle`} onPress={() => setVer(!ver)} style={s.cab} accessibilityRole="button" accessibilityState={{ expanded: ver }}>
+        <Text style={[s.t, { flex: 1 }]} accessibilityRole="header">Todas as regras analisadas</Text>
+        <MaterialCommunityIcons name={ver ? "chevron-up" : "chevron-down"} size={26} color={colors.muted} />
+      </Pressable>
+      <Text style={s.small}>{ok} de {regras.length} regra(s) cumprida(s) hoje. {ver ? "Toque numa regra para ver o que falta." : "Toque no título para ver cada regra."}</Text>
+      {ver ? regras.map((x, i) => {
         const pc = pctRegra(x);
         const open = aberta === i;
         return (
@@ -55,7 +59,7 @@ export function RegrasAnalise({ regras, testID = "regras-analise" }: { regras: R
             )) : null}
           </View>
         );
-      })}
+      }) : null}
     </View>
   );
 }

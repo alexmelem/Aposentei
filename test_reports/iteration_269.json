@@ -1,0 +1,27 @@
+{
+  "summary": "Iter269 tested the fix where reading a document now refreshes the screen on its own. Tested at 390x844. (1) simulacao-beneficio LeituraDocs, 'Anexar documentos' mode: POST /simulacao/consumidor/documentos was intercepted and answered with 504 plus an HTML body. The spinner and the 'Lendo os documentos' text stayed and no error showed. The screen checked GET /ultima at +3s and then every 5s. After db.simulacoes.leitura was set with lido_em=now, servico-sim-docs-resultado appeared at about +8s without any tap. The spinner stopped, the button changed to 'Analisar de novo', the simulator fields were filled in (media 3500,00, nascimento 10/05/1968) and the checks stopped. (2) A request aborted at the network level while an older reading already existed: the screen did NOT take the old reading, kept the spinner and kept checking, and showed the new reading once it was saved. (3) Negative cases: 422 {SD-01}, 402 'servico_nao_pago' and 502 {LD-01} each showed the right error text at once, stopped the spinner and made 0 checks. (4) Regression for revisao-beneficio ResultadoLeitura: with status processando the spinner shows. Two GET /ultima requests were aborted on purpose and checking continued with no error. After status was set to pronto, servico-rev-resultado appeared about 4s later and checking stopped. (5) Backend: the 'interrupted' cutoff for a stuck revision is 12 min (10 min stays processando, 13 min becomes erro and is saved). All passed.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter269.py", "/app/backend/tests/test_iter269_leitura_polling.py", "/app/test_reports/pytest/pytest_iter269.xml"],
+  "action_items": [
+    "Optional (low): LeituraDocs.aguardar compares the server's lido_em with the phone's Date.now() minus 5s. If the phone clock runs fast by more than about 5s plus the read time, a reading that finished correctly is never taken and the user sees 'A leitura está demorando' after 5 min. A sturdier check: save the lido_em already on screen before the POST and accept any reading whose lido_em is different or newer.",
+    "Optional (low): in LeituraDocs.aguardar and ResultadoLeitura.acompanhar the .catch keeps retrying for every error, including 401 invalid_token or revoked. An expired session spins for about 8 min (LeituraDocs) or about 24 min (ResultadoLeitura) with no message. Stop and show msgErro on HTTP 4xx or code-style errors.",
+    "Optional (low): in ResultadoLeitura.analisar, if POST /analisar itself fails on the network (timeout), the error shows at once and no checking starts, even if the server already started the job. Doing the same network-error check as LeituraDocs would be consistent."
+  ],
+  "critical_code_review_comments": [
+    "LeituraDocs error sorting is correct for the backend's error shapes: JSON detail ({codigo,texto}), lowercase codes (servico_nao_pago, consentimento_ia, conta_bloqueada) and 'HTTP 4xx' stop at once. 'HTTP 5xx' with no body and 'Failed to fetch' start the checking.",
+    "The check timer is cleared when the component unmounts and when each new check starts, so no timers leak.",
+    "No deprecated Expo packages (expo-av, expo-barcode-scanner, expo-background-fetch) in package.json."
+  ],
+  "updated_files": ["/app/backend/tests/ui_setup_iter269.py (new)", "/app/backend/tests/test_iter269_leitura_polling.py (new)"],
+  "success_rate": {"backend": "100% (3/3)", "frontend": "100% (6/6 scenarios)"},
+  "seed_data_creation": "TEST user (CPF+PIN) user_37572eb5c6fa, 2 servico_pedidos sp_TEST269E4427_*, document doc_TEST269e4427, plus simulacoes and revisoes_consumidor for that user. All deleted by id (ui_setup_iter269.py cleanup E4427).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Use ui_setup_iter269.py to create the account (paid simulacao-beneficio and revisao-beneficio, ia_consent set, CNIS doc). Subcommands: 'leitura UID' saves a valid reading, 'revisao UID processando|pronto' sets the revision status, 'reset UID' clears both, 'cleanup SUF' deletes everything. In Playwright, set localStorage inss_facil_token=JSON.stringify(token) and private_ack_v6_<uid>='1' so the 'Antes de começar' modal does not block clicks. LeituraDocs testID prefix: servico-sim-docs. ResultadoLeitura: servico-rev."
+}

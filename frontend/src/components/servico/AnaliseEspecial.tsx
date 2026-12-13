@@ -40,7 +40,7 @@ export function AnaliseEspecial({ modo, caseId, slug = "relatorio-caso-especial"
     api<any>(`${base}/${id}`).then((o) => {
       setJob(o);
       if (o.status === "processando") timer.current = setTimeout(() => acompanhar(id), 5000);
-      else if (o.status === "erro") setErr(modo === "espaco" ? "Não foi possível concluir a análise. Confira se os arquivos estão legíveis e tente de novo. O crédito desta análise foi devolvido." : "Não foi possível concluir a análise. Confira se os arquivos estão legíveis e tente de novo.");
+      else if (o.status === "erro") setErr(o.erro && /saldo/.test(o.erro) ? o.erro + (modo === "espaco" ? " O crédito desta análise foi devolvido." : "") : modo === "espaco" ? "Não foi possível concluir a análise. Confira se os arquivos estão legíveis e tente de novo. O crédito desta análise foi devolvido." : "Não foi possível concluir a análise. Confira se os arquivos estão legíveis e tente de novo.");
     }).catch(() => { timer.current = setTimeout(() => acompanhar(id), 8000); });
   }, [base, modo]);
   useEffect(() => {

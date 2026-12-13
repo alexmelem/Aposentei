@@ -8,6 +8,8 @@ import { ComoObter, COMO_CNIS, COMO_CTPS } from "@/src/components/servico/ComoOb
 import { FichaRemuneracoes } from "@/src/components/office/FichaRemuneracoes";
 import { ListaVinculos } from "@/src/components/servico/ListaVinculos";
 import { EnviarDoc } from "@/src/components/servico/EnviarDoc";
+import { Recolhivel } from "./Recolhivel";
+import { GuiasManual } from "./GuiasManual";
 
 const SEM_VINCULOS: any[] = [];  // referência fixa: a lista digitada não se perde a cada render
 type Base = "melhor" | "cnis" | "ctps";
@@ -66,6 +68,11 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
     }).catch(() => {});
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const guiaSalva = (x: any) => {  // contribuições por guia lançadas à mão: novo tempo, vínculos e médias
+    const t = { tc: x.tc, tc_ec: x.tc_ec };
+    const nr = { ...(r || {}), vinculos: x.vinculos, remuneracoes: x.remuneracoes, tempo: { ...(r?.tempo || {}), cnis: t, com_carteira: t, so_na_carteira_meses: 0, ...(x.media_centavos ? { media_centavos: x.media_centavos, media_80_centavos: x.media_80_centavos } : {}) } };
+    setR(nr); onLido({ sexo: nr.sexo || undefined, nascimento: nr.nascimento || undefined, tc: t.tc, tc_ec: t.tc_ec, media_centavos: nr.tempo.media_centavos });
+  };
   const requerimento = async () => Linking.openURL(`${API_URL}/api/simulacao/consumidor/requerimento?token=${encodeURIComponent((await getToken()) || "")}`);
   // o requerimento ao INSS só pede o que melhora o resultado (a carteira dá mais tempo, ou a guia falta no CNIS)
   const pedir = r?.divergencias?.filter((d: any) => d.tipo === "guia_ausente_cnis" || (d.tipo !== "ausente_ctps" && d.melhor !== "cnis")) || [];
@@ -93,6 +100,7 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
                   if (t) onLido({ sexo: r.sexo || undefined, nascimento: r.nascimento || undefined, tc: t.tc, tc_ec: t.tc_ec, media_centavos: x.media_centavos }); }} />
             </View>
           ) : <Text style={s.small}>Depois de usar os vínculos, você também pode incluir as remunerações mês a mês, se quiser.</Text>}
+          <GuiasManual onSalvo={guiaSalva} testID={`${testID}-guias-manual`} />
         </>
       ) : (<>
       <Text style={s.t}>Anexe o CNIS e a carteira</Text>
@@ -137,13 +145,13 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
             </View>
           ) : null}
           {r.avisos_fim?.length ? (
-            <View style={[s.item, { borderColor: colors.warning, borderWidth: 2 }]} testID={`${testID}-avisos-fim`}>
-              <Text style={[s.tag, { color: colors.warning }]}>Vínculo sem data de saída no CNIS</Text>
+            <Recolhivel titulo={`Vínculo sem data de saída no CNIS (${r.avisos_fim.length})`} resumo="O app usou o dia 1º do mês da última remuneração" cor={colors.warning} testID={`${testID}-avisos-fim`}>
               {r.avisos_fim.map((a: any, i: number) => (
                 <Text key={i} style={s.small}><Text style={s.b}>{a.empregador}</Text>: {a.texto}</Text>
               ))}
-            </View>
+            </Recolhivel>
           ) : null}
+          {r.divergencias?.length ? <Recolhivel titulo={`Divergências encontradas (${r.divergencias.length})`} resumo="Diferenças entre o CNIS, a carteira e as guias" testID={`${testID}-divergencias`}>
           {(r.divergencias || []).map((d: any, i: number) => (
             <View key={i} style={s.item} testID={`${testID}-div-${i}`}>
               <Text style={s.tag}>{ROT[d.tipo]}</Text>
@@ -153,11 +161,13 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
               {d.melhor && d.tipo !== "guia_ausente_cnis" ? <Text style={[s.small, { color: colors.success, fontWeight: "700" }]}>No melhor tempo vale {d.melhor === "ctps" ? "a carteira" : "o CNIS"} ({d.melhor === "ctps" ? d.meses_ctps : d.meses_cnis} meses).</Text> : null}
             </View>
           ))}
+          </Recolhivel> : null}
           <View style={{ gap: 4 }} testID={`${testID}-remuneracoes`}>
             <Text style={s.small}>{r.remuneracoes?.length ? `${r.remuneracoes.length} ${r.remuneracoes.length === 1 ? "mês de remuneração lido" : "meses de remuneração lidos"}${r.remuneracoes.some((x: any) => x.manual) ? " (com ajustes seus)" : ""}.` : "Nenhuma remuneração lida."} Se algum valor estiver errado ou faltar um mês, você pode corrigir — só se quiser.</Text>
             <FichaRemuneracoes vid="cliente" url="/simulacao/consumidor/remuneracoes" metodo="POST" rotulo="Corrigir ou incluir remunerações mês a mês"
               onSalvo={(x) => { const nr = { ...r, remuneracoes: x.remuneracoes, tempo: { ...r.tempo, media_centavos: x.media_centavos, media_80_centavos: x.media_80_centavos } }; setR(nr); aplicar(nr, base); }} />
           </View>
+          <GuiasManual onSalvo={guiaSalva} testID={`${testID}-guias-docs`} />
           {r.vinculos?.length ? <ListaVinculos inicial={r.vinculos} onTempo={(t) => { setR({ ...r, tempo: { ...r.tempo, cnis: t, com_carteira: t, so_na_carteira_meses: 0 } }); onLido({ sexo: r.sexo || undefined, nascimento: r.nascimento || undefined, tc: t.tc, tc_ec: t.tc_ec, media_centavos: r.tempo.media_centavos }); }} testID={`${testID}-vinculos`} /> : null}
           {pedir.length ? (
             <Pressable testID={`${testID}-requerimento`} onPress={requerimento} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar o requerimento de acerto dos vínculos (PDF)</Text></Pressable>
