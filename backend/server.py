@@ -22975,15 +22975,14 @@ async def _crm_teste_lembrar() -> int:
     async for o in db.offices.find({"crm_teste_ate": {"$gt": agora, "$lte": agora + timedelta(days=CRM_TESTE_AVISO_DIAS)}, "crm_teste_aviso_em": None},
                                    {"_id": 0, "office_id": 1, "name": 1, "crm_teste_ate": 1}).limit(300):
         oid = o["office_id"]
-        sub = await db.subscriptions.find_one({"office_id": oid, "status": "ativa"}, {"_id": 0, "plano": 1}, sort=[("ciclo_inicio", DESCENDING)])
-        if ((sub or {}).get("plano") or "").endswith(CRM_PLANOS_NIVEL):  # já subiu de plano: não precisa avisar
-            await db.offices.update_one({"office_id": oid}, {"$set": {"crm_teste_aviso_em": agora}})
-            continue
-        r = await db.offices.update_one({"office_id": oid, "crm_teste_aviso_em": None}, {"$set": {"crm_teste_aviso_em": agora}})
-        if not r.modified_count:
-            continue
         dono = await db.office_members.find_one({"office_id": oid, "role": "proprietario", "status": "ativo"}, {"_id": 0, "user_id": 1})
-        if not dono:
+        cobra = oid
+        if dono:  # assinatura vale para a conta: pode vir de outro espaço do mesmo dono (como no _crm_plano)
+            meus = [m["office_id"] for m in await db.office_members.find({"user_id": dono["user_id"], "status": "ativo"}, {"_id": 0, "office_id": 1}).to_list(50)]
+            cobra = await _office_cobranca(oid, meus)
+        sub = await db.subscriptions.find_one({"office_id": cobra, "status": "ativa"}, {"_id": 0, "plano": 1}, sort=[("ciclo_inicio", DESCENDING)])
+        r = await db.offices.update_one({"office_id": oid, "crm_teste_aviso_em": None}, {"$set": {"crm_teste_aviso_em": agora}})
+        if not r.modified_count or not dono or ((sub or {}).get("plano") or "").endswith(CRM_PLANOS_NIVEL):  # sem dono ou já subiu de plano: não avisa
             continue
         ate = _aware(o["crm_teste_ate"]).astimezone(timezone(timedelta(hours=-3)))
         dias = max(1, int(-(-(_aware(o["crm_teste_ate"]) - agora).total_seconds() // 86400)))  # arredonda para cima

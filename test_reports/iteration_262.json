@@ -1,0 +1,35 @@
+{
+  "summary": "Iter262 tested the reminder sent 2 days before the free CRM trial ends. Backend: 10/10 new pytest tests pass (tests/test_iter262_crm_teste_lembrete.py), calling server._crm_teste_lembrar() directly in a single event loop. Results: (1) no notice when the trial is 5 days out or already over; (2) at now+30h exactly ONE notification is created for the owner, with kind=billing, url=/planos?nivel=inter&office=of_a9afc3c07a08, botao='Mudar para o Intermediário', title '...acaba em 2 dias', and crm_teste_aviso_em is set; (3) running it again does not repeat the notice; (4) at under 24h the title says '1 dia'; (5) offices on ilim_escritorio_inter or _pro are skipped and still marked; Básico (ilim_escritorio) is notified; (6) GET /api/notifications returns url and botao with no _id. Regression: test_iter261 + test_iter258 pass 22/22. Frontend at 390x844: /notifications shows the notice with the button notification-btn-<id> (264x44). A real tap navigates to /planos?nivel=inter&office=... with Intermediário pre-selected; the control without nivel selects Pró. On the CRM tab with 30h left, the card crm-teste-acabando shows '2 dias (14/12/2026)'; tapping crm-teste-acabando-subir (322x76) opens /planos with Intermediário selected. With 5 days left only the simple line crm-teste is shown. Cleanup done: crm_teste_ate and crm_teste_aviso_em set back to None, and the test notification was deleted.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_crm_teste_lembrar", "issue": "It checks Intermediário/Pró only on the office's own subscription, not on ctx cobra_office_id (billing through a parent office), while _crm_plano does use cobra_office_id. So a billed child office whose parent is already on Inter/Pró could still get the reminder. This is an edge case."},
+      {"endpoint": "_crm_teste_lembrar", "issue": "crm_teste_aviso_em is set before the owner lookup and before _notify. If there is no active owner, or _notify fails, the notice is lost for good and never retried. Probably acceptable."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "notifications.tsx item", "issue": "The outer row is <Pressable disabled>, which renders aria-disabled='true' and pointer-events:none on web. The inner button notification-btn-<id> sits inside that disabled container. Real mouse/tap clicks work, but Playwright's normal click reports 'element is not enabled', and screen readers may announce the button as dimmed. Fix: replace the outer Pressable with a View. Reference: /app/frontend/app/notifications.tsx:40", "testID": "notification-btn-<id>", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/planos", "issues": ["Plan cards have role=radio but no aria-checked is rendered (accessibilityState.checked is not emitted on web), so the selected plan is only shown visually. This was already there before this change."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter262_crm_teste_lembrete.py", "/app/test_reports/pytest/iter262_lembrete.xml", "/app/test_reports/pytest/iter262_regressao.xml"],
+  "action_items": [
+    "LOW: in app/notifications.tsx:40 replace the outer <Pressable disabled> with <View>, so the nested 'Mudar para o Intermediário' button is not inside an aria-disabled container.",
+    "LOW (optional): in _crm_teste_lembrar, also check the parent billing office's subscription (cobra_office_id) before notifying."
+  ],
+  "critical_code_review_comments": [
+    "The _crm_teste_lembrar window query ($gt now, $lte now+2d, aviso_em None) plus the atomic update_one guard on aviso_em None makes it idempotent and safe against races.",
+    "The day count rounds up on both backend and frontend (ceil), so the notice title and the CRM card agree."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter262_crm_teste_lembrete.py (new)"],
+  "success_rate": {"backend": "100% (10/10 new + 22/22 regression)", "frontend": "100% (4/4 flows; 1 low a11y issue)"},
+  "seed_data_creation": "None kept. Temporary: crm_teste_ate/crm_teste_aviso_em on of_a9afc3c07a08 (restored to None), notification ntf_86ead2ccc3 (deleted), TEST_iter262_* subscriptions (deleted).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "/tmp/setup262.py near|far|clean sets the trial state on of_a9afc3c07a08 and prints an owner token (put it in localStorage 'inss_facil_token' as a JSON string). 'near' also runs _crm_teste_lembrar. On /notifications use page.mouse.click on the button's bounding box, or click(force=True), because of the aria-disabled parent. /planos selection: the selected card has borderTopWidth 2px and color rgb(36,57,107). Run test_iter262 with -n 0 or in the iter261 xdist group (same office)."
+}
