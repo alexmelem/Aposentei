@@ -3053,6 +3053,13 @@ async def _asaas(method: str, path: str, body: Optional[dict] = None, params: Op
         raise HTTPException(status_code=503, detail="asaas_not_configured")
     async with httpx.AsyncClient(timeout=30) as hc:
         r = await hc.request(method, _asaas_base() + path, json=body, params=params, headers={"access_token": key, "Content-Type": "application/json", "User-Agent": "inss-facil/1.0"})
+    if r.is_error and r.status_code == 400 and isinstance(body, dict) and body.get("split") and method == "POST":
+        logger.error("asaas split recusado %s -> %s; cobrando sem a divisão", path, r.text[:300])
+        with suppress(Exception):
+            await db.rateio_falhas.insert_one({"wallets": [x.get("walletId") for x in body["split"]], "path": path, "erro": r.text[:300], "em": now_utc()})
+            for adm in await db.users.find({"role": "admin"}, {"_id": 0, "user_id": 1}).to_list(10):
+                await _notify(adm["user_id"], "Rateio recusado pelo Asaas", "A carteira de um dono de código foi recusada. A cobrança saiu sem a divisão: confira o walletId em Códigos de desconto.", "billing")
+        return await _asaas(method, path, {k: v for k, v in body.items() if k != "split"}, params)
     if r.is_error:
         logger.error("asaas %s %s -> %s %s", method, path, r.status_code, r.text[:400])
         detail = "asaas_error"
@@ -5309,16 +5316,21 @@ async def _rateio_registrar(p: dict):
                                     "cliente_ref": p.get("externalReference"), "em": now_utc()}}, upsert=True)
 
 
+async def _parceiro_uid(email: Optional[str]) -> Optional[str]:
+    e = (email or "").strip().lower()
+    u = await db.users.find_one({"email": e}, {"_id": 0, "user_id": 1}) if e else None
+    return (u or {}).get("user_id")
+
+
 @api.get("/parceiro/resumo")
 async def parceiro_resumo(user=Depends(get_user)):
     """Relatório do dono do código: clientes indicados (nome parcial), pagamentos divididos e quanto já recebeu."""
-    email = (user.get("email") or "").strip().lower()
-    codes = await db.promo_codes.find({"parceiro_email": email}, {"_id": 0, "code": 1, "rateio_pct": 1, "active": 1, "pct": 1}).to_list(50) if email else []
+    codes = await db.promo_codes.find({"parceiro_user_id": user["user_id"]}, {"_id": 0, "code": 1, "rateio_pct": 1, "active": 1, "pct": 1}).to_list(50)
     out = []
     for c in codes:
         cli = await db.users.find({"promo_code": c["code"]}, {"_id": 0, "name": 1, "promo_em": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(500)
         reps = await db.rateios.find({"code": c["code"]}, {"_id": 0, "valor": 1, "em": 1}).sort("em", DESCENDING).to_list(1000)
-        nome = lambda n: (lambda p: p[0] + (f" {p[-1][0]}." if len(p) > 1 else ""))((n or "Cliente").split())  # só o primeiro nome e a inicial
+        nome = lambda n: (lambda p: p[0] + (f" {p[-1][0]}." if len(p) > 1 else ""))((n or "").split() or ["Cliente"])  # só o primeiro nome e a inicial
         mes = now_utc().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         out.append({"code": c["code"], "rateio_pct": c.get("rateio_pct") or 0, "desconto_pct": c.get("pct") or 0, "ativo": bool(c.get("active")),
                     "clientes": [{"nome": nome(x.get("name")), "desde": _iso_all({"x": x.get("promo_em") or x.get("created_at")})["x"]} for x in cli],
@@ -5504,7 +5516,8 @@ async def admin_promo_create(body: PromoIn, admin=Depends(require_admin)):
     doc = {"code": code, "pct": round(float(body.pct), 2), "active": True if body.active is None else body.active,
            "valid_until": body.valid_until or None, "note": (body.note or "").strip()[:120] or None, "created_at": now_utc(), "created_by": admin.get("email"),
            "parceiro_nome": (body.parceiro_nome or "").strip()[:120] or None, "parceiro_wallet": (body.parceiro_wallet or "").strip() or None,
-           "rateio_pct": round(float(body.rateio_pct), 2) if body.rateio_pct else None, "parceiro_email": (body.parceiro_email or "").strip().lower() or None}
+           "rateio_pct": round(float(body.rateio_pct), 2) if body.rateio_pct else None, "parceiro_email": (body.parceiro_email or "").strip().lower() or None,
+           "parceiro_user_id": await _parceiro_uid(body.parceiro_email)}
     await db.promo_codes.insert_one(dict(doc))
     doc.pop("created_at")
     return doc
@@ -5517,6 +5530,8 @@ async def admin_promo_update(code: str, body: PromoIn, admin=Depends(require_adm
                              "parceiro_nome": (body.parceiro_nome or "").strip() if body.parceiro_nome is not None else None,
                              "parceiro_wallet": (body.parceiro_wallet or "").strip() if body.parceiro_wallet is not None else None,
                              "parceiro_email": (body.parceiro_email or "").strip().lower() if body.parceiro_email is not None else None}.items() if v is not None}
+    if body.parceiro_email is not None:  # a conta do dono é fixada agora; quem trocar o e-mail depois não vê o relatório
+        upd["parceiro_user_id"] = await _parceiro_uid(body.parceiro_email)
     if body.valid_until is not None:
         upd["valid_until"] = body.valid_until or None
     r = await db.promo_codes.update_one({"code": _norm_code(code)}, {"$set": upd})
@@ -14916,6 +14931,8 @@ async def simulacao_remuneracoes(body: RemuneracoesIn, user=Depends(get_user)):
     """O cliente corrige um mês lido errado ou inclui remunerações mês a mês (opcional). Valor vazio tira o mês. Recalcula as médias."""
     await _pago(user, "simulacao-beneficio")
     s = await db.simulacoes.find_one({"user_id": user["user_id"]}, {"_id": 0, "leitura": 1}) or {}
+    if not (s.get("leitura") or {}).get("tempo"):
+        raise HTTPException(status_code=409, detail={"codigo": "SD-05", "texto": "Envie o CNIS ou preencha os vínculos antes de ajustar as remunerações."})
     atuais = {str(r.get("competencia")): r for r in (s.get("leitura") or {}).get("remuneracoes") or [] if isinstance(r, dict) and r.get("competencia")}
     for it in body.itens:
         if it.valor is None:
@@ -14925,8 +14942,11 @@ async def simulacao_remuneracoes(body: RemuneracoesIn, user=Depends(get_user)):
     rem = sorted(atuais.values(), key=lambda r: (r["competencia"][3:], r["competencia"][:2]))
     tetos = [((int(n["inicio"][:4]), int(n["inicio"][5:7])), float(n["valor"])) async for n in db.norm_items.find({"serie": "teto_contribuicao", "status": "vigente"}, {"_id": 0, "inicio": 1, "valor": 1})]
     mc = _corr.media_corrigida(rem, await _inpc(), datetime.now(TZ).date(), tetos) if rem else {}
-    await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"leitura.remuneracoes": rem, "leitura.tempo.media_centavos": mc.get("media_centavos"),
-                                                                           "leitura.tempo.media_80_centavos": mc.get("media_80_centavos"), "leitura.editado_em": now_utc().isoformat()}}, upsert=True)
+    st = {"leitura.remuneracoes": rem, "leitura.editado_em": now_utc().isoformat()}
+    if mc.get("media_centavos") or not rem:  # sem índice de correção: não apaga a média que já existia
+        st.update({"leitura.tempo.media_centavos": mc.get("media_centavos"), "leitura.tempo.media_80_centavos": mc.get("media_80_centavos"),
+                   "leitura.tempo.corrigido_ate": mc.get("corrigido_ate"), "leitura.tempo.limitados_ao_teto": mc.get("limitados_ao_teto")})
+    await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": st})
     return {"remuneracoes": rem, "media_centavos": mc.get("media_centavos"), "media_80_centavos": mc.get("media_80_centavos"), "competencias": len(rem)}
 
 

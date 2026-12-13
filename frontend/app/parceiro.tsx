@@ -15,7 +15,8 @@ export default function Parceiro() {
   const insets = useSafeAreaInsets();
   const [d, setD] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const load = useCallback(async () => { setLoading(true); try { setD(await api("/parceiro/resumo")); } catch {} finally { setLoading(false); } }, []);
+  const [erro, setErro] = useState(false);
+  const load = useCallback(async () => { setLoading(true); setErro(false); try { setD(await api("/parceiro/resumo")); } catch { setErro(true); } finally { setLoading(false); } }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -23,12 +24,13 @@ export default function Parceiro() {
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.brandPrimary} />}>
         {!d && loading ? <ActivityIndicator color={colors.brandPrimary} /> : null}
+        {erro ? <Text style={[s.p, { color: colors.error }]} testID="parceiro-erro">Não foi possível carregar agora. Puxe a tela para baixo para tentar de novo.</Text> : null}
         {d && !d.codigos.length ? <Text style={s.p} testID="parceiro-vazio">Nenhum código ligado à sua conta. Fale com a equipe Aposentei! para receber o seu.</Text> : null}
         {(d?.codigos || []).map((c: any) => (
           <View key={c.code} style={{ gap: spacing.sm }} testID={`parceiro-codigo-${c.code}`}>
             <View style={s.card}>
               <Text style={s.code}>{c.code}</Text>
-              <Text style={s.small}>Você recebe {c.rateio_pct}% de cada pagamento dos clientes indicados{c.desconto_pct ? ` · eles têm ${c.desconto_pct}% de desconto` : ""}{c.ativo ? "" : " · código desligado"}</Text>
+              <Text style={s.small}>Você recebe {String(c.rateio_pct).replace(".", ",")}% de cada pagamento dos clientes indicados{c.desconto_pct ? ` · eles têm ${c.desconto_pct}% de desconto` : ""}{c.ativo ? "" : " · código desligado"}</Text>
               <View style={s.grade}>
                 <View style={s.kpi}><Text style={s.kr}>Total recebido</Text><Text style={s.kv} testID={`parceiro-total-${c.code}`}>{brl(c.total_recebido)}</Text></View>
                 <View style={s.kpi}><Text style={s.kr}>Neste mês</Text><Text style={s.kv}>{brl(c.recebido_mes)}</Text></View>

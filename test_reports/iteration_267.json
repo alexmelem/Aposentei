@@ -1,0 +1,49 @@
+{
+  "summary": "Iter267 (named 267 to match the test files; iteration_266.json was never written). Tested: (1) static code check of every Asaas POST /payments and /subscriptions call, (2) admin create/PATCH of rateio on promo codes, (3) GET /api/parceiro/resumo, (4) POST /api/simulacao/consumidor/remuneracoes, plus the UI at 390x844 for the admin codes panel, profile -> /parceiro and the client simulation remuneration editor. Backend: 15/15 new pytest tests pass, and the 22 iter266 tests still pass with -n 0. All features asked for work end to end. Remaining problems: a security gap (the partner report is tied to an e-mail nobody verifies), a payment risk (a bad partner walletId blocks every charge for that partner's clients), and some minor items. No real charges were made, all synthetic data was deleted, and the simulation of teste@ was put back exactly as it was.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/parceiro/resumo + PUT /api/auth/me/contact + POST /api/auth/pin/criar-conta", "issue": "The partner report is linked only by users.email == promo_codes.parceiro_email, and nobody verifies that e-mail. Any logged-in user can set any unused e-mail through PUT /auth/me/contact, or at account creation through pin/criar-conta. If the real partner has not registered yet, that user can take the partner's e-mail and see the report: client first names, amounts received and payment dates.", "priority": "HIGH"},
+      {"endpoint": "_rateio_split (applied to every client charge)", "issue": "The walletId check is only a format check (regex). If the admin types a well-formed but wrong or nonexistent walletId (or the platform's own wallet), Asaas rejects every POST /payments or /subscriptions for every client linked to that code. _asaas then raises 502 and those clients cannot pay at all. No call retries without the split and no alert is raised.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/simulacao/consumidor/remuneracoes", "issue": "Only media_centavos and media_80_centavos are saved and returned. corrigido_ate and limitados_ao_teto from media_corrigida() are thrown away, so the cap count shown stays from the old reading. If there was no earlier reading, the UI label says 'sem correção monetária' even though the value is INPC-corrected. If the INPC table is empty, media_corrigida returns None and the saved average is wiped."},
+      {"endpoint": "POST /api/simulacao/consumidor/remuneracoes", "issue": "If no reading exists yet, the endpoint upserts leitura with only remuneracoes and tempo.media_*. GET /ultima then returns leitura.tempo without cnis or com_carteira. LeituraDocs calls setR plus aplicar, and tempoDe(x).tc throws a TypeError. This cannot be reached from the UI today (the editor only appears after a reading), but the API allows it. Suggest returning 409 when there is no leitura.tempo.cnis."},
+      {"endpoint": "parceiro_resumo nome lambda", "issue": "A client whose name is whitespace only makes (n or 'Cliente').split() return [], and p[0] then raises IndexError, so the endpoint returns 500. Low probability, because the API requires a name of at least 3 characters."},
+      {"endpoint": "PATCH /api/admin/promo-codes (UI saveEdit)", "issue": "If the discount field is left empty in edit mode, Number('') is 0, so the discount is silently set to 0%."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PromoCodesPanel rateio line", "issue": "Shows 'Rateio: 7.5%' with a dot. pt-BR should be 7,5%. Same on /parceiro: 'Você recebe 7.5%'.", "testID": "promo-rateio-{code}", "priority": "low"}
+    ],
+    "integration_issues": [
+      {"flow": "Simulação do cliente, mode 'Preencher os vínculos' (manual)", "issue": "The remuneration editor (<testID>-remuneracoes / FichaRemuneracoes) is only rendered in 'docs' mode after a reading. A client who fills in the work periods by hand cannot add monthly remunerations, so the average stays empty. Request (2) only partly covers the manual path.", "affected_testIDs": ["servico-sim-docs-remuneracoes", "ficha-rem-editar-cliente"]}
+    ],
+    "design_issues": [
+      {"screen": "/parceiro", "issues": ["load() swallows errors and has no error state. If the API fails, only the footer text is shown (blank report with no retry message)."]},
+      {"screen": "admin > Códigos de desconto", "issues": ["The fixed red banner ('N cliente(s) com pagamento em atraso') sits over the top of the scroll content and hides the first lines of the form or card being edited."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter267_rateio_parceiro_remuneracoes.py", "/app/backend/tests/ui_setup_iter267.py", "/app/test_reports/pytest/pytest_iter267.xml"],
+  "action_items": [
+    "HIGH: tie the partner report to a verified identity: store parceiro_user_id, chosen by the admin, or require a confirmed e-mail before parceiro_resumo returns data.",
+    "HIGH: in the charge paths, if Asaas returns an error and the payload had a rateio split, retry without the split, log it and alert the team. Optionally check the walletId with Asaas when the admin saves the code.",
+    "Save and return corrigido_ate and limitados_ao_teto in /simulacao/consumidor/remuneracoes, and merge them in LeituraDocs onSalvo. Keep the previous average when media_corrigida returns sem_indice.",
+    "Return 409 from /simulacao/consumidor/remuneracoes when there is no earlier leitura.tempo.cnis.",
+    "Show the remuneration editor in manual mode too, or explain how to add monthly salaries there.",
+    "Format rateio_pct with a comma (pt-BR). Add an error state on /parceiro. Guard against whitespace-only names in parceiro_resumo."
+  ],
+  "critical_code_review_comments": [
+    "Code check OK: server.py compiles. Every _asaas('POST','/payments'|'/subscriptions') client charge carries **await _rateio_split(...) or merges it into payload/pay (7178, 12953). The exceptions use _pro_split: doctor 9883/9886, lawyer 11726/11729 and professional video call 12621/12627. Payment 3122, credit purchases 7429/7493, installments 8471/8475/13009, one-off charges 9254/17086/17274/19882/21379 and subscriptions 17079/17312 all include it.",
+    "server.py is 24.6k lines, far beyond the 700-line guideline (already known).",
+    "A NameError 'RemuneracoesIn' appears in backend.err.log from a hot reload during development. The backend is fine now."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter267_rateio_parceiro_remuneracoes.py (new)", "/app/backend/tests/ui_setup_iter267.py (new)"],
+  "success_rate": {"backend": "100% (15/15 new tests; 22/22 iter266 regression with -n 0)", "frontend": "100% of the requested flows passed (admin create + edit + rateio 0 + 60% error; profile-parceiro only for the owner; /parceiro codigo/total; remuneration editor saves and recalculates)"},
+  "seed_data_creation": "Synthetic data, all removed: TEST promo codes, a TEST partner account, TEST client users, rateios, a paid servico_pedidos record for teste@, and a synthetic leitura in the simulacoes of teste@ (backed up and restored with replace_one). Unrelated leftovers from earlier runs (TEST734559, TESTQSE8617B) are still in promo_codes and were not touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with: pytest -n 0 tests/test_iter267_rateio_parceiro_remuneracoes.py and tests/test_iter266_* (iter266 fails under xdist loadscope because of state shared between classes; it passes with -n 0). UI setup: python tests/ui_setup_iter267.py, then cleanup SUF. A new TEST user needs perfil_inicial='anterior' and ia_consent_at set in the DB, plus localStorage private_ack_v6_<uid>='1'. Token is stored in localStorage 'inss_facil_token' as a JSON string. Admin needs 'aposentei_act_as'='\"self\"'. Admin codes panel: /admin?tab=cupons. Client simulation: /servico/simulacao-beneficio. teste@ already passes _pago for simulacao-beneficio through the subscription or space plan, so use a fresh TEST user for the 402 test.",
+  "rca_of_issue": ""
+}

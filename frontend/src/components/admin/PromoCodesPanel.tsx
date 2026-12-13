@@ -79,6 +79,7 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
         <Text style={styles.title}>Rateio com o dono do código (opcional)</Text>
         <Text style={styles.hint}>A cada pagamento do cliente que usou o código, o Asaas separa na hora a parte desta pessoa, enquanto o cliente pagar. A pessoa precisa ter conta Asaas.</Text>
         <TextInput testID="promo-email-input" style={styles.input} value={email} onChangeText={(v) => setEmail(v.trim())} placeholder="E-mail da conta do dono no app (vê o relatório)" placeholderTextColor={colors.muted} autoCapitalize="none" keyboardType="email-address" />
+        <Text style={styles.hint}>O relatório fica preso à conta que já existe com esse e-mail. Se o dono ainda não tem conta, peça para ele se cadastrar e salve o e-mail de novo depois.</Text>
         <TextInput testID="promo-parceiro-input" style={styles.input} value={parc} onChangeText={setParc} placeholder="Nome do dono do código" placeholderTextColor={colors.muted} maxLength={120} />
         <View style={styles.row}>
           <TextInput testID="promo-wallet-input" style={[styles.input, { flex: 1.6 }]} value={wallet} onChangeText={(v) => { setWallet(v.trim()); setError(null); }} placeholder="ID da carteira Asaas (walletId)" placeholderTextColor={colors.muted} autoCapitalize="none" />
@@ -99,7 +100,7 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
               <Text style={styles.line}>{p.pct}% de desconto · {p.uses} {p.uses === 1 ? "uso" : "usos"}</Text>
               <Text style={[styles.line, p.expired && { color: colors.error }]}>{p.valid_until ? `${p.expired ? "Venceu em" : "Válido até"} ${toBr(p.valid_until)}` : "Sem data de validade"}</Text>
               {p.note ? <Text style={styles.line}>{p.note}</Text> : null}
-              {p.rateio_pct ? <Text style={[styles.line, { color: colors.success, fontWeight: "700" }]} testID={`promo-rateio-${p.code}`}>Rateio: {p.rateio_pct}% para {p.parceiro_nome || "o dono"} · {p.clientes || 0} cliente(s) · R$ {Number(p.rateado || 0).toFixed(2).replace(".", ",")} repassados</Text> : null}
+              {p.rateio_pct ? <Text style={[styles.line, { color: colors.success, fontWeight: "700" }]} testID={`promo-rateio-${p.code}`}>Rateio: {String(p.rateio_pct).replace(".", ",")}% para {p.parceiro_nome || "o dono"} · {p.clientes || 0} cliente(s) · R$ {Number(p.rateado || 0).toFixed(2).replace(".", ",")} repassados</Text> : null}
             </View>
             <Pressable testID={`promo-toggle-${p.code}`} onPress={() => patch(p.code, { active: !p.active })} style={styles.toggle} accessibilityRole="switch" accessibilityState={{ checked: !!p.active }}>
               <Switch value={!!p.active} onValueChange={(v) => patch(p.code, { active: v })} trackColor={{ true: colors.success, false: colors.border }} />
