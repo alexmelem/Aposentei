@@ -20,13 +20,12 @@ export function ComparativoPlanos({ planos, sel, atual, adicional, onEscolher }:
     <View style={s.box} testID="planos-comparativo">
       <Text style={s.h}>Compare os planos</Text>
       <View>
-        <View>
           <View style={s.linha}>
             <View style={s.rot} />
             {planos.map((p) => (
               <Pressable key={p.plano} testID={`comparativo-col-${p.plano}`} onPress={() => onEscolher(p.plano)} accessibilityRole="button"
                 style={[s.cab, sel === p.plano && s.cabOn]}>
-                <Text style={[s.nivel, sel === p.plano && { color: colors.onBrandPrimary }]}>{p.nivel}</Text>
+                <Text style={[s.nivel, sel === p.plano && { color: colors.onBrandPrimary }]} numberOfLines={1} adjustsFontSizeToFit>{p.nivel}</Text>
                 {atual === p.plano ? <Text style={[s.mini, sel === p.plano && { color: colors.onBrandPrimary }]}>Seu plano</Text> : null}
               </Pressable>
             ))}
@@ -47,7 +46,6 @@ export function ComparativoPlanos({ planos, sel, atual, adicional, onEscolher }:
               })}
             </View>
           ))}
-        </View>
       </View>
       <Text style={s.mini}>Toque num plano para escolher. Os serviços com IA dentro do CRM gastam crédito.</Text>
     </View>
@@ -59,11 +57,11 @@ const s = StyleSheet.create({
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   linha: { flexDirection: "row", alignItems: "stretch", borderBottomWidth: 1, borderBottomColor: colors.divider },
   destaque: { backgroundColor: colors.brandTertiary },
-  rot: { flex: 1.25 },
-  rotT: { flex: 1.25, fontSize: 13, color: colors.muted, paddingVertical: spacing.sm, paddingRight: spacing.xs },
-  cab: { flex: 1, minHeight: 56, alignItems: "center", justifyContent: "center", borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, paddingHorizontal: 4 },
+  rot: { flex: 1.05 },
+  rotT: { flex: 1.05, alignSelf: "center", fontSize: 13, color: colors.muted, paddingVertical: spacing.sm, paddingRight: spacing.xs },
+  cab: { flex: 1, minHeight: 56, alignItems: "center", justifyContent: "center", borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, paddingHorizontal: 2 },
   cabOn: { backgroundColor: colors.brandPrimary },
-  nivel: { fontSize: 13, fontWeight: "800", color: colors.onSurface, textAlign: "center" },
+  nivel: { fontSize: 12, fontWeight: "800", color: colors.onSurface, textAlign: "center" },
   cel: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: spacing.sm, paddingHorizontal: 2 },
   celOn: { borderLeftWidth: 2, borderRightWidth: 2, borderColor: colors.brandPrimary },
   val: { fontSize: 13, fontWeight: "700", color: colors.onSurface, textAlign: "center" },
