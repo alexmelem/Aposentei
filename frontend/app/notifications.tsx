@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { ListenButton } from "@/src/components/ListenButton";
@@ -11,6 +11,7 @@ import { fmtDate } from "@/src/utils/format";
 
 export default function Notifications() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const [rows, setRows] = useState<any[]>([]);
   const [kase, setKase] = useState<any>(null);
   useFocusEffect(useCallback(() => {
@@ -41,6 +42,11 @@ export default function Notifications() {
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={styles.title}>{item.title}</Text>
               <Text style={styles.body}>{item.body}</Text>
+              {item.url ? (
+                <Pressable onPress={() => router.push(item.url)} style={styles.btn} accessibilityRole="button" testID={`notification-btn-${item.notification_id}`}>
+                  <Text style={styles.btnTxt}>{item.botao || "Abrir"}</Text>
+                </Pressable>
+              ) : null}
               <Text style={styles.date}>{fmtDate(item.created_at)}</Text>
             </View>
           </Pressable>
@@ -61,5 +67,7 @@ const styles = StyleSheet.create({
   unread: { borderWidth: 2, borderColor: colors.brandSecondary },
   title: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   body: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
+  btn: { alignSelf: "flex-start", minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.md, borderRadius: radius.md, backgroundColor: colors.brandPrimary, marginTop: spacing.xs },
+  btnTxt: { color: colors.onBrandPrimary, fontSize: fontSize.base, fontWeight: "800" },
   date: { fontSize: fontSize.sm, color: colors.muted, textTransform: "capitalize" },
 });

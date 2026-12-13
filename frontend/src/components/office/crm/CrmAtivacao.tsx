@@ -21,6 +21,19 @@ export function CrmAtivacao({ estado, onMudou }: { estado: any; onMudou: () => v
   if (estado.ativo && estado.teste) {
     const ate = new Date(estado.teste_ate);
     const dias = Math.max(0, Math.ceil((ate.getTime() - Date.now()) / 86400000));
+    if (dias <= 2) {  // reta final do teste: aviso em destaque com o botão de mudar de plano
+      return (
+        <View style={[cs.card, { borderColor: colors.warning, borderWidth: 2, gap: spacing.sm }]} testID="crm-teste-acabando">
+          <View style={[cs.row, { flexWrap: "wrap" }]}>
+            <MaterialCommunityIcons name="timer-sand-complete" size={22} color={colors.warning} />
+            <Text style={[cs.p, { flex: 1, minWidth: 180, fontWeight: "800" }]}>Seu teste grátis do CRM acaba em {dias <= 1 ? "1 dia" : `${dias} dias`} ({ate.toLocaleDateString("pt-BR")}).</Text>
+          </View>
+          <Text style={cs.p}>Para não perder o acesso aos clientes, funis, tarefas e conversas, mude para o Intermediário: o CRM vem incluído, sem custo à parte.</Text>
+          {estado.pode ? <PrimaryButton testID="crm-teste-acabando-subir" title="Mudar para o Intermediário" onPress={subir} />
+            : <Text style={cs.p}>Peça ao proprietário do espaço para mudar de plano.</Text>}
+        </View>
+      );
+    }
     return (
       <View style={[cs.row, { flexWrap: "wrap" }]} testID="crm-teste">
         <MaterialCommunityIcons name="timer-sand" size={20} color={colors.warning} />

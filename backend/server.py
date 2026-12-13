@@ -6150,8 +6150,11 @@ def _notify_admin_bg(subject: str, lines: list):
     asyncio.create_task(_notify_admin(subject, lines))
 
 
-async def _notify(user_id: str, title: str, body: str, kind: str = "info"):
-    await db.notifications.insert_one({"notification_id": f"ntf_{uuid.uuid4().hex[:10]}", "user_id": user_id, "title": title, "body": body, "kind": kind, "read": False, "created_at": now_utc()})
+async def _notify(user_id: str, title: str, body: str, kind: str = "info", url: Optional[str] = None, botao: Optional[str] = None):
+    doc = {"notification_id": f"ntf_{uuid.uuid4().hex[:10]}", "user_id": user_id, "title": title, "body": body, "kind": kind, "read": False, "created_at": now_utc()}
+    if url:  # aviso com botão (ex.: mudar de plano)
+        doc.update(url=url, botao=botao or "Abrir")
+    await db.notifications.insert_one(doc)
 
 
 async def _send_upgrade_offer(user_id: str, status: str):
@@ -6616,6 +6619,8 @@ async def _reminder_loop():
                 await _pedidos_orgao_cobrar()
             with suppress(Exception):
                 await _acompanhamento_once()
+            with suppress(Exception):
+                await _crm_teste_lembrar()
             await _laudo_reminders_once()
             await _exam_reminders_once()
             await _laudo_sign_poll_once()
@@ -22961,6 +22966,42 @@ async def _crm_plano(ctx: dict) -> tuple:
 
 
 CRM_TESTE_DIAS = 7
+CRM_TESTE_AVISO_DIAS = 2  # avisa o dono 2 dias antes do fim do teste
+
+
+async def _crm_teste_lembrar() -> int:
+    """Teste grátis do CRM acabando em até 2 dias: avisa o dono uma vez (no app com botão, no celular e por e-mail)."""
+    agora, n = now_utc(), 0
+    async for o in db.offices.find({"crm_teste_ate": {"$gt": agora, "$lte": agora + timedelta(days=CRM_TESTE_AVISO_DIAS)}, "crm_teste_aviso_em": None},
+                                   {"_id": 0, "office_id": 1, "name": 1, "crm_teste_ate": 1}).limit(300):
+        oid = o["office_id"]
+        sub = await db.subscriptions.find_one({"office_id": oid, "status": "ativa"}, {"_id": 0, "plano": 1}, sort=[("ciclo_inicio", DESCENDING)])
+        if ((sub or {}).get("plano") or "").endswith(CRM_PLANOS_NIVEL):  # já subiu de plano: não precisa avisar
+            await db.offices.update_one({"office_id": oid}, {"$set": {"crm_teste_aviso_em": agora}})
+            continue
+        r = await db.offices.update_one({"office_id": oid, "crm_teste_aviso_em": None}, {"$set": {"crm_teste_aviso_em": agora}})
+        if not r.modified_count:
+            continue
+        dono = await db.office_members.find_one({"office_id": oid, "role": "proprietario", "status": "ativo"}, {"_id": 0, "user_id": 1})
+        if not dono:
+            continue
+        ate = _aware(o["crm_teste_ate"]).astimezone(timezone(timedelta(hours=-3)))
+        dias = max(1, int(-(-(_aware(o["crm_teste_ate"]) - agora).total_seconds() // 86400)))  # arredonda para cima
+        titulo = f"Seu teste grátis do CRM acaba em {dias} dia{'s' if dias > 1 else ''}"
+        texto = (f"O teste grátis do CRM vai até {ate.strftime('%d/%m')}. Para continuar com clientes, funis, tarefas e conversas, "
+                 "mude para o Intermediário: o CRM vem incluído, sem custo à parte.")
+        url = f"/planos?nivel=inter&office={oid}"
+        with suppress(Exception):
+            await _notify(dono["user_id"], titulo, texto, "billing", url=url, botao="Mudar para o Intermediário")
+            await _push_safe(dono["user_id"], titulo, texto, url)
+        u = await db.users.find_one({"user_id": dono["user_id"]}, {"_id": 0, "email": 1, "name": 1})
+        if u and u.get("email"):
+            with suppress(Exception):
+                await send_email(to=u["email"], subject="Aposentei! — " + titulo,
+                                 html=f"<div style='font-family:Arial,sans-serif;font-size:17px;color:#111318;padding:20px'><h2 style='color:#1F5FD6'>{_esc(titulo)}</h2>"
+                                      f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>{_esc(texto)}</p><p>Abra o app e toque em <b>Mudar para o Intermediário</b> no aviso ou na aba CRM.</p><p>Equipe Aposentei!</p></div>")
+        n += 1
+    return n
 
 
 @api.post("/office/crm/teste")
