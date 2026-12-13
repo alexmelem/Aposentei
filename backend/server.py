@@ -14456,7 +14456,17 @@ async def _ler_doc(d: dict, prompt: str, cache: str) -> dict:
     if mime == "application/pdf" or content[:4] == b"%PDF":
         with suppress(Exception):
             from pypdf import PdfReader
-            text = "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(content)).pages)[:60000]
+            text = "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(content)).pages)
+    if prompt in (_ficha.PROMPT_CNIS, SIM_CNIS_PROMPT) and _cnis_txt.e_cnis(text):  # extrato do Meu INSS: lê o texto inteiro sem IA (não corta extrato longo)
+        with suppress(Exception):
+            lay = "\n".join((p.extract_text(extraction_mode="layout") or "") for p in PdfReader(io.BytesIO(content)).pages)
+            c = _cnis_txt.ler(lay) or _cnis_txt.ler(text)
+            if c and c["vinculos"] and any(v["remuneracoes"] for v in c["vinculos"]):
+                out = c if prompt == _ficha.PROMPT_CNIS else _cnis_txt.para_simulacao(c)
+                if not d["doc_id"].startswith("ficha:"):
+                    await db.documents.update_one({"doc_id": d["doc_id"]}, {"$set": {cache: out}})
+                return out
+    text = text[:60000]
     try:
         if len(text.strip()) >= 200:
             out = _json_de(await _llm_send(prompt, text, doc=True))
@@ -17290,6 +17300,7 @@ async def _semdocs_lembrar():
 import pedidos_orgao as _ped  # noqa: E402
 import relatorio_pdf as _relpdf  # noqa: E402
 import docs_enviados as _docenv  # noqa: E402
+import cnis_texto as _cnis_txt  # noqa: E402
 
 
 class PedidoOrgaoIn(BaseModel):
@@ -22617,7 +22628,7 @@ async def ficha_cliente(cid: str, ctx=Depends(office_ctx)):
         d["created_at"] = _aware(d["created_at"]).isoformat()
     cn = await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0}) or {}
     tem_cnis = any(d["kind"] == "cnis" for d in docs)
-    linha = _ficha.analisar(cn["leitura"], datetime.now(TZ).date(), cn.get("regularizados")) if cn.get("leitura") and tem_cnis else None
+    linha = _ficha.analisar(_ficha.aplicar_ajustes(cn["leitura"], cn.get("ajustes")), datetime.now(TZ).date(), cn.get("regularizados")) if cn.get("leitura") and tem_cnis else None
     if linha:
         linha["lido_em"] = _aware(cn["lido_em"]).isoformat()
     return {"checklist": _ficha.checklist(docs, bool(linha and linha["vinculos"])), "cnis": linha, "pasta": await _pasta_cliente(cid, ctx, docs, cn)}
@@ -22712,6 +22723,48 @@ async def ficha_cnis_ler(cid: str, ctx=Depends(office_ctx)):
     return await ficha_cliente(cid, ctx)
 
 
+class VinculoAjusteIn(BaseModel):
+    id: Optional[int] = None  # None = vínculo incluído à mão
+    empregador: str = Field("", max_length=160)
+    inicio: str = Field(..., max_length=10)
+    fim: str = Field("", max_length=10)
+    removido: bool = False
+
+
+class VinculosAjustesIn(BaseModel):
+    vinculos: List[VinculoAjusteIn] = Field(default_factory=list, max_length=200)
+
+
+@api.put("/office/clients/{cid}/cnis/vinculos")
+async def ficha_cnis_ajustar(cid: str, body: VinculosAjustesIn, ctx=Depends(office_ctx)):
+    """Análise mista: corrige, tira ou inclui vínculos sobre a leitura automática do CNIS (a leitura original fica guardada)."""
+    _no_apoio(ctx)
+    cn = await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "leitura": 1})
+    if not cn or not (cn.get("leitura") or {}).get("vinculos"):
+        raise HTTPException(status_code=422, detail={"codigo": "FC-07", "texto": "Leia o CNIS do cliente antes de corrigir os vínculos."})
+    orig = cn["leitura"]["vinculos"]
+    ed, rem, inc = {}, [], []
+    for v in body.vinculos:
+        ini, fim = _vin._d(v.inicio), _vin._d(v.fim) if v.fim else None
+        if not v.removido and (not ini or (v.fim and not fim) or (fim and fim < ini)):
+            raise HTTPException(status_code=422, detail={"codigo": "FC-08", "texto": f"Confira as datas de {v.empregador or 'um vínculo'} (dd/mm/aaaa, saída depois da entrada)."})
+        if v.id is None:
+            if not v.removido:
+                inc.append({"empregador": v.empregador.strip()[:160], "inicio": ini.strftime("%d/%m/%Y"), "fim": fim.strftime("%d/%m/%Y") if fim else ""})
+            continue
+        if not 0 <= v.id < len(orig):
+            continue
+        if v.removido:
+            rem.append(v.id)
+            continue
+        o = orig[v.id]
+        novo = {"empregador": v.empregador.strip()[:160] or o.get("empregador"), "inicio": ini.strftime("%d/%m/%Y"), "fim": fim.strftime("%d/%m/%Y") if fim else ""}
+        if (novo["empregador"], _vin._d(novo["inicio"]), _vin._d(novo["fim"])) != (o.get("empregador"), _vin._d(o.get("inicio")), _vin._d(o.get("fim"))):
+            ed[str(v.id)] = novo
+    await db.office_client_cnis.update_one(_repo(ctx).f({"client_id": cid}), {"$set": {"ajustes": {"editados": ed, "removidos": rem, "incluidos": inc, "por": ctx["user_id"], "em": now_utc()}}})
+    return await ficha_cliente(cid, ctx)
+
+
 class RegularizadoIn(BaseModel):
     regularizado: bool = True
 
@@ -22734,7 +22787,7 @@ async def _ficha_analise(cid: str, ctx: dict) -> tuple:
     cn = await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0}) or {}
     if not cn.get("leitura"):
         raise HTTPException(status_code=422, detail={"codigo": "FC-07", "texto": "Leia o CNIS do cliente na ficha primeiro."})
-    a = _ficha.analisar(cn["leitura"], datetime.now(TZ).date(), cn.get("regularizados"))
+    a = _ficha.analisar(_ficha.aplicar_ajustes(cn["leitura"], cn.get("ajustes")), datetime.now(TZ).date(), cn.get("regularizados"))
     kinds = await _kinds_pasta(ctx["user_id"], ctx["office_id"], client_id=cid)
     for v in a["vinculos"]:  # a CTPS/holerite já enviados não são pedidos de novo
         v["acoes"] = _docenv.acoes(v["acoes"], kinds)

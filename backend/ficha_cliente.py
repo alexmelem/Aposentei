@@ -72,6 +72,25 @@ def _txt(n: int) -> str:
     return (f"{a}a " if a else "") + f"{m}m"
 
 
+def aplicar_ajustes(leitura: dict, aj: dict | None) -> dict:
+    """Análise mista: sobre a leitura automática do CNIS, aplica o que o usuário corrigiu, tirou ou incluiu (mantém os ids)."""
+    if not aj:
+        return leitura
+    ed, rem = {str(k): v for k, v in (aj.get("editados") or {}).items()}, {str(x) for x in aj.get("removidos") or []}
+    vs = []
+    for i, v in enumerate((leitura or {}).get("vinculos") or []):
+        if str(i) in rem:
+            vs.append({"inicio": None})  # tirado pelo usuário: não conta (o id dos outros não muda)
+        elif str(i) in ed:
+            e = ed[str(i)]
+            vs.append({**v, **{k: e[k] for k in ("empregador", "inicio", "fim") if k in e}, "origem": "editado"})
+        else:
+            vs.append(v)
+    vs += [{"empregador": x.get("empregador") or "Vínculo incluído", "inicio": x.get("inicio"), "fim": x.get("fim") or "", "remuneracoes": [], "origem": "manual"}
+           for x in aj.get("incluidos") or []]
+    return {**(leitura or {}), "vinculos": vs}
+
+
 def analisar(leitura: dict, hoje: date, regularizados: list | None = None) -> dict:
     """Linha do tempo: cada vínculo com cor (ok, alerta, erro), pendências, ações e remunerações mês a mês."""
     reg = set(regularizados or [])
@@ -143,7 +162,7 @@ def analisar(leitura: dict, hoje: date, regularizados: list | None = None) -> di
         todos |= set(meses) - nao_conta
         status = "ok" if not pend or i in reg else ("erro" if abaixo_pos or (not fim and not ult) else "alerta")
         vals = [x["valor"] for x in linhas if x["valor"] and x["status"] == "ok"]
-        vs.append({"id": i, "empregador": str(v.get("empregador") or "Empregador não identificado")[:120], "cnpj": str(v.get("cnpj") or "")[:20],
+        vs.append({"id": i, "origem": v.get("origem") or "cnis", "empregador": str(v.get("empregador") or "Empregador não identificado")[:120], "cnpj": str(v.get("cnpj") or "")[:20],
                    "inicio": ini.isoformat(), "fim": fim.isoformat() if fim else None,
                    "fim_estimado": date(ult[0], ult[1], 1).isoformat() if not fim and ult else None, "indicadores": ind, "tempo": _txt(len(meses)), "meses": len(meses),
                    "status": status, "regularizado": i in reg, "pendencias": pend, "acoes": list(dict.fromkeys(acoes)),

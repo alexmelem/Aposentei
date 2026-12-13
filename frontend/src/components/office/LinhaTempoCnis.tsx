@@ -8,6 +8,7 @@ import { compartilhar } from "@/src/utils/compartilhar";
 
 const REQ = ["requerimento-beneficio-cliente", "requerimento-beneficio", "requerimento-beneficio-trabalhador"];
 const SIM = ["simulacao-aposentadoria", "simulacao-aposentadoria-trabalhador"];
+import { FichaVinculosEditor } from "@/src/components/office/FichaVinculosEditor";
 import { msgErro } from "@/src/utils/erro";
 
 const COR: Record<string, string> = { ok: colors.success, alerta: colors.warning, erro: colors.error };
@@ -28,6 +29,7 @@ export function LinhaTempoCnis({ cid, cnis, temCnis, onAtualizar }: { cid: strin
   const [aberto, setAberto] = useState<number | null>(null);
   const [filtro, setFiltro] = useState<(typeof FILTROS)[number]>("Todos os meses");
   const [verTudo, setVerTudo] = useState(false);
+  const [editar, setEditar] = useState(false);
   const [servs, setServs] = useState<string[]>([]);
   const router = useRouter();
   useEffect(() => { api<any>("/espaco/servicos").then((r) => setServs((r.servicos || []).filter((x: any) => x.pode).map((x: any) => x.slug))).catch(() => setServs([])); }, []);
@@ -63,6 +65,12 @@ export function LinhaTempoCnis({ cid, cnis, temCnis, onAtualizar }: { cid: strin
             <Text style={[s.badgeT, { color: cnis.pendencias ? colors.warning : colors.success }]}>{cnis.pendencias ? `${cnis.pendencias} pendência(s)` : "Sem pendências"}</Text>
           </View>
         </View>
+        {editar ? <FichaVinculosEditor cid={cid} vinculos={cnis.vinculos} onSalvo={onAtualizar} onFechar={() => setEditar(false)} /> : (
+          <Pressable onPress={() => setEditar(true)} style={s.editar} accessibilityRole="button" testID="ficha-cnis-editar">
+            <MaterialCommunityIcons name="pencil-outline" size={20} color={colors.brandPrimary} />
+            <Text style={s.editarT}>Corrigir ou incluir vínculos (análise mista)</Text>
+          </Pressable>
+        )}
         {cnis.vinculos.map((v: any, i: number) => {
           const on = aberto === v.id;
           const rems = v.remuneracoes.filter((r: any) => filtro === "Todos os meses" || (filtro === "Conferidos" ? r.status === "ok" : !["ok", "antes_1994"].includes(r.status)));
@@ -75,6 +83,7 @@ export function LinhaTempoCnis({ cid, cnis, temCnis, onAtualizar }: { cid: strin
               <View style={[s.vin, on && { borderColor: colors.brandPrimary }]}>
                 <Pressable testID={`ficha-vinculo-${v.id}-abrir`} onPress={() => { setAberto(on ? null : v.id); setVerTudo(false); }} accessibilityRole="button" accessibilityState={{ expanded: on }} style={{ gap: 4, minHeight: 44 }}>
                   <Text style={s.t}>{v.empregador}</Text>
+                  {v.origem && v.origem !== "cnis" ? <Text style={[s.tag, { color: colors.brandPrimary }]} testID={`ficha-vinculo-${v.id}-origem`}>{v.origem === "manual" ? "Incluído à mão" : "Corrigido à mão"}</Text> : null}
                   <Text style={s.p}>{dt(v.inicio)} a {v.fim ? dt(v.fim) : v.fim_estimado ? `${dt(v.fim_estimado)} (última remuneração)` : dt(v.fim)} · {v.tempo}</Text>
                   {v.regularizado ? <Text style={[s.tag, { color: colors.success }]}>Regularizado</Text>
                     : v.pendencias.length ? <Text style={[s.tag, { color: COR[v.status] }]} numberOfLines={2}>{v.pendencias.map((p: any) => p.sigla).join(" · ")}</Text>
@@ -151,6 +160,8 @@ export function LinhaTempoCnis({ cid, cnis, temCnis, onAtualizar }: { cid: strin
 }
 
 const s = StyleSheet.create({
+  editar: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 48, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, alignSelf: "flex-start" },
+  editarT: { fontSize: 15, fontWeight: "800", color: colors.brandPrimary },
   card: { gap: spacing.sm, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   t: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
