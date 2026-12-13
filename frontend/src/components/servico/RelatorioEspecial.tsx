@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { CriteriosLista } from "./CriteriosLista";
+import { LtcatCard } from "./LtcatCard";
 
 const cor = (sit: string) => (sit === "Cumprido" ? colors.success : colors.error);
 const corPoss = (p: string) => (p === "Possível" ? colors.success : p === "Possível em parte" ? colors.warning : colors.error);
@@ -23,6 +24,7 @@ export function RelatorioEspecial({ r, testID }: { r: any; testID: string }) {
         <Text style={s.small}>{r.cumpridos} requisito(s) cumprido(s) · {r.nao_cumpridos} não cumprido(s)</Text>
       </View>
 
+      <LtcatCard l={r.ltcat} testID={`${testID}-ltcat`} />
       <CriteriosLista itens={r.criterios} testID={`${testID}-criterios`} />
       {r.pontos_favoraveis?.length ? (
         <View style={s.box} testID={`${testID}-favoraveis`}>

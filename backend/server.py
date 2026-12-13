@@ -14644,6 +14644,7 @@ async def simulacao_documentos(user=Depends(get_user)):
     if mc.get("media_centavos"):
         t["media_nominal_centavos"], t["media_centavos"], t["corrigido_ate"] = mc["media_nominal_centavos"], mc["media_centavos"], mc["corrigido_ate"]  # nominal já com o teto
         t["limitados_ao_teto"] = mc["limitados_ao_teto"]
+        t["media_80_centavos"] = mc.get("media_80_centavos")
     comp = _vin.comparar(cnis, ctps, hoje) if ctps else None
     for d in (comp or {}).get("divergencias") or []:  # melhor tempo: em cada divergência, a fonte que conta mais meses
         mc = _vin_meses(d.get("cnis"), hoje)
@@ -15065,8 +15066,51 @@ def _te_pdf(o: dict) -> list:
     return [x for x in paras if x is not None]
 
 
+def _te_rel(o: dict) -> dict:
+    """Relatório de tempo especial no estilo novo: números, requisitos com selo, LTCAT, critérios, períodos, pedidos e passos."""
+    r = o.get("resultado") or {}
+    c = r.get("conclusao") or {}
+    itens = r.get("itens") or []
+    lt = r.get("ltcat") or _te._ltcat(None)
+    resumo = [{"rotulo": "Tempo especial reconhecível", "valor": c.get("tempo_especial") or "—"}, {"rotulo": "Conclusão", "valor": c.get("possibilidade") or "—"},
+              {"rotulo": "Convertido em comum (até 13/11/2019)", "valor": c.get("tempo_convertido") or "—"},
+              {"rotulo": "Requisitos cumpridos", "valor": f"{r.get('cumpridos', 0)} de {len(itens)}"}, {"rotulo": "LTCAT", "valor": lt.get("efeito") or "Neutro"}]
+    achados = [{"nivel": "ok" if x.get("situacao") == "Cumprido" else "alerta",
+                "texto": f"{x.get('requisito')}. " + " ".join(y for y in (x.get("detalhe"), f"A favor: {x['favoravel']}" if x.get("favoravel") else "", f"({x.get('documento')} · {x.get('base_legal')})" if x.get("base_legal") else "") if y)} for x in itens]
+    blocos = []
+    if c.get("fundamento"):
+        blocos.append({"titulo": "Fundamento da conclusão", "itens": [{"rotulo": c.get("possibilidade") or "Conclusão", "valor": c["fundamento"]}]})
+    if r.get("pontos_favoraveis"):
+        blocos.append({"titulo": "Pontos a favor do segurado", "itens": [{"rotulo": f"{i}.", "valor": x} for i, x in enumerate(r["pontos_favoraveis"], 1)]})
+    if r.get("periodos"):
+        blocos.append({"titulo": "Períodos analisados", "itens": [{"rotulo": f"{p.get('empresa') or 'Empresa'} · {p.get('inicio')} a {p.get('fim') or 'atual'} · {p.get('situacao')}",
+                                                                   "valor": " · ".join(y for y in (p.get("funcao"), p.get("agente"), p.get("enquadramento"), p.get("base_legal"), f"Prova: {p['prova']}" if p.get("prova") else "", f"Falta: {p['pendencia']}" if p.get("pendencia") else "") if y)} for p in r["periodos"]]})
+    pe = r.get("pedidos") or {}
+    if pe.get("empresa") or pe.get("inss"):
+        blocos.append({"titulo": "O que pedir (só o que melhora o resultado do segurado)", "itens": [{"rotulo": "À empresa", "valor": x} for x in pe.get("empresa") or []] + [{"rotulo": "Ao INSS", "valor": x} for x in pe.get("inss") or []]})
+    pa = r.get("parecer")
+    if pa:
+        blocos.append({"titulo": "Parecer jurídico — minuta para revisão" if pa.get("tipo") != "tecnico" else "Parecer técnico",
+                       "itens": [{"rotulo": "Aviso", "valor": pa.get("aviso") or ""}, {"rotulo": "Ementa", "valor": pa.get("ementa") or ""}, {"rotulo": "Relatório", "valor": pa.get("relatorio") or ""}]
+                       + [{"rotulo": "Fundamentação", "valor": x} for x in pa.get("fundamentacao") or []] + [{"rotulo": "Conclusão", "valor": pa.get("conclusao") or ""}]
+                       + [{"rotulo": "Conferir", "valor": x} for x in pa.get("ressalvas") or []]})
+    return {"titulo": "Análise de Tempo Especial (PPP e LTCAT)", "resumo": resumo, "achados": achados, "blocos": blocos, "ltcat": lt, "criterios": r.get("criterios") or [],
+            "roteiro": [{"texto": x} for x in c.get("proximos_passos") or []], "aviso": r.get("aviso") or ""}
+
+
 async def _te_pdf_resp(o: dict) -> Response:
-    pdf = await run_in_threadpool(_render_pdf, "Relatório de tempo especial", _te_pdf(o))
+    _te_pdf(o)  # confere se está pronto (409 se não)
+    u = await db.users.find_one({"user_id": o.get("user_id")}, {"_id": 0, "cpf": 1, "name": 1}) or {}
+    r = o.get("resultado") or {}
+    try:
+        pdf = await run_in_threadpool(lambda: _relpdf.gerar(_te_rel(o), logo_png=_logo_bytes(), cliente=r.get("segurado") or u.get("name") or "",
+                                                            cpf="" if o.get("office_id") else (u.get("cpf") or ""), doc_id=f"#{str(o.get('te_id') or '')[-8:].upper()}",
+                                                            emissao=_aware(o.get("pronto_em") or o.get("criado_em") or now_utc()).astimezone(TZ).strftime("%d/%m/%Y"),
+                                                            descricao="Diagnóstico técnico do CNIS, da carteira, do PPP e do LTCAT, sempre a favor do segurado",
+                                                            faixa="Relatório de tempo especial • PPP & LTCAT", provas=True))
+    except Exception:  # nunca deixa sem o PDF: cai no modelo simples
+        logging.exception("te_rel_pdf")
+        pdf = await run_in_threadpool(_render_pdf, "Relatório de tempo especial", _te_pdf(o))
     try:
         pdf = await _provas_te(o, pdf)  # anexo: a página do PPP e da carteira de cada período
     except Exception as e:
@@ -20684,7 +20728,8 @@ def _motor_res_pdf(d: dict, marca: Optional[dict] = None, preparado: str = "", k
     try:
         pdf = _relpdf.gerar({**r, "titulo": titulo}, logo_png=logo if marca else _logo_bytes(), nome_marca=(marca or {}).get("nome") or "Aposentei!",
                             cliente=str(d["dados"].get("cliente") or d["dados"].get("nome") or ""), doc_id=f"#{d['rid'][-8:].upper()}",
-                            emissao=_aware(d["em"]).astimezone(TZ).strftime("%d/%m/%Y"), descricao=desc or "")
+                            emissao=_aware(d["em"]).astimezone(TZ).strftime("%d/%m/%Y"), descricao=desc or "",
+                            cpf=str(d["dados"].get("cpf") or ""), faixa="Relatório para o cliente", provas=bool(d.get("provas_paginas") or r.get("provas")))
     except Exception:  # nunca deixa o cliente sem o PDF: cai no modelo simples
         logging.exception("relatorio_pdf")
         pdf = _render_pdf(titulo, [p for p in paras if p], marca=marca)
@@ -22646,7 +22691,8 @@ async def ficha_calculo_dados(cid: str, ctx=Depends(office_ctx)):
     media = (mc.get("media_centavos") or 0) / 100
     um = lambda m: f"{m / 12:.2f}".replace(".", ",")
     dados = {k: v for k, v in {"nascimento": nasc.strftime("%d/%m/%Y") if nasc else "", "tempo_anos": um(a["tc_meses"]), "tempo_2019_anos": um(a["tc_ec_meses"]),
-                               "tempo_1998_anos": um(a["tc98_meses"]) if a["tc98_meses"] else "", "media_atual": f"{media:.2f}".replace(".", ",") if media else ""}.items() if v}
+                               "tempo_1998_anos": um(a["tc98_meses"]) if a["tc98_meses"] else "", "media_atual": f"{media:.2f}".replace(".", ",") if media else "",
+                               "media_80": f"{(mc.get('media_80_centavos') or 0) / 100:.2f}".replace(".", ",") if mc.get("media_80_centavos") else ""}.items() if v}
     return {"cliente": c["name"], "dados": dados, "prefill": {"nascimento": nasc.isoformat() if nasc else None, "tc": a["tc_meses"], "tc_ec": a["tc_ec_meses"],
                                                               "media_centavos": mc.get("media_centavos")},
             "avisos": (["Há vínculos com pendência: o cálculo usa o tempo do CNIS como está; confira a linha do tempo."] if a["pendencias"] else []) + ["Confira o sexo do cliente antes de calcular."]}

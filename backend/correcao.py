@@ -64,6 +64,8 @@ def media_corrigida(rem: list, inpc: dict, hoje: date, tetos: list | None = None
             v, limitados = t, limitados + 1
         vals.append(v * fator.get(k, 1.0))
         nom.append(v)
+    m80 = sorted(vals, reverse=True)[:max(1, int(len(vals) * 0.8))] if vals else []  # regra antiga (direito adquirido): 80% maiores salários (Lei 9.876/99)
     return {"media_centavos": int(round(sum(vals) / len(vals) * 100)) if vals else None, "competencias": len(vals), "limitados_ao_teto": limitados,
+            "media_80_centavos": int(round(sum(m80) / len(m80) * 100)) if m80 else None,
             "media_nominal_centavos": int(round(sum(nom) / len(nom) * 100)) if nom else None,
             "corrigido_ate": f"{ult[1]:02d}/{ult[0]}", "sem_indice": False}

@@ -30,6 +30,11 @@ POR_DOC = {
         ("ltcat_periodo", "O LTCAT cobre o período trabalhado?", "Lei 8.213/91, art. 58, § 1º; IN 128/2022, art. 276"),
         ("ltcat_confirma", "O LTCAT confirma ou supera o que está no PPP (agente, intensidade, setor)?", "Lei 8.213/91, art. 58, §§ 1º e 3º; Decreto 3.048/99, art. 68, § 3º"),
         ("ltcat_diverge", "Há divergência entre o LTCAT e o PPP que favoreça o segurado?", "Lei 8.213/91, art. 58, § 3º; IN 128/2022, art. 281"),
+        ("ltcat_responsavel", "O LTCAT é assinado por engenheiro de segurança ou médico do trabalho?", "Lei 8.213/91, art. 58, § 1º; Decreto 3.048/99, art. 68, § 3º"),
+        ("ltcat_limite", "O agente medido no LTCAT supera o limite de tolerância, com técnica correta (NR-15, NHO)?", "Decreto 3.048/99, art. 68, §§ 4º e 12; NR-15; NHO-01 e NHO-06"),
+        ("ltcat_epi", "O LTCAT declara EPI/EPC eficaz que possa afastar o tempo especial (não afasta ruído nem cancerígenos)?", "Lei 8.213/91, art. 58, § 2º; STF ARE 664.335 (Tema 555)"),
+        ("ltcat_contemporaneo", "O LTCAT é da época do trabalho ou, se posterior, mantém as mesmas condições?", "Súmula 68/TNU; IN 128/2022, art. 276"),
+        ("ltcat_efeito", "No conjunto, o LTCAT é favorável ou prejudicial ao tempo especial? Por quê?", "Lei 8.213/91, art. 58; Decreto 3.048/99, art. 68; IN 128/2022, arts. 276 a 281"),
     ],
 }
 
@@ -50,7 +55,8 @@ POR_PEDIDO = {
 
 def lista(kinds, pedido: str) -> list:
     """Critérios do pedido: os dos documentos enviados mais os do próprio pedido, na ordem."""
-    out = [c for k in ("cnis", "ctps", "ppp", "ltcat") if k in kinds for c in POR_DOC[k]]
+    tem = set(kinds) | ({"ltcat"} if "tempo_especial" in pedido.split("+") else set())  # tempo especial: o LTCAT sempre tem critério (não enviado = não verificado)
+    out = [c for k in ("cnis", "ctps", "ppp", "ltcat") if k in tem for c in POR_DOC[k]]
     return out + [c for p in pedido.split("+") for c in POR_PEDIDO.get(p, [])]
 
 

@@ -677,7 +677,37 @@ def _cumprimento(regras, m, grau, gd, tc, tc_ec, esp, pcd, nasc, hoje, mag=0, ru
     """Regra mais vantajosa (maior valor; empate: a que chega antes) e quanto falta de cada requisito: carência, tempo e idade."""
     ok_v = [r for r in regras if r.get("valor_estimado_centavos")] or regras
     bv = max(ok_v, key=lambda r: (r.get("valor_estimado_centavos") or 0, -int(r["cumpre_em"].replace("-", ""))))
-    k, ano_c, idade = bv.get("regra", ""), int(bv["cumpre_em"][:4]), _meses(nasc, hoje)
+    return {"regra": bv["nome"], "data": "já cumpre" if bv.get("ja_cumpre") else _dt(date.fromisoformat(bv["cumpre_em"])),
+            "valor": (bv.get("valor_estimado_centavos") or 0) / 100, "percentual": bv.get("percentual"),
+            "itens": _requisitos(bv, m, grau, gd, tc, tc_ec, esp, pcd, nasc, hoje, mag, rur)}
+
+
+def _regras_analise(regras, m, grau, gd, tc, tc_ec, esp, pcd, nasc, hoje, mag=0, rur=0, media=0.0, media_80=0.0) -> list:
+    """Todas as regras analisadas: hoje cumpre ou não, o que falta em cada requisito, quando cumpre e a média de salários usada no valor."""
+    out = []
+    for r in regras:
+        antiga = bool(r.get("adquirido"))  # direito adquirido: média dos 80% maiores salários desde 07/1994; regras novas: 100% dos salários (EC 103/2019, art. 26)
+        mb = media_80 if antiga and media_80 else media
+        if antiga and media_80 and r.get("percentual") and not r.get("salario_minimo"):
+            r = dict(r, valor_estimado_centavos=int(round(media_80 * 100 * r["percentual"] / 100)))
+        media_txt = ("salário mínimo (rural)" if r.get("rural_sm") or r.get("salario_minimo") else
+                     f"{_brl(mb)} — " + ("80% maiores salários desde 07/1994 (regra antiga, Lei 9.876/1999)" if antiga and media_80 else
+                                          "média informada; a regra antiga usa os 80% maiores salários, o que costuma dar mais" if antiga else
+                                          "100% dos salários desde 07/1994 (EC 103/2019, art. 26)")) if (mb or r.get("rural_sm")) else "informe a média dos salários"
+        its = _requisitos(r, m, grau, gd, tc, tc_ec, esp, pcd, nasc, hoje, mag, rur)
+        cumpre = bool(r.get("ja_cumpre") or r.get("adquirido")) or all(i["ok"] for i in its)
+        quando = "já cumpre" if cumpre else (f"cumpre em {_dt(date.fromisoformat(r['cumpre_em']))}" if r.get("cumpre_em") else "não cumpre nos próximos anos")
+        out.append({"regra": r["nome"], "cumpre": cumpre, "quando": quando, "detalhe": r.get("detalhe") or "",
+                    "valor": (r.get("valor_estimado_centavos") or 0) / 100, "percentual": r.get("percentual"), "itens": its,
+                    "media": mb, "media_texto": media_txt, "fator": r.get("fator"),
+                    "falta": [f"{i['rotulo']}: faltam {i['falta']}" for i in its if not i["ok"] and i.get("falta")]})
+    out.sort(key=lambda x: (not x["cumpre"], x["quando"] == "não cumpre nos próximos anos"))
+    return out
+
+
+def _requisitos(bv, m, grau, gd, tc, tc_ec, esp, pcd, nasc, hoje, mag=0, rur=0) -> list:
+    """Requisitos de uma regra (carência, tempo, idade e pontos), com o que tem hoje, o que precisa e o que falta."""
+    k, ano_c, idade = bv.get("regra", ""), int((bv.get("cumpre_em") or hoje.isoformat())[:4]), _meses(nasc, hoje)
     if bv.get("adquirido"):  # direito adquirido: requisitos conferidos com a idade e o tempo de 13/11/2019
         idade, tc = _meses(nasc, date(2019, 11, 13)), tc_ec
     idade_req = {"idade": 62 if m else 65, "pedagio_100": 57 if m else 60, "pcd_idade": 55 if m else 60, "adq_idade": 60 if m else 65, "adq_proporcional": 48 if m else 53,
@@ -693,13 +723,19 @@ def _cumprimento(regras, m, grau, gd, tc, tc_ec, esp, pcd, nasc, hoje, mag=0, ru
     tem_t = {"especial": esp, "pcd": pcd, "rural": rur, "hibrida": tc + rur, "professor": mag}.get(tipo, tc)
     car = tc + rur if tipo in ("rural", "hibrida") else tc  # atividade rural conta como carência (Lei 8.213/1991, art. 39, I, e art. 48, §§ 2º e 3º)
     fmt = lambda a: _mtxt(int(round(a * 12)))
-    return {"regra": bv["nome"], "data": "já cumpre" if bv.get("ja_cumpre") else _dt(date.fromisoformat(bv["cumpre_em"])),
-            "valor": (bv.get("valor_estimado_centavos") or 0) / 100, "percentual": bv.get("percentual"),
-            "itens": [{"rotulo": "Carência", "tem": f"{car} " + ("meses (contribuições + atividade rural)" if tipo in ("rural", "hibrida") else "contribuições"), "precisa": "180 meses (15 anos)", "ok": car >= 180, "pct": min(100, round(car / 180 * 100))},
-                      {"rotulo": {"especial": "Tempo de contribuição especial", "pcd": "Tempo de contribuição com deficiência", "rural": "Tempo rural", "hibrida": "Tempo rural + urbano", "professor": "Tempo de magistério"}.get(tipo, "Tempo de contribuição"), "tem": _mtxt(tem_t), "precisa": fmt(tempo_req),
-                       "ok": tem_t >= tempo_req * 12, "pct": min(100, round(tem_t / max(1, tempo_req * 12) * 100))},
-                      {"rotulo": "Idade", "tem": _mtxt(idade), "precisa": fmt(idade_req) if idade_req else "não exige idade mínima" + (" (soma pontos: idade + tempo)" if "pontos" in k else ""),
-                       "ok": (not idade_req) or idade >= idade_req * 12, "pct": min(100, round(idade / (idade_req * 12) * 100)) if idade_req else 100}]}
+    its = [{"rotulo": "Carência", "tem": f"{car} " + ("meses (contribuições + atividade rural)" if tipo in ("rural", "hibrida") else "contribuições"), "precisa": "180 meses (15 anos)", "ok": car >= 180,
+            "pct": min(100, round(car / 180 * 100)), "falta": f"{180 - car} contribuições" if car < 180 else ""},
+           {"rotulo": {"especial": "Tempo de contribuição especial", "pcd": "Tempo de contribuição com deficiência", "rural": "Tempo rural", "hibrida": "Tempo rural + urbano", "professor": "Tempo de magistério"}.get(tipo, "Tempo de contribuição"), "tem": _mtxt(tem_t), "precisa": fmt(tempo_req),
+            "ok": tem_t >= tempo_req * 12, "pct": min(100, round(tem_t / max(1, tempo_req * 12) * 100)), "falta": _mtxt(int(round(tempo_req * 12 - tem_t))) if tem_t < tempo_req * 12 else ""},
+           {"rotulo": "Idade", "tem": _mtxt(idade), "precisa": fmt(idade_req) if idade_req else "não exige idade mínima" + (" (soma pontos: idade + tempo)" if "pontos" in k else ""),
+            "ok": (not idade_req) or idade >= idade_req * 12, "pct": min(100, round(idade / (idade_req * 12) * 100)) if idade_req else 100,
+            "falta": _mtxt(int(round(idade_req * 12 - idade))) if idade_req and idade < idade_req * 12 else ""}]
+    pts_req = _sim._pontos_exigidos(hoje.year, m) if k == "pontos" else {15: 66, 20: 76, 25: 86}.get(grau) if k == "especial_pontos" else None
+    if pts_req:  # regra de pontos: idade + tempo somados (EC 103/2019, arts. 15 e 21)
+        pts = (idade + (esp if k == "especial_pontos" else tc)) / 12
+        its.append({"rotulo": "Pontos (idade + tempo)", "tem": f"{pts:.1f}".replace(".", ",") + " pontos", "precisa": f"{pts_req} pontos em {hoje.year}", "ok": pts >= pts_req,
+                    "pct": min(100, round(pts / pts_req * 100)), "falta": (f"{pts_req - pts:.1f}".replace(".", ",") + " pontos") if pts < pts_req else ""})
+    return its
 
 
 def requerimento_beneficio(d, hoje):
@@ -707,7 +743,7 @@ def requerimento_beneficio(d, hoje):
     if not b:
         raise Entrada("Escolha o benefício.")
     nome, docs = b
-    resumo, est, tabela, grafico, out_cumpr = [("Benefício", nome), ("Documentos", str(len(docs)))], [], None, None, None
+    resumo, est, tabela, grafico, out_cumpr, analise = [("Benefício", nome), ("Documentos", str(len(docs)))], [], None, None, None, None
     grau, gd, esp, pcd, tc_ec = 25, "leve", 0, 0, 0
     media, anos, sexo = _n(d.get("media_atual")), _n(d.get("tempo_anos")), str(d.get("sexo") or "")
     if d.get("beneficio") in ("idade", "tempo", "especial", "pcd", "professor", "rural", "hibrida"):
@@ -734,8 +770,9 @@ def requerimento_beneficio(d, hoje):
             if d.get("beneficio") == "pcd":
                 est.append(_a("alerta", "Pessoa com deficiência (LC 142/2013): por tempo, 20/24/28 anos (mulher) ou 25/29/33 (homem) conforme o grau grave/moderado/leve, sem idade mínima e com 100% da média; "
                                         "por idade, 55 (mulher) ou 60 (homem) com 15 anos de contribuição na condição de deficiência. O grau é definido na avaliação médica e social do INSS." + ("" if pcd else " Informe o tempo com deficiência para ver essas regras.")))
-            regras = [r for r in _sim.simular(sexo, nasc, tc, tc_ec, hoje, True, int(media * 100), cat, ex)["regras"]
-                      if r.get("cumpre_em") and _meses(nasc, date.fromisoformat(r["cumpre_em"])) <= 80 * 12]  # regra só alcançada depois dos 80 anos não ajuda
+            todas = _sim.simular(sexo, nasc, tc, tc_ec, hoje, True, int(media * 100), cat, ex)["regras"]
+            regras = [r for r in todas if r.get("cumpre_em") and _meses(nasc, date.fromisoformat(r["cumpre_em"])) <= 80 * 12]  # regra só alcançada depois dos 80 anos não ajuda
+            fora_80 = [r for r in todas if r not in regras]  # aparecem na análise como "não cumpre nos próximos anos"
             if esp:  # conversão do tempo especial em comum até 13/11/2019 (EC 103/2019, art. 25, § 2º; Decreto 3.048/1999, art. 70): soma o tempo a mais nas regras gerais
                 f = {25: (1.4, 1.2), 20: (1.75, 1.5), 15: (2.33, 2.0)}[grau][1 if sexo == "f" else 0]
                 esp_ec = min(max(0, esp - (tc - tc_ec)), tc_ec)  # tempo especial até 13/11/2019 (o que passou depois não converte)
@@ -746,6 +783,10 @@ def requerimento_beneficio(d, hoje):
                     regras += conv
                     est.append(_a("ok", f"Conversão do tempo especial: {_mtxt(esp_ec)} com risco até 13/11/2019 × {str(f).replace('.', ',')} = mais {_mtxt(bonus)} de contribuição nas regras gerais "
                                         "(EC 103/2019, art. 25, § 2º; Decreto 3.048/1999, art. 70). Depois da Reforma o tempo especial não é mais convertido."))
+            m80 = _n(d.get("media_80"))
+            for r in regras:  # direito adquirido: o valor usa a média dos 80% maiores salários (Lei 9.876/1999), quando informada ou lida
+                if r.get("adquirido") and m80 and r.get("percentual") and not r.get("salario_minimo"):
+                    r["valor_estimado_centavos"] = int(round(m80 * 100 * r["percentual"] / 100))
             for r in regras:  # data exata: o mês da regra, no dia do aniversário (as regras contam idade e tempo mês a mês)
                 if r.get("adquirido") or r.get("ja_cumpre"):
                     continue
@@ -762,8 +803,9 @@ def requerimento_beneficio(d, hoje):
                 b = next((r for r in regras if r.get("valor_estimado_centavos")), regras[0])  # a primeira regra com valor estimado (regra com fator não tem)
                 v = (b.get("valor_estimado_centavos") or 0) / 100
                 resumo.append(("Valor estimado da aposentadoria", f"{_brl(v)} por mês ({b['nome']}, a partir de {_dt(date.fromisoformat(b['cumpre_em']))})"))
-                tabela = {"titulo": "Valor estimado em cada regra", "colunas": ["Regra", "Quando cumpre", "Percentual", "Valor estimado"],
-                          "linhas": [[r["nome"], "já cumpre" if r.get("ja_cumpre") else _dt(date.fromisoformat(r["cumpre_em"])), (f"{str(r['percentual']).replace('.', ',')}% (fator {str(r['fator']).replace('.', ',')})" if r.get("fator") else f"{r['percentual']}%") if r.get("percentual") is not None else "salário mínimo" if r.get("rural_sm") else "fator previdenciário",
+                tabela = {"titulo": "Média e valor estimado em cada regra", "colunas": ["Regra", "Quando cumpre", "Média usada", "Percentual", "Valor estimado"],
+                          "linhas": [[r["nome"], "já cumpre" if r.get("ja_cumpre") else _dt(date.fromisoformat(r["cumpre_em"])),
+                                      "salário mínimo" if r.get("rural_sm") else (_brl(m80) + " (80% maiores)" if r.get("adquirido") and m80 else _brl(media) + (" (100% dos salários)" if not r.get("adquirido") else " (informada)")) if media else "—", (f"{str(r['percentual']).replace('.', ',')}% (fator {str(r['fator']).replace('.', ',')})" if r.get("fator") else f"{r['percentual']}%") if r.get("percentual") is not None else "salário mínimo" if r.get("rural_sm") else "fator previdenciário",
                                       _brl(r["valor_estimado_centavos"] / 100) if r.get("valor_estimado_centavos") else "informe a média dos salários" if not media else "depende do fator"] for r in regras]}
                 if media > 0:
                     est.append(_a("ok", f"Estimativa com os documentos enviados (idade, {int(anos)} ano{'s' if int(anos) != 1 else ''} de contribuição e média de {_brl(media)}): veja a tabela com cada regra de transição "
@@ -773,6 +815,7 @@ def requerimento_beneficio(d, hoje):
                 grafico = [{"regra": r["nome"], "data": "já cumpre" if r.get("ja_cumpre") else _dt(date.fromisoformat(r["cumpre_em"])),
                             "valor": (r.get("valor_estimado_centavos") or 0) / 100, "percentual": r.get("percentual") or 0, "sm": bool(r.get("rural_sm"))} for r in regras if r.get("valor_estimado_centavos")]
                 out_cumpr = _cumprimento(regras, sexo == "f", grau, gd, tc, tc_ec, esp, pcd, nasc, hoje, mag, rur)
+                analise = _regras_analise(regras + [dict(r, cumpre_em=None) for r in fora_80], sexo == "f", grau, gd, tc, tc_ec, esp, pcd, nasc, hoje, mag, rur, media, _n(d.get("media_80")))
                 resumo.append(("Regra mais vantajosa", f"{out_cumpr['regra']}: " + (f"{_brl(out_cumpr['valor'])} por mês" if out_cumpr["valor"] else "valor pelo fator previdenciário")))
                 if d.get("beneficio") == "especial":
                     est += [_a("alerta", x) for x in LTCAT_PONTOS]
@@ -798,6 +841,8 @@ def requerimento_beneficio(d, hoje):
         out["grafico"] = grafico  # comparação visual: data e valor de cada regra lado a lado
     if out_cumpr:
         out["cumprimento"] = out_cumpr  # requisitos da regra mais vantajosa: carência, tempo, idade e valor
+    if analise:
+        out["regras_analise"] = analise  # todas as regras: cumpre ou não e o que falta em cada requisito
     return out
 
 
@@ -1123,6 +1168,7 @@ ESQUEMAS = {
                                           {"id": "nascimento", "rotulo": "Nascimento", "tipo": "data", "se": {"beneficio": ["idade", "tempo", "especial", "pcd", "professor", "rural", "hibrida"]}},
                                           {"id": "tempo_anos", "rotulo": "Tempo de contribuição hoje (anos)", "tipo": "numero", "se": {"beneficio": ["idade", "tempo", "especial", "pcd", "professor", "rural", "hibrida"]}},
                                           {"id": "media_atual", "rotulo": "Média dos salários de contribuição (R$)", "tipo": "moeda", "se": {"beneficio": ["idade", "tempo", "especial", "pcd", "professor", "rural", "hibrida"]}},
+                                          {"id": "media_80", "rotulo": "Média dos 80% maiores salários (R$, opcional: regras antigas)", "tipo": "moeda", "opcional": True, "se": {"beneficio": ["idade", "tempo", "especial", "pcd", "professor", "rural", "hibrida"]}},
                                           {"id": "tempo_especial_anos", "rotulo": "Tempo de trabalho com risco (anos, com PPP ou enquadramento)", "tipo": "numero", "se": {"beneficio": ["especial"]}},
                                           {"id": "grau_especial", "rotulo": "Tipo de risco (anos exigidos)", "tipo": "opcao", "se": {"beneficio": ["especial"]},
                                            "opcoes": [{"v": "25", "r": "25 anos: ruído, calor, químicos, hospital, eletricidade (o mais comum)"}, {"v": "20", "r": "20 anos: amianto ou mina de superfície"}, {"v": "15", "r": "15 anos: mina subterrânea, na frente de trabalho"}]},

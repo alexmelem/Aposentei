@@ -26,7 +26,14 @@ PROMPT = (
     '"pontos_favoraveis":["ponto a favor do segurado, com a norma ou precedente"],'
     '"conclusao":{"possibilidade":"Possível|Possível em parte|Não possível com os documentos atuais","tempo_especial":"anos e meses reconhecíveis",'
     '"tempo_convertido":"acréscimo em tempo comum até 13/11/2019","fundamento":"texto corrido e objetivo","proximos_passos":["providência objetiva"]},'
+    '"ltcat":{"enviado":true,"efeito":"Favorável|Prejudicial|Neutro","motivo":"por que o LTCAT ajuda ou prejudica o tempo especial, com o fato do laudo",'
+    '"base_legal":"norma exata","pontos":[{"texto":"ponto do laudo (agente, intensidade, técnica, EPI/EPC, responsável, data, setor)","favoravel":true,"base_legal":"..."}]},'
     '"pedidos":{"empresa":["correção ou complemento do PPP/LTCAT que FAVORECE o segurado"],"inss":["inclusão ou acerto no CNIS que FAVORECE o segurado"]}}. '
+    "No campo 'ltcat', ANALISE O LTCAT por inteiro e diga se ele é FAVORÁVEL ou PREJUDICIAL ao tempo especial e POR QUÊ, com a base legal "
+    "(Lei 8.213/91, art. 58, §§ 1º a 4º; Decreto 3.048/99, art. 68, §§ 3º, 4º, 8º e 12; IN 128/2022, arts. 276 a 281; NR-15; NHO-01/NHO-06; Súmula 68/TNU sobre laudo extemporâneo; "
+    "Tema 555/STF sobre EPI). Favorável: confirma ou supera o PPP, agente acima do limite, cobre o período, técnica correta, EPI que não neutraliza. "
+    "Prejudicial: agente abaixo do limite, EPI eficaz declarado (exceto ruído e cancerígenos), não cobre o período, sem responsável técnico, contradiz o PPP. "
+    "Neutro: não muda o resultado. Se não houver LTCAT nos documentos, use enviado=false, efeito='Neutro' e explique em 'motivo' que o laudo não foi enviado e o que ele poderia provar. "
     "Nos 'pedidos', peça à empresa e ao INSS SÓ as correções de divergências, omissões e inconsistências que levem ao MELHOR resultado para o segurado "
     "(mais tempo especial, mais tempo de contribuição, enquadramento reconhecido). Nunca peça correção de algo que já está a favor dele nem que possa reduzir o tempo ou afastar o enquadramento."
 )
@@ -83,6 +90,7 @@ def normalizar(out: dict, advogado: bool, tecnico: bool = False) -> dict:
          "conclusao": {"possibilidade": poss, "tempo_especial": _s(c.get("tempo_especial"), 80), "tempo_convertido": _s(c.get("tempo_convertido"), 80),
                        "fundamento": _s(c.get("fundamento"), 3000), "proximos_passos": [_s(p, 400) for p in c.get("proximos_passos") or [] if _s(p)][:8]},
          "pedidos": {k: [_s(p, 600) for p in ((out.get("pedidos") or {}).get(k) or []) if _s(p)][:10] for k in ("empresa", "inss")} if isinstance(out.get("pedidos"), dict) else {"empresa": [], "inss": []},
+         "ltcat": _ltcat(out.get("ltcat")),
          "cumpridos": sum(1 for x in itens if x["situacao"] == "Cumprido"), "nao_cumpridos": sum(1 for x in itens if x["situacao"] != "Cumprido"),
          "meses_especiais": sum(p["meses"] for p in per if p["situacao"] == "Cumprido"), "aviso": AVISO}
     pa = out.get("parecer") if isinstance(out.get("parecer"), dict) else None
@@ -92,3 +100,23 @@ def normalizar(out: dict, advogado: bool, tecnico: bool = False) -> dict:
                         "conclusao": _s(pa.get("conclusao"), 3000), "ressalvas": [_s(p, 600) for p in pa.get("ressalvas") or [] if _s(p)][:10],
                         "tipo": "juridico" if advogado else "tecnico", "aviso": AVISO_PARECER if advogado else AVISO_PARECER_TEC}
     return r
+
+
+EFEITOS = ("Favorável", "Prejudicial", "Neutro")
+
+
+def _ltcat(l) -> dict:
+    """LTCAT sempre no relatório: efeito (favorável, prejudicial ou neutro), por quê, base legal e os pontos do laudo."""
+    l = l if isinstance(l, dict) else {}
+    ef = _s(l.get("efeito"), 20)
+    ef = next((e for e in EFEITOS if ef.lower().startswith(e.lower()[:5])), "Neutro")
+    enviado = l.get("enviado") is not False and bool(l)
+    pts = []
+    for x in l.get("pontos") or []:
+        if isinstance(x, dict) and _s(x.get("texto")):
+            f = x.get("favoravel")
+            pts.append({"texto": _s(x.get("texto"), 600), "favoravel": f if isinstance(f, bool) else None, "base_legal": _s(x.get("base_legal"), 300)})
+    return {"enviado": enviado, "efeito": ef if enviado else "Neutro",
+            "motivo": _s(l.get("motivo"), 1500) or ("" if enviado else "O LTCAT não foi enviado. Ele é o laudo que sustenta o PPP: envie para confirmar o agente, a intensidade e o período."),
+            "base_legal": _s(l.get("base_legal"), 400) or "Lei 8.213/91, art. 58, §§ 1º a 4º; Decreto 3.048/99, art. 68; IN PRES/INSS 128/2022, arts. 276 a 281",
+            "pontos": pts[:12]}

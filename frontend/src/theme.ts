@@ -46,6 +46,17 @@ const light = {
   info: "#2F6B78",
   onInfo: "#FFFFFF",
 
+  // Relatório (modelo dez/2026): faixa azul, destaque amarelo, número em azul vivo e data em laranja
+  reportHeader: "#2340A8",
+  onReportHeader: "#FFFFFF",
+  reportAccent: "#FBC531",
+  onReportAccent: "#3D2E00",
+  reportValue: "#2B5FD0",
+  reportDate: "#C27C00",
+  reportBg: "#F3F6FC",
+  reportOk: "#DDF5E5",
+  onReportOk: "#0F3D22",
+
   // Lines
   border: "#D9E3E6",
   borderStrong: "#1E2F55",
