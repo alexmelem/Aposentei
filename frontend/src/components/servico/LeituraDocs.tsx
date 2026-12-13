@@ -32,11 +32,28 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
     const t = tempoDe(x, b);
     onLido({ sexo: x.sexo || undefined, nascimento: x.nascimento || undefined, tc: t.tc, tc_ec: t.tc_ec, media_centavos: x.tempo.media_centavos });
   };
+  const espera = useRef<any>(null);
+  useEffect(() => () => clearTimeout(espera.current), []);
+  // leitura longa (CNIS grande): a conexão pode cair antes da resposta, mas o servidor termina e guarda.
+  // A tela confere a última leitura até ela aparecer, sem o cliente precisar tocar de novo.
+  const aguardar = (desde: number, voltas = 0) => {
+    clearTimeout(espera.current);
+    api<any>("/simulacao/consumidor/ultima").then((u) => {
+      const l = u?.leitura;
+      if (l?.tempo && l.lido_em && Date.parse(l.lido_em) >= desde - 5000) { setR(l); aplicar(l, base); setErr(""); setBusy(false); return; }
+      if (voltas < 60) { espera.current = setTimeout(() => aguardar(desde, voltas + 1), 5000); return; }  // até 5 minutos
+      setBusy(false); setErr("A leitura está demorando. Toque em “Analisar de novo” em alguns minutos.");
+    }).catch(() => { if (voltas < 60) espera.current = setTimeout(() => aguardar(desde, voltas + 1), 8000); else setBusy(false); });
+  };
   const ler = async () => {
     setBusy(true); setErr("");
-    try { const x = await api<any>("/simulacao/consumidor/documentos", { method: "POST" }); setR(x); aplicar(x, base); }
-    catch (e: any) { setErr(msgErro(e, "Não foi possível ler agora.")); }
-    finally { setBusy(false); }
+    const desde = Date.now();
+    try { const x = await api<any>("/simulacao/consumidor/documentos", { method: "POST" }); setR(x); aplicar(x, base); setBusy(false); }
+    catch (e: any) {
+      const m = String(e?.message || "");
+      if (m.startsWith("{") || /^HTTP 4\d\d/.test(m) || /^[a-z_]+$/.test(m)) { setErr(msgErro(e, "Não foi possível ler agora.")); setBusy(false); }  // erro de verdade (documento, pagamento)
+      else espera.current = setTimeout(() => aguardar(desde), 3000);  // conexão caiu ou demorou: o servidor segue lendo
+    }
   };
   // primeiro anexa, depois analisa: só reaproveita a última leitura; a nova leitura sai quando o cliente pedir
   const auto = useRef(false);

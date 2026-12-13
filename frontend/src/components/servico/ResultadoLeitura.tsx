@@ -22,17 +22,18 @@ export function ResultadoLeitura({ tipo, testID }: { tipo: "revisao" | "pagament
   const acompanhar = useCallback(() => {
     api<any>(`${base}/ultima`).then((x) => {
       if (x?.itens || x?.achados) setR(x);
-      if (x?.status === "processando" && voltas.current++ < 75) { setBusy(true); timer.current = setTimeout(acompanhar, 4000); return; }  // até 5 minutos
+      if (x?.status === "processando" && voltas.current++ < 180) { setBusy(true); timer.current = setTimeout(acompanhar, 4000); return; }  // até 12 minutos
       if (x?.status === "processando") { setBusy(false); setErr("A conferência está demorando. Toque em “Conferir de novo”."); return; }
       setBusy(false);
       if (x?.status === "erro" && x.erro) setErr(x.erro);
-    }).catch(() => setBusy(false));
+    }).catch(() => { if (voltas.current++ < 180) timer.current = setTimeout(acompanhar, 8000); else setBusy(false); });  // falha de rede passageira: continua acompanhando
   }, [base]);
   useEffect(() => { acompanhar(); return () => clearTimeout(timer.current); }, [acompanhar]);
   const analisar = async () => {
     setBusy(true); setErr("");
     try {
       const x = await api<any>(`${base}/analisar`, { method: "POST" });
+      clearTimeout(timer.current);
       if (x?.status === "processando") { voltas.current = 0; timer.current = setTimeout(acompanhar, 4000); return; }
       setR(x); setBusy(false);
     } catch (e: any) { setErr(msgErro(e, "Não foi possível conferir agora.")); setBusy(false); }

@@ -15734,7 +15734,7 @@ async def revisao_analisar(user=Depends(get_user)):
     r = await db.revisoes_consumidor.update_one({"user_id": user["user_id"], "status": {"$ne": "processando"}},
                                                 {"$set": {"user_id": user["user_id"], "status": "processando", "inicio": now_utc(), "erro": None}}, upsert=False)
     if not r.matched_count:
-        if await db.revisoes_consumidor.find_one({"user_id": user["user_id"], "status": "processando", "inicio": {"$gt": now_utc() - timedelta(minutes=4)}}, {"_id": 1}):
+        if await db.revisoes_consumidor.find_one({"user_id": user["user_id"], "status": "processando", "inicio": {"$gt": now_utc() - timedelta(minutes=12)}}, {"_id": 1}):
             return {"status": "processando"}
         await db.revisoes_consumidor.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "status": "processando", "inicio": now_utc(), "erro": None}}, upsert=True)
     t = asyncio.create_task(_revisao_job(user))
@@ -15795,7 +15795,7 @@ async def _revisao_conferir(user: dict):
 @api.get("/revisao/consumidor/ultima")
 async def revisao_ultima(user=Depends(get_user)):
     r = (await db.revisoes_consumidor.find_one({"user_id": user["user_id"]}, {"_id": 0})) or {}
-    if r.get("status") == "processando" and r.get("inicio") and _aware(r["inicio"]) < now_utc() - timedelta(minutes=4):  # tarefa interrompida (reinício)
+    if r.get("status") == "processando" and r.get("inicio") and _aware(r["inicio"]) < now_utc() - timedelta(minutes=12):  # tarefa interrompida (reinício); leitura de muitos documentos pode passar de 5 min
         r.update({"status": "erro", "erro": "A conferência foi interrompida. Toque em “Conferir de novo”."})
         await db.revisoes_consumidor.update_one({"user_id": user["user_id"], "status": "processando"}, {"$set": {"status": "erro", "erro": r["erro"]}})
     return {**(r.get("resultado") or {}), "status": r.get("status"), "erro": r.get("erro")}
