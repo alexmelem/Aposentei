@@ -12,7 +12,7 @@ import * as Linking from "expo-linking";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { registerForPush } from "@/src/utils/push";
 import { AuthProvider, useAuth } from "@/src/utils/auth";
-import { getActAs } from "@/src/utils/api";
+import { api, getActAs } from "@/src/utils/api";
 import "@/src/utils/source";
 import { colors } from "@/src/theme";
 import { PrivateAppAck } from "@/src/components/PrivateAppAck";

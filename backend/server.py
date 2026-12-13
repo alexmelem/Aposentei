@@ -24103,89 +24103,6 @@ async def ensure_indexes() -> None:
         raise RuntimeError(f"indices_obrigatorios_ausentes: {faltam}")
 
 
-# ---------------------------------------------------------------- Limpeza única para o lançamento (pedido do dono do app)
-_KEEP_COLLECTIONS = {"app_settings", "lawyers", "doctors", "testimonials", "users", "audit_log", "launch_cleanups"}
-LAUNCH_CLEANUP_ID = "lancamento_2026_12"
-
-
-async def _launch_cleanup_once():
-    """Apaga UMA única vez os clientes de teste e tudo que é deles (pedidos, pagamentos, documentos...).
-    Mantém equipe, médicos, advogados, conta demo das lojas, depoimentos e ajustes. Registro em launch_cleanups impede repetir."""
-    try:
-        await db.launch_cleanups.insert_one({"_id": LAUNCH_CLEANUP_ID, "started_at": now_utc()})
-    except Exception:
-        return  # já foi feita (neste banco)
-    q = {"role": {"$nin": ["admin", "doctor", "lawyer"]}, "is_demo": {"$ne": True}}
-    ids = [u["user_id"] async for u in db.users.find(q, {"_id": 0, "user_id": 1}) if u.get("user_id")]
-    report = {"users": len(ids)}
-    if ids:
-        for name in await db.list_collection_names():
-            if name in _KEEP_COLLECTIONS or name.startswith("system."):
-                continue
-            r = await db[name].delete_many({"user_id": {"$in": ids}})
-            if r.deleted_count:
-                report[name] = r.deleted_count
-        await db.users.delete_many({"user_id": {"$in": ids}, **q})
-    await db.launch_cleanups.update_one({"_id": LAUNCH_CLEANUP_ID}, {"$set": {"done_at": now_utc(), "report": report}})
-    logger.warning("launch cleanup done: %s", report)
-
-
-LEGACY_PURGE_ID = "planos_antigos_2026_11"
-_LOGIN_FIELDS = {"_id", "user_id", "email", "password_hash", "provider", "role", "created_at", "apple_sub", "google_sub", "is_demo"}
-
-
-async def _legacy_plans_purge_once():
-    """Encerra os planos antigos (uma vez por banco): cancela no Asaas as cobranças em aberto e apaga tudo do cliente, menos o login (e-mail e senha)."""
-    try:
-        await db.launch_cleanups.insert_one({"_id": LEGACY_PURGE_ID, "started_at": now_utc()})
-    except Exception:
-        return
-    all_ids = list({i for c in ("adhesions", "billings", "debit_auth", "rescissions") for i in await db[c].distinct("user_id") if i})
-    staff = {u["user_id"] async for u in db.users.find({"user_id": {"$in": all_ids}, "role": {"$in": ["admin", "doctor", "lawyer"]}}, {"_id": 0, "user_id": 1})}
-    ids = [i for i in all_ids if i not in staff]  # clientes (inclusive registros órfãos de contas já apagadas)
-    report, cancelled = {"users": len(ids), "staff_plan_only": len(staff)}, 0
-    for uid in staff:  # contas da equipe/profissionais: apaga só o plano antigo, o resto do cadastro fica
-        async for b in db.billings.find({"user_id": uid}, {"_id": 0, "payments": 1}):
-            for p in b.get("payments") or []:
-                if p.get("asaas_payment_id") and p.get("status") not in ("RECEIVED", "CONFIRMED", "RECEIVED_IN_CASH", "REFUNDED", "DELETED"):
-                    with suppress(Exception):
-                        await _asaas("DELETE", f"/payments/{p['asaas_payment_id']}")
-                        cancelled += 1
-        for c in ("adhesions", "billings", "debit_auth", "rescissions"):
-            await db[c].delete_many({"user_id": uid})
-        await db.billing_locks.delete_many({"_id": {"$regex": f"^{re.escape(uid)}:"}})
-    for uid in ids:
-        async for b in db.billings.find({"user_id": uid}, {"_id": 0, "payments": 1}):
-            for p in b.get("payments") or []:
-                if p.get("asaas_payment_id") and p.get("status") not in ("RECEIVED", "CONFIRMED", "RECEIVED_IN_CASH", "REFUNDED", "DELETED"):
-                    with suppress(Exception):
-                        await _asaas("DELETE", f"/payments/{p['asaas_payment_id']}")
-                        cancelled += 1
-        _GOV_VAULT.pop(uid, None)
-        async for d in db.documents.find({"user_id": uid, "storage_path": {"$exists": True}}, {"_id": 0, "storage_path": 1}):
-            with suppress(Exception):
-                await run_in_threadpool(_put_object_sync, d["storage_path"], b"", "application/octet-stream")
-    if ids:
-        for name in await db.list_collection_names():
-            if name in _KEEP_COLLECTIONS or name.startswith("system.") or name in ("user_sessions", "sessions"):
-                continue
-            r = await db[name].delete_many({"user_id": {"$in": ids}})
-            if r.deleted_count:
-                report[name] = r.deleted_count
-        await db.med_folder_links.delete_many({"patient_id": {"$in": ids}})
-        await db.referrals.delete_many({"$or": [{"friend_id": {"$in": ids}}, {"referrer_id": {"$in": ids}}]})
-        for uid in ids:
-            await db.billing_locks.delete_many({"_id": {"$regex": f"^{re.escape(uid)}:"}})
-        async for u in db.users.find({"user_id": {"$in": ids}}):
-            extra = {k: "" for k in u if k not in _LOGIN_FIELDS}
-            if extra:
-                await db.users.update_one({"_id": u["_id"]}, {"$unset": extra})
-    report["asaas_cancelled"] = cancelled
-    await db.launch_cleanups.update_one({"_id": LEGACY_PURGE_ID}, {"$set": {"done_at": now_utc(), "report": report}})
-    await db.audit_log.insert_one({"action": "legacy_plans.purge", "report": report, "at": now_utc()})  # só contagens, sem dados pessoais
-    logger.warning("legacy plans purge done: %s", report)
-
-
 @app.on_event("startup")
 async def _acesso_indices():
     with suppress(Exception):
@@ -24269,14 +24186,7 @@ async def startup():
         await _seed_demo()
     except Exception as e:
         logger.error("lawyer seed failed: %s", e)
-    try:
-        await _launch_cleanup_once()
-    except Exception as e:
-        logger.error("launch cleanup failed: %s", e)
-    try:
-        await _legacy_plans_purge_once()
-    except Exception as e:
-        logger.error("legacy plans purge failed: %s", e)
+    # limpezas antigas (contas de teste e planos legados) já rodaram uma vez; não ficam mais no início do servidor
     try:
         if not EMERGENT_LLM_KEY.startswith("sk-emergent-") and not os.environ.get("IA_MODELOS"):
             logger.warning("IA: sem a chave da plataforma e sem IA_MODELOS — confira se os nomes de modelo existem na sua conta de cada provedor (veja DEPLOY_DOKPLOY.md)")
