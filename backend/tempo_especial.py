@@ -109,7 +109,7 @@ def _ltcat(l) -> dict:
     """LTCAT sempre no relatório: efeito (favorável, prejudicial ou neutro), por quê, base legal e os pontos do laudo."""
     l = l if isinstance(l, dict) else {}
     ef = _s(l.get("efeito"), 20)
-    ef = next((e for e in EFEITOS if ef.lower().startswith(e.lower()[:5])), "Neutro")
+    ef = "Prejudicial" if ef.lower().startswith(("desfav", "preju", "contr")) else next((e for e in EFEITOS if ef.lower().startswith(e.lower()[:5])), "Neutro")
     enviado = l.get("enviado") is not False and bool(l)
     pts = []
     for x in l.get("pontos") or []:

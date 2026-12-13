@@ -183,7 +183,7 @@ def gerar(r: dict, *, logo_png: bytes | None, nome_marca: str = "Aposentei!", cl
     if r.get("texto"):
         story += [_secao("Texto pronto", [_p(r["texto"])]), Spacer(1, 12)]
     if r.get("documentos_enviados"):
-        story += [_secao("Documentos na pasta do cliente (já analisados)", [_p(f"{OKC} {n} — não precisa enviar de novo") for n in r["documentos_enviados"]]), Spacer(1, 12)]
+        story += [_secao("Documentos na pasta do cliente (já analisados)", [_p(f"{OKC} {n} — já está na pasta, não precisa enviar de novo") for n in r["documentos_enviados"]]), Spacer(1, 12)]
     if provas:
         story += [_card(Paragraph(f"{OKC} Prova documental indicada página por página nos anexos deste PDF", ST["band"]), fundo=AMARELO, borda=AMARELO, pad=9), Spacer(1, 12)]
     rod = ([f"Base normativa: {'; '.join(r['base_legal'])}."] if r.get("base_legal") else []) + ([r["aviso"]] if r.get("aviso") else [])
@@ -221,7 +221,7 @@ def _regra_card(x):
     lin = [_linha([Paragraph(f"<b>{_e(x['regra'])}</b>", ST["h"]), _selo(f"{OKC} Cumprida" if x["cumpre"] else f"{ATC} Não cumprida hoje",
                                                                            C.HexColor("#DDF5E5") if x["cumpre"] else AMARELO, VERDE_T if x["cumpre"] else AMARELO_T, 130)],
                   [iw - 136, 136], [("ALIGN", (1, 0), (1, 0), "RIGHT")])]
-    lin += [_p(x["quando"].capitalize(), "s"), Spacer(1, 4)]
+    lin += [_p(x["quando"].capitalize() + (f" · Base legal: {x['artigo']}" if x.get("artigo") else ""), "s"), Spacer(1, 4)]
     if x.get("media_texto"):  # média dos salários usada nesta regra, percentual e valor
         val = (f"R$ {x['valor']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") + " por mês") if x.get("valor") else "valor pelo fator previdenciário"
         pc = f"{str(x['percentual']).replace('.', ',')}%" + (f" (fator {str(x['fator']).replace('.', ',')})" if x.get("fator") else "") if x.get("percentual") is not None else ""
@@ -229,9 +229,12 @@ def _regra_card(x):
         t = _linha([cel("Média usada", x["media_texto"]), cel("Percentual", pc or "—"), cel("Valor estimado", val)], [iw * 0.5, iw * 0.2, iw * 0.3], [("VALIGN", (0, 0), (-1, -1), "TOP"),
                    ("BACKGROUND", (0, 0), (-1, -1), FUNDO), ("LEFTPADDING", (0, 0), (-1, -1), 6), ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)])
         lin += [t, Spacer(1, 6)]
+    if x.get("nao_cumpridos"):  # o que não foi cumprido, com o artigo
+        lin += [Paragraph("<font color='#B42318'><b>Não cumprido:</b></font> " + _e("; ".join(x["nao_cumpridos"])) + ".", ST["b"]), Spacer(1, 4)]
     for it in x.get("itens") or []:
         lin += [Paragraph(f"<font color='{'#1E6B47' if it['ok'] else '#C27C00'}'><b>{OKC if it['ok'] else ATC}</b></font> <b>{_e(it['rotulo'])}</b>: tem {_e(it['tem'])} · precisa {_e(it['precisa'])}"
-                          + (f" · <font color='#B45309'><b>falta {_e(it['falta'])}</b></font>" if not it["ok"] and it.get("falta") else ""), ST["b"]),
+                          + (f" · <font color='#B45309'><b>falta {_e(it['falta'])}</b></font>" if not it["ok"] and it.get("falta") else "")
+                          + (f" <font color='#4A5568'>({_e(it['artigo'])})</font>" if it.get("artigo") else ""), ST["b"]),
                 Spacer(1, 2), _barra(it["pct"], iw, VERDE_T if it["ok"] else LARANJA, 6), Spacer(1, 4)]
     return KeepTogether([_card(lin, pad=10)])
 

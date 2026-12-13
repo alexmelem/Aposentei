@@ -3,8 +3,8 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 
-type Item = { rotulo: string; tem: string; precisa: string; ok: boolean; pct: number; falta?: string };
-type Regra = { regra: string; cumpre: boolean; quando: string; valor: number; itens: Item[]; falta: string[]; media_texto?: string; percentual?: number | null; fator?: number | null };
+type Item = { rotulo: string; tem: string; precisa: string; ok: boolean; pct: number; falta?: string; artigo?: string };
+type Regra = { regra: string; cumpre: boolean; quando: string; valor: number; itens: Item[]; falta: string[]; artigo?: string; nao_cumpridos?: string[]; media_texto?: string; percentual?: number | null; fator?: number | null };
 const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const pctRegra = (x: Regra) => (x.cumpre ? 100 : Math.min(...(x.itens.length ? x.itens.map((i) => i.pct) : [0])));
 
@@ -26,6 +26,7 @@ export function RegrasAnalise({ regras, testID = "regras-analise" }: { regras: R
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={s.rot}>{x.regra}</Text>
                 <Text style={s.small}>{x.quando}</Text>
+                {x.artigo ? <Text style={s.small} testID={`${testID}-${i}-artigo`}>Base legal: {x.artigo}</Text> : null}
               </View>
               <View style={[s.selo, { backgroundColor: x.cumpre ? colors.reportOk : colors.reportAccent }]}>
                 <Text style={[s.seloT, { color: x.cumpre ? colors.onReportOk : colors.onReportAccent }]}>{x.cumpre ? "✓ Cumpre" : `${pc}%`}</Text>
@@ -39,7 +40,8 @@ export function RegrasAnalise({ regras, testID = "regras-analise" }: { regras: R
                 <Text style={s.small}><Text style={s.b}>Valor: </Text>{x.valor ? `${brl(x.valor)} por mês` : "pelo fator previdenciário"}{x.percentual != null ? ` · ${x.percentual}%${x.fator ? ` (fator ${x.fator})` : ""}` : ""}</Text>
               </View>
             ) : null}
-            {!open && x.falta?.length ? <Text style={[s.small, { color: colors.warning }]}>Falta: {x.falta.join(" · ")}</Text> : null}
+            {x.nao_cumpridos?.length ? <Text style={[s.small, { color: colors.error }]} testID={`${testID}-${i}-nao`}><Text style={{ fontWeight: "800" }}>Não cumprido: </Text>{x.nao_cumpridos.join("; ")}</Text>
+              : !open && x.falta?.length ? <Text style={[s.small, { color: colors.warning }]}>Falta: {x.falta.join(" · ")}</Text> : null}
             {open ? x.itens.map((it) => (
               <View key={it.rotulo} style={{ gap: 4 }} testID={`${testID}-${i}-${it.rotulo}`}>
                 <View style={s.linha}>
@@ -48,7 +50,7 @@ export function RegrasAnalise({ regras, testID = "regras-analise" }: { regras: R
                   <Text style={[s.st, { color: it.ok ? colors.success : colors.warning }]}>{it.ok ? "cumprido" : `falta ${it.falta || ""}`}</Text>
                 </View>
                 <View style={s.trilhoP}><View style={[s.barraP, { width: `${Math.max(4, it.pct)}%`, backgroundColor: it.ok ? colors.success : colors.reportDate }]} /></View>
-                <Text style={s.small}>Tem: {it.tem} · Precisa: {it.precisa}</Text>
+                <Text style={s.small}>Tem: {it.tem} · Precisa: {it.precisa}{it.artigo ? ` · ${it.artigo}` : ""}</Text>
               </View>
             )) : null}
           </View>

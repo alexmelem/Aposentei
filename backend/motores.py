@@ -682,14 +682,34 @@ def _cumprimento(regras, m, grau, gd, tc, tc_ec, esp, pcd, nasc, hoje, mag=0, ru
             "itens": _requisitos(bv, m, grau, gd, tc, tc_ec, esp, pcd, nasc, hoje, mag, rur)}
 
 
+# artigo de cada regra (o que fundamenta tempo, idade e pontos) e da carência
+ART_REGRA = {"idade": "EC 103/2019, art. 18", "idade_progressiva": "EC 103/2019, art. 16", "pontos": "EC 103/2019, art. 15", "pedagio_50": "EC 103/2019, art. 17",
+             "pedagio_100": "EC 103/2019, art. 20", "especial_pontos": "EC 103/2019, art. 21", "especial_idade": "EC 103/2019, art. 19, § 1º, I",
+             "pcd_tempo": "LC 142/2013, art. 3º, I a III", "pcd_idade": "LC 142/2013, art. 3º, IV", "rural": "Lei 8.213/1991, art. 48, § 1º", "hibrida": "Lei 8.213/1991, art. 48, § 3º",
+             "adq_85_95": "Lei 8.213/1991, art. 29-C; EC 103/2019, art. 3º", "adq_tempo": "Lei 8.213/1991, arts. 29, I, e 52; EC 103/2019, art. 3º",
+             "adq_idade": "Lei 8.213/1991, arts. 48 e 50; EC 103/2019, art. 3º", "adq_proporcional": "EC 20/1998, art. 9º; EC 103/2019, art. 3º",
+             "adq_especial": "Lei 8.213/1991, art. 57; EC 103/2019, art. 3º", "adq_professor_pontos": "Lei 8.213/1991, art. 29-C, § 3º; EC 103/2019, art. 3º",
+             "adq_professor": "Lei 8.213/1991, art. 56; EC 103/2019, art. 3º", "adq_rural": "Lei 8.213/1991, art. 48, § 1º; EC 103/2019, art. 3º"}
+ART_CARENCIA = "Lei 8.213/1991, arts. 24 e 25, II"
+
+
+def _art_regra(k: str) -> str:
+    k = (k or "").replace("_conv", "")
+    if k in ART_REGRA:
+        return ART_REGRA[k]
+    if "prof" in k:
+        return "EC 103/2019, arts. 15, § 3º, 16, § 2º, 19, § 1º, II, e 20, § 1º"
+    if "rural" in k:
+        return ART_REGRA["rural"]
+    return "EC 103/2019, arts. 15 a 21"
+
+
 def _regras_analise(regras, m, grau, gd, tc, tc_ec, esp, pcd, nasc, hoje, mag=0, rur=0, media=0.0, media_80=0.0) -> list:
     """Todas as regras analisadas: hoje cumpre ou não, o que falta em cada requisito, quando cumpre e a média de salários usada no valor."""
     out = []
     for r in regras:
         antiga = bool(r.get("adquirido"))  # direito adquirido: média dos 80% maiores salários desde 07/1994; regras novas: 100% dos salários (EC 103/2019, art. 26)
         mb = media_80 if antiga and media_80 else media
-        if antiga and media_80 and r.get("percentual") and not r.get("salario_minimo"):
-            r = dict(r, valor_estimado_centavos=int(round(media_80 * 100 * r["percentual"] / 100)))
         media_txt = ("salário mínimo (rural)" if r.get("rural_sm") or r.get("salario_minimo") else
                      f"{_brl(mb)} — " + ("80% maiores salários desde 07/1994 (regra antiga, Lei 9.876/1999)" if antiga and media_80 else
                                           "média informada; a regra antiga usa os 80% maiores salários, o que costuma dar mais" if antiga else
@@ -697,7 +717,11 @@ def _regras_analise(regras, m, grau, gd, tc, tc_ec, esp, pcd, nasc, hoje, mag=0,
         its = _requisitos(r, m, grau, gd, tc, tc_ec, esp, pcd, nasc, hoje, mag, rur)
         cumpre = bool(r.get("ja_cumpre") or r.get("adquirido")) or all(i["ok"] for i in its)
         quando = "já cumpre" if cumpre else (f"cumpre em {_dt(date.fromisoformat(r['cumpre_em']))}" if r.get("cumpre_em") else "não cumpre nos próximos anos")
-        out.append({"regra": r["nome"], "cumpre": cumpre, "quando": quando, "detalhe": r.get("detalhe") or "",
+        art = _art_regra(r.get("regra"))
+        for i in its:  # o artigo de cada requisito
+            i["artigo"] = ART_CARENCIA if i["rotulo"] == "Carência" else art
+        out.append({"regra": r["nome"], "cumpre": cumpre, "quando": quando, "detalhe": r.get("detalhe") or "", "artigo": art,
+                    "nao_cumpridos": [f"{i['rotulo']} ({i['artigo']}): tem {i['tem']}, precisa {i['precisa']}" + (f", faltam {i['falta']}" if i.get("falta") else "") for i in its if not i["ok"]],
                     "valor": (r.get("valor_estimado_centavos") or 0) / 100, "percentual": r.get("percentual"), "itens": its,
                     "media": mb, "media_texto": media_txt, "fator": r.get("fator"),
                     "falta": [f"{i['rotulo']}: faltam {i['falta']}" for i in its if not i["ok"] and i.get("falta")]})

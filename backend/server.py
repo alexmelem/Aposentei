@@ -20087,7 +20087,7 @@ async def _motor_exec(slug: str, dados: dict) -> dict:
         raise HTTPException(status_code=422, detail={"codigo": "MO-02", "texto": "Confira os dados informados: algum campo está em formato inválido."})
 
 
-async def _kinds_enviados(user_id: str, office_id: Optional[str] = None, case_id: Optional[str] = None, client_id: Optional[str] = None) -> set:
+async def _kinds_pasta(user_id: str, office_id: Optional[str] = None, case_id: Optional[str] = None, client_id: Optional[str] = None) -> set:
     """Tipos de documento já enviados (pasta do cliente): no espaço, os do cliente do caso; fora dele, os da própria pessoa."""
     if office_id:
         if not client_id and case_id:
@@ -20096,13 +20096,13 @@ async def _kinds_enviados(user_id: str, office_id: Optional[str] = None, case_id
         if client_id:
             k |= set(await db.office_client_docs.distinct("kind", {"office_id": office_id, "client_id": client_id, "deleted_at": None}))
         return k
-    return set(await db.documents.distinct("kind", {"user_id": user_id, "deleted_at": None, "problema": {"$ne": "ilegivel"}}))
+    return await _kinds_enviados(user_id)  # CNIS/PPP só contam depois de lidos
 
 
 async def _motor_guardar(slug: str, dados: dict, r: dict, user_id: str, office_id: Optional[str] = None, case_id: Optional[str] = None) -> str:
     rid = f"mr_{uuid.uuid4().hex[:14]}"
     with suppress(Exception):  # não pede de novo o documento que já está na pasta do cliente
-        _docenv.ajustar(r, await _kinds_enviados(user_id, office_id, case_id, dados.get("cliente_id") or dados.get("client_id")))
+        _docenv.ajustar(r, await _kinds_pasta(user_id, office_id, case_id, dados.get("cliente_id") or dados.get("client_id")))
     if slug == "mapa-auto-infracao" and office_id and _mot._data(dados.get("data_ciencia")):
         prazo = (_mot._data(dados["data_ciencia"]) + timedelta(days=30)).isoformat()
         chave = {"office_id": office_id, "numero": dados.get("numero") or rid}
@@ -20116,8 +20116,9 @@ async def _motor_guardar(slug: str, dados: dict, r: dict, user_id: str, office_i
         r["lembrete"] = prox.astimezone(TZ).strftime("%d/%m/%Y")
         r["achados"].append({"nivel": "ok", "texto": f"Lembrete agendado: em {r['lembrete']} avisamos para refazer o planejamento com o CNIS novo e a portaria do ano."})
     r["cliente"] = str(dados.get("cliente") or dados.get("nome") or "")[:120]  # o mesmo nome no app e no PDF
+    cpf_tit = None if office_id or dados.get("cliente") else ((await db.users.find_one({"user_id": user_id}, {"_id": 0, "cpf": 1})) or {}).get("cpf")  # consumidor: o CPF dele, como na tela
     r["em"] = now_utc().isoformat()
-    await db.motor_resultados.insert_one({"rid": rid, "slug": slug, "user_id": user_id, "office_id": office_id, "case_id": case_id, "dados": dados, "resultado": r, "em": now_utc()})
+    await db.motor_resultados.insert_one({"rid": rid, "slug": slug, "user_id": user_id, "office_id": office_id, "case_id": case_id, "dados": dados, "resultado": r, "em": now_utc(), **({"cpf_titular": cpf_tit} if cpf_tit else {})})
     if not office_id:  # profissional gera e já vê; o consumidor recebe o aviso para voltar ao relatório
         _acomp_bg(user_id, f"rel:{rid}", "Seu relatório está pronto", f"{r.get('titulo') or 'O resultado'} saiu. Veja o passo a passo de aplicação.", f"/servico/{slug}")
     return rid
@@ -20746,7 +20747,7 @@ def _motor_res_pdf(d: dict, marca: Optional[dict] = None, preparado: str = "", k
         pdf = _relpdf.gerar({**r, "titulo": titulo}, logo_png=logo if marca else _logo_bytes(), nome_marca=(marca or {}).get("nome") or "Aposentei!",
                             cliente=str(d["dados"].get("cliente") or d["dados"].get("nome") or ""), doc_id=f"#{d['rid'][-8:].upper()}",
                             emissao=_aware(d["em"]).astimezone(TZ).strftime("%d/%m/%Y"), descricao=desc or "",
-                            cpf=str(d["dados"].get("cpf") or ""), faixa="Relatório para o cliente", provas=bool(d.get("provas_paginas") or r.get("provas")))
+                            cpf=str(d["dados"].get("cpf") or d.get("cpf_titular") or ""), faixa="Relatório para o cliente", provas=bool(d.get("provas_paginas") or r.get("provas")))
     except Exception:  # nunca deixa o cliente sem o PDF: cai no modelo simples
         logging.exception("relatorio_pdf")
         pdf = _render_pdf(titulo, [p for p in paras if p], marca=marca)
@@ -22688,7 +22689,7 @@ async def _ficha_analise(cid: str, ctx: dict) -> tuple:
     if not cn.get("leitura"):
         raise HTTPException(status_code=422, detail={"codigo": "FC-07", "texto": "Leia o CNIS do cliente na ficha primeiro."})
     a = _ficha.analisar(cn["leitura"], datetime.now(TZ).date(), cn.get("regularizados"))
-    kinds = await _kinds_enviados(ctx["user_id"], ctx["office_id"], client_id=cid)
+    kinds = await _kinds_pasta(ctx["user_id"], ctx["office_id"], client_id=cid)
     for v in a["vinculos"]:  # a CTPS/holerite já enviados não são pedidos de novo
         v["acoes"] = _docenv.acoes(v["acoes"], kinds)
     a["documentos_enviados"] = _docenv.nomes(kinds)

@@ -296,7 +296,7 @@ function Resultado({ r, pdf, base, slug, testID }: { r: any; pdf: (tipo?: "pdf" 
       {r.documentos_enviados?.length ? (
         <View style={s.ach} testID={`${testID}-docs-pasta`}>
           <MaterialCommunityIcons name="folder-check-outline" size={22} color={colors.success} />
-          <Text style={[s.small, { flex: 1 }]}>Já estão na pasta do cliente e foram usados nesta análise: {r.documentos_enviados.join(", ")}. Não precisa enviar de novo.</Text>
+          <Text style={[s.small, { flex: 1 }]}>Já estão na pasta do cliente: {r.documentos_enviados.join(", ")}. Não precisa enviar de novo.</Text>
         </View>
       ) : null}
       {r.achados.map((a: any, i: number) => (

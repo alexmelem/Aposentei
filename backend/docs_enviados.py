@@ -67,8 +67,7 @@ def ajustar(r: dict, kinds) -> dict:
                 continue
             a = {**a, "texto": novo if novo.endswith(".") else novo + "."}
         ach.append(a)
-    ach.append({"nivel": "ok", "texto": "Já estão na pasta do cliente e foram usados nesta análise: " + ", ".join(nomes(kinds)) + ". Não precisa enviar de novo."})
-    r["achados"] = ach
+    r["achados"] = ach  # o aviso "já na pasta do cliente" aparece uma vez, no bloco próprio (tela e PDF)
     return r
 
 

@@ -1,0 +1,54 @@
+{
+  "summary": "Iter 263 tested the new report style, CNIS links with no exit date, the full rules analysis with what is missing and the salary average used, the LTCAT verdict (favorable/harmful) and not asking again for documents already sent. Backend unit tests: 20 of 23 pass. The 3 failures are real bugs: (1) a second definition of _kinds_enviados in server.py replaces the first, so a CNIS or PPP that was never read now counts as already sent; (2) in regras_analise, the acquired-right value using media_80 ignores the INSS ceiling; (3) an LTCAT marked 'Desfavorável' is classified as 'Neutro'. API tests: 4 of 4 pass (motor requerimento-beneficio returns regras_analise and documentos_enviados, the PDF returns 200 application/pdf, /ultimo works). Tested PDF content: CLIENTE, status badge, 'Todas as regras analisadas', 'Média usada', 'Pontos (idade + tempo)', 'Documentos na pasta do cliente', footer 'Plataforma privada...Sem vínculo com o INSS'. Two cases were not covered: there is no ready tempo especial record in the DB, so only _te_rel + gerar were checked as a unit (with and without LTCAT, both OK), and simulating LeituraDocs needs a Gemini reading, so avisos-fim was not checked in the UI. Frontend at 390x844: the new top section, the client card, the summary, the rules card (tapping a rule opens and closes it, shows 'Média usada', the bars and 'falta') and docs-pasta all render. No horizontal overflow, rule touch targets are 48-64px high. Deprecated packages / SafeAreaView issues: none checked or found in the files under review.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "server.py _kinds_enviados (lines 17218 and 20090)", "issue": "Duplicate function definition. The new one (line 20090, commit d8343b5) replaces the old one (line 17218), which only counted CNIS/PPP after they had been read (analysis). Every old caller (servico_pagina exigencias, _semdocs_lembrar -> _semdocs_recebido, the quiz/avaliar at 18152, 15461, 17358, 18040, 21161) now treats an unread CNIS/PPP as sent. Confirmed with real data: the test account has 5 CNIS without analysis, and the report says 'CNIS (extrato do INSS) ... foram usados nesta análise'.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "motores._regras_analise", "issue": "For an acquired-right rule with media_80, valor_estimado is recomputed as media_80*percentual without the ceiling/minimum-wage clamp (line 692). With media_80=20000 the analysis shows R$ 20.000 and R$ 17.440, but the table (tabela) shows R$ 8.475,55 (the ceiling). The values disagree between the table and the rules card."},
+      {"endpoint": "tempo_especial._ltcat", "issue": "efeito 'Desfavorável' (common AI wording) is matched by its first 5 letters and becomes 'Neutro' instead of 'Prejudicial'."},
+      {"endpoint": "docs_enviados.ajustar / MotorServico", "issue": "The text 'Já estão na pasta do cliente e foram usados nesta análise' is shown twice on screen: once in the docs-pasta box and again in achados, which has the same text appended. The claim 'usados nesta análise' is also wrong when the data were typed by hand or the document was never read."},
+      {"endpoint": "conferencia.cf04 / vinculos.AVISO_FIM_ESTIMADO", "issue": "The action 'Enviar a carteira de trabalho...' and the end-date warning ('envie a carteira com a baixa') ask for the CTPS even when it is already in the client's folder, which contradicts requirement (5)."},
+      {"endpoint": "_motor_res_pdf (consumidor)", "issue": "The PDF CPF only comes from dados.cpf. The screen (RelatorioTopo) shows the logged-in user's masked CPF when there is no client name, but the PDF never uses user.cpf, so the CPF is missing from the consumer PDF."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MotorServico Resultado", "issue": "The 'Já estão na pasta do cliente' message is duplicated (docs-pasta plus a green achado with the same text).", "testID": "servico-motor-res-docs-pasta", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Documents already in the folder", "issue": "Because of the duplicate _kinds_enviados, an unread CNIS is reported as 'já analisado' in the report and in the PDF ('Documentos na pasta do cliente (já analisados)').", "affected_testIDs": ["servico-motor-res-docs-pasta"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter263_relatorio_estilo_regras_ltcat.py",
+    "/app/backend/tests/test_iter263_api_motor_pdf.py",
+    "/app/test_reports/pytest/pytest_iter263.xml"
+  ],
+  "action_items": [
+    "Remove or rename the duplicate _kinds_enviados (server.py:17218 vs 20090). Keep the CNIS/PPP-only-when-read filter (analysis) in the version used by the motors as well, and pass the right function to each old caller.",
+    "In motores._regras_analise, apply the same clamp max(sm, min(teto, v)) when recomputing valor_estimado with media_80 (or reuse the value already clamped in requerimento_beneficio).",
+    "In tempo_especial._ltcat, map 'Desfavorável'/'desfavoravel'/'contrário' to 'Prejudicial'.",
+    "Avoid showing the docs-pasta message twice (drop the achado or the box), and change 'foram usados nesta análise' when the documents were not actually read.",
+    "In cf04 and AVISO_FIM_ESTIMADO, when the CTPS is already in the folder, ask for something else (TRCT, FGTS statement, registration record).",
+    "In the consumer PDF, use user.cpf (masked) when dados has no cpf, to match the screen.",
+    "Update the stale tests broken by the intentional format change: test_iter215 (table title and column indexes), test_iter216/218/219/220/221 (new 'Média usada' column, PDF title 'A regra mais vantajosa' without 'para você'), test_iter250 (criterios.lista now returns 3-tuples and always includes LTCAT in tempo_especial)."
+  ],
+  "critical_code_review_comments": [
+    "server.py has 24k+ lines and should be split into modules. A duplicate definition (_kinds_enviados) went unnoticed in it.",
+    "motores.py has 1.7k+ lines.",
+    "test_motor_estorno_puro::test_ar_anual_em_credito fails (600 != 155). It is unrelated to this iteration (credit pricing) but is outdated."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter263_relatorio_estilo_regras_ltcat.py (new)",
+    "/app/backend/tests/test_iter263_api_motor_pdf.py (new)"
+  ],
+  "success_rate": {"backend": "87% (unit 20/23, API 4/4)", "frontend": "100% of the flows tested (MotorServico); LeituraDocs avisos-fim and LtcatCard on screen not tested (they need an AI reading or a ready TE)"},
+  "seed_data_creation": "1 motor_resultados record (requerimento-beneficio, cliente TEST_Cliente) created by the API test and then deleted by rid, along with its acomp_avisos entry. The user's last consulta for requerimento-beneficio still holds the TEST data.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: CPF 99856982901 + PIN 0482 at /pin, or POST /api/auth/senha/entrar {cpf, senha: teste123}. MotorServico result testIDs use the prefix 'servico-motor-res-' (topo, ficha, resumo, regras, regras-{i}, regras-{i}-media, docs-pasta). There is no ready tempo_especial in the DB. The old failures in iter150 and iter222 (428) are known.",
+  "rca_of_issue": "_kinds_enviados: commit d8343b5 added `async def _kinds_enviados(user_id, office_id=None, case_id=None, client_id=None)` at line 20090. In Python the last module-level definition wins, so the version at line 17218 (filter `kind not in (cnis, ppp) or analysis`) is no longer used anywhere. Reproduction: the test account has an unread CNIS; POST /api/motores/requerimento-beneficio -> documentos_enviados includes 'CNIS (extrato do INSS)'."
+}

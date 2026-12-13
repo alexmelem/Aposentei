@@ -226,7 +226,7 @@ def cf04(e, p, base):
     return resultado("CF-04", "divergente", [{"id": v.get("id"), "descricao": f"{v.get('empregador')} desde {_br(_d(v['inicio']))}, sem data de fim"
                                               + (f"; considerado até {_br(_d(_fim_ultima(v)))}, dia 1º do mês da última remuneração" if _fim_ultima(v) else "")} for v in abertos],
                      [v.get("ancora") for v in abertos], f"{len(abertos)} vínculo(s) com início e sem data de fim.", _conf(*abertos), base,
-                     {"tipo": "divergencia", "acao": "Enviar a carteira de trabalho ou o termo de rescisão com a data de saída."})
+                     {"tipo": "divergencia", "acao": "Enviar o termo de rescisão ou o extrato do FGTS com a data de saída (ou a carteira com a baixa, se ainda não enviou)."})
 
 
 def cf05(e, p, base):

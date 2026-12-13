@@ -41,7 +41,7 @@ def _d(v):
 
 
 AVISO_FIM_ESTIMADO = ("O CNIS não mostra a data de saída deste vínculo. O app considerou como fim o dia 1º do mês da última remuneração "
-                      "({fim}). Se você trabalhou depois disso, envie a carteira com a baixa ou o termo de rescisão e peça o acerto no Meu INSS.")
+                      "({fim}). Se você trabalhou depois disso, envie o termo de rescisão ou o extrato do FGTS (ou a carteira com a baixa, se ainda não enviou) e peça o acerto no Meu INSS.")
 
 
 def fim_pela_ultima(ultima) -> date | None:
