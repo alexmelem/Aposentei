@@ -167,7 +167,7 @@ def _folha(itens: dict):
             lista.insert(0, {**base, "slug": "folha-pagamento", "nome": "Folha de pagamento — cadastro, cálculo e documentos",
                              "descricao": "Cadastre empresas e funcionários ou importe a planilha, lance o mês e emita holerites, resumo, guias, férias, 13º e rescisão.",
                              "saida_permitida": "holerites, resumo da folha, guias, valores para a DCTFWeb e o DARF, lançamentos contábeis, recibos de férias e 13º, termo de rescisão",
-                             "adicional_mensal": 100.0, "modelo": "adicional_recorrente"})  # dez/2026: adicional de R$ 100/mês na Assinatura
+                             "adicional_mensal": 49.90, "modelo": "adicional_recorrente"})  # dez/2026: adicional de R$ 49,90/mês na Assinatura (valor da menor assinatura)
 
 
 def _enquadramento(itens: dict):

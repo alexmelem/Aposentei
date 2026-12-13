@@ -98,6 +98,7 @@ function PlanosTela() {
         </View>
         <Text style={styles.lead}>Assinatura: acesso a qualquer serviço do seu perfil, sem cobrar por serviço. Quanto maior o ciclo, maior o desconto.</Text>
         <Text style={styles.muted} testID="planos-uso-justo">Cada serviço que usa IA gasta 1 crédito: Básico 5, Intermediário 10 e Pró 20 por mês (não acumulam).{((planos || [])[0]?.pacotes_uso || []).length ? ` Acabou? Pacotes de ${((planos || [])[0]?.pacotes_uso || []).map((x: any) => `${x.creditos} créditos por ${brl(x.valor)}`).join(", ")}.` : ""}</Text>
+        <Text style={styles.muted} testID="planos-crm">Serviços vendidos só pela assinatura (sem compra avulsa). O CRM vem incluído no Intermediário e no Pró. Adicionais (marca própria, IA por conversa, folha de pagamento e peças judiciais): R$ 49,90 por mês cada.</Text>
 
         {sub?.bloqueado ? <Text style={[styles.lead, { color: colors.error, fontWeight: "700" }]} testID="plans-bloqueado">Uso dos serviços bloqueado por atraso. Pague a cobrança em aberto para desbloquear na hora.</Text> : null}
         {sub?.aviso_cobranca?.invoice_url ? (

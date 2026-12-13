@@ -14,7 +14,7 @@ import { cs, TERMOS_PADRAO } from "./estilo";
 
 type Fab = (a: { label: string; onPress: () => void } | null) => void;
 
-/** CRM do espaço: funil, tarefas e (na versão web) a caixa do WhatsApp. Ativo por 2 créditos ao mês. */
+/** CRM do espaço: funil, tarefas e (na versão web) a caixa do WhatsApp. Incluído nos planos Intermediário e Pró. */
 export function CrmEscritorio({ wide, onFab }: { wide: boolean; onFab?: Fab }) {
   const [aba, setAba] = useState("funil");
   const [t, setT] = useState(TERMOS_PADRAO);  // nomes do modelo do perfil (escritório, contábil ou empresa)

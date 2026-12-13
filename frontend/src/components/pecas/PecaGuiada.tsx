@@ -14,7 +14,7 @@ import { useAuth } from "@/src/utils/auth";
 export const PECA_SLUGS = ["recurso-negativa", "recurso-indeferimento", "recurso-indeferimento-trabalhador", "peca-judicial-recurso", "acao-justica", "peticao-revisao", "analise-revisao", "revisao-beneficio",
   "tese-defensiva-auto", "guia-defesa-administrativa", "guia-orientacao-defesa"];
 const ERROS: Record<string, string> = {
-  servico_nao_pago: "Este serviço ainda não foi pago.", servico_nao_consumido: "Use o crédito do serviço antes de montar a peça.", peca_adicional: "Criar peças judiciais é o adicional de R$ 60,00 por mês da Assinatura. Adicione em Planos.",
+  servico_nao_pago: "Este serviço ainda não foi pago.", servico_nao_consumido: "Use o crédito do serviço antes de montar a peça.", peca_adicional: "Criar peças judiciais é o adicional de R$ 49,90 por mês da Assinatura. Adicione em Planos.",
   relato_curto: "Conte os fatos do caso (pelo menos 2 frases) ou escolha um caso compartilhado pelo cliente.", limite_pecas_dia: "Limite diário de minutas atingido. Tente amanhã.",
   peca_ja_gerada: "Este caso já tem a peça para esse benefício. Use as revisões; outra peça só se mudar a espécie do benefício.",
   ia_indisponivel: "A IA não respondeu agora. Tente de novo em instantes.", fora_do_escopo: "O cliente não compartilhou o relatório deste caso.",

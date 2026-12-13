@@ -18021,7 +18021,7 @@ async def peca_questionario_aberto(slug: str, grau: str = "primeiro_grau", user=
 
 
 async def _peca_liberada(ctx: dict):
-    """Assinatura jurídico: criar a peça judicial é o adicional de R$ 60/mês (conta interna não paga)."""
+    """Assinatura jurídico: criar a peça judicial é o adicional de R$ 49,90/mês (conta interna não paga)."""
     if ctx.get("isento"):
         return
     sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "ilimitado": 1, "status": 1, "peca": 1}) or {}
@@ -19424,8 +19424,8 @@ class BillingOrderIn(BaseModel):
     periodicidade: str = "mensal"
     marca_propria: bool = False
     ia: bool = False
-    peca: bool = False  # adicional de peça judicial (R$ 60/mês), só advogado e escritório com Assinatura
-    folha: bool = False  # adicional da folha de pagamento (R$ 100/mês), só contador e empresa com Assinatura
+    peca: bool = False  # adicional de peça judicial (R$ 49,90/mês), só advogado e escritório com Assinatura
+    folha: bool = False  # adicional da folha de pagamento (R$ 49,90/mês), só contador e empresa com Assinatura
     assentos_extra: int = Field(0, ge=0, le=50)
     pacote_creditos: int = Field(0, ge=0, le=500)
 
@@ -21571,7 +21571,7 @@ class FolhaLancIn(BaseModel):
 
 
 async def _folha_ctx(ctx: dict):
-    """Folha: só contador e empresa, com o adicional da folha (R$ 100/mês) na Assinatura ativa. Conta interna não paga."""
+    """Folha: só contador e empresa, com o adicional da folha (R$ 49,90/mês) na Assinatura ativa. Conta interna não paga."""
     if ctx["office"]["kind"] not in _cob.FOLHA_KINDS:
         raise HTTPException(status_code=403, detail="folha_so_contador_empresa")
     if ctx.get("isento"):
@@ -22928,11 +22928,8 @@ class CrmTarefaPatch(BaseModel):
     lembrete_email: Optional[bool] = None
 
 
-CRM_CUSTO_MES = 2  # créditos por mês para manter o CRM ativo no espaço
-
-
 async def _crm_cobrar(ctx: dict, n: int) -> Optional[str]:
-    """Debita créditos do saldo único do espaço (sem cobrança para conta isenta). Devolve o grant para estorno."""
+    """Serviço com IA dentro do CRM: debita créditos do saldo único do espaço (conta isenta não paga). Devolve o grant para estorno."""
     if ctx.get("isento"):
         return None
     try:
@@ -22941,73 +22938,33 @@ async def _crm_cobrar(ctx: dict, n: int) -> Optional[str]:
         raise HTTPException(status_code=402, detail="saldo_insuficiente")
 
 
-async def _crm_ativar(ctx: dict) -> datetime:
-    o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "crm_ativo_ate": 1})
-    base = max(now_utc(), _aware(o["crm_ativo_ate"])) if o and o.get("crm_ativo_ate") else now_utc()
-    gid = await _crm_cobrar(ctx, CRM_CUSTO_MES)
-    ate = base + timedelta(days=30)
-    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"crm_ativo_ate": ate, "crm_renovar": True}})
-    await db.office_crm_cobrancas.insert_one({"office_id": ctx["office_id"], "creditos": 0 if ctx.get("isento") else CRM_CUSTO_MES, "grant_id": gid,
-                                              "por": ctx["user_id"], "ate": ate, "em": now_utc()})
-    return ate
+CRM_PLANOS_NIVEL = ("_inter", "_pro")  # dez/2026: o CRM vem incluído (sem custo) só nas assinaturas Intermediário e Pró
+
+
+async def _crm_plano(ctx: dict) -> tuple:
+    """(liberado, nome do nível): CRM incluso no Intermediário e no Pró; conta interna (isenta) sempre liberada."""
+    if ctx.get("isento"):
+        return True, "Conta interna"
+    sub = await db.subscriptions.find_one({"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "status": "ativa", "cancelada_em": None},
+                                          {"_id": 0, "plano": 1}, sort=[("ciclo_inicio", DESCENDING)])
+    plano = (sub or {}).get("plano") or ""
+    ok = plano.endswith(CRM_PLANOS_NIVEL) and plano in _cob.ILIMITADOS
+    return ok, (_cob.ILIMITADOS.get(plano) or {}).get("nivel") or ""
 
 
 async def crm_ctx(ctx=Depends(office_ctx)) -> dict:
-    """O CRM fica ativo por 30 dias a cada 2 créditos; renova sozinho no primeiro acesso depois do vencimento, se houver saldo."""
-    o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "crm_ativo_ate": 1, "crm_renovar": 1})
-    if o and o.get("crm_ativo_ate") and _aware(o["crm_ativo_ate"]) > now_utc():
-        return ctx
-    if o and o.get("crm_ativo_ate") and o.get("crm_renovar"):
-        lock = await db.offices.update_one({"office_id": ctx["office_id"], "crm_ativo_ate": o["crm_ativo_ate"],
-                                            "$or": [{"crm_renovando": None}, {"crm_renovando": {"$lt": now_utc() - timedelta(minutes=1)}}]},
-                                           {"$set": {"crm_renovando": now_utc()}})
-        if lock.modified_count:
-            try:
-                await _crm_ativar(ctx)
-                return ctx
-            except HTTPException:
-                pass
-            finally:
-                await db.offices.update_one({"office_id": ctx["office_id"]}, {"$unset": {"crm_renovando": ""}})
-        else:  # outra requisição está renovando agora: espera o resultado dela
-            for _ in range(30):
-                await asyncio.sleep(0.1)
-                o2 = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "crm_ativo_ate": 1})
-                if o2 and o2.get("crm_ativo_ate") and _aware(o2["crm_ativo_ate"]) > now_utc():
-                    return ctx
-    raise HTTPException(status_code=402, detail="crm_inativo")
+    """CRM só no Intermediário e no Pró (incluído, sem custo); os serviços com IA dentro do CRM continuam gastando crédito."""
+    ok, _ = await _crm_plano(ctx)
+    if not ok:
+        raise HTTPException(status_code=402, detail="crm_plano")
+    return ctx
 
 
 @api.get("/office/crm/estado")
 async def crm_estado(ctx=Depends(office_ctx)):
-    o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "crm_ativo_ate": 1, "crm_renovar": 1})
-    ate = _aware(o["crm_ativo_ate"]) if o and o.get("crm_ativo_ate") else None
-    sd = await _cob.saldo(db, ctx.get("cobra_office_id") or ctx["office_id"])
-    return {"ativo": bool(ate and ate > now_utc()), "ate": ate.isoformat() if ate else None, "renovar": bool((o or {}).get("crm_renovar")),
-            "custo": CRM_CUSTO_MES, "saldo": sd["total"], "isento": bool(ctx.get("isento")), "pode": ctx["role"] == "proprietario" or bool(ctx.get("isento"))}
-
-
-class CrmRenovarIn(BaseModel):
-    renovar: bool
-
-
-@api.post("/office/crm/ativar")
-async def crm_ativar_rota(ctx=Depends(office_ctx)):
-    if ctx["role"] != "proprietario" and not ctx.get("isento"):
-        raise HTTPException(status_code=403, detail="so_proprietario")
-    o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "crm_ativo_ate": 1})
-    if o and o.get("crm_ativo_ate") and _aware(o["crm_ativo_ate"]) > now_utc():  # já ativo (clique duplo): não cobra de novo
-        return {"ativo": True, "ate": _aware(o["crm_ativo_ate"]).isoformat(timespec="milliseconds")}
-    ate = await _crm_ativar(ctx)
-    return {"ativo": True, "ate": ate.isoformat(timespec="milliseconds")}
-
-
-@api.post("/office/crm/renovacao")
-async def crm_renovacao(body: CrmRenovarIn, ctx=Depends(office_ctx)):
-    if ctx["role"] != "proprietario" and not ctx.get("isento"):
-        raise HTTPException(status_code=403, detail="so_proprietario")
-    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"crm_renovar": body.renovar}})
-    return {"ok": True}
+    ok, nivel = await _crm_plano(ctx)
+    return {"ativo": ok, "nivel": nivel, "isento": bool(ctx.get("isento")), "pode": ctx["role"] == "proprietario" or bool(ctx.get("isento")),
+            "planos": ["Intermediário", "Pró"]}
 
 
 def _crm_tudo(ctx: dict) -> bool:

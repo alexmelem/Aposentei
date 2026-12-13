@@ -19,10 +19,11 @@ PLANOS = {  # planilha v12 (dez/2026): crédito proporcional ao preço (preço �
     "multi": {"nome": "Plano Multi", "creditos": 1200, "assentos": 12, "casos": 44, "processos_mes": 82, "mensal": 1549.0, "anual": 14870.40},
 }
 ASSENTO_EXTRA = {"escritorio": 49.90, "pro": 49.90, "multi": 49.90}  # por assento, por mês (v12)
-TAXAS = {"marca_propria": ("Marca própria", 149.0), "ia": ("Adicional de IA: usar os serviços conversando com a IA (150 conversas por mês)", 129.0),
+ADICIONAL_MES = 49.90  # dez/2026: cada serviço adicional custa o valor da menor assinatura (Básico), por mês
+TAXAS = {"marca_propria": ("Marca própria", ADICIONAL_MES), "ia": ("Adicional de IA: usar os serviços conversando com a IA (150 conversas por mês)", ADICIONAL_MES),
          "assento": ("Usuário extra", 49.90),
-         "folha": ("Folha de pagamento: adicional da Assinatura (cadastro, cálculo, documentos e envio ao cliente)", 100.0)}
-TAXAS["peca"] = ("Peças judiciais: adicional da Assinatura (minutas de peças para os casos)", 60.0)
+         "folha": ("Folha de pagamento: adicional da Assinatura (cadastro, cálculo, documentos e envio ao cliente)", ADICIONAL_MES)}
+TAXAS["peca"] = ("Peças judiciais: adicional da Assinatura (minutas de peças para os casos)", ADICIONAL_MES)
 FOLHA_KINDS = ("contabil", "empresa")
 PECA_KINDS = ("escritorio",)  # adicional de peça judicial: só na assinatura jurídico (advogado e escritório)
 TESTE_PLANO = {"escritorio": "ilim_escritorio", "contabil": "ilim_contador", "empresa": "ilim_empresa"}  # link de teste de 24 h  # adicional da folha: só na assinatura do contador e da empresa
