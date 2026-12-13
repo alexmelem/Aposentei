@@ -1,0 +1,37 @@
+{
+  "summary": "Iter 257 tested three things: the list of missing documents ('faltam'), the proofs attached to the special-time PDF, and the case selector for the CNIS/PPP reading. Backend: 8 of the 10 new tests pass (test_iter257_pendencias_provas.py), and the regression suites test_iter255 and test_iter256 pass 24/24. For leitura-cnis-ppp, 'faltam' goes 2 -> 1 -> 0 when files are uploaded with kind cnis, then ctps, then ppp. It also works when the kind comes only from the file name (ppp/carteira). GET /office/consultas and GET /consultas (client) both return 'faltam'. The special-time PDF had 1 page without proofs and 6 pages with them (1 cover page + 4 proof sheets, PPP and carteira for each of the 2 periods). That holds both with an explicit kind and with the kind taken from the file name. A 'processando' record returns 409 and another office's record returns 404. POST /office/leitura/ia with an invalid case_id returns 404 before the AI is called (no AI credits spent). The 2 failures: the leitura-cnis and leitura-ppp consultas keep listing the document as missing ('CNIS' / 'PPP') after it was uploaded through /arquivos with kind cnis or ppp. Frontend at 390x844: every requested flow passed. On /office-tools?aba=leitura the tools-caso selector shows tools-caso-nenhum and tools-caso-<id>. Switching case or document clears the reading, the reading comes back when returning to case A, and ?caso= pre-selects the case. On Meu Escritório, office-ultimos-faltam-<id> shows 'Falta enviar: Carteira de Trabalho, PPP de cada empresa'. Opening the item goes to /espaco-servico/leitura-cnis-ppp?caso=A; case B does not show A's file and 'Falta anexar' is shown. The client sees 'Falta enviar' on /consultas and on the home screen. No deprecated Expo packages appear in the files reviewed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/office/consultas/servico/{leitura-cnis|leitura-ppp} (_consulta_faltam / _consulta_exige)", "issue": "_consulta_exige returns kinds 'CNIS' and 'PPP_FORMAL+PPP_CONTEUDO'. The 'chave' rule also ignores 'ppp', because it only applies to words longer than 3 letters. So a file uploaded with kind 'cnis'/'ppp' (lowercase, from /arquivos or _kind_do_nome) is never counted. Example: leitura-cnis with kind=cnis and a file named 'extrato_previdenciario.pdf' still has faltam ['CNIS']; leitura-ppp with kind=ppp and a file named 'ppp_empresa.pdf' still has faltam ['PPP']. The real flow (/office/leitura/ia stores kind=documento) is not affected. Fix: compare in lowercase and accept the kinds 'cnis'/'ppp' (for example map exige to ('cnis','CNIS') and ('ppp','PPP'), and check k.lower() against {x.lower() for x in kinds})."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/office-tools aba CNIS e PPP (tools-caso)", "issues": ["A long case title chip ('Previdenciário · 0010423-88.2024.5.02.0001') runs past the card's right edge at 390px. The chip has no maxWidth or numberOfLines. The same happens in espaco-caso.", "Chips show only c.title. /espaco-servico shows 'client_name · title', so office-tools is inconsistent, and the client name helps tell cases apart.", "casos.slice(0,20): if the case passed in ?caso= is beyond the first 20, it is selected but its chip never appears."]},
+      {"screen": "Meu Escritório > Últimos serviços usados (office-ultimos)", "issues": ["'Falta enviar: Carteira de Trabalho, PPP de cada ...' is cut off by numberOfLines={2} at 390px, which hides the key information. Use 3 lines or shorter labels (e.g. 'Carteira, PPP')."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter257_pendencias_provas.py", "/app/backend/tests/ui_setup_iter257.py", "/app/test_reports/pytest/iter257.xml"],
+  "action_items": [
+    "Fix _consulta_faltam/_consulta_exige so it matches kinds without regard to case: leitura-cnis should accept kind 'cnis' and leitura-ppp should accept kind 'ppp' and file names containing 'ppp'. Then re-run test_iter257 TestFaltam::test_faltam_leitura_cnis_kind_minusculo and test_faltam_leitura_ppp.",
+    "Optional: in tools-caso/espaco-caso chips set a maxWidth plus numberOfLines={1} so long titles do not overflow, and show the client name in the office-tools chips.",
+    "Optional: raise numberOfLines for the 'Falta enviar' text in ConsultasLista, or shorten the document names."
+  ],
+  "critical_code_review_comments": [
+    "_pagina_da_prova uses _DATA_RE (dd/mm/aaaa). If the special-time result ever stores periods as ISO dates (AAAA-MM-DD), the page is never found and the sheet falls back to page 1 with the 'Atenção' note. Normalize the dates to dd/mm/aaaa before searching.",
+    "/office/consultas/servico/{slug}/arquivos accepts any free-text 'kind' (only truncated to 20 characters) with no whitelist.",
+    "office-tools 'Gerar resumo da leitura' (/office/leitura) does not send case_id. Only CaseSaveBar ties the result to the case, which is fine if intended.",
+    "The consumer special-time PDF path (_provas_te with no office_id, using _docs_de) was not exercised."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter257_pendencias_provas.py", "/app/backend/tests/ui_setup_iter257.py"],
+  "success_rate": {"backend": "94% (32/34 incl. regression)", "frontend": "100%"},
+  "seed_data_creation": "Created and then removed: 3 TEST_ caso iter257 cases, 2 TEST_ UI257 cases, TEST_ consultas (concluded), te_TEST* tempo_especial records (deleted), and a planted client consulta cq_TEST* (deleted). DB check: 0 left over.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run python tests/ui_setup_iter257.py to set up the UI data (writes /tmp/ui257.json); 'limpar' undoes it. To log in the UI, put the token from /auth/login (owner) or /auth/senha/entrar (client) JSON-encoded in localStorage 'inss_facil_token'. Office: of_a9afc3c07a08. To test the special-time PDF, insert a tempo_especial record with status pronto and set te_id on the case's consulta. Proof sheets are images, so count PDF pages to verify them.",
+  "rca_of_issue": "leitura-cnis/leitura-ppp 'faltam': _consulta_exige uses the leitura/ia document codes ('CNIS', 'PPP_FORMAL+PPP_CONTEUDO') as kinds, while _kind_do_nome and the /arquivos kind are lowercase ('cnis', 'ppp'). The name rule (chave longer than 3 letters) leaves out 'ppp'."
+}

@@ -81,7 +81,7 @@ export default function EspacoServico() {
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
               <Pressable testID="espaco-caso-nenhum" onPress={() => setCasoId(null)} style={[s.chip, !casoId && s.chipOn]}><Text style={[s.small, !casoId && { color: colors.onBrandPrimary }]}>Sem caso</Text></Pressable>
               {casos.slice(0, 20).map((c) => (
-                <Pressable key={c.case_id} testID={`espaco-caso-${c.case_id}`} onPress={() => setCasoId(c.case_id)} style={[s.chip, casoId === c.case_id && s.chipOn]}><Text style={[s.small, casoId === c.case_id && { color: colors.onBrandPrimary }]}>{c.client_name ? `${c.client_name} · ` : ""}{c.title}</Text></Pressable>
+                <Pressable key={c.case_id} testID={`espaco-caso-${c.case_id}`} onPress={() => setCasoId(c.case_id)} style={[s.chip, { maxWidth: "100%" }, casoId === c.case_id && s.chipOn]}><Text numberOfLines={1} style={[s.small, casoId === c.case_id && { color: colors.onBrandPrimary }]}>{c.client_name ? `${c.client_name} · ` : ""}{c.title}</Text></Pressable>
               ))}
             </View>
           </View>) : null}

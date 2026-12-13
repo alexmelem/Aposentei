@@ -20,8 +20,8 @@ const EST: Record<string, string> = { nao_verificavel: "Não encontrado no docum
 
 function Chip({ on, t, onPress, testID }: { on: boolean; t: string; onPress: () => void; testID: string }) {
   return (
-    <Pressable testID={testID} accessibilityRole="button" onPress={onPress} style={[s.chip, on && s.chipOn]}>
-      <Text style={[s.chipT, on && { color: colors.onBrandPrimary }]}>{t}</Text>
+    <Pressable testID={testID} accessibilityRole="button" onPress={onPress} style={[s.chip, { maxWidth: "100%" }, on && s.chipOn]}>
+      <Text style={[s.chipT, on && { color: colors.onBrandPrimary }]} numberOfLines={1}>{t}</Text>
     </Pressable>
   );
 }

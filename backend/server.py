@@ -20175,7 +20175,7 @@ def _consulta_exige(slug: str) -> list:
     if slug in TE_SLUGS:
         return [("cnis", "CNIS com remunerações"), ("ctps", "Carteira de Trabalho"), ("ppp", "PPP de cada empresa")]
     if slug in ("leitura-cnis", "leitura-ppp"):
-        return [("CNIS", "CNIS")] if slug == "leitura-cnis" else [("PPP_FORMAL+PPP_CONTEUDO", "PPP")]
+        return [("cnis", "CNIS")] if slug == "leitura-cnis" else [("ppp", "PPP")]
     m = _mot.MOTOR_DE.get(slug)
     return [(d["kind"], d["nome"]) for d in _mot.esquema(m)["documentos"]] if m else []
 
@@ -20185,7 +20185,7 @@ async def _consulta_faltam(c: dict) -> list:
     exige = _consulta_exige(c.get("slug") or "")
     if not exige:
         return []
-    kinds = {a.get("kind") for a in c.get("arquivos") or [] if a.get("kind")}
+    kinds = {"ppp" if "PPP" in str(a.get("kind")) else str(a.get("kind")).lower() for a in c.get("arquivos") or [] if a.get("kind")}
     textos = [str(a.get("nome") or "").lower() for a in c.get("arquivos") or []] + [str(x).lower() for x in c.get("docs_meus") or []] + \
         [str(((c.get("leitura") or {}).get("tipo_documento")) or "").lower()]
     kinds |= {_kind_do_nome(t) for t in textos} - {""}

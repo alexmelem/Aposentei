@@ -43,7 +43,7 @@ export function ConsultasLista({ modo, limite = 30, titulo, vazio, verTodas, tes
                 <View style={[s.etapa, { borderColor: COR[c.etapa] || colors.muted }]}><Text style={[s.etapaT, { color: COR[c.etapa] || colors.muted }]}>{c.etapa}</Text></View>
                 <Text style={s.small}>{c.n_arquivos ? `${c.n_arquivos} arquivo(s) · ` : ""}{new Date(c.atualizado_em).toLocaleDateString("pt-BR")}</Text>
               </View>
-              {c.faltam?.length ? <Text style={s.falta} numberOfLines={2} testID={`${testID}-faltam-${c.consulta_id}`}>Falta enviar: {c.faltam.join(", ")}</Text> : null}
+              {c.faltam?.length ? <Text style={s.falta} testID={`${testID}-faltam-${c.consulta_id}`}>Falta enviar: {c.faltam.join(", ")}</Text> : null}
             </View>
             <MaterialCommunityIcons name="chevron-right" size={24} color={colors.muted} />
           </Pressable>

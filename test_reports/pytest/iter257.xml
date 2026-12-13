@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="10" time="8.629" timestamp="2026-12-13T16:29:10.080293+00:00" hostname="agent-env-a93e9415-a055-45ac-bd5c-7591034523ec"><testcase classname="tests.test_iter257_pendencias_provas.TestFaltam" name="test_faltam_2_1_0" time="2.801" /><testcase classname="tests.test_iter257_pendencias_provas.TestFaltam" name="test_faltam_pelo_nome" time="0.656" /><testcase classname="tests.test_iter257_pendencias_provas.TestFaltam" name="test_faltam_leitura_cnis_kind_minusculo" time="0.561"><failure message="AssertionError: enviado CNIS (kind=cnis, nome 'extrato') e ainda falta: ['CNIS']&#10;assert ['CNIS'] == []&#10;  &#10;  Left contains one more item: 'CNIS'&#10;  &#10;  Full diff: (-: missing in left side, +: extra in left side)&#10;  - []&#10;  + [&#10;  +     'CNIS',&#10;  + ]">tests/test_iter257_pendencias_provas.py:131: in test_faltam_leitura_cnis_kind_minusculo
+    assert f == [], f"enviado CNIS (kind=cnis, nome 'extrato') e ainda falta: {f}"
+E   AssertionError: enviado CNIS (kind=cnis, nome 'extrato') e ainda falta: ['CNIS']
+E   assert ['CNIS'] == []
+E     
+E     Left contains one more item: 'CNIS'
+E     
+E     Full diff: (-: missing in left side, +: extra in left side)
+E     - []
+E     + [
+E     +     'CNIS',
+E     + ]</failure></testcase><testcase classname="tests.test_iter257_pendencias_provas.TestFaltam" name="test_faltam_leitura_ppp" time="0.437"><failure message="AssertionError: enviado PPP (kind=ppp, nome 'ppp') e ainda falta: ['PPP']&#10;assert ['PPP'] == []&#10;  &#10;  Left contains one more item: 'PPP'&#10;  &#10;  Full diff: (-: missing in left side, +: extra in left side)&#10;  - []&#10;  + [&#10;  +     'PPP',&#10;  + ]">tests/test_iter257_pendencias_provas.py:140: in test_faltam_leitura_ppp
+    assert f == [], f"enviado PPP (kind=ppp, nome 'ppp') e ainda falta: {f}"
+E   AssertionError: enviado PPP (kind=ppp, nome 'ppp') e ainda falta: ['PPP']
+E   assert ['PPP'] == []
+E     
+E     Left contains one more item: 'PPP'
+E     
+E     Full diff: (-: missing in left side, +: extra in left side)
+E     - []
+E     + [
+E     +     'PPP',
+E     + ]</failure></testcase><testcase classname="tests.test_iter257_pendencias_provas.TestFaltam" name="test_cliente_consultas_tem_faltam" time="0.606" /><testcase classname="tests.test_iter257_pendencias_provas.TestProvasTE" name="test_pdf_tem_anexo" time="1.151" /><testcase classname="tests.test_iter257_pendencias_provas.TestProvasTE" name="test_pdf_kind_pelo_nome" time="0.957" /><testcase classname="tests.test_iter257_pendencias_provas.TestProvasTE" name="test_processando_409" time="0.286" /><testcase classname="tests.test_iter257_pendencias_provas.TestProvasTE" name="test_pdf_de_outro_escritorio_404" time="0.287" /><testcase classname="tests.test_iter257_pendencias_provas.TestLeituraCaso" name="test_leitura_ia_caso_invalido" time="0.728" /></testsuite></testsuites>
