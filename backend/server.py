@@ -20401,8 +20401,9 @@ async def _folhas_de_provas(itens: list, limite: int = 8) -> list:
                 b = cache[a["storage_path"]]
                 pdf_ = b[:4] == b"%PDF"
                 pg = await run_in_threadpool(_pagina_da_prova, b, usado) if pdf_ else 1
-                if pdf_ and not pg and len(cands) > 1:
+                if pdf_ and not pg and a is not cands[-1]:
                     continue  # procura no próximo arquivo
+                achou = bool(pg) or not pdf_
                 pg = pg or 1
                 if (a["storage_path"], pg, titulo) in feitas:
                     break
@@ -20411,6 +20412,8 @@ async def _folhas_de_provas(itens: list, limite: int = 8) -> list:
                 leg = [f"Prova {len(folhas) + 1}: {titulo}", f"Dado usado: {usado}", f"Documento: {a.get('nome')}" + (f", página {pg}" if pdf_ else "")]
                 if div:
                     leg.append(f"Divergência: {div}")
+                if not achou:
+                    leg.append("Atenção: o dado não foi localizado no texto deste documento; confira a página.")
                 folhas.append(await run_in_threadpool(_folha_prova, img, leg))
                 break
             except Exception as e:
@@ -20436,8 +20439,8 @@ async def _juntar_provas(pdf: bytes, folhas: list) -> bytes:
 async def _provas_te(o: dict, pdf: bytes) -> bytes:
     """Tempo especial: para cada período, a página do PPP e a da carteira que provam a empresa e as datas."""
     if o.get("office_id"):
-        c = await db.consultas.find_one({"te_id": o["te_id"]}, {"_id": 0, "arquivos": 1}) or {}
-        arqs = [a for a in c.get("arquivos") or []]
+        c = await db.consultas.find_one({"te_id": o["te_id"], "office_id": o["office_id"]}, {"_id": 0, "arquivos": 1}) or {}
+        arqs = [{**a, "kind": a.get("kind") if a.get("kind") in ("ppp", "ctps") else _kind_do_nome(a.get("nome"))} for a in c.get("arquivos") or []]
     else:
         arqs = [{"storage_path": d["storage_path"], "nome": d.get("filename") or d["kind"], "kind": d["kind"]}
                 for k in ("ppp", "ctps") for d in await _docs_de(o["user_id"], k, 6) if d.get("storage_path")]
