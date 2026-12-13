@@ -189,6 +189,7 @@ def relatorio(cliente: str, a: dict) -> dict:
             "roteiro": [{"onde": "Meu INSS", "texto": "Entre em 'Atualização de vínculos e remunerações', escolha o vínculo, cole o pedido pronto e anexe os documentos de cada um."},
                         {"onde": "Acompanhamento", "texto": "Confira o andamento em 'Consultar pedidos'; se o INSS pedir mais documentos (exigência), responda no prazo."}],
             "base_legal": ["Decreto 3.048/1999, art. 19", "IN PRES/INSS 128/2022", "Portaria DIRBEN/INSS 990/2022 (Livro I)", "EC 103/2019, art. 29"],
+            "documentos_enviados": a.get("documentos_enviados") or [],
             "aviso": "Relatório feito com a leitura do CNIS enviado. Confira os dados com o extrato original antes de pedir o acerto."}
 
 

@@ -8393,6 +8393,7 @@ async def _conference_job(user: dict, conf_id: str, docs: list, have: set, in128
     if "ltcat" in have:
         facts += ("\n\nUse o LTCAT para confirmar ou contestar o PPP: agente nocivo, intensidade/concentração, técnica de medição, EPI eficaz e período avaliado. "
                   "Aponte onde o PPP diverge do LTCAT.")
+    facts += _docenv.instrucao_ia(have)  # não pedir de novo o que já foi enviado
     exc = _in128_excerpts(in128.get("text") or "", sorted(have))
     facts += (f"\n\nIN PRES/INSS 128/2022 — versão consolidada atualizada em {in128.get('atualizada_em')} ({in128.get('ultima_norma')})."
               + (f" Trechos do portal oficial:\n{exc}" if exc else " (texto do portal indisponível agora: use a versão consolidada mais recente que você conhece e cite os artigos)."))
@@ -14936,6 +14937,7 @@ async def _te_job(te_id: str, partes: list, advogado: bool, estorno: Optional[di
                 if conf:
                     facts += "\n\nCONFERÊNCIA TÉCNICA AUTOMÁTICA DO PPP:\n" + _pppa.texto(conf)
         crits = _crit.lista({k for k, _ in lidos}, "tempo_especial")
+        facts += _docenv.instrucao_ia({k for k, _ in lidos})  # não pedir de novo o que já foi enviado
         out = _json_de(await _llm_send(_te.PROMPT + (_te.PARECER if advogado else _te.PARECER_TEC) + _crit.prompt(crits), facts[:160000], doc=True, finalidade="Tempo especial"))
         if not out.get("itens") and not out.get("periodos"):
             raise ValueError("vazio")
@@ -17287,6 +17289,7 @@ async def _semdocs_lembrar():
 
 import pedidos_orgao as _ped  # noqa: E402
 import relatorio_pdf as _relpdf  # noqa: E402
+import docs_enviados as _docenv  # noqa: E402
 
 
 class PedidoOrgaoIn(BaseModel):
@@ -20084,8 +20087,22 @@ async def _motor_exec(slug: str, dados: dict) -> dict:
         raise HTTPException(status_code=422, detail={"codigo": "MO-02", "texto": "Confira os dados informados: algum campo está em formato inválido."})
 
 
+async def _kinds_enviados(user_id: str, office_id: Optional[str] = None, case_id: Optional[str] = None, client_id: Optional[str] = None) -> set:
+    """Tipos de documento já enviados (pasta do cliente): no espaço, os do cliente do caso; fora dele, os da própria pessoa."""
+    if office_id:
+        if not client_id and case_id:
+            client_id = ((await db.office_cases.find_one({"case_id": case_id, "office_id": office_id}, {"_id": 0, "client_id": 1})) or {}).get("client_id")
+        k = set(await db.documents.distinct("kind", {"case_id": case_id, "deleted_at": None})) if case_id else set()
+        if client_id:
+            k |= set(await db.office_client_docs.distinct("kind", {"office_id": office_id, "client_id": client_id, "deleted_at": None}))
+        return k
+    return set(await db.documents.distinct("kind", {"user_id": user_id, "deleted_at": None, "problema": {"$ne": "ilegivel"}}))
+
+
 async def _motor_guardar(slug: str, dados: dict, r: dict, user_id: str, office_id: Optional[str] = None, case_id: Optional[str] = None) -> str:
     rid = f"mr_{uuid.uuid4().hex[:14]}"
+    with suppress(Exception):  # não pede de novo o documento que já está na pasta do cliente
+        _docenv.ajustar(r, await _kinds_enviados(user_id, office_id, case_id, dados.get("cliente_id") or dados.get("client_id")))
     if slug == "mapa-auto-infracao" and office_id and _mot._data(dados.get("data_ciencia")):
         prazo = (_mot._data(dados["data_ciencia"]) + timedelta(days=30)).isoformat()
         chave = {"office_id": office_id, "numero": dados.get("numero") or rid}
@@ -22670,7 +22687,12 @@ async def _ficha_analise(cid: str, ctx: dict) -> tuple:
     cn = await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0}) or {}
     if not cn.get("leitura"):
         raise HTTPException(status_code=422, detail={"codigo": "FC-07", "texto": "Leia o CNIS do cliente na ficha primeiro."})
-    return c, cn, _ficha.analisar(cn["leitura"], datetime.now(TZ).date(), cn.get("regularizados"))
+    a = _ficha.analisar(cn["leitura"], datetime.now(TZ).date(), cn.get("regularizados"))
+    kinds = await _kinds_enviados(ctx["user_id"], ctx["office_id"], client_id=cid)
+    for v in a["vinculos"]:  # a CTPS/holerite já enviados não são pedidos de novo
+        v["acoes"] = _docenv.acoes(v["acoes"], kinds)
+    a["documentos_enviados"] = _docenv.nomes(kinds)
+    return c, cn, a
 
 
 @api.get("/office/clients/{cid}/calculo-dados")

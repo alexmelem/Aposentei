@@ -182,6 +182,8 @@ def gerar(r: dict, *, logo_png: bytes | None, nome_marca: str = "Aposentei!", cl
                                                                          for i, p in enumerate(rot, 1)])]), Spacer(1, 12)]
     if r.get("texto"):
         story += [_secao("Texto pronto", [_p(r["texto"])]), Spacer(1, 12)]
+    if r.get("documentos_enviados"):
+        story += [_secao("Documentos na pasta do cliente (já analisados)", [_p(f"{OKC} {n} — não precisa enviar de novo") for n in r["documentos_enviados"]]), Spacer(1, 12)]
     if provas:
         story += [_card(Paragraph(f"{OKC} Prova documental indicada página por página nos anexos deste PDF", ST["band"]), fundo=AMARELO, borda=AMARELO, pad=9), Spacer(1, 12)]
     rod = ([f"Base normativa: {'; '.join(r['base_legal'])}."] if r.get("base_legal") else []) + ([r["aviso"]] if r.get("aviso") else [])

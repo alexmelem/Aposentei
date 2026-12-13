@@ -16,52 +16,44 @@ const mascara = (cpf?: string) => { const d = (cpf || "").replace(/\D/g, ""); re
 export function RelatorioTopo({ titulo, rid, cliente, emitido, resumo, pendencias, testID }: { titulo: string; rid?: string; cliente?: string; emitido?: string; resumo: { rotulo: string; valor: string }[]; pendencias: number; testID: string }) {
   const { user } = useAuth() as any;
   const nome = cliente || user?.name;  // o mesmo nome do PDF: o cliente informado no formulário, senão quem está logado
-  const status = pendencias ? `${pendencias} ${pendencias === 1 ? "ponto pede" : "pontos pedem"} atenção` : "Pronto para seguir";
+  const cpf = !cliente ? mascara(user?.cpf) : "";
+  const data = emitido ? new Date(emitido).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : hoje();
+  const meta = [cpf ? `CPF: ${cpf}` : "", `Data da análise: ${data}`, rid ? `Documento #${rid.slice(-8).toUpperCase()}` : ""].filter(Boolean).join("  •  ");
   return (
     <View style={{ gap: spacing.md }} testID={`${testID}-topo`}>
       <View style={s.faixa}>
         <View style={s.marca}>
           <LogoMark size={36} />
-          <View style={{ flexShrink: 1 }}>
-            <Text style={s.marcaT}>Aposentei!</Text>
-            <Text style={s.marcaS}>Relatório para o cliente</Text>
-          </View>
+          <Text style={s.marcaT}>Aposent<Text style={{ color: colors.reportAccent }}>ei!</Text></Text>
         </View>
-        <View style={s.selo}><MaterialCommunityIcons name={pendencias ? "alert-circle-outline" : "check"} size={16} color={colors.onSurfaceInverse} /><Text style={s.seloT}>{pendencias ? `${pendencias} ${pendencias === 1 ? "ponto de atenção" : "pontos de atenção"}` : "Análise concluída"}</Text></View>
+        <Text style={s.faixaT}>RELATÓRIO PARA O CLIENTE</Text>
       </View>
       <Text style={s.h1} accessibilityRole="header">{titulo}</Text>
       <View style={s.ficha} testID={`${testID}-ficha`}>
-        {nome ? <Linha icon="account-outline" r="Cliente" v={nome} /> : null}
-        {!cliente && mascara(user?.cpf) ? <Linha icon="card-account-details-outline" r="CPF" v={mascara(user?.cpf)} /> : null}
-        <Linha icon="calendar-outline" r="Emissão" v={emitido ? new Date(emitido).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : hoje()} />
-        {rid ? <Linha icon="file-document-outline" r="Documento" v={`#${rid.slice(-8).toUpperCase()}`} /> : null}
-        <Linha icon={pendencias ? "alert-circle-outline" : "check-circle-outline"} r="Situação" v={status} cor={pendencias ? colors.warning : colors.success} />
+        <View style={{ flex: 1, minWidth: 200, gap: 4 }}>
+          <Text style={s.cli}><Text style={s.cliR}>CLIENTE: </Text>{nome || "—"}</Text>
+          <Text style={s.meta}>{meta}</Text>
+        </View>
+        <View style={[s.status, { backgroundColor: pendencias ? colors.reportAccent : colors.reportOk }]}>
+          <MaterialCommunityIcons name={pendencias ? "alert-outline" : "check"} size={16} color={pendencias ? colors.onReportAccent : colors.onReportOk} />
+          <Text style={[s.statusT, { color: pendencias ? colors.onReportAccent : colors.onReportOk }]}>
+            {pendencias ? `${pendencias} ${pendencias === 1 ? "ponto de atenção" : "pontos de atenção"}` : "Status: Concluído"}
+          </Text>
+        </View>
       </View>
       {resumo.length ? (
-        <View style={s.resumo} testID={`${testID}-resumo`}>
-          <Text style={s.resumoT}>RESUMO DO RESULTADO</Text>
-          <View style={s.grade}>
-            {resumo.map((x) => (
-              <View key={x.rotulo} style={s.kpi}>
-                <View style={s.ic}><MaterialCommunityIcons name={icone(`${x.rotulo} ${x.valor}`) as any} size={24} color={colors.onBrandTertiary} /></View>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={s.kpiR}>{x.rotulo}</Text>
-                  <Text style={s.kpiV}>{x.valor}</Text>
-                </View>
+        <View style={s.grade} testID={`${testID}-resumo`}>
+          {resumo.map((x, i) => (
+            <View key={x.rotulo} style={[s.kpi, i < 2 ? s.kpiG : s.kpiP]}>
+              <View style={s.ic}><MaterialCommunityIcons name={icone(`${x.rotulo} ${x.valor}`) as any} size={i < 2 ? 22 : 18} color={colors.reportValue} /></View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={i < 2 ? s.kpiR : s.kpiRP}>{x.rotulo}</Text>
+                <Text style={[i < 2 ? s.kpiV : s.kpiVP, i === 0 && { color: colors.reportValue }, i === 1 && { color: colors.reportDate }]}>{x.valor}</Text>
               </View>
-            ))}
-          </View>
+            </View>
+          ))}
         </View>
       ) : null}
-    </View>
-  );
-}
-
-function Linha({ icon, r, v, cor }: { icon: string; r: string; v: string; cor?: string }) {
-  return (
-    <View style={s.linha}>
-      <MaterialCommunityIcons name={icon as any} size={20} color={cor || colors.onSurface} />
-      <Text style={s.linhaT}>{r}: <Text style={{ fontWeight: "800", color: cor || colors.onSurface }}>{v}</Text></Text>
     </View>
   );
 }
@@ -84,23 +76,26 @@ export function SecaoCard({ titulo, itens, testID }: { titulo: string; itens: { 
 }
 
 const s = StyleSheet.create({
-  faixa: { backgroundColor: colors.surfaceInverse, borderRadius: radius.md, padding: spacing.md, gap: spacing.sm, flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" },
+  faixa: { backgroundColor: colors.reportHeader, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.md, gap: spacing.sm, flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" },
   marca: { flexDirection: "row", alignItems: "center", gap: spacing.sm, flexShrink: 1 },
-  marcaT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurfaceInverse },
-  marcaS: { fontSize: 15, color: colors.onSurfaceInverse, opacity: 0.85 },
-  selo: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: spacing.sm, minHeight: 36, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.onSurfaceInverse },
-  seloT: { fontSize: 15, fontWeight: "700", color: colors.onSurfaceInverse },
+  marcaT: { fontSize: 24, fontWeight: "800", color: colors.onReportHeader },
+  faixaT: { fontSize: 13, fontWeight: "800", color: colors.onReportHeader, letterSpacing: 0.5 },
   h1: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface, lineHeight: 34 },
-  ficha: { gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  linha: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
-  linhaT: { flex: 1, fontSize: 16, color: colors.onSurface },
-  resumo: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.surface },
-  resumoT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface, letterSpacing: 0.5 },
+  ficha: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  cli: { fontSize: 20, fontWeight: "800", color: colors.onSurface },
+  cliR: { fontSize: 14, fontWeight: "800" },
+  meta: { fontSize: 15, color: colors.muted, lineHeight: 22 },
+  status: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: spacing.sm, minHeight: 36, borderRadius: radius.sm },
+  statusT: { fontSize: 15, fontWeight: "800" },
   grade: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  kpi: { flexGrow: 1, flexBasis: 260, minWidth: 0, flexDirection: "row", gap: spacing.sm, alignItems: "center", padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  ic: { width: 44, height: 44, borderRadius: radius.sm, backgroundColor: colors.brandTertiary, alignItems: "center", justifyContent: "center" },
-  kpiR: { fontSize: 16, color: colors.onSurface },
-  kpiV: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  kpi: { flexGrow: 1, minWidth: 0, flexDirection: "row", gap: spacing.sm, alignItems: "center", padding: spacing.md, borderRadius: radius.md, borderWidth: 1, backgroundColor: colors.surface },
+  kpiG: { flexBasis: 280, borderColor: colors.border },
+  kpiP: { flexBasis: 180, borderColor: colors.reportValue, padding: spacing.sm },
+  ic: { width: 40, height: 40, borderRadius: radius.sm, backgroundColor: colors.reportBg, alignItems: "center", justifyContent: "center" },
+  kpiR: { fontSize: 16, fontWeight: "800", color: colors.onSurface },
+  kpiV: { fontSize: 24, fontWeight: "800", color: colors.onSurface },
+  kpiRP: { fontSize: 14, color: colors.muted },
+  kpiVP: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   secao: { borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, overflow: "hidden" },
   secaoH: { backgroundColor: colors.surfaceTertiary, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border },
   secaoT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
