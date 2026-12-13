@@ -18,7 +18,7 @@ export function ConsultasLista({ modo, limite = 30, titulo, vazio, verTodas, tes
 
   const abrir = (c: any) => {
     if (modo === "consumidor") router.push(`/servico/${c.slug}` as any);
-    else if (FERRAMENTA.includes(c.slug)) router.push({ pathname: "/office-tools", params: { aba: "leitura", doc: c.slug === "leitura-ppp" ? "ppp" : "cnis" } } as any);
+    else if (FERRAMENTA.includes(c.slug)) router.push({ pathname: "/office-tools", params: { aba: "leitura", doc: c.slug === "leitura-ppp" ? "ppp" : "cnis", ...(c.case_id ? { caso: c.case_id } : {}) } } as any);
     else router.push({ pathname: "/espaco-servico/[slug]", params: { slug: c.slug, ...(c.client_id ? { cliente: c.client_id } : {}), ...(c.case_id ? { caso: c.case_id } : {}) } } as any);
   };
   const arquivar = async (c: any) => {
@@ -43,6 +43,7 @@ export function ConsultasLista({ modo, limite = 30, titulo, vazio, verTodas, tes
                 <View style={[s.etapa, { borderColor: COR[c.etapa] || colors.muted }]}><Text style={[s.etapaT, { color: COR[c.etapa] || colors.muted }]}>{c.etapa}</Text></View>
                 <Text style={s.small}>{c.n_arquivos ? `${c.n_arquivos} arquivo(s) · ` : ""}{new Date(c.atualizado_em).toLocaleDateString("pt-BR")}</Text>
               </View>
+              {c.faltam?.length ? <Text style={s.falta} numberOfLines={2} testID={`${testID}-faltam-${c.consulta_id}`}>Falta enviar: {c.faltam.join(", ")}</Text> : null}
             </View>
             <MaterialCommunityIcons name="chevron-right" size={24} color={colors.muted} />
           </Pressable>
@@ -64,6 +65,7 @@ const s = StyleSheet.create({
   ic: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.brandTertiary, alignItems: "center", justifyContent: "center" },
   t: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
   small: { fontSize: fontSize.sm, color: colors.muted },
+  falta: { fontSize: fontSize.sm, fontWeight: "700", color: colors.warning },
   linha: { flexDirection: "row", alignItems: "center", gap: spacing.xs, flexWrap: "wrap" },
   etapa: { borderWidth: 1, borderRadius: radius.pill, paddingHorizontal: spacing.xs, paddingVertical: 2 },
   etapaT: { fontSize: 13, fontWeight: "700" },

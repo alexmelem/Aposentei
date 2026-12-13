@@ -15057,6 +15057,10 @@ def _te_pdf(o: dict) -> list:
 
 async def _te_pdf_resp(o: dict) -> Response:
     pdf = await run_in_threadpool(_render_pdf, "Relatório de tempo especial", _te_pdf(o))
+    try:
+        pdf = await _provas_te(o, pdf)  # anexo: a página do PPP e da carteira de cada período
+    except Exception as e:
+        logger.warning("provas tempo especial %s: %s", o.get("te_id"), e)
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="relatorio_tempo_especial.pdf"'})
 
 
@@ -15944,12 +15948,14 @@ async def office_leitura_pagina(file: UploadFile = File(...), pagina: int = Form
 
 @api.post("/office/leitura/ia")
 async def office_leitura_ia(file: UploadFile = File(...), documento: str = Form("CNIS"), dado_sensivel: bool = Form(False),
-                            consent_id: str = Form(""), ctx=Depends(office_ctx)):
+                            consent_id: str = Form(""), case_id: str = Form(""), ctx=Depends(office_ctx)):
     """Leitura automática: a IA sugere o estado de cada ponto com o trecho do documento. Nada é gravado: o profissional confirma na tela."""
     _no_apoio(ctx)
     _ia_guard()
     if documento not in ("CNIS", "PPP_FORMAL+PPP_CONTEUDO"):
         raise HTTPException(status_code=422, detail="documento_invalido")
+    if case_id:
+        await _case_of(case_id, ctx)
     if dado_sensivel:
         c = await db.sensitive_consents.find_one(_repo(ctx).f({"consent_id": consent_id or "-"}), {"_id": 0})
         if not _lt.gate_sensivel(c, datetime.now(TZ).date()):
@@ -16012,7 +16018,7 @@ async def office_leitura_ia(file: UploadFile = File(...), documento: str = Form(
             v["local"] = {**calib[c]["local"], "fonte": "calibracao"}
     n_sug = sum(1 for s in sug.values() if s["estado"] != "nao_verificavel")
     aba = "03_protocolo_cnis" if documento == "CNIS" else "04_protocolo_ppp"
-    cq = await _consulta("leitura-cnis" if documento == "CNIS" else "leitura-ppp", ctx["user_id"], ctx["office_id"])
+    cq = await _consulta("leitura-cnis" if documento == "CNIS" else "leitura-ppp", ctx["user_id"], ctx["office_id"], case_id or None)
     arqs = await _consulta_guardar(cq, [(data, mime, file.filename, documento)])
     arq = next((a for a in reversed(arqs) if a["hash"] == _hashlib.sha256(data).hexdigest()[:20]), None)
     await _consulta_set(cq, leitura={"documento": documento, "sugestoes": sug, "arq_id": arq and arq["arq_id"], "nome": file.filename}, lido_em=now_utc())
@@ -18794,8 +18800,8 @@ async def _consultas_paradas():
         r = await db.consultas.update_one({"consulta_id": c["consulta_id"], "$or": [{"aviso_parada_em": None}, {"aviso_parada_em": {"$lt": limite}}]}, {"$set": {"aviso_parada_em": now_utc()}})
         if not r.modified_count:
             continue
-        n = len(c.get("arquivos") or [])
-        falta = "Envie os documentos que faltam para o app ler e emitir o relatório." if n else "Ainda não há documentos nesta consulta. Envie para o app ler e emitir o relatório."
+        n, lista = len(c.get("arquivos") or []), await _consulta_faltam(c)
+        falta = (f"Falta enviar: {', '.join(lista)}. " if lista else "") + ("Envie os documentos que faltam para o app ler e emitir o relatório." if n else "Ainda não há documentos nesta consulta. Envie para o app ler e emitir o relatório.")
         if c.get("office_id"):
             caso = await db.office_cases.find_one({"case_id": c.get("case_id")}, {"_id": 0, "title": 1}) if c.get("case_id") else None
             uid, url, quem = c.get("user_id"), f"/espaco-servico/{c['slug']}" + (f"?caso={c['case_id']}" if c.get("case_id") else ""), f" ({caso['title']})" if caso else ""
@@ -20161,6 +20167,39 @@ async def _consulta_bytes(c: dict, kinds: Optional[list] = None, limite: int = 6
     return out
 
 
+TE_SLUGS = ("leitura-cnis-ppp", "mapa-tecnico-tempo-especial", "relatorio-caso-especial")
+
+
+def _consulta_exige(slug: str) -> list:
+    """Documentos que o serviço pede para o relatório sair completo: [(kind, nome)]."""
+    if slug in TE_SLUGS:
+        return [("cnis", "CNIS com remunerações"), ("ctps", "Carteira de Trabalho"), ("ppp", "PPP de cada empresa")]
+    if slug in ("leitura-cnis", "leitura-ppp"):
+        return [("CNIS", "CNIS")] if slug == "leitura-cnis" else [("PPP_FORMAL+PPP_CONTEUDO", "PPP")]
+    m = _mot.MOTOR_DE.get(slug)
+    return [(d["kind"], d["nome"]) for d in _mot.esquema(m)["documentos"]] if m else []
+
+
+async def _consulta_faltam(c: dict) -> list:
+    """O que ainda falta enviar: compara o que o serviço pede com os arquivos da consulta (e, no cliente, Meus documentos)."""
+    exige = _consulta_exige(c.get("slug") or "")
+    if not exige:
+        return []
+    kinds = {a.get("kind") for a in c.get("arquivos") or [] if a.get("kind")}
+    textos = [str(a.get("nome") or "").lower() for a in c.get("arquivos") or []] + [str(x).lower() for x in c.get("docs_meus") or []] + \
+        [str(((c.get("leitura") or {}).get("tipo_documento")) or "").lower()]
+    kinds |= {_kind_do_nome(t) for t in textos} - {""}
+    if not c.get("office_id"):
+        kinds |= set(await db.documents.distinct("kind", {"user_id": c["user_id"], "deleted_at": None, "problema": {"$ne": "ilegivel"}}))
+    falta = []
+    for k, nome in exige:
+        chave = nome.split(" (")[0].split(" ")[0].lower()
+        if k in kinds or any(k.lower() in t or (len(chave) > 3 and chave in t) for t in textos if t):
+            continue
+        falta.append(nome)
+    return falta
+
+
 def _consulta_out(c: Optional[dict]) -> dict:
     if not c:
         return {}
@@ -20172,12 +20211,12 @@ def _consulta_out(c: Optional[dict]) -> dict:
 async def _consulta_lista(q: dict) -> list:
     out = []
     async for c in db.consultas.find({**q, "status": "em_andamento", "atualizado_em": {"$gt": now_utc() - timedelta(days=90)}},
-                                     {"_id": 0, "leitura": 0, "resultado": 0}).sort("atualizado_em", DESCENDING).limit(30):
+                                     {"_id": 0, "leitura.cruzamento": 0, "leitura.dados": 0, "leitura.sugestoes": 0, "resultado": 0}).sort("atualizado_em", DESCENDING).limit(30):
         if c.get("te_id"):
             c["te_status"] = ((await db.tempo_especial.find_one({"te_id": c["te_id"]}, {"_id": 0, "status": 1})) or {}).get("status")
         etapa = "Relatório pronto" if c.get("rid") or c.get("te_status") == "pronto" else "Analisando" if c.get("te_status") == "processando" \
             else "Documentos lidos" if c.get("lido_em") else "Documentos enviados" if c.get("arquivos") else "Iniciada"
-        out.append({**_consulta_out(c), "etapa": etapa, "n_arquivos": len(c.get("arquivos") or [])})
+        out.append({**_consulta_out(c), "etapa": etapa, "n_arquivos": len(c.get("arquivos") or []), "faltam": [] if etapa == "Relatório pronto" else await _consulta_faltam(c)})
     return out
 
 
@@ -20206,13 +20245,15 @@ async def consultas_espaco(ctx=Depends(office_ctx)):
 
 @api.get("/consultas/servico/{slug}")
 async def consulta_servico(slug: str, user=Depends(get_user)):
-    return _consulta_out(await _consulta(slug, user["user_id"], None, None, criar=False))
+    c = await _consulta(slug, user["user_id"], None, None, criar=False)
+    return {**_consulta_out(c), "faltam": await _consulta_faltam(c)} if c else {}
 
 
 @api.get("/office/consultas/servico/{slug}")
 async def consulta_servico_espaco(slug: str, case_id: str = "", ctx=Depends(office_ctx)):
     _no_apoio(ctx)
-    return _consulta_out(await _consulta(slug, ctx["user_id"], ctx["office_id"], case_id or None, criar=False))
+    c = await _consulta(slug, ctx["user_id"], ctx["office_id"], case_id or None, criar=False)
+    return {**_consulta_out(c), "faltam": await _consulta_faltam(c)} if c else {}
 
 
 @api.post("/office/consultas/servico/{slug}/arquivos")
@@ -20318,7 +20359,7 @@ def _pagina_da_prova(b: bytes, usado: str) -> int:
                 tp.close()
     finally:
         pdf.close()
-    return 1
+    return 0  # não achou
 
 
 def _folha_prova(img_bytes: Optional[bytes], legenda: list) -> bytes:
@@ -20349,38 +20390,37 @@ def _folha_prova(img_bytes: Optional[bytes], legenda: list) -> bytes:
     return buf.getvalue()
 
 
-async def _anexar_provas(rid: str, pdf: bytes) -> bytes:
-    """Anexa ao PDF do relatório a página de cada documento que prova o dado usado no cruzamento."""
-    c = await db.consultas.find_one({"rid": rid}, {"_id": 0})
-    cruz = ((c or {}).get("leitura") or {}).get("cruzamento") or []
-    arqs = (c or {}).get("arquivos") or []
-    if not cruz or not arqs:
-        return pdf
-    folhas, feitas = [], set()
-    for x in cruz[:12]:
-        prova = (x.get("prova") or "").lower()
-        if not prova:
-            continue
-        k = _kind_do_nome(prova)
-        a = next((a for a in arqs if a["nome"].lower() in prova or (a["nome"].rsplit(".", 1)[0].lower() in prova and len(a["nome"]) > 6)), None) \
-            or next((a for a in arqs if k and a.get("kind") == k), None)
-        if not a:
-            continue
-        try:
-            b, _ = await run_in_threadpool(_get_object_sync, a["storage_path"])
-            pg = await run_in_threadpool(_pagina_da_prova, b, x.get("usado") or "") if b[:4] == b"%PDF" else 1
-            if (a["arq_id"], pg) in feitas:
-                continue
-            feitas.add((a["arq_id"], pg))
-            img = (await run_in_threadpool(_pagina_pdf_png, b, pg))[0] if b[:4] == b"%PDF" else b
-            leg = [f"Prova {len(folhas) + 1}: {x.get('assunto') or 'dado'}", f"Dado usado: {x.get('usado')}", f"Documento: {a['nome']}" + (f", página {pg}" if b[:4] == b"%PDF" else "")]
-            if x.get("divergencia"):
-                leg.append(f"Divergência: {x['divergencia']}")
-            folhas.append(await run_in_threadpool(_folha_prova, img, leg))
-        except Exception as e:
-            logger.warning("prova %s: %s", rid, e)
-        if len(folhas) >= 8:
+async def _folhas_de_provas(itens: list, limite: int = 8) -> list:
+    """itens = [(titulo, usado, divergencia, [arquivos candidatos])]: acha a página que prova (PDF pelo texto; foto é a própria) e monta as folhas."""
+    folhas, feitas, cache = [], set(), {}
+    for titulo, usado, div, cands in itens:
+        for a in cands:
+            try:
+                if a["storage_path"] not in cache:
+                    cache[a["storage_path"]] = (await run_in_threadpool(_get_object_sync, a["storage_path"]))[0]
+                b = cache[a["storage_path"]]
+                pdf_ = b[:4] == b"%PDF"
+                pg = await run_in_threadpool(_pagina_da_prova, b, usado) if pdf_ else 1
+                if pdf_ and not pg and len(cands) > 1:
+                    continue  # procura no próximo arquivo
+                pg = pg or 1
+                if (a["storage_path"], pg, titulo) in feitas:
+                    break
+                feitas.add((a["storage_path"], pg, titulo))
+                img = (await run_in_threadpool(_pagina_pdf_png, b, pg))[0] if pdf_ else b
+                leg = [f"Prova {len(folhas) + 1}: {titulo}", f"Dado usado: {usado}", f"Documento: {a.get('nome')}" + (f", página {pg}" if pdf_ else "")]
+                if div:
+                    leg.append(f"Divergência: {div}")
+                folhas.append(await run_in_threadpool(_folha_prova, img, leg))
+                break
+            except Exception as e:
+                logger.warning("prova: %s", e)
+        if len(folhas) >= limite:
             break
+    return folhas
+
+
+async def _juntar_provas(pdf: bytes, folhas: list) -> bytes:
     if not folhas:
         return pdf
     from pypdf import PdfReader, PdfWriter
@@ -20391,6 +20431,44 @@ async def _anexar_provas(rid: str, pdf: bytes) -> bytes:
     buf = io.BytesIO()
     w.write(buf)
     return buf.getvalue()
+
+
+async def _provas_te(o: dict, pdf: bytes) -> bytes:
+    """Tempo especial: para cada período, a página do PPP e a da carteira que provam a empresa e as datas."""
+    if o.get("office_id"):
+        c = await db.consultas.find_one({"te_id": o["te_id"]}, {"_id": 0, "arquivos": 1}) or {}
+        arqs = [a for a in c.get("arquivos") or []]
+    else:
+        arqs = [{"storage_path": d["storage_path"], "nome": d.get("filename") or d["kind"], "kind": d["kind"]}
+                for k in ("ppp", "ctps") for d in await _docs_de(o["user_id"], k, 6) if d.get("storage_path")]
+    ppp, ctps = [a for a in arqs if a.get("kind") == "ppp"], [a for a in arqs if a.get("kind") == "ctps"]
+    itens = []
+    for p in ((o.get("resultado") or {}).get("periodos") or [])[:8]:
+        usado = f"{p.get('inicio') or ''} {p.get('fim') or ''} {p.get('empresa') or ''}".strip()
+        if ppp:
+            itens.append((f"PPP — {p.get('empresa') or 'período'} ({p.get('inicio') or '?'} a {p.get('fim') or 'atual'})", usado, p.get("pendencia") or "", ppp))
+        if ctps:
+            itens.append((f"Carteira — {p.get('empresa') or 'período'} ({p.get('inicio') or '?'} a {p.get('fim') or 'atual'})", usado, "", ctps))
+    return await _juntar_provas(pdf, await _folhas_de_provas(itens, 12))
+
+
+async def _anexar_provas(rid: str, pdf: bytes) -> bytes:
+    """Anexa ao PDF do relatório a página de cada documento que prova o dado usado no cruzamento."""
+    c = await db.consultas.find_one({"rid": rid}, {"_id": 0})
+    cruz = ((c or {}).get("leitura") or {}).get("cruzamento") or []
+    arqs = (c or {}).get("arquivos") or []
+    if not cruz or not arqs:
+        return pdf
+    itens = []
+    for x in cruz[:12]:
+        prova = (x.get("prova") or "").lower()
+        if not prova:
+            continue
+        k = _kind_do_nome(prova)
+        cands = [a for a in arqs if a["nome"].lower() in prova or (len(a["nome"]) > 6 and a["nome"].rsplit(".", 1)[0].lower() in prova)] or [a for a in arqs if k and a.get("kind") == k]
+        if cands:
+            itens.append((x.get("assunto") or "dado", x.get("usado") or "", x.get("divergencia") or "", cands))
+    return await _juntar_provas(pdf, await _folhas_de_provas(itens))
 
 
 async def _motor_pdf_com_provas(d: dict, resp: Response) -> Response:

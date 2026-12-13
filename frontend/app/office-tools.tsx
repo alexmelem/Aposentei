@@ -29,7 +29,9 @@ function Chip({ on, t, onPress, testID }: { on: boolean; t: string; onPress: () 
 /** Etapa 16: ferramentas do escritório (captura, leitura por ponto, tempo especial e prova substituta). */
 function OfficeTools() {
   const insets = useSafeAreaInsets();
-  const { office, aba: abaIni, doc: docIni } = useLocalSearchParams<{ office: string; aba?: string; doc?: string }>();
+  const { office, aba: abaIni, doc: docIni, caso } = useLocalSearchParams<{ office: string; aba?: string; doc?: string; caso?: string }>();
+  const [casos, setCasos] = useState<any[]>([]);
+  const [casoId, setCasoId] = useState<string>(caso || "");  // a leitura fica guardada no caso do cliente
   const h = { headers: { "X-Office-Id": String(office || "") } };
   const [aba, setAba] = useState<Aba>((ABAS.find((a) => a.k === abaIni)?.k || "captura") as Aba);
   const [res, setRes] = useState<any>(null);
@@ -59,10 +61,11 @@ function OfficeTools() {
 
   useEffect(() => { api<any>("/protocolos/documental").then((r) => setBlocos(r.blocos || {})).catch(() => {}); }, []);
   useEffect(() => { setRes(null); setErr(null); setUltima(null); }, [aba, doc]);
-  useEffect(() => { setSug(null); setMarc({}); setConferi(false); setQual(null); }, [doc]);
+  useEffect(() => { setSug(null); setMarc({}); setConferi(false); setQual(null); setArqLido(null); }, [doc, casoId]);
+  useEffect(() => { api<any[]>("/office/cases").then(setCasos).catch(() => {}); }, []);
   useEffect(() => {  // a última leitura fica guardada no servidor: volta ao recarregar a página
     let vivo = true;
-    api<any>(`/office/consultas/servico/${doc === "CNIS" ? "leitura-cnis" : "leitura-ppp"}`).then((c) => {
+    api<any>(`/office/consultas/servico/${doc === "CNIS" ? "leitura-cnis" : "leitura-ppp"}?case_id=${encodeURIComponent(casoId)}`).then((c) => {
       const l = c?.leitura;
       if (!vivo || !l?.sugestoes || l.documento !== doc) return;
       const a = (c.arquivos || []).find((x: any) => x.arq_id === l.arq_id);
@@ -71,7 +74,7 @@ function OfficeTools() {
       if (a) setArqLido({ uri: "", name: a.nome, mimeType: a.content_type, remoto: `/office/consultas/${c.consulta_id}/arquivos/${a.arq_id}` });
     }).catch(() => {});
     return () => { vivo = false; };
-  }, [doc]);
+  }, [doc, casoId]);
 
   const call = async (path: string, body: any, salvar?: { f: string; e: any }) => {
     setBusy(true); setErr(null); setRes(null); setUltima(null);
@@ -93,7 +96,7 @@ function OfficeTools() {
     const a = r.assets[0];
     setLendo(true); setErr(null); setRes(null); setUltima(null);
     try {
-      const resp = await uploadForm(`${API_URL}/api/office/leitura/ia`, { fields: { documento: doc },
+      const resp = await uploadForm(`${API_URL}/api/office/leitura/ia`, { fields: { documento: doc, case_id: casoId },
         files: { file: { uri: a.uri, name: a.name, mimeType: a.mimeType || (a.name?.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/jpeg") } },
         headers: { Authorization: `Bearer ${await getToken()}`, "X-Office-Id": String(office || "") } });
       const j = await resp.json().catch(() => null);
@@ -131,6 +134,14 @@ function OfficeTools() {
         </View>) : null}
 
         {aba === "leitura" ? (<View style={s.card}>
+          {casos.length ? (<View style={{ gap: spacing.xs }} testID="tools-caso">
+            <Text style={s.label}>Cliente / caso</Text>
+            <Text style={s.small}>A leitura e o arquivo ficam guardados no caso escolhido.</Text>
+            <View style={s.wrap}>
+              <Chip testID="tools-caso-nenhum" on={!casoId} t="Sem caso" onPress={() => setCasoId("")} />
+              {casos.slice(0, 20).map((c) => <Chip key={c.case_id} testID={`tools-caso-${c.case_id}`} on={casoId === c.case_id} t={c.title} onPress={() => setCasoId(c.case_id)} />)}
+            </View>
+          </View>) : null}
           <View style={s.wrap}>
             <Chip testID="tools-doc-cnis" on={doc === "CNIS"} t="CNIS (48 pontos)" onPress={() => setDoc("CNIS")} />
             <Chip testID="tools-doc-ppp" on={doc !== "CNIS"} t="PPP (58 pontos)" onPress={() => setDoc("PPP_FORMAL+PPP_CONTEUDO")} />

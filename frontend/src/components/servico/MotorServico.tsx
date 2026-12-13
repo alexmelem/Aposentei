@@ -115,7 +115,7 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
       const j = await r.json();
       if (!r.ok) throw new Error(JSON.stringify(j.detail || ""));
       aplicar(j);
-      if (j.consulta_id) setCq((c: any) => ({ ...(c || {}), consulta_id: j.consulta_id, arquivos: j.arquivos }));
+      if (j.consulta_id) api<any>(consumidor ? `/consultas/servico/${slug}` : `/office/consultas/servico/${slug}?case_id=${encodeURIComponent(caseId || "")}`).then(setCq).catch(() => setCq((c: any) => ({ ...(c || {}), consulta_id: j.consulta_id, arquivos: j.arquivos })));
       return true;
     } catch (e: any) { setErr(msgErro(e, "Não conseguimos ler o documento. Preencha à mão.")); return false; } finally { setBusy(""); }
   };
@@ -153,6 +153,7 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
         <View style={s.arqBox} testID={`${testID}-arquivos`}>
           <Text style={s.t}>Documentos desta consulta ({cq.arquivos.length})</Text>
           <Text style={s.small}>Ficam guardados mesmo se atualizar a página. A cada envio, o app lê todos juntos e cruza as informações.</Text>
+          {cq.faltam?.length ? <Text style={s.falta} testID={`${testID}-faltam`}>Para o relatório sair completo, falta enviar: {cq.faltam.join(", ")}.</Text> : <Text style={[s.small, { color: colors.success, fontWeight: "700" }]} testID={`${testID}-completo`}>Todos os documentos pedidos foram enviados.</Text>}
           {cq.arquivos.map((a: any) => (
             <View key={a.arq_id} style={s.arqLinha} testID={`${testID}-arq-${a.arq_id}`}>
               <MaterialCommunityIcons name={String(a.content_type).includes("pdf") ? "file-pdf-box" : "file-image-outline"} size={22} color={colors.brandPrimary} />
@@ -338,6 +339,7 @@ const s = StyleSheet.create({
   seg: { flex: 1, height: 6, borderRadius: 3 },
   btnG: { borderRadius: radius.md, overflow: "hidden" },
   btnGIn: { minHeight: 56, flexDirection: "row", gap: spacing.xs, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
+  falta: { fontSize: fontSize.sm, fontWeight: "700", color: colors.warning, lineHeight: 20 },
   arqBox: { gap: spacing.xs, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   arqLinha: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 44 },
   comoHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44 },
