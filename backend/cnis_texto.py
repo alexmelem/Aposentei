@@ -78,7 +78,7 @@ def ler(txt: str) -> dict | None:
                 continue
             ag = _AGRUP.match(ln)
             if ag:  # agrupamento de contratantes/cooperativas: uma linha por tomador, soma na competência
-                atual["remuneracoes"].append({"competencia": ag.group(1), "valor": _num(ag.group(2)), "indicadores": [t.strip("-") for t in re.split(r"[\\s,]+", ag.group(3) or "") if t]})
+                atual["remuneracoes"].append({"competencia": ag.group(1), "valor": _num(ag.group(2)), "indicadores": [t.strip("-") for t in re.split(r"[\s,]+", ag.group(3) or "") if t]})
                 continue
             for it in _ITEM.finditer(ln):
                 comp, pgto, _contrib, valor, sig = it.groups()

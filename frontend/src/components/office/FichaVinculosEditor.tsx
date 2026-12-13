@@ -15,7 +15,7 @@ export function FichaVinculosEditor({ cid, vinculos, onSalvo, onFechar }: { cid:
   const [vs, setVs] = useState<V[]>(() => vinculos.map((v) => ({ id: v.origem === "manual" ? null : v.id, empregador: v.empregador || "", inicio: br(v.inicio), fim: br(v.fim), removido: false, origem: v.origem || "cnis" })));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const mudar = (i: number, k: "empregador" | "inicio" | "fim", x: string) => setVs(vs.map((v, j) => (j === i ? { ...v, [k]: k === "empregador" ? x : mask(x) } : v)));
+  const mudar = (i: number, k: "empregador" | "inicio" | "fim", x: string) => (setErr(""), setVs(vs.map((v, j) => (j === i ? { ...v, [k]: k === "empregador" ? x : mask(x) } : v))));
   const enviar = async (lista: V[]) => {
     setErr("");
     const ruim = lista.find((v) => !v.removido && (!ok(v.inicio) || (v.fim && !ok(v.fim))));

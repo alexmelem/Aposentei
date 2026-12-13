@@ -22720,6 +22720,8 @@ async def ficha_cnis_ler(cid: str, ctx=Depends(office_ctx)):
     await _cobrar_leitura_ia(cota, "ficha-cnis", [(d["doc_id"].encode(), "")])  # só cobra quando a leitura deu certo
     await db.office_client_cnis.update_one(_repo(ctx).f({"client_id": cid}), {"$set": {**_repo(ctx).f({"client_id": cid}), "doc_id": d["doc_id"], "leitura": out,
                                                                                         "regularizados": ant.get("regularizados") or [] if ant.get("doc_id") == d["doc_id"] else [], "lido_em": now_utc()}}, upsert=True)
+    if ant.get("doc_id") and ant.get("doc_id") != d["doc_id"]:  # outro CNIS: os ajustes eram por posição da leitura antiga
+        await db.office_client_cnis.update_one(_repo(ctx).f({"client_id": cid}), {"$unset": {"ajustes": ""}})
     return await ficha_cliente(cid, ctx)
 
 
@@ -22743,7 +22745,10 @@ async def ficha_cnis_ajustar(cid: str, body: VinculosAjustesIn, ctx=Depends(offi
     if not cn or not (cn.get("leitura") or {}).get("vinculos"):
         raise HTTPException(status_code=422, detail={"codigo": "FC-07", "texto": "Leia o CNIS do cliente antes de corrigir os vínculos."})
     orig = cn["leitura"]["vinculos"]
-    ed, rem, inc = {}, [], []
+    ant = (await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "ajustes": 1}) or {}).get("ajustes") or {}
+    enviados = {v.id for v in body.vinculos if v.id is not None}
+    # tirados antes ficam tirados (o editor não os mostra); lista vazia = voltar à leitura automática
+    ed, rem, inc = {}, ([x for x in ant.get("removidos") or [] if x not in enviados] if body.vinculos else []), []
     for v in body.vinculos:
         ini, fim = _vin._d(v.inicio), _vin._d(v.fim) if v.fim else None
         if not v.removido and (not ini or (v.fim and not fim) or (fim and fim < ini)):
@@ -22755,7 +22760,7 @@ async def ficha_cnis_ajustar(cid: str, body: VinculosAjustesIn, ctx=Depends(offi
         if not 0 <= v.id < len(orig):
             continue
         if v.removido:
-            rem.append(v.id)
+            rem.append(v.id) if v.id not in rem else None
             continue
         o = orig[v.id]
         novo = {"empregador": v.empregador.strip()[:160] or o.get("empregador"), "inicio": ini.strftime("%d/%m/%Y"), "fim": fim.strftime("%d/%m/%Y") if fim else ""}
@@ -22772,8 +22777,8 @@ class RegularizadoIn(BaseModel):
 @api.post("/office/clients/{cid}/cnis/vinculos/{vid}/regularizado")
 async def ficha_cnis_regularizado(cid: str, vid: int, body: RegularizadoIn, ctx=Depends(office_ctx)):
     _no_apoio(ctx)
-    cn = await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "leitura": 1})
-    if not cn or not (0 <= vid < len((cn.get("leitura") or {}).get("vinculos") or [])):
+    cn = await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "leitura": 1, "ajustes": 1})
+    if not cn or not (0 <= vid < len((_ficha.aplicar_ajustes(cn.get("leitura") or {}, cn.get("ajustes")) or {}).get("vinculos") or [])):  # inclui os vínculos incluídos à mão
         raise HTTPException(status_code=404, detail="not_found")
     op = {"$addToSet": {"regularizados": vid}} if body.regularizado else {"$pull": {"regularizados": vid}}
     r = await db.office_client_cnis.update_one(_repo(ctx).f({"client_id": cid}), op)

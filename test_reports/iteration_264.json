@@ -1,0 +1,49 @@
+{
+  "summary": "Iter264 tested the CNIS text parser (with a synthetic extract and the real 44-page CNIS in memory, counts only), _ler_doc (parser, no AI call, no 60000-character cut), _medias_do_cnis, the side-by-side PDF section, the ficha 'pasta' and the mixed analysis (PUT cnis/vinculos), plus the ficha UI at 390x844. Real CNIS: 25 vínculos, 772 competências (the target was ~769), 5 vínculos without an end date. 3 of them have 'ultima' from Últ. Remun.; the other 2 have no Últ. Remun. and no salaries in the extract, so that is correct. Total time 39a 4m. I fixed one bug: siglas on agrupamento lines kept leading spaces ('     PREM-EXT', which analisar then cut to 'PREM-'). Two bugs are still open in the mixed analysis: (1) a removed vínculo comes back the next time the editor is saved, and (2) 'Marcar como regularizado' on a vínculo added by hand returns 404. The PDF section, pasta, FC-07, FC-08, edit, remove, add and 'Voltar à leitura automática' all work in the API and the UI. Deprecated packages: none.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "PUT /api/office/clients/{cid}/cnis/vinculos", "issue": "Each save replaces the adjustments with the list sent. The editor only gets the visible vínculos (cnis.vinculos leaves out removed ones), so reopening the editor and saving brings back any vínculo removed earlier. Reproduced in the API (test_f) and the UI (BETA came back after a second save with no changes).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/office/clients/{cid}/cnis/vinculos/{vid}/regularizado", "issue": "A vínculo added by hand gets id >= len(leitura.vinculos). It always has a pendência ('Sem remunerações') and shows 'Marcar como regularizado', but the endpoint checks the id against the original reading only and returns 404 (test_h)."},
+      {"endpoint": "POST /api/office/clients/{cid}/cnis/ler", "issue": "Rereading with a newer CNIS resets 'regularizados' when doc_id changes, but keeps 'ajustes'. The old edits and removals are keyed by index, so they are applied to the wrong vínculos of the new reading. Clear ajustes when doc_id changes."},
+      {"endpoint": "POST /api/motores/{slug}/auto", "issue": "media_80 from the CNIS is only filled when _motor_ler succeeds. If the AI reading of any document fails, the result is 'leitura_falhou' and media_80 is never tried, even when the CNIS parser alone would work. motor_autos entries cached before this change are also returned without media_80. Not verified end to end: the teste@inssfacil.com documents are invalid PDFs (PDFium 'Data format error'), so the call returned erro=leitura_falhou. _medias_do_cnis was checked in-process instead."},
+      {"endpoint": "_ler_doc", "issue": "If a document already has an older cached AI reading (leitura_sim / leitura_ficha, possibly cut at 60000 characters), it is returned first and the parser is never used. Long extracts that were read before this change stay truncated until they are read again."},
+      {"endpoint": "ficha_cliente.analisar", "issue": "The PEXT pendência only looks at the vínculo's own siglas. PREM-EXT or PREM-BLOQ on single remunerações (63 in the real CNIS) raise no pendência. PSC-MEN-SM-EC103 is only caught by the value-below-minimum check, not by the sigla."},
+      {"endpoint": "relatorio_pdf._comparar", "issue": "The PDF text says 'no empate, a que chega antes', but the code uses max() by value only, so a tie goes to the first rule in the list, not the earliest date."},
+      {"endpoint": "test_iter222 isolamento", "issue": "Returns 428 instead of 404 for the other office. This was already known in earlier rounds and is not a regression."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "FichaVinculosEditor", "issue": "The second save drops earlier removals, so the removed vínculo reappears in the timeline. Root cause is in the backend item above.", "testID": "ficha-editor-salvar", "priority": "HIGH"},
+      {"component": "FichaVinculosEditor", "issue": "The date error ('Confira as datas de ...') stays on screen after the user fixes the date. It only clears on the next save.", "testID": "ficha-editor-erro", "priority": "LOW"},
+      {"component": "LinhaTempoCnis", "issue": "'Marcar como regularizado' on a vínculo 'Incluído à mão' fails with 404 (backend item above).", "testID": "ficha-vinculo-{id}-regularizar", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Ficha do cliente", "issues": ["The label 'Corrigir ou incluir vínculos (análise mista)' and 'Baixar relatório de pendências (PDF)' wrap onto 2 lines on 390px. This is acceptable, but shorter labels would read better."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter264_cnis_texto_ficha_mista.py", "/app/backend/tests/iter264_inproc.py", "/app/backend/tests/iter264_probe.py", "/app/backend/tests/ui_setup_iter264.py", "/app/test_reports/pytest/pytest_iter264.xml"],
+  "action_items": [
+    "Keep removed vínculos across saves: either send the removed ids back to the editor (e.g. return cnis.removidos / ajustes in the ficha and show those rows as 'tirado' with Desfazer) or merge the new body with the stored ajustes.removidos. Make test_f pass.",
+    "Allow regularizado for manual vínculos (validate vid against the merged list from aplicar_ajustes), or hide the button for origem 'manual'. Make test_h pass.",
+    "In ficha_cnis_ler, unset 'ajustes' when the doc_id of the reading changes.",
+    "motor_auto_consumidor: compute media_80 from the CNIS even when _motor_ler fails, and invalidate old motor_autos cache entries that have no media_80.",
+    "Optional: flag a pendência for PREM-EXT / PSC-MEN-SM-EC103 on single remunerações; make the PDF tie-break match its text."
+  ],
+  "critical_code_review_comments": [
+    "cnis_texto.py:81 used re.split(r\"[\\\\s,]+\"). In a raw string this matches a backslash, 's' or a comma, not whitespace, so agrupamento siglas kept their leading spaces and analisar cut them to 30 characters. FIXED to r\"[\\s,]+\". With the real CNIS, the PREM-EXT/PSC-MEN-SM-EC103/PREM-BLOQ siglas are now clean.",
+    "server.py is 24k lines and should be split into modules.",
+    "aplicar_ajustes stores removed vínculos as {'inicio': None} placeholders so the ids stay the same. This works, but it couples ids to list positions, which is the root cause of the reread issue."
+  ],
+  "updated_files": ["/app/backend/cnis_texto.py (siglas split fix, line 81)", "/app/backend/tests/test_iter264_cnis_texto_ficha_mista.py", "/app/backend/tests/iter264_inproc.py", "/app/backend/tests/iter264_probe.py", "/app/backend/tests/ui_setup_iter264.py"],
+  "success_rate": {"backend": "89% (17/19 pytest + 10/10 in-process)", "frontend": "90% (pasta, editor edit/remove/undo/add/save/automatic OK; re-save regression)"},
+  "seed_data_creation": "TEST_Ficha264 and 'TEST_UI Ficha 264' clients in the test_owner_desat office, with synthetic office_client_docs/office_client_cnis, plus one TEST_doc document for _medias_do_cnis. All deleted by id afterwards. The real CNIS was read in memory only and no personal data was printed or saved. POST /motores/requerimento-beneficio/auto?tentar=1 ran for teste@inssfacil.com and refreshed its motor_autos failure cache entry.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest tests/test_iter264_cnis_texto_ficha_mista.py (test_f and test_h fail until fixed) and python tests/iter264_inproc.py (in-process: mocks _get_object_sync to the real /tmp/real/cnis.pdf, mocks the AI to raise). UI: python tests/ui_setup_iter264.py > /tmp/ui264.json (token+cid), put the token in localStorage 'inss_facil_token' as a JSON string, go to /escritorio > office-tab-Clientes > clientes-busca 'TEST_UI Ficha 264' > clientes-{cid}-abrir. Editor rows are ordered by start date descending (index 0 = newest). Clean up with: python tests/ui_setup_iter264.py cleanup <cid>.",
+  "rca_of_issue": "Re-save bug: FichaVinculosEditor builds its list from cnis.vinculos, which is the output of analisar(aplicar_ajustes(...)). Removed vínculos are already filtered out of that list, and ficha_cnis_ajustar rebuilds ajustes only from the body, so ajustes.removidos is lost on any later save. Repro: remove a vínculo and save, reopen the editor and save, and the vínculo is back."
+}
