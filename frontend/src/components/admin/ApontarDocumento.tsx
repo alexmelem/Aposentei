@@ -62,7 +62,7 @@ export function ApontarDocumento({ aba, linhas, propostas, onSalvo }: { aba: str
   return (
     <View style={s.box} testID="calib-apontar">
       <Text style={s.t}>Apontar onde ler</Text>
-      <Text style={s.small}>Abra o PDF, a foto ou o print do documento (sem dados pessoais), escolha o ponto e toque no lugar onde ele aparece.</Text>
+      <Text style={s.small}>Abra o PDF, a foto ou o print do documento (sem dados pessoais), escolha o ponto e toque no lugar onde ele aparece. A leitura procura o ponto em qualquer lugar do documento (a versão, a ordem e o tamanho podem mudar); o lugar marcado é só um lembrete de atenção especial.</Text>
       <Pressable testID="calib-apontar-abrir" onPress={abrir} style={s.outline} accessibilityRole="button">
         <Text style={s.outlineT}>{arq ? "Trocar o documento" : "Abrir PDF ou imagem"}</Text>
       </Pressable>

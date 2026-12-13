@@ -15665,8 +15665,11 @@ _LEITURA_IA_PROMPT = (
     "Você confere um documento previdenciário brasileiro ({doc}) ponto a ponto. Para CADA código abaixo, diga o estado do ponto no documento: "
     "ok (presente e correto), falha (presente com erro ou incoerência), impedido (o documento não permite conferir) ou nao_verificavel (não encontrado). "
     "Em 'ancora' copie o trecho literal curto do documento que sustenta o estado (até 120 caracteres); sem trecho, use nao_verificavel e ancora vazia. "
-    "Em 'confianca' dê um número de 0 a 1. Não invente dado. Responda SOMENTE com JSON no formato "
-    '{{"pontos": {{"CN-01": {{"estado": "ok", "ancora": "...", "confianca": 0.9}}}}}}.\n\nPontos:\n{pontos}')
+    "Em 'confianca' dê um número de 0 a 1. Não invente dado. O documento pode estar em outra versão, ordem, tamanho ou quantidade de páginas: "
+    "procure cada ponto pelo conteúdo, em qualquer lugar do documento. A posição de costume, quando houver, é só um lembrete para dar atenção especial, não um lugar obrigatório. "
+    "Em 'pagina' diga a página onde achou o trecho (1 = primeira) e, se estiver vendo a imagem, em 'x' e 'y' a posição aproximada do trecho (0 a 1, da esquerda e do topo). "
+    "Responda SOMENTE com JSON no formato "
+    '{{"pontos": {{"CN-01": {{"estado": "ok", "ancora": "...", "confianca": 0.9, "pagina": 1, "x": 0.2, "y": 0.1}}}}}}.\n\nPontos:\n{pontos}')
 
 
 FOTO_DICAS = {"escura": "Foto escura: procure luz clara, de frente para o documento.", "clara": "Foto estourada: evite flash e reflexo direto.",
@@ -15708,7 +15711,8 @@ def _local_txt(loc: Optional[dict]) -> str:
     """Posição indicada pela equipe na calibração, como dica de onde ler."""
     if not isinstance(loc, dict):
         return ""
-    return f" · fica na página {loc.get('pagina', 1)}, cerca de {round(loc.get('x', 0) * 100)}% da esquerda e {round(loc.get('y', 0) * 100)}% do topo"
+    return (f" · atenção especial: em modelos já vistos costuma ficar na página {loc.get('pagina', 1)}, cerca de {round(loc.get('x', 0) * 100)}% da esquerda "
+            f"e {round(loc.get('y', 0) * 100)}% do topo (pode estar em outro lugar nesta versão)")
 
 
 _CALIB_PROMPT = (
@@ -15871,6 +15875,36 @@ def _pagina_pdf_png(data: bytes, pagina: int) -> tuple:
         pdf.close()
 
 
+def _achar_no_pdf(data: bytes, trechos: dict) -> dict:
+    """Acha no PDF a página e a posição real de cada trecho lido (o documento pode mudar de versão, ordem e tamanho)."""
+    import pypdfium2 as pdfium
+    out: dict = {}
+    pdf = pdfium.PdfDocument(data)
+    try:
+        for n in range(min(len(pdf), 40)):
+            if len(out) == len(trechos):
+                break
+            pg = pdf[n]
+            w, h = pg.get_size()
+            tp = pg.get_textpage()
+            for cod, tr in trechos.items():
+                if cod in out:
+                    continue
+                for alvo in (tr[:60], tr[:30]):
+                    alvo = alvo.strip()
+                    if len(alvo) < 4:
+                        continue
+                    hit = tp.search(alvo, match_case=False).get_next()
+                    if hit:
+                        l, b, r, t = tp.get_charbox(hit[0])
+                        out[cod] = {"pagina": n + 1, "x": round(max(0, min(1, l / w)), 3), "y": round(max(0, min(1, 1 - t / h)), 3), "fonte": "documento"}
+                        break
+            tp.close()
+    finally:
+        pdf.close()
+    return out
+
+
 async def _pagina_resp(file: UploadFile, pagina: int) -> dict:
     data = await file.read()
     if not data or len(data) > LEITURA_IA_MAX or data[:4] != b"%PDF":
@@ -15949,8 +15983,21 @@ async def office_leitura_ia(file: UploadFile = File(...), documento: str = Form(
             conf = min(Decimal(str(x.get("confianca", "0"))), teto) if est != "nao_verificavel" else Decimal("0")
         except ArithmeticError:
             conf = Decimal("0")
-        sug[p["codigo"]] = {"estado": est, "ancora": anc if est != "nao_verificavel" else "", "confianca": str(max(conf, Decimal("0"))),
-                            "local": calib[p["codigo"]].get("local") if est != "nao_verificavel" else None}  # lugar marcado na calibração
+        loc = None
+        if est != "nao_verificavel" and natureza == "imagem":  # foto: posição que a IA viu na imagem
+            with suppress(Exception):
+                xx, yy = float(x.get("x")), float(x.get("y"))
+                if 0 <= xx <= 1 and 0 <= yy <= 1:
+                    loc = {"pagina": max(1, int(x.get("pagina") or 1)), "x": round(xx, 3), "y": round(yy, 3), "fonte": "ia"}
+        sug[p["codigo"]] = {"estado": est, "ancora": anc if est != "nao_verificavel" else "", "confianca": str(max(conf, Decimal("0"))), "local": loc}
+    if mime == "application/pdf":  # PDF: acha o trecho de verdade no arquivo, em qualquer página e posição
+        with suppress(Exception):
+            achados = await run_in_threadpool(_achar_no_pdf, data, {c: v["ancora"] for c, v in sug.items() if v["ancora"]})
+            for c, loc in achados.items():
+                sug[c]["local"] = loc
+    for c, v in sug.items():  # sem posição achada: o lugar de costume da calibração, só como atenção especial
+        if v["estado"] != "nao_verificavel" and not v["local"] and calib.get(c, {}).get("local"):
+            v["local"] = {**calib[c]["local"], "fonte": "calibracao"}
     n_sug = sum(1 for s in sug.values() if s["estado"] != "nao_verificavel")
     aba = "03_protocolo_cnis" if documento == "CNIS" else "04_protocolo_ppp"
     return {"documento": documento, "natureza": natureza, "teto_confianca": str(teto), "sugestoes": sug, "sugeridos": n_sug,

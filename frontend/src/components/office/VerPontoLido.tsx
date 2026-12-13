@@ -4,7 +4,13 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { Arquivo, ehPdf, paginaPdf } from "@/src/utils/paginaPdf";
 import { PaginaMarcada } from "@/src/components/PaginaMarcada";
 
-/** Mostra ao escritório o lugar da página de onde veio cada dado lido (lugar marcado pela equipe na calibração). */
+const FONTE: Record<string, string> = {
+  documento: "Lugar exato onde o trecho foi achado neste documento.",
+  ia: "Lugar aproximado onde a leitura viu o trecho nesta foto.",
+  calibracao: "Lugar de costume deste ponto (atenção especial). Nesta versão do documento ele pode estar em outro lugar: confira.",
+};
+
+/** Mostra ao escritório o lugar da página de onde veio cada dado lido: achado no próprio documento; o lugar da calibração é só atenção especial. */
 export function VerPontoLido({ arq, sug, office }: { arq: Arquivo; sug: Record<string, any>; office: string }) {
   const lidos = Object.entries(sug).filter(([, v]) => v.estado !== "nao_verificavel");
   const nLidos = lidos.length;
@@ -30,7 +36,7 @@ export function VerPontoLido({ arq, sug, office }: { arq: Arquivo; sug: Record<s
   return (
     <View style={s.box} testID="tools-ver-ponto">
       <Text style={s.t}>Onde cada dado foi lido</Text>
-      <Text style={s.small}>Toque num ponto para ver o lugar na página.{itens.length < nLidos ? ` ${nLidos - itens.length} ponto(s) lido(s) ainda sem lugar marcado pela equipe.` : ""}</Text>
+      <Text style={s.small}>Toque num ponto para ver o lugar na página.{itens.length < nLidos ? ` ${nLidos - itens.length} ponto(s) lido(s) sem lugar na página.` : ""}</Text>
       <View style={s.wrap}>{itens.map(([c, v]) => (
         <Pressable key={c} testID={`tools-ver-${c}`} accessibilityRole="button" onPress={() => ver(c)} style={[s.chip, cod === c && s.chipOn]}>
           <Text style={[s.chipT, cod === c && { color: colors.onBrandPrimary }]}>{c} · pág. {v.local.pagina || 1}</Text>
@@ -38,6 +44,7 @@ export function VerPontoLido({ arq, sug, office }: { arq: Arquivo; sug: Record<s
       ))}</View>
       {p ? <View style={s.det}>
         {p.ancora ? <Text style={s.trecho} testID="tools-ver-trecho">“{p.ancora}”</Text> : null}
+        <Text testID="tools-ver-fonte" style={[s.small, p.local.fonte === "calibracao" && { color: colors.warning, fontWeight: "700" }]}>{FONTE[p.local.fonte] || FONTE.ia}</Text>
         {!ehPdf(arq) && (p.local.pagina || 1) > 1 ? <Text style={s.small}>A marca vale para a página {p.local.pagina}; a foto enviada pode ser outra página.</Text> : null}
         {busy ? <View style={s.carregando}><ActivityIndicator color={colors.brandPrimary} /></View>
           : img ? <PaginaMarcada testID="tools-ver-pagina" uri={img} marcas={[{ id: cod!, x: p.local.x, y: p.local.y, forte: true }]} /> : null}

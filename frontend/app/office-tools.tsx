@@ -137,7 +137,7 @@ function OfficeTools() {
           {sug ? (<View testID="tools-ai-result" style={s.aviso}>
             <Text style={s.label}>{nSug ? `Leitura pronta: ${nSug} ponto(s) sugeridos.` : calib ? "A leitura automática aguarda a calibração dos pontos na base. Marque os pontos à mão por enquanto."
               : "A leitura não encontrou pontos neste arquivo. Tente outra foto ou o PDF original, ou marque à mão."}</Text>
-            <Text style={s.small}>O relatório completo sai em PDF depois de salvar no caso. Abaixo aparece o lugar na página dos pontos que a equipe já marcou.</Text>
+            <Text style={s.small}>O relatório completo sai em PDF depois de salvar no caso. Abaixo aparece o lugar na página de onde veio cada dado.</Text>
             {nSug ? <Pressable testID="tools-ai-confirm" accessibilityRole="checkbox" accessibilityState={{ checked: conferi }} style={s.row} onPress={() => setConferi(!conferi)}>
               <View style={[s.check, conferi && s.chipOn]} /><Text style={[s.small, { flex: 1 }]}>Conferi a leitura no documento</Text>
             </Pressable> : null}
