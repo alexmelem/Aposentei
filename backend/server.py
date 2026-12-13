@@ -14958,6 +14958,7 @@ async def te_consumidor(user=Depends(get_user)):
     partes = [(k, d) for k in ("cnis", "ctps", "ppp", "ltcat") for d in docs[k]]
     await db.tempo_especial.insert_one({"te_id": te_id, "user_id": user["user_id"], "office_id": None, "status": "processando",
                                         "documentos": {k: len(v) for k, v in docs.items()}, "created_at": now_utc()})
+    await _consulta_set(await _consulta("relatorio-caso-especial", user["user_id"]), te_id=te_id, docs_meus=[d.get("filename") or k for k in docs for d in docs[k]])
     _TE_TAREFAS.add(t := asyncio.create_task(_te_job(te_id, partes, False)))
     t.add_done_callback(_TE_TAREFAS.discard)
     return Response(status_code=202, content=json.dumps({"te_id": te_id, "status": "processando"}), media_type="application/json")
@@ -14979,7 +14980,7 @@ async def te_consumidor_ver(te_id: str, user=Depends(get_user)):
 
 @api.post("/office/tempo-especial")
 async def te_office(cnis: List[UploadFile] = File(None), ctps: List[UploadFile] = File(None), ppp: List[UploadFile] = File(None),
-                    ltcat: List[UploadFile] = File(None), case_id: str = Form(""), ctx=Depends(office_ctx)):
+                    ltcat: List[UploadFile] = File(None), case_id: str = Form(""), slug: str = Form(""), ctx=Depends(office_ctx)):
     """Escritório, contabilidade e empresa: anexa tudo primeiro e analisa junto. No escritório de advocacia sai também a minuta do parecer."""
     _no_apoio(ctx)
     if case_id:
@@ -14994,6 +14995,15 @@ async def te_office(cnis: List[UploadFile] = File(None), ctps: List[UploadFile] 
                 raise HTTPException(status_code=400, detail={"codigo": "TE-02", "texto": "Envie cada documento em PDF ou foto, até 15 MB."})
             h.update(k.encode() + data)
             grupos[k].append((data, mime))
+    cq = await _consulta(slug, ctx["user_id"], ctx["office_id"], case_id or None) if slug else None
+    if cq:  # o que foi anexado antes (e continua lá ao recarregar a página) entra na análise
+        await _consulta_guardar(cq, [(b, m, f"{k}.{'pdf' if 'pdf' in m else 'jpg'}", k) for k in grupos for b, m in grupos[k]])
+        for k in grupos:
+            grupos[k] = []
+        for b, m, a in await _consulta_bytes(cq, limite=CONSULTA_ARQ_MAX):
+            if a.get("kind") in grupos and len(grupos[a["kind"]]) < 6:
+                h.update(a["kind"].encode() + b)
+                grupos[a["kind"]].append((b, m))
     falta = [TE_FALTA[k] for k in ("cnis", "ctps", "ppp") if not grupos[k]]
     if falta:
         raise HTTPException(status_code=422, detail={"codigo": "TE-01", "texto": f"Anexe primeiro {', '.join(falta)}. O LTCAT é opcional (se houver)."})
@@ -15005,6 +15015,8 @@ async def te_office(cnis: List[UploadFile] = File(None), ctps: List[UploadFile] 
     advogado = ctx["office"]["kind"] == "escritorio"
     await db.tempo_especial.insert_one({"te_id": te_id, "user_id": ctx["user_id"], "office_id": ctx["office_id"], "case_id": case_id or None, "status": "processando",
                                         "advogado": advogado, "documentos": {k: len(v) for k, v in grupos.items()}, "created_at": now_utc()})
+    if cq:
+        await _consulta_set(cq, te_id=te_id)
     _TE_TAREFAS.add(t := asyncio.create_task(_te_job(te_id, [(k, x) for k in ("cnis", "ctps", "ppp", "ltcat") for x in grupos[k]], advogado, est)))
     t.add_done_callback(_TE_TAREFAS.discard)
     return Response(status_code=202, content=json.dumps({"te_id": te_id, "status": "processando", "consumo": consumo}, default=str), media_type="application/json")
@@ -16000,7 +16012,11 @@ async def office_leitura_ia(file: UploadFile = File(...), documento: str = Form(
             v["local"] = {**calib[c]["local"], "fonte": "calibracao"}
     n_sug = sum(1 for s in sug.values() if s["estado"] != "nao_verificavel")
     aba = "03_protocolo_cnis" if documento == "CNIS" else "04_protocolo_ppp"
-    return {"documento": documento, "natureza": natureza, "teto_confianca": str(teto), "sugestoes": sug, "sugeridos": n_sug,
+    cq = await _consulta("leitura-cnis" if documento == "CNIS" else "leitura-ppp", ctx["user_id"], ctx["office_id"])
+    arqs = await _consulta_guardar(cq, [(data, mime, file.filename, documento)])
+    arq = next((a for a in reversed(arqs) if a["hash"] == _hashlib.sha256(data).hexdigest()[:20]), None)
+    await _consulta_set(cq, leitura={"documento": documento, "sugestoes": sug, "arq_id": arq and arq["arq_id"], "nome": file.filename}, lido_em=now_utc())
+    return {"documento": documento, "consulta_id": cq["consulta_id"], "arq_id": arq and arq["arq_id"], "natureza": natureza, "teto_confianca": str(teto), "sugestoes": sug, "sugeridos": n_sug,
             "sem_sugestao": n_sug == 0, "resposta_invalida": not lidos, "qualidade_foto": qualidade,
             "calibracao_pendente": len(pend), "aguardando_calibracao": False,  # descritivo e âncora dos pontos ainda a preencher na base (aba 03/04)
             "aviso": "Sugestão da leitura automática. Confira cada ponto no documento antes de salvar no caso."}
@@ -20036,7 +20052,9 @@ async def _motor_ler(slug: str, arquivos: list, cota: dict) -> dict:
     else:
         dados["linhas"] = [x for x in dados["linhas"] if isinstance(x, dict) and any(str(v or "").strip() for v in x.values())][:600]
     comp = [{k: str(x.get(k) or "")[:160] for k in ("empresa", "inicio", "fim", "situacao", "observacao")} for x in (out.get("comparacao") or []) if isinstance(x, dict)]
+    cruz = [{k: str(x.get(k) or "")[:240] for k in ("assunto", "documentos", "usado", "prova", "divergencia", "motivo")} for x in (out.get("cruzamento") or []) if isinstance(x, dict)]
     return {"tipo_documento": str(out.get("tipo_documento") or "")[:200], "dados": dados,
+            "cruzamento": [x for x in cruz if x["assunto"] and x["usado"]][:60],
             "conferencia": [x for x in (out.get("conferencia") or []) if isinstance(x, dict)][:30],
             "comparacao": [x for x in comp if x["situacao"] in ("falta_no_cnis", "datas_diferentes", "sem_remuneracao", "confere")][:80]}
 
@@ -20044,6 +20062,216 @@ async def _motor_ler(slug: str, arquivos: list, cota: dict) -> dict:
 async def _arquivos_do_form(req: Request) -> list:
     form = await req.form()
     return [(await v.read(), v.content_type) for _, v in form.multi_items() if hasattr(v, "read")]
+
+
+# ---------------------------------------------------------------- consultas em andamento (arquivos e leituras guardados no servidor)
+CONSULTA_ARQ_MAX = 12
+
+
+def _nome_servico(slug: str) -> str:
+    for itens in _cob.CATALOGO.values():
+        for i in itens:
+            if i.get("slug") == slug and i.get("nome"):
+                return i["nome"]
+    return {"leitura-cnis": "Leitura do CNIS", "leitura-ppp": "Leitura do PPP", "relatorio-caso-especial": "Tempo especial"}.get(slug, slug.replace("-", " ").capitalize())
+
+
+def _consulta_q(user_id: str, office_id: Optional[str]) -> dict:
+    return {"office_id": office_id} if office_id else {"user_id": user_id, "office_id": None}
+
+
+async def _consulta(slug: str, user_id: str, office_id: Optional[str] = None, case_id: Optional[str] = None, criar: bool = True) -> Optional[dict]:
+    """A consulta em andamento do serviço (uma por serviço e caso): guarda os arquivos, a última leitura e o resultado, para nada sumir ao recarregar."""
+    q = {**_consulta_q(user_id, office_id), "slug": slug, "case_id": case_id or None, "status": "em_andamento"}
+    c = await db.consultas.find_one(q, {"_id": 0})
+    if c or not criar:
+        return c
+    c = {**q, "consulta_id": f"cq_{uuid.uuid4().hex[:12]}", "user_id": user_id, "titulo": _nome_servico(slug), "arquivos": [], "criado_em": now_utc(), "atualizado_em": now_utc()}
+    await db.consultas.insert_one(dict(c))
+    return c
+
+
+async def _consulta_set(c: dict, **campos):
+    await db.consultas.update_one({"consulta_id": c["consulta_id"]}, {"$set": {**campos, "atualizado_em": now_utc()}})
+
+
+async def _consulta_guardar(c: dict, arqs: list) -> list:
+    """Guarda os arquivos (bytes, tipo, nome, kind) na consulta; o mesmo arquivo não entra duas vezes."""
+    lista = list(c.get("arquivos") or [])
+    hashes = {a.get("hash") for a in lista}
+    for b, ct, nome, kind in arqs:
+        h = _hashlib.sha256(b).hexdigest()[:20]
+        if h in hashes:
+            continue
+        hashes.add(h)
+        ct = "application/pdf" if b[:4] == b"%PDF" else (ct or "image/jpeg").lower()
+        aid = f"ca_{uuid.uuid4().hex[:12]}"
+        path = f"{APP_NAME}/consultas/{c['consulta_id']}/{aid}.{'pdf' if 'pdf' in ct else 'jpg'}"
+        await run_in_threadpool(_put_object_sync, path, b, ct)
+        lista.append({"arq_id": aid, "nome": (nome or "documento")[:120], "kind": kind or "", "content_type": ct, "storage_path": path, "hash": h, "tamanho": len(b), "em": now_utc()})
+    lista = lista[-CONSULTA_ARQ_MAX:]
+    c["arquivos"] = lista
+    await _consulta_set(c, arquivos=lista)
+    return lista
+
+
+async def _consulta_bytes(c: dict, kinds: Optional[list] = None, limite: int = 6) -> list:
+    out = []
+    for a in [x for x in (c.get("arquivos") or []) if not kinds or x.get("kind") in kinds][-limite:]:
+        b, ct = await run_in_threadpool(_get_object_sync, a["storage_path"])
+        out.append((b, a.get("content_type") or ct, a))
+    return out
+
+
+def _consulta_out(c: Optional[dict]) -> dict:
+    if not c:
+        return {}
+    c = {k: v for k, v in c.items() if k != "_id"}
+    c["arquivos"] = [{k: v for k, v in a.items() if k not in ("storage_path", "hash")} for a in c.get("arquivos") or []]
+    return _iso_all(c)
+
+
+async def _consulta_lista(q: dict) -> list:
+    out = []
+    async for c in db.consultas.find({**q, "status": "em_andamento", "atualizado_em": {"$gt": now_utc() - timedelta(days=90)}},
+                                     {"_id": 0, "leitura": 0, "resultado": 0}).sort("atualizado_em", DESCENDING).limit(30):
+        if c.get("te_id"):
+            c["te_status"] = ((await db.tempo_especial.find_one({"te_id": c["te_id"]}, {"_id": 0, "status": 1})) or {}).get("status")
+        etapa = "Relatório pronto" if c.get("rid") or c.get("te_status") == "pronto" else "Analisando" if c.get("te_status") == "processando" \
+            else "Documentos lidos" if c.get("lido_em") else "Documentos enviados" if c.get("arquivos") else "Iniciada"
+        out.append({**_consulta_out(c), "etapa": etapa, "n_arquivos": len(c.get("arquivos") or [])})
+    return out
+
+
+@api.get("/consultas")
+async def consultas_minhas(user=Depends(get_user)):
+    return await _consulta_lista(_consulta_q(user["user_id"], None))
+
+
+@api.get("/office/consultas")
+async def consultas_espaco(ctx=Depends(office_ctx)):
+    """Últimos serviços usados no espaço, com o cliente do caso, para acompanhar e voltar ao relatório."""
+    itens = await _consulta_lista({"office_id": ctx["office_id"]})
+    ids = [i["case_id"] for i in itens if i.get("case_id")]
+    casos = {c["case_id"]: c async for c in db.office_cases.find({"office_id": ctx["office_id"], "case_id": {"$in": ids}}, {"_id": 0, "case_id": 1, "title": 1, "client_id": 1})}
+    cli_ids = [c.get("client_id") for c in casos.values() if c.get("client_id")]
+    clis = {c["client_id"]: c.get("name") async for c in db.office_clients.find({"client_id": {"$in": cli_ids}}, {"_id": 0, "client_id": 1, "name": 1})}
+    for i in itens:
+        cs = casos.get(i.get("case_id") or "") or {}
+        i["caso"] = cs.get("title") or ""
+        i["cliente"] = clis.get(cs.get("client_id") or "") or ""
+        i["client_id"] = cs.get("client_id") or ""
+    return itens
+
+
+@api.get("/consultas/servico/{slug}")
+async def consulta_servico(slug: str, user=Depends(get_user)):
+    return _consulta_out(await _consulta(slug, user["user_id"], None, None, criar=False))
+
+
+@api.get("/office/consultas/servico/{slug}")
+async def consulta_servico_espaco(slug: str, case_id: str = "", ctx=Depends(office_ctx)):
+    return _consulta_out(await _consulta(slug, ctx["user_id"], ctx["office_id"], case_id or None, criar=False))
+
+
+@api.post("/office/consultas/servico/{slug}/arquivos")
+async def consulta_arquivos_espaco(slug: str, req: Request, ctx=Depends(office_ctx)):
+    """Anexa arquivos à consulta do serviço sem ler ainda (ficam guardados até a análise)."""
+    _no_apoio(ctx)
+    form = await req.form()
+    case_id = str(form.get("case_id") or "") or None
+    if case_id:
+        await _case_of(case_id, ctx)
+    kind = str(form.get("kind") or "")[:20]
+    arqs = []
+    for _, v in form.multi_items():
+        if hasattr(v, "read"):
+            b = await v.read()
+            if not b or len(b) > LEITURA_IA_MAX:
+                raise HTTPException(status_code=400, detail="arquivo_invalido")
+            arqs.append((b, v.content_type, v.filename, kind))
+    if not arqs:
+        raise HTTPException(status_code=422, detail="sem_arquivo")
+    c = await _consulta(slug, ctx["user_id"], ctx["office_id"], case_id)
+    await _consulta_guardar(c, arqs)
+    return _consulta_out(c)
+
+
+async def _consulta_dona(cid: str, user: dict, ctx: Optional[dict]) -> dict:
+    c = await db.consultas.find_one({"consulta_id": cid, **(_consulta_q(user["user_id"], ctx["office_id"]) if ctx else _consulta_q(user["user_id"], None))}, {"_id": 0})
+    if not c:
+        raise HTTPException(status_code=404, detail="not_found")
+    return c
+
+
+async def _consulta_tirar(c: dict, arq_id: str) -> dict:
+    lista = [a for a in c.get("arquivos") or [] if a["arq_id"] != arq_id]
+    await _consulta_set(c, arquivos=lista)
+    return _consulta_out({**c, "arquivos": lista})
+
+
+@api.delete("/consultas/{cid}/arquivos/{arq_id}")
+async def consulta_tirar(cid: str, arq_id: str, user=Depends(get_user)):
+    return await _consulta_tirar(await _consulta_dona(cid, user, None), arq_id)
+
+
+@api.delete("/office/consultas/{cid}/arquivos/{arq_id}")
+async def consulta_tirar_espaco(cid: str, arq_id: str, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    return await _consulta_tirar(await _consulta_dona(cid, {"user_id": ctx["user_id"]}, ctx), arq_id)
+
+
+@api.post("/consultas/{cid}/concluir")
+async def consulta_concluir(cid: str, user=Depends(get_user)):
+    c = await _consulta_dona(cid, user, None)
+    await _consulta_set(c, status="concluida")
+    return {"ok": True}
+
+
+@api.post("/office/consultas/{cid}/concluir")
+async def consulta_concluir_espaco(cid: str, ctx=Depends(office_ctx)):
+    c = await _consulta_dona(cid, {"user_id": ctx["user_id"]}, ctx)
+    await _consulta_set(c, status="concluida")
+    return {"ok": True}
+
+
+async def _consulta_arquivo(c: dict, arq_id: str, pagina: int = 0):
+    a = next((x for x in c.get("arquivos") or [] if x["arq_id"] == arq_id), None)
+    if not a:
+        raise HTTPException(status_code=404, detail="not_found")
+    b, ct = await run_in_threadpool(_get_object_sync, a["storage_path"])
+    if pagina and b[:4] == b"%PDF":
+        png, total = await run_in_threadpool(_pagina_pdf_png, b, pagina)
+        return {"imagem": "data:image/png;base64," + base64.b64encode(png).decode(), "pagina": min(pagina, total), "paginas": total}
+    return Response(content=b, media_type=a.get("content_type") or ct, headers={"Cache-Control": "private, max-age=600"})
+
+
+@api.get("/consultas/{cid}/arquivos/{arq_id}")
+async def consulta_arquivo(cid: str, arq_id: str, pagina: int = 0, user=Depends(get_user)):
+    return await _consulta_arquivo(await _consulta_dona(cid, user, None), arq_id, pagina)
+
+
+@api.get("/office/consultas/{cid}/arquivos/{arq_id}")
+async def consulta_arquivo_espaco(cid: str, arq_id: str, pagina: int = 0, ctx=Depends(office_ctx)):
+    return await _consulta_arquivo(await _consulta_dona(cid, {"user_id": ctx["user_id"]}, ctx), arq_id, pagina)
+
+
+def _bloco_cruzamento(leitura: Optional[dict]) -> Optional[dict]:
+    """Cruzamento entre os documentos lidos, para o relatório: o dado usado (o melhor para o cliente) e o documento que o prova."""
+    itens = []
+    for x in (leitura or {}).get("cruzamento") or []:
+        txt = f"{x.get('assunto') or 'Dado'}: usado {x.get('usado') or '-'}"
+        if x.get("prova"):
+            txt += f" (prova: {x['prova']})"
+        if x.get("divergencia"):
+            txt += f". Divergência: {x['divergencia']}"
+        if x.get("motivo"):
+            txt += f". {x['motivo']}"
+        itens.append(txt[:400])
+    for x in (leitura or {}).get("comparacao") or []:
+        if x.get("situacao") and x["situacao"] != "confere":
+            itens.append(f"{x.get('empresa') or 'Vínculo'} ({x.get('inicio') or '?'} a {x.get('fim') or '?'}): {x['situacao'].replace('_', ' ')}{' — ' + x['observacao'] if x.get('observacao') else ''}"[:400])
+    return {"titulo": "Cruzamento dos documentos", "itens": itens[:60]} if itens else None
 
 
 async def _cobrar_leitura_ia(cota: dict, slug: str, fs: list):
@@ -20089,7 +20317,11 @@ async def motor_consumidor(slug: str, body: MotorDadosIn, user=Depends(get_user)
     """Serviço do consumidor: só depois do pagamento; guarda o resultado para rever e baixar."""
     await _pago(user, slug)
     r = await _motor_exec(slug, body.dados)
+    c = await _consulta(slug, user["user_id"])
+    if (b := _bloco_cruzamento(c.get("leitura"))):
+        r.setdefault("blocos", []).append(b)
     r["rid"] = await _motor_guardar(slug, body.dados, r, user["user_id"])
+    await _consulta_set(c, rid=r["rid"], dados=body.dados)
     return r
 
 
@@ -20099,10 +20331,27 @@ async def motor_ultimo(slug: str, user=Depends(get_user)):
     return _iso_all(d) if d else {}
 
 
+async def _motor_ler_consulta(slug: str, req: Request, user_id: str, office_id: Optional[str], cota: dict) -> dict:
+    """Guarda os arquivos novos na consulta e lê de novo TODOS os documentos dela juntos (cruza CNIS, carteira, PPP, holerites e documentos pessoais)."""
+    form = await req.form()
+    novos = [(await v.read(), v.content_type, v.filename, "") for _, v in form.multi_items() if hasattr(v, "read")]
+    case_id = str(form.get("case_id") or "") or None
+    c = await _consulta(slug, user_id, office_id, case_id)
+    if novos:
+        await _consulta_guardar(c, [x for x in novos if x[0] and len(x[0]) <= 15 * 1024 * 1024])
+    todos = await _consulta_bytes(c)
+    r = await _motor_ler(slug, [(b, ct) for b, ct, _ in todos] or [(b, ct) for b, ct, _, _ in novos], cota)
+    r["usados"] = [a["nome"] for _, _, a in todos]
+    r["consulta_id"] = c["consulta_id"]
+    r["arquivos"] = _consulta_out(c)["arquivos"]
+    await _consulta_set(c, leitura=r, lido_em=now_utc())
+    return r
+
+
 @api.post("/motores/{slug}/ler")
 async def motor_ler_consumidor(slug: str, req: Request, user=Depends(get_user)):
     await _pago(user, slug)
-    return await _motor_ler(slug, await _arquivos_do_form(req), {"user_id": user["user_id"]})
+    return await _motor_ler_consulta(slug, req, user["user_id"], None, {"user_id": user["user_id"]})
 
 
 @api.post("/motores/{slug}/auto")
@@ -20137,6 +20386,8 @@ async def motor_auto_consumidor(slug: str, tentar: int = 0, user=Depends(get_use
         return falha
     r = {**r, "usados": [d.get("filename") or d["kind"] for d in docs[:6]], "faltam": [k for k in kinds if k not in vistos]}
     await db.motor_autos.update_one({"user_id": user["user_id"], "slug": slug}, {"$set": {"docs": ids, "v": v_esq, "r": r, "em": now_utc()}}, upsert=True)
+    c = await _consulta(slug, user["user_id"])
+    await _consulta_set(c, leitura=r, lido_em=now_utc(), docs_meus=r["usados"])
     return r
 
 
@@ -20147,8 +20398,12 @@ async def motor_escritorio(slug: str, body: MotorDadosIn, ctx=Depends(office_ctx
     if body.case_id:
         await _case_of(body.case_id, ctx)
     r = await _motor_exec(slug, body.dados)
+    c = await _consulta(slug, ctx["user_id"], ctx["office_id"], body.case_id)
+    if (b := _bloco_cruzamento(c.get("leitura"))):
+        r.setdefault("blocos", []).append(b)
     r["consumo"] = await _cobrar_ferramenta(ctx, f"motor:{slug}", f"{ctx['office_id']}:{body.case_id}:{json.dumps(body.dados, sort_keys=True, default=str)}")
     r["rid"] = await _motor_guardar(slug, body.dados, r, ctx["user_id"], ctx["office_id"], body.case_id)
+    await _consulta_set(c, rid=r["rid"], dados=body.dados, resultado=r)
     return r
 
 
@@ -20156,7 +20411,7 @@ async def motor_escritorio(slug: str, body: MotorDadosIn, ctx=Depends(office_ctx
 async def motor_ler_escritorio(slug: str, req: Request, ctx=Depends(office_ctx)):
     _no_apoio(ctx)
     await _exigir_servico(ctx, slug)
-    return await _motor_ler(slug, await _arquivos_do_form(req), {"office_id": ctx.get("cobra_office_id") or ctx["office_id"]})
+    return await _motor_ler_consulta(slug, req, ctx["user_id"], ctx["office_id"], {"office_id": ctx.get("cobra_office_id") or ctx["office_id"]})
 
 
 def _motor_res_pdf(d: dict, marca: Optional[dict] = None, preparado: str = "", kind: str = "escritorio") -> Response:

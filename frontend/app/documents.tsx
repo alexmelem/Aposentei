@@ -8,6 +8,7 @@ import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
+import { ConsultasLista } from "@/src/components/consultas/ConsultasLista";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
 import { HelpButton } from "@/src/components/HelpButton";
@@ -122,6 +123,7 @@ export default function Documents() {
       <ScreenHeader title="Meus documentos" noBack={segs[0] === "(tabs)"} />
       <FotoGuiada visible={guiada} onClose={() => setGuiada(false)} onFoto={(f) => sendFile(f.uri, f.name, f.mimeType)} titulo={kind === "cnis" ? "o CNIS" : kind === "ctps" ? "a página da carteira" : "o documento"} />
       <ScrollView ref={scrollRef} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, width: "100%", maxWidth: 1000, alignSelf: "center", paddingBottom: insets.bottom + spacing.xl }}>
+        <ConsultasLista modo="consumidor" limite={30} titulo="Consultas em andamento" testID="docs-consultas" />
         <GuiaDocs testID="documentos-como-obter" />
         {problema ? (
           <View style={styles.problema} testID={`doc-problema-${problema.tipo}`} accessibilityLiveRegion="assertive">

@@ -1244,6 +1244,14 @@ def prompt_leitura(motor: str, n: int = 1) -> str:
             "Leia o documento e responda SOMENTE um JSON: {\"tipo_documento\":\"\",\"dados\":{" + ",".join(f'"{c}":""' for c in campos) +
             (',"linhas":[{' + ",".join(f'"{c}":""' for c in cols) + "}]" if cols else "") + "},\"conferencia\":[{\"item\":\"\",\"ok\":true,\"observacao\":\"\"}]}. "
             "Regras: nunca invente; o que não aparece fica vazio. Datas em dd/mm/aaaa, competências em MM/AAAA, valores como no documento. "
+            "O layout muda: o documento pode ser de outra versão ou modelo (CNIS antigo ou novo, carteira física ou digital, PPP de qualquer modelo, holerite de qualquer empresa), "
+            "com colunas em outra ordem, rótulos com outro nome, tabelas que continuam na página seguinte e páginas fora de ordem. Ache cada dado pelo significado e pelo conteúdo, "
+            "não pela posição; leia todas as páginas antes de responder. "
+            "Cruzamento: inclua no JSON a chave \"cruzamento\":[{\"assunto\":\"\",\"documentos\":\"\",\"usado\":\"\",\"prova\":\"\",\"divergencia\":\"\",\"motivo\":\"\"}] "
+            "comparando entre os documentos enviados o que se repete: nome, data de nascimento e CPF (certidões e documentos pessoais); vínculos, datas e salários (CNIS x carteira); "
+            "empresa, cargo/função e período do PPP e do LTCAT x CNIS e carteira; salários e contribuições de holerites e carnês x CNIS (o que falta no CNIS). "
+            "Quando divergirem, em 'usado' ponha o dado MAIS FAVORÁVEL ao segurado, em 'prova' o documento que sustenta esse dado e em 'divergencia' os valores de cada documento; "
+            "use esse mesmo dado nos campos do formulário. Com um documento só, deixe cruzamento vazio. "
             f"Significado de cada campo: {sentido}. " + (e.get("instrucao", "") + " " if e.get("instrucao") else "") +
             (("Comparação carteira x CNIS: se entre os documentos houver a carteira de trabalho (CTPS) E o extrato do INSS (CNIS), monte em 'linhas' os vínculos da carteira e marque no_cnis='sim' quando o mesmo emprego (mesma empresa e datas parecidas) aparece no CNIS e no_cnis='nao' quando não aparece. "
               "Inclua também no JSON a chave \"comparacao\":[{\"empresa\":\"\",\"inicio\":\"\",\"fim\":\"\",\"situacao\":\"\",\"observacao\":\"\"}] com situacao = falta_no_cnis (só na carteira), datas_diferentes (está nos dois, mas início ou fim não batem), "

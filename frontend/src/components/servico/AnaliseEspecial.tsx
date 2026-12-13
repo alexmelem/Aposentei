@@ -17,10 +17,11 @@ const SLOTS = [
 ] as const;
 
 /** Tempo especial: primeiro anexa o CNIS, a carteira, o PPP e o LTCAT (se houver), depois o app analisa tudo junto e emite o relatório. */
-export function AnaliseEspecial({ modo, caseId, testID }: { modo: "consumidor" | "espaco"; caseId?: string; testID: string }) {
+export function AnaliseEspecial({ modo, caseId, slug = "relatorio-caso-especial", testID }: { modo: "consumidor" | "espaco"; caseId?: string; slug?: string; testID: string }) {
   const base = modo === "consumidor" ? "/tempo-especial/consumidor" : "/office/tempo-especial";
   const [enviados, setEnviados] = useState<Record<string, number>>({});  // consumidor: o que já está em Meus documentos
-  const [locais, setLocais] = useState<Record<string, LocalFile[]>>({});  // espaço: arquivos escolhidos, enviados juntos na análise
+  const [cq, setCq] = useState<any>(null);  // espaço: consulta em andamento (arquivos guardados no servidor, não somem ao recarregar)
+  const [anexando, setAnexando] = useState<string | null>(null);
   const [job, setJob] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -45,16 +46,34 @@ export function AnaliseEspecial({ modo, caseId, testID }: { modo: "consumidor" |
   useEffect(() => {
     carregarDocs();
     if (modo === "consumidor") api<any>(`${base}/ultimo`).then((o) => { if (o?.te_id) { setJob(o); if (o.status === "processando") acompanhar(o.te_id); } }).catch(() => {});
+    else api<any>(`/office/consultas/servico/${slug}?case_id=${encodeURIComponent(caseId || "")}`).then((c) => {
+      setCq(c?.consulta_id ? c : null);
+      if (c?.te_id) acompanhar(c.te_id);
+    }).catch(() => {});
     return () => clearTimeout(timer.current);
-  }, [modo, base, carregarDocs, acompanhar]);
+  }, [modo, base, slug, caseId, carregarDocs, acompanhar]);
+  const doTipo = (k: string): any[] => (cq?.arquivos || []).filter((a: any) => a.kind === k);
 
-  const tem = (k: string) => (modo === "consumidor" ? (enviados[k] || 0) : (locais[k]?.length || 0));
+  const tem = (k: string) => (modo === "consumidor" ? (enviados[k] || 0) : doTipo(k).length);
   const faltam = SLOTS.filter((x) => x.obr && !tem(x.kind));
   const escolher = async (kind: string, varios: boolean) => {
     const p = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"], multiple: varios, copyToCacheDirectory: true });
     if (p.canceled || !p.assets?.length) return;
-    const novos = p.assets.map((a) => ({ uri: a.uri, name: a.name, mimeType: a.mimeType || (a.name?.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/jpeg") }));
-    setLocais((x) => ({ ...x, [kind]: varios ? [...(x[kind] || []), ...novos].slice(0, 6) : novos.slice(0, 1) }));
+    const novos: LocalFile[] = p.assets.slice(0, 6).map((a) => ({ uri: a.uri, name: a.name, mimeType: a.mimeType || (a.name?.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/jpeg") }));
+    setAnexando(kind); setErr("");
+    try {
+      if (!varios) for (const a of doTipo(kind)) await api(`/office/consultas/${cq.consulta_id}/arquivos/${a.arq_id}`, { method: "DELETE" });
+      const resp = await uploadForm(`${API_URL}/api/office/consultas/servico/${slug}/arquivos`, { fields: { kind, case_id: caseId || "" }, files: { file: varios ? novos : novos.slice(0, 1) },
+        headers: { Authorization: `Bearer ${await getToken()}` } });
+      const j = await resp.json().catch(() => null);
+      if (!resp.ok) throw new Error(String(j?.detail || resp.status));
+      setCq(j);
+    } catch (e: any) { setErr(msgErro(e, "Não foi possível anexar o arquivo. Envie PDF ou foto de até 15 MB.")); } finally { setAnexando(null); }
+  };
+  const limpar = async (kind: string) => {
+    let c = cq;
+    for (const a of doTipo(kind)) c = await api<any>(`/office/consultas/${cq.consulta_id}/arquivos/${a.arq_id}`, { method: "DELETE" }).catch(() => c);
+    setCq(c);
   };
   const analisar = async () => {
     setBusy(true); setErr("");
@@ -62,9 +81,7 @@ export function AnaliseEspecial({ modo, caseId, testID }: { modo: "consumidor" |
       let r: any;
       if (modo === "consumidor") r = await api<any>(base, { method: "POST" });
       else {
-        const files: Record<string, LocalFile[]> = {};
-        for (const x of SLOTS) if (locais[x.kind]?.length) files[x.kind] = locais[x.kind];
-        const resp = await uploadForm(`${API_URL}/api${base}`, { fields: { case_id: caseId || "" }, files, headers: { Authorization: `Bearer ${await getToken()}` } });
+        const resp = await uploadForm(`${API_URL}/api${base}`, { fields: { case_id: caseId || "", slug }, files: {}, headers: { Authorization: `Bearer ${await getToken()}` } });
         r = await resp.json().catch(() => null);
         if (!resp.ok) throw new Error(r?.detail && typeof r.detail === "object" ? r.detail.texto || JSON.stringify(r.detail) : String(r?.detail || `HTTP ${resp.status}`));
       }
@@ -90,10 +107,10 @@ export function AnaliseEspecial({ modo, caseId, testID }: { modo: "consumidor" |
             {modo === "consumidor"
               ? <EnviarDoc kind={x.kind} onSent={carregarDocs} testID={`${testID}-enviar-${x.kind}`} />
               : (<View style={s.row}>
-                  <Pressable testID={`${testID}-anexar-${x.kind}`} onPress={() => escolher(x.kind, x.varios)} style={s.mini} accessibilityRole="button"><Text style={s.miniT}>{tem(x.kind) && x.varios ? "Anexar mais" : tem(x.kind) ? "Trocar" : "Anexar"}</Text></Pressable>
-                  {tem(x.kind) ? <Pressable testID={`${testID}-limpar-${x.kind}`} onPress={() => setLocais((l) => ({ ...l, [x.kind]: [] }))} style={s.link} accessibilityRole="button"><Text style={s.linkT}>Remover</Text></Pressable> : null}
+                  <Pressable testID={`${testID}-anexar-${x.kind}`} disabled={!!anexando} onPress={() => escolher(x.kind, x.varios)} style={s.mini} accessibilityRole="button">{anexando === x.kind ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.miniT}>{tem(x.kind) && x.varios ? "Anexar mais" : tem(x.kind) ? "Trocar" : "Anexar"}</Text>}</Pressable>
+                  {tem(x.kind) ? <Pressable testID={`${testID}-limpar-${x.kind}`} onPress={() => limpar(x.kind)} style={s.link} accessibilityRole="button"><Text style={s.linkT}>Remover</Text></Pressable> : null}
                 </View>)}
-            {modo === "espaco" && locais[x.kind]?.length ? <Text style={s.small} numberOfLines={2}>{locais[x.kind].map((f) => f.name).join(", ")}</Text> : null}
+            {modo === "espaco" && doTipo(x.kind).length ? <Text style={s.small} numberOfLines={2}>{doTipo(x.kind).map((f: any) => f.nome).join(", ")} · guardado(s)</Text> : null}
           </View>
         </View>
       ))}

@@ -1,6 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { ConsultasLista } from "@/src/components/consultas/ConsultasLista";
 
 type Props = {
   nome?: string; escritorio?: string; clients: any[]; cases: any[]; wide: boolean;
@@ -54,6 +55,7 @@ export function PainelInicio({ nome, escritorio, clients, cases, wide, onNovoCli
           ))}
         </View>
       </View>
+      <ConsultasLista modo="espaco" limite={6} titulo="Últimos serviços usados" vazio="Os serviços usados nos casos aparecem aqui para acompanhar. Toque num deles para emitir os relatórios do cliente." testID="office-ultimos" />
       <View style={{ gap: spacing.sm }} testID="office-clients">
         <Text style={s.h}>Atualizações recentes</Text>
         {recentes.length ? recentes.map((r) => (

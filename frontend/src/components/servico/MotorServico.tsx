@@ -39,16 +39,35 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
   const [busy, setBusy] = useState<"" | "calc" | "ler">("");
   const consumidor = base === "/motores";
   const [err, setErr] = useState<string | null>(null);
+  const [cq, setCq] = useState<any>(null);  // consulta em andamento (arquivos guardados)
 
   useEffect(() => {
     api<any>(`/motores/${slug}/esquema`).then(setEsq).catch(() => setEsq(false));
-    if (base === "/motores") api<any>(`/motores/${slug}/ultimo`).then((u) => {
-      if (!u?.rid) { auto(); return; }  // primeira vez: preenche sozinho com os documentos já enviados
-      const { linhas: ls, ...rest } = u.dados || {};
-      setDados(rest); if (ls?.length) setLinhas(ls); setRes({ ...u.resultado, rid: u.rid });
-    }).catch(() => {});
+    const rotaCq = consumidor ? `/consultas/servico/${slug}` : `/office/consultas/servico/${slug}?case_id=${encodeURIComponent(caseId || "")}`;
+    const cqP = api<any>(rotaCq).catch(() => ({}));  // a consulta guardada no servidor: arquivos, leitura e resultado não somem ao recarregar
+    if (consumidor) Promise.all([api<any>(`/motores/${slug}/ultimo`).catch(() => ({})), cqP]).then(([u, c]) => {
+      setCq(c?.consulta_id ? c : null);
+      if (u?.rid) {
+        const { linhas: ls, ...rest } = u.dados || {};
+        setDados(rest); if (ls?.length) setLinhas(ls); setRes({ ...u.resultado, rid: u.rid });
+        if (c?.leitura) setConf(c.leitura);
+      } else if (c?.leitura) aplicar(c.leitura);
+      else auto();  // primeira vez: preenche sozinho com os documentos já enviados
+    });
+    else cqP.then((c) => {
+      setCq(c?.consulta_id ? c : null);
+      if (c?.resultado && c?.dados) {
+        const { linhas: ls, ...rest } = c.dados;
+        setDados(rest); if (ls?.length) setLinhas(ls); setRes({ ...c.resultado, rid: c.rid });
+        if (c.leitura) setConf(c.leitura);
+      } else if (c?.leitura) aplicar(c.leitura);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slug, base]);
+  }, [slug, base, caseId]);
+  const tirarArq = async (aid: string) => {
+    if (!cq) return;
+    try { setCq(await api<any>(`${consumidor ? "" : "/office"}/consultas/${cq.consulta_id}/arquivos/${aid}`, { method: "DELETE" })); } catch (e) { setErr(msgErro(e)); }
+  };
 
   useEffect(() => { if (inicial) aplicar({ dados: inicial, tipo_documento: "CNIS da ficha do cliente" }); }, [inicial]);
   const aplicar = (j: any) => {
@@ -92,10 +111,11 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
     setBusy("ler");
     try {
       const files = Object.fromEntries(p.assets.map((a, i) => [`file${i}`, { uri: a.uri, name: a.name, mimeType: a.mimeType || "application/pdf" }]));
-      const r = await uploadForm(`${API_URL}/api${base}/${slug}/ler`, { files, headers: { Authorization: `Bearer ${await getToken()}` } });
+      const r = await uploadForm(`${API_URL}/api${base}/${slug}/ler`, { fields: { case_id: caseId || "" }, files, headers: { Authorization: `Bearer ${await getToken()}` } });
       const j = await r.json();
       if (!r.ok) throw new Error(JSON.stringify(j.detail || ""));
-      aplicar({ ...j, usados: p.assets.map((a) => a.name) });
+      aplicar(j);
+      if (j.consulta_id) setCq((c: any) => ({ ...(c || {}), consulta_id: j.consulta_id, arquivos: j.arquivos }));
       return true;
     } catch (e: any) { setErr(msgErro(e, "Não conseguimos ler o documento. Preencha à mão.")); return false; } finally { setBusy(""); }
   };
@@ -129,6 +149,21 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
         <MaterialCommunityIcons name="camera-plus-outline" size={24} color={colors.onBrandPrimary} /><Text style={s.btnT}>Enviar documentos para preencher</Text>
       </Pressable>
       <Text style={s.small}>Dica: foto com boa luz, a folha inteira e sem cortes. Não tem o documento agora? Preencha à mão abaixo.</Text>
+      {cq?.arquivos?.length ? (
+        <View style={s.arqBox} testID={`${testID}-arquivos`}>
+          <Text style={s.t}>Documentos desta consulta ({cq.arquivos.length})</Text>
+          <Text style={s.small}>Ficam guardados mesmo se atualizar a página. A cada envio, o app lê todos juntos e cruza as informações.</Text>
+          {cq.arquivos.map((a: any) => (
+            <View key={a.arq_id} style={s.arqLinha} testID={`${testID}-arq-${a.arq_id}`}>
+              <MaterialCommunityIcons name={String(a.content_type).includes("pdf") ? "file-pdf-box" : "file-image-outline"} size={22} color={colors.brandPrimary} />
+              <Text style={[s.small, { flex: 1, color: colors.onSurface }]} numberOfLines={1}>{a.nome}</Text>
+              <Pressable testID={`${testID}-arq-tirar-${a.arq_id}`} onPress={() => tirarArq(a.arq_id)} style={s.mini} accessibilityLabel={`Tirar ${a.nome}`} accessibilityRole="button">
+                <MaterialCommunityIcons name="close" size={20} color={colors.error} />
+              </Pressable>
+            </View>
+          ))}
+        </View>
+      ) : null}
       </View>
       {esq.documentos?.length ? (
         <View style={s.card} testID={`${testID}-docs`}>
@@ -154,6 +189,14 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
             <View key={i} style={s.ach}><MaterialCommunityIcons name={x.ok ? "check-circle" : "alert"} size={20} color={x.ok ? colors.success : colors.warning} />
               <Text style={[s.small, { flex: 1 }]}>{x.item}{x.observacao ? ` — ${x.observacao}` : ""}</Text></View>
           ))}
+          {conf.cruzamento?.length ? (<View style={{ gap: 4 }} testID={`${testID}-cruzamento`}>
+            <Text style={s.t}>Cruzamento entre os documentos</Text>
+            {conf.cruzamento.map((x: any, i: number) => (
+              <View key={i} style={s.ach}><MaterialCommunityIcons name={x.divergencia ? "swap-horizontal-bold" : "check-circle"} size={20} color={x.divergencia ? colors.warning : colors.success} />
+                <Text style={[s.small, { flex: 1 }]}><Text style={{ fontWeight: "700", color: colors.onSurface }}>{x.assunto}:</Text> {x.usado}{x.prova ? ` (prova: ${x.prova})` : ""}{x.divergencia ? ` — ${x.divergencia}` : ""}</Text></View>
+            ))}
+            <Text style={s.small}>Quando os documentos divergem, o app usa o dado melhor para você e diz qual documento prova. Isso entra no relatório.</Text>
+          </View>) : null}
           <Text style={s.small}>Campos preenchidos pela leitura. Confira cada um antes de calcular.</Text>
         </View>
       ) : null}
@@ -295,6 +338,8 @@ const s = StyleSheet.create({
   seg: { flex: 1, height: 6, borderRadius: 3 },
   btnG: { borderRadius: radius.md, overflow: "hidden" },
   btnGIn: { minHeight: 56, flexDirection: "row", gap: spacing.xs, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
+  arqBox: { gap: spacing.xs, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  arqLinha: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 44 },
   comoHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44 },
   comoBox: { gap: 4, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   h2: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },

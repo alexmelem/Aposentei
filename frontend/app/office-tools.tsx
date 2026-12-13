@@ -48,7 +48,7 @@ function OfficeTools() {
   const [manual, setManual] = useState(false);
   const [calib, setCalib] = useState(false);
   const [qual, setQual] = useState<any>(null);
-  const [arqLido, setArqLido] = useState<{ uri: string; name: string; mimeType?: string | null } | null>(null);
+  const [arqLido, setArqLido] = useState<{ uri: string; name: string; mimeType?: string | null; remoto?: string } | null>(null);
   const nSug = sug ? Object.values(sug).filter((v: any) => v.estado !== "nao_verificavel").length : 0;
   const [ultima, setUltima] = useState<{ f: string; e: any } | null>(null);
   // ppp e prova
@@ -60,6 +60,18 @@ function OfficeTools() {
   useEffect(() => { api<any>("/protocolos/documental").then((r) => setBlocos(r.blocos || {})).catch(() => {}); }, []);
   useEffect(() => { setRes(null); setErr(null); setUltima(null); }, [aba, doc]);
   useEffect(() => { setSug(null); setMarc({}); setConferi(false); setQual(null); }, [doc]);
+  useEffect(() => {  // a última leitura fica guardada no servidor: volta ao recarregar a página
+    let vivo = true;
+    api<any>(`/office/consultas/servico/${doc === "CNIS" ? "leitura-cnis" : "leitura-ppp"}`).then((c) => {
+      const l = c?.leitura;
+      if (!vivo || !l?.sugestoes || l.documento !== doc) return;
+      const a = (c.arquivos || []).find((x: any) => x.arq_id === l.arq_id);
+      setSug(l.sugestoes);
+      setMarc(Object.fromEntries(Object.entries(l.sugestoes as Record<string, any>).filter(([, v]) => v.estado !== "nao_verificavel").map(([k, v]) => [k, v.estado])));
+      if (a) setArqLido({ uri: "", name: a.nome, mimeType: a.content_type, remoto: `/office/consultas/${c.consulta_id}/arquivos/${a.arq_id}` });
+    }).catch(() => {});
+    return () => { vivo = false; };
+  }, [doc]);
 
   const call = async (path: string, body: any, salvar?: { f: string; e: any }) => {
     setBusy(true); setErr(null); setRes(null); setUltima(null);
@@ -142,7 +154,7 @@ function OfficeTools() {
               <View style={[s.check, conferi && s.chipOn]} /><Text style={[s.small, { flex: 1 }]}>Conferi a leitura no documento</Text>
             </Pressable> : null}
           </View>) : null}
-          {sug && arqLido ? <VerPontoLido key={arqLido.uri} arq={arqLido} sug={sug} office={String(office || "")} /> : null}
+          {sug && arqLido ? <VerPontoLido key={arqLido.remoto || arqLido.uri} arq={arqLido} sug={sug} office={String(office || "")} /> : null}
           <Pressable testID="tools-manual-toggle" style={s.link} onPress={() => setManual(!manual)}>
             <Text style={s.outlineT}>{manual ? "Esconder ajuste ponto a ponto" : "Ajustar pontos à mão"}</Text>
           </Pressable>

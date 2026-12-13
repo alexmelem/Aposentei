@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { Arquivo, ehPdf, paginaPdf } from "@/src/utils/paginaPdf";
+import { Arquivo, ehPdf, paginaPdf, uriDe } from "@/src/utils/paginaPdf";
 import { PaginaMarcada } from "@/src/components/PaginaMarcada";
 
 const FONTE: Record<string, string> = {
@@ -26,7 +26,7 @@ export function VerPontoLido({ arq, sug, office }: { arq: Arquivo; sug: Record<s
     if (cod === c) { setCod(null); return; }
     setCod(c); setErr(null);
     const pg = sug[c].local.pagina || 1;
-    if (!ehPdf(arq)) { setImg(arq.uri); return; }
+    if (!ehPdf(arq)) { setImg(await uriDe(arq)); return; }
     if (cache[pg]) { setImg(cache[pg]); return; }
     setBusy(true); setImg(null);
     try { const r = await paginaPdf("/office/leitura/pagina", arq, pg, { "X-Office-Id": office }); setImg(r.imagem); setCache({ ...cache, [pg]: r.imagem }); }

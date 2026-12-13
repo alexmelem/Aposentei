@@ -7,6 +7,7 @@ import { PrazoRecurso } from "@/src/components/prazos/PrazoRecurso";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { OutrosPerfis } from "@/src/components/home/OutrosPerfis";
 import { Vitrine } from "@/src/components/home/Vitrine";
+import { ConsultasLista } from "@/src/components/consultas/ConsultasLista";
 import { QuizPerfil } from "@/src/components/home/QuizPerfil";
 import { PainelPerfil } from "@/src/components/home/PainelPerfil";
 import { Vantagens } from "@/src/components/home/Vantagens";
@@ -86,6 +87,7 @@ export default function Home() {
           <Text style={[styles.h1, wide && { fontSize: 44, lineHeight: 52 }]} testID="home-question">{prof === "contabil" ? "Painel da contabilidade" : prof === "empresa" ? "Painel da empresa" : "O que você quer resolver hoje?"}</Text>
           <Text style={styles.lead}>{user?.name ? `Olá, ${user.name.split(" ")[0]}. ` : ""}{prof ? "Suas ferramentas estão logo abaixo." : "Escolha por onde começar."}</Text>
           {user && !prof ? <PrazoRecurso testID="home-prazo" /> : null}
+          {user && !prof ? <ConsultasLista modo="consumidor" limite={3} titulo="Em andamento" verTodas={() => router.push("/consultas" as any)} testID="home-consultas" /> : null}
           {!user ? <Text testID="home-entrar" onPress={() => router.push("/(auth)/pin" as any)} style={[styles.lead, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline", minHeight: 44 }]} accessibilityRole="link">Já tem conta? Entrar</Text> : null}
           {!user ? (
             <Pressable testID="home-gratis" onPress={() => router.push("/gratis" as any)} accessibilityRole="button"
