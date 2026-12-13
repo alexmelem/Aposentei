@@ -20305,7 +20305,8 @@ _DATA_RE = re.compile(r"\d{2}/\d{2}/\d{4}|\d{2}/\d{4}|\d{3}\.\d{3}\.\d{3}-\d{2}|
 def _pagina_da_prova(b: bytes, usado: str) -> int:
     """Página do PDF onde aparece o dado usado (data, competência, CPF ou valor); sem achar, a primeira."""
     import pypdfium2 as pdfium
-    alvos = _DATA_RE.findall(usado or "")[:4] or [w for w in re.split(r"\W+", usado or "") if len(w) > 4][:3]
+    alvos = _DATA_RE.findall(usado or "")[:4] + [w for w in re.split(r"[^\w.\-/]+", usado or "") if len(w) > 5 and any(ch.isdigit() for ch in w)][:4]
+    alvos = alvos or [w for w in re.split(r"\W+", usado or "") if len(w) > 4][:3]
     pdf = pdfium.PdfDocument(b)
     try:
         for n in range(min(len(pdf), 40)):

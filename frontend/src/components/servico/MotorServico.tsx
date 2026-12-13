@@ -195,7 +195,7 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
               <View key={i} style={s.ach}><MaterialCommunityIcons name={x.divergencia ? "swap-horizontal-bold" : "check-circle"} size={20} color={x.divergencia ? colors.warning : colors.success} />
                 <Text style={[s.small, { flex: 1 }]}><Text style={{ fontWeight: "700", color: colors.onSurface }}>{x.assunto}:</Text> {x.usado}{x.prova ? ` (prova: ${x.prova})` : ""}{x.divergencia ? ` — ${x.divergencia}` : ""}</Text></View>
             ))}
-            <Text style={s.small}>Quando os documentos divergem, o app usa o dado melhor para você e diz qual documento prova. Isso entra no relatório.</Text>
+            <Text style={s.small}>Quando os documentos divergem, o app usa o dado melhor para você e diz qual documento prova. Isso entra no relatório, e o PDF traz em anexo a página de cada documento que prova.</Text>
           </View>) : null}
           <Text style={s.small}>Campos preenchidos pela leitura. Confira cada um antes de calcular.</Text>
         </View>
