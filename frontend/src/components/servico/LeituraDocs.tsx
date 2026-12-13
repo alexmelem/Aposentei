@@ -5,6 +5,7 @@ import { msgErro } from "@/src/utils/erro";
 import { anosMeses } from "@/src/utils/tempo";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { ComoObter, COMO_CNIS, COMO_CTPS } from "@/src/components/servico/ComoObter";
+import { FichaRemuneracoes } from "@/src/components/office/FichaRemuneracoes";
 import { ListaVinculos } from "@/src/components/servico/ListaVinculos";
 import { EnviarDoc } from "@/src/components/servico/EnviarDoc";
 
@@ -123,6 +124,11 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
               {d.melhor && d.tipo !== "guia_ausente_cnis" ? <Text style={[s.small, { color: colors.success, fontWeight: "700" }]}>No melhor tempo vale {d.melhor === "ctps" ? "a carteira" : "o CNIS"} ({d.melhor === "ctps" ? d.meses_ctps : d.meses_cnis} meses).</Text> : null}
             </View>
           ))}
+          <View style={{ gap: 4 }} testID={`${testID}-remuneracoes`}>
+            <Text style={s.small}>{r.remuneracoes?.length ? `${r.remuneracoes.length} meses de remuneração lidos${r.remuneracoes.some((x: any) => x.manual) ? " (com ajustes seus)" : ""}.` : "Nenhuma remuneração lida."} Se algum valor estiver errado ou faltar um mês, você pode corrigir — só se quiser.</Text>
+            <FichaRemuneracoes vid="cliente" url="/simulacao/consumidor/remuneracoes" metodo="POST" rotulo="Corrigir ou incluir remunerações mês a mês"
+              onSalvo={(x) => { const nr = { ...r, remuneracoes: x.remuneracoes, tempo: { ...r.tempo, media_centavos: x.media_centavos, media_80_centavos: x.media_80_centavos } }; setR(nr); aplicar(nr, base); }} />
+          </View>
           {r.vinculos?.length ? <ListaVinculos inicial={r.vinculos} onTempo={(t) => { setR({ ...r, tempo: { ...r.tempo, cnis: t, com_carteira: t, so_na_carteira_meses: 0 } }); onLido({ sexo: r.sexo || undefined, nascimento: r.nascimento || undefined, tc: t.tc, tc_ec: t.tc_ec, media_centavos: r.tempo.media_centavos }); }} testID={`${testID}-vinculos`} /> : null}
           {pedir.length ? (
             <Pressable testID={`${testID}-requerimento`} onPress={requerimento} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar o requerimento de acerto dos vínculos (PDF)</Text></Pressable>

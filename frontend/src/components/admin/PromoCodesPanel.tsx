@@ -35,6 +35,11 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [edPct, setEdPct] = useState("");
   const [edUntil, setEdUntil] = useState("");
+  const [edRateio, setEdRateio] = useState("");
+  const [edParc, setEdParc] = useState("");
+  const [edWallet, setEdWallet] = useState("");
+  const [edEmail, setEdEmail] = useState("");
+  const [email, setEmail] = useState("");
 
   const load = useCallback(async () => { setLoading(true); try { setItems(await api("/admin/promo-codes")); } catch {} finally { setLoading(false); } }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -45,8 +50,8 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
     setError(null); setSaving(true);
     try {
       await api("/admin/promo-codes", { method: "POST", body: JSON.stringify({ code, pct: Number(pct.replace(",", ".")), valid_until: iso || null, note,
-        parceiro_nome: parc || null, parceiro_wallet: wallet || null, rateio_pct: rateio ? Number(rateio.replace(",", ".")) : null }) });
-      setCode(""); setPct(""); setUntil(""); setNote(""); setParc(""); setWallet(""); setRateio(""); load();
+        parceiro_nome: parc || null, parceiro_wallet: wallet || null, parceiro_email: email || null, rateio_pct: rateio ? Number(rateio.replace(",", ".")) : null }) });
+      setCode(""); setPct(""); setUntil(""); setNote(""); setParc(""); setWallet(""); setRateio(""); setEmail(""); load();
     } catch (e) { setError(errMsg(e)); } finally { setSaving(false); }
   };
   const patch = async (c: string, body: any) => {
@@ -55,7 +60,8 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
   const saveEdit = (c: string) => {
     const iso = toIso(edUntil);
     if (iso === "x") return setError(ERR.data_invalida);
-    patch(c, { pct: Number(edPct.replace(",", ".")), valid_until: iso });
+    patch(c, { pct: Number(edPct.replace(",", ".")), valid_until: iso, rateio_pct: edRateio ? Number(edRateio.replace(",", ".")) : 0,
+      parceiro_nome: edParc, parceiro_wallet: edWallet, parceiro_email: edEmail });
   };
 
   return (
@@ -72,6 +78,7 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
         <TextInput testID="promo-note-input" style={styles.input} value={note} onChangeText={setNote} placeholder="Parceiro / observação (opcional)" placeholderTextColor={colors.muted} maxLength={120} />
         <Text style={styles.title}>Rateio com o dono do código (opcional)</Text>
         <Text style={styles.hint}>A cada pagamento do cliente que usou o código, o Asaas separa na hora a parte desta pessoa, enquanto o cliente pagar. A pessoa precisa ter conta Asaas.</Text>
+        <TextInput testID="promo-email-input" style={styles.input} value={email} onChangeText={(v) => setEmail(v.trim())} placeholder="E-mail da conta do dono no app (vê o relatório)" placeholderTextColor={colors.muted} autoCapitalize="none" keyboardType="email-address" />
         <TextInput testID="promo-parceiro-input" style={styles.input} value={parc} onChangeText={setParc} placeholder="Nome do dono do código" placeholderTextColor={colors.muted} maxLength={120} />
         <View style={styles.row}>
           <TextInput testID="promo-wallet-input" style={[styles.input, { flex: 1.6 }]} value={wallet} onChangeText={(v) => { setWallet(v.trim()); setError(null); }} placeholder="ID da carteira Asaas (walletId)" placeholderTextColor={colors.muted} autoCapitalize="none" />
@@ -105,11 +112,19 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
                 <TextInput testID={`promo-edit-pct-${p.code}`} style={[styles.input, { flex: 1 }]} value={edPct} onChangeText={setEdPct} keyboardType="decimal-pad" placeholder="Desconto %" placeholderTextColor={colors.muted} />
                 <TextInput testID={`promo-edit-until-${p.code}`} style={[styles.input, { flex: 1.4 }]} value={edUntil} onChangeText={(v) => setEdUntil(maskDate(v))} keyboardType="number-pad" placeholder="Válido até (vazio = sem)" placeholderTextColor={colors.muted} />
               </View>
+              <Text style={styles.line}>Rateio com o dono do código (parte % de cada pagamento do cliente indicado; 0 = sem rateio)</Text>
+              <View style={styles.row}>
+                <TextInput testID={`promo-edit-rateio-${p.code}`} style={[styles.input, { flex: 1 }]} value={edRateio} onChangeText={setEdRateio} keyboardType="decimal-pad" placeholder="Parte %" placeholderTextColor={colors.muted} maxLength={5} />
+                <TextInput testID={`promo-edit-parceiro-${p.code}`} style={[styles.input, { flex: 1.6 }]} value={edParc} onChangeText={setEdParc} placeholder="Nome do dono" placeholderTextColor={colors.muted} />
+              </View>
+              <TextInput testID={`promo-edit-wallet-${p.code}`} style={styles.input} value={edWallet} onChangeText={(v) => setEdWallet(v.trim())} placeholder="ID da carteira Asaas (walletId)" placeholderTextColor={colors.muted} autoCapitalize="none" />
+              <TextInput testID={`promo-edit-email-${p.code}`} style={styles.input} value={edEmail} onChangeText={(v) => setEdEmail(v.trim())} placeholder="E-mail da conta do dono no app (vê o relatório)" placeholderTextColor={colors.muted} autoCapitalize="none" keyboardType="email-address" />
               <PrimaryButton testID={`promo-edit-save-${p.code}`} title="Salvar alterações" onPress={() => saveEdit(p.code)} />
             </View>
           ) : (
-            <Pressable testID={`promo-edit-${p.code}`} onPress={() => { setEditing(p.code); setEdPct(String(p.pct)); setEdUntil(toBr(p.valid_until)); }} style={styles.link}>
-              <Text style={styles.linkText}>Alterar desconto ou validade</Text>
+            <Pressable testID={`promo-edit-${p.code}`} onPress={() => { setEditing(p.code); setEdPct(String(p.pct)); setEdUntil(toBr(p.valid_until)); setEdRateio(p.rateio_pct ? String(p.rateio_pct) : "");
+              setEdParc(p.parceiro_nome || ""); setEdWallet(p.parceiro_wallet || ""); setEdEmail(p.parceiro_email || ""); }} style={styles.link}>
+              <Text style={styles.linkText}>Alterar desconto, validade ou rateio</Text>
             </Pressable>
           )}
         </View>

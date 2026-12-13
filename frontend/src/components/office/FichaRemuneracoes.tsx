@@ -11,7 +11,8 @@ const okComp = (c: string) => /^(0[1-9]|1[0-2])\/\d{4}$/.test(c);
 const num = (v: string) => Number(v.includes(",") ? v.replace(/\./g, "").replace(",", ".") : /\.\d{1,2}$/.test(v) ? v : v.replace(/\./g, ""));
 
 /** Análise mista: corrigir remunerações lidas errado ou incluir mês a mês (só se o usuário quiser). Valor vazio tira o mês. */
-export function FichaRemuneracoes({ cid, vid, onSalvo }: { cid: string; vid: number; onSalvo: (d: any) => void }) {
+export function FichaRemuneracoes({ cid, vid, onSalvo, url, metodo = "PUT", rotulo = "Corrigir ou incluir remunerações (opcional)" }:
+  { cid?: string; vid: number | string; onSalvo: (d: any) => void; url?: string; metodo?: string; rotulo?: string }) {
   const [aberto, setAberto] = useState(false);
   const [ls, setLs] = useState<L[]>([{ competencia: "", valor: "" }]);
   const [busy, setBusy] = useState(false);
@@ -23,13 +24,13 @@ export function FichaRemuneracoes({ cid, vid, onSalvo }: { cid: string; vid: num
     if (!itens.length || ruim) { setErr("Use o mês no formato MM/AAAA e o valor em reais (ex.: 2.350,00). Valor vazio tira o mês."); return; }
     setBusy(true);
     try {
-      onSalvo(await api(`/office/clients/${cid}/cnis/vinculos/${vid}/remuneracoes`, { method: "PUT", body: JSON.stringify({ itens: itens.map((l) => ({ competencia: l.competencia, valor: l.valor ? num(l.valor) : null })) }) }));
+      onSalvo(await api(url || `/office/clients/${cid}/cnis/vinculos/${vid}/remuneracoes`, { method: metodo, body: JSON.stringify({ itens: itens.map((l) => ({ competencia: l.competencia, valor: l.valor ? num(l.valor) : null })) }) }));
       setLs([{ competencia: "", valor: "" }]); setAberto(false);
     } catch (e: any) { setErr(msgErro(e, "Não foi possível salvar agora.")); } finally { setBusy(false); }
   };
   if (!aberto) return (
     <Pressable onPress={() => setAberto(true)} style={s.link} accessibilityRole="button" testID={`ficha-rem-editar-${vid}`}>
-      <Text style={s.linkT}>Corrigir ou incluir remunerações (opcional)</Text>
+      <Text style={s.linkT}>{rotulo}</Text>
     </Pressable>
   );
   return (

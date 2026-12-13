@@ -5309,6 +5309,24 @@ async def _rateio_registrar(p: dict):
                                     "cliente_ref": p.get("externalReference"), "em": now_utc()}}, upsert=True)
 
 
+@api.get("/parceiro/resumo")
+async def parceiro_resumo(user=Depends(get_user)):
+    """Relatório do dono do código: clientes indicados (nome parcial), pagamentos divididos e quanto já recebeu."""
+    email = (user.get("email") or "").strip().lower()
+    codes = await db.promo_codes.find({"parceiro_email": email}, {"_id": 0, "code": 1, "rateio_pct": 1, "active": 1, "pct": 1}).to_list(50) if email else []
+    out = []
+    for c in codes:
+        cli = await db.users.find({"promo_code": c["code"]}, {"_id": 0, "name": 1, "promo_em": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(500)
+        reps = await db.rateios.find({"code": c["code"]}, {"_id": 0, "valor": 1, "em": 1}).sort("em", DESCENDING).to_list(1000)
+        nome = lambda n: (lambda p: p[0] + (f" {p[-1][0]}." if len(p) > 1 else ""))((n or "Cliente").split())  # só o primeiro nome e a inicial
+        mes = now_utc().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        out.append({"code": c["code"], "rateio_pct": c.get("rateio_pct") or 0, "desconto_pct": c.get("pct") or 0, "ativo": bool(c.get("active")),
+                    "clientes": [{"nome": nome(x.get("name")), "desde": _iso_all({"x": x.get("promo_em") or x.get("created_at")})["x"]} for x in cli],
+                    "total_recebido": round(sum(r["valor"] for r in reps), 2), "recebido_mes": round(sum(r["valor"] for r in reps if _aware(r["em"]) >= mes), 2),
+                    "pagamentos": len(reps), "ultimos": [{"valor": r["valor"], "em": _iso_all({"x": r["em"]})["x"]} for r in reps[:12]]})
+    return {"parceiro": bool(out), "codigos": out}
+
+
 class VincularCodigoIn(BaseModel):
     code: str = Field(..., max_length=30)
 
@@ -5336,6 +5354,7 @@ class PromoIn(BaseModel):
     parceiro_nome: Optional[str] = None  # rateio: a pessoa dona do código
     parceiro_wallet: Optional[str] = None  # carteira Asaas (walletId) que recebe a parte na hora
     rateio_pct: Optional[float] = None  # % de cada pagamento do cliente indicado
+    parceiro_email: Optional[str] = None  # e-mail da conta do dono no app: vê o próprio relatório em /parceiro
     active: Optional[bool] = None
     valid_until: Optional[str] = None  # AAAA-MM-DD; vazio = sem validade
     note: Optional[str] = None
@@ -5485,7 +5504,7 @@ async def admin_promo_create(body: PromoIn, admin=Depends(require_admin)):
     doc = {"code": code, "pct": round(float(body.pct), 2), "active": True if body.active is None else body.active,
            "valid_until": body.valid_until or None, "note": (body.note or "").strip()[:120] or None, "created_at": now_utc(), "created_by": admin.get("email"),
            "parceiro_nome": (body.parceiro_nome or "").strip()[:120] or None, "parceiro_wallet": (body.parceiro_wallet or "").strip() or None,
-           "rateio_pct": round(float(body.rateio_pct), 2) if body.rateio_pct else None}
+           "rateio_pct": round(float(body.rateio_pct), 2) if body.rateio_pct else None, "parceiro_email": (body.parceiro_email or "").strip().lower() or None}
     await db.promo_codes.insert_one(dict(doc))
     doc.pop("created_at")
     return doc
@@ -5496,7 +5515,8 @@ async def admin_promo_update(code: str, body: PromoIn, admin=Depends(require_adm
     _check_promo_fields(body)
     upd = {k: v for k, v in {"pct": body.pct, "active": body.active, "note": body.note, "rateio_pct": body.rateio_pct,
                              "parceiro_nome": (body.parceiro_nome or "").strip() if body.parceiro_nome is not None else None,
-                             "parceiro_wallet": (body.parceiro_wallet or "").strip() if body.parceiro_wallet is not None else None}.items() if v is not None}
+                             "parceiro_wallet": (body.parceiro_wallet or "").strip() if body.parceiro_wallet is not None else None,
+                             "parceiro_email": (body.parceiro_email or "").strip().lower() if body.parceiro_email is not None else None}.items() if v is not None}
     if body.valid_until is not None:
         upd["valid_until"] = body.valid_until or None
     r = await db.promo_codes.update_one({"code": _norm_code(code)}, {"$set": upd})
@@ -7155,6 +7175,7 @@ async def pay_with_card(payment_id: str, req: Request, body: Optional[CardPayIn]
         payload.update({"value": opt["total"], "description": f"{desc} (cartão à vista, {opt['discount_pct']:g}% de desconto)"})
     else:
         payload.update({"installmentCount": opt["n"], "totalValue": opt["total"], "description": f"{desc} (cartão em {opt['n']}x de {_brl(opt['installment'])}, com juros)"})
+    payload = {**payload, **({} if payload.get("split") else await _rateio_split(user["user_id"]))}  # rateio: parte do dono do código
     p = await _asaas("POST", "/payments", payload)
     with suppress(Exception):
         await _asaas("DELETE", f"/payments/{payment_id}")
@@ -7405,7 +7426,7 @@ async def cnis_support(req: Request, user=Depends(get_user)):
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"cpf": digits}})  
         u["cpf"] = digits
     cust = await _asaas_customer(u)
-    p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "UNDEFINED", "value": value, "dueDate": (datetime.now(TZ).date() + timedelta(days=3)).isoformat(),
+    p = await _asaas("POST", "/payments", {"customer": cust, **await _rateio_split(user["user_id"]), "billingType": "UNDEFINED", "value": value, "dueDate": (datetime.now(TZ).date() + timedelta(days=3)).isoformat(),
                                            "description": "Aposentei! — Apoio para emitir o CNIS", "externalReference": user["user_id"]})
     doc = {"user_id": user["user_id"], "asaas_payment_id": p["id"], "value": value, "invoice_url": p.get("invoiceUrl"), "status": "aguardando_pagamento", "created_at": now_utc()}
     await db.cnis_support.insert_one(dict(doc))
@@ -7469,7 +7490,7 @@ async def guia_support(body: GuiaSupportIn, user=Depends(get_user)):
         u["cpf"] = digits
     value = float((await _get_config()).get("price_guia_support") or 50)
     cust = await _asaas_customer(u)
-    p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "UNDEFINED", "value": value, "dueDate": (datetime.now(TZ).date() + timedelta(days=2)).isoformat(),
+    p = await _asaas("POST", "/payments", {"customer": cust, **await _rateio_split(user["user_id"]), "billingType": "UNDEFINED", "value": value, "dueDate": (datetime.now(TZ).date() + timedelta(days=2)).isoformat(),
                                            "description": "Aposentei! — Guia do INSS gerada pela equipe", "externalReference": user["user_id"]})
     doc = {"user_id": user["user_id"], "name": u.get("name"), "asaas_payment_id": p["id"], "value": value, "invoice_url": p.get("invoiceUrl"), "status": "aguardando_pagamento", "created_at": now_utc()}
     await db.guia_support.insert_one(dict(doc))
@@ -8447,11 +8468,11 @@ async def credits_buy(body: CreditBuyIn, user=Depends(get_user)):
     desc = f"Aposentei! — {body.qty} crédito(s): análise de CNIS/PPP e emissão do CNIS (software)"
     if body.installments > 1:
         opt = next(o for o in _card_options(value, {**(await _get_config()), "card_discount_pct": 0, "card_max_installments": 2}) if o["n"] == 2)
-        p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "CREDIT_CARD", "installmentCount": 2, "totalValue": opt["total"], "dueDate": due,
+        p = await _asaas("POST", "/payments", {"customer": cust, **await _rateio_split(user["user_id"]), "billingType": "CREDIT_CARD", "installmentCount": 2, "totalValue": opt["total"], "dueDate": due,
                                                "description": f"{desc} — 2x de {_brl(opt['installment'])} (taxa incluída)", "externalReference": user["user_id"]})
         value = opt["total"]
     else:
-        p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "UNDEFINED", "value": value, "dueDate": due, "description": desc, "externalReference": user["user_id"]})
+        p = await _asaas("POST", "/payments", {"customer": cust, **await _rateio_split(user["user_id"]), "billingType": "UNDEFINED", "value": value, "dueDate": due, "description": desc, "externalReference": user["user_id"]})
     row = {"entry_id": f"cl_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "kind": "RECARGA_B2C", "qty": body.qty, "value": value,
            "status": "aguardando_pagamento", "asaas_payment_id": p["id"], "asaas_installment_id": p.get("installment"), "installments": body.installments,
            "invoice_url": p.get("invoiceUrl"), "created_at": now_utc(), "referral_pct": ref_pct or None}
@@ -12929,6 +12950,7 @@ async def protocolo_hire(body: ProtocoloIn, req: Request, user=Depends(get_user)
         pay = {"customer": cust, "billingType": body.method, "dueDate": due, "externalReference": user["user_id"],
                "description": f"Aposentei! — Pedido automatizado no Meu INSS ({body.installments}x, juros do parcelamento por conta do cliente)"}
         pay |= {"installmentCount": body.installments, "totalValue": opt["total"]} if body.installments > 1 else {"value": opt["total"]}
+        pay = {**pay, **({} if pay.get("split") else await _rateio_split(user["user_id"]))}  # rateio: parte do dono do código
         p = await _asaas("POST", "/payments", pay)
         doc |= {"value": opts["pre"]["value"], "total": opt["total"], "installments": body.installments, "asaas_payment_id": p["id"],
                 "asaas_installment_id": p.get("installment"), "invoice_url": p.get("invoiceUrl"), "status": "aguardando_pagamento"}
@@ -12984,7 +13006,7 @@ async def _protocolo_grant(user_id: str) -> bool:
     if s["modo"] == "pos" and not s.get("asaas_payment_id"):
         u = await db.users.find_one({"user_id": user_id}, {"_id": 0})
         cust = await _asaas_customer(u)
-        p = await _asaas("POST", "/payments", {"customer": cust, "billingType": "BOLETO", "installmentCount": 10, "totalValue": s["total"],
+        p = await _asaas("POST", "/payments", {"customer": cust, **await _rateio_split(user_id), "billingType": "BOLETO", "installmentCount": 10, "totalValue": s["total"],
                                                "dueDate": (datetime.now(TZ).date() + timedelta(days=10)).isoformat(), "externalReference": user_id,
                                                "description": "Aposentei! — Pedido automatizado no Meu INSS (após a concessão) — 10 parcelas"})
         upd |= {"asaas_payment_id": p["id"], "asaas_installment_id": p.get("installment"), "invoice_url": p.get("invoiceUrl")}
@@ -14878,6 +14900,34 @@ async def simulacao_tempo(body: TempoIn, user=Depends(get_user)):
                                                                   "$setOnInsert": {"leitura.divergencias": [], "leitura.tem_ctps": False, "leitura.guias": {}, "leitura.vinculos_ctps": [],
                                                                                    "leitura.remuneracoes": [], "leitura.manual": True}}, upsert=True)
     return {"tc": t["cnis"]["tc"], "tc_ec": t["cnis"]["tc_ec"]}
+
+
+class RemuneracaoAjusteIn(BaseModel):
+    competencia: str = Field(..., pattern=r"^(0[1-9]|1[0-2])/\d{4}$")
+    valor: Optional[float] = Field(None, ge=0, le=10_000_000)  # vazio = tirar a competência
+
+
+class RemuneracoesIn(BaseModel):
+    itens: List[RemuneracaoAjusteIn] = Field(..., min_length=1, max_length=600)
+
+
+@api.post("/simulacao/consumidor/remuneracoes")
+async def simulacao_remuneracoes(body: RemuneracoesIn, user=Depends(get_user)):
+    """O cliente corrige um mês lido errado ou inclui remunerações mês a mês (opcional). Valor vazio tira o mês. Recalcula as médias."""
+    await _pago(user, "simulacao-beneficio")
+    s = await db.simulacoes.find_one({"user_id": user["user_id"]}, {"_id": 0, "leitura": 1}) or {}
+    atuais = {str(r.get("competencia")): r for r in (s.get("leitura") or {}).get("remuneracoes") or [] if isinstance(r, dict) and r.get("competencia")}
+    for it in body.itens:
+        if it.valor is None:
+            atuais.pop(it.competencia, None)
+        else:
+            atuais[it.competencia] = {"competencia": it.competencia, "valor": round(it.valor, 2), "manual": True}
+    rem = sorted(atuais.values(), key=lambda r: (r["competencia"][3:], r["competencia"][:2]))
+    tetos = [((int(n["inicio"][:4]), int(n["inicio"][5:7])), float(n["valor"])) async for n in db.norm_items.find({"serie": "teto_contribuicao", "status": "vigente"}, {"_id": 0, "inicio": 1, "valor": 1})]
+    mc = _corr.media_corrigida(rem, await _inpc(), datetime.now(TZ).date(), tetos) if rem else {}
+    await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"leitura.remuneracoes": rem, "leitura.tempo.media_centavos": mc.get("media_centavos"),
+                                                                           "leitura.tempo.media_80_centavos": mc.get("media_80_centavos"), "leitura.editado_em": now_utc().isoformat()}}, upsert=True)
+    return {"remuneracoes": rem, "media_centavos": mc.get("media_centavos"), "media_80_centavos": mc.get("media_80_centavos"), "competencias": len(rem)}
 
 
 # ---------------------------------------------------------------- Oferta especial: serviços correlacionados com 10% depois de concluir um serviço
@@ -17221,7 +17271,7 @@ async def ilim_pf_creditos(body: PfCreditosIn, user=Depends(get_user)):
             raise HTTPException(status_code=422, detail="cpf_obrigatorio")
         try:
             cust = await _asaas_customer(user)
-            pay = await _asaas("POST", "/payments", {"customer": cust, "billingType": body.forma, "value": pac["valor"], "externalReference": f"servico:{pid}",
+            pay = await _asaas("POST", "/payments", {"customer": cust, **await _rateio_split(user["user_id"]), "billingType": body.forma, "value": pac["valor"], "externalReference": f"servico:{pid}",
                                                      "dueDate": (now_utc() + timedelta(days=3)).date().isoformat(), "description": f"Aposentei! - {doc['nome']}"})
             doc.update({"payment_id": pay.get("id"), "invoice_url": pay.get("invoiceUrl")})
         except HTTPException as e:
@@ -19829,7 +19879,7 @@ async def _office_order_criar(office: dict, user_id: str, itens: list, forma: st
     if u and u.get("cpf"):  # cobrança real pelo Asaas; sem CPF/CNPJ a equipe envia o link e dá baixa manual
         try:
             cust = await _asaas_customer(u)
-            p = await _asaas("POST", "/payments", {"customer": cust, "billingType": forma, "value": total, "externalReference": f"office:{office['office_id']}",
+            p = await _asaas("POST", "/payments", {"customer": cust, **await _rateio_split(user_id), "billingType": forma, "value": total, "externalReference": f"office:{office['office_id']}",
                                                    "dueDate": (vencimento or (datetime.now(TZ).date() + timedelta(days=3))).isoformat(),
                                                    "description": f"Aposentei! — {office['name']}: " + "; ".join(i["descricao"] for i in itens)[:400]})
             order.update({"asaas_payment_id": p["id"], "invoice_url": p.get("invoiceUrl")})
@@ -21326,7 +21376,7 @@ async def servicos_pagar_juntos(body: PagarJuntosIn, user=Depends(get_user)):
     lid = f"lt_{uuid.uuid4().hex[:12]}"
     try:
         cust = await _asaas_customer(user)
-        pay = await _asaas("POST", "/payments", {"customer": cust, "billingType": body.forma, "value": round(total / 100, 2), "externalReference": f"lote:{lid}",
+        pay = await _asaas("POST", "/payments", {"customer": cust, **await _rateio_split(user["user_id"]), "billingType": body.forma, "value": round(total / 100, 2), "externalReference": f"lote:{lid}",
                                                  "dueDate": (now_utc() + timedelta(days=3)).date().isoformat(), "description": "Aposentei! - " + "; ".join(p["nome"].split(" — ")[0] for p in peds)[:480]})
     except HTTPException as e:
         if e.status_code == 502:
@@ -22947,15 +22997,6 @@ async def ficha_cnis_ajustar(cid: str, body: VinculosAjustesIn, ctx=Depends(offi
                                                                                                    "remuneracoes": rems_novo if body.vinculos else {}},
                                                                                          "regularizados": sorted(reg_novo) if body.vinculos else [x for x in reg_ant if x < len(orig)]}})
     return await ficha_cliente(cid, ctx)
-
-
-class RemuneracaoAjusteIn(BaseModel):
-    competencia: str = Field(..., pattern=r"^(0[1-9]|1[0-2])/\d{4}$")
-    valor: Optional[float] = Field(None, ge=0, le=10_000_000)  # vazio = tirar a competência
-
-
-class RemuneracoesIn(BaseModel):
-    itens: List[RemuneracaoAjusteIn] = Field(..., min_length=1, max_length=600)
 
 
 @api.put("/office/clients/{cid}/cnis/vinculos/{vid}/remuneracoes")

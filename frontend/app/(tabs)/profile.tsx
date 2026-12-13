@@ -1,4 +1,5 @@
 import { SwitchProfile } from "@/src/components/SwitchProfile";
+import { ParceiroLink } from "@/src/components/ParceiroLink";
 import { useCallback, useState } from "react";
 import { openPrivacy, TERMS_URL } from "@/src/components/AiNotice";
 import { OfficialNotice } from "@/src/components/OfficialNotice";
@@ -90,6 +91,7 @@ export default function Profile() {
 
       <View>
         <SectionLabel>Meus dados</SectionLabel>
+        <ParceiroLink />
         <ListRow testID="profile-data-toggle" title="Dados pessoais" sub="CPF, telefone, RG e profissão" onPress={() => setDados(!dados)} />
         {dados ? (
           <View style={styles.form}>
