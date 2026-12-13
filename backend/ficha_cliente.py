@@ -126,7 +126,9 @@ def analisar(leitura: dict, hoje: date, regularizados: list | None = None) -> di
             pend.append({"sigla": "Data fim ausente", "texto": "O extrato não mostra a saída nem salários: é preciso comprovar o período."})
             acoes += ["Anexar extrato do FGTS ou termo de rescisão", "Solicitar acerto de vínculo no Meu INSS"]
         elif not fim and v.get("empregador") and "contribuinte" not in str(v.get("empregador")).lower():
-            pend.append({"sigla": "Data fim ausente", "texto": "Sem data de saída no CNIS: o INSS considera até a última remuneração. Comprove a rescisão."})
+            fe = date(ult[0], ult[1], 1).strftime("%d/%m/%Y")
+            pend.append({"sigla": "Data fim ausente", "texto": f"Sem data de saída no CNIS: o app considerou o fim em {fe}, dia 1º do mês da última remuneração. "
+                         "Se trabalhou depois disso, comprove a rescisão."})
             acoes += ["Anexar CTPS com a baixa ou termo de rescisão"]
         if not rems and ini >= date(1994, 7, 1):
             pend.append({"sigla": "Sem remunerações", "texto": "O vínculo aparece sem salários no extrato: a média pode sair menor."})
@@ -142,7 +144,8 @@ def analisar(leitura: dict, hoje: date, regularizados: list | None = None) -> di
         status = "ok" if not pend or i in reg else ("erro" if abaixo_pos or (not fim and not ult) else "alerta")
         vals = [x["valor"] for x in linhas if x["valor"] and x["status"] == "ok"]
         vs.append({"id": i, "empregador": str(v.get("empregador") or "Empregador não identificado")[:120], "cnpj": str(v.get("cnpj") or "")[:20],
-                   "inicio": ini.isoformat(), "fim": fim.isoformat() if fim else None, "indicadores": ind, "tempo": _txt(len(meses)), "meses": len(meses),
+                   "inicio": ini.isoformat(), "fim": fim.isoformat() if fim else None,
+                   "fim_estimado": date(ult[0], ult[1], 1).isoformat() if not fim and ult else None, "indicadores": ind, "tempo": _txt(len(meses)), "meses": len(meses),
                    "status": status, "regularizado": i in reg, "pendencias": pend, "acoes": list(dict.fromkeys(acoes)),
                    "media": round(sum(vals) / len(vals), 2) if vals else None, "pedido": _pedido(v, ini, fim, pend) if pend and i not in reg else None, "remuneracoes": linhas[::-1],
                    "contagem": {"pendencia": sum(1 for x in linhas if x["status"] not in ("ok", "antes_1994")), "ok": sum(1 for x in linhas if x["status"] == "ok")}})

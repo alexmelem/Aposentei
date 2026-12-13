@@ -147,14 +147,32 @@ def _falta(regra: str, base: str, oque: str, doc: str) -> dict:
                      {"tipo": "documento_faltante", "acao": f"Enviar {doc}, em foto nítida ou PDF."})
 
 
+def _fim_ultima(v: dict) -> str | None:
+    """Vínculo sem data de fim: dia 1º do mês da última remuneração do próprio vínculo (AAAA-MM -> AAAA-MM-01)."""
+    u = str(v.get("ultima_competencia") or "")[:7]
+    return f"{u}-01" if re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", u) and v.get("inicio") and f"{u}-01" >= v["inicio"] else None
+
+
+def _com_fim(e) -> list:
+    """Vínculos com fim; os sem fim entram com o fim estimado pela última remuneração (marcados com fim_estimado)."""
+    out = []
+    for v in (e.get("cnis") or {}).get("vinculos") or []:
+        if v.get("inicio") and v.get("fim"):
+            out.append(v)
+        elif v.get("inicio") and _fim_ultima(v):
+            out.append({**v, "fim": _fim_ultima(v), "fim_estimado": True})
+    return out
+
+
 # ---------------------------------------------------------------- regras de núcleo
 def cf01(e, p, base):
-    vs = [v for v in (e.get("cnis") or {}).get("vinculos") or [] if v.get("inicio") and v.get("fim")]
+    vs = _com_fim(e)
     if not vs:
         return _falta("CF-01", base, "Período com início e fim", "o CNIS completo")
     unidos, desc = _merge([(_d(v["inicio"]), _d(v["fim"]), v.get("id") or v.get("empregador")) for v in vs])
     a, m, d = _amd([(i, f) for i, f, _ in unidos])
     mem = (f"Somados {len(vs)} períodos do CNIS: " + "; ".join(f"{_br(_d(v['inicio']))} a {_br(_d(v['fim']))}" for v in vs) +
+           ("".join(f". {v.get('empregador')}: sem data de fim no CNIS, considerado até {_br(_d(v['fim']))} (dia 1º do mês da última remuneração)" for v in vs if v.get("fim_estimado")) if any(v.get("fim_estimado") for v in vs) else "") +
            (". Descontado por concomitância: " + "; ".join(f"{_br(x['de'])} a {_br(x['ate'])} ({x['vinculo']} com {x['com']})" for x in desc) if desc else ". Sem concomitância.") +
            f" Total: {a} anos, {m} meses e {d} dias.")
     return resultado("CF-01", "comprovado", [{"id": v.get("id"), "descricao": v.get("empregador")} for v in vs], [v.get("ancora") for v in vs], mem, _conf(*vs), base,
@@ -205,13 +223,14 @@ def cf04(e, p, base):
     abertos = [v for v in vs if v.get("inicio") and not v.get("fim")]
     if not abertos:
         return resultado("CF-04", "comprovado", [], [v.get("ancora") for v in vs], "Todos os vínculos têm data de fim.", _conf(*vs), base)
-    return resultado("CF-04", "divergente", [{"id": v.get("id"), "descricao": f"{v.get('empregador')} desde {_br(_d(v['inicio']))}, sem data de fim"} for v in abertos],
+    return resultado("CF-04", "divergente", [{"id": v.get("id"), "descricao": f"{v.get('empregador')} desde {_br(_d(v['inicio']))}, sem data de fim"
+                                              + (f"; considerado até {_br(_d(_fim_ultima(v)))}, dia 1º do mês da última remuneração" if _fim_ultima(v) else "")} for v in abertos],
                      [v.get("ancora") for v in abertos], f"{len(abertos)} vínculo(s) com início e sem data de fim.", _conf(*abertos), base,
                      {"tipo": "divergencia", "acao": "Enviar a carteira de trabalho ou o termo de rescisão com a data de saída."})
 
 
 def cf05(e, p, base):
-    vs = [v for v in (e.get("cnis") or {}).get("vinculos") or [] if v.get("inicio") and v.get("fim")]
+    vs = _com_fim(e)
     if len(vs) < 2:
         return resultado("CF-05", "comprovado", [], [v.get("ancora") for v in vs], "Sem vínculos simultâneos.", _conf(*vs), base) if vs else _falta("CF-05", base, "Vínculo", "o CNIS completo")
     sob = []

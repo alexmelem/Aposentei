@@ -106,6 +106,14 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
               })}
             </View>
           ) : null}
+          {r.avisos_fim?.length ? (
+            <View style={[s.item, { borderColor: colors.warning, borderWidth: 2 }]} testID={`${testID}-avisos-fim`}>
+              <Text style={[s.tag, { color: colors.warning }]}>Vínculo sem data de saída no CNIS</Text>
+              {r.avisos_fim.map((a: any, i: number) => (
+                <Text key={i} style={s.small}><Text style={s.b}>{a.empregador}</Text>: {a.texto}</Text>
+              ))}
+            </View>
+          ) : null}
           {(r.divergencias || []).map((d: any, i: number) => (
             <View key={i} style={s.item} testID={`${testID}-div-${i}`}>
               <Text style={s.tag}>{ROT[d.tipo]}</Text>

@@ -39,7 +39,7 @@ export function ListaVinculos({ inicial, onTempo, testID }: { inicial: any[]; on
       {vs.map((v, i) => (
         <View key={i} style={s.item} testID={`${testID}-${i}`}>
           <View style={s.head}>
-            <Text style={s.tag}>{i + 1}. {FONTE[v.fonte] || v.fonte}{!v.fim && v.ultima ? ` · conta até ${v.ultima.slice(3)}` : ""}</Text>
+            <Text style={s.tag}>{i + 1}. {FONTE[v.fonte] || v.fonte}{!v.fim && v.ultima ? ` · sem saída no CNIS: conta até ${v.ultima} (dia 1º do mês da última remuneração)` : ""}</Text>
             <Pressable testID={`${testID}-${i}-remover`} onPress={() => setVs(vs.filter((_, j) => j !== i))} style={s.icon} accessibilityLabel="Remover vínculo" accessibilityRole="button">
               <MaterialCommunityIcons name="trash-can-outline" size={24} color={colors.error} />
             </Pressable>

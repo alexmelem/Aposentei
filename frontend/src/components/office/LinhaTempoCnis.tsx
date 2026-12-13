@@ -75,7 +75,7 @@ export function LinhaTempoCnis({ cid, cnis, temCnis, onAtualizar }: { cid: strin
               <View style={[s.vin, on && { borderColor: colors.brandPrimary }]}>
                 <Pressable testID={`ficha-vinculo-${v.id}-abrir`} onPress={() => { setAberto(on ? null : v.id); setVerTudo(false); }} accessibilityRole="button" accessibilityState={{ expanded: on }} style={{ gap: 4, minHeight: 44 }}>
                   <Text style={s.t}>{v.empregador}</Text>
-                  <Text style={s.p}>{dt(v.inicio)} a {dt(v.fim)} · {v.tempo}</Text>
+                  <Text style={s.p}>{dt(v.inicio)} a {v.fim ? dt(v.fim) : v.fim_estimado ? `${dt(v.fim_estimado)} (última remuneração)` : dt(v.fim)} · {v.tempo}</Text>
                   {v.regularizado ? <Text style={[s.tag, { color: colors.success }]}>Regularizado</Text>
                     : v.pendencias.length ? <Text style={[s.tag, { color: COR[v.status] }]} numberOfLines={2}>{v.pendencias.map((p: any) => p.sigla).join(" · ")}</Text>
                     : <Text style={[s.tag, { color: colors.success }]}>Vínculo regular</Text>}

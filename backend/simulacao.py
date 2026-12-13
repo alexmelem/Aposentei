@@ -255,8 +255,9 @@ def tempo_dos_vinculos(cnis: list, ctps: list, remuneracoes: list, hoje: date, l
         if not ini:
             continue
         fim, fonte = ler_data(v.get("fim")), "saida"
-        if not fim:
-            fim, fonte = ler_data(v.get("ultima")), "ultima_contribuicao"
+        if not fim:  # sem saída no CNIS: dia 1º do mês da última remuneração do vínculo (o cliente é avisado)
+            u = ler_data(v.get("ultima"))
+            fim, fonte = (u.replace(day=1) if u else None), "ultima_contribuicao"
         if not fim:
             fim, fonte = ult_geral, "ultima_do_cnis"
         if not fim or fim < ini:
@@ -283,4 +284,6 @@ def tempo_dos_vinculos(cnis: list, ctps: list, remuneracoes: list, hoje: date, l
     return {"cnis": {"tc": len(cs_cnis), "tc_ec": _ate_ec(cs_cnis)}, "com_carteira": {"tc": len(cs_tudo), "tc_ec": _ate_ec(cs_tudo)},
             "so_carteira": {"tc": len(cs_cart), "tc_ec": _ate_ec(cs_cart)} if ctps else None,
             "so_na_carteira_meses": len(cs_tudo - cs_cnis), "vinculos_cnis": det,
+            "avisos_fim": [{"empregador": v.get("empregador"), "fim_considerado": v["fim_considerado"], "fonte_fim": v["fonte_fim"]}
+                           for v in det if v["fonte_fim"] in ("ultima_contribuicao", "ultima_do_cnis") and v.get("fonte") != "guia"],
             "media_centavos": (sum(soma) // len(soma)) if soma else None, "competencias_com_salario": len(soma)}

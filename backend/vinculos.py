@@ -40,6 +40,16 @@ def _d(v):
         return None
 
 
+AVISO_FIM_ESTIMADO = ("O CNIS não mostra a data de saída deste vínculo. O app considerou como fim o dia 1º do mês da última remuneração "
+                      "({fim}). Se você trabalhou depois disso, envie a carteira com a baixa ou o termo de rescisão e peça o acerto no Meu INSS.")
+
+
+def fim_pela_ultima(ultima) -> date | None:
+    """Vínculo sem data de saída: o fim é o dia 1º do mês da última remuneração do próprio vínculo."""
+    u = _d(ultima)
+    return u.replace(day=1) if u else None
+
+
 def ler_linhas(txt: str) -> list:
     """Uma linha por vínculo: Empregador; entrada; saída (vazia = em aberto); última contribuição (opcional, só no CNIS)."""
     out = []
@@ -80,7 +90,7 @@ def comparar(cnis: list, ctps: list, hoje: date) -> dict:
             itens.append({"tipo": "inicio", "empregador": a["empregador"], "ctps": a, "cnis": b})
         fa, fb = _d(a.get("fim")), _d(b.get("fim"))
         if fa and not fb:  # sem saída no CNIS: vale até a última contribuição; o que passa dela é tempo a acertar
-            ult = _d(b.get("ultima"))
+            ult = fim_pela_ultima(b.get("ultima"))
             itens.append({"tipo": "sem_fim", "empregador": a["empregador"], "ctps": a, "cnis": b,
                           "impacto_meses": max(0, (fa.year - ult.year) * 12 + fa.month - ult.month) if ult and fa > ult else None})
         elif fa and fb and abs((fa - fb).days) > TOL:
@@ -117,7 +127,7 @@ def _meses(v, hoje: date) -> int:
     a = _d((v or {}).get("inicio"))
     if not a:
         return 0
-    b = min(_d(v.get("fim")) or _d(v.get("ultima")) or hoje, hoje)
+    b = min(_d(v.get("fim")) or fim_pela_ultima(v.get("ultima")) or hoje, hoje)
     return max(0, (b.year - a.year) * 12 + b.month - a.month + 1)
 
 

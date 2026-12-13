@@ -14597,14 +14597,14 @@ def _vin_ia(rows) -> list:
         if isinstance(v, dict) and _vin._d(v.get("inicio")):
             out.append({"empregador": str(v.get("empregador") or "Empregador não identificado")[:120], "inicio": _vin._d(v["inicio"]).isoformat(),
                         "fim": _vin._d(v["fim"]).isoformat() if _vin._d(v.get("fim")) else None,
-                        "ultima": _vin._d(v["ultima"]).isoformat() if _vin._d(v.get("ultima")) else None})
+                        "ultima": _vin.fim_pela_ultima(v.get("ultima")).isoformat() if _vin.fim_pela_ultima(v.get("ultima")) else None})  # sempre dia 1º do mês
     return out[:80]
 
 
 def _vin_meses(v: Optional[dict], hoje) -> int:
     if not v or not _vin._d(v.get("inicio")):
         return 0
-    a, b = _vin._d(v["inicio"]), min(_vin._d(v.get("fim")) or _vin._d(v.get("ultima")) or hoje, hoje)
+    a, b = _vin._d(v["inicio"]), min(_vin._d(v.get("fim")) or _vin.fim_pela_ultima(v.get("ultima")) or hoje, hoje)
     return max(0, (b.year - a.year) * 12 + b.month - a.month + 1)
 
 
@@ -14657,7 +14657,8 @@ async def simulacao_documentos(user=Depends(get_user)):
     out = {"nascimento": nasc.isoformat() if nasc else None, "sexo": (lc.get("sexo") or "").upper()[:1] or await _user_sexo(user["user_id"]),
            "tempo": t, "tem_ctps": bool(ctps), "divergencias": ((comp or {}).get("divergencias") or []) + gv["divergencias"], "resumo_divergencias": (comp or {}).get("resumo"),
            "guias": {"lidas": len(guias), "fora_do_cnis": gv["competencias"], "ja_no_cnis": gv["ja_no_cnis"], "sem_pagamento": gv["sem_pagamento"], "duplicadas": gv["duplicadas"]},
-           "vinculos_ctps": ctps, "vinculos": lista, "remuneracoes": rem, "lido_em": now_utc().isoformat()}
+           "vinculos_ctps": ctps, "vinculos": lista, "remuneracoes": rem, "lido_em": now_utc().isoformat(),
+           "avisos_fim": [{**a, "texto": _vin.AVISO_FIM_ESTIMADO.format(fim=_vin._br(a["fim_considerado"]))} for a in t.get("avisos_fim") or []]}
     await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "leitura": out}}, upsert=True)
     return out
 
@@ -17411,7 +17412,7 @@ async def espaco_servico_usar(slug: str, body: EspacoUsarIn, ctx=Depends(office_
 
 # ---------------------------------------------------------------- Motor de Conferência (regra por regra, com âncora)
 MOTOR_PROMPT = {
-    "cnis": '{"vinculos":[{"id":"1","empregador":"","inicio":"AAAA-MM-DD","fim":"AAAA-MM-DD ou null","concomitancia_declarada":false,"ancora":{"pagina":1,"trecho":""},"confianca":0.9}],'
+    "cnis": '{"vinculos":[{"id":"1","empregador":"","inicio":"AAAA-MM-DD","fim":"AAAA-MM-DD ou null","ultima_competencia":"AAAA-MM (última remuneração deste vínculo) ou null","concomitancia_declarada":false,"ancora":{"pagina":1,"trecho":""},"confianca":0.9}],'
             '"competencias":[{"comp":"AAAA-MM","remuneracao_centavos":123456,"recolhido_centavos":null,"ancora":{"pagina":1,"trecho":""},"confianca":0.9}],'
             '"cadastro":{"nome":"","cpf":"","nascimento":"AAAA-MM-DD","ancora":{"pagina":1,"trecho":""}}}',
     "ppp": '{"periodos":[{"inicio":"AAAA-MM-DD","fim":"AAAA-MM-DD","empregador":"","agente":"","intensidade":"","tecnica":"","epc":"","epi_eficaz":"","ancora":{"pagina":1,"trecho":""},"confianca":0.9}]}',
