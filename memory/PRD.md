@@ -801,3 +801,10 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Migração: /api/admin/migracao/{colecoes,dados,arquivo} (só ADMIN_EMAIL) + backend/scripts/migrar_de_emergent.py (roda no VPS, upsert por _id, copia arquivos). Testado localmente: 397 usuários idênticos.
 
 - Painel da equipe por canal: /admin/canais (site, web, Android, iPhone), header X-Canal; ?origem=site marca quem veio do site.
+
+## Dez/2026 — Relatórios no estilo novo, regras, LTCAT e documentos já enviados (iter 263)
+- PDF (relatorio_pdf.gerar): faixa azul com a marca, cartão CLIENTE com CPF mascarado e selo de status, números em destaque, pontos com selos e barra, próximos passos, faixa amarela de provas, rodapé informativo; fonte DejaVu em backend/fonts. Tempo especial usa o mesmo modelo (_te_rel). Tela: RelatorioTopo no mesmo estilo (cores report* no theme.ts).
+- Todas as regras (motores._regras_analise -> regras_analise): cumpre ou não, quando, artigo de cada regra (ART_REGRA) e de cada requisito, não cumpridos com o que falta, média usada (100% dos salários; direito adquirido com media_80 = 80% maiores). Tela: RegrasAnalise.tsx.
+- LTCAT: campo ltcat (Favorável/Prejudicial/Neutro, motivo, base legal, pontos) e 8 critérios sempre no tempo especial. Tela: LtcatCard.tsx.
+- CNIS sem data de saída: fim = dia 1º do mês da última remuneração, com aviso (ficha, simulação, conferência CF-01/CF-04).
+- Documentos já enviados (docs_enviados.py, _kinds_pasta): o relatório não pede de novo; mostra "já na pasta do cliente"; prompts de TE e conferência recebem a lista.
