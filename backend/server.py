@@ -22952,8 +22952,30 @@ async def _crm_plano(ctx: dict) -> tuple:
     sub = await db.subscriptions.find_one({"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "status": "ativa"},  # cancelada vale até o fim do ciclo pago
                                           {"_id": 0, "plano": 1}, sort=[("ciclo_inicio", DESCENDING)])
     plano = (sub or {}).get("plano") or ""
-    ok = plano.endswith(CRM_PLANOS_NIVEL) and plano in _cob.ILIMITADOS
-    return ok, (_cob.ILIMITADOS.get(plano) or {}).get("nivel") or ""
+    if plano.endswith(CRM_PLANOS_NIVEL) and plano in _cob.ILIMITADOS:
+        return True, (_cob.ILIMITADOS.get(plano) or {}).get("nivel") or ""
+    o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "crm_teste_ate": 1})
+    if o and o.get("crm_teste_ate") and _aware(o["crm_teste_ate"]) > now_utc():  # teste grátis de 7 dias
+        return True, "Teste grátis"
+    return False, ""
+
+
+CRM_TESTE_DIAS = 7
+
+
+@api.post("/office/crm/teste")
+async def crm_teste(ctx=Depends(office_ctx)):
+    """Dono do Básico (ou sem plano) conhece o CRM por 7 dias grátis, uma vez por espaço."""
+    if ctx["role"] != "proprietario":
+        raise HTTPException(status_code=403, detail="so_proprietario")
+    ok, _ = await _crm_plano(ctx)
+    if ok:
+        raise HTTPException(status_code=409, detail="crm_ja_liberado")
+    ate = now_utc() + timedelta(days=CRM_TESTE_DIAS)
+    r = await db.offices.update_one({"office_id": ctx["office_id"], "crm_teste_ate": None}, {"$set": {"crm_teste_ate": ate}})
+    if not r.modified_count:
+        raise HTTPException(status_code=409, detail="crm_teste_usado")
+    return {"ok": True, "ate": ate.isoformat(timespec="milliseconds")}
 
 
 async def crm_ctx(ctx=Depends(office_ctx)) -> dict:
@@ -22967,7 +22989,10 @@ async def crm_ctx(ctx=Depends(office_ctx)) -> dict:
 @api.get("/office/crm/estado")
 async def crm_estado(ctx=Depends(office_ctx)):
     ok, nivel = await _crm_plano(ctx)
-    return {"ativo": ok, "nivel": nivel, "office_id": ctx["office_id"], "isento": bool(ctx.get("isento")), "pode": ctx["role"] == "proprietario" or bool(ctx.get("isento")),
+    o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "crm_teste_ate": 1}) or {}
+    t = o.get("crm_teste_ate")
+    return {"ativo": ok, "nivel": nivel, "office_id": ctx["office_id"], "isento": bool(ctx.get("isento")),
+            "teste": nivel == "Teste grátis", "teste_ate": _aware(t).isoformat(timespec="milliseconds") if t else None, "teste_disponivel": not ok and not t, "pode": ctx["role"] == "proprietario" or bool(ctx.get("isento")),
             "planos": ["Intermediário", "Pró"]}
 
 

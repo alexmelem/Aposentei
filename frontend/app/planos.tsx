@@ -54,7 +54,9 @@ function PlanosTela() {
         setMarcaPreco(b.catalogo.marca_propria || 49.9); setIaPreco(b.catalogo.ia_preco ?? 49.9); setFolhaPreco(b.catalogo.folha ?? null); setPecaPreco(b.catalogo.peca ?? null); setTol(b.catalogo.tolerancia_dias_uteis || 5);
         const atual = ps.find((x: any) => x.plano === b.assinatura?.plano)?.plano;
         const pedido = nivel ? ps.find((x: any) => x.plano.endsWith(`_${nivel}`))?.plano : null;
-        setSel((x) => x || pedido || atual || ps[ps.length - 1]?.plano || null);  // o plano atual ou o de mais usuários do perfil
+        setSel((x) => x || pedido || atual || ps[ps.length - 1]?.plano || null);
+        const cicloAtual = b.assinatura?.status === "ativa" ? b.assinatura?.periodicidade : null;  // troca de plano no mesmo ciclo que já paga
+        if (cicloAtual && CICLOS.some(([k]) => k === cicloAtual)) setCiclo(cicloAtual);  // o plano atual ou o de mais usuários do perfil
       } catch { setMsg({ ok: false, t: "Não foi possível carregar os planos. Tente de novo." }); }
     })();
   }, [office, nivel]));

@@ -1,0 +1,36 @@
+{
+  "summary": "Iter261: 7-day free CRM trial and keeping the current cycle on /planos. Backend: all 11/11 new pytest tests pass (tests/test_iter261_crm_teste_ciclo.py). POST /office/crm/teste returns 200 with ate = now+7d. A second call during the trial returns 409 crm_ja_liberado; after expiry it returns 409 crm_teste_usado. A non-owner (TEST_ member) gets 403 so_proprietario. With Intermediário or Pró active it returns 409 crm_ja_liberado. A Básico owner can start the trial. GET /office/crm/estado is correct before, during (nivel 'Teste grátis', teste true, teste_ate) and after expiry (ativo false, teste_disponivel false). crm_ctx routes return 200 during the trial, also for team members, and 402 crm_plano after expiry. Race test: 6 parallel POSTs gave exactly one 200. Frontend at 390x844 (test_owner_desat): crm-ativar-card shows crm-testar 'Testar 7 dias grátis' (filled) and crm-subir-inter (outline). Tapping crm-testar shows crm-teste 'Teste grátis do CRM até 20/12/2026 (7 dias)' and crm-teste-subir (44px tall). After expiry the card shows crm-teste-acabou and crm-subir-inter becomes filled. /planos opens on the cycle of the active subscription for mensal, anual and semestral, both by direct open and through crm-subir-inter (nivel=inter); the troca prices match the cycle. One regression: test_iter258 test_plano[Básico] now fails because estado.nivel is '' instead of 'Básico'.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/office/crm/estado", "issue": "Regression against test_iter258 TestCrmPlano::test_plano[ilim_escritorio-False-Básico]: with a Básico subscription active, nivel is now '' (it used to be 'Básico'). _crm_plano now returns (False, '') when the CRM is not unlocked. The current frontend does not use nivel when ativo is false, so users see no change. Either update the old test or return the plan's nivel."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Escritório > CRM (crm-ativar-card)", "issues": ["crm-subir-inter 'Mudar para o Intermediário' wraps onto 2 left-aligned lines in a 324px button (height 76-80px, while crm-testar is 64px). The label looks off-center. Use a smaller font or center the text."]},
+      {"screen": "/planos", "issues": ["The comparativo header still cuts 'Intermediário' to 'Intermediá…' at 390px (left over from iter260).", "The plans-ciclo-* radios do not expose aria-checked on web (accessibilityState.checked is not mapped), so screen readers cannot tell which cycle is selected."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter261_crm_teste_ciclo.py", "/app/test_reports/pytest/pytest_iter261.xml"],
+  "action_items": [
+    "Update test_iter258_precos_crm_plano.py test_plano[Básico] to expect nivel '' or keep returning the plan nivel from _crm_plano when the CRM is not unlocked.",
+    "Optional: center or shrink the label of crm-subir-inter so it does not wrap onto 2 left-aligned lines at 390px.",
+    "Optional (planos.tsx:58-59): useFocusEffect resets ciclo to the subscription's cycle on every focus, which overrides a cycle the user picked by hand after they go to another screen and come back. Apply cicloAtual only on the first load.",
+    "Optional: legacy 'trimestral' subscribers fall back to the 'anual' default. Per CICLOS_ANTIGOS, renewal moves them to mensal, so preselect mensal for them."
+  ],
+  "critical_code_review_comments": [
+    "crm_teste is atomic (update_one filtered on crm_teste_ate None), so it is race-safe; verified with 6 parallel POSTs.",
+    "planos.tsx only uses the subscription's periodicidade when status == 'ativa'; a cancelled subscription that is still inside its paid cycle falls back to the anual default."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter261_crm_teste_ciclo.py"],
+  "success_rate": {"backend": "100% (11/11 new); 12/13 in the iter258/259 regression run (1 expectation regression)", "frontend": "100% of the requested flows"},
+  "seed_data_creation": "Temporary only: TEST_ user plus office_members row (removed), TEST_iter261_* subscriptions on of_a9afc3c07a08 (removed), crm_teste_ate set and then unset. Final state: no subscriptions and no crm_teste_ate on of_a9afc3c07a08. No payment was clicked.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use /tmp/sub261.py add <mensal|semestral|anual> | expire | del to set up subscriptions and trial state (recreate it if it is missing). To log in on the UI, put the session_token in localStorage 'inss_facil_token' as a JSON string. Selected ciclo toggle background is rgb(36,57,107); use '[data-testid=plans-screen]:visible' scoping. CRM tab testID is office-tab-CRM. The non-owner test inserts a TEST_ user with a bcrypt password_hash plus an active office_members row, then logs in with /auth/login.",
+  "rca_of_issue": ""
+}
