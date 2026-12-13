@@ -37,6 +37,10 @@ export default function Home() {
   const [more, setMore] = useState(false);
   const [rk, setRk] = useState(0);
   const [caseInfo, setCaseInfo] = useState<{ status_label?: string; protocolo?: string } | null>(null);
+  useFocusEffect(useCallback(() => {  // voltou do cadastro pelo link da campanha: retoma o resgate
+    if (!user) return;
+    AsyncStorage.getItem("campanha_pendente").then((c) => { if (c) router.push({ pathname: "/campanha/[code]", params: { code: c } } as any); }).catch(() => {});
+  }, [user, router]));
   const [retire, setRetire] = useState<{ date: string; rule?: string; future: boolean; today: string; prebooked?: boolean } | null>(null);
 
   const load = useCallback(async () => {

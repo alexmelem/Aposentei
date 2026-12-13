@@ -3351,6 +3351,8 @@ async def asaas_webhook(req: Request):
                 await _thank_payment(b["user_id"], row, len(b["payments"]), _public_base(req))
                 await _payout_on_paid(b["user_id"], row)
         if ev.get("event") in ("PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"):
+            with suppress(Exception):
+                await _rateio_registrar(p)
             await _cnis_mark_paid(p["id"])
             await _guia_mark_paid(p["id"])
             await _ppp_mark_paid(p["id"])
@@ -5286,6 +5288,42 @@ async def _promo_valid(code: Optional[str]) -> Optional[dict]:
     return p
 
 
+async def _rateio_split(user_id: str) -> dict:
+    """Código com dono: o Asaas separa a % dele em cada pagamento do cliente indicado, enquanto ele pagar."""
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "promo_code": 1})
+    p = await db.promo_codes.find_one({"code": _norm_code((u or {}).get("promo_code"))}, {"_id": 0, "parceiro_wallet": 1, "rateio_pct": 1}) if (u or {}).get("promo_code") else None
+    if not p or not p.get("parceiro_wallet") or not p.get("rateio_pct"):
+        return {}
+    return {"split": [{"walletId": p["parceiro_wallet"], "percentualValue": float(p["rateio_pct"])}]}
+
+
+async def _rateio_registrar(p: dict):
+    """Pagamento com divisão para o dono de um código: guarda quanto foi para ele (o Asaas já separou na hora)."""
+    for sp in p.get("split") or []:
+        pc = await db.promo_codes.find_one({"parceiro_wallet": sp.get("walletId")}, {"_id": 0, "code": 1})
+        if not pc:
+            continue
+        val = float(sp.get("totalValue") or 0) or round(float(p.get("netValue") or p.get("value") or 0) * float(sp.get("percentualValue") or 0) / 100, 2)
+        await db.rateios.update_one({"payment_id": p["id"], "code": pc["code"]}, {"$setOnInsert": {"payment_id": p["id"], "code": pc["code"], "valor": val,
+                                    "cliente_ref": p.get("externalReference"), "em": now_utc()}}, upsert=True)
+
+
+class VincularCodigoIn(BaseModel):
+    code: str = Field(..., max_length=30)
+
+
+@api.post("/promo/vincular")
+async def promo_vincular(body: VincularCodigoIn, user=Depends(get_user)):
+    """O cliente informa o código de quem indicou (uma vez): o desconto vale e o dono do código recebe a parte dele."""
+    p = await _promo_valid(body.code)
+    if not p:
+        raise HTTPException(status_code=404, detail={"codigo": "PC-01", "texto": "Código não encontrado ou vencido."})
+    r = await db.users.update_one({"user_id": user["user_id"], "$or": [{"promo_code": None}, {"promo_code": {"$exists": False}}]}, {"$set": {"promo_code": p["code"], "promo_em": now_utc()}})
+    if not r.modified_count:
+        raise HTTPException(status_code=409, detail={"codigo": "PC-02", "texto": "Sua conta já tem um código de indicação."})
+    return {"ok": True, "code": p["code"], "pct": p.get("pct") or 0}
+
+
 async def _promo_pct_of(user_id: str) -> float:
     a = await db.adhesions.find_one({"user_id": user_id}, {"_id": 0, "promo_pct": 1}, sort=[("accepted_at", DESCENDING)])
     return float((a or {}).get("promo_pct") or 0)
@@ -5294,13 +5332,20 @@ async def _promo_pct_of(user_id: str) -> float:
 class PromoIn(BaseModel):
     code: Optional[str] = None
     pct: Optional[float] = None
+    parceiro_nome: Optional[str] = None  # rateio: a pessoa dona do código
+    parceiro_wallet: Optional[str] = None  # carteira Asaas (walletId) que recebe a parte na hora
+    rateio_pct: Optional[float] = None  # % de cada pagamento do cliente indicado
     active: Optional[bool] = None
     valid_until: Optional[str] = None  # AAAA-MM-DD; vazio = sem validade
     note: Optional[str] = None
 
 
 def _check_promo_fields(body: PromoIn):
-    if body.pct is not None and not (1 <= body.pct <= 90):
+    if body.rateio_pct is not None and not (0 <= body.rateio_pct <= 50):
+        raise HTTPException(status_code=400, detail="rateio_invalido")
+    if body.parceiro_wallet and not re.fullmatch(r"[0-9a-fA-F-]{20,40}", body.parceiro_wallet.strip()):
+        raise HTTPException(status_code=400, detail="carteira_invalida")
+    if body.pct is not None and not (0 <= body.pct <= 90):
         raise HTTPException(status_code=400, detail="percentual_invalido")
     if body.valid_until:
         try:
@@ -5309,13 +5354,119 @@ def _check_promo_fields(body: PromoIn):
             raise HTTPException(status_code=400, detail="data_invalida")
 
 
+# ---------------------------------------------------------------- Campanhas: um serviço completo grátis por tempo determinado
+class CampanhaIn(BaseModel):
+    code: Optional[str] = None
+    nome: Optional[str] = Field(None, max_length=120)
+    slug: Optional[str] = None  # serviço liberado
+    inicio: Optional[str] = None  # AAAA-MM-DD
+    fim: Optional[str] = None  # AAAA-MM-DD (último dia para resgatar)
+    dias_acesso: Optional[int] = Field(None, ge=1, le=365)  # quanto tempo o serviço fica liberado depois do resgate
+    vagas: Optional[int] = Field(None, ge=1, le=1_000_000)
+    active: Optional[bool] = None
+
+
+def _camp_check(b: CampanhaIn):
+    for d in (b.inicio, b.fim):
+        if d:
+            try:
+                datetime.strptime(d, "%Y-%m-%d")
+            except ValueError:
+                raise HTTPException(status_code=400, detail="data_invalida")
+    if b.inicio and b.fim and b.fim < b.inicio:
+        raise HTTPException(status_code=400, detail="data_invalida")
+    if b.slug and not any(i["slug"] == b.slug for i in _cat.vitrine(_cob.CATALOGO)):
+        raise HTTPException(status_code=400, detail="servico_invalido")
+
+
+@api.get("/admin/campanhas")
+async def admin_campanhas(admin=Depends(require_admin)):
+    nomes = {i["slug"]: i["nome"] for i in _cat.vitrine(_cob.CATALOGO)}
+    out = await db.campanhas.find({}, {"_id": 0}).sort("created_at", DESCENDING).to_list(300)
+    for c in out:
+        c["servico_nome"] = nomes.get(c["slug"], c["slug"])
+        c.pop("created_at", None)
+    return {"campanhas": out, "servicos": [{"slug": k, "nome": v} for k, v in nomes.items()]}
+
+
+@api.post("/admin/campanhas")
+async def admin_campanha_criar(body: CampanhaIn, admin=Depends(require_admin)):
+    code = _norm_code(body.code)
+    if not (3 <= len(code) <= 20):
+        raise HTTPException(status_code=400, detail="codigo_invalido")
+    if not body.slug or not body.fim or not body.dias_acesso:
+        raise HTTPException(status_code=400, detail="campos_obrigatorios")
+    _camp_check(body)
+    if await db.campanhas.find_one({"code": code}) or await db.promo_codes.find_one({"code": code}):
+        raise HTTPException(status_code=409, detail="codigo_ja_existe")
+    doc = {"code": code, "nome": (body.nome or code).strip(), "slug": body.slug, "inicio": body.inicio or datetime.now(TZ).date().isoformat(), "fim": body.fim,
+           "dias_acesso": body.dias_acesso, "vagas": body.vagas, "usados": 0, "active": True if body.active is None else body.active, "created_at": now_utc(), "created_by": admin.get("email")}
+    await db.campanhas.insert_one(dict(doc))
+    doc.pop("created_at")
+    return doc
+
+
+@api.patch("/admin/campanhas/{code}")
+async def admin_campanha_editar(code: str, body: CampanhaIn, admin=Depends(require_admin)):
+    _camp_check(body)
+    upd = {k: v for k, v in body.model_dump(exclude={"code"}).items() if v is not None}
+    r = await db.campanhas.update_one({"code": _norm_code(code)}, {"$set": upd})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
+async def _campanha_valida(code: str) -> dict:
+    c = await db.campanhas.find_one({"code": _norm_code(code), "active": True}, {"_id": 0})
+    hoje = datetime.now(TZ).date().isoformat()
+    if not c or hoje < c["inicio"] or hoje > c["fim"]:
+        raise HTTPException(status_code=404, detail={"codigo": "CP-01", "texto": "Esta campanha não está ativa ou já terminou."})
+    if c.get("vagas") and c.get("usados", 0) >= c["vagas"]:
+        raise HTTPException(status_code=410, detail={"codigo": "CP-02", "texto": "As vagas desta campanha acabaram."})
+    return c
+
+
+@api.get("/campanhas/{code}")
+async def campanha_ver(code: str):
+    """Página pública do link da campanha: o serviço grátis, até quando resgatar e por quantos dias vale."""
+    c = await _campanha_valida(code)
+    it = next((i for i in _cat.vitrine(_cob.CATALOGO) if i["slug"] == c["slug"]), {})
+    return {"code": c["code"], "nome": c["nome"], "slug": c["slug"], "servico_nome": it.get("nome") or c["slug"], "resumo": it.get("resumo") or it.get("descricao") or "",
+            "fim": c["fim"], "dias_acesso": c["dias_acesso"], "vagas_restantes": (c["vagas"] - c.get("usados", 0)) if c.get("vagas") else None}
+
+
+@api.post("/campanhas/{code}/resgatar")
+async def campanha_resgatar(code: str, user=Depends(get_user)):
+    """Uma vez por CPF: libera o serviço da campanha grátis pelos dias definidos."""
+    c = await _campanha_valida(code)
+    cpf = re.sub(r"\D", "", user.get("cpf") or "")
+    if not cpf:
+        raise HTTPException(status_code=422, detail={"codigo": "CP-03", "texto": "Complete o seu CPF no perfil para usar a campanha."})
+    try:
+        await db.campanha_usos.insert_one({"code": c["code"], "cpf": cpf, "user_id": user["user_id"], "em": now_utc()})
+    except Exception:
+        raise HTTPException(status_code=409, detail={"codigo": "CP-04", "texto": "Este CPF já usou esta campanha."})
+    q = {"code": c["code"], "active": True, **({"usados": {"$lt": c["vagas"]}} if c.get("vagas") else {})}
+    if not (await db.campanhas.update_one(q, {"$inc": {"usados": 1}})).modified_count:
+        await db.campanha_usos.delete_one({"code": c["code"], "cpf": cpf})
+        raise HTTPException(status_code=410, detail={"codigo": "CP-02", "texto": "As vagas desta campanha acabaram."})
+    ate = now_utc() + timedelta(days=int(c["dias_acesso"]))
+    it = next((i for i in _cat.vitrine(_cob.CATALOGO) if i["slug"] == c["slug"]), {})
+    await db.servico_pedidos.insert_one({"pedido_id": f"sp_{uuid.uuid4().hex[:12]}", "user_id": user["user_id"], "slug": c["slug"], "nome": (it.get("nome") or c["slug"]) + " (campanha)",
+                                         "centavos": 0, "forma": "campanha", "status": "pago", "paid_at": now_utc(), "campanha": c["code"], "campanha_ate": ate, "created_at": now_utc()})
+    return {"ok": True, "slug": c["slug"], "ate": ate.isoformat()}
+
+
 @api.get("/admin/promo-codes")
 async def admin_promo_list(admin=Depends(require_admin)):
     items = await db.promo_codes.find({}, {"_id": 0}).sort("created_at", DESCENDING).to_list(500)
     uses = {r["_id"]: r["n"] async for r in db.adhesions.aggregate([{"$match": {"promo_code": {"$ne": None}}}, {"$group": {"_id": "$promo_code", "n": {"$sum": 1}}}])}
     today = datetime.now(TZ).date().isoformat()
+    clientes = {r["_id"]: r["n"] async for r in db.users.aggregate([{"$match": {"promo_code": {"$ne": None}}}, {"$group": {"_id": "$promo_code", "n": {"$sum": 1}}}])}
+    rateado = {r["_id"]: r["v"] async for r in db.rateios.aggregate([{"$group": {"_id": "$code", "v": {"$sum": "$valor"}}}])}
     for p in items:
         p["uses"] = uses.get(p["code"], 0)
+        p["clientes"], p["rateado"] = clientes.get(p["code"], 0), round(rateado.get(p["code"], 0), 2)
         p["expired"] = bool(p.get("valid_until") and p["valid_until"] < today)
     return items
 
@@ -5331,7 +5482,9 @@ async def admin_promo_create(body: PromoIn, admin=Depends(require_admin)):
     if await db.promo_codes.find_one({"code": code}) or await db.users.find_one({"referral_code": code}, {"_id": 1}):
         raise HTTPException(status_code=409, detail="codigo_ja_existe")
     doc = {"code": code, "pct": round(float(body.pct), 2), "active": True if body.active is None else body.active,
-           "valid_until": body.valid_until or None, "note": (body.note or "").strip()[:120] or None, "created_at": now_utc(), "created_by": admin.get("email")}
+           "valid_until": body.valid_until or None, "note": (body.note or "").strip()[:120] or None, "created_at": now_utc(), "created_by": admin.get("email"),
+           "parceiro_nome": (body.parceiro_nome or "").strip()[:120] or None, "parceiro_wallet": (body.parceiro_wallet or "").strip() or None,
+           "rateio_pct": round(float(body.rateio_pct), 2) if body.rateio_pct else None}
     await db.promo_codes.insert_one(dict(doc))
     doc.pop("created_at")
     return doc
@@ -5340,7 +5493,9 @@ async def admin_promo_create(body: PromoIn, admin=Depends(require_admin)):
 @api.patch("/admin/promo-codes/{code}")
 async def admin_promo_update(code: str, body: PromoIn, admin=Depends(require_admin)):
     _check_promo_fields(body)
-    upd = {k: v for k, v in {"pct": body.pct, "active": body.active, "note": body.note}.items() if v is not None}
+    upd = {k: v for k, v in {"pct": body.pct, "active": body.active, "note": body.note, "rateio_pct": body.rateio_pct,
+                             "parceiro_nome": (body.parceiro_nome or "").strip() if body.parceiro_nome is not None else None,
+                             "parceiro_wallet": (body.parceiro_wallet or "").strip() if body.parceiro_wallet is not None else None}.items() if v is not None}
     if body.valid_until is not None:
         upd["valid_until"] = body.valid_until or None
     r = await db.promo_codes.update_one({"code": _norm_code(code)}, {"$set": upd})
@@ -14433,7 +14588,8 @@ import extrato as _ext  # noqa: E402
 
 async def _pago(user: dict, slug: str):
     if "admin" not in (user.get("role"), user.get("real_role")) and not await db.servico_pedidos.find_one(
-            {"user_id": user["user_id"], "slug": slug, "status": "pago", "encerrado_cobranca": {"$ne": True}}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"], slug):
+            {"user_id": user["user_id"], "slug": slug, "status": "pago", "encerrado_cobranca": {"$ne": True},
+             "$or": [{"campanha_ate": {"$exists": False}}, {"campanha_ate": {"$gt": now_utc()}}]}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"], slug):  # campanha grátis vale só até a data
         raise HTTPException(status_code=402, detail="servico_nao_pago")
 
 
@@ -16864,14 +17020,14 @@ async def servico_pedido(slug: str, body: ServicoPedidoIn, user=Depends(get_user
                 raise HTTPException(status_code=409, detail={"codigo": "SV-02", "texto": "Você já tem este acompanhamento ativo."})
             sub = await _asaas("POST", "/subscriptions", {"customer": cust, "billingType": body.forma, "value": round(cent / 100, 2), "cycle": "YEARLY" if body.periodicidade == "anual" else "MONTHLY",
                                                           "nextDueDate": (now_utc() + timedelta(days=1)).date().isoformat(), "externalReference": f"servico:{pid}",
-                                                          "description": f"Aposentei! - {item['nome']} ({body.periodicidade})"})
+                                                          "description": f"Aposentei! - {item['nome']} ({body.periodicidade})", **await _rateio_split(user["user_id"])})
             doc.update({"subscription_id": sub.get("id"), "renovacao_automatica": True})
             with suppress(Exception):
                 first = ((await _asaas("GET", f"/subscriptions/{sub['id']}/payments")).get("data") or [None])[0]
                 if first:
                     doc.update({"payment_id": first.get("id"), "invoice_url": first.get("invoiceUrl")})
         else:
-            pay = await _asaas("POST", "/payments", {"customer": cust, "billingType": body.forma, "value": round(cent / 100, 2), "externalReference": f"servico:{pid}",
+            pay = await _asaas("POST", "/payments", {"customer": cust, "billingType": body.forma, "value": round(cent / 100, 2), "externalReference": f"servico:{pid}", **await _rateio_split(user["user_id"]),
                                                      "dueDate": (now_utc() + timedelta(days=3)).date().isoformat(), "description": f"Aposentei! - {item['nome']}"})
             doc.update({"payment_id": pay.get("id"), "invoice_url": pay.get("invoiceUrl")})
     except HTTPException as e:
@@ -17097,7 +17253,7 @@ async def ilim_pf_pedido(body: IlimPfIn, user=Depends(get_user)):
         cust = await _asaas_customer(user)
         sub = await _asaas("POST", "/subscriptions", {"customer": cust, "billingType": body.forma, "value": pc["total"], "cycle": _ASAAS_CICLO[body.ciclo],
                                                       "nextDueDate": (now_utc() + timedelta(days=1)).date().isoformat(), "externalReference": f"servico:{pid}",
-                                                      "description": f"Aposentei! - {nome_pl} ({body.ciclo})"})
+                                                      "description": f"Aposentei! - {nome_pl} ({body.ciclo})", **await _rateio_split(user["user_id"])})
         doc.update({"subscription_id": sub.get("id"), "renovacao_automatica": True})
         with suppress(Exception):
             first = ((await _asaas("GET", f"/subscriptions/{sub['id']}/payments")).get("data") or [None])[0]
@@ -24028,6 +24184,8 @@ async def _startup_crm():
         await db.office_crm_tarefas.create_index([("office_id", 1), ("responsavel", 1), ("prazo", 1)])
         await db.office_crm_contatos.create_index([("office_id", 1), ("client_id", 1), ("em", -1)])
         await db.office_wa_msgs.create_index([("office_id", 1), ("msg_id", 1)], unique=True)
+        await db.campanha_usos.create_index([("code", 1), ("cpf", 1)], unique=True)  # campanha: uma vez por CPF
+        await db.campanhas.create_index("code", unique=True)
         await db.office_wa_msgs.create_index([("office_id", 1), ("phone", 1), ("em", -1)])
         await db.office_wa_conversas.create_index([("office_id", 1), ("phone", 1)], unique=True)
     app.state.crm_task = asyncio.create_task(_crm_lembretes_loop())

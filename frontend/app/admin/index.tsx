@@ -11,6 +11,7 @@ import { useAuth } from "@/src/utils/auth";
 import { fmtDate } from "@/src/utils/format";
 import { FinancePanel } from "@/src/components/admin/FinancePanel";
 import { PromoCodesPanel } from "@/src/components/admin/PromoCodesPanel";
+import { CampanhasPanel } from "@/src/components/admin/CampanhasPanel";
 import { SupportChatsPanel } from "@/src/components/admin/SupportChatsPanel";
 import { SuportePedidosPanel } from "@/src/components/admin/SuportePedidosPanel";
 import { UsuariosCrmPanel } from "@/src/components/admin/UsuariosCrmPanel";
@@ -40,6 +41,7 @@ const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: "depoimentos", label: "Depoimentos", icon: "star-circle" },
   { key: "financeiro", label: "Financeiro", icon: "cash-multiple" },
   { key: "cupons", label: "Códigos de desconto", icon: "ticket-percent" },
+  { key: "campanhas", label: "Campanhas grátis", icon: "bullhorn-outline" },
   { key: "estudio", label: "Estúdio IA", icon: "robot" },
   { key: "ajustes", label: "Ajustes do app", icon: "cog" },
 ];
@@ -311,6 +313,8 @@ export default function AdminHome() {
         <CreditsPanel bottom={insets.bottom} />
       ) : tab === "cupons" ? (
         <PromoCodesPanel bottom={insets.bottom} />
+      ) : tab === "campanhas" ? (
+        <CampanhasPanel bottom={insets.bottom} />
       ) : tab === "estudio" ? (
         <AiStudioPanel bottom={insets.bottom} />
 

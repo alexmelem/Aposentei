@@ -8,7 +8,9 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 
 const ERR: Record<string, string> = {
   codigo_invalido: "O código precisa ter de 3 a 20 letras ou números.",
-  percentual_invalido: "Informe um desconto entre 1% e 90%.",
+  percentual_invalido: "Informe um desconto entre 0% e 90%.",
+  rateio_invalido: "A parte do dono do código vai de 0% a 50%.",
+  carteira_invalida: "Confira o ID da carteira Asaas (walletId) do dono do código.",
   data_invalida: "Use a data no formato DD/MM/AAAA.",
   codigo_ja_existe: "Este código já existe. Escolha outro.",
 };
@@ -25,6 +27,9 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
   const [pct, setPct] = useState("");
   const [until, setUntil] = useState("");
   const [note, setNote] = useState("");
+  const [parc, setParc] = useState("");
+  const [wallet, setWallet] = useState("");
+  const [rateio, setRateio] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -39,8 +44,9 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
     if (iso === "x") return setError(ERR.data_invalida);
     setError(null); setSaving(true);
     try {
-      await api("/admin/promo-codes", { method: "POST", body: JSON.stringify({ code, pct: Number(pct.replace(",", ".")), valid_until: iso || null, note }) });
-      setCode(""); setPct(""); setUntil(""); setNote(""); load();
+      await api("/admin/promo-codes", { method: "POST", body: JSON.stringify({ code, pct: Number(pct.replace(",", ".")), valid_until: iso || null, note,
+        parceiro_nome: parc || null, parceiro_wallet: wallet || null, rateio_pct: rateio ? Number(rateio.replace(",", ".")) : null }) });
+      setCode(""); setPct(""); setUntil(""); setNote(""); setParc(""); setWallet(""); setRateio(""); load();
     } catch (e) { setError(errMsg(e)); } finally { setSaving(false); }
   };
   const patch = async (c: string, body: any) => {
@@ -64,6 +70,13 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
           <TextInput testID="promo-until-input" style={[styles.input, { flex: 1.4 }]} value={until} onChangeText={(v) => { setUntil(maskDate(v)); setError(null); }} placeholder="Válido até (opcional)" placeholderTextColor={colors.muted} keyboardType="number-pad" />
         </View>
         <TextInput testID="promo-note-input" style={styles.input} value={note} onChangeText={setNote} placeholder="Parceiro / observação (opcional)" placeholderTextColor={colors.muted} maxLength={120} />
+        <Text style={styles.title}>Rateio com o dono do código (opcional)</Text>
+        <Text style={styles.hint}>A cada pagamento do cliente que usou o código, o Asaas separa na hora a parte desta pessoa, enquanto o cliente pagar. A pessoa precisa ter conta Asaas.</Text>
+        <TextInput testID="promo-parceiro-input" style={styles.input} value={parc} onChangeText={setParc} placeholder="Nome do dono do código" placeholderTextColor={colors.muted} maxLength={120} />
+        <View style={styles.row}>
+          <TextInput testID="promo-wallet-input" style={[styles.input, { flex: 1.6 }]} value={wallet} onChangeText={(v) => { setWallet(v.trim()); setError(null); }} placeholder="ID da carteira Asaas (walletId)" placeholderTextColor={colors.muted} autoCapitalize="none" />
+          <TextInput testID="promo-rateio-input" style={[styles.input, { flex: 1 }]} value={rateio} onChangeText={(v) => { setRateio(v); setError(null); }} placeholder="Parte %" placeholderTextColor={colors.muted} keyboardType="decimal-pad" maxLength={5} />
+        </View>
         {error ? <Text style={styles.err} testID="promo-error">{error}</Text> : null}
         <PrimaryButton testID="promo-create" title={saving ? "Salvando..." : "Salvar código"} onPress={create} disabled={saving || !code || !pct} />
       </View>
@@ -79,6 +92,7 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
               <Text style={styles.line}>{p.pct}% de desconto · {p.uses} {p.uses === 1 ? "uso" : "usos"}</Text>
               <Text style={[styles.line, p.expired && { color: colors.error }]}>{p.valid_until ? `${p.expired ? "Venceu em" : "Válido até"} ${toBr(p.valid_until)}` : "Sem data de validade"}</Text>
               {p.note ? <Text style={styles.line}>{p.note}</Text> : null}
+              {p.rateio_pct ? <Text style={[styles.line, { color: colors.success, fontWeight: "700" }]} testID={`promo-rateio-${p.code}`}>Rateio: {p.rateio_pct}% para {p.parceiro_nome || "o dono"} · {p.clientes || 0} cliente(s) · R$ {Number(p.rateado || 0).toFixed(2).replace(".", ",")} repassados</Text> : null}
             </View>
             <Pressable testID={`promo-toggle-${p.code}`} onPress={() => patch(p.code, { active: !p.active })} style={styles.toggle} accessibilityRole="switch" accessibilityState={{ checked: !!p.active }}>
               <Switch value={!!p.active} onValueChange={(v) => patch(p.code, { active: v })} trackColor={{ true: colors.success, false: colors.border }} />
