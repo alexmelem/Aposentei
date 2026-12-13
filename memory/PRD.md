@@ -808,3 +808,11 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - LTCAT: campo ltcat (Favorável/Prejudicial/Neutro, motivo, base legal, pontos) e 8 critérios sempre no tempo especial. Tela: LtcatCard.tsx.
 - CNIS sem data de saída: fim = dia 1º do mês da última remuneração, com aviso (ficha, simulação, conferência CF-01/CF-04).
 - Documentos já enviados (docs_enviados.py, _kinds_pasta): o relatório não pede de novo; mostra "já na pasta do cliente"; prompts de TE e conferência recebem a lista.
+
+## Dez/2026 — Campanhas, rateio de códigos, revisão na DIB e análise mista (iter 264–266)
+- CNIS lido direto do texto do extrato (cnis_texto.py): sem cortar extratos longos, agrupamento de contratantes somado por mês; usado em _ler_doc para PROMPT_CNIS e SIM_CNIS_PROMPT.
+- Ficha: Pasta do cliente (documentos, envio e leitura); análise mista — PUT /office/clients/{cid}/cnis/vinculos (corrigir/tirar/incluir; manual:true para os incluídos) e PUT .../vinculos/{vid}/remuneracoes (mês a mês, AJUSTE-MANUAL).
+- PDF: comparação lado a lado data x valor (★ MELHOR). Cliente direto: media_80 automática do CNIS (_medias_do_cnis).
+- Campanhas grátis (db.campanhas, campanha_usos único por code+cpf): admin /admin/campanhas, público /campanhas/{code}, resgate libera 1 serviço por dias_acesso (campanha_ate respeitado em _pago e telas). Rota app /campanha/[code].
+- Códigos com dono: parceiro_nome, parceiro_wallet, rateio_pct; split Asaas em assinaturas, serviços e cobranças (_rateio_split, só com código ativo); db.rateios pelo webhook; cliente vincula em /planos (POST /promo/vincular).
+- Revisão (motor carta): com nascimento e médias, refaz todas as regras na DIB e indica POSITIVO PARA A REVISÃO quando a melhor regra paga mais que a carta.

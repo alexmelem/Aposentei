@@ -1,0 +1,52 @@
+{
+  "summary": "Iter265 (testes de verdade): backend 22/22 em tests/test_iter266_campanhas_rateio_revisao_ficha.py (campanhas admin/público/resgate/vencimento, promo com rateio + _rateio_split/_rateio_registrar, carta POSITIVO PARA A REVISÃO, remunerações da ficha mista) e regressão iter264 19/19. CRÍTICO corrigido por mim: motores.py tinha 'from contextlib import suppress' colado dentro de uma docstring -> NameError em carta() sempre que vinha nascimento (revisão pelo melhor benefício quebrava 100%). Corrigido também: aba 'campanhas' não estava em nenhum GROUP do admin (inalcançável pela UI) -> adicionada ao grupo Financeiro. UI 390x844: admin Campanhas grátis (criar, duplicado, item, link), Códigos de desconto com rateio (carteira inválida, item promo-rateio-*), /campanha/{code} logado (card, resgatar -> /servico/{slug}, 2ª vez 'Este CPF já usou'), /planos codigo-indicacao, ficha: vínculo aberto -> ficha-rem-editar-0 -> salvar meses (persistiu). Pendentes: link de campanha para quem NÃO está logado redireciona para login e perde a campanha; regularizado de vínculo manual troca de dono ao salvar o editor; split só em 3 de 21 criações de cobrança.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "motores.carta (POST /api/motores/conferencia-carta)", "issue": "NameError 'suppress' — import estava dentro da docstring de aplicar_portarias. CORRIGIDO por mim (from contextlib import suppress no topo).", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "PUT /api/office/clients/{cid}/cnis/vinculos", "issue": "Remunerações acompanham o vínculo manual, mas 'regularizados' (lista de ids) NÃO é remapeado. Reproduzido: M1 id3, M2 id4, marca 4 como regularizado, salva o editor sem mudar nada (ordem da ficha = início desc) -> M2 vira id3 regularizado=False e M1 vira id4 regularizado=True. Também ao tirar um manual do meio."},
+      {"endpoint": "_rateio_split", "issue": "Só aplicado em 3 das 21 chamadas _asaas POST /payments|/subscriptions (server.py ~17028, 17035, 17261). Cobranças de _make_charge (adesão/mensalidade/retroativo), créditos, parcelados etc. não levam split — confirmar se 'cada pagamento do cliente indicado' deve cobrir essas."},
+      {"endpoint": "_rateio_registrar", "issue": "Acha o código pelo walletId (find_one): dono com 2+ códigos na mesma carteira tem o rateio atribuído sempre ao primeiro código."},
+      {"endpoint": "POST /api/campanhas/{code}/resgatar", "issue": "_campanha_valida checa vagas antes do CPF: quem já resgatou recebe 410 'vagas acabaram' em vez de 409 CP-04 quando as vagas esgotam."},
+      {"endpoint": "PATCH /api/admin/campanhas/{code}", "issue": "Validação fim>=inicio só quando os dois vêm no body; dá para gravar fim anterior ao inicio salvo."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/admin/index.tsx GROUPS", "issue": "'campanhas' não estava em nenhum grupo -> aba inacessível. CORRIGIDO (Financeiro: financeiro, cupons, campanhas).", "testID": "admin-tab-campanhas", "priority": "HIGH"},
+      {"component": "FichaRemuneracoes + LinhaTempoCnis", "issue": "testID duplicado ficha-rem-{vid}-mais ('+ Outro mês' e 'Ver todos os N meses').", "testID": "ficha-rem-{vid}-mais", "priority": "LOW"},
+      {"component": "FichaRemuneracoes num()", "issue": "Remove todos os pontos: '1650.50' vira 165050 (100x). Só vírgula decimal funciona.", "testID": "ficha-rem-{vid}-{i}-valor", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Link /campanha/{code} sem login", "issue": "_layout.tsx: 'campanha' não está em isPublic nem na lista de apos_login -> visitante é mandado para /(auth)/pin, nunca vê o card, e depois do login não volta ao link. 'campanha_pendente' é gravado em [code].tsx mas não é lido em lugar nenhum. Fix: incluir 'campanha' em isPublic (linha ~100) e no array de apos_login (linha ~123), ou ler campanha_pendente após login.", "affected_testIDs": ["campanha-card", "campanha-resgatar"]}
+    ],
+    "design_issues": [
+      {"screen": "Ficha > vínculo", "issues": ["Meses ajustados à mão não mostram o indicador AJUSTE-MANUAL na lista (LinhaTempoCnis.tsx:135-139 não renderiza r.indicadores)."]},
+      {"screen": "/servico/{slug} depois do resgate", "issues": ["Mostra 'Pagamento confirmado' para pedido de campanha grátis; melhor 'Liberado grátis pela campanha até dd/mm'."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter266_campanhas_rateio_revisao_ficha.py", "/app/test_reports/pytest/pytest_iter266.xml"],
+  "action_items": [
+    "Tornar /campanha/{code} pública (isPublic) e voltar ao link depois de criar conta/entrar (usar apos_login ou ler campanha_pendente).",
+    "PUT /cnis/vinculos: remapear 'regularizados' dos vínculos manuais junto com as remunerações (e limpar ids manuais ao mandar vinculos []).",
+    "FichaRemuneracoes: aceitar ponto decimal (ex.: tratar '1650.50') ou mascarar o valor em BRL.",
+    "Renomear o testID '+ Outro mês' (ex.: ficha-rem-{vid}-outro) para não colidir com 'Ver todos'.",
+    "Mostrar AJUSTE-MANUAL nos meses ajustados da ficha.",
+    "Decidir se split do rateio deve ir também nas cobranças de _make_charge/créditos/parcelados.",
+    "Opcional: checar CPF já usado antes das vagas no resgate; validar fim>=inicio salvo no PATCH."
+  ],
+  "critical_code_review_comments": [
+    "motores.py: import colado dentro de docstring (corrigido) — revisar outros arquivos editados com o mesmo tipo de colagem.",
+    "server.py tem 24.6k linhas — campanhas/promo/rateio poderiam ir para um módulo próprio.",
+    "Filtro de campanha vencida ($or campanha_ate) repetido em 4 lugares — extrair helper."
+  ],
+  "updated_files": ["/app/backend/motores.py (import suppress)", "/app/frontend/app/admin/index.tsx (campanhas no grupo Financeiro)", "/app/backend/tests/test_iter266_campanhas_rateio_revisao_ficha.py (novo)"],
+  "success_rate": {"backend": "100% (22/22 após corrigir o import; 3 testes de carta falhavam antes)", "frontend": "83% (5/6 fluxos; link de campanha sem login falha)"},
+  "seed_data_creation": "Nenhum dado deixado. Criados e apagados por code/id: campanhas TESTCP*/TESTCQ*/TESTUICAMP1, campanha_usos, servico_pedidos de campanha, promo_codes TESTPR*/TESTPX*/TESTUIPROMO1, rateios pay_TEST*, promo_code do teste@ removido, clientes TEST_Ficha264/TEST_UI Ficha 264 do escritório de teste. Verificado: 0 campanhas, 0 usos, 0 pedidos campanha, 0 rateios.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend: cd /app/backend && python -m pytest -n 0 tests/test_iter266_campanhas_rateio_revisao_ficha.py (usa slug pagamento-nao-recebido porque teste@ tem plano ilimitado com ilim_pf_usos de simulacao-beneficio neste mês, o que liberaria o serviço mesmo com campanha vencida). Admin UI: token do equipe@ em localStorage 'inss_facil_token' (JSON string), /admin mostra choose-profile -> clicar 'Equipe de Suporte Administrativo', depois admin-group-financeiro > admin-tab-campanhas / admin-tab-cupons. Ficha UI: python tests/ui_setup_iter264.py > /tmp/ui264.json, /escritorio > office-tab-Clientes > clientes-busca > clientes-{cid}-abrir > ficha-vinculo-0-abrir > ficha-rem-editar-0; limpar com ui_setup_iter264.py cleanup <cid>.",
+  "rca_of_issue": "Revisão pelo melhor benefício: motores.py linha 40 tinha 'from contextlib import suppressPortarias cadastradas...' dentro da docstring de aplicar_portarias, então 'suppress' nunca foi importado; carta() com nascimento chegava ao 'with suppress(...)' e levantava NameError (500 na API). Aba Campanhas: TABS tinha a entrada, mas GROUPS não, e só os chips do grupo são renderizados."
+}

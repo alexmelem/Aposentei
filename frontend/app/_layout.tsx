@@ -97,7 +97,7 @@ function Gate() {
   useEffect(() => {
     if (loading) return;
     const inAuth = segments[0] === "(auth)";
-    const isPublic = ["fontes", "convite", "teste", "gratis", "govbr"].includes(segments[0] as string);  // gratis: serviços sem conta reunidos
+    const isPublic = ["fontes", "convite", "teste", "gratis", "govbr", "campanha"].includes(segments[0] as string);  // gratis: serviços sem conta reunidos
     // tela inicial e análise preliminar grátis sem cadastro; o cadastro é pedido no resultado ou ao contratar
     const visitante = !user && ((segments[0] === "(tabs)" && (!segments[1] || segments[1] === "index")) || (segments[0] === "(onboarding)" && segments[1] === "quiz") || segments[0] === "servico" || segments[0] === "perfil-inicial" || segments[0] === "previa" || segments[0] === "ilimitado");
     const inAdmin = segments[0] === "admin";
@@ -120,7 +120,7 @@ function Gate() {
     }
     if (!user && !inAuth) {
       // link do site (ex.: /planos): depois de entrar, volta para a tela pedida
-      if (["planos", "billing", "servico", "escritorio", "ilimitado"].includes(segments[0] as string)) AsyncStorage.setItem("apos_login", pathname);
+      if (["planos", "billing", "servico", "escritorio", "ilimitado", "campanha"].includes(segments[0] as string)) AsyncStorage.setItem("apos_login", pathname);
       router.replace("/(auth)/pin" as any);
     }
     else if (user && inAuth) AsyncStorage.multiGet(["convite_pendente", "apos_login"]).then(([[, t], [, depois]]) => {  // volta ao convite ou à tela que pediu o cadastro

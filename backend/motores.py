@@ -6,6 +6,7 @@ conferência dos documentos. Nada é inventado: o que falta vira aviso; valores 
 """
 import calendar
 import re
+from contextlib import suppress
 from datetime import date, timedelta
 
 import extrato as _ext
@@ -36,8 +37,7 @@ _BASE = (list(TAB_EMP), dict(SM), dict(NORMA_TAB))  # tabelas de fábrica; porta
 
 
 def aplicar_portarias(lista: list):
-    """
-from contextlib import suppressPortarias cadastradas pela equipe valem na hora: substituem (ou acrescentam) a tabela da competência inicial.
+    """Portarias cadastradas pela equipe valem na hora: substituem (ou acrescentam) a tabela da competência inicial.
     Sempre parte das tabelas de fábrica, então portaria retirada deixa de valer na próxima sincronização."""
     TAB_EMP[:] = list(_BASE[0])
     SM.clear(); SM.update(_BASE[1])

@@ -7,7 +7,8 @@ import { msgErro } from "@/src/utils/erro";
 type L = { competencia: string; valor: string };
 const maskComp = (v: string) => v.replace(/\D/g, "").slice(0, 6).replace(/^(\d{2})(\d)/, "$1/$2");
 const okComp = (c: string) => /^(0[1-9]|1[0-2])\/\d{4}$/.test(c);
-const num = (v: string) => Number(v.replace(/\./g, "").replace(",", "."));
+// "1.650,50" ou "1650,50" (vírgula decimal) e "1650.50" (ponto decimal, sem vírgula)
+const num = (v: string) => Number(v.includes(",") ? v.replace(/\./g, "").replace(",", ".") : /\.\d{1,2}$/.test(v) ? v : v.replace(/\./g, ""));
 
 /** Análise mista: corrigir remunerações lidas errado ou incluir mês a mês (só se o usuário quiser). Valor vazio tira o mês. */
 export function FichaRemuneracoes({ cid, vid, onSalvo }: { cid: string; vid: number; onSalvo: (d: any) => void }) {
@@ -41,7 +42,7 @@ export function FichaRemuneracoes({ cid, vid, onSalvo }: { cid: string; vid: num
           <TextInput value={l.valor} onChangeText={(x) => mudar(i, "valor", x)} style={[s.input, { flex: 1.3 }]} placeholder="Valor R$" placeholderTextColor={colors.muted} keyboardType="decimal-pad" testID={`ficha-rem-${vid}-${i}-valor`} />
         </View>
       ))}
-      <Pressable onPress={() => setLs([...ls, { competencia: "", valor: "" }])} style={s.link} accessibilityRole="button" testID={`ficha-rem-${vid}-mais`}><Text style={s.linkT}>+ Outro mês</Text></Pressable>
+      <Pressable onPress={() => setLs([...ls, { competencia: "", valor: "" }])} style={s.link} accessibilityRole="button" testID={`ficha-rem-${vid}-outro`}><Text style={s.linkT}>+ Outro mês</Text></Pressable>
       {err ? <Text style={[s.small, { color: colors.error }]} testID={`ficha-rem-${vid}-erro`}>{err}</Text> : null}
       <View style={s.row}>
         <Pressable onPress={salvar} disabled={busy} style={s.btn} accessibilityRole="button" testID={`ficha-rem-${vid}-salvar`}>

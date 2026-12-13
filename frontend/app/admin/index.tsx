@@ -50,7 +50,7 @@ const GROUPS: { key: string; label: string; icon: any; tabs: Tab[] }[] = [
   { key: "tarefas", label: "Tarefas", icon: "clipboard-check-multiple", tabs: ["tarefas", "suporte", "duvidas", "creditos"] },
   { key: "clientes", label: "Clientes", icon: "account-group", tabs: ["usuarios", "clientes", "assinaturas"] },
   { key: "servicos", label: "Serviços", icon: "briefcase-check", tabs: ["cnis", "ppp", "depoimentos"] },
-  { key: "financeiro", label: "Financeiro", icon: "cash-multiple", tabs: ["financeiro", "cupons"] },
+  { key: "financeiro", label: "Financeiro", icon: "cash-multiple", tabs: ["financeiro", "cupons", "campanhas"] },
   { key: "mais", label: "Mais", icon: "dots-horizontal-circle", tabs: ["estudio", "ajustes"] },
 ];
 const groupOf = (t: Tab) => GROUPS.find((g) => g.tabs.includes(t)) || GROUPS[0];

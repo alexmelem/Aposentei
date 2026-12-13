@@ -3119,7 +3119,8 @@ async def _make_charge(u: dict, customer_id: Optional[str], kind: str, number: i
                 desc = f"{desc} (desconto indicação {_brl(use)})"
     if customer_id:
         try:
-            p = await _asaas("POST", "/payments", {"customer": customer_id, "billingType": "BOLETO", "value": value, "dueDate": due, "description": desc, "externalReference": u["user_id"]})
+            p = await _asaas("POST", "/payments", {"customer": customer_id, "billingType": "BOLETO", "value": value, "dueDate": due, "description": desc, "externalReference": u["user_id"],
+                                                   **await _rateio_split(u["user_id"])})  # rateio: parte do dono do código em cada pagamento
         except Exception:
             if used:
                 await db.users.update_one({"user_id": u["user_id"]}, {"$inc": {"referral_credit": used}})
@@ -9229,7 +9230,7 @@ async def ppp_order(body: PppIn, user=Depends(get_user)):
     if _asaas_on():
         if not u.get("cpf"):
             raise HTTPException(status_code=400, detail="cpf_obrigatorio")
-        p = await _asaas("POST", "/payments", {"customer": await _asaas_customer(u), "billingType": "UNDEFINED", "value": value,
+        p = await _asaas("POST", "/payments", {"customer": await _asaas_customer(u), "billingType": "UNDEFINED", "value": value, **await _rateio_split(u["user_id"]),
                                                "dueDate": (datetime.now(TZ).date() + timedelta(days=3)).isoformat(),
                                                "description": "Aposentei! — Análise do PPP com parecer", "externalReference": user["user_id"]})
         pay = {"asaas_payment_id": p["id"], "invoice_url": p.get("invoiceUrl")}
@@ -22912,11 +22913,15 @@ async def ficha_cnis_ajustar(cid: str, body: VinculosAjustesIn, ctx=Depends(offi
     # tirados antes ficam tirados (o editor não os mostra); lista vazia = voltar à leitura automática
     ed, rem, inc = {}, ([x for x in ant.get("removidos") or [] if x not in enviados] if body.vinculos else []), []
     rems_ant, rems_novo = ant.get("remuneracoes") or {}, {}
+    reg_ant = set((await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "regularizados": 1}) or {}).get("regularizados") or [])
+    reg_novo = {x for x in reg_ant if x < len(orig)}
     for v in body.vinculos:
         if v.manual and v.id is not None:  # incluído à mão: a posição muda quando outro é tirado — leva junto as remunerações e o regularizado
             if not v.removido:
                 if str(v.id) in rems_ant:
                     rems_novo[str(len(orig) + len(inc))] = rems_ant[str(v.id)]
+                if v.id in reg_ant:
+                    reg_novo.add(len(orig) + len(inc))
                 v = v.model_copy(update={"id": None})
             else:
                 continue
@@ -22939,7 +22944,8 @@ async def ficha_cnis_ajustar(cid: str, body: VinculosAjustesIn, ctx=Depends(offi
         if (novo["empregador"], _vin._d(novo["inicio"]), _vin._d(novo["fim"])) != (o.get("empregador"), _vin._d(o.get("inicio")), _vin._d(o.get("fim"))):
             ed[str(v.id)] = novo
     await db.office_client_cnis.update_one(_repo(ctx).f({"client_id": cid}), {"$set": {"ajustes": {"editados": ed, "removidos": rem, "incluidos": inc, "por": ctx["user_id"], "em": now_utc(),
-                                                                                                   "remuneracoes": rems_novo if body.vinculos else {}}}})
+                                                                                                   "remuneracoes": rems_novo if body.vinculos else {}},
+                                                                                         "regularizados": sorted(reg_novo) if body.vinculos else [x for x in reg_ant if x < len(orig)]}})
     return await ficha_cliente(cid, ctx)
 
 
