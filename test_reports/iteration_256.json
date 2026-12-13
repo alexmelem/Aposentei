@@ -1,0 +1,41 @@
+{
+  "summary": "Retest of the iteration 255 fixes. Backend: 13/13 new tests pass (test_iter256_consultas.py), and the 11/11 iteration 255 regression tests pass. Frontend (390x844): every flow passed. The 'Cliente / caso' selector in /espaco-servico/[slug] works: it pre-selects from the caso or cliente parameter, and files of case A do not show in case B or in 'Sem caso', both in AnaliseEspecial (leitura-cnis-ppp) and in MotorServico (planejamento-empresario). 'Últimos serviços usados' shows the case or client and opens the service with ?caso=. A leitura-ppp item opens /office-tools?aba=leitura&doc=ppp with the PPP chip selected. Removing a file in the UI deletes the saved reading (leitura and lido_em are unset in the DB). Limits: 6 files for motors (the oldest are dropped by $slice) and 20 for tempo especial. The kind is taken from the file name (cnis, ctps, ppp, ltcat, holerite, carne), and an explicit kind wins. 4 parallel uploads, run 3 times, never lost a file and never opened a second consulta. The unique partial index uma_aberta exists. /ler with no file returns 422 without calling AI (office and consumer). The apoio role gets 403 on GET servico, GET arquivo and DELETE arquivo. Some minor issues remain (listed below). No AI reading or tempo especial analysis was run.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/motores/{slug}/ler and /api/motores/{slug}/ler", "issue": "With no file and nothing saved, the call returns 422, but _motor_ler_consulta has already called _consulta(criar=True). This creates an empty consulta that shows as 'Iniciada' in 'Últimos serviços usados'. For the consumer it also creates a consulta for any slug the user has paid for, even one that is not a motor (seen with 'ilimitado-consumidor'). Reference: server.py:20357."},
+      {"endpoint": "POST /api/office/motores/{slug}/ler", "issue": "The case_id in the form is not checked with _case_of(case_id, ctx), unlike /office/consultas/servico/{slug}/arquivos and /office/motores/{slug}. Any string can become the consulta's case_id (it stays inside the same office). Reference: server.py:20356."},
+      {"endpoint": "POST /api/office/consultas/{cid}/concluir and GET /api/office/consultas", "issue": "There is no _no_apoio check here. The apoio role can archive (conclude) consultas of the office (got 200) and can list titles, cases and clients."},
+      {"endpoint": "POST /api/office/leitura/ia (office-tools leitura-cnis/leitura-ppp)", "issue": "The consulta is still per office, not per case: _consulta('leitura-cnis'|'leitura-ppp', user, office) has no case_id (server.py:16015). The office-tools leitura file and suggestions are shared by all clients of the office. The 'Leitura do PPP' item in 'Últimos serviços usados' has no client. This was part of the iteration 255 action item and is still open."},
+      {"endpoint": "_consulta unique index uma_aberta", "issue": "The index includes user_id, but the office lookup query does not filter by user_id. If two different members of the same office upload to the same service and case at the same moment, two open consultas can still be created. Using a single member at a time works (tested)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/espaco-servico/[slug]", "issues": ["The 'Cliente / caso' selector is far down the page (y about 1233 px on mobile), below the long list 'Documentos que este serviço pede'. You have to scroll before you see which case is selected. Consider moving it right below the summary card.", "The chips show only the case title, not the client's name, although the heading says 'Cliente / caso'."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter256_consultas.py", "/app/backend/tests/ui_setup_iter256.py", "/app/test_reports/pytest/pytest_iter256.xml", "/app/test_reports/pytest/pytest_iter255_regress.xml"],
+  "action_items": [
+    "In _motor_ler_consulta, check for files before creating the consulta: use _consulta(..., criar=False) when there are no new files, and only create it when there is something to save. Also validate the slug with _motor_de before saving anything.",
+    "In POST /office/motores/{slug}/ler, call await _case_of(case_id, ctx) when a case_id is sent.",
+    "Add _no_apoio(ctx) to POST /office/consultas/{cid}/concluir. Consider adding it to GET /office/consultas too.",
+    "(Carried over from iteration 255) Scope the office-tools leitura-cnis/leitura-ppp consulta by case. Send case_id in /office/leitura/ia, use it in GET /office/consultas/servico/leitura-*?case_id=, and pass caso from ConsultasLista to office-tools.",
+    "Optional: drop user_id from the uma_aberta index key for office consultas, so it really means one open consulta per office, service and case.",
+    "Optional UX: move the 'Cliente / caso' selector above the documents list and show the client's name on each chip."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 24k lines. The consultas section (around lines 20067-20434) should be its own module.",
+    "_consulta_guardar dedups by hash using a read made before the $push. Two concurrent uploads of the same file can both be stored. This is harmless, but $slice can then push out a different file."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter256_consultas.py (new)", "/app/backend/tests/ui_setup_iter256.py (new)"],
+  "success_rate": {"backend": "100% (24/24: 13 new + 11 regression; 5 minor issues found by code review and probes)", "frontend": "100% (all case-scoping, list navigation, doc=ppp and remove-file flows passed)"},
+  "seed_data_creation": "Created TEST_ cases ('TEST_ caso iter256 A-D/ler', 'TEST_ UI256 caso A/B') in Escritório Teste Desativar. All of them were deleted and their consultas concluded. Temporary TEST_ users and office for the apoio test were deleted. One empty consumer consulta 'ilimitado-consumidor' for teste@inssfacil.com, created by the 422 probe, was concluded.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run python tests/ui_setup_iter256.py to create 2 TEST_ cases with a file only in case A (leitura-cnis-ppp and planejamento-empresario) plus a leitura-ppp consulta. It writes /tmp/ui256.json with the owner token; 'limpar' undoes it. For the UI, put the token in localStorage 'inss_facil_token', JSON-encoded. Motor testIDs: espaco-motor-arquivos, espaco-motor-arq-tirar-<arq_id>. The client teste@inssfacil.com has only 'ilimitado-consumidor' paid. The apoio role is tested with new signup users plus an invite.",
+  "rca_of_issue": "The empty consulta on 422 comes from the order of operations in _motor_ler_consulta: _consulta(slug, ..., criar=True) runs before the 'todos' check, and so does the upsert."
+}

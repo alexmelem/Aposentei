@@ -20088,9 +20088,10 @@ async def _consulta(slug: str, user_id: str, office_id: Optional[str] = None, ca
     if c or not criar:
         return c
     with suppress(Exception):  # uma só consulta aberta por serviço e caso, mesmo com envios ao mesmo tempo
-        await db.consultas.create_index([("office_id", ASCENDING), ("user_id", ASCENDING), ("slug", ASCENDING), ("case_id", ASCENDING)], unique=True,
-                                        name="uma_aberta", partialFilterExpression={"status": "em_andamento"})
-    novo = {"consulta_id": f"cq_{uuid.uuid4().hex[:12]}", "titulo": _nome_servico(slug), "arquivos": [], "criado_em": now_utc()}
+        await db.consultas.create_index([("office_id", ASCENDING), ("dono", ASCENDING), ("slug", ASCENDING), ("case_id", ASCENDING)], unique=True,
+                                        name="uma_aberta_v2", partialFilterExpression={"status": "em_andamento"})
+    novo = {"consulta_id": f"cq_{uuid.uuid4().hex[:12]}", "titulo": _nome_servico(slug), "arquivos": [], "criado_em": now_utc(),
+            "dono": office_id or user_id}  # no espaço, a consulta é do espaço (não de quem enviou)
     if office_id:
         novo["user_id"] = user_id
     with suppress(DuplicateKeyError):
@@ -20167,6 +20168,8 @@ async def consultas_minhas(user=Depends(get_user)):
 @api.get("/office/consultas")
 async def consultas_espaco(ctx=Depends(office_ctx)):
     """Últimos serviços usados no espaço, com o cliente do caso, para acompanhar e voltar ao relatório."""
+    if ctx.get("role") == "apoio":
+        return []
     itens = await _consulta_lista({"office_id": ctx["office_id"]})
     ids = [i["case_id"] for i in itens if i.get("case_id")]
     casos = {c["case_id"]: c async for c in db.office_cases.find({"office_id": ctx["office_id"], "case_id": {"$in": ids}}, {"_id": 0, "case_id": 1, "title": 1, "client_id": 1})}
@@ -20247,6 +20250,7 @@ async def consulta_concluir(cid: str, user=Depends(get_user)):
 
 @api.post("/office/consultas/{cid}/concluir")
 async def consulta_concluir_espaco(cid: str, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
     c = await _consulta_dona(cid, {"user_id": ctx["user_id"]}, ctx)
     await _consulta_set(c, status="concluida")
     return {"ok": True}
@@ -20354,10 +20358,14 @@ async def _motor_ler_consulta(slug: str, req: Request, user_id: str, office_id: 
     form = await req.form()
     novos = [(await v.read(), v.content_type, v.filename, "") for _, v in form.multi_items() if hasattr(v, "read")]
     case_id = str(form.get("case_id") or "") or None
-    c = await _consulta(slug, user_id, office_id, case_id)
-    if novos:
-        await _consulta_guardar(c, [x for x in novos if x[0] and len(x[0]) <= 15 * 1024 * 1024])
-    todos = await _consulta_bytes(c)
+    if case_id and cota.get("ctx"):
+        await _case_of(case_id, cota.pop("ctx"))
+    cota.pop("ctx", None)
+    novos = [x for x in novos if x[0] and len(x[0]) <= 15 * 1024 * 1024]
+    c = await _consulta(slug, user_id, office_id, case_id, criar=bool(novos))
+    if c and novos:
+        await _consulta_guardar(c, novos)
+    todos = await _consulta_bytes(c) if c else []
     if not todos:
         raise HTTPException(status_code=422, detail={"codigo": "MO-07", "texto": "Envie ao menos um documento."})
     r = await _motor_ler(slug, [(b, ct) for b, ct, _ in todos], cota)
@@ -20431,7 +20439,7 @@ async def motor_escritorio(slug: str, body: MotorDadosIn, ctx=Depends(office_ctx
 async def motor_ler_escritorio(slug: str, req: Request, ctx=Depends(office_ctx)):
     _no_apoio(ctx)
     await _exigir_servico(ctx, slug)
-    return await _motor_ler_consulta(slug, req, ctx["user_id"], ctx["office_id"], {"office_id": ctx.get("cobra_office_id") or ctx["office_id"]})
+    return await _motor_ler_consulta(slug, req, ctx["user_id"], ctx["office_id"], {"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "ctx": ctx})
 
 
 def _motor_res_pdf(d: dict, marca: Optional[dict] = None, preparado: str = "", kind: str = "escritorio") -> Response:

@@ -75,6 +75,16 @@ export default function EspacoServico() {
             {pg.descricao ? <Text style={s.lead} testID="espaco-servico-descricao">{pg.descricao}</Text> : null}
             <Text style={s.lead} testID="espaco-servico-custo">{pg.isento ? "Conta interna: sem consumo de crédito." : pg.ilimitado ? (pg.limite_mes && pg.usos_mes >= pg.limite_mes ? (pg.usos_extras ? `Créditos do mês usados: este serviço sai dos ${pg.usos_extras} créditos adicionais.` : "Os créditos de IA do mês acabaram. Compre um pacote de créditos adicionais no painel.") : `Incluído na sua assinatura · usa ${pg.creditos} crédito(s) · ${pg.usos_mes} de ${pg.limite_mes} usados no mês.`) : pg.teste_gratis ? "Teste grátis: o primeiro uso deste serviço não tem custo." : `${pg.creditos} crédito(s) por uso · saldo ${pg.saldo}`}</Text>
           </View>
+          {!ehPeca && casos.length && pg.trava?.pode ? (<View style={{ gap: spacing.xs }} testID="espaco-caso">
+            <Text style={s.h2}>Cliente / caso</Text>
+            <Text style={s.small}>Escolha o caso: os documentos, as leituras e o relatório ficam guardados nele.</Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
+              <Pressable testID="espaco-caso-nenhum" onPress={() => setCasoId(null)} style={[s.chip, !casoId && s.chipOn]}><Text style={[s.small, !casoId && { color: colors.onBrandPrimary }]}>Sem caso</Text></Pressable>
+              {casos.slice(0, 20).map((c) => (
+                <Pressable key={c.case_id} testID={`espaco-caso-${c.case_id}`} onPress={() => setCasoId(c.case_id)} style={[s.chip, casoId === c.case_id && s.chipOn]}><Text style={[s.small, casoId === c.case_id && { color: colors.onBrandPrimary }]}>{c.client_name ? `${c.client_name} · ` : ""}{c.title}</Text></Pressable>
+              ))}
+            </View>
+          </View>) : null}
           {pg.bloqueado ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-bloqueado">Uso dos serviços bloqueado por atraso no pagamento. Você continua vendo e baixando o que já fez.</Text> : null}
           {slug === "folha-pagamento" ? <Text style={s.lead} testID="espaco-folha-preco">Adicional de R$ 100,00 por mês na Assinatura: empresas e funcionários sem limite, sem contar uso do plano.</Text> : !pg.trava?.pode ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-trava">{pg.trava?.texto}</Text> : naFerramenta ? (
             <Text style={s.lead} testID="espaco-servico-na-ferramenta">O crédito é consumido quando o resultado é gerado, abaixo.</Text>
@@ -122,16 +132,6 @@ export default function EspacoServico() {
               <Text style={[s.small, { flex: 1 }]}>Preenchido com o CNIS da ficha de {doCliente.cliente}. {(doCliente.avisos || []).join(" ")}</Text>
             </View>
           ) : doCliente === false ? <Text style={[s.small, { color: colors.error }]} testID="espaco-do-cliente-erro">Não foi possível trazer os dados da ficha do cliente. Leia o CNIS na ficha primeiro.</Text> : null}
-          {!ehPeca && casos.length && pg.trava?.pode ? (<View style={{ gap: spacing.xs }} testID="espaco-caso">
-            <Text style={s.h2}>Cliente / caso</Text>
-            <Text style={s.small}>Escolha o caso: os documentos, as leituras e o relatório ficam guardados nele.</Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
-              <Pressable testID="espaco-caso-nenhum" onPress={() => setCasoId(null)} style={[s.chip, !casoId && s.chipOn]}><Text style={[s.small, !casoId && { color: colors.onBrandPrimary }]}>Sem caso</Text></Pressable>
-              {casos.slice(0, 20).map((c) => (
-                <Pressable key={c.case_id} testID={`espaco-caso-${c.case_id}`} onPress={() => setCasoId(c.case_id)} style={[s.chip, casoId === c.case_id && s.chipOn]}><Text style={[s.small, casoId === c.case_id && { color: colors.onBrandPrimary }]}>{c.title}</Text></Pressable>
-              ))}
-            </View>
-          </View>) : null}
           {pg.motor && pg.trava?.pode ? <MotorServico key={casoId || "sem-caso"} slug={slug} base="/office/motores" caseId={casoId || undefined} testID="espaco-motor" onResultado={() => setVersao((v) => v + 1)} inicial={doCliente?.dados} /> : null}
           {slug === "planejamento-empresario" && pg.trava?.pode ? <PropostasLista versao={versao} /> : null}
           {!pg.motor && slug !== "diagnostico-caso" && slug !== "folha-pagamento" && (feito || (recente && !outro)) ? <Pressable testID="espaco-servico-abrir" onPress={() => router.push((FERRAMENTA[slug] || (pg.papel ? "/office-empresa" : "/escritorio")) as any)} style={s.btn}><Text style={s.btnT}>Abrir o serviço e enviar os documentos</Text></Pressable> : null}
