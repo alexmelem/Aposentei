@@ -34,9 +34,9 @@ export function CrmEscritorio({ wide, onFab }: { wide: boolean; onFab?: Fab }) {
         <Text style={cs.headS}>{sub}</Text>
       </View>
       {!estado ? (err ? <Text style={cs.err}>{err}</Text> : <ActivityIndicator color={colors.brandPrimary} />) : !estado.ativo ? (
-        <CrmAtivacao estado={estado} onMudou={load} />
+        <CrmAtivacao estado={estado} />
       ) : <>
-        {aba !== "whatsapp" ? <CrmAtivacao estado={estado} onMudou={load} /> : null}
+        {aba !== "whatsapp" ? <CrmAtivacao estado={estado} /> : null}
         <Opcoes itens={abas} valor={aba} onMudar={setAba} prefixo="crm-aba" />
         {aba === "funil" ? <CrmFunil wide={wide} onFab={onFab} onTermos={setT} />
           : aba === "tarefas" ? <CrmTarefas wide={wide} onFab={onFab} onTermos={setT} />

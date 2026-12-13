@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -24,8 +24,8 @@ function PlanosTela() {
   const [planos, setPlanos] = useState<any[] | null>(null);
   const [owner, setOwner] = useState(false);
   const [sub, setSub] = useState<any>(null);
-  const [iaPreco, setIaPreco] = useState(129);
-  const [marcaPreco, setMarcaPreco] = useState(149);
+  const [iaPreco, setIaPreco] = useState(49.9);
+  const [marcaPreco, setMarcaPreco] = useState(49.9);
   const [tol, setTol] = useState(5);
   const [sel, setSel] = useState<string | null>(null);
   const [ciclo, setCiclo] = useState("anual");
@@ -51,7 +51,7 @@ function PlanosTela() {
         const [b, m] = await Promise.all([api<any>("/office/billing", h), api<any>("/office/members", h).catch(() => null)]);
         const ps = b.catalogo.ilimitados || [];
         setPlanos(ps); setSub(b.assinatura || null); setOwner(m?.role === "proprietario");
-        setMarcaPreco(b.catalogo.marca_propria || 149); setIaPreco(b.catalogo.ia_preco ?? 129); setFolhaPreco(b.catalogo.folha ?? null); setPecaPreco(b.catalogo.peca ?? null); setTol(b.catalogo.tolerancia_dias_uteis || 5);
+        setMarcaPreco(b.catalogo.marca_propria || 49.9); setIaPreco(b.catalogo.ia_preco ?? 49.9); setFolhaPreco(b.catalogo.folha ?? null); setPecaPreco(b.catalogo.peca ?? null); setTol(b.catalogo.tolerancia_dias_uteis || 5);
         const atual = ps.find((x: any) => x.plano === b.assinatura?.plano)?.plano;
         const pedido = nivel ? ps.find((x: any) => x.plano.endsWith(`_${nivel}`))?.plano : null;
         setSel((x) => x || pedido || atual || ps[ps.length - 1]?.plano || null);  // o plano atual ou o de mais usuários do perfil
@@ -101,7 +101,7 @@ function PlanosTela() {
         <Text style={styles.lead}>Assinatura: acesso a qualquer serviço do seu perfil, sem cobrar por serviço. Quanto maior o ciclo, maior o desconto.</Text>
         <Text style={styles.muted} testID="planos-uso-justo">Cada serviço que usa IA gasta 1 crédito: Básico 5, Intermediário 10 e Pró 20 por mês (não acumulam).{((planos || [])[0]?.pacotes_uso || []).length ? ` Acabou? Pacotes de ${((planos || [])[0]?.pacotes_uso || []).map((x: any) => `${x.creditos} créditos por ${brl(x.valor)}`).join(", ")}.` : ""}</Text>
         <Text style={styles.muted} testID="planos-crm">Serviços vendidos só pela assinatura (sem compra avulsa). O CRM vem incluído no Intermediário e no Pró. Adicionais (marca própria, IA por conversa, folha de pagamento e peças judiciais): R$ 49,90 por mês cada.</Text>
-        {planos?.length ? <ComparativoPlanos planos={planos} sel={sel} atual={sub?.plano} onEscolher={(x) => { setSel(x); setSoAdic(false); }} /> : null}
+        {planos?.length ? <ComparativoPlanos planos={planos} sel={sel} atual={sub?.plano} adicional={marcaPreco} onEscolher={(x) => { setSel(x); setSoAdic(false); }} /> : null}
 
         {sub?.bloqueado ? <Text style={[styles.lead, { color: colors.error, fontWeight: "700" }]} testID="plans-bloqueado">Uso dos serviços bloqueado por atraso. Pague a cobrança em aberto para desbloquear na hora.</Text> : null}
         {sub?.aviso_cobranca?.invoice_url ? (

@@ -6,7 +6,7 @@ import { colors, spacing } from "@/src/theme";
 import { cs } from "./estilo";
 
 /** CRM incluído (sem custo) nas assinaturas Intermediário e Pró; no Básico, convite para subir de plano. */
-export function CrmAtivacao({ estado }: { estado: any; onMudou?: () => void }) {
+export function CrmAtivacao({ estado }: { estado: any }) {
   const router = useRouter();
   if (estado.ativo) {
     return (

@@ -1,0 +1,36 @@
+{
+  "summary": "Tested the plan comparison table on /planos and the 'Mudar para o Intermediário' link from the CRM notice. The main flows work. Backend: 2 of 2 checks pass. /office/crm/estado returns office_id=of_a9afc3c07a08, and the /office/billing catalog has the right prices (49,90/149,90/229,90), users (1/3/5) and credits (5/10/20). Frontend: all requested checks pass. planos-comparativo has 3 columns (comparativo-col-ilim_escritorio / _inter / _pro) and the 6 rows (preco/usuarios/creditos/crm/marca/servicos) with the right values. The CRM row is highlighted (rgb 227,238,240): Básico shows an X ('Não incluído'), Intermediário and Pró show a check plus 'Incluído'. The marca row shows 'R$ 49,90 cada' for Básico and Intermediário and a check for Pró. Tapping a column selects that plan everywhere: the highlighted column, the plan card and the plans-continue total all change. Annual totals: Inter R$ 1.439,04, Pró R$ 2.207,04. Monthly totals: R$ 49,90 / 149,90 / 229,90. Pró shows plans-pro-inclui. With no subscription, the CRM tab shows crm-ativar-card. crm-subir-inter opens /planos?nivel=inter&office=of_a9afc3c07a08 with Intermediário pre-selected (R$ 1.439,04). crm-ver-planos opens /planos?office=... with no level, and the default is Pró. Going back and forth in either order works, as do a reload and a direct URL. With a test Básico subscription inserted into the DB and then removed: the Básico column shows 'Seu plano', and nivel=inter overrides the current plan. The plans-troca box shows 'De Básico (mensal) para Intermediário', and the button reads 'Trocar · R$ 1.389,14' on annual and 'R$ 100,00' on monthly. No payment was clicked. Desktop 1280: the table fits inside its box with no overlap and reads well. Mobile 390: no overlap, and the table scrolls sideways. But only the Básico column and a cut-off 'Interm…' show on first view. The selected Intermediário or Pró column is off-screen, the row labels scroll away with the columns, and there is no scroll indicator.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/planos ComparativoPlanos at 390x844", "issues": [
+        "The table's content is about 500px wide inside a viewport of about 310px. On first view only the Básico column and a cut-off 'Interm…' header show. The plan pre-selected from the CRM notice (Intermediário), or the default Pró, is off-screen, so the user can't see what was chosen.",
+        "The row-label column scrolls together with the plan columns. Once scrolled to Pró, the rows have no labels.",
+        "showsHorizontalScrollIndicator={false}: nothing tells the user the table scrolls sideways.",
+        "Suggestion: make all 3 columns fit at 390 (narrower label column flex ~1, smaller header text or 'Interm.'), or keep the labels fixed, or scroll to the selected column on load."
+      ]},
+      {"screen": "/planos ComparativoPlanos (desktop)", "issues": ["Minor: row labels are top-aligned while the cell icons and values are centered vertically. This shows on the CRM row, which has the extra 'Incluído' line."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter259_comparativo_crm.py", "/app/backend/tests/iter259_sub_helper.py", "/app/test_reports/pytest/pytest_iter259.xml"],
+  "action_items": [
+    "Mobile 390: make the comparison show all 3 plans without sideways scrolling, or keep the labels fixed and scroll to the selected column (sel) on load. Today the Intermediário pre-selected by crm-subir-inter is not visible on the table.",
+    "ComparativoPlanos: 'R$ 49,90 cada' is hard-coded. Pass the catalog's marcaPreco/pecaPreco as props so the table cannot drift from the live prices (iter258 showed admin config overriding TAXAS).",
+    "ComparativoPlanos: the 'CRM included' rule is copied in the frontend with a regex (/_(inter|pro)$/). Better to have the backend send a crm flag per plan in catalogo.ilimitados, based on CRM_PLANOS_NIVEL.",
+    "Optional: when a monthly subscriber arrives from crm-subir-inter, the cycle defaults to 'anual' (R$ 1.389,14). Consider starting from the current subscription's billing cycle."
+  ],
+  "critical_code_review_comments": [
+    "planos.tsx:27-28 fallback prices useState(129)/useState(149) and `|| 149` on line 54 are the old prices. They are harmless now that the API returns 49.9, but stale.",
+    "planos.tsx:57 setSel((x) => x || pedido || ...) keeps any earlier selection. That is fine today because each push mounts a new screen. But if the nivel param ever changes on the same screen (setParams), the pre-selection would be ignored.",
+    "CrmAtivacao.tsx:9 the onMudou prop is declared but never used."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter259_comparativo_crm.py (new)", "/app/backend/tests/iter259_sub_helper.py (new)"],
+  "success_rate": {"backend": "100% (2/2)", "frontend": "100% of the requested checks; 1 design issue on mobile"},
+  "seed_data_creation": "For the Básico scenario I temporarily inserted 1 subscription (test_marker TEST_iter259_basico, plano ilim_escritorio, pago_ate +30d) into office of_a9afc3c07a08 and deleted it by its marker afterwards. The office has 0 subscriptions again. No orders or payments were created.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: POST /api/auth/login with test_owner_desat@exemplo.com / Teste123! returns session_token. For the UI, put it in localStorage 'inss_facil_token' as a JSON string. Office: of_a9afc3c07a08. On /planos, header-back appears twice in the DOM (/escritorio has a hidden one), so use [data-testid=plans-screen]:visible [data-testid=header-back]. Selected column = backgroundColor rgb(36,57,107). The troca preview needs the subscription to have pago_ate. Use iter259_sub_helper.py add|del for a temporary Básico subscription."
+}
