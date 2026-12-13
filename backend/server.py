@@ -18786,8 +18786,29 @@ def _acomp_bg(uid: str, chave: str, titulo: str, texto: str, url: str):
 _ACOMP_TASKS: set = set()
 
 
+async def _consultas_paradas():
+    """Consulta parada há mais de 7 dias esperando documento (sem relatório): avisa o cliente (ou quem atende no espaço), uma vez por semana."""
+    limite, semana = now_utc() - timedelta(days=7), int(now_utc().timestamp() // (7 * 86400))
+    async for c in db.consultas.find({"status": "em_andamento", "atualizado_em": {"$lt": limite}, "rid": None, "te_id": None,
+                                      "$or": [{"aviso_parada_em": None}, {"aviso_parada_em": {"$lt": limite}}]}, {"_id": 0, "leitura": 0, "resultado": 0}).limit(300):
+        r = await db.consultas.update_one({"consulta_id": c["consulta_id"], "$or": [{"aviso_parada_em": None}, {"aviso_parada_em": {"$lt": limite}}]}, {"$set": {"aviso_parada_em": now_utc()}})
+        if not r.modified_count:
+            continue
+        n = len(c.get("arquivos") or [])
+        falta = "Envie os documentos que faltam para o app ler e emitir o relatório." if n else "Ainda não há documentos nesta consulta. Envie para o app ler e emitir o relatório."
+        if c.get("office_id"):
+            caso = await db.office_cases.find_one({"case_id": c.get("case_id")}, {"_id": 0, "title": 1}) if c.get("case_id") else None
+            uid, url, quem = c.get("user_id"), f"/espaco-servico/{c['slug']}" + (f"?caso={c['case_id']}" if c.get("case_id") else ""), f" ({caso['title']})" if caso else ""
+        else:
+            uid, url, quem = c["user_id"], f"/servico/{c['slug']}", ""
+        with suppress(Exception):
+            await _acomp_avisar(uid, f"cq:{c['consulta_id']}:{semana}", f"{c.get('titulo') or 'Consulta'}{quem} parada há mais de 7 dias", falta, url, so_assinante=False)
+
+
 async def _acompanhamento_once():
     """Assinantes: documento ou passo parado há 3 dias (lembra a cada 3 dias) e créditos do espaço acabando (uma vez por mês)."""
+    with suppress(Exception):
+        await _consultas_paradas()
     agora, ciclo = now_utc(), int(now_utc().timestamp() // (3 * 86400))
     async for sb in db.ilim_pf_usos.aggregate([{"$match": {"mes": _cob.inicio_mes()}}, {"$group": {"_id": "$user_id"}}]):
         uid = sb["_id"]
@@ -20278,6 +20299,108 @@ async def consulta_arquivo_espaco(cid: str, arq_id: str, pagina: int = 0, ctx=De
     return await _consulta_arquivo(await _consulta_dona(cid, {"user_id": ctx["user_id"]}, ctx), arq_id, pagina)
 
 
+_DATA_RE = re.compile(r"\d{2}/\d{2}/\d{4}|\d{2}/\d{4}|\d{3}\.\d{3}\.\d{3}-\d{2}|\d+(?:\.\d{3})*,\d{2}")
+
+
+def _pagina_da_prova(b: bytes, usado: str) -> int:
+    """Página do PDF onde aparece o dado usado (data, competência, CPF ou valor); sem achar, a primeira."""
+    import pypdfium2 as pdfium
+    alvos = _DATA_RE.findall(usado or "")[:4] or [w for w in re.split(r"\W+", usado or "") if len(w) > 4][:3]
+    pdf = pdfium.PdfDocument(b)
+    try:
+        for n in range(min(len(pdf), 40)):
+            tp = pdf[n].get_textpage()
+            try:
+                if any(tp.search(a, match_case=False).get_next() for a in alvos):
+                    return n + 1
+            finally:
+                tp.close()
+    finally:
+        pdf.close()
+    return 1
+
+
+def _folha_prova(img_bytes: Optional[bytes], legenda: list) -> bytes:
+    """Uma folha A4 do anexo: a legenda (o que prova) em cima e a página do documento embaixo."""
+    from PIL import Image, ImageDraw, ImageFont
+    W, H, M = 1240, 1754, 60
+    folha = Image.new("RGB", (W, H), "white")
+    d = ImageDraw.Draw(folha)
+    try:
+        f1 = ImageFont.truetype("DejaVuSans-Bold.ttf", 30)
+        f2 = ImageFont.truetype("DejaVuSans.ttf", 24)
+    except Exception:
+        f1 = f2 = ImageFont.load_default()
+    y = M
+    for i, linha in enumerate(legenda):
+        import textwrap
+        for t in textwrap.wrap(linha, 80 if i else 60)[:3]:
+            d.text((M, y), t, fill="black", font=f1 if i == 0 else f2)
+            y += 40 if i == 0 else 32
+    y += 20
+    if img_bytes:
+        im = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+        im.thumbnail((W - 2 * M, H - y - M))
+        folha.paste(im, ((W - im.width) // 2, y))
+        d.rectangle([((W - im.width) // 2 - 1, y - 1), ((W + im.width) // 2, y + im.height)], outline="#999999")
+    buf = io.BytesIO()
+    folha.save(buf, format="PDF", resolution=150)
+    return buf.getvalue()
+
+
+async def _anexar_provas(rid: str, pdf: bytes) -> bytes:
+    """Anexa ao PDF do relatório a página de cada documento que prova o dado usado no cruzamento."""
+    c = await db.consultas.find_one({"rid": rid}, {"_id": 0})
+    cruz = ((c or {}).get("leitura") or {}).get("cruzamento") or []
+    arqs = (c or {}).get("arquivos") or []
+    if not cruz or not arqs:
+        return pdf
+    folhas, feitas = [], set()
+    for x in cruz[:12]:
+        prova = (x.get("prova") or "").lower()
+        if not prova:
+            continue
+        k = _kind_do_nome(prova)
+        a = next((a for a in arqs if a["nome"].lower() in prova or (a["nome"].rsplit(".", 1)[0].lower() in prova and len(a["nome"]) > 6)), None) \
+            or next((a for a in arqs if k and a.get("kind") == k), None)
+        if not a:
+            continue
+        try:
+            b, _ = await run_in_threadpool(_get_object_sync, a["storage_path"])
+            pg = await run_in_threadpool(_pagina_da_prova, b, x.get("usado") or "") if b[:4] == b"%PDF" else 1
+            if (a["arq_id"], pg) in feitas:
+                continue
+            feitas.add((a["arq_id"], pg))
+            img = (await run_in_threadpool(_pagina_pdf_png, b, pg))[0] if b[:4] == b"%PDF" else b
+            leg = [f"Prova {len(folhas) + 1}: {x.get('assunto') or 'dado'}", f"Dado usado: {x.get('usado')}", f"Documento: {a['nome']}" + (f", página {pg}" if b[:4] == b"%PDF" else "")]
+            if x.get("divergencia"):
+                leg.append(f"Divergência: {x['divergencia']}")
+            folhas.append(await run_in_threadpool(_folha_prova, img, leg))
+        except Exception as e:
+            logger.warning("prova %s: %s", rid, e)
+        if len(folhas) >= 8:
+            break
+    if not folhas:
+        return pdf
+    from pypdf import PdfReader, PdfWriter
+    w = PdfWriter()
+    for parte in [pdf, await run_in_threadpool(_folha_prova, None, ["Anexo: provas dos dados usados", "Página de cada documento que sustenta o dado usado no relatório (o mais favorável ao segurado)."])] + folhas:
+        for p in PdfReader(io.BytesIO(parte)).pages:
+            w.add_page(p)
+    buf = io.BytesIO()
+    w.write(buf)
+    return buf.getvalue()
+
+
+async def _motor_pdf_com_provas(d: dict, resp: Response) -> Response:
+    try:
+        corpo = await _anexar_provas(d["rid"], resp.body)
+    except Exception as e:
+        logger.warning("anexo de provas falhou %s: %s", d.get("rid"), e)
+        return resp
+    return Response(content=corpo, media_type="application/pdf", headers={"Content-Disposition": resp.headers.get("content-disposition") or "inline"})
+
+
 def _bloco_cruzamento(leitura: Optional[dict]) -> Optional[dict]:
     """Cruzamento entre os documentos lidos, para o relatório: o dado usado (o melhor para o cliente) e o documento que o prova."""
     itens = []
@@ -20747,7 +20870,7 @@ async def motor_res_pdf(rid: str, user=Depends(get_user)):
     d = await db.motor_resultados.find_one({"rid": rid, "user_id": user["user_id"], "office_id": None}, {"_id": 0})
     if not d:
         raise HTTPException(status_code=404, detail="not_found")
-    return _motor_res_pdf(d)
+    return await _motor_pdf_com_provas(d, _motor_res_pdf(d))
 
 
 @api.get("/office/motores/resultado/{rid}/pdf")
@@ -20758,7 +20881,7 @@ async def motor_res_pdf_escritorio(rid: str, ctx=Depends(office_ctx)):
         raise HTTPException(status_code=404, detail="not_found")
     off = ctx["office"]
     logo, cor, ativa = await _marca(off)  # logo e cor só com a marca própria ativa; o nome do escritório sai sempre
-    return _motor_res_pdf(d, {"nome": off.get("name") or "", "logo": logo, "cor": cor} if ativa else None, off.get("name") or "", off.get("kind") or "escritorio")
+    return await _motor_pdf_com_provas(d, _motor_res_pdf(d, {"nome": off.get("name") or "", "logo": logo, "cor": cor} if ativa else None, off.get("name") or "", off.get("kind") or "escritorio"))
 
 
 
