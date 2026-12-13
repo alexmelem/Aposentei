@@ -4666,6 +4666,10 @@ async def _carregar_precos():
     if p and not p.get("migr_usuario_extra_4990"):  # dez/2026: usuário extra passa a custar R$ 49,90 (uma vez; depois o admin pode mudar)
         await db.config.update_one({"_id": "precos"}, {"$set": {"usuario_extra": 49.90, "migr_usuario_extra_4990": True}})
         p["usuario_extra"] = 49.90
+    if p and not p.get("migr_adicionais_4990"):  # dez/2026: cada adicional custa o valor da menor assinatura (uma vez; depois o admin pode mudar)
+        ex = {**(p.get("extras") or {}), **{k: _cob.ADICIONAL_MES for k in ("marca_propria", "ia", "folha", "peca")}}
+        await db.config.update_one({"_id": "precos"}, {"$set": {"extras": ex, "migr_adicionais_4990": True}})
+        p["extras"] = ex
     if p:
         _cob.aplicar_precos(p)
 
@@ -22945,7 +22949,7 @@ async def _crm_plano(ctx: dict) -> tuple:
     """(liberado, nome do nível): CRM incluso no Intermediário e no Pró; conta interna (isenta) sempre liberada."""
     if ctx.get("isento"):
         return True, "Conta interna"
-    sub = await db.subscriptions.find_one({"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "status": "ativa", "cancelada_em": None},
+    sub = await db.subscriptions.find_one({"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "status": "ativa"},  # cancelada vale até o fim do ciclo pago
                                           {"_id": 0, "plano": 1}, sort=[("ciclo_inicio", DESCENDING)])
     plano = (sub or {}).get("plano") or ""
     ok = plano.endswith(CRM_PLANOS_NIVEL) and plano in _cob.ILIMITADOS

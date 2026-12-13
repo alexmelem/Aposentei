@@ -1,0 +1,43 @@
+{
+  "summary": "Tested the subscription-only pricing and the CRM-included-in-Intermediário/Pró change. Backend: 9 of 11 tests pass. The code is right (TAXAS marca_propria/ia/folha/peca/assento = 49.90, catalog folha adicional_mensal = 49.90, avulso blocked with 409 SV-02, crm/estado shape OK, all 27 CRM routes use crm_ctx and return 402 crm_plano on Básico or with no subscription and 200 on _inter/_pro, /office/crm/ativar and /office/crm/renovacao return 404, no 2-credit charge left, _crm_cobrar debits 1 credit with a refund on IA failure in wa_sugerir). CRITICAL: the LIVE prices are still the old ones. On startup, _carregar_precos() applies the admin-saved db.config{_id:'precos'}.extras = {marca_propria:149, peca:60, folha:100, ia:129}, which overrides TAXAS. As a result, GET /office/billing, /office/uso, /espaco/funcoes and every quote/order (montar_itens) charge R$149/129/100/60, and /planos shows 'Marca própria R$ 149,00', 'IA R$ 129,00' and 'Peças R$ 60,00' right below the text 'R$ 49,90 por mês cada'. Frontend: the CRM tab on Básico shows crm-ativar-card and crm-ver-planos opens /planos; on Intermediário it shows crm-ativo 'CRM incluído na assinatura Intermediário'; planos-crm text is OK. Two hard-coded 'R$ 100,00' folha texts remain. No AI was used. The test subscriptions were removed (office of_a9afc3c07a08 has 0 subscriptions again).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/office/billing, GET /api/office/uso, GET /api/espaco/funcoes, POST /api/office/billing/orders (montar_itens), GET /api/admin/precos", "issue": "The live add-on prices are marca_propria 149.0, ia 129.0, folha 100.0 and peca 60.0, not 49.90. Root cause: server.py _carregar_precos() (around line 4664) runs _cob.aplicar_precos(db.config 'precos'), and the saved 'extras' still hold the old admin values, so TAXAS is overwritten at startup. Only usuario_extra has a one-time migration (migr_usuario_extra_4990). Fix: add a similar one-time migration (e.g. migr_extras_4990) that sets extras.{marca_propria,peca,folha,ia} = 49.90 in db.config and in p before aplicar_precos.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "_crm_plano (server.py ~22944)", "issue": "The query filters cancelada_em: None, so an Intermediário/Pró subscription that was cancelled but is still paid until the end of the cycle loses the CRM right away. Please confirm this is intended."},
+      {"endpoint": "cobranca.validar (line ~302 'taxa_acima_do_plano_mais_barato')", "issue": "With the live extras at 149/129/100 this consistency check would flag errors. PUT /admin/precos does not stop extras from being set above the Básico price (49.90), which goes against the new rule."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/planos.tsx add-ons list", "issue": "The list shows 'Marca própria … (R$ 149,00 por mês)', 'Adicional de IA … (R$ 129,00 por mês)' and 'Peças judiciais … (R$ 60,00 por mês)'. This contradicts the planos-crm text 'R$ 49,90 por mês cada'. It is caused by the backend issue above.", "testID": "planos-crm", "priority": "HIGH"},
+      {"component": "app/folha/[eid].tsx:91", "issue": "The folha-bloq message is hard-coded as 'R$ 100,00 por mês'. It should say R$ 49,90, or better, use the price from the API.", "testID": "folha-bloq", "priority": "MEDIUM"},
+      {"component": "app/espaco-servico/[slug].tsx:89", "issue": "The espaco-folha-preco text is hard-coded as 'Adicional de R$ 100,00 por mês'. It should say R$ 49,90.", "testID": "espaco-folha-preco", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Planos > Adicionais and checkout", "issue": "The add-on prices come from the backend TAXAS, which is overridden by db.config (149/129/100/60), so the user would be charged the old prices.", "affected_testIDs": ["planos-crm"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter258_precos_crm_plano.py", "/app/test_reports/pytest/pytest_iter258.xml"],
+  "action_items": [
+    "CRITICAL: in server.py _carregar_precos, add a one-time migration that sets db.config precos.extras marca_propria/peca/folha/ia to 49.90 (flag migr_extras_4990), then restart the backend and check that GET /api/office/billing catalogo.taxas are all 49.9.",
+    "Optional: in PUT /admin/precos, reject extras above the Básico monthly price, or treat ADICIONAL_MES as the single source of truth.",
+    "Replace the hard-coded 'R$ 100,00' in app/folha/[eid].tsx:91 and app/espaco-servico/[slug].tsx:89 with R$ 49,90 or the API price.",
+    "Decide whether a cancelled-but-still-valid Intermediário/Pró subscription should keep the CRM until the end of the cycle (_crm_plano currently requires cancelada_em None)."
+  ],
+  "critical_code_review_comments": [
+    "The prices are defined in two places (constants in cobranca.py and admin overrides in db.config). Changing only the constant has no effect in production while a saved override exists.",
+    "The CRM gating is applied consistently: all /office/crm/* and /office/whatsapp/* routes depend on crm_ctx, and the inbound webhook /whatsapp/entrada does not (correct).",
+    "The only AI call inside the CRM is wa_sugerir. It calls _crm_cobrar(ctx, 1) before the LLM call and refunds on any failure. Isento accounts are not charged."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter258_precos_crm_plano.py"],
+  "success_rate": {"backend": "82% (9/11; the 2 failures are the live 49.90 price checks)", "frontend": "86% (CRM Básico/Intermediário cards, the Ver planos navigation and the planos-crm text pass; the /planos add-on prices are wrong)"},
+  "seed_data_creation": "Test subscriptions (test_marker TEST_iter258_*) were inserted for office of_a9afc3c07a08 and deleted after each test. Nothing remains.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Owner token comes from POST /api/auth/login (session_token). For the UI, inject the token with localStorage 'inss_facil_token' = JSON string. Owner office: of_a9afc3c07a08 (escritorio, no subscription). CRM tab testID: office-tab-CRM on /escritorio. After the fix, re-run tests/test_iter258_precos_crm_plano.py (2 price tests should then pass).",
+  "rca_of_issue": "Repro: GET /api/office/billing as the owner returns catalogo.taxas marca_propria 149.0, ia 129.0, folha 100.0, peca 60.0. db.config {_id:'precos'} = {extras:{marca_propria:149, peca:60, folha:100, ia:129}, migr_usuario_extra_4990:true}. At startup, _carregar_precos calls _cob.aplicar_precos(p), which sets TAXAS[k] = saved extras and overrides ADICIONAL_MES. Mitigation: a one-time migration that writes 49.90 into db.config extras, like the existing usuario_extra migration."
+}

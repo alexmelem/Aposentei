@@ -86,7 +86,7 @@ export default function EspacoServico() {
             </View>
           </View>) : null}
           {pg.bloqueado ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-bloqueado">Uso dos serviços bloqueado por atraso no pagamento. Você continua vendo e baixando o que já fez.</Text> : null}
-          {slug === "folha-pagamento" ? <Text style={s.lead} testID="espaco-folha-preco">Adicional de R$ 100,00 por mês na Assinatura: empresas e funcionários sem limite, sem contar uso do plano.</Text> : !pg.trava?.pode ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-trava">{pg.trava?.texto}</Text> : naFerramenta ? (
+          {slug === "folha-pagamento" ? <Text style={s.lead} testID="espaco-folha-preco">Adicional de R$ 49,90 por mês na Assinatura: empresas e funcionários sem limite, sem contar uso do plano.</Text> : !pg.trava?.pode ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-trava">{pg.trava?.texto}</Text> : naFerramenta ? (
             <Text style={s.lead} testID="espaco-servico-na-ferramenta">O crédito é consumido quando o resultado é gerado, abaixo.</Text>
           ) : (feito || (recente && !outro)) ? (<>
             <View style={s.ok}><MaterialCommunityIcons name="check-circle" size={22} color={colors.success} /><Text style={s.okT} testID="espaco-servico-ok">{pg.isento ? "Liberado sem custo." : feito ? "Crédito consumido." : "Já liberado nas últimas 24 horas."}</Text></View>
