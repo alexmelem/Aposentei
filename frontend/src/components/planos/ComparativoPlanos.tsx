@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 
@@ -7,6 +7,7 @@ type Cel = string | boolean;
 
 /** Básico, Intermediário e Pró lado a lado; o CRM incluído fica em destaque. Toque numa coluna para escolher. */
 export function ComparativoPlanos({ planos, sel, atual, adicional, onEscolher }: { planos: any[]; sel: string | null; atual?: string | null; adicional: number; onEscolher: (plano: string) => void }) {
+  const estreito = useWindowDimensions().width < 480;  // no celular o nome longo quebra em duas linhas
   if (planos.length < 2) return null;
   const linhas: { k: string; t: string; v: (p: any) => Cel; destaque?: boolean }[] = [
     { k: "preco", t: "Preço por mês", v: (p) => brl(p.tabela_mensal) },
@@ -25,7 +26,7 @@ export function ComparativoPlanos({ planos, sel, atual, adicional, onEscolher }:
             {planos.map((p) => (
               <Pressable key={p.plano} testID={`comparativo-col-${p.plano}`} onPress={() => onEscolher(p.plano)} accessibilityRole="button"
                 style={[s.cab, sel === p.plano && s.cabOn]}>
-                <Text style={[s.nivel, sel === p.plano && { color: colors.onBrandPrimary }]} numberOfLines={1} adjustsFontSizeToFit>{p.nivel}</Text>
+                <Text style={[s.nivel, sel === p.plano && { color: colors.onBrandPrimary }]} >{estreito && p.nivel === "Intermediário" ? "Interme-\ndiário" : p.nivel}</Text>
                 {atual === p.plano ? <Text style={[s.mini, sel === p.plano && { color: colors.onBrandPrimary }]}>Seu plano</Text> : null}
               </Pressable>
             ))}

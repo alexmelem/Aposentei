@@ -22957,7 +22957,7 @@ async def _crm_plano(ctx: dict) -> tuple:
     o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "crm_teste_ate": 1})
     if o and o.get("crm_teste_ate") and _aware(o["crm_teste_ate"]) > now_utc():  # teste grátis de 7 dias
         return True, "Teste grátis"
-    return False, ""
+    return False, (_cob.ILIMITADOS.get(plano) or {}).get("nivel") or ""
 
 
 CRM_TESTE_DIAS = 7

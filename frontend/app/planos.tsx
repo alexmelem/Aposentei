@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -29,6 +29,7 @@ function PlanosTela() {
   const [tol, setTol] = useState(5);
   const [sel, setSel] = useState<string | null>(null);
   const [ciclo, setCiclo] = useState("anual");
+  const cicloIni = useRef(false);
   const [extras, setExtras] = useState(0);
   const [marca, setMarca] = useState(false);
   const [ia, setIa] = useState(false);
@@ -56,7 +57,8 @@ function PlanosTela() {
         const pedido = nivel ? ps.find((x: any) => x.plano.endsWith(`_${nivel}`))?.plano : null;
         setSel((x) => x || pedido || atual || ps[ps.length - 1]?.plano || null);
         const cicloAtual = b.assinatura?.status === "ativa" ? b.assinatura?.periodicidade : null;  // troca de plano no mesmo ciclo que já paga
-        if (cicloAtual && CICLOS.some(([k]) => k === cicloAtual)) setCiclo(cicloAtual);  // o plano atual ou o de mais usuários do perfil
+        if (cicloAtual && CICLOS.some(([k]) => k === cicloAtual) && !cicloIni.current) setCiclo(cicloAtual);
+        cicloIni.current = true;  // só na primeira abertura: não desfaz o ciclo escolhido à mão  // o plano atual ou o de mais usuários do perfil
       } catch { setMsg({ ok: false, t: "Não foi possível carregar os planos. Tente de novo." }); }
     })();
   }, [office, nivel]));
