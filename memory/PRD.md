@@ -816,3 +816,7 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Campanhas grátis (db.campanhas, campanha_usos único por code+cpf): admin /admin/campanhas, público /campanhas/{code}, resgate libera 1 serviço por dias_acesso (campanha_ate respeitado em _pago e telas). Rota app /campanha/[code].
 - Códigos com dono: parceiro_nome, parceiro_wallet, rateio_pct; split Asaas em assinaturas, serviços e cobranças (_rateio_split, só com código ativo); db.rateios pelo webhook; cliente vincula em /planos (POST /promo/vincular).
 - Revisão (motor carta): com nascimento e médias, refaz todas as regras na DIB e indica POSITIVO PARA A REVISÃO quando a melhor regra paga mais que a carta.
+
+## Iteração 268
+- Convite do parceiro: equipe envia link (e-mail + compartilhar) /parceiro-convite/<token>, válido 30 dias, uso único, só para a conta do e-mail do código (conta sem e-mail recebe o do convite); código já ligado não recebe novo convite (PA-04).
+- Remunerações mês a mês também no modo "Preencher os vínculos" (depois de usar os vínculos).

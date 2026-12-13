@@ -5339,6 +5339,60 @@ async def parceiro_resumo(user=Depends(get_user)):
     return {"parceiro": bool(out), "codigos": out}
 
 
+@api.post("/admin/promo-codes/{code}/convite")
+async def admin_promo_convite(code: str, request: Request, admin=Depends(require_admin)):
+    """Convite ao dono do código: link para criar a conta (ou entrar) e já ver o relatório. Só vale para o e-mail cadastrado no código."""
+    p = await db.promo_codes.find_one({"code": _norm_code(code)}, {"_id": 0, "code": 1, "parceiro_email": 1, "parceiro_nome": 1, "parceiro_user_id": 1})
+    if not p:
+        raise HTTPException(status_code=404, detail="not_found")
+    if p.get("parceiro_user_id"):
+        raise HTTPException(status_code=409, detail={"codigo": "PA-04", "texto": "Este código já está ligado à conta do dono."})
+    if not p.get("parceiro_email"):
+        raise HTTPException(status_code=400, detail={"codigo": "PA-03", "texto": "Escreva o e-mail do dono do código antes de enviar o convite."})
+    tok = pysecrets.token_urlsafe(24)
+    await db.promo_codes.update_one({"code": p["code"]}, {"$set": {"convite_token": tok, "convite_em": now_utc()}})
+    base = PUBLIC_BASE["url"] or os.environ.get("PUBLIC_URL", "") or str(request.base_url).rstrip("/")
+    link = f"{base}/parceiro-convite/{tok}"
+    enviado = False
+    with suppress(Exception):
+        nome = _esc((p.get("parceiro_nome") or "").split(" ")[0] or "Olá")
+        enviado = bool(await send_email(to=p["parceiro_email"], subject=f"Seu código {p['code']} no Aposentei!: veja o seu relatório de parceiro",
+                                        html=f"<p>{nome}, o código <b>{_esc(p['code'])}</b> é seu. A cada pagamento dos clientes que usarem o código, a sua parte cai direto na sua carteira.</p>"
+                                             f"<p>Crie a sua conta (ou entre) com este e-mail para acompanhar os clientes indicados e quanto já recebeu:</p>"
+                                             f"<p><a href='{_esc(link)}'>Abrir o meu relatório de parceiro</a></p>", force=True))
+    return {"link": link, "enviado": enviado, "email": p["parceiro_email"]}
+
+
+async def _convite_parceiro(token: str) -> dict:
+    p = await db.promo_codes.find_one({"convite_token": token}, {"_id": 0, "code": 1, "parceiro_email": 1, "parceiro_nome": 1, "rateio_pct": 1, "convite_em": 1}) if token else None
+    if not p or not p.get("convite_em") or _aware(p["convite_em"]) < now_utc() - timedelta(days=30):
+        raise HTTPException(status_code=404, detail={"codigo": "PA-01", "texto": "Este convite não vale mais. Peça um novo à equipe Aposentei!."})
+    return p
+
+
+@api.get("/parceiro/convite/{token}")
+async def parceiro_convite_ver(token: str):
+    p = await _convite_parceiro(token)
+    e = p["parceiro_email"]
+    return {"code": p["code"], "nome": (p.get("parceiro_nome") or "").split(" ")[0] or None, "rateio_pct": p.get("rateio_pct") or 0,
+            "email": e[:2] + "•••" + e[e.index("@"):] if "@" in e else e}
+
+
+@api.post("/parceiro/convite/{token}/aceitar")
+async def parceiro_convite_aceitar(token: str, user=Depends(get_user)):
+    """Liga o código à conta de quem abriu o convite, desde que seja a conta do e-mail escrito pela equipe."""
+    p = await _convite_parceiro(token)
+    meu = (user.get("email") or "").strip().lower()
+    if not meu and not await db.users.find_one({"email": p["parceiro_email"]}, {"_id": 1}):  # conta sem e-mail: o link veio para esse e-mail, então ele passa a ser o da conta
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"email": p["parceiro_email"]}})
+        meu = p["parceiro_email"]
+    if meu != p["parceiro_email"]:
+        e = p["parceiro_email"]
+        raise HTTPException(status_code=403, detail={"codigo": "PA-02", "texto": f"Este convite é para a conta {e[:2]}•••{e[e.index('@'):] if '@' in e else ''}. Entre com esse e-mail."})
+    await db.promo_codes.update_one({"code": p["code"]}, {"$set": {"parceiro_user_id": user["user_id"]}, "$unset": {"convite_token": "", "convite_em": ""}})
+    return {"ok": True, "code": p["code"]}
+
+
 class VincularCodigoIn(BaseModel):
     code: str = Field(..., max_length=30)
 
@@ -5491,7 +5545,7 @@ async def campanha_resgatar(code: str, user=Depends(get_user)):
 
 @api.get("/admin/promo-codes")
 async def admin_promo_list(admin=Depends(require_admin)):
-    items = await db.promo_codes.find({}, {"_id": 0}).sort("created_at", DESCENDING).to_list(500)
+    items = await db.promo_codes.find({}, {"_id": 0, "convite_token": 0}).sort("created_at", DESCENDING).to_list(500)
     uses = {r["_id"]: r["n"] async for r in db.adhesions.aggregate([{"$match": {"promo_code": {"$ne": None}}}, {"$group": {"_id": "$promo_code", "n": {"$sum": 1}}}])}
     today = datetime.now(TZ).date().isoformat()
     clientes = {r["_id"]: r["n"] async for r in db.users.aggregate([{"$match": {"promo_code": {"$ne": None}}}, {"$group": {"_id": "$promo_code", "n": {"$sum": 1}}}])}
@@ -5531,7 +5585,10 @@ async def admin_promo_update(code: str, body: PromoIn, admin=Depends(require_adm
                              "parceiro_wallet": (body.parceiro_wallet or "").strip() if body.parceiro_wallet is not None else None,
                              "parceiro_email": (body.parceiro_email or "").strip().lower() if body.parceiro_email is not None else None}.items() if v is not None}
     if body.parceiro_email is not None:  # a conta do dono é fixada agora; quem trocar o e-mail depois não vê o relatório
-        upd["parceiro_user_id"] = await _parceiro_uid(body.parceiro_email)
+        antes = await db.promo_codes.find_one({"code": _norm_code(code)}, {"_id": 0, "parceiro_email": 1, "parceiro_user_id": 1}) or {}
+        if antes.get("parceiro_email") != upd["parceiro_email"]:  # e-mail novo: o convite antigo deixa de valer
+            upd["convite_token"] = None
+        upd["parceiro_user_id"] = await _parceiro_uid(body.parceiro_email) or (antes.get("parceiro_user_id") if antes.get("parceiro_email") == upd["parceiro_email"] else None)
     if body.valid_until is not None:
         upd["valid_until"] = body.valid_until or None
     r = await db.promo_codes.update_one({"code": _norm_code(code)}, {"$set": upd})

@@ -1,0 +1,41 @@
+{
+  "summary": "Iter268: Partner invite (admin -> link -> create account/login -> partner report) and month-by-month earnings editor for manually entered work periods. Backend: new test_iter268_convite_parceiro_manual.py 16/16 passed and the iter267 regression 17/17 passed. Frontend at 390x844: everything requested works. In PromoCodesPanel, tapping the invite button shows the ok text, the link and the share button. The public /parceiro-convite route works when logged out (card + 'Criar conta ou entrar' -> /pin?modo=criar with apos_login saved), with an invalid token (error shown) and with the matching account ('Ver o meu relatório' -> /parceiro). The wrong account gets the PA-02 error. Full end-to-end run: created an account by CPF+PIN without e-mail from the invite, came back to the invite automatically, accepted, the account received the invite e-mail, the code was linked and the report opened. Manual mode: hint shown before 'Usar estes vínculos', earnings block + editor appear after it, 01/2020 2.000,00 saved -> 'Média: R$ 2.902,39' and the simulation average field was filled. Everything persists after reload. Only minor UX/copy issues found. Deprecated packages detected: none.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/admin/promo-codes/{code}/convite", "issue": "Creates a new invite even when the code is already linked to an account (parceiro_user_id set). The admin panel hides the button in that case, so it's harmless, but the API could return 409 or skip. Accepting with the same e-mail only re-links."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "LeituraDocs manual earnings block", "issue": "Wrong plural: shows '1 meses informados.' (and '1 meses de remuneração lidos' in docs mode). Should be '1 mês informado'.", "testID": "servico-sim-docs-manual-remuneracoes", "priority": "low"}
+    ],
+    "integration_issues": [
+      {"flow": "Invite -> new account -> /parceiro", "issue": "A brand-new partner account (no ia_consent_at) gets /consentimento-ia pushed over the invite/report screen (_layout.tsx:135 exclusion list has 'convite' but not 'parceiro-convite'/'parceiro'). Tapping 'Agora não' returns to /parceiro and the flow works, but a partner who only wants the report shouldn't see the AI consent screen.", "affected_testIDs": ["parceiro-convite-aceitar"]}
+    ],
+    "design_issues": [
+      {"screen": "/parceiro-convite/[token]", "issues": ["The PA-02 (wrong account) error has no way out: offer a 'Sair e entrar com outra conta' button.", "The 'Criar meu acesso' form doesn't tell the user to type the invite e-mail. They can leave it blank (the invite then sets it), but typing a different e-mail later causes PA-02. Consider a hint or a prefill passed through the route."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter268_convite_parceiro_manual.py", "/app/backend/tests/ui_setup_iter268.py", "/app/test_reports/pytest/iter268.xml"],
+  "action_items": [
+    "Add 'parceiro-convite' and 'parceiro' to the consentimento-ia exclusion list in app/_layout.tsx:135 (optional UX)",
+    "Fix the plural in LeituraDocs.tsx:72 and :140 ('1 mês informado')",
+    "Optional: on PA-02 show a logout/switch-account action on the invite screen",
+    "Optional: block or no-op POST /admin/promo-codes/{code}/convite when parceiro_user_id is already set",
+    "Leftover test codes in the DB not created by me: TSTCVB377A, TST8825F, TESTEF27E, TESTQPD08B2B, TESTQSE8617B, TEST734559 (they show in the admin panel). Clean up if they are yours."
+  ],
+  "critical_code_review_comments": [
+    "aceitar correctly refuses to attach the invite e-mail to an account without e-mail when another user already has that e-mail (tested PA-02).",
+    "PATCH logic: changing the e-mail sets convite_token=None, so the old link is invalidated (tested). With the same e-mail, parceiro_user_id is kept even if the linked user changed their own e-mail (tested).",
+    "GET /admin/promo-codes doesn't expose convite_token (tested).",
+    "Resend returns 422 undeliverable for @exemplo.com, so enviado=false and the UI shows 'O e-mail não saiu agora' + link + share button. That's expected handling."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter268_convite_parceiro_manual.py", "/app/backend/tests/ui_setup_iter268.py"],
+  "success_rate": {"backend": "100% (33/33 incl. iter267 regression)", "frontend": "100% of requested flows (minor UX notes)"},
+  "seed_data_creation": "TEST promo codes TESTCV*/TESTUV*/TESTUW* and TEST CPF+PIN accounts (@exemplo.com) + servico_pedidos sp_TEST*. All removed by id/code.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && pytest -n 0 tests/test_iter268_convite_parceiro_manual.py tests/test_iter267_rateio_parceiro_remuneracoes.py. UI setup: python tests/ui_setup_iter268.py (prints adm/tok/uid/token/c1/c2) then python tests/ui_setup_iter268.py cleanup SUF (add any extra UI-created uid to /tmp/iter268_SUF.json 'uids' first). LeituraDocs prefix in the service = 'servico-sim-docs'. Account created via CPF+PIN in the UI with perfil 'consumidor' returns straight to apos_login. criar-conta is limited to 10/IP/hour. Set localStorage private_ack_v6_<uid>='1' to skip the private-app modal."
+}

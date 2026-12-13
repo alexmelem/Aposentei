@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -40,6 +40,12 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
   const [edWallet, setEdWallet] = useState("");
   const [edEmail, setEdEmail] = useState("");
   const [email, setEmail] = useState("");
+  const [convite, setConvite] = useState<Record<string, { link: string; enviado: boolean; email: string } | "busy">>({});
+  const convidar = async (c: string) => {
+    setError(null); setConvite({ ...convite, [c]: "busy" });
+    try { const r = await api<any>(`/admin/promo-codes/${c}/convite`, { method: "POST" }); setConvite((x) => ({ ...x, [c]: r })); }
+    catch (e: any) { setConvite((x) => { const n = { ...x }; delete n[c]; return n; }); setError(String(e?.message || "").includes("PA-03") ? "Escreva o e-mail do dono do código antes de enviar o convite." : "Não foi possível enviar o convite. Tente de novo."); }
+  };
 
   const load = useCallback(async () => { setLoading(true); try { setItems(await api("/admin/promo-codes")); } catch {} finally { setLoading(false); } }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -101,12 +107,34 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
               <Text style={[styles.line, p.expired && { color: colors.error }]}>{p.valid_until ? `${p.expired ? "Venceu em" : "Válido até"} ${toBr(p.valid_until)}` : "Sem data de validade"}</Text>
               {p.note ? <Text style={styles.line}>{p.note}</Text> : null}
               {p.rateio_pct ? <Text style={[styles.line, { color: colors.success, fontWeight: "700" }]} testID={`promo-rateio-${p.code}`}>Rateio: {String(p.rateio_pct).replace(".", ",")}% para {p.parceiro_nome || "o dono"} · {p.clientes || 0} cliente(s) · R$ {Number(p.rateado || 0).toFixed(2).replace(".", ",")} repassados</Text> : null}
+              {p.parceiro_email ? (p.parceiro_user_id
+                ? <Text style={[styles.line, { color: colors.success }]} testID={`promo-conta-${p.code}`}>Relatório ligado à conta {p.parceiro_email}</Text>
+                : <Text style={[styles.line, { color: colors.warning }]} testID={`promo-conta-${p.code}`}>{p.parceiro_email} ainda não tem o relatório ligado</Text>) : null}
             </View>
             <Pressable testID={`promo-toggle-${p.code}`} onPress={() => patch(p.code, { active: !p.active })} style={styles.toggle} accessibilityRole="switch" accessibilityState={{ checked: !!p.active }}>
               <Switch value={!!p.active} onValueChange={(v) => patch(p.code, { active: v })} trackColor={{ true: colors.success, false: colors.border }} />
               <Text style={styles.line}>{p.active ? "Ligado" : "Desligado"}</Text>
             </Pressable>
           </View>
+          {p.parceiro_email && !p.parceiro_user_id && editing !== p.code ? (() => {
+            const cv = convite[p.code];
+            return (
+              <View style={{ gap: spacing.xs }} testID={`promo-convite-box-${p.code}`}>
+                <Pressable testID={`promo-convite-${p.code}`} onPress={() => convidar(p.code)} disabled={cv === "busy"} style={styles.link} accessibilityRole="button">
+                  {cv === "busy" ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={styles.linkText}>{cv ? "Enviar o convite de novo" : "Enviar convite ao dono do código"}</Text>}
+                </Pressable>
+                {cv && cv !== "busy" ? (
+                  <>
+                    <Text style={styles.hint} testID={`promo-convite-ok-${p.code}`}>{cv.enviado ? `Convite enviado para ${cv.email}.` : "O e-mail não saiu agora."} Você também pode mandar o link (vale 30 dias, só para a conta desse e-mail):</Text>
+                    <Text style={styles.line} selectable testID={`promo-convite-link-${p.code}`}>{cv.link}</Text>
+                    <Pressable testID={`promo-convite-share-${p.code}`} onPress={() => Share.share({ message: `Seu código ${p.code} no Aposentei!: crie a sua conta com o e-mail ${cv.email} e veja o seu relatório de parceiro: ${cv.link}` }).catch(() => {})} style={styles.link} accessibilityRole="button">
+                      <Text style={styles.linkText}>Compartilhar o link</Text>
+                    </Pressable>
+                  </>
+                ) : null}
+              </View>
+            );
+          })() : null}
           {editing === p.code ? (
             <View style={{ gap: spacing.sm }}>
               <View style={styles.row}>

@@ -64,7 +64,19 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
         ))}
       </View>
       {modo === "manual" ? (
-        <ListaVinculos inicial={r?.vinculos || SEM_VINCULOS} onTempo={(t) => onLido({ sexo: r?.sexo || undefined, nascimento: r?.nascimento || undefined, tc: t.tc, tc_ec: t.tc_ec, media_centavos: r?.tempo?.media_centavos })} testID={`${testID}-manual`} />
+        <>
+          <ListaVinculos inicial={r?.vinculos || SEM_VINCULOS} onTempo={(t) => { setR({ ...(r || {}), manual: true, tempo: { ...(r?.tempo || {}), cnis: t, com_carteira: t } }); onLido({ sexo: r?.sexo || undefined, nascimento: r?.nascimento || undefined, tc: t.tc, tc_ec: t.tc_ec, media_centavos: r?.tempo?.media_centavos }); }} testID={`${testID}-manual`} />
+          {r?.tempo ? (
+            <View style={{ gap: 4 }} testID={`${testID}-manual-remuneracoes`}>
+              <Text style={s.t}>Remunerações mês a mês (opcional)</Text>
+              <Text style={s.small}>{r.remuneracoes?.length ? `${r.remuneracoes.length} ${r.remuneracoes.length === 1 ? "mês informado" : "meses informados"}.` : "Nenhuma remuneração informada."} Digite o salário de cada mês para o app calcular a sua média (todos os salários desde 07/1994 e os 80% maiores). Sem elas, a simulação usa a média que você escrever.</Text>
+              {r.tempo.media_centavos ? <Text style={s.p} testID={`${testID}-manual-media`}>Média: <Text style={s.b}>{(r.tempo.media_centavos / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</Text>{r.tempo.corrigido_ate ? ` (corrigida pelo INPC até ${r.tempo.corrigido_ate})` : ""}</Text> : null}
+              <FichaRemuneracoes vid="cliente-manual" url="/simulacao/consumidor/remuneracoes" metodo="POST" rotulo="Incluir ou corrigir remunerações mês a mês"
+                onSalvo={(x) => { const t = r.tempo.cnis || r.tempo.com_carteira; setR({ ...r, remuneracoes: x.remuneracoes, tempo: { ...r.tempo, media_centavos: x.media_centavos, media_80_centavos: x.media_80_centavos } });
+                  if (t) onLido({ sexo: r.sexo || undefined, nascimento: r.nascimento || undefined, tc: t.tc, tc_ec: t.tc_ec, media_centavos: x.media_centavos }); }} />
+            </View>
+          ) : <Text style={s.small}>Depois de usar os vínculos, você também pode incluir as remunerações mês a mês, se quiser.</Text>}
+        </>
       ) : (<>
       <Text style={s.t}>Anexe o CNIS e a carteira</Text>
       <Text style={s.small}>Anexe cada documento no seu espaço. Depois toque em analisar: o app lê tudo junto e aponta as divergências entre o CNIS e a carteira.</Text>
@@ -125,7 +137,7 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
             </View>
           ))}
           <View style={{ gap: 4 }} testID={`${testID}-remuneracoes`}>
-            <Text style={s.small}>{r.remuneracoes?.length ? `${r.remuneracoes.length} meses de remuneração lidos${r.remuneracoes.some((x: any) => x.manual) ? " (com ajustes seus)" : ""}.` : "Nenhuma remuneração lida."} Se algum valor estiver errado ou faltar um mês, você pode corrigir — só se quiser.</Text>
+            <Text style={s.small}>{r.remuneracoes?.length ? `${r.remuneracoes.length} ${r.remuneracoes.length === 1 ? "mês de remuneração lido" : "meses de remuneração lidos"}${r.remuneracoes.some((x: any) => x.manual) ? " (com ajustes seus)" : ""}.` : "Nenhuma remuneração lida."} Se algum valor estiver errado ou faltar um mês, você pode corrigir — só se quiser.</Text>
             <FichaRemuneracoes vid="cliente" url="/simulacao/consumidor/remuneracoes" metodo="POST" rotulo="Corrigir ou incluir remunerações mês a mês"
               onSalvo={(x) => { const nr = { ...r, remuneracoes: x.remuneracoes, tempo: { ...r.tempo, media_centavos: x.media_centavos, media_80_centavos: x.media_80_centavos } }; setR(nr); aplicar(nr, base); }} />
           </View>
