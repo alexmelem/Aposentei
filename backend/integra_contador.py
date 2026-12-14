@@ -84,7 +84,10 @@ def so_digitos(v: str) -> str:
 
 
 def ativo() -> bool:
-    return os.environ.get("INTEGRA_CONTADOR_ATIVO") == "1"
+    """Ligado quando as credenciais e o certificado do contratante estão no servidor; INTEGRA_CONTADOR_ATIVO = 0/nao/false desliga."""
+    if str(os.environ.get("INTEGRA_CONTADOR_ATIVO", "")).strip().lower() in ("0", "nao", "não", "false", "off"):
+        return False
+    return credenciais_ok() and certificado_ok()
 
 
 def credenciais_ok() -> bool:

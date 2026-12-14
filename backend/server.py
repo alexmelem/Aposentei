@@ -15918,7 +15918,8 @@ async def _ic_estado(ctx: dict) -> dict:
     conf = o.get("confirmacoes") or {}
     cert = o.get("certificado") or {}
     auto = {"credenciais": _ic.credenciais_ok(), "sistema": _ic.certificado_ok() and _ic.credenciais_ok(),
-            "ecnpj": bool(cert.get("ct")) and str(cert.get("valido_ate") or "") >= datetime.now(TZ).date().isoformat()}
+            "ecnpj": (bool(cert.get("ct")) and str(cert.get("valido_ate") or "") >= datetime.now(TZ).date().isoformat())
+            or (bool(_ic.so_digitos(o.get("cnpj_autor") or "")) and _ic.so_digitos(o.get("cnpj_autor") or "") == _ic.so_digitos(os.environ.get("SERPRO_CNPJ_CONTRATANTE", "")))}
     req = [{"id": i, "titulo": t, "texto": x, "ok": bool(auto[i]) if i in auto else bool(conf.get(i)), "automatico": i in auto} for i, t, x in IC_REQUISITOS]
     mes = datetime.now(TZ).strftime("%Y-%m")
     cons = [x async for x in db.integra_contador_cobranca.aggregate([{"$match": {"office_id": ctx["office_id"], "mes": mes}},
