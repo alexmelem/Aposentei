@@ -16,7 +16,7 @@ import iter169_seed as seed  # noqa: E402
 
 OUT = "/tmp/ui284.json"
 COLS = ("gestao_lanc", "gestao_notas_rec", "gestao_estoque", "gestao_mov", "office_clients", "office_obrigacoes", "office_crm_contatos", "office_crm_tarefas",
-        "office_cases", "office_folha", "office_funcionarios", "nfse_emitentes", "nfse_pacote", "nfse_log", "folha_empresas", "folha_funcionarios", "folha_competencias", "folha_eventos", "folha_links")
+        "office_cases", "office_folha", "office_funcionarios", "nfse_emitentes", "nfse_pacote", "nfse_log", "folha_empresas", "folha_funcionarios", "folha_competencias", "folha_eventos", "folha_links", "gestao_envios")
 
 
 def setup():

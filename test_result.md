@@ -158,3 +158,10 @@
 - Frontend: aba Início do espaço Empresa mostra EmpresaVisao (testIDs empresa-visao, visao-saldo, visao-acao-venda|receber|nota|despesa|estoque|impostos, visao-fluxo, visao-receber, visao-pagar, visao-ver-todas, visao-ultimas); ações abrem a aba Gestão na sub-aba certa
 - Créditos ACBr (conta da plataforma): GET /api/admin/acbr/cota, PUT /api/admin/acbr/cota {limite}; laço de 30 min avisa equipe (e-mail notify_email + notificação aos admins) quando créditos <= limite (padrão 50), máx 1x/24h; ACBr 402 => NF-13 (503) sem cobrar cliente. Conta real hoje = 0 créditos. Admin > Ajustes: card AcbrCreditos (testIDs acbr-creditos, acbr-limite, acbr-limite-salvar, acbr-recarregar). A ACBr não tem API de compra de créditos.
 - BotaoAcao (src/components/BotaoAcao.tsx): botões de salvar/lançar/aplicar/enviar/cadastrar centralizados e em destaque em Gestão, NFS-e, CRM obrigações/prazos, marca, folha, conflitos, margem IA, transferência, office-tools
+
+## Iteration 289 (main agent) — Relatório do caixa em PDF + CRM botão Personalizar
+- PUT /api/office/gestao/contador {email} (empresa; CX-01 e-mail inválido 422)
+- POST /api/office/gestao/caixa-pdf/link {mes?} -> {url:/api/office/gestao/caixa-pdf/{ticket 7 dias}, mes}; GET do ticket = PDF (resumo, lançamentos, atrasos, notas de fornecedor)
+- POST /api/office/gestao/caixa-pdf/enviar {mes?}: e-mail ao contador com link (30 dias); CX-02 409 sem e-mail; CX-03 424 se o provedor recusar. Para teste use delivered@resend.dev
+- Frontend: Gestão > Financeiro (só empresa) card RelatorioCaixa (testIDs caixa-pdf, caixa-pdf-email, caixa-pdf-enviar, caixa-pdf-compartilhar, caixa-pdf-msg)
+- CRM: botão "Personalizar o CRM com a IA" (crm-ia-abrir) agora fica acima das abas do CRM para o botão flutuante "Novo cliente" não cobri-lo

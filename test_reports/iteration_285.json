@@ -1,0 +1,39 @@
+{
+  "summary": "Iter285: tested the Relatório do Caixa feature (contador e-mail, PDF link, sending by e-mail, sharing) and the CRM button change. Backend: 15/15 new pytest pass (tests/test_iter285_caixa_pdf.py). PUT /contador gives 422 CX-01 for an invalid e-mail, lowercases/trims and saves (checked via GET /impostos), and returns 403 for contabil and apoio. POST /caixa-pdf/link returns a url and mes (default is the current month, ?mes=2026-11 works, a bad format gives 422). GET of that url without auth returns a real application/pdf (%PDF-, 1 page, numbers match the Financeiro tab). An invalid ticket gives 403, a ticket cannot be used as a session token (401), and a session token cannot be used as a ticket (403). POST /enviar gives 409 CX-02 without an e-mail and 200 {ok, para: delivered@resend.dev, mes} with one. Frontend at 390x844 and 1920x1080: the caixa-pdf card is the last item in Gestão > Financeiro for empresa and is absent for contabil. Enviar is disabled for an empty or invalid e-mail. Typing delivered@resend.dev and tapping Enviar saves the e-mail and shows the success text in caixa-pdf-msg. Compartilhar (web, no navigator.share) calls window.open on the PDF url in a new tab and shows 'PDF aberto em outra aba'. CRM at 390x844: crm-ia-abrir sits above the crm-aba-* tabs at y=532, the FAB crm-novo-lead is at y=776 with no overlap, and elementFromPoint at the button's center is crm-ia-abrir. Regression: the Opcoes balloons with icons work (gestao-ativ-servico/comercio/ambos change the Gestão tabs as expected, gestao-aba-est opens Estoque). Visão Geral renders. Only cosmetic issues were found: in the PDF layout and in the share button.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/office/gestao/caixa-pdf/{ticket} (caixa_pdf.py)", "issue": "PDF 'Lançamentos do mês' table: the columns are too narrow, so 'Receber' wraps to 'Recebe/r' and dates wrap to '14/12/202/6' (Tipo 46pt, Vence/Pago em 58pt). The TableStyle ALIGN RIGHT for the value columns has no effect because the cells are Paragraphs, so values stay left-aligned. Fix: widen Tipo to about 52 and the dates to about 62 (shrink Descrição), and use a ParagraphStyle with alignment=TA_RIGHT for the value cells."},
+      {"endpoint": "POST /api/office/gestao/caixa-pdf/enviar", "issue": "No rate limit or cooldown. Each tap sends a new e-mail to the contador, so repeated taps can spam them."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "RelatorioCaixa share button", "issue": "Pressable uses flexDirection row with cs.chip but no alignItems:'center'. The label stretches and sits at the top of the pill (touches the top border on desktop). On 390px it wraps to 2 lines inside the 44px pill. Add alignItems:'center' and paddingVertical, or shorten the label. Reference: /app/frontend/src/components/office/RelatorioCaixa.tsx:53", "testID": "caixa-pdf-compartilhar", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Gestão > Financeiro (390x844)", "issues": ["The caixa-pdf-enviar title wraps as 'Enviar ao contador por e-' / 'mail'. Shorten it (e.g. 'Enviar ao contador') or prevent the hyphen break."]},
+      {"screen": "CRM início (390x844)", "issues": ["The floating crm-novo-lead now partly covers the right side of the search input (Buscar por nome…) on first view, and covers 'Montar com a IA' when the IA panel opens near the bottom. Scrolling fixes both, and crm-ia-abrir is no longer covered as requested."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter285_caixa_pdf.py", "/app/test_reports/pytest/pytest_iter285.xml"],
+  "action_items": [
+    "caixa_pdf.py: widen the Tipo and date columns and right-align the value cells with a TA_RIGHT ParagraphStyle",
+    "RelatorioCaixa.tsx:53: add alignItems:'center' to the share Pressable and check the 2-line label on mobile",
+    "Optional: shorter caixa-pdf-enviar label on mobile; cooldown on /caixa-pdf/enviar",
+    "Optional: on web the share uses window.open after an await (Linking.openURL), so popup blockers like Firefox may block it. Consider opening the tab synchronously or showing the link as a fallback."
+  ],
+  "critical_code_review_comments": [
+    "The ticket JWT uses aud='caixa_pdf' and cannot be swapped with session JWTs (both directions verified).",
+    "GET caixa-pdf/{ticket} does not re-check office kind or subscription; any ticket issued earlier stays valid for 30 days (by design).",
+    "ui_setup_iter284 cleanup does not delete gestao_envios. I removed the 2 rows created in this run by office_id."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter285_caixa_pdf.py (new)"],
+  "success_rate": {"backend": "100% (15/15)", "frontend": "100% functional; 3 cosmetic issues"},
+  "seed_data_creation": "ui_setup_iter284.py setup (TEST_ empresa + contabil) plus a TEST_ apoio member created and removed in the fixture. All cleaned up (cleanup ok, gestao_envios rows deleted).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run tests/ui_setup_iter284.py setup first (writes /tmp/ui284.json), then put localStorage['inss_facil_token']=JSON.stringify(tok) and open /escritorio. Tabs are office-tab-Gestão and office-tab-CRM. Only use delivered@resend.dev for /caixa-pdf/enviar. Run cleanup at the end and also delete gestao_envios by office_id."
+}

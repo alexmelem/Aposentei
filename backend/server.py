@@ -26234,6 +26234,93 @@ async def gest_visao(ctx=Depends(office_ctx)):
             "atividade": cfg.get("atividade") or "ambos", "nome": (ctx.get("office") or {}).get("name") or ""}
 
 
+# ---------------------------------------------------------------- Relatório do caixa (PDF mensal para o contador)
+import caixa_pdf as _cxpdf  # noqa: E402
+
+
+class ContadorIn(BaseModel):
+    email: str = Field("", max_length=200)
+
+
+@api.put("/office/gestao/contador")
+async def gest_contador(b: ContadorIn, ctx=Depends(office_ctx)):
+    """E-mail do contador da empresa (recebe o relatório do caixa). Vazio apaga."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    e = b.email.strip().lower()
+    if e and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", e):
+        raise HTTPException(status_code=422, detail={"codigo": "CX-01", "texto": "Digite um e-mail válido do contador."})
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"gestao_cfg.contador_email": e}})
+    return {"ok": True}
+
+
+async def _caixa_pdf_bytes(off: dict, mes: str) -> bytes:
+    ctx = {"office_id": off["office_id"], "office": off, "role": "proprietario"}
+    fin = await gest_fin(mes=mes, client_id=None, ctx=ctx)
+    ini, fim = f"{fin['mes']}-01", f"{fin['mes']}-31"
+    notas = await db.gestao_notas_rec.find({"office_id": off["office_id"], "removido_em": None, "emissao": {"$gte": ini, "$lte": fim}}, {"_id": 0}).sort("emissao", 1).to_list(1000)
+    return await run_in_threadpool(_cxpdf.gerar, off.get("name") or "Empresa", fin["mes"], fin["fluxo"], fin["lancamentos"], notas, datetime.now(TZ).strftime("%d/%m/%Y %H:%M"))
+
+
+def _caixa_ticket(ctx: dict, mes: str, dias: int) -> str:
+    return jwt.encode({"o": ctx["office_id"], "m": mes, "aud": "caixa_pdf", "exp": datetime.now(timezone.utc) + timedelta(days=dias)}, JWT_SECRET, algorithm="HS256")
+
+
+class CaixaMesIn(BaseModel):
+    mes: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}$")
+
+
+def _caixa_mes(b: CaixaMesIn) -> str:
+    ano, m = _mes_de(b.mes) if b.mes else (datetime.now(TZ).year, datetime.now(TZ).month)
+    return f"{ano}-{m:02d}"
+
+
+@api.post("/office/gestao/caixa-pdf/link")
+async def gest_caixa_link(b: CaixaMesIn, ctx=Depends(office_ctx)):
+    """Link do PDF (vale 7 dias, sem levar a sessão) para abrir ou compartilhar por WhatsApp/e-mail do celular."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    return {"url": f"/api/office/gestao/caixa-pdf/{_caixa_ticket(ctx, _caixa_mes(b), 7)}", "mes": _caixa_mes(b)}
+
+
+@api.get("/office/gestao/caixa-pdf/{ticket}")
+async def gest_caixa_pdf(ticket: str):
+    try:
+        t = jwt.decode(ticket, JWT_SECRET, algorithms=["HS256"], audience="caixa_pdf")
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=403, detail="link_expirado")
+    off = await db.offices.find_one({"office_id": t["o"], "active": True}, {"_id": 0})
+    if not off:
+        raise HTTPException(status_code=404, detail="not_found")
+    pdf = await _caixa_pdf_bytes(off, t["m"])
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="caixa-{t["m"]}.pdf"', "Cache-Control": "no-store"})
+
+
+@api.post("/office/gestao/caixa-pdf/enviar")
+async def gest_caixa_enviar(b: CaixaMesIn, request: Request, ctx=Depends(office_ctx)):
+    """Envia ao e-mail do contador o link do PDF do caixa do mês (vale 30 dias)."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    para = ((ctx.get("office") or {}).get("gestao_cfg") or {}).get("contador_email")
+    if not para:
+        raise HTTPException(status_code=409, detail={"codigo": "CX-02", "texto": "Grave antes o e-mail do contador."})
+    mes = _caixa_mes(b)
+    if await db.gestao_envios.find_one({"office_id": ctx["office_id"], "tipo": "caixa_pdf", "mes": mes, "para": para, "em": {"$gte": now_utc() - timedelta(minutes=2)}}, {"_id": 1}):
+        raise HTTPException(status_code=429, detail={"codigo": "CX-04", "texto": "Este relatório acabou de ser enviado ao contador. Aguarde 2 minutos para enviar de novo."})
+    base = PUBLIC_BASE["url"] or str(request.base_url).rstrip("/")
+    url = f"{base}/api/office/gestao/caixa-pdf/{_caixa_ticket(ctx, mes, 30)}"
+    nome = (ctx.get("office") or {}).get("name") or "Empresa"
+    eu = await db.users.find_one({"user_id": ctx["user_id"]}, {"_id": 0, "email": 1, "name": 1}) or {}
+    html = (f"<div style='font-family:Arial,sans-serif;color:#13233F'><h2 style='color:#1F3A68'>Relatório do caixa — {_esc(_cxpdf.mes_txt(mes))}</h2>"
+            f"<p>{_esc(nome)} enviou o relatório do caixa do mês: resumo, lançamentos, contas em atraso e notas de fornecedor lançadas.</p>"
+            f"<p style='margin:20px 0'><a href='{url}' style='background:#1F5FD6;color:#fff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:bold'>Abrir o PDF do caixa</a></p>"
+            "<p style='font-size:12px;color:#555'>O link vale por 30 dias e sempre traz os números atualizados do mês.</p></div>")
+    if not await send_email(to=para, subject=f"Relatório do caixa {_cxpdf.mes_txt(mes)} — {nome}", html=html, reply_to=eu.get("email") or None):
+        raise HTTPException(status_code=424, detail={"codigo": "CX-03", "texto": "O e-mail não saiu agora. Tente de novo em instantes ou use Compartilhar."})
+    await db.gestao_envios.insert_one({"office_id": ctx["office_id"], "tipo": "caixa_pdf", "mes": mes, "para": para, "por": ctx["user_id"], "em": now_utc()})
+    return {"ok": True, "para": para, "mes": mes}
+
+
 ACBR_LIMITE_PADRAO = 50  # créditos ACBr (1 crédito = 1 nota emitida/cancelada)
 ACBR_CONSOLE = "https://console.acbr.api.br"
 

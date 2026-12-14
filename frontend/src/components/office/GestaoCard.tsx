@@ -6,6 +6,7 @@ import { msgErro } from "@/src/utils/erro";
 import { cs, money } from "./crm/estilo";
 import { Opcoes } from "./crm/Folha";
 import { NfseCard } from "./NfseCard";
+import { RelatorioCaixa } from "./RelatorioCaixa";
 import { BotaoAcao } from "@/src/components/BotaoAcao";
 
 const hojeBr = () => { const d = new Date(); return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`; };
@@ -22,7 +23,7 @@ function useCarga<T>(url: string) {
   return { d, err, setErr, load };
 }
 
-function Financeiro({ tipoInicial }: { tipoInicial?: string }) {
+function Financeiro({ tipoInicial, empresa }: { tipoInicial?: string; empresa?: boolean }) {
   const [mes, setMes] = useState("");
   const { d, err, setErr, load } = useCarga<any>(`/office/gestao/financeiro${mes ? `?mes=${mes}` : ""}`);
   const [f, setF] = useState({ tipo: tipoInicial || "receber", descricao: "", valor: "", venc: hojeBr() });
@@ -67,6 +68,7 @@ function Financeiro({ tipoInicial }: { tipoInicial?: string }) {
         </View>
       ))}
       <Text style={cs.p}>Notas emitidas entram sozinhas em “a receber”; notas de fornecedor lançadas entram em “a pagar”. Você recebe aviso na véspera e no atraso.</Text>
+      {empresa ? <RelatorioCaixa mes={d.mes} /> : null}
     </View>
   );
 }
@@ -183,7 +185,7 @@ export function GestaoCard({ kind, abaInicial, tipoInicial }: { kind: string; ab
         </View>
       ) : null}
       <Opcoes itens={abas} valor={aba} onMudar={setAba} prefixo="gestao-aba" />
-      {aba === "fin" ? <Financeiro tipoInicial={tipoInicial} /> : aba === "nfse" ? <NfseCard /> : aba === "nr" ? <NotasRecebidas /> : aba === "est" ? <Estoque venda={abaInicial === "venda"} /> : <Impostos />}
+      {aba === "fin" ? <Financeiro tipoInicial={tipoInicial} empresa={kind === "empresa"} /> : aba === "nfse" ? <NfseCard /> : aba === "nr" ? <NotasRecebidas /> : aba === "est" ? <Estoque venda={abaInicial === "venda"} /> : <Impostos />}
     </View>
   );
 }

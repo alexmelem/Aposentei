@@ -47,8 +47,8 @@ export function CrmEscritorio({ wide, onFab }: { wide: boolean; onFab?: Fab }) {
         <CrmAtivacao estado={estado} onMudou={load} />
       ) : <>
         {aba !== "whatsapp" ? <CrmAtivacao estado={estado} onMudou={load} /> : null}
-        <Opcoes itens={abas} valor={aba} onMudar={setAba} prefixo="crm-aba" />
         {aba === "funil" && estado?.pode ? <CrmPersonalizar onMudou={() => setRk((k) => k + 1)} /> : null}
+        <Opcoes itens={abas} valor={aba} onMudar={setAba} prefixo="crm-aba" />
         {aba === "funil" ? <CrmFunil key={rk} wide={wide} onFab={onFab} onTermos={setT} />
           : aba === "tarefas" ? <CrmTarefas wide={wide} onFab={onFab} onTermos={setT} />
           : aba === "obrigacoes" ? <CrmObrigacoes /> : aba === "agenda" ? <CrmAgenda /> : aba === "rotinas" ? <CrmRotinas /> : aba === "relatorios" ? <CrmRelatorios />
