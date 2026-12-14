@@ -151,6 +151,17 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
               ))}
             </Recolhivel>
           ) : null}
+          {r.fora_do_inss?.length ? (
+            <Recolhivel titulo={`Fora do INSS (${r.fora_do_inss.length})`} resumo="Regime próprio: não entra no tempo nem na média" cor={colors.warning} testID={`${testID}-fora-inss`}>
+              {r.fora_do_inss.map((a: any, i: number) => <Text key={i} style={s.small}><Text style={s.b}>{a.vinculo}</Text>: {a.motivo}</Text>)}
+            </Recolhivel>
+          ) : null}
+          {r.pendencias_cnis?.length ? (
+            <Recolhivel titulo={`Siglas do CNIS que pedem atenção (${r.pendencias_cnis.length})`} resumo="Pendências que o INSS pode exigir prova ou acerto" cor={colors.warning} testID={`${testID}-pendencias-cnis`}>
+              {r.pendencias_cnis.map((a: any, i: number) => <Text key={i} style={s.small}><Text style={s.b}>{a.sigla}</Text> · {a.vinculo}: {a.texto}</Text>)}
+            </Recolhivel>
+          ) : null}
+
           {r.divergencias?.length ? <Recolhivel titulo={`Divergências encontradas (${r.divergencias.length})`} resumo="Diferenças entre o CNIS, a carteira e as guias" testID={`${testID}-divergencias`}>
           {(r.divergencias || []).map((d: any, i: number) => (
             <View key={i} style={s.item} testID={`${testID}-div-${i}`}>

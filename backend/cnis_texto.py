@@ -100,13 +100,49 @@ def ler(txt: str) -> dict | None:
     return {"nascimento": m.group(1) if m else "", "vinculos": vins, "fonte": "texto_do_extrato"}
 
 
+# siglas do CNIS que mudam o cálculo (IN PRES/INSS 128/2022, Anexo I; Portaria DIRBEN 991/2022)
+SIGLA_TXT = {
+    "PRPPS": "vínculo de regime próprio (servidor): não conta no INSS sem a Certidão de Tempo de Contribuição (CTC)",
+    "PREM-BLOQ": "remuneração bloqueada: só conta depois que o INSS confirmar",
+    "PSC-MEN-SM-EC103": "contribuição abaixo do salário mínimo depois da Reforma: só conta se complementar, agrupar ou utilizar excedente (EC 103/2019, art. 29)",
+    "PREC-MENOR-MIN": "recolhimento abaixo do mínimo: precisa complementar",
+    "PREM-EXT": "remuneração informada fora do prazo (extemporânea): o INSS pode pedir prova (contracheque ou ficha financeira)",
+    "PEXT": "vínculo informado fora do prazo (extemporâneo): pode ser exigida prova (carteira, contrato, ficha de registro)",
+    "IREC-INDPEND": "recolhimento com pendência: o INSS pode exigir prova da atividade ou acerto",
+    "IREM-INDPEND": "remuneração com pendência: o INSS pode exigir prova ou acerto",
+    "AVRC-DEF": "vínculo com recolhimento não confirmado: conferir no Meu INSS",
+    "IREM-INDPEND-ACERTO": "remuneração com pendência de acerto",
+}
+NAO_SOMA = ("PREM-BLOQ", "PSC-MEN-SM-EC103", "PREC-MENOR-MIN")  # competências que não entram na média enquanto a pendência não for resolvida
+
+
 def para_simulacao(c: dict) -> dict:
-    """Formato da leitura da simulação: vínculos com 'ultima' e a lista única de remunerações (soma por competência)."""
+    """Formato da leitura da simulação: vínculos com 'ultima' e a lista única de remunerações (soma por competência).
+    Vínculo de regime próprio (PRPPS) fica fora do INSS; competências bloqueadas ou abaixo do mínimo ficam fora da média;
+    as siglas que pedem prova viram pendências explicadas."""
     soma: dict = {}
+    pend, fora, vs = [], [], []
     for v in c["vinculos"]:
+        rotulo = f"{v['empregador']} ({v.get('inicio') or '?'} a {v.get('fim') or v.get('ultima') or 'sem fim'})"
+        if "PRPPS" in v.get("indicadores", []):
+            fora.append({"vinculo": rotulo, "motivo": SIGLA_TXT["PRPPS"]})
+            continue
+        for sg in v.get("indicadores", []):
+            if sg in SIGLA_TXT:
+                pend.append({"vinculo": rotulo, "sigla": sg, "texto": SIGLA_TXT[sg]})
+        excl = {}
         for x in v["remuneracoes"]:
+            ruins = [t for t in x.get("indicadores", []) if t in NAO_SOMA]
+            if ruins:
+                excl.setdefault(ruins[0], []).append(x["competencia"])
+                continue
             soma[x["competencia"]] = round(soma.get(x["competencia"], 0) + x["valor"], 2)
-    return {"nascimento": c.get("nascimento") or "", "sexo": "",
-            "vinculos": [{"empregador": v["empregador"], "inicio": v["inicio"], "fim": v["fim"], "ultima": v["ultima"]} for v in c["vinculos"]],
+        ext = [x["competencia"] for x in v["remuneracoes"] if "PREM-EXT" in x.get("indicadores", [])]
+        for sg, cs in excl.items():
+            pend.append({"vinculo": rotulo, "sigla": sg, "texto": SIGLA_TXT[sg] + f" — {len(cs)} competência(s), fora da média: {', '.join(cs[:6])}{'…' if len(cs) > 6 else ''}"})
+        if ext:
+            pend.append({"vinculo": rotulo, "sigla": "PREM-EXT", "texto": SIGLA_TXT["PREM-EXT"] + f" — {len(ext)} competência(s)"})
+        vs.append({"empregador": v["empregador"], "inicio": v["inicio"], "fim": v["fim"], "ultima": v["ultima"]})
+    return {"nascimento": c.get("nascimento") or "", "sexo": "", "vinculos": vs,
             "remuneracoes": [{"competencia": k, "valor": val} for k, val in sorted(soma.items(), key=lambda kv: (kv[0][3:], kv[0][:2]))],
-            "fonte": "texto_do_extrato"}
+            "pendencias": pend, "fora_do_inss": fora, "fonte": "texto_do_extrato", "v": 3}

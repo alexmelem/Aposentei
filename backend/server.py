@@ -14979,7 +14979,8 @@ def _json_de(raw: str) -> dict:
 
 async def _ler_doc(d: dict, prompt: str, cache: str) -> dict:
     """Lê um documento enviado (texto do PDF ou imagem) com a IA e guarda a leitura no próprio documento."""
-    if d.get(cache) and d.get(f"{cache}_v") == 2:  # v2: documento escaneado lido pela imagem de cada página (leituras antigas são refeitas uma vez)
+    velho_txt = isinstance(d.get(cache), dict) and d[cache].get("fonte") == "texto_do_extrato" and prompt == SIM_CNIS_PROMPT and d[cache].get("v") != 3
+    if d.get(cache) and d.get(f"{cache}_v") == 2 and not velho_txt:  # extrato lido pelo texto antes das pendências (v3): lê de novo, sem IA  # v2: documento escaneado lido pela imagem de cada página (leituras antigas são refeitas uma vez)
         return d[cache]
     import io
     content, mime = await run_in_threadpool(_get_object_sync, d["storage_path"])
@@ -15233,6 +15234,7 @@ async def simulacao_documentos(user=Depends(get_user)):
            "tempo": t, "tem_ctps": bool(ctps), "divergencias": ((comp or {}).get("divergencias") or []) + gv["divergencias"], "resumo_divergencias": (comp or {}).get("resumo"),
            "guias": {"lidas": len(guias), "fora_do_cnis": gv["competencias"], "ja_no_cnis": gv["ja_no_cnis"], "sem_pagamento": gv["sem_pagamento"], "duplicadas": gv["duplicadas"]},
            "vinculos_ctps": ctps, "vinculos": lista, "remuneracoes": rem, "lido_em": now_utc().isoformat(),
+           "pendencias_cnis": lc.get("pendencias") or [], "fora_do_inss": lc.get("fora_do_inss") or [],
            "avisos_fim": [{**a, "texto": _vin.AVISO_FIM_ESTIMADO.format(fim=_vin._br(a["fim_considerado"]))} for a in t.get("avisos_fim") or []]}
     await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "leitura": out}}, upsert=True)
     return out
