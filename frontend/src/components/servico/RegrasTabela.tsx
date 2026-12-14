@@ -77,8 +77,8 @@ function PerfilRegras({ url, pedeSexo, onPronto, testID }: { url: string; pedeSe
 }
 
 const s = StyleSheet.create({
-  linha: { flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" },
-  opc: { flexGrow: 1, minHeight: 48, minWidth: 90, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.sm },
+  linha: { flexDirection: "row", gap: spacing.sm },
+  opc: { flex: 1, minHeight: 48, minWidth: 80, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.sm },
   opcOn: { backgroundColor: colors.brandPrimary },
   opcT: { color: colors.brandPrimary, fontWeight: "800", fontSize: fontSize.base },
   input: { minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: fontSize.base, color: colors.onSurface },

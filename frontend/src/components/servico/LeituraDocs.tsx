@@ -182,7 +182,7 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
                 </View>
               ))}
               <Text style={s.small}>Já tem a CTC? Envie aqui e o tempo dela entra na hora (depois toque em ler de novo):</Text>
-              <EnviarDoc kind="ctc" onSent={() => {}} testID={`${testID}-enviar-ctc`} />
+              <EnviarDoc kind="ctc" onSent={() => ler()} testID={`${testID}-enviar-ctc`} />
             </Recolhivel>
           ) : null}
           {r.pendencias_cnis?.length ? (

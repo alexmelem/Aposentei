@@ -9200,6 +9200,13 @@ class SexoIn(BaseModel):
 @api.post("/conference/{conf_id}/sexo")
 async def conference_sexo(conf_id: str, body: SexoIn, user=Depends(get_user)):
     """Guarda o sexo informado na conferência (as regras dependem dele) e devolve a tabela de regras."""
+    if not await db.conferences.find_one({"conf_id": conf_id, "user_id": user["user_id"]}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="not_found")
+    if body.deficiencia and body.deficiencia_desde:
+        mm, aa = int(body.deficiencia_desde[:2]), int(body.deficiencia_desde[3:])
+        hj = datetime.now(TZ).date()
+        if (aa, mm) > (hj.year, hj.month):
+            raise HTTPException(status_code=422, detail={"codigo": "CF-22", "texto": "A data de início da deficiência não pode ser no futuro."})
     st = {}
     if body.sexo:
         st["sexo"] = body.sexo
@@ -15847,8 +15854,12 @@ def _rel_simulacao(sim: dict) -> dict:
                                     "fazer": f"Complementar: ~{brl(x['custo_empregado'])} (empregado, 7,5%) ou ~{brl(x['custo_individual'])} (individual, 20%), ou agrupar com outro mês de {x['competencia'][3:]}"}
                                    for x in am["itens"][:40]]})
         for g in am.get("grupos") or []:
-            out["avisos_curtos"].insert(0, f"Agrupamento em {g['ano']}: as competências {', '.join(g['competencias'])} somam {brl(g['soma'])} e formam {g['meses_formados']} mês(es) completo(s) sem pagar nada"
-                                           + (f"; para formar mais 1 mês, complemente {brl(g['falta_para_mais_um'])} de salário" if g["falta_para_mais_um"] > 0 else "") + f" ({am['base_legal']}).")
+            ini = f"Agrupamento em {g['ano']}: as competências {', '.join(g['competencias'])} somam {brl(g['soma'])}"
+            if g["meses_formados"]:
+                ini += f" e formam {g['meses_formados']} mês(es) completo(s) sem pagar nada" + (f"; para formar mais 1 mês, complemente {brl(g['falta_para_mais_um'])} de salário" if g["falta_para_mais_um"] > 0 else "")
+            else:
+                ini += f": só agrupar não basta para 1 mês; complementando {brl(g['falta_para_mais_um'])} de salário (custo ~{brl(g['falta_para_mais_um'] * 0.2)} a 20%), elas formam 1 mês completo"
+            out["avisos_curtos"].insert(0, ini + f" ({am['base_legal']}).")
     if res.get("concomitancias"):
         quadros.append({"titulo": f"Períodos concomitantes ({len(res['concomitancias'])})", "rotulo": "Tempo conta uma vez",
                         "colunas": ["Vínculos", "Período em comum", "Efeito no tempo e na média", "Base legal"],
@@ -15957,6 +15968,8 @@ async def relatorio_pdf(rel_id: str, user=Depends(get_user)):
     paras = [f"Emitido em {datetime.now(TZ).strftime('%d/%m/%Y %H:%M')} para {user.get('name') or 'o usuário'}.", ""] + o["linhas"] + ["", aviso]
     r = {"titulo": o["titulo"], "aviso": aviso, **_rel_generico(o["linhas"], o.get("servico") or "Resultado")}
     sim = (o.get("dados") if (o.get("dados") or {}).get("entrada") else await db.simulacoes.find_one({"user_id": user["user_id"]}, {"_id": 0})) if o.get("servico") == "simulacao" else None
+    if sim and not sim.get("leitura"):  # resultado enviado pela tela: junta a leitura guardada (abaixo do mínimo, agrupamento)
+        sim = {**sim, "leitura": ((await db.simulacoes.find_one({"user_id": user["user_id"]}, {"_id": 0, "leitura": 1})) or {}).get("leitura") or {}}
     if sim and sim.get("resultado", {}).get("regras"):  # simulação: relatório visual (regras, requisitos cumpridos e não cumpridos, gráficos)
         with suppress(Exception):
             r = {**_rel_simulacao(sim), "titulo": o["titulo"], "aviso": aviso}

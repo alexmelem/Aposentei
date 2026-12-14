@@ -191,7 +191,8 @@ def para_simulacao(c: dict) -> dict:
     for p_ in pend:
         p_.pop("_comps", None)
     rgps = set().union(*[meses_do_vinculo(v) for v in vs]) if vs else set()
-    hoje = date.today()
+    from datetime import datetime, timedelta, timezone
+    hoje = (datetime.now(timezone.utc) - timedelta(hours=3)).date()  # horário de Brasília
     livre_total: set = set()
     rpps_total: set = set()
     cargo = [0]

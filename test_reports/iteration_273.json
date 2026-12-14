@@ -1,0 +1,44 @@
+{
+  "summary": "Iter273 tested Comparar regimes, the sexo/deficiência profile in the conference (LC 142/2013), efeito_ctc/ativo on RPPS vínculos, /tempo with fonte ctc plus pendência, and the simulation report PDF. Backend: 12 of 13 pytest passed. UI (390x844) works for /conferencia and /servico/simulacao-beneficio. GET /conference/{id}/regras returns falta_sexo=true and falta_deficiencia=true for a new user with the text CNIS. POST /sexo returns 422 CF-21 when deficiencia=true has no desde. With desde 03/2005 and grau moderada it adds the rules 'Pessoa com deficiência: por idade' and 'por tempo'. With deficiencia=false it returns only the general rules. The PcD rules still apply after a simulation is saved. /simulacao/consumidor/documentos returns 2 fora_do_inss vínculos (Exército and UFPA, 'até hoje, vínculo ativo'), both with ativo=true and efeito_ctc. /simulacao/consumidor returns comparar_regimes with 3 columns in the right order: INSS sem CTC R$7.178,66 (marked melhor), INSS com CTC R$6.610,19, Servidor R$6.610,19. It also returns avisos, and ctc.alerta_reduz appears. /tempo accepts fonte ctc (12 months added, so tc 469 -> 481) and keeps the 5 pendência months excluded (469, not 474). The PDF has all 3 sections when the relatório has no 'dados'. When it is created the way the app does it (with dados {entrada, resultado}), the 'abaixo do mínimo' and 'Agrupamento em' sections are MISSING. UI: the perfil form works (sexo, deficiência, MM/AAAA mask, grau buttons, OK button disabled until valid). After submit the rules card shows '4 de 7 cumpridas' with the PcD rules. The comparar-regimes card shows 3 regime cards with '★ melhor' and a green border. The efeito-ctc texts and the ctc-reduz alert render. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/relatorio/{id}/pdf (servico=simulacao, dados={entrada,resultado})", "issue": "The app always sends dados={entrada, resultado} (Simulador.tsx:177). relatorio_pdf then uses o.dados as sim, which has no 'leitura'. _rel_simulacao reads sim.leitura.abaixo_minimo (server.py:15841), so the 'Contribuições abaixo do mínimo' table and the 'Agrupamento em ...' avisos never appear in the PDF the user downloads. Verified: the same user's PDF without dados has them, the one with dados does not.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/conference/{conf_id}/sexo", "issue": "deficiencia_desde in the future (e.g. 01/2099) is accepted (200). It is saved and PcD rules are shown with 0 months. Also not checked against the birth date."},
+      {"endpoint": "POST /api/conference/{conf_id}/sexo", "issue": "users.update_one runs BEFORE the conference ownership check. With another user's conf_id it returns 404 but still writes sexo/deficiencia to the caller's profile. Check the conference first."},
+      {"endpoint": "_rel_simulacao aviso 'Agrupamento em'", "issue": "When meses_formados=0 (this CNIS: 04/2020+06/2020 add up to R$442), the text says 'formam 0 mês(es) completo(s) sem pagar nada', which is confusing. Say that grouping alone is not enough and point to the complement of R$603."},
+      {"endpoint": "cnis_texto.py:193", "issue": "Uses date.today() (server timezone) for the end date of an active RPPS vínculo, while the rest of the code uses datetime.now(TZ).date(). Small risk of an off-by-one month at a month boundary."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Simulação > Emitir relatório (PDF)", "issue": "The PDF lacks the 'abaixo do mínimo' and 'Agrupamento' sections because of the backend dados/leitura issue above.", "affected_testIDs": ["servico-sim-relatorio"]}
+    ],
+    "design_issues": [
+      {"screen": "/conferencia RegrasTabela perfil", "issues": ["The grau buttons (minWidth 90 + flexGrow) wrap: Leve and Moderada share row 1 and Grave fills row 2 at full width, which looks unbalanced. Use flexBasis about 30% or a smaller minWidth so the 3 options fit on one row at 390px."]},
+      {"screen": "Simulação > Fora do INSS", "issues": ["After the CTC upload inside the card, EnviarDoc onSent={() => {}} does not refresh anything. The user must notice the text and tap 'Analisar de novo'. Calling carregarDocs or re-reading automatically would be clearer."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter273_regimes_pcd.py", "/app/backend/tests/ui_setup_iter273.py", "/app/test_reports/pytest/pytest_iter273.xml"],
+  "action_items": [
+    "HIGH: In relatorio_pdf (server.py ~15961), when sim comes from o.dados and has no 'leitura', merge in leitura from db.simulacoes (e.g. sim = {**dados, 'leitura': (await db.simulacoes.find_one(...,{'leitura':1}) or {}).get('leitura')}) so the PDF the app downloads includes 'Contribuições abaixo do mínimo' and 'Agrupamento em'.",
+    "conference_sexo: reject deficiencia_desde after the current month (and before the birth date) with a 422. Run the conference ownership check before users.update_one.",
+    "Reword the 'Agrupamento em' aviso when meses_formados == 0.",
+    "Optional UI: fit the 3 grau buttons on one row; refresh after the CTC upload in Fora do INSS."
+  ],
+  "critical_code_review_comments": [
+    "server.py has 25.7k lines, far over the 700-line guideline. The new simulation/regras helpers should go into a module.",
+    "_pcd: pcd_meses counts calendar months since the onset, capped at the total tc, not the contribution months after the onset. This is an approximation that can overstate PcD time when there are gaps.",
+    "_comparar_regimes uses the INSS média for the Servidor column (an aviso says so). The servidor value is always equal to 'INSS com a CTC' unless integralidade applies, so the user may misread it."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter273_regimes_pcd.py (new)", "/app/backend/tests/ui_setup_iter273.py (new)"],
+  "success_rate": {"backend": "92% (12/13)", "frontend": "100% of the requested UI flows"},
+  "seed_data_creation": "TEST_u273_* and TEST_u273ui_* users, pedidos, conferences, simulacoes, relatorios and documents were created and deleted by id. Verified 0 left.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest -n 0 -p no:randomly tests/test_iter273_regimes_pcd.py -s (single ordered class, about 5s, text CNIS /tmp/cnis.pdf). test_12 fails until the dados/leitura merge is fixed. UI: python tests/ui_setup_iter273.py setup (token in /tmp/tok273, stored as localStorage 'inss_facil_token' = JSON.stringify(token)), open /conferencia and /servico/simulacao-beneficio, then cleanup. On the simulation page, wait for servico-sim-docs-ler to read 'Analisar todos' before clicking: it is disabled while the docs load. Recolhivel cards must be clicked to show their children (regime-0..2, ctc-reduz, efeito-ctc-i).",
+  "rca_of_issue": "PDF missing abaixo-do-mínimo: relatorio_pdf picks sim = o['dados'] when dados.entrada exists. The frontend always sends dados {entrada, resultado}, without leitura. _rel_simulacao builds the abaixo_minimo quadro and the Agrupamento avisos only from sim['leitura']['abaixo_minimo'], so these sections are silently dropped. Reproduce: POST /api/relatorio with dados -> GET pdf -> no 'abaixo do mínimo'. Without dados -> present. Fix: merge the saved leitura into sim."
+}

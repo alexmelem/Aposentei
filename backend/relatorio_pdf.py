@@ -3,7 +3,13 @@ ficha do titular em três colunas, seções numeradas (painel executivo com indi
 por regra, auditoria de provas com fundamentação legal, fluxograma de regularização) e nota legal; rodapé com página x de y."""
 import os
 from io import BytesIO
-from html import escape as _e
+import re as _re_q
+from html import escape as _esc
+
+
+def _e(t, quote=True):
+    """Escapa o texto e abre ponto de quebra depois de “/” entre palavras (evita palavra cortada no meio: “Contra-tantes”)."""
+    return _re_q.sub(r"(?<=[A-Za-zÀ-ú)])/(?=[A-Za-zÀ-ú(])", "/ ", _esc(str(t), quote=quote))
 
 from reportlab.lib import colors as C
 from reportlab.lib.pagesizes import A4
@@ -38,7 +44,7 @@ VERDE_C, LARANJA_C, VERMELHO_C, NEUTRO_C = H("#DCFCE7"), H("#FFEDD5"), H("#FEE2E
 # nomes antigos (usados por quem importa o módulo)
 AZUL, AZUL_V, FUNDO, BORDA, AMARELO, AMARELO_T, VERDE_T = MARINHO, MARINHO, PAPEL, LINHA, OURO_C, MARINHO, VERDE
 W = A4[0] - 64  # margens de 32
-P = lambda n, **k: ParagraphStyle(n, fontName=k.pop("font", F), textColor=k.pop("cor", TINTA), **k)  # noqa: E731
+P = lambda n, **k: ParagraphStyle(n, fontName=k.pop("font", F), textColor=k.pop("cor", TINTA), splitLongWords=0, **k)  # noqa: E731  # nunca parte a palavra no meio
 ST = {"t": P("t", fontSize=21, leading=25, font=FS, cor=C.white), "sub": P("sub", fontSize=9.5, leading=13, cor=H("#E3E9FA")),
       "marca": P("marca", fontSize=8.5, leading=12, font=FB, cor=OURO_C), "ref": P("ref", fontSize=7.5, leading=10, cor=H("#E3E9FA"), alignment=2),
       "fl": P("fl", fontSize=6.8, leading=9, font=FB, cor=OURO_C), "fv": P("fv", fontSize=9, leading=12, cor=C.white),
@@ -74,8 +80,16 @@ def _card(conteudo, w=W, borda=LINHA, larg=0.8, fundo=C.white, pad=10):
 
 
 def _pill(txt, tom="neutro", w=78):
+    """Selo: a fonte diminui até a maior palavra caber na largura (nada de uma letra sozinha na linha de baixo)."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
     cor, fundo = TOM.get(tom, TOM["neutro"])
-    return _tab([[Paragraph(_e(str(txt).upper()), ParagraphStyle("pl", parent=ST["pill"], textColor=cor))]], [w],
+    t = str(txt).upper()
+    st = ST["pill"]
+    fs = st.fontSize
+    maior = max(t.split() or [t], key=lambda x: stringWidth(x, st.fontName, fs))
+    while fs > 5 and stringWidth(maior, st.fontName, fs) > w - 7:
+        fs -= 0.3
+    return _tab([[Paragraph(_e(t), ParagraphStyle("pl", parent=st, textColor=cor, fontSize=fs, leading=fs + 2.2))]], [w],
                 [("BACKGROUND", (0, 0), (-1, -1), fundo), ("BOX", (0, 0), (-1, -1), 0.6, cor), ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
                  ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3)])
 
