@@ -138,7 +138,7 @@ def test_motor_pdf_novo(seed):
     if not DB.conferencias_motor.find_one({"motor_id": seed["motor"]}):
         pytest.skip("sem saida de motor para copiar")
     t = _check(requests.get(f"{BASE_URL}/api/conferencia/motor/{seed['motor']}/pdf", headers=H))
-    assert "regra por regra" in t.lower()
+    assert "regra por regra" in " ".join(t.lower().split())
 
 
 # Conteúdo longo (mais de uma página num bloco) não pode cair no modelo antigo
