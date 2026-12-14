@@ -18,6 +18,7 @@ import { RelatorioExtra } from "@/src/components/servico/RelatorioExtra";
 import { compraNoApp } from "@/src/utils/compras";
 import { abrirPagamento } from "@/src/utils/pagamento";
 import { Recolhivel } from "@/src/components/servico/Recolhivel";
+import { Balao } from "@/src/components/servico/Balao";
 
 const brl = (v: number) => `R$ ${Number(v || 0).toFixed(2).replace(".", ",")}`;
 type Task = { tipo: string; descricao: string; done?: boolean };
@@ -141,8 +142,8 @@ export default function Conferencia() {
                     <MaterialCommunityIcons name={ok ? "check-circle" : "close-circle"} size={22} color={ok ? colors.success : colors.error} />
                     <View style={{ flex: 1 }}>
                       <Text style={styles.t}><Text style={{ fontWeight: "800" }}>{it.requisito}</Text> — {ok ? "Cumprido" : "Não Cumprido"}</Text>
-                      {it.detalhe ? <Text style={styles.small}>{it.detalhe}</Text> : null}
-                      {it.base_legal ? <Text style={styles.small}>{it.base_legal}</Text> : null}
+                      {!ok && it.detalhe ? <Text style={styles.small}>{it.detalhe}</Text> : null}
+                      {!ok && it.base_legal ? <Text style={styles.small}>{it.base_legal}</Text> : null}
                       {!ok && it.consequencia ? <Text style={styles.t} testID={`conf-item-consequencia-${i}`}><Text style={{ fontWeight: "800" }}>Pode resultar em: </Text>{it.consequencia}</Text> : null}
                       {!ok && it.como_corrigir ? <Text style={styles.t} testID={`conf-item-corrigir-${i}`}><Text style={{ fontWeight: "800" }}>Como corrigir: </Text>{it.como_corrigir}</Text> : null}
                       {!ok && it.documentos?.length ? (
@@ -169,48 +170,38 @@ export default function Conferencia() {
                 );
               })}
               </Recolhivel>
-              {last.result.sintese?.length ? (<>
-                <Text style={[styles.b, { marginTop: spacing.sm }]}>Síntese matemática</Text>
-                {last.result.sintese.map((s, i) => <Text key={i} style={styles.t}>• {s.item}: <Text style={{ fontWeight: "800" }}>{s.efeito}</Text></Text>)}
-              </>) : null}
-              {last.result.criterios?.length ? <CriteriosLista itens={last.result.criterios} testID="conference-criterios" /> : null}
+              {last.result.conclusao ? <Balao titulo="Conclusão" icone="gavel" texto={last.result.conclusao + (last.result.normas?.length ? `\n\nBase: ${last.result.normas.join(" · ")}` : "")} testID="conference-conclusao" /> : null}
+              {last.result.conclusao_especial?.possibilidade ? <Balao titulo={`Tempo especial: ${last.result.conclusao_especial.possibilidade}`} icone="shield-check-outline" texto={last.result.conclusao_especial.fundamento || ""} previa={false} testID="conference-especial" /> : null}
               {last.result.pontos_favoraveis?.length ? (
-                <View style={styles.conclusion} testID="conference-favoraveis">
-                  <Text style={styles.b}>Pontos a seu favor</Text>
+                <Recolhivel titulo={`Pontos a seu favor (${last.result.pontos_favoraveis.length})`} cor={colors.success} testID="conference-favoraveis">
                   {last.result.pontos_favoraveis.map((x, i) => <Text key={i} style={styles.t}>• {x}</Text>)}
-                </View>
+                </Recolhivel>
               ) : null}
-              {last.result.conclusao_especial?.possibilidade ? (
-                <View style={styles.conclusion} testID="conference-especial">
-                  <Text style={styles.b}>Tempo especial: {last.result.conclusao_especial.possibilidade}</Text>
-                  {last.result.conclusao_especial.fundamento ? <Text style={styles.t}>{last.result.conclusao_especial.fundamento}</Text> : null}
-                </View>
+              {last.result.sintese?.length ? (
+                <Recolhivel titulo="Síntese matemática" resumo={`${last.result.sintese.length} item(ns) que mudam o resultado`} testID="conference-sintese">
+                  {last.result.sintese.map((s, i) => <Text key={i} style={styles.t}>• {s.item}: <Text style={{ fontWeight: "800" }}>{s.efeito}</Text></Text>)}
+                </Recolhivel>
               ) : null}
+              {last.result.criterios?.length ? <CriteriosLista itens={last.result.criterios} testID="conference-criterios" /> : null}
               {last.result.reanalise ? (
-                <View style={styles.conclusion} testID="conference-reanalise">
-                  <Text style={styles.b}>Nova análise com os seus documentos</Text>
-                  <Text style={styles.t}><Text style={{ fontWeight: "800" }}>{last.result.reanalise.beneficio}</Text>{last.result.reanalise.explicacao ? ` — ${last.result.reanalise.explicacao}` : ""}</Text>
+                <Recolhivel titulo="Nova análise com os seus documentos" resumo={last.result.reanalise.beneficio} testID="conference-reanalise">
+                  {last.result.reanalise.explicacao ? <Text style={styles.t}>{last.result.reanalise.explicacao}</Text> : null}
                   {last.result.reanalise.aproveitados?.length ? <Text style={styles.small}>Pode ser usado: {last.result.reanalise.aproveitados.join("; ")}</Text> : null}
                   {last.result.reanalise.nao_aproveitados?.length ? <Text style={styles.small}>Ainda não pode ser usado: {last.result.reanalise.nao_aproveitados.join("; ")}</Text> : null}
-                </View>
-              ) : null}
-              {last.result.in128 ? <Text style={styles.small} testID="conference-in128">IN 128 usada: atualizada em {last.result.in128.atualizada_em} ({last.result.in128.ultima_norma}){last.result.in128.status === "ok" ? "" : " — portal indisponível na hora; usada a última versão conferida"}</Text> : null}
-              {last.result.conclusao ? (
-                <View style={styles.conclusion} testID="conference-conclusao">
-                  <Text style={styles.b}>Conclusão</Text>
-                  <Text style={styles.t}>{last.result.conclusao}</Text>
-                  {last.result.normas?.length ? <Text style={styles.small}>Base: {last.result.normas.join(" · ")}</Text> : null}
-                </View>
+                </Recolhivel>
               ) : null}
               <TempoConferido testID="conference-tempo" />
               <OfertasPagas slugs={CONECTADOS.conferencia} titulo="Deixe sua conferência mais completa" testID="conference-conectados" />
-              <PrimaryButton testID="conference-parecer-docx" title="Parecer em Word" variant="outline" onPress={() => parecer("docx")} />
-              <PrimaryButton testID="conference-parecer-pdf" title="Parecer em PDF" variant="outline" onPress={() => parecer("pdf")} />
               <PrimaryButton testID="conference-pdf" title="Baixar relatório em PDF" variant="secondary" onPress={pdf}
                 icon={<MaterialCommunityIcons name="file-pdf-box" size={24} color={colors.brandPrimary} />} />
+              <Recolhivel titulo="Outros documentos" resumo="Parecer em Word ou PDF e a conferência regra por regra" testID="conference-outros-docs">
+              <PrimaryButton testID="conference-parecer-docx" title="Parecer em Word" variant="outline" onPress={() => parecer("docx")} />
+              <PrimaryButton testID="conference-parecer-pdf" title="Parecer em PDF" variant="outline" onPress={() => parecer("pdf")} />
               {(last.result as any).motor_id ? <PrimaryButton testID="conference-motor-pdf" title="Conferência regra por regra (PDF)" variant="outline"
                 onPress={async () => { const t = await getToken(); Linking.openURL(`${API_URL}/api/conferencia/motor/${(last.result as any).motor_id}/pdf?token=${encodeURIComponent(t || "")}`); }}
                 icon={<MaterialCommunityIcons name="file-check-outline" size={24} color={colors.brandPrimary} />} /> : null}
+              {last.result.in128 ? <Text style={styles.small} testID="conference-in128">IN 128 usada: atualizada em {last.result.in128.atualizada_em} ({last.result.in128.ultima_norma}){last.result.in128.status === "ok" ? "" : " — portal indisponível na hora; usada a última versão conferida"}</Text> : null}
+              </Recolhivel>
               <Text style={styles.small}>Estimativas geradas por software com base na Lei 8.213/91 e na IN PRES/INSS 128/2022. Não são parecer jurídico e não substituem advogado.</Text>
             </View>
           ) : null}
