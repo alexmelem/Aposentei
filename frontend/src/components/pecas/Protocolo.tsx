@@ -5,6 +5,7 @@ import * as DocumentPicker from "expo-document-picker";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
+import { BotaoAcao } from "@/src/components/BotaoAcao";
 
 /** Depois de emitido: como protocolar e, se o INSS fizer exigência, a resposta pronta. Texto e passos mudam conforme o perfil. */
 export function Protocolo({ p, profissional, onNova, testID }: { p: any; profissional: boolean; onNova: () => void; testID: string }) {
@@ -119,7 +120,7 @@ function Exigencia({ p, profissional, onNova, testID }: { p: any; profissional: 
           {err ? <Text style={[s.small, { color: colors.error }]} testID={`${testID}-erro`}>{err}</Text> : null}
           {busy ? <ActivityIndicator color={colors.brandPrimary} /> : (
             <View style={{ gap: spacing.sm }}>
-              <Pressable testID={`${testID}-arquivo`} onPress={() => enviar(true)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Enviar carta ou print</Text></Pressable>
+              <BotaoAcao testID={`${testID}-arquivo`} onPress={() => enviar(true)} icon="send-outline" title="Enviar carta ou print" />
               <Pressable testID={`${testID}-enviar-texto`} onPress={() => enviar(false)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Usar o texto</Text></Pressable>
             </View>
           )}

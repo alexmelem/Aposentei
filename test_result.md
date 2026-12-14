@@ -152,3 +152,9 @@
 - Escritório: primeiro ato (3 cartões + "Fui convidado para uma equipe"), seletor de espaço no topo, aba Serviços com travas
 - Consumidor: Caminhos levam ao fluxo real; análise preliminar mostra só conformidade + "Como dar entrada no Meu INSS" + balões de serviços pagos; quiz pede nascimento/sexo/benefício/negativa antes; documentos reduzidos aos usados pelos serviços; aviso de documento ilegível/outro tipo no topo
 - Planos -> forma de pagamento (Pix/Boleto/Cartão); admin interno sem custo
+
+## Iteration 287 (main agent) — Visão Geral da empresa, créditos ACBr, botões de ação em destaque
+- GET /api/office/gestao/visao (perfil empresa, não-apoio): saldo em caixa, variação do mês, fluxo por semana (4), a_receber/a_pagar {total,qtd,atrasados}, últimas 6 transações, atividade
+- Frontend: aba Início do espaço Empresa mostra EmpresaVisao (testIDs empresa-visao, visao-saldo, visao-acao-venda|receber|nota|despesa|estoque|impostos, visao-fluxo, visao-receber, visao-pagar, visao-ver-todas, visao-ultimas); ações abrem a aba Gestão na sub-aba certa
+- Créditos ACBr (conta da plataforma): GET /api/admin/acbr/cota, PUT /api/admin/acbr/cota {limite}; laço de 30 min avisa equipe (e-mail notify_email + notificação aos admins) quando créditos <= limite (padrão 50), máx 1x/24h; ACBr 402 => NF-13 (503) sem cobrar cliente. Conta real hoje = 0 créditos. Admin > Ajustes: card AcbrCreditos (testIDs acbr-creditos, acbr-limite, acbr-limite-salvar, acbr-recarregar). A ACBr não tem API de compra de créditos.
+- BotaoAcao (src/components/BotaoAcao.tsx): botões de salvar/lançar/aplicar/enviar/cadastrar centralizados e em destaque em Gestão, NFS-e, CRM obrigações/prazos, marca, folha, conflitos, margem IA, transferência, office-tools

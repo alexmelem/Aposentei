@@ -10,6 +10,7 @@ import { uploadForm } from "@/src/utils/upload";
 import { CaseSaveBar } from "@/src/components/office/CaseSaveBar";
 import { SoProfissional } from "@/src/components/office/SoProfissional";
 import { VerPontoLido } from "@/src/components/office/VerPontoLido";
+import { BotaoAcao } from "@/src/components/BotaoAcao";
 
 type Aba = "captura" | "leitura" | "ppp" | "prova";
 const ABAS: { k: Aba; t: string }[] = [{ k: "captura", t: "Captura" }, { k: "leitura", t: "CNIS e PPP" }, { k: "ppp", t: "Tempo especial" }, { k: "prova", t: "Sem PPP" }];
@@ -202,7 +203,7 @@ function OfficeTools() {
             <TextInput testID="tools-fun" style={s.input} value={fun} onChangeText={setFun} placeholder="Funções (separe com vírgula)" placeholderTextColor={colors.muted} />
             <TextInput testID="tools-ag" style={s.input} value={ag} onChangeText={setAg} placeholder="Agentes (ex.: ruido, solvente:tolueno)" placeholderTextColor={colors.muted} />
           </>) : null}
-          <Pressable testID="tools-add-period" style={s.outline} onPress={addPeriodo}><Text style={s.outlineT}>Adicionar período</Text></Pressable>
+          <BotaoAcao testID="tools-add-period" onPress={addPeriodo} icon="plus-circle-outline" title="Adicionar período" />
           {periodos.map((p, i) => (
             <View key={i} style={s.row}>
               <Text style={[s.small, { flex: 1 }]}>{p.inicio} a {p.fim}{p.funcoes.length ? ` · ${p.funcoes.join(", ")}` : ""}{p.agentes.length ? ` · ${p.agentes.map((a: any) => a.nome).join(", ")}` : ""}</Text>

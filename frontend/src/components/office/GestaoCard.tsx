@@ -1,0 +1,189 @@
+import { useCallback, useEffect, useState } from "react";
+import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
+import { colors, spacing } from "@/src/theme";
+import { api } from "@/src/utils/api";
+import { msgErro } from "@/src/utils/erro";
+import { cs, money } from "./crm/estilo";
+import { Opcoes } from "./crm/Folha";
+import { NfseCard } from "./NfseCard";
+import { BotaoAcao } from "@/src/components/BotaoAcao";
+
+const hojeBr = () => { const d = new Date(); return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`; };
+const iso = (br: string) => { const m = br.match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ""; };
+const num = (t: string) => Number(String(t).replace(/\./g, "").replace(",", "."));
+const br = (i: string) => (i ? `${i.slice(8, 10)}/${i.slice(5, 7)}/${i.slice(0, 4)}` : "");
+const In = (p: any) => <TextInput placeholderTextColor={colors.muted} style={[cs.input, p.style]} {...p} />;
+
+function useCarga<T>(url: string) {
+  const [d, setD] = useState<T | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const load = useCallback(() => api<T>(url).then((x) => { setD(x); setErr(null); }).catch((e) => setErr(msgErro(e))), [url]);
+  useEffect(() => { load(); }, [load]);
+  return { d, err, setErr, load };
+}
+
+function Financeiro({ tipoInicial }: { tipoInicial?: string }) {
+  const [mes, setMes] = useState("");
+  const { d, err, setErr, load } = useCarga<any>(`/office/gestao/financeiro${mes ? `?mes=${mes}` : ""}`);
+  const [f, setF] = useState({ tipo: tipoInicial || "receber", descricao: "", valor: "", venc: hojeBr() });
+  const [apagar, setApagar] = useState<string | null>(null);
+  const salvar = async () => { try { await api("/office/gestao/lancamentos", { method: "POST", body: JSON.stringify({ tipo: f.tipo, descricao: f.descricao, valor: num(f.valor), vencimento: iso(f.venc) }) }); setF({ ...f, descricao: "", valor: "" }); load(); } catch (e) { setErr(msgErro(e)); } };
+  const mudar = async (id: string, body: any) => { try { await api(`/office/gestao/lancamentos/${id}`, { method: "PATCH", body: JSON.stringify(body) }); load(); } catch (e) { setErr(msgErro(e)); } };
+  if (!d) return err ? <Text style={cs.err}>{err}</Text> : <ActivityIndicator color={colors.brandPrimary} />;
+  const fl = d.fluxo;
+  const ant = (n: number) => { const [a, m] = d.mes.split("-").map(Number); const x = new Date(a, m - 1 + n, 1); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}`; };
+  return (
+    <View style={{ gap: spacing.md }} testID="gest-fin">
+      <View style={[cs.row, { justifyContent: "space-between" }]}>
+        <Pressable testID="gest-fin-ant" onPress={() => setMes(ant(-1))} style={[cs.chip, { minWidth: 48, alignItems: "center" }]}><Text style={cs.chipT}>‹</Text></Pressable>
+        <Text style={cs.nome}>Fluxo de caixa {d.mes.slice(5)}/{d.mes.slice(0, 4)}</Text>
+        <Pressable testID="gest-fin-prox" onPress={() => setMes(ant(1))} style={[cs.chip, { minWidth: 48, alignItems: "center" }]}><Text style={cs.chipT}>›</Text></Pressable>
+      </View>
+      <View style={cs.card} testID="gest-fluxo">
+        <Text style={cs.t}>Entradas {money(fl.entradas)} · Saídas {money(fl.saidas)}</Text>
+        <Text style={[cs.nome, { color: fl.saldo_mes >= 0 ? colors.success : colors.error }]}>Saldo do mês {money(fl.saldo_mes)}</Text>
+        <Text style={cs.p}>A receber {money(fl.a_receber)} · A pagar {money(fl.a_pagar)} · Previsto {money(fl.previsto)}</Text>
+        {fl.atrasado_receber || fl.atrasado_pagar ? <Text style={cs.err}>Em atraso: receber {money(fl.atrasado_receber)} · pagar {money(fl.atrasado_pagar)}</Text> : null}
+      </View>
+      <View style={cs.card}>
+        <Text style={cs.label}>Novo lançamento</Text>
+        <Opcoes itens={[["receber", "A receber"], ["pagar", "A pagar"]]} valor={f.tipo} onMudar={(v) => setF({ ...f, tipo: v })} prefixo="gest-lanc-tipo" />
+        <In testID="gest-lanc-desc" value={f.descricao} onChangeText={(t: string) => setF({ ...f, descricao: t })} placeholder="Descrição (ex.: mensalidade de dezembro)" />
+        <View style={cs.row}>
+          <View style={{ flex: 1 }}><In testID="gest-lanc-valor" value={f.valor} onChangeText={(t: string) => setF({ ...f, valor: t })} placeholder="Valor" keyboardType="decimal-pad" /></View>
+          <View style={{ flex: 1 }}><In testID="gest-lanc-venc" value={f.venc} onChangeText={(t: string) => setF({ ...f, venc: t })} placeholder="Vence (dd/mm/aaaa)" /></View>
+        </View>
+        <BotaoAcao testID="gest-lanc-salvar" disabled={f.descricao.length < 2 || !(num(f.valor) > 0) || !iso(f.venc)} onPress={salvar} icon="plus-circle-outline" title="Lançar" />
+      </View>
+      {err ? <Text style={cs.err}>{err}</Text> : null}
+      {d.lancamentos.map((l: any) => (
+        <View key={l.lanc_id} style={[cs.card, cs.row, { flexWrap: "wrap" }]} testID="gest-lanc">
+          <View style={{ flex: 1, minWidth: 180 }}>
+            <Text style={cs.t}>{l.tipo === "receber" ? "↓ " : "↑ "}{l.descricao}{l.cliente_nome ? ` · ${l.cliente_nome}` : ""}</Text>
+            <Text style={[cs.p, l.situacao === "atrasado" && { color: colors.error }]}>{money(l.valor)} · vence {br(l.vencimento)} · {l.situacao === "pago" ? `pago em ${br(l.pago_em)}` : l.situacao}</Text>
+          </View>
+          <Pressable testID="gest-lanc-pago" onPress={() => mudar(l.lanc_id, { pago: !l.pago_em })} style={[cs.chip, !l.pago_em && cs.chipOn]}><Text style={[cs.chipT, !l.pago_em && cs.chipTOn]}>{l.pago_em ? "Desfazer" : l.tipo === "receber" ? "Recebido" : "Pago"}</Text></Pressable>
+          <Pressable testID="gest-lanc-remover" onPress={() => (apagar === l.lanc_id ? mudar(l.lanc_id, { remover: true }) : setApagar(l.lanc_id))} style={cs.chip}><Text style={[cs.chipT, { color: colors.error }]}>{apagar === l.lanc_id ? "Confirmar exclusão" : "Excluir"}</Text></Pressable>
+        </View>
+      ))}
+      <Text style={cs.p}>Notas emitidas entram sozinhas em “a receber”; notas de fornecedor lançadas entram em “a pagar”. Você recebe aviso na véspera e no atraso.</Text>
+    </View>
+  );
+}
+
+function NotasRecebidas() {
+  const { d, err, setErr, load } = useCarga<any>("/office/gestao/notas-recebidas");
+  const [f, setF] = useState({ fornecedor: "", numero: "", valor: "", emissao: hojeBr(), venc: "" });
+  const salvar = async () => { try { await api("/office/gestao/notas-recebidas", { method: "POST", body: JSON.stringify({ fornecedor: f.fornecedor, numero: f.numero, valor: num(f.valor), emissao: iso(f.emissao), vencimento: iso(f.venc) }) }); setF({ fornecedor: "", numero: "", valor: "", emissao: hojeBr(), venc: "" }); load(); } catch (e) { setErr(msgErro(e)); } };
+  return (
+    <View style={{ gap: spacing.md }} testID="gest-nr">
+      <View style={cs.card}>
+        <Text style={cs.label}>Lançar nota de fornecedor</Text>
+        <In testID="gest-nr-forn" value={f.fornecedor} onChangeText={(t: string) => setF({ ...f, fornecedor: t })} placeholder="Fornecedor" />
+        <View style={cs.row}><View style={{ flex: 1 }}><In testID="gest-nr-num" value={f.numero} onChangeText={(t: string) => setF({ ...f, numero: t })} placeholder="Nº da nota" /></View><View style={{ flex: 1 }}><In testID="gest-nr-valor" value={f.valor} onChangeText={(t: string) => setF({ ...f, valor: t })} placeholder="Valor" keyboardType="decimal-pad" /></View></View>
+        <View style={cs.row}><View style={{ flex: 1 }}><In testID="gest-nr-emissao" value={f.emissao} onChangeText={(t: string) => setF({ ...f, emissao: t })} placeholder="Emissão" /></View><View style={{ flex: 1 }}><In testID="gest-nr-venc" value={f.venc} onChangeText={(t: string) => setF({ ...f, venc: t })} placeholder="Vencimento" /></View></View>
+        <BotaoAcao testID="gest-nr-salvar" disabled={!iso(f.venc) || !iso(f.emissao) || !(num(f.valor) > 0)} onPress={salvar} icon="plus-circle-outline" title="Lançar (vira conta a pagar)" />
+      </View>
+      {err ? <Text style={cs.err}>{err}</Text> : null}
+      {(d?.notas || []).map((n: any) => <View key={n.nr_id} style={cs.card}><Text style={cs.t}>NF {n.numero} · {n.fornecedor}</Text><Text style={cs.p}>{money(n.valor)} · emitida {br(n.emissao)} · vence {br(n.vencimento)}</Text></View>)}
+    </View>
+  );
+}
+
+function Estoque({ venda }: { venda?: boolean }) {
+  const { d, err, setErr, load } = useCarga<any>("/office/gestao/estoque");
+  const [vendido, setVendido] = useState<string | null>(null);
+  const [f, setF] = useState({ nome: "", unidade: "un", minimo: "", preco: "" });
+  const [qtd, setQtd] = useState<Record<string, string>>({});
+  const criar = async () => { try { await api("/office/gestao/estoque", { method: "POST", body: JSON.stringify({ nome: f.nome, unidade: f.unidade || "un", minimo: num(f.minimo || "0"), preco: num(f.preco || "0") }) }); setF({ nome: "", unidade: "un", minimo: "", preco: "" }); load(); } catch (e) { setErr(msgErro(e)); } };
+  const mov = async (id: string, tipo: string, ehVenda = false) => {
+    try {
+      const r = await api<any>(`/office/gestao/estoque/${id}/mov`, { method: "POST", body: JSON.stringify({ tipo, qtd: num(qtd[id] || "1"), venda: ehVenda }) });
+      setVendido(ehVenda && r.lanc_id ? "Venda registrada: o valor entrou em “a receber” no Financeiro." : null); setErr(null); load();
+    } catch (e) { setErr(msgErro(e)); }
+  };
+  const itens = (d?.itens || []).filter((i: any) => !venda || i.preco);  // na venda, só o que tem preço
+  return (
+    <View style={{ gap: spacing.md }} testID="gest-est">
+      {venda ? (
+        <View style={[cs.card, { borderColor: colors.success }]} testID="gest-venda-dica">
+          <Text style={cs.nome}>Nova venda</Text>
+          <Text style={cs.p}>Escolha o produto, informe a quantidade e toque em “Vender”. O estoque baixa e o valor entra sozinho em “a receber”.</Text>
+          {d && !itens.length ? <Text style={cs.p}>Nenhum produto com preço de venda ainda. Cadastre abaixo com o preço.</Text> : null}
+        </View>
+      ) : null}
+      {vendido ? <Text style={[cs.p, { color: colors.success, fontWeight: "700" }]} testID="gest-venda-ok">{vendido}</Text> : null}
+      <View style={cs.card}>
+        <Text style={cs.label}>Novo item</Text>
+        <In testID="gest-est-nome" value={f.nome} onChangeText={(t: string) => setF({ ...f, nome: t })} placeholder="Produto" />
+        <View style={cs.row}><View style={{ flex: 1 }}><In testID="gest-est-un" value={f.unidade} onChangeText={(t: string) => setF({ ...f, unidade: t })} placeholder="Unidade" /></View><View style={{ flex: 1 }}><In testID="gest-est-min" value={f.minimo} onChangeText={(t: string) => setF({ ...f, minimo: t })} placeholder="Estoque mínimo" keyboardType="decimal-pad" /></View></View>
+        <In testID="gest-est-preco" value={f.preco} onChangeText={(t: string) => setF({ ...f, preco: t })} placeholder="Preço de venda (opcional)" keyboardType="decimal-pad" />
+        <BotaoAcao testID="gest-est-criar" disabled={f.nome.length < 2} onPress={criar} icon="plus-circle-outline" title="Adicionar item" />
+      </View>
+      {err ? <Text style={cs.err}>{err}</Text> : null}
+      {(venda && itens.length ? itens : d?.itens || []).map((i: any) => (
+        <View key={i.item_id} style={[cs.card, i.baixo && { borderColor: colors.warning }]} testID="gest-est-item">
+          <Text style={cs.t}>{i.nome} · saldo {i.saldo} {i.unidade}{i.preco ? ` · ${money(i.preco)}` : ""}{i.baixo ? " · ⚠ no mínimo, hora de repor" : ""}</Text>
+          <View style={[cs.row, { flexWrap: "wrap" }]}>
+            <In testID="gest-est-qtd" value={qtd[i.item_id] || ""} onChangeText={(t: string) => setQtd({ ...qtd, [i.item_id]: t })} placeholder="Qtd" keyboardType="decimal-pad" style={{ width: 90 }} />
+            <Pressable testID="gest-est-entrada" onPress={() => mov(i.item_id, "entrada")} style={cs.chip}><Text style={cs.chipT}>+ Entrada</Text></Pressable>
+            <Pressable testID="gest-est-saida" onPress={() => mov(i.item_id, "saida")} style={cs.chip}><Text style={cs.chipT}>− Saída</Text></Pressable>
+            {i.preco ? <Pressable testID="gest-est-venda" onPress={() => mov(i.item_id, "saida", true)} style={[cs.chip, cs.chipOn]}><Text style={[cs.chipT, cs.chipTOn]}>Vender (lança a receber)</Text></Pressable> : null}
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function Impostos() {
+  const { d, err, setErr, load } = useCarga<any>("/office/gestao/impostos");
+  const salvar = async (regime: string, tem: boolean) => { try { await api("/office/gestao/impostos", { method: "PUT", body: JSON.stringify({ regime, tem_funcionarios: tem }) }); load(); } catch (e) { setErr(msgErro(e)); } };
+  if (!d) return err ? <Text style={cs.err}>{err}</Text> : <ActivityIndicator color={colors.brandPrimary} />;
+  return (
+    <View style={{ gap: spacing.md }} testID="gest-imp">
+      <View style={cs.card}>
+        <Text style={cs.label}>Regime da empresa</Text>
+        <Opcoes itens={d.regimes.map((r: string) => [r, r])} valor={d.cfg.regime || ""} onMudar={(v) => salvar(v, !!d.cfg.tem_funcionarios)} prefixo="gest-imp-regime" />
+        <Opcoes itens={[["sim", "Com funcionários"], ["nao", "Sem funcionários"]]} valor={d.cfg.tem_funcionarios ? "sim" : "nao"} onMudar={(v) => d.cfg.regime && salvar(d.cfg.regime, v === "sim")} prefixo="gest-imp-func" />
+      </View>
+      {err ? <Text style={cs.err}>{err}</Text> : null}
+      {d.itens.map((o: any, i: number) => (
+        <View key={i} style={cs.card} testID="gest-imp-item"><Text style={cs.t}>{o.nome}</Text><Text style={cs.p}>Competência {o.competencia} · vence {o.vencimento_br}</Text>{o.dica ? <Text style={[cs.p, { fontStyle: "italic" }]}>{o.dica}</Text> : null}</View>
+      ))}
+      {d.cfg.regime && !d.itens.length ? <Text style={cs.p}>Nada vencendo agora.</Text> : null}
+    </View>
+  );
+}
+
+/** Aba Gestão do Meu escritório: financeiro em todos os perfis; notas fiscais na empresa e na contabilidade; notas lançadas, estoque e impostos na empresa. */
+export function GestaoCard({ kind, abaInicial, tipoInicial }: { kind: string; abaInicial?: string; tipoInicial?: string }) {
+  const [ativ, setAtiv] = useState<string | null>(null);
+  useEffect(() => { if (kind === "empresa") api<any>("/office/gestao/impostos").then((r) => setAtiv(r.cfg?.atividade || "ambos")).catch(() => setAtiv("ambos")); }, [kind]);
+  const servico = kind === "contabil" || (kind === "empresa" && ativ !== "comercio");
+  const estoque = kind === "empresa" && ativ !== "servico";
+  const abas: [string, string][] = [["fin", "Financeiro"], ...(servico ? [["nfse", "Notas fiscais"]] as [string, string][] : []),
+    ...(kind === "empresa" ? [["nr", "Notas lançadas"]] as [string, string][] : []), ...(estoque ? [["est", "Estoque"]] as [string, string][] : []),
+    ...(kind === "empresa" ? [["imp", "Impostos"]] as [string, string][] : [])];
+  const [aba, setAba] = useState(abaInicial === "venda" ? "est" : abaInicial || "fin");
+  const [errAtiv, setErrAtiv] = useState<string | null>(null);
+  const mudarAtiv = async (v: string) => {
+    const antes = ativ; setAtiv(v); setAba("fin"); setErrAtiv(null);
+    try { await api("/office/gestao/atividade", { method: "PUT", body: JSON.stringify({ atividade: v }) }); }
+    catch (e) { setAtiv(antes); setErrAtiv(msgErro(e)); }
+  };
+  return (
+    <View style={{ gap: spacing.md }} testID="gestao">
+      {kind === "empresa" && ativ ? (
+        <View style={cs.card} testID="gestao-ativ">
+          <Text style={cs.label}>O que a empresa faz</Text>
+          <Opcoes itens={[["servico", "Presta serviço"], ["comercio", "Vende produtos (estoque)"], ["ambos", "Os dois"]]} valor={ativ} onMudar={mudarAtiv} prefixo="gestao-ativ" />
+          <Text style={cs.p}>{ativ === "servico" ? "Notas de serviço (NFS-e), contratos e cobrança." : ativ === "comercio" ? "Estoque com preço, venda que já lança o valor a receber e aviso de reposição." : "Notas de serviço e estoque juntos."} O CRM acompanha a escolha.</Text>
+          {errAtiv ? <Text style={cs.err} testID="gestao-ativ-erro">{errAtiv}</Text> : null}
+        </View>
+      ) : null}
+      <Opcoes itens={abas} valor={aba} onMudar={setAba} prefixo="gestao-aba" />
+      {aba === "fin" ? <Financeiro tipoInicial={tipoInicial} /> : aba === "nfse" ? <NfseCard /> : aba === "nr" ? <NotasRecebidas /> : aba === "est" ? <Estoque venda={abaInicial === "venda"} /> : <Impostos />}
+    </View>
+  );
+}

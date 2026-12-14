@@ -4,9 +4,10 @@ import * as DocumentPicker from "expo-document-picker";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
+import { BotaoAcao } from "@/src/components/BotaoAcao";
 
 /** Marca nos PDFs: nome sempre; logo e cor só com a taxa de marca própria ativa. */
-export function BrandCard({ officeId, owner }: { officeId: string; owner: boolean }) {
+export function BrandCard({ officeId, owner, onNome }: { officeId: string; owner: boolean; onNome?: () => void }) {
   const h = { headers: { "X-Office-Id": officeId } };
   const [m, setM] = useState<any>(null);
   const [cor, setCor] = useState("");
@@ -25,7 +26,7 @@ export function BrandCard({ officeId, owner }: { officeId: string; owner: boolea
   const valida = /^#[0-9A-Fa-f]{6}$/.test(cor);
   const salvarNome = async () => {
     if ((nome.match(/\p{L}/gu) || []).length < 3) { setMsg("O nome precisa de pelo menos 3 letras."); return; }
-    try { await api("/office/marca", { method: "POST", body: JSON.stringify({ nome: nome.trim() }), ...h }); setMsg("Nome do escritório corrigido."); load(); }
+    try { await api("/office/marca", { method: "POST", body: JSON.stringify({ nome: nome.trim() }), ...h }); setMsg("Nome do escritório corrigido."); load(); onNome?.(); }
     catch (e: any) { let t = "Não foi possível salvar o nome."; try { t = JSON.parse(String(e?.message)).texto || t; } catch {} setMsg(t); }
   };
   const enviarLogo = async () => {
@@ -52,7 +53,7 @@ export function BrandCard({ officeId, owner }: { officeId: string; owner: boolea
           <Text style={s.small}>Nome do escritório no cabeçalho (corrija se precisar):</Text>
           <View style={s.row}>
             <TextInput testID="brand-nome" style={[s.input, { flex: 1, minWidth: 180 }]} value={nome} onChangeText={setNome} maxLength={120} placeholder="Nome do escritório" placeholderTextColor={colors.muted} />
-            <Pressable testID="brand-nome-save" style={[s.outline, nome.trim() === (m.nome || "") && { opacity: 0.4 }]} onPress={salvarNome} disabled={nome.trim() === (m.nome || "")}><Text style={s.outlineT}>Salvar nome</Text></Pressable>
+            <BotaoAcao testID="brand-nome-save" disabled={nome.trim() === (m.nome || "")} onPress={salvarNome} icon="content-save-outline" title="Salvar nome" />
           </View>
         </View>
         {m.cores_sugeridas?.length ? (
@@ -74,13 +75,9 @@ export function BrandCard({ officeId, owner }: { officeId: string; owner: boolea
             <Text style={s.small}>Assim o cabeçalho sai nos PDFs e no Word.</Text>
           </View>
         ) : null}
-        <View style={s.row}>
-          <TextInput testID="brand-color" style={[s.input, { flex: 1, minWidth: 140 }]} value={cor} onChangeText={setCor} placeholder="#8B3A2E" autoCapitalize="none" placeholderTextColor={colors.muted} />
-          <Pressable testID="brand-color-save" style={s.outline} onPress={() => salvarCor()}><Text style={s.outlineT}>Salvar cor</Text></Pressable>
-        </View>
-        <Pressable testID="brand-logo" style={s.outline} disabled={busy} onPress={enviarLogo}>
-          {busy ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.outlineT}>{m.tem_logo ? "Trocar logo" : "Enviar logo"}</Text>}
-        </Pressable>
+        <TextInput testID="brand-color" style={s.input} value={cor} onChangeText={setCor} placeholder="#8B3A2E" autoCapitalize="none" placeholderTextColor={colors.muted} />
+        <BotaoAcao testID="brand-color-save" onPress={() => salvarCor()} icon="content-save-outline" title="Salvar cor" />
+        <BotaoAcao testID="brand-logo" loading={busy} onPress={enviarLogo} icon="paperclip" title={m.tem_logo ? "Trocar logo" : "Enviar logo"} />
       </>) : null}
       {msg ? <Text testID="brand-msg" style={[s.small, { color: /^(Cor salva|Logo enviada|Nome do escritório corrigido)/.test(msg) ? colors.success : colors.error }]}>{msg}</Text> : null}
     </View>

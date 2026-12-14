@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 
 import { useFocusEffect } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { BotaoAcao } from "@/src/components/BotaoAcao";
 
 const brl = (v: number) => `R$ ${v.toFixed(2).replace(".", ",")}`;
 
@@ -40,7 +41,7 @@ export function MargemIA() {
           {p.acima ? (<>
             {p.planos.map((x: any) => <Text key={x.plano} style={s.p}>• {x.nome}: {brl(x.mensal_atual)} → {x.mensal_sugerido ? brl(x.mensal_sugerido) : "sem mudança"} por mês</Text>)}
             <TextInput testID={`qia-margem-${p.perfil}-resp`} value={resp} onChangeText={setResp} placeholder="Responsável pela mudança" placeholderTextColor={colors.muted} style={s.input} />
-            <Pressable testID={`qia-margem-${p.perfil}-aplicar`} onPress={() => aplicar(p)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Aplicar novos preços</Text></Pressable>
+            <BotaoAcao testID={`qia-margem-${p.perfil}-aplicar`} onPress={() => aplicar(p)} icon="check-circle-outline" title="Aplicar novos preços" />
           </>) : null}
         </View>
       ))}
@@ -55,7 +56,7 @@ export function MargemIA() {
           {p.mensal_sugerido ? (<>
             <Text style={s.p}>Sugestão: preço {brl(p.mensal_sugerido)}/mês ou {p.creditos_sugeridos} créditos por mês.</Text>
             <TextInput testID={`qia-pf-${p.plano}-resp`} value={resp} onChangeText={setResp} placeholder="Responsável pela mudança" placeholderTextColor={colors.muted} style={s.input} />
-            <Pressable testID={`qia-pf-${p.plano}-preco`} onPress={() => aplicarPf(p, "preco")} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Aplicar novo preço</Text></Pressable>
+            <BotaoAcao testID={`qia-pf-${p.plano}-preco`} onPress={() => aplicarPf(p, "preco")} icon="check-circle-outline" title="Aplicar novo preço" />
             <Pressable testID={`qia-pf-${p.plano}-creditos`} onPress={() => aplicarPf(p, "creditos")} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Ajustar os créditos</Text></Pressable>
           </>) : null}
         </View>

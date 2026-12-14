@@ -6,6 +6,7 @@ import { API_URL, api } from "@/src/utils/api";
 import { CancelarAssinatura } from "./CancelarAssinatura";
 import { compraNoApp } from "@/src/utils/compras";
 import { abrirPagamento } from "@/src/utils/pagamento";
+import { BotaoAcao } from "@/src/components/BotaoAcao";
 
 /** Um serviço contratado: andamento, próximo passo, resultados (abrir, baixar, enviar por e-mail) e para onde o resultado segue. */
 export function FuncaoCard({ f, pro, tok, sugestoes = [], plano, onDone }: { f: any; pro: boolean; tok: string; sugestoes?: any[]; plano?: boolean; onDone?: () => void }) {
@@ -60,7 +61,7 @@ export function FuncaoCard({ f, pro, tok, sugestoes = [], plano, onDone }: { f: 
             <View style={{ gap: spacing.xs }}>
               <TextInput testID={`funcao-res-${x.id}-email`} value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" style={s.input}
                 placeholder={pro ? "E-mail do cliente" : "Seu e-mail (vazio = e-mail da conta)"} placeholderTextColor={colors.muted} />
-              <Pressable testID={`funcao-res-${x.id}-confirmar`} onPress={() => enviar(x)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Enviar</Text></Pressable>
+              <BotaoAcao testID={`funcao-res-${x.id}-confirmar`} onPress={() => enviar(x)} icon="send-outline" title="Enviar" />
             </View>
           ) : null}
         </View>

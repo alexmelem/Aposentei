@@ -1,0 +1,53 @@
+{
+  "summary": "Iter284: tested the company Overview (Visão Geral), atividade, the admin ACBr credit quota, the centered BotaoAcao buttons, and a full tour of Meu escritório in the empresa and contabil profiles. Backend: 12/12 new tests pass (iter284) and 17/17 iter283 regression tests pass. GET /office/gestao/visao numbers are correct for saldo, mov_mes, 4 weeks, a_receber/a_pagar with atrasados, ultimas, paid/unpaid toggle and remove. Contabil gets 403 GE-01 and apoio gets 403. atividade servico/comercio/ambos changes the quick actions as specified. Admin ACBr cota returns creditos=0 and baixo=true, PUT limite works, non-admin gets 401/403. Frontend (390x844 and 1920x1080): Overview renders with numbers matching the API. Despesa opens Financeiro with 'A pagar' preselected, a Lançar from the UI is saved and A Pagar updates on Início. Estoque, Ver todas, Emitir Nota (NFS-e), Impostos and Cobrança all open the right tab. gest-lanc-salvar, gest-nr-salvar, gest-est-criar, brand-nome-save and brand-color-save are centered (center x 195 = parent center) and actually save. The ACBr card works: limite saved, Recarregar opens console.acbr.api.br. Found and FIXED one real 500: GET /api/espaco/funcoes (Clientes tab) crashed for any office with Marca própria active. Not tested in the UI: folha-* (blocked by the paid Folha add-on, 402), crm-prazos-salvar, crm-obrig-venc-salvar, crm-obrig-nota-salvar (need a client with a tax regime) and nf-emit-salvar (not clicked, to avoid calling ACBr).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/espaco/funcoes", "issue": "FIXED BY T1: 500 AttributeError: 'bool' object has no attribute 'get' (server.py ~23504). cobranca.py:564/571 saves subscriptions.marca_propria=True (bool), but espaco_funcoes did (sub.get(k) or {}).get('ativa') for k in (ia, folha, peca, marca_propria). The Clientes tab of Meu escritório threw a console 500 for every office that bought Marca própria (26 subscriptions in the DB have marca_propria=True). Fix: accept a bool, else dict.get('ativa'). Regression test added.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "PUT /api/admin/acbr/cota", "issue": "PUT sets alertado_em=None, and AcbrCreditos.salvar() calls load() (GET) right away. While credits are low (now 0), every save of the limit immediately re-sends the 'Créditos da ACBr esgotados' email and in-app notice to all admins (seen: alertado_em moved to 22:26 right after a UI save). Saving repeatedly spams the team. Suggest re-arming only when the new limit crosses the current balance, or not re-alerting within 24h."},
+      {"endpoint": "GET /api/office/gestao/visao", "issue": "Loads up to 20000 gestao_lanc rows into memory on every request and computes in Python. Fine now, but consider a Mongo aggregation or a date-limited projection for large companies."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "AcbrCreditos (Admin > Ajustes)", "issue": "On 390px the 'Salvar' button sticks out past the card's right edge and the viewport (button x=306, w=86, right edge 392 > card ~372). The TextInput with flex:1 does not shrink on web (no minWidth:0). It also does not use the centered BotaoAcao the user asked for. Fix: give the input minWidth:0, or put a BotaoAcao 'Salvar limite' below the input. Reference: src/components/admin/AcbrCreditos.tsx:42-46", "testID": "acbr-limite-salvar", "priority": "MEDIUM"},
+      {"component": "EmpresaVisao quick actions", "issue": "On 390px the 'Nova Venda' label is cut to 'Nova Ve…' (4 cards of 81px, numberOfLines=1, fontSize 13). Fix: allow 2 lines or use a smaller font / adjustsFontSizeToFit. Reference: src/components/office/EmpresaVisao.tsx:68", "testID": "visao-acao-venda", "priority": "LOW"},
+      {"component": "EmpresaVisao chart", "issue": "On mobile the week labels wrap to 'Semana / 1'. Use 'Sem 1' or numberOfLines=1. Reference: EmpresaVisao.tsx:83", "testID": "visao-fluxo", "priority": "LOW"},
+      {"component": "CRM tab (contabil/empresa)", "issue": "On 390x844 the floating 'Novo cliente' button covers the '✨ Personalizar o CRM' chip in the first view (overlap visible).", "testID": "crm FAB", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Visão Geral > Nova Venda", "issue": "'Nova Venda' does the same thing as 'Estoque' (onAbrir('est')). It does not open a sale flow, such as a stock exit with the 'venda' flag preselected, or Financeiro with 'A receber'.", "affected_testIDs": ["visao-acao-venda", "visao-acao-estoque"]},
+      {"flow": "Gestão > O que a empresa faz", "issue": "mudarAtiv swallows PUT errors (.catch(() => {})), so the UI shows the new atividade even if saving failed. Reference: GestaoCard.tsx:154", "affected_testIDs": ["gestao-ativ-servico", "gestao-ativ-comercio", "gestao-ativ-ambos"]},
+      {"flow": "Conta > Marca: salvar nome", "issue": "After brand-nome-save the office name in the header card (espaço seletor) keeps the old name until reload. The Overview subtitle updates.", "affected_testIDs": ["brand-nome-save"]}
+    ],
+    "design_issues": [
+      {"screen": "AcbrCreditos", "issues": ["The text 'a equipe foi avisada por e-mail e no app' shows whenever baixo=true, even if alertado_br is empty (no notice was sent yet)."]},
+      {"screen": "BrandCard", "issues": ["'Enviar logo' (an attach action) is still an outline button, not the centered BotaoAcao, which goes against the user's request for attach/save buttons."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter284_visao_acbr.py", "/app/backend/tests/ui_setup_iter284.py", "/app/test_reports/pytest/iter284.xml"],
+  "action_items": [
+    "AcbrCreditos.tsx: fix the 'Salvar' button overflowing the card at 390px (minWidth:0 on the TextInput, or a BotaoAcao below it).",
+    "Stop the ACBr alert from re-sending on every limit save (PUT /admin/acbr/cota sets alertado_em=None, then GET alerts again right away).",
+    "EmpresaVisao: avoid 'Nova Ve…' truncation and the 'Semana / 1' wrap on mobile; make 'Nova Venda' open a real sale flow, not the same screen as Estoque.",
+    "GestaoCard.mudarAtiv: show the error and roll back when the PUT fails.",
+    "Refresh the espaço seletor/header after saving the brand name.",
+    "Review the T1 fix in server.py espaco_funcoes (marca_propria stored as bool) and consider making the subscriptions schema consistent: bool for marca_propria vs dicts for ia/folha.",
+    "Retest UI for folha-pc-salvar, folha-nova-salvar, folha-func-salvar, crm-prazos-salvar, crm-obrig-venc-salvar and crm-obrig-nota-salvar, which need seeded paid Folha and clients with a tax regime. Code shows folha-func-salvar sits in a flexWrap row, so no overlap is expected."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 27.9k lines; the new gestão/visão and ACBr code adds to it. Consider moving them into modules (gestao.py, acbr_cota.py).",
+    "EmpresaVisao only shows load errors when there is no data yet (err is ignored once d exists), so a failed refresh is silent.",
+    "app/folha/[eid].tsx imports styles from the './index' route file; this works but mixes route and shared modules.",
+    "No deprecated expo packages (expo-av, expo-barcode-scanner, expo-background-fetch) and no SafeAreaView imported from react-native."
+  ],
+  "updated_files": ["/app/backend/server.py (espaco_funcoes: ativo handles marca_propria stored as bool)", "/app/backend/tests/test_iter284_visao_acbr.py", "/app/backend/tests/ui_setup_iter284.py"],
+  "success_rate": {"backend": "100% (12/12 iter284 + 17/17 iter283 after the T1 fix to /espaco/funcoes)", "frontend": "about 85%: Overview, actions, navigation, saves and the ACBr card all work; 1 overflow bug and 3 minor layout issues"},
+  "seed_data_creation": "Created TEST_ users and offices (empresa + contabil) plus TEST_ lançamentos, a nota recebida, a stock item and subscription flags (marca_propria/folha) for the UI. All deleted by id via ui_setup_iter284.py cleanup (verified 0 offices, users and subscriptions left). The ACBr limite was restored to 50. Side effect: the ACBr low-credit alert email went to admins about twice during testing (expected by design after PUT).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "UI login trick: create the user with iter169_seed.criar_usuario, then POST /api/me/private-ack, /api/me/perfil-inicial {perfil}, /api/me/consentimento-ia {aceito:true}, then localStorage['inss_facil_token']=JSON.stringify(token) and open /escritorio (see tests/ui_setup_iter284.py setup|cleanup). For admin, POST /api/auth/login returns session_token; on the web the 'Equipe de Suporte Administrativo' chooser must be tapped first, then /admin?tab=ajustes. Folha UI needs a real paid Folha (returns 402 otherwise). Each run of test_acbr_cota_get_e_put sends one real ACBr low-credit alert email to the team.",
+  "rca_of_issue": "/espaco/funcoes 500: cobranca.py writes subscriptions.marca_propria as a bool, while espaco_funcoes assumed every add-on is a dict {'ativa':...}. Reproduced with marca_propria=True giving 500 and the field unset giving 200; after the fix it returns 200 with ativo=True."
+}

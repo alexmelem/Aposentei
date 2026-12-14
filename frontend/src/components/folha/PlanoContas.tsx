@@ -3,6 +3,7 @@ import { Pressable, Text, TextInput, View } from "react-native";
 import { colors, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { s } from "@/app/folha/index";
+import { BotaoAcao } from "@/src/components/BotaoAcao";
 
 /** Plano de contas da empresa: código e nome de cada conta dos lançamentos da folha (vazio usa a sugestão padrão). */
 export function PlanoContas({ eid }: { eid: string }) {
@@ -35,7 +36,7 @@ export function PlanoContas({ eid }: { eid: string }) {
             </View>
           ))}
         </View>
-        <Pressable testID="folha-pc-salvar" onPress={salvar} style={[s.cta, { alignSelf: "flex-start" }]}><Text style={s.ctaT}>Salvar plano de contas</Text></Pressable>
+        <BotaoAcao testID="folha-pc-salvar" onPress={salvar} icon="content-save-outline" title="Salvar plano de contas" />
       </>) : null}
       {msg ? <Text style={[s.small, { color: msg.ok ? colors.success : colors.error, marginTop: spacing.xs }]} testID="folha-pc-msg">{msg.t}</Text> : null}
     </View>

@@ -23501,7 +23501,7 @@ async def espaco_funcoes(ctx=Depends(office_ctx)):
     plano = {"nome": pl.get("nome") or ("Assinatura ativa" if sub.get("status") == "ativa" else None), "status": sub.get("status"), "periodicidade": sub.get("periodicidade"),
              "renova": _iso_all({"x": sub.get("pago_ate")})["x"], "teste_24h": bool(sub.get("teste_24h")), "gerenciar": "/planos",
              "cancelada": bool(sub.get("cancelada_em")), "pode_cancelar": sub.get("status") == "ativa" and not sub.get("cancelada_em") and ctx["role"] == "proprietario" and not sub.get("teste_24h"),
-             "adicionais": [{"chave": k, "nome": _cob.TAXAS[k][0].split(":")[0], "preco": _cob.TAXAS[k][1], "ativo": bool((sub.get(k) or {}).get("ativa")),
+             "adicionais": [{"chave": k, "nome": _cob.TAXAS[k][0].split(":")[0], "preco": _cob.TAXAS[k][1], "ativo": sub.get(k) if isinstance(sub.get(k), bool) else bool((sub.get(k) or {}).get("ativa")),  # marca_propria é gravada como bool
                             "preco_combo": round(_cob.TAXAS[k][1] * (100 - COMBO_PCT) / 100, 2) if k in combo else None, "combo_de": combo.get(k)}
                             for k in ("ia", "folha", "peca", "marca_propria") if k != "folha" or kind in _cob.FOLHA_KINDS if k != "peca" or kind in _cob.PECA_KINDS]}
     return {"perfil": perfil, "plano": plano, "casos": out, "sem_caso": {"funcoes": sem, "sugestoes": sug0}}
@@ -25335,28 +25335,41 @@ CRM_MODELOS = {
                    "titulo_tarefas": "Rotina contábil", "sub_tarefas": "Obrigações, guias e prazos da equipe", "status_ex": "Ex.: Aguardando documentos",
                    "tarefa_ex": "Ex.: Enviar DAS de dezembro"}},
     "empresa": {
-        "funis": {"captacao": ("Solicitações", {"triagem": "Nova solicitação", "proposta": "Levantamento", "contrato": "Aprovada"}),
-                  "trabalho": ("Execução", {"documentacao": "Documentos (PPP, laudos)", "analise": "Análise", "protocolo": "Envio ao INSS / eSocial",
-                                            "acompanhamento": "Acompanhamento", "recurso": "Pendências"}),
-                  "pos": ("Histórico", {"ativo": "Colaboradores ativos", "concluido": "Casos finalizados"})},
-        "categorias": {"peticao": "PPP e laudos", "audiencia": "Afastamentos e INSS", "diligencia": "eSocial", "prazo": "Rescisões", "outro": "Outras"},
-        "areas": ["Aposentadoria", "Afastamento / auxílio", "PPP e insalubridade", "Rescisão", "Admissão", "Acidente de trabalho", "Outra"],
-        "termos": {"pessoa": "Colaborador", "pessoas": "Colaboradores", "valor": "Custo estimado", "iniciar": "Iniciar execução", "processo": "Matrícula ou nº do benefício", "processo_ex": "Ex.: 001234", "caso": "Solicitação",
-                   "contratado": "Solicitação aprovada", "titulo_funil": "Solicitações dos colaboradores", "sub_funil": "Demandas e execução",
-                   "titulo_tarefas": "Rotina do RH", "sub_tarefas": "Prazos e tarefas da equipe", "status_ex": "Ex.: Aguardando laudo",
-                   "tarefa_ex": "Ex.: Emitir PPP do colaborador"}},
+        "funis": {"captacao": ("Vendas", {"triagem": "Novo contato", "proposta": "Orçamento enviado", "contrato": "Negociação"}),
+                  "trabalho": ("Atendimento", {"documentacao": "Pedido fechado", "analise": "Em execução / entrega", "protocolo": "Faturar (emitir nota)",
+                                               "acompanhamento": "Cobrança", "recurso": "Pendências do cliente"}),
+                  "pos": ("Pós-venda", {"ativo": "Clientes ativos", "concluido": "Inativos"})},
+        "categorias": {"peticao": "Vendas e orçamentos", "audiencia": "Entrega e serviço", "diligencia": "Financeiro e cobrança", "prazo": "Documentos do cliente", "outro": "Outras"},
+        "areas": ["Serviço", "Produto", "Contrato recorrente", "Projeto", "Outra"],
+        "termos": {"pessoa": "Cliente", "pessoas": "Clientes", "valor": "Valor do negócio", "iniciar": "Fechar pedido", "processo": "CPF ou CNPJ do cliente", "processo_ex": "00.000.000/0001-00", "caso": "Pedido",
+                   "contratado": "Pedido fechado", "titulo_funil": "Clientes e vendas", "sub_funil": "Do orçamento ao pós-venda",
+                   "titulo_tarefas": "Rotina da empresa", "sub_tarefas": "Entregas, cobranças e prazos da equipe", "status_ex": "Ex.: Aguardando aprovação do orçamento",
+                   "tarefa_ex": "Ex.: Enviar orçamento revisado"}},
 }
 _CRM_ANTIGAS = {"em_curso": "documentacao"}  # etapa da versão anterior
 
 
 def _crm_m(ctx: dict) -> dict:
     m = CRM_MODELOS.get((ctx.get("office") or {}).get("kind") or "escritorio", CRM_MODELOS["escritorio"])
+    ativ = ((ctx.get("office") or {}).get("gestao_cfg") or {}).get("atividade")
+    if m is CRM_MODELOS["empresa"] and ativ in ("servico", "comercio"):  # etapas do jeito do negócio (as chaves ficam)
+        alvo = {"servico": {"analise": "Serviço em execução", "protocolo": "Faturar (emitir NFS-e)"}, "comercio": {"analise": "Separação e entrega", "protocolo": "Faturar a venda"}}[ativ]
+        m = {**m, "funis": {f: (n, {k: alvo.get(k, v) for k, v in et.items()}) for f, (n, et) in m["funis"].items()},
+             "areas": ["Serviço avulso", "Contrato recorrente", "Projeto", "Outra"] if ativ == "servico" else ["Venda no balcão", "Venda por encomenda", "Revenda / atacado", "Outra"]}
+        m.pop("etapas", None)
+    cu = (ctx.get("office") or {}).get("crm_custom")
+    if cu:  # CRM personalizado (pela IA ou pelo dono): troca só os nomes; as chaves das etapas ficam
+        m = {**m, "funis": {f: (cu.get("funis", {}).get(f, {}).get("nome") or n, {k: (cu.get("funis", {}).get(f, {}).get("etapas") or {}).get(k) or v for k, v in et.items()})
+                            for f, (n, et) in m["funis"].items()},
+             "categorias": {k: (cu.get("categorias") or {}).get(k) or v for k, v in m["categorias"].items()},
+             "areas": cu.get("areas") or m["areas"], "termos": {**m["termos"], **{k: v for k, v in (cu.get("termos") or {}).items() if k in m["termos"]}}}
+        m.pop("etapas", None)
     if "etapas" not in m:
         m["etapas"] = {k: v for _, (_, et) in m["funis"].items() for k, v in et.items()}
         m["funil_da"] = {k: f for f, (_, et) in m["funis"].items() for k in et}
     return m
 CRM_CONTATOS = {"ligacao": "Ligação", "whatsapp": "WhatsApp", "email": "E-mail", "reuniao": "Reunião", "nota": "Anotação"}
-_CRM_CAMPOS = ("name", "cpf", "whatsapp", "email", "area", "processo", "honorarios", "etapa", "status", "responsavel", "situation", "porte", "tem_funcionarios")
+_CRM_CAMPOS = ("name", "cpf", "whatsapp", "email", "area", "processo", "honorarios", "etapa", "status", "responsavel", "situation", "porte", "tem_funcionarios", "uf", "municipio", "prazos")
 
 
 class CrmClienteIn(BaseModel):
@@ -25387,6 +25400,9 @@ class CrmClientePatch(BaseModel):
     situation: Optional[str] = Field(None, max_length=2000)
     porte: Optional[str] = Field(None, pattern=r"^(MEI|ME|EPP|Demais)$")
     tem_funcionarios: Optional[bool] = None
+    uf: Optional[str] = Field(None, pattern=r"^([A-Z]{2})?$")
+    municipio: Optional[str] = Field(None, max_length=80)
+    prazos: Optional[dict] = None  # dia de vencimento próprio do cliente: {"icms": 9, "iss": 15, "cbs": 25, "ibs": 25}
 
 
 class CrmContatoIn(BaseModel):
@@ -25558,6 +25574,7 @@ def _crm_cli_out(c: dict, nomes: dict, abertas: dict, m: dict) -> dict:
             "contratado_em": _aware(c["contratado_em"]).isoformat() if c.get("contratado_em") else None,
             "responsavel": c.get("responsavel") or c.get("created_by"), "responsavel_nome": nomes.get(c.get("responsavel") or c.get("created_by")) or "",
             "situation": c.get("situation") or "", "tarefas_abertas": abertas.get(c["client_id"], 0), "porte": c.get("porte") or "", "tem_funcionarios": bool(c.get("tem_funcionarios")),
+            "uf": c.get("uf") or "", "municipio": c.get("municipio") or "", "prazos": c.get("prazos") or {},
             "created_at": _aware(c["created_at"]).isoformat() if c.get("created_at") else None,
             "atualizado_em": _aware(c["crm_atualizado_em"]).isoformat() if c.get("crm_atualizado_em") else None}
 
@@ -25611,6 +25628,10 @@ async def crm_cliente_editar(cid: str, body: CrmClientePatch, ctx=Depends(crm_ct
     m = _crm_m(ctx)
     if "etapa" in mud and mud["etapa"] not in m["etapas"]:
         raise HTTPException(status_code=422, detail="etapa_invalida")
+    if "prazos" in mud:  # só os prazos que variam por estado/município/regulamento, dia 1 a 31
+        p = mud["prazos"] or {}
+        if any(k not in _rot.DIA_EDITAVEL or not isinstance(v, int) or not 1 <= v <= 31 for k, v in p.items()):
+            raise HTTPException(status_code=422, detail={"codigo": "CC-09", "texto": "Prazo inválido: use um dia de 1 a 31 para ICMS, ISS, CBS ou IBS."})
     if "responsavel" in mud:
         if not _crm_tudo(ctx):
             raise HTTPException(status_code=403, detail="so_proprietario")
@@ -25620,6 +25641,10 @@ async def crm_cliente_editar(cid: str, body: CrmClientePatch, ctx=Depends(crm_ct
     antes = _crm_etapa(c)
     extra = {"contratado_em": now_utc()} if mud.get("etapa") and m["funil_da"][mud["etapa"]] != "captacao" and m["funil_da"][antes] == "captacao" and not c.get("contratado_em") else {}
     await db.office_clients.update_one(_repo(ctx).f({"client_id": cid}), {"$set": {**mud, **extra, "crm_atualizado_em": now_utc()}})
+    if "prazos" in mud:
+        h = datetime.now(TZ).date().replace(day=1) - timedelta(days=1)
+        for k, dia in (mud["prazos"] or {}).items():
+            await _obrig_reprazo(ctx, cid, k, dia, _rot.comp_txt(h.year, h.month))
     if mud.get("etapa") and mud["etapa"] != antes:
         txt = (f"{m['termos']['contratado']}: enviado para {m['funis'][m['funil_da'][mud['etapa']]][0]} ({m['etapas'][mud['etapa']]})." if extra
                else f"Etapa: {m['etapas'][antes]} → {m['etapas'][mud['etapa']]}.")
@@ -25735,6 +25760,604 @@ async def crm_tarefa_apagar(tid: str, ctx=Depends(crm_ctx)):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- NFS-e pela ACBr API (conta da plataforma; créditos: 1 a cada 20 usos da API)
+import nfse_acbr as _nf  # noqa: E402
+
+
+def _nf_perfil(ctx: dict):
+    if ((ctx.get("office") or {}).get("kind") or "") not in ("empresa", "contabil"):
+        raise HTTPException(status_code=403, detail={"codigo": "NF-00", "texto": "Emissão de NFS-e é do perfil Empresa ou do escritório contábil."})
+    if not _nf.ativo():
+        raise HTTPException(status_code=503, detail={"codigo": "NF-09", "texto": "A emissão de notas ainda não está ligada na plataforma."})
+
+
+async def _nf_uso(ctx: dict, metodo: str, caminho: str, json: Optional[dict] = None, bruto: bool = False, motivo: str = ""):
+    """Toda chamada à ACBr é um uso (R$ 0,48): sem pacote aberto e sem saldo, não chama. 1 crédito abre 20 usos."""
+    quem = ctx.get("cobra_office_id") or ctx["office_id"]
+    cobra = not ctx.get("isento")
+    if cobra:
+        pend = (await db.nfse_pacote.find_one({"office_id": quem}, {"_id": 0, "pendentes": 1}) or {}).get("pendentes", 0)
+        if pend == 0 and (await _cob.saldo(db, quem))["total"] < 1 and not await db.subscriptions.find_one({"office_id": quem, "ilimitado": True, "status": "ativa"}, {"_id": 1}):
+            raise HTTPException(status_code=402, detail={"codigo": "NF-01", "texto": "Sem créditos para usar a emissão de notas. Compre créditos para continuar."})
+    try:
+        r = await _nf.chamar(metodo, caminho, json, bruto)
+    except _nf.AcbrErro as e:
+        if e.status in (401, 403):
+            logger.warning("acbr: acesso negado (%s)", e.status)
+        await db.nfse_log.insert_one({"office_id": ctx["office_id"], "user_id": ctx.get("user_id"), "uso": motivo, "status": e.status, "em": now_utc()})
+        if e.status == 402:  # a conta ACBr da plataforma ficou sem créditos: avisa a equipe na hora (o cliente não é cobrado)
+            with suppress(Exception):
+                await _acbr_cota_checar(esgotou=True)
+            raise HTTPException(status_code=503, detail={"codigo": "NF-13", "texto": "A emissão de notas está pausada por alguns instantes na plataforma. A equipe do Aposentei já foi avisada; nada foi cobrado."})
+        if e.status in (401, 403):
+            raise HTTPException(status_code=502, detail={"codigo": "NF-12", "texto": "A emissão de notas está indisponível na plataforma agora. Avise o suporte do Aposentei."})
+        raise HTTPException(status_code=422 if e.status in (400, 404, 409, 422) else 502,
+                            detail={"codigo": "NF-02", "texto": "A prefeitura/ACBr recusou: " + ("; ".join(e.mensagens) or f"erro {e.status}"), "acbr_status": e.status})
+    except httpx.HTTPError:
+        raise HTTPException(status_code=502, detail={"codigo": "NF-03", "texto": "A emissão de notas não respondeu agora. Tente de novo em instantes."})
+    creditos = 0
+    if cobra:
+        pk = await db.nfse_pacote.find_one_and_update({"office_id": quem, "pendentes": {"$gt": 0}}, {"$inc": {"pendentes": -1}})
+        if not pk:
+            with suppress(_cob.SaldoInsuficiente, _cob.LimiteUso, _cob.Bloqueado):
+                await _cob.consumir(db, quem, f"nfse:{uuid.uuid4().hex}", "nfse", False, False, ctx.get("user_id"), (ctx.get("office") or {}).get("kind") or "empresa")
+                creditos = 1
+            if creditos:  # só abre o pacote de usos se o crédito foi mesmo cobrado
+                await db.nfse_pacote.update_one({"office_id": quem}, {"$set": {"pendentes": _nf.USOS_POR_CREDITO - 1}}, upsert=True)
+    await db.nfse_log.insert_one({"office_id": ctx["office_id"], "user_id": ctx.get("user_id"), "uso": motivo, "status": 200, "creditos": creditos, "em": now_utc()})
+    return r
+
+
+class NfEmitenteIn(BaseModel):
+    cnpj: str = Field(min_length=14, max_length=18)
+    nome_razao_social: str = Field(min_length=2, max_length=150)
+    inscricao_municipal: Optional[str] = Field(None, max_length=30)
+    email: str = Field(max_length=120)
+    regime: str = Field("simples", pattern=r"^(simples|mei|normal)$")
+    logradouro: str = Field(min_length=2, max_length=120)
+    numero: str = Field(min_length=1, max_length=20)
+    bairro: str = Field(min_length=2, max_length=80)
+    codigo_municipio: str = Field(pattern=r"^\d{7}$")
+    uf: str = Field(pattern=r"^[A-Z]{2}$")
+    cep: str = Field(pattern=r"^\d{8}$")
+    client_id: Optional[str] = None  # contábil: empresa do cliente
+
+
+@api.get("/office/nfse/estado")
+async def nf_estado(ctx=Depends(office_ctx)):
+    _nf_perfil(ctx)
+    quem = ctx.get("cobra_office_id") or ctx["office_id"]
+    emits = await db.nfse_emitentes.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0, "office_id": 0}).to_list(200)
+    pend = (await db.nfse_pacote.find_one({"office_id": quem}, {"_id": 0, "pendentes": 1}) or {}).get("pendentes", 0)
+    return {"emitentes": [_iso_all(e) for e in emits], "usos_restantes_pacote": pend, "usos_por_credito": _nf.USOS_POR_CREDITO,
+            "producao": _nf.producao(), "saldo": (await _cob.saldo(db, quem))["total"], "perfil": (ctx.get("office") or {}).get("kind")}
+
+
+@api.post("/office/nfse/emitentes")
+async def nf_emitente(body: NfEmitenteIn, ctx=Depends(office_ctx)):
+    """Cadastra (ou atualiza) a empresa que emite na ACBr. Gasta 1 uso."""
+    _nf_perfil(ctx)
+    _no_apoio(ctx)
+    cnpj = _assist.so_dig(body.cnpj)
+    if not _assist.cnpj_ok(cnpj):
+        raise HTTPException(status_code=422, detail={"codigo": "NF-04", "texto": "CNPJ inválido."})
+    if body.client_id and not await db.office_clients.find_one(_repo(ctx).f({"client_id": body.client_id}), {"_id": 1}):
+        raise HTTPException(status_code=404, detail="cliente_nao_encontrado")
+    dono = await db.nfse_emitentes.find_one({"cnpj": cnpj, "removido_em": None, "office_id": {"$ne": ctx["office_id"]}}, {"_id": 1})
+    if dono:  # a conta ACBr é uma só: um CNPJ só pode estar num espaço
+        raise HTTPException(status_code=409, detail={"codigo": "NF-05", "texto": "Este CNPJ já emite por outro espaço do Aposentei."})
+    corpo = {"cpf_cnpj": cnpj, "nome_razao_social": body.nome_razao_social, "email": body.email, **({"inscricao_municipal": body.inscricao_municipal} if body.inscricao_municipal else {}),
+             "endereco": {"logradouro": body.logradouro, "numero": body.numero, "bairro": body.bairro, "codigo_municipio": body.codigo_municipio, "uf": body.uf, "cep": body.cep}}
+    ja = await db.nfse_emitentes.find_one({"office_id": ctx["office_id"], "cnpj": cnpj, "removido_em": None}, {"_id": 1})
+    try:
+        await _nf_uso(ctx, "PUT" if ja else "POST", f"/empresas/{cnpj}" if ja else "/empresas", corpo, motivo="cadastro")
+    except HTTPException as e:
+        if not ja and isinstance(e.detail, dict) and e.detail.get("acbr_status") == 409:  # já existe na conta: atualiza
+            await _nf_uso(ctx, "PUT", f"/empresas/{cnpj}", corpo, motivo="cadastro")
+        else:
+            raise
+    await db.nfse_emitentes.update_one({"office_id": ctx["office_id"], "cnpj": cnpj, "removido_em": None}, {"$set": {
+        "nome": body.nome_razao_social, "regime": body.regime, "codigo_municipio": body.codigo_municipio, "uf": body.uf, "im": body.inscricao_municipal,
+        "client_id": body.client_id, "atualizado_em": now_utc()}, "$setOnInsert": {"emit_id": f"em_{uuid.uuid4().hex[:10]}", "certificado_ok": False, "config_ok": False,
+                                                                                    "proximo_numero": 1, "criado_em": now_utc(), "por": ctx["user_id"]}}, upsert=True)
+    return {"ok": True}
+
+
+class NfCertIn(BaseModel):
+    pfx_b64: str = Field(min_length=100, max_length=40000)
+    senha: str = Field(min_length=1, max_length=200)
+
+
+async def _nf_emit(ctx: dict, cnpj: str) -> dict:
+    e = await db.nfse_emitentes.find_one({"office_id": ctx["office_id"], "cnpj": _assist.so_dig(cnpj), "removido_em": None}, {"_id": 0})
+    if not e:
+        raise HTTPException(status_code=404, detail={"codigo": "NF-06", "texto": "Cadastre a empresa emitente primeiro."})
+    return e
+
+
+@api.put("/office/nfse/emitentes/{cnpj}/certificado")
+async def nf_certificado(cnpj: str, body: NfCertIn, ctx=Depends(office_ctx)):
+    """e-CNPJ A1 da empresa: vai direto para a ACBr (não fica guardado no Aposentei). Depois configura a NFS-e. Gasta 2 usos."""
+    _nf_perfil(ctx)
+    _no_apoio(ctx)
+    e = await _nf_emit(ctx, cnpj)
+    await _nf_uso(ctx, "PUT", f"/empresas/{e['cnpj']}/certificado", {"certificado": body.pfx_b64, "password": body.senha}, motivo="certificado")
+    await _nf_uso(ctx, "PUT", f"/empresas/{e['cnpj']}/nfse", {"ambiente": "producao" if _nf.producao() else "homologacao", "numeracao_automatica": False,
+                                                              "regTrib": {"opSimpNac": 3 if e.get("regime") == "simples" else 2 if e.get("regime") == "mei" else 1, "regApTribSN": 1 if e.get("regime") == "simples" else 0, "regEspTrib": 0},
+                                                              "rps": {"lote": 1, "serie": "1", "numero": int(e.get("proximo_numero") or 1)}}, motivo="configuracao")
+    await db.nfse_emitentes.update_one({"office_id": ctx["office_id"], "cnpj": e["cnpj"], "removido_em": None}, {"$set": {"certificado_ok": True, "config_ok": True, "certificado_em": now_utc()}})
+    return {"ok": True}
+
+
+class NfNotaIn(BaseModel):
+    cnpj: str
+    tomador_doc: str = Field(min_length=11, max_length=18)
+    tomador_nome: str = Field(min_length=2, max_length=150)
+    tomador_email: Optional[str] = Field(None, max_length=120)
+    valor: float = Field(gt=0, le=10_000_000)
+    descricao: str = Field(min_length=5, max_length=2000)
+    codigo_servico: str = Field(pattern=r"^\d{6}$")  # código de tributação nacional (cTribNac)
+    aliquota: Optional[float] = Field(None, ge=0, le=5)
+    iss_retido: bool = False
+    competencia: Optional[date] = None
+    confirmar: bool = False
+    referencia: Optional[str] = Field(None, max_length=50)
+    client_id: Optional[str] = None  # cliente do CRM (tomador)
+
+
+def _nf_conferir(emit: dict, b: NfNotaIn) -> list:
+    """Antes de emitir: avisos do assistente (nada bloqueia; o emissor decide)."""
+    av = []
+    doc = _assist.so_dig(b.tomador_doc)
+    if not (_assist.cnpj_ok(doc) if len(doc) == 14 else _assist.cpf_ok(doc)):
+        av.append({"nivel": "erro", "texto": "CPF/CNPJ do tomador com dígito inválido: a prefeitura vai recusar."})
+    if emit.get("regime") != "mei" and b.aliquota is not None and not 2 <= b.aliquota <= 5:
+        av.append({"nivel": "alerta", "texto": "ISS fora da faixa legal de 2% a 5% (LC 116/2003, art. 8º-A): confira a alíquota do município."})
+    if emit.get("regime") in ("normal",) and datetime.now(TZ).year == 2026:
+        av.append({"nivel": "dica", "texto": f"Em 2026 a nota deve destacar CBS 0,9% ({_rot_fmt(b.valor * 0.009)}) e IBS 0,1% ({_rot_fmt(b.valor * 0.001)}); confira se o provedor do município já recebe esses campos."})
+    if b.iss_retido and len(doc) != 14:
+        av.append({"nivel": "alerta", "texto": "ISS retido normalmente só ocorre quando o tomador é empresa (CNPJ)."})
+    return av
+
+
+def _rot_fmt(v: float) -> str:
+    return "R$ " + f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+@api.post("/office/nfse/notas")
+async def nf_emitir(b: NfNotaIn, ctx=Depends(office_ctx)):
+    """Sem confirmar: devolve a prévia e os avisos (sem gastar). Com confirmar: emite de verdade (nota fiscal real em produção)."""
+    _nf_perfil(ctx)
+    _no_apoio(ctx)
+    e = await _nf_emit(ctx, b.cnpj)
+    if not e.get("certificado_ok"):
+        raise HTTPException(status_code=409, detail={"codigo": "NF-07", "texto": "Envie o certificado A1 da empresa antes de emitir."})
+    comp = (b.competencia or datetime.now(TZ).date()).isoformat()
+    avisos = _nf_conferir(e, b)
+    if not b.confirmar:
+        return {"previa": True, "avisos": avisos, "producao": _nf.producao(), "valor": b.valor, "tomador": b.tomador_nome, "competencia": comp}
+    if b.client_id and not await db.office_clients.find_one(_repo(ctx).f({"client_id": b.client_id}), {"_id": 1}):
+        raise HTTPException(status_code=404, detail="cliente_nao_encontrado")
+    ref = (b.referencia or f"ap-{uuid.uuid4().hex[:20]}")[:50]
+    if await db.nfse_notas.find_one({"office_id": ctx["office_id"], "referencia": ref}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail={"codigo": "NF-08", "texto": "Esta nota já foi enviada (mesma referência)."})
+    num = (await db.nfse_emitentes.find_one_and_update({"office_id": ctx["office_id"], "cnpj": e["cnpj"], "removido_em": None}, {"$inc": {"proximo_numero": 1}}))["proximo_numero"]
+    agora = datetime.now(TZ).replace(microsecond=0).isoformat()
+    nota = {**b.model_dump(exclude={"confirmar", "referencia", "competencia", "cnpj"}), "competencia": comp}
+    corpo = {"provedor": "padrao", "ambiente": "producao" if _nf.producao() else "homologacao", "referencia": ref, "documentos": [{"referencia": ref, "infDPS": _nf.dps(e, nota, num, agora)}]}
+    nid = f"nf_{uuid.uuid4().hex[:12]}"
+    await db.nfse_notas.insert_one({"nf_id": nid, "office_id": ctx["office_id"], "cnpj": e["cnpj"], "referencia": ref, "numero_dps": num, **nota, "status": "enviando", "avisos": avisos,
+                                    "por": ctx["user_id"], "criado_em": now_utc()})
+    try:
+        r = await _nf_uso(ctx, "POST", "/nfse/dps/lotes", corpo, motivo="emissao")
+    except HTTPException as ex:
+        await db.nfse_notas.update_one({"nf_id": nid}, {"$set": {"status": "erro", "mensagens": [(ex.detail or {}).get("texto") if isinstance(ex.detail, dict) else str(ex.detail)]}})
+        raise
+    docs = (r.get("documentos") or r.get("notas") or [r]) if isinstance(r, dict) else [{}]
+    d0 = docs[0] if docs else {}
+    await db.nfse_notas.update_one({"nf_id": nid}, {"$set": {"acbr_id": d0.get("id"), "lote_id": r.get("id") if isinstance(r, dict) else None,
+                                                            "status": d0.get("status") or "processando", "mensagens": _nf._msgs_doc(d0)}})
+    with suppress(Exception):  # automação: a nota emitida já entra em contas a receber (vence em 30 dias; o emissor ajusta)
+        await _gest_lanc(ctx, LancIn(tipo="receber", descricao=f"NFS-e — {b.tomador_nome}", valor=b.valor, vencimento=datetime.now(TZ).date() + timedelta(days=30),
+                                     categoria="vendas", client_id=b.client_id), "nfse", {"nf_id": nid})
+    return {"nf_id": nid, "status": d0.get("status") or "processando", "avisos": avisos}
+
+
+def _nf_out(n: dict) -> dict:
+    return {k: n.get(k) for k in ("nf_id", "cnpj", "numero_dps", "tomador_nome", "tomador_doc", "valor", "descricao", "competencia", "status", "mensagens", "numero", "client_id")} | \
+        {"criado_br": _aware(n["criado_em"]).astimezone(TZ).strftime("%d/%m/%Y %H:%M")}
+
+
+@api.get("/office/nfse/notas")
+async def nf_notas(atualizar: bool = False, ctx=Depends(office_ctx)):
+    """Notas do espaço. atualizar=True consulta na ACBr as que ainda estão processando (cada consulta é um uso)."""
+    _nf_perfil(ctx)
+    if atualizar:
+        async for n in db.nfse_notas.find({"office_id": ctx["office_id"], "status": {"$in": ["processando", "pendente"]}, "acbr_id": {"$ne": None}}, {"_id": 0}).limit(20):
+            with suppress(HTTPException):
+                x = await _nf_uso(ctx, "GET", f"/nfse/{n['acbr_id']}", motivo="consulta")
+                await db.nfse_notas.update_one({"nf_id": n["nf_id"]}, {"$set": {"status": x.get("status") or n["status"], "numero": x.get("numero"), "mensagens": _nf._msgs_doc(x)}})
+    rows = await db.nfse_notas.find({"office_id": ctx["office_id"]}, {"_id": 0}).sort("criado_em", -1).to_list(300)
+    return {"notas": [_nf_out(n) for n in rows]}
+
+
+@api.get("/office/nfse/notas/{nf_id}/{tipo}")
+async def nf_arquivo(nf_id: str, tipo: str, ctx=Depends(office_ctx)):
+    _nf_perfil(ctx)
+    if tipo not in ("pdf", "xml"):
+        raise HTTPException(status_code=404, detail="not_found")
+    n = await db.nfse_notas.find_one({"office_id": ctx["office_id"], "nf_id": nf_id}, {"_id": 0})
+    if not n or n.get("status") not in ("autorizada", "cancelada") or not n.get("acbr_id"):
+        raise HTTPException(status_code=409, detail={"codigo": "NF-10", "texto": "O PDF e o XML saem quando a nota estiver autorizada."})
+    b = await _nf_uso(ctx, "GET", f"/nfse/{n['acbr_id']}/{tipo}", bruto=True, motivo=tipo)
+    return Response(content=b, media_type="application/pdf" if tipo == "pdf" else "application/xml",
+                    headers={"Content-Disposition": f'inline; filename="nfse-{n.get("numero") or n["numero_dps"]}.{tipo}"'})
+
+
+class NfCancelIn(BaseModel):
+    motivo: str = Field(min_length=15, max_length=255)
+
+
+@api.post("/office/nfse/notas/{nf_id}/cancelar")
+async def nf_cancelar(nf_id: str, body: NfCancelIn, ctx=Depends(office_ctx)):
+    _nf_perfil(ctx)
+    _no_apoio(ctx)
+    n = await db.nfse_notas.find_one({"office_id": ctx["office_id"], "nf_id": nf_id}, {"_id": 0})
+    if not n or n.get("status") != "autorizada":
+        raise HTTPException(status_code=409, detail={"codigo": "NF-11", "texto": "Só dá para cancelar nota autorizada."})
+    x = await _nf_uso(ctx, "POST", f"/nfse/{n['acbr_id']}/cancelamento", {"codigo": "1", "motivo": body.motivo}, motivo="cancelamento")
+    await db.nfse_notas.update_one({"nf_id": nf_id}, {"$set": {"status": "cancelando" if (x or {}).get("status") != "concluido" else "cancelada", "cancel_motivo": body.motivo, "cancelado_por": ctx["user_id"]}})
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- Gestão: financeiro (todos os perfis, ligado ao CRM), estoque, notas lançadas e agenda (empresa)
+class LancIn(BaseModel):
+    tipo: str = Field(pattern=r"^(receber|pagar)$")
+    descricao: str = Field(min_length=2, max_length=200)
+    valor: float = Field(gt=0, le=100_000_000)
+    vencimento: date
+    categoria: str = Field("outros", max_length=40)
+    client_id: Optional[str] = None
+    pago: bool = False
+
+
+async def _gest_lanc(ctx: dict, b: LancIn, origem: str = "manual", extra: Optional[dict] = None) -> str:
+    if b.client_id and not await db.office_clients.find_one(_repo(ctx).f({"client_id": b.client_id}), {"_id": 1}):
+        raise HTTPException(status_code=404, detail="cliente_nao_encontrado")
+    lid = f"lc_{uuid.uuid4().hex[:12]}"
+    await db.gestao_lanc.insert_one({"lanc_id": lid, "office_id": ctx["office_id"], **b.model_dump(exclude={"pago", "vencimento"}), "vencimento": b.vencimento.isoformat(),
+                                     "pago_em": datetime.now(TZ).date().isoformat() if b.pago else None, "origem": origem, "por": ctx.get("user_id"), "criado_em": now_utc(),
+                                     "removido_em": None, "avisos": [], **(extra or {})})
+    return lid
+
+
+@api.get("/office/gestao/financeiro")
+async def gest_fin(mes: Optional[str] = None, client_id: Optional[str] = None, ctx=Depends(office_ctx)):
+    """Contas a receber e a pagar, fluxo de caixa do mês (realizado e previsto) e saldo. Mensalidades/honorários do CRM entram com o cliente."""
+    _no_apoio(ctx)
+    ano, m = _mes_de(mes) if mes else (datetime.now(TZ).year, datetime.now(TZ).month)
+    ini, fim = f"{ano}-{m:02d}-01", f"{ano}-{m:02d}-31"
+    hoje = datetime.now(TZ).date().isoformat()
+    q = {"office_id": ctx["office_id"], "removido_em": None, **({"client_id": client_id} if client_id else {})}
+    rows = await db.gestao_lanc.find({**q, "$or": [{"vencimento": {"$gte": ini, "$lte": fim}}, {"pago_em": {"$gte": ini, "$lte": fim}}, {"pago_em": None, "vencimento": {"$lt": ini}}]}, {"_id": 0}).sort("vencimento", 1).to_list(2000)
+    clis = {c["client_id"]: c["name"] async for c in db.office_clients.find(_repo(ctx).f({"client_id": {"$in": [r["client_id"] for r in rows if r.get("client_id")]}}), {"_id": 0, "client_id": 1, "name": 1})}
+    out = [{**{k: r.get(k) for k in ("lanc_id", "tipo", "descricao", "valor", "vencimento", "pago_em", "categoria", "client_id", "origem")}, "cliente_nome": clis.get(r.get("client_id")) or "",
+            "situacao": "pago" if r.get("pago_em") else "atrasado" if r["vencimento"] < hoje else "aberto"} for r in rows]
+    soma = lambda t, f: round(sum(x["valor"] for x in out if x["tipo"] == t and f(x)), 2)
+    pago_mes = lambda x: bool(x["pago_em"]) and ini <= x["pago_em"] <= fim
+    fluxo = {"entradas": soma("receber", pago_mes), "saidas": soma("pagar", pago_mes), "a_receber": soma("receber", lambda x: not x["pago_em"]), "a_pagar": soma("pagar", lambda x: not x["pago_em"]),
+             "atrasado_receber": soma("receber", lambda x: x["situacao"] == "atrasado"), "atrasado_pagar": soma("pagar", lambda x: x["situacao"] == "atrasado")}
+    fluxo["saldo_mes"] = round(fluxo["entradas"] - fluxo["saidas"], 2)
+    fluxo["previsto"] = round(fluxo["saldo_mes"] + fluxo["a_receber"] - fluxo["a_pagar"], 2)
+    return {"mes": f"{ano}-{m:02d}", "lancamentos": out, "fluxo": fluxo, "perfil": (ctx.get("office") or {}).get("kind")}
+
+
+@api.post("/office/gestao/lancamentos")
+async def gest_lanc_novo(b: LancIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    return {"lanc_id": await _gest_lanc(ctx, b)}
+
+
+class LancPatch(BaseModel):
+    pago: Optional[bool] = None
+    remover: bool = False
+
+
+@api.patch("/office/gestao/lancamentos/{lid}")
+async def gest_lanc_editar(lid: str, b: LancPatch, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    upd = {"removido_em": now_utc()} if b.remover else {"pago_em": datetime.now(TZ).date().isoformat() if b.pago else None} if b.pago is not None else {}
+    r = await db.gestao_lanc.update_one({"office_id": ctx["office_id"], "lanc_id": lid, "removido_em": None}, {"$set": upd}) if upd else None
+    if r is not None and not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
+def _so_empresa(ctx: dict):
+    if ((ctx.get("office") or {}).get("kind") or "") != "empresa":
+        raise HTTPException(status_code=403, detail={"codigo": "GE-01", "texto": "Função do perfil Empresa."})
+
+
+class NotaRecIn(BaseModel):
+    fornecedor: str = Field(min_length=2, max_length=150)
+    numero: str = Field(min_length=1, max_length=30)
+    valor: float = Field(gt=0, le=100_000_000)
+    emissao: date
+    vencimento: date
+    descricao: str = Field("", max_length=300)
+
+
+@api.get("/office/gestao/notas-recebidas")
+async def gest_notas_rec(ctx=Depends(office_ctx)):
+    _so_empresa(ctx)
+    return {"notas": await db.gestao_notas_rec.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0, "office_id": 0}).sort("emissao", -1).to_list(500)}
+
+
+@api.post("/office/gestao/notas-recebidas")
+async def gest_nota_rec(b: NotaRecIn, ctx=Depends(office_ctx)):
+    """Nota de fornecedor lançada: vira conta a pagar sozinha (automação)."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    if await db.gestao_notas_rec.find_one({"office_id": ctx["office_id"], "fornecedor": b.fornecedor, "numero": b.numero, "removido_em": None}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail={"codigo": "GE-02", "texto": "Esta nota deste fornecedor já foi lançada."})
+    lid = await _gest_lanc(ctx, LancIn(tipo="pagar", descricao=f"NF {b.numero} — {b.fornecedor}", valor=b.valor, vencimento=b.vencimento, categoria="fornecedores"), "nota_recebida")
+    await db.gestao_notas_rec.insert_one({"nr_id": f"nr_{uuid.uuid4().hex[:10]}", "office_id": ctx["office_id"], **b.model_dump(exclude={"emissao", "vencimento"}),
+                                          "emissao": b.emissao.isoformat(), "vencimento": b.vencimento.isoformat(), "lanc_id": lid, "criado_em": now_utc(), "removido_em": None})
+    return {"ok": True, "lanc_id": lid}
+
+
+class ItemIn(BaseModel):
+    nome: str = Field(min_length=2, max_length=120)
+    unidade: str = Field("un", max_length=10)
+    minimo: float = Field(0, ge=0)
+    custo: float = Field(0, ge=0)
+    preco: float = Field(0, ge=0)  # preço de venda: a saída por venda já lança o valor a receber
+
+
+class MovIn(BaseModel):
+    tipo: str = Field(pattern=r"^(entrada|saida)$")
+    qtd: float = Field(gt=0)
+    obs: str = Field("", max_length=200)
+    venda: bool = False
+    client_id: Optional[str] = None
+
+
+@api.get("/office/gestao/estoque")
+async def gest_estoque(ctx=Depends(office_ctx)):
+    _so_empresa(ctx)
+    itens = await db.gestao_estoque.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0, "office_id": 0}).sort("nome", 1).to_list(1000)
+    return {"itens": [{**i, "baixo": i["saldo"] <= i.get("minimo", 0) and i.get("minimo", 0) > 0} for i in itens]}
+
+
+@api.post("/office/gestao/estoque")
+async def gest_item(b: ItemIn, ctx=Depends(office_ctx)):
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    iid = f"it_{uuid.uuid4().hex[:10]}"
+    await db.gestao_estoque.insert_one({"item_id": iid, "office_id": ctx["office_id"], **b.model_dump(), "saldo": 0.0, "criado_em": now_utc(), "removido_em": None})
+    return {"item_id": iid}
+
+
+@api.post("/office/gestao/estoque/{iid}/mov")
+async def gest_mov(iid: str, b: MovIn, ctx=Depends(office_ctx)):
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    d = b.qtd if b.tipo == "entrada" else -b.qtd
+    f = {"office_id": ctx["office_id"], "item_id": iid, "removido_em": None, **({} if d > 0 else {"saldo": {"$gte": b.qtd}})}
+    i = await db.gestao_estoque.find_one_and_update(f, {"$inc": {"saldo": d}}, return_document=ReturnDocument.AFTER)
+    if not i:
+        raise HTTPException(status_code=409 if d < 0 else 404, detail={"codigo": "GE-03", "texto": "Saída maior que o saldo do item."} if d < 0 else "not_found")
+    await db.gestao_mov.insert_one({"office_id": ctx["office_id"], "item_id": iid, "tipo": b.tipo, "qtd": b.qtd, "obs": b.obs, "venda": b.venda, "por": ctx["user_id"], "em": now_utc()})
+    lanc = None
+    if b.tipo == "saida" and b.venda and i.get("preco"):  # automação: venda do estoque vira conta a receber
+        lanc = await _gest_lanc(ctx, LancIn(tipo="receber", descricao=f"Venda: {b.qtd:g} {i.get('unidade') or 'un'} de {i['nome']}", valor=round(b.qtd * i["preco"], 2),
+                                            vencimento=datetime.now(TZ).date(), categoria="vendas", client_id=b.client_id), "estoque")
+    baixo = i.get("minimo", 0) > 0 and i["saldo"] <= i["minimo"]
+    if baixo and i["saldo"] + b.qtd > i["minimo"] and ctx["office"].get("owner_user_id"):  # acabou de chegar ao mínimo: avisa uma vez
+        with suppress(Exception):
+            await _notify(ctx["office"]["owner_user_id"], "Estoque no mínimo", f"{i['nome']}: restam {i['saldo']:g} {i.get('unidade') or 'un'}. Hora de repor.", "alerta", url="/escritorio")
+    return {"saldo": i["saldo"], "baixo": baixo, "lanc_id": lanc}
+
+
+class AtivIn(BaseModel):
+    atividade: str = Field(pattern=r"^(servico|comercio|ambos)$")
+
+
+@api.put("/office/gestao/atividade")
+async def gest_atividade(b: AtivIn, ctx=Depends(office_ctx)):
+    """Tipo da empresa: prestadora de serviço (NFS-e), com estoque (comércio/indústria) ou as duas. Define as ferramentas da Gestão e do CRM."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"gestao_cfg.atividade": b.atividade}})
+    return {"ok": True}
+
+
+class GestCfgIn(BaseModel):
+    regime: str = Field(pattern=r"^(MEI|Simples Nacional|Lucro Presumido|Lucro Real)$")
+    tem_funcionarios: bool = False
+
+
+@api.get("/office/gestao/impostos")
+async def gest_impostos(ctx=Depends(office_ctx)):
+    """Agenda de impostos da própria empresa pelo regime (mesma regra do contador, com CBS/IBS). O contador ligado ao espaço confere."""
+    _so_empresa(ctx)
+    cfg = (ctx.get("office") or {}).get("gestao_cfg") or {}
+    if not cfg.get("regime"):
+        return {"cfg": cfg, "itens": [], "regimes": _rot.REGIMES[:4]}
+    h = datetime.now(TZ).date()
+    itens = []
+    for d in (h.replace(day=1) - timedelta(days=1), h):
+        for o in _rot.do_mes(cfg["regime"], bool(cfg.get("tem_funcionarios")), d.year, d.month):
+            if o["vencimento"] >= h.isoformat():  # o que ainda vai vencer (o vencido fica com o contador)
+                itens.append({**o, "competencia": _rot.comp_txt(d.year, d.month), "vencimento_br": _br(o["vencimento"]), "dica": _rot.DICAS.get(o["chave"], "")})
+    return {"cfg": cfg, "itens": sorted(itens, key=lambda x: x["vencimento"]), "regimes": _rot.REGIMES[:4]}
+
+
+@api.put("/office/gestao/impostos")
+async def gest_impostos_cfg(b: GestCfgIn, ctx=Depends(office_ctx)):
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {f"gestao_cfg.{k}": v for k, v in b.model_dump().items()}})  # mantém a atividade
+    return {"ok": True}
+
+
+@api.get("/office/gestao/visao")
+async def gest_visao(ctx=Depends(office_ctx)):
+    """Visão geral da empresa: saldo em caixa (tudo que foi recebido menos pago), variação no mês, fluxo por semana, a receber/a pagar e últimas transações."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    h = datetime.now(TZ).date()
+    ini = h.replace(day=1).isoformat()
+    rows = await db.gestao_lanc.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0, "lanc_id": 1, "tipo": 1, "descricao": 1, "valor": 1, "vencimento": 1, "pago_em": 1, "criado_em": 1, "origem": 1}).to_list(20000)
+    sinal = lambda r: r["valor"] if r["tipo"] == "receber" else -r["valor"]
+    pagos = [r for r in rows if r.get("pago_em")]
+    saldo = round(sum(sinal(r) for r in pagos), 2)
+    saldo_ini = round(sum(sinal(r) for r in pagos if r["pago_em"] < ini), 2)  # saldo no começo do mês
+    mov_mes = round(saldo - saldo_ini, 2)
+    var = round(mov_mes / abs(saldo_ini) * 100, 1) if saldo_ini else None
+    ult_dia = ((h.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)).day
+    semanas = []
+    for i in range(4):  # 1–7, 8–14, 15–21 e 22 até o fim do mês
+        a, z = h.replace(day=1 + 7 * i), h.replace(day=ult_dia if i == 3 else 7 * (i + 1))
+        no = [r for r in pagos if a.isoformat() <= r["pago_em"] <= z.isoformat()]
+        semanas.append({"rotulo": f"Semana {i + 1}", "entradas": round(sum(r["valor"] for r in no if r["tipo"] == "receber"), 2), "saidas": round(sum(r["valor"] for r in no if r["tipo"] == "pagar"), 2)})
+    abertos = lambda t: [r for r in rows if r["tipo"] == t and not r.get("pago_em")]
+    ult = sorted(rows, key=lambda r: (r.get("pago_em") or r["vencimento"], _aware(r["criado_em"]).isoformat()), reverse=True)[:6]
+    hoje_s = h.isoformat()
+    cfg = (ctx.get("office") or {}).get("gestao_cfg") or {}
+    return {"mes": h.strftime("%Y-%m"), "saldo": saldo, "mov_mes": mov_mes, "variacao_pct": var, "semanas": semanas,
+            "entradas_mes": round(sum(s["entradas"] for s in semanas), 2), "saidas_mes": round(sum(s["saidas"] for s in semanas), 2),
+            "a_receber": {"total": round(sum(r["valor"] for r in abertos("receber")), 2), "qtd": len(abertos("receber")), "atrasados": sum(1 for r in abertos("receber") if r["vencimento"] < hoje_s)},
+            "a_pagar": {"total": round(sum(r["valor"] for r in abertos("pagar")), 2), "qtd": len(abertos("pagar")), "atrasados": sum(1 for r in abertos("pagar") if r["vencimento"] < hoje_s)},
+            "ultimas": [{"lanc_id": r["lanc_id"], "tipo": r["tipo"], "descricao": r["descricao"], "valor": r["valor"], "origem": r.get("origem"), "pago": bool(r.get("pago_em")),
+                         "data": r.get("pago_em") or r["vencimento"]} for r in ult],
+            "atividade": cfg.get("atividade") or "ambos", "nome": (ctx.get("office") or {}).get("name") or ""}
+
+
+ACBR_LIMITE_PADRAO = 50  # créditos ACBr (1 crédito = 1 nota emitida/cancelada)
+ACBR_CONSOLE = "https://console.acbr.api.br"
+
+
+async def _acbr_cota_checar(esgotou: bool = False) -> dict:
+    """Consulta os créditos pré-pagos da conta ACBr da plataforma e avisa a equipe (e-mail + aviso no app dos administradores)
+    quando chegam ao limite. Repete no máximo 1 vez por dia enquanto estiver baixo; volta a armar depois da recarga.
+    A ACBr não tem API de compra: a recarga é feita no console dela (o aviso traz o link)."""
+    if not _nf.ativo():
+        return {}
+    x = await _nf.cota()
+    cfg = await db.app_settings.find_one({"key": "acbr_cota"}, {"_id": 0}) or {}
+    lim = cfg.get("limite", ACBR_LIMITE_PADRAO)
+    cred = float(x.get("creditos_disponiveis") or 0)
+    upd = {"creditos": cred, "percentual": float(x.get("percentual_disponivel") or 0), "checado_em": now_utc()}
+    baixo = esgotou or cred <= lim
+    ult = cfg.get("alertado_em")
+    zerou_agora = cred <= 0 and (cfg.get("alertado_creditos") or 0) > 0  # já avisou "acabando"; agora acabou de vez
+    if baixo and (not ult or now_utc() - _aware(ult) > timedelta(hours=24) or zerou_agora):
+        txt = "acabaram" if cred <= 0 else f"estão acabando: restam {cred:g}"
+        await _notify_admin("Créditos da ACBr " + ("esgotados" if cred <= 0 else "acabando"),
+                            [f"Os créditos da conta ACBr da plataforma (emissão de NFS-e) {txt}.", f"Aviso configurado para {lim:g} créditos ou menos.",
+                             f"Recarregue no console da ACBr: {ACBR_CONSOLE} (Financeiro > Créditos)." , "Sem créditos, as empresas e contadores não conseguem emitir nem cancelar notas."])
+        async for a in db.users.find({"role": "admin"}, {"_id": 0, "user_id": 1}):
+            await _notify(a["user_id"], "Créditos da ACBr " + ("esgotados" if cred <= 0 else "acabando"),
+                          f"Os créditos de emissão de notas {txt}. Recarregue no console da ACBr ({ACBR_CONSOLE}).", "alerta")
+        upd.update(alertado_em=now_utc(), alertado_creditos=cred)
+    elif not baixo and ult:
+        upd.update(alertado_em=None, alertado_creditos=None)  # recarregou: o próximo aviso volta a valer
+    await db.app_settings.update_one({"key": "acbr_cota"}, {"$set": upd}, upsert=True)
+    return {**cfg, **upd, "limite": lim, "baixo": baixo}
+
+
+def _acbr_cota_out(c: dict) -> dict:
+    return {"creditos": c.get("creditos"), "percentual": c.get("percentual"), "limite": c.get("limite", ACBR_LIMITE_PADRAO), "baixo": bool(c.get("baixo")),
+            "checado_br": _aware(c["checado_em"]).astimezone(TZ).strftime("%d/%m/%Y %H:%M") if c.get("checado_em") else "",
+            "alertado_br": _aware(c["alertado_em"]).astimezone(TZ).strftime("%d/%m/%Y %H:%M") if c.get("alertado_em") else "", "console": ACBR_CONSOLE,
+            "compra_automatica": False}
+
+
+@api.get("/admin/acbr/cota")
+async def admin_acbr_cota(admin=Depends(require_admin)):
+    if not _nf.ativo():
+        raise HTTPException(status_code=409, detail={"codigo": "NF-14", "texto": "A integração com a ACBr não está configurada."})
+    try:
+        c = await _acbr_cota_checar()
+    except (_nf.AcbrErro, httpx.HTTPError):
+        raise HTTPException(status_code=502, detail={"codigo": "NF-15", "texto": "A ACBr não respondeu à consulta de créditos agora."})
+    return _acbr_cota_out(c)
+
+
+class AcbrLimIn(BaseModel):
+    limite: int = Field(ge=0, le=1_000_000)
+
+
+@api.put("/admin/acbr/cota")
+async def admin_acbr_limite(b: AcbrLimIn, admin=Depends(require_admin)):
+    await db.app_settings.update_one({"key": "acbr_cota"}, {"$set": {"limite": b.limite}}, upsert=True)  # não rearma o aviso: evita e-mail repetido a cada ajuste
+    return {"ok": True}
+
+
+async def _gestao_lembrar():
+    """Automação diária: conta vencendo amanhã ou atrasada e item de estoque no mínimo avisam o dono (uma vez por marco)."""
+    h = datetime.now(TZ).date()
+    async for r in db.gestao_lanc.find({"removido_em": None, "pago_em": None, "vencimento": {"$lte": (h + timedelta(days=1)).isoformat()}}, {"_id": 0}).limit(2000):
+        marco = "atrasado" if r["vencimento"] < h.isoformat() else "vence"
+        if marco in (r.get("avisos") or []):
+            continue
+        await db.gestao_lanc.update_one({"lanc_id": r["lanc_id"]}, {"$addToSet": {"avisos": marco}})
+        off = await db.offices.find_one({"office_id": r["office_id"]}, {"_id": 0, "owner_user_id": 1})
+        if off and off.get("owner_user_id"):
+            with suppress(Exception):
+                await _notify(off["owner_user_id"], "Conta a " + ("receber" if r["tipo"] == "receber" else "pagar"),
+                              f"{r['descricao']} ({_rot_fmt(r['valor'])}) {'está em atraso desde' if marco == 'atrasado' else 'vence em'} {_br(r['vencimento'])}.", "info", url="/escritorio")
+
+
+class CrmIaIn(BaseModel):
+    descricao: str = Field(min_length=20, max_length=2000)
+
+
+@api.post("/office/crm/personalizar")
+async def crm_personalizar(b: CrmIaIn, ctx=Depends(crm_ctx)):
+    """A IA monta o funil do jeito do negócio (nomes de funis, etapas, tipos de tarefa e áreas). Custa 2 créditos; o dono revisa e pode desfazer."""
+    if not _crm_tudo(ctx):
+        raise HTTPException(status_code=403, detail="so_gestor")
+    m = _crm_m({**ctx, "office": {**(ctx.get("office") or {}), "crm_custom": None}})
+    estrutura = {f: {"nome": n, "etapas": et} for f, (n, et) in m["funis"].items()}
+    prompt = ("Adapte um CRM ao negócio descrito. Mantenha EXATAMENTE as mesmas chaves e devolva só JSON com: "
+              '{"funis": {<chave do funil>: {"nome": str, "etapas": {<chave da etapa>: str}}}, "categorias": {<chave>: str}, "areas": [str até 8], '
+              '"termos": {"pessoa": str, "pessoas": str, "valor": str, "titulo_funil": str, "sub_funil": str, "titulo_tarefas": str}}. Nomes curtos em português do Brasil.\n'
+              f"Estrutura atual: {json.dumps({'funis': estrutura, 'categorias': m['categorias']}, ensure_ascii=False)}\nNegócio: {b.descricao}")
+    quem = ctx.get("cobra_office_id") or ctx["office_id"]
+    if not ctx.get("isento") and (await _cob.saldo(db, quem))["total"] < 2:
+        raise HTTPException(status_code=402, detail={"codigo": "CR-01", "texto": "São necessários 2 créditos para montar o CRM com a IA."})
+    from ia_compat.chat import LlmChat, UserMessage
+    _ia_guard()
+    try:
+        chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"crm_{uuid.uuid4().hex[:8]}", system_message="Você responde só JSON válido.").with_model(*PLATFORM_MODEL)
+        txt = await chat.send_message(UserMessage(text=prompt))
+        cu = json.loads(re.search(r"\{.*\}", str(txt), re.S).group(0))
+    except Exception:
+        raise HTTPException(status_code=502, detail={"codigo": "CR-02", "texto": "A IA não conseguiu montar agora. Nenhum crédito foi usado; tente de novo."})
+    limpo = {"funis": {f: {"nome": str((cu.get("funis") or {}).get(f, {}).get("nome") or n)[:40],
+                           "etapas": {k: str(((cu.get("funis") or {}).get(f, {}).get("etapas") or {}).get(k) or v)[:40] for k, v in et.items()}} for f, (n, et) in m["funis"].items()},
+             "categorias": {k: str((cu.get("categorias") or {}).get(k) or v)[:40] for k, v in m["categorias"].items()},
+             "areas": [str(a)[:40] for a in (cu.get("areas") or [])][:8] or m["areas"],
+             "termos": {k: str(v)[:60] for k, v in (cu.get("termos") or {}).items() if k in m["termos"]}, "descricao": b.descricao, "em": now_utc()}
+    if not ctx.get("isento"):
+        try:
+            await _cob.consumir(db, quem, f"crmia:{uuid.uuid4().hex}", "crm-ia", False, False, ctx["user_id"], (ctx.get("office") or {}).get("kind") or "escritorio")
+        except (_cob.SaldoInsuficiente, _cob.LimiteUso, _cob.Bloqueado):
+            raise HTTPException(status_code=402, detail={"codigo": "CR-01", "texto": "São necessários 2 créditos para montar o CRM com a IA."})
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"crm_custom": limpo}})
+    return {"ok": True, "crm": {k: v for k, v in limpo.items() if k != "em"}}
+
+
+@api.delete("/office/crm/personalizar")
+async def crm_personalizar_desfazer(ctx=Depends(crm_ctx)):
+    if not _crm_tudo(ctx):
+        raise HTTPException(status_code=403, detail="so_gestor")
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$unset": {"crm_custom": ""}})
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- CRM do contador: obrigações do mês, vencimentos, rotinas e relatórios
 import rotina_contabil as _rot  # noqa: E402
 
@@ -25775,7 +26398,7 @@ async def _obrig_gerar(ctx: dict, ano: int, mes: int, clientes: list):
             i = _aware(ini).astimezone(TZ).date().replace(day=1) - timedelta(days=1)
             if (ano, mes) < (i.year, i.month):
                 continue
-        lista = _rot.do_mes(c["area"], bool(c.get("tem_funcionarios")), ano, mes)
+        lista = _rot.do_mes(c["area"], bool(c.get("tem_funcionarios")), ano, mes, c.get("prazos"))
         chaves = [o["chave"] for o in lista]
         tem = ja.get(c["client_id"], {})
         base = {"office_id": ctx["office_id"], "client_id": c["client_id"], "competencia": comp}
@@ -25834,10 +26457,21 @@ async def crm_obrigacoes(mes: Optional[str] = None, client_id: Optional[str] = N
             "resumo": {k: sum(1 for o in out if o["status"] == k) for k in ("pendente", "atrasada", "feito", "dispensado")}}
 
 
+async def _obrig_reprazo(ctx: dict, cid: str, chave: str, dia: int, desde: Optional[str] = None):
+    """Dia novo do cliente: recalcula o vencimento das pendentes desta obrigação (desta competência em diante)."""
+    async for o in db.office_obrigacoes.find({"office_id": ctx["office_id"], "client_id": cid, "chave": chave, "status": "pendente"}, {"_id": 0, "ob_id": 1, "competencia": 1}):
+        m, a = int(o["competencia"][:2]), int(o["competencia"][3:])
+        if desde and (a, m) < (int(desde[3:]), int(desde[:2])):
+            continue
+        v = _rot._venc(a, m, dia, "antes").isoformat()
+        await db.office_obrigacoes.update_one({"ob_id": o["ob_id"]}, {"$set": {"vencimento": v, "avisos": []}})
+
+
 class ObrigPatch(BaseModel):
     status: Optional[str] = Field(None, pattern=r"^(pendente|feito|dispensado)$")
     nota: Optional[str] = Field(None, max_length=500)
     vencimento: Optional[date] = None  # o contador corrige o prazo (estado, município ou regulamento novo)
+    fixar: bool = False  # usar o mesmo dia nos próximos meses deste cliente (ICMS, ISS, CBS, IBS)
 
 
 @api.patch("/office/crm/obrigacoes/{ob_id}")
@@ -25847,6 +26481,10 @@ async def crm_obrigacao_editar(ob_id: str, body: ObrigPatch, ctx=Depends(crm_ctx
     if not o or not await db.office_clients.find_one(_crm_cli_f(ctx, {"client_id": o["client_id"]}), {"_id": 1}):
         raise HTTPException(status_code=404, detail="not_found")
     mud = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
+    fixar = mud.pop("fixar", False)
+    if fixar and "vencimento" in mud and o["chave"] in _rot.DIA_EDITAVEL:
+        await db.office_clients.update_one(_crm_cli_f(ctx, {"client_id": o["client_id"]}), {"$set": {f"prazos.{o['chave']}": mud["vencimento"].day}})
+        await _obrig_reprazo(ctx, o["client_id"], o["chave"], mud["vencimento"].day, o["competencia"])
     if "vencimento" in mud:
         mud["vencimento"] = mud["vencimento"].isoformat()
         mud["avisos"] = []  # prazo novo: os avisos recomeçam
@@ -26293,6 +26931,9 @@ async def _obrig_lembrar():
 
 @app.on_event("startup")
 async def _startup_rotina_contabil():
+    with suppress(Exception):
+        await db.nfse_notas.create_index([("office_id", 1), ("referencia", 1)], unique=True)
+        await db.nfse_emitentes.create_index([("office_id", 1), ("cnpj", 1)])
     with suppress(Exception):
         await db.office_obrigacoes.create_index([("office_id", 1), ("client_id", 1), ("competencia", 1), ("chave", 1)], unique=True)
         await db.office_obrigacoes.create_index([("status", 1), ("vencimento", 1)])
@@ -26889,6 +27530,10 @@ async def _crm_lembretes_loop():
             await _crm_lembretes_uma_vez()
         with suppress(Exception):
             await _obrig_lembrar()
+        with suppress(Exception):
+            await _gestao_lembrar()
+        with suppress(Exception):
+            await _acbr_cota_checar()
         with suppress(Exception):
             await _crm_fechamento_mensal()
         await asyncio.sleep(1800)

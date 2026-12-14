@@ -23,6 +23,18 @@ REGIMES = {"simples": "Simples Nacional", "presumido": "Lucro Presumido", "real"
 ENCARGO_FOLHA = .278  # 20% patronal + RAT médio de 2% + terceiros 5,8% (fora do Simples e no Anexo IV)
 
 
+def cbs_ibs_esperado(regime: str, data, valor: float):
+    """Destaque esperado de CBS e IBS na nota pelo ano de emissão (LC 214/2025). None = não se exige destaque.
+    Devolve (cbs, ibs); valor None = só a presença é conferida (alíquota cheia ainda não fixada)."""
+    if not data or valor <= 0 or data.year < 2026:
+        return None
+    if data.year == 2026:
+        return None if regime in ("simples", "mei") else (round(valor * 0.009, 2), round(valor * 0.001, 2))
+    if regime in ("simples", "mei"):
+        return None  # a partir de 2027 vai dentro do DAS (salvo opção pelo regime regular)
+    return (None, round(valor * 0.001, 2) if data.year <= 2028 else None)
+
+
 def _faixa(anexo: str, rbt12: float):
     for i, f in enumerate(ANEXOS[anexo]):
         if rbt12 <= f[0]:
@@ -101,6 +113,24 @@ def enquadramento(d, hoje):
                                   + ", ".join(f"nº {r.get('numero') or '?'} ({str(r.get('aliquota')).replace('.', ',')}%)" for r in dif_n[:6]) + ". Corrija a alíquota na emissão."))
             elif any(_n(r.get("aliquota")) for r in notas):
                 achados.append(_a("ok", f"A alíquota de {nome_t} das notas confere com a faixa atual ({_pct(esperado_tributo)})."))
+        # destaque de CBS e IBS nas notas (reforma tributária): o regime anterior (ISS/ICMS, PIS/Cofins) continua conferido acima
+        falta, errado = [], []
+        for r in notas:
+            esp = cbs_ibs_esperado(regime, _m._data(r.get("data")), _n(r.get("valor")))
+            if not esp:
+                continue
+            for k, e in zip(("cbs", "ibs"), esp):
+                v = _n(r.get(k))
+                if not v:
+                    falta.append(f"{r.get('numero') or '?'} ({k.upper()})")
+                elif e is not None and abs(v - e) > max(0.05, e * 0.01):
+                    errado.append(f"{r.get('numero') or '?'} ({k.upper()} {_brl(v)}, esperado {_brl(e)})")
+        if falta:
+            achados.append(_a("alerta", f"Nota(s) sem destaque de CBS/IBS: {', '.join(falta[:8])}. Em 2026 o destaque com as obrigações acessórias é o que dispensa o recolhimento (LC 214/2025)."))
+        if errado:
+            achados.append(_a("alerta", f"Destaque de CBS/IBS diferente do esperado: {', '.join(errado[:8])}. Em 2026: CBS 0,9% e IBS 0,1% do valor; em 2027–2028: IBS 0,1%."))
+        if not falta and not errado and any(cbs_ibs_esperado(regime, _m._data(r.get("data")), _n(r.get("valor"))) for r in notas):
+            achados.append(_a("ok", "As notas trazem o destaque de CBS e IBS esperado para o ano."))
         sem_cnae = [r for r in notas if str(r.get("descricao") or "").strip() == ""]
         if sem_cnae:
             achados.append(_a("alerta", f"{len(sem_cnae)} nota(s) sem descrição do serviço ou produto: a descrição define o anexo e o código do serviço."))
@@ -232,10 +262,11 @@ _m.ESQUEMAS["enquadramento"] = {
                {"id": "compras_12m", "rotulo": "Compras e insumos com crédito de PIS/COFINS em 12 meses", "tipo": "moeda"}],
     "tabela": [{"id": "numero", "rotulo": "Nº da nota", "tipo": "texto"}, {"id": "data", "rotulo": "Data", "tipo": "data"},
                {"id": "descricao", "rotulo": "Serviço ou produto", "tipo": "texto"}, {"id": "valor", "rotulo": "Valor", "tipo": "moeda"},
-               {"id": "aliquota", "rotulo": "Alíquota ISS/ICMS na nota (%)", "tipo": "numero"}],
+               {"id": "aliquota", "rotulo": "Alíquota ISS/ICMS na nota (%)", "tipo": "numero"},
+               {"id": "cbs", "rotulo": "CBS destacada na nota (R$)", "tipo": "moeda", "opcional": True}, {"id": "ibs", "rotulo": "IBS destacado na nota (R$)", "tipo": "moeda", "opcional": True}],
     "tabela_titulo": "Notas fiscais do mês", "tabela_ajuda": "Uma linha por nota. A leitura das notas preenche sozinha; confira o valor e a alíquota de cada uma.",
     "docs": ["nf", "pgdas", "cartao_cnpj"]}
-_m.DOC_REQ.update({"nf": ("Notas fiscais emitidas (XML ou PDF)", ["número e data", "descrição do serviço ou produto", "valor", "código do serviço ou CFOP", "alíquota de ISS ou ICMS"]),
+_m.DOC_REQ.update({"nf": ("Notas fiscais emitidas (XML ou PDF)", ["número e data", "descrição do serviço ou produto", "valor", "código do serviço ou CFOP", "alíquota de ISS ou ICMS", "CBS e IBS destacados (a partir de 2026)"]),
                    "pgdas": ("Extrato do PGDAS-D ou DAS", ["período de apuração", "receita bruta dos 12 meses (RBT12)", "anexo e atividade declarados", "alíquota efetiva e valor do DAS"]),
                    "cartao_cnpj": ("Cartão CNPJ", ["CNAE principal e secundários", "natureza jurídica", "opção pelo Simples"])})
 _m._FUN["enquadramento"] = enquadramento

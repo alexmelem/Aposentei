@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { BotaoAcao } from "@/src/components/BotaoAcao";
 
 const TIPO: Record<string, { t: string; c: string }> = {
   nenhum: { t: "Sem conflito", c: colors.success },
@@ -61,7 +62,7 @@ export function ConflictPanel({ officeId, caseId }: { officeId: string; caseId: 
           </Pressable>
         ))}
       </View>
-      <Pressable testID={`conflict-add-${caseId}`} onPress={addParty} style={styles.outline}><Text style={styles.outlineText}>Registrar empresa</Text></Pressable>
+      <BotaoAcao testID={`conflict-add-${caseId}`} onPress={addParty} icon="check-circle-outline" title="Registrar empresa" />
       {c.decisoes_permitidas?.length ? (<>
         <TextInput testID={`conflict-motivo-${caseId}`} style={[styles.input, { minHeight: 80 }]} multiline value={motivo} onChangeText={setMotivo} placeholder="Motivo da decisão (mínimo 40 letras)" placeholderTextColor={colors.muted} />
         <View style={styles.row}>

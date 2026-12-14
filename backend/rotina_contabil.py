@@ -30,9 +30,10 @@ OBRIGACOES = {
     "ibs": ("IBS", ["Lucro Presumido", "Lucro Real"], False, 25, "antes", "mensal", None),
     "icms": ("ICMS (regime anterior)", ["Lucro Presumido", "Lucro Real"], False, 20, "antes", "mensal", None),
     "iss": ("ISS (regime anterior)", ["Lucro Presumido", "Lucro Real"], False, 10, "antes", "mensal", None),
+    "opcao_ibs_cbs": ("Decidir: CBS e IBS dentro ou fora do DAS", ["Simples Nacional"], False, 31, "antes", "semestral:9,3", None),
 }
 # competências (ano) em que cada obrigação existe: (desde, até)
-VIGENCIA = {"pis_cofins": (None, 2026), "cbs_ibs_teste": (2026, 2026), "cbs": (2027, None), "ibs": (2027, None), "icms": (None, 2032), "iss": (None, 2032)}
+VIGENCIA = {"pis_cofins": (None, 2026), "cbs_ibs_teste": (2026, 2026), "cbs": (2027, None), "ibs": (2027, None), "icms": (None, 2032), "iss": (None, 2032), "opcao_ibs_cbs": (2026, None)}
 # parcela do ICMS/ISS que ainda vale na transição (o resto já virou IBS)
 ICMS_ISS_RESTANTE = {2029: 90, 2030: 80, 2031: 70, 2032: 60}
 DICAS = {
@@ -41,6 +42,7 @@ DICAS = {
     "icms": "Prazo e regras do estado do cliente. Se a empresa não tem ICMS, marque “Não se aplica” uma vez: os próximos meses seguem a sua escolha.",
     "iss": "Prazo e regras do município do cliente. Se a empresa não presta serviço, marque “Não se aplica” uma vez: os próximos meses seguem a sua escolha.",
     "pis_cofins": "Último ano de PIS e Cofins: a competência 12/2026 é a última (LC 214/2025).",
+    "opcao_ibs_cbs": "Opção semestral e irretratável no Portal do Simples: em setembro vale para janeiro a junho; em março, para julho a dezembro (LC 214/2025, com a LC 227/2026). Por fora do DAS o cliente empresa aproveita crédito integral; dentro, o custo costuma ser menor para quem vende a consumidor final. Use o Enquadramento tributário para comparar.",
     "das": "No Simples, a CBS e o IBS entram dentro do DAS a partir de 2027, salvo a opção de pagá-los por fora (LC 214/2025).",
 }
 
@@ -73,9 +75,14 @@ def _venc(ano: int, mes: int, dia: int, modo: str) -> date:
     return _ajustar(date(a, m, min(dia, ultimo)), "antes" if dia >= 31 else modo)
 
 
-def do_mes(regime: str, tem_funcionarios: bool, ano: int, mes: int) -> list:
-    """Obrigações da competência (MM/AAAA) para o cliente. A anual aparece na competência anterior ao mês de entrega."""
+DIA_EDITAVEL = ("icms", "iss", "cbs", "ibs")  # prazos que dependem do estado, do município ou de regulamento: o contador grava o dia do cliente
+
+
+def do_mes(regime: str, tem_funcionarios: bool, ano: int, mes: int, prazos: dict | None = None) -> list:
+    """Obrigações da competência (MM/AAAA) para o cliente. A anual aparece na competência anterior ao mês de entrega.
+    prazos: dia de vencimento próprio do cliente (ICMS do estado, ISS do município...)."""
     out = []
+    entrega = mes + 1 if mes < 12 else 1
     for k, (nome, regs, func, dia, modo, per, ic) in OBRIGACOES.items():
         if regime not in regs or (func and not tem_funcionarios):
             continue
@@ -84,9 +91,18 @@ def do_mes(regime: str, tem_funcionarios: bool, ano: int, mes: int) -> list:
             continue
         if per == "trimestral" and mes % 3:
             continue
-        if per.startswith("anual:") and (mes + 1 if mes < 12 else 1) != int(per[6:]):
+        if per.startswith("anual:") and entrega != int(per[6:]):
             continue
+        if per.startswith("semestral:") and entrega not in [int(x) for x in per[10:].split(",")]:
+            continue
+        dia = int((prazos or {}).get(k) or dia) if k in DIA_EDITAVEL else dia
         v = _venc(ano, mes, dia, modo)
+        if k == "opcao_ibs_cbs":
+            sem = f"1º semestre de {ano + 1}" if entrega == 9 else f"2º semestre de {ano}"
+            if ano == 2026 and entrega == 9:
+                v = date(2026, 10, 30)  # prazo estendido pelo CGSN para o 1º semestre de 2027
+            out.append({"chave": k, "nome": f"{nome} — {sem}", "vencimento": v.isoformat(), "integra": ic})
+            continue
         out.append({"chave": k, "nome": _nome_ano(k, nome, ano) + (f" — ano-base {ano - 1}" if per.startswith("anual") else ""),
                     "vencimento": v.isoformat(), "integra": ic})
     return out

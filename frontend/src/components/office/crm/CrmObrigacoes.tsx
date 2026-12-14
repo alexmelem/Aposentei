@@ -6,6 +6,7 @@ import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { Opcoes } from "./Folha";
 import { cs } from "./estilo";
+import { BotaoAcao } from "@/src/components/BotaoAcao";
 
 export const ST: Record<string, { t: string; fg: string; bg: string; icon: string }> = {
   pendente: { t: "Pendente", fg: colors.warning, bg: "#FFF4D6", icon: "clock-outline" },
@@ -22,11 +23,11 @@ export function CrmObrigacoes({ clientId }: { clientId?: string }) {
   const [d, setD] = useState<any>(null);
   const [filtro, setFiltro] = useState("abertas");
   const [nota, setNota] = useState<{ id: string; t: string } | null>(null);
-  const [venc, setVenc] = useState<{ id: string; t: string } | null>(null);
-  const salvarVenc = async (id: string, t: string) => {
+  const [venc, setVenc] = useState<{ id: string; t: string; fixar?: boolean } | null>(null);
+  const salvarVenc = async (id: string, t: string, fixar?: boolean) => {
     const m = t.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
     if (!m) { setErr("Use a data no formato dd/mm/aaaa."); return; }
-    await marcar(id, { vencimento: `${m[3]}-${m[2]}-${m[1]}` }); setVenc(null);
+    await marcar(id, { vencimento: `${m[3]}-${m[2]}-${m[1]}`, fixar: !!fixar }); setVenc(null);
   };
   const [err, setErr] = useState<string | null>(null);
   const load = useCallback(() => {
@@ -115,7 +116,12 @@ export function CrmObrigacoes({ clientId }: { clientId?: string }) {
               {venc?.id === o.ob_id ? (
                 <View style={[cs.row, { flexWrap: "wrap" }]}>
                   <TextInput testID="crm-obrig-venc-txt" value={venc.t} onChangeText={(t) => setVenc({ id: o.ob_id, t: t.replace(/[^\d/]/g, "").slice(0, 10) })} style={[cs.input, { width: 150 }]} placeholder="dd/mm/aaaa" placeholderTextColor={colors.muted} keyboardType="numbers-and-punctuation" />
-                  <Pressable testID="crm-obrig-venc-salvar" onPress={() => salvarVenc(o.ob_id, venc.t)} style={[cs.chip, cs.chipOn]} accessibilityRole="button"><Text style={[cs.chipT, cs.chipTOn]}>Salvar prazo</Text></Pressable>
+                  {["icms", "iss", "cbs", "ibs"].includes(o.chave) ? (
+                    <Pressable testID="crm-obrig-venc-fixar" onPress={() => setVenc({ ...venc, fixar: !venc.fixar })} style={[cs.chip, venc.fixar && cs.chipOn]} accessibilityRole="checkbox" accessibilityState={{ checked: !!venc.fixar }}>
+                      <Text style={[cs.chipT, venc.fixar && cs.chipTOn]}>{venc.fixar ? "✓ " : ""}Usar este dia nos próximos meses</Text>
+                    </Pressable>
+                  ) : null}
+                  <BotaoAcao testID="crm-obrig-venc-salvar" onPress={() => salvarVenc(o.ob_id, venc.t, venc.fixar)} icon="content-save-outline" title="Salvar prazo" />
                   <Pressable testID="crm-obrig-venc-cancelar" onPress={() => setVenc(null)} style={cs.chip} accessibilityRole="button"><Text style={cs.chipT}>Cancelar</Text></Pressable>
                 </View>
               ) : null}
@@ -123,7 +129,7 @@ export function CrmObrigacoes({ clientId }: { clientId?: string }) {
               {nota?.id === o.ob_id ? (
                 <View style={{ gap: spacing.xs }}>
                   <TextInput testID="crm-obrig-nota-txt" value={nota.t} onChangeText={(t) => setNota({ id: o.ob_id, t })} maxLength={500} style={cs.input} placeholder="Ex.: cliente sem movimento no mês" placeholderTextColor={colors.muted} />
-                  <Pressable testID="crm-obrig-nota-salvar" onPress={() => marcar(o.ob_id, { nota: nota.t })} style={[cs.chip, cs.chipOn]} accessibilityRole="button"><Text style={[cs.chipT, cs.chipTOn]}>Salvar observação</Text></Pressable>
+                  <BotaoAcao testID="crm-obrig-nota-salvar" onPress={() => marcar(o.ob_id, { nota: nota.t })} icon="content-save-outline" title="Salvar observação" />
                 </View>
               ) : (
                 <View style={cs.chips}>

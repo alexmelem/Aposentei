@@ -12,6 +12,7 @@ import { FuncDocs } from "@/src/components/folha/FuncDocs";
 import { PlanoContas } from "@/src/components/folha/PlanoContas";
 import { EsocialInss, InformesCard } from "@/src/components/folha/Esocial";
 import { compraNoApp } from "@/src/utils/compras";
+import { BotaoAcao } from "@/src/components/BotaoAcao";
 
 const brl = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const mesAtual = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
@@ -174,8 +175,8 @@ export default function FolhaEmpresa() {
               <Pressable testID="folha-func-vt" onPress={() => setNovo({ ...novo, vt: !novo.vt })} style={[s.chip, novo.vt && s.chipOn, { alignSelf: "flex-start", marginTop: spacing.sm }]} accessibilityRole="checkbox" accessibilityState={{ checked: !!novo.vt }}>
                 <Text style={[s.chipT, novo.vt && { color: colors.onBrandPrimary }]}>Vale-transporte (desconto de 6%)</Text>
               </Pressable>
-              <View style={s.row}>
-                <Pressable testID="folha-func-salvar" disabled={busy} onPress={salvarFunc} style={s.cta}><Text style={s.ctaT}>Salvar funcionário</Text></Pressable>
+              <View style={{ gap: spacing.xs, alignItems: "center" }}>
+                <BotaoAcao testID="folha-func-salvar" disabled={busy} onPress={salvarFunc} icon="content-save-outline" title="Salvar funcionário" />
                 <Pressable testID="folha-func-cancelar" onPress={() => setNovo(null)} style={s.ghost}><Text style={s.ghostT}>Cancelar</Text></Pressable>
               </View>
             </View>
@@ -217,7 +218,7 @@ export default function FolhaEmpresa() {
               </View>
             );
           })}
-          {aberta && d.funcionarios.length ? <Pressable testID="folha-salvar" disabled={busy} onPress={salvar} style={s.cta}><Text style={s.ctaT}>Salvar lançamentos e recalcular</Text></Pressable> : null}
+          {aberta && d.funcionarios.length ? <BotaoAcao testID="folha-salvar" disabled={busy} onPress={salvar} icon="content-save-outline" title="Salvar lançamentos e recalcular" /> : null}
         </>)}
       </ScrollView>
     </View>

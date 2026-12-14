@@ -6,6 +6,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { PecaEditor } from "@/src/components/pecas/PecaEditor";
 import { SoProfissional } from "@/src/components/office/SoProfissional";
+import { BotaoAcao } from "@/src/components/BotaoAcao";
 
 /** Escritório de advocacia: abre o caso do cliente pelo código de 6 dígitos e vê só o que o titular marcou. */
 function OfficeTransferencia() {
@@ -87,7 +88,7 @@ function OfficeTransferencia() {
             <Text style={s.t}>Devolver ao cliente</Text>
             <TextInput testID="transf-dev-titulo" value={dev.titulo} onChangeText={(v) => setDev({ ...dev, titulo: v })} placeholder="Título" placeholderTextColor={colors.muted} style={s.input2} />
             <TextInput testID="transf-dev-texto" value={dev.texto} onChangeText={(v) => setDev({ ...dev, texto: v })} placeholder="O que foi produzido" placeholderTextColor={colors.muted} style={[s.input2, { minHeight: 96 }]} multiline />
-            <Pressable testID="transf-dev-enviar" disabled={dev.titulo.length < 3 || dev.texto.length < 5} onPress={devolver} style={[s.btn, (dev.titulo.length < 3 || dev.texto.length < 5) && { opacity: 0.5 }]}><Text style={s.btnT}>Enviar devolutiva</Text></Pressable>
+            <BotaoAcao testID="transf-dev-enviar" disabled={dev.titulo.length < 3 || dev.texto.length < 5} onPress={devolver} icon="send-outline" title="Enviar devolutiva" />
           </View>
         ) : null}
       </ScrollView>

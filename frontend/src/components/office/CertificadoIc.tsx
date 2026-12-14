@@ -6,7 +6,7 @@ import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-function base64(buf: ArrayBuffer): string {
+export function base64(buf: ArrayBuffer): string {
   const b = new Uint8Array(buf);
   let out = "";
   for (let i = 0; i < b.length; i += 3) {

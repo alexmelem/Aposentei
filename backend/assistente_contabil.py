@@ -270,6 +270,23 @@ def _regras(motor, d, linhas, historico, hoje, add):
             ano = int(n(ln.get("ltcat_ano")) or 0)
             if ano and hoje.year - ano > 2:
                 add("dica", f"Laudo de {ano}: com mais de 2 anos, revise o LTCAT.", "ltcat_ano", i)
+    elif motor == "enquadramento":
+        from enquadramento import cbs_ibs_esperado
+        reg = d.get("regime_atual") or "simples"
+        for i, ln in enumerate(linhas):
+            esp = cbs_ibs_esperado(reg, _m._data(ln.get("data")), n(ln.get("valor")))
+            if not esp:
+                if reg in ("simples", "mei") and (n(ln.get("cbs")) or n(ln.get("ibs"))) and (_m._data(ln.get("data")) or hoje).year == 2026:
+                    add("dica", "No Simples, em 2026, não há destaque de CBS e IBS (só se a empresa optou pelo regime regular).", "cbs", i)
+                continue
+            for k, e in zip(("cbs", "ibs"), esp):
+                v = n(ln.get(k))
+                if not v:
+                    add("alerta", f"Nota {ln.get('numero') or i + 1}: falta o destaque de {k.upper()}" + (f" (esperado {_fmt(e)})." if e is not None else "."), k, i,
+                        sugestao=_fmt(e) if e is not None else None, fonte="alíquota de transição")
+                elif e is not None and abs(v - e) > max(0.05, e * 0.01):
+                    add("alerta", f"Nota {ln.get('numero') or i + 1}: {k.upper()} de {_fmt(v)}; o esperado é {_fmt(e)} ({'0,9%' if k == 'cbs' else '0,1%'} do valor).", k, i,
+                        sugestao=_fmt(e), fonte="alíquota de transição")
     elif motor == "isencao_ir":
         for i, ln in enumerate(linhas):
             a = int(n(ln.get("ano")) or 0)

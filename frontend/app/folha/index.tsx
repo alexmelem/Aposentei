@@ -6,6 +6,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { compraNoApp } from "@/src/utils/compras";
+import { BotaoAcao } from "@/src/components/BotaoAcao";
 
 export const ST_FOLHA: Record<string, [string, string]> = {
   nao_iniciada: ["—", "muted"], aberta: ["Aberta", "warning"], conferida: ["Conferida", "brandPrimary"], fechada: ["Fechada", "success"], guias_pagas: ["Guias pagas", "success"],
@@ -101,7 +102,7 @@ export default function FolhaPainel() {
                 ))}
               </View>
               {f.regime === "geral" ? (<><Text style={s.lbl}>RAT ajustado (%)</Text><TextInput testID="folha-nova-rat" value={f.rat_pct} onChangeText={(v) => setF({ ...f, rat_pct: v })} style={s.input} keyboardType="decimal-pad" /></>) : null}
-              <Pressable testID="folha-nova-salvar" onPress={criar} style={s.cta} accessibilityRole="button"><Text style={s.ctaT}>Cadastrar empresa</Text></Pressable>
+              <BotaoAcao testID="folha-nova-salvar" onPress={criar} icon="account-plus-outline" title="Cadastrar empresa" />
             </View>
           ) : (
             <Pressable testID="folha-nova" onPress={() => setNova(true)} style={s.ghost} accessibilityRole="button"><Text style={s.ghostT}>+ Cadastrar empresa</Text></Pressable>

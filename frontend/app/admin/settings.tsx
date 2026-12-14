@@ -13,6 +13,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { InvoiceList } from "@/src/components/InvoiceList";
 import { IntegrationHealth } from "@/src/components/admin/IntegrationHealth";
+import { AcbrCreditos } from "@/src/components/admin/AcbrCreditos";
 import { PrecosAssinatura } from "@/src/components/admin/PrecosAssinatura";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
@@ -51,6 +52,7 @@ export default function AdminSettings() {
   const integrations = (
     <View style={{ gap: spacing.md }}>
     <IntegrationHealth />
+    <AcbrCreditos />
     <View style={styles.card} testID="admin-integrations">
       <Text style={styles.h}>Google Agenda</Text>
       <Status ok={g?.connected} text={g?.connected ? "Conectado — reuniões criam link do Meet e avisam a equipe" : g?.configured ? "Chaves ok — falta conectar a conta da equipe" : "Faltam as chaves do Google"} />

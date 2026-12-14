@@ -8,6 +8,7 @@ import { Folha, Opcoes } from "./Folha";
 import { cs, money, seloPrazo, TERMOS_PADRAO } from "./estilo";
 import { CrmObrigacoes } from "./CrmObrigacoes";
 import { CrmRelatorios } from "./CrmRelatorios";
+import { PrazosCliente } from "./PrazosCliente";
 
 const TIPOS: [string, string][] = [["ligacao", "Ligação"], ["whatsapp", "WhatsApp"], ["email", "E-mail"], ["reuniao", "Reunião"], ["nota", "Anotação"]];
 const ABAS: [string, string][] = [["historico", "Histórico"], ["servicos", "Serviços"], ["tarefas", "Tarefas"]];
@@ -59,6 +60,7 @@ export function CrmClienteDetalhe({ cid, onFechar, onMudou }: { cid: string | nu
             <Text style={cs.label}>Tem funcionários (folha, eSocial e FGTS)?</Text>
             <Opcoes itens={[["sim", "Sim"], ["nao", "Não"]]} valor={c.tem_funcionarios ? "sim" : "nao"} onMudar={(v) => salvar("tem_funcionarios", v === "sim")} prefixo="crm-detalhe-func" />
             <Text style={cs.p}>Define as obrigações do mês e os vencimentos deste cliente.</Text>
+            {["Lucro Presumido", "Lucro Real"].includes(c.area) ? <PrazosCliente key={c.client_id} c={c} salvar={salvar} /> : null}
           </View>
         ) : null}
         <Opcoes itens={abas.map(([k, l]) => [k, `${l}${k === "servicos" ? ` (${d.servicos.length})` : k === "tarefas" ? ` (${d.tarefas.length})` : ""}`])} valor={aba} onMudar={setAba} prefixo="crm-detalhe-aba" />

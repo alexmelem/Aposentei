@@ -1,5 +1,7 @@
 import { ExcluirEspaco } from "@/src/components/office/ExcluirEspaco";
 import { IntegraContadorCard } from "@/src/components/office/IntegraContadorCard";
+import { GestaoCard } from "@/src/components/office/GestaoCard";
+import { EmpresaVisao } from "@/src/components/office/EmpresaVisao";
 import { useAuth } from "@/src/utils/auth";
 import { PaginaCard } from "@/src/components/office/PaginaCard";
 import { useCallback, useRef, useState } from "react";
@@ -31,9 +33,9 @@ const ERR: Record<string, string> = {
   ja_convidado: "Esse e-mail já foi convidado.", convite_invalido: "Código inválido, vencido ou de outro e-mail.", membro_nao_encontrado: "Usuário não encontrado.",
   sem_permissao: "Seu papel não permite esta ação.", acesso_recusado: "Seu papel não permite esta ação.",
 };
-const TABS = ["Carteira", "CRM", "Clientes", "Casos", "Serviços", "Equipe", "Conta"] as const;
+const TABS = ["Carteira", "CRM", "Gestão", "Clientes", "Casos", "Serviços", "Equipe", "Conta"] as const;
 const TAB_LABEL: Record<string, string> = { Carteira: "Início" };
-const TAB_ICON: Record<string, string> = { Carteira: "home-outline", CRM: "view-column-outline", Clientes: "account-group-outline", Casos: "folder-account-outline", "Serviços": "toolbox-outline", Equipe: "account-tie-outline", Conta: "cog-outline" };
+const TAB_ICON: Record<string, string> = { Carteira: "home-outline", CRM: "view-column-outline", Clientes: "account-group-outline", Casos: "folder-account-outline", "Serviços": "toolbox-outline", Equipe: "account-tie-outline", Conta: "cog-outline", "Gestão": "briefcase-outline" };
 const ROLE_LABEL: Record<string, string> = { proprietario: "Proprietário", advogado: "Advogado", apoio: "Apoio", compliance: "Compliance", contabil: "Contábil" };
 
 /** Etapa 1: escritório (ou contábil/empresa), equipe com papéis fechados e clientes isolados por escritório. */
@@ -74,6 +76,7 @@ export default function Escritorio() {
 
   const [assento, setAssento] = useState<string | null>(null);
   const [crmFab, setCrmFab] = useState<{ label: string; onPress: () => void } | null>(null);
+  const [gestIni, setGestIni] = useState<{ aba: string; tipo?: string; k: number } | null>(null);
   const load = useCallback(async () => {
     setAssento(null);
     try {
@@ -127,7 +130,7 @@ export default function Escritorio() {
               <TextInput testID="office-search" value={q} onChangeText={setQ} placeholder="Buscar caso" placeholderTextColor={colors.muted} style={styles.searchIn} />
             </View> : null}
             {(() => {
-              const abas = TABS.map((t) => (
+              const abas = TABS.filter((t) => t !== "Gestão" || d?.role !== "apoio").map((t) => (
                 <Pressable key={t} testID={`office-tab-${t}`} onPress={() => setTab(t)} accessibilityRole="tab" accessibilityState={{ selected: tab === t }} style={[styles.tab, tab === t && styles.tabOn]}>
                   <MaterialCommunityIcons name={TAB_ICON[t] as any} size={18} color={tab === t ? colors.onBrandPrimary : colors.muted} />
                   <Text style={[styles.tabT, tab === t && styles.tabTOn]}>{TAB_LABEL[t] || t}</Text>
@@ -202,7 +205,7 @@ export default function Escritorio() {
           {tab === "Conta" && cur && ["proprietario", "contabil", "compliance"].includes(d.role) ? <BillingCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" && cur && owner ? <ExcluirEspaco officeId={cur} /> : null}
           {tab === "Conta" && cur && d.role !== "apoio" && d.office?.kind === "contabil" ? <IntegraContadorCard owner={owner} /> : null}
-          {tab === "Conta" && cur && d.role !== "apoio" ? <BrandCard officeId={cur} owner={owner} /> : null}
+          {tab === "Conta" && cur && d.role !== "apoio" ? <BrandCard officeId={cur} owner={owner} onNome={load} /> : null}
           {tab === "Conta" && cur && d.role !== "apoio" ? <PaginaCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" ? <PrimaryButton testID="office-ajuda" title="Ajuda e suporte" variant="outline" onPress={() => router.push("/help" as any)} /> : null}
           {tab === "Serviços" && servicos.length ? <ServicosEspaco servicos={servicos} wide={wide} onAbrirOutro={() => setOutro(true)} /> : null}
@@ -215,9 +218,11 @@ export default function Escritorio() {
                 onPress={() => router.push({ pathname: "/office-empresa", params: { office: cur } } as any)} /> : null}
             </View>
           ) : null}
-          {tab === "Carteira" ? <PainelInicio nome={eu?.name} escritorio={d.office?.name} clients={clients} cases={cases} wide={wide}
+          {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresaVisao wide={wide} onAbrir={(aba, tipo) => { setGestIni({ aba, tipo, k: Date.now() }); setTab("Gestão"); }} /> : null}
+          {tab === "Carteira" && !(d.office?.kind === "empresa" && d.role !== "apoio") ? <PainelInicio nome={eu?.name} escritorio={d.office?.name} clients={clients} cases={cases} wide={wide}
             onNovoCliente={() => { setTab("Clientes"); setNovoCli(true); }} onImportarCnis={() => router.push({ pathname: "/office-tools", params: { office: cur, aba: "leitura" } } as any)}
             onNovoCaso={() => setTab("Casos")} onVerClientes={() => setTab("Clientes")} onVerCasos={() => setTab("Casos")} /> : null}
+          {tab === "Gestão" && cur && d.role !== "apoio" ? <GestaoCard key={`${cur}-${gestIni?.k || 0}`} kind={d.office?.kind || "escritorio"} abaInicial={gestIni?.aba} tipoInicial={gestIni?.tipo} /> : null}
           {tab === "CRM" ? <CrmEscritorio key={cur || ""} wide={wide} onFab={setCrmFab} /> : null}
           {tab === "Clientes" && novoCli ? <View style={[styles.card, { borderColor: colors.brandPrimary }]} testID="clientes-form">{formCli(true)}</View> : null}
           {tab === "Clientes" ? <ClientesServicos key={cases.length} clients={clients} onCadastrar={() => setNovoCli(true)}

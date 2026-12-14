@@ -1,0 +1,47 @@
+{
+  "summary": "Iter283: tested NFS-e (ACBr), Gestão, CRM for the empresa profile, CRM built by the AI, and a regression on CBS/IBS and prazos. Backend: 17/17 pytest pass in tests/test_iter283_nfse_gestao_crmia.py. No real ACBr call was made. nfse_acbr.chamar was monkeypatched for the charging (_nf_uso) tests and the emission tests. The NFS-e checks pass: NF-00 for escritorio; NF-04 for a bad CNPJ; NF-06 with no emitente; NF-07 with no certificate; the preview returns warnings (invalid CPF, ISS outside 2–5%, CBS/IBS tip) and spends nothing; NF-01 with no balance and no pack; 1 credit opens 20 uses (pendentes 19, then 18 with no new credit); ACBr 400 → 422 NF-02; 500/403 → 502 NF-02; a timeout → 502 NF-03 and spends nothing; a confirmed note creates a receivable (origem nfse) and appears in GET /notas. The Gestão checks pass: financeiro works in all 3 profiles with consistent flow figures, PATCH pago/remover works, unknown lanc gives 404, and a client_id from another office gives 404. The empresa-only endpoints return GE-01 in the other profiles. Notas recebidas create a payable, and a duplicate gives 409 GE-02. Estoque: entrada/saida work, an oversized saída gives 409 GE-03, and baixo is set when saldo<=minimo. Impostos: an invalid regime gives 422, and the regime lists only future items with a tip. _gestao_lembrar notifies once per milestone. CRM: the empresa funnel is Vendas/Atendimento/Pós-venda; personalizar returns 422 for short text, 402 CR-01 with balance<2, and with 3 credits it spends 2, renames the funnel, and DELETE restores the original funnel. Regression: Lucro Presumido 2026-12 includes cbs_ibs_teste, icms and iss; PATCH prazos {icms:9} recalculates the due date; an invalid key gives 422 CC-09; PATCH obrigação {vencimento, fixar:true} saves prazos.iss=14. test_iter279_crm_contabil.py passes 19/19 when run alone. Frontend at 390x844 plus desktop: the Gestão sub-tabs per profile are correct (escritorio=fin; contabil=fin+nfse; empresa=all 5). Financeiro add/pay/remove and month arrows work. NFS-e shows nf-producao, the nf-emit-* form (not submitted), the preview with warnings and nf-voltar, and nf-lista. Notas lançadas (including the duplicate error), Estoque (low-stock warning, GE-03 error) and Impostos (regime and staff toggles) work. CRM IA shows the CR-01 error with no credits; with credits it renames the funnel to Agendamento/Atendimento/Fidelização and 'tutores', and Voltar ao padrão restores it. No page errors. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_gestao_lembrar", "issue": "The docstring says a stock item at its minimum also notifies the owner, but only gestao_lanc is scanned. No low-stock notification is implemented (server.py ~26165)."},
+      {"endpoint": "_nf_uso", "issue": "Race: if the saldo check passes but _cob.consumir then raises SaldoInsuficiente/LimiteUso/Bloqueado (suppressed), nfse_pacote.pendentes is still set to 19. That gives 19 free ACBr uses with no credit charged (server.py ~25789-25793)."},
+      {"endpoint": "_nf_uso", "issue": "ACBr 401/403 (platform key wrong) is shown to the user as 'A prefeitura/ACBr recusou: ...' (NF-02/502). It should be a platform error such as NF-09, not a tax-office refusal."},
+      {"endpoint": "POST /office/nfse/notas (confirmar)", "issue": "proximo_numero is incremented before the ACBr call. When ACBr/the prefeitura rejects the note, that nDPS number is burned, which leaves gaps in the DPS series. Also, an invalid client_id only fails silently in the receivable automation (suppress), after the real note was already emitted. Validate client_id before emitting."},
+      {"endpoint": "POST /office/crm/personalizar", "issue": "Credits are consumed after the LLM call, and the saldo check runs before it. Two concurrent requests can both pass, and the second consumir raises SaldoInsuficiente uncaught (500) after the LLM cost. Catch it and map it to CR-01."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "NfseCard preview", "issue": "Right after 'Conferir antes de emitir', the confirm button shows 'Enviando…' for about 1-4s. The shared busy flag stays true while load() refreshes, so the user sees 'Enviando…' before having confirmed a real fiscal note.", "testID": "nf-confirmar", "priority": "MEDIUM"},
+      {"component": "NfseCard list", "issue": "'Cancelar' on an authorized (real, production) note fires immediately with a fixed motivo and no confirmation dialog.", "testID": "nf-cancelar", "priority": "MEDIUM"},
+      {"component": "GestaoCard Financeiro", "issue": "'Excluir' removes the entry with no confirmation.", "testID": "gest-lanc-remover", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Gestão > Financeiro", "issues": ["Month arrows gest-fin-ant/gest-fin-prox are 39x44 (width below 44)."]},
+      {"screen": "Gestão > Notas fiscais", "issues": ["The preview text 'Emitir nota real de R$ 1000' uses the raw input. Format it as R$ 1.000,00.", "The emitente CNPJ is shown unformatted (11222333000181).", "The CR-01/NF-01 errors have no 'Comprar créditos' CTA."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter283_nfse_gestao_crmia.py", "/app/backend/tests/ui_setup_iter283.py", "/app/test_reports/pytest/pytest_iter283.xml"],
+  "action_items": [
+    "Disable/relabel the nf-confirmar 'Enviando…' state during the preview reload (use a separate busy flag for confirm).",
+    "Add a confirmation dialog before nf-cancelar (real note) and ideally before gest-lanc-remover.",
+    "In _nf_uso: only set pendentes=19 when consumir actually succeeded (or the office is unlimited/exempt).",
+    "Map ACBr 401/403 to a platform error code (not 'prefeitura recusou').",
+    "Validate client_id before emitting the NFS-e. Consider not burning proximo_numero on ACBr rejection.",
+    "crm_personalizar: catch SaldoInsuficiente from consumir and return 402 CR-01.",
+    "Implement the low-stock notification in _gestao_lembrar, or fix the docstring.",
+    "Widen the gest-fin-ant/prox touch targets to 44px or more."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 27.8k lines. The new NFS-e/Gestão/CRM-IA blocks (~470 lines) should live in their own modules/routers.",
+    "_crm_tudo allows only the proprietario (or exempt) to personalize. If a 'gestor' role exists it is blocked (403 so_gestor) even though the request says dono/gestor."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter283_nfse_gestao_crmia.py (new)", "/app/backend/tests/ui_setup_iter283.py (new)"],
+  "success_rate": {"backend": "100% (17/17 + iter279 19/19 alone)", "frontend": "~92% (all flows work; 2 medium UX issues)"},
+  "seed_data_creation": "TEST_ Iter283/UI283 users and offices (empresa/contabil/escritorio), with credits via cobranca.conceder using unique origins and an emitente inserted directly with certificado_ok. Everything was deleted by office_id (count verified 0).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with -n 0. Running test_iter283 and test_iter279 in the same pytest process fails iter279::test_rotinas_sem_duplicar with 'Event loop is closed' (a module-scoped loop fixture shares the motor client). Run them as separate processes. cobranca.conceder is idempotent by origem, so use unique origins per grant. UI: python tests/ui_setup_iter283.py creates the offices and writes /tmp/ui283.json; pass 'apagar' to clean up. perfil-inicial values: consumidor|escritorio|contabil|empresa. Token goes in localStorage 'inss_facil_token' as JSON. Never confirm emission or submit nf-emit-salvar (ACBr is in production)."
+}

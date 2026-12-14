@@ -14,6 +14,7 @@ import { CrmObrigacoes } from "./CrmObrigacoes";
 import { CrmAgenda } from "./CrmAgenda";
 import { CrmRotinas } from "./CrmRotinas";
 import { CrmRelatorios } from "./CrmRelatorios";
+import { CrmPersonalizar } from "./CrmPersonalizar";
 import { cs, TERMOS_PADRAO } from "./estilo";
 
 type Fab = (a: { label: string; onPress: () => void } | null) => void;
@@ -24,6 +25,7 @@ export function CrmEscritorio({ wide, onFab }: { wide: boolean; onFab?: Fab }) {
   const [t, setT] = useState(TERMOS_PADRAO);  // nomes do modelo do perfil (escritório, contábil ou empresa)
   const [estado, setEstado] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [rk, setRk] = useState(0);
   const load = useCallback(() => api<any>("/office/crm/estado").then((r) => { setEstado(r); setErr(null); }).catch((e) => setErr(msgErro(e))), []);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (!estado?.ativo || !["funil", "tarefas"].includes(aba)) onFab?.(null); }, [estado, aba, onFab]);
@@ -46,7 +48,8 @@ export function CrmEscritorio({ wide, onFab }: { wide: boolean; onFab?: Fab }) {
       ) : <>
         {aba !== "whatsapp" ? <CrmAtivacao estado={estado} onMudou={load} /> : null}
         <Opcoes itens={abas} valor={aba} onMudar={setAba} prefixo="crm-aba" />
-        {aba === "funil" ? <CrmFunil wide={wide} onFab={onFab} onTermos={setT} />
+        {aba === "funil" && estado?.pode ? <CrmPersonalizar onMudou={() => setRk((k) => k + 1)} /> : null}
+        {aba === "funil" ? <CrmFunil key={rk} wide={wide} onFab={onFab} onTermos={setT} />
           : aba === "tarefas" ? <CrmTarefas wide={wide} onFab={onFab} onTermos={setT} />
           : aba === "obrigacoes" ? <CrmObrigacoes /> : aba === "agenda" ? <CrmAgenda /> : aba === "rotinas" ? <CrmRotinas /> : aba === "relatorios" ? <CrmRelatorios />
           : aba === "painel" ? <CrmPainel wide={wide} /> : aba === "disparo" ? <CrmDisparo /> : <CrmWhatsApp wide={wide} />}

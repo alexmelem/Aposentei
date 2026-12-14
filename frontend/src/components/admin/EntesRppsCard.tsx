@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { BotaoAcao } from "@/src/components/BotaoAcao";
 
 /** Regras do regime próprio de cada estado/município: a equipe cadastra se o ente adotou a reforma, e a comparação passa a usar isso. */
 export function EntesRppsCard() {
@@ -29,7 +30,7 @@ export function EntesRppsCard() {
       <View style={s.linha}><Opc k="reforma" v="sim" t="Adotou a reforma" /><Opc k="reforma" v="nao" t="Regras antigas" /></View>
       <TextInput value={f.lei} onChangeText={(v) => setF({ ...f, lei: v })} placeholder="Norma local (ex.: EC estadual 77/2019)" style={s.input} placeholderTextColor={colors.muted} testID="entes-lei" />
       <TextInput value={f.obs} onChangeText={(v) => setF({ ...f, obs: v })} placeholder="Observação (idades diferentes, transições...)" style={s.input} placeholderTextColor={colors.muted} testID="entes-obs" />
-      <Pressable onPress={salvar} style={[s.opc, s.on, { minHeight: 48 }]} testID="entes-salvar" accessibilityRole="button"><Text style={[s.opcT, { color: colors.onBrandPrimary }]}>Salvar regra do ente</Text></Pressable>
+      <BotaoAcao testID="entes-salvar" onPress={salvar} icon="content-save-outline" title="Salvar regra do ente" />
       {msg ? <Text style={s.small}>{msg}</Text> : null}
       <TextInput value={filtro} onChangeText={setFiltro} placeholder={`Filtrar os ${lista.length} cadastrados (ex.: PA, Belém)`} style={s.input} placeholderTextColor={colors.muted} testID="entes-filtro" />
       {lista.filter((x) => !filtro || x.nome.toLowerCase().includes(filtro.toLowerCase())).slice(0, 40).map((x) => (
