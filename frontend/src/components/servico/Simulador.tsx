@@ -135,7 +135,9 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID, pr
             pendencias={r.regras.filter((x: any) => !x.cumpre_em).length}
             resumo={[{ rotulo: "Primeira regra", valor: r.primeira ? r.primeira.nome : "Nenhuma em 45 anos", nota: r.primeira ? (r.primeira.ja_cumpre ? "já cumpre hoje" : `em ${dt(r.primeira.cumpre_em)}`) : undefined },
                      { rotulo: "Regras que você cumpre", valor: `${r.regras.filter((x: any) => x.cumpre_em).length} de ${r.regras.length}` },
-                     ...(f.tc_anos || f.tc_meses ? [{ rotulo: "Tempo de contribuição", valor: `${f.tc_anos || 0} anos e ${f.tc_meses || 0} meses` }] : [])]} />
+                     ...(r.tempo_vinculos ? [{ rotulo: "Tempo de contribuição", valor: `${r.tempo_vinculos.anos} anos e ${r.tempo_vinculos.meses} meses`, nota: "pelos vínculos lidos" }]
+                       : f.tc_anos || f.tc_meses ? [{ rotulo: "Tempo de contribuição", valor: `${f.tc_anos || 0} anos e ${f.tc_meses || 0} meses` }] : [])]} />
+          {r.tempo_vinculos ? <Text style={s.small} testID={`${testID}-tempo-vinculos`}>{r.tempo_vinculos.texto}</Text> : null}
           {(() => {
             const top = r.regras.filter((x: any) => x.cumpre_em).slice(0, 3);
             const resto = r.regras.filter((x: any) => !top.includes(x));

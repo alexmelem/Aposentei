@@ -6244,7 +6244,7 @@ def _docx_fundo(para, cor_hex: str):
     para._p.get_or_add_pPr().append(shd)
 
 
-def _render_docx(title: str, paragraphs: list, faixa: str = "", marca: Optional[dict] = None) -> bytes:
+def _render_docx(title: str, paragraphs: list, faixa: str = "", marca: Optional[dict] = None, cenarios: Optional[list] = None) -> bytes:
     """Documento Word (.docx) editável — usado nas petições, para o advogado completar e ajustar."""
     from io import BytesIO
     from docx import Document as _Docx
@@ -6299,6 +6299,29 @@ def _render_docx(title: str, paragraphs: list, faixa: str = "", marca: Optional[
                 rr.bold = caixa == "ementa"
         if parecer and t.startswith("•"):
             para.paragraph_format.left_indent = Pt(14)
+    if cenarios:  # cartões "com e sem cada tipo de vínculo", lado a lado, como no PDF
+        from docx.shared import RGBColor
+        para = d.add_paragraph()
+        run = para.add_run("COM E SEM CADA TIPO DE VÍNCULO")
+        run.bold, run.font.size = True, Pt(12)
+        run.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+        _docx_fundo(para, cor_m.lstrip("#"))
+        tb = d.add_table(rows=1, cols=len(cenarios))
+        tb.style = "Table Grid"
+        for i, c in enumerate(cenarios):
+            cel = tb.rows[0].cells[i]
+            if i == 0:
+                _docx_fundo(cel.paragraphs[0], "E8F0FF")
+            t = c.get("tempo") or [0, 0, 0]
+            v = c.get("valor_centavos") or 0
+            linhas = [(c.get("rotulo") or "", True), (c.get("situacao") or "", True), (c.get("regra") or "—", False),
+                      ((f"R$ {v / 100:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") if v else "—") + f" · tempo {t[0]}a {t[1]}m", False),
+                      (f"Base: {c.get('base') or ''}", False)]
+            for j, (txt, neg) in enumerate(linhas):
+                pp = cel.paragraphs[0] if j == 0 else cel.add_paragraph()
+                rr = pp.add_run(txt)
+                rr.bold, rr.font.size = neg, Pt(10)
+        d.add_paragraph("O primeiro cartão é o cálculo com os tipos escolhidos; os demais mostram o resultado se cada tipo fosse contado como tempo normal.").runs[0].font.size = Pt(9)
     if faixa:  # rodapé de todas as páginas, inclusive a primeira
         fp = d.sections[0].footer.paragraphs[0]
         fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -15021,7 +15044,18 @@ async def simulacao_consumidor(body: SimIn, user=Depends(get_user)):
     if ente and ente.get("reforma"):  # regras do ente cadastradas pela equipe: não dependem da resposta do cliente
         body = body.model_copy(update={"ente_reforma": ente["reforma"]})
     _ENTE_CTX.set(ente or {})
+    tq = None
+    if not str(body.categoria or "").startswith("servidor"):  # com vínculos lidos, o tempo é o do quadro (sem concomitância), igual ao da conferência
+        tq = await _tempo_do_usuario(user["user_id"])
+        if tq and tq.get("periodos"):
+            e2 = _aplicar_tipos(body.model_dump(), tq)
+            if body.categoria not in (None, "geral"):
+                e2["categoria"] = body.categoria  # a categoria escolhida na tela continua valendo
+            body = SimIn(**{k: v for k, v in e2.items() if k in SimIn.model_fields})
     r = _simular(body)
+    if tq and tq.get("periodos"):
+        t0 = (tq.get("totais") or [{}])[0].get("simples") or [0, 0, 0]
+        r["tempo_vinculos"] = {"anos": t0[0], "meses": t0[1], "texto": f"Tempo calculado pelos vínculos lidos: {t0[0]} anos e {t0[1]} meses (períodos simultâneos contados uma vez)."}
     _sim_ctc(r, body, lei)
     if ente and r.get("comparar_regimes"):
         r["comparar_regimes"]["ente_cadastrado"] = {"reforma": ente.get("reforma"), "lei": ente.get("lei"), "obs": ente.get("obs"), "possui_rpps": ente.get("possui_rpps", True),
@@ -20269,7 +20303,8 @@ async def _peca_arquivo(p: dict, formato: str, quem: str) -> Response:
             logo, cor, ativa = await _marca(off)
             marca = {"nome": off.get("name") or "", "logo": logo, "cor": cor} if ativa else None
     if formato == "docx":
-        data, mime, disp = _render_docx(p["titulo"], _pc.paragrafos(p, bool(p.get("office_id"))), _pc.faixa(p), marca), DOCX_MIME, f'attachment; filename="{nome}.docx"'
+        cen = ((await _tempo_com_cenarios(p.get("user_id"))) or {}).get("cenarios") if not p.get("office_id") and p.get("user_id") else None
+        data, mime, disp = _render_docx(p["titulo"], _pc.paragrafos(p, bool(p.get("office_id"))), _pc.faixa(p), marca, cenarios=cen), DOCX_MIME, f'attachment; filename="{nome}.docx"'
     else:
         data, mime, disp = _render_pdf(p["titulo"], _pc.paragrafos(p, bool(p.get("office_id"))), faixa=_pc.faixa(p), marca=marca), "application/pdf", f'inline; filename="{nome}.pdf"'
     await db.peca_downloads.insert_one({"peca_id": p["peca_id"], "versao": p.get("versao"), "formato": formato, "por": quem, "em": now_utc(),

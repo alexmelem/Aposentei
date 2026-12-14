@@ -57,6 +57,8 @@ export function AnaliseEspecial({ modo, caseId, slug = "relatorio-caso-especial"
   const doTipo = (k: string): any[] => (cq?.arquivos || []).filter((a: any) => a.kind === k);
 
   const tem = (k: string) => (modo === "consumidor" ? (enviados[k] || []).length : doTipo(k).length);
+  // CNIS e PPP só contam como enviados depois de lidos (igual à lista do serviço)
+  const lendo = (k: string) => modo === "consumidor" && (k === "cnis" || k === "ppp") && !!tem(k) && !(enviados[k] || []).some((d: any) => d.analysis);
   const faltam = SLOTS.filter((x) => x.obr && !tem(x.kind));
   const escolher = async (kind: string, varios: boolean) => {
     const p = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"], multiple: varios, copyToCacheDirectory: true });
@@ -101,11 +103,12 @@ export function AnaliseEspecial({ modo, caseId, slug = "relatorio-caso-especial"
       <Text style={s.h}>Análise de tempo especial</Text>
       <Text style={s.small}>Anexe os documentos e toque em analisar.</Text>
       {SLOTS.map((x) => (
-        <View key={x.kind} style={[s.slot, !!tem(x.kind) && s.slotOk]} testID={`${testID}-slot-${x.kind}`}>
-          <MaterialCommunityIcons name={tem(x.kind) ? "check-circle" : "file-upload-outline"} size={26} color={tem(x.kind) ? colors.success : colors.brandPrimary} />
+        <View key={x.kind} style={[s.slot, !!tem(x.kind) && (lendo(x.kind) ? s.slotLendo : s.slotOk)]} testID={`${testID}-slot-${x.kind}`}>
+          <MaterialCommunityIcons name={lendo(x.kind) ? "progress-clock" : tem(x.kind) ? "check-circle" : "file-upload-outline"} size={26}
+            color={lendo(x.kind) ? colors.warning : tem(x.kind) ? colors.success : colors.brandPrimary} />
           <View style={{ flex: 1, gap: 4 }}>
             <Text style={s.t}>{x.t}</Text>
-            {!tem(x.kind) ? <Text style={s.small} numberOfLines={2}>{x.d}</Text> : null}
+            {!tem(x.kind) ? <Text style={s.small} numberOfLines={2}>{x.d}</Text> : lendo(x.kind) ? <Text style={[s.small, { color: colors.warning }]} testID={`${testID}-lendo-${x.kind}`}>Enviado · aguardando a leitura</Text> : null}
             {modo === "consumidor"
               ? (enviados[x.kind] || []).map((d: any) => <ArquivoEnviado key={d.doc_id} a={{ doc_id: d.doc_id, nome: d.filename || d.nome || "arquivo", em: d.created_at }} onExcluido={carregarDocs} />)
               : doTipo(x.kind).map((f: any) => <ArquivoEnviado key={f.arq_id} a={{ doc_id: f.arq_id, nome: f.nome || "arquivo" }} caminho={`/office/consultas/${cq.consulta_id}/arquivos/${f.arq_id}`}
@@ -146,6 +149,7 @@ const s = StyleSheet.create({
   slot: { flexDirection: "row", gap: spacing.sm, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm, flexWrap: "wrap" },
   slotOk: { borderColor: colors.success },
+  slotLendo: { borderColor: colors.warning },
   mini: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   miniT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onBrandPrimary },
   link: { minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.sm },
