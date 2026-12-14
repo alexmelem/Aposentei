@@ -1235,17 +1235,47 @@ _PDFIUM_LOCK = _threading.Lock()  # pdfium não é thread-safe: renderizar PDFs 
 
 def _vision_images(data: bytes, mime: str) -> list:
     """Claude lê imagens: PDFs viram imagens (até 6 páginas)."""
+    return _vision_prep(data, mime)[0]
+
+
+def _vision_prep(data: bytes, mime: str) -> tuple:
+    """Prepara o arquivo para a leitura rápida, sem perder qualidade:
+    - PDF digital (com texto): vai o texto de TODAS as páginas (mais fiel e bem mais rápido que imagem) + a imagem da 1ª página;
+    - PDF digitalizado: até 6 páginas em imagem;
+    - foto: reduzida para no máximo 2000 px no lado maior (o que passa disso só deixa o envio lento)."""
     if mime == "application/pdf" or data[:4] == b"%PDF":
         import pypdfium2 as pdfium
         with _PDFIUM_LOCK:
             pdf, out = pdfium.PdfDocument(data), []
-            for i in range(min(len(pdf), 6)):
+            n = len(pdf)
+            textos = []
+            for i in range(n):
+                try:
+                    textos.append(pdf[i].get_textpage().get_text_range() or "")
+                except Exception:
+                    textos.append("")
+            digital = n and sum(1 for t in textos if len(t.strip()) > 200) >= max(1, (min(n, 6) + 1) // 2)
+            for i in range(min(n, 1 if digital else 6)):
                 buf = io.BytesIO()
                 pdf[i].render(scale=1.6).to_pil().convert("RGB").save(buf, "JPEG", quality=85)
                 out.append(buf.getvalue())
             pdf.close()
-        return out
-    return [data]
+        if digital:
+            txt = "\n".join(f"[Página {i + 1} de {n}]\n{t.strip()}" for i, t in enumerate(textos) if t.strip())
+            return out, txt[:80000]
+        return out, ""
+    try:
+        from PIL import Image, ImageOps
+        im = Image.open(io.BytesIO(data))
+        if max(im.size) > 2000 or len(data) > 1_500_000:
+            im = ImageOps.exif_transpose(im).convert("RGB")
+            im.thumbnail((2000, 2000))
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=88)
+            return [buf.getvalue()], ""
+    except Exception:
+        pass
+    return [data], ""
 
 
 def _ia_guard():
@@ -1260,16 +1290,26 @@ async def _analyze_image_ai(image_bytes: bytes, mime: str, prompt: str, extra: O
     """Leitura de fotos e PDFs de documentos. Usa a chave Gemini própria da equipe, se houver; senão (ou se falhar) a IA da plataforma (Claude)."""
     from ia_compat.chat import LlmChat, UserMessage, FileContentWithMimeType, ImageContent
     files = [(image_bytes, mime)] + list(extra or [])
-    imgs = []
+    chave = _hashlib.sha256(b"".join(_hashlib.sha256(b).digest() for b, _ in files) + prompt.encode()).hexdigest()
+    salvo = await db.leitura_cache.find_one({"_id": chave}, {"out": 1})
+    if salvo and salvo.get("out"):  # o mesmo arquivo com o mesmo pedido já foi lido: resposta na hora
+        return salvo["out"]
+    imgs, textos = [], []
     for b, m in files:
-        imgs += await run_in_threadpool(_vision_images, b, m)
+        im, tx = await run_in_threadpool(_vision_prep, b, m)
+        imgs += im
+        if tx:
+            textos.append(tx)
+    texto_pdf = ("\n\nTEXTO DO PDF (camada de texto do arquivo, fiel ao documento; a imagem anexa é só a 1ª página — use o texto para ler todas as páginas):\n"
+                 + "\n\n".join(textos)[:80000]) if textos else ""
     chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"vision_{uuid.uuid4().hex[:8]}", system_message=SYSTEM_PROMPT).with_model(*PLATFORM_MODEL)
     try:  # IA da plataforma primeiro
-        r = await chat.send_message(UserMessage(text=prompt, file_contents=[ImageContent(base64.b64encode(x).decode()) for x in imgs[:12]]))
+        r = await chat.send_message(UserMessage(text=prompt + texto_pdf, file_contents=[ImageContent(base64.b64encode(x).decode()) for x in imgs[:12]]))
         out = (r.text if hasattr(r, "text") else str(r)).strip()
         if not out:
             raise RuntimeError("resposta vazia")
-        await _ia_saldo_gasto(PLATFORM_MODEL[1], len(prompt) + len(SYSTEM_PROMPT), len(out), len(imgs[:12]))
+        await _ia_saldo_gasto(PLATFORM_MODEL[1], len(prompt) + len(texto_pdf) + len(SYSTEM_PROMPT), len(out), len(imgs[:12]))
+        await db.leitura_cache.update_one({"_id": chave}, {"$set": {"out": out, "em": now_utc()}}, upsert=True)
         return out
     except Exception as e:
         erro = e
