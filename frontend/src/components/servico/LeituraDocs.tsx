@@ -165,6 +165,10 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
               {r.abaixo_minimo.grupos.map((g: any, i: number) => <Text key={`g${i}`} style={s.small}>• <Text style={s.b}>Agrupar em {g.ano}</Text>: {g.competencias.join(", ")} somam R$ {g.soma.toFixed(2).replace(".", ",")} e formam {g.meses_formados} mês(es) completo(s){g.falta_para_mais_um > 0 ? `; faltam R$ ${g.falta_para_mais_um.toFixed(2).replace(".", ",")} de salário para mais 1 mês` : ""}.</Text>)}
               {r.abaixo_minimo.itens.map((x: any, i: number) => <Text key={i} style={s.small}>• {x.competencia}: R$ {x.valor.toFixed(2).replace(".", ",")} (mínimo R$ {x.minimo.toFixed(2).replace(".", ",")}). Complementar custa ~R$ {x.custo_empregado.toFixed(2).replace(".", ",")} (empregado) ou ~R$ {x.custo_individual.toFixed(2).replace(".", ",")} (individual).</Text>)}
               <Text style={s.small}>{r.abaixo_minimo.base_legal}. O ajuste é feito no Meu INSS (Ajustes de contribuição).</Text>
+              <Pressable testID={`${testID}-guia-complementacao`} accessibilityRole="button" style={s.btnGuia}
+                onPress={async () => baixarPdf(`${API_URL}/api/simulacao/consumidor/complementacao/pdf?token=${encodeURIComponent((await getToken()) || "")}`, "Guia de complementação")}>
+                <Text style={s.btnGuiaT}>Gerar a guia de complementação (PDF)</Text>
+              </Pressable>
             </Recolhivel>
           ) : null}
           {r.tempo?.ctc ? (
@@ -181,7 +185,9 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
                   {a.efeito_ctc ? <Text style={[s.small, { color: colors.warning, fontWeight: "700" }]} testID={`${testID}-efeito-ctc-${i}`}>{a.efeito_ctc}</Text> : null}
                 </View>
               ))}
-              <Text style={s.small}>Já tem a CTC? Envie aqui e o tempo dela entra na hora (depois toque em ler de novo):</Text>
+              <Text style={s.small}>Servidor: envie a ficha financeira do órgão (ou os contracheques) para a comparação usar o seu salário real:</Text>
+              <EnviarDoc kind="ficha_financeira" onSent={() => ler()} testID={`${testID}-enviar-ficha`} />
+              <Text style={s.small}>Já tem a CTC? Envie aqui e o tempo dela entra na hora:</Text>
               <EnviarDoc kind="ctc" onSent={() => ler()} testID={`${testID}-enviar-ctc`} />
             </Recolhivel>
           ) : null}
@@ -221,6 +227,8 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
 }
 
 const s = StyleSheet.create({
+  btnGuia: { minHeight: 48, borderRadius: 12, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: 12, marginTop: 6 },
+  btnGuiaT: { color: colors.onBrandPrimary, fontWeight: "800", fontSize: 15 },
   box: { gap: spacing.sm },
   t: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface, marginTop: spacing.xs },
   small: { fontSize: 14, lineHeight: 20, color: colors.muted },

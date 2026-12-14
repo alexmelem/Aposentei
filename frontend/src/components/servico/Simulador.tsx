@@ -38,7 +38,8 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID, pr
     tc_anos: String(Math.floor(p.tc / 12)), tc_meses: String(p.tc % 12), tc_ec_anos: String(Math.floor(p.tc_ec / 12)), tc_ec_meses: String(p.tc_ec % 12),
     media: p.media_centavos ? (p.media_centavos / 100).toFixed(2).replace(".", ",") : o.media }));
   const [r, setR] = useState<any>(null);
-  const [entrada, setEntrada] = useState<any>(null);  // o que foi simulado: vai junto para o relatório visual (regras e requisitos)
+  const [entrada, setEntrada] = useState<any>(null);
+  const [ente, setEnte] = useState<{ tipo: "uniao" | "estado" | "municipio"; nome: string; reforma: "sim" | "nao" | "nao_sei" }>({ tipo: "uniao", nome: "", reforma: "nao_sei" });  // o que foi simulado: vai junto para o relatório visual (regras e requisitos)
   useEffect(() => { if (prefill) lido(prefill); }, [prefill]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -65,7 +66,7 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID, pr
     setBusy(true);
     try {
       const media = parseFloat(/^\d+\.\d{1,2}$/.test(f.media) ? f.media : f.media.replace(/\./g, "").replace(",", "."));  // "2506.17" (teclado com ponto) é decimal
-      const corpo = { sexo: f.sexo, nascimento: `${a}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`, tc_anos: +f.tc_anos, tc_meses: +(f.tc_meses || 0),
+      const corpo = { ente_tipo: ente.tipo, ente_nome: ente.nome || null, ente_reforma: ente.tipo === "uniao" ? "sim" : ente.reforma, sexo: f.sexo, nascimento: `${a}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`, tc_anos: +f.tc_anos, tc_meses: +(f.tc_meses || 0),
         tc_ec_anos: +f.tc_ec_anos, tc_ec_meses: +(f.tc_ec_meses || 0), continua: f.continua, media_centavos: media > 0 ? Math.round(media * 100) : null, case_id: caseId || null,
         categoria: cat, grau_especial: +ex.grau_especial, grau_deficiencia: ex.grau_deficiencia,
         ...Object.fromEntries((EXTRA[cat] || []).map(([k]) => [`${k}_meses`, Math.round(parseFloat((ex[k] || "0").replace(",", ".")) * 12) || 0])) };
@@ -156,6 +157,19 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID, pr
                 </View>
               ))}
               {r.comparar_regimes.avisos.map((a: string, i: number) => <Text key={`a${i}`} style={s.small}>• {a}</Text>)}
+              <Text style={[s.small, { fontWeight: "800", marginTop: 6 }]}>De quem é o regime próprio?</Text>
+              <View style={s.ente}>{([["uniao", "União"], ["estado", "Estado"], ["municipio", "Município"]] as const).map(([k, t]) => (
+                <Pressable key={k} onPress={() => setEnte({ ...ente, tipo: k })} style={[s.opc, ente.tipo === k && s.opcOn]} testID={`${testID}-ente-${k}`} accessibilityRole="button">
+                  <Text style={[s.opcT, ente.tipo === k && { color: colors.onBrandPrimary }]}>{t}</Text></Pressable>))}</View>
+              {ente.tipo !== "uniao" ? (<>
+                <TextInput value={ente.nome} onChangeText={(v) => setEnte({ ...ente, nome: v })} placeholder={ente.tipo === "estado" ? "UF (ex.: PA)" : "Nome do município"} style={s.input}
+                  placeholderTextColor={colors.muted} testID={`${testID}-ente-nome`} maxLength={80} />
+                <Text style={s.small}>Esse ente já adotou a reforma da Previdência (regras iguais às da União)?</Text>
+                <View style={s.ente}>{([["sim", "Sim"], ["nao", "Não"], ["nao_sei", "Não sei"]] as const).map(([k, t]) => (
+                  <Pressable key={k} onPress={() => setEnte({ ...ente, reforma: k })} style={[s.opc, ente.reforma === k && s.opcOn]} testID={`${testID}-reforma-${k}`} accessibilityRole="button">
+                    <Text style={[s.opcT, ente.reforma === k && { color: colors.onBrandPrimary }]}>{t}</Text></Pressable>))}</View>
+              </>) : null}
+              <Pressable testID={`${testID}-ente-comparar`} onPress={simular} style={[s.opc, { marginTop: 6, minHeight: 48 }]} accessibilityRole="button"><Text style={s.opcT}>Comparar de novo</Text></Pressable>
             </Recolhivel>
           ) : null}
           {r.ctc?.regras?.length ? (
@@ -201,6 +215,10 @@ function Opc({ rot, val, ops, on, testID, ajuda }: { rot: string; val: string; o
 }
 
 const s = StyleSheet.create({
+  ente: { flexDirection: "row", gap: 8 },
+  opc: { flex: 1, minHeight: 44, borderRadius: 10, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  opcOn: { backgroundColor: colors.brandPrimary },
+  opcT: { color: colors.brandPrimary, fontWeight: "800" },
   cmp: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, gap: 2, marginBottom: 8 },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   chipS: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
