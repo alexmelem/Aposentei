@@ -9,6 +9,7 @@ import { compartilhar } from "@/src/utils/compartilhar";
 const REQ = ["requerimento-beneficio-cliente", "requerimento-beneficio", "requerimento-beneficio-trabalhador"];
 const SIM = ["simulacao-aposentadoria", "simulacao-aposentadoria-trabalhador"];
 import { FichaVinculosEditor } from "@/src/components/office/FichaVinculosEditor";
+import { GuiasManual } from "@/src/components/servico/GuiasManual";
 import { FichaRemuneracoes } from "@/src/components/office/FichaRemuneracoes";
 import { msgErro } from "@/src/utils/erro";
 
@@ -72,6 +73,7 @@ export function LinhaTempoCnis({ cid, cnis, temCnis, onAtualizar }: { cid: strin
             <Text style={s.editarT}>Corrigir ou incluir vínculos (análise mista)</Text>
           </Pressable>
         )}
+        {!editar ? <GuiasManual url={`/office/clients/${cid}/cnis/guias`} onSalvo={onAtualizar} testID="ficha-guias" /> : null}
         {cnis.vinculos.map((v: any, i: number) => {
           const on = aberto === v.id;
           const rems = v.remuneracoes.filter((r: any) => filtro === "Todos os meses" || (filtro === "Conferidos" ? r.status === "ok" : !["ok", "antes_1994"].includes(r.status)));

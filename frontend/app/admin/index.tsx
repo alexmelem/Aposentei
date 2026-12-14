@@ -18,6 +18,7 @@ import { UsuariosCrmPanel } from "@/src/components/admin/UsuariosCrmPanel";
 import { CreditsPanel } from "@/src/components/admin/CreditsPanel";
 import { AiStudioPanel } from "@/src/components/admin/AiStudioPanel";
 import { IntegrationHealth } from "@/src/components/admin/IntegrationHealth";
+import { IaSaldoCard } from "@/src/components/admin/IaSaldoCard";
 import { MeetingsCalendar } from "@/src/components/admin/MeetingsCalendar";
 import { waDigits } from "@/src/utils/whatsapp";
 
@@ -323,6 +324,7 @@ export default function AdminHome() {
           <Text style={styles.secao}>Integrações e chaves</Text>
           <Item testID="admin-open-integrations" icon="key-variant" label="Chaves de integração: Gemini, Asaas e Google Agenda" onPress={() => router.push({ pathname: "/admin/settings", params: { section: "integracoes" } })} />
           <IntegrationHealth />
+          <IaSaldoCard />
           <Text style={styles.secao}>Assinaturas e cobrança</Text>
           <Item testID="admin-open-canais" icon="chart-box-outline" label="Cadastros e pagamentos por canal (site, web, Android, iPhone)" onPress={() => router.push("/admin/canais" as any)} />
           <Item testID="admin-open-custos-ia" icon="chart-line" label="Custo de IA por perfil e margem das assinaturas" onPress={() => router.push("/admin/custos-ia" as any)} />

@@ -10,7 +10,7 @@ const num = (v: string) => Number(v.includes(",") ? v.replace(/\./g, "").replace
 const CODIGOS = [["1007", "1007 · 20% (contribuinte individual)"], ["1406", "1406 · 20% (facultativo)"], ["1163", "1163 · 11% (plano simplificado)"], ["1473", "1473 · 11% (facultativo simplificado)"], ["1929", "1929 · 5% (baixa renda)"]] as const;
 
 /** Contribuições pagas por guia (GPS/carnê) lançadas à mão: um mês ou um período com o mesmo valor. Opcional. */
-export function GuiasManual({ onSalvo, testID }: { onSalvo: (d: any) => void; testID: string }) {
+export function GuiasManual({ onSalvo, testID, url = "/simulacao/consumidor/guias" }: { onSalvo: (d: any) => void; testID: string; url?: string }) {
   const [aberto, setAberto] = useState(false);
   const [de, setDe] = useState("");
   const [ate, setAte] = useState("");
@@ -25,7 +25,7 @@ export function GuiasManual({ onSalvo, testID }: { onSalvo: (d: any) => void; te
     if (!okComp(de) || (ate && !okComp(ate)) || !(num(valor) > 0)) { setErr("Use os meses no formato MM/AAAA e o valor em reais (ex.: 282,40)."); return; }
     setBusy(true);
     try {
-      const x = await api<any>("/simulacao/consumidor/guias", { method: "POST", body: JSON.stringify({ de, ate: ate || null, valor: num(valor), tipo, codigo: tipo === "pago" ? codigo : null }) });
+      const x = await api<any>(url, { method: "POST", body: JSON.stringify({ de, ate: ate || null, valor: num(valor), tipo, codigo: tipo === "pago" ? codigo : null }) });
       onSalvo(x);
       setOk(`${x.incluidos === 1 ? "1 mês incluído" : `${x.incluidos} meses incluídos`}${x.ja_no_cnis ? `; ${x.ja_no_cnis === 1 ? "1 mês já estava" : `${x.ja_no_cnis} meses já estavam`} no CNIS e não contou de novo` : ""}. Salário de contribuição usado: ${Number(x.salario).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}.`);
       setDe(""); setAte(""); setValor("");
@@ -67,7 +67,7 @@ export function GuiasManual({ onSalvo, testID }: { onSalvo: (d: any) => void; te
       {err ? <Text style={[s.small, { color: colors.error }]} testID={`${testID}-erro`}>{err}</Text> : null}
       {ok ? <Text style={[s.small, { color: colors.success }]} testID={`${testID}-ok`}>{ok}</Text> : null}
       <Pressable testID={`${testID}-salvar`} onPress={salvar} disabled={busy} style={s.btn} accessibilityRole="button">
-        {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>Lançar na simulação</Text>}
+        {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>Lançar as guias</Text>}
       </Pressable>
       <Pressable onPress={() => setAberto(false)} style={s.link} accessibilityRole="button" testID={`${testID}-fechar`}><Text style={s.linkT}>Fechar</Text></Pressable>
     </View>

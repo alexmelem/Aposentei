@@ -1284,8 +1284,15 @@ async def _analyze_image_ai(image_bytes: bytes, mime: str, prompt: str, extra: O
     for b, m in files:
         imgs += await run_in_threadpool(_vision_images, b, m)
     chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"vision_{uuid.uuid4().hex[:8]}", system_message=SYSTEM_PROMPT).with_model(*PLATFORM_MODEL)
-    r = await chat.send_message(UserMessage(text=prompt, file_contents=[ImageContent(base64.b64encode(x).decode()) for x in imgs[:12]]))
-    return (r.text if hasattr(r, "text") else str(r)).strip()
+    try:
+        r = await chat.send_message(UserMessage(text=prompt, file_contents=[ImageContent(base64.b64encode(x).decode()) for x in imgs[:12]]))
+    except Exception as e:
+        if _ia_sem_saldo(e):
+            await _ia_saldo_acabou(e)
+        raise
+    out = (r.text if hasattr(r, "text") else str(r)).strip()
+    await _ia_saldo_gasto(PLATFORM_MODEL[1], len(prompt) + len(SYSTEM_PROMPT), len(out), len(imgs[:12]))
+    return out
 
 
 @api.post("/ai/ask")
@@ -3491,6 +3498,73 @@ IA_NOMES = {"gemini-3-flash-preview": "Gemini 3 Flash", "gemini-3.1-pro-preview"
             "claude-haiku-5-5": "Claude Haiku 5.5", "gpt-5.2": "GPT-5.2"}
 
 
+# Saldo da chave de IA da plataforma: a plataforma não informa o saldo, então o app estima o gasto de cada leitura (caracteres ≈ tokens / 4)
+# a partir do saldo que a equipe informa. Avisa a equipe com 80% e 95% de uso e na hora em que o saldo acaba (com o gasto real que a plataforma informa).
+IA_PRECO = {"claude-sonnet-5-5": (3.0, 15.0), "claude-haiku-5-5": (1.0, 5.0), "gpt-5.2": (1.25, 10.0)}  # US$ por milhão de tokens (entrada, saída)
+
+
+async def _ia_saldo_gasto(model: str, chars_in: int, chars_out: int, imagens: int = 0):
+    pin, pout = IA_PRECO.get(model, (3.0, 15.0))
+    custo = ((chars_in / 4 + imagens * 1600) * pin + (chars_out / 4) * pout) / 1_000_000
+    with suppress(Exception):
+        g = await db.app_settings.find_one_and_update({"key": "ia_saldo"}, {"$inc": {"gasto_usd": custo}}, upsert=True, return_document=True, projection={"_id": 0})
+        lim, gasto = float(g.get("limite_usd") or 0), float(g.get("gasto_usd") or 0)
+        if lim > 0:
+            for nivel in (95, 80):
+                if gasto >= lim * nivel / 100:
+                    r = await db.app_settings.update_one({"key": "ia_saldo", "avisos": {"$ne": nivel}}, {"$push": {"avisos": nivel}})
+                    if r.modified_count:
+                        _notify_admin_bg(f"Saldo da leitura por IA: {nivel}% usado", [f"Uso estimado: US$ {gasto:.2f} de US$ {lim:.2f}.",
+                                         "Adicione saldo antes que acabe: Perfil > Manage plan > Universal Key > Add Balance (ou ligue a recarga automática).",
+                                         "Depois de recarregar, informe o novo saldo em Admin > Configurações > Saldo da leitura por IA."])
+                    break
+
+
+def _ia_sem_saldo(e) -> bool:
+    t = str(e).lower()
+    return "budget" in t and "exceeded" in t
+
+
+async def _ia_saldo_acabou(e):
+    """A plataforma recusou por falta de saldo: grava o gasto real e o limite que vêm no erro e avisa a equipe (no máximo a cada 3 horas)."""
+    t = str(e)
+    num = lambda rx: float(m.group(1)) if (m := re.search(rx, t, re.I)) else None  # noqa: E731
+    custo, lim = num(r"current cost:\s*([\d.]+)"), num(r"max budget:\s*([\d.]+)")
+    with suppress(Exception):
+        g = await db.app_settings.find_one({"key": "ia_saldo"}, {"_id": 0, "avisado_esgotado": 1}) or {}
+        upd = {"esgotado_em": now_utc(), **({"gasto_usd": custo} if custo is not None else {}), **({"limite_usd": lim} if lim else {})}
+        if not g.get("avisado_esgotado") or (now_utc() - _aware(g["avisado_esgotado"])).total_seconds() > 10800:
+            upd["avisado_esgotado"] = now_utc()
+            _notify_admin_bg("O saldo da leitura por IA ACABOU", ["As análises com documentos estão falhando para os clientes agora (nada é cobrado deles).",
+                             "Adicione saldo já: Perfil > Manage plan > Universal Key > Add Balance (ou ligue a recarga automática)."]
+                             + ([f"Gasto informado pela plataforma: US$ {custo:.2f} de US$ {lim:.2f}."] if custo is not None and lim else []))
+        await db.app_settings.update_one({"key": "ia_saldo"}, {"$set": upd}, upsert=True)
+
+
+class IaSaldoIn(BaseModel):
+    limite_usd: float = Field(..., gt=0, le=100000)  # saldo total da chave depois da recarga
+    gasto_usd: Optional[float] = Field(None, ge=0, le=100000)  # quanto já foi usado (vazio = mantém a estimativa)
+
+
+@api.get("/admin/ia/saldo")
+async def admin_ia_saldo(admin=Depends(require_admin)):
+    g = await db.app_settings.find_one({"key": "ia_saldo"}, {"_id": 0}) or {}
+    lim, gasto = float(g.get("limite_usd") or 0), float(g.get("gasto_usd") or 0)
+    esg = g.get("esgotado_em")
+    return {"limite_usd": lim or None, "gasto_usd": round(gasto, 2), "pct": round(min(100, gasto / lim * 100), 1) if lim else None,
+            "esgotado_em": _aware(esg).isoformat() if esg else None, "atualizado_em": _aware(g["atualizado_em"]).isoformat() if g.get("atualizado_em") else None}
+
+
+@api.put("/admin/ia/saldo")
+async def admin_ia_saldo_salvar(body: IaSaldoIn, admin=Depends(require_admin)):
+    """Depois de recarregar a chave, a equipe informa o saldo total; os avisos de 80% e 95% voltam a valer."""
+    upd = {"limite_usd": body.limite_usd, "atualizado_em": now_utc(), "avisos": [], "por": admin["user_id"]}
+    if body.gasto_usd is not None:
+        upd["gasto_usd"] = body.gasto_usd
+    await db.app_settings.update_one({"key": "ia_saldo"}, {"$set": upd, "$unset": {"esgotado_em": "", "avisado_esgotado": ""}}, upsert=True)
+    return await admin_ia_saldo(admin)
+
+
 async def _ia_registrar(prov: str, model: str, reserva: bool, finalidade: str, ms: int, doc: bool):
     info = {"provedor": prov, "modelo": model, "nome": IA_NOMES.get(model, model), "chave": "propria" if prov == "gemini" else "emergent", "reserva": reserva}
     _IA_USO.set(info)
@@ -3523,6 +3597,8 @@ async def _llm_send(system: str, text: str, doc: bool = False, fast: bool = Fals
             out = out if doc else _no_inss(out)  # documentos, contratos e petições podem citar o INSS
             if out and out.strip():
                 await _ia_registrar(prov, model, n > 0, finalidade or ("Documento" if doc else "Resposta curta"), int((time.monotonic() - t0) * 1000), doc)
+                if prov != "gemini":
+                    await _ia_saldo_gasto(model, len(system) + len(text), len(out))
                 return out
         except Exception as e:
             last = e
@@ -3530,6 +3606,8 @@ async def _llm_send(system: str, text: str, doc: bool = False, fast: bool = Fals
                 await _gemini_own_failed(e)
             else:
                 logger.warning("llm %s failed: %s", prov, e)
+                if _ia_sem_saldo(e):
+                    await _ia_saldo_acabou(e)
     raise RuntimeError(f"all_llms_failed: {last}")
 
 
@@ -15549,12 +15627,16 @@ def _te_rel(o: dict) -> dict:
             "roteiro": [{"texto": x} for x in c.get("proximos_passos") or []], "aviso": r.get("aviso") or ""}
 
 
-async def _te_pdf_resp(o: dict) -> Response:
+async def _te_pdf_resp(o: dict, marca: Optional[dict] = None) -> Response:
     _te_pdf(o)  # confere se está pronto (409 se não)
     u = await db.users.find_one({"user_id": o.get("user_id")}, {"_id": 0, "cpf": 1, "name": 1}) or {}
     r = o.get("resultado") or {}
+    logo = None
+    if marca and marca.get("logo"):
+        with suppress(Exception):
+            logo = _io_bytes(marca["logo"]).getvalue()
     try:
-        pdf = await run_in_threadpool(lambda: _relpdf.gerar(_te_rel(o), logo_png=_logo_bytes(), cliente=r.get("segurado") or u.get("name") or "",
+        pdf = await run_in_threadpool(lambda: _relpdf.gerar(_te_rel(o), logo_png=logo if marca else _logo_bytes(), nome_marca=(marca or {}).get("nome") or "Aposentei!", cliente=r.get("segurado") or u.get("name") or "",
                                                             cpf="" if o.get("office_id") else (u.get("cpf") or ""), doc_id=f"#{str(o.get('te_id') or '')[-8:].upper()}",
                                                             emissao=_aware(o.get("pronto_em") or o.get("criado_em") or now_utc()).astimezone(TZ).strftime("%d/%m/%Y"),
                                                             descricao="Diagnóstico técnico do CNIS, da carteira, do PPP e do LTCAT, sempre a favor do segurado",
@@ -15583,14 +15665,19 @@ def _te_parecer_paras(o: dict, quem: str = "") -> list:
              "______________________________", quem or ("Advogado(a) responsável – OAB nº ________" if jur else "Responsável"), "", pa.get("aviso") or ""])
 
 
-async def _te_parecer_resp(o: dict, formato: str, quem: str = "") -> Response:
+async def _te_parecer_resp(o: dict, formato: str, quem: str = "", marca: Optional[dict] = None) -> Response:
     paras = _te_parecer_paras(o, quem)
     jur = (o.get("resultado") or {}).get("parecer", {}).get("tipo") != "tecnico"
     titulo = "Parecer jurídico – tempo especial" if jur else "Parecer técnico – tempo especial"
-    if formato == "pdf":
-        return Response(content=await run_in_threadpool(_render_pdf, titulo, paras), media_type="application/pdf",
-                        headers={"Content-Disposition": 'inline; filename="parecer_tempo_especial.pdf"'})
-    return Response(content=await run_in_threadpool(_render_docx, titulo, paras), media_type=DOCX_MIME,
+    if formato == "pdf":  # modelo novo, com a marca do escritório quando a marca própria está ativa
+        r = o.get("resultado") or {}
+        u = await db.users.find_one({"user_id": o.get("user_id")}, {"_id": 0, "name": 1, "cpf": 1}) or {}
+        rel = {"titulo": titulo, "secoes": _secoes_de_linhas(paras, "Parecer"), "aviso": ((r.get("parecer") or {}).get("aviso") or "")}
+        pdf = await run_in_threadpool(lambda: _pdf_modelo(rel, cliente=r.get("segurado") or u.get("name") or "", cpf="" if o.get("office_id") else (u.get("cpf") or ""),
+                                                          doc_id=f"#{str(o.get('te_id') or '')[-8:].upper()}", quando=o.get("pronto_em") or o.get("criado_em"),
+                                                          faixa="Parecer jurídico" if jur else "Parecer técnico", marca=marca, antigo=(titulo, paras)))
+        return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="parecer_tempo_especial.pdf"'})
+    return Response(content=await run_in_threadpool(_render_docx, titulo, paras, "", marca), media_type=DOCX_MIME,
                     headers={"Content-Disposition": 'attachment; filename="parecer_tempo_especial.docx"'})
 
 
@@ -15612,7 +15699,8 @@ async def te_office_parecer(te_id: str, formato: str = "docx", ctx=Depends(offic
     u = await db.users.find_one({"user_id": ctx["user_id"]}, {"_id": 0, "name": 1})
     jur = ((o.get("resultado") or {}).get("parecer") or {}).get("tipo") != "tecnico"
     quem = f"{(u or {}).get('name') or 'Responsável'} – {ctx['office'].get('name') or ''}" + (" – OAB nº ________" if jur else "")
-    return await _te_parecer_resp(o, formato, quem)
+    marca, _ = await _marca_ctx(ctx)
+    return await _te_parecer_resp(o, formato, quem, marca)
 
 
 @api.get("/tempo-especial/consumidor/{te_id}/pdf")
@@ -15629,7 +15717,8 @@ async def te_office_pdf(te_id: str, ctx=Depends(office_ctx)):
     o = await db.tempo_especial.find_one({"te_id": te_id, "office_id": ctx["office_id"]}, {"_id": 0})
     if not o:
         raise HTTPException(status_code=404, detail="not_found")
-    return await _te_pdf_resp(o)
+    marca, _ = await _marca_ctx(ctx)
+    return await _te_pdf_resp(o, marca)
 
 
 @api.get("/office/tempo-especial/{te_id}")
@@ -23297,6 +23386,57 @@ async def ficha_remuneracoes(cid: str, vid: int, body: RemuneracoesIn, ctx=Depen
     rems[str(vid)] = atual
     await db.office_client_cnis.update_one(_repo(ctx).f({"client_id": cid}), {"$set": {"ajustes.remuneracoes": rems, "ajustes.em": now_utc()}})
     return await ficha_cliente(cid, ctx)
+
+
+def _meses_periodo(de: str, ate: Optional[str]) -> list:
+    a, b = (int(de[3:]), int(de[:2])), (int((ate or de)[3:]), int((ate or de)[:2]))
+    if b < a:
+        raise HTTPException(status_code=422, detail={"codigo": "SG-01", "texto": "O mês final está antes do mês inicial."})
+    meses, k = [], a
+    while k <= b:
+        meses.append(f"{k[1]:02d}/{k[0]}")
+        k = (k[0] + 1, 1) if k[1] == 12 else (k[0], k[1] + 1)
+    if len(meses) > 600:
+        raise HTTPException(status_code=422, detail={"codigo": "SG-02", "texto": "Lance no máximo 50 anos de uma vez."})
+    return meses
+
+
+@api.post("/office/clients/{cid}/cnis/guias")
+async def ficha_guias(cid: str, body: GuiasManuaisIn, ctx=Depends(office_ctx)):
+    """Contribuições pagas por guia (GPS/carnê) lançadas à mão na ficha: um mês ou um período com o mesmo valor.
+    Cada trecho seguido de meses que ainda não estão no CNIS vira um vínculo “Contribuições pagas por guia (GPS)” com as remunerações."""
+    _no_apoio(ctx)
+    cn = await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "leitura": 1, "ajustes": 1})
+    if not cn or not (cn.get("leitura") or {}).get("vinculos"):
+        raise HTTPException(status_code=422, detail={"codigo": "FC-07", "texto": "Leia o CNIS do cliente antes de lançar as guias."})
+    meses = _meses_periodo(body.de, body.ate)
+    cod = re.sub(r"\D", "", body.codigo or "")
+    sal = round(body.valor if body.tipo == "salario" else body.valor / ALIQ_GPS.get(cod, 0.20), 2)
+    aj = cn.get("ajustes") or {}
+    vs = _ficha.aplicar_ajustes(cn["leitura"], aj)["vinculos"]
+    ja = {str(r.get("competencia")) for v in vs if v.get("inicio") for r in v.get("remuneracoes") or [] if isinstance(r, dict)}
+    novos = [c for c in meses if c not in ja]
+    trechos, cur = [], []
+    for c in novos:  # meses seguidos viram um vínculo só
+        if cur:
+            m, a = int(cur[-1][:2]), int(cur[-1][3:])
+            prox = f"{1 if m == 12 else m + 1:02d}/{a + 1 if m == 12 else a}"
+            if c != prox:
+                trechos.append(cur)
+                cur = []
+        cur.append(c)
+    if cur:
+        trechos.append(cur)
+    inc, rems = list(aj.get("incluidos") or []), dict(aj.get("remuneracoes") or {})
+    n_orig = len(cn["leitura"]["vinculos"])
+    for t in trechos:
+        ini = date(int(t[0][3:]), int(t[0][:2]), 1)
+        mf, af = int(t[-1][:2]), int(t[-1][3:])
+        fim = (date(af + 1, 1, 1) if mf == 12 else date(af, mf + 1, 1)) - timedelta(days=1)
+        inc.append({"empregador": "Contribuições pagas por guia (GPS)", "inicio": ini.strftime("%d/%m/%Y"), "fim": fim.strftime("%d/%m/%Y"), "guia": True})
+        rems[str(n_orig + len(inc) - 1)] = {c: sal for c in t}
+    await db.office_client_cnis.update_one(_repo(ctx).f({"client_id": cid}), {"$set": {"ajustes.incluidos": inc, "ajustes.remuneracoes": rems, "ajustes.por": ctx["user_id"], "ajustes.em": now_utc()}})
+    return {**(await ficha_cliente(cid, ctx)), "incluidos": len(novos), "ja_no_cnis": len(meses) - len(novos), "salario": sal}
 
 
 class RegularizadoIn(BaseModel):
