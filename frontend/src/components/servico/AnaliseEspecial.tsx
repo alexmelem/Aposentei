@@ -127,7 +127,9 @@ export function AnaliseEspecial({ modo, caseId, slug = "relatorio-caso-especial"
       {job?.status === "pronto" && job.resultado ? (<>
         <RelatorioEspecial r={job.resultado} testID={`${testID}-relatorio`} />
         <Pressable testID={`${testID}-pdf`} onPress={pdf} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar o relatório em PDF</Text></Pressable>
+        <Text style={s.small} testID={`${testID}-aviso-relatorio`}>Relatório: para você entender o resultado e levar ao INSS ou ao seu advogado.</Text>
         {job.resultado.parecer ? (<>
+          <Text style={[s.small, { fontWeight: "700" }]} testID={`${testID}-aviso-parecer`}>Parecer: documento técnico-jurídico destinado ao advogado ou ao escritório, para revisar, assinar e juntar ao pedido ou ao processo. O Word é editável.</Text>
           <Pressable testID={`${testID}-parecer-docx`} onPress={() => parecer("docx")} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar o parecer em Word (editável)</Text></Pressable>
           <Pressable testID={`${testID}-parecer-pdf`} onPress={() => parecer("pdf")} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar o parecer em PDF</Text></Pressable>
         </>) : null}

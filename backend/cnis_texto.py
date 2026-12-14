@@ -116,6 +116,41 @@ SIGLA_TXT = {
 NAO_SOMA = ("PREM-BLOQ", "PSC-MEN-SM-EC103", "PREC-MENOR-MIN")  # competências que não entram na média enquanto a pendência não for resolvida
 
 
+def _ym(t: str):
+    m = re.search(r"(?:(\d{2})/)?(\d{2})/(\d{4})", str(t or ""))
+    return (int(m.group(3)), int(m.group(2))) if m else None
+
+
+def meses_do_vinculo(v: dict) -> set:
+    """Competências (ano, mês) cobertas pelo vínculo: do início ao fim (ou à última remuneração)."""
+    a, b = _ym(v.get("inicio")), _ym(v.get("fim")) or _ym(v.get("ultima"))
+    if not a or not b or b < a:
+        return set()
+    out, (y, m) = set(), a
+    while (y, m) <= b and len(out) < 900:
+        out.add((y, m))
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out
+
+
+def _txt_m(n: int) -> str:
+    return f"{n // 12} ano(s) e {n % 12} mês(es)" if n >= 12 else f"{n} mês(es)"
+
+
+def concomitancias(vins: list) -> list:
+    """Períodos concomitantes no INSS: o tempo conta uma vez só; os salários do mesmo mês somam, até o teto (Lei 8.213/1991, art. 32)."""
+    out = []
+    ms = [(v, meses_do_vinculo(v)) for v in vins]
+    for i in range(len(ms)):
+        for j in range(i + 1, len(ms)):
+            com = ms[i][1] & ms[j][1]
+            if com:
+                a, b = min(com), max(com)
+                out.append({"vinculos": [ms[i][0]["empregador"], ms[j][0]["empregador"]], "inicio": f"{a[1]:02d}/{a[0]}", "fim": f"{b[1]:02d}/{b[0]}", "meses": len(com),
+                            "efeito": f"{_txt_m(len(com))} em comum: o tempo conta uma vez só; os salários desses meses somam (até o teto do INSS) e entram na média."})
+    return out
+
+
 def para_simulacao(c: dict) -> dict:
     """Formato da leitura da simulação: vínculos com 'ultima' e a lista única de remunerações (soma por competência).
     Vínculo de regime próprio (PRPPS) fica fora do INSS; competências bloqueadas ou abaixo do mínimo ficam fora da média;
@@ -143,6 +178,12 @@ def para_simulacao(c: dict) -> dict:
         if ext:
             pend.append({"vinculo": rotulo, "sigla": "PREM-EXT", "texto": SIGLA_TXT["PREM-EXT"] + f" — {len(ext)} competência(s)"})
         vs.append({"empregador": v["empregador"], "inicio": v["inicio"], "fim": v["fim"], "ultima": v["ultima"]})
-    return {"nascimento": c.get("nascimento") or "", "sexo": "", "vinculos": vs,
+    rgps = set().union(*[meses_do_vinculo(v) for v in vs]) if vs else set()
+    for f, v in zip(fora, [v for v in c["vinculos"] if "PRPPS" in v.get("indicadores", [])]):  # regime próprio: o que a CTC poderia trazer
+        mm = meses_do_vinculo(v)
+        livre = mm - rgps  # concomitante com o INSS não conta duas vezes (Lei 8.213/1991, art. 96, II)
+        f.update({"inicio": v.get("inicio"), "fim": v.get("fim") or v.get("ultima") or "", "meses": len(mm), "aproveitaveis": len(livre),
+                  "ate_ec": sum(1 for x in livre if x < (2019, 11) or x == (2019, 11)), "concomitantes": len(mm & rgps), "sem_fim": not (v.get("fim") or v.get("ultima"))})
+    return {"nascimento": c.get("nascimento") or "", "sexo": "", "vinculos": vs, "concomitancias": concomitancias(vs),
             "remuneracoes": [{"competencia": k, "valor": val} for k, val in sorted(soma.items(), key=lambda kv: (kv[0][3:], kv[0][:2]))],
-            "pendencias": pend, "fora_do_inss": fora, "fonte": "texto_do_extrato", "v": 3}
+            "pendencias": pend, "fora_do_inss": fora, "fonte": "texto_do_extrato", "v": 4}

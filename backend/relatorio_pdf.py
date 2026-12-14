@@ -104,8 +104,11 @@ class _Sec:
         self.n = 0
 
     def __call__(self, titulo, rotulo=""):
-        self.n += 1
-        t = _linha([Paragraph(f"{self.n}. {_e(titulo)}", ST["sec"]), Paragraph(_espaco(rotulo), ST["secr"])], [W * 0.68, W * 0.32], [("VALIGN", (0, 0), (-1, -1), "BOTTOM")])
+        import re as _re
+        romano = bool(_re.match(r"^[IVX]+\s*[–-]", str(titulo)))  # parecer: “I – Relatório” já vem numerado
+        if not romano:
+            self.n += 1
+        t = _linha([Paragraph(_e(titulo) if romano else f"{self.n}. {_e(titulo)}", ST["sec"]), Paragraph(_espaco(rotulo), ST["secr"])], [W * 0.68, W * 0.32], [("VALIGN", (0, 0), (-1, -1), "BOTTOM")])
         from reportlab.platypus import CondPageBreak
         return [CondPageBreak(120), Spacer(1, 12), t, Spacer(1, 3), _tab([[""]], [W], [("LINEABOVE", (0, 0), (-1, -1), 1.1, MARINHO)], rowHeights=[6])]
 
@@ -424,6 +427,15 @@ def gerar(r: dict, *, logo_png: bytes | None, nome_marca: str = "Aposentei!", cl
             story += sec(b["titulo"]) + [_tab([cab] + [[Paragraph(f"<b>{_e(x['rotulo'])}</b>", ST["b"]), _p(str(x["valor"]), "b")] for x in its], cw, est, repeatRows=1)]
     for sc in r.get("secoes") or []:
         pars = [x for x in sc.get("paragrafos") or [] if str(x).strip()]
+        tt = (sc.get("titulo") or "").lower()
+        if pars and r.get("parecer") and ("ementa" in tt or "conclus" in tt):  # visual law: ementa e conclusão em caixa de destaque
+            dour = "ementa" in tt
+            story += sec(sc.get("titulo") or "", "Síntese" if dour else "Resultado") + [_card([_p(str(x), "bb" if dour else "b") for x in pars], borda=OURO_C if dour else VERDE, larg=1.4,
+                                                                                         fundo=H("#FFFBEA") if dour else VERDE_C, pad=10)]
+            continue
+        if pars and r.get("parecer") and "assinatura" in tt:
+            story += [Spacer(1, 18)] + [Paragraph(_e(str(x)), ParagraphStyle("ass", parent=ST["b"], alignment=1)) for x in pars]
+            continue
         if pars:
             story += sec(sc.get("titulo") or "Texto") + [_card([_p(str(x)) if i == 0 else _tab([[Spacer(1, 4)], [_p(str(x))]], [W - 20]) for i, x in enumerate(pars)])]
     tab = r.get("tabela") or {}

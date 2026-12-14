@@ -6230,6 +6230,17 @@ def _declaration_texts(u: dict, benefit_key: str) -> list:
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
+def _docx_fundo(para, cor_hex: str):
+    """Fundo colorido no parágrafo do Word (faixa de título ou caixa de destaque)."""
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    shd = OxmlElement("w:shd")
+    shd.set(qn("w:val"), "clear")
+    shd.set(qn("w:color"), "auto")
+    shd.set(qn("w:fill"), cor_hex.upper())
+    para._p.get_or_add_pPr().append(shd)
+
+
 def _render_docx(title: str, paragraphs: list, faixa: str = "", marca: Optional[dict] = None) -> bytes:
     """Documento Word (.docx) editável — usado nas petições, para o advogado completar e ajustar."""
     from io import BytesIO
@@ -6259,11 +6270,32 @@ def _render_docx(title: str, paragraphs: list, faixa: str = "", marca: Optional[
     if marca and marca.get("cor"):
         from docx.shared import RGBColor
         r.font.color.rgb = RGBColor.from_string(marca["cor"].lstrip("#").upper())
+    parecer = "parecer" in title.lower()  # visual law no parecer: títulos de seção em faixa colorida, ementa e conclusão em caixa destacada
+    cor_m = (marca or {}).get("cor") or "#24396B"
+    caixa = None
     for p in paragraphs:
+        t = (p or "").strip()
+        titulo_sec = parecer and t and len(t) <= 60 and (t.isupper() or re.match(r"^[IVX]+\s*[–-]", t))
+        if titulo_sec:
+            caixa = "ementa" if t.upper().startswith("EMENTA") else "conclusao" if "CONCLUS" in t.upper() else None
+            para = d.add_paragraph()
+            run = para.add_run(t.upper())
+            run.bold, run.font.size = True, Pt(12)
+            from docx.shared import RGBColor
+            run.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+            _docx_fundo(para, cor_m.lstrip("#"))
+            para.paragraph_format.space_before, para.paragraph_format.space_after = Pt(12), Pt(6)
+            continue
         para = d.add_paragraph(p or "")
         para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
         para.paragraph_format.line_spacing = 1.5
         para.paragraph_format.space_after = Pt(6)
+        if parecer and caixa and t:
+            _docx_fundo(para, "FFF6D6" if caixa == "ementa" else "DCFCE7")
+            for rr in para.runs:
+                rr.bold = caixa == "ementa"
+        if parecer and t.startswith("•"):
+            para.paragraph_format.left_indent = Pt(14)
     if faixa:  # rodapé de todas as páginas, inclusive a primeira
         fp = d.sections[0].footer.paragraphs[0]
         fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -9065,7 +9097,7 @@ async def conference_parecer(conf_id: str, formato: str = "docx", user=Depends(g
         ["", f"Local e data: ____________________, {datetime.now(TZ).strftime('%d/%m/%Y')}", "", "______________________________", "Responsável", "",
          "Parecer técnico gerado por IA a partir dos documentos enviados. Não é parecer jurídico e não substitui a decisão do INSS."]
     if formato == "pdf":
-        rel = {"titulo": "Parecer técnico — análise dos documentos", "secoes": [
+        rel = {"titulo": "Parecer técnico — análise dos documentos", "parecer": True, "secoes": [
             {"titulo": "Ementa", "paragrafos": [f"{r.get('beneficio') or 'Benefício previdenciário'}. " + (r.get("resumo_cliente") or "")]},
             {"titulo": "I – Relatório", "paragrafos": [f"Foram analisados os documentos enviados ({', '.join(c.get('docs') or [])}), item por item, à luz das exigências legais e sempre a favor do segurado."]},
             {"titulo": "II – Fundamentação", "paragrafos": fund + ([f"• {x}" for x in r.get("pontos_favoraveis") or []])},
@@ -14862,8 +14894,27 @@ async def simulacao_consumidor(body: SimIn, user=Depends(get_user)):
             {"user_id": user["user_id"], "slug": "simulacao-beneficio", "status": "pago", "encerrado_cobranca": {"$ne": True}, "$or": [{"campanha_ate": {"$exists": False}}, {"campanha_ate": {"$gt": now_utc()}}]}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"], "simulacao-beneficio"):
         raise HTTPException(status_code=402, detail="servico_nao_pago")
     r = _simular(body)
+    lei = ((await db.simulacoes.find_one({"user_id": user["user_id"]}, {"_id": 0, "leitura": 1})) or {}).get("leitura") or {}
+    _sim_ctc(r, body, lei)
     await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "entrada": body.model_dump(exclude={"case_id"}), "resultado": r, "em": now_utc()}}, upsert=True)
     return r
+
+
+def _sim_ctc(r: dict, body: "SimIn", lei: dict):
+    """Regime próprio no CNIS (sem CTC ainda): quanto tempo de lá completaria cada regra hoje e o valor que alcançaria; e os períodos concomitantes."""
+    if lei.get("concomitancias"):
+        r["concomitancias"] = lei["concomitancias"]
+    fora = [f for f in lei.get("fora_do_inss") or [] if isinstance(f, dict)]
+    if not fora:
+        return
+    with suppress(Exception):
+        nasc = date.fromisoformat(body.nascimento)
+        extra = {"esp": body.esp_meses, "grau_especial": body.grau_especial, "mag": body.mag_meses, "pcd": body.pcd_meses, "grau_deficiencia": body.grau_deficiencia,
+                 "rur": body.rur_meses, "sp": body.sp_meses, "cargo": body.cargo_meses}
+        meses, ate = sum(int(f.get("aproveitaveis") or 0) for f in fora), sum(int(f.get("ate_ec") or 0) for f in fora)
+        imp = _sim.ctc_impacto(body.sexo, nasc, _sim._meses(body.tc_anos, body.tc_meses), _sim._meses(body.tc_ec_anos, body.tc_ec_meses), datetime.now(TZ).date(),
+                               body.continua, body.media_centavos, body.categoria, extra, meses, ate)
+        r["ctc"] = {**imp, "vinculos": fora}
 
 
 @api.get("/simulacao/consumidor/ultima")
@@ -14877,6 +14928,10 @@ async def office_simulacao(body: SimIn, ctx=Depends(office_ctx)):
     if body.case_id:
         await _case_of(body.case_id, ctx)
     r = _simular(body)
+    if body.case_id:
+        with suppress(Exception):
+            cs = await db.cases.find_one({"case_id": body.case_id}, {"_id": 0, "user_id": 1})
+            _sim_ctc(r, body, ((await db.simulacoes.find_one({"user_id": (cs or {}).get("user_id")}, {"_id": 0, "leitura": 1})) or {}).get("leitura") or {})
     r["consumo"] = await _cobrar_ferramenta(ctx, "simulacao", f"{ctx['office_id']}:{body.case_id}:{json.dumps(body.model_dump(), sort_keys=True)}")
     return r
 
@@ -14979,7 +15034,7 @@ def _json_de(raw: str) -> dict:
 
 async def _ler_doc(d: dict, prompt: str, cache: str) -> dict:
     """Lê um documento enviado (texto do PDF ou imagem) com a IA e guarda a leitura no próprio documento."""
-    velho_txt = isinstance(d.get(cache), dict) and d[cache].get("fonte") == "texto_do_extrato" and prompt == SIM_CNIS_PROMPT and d[cache].get("v") != 3
+    velho_txt = isinstance(d.get(cache), dict) and d[cache].get("fonte") == "texto_do_extrato" and prompt == SIM_CNIS_PROMPT and d[cache].get("v") != 4
     if d.get(cache) and d.get(f"{cache}_v") == 2 and not velho_txt:  # extrato lido pelo texto antes das pendências (v3): lê de novo, sem IA  # v2: documento escaneado lido pela imagem de cada página (leituras antigas são refeitas uma vez)
         return d[cache]
     import io
@@ -15234,7 +15289,7 @@ async def simulacao_documentos(user=Depends(get_user)):
            "tempo": t, "tem_ctps": bool(ctps), "divergencias": ((comp or {}).get("divergencias") or []) + gv["divergencias"], "resumo_divergencias": (comp or {}).get("resumo"),
            "guias": {"lidas": len(guias), "fora_do_cnis": gv["competencias"], "ja_no_cnis": gv["ja_no_cnis"], "sem_pagamento": gv["sem_pagamento"], "duplicadas": gv["duplicadas"]},
            "vinculos_ctps": ctps, "vinculos": lista, "remuneracoes": rem, "lido_em": now_utc().isoformat(),
-           "pendencias_cnis": lc.get("pendencias") or [], "fora_do_inss": lc.get("fora_do_inss") or [],
+           "pendencias_cnis": lc.get("pendencias") or [], "fora_do_inss": lc.get("fora_do_inss") or [], "concomitancias": lc.get("concomitancias") or [],
            "avisos_fim": [{**a, "texto": _vin.AVISO_FIM_ESTIMADO.format(fim=_vin._br(a["fim_considerado"]))} for a in t.get("avisos_fim") or []]}
     await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "leitura": out}}, upsert=True)
     return out
@@ -15582,6 +15637,27 @@ def _rel_simulacao(sim: dict) -> dict:
         out["grafico"] = grafico
     if melhor:
         out["cumprimento"] = {"regra": melhor["nome"]}
+    quadros = []
+    ctc = res.get("ctc") or {}
+    if ctc.get("regras"):
+        tm = lambda n: f"{n // 12}a {n % 12}m" if n else "—"  # noqa: E731
+        quadros.append({"titulo": f"Regime próprio (CTC): o que o tempo de lá completaria", "rotulo": "Sem CTC ainda",
+                        "colunas": ["Regra", "Com a CTC", "Tempo do regime próprio necessário", "Data e valor"],
+                        "linhas": [{"item": x["regra"], "tom": "ok" if x["ja_com_ctc"] else "alerta" if x.get("meses_necessarios") or (x.get("com_ctc") and x.get("com_ctc") != x.get("sem_ctc")) else "neutro",
+                                    "status": "Cumpre hoje" if x["ja_com_ctc"] else "Antecipa" if x.get("com_ctc") and x.get("com_ctc") != x.get("sem_ctc") else "Não muda",
+                                    "encontrado": (f"Faltam {tm(x['meses_necessarios'])} de tempo do regime próprio para cumprir hoje (a CTC pode trazer {tm(ctc['meses'])} sem concomitância)."
+                                                   if x.get("meses_necessarios") else "Mesmo com tempo a mais, depende da idade."),
+                                    "fazer": " · ".join(y for y in ((f"sem CTC: {date.fromisoformat(x['sem_ctc']).strftime('%m/%Y')}" if x.get("sem_ctc") else ""),
+                                                                    (f"com CTC: {date.fromisoformat(x['com_ctc']).strftime('%m/%Y')}" if x.get("com_ctc") else ""),
+                                                                    (f"valor com CTC: {brl(x['valor_com'] / 100)}" if x.get("valor_com") else "")) if y)} for x in ctc["regras"]]})
+        out["avisos_curtos"] = [f"Há vínculo de regime próprio (servidor) no CNIS. Pedir a Certidão de Tempo de Contribuição (CTC) ao órgão: só o tempo sem concomitância com o INSS ({ctc['meses'] // 12}a {ctc['meses'] % 12}m) pode ser somado (Lei 8.213/1991, art. 96, II)."] + out["avisos_curtos"]
+    if res.get("concomitancias"):
+        quadros.append({"titulo": f"Períodos concomitantes ({len(res['concomitancias'])})", "rotulo": "Tempo conta uma vez",
+                        "colunas": ["Vínculos", "Período em comum", "Efeito no tempo e na média", "Base legal"],
+                        "linhas": [{"item": " + ".join(x["vinculos"]), "status": f"{x['inicio']} a {x['fim']}", "tom": "neutro", "encontrado": x["efeito"],
+                                    "fazer": "Lei 8.213/1991, arts. 32 e 96, II; EC 103/2019, art. 26"} for x in res["concomitancias"][:30]]})
+    if quadros:
+        out["quadros"] = quadros
     return out
 
 
@@ -15993,7 +16069,9 @@ async def _te_parecer_resp(o: dict, formato: str, quem: str = "", marca: Optiona
     if formato == "pdf":  # modelo novo, com a marca do escritório quando a marca própria está ativa
         r = o.get("resultado") or {}
         u = await db.users.find_one({"user_id": o.get("user_id")}, {"_id": 0, "name": 1, "cpf": 1}) or {}
-        rel = {"titulo": titulo, "secoes": _secoes_de_linhas(paras, "Parecer"), "aviso": ((r.get("parecer") or {}).get("aviso") or "")}
+        vis = _te_rel(o)
+        rel = {**{k: vis[k] for k in ("resumo", "quadros", "achados", "ltcat", "linha_tempo") if vis.get(k)}, "titulo": titulo, "parecer": True,
+               "secoes": _secoes_de_linhas(paras, "Parecer"), "aviso": ((r.get("parecer") or {}).get("aviso") or "")}
         pdf = await run_in_threadpool(lambda: _pdf_modelo(rel, cliente=r.get("segurado") or u.get("name") or "", cpf="" if o.get("office_id") else (u.get("cpf") or ""),
                                                           doc_id=f"#{str(o.get('te_id') or '')[-8:].upper()}", quando=o.get("pronto_em") or o.get("criado_em"),
                                                           faixa="Parecer jurídico" if jur else "Parecer técnico", marca=marca, antigo=(titulo, paras)))

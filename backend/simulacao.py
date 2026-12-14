@@ -318,3 +318,32 @@ def tempo_dos_vinculos(cnis: list, ctps: list, remuneracoes: list, hoje: date, l
             "avisos_fim": [{"empregador": v.get("empregador"), "fim_considerado": v["fim_considerado"], "fonte_fim": v["fonte_fim"]}
                            for v in det if v["fonte_fim"] in ("ultima_contribuicao", "ultima_do_cnis") and v.get("fonte") != "guia"],
             "media_centavos": (sum(soma) // len(soma)) if soma else None, "competencias_com_salario": len(soma)}
+
+
+def ctc_impacto(sexo, nasc, tc, tc_ec, hoje, continua, media_centavos, categoria, extra, meses, ate_ec) -> dict:
+    """Quanto tempo do regime próprio (CTC) completaria cada regra hoje e se a CTC melhora o valor.
+    meses = tempo aproveitável (sem concomitância com o INSS); ate_ec = a parte até 13/11/2019."""
+    base = simular(sexo, nasc, tc, tc_ec, hoje, continua, media_centavos, categoria, extra)
+    com = simular(sexo, nasc, tc + meses, tc_ec + ate_ec, hoje, continua, media_centavos, categoria, extra)
+    bmap = {r["regra"]: r for r in base["regras"]}
+    regras = []
+    for r in com["regras"]:
+        b = bmap.get(r["regra"], {})
+        if b.get("ja_cumpre"):
+            continue
+        need = None
+        teste = simular(sexo, nasc, tc + 480, tc_ec + 480, hoje, continua, media_centavos, categoria, extra)  # com bastante tempo a regra fica possível hoje?
+        if next((x for x in teste["regras"] if x["regra"] == r["regra"] and x.get("ja_cumpre")), None):  # menor tempo de CTC que já cumpre hoje (busca binária)
+            lo, hi = 1, 480
+            while lo < hi:
+                k = (lo + hi) // 2
+                t = simular(sexo, nasc, tc + k, tc_ec + (min(k, ate_ec) if k <= meses else ate_ec + (k - meses)), hoje, continua, media_centavos, categoria, extra)
+                if next((x for x in t["regras"] if x["regra"] == r["regra"] and x.get("ja_cumpre")), None):
+                    hi = k
+                else:
+                    lo = k + 1
+            need = lo
+        regras.append({"regra": r["nome"], "sem_ctc": b.get("cumpre_em"), "com_ctc": r.get("cumpre_em"), "ja_com_ctc": bool(r.get("ja_cumpre")), "meses_necessarios": need,
+                       "valor_sem": b.get("valor_estimado_centavos"), "valor_com": r.get("valor_estimado_centavos")})
+    melhor = lambda x: max([y.get("valor_estimado_centavos") or 0 for y in x["regras"] if y.get("ja_cumpre")] + [0])  # noqa: E731
+    return {"meses": meses, "ate_ec": ate_ec, "regras": regras, "melhor_hoje_sem": melhor(base), "melhor_hoje_com": melhor(com)}

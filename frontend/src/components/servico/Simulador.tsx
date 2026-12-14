@@ -146,6 +146,19 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID, pr
               {x.obs ? <Text style={[s.small, { color: colors.warning }]}>{x.obs}</Text> : null}
             </View>
           ))}
+          {r.ctc?.regras?.length ? (
+            <Recolhivel titulo="Regime próprio: o que a CTC completaria" resumo={`Pode somar até ${Math.floor(r.ctc.meses / 12)}a ${r.ctc.meses % 12}m sem concomitância`} cor={colors.warning} testID={`${testID}-ctc`}>
+              <Text style={s.small}>Há vínculo de servidor (regime próprio) no CNIS. Peça a Certidão de Tempo de Contribuição (CTC) ao órgão: só o tempo que não coincide com o INSS pode ser somado.</Text>
+              {r.ctc.regras.map((x: any, i: number) => (
+                <Text key={i} style={s.small}>• <Text style={{ fontWeight: "800" }}>{x.regra}</Text>: {x.ja_com_ctc ? "com a CTC já cumpre hoje" : x.meses_necessarios ? `faltam ${Math.floor(x.meses_necessarios / 12)}a ${x.meses_necessarios % 12}m de tempo do regime próprio para cumprir hoje` : "depende da idade; a CTC não antecipa para hoje"}{x.com_ctc && x.com_ctc !== x.sem_ctc ? ` · com CTC: ${dt(x.com_ctc)} (sem: ${x.sem_ctc ? dt(x.sem_ctc) : "—"})` : ""}{x.valor_com ? ` · ${brl(x.valor_com)}` : ""}</Text>
+              ))}
+            </Recolhivel>
+          ) : null}
+          {r.concomitancias?.length ? (
+            <Recolhivel titulo={`Períodos concomitantes (${r.concomitancias.length})`} resumo="O tempo conta uma vez; os salários somam até o teto" testID={`${testID}-concomitancias`}>
+              {r.concomitancias.map((x: any, i: number) => <Text key={i} style={s.small}>• {x.vinculos.join(" + ")} ({x.inicio} a {x.fim}): {x.efeito}</Text>)}
+            </Recolhivel>
+          ) : null}
           {r.avisos?.length ? <Recolhivel titulo={`Avisos sobre a simulação (${r.avisos.length})`} testID={`${testID}-avisos`}>{r.avisos.map((a: string, i: number) => <Text key={i} style={s.small}>• {a}</Text>)}</Recolhivel> : null}
           <EmitirRelatorio titulo="Simulação da aposentadoria" servico="simulacao" dados={entrada ? { entrada, resultado: r } : undefined} testID={`${testID}-relatorio`} linhas={() => [
             `Tipo: ${CATS.find(([k]) => k === cat)?.[1] || cat} · ${f.sexo === "F" ? "Mulher" : "Homem"} · nascimento ${f.nascimento}`,

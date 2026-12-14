@@ -196,6 +196,7 @@ export default function Conferencia() {
               <PrimaryButton testID="conference-pdf" title="Baixar relatório em PDF" variant="secondary" onPress={pdf}
                 icon={<MaterialCommunityIcons name="file-pdf-box" size={24} color={colors.brandPrimary} />} />
               <Recolhivel titulo="Outros documentos" resumo="Parecer em Word ou PDF e a conferência regra por regra" testID="conference-outros-docs">
+              <Text style={styles.small} testID="conference-aviso-parecer">Parecer: documento técnico-jurídico destinado ao advogado ou ao escritório, para revisar, assinar e juntar ao pedido ou ao processo. O Word é editável; o relatório em PDF é para você entender o resultado.</Text>
               <PrimaryButton testID="conference-parecer-docx" title="Parecer em Word" variant="outline" onPress={() => parecer("docx")} />
               <PrimaryButton testID="conference-parecer-pdf" title="Parecer em PDF" variant="outline" onPress={() => parecer("pdf")} />
               {(last.result as any).motor_id ? <PrimaryButton testID="conference-motor-pdf" title="Conferência regra por regra (PDF)" variant="outline"
