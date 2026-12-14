@@ -1,0 +1,42 @@
+{
+  "summary": "Iter277: Integra Contador (Serpro) for the accounting office. Backend: 12/12 pytest passed (11 functional + 1 real Serpro call). Covered: GET state (prices 48/80/64, 19 services with grupo/campos/preco, certificate without file), PUT certificate (IC-10/11/12, 403 for a non-owner, encrypted storage, ecnpj ok), linked clients (create, IC-07 duplicate, import with 2 imported, a repeated one skipped and line 4 reported as an error, soft delete, masked CPF, cross-office isolation 404), pendências (messages, expiring list sorted by days, without procuração, total, removed ones ignored), invoices via _ic_faturar with _asaas MOCKED (under R$5 accumulates, only closed months, no double billing, webhook icf_ marks paid). Exactly ONE real Serpro call: POST /vinculados/{id}/procuracao for the contratante returned status_http 200, 'sem_procuracao' and [Aviso-PROCURACOES-40400]; it was charged R$0,48 and the client showed up in pendências. Frontend at 390x844 and 1366x900: ic-card, ic-pendencias (3 blocks), ic-faturas with Pagar, ic-cert (real upload through the UI: other CNPJ, then wrong password, then success), ic-consumo, ic-v-importar-abrir (UI import works), client expanded with 18 grouped chips and prices, chips with fields open inputs plus Enviar. On /espaco-servico/conferencia-retencao and mapa-auto-infracao, ic-no-servico shows only the 2 clients with active procuração and only the page's 3 services. No page errors. Deprecated packages: none found (no expo-av, expo-barcode-scanner or expo-background-fetch).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "PUT /api/office/integra-contador + _ic_estado/_ic_token_procurador", "issue": "SECURITY: any user can create a 'contabil' space, set cnpj_autor = SERPRO_CNPJ_CONTRATANTE (Aposentei's CNPJ, which is public) and turn on the 2 manual switches. Requirement 'ecnpj' then becomes ok automatically and pronto=true without any certificate, and _ic_token_procurador skips the termo. That office can query Serpro as Aposentei itself, for any taxpayer who gave procuração to Aposentei. Reproduced in test_procuracao_contratante: a TEST_ office with no certificate made a real call that returned 200. In addition, _ic_rotina_diaria only goes through offices that have certificado.ct, so this office's consumption is NEVER invoiced. Server.py:15923 and 16060.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "PUT /api/office/integra-contador", "issue": "After the e-CNPJ of CNPJ X is uploaded, the owner can change cnpj_autor to any other CNPJ Y. It returns 200, ecnpj stays ok and pronto stays true (adhoc_iter277_cnpj_mismatch.py). Nothing checks that cert.documento matches cnpj_autor; this is only checked at upload (IC-12). The termo would then be signed by X while claiming Y."},
+      {"endpoint": "GET /api/office/integra-contador/pendencias", "issue": "Clients with procuração 'nao_verificada' (just added or imported) are counted in no block. 'Clientes sem procuração' only lists sem_procuracao or erro, so a freshly imported list shows 'Nada pendente'. Also, an 'ativa' procuração with no 'ate' date never appears anywhere."},
+      {"endpoint": "_ic_faturar", "issue": "Not atomic: the Asaas payment is created first and update_many(fatura_id) runs afterwards. If the daily routine runs on more than one replica or worker at the same time, it can issue 2 charges. Consider claiming the rows first with a lock or a fatura_id set via find_one_and_update. _ic_fatura_on_paid trusts externalReference only and does not check the value or asaas_payment_id."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Escritório > Conta > Integra Contador", "issues": ["The 'Pagar' button (ic-fatura-pagar-*) is 40px tall, below the 44px minimum (s.pagar minHeight 40).", "The 'CNPJ do escritório' input shows raw digits (91615263270974) with no mask.", "Pendências and Faturas are only shown when d.pronto. If a requirement is switched off, the office can no longer see or pay open invoices.", "Tapping a service chip without fields (e.g. 'mensagens · R$ 0,48', 'Verificar procuração') immediately makes a paid real Serpro call, with no confirmation."]},
+      {"screen": "espaco-servico (ic-no-servico), mobile 390", "issues": ["The CNPJ next to the 'Ativa até' badge wraps badly ('11.274.203/5378-' / '38'). Put the badge on its own line or give the text column room."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter277_integra_contador.py", "/app/backend/tests/ui_setup_iter277_ic.py", "/app/backend/tests/adhoc_iter277_cnpj_mismatch.py", "/app/test_reports/pytest/iter277_ic.xml"],
+  "action_items": [
+    "CRITICAL: do not let an office use cnpj_autor = SERPRO_CNPJ_CONTRATANTE unless it is the platform's own office (allowlist by office_id or admin flag). Otherwise require an uploaded e-CNPJ whose documento equals cnpj_autor. Make the daily routine invoice every office with consumption, not only offices with certificado.ct.",
+    "PUT /office/integra-contador: reject (or clear the certificate and proc_token) when cnpj_autor differs from certificado.documento. Make 'ecnpj' ok only when the two match.",
+    "Pendências: decide whether 'nao_verificada' clients go into 'Sem procuração' or a 'Verificar' block.",
+    "_ic_faturar: make the claim of cobrança rows atomic before calling Asaas.",
+    "UI: raise the Pagar button to 44px, mask the CNPJ input, show faturas even when not pronto, and add a cost confirmation before chip taps that make real paid calls."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 26.5k lines; the Integra Contador block (~400 lines) should move to its own router module.",
+    "IcPendencias defines the 'Bloco' component inside render, so it is re-created on every render. Move it outside.",
+    "ic_vinculado_chamar passes body.dados to Serpro with no per-service validation. Validate against SERVICOS[x].campos."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter277_integra_contador.py", "/app/backend/tests/ui_setup_iter277_ic.py", "/app/backend/tests/adhoc_iter277_cnpj_mismatch.py"],
+  "success_rate": {"backend": "100% (12/12 functional tests; 1 critical security design issue)", "frontend": "100% of requested flows rendered and worked"},
+  "seed_data_creation": "TEST_ Iter277 users and offices plus integra_* docs created through the tests and ui_setup_iter277_ic.py up. All deleted by id ('down' and fixture teardown); 0 left over.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with -n 0. SERPRO_* secrets are NOT in backend/.env; they are injected into the uvicorn process environment, and the test reads SERPRO_CNPJ_CONTRATANTE from /proc/<pid>/environ without printing it. TestSerproReal makes 1 real, charged Serpro call: deselect it with -k 'not SerproReal' unless needed. Real Serpro calls used this iteration: 1. UI: `python ui_setup_iter277_ic.py up` (uses a test pfx and a random CNPJ, pronto=true, 4 linked clients, 1 open invoice). The token is in /tmp/ui277.json; put it in localStorage 'inss_facil_token' as a JSON string, open /escritorio, then tab office-tab-Conta. The setup user also needs perfil_inicial and ia_consent_at set in the DB (done by hand in this run; add them to the setup if you reuse it). Cleanup: `ui_setup_iter277_ic.py down`.",
+  "rca_of_issue": "Contratante bypass: _ic_estado marks 'ecnpj' ok when cnpj_autor == SERPRO_CNPJ_CONTRATANTE, and _ic_token_procurador returns '' (no termo) for that CNPJ. cnpj_autor is free text in PUT /office/integra-contador, so any office can claim it. Repro: create a contabil office, PUT cnpj_autor=<contratante> with confirmacoes conta_serpro/procuracao=true, and GET shows pronto=true with no certificate. Mitigation: restrict that path to an allowlisted platform office_id."
+}

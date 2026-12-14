@@ -32,7 +32,7 @@ export function IcPendencias({ versao = 0 }: { versao?: number }) {
       <View style={s.grade}>
         <Bloco id="msgs" titulo="Mensagens novas no e-CAC" cor={colors.brandPrimary} itens={p.mensagens} extra={(x) => x.documento} />
         <Bloco id="vencendo" titulo="Procurações vencendo" cor={colors.warning} itens={p.vencendo} extra={(x) => (x.dias < 0 ? `venceu em ${x.ate}` : `vence em ${x.ate}`)} />
-        <Bloco id="sem" titulo="Sem procuração ativa" cor={colors.error} itens={p.sem_procuracao} extra={(x) => x.documento} />
+        <Bloco id="sem" titulo="Sem procuração ativa ou não verificada" cor={colors.error} itens={p.sem_procuracao} extra={(x) => (x.status === "nao_verificada" ? "verificar" : x.documento)} />
       </View>
       {f ? (
         <View style={s.fat} testID="ic-faturas">
@@ -61,6 +61,6 @@ const s = StyleSheet.create({
   bloco: { flexGrow: 1, flexBasis: 220, borderLeftWidth: 4, borderRadius: radius.sm, padding: spacing.sm, backgroundColor: colors.surfaceSecondary, gap: 2 },
   fat: { gap: 4, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
   fl: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44 },
-  pagar: { minHeight: 40, paddingHorizontal: spacing.md, borderRadius: radius.pill, backgroundColor: colors.brandPrimary, justifyContent: "center" },
+  pagar: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.pill, backgroundColor: colors.brandPrimary, justifyContent: "center" },
   pagarT: { fontSize: 14, fontWeight: "800", color: colors.onBrandPrimary },
 });

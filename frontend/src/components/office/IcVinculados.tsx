@@ -22,6 +22,11 @@ export function IcVinculados({ ativo, servicos, onConsumo, compacto }: { ativo: 
   const [texto, setTexto] = useState("");
   const [srv, setSrv] = useState<string | null>(null);
   const [campos, setCampos] = useState<Record<string, string>>({});
+  const [confirma, setConfirma] = useState<string | null>(null);  // consulta paga: segundo toque confirma
+  const pedir = (id: string, x: any) => {
+    if (x.preco_centavos && confirma !== `${id}-${x.id}`) { setConfirma(`${id}-${x.id}`); return; }
+    setConfirma(null); consultar(id, x.id);
+  };
   const grupos = Array.from(new Set(servicos.map((x) => x.grupo)));
 
   const carregar = useCallback(() => { api<any>("/office/integra-contador/vinculados").then((r) => setVs(r.vinculados || [])).catch(() => setVs([])); }, []);
@@ -109,10 +114,10 @@ export function IcVinculados({ ativo, servicos, onConsumo, compacto }: { ativo: 
                     <Text style={s.grupo}>{g}</Text>
                     <View style={s.linha}>
                       {servicos.filter((x) => x.grupo === g).map((x) => (
-                        <Pressable key={x.id} testID={`ic-v-srv-${v.vinc_id}-${x.id}`} onPress={() => (x.campos?.length ? setSrv(srv === x.id ? null : x.id) : consultar(v.vinc_id, x.id))}
+                        <Pressable key={x.id} testID={`ic-v-srv-${v.vinc_id}-${x.id}`} onPress={() => (x.campos?.length ? setSrv(srv === x.id ? null : x.id) : pedir(v.vinc_id, x))}
                           disabled={!ativo || st !== "ativa" || !!busy} style={[s.chip, srv === x.id && s.chipOn, (!ativo || st !== "ativa") && { opacity: 0.5 }]}>
                           {busy === `c-${v.vinc_id}-${x.id}` ? <ActivityIndicator color={colors.brandPrimary} /> : (
-                            <Text style={[s.chipT, srv === x.id && { color: colors.onBrandPrimary }]}>{x.nome.split(": ").slice(-1)[0]}{x.preco_centavos ? ` · ${brl(x.preco_centavos)}` : ""}</Text>)}
+                            <Text style={[s.chipT, srv === x.id && { color: colors.onBrandPrimary }]}>{confirma === `${v.vinc_id}-${x.id}` ? `Confirmar: ${brl(x.preco_centavos)}` : `${x.nome.split(": ").slice(-1)[0]}${x.preco_centavos ? ` · ${brl(x.preco_centavos)}` : ""}`}</Text>)}
                         </Pressable>
                       ))}
                     </View>
@@ -122,9 +127,9 @@ export function IcVinculados({ ativo, servicos, onConsumo, compacto }: { ativo: 
                           <TextInput key={c.id} testID={`ic-v-campo-${c.id}`} value={campos[c.id] || ""} onChangeText={(t) => setCampos((o) => ({ ...o, [c.id]: t }))} placeholder={c.rotulo}
                             placeholderTextColor={colors.muted} style={[s.input, { flexBasis: 140 }]} />
                         ))}
-                        <Pressable testID={`ic-v-enviar-${x.id}`} onPress={() => consultar(v.vinc_id, x.id)} disabled={!!busy || x.campos.some((c: any) => !(campos[c.id] || "").trim())}
+                        <Pressable testID={`ic-v-enviar-${x.id}`} onPress={() => pedir(v.vinc_id, x)} disabled={!!busy || x.campos.some((c: any) => !(campos[c.id] || "").trim())}
                           style={[s.btn, x.campos.some((c: any) => !(campos[c.id] || "").trim()) && { opacity: 0.5 }]}>
-                          <Text style={s.btnT}>Enviar</Text>
+                          <Text style={s.btnT}>{confirma === `${v.vinc_id}-${x.id}` ? `Confirmar ${brl(x.preco_centavos)}` : "Enviar"}</Text>
                         </Pressable>
                       </View>
                     ))}
@@ -153,7 +158,7 @@ const s = StyleSheet.create({
   btn: { minHeight: 48, paddingHorizontal: spacing.lg, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   btnT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary },
   item: { borderBottomWidth: 1, borderBottomColor: colors.border, paddingVertical: spacing.xs },
-  top: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 48 },
+  top: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 48, flexWrap: "wrap" },
   badge: { fontSize: 13, fontWeight: "700", borderWidth: 1, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 4, maxWidth: 170 },
   acoes: { gap: spacing.xs, paddingVertical: spacing.xs },
   linha: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },

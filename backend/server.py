@@ -15918,9 +15918,12 @@ async def _ic_estado(ctx: dict) -> dict:
     o = await db.integra_contador.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
     conf = o.get("confirmacoes") or {}
     cert = o.get("certificado") or {}
+    plataforma = await _ic_plataforma(ctx["office"])
+    autor_o = _ic.so_digitos(o.get("cnpj_autor") or ctx["office"].get("cnpj") or "")
     auto = {"credenciais": _ic.credenciais_ok(), "sistema": _ic.certificado_ok() and _ic.credenciais_ok(),
-            "ecnpj": (bool(cert.get("ct")) and str(cert.get("valido_ate") or "") >= datetime.now(TZ).date().isoformat())
-            or (bool(_ic.so_digitos(o.get("cnpj_autor") or "")) and _ic.so_digitos(o.get("cnpj_autor") or "") == _ic.so_digitos(os.environ.get("SERPRO_CNPJ_CONTRATANTE", "")))}
+            # e-CNPJ do próprio escritório, válido e do mesmo CNPJ informado; o CNPJ do contratante só vale para o escritório da plataforma
+            "ecnpj": (bool(cert.get("ct")) and str(cert.get("valido_ate") or "") >= datetime.now(TZ).date().isoformat() and (not cert.get("documento") or cert.get("documento") == autor_o))
+            or (plataforma and bool(autor_o) and autor_o == _ic.so_digitos(os.environ.get("SERPRO_CNPJ_CONTRATANTE", "")))}
     req = [{"id": i, "titulo": t, "texto": x, "ok": bool(auto[i]) if i in auto else bool(conf.get(i)), "automatico": i in auto} for i, t, x in IC_REQUISITOS]
     mes = datetime.now(TZ).strftime("%Y-%m")
     cons = [x async for x in db.integra_contador_cobranca.aggregate([{"$match": {"office_id": ctx["office_id"], "mes": mes}},
@@ -16055,11 +16058,21 @@ async def _ic_pronto(ctx: dict) -> dict:
     return est
 
 
+async def _ic_plataforma(office: dict) -> bool:
+    """Só o escritório da própria plataforma (dono administrador) pode pedir dados como contratante, sem termo."""
+    u = await db.users.find_one({"user_id": (office or {}).get("owner_user_id")}, {"_id": 0, "role": 1})
+    return bool(u and u.get("role") == "admin")
+
+
 async def _ic_token_procurador(office_id: str, cnpj_autor: str) -> str:
     """Termo de autorização assinado com o e-CNPJ do escritório; o token vale até a meia-noite do dia seguinte (guardado até lá)."""
     if _ic.so_digitos(cnpj_autor) == _ic.so_digitos(os.environ.get("SERPRO_CNPJ_CONTRATANTE", "")):
-        return ""  # o próprio contratante não precisa de termo
+        if await _ic_plataforma(await db.offices.find_one({"office_id": office_id}, {"_id": 0, "owner_user_id": 1}) or {}):
+            return ""  # o próprio contratante não precisa de termo
+        raise HTTPException(status_code=403, detail={"codigo": "IC-14", "texto": "Use o CNPJ do seu escritório; as procurações devem estar em nome dele."})
     o = await db.integra_contador.find_one({"office_id": office_id}, {"_id": 0}) or {}
+    if (o.get("certificado") or {}).get("documento") and o["certificado"]["documento"] != _ic.so_digitos(cnpj_autor):
+        raise HTTPException(status_code=409, detail={"codigo": "IC-12", "texto": "O certificado enviado é de outro CNPJ. Envie o e-CNPJ do CNPJ informado."})
     tk = o.get("proc_token") or {}
     if tk.get("token") and tk.get("ate", "") > datetime.now(TZ).isoformat():
         return _AESGCM(_PROT_KEY).decrypt(tk["nonce"], tk["token"], b"ic_proc").decode()
@@ -16169,7 +16182,7 @@ async def _ic_rotina_diaria():
         with suppress(Exception):
             hoje = datetime.now(TZ).date()
             if _ic.ativo():
-                async for cfg in db.integra_contador.find({"certificado.ct": {"$exists": True}}, {"_id": 0, "office_id": 1, "cnpj_autor": 1, "ultima_rotina": 1}):
+                async for cfg in db.integra_contador.find({}, {"_id": 0, "office_id": 1, "cnpj_autor": 1, "ultima_rotina": 1}):
                     if cfg.get("ultima_rotina") == hoje.isoformat():
                         continue
                     off = await db.offices.find_one({"office_id": cfg["office_id"], "active": True}, {"_id": 0})
@@ -16251,8 +16264,8 @@ async def ic_pendencias(ctx=Depends(office_ctx)):
         ate = _tt._data(pr.get("ate"))
         if pr.get("status") == "ativa" and ate and (ate - hoje).days <= 30:
             vencendo.append({**item, "ate": ate.strftime("%d/%m/%Y"), "dias": (ate - hoje).days})
-        elif pr.get("status") in ("sem_procuracao", "erro"):
-            sem.append({**item, "status": pr.get("status")})
+        elif pr.get("status") in ("sem_procuracao", "erro", "nao_verificada", None):
+            sem.append({**item, "status": pr.get("status") or "nao_verificada"})
     vencendo.sort(key=lambda x: x["dias"])
     return {"mensagens": msgs, "vencendo": vencendo, "sem_procuracao": sem, "total": len(msgs) + len(vencendo) + len(sem)}
 
@@ -16270,13 +16283,20 @@ async def _ic_faturar(office_id: str) -> Optional[dict]:
     if not dono:
         return None
     fid = f"icf_{uuid.uuid4().hex[:12]}"
+    res = await db.integra_contador_cobranca.update_many(filtro, {"$set": {"fatura_id": fid}})
+    ag = [x async for x in db.integra_contador_cobranca.aggregate([{"$match": {"fatura_id": fid}}, {"$group": {"_id": None, "n": {"$sum": 1}, "c": {"$sum": "$valor_centavos"}, "meses": {"$addToSet": "$mes"}}}])]
+    if not res.modified_count or not ag:
+        return None
     meses = sorted(ag[0]["meses"])
     rot = ", ".join(f"{m[5:]}/{m[:4]}" for m in meses)
     valor = round(ag[0]["c"] / 100, 2)
-    p = await _asaas("POST", "/payments", {"customer": await _asaas_customer(dono), "billingType": "UNDEFINED", "value": valor,
-                                           "dueDate": (datetime.now(TZ).date() + timedelta(days=5)).isoformat(),
-                                           "description": f"Integra Contador ({off.get('name')}): {ag[0]['n']} requisições em {rot}", "externalReference": fid})
-    await db.integra_contador_cobranca.update_many(filtro, {"$set": {"fatura_id": fid}})
+    try:
+        p = await _asaas("POST", "/payments", {"customer": await _asaas_customer(dono), "billingType": "UNDEFINED", "value": valor,
+                                               "dueDate": (datetime.now(TZ).date() + timedelta(days=5)).isoformat(),
+                                               "description": f"Integra Contador ({off.get('name')}): {ag[0]['n']} requisições em {rot}", "externalReference": fid})
+    except Exception:
+        await db.integra_contador_cobranca.update_many({"fatura_id": fid}, {"$set": {"fatura_id": None}})  # volta para o próximo ciclo
+        raise
     doc = {"fatura_id": fid, "office_id": office_id, "meses": meses, "requisicoes": ag[0]["n"], "valor_centavos": ag[0]["c"], "asaas_payment_id": p.get("id"),
            "invoice_url": p.get("invoiceUrl"), "status": "aberta", "criada_em": now_utc()}
     await db.integra_contador_faturas.insert_one(dict(doc))
@@ -16286,7 +16306,7 @@ async def _ic_faturar(office_id: str) -> Optional[dict]:
 
 async def _ic_fatura_on_paid(p: dict):
     if str(p.get("externalReference") or "").startswith("icf_"):
-        await db.integra_contador_faturas.update_one({"fatura_id": p["externalReference"]}, {"$set": {"status": "paga", "paga_em": now_utc()}})
+        await db.integra_contador_faturas.update_one({"fatura_id": p["externalReference"], "asaas_payment_id": p.get("id")}, {"$set": {"status": "paga", "paga_em": now_utc()}})
 
 
 @api.get("/office/integra-contador/faturas")
