@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { baixarPdf } from "@/src/utils/baixarPdf";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { ComoObter, Passo } from "@/src/components/servico/ComoObter";
 import { msgErro } from "@/src/utils/erro";
@@ -40,7 +41,7 @@ export function ResultadoLeitura({ tipo, testID }: { tipo: "revisao" | "pagament
       setR(x); setBusy(false);
     } catch (e: any) { setErr(msgErro(e, "Não foi possível conferir agora.")); setBusy(false); }
   };
-  const pdf = async () => Linking.openURL(`${API_URL}/api${base}/pdf?token=${encodeURIComponent((await getToken()) || "")}`);
+  const pdf = async () => baixarPdf(`${API_URL}/api${base}/pdf?token=${encodeURIComponent((await getToken()) || "")}`);
   const como: Passo[] = tipo === "revisao" ? [
     { titulo: "Carta de concessão", passos: ["Entre no Meu INSS com a conta gov.br.", "Toque em “Carta de Concessão” (ou procure “carta” na busca).", "Escolha o benefício e toque em “Baixar PDF”."] },
     { titulo: "CNIS com remunerações", passos: ["No Meu INSS, toque em “Extrato de Contribuição (CNIS)”.", "Escolha “Relações Previdenciárias e Remunerações” e baixe o PDF."] },

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text } from "react-native";
 import { colors, fontSize, radius } from "@/src/theme";
+import { baixarPdf } from "@/src/utils/baixarPdf";
 import { API_URL, api, getToken } from "@/src/utils/api";
 
 /** Todo serviço emite o seu relatório em PDF, sem gastar crédito (a IA, quando usada, já foi cobrada no próprio serviço). */
@@ -11,7 +12,7 @@ export function EmitirRelatorio({ titulo, servico, linhas, testID }: { titulo: s
     setBusy(true); setErr(false);
     try {
       const r = await api<any>("/relatorio", { method: "POST", body: JSON.stringify({ titulo, servico, linhas: linhas().filter((x) => x != null).slice(0, 400) }) });
-      await Linking.openURL(`${API_URL}/api/relatorio/${r.rel_id}/pdf?token=${encodeURIComponent((await getToken()) || "")}`);
+      await baixarPdf(`${API_URL}/api/relatorio/${r.rel_id}/pdf?token=${encodeURIComponent((await getToken()) || "")}`);
     } catch { setErr(true); } finally { setBusy(false); }
   };
   return (<>

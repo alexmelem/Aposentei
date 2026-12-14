@@ -3,6 +3,7 @@ import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from "r
 import * as DocumentPicker from "expo-document-picker";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { baixarPdf } from "@/src/utils/baixarPdf";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { uploadForm, LocalFile } from "@/src/utils/upload";
 import { msgErro } from "@/src/utils/erro";
@@ -91,8 +92,8 @@ export function AnaliseEspecial({ modo, caseId, slug = "relatorio-caso-especial"
     } catch (e: any) { setErr(msgErro(e, "Não foi possível iniciar a análise agora.")); }
     finally { setBusy(false); }
   };
-  const pdf = async () => Linking.openURL(`${API_URL}/api${base}/${job.te_id}/pdf?token=${encodeURIComponent((await getToken()) || "")}`);
-  const parecer = async (formato: "docx" | "pdf") => Linking.openURL(`${API_URL}/api${base}/${job.te_id}/parecer?formato=${formato}&token=${encodeURIComponent((await getToken()) || "")}`);
+  const pdf = async () => baixarPdf(`${API_URL}/api${base}/${job.te_id}/pdf?token=${encodeURIComponent((await getToken()) || "")}`);
+  const parecer = async (formato: "docx" | "pdf") => baixarPdf(`${API_URL}/api${base}/${job.te_id}/parecer?formato=${formato}&token=${encodeURIComponent((await getToken()) || "")}`);
   const rodando = job?.status === "processando";
 
   return (

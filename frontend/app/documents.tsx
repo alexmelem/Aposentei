@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { GuiaDocs } from "@/src/components/servico/GuiaUso";
 import { AiNotice } from "@/src/components/AiNotice";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -13,6 +13,7 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { ListenButton } from "@/src/components/ListenButton";
 import { HelpButton } from "@/src/components/HelpButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { aoTerminarLeitura, lerEmFundo } from "@/src/utils/leituras";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { FotoGuiada } from "@/src/components/servico/FotoGuiada";
@@ -71,6 +72,11 @@ export default function Documents() {
     api<any>("/doc-requirements").then((r) => setReqs({ required: r.required || [], optional: r.optional || [] })).catch(() => {});
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  useEffect(() => aoTerminarLeitura((l) => {  // leitura terminou: atualiza a lista e mostra o problema aqui também
+    load();
+    if (l.problema) { setProblema(l.problema as any); scrollRef.current?.scrollTo({ y: 0, animated: true }); }
+    else if (l.notice) setNotice(l.notice);
+  }), [load]);
 
   const sendFile = async (uri: string, name: string, mimeType: string, lote?: string) => {
     if (!lote) { setError(null); setNotice(null); setProblema(null); }  // em lote, o aviso de uma página não some na próxima
@@ -84,13 +90,8 @@ export default function Documents() {
       });
       if (!res.ok) throw new Error(String(res.status));
       const doc = await res.json();
-      if (mimeType.startsWith("image/") || mimeType === "application/pdf") {
-        setBusy("Lendo o documento...");
-        try {
-          const a = await api<any>(`/documents/${doc.doc_id}/analyze`, { method: "POST" });
-          if (a?.problema) { setProblema(a.problema); scrollRef.current?.scrollTo({ y: 0, animated: true }); }  // leva a tela até o aviso
-          else if (a?.notice) setNotice(a.notice);
-        } catch { setError("Documento salvo, mas a leitura automática falhou."); }
+      if (mimeType.startsWith("image/") || mimeType === "application/pdf") {  // a leitura segue em segundo plano; o aviso aparece em qualquer tela
+        await lerEmFundo(doc.doc_id, KINDS.find((k) => k.key === kind)?.label || name).catch(() => setError("Documento salvo, mas a leitura automática falhou."));
       }
       await load();
     } catch { setError("Não foi possível enviar. Tente de novo."); }
@@ -230,7 +231,8 @@ function DocCard({ d, onApagado, gerado }: { d: Doc; onApagado?: () => void; ger
           <Text style={styles.docTitle}>{label}</Text>
           <Text style={styles.docDate}>{new Date(d.created_at).toLocaleDateString("pt-BR")}</Text>
         </View>
-        {analysis ? <MaterialCommunityIcons name={bad ? "alert-circle" : "check-circle"} size={30} color={bad ? colors.warning : colors.success} /> : null}
+        {analysis ? <MaterialCommunityIcons name={bad ? "alert-circle" : "check-circle"} size={30} color={bad ? colors.warning : colors.success} />
+          : (d as any).leitura_status === "lendo" ? <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }} testID={`doc-lendo-${d.doc_id}`}><ActivityIndicator color={colors.brandPrimary} /><Text style={styles.docDate}>Lendo…</Text></View> : null}
         {onApagado && !confirma ? (
           <Pressable testID={`doc-excluir-${d.doc_id}`} onPress={() => setConfirma(true)} style={styles.lixo} accessibilityRole="button" accessibilityLabel={`Excluir ${label}`}>
             <MaterialCommunityIcons name="trash-can-outline" size={26} color={colors.error} />

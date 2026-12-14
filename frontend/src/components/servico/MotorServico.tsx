@@ -6,6 +6,7 @@ import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from "r
 import * as DocumentPicker from "expo-document-picker";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { baixarPdf } from "@/src/utils/baixarPdf";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { uploadForm } from "@/src/utils/upload";
@@ -122,7 +123,7 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
     } catch (e: any) { setErr(msgErro(e, "Não conseguimos ler o documento. Preencha à mão.")); return false; } finally { setBusy(""); }
   };
 
-  const pdf = async (tipo: "pdf" | "gps" | "docx" = "pdf") => res?.rid && Linking.openURL(`${API_URL}/api${base}/resultado/${res.rid}/${tipo}?token=${encodeURIComponent((await getToken()) || "")}`);
+  const pdf = async (tipo: "pdf" | "gps" | "docx" = "pdf") => res?.rid && baixarPdf(`${API_URL}/api${base}/resultado/${res.rid}/${tipo}?token=${encodeURIComponent((await getToken()) || "")}`);
 
   const campo = (c: Campo, v: string, set: (x: string) => void, key: string, celula = false) => <CampoForm key={key} c={c} v={v} set={set} testID={key} celula={celula} onAuto={busy ? undefined : ler} />;
 

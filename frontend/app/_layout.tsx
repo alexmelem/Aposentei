@@ -16,6 +16,8 @@ import { api, getActAs } from "@/src/utils/api";
 import "@/src/utils/source";
 import { colors } from "@/src/theme";
 import { PrivateAppAck } from "@/src/components/PrivateAppAck";
+import { AvisoLeitura } from "@/src/components/AvisoLeitura";
+import { PreparandoPdf } from "@/src/components/PreparandoPdf";
 import { iaAdiado } from "@/src/utils/iaConsent";
 import { initializeRevenueCat, SubscriptionProvider } from "@/src/utils/revenuecat";
 import { resolverModoCompra } from "@/src/utils/compras";
@@ -154,6 +156,8 @@ function Gate() {
       <View style={[styles.webInner, maxW ? { maxWidth: maxW } : null]}>
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }} />
       </View>
+      <AvisoLeitura />
+      <PreparandoPdf />
       {nudge ? (
         <View style={[styles.nudge, { bottom: Math.max(insets.bottom, 56) + 16 }]} testID="push-nudge">
           <Text style={styles.nudgeT}>Ative as notificações para saber na hora quando chegar um novo atendimento.</Text>

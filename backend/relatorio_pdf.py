@@ -183,25 +183,53 @@ def _cabeca_tabela(cols, larg):
 
 
 def _matriz(ra):
-    """Matriz de elegibilidade: uma linha por regra (modalidade + fundamento) e até 3 requisitos em pílulas coloridas."""
-    nreq = max(1, min(3, max(len(x.get("itens") or []) for x in ra)))
-    cw0 = W * 0.31
-    cw = [cw0] + [(W - cw0) / nreq] * nreq
-    cab, est = _cabeca_tabela(["Modalidade & fundamento legal"] + [f"Requisito {i + 1}" for i in range(nreq)], cw)
+    """Regras de aposentadoria lado a lado: uma linha por regra com a situação (cumpre hoje / quando cumpre) e cada requisito
+    com o que tem, o que precisa e uma barra de progresso (verde = cumprido, laranja = falta)."""
+    cw = [W * 0.30, W * 0.17, W * 0.53]
+    cab, est = _cabeca_tabela(["Regra & fundamento", "Situação", "Requisitos: tem / precisa"], cw)
     linhas = [cab]
+    rw = cw[2] - 10
     for x in ra:
-        cel = [Paragraph(f"<b>{_e(x['regra'])}</b>" + (f"<br/><font size='6.8' color='#5E6772'>{_e(x['artigo'])}</font>" if x.get("artigo") else ""), ST["b"])]
-        its = (x.get("itens") or [])[:nreq]
-        for it in its:
-            tom = "ok" if it.get("ok") else "alerta"
-            txt = f"{it['rotulo']}: {it['tem']}" + ("" if it.get("ok") else f" (precisa {it['precisa']})")
-            cel.append(_pill(txt, tom, cw[1] - 10))
-        cel += [""] * (nreq + 1 - len(cel))
-        linhas.append(cel)
-    leg = _linha([_pill("Cumprido / favorável", "ok", 110), "", _pill("Falta / validar prova", "alerta", 110), "", _pill("Não apurado", "neutro", 90)], [110, 6, 110, 6, 90])
+        nome = Paragraph(f"<b>{_e(x['regra'])}</b>" + (f"<br/><font size='6.6' color='#5E6772'>{_e(x['artigo'])}</font>" if x.get("artigo") else ""), ST["b"])
+        quando = str(x.get("quando") or "")
+        sit = [_pill("Cumpre hoje" if x.get("cumpre") else "Não cumpre" if "não cumpre" in quando else "Falta", "ok" if x.get("cumpre") else "erro" if "não cumpre" in quando else "alerta", cw[1] - 10)]
+        if not x.get("cumpre") and quando:
+            sit += [Spacer(1, 3), _p(quando.replace("cumpre em ", "Cumpre em "), "s")]
+        if x.get("valor"):
+            sit += [Spacer(1, 2), Paragraph(f"<b>{_e(_brl(x['valor']))}</b>/mês", ST["s"])]
+        reqs = []
+        for it in (x.get("itens") or [])[:4]:
+            ok = it.get("ok")
+            pct = it.get("pct") if it.get("pct") is not None else (100 if ok else 50)
+            reqs += [_linha([Paragraph(f"<b>{_e(it['rotulo'])}</b>", ST["s"]),
+                             Paragraph(f"{_e(it['tem'])} / {_e(it['precisa'])}" + ("" if ok or not it.get("falta") else f" <font color='#B42318'>· faltam {_e(it['falta'])}</font>"), ST["s"]),
+                             Paragraph(f"<font color='{'#1E6B47' if ok else '#C27C00'}'><b>{OKC if ok else ATC}</b></font>", ST["s"])], [rw * 0.30, rw * 0.62, rw * 0.08]),
+                     Spacer(1, 1), _barra(pct, rw, VERDE if ok else LARANJA, 4), Spacer(1, 3)]
+        linhas.append([nome, sit, reqs or [_p("—", "s")]])
     ok = sum(1 for x in ra if x.get("cumpre"))
-    return [leg, Spacer(1, 6), _tab(linhas, cw, est, repeatRows=1), Spacer(1, 4),
-            _p(f"{ok} de {len(ra)} regra(s) cumprida(s) hoje. Direito ao melhor benefício (Lei 8.213/91, art. 122; IN 128/2022, art. 577): o cálculo compara todas as regras.", "s")]
+    leg = _linha([_pill("Cumprido", "ok", 80), "", _pill("Falta", "alerta", 80), "", _pill("Não cumpre", "erro", 80)], [80, 6, 80, 6, 80])
+    return [_barra_resumo(ok, len(ra)), Spacer(1, 6), leg, Spacer(1, 6), _tab(linhas, cw, est, repeatRows=1), Spacer(1, 4),
+            _p("Direito ao melhor benefício (Lei 8.213/1991, art. 122; IN 128/2022, art. 577): o INSS deve conceder a regra mais vantajosa.", "s")]
+
+
+def _brl(v):
+    return f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _barra_resumo(ok, total):
+    """Gráfico de rosca simplificado em barra: regras cumpridas x não cumpridas."""
+    total = max(total, 1)
+    w1 = max(4, W * ok / total) if ok else 0
+    cels, larg, est = [], [], []
+    if ok:
+        cels.append(Paragraph(f"<b>{ok} cumprida(s)</b>", ParagraphStyle("br1", parent=ST["s"], textColor=C.white, alignment=1)))
+        larg.append(w1)
+        est.append(("BACKGROUND", (0, 0), (0, 0), VERDE))
+    if total - ok:
+        cels.append(Paragraph(f"<b>{total - ok} ainda não</b>", ParagraphStyle("br2", parent=ST["s"], textColor=C.white, alignment=1)))
+        larg.append(W - w1)
+        est.append(("BACKGROUND", (len(cels) - 1, 0), (len(cels) - 1, 0), LARANJA))
+    return _tab([cels], larg, [("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 5), *est])
 
 
 def _auditoria(ach, crit, ltcat):
@@ -301,7 +329,7 @@ def gerar(r: dict, *, logo_png: bytes | None, nome_marca: str = "Aposentei!", cl
     # 2. matriz de elegibilidade por regra
     ra = r.get("regras_analise") or []
     if ra:
-        story += sec("Matriz gráfica de elegibilidade por regra", "Critérios atingidos vs. pendentes") + _matriz(ra)
+        story += sec("Regras de aposentadoria: o que foi cumprido", "Requisito por requisito") + _matriz(ra)
     cp = r.get("cumprimento") or {}
     if cp.get("itens"):
         valor = f"R$ {cp['valor']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") + " por mês" if cp.get("valor") else "valor pelo fator previdenciário"
@@ -310,6 +338,8 @@ def gerar(r: dict, *, logo_png: bytes | None, nome_marca: str = "Aposentei!", cl
             lin += [Spacer(1, 5), _linha([Paragraph(f"<b>{_e(it['rotulo'])}</b>: tem {_e(it['tem'])} · precisa {_e(it['precisa'])}", ST["b"]), _pill("Cumprido" if it["ok"] else "Falta", "ok" if it["ok"] else "alerta", 70)], [W - 100, 76]),
                     Spacer(1, 2), _barra(it["pct"], W - 24, VERDE if it["ok"] else LARANJA)]
         story += sec("A regra mais vantajosa", "Melhor benefício") + [_card(lin)]
+    if r.get("avisos_curtos"):
+        story += sec("Atenção", "Pontos que mudam o resultado") + [_card([_p(f"{ATC}  {x}", "b") for x in r["avisos_curtos"]], borda=LARANJA, fundo=H("#FFF8EC"), pad=8)]
     graf = r.get("grafico") or []
     if graf:
         story += sec("Comparativo de regras: data e valor", "Lado a lado") + [KeepTogether([_comparar(graf, cp.get("regra"))])]

@@ -3,7 +3,8 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { api, API_URL, getToken } from "@/src/utils/api";
+import { API_URL, getToken } from "@/src/utils/api";
+import { aoTerminarLeitura, lerEmFundo } from "@/src/utils/leituras";
 import { uploadForm } from "@/src/utils/upload";
 import { FotoGuiada } from "./FotoGuiada";
 
@@ -19,9 +20,9 @@ export function EnviarDoc({ kind, onSent, testID }: { kind: string; onSent: () =
       const up = await uploadForm(`${API_URL}/api/upload`, { fields: { kind }, files: { file }, headers: { Authorization: `Bearer ${t || ""}` } });
       if (!up.ok) throw new Error();
       const d: any = await up.json();
-      const lido = await api(`/documents/${d.doc_id}/analyze`, { method: "POST" }).then(() => true).catch(() => false);
-      onSent();
-      if (!lido) setErr("Recebemos o arquivo, mas não conseguimos ler. Envie o PDF baixado do Meu INSS ou uma foto mais nítida.");
+      onSent();  // o arquivo já conta como enviado; a leitura segue em segundo plano e avisa quando terminar
+      const pare = aoTerminarLeitura((l) => { if (l.docId === d.doc_id) { pare(); onSent(); } });
+      await lerEmFundo(d.doc_id, file.name).catch(() => { pare(); setErr("Recebemos o arquivo, mas não conseguimos ler. Envie o PDF baixado do Meu INSS ou uma foto mais nítida."); });
     } catch { setErr("Não foi possível enviar. Tente de novo."); } finally { setBusy(false); }
   };
   const foto = async () => {
@@ -32,7 +33,7 @@ export function EnviarDoc({ kind, onSent, testID }: { kind: string; onSent: () =
     const r = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"], copyToCacheDirectory: true });
     if (!r.canceled && r.assets?.[0]) await enviar({ uri: r.assets[0].uri, name: r.assets[0].name || "documento.pdf", mimeType: r.assets[0].mimeType || "application/pdf" });
   };
-  if (busy) return <View style={s.row} testID={`${testID}-enviando`}><ActivityIndicator color={colors.brandPrimary} /><Text style={s.small}>Enviando e lendo…</Text></View>;
+  if (busy) return <View style={s.row} testID={`${testID}-enviando`}><ActivityIndicator color={colors.brandPrimary} /><Text style={s.small}>Enviando…</Text></View>;
   return (
     <View style={{ gap: 4 }}>
       <View style={s.row}>

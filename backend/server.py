@@ -85,6 +85,31 @@ async def _ai_ctx_mw(request, call_next):
     return await call_next(request)
 
 
+_PDF_CACHE: dict = {}  # relatório gerado há pouco (o app prepara e o cliente abre na hora): chave = endereço completo, com o token
+
+
+@app.middleware("http")
+async def _pdf_cache_mw(request, call_next):
+    p = request.url.path
+    if request.method != "GET" or not re.search(r"/(pdf|parecer|docx|gps)$", p):
+        return await call_next(request)
+    k = str(request.url)
+    hit = _PDF_CACHE.get(k)
+    if hit and time.time() - hit[0] < 300:
+        return Response(content=hit[1], media_type=hit[2], headers=hit[3])
+    resp = await call_next(request)
+    ct = resp.headers.get("content-type") or ""
+    if resp.status_code != 200 or not any(x in ct for x in ("pdf", "officedocument", "msword")):
+        return resp
+    corpo = b"".join([c async for c in resp.body_iterator])
+    hdr = {h: v for h, v in resp.headers.items() if h.lower() in ("content-disposition",)}
+    for kk in [kk for kk, v in _PDF_CACHE.items() if time.time() - v[0] > 300] + (list(_PDF_CACHE)[:10] if len(_PDF_CACHE) > 40 else []):
+        _PDF_CACHE.pop(kk, None)
+    _PDF_CACHE[k] = (time.time(), corpo, ct.split(";")[0], hdr)
+    return Response(content=corpo, media_type=ct.split(";")[0], headers=hdr)
+
+
+
 # Rotas que enviam dados a provedores de IA: sem o aceite do usuário, devolvem 428 antes de começar (inclusive as de stream)
 _ROTAS_IA = re.compile(r"^/api/(ai/(ask|explain|triage-analysis)|office/ai/ask|support/chat|documents/[^/]+/analyze|cnis/(periods|analyze)/|conference$|"
                        r"office/clients/[^/]+/cnis/ler|office/leitura/ia|office/pecas/[^/]+/revisar|office/ppp/conferir|pagamentos/consumidor/analisar|"
@@ -390,6 +415,7 @@ class DocumentOut(BaseModel):
     category: Optional[str] = None
     notice: Optional[str] = None
     laudo_check: Optional[dict] = None
+    leitura_status: Optional[str] = None
 
 
 def _laudo_check(text: str) -> Optional[dict]:
@@ -452,7 +478,7 @@ SAME_KIND = {"laudo": ("laudo", "atestado"), "rg": ("rg", "cnh")}
 
 
 def _doc_out(d: dict, notice: Optional[str] = None) -> "DocumentOut":
-    return DocumentOut(**{k: d.get(k) for k in ["doc_id", "kind", "filename", "storage_path", "size", "content_type", "created_at", "analysis", "detected_type", "laudo_check"]},
+    return DocumentOut(**{k: d.get(k) for k in ["doc_id", "kind", "filename", "storage_path", "size", "content_type", "created_at", "analysis", "detected_type", "laudo_check", "leitura_status"]},
                        category=DOC_CATEGORY.get(d.get("kind"), "outros"), notice=notice)
 
 class ChatMessageIn(BaseModel):
@@ -1492,6 +1518,52 @@ async def download_document(doc_id: str, user=Depends(get_user)):
 
 @api.post("/documents/{doc_id}/analyze")
 async def analyze_document(doc_id: str, user=Depends(get_user)):
+    return await _analisar_doc(doc_id, user)
+
+
+_TAREFAS_LEITURA: set = set()  # mantém a referência das leituras em andamento
+
+
+@api.post("/documents/{doc_id}/analyze-fundo")
+async def analyze_document_fundo(doc_id: str, user=Depends(get_user)):
+    """Leitura em segundo plano: responde na hora; o cliente segue usando o app e recebe o aviso quando a leitura terminar."""
+    doc = await db.documents.find_one({"doc_id": doc_id, "user_id": user["user_id"]}, {"_id": 0, "kind": 1, "filename": 1})
+    if not doc:
+        raise HTTPException(status_code=404, detail="not_found")
+    _ia_guard()
+    await db.documents.update_one({"doc_id": doc_id}, {"$set": {"leitura_status": "lendo", "leitura_inicio": now_utc()}, "$unset": {"leitura_res": ""}})
+    nome = KIND_LABEL.get(doc["kind"], doc.get("filename") or "documento")
+
+    async def _rodar():
+        try:
+            out = await _analisar_doc(doc_id, user)
+            res = {"status": "pronto", "problema": out.get("problema"), "notice": out.get("notice"), "nome": KIND_LABEL.get(out.get("kind"), nome)}
+            await db.documents.update_one({"doc_id": doc_id}, {"$set": {"leitura_status": "pronto", "leitura_res": res}})
+            if out.get("problema"):
+                await _notify(user["user_id"], f"Não deu para ler: {res['nome']}", out["problema"].get("dica") or out["problema"].get("texto") or "", "alerta", "/documentos", "Ver documento")
+            else:
+                await _notify(user["user_id"], f"Leitura pronta: {res['nome']}", "O documento foi lido e já está na sua pasta.", "info", "/documentos", "Ver documento")
+        except Exception as e:  # noqa: BLE001
+            logger.warning("leitura em segundo plano %s: %s", doc_id, e)
+            await db.documents.update_one({"doc_id": doc_id}, {"$set": {"leitura_status": "erro", "leitura_res": {"status": "erro", "nome": nome}}})
+            await _notify(user["user_id"], f"Não foi possível ler: {nome}", "O arquivo foi guardado. Envie o PDF baixado do Meu INSS ou uma foto mais nítida.", "alerta", "/documentos", "Ver documento")
+    t = asyncio.create_task(_rodar())
+    _TAREFAS_LEITURA.add(t)
+    t.add_done_callback(_TAREFAS_LEITURA.discard)
+    return {"status": "lendo"}
+
+
+@api.get("/documents/{doc_id}/leitura")
+async def leitura_status(doc_id: str, user=Depends(get_user)):
+    d = await db.documents.find_one({"doc_id": doc_id, "user_id": user["user_id"]}, {"_id": 0, "leitura_status": 1, "leitura_res": 1, "leitura_inicio": 1})
+    if not d:
+        return {"status": "erro"}
+    if d.get("leitura_status") == "lendo" and d.get("leitura_inicio") and _aware(d["leitura_inicio"]) < now_utc() - timedelta(minutes=6):
+        return {"status": "erro"}  # o servidor reiniciou no meio: não deixa o aviso preso
+    return {**(d.get("leitura_res") or {}), "status": d.get("leitura_status") or "pronto"}
+
+
+async def _analisar_doc(doc_id: str, user: dict) -> dict:
     doc = await db.documents.find_one({"doc_id": doc_id, "user_id": user["user_id"]}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="not_found")
@@ -15471,6 +15543,40 @@ def _pdf_modelo(r: dict, *, cliente: str = "", cpf: str = "", doc_id: str = "", 
         return _render_pdf(antigo[0], antigo[1], marca=marca)
 
 
+def _rel_simulacao(sim: dict) -> dict:
+    """Relatório da simulação em formato visual: indicadores, matriz de regras (cada requisito: tem x precisa, com barra),
+    comparativo de data e valor, e poucos avisos."""
+    e, res = sim["entrada"], sim["resultado"]
+    nasc, hoje = date.fromisoformat(e["nascimento"]), datetime.now(TZ).date()
+    tc, tc_ec = _sim._meses(e["tc_anos"], e.get("tc_meses") or 0), _sim._meses(e["tc_ec_anos"], e.get("tc_ec_meses") or 0)
+    media = (e.get("media_centavos") or 0) / 100
+    grau, gd = e.get("grau_especial") or 25, e.get("grau_deficiencia") or "leve"
+    regras = res["regras"]
+    com = [x for x in regras if x.get("cumpre_em")]
+    analise = _mot._regras_analise(regras, e["sexo"] == "F", grau, gd, tc, tc_ec, e.get("esp_meses") or 0, e.get("pcd_meses") or 0, nasc, hoje,
+                                   e.get("mag_meses") or 0, e.get("rur_meses") or 0, media)
+    brl = lambda v: f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")  # noqa: E731
+    pri = res.get("primeira") or {}
+    melhor = max(com, key=lambda x: (x.get("valor_estimado_centavos") or 0, -int(x["cumpre_em"].replace("-", "")))) if com else None
+    dt = lambda x: "já cumpre" if x.get("ja_cumpre") else date.fromisoformat(x["cumpre_em"]).strftime("%m/%Y")  # noqa: E731
+    resumo = [{"rotulo": "Primeira regra", "valor": dt(pri) if pri.get("cumpre_em") else "—", "nota": pri.get("nome") or "nenhuma nos próximos anos"},
+              {"rotulo": "Mais vantajosa", "valor": brl(melhor["valor_estimado_centavos"] / 100) if melhor and melhor.get("valor_estimado_centavos") else "—",
+               "nota": f"{melhor['nome']} · {dt(melhor)}" if melhor else "informe a média dos salários"},
+              {"rotulo": "Tempo hoje", "valor": f"{tc // 12}a {tc % 12}m", "nota": f"em 13/11/2019: {tc_ec // 12}a {tc_ec % 12}m"},
+              {"rotulo": "Regras", "valor": f"{sum(1 for x in analise if x['cumpre'])} de {len(analise)}", "nota": "cumpridas hoje"}]
+    grafico = [{"regra": x["nome"], "data": "já" if x.get("ja_cumpre") else date.fromisoformat(x["cumpre_em"]).strftime("%d/%m/%Y"), "valor": (x.get("valor_estimado_centavos") or 0) / 100, "percentual": x.get("percentual") or 0}
+               for x in com if x.get("valor_estimado_centavos")]
+    out = {"resumo": resumo, "regras_analise": analise, "subtitulo": f"{'Mulher' if e['sexo'] == 'F' else 'Homem'} · nascimento {nasc.strftime('%d/%m/%Y')}"
+           + (f" · média {brl(media)}" if media else "") + (" · continua contribuindo" if e.get("continua", True) else ""),
+           "avisos_curtos": [str(a) for a in (res.get("avisos") or [])][:5],
+           "base_legal": ["EC 103/2019, arts. 15 a 21 e 26", "Lei 8.213/1991, arts. 24, 25, 48 e 122", "IN PRES/INSS 128/2022"]}
+    if grafico:
+        out["grafico"] = grafico
+    if melhor:
+        out["cumprimento"] = {"regra": melhor["nome"]}
+    return out
+
+
 def _linha_tempo_de(vs: list) -> list:
     """Linha do tempo do dossiê: os vínculos em ordem, agrupados em até 5 blocos (período, empregador e situação)."""
     def ano(x):
@@ -15544,9 +15650,13 @@ async def relatorio_pdf(rel_id: str, user=Depends(get_user)):
     aviso = "Relatório gerado pelo Aposentei! com os dados informados e os documentos enviados. Não substitui a decisão do INSS nem o trabalho de um profissional."
     paras = [f"Emitido em {datetime.now(TZ).strftime('%d/%m/%Y %H:%M')} para {user.get('name') or 'o usuário'}.", ""] + o["linhas"] + ["", aviso]
     r = {"titulo": o["titulo"], "secoes": _secoes_de_linhas(o["linhas"], o.get("servico") or "Resultado"), "aviso": aviso}
+    sim = await db.simulacoes.find_one({"user_id": user["user_id"]}, {"_id": 0}) if o.get("servico") == "simulacao" else None
+    if sim and sim.get("resultado", {}).get("regras"):  # simulação: relatório visual (regras, requisitos cumpridos e não cumpridos, gráficos)
+        with suppress(Exception):
+            r = {**_rel_simulacao(sim), "titulo": o["titulo"], "aviso": aviso}
     if o.get("servico") in ("simulacao", "simulacao-beneficio", "revisao", "planejamento"):  # linha do tempo dos vínculos lidos
         r["linha_tempo"] = _linha_tempo_de(await _vinculos_do_usuario(user["user_id"]))
-        if r["linha_tempo"]:
+        if r["linha_tempo"] and not r.get("resumo"):
             r["resumo"] = [{"rotulo": "Vínculos analisados", "valor": str(len(await _vinculos_do_usuario(user["user_id"])))}]
     pdf = await run_in_threadpool(lambda: _pdf_modelo(r, cliente=user.get("name") or "", cpf=user.get("cpf") or "", doc_id=f"#{rel_id[-8:].upper()}",
                                                       quando=o.get("created_at"), antigo=(o["titulo"], paras)))
@@ -21211,6 +21321,66 @@ def _pagina_da_prova(b: bytes, usado: str) -> int:
     return 0  # não achou
 
 
+def _recorte_da_prova(b: bytes, usado: str) -> Optional[tuple]:
+    """Recorta do PDF só o trecho onde o dado usado aparece (com uma margem acima e abaixo) e marca o dado em amarelo.
+    Devolve (png, página, texto do trecho) ou None quando o dado não está no texto do arquivo."""
+    import pypdfium2 as pdfium
+    from PIL import Image, ImageDraw
+    alvos = _DATA_RE.findall(usado or "")[:4] + [w for w in re.split(r"[^\w.\-/]+", usado or "") if len(w) > 5 and any(ch.isdigit() for ch in w)][:4]
+    alvos = alvos or [w for w in re.split(r"\W+", usado or "") if len(w) > 4][:3]
+    if not alvos:
+        return None
+    with _PDFIUM_LOCK:
+        pdf = pdfium.PdfDocument(b)
+        try:
+            for n in range(min(len(pdf), 40)):
+                pg = pdf[n]
+                tp = pg.get_textpage()
+                caixas = []
+                for a in alvos:
+                    bus = tp.search(a, match_case=False)
+                    r = bus.get_next()
+                    while r and len(caixas) < 12:
+                        i, c = r
+                        bx = [tp.get_charbox(k) for k in range(i, i + c)]
+                        caixas.append((min(x[0] for x in bx), min(x[1] for x in bx), max(x[2] for x in bx), max(x[3] for x in bx)))
+                        r = bus.get_next()
+                if not caixas:
+                    tp.close()
+                    continue
+                rot = pg.get_rotation() % 360
+                pg.set_rotation(0)  # as posições do texto vêm na página sem giro; gira só o recorte no fim
+                w, h = pg.get_size()
+                vert = rot in (90, 270)  # página deitada: a linha de texto corre na vertical
+                ax = (lambda x: (x[0], x[2])) if vert else (lambda x: (x[1], x[3]))  # eixo "acima/abaixo" do trecho
+                caixas.sort(key=lambda x: ax(x)[0])
+                ref = caixas[0]
+                grupo = [x for x in caixas if ax(x)[0] - ax(ref)[0] <= 220]
+                lo, hi = max(0, min(ax(x)[0] for x in grupo) - 70), min(w if vert else h, max(ax(x)[1] for x in grupo) + 70)
+                caixa_txt = dict(left=lo, bottom=0, right=hi, top=h) if vert else dict(left=0, bottom=lo, right=w, top=hi)
+                texto = " ".join((tp.get_text_bounded(**caixa_txt) or "").split())[:600]
+                tp.close()
+                esc = 2.2
+                img = pg.render(scale=esc).to_pil().convert("RGB")
+                caixa_px = (int(lo * esc), 0, int(hi * esc), img.height) if vert else (0, int((h - hi) * esc), img.width, int((h - lo) * esc))
+                rec = img.crop(caixa_px)
+                camada = Image.new("RGBA", rec.size, (0, 0, 0, 0))
+                d = ImageDraw.Draw(camada)
+                for l, bt, r_, t in grupo:
+                    x0, y0 = l * esc - caixa_px[0], (h - t) * esc - caixa_px[1]
+                    x1, y1 = r_ * esc - caixa_px[0], (h - bt) * esc - caixa_px[1]
+                    d.rectangle([x0 - 3, y0 - 3, x1 + 3, y1 + 3], fill=(251, 197, 49, 90), outline=(194, 124, 0, 255), width=3)
+                rec = Image.alpha_composite(rec.convert("RGBA"), camada).convert("RGB")
+                if rot:
+                    rec = rec.rotate(-rot, expand=True)
+                buf = io.BytesIO()
+                rec.save(buf, format="PNG", optimize=True)
+                return buf.getvalue(), n + 1, texto
+        finally:
+            pdf.close()
+    return None
+
+
 def _folha_prova(img_bytes: Optional[bytes], legenda: list) -> bytes:
     """Uma folha A4 do anexo: a legenda (o que prova) em cima e a página do documento embaixo."""
     from PIL import Image, ImageDraw, ImageFont
@@ -21249,20 +21419,23 @@ async def _folhas_de_provas(itens: list, limite: int = 8) -> list:
                     cache[a["storage_path"]] = (await run_in_threadpool(_get_object_sync, a["storage_path"]))[0]
                 b = cache[a["storage_path"]]
                 pdf_ = b[:4] == b"%PDF"
-                pg = await run_in_threadpool(_pagina_da_prova, b, usado) if pdf_ else 1
-                if pdf_ and not pg and a is not cands[-1]:
+                rec = await run_in_threadpool(_recorte_da_prova, b, usado) if pdf_ else None
+                if pdf_ and not rec and a is not cands[-1]:
                     continue  # procura no próximo arquivo
-                achou = bool(pg) or not pdf_
-                pg = pg or 1
+                pg = rec[1] if rec else 1
                 if (a["storage_path"], pg, titulo) in feitas:
                     break
                 feitas.add((a["storage_path"], pg, titulo))
-                img = (await run_in_threadpool(_pagina_pdf_png, b, pg))[0] if pdf_ else b
-                leg = [f"Prova {len(folhas) + 1}: {titulo}", f"Dado usado: {usado}", f"Documento: {a.get('nome')}" + (f", página {pg}" if pdf_ else "")]
+                img = rec[0] if rec else (None if pdf_ else b)  # só o trecho analisado; PDF sem o dado no texto não mostra página inteira
+                leg = [f"Prova {len(folhas) + 1}: {titulo}", f"Dado usado: {usado}", f"Documento: {a.get('nome')}" + (f", página {pg} (trecho analisado, dado marcado em amarelo)" if rec else "")]
+                if rec and rec[2]:
+                    leg.append(f"Trecho: “{rec[2][:300]}”")
                 if div:
                     leg.append(f"Divergência: {div}")
-                if not achou:
-                    leg.append("Atenção: o dado não foi localizado no texto deste documento; confira a página.")
+                if pdf_ and not rec:  # digitalizado: sem o trecho exato não anexa a página inteira (o anexo do relatório já traz o trecho lido)
+                    if a is cands[-1]:
+                        break
+                    continue
                 folhas.append(await run_in_threadpool(_folha_prova, img, leg))
                 break
             except Exception as e:
@@ -21277,7 +21450,7 @@ async def _juntar_provas(pdf: bytes, folhas: list) -> bytes:
         return pdf
     from pypdf import PdfReader, PdfWriter
     w = PdfWriter()
-    for parte in [pdf, await run_in_threadpool(_folha_prova, None, ["Anexo: provas dos dados usados", "Página de cada documento que sustenta o dado usado no relatório (o mais favorável ao segurado)."])] + folhas:
+    for parte in [pdf, await run_in_threadpool(_folha_prova, None, ["Anexo: provas dos dados usados", "Trecho de cada documento que sustenta o dado usado no relatório (o mais favorável ao segurado), com o dado marcado em amarelo."])] + folhas:
         for p in PdfReader(io.BytesIO(parte)).pages:
             w.add_page(p)
     buf = io.BytesIO()
