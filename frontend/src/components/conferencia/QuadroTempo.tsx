@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { useRouter } from "expo-router";
 import { api } from "@/src/utils/api";
 import { Recolhivel } from "@/src/components/servico/Recolhivel";
 
@@ -15,16 +16,20 @@ export function QuadroTempo({ onMudou, testID = "quadro-tempo" }: { onMudou?: ()
   const [aberto, setAberto] = useState<string | null>(null);
   const [salvando, setSalvando] = useState<string | null>(null);
   const [erro, setErro] = useState("");
+  const [cen, setCen] = useState<any[]>([]);
+  const [provas, setProvas] = useState<any[]>([]);
+  const router = useRouter();
+  const aplicar = (r: any) => { setQ(r?.quadro || null); setCen(r?.cenarios || []); setProvas(r?.provas || []); };
 
   useEffect(() => {
-    api<any>("/tempo/quadro").then((r) => { setQ(r?.quadro || null); setTipos(r?.tipos || []); }).catch(() => setQ(null));
+    api<any>("/tempo/quadro").then((r) => { aplicar(r); setTipos(r?.tipos || []); }).catch(() => setQ(null));
   }, []);
 
   const escolher = async (chave: string, tipo: string, grau?: string) => {
     setSalvando(chave); setErro("");
     try {
       const r = await api<any>("/tempo/tipo", { method: "PUT", body: JSON.stringify({ chave, tipo, grau }) });
-      setQ(r?.quadro || null);
+      aplicar(r);
       if (!GRAUS[tipo] || grau) setAberto(null);
       onMudou?.();
     } catch {
@@ -55,6 +60,7 @@ export function QuadroTempo({ onMudou, testID = "quadro-tempo" }: { onMudou?: ()
           </View>
           <Text style={s.small}>{p.inicio} a {p.fim} · simples {amd(p.simples)} · fator {p.fator} · convertido {amd(p.convertido)} · carência {p.carencia}{p.idade !== "" ? ` · ${p.idade} anos` : ""}</Text>
           {p.motivo ? <Text style={s.motivo}>{p.motivo}</Text> : null}
+          {p.prova ? <Text style={[s.small, { color: p.prova.tem ? colors.success : colors.warning }]} testID={`${testID}-prova-${p.n}`}>{p.prova.tem ? "✓ Prova enviada: " : "Falta a prova: "}{p.prova.pede}</Text> : null}
           {aberto === p.chave ? (
             <View style={s.opcoes}>
               {salvando === p.chave ? <ActivityIndicator color={colors.brandPrimary} /> : null}
@@ -80,6 +86,36 @@ export function QuadroTempo({ onMudou, testID = "quadro-tempo" }: { onMudou?: ()
         </View>
       ))}
       {erro ? <Text style={s.erro}>{erro}</Text> : null}
+      {provas.some((p) => !p.tem) ? (
+        <View style={s.provas} testID={`${testID}-provas`}>
+          <Text style={s.nome}>Documentos para comprovar os tipos</Text>
+          {provas.filter((p) => !p.tem).map((p) => (
+            <View key={p.tipo} style={s.provaLinha}>
+              <Text style={[s.small, { flex: 1, color: colors.onSurface }]}>{p.rotulo}: {p.pede}</Text>
+              <Pressable onPress={() => router.push({ pathname: "/documents", params: { kind: p.kind } })} style={s.enviar} testID={`${testID}-enviar-${p.tipo}`} accessibilityRole="button">
+                <Text style={s.chipTxtOn}>Enviar</Text>
+              </Pressable>
+            </View>
+          ))}
+        </View>
+      ) : null}
+      {cen.length ? (
+        <View style={{ gap: spacing.xs }} testID={`${testID}-cenarios`}>
+          <Text style={s.nome}>Com e sem cada tipo</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs }}>
+            {cen.map((c, i) => (
+              <View key={i} style={[s.cen, i === 0 && s.cenOn]} testID={`${testID}-cenario-${i}`}>
+                <Text style={s.cenTit}>{c.rotulo}</Text>
+                <Text style={[s.cenSit, { color: c.situacao.startsWith("Já") ? colors.success : colors.onSurface }]}>{c.situacao}</Text>
+                {c.regra ? <Text style={s.small}>{c.regra}</Text> : null}
+                {c.valor_centavos ? <Text style={s.cenVal}>R$ {(c.valor_centavos / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</Text> : null}
+                {c.tempo ? <Text style={s.small}>Tempo: {amd(c.tempo)}</Text> : null}
+                <Text style={s.small}>Base: {c.base}</Text>
+              </View>
+            ))}
+          </ScrollView>
+        </View>
+      ) : null}
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
         <View style={s.tabela} testID={`${testID}-totais`}>
           <View style={[s.tr, s.th]}>
@@ -119,6 +155,14 @@ const s = StyleSheet.create({
   chipOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
   chipTxt: { fontSize: fontSize.sm, color: colors.onSurface },
   chipTxtOn: { color: colors.onBrandPrimary, fontWeight: "700" },
+  provas: { gap: spacing.xs, borderWidth: 1, borderColor: colors.warning, borderRadius: radius.md, padding: spacing.sm },
+  provaLinha: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  enviar: { backgroundColor: colors.brandPrimary, borderRadius: radius.pill, paddingHorizontal: 16, minHeight: 40, justifyContent: "center" },
+  cen: { width: 200, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.sm, gap: 2, backgroundColor: colors.surface },
+  cenOn: { borderColor: colors.brandPrimary, borderWidth: 2 },
+  cenTit: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
+  cenSit: { fontSize: fontSize.base, fontWeight: "800" },
+  cenVal: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   erro: { fontSize: fontSize.sm, color: colors.error },
   tabela: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, overflow: "hidden" },
   tr: { flexDirection: "row", borderBottomWidth: 1, borderColor: colors.border },

@@ -16161,11 +16161,69 @@ class TipoVinculoIn(BaseModel):
     grau: Optional[str] = Field(None, pattern=r"^(15|20|25|leve|moderada|grave)$")
 
 
+_ROT_TIPO = {"comum": "Normal", "especial": "Especial", "professor": "Professor", "rural": "Rural", "deficiente": "Apos. Deficiente"}
+# documento que comprova cada tipo: (tipos de documento aceitos, o que pedir)
+_PROVA_TIPO = {"especial": (("ppp", "laudo"), "PPP do período (e LTCAT, se houver)"),
+               "professor": (("declaracao", "ctps"), "Declaração da escola/órgão de que exerceu magistério na educação básica"),
+               "rural": (("declaracao",), "Autodeclaração rural e documentos da atividade rural (notas, ITR, contrato)"),
+               "deficiente": (("laudo",), "Laudo médico com o início e o grau da deficiência")}
+
+
+def _resumo_cenario(rotulo: str, e: dict, q: dict) -> dict:
+    """Resultado de um cenário: melhor regra já cumprida (ou a primeira a cumprir), valor e tempo convertido."""
+    e2 = _aplicar_tipos(e, q)
+    b = SimIn(**{k: v for k, v in e2.items() if k in SimIn.model_fields})
+    rs = [x for x in (_simular(b).get("regras") or []) if isinstance(x, dict)]
+    ok = [x for x in rs if x.get("ja_cumpre")]
+    if ok:
+        m = max(ok, key=lambda x: x.get("valor_estimado_centavos") or 0)
+        sit = "Já pode se aposentar"
+    else:
+        fut = sorted([x for x in rs if x.get("cumpre_em")], key=lambda x: x["cumpre_em"])
+        m = fut[0] if fut else {}
+        sit = f"A partir de {_br_date(m['cumpre_em'])}" if m.get("cumpre_em") else "Sem regra cumprida"
+    t = (q.get("totais") or [{}])[0]
+    return {"rotulo": rotulo, "situacao": sit, "regra": m.get("nome") or "", "valor_centavos": m.get("valor_estimado_centavos") or 0,
+            "tempo": t.get("convertido"), "base": {"geral": "Tempo comum", "pcd": "Pessoa com deficiência"}.get(e2.get("categoria"), _ROT_TIPO.get(q.get("categoria_principal"), "Tempo comum"))}
+
+
+def _br_date(iso: str) -> str:
+    with suppress(Exception):
+        return date.fromisoformat(str(iso)[:10]).strftime("%d/%m/%Y")
+    return str(iso or "")
+
+
 @api.get("/tempo/quadro")
 async def tempo_quadro(user=Depends(get_user)):
-    """Quadro do tempo de contribuição para a tela: cada vínculo com o tipo (escolhido ou sugerido) e os totais."""
-    q = await _tempo_do_usuario(user["user_id"])
-    return {"quadro": q, "tipos": [{"valor": k, "rotulo": v} for k, v in (("comum", "Normal"), ("especial", "Especial"), ("professor", "Professor"), ("rural", "Rural"), ("deficiente", "Apos. Deficiente"))]}
+    """Quadro do tempo de contribuição para a tela: cada vínculo com o tipo (escolhido ou sugerido), a prova pedida, os totais
+    e a comparação do resultado com e sem cada tipo escolhido."""
+    uid = user["user_id"]
+    q = await _tempo_do_usuario(uid)
+    cen, provas = [], []
+    if q:
+        kinds = {d.get("kind") async for d in db.documents.find({"user_id": uid}, {"_id": 0, "kind": 1})}
+        for p in q["periodos"]:
+            pv = _PROVA_TIPO.get(p["tipo"])
+            p["prova"] = {"pede": pv[1], "kind": pv[0][0], "tem": bool(kinds & set(pv[0]))} if pv else None
+        for t in dict.fromkeys(p["tipo"] for p in q["periodos"] if p["tipo"] != "comum"):
+            pv = _PROVA_TIPO[t]
+            provas.append({"tipo": t, "rotulo": _ROT_TIPO[t], "pede": pv[1], "kind": pv[0][0], "tem": bool(kinds & set(pv[0]))})
+        with suppress(Exception):
+            sim = await db.simulacoes.find_one({"user_id": uid}, {"_id": 0, "entrada": 1, "leitura.vinculos": 1})
+            e = (sim or {}).get("entrada")
+            if e and not str(e.get("categoria") or "").startswith("servidor"):
+                vs = await _vinculos_do_usuario(uid)
+                tps = await _tipos_do_usuario(uid, vs, e.get("categoria") or "geral")
+                arg = {"sexo": e.get("sexo") or "", "nascimento": e.get("nascimento"), "categoria": "geral"}
+                usados = [t for t in dict.fromkeys(v["tipo"] for v in tps.values()) if t != "comum"]
+                cen.append(_resumo_cenario("Com os tipos escolhidos", e, q))
+                for t in usados:
+                    alt = {k: ({**v, "tipo": "comum"} if v["tipo"] == t else v) for k, v in tps.items()}
+                    cen.append(_resumo_cenario(f"Sem {_ROT_TIPO[t]} (como Normal)", e, _tt.montar(vs, tipos=alt, **arg)))
+                if len(usados) > 1:
+                    cen.append(_resumo_cenario("Tudo como Normal", e, _tt.montar(vs, tipos={k: {**v, "tipo": "comum"} for k, v in tps.items()}, **arg)))
+    return {"quadro": q, "cenarios": cen if len(cen) > 1 else [], "provas": provas,
+            "tipos": [{"valor": k, "rotulo": v} for k, v in _ROT_TIPO.items()]}
 
 
 @api.put("/tempo/tipo")
