@@ -22,6 +22,12 @@ export function CrmObrigacoes({ clientId }: { clientId?: string }) {
   const [d, setD] = useState<any>(null);
   const [filtro, setFiltro] = useState("abertas");
   const [nota, setNota] = useState<{ id: string; t: string } | null>(null);
+  const [venc, setVenc] = useState<{ id: string; t: string } | null>(null);
+  const salvarVenc = async (id: string, t: string) => {
+    const m = t.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (!m) { setErr("Use a data no formato dd/mm/aaaa."); return; }
+    await marcar(id, { vencimento: `${m[3]}-${m[2]}-${m[1]}` }); setVenc(null);
+  };
   const [err, setErr] = useState<string | null>(null);
   const load = useCallback(() => {
     const q = [mes ? `mes=${mes}` : "", clientId ? `client_id=${clientId}` : ""].filter(Boolean).join("&");
@@ -32,6 +38,13 @@ export function CrmObrigacoes({ clientId }: { clientId?: string }) {
     try { await api(`/office/crm/obrigacoes/${id}`, { method: "PATCH", body: JSON.stringify(body) }); setNota(null); load(); } catch (e) { setErr(msgErro(e)); }
   };
   const [conf, setConf] = useState<{ busy: boolean; t?: string }>({ busy: false });
+  const [cart, setCart] = useState<string | null>(null);
+  const [guia, setGuia] = useState<{ id?: string; de?: string; t?: string; erro?: boolean }>({});
+  const enviarGuia = async (id: string) => {
+    setGuia({ id }); setErr(null);
+    try { const r = await api<any>(`/office/crm/obrigacoes/${id}/guia-whatsapp`, { method: "POST" }); setGuia({ de: id, t: `Guia enviada pelo WhatsApp (final ${r.para}).` }); load(); }
+    catch (e) { setGuia({ de: id, t: msgErro(e), erro: true }); }  // a mensagem aparece junto do botão tocado
+  };
   const conferir = async () => {
     setConf({ busy: true }); setErr(null);
     try {
@@ -41,12 +54,13 @@ export function CrmObrigacoes({ clientId }: { clientId?: string }) {
     } catch (e) { setConf({ busy: false }); setErr(msgErro(e)); }
   };
   if (!d) return err ? <Text style={cs.err}>{err}</Text> : <ActivityIndicator color={colors.brandPrimary} />;
-  const lista = d.obrigacoes.filter((o: any) => filtro === "todas" || (filtro === "abertas" ? ["pendente", "atrasada"].includes(o.status) : o.status === filtro));
+  const doCart = cart ? new Set(d.carteira.clientes.filter((k: any) => k.status === cart).map((k: any) => k.client_id)) : null;
+  const lista = d.obrigacoes.filter((o: any) => (!doCart || doCart.has(o.client_id)) && (filtro === "todas" || (filtro === "abertas" ? ["pendente", "atrasada"].includes(o.status) : o.status === filtro)));
   const grupos: Record<string, any[]> = {};
   lista.forEach((o: any) => { (grupos[o.client_id] ||= []).push(o); });
 
   return (
-    <View style={{ gap: spacing.sm }} testID="crm-obrig">
+    <View style={{ gap: spacing.md }} testID="crm-obrig">
       <View style={[cs.row, { justifyContent: "space-between" }]}>
         <Pressable testID="crm-obrig-ant" onPress={() => setMes(somar(d.mes, -1))} style={cs.icone} accessibilityLabel="Mês anterior"><MaterialCommunityIcons name="chevron-left" size={28} color={colors.onSurface} /></Pressable>
         <Text style={[cs.nome, { textAlign: "center" }]} testID="crm-obrig-comp">Competência {mesTxt(d.mes)}</Text>
@@ -57,9 +71,24 @@ export function CrmObrigacoes({ clientId }: { clientId?: string }) {
           <View key={k} style={[cs.badge, { backgroundColor: ST[k].bg }]} testID={`crm-obrig-resumo-${k}`}><MaterialCommunityIcons name={ST[k].icon as any} size={16} color={ST[k].fg} /><Text style={[cs.badgeT, { color: ST[k].fg }]}>{n} {ST[k].t.toLowerCase()}</Text></View>
         ))}
       </View>
+      {!clientId && d.carteira.clientes.length ? (
+        <View style={cs.card} testID="crm-carteira">
+          <Text style={cs.label}>Carteira na competência ({d.carteira.clientes.length} clientes)</Text>
+          <View style={[cs.row, { flexWrap: "wrap" }]}>
+            {([["em_dia", "Em dia", ST.feito], ["pendencia", "Com pendência", ST.pendente], ["atraso", "Em atraso", ST.atrasada]] as const).map(([k, t, st]) => (
+              <Pressable key={k} testID={`crm-carteira-${k}`} onPress={() => { setCart(cart === k ? null : k); setFiltro(cart === k ? "abertas" : "todas"); }} accessibilityRole="button"
+                style={[cs.badge, { backgroundColor: st.bg, minHeight: 44, paddingHorizontal: spacing.md }, cart === k && { borderWidth: 2, borderColor: st.fg }]}>
+                <Text style={[cs.nome, { color: st.fg }]}>{d.carteira[k]}</Text><Text style={[cs.badgeT, { color: st.fg }]}>{t}</Text>
+              </Pressable>
+            ))}
+          </View>
+          {cart ? <Text style={cs.p}>Mostrando só clientes “{cart === "em_dia" ? "em dia" : cart === "atraso" ? "em atraso" : "com pendência"}”. Toque de novo para ver todos.</Text> : null}
+          {d.carteira.atraso ? <Text style={cs.p}>Mais atrasados: {d.carteira.clientes.filter((k: any) => k.status === "atraso").slice(0, 3).map((k: any) => `${k.nome} (${k.atrasadas})`).join(", ")}</Text> : null}
+        </View>
+      ) : null}
       <Opcoes itens={[["abertas", "Em aberto"], ["feito", "Entregues"], ["todas", "Todas"]]} valor={filtro} onMudar={setFiltro} prefixo="crm-obrig-filtro" />
       {d.obrigacoes.some((o: any) => o.confere_serpro && ["pendente", "atrasada"].includes(o.status)) ? (
-        <View style={{ gap: 4 }}>
+        <View style={{ gap: spacing.xs }}>
           <Pressable testID="crm-obrig-serpro" disabled={conf.busy} onPress={conferir} style={[cs.chip, cs.row, { justifyContent: "center", borderColor: colors.brandPrimary }, conf.busy && { opacity: 0.6 }]} accessibilityRole="button">
             {conf.busy ? <ActivityIndicator color={colors.brandPrimary} /> : <MaterialCommunityIcons name="cloud-check-outline" size={20} color={colors.brandPrimary} />}
             <Text style={[cs.chipT, { color: colors.brandPrimary }]}>Conferir DAS e DCTFWeb no Serpro</Text>
@@ -75,13 +104,22 @@ export function CrmObrigacoes({ clientId }: { clientId?: string }) {
         <View key={id} style={cs.card} testID="crm-obrig-cliente">
           {!clientId ? <Text style={cs.nome}>{obs[0].cliente_nome}</Text> : null}
           {obs.map((o: any) => (
-            <View key={o.ob_id} style={{ gap: 4, paddingVertical: 6, borderTopWidth: 1, borderTopColor: colors.divider }} testID={`crm-obrig-${o.chave}`}>
+            <View key={o.ob_id} style={{ gap: spacing.xs, paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: colors.divider }} testID={`crm-obrig-${o.chave}`}>
               <View style={cs.row}>
                 <Text style={[cs.t, { flex: 1 }]}>{o.nome}</Text>
                 <View style={[cs.badge, { backgroundColor: ST[o.status].bg }]}><Text style={[cs.badgeT, { color: ST[o.status].fg }]}>{o.confirmado_serpro && o.status === "feito" ? "Confirmado no Serpro" : ST[o.status].t}</Text></View>
               </View>
               <Text style={cs.p}>Vence {o.vencimento_br}{o.feito_em_br ? ` · marcada em ${o.feito_em_br}` : ""}{o.responsavel_nome ? ` · ${o.responsavel_nome}` : ""}{o.integra ? " · dá para conferir no Integra Contador" : ""}</Text>
               {o.nota ? <Text style={cs.p}>Obs.: {o.nota}</Text> : null}
+              {o.dica && ["pendente", "atrasada"].includes(o.status) ? <Text style={[cs.p, { fontStyle: "italic" }]} testID={`crm-obrig-dica-${o.chave}`}>{o.dica}</Text> : null}
+              {venc?.id === o.ob_id ? (
+                <View style={[cs.row, { flexWrap: "wrap" }]}>
+                  <TextInput testID="crm-obrig-venc-txt" value={venc.t} onChangeText={(t) => setVenc({ id: o.ob_id, t: t.replace(/[^\d/]/g, "").slice(0, 10) })} style={[cs.input, { width: 150 }]} placeholder="dd/mm/aaaa" placeholderTextColor={colors.muted} keyboardType="numbers-and-punctuation" />
+                  <Pressable testID="crm-obrig-venc-salvar" onPress={() => salvarVenc(o.ob_id, venc.t)} style={[cs.chip, cs.chipOn]} accessibilityRole="button"><Text style={[cs.chipT, cs.chipTOn]}>Salvar prazo</Text></Pressable>
+                  <Pressable testID="crm-obrig-venc-cancelar" onPress={() => setVenc(null)} style={cs.chip} accessibilityRole="button"><Text style={cs.chipT}>Cancelar</Text></Pressable>
+                </View>
+              ) : null}
+              {guia.de === o.ob_id && guia.t ? <Text style={guia.erro ? cs.err : [cs.p, { color: colors.success }]} testID={guia.erro ? "crm-obrig-guia-erro" : "crm-obrig-guia-msg"}>{guia.t}</Text> : null}
               {nota?.id === o.ob_id ? (
                 <View style={{ gap: spacing.xs }}>
                   <TextInput testID="crm-obrig-nota-txt" value={nota.t} onChangeText={(t) => setNota({ id: o.ob_id, t })} maxLength={500} style={cs.input} placeholder="Ex.: cliente sem movimento no mês" placeholderTextColor={colors.muted} />
@@ -92,8 +130,15 @@ export function CrmObrigacoes({ clientId }: { clientId?: string }) {
                   {o.status === "feito" || o.status === "dispensado" ? <Pressable testID="crm-obrig-reabrir" onPress={() => marcar(o.ob_id, { status: "pendente" })} style={cs.chip} accessibilityRole="button"><Text style={cs.chipT}>Reabrir</Text></Pressable> : <>
                     <Pressable testID="crm-obrig-feito" onPress={() => marcar(o.ob_id, { status: "feito" })} style={[cs.chip, cs.chipOn]} accessibilityRole="button"><Text style={[cs.chipT, cs.chipTOn]}>✓ Entregue / pago</Text></Pressable>
                     <Pressable testID="crm-obrig-dispensar" onPress={() => marcar(o.ob_id, { status: "dispensado" })} style={cs.chip} accessibilityRole="button"><Text style={cs.chipT}>Não se aplica</Text></Pressable>
+                    {o.guia_wa ? (
+                      <Pressable testID="crm-obrig-guia" disabled={!!guia.id} onPress={() => enviarGuia(o.ob_id)} style={[cs.chip, cs.row, guia.id === o.ob_id && { opacity: 0.6 }]} accessibilityRole="button">
+                        {guia.id === o.ob_id ? <ActivityIndicator color={colors.brandPrimary} /> : <MaterialCommunityIcons name="whatsapp" size={18} color="#25D366" />}
+                        <Text style={cs.chipT}>{o.guia_enviada_br ? `Reenviar guia (enviada ${o.guia_enviada_br})` : "Enviar guia pelo WhatsApp"}</Text>
+                      </Pressable>
+                    ) : null}
                   </>}
                   <Pressable testID="crm-obrig-nota" onPress={() => setNota({ id: o.ob_id, t: o.nota })} style={cs.chip} accessibilityRole="button"><Text style={cs.chipT}>Observação</Text></Pressable>
+                  {["pendente", "atrasada"].includes(o.status) ? <Pressable testID="crm-obrig-venc" onPress={() => setVenc({ id: o.ob_id, t: o.vencimento_br })} style={cs.chip} accessibilityRole="button"><Text style={cs.chipT}>Mudar prazo</Text></Pressable> : null}
                 </View>
               )}
             </View>

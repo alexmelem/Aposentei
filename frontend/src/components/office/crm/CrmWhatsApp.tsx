@@ -190,7 +190,7 @@ export function CrmWhatsApp({ wide }: { wide: boolean }) {
   ) : null;
 
   return (
-    <View style={{ gap: spacing.sm }} testID="crm-whatsapp">
+    <View style={{ gap: spacing.md }} testID="crm-whatsapp">
       {!conectado ? (lista.length && !verForm && !st.configurado ? (
         <Pressable testID="wa-mostrar-conectar" onPress={() => setVerForm(true)} style={[cs.card, cs.row]}>
           <MaterialCommunityIcons name="whatsapp" size={22} color="#25D366" />

@@ -60,7 +60,7 @@ export function CrmTarefas({ wide, onFab, onTermos }: { wide: boolean; onFab?: (
   const abertas = d.tarefas.filter((t: any) => !t.feito).length;
 
   return (
-    <View style={{ gap: spacing.sm }} testID="crm-tarefas">
+    <View style={{ gap: spacing.md }} testID="crm-tarefas">
       {d.atrasadas || d.hoje ? <View style={[cs.card, cs.row, { borderColor: colors.error, backgroundColor: "#FDECEA" }]} testID="crm-alerta-prazos">
         <MaterialCommunityIcons name="bell-alert-outline" size={24} color={colors.error} />
         <Text style={[cs.t, { flex: 1, color: colors.error, fontWeight: "700" }]}>{[d.atrasadas ? `${d.atrasadas} atrasada(s)` : "", d.hoje ? `${d.hoje} vence(m) hoje` : ""].filter(Boolean).join(" · ")}</Text>

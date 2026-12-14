@@ -1,0 +1,38 @@
+{
+  "summary": "Visual spacing review of the contábil CRM (Obrigações do mês, Vencimentos, Rotinas, Relatórios/Automações, crm-detalhe ficha with Obrigações/Relatório sub-tabs), the Assistente de preenchimento (espaco-motor-assist) and ic-no-servico on /espaco-servico/conferencia-evento-folha, at 390x844 and 1280x800. Also a quick check of the iter281 fixes. Measured with DOM: crm-escritorio, crm-obrig, crm-agenda, crm-rotinas, crm-rel and crm-detalhe children are 16px apart (20 where cs.chips adds marginTop 4). Inside cards (crm-carteira, crm-obrig-cliente, crm-auto) the gap is 12, and between Assistente rows it is 16. Nothing is clipped or overlapping in the CRM. cs.p and cs.t lineHeight 24/26 read well. Iter281 fixes: pytest test_iter281_carteira_guia_auto.py passes 17/17 (-n 0). In _guia_das_wa the code order is CC-06, then _wa_destino (CC-04/05), then _ic_executar. Turning the carteira filter on sets 'Todas', and turning it off returns to 'Em aberto' (verified in UI). The guia error appears inside the same obligation row with testID crm-obrig-guia-erro (verified in UI with 'Faltam requisitos...'). The Switch wrapper measures 52x44 (verified). Remaining tight spots: 2-line button labels with no vertical padding (Assistente 'Completar com a ficha do cliente' and MotorServico 'Gerar resultado'), cs.err with no lineHeight (the 3-line guia error is dense), and a few small texts on the serviço page. No deprecated Expo packages found (expo-av, expo-barcode-scanner and expo-background-fetch are absent).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "AssistenteContabil 'Completar com a ficha do cliente' button", "issue": "At 390px the label wraps to 2 lines inside minHeight 48 with no paddingVertical and no lineHeight. The text sits 3px from the top and bottom borders (measured btnH 48, txtH 42). Add paddingVertical: spacing.xs, lineHeight 24, flexShrink 1, textAlign center. Reference: src/components/servico/AssistenteContabil.tsx:108-109", "testID": "espaco-motor-assist-preencher", "priority": "MEDIUM"},
+      {"component": "MotorServico 'Gerar resultado (sem custo de IA na assinatura)' button", "issue": "2-line label fills the whole 56px button with 0px vertical padding (txtH 56 = btnH 56), so it looks cramped right under the Assistente. Same fix: paddingVertical and lineHeight.", "testID": "espaco-motor-calcular", "priority": "LOW"},
+      {"component": "cs.err (guia error and other CRM errors)", "issue": "cs.err has no lineHeight. The 3-line guia error ('Faltam requisitos: Conta e contratação na Loja Serpro, Certificado digital e-CNPJ...') is visibly denser than the cs.p text around it. Add lineHeight: 22-24. Reference: src/components/office/crm/estilo.ts:67", "testID": "crm-obrig-guia-erro", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "CRM Obrigações (mobile 390)", "issues": ["The guia error renders above the action chips. On mobile the 4 chips wrap one per row, so the message sits about 196px above the tapped 'Enviar guia pelo WhatsApp' button (error y=369, button y=565). It is still on screen, but rendering it directly below the guia chip would match 'junto ao botão' better.", "Each open obligation takes about 4 chip rows (Entregue/Não se aplica/Guia/Observação) because '✓ Entregue / pago' (172) + 12 + 'Não se aplica' (136) is just over the 316px inner width. Optional: reduce card padding to 16 or the chip paddingHorizontal to 12 so 2 chips fit per row."]},
+      {"screen": "CRM tabs (mobile 390)", "issues": ["The 9 CRM tab chips (crm-aba-*) wrap into 5 rows (~300px) above every tab's content and push it below the fold. Consider a horizontal ScrollView on mobile. This is not a regression of this iteration."]},
+      {"screen": "CRM Vencimentos", "issues": ["The last row of each day card has paddingVertical 12 plus card padding 20, so the bottom inset is 32 against 12 at the top. Slightly uneven: drop paddingBottom on the last item."]},
+      {"screen": "Espaço serviço (conferencia-evento-folha)", "issues": ["The Assistente tag line 'Provável erro · Competência (MM/AAAA) · linha 1' wraps to 2 lines with no lineHeight (s.tag).", "'Cliente / caso' helper text and the 'Documentos que este serviço pede' card subtitles have no lineHeight, so their 2-line text is tight compared with the new 24 used in the CRM."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter281_carteira_guia_auto.py", ".screenshots/m_obrig2.jpg", ".screenshots/m_obrig_guia.jpg", ".screenshots/m_assist_sug.jpg", ".screenshots/m_agenda.jpg", ".screenshots/d_obrig2.jpg"],
+  "action_items": [
+    "AssistenteContabil s.btn/s.btnT: add paddingVertical: spacing.xs, lineHeight: 24, flexShrink: 1, textAlign: 'center' so the 2-line 'Completar com a ficha do cliente' is not cramped at 390px.",
+    "MotorServico calcular button (espaco-motor-calcular): add paddingVertical and lineHeight for the 2-line label.",
+    "estilo.ts cs.err: add lineHeight 22-24.",
+    "Optional: render crm-obrig-guia-erro right below the crm-obrig-guia chip (inside or after cs.chips) instead of above all the chips.",
+    "Optional: AssistenteContabil s.tag lineHeight 22; espaco-servico helper and document subtitles lineHeight 20-22; trim the bottom padding of the last agenda row; horizontal scroll for crm-aba chips on mobile."
+  ],
+  "critical_code_review_comments": [
+    "crm_guia_whatsapp calls _ic_pronto before _guia_das_wa. Without a certificate it returns 'Faltam requisitos' before checking WhatsApp. That is fine because no credit is used.",
+    "CrmRelatorios period 'Mês passado' showed 'Obrigações 0/0' for a client created today, even though competência 11/2026 has 7 obligations (those fall due in December and the report filters by vencimento). This looks intentional, but users may find it confusing."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (17/17 iter281 pytest)", "frontend": "~90% (spacing goals met in the CRM; 3 small cramped-text spots)"},
+  "seed_data_creation": "Ran tests/iter279_ui_seed.py criar + ui_setup_iter281.py and tests/ui_setup_iter278_assist.py up; both cleaned up afterwards (apagar / down).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web token: localStorage.setItem('inss_facil_token', JSON.stringify(tok)), because the value must be JSON-encoded. Raw strings do not log in. CRM: /escritorio > office-tab-CRM > crm-aba-{obrigacoes,agenda,rotinas,relatorios,funil}. Client card crm-cliente-{cid} sits in funil 'trabalho' and opens crm-detalhe (sub-tabs crm-detalhe-aba-*). Assistente with a client: /espaco-servico/conferencia-evento-folha?cliente={cli}&caso={case} from /tmp/ui278.json. Typing '13/2026' in espaco-motor-l0-competencia produces espaco-motor-assist-sug-erro.",
+  "rca_of_issue": "The cramped buttons come from Pressable styles that have only minHeight (no paddingVertical) and Text with no lineHeight. When a label wraps at 390px, the text box fills the button."
+}

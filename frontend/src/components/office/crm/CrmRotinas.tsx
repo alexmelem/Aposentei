@@ -36,7 +36,7 @@ export function CrmRotinas() {
   if (!d) return err ? <Text style={cs.err}>{err}</Text> : <ActivityIndicator color={colors.brandPrimary} />;
   const diaN = Number(dia);
   return (
-    <View style={{ gap: spacing.sm }} testID="crm-rotinas">
+    <View style={{ gap: spacing.md }} testID="crm-rotinas">
       <View style={cs.card}>
         <Text style={cs.label}>Nova rotina mensal</Text>
         <TextInput testID="crm-rotina-titulo" value={titulo} onChangeText={setTitulo} maxLength={160} style={cs.input} placeholder="Ex.: Pedir extratos bancários" placeholderTextColor={colors.muted} />

@@ -30,7 +30,7 @@ export function CrmPainel({ wide }: { wide: boolean }) {
   const T = d.termos;
   const maxN = Math.max(1, ...d.meses.map((m: any) => Math.max(m.novos, m.contratados)));
   return (
-    <View style={{ gap: spacing.sm }} testID="crm-painel">
+    <View style={{ gap: spacing.md }} testID="crm-painel">
       <Opcoes itens={[["3", "3 meses"], ["6", "6 meses"], ["12", "12 meses"]]} valor={meses} onMudar={setMeses} prefixo="crm-painel-meses" />
       <View style={[cs.row, { flexWrap: "wrap", alignItems: "stretch" }]}>
         <Numero testID="crm-painel-novos" titulo={`${T.pessoas} novos`} valor={String(d.total_novos)} sub={`nos últimos ${meses} meses`} />

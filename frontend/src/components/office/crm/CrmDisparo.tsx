@@ -44,7 +44,7 @@ export function CrmDisparo() {
   const minutos = previa ? Math.max(1, Math.ceil((previa.total * 9) / 60)) : 0;
 
   return (
-    <View style={{ gap: spacing.sm }} testID="crm-disparo">
+    <View style={{ gap: spacing.md }} testID="crm-disparo">
       <CrmAvisos />
       <View style={cs.card}>
         <Text style={cs.label}>1. Para quem</Text>

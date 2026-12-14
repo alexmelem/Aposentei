@@ -43,7 +43,7 @@ export function IcNoServico({ slug }: { slug: string }) {
 }
 
 const s = StyleSheet.create({
-  box: { gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, backgroundColor: colors.surface },
+  box: { gap: spacing.sm, padding: spacing.md + 4, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, backgroundColor: colors.surface },
   h: { fontSize: 16, fontWeight: "800", color: colors.brandPrimary },
-  small: { fontSize: 14, lineHeight: 20, color: colors.muted },
+  small: { fontSize: 14, lineHeight: 22, color: colors.muted },
 });

@@ -16235,6 +16235,26 @@ async def _ic_rotina_diaria():
                                                             "$or": [{"serpro_conferido_em": None}, {"serpro_conferido_em": {"$lt": now_utc() - timedelta(days=3)}}]})
                         if cf["confirmadas"]:
                             await _notify(off["owner_user_id"], "Confirmado no Serpro", f"{cf['confirmadas']} obrigação(ões) (DAS/DCTFWeb) confirmadas pelo Integra Contador e marcadas como entregues.", "info", "/escritorio")
+                    auto = off.get("crm_auto") or {}
+                    if auto.get("guia_das_wa"):  # guia do DAS ao cliente pelo WhatsApp, N dias antes do vencimento (uma vez por competência)
+                        enviadas, falhas = 0, 0
+                        with suppress(Exception):
+                            est = await _ic_pronto(ctx)
+                            lim = (hoje + timedelta(days=int(auto.get("guia_das_dias") or 5))).isoformat()
+                            async for o in db.office_obrigacoes.find({"office_id": off["office_id"], "chave": {"$in": list(GUIA_SERVICO)}, "status": "pendente", "guia_enviada_em": None,
+                                                                      "vencimento": {"$gte": hoje.isoformat(), "$lte": lim}}, {"_id": 0}).limit(300):
+                                try:
+                                    await _guia_das_wa(ctx, est, o)
+                                    enviadas += 1
+                                except HTTPException as e:
+                                    cod = (e.detail or {}).get("codigo") if isinstance(e.detail, dict) else None
+                                    if cod in ("CC-04", "CC-05", "CC-06"):  # sem WhatsApp/procuração: nada foi emitido; não é falha a avisar todo dia
+                                        continue
+                                    falhas += 1
+                                    if e.status_code == 402:
+                                        break
+                        if enviadas or falhas:
+                            await _notify(off["owner_user_id"], "Guias do DAS enviadas", f"{enviadas} guia(s) do DAS enviada(s) aos clientes pelo WhatsApp." + (f" {falhas} não saíram (guia não emitida ou sem créditos): confira na tela de Obrigações." if falhas else ""), "info", "/escritorio")
                     await db.integra_contador.update_one({"office_id": off["office_id"]}, {"$set": {"ultima_rotina": hoje.isoformat()}})
         await asyncio.sleep(3600)
 
@@ -25765,18 +25785,24 @@ async def _obrig_gerar(ctx: dict, ano: int, mes: int, clientes: list):
                                                    {"$set": {"status": "dispensado", "auto_dispensa": True, "nota": "Não se aplica ao regime/porte atual."}})
         if any(k in chaves and o.get("auto_dispensa") for k, o in tem.items()):
             await db.office_obrigacoes.update_many({**base, "chave": {"$in": chaves}, "auto_dispensa": True}, {"$set": {"status": "pendente", "nota": ""}, "$unset": {"auto_dispensa": ""}})
-        for o in [x for x in lista if x["chave"] not in tem]:
+        novas = [x for x in lista if x["chave"] not in tem]
+        ant_comp = _rot.comp_txt(ano - (mes == 1), 12 if mes == 1 else mes - 1)
+        nao_aplica = set(await db.office_obrigacoes.distinct("chave", {**base, "competencia": ant_comp, "status": "dispensado", "auto_dispensa": {"$ne": True},
+                                                                       "chave": {"$in": [x["chave"] for x in novas]}})) if novas else set()
+        for o in novas:
             with suppress(DuplicateKeyError):
                 await db.office_obrigacoes.update_one(
                     {"office_id": ctx["office_id"], "client_id": c["client_id"], "competencia": comp, "chave": o["chave"]},
                     {"$setOnInsert": {"ob_id": f"ob_{uuid.uuid4().hex[:12]}", "nome": o["nome"], "vencimento": o["vencimento"], "integra": o["integra"],
-                                      "status": "pendente", "responsavel": c.get("responsavel") or c.get("created_by"), "criado_em": now_utc(), "avisos": []}}, upsert=True)
+                                      # o contador marcou "não se aplica" no mês anterior: segue a escolha dele (pode reabrir)
+                                      **({"status": "dispensado", "nota": "Não se aplica (como no mês anterior)."} if o["chave"] in nao_aplica else {"status": "pendente"}), "responsavel": c.get("responsavel") or c.get("created_by"), "criado_em": now_utc(), "avisos": []}}, upsert=True)
 
 
 def _obrig_out(o: dict, nomes: dict, clis: dict, hoje: date) -> dict:
     return {"ob_id": o["ob_id"], "client_id": o["client_id"], "cliente_nome": clis.get(o["client_id"], ""), "chave": o["chave"], "nome": o["nome"],
             "competencia": o["competencia"], "vencimento": o["vencimento"], "vencimento_br": _br(o["vencimento"]), "status": _rot.status_ob(o, hoje),
-            "integra": o.get("integra"), "nota": o.get("nota") or "", "confirmado_serpro": bool(o.get("confirmado_serpro")), "confere_serpro": o["chave"] in _rot.CONFERE_SERPRO, "responsavel": o.get("responsavel"), "responsavel_nome": nomes.get(o.get("responsavel")) or "",
+            "integra": o.get("integra"), "nota": o.get("nota") or "", "confirmado_serpro": bool(o.get("confirmado_serpro")), "confere_serpro": o["chave"] in _rot.CONFERE_SERPRO, "dica": _rot.DICAS.get(o["chave"], ""), "guia_wa": o["chave"] in ("das", "das_mei"),
+            "guia_enviada_br": _aware(o["guia_enviada_em"]).astimezone(TZ).strftime("%d/%m/%Y") if o.get("guia_enviada_em") else "", "responsavel": o.get("responsavel"), "responsavel_nome": nomes.get(o.get("responsavel")) or "",
             "feito_em_br": _aware(o["feito_em"]).astimezone(TZ).strftime("%d/%m/%Y") if o.get("feito_em") else ""}
 
 
@@ -25794,13 +25820,24 @@ async def crm_obrigacoes(mes: Optional[str] = None, client_id: Optional[str] = N
     out = [_obrig_out(o, nomes, clis, hoje) for o in rows]
     sem = sum(1 for c in await db.office_clients.find(_crm_cli_f(ctx), {"_id": 0, "area": 1, "etapa": 1}).to_list(5000)
               if c.get("area") not in _rot.REGIMES and _crm_etapa(c) not in ("triagem", "proposta", "contrato", "concluido"))
-    return {"competencia": _rot.comp_txt(ano, m), "mes": f"{ano}-{m:02d}", "obrigacoes": out, "regimes": _rot.REGIMES, "portes": _rot.PORTES, "sem_regime": sem,
+    cart: dict = {}
+    for o in out:  # painel da carteira: cada cliente em dia, com pendência ou em atraso na competência
+        k = cart.setdefault(o["client_id"], {"client_id": o["client_id"], "nome": o["cliente_nome"], "abertas": 0, "atrasadas": 0, "total": 0})
+        k["total"] += 1
+        k["abertas"] += o["status"] in ("pendente", "atrasada")
+        k["atrasadas"] += o["status"] == "atrasada"
+    for k in cart.values():
+        k["status"] = "atraso" if k["atrasadas"] else "pendencia" if k["abertas"] else "em_dia"
+    carteira = {"em_dia": sum(1 for k in cart.values() if k["status"] == "em_dia"), "pendencia": sum(1 for k in cart.values() if k["status"] == "pendencia"),
+                "atraso": sum(1 for k in cart.values() if k["status"] == "atraso"), "clientes": sorted(cart.values(), key=lambda k: (-k["atrasadas"], -k["abertas"], k["nome"]))}
+    return {"competencia": _rot.comp_txt(ano, m), "mes": f"{ano}-{m:02d}", "obrigacoes": out, "regimes": _rot.REGIMES, "portes": _rot.PORTES, "sem_regime": sem, "carteira": carteira,
             "resumo": {k: sum(1 for o in out if o["status"] == k) for k in ("pendente", "atrasada", "feito", "dispensado")}}
 
 
 class ObrigPatch(BaseModel):
     status: Optional[str] = Field(None, pattern=r"^(pendente|feito|dispensado)$")
     nota: Optional[str] = Field(None, max_length=500)
+    vencimento: Optional[date] = None  # o contador corrige o prazo (estado, município ou regulamento novo)
 
 
 @api.patch("/office/crm/obrigacoes/{ob_id}")
@@ -25810,6 +25847,9 @@ async def crm_obrigacao_editar(ob_id: str, body: ObrigPatch, ctx=Depends(crm_ctx
     if not o or not await db.office_clients.find_one(_crm_cli_f(ctx, {"client_id": o["client_id"]}), {"_id": 1}):
         raise HTTPException(status_code=404, detail="not_found")
     mud = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
+    if "vencimento" in mud:
+        mud["vencimento"] = mud["vencimento"].isoformat()
+        mud["avisos"] = []  # prazo novo: os avisos recomeçam
     if "status" in mud:
         mud["auto_dispensa"] = False  # decisão do contador: o sistema não reabre sozinho
         mud.update({"feito_em": now_utc(), "feito_por": ctx["user_id"]} if mud["status"] != "pendente" else {"feito_em": None, "feito_por": None})
@@ -26003,11 +26043,9 @@ async def _crm_rel_pdf(ctx: dict, r: dict, v: str) -> bytes:
                                    None, "Uso interno do escritório" if v == "escritorio" else "", marca)
 
 
-@api.post("/office/crm/relatorio/whatsapp")
-async def crm_relatorio_whatsapp(body: RelEnvioIn, ctx=Depends(crm_ctx)):
-    """Manda o PDF da versão do cliente pelo WhatsApp conectado do escritório, com uma mensagem curta, e registra no histórico."""
-    _crm_contabil(ctx)
-    c = await db.office_clients.find_one(_crm_cli_f(ctx, {"client_id": body.client_id}), {"_id": 0, "whatsapp": 1, "contact": 1, "name": 1})
+async def _wa_destino(ctx: dict, cid: str) -> tuple:
+    """Número do cliente e WhatsApp conectado do escritório (antes de gastar crédito ou gerar PDF)."""
+    c = await db.office_clients.find_one(_crm_cli_f(ctx, {"client_id": cid}), {"_id": 0, "whatsapp": 1, "contact": 1, "name": 1})
     if not c:
         raise HTTPException(status_code=404, detail="not_found")
     fone = re.sub(r"\D", "", c.get("whatsapp") or c.get("contact") or "")
@@ -26017,22 +26055,97 @@ async def crm_relatorio_whatsapp(body: RelEnvioIn, ctx=Depends(crm_ctx)):
     o = await _wa_office(ctx)
     if not _wa_creds(o):
         raise HTTPException(status_code=409, detail={"codigo": "CC-05", "texto": "Conecte o WhatsApp do escritório em CRM > WhatsApp para enviar por lá."})
-    d0, d1 = _periodo(body.de, body.ate)
-    r = await _crm_relatorio(ctx, body.client_id, d0, d1)
-    pdf = await _crm_rel_pdf(ctx, r, "cliente")
-    _, nome = await _marca_ctx(ctx)
-    txt = (f"Olá, {c['name'].split()[0]}! Segue o relatório de acompanhamento contábil de {r['periodo']['de']} a {r['periodo']['ate']}: "
-           f"{r['resumo']['feitos']} ato(s) realizado(s) e {sum(1 for x in r['pendencias'] if x.get('cliente'))} pendência(s) que dependem de você. {nome or 'Seu escritório'}")
+    return fone, o
+
+
+async def _wa_pdf_cliente(ctx: dict, cid: str, pdf: bytes, arquivo: str, legenda: str, rotulo: str, historico: str) -> str:
+    """Manda um PDF ao WhatsApp do cliente pelo número conectado do escritório e registra conversa e histórico. Devolve o final do número."""
+    fone, o = await _wa_destino(ctx, cid)
     res = await _wa_call(o, "POST", "/send-document/pdf", {"phone": fone, "document": "data:application/pdf;base64," + base64.b64encode(pdf).decode(),
-                                                           "fileName": f"acompanhamento-{d0.strftime('%Y-%m')}.pdf", "caption": txt})  # o texto vai junto, como legenda do PDF
+                                                           "fileName": arquivo, "caption": legenda})  # o texto vai junto, como legenda do PDF
     mid = str(res.get("messageId") or res.get("zaapId") or uuid.uuid4().hex)
     with suppress(DuplicateKeyError):
-        await db.office_wa_msgs.insert_one({"office_id": ctx["office_id"], "phone": fone, "msg_id": mid, "de_mim": True, "texto": "📄 Relatório de acompanhamento (PDF)", "por": ctx["user_id"], "em": now_utc()})
-    await db.office_wa_conversas.update_one({"office_id": ctx["office_id"], "phone": fone}, {"$set": {"ultima": "📄 Relatório de acompanhamento (PDF)", "ultima_em": now_utc()},
-                                                                                           "$setOnInsert": {"client_id": body.client_id, "nao_lidas": 0}}, upsert=True)
-    await db.office_crm_contatos.insert_one(_repo(ctx).doc({"contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": body.client_id, "tipo": "sistema",
-                                                            "texto": f"Relatório de acompanhamento ({r['periodo']['de']} a {r['periodo']['ate']}) enviado pelo WhatsApp.", "por": ctx["user_id"], "em": now_utc()}))
-    return {"ok": True, "para": fone[-4:]}
+        await db.office_wa_msgs.insert_one({"office_id": ctx["office_id"], "phone": fone, "msg_id": mid, "de_mim": True, "texto": rotulo, "por": ctx.get("user_id"), "em": now_utc()})
+    await db.office_wa_conversas.update_one({"office_id": ctx["office_id"], "phone": fone}, {"$set": {"ultima": rotulo, "ultima_em": now_utc()},
+                                                                                           "$setOnInsert": {"client_id": cid, "nao_lidas": 0}}, upsert=True)
+    await db.office_crm_contatos.insert_one(_repo(ctx).doc({"contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": cid, "tipo": "sistema", "texto": historico, "por": ctx.get("user_id"), "em": now_utc()}))
+    return fone[-4:]
+
+
+async def _crm_rel_wa(ctx: dict, cid: str, d0: date, d1: date) -> str:
+    r = await _crm_relatorio(ctx, cid, d0, d1)
+    pdf = await _crm_rel_pdf(ctx, r, "cliente")
+    _, nome = await _marca_ctx(ctx)
+    txt = (f"Olá, {r['cliente']['nome'].split()[0]}! Segue o relatório de acompanhamento contábil de {r['periodo']['de']} a {r['periodo']['ate']}: "
+           f"{r['resumo']['feitos']} ato(s) realizado(s) e {sum(1 for x in r['pendencias'] if x.get('cliente'))} pendência(s) que dependem de você. {nome or 'Seu escritório'}")
+    return await _wa_pdf_cliente(ctx, cid, pdf, f"acompanhamento-{d0.strftime('%Y-%m')}.pdf", txt, "📄 Relatório de acompanhamento (PDF)",
+                                 f"Relatório de acompanhamento ({r['periodo']['de']} a {r['periodo']['ate']}) enviado pelo WhatsApp.")
+
+
+@api.post("/office/crm/relatorio/whatsapp")
+async def crm_relatorio_whatsapp(body: RelEnvioIn, ctx=Depends(crm_ctx)):
+    """Manda o PDF da versão do cliente pelo WhatsApp conectado do escritório, com uma mensagem curta, e registra no histórico."""
+    _crm_contabil(ctx)
+    if not await db.office_clients.find_one(_crm_cli_f(ctx, {"client_id": body.client_id}), {"_id": 1}):
+        raise HTTPException(status_code=404, detail="not_found")
+    d0, d1 = _periodo(body.de, body.ate)
+    return {"ok": True, "para": await _crm_rel_wa(ctx, body.client_id, d0, d1)}
+
+
+GUIA_SERVICO = {"das": "pgdasd_das", "das_mei": "pgmei_das"}
+
+
+async def _guia_das_wa(ctx: dict, est: dict, o: dict) -> str:
+    """Emite a guia do DAS da competência no Integra Contador (crédito do plano) e manda o PDF ao cliente pelo WhatsApp."""
+    v = await db.integra_vinculados.find_one({"office_id": ctx["office_id"], "client_id": o["client_id"], "removido_em": None}, {"_id": 0})
+    if not v or (v.get("procuracao") or {}).get("status") != "ativa":
+        raise HTTPException(status_code=409, detail={"codigo": "CC-06", "texto": "O cliente precisa estar no Integra Contador com procuração ativa para emitir a guia."})
+    await _wa_destino(ctx, o["client_id"])  # sem WhatsApp do cliente ou do escritório: para aqui, sem emitir nem cobrar
+    m, a = int(o["competencia"][:2]), int(o["competencia"][3:])
+    r = await _ic_executar(ctx, est, GUIA_SERVICO[o["chave"]], v["documento"], {"periodoApuracao": f"{a}{m:02d}"}, v)
+    pdf = _rot.pdf_da_resposta(r.get("resposta") or {}) if r.get("status_http") == 200 else None
+    if not pdf:
+        msg = " ".join(str(x.get("texto") or "") for x in ((r.get("resposta") or {}).get("mensagens") or []) if isinstance(x, dict))[:200]
+        raise HTTPException(status_code=502, detail={"codigo": "CC-07", "texto": "O Serpro não devolveu a guia" + (f": {msg}" if msg else ".")})
+    leg = f"Olá! Segue a guia do DAS da competência {o['competencia']}, com vencimento em {_br(o['vencimento'])}. Qualquer dúvida, é só responder."
+    fim = await _wa_pdf_cliente(ctx, o["client_id"], pdf, f"DAS-{a}{m:02d}.pdf", leg, f"📄 Guia do DAS {o['competencia']} (PDF)", f"Guia do DAS {o['competencia']} emitida no Serpro e enviada pelo WhatsApp.")
+    await db.office_obrigacoes.update_one({"ob_id": o["ob_id"]}, {"$set": {"guia_enviada_em": now_utc()}})
+    return fim
+
+
+@api.post("/office/crm/obrigacoes/{ob_id}/guia-whatsapp")
+async def crm_guia_whatsapp(ob_id: str, ctx=Depends(crm_ctx)):
+    _crm_contabil(ctx)
+    o = await db.office_obrigacoes.find_one({"office_id": ctx["office_id"], "ob_id": ob_id}, {"_id": 0})
+    if not o or not await db.office_clients.find_one(_crm_cli_f(ctx, {"client_id": o["client_id"]}), {"_id": 1}):
+        raise HTTPException(status_code=404, detail="not_found")
+    if o["chave"] not in GUIA_SERVICO:
+        raise HTTPException(status_code=422, detail={"codigo": "CC-08", "texto": "Só a guia do DAS (Simples ou MEI) sai pelo Integra Contador."})
+    est = await _ic_pronto(ctx)
+    return {"ok": True, "para": await _guia_das_wa(ctx, est, o)}
+
+
+class CrmAutoIn(BaseModel):
+    guia_das_wa: bool = False
+    guia_das_dias: int = Field(5, ge=1, le=15)
+    relatorio_wa: bool = False
+
+
+@api.get("/office/crm/automacoes")
+async def crm_auto_ver(ctx=Depends(crm_ctx)):
+    _crm_contabil(ctx)
+    a = (await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "crm_auto": 1}) or {}).get("crm_auto") or {}
+    return {**CrmAutoIn().model_dump(), **{k: v for k, v in a.items() if k in CrmAutoIn.model_fields}, "pode": _crm_tudo(ctx)}
+
+
+@api.put("/office/crm/automacoes")
+async def crm_auto_salvar(body: CrmAutoIn, ctx=Depends(crm_ctx)):
+    """Envios automáticos pelo WhatsApp (desligados até o dono ou gestor ligar): guia do DAS antes do vencimento e relatório no fechamento do dia 1."""
+    _crm_contabil(ctx)
+    if not _crm_tudo(ctx):
+        raise HTTPException(status_code=403, detail="so_gestor")
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"crm_auto": {**body.model_dump(), "por": ctx["user_id"], "em": now_utc()}}})
+    return {"ok": True}
 
 
 class ConfSerproIn(BaseModel):
@@ -26135,13 +26248,30 @@ async def _crm_fechamento_mensal():
             await _obrig_gerar(ctx, ant.year, ant.month, [c])
         if clientes:
             pend = await db.office_obrigacoes.count_documents({"office_id": o["office_id"], "status": "pendente", "vencimento": {"$lte": ant.isoformat()}})
+        gravou = False
         with suppress(DuplicateKeyError):
             await db.office_crm_fechamentos.insert_one({"office_id": o["office_id"], "mes": mes, "clientes": len(clientes), "pendentes": pend, "em": now_utc()})
+            gravou = True
             if dono and clientes:
                 with suppress(Exception):
                     await _notify(dono["user_id"], f"Relatórios de {ant.strftime('%m/%Y')} prontos",
                                   f"O acompanhamento do mês de {len(clientes)} cliente(s) está pronto para baixar ou enviar." + (f" {pend} obrigação(ões) seguem em aberto." if pend else ""),
                                   "info", url="/escritorio", botao="Ver relatórios")
+        if gravou and clientes and ((await db.offices.find_one({"office_id": o["office_id"]}, {"_id": 0, "crm_auto": 1}) or {}).get("crm_auto") or {}).get("relatorio_wa"):
+            d0, ok, falhas = ant.replace(day=1), 0, 0
+            for c in clientes[:300]:
+                if not re.sub(r"\D", "", c.get("whatsapp") or c.get("contact") or ""):
+                    continue
+                try:
+                    await _crm_rel_wa(ctx, c["client_id"], d0, ant)
+                    ok += 1
+                except Exception:
+                    falhas += 1
+                    if falhas >= 5 and not ok:  # WhatsApp desconectado: não insiste
+                        break
+            if dono and (ok or falhas):
+                with suppress(Exception):
+                    await _notify(dono["user_id"], f"Relatórios de {ant.strftime('%m/%Y')} enviados", f"{ok} relatório(s) enviado(s) pelo WhatsApp." + (f" {falhas} não saíram: confira a conexão do WhatsApp e envie pela aba Relatórios." if falhas else ""), "info", url="/escritorio")
         with suppress(Exception):
             await _rotinas_gerar(o["office_id"])
 

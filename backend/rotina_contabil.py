@@ -24,7 +24,35 @@ OBRIGACOES = {
     "dasn_simei": ("DASN-SIMEI (anual do MEI)", ["MEI"], False, 31, "antes", "anual:5", None),
     "irpf": ("Declaração do IRPF", ["Pessoa física (IRPF)"], False, 31, "antes", "anual:5", None),
     "caixa_postal": ("Conferir a Caixa Postal do e-CAC", REGIMES, False, 10, "antes", "mensal", "caixa_postal"),
+    # reforma tributária (EC 132/2023; LC 214/2025): o regime anterior convive com CBS e IBS até 2032
+    "cbs_ibs_teste": ("Destaque de CBS (0,9%) e IBS (0,1%) nas notas — ano de teste", ["Lucro Presumido", "Lucro Real"], False, 25, "antes", "mensal", None),
+    "cbs": ("CBS (no lugar de PIS e Cofins)", ["Lucro Presumido", "Lucro Real"], False, 25, "antes", "mensal", None),
+    "ibs": ("IBS", ["Lucro Presumido", "Lucro Real"], False, 25, "antes", "mensal", None),
+    "icms": ("ICMS (regime anterior)", ["Lucro Presumido", "Lucro Real"], False, 20, "antes", "mensal", None),
+    "iss": ("ISS (regime anterior)", ["Lucro Presumido", "Lucro Real"], False, 10, "antes", "mensal", None),
 }
+# competências (ano) em que cada obrigação existe: (desde, até)
+VIGENCIA = {"pis_cofins": (None, 2026), "cbs_ibs_teste": (2026, 2026), "cbs": (2027, None), "ibs": (2027, None), "icms": (None, 2032), "iss": (None, 2032)}
+# parcela do ICMS/ISS que ainda vale na transição (o resto já virou IBS)
+ICMS_ISS_RESTANTE = {2029: 90, 2030: 80, 2031: 70, 2032: 60}
+DICAS = {
+    "cbs_ibs_teste": "Em 2026 a nota destaca CBS 0,9% e IBS 0,1%; quem entrega as obrigações acessórias fica dispensado de recolher, e o valor pode abater PIS/Cofins (LC 214/2025). PIS, Cofins, ICMS e ISS seguem normais.",
+    "cbs": "PIS e Cofins acabam em 2027 e a CBS entra no lugar (LC 214/2025). Prazo provisório: confira o regulamento e o split payment.",
+    "icms": "Prazo e regras do estado do cliente. Se a empresa não tem ICMS, marque “Não se aplica” uma vez: os próximos meses seguem a sua escolha.",
+    "iss": "Prazo e regras do município do cliente. Se a empresa não presta serviço, marque “Não se aplica” uma vez: os próximos meses seguem a sua escolha.",
+    "pis_cofins": "Último ano de PIS e Cofins: a competência 12/2026 é a última (LC 214/2025).",
+    "das": "No Simples, a CBS e o IBS entram dentro do DAS a partir de 2027, salvo a opção de pagá-los por fora (LC 214/2025).",
+}
+
+
+def _nome_ano(k: str, nome: str, ano: int) -> str:
+    if k == "ibs":
+        if ano <= 2028:
+            return "IBS de 0,1% (transição 2027–2028)"
+        return f"IBS (transição: {100 - ICMS_ISS_RESTANTE[ano]}% do ICMS/ISS já no IBS)" if ano in ICMS_ISS_RESTANTE else "IBS (pleno)"
+    if k in ("icms", "iss") and ano in ICMS_ISS_RESTANTE:
+        return f"{nome} — {ICMS_ISS_RESTANTE[ano]}% da alíquota na transição"
+    return nome
 
 
 def _util(d: date) -> bool:
@@ -51,12 +79,15 @@ def do_mes(regime: str, tem_funcionarios: bool, ano: int, mes: int) -> list:
     for k, (nome, regs, func, dia, modo, per, ic) in OBRIGACOES.items():
         if regime not in regs or (func and not tem_funcionarios):
             continue
+        de, ate = VIGENCIA.get(k, (None, None))
+        if (de and ano < de) or (ate and ano > ate):
+            continue
         if per == "trimestral" and mes % 3:
             continue
         if per.startswith("anual:") and (mes + 1 if mes < 12 else 1) != int(per[6:]):
             continue
         v = _venc(ano, mes, dia, modo)
-        out.append({"chave": k, "nome": nome + (f" — ano-base {ano - 1}" if per.startswith("anual") else ""),
+        out.append({"chave": k, "nome": _nome_ano(k, nome, ano) + (f" — ano-base {ano - 1}" if per.startswith("anual") else ""),
                     "vencimento": v.isoformat(), "integra": ic})
     return out
 
@@ -155,3 +186,31 @@ def confirmado_serpro(chave: str, resposta: dict, ano: int, mes: int) -> str:
         if chave == "das" and (tipo == "DAS" or tipo.startswith("DAS ") or "SIMPLES NACIONAL" in tipo):
             return "pagamento do DAS encontrado no PagtoWeb"
     return ""
+
+
+def pdf_da_resposta(resposta: dict):
+    """Acha o PDF (base64) da guia na resposta do Serpro, onde quer que venha; só aceita se for mesmo um PDF."""
+    import base64
+    import json
+    pilha = [resposta.get("dados") if isinstance(resposta, dict) else None]
+    while pilha:
+        x = pilha.pop()
+        if isinstance(x, str):
+            t = x.strip()
+            if t[:1] in "[{":
+                try:
+                    pilha.append(json.loads(t))
+                except ValueError:
+                    pass
+            elif t.startswith("JVBER"):
+                try:
+                    b = base64.b64decode(t)
+                    if b[:4] == b"%PDF":
+                        return b
+                except ValueError:
+                    pass
+        elif isinstance(x, dict):
+            pilha.extend(x.values())
+        elif isinstance(x, list):
+            pilha.extend(x)
+    return None

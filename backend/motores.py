@@ -297,7 +297,9 @@ def desoneracao(d, hoje):
                  ("Opção mais barata", melhor)],
                 [_a("ok" if eco > 0 else "alerta", f"Em {ano}, a opção {melhor} custa {_brl(abs(eco))} a menos por mês."),
                  _a("alerta", f"Regra de {ano}: {int(fr * 100)}% da alíquota sobre a receita" + (f" + {int(ff * 100)}% sobre a folha" if ff else "") + " (Lei 14.973/2024)."),
-                 _a("alerta", "A opção vale para o ano inteiro e é feita no pagamento de janeiro (Lei 12.546/2011, art. 9º, § 13). Confira se a atividade está entre as que podem optar.")],
+                 _a("alerta", "A opção vale para o ano inteiro e é feita no pagamento de janeiro (Lei 12.546/2011, art. 9º, § 13). Confira se a atividade está entre as que podem optar.")]
+                + ([_a("alerta", "Reforma tributária: a CBS e o IBS destacados na nota não entram na receita bruta da CPRB, como já ocorre com IPI e ICMS-ST (LC 214/2025). "
+                              + ("Em 2026 PIS, Cofins, ICMS e ISS continuam normais." if ano == 2026 else "Desde 2027 PIS e Cofins viraram CBS; ICMS e ISS seguem até 2032."))] if ano >= 2026 else []),
                 [_p("Planejamento", "Repita a simulação com a receita e a folha médias do ano, não só de um mês."),
                  _p("DCTFWeb", "A opção é feita pelo pagamento da contribuição de janeiro (ou do primeiro mês de atividade)."),
                  _p("eSocial e EFD-Reinf", "Informe a CPRB na EFD-Reinf (R-2060) e marque a empresa como desonerada no eSocial (S-1000).")])
@@ -1824,7 +1826,7 @@ USA_TABELA = {"retencao", "restituicao_teto", "guia_atraso", "carta", "planejame
 BASE_LEGAL = {
     "folha_esocial": ["Lei 8.212/1991, arts. 22, 28 e 32", "Decreto 3.048/1999, art. 225", "IN RFB 2.005/2021 (DCTFWeb)", "Leiautes do eSocial S-1200 e S-1299"],
     "retencao": ["Lei 8.212/1991, arts. 20, 28 e 33, § 5º", "EC 103/2019, art. 28 (alíquotas progressivas)", "Decreto 3.048/1999, art. 216, § 26 (múltiplos vínculos)"],
-    "desoneracao": ["Lei 12.546/2011, arts. 7º a 9º", "Lei 14.973/2024 (reoneração gradual 2025–2028)", "IN RFB 2.053/2021"],
+    "desoneracao": ["Lei 12.546/2011, arts. 7º a 9º", "Lei 14.973/2024 (reoneração gradual 2025–2028)", "IN RFB 2.053/2021", "LC 214/2025 (CBS e IBS)"],
     "compensacao": ["Lei 8.212/1991, art. 89", "CTN, arts. 165 e 168", "Lei 9.430/1996, art. 74", "IN RFB 2.055/2021"],
     "passivo": ["Lei 8.212/1991, art. 22, II", "Lei 8.213/1991, art. 57, §§ 6º e 7º", "Lei 9.430/1996, art. 44 (multa de ofício)", "CTN, art. 173 (decadência)"],
     "envelhecimento": ["EC 103/2019, arts. 15 a 20 (regras de transição)", "Lei 8.213/1991, art. 48", IN128, "Portaria DIRBEN/INSS 991/2022 (Livro II)"],

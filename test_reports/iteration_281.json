@@ -1,0 +1,42 @@
+{
+  "summary": "Iter281 (painel da carteira, guia do DAS pelo WhatsApp, automações, rotina diária da guia, fechamento mensal com relatório pelo WhatsApp). Backend: new tests/test_iter281_carteira_guia_auto.py has 17/17 passing, and test_iter280 still has 14/14 passing (31/31 with the default xdist run). Covered: carteira em_dia/pendencia/atraso and sorting; guia_wa/guia_enviada_br; guia-whatsapp 404 for another office, 422 CC-08, 409 IC-03 over HTTP; CC-06, CC-07 (no PDF, base64 that is not a PDF, status_http != 200, Serpro message in the text), CC-05, CC-04; success for pgdasd_das and pgmei_das with periodoApuracao 202611, /send-document/pdf with caption, guia_enviada_em, office_wa_msgs, conversa and contato sistema; automações GET/PUT/422/403 for a member, with no por/em leak; _ic_rotina_diaria run in isolation (db proxy limited to the test office) sends only DAS in the window, skips overdue and done ones, notifies the owner, stops at 402; _crm_fechamento_mensal sends only to clients with WhatsApp, does not resend in the same month, gives up after 5 failures; relatorio/whatsapp still works. Frontend (390x844): crm-carteira counts are right, tapping filters and tapping again restores; crm-obrig-guia returns 409 IC-03 and the UI shows the text; crm-auto switches and chips 3/5/7/10 show and hide with the guide switch and persist after reload. Main finding: the DAS is issued (charged) BEFORE checking the WhatsApp of the client and of the office.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "_guia_das_wa (POST /office/crm/obrigacoes/{ob_id}/guia-whatsapp and _ic_rotina_diaria)", "issue": "_ic_executar (which uses a plan credit when status 200) runs before _wa_pdf_cliente checks the client's WhatsApp (CC-04) and the office's WhatsApp (CC-05). Result: a credit is used and the guide is thrown away. In the daily routine it is worse: guia_enviada_em is not set when it fails, so a client without WhatsApp (or an office with WhatsApp disconnected) gets the DAS issued and charged EVERY DAY in the window (up to guia_das_dias days). Fix: check the client's phone and _wa_creds(_wa_office) before _ic_executar (e.g. split the checks out of _wa_pdf_cliente into a _wa_destino(ctx,cid) helper and call it first), and/or record a guia_falha_em to avoid daily retries.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "_ic_rotina_diaria guia do DAS", "issue": "The query takes every pending DAS of the office without filtering clients with active procuração/WhatsApp/active client. Expected failures (CC-06, CC-04, client removed with 404) are counted as 'não saíram' and the owner gets notified every day. Pre-filter by integra_vinculados with an active procuração and a phone on file."},
+      {"endpoint": "_crm_fechamento_mensal relatorio_wa", "issue": "The WhatsApp send block sits outside the `with suppress(DuplicateKeyError)` of the fechamento insert. If two workers/processes run at once, both send the reports twice. Send only when the insert actually happened (e.g. a flag set inside the with block)."},
+      {"endpoint": "_crm_fechamento_mensal relatorio_wa", "issue": "If WhatsApp is disconnected on day 1 (5 failures), there is no retry in that month, because the fechamento has already been saved. The owner is notified, which is acceptable, but this should be documented."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CrmObrigacoes guia error", "issue": "The backend error after tapping crm-obrig-guia (e.g. 'Faltam requisitos...' IC-03) shows in the {err} at the top of the list (line 95, below 'Conferir DAS'), far from the tapped button. In the 390x844 test the button was at y=485 after scrolling and the message was off screen, so the user sees nothing happen. Show the error next to the obligation (like guia.id) or scroll to it. The error Text also has no testID.", "testID": "crm-obrig-guia", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "CRM > Obrigações", "issues": ["After un-tapping the carteira filter, the list filter stays on 'Todas' instead of going back to the previous one ('Em aberto'). Minor."]},
+      {"screen": "CRM > Relatórios > crm-auto", "issues": ["Switch is 40x20 on web (touch target < 44). Consider hitSlop or making the whole row Pressable.", "With the guide switched off, the subtitle still says 'manda N dia(s) antes'. Minor."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter281_carteira_guia_auto.py", "/app/backend/tests/ui_setup_iter281.py", "/app/test_reports/pytest/iter281.xml"],
+  "action_items": [
+    "HIGH: in _guia_das_wa, check the client's WhatsApp (CC-04) and the office's WhatsApp (CC-05) BEFORE _ic_executar, so credits are not used and the DAS is not issued every day in the rotina when it cannot be sent.",
+    "In the daily guide routine, filter only clients with active procuração and a WhatsApp on file (avoid daily failures and notifications).",
+    "_crm_fechamento_mensal: send relatorio_wa only if the fechamento insert succeeded (avoid duplicate sends under concurrency).",
+    "CrmObrigacoes: show the error from the guia send next to the tapped button (and add a testID to the error)."
+  ],
+  "critical_code_review_comments": [
+    "pdf_da_resposta is conservative and correct (only accepts base64 that decodes to %PDF, recursing through JSON strings, dicts and lists). Tested.",
+    "server.py keeps growing (>27k lines). This should be split into modules (crm_contabil, whatsapp, integra_contador)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter281_carteira_guia_auto.py (new)", "/app/backend/tests/ui_setup_iter281.py (new)"],
+  "success_rate": {"backend": "100% (17/17 new + 14/14 iter280); 1 HIGH logic issue found by code review (credit charged before WhatsApp validation)", "frontend": "~90% (all flows work; the guia error is shown off screen)"},
+  "seed_data_creation": "Only TEST_ offices and users (Iter281 A/B/Membro, iter279_ui_seed), all removed by office_id. Leftovers checked: 0.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run `pytest tests/test_iter281_carteira_guia_auto.py tests/test_iter280_serpro_whatsapp.py` (default xdist). Running both files with -n 0 in the same process fails because each module has its own event loop (motor). Run them separately with -n 0. The rotina/fechamento tests monkeypatch server.db with a proxy (_Db) that limits offices.find/integra_contador.find to the test office, so real offices are not touched. Today is 2026-12-14: the 11/2026 DAS is due 21/12 (inside a 7-day window). UI: `python tests/iter279_ui_seed.py criar && python tests/ui_setup_iter281.py`, localStorage inss_facil_token, office-tab-CRM > crm-aba-obrigacoes / crm-aba-relatorios. To check the HIGH fix, assert that _ic_executar is not called in the CC-04/CC-05 tests (today calls==1).",
+  "rca_of_issue": "_guia_das_wa: order of operations: vinculado -> _ic_executar (charges) -> pdf -> _wa_pdf_cliente (only then validates the phone and the WhatsApp creds). Reproduced in test_guia_cc04_sem_wa_cliente/test_guia_cc05_sem_wa_escritorio: the fake _ic_executar is called once before the 422/409."
+}

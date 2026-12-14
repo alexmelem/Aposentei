@@ -93,9 +93,9 @@ def test_obrigacoes_simples_com_func(cont, clientes):
 def test_obrigacoes_presumido_trimestre(cont, clientes):
     cid = clientes["TEST_ Presumido"]
     ch12 = sorted(o["chave"] for o in requests.get(f"{API}/office/crm/obrigacoes?mes=2026-12&client_id={cid}", headers=cont["h"]).json()["obrigacoes"])
-    assert ch12 == sorted(["reinf", "pis_cofins", "irpj_csll", "caixa_postal"]), ch12
+    assert ch12 == sorted(["reinf", "pis_cofins", "irpj_csll", "caixa_postal", "cbs_ibs_teste", "icms", "iss"]), ch12
     ch11 = sorted(o["chave"] for o in requests.get(f"{API}/office/crm/obrigacoes?mes=2026-11&client_id={cid}", headers=cont["h"]).json()["obrigacoes"])
-    assert ch11 == sorted(["reinf", "pis_cofins", "caixa_postal"]), ch11
+    assert ch11 == sorted(["reinf", "pis_cofins", "caixa_postal", "cbs_ibs_teste", "icms", "iss"]), ch11
 
 
 def test_obrigacoes_cliente_novo_sem_competencia_antiga(cont, clientes):

@@ -36,7 +36,7 @@ export function CrmEscritorio({ wide, onFab }: { wide: boolean; onFab?: Fab }) {
   const titulo = CONT[aba]?.[0] || (aba === "funil" ? t.titulo_funil : aba === "tarefas" ? t.titulo_tarefas : aba === "painel" ? "Painel do funil" : aba === "disparo" ? "Disparo em massa" : "Conversas do WhatsApp");
   const sub = CONT[aba]?.[1] || (aba === "funil" ? t.sub_funil : aba === "tarefas" ? t.sub_tarefas : aba === "painel" ? "Entradas, contratações e valores por mês" : aba === "disparo" ? "Uma mensagem pelo WhatsApp para as etapas escolhidas" : "Responda e cadastre a partir da conversa");
   return (
-    <View style={{ gap: spacing.sm }} testID="crm-escritorio">
+    <View style={{ gap: spacing.md }} testID="crm-escritorio">
       <View style={cs.head}>
         <Text style={cs.headT}>{titulo}</Text>
         <Text style={cs.headS}>{sub}</Text>

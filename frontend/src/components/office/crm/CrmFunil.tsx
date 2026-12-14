@@ -35,7 +35,7 @@ export function CrmFunil({ wide, onFab, onTermos }: { wide: boolean; onFab?: (a:
   const lista = d.clientes.filter((c: any) => (busca ? `${c.name} ${c.cpf} ${c.processo}`.toLowerCase().includes(busca) : c.etapa === etapa));
 
   return (
-    <View style={{ gap: spacing.sm }} testID="crm-funil">
+    <View style={{ gap: spacing.md }} testID="crm-funil">
       <View style={[cs.row, { borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: spacing.sm, backgroundColor: colors.surface }]}>
         <MaterialCommunityIcons name="magnify" size={22} color={colors.muted} />
         <TextInput testID="crm-busca" value={q} onChangeText={setQ} placeholder="Buscar por nome, CPF ou número" placeholderTextColor={colors.muted} style={{ flex: 1, minHeight: 48, fontSize: 16, color: colors.onSurface }} />

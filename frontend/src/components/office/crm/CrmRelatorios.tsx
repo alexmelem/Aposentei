@@ -8,6 +8,7 @@ import { msgErro } from "@/src/utils/erro";
 import { Opcoes } from "./Folha";
 import { cs } from "./estilo";
 import { ST } from "./CrmObrigacoes";
+import { CrmAutomacoes } from "./CrmAutomacoes";
 
 const periodo = (n: number) => {  // n = 0 mês atual, 1 mês passado...
   const h = new Date(); const a = new Date(h.getFullYear(), h.getMonth() - n, 1); const b = n === 0 ? h : new Date(h.getFullYear(), h.getMonth() - n + 1, 0);
@@ -46,7 +47,8 @@ export function CrmRelatorios({ clientId }: { clientId?: string }) {
   };
   if (!base) return err ? <Text style={cs.err}>{err}</Text> : <ActivityIndicator color={colors.brandPrimary} />;
   return (
-    <View style={{ gap: spacing.sm }} testID="crm-rel">
+    <View style={{ gap: spacing.md }} testID="crm-rel">
+      {!clientId ? <CrmAutomacoes /> : null}
       {!clientId && base.fechamentos.length ? <Text style={cs.p} testID="crm-rel-fech">Fechamento automático: {base.fechamentos.slice(0, 3).map((f: any) => `${f.mes.slice(5)}/${f.mes.slice(0, 4)} (${f.clientes} clientes)`).join(" · ")}. Todo dia 1 o mês anterior fecha sozinho e você recebe o aviso.</Text> : null}
       {!clientId ? (base.clientes.length ? <Opcoes itens={base.clientes.map((c: any) => [c.client_id, c.name])} valor={cli || ""} onMudar={setCli} prefixo="crm-rel-cli" />
         : <Text style={cs.p}>Nenhum cliente na carteira com regime definido.</Text>) : null}
@@ -66,11 +68,11 @@ export function CrmRelatorios({ clientId }: { clientId?: string }) {
         </View>
         <View style={cs.card} testID="crm-rel-atos">
           <Text style={cs.label}>Atos realizados</Text>
-          {r.atos.length ? r.atos.slice(-40).reverse().map((a: any, i: number) => <Text key={i} style={cs.p}><Text style={cs.b}>{a.data_br}</Text> · {a.tipo}: {a.titulo}</Text>) : <Text style={cs.p}>Nenhum no período.</Text>}
+          {r.atos.length ? r.atos.slice(-40).reverse().map((a: any, i: number) => <Text key={i} style={[cs.p, { marginBottom: 6 }]}><Text style={cs.b}>{a.data_br}</Text> · {a.tipo}: {a.titulo}</Text>) : <Text style={cs.p}>Nenhum no período.</Text>}
         </View>
         <View style={cs.card} testID="crm-rel-pend">
           <Text style={cs.label}>Pendências</Text>
-          {r.pendencias.length ? r.pendencias.map((x: any, i: number) => <Text key={i} style={cs.p}>• {x.texto}{x.cliente ? " (depende do cliente)" : ""}</Text>) : <Text style={cs.p}>Nenhuma.</Text>}
+          {r.pendencias.length ? r.pendencias.map((x: any, i: number) => <Text key={i} style={[cs.p, { marginBottom: 6 }]}>• {x.texto}{x.cliente ? " (depende do cliente)" : ""}</Text>) : <Text style={cs.p}>Nenhuma.</Text>}
         </View>
         <View style={cs.chips}>
           <Pressable testID="crm-rel-pdf-cliente" onPress={() => pdf("cliente")} style={[cs.chip, cs.chipOn, cs.row]} accessibilityRole="button"><MaterialCommunityIcons name="file-pdf-box" size={20} color={colors.onSurfaceInverse} /><Text style={[cs.chipT, cs.chipTOn]}>PDF para o cliente</Text></Pressable>
