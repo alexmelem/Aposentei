@@ -1,0 +1,46 @@
+{
+  "summary": "Assistente de preenchimento contábil (POST /office/motores/{slug}/assistente/preencher e /revisar + cartão espaco-motor-assist). Backend: 18/18 testes principais passaram: preencher por client_id e por case_id (contribuinte e CNPJ formatado), CNIS (nit), whatsapp->contato, histórico só com campos estáveis + historico_em; revisar com todos os casos pedidos e ordem erro>alerta>dica; isolamento 404, apoio 403, serviço desconhecido 403, sem auth 401, 413 para payload grande, nada gravado (snapshot de todas as coleções com office_id). Teste de robustez: 3 de 7 entradas malformadas dão 500. Frontend (390x844): todos os fluxos pedidos funcionam: cartão acima do botão Gerar, aviso sem cliente, preenchimento automático pelo chip do caso e por ?cliente=, 'Completar com a ficha' não troca o que foi digitado, sugestões ~0,7s depois de digitar, 'Usar X' grava o valor no campo ou na linha, 'Manter o meu' esconde, e Calcular continua clicável com sugestões abertas (deu 402 'Créditos insuficientes' só porque o escritório de teste não tem créditos).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/motores/guia-contribuicao-atraso/assistente/revisar", "issue": "500 AttributeError when dados.categoria is null or not a string: assistente_contabil.py:253 `d.get('categoria', '').endswith(...)` (the default does not apply when the key holds None). Fix: str(d.get('categoria') or '')."},
+      {"endpoint": "POST /api/office/motores/{slug}/assistente/revisar", "issue": "500 TypeError when dados.linhas is a number (for example 5): server.py motor_assist_revisar runs `for x in (d.pop('linhas') or [])` on an int. Fix: check isinstance(list) first."},
+      {"endpoint": "POST /api/office/motores/{slug}/assistente/revisar", "issue": "If client_id is stale or invalid, revisar returns 404, so the whole error check goes silent in the UI (only the preencher info text says it failed). Consider ignoring the profile and still running the format/rule checks, or showing the failure in the card."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "?cliente=<invalid id> on /espaco-servico/{slug}", "issue": "Every revisar call returns 404 and the catch block hides it, so no suggestions ever show (for example competence 13/2026 gives no error). The user is not told that the review is off.", "affected_testIDs": ["espaco-motor-assist", "espaco-motor-assist-sug-erro"]}
+    ],
+    "design_issues": [
+      {"screen": "espaco-servico (MotorServico assist card)", "issues": [
+        "The 'Usar X (fonte)' button has numberOfLines=1, so long suggestions get cut off on a 390px screen, e.g. 'Usar 11.222.333/0001-81 (ficha …'. Allow 2 lines or move the source onto its own line.",
+        "Mixed messages: with ?cliente= for a client without a CNIS, espaco-do-cliente-erro ('Não foi possível trazer os dados da ficha...') shows at the same time as espaco-motor-assist-info ('Completado ... com ficha do cliente'), because /calculo-dados returns 422.",
+        "Switching case chips remounts MotorServico (key=casoId), so values typed before choosing the case are lost (existing behavior, but it clashes with the 'never overwrite what the accountant typed' promise)."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter278_assistente_contabil.py", "/app/backend/tests/ui_setup_iter278_assist.py", "/app/test_reports/pytest/pytest_iter278.xml"],
+  "action_items": [
+    "assistente_contabil.py:253: use str(d.get('categoria') or '').endswith('_11') to avoid the 500 when categoria is null or not a string.",
+    "server.py motor_assist_revisar: linhas = d.pop('linhas', None); linhas = [x for x in linhas if isinstance(x, dict)] if isinstance(linhas, list) else []",
+    "Decide what to do when client_id/case_id is invalid in revisar (still run the checks without a profile, or show the failure in the card).",
+    "AssistenteContabil: let the 'Usar X' text use 2 lines so the value and source are readable."
+  ],
+  "critical_code_review_comments": [
+    "Endpoints never write and never charge credit (checked with a snapshot of all collections by office_id).",
+    "_assist_contexto: _case_of works before the client lookup, and casos/hist are scoped by office; isolation is correct.",
+    "auto rule: decadência compares only years (ci.year - c0[0] > 5); an approximation that can miss the edge months.",
+    "In preencher the 11-digit CPF from the client file is never used (only 14-digit CNPJ -> cnpj); fine for the current schemas.",
+    "server.py is over 26k lines (existing problem); the new logic lives in its own module assistente_contabil.py (280 lines), which is good."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter278_assistente_contabil.py", "/app/backend/tests/ui_setup_iter278_assist.py"],
+  "success_rate": {"backend": "88% (22/25: 18/18 functional + 4/7 robustness)", "frontend": "100% of the requested flows"},
+  "seed_data_creation": "TEST_ users/offices/clients/cases/cnis/motor_resultados created per run and removed by id/office_id (confirmed 0 left).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with -n 0: pytest -n 0 tests/test_iter278_assistente_contabil.py (TestRobustez shows the 3 known 500s until they are fixed). UI: `python tests/ui_setup_iter278_assist.py up` writes /tmp/ui278.json (token, cli with CNPJ 11222333000181 plus case, cli2 without a case). Put the token in localStorage 'inss_facil_token' as a JSON string, open /espaco-servico/<slug>. `down` cleans up (also delete db.consultas by office_id). Gerar resultado returns 402 because the test office has no credits.",
+  "rca_of_issue": "500s: categoria=None gets past dict.get's default (the key exists) -> .endswith on None/int; linhas=int -> iterating over an int."
+}

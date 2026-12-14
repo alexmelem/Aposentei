@@ -22881,6 +22881,62 @@ async def motor_ler_escritorio(slug: str, req: Request, ctx=Depends(office_ctx))
     return await _motor_ler_consulta(slug, req, ctx["user_id"], ctx["office_id"], {"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "ctx": ctx})
 
 
+import assistente_contabil as _assist  # noqa: E402
+
+
+class AssistIn(BaseModel):
+    dados: dict = Field(default_factory=dict)
+    case_id: Optional[str] = None
+    client_id: Optional[str] = None
+
+
+async def _assist_contexto(slug: str, body: AssistIn, ctx: dict) -> tuple:
+    """Perfil do cliente (ficha, CNIS e Integra Contador), último serviço igual do mesmo cliente e a leitura dos documentos desta consulta."""
+    cid = body.client_id
+    if body.case_id:
+        cid = cid or (await _case_of(body.case_id, ctx)).get("client_id")
+    perfil: dict = {}
+    hist = None
+    if cid:
+        c = await db.office_clients.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "name": 1, "cpf": 1, "contact": 1, "whatsapp": 1})
+        if not c:
+            raise HTTPException(status_code=404, detail="cliente_nao_encontrado")
+        v = await db.integra_vinculados.find_one({"office_id": ctx["office_id"], "client_id": cid, "removido_em": None}, {"_id": 0, "documento": 1, "nome": 1})
+        cn = (await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "leitura": 1})) or {}
+        lc = cn.get("leitura") or {}
+        perfil = {"nome": (v or {}).get("nome") or c.get("name"), "documento": (v or {}).get("documento") or c.get("cpf"),
+                  "contato": c.get("whatsapp") or c.get("contact"), "nascimento": lc.get("nascimento"), "nit": _assist.so_dig(lc.get("nit")) or None}
+        casos = await db.office_cases.distinct("case_id", _repo(ctx).f({"client_id": cid}))
+        hist = await db.motor_resultados.find_one({"office_id": ctx["office_id"], "slug": slug, "case_id": {"$in": casos}}, {"_id": 0, "dados": 1, "em": 1}, sort=[("em", DESCENDING)]) if casos else None
+    c = await _consulta(slug, ctx["user_id"], ctx["office_id"], body.case_id, criar=False)
+    return perfil, hist, (c or {}).get("leitura"), cid
+
+
+@api.post("/office/motores/{slug}/assistente/preencher")
+async def motor_assist_preencher(slug: str, body: AssistIn, ctx=Depends(office_ctx)):
+    """Autopreenchimento sem IA nem crédito: só completa campos vazios; o contador edita tudo depois."""
+    _no_apoio(ctx)
+    await _exigir_servico(ctx, slug)
+    perfil, hist, leit, cid = await _assist_contexto(slug, body, ctx)
+    r = _assist.preencher(_motor_de(slug), perfil, hist, leit)
+    return {**r, "cliente": perfil.get("nome"), "client_id": cid, "historico_em": _aware(hist["em"]).astimezone(TZ).strftime("%d/%m/%Y") if hist else None}
+
+
+@api.post("/office/motores/{slug}/assistente/revisar")
+async def motor_assist_revisar(slug: str, body: AssistIn, ctx=Depends(office_ctx)):
+    """Antecipa erros enquanto o contador preenche: sugestões com o motivo e o valor proposto; nunca bloqueia o cálculo."""
+    _no_apoio(ctx)
+    await _exigir_servico(ctx, slug)
+    if len(json.dumps(body.dados, default=str)) > 60000:
+        raise HTTPException(status_code=413, detail={"codigo": "MO-03", "texto": "Dados demais de uma vez."})
+    perfil, hist, leit, _ = await _assist_contexto(slug, body, ctx)
+    d = dict(body.dados)
+    ls = d.pop("linhas", None)
+    linhas = [x for x in ls if isinstance(x, dict)] if isinstance(ls, list) else []
+    d = {k: v for k, v in d.items() if isinstance(v, (str, int, float))}  # campo em formato estranho não derruba a revisão
+    return {"sugestoes": _assist.revisar(_motor_de(slug), d, linhas, perfil, hist, leit, datetime.now(TZ).date())}
+
+
 def _motor_res_pdf(d: dict, marca: Optional[dict] = None, preparado: str = "", kind: str = "escritorio") -> Response:
     r = d["resultado"]
     plano = d["slug"] == "planejamento-empresario"
@@ -25237,7 +25293,7 @@ CRM_MODELOS = {
         "funis": {"captacao": ("Prospecção", {"triagem": "Contato inicial", "proposta": "Proposta de honorários", "contrato": "Contrato"}),
                   "trabalho": ("Carteira", {"documentacao": "Implantação", "analise": "Escrituração do mês", "protocolo": "Obrigações e guias",
                                             "acompanhamento": "Fechamento", "recurso": "Pendências com o cliente"}),
-                  "pos": ("Relacionamento", {"ativo": "Clientes ativos", "concluido": "Contratos encerrados"})},
+                  "pos": ("Relacionamento", {"ativo": "Clientes ativos", "concluido": "Desligados (contrato encerrado)"})},
         "categorias": {"peticao": "Obrigações acessórias", "audiencia": "Guias e impostos", "diligencia": "Folha e eSocial", "prazo": "Documentos do cliente", "outro": "Outras"},
         "areas": ["MEI", "Simples Nacional", "Lucro Presumido", "Lucro Real", "Pessoa física (IRPF)", "Abertura de empresa", "Folha de pagamento", "Outra"],
         "termos": {"pessoa": "Cliente", "pessoas": "Clientes", "valor": "Mensalidade", "iniciar": "Iniciar atendimento", "processo": "CNPJ ou CPF da empresa", "processo_ex": "00.000.000/0001-00", "caso": "Empresa e regime",
@@ -25266,7 +25322,7 @@ def _crm_m(ctx: dict) -> dict:
         m["funil_da"] = {k: f for f, (_, et) in m["funis"].items() for k in et}
     return m
 CRM_CONTATOS = {"ligacao": "Ligação", "whatsapp": "WhatsApp", "email": "E-mail", "reuniao": "Reunião", "nota": "Anotação"}
-_CRM_CAMPOS = ("name", "cpf", "whatsapp", "email", "area", "processo", "honorarios", "etapa", "status", "responsavel", "situation")
+_CRM_CAMPOS = ("name", "cpf", "whatsapp", "email", "area", "processo", "honorarios", "etapa", "status", "responsavel", "situation", "porte", "tem_funcionarios")
 
 
 class CrmClienteIn(BaseModel):
@@ -25295,6 +25351,8 @@ class CrmClientePatch(BaseModel):
     status: Optional[str] = Field(None, max_length=60)
     responsavel: Optional[str] = None
     situation: Optional[str] = Field(None, max_length=2000)
+    porte: Optional[str] = Field(None, pattern=r"^(MEI|ME|EPP|Demais)$")
+    tem_funcionarios: Optional[bool] = None
 
 
 class CrmContatoIn(BaseModel):
@@ -25416,7 +25474,7 @@ async def crm_estado(ctx=Depends(office_ctx)):
     o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "crm_teste_ate": 1}) or {}
     t = o.get("crm_teste_ate")
     return {"ativo": ok, "nivel": nivel, "office_id": ctx["office_id"], "isento": bool(ctx.get("isento")),
-            "teste": nivel == "Teste grátis", "teste_ate": _aware(t).isoformat(timespec="milliseconds") if t else None, "teste_disponivel": not ok and not t, "pode": ctx["role"] == "proprietario" or bool(ctx.get("isento")),
+            "teste": nivel == "Teste grátis", "tipo": (ctx.get("office") or {}).get("kind") or "escritorio", "teste_ate": _aware(t).isoformat(timespec="milliseconds") if t else None, "teste_disponivel": not ok and not t, "pode": ctx["role"] == "proprietario" or bool(ctx.get("isento")),
             "planos": ["Intermediário", "Pró"]}
 
 
@@ -25465,7 +25523,7 @@ def _crm_cli_out(c: dict, nomes: dict, abertas: dict, m: dict) -> dict:
             "honorarios": c.get("honorarios"), "etapa": _crm_etapa(c), "etapa_nome": m["etapas"][_crm_etapa(c)], "funil": m["funil_da"][_crm_etapa(c)], "funil_nome": m["funis"][m["funil_da"][_crm_etapa(c)]][0], "status": c.get("status") or "",
             "contratado_em": _aware(c["contratado_em"]).isoformat() if c.get("contratado_em") else None,
             "responsavel": c.get("responsavel") or c.get("created_by"), "responsavel_nome": nomes.get(c.get("responsavel") or c.get("created_by")) or "",
-            "situation": c.get("situation") or "", "tarefas_abertas": abertas.get(c["client_id"], 0),
+            "situation": c.get("situation") or "", "tarefas_abertas": abertas.get(c["client_id"], 0), "porte": c.get("porte") or "", "tem_funcionarios": bool(c.get("tem_funcionarios")),
             "created_at": _aware(c["created_at"]).isoformat() if c.get("created_at") else None,
             "atualizado_em": _aware(c["crm_atualizado_em"]).isoformat() if c.get("crm_atualizado_em") else None}
 
@@ -25567,7 +25625,8 @@ async def crm_cliente_ver(cid: str, ctx=Depends(crm_ctx)):
     servicos.sort(key=lambda s: s.get("em") or "", reverse=True)
     m = _crm_m(ctx)
     return {"cliente": _crm_cli_out(c, nomes, {cid: sum(1 for t in tarefas if not t.get("feito"))}, m), "termos": m["termos"], "contatos": contatos, "tarefas": tarefas,
-            "servicos": servicos, "equipe": equipe, "ve_tudo": _crm_tudo(ctx)}
+            "servicos": servicos, "equipe": equipe, "ve_tudo": _crm_tudo(ctx), "tipo": (ctx.get("office") or {}).get("kind") or "escritorio",
+            "regimes": _rot.REGIMES, "portes": _rot.PORTES}
 
 
 @api.post("/office/crm/clientes/{cid}/contatos")
@@ -25640,6 +25699,369 @@ async def crm_tarefa_apagar(tid: str, ctx=Depends(crm_ctx)):
     if not r.matched_count:
         raise HTTPException(status_code=404, detail="not_found")
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- CRM do contador: obrigações do mês, vencimentos, rotinas e relatórios
+import rotina_contabil as _rot  # noqa: E402
+
+
+def _crm_contabil(ctx: dict):
+    if ((ctx.get("office") or {}).get("kind") or "") != "contabil":
+        raise HTTPException(status_code=403, detail={"codigo": "CC-01", "texto": "Função do escritório contábil."})
+
+
+def _br(iso: Optional[str]) -> str:
+    return f"{iso[8:10]}/{iso[5:7]}/{iso[:4]}" if iso and len(iso) >= 10 else ""
+
+
+def _mes_de(s: Optional[str]) -> tuple:
+    m = re.fullmatch(r"(\d{4})-(\d{2})", s or "")
+    if m and 1 <= int(m[2]) <= 12:
+        return int(m[1]), int(m[2])
+    h = datetime.now(TZ).date().replace(day=1) - timedelta(days=1)  # padrão: competência do mês passado (a que vence agora)
+    return h.year, h.month
+
+
+async def _crm_ativos(ctx: dict, cid: Optional[str] = None) -> list:
+    """Clientes da carteira (fora da prospecção e dos desligados) com regime definido."""
+    q = _crm_cli_f(ctx, {"area": {"$in": _rot.REGIMES}, **({"client_id": cid} if cid else {})})
+    rows = await db.office_clients.find(q, {"_id": 0, "analysis": 0}).to_list(2000)
+    return [c for c in rows if _crm_etapa(c) not in ("triagem", "proposta", "contrato", "concluido")]
+
+
+async def _obrig_gerar(ctx: dict, ano: int, mes: int, clientes: list):
+    comp = _rot.comp_txt(ano, mes)
+    ja: dict = {}  # o que já existe na competência: só escreve o que mudou (a tela chama isto a cada abertura)
+    async for o in db.office_obrigacoes.find({"office_id": ctx["office_id"], "competencia": comp, "client_id": {"$in": [c["client_id"] for c in clientes]}},
+                                             {"_id": 0, "client_id": 1, "chave": 1, "status": 1, "auto_dispensa": 1}):
+        ja.setdefault(o["client_id"], {})[o["chave"]] = o
+    for c in clientes:
+        ini = c.get("contratado_em") or c.get("created_at")
+        if ini:  # cliente novo: começa na competência anterior à entrada (a que vence no mês em que chegou), sem atrasos que não são dele
+            i = _aware(ini).astimezone(TZ).date().replace(day=1) - timedelta(days=1)
+            if (ano, mes) < (i.year, i.month):
+                continue
+        lista = _rot.do_mes(c["area"], bool(c.get("tem_funcionarios")), ano, mes)
+        chaves = [o["chave"] for o in lista]
+        tem = ja.get(c["client_id"], {})
+        base = {"office_id": ctx["office_id"], "client_id": c["client_id"], "competencia": comp}
+        # regime ou porte mudou: o que não se aplica mais fica dispensado (e volta se voltar a valer); nada é apagado
+        if any(k not in chaves and o["status"] == "pendente" for k, o in tem.items()):
+            await db.office_obrigacoes.update_many({**base, "chave": {"$nin": chaves}, "status": "pendente"},
+                                                   {"$set": {"status": "dispensado", "auto_dispensa": True, "nota": "Não se aplica ao regime/porte atual."}})
+        if any(k in chaves and o.get("auto_dispensa") for k, o in tem.items()):
+            await db.office_obrigacoes.update_many({**base, "chave": {"$in": chaves}, "auto_dispensa": True}, {"$set": {"status": "pendente", "nota": ""}, "$unset": {"auto_dispensa": ""}})
+        for o in [x for x in lista if x["chave"] not in tem]:
+            with suppress(DuplicateKeyError):
+                await db.office_obrigacoes.update_one(
+                    {"office_id": ctx["office_id"], "client_id": c["client_id"], "competencia": comp, "chave": o["chave"]},
+                    {"$setOnInsert": {"ob_id": f"ob_{uuid.uuid4().hex[:12]}", "nome": o["nome"], "vencimento": o["vencimento"], "integra": o["integra"],
+                                      "status": "pendente", "responsavel": c.get("responsavel") or c.get("created_by"), "criado_em": now_utc(), "avisos": []}}, upsert=True)
+
+
+def _obrig_out(o: dict, nomes: dict, clis: dict, hoje: date) -> dict:
+    return {"ob_id": o["ob_id"], "client_id": o["client_id"], "cliente_nome": clis.get(o["client_id"], ""), "chave": o["chave"], "nome": o["nome"],
+            "competencia": o["competencia"], "vencimento": o["vencimento"], "vencimento_br": _br(o["vencimento"]), "status": _rot.status_ob(o, hoje),
+            "integra": o.get("integra"), "nota": o.get("nota") or "", "responsavel": o.get("responsavel"), "responsavel_nome": nomes.get(o.get("responsavel")) or "",
+            "feito_em_br": _aware(o["feito_em"]).astimezone(TZ).strftime("%d/%m/%Y") if o.get("feito_em") else ""}
+
+
+@api.get("/office/crm/obrigacoes")
+async def crm_obrigacoes(mes: Optional[str] = None, client_id: Optional[str] = None, ctx=Depends(crm_ctx)):
+    """Obrigações da competência para cada cliente da carteira, geradas pelo regime e porte (o contador marca entregue, dispensa ou anota)."""
+    _crm_contabil(ctx)
+    ano, m = _mes_de(mes)
+    clientes = await _crm_ativos(ctx, client_id)
+    await _obrig_gerar(ctx, ano, m, clientes)
+    clis = {c["client_id"]: c["name"] for c in clientes}
+    nomes = {e["user_id"]: e["nome"] for e in await _crm_equipe(ctx)}
+    hoje = datetime.now(TZ).date()
+    rows = await db.office_obrigacoes.find({"office_id": ctx["office_id"], "competencia": _rot.comp_txt(ano, m), "client_id": {"$in": list(clis)}}, {"_id": 0}).sort("vencimento", 1).to_list(5000)
+    out = [_obrig_out(o, nomes, clis, hoje) for o in rows]
+    sem = sum(1 for c in await db.office_clients.find(_crm_cli_f(ctx), {"_id": 0, "area": 1, "etapa": 1}).to_list(5000)
+              if c.get("area") not in _rot.REGIMES and _crm_etapa(c) not in ("triagem", "proposta", "contrato", "concluido"))
+    return {"competencia": _rot.comp_txt(ano, m), "mes": f"{ano}-{m:02d}", "obrigacoes": out, "regimes": _rot.REGIMES, "portes": _rot.PORTES, "sem_regime": sem,
+            "resumo": {k: sum(1 for o in out if o["status"] == k) for k in ("pendente", "atrasada", "feito", "dispensado")}}
+
+
+class ObrigPatch(BaseModel):
+    status: Optional[str] = Field(None, pattern=r"^(pendente|feito|dispensado)$")
+    nota: Optional[str] = Field(None, max_length=500)
+
+
+@api.patch("/office/crm/obrigacoes/{ob_id}")
+async def crm_obrigacao_editar(ob_id: str, body: ObrigPatch, ctx=Depends(crm_ctx)):
+    _crm_contabil(ctx)
+    o = await db.office_obrigacoes.find_one({"office_id": ctx["office_id"], "ob_id": ob_id}, {"_id": 0})
+    if not o or not await db.office_clients.find_one(_crm_cli_f(ctx, {"client_id": o["client_id"]}), {"_id": 1}):
+        raise HTTPException(status_code=404, detail="not_found")
+    mud = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
+    if "status" in mud:
+        mud["auto_dispensa"] = False  # decisão do contador: o sistema não reabre sozinho
+        mud.update({"feito_em": now_utc(), "feito_por": ctx["user_id"]} if mud["status"] != "pendente" else {"feito_em": None, "feito_por": None})
+    if mud:
+        await db.office_obrigacoes.update_one({"office_id": ctx["office_id"], "ob_id": ob_id}, {"$set": mud})
+    if mud.get("status") in ("feito", "dispensado") and o.get("status") != mud["status"]:
+        await db.office_crm_contatos.insert_one(_repo(ctx).doc({"contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": o["client_id"], "tipo": "sistema",
+                                                                "texto": f"{o['nome']} ({o['competencia']}): {'entregue/pago' if mud['status'] == 'feito' else 'dispensada'}.", "por": ctx["user_id"], "em": now_utc()}))
+    return {"ok": True}
+
+
+@api.get("/office/crm/agenda")
+async def crm_agenda(dias: int = 30, ctx=Depends(crm_ctx)):
+    """Vencimentos em aberto (atrasados e dos próximos dias) de todos os clientes, por data."""
+    _crm_contabil(ctx)
+    hoje = datetime.now(TZ).date()
+    clientes = await _crm_ativos(ctx)
+    for d in (hoje.replace(day=1) - timedelta(days=1), hoje):  # a competência que vence agora e a do mês corrente
+        await _obrig_gerar(ctx, d.year, d.month, clientes)
+    clis = {c["client_id"]: c["name"] for c in clientes}
+    nomes = {e["user_id"]: e["nome"] for e in await _crm_equipe(ctx)}
+    ate = (hoje + timedelta(days=max(1, min(dias, 90)))).isoformat()
+    rows = await db.office_obrigacoes.find({"office_id": ctx["office_id"], "client_id": {"$in": list(clis)}, "status": "pendente", "vencimento": {"$lte": ate}}, {"_id": 0}).sort("vencimento", 1).to_list(3000)
+    dias_out: dict = {}
+    for o in rows:
+        dias_out.setdefault(o["vencimento"], []).append(_obrig_out(o, nomes, clis, hoje))
+    return {"dias": [{"data": k, "data_br": _br(k), "atrasado": k < hoje.isoformat(), "hoje": k == hoje.isoformat(), "itens": v} for k, v in dias_out.items()],
+            "atrasadas": sum(1 for o in rows if o["vencimento"] < hoje.isoformat())}
+
+
+class RotinaIn(BaseModel):
+    titulo: str = Field(min_length=2, max_length=160)
+    categoria: str = Field("outro")
+    dia: int = Field(ge=1, le=28)
+    client_id: Optional[str] = None  # vazio: uma tarefa para cada cliente da carteira
+    regime: Optional[str] = None  # com "todos os clientes": só os deste regime
+    responsavel: Optional[str] = None
+
+
+@api.get("/office/crm/rotinas")
+async def crm_rotinas(ctx=Depends(crm_ctx)):
+    _crm_contabil(ctx)
+    rows = await db.office_crm_rotinas.find(_repo(ctx).f({"apagada_em": None}), {"_id": 0}).sort("dia", 1).to_list(200)
+    clis = {c["client_id"]: c.get("name") async for c in db.office_clients.find(_repo(ctx).f({"client_id": {"$in": [r["client_id"] for r in rows if r.get("client_id")]}}), {"_id": 0, "client_id": 1, "name": 1})}
+    nomes = {e["user_id"]: e["nome"] for e in await _crm_equipe(ctx)}
+    return {"rotinas": [{**_iso_all(r), "cliente_nome": clis.get(r.get("client_id")) or "", "responsavel_nome": nomes.get(r.get("responsavel")) or ""} for r in rows],
+            "categorias": _crm_m(ctx)["categorias"], "regimes": _rot.REGIMES}
+
+
+async def _rotinas_gerar(office_id: str, so: Optional[str] = None) -> int:
+    """Cria no mês corrente a tarefa de cada rotina (uma por cliente quando é para todos); não repete no mesmo mês."""
+    hoje = datetime.now(TZ).date()
+    mes, n = hoje.strftime("%Y-%m"), 0
+    office = await db.offices.find_one({"office_id": office_id}, {"_id": 0}) or {}
+    ctx = {"office_id": office_id, "office": office, "role": "proprietario", "user_id": None}
+    async for r in db.office_crm_rotinas.find({"office_id": office_id, "apagada_em": None, **({"rotina_id": so} if so else {})}, {"_id": 0}):
+        cr = _aware(r["created_at"]).astimezone(TZ).date()
+        if cr.strftime("%Y-%m") == mes and r["dia"] < cr.day:  # criada depois do dia neste mês: começa no mês que vem (sem nascer atrasada)
+            continue
+        alvos = [r["client_id"]] if r.get("client_id") else [c["client_id"] for c in await _crm_ativos(ctx) if not r.get("regime") or c.get("area") == r["regime"]][:300]
+        prazo = datetime.combine(hoje.replace(day=r["dia"]), datetime.min.time().replace(hour=18), tzinfo=TZ).astimezone(timezone.utc)
+        for cid in alvos:
+            chave = f"rotina:{r['rotina_id']}:{cid}:{mes}"
+            res = await db.office_crm_tarefas.update_one({"office_id": office_id, "chave": chave}, {"$setOnInsert": {
+                "tarefa_id": f"tf_{uuid.uuid4().hex[:12]}", "titulo": r["titulo"], "categoria": r["categoria"], "client_id": cid, "processo": "", "responsavel": r["responsavel"],
+                "prazo": prazo, "lembrete_email": False, "feito": False, "avisado_em": None, "created_by": r["created_by"], "created_at": now_utc(), "rotina_id": r["rotina_id"], "apagada_em": None}}, upsert=True)
+            n += 1 if res.upserted_id else 0
+    return n
+
+
+@api.post("/office/crm/rotinas")
+async def crm_rotina_criar(body: RotinaIn, ctx=Depends(crm_ctx)):
+    _crm_contabil(ctx)
+    if body.categoria not in _crm_m(ctx)["categorias"] or (body.regime and body.regime not in _rot.REGIMES):
+        raise HTTPException(status_code=422, detail="categoria_invalida")
+    if body.client_id and not await db.office_clients.find_one(_crm_cli_f(ctx, {"client_id": body.client_id}), {"_id": 1}):
+        raise HTTPException(status_code=404, detail="not_found")
+    rid = f"rt_{uuid.uuid4().hex[:12]}"
+    await db.office_crm_rotinas.insert_one(_repo(ctx).doc({"rotina_id": rid, "titulo": body.titulo.strip(), "categoria": body.categoria, "dia": body.dia, "client_id": body.client_id or None,
+                                                           "regime": body.regime or None, "responsavel": await _crm_resp(ctx, body.responsavel), "created_by": ctx["user_id"], "created_at": now_utc(), "apagada_em": None}))
+    return {"rotina_id": rid, "criadas": await _rotinas_gerar(ctx["office_id"], rid)}
+
+
+@api.delete("/office/crm/rotinas/{rid}")
+async def crm_rotina_apagar(rid: str, ctx=Depends(crm_ctx)):
+    _crm_contabil(ctx)
+    r = await db.office_crm_rotinas.update_one(_repo(ctx).f({"rotina_id": rid, "apagada_em": None}), {"$set": {"apagada_em": now_utc(), "apagada_por": ctx["user_id"]}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
+def _periodo(de: Optional[str], ate: Optional[str]) -> tuple:
+    try:
+        d0, d1 = date.fromisoformat(de or ""), date.fromisoformat(ate or "")
+    except ValueError:
+        h = datetime.now(TZ).date()
+        d1 = h.replace(day=1) - timedelta(days=1)
+        d0 = d1.replace(day=1)
+    if d1 < d0 or (d1 - d0).days > 366:
+        raise HTTPException(status_code=422, detail={"codigo": "CC-02", "texto": "Período inválido (até 12 meses)."})
+    return d0, d1
+
+
+async def _crm_relatorio(ctx: dict, cid: str, d0: date, d1: date) -> dict:
+    """Acompanhamento do cliente no período: obrigações (com vencimento no período), atos realizados e pendências."""
+    c = await db.office_clients.find_one(_crm_cli_f(ctx, {"client_id": cid}), {"_id": 0, "analysis": 0})
+    if not c:
+        raise HTTPException(status_code=404, detail="not_found")
+    hoje = datetime.now(TZ).date()
+    if c.get("area") in _rot.REGIMES:  # gera as competências do período, para nada faltar no relatório
+        k = (d0.replace(day=1) - timedelta(days=1)).replace(day=1)
+        while k <= d1:
+            await _obrig_gerar(ctx, k.year, k.month, [c])
+            k = (k + timedelta(days=32)).replace(day=1)
+    nomes = {e["user_id"]: e["nome"] for e in await _crm_equipe(ctx)}
+    ini, fim = datetime.combine(d0, datetime.min.time(), tzinfo=TZ), datetime.combine(d1 + timedelta(days=1), datetime.min.time(), tzinfo=TZ)
+    obs = [_obrig_out(o, nomes, {cid: c["name"]}, hoje) async for o in db.office_obrigacoes.find({"office_id": ctx["office_id"], "client_id": cid, "vencimento": {"$gte": d0.isoformat(), "$lte": d1.isoformat()}}, {"_id": 0}).sort("vencimento", 1)]
+    atos = []
+
+    def ato(quando, tipo, titulo, por=None):
+        q = _aware(quando).astimezone(TZ)
+        atos.append({"data": q.isoformat(), "data_br": q.strftime("%d/%m/%Y"), "tipo": tipo, "titulo": titulo, "por": nomes.get(por) or ""})
+    async for o in db.office_obrigacoes.find({"office_id": ctx["office_id"], "client_id": cid, "status": "feito", "feito_em": {"$gte": ini, "$lt": fim}}, {"_id": 0}):
+        ato(o["feito_em"], "Obrigação entregue", f"{o['nome']} ({o['competencia']})", o.get("feito_por"))
+    async for t in db.office_crm_tarefas.find(_repo(ctx).f({"client_id": cid, "feito": True, "apagada_em": None, "feito_em": {"$gte": ini, "$lt": fim}}), {"_id": 0}):
+        ato(t["feito_em"], "Tarefa concluída", t["titulo"], t.get("responsavel"))
+    casos = await db.office_cases.distinct("case_id", _repo(ctx).f({"client_id": cid}))
+    if casos:
+        async for r in db.motor_resultados.find({"office_id": ctx["office_id"], "case_id": {"$in": casos}, "em": {"$gte": ini, "$lt": fim}}, {"_id": 0, "slug": 1, "resultado.titulo": 1, "em": 1, "user_id": 1}):
+            ato(r["em"], "Serviço realizado", (r.get("resultado") or {}).get("titulo") or _nome_servico(r["slug"]), r.get("user_id"))
+    async for d in db.office_client_docs.find(_repo(ctx).f({"client_id": cid, "deleted_at": None, "created_at": {"$gte": ini, "$lt": fim}}), {"_id": 0, "filename": 1, "kind": 1, "created_at": 1}):
+        ato(d["created_at"], "Documento recebido", d.get("filename") or KIND_LABEL.get(d.get("kind"), "Documento"))
+    async for x in db.office_crm_contatos.find(_repo(ctx).f({"client_id": cid, "tipo": {"$ne": "sistema"}, "em": {"$gte": ini, "$lt": fim}}), {"_id": 0}):
+        ato(x["em"], f"Atendimento ({CRM_CONTATOS.get(x['tipo'], 'Contato')})", x["texto"][:160], x.get("por"))
+    v = await db.integra_vinculados.find_one({"office_id": ctx["office_id"], "client_id": cid, "removido_em": None}, {"_id": 0})
+    if v:
+        async for lg in db.integra_contador_log.find({"office_id": ctx["office_id"], "contribuinte": v["documento"][-4:], "status_http": 200, "em": {"$gte": ini, "$lt": fim}}, {"_id": 0}):
+            ato(lg["em"], "Consulta no e-CAC (Integra Contador)", ((_ic.SERVICOS.get(lg.get("servico")) or {}).get("nome") or lg.get("servico") or "Consulta"), lg.get("user_id"))
+    atos.sort(key=lambda a: a["data"])
+    pend = [{"texto": f"{o['nome']} ({o['competencia']}) — {'em atraso desde' if o['status'] == 'atrasada' else 'vence'} {o['vencimento_br']}", "cliente": False}
+            for o in obs if o["status"] in ("pendente", "atrasada")]
+    async for t in db.office_crm_tarefas.find(_repo(ctx).f({"client_id": cid, "feito": False, "apagada_em": None}), {"_id": 0}).sort("prazo", 1).limit(50):
+        pend.append({"texto": f"{t['titulo']} — prazo {_aware(t['prazo']).astimezone(TZ).strftime('%d/%m/%Y')}", "cliente": t.get("categoria") == "prazo"})  # "Documentos do cliente": depende dele
+    if v:
+        pr = v.get("procuracao") or {}
+        ate = _tt._data(pr.get("ate"))
+        if pr.get("status") != "ativa":
+            pend.append({"texto": "Procuração eletrônica no e-CAC para o escritório (necessária para as consultas automáticas).", "cliente": True})
+        elif ate and (ate - hoje).days <= 30:
+            pend.append({"texto": f"Renovar a procuração no e-CAC: vence em {ate.strftime('%d/%m/%Y')}.", "cliente": True})
+        if v.get("caixa_nova_em"):
+            pend.append({"texto": "Mensagem nova na Caixa Postal do e-CAC para conferir com o escritório.", "cliente": True})
+    doc = _assist.so_dig((v or {}).get("documento") or c.get("cpf") or "")
+    return {"cliente": {"client_id": cid, "nome": c["name"], "regime": c.get("area") or "", "porte": c.get("porte") or "", "documento": _ic_mascara(doc) if doc else "", "tem_email": bool((c.get("email") or "").strip())},
+            "periodo": {"de": d0.strftime("%d/%m/%Y"), "ate": d1.strftime("%d/%m/%Y"), "de_iso": d0.isoformat(), "ate_iso": d1.isoformat()},
+            "obrigacoes": obs, "atos": atos, "pendencias": pend,
+            "resumo": {"feitos": len(atos), "pendentes": len(pend), "atrasadas": sum(1 for o in obs if o["status"] == "atrasada"),
+                       "obrigacoes_ok": sum(1 for o in obs if o["status"] in ("feito", "dispensado")), "obrigacoes": len(obs)}}
+
+
+@api.get("/office/crm/relatorio")
+async def crm_relatorio(client_id: str, de: Optional[str] = None, ate: Optional[str] = None, ctx=Depends(crm_ctx)):
+    _crm_contabil(ctx)
+    d0, d1 = _periodo(de, ate)
+    return await _crm_relatorio(ctx, client_id, d0, d1)
+
+
+@api.get("/office/crm/relatorio/pdf")
+async def crm_relatorio_pdf(client_id: str, de: Optional[str] = None, ate: Optional[str] = None, versao: str = "cliente", ctx=Depends(crm_ctx)):
+    _crm_contabil(ctx)
+    d0, d1 = _periodo(de, ate)
+    r = await _crm_relatorio(ctx, client_id, d0, d1)
+    marca, nome = await _marca_ctx(ctx)
+    v = "escritorio" if versao == "escritorio" else "cliente"
+    titulo = ("Relatório de acompanhamento" if v == "cliente" else "Acompanhamento interno") + f" — {r['cliente']['nome']}"
+    pdf = await run_in_threadpool(_render_pdf, titulo, _rot.paragrafos(r, v) + ["", f"Emitido em {datetime.now(TZ).strftime('%d/%m/%Y %H:%M')} por {nome or 'escritório'}."],
+                                  None, "Uso interno do escritório" if v == "escritorio" else "", marca)
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="acompanhamento-{d0.strftime("%Y-%m")}.pdf"'})
+
+
+class RelEnvioIn(BaseModel):
+    client_id: str
+    de: Optional[str] = None
+    ate: Optional[str] = None
+
+
+@api.post("/office/crm/relatorio/enviar")
+async def crm_relatorio_enviar(body: RelEnvioIn, ctx=Depends(crm_ctx)):
+    """Manda ao e-mail do cliente a versão do cliente (sem responsáveis nem notas internas)."""
+    _crm_contabil(ctx)
+    c = await db.office_clients.find_one(_crm_cli_f(ctx, {"client_id": body.client_id}), {"_id": 0, "email": 1})
+    if not c:
+        raise HTTPException(status_code=404, detail="not_found")
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", (c.get("email") or "").strip().lower()):
+        raise HTTPException(status_code=422, detail={"codigo": "CC-03", "texto": "Cadastre o e-mail do cliente na ficha do CRM para enviar."})
+    d0, d1 = _periodo(body.de, body.ate)
+    r = await _crm_relatorio(ctx, body.client_id, d0, d1)
+    marca, nome = await _marca_ctx(ctx)
+    html = "".join(f"<p style='margin:4px 0'>{_esc(p)}</p>" if p else "<br/>" for p in _rot.paragrafos(r, "cliente"))
+    await send_email(to=c["email"].strip().lower(), subject=f"Acompanhamento contábil de {r['periodo']['de'][3:]} — {nome or 'seu escritório'}",
+                     html=f"<div style='font-family:Arial,sans-serif;font-size:15px;color:#111318'><h2>Relatório de acompanhamento</h2>{html}</div>", marca=marca)
+    await db.office_crm_contatos.insert_one(_repo(ctx).doc({"contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": body.client_id, "tipo": "sistema",
+                                                            "texto": f"Relatório de acompanhamento ({r['periodo']['de']} a {r['periodo']['ate']}) enviado por e-mail.", "por": ctx["user_id"], "em": now_utc()}))
+    return {"ok": True, "para": c["email"]}
+
+
+@api.get("/office/crm/relatorios/mensais")
+async def crm_relatorios_mensais(ctx=Depends(crm_ctx)):
+    """Fechamentos mensais prontos (o mês passado sai sozinho no dia 1) e a carteira para gerar sob pedido."""
+    _crm_contabil(ctx)
+    fs = await db.office_crm_fechamentos.find({"office_id": ctx["office_id"]}, {"_id": 0}).sort("mes", -1).to_list(12)
+    clientes = await _crm_ativos(ctx)
+    return {"fechamentos": [{"mes": f["mes"], "clientes": f.get("clientes", 0), "pendentes": f.get("pendentes", 0)} for f in fs],
+            "clientes": [{"client_id": c["client_id"], "name": c["name"], "regime": c.get("area") or "", "email": bool(c.get("email"))} for c in clientes]}
+
+
+async def _crm_fechamento_mensal():
+    """Dia 1 em diante: fecha o mês passado de cada escritório contábil e avisa o dono que os relatórios estão prontos (uma vez por mês)."""
+    hoje = datetime.now(TZ).date()
+    ant = hoje.replace(day=1) - timedelta(days=1)
+    mes = ant.strftime("%Y-%m")
+    async for o in db.offices.find({"kind": "contabil"}, {"_id": 0, "office_id": 1, "name": 1}).limit(2000):
+        if await db.office_crm_fechamentos.find_one({"office_id": o["office_id"], "mes": mes}, {"_id": 1}):
+            continue
+        dono = await db.office_members.find_one({"office_id": o["office_id"], "role": "proprietario", "status": "ativo"}, {"_id": 0, "user_id": 1})
+        ctx = {"office_id": o["office_id"], "office": {**o, "kind": "contabil"}, "role": "proprietario", "user_id": (dono or {}).get("user_id")}
+        clientes = await _crm_ativos(ctx)
+        pend = 0
+        for c in clientes:
+            await _obrig_gerar(ctx, ant.year, ant.month, [c])
+        if clientes:
+            pend = await db.office_obrigacoes.count_documents({"office_id": o["office_id"], "status": "pendente", "vencimento": {"$lte": ant.isoformat()}})
+        with suppress(DuplicateKeyError):
+            await db.office_crm_fechamentos.insert_one({"office_id": o["office_id"], "mes": mes, "clientes": len(clientes), "pendentes": pend, "em": now_utc()})
+            if dono and clientes:
+                with suppress(Exception):
+                    await _notify(dono["user_id"], f"Relatórios de {ant.strftime('%m/%Y')} prontos",
+                                  f"O acompanhamento do mês de {len(clientes)} cliente(s) está pronto para baixar ou enviar." + (f" {pend} obrigação(ões) seguem em aberto." if pend else ""),
+                                  "info", url="/escritorio", botao="Ver relatórios")
+        with suppress(Exception):
+            await _rotinas_gerar(o["office_id"])
+
+
+async def _obrig_lembrar():
+    """Obrigação pendente vencendo em até 3 dias (ou vencida): avisa o responsável no app, uma vez em cada marco (3 dias, no dia, atrasada)."""
+    hoje = datetime.now(TZ).date()
+    async for o in db.office_obrigacoes.find({"status": "pendente", "vencimento": {"$lte": (hoje + timedelta(days=3)).isoformat()}}, {"_id": 0}).limit(2000):
+        v = date.fromisoformat(o["vencimento"])
+        marco = "atrasada" if v < hoje else "hoje" if v == hoje else "3dias"
+        if marco in (o.get("avisos") or []) or not o.get("responsavel"):
+            continue
+        await db.office_obrigacoes.update_one({"ob_id": o["ob_id"]}, {"$addToSet": {"avisos": marco}})
+        c = await db.office_clients.find_one({"client_id": o["client_id"], "office_id": o["office_id"]}, {"_id": 0, "name": 1})
+        txt = {"atrasada": "está em atraso desde", "hoje": "vence hoje,", "3dias": "vence em"}[marco]
+        with suppress(Exception):
+            await _notify(o["responsavel"], "Vencimento contábil", f"{o['nome']} de {(c or {}).get('name') or 'cliente'} ({o['competencia']}) {txt} {_br(o['vencimento'])}.", "info", url="/escritorio")
+
+
+@app.on_event("startup")
+async def _startup_rotina_contabil():
+    with suppress(Exception):
+        await db.office_obrigacoes.create_index([("office_id", 1), ("client_id", 1), ("competencia", 1), ("chave", 1)], unique=True)
+        await db.office_obrigacoes.create_index([("status", 1), ("vencimento", 1)])
+        await db.office_crm_fechamentos.create_index([("office_id", 1), ("mes", 1)], unique=True)
+        await db.office_crm_tarefas.create_index([("office_id", 1), ("chave", 1)], unique=True, partialFilterExpression={"chave": {"$type": "string"}})
 
 
 # ---- WhatsApp do espaço no CRM (só na versão web): conexão por QR code (Z-API do próprio espaço), caixa de conversas e cadastro pela conversa
@@ -26229,6 +26651,10 @@ async def _crm_lembretes_loop():
     while True:
         with suppress(Exception):
             await _crm_lembretes_uma_vez()
+        with suppress(Exception):
+            await _obrig_lembrar()
+        with suppress(Exception):
+            await _crm_fechamento_mensal()
         await asyncio.sleep(1800)
 
 

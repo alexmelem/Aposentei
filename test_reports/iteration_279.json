@@ -1,0 +1,42 @@
+{
+  "summary": "Tested the accounting-office CRM end to end: monthly obligations, due-date agenda, routines, reports (JSON/PDF/e-mail/monthly), the client card's regime/size/employees fields, the CC-01/402 gates, and the Integra Contador card on restituicao-teto and isencao-ir-doenca-grave. Backend: 18/19 pytest pass. The one failure is a real minor bug: the PDF/e-mail text never shows 'Nenhum no período' when there are no acts. Frontend (390x844): every listed testID works. The 4 new tabs and the client-card tabs appear only in the contábil space and are hidden in the advocacia space. The ic-no-servico card and its note appear on both service pages. No red screen and no page errors.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "rotina_contabil.paragrafos (PDF + e-mail)", "issue": "Operator precedence: `p += [\"\", \"Atos realizados:\"] + [...] or [\"• Nenhum no período.\"]`. The fallback never applies, so when there are no acts the PDF and e-mail show a bare 'Atos realizados:' heading. Fix: `p += [\"\", \"Atos realizados:\"] + ([...] or [\"• Nenhum no período.\"])`. The 'Obrigações do período:' section also has no empty-list fallback. Reference: /app/backend/rotina_contabil.py:80"},
+      {"endpoint": "GET /api/office/crm/obrigacoes (sem_regime)", "issue": "`_crm_cli_f(ctx, {\"$or\": [...]})`: for non-owner team members, _crm_cli_f sets q['$or'] to the responsavel filter, which overwrites the 'no regime' $or. A team member then sees sem_regime = all their clients. The count also includes prospects and desligados. Fix: use `{\"area\": {\"$nin\": REGIMES}}` alone (it already matches null/missing) and filter etapa the same way _crm_ativos does. Reference: server.py:25774"},
+      {"endpoint": "POST /api/office/crm/rotinas", "issue": "When the routine's day has already passed this month, the current month's task is created already overdue. Example: dia=5 created on 14/12 gave prazo 05/12, which shows right away as a client pending item in the report. Consider starting next month, or asking the user. Reference: server.py:25848"},
+      {"endpoint": "GET /api/office/crm/agenda and /obrigacoes (performance)", "issue": "_obrig_gerar runs 2 update_many plus about 7-9 upserts per client per competência on every GET. The agenda does this for 2 competências, so 300 clients means about 5k Mongo ops per load. Consider bulk_write, or skip when the competência is already generated and the regime/porte hash is unchanged."},
+      {"endpoint": "GET /api/office/crm/relatorio (Integra atos)", "issue": "Integra Contador log entries are matched only by the last 4 digits of the document (`contribuinte: documento[-4:]`). Two linked clients in the same office whose documents end in the same 4 digits will each get the other's consultations in their report. Minor; consider storing client_id in integra_contador_log."},
+      {"endpoint": "GET /api/office/crm/relatorio/pdf?token=", "issue": "The JWT goes in the query string and ends up in the uvicorn access log (backend.out.log). This pattern was already in use for other PDFs; consider a short-lived download token."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "CRM > Obrigações do mês", "issues": ["Obligations are grouped by cliente_nome. Two clients with the same name get merged into one card; group by client_id instead (CrmObrigacoes.tsx:37)."]},
+      {"screen": "CRM > Relatórios", "issues": ["'Enviar por e-mail' is shown and active for clients without an e-mail. The 422 CC-03 message does show, but base.clientes[].email is already known and could disable or flag the button up front."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter279_crm_contabil.py", "/app/backend/tests/iter279_ui_seed.py", "/app/test_reports/pytest/pytest_iter279.xml"],
+  "action_items": [
+    "Fix the precedence bug in rotina_contabil.paragrafos (empty 'Atos realizados' gets no 'Nenhum no período'); test_relatorio_paragrafos_cliente_sem_internos covers it.",
+    "Fix the sem_regime count: $or overwritten by _crm_cli_f for team members, and it counts prospects/desligados.",
+    "Decide the behavior when a routine's day has already passed in the current month (today it creates an overdue task).",
+    "Optional: batch/short-circuit _obrig_gerar on agenda/obrigacoes GETs; group the obligations UI by client_id; store client_id in integra_contador_log."
+  ],
+  "critical_code_review_comments": [
+    "The 403 CC-01 check runs after the 402 dependency (crm_ctx), so an escritorio space without CRM gets 402, not 403. Acceptable, but worth knowing.",
+    "PATCH porte uses pattern ^(MEI|ME|EPP|Demais)$, so porte cannot be cleared once set.",
+    "Relatório pendências list every open task of the client regardless of the period, while obligations are filtered by due date inside the period. Pending obligations due after 'ate' (e.g. the DAS on 21/12 for 'Mês atual') do not appear as pendências."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter279_crm_contabil.py (new)", "/app/backend/tests/iter279_ui_seed.py (new)"],
+  "success_rate": {"backend": "95% (18/19; 1 real minor bug)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Temporary TEST_ Iter279 users/offices (contábil with crm_teste_ate, advocacia, contábil without CRM) created via iter169_seed. All deleted by id: office collections, users, and the audit_log rows of those users. Nothing else was touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run `pytest -n 0 tests/test_iter279_crm_contabil.py`; it creates and cleans its own offices. For UI: `python tests/iter279_ui_seed.py criar` writes /tmp/ui279.json with tokens. Before opening /escritorio you must POST /api/me/private-ack, /api/me/consentimento-ia {aceito:true} and /api/me/perfil-inicial {perfil:'contabil'|'escritorio'} for each token, then set localStorage 'inss_facil_token' = JSON string of the token. Clean up with `python tests/iter279_ui_seed.py apagar`. PDF buttons open a 'Relatório pronto' modal that blocks clicks until it is closed. Hardcoded dates in the tests assume competência 2026-11/12 (today is 2026-12-14).",
+  "rca_of_issue": "paragrafos: `a + b or c` parses as `(a + b) or c`, and a non-empty list is always truthy, so the fallback never applies. sem_regime: _crm_cli_f writes q['$or'] after merging extra, replacing the caller's $or."
+}

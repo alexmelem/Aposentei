@@ -6,6 +6,8 @@ import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { Folha, Opcoes } from "./Folha";
 import { cs, money, seloPrazo, TERMOS_PADRAO } from "./estilo";
+import { CrmObrigacoes } from "./CrmObrigacoes";
+import { CrmRelatorios } from "./CrmRelatorios";
 
 const TIPOS: [string, string][] = [["ligacao", "Ligação"], ["whatsapp", "WhatsApp"], ["email", "E-mail"], ["reuniao", "Reunião"], ["nota", "Anotação"]];
 const ABAS: [string, string][] = [["historico", "Histórico"], ["servicos", "Serviços"], ["tarefas", "Tarefas"]];
@@ -29,8 +31,13 @@ export function CrmClienteDetalhe({ cid, onFechar, onMudou }: { cid: string | nu
   const trocarResp = async (uid: string) => {
     try { await api(`/office/crm/clientes/${cid}`, { method: "PATCH", body: JSON.stringify({ responsavel: uid }) }); load(); onMudou(); } catch (e) { setErr(msgErro(e)); }
   };
+  const salvar = async (campo: string, v: any) => {
+    try { await api(`/office/crm/clientes/${cid}`, { method: "PATCH", body: JSON.stringify({ [campo]: v }) }); load(); onMudou(); } catch (e) { setErr(msgErro(e)); }
+  };
   const c = d?.cliente;
   const T = d?.termos || TERMOS_PADRAO;
+  const contabil = d?.tipo === "contabil";
+  const abas: [string, string][] = [...ABAS, ...(contabil ? [["obrigacoes", "Obrigações"], ["relatorio", "Relatório"]] as [string, string][] : [])];
 
   return (
     <Folha visivel={!!cid} titulo={c?.name || T.pessoa} sub={c ? [c.area, c.processo].filter(Boolean).join(" · ") || "Ficha" : undefined} onFechar={onFechar} testID="crm-detalhe">
@@ -43,7 +50,20 @@ export function CrmClienteDetalhe({ cid, onFechar, onMudou }: { cid: string | nu
           <Text style={cs.p}>Responsável: {c.responsavel_nome || "—"}</Text>
           {d.ve_tudo && d.equipe.length > 1 ? <Opcoes itens={d.equipe.map((e: any) => [e.user_id, e.nome])} valor={c.responsavel} onMudar={trocarResp} prefixo="crm-detalhe-resp" /> : null}
         </View>
-        <Opcoes itens={ABAS.map(([k, l]) => [k, `${l}${k === "servicos" ? ` (${d.servicos.length})` : k === "tarefas" ? ` (${d.tarefas.length})` : ""}`])} valor={aba} onMudar={setAba} prefixo="crm-detalhe-aba" />
+        {contabil ? (
+          <View style={cs.card} testID="crm-detalhe-perfil">
+            <Text style={cs.label}>Regime tributário</Text>
+            <Opcoes itens={d.regimes.map((r: string) => [r, r])} valor={c.area} onMudar={(v) => salvar("area", v)} prefixo="crm-detalhe-regime" />
+            <Text style={cs.label}>Porte</Text>
+            <Opcoes itens={d.portes.map((p: string) => [p, p])} valor={c.porte} onMudar={(v) => salvar("porte", v)} prefixo="crm-detalhe-porte" />
+            <Text style={cs.label}>Tem funcionários (folha, eSocial e FGTS)?</Text>
+            <Opcoes itens={[["sim", "Sim"], ["nao", "Não"]]} valor={c.tem_funcionarios ? "sim" : "nao"} onMudar={(v) => salvar("tem_funcionarios", v === "sim")} prefixo="crm-detalhe-func" />
+            <Text style={cs.p}>Define as obrigações do mês e os vencimentos deste cliente.</Text>
+          </View>
+        ) : null}
+        <Opcoes itens={abas.map(([k, l]) => [k, `${l}${k === "servicos" ? ` (${d.servicos.length})` : k === "tarefas" ? ` (${d.tarefas.length})` : ""}`])} valor={aba} onMudar={setAba} prefixo="crm-detalhe-aba" />
+        {aba === "obrigacoes" ? <CrmObrigacoes key={`${c.area}-${c.tem_funcionarios}`} clientId={c.client_id} /> : null}
+        {aba === "relatorio" ? <CrmRelatorios clientId={c.client_id} /> : null}
         {aba === "historico" ? <>
           <View style={cs.card}>
             <Text style={cs.label}>Registrar contato</Text>

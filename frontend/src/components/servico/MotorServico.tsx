@@ -20,18 +20,19 @@ import { RegrasAnalise } from "./RegrasAnalise";
 import { PlanejamentoExtras } from "./PlanejamentoExtras";
 import { PassosMarcaveis } from "./PassosMarcaveis";
 import { Recolhivel } from "./Recolhivel";
+import { AssistenteContabil } from "./AssistenteContabil";
 
 // mesmas regras do cálculo (motores.py): enquadramento pela função até 28/04/1995; depois, risco provável que pede o PPP
 const ESP_ENQ = /motorista de (onibus|ônibus|caminh|carreta)|cobrador de (onibus|ônibus)|tratorista|vigilante|vigia|guarda|enfermeir|auxiliar de enfermagem|t[eé]cnic[oa] de enfermagem|m[eé]dic|dentista|odont|eletricista|soldador|forneiro|fundidor|metal[uú]rgic|mineiro|minera[cç]|qu[ií]mic|laboratorista|bombeiro|aeronauta|piloto|comiss[aá]ri[oa] de bordo|telefonista|torneiro|pintor a pistola|jateador/i;
 const antesDe95 = (d: string) => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(d.trim()); return !!m && `${m[3]}${m[2]}${m[1]}` <= "19950428"; };
 const ESP_RISCO = new RegExp(ESP_ENQ.source + "|motorista|frentista|mec[aâ]nic|pintor|caldeir|serralheir|marcene|operador de (m[aá]quina|empilhadeira|caldeira|prensa)|prensista|produ[cç][aã]o|hospital|laborat|coletor|gari|agente de sa[uú]de|radiolog|raio|frigor[ií]fic|a[cç]ougue|galvan|petroqu|refinaria|usina", "i");
 
-type Props = { slug: string; base: "/motores" | "/office/motores"; caseId?: string; testID?: string; onResultado?: () => void; inicial?: Record<string, string> | null };
+type Props = { slug: string; base: "/motores" | "/office/motores"; caseId?: string; clienteId?: string; testID?: string; onResultado?: () => void; inicial?: Record<string, string> | null };
 const NIVEL: Record<string, { icon: string; cor: string }> = {
   ok: { icon: "check-circle", cor: colors.success }, alerta: { icon: "alert", cor: colors.warning }, erro: { icon: "close-circle", cor: colors.error } };
 
 /** Motor do serviço: formulário (à mão ou lido do documento), resultado com achados, tabela, passo a passo e PDF. */
-export function MotorServico({ slug, base, caseId, testID = "motor", onResultado, inicial }: Props) {
+export function MotorServico({ slug, base, caseId, clienteId, testID = "motor", onResultado, inicial }: Props) {
   const [esq, setEsq] = useState<any>(null);
   const [como, setComo] = useState<string | null>(null);  // guia "como conseguir" aberto (um por vez)
   const [dados, setDados] = useState<Record<string, string>>({});
@@ -261,6 +262,14 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
         ))}
         <Pressable testID={`${testID}-add`} onPress={() => setLinhas((l) => [...l, { ...(l[l.length - 1]?.tipo ? { tipo: l[l.length - 1].tipo } : {}) }])} style={s.add} accessibilityRole="button"><MaterialCommunityIcons name="plus-circle-outline" size={22} color={colors.brandPrimary} /><Text style={s.linkT}>{/emprego|v[ií]nculo|trabalho/i.test(esq.tabela_titulo || "") ? "Incluir trabalho" : "Incluir outro"}</Text></Pressable>
       </>) : null}
+      {!consumidor ? (
+        <AssistenteContabil slug={slug} caseId={caseId} clienteId={clienteId} dados={dados} linhas={linhas} temTabela={!!esq.tabela} testID={`${testID}-assist`}
+          onPreencher={(r) => {  // só completa o que está vazio: o que o contador digitou fica
+            setDados((d) => ({ ...r.dados, ...Object.fromEntries(Object.entries(d).filter(([, v]) => String(v ?? "").trim())) }));
+            if (esq.tabela && r.linhas.length) setLinhas((l) => (l.some((x) => Object.values(x).some((v) => String(v ?? "").trim())) ? l : r.linhas.map((x) => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, v == null ? "" : String(v)])))));
+          }}
+          onAplicar={(campo, valor, linha) => (linha != null ? setLinhas((l) => l.map((x, j) => (j === linha ? { ...x, [campo]: valor } : x))) : setDados((d) => ({ ...d, [campo]: valor })))} />
+      ) : null}
       <Pressable testID={`${testID}-calcular`} onPress={calcular} disabled={!!busy} style={[s.btnG, busy && { opacity: 0.6 }]} accessibilityRole="button">
         <LinearGradient colors={[colors.gradientStart, colors.gradientEnd]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.btnGIn}>
           {busy === "calc" ? <ActivityIndicator color={colors.onBrandPrimary} /> : (<>

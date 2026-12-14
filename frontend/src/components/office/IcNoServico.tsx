@@ -14,6 +14,14 @@ const MAPA: Record<string, string[]> = {
   "mapa-auto-infracao": ["caixa_postal", "sitfis_protocolo", "sitfis_relatorio"],
   "tese-defensiva-auto": ["caixa_postal", "sitfis_relatorio"],
   "guia-defesa-administrativa": ["caixa_postal", "sitfis_relatorio"],
+  // restituição acima do teto e isenção por doença grave: o Integra Contador traz os comprovantes, as intimações/malha e a situação fiscal;
+  // o pedido de restituição (PER/DCOMP) e a declaração do IR continuam no e-CAC
+  "restituicao-teto": ["pagamentos", "pagamento_comprovante", "caixa_postal", "sitfis_relatorio"],
+  "isencao-ir-doenca-grave": ["caixa_postal", "sitfis_protocolo", "sitfis_relatorio", "pagamentos"],
+};
+const NOTA: Record<string, string> = {
+  "restituicao-teto": "O Serpro traz os pagamentos e comprovantes do CPF, as intimações e a situação fiscal. O pedido de restituição (PER/DCOMP) é feito no e-CAC.",
+  "isencao-ir-doenca-grave": "O Serpro traz as intimações e a malha da Caixa Postal, a situação fiscal e os pagamentos. A declaração ou retificação do IR é feita no programa do IRPF ou no e-CAC.",
 };
 
 export const temIcNoServico = (slug: string) => !!MAPA[slug];
@@ -27,6 +35,7 @@ export function IcNoServico({ slug }: { slug: string }) {
   return (
     <View style={s.box} testID="ic-no-servico">
       <Text style={s.h}>Buscar no Serpro (Integra Contador)</Text>
+      {NOTA[slug] ? <Text style={s.small} testID="ic-no-servico-nota">{NOTA[slug]}</Text> : null}
       {!d.pronto ? <Text style={s.small}>Para usar aqui, conclua os requisitos no cartão Integra Contador do escritório (certificado e-CNPJ e procurações).</Text>
         : <IcVinculados ativo servicos={servicos} compacto />}
     </View>

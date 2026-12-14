@@ -820,3 +820,9 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 ## Iteração 268
 - Convite do parceiro: equipe envia link (e-mail + compartilhar) /parceiro-convite/<token>, válido 30 dias, uso único, só para a conta do e-mail do código (conta sem e-mail recebe o do convite); código já ligado não recebe novo convite (PA-04).
 - Remunerações mês a mês também no modo "Preencher os vínculos" (depois de usar os vínculos).
+
+## Dez/2026 (iter 278–279) — Escritório contábil: assistente, CRM contábil e relatórios
+- Assistente de preenchimento (backend/assistente_contabil.py; POST /api/office/motores/{slug}/assistente/preencher e /revisar): completa só campos vazios com ficha do cliente, Integra Contador, CNIS da ficha, último serviço do cliente e documentos lidos; revisão em tempo real com sugestões (erro/alerta/dica, "Usar X" ou "Manter o meu"); nunca bloqueia nem cobra. Front: AssistenteContabil.tsx dentro de MotorServico (office).
+- CRM contábil (backend/rotina_contabil.py + server.py "CRM do contador"): regime (area) + porte + tem_funcionarios na ficha; obrigações do mês geradas por regime (office_obrigacoes, idempotente, dispensa automática ao mudar regime); agenda de vencimentos com avisos 3 dias/no dia/atraso; rotinas mensais (office_crm_rotinas -> tarefas com chave única); relatórios de acompanhamento (atos realizados e pendências) em JSON, PDF cliente/escritório e e-mail; fechamento mensal automático no dia 1 (office_crm_fechamentos) com aviso ao dono.
+- Integra Contador ligado em restituicao-teto e isencao-ir-doenca-grave (pagamentos, comprovantes, Caixa Postal, situação fiscal). PER/DCOMP e declaração do IR continuam no e-CAC.
+- Testes: tests/test_iter278_assistente_contabil.py (25), tests/test_iter279_crm_contabil.py (19).
