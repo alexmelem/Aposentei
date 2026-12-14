@@ -461,6 +461,7 @@ DOC_CATEGORY = {
     "laudo": "medicos", "atestado": "medicos", "exame": "medicos", "receita": "medicos", "foto_paciente": "medicos",
     "cnis": "comprovacao", "ctps": "comprovacao", "ppp": "comprovacao", "cadunico": "comprovacao", "cat": "comprovacao", "guia_inss": "comprovacao", "contrato_trabalho": "comprovacao",
     "carta_inss": "comprovacao", "extrato_pagamento": "comprovacao", "ltcat": "comprovacao", "ctc": "comprovacao", "ficha_financeira": "comprovacao", "certidao_ingresso": "comprovacao",
+    "declaracao_magisterio": "comprovacao", "autodeclaracao_rural": "comprovacao",
 }
 # tipo identificado pela leitura automática -> tópico (kind) do app
 DETECTED_KIND = {"laudo_medico": "laudo", "laudo": "laudo", "rg": "rg", "cnh": "rg", "cpf": "cpf", "cnis": "cnis", "comprovante_residencia": "comprovante",
@@ -472,7 +473,7 @@ KIND_LABEL = {"rg": "RG ou CNH", "cpf": "CPF", "comprovante": "Comprovante de re
               "exame": "Exames", "receita": "Receitas", "cnis": "CNIS com remunerações (extrato do INSS)", "ctps": "Carteira de Trabalho", "ppp": "PPP (da empresa)",
               "cadunico": "CadÚnico (Folha Resumo)", "cat": "CAT (acidente de trabalho)", "contrato_trabalho": "Contrato de trabalho",
               "certidao_obito": "Certidão de óbito", "certidao_nascimento": "Certidão de nascimento (ou termo de guarda/adoção)",
-              "certidao_casamento": "Certidão de casamento", "guia_inss": "Comprovante de pagamento do INSS (guia)", "ctc": "CTC – Certidão de Tempo de Contribuição (servidor)", "ficha_financeira": "Ficha financeira do órgão (servidor)", "certidao_ingresso": "Certidão de ingresso no serviço público", "foto_paciente": "Foto para o médico", "audio_paciente": "Áudio para o médico", "outros": "Outro documento",
+              "certidao_casamento": "Certidão de casamento", "guia_inss": "Comprovante de pagamento do INSS (guia)", "ctc": "CTC – Certidão de Tempo de Contribuição (servidor)", "ficha_financeira": "Ficha financeira do órgão (servidor)", "certidao_ingresso": "Certidão de ingresso no serviço público", "declaracao_magisterio": "Declaração de magistério", "autodeclaracao_rural": "Autodeclaração rural", "foto_paciente": "Foto para o médico", "audio_paciente": "Áudio para o médico", "outros": "Outro documento",
               "carta_inss": "Carta do INSS (concessão ou negativa)", "extrato_pagamento": "Extrato de pagamento do benefício",
               "decisao_junta": "Decisão da Junta de Recursos (recurso negado)",
               "nf": "Notas fiscais emitidas", "pgdas": "Extrato do PGDAS-D ou DAS", "cartao_cnpj": "Cartão CNPJ",
@@ -16104,7 +16105,7 @@ async def _tipos_do_usuario(uid: str, vs: list, categoria: str = "geral") -> dic
     out = {}
     for v in vs:
         k = _tt.chave(v)
-        if k in salvos:
+        if salvos.get(k, {}).get("tipo"):  # tipo vazio = voltou à sugestão do sistema
             out[k] = {"tipo": salvos[k]["tipo"], "grau": salvos[k].get("grau"), "origem": "cliente", "motivo": "Escolhido por você"}
             continue
         nome = str(v.get("empregador") or v.get("orgao") or "")
@@ -16147,11 +16148,18 @@ def _aplicar_tipos(e: dict, q: Optional[dict]) -> dict:
          "pcd_meses": min(720, m.get("deficiente", 0)) or e.get("pcd_meses") or 0, "_tipos": True}
     cp = q.get("categoria_principal") or "geral"
     e["categoria"] = "pcd" if cp == "deficiente" else cp
+    if q.get("grau_especial") in (15, 20, 25):
+        e["grau_especial"] = q["grau_especial"]
+    if q.get("grau_deficiencia") in ("leve", "moderada", "grave"):
+        e["grau_deficiencia"] = q["grau_deficiencia"]
     bn = int(q.get("bonus_conversao_meses") or 0)
-    if bn and e["categoria"] == "geral":  # especial convertido em comum até 13/11/2019 soma no tempo comum
-        tc = _sim._meses(e.get("tc_anos") or 0, e.get("tc_meses") or 0) + bn
-        te = _sim._meses(e.get("tc_ec_anos") or 0, e.get("tc_ec_meses") or 0) + bn
-        e.update({"tc_anos": min(60, tc // 12), "tc_meses": tc % 12, "tc_ec_anos": min(60, te // 12), "tc_ec_meses": te % 12})
+    if bn and e["categoria"] != "especial":  # especial convertido em comum até 13/11/2019 soma no tempo comum (regras gerais de qualquer categoria)
+        with suppress(Exception):
+            teto = _sim._idade_meses(date.fromisoformat(e["nascimento"]), datetime.now(TZ).date()) - 12 * 12  # não passa da idade de trabalho
+            tc0 = _sim._meses(e.get("tc_anos") or 0, e.get("tc_meses") or 0)
+            tc = max(tc0, min(tc0 + bn, teto, 60 * 12))
+            te = min(_sim._meses(e.get("tc_ec_anos") or 0, e.get("tc_ec_meses") or 0) + (tc - tc0), tc)
+            e.update({"tc_anos": tc // 12, "tc_meses": tc % 12, "tc_ec_anos": te // 12, "tc_ec_meses": te % 12})
     return e
 
 
@@ -16159,14 +16167,15 @@ class TipoVinculoIn(BaseModel):
     chave: str = Field(min_length=1, max_length=80)
     tipo: str = Field(pattern=r"^(comum|especial|professor|rural|deficiente)$")
     grau: Optional[str] = Field(None, pattern=r"^(15|20|25|leve|moderada|grave)$")
+    sugestao: bool = False
 
 
 _ROT_TIPO = {"comum": "Normal", "especial": "Especial", "professor": "Professor", "rural": "Rural", "deficiente": "Apos. Deficiente"}
 # documento que comprova cada tipo: (tipos de documento aceitos, o que pedir)
-_PROVA_TIPO = {"especial": (("ppp", "laudo"), "PPP do período (e LTCAT, se houver)"),
-               "professor": (("declaracao", "ctps"), "Declaração da escola/órgão de que exerceu magistério na educação básica"),
-               "rural": (("declaracao",), "Autodeclaração rural e documentos da atividade rural (notas, ITR, contrato)"),
-               "deficiente": (("laudo",), "Laudo médico com o início e o grau da deficiência")}
+_PROVA_TIPO = {"especial": (("ppp", "ltcat"), "PPP do período (e LTCAT, se houver)"),
+               "professor": (("declaracao_magisterio",), "Declaração de magistério da escola ou órgão"),
+               "rural": (("autodeclaracao_rural",), "Autodeclaração rural e documentos da atividade"),
+               "deficiente": (("laudo",), "Laudo médico com início e grau da deficiência")}
 
 
 def _resumo_cenario(rotulo: str, e: dict, q: dict) -> dict:
@@ -16201,7 +16210,7 @@ async def tempo_quadro(user=Depends(get_user)):
     q = await _tempo_do_usuario(uid)
     cen, provas = [], []
     if q:
-        kinds = {d.get("kind") async for d in db.documents.find({"user_id": uid}, {"_id": 0, "kind": 1})}
+        kinds = {d.get("kind") async for d in db.documents.find({"user_id": uid, "generated": {"$ne": True}}, {"_id": 0, "kind": 1})}
         for p in q["periodos"]:
             pv = _PROVA_TIPO.get(p["tipo"])
             p["prova"] = {"pede": pv[1], "kind": pv[0][0], "tem": bool(kinds & set(pv[0]))} if pv else None
@@ -16237,8 +16246,13 @@ async def tempo_tipo(body: TipoVinculoIn, user=Depends(get_user)):
         grau = "25"
     if body.tipo == "deficiente" and grau not in ("leve", "moderada", "grave"):
         grau = "leve"
-    await db.tempo_tipos.update_one({"user_id": user["user_id"], "chave": body.chave},
-                                    {"$set": {"tipo": body.tipo, "grau": grau, "atualizado_em": now_utc()}}, upsert=True)
+    if body.sugestao:  # volta à sugestão do sistema
+        await db.tempo_tipos.update_one({"user_id": user["user_id"], "chave": body.chave}, {"$set": {"tipo": "", "atualizado_em": now_utc()}})
+    else:
+        await db.tempo_tipos.update_one({"user_id": user["user_id"], "chave": body.chave},
+                                        {"$set": {"tipo": body.tipo, "grau": grau, "atualizado_em": now_utc()}}, upsert=True)
+    for k in [k for k in _PDF_CACHE if "/conference/" in k or "/relatorio" in k or "/parecer" in k]:  # o PDF passa a usar a nova classificação
+        _PDF_CACHE.pop(k, None)
     return await tempo_quadro(user)
 
 

@@ -1,0 +1,50 @@
+{
+  "summary": "Tested the new feature where the client picks a type for each contribution period (backend and frontend /conferencia). GET /api/tempo/quadro and PUT /api/tempo/tipo work as specified: the system suggests Professor for 'ESCOLA', the 5 types are offered, the special-time factors 1,40/1,75/2,33 come out right, the disability degree is saved, an unknown key returns 404, an invalid type or degree returns 422, and calling without auth returns 401. The comparison scenarios (Com/Sem Especial/Sem Professor/Tudo como Normal) and the proof list work. The conference rules change with the types: Professor adds 'Professor: ...' rules next to the general ones, and all Normal removes them. The conference, report and parecer PDFs all include the 'Tempo de contribuição: períodos calculados' section. UI: the section is collapsible and sits above the rules table. Tapping the type chip opens the options, picking one updates the card, the totals, the scenarios and the proofs, and reloads the rules (0 de 4 -> 0 de 8). The Enviar button opens /documents?kind=ppp or ?kind=declaracao. 5 bugs found, listed below. Biggest one: with Especial 15 or 20 on a long period, the conversion bonus makes _simular raise SI-02. The error is swallowed, so the rules table comes back empty ({}) and the scenarios disappear without any message.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/conference/{id}/regras, GET /api/tempo/quadro (cenarios)", "issue": "_aplicar_tipos adds bonus_conversao_meses to tc_anos/tc_ec_anos. With Especial 15 (fator 2,33) on 1990-2005, a man born 1966 ends up with 55 years of contribution. _simular then raises HTTPException 422 SI-02 ('tempo maior que a idade de trabalho'). In conference_regras the exception is caught and the endpoint returns {}, so the rules table is empty. The conference PDF has no rules either. In tempo_quadro the suppress() hides the error, so the scenarios are cut short ('Sem Professor' and 'Tudo como Normal' vanish) or come back as []. Reproduced: p1 Especial 15 + p2 Comum -> regras {} and cenarios []. Backend log shows SI-02 from _regras_do_cliente.", "priority": "CRITICAL"},
+      {"endpoint": "_aplicar_tipos (server.py ~16141)", "issue": "The chosen degree never reaches the calculation. grau_especial (15/20/25) and grau_deficiencia (leve/moderada/grave) are not passed to SimIn. Choosing Especial 15 still produces the rule 'Direito adquirido: especial de 25 anos'. Choosing leve or grave for the disability type gives the same rules.", "priority": "HIGH"},
+      {"endpoint": "_aplicar_tipos", "issue": "The conversion bonus from Especial is only added when categoria_principal == 'geral'. When Professor is the main category (Escola 19 years > 50% of the time), the general rules ignore the converted Especial time: 'Com os tipos escolhidos' and 'Sem Especial' show the same result, and the general rules show 0 de 8 even though the converted time on 13/11/2019 is about 50 years. This goes against the request that the chosen types should not exclude the other scenarios.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/tempo/quadro (provas.tem / periodos.prova.tem)", "issue": "The query on db.documents does not filter out deleted documents (deleted_at) or generated ones. A PPP that was deleted, or a generated 'declaracao' (a LEGAL_KINDS document such as a declaração de hipossuficiência), marks the proof as sent. Reproduced: provas especial and professor both showed tem=True. Any CTPS also counts as the teaching (magistério) proof."},
+      {"endpoint": "GET /api/conference/{id}/pdf (_pdf_cache_mw)", "issue": "The PDF is cached for 300 s per URL+token. If the client changes a type and downloads the PDF again within 5 minutes, the old PDF comes back. Seen: the PDF still showed 'Especial 15 / Comum' after the types were changed to Rural / Magistério. The cache should be cleared for the user on PUT /tempo/tipo, or the type version should be part of the cache key."},
+      {"endpoint": "PUT /api/tempo/tipo", "issue": "There is no way to go back to the system suggestion: once chosen, origem stays 'cliente' permanently. Suggestion: add a 'sugerido' or reset option."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "QuadroTempo type chip", "issue": "At 390px the chip overflows the period card. Measured: chip right edge 349.9px for 'Comum · sugerido ▾' and 367px for 'Magistério · sugerido ▾', card right edge 340px. Add flexShrink:1 / maxWidth to the chip or put it on its own line.", "testID": "conference-quadro-tipo-1, conference-quadro-tipo-2", "priority": "MEDIUM"},
+      {"component": "QuadroTempo labels", "issue": "The chip shows the labels from tempo_tabela.TIPOS ('Comum', 'Magistério', 'Deficiente') while the options and the scenarios use 'Normal', 'Professor', 'Apos. Deficiente' (_ROT_TIPO). The user asked for Normal/Professor/Apos. Deficiente. The PDF also says 'Comum/Magistério'.", "testID": "conference-quadro-tipo-{n}", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Enviar -> /documents?kind=...", "issue": "kind=ppp is preselected internally, but its chip is hidden inside the collapsed 'Outro tipo de documento' section, so the user cannot see what is selected. kind=declaracao (Professor and Rural) has no entry in KINDS in documents.tsx, so there is no chip and no label. The upload then goes out as 'declaracao', the same kind used by the generated legal documents. Suggestion: give the proofs their own kinds (e.g. declaracao_magisterio, autodeclaracao_rural), add them to KINDS and KIND_LABEL, and expand/highlight the chip when it arrives through the URL parameter.", "affected_testIDs": ["conference-quadro-enviar-professor", "conference-quadro-enviar-rural", "conference-quadro-enviar-especial"]}
+    ],
+    "design_issues": [
+      {"screen": "/conferencia QuadroTempo", "issues": ["Type chip minHeight is 32px (below 44px; hitSlop 8 helps). Option chips are 36px.", "When a type is set to Rural or Especial without being the main category, its specific rules do not appear in the rules table. Only the scenario shows it."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter274_tempo_tipos.py", "/app/backend/tests/ui_setup_iter274.py", "/app/backend/tests/adhoc_iter274_grau.py", "/app/backend/tests/adhoc_iter274_cen.py", "/app/test_reports/pytest/pytest_iter274.xml"],
+  "action_items": [
+    "CRITICAL: in _aplicar_tipos/_resumo_cenario/_regras_do_cliente, do not let the conversion bonus push tc past what _simular accepts. Cap it at the working age, or pass the converted time some other way. Also log the error and do not silently drop scenarios: the suppress() wraps the whole loop in tempo_quadro.",
+    "Pass grau_especial (from the main especial period) and grau_deficiencia (from the chosen deficiente period) into SimIn in _aplicar_tipos.",
+    "When the main category is professor/especial/rural/pcd, keep applying the especial->comum conversion bonus to the general rules, or run the general rules with the bonus so the result is the best of the scenarios.",
+    "tempo_quadro: filter documents with deleted_at None and exclude generated: True, and use specific kinds for the teaching and rural proofs.",
+    "Clear _PDF_CACHE for the user after PUT /tempo/tipo.",
+    "QuadroTempo: fix the chip overflow, and use the Normal/Professor/Apos. Deficiente labels on the chip and in the PDF.",
+    "documents.tsx: support kind=declaracao (or the new kinds) in KINDS, and expand/highlight the chip that comes from the URL parameter."
+  ],
+  "critical_code_review_comments": [
+    "server.py is over 26k lines. The new type logic (~150 lines) should live in a module such as tempo_tipos.py, alongside tempo_tabela.py.",
+    "tempo_quadro calls _vinculos_do_usuario and _tipos_do_usuario twice (once inside _tempo_do_usuario), which doubles the DB queries.",
+    "_tempo_do_usuario wraps everything in suppress(Exception), which hides bugs in montar."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter274_tempo_tipos.py", "/app/backend/tests/ui_setup_iter274.py", "/app/backend/tests/adhoc_iter274_grau.py", "/app/backend/tests/adhoc_iter274_cen.py"],
+  "success_rate": {"backend": "10/10 pytest pass (the tests cover the specified happy paths); 3 logic bugs and 3 minor issues found in exploratory tests", "frontend": "~80% (full type-change flow, scenarios, proofs and rules reload all work; chip overflow, labels and declaracao kind on /documents are wrong)"},
+  "seed_data_creation": "TEST_u274_* users with simulacoes, a TEST_cf_* conference and tempo_tipos, created by ui_setup_iter274.py setup and removed by cleanup (all cleaned). One TEST_ relatorio created and deleted.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest -n 0 -p no:randomly tests/test_iter274_tempo_tipos.py -s (about 5s). UI: python tests/ui_setup_iter274.py setup, then POST /api/me/private-ack with the token from /tmp/tok274 (otherwise the 'Antes de começar' modal blocks clicks). Put the token in localStorage 'inss_facil_token' as JSON.stringify(token), open /conferencia, click conference-quadro to expand, then run cleanup. Repro of the critical bug: PUT tipo especial grau 15 on '1990-01-01|TEST Metalurgica Alfa' and comum on the Escola period -> /conference/{cid}/regras returns {}. The prefix selector [data-testid^=conference-quadro-cenario-] also matches the container 'conference-quadro-cenarios'. The PDF is cached for 300 s: after changing types, wait or use another token to see the new PDF.",
+  "rca_of_issue": "Empty rules: _aplicar_tipos adds bonus_conversao_meses (dias*(fator-1)/30, 250 months with fator 2,33 over 15.5 years) to tc_anos. _simular checks tempo <= idade-14 and raises SI-02. conference_regras catches the exception and returns {}, and tempo_quadro hides it with suppress(). Ignored degree: _aplicar_tipos only sets esp_meses/mag_meses/... and categoria, never grau_especial/grau_deficiencia."
+}

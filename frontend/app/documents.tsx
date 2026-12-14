@@ -33,6 +33,8 @@ const KINDS = [
   { key: "ctc", label: "CTC – Certidão de Tempo de Contribuição (servidor)", cat: "comprovacao" },
   { key: "ficha_financeira", label: "Ficha financeira do órgão (servidor)", cat: "comprovacao" },
   { key: "certidao_ingresso", label: "Certidão de ingresso no serviço público", cat: "comprovacao" },
+  { key: "declaracao_magisterio", label: "Declaração de magistério", cat: "comprovacao" },
+  { key: "autodeclaracao_rural", label: "Autodeclaração rural", cat: "comprovacao" },
   { key: "decisao_junta", label: "Decisão da Junta de Recursos (recurso negado)", cat: "comprovacao" },
   { key: "laudo", label: "Laudo médico (perícia)", cat: "medicos" },
   { key: "atestado", label: "Atestado médico", cat: "medicos" },
@@ -60,7 +62,7 @@ export default function Documents() {
   const insets = useSafeAreaInsets();
   const { kind: qKind } = useLocalSearchParams<{ kind?: string }>();
   const [kind, setKind] = useState(qKind || "rg");
-  const [todos, setTodos] = useState(false);  // lista completa de tipos fica recolhida
+  const [todos, setTodos] = useState(!!qKind);  // lista completa de tipos fica recolhida
   const [cats, setCats] = useState<string[]>([...CATS.map((c) => c.key), "gerados"]);  // categorias já abertas, para a lixeira de cada arquivo ficar à vista
   const [reqs, setReqs] = useState<{ required: Req[]; optional: Req[] }>({ required: [], optional: [] });
   const [notice, setNotice] = useState<string | null>(null);

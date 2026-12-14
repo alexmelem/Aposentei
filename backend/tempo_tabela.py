@@ -4,7 +4,7 @@ Totais sem contar duas vezes o mesmo dia (concomitância): até a DER, até a EC
 import re
 from datetime import date, timedelta
 
-TIPOS = {"comum": "Comum", "especial": "Especial", "professor": "Magistério", "rural": "Rural", "deficiente": "Deficiente"}
+TIPOS = {"comum": "Normal", "especial": "Especial", "professor": "Professor", "rural": "Rural", "deficiente": "Deficiente"}
 # fator de conversão do especial em comum (Decreto 3.048/99, art. 70): {grau: (mulher, homem)}
 FATOR = {25: (1.2, 1.4), 20: (1.5, 1.75), 15: (2.0, 2.33)}
 
@@ -176,7 +176,10 @@ def montar(vinculos: list, *, sexo: str = "", nascimento=None, der=None, categor
     lim = MARCOS[2][1]
     bonus = sum(((min(p["b"], lim) - p["a"]).days + 1) * (p["fator"] - 1) for p in per if p["fator"] > 1 and p["a"] <= lim)
     conc = sum((p["b"] - p["a"]).days + 1 for p in per) - _dias(un)
-    return {"periodos": linhas, "totais": tot, "meses_por_tipo": meses, "categoria_principal": principal, "bonus_conversao_meses": int(bonus // 30),
+    pe = max((p for p in per if p["tipo"] == "especial"), key=lambda p: (p["b"] - p["a"]).days, default=None)
+    pd = max((p for p in per if p["tipo"] == "deficiente"), key=lambda p: (p["b"] - p["a"]).days, default=None)
+    return {"periodos": linhas, "totais": tot, "grau_especial": int(pe["grau"]) if pe and str(pe["grau"]).isdigit() else None,
+            "grau_deficiencia": pd["grau"] if pd and pd["grau"] in ("leve", "moderada", "grave") else None, "meses_por_tipo": meses, "categoria_principal": principal, "bonus_conversao_meses": int(bonus // 30),
             "parametros": [("Sexo", "Feminino" if mulher else "Masculino" if sexo else "—"), ("Nascimento", nasc.strftime("%d/%m/%Y") if nasc else "—"),
                            ("DER (data de referência)", der.strftime("%d/%m/%Y")), ("Contagem", "Magistério" if categoria == "professor" else "Tempo de contribuição"),
                            ("Concomitância", f"{_amd(conc)[0]}a {_amd(conc)[1]}m {_amd(conc)[2]}d contados uma só vez" if conc > 0 else "não há"),

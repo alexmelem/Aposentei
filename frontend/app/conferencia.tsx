@@ -1,5 +1,4 @@
 import { useCallback, useState } from "react";
-import { CriteriosLista } from "@/src/components/servico/CriteriosLista";
 import { RegrasTabela } from "@/src/components/servico/RegrasTabela";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -13,15 +12,13 @@ import * as ImagePicker from "expo-image-picker";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { CnisPppGuide, type Req } from "@/src/components/CnisPppGuide";
-import { TempoConferido } from "@/src/components/conferencia/TempoConferido";
 import { QuadroTempo } from "@/src/components/conferencia/QuadroTempo";
 import { CONECTADOS, OfertasPagas } from "@/src/components/home/OfertasPagas";
 import { CpfNaHora } from "@/src/components/servico/CpfNaHora";
-import { RelatorioExtra } from "@/src/components/servico/RelatorioExtra";
+import { RelatorioTopo } from "@/src/components/servico/RelatorioTopo";
 import { compraNoApp } from "@/src/utils/compras";
 import { abrirPagamento } from "@/src/utils/pagamento";
 import { Recolhivel } from "@/src/components/servico/Recolhivel";
-import { Balao } from "@/src/components/servico/Balao";
 
 const brl = (v: number) => `R$ ${Number(v || 0).toFixed(2).replace(".", ",")}`;
 type Task = { tipo: string; descricao: string; done?: boolean };
@@ -71,6 +68,10 @@ export default function Conferencia() {
     } finally { setBusy(null); }
   };
   const last = d?.conferences?.find((c: any) => !c.status || c.status === "pronto");
+  const itens = (last?.result.itens || []).map((it, i) => ({ it, i }));
+  const pend = itens.filter((x) => !/^cumprido/i.test(x.it.situacao));
+  const ok = itens.filter((x) => /^cumprido/i.test(x.it.situacao)).map((x) => x.it);
+  const tp: any = (last?.result as any)?.tempo || {};
   const pdf = async () => { const t = await getToken(); baixarPdf(`${API_URL}/api/conference/${last!.conf_id}/pdf?token=${encodeURIComponent(t || "")}`, "Conferência do CNIS / PPP"); };
   const parecer = async (formato: "docx" | "pdf") => { const t = await getToken(); baixarPdf(`${API_URL}/api/conference/${last!.conf_id}/parecer?formato=${formato}&token=${encodeURIComponent(t || "")}`, "Conferência do CNIS / PPP"); };
   const sendDoc = async (i: number, j: number, task: Task, photo: boolean) => {
@@ -102,9 +103,7 @@ export default function Conferencia() {
     <View style={styles.root}>
       <ScreenHeader title="Conferência por IA" />
       <ScrollView contentContainerStyle={styles.body} testID="conferencia-screen">
-        <Text style={styles.lead}>A IA confere o seu CNIS e o seu PPP item por item, conforme a Lei 8.213/91, a IN PRES/INSS 128/2022, a EC 103/2019 e o Decreto 3.048/99. Cada requisito aparece como Cumprido ou Não Cumprido, com o que a pendência pode causar, como corrigir, a lista de documentos para enviar e um relatório em PDF.</Text>
-        <Text style={styles.small}>É uma conferência matemática feita por software. Não é parecer jurídico e não substitui advogado.</Text>
-        {req?.in128 ? <Text style={styles.small} testID="in128-version">IN 128 conferida no portal oficial do INSS antes de cada análise · versão atualizada em {req.in128.atualizada_em} ({req.in128.ultima_norma})</Text> : null}
+        <Text style={styles.lead}>Conferência do seu CNIS e PPP, item por item.</Text>
         <CnisPppGuide onReq={onReq} />
         {!d ? <ActivityIndicator color={colors.brandPrimary} /> : (<>
           {d.incluidas > 0 ? (
@@ -137,66 +136,46 @@ export default function Conferencia() {
           {last ? (
             <View style={styles.card} testID="conference-result">
               <Text style={styles.b}>{last.result.beneficio || "Conferência"} · {new Date(last.created_at).toLocaleDateString("pt-BR")}</Text>
-              <RelatorioExtra r={last.result} confId={last.conf_id} />
-              <Recolhivel titulo={`Itens conferidos (${last.result.itens.length})`} resumo={`${last.result.itens.filter((x: any) => !String(x.situacao || "").toLowerCase().startsWith("cumprido")).length} com pendência`} testID="conference-itens">
-              {last.result.itens.map((it, i) => {
-                const ok = /^cumprido/i.test(it.situacao);
-                return (
-                  <View key={i} style={styles.item}>
-                    <MaterialCommunityIcons name={ok ? "check-circle" : "close-circle"} size={22} color={ok ? colors.success : colors.error} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.t}><Text style={{ fontWeight: "800" }}>{it.requisito}</Text> — {ok ? "Cumprido" : "Não Cumprido"}</Text>
-                      {!ok && it.detalhe ? <Text style={styles.small}>{it.detalhe}</Text> : null}
-                      {!ok && it.base_legal ? <Text style={styles.small}>{it.base_legal}</Text> : null}
-                      {!ok && it.consequencia ? <Text style={styles.t} testID={`conf-item-consequencia-${i}`}><Text style={{ fontWeight: "800" }}>Pode resultar em: </Text>{it.consequencia}</Text> : null}
-                      {!ok && it.como_corrigir ? <Text style={styles.t} testID={`conf-item-corrigir-${i}`}><Text style={{ fontWeight: "800" }}>Como corrigir: </Text>{it.como_corrigir}</Text> : null}
-                      {!ok && it.documentos?.length ? (
-                        <View style={styles.tasks} testID={`conf-tasks-${i}`}>
-                          <Text style={[styles.small, { fontWeight: "800" }]}>Documentos para corrigir</Text>
-                          {it.documentos.map((t, j) => (
-                            <View key={j} style={styles.task} testID={`conf-task-${i}-${j}`}>
-                              <View style={styles.taskHead}>
-                                <MaterialCommunityIcons name={t.done ? "checkbox-marked" : "checkbox-blank-outline"} size={24} color={t.done ? colors.success : colors.muted} />
-                                <Text style={[styles.t, { flex: 1 }]}>{t.descricao}{t.done ? " — enviado" : ""}</Text>
-                              </View>
-                              {!t.done ? (
-                                <View style={styles.row}>
-                                  <View style={{ flex: 1 }}><PrimaryButton testID={`conf-task-photo-${i}-${j}`} title="Foto" variant="outline" loading={busy === `doc-${i}-${j}`} disabled={!!busy} onPress={() => sendDoc(i, j, t, true)} /></View>
-                                  <View style={{ flex: 1 }}><PrimaryButton testID={`conf-task-pdf-${i}-${j}`} title="PDF" variant="outline" disabled={!!busy} onPress={() => sendDoc(i, j, t, false)} /></View>
-                                </View>
-                              ) : null}
+              <RelatorioTopo testID="relatorio-extra" titulo="Conferência do CNIS / PPP" rid={last.conf_id} pendencias={pend.length}
+                resumo={[...(tp.reconhecido ? [{ rotulo: "Tempo que conta", valor: String(tp.reconhecido) }] : []), ...(tp.regra_mais_proxima ? [{ rotulo: "Regra mais próxima", valor: String(tp.regra_mais_proxima) }] : []),
+                  ...(tp.falta ? [{ rotulo: "O que falta", valor: String(tp.falta) }] : [])]} />
+              {pend.length ? (
+                <View style={styles.pend} testID="conference-pendencias">
+                  <Text style={styles.secao}>O que conferir ({pend.length})</Text>
+                  {pend.map(({ it, i }) => (
+                    <View key={i} style={styles.item} testID={`conf-item-${i}`}>
+                      <MaterialCommunityIcons name="alert-circle" size={22} color={colors.error} />
+                      <View style={{ flex: 1, gap: 4 }}>
+                        <Text style={styles.b}>{it.requisito}</Text>
+                        {it.como_corrigir ? <Text style={styles.small} numberOfLines={2} testID={`conf-item-corrigir-${i}`}>{it.como_corrigir}</Text> : null}
+                        {it.documentos?.filter((t) => !t.done).map((t, j) => (
+                          <View key={j} style={styles.task} testID={`conf-task-${i}-${j}`}>
+                            <Text style={styles.small} numberOfLines={2}>Enviar: {t.descricao}</Text>
+                            <View style={styles.row}>
+                              <View style={{ flex: 1 }}><PrimaryButton testID={`conf-task-photo-${i}-${j}`} title="Foto" variant="outline" loading={busy === `doc-${i}-${j}`} disabled={!!busy} onPress={() => sendDoc(i, j, t, true)} /></View>
+                              <View style={{ flex: 1 }}><PrimaryButton testID={`conf-task-pdf-${i}-${j}`} title="PDF" variant="outline" disabled={!!busy} onPress={() => sendDoc(i, j, t, false)} /></View>
                             </View>
-                          ))}
-                        </View>
-                      ) : null}
+                          </View>
+                        ))}
+                      </View>
                     </View>
-                  </View>
-                );
-              })}
-              </Recolhivel>
-              {last.result.conclusao ? <Balao titulo="Conclusão" icone="gavel" texto={last.result.conclusao + (last.result.normas?.length ? `\n\nBase: ${last.result.normas.join(" · ")}` : "")} testID="conference-conclusao" /> : null}
-              {last.result.conclusao_especial?.possibilidade ? <Balao titulo={`Tempo especial: ${last.result.conclusao_especial.possibilidade}`} icone="shield-check-outline" texto={last.result.conclusao_especial.fundamento || ""} previa={false} testID="conference-especial" /> : null}
-              {last.result.pontos_favoraveis?.length ? (
-                <Recolhivel titulo={`Pontos a seu favor (${last.result.pontos_favoraveis.length})`} cor={colors.success} testID="conference-favoraveis">
-                  {last.result.pontos_favoraveis.map((x, i) => <Text key={i} style={styles.t}>• {x}</Text>)}
+                  ))}
+                </View>
+              ) : <Text style={[styles.b, { color: colors.success }]} testID="conference-sem-pendencias">Nenhuma pendência nos itens conferidos.</Text>}
+              {ok.length ? (
+                <Recolhivel titulo={`Itens cumpridos (${ok.length})`} testID="conference-itens">
+                  {ok.map((it, k) => (
+                    <View key={k} style={styles.item}>
+                      <MaterialCommunityIcons name="check-circle" size={20} color={colors.success} />
+                      <Text style={[styles.t, { flex: 1 }]}>{it.requisito}</Text>
+                    </View>
+                  ))}
                 </Recolhivel>
               ) : null}
-              {last.result.sintese?.length ? (
-                <Recolhivel titulo="Síntese matemática" resumo={`${last.result.sintese.length} item(ns) que mudam o resultado`} testID="conference-sintese">
-                  {last.result.sintese.map((s, i) => <Text key={i} style={styles.t}>• {s.item}: <Text style={{ fontWeight: "800" }}>{s.efeito}</Text></Text>)}
-                </Recolhivel>
-              ) : null}
-              {last.result.criterios?.length ? <CriteriosLista itens={last.result.criterios} testID="conference-criterios" /> : null}
+              {last.result.conclusao_especial?.possibilidade ? <Text style={styles.t} testID="conference-especial"><Text style={{ fontWeight: "800" }}>Tempo especial: </Text>{last.result.conclusao_especial.possibilidade}</Text> : null}
               <QuadroTempo onMudou={() => setRegrasV((v) => v + 1)} testID="conference-quadro" />
               <RegrasTabela key={`regras-${regrasV}`} url={`/conference/${last.conf_id}/regras`} testID="conference-regras" />
-              {last.result.reanalise ? (
-                <Recolhivel titulo="Nova análise com os seus documentos" resumo={last.result.reanalise.beneficio} testID="conference-reanalise">
-                  {last.result.reanalise.explicacao ? <Text style={styles.t}>{last.result.reanalise.explicacao}</Text> : null}
-                  {last.result.reanalise.aproveitados?.length ? <Text style={styles.small}>Pode ser usado: {last.result.reanalise.aproveitados.join("; ")}</Text> : null}
-                  {last.result.reanalise.nao_aproveitados?.length ? <Text style={styles.small}>Ainda não pode ser usado: {last.result.reanalise.nao_aproveitados.join("; ")}</Text> : null}
-                </Recolhivel>
-              ) : null}
-              <TempoConferido testID="conference-tempo" />
+              <Text style={styles.small} testID="conference-completo">Base legal, consequências, síntese e linha do tempo completas estão no relatório e no parecer.</Text>
               <OfertasPagas slugs={CONECTADOS.conferencia} titulo="Deixe sua conferência mais completa" testID="conference-conectados" />
               <PrimaryButton testID="conference-pdf" title="Baixar relatório em PDF" variant="secondary" onPress={pdf}
                 icon={<MaterialCommunityIcons name="file-pdf-box" size={24} color={colors.brandPrimary} />} />
@@ -220,7 +199,9 @@ export default function Conferencia() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  body: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl },
+  body: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl, width: "100%", maxWidth: 880, alignSelf: "center" },
+  secao: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  pend: { gap: spacing.sm },
   lead: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },
   small: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 21 },
   t: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 24 },
