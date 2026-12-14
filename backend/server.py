@@ -15906,7 +15906,7 @@ import integra_contador as _ic  # noqa: E402
 
 IC_REQUISITOS = [
     ("conta_serpro", "Conta e contratação na Loja Serpro", "Contratar o Integra Contador na Loja Serpro (cobrança pós-paga por consulta)."),
-    ("ecnpj", "Certificado digital e-CNPJ válido", "e-CNPJ do escritório (procurador) válido; no modelo software-house, também o do Aposentei!."),
+    ("ecnpj", "Certificado digital e-CNPJ do escritório", "Envie o e-CNPJ A1 (.pfx) do escritório: ele assina o termo de autorização exigido pelo Serpro para o escritório pedir dados como procurador."),
     ("procuracao", "Procuração eletrônica no e-CAC", "Procuração ativa no e-CAC de cada cliente para o escritório, com os serviços fiscais e contábeis (LGPD e sigilo fiscal)."),
     ("credenciais", "Credenciais da API (Consumer Key e Secret)", "Geradas na área do cliente Serpro e guardadas com segurança no servidor (nunca no app)."),
     ("sistema", "Sistema compatível", "O Aposentei! consome as APIs do Serpro com certificado A1 e senha configurados no servidor."),
@@ -15916,10 +15916,19 @@ IC_REQUISITOS = [
 async def _ic_estado(ctx: dict) -> dict:
     o = await db.integra_contador.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
     conf = o.get("confirmacoes") or {}
-    auto = {"credenciais": _ic.credenciais_ok(), "sistema": _ic.certificado_ok() and _ic.credenciais_ok()}
+    cert = o.get("certificado") or {}
+    auto = {"credenciais": _ic.credenciais_ok(), "sistema": _ic.certificado_ok() and _ic.credenciais_ok(),
+            "ecnpj": bool(cert.get("ct")) and str(cert.get("valido_ate") or "") >= datetime.now(TZ).date().isoformat()}
     req = [{"id": i, "titulo": t, "texto": x, "ok": bool(auto[i]) if i in auto else bool(conf.get(i)), "automatico": i in auto} for i, t, x in IC_REQUISITOS]
+    mes = datetime.now(TZ).strftime("%Y-%m")
+    cons = [x async for x in db.integra_contador_cobranca.aggregate([{"$match": {"office_id": ctx["office_id"], "mes": mes}},
+                                                                     {"$group": {"_id": None, "n": {"$sum": 1}, "c": {"$sum": "$valor_centavos"}}}])]
     return {"ativo": _ic.ativo(), "pronto": _ic.ativo() and all(r["ok"] for r in req), "requisitos": req, "cnpj_autor": o.get("cnpj_autor") or ctx["office"].get("cnpj") or "",
-            "servicos": [{"id": k, "nome": v["nome"], "tipo": v["tipo"]} for k, v in _ic.SERVICOS.items()],
+            "certificado": {k: cert.get(k) for k in ("nome", "documento", "valido_ate", "enviado_em")} if cert.get("ct") else None,
+            "consumo_mes": {"requisicoes": cons[0]["n"] if cons else 0, "valor_centavos": cons[0]["c"] if cons else 0, "mes": mes},
+            "precos": {t: _ic.preco_centavos(t, 1) for t in ("Consultar", "Declarar", "Emitir")},
+            "servicos": [{"id": k, "nome": v["nome"], "tipo": v["tipo"], "grupo": v["grupo"], "campos": [{"id": c, "rotulo": r} for c, r in v.get("campos") or []],
+                          "preco_centavos": _ic.preco_centavos(v["tipo"], 1)} for k, v in _ic.SERVICOS.items()],
             "aviso": ("Integração ligada." if _ic.ativo() else "Integração preparada e ainda não ativa. Ela será ligada pela equipe quando a contratação no Serpro e o certificado estiverem prontos.")}
 
 
@@ -15948,7 +15957,7 @@ async def ic_salvar(body: IcIn, ctx=Depends(office_ctx)):
     cnpj = _ic.so_digitos(body.cnpj_autor)
     if cnpj and len(cnpj) != 14:
         raise HTTPException(status_code=400, detail={"codigo": "IC-02", "texto": "Informe o CNPJ do escritório com 14 dígitos."})
-    conf = {k: bool(v) for k, v in body.confirmacoes.items() if k in ("conta_serpro", "ecnpj", "procuracao")}
+    conf = {k: bool(v) for k, v in body.confirmacoes.items() if k in ("conta_serpro", "procuracao")}
     await db.integra_contador.update_one({"office_id": ctx["office_id"]}, {"$set": {"cnpj_autor": cnpj, "confirmacoes": conf, "atualizado_em": now_utc(), "por": ctx["user_id"]}}, upsert=True)
     return await _ic_estado(ctx)
 
@@ -16044,10 +16053,35 @@ async def _ic_pronto(ctx: dict) -> dict:
     return est
 
 
+async def _ic_token_procurador(office_id: str, cnpj_autor: str) -> str:
+    """Termo de autorização assinado com o e-CNPJ do escritório; o token vale até a meia-noite do dia seguinte (guardado até lá)."""
+    if _ic.so_digitos(cnpj_autor) == _ic.so_digitos(os.environ.get("SERPRO_CNPJ_CONTRATANTE", "")):
+        return ""  # o próprio contratante não precisa de termo
+    o = await db.integra_contador.find_one({"office_id": office_id}, {"_id": 0}) or {}
+    tk = o.get("proc_token") or {}
+    if tk.get("token") and tk.get("ate", "") > datetime.now(TZ).isoformat():
+        return _AESGCM(_PROT_KEY).decrypt(tk["nonce"], tk["token"], b"ic_proc").decode()
+    cert = o.get("certificado") or {}
+    if not cert.get("ct"):
+        raise HTTPException(status_code=409, detail={"codigo": "IC-08", "texto": "Envie o certificado e-CNPJ do escritório para assinar o termo do Serpro."})
+    pfx = _AESGCM(_PROT_KEY).decrypt(cert["nonce"], cert["ct"], b"ic_cert")
+    senha = _AESGCM(_PROT_KEY).decrypt(cert["nonce_s"], cert["senha"], b"ic_cert_s").decode()
+    amanha = (datetime.now(TZ) + timedelta(days=1)).date()
+    xml = await run_in_threadpool(_ic.assinar_termo, pfx, senha, cnpj_autor, cert.get("nome") or "", os.environ["SERPRO_CNPJ_CONTRATANTE"], "APOSENTEI", amanha.strftime("%Y%m%d"))
+    r = await run_in_threadpool(_ic.autenticar_procurador, cnpj_autor, xml)
+    if not r["token"]:
+        raise HTTPException(status_code=502, detail={"codigo": "IC-09", "texto": "O Serpro não aceitou o termo do escritório: " + ("; ".join(r["mensagens"]) or f"erro {r['status_http']}")})
+    n = os.urandom(12)
+    await db.integra_contador.update_one({"office_id": office_id}, {"$set": {"proc_token": {"nonce": n, "token": _AESGCM(_PROT_KEY).encrypt(n, r["token"].encode(), b"ic_proc"),
+                                                                                         "ate": datetime.combine(amanha, datetime.min.time(), TZ).isoformat()}}})
+    return r["token"]
+
+
 async def _ic_executar(ctx: dict, est: dict, servico: str, contribuinte: str, dados: dict) -> dict:
     sv = _ic.SERVICOS[servico]
+    tok = await _ic_token_procurador(ctx["office_id"], est["cnpj_autor"])
     try:
-        r = await run_in_threadpool(_ic.chamar, sv["tipo"], est["cnpj_autor"], contribuinte, sv, dados)
+        r = await run_in_threadpool(_ic.chamar, sv["tipo"], est["cnpj_autor"], contribuinte, sv, dados, tok)
     except Exception as e:
         logger.warning("integra contador: %s", type(e).__name__)
         raise HTTPException(status_code=502, detail={"codigo": "IC-05", "texto": "O Serpro não respondeu agora. Tente de novo em instantes."})
@@ -16055,7 +16089,116 @@ async def _ic_executar(ctx: dict, est: dict, servico: str, contribuinte: str, da
         logger.warning("integra contador: acesso negado (%s)", r["status_http"])
     await db.integra_contador_log.insert_one({"office_id": ctx["office_id"], "user_id": ctx["user_id"], "servico": servico,
                                               "contribuinte": _ic.so_digitos(contribuinte)[-4:], "status_http": r["status_http"], "em": now_utc()})
-    return {**r, "resumo": _ic.resumo(r)}
+    valor = 0
+    if r["status_http"] == 200 and sv["tipo"] in _ic.FAIXAS and not ctx.get("isento"):  # 2x o valor do Serpro, pela faixa do mês
+        mes = datetime.now(TZ).strftime("%Y-%m")
+        n = await db.integra_contador_cobranca.count_documents({"office_id": ctx["office_id"], "mes": mes, "tipo": sv["tipo"]}) + 1
+        valor = _ic.preco_centavos(sv["tipo"], n)
+        await db.integra_contador_cobranca.insert_one({"office_id": ctx["office_id"], "mes": mes, "tipo": sv["tipo"], "servico": servico, "valor_centavos": valor,
+                                                       "contribuinte": _ic.so_digitos(contribuinte)[-4:], "user_id": ctx["user_id"], "em": now_utc()})
+    return {**r, "resumo": _ic.resumo(r), "cobrado_centavos": valor}
+
+
+class IcCertIn(BaseModel):
+    pfx_b64: str = Field(min_length=100, max_length=40000)
+    senha: str = Field(min_length=1, max_length=200)
+
+
+@api.put("/office/integra-contador/certificado")
+async def ic_certificado(body: IcCertIn, ctx=Depends(office_ctx)):
+    """e-CNPJ A1 do escritório: conferido (senha, validade, CNPJ igual ao do escritório) e guardado cifrado; nunca volta para o app."""
+    _ic_contabil(ctx)
+    if ctx["role"] != "proprietario":
+        raise HTTPException(status_code=403, detail="so_dono")
+    try:
+        pfx = base64.b64decode(body.pfx_b64.split(",")[-1])
+        info = await run_in_threadpool(_ic.ler_certificado, pfx, body.senha)
+    except Exception:
+        raise HTTPException(status_code=400, detail={"codigo": "IC-10", "texto": "Não foi possível abrir o certificado. Confira o arquivo (.pfx/.p12) e a senha."})
+    if info["valido_ate"] < datetime.now(TZ).date().isoformat():
+        raise HTTPException(status_code=400, detail={"codigo": "IC-11", "texto": f"Certificado vencido em {info['valido_ate']}."})
+    o = await db.integra_contador.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "cnpj_autor": 1}) or {}
+    autor = _ic.so_digitos(o.get("cnpj_autor") or ctx["office"].get("cnpj") or "")
+    if info["documento"] and autor and info["documento"] != autor:
+        raise HTTPException(status_code=400, detail={"codigo": "IC-12", "texto": "O certificado é de outro CNPJ. Use o e-CNPJ do escritório informado acima."})
+    n1, n2 = os.urandom(12), os.urandom(12)
+    await db.integra_contador.update_one({"office_id": ctx["office_id"]}, {"$set": {
+        "certificado": {"nonce": n1, "ct": _AESGCM(_PROT_KEY).encrypt(n1, pfx, b"ic_cert"), "nonce_s": n2, "senha": _AESGCM(_PROT_KEY).encrypt(n2, body.senha.encode(), b"ic_cert_s"),
+                        **info, "enviado_em": now_utc()}, "proc_token": {}, **({"cnpj_autor": info["documento"]} if not autor and len(info["documento"]) == 14 else {})}}, upsert=True)
+    return await _ic_estado(ctx)
+
+
+class IcImportIn(BaseModel):
+    texto: str = Field(min_length=5, max_length=200000)
+
+
+@api.post("/office/integra-contador/vinculados/importar")
+async def ic_importar(body: IcImportIn, ctx=Depends(office_ctx)):
+    """Importa de uma vez: uma linha por cliente, "nome;CPF ou CNPJ" (também aceita vírgula ou tabulação, como numa planilha)."""
+    _ic_contabil(ctx)
+    ja = {r["documento"] async for r in db.integra_vinculados.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0, "documento": 1})}
+    novos, erros = [], []
+    for i, ln in enumerate(body.texto.splitlines(), 1):
+        if not ln.strip():
+            continue
+        partes = [x.strip().strip('"') for x in (re.split(r"[;\t]", ln) if re.search(r"[;\t]", ln) else ln.rsplit(",", 1)) if x.strip()]
+        doc = next((_ic.so_digitos(x) for x in partes if len(_ic.so_digitos(x)) in (11, 14) and re.fullmatch(r"[\d.\-/ ]+", x)), "")
+        nome = next((x for x in partes if not re.fullmatch(r"[\d.\-/ ]+", x)), "")[:120]
+        if not doc or len(nome) < 2:
+            if i > 1 or doc:  # a 1ª linha pode ser o cabeçalho da planilha
+                erros.append(i)
+            continue
+        if doc in ja:
+            continue
+        ja.add(doc)
+        novos.append({"office_id": ctx["office_id"], "vinc_id": f"icv_{uuid.uuid4().hex[:12]}", "nome": nome, "documento": doc, "client_id": None,
+                      "procuracao": {"status": "nao_verificada"}, "criado_em": now_utc(), "por": ctx["user_id"], "removido_em": None, "importado": True})
+    if len(novos) > 2000:
+        raise HTTPException(status_code=400, detail={"codigo": "IC-13", "texto": "Importe até 2.000 clientes por vez."})
+    if novos:
+        await db.integra_vinculados.insert_many(novos)
+    return {**(await ic_vinculados(ctx)), "importados": len(novos), "linhas_com_erro": erros[:50]}
+
+
+async def _ic_rotina_diaria():
+    """Todo dia: Caixa Postal do e-CAC de cada cliente com procuração ativa (avisa o que chegou) e alerta de procuração perto de vencer."""
+    await asyncio.sleep(120)
+    while True:
+        with suppress(Exception):
+            hoje = datetime.now(TZ).date()
+            if _ic.ativo():
+                async for cfg in db.integra_contador.find({"certificado.ct": {"$exists": True}}, {"_id": 0, "office_id": 1, "cnpj_autor": 1, "ultima_rotina": 1}):
+                    if cfg.get("ultima_rotina") == hoje.isoformat():
+                        continue
+                    off = await db.offices.find_one({"office_id": cfg["office_id"], "active": True}, {"_id": 0})
+                    if not off or off.get("kind") != "contabil":
+                        continue
+                    ctx = {"office_id": off["office_id"], "office": off, "role": "proprietario", "user_id": off["owner_user_id"]}
+                    novas, vencendo = [], []
+                    async for v in db.integra_vinculados.find({"office_id": off["office_id"], "removido_em": None, "procuracao.status": "ativa"}, {"_id": 0}):
+                        ate = _tt._data((v.get("procuracao") or {}).get("ate"))
+                        if ate and 0 <= (ate - hoje).days <= 30:
+                            vencendo.append(f"{v['nome']} ({ate.strftime('%d/%m/%Y')})")
+                        with suppress(Exception):
+                            est = await _ic_pronto(ctx)
+                            r = await _ic_executar(ctx, est, "caixa_postal_novas", v["documento"], {})
+                            d = (r.get("resposta") or {}).get("dados")
+                            d = json.loads(d) if isinstance(d, str) else d or {}
+                            ind = str((d.get("conteudo") or [{}])[0].get("indicadorMensagensNovas") if isinstance(d.get("conteudo"), list) else d.get("indicadorMensagensNovas") or "0")
+                            if ind not in ("0", "", "None"):
+                                novas.append(v["nome"])
+                                await db.integra_vinculados.update_one({"vinc_id": v["vinc_id"]}, {"$set": {"caixa_nova_em": now_utc()}})
+                    if novas:
+                        await _notify(off["owner_user_id"], "Caixa Postal do e-CAC", f"Mensagens novas de {len(novas)} cliente(s): {', '.join(novas[:5])}{'…' if len(novas) > 5 else ''}.", "info", "/office")
+                    if vencendo:
+                        await _notify(off["owner_user_id"], "Procuração perto de vencer", f"{len(vencendo)} procuração(ões) vencem em até 30 dias: {', '.join(vencendo[:5])}.", "alerta", "/office")
+                    await db.integra_contador.update_one({"office_id": off["office_id"]}, {"$set": {"ultima_rotina": hoje.isoformat()}})
+        await asyncio.sleep(3600)
+
+
+@app.on_event("startup")
+async def _ic_rotina_startup():
+    asyncio.create_task(_ic_rotina_diaria())
 
 
 @api.post("/office/integra-contador/vinculados/{vinc_id}/procuracao")

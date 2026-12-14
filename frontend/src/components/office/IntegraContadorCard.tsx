@@ -4,6 +4,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { IcVinculados } from "./IcVinculados";
+import { CertificadoIc } from "./CertificadoIc";
 
 /** Contabilidade: requisitos do Integra Contador (Serpro) e clientes vinculados por procuração. */
 export function IntegraContadorCard({ owner }: { owner: boolean }) {
@@ -43,8 +44,12 @@ export function IntegraContadorCard({ owner }: { owner: boolean }) {
         </Pressable>
         {msg ? <Text style={s.small} testID="ic-msg">{msg}</Text> : null}
       </>) : null}
-      <Text style={s.small}>Serviços previstos: {d.servicos.map((x: any) => x.nome).join(" · ")}.</Text>
-      <IcVinculados ativo={!!d.pronto} servicos={d.servicos} />
+      {owner ? <CertificadoIc cert={d.certificado} onSalvo={aplicar} /> : null}
+      <View style={s.consumo} testID="ic-consumo">
+        <Text style={s.b}>Consumo do mês: {d.consumo_mes.requisicoes} requisição(ões) · R$ {(d.consumo_mes.valor_centavos / 100).toFixed(2).replace(".", ",")}</Text>
+        <Text style={s.small}>Por requisição: consulta R$ {(d.precos.Consultar / 100).toFixed(2).replace(".", ",")} · emissão R$ {(d.precos.Emitir / 100).toFixed(2).replace(".", ",")} · declaração R$ {(d.precos.Declarar / 100).toFixed(2).replace(".", ",")} (1ª faixa). Apoio e monitoramento sem custo.</Text>
+      </View>
+      <IcVinculados ativo={!!d.pronto} servicos={d.servicos} onConsumo={() => api<any>("/office/integra-contador").then(aplicar).catch(() => {})} />
     </View>
   );
 }
@@ -54,6 +59,7 @@ const s = StyleSheet.create({
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   b: { fontSize: 15, fontWeight: "700", color: colors.onSurface },
   small: { fontSize: 14, lineHeight: 20, color: colors.muted },
+  consumo: { gap: 2, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },
   req: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.xs, borderBottomWidth: 1, borderBottomColor: colors.border },
   input: { minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, paddingHorizontal: spacing.md, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.background },
   btn: { minHeight: 48, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },

@@ -8,7 +8,9 @@ const COR: Record<string, string> = { ativa: colors.success, sem_procuracao: col
 const TXT: Record<string, string> = { ativa: "Procuração ativa", sem_procuracao: "Sem procuração", erro: "Não verificada", nao_verificada: "Procuração não verificada" };
 
 /** Clientes vinculados ao escritório no Integra Contador: cadastro (CPF/CNPJ), conferência da procuração e consultas no Serpro. */
-export function IcVinculados({ ativo, servicos }: { ativo: boolean; servicos: { id: string; nome: string }[] }) {
+const brl = (c: number) => `R$ ${(c / 100).toFixed(2).replace(".", ",")}`;
+
+export function IcVinculados({ ativo, servicos, onConsumo }: { ativo: boolean; servicos: any[]; onConsumo?: () => void }) {
   const [vs, setVs] = useState<any[] | null>(null);
   const [nome, setNome] = useState("");
   const [doc, setDoc] = useState("");
@@ -16,6 +18,11 @@ export function IcVinculados({ ativo, servicos }: { ativo: boolean; servicos: { 
   const [msg, setMsg] = useState("");
   const [aberto, setAberto] = useState<string | null>(null);
   const [res, setRes] = useState<Record<string, any>>({});
+  const [imp, setImp] = useState(false);
+  const [texto, setTexto] = useState("");
+  const [srv, setSrv] = useState<string | null>(null);
+  const [campos, setCampos] = useState<Record<string, string>>({});
+  const grupos = Array.from(new Set(servicos.map((x) => x.grupo)));
 
   const carregar = useCallback(() => { api<any>("/office/integra-contador/vinculados").then((r) => setVs(r.vinculados || [])).catch(() => setVs([])); }, []);
   useEffect(carregar, [carregar]);
@@ -34,8 +41,16 @@ export function IcVinculados({ ativo, servicos }: { ativo: boolean; servicos: { 
     setVs((x) => (x || []).map((v) => (v.vinc_id === id ? { ...v, procuracao: r.procuracao } : v)));
   });
   const consultar = (id: string, servico: string) => run(`c-${id}-${servico}`, async () => {
-    const r = await api<any>(`/office/integra-contador/vinculados/${id}/chamar`, { method: "POST", body: JSON.stringify({ servico }) });
-    setRes((x) => ({ ...x, [id]: { servico, ...r.resumo } }));
+    const sv = servicos.find((x) => x.id === servico);
+    const dados = Object.fromEntries((sv?.campos || []).map((c: any) => [c.id, (campos[c.id] || "").trim()]).filter((x: any) => x[1]));
+    const r = await api<any>(`/office/integra-contador/vinculados/${id}/chamar`, { method: "POST", body: JSON.stringify({ servico, dados }) });
+    setRes((x) => ({ ...x, [id]: { servico, cobrado: r.cobrado_centavos, ...r.resumo } }));
+    onConsumo?.();
+  });
+  const importar = () => run("imp", async () => {
+    const r = await api<any>("/office/integra-contador/vinculados/importar", { method: "POST", body: JSON.stringify({ texto }) });
+    setVs(r.vinculados); setTexto(""); setImp(false);
+    setMsg(`${r.importados} cliente(s) importado(s).${r.linhas_com_erro?.length ? ` Linhas sem nome ou CPF/CNPJ válido: ${r.linhas_com_erro.join(", ")}.` : ""}`);
   });
 
   if (vs === null) return <ActivityIndicator color={colors.brandPrimary} />;
@@ -50,7 +65,17 @@ export function IcVinculados({ ativo, servicos }: { ativo: boolean; servicos: { 
           {busy === "novo" ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>Incluir</Text>}
         </Pressable>
       </View>
-      {msg ? <Text style={[s.small, { color: colors.error }]} testID="ic-v-msg">{msg}</Text> : null}
+      <Pressable onPress={() => setImp(!imp)} style={s.rm} testID="ic-v-importar-abrir"><Text style={s.link}>{imp ? "Fechar importação" : "Importar vários (planilha)"}</Text></Pressable>
+      {imp ? (
+        <View style={{ gap: spacing.xs }}>
+          <Text style={s.small}>Uma linha por cliente: nome;CPF ou CNPJ. Pode colar direto da planilha.</Text>
+          <TextInput testID="ic-v-importar-texto" value={texto} onChangeText={setTexto} multiline placeholder={"Padaria Sol;12.345.678/0001-95\nMaria Souza;123.456.789-09"} placeholderTextColor={colors.muted} style={[s.input, { minHeight: 110, textAlignVertical: "top", paddingTop: spacing.xs }]} />
+          <Pressable testID="ic-v-importar" onPress={importar} disabled={!!busy || texto.trim().length < 5} style={[s.btn, texto.trim().length < 5 && { opacity: 0.5 }]}>
+            {busy === "imp" ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>Importar</Text>}
+          </Pressable>
+        </View>
+      ) : null}
+      {msg ? <Text style={s.small} testID="ic-v-msg">{msg}</Text> : null}
       {vs.map((v) => {
         const st = v.procuracao?.status || "nao_verificada";
         const r = res[v.vinc_id];
@@ -71,16 +96,36 @@ export function IcVinculados({ ativo, servicos }: { ativo: boolean; servicos: { 
                   <Pressable testID={`ic-v-proc-${v.vinc_id}`} onPress={() => procuracao(v.vinc_id)} disabled={!ativo || !!busy} style={[s.chip, !ativo && { opacity: 0.5 }]}>
                     {busy === `pr-${v.vinc_id}` ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.chipT}>Verificar procuração</Text>}
                   </Pressable>
-                  {servicos.filter((x) => x.id !== "procuracoes").map((x) => (
-                    <Pressable key={x.id} testID={`ic-v-srv-${v.vinc_id}-${x.id}`} onPress={() => consultar(v.vinc_id, x.id)} disabled={!ativo || st !== "ativa" || !!busy}
-                      style={[s.chip, (!ativo || st !== "ativa") && { opacity: 0.5 }]}>
-                      {busy === `c-${v.vinc_id}-${x.id}` ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.chipT}>{x.nome.split(":")[0]}</Text>}
-                    </Pressable>
-                  ))}
                 </View>
+                {grupos.filter((g) => g !== "Procurações").map((g) => (
+                  <View key={g} style={{ gap: 4 }}>
+                    <Text style={s.grupo}>{g}</Text>
+                    <View style={s.linha}>
+                      {servicos.filter((x) => x.grupo === g).map((x) => (
+                        <Pressable key={x.id} testID={`ic-v-srv-${v.vinc_id}-${x.id}`} onPress={() => (x.campos?.length ? setSrv(srv === x.id ? null : x.id) : consultar(v.vinc_id, x.id))}
+                          disabled={!ativo || st !== "ativa" || !!busy} style={[s.chip, srv === x.id && s.chipOn, (!ativo || st !== "ativa") && { opacity: 0.5 }]}>
+                          {busy === `c-${v.vinc_id}-${x.id}` ? <ActivityIndicator color={colors.brandPrimary} /> : (
+                            <Text style={[s.chipT, srv === x.id && { color: colors.onBrandPrimary }]}>{x.nome.split(": ").slice(-1)[0]}{x.preco_centavos ? ` · ${brl(x.preco_centavos)}` : ""}</Text>)}
+                        </Pressable>
+                      ))}
+                    </View>
+                    {servicos.filter((x) => x.grupo === g && x.id === srv).map((x) => (
+                      <View key={x.id} style={s.linha}>
+                        {x.campos.map((c: any) => (
+                          <TextInput key={c.id} testID={`ic-v-campo-${c.id}`} value={campos[c.id] || ""} onChangeText={(t) => setCampos((o) => ({ ...o, [c.id]: t }))} placeholder={c.rotulo}
+                            placeholderTextColor={colors.muted} style={[s.input, { flexBasis: 140 }]} />
+                        ))}
+                        <Pressable testID={`ic-v-enviar-${x.id}`} onPress={() => consultar(v.vinc_id, x.id)} disabled={!!busy || x.campos.some((c: any) => !(campos[c.id] || "").trim())}
+                          style={[s.btn, x.campos.some((c: any) => !(campos[c.id] || "").trim()) && { opacity: 0.5 }]}>
+                          <Text style={s.btnT}>Enviar</Text>
+                        </Pressable>
+                      </View>
+                    ))}
+                  </View>
+                ))}
                 {r ? <Text style={[s.small, { color: r.situacao === "ok" ? colors.success : colors.warning }]} testID={`ic-v-res-${v.vinc_id}`}>
                   {r.situacao === "ok" ? (r.tem_dados ? "Consulta feita: dados recebidos." : "Consulta feita, sem dados.") : r.situacao === "sem_permissao" ? "Sem permissão: confira a procuração e o certificado." : r.situacao === "limite" ? "Muitas consultas: aguarde um pouco." : "O Serpro recusou a consulta."}
-                  {r.mensagens?.length ? ` ${r.mensagens[0]}` : ""}</Text> : null}
+                  {r.mensagens?.length ? ` ${r.mensagens[0]}` : ""}{r.cobrado ? ` Cobrado: ${brl(r.cobrado)}.` : ""}</Text> : null}
                 <Pressable testID={`ic-v-rm-${v.vinc_id}`} onPress={() => remover(v.vinc_id)} disabled={!!busy} style={s.rm}><Text style={[s.small, { color: colors.error, fontWeight: "700" }]}>Remover da lista</Text></Pressable>
               </View>
             ) : null}
@@ -107,5 +152,8 @@ const s = StyleSheet.create({
   linha: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
   chip: { minHeight: 44, borderWidth: 1, borderColor: colors.brandPrimary, borderRadius: radius.pill, paddingHorizontal: 14, justifyContent: "center" },
   chipT: { fontSize: 14, fontWeight: "700", color: colors.brandPrimary },
+  grupo: { fontSize: 13, fontWeight: "800", color: colors.muted, textTransform: "uppercase" },
+  chipOn: { backgroundColor: colors.brandPrimary },
+  link: { fontSize: 14, fontWeight: "700", color: colors.brandPrimary },
   rm: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start" },
 });
