@@ -199,13 +199,13 @@ export default function Documents() {
             <MaterialCommunityIcons name={cats.includes("gerados") ? "chevron-up" : "chevron-down"} size={26} color={colors.muted} />
           </Pressable>
         ) : null}
-        {cats.includes("gerados") ? docs.filter((d) => GENERATED[d.kind]).map((d) => <DocCard key={d.doc_id} d={d} />) : null}
+        {cats.includes("gerados") ? docs.filter((d) => GENERATED[d.kind]).map((d) => <DocCard key={d.doc_id} d={d} onApagado={load} gerado />) : null}
       </ScrollView>
     </View>
   );
 }
 
-function DocCard({ d, onApagado }: { d: Doc; onApagado?: () => void }) {
+function DocCard({ d, onApagado, gerado }: { d: Doc; onApagado?: () => void; gerado?: boolean }) {
   const [confirma, setConfirma] = useState(false);
   const [apagando, setApagando] = useState(false);
   const [erroApagar, setErroApagar] = useState("");
@@ -239,7 +239,7 @@ function DocCard({ d, onApagado }: { d: Doc; onApagado?: () => void }) {
       </View>
       {confirma ? (
         <View style={styles.confirma} testID={`doc-excluir-confirma-${d.doc_id}`}>
-          <Text style={styles.docText}>Excluir este arquivo? Ele sai da sua pasta e não entra mais nas próximas análises.</Text>
+          <Text style={styles.docText}>{gerado ? "Excluir este documento da sua pasta? Se precisar dele de novo, gere outra vez no app." : "Excluir este arquivo? Ele sai da sua pasta e não entra mais nas próximas análises."}</Text>
           {erroApagar ? <Text style={[styles.docText, { color: colors.error }]}>{erroApagar}</Text> : null}
           <View style={{ flexDirection: "row", gap: 8 }}>
             <Pressable testID={`doc-excluir-sim-${d.doc_id}`} onPress={apagar} disabled={apagando} style={[styles.confBtn, { backgroundColor: colors.error }]} accessibilityRole="button">

@@ -1421,14 +1421,17 @@ async def list_documents(user=Depends(get_user)):
 
 @api.delete("/documents/{doc_id}")
 async def apagar_documento(doc_id: str, user=Depends(get_user)):
-    """O cliente exclui um arquivo que ele mesmo anexou. Cartas, contratos e termos gerados pelo app não podem ser excluídos."""
-    d = await db.documents.find_one({"doc_id": doc_id, "user_id": user["user_id"]}, {"_id": 0, "generated": 1, "legal_internal": 1, "kind": 1})
+    """O cliente exclui um arquivo da pasta: os que ele anexou e também os gerados pelo app (contratos, declarações, cartas).
+    Dos gerados fica uma cópia guardada no registro de exclusões, como prova do que foi assinado."""
+    d = await db.documents.find_one({"doc_id": doc_id, "user_id": user["user_id"]}, {"_id": 0})
     if not d:
         raise HTTPException(status_code=404, detail={"codigo": "DOC-01", "texto": "Arquivo não encontrado."})
-    if d.get("generated") or d.get("legal_internal") or d.get("kind") in ("carta_ppp",):
-        raise HTTPException(status_code=403, detail={"codigo": "DOC-02", "texto": "Documentos gerados pelo app não podem ser excluídos."})
+    if d.get("legal_internal"):
+        raise HTTPException(status_code=403, detail={"codigo": "DOC-02", "texto": "Este registro interno não pode ser excluído."})
+    gerado = bool(d.get("generated") or d.get("kind") in ("carta_ppp",))
     await db.documents.delete_one({"doc_id": doc_id, "user_id": user["user_id"]})
-    await db.documents_excluidos.insert_one({"doc_id": doc_id, "user_id": user["user_id"], "kind": d.get("kind"), "em": now_utc()})  # registro da exclusão
+    await db.documents_excluidos.insert_one({"doc_id": doc_id, "user_id": user["user_id"], "kind": d.get("kind"), "em": now_utc(),
+                                             "gerado": gerado, **({"copia": d} if gerado else {})})  # registro da exclusão
     return {"ok": True}
 
 
