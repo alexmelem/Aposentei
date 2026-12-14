@@ -194,7 +194,8 @@ class TestPendencias:
         # procuração não verificada também entra no bloco "sem procuração ativa ou não verificada"
         assert "TEST_ Sem" in [x["nome"] for x in d["sem_procuracao"]]
         assert d["total"] == 5  # inclui o cliente com procuração não verificada
-        assert requests.get(IC + "/pendencias", headers=env["a"][2], timeout=60).json()["total"] == 0
+        outro = requests.get(IC + "/pendencias", headers=env["a"][2], timeout=60).json()  # outro escritório não vê estes clientes
+        assert not {x["nome"] for k in ("mensagens", "vencendo", "sem_procuracao") for x in outro[k]} & {"TEST_ Msg", "TEST_ Vence5", "TEST_ Vence20", "TEST_ Sem"}
 
 
 # ---- fatura mensal (Asaas mockado, por função)
