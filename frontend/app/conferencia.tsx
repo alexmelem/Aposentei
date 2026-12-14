@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { CriteriosLista } from "@/src/components/servico/CriteriosLista";
+import { RegrasTabela } from "@/src/components/servico/RegrasTabela";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -184,6 +185,7 @@ export default function Conferencia() {
                 </Recolhivel>
               ) : null}
               {last.result.criterios?.length ? <CriteriosLista itens={last.result.criterios} testID="conference-criterios" /> : null}
+              <RegrasTabela url={`/conference/${last.conf_id}/regras`} testID="conference-regras" />
               {last.result.reanalise ? (
                 <Recolhivel titulo="Nova análise com os seus documentos" resumo={last.result.reanalise.beneficio} testID="conference-reanalise">
                   {last.result.reanalise.explicacao ? <Text style={styles.t}>{last.result.reanalise.explicacao}</Text> : null}

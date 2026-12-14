@@ -274,7 +274,7 @@ def _ate_ec(cs: set) -> int:
     return sum(1 for c in cs if c <= (2019, 11))
 
 
-def tempo_dos_vinculos(cnis: list, ctps: list, remuneracoes: list, hoje: date, ler_data, contar_remuneracoes: bool = True) -> dict:
+def tempo_dos_vinculos(cnis: list, ctps: list, remuneracoes: list, hoje: date, ler_data, contar_remuneracoes: bool = True, excluir: set = frozenset()) -> dict:
     """Tempo de contribuição contado por competência (mês), sem contar duas vezes o mesmo mês.
     Vínculo do CNIS sem data de saída: vale até a última contribuição (remuneração) do próprio vínculo; sem ela,
     até a última competência paga do CNIS. Carteira sem baixa: vínculo ainda aberto (até hoje)."""
@@ -296,6 +296,9 @@ def tempo_dos_vinculos(cnis: list, ctps: list, remuneracoes: list, hoje: date, l
         fim = min(fim, hoje)
         cs_cnis |= _comps(ini, fim)
         det.append({**v, "fim_considerado": fim.isoformat(), "fonte_fim": fonte})
+    antes = (len(cs_cnis), _ate_ec(cs_cnis))
+    tiradas = cs_cnis & set(excluir)  # competências com pendência no CNIS (abaixo do mínimo, bloqueada): não contam enquanto não forem acertadas
+    cs_cnis -= tiradas
     cs_ctps = set()
     for v in ctps:
         ini = ler_data(v.get("inicio"))
@@ -317,7 +320,9 @@ def tempo_dos_vinculos(cnis: list, ctps: list, remuneracoes: list, hoje: date, l
             "so_na_carteira_meses": len(cs_tudo - cs_cnis), "vinculos_cnis": det,
             "avisos_fim": [{"empregador": v.get("empregador"), "fim_considerado": v["fim_considerado"], "fonte_fim": v["fonte_fim"]}
                            for v in det if v["fonte_fim"] in ("ultima_contribuicao", "ultima_do_cnis") and v.get("fonte") != "guia"],
-            "media_centavos": (sum(soma) // len(soma)) if soma else None, "competencias_com_salario": len(soma)}
+            "media_centavos": (sum(soma) // len(soma)) if soma else None, "competencias_com_salario": len(soma),
+            **({"pendencia": {"meses": len(tiradas), "tc_antes": antes[0], "tc_depois": len(cs_cnis), "tc_ec_antes": antes[1], "tc_ec_depois": _ate_ec(cs_cnis),
+                              "competencias": [f"{m:02d}/{y}" for y, m in sorted(tiradas)][:60]}} if tiradas else {})}
 
 
 def ctc_impacto(sexo, nasc, tc, tc_ec, hoje, continua, media_centavos, categoria, extra, meses, ate_ec) -> dict:

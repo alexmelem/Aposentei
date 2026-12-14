@@ -30,6 +30,7 @@ const KINDS = [
   { key: "carta_inss", label: "Carta do INSS (concessão ou negativa)", cat: "comprovacao" },
   { key: "extrato_pagamento", label: "Extrato de pagamento do benefício", cat: "comprovacao" },
   { key: "guia_inss", label: "Guia de pagamento do INSS (GPS, carnê ou DAS)", cat: "comprovacao" },
+  { key: "ctc", label: "CTC – Certidão de Tempo de Contribuição (servidor)", cat: "comprovacao" },
   { key: "decisao_junta", label: "Decisão da Junta de Recursos (recurso negado)", cat: "comprovacao" },
   { key: "laudo", label: "Laudo médico (perícia)", cat: "medicos" },
   { key: "atestado", label: "Atestado médico", cat: "medicos" },

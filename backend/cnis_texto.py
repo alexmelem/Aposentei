@@ -174,16 +174,19 @@ def para_simulacao(c: dict) -> dict:
             soma[x["competencia"]] = round(soma.get(x["competencia"], 0) + x["valor"], 2)
         ext = [x["competencia"] for x in v["remuneracoes"] if "PREM-EXT" in x.get("indicadores", [])]
         for sg, cs in excl.items():
-            pend.append({"vinculo": rotulo, "sigla": sg, "texto": SIGLA_TXT[sg] + f" — {len(cs)} competência(s), fora da média: {', '.join(cs[:6])}{'…' if len(cs) > 6 else ''}"})
+            pend.append({"vinculo": rotulo, "sigla": sg, "_comps": cs, "texto": SIGLA_TXT[sg] + f" — {len(cs)} competência(s), fora do tempo e da média: {', '.join(cs[:6])}{'…' if len(cs) > 6 else ''}"})
         if ext:
             pend.append({"vinculo": rotulo, "sigla": "PREM-EXT", "texto": SIGLA_TXT["PREM-EXT"] + f" — {len(ext)} competência(s)"})
         vs.append({"empregador": v["empregador"], "inicio": v["inicio"], "fim": v["fim"], "ultima": v["ultima"]})
+    pend_comps = sorted({c for p_ in pend for c in p_.get("_comps", [])} - set(soma), key=lambda k: (k[3:], k[:2]))  # sem outro vínculo válido no mês
+    for p_ in pend:
+        p_.pop("_comps", None)
     rgps = set().union(*[meses_do_vinculo(v) for v in vs]) if vs else set()
     for f, v in zip(fora, [v for v in c["vinculos"] if "PRPPS" in v.get("indicadores", [])]):  # regime próprio: o que a CTC poderia trazer
         mm = meses_do_vinculo(v)
         livre = mm - rgps  # concomitante com o INSS não conta duas vezes (Lei 8.213/1991, art. 96, II)
         f.update({"inicio": v.get("inicio"), "fim": v.get("fim") or v.get("ultima") or "", "meses": len(mm), "aproveitaveis": len(livre),
                   "ate_ec": sum(1 for x in livre if x < (2019, 11) or x == (2019, 11)), "concomitantes": len(mm & rgps), "sem_fim": not (v.get("fim") or v.get("ultima"))})
-    return {"nascimento": c.get("nascimento") or "", "sexo": "", "vinculos": vs, "concomitancias": concomitancias(vs),
+    return {"nascimento": c.get("nascimento") or "", "sexo": "", "vinculos": vs, "concomitancias": concomitancias(vs), "comp_pendentes": pend_comps,
             "remuneracoes": [{"competencia": k, "valor": val} for k, val in sorted(soma.items(), key=lambda kv: (kv[0][3:], kv[0][:2]))],
-            "pendencias": pend, "fora_do_inss": fora, "fonte": "texto_do_extrato", "v": 4}
+            "pendencias": pend, "fora_do_inss": fora, "fonte": "texto_do_extrato", "v": 5}

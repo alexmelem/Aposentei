@@ -21,6 +21,8 @@ const br = (iso?: string | null) => (iso ? iso.split("-").reverse().join("/") : 
 export type Prefill = { sexo?: string; nascimento?: string; tc: number; tc_ec: number; media_centavos?: number | null };
 
 /** Simulador alimentado pelo CNIS (com remunerações) e pela carteira: lê, mostra divergências e gera o requerimento de acerto. */
+const anosMeses = (m: number) => `${Math.floor((m || 0) / 12)}a ${(m || 0) % 12}m`;
+
 export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; testID: string }) {
   const [r, setR] = useState<any>(null);
   const [base, setBase] = useState<Base>("melhor");
@@ -149,6 +151,19 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
               {r.avisos_fim.map((a: any, i: number) => (
                 <Text key={i} style={s.small}><Text style={s.b}>{a.empregador}</Text>: {a.texto}</Text>
               ))}
+            </Recolhivel>
+          ) : null}
+          {r.tempo?.pendencia?.meses ? (
+            <Recolhivel titulo={`Meses com pendência tirados do tempo (${r.tempo.pendencia.meses})`} cor={colors.warning} testID={`${testID}-tempo-pendencia`}
+              resumo={`Tempo no CNIS: ${anosMeses(r.tempo.pendencia.tc_antes)} → ${anosMeses(r.tempo.pendencia.tc_depois)}`}>
+              <Text style={s.small}>Contribuições abaixo do mínimo ou bloqueadas no CNIS não contam enquanto não forem acertadas (complementar, agrupar ou provar). Sem elas o tempo cai {anosMeses(r.tempo.pendencia.tc_antes - r.tempo.pendencia.tc_depois)}{r.tempo.pendencia.tc_ec_antes !== r.tempo.pendencia.tc_ec_depois ? `; em 13/11/2019: ${anosMeses(r.tempo.pendencia.tc_ec_antes)} → ${anosMeses(r.tempo.pendencia.tc_ec_depois)}` : ""}.</Text>
+              <Text style={s.small}>Competências: {r.tempo.pendencia.competencias.join(", ")}</Text>
+            </Recolhivel>
+          ) : null}
+          {r.tempo?.ctc ? (
+            <Recolhivel titulo="CTC do regime próprio somada" resumo={`+${anosMeses(r.tempo.ctc.meses_somados)} no tempo (a certidão traz ${anosMeses(r.tempo.ctc.meses_certidao)})`} cor={colors.success} testID={`${testID}-ctc-somada`}>
+              <Text style={s.small}>Só entra o tempo que não coincide com o INSS (Lei 8.213/1991, art. 96, II).</Text>
+              {r.tempo.ctc.periodos.map((p: any, i: number) => <Text key={i} style={s.small}>• {p.empregador}: {p.inicio.split("-").reverse().join("/")} a {p.fim.split("-").reverse().join("/")}</Text>)}
             </Recolhivel>
           ) : null}
           {r.fora_do_inss?.length ? (

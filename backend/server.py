@@ -460,19 +460,19 @@ DOC_CATEGORY = {
     "certidao_nascimento": "pessoais", "certidao_obito": "pessoais",
     "laudo": "medicos", "atestado": "medicos", "exame": "medicos", "receita": "medicos", "foto_paciente": "medicos",
     "cnis": "comprovacao", "ctps": "comprovacao", "ppp": "comprovacao", "cadunico": "comprovacao", "cat": "comprovacao", "guia_inss": "comprovacao", "contrato_trabalho": "comprovacao",
-    "carta_inss": "comprovacao", "extrato_pagamento": "comprovacao", "ltcat": "comprovacao",
+    "carta_inss": "comprovacao", "extrato_pagamento": "comprovacao", "ltcat": "comprovacao", "ctc": "comprovacao",
 }
 # tipo identificado pela leitura automática -> tópico (kind) do app
 DETECTED_KIND = {"laudo_medico": "laudo", "laudo": "laudo", "rg": "rg", "cnh": "rg", "cpf": "cpf", "cnis": "cnis", "comprovante_residencia": "comprovante",
                  "comprovante": "comprovante", "carteira_trabalho": "ctps", "ctps": "ctps", "certidao_obito": "certidao_obito", "atestado": "atestado",
                  "receita": "receita", "exame": "exame", "ppp": "ppp", "cadunico": "cadunico", "certidao_nascimento": "certidao_nascimento",
                  "certidao_casamento": "certidao_casamento", "cat": "cat", "guia_inss": "guia_inss", "gps": "guia_inss",
-                 "carta_inss": "carta_inss", "carta_concessao": "carta_inss", "carta_indeferimento": "carta_inss", "extrato_pagamento": "extrato_pagamento", "hiscre": "extrato_pagamento"}
+                 "ctc": "ctc", "certidao_tempo_contribuicao": "ctc", "carta_inss": "carta_inss", "carta_concessao": "carta_inss", "carta_indeferimento": "carta_inss", "extrato_pagamento": "extrato_pagamento", "hiscre": "extrato_pagamento"}
 KIND_LABEL = {"rg": "RG ou CNH", "cpf": "CPF", "comprovante": "Comprovante de residência", "laudo": "Laudo médico", "atestado": "Atestado médico",
               "exame": "Exames", "receita": "Receitas", "cnis": "CNIS com remunerações (extrato do INSS)", "ctps": "Carteira de Trabalho", "ppp": "PPP (da empresa)",
               "cadunico": "CadÚnico (Folha Resumo)", "cat": "CAT (acidente de trabalho)", "contrato_trabalho": "Contrato de trabalho",
               "certidao_obito": "Certidão de óbito", "certidao_nascimento": "Certidão de nascimento (ou termo de guarda/adoção)",
-              "certidao_casamento": "Certidão de casamento", "guia_inss": "Comprovante de pagamento do INSS (guia)", "foto_paciente": "Foto para o médico", "audio_paciente": "Áudio para o médico", "outros": "Outro documento",
+              "certidao_casamento": "Certidão de casamento", "guia_inss": "Comprovante de pagamento do INSS (guia)", "ctc": "CTC – Certidão de Tempo de Contribuição (servidor)", "foto_paciente": "Foto para o médico", "audio_paciente": "Áudio para o médico", "outros": "Outro documento",
               "carta_inss": "Carta do INSS (concessão ou negativa)", "extrato_pagamento": "Extrato de pagamento do benefício",
               "decisao_junta": "Decisão da Junta de Recursos (recurso negado)",
               "nf": "Notas fiscais emitidas", "pgdas": "Extrato do PGDAS-D ou DAS", "cartao_cnpj": "Cartão CNPJ",
@@ -9121,11 +9121,54 @@ async def conference_pdf(conf_id: str, user=Depends(get_user)):
         raise HTTPException(status_code=404, detail="not_found")
     if c["created_at"].tzinfo is None:
         c["created_at"] = c["created_at"].replace(tzinfo=timezone.utc)
-    pdf = await run_in_threadpool(_conference_pdf_novo, user, c)
+    rg = {}
+    with suppress(Exception):
+        rg = await _regras_do_cliente(user["user_id"])
+    pdf = await run_in_threadpool(_conference_pdf_novo, user, c, rg)
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="conferencia_{conf_id}.pdf"'})
 
 
-def _conference_pdf_novo(user: dict, c: dict) -> bytes:
+async def _regras_do_cliente(user_id: str) -> dict:
+    """Regras de aposentadoria a partir do que o app já leu do cliente (simulação salva ou o CNIS): cada regra com o que foi cumprido."""
+    sim = await db.simulacoes.find_one({"user_id": user_id}, {"_id": 0})
+    if sim and (sim.get("resultado") or {}).get("regras") and sim.get("entrada"):
+        return _rel_simulacao(sim)
+    lei = (sim or {}).get("leitura") or {}
+    if not lei.get("tempo"):
+        cn = await _docs_de(user_id, "cnis")
+        if not cn:
+            return {}
+        lc = await _ler_doc(cn[0], SIM_CNIS_PROMPT, "leitura_sim")
+        cnis = _vin_ia(lc.get("vinculos"))
+        rem = [{"competencia": x["competencia"], "valor": float(x["valor"])} for x in lc.get("remuneracoes") or [] if isinstance(x, dict) and re.fullmatch(r"\d{2}/\d{4}", str(x.get("competencia") or ""))]
+        if not cnis:
+            return {}
+        hoje = datetime.now(TZ).date()
+        excl = {(int(c[3:]), int(c[:2])) for c in lc.get("comp_pendentes") or []}
+        lei = {"tempo": _sim.tempo_dos_vinculos(cnis, [], rem, hoje, _vin._d, excluir=excl), "nascimento": (_vin._d(lc.get("nascimento")) or date(1900, 1, 1)).isoformat() if _vin._d(lc.get("nascimento")) else None,
+               "sexo": (lc.get("sexo") or "").upper()[:1] or await _user_sexo(user_id)}
+    t = (lei.get("tempo") or {}).get("com_carteira") or {}
+    if not (lei.get("nascimento") and lei.get("sexo") in ("F", "M") and t.get("tc")):
+        return {}
+    b = SimIn(sexo=lei["sexo"], nascimento=lei["nascimento"][:10], tc_anos=t["tc"] // 12, tc_meses=t["tc"] % 12, tc_ec_anos=t["tc_ec"] // 12, tc_ec_meses=t["tc_ec"] % 12,
+              media_centavos=(lei.get("tempo") or {}).get("media_centavos") or 0)
+    r = _simular(b)
+    _sim_ctc(r, b, lei)
+    return _rel_simulacao({"entrada": b.model_dump(), "resultado": r})
+
+
+@api.get("/conference/{conf_id}/regras")
+async def conference_regras(conf_id: str, user=Depends(get_user)):
+    """Tabela de regras de aposentadoria para a tela da conferência (o que foi cumprido em cada uma)."""
+    if not await db.conferences.find_one({"conf_id": conf_id, "user_id": user["user_id"]}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="not_found")
+    with suppress(Exception):
+        rg = await _regras_do_cliente(user["user_id"])
+        return {k: rg.get(k) for k in ("regras_analise", "inaplicaveis", "resumo", "subtitulo")}
+    return {}
+
+
+def _conference_pdf_novo(user: dict, c: dict, regras: Optional[dict] = None) -> bytes:
     """Conferência do CNIS/PPP no modelo novo; o modelo antigo fica só como reserva."""
     r = c.get("result") or {}
     tp = r.get("tempo") if isinstance(r.get("tempo"), dict) else {}
@@ -9153,6 +9196,7 @@ def _conference_pdf_novo(user: dict, c: dict) -> bytes:
               {"titulo": "Pontos a favor do segurado", "paragrafos": [f"• {x}" for x in (r.get("pontos_favoraveis") or [])[:20]]},
               {"titulo": "Conclusão", "paragrafos": [r.get("conclusao") or ""] + ([f"Tempo especial: {ce['possibilidade']}. {ce.get('fundamento') or ''}"] if ce.get("possibilidade") else [])}]
     rel = {"titulo": "Conferência do CNIS / PPP", "resumo": resumo, "achados": ach, "blocos": blocos, "secoes": secoes,
+           **{k: (regras or {})[k] for k in ("regras_analise", "inaplicaveis", "grafico", "quadros") if (regras or {}).get(k)},
            "criterios": [x for x in r.get("criterios") or [] if isinstance(x, dict)],
            "roteiro": [{"texto": (x.get("passo") or "") + (f" ({x['por_que']})" if x.get("por_que") else ""), "onde": " · ".join(v for v in (x.get("onde"), x.get("prazo")) if v)} for x in _plano_conf(r)],
            "base_legal": [str(x) for x in r.get("normas") or []],
@@ -14905,7 +14949,7 @@ def _sim_ctc(r: dict, body: "SimIn", lei: dict):
     if lei.get("concomitancias"):
         r["concomitancias"] = lei["concomitancias"]
     fora = [f for f in lei.get("fora_do_inss") or [] if isinstance(f, dict)]
-    if not fora:
+    if not fora or lei.get("ctc_lida"):  # CTC já enviada: o tempo dela já está somado
         return
     with suppress(Exception):
         nasc = date.fromisoformat(body.nascimento)
@@ -15152,6 +15196,12 @@ SIM_CTPS_PROMPT = (
     "fim vazio quando não houver data de saída. Não invente datas.")
 
 
+CTC_PROMPT = (
+    "Você lê uma Certidão de Tempo de Contribuição (CTC) de regime próprio (servidor público). Responda SOMENTE JSON: "
+    '{"orgao":"","periodos":[{"inicio":"dd/mm/aaaa","fim":"dd/mm/aaaa","orgao":""}],"tempo_liquido_dias":0}. '
+    "Liste cada período certificado (a frequência/tempo líquido aproveitado), sem os períodos marcados como não aproveitáveis. Não invente datas.")
+
+
 GUIA_PROMPT = (
     "Você lê guias de pagamento do INSS (GPS, carnê ou DAS do MEI), em foto ou PDF. Responda SOMENTE JSON: "
     '{"guias":[{"competencia":"mm/aaaa","codigo_pagamento":"","valor":0.0,"data_pagamento":"dd/mm/aaaa","autenticacao":true}]}. '
@@ -15249,7 +15299,8 @@ async def simulacao_documentos(user=Depends(get_user)):
     cnis = _vin_ia(lc.get("vinculos"))
     if not cnis:
         raise HTTPException(status_code=422, detail={"codigo": "SD-02", "texto": "Não conseguimos ler os vínculos do CNIS. Envie o PDF baixado do Meu INSS (CNIS com remunerações)."})
-    ids = [cn[0]["doc_id"]] + [d["doc_id"] for d in await _docs_de(user["user_id"], "ctps", 6)] + [d["doc_id"] for d in await _docs_de(user["user_id"], "guia_inss", 120)]
+    ids = [cn[0]["doc_id"]] + [d["doc_id"] for d in await _docs_de(user["user_id"], "ctps", 6)] + [d["doc_id"] for d in await _docs_de(user["user_id"], "guia_inss", 120)] \
+        + [d["doc_id"] for d in await _docs_de(user["user_id"], "ctc", 4)]
     await _cobrar_leitura_ia({"user_id": user["user_id"]}, "simulacao-beneficio", [("|".join(ids).encode(), "")])  # leitura por IA: 1 crédito (os mesmos documentos não cobram de novo)
     ctps = []
     for l in await asyncio.gather(*[_ler_doc(d, SIM_CTPS_PROMPT, "leitura_sim") for d in await _docs_de(user["user_id"], "ctps", 6)]):  # leituras em paralelo
@@ -15268,7 +15319,20 @@ async def simulacao_documentos(user=Depends(get_user)):
     gv = _guias_fora_do_cnis(guias, rem)  # competência paga por guia que não está no CNIS entra sozinha
     cnis += gv["vinculos"]
     rem += gv["remuneracoes"]
-    t = _sim.tempo_dos_vinculos(cnis, ctps, rem, hoje, _vin._d)
+    ctc_vs = []  # CTC do regime próprio: soma na hora; os meses que coincidem com o INSS não contam duas vezes (contagem por mês)
+    for l in await asyncio.gather(*[_ler_doc(d, CTC_PROMPT, "leitura_ctc") for d in await _docs_de(user["user_id"], "ctc", 4)]):
+        for p_ in l.get("periodos") or []:
+            if isinstance(p_, dict) and _vin._d(p_.get("inicio")) and _vin._d(p_.get("fim")):
+                ctc_vs.append({"empregador": f"CTC – {p_.get('orgao') or l.get('orgao') or 'regime próprio'}"[:120], "inicio": _vin._d(p_["inicio"]).isoformat(),
+                               "fim": _vin._d(p_["fim"]).isoformat(), "ultima": None, "fonte": "ctc"})
+    excl = {(int(c[3:]), int(c[:2])) for c in lc.get("comp_pendentes") or [] if re.fullmatch(r"\d{2}/\d{4}", str(c))}
+    t0 = _sim.tempo_dos_vinculos(cnis, ctps, rem, hoje, _vin._d)
+    sem_ctc = t0["com_carteira"]
+    cnis += ctc_vs
+    t = _sim.tempo_dos_vinculos(cnis, ctps, rem, hoje, _vin._d, excluir=excl)
+    if ctc_vs:
+        t["ctc"] = {"periodos": ctc_vs, "meses_somados": t["com_carteira"]["tc"] - sem_ctc["tc"] + t.get("pendencia", {}).get("meses", 0),
+                    "meses_certidao": sum(_vin_meses(v, hoje) for v in ctc_vs)}
     tetos = [((int(n["inicio"][:4]), int(n["inicio"][5:7])), float(n["valor"])) async for n in db.norm_items.find({"serie": "teto_contribuicao", "status": "vigente"}, {"_id": 0, "inicio": 1, "valor": 1})]
     mc = _corr.media_corrigida(rem, await _inpc(), hoje, tetos)
     if mc.get("media_centavos"):
@@ -15289,7 +15353,7 @@ async def simulacao_documentos(user=Depends(get_user)):
            "tempo": t, "tem_ctps": bool(ctps), "divergencias": ((comp or {}).get("divergencias") or []) + gv["divergencias"], "resumo_divergencias": (comp or {}).get("resumo"),
            "guias": {"lidas": len(guias), "fora_do_cnis": gv["competencias"], "ja_no_cnis": gv["ja_no_cnis"], "sem_pagamento": gv["sem_pagamento"], "duplicadas": gv["duplicadas"]},
            "vinculos_ctps": ctps, "vinculos": lista, "remuneracoes": rem, "lido_em": now_utc().isoformat(),
-           "pendencias_cnis": lc.get("pendencias") or [], "fora_do_inss": lc.get("fora_do_inss") or [], "concomitancias": lc.get("concomitancias") or [],
+           "pendencias_cnis": lc.get("pendencias") or [], "fora_do_inss": [] if ctc_vs else (lc.get("fora_do_inss") or []), "ctc_lida": bool(ctc_vs), "concomitancias": lc.get("concomitancias") or [],
            "avisos_fim": [{**a, "texto": _vin.AVISO_FIM_ESTIMADO.format(fim=_vin._br(a["fim_considerado"]))} for a in t.get("avisos_fim") or []]}
     await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "leitura": out}}, upsert=True)
     return out
