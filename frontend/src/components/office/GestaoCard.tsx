@@ -177,7 +177,7 @@ export function GestaoCard({ kind, abaInicial, tipoInicial }: { kind: string; ab
       {kind === "empresa" && ativ ? (
         <View style={cs.card} testID="gestao-ativ">
           <Text style={cs.label}>O que a empresa faz</Text>
-          <Opcoes itens={[["servico", "Presta serviço"], ["comercio", "Vende produtos (estoque)"], ["ambos", "Os dois"]]} valor={ativ} onMudar={mudarAtiv} prefixo="gestao-ativ" />
+          <Opcoes itens={[["servico", "Presta serviço"], ["comercio", "Vende produtos"], ["ambos", "Os dois"]]} valor={ativ} onMudar={mudarAtiv} prefixo="gestao-ativ" />
           <Text style={cs.p}>{ativ === "servico" ? "Notas de serviço (NFS-e), contratos e cobrança." : ativ === "comercio" ? "Estoque com preço, venda que já lança o valor a receber e aviso de reposição." : "Notas de serviço e estoque juntos."} O CRM acompanha a escolha.</Text>
           {errAtiv ? <Text style={cs.err} testID="gestao-ativ-erro">{errAtiv}</Text> : null}
         </View>
