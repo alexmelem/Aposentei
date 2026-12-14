@@ -16147,6 +16147,17 @@ def _aplicar_tipos(e: dict, q: Optional[dict]) -> dict:
     e = {**e, "esp_meses": min(720, m.get("especial", 0)), "mag_meses": min(720, m.get("professor", 0)), "rur_meses": min(720, m.get("rural", 0)),
          "pcd_meses": min(720, m.get("deficiente", 0)) or e.get("pcd_meses") or 0, "_tipos": True}
     cp = q.get("categoria_principal") or "geral"
+    cands = list(dict.fromkeys([cp] + [t for t in ("especial", "professor", "rural", "deficiente") if m.get(t)]))
+    if len(cands) > 1:  # outro tipo escolhido pode dar direito antes (ex.: especial 15 com professor na maior parte): usa o melhor
+        def nota(c):
+            with suppress(Exception):
+                x = {**e, "categoria": "pcd" if c == "deficiente" else c}
+                rs = _simular(SimIn(**{k: v for k, v in x.items() if k in SimIn.model_fields})).get("regras") or []
+                ok = [r.get("valor_estimado_centavos") or 0 for r in rs if r.get("ja_cumpre")]
+                fut = sorted(r["cumpre_em"] for r in rs if r.get("cumpre_em"))
+                return (1, max(ok), "") if ok else (0, 0, "".join(chr(255 - ord(ch)) for ch in fut[0])) if fut else (-1, 0, "")
+            return (-2, 0, "")
+        cp = max(cands, key=nota)
     e["categoria"] = "pcd" if cp == "deficiente" else cp
     if q.get("grau_especial") in (15, 20, 25):
         e["grau_especial"] = q["grau_especial"]
@@ -16210,7 +16221,7 @@ async def tempo_quadro(user=Depends(get_user)):
     q = await _tempo_do_usuario(uid)
     cen, provas = [], []
     if q:
-        kinds = {d.get("kind") async for d in db.documents.find({"user_id": uid, "generated": {"$ne": True}}, {"_id": 0, "kind": 1})}
+        kinds = {d.get("kind") async for d in db.documents.find({"user_id": uid, "generated": {"$ne": True}, "superseded_at": {"$exists": False}}, {"_id": 0, "kind": 1})}
         for p in q["periodos"]:
             pv = _PROVA_TIPO.get(p["tipo"])
             p["prova"] = {"pede": pv[1], "kind": pv[0][0], "tem": bool(kinds & set(pv[0]))} if pv else None

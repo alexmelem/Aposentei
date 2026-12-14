@@ -52,7 +52,7 @@ export function QuadroTempo({ onMudou, testID = "quadro-tempo" }: { onMudou?: ()
         <View key={p.chave} style={s.card} testID={`${testID}-periodo-${p.n}`}>
           <View style={s.top}>
             <View style={s.info}>
-              <Text style={s.nome} numberOfLines={1}>{p.descricao}</Text>
+              <Text style={s.nome} numberOfLines={2}>{p.descricao}</Text>
               <Text style={s.small}>{p.inicio} a {p.fim} · {amd(p.convertido)}</Text>
             </View>
             <Pressable onPress={() => setAberto(aberto === p.chave ? null : p.chave)} style={[s.tipo, p.origem === "cliente" ? s.tipoOk : s.tipoSug]}
@@ -110,7 +110,7 @@ export function QuadroTempo({ onMudou, testID = "quadro-tempo" }: { onMudou?: ()
           <View style={s.grade}>
             {cen.map((c, i) => (
               <View key={i} style={[s.cen, i === 0 && s.cenOn]} testID={`${testID}-cenario-${i}`}>
-                <Text style={s.cenTit} numberOfLines={1}>{c.rotulo}</Text>
+                <Text style={s.cenTit} numberOfLines={2}>{c.rotulo}</Text>
                 <Text style={[s.cenSit, { color: c.situacao.startsWith("Já") ? colors.success : colors.onSurface }]} numberOfLines={1}>{c.situacao}</Text>
                 <Text style={s.small} numberOfLines={1}>{c.valor_centavos ? brl(c.valor_centavos) : c.regra}</Text>
               </View>

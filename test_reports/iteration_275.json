@@ -1,0 +1,40 @@
+{
+  "summary": "Retested the iter274 fixes and the new slimmed-down /conferencia screen. Backend: test_iter274_tempo_tipos.py passes 10/10 and the new test_iter275_tipos_reteste.py passes 11/11. Especial 15 or 20 (on period 0 alone, or on the whole 34-year career) no longer empties /regras, and 'Direito adquirido: especial de 15/20 anos' shows up. Deficiente grave passes grau_deficiencia='grave' and the PcD rules appear. With Professor as the main type, the converted especial time changes the 'Com os tipos' scenario (55a1m, Já pode se aposentar) versus 'Sem Especial' (34a6m, A partir de 14/12/2031). sugestao:true goes back to origem 'sugerido' and the change persists. The PDF cache is cleared on PUT (the PDF changes after a type switch and shows Especial 1,40). Proof kinds are declaracao_magisterio, autodeclaracao_rural, ppp (ltcat also accepted) and laudo. generated=true does not count as proof. The parecer PDF is complete. Frontend (390x844 and 1366x900): lead, RelatorioTopo with the summary, 'O que conferir (2)' showing only pendências (como corrigir capped at 2 lines, Foto/PDF per missing document, 64px tall), 'Itens cumpridos' collapsed, collapsible 'Tipo de cada vínculo' section, type chip 44px tall that stays inside the card (wraps to its own line when the label is long), Especial 15, Deficiente grave, 'Voltar à sugestão', the Enviar button opening /documents?kind=declaracao_magisterio with the chip selected and the list expanded, the 'Com e sem cada tipo' grid (1 column on mobile, 2 on PC), the rules table and the 'Base legal...' sentence. Content is limited to 848px and centered on PC. No horizontal scroll (scrollWidth equals the viewport) and no page errors. Remaining issues: superseded generated declarations count as proof; the 'Apos. Deficiente' and 'Magistério' labels still differ from the requested Normal/Especial/Professor/Rural/Deficiente.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/tempo/quadro (provas.tem)", "issue": "A generated declaration counts as proof once it has been superseded. _generate_declarations (server.py:9905) marks the previous version generated:False + superseded_at, and tempo_quadro (server.py:16213) only filters generated != True. Reproduced: a doc {kind:'autodeclaracao_rural', generated:False, superseded_at} made the rural proof tem=true. The same applies to any DECL_KINDS that maps to a proof."},
+      {"endpoint": "_ROT_TIPO (server.py:16173) / PDF totals", "issue": "The deficiente label is 'Apos. Deficiente', not 'Deficiente' as requested. It appears in the chip, the options, 'Sem Apos. Deficiente (como Normal)' (cut off at 390px) and the proof list. The PDF's period table says 'Professor', but its totals row still reads 'Magistério' (and 'Base do cálculo: professor (magistério)'). test_iter274 test_01 still asserts 'Magistério' in the totals and 'Apos. Deficiente'."},
+      {"endpoint": "GET /api/conference/{id}/regras", "issue": "Only the rules of the main category are listed. With Especial 15 on 15a6m (1990-2005) plus 19a of Professor, the main category is professor, so the 'Direito adquirido: especial de 15 anos' rule is not offered even though the especial period alone already covers 15 years before EC 103. This is a business-logic decision for the main agent to confirm."},
+      {"endpoint": "Rules vs quadro", "issue": "The rules table uses tc from simulacao.entrada (35 anos) while the quadro/summary use the time computed from the vínculos (34a 6m). The two numbers on the same screen disagree when the entrada and the CNIS differ (seen with the test data)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/conferencia (390px)", "issues": ["The vínculo card sits 3 boxes deep (conference-result card > Recolhivel > card), which leaves 290px. Employer names are cut ('TEST Metalurgica A…', 'TEST ESCOLA E…'). Consider removing the outer card's padding/border on mobile or letting the name use 2 lines.", "Scenario title 'Sem Apos. Deficiente (como Nor…' is cut off (numberOfLines=1)."]},
+      {"screen": "/conferencia (1366px)", "issues": ["The ScreenHeader ('Voltar' / 'Conferência por IA') stays aligned to the far left while the content is centered at 880px, so the layout looks misaligned on PC."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter275_tipos_reteste.py", "/app/backend/tests/test_iter274_tempo_tipos.py", "/app/test_reports/pytest/iter275.xml"],
+  "action_items": [
+    "In tempo_quadro, exclude superseded generated docs from proof: filter {'generated': {'$ne': True}, 'superseded_at': {'$exists': False}}, or exclude DECL_KINDS docs that were not uploaded by the user.",
+    "Rename _ROT_TIPO['deficiente'] to 'Deficiente', and rename the PDF totals 'Magistério' row to 'Professor'. Then update the assertions in test_iter274 test_01.",
+    "Confirm the business rule: when especial converted under the 15/20-year regime meets direito adquirido by itself, consider listing the especial rules even when professor is the main category.",
+    "Optional UI: center or limit the ScreenHeader to 880px on PC; give vínculo names 2 lines on mobile."
+  ],
+  "critical_code_review_comments": [
+    "tempo_tipo clears the conference/relatorio/parecer PDF cache for ALL users on every PUT (it iterates all _PDF_CACHE keys). It works, but it is wasteful; scope it to the user's conf ids.",
+    "conferencia.tsx still has unused styles (tasks, taskHead, conclusion) and unused types (Reanalise, sintese, criterios).",
+    "No deprecated Expo packages (expo-av, expo-barcode-scanner, expo-background-fetch) in package.json."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter275_tipos_reteste.py"],
+  "success_rate": {"backend": "100% (21/21 tests; 1 additional bug found by code review + repro)", "frontend": "100% of the requested flows work; minor design notes"},
+  "seed_data_creation": "TEST_ user/conference via ui_setup_iter274.py, conference result patched with pendências for UI; all cleaned up (cleanup run).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use ui_setup_iter274.py setup + POST /api/me/private-ack; token goes into localStorage 'inss_facil_token' as a JSON string. To see 'O que conferir', patch result.itens with non-Cumprido items (see the /tmp/patch275.py approach). The Recolhivel for the quadro is opened by clicking [data-testid=conference-quadro].",
+  "rca_of_issue": "Proof false positive: _generate_declarations keeps old versions by flipping generated to False (to keep signed copies), and tempo_quadro treats any non-generated doc of the proof kind as uploaded proof."
+}

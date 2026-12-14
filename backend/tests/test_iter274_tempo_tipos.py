@@ -54,7 +54,7 @@ class TestTempoTipos:
         print("totais", rot)
         assert rot[0].startswith("Até a DER")
         assert any("16/12/1998" in r for r in rot) and any("28/11/1999" in r for r in rot) and any("13/11/2019" in r for r in rot)
-        assert "Magistério" in rot
+        assert "Professor (magistério)" in rot
         assert [t["valor"] for t in d["tipos"]] == ["comum", "especial", "professor", "rural", "deficiente"]
         assert [t["rotulo"] for t in d["tipos"]] == ["Normal", "Especial", "Professor", "Rural", "Apos. Deficiente"]
         assert [p["tipo"] for p in d["provas"]] == ["professor"]

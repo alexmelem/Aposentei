@@ -158,7 +158,7 @@ def montar(vinculos: list, *, sexo: str = "", nascimento=None, der=None, categor
     if mag:
         dm = _dias(_uniao(mag))
         sm = _soma([_cal(a, b) for a, b in _uniao(mag)])
-        tot.append({"rotulo": "Magistério", "simples": sm, "convertido": sm, "carencia": _meses(_uniao(mag)), "idade": ""})
+        tot.append({"rotulo": "Professor (magistério)", "simples": sm, "convertido": sm, "carencia": _meses(_uniao(mag)), "idade": ""})
     esp = [(p["a"], p["b"]) for p in per if p["tipo"] == "especial"]
     if esp:
         de = _dias(_uniao(esp))
