@@ -193,6 +193,8 @@ def para_simulacao(c: dict) -> dict:
     rgps = set().union(*[meses_do_vinculo(v) for v in vs]) if vs else set()
     hoje = date.today()
     livre_total: set = set()
+    rpps_total: set = set()
+    cargo = [0]
     for f, v in zip(fora, [v for v in c["vinculos"] if "PRPPS" in v.get("indicadores", [])]):  # regime próprio: o que a CTC poderia trazer
         ativo = not v.get("fim")
         v = {**v, "fim": v.get("fim") or hoje.strftime("%d/%m/%Y")}  # vínculo ativo (sem data final): conta até a data da consulta
@@ -203,9 +205,13 @@ def para_simulacao(c: dict) -> dict:
         mm = meses_do_vinculo(v)
         livre = mm - rgps  # concomitante com o INSS não conta duas vezes (Lei 8.213/1991, art. 96, II)
         livre_total |= livre  # dois regimes próprios no mesmo mês também contam uma vez só
+        rpps_total.update(mm)
+        if ativo and len(mm) > cargo[0]:
+            cargo[0] = len(mm)  # cargo atual: o vínculo ativo de regime próprio
         f.update({"inicio": v.get("inicio"), "fim": v.get("fim") or v.get("ultima") or "", "meses": len(mm), "aproveitaveis": len(livre),
                   "ate_ec": sum(1 for x in livre if x < (2019, 11) or x == (2019, 11)), "concomitantes": len(mm & rgps), "sem_fim": False})
     return {"nascimento": c.get("nascimento") or "", "sexo": "", "vinculos": vs, "concomitancias": concomitancias(vs), "comp_pendentes": pend_comps, "abaixo_minimo": abaixo,
-            "rpps_livre": {"meses": len(livre_total), "ate_ec": sum(1 for x in livre_total if x <= (2019, 11))},
+            "rpps_livre": {"meses": len(livre_total), "ate_ec": sum(1 for x in livre_total if x <= (2019, 11)), "sp": len(rpps_total), "cargo": cargo[0],
+                           "inicio_sp": (f"{min(rpps_total)[1]:02d}/{min(rpps_total)[0]}" if rpps_total else None)},
             "remuneracoes": [{"competencia": k, "valor": val} for k, val in sorted(soma.items(), key=lambda kv: (kv[0][3:], kv[0][:2]))],
-            "pendencias": pend, "fora_do_inss": fora, "fonte": "texto_do_extrato", "v": 7}
+            "pendencias": pend, "fora_do_inss": fora, "fonte": "texto_do_extrato", "v": 8}

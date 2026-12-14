@@ -146,6 +146,18 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID, pr
               {x.obs ? <Text style={[s.small, { color: colors.warning }]}>{x.obs}</Text> : null}
             </View>
           ))}
+          {r.comparar_regimes?.colunas?.length ? (
+            <Recolhivel titulo="Comparar regimes: INSS x servidor" resumo={`Melhor hoje: ${r.comparar_regimes.melhor}`} cor={colors.success} testID={`${testID}-comparar-regimes`}>
+              {r.comparar_regimes.colunas.map((c: any, i: number) => (
+                <View key={i} style={[s.cmp, c.regime === r.comparar_regimes.melhor && { borderColor: colors.success, borderWidth: 2 }]} testID={`${testID}-regime-${i}`}>
+                  <Text style={{ fontWeight: "800", color: colors.onSurface }}>{c.regime}{c.regime === r.comparar_regimes.melhor ? "  ★ melhor" : ""}</Text>
+                  <Text style={s.small}>{c.ja_cumpre ? "Já cumpre hoje" : c.primeira_data ? `Primeira: ${c.primeira_regra} em ${dt(c.primeira_data)}` : "Nenhuma regra nos próximos anos"}</Text>
+                  {c.melhor_regra ? <Text style={s.small}>Melhor: {c.melhor_regra}{c.valor ? ` · ${brl(c.valor)}` : ""}</Text> : null}
+                </View>
+              ))}
+              {r.comparar_regimes.avisos.map((a: string, i: number) => <Text key={`a${i}`} style={s.small}>• {a}</Text>)}
+            </Recolhivel>
+          ) : null}
           {r.ctc?.regras?.length ? (
             <Recolhivel titulo="Regime próprio: o que a CTC completaria" resumo={`Pode somar até ${Math.floor(r.ctc.meses / 12)}a ${r.ctc.meses % 12}m sem concomitância`} cor={colors.warning} testID={`${testID}-ctc`}>
               <Text style={s.small}>Há vínculo de servidor (regime próprio) no CNIS. Peça a Certidão de Tempo de Contribuição (CTC) ao órgão: só o tempo que não coincide com o INSS pode ser somado.</Text>
@@ -189,6 +201,7 @@ function Opc({ rot, val, ops, on, testID, ajuda }: { rot: string; val: string; o
 }
 
 const s = StyleSheet.create({
+  cmp: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, gap: 2, marginBottom: 8 },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   chipS: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   card: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: spacing.md, gap: spacing.sm },

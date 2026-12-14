@@ -9130,8 +9130,23 @@ async def conference_pdf(conf_id: str, user=Depends(get_user)):
 
 async def _regras_do_cliente(user_id: str) -> dict:
     """Regras de aposentadoria a partir do que o app já leu do cliente (simulação salva ou o CNIS): cada regra com o que foi cumprido."""
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "deficiencia": 1}) or {}
+    dfc = u.get("deficiencia") if isinstance(u.get("deficiencia"), dict) else None
+    def _pcd(e: dict, tc: int) -> dict:  # pessoa com deficiência: regras da LC 142/2013 com o tempo desde o início da deficiência
+        if not (dfc and dfc.get("tem") and dfc.get("desde")):
+            return e
+        mm, aa = int(dfc["desde"][:2]), int(dfc["desde"][3:])
+        hoje = datetime.now(TZ).date()
+        return {**e, "categoria": "pcd", "grau_deficiencia": dfc.get("grau") or "leve", "pcd_meses": max(0, min(tc, (hoje.year - aa) * 12 + hoje.month - mm + 1))}
     sim = await db.simulacoes.find_one({"user_id": user_id}, {"_id": 0})
     if sim and (sim.get("resultado") or {}).get("regras") and sim.get("entrada"):
+        if dfc is None:
+            return {"falta_deficiencia": True}
+        e = sim["entrada"]
+        e2 = _pcd(e, _sim._meses(e["tc_anos"], e.get("tc_meses") or 0))
+        if e2 is not e:
+            b2 = SimIn(**{k: v for k, v in e2.items() if k in SimIn.model_fields})
+            sim = {**sim, "entrada": b2.model_dump(), "resultado": _simular(b2)}
         return _rel_simulacao(sim)
     lei = (sim or {}).get("leitura") or {}
     if not lei.get("tempo"):
@@ -9148,10 +9163,15 @@ async def _regras_do_cliente(user_id: str) -> dict:
         lei = {"tempo": _sim.tempo_dos_vinculos(cnis, [], rem, hoje, _vin._d, excluir=excl), "nascimento": (_vin._d(lc.get("nascimento")) or date(1900, 1, 1)).isoformat() if _vin._d(lc.get("nascimento")) else None,
                "sexo": (lc.get("sexo") or "").upper()[:1] or await _user_sexo(user_id)}
     t = (lei.get("tempo") or {}).get("com_carteira") or {}
+    if lei.get("nascimento") and t.get("tc") and (lei.get("sexo") not in ("F", "M") or dfc is None):
+        return {"falta_sexo": lei.get("sexo") not in ("F", "M"), "falta_deficiencia": dfc is None}  # a tela pergunta e calcula na hora
     if not (lei.get("nascimento") and lei.get("sexo") in ("F", "M") and t.get("tc")):
         return {}
     b = SimIn(sexo=lei["sexo"], nascimento=lei["nascimento"][:10], tc_anos=t["tc"] // 12, tc_meses=t["tc"] % 12, tc_ec_anos=t["tc_ec"] // 12, tc_ec_meses=t["tc_ec"] % 12,
               media_centavos=(lei.get("tempo") or {}).get("media_centavos") or 0)
+    e2 = _pcd(b.model_dump(), t["tc"])
+    if e2.get("categoria") == "pcd":
+        b = SimIn(**{k: v for k, v in e2.items() if k in SimIn.model_fields})
     r = _simular(b)
     _sim_ctc(r, b, lei)
     return _rel_simulacao({"entrada": b.model_dump(), "resultado": r})
@@ -9167,7 +9187,30 @@ async def conference_regras(conf_id: str, user=Depends(get_user)):
     except Exception:
         logger.exception("regras da conferência")
         return {}
-    return {k: rg.get(k) for k in ("regras_analise", "inaplicaveis", "resumo", "subtitulo")}
+    return {k: rg.get(k) for k in ("regras_analise", "inaplicaveis", "resumo", "subtitulo", "falta_sexo", "falta_deficiencia")}
+
+
+class SexoIn(BaseModel):
+    sexo: Optional[str] = Field(None, pattern=r"^(F|M)$")
+    deficiencia: Optional[bool] = None
+    deficiencia_desde: Optional[str] = Field(None, pattern=r"^(0[1-9]|1[0-2])/(19|20)\d{2}$")  # mês/ano em que a deficiência começou
+    grau: Optional[str] = Field(None, pattern=r"^(leve|moderada|grave)$")
+
+
+@api.post("/conference/{conf_id}/sexo")
+async def conference_sexo(conf_id: str, body: SexoIn, user=Depends(get_user)):
+    """Guarda o sexo informado na conferência (as regras dependem dele) e devolve a tabela de regras."""
+    st = {}
+    if body.sexo:
+        st["sexo"] = body.sexo
+    if body.deficiencia is not None:
+        if body.deficiencia and not body.deficiencia_desde:
+            raise HTTPException(status_code=422, detail={"codigo": "CF-21", "texto": "Informe desde quando (mês/ano) a deficiência existe."})
+        st["deficiencia"] = {"tem": body.deficiencia, "desde": body.deficiencia_desde if body.deficiencia else None, "grau": (body.grau or "leve") if body.deficiencia else None,
+                             "informado_em": now_utc()}
+    if st:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": st})
+    return await conference_regras(conf_id, user)
 
 
 def _conference_pdf_novo(user: dict, c: dict, regras: Optional[dict] = None) -> bytes:
@@ -14946,6 +14989,35 @@ async def simulacao_consumidor(body: SimIn, user=Depends(get_user)):
     return r
 
 
+def _comparar_regimes(body: "SimIn", nasc, extra: dict, meses: int, ate: int, rl: dict) -> dict:
+    """INSS sem CTC x INSS com a CTC x aposentadoria como servidor (regime próprio, regras da União), lado a lado."""
+    hoje = datetime.now(TZ).date()
+    tc, tc_ec = _sim._meses(body.tc_anos, body.tc_meses), _sim._meses(body.tc_ec_anos, body.tc_ec_meses)
+    def resumo(res, nome):
+        ok = [x for x in res["regras"] if x.get("cumpre_em")]
+        ja = [x for x in ok if x.get("ja_cumpre")]
+        pri = min(ok, key=lambda x: x["cumpre_em"]) if ok else None
+        melhor = max(ja or ok, key=lambda x: (x.get("valor_estimado_centavos") or 0)) if ok else None
+        return {"regime": nome, "primeira_regra": pri and pri["nome"], "primeira_data": pri and pri["cumpre_em"], "ja_cumpre": bool(ja),
+                "melhor_regra": melhor and melhor["nome"], "melhor_data": melhor and melhor["cumpre_em"], "valor": melhor and melhor.get("valor_estimado_centavos"),
+                "percentual": melhor and melhor.get("percentual")}
+    sem = _sim.simular(body.sexo, nasc, tc, tc_ec, hoje, body.continua, body.media_centavos, body.categoria, extra)
+    com = _sim.simular(body.sexo, nasc, tc + meses, tc_ec + ate, hoje, body.continua, body.media_centavos, body.categoria, extra)
+    serv = _sim.simular(body.sexo, nasc, tc + meses, tc_ec + ate, hoje, body.continua, body.media_centavos, "servidor",
+                        {**extra, "sp": int(rl.get("sp") or 0), "cargo": int(rl.get("cargo") or 0)})
+    col = [resumo(sem, "INSS sem a CTC"), resumo(com, "INSS com a CTC"), resumo(serv, "Servidor (regime próprio)")]
+    def chave(c):  # melhor: já cumpre e maior valor; senão, a data mais próxima
+        return (1 if c["ja_cumpre"] else 0, c["valor"] or 0 if c["ja_cumpre"] else -int((c["primeira_data"] or "9999-12-31").replace("-", "")))
+    melhor = max([c for c in col if c["primeira_data"]] or col, key=chave)
+    ini = rl.get("inicio_sp")
+    integral = bool(ini) and (int(ini[3:]), int(ini[:2])) <= (2003, 12)
+    return {"colunas": col, "melhor": melhor["regime"],
+            "avisos": ["Valores estimados com a mesma média; no regime próprio o cálculo usa as remunerações do cargo (EC 103/2019, art. 26)."]
+                      + (["Ingresso no serviço público até 31/12/2003: pode ter integralidade e paridade nas regras de transição do servidor (EC 103/2019, art. 4º, § 6º, I, e art. 20, § 2º, I) — o valor pode ser maior que o estimado."] if integral else [])
+                      + ["Regras do servidor federal (União). Estados e municípios podem ter regras próprias. Escolher o INSS com a CTC tira esse tempo do regime próprio."],
+            "servico_publico_meses": int(rl.get("sp") or 0), "cargo_meses": int(rl.get("cargo") or 0)}
+
+
 def _sim_ctc(r: dict, body: "SimIn", lei: dict):
     """Regime próprio no CNIS (sem CTC ainda): quanto tempo de lá completaria cada regra hoje e o valor que alcançaria; e os períodos concomitantes."""
     if lei.get("concomitancias"):
@@ -14962,6 +15034,7 @@ def _sim_ctc(r: dict, body: "SimIn", lei: dict):
         imp = _sim.ctc_impacto(body.sexo, nasc, _sim._meses(body.tc_anos, body.tc_meses), _sim._meses(body.tc_ec_anos, body.tc_ec_meses), datetime.now(TZ).date(),
                                body.continua, body.media_centavos, body.categoria, extra, meses, ate)
         r["ctc"] = {**imp, "vinculos": fora}
+        r["comparar_regimes"] = _comparar_regimes(body, nasc, extra, meses, ate, rl)
         if imp["melhor_hoje_com"] and imp["melhor_hoje_sem"] and imp["melhor_hoje_com"] < imp["melhor_hoje_sem"]:
             r["ctc"]["alerta_reduz"] = (f"Atenção: somar a CTC hoje pode REDUZIR o valor (de R$ {imp['melhor_hoje_sem'] / 100:,.2f} para R$ {imp['melhor_hoje_com'] / 100:,.2f})"
                                         .replace(",", "X").replace(".", ",").replace("X", ".") + ", porque muda a regra mais vantajosa. Avalie antes de pedir a averbação: o INSS deve conceder o melhor benefício (Lei 8.213/1991, art. 122).")
@@ -15084,7 +15157,7 @@ def _json_de(raw: str) -> dict:
 
 async def _ler_doc(d: dict, prompt: str, cache: str, sem_ia: bool = False) -> dict:
     """Lê um documento enviado (texto do PDF ou imagem) com a IA e guarda a leitura no próprio documento."""
-    velho_txt = isinstance(d.get(cache), dict) and d[cache].get("fonte") == "texto_do_extrato" and prompt == SIM_CNIS_PROMPT and d[cache].get("v") != 7
+    velho_txt = isinstance(d.get(cache), dict) and d[cache].get("fonte") == "texto_do_extrato" and prompt == SIM_CNIS_PROMPT and d[cache].get("v") != 8
     if d.get(cache) and d.get(f"{cache}_v") == 2 and not velho_txt:  # extrato lido pelo texto antes das pendências (v3): lê de novo, sem IA  # v2: documento escaneado lido pela imagem de cada página (leituras antigas são refeitas uma vez)
         return d[cache]
     import io
@@ -15757,6 +15830,14 @@ def _rel_simulacao(sim: dict) -> dict:
                                                                     (f"com CTC: {date.fromisoformat(x['com_ctc']).strftime('%m/%Y')}" if x.get("com_ctc") else ""),
                                                                     (f"valor com CTC: {brl(x['valor_com'] / 100)}" if x.get("valor_com") else "")) if y)} for x in ctc["regras"]]})
         out["avisos_curtos"] = ([ctc["alerta_reduz"]] if ctc.get("alerta_reduz") else []) + [f"{v['vinculo']}: {v['efeito_ctc']}" for v in ctc.get("vinculos") or [] if v.get("efeito_ctc")][:2] + [f"Há vínculo de regime próprio (servidor) no CNIS. Pedir a Certidão de Tempo de Contribuição (CTC) ao órgão: só o tempo sem concomitância com o INSS ({ctc['meses'] // 12}a {ctc['meses'] % 12}m) pode ser somado (Lei 8.213/1991, art. 96, II)."] + out["avisos_curtos"]
+    cr = res.get("comparar_regimes") or {}
+    if cr.get("colunas"):
+        quadros.insert(0, {"titulo": "Comparação de regimes: INSS x servidor", "rotulo": "Para escolher o melhor", "colunas": ["Regime", "Situação", "Primeira regra", "Melhor regra e valor"],
+                           "linhas": [{"item": c["regime"] + ("  ★ melhor" if c["regime"] == cr["melhor"] else ""), "tom": "ok" if c["regime"] == cr["melhor"] else "neutro",
+                                       "status": "Cumpre hoje" if c["ja_cumpre"] else "Ainda não",
+                                       "encontrado": f"{c['primeira_regra']} em {date.fromisoformat(c['primeira_data']).strftime('%m/%Y')}" if c.get("primeira_data") else "Nenhuma nos próximos anos",
+                                       "fazer": (f"{c['melhor_regra']}: {brl(c['valor'] / 100)}" if c.get("valor") else (c.get("melhor_regra") or "—"))} for c in cr["colunas"]]})
+        out["avisos_curtos"] = cr["avisos"][1:2] + out["avisos_curtos"]
     am = (sim.get("leitura") or {}).get("abaixo_minimo") or {}
     if am.get("itens"):
         quadros.append({"titulo": f"Contribuições abaixo do mínimo ({am['meses_abaixo']}): como aproveitar", "rotulo": "Agrupar ou complementar",
