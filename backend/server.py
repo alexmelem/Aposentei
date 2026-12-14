@@ -15042,6 +15042,8 @@ class EnteIn(BaseModel):
     possui_rpps: bool = True  # município sem RPPS: servidor é segurado do INSS
     idade_f: Optional[int] = Field(None, ge=50, le=70)  # idade mínima da regra permanente (mulher), quando o ente fixou outra
     idade_m: Optional[int] = Field(None, ge=50, le=75)
+    prof_f: Optional[int] = Field(None, ge=45, le=70)  # idade do professor na regra permanente (mulher), quando o ente fixou outra
+    prof_m: Optional[int] = Field(None, ge=45, le=75)
     lei: str = Field("", max_length=200)  # norma local (ex.: "EC estadual 77/2019")
     obs: str = Field("", max_length=600)
 
@@ -15117,6 +15119,10 @@ def _comparar_regimes(body: "SimIn", nasc, extra: dict, meses: int, ate: int, rl
     en = _ENTE_CTX.get() or {}
     if en.get("idade_f") or en.get("idade_m"):
         ext_s.update({"idade_perm_f": en.get("idade_f"), "idade_perm_m": en.get("idade_m")})
+    if en.get("prof_f") or en.get("prof_m"):
+        ext_s.update({"prof_perm_f": en.get("prof_f"), "prof_perm_m": en.get("prof_m")})
+    if body.categoria == "professor":
+        ext_s["professor"] = True
     col = [resumo(sem, "INSS sem a CTC"), resumo(com, "INSS com a CTC")]
     if en.get("possui_rpps") is False:
         pass  # município sem RPPS: não há aposentadoria de servidor a comparar

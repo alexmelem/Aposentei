@@ -123,28 +123,40 @@ def _regras(cat: str, mulher: bool, x: dict, falta_ec: int, tc_na_ec: int) -> di
         R["hibrida"] = _r("Aposentadoria híbrida (rural + urbana)", f"{62 if mulher else 65} anos de idade e 15 anos somando o tempo rural e o urbano.",
                           lambda st, d: st["idade"] >= (62 if mulher else 65) * 12 and st["tc"] + st["rur"] >= 180, lambda st: min(_coef(st["tc"] + st["rur"], mulher), 100))
     if cat == "servidor":
+        prof = bool(x.get("professor"))  # magistério na educação básica: idades e tempos menores (CF, art. 40, § 5º)
         cs = lambda st: min(60 + 2 * max(0, st["tc"] // 12 - 20), 100)
         req = lambda st: st["sp"] >= 240 and st["cargo"] >= 60
-        R["serv_pontos"] = _r("Servidor: regra dos pontos", f"{'56 anos (57 a partir de 2022)' if mulher else '61 anos (62 a partir de 2022)'} de idade, {30 if mulher else 35} anos de contribuição, 20 de serviço público, 5 no cargo e os pontos do ano ({'86 em 2019, até 100' if mulher else '96 em 2019, até 105'}) (EC 103/2019, art. 4º).",
-                              lambda st, d: req(st) and st["tc"] >= exig_tc and st["idade"] >= ((56 if mulher else 61) + (1 if d.year >= 2022 else 0)) * 12 and st["idade"] + st["tc"] >= _pontos_exigidos(d.year, mulher) * 12, cs,
-                              "Quem entrou no serviço público até 31/12/2003 pode ter integralidade e paridade ao cumprir a idade de 62 (mulher) ou 65 (homem).")
-        R["serv_pedagio_100"] = _r("Servidor: pedágio de 100%", f"{57 if mulher else 60} anos de idade, {30 if mulher else 35} anos de contribuição, 20 de serviço público, 5 no cargo e mais o que faltava em 13/11/2019 ({_txt(falta_ec)}) (EC 103/2019, art. 20).",
-                                    lambda st, d: req(st) and st["idade"] >= (57 if mulher else 60) * 12 and st["tc"] >= exig_tc + falta_ec, lambda st: 100,
+        tc_s = exig_tc - (60 if prof else 0)
+        pt = lambda ano: min(_pontos_exigidos(ano, mulher) - 5, 92 if mulher else 100) if prof else _pontos_exigidos(ano, mulher)
+        ib = (51 if mulher else 56) if prof else (56 if mulher else 61)
+        tp = " de magistério" if prof else ""
+        R["serv_pontos"] = _r("Servidor: regra dos pontos" + (" (professor)" if prof else ""), f"{ib} anos ({ib + 1} a partir de 2022) de idade, {tc_s // 12} anos de contribuição{tp}, 20 de serviço público, 5 no cargo e os pontos do ano ({pt(2019)} em 2019, até {pt(2100)}) (EC 103/2019, art. 4º).",
+                              lambda st, d: req(st) and st["tc"] >= tc_s and st["idade"] >= (ib + (1 if d.year >= 2022 else 0)) * 12 and st["idade"] + st["tc"] >= pt(d.year) * 12, cs,
+                              "Quem entrou no serviço público até 31/12/2003 pode ter integralidade e paridade ao cumprir a idade de " + ("57 (mulher) ou 60 (homem)." if prof else "62 (mulher) ou 65 (homem)."))
+        ipd = (52 if mulher else 55) if prof else (57 if mulher else 60)
+        R["serv_pedagio_100"] = _r("Servidor: pedágio de 100%" + (" (professor)" if prof else ""), f"{ipd} anos de idade, {tc_s // 12} anos de contribuição{tp}, 20 de serviço público, 5 no cargo e mais o que faltava em 13/11/2019 ({_txt(falta_ec)}) (EC 103/2019, art. 20).",
+                                    lambda st, d: req(st) and st["idade"] >= ipd * 12 and st["tc"] >= tc_s + falta_ec, lambda st: 100,
                                     "Quem entrou no serviço público até 31/12/2003 pode ter integralidade e paridade nesta regra.")
         ip = int((x.get("idade_perm_f") if mulher else x.get("idade_perm_m")) or (62 if mulher else 65))  # o ente pode fixar outra idade (ex.: mulher 60)
-        R["serv_permanente"] = _r("Servidor: regra permanente", f"{ip} anos de idade, 25 anos de contribuição, 10 de serviço público e 5 no cargo.",
+        if prof:
+            ip = int((x.get("prof_perm_f") if mulher else x.get("prof_perm_m")) or ip - 5)  # idade própria do professor no ente (ex.: RN 53/58)
+        R["serv_permanente"] = _r("Servidor: regra permanente" + (" (professor)" if prof else ""), f"{ip} anos de idade, 25 anos de contribuição{tp}, 10 de serviço público e 5 no cargo.",
                                   lambda st, d: st["idade"] >= ip * 12 and st["tc"] >= 300 and st["sp"] >= 120 and st["cargo"] >= 60, cs)
     if cat == "servidor_antigo":  # ente (estado/município) que não fez a reforma: regras da CF, art. 40, com EC 41/2003 e EC 47/2005
+        prof = bool(x.get("professor"))
         ing = int(x.get("ing") or 0)  # ingresso no serviço público (AAAAMM)
         ida = (55 if mulher else 60) * 12
+        idp = ida - (60 if prof else 0)  # professor: 5 anos a menos de idade e de contribuição (CF, art. 40, § 5º)
+        tcp = exig_tc - (60 if prof else 0)
+        tp = " (professor)" if prof else ""
         R["sa_ec47"] = _r("Servidor (sem reforma): EC 47/2005, art. 3º", f"Ingresso até 16/12/1998, {30 if mulher else 35} anos de contribuição, 25 de serviço público, 5 no cargo; a idade de {ida // 12} cai 1 ano por ano de contribuição a mais.",
                           lambda st, d: 0 < ing <= 199812 and st["tc"] >= exig_tc and st["sp"] >= 300 and st["cargo"] >= 60 and st["idade"] + (st["tc"] - exig_tc) >= ida, lambda st: 100,
                           "Integralidade (última remuneração) e paridade com os ativos.")
-        R["sa_ec41"] = _r("Servidor (sem reforma): EC 41/2003, art. 6º", f"Ingresso até 31/12/2003, {ida // 12} anos de idade, {30 if mulher else 35} de contribuição, 20 de serviço público e 5 no cargo.",
-                          lambda st, d: 0 < ing <= 200312 and st["idade"] >= ida and st["tc"] >= exig_tc and st["sp"] >= 240 and st["cargo"] >= 60, lambda st: 100,
+        R["sa_ec41"] = _r("Servidor (sem reforma): EC 41/2003, art. 6º" + tp, f"Ingresso até 31/12/2003, {idp // 12} anos de idade, {tcp // 12} de contribuição, 20 de serviço público e 5 no cargo.",
+                          lambda st, d: 0 < ing <= 200312 and st["idade"] >= idp and st["tc"] >= tcp and st["sp"] >= 240 and st["cargo"] >= 60, lambda st: 100,
                           "Integralidade (última remuneração) e paridade com os ativos.")
-        R["sa_permanente"] = _r("Servidor (sem reforma): CF, art. 40, § 1º, III, a", f"{ida // 12} anos de idade, {30 if mulher else 35} de contribuição, 10 de serviço público e 5 no cargo.",
-                                lambda st, d: st["idade"] >= ida and st["tc"] >= exig_tc and st["sp"] >= 120 and st["cargo"] >= 60, lambda st: 100, "Valor pela média das remunerações (Lei 10.887/2004).")
+        R["sa_permanente"] = _r("Servidor (sem reforma): CF, art. 40, § 1º, III, a" + tp, f"{idp // 12} anos de idade, {tcp // 12} de contribuição, 10 de serviço público e 5 no cargo.",
+                                lambda st, d: st["idade"] >= idp and st["tc"] >= tcp and st["sp"] >= 120 and st["cargo"] >= 60, lambda st: 100, "Valor pela média das remunerações (Lei 10.887/2004).")
         R["sa_idade"] = _r("Servidor (sem reforma): por idade, proporcional", f"{60 if mulher else 65} anos de idade, 10 de serviço público e 5 no cargo; valor proporcional ao tempo.",
                            lambda st, d: st["idade"] >= (60 if mulher else 65) * 12 and st["sp"] >= 120 and st["cargo"] >= 60, lambda st: min(100, round(st["tc"] * 100 / exig_tc)))
     return R
