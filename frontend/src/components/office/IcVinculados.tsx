@@ -10,7 +10,7 @@ const TXT: Record<string, string> = { ativa: "Procuração ativa", sem_procuraca
 /** Clientes vinculados ao escritório no Integra Contador: cadastro (CPF/CNPJ), conferência da procuração e consultas no Serpro. */
 const brl = (c: number) => `R$ ${(c / 100).toFixed(2).replace(".", ",")}`;
 
-export function IcVinculados({ ativo, servicos, onConsumo }: { ativo: boolean; servicos: any[]; onConsumo?: () => void }) {
+export function IcVinculados({ ativo, servicos, onConsumo, compacto }: { ativo: boolean; servicos: any[]; onConsumo?: () => void; compacto?: boolean }) {
   const [vs, setVs] = useState<any[] | null>(null);
   const [nome, setNome] = useState("");
   const [doc, setDoc] = useState("");
@@ -54,8 +54,14 @@ export function IcVinculados({ ativo, servicos, onConsumo }: { ativo: boolean; s
   });
 
   if (vs === null) return <ActivityIndicator color={colors.brandPrimary} />;
+  if (compacto) {  // página do serviço: só clientes com procuração ativa e os serviços daquela página
+    const ativos = vs.filter((v) => v.procuracao?.status === "ativa");
+    if (!ativos.length) return <Text style={s.small} testID="ic-v-sem-ativos">Nenhum cliente com procuração ativa. Cadastre e verifique no cartão Integra Contador do escritório.</Text>;
+  }
+  const lista = compacto ? vs.filter((v) => v.procuracao?.status === "ativa") : vs;
   return (
-    <View style={s.box} testID="ic-vinculados">
+    <View style={[s.box, compacto && { borderTopWidth: 0, paddingTop: 0 }]} testID="ic-vinculados">
+      {!compacto ? <>
       <Text style={s.h}>Clientes vinculados ({vs.length})</Text>
       <Text style={s.small}>Clientes que deram procuração eletrônica ao escritório no e-CAC.</Text>
       <View style={s.form}>
@@ -75,8 +81,9 @@ export function IcVinculados({ ativo, servicos, onConsumo }: { ativo: boolean; s
           </Pressable>
         </View>
       ) : null}
+      </> : null}
       {msg ? <Text style={s.small} testID="ic-v-msg">{msg}</Text> : null}
-      {vs.map((v) => {
+      {lista.map((v) => {
         const st = v.procuracao?.status || "nao_verificada";
         const r = res[v.vinc_id];
         return (
@@ -126,7 +133,7 @@ export function IcVinculados({ ativo, servicos, onConsumo }: { ativo: boolean; s
                 {r ? <Text style={[s.small, { color: r.situacao === "ok" ? colors.success : colors.warning }]} testID={`ic-v-res-${v.vinc_id}`}>
                   {r.situacao === "ok" ? (r.tem_dados ? "Consulta feita: dados recebidos." : "Consulta feita, sem dados.") : r.situacao === "sem_permissao" ? "Sem permissão: confira a procuração e o certificado." : r.situacao === "limite" ? "Muitas consultas: aguarde um pouco." : "O Serpro recusou a consulta."}
                   {r.mensagens?.length ? ` ${r.mensagens[0]}` : ""}{r.cobrado ? ` Cobrado: ${brl(r.cobrado)}.` : ""}</Text> : null}
-                <Pressable testID={`ic-v-rm-${v.vinc_id}`} onPress={() => remover(v.vinc_id)} disabled={!!busy} style={s.rm}><Text style={[s.small, { color: colors.error, fontWeight: "700" }]}>Remover da lista</Text></Pressable>
+                {compacto ? null : <Pressable testID={`ic-v-rm-${v.vinc_id}`} onPress={() => remover(v.vinc_id)} disabled={!!busy} style={s.rm}><Text style={[s.small, { color: colors.error, fontWeight: "700" }]}>Remover da lista</Text></Pressable>}
               </View>
             ) : null}
           </View>

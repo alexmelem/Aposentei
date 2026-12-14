@@ -5,6 +5,7 @@ import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { IcVinculados } from "./IcVinculados";
 import { CertificadoIc } from "./CertificadoIc";
+import { IcPendencias } from "./IcPendencias";
 
 /** Contabilidade: requisitos do Integra Contador (Serpro) e clientes vinculados por procuração. */
 export function IntegraContadorCard({ owner }: { owner: boolean }) {
@@ -44,6 +45,7 @@ export function IntegraContadorCard({ owner }: { owner: boolean }) {
         </Pressable>
         {msg ? <Text style={s.small} testID="ic-msg">{msg}</Text> : null}
       </>) : null}
+      {d.pronto ? <IcPendencias versao={d.consumo_mes.requisicoes} /> : null}
       {owner ? <CertificadoIc cert={d.certificado} onSalvo={aplicar} /> : null}
       <View style={s.consumo} testID="ic-consumo">
         <Text style={s.b}>Consumo do mês: {d.consumo_mes.requisicoes} requisição(ões) · R$ {(d.consumo_mes.valor_centavos / 100).toFixed(2).replace(".", ",")}</Text>

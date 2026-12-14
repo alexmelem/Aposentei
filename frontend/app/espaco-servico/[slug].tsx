@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { IcNoServico, temIcNoServico } from "@/src/components/office/IcNoServico";
 import { Simulador } from "@/src/components/servico/Simulador";
 import { CorrecaoVinculos } from "@/src/components/servico/CorrecaoVinculos";
 import { ConferenciaPpp } from "@/src/components/office/ConferenciaPpp";
@@ -132,6 +133,7 @@ export default function EspacoServico() {
               <Text style={[s.small, { flex: 1 }]}>Preenchido com o CNIS da ficha de {doCliente.cliente}. {(doCliente.avisos || []).join(" ")}</Text>
             </View>
           ) : doCliente === false ? <Text style={[s.small, { color: colors.error }]} testID="espaco-do-cliente-erro">Não foi possível trazer os dados da ficha do cliente. Leia o CNIS na ficha primeiro.</Text> : null}
+          {temIcNoServico(slug) && pg.trava?.pode ? <IcNoServico slug={slug} /> : null}
           {pg.motor && pg.trava?.pode ? <MotorServico key={casoId || "sem-caso"} slug={slug} base="/office/motores" caseId={casoId || undefined} testID="espaco-motor" onResultado={() => setVersao((v) => v + 1)} inicial={doCliente?.dados} /> : null}
           {slug === "planejamento-empresario" && pg.trava?.pode ? <PropostasLista versao={versao} /> : null}
           {!pg.motor && slug !== "diagnostico-caso" && slug !== "folha-pagamento" && (feito || (recente && !outro)) ? <Pressable testID="espaco-servico-abrir" onPress={() => router.push((FERRAMENTA[slug] || (pg.papel ? "/office-empresa" : "/escritorio")) as any)} style={s.btn}><Text style={s.btnT}>Abrir o serviço e enviar os documentos</Text></Pressable> : null}

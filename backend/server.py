@@ -3527,6 +3527,7 @@ async def asaas_webhook(req: Request):
             await _credits_mark_paid(p)
             await _billing_on_paid(p)
             await _servico_on_paid(p)
+            await _ic_fatura_on_paid(p)
             asyncio.create_task(_nf_issue(p["id"], p.get("description") or "Serviço Aposentei!", float(p.get("value") or 0)))
     return {"ok": True}
 
@@ -16193,6 +16194,8 @@ async def _ic_rotina_diaria():
                         await _notify(off["owner_user_id"], "Caixa Postal do e-CAC", f"Mensagens novas de {len(novas)} cliente(s): {', '.join(novas[:5])}{'…' if len(novas) > 5 else ''}.", "info", "/office")
                     if vencendo:
                         await _notify(off["owner_user_id"], "Procuração perto de vencer", f"{len(vencendo)} procuração(ões) vencem em até 30 dias: {', '.join(vencendo[:5])}.", "alerta", "/office")
+                    with suppress(Exception):
+                        await _ic_faturar(off["office_id"])
                     await db.integra_contador.update_one({"office_id": off["office_id"]}, {"$set": {"ultima_rotina": hoje.isoformat()}})
         await asyncio.sleep(3600)
 
@@ -16228,7 +16231,71 @@ async def ic_vinculado_chamar(vinc_id: str, body: IcConsultaIn, ctx=Depends(offi
         raise HTTPException(status_code=400, detail={"codigo": "IC-04", "texto": "Serviço inválido."})
     v = await _ic_vinc(ctx, vinc_id)
     est = await _ic_pronto(ctx)
-    return await _ic_executar(ctx, est, body.servico, v["documento"], body.dados)
+    r = await _ic_executar(ctx, est, body.servico, v["documento"], body.dados)
+    if body.servico == "caixa_postal" and r["status_http"] == 200:
+        await db.integra_vinculados.update_one({"vinc_id": vinc_id}, {"$set": {"caixa_nova_em": None, "caixa_lida_em": now_utc()}})
+    return r
+
+
+@api.get("/office/integra-contador/pendencias")
+async def ic_pendencias(ctx=Depends(office_ctx)):
+    """Quadro único: mensagens novas no e-CAC, procurações vencendo em até 30 dias e clientes sem procuração ativa."""
+    _ic_contabil(ctx)
+    hoje = datetime.now(TZ).date()
+    msgs, vencendo, sem = [], [], []
+    async for v in db.integra_vinculados.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0}):
+        item = {"vinc_id": v["vinc_id"], "nome": v["nome"], "documento": _ic_mascara(v["documento"])}
+        pr = v.get("procuracao") or {}
+        if v.get("caixa_nova_em"):
+            msgs.append({**item, "desde": v["caixa_nova_em"]})
+        ate = _tt._data(pr.get("ate"))
+        if pr.get("status") == "ativa" and ate and (ate - hoje).days <= 30:
+            vencendo.append({**item, "ate": ate.strftime("%d/%m/%Y"), "dias": (ate - hoje).days})
+        elif pr.get("status") in ("sem_procuracao", "erro"):
+            sem.append({**item, "status": pr.get("status")})
+    vencendo.sort(key=lambda x: x["dias"])
+    return {"mensagens": msgs, "vencendo": vencendo, "sem_procuracao": sem, "total": len(msgs) + len(vencendo) + len(sem)}
+
+
+# ---- fatura mensal do consumo (2x a tabela do Serpro), gerada no início do mês seguinte
+async def _ic_faturar(office_id: str) -> Optional[dict]:
+    """Junta o consumo ainda não faturado dos meses fechados e emite uma cobrança no Asaas (mínimo R$ 5,00; abaixo disso acumula)."""
+    mes = datetime.now(TZ).strftime("%Y-%m")
+    filtro = {"office_id": office_id, "mes": {"$lt": mes}, "fatura_id": None}
+    ag = [x async for x in db.integra_contador_cobranca.aggregate([{"$match": filtro}, {"$group": {"_id": None, "n": {"$sum": 1}, "c": {"$sum": "$valor_centavos"}, "meses": {"$addToSet": "$mes"}}}])]
+    if not ag or ag[0]["c"] < 500 or not _asaas_on():
+        return None
+    off = await db.offices.find_one({"office_id": office_id}, {"_id": 0})
+    dono = await db.users.find_one({"user_id": (off or {}).get("owner_user_id")}, {"_id": 0})
+    if not dono:
+        return None
+    fid = f"icf_{uuid.uuid4().hex[:12]}"
+    meses = sorted(ag[0]["meses"])
+    rot = ", ".join(f"{m[5:]}/{m[:4]}" for m in meses)
+    valor = round(ag[0]["c"] / 100, 2)
+    p = await _asaas("POST", "/payments", {"customer": await _asaas_customer(dono), "billingType": "UNDEFINED", "value": valor,
+                                           "dueDate": (datetime.now(TZ).date() + timedelta(days=5)).isoformat(),
+                                           "description": f"Integra Contador ({off.get('name')}): {ag[0]['n']} requisições em {rot}", "externalReference": fid})
+    await db.integra_contador_cobranca.update_many(filtro, {"$set": {"fatura_id": fid}})
+    doc = {"fatura_id": fid, "office_id": office_id, "meses": meses, "requisicoes": ag[0]["n"], "valor_centavos": ag[0]["c"], "asaas_payment_id": p.get("id"),
+           "invoice_url": p.get("invoiceUrl"), "status": "aberta", "criada_em": now_utc()}
+    await db.integra_contador_faturas.insert_one(dict(doc))
+    await _notify(dono["user_id"], "Fatura do Integra Contador", f"Consumo de {rot}: {ag[0]['n']} requisições, R$ {valor:.2f}".replace(".", ","), "info", "/office")
+    return doc
+
+
+async def _ic_fatura_on_paid(p: dict):
+    if str(p.get("externalReference") or "").startswith("icf_"):
+        await db.integra_contador_faturas.update_one({"fatura_id": p["externalReference"]}, {"$set": {"status": "paga", "paga_em": now_utc()}})
+
+
+@api.get("/office/integra-contador/faturas")
+async def ic_faturas(ctx=Depends(office_ctx)):
+    _ic_contabil(ctx)
+    rows = await db.integra_contador_faturas.find({"office_id": ctx["office_id"]}, {"_id": 0, "asaas_payment_id": 0}).sort("criada_em", -1).to_list(12)
+    aberto = [x async for x in db.integra_contador_cobranca.aggregate([{"$match": {"office_id": ctx["office_id"], "fatura_id": None}},
+                                                                       {"$group": {"_id": None, "n": {"$sum": 1}, "c": {"$sum": "$valor_centavos"}}}])]
+    return {"faturas": rows, "a_faturar": {"requisicoes": aberto[0]["n"] if aberto else 0, "valor_centavos": aberto[0]["c"] if aberto else 0}}
 
 
 def _pdf_modelo(r: dict, *, cliente: str = "", cpf: str = "", doc_id: str = "", quando=None, descricao: str = "", faixa: str = "Relatório para o cliente",
