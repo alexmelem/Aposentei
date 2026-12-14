@@ -14,6 +14,7 @@ import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { CnisPppGuide, type Req } from "@/src/components/CnisPppGuide";
 import { TempoConferido } from "@/src/components/conferencia/TempoConferido";
+import { QuadroTempo } from "@/src/components/conferencia/QuadroTempo";
 import { CONECTADOS, OfertasPagas } from "@/src/components/home/OfertasPagas";
 import { CpfNaHora } from "@/src/components/servico/CpfNaHora";
 import { RelatorioExtra } from "@/src/components/servico/RelatorioExtra";
@@ -33,6 +34,7 @@ export default function Conferencia() {
   const router = useRouter();
   const [d, setD] = useState<{ balance: number; price: number; history: any[]; conferences: Conf[]; incluidas: number } | null>(null);
   const [pedeCpf, setPedeCpf] = useState<number | null>(null);
+  const [regrasV, setRegrasV] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [req, setReq] = useState<Req | null>(null);
@@ -185,7 +187,8 @@ export default function Conferencia() {
                 </Recolhivel>
               ) : null}
               {last.result.criterios?.length ? <CriteriosLista itens={last.result.criterios} testID="conference-criterios" /> : null}
-              <RegrasTabela url={`/conference/${last.conf_id}/regras`} testID="conference-regras" />
+              <QuadroTempo onMudou={() => setRegrasV((v) => v + 1)} testID="conference-quadro" />
+              <RegrasTabela key={`regras-${regrasV}`} url={`/conference/${last.conf_id}/regras`} testID="conference-regras" />
               {last.result.reanalise ? (
                 <Recolhivel titulo="Nova análise com os seus documentos" resumo={last.result.reanalise.beneficio} testID="conference-reanalise">
                   {last.result.reanalise.explicacao ? <Text style={styles.t}>{last.result.reanalise.explicacao}</Text> : null}

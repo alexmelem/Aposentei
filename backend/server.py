@@ -9163,9 +9163,9 @@ async def _regras_do_cliente(user_id: str) -> dict:
     if sim and (sim.get("resultado") or {}).get("regras") and sim.get("entrada"):
         if dfc is None:
             return {"falta_deficiencia": True}
-        e = sim["entrada"]
+        e = _aplicar_tipos(sim["entrada"], await _tempo_do_usuario(user_id))
         e2 = _pcd(e, _sim._meses(e["tc_anos"], e.get("tc_meses") or 0))
-        if e2 is not e:
+        if e2 is not e or e.get("_tipos"):
             b2 = SimIn(**{k: v for k, v in e2.items() if k in SimIn.model_fields})
             sim = {**sim, "entrada": b2.model_dump(), "resultado": _simular(b2)}
         return _rel_simulacao(sim)
@@ -9190,8 +9190,8 @@ async def _regras_do_cliente(user_id: str) -> dict:
         return {}
     b = SimIn(sexo=lei["sexo"], nascimento=lei["nascimento"][:10], tc_anos=t["tc"] // 12, tc_meses=t["tc"] % 12, tc_ec_anos=t["tc_ec"] // 12, tc_ec_meses=t["tc_ec"] % 12,
               media_centavos=(lei.get("tempo") or {}).get("media_centavos") or 0)
-    e2 = _pcd(b.model_dump(), t["tc"])
-    if e2.get("categoria") == "pcd":
+    e2 = _pcd(_aplicar_tipos(b.model_dump(), await _tempo_do_usuario(user_id)), t["tc"])
+    if e2.get("categoria") != "geral" or e2.get("_tipos"):
         b = SimIn(**{k: v for k, v in e2.items() if k in SimIn.model_fields})
     r = _simular(b)
     _sim_ctc(r, b, lei)
@@ -16075,6 +16075,54 @@ async def _vinculos_do_usuario(uid: str) -> list:
 import tempo_tabela as _tt  # noqa: E402
 
 
+_RX_PROF = re.compile(r"SEDUC|SECRETARIA (MUNICIPAL |ESTADUAL |DE ESTADO )?D[AE] EDUCA|EDUCA[CÇ]|ESCOLA|COL[EÉ]GIO|ENSINO|MAGIST|FUNDEB|PROFESS|CRECHE", re.I)
+_RX_RUR = re.compile(r"RURAL|SEGURADO ESPECIAL|AGRICULT|LAVRADOR|PESCADOR|FAZENDA", re.I)
+
+
+def _palavras(t: str) -> set:
+    return {w for w in re.sub(r"[^A-Z0-9 ]", " ", _norm_txt(t).upper()).split() if len(w) > 3 and w not in ("LTDA", "EIRELI", "COMERCIO", "SERVICOS", "INDUSTRIA")}
+
+
+def _norm_txt(t) -> str:
+    import unicodedata
+    return unicodedata.normalize("NFKD", str(t or "")).encode("ascii", "ignore").decode()
+
+
+async def _tipos_do_usuario(uid: str, vs: list, categoria: str = "geral") -> dict:
+    """Tipo de cada vínculo: o escolhido pelo cliente ou a sugestão do sistema (PPP reconhecido, órgão de educação, rural, deficiência)."""
+    salvos = {x["chave"]: x async for x in db.tempo_tipos.find({"user_id": uid}, {"_id": 0})}
+    u = await db.users.find_one({"user_id": uid}, {"_id": 0, "deficiencia": 1}) or {}
+    dfc = u.get("deficiencia") if isinstance(u.get("deficiencia"), dict) else {}
+    desde = _tt._data(dfc.get("desde")) if dfc.get("tem") else None
+    esp = []  # períodos de tempo especial aprovados na análise do PPP
+    async for te in db.tempo_especial.find({"user_id": uid, "status": "pronto", "office_id": {"$in": [None, ""]}}, {"_id": 0, "resultado.periodos": 1}).sort("created_at", -1).limit(3):
+        for p in (te.get("resultado") or {}).get("periodos") or []:
+            st = str(p.get("status") or p.get("situacao") or "").lower()
+            a, b = _tt._data(p.get("inicio")), _tt._data(p.get("fim"), True) or datetime.now(TZ).date()
+            if a and st.startswith(("aprov", "cumpr", "reconhec")):
+                esp.append((a, b, _palavras(p.get("empresa") or ""), p.get("enquadramento") or p.get("agente") or ""))
+    out = {}
+    for v in vs:
+        k = _tt.chave(v)
+        if k in salvos:
+            out[k] = {"tipo": salvos[k]["tipo"], "grau": salvos[k].get("grau"), "origem": "cliente", "motivo": "Escolhido por você"}
+            continue
+        nome = str(v.get("empregador") or v.get("orgao") or "")
+        a, b = _tt._data(v.get("inicio")), _tt._data(v.get("fim"), True) or _tt._data(v.get("ultima"), True) or datetime.now(TZ).date()
+        pe = next((x for x in esp if a and x[0] <= b and a <= x[1] and (not x[2] or x[2] & _palavras(nome))), None)
+        if pe:
+            out[k] = {"tipo": "especial", "grau": 25, "origem": "sugerido", "motivo": "Reconhecido na análise do PPP" + (f" ({pe[3][:40]})" if pe[3] else "")}
+        elif categoria == "professor" or _RX_PROF.search(_norm_txt(nome)):
+            out[k] = {"tipo": "professor", "origem": "sugerido", "motivo": "Órgão de educação: confira se era magistério na educação básica"}
+        elif v.get("rural") or _RX_RUR.search(_norm_txt(nome)):
+            out[k] = {"tipo": "rural", "origem": "sugerido", "motivo": "Vínculo rural no CNIS"}
+        elif desde and a and b >= desde:
+            out[k] = {"tipo": "deficiente", "grau": dfc.get("grau") or "leve", "origem": "sugerido", "motivo": f"Deficiência informada desde {dfc.get('desde')}"}
+        else:
+            out[k] = {"tipo": "comum", "origem": "sugerido", "motivo": ""}
+    return out
+
+
 async def _tempo_do_usuario(uid: Optional[str]) -> Optional[dict]:
     """Demonstrativo do tempo de contribuição (períodos calculados e totais por marco legal) para relatórios e pareceres."""
     if not uid:
@@ -16085,8 +16133,55 @@ async def _tempo_do_usuario(uid: Optional[str]) -> Optional[dict]:
             return None
         e = ((await db.simulacoes.find_one({"user_id": uid}, {"_id": 0, "entrada": 1})) or {}).get("entrada") or {}
         sexo = e.get("sexo") or await _user_sexo(uid) or ""
-        return _tt.montar(vs, sexo=sexo, nascimento=e.get("nascimento"), categoria=e.get("categoria") or "geral")
+        cat = e.get("categoria") or "geral"
+        return _tt.montar(vs, sexo=sexo, nascimento=e.get("nascimento"), categoria=cat, tipos=await _tipos_do_usuario(uid, vs, cat))
     return None
+
+
+def _aplicar_tipos(e: dict, q: Optional[dict]) -> dict:
+    """O cálculo segue a classificação dos vínculos: meses por tipo, a categoria principal e, no tempo comum, o acréscimo da conversão do especial."""
+    if not q or str(e.get("categoria") or "geral").startswith("servidor") or e.get("_tipos"):
+        return e
+    m = q.get("meses_por_tipo") or {}
+    e = {**e, "esp_meses": min(720, m.get("especial", 0)), "mag_meses": min(720, m.get("professor", 0)), "rur_meses": min(720, m.get("rural", 0)),
+         "pcd_meses": min(720, m.get("deficiente", 0)) or e.get("pcd_meses") or 0, "_tipos": True}
+    cp = q.get("categoria_principal") or "geral"
+    e["categoria"] = "pcd" if cp == "deficiente" else cp
+    bn = int(q.get("bonus_conversao_meses") or 0)
+    if bn and e["categoria"] == "geral":  # especial convertido em comum até 13/11/2019 soma no tempo comum
+        tc = _sim._meses(e.get("tc_anos") or 0, e.get("tc_meses") or 0) + bn
+        te = _sim._meses(e.get("tc_ec_anos") or 0, e.get("tc_ec_meses") or 0) + bn
+        e.update({"tc_anos": min(60, tc // 12), "tc_meses": tc % 12, "tc_ec_anos": min(60, te // 12), "tc_ec_meses": te % 12})
+    return e
+
+
+class TipoVinculoIn(BaseModel):
+    chave: str = Field(min_length=1, max_length=80)
+    tipo: str = Field(pattern=r"^(comum|especial|professor|rural|deficiente)$")
+    grau: Optional[str] = Field(None, pattern=r"^(15|20|25|leve|moderada|grave)$")
+
+
+@api.get("/tempo/quadro")
+async def tempo_quadro(user=Depends(get_user)):
+    """Quadro do tempo de contribuição para a tela: cada vínculo com o tipo (escolhido ou sugerido) e os totais."""
+    q = await _tempo_do_usuario(user["user_id"])
+    return {"quadro": q, "tipos": [{"valor": k, "rotulo": v} for k, v in (("comum", "Normal"), ("especial", "Especial"), ("professor", "Professor"), ("rural", "Rural"), ("deficiente", "Apos. Deficiente"))]}
+
+
+@api.put("/tempo/tipo")
+async def tempo_tipo(body: TipoVinculoIn, user=Depends(get_user)):
+    """Guarda o tipo do vínculo escolhido pelo cliente; o cálculo e os relatórios passam a usar essa classificação."""
+    vs = await _vinculos_do_usuario(user["user_id"])
+    if body.chave not in {_tt.chave(v) for v in vs}:
+        raise HTTPException(status_code=404, detail="vinculo_nao_encontrado")
+    grau = body.grau if body.tipo in ("especial", "deficiente") else None
+    if body.tipo == "especial" and grau not in ("15", "20", "25"):
+        grau = "25"
+    if body.tipo == "deficiente" and grau not in ("leve", "moderada", "grave"):
+        grau = "leve"
+    await db.tempo_tipos.update_one({"user_id": user["user_id"], "chave": body.chave},
+                                    {"$set": {"tipo": body.tipo, "grau": grau, "atualizado_em": now_utc()}}, upsert=True)
+    return await tempo_quadro(user)
 
 
 def _rel_generico(linhas: list, padrao: str) -> dict:
@@ -16473,6 +16568,12 @@ async def _te_parecer_resp(o: dict, formato: str, quem: str = "", marca: Optiona
                "secoes": _secoes_de_linhas(paras, "Parecer"), "aviso": ((r.get("parecer") or {}).get("aviso") or "")}
         if not o.get("office_id"):
             rel["tempo_contribuicao"] = await _tempo_do_usuario(o.get("user_id"))
+        else:  # escritório: o demonstrativo sai dos períodos analisados no parecer (aprovados como especiais)
+            pv = [{"empregador": p.get("empresa") or "Período", "inicio": p.get("inicio"), "fim": p.get("fim")} for p in r.get("periodos") or [] if isinstance(p, dict) and _tt._data(p.get("inicio"))]
+            tps = {_tt.chave(v): {"tipo": "especial" if str(p.get("status") or p.get("situacao") or "").lower().startswith(("aprov", "cumpr", "reconhec")) else "comum",
+                                  "origem": "sugerido", "motivo": "Análise do PPP"} for v, p in zip(pv, [p for p in r.get("periodos") or [] if isinstance(p, dict) and _tt._data(p.get("inicio"))])}
+            if pv:
+                rel["tempo_contribuicao"] = _tt.montar(pv, sexo=r.get("sexo") or "", nascimento=r.get("nascimento"), tipos=tps)
         pdf = await run_in_threadpool(lambda: _pdf_modelo(rel, cliente=r.get("segurado") or u.get("name") or "", cpf="" if o.get("office_id") else (u.get("cpf") or ""),
                                                           doc_id=f"#{str(o.get('te_id') or '')[-8:].upper()}", quando=o.get("pronto_em") or o.get("criado_em"),
                                                           faixa="Parecer jurídico" if jur else "Parecer técnico", marca=marca, antigo=(titulo, paras)))
