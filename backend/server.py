@@ -15992,7 +15992,7 @@ async def ic_chamar(body: IcChamadaIn, ctx=Depends(office_ctx)):
         logger.warning("integra contador: %s", e)
         raise HTTPException(status_code=502, detail={"codigo": "IC-05", "texto": "O Serpro não respondeu agora. Tente de novo em instantes."})
     await db.integra_contador_log.insert_one({"office_id": ctx["office_id"], "user_id": ctx["user_id"], "servico": body.servico,
-                                              "contribuinte": _ic.so_digitos(body.contribuinte)[-4:], "status_http": r["status_http"], "em": now_utc()})
+                                              "contribuinte": _ic.so_digitos(body.contribuinte)[-4:], "doc_hash": _ic_doc_hash(body.contribuinte), "status_http": r["status_http"], "em": now_utc()})
     return r
 
 
@@ -16094,8 +16094,15 @@ async def _ic_token_procurador(office_id: str, cnpj_autor: str) -> str:
     return r["token"]
 
 
-async def _ic_executar(ctx: dict, est: dict, servico: str, contribuinte: str, dados: dict) -> dict:
+def _ic_doc_hash(doc: str) -> str:
+    """Identifica o contribuinte na trilha de consultas sem guardar o CPF/CNPJ inteiro."""
+    return _hashlib.sha256(f"icdoc:{JWT_SECRET}:{_ic.so_digitos(doc)}".encode()).hexdigest()[:32]
+
+
+async def _ic_executar(ctx: dict, est: dict, servico: str, contribuinte: str, dados: dict, vinc: Optional[dict] = None) -> dict:
     sv = _ic.SERVICOS[servico]
+    if vinc is None:  # chamada avulsa: liga ao cliente vinculado com o mesmo documento, se houver
+        vinc = await db.integra_vinculados.find_one({"office_id": ctx["office_id"], "documento": _ic.so_digitos(contribuinte), "removido_em": None}, {"_id": 0, "vinc_id": 1, "client_id": 1}) or {}
     cobra = sv["tipo"] in _ic.REQ_POR_CREDITO and not ctx.get("isento")
     quem = ctx.get("cobra_office_id") or ctx["office_id"]
     if cobra:  # sem saldo para o próximo crédito, não chama o Serpro
@@ -16113,7 +16120,8 @@ async def _ic_executar(ctx: dict, est: dict, servico: str, contribuinte: str, da
     if r["status_http"] in (401, 403):
         logger.warning("integra contador: acesso negado (%s)", r["status_http"])
     await db.integra_contador_log.insert_one({"office_id": ctx["office_id"], "user_id": ctx["user_id"], "servico": servico,
-                                              "contribuinte": _ic.so_digitos(contribuinte)[-4:], "status_http": r["status_http"], "em": now_utc()})
+                                              "contribuinte": _ic.so_digitos(contribuinte)[-4:], "doc_hash": _ic_doc_hash(contribuinte),
+                                              "vinc_id": vinc.get("vinc_id"), "client_id": vinc.get("client_id"), "status_http": r["status_http"], "em": now_utc()})
     creditos = 0
     if r["status_http"] == 200 and cobra:  # créditos do plano: 1 crédito abre um pacote de N requisições do mesmo tipo
         mes = datetime.now(TZ).strftime("%Y-%m")
@@ -16210,7 +16218,7 @@ async def _ic_rotina_diaria():
                             vencendo.append(f"{v['nome']} ({ate.strftime('%d/%m/%Y')})")
                         with suppress(Exception):
                             est = await _ic_pronto(ctx)
-                            r = await _ic_executar(ctx, est, "caixa_postal_novas", v["documento"], {})
+                            r = await _ic_executar(ctx, est, "caixa_postal_novas", v["documento"], {}, v)
                             d = (r.get("resposta") or {}).get("dados")
                             d = json.loads(d) if isinstance(d, str) else d or {}
                             ind = str((d.get("conteudo") or [{}])[0].get("indicadorMensagensNovas") if isinstance(d.get("conteudo"), list) else d.get("indicadorMensagensNovas") or "0")
@@ -16221,6 +16229,12 @@ async def _ic_rotina_diaria():
                         await _notify(off["owner_user_id"], "Caixa Postal do e-CAC", f"Mensagens novas de {len(novas)} cliente(s): {', '.join(novas[:5])}{'…' if len(novas) > 5 else ''}.", "info", "/office")
                     if vencendo:
                         await _notify(off["owner_user_id"], "Procuração perto de vencer", f"{len(vencendo)} procuração(ões) vencem em até 30 dias: {', '.join(vencendo[:5])}.", "alerta", "/office")
+                    with suppress(Exception):  # DAS e DCTFWeb que já venceram: confere no Serpro (no máximo a cada 3 dias por obrigação)
+                        est = await _ic_pronto(ctx)
+                        cf = await _obrig_serpro(ctx, est, {"vencimento": {"$lte": hoje.isoformat(), "$gte": (hoje - timedelta(days=120)).isoformat()},
+                                                            "$or": [{"serpro_conferido_em": None}, {"serpro_conferido_em": {"$lt": now_utc() - timedelta(days=3)}}]})
+                        if cf["confirmadas"]:
+                            await _notify(off["owner_user_id"], "Confirmado no Serpro", f"{cf['confirmadas']} obrigação(ões) (DAS/DCTFWeb) confirmadas pelo Integra Contador e marcadas como entregues.", "info", "/escritorio")
                     await db.integra_contador.update_one({"office_id": off["office_id"]}, {"$set": {"ultima_rotina": hoje.isoformat()}})
         await asyncio.sleep(3600)
 
@@ -16238,7 +16252,7 @@ async def ic_vinculado_procuracao(vinc_id: str, ctx=Depends(office_ctx)):
     est = await _ic_pronto(ctx)
     autor = _ic.so_digitos(est["cnpj_autor"])
     r = await _ic_executar(ctx, est, "procuracoes", v["documento"], {"outorgante": v["documento"], "tipoOutorgante": "2" if len(v["documento"]) == 14 else "1",
-                                                                      "outorgado": autor, "tipoOutorgado": "2"})
+                                                                      "outorgado": autor, "tipoOutorgado": "2"}, v)
     pr = _ic.procuracao_de(r)
     await db.integra_vinculados.update_one({"vinc_id": vinc_id}, {"$set": {"procuracao": {**pr, "verificada_em": now_utc()}}})
     return {"procuracao": pr, "resumo": r["resumo"], "status_http": r["status_http"]}
@@ -16256,7 +16270,7 @@ async def ic_vinculado_chamar(vinc_id: str, body: IcConsultaIn, ctx=Depends(offi
         raise HTTPException(status_code=400, detail={"codigo": "IC-04", "texto": "Serviço inválido."})
     v = await _ic_vinc(ctx, vinc_id)
     est = await _ic_pronto(ctx)
-    r = await _ic_executar(ctx, est, body.servico, v["documento"], body.dados)
+    r = await _ic_executar(ctx, est, body.servico, v["documento"], body.dados, v)
     if body.servico == "caixa_postal" and r["status_http"] == 200:
         await db.integra_vinculados.update_one({"vinc_id": vinc_id}, {"$set": {"caixa_nova_em": None, "caixa_lida_em": now_utc()}})
     return r
@@ -25762,7 +25776,7 @@ async def _obrig_gerar(ctx: dict, ano: int, mes: int, clientes: list):
 def _obrig_out(o: dict, nomes: dict, clis: dict, hoje: date) -> dict:
     return {"ob_id": o["ob_id"], "client_id": o["client_id"], "cliente_nome": clis.get(o["client_id"], ""), "chave": o["chave"], "nome": o["nome"],
             "competencia": o["competencia"], "vencimento": o["vencimento"], "vencimento_br": _br(o["vencimento"]), "status": _rot.status_ob(o, hoje),
-            "integra": o.get("integra"), "nota": o.get("nota") or "", "responsavel": o.get("responsavel"), "responsavel_nome": nomes.get(o.get("responsavel")) or "",
+            "integra": o.get("integra"), "nota": o.get("nota") or "", "confirmado_serpro": bool(o.get("confirmado_serpro")), "confere_serpro": o["chave"] in _rot.CONFERE_SERPRO, "responsavel": o.get("responsavel"), "responsavel_nome": nomes.get(o.get("responsavel")) or "",
             "feito_em_br": _aware(o["feito_em"]).astimezone(TZ).strftime("%d/%m/%Y") if o.get("feito_em") else ""}
 
 
@@ -25920,7 +25934,7 @@ async def _crm_relatorio(ctx: dict, cid: str, d0: date, d1: date) -> dict:
         q = _aware(quando).astimezone(TZ)
         atos.append({"data": q.isoformat(), "data_br": q.strftime("%d/%m/%Y"), "tipo": tipo, "titulo": titulo, "por": nomes.get(por) or ""})
     async for o in db.office_obrigacoes.find({"office_id": ctx["office_id"], "client_id": cid, "status": "feito", "feito_em": {"$gte": ini, "$lt": fim}}, {"_id": 0}):
-        ato(o["feito_em"], "Obrigação entregue", f"{o['nome']} ({o['competencia']})", o.get("feito_por"))
+        ato(o["feito_em"], "Confirmado no Serpro" if o.get("confirmado_serpro") else "Obrigação entregue", f"{o['nome']} ({o['competencia']})", o.get("feito_por"))
     async for t in db.office_crm_tarefas.find(_repo(ctx).f({"client_id": cid, "feito": True, "apagada_em": None, "feito_em": {"$gte": ini, "$lt": fim}}), {"_id": 0}):
         ato(t["feito_em"], "Tarefa concluída", t["titulo"], t.get("responsavel"))
     casos = await db.office_cases.distinct("case_id", _repo(ctx).f({"client_id": cid}))
@@ -25933,7 +25947,8 @@ async def _crm_relatorio(ctx: dict, cid: str, d0: date, d1: date) -> dict:
         ato(x["em"], f"Atendimento ({CRM_CONTATOS.get(x['tipo'], 'Contato')})", x["texto"][:160], x.get("por"))
     v = await db.integra_vinculados.find_one({"office_id": ctx["office_id"], "client_id": cid, "removido_em": None}, {"_id": 0})
     if v:
-        async for lg in db.integra_contador_log.find({"office_id": ctx["office_id"], "contribuinte": v["documento"][-4:], "status_http": 200, "em": {"$gte": ini, "$lt": fim}}, {"_id": 0}):
+        async for lg in db.integra_contador_log.find({"office_id": ctx["office_id"], "status_http": 200, "em": {"$gte": ini, "$lt": fim},
+                                                      "$or": [{"client_id": cid}, {"vinc_id": v["vinc_id"]}, {"doc_hash": _ic_doc_hash(v["documento"])}]}, {"_id": 0}):
             ato(lg["em"], "Consulta no e-CAC (Integra Contador)", ((_ic.SERVICOS.get(lg.get("servico")) or {}).get("nome") or lg.get("servico") or "Consulta"), lg.get("user_id"))
     atos.sort(key=lambda a: a["data"])
     pend = [{"texto": f"{o['nome']} ({o['competencia']}) — {'em atraso desde' if o['status'] == 'atrasada' else 'vence'} {o['vencimento_br']}", "cliente": False}
@@ -25950,7 +25965,8 @@ async def _crm_relatorio(ctx: dict, cid: str, d0: date, d1: date) -> dict:
         if v.get("caixa_nova_em"):
             pend.append({"texto": "Mensagem nova na Caixa Postal do e-CAC para conferir com o escritório.", "cliente": True})
     doc = _assist.so_dig((v or {}).get("documento") or c.get("cpf") or "")
-    return {"cliente": {"client_id": cid, "nome": c["name"], "regime": c.get("area") or "", "porte": c.get("porte") or "", "documento": _ic_mascara(doc) if doc else "", "tem_email": bool((c.get("email") or "").strip())},
+    return {"cliente": {"client_id": cid, "nome": c["name"], "regime": c.get("area") or "", "porte": c.get("porte") or "", "documento": _ic_mascara(doc) if doc else "", "tem_email": bool((c.get("email") or "").strip()),
+                        "tem_whatsapp": len(re.sub(r"\D", "", c.get("whatsapp") or c.get("contact") or "")) in (10, 11, 12, 13)},
             "periodo": {"de": d0.strftime("%d/%m/%Y"), "ate": d1.strftime("%d/%m/%Y"), "de_iso": d0.isoformat(), "ate_iso": d1.isoformat()},
             "obrigacoes": obs, "atos": atos, "pendencias": pend,
             "resumo": {"feitos": len(atos), "pendentes": len(pend), "atrasadas": sum(1 for o in obs if o["status"] == "atrasada"),
@@ -25969,11 +25985,8 @@ async def crm_relatorio_pdf(client_id: str, de: Optional[str] = None, ate: Optio
     _crm_contabil(ctx)
     d0, d1 = _periodo(de, ate)
     r = await _crm_relatorio(ctx, client_id, d0, d1)
-    marca, nome = await _marca_ctx(ctx)
     v = "escritorio" if versao == "escritorio" else "cliente"
-    titulo = ("Relatório de acompanhamento" if v == "cliente" else "Acompanhamento interno") + f" — {r['cliente']['nome']}"
-    pdf = await run_in_threadpool(_render_pdf, titulo, _rot.paragrafos(r, v) + ["", f"Emitido em {datetime.now(TZ).strftime('%d/%m/%Y %H:%M')} por {nome or 'escritório'}."],
-                                  None, "Uso interno do escritório" if v == "escritorio" else "", marca)
+    pdf = await _crm_rel_pdf(ctx, r, v)
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="acompanhamento-{d0.strftime("%Y-%m")}.pdf"'})
 
 
@@ -25981,6 +25994,99 @@ class RelEnvioIn(BaseModel):
     client_id: str
     de: Optional[str] = None
     ate: Optional[str] = None
+
+
+async def _crm_rel_pdf(ctx: dict, r: dict, v: str) -> bytes:
+    marca, nome = await _marca_ctx(ctx)
+    titulo = ("Relatório de acompanhamento" if v == "cliente" else "Acompanhamento interno") + f" — {r['cliente']['nome']}"
+    return await run_in_threadpool(_render_pdf, titulo, _rot.paragrafos(r, v) + ["", f"Emitido em {datetime.now(TZ).strftime('%d/%m/%Y %H:%M')} por {nome or 'escritório'}."],
+                                   None, "Uso interno do escritório" if v == "escritorio" else "", marca)
+
+
+@api.post("/office/crm/relatorio/whatsapp")
+async def crm_relatorio_whatsapp(body: RelEnvioIn, ctx=Depends(crm_ctx)):
+    """Manda o PDF da versão do cliente pelo WhatsApp conectado do escritório, com uma mensagem curta, e registra no histórico."""
+    _crm_contabil(ctx)
+    c = await db.office_clients.find_one(_crm_cli_f(ctx, {"client_id": body.client_id}), {"_id": 0, "whatsapp": 1, "contact": 1, "name": 1})
+    if not c:
+        raise HTTPException(status_code=404, detail="not_found")
+    fone = re.sub(r"\D", "", c.get("whatsapp") or c.get("contact") or "")
+    fone = ("55" + fone) if len(fone) in (10, 11) else fone
+    if len(fone) not in (12, 13):
+        raise HTTPException(status_code=422, detail={"codigo": "CC-04", "texto": "Cadastre o WhatsApp do cliente (com DDD) na ficha do CRM para enviar."})
+    o = await _wa_office(ctx)
+    if not _wa_creds(o):
+        raise HTTPException(status_code=409, detail={"codigo": "CC-05", "texto": "Conecte o WhatsApp do escritório em CRM > WhatsApp para enviar por lá."})
+    d0, d1 = _periodo(body.de, body.ate)
+    r = await _crm_relatorio(ctx, body.client_id, d0, d1)
+    pdf = await _crm_rel_pdf(ctx, r, "cliente")
+    _, nome = await _marca_ctx(ctx)
+    txt = (f"Olá, {c['name'].split()[0]}! Segue o relatório de acompanhamento contábil de {r['periodo']['de']} a {r['periodo']['ate']}: "
+           f"{r['resumo']['feitos']} ato(s) realizado(s) e {sum(1 for x in r['pendencias'] if x.get('cliente'))} pendência(s) que dependem de você. {nome or 'Seu escritório'}")
+    res = await _wa_call(o, "POST", "/send-document/pdf", {"phone": fone, "document": "data:application/pdf;base64," + base64.b64encode(pdf).decode(),
+                                                           "fileName": f"acompanhamento-{d0.strftime('%Y-%m')}.pdf", "caption": txt})  # o texto vai junto, como legenda do PDF
+    mid = str(res.get("messageId") or res.get("zaapId") or uuid.uuid4().hex)
+    with suppress(DuplicateKeyError):
+        await db.office_wa_msgs.insert_one({"office_id": ctx["office_id"], "phone": fone, "msg_id": mid, "de_mim": True, "texto": "📄 Relatório de acompanhamento (PDF)", "por": ctx["user_id"], "em": now_utc()})
+    await db.office_wa_conversas.update_one({"office_id": ctx["office_id"], "phone": fone}, {"$set": {"ultima": "📄 Relatório de acompanhamento (PDF)", "ultima_em": now_utc()},
+                                                                                           "$setOnInsert": {"client_id": body.client_id, "nao_lidas": 0}}, upsert=True)
+    await db.office_crm_contatos.insert_one(_repo(ctx).doc({"contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": body.client_id, "tipo": "sistema",
+                                                            "texto": f"Relatório de acompanhamento ({r['periodo']['de']} a {r['periodo']['ate']}) enviado pelo WhatsApp.", "por": ctx["user_id"], "em": now_utc()}))
+    return {"ok": True, "para": fone[-4:]}
+
+
+class ConfSerproIn(BaseModel):
+    mes: Optional[str] = None
+    client_id: Optional[str] = None
+
+
+async def _obrig_serpro(ctx: dict, est: dict, filtro: dict) -> dict:
+    """Confere no Serpro o DAS (apuração e pagamento) e a DCTFWeb pendentes: o que o Serpro confirma vira "entregue" sozinho,
+    com a prova na observação. Nunca desfaz o que o contador marcou; o que não confirma continua pendente para ele decidir."""
+    out = {"conferidas": 0, "confirmadas": 0, "sem_procuracao": 0, "erros": 0, "itens": []}
+    vincs = {v["client_id"]: v async for v in db.integra_vinculados.find({"office_id": ctx["office_id"], "removido_em": None, "client_id": {"$ne": None}}, {"_id": 0})}
+    hoje = datetime.now(TZ).date()
+    async for o in db.office_obrigacoes.find({**filtro, "office_id": ctx["office_id"], "status": "pendente", "chave": {"$in": list(_rot.CONFERE_SERPRO)}}, {"_id": 0}).sort("vencimento", -1).limit(300):
+        v = vincs.get(o["client_id"])
+        m, a = int(o["competencia"][:2]), int(o["competencia"][3:])
+        ped = _rot.pedido_serpro(o["chave"], a, m, hoje)
+        if not v or (v.get("procuracao") or {}).get("status") != "ativa" or ped is None:
+            out["sem_procuracao" if ped is not None else "ainda_nao"] = out.get("sem_procuracao" if ped is not None else "ainda_nao", 0) + 1
+            if ped is not None:  # marca como vista: na próxima volta a fila anda para os clientes que têm procuração
+                await db.office_obrigacoes.update_one({"ob_id": o["ob_id"]}, {"$set": {"serpro_conferido_em": now_utc()}})
+            continue
+        try:
+            r = await _ic_executar(ctx, est, _rot.CONFERE_SERPRO[o["chave"]], v["documento"], ped, v)
+        except HTTPException as e:
+            if e.status_code == 402:  # sem créditos: para aqui
+                out["sem_creditos"] = True
+                break
+            out["erros"] += 1
+            continue
+        out["conferidas"] += 1
+        prova = _rot.confirmado_serpro(o["chave"], r.get("resposta") or {}, a, m) if r.get("status_http") == 200 else ""
+        upd = {"serpro_conferido_em": now_utc()}
+        if prova:
+            upd.update({"status": "feito", "feito_em": now_utc(), "feito_por": None, "confirmado_serpro": True, "auto_dispensa": False,
+                        "nota": f"Confirmado no Serpro (Integra Contador) em {hoje.strftime('%d/%m/%Y')}: {prova}."})
+        res = await db.office_obrigacoes.update_one({"ob_id": o["ob_id"], "status": "pendente"}, {"$set": upd})  # se o contador mudou no meio, vale o dele
+        ok = bool(prova and res.modified_count)
+        if ok:
+            out["confirmadas"] += 1
+            await db.office_crm_contatos.insert_one({"office_id": ctx["office_id"], "contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": o["client_id"], "tipo": "sistema",
+                                                     "texto": f"{o['nome']} ({o['competencia']}): confirmado no Serpro — {prova}.", "por": None, "em": now_utc()})
+        out["itens"].append({"ob_id": o["ob_id"], "nome": o["nome"], "competencia": o["competencia"], "confirmada": ok})
+    return out
+
+
+@api.post("/office/crm/obrigacoes/conferir-serpro")
+async def crm_obrig_conferir(body: ConfSerproIn, ctx=Depends(crm_ctx)):
+    """Botão "Conferir no Serpro": usa créditos do plano como as outras consultas do Integra Contador."""
+    _crm_contabil(ctx)
+    est = await _ic_pronto(ctx)
+    ano, m = _mes_de(body.mes)
+    clis = [c["client_id"] for c in await _crm_ativos(ctx, body.client_id)]
+    return await _obrig_serpro(ctx, est, {"competencia": _rot.comp_txt(ano, m), "client_id": {"$in": clis}})
 
 
 @api.post("/office/crm/relatorio/enviar")

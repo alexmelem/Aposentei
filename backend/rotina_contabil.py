@@ -88,3 +88,70 @@ def paragrafos(r: dict, versao: str) -> list:
     if versao == "cliente":
         p += ["", "Prazos conforme o calendário oficial da Receita Federal e do eSocial. Em caso de dúvida, fale com o escritório."]
     return p
+
+
+# ---- conferência no Serpro (Integra Contador): só o DAS (apuração e pagamento) e a DCTFWeb
+CONFERE_SERPRO = {"pgdasd": "pgdasd_ultima", "das": "pagamentos", "dctfweb": "dctfweb_recibo"}
+
+
+def pedido_serpro(chave: str, ano: int, mes: int, hoje: date):
+    """Dados do pedido ao Serpro para conferir a obrigação da competência (None = ainda não dá para conferir)."""
+    if chave == "pgdasd":
+        return {"periodoApuracao": f"{ano}{mes:02d}"}
+    if chave == "dctfweb":
+        return {"categoria": "GERAL_MENSAL", "anoPA": str(ano), "mesPA": f"{mes:02d}"}
+    a, m = (ano + 1, 1) if mes == 12 else (ano, mes + 1)
+    ini = date(a, m, 1)
+    return {"dataInicial": ini.isoformat(), "dataFinal": hoje.isoformat()} if ini <= hoje else None  # pagamentos depois do fim da competência
+
+
+def _lista(dados):
+    import json
+    if isinstance(dados, str):
+        try:
+            dados = json.loads(dados)
+        except ValueError:
+            return []
+    if isinstance(dados, dict):
+        for k in ("pagamentos", "itens", "lista", "declaracoes", "conteudo"):
+            if isinstance(dados.get(k), list):
+                return dados[k]
+        return [dados]
+    return dados if isinstance(dados, list) else []
+
+
+def _periodo_item(x: dict):
+    """Competência do item, só pelos campos de período (nunca por datas de vencimento ou de envio)."""
+    import re
+    if x.get("anoPA") and x.get("mesPA"):
+        try:
+            return int(x["anoPA"]), int(x["mesPA"])
+        except (TypeError, ValueError):
+            return None
+    for k in ("periodoApuracao", "periodo_apuracao", "competencia", "periodoApuracaoInicial"):
+        v = str(x.get(k) or "").strip()
+        m = re.fullmatch(r"(\d{4})-?(\d{2})(?:-\d{2})?(?:T.*)?", v) or None
+        if m:
+            return int(m[1]), int(m[2])
+        m = re.fullmatch(r"(\d{2})/(\d{4})", v) or re.fullmatch(r"\d{2}/(\d{2})/(\d{4})", v)
+        if m:
+            return int(m[2]), int(m[1])
+    return None
+
+
+def confirmado_serpro(chave: str, resposta: dict, ano: int, mes: int) -> str:
+    """Prova da entrega/pagamento na resposta do Serpro (texto curto) ou "" se não deu para confirmar. Na dúvida, não confirma:
+    o período tem de vir num campo de período e o documento tem de ser do tipo certo."""
+    if not isinstance(resposta, dict):
+        return ""
+    for x in _lista(resposta.get("dados")):
+        if not isinstance(x, dict) or _periodo_item(x) != (ano, mes):
+            continue
+        if chave == "pgdasd" and x.get("numeroDeclaracao"):
+            return f"declaração PGDAS-D transmitida nº {x['numeroDeclaracao']}"
+        if chave == "dctfweb" and (x.get("numeroRecibo") or x.get("recibo")):
+            return f"recibo de transmissão da DCTFWeb nº {x.get('numeroRecibo') or x.get('recibo')}"
+        tipo = str(x.get("tipoDocumento") or x.get("tipo") or x.get("documento") or "").upper()
+        if chave == "das" and (tipo == "DAS" or tipo.startswith("DAS ") or "SIMPLES NACIONAL" in tipo):
+            return "pagamento do DAS encontrado no PagtoWeb"
+    return ""

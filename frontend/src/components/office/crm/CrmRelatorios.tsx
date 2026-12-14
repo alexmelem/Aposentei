@@ -39,6 +39,11 @@ export function CrmRelatorios({ clientId }: { clientId?: string }) {
     try { const x = await api<any>("/office/crm/relatorio/enviar", { method: "POST", body: JSON.stringify({ client_id: cli, de: p.de, ate: p.ate }) }); setMsg(`Enviado para ${x.para}.`); }
     catch (e) { setErr(msgErro(e)); } finally { setBusy(false); }
   };
+  const whats = async () => {
+    setBusy(true); setErr(null);
+    try { const x = await api<any>("/office/crm/relatorio/whatsapp", { method: "POST", body: JSON.stringify({ client_id: cli, de: p.de, ate: p.ate }) }); setMsg(`PDF enviado pelo WhatsApp do escritório (final ${x.para}).`); }
+    catch (e) { setErr(msgErro(e)); } finally { setBusy(false); }
+  };
   if (!base) return err ? <Text style={cs.err}>{err}</Text> : <ActivityIndicator color={colors.brandPrimary} />;
   return (
     <View style={{ gap: spacing.sm }} testID="crm-rel">
@@ -46,7 +51,7 @@ export function CrmRelatorios({ clientId }: { clientId?: string }) {
       {!clientId ? (base.clientes.length ? <Opcoes itens={base.clientes.map((c: any) => [c.client_id, c.name])} valor={cli || ""} onMudar={setCli} prefixo="crm-rel-cli" />
         : <Text style={cs.p}>Nenhum cliente na carteira com regime definido.</Text>) : null}
       <Opcoes itens={PER} valor={per} onMudar={setPer} prefixo="crm-rel-per" />
-      {err ? <Text style={cs.err}>{err}</Text> : null}
+      {err && !r ? <Text style={cs.err}>{err}</Text> : null}
       {cli && !r && !err ? <ActivityIndicator color={colors.brandPrimary} /> : null}
       {r ? <>
         <View style={cs.card} testID="crm-rel-resumo">
@@ -71,8 +76,10 @@ export function CrmRelatorios({ clientId }: { clientId?: string }) {
           <Pressable testID="crm-rel-pdf-cliente" onPress={() => pdf("cliente")} style={[cs.chip, cs.chipOn, cs.row]} accessibilityRole="button"><MaterialCommunityIcons name="file-pdf-box" size={20} color={colors.onSurfaceInverse} /><Text style={[cs.chipT, cs.chipTOn]}>PDF para o cliente</Text></Pressable>
           <Pressable testID="crm-rel-pdf-escritorio" onPress={() => pdf("escritorio")} style={[cs.chip, cs.row]} accessibilityRole="button"><MaterialCommunityIcons name="file-lock-outline" size={20} color={colors.onSurface} /><Text style={cs.chipT}>PDF interno</Text></Pressable>
           <Pressable testID="crm-rel-enviar" disabled={busy || !r.cliente.tem_email} onPress={enviar} style={[cs.chip, cs.row, (busy || !r.cliente.tem_email) && { opacity: 0.5 }]} accessibilityRole="button"><MaterialCommunityIcons name="email-fast-outline" size={20} color={colors.onSurface} /><Text style={cs.chipT}>{r.cliente.tem_email ? "Enviar por e-mail" : "Sem e-mail na ficha"}</Text></Pressable>
+          <Pressable testID="crm-rel-whatsapp" disabled={busy || !r.cliente.tem_whatsapp} onPress={whats} style={[cs.chip, cs.row, (busy || !r.cliente.tem_whatsapp) && { opacity: 0.5 }]} accessibilityRole="button"><MaterialCommunityIcons name="whatsapp" size={20} color="#25D366" /><Text style={cs.chipT}>{r.cliente.tem_whatsapp ? "Enviar pelo WhatsApp" : "Sem WhatsApp na ficha"}</Text></Pressable>
         </View>
         {msg ? <Text style={[cs.p, { color: colors.success }]} testID="crm-rel-msg">{msg}</Text> : null}
+        {err ? <Text style={cs.err} testID="crm-rel-erro">{err}</Text> : null}
         <Text style={cs.p}>A versão do cliente mostra o que foi feito e o que depende dele; a interna inclui responsáveis e observações.</Text>
       </> : null}
     </View>

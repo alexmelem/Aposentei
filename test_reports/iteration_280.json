@@ -1,0 +1,45 @@
+{
+  "summary": "Tested the 3 new accounting-office items: (1) 'Conferir no Serpro' (POST /office/crm/obrigacoes/conferir-serpro + _obrig_serpro + rotina_contabil.pedido_serpro/confirmado_serpro), with a fake Serpro set up via monkeypatch; (2) sending the monthly report by WhatsApp (POST /office/crm/relatorio/whatsapp), with a fake Z-API via monkeypatch; (3) the Integra Contador trail (doc_hash/vinc_id/client_id) and the CRM report showing only each client's own queries when two linked clients share the same last 4 digits. Backend: 12 of 14 new pytest tests pass. The 2 failures are real bugs: false positives in confirmado_serpro, and the confirmadas count / 'confirmado' contact being recorded when the accountant changed the obligation during the query. The required behaviour works: IC-03 409, CC-01 403, 402 without CRM, CC-04 422, CC-05 409, 404, sem_procuracao, sem_creditos stopping the loop, errors counted, already-done obligations not queried again, the Confirmado no Serpro badge/ato, tem_whatsapp, and the WA send writing office_wa_msgs, office_wa_conversas and a sistema contact. Frontend (390x844): crm-obrig-serpro appears and shows the 'Faltam requisitos' error; the 'Confirmado no Serpro' badge renders under the 'Entregues' filter; crm-rel-whatsapp is disabled with 'Sem WhatsApp na ficha' and, once a number is added, shows the CC-05 message. No page errors. No deprecated Expo packages in the files reviewed.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "rotina_contabil.confirmado_serpro (used by POST /office/crm/obrigacoes/conferir-serpro and the daily routine)", "issue": "This is not conservative. It matches substrings on the whole JSON dump, so these cases are wrongly confirmed: (a) the DAS for competência 10/2026 paid late, with dataVencimento '2026-11-20', confirms competência 11/2026 because '2026-11' appears in the vencimento; (b) a DARF with valor '3333.00' (or any number containing 3333) counts as a DAS; (c) a PGDAS-D declaration for periodoApuracao 202610 with dataTransmissao '2026-11-15' confirms 11/2026; (d) for dctfweb, a single item with a recibo for a different explicit period confirms because of `len(itens)==1`. The result is obligations wrongly marked as delivered (status feito) with no human check. Reference: /app/backend/rotina_contabil.py:128-137", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "_obrig_serpro (server.py:26067-26074)", "issue": "out['confirmadas'] += 1 and the office_crm_contatos 'confirmado no Serpro' insert both run BEFORE the conditional update_one({status:'pendente'}). If the accountant changed the obligation mid-call (reproduced: status set to dispensado during the call), the reply still says confirmadas=1, a false 'confirmado' contact is written and the daily notification over-counts. Fix: only count and insert the contact when res.modified_count == 1."},
+      {"endpoint": "rotina_contabil.pedido_serpro('das') (rotina_contabil.py:103-104)", "issue": "For the current competência (the UI lets you go to the current month with crm-obrig-prox and tap Conferir), dataInicial is the 1st of next month and dataFinal is today, so dataInicial > dataFinal. That is an invalid range sent to PagtoWeb and spends a credit. It should skip DAS for competências whose vencimento month has not started."},
+      {"endpoint": "_ic_rotina_diaria -> _obrig_serpro (server.py:16234 / 26050)", "issue": "The query has .limit(300) with no sort and the filter vencimento<=hoje with no lower bound. Obligations of clients without procuração are never stamped with serpro_conferido_em, so they stay in the first 300 forever and can starve clients that do have procuração. Old obligations (months or years back) also keep spending credits every 3 days. Suggestion: filter by client_ids with an active vinculado before querying, sort by vencimento desc, and limit how far back it goes."},
+      {"endpoint": "POST /office/crm/relatorio/whatsapp", "issue": "/send-text runs before /send-document/pdf. If the document call fails (424), the client has already received the text announcing a PDF, and nothing is recorded in office_wa_msgs or the contact history."},
+      {"endpoint": "_crm_relatorio Integra log lookup", "issue": "Logs written before this change only have 'contribuinte' (last 4 digits) and no doc_hash/vinc_id/client_id, so past consultations no longer show in reports. This may be acceptable, but it is a history regression. doc_hash is peppered with JWT_SECRET, so rotating JWT_SECRET also breaks the link."},
+      {"endpoint": "tests/test_iter277_integra_contador.py::TestSerproReal::test_procuracao_contratante", "issue": "Fails even when run alone: the e-CNPJ requirement is not ok, so pronto=False. The test seems outdated after the certificate requirement was added; unrelated to this iteration. Also unrelated: there is a TypeError 'int' object is not iterable in motor_assist_revisar (server.py:22934) in backend.err.log."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "CRM > Relatórios", "issues": ["The error from crm-rel-whatsapp (CC-05 / CC-04) and from crm-rel-enviar shows at the top of the tab (above the report card, ~1000px above the button on a 390px-wide screen). The user taps at the bottom and sees nothing change. Show the error next to the buttons (like crm-rel-msg) or scroll to it."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter280_serpro_whatsapp.py", "/app/test_reports/pytest/pytest_iter280.xml"],
+  "action_items": [
+    "HIGH: Make rotina_contabil.confirmado_serpro strict. Compare the period on specific fields (periodoApuracao / competencia / mesPA+anoPA) instead of substrings of the JSON dump. Identify the DAS by the document-type or código-de-receita field (not '3333' anywhere). For dctfweb, require the period to match even when there is a single item. Add the 4 false-positive cases as unit tests (see test_confirmado_serpro_das_falso_positivo_vencimento).",
+    "_obrig_serpro: increment confirmadas and insert the 'confirmado no Serpro' contact only when update_one(...status pendente) modified_count == 1.",
+    "pedido_serpro('das'): skip the call (no credit) when the first day of the month after the competência is in the future.",
+    "Daily routine: restrict _obrig_serpro to clients with an active procuração before applying limit(300), and add a sort and a lower bound on vencimento.",
+    "CRM > Relatórios: show WhatsApp/e-mail send errors next to the buttons.",
+    "Optional: on WhatsApp send, consider sending the document first (or recording a partial failure)."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 27k lines; the new CRM/Integra code should go into modules.",
+    "_obrig_serpro builds its filter as {**filtro, 'status': 'pendente', 'chave': {'$in': ...}}, so any 'chave' passed in filtro is silently overridden. This is fine for the current callers.",
+    "Frontend CrmObrigacoes/CrmRelatorios use testIDs, loading and error states and RN components correctly; touch targets are 44px tall."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter280_serpro_whatsapp.py (new)"],
+  "success_rate": {"backend": "86% (12/14 new tests; the 2 failures are real bugs)", "frontend": "100% of the requested flows"},
+  "seed_data_creation": "The tests create TEST_ users and offices (contábil/escritório), clients, integra_vinculados and logs, and remove all of them by office_id at teardown. The UI seed (iter279_ui_seed.py criar/apagar) was created and then removed.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run `pytest -n 0 tests/test_iter280_serpro_whatsapp.py` (in-process monkeypatch of server._ic_executar/_ic_pronto/_ic_token_procurador/_ic.chamar/_wa_creds/_wa_call, using one module-level event loop). The two failing tests are real bugs and should pass once fixed. For UI: `python tests/iter279_ui_seed.py criar`, then POST /me/private-ack, /me/consentimento-ia and /me/perfil-inicial(contabil), then set localStorage inss_facil_token. Path: office-tab-CRM > crm-aba-obrigacoes / crm-aba-relatorios > crm-rel-cli-{cid}. New clients only get obligations from the competência before their entry (11/2026), so the Nov report shows 0 obligations; that is expected.",
+  "rca_of_issue": "False positives: confirmado_serpro joins each item into a JSON string and looks for '2026-11', '202611', '11/2026' or '112026' anywhere, plus loose keywords. Date fields (vencimento, arrecadação, transmissão) and amounts therefore satisfy the check. Reproduce with: confirmado_serpro('das', {'dados':[{'tipoDocumento':'DAS','periodoApuracao':'2026-10','dataVencimento':'2026-11-20'}]}, 2026, 11) -> 'pagamento do DAS encontrado no PagtoWeb'. Fix: compare structured fields."
+}
