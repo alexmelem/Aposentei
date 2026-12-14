@@ -9125,6 +9125,7 @@ async def conference_parecer(conf_id: str, formato: str = "docx", user=Depends(g
             "achados": [{"nivel": "ok" if str(x.get("situacao") or "").lower().startswith("cumprido") else "alerta", "texto": f"{x.get('requisito')}. {x.get('detalhe') or ''}"} for x in itens],
             "criterios": [x for x in r.get("criterios") or [] if isinstance(x, dict)],
             "aviso": "Parecer técnico gerado por IA a partir dos documentos enviados. Não é parecer jurídico e não substitui a decisão do INSS."}
+        rel["tempo_contribuicao"] = await _tempo_do_usuario(user["user_id"])
         pdf = await run_in_threadpool(lambda: _pdf_modelo(rel, cliente=user.get("name") or "", cpf=user.get("cpf") or "", doc_id=f"#{conf_id[-8:].upper()}", quando=c.get("created_at"),
                                                           faixa="Parecer técnico", antigo=("Parecer técnico – análise dos documentos", paras)))
         return Response(content=pdf, media_type="application/pdf",
@@ -9143,6 +9144,7 @@ async def conference_pdf(conf_id: str, user=Depends(get_user)):
     rg = {}
     with suppress(Exception):
         rg = await _regras_do_cliente(user["user_id"])
+    c = {**c, "_tempo": await _tempo_do_usuario(user["user_id"])}
     pdf = await run_in_threadpool(_conference_pdf_novo, user, c, rg)
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="conferencia_{conf_id}.pdf"'})
 
@@ -9266,7 +9268,7 @@ def _conference_pdf_novo(user: dict, c: dict, regras: Optional[dict] = None) -> 
     secoes = [{"titulo": "Em poucas palavras", "paragrafos": [r.get("resumo_cliente") or ""]},
               {"titulo": "Pontos a favor do segurado", "paragrafos": [f"• {x}" for x in (r.get("pontos_favoraveis") or [])[:20]]},
               {"titulo": "Conclusão", "paragrafos": [r.get("conclusao") or ""] + ([f"Tempo especial: {ce['possibilidade']}. {ce.get('fundamento') or ''}"] if ce.get("possibilidade") else [])}]
-    rel = {"titulo": "Conferência do CNIS / PPP", "resumo": resumo, "achados": ach, "blocos": blocos, "secoes": secoes,
+    rel = {"titulo": "Conferência do CNIS / PPP", "tempo_contribuicao": c.get("_tempo"), "resumo": resumo, "achados": ach, "blocos": blocos, "secoes": secoes,
            **{k: (regras or {})[k] for k in ("regras_analise", "inaplicaveis", "grafico", "quadros") if (regras or {}).get(k)},
            "criterios": [x for x in r.get("criterios") or [] if isinstance(x, dict)],
            "roteiro": [{"texto": (x.get("passo") or "") + (f" ({x['por_que']})" if x.get("por_que") else ""), "onde": " · ".join(v for v in (x.get("onde"), x.get("prazo")) if v)} for x in _plano_conf(r)],
@@ -16070,6 +16072,23 @@ async def _vinculos_do_usuario(uid: str) -> list:
     return vs
 
 
+import tempo_tabela as _tt  # noqa: E402
+
+
+async def _tempo_do_usuario(uid: Optional[str]) -> Optional[dict]:
+    """Demonstrativo do tempo de contribuição (períodos calculados e totais por marco legal) para relatórios e pareceres."""
+    if not uid:
+        return None
+    with suppress(Exception):
+        vs = await _vinculos_do_usuario(uid)
+        if not vs:
+            return None
+        e = ((await db.simulacoes.find_one({"user_id": uid}, {"_id": 0, "entrada": 1})) or {}).get("entrada") or {}
+        sexo = e.get("sexo") or await _user_sexo(uid) or ""
+        return _tt.montar(vs, sexo=sexo, nascimento=e.get("nascimento"), categoria=e.get("categoria") or "geral")
+    return None
+
+
 def _rel_generico(linhas: list, padrao: str) -> dict:
     """Relatório de serviço a partir das linhas da tela, no visual novo: dados curtos em tabela, itens “•” em quadro, o resto em seções."""
     dados, pontos, resto = [], [], []
@@ -16143,6 +16162,7 @@ async def relatorio_pdf(rel_id: str, user=Depends(get_user)):
             r = {**_rel_simulacao(sim), "titulo": o["titulo"], "aviso": aviso}
     if o.get("servico") in ("simulacao", "simulacao-beneficio", "revisao", "planejamento"):  # linha do tempo dos vínculos lidos
         r["linha_tempo"] = _linha_tempo_de(await _vinculos_do_usuario(user["user_id"]))
+        r["tempo_contribuicao"] = await _tempo_do_usuario(user["user_id"])
         if r["linha_tempo"] and not r.get("resumo"):
             r["resumo"] = [{"rotulo": "Vínculos analisados", "valor": str(len(await _vinculos_do_usuario(user["user_id"])))}]
     pdf = await run_in_threadpool(lambda: _pdf_modelo(r, cliente=user.get("name") or "", cpf=user.get("cpf") or "", doc_id=f"#{rel_id[-8:].upper()}",
@@ -16451,6 +16471,8 @@ async def _te_parecer_resp(o: dict, formato: str, quem: str = "", marca: Optiona
         vis = _te_rel(o)
         rel = {**{k: vis[k] for k in ("resumo", "quadros", "achados", "ltcat", "linha_tempo") if vis.get(k)}, "titulo": titulo, "parecer": True,
                "secoes": _secoes_de_linhas(paras, "Parecer"), "aviso": ((r.get("parecer") or {}).get("aviso") or "")}
+        if not o.get("office_id"):
+            rel["tempo_contribuicao"] = await _tempo_do_usuario(o.get("user_id"))
         pdf = await run_in_threadpool(lambda: _pdf_modelo(rel, cliente=r.get("segurado") or u.get("name") or "", cpf="" if o.get("office_id") else (u.get("cpf") or ""),
                                                           doc_id=f"#{str(o.get('te_id') or '')[-8:].upper()}", quando=o.get("pronto_em") or o.get("criado_em"),
                                                           faixa="Parecer jurídico" if jur else "Parecer técnico", marca=marca, antigo=(titulo, paras)))
@@ -16847,6 +16869,7 @@ async def revisao_pdf(user=Depends(get_user)):
            "roteiro": [{"texto": x} for x in list(r.get("proximos") or []) + ["Pedir a revisão no Meu INSS (serviço “Revisão”), anexando este relatório e os documentos que faltavam.",
                                                                               "Acompanhar o pedido e responder exigências em até 30 dias; o prazo para pedir revisão é de 10 anos desde o primeiro pagamento."]],
            "aviso": "Conferência feita a partir dos documentos enviados. Não substitui a análise de um advogado."}
+    rel["tempo_contribuicao"] = await _tempo_do_usuario(user["user_id"])
     pdf = await run_in_threadpool(lambda: _pdf_modelo(rel, cliente=user.get("name") or "", cpf=user.get("cpf") or "", descricao="Carta de concessão, CNIS, carteira, PPP e LTCAT comparados com as regras da data da aposentadoria",
                                                       antigo=("Conferência para revisão do benefício", [p for p in paras if p is not None])))
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="revisao_beneficio.pdf"'})

@@ -200,6 +200,46 @@ def _cabeca_tabela(cols, larg):
                                                           ("VALIGN", (0, 0), (-1, -1), "TOP"), ("BACKGROUND", (0, 1), (-1, -1), C.white), ("BOX", (0, 0), (-1, -1), 0.6, LINHA)]
 
 
+def _tempo(tc):
+    """Demonstrativo do tempo de contribuição: parâmetros, períodos calculados (simples, fator, convertido, carência, idade) e totais por marco legal."""
+    pq = ParagraphStyle("tq", parent=ST["s"], fontSize=6.6, leading=8, textColor=TINTA)
+    out = []
+    par = tc.get("parametros") or []
+    if par:
+        cel = [Paragraph(f"<font color='#4A5568'>{_e(k)}:</font> <b>{_e(v)}</b>", pq) for k, v in par]
+        cel += [""] * (-len(cel) % 3)
+        out += [_tab([cel[i:i + 3] for i in range(0, len(cel), 3)], [W / 3] * 3, [("BACKGROUND", (0, 0), (-1, -1), PAPEL), ("BOX", (0, 0), (-1, -1), 0.6, LINHA),
+                                                                                 ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]), Spacer(1, 5)]
+    cw = [14, 44, 44, W - 14 - 88 - 52 - 22 * 3 - 24 - 22 * 3 - 32 - 26, 52, 22, 22, 22, 24, 22, 22, 22, 32, 26]
+    h1 = ["#", "Início", "Término", "Descrição", "Contagem", "Simples", "", "", "Fator", "Convertido", "", "", "Carência", "Idade"]
+    h2 = ["", "", "", "", "", "Anos", "Meses", "Dias", "", "Anos", "Meses", "Dias", "", ""]
+    rows = [h1, h2]
+    for p in tc.get("periodos") or []:
+        rows.append([str(p["n"]), p["inicio"], p["fim"], Paragraph(_e(p["descricao"]), pq), p["contagem"], *map(str, p["simples"]), p["fator"], *map(str, p["convertido"]),
+                     str(p["carencia"]), str(p["idade"])])
+    n0 = len(rows)
+    tot = tc.get("totais") or []
+    if tot:
+        rows.append(["Totais", "", "", "", "", "", "", "", "", "", "", "", "", ""])
+        for t in tot:
+            rows.append([Paragraph(f"<b>{_e(t['rotulo'])}</b>", pq), "", "", "", "", *map(str, t["simples"]), "", *map(str, t["convertido"]), str(t["carencia"]), str(t["idade"])])
+    est = [("FONTNAME", (0, 0), (-1, -1), F), ("FONTSIZE", (0, 0), (-1, -1), 6.6), ("LEADING", (0, 0), (-1, -1), 8), ("TEXTCOLOR", (0, 0), (-1, -1), TINTA),
+           ("FONTNAME", (0, 0), (-1, 1), FB), ("TEXTCOLOR", (0, 0), (-1, 1), C.white), ("BACKGROUND", (0, 0), (-1, 1), MARINHO),
+           ("SPAN", (5, 0), (7, 0)), ("SPAN", (9, 0), (11, 0)), *[("SPAN", (c, 0), (c, 1)) for c in (0, 1, 2, 3, 4, 8, 12, 13)],
+           ("ALIGN", (0, 0), (-1, -1), "CENTER"), ("ALIGN", (3, 2), (3, -1), "LEFT"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+           ("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5), ("LEFTPADDING", (0, 0), (-1, -1), 2), ("RIGHTPADDING", (0, 0), (-1, -1), 2),
+           ("LINEBELOW", (0, 2), (-1, -1), 0.4, LINHA), ("BOX", (0, 0), (-1, -1), 0.6, LINHA),
+           ("BACKGROUND", (4, 2), (4, n0 - 1), H("#FFF6D6")), ("BACKGROUND", (8, 2), (8, n0 - 1), H("#FFF6D6")), ("BACKGROUND", (12, 2), (12, n0 - 1), H("#E8F0FF"))]
+    if tot:
+        est += [("SPAN", (0, n0), (-1, n0)), ("ALIGN", (0, n0), (-1, n0), "LEFT"), ("FONTNAME", (0, n0), (-1, n0), FB), ("BACKGROUND", (0, n0), (-1, n0), PAPEL),
+                *[("SPAN", (0, i), (4, i)) for i in range(n0 + 1, len(rows))], ("ALIGN", (0, n0 + 1), (0, -1), "LEFT"),
+                ("BACKGROUND", (0, n0 + 1), (-1, n0 + 1), H("#FFFBEA"))]
+    out += [_tab(rows, cw, est, repeatRows=2),
+            Spacer(1, 3), _p("Tempo simples: dias corridos de cada período. Convertido: com o fator do tempo especial (só até 13/11/2019, EC 103/2019, art. 25, § 2º). "
+                             "Nos totais, o dia trabalhado em dois vínculos ao mesmo tempo conta uma só vez. Carência: meses com contribuição.", "s")]
+    return out
+
+
 def _matriz(ra):
     """Regras de aposentadoria lado a lado: uma linha por regra com a situação (cumpre hoje / quando cumpre) e cada requisito
     com o que tem, o que precisa e uma barra de progresso (verde = cumprido, laranja = falta)."""
@@ -394,6 +434,9 @@ def gerar(r: dict, *, logo_png: bytes | None, nome_marca: str = "Aposentei!", cl
             story += [Spacer(1, 6), _card([Paragraph("<b>EM POUCAS PALAVRAS</b>", ParagraphStyle("epp", parent=ST["fl"], textColor=MARINHO)), Spacer(1, 3),
                                            _p(_curto(" ".join(str(x) for x in sc["paragrafos"]), 600), "b")], borda=OURO_C, larg=1.2, fundo=H("#FFFBEA"), pad=9)]
             r = {**r, "secoes": [x for x in r["secoes"] if x is not sc]}
+    tcq = r.get("tempo_contribuicao") or {}
+    if tcq.get("periodos"):
+        story += sec("Tempo de contribuição: períodos calculados", "Demonstrativo") + _tempo(tcq)
     # 2. matriz de elegibilidade por regra
     ra = r.get("regras_analise") or []
     if ra:
