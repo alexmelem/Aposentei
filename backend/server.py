@@ -1419,6 +1419,19 @@ async def list_documents(user=Depends(get_user)):
     return [_doc_out(d) for d in docs]
 
 
+@api.delete("/documents/{doc_id}")
+async def apagar_documento(doc_id: str, user=Depends(get_user)):
+    """O cliente exclui um arquivo que ele mesmo anexou. Cartas, contratos e termos gerados pelo app não podem ser excluídos."""
+    d = await db.documents.find_one({"doc_id": doc_id, "user_id": user["user_id"]}, {"_id": 0, "generated": 1, "legal_internal": 1, "kind": 1})
+    if not d:
+        raise HTTPException(status_code=404, detail={"codigo": "DOC-01", "texto": "Arquivo não encontrado."})
+    if d.get("generated") or d.get("legal_internal") or d.get("kind") in ("carta_ppp",):
+        raise HTTPException(status_code=403, detail={"codigo": "DOC-02", "texto": "Documentos gerados pelo app não podem ser excluídos."})
+    await db.documents.delete_one({"doc_id": doc_id, "user_id": user["user_id"]})
+    await db.documents_excluidos.insert_one({"doc_id": doc_id, "user_id": user["user_id"], "kind": d.get("kind"), "em": now_utc()})  # registro da exclusão
+    return {"ok": True}
+
+
 @api.get("/files/{doc_id}")
 async def download_document(doc_id: str, user=Depends(get_user)):
     doc = await db.documents.find_one({"doc_id": doc_id, "user_id": user["user_id"]}, {"_id": 0})

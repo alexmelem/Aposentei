@@ -19,6 +19,7 @@ import { FotoGuiada } from "@/src/components/servico/FotoGuiada";
 import { DocsResponsibility } from "@/src/components/PreviewNotice";
 import { ReportAnswer } from "@/src/components/ReportAnswer";
 import { LaudoCheck, type LaudoCheckData } from "@/src/components/LaudoCheck";
+import { msgErro } from "@/src/utils/erro";
 
 const KINDS = [
   // Só os documentos usados pelos nove serviços do consumidor (relatório, revisão, pagamento não recebido, simulação, recurso e perícia)
@@ -187,7 +188,7 @@ export default function Documents() {
                 <Text style={[styles.sub, { flex: 1 }]}>{c.label} ({list.length})</Text>
                 <MaterialCommunityIcons name={cats.includes(c.key) ? "chevron-up" : "chevron-down"} size={26} color={colors.muted} />
               </Pressable>
-              {cats.includes(c.key) ? list.map((d) => <DocCard key={d.doc_id} d={d} />) : null}
+              {cats.includes(c.key) ? list.map((d) => <DocCard key={d.doc_id} d={d} onApagado={load} />) : null}
             </View>
           ) : null;
         })}
@@ -204,7 +205,15 @@ export default function Documents() {
   );
 }
 
-function DocCard({ d }: { d: Doc }) {
+function DocCard({ d, onApagado }: { d: Doc; onApagado?: () => void }) {
+  const [confirma, setConfirma] = useState(false);
+  const [apagando, setApagando] = useState(false);
+  const [erroApagar, setErroApagar] = useState("");
+  const apagar = async () => {
+    setApagando(true); setErroApagar("");
+    try { await api(`/documents/${d.doc_id}`, { method: "DELETE" }); onApagado?.(); }
+    catch (e: any) { setErroApagar(msgErro(e, "Não foi possível excluir agora. Tente de novo.")); setApagando(false); }
+  };
   const label = GENERATED[d.kind] || KINDS.find((k) => k.key === d.kind)?.label || d.kind;
   const analysis = (d.analysis || "").replace(/\*\*/g, "");
   const resumo = analysis.match(/RESUMO:\s*([\s\S]*?)(\n[A-Z_]+:|$)/)?.[1]?.trim();
@@ -222,7 +231,26 @@ function DocCard({ d }: { d: Doc }) {
           <Text style={styles.docDate}>{new Date(d.created_at).toLocaleDateString("pt-BR")}</Text>
         </View>
         {analysis ? <MaterialCommunityIcons name={bad ? "alert-circle" : "check-circle"} size={30} color={bad ? colors.warning : colors.success} /> : null}
+        {onApagado && !confirma ? (
+          <Pressable testID={`doc-excluir-${d.doc_id}`} onPress={() => setConfirma(true)} style={styles.lixo} accessibilityRole="button" accessibilityLabel={`Excluir ${label}`}>
+            <MaterialCommunityIcons name="trash-can-outline" size={26} color={colors.error} />
+          </Pressable>
+        ) : null}
       </View>
+      {confirma ? (
+        <View style={styles.confirma} testID={`doc-excluir-confirma-${d.doc_id}`}>
+          <Text style={styles.docText}>Excluir este arquivo? Ele sai da sua pasta e não entra mais nas próximas análises.</Text>
+          {erroApagar ? <Text style={[styles.docText, { color: colors.error }]}>{erroApagar}</Text> : null}
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Pressable testID={`doc-excluir-sim-${d.doc_id}`} onPress={apagar} disabled={apagando} style={[styles.confBtn, { backgroundColor: colors.error }]} accessibilityRole="button">
+              {apagando ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={styles.confT}>Excluir</Text>}
+            </Pressable>
+            <Pressable testID={`doc-excluir-nao-${d.doc_id}`} onPress={() => { setConfirma(false); setErroApagar(""); }} style={[styles.confBtn, { backgroundColor: colors.surfaceTertiary }]} accessibilityRole="button">
+              <Text style={[styles.confT, { color: colors.onSurface }]}>Cancelar</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
       {resumo ? <Text style={styles.docText}>{resumo}</Text> : analysis ? <Text style={styles.docText}>{analysis}</Text> : null}
       {resumo || analysis ? <ReportAnswer screen="Análise de documento" content={resumo || analysis} testID={`doc-report-${d.doc_id}`} /> : null}
       {beneficio ? <Text style={styles.docBen}>Ajuda no pedido de: {beneficio}</Text> : null}
@@ -238,6 +266,10 @@ function DocCard({ d }: { d: Doc }) {
 }
 
 const styles = StyleSheet.create({
+  lixo: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
+  confirma: { gap: 8, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.error },
+  confBtn: { flex: 1, minHeight: 48, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  confT: { fontSize: 16, fontWeight: "700", color: colors.onBrandPrimary },
   toggle: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 52, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   problema: { gap: spacing.sm, padding: spacing.lg, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
   problemaT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
