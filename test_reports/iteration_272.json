@@ -1,0 +1,49 @@
+{
+  "summary": "Iter272 tested CTC (regime próprio), Regras na Conferência and Tempo sem pendência, on both backend and mobile UI (390x844). Backend: 12 of 13 pytest passed. Test setup: a TEST_ user, the real /tmp/cnis.pdf and a generated CTC PDF (Prefeitura TEST_Cidade, 01/01/1980 to 31/12/1984). What works: GET /conference/{id}/regras returns regras_analise (regra, cumpre, itens rotulo/tem/precisa/ok/pct) plus 9 inaplicaveis, gives 404 for another user's conf and 401 without auth. The conference PDF contains both rules sections. Upload kind=ctc works and is listed as category comprovacao. /simulacao/consumidor/documentos without a CTC returns ctc_lida=false, fora_do_inss (2 PRPPS vínculos, UFPA 26 usable months), concomitâncias, and tempo.pendencia meses=5 for exactly 04/2020, 06/2020, 04/2024, 05/2024 and 06/2024 (CNIS 474 -> 469). With the CTC it returns ctc_lida=true, fora_do_inss=[] and tempo.ctc.meses_somados=60 (tc 469 -> 529). /simulacao/consumidor returns r.ctc.regras[].meses_necessarios and r.concomitancias, and drops r.ctc once the CTC is read. UI: the conference-regras card shows '(0 de 4 cumpridas)', rule cards with progress bars and the Inaplicáveis list. Documentos lists doc-kind-ctc with the right label. The simulator shows the pendência, CTC-somada, 'Regime próprio' and concomitâncias cards. One real bug found: once a CTC has been read, the vínculo editor cannot save (422).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/simulacao/consumidor/tempo", "issue": "VinculoEdIn.fonte pattern is ^(cnis|ctps|manual|guia)$ and does not include 'ctc'. After a CTC is read, /documentos returns vínculos with fonte='ctc' and ListaVinculos sends them back as they are, so the request fails with 422 (string_pattern_mismatch at vinculos[23].fonte). In the UI, 'Usar estes vínculos na simulação' shows 'Confira os dados digitados.' and the client cannot edit vínculos at all. Reference: server.py:15383", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/simulacao/consumidor/tempo", "issue": "The recount calls tempo_dos_vinculos without excluir=comp_pendentes. Saving vínculos by hand therefore counts the 5 pendência months again and drops tempo.pendencia (the 'Tempo sem pendência' result is lost after any edit). Reference: server.py:15400"},
+      {"endpoint": "POST /api/simulacao/consumidor (r.ctc / ctc_impacto)", "issue": "With the extra CTC time, Pedágio 50% stops applying (the client gets direito adquirido) and the best value today goes down: melhor_hoje_sem 717866 vs melhor_hoje_com 661019. The UI does not show melhor_hoje_* or warn that using the CTC can lower the benefit. It lists 'Direito adquirido... com a CTC já cumpre hoje · R$ 5.070,01', which is below the rules already met (~R$ 6.4k to 7.1k). This can mislead the client into using the CTC. Reference: simulacao.py:328-354, Simulador.tsx:149-156"},
+      {"endpoint": "cnis_texto.para_simulacao (fora_do_inss)", "issue": "A PRPPS vínculo with no end date and no 'ultima' (COMANDO DO EXERCITO, 16/01/1989, sem fim) gets meses=0 and aproveitaveis=0, so ctc_impacto ignores it entirely. Only sem_fim=true flags it, and the UI does not tell the client this period is uncounted until the CTC arrives. Reference: cnis_texto.py:185-189"},
+      {"endpoint": "GET /api/conference/{id}/regras and /pdf (_regras_do_cliente)", "issue": "If there is no saved simulation, the fallback calls _ler_doc(cnis, SIM_CNIS_PROMPT) inside a GET. For a scanned CNIS this is an AI read with no _cobrar_leitura_ia charge and with extra latency on screen open or PDF download. All errors are swallowed by suppress(Exception), so failures are silent. Reference: server.py:9136-9149, 9165"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ListaVinculos (simulator, docs mode)", "issue": "After a CTC is read, 'Usar estes vínculos na simulação' always fails with 'Confira os dados digitados.' (backend 422 on fonte='ctc'). The vínculo tag also shows the raw text '24. ctc' because the FONTE label map has no 'ctc' entry. Reference: src/components/servico/ListaVinculos.tsx:42", "testID": "servico-sim-docs-vinculos-usar", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Enviar a CTC from the simulation", "issue": "LeituraDocs SLOTS only has cnis, ctps and guia_inss, with no CTC slot. The 'Regime próprio: o que a CTC completaria' card and the 'Fora do INSS' card tell the client to get a CTC but offer no button to attach it. The only way is Meus documentos > Todos os tipos > CTC, then going back and tapping 'Analisar de novo'. This makes feature (1) hard to discover. Reference: LeituraDocs.tsx:17, Simulador.tsx:151", "affected_testIDs": ["servico-sim-docs-slot-*", "servico-sim-ctc", "servico-sim-docs-fora-inss"]}
+    ],
+    "design_issues": [
+      {"screen": "Simulador > Meses com pendência", "issues": ["The text reads 'Sem elas o tempo cai 0 anos e 5 meses' (anosMeses(5)); '5 meses' reads better.", "After a CTC is read, the summary still says 'Tempo no CNIS: 44a6m -> 44a1m' but those figures already include the CTC months, so the 'CNIS' label is inaccurate."]},
+      {"screen": "Simulador > Regime próprio card", "issues": ["Values per rule (e.g. 'R$ 6.610,19') are not labelled as 'com CTC', and the value without the CTC is not shown next to them."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter272_ctc_regras_pendencia.py", "/app/backend/tests/ui_setup_iter272.py", "/app/test_reports/pytest/pytest_iter272.xml"],
+  "action_items": [
+    "HIGH: add 'ctc' to the VinculoEdIn.fonte pattern (server.py:15383) and add a 'ctc' label to the FONTE map in ListaVinculos.tsx. Then re-run test_editar_tempo_com_vinculo_ctc.",
+    "In /simulacao/consumidor/tempo, apply leitura.comp_pendentes as excluir (and keep tempo.pendencia) so a manual edit does not count the pendência months again.",
+    "Add an 'Enviar a CTC' action (EnviarDoc kind='ctc') to the LeituraDocs slots and/or inside the 'Regime próprio' and 'Fora do INSS' cards.",
+    "In the CTC impact card, show melhor_hoje_sem vs melhor_hoje_com and warn when the CTC lowers the best value (e.g. Pedágio 50% stops applying). Do not present a lower direito-adquirido value as an improvement.",
+    "Explain or handle PRPPS vínculos with no end date (meses=0) in the Fora do INSS / CTC card.",
+    "Avoid uncharged AI reads inside GET /conference/{id}/regras and /pdf (use the cached leitura only, or charge credits)."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 25.6k lines and should be split; this iteration adds more simulation and CTC logic to it.",
+    "conference_regras wraps everything in suppress(Exception) and returns {} on any error, so a backend failure looks to the UI like 'no rules'.",
+    "tempo.ctc.meses_somados = com_carteira.tc(with CTC, minus pendência) - sem_ctc.tc + pendencia.meses. This is correct only when no pendência month overlaps a CTC month; an edge case worth a unit test.",
+    "RegrasTabela catches the error and renders null; there is no loading or error state (acceptable for an optional block)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter272_ctc_regras_pendencia.py (new)", "/app/backend/tests/ui_setup_iter272.py (new)"],
+  "success_rate": {"backend": "92% (12/13)", "frontend": "86% (6/7 flows; vínculo edit after CTC fails)"},
+  "seed_data_creation": "TEST_u272_* users, a TEST_ped272 paid simulacao-beneficio order, a TEST_cf272 conference, simulacoes rows and uploaded CNIS/CTC docs. All deleted by id (verified 0 left). teste@inssfacil.com was only read from; nothing was changed.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest -n 0 tests/test_iter272_ctc_regras_pendencia.py -v. The CTC PDF is generated with reportlab in _ctc_pdf(). For the UI, run 'python tests/ui_setup_iter272.py setup' (token in /tmp/tok272; POST /api/me/private-ack first to skip the 'Antes de começar' modal), open /servico/simulacao-beneficio, and finish with 'cleanup'. The teste@inssfacil.com conf cf_testpdf01 shows conference-regras (0 de 4 cumpridas, 9 inaplicáveis). The teste user has NO paid simulacao-beneficio order.",
+  "rca_of_issue": "422 on vínculo edit: CTC periods are appended to the vínculos list with fonte='ctc' (server.py:15327 and 15348), but the edit model VinculoEdIn only allows cnis|ctps|manual|guia. To reproduce: upload a CNIS and a CTC, POST /documentos, then POST /tempo with the returned vínculos. Fix: allow 'ctc' in the pattern."
+}

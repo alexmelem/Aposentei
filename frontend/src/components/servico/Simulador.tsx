@@ -149,6 +149,8 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID, pr
           {r.ctc?.regras?.length ? (
             <Recolhivel titulo="Regime próprio: o que a CTC completaria" resumo={`Pode somar até ${Math.floor(r.ctc.meses / 12)}a ${r.ctc.meses % 12}m sem concomitância`} cor={colors.warning} testID={`${testID}-ctc`}>
               <Text style={s.small}>Há vínculo de servidor (regime próprio) no CNIS. Peça a Certidão de Tempo de Contribuição (CTC) ao órgão: só o tempo que não coincide com o INSS pode ser somado.</Text>
+              {r.ctc.alerta_reduz ? <Text style={[s.small, { color: colors.error, fontWeight: "800" }]} testID={`${testID}-ctc-reduz`}>{r.ctc.alerta_reduz}</Text> : null}
+              {(r.ctc.vinculos || []).filter((v: any) => v.efeito_ctc).map((v: any, i: number) => <Text key={`e${i}`} style={[s.small, { color: colors.warning, fontWeight: "700" }]}>{v.vinculo}: {v.efeito_ctc}</Text>)}
               {r.ctc.regras.map((x: any, i: number) => (
                 <Text key={i} style={s.small}>• <Text style={{ fontWeight: "800" }}>{x.regra}</Text>: {x.ja_com_ctc ? "com a CTC já cumpre hoje" : x.meses_necessarios ? `faltam ${Math.floor(x.meses_necessarios / 12)}a ${x.meses_necessarios % 12}m de tempo do regime próprio para cumprir hoje` : "depende da idade; a CTC não antecipa para hoje"}{x.com_ctc && x.com_ctc !== x.sem_ctc ? ` · com CTC: ${dt(x.com_ctc)} (sem: ${x.sem_ctc ? dt(x.sem_ctc) : "—"})` : ""}{x.valor_com ? ` · ${brl(x.valor_com)}` : ""}</Text>
               ))}

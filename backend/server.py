@@ -9138,7 +9138,7 @@ async def _regras_do_cliente(user_id: str) -> dict:
         cn = await _docs_de(user_id, "cnis")
         if not cn:
             return {}
-        lc = await _ler_doc(cn[0], SIM_CNIS_PROMPT, "leitura_sim")
+        lc = await _ler_doc(cn[0], SIM_CNIS_PROMPT, "leitura_sim", sem_ia=True)  # extrato digital (texto) ou leitura guardada; sem IA aqui
         cnis = _vin_ia(lc.get("vinculos"))
         rem = [{"competencia": x["competencia"], "valor": float(x["valor"])} for x in lc.get("remuneracoes") or [] if isinstance(x, dict) and re.fullmatch(r"\d{2}/\d{4}", str(x.get("competencia") or ""))]
         if not cnis:
@@ -9162,10 +9162,12 @@ async def conference_regras(conf_id: str, user=Depends(get_user)):
     """Tabela de regras de aposentadoria para a tela da conferência (o que foi cumprido em cada uma)."""
     if not await db.conferences.find_one({"conf_id": conf_id, "user_id": user["user_id"]}, {"_id": 1}):
         raise HTTPException(status_code=404, detail="not_found")
-    with suppress(Exception):
+    try:
         rg = await _regras_do_cliente(user["user_id"])
-        return {k: rg.get(k) for k in ("regras_analise", "inaplicaveis", "resumo", "subtitulo")}
-    return {}
+    except Exception:
+        logger.exception("regras da conferência")
+        return {}
+    return {k: rg.get(k) for k in ("regras_analise", "inaplicaveis", "resumo", "subtitulo")}
 
 
 def _conference_pdf_novo(user: dict, c: dict, regras: Optional[dict] = None) -> bytes:
@@ -14955,10 +14957,14 @@ def _sim_ctc(r: dict, body: "SimIn", lei: dict):
         nasc = date.fromisoformat(body.nascimento)
         extra = {"esp": body.esp_meses, "grau_especial": body.grau_especial, "mag": body.mag_meses, "pcd": body.pcd_meses, "grau_deficiencia": body.grau_deficiencia,
                  "rur": body.rur_meses, "sp": body.sp_meses, "cargo": body.cargo_meses}
-        meses, ate = sum(int(f.get("aproveitaveis") or 0) for f in fora), sum(int(f.get("ate_ec") or 0) for f in fora)
+        rl = lei.get("rpps_livre") or {}
+        meses, ate = (rl["meses"], rl["ate_ec"]) if rl.get("meses") is not None else (sum(int(f.get("aproveitaveis") or 0) for f in fora), sum(int(f.get("ate_ec") or 0) for f in fora))
         imp = _sim.ctc_impacto(body.sexo, nasc, _sim._meses(body.tc_anos, body.tc_meses), _sim._meses(body.tc_ec_anos, body.tc_ec_meses), datetime.now(TZ).date(),
                                body.continua, body.media_centavos, body.categoria, extra, meses, ate)
         r["ctc"] = {**imp, "vinculos": fora}
+        if imp["melhor_hoje_com"] and imp["melhor_hoje_sem"] and imp["melhor_hoje_com"] < imp["melhor_hoje_sem"]:
+            r["ctc"]["alerta_reduz"] = (f"Atenção: somar a CTC hoje pode REDUZIR o valor (de R$ {imp['melhor_hoje_sem'] / 100:,.2f} para R$ {imp['melhor_hoje_com'] / 100:,.2f})"
+                                        .replace(",", "X").replace(".", ",").replace("X", ".") + ", porque muda a regra mais vantajosa. Avalie antes de pedir a averbação: o INSS deve conceder o melhor benefício (Lei 8.213/1991, art. 122).")
 
 
 @api.get("/simulacao/consumidor/ultima")
@@ -15076,9 +15082,9 @@ def _json_de(raw: str) -> dict:
         return {}
 
 
-async def _ler_doc(d: dict, prompt: str, cache: str) -> dict:
+async def _ler_doc(d: dict, prompt: str, cache: str, sem_ia: bool = False) -> dict:
     """Lê um documento enviado (texto do PDF ou imagem) com a IA e guarda a leitura no próprio documento."""
-    velho_txt = isinstance(d.get(cache), dict) and d[cache].get("fonte") == "texto_do_extrato" and prompt == SIM_CNIS_PROMPT and d[cache].get("v") != 4
+    velho_txt = isinstance(d.get(cache), dict) and d[cache].get("fonte") == "texto_do_extrato" and prompt == SIM_CNIS_PROMPT and d[cache].get("v") != 7
     if d.get(cache) and d.get(f"{cache}_v") == 2 and not velho_txt:  # extrato lido pelo texto antes das pendências (v3): lê de novo, sem IA  # v2: documento escaneado lido pela imagem de cada página (leituras antigas são refeitas uma vez)
         return d[cache]
     import io
@@ -15098,6 +15104,8 @@ async def _ler_doc(d: dict, prompt: str, cache: str) -> dict:
                 if not d["doc_id"].startswith("ficha:"):
                     await db.documents.update_one({"doc_id": d["doc_id"]}, {"$set": {cache: out, f"{cache}_v": 2}})
                 return out
+    if sem_ia:  # quem chama não quer gastar IA (ex.: tela aberta sem leitura cobrada)
+        return {}
     text = text[:60000]
     pdf = mime == "application/pdf" or content[:4] == b"%PDF"
     try:
@@ -15271,6 +15279,38 @@ def _guias_duplicadas(pagas: dict) -> list:
     return sorted(out, key=lambda x: (x["competencia"][3:], x["competencia"][:2]))
 
 
+async def _sugestao_minimo(itens: list) -> Optional[dict]:
+    """Contribuições abaixo do salário mínimo depois da Reforma (EC 103/2019, art. 29): quanto custa complementar cada uma
+    e quantos meses o agrupamento (no mesmo ano) recupera sem pagar nada."""
+    its = [x for x in itens if isinstance(x, dict) and re.fullmatch(r"\d{2}/\d{4}", str(x.get("competencia") or ""))]
+    if not its:
+        return None
+    sms = sorted([(n["inicio"][:7], float(n["valor"])) async for n in db.norm_items.find({"serie": "salario_minimo", "status": "vigente"}, {"_id": 0, "inicio": 1, "valor": 1})])
+    def sm(c):
+        k = f"{c[3:]}-{c[:2]}"
+        v = [val for ini, val in sms if ini <= k and ini[:4] == k[:4]]
+        if v:
+            return v[-1]
+        return {2019: 998.0, 2020: 1045.0, 2021: 1100.0, 2022: 1212.0, 2023: 1320.0 if k >= "2023-05" else 1302.0, 2024: 1412.0, 2025: 1518.0}.get(int(k[:4])) or ([val for ini, val in sms if ini <= k] or [None])[-1]
+    out, por_ano = [], {}
+    for x in sorted(its, key=lambda y: (y["competencia"][3:], y["competencia"][:2])):
+        m = sm(x["competencia"])
+        if not m:
+            continue
+        dif = round(max(0.0, m - float(x["valor"])), 2)
+        out.append({**x, "minimo": m, "diferenca": dif, "custo_empregado": round(dif * 0.075, 2), "custo_individual": round(dif * 0.20, 2)})
+        por_ano.setdefault(x["competencia"][3:], []).append(out[-1])
+    grupos = []
+    for ano, xs in por_ano.items():  # agrupamento: soma valores de meses diferentes do mesmo ano para formar meses completos
+        soma, m = sum(float(x["valor"]) for x in xs), max(x["minimo"] for x in xs)
+        n = int(soma // m)
+        grupos.append({"ano": ano, "competencias": [x["competencia"] for x in xs], "soma": round(soma, 2), "meses_formados": n,
+                       "sobra": round(soma - n * m, 2), "falta_para_mais_um": round(m - (soma - n * m), 2)})
+    return {"itens": out, "grupos": grupos, "meses_abaixo": len(out), "meses_agrupando": sum(g["meses_formados"] for g in grupos),
+            "custo_complementar_empregado": round(sum(x["custo_empregado"] for x in out), 2), "custo_complementar_individual": round(sum(x["custo_individual"] for x in out), 2),
+            "base_legal": "EC 103/2019, art. 29 (complementar, utilizar excedente ou agrupar); Decreto 3.048/1999, art. 19-E; IN PRES/INSS 128/2022"}
+
+
 def _vin_ia(rows) -> list:
     out = []
     for v in rows or []:
@@ -15353,7 +15393,8 @@ async def simulacao_documentos(user=Depends(get_user)):
            "tempo": t, "tem_ctps": bool(ctps), "divergencias": ((comp or {}).get("divergencias") or []) + gv["divergencias"], "resumo_divergencias": (comp or {}).get("resumo"),
            "guias": {"lidas": len(guias), "fora_do_cnis": gv["competencias"], "ja_no_cnis": gv["ja_no_cnis"], "sem_pagamento": gv["sem_pagamento"], "duplicadas": gv["duplicadas"]},
            "vinculos_ctps": ctps, "vinculos": lista, "remuneracoes": rem, "lido_em": now_utc().isoformat(),
-           "pendencias_cnis": lc.get("pendencias") or [], "fora_do_inss": [] if ctc_vs else (lc.get("fora_do_inss") or []), "ctc_lida": bool(ctc_vs), "concomitancias": lc.get("concomitancias") or [],
+           "abaixo_minimo": await _sugestao_minimo(lc.get("abaixo_minimo") or []),
+           "pendencias_cnis": lc.get("pendencias") or [], "fora_do_inss": [] if ctc_vs else (lc.get("fora_do_inss") or []), "ctc_lida": bool(ctc_vs), "rpps_livre": lc.get("rpps_livre"), "concomitancias": lc.get("concomitancias") or [],
            "avisos_fim": [{**a, "texto": _vin.AVISO_FIM_ESTIMADO.format(fim=_vin._br(a["fim_considerado"]))} for a in t.get("avisos_fim") or []]}
     await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "leitura": out}}, upsert=True)
     return out
@@ -15380,7 +15421,7 @@ class VinculoEdIn(BaseModel):
     inicio: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     fim: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     ultima: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
-    fonte: str = Field("manual", pattern=r"^(cnis|ctps|manual|guia)$")
+    fonte: str = Field("manual", pattern=r"^(cnis|ctps|manual|guia|ctc)$")
 
 
 class TempoIn(BaseModel):
@@ -15397,7 +15438,8 @@ async def simulacao_tempo(body: TempoIn, user=Depends(get_user)):
     for v in vs:
         if v["fim"] and v["fim"] < v["inicio"]:
             raise HTTPException(status_code=422, detail={"codigo": "SD-03", "texto": f"Em {v['empregador']}, a saída está antes da entrada."})
-    t = _sim.tempo_dos_vinculos(vs, [], rem, datetime.now(TZ).date(), _vin._d, contar_remuneracoes=False)
+    excl = {(int(c[3:]), int(c[:2])) for c in ((s.get("leitura") or {}).get("tempo") or {}).get("pendencia", {}).get("competencias") or []}  # meses com pendência continuam fora
+    t = _sim.tempo_dos_vinculos(vs, [], rem, datetime.now(TZ).date(), _vin._d, contar_remuneracoes=False, excluir=excl)
     novo = {"tc": t["cnis"]["tc"], "tc_ec": t["cnis"]["tc_ec"]}  # o tempo revisado passa a valer ao reabrir
     await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"leitura.vinculos": vs, "leitura.editado_em": now_utc().isoformat(),
                                                                            "leitura.tempo.cnis": novo, "leitura.tempo.com_carteira": novo, "leitura.tempo.so_na_carteira_meses": 0},
@@ -15714,7 +15756,18 @@ def _rel_simulacao(sim: dict) -> dict:
                                     "fazer": " · ".join(y for y in ((f"sem CTC: {date.fromisoformat(x['sem_ctc']).strftime('%m/%Y')}" if x.get("sem_ctc") else ""),
                                                                     (f"com CTC: {date.fromisoformat(x['com_ctc']).strftime('%m/%Y')}" if x.get("com_ctc") else ""),
                                                                     (f"valor com CTC: {brl(x['valor_com'] / 100)}" if x.get("valor_com") else "")) if y)} for x in ctc["regras"]]})
-        out["avisos_curtos"] = [f"Há vínculo de regime próprio (servidor) no CNIS. Pedir a Certidão de Tempo de Contribuição (CTC) ao órgão: só o tempo sem concomitância com o INSS ({ctc['meses'] // 12}a {ctc['meses'] % 12}m) pode ser somado (Lei 8.213/1991, art. 96, II)."] + out["avisos_curtos"]
+        out["avisos_curtos"] = ([ctc["alerta_reduz"]] if ctc.get("alerta_reduz") else []) + [f"{v['vinculo']}: {v['efeito_ctc']}" for v in ctc.get("vinculos") or [] if v.get("efeito_ctc")][:2] + [f"Há vínculo de regime próprio (servidor) no CNIS. Pedir a Certidão de Tempo de Contribuição (CTC) ao órgão: só o tempo sem concomitância com o INSS ({ctc['meses'] // 12}a {ctc['meses'] % 12}m) pode ser somado (Lei 8.213/1991, art. 96, II)."] + out["avisos_curtos"]
+    am = (sim.get("leitura") or {}).get("abaixo_minimo") or {}
+    if am.get("itens"):
+        quadros.append({"titulo": f"Contribuições abaixo do mínimo ({am['meses_abaixo']}): como aproveitar", "rotulo": "Agrupar ou complementar",
+                        "colunas": ["Competência", "Situação", "Valor x mínimo", "Sugestão"],
+                        "linhas": [{"item": x["competencia"], "sub": x.get("vinculo") or "", "status": "Não conta hoje", "tom": "alerta",
+                                    "encontrado": f"{brl(x['valor'])} recolhido; mínimo {brl(x['minimo'])}; faltam {brl(x['diferenca'])}",
+                                    "fazer": f"Complementar: ~{brl(x['custo_empregado'])} (empregado, 7,5%) ou ~{brl(x['custo_individual'])} (individual, 20%), ou agrupar com outro mês de {x['competencia'][3:]}"}
+                                   for x in am["itens"][:40]]})
+        for g in am.get("grupos") or []:
+            out["avisos_curtos"].insert(0, f"Agrupamento em {g['ano']}: as competências {', '.join(g['competencias'])} somam {brl(g['soma'])} e formam {g['meses_formados']} mês(es) completo(s) sem pagar nada"
+                                           + (f"; para formar mais 1 mês, complemente {brl(g['falta_para_mais_um'])} de salário" if g["falta_para_mais_um"] > 0 else "") + f" ({am['base_legal']}).")
     if res.get("concomitancias"):
         quadros.append({"titulo": f"Períodos concomitantes ({len(res['concomitancias'])})", "rotulo": "Tempo conta uma vez",
                         "colunas": ["Vínculos", "Período em comum", "Efeito no tempo e na média", "Base legal"],

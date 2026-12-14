@@ -2,6 +2,7 @@
 indicadores) e TODAS as competências (remuneração ou salário de contribuição, com as siglas). Serve para extratos
 longos, que a IA lia pela metade. Se o texto não tiver o formato do extrato, devolve None e a leitura segue com a IA."""
 import re
+from datetime import date
 
 _NIT = r"\d{3}\.\d{5}\.\d{2}-\d"
 _DOC = r"\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}|\d{2}\.\d{3}\.\d{5}/\d{2}|\d{3}\.\d{3}\.\d{3}-\d{2}"  # CNPJ, CEI ou CPF do empregador
@@ -113,6 +114,11 @@ SIGLA_TXT = {
     "AVRC-DEF": "vínculo com recolhimento não confirmado: conferir no Meu INSS",
     "IREM-INDPEND-ACERTO": "remuneração com pendência de acerto",
 }
+EFEITO_CTC = ("O que a CTC provoca: o tempo certificado sai do regime próprio e só pode ser usado uma vez, no INSS (é vedada a contagem nos dois regimes — "
+              "CF, art. 201, § 9º; Lei 8.213/1991, art. 96). Depois de averbado e usado no INSS, não volta para uma aposentadoria de servidor.")
+EFEITO_CTC_ATIVO = ("O que a CTC provoca neste vínculo ativo: em regra, o regime próprio só emite a CTC do tempo já encerrado (depois de exoneração ou vacância). "
+                    "O tempo certificado deixa de valer para a aposentadoria de servidor nesse cargo e não pode ser contado nos dois regimes "
+                    "(CF, art. 201, § 9º; Lei 8.213/1991, art. 96). Avalie antes de pedir: a aposentadoria pelo regime próprio pode ser mais vantajosa.")
 NAO_SOMA = ("PREM-BLOQ", "PSC-MEN-SM-EC103", "PREC-MENOR-MIN")  # competências que não entram na média enquanto a pendência não for resolvida
 
 
@@ -156,7 +162,7 @@ def para_simulacao(c: dict) -> dict:
     Vínculo de regime próprio (PRPPS) fica fora do INSS; competências bloqueadas ou abaixo do mínimo ficam fora da média;
     as siglas que pedem prova viram pendências explicadas."""
     soma: dict = {}
-    pend, fora, vs = [], [], []
+    pend, fora, vs, abaixo = [], [], [], []
     for v in c["vinculos"]:
         rotulo = f"{v['empregador']} ({v.get('inicio') or '?'} a {v.get('fim') or v.get('ultima') or 'sem fim'})"
         if "PRPPS" in v.get("indicadores", []):
@@ -173,6 +179,9 @@ def para_simulacao(c: dict) -> dict:
                 continue
             soma[x["competencia"]] = round(soma.get(x["competencia"], 0) + x["valor"], 2)
         ext = [x["competencia"] for x in v["remuneracoes"] if "PREM-EXT" in x.get("indicadores", [])]
+        for x in v["remuneracoes"]:
+            if any(t in ("PSC-MEN-SM-EC103", "PREC-MENOR-MIN") for t in x.get("indicadores", [])):
+                abaixo.append({"competencia": x["competencia"], "valor": x["valor"], "vinculo": v["empregador"]})
         for sg, cs in excl.items():
             pend.append({"vinculo": rotulo, "sigla": sg, "_comps": cs, "texto": SIGLA_TXT[sg] + f" — {len(cs)} competência(s), fora do tempo e da média: {', '.join(cs[:6])}{'…' if len(cs) > 6 else ''}"})
         if ext:
@@ -182,11 +191,21 @@ def para_simulacao(c: dict) -> dict:
     for p_ in pend:
         p_.pop("_comps", None)
     rgps = set().union(*[meses_do_vinculo(v) for v in vs]) if vs else set()
+    hoje = date.today()
+    livre_total: set = set()
     for f, v in zip(fora, [v for v in c["vinculos"] if "PRPPS" in v.get("indicadores", [])]):  # regime próprio: o que a CTC poderia trazer
+        ativo = not v.get("fim")
+        v = {**v, "fim": v.get("fim") or hoje.strftime("%d/%m/%Y")}  # vínculo ativo (sem data final): conta até a data da consulta
+        if ativo:
+            f["vinculo"] = f"{v['empregador']} ({v.get('inicio') or '?'} até hoje, vínculo ativo)"
+        f["ativo"] = ativo
+        f["efeito_ctc"] = (EFEITO_CTC_ATIVO if ativo else EFEITO_CTC)
         mm = meses_do_vinculo(v)
         livre = mm - rgps  # concomitante com o INSS não conta duas vezes (Lei 8.213/1991, art. 96, II)
+        livre_total |= livre  # dois regimes próprios no mesmo mês também contam uma vez só
         f.update({"inicio": v.get("inicio"), "fim": v.get("fim") or v.get("ultima") or "", "meses": len(mm), "aproveitaveis": len(livre),
-                  "ate_ec": sum(1 for x in livre if x < (2019, 11) or x == (2019, 11)), "concomitantes": len(mm & rgps), "sem_fim": not (v.get("fim") or v.get("ultima"))})
-    return {"nascimento": c.get("nascimento") or "", "sexo": "", "vinculos": vs, "concomitancias": concomitancias(vs), "comp_pendentes": pend_comps,
+                  "ate_ec": sum(1 for x in livre if x < (2019, 11) or x == (2019, 11)), "concomitantes": len(mm & rgps), "sem_fim": False})
+    return {"nascimento": c.get("nascimento") or "", "sexo": "", "vinculos": vs, "concomitancias": concomitancias(vs), "comp_pendentes": pend_comps, "abaixo_minimo": abaixo,
+            "rpps_livre": {"meses": len(livre_total), "ate_ec": sum(1 for x in livre_total if x <= (2019, 11))},
             "remuneracoes": [{"competencia": k, "valor": val} for k, val in sorted(soma.items(), key=lambda kv: (kv[0][3:], kv[0][:2]))],
-            "pendencias": pend, "fora_do_inss": fora, "fonte": "texto_do_extrato", "v": 5}
+            "pendencias": pend, "fora_do_inss": fora, "fonte": "texto_do_extrato", "v": 7}

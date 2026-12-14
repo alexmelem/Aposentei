@@ -155,8 +155,16 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
           {r.tempo?.pendencia?.meses ? (
             <Recolhivel titulo={`Meses com pendência tirados do tempo (${r.tempo.pendencia.meses})`} cor={colors.warning} testID={`${testID}-tempo-pendencia`}
               resumo={`Tempo no CNIS: ${anosMeses(r.tempo.pendencia.tc_antes)} → ${anosMeses(r.tempo.pendencia.tc_depois)}`}>
-              <Text style={s.small}>Contribuições abaixo do mínimo ou bloqueadas no CNIS não contam enquanto não forem acertadas (complementar, agrupar ou provar). Sem elas o tempo cai {anosMeses(r.tempo.pendencia.tc_antes - r.tempo.pendencia.tc_depois)}{r.tempo.pendencia.tc_ec_antes !== r.tempo.pendencia.tc_ec_depois ? `; em 13/11/2019: ${anosMeses(r.tempo.pendencia.tc_ec_antes)} → ${anosMeses(r.tempo.pendencia.tc_ec_depois)}` : ""}.</Text>
+              <Text style={s.small}>Contribuições abaixo do mínimo ou bloqueadas no CNIS não contam enquanto não forem acertadas (complementar, agrupar ou provar). Sem elas o tempo cai {r.tempo.pendencia.meses < 12 ? `${r.tempo.pendencia.meses} mês(es)` : anosMeses(r.tempo.pendencia.tc_antes - r.tempo.pendencia.tc_depois)}{r.tempo.pendencia.tc_ec_antes !== r.tempo.pendencia.tc_ec_depois ? `; em 13/11/2019: ${anosMeses(r.tempo.pendencia.tc_ec_antes)} → ${anosMeses(r.tempo.pendencia.tc_ec_depois)}` : ""}.</Text>
               <Text style={s.small}>Competências: {r.tempo.pendencia.competencias.join(", ")}</Text>
+            </Recolhivel>
+          ) : null}
+          {r.abaixo_minimo?.itens?.length ? (
+            <Recolhivel titulo={`Contribuições abaixo do mínimo (${r.abaixo_minimo.meses_abaixo})`} cor={colors.warning} testID={`${testID}-abaixo-minimo`}
+              resumo={r.abaixo_minimo.meses_agrupando ? `Agrupando, recupera ${r.abaixo_minimo.meses_agrupando} mês(es) sem pagar` : "Complementar faz esses meses contarem"}>
+              {r.abaixo_minimo.grupos.map((g: any, i: number) => <Text key={`g${i}`} style={s.small}>• <Text style={s.b}>Agrupar em {g.ano}</Text>: {g.competencias.join(", ")} somam R$ {g.soma.toFixed(2).replace(".", ",")} e formam {g.meses_formados} mês(es) completo(s){g.falta_para_mais_um > 0 ? `; faltam R$ ${g.falta_para_mais_um.toFixed(2).replace(".", ",")} de salário para mais 1 mês` : ""}.</Text>)}
+              {r.abaixo_minimo.itens.map((x: any, i: number) => <Text key={i} style={s.small}>• {x.competencia}: R$ {x.valor.toFixed(2).replace(".", ",")} (mínimo R$ {x.minimo.toFixed(2).replace(".", ",")}). Complementar custa ~R$ {x.custo_empregado.toFixed(2).replace(".", ",")} (empregado) ou ~R$ {x.custo_individual.toFixed(2).replace(".", ",")} (individual).</Text>)}
+              <Text style={s.small}>{r.abaixo_minimo.base_legal}. O ajuste é feito no Meu INSS (Ajustes de contribuição).</Text>
             </Recolhivel>
           ) : null}
           {r.tempo?.ctc ? (
@@ -167,7 +175,14 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
           ) : null}
           {r.fora_do_inss?.length ? (
             <Recolhivel titulo={`Fora do INSS (${r.fora_do_inss.length})`} resumo="Regime próprio: não entra no tempo nem na média" cor={colors.warning} testID={`${testID}-fora-inss`}>
-              {r.fora_do_inss.map((a: any, i: number) => <Text key={i} style={s.small}><Text style={s.b}>{a.vinculo}</Text>: {a.motivo}</Text>)}
+              {r.fora_do_inss.map((a: any, i: number) => (
+                <View key={i} style={{ gap: 4 }}>
+                  <Text style={s.small}><Text style={s.b}>{a.vinculo}</Text>: {a.motivo}{a.aproveitaveis != null ? ` A CTC pode somar ${anosMeses(a.aproveitaveis)} (de ${anosMeses(a.meses)}, sem os meses que coincidem com o INSS).` : ""}</Text>
+                  {a.efeito_ctc ? <Text style={[s.small, { color: colors.warning, fontWeight: "700" }]} testID={`${testID}-efeito-ctc-${i}`}>{a.efeito_ctc}</Text> : null}
+                </View>
+              ))}
+              <Text style={s.small}>Já tem a CTC? Envie aqui e o tempo dela entra na hora (depois toque em ler de novo):</Text>
+              <EnviarDoc kind="ctc" onSent={() => {}} testID={`${testID}-enviar-ctc`} />
             </Recolhivel>
           ) : null}
           {r.pendencias_cnis?.length ? (

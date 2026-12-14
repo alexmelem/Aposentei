@@ -7,7 +7,7 @@ import { msgErro } from "@/src/utils/erro";
 import { anosMeses } from "@/src/utils/tempo";
 
 type V = { empregador: string; inicio: string; fim: string; ultima: string; fonte: string };
-const FONTE: Record<string, string> = { cnis: "CNIS", ctps: "Só na carteira", manual: "Incluído por você", guia: "Pago por guia (fora do CNIS)" };
+const FONTE: Record<string, string> = { cnis: "CNIS", ctps: "Só na carteira", manual: "Incluído por você", guia: "Pago por guia (fora do CNIS)", ctc: "CTC do regime próprio" };
 const br = (iso?: string | null) => (iso ? iso.slice(0, 10).split("-").reverse().join("/") : "");
 const iso = (b: string) => { const m = b.match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; };
 const mask = (v: string) => v.replace(/\D/g, "").slice(0, 8).replace(/^(\d{2})(\d)/, "$1/$2").replace(/^(\d{2})\/(\d{2})(\d)/, "$1/$2/$3");
