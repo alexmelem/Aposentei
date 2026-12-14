@@ -1,0 +1,51 @@
+{
+  "summary": "Iter276 tested backend and frontend. Backend: the new test_iter276_prova_cenarios.py passes 6/6. (1) Tempo único: /conference/{id}/regras says 'tem 34 anos e 6 meses', the same as the quadro total 'Até a DER' [34,6], even though the simulação was entered as 35a. (2) Proof reading: the declaração de magistério gives origem=documento, confirmado=true and 'Confirmado pela declaração de magistério (...)'. A laudo with deficiência since 1998 gives deficiente with grau 'grave' and 'Confirmado pelo laudo (deficiência desde ...)'. The declaração wins over the laudo. When the client chose Professor, the motivo becomes 'Escolhido por você · Confirmado pela declaração...'. The autodeclaração rural confirms rural. (3) The 'Com e sem cada tipo de vínculo' cards (rótulo, situação, regra, valor · tempo · base) appear in the conference PDF, the parecer?formato=pdf and the /relatorio simulação PDF. No raw '<b>' appears anywhere. Regression: test_iter274 + test_iter275 pass 21/21 when run serially (-n 0). In parallel 7 fail because both modules share /tmp/ui274.json (test-infra collision). Frontend at 390x844 and 1366x900: /conferencia QuadroTempo reloads on focus after Meus documentos and shows '✓ Confirmado pela declaração de magistério (PROFESSOR)' in green rgb(30,107,71). The Simulador shows the summary, at most 3 regra cards (name + 'Cumpre em mês/ano · valor'), 'Demais regras analisadas (N)' collapsed and the relatório sentence. Revisão/pagamentos have a one-line intro, motivo clamped to 2 lines (40px), no trecho and the relatório sentence. On Tempo especial the sent slot has a green border and no description, and the relatório and parecer notes are short. Service screens are 832px of content (880 max with padding), centered at 1366, with no horizontal overflow at 390. All touch targets are at least 44px. No page errors. Issues found: the laudo makes the whole vínculo deficiente even before the laudo start date; the simulação report mixes 35a (rules table) with 34a6m (tempo section); the parecer DOCX has no cenários; the PDF cache is not cleared when a proof is read; the declaração motivo is cut inside a parenthesis; the rural autodeclaração turns an urban CTPS vínculo into rural; Tempo especial shows CNIS green while the page asks for the CNIS.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/tempo/quadro (_prova_confirma laudo)", "issue": "A laudo with deficiência since 10/03/2010 makes the WHOLE vínculo 2006–2024 deficiente: meses_por_tipo.deficiente=228 (19a), when it should be about 178 months from 03/2010. PcD time is overstated by about 4a2m, which changes PcD rules and cenários. The check is only `b >= ini`. The period should be split, or only the months from the laudo start should be counted (Simulador's DICA_EX pcd itself says 'Some só o tempo trabalhado depois que a deficiência começou'). Repro: /app/backend/tests/adhoc_iter276_laudo_parcial.py", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/relatorio (servico=simulacao) → /relatorio/{id}/pdf", "issue": "Tempo único is not applied to the simulação report. In the same PDF, the rules requisites table shows 'Tempo de contribuição 35 anos' (typed entrada) while the tempo section and cenários show '34a 6m'. /simulacao/consumidor does not call _aplicar_tipos, so the Simulador screen also shows 35 anos e 0 meses and '4 de 4' while /conferencia regras uses 34a6m. Repro: adhoc_iter276_relsim.py"},
+      {"endpoint": "GET /api/conference/{id}/parecer?formato=docx (default)", "issue": "The DOCX parecer has no 'Com e sem cada tipo de vínculo' section. Only formato=pdf has it (server.py ~9131)."},
+      {"endpoint": "_pdf_cache_mw + _ler_prova", "issue": "_PDF_CACHE is cleared only on PUT /tempo/tipo. When a proof read in the background changes the tipo (origem=documento), the conference/relatório/parecer PDF downloaded earlier stays stale for up to 5 min. Fix: clear the cache in _ler_prova after saving prova_lida (and on upload)."},
+      {"endpoint": "_prova_confirma motivo", "issue": "`str(funcao)[:30]` cuts inside parentheses. Seen: 'Confirmado pela declaração de magistério (Professor na educação básica ()'. Cut at a word boundary or drop the inner parentheses."},
+      {"endpoint": "_prova_confirma rural", "issue": "An autodeclaração rural covering 1990–2005 turned the formal CTPS vínculo 'TEST Metalurgica Alfa' (urban employer) into rural/confirmado. Business check: a rural autodeclaração should probably not reclassify an urban employment vínculo, or should flag the concomitância instead."},
+      {"endpoint": "_provas_lidas", "issue": "Every GET /tempo/quadro starts asyncio.create_task(_ler_prova) for each proof without prova_lida. If _ler_doc raises, prova_lida is never saved, so the LLM read is retried on every quadro/regras/pdf call (repeated AI cost). Store an error marker or add a retry limit."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "AnaliseEspecial + servico/[slug] SemDocsAceite", "issue": "On /servico/relatorio-caso-especial, the CNIS slot has a green border and check (any document in /documents counts) while the page above says 'Documento essencial: CNIS… envie acima' and shows the disabled 'Envie o documento essencial acima'. This happens because _kinds_enviados only counts a CNIS once it has been read (analysis). The two indicators disagree while the CNIS is unread or unreadable.", "testID": "servico-especial-slot-cnis", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/servico/relatorio-caso-especial (mobile 390)", "issues": ["Each slot's Câmera/Galeria/PDF buttons wrap onto 2 rows, so each slot is about 190–200px tall. That works against the 'telas mais leves' goal; use compact buttons or icons to fit one row.", "The sent file line is cut off: 'TEST_cnis.pdf · 14/…' hides the date."]},
+      {"screen": "/servico/revisao-beneficio", "issues": ["The PassosMarcaveis subtitle says 'faltam 3 para pedir o benefício' on a revisão/pagamentos screen. It should say 'pedir a revisão'.", "The RelatorioTopo dossier header takes about 400px on mobile before any result appears, which is heavy for the 'enxuto' goal (also on the Simulador)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter276_prova_cenarios.py", "/app/backend/tests/adhoc_iter276_rural_pdf.py", "/app/backend/tests/adhoc_iter276_rel.py", "/app/backend/tests/adhoc_iter276_relsim.py", "/app/backend/tests/adhoc_iter276_laudo_parcial.py", "/app/backend/tests/ui_setup_iter276.py", "/app/backend/tests/ui_seed_te276.py", "/app/test_reports/pytest/pytest_iter276.xml"],
+  "action_items": [
+    "HIGH: In _prova_confirma/_tipos_do_usuario, count deficiente time only from the laudo start date (split the vínculo or prorate meses_por_tipo). Today the whole vínculo counts.",
+    "Apply the quadro time (_aplicar_tipos / _tempo_do_usuario) to /simulacao/consumidor and the simulação relatório, or show the quadro time next to the typed time, so the rules table and the tempo section agree.",
+    "Add the cenários section to the parecer DOCX (formato=docx, which is the default).",
+    "Clear _PDF_CACHE (conference/relatorio/parecer keys) after _ler_prova saves prova_lida.",
+    "Fix the motivo truncation `str(p.get('funcao'))[:30]` that leaves unbalanced parentheses.",
+    "Decide the business rule: should a rural autodeclaração override an urban CTPS vínculo?",
+    "Make _provas_lidas stop retrying the LLM read on every request after a failure.",
+    "Align the AnaliseEspecial slot check with _kinds_enviados (show 'lendo…' for an unread CNIS).",
+    "Make ui_setup_iter274.py use a unique temp file per run (test_iter274 and test_iter275 collide under xdist)."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 26k lines; the new prova/tempo helpers should go in a module like tempo_tipos.py.",
+    "_PROVA_LENDO and _PDF_CACHE are per-process memory, so they are inconsistent across multiple workers.",
+    "Creating .py files under /app/backend/tests triggers a uvicorn --reload (seen 'Application startup complete' at 15:04 during tests)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter276_prova_cenarios.py (new)", "/app/backend/tests/ui_setup_iter276.py (new)", "/app/backend/tests/ui_seed_te276.py (new)", "/app/backend/tests/adhoc_iter276_*.py (new)"],
+  "success_rate": {"backend": "100% of the requested checks (6/6 new tests; 21/21 regression run serially); 1 HIGH and 6 minor issues found beyond scope", "frontend": "100% of the requested UI checks passed; 1 low UI inconsistency and 2 design notes"},
+  "seed_data_creation": "Only TEST_ users (TEST_u276*, TEST_u274_*) with servico_pedidos (isento), revisoes_consumidor, pagamentos_consumidor, tempo_especial (TEST_te_*) and uploaded TEST_ PDFs. All removed by user_id/ids. One TEST_u274_e3ac73 from 14:32 (before this run, not mine) was left untouched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "UI: run `python /app/backend/tests/ui_setup_iter276.py setup` (wraps ui_setup_iter274, does private-ack, unlocks the 4 services with isento pedidos, seeds revisão/pagamentos results and a fake CNIS). The token is in /tmp/ui276.json; put it in localStorage 'inss_facil_token' as a JSON string. Optional: ui_seed_te276.py seeds a finished tempo-especial analysis with a parecer. Cleanup: `ui_setup_iter276.py cleanup`. Run test_iter274/275 with -n 0. Proof reading via LLM takes about 5–15 s.",
+  "rca_of_issue": "Laudo overcount: _prova_confirma returns tipo deficiente for the whole vínculo when vínculo_end >= laudo_start, and meses_por_tipo then counts every month of the vínculo. Simulação time mismatch: /simulacao/consumidor saves body.model_dump() without _aplicar_tipos, while _rel_simulacao renders the rule requisites from that entrada and _tempo_com_cenarios renders the quadro time."
+}

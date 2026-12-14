@@ -116,8 +116,12 @@ def montar(vinculos: list, *, sexo: str = "", nascimento=None, der=None, categor
         elif t == "comum" and v.get("fonte") == "guia":
             rot = "Guia (GPS)"
         fe = FATOR.get(g, FATOR[25])[0 if mulher else 1] if t == "especial" else 1.0
-        per.append({"a": a, "b": b, "desc": desc, "cont": rot, "tipo": t, "fator": fe, "chave": k, "origem": tp.get("origem") or "sugerido", "motivo": tp.get("motivo") or "",
-                    "grau": tp.get("grau") or (25 if t == "especial" else None), "confirmado": bool(tp.get("confirmado"))})
+        base = {"desc": desc, "chave": k, "origem": tp.get("origem") or "sugerido", "motivo": tp.get("motivo") or "", "confirmado": bool(tp.get("confirmado"))}
+        ds = _data(tp.get("desde"))
+        if ds and a < ds <= b:  # parte antes do início (ex.: da deficiência) conta como Normal
+            per.append({**base, "a": a, "b": ds - timedelta(days=1), "cont": "Normal", "tipo": "comum", "fator": 1.0, "grau": None, "motivo": f"antes de {ds.strftime('%d/%m/%Y')}"})
+            a = ds
+        per.append({**base, "a": a, "b": b, "cont": rot, "tipo": t, "fator": fe, "grau": tp.get("grau") or (25 if t == "especial" else None)})
     per.sort(key=lambda p: p["a"])
     linhas, conv_total = [], 0.0
     for i, p in enumerate(per, 1):

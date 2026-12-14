@@ -16107,9 +16107,12 @@ async def _ler_prova(d: dict):
     _PROVA_LENDO.add(d["doc_id"])
     try:
         r = await _ler_doc(d, PROVA_PROMPT, "prova_lida")
-        await db.documents.update_one({"doc_id": d["doc_id"]}, {"$set": {"prova_lida": r if isinstance(r, dict) else {}, "prova_lida_em": now_utc()}})
+        await db.documents.update_one({"doc_id": d["doc_id"]}, {"$set": {"prova_lida": r if isinstance(r, dict) else {"falhou": True}, "prova_lida_em": now_utc()}})
+        for k in [k for k in _PDF_CACHE if "/conference/" in k or "/relatorio" in k or "/parecer" in k]:
+            _PDF_CACHE.pop(k, None)
     except Exception:
         logging.exception("ler_prova")
+        await db.documents.update_one({"doc_id": d["doc_id"]}, {"$set": {"prova_lida": {"falhou": True}, "prova_lida_em": now_utc()}})
     finally:
         _PROVA_LENDO.discard(d["doc_id"])
 
@@ -16124,7 +16127,7 @@ async def _provas_lidas(uid: str) -> list:
     return out
 
 
-def _prova_confirma(provas: list, a, b) -> Optional[dict]:
+def _prova_confirma(provas: list, a, b, rural_ok: bool = True) -> Optional[dict]:
     """Tipo confirmado por uma prova lida que cobre o período do vínculo."""
     for pr in sorted(provas, key=lambda x: x.get("_kind") == "laudo"):  # a prova do próprio período (magistério, rural) vem antes do laudo
         k = pr.get("_kind")
@@ -16132,7 +16135,7 @@ def _prova_confirma(provas: list, a, b) -> Optional[dict]:
             df = pr.get("deficiencia") or {}
             ini = _tt._data(df.get("inicio"))
             if ini and b and b >= ini:
-                return {"tipo": "deficiente", "grau": df.get("grau") if df.get("grau") in ("leve", "moderada", "grave") else "leve",
+                return {"tipo": "deficiente", "grau": df.get("grau") if df.get("grau") in ("leve", "moderada", "grave") else "leve", "desde": ini.isoformat() if a and a < ini else None,
                         "motivo": f"Confirmado pelo laudo (deficiência desde {df.get('inicio')})"}
             continue
         if k == "declaracao_magisterio" and pr.get("magisterio_educacao_basica") is False:
@@ -16141,8 +16144,10 @@ def _prova_confirma(provas: list, a, b) -> Optional[dict]:
             x, y = _tt._data(p.get("inicio")), _tt._data(p.get("fim"), True) or datetime.now(TZ).date()
             if x and a and x <= b and a <= y:
                 if k == "declaracao_magisterio":
-                    return {"tipo": "professor", "motivo": "Confirmado pela declaração de magistério" + (f" ({str(p.get('funcao'))[:30]})" if p.get("funcao") else "")}
-                return {"tipo": "rural", "motivo": "Confirmado pela autodeclaração rural"}
+                    fn = str(p.get("funcao") or "").replace("(", "").replace(")", "").strip()[:40].strip()
+                    return {"tipo": "professor", "motivo": "Confirmado pela declaração de magistério" + (f" ({fn})" if fn else "")}
+                if rural_ok:  # a autodeclaração rural não transforma emprego urbano em rural
+                    return {"tipo": "rural", "motivo": "Confirmado pela autodeclaração rural"}
     return None
 
 
@@ -16165,7 +16170,7 @@ async def _tipos_do_usuario(uid: str, vs: list, categoria: str = "geral") -> dic
         k = _tt.chave(v)
         nome = str(v.get("empregador") or v.get("orgao") or "")
         a, b = _tt._data(v.get("inicio")), _tt._data(v.get("fim"), True) or _tt._data(v.get("ultima"), True) or datetime.now(TZ).date()
-        cf = _prova_confirma(provas, a, b)
+        cf = _prova_confirma(provas, a, b, rural_ok=bool(v.get("rural") or not nome.strip() or _RX_RUR.search(_norm_txt(nome)) or "SEGURADO ESPECIAL" in nome.upper()))
         if salvos.get(k, {}).get("tipo"):  # tipo vazio = voltou à sugestão do sistema
             ok = cf and cf["tipo"] == salvos[k]["tipo"]
             out[k] = {"tipo": salvos[k]["tipo"], "grau": salvos[k].get("grau"), "origem": "cliente", "motivo": ("Escolhido por você · " + cf["motivo"]) if ok else "Escolhido por você",
@@ -16182,7 +16187,8 @@ async def _tipos_do_usuario(uid: str, vs: list, categoria: str = "geral") -> dic
         elif v.get("rural") or _RX_RUR.search(_norm_txt(nome)):
             out[k] = {"tipo": "rural", "origem": "sugerido", "motivo": "Vínculo rural no CNIS"}
         elif desde and a and b >= desde:
-            out[k] = {"tipo": "deficiente", "grau": dfc.get("grau") or "leve", "origem": "sugerido", "motivo": f"Deficiência informada desde {dfc.get('desde')}"}
+            out[k] = {"tipo": "deficiente", "grau": dfc.get("grau") or "leve", "origem": "sugerido", "motivo": f"Deficiência informada desde {dfc.get('desde')}",
+                      "desde": desde.isoformat() if a < desde else None}
         else:
             out[k] = {"tipo": "comum", "origem": "sugerido", "motivo": ""}
     return out

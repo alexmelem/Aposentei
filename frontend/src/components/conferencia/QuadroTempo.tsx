@@ -49,7 +49,7 @@ export function QuadroTempo({ onMudou, testID = "quadro-tempo" }: { onMudou?: ()
     <Recolhivel titulo="Tipo de cada vínculo" resumo={`${ps.length} períodos · ${amd(total?.convertido)}${falta.length ? ` · ${falta.length} prova(s) a enviar` : ""}`} testID={testID}>
       <Text style={s.ajuda}>Confira o tipo de cada vínculo. O cálculo usa essa escolha.</Text>
       {ps.map((p) => (
-        <View key={p.chave} style={s.card} testID={`${testID}-periodo-${p.n}`}>
+        <View key={`${p.chave}-${p.n}`} style={s.card} testID={`${testID}-periodo-${p.n}`}>
           <View style={s.top}>
             <View style={s.info}>
               <Text style={s.nome} numberOfLines={2}>{p.descricao}</Text>
