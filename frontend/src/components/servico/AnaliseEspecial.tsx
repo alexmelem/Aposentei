@@ -8,6 +8,7 @@ import { uploadForm, LocalFile } from "@/src/utils/upload";
 import { msgErro } from "@/src/utils/erro";
 import { EnviarDoc } from "./EnviarDoc";
 import { RelatorioEspecial } from "./RelatorioEspecial";
+import { ArquivoEnviado } from "./ArquivoEnviado";
 
 const SLOTS = [
   { kind: "cnis", t: "CNIS com remunerações", d: "PDF do Meu INSS (Relações Previdenciárias e Remunerações)", obr: true, varios: false },
@@ -19,7 +20,7 @@ const SLOTS = [
 /** Tempo especial: primeiro anexa o CNIS, a carteira, o PPP e o LTCAT (se houver), depois o app analisa tudo junto e emite o relatório. */
 export function AnaliseEspecial({ modo, caseId, slug = "relatorio-caso-especial", testID }: { modo: "consumidor" | "espaco"; caseId?: string; slug?: string; testID: string }) {
   const base = modo === "consumidor" ? "/tempo-especial/consumidor" : "/office/tempo-especial";
-  const [enviados, setEnviados] = useState<Record<string, number>>({});  // consumidor: o que já está em Meus documentos
+  const [enviados, setEnviados] = useState<Record<string, any[]>>({});  // consumidor: o que já está em Meus documentos
   const [cq, setCq] = useState<any>(null);  // espaço: consulta em andamento (arquivos guardados no servidor, não somem ao recarregar)
   const [anexando, setAnexando] = useState<string | null>(null);
   const [job, setJob] = useState<any>(null);
@@ -30,8 +31,8 @@ export function AnaliseEspecial({ modo, caseId, slug = "relatorio-caso-especial"
   const carregarDocs = useCallback(() => {
     if (modo !== "consumidor") return;
     api<any[]>("/documents").then((ds) => {
-      const n: Record<string, number> = {};
-      for (const d of ds || []) n[d.kind] = (n[d.kind] || 0) + 1;
+      const n: Record<string, any[]> = {};
+      for (const d of ds || []) (n[d.kind] = n[d.kind] || []).push(d);
       setEnviados(n);
     }).catch(() => {});
   }, [modo]);
@@ -54,7 +55,7 @@ export function AnaliseEspecial({ modo, caseId, slug = "relatorio-caso-especial"
   }, [modo, base, slug, caseId, carregarDocs, acompanhar]);
   const doTipo = (k: string): any[] => (cq?.arquivos || []).filter((a: any) => a.kind === k);
 
-  const tem = (k: string) => (modo === "consumidor" ? (enviados[k] || 0) : doTipo(k).length);
+  const tem = (k: string) => (modo === "consumidor" ? (enviados[k] || []).length : doTipo(k).length);
   const faltam = SLOTS.filter((x) => x.obr && !tem(x.kind));
   const escolher = async (kind: string, varios: boolean) => {
     const p = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"], multiple: varios, copyToCacheDirectory: true });
@@ -105,12 +106,15 @@ export function AnaliseEspecial({ modo, caseId, slug = "relatorio-caso-especial"
             <Text style={s.t}>{x.t}</Text>
             <Text style={s.small}>{tem(x.kind) ? `${tem(x.kind)} arquivo(s) anexado(s)` : x.d}</Text>
             {modo === "consumidor"
+              ? (enviados[x.kind] || []).map((d: any) => <ArquivoEnviado key={d.doc_id} a={{ doc_id: d.doc_id, nome: d.filename || d.nome || "arquivo", em: d.created_at }} onExcluido={carregarDocs} />)
+              : doTipo(x.kind).map((f: any) => <ArquivoEnviado key={f.arq_id} a={{ doc_id: f.arq_id, nome: f.nome || "arquivo" }} caminho={`/office/consultas/${cq.consulta_id}/arquivos/${f.arq_id}`}
+                  aviso="Excluir este arquivo? Ele sai desta análise e não entra mais quando você analisar de novo." onExcluido={(c) => c && setCq(c)} />)}
+            {modo === "consumidor"
               ? <EnviarDoc kind={x.kind} onSent={carregarDocs} testID={`${testID}-enviar-${x.kind}`} />
               : (<View style={s.row}>
                   <Pressable testID={`${testID}-anexar-${x.kind}`} disabled={!!anexando} onPress={() => escolher(x.kind, x.varios)} style={s.mini} accessibilityRole="button">{anexando === x.kind ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.miniT}>{tem(x.kind) && x.varios ? "Anexar mais" : tem(x.kind) ? "Trocar" : "Anexar"}</Text>}</Pressable>
                   {tem(x.kind) ? <Pressable testID={`${testID}-limpar-${x.kind}`} onPress={() => limpar(x.kind)} style={s.link} accessibilityRole="button"><Text style={s.linkT}>Remover</Text></Pressable> : null}
                 </View>)}
-            {modo === "espaco" && doTipo(x.kind).length ? <Text style={s.small} numberOfLines={2}>{doTipo(x.kind).map((f: any) => f.nome).join(", ")} · guardado(s)</Text> : null}
           </View>
         </View>
       ))}

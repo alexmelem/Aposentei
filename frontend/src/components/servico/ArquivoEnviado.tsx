@@ -6,13 +6,13 @@ import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 
 /** Arquivo já enviado, mostrado dentro do serviço, com a lixeira (pede confirmação antes de excluir). */
-export function ArquivoEnviado({ a, onExcluido }: { a: { doc_id: string; nome: string; em?: string | null }; onExcluido: () => void }) {
+export function ArquivoEnviado({ a, onExcluido, caminho, aviso }: { a: { doc_id: string; nome: string; em?: string | null }; onExcluido: (r?: any) => void; caminho?: string; aviso?: string }) {
   const [confirma, setConfirma] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const excluir = async () => {
     setBusy(true); setErr("");
-    try { await api(`/documents/${a.doc_id}`, { method: "DELETE" }); onExcluido(); }
+    try { onExcluido(await api(caminho || `/documents/${a.doc_id}`, { method: "DELETE" })); }
     catch (e: any) { setErr(msgErro(e, "Não foi possível excluir agora. Tente de novo.")); setBusy(false); }
   };
   return (
@@ -28,7 +28,7 @@ export function ArquivoEnviado({ a, onExcluido }: { a: { doc_id: string; nome: s
       </View>
       {confirma ? (
         <View style={{ gap: spacing.xs }}>
-          <Text style={s.p}>Excluir este arquivo? Ele sai de Meus documentos e não entra mais nas próximas análises.</Text>
+          <Text style={s.p}>{aviso || "Excluir este arquivo? Ele sai de Meus documentos e não entra mais nas próximas análises."}</Text>
           {err ? <Text style={[s.p, { color: colors.error }]}>{err}</Text> : null}
           <View style={s.row}>
             <Pressable testID={`arq-excluir-sim-${a.doc_id}`} onPress={excluir} disabled={busy} style={[s.btn, { backgroundColor: colors.error }]} accessibilityRole="button">
