@@ -123,9 +123,13 @@ def _kpis(res):
         cw = (W - 8 * (n - 1)) / n
         cels = []
         for k, x in enumerate(g):
-            corpo = [Paragraph(_espaco(x.get("rotulo") or ""), ST["kl"]), Spacer(1, 2), Paragraph(_e(str(x.get("valor") or "—")).upper() if len(str(x.get("valor") or "")) <= 22 else _e(str(x.get("valor"))), ST["kv"])]
-            if x.get("nota"):
-                corpo += [Spacer(1, 1), _p(x["nota"], "kn")]
+            v, nota = str(x.get("valor") or "—"), x.get("nota") or ""
+            if len(v) > 34:  # valor longo: o número curto no cartão, o restante vira a nota
+                corte = min([i for i in (v.find(" ("), v.find("; "), v.find(", ")) if i > 0] or [34])
+                v, nota = v[:corte].rstrip(" ,;"), (v[corte:].strip(" ,;()") + (f" · {nota}" if nota else ""))[:140]
+            corpo = [Paragraph(_espaco(x.get("rotulo") or ""), ST["kl"]), Spacer(1, 2), Paragraph(_e(v).upper() if len(v) <= 22 else _e(v), ST["kv"])]
+            if nota:
+                corpo += [Spacer(1, 1), _p(nota, "kn")]
             cels.append(_tab([[c] for c in corpo], [cw], [("BACKGROUND", (0, 0), (-1, -1), MARINHO), ("LINEABOVE", (0, 0), (-1, 0), 2.4, cores[(i + k) % 4]),
                                                           ("LEFTPADDING", (0, 0), (-1, -1), 7), ("RIGHTPADDING", (0, 0), (-1, -1), 7), ("TOPPADDING", (0, 0), (-1, 0), 6), ("BOTTOMPADDING", (0, -1), (-1, -1), 7)]))
         larg = []
