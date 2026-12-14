@@ -7,6 +7,7 @@ import { LeituraDocs, Prefill } from "@/src/components/servico/LeituraDocs";
 import { AjudaEscolha, DicaCampo } from "@/src/components/servico/AjudaEscolha";
 import { EmitirRelatorio } from "@/src/components/servico/EmitirRelatorio";
 import { Recolhivel } from "./Recolhivel";
+import { RelatorioTopo } from "./RelatorioTopo";
 
 const DICA_EX: Record<string, string> = {
   esp: "Some só os períodos com risco à saúde (ruído, calor, químicos, hospital, eletricidade), comprovados por PPP ou pela função anotada na carteira até 28/04/1995.",
@@ -125,6 +126,11 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID, pr
       </Pressable>
       {r ? (
         <View style={{ gap: spacing.sm }} testID={`${testID}-resultado`}>
+          <RelatorioTopo testID={testID} titulo="Simulação da aposentadoria" subtitulo="Quando e como você cumpre cada regra da aposentadoria, com a melhor em destaque."
+            pendencias={r.regras.filter((x: any) => !x.cumpre_em).length}
+            resumo={[{ rotulo: "Primeira regra", valor: r.primeira ? r.primeira.nome : "Nenhuma em 45 anos", nota: r.primeira ? (r.primeira.ja_cumpre ? "já cumpre hoje" : `em ${dt(r.primeira.cumpre_em)}`) : undefined },
+                     { rotulo: "Regras que você cumpre", valor: `${r.regras.filter((x: any) => x.cumpre_em).length} de ${r.regras.length}` },
+                     ...(f.tc_anos || f.tc_meses ? [{ rotulo: "Tempo de contribuição", valor: `${f.tc_anos || 0} anos e ${f.tc_meses || 0} meses` }] : [])]} />
           {r.primeira ? <Text style={s.destaque}>Primeira regra: {r.primeira.nome}, {r.primeira.ja_cumpre ? "você já cumpre hoje" : `em ${dt(r.primeira.cumpre_em)}`}.</Text>
             : <Text style={s.destaque}>Com esses dados, nenhuma regra é cumprida nos próximos 45 anos.</Text>}
           {r.regras.map((x: any) => (

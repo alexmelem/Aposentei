@@ -18,6 +18,8 @@ export function RelatorioEspecial({ r, testID }: { r: any; testID: string }) {
   return (
     <View style={{ gap: spacing.md }} testID={testID}>
       <RelatorioTopo testID={testID} titulo="Análise de Tempo Especial (PPP e LTCAT)" cliente={r.segurado || undefined} emitido={r.em}
+        subtitulo="Exposição a agentes nocivos, enquadramento por categoria e conversão até 13/11/2019."
+        linhaTempo={(r.periodos || []).slice(0, 5).map((p: any) => ({ periodo: `${String(p.inicio || "").slice(-4)}–${String(p.fim || "atual").slice(-4)}`, titulo: String(p.empresa || "").slice(0, 26), nota: p.situacao }))}
         pendencias={(r.itens || []).filter((x: any) => x.situacao !== "Cumprido").length}
         resumo={[{ rotulo: "Tempo especial reconhecível", valor: c.tempo_especial || "—" }, { rotulo: "Conclusão", valor: c.possibilidade || "—" },
                  ...(c.tempo_convertido ? [{ rotulo: "Convertido em comum (até 13/11/2019)", valor: c.tempo_convertido }] : []),

@@ -26,10 +26,11 @@ PROMPT = (
     "Cite a referência legal exata em cada item. Classifique cada item ISOLADAMENTE como 'Cumprido' ou 'Não Cumprido'. "
     "Responda SÓ JSON, neste formato fixo: "
     '{"segurado":"nome se aparecer","itens":[{"requisito":"...","documento":"CNIS|CTPS|PPP|LTCAT|Cruzamento","base_legal":"...","situacao":"Cumprido|Não Cumprido",'
-    '"detalhe":"fato objetivo encontrado no documento","favoravel":"o que este item tem a favor do segurado ou como superar a falha"}],'
+    '"detalhe":"fato objetivo encontrado no documento","favoravel":"o que este item tem a favor do segurado ou como superar a falha","trecho":"trecho literal do documento que prova o item (até 220 caracteres)","pagina":"página do documento, se souber","fazer":"o que precisa ser feito (documento ou correção), vazio se nada"}],'
     '"periodos":[{"empresa":"...","inicio":"dd/mm/aaaa","fim":"dd/mm/aaaa","funcao":"...","agente":"agente nocivo ou categoria profissional","enquadramento":"código do decreto/anexo",'
-    '"base_legal":"...","situacao":"Cumprido|Não Cumprido","meses":0,"prova":"documento que comprova","pendencia":"o que falta, se houver"}],'
+    '"base_legal":"...","situacao":"Cumprido|Não Cumprido","meses":0,"prova":"documento que comprova","pendencia":"o que falta, se houver","status":"Aprovado|Rejeitado|Pendente (Aprovado = tempo especial reconhecido; Rejeitado = não dá para reconhecer com a lei, diga o motivo; Pendente = depende de documento ou correção)","motivo":"se Rejeitado ou Pendente: o motivo objetivo, com a norma","trecho":"trecho literal do documento que sustenta a decisão (até 220 caracteres)","documento":"PPP|LTCAT|CTPS|CNIS","pagina":"página, se souber"}],'
     '"pontos_favoraveis":["ponto a favor do segurado, com a norma ou precedente"],'
+    '"_limites":"no máximo 15 itens, 12 períodos e 10 pontos favoráveis; cada texto com até 220 caracteres; responda só o JSON",'
     '"conclusao":{"possibilidade":"Possível|Possível em parte|Não possível com os documentos atuais","tempo_especial":"anos e meses reconhecíveis",'
     '"tempo_convertido":"acréscimo em tempo comum até 13/11/2019","fundamento":"texto corrido e objetivo","proximos_passos":["providência objetiva"]},'
     '"ltcat":{"enviado":true,"efeito":"Favorável|Prejudicial|Neutro","motivo":"por que o LTCAT ajuda ou prejudica o tempo especial, com o fato do laudo",'
@@ -77,7 +78,8 @@ def normalizar(out: dict, advogado: bool, tecnico: bool = False) -> dict:
     def sit(v):
         return "Cumprido" if _s(v).lower().startswith("cumprido") else "Não Cumprido"
     itens = [{"requisito": _s(x.get("requisito"), 300), "documento": _s(x.get("documento"), 40) or "Cruzamento", "base_legal": _s(x.get("base_legal"), 300),
-              "situacao": sit(x.get("situacao")), "detalhe": _s(x.get("detalhe")), "favoravel": _s(x.get("favoravel"))}
+              "situacao": sit(x.get("situacao")), "detalhe": _s(x.get("detalhe")), "favoravel": _s(x.get("favoravel")),
+              "trecho": _s(x.get("trecho"), 300), "pagina": _s(x.get("pagina"), 10), "fazer": _s(x.get("fazer"), 300)}
              for x in out.get("itens") or [] if isinstance(x, dict) and x.get("requisito")][:40]
     per = []
     for x in out.get("periodos") or []:
@@ -86,8 +88,10 @@ def normalizar(out: dict, advogado: bool, tecnico: bool = False) -> dict:
                 m = int(float(x.get("meses") or 0))
             except (TypeError, ValueError):
                 m = 0
-            per.append({k: _s(x.get(k), 300) for k in ("empresa", "inicio", "fim", "funcao", "agente", "enquadramento", "base_legal", "prova", "pendencia")}
-                       | {"situacao": sit(x.get("situacao")), "meses": max(0, m)})
+            st = _s(x.get("status"), 20).lower()
+            st = "Aprovado" if st.startswith("aprov") else "Rejeitado" if st.startswith("rejeit") else "Pendente" if st.startswith("pend") else ("Aprovado" if sit(x.get("situacao")) == "Cumprido" else "Pendente")
+            per.append({k: _s(x.get(k), 300) for k in ("empresa", "inicio", "fim", "funcao", "agente", "enquadramento", "base_legal", "prova", "pendencia", "motivo", "trecho", "documento", "pagina")}
+                       | {"situacao": sit(x.get("situacao")), "meses": max(0, m), "status": st})
     c = out.get("conclusao") if isinstance(out.get("conclusao"), dict) else {"fundamento": _s(out.get("conclusao"))}
     poss = _s(c.get("possibilidade"), 60)
     poss = next((p for p in POSS if poss.lower().startswith(p.lower()[:12])), POSS[2] if not per else (POSS[0] if all(p["situacao"] == "Cumprido" for p in per) else POSS[1]))

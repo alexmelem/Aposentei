@@ -18,6 +18,9 @@ try:
     pdfmetrics.registerFont(TTFont("Rel", os.path.join(_FD, "DejaVuSans.ttf")))
     pdfmetrics.registerFont(TTFont("Rel-B", os.path.join(_FD, "DejaVuSans-Bold.ttf")))
     F, FB, OKC, ATC = "Rel", "Rel-B", "✓", "⚠"
+    from reportlab.lib.fonts import addMapping
+    for _b, _i, _n in ((0, 0, "Rel"), (1, 0, "Rel-B"), (0, 1, "Rel"), (1, 1, "Rel-B")):  # <b> e <i> no texto usam as fontes certas
+        addMapping("Rel", _b, _i, _n)
 except Exception:  # noqa: BLE001
     F, FB, OKC, ATC = "Helvetica", "Helvetica-Bold", "OK", "!"
 try:
@@ -28,20 +31,21 @@ except Exception:  # noqa: BLE001
     FS, FSB = "Times-Roman", "Times-Bold"
 
 H = C.HexColor
-MARINHO, OURO, OURO_C, PAPEL, LINHA, TINTA, CINZA = H("#0B192C"), H("#B5945B"), H("#E2C792"), H("#FAF9F6"), H("#CBD5E1"), H("#0B192C"), H("#5E6772")
-VERDE, LARANJA, VERMELHO, MARROM = H("#166534"), H("#B45309"), H("#991B1B"), H("#8A6A3B")
+# paleta do app (a mesma das telas): azul do relatório, amarelo da marca, azul-vivo dos valores, âmbar das datas
+MARINHO, OURO, OURO_C, PAPEL, LINHA, TINTA, CINZA = H("#2340A8"), H("#C27C00"), H("#FBC531"), H("#F3F6FC"), H("#DCE3F0"), H("#14213D"), H("#4A5568")
+VERDE, LARANJA, VERMELHO, MARROM = H("#1E6B47"), H("#C27C00"), H("#B42318"), H("#2B5FD0")
 VERDE_C, LARANJA_C, VERMELHO_C, NEUTRO_C = H("#DCFCE7"), H("#FFEDD5"), H("#FEE2E2"), H("#E2E8F0")
 # nomes antigos (usados por quem importa o módulo)
 AZUL, AZUL_V, FUNDO, BORDA, AMARELO, AMARELO_T, VERDE_T = MARINHO, MARINHO, PAPEL, LINHA, OURO_C, MARINHO, VERDE
 W = A4[0] - 64  # margens de 32
 P = lambda n, **k: ParagraphStyle(n, fontName=k.pop("font", F), textColor=k.pop("cor", TINTA), **k)  # noqa: E731
-ST = {"t": P("t", fontSize=21, leading=25, font=FS, cor=C.white), "sub": P("sub", fontSize=9.5, leading=13, cor=H("#D6DCE5")),
-      "marca": P("marca", fontSize=8.5, leading=12, font=FB, cor=OURO_C), "ref": P("ref", fontSize=7.5, leading=10, cor=H("#D6DCE5"), alignment=2),
+ST = {"t": P("t", fontSize=21, leading=25, font=FS, cor=C.white), "sub": P("sub", fontSize=9.5, leading=13, cor=H("#E3E9FA")),
+      "marca": P("marca", fontSize=8.5, leading=12, font=FB, cor=OURO_C), "ref": P("ref", fontSize=7.5, leading=10, cor=H("#E3E9FA"), alignment=2),
       "fl": P("fl", fontSize=6.8, leading=9, font=FB, cor=OURO_C), "fv": P("fv", fontSize=9, leading=12, cor=C.white),
       "sec": P("sec", fontSize=13.5, leading=17, font=FS), "secr": P("secr", fontSize=7, leading=9, font=FB, cor=OURO, alignment=2),
       "b": P("b", fontSize=8.6, leading=11.6), "bb": P("bb", fontSize=8.8, leading=11.6, font=FB), "s": P("s", fontSize=7.6, leading=10, cor=CINZA),
       "kl": P("kl", fontSize=6.8, leading=9, font=FB, cor=OURO_C), "kv": P("kv", fontSize=12.5, leading=15, font=FB, cor=C.white),
-      "kn": P("kn", fontSize=7, leading=9, cor=H("#D6DCE5")), "th": P("th", fontSize=7.2, leading=9, font=FB, cor=C.white),
+      "kn": P("kn", fontSize=7, leading=9, cor=H("#E3E9FA")), "th": P("th", fontSize=7.2, leading=9, font=FB, cor=C.white),
       "pill": P("pill", fontSize=7, leading=9, font=FB, alignment=1), "h": P("h", fontSize=10.5, leading=13, font=FB),
       "num": P("num", fontSize=13, leading=15, font=FSB, cor=C.white, alignment=1), "rod": P("rod", fontSize=7, leading=9, cor=CINZA),
       "nota": P("nota", fontSize=7.6, leading=10.5, cor=TINTA)}
@@ -111,7 +115,7 @@ def _tom_nivel(n):
 
 def _kpis(res):
     """Painel executivo: até 4 indicadores em cartões azul-marinho com filete colorido no topo."""
-    cores = [VERDE, LARANJA, MARROM, VERMELHO]
+    cores = [VERDE, OURO_C, H("#8DA2D8"), VERMELHO]
     linhas = []
     for i in range(0, len(res), 4):
         g = res[i:i + 4]
@@ -134,13 +138,13 @@ def _kpis(res):
 
 def _linha_tempo(lt):
     """Linha do tempo: blocos coloridos lado a lado (período, título) com a nota abaixo."""
-    cores = [VERDE, LARANJA, MARINHO, OURO]
+    cores = [VERDE, LARANJA, MARINHO, MARROM]
     g = lt[:5]
     n = len(g)
     cw = (W - 20 - 6 * (n - 1)) / n
     topo, base = [], []
     for k, x in enumerate(g):
-        cor = {"verde": VERDE, "laranja": LARANJA, "marinho": MARINHO, "ouro": OURO, "vermelho": VERMELHO}.get(x.get("cor"), cores[k % 4])
+        cor = {"verde": VERDE, "laranja": LARANJA, "marinho": MARINHO, "ouro": MARROM, "vermelho": VERMELHO}.get(x.get("cor"), cores[k % 4])
         topo.append(_tab([[Paragraph(f"<b>{_e(x.get('periodo') or '')}</b>" + (f" • {_e(x.get('titulo'))}" if x.get("titulo") else ""), ParagraphStyle("lt", parent=ST["s"], textColor=C.white, alignment=1, fontName=FB))],
                           *([[Paragraph(_e(x["detalhe"]), ParagraphStyle("ld", parent=ST["s"], textColor=C.white, alignment=1, fontSize=6.8))]] if x.get("detalhe") else [])],
                          [cw], [("BACKGROUND", (0, 0), (-1, -1), cor), ("TOPPADDING", (0, 0), (-1, 0), 4), ("BOTTOMPADDING", (0, -1), (-1, -1), 4), ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3)]))
@@ -162,7 +166,7 @@ def _cabecalho(r, nome_marca, cliente, cpf, doc_id, emissao, descricao, faixa, l
     fich = r.get("ficha") or [("Titular / segurado", cliente or "—"), ("Identificação civil", f"CPF {_mascara(cpf)}" if _mascara(cpf) else "CPF não informado"),
                                ("Emissão & documentos", " • ".join(x for x in (emissao, descricao if r.get("subtitulo") else "") if x) or "—")]
     cols = [[Paragraph(_espaco(a), ST["fl"]), Spacer(1, 2), Paragraph(_e(str(b)), ST["fv"])] for a, b in fich[:3]]
-    cab += [Spacer(1, 8), _tab([[""]], [iw], [("LINEABOVE", (0, 0), (-1, -1), 0.5, H("#3A4A60"))], rowHeights=[6]),
+    cab += [Spacer(1, 8), _tab([[""]], [iw], [("LINEABOVE", (0, 0), (-1, -1), 0.5, H("#4F67C4"))], rowHeights=[6]),
             _tab([[_tab([[c] for c in col], [iw / 3 - 8]) for col in cols]], [iw / 3] * 3)]
     return _tab([[x] for x in cab], [W], [("BACKGROUND", (0, 0), (-1, -1), MARINHO), ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10),
                                           ("TOPPADDING", (0, 0), (-1, 0), 12), ("BOTTOMPADDING", (0, -1), (-1, -1), 12)])
@@ -225,7 +229,7 @@ def _auditoria(ach, crit, ltcat):
 
 def _fluxo(rot):
     """Fluxograma de regularização: etapas numeradas em grade de 3, com o onde/quando em versalete e o fundamento."""
-    cores = [MARINHO, LARANJA, VERDE, MARROM, MARINHO, OURO]
+    cores = [MARINHO, LARANJA, VERDE, MARROM, MARINHO, VERMELHO]
     cw = (W - 16) / 3
     cels = []
     for i, p in enumerate(rot[:12]):
@@ -342,6 +346,9 @@ def gerar(r: dict, *, logo_png: bytes | None, nome_marca: str = "Aposentei!", cl
         story += sec("Texto pronto") + [_card(_p(r["texto"]))]
     if provas:
         story += [Spacer(1, 8), _card(Paragraph(f"<b>{OKC} Prova documental indicada página por página nos anexos deste PDF</b>", ST["b"]), fundo=OURO_C, borda=OURO, pad=7)]
+    anexo = [a for a in r.get("anexo") or [] if isinstance(a, dict) and a.get("topico")]
+    if anexo:
+        story += _anexo(anexo, sec)
     nota = " ".join(x for x in ([r["aviso"]] if r.get("aviso") else []) + ([f"Base normativa: {'; '.join(r['base_legal'])}."] if r.get("base_legal") else []))
     nota = nota or "Estudo técnico-administrativo elaborado exclusivamente com base nos documentos apresentados, sem caráter de parecer jurídico nem substituição de advogado."
     story += [Spacer(1, 12), _tab([[""]], [W], [("LINEABOVE", (0, 0), (-1, -1), 0.6, LINHA)], rowHeights=[6]),
@@ -379,9 +386,44 @@ def _comparar(graf, melhor_nome=None):
         best = i - 1 == i_best
         mt = _meses_ate(g.get("data"))
         valor = f"R$ {g['valor']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-        linhas.append([Paragraph(("<font color='#8A6A3B'><b>★ MELHOR</b></font><br/>" if best else "") + f"<b>{_e(g['regra'])}</b>", ST["b"]),
-                       [Paragraph(f"<b>{_e(g.get('data') or '')}</b>" + (f" · {mt // 12}a {mt % 12}m" if mt else " · já"), ST["s"]), _barra(100 * mt / mx_t if mt else 2, cw[1] - 12, OURO if best else H("#94A3B8"))],
-                       [Paragraph(f"<b>{valor}</b> · {str(g.get('percentual') or '').replace('.', ',')}%", ST["s"]), _barra(100 * g["valor"] / mx_v, cw[2] - 12, OURO if best else MARINHO)]])
+        linhas.append([Paragraph(("<font color='#C27C00'><b>★ MELHOR</b></font><br/>" if best else "") + f"<b>{_e(g['regra'])}</b>", ST["b"]),
+                       [Paragraph(f"<b>{_e(g.get('data') or '')}</b>" + (f" · {mt // 12}a {mt % 12}m" if mt else " · já"), ST["s"]), _barra(100 * mt / mx_t if mt else 2, cw[1] - 12, OURO_C if best else H("#8DA2D8"))],
+                       [Paragraph(f"<b>{valor}</b> · {str(g.get('percentual') or '').replace('.', ',')}%", ST["s"]), _barra(100 * g["valor"] / mx_v, cw[2] - 12, OURO_C if best else MARROM)]])
         if best:
-            est += [("BACKGROUND", (0, i), (-1, i), H("#FBF4E4")), ("BOX", (0, i), (-1, i), 1.1, OURO)]
+            est += [("BACKGROUND", (0, i), (-1, i), H("#FFF6D6")), ("BOX", (0, i), (-1, i), 1.1, OURO_C)]
     return _tab(linhas, cw, est, repeatRows=1)
+
+
+GRUPOS = [("aprovado", "Tópicos aprovados", "ok", "Aprovado"), ("rejeitado", "Tópicos rejeitados (com o motivo)", "erro", "Rejeitado"),
+          ("pendencia", "Tópicos com pendência: exigem documento ou correção", "alerta", "Pendência")]
+
+
+def _anexo(anexo, sec):
+    """Anexo: trechos dos documentos, separados em aprovados, rejeitados (motivo) e com pendência; cada um com o resumo do que foi encontrado e o que fazer."""
+    out = [Spacer(1, 6)] + sec("Anexo — trechos dos documentos por tópico", "Prova documental")
+    cont = {g: sum(1 for a in anexo if a.get("grupo") == g) for g, *_ in GRUPOS}
+    out += [_linha([_pill(f"{cont['aprovado']} aprovado(s)", "ok", 120), "", _pill(f"{cont['rejeitado']} rejeitado(s)", "erro", 120), "", _pill(f"{cont['pendencia']} com pendência", "alerta", 130)],
+                   [120, 6, 120, 6, 130]), Spacer(1, 6)]
+    for g, titulo, tom, selo in GRUPOS:
+        its = [a for a in anexo if a.get("grupo") == g]
+        if not its:
+            continue
+        cor = TOM[tom][0]
+        out += [Spacer(1, 4), Paragraph(f"<font color='{cor.hexval().replace('0x', '#')}'><b>{_e(titulo.upper())}</b></font>", ST["bb"]), Spacer(1, 4)]
+        for a in its[:40]:
+            iw = W - 24
+            lin = [_linha([Paragraph(f"<b>{_e(a['topico'])}</b>", ST["b"]), _pill(selo, tom, 80)], [iw - 86, 86], [("ALIGN", (1, 0), (1, 0), "RIGHT")])]
+            fonte = " · ".join(x for x in (str(a.get("documento") or ""), f"pág. {a['pagina']}" if a.get("pagina") else "") if x)
+            if a.get("trecho"):
+                q = _tab([[Paragraph(f"<i>“{_e(a['trecho'])}”</i>" + (f"<br/><font size='6.8' color='#4A5568'>{_e(fonte)}</font>" if fonte else ""), ST["b"])]], [iw],
+                         [("BACKGROUND", (0, 0), (-1, -1), PAPEL), ("LINEBEFORE", (0, 0), (0, -1), 2.2, cor), ("LEFTPADDING", (0, 0), (-1, -1), 7), ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)])
+                lin += [Spacer(1, 4), q]
+            elif fonte:
+                lin += [_p(f"Fonte: {fonte} (trecho não localizado na leitura)", "s")]
+            if a.get("resumo"):
+                lin += [Spacer(1, 3), Paragraph(f"<b>O que foi encontrado:</b> {_e(a['resumo'])}", ST["b"])]
+            if a.get("motivo") and g != "aprovado":
+                lin += [Spacer(1, 2), Paragraph(f"<b>{'Motivo da rejeição' if g == 'rejeitado' else 'Por quê'}:</b> {_e(a['motivo'])}", ST["b"])]
+            lin += [Spacer(1, 2), Paragraph(f"<b>O que precisa ser feito:</b> {_e(a.get('fazer') or ('Nada: tópico comprovado.' if g == 'aprovado' else 'Nada a corrigir: o período não conta como especial, mas segue valendo como tempo comum.' if g == 'rejeitado' else 'Conferir com um profissional.'))}", ST["b"])]
+            out += [KeepTogether([_card(lin, borda=cor, larg=0.8, pad=8)]), Spacer(1, 6)]
+    return out

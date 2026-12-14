@@ -15415,6 +15415,38 @@ def _pdf_modelo(r: dict, *, cliente: str = "", cpf: str = "", doc_id: str = "", 
         return _render_pdf(antigo[0], antigo[1], marca=marca)
 
 
+def _linha_tempo_de(vs: list) -> list:
+    """Linha do tempo do dossiê: os vínculos em ordem, agrupados em até 5 blocos (período, empregador e situação)."""
+    def ano(x):
+        m = re.search(r"(19|20)\d{2}", str(x or ""))
+        return m.group(0) if m else ""
+    vs = sorted([v for v in vs or [] if isinstance(v, dict) and ano(v.get("inicio"))], key=lambda v: ano(v.get("inicio")) + str(v.get("inicio")))
+    if not vs:
+        return []
+    n = min(5, len(vs))
+    grupos = [vs[round(i * len(vs) / n):round((i + 1) * len(vs) / n)] for i in range(n)]
+    out = []
+    for g in grupos:
+        fins = [ano(v.get("fim")) for v in g if v.get("fim")]
+        sem_fim = [v for v in g if not v.get("fim")]
+        nomes = [str(v.get("empregador") or "Vínculo").split(" (")[0][:22] for v in g]
+        guia = all(v.get("fonte") == "guia" for v in g)
+        out.append({"periodo": f"{ano(g[0].get('inicio'))}–{max(fins) if fins else 'atual'}", "titulo": nomes[0] + (f" +{len(nomes) - 1}" if len(nomes) > 1 else ""),
+                    "nota": "Sem data de saída: conferir" if sem_fim else ("Guias (GPS)" if guia else f"{len(g)} vínculo(s)"),
+                    "cor": "laranja" if sem_fim else "ouro" if guia else None})
+    return out
+
+
+async def _vinculos_do_usuario(uid: str) -> list:
+    """Vínculos já lidos do cliente: a leitura da simulação (com os ajustes dele) ou, se não houver, a leitura do CNIS guardada no documento."""
+    s = await db.simulacoes.find_one({"user_id": uid}, {"_id": 0, "leitura.vinculos": 1}) or {}
+    vs = (s.get("leitura") or {}).get("vinculos") or []
+    if not vs:
+        for d in await _docs_de(uid, "cnis"):
+            vs = (d.get("leitura_sim") or {}).get("vinculos") or []
+    return vs
+
+
 def _secoes_de_linhas(linhas: list, padrao: str = "Resultado") -> list:
     """Linhas soltas viram seções: linha curta terminada em “:” (ou toda em maiúsculas) abre uma seção nova."""
     out, cur = [], {"titulo": padrao, "paragrafos": []}
@@ -15456,6 +15488,10 @@ async def relatorio_pdf(rel_id: str, user=Depends(get_user)):
     aviso = "Relatório gerado pelo Aposentei! com os dados informados e os documentos enviados. Não substitui a decisão do INSS nem o trabalho de um profissional."
     paras = [f"Emitido em {datetime.now(TZ).strftime('%d/%m/%Y %H:%M')} para {user.get('name') or 'o usuário'}.", ""] + o["linhas"] + ["", aviso]
     r = {"titulo": o["titulo"], "secoes": _secoes_de_linhas(o["linhas"], o.get("servico") or "Resultado"), "aviso": aviso}
+    if o.get("servico") in ("simulacao", "simulacao-beneficio", "revisao", "planejamento"):  # linha do tempo dos vínculos lidos
+        r["linha_tempo"] = _linha_tempo_de(await _vinculos_do_usuario(user["user_id"]))
+        if r["linha_tempo"]:
+            r["resumo"] = [{"rotulo": "Vínculos analisados", "valor": str(len(await _vinculos_do_usuario(user["user_id"])))}]
     pdf = await run_in_threadpool(lambda: _pdf_modelo(r, cliente=user.get("name") or "", cpf=user.get("cpf") or "", doc_id=f"#{rel_id[-8:].upper()}",
                                                       quando=o.get("created_at"), antigo=(o["titulo"], paras)))
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="relatorio.pdf"'})
@@ -15492,13 +15528,29 @@ async def _te_doc_texto(d: dict) -> str:
     return t
 
 
+def _te_cnis_resumo(t: str) -> str:
+    """CNIS do Meu INSS resumido em uma linha por vínculo (empregador, datas, indicadores): o tempo especial não precisa das remunerações
+    mês a mês, e o texto inteiro deixava a análise lenta demais (a IA passava de 5 minutos e repetia o pedido)."""
+    with suppress(Exception):
+        c = _cnis_txt.ler(t)
+        if c and c.get("vinculos"):
+            lin = [f"Nascimento: {c.get('nascimento') or '-'}"] + [
+                f"- {v.get('empregador') or 'Vínculo'} | início {v.get('inicio') or '?'} | fim {v.get('fim') or 'sem data de saída'} | última remuneração {v.get('ultima') or '-'}"
+                + (f" | indicadores: {', '.join(v['indicadores'])}" if v.get("indicadores") else "") + (f" | {len(v.get('remuneracoes') or [])} competências" if v.get("remuneracoes") else "")
+                for v in c["vinculos"]]
+            return "CNIS (resumo dos vínculos lidos do extrato):\n" + "\n".join(lin)
+    # sem o formato do extrato: tira as linhas de remuneração mês a mês (competência + valor) e limita o tamanho
+    sem_rem = "\n".join(ln for ln in t.splitlines() if not re.match(r"^\s*\d{2}/\d{4}\s+[\d.,]+", ln))
+    return sem_rem[:20000]
+
+
 async def _te_job(te_id: str, partes: list, advogado: bool, estorno: Optional[dict] = None):
     """Em segundo plano (a leitura dos documentos e a IA passam do limite do gateway). partes = [(tipo, doc do banco | (bytes, mime))]."""
     try:
         async def _txt(x):
             return await _te_doc_texto(x) if isinstance(x, dict) else await _te_texto(*x)
         textos = await asyncio.gather(*[_txt(x) for _, x in partes])
-        lidos = [(k, t) for (k, _), t in zip(partes, textos) if (t or "").strip()]
+        lidos = [(k, _te_cnis_resumo(t) if k == "cnis" else t) for (k, _), t in zip(partes, textos) if (t or "").strip()]
         facts = "\n\n".join(f"{k.upper()} nº {i + 1}:\n{t[:30000]}" for i, (k, t) in enumerate(lidos))
         ppp = [t for k, t in lidos if k == "ppp"]
         if ppp:
@@ -15671,7 +15723,21 @@ def _te_rel(o: dict) -> dict:
     cor = lambda st: "verde" if str(st or "").lower().startswith(("reconhec", "cumpr", "favor")) else "vermelho" if "não" in str(st or "").lower() else "laranja"  # noqa: E731
     lt_ = [{"periodo": f"{str(p.get('inicio') or '')[-4:]}–{str(p.get('fim') or 'atual')[-4:]}", "titulo": str(p.get("empresa") or "")[:28], "detalhe": str(p.get("agente") or p.get("funcao") or "")[:40],
             "nota": str(p.get("situacao") or "")[:40], "cor": cor(p.get("situacao"))} for p in (r.get("periodos") or [])[:5] if isinstance(p, dict)]
-    return {"titulo": "Análise de Tempo Especial (PPP e LTCAT)", "subtitulo": "Diagnóstico gráfico do tempo especial: exposição a agentes nocivos, enquadramento por categoria e conversão até 13/11/2019.",
+    anexo = []  # anexo: trechos dos documentos por tópico, aprovado / rejeitado (com o motivo) / com pendência
+    for p in r.get("periodos") or []:
+        st = p.get("status") or ("Aprovado" if p.get("situacao") == "Cumprido" else "Pendente")
+        g = {"Aprovado": "aprovado", "Rejeitado": "rejeitado"}.get(st, "pendencia")
+        anexo.append({"grupo": g, "topico": f"Tempo especial · {p.get('empresa') or 'Período'} ({p.get('inicio') or '?'} a {p.get('fim') or 'atual'})",
+                      "documento": p.get("documento") or p.get("prova") or "", "pagina": p.get("pagina") or "", "trecho": p.get("trecho") or "",
+                      "resumo": " · ".join(x for x in (p.get("funcao"), p.get("agente"), p.get("enquadramento"), p.get("base_legal")) if x),
+                      "motivo": p.get("motivo") if g != "aprovado" else "",
+                      "fazer": p.get("pendencia") or ("" if g == "aprovado" else p.get("motivo") or "")})
+    for it in itens:
+        ok = it.get("situacao") == "Cumprido"
+        anexo.append({"grupo": "aprovado" if ok else "pendencia", "topico": it.get("requisito") or "", "documento": it.get("documento") or "", "pagina": it.get("pagina") or "",
+                      "trecho": it.get("trecho") or "", "resumo": it.get("detalhe") or "", "motivo": "" if ok else it.get("base_legal") or "",
+                      "fazer": "" if ok else (it.get("fazer") or it.get("favoravel") or "")})
+    return {"titulo": "Análise de Tempo Especial (PPP e LTCAT)", "anexo": anexo, "subtitulo": "Diagnóstico gráfico do tempo especial: exposição a agentes nocivos, enquadramento por categoria e conversão até 13/11/2019.",
             "resumo": resumo, "achados": achados, "blocos": blocos, "ltcat": lt, "criterios": r.get("criterios") or [], "linha_tempo": lt_,
             "sintese": c.get("resumo") or c.get("fundamento") or "", "roteiro": [{"texto": x} for x in c.get("proximos_passos") or []], "aviso": r.get("aviso") or ""}
 
@@ -16103,7 +16169,8 @@ async def revisao_pdf(user=Depends(get_user)):
     paras += _passos_pdf(list(r.get("proximos") or []) + ["Pedir a revisão no Meu INSS (serviço “Revisão”), anexando este relatório e os documentos que faltavam.",
                                                         "Acompanhar o pedido e responder exigências em até 30 dias; o prazo para pedir revisão é de 10 anos desde o primeiro pagamento."]) + ["", r.get("linha_juridica") or ""]
     nivel = {"indicio": "ok", "sem_indicio": "alerta", "precisa_documento": "erro"}
-    rel = {"titulo": "Conferência para revisão do benefício",
+    lt_rev = _linha_tempo_de(await _vinculos_do_usuario(user["user_id"]))
+    rel = {"titulo": "Conferência para revisão do benefício", "linha_tempo": lt_rev,
            "resumo": [{"rotulo": "Resultado", "valor": "Positivo para a revisão" if r.get("indicios") else ("Inconclusivo" if r.get("inconclusivo") else "Sem sinal de diferença")},
                       {"rotulo": "Pontos que podem aumentar o benefício", "valor": str(r.get("indicios") or 0)},
                       {"rotulo": "Benefício", "valor": r.get("beneficio") or "—"}, {"rotulo": "Início (DIB)", "valor": r.get("dib") or "—"}]
@@ -18226,7 +18293,12 @@ def _motor_pdf(user: dict, m: dict, marca: Optional[dict] = None) -> bytes:
              if not (x.get("pendencia") or {}).get("dispensada")][:7]
     acoes += ["Enviar aqui no app os documentos que resolvem cada ponto acima e rodar a conferência de novo.",
               "Com tudo comprovado, pedir no Meu INSS o acerto do cadastro ou o benefício, anexando este relatório.", "Acompanhar o pedido e responder exigências em até 30 dias."]
-    r = {"titulo": "Conferência de documentos, regra por regra",
+    def _anx(x, g):
+        a0 = (x.get("ancora") or [{}])[0]
+        return {"grupo": g, "topico": f"{x['regra']['id']} · {x['regra']['nome']}", "documento": a0.get("documento") or "", "pagina": a0.get("pagina") or "", "trecho": a0.get("trecho") or "",
+                "resumo": x.get("memoria") or "", "motivo": "", "fazer": (x.get("pendencia") or {}).get("acao") or ""}
+    r_anexo = [_anx(x, "aprovado") for x in rel["comprovados"]] + [_anx(x, "rejeitado") for x in rel["divergencias"]] + [_anx(x, "pendencia") for x in rel["pendencias"]]
+    r = {"titulo": "Conferência de documentos, regra por regra", "anexo": r_anexo,
          "resumo": [{"rotulo": "Comprovados", "valor": str(len(rel["comprovados"]))}, {"rotulo": "Divergências", "valor": str(len(rel["divergencias"]))},
                     {"rotulo": "Pendências", "valor": str(len(rel["pendencias"]))}, {"rotulo": "Documentos", "valor": rel["resumo"]["documento"] or "—"}],
          "achados": ach, "roteiro": [{"texto": a} for a in acoes],

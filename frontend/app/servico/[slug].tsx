@@ -31,6 +31,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useAuth } from "@/src/utils/auth";
 import { compraNoApp } from "@/src/utils/compras";
 import { abrirPagamento } from "@/src/utils/pagamento";
+import { Balao } from "@/src/components/servico/Balao";
 
 const brl = (c?: number | null) => (c == null ? "" : `R$ ${(c / 100).toFixed(2).replace(".", ",").replace(",00", "")}`);
 // o que cada serviço entrega, mostrado na página de pagamento
@@ -138,7 +139,7 @@ export default function Servico() {
           <View style={s.card} testID="servico-resumo">
             <Text style={s.ato}>{item.ato}</Text>
             <Text style={s.h1}>{item.nome}</Text>
-            {item.descricao ? <Text style={s.small} testID="servico-descricao-texto">{item.descricao}</Text> : null}
+            {item.descricao ? <Balao titulo="Sobre este serviço" texto={item.descricao} testID="servico-descricao-texto" /> : null}
             {!pg.liberado ? <ServicoBeneficios item={item} /> : null}
             {pg.liberado ? <View style={s.ok} testID="servico-liberado"><MaterialCommunityIcons name="check-circle" size={20} color={colors.success} /><Text style={s.okT}>{ped?.isento ? "Liberado sem custo (conta interna)" : pg.ilimitado ? "Incluído na sua assinatura" : preco ? "Pagamento confirmado" : "Gratuito"}</Text></View>
               : pg.oferta ? <View testID="servico-oferta"><Text style={[s.small, { textDecorationLine: "line-through" }]}>{brl(preco)}</Text><Text style={s.preco}>{brl(pg.oferta.preco_oferta_centavos)}</Text><Text style={[s.small, { color: colors.success, fontWeight: "700" }]}>Oferta especial: {pg.oferta.pct}% de desconto</Text></View>
@@ -148,7 +149,7 @@ export default function Servico() {
               <Pressable testID="servico-assinar" onPress={() => router.push("/ilimitado" as any)} style={s.btnIlim} accessibilityRole="button">
                 <Text style={s.btnIlimT}>Assinar para usar{desde ? ` (a partir de ${desde})` : ""}</Text>
               </Pressable>) : null}
-            {pg.item?.usa_ia === false ? <Text style={s.small} testID="servico-sem-ia">Na assinatura este serviço é liberado: é só cálculo e não gasta créditos de IA. Só a leitura automática dos documentos gasta 1 crédito.</Text> : null}
+            {pg.item?.usa_ia === false ? <Balao titulo="Créditos de IA" icone="lightning-bolt-outline" previa={false} texto="Na assinatura este serviço é liberado: é só cálculo e não gasta créditos de IA. Só a leitura automática dos documentos gasta 1 crédito." testID="servico-sem-ia" /> : null}
             {!pg.liberado && pg.ilimitado_plano && pg.ilimitado_uso ? (
               (pg.ilimitado_uso.restante ?? 0) >= cred ? (
                 <Pressable testID="servico-usar-ilimitado" disabled={busy} onPress={usarIlim} style={s.btnIlim} accessibilityRole="button">
@@ -162,19 +163,18 @@ export default function Servico() {
             {compraNoApp() && !pg.liberado && preco && assin && !pg.ilimitado_plano ? <Pressable testID="servico-ver-ilimitado" onPress={() => router.push("/ilimitado" as any)} accessibilityRole="link" style={{ minHeight: 44, justifyContent: "center" }}><Text style={[s.small, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline" }]}>Ou use este e todos os outros na Assinatura{desde ? `, a partir de ${desde}` : ""}</Text></Pressable> : null}
           </View>
           {user && slug === "recurso-negativa" ? <PrazoRecurso pedirData testID="servico-prazo" /> : null}
-          {slug === "recurso-negativa" && !pg.liberado ? <Text style={[s.small, { color: colors.onSurface }]} testID="servico-grau">Você está contratando o primeiro grau: o recurso contra a decisão do INSS. Se a decisão for mantida, o segundo grau é uma nova contratação.</Text> : null}
+          {slug === "recurso-negativa" && !pg.liberado ? <Balao titulo="Primeiro grau do recurso" texto="Você está contratando o primeiro grau: o recurso contra a decisão do INSS. Se a decisão for mantida, o segundo grau é uma nova contratação." testID="servico-grau" /> : null}
           {assin && pg.liberado && ped?.pago_ate ? <Text style={s.small} testID="servico-renova">Renovação automática. Acesso garantido até {new Date(ped.pago_ate).toLocaleDateString("pt-BR")}.</Text> : null}
           {ped?.status === "suspenso_inadimplencia" ? <Text style={[s.small, { color: colors.warning }]} testID="servico-suspenso">Acompanhamento suspenso por falta de pagamento. Pague a cobrança em aberto para reativar.</Text> : null}
           {RESULTA[slug] && !pg.liberado ? (
-            <View style={s.card} testID="servico-descricao">
-              <Text style={s.h2}>O que você recebe</Text>
+            <Balao titulo="O que você recebe" icone="gift-outline" previa={false} testID="servico-descricao">
               {RESULTA[slug].map((x) => (
                 <View key={x} style={{ flexDirection: "row", gap: spacing.sm, alignItems: "flex-start" }}>
                   <MaterialCommunityIcons name="check" size={20} color={colors.success} />
                   <Text style={[s.lead, { flex: 1, color: colors.onSurface }]}>{x}</Text>
                 </View>
               ))}
-            </View>
+            </Balao>
           ) : null}
           {msg ? <Text style={[s.lead, { color: msg.ok ? colors.success : colors.error }]} testID="servico-msg">{msg.t}</Text> : null}
           {!pg.liberado && docsBloco ? <View style={s.card} testID="servico-docs-antes"><Text style={s.small}>Já pode anexar os documentos. A análise de todos eles começa assim que o serviço for liberado.</Text>{docsBloco}</View> : null}
