@@ -86,7 +86,7 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID, pr
   return (
     <View style={s.card} testID={testID}>
       <Text style={s.t}>Simulação da aposentadoria</Text>
-      <Text style={s.small}>O app mostra quando você cumpre cada regra de aposentadoria e quanto da média recebe em cada uma.</Text>
+      <Text style={s.small}>Quando você cumpre cada regra e quanto recebe.</Text>
       {documentos ? <LeituraDocs onLido={lido} testID={`${testID}-docs`} /> : null}
       <Text style={s.sec}>Tipo de aposentadoria</Text>
       <AjudaEscolha id="categoria_simulador" opcoes={CATS.map(([v, r]) => ({ v, r }))} testID={`${testID}-cat`} valor={cat} onEscolher={setCat} />
@@ -136,18 +136,15 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID, pr
             resumo={[{ rotulo: "Primeira regra", valor: r.primeira ? r.primeira.nome : "Nenhuma em 45 anos", nota: r.primeira ? (r.primeira.ja_cumpre ? "já cumpre hoje" : `em ${dt(r.primeira.cumpre_em)}`) : undefined },
                      { rotulo: "Regras que você cumpre", valor: `${r.regras.filter((x: any) => x.cumpre_em).length} de ${r.regras.length}` },
                      ...(f.tc_anos || f.tc_meses ? [{ rotulo: "Tempo de contribuição", valor: `${f.tc_anos || 0} anos e ${f.tc_meses || 0} meses` }] : [])]} />
-          {r.primeira ? <Text style={s.destaque}>Primeira regra: {r.primeira.nome}, {r.primeira.ja_cumpre ? "você já cumpre hoje" : `em ${dt(r.primeira.cumpre_em)}`}.</Text>
-            : <Text style={s.destaque}>Com esses dados, nenhuma regra é cumprida nos próximos 45 anos.</Text>}
-          {r.regras.map((x: any) => (
-            <View key={x.regra} style={[s.regra, x === r.regras[0] && x.cumpre_em && { borderColor: colors.success }]} testID={`${testID}-regra-${x.regra}`}>
-              <Text style={s.rt}>{x.nome}</Text>
-              <Text style={s.small}>{x.detalhe}</Text>
-              {x.cumpre_em ? <Text style={s.rv}>{x.ja_cumpre ? "Já cumpre hoje" : `Cumpre em ${dt(x.cumpre_em)}`} · {x.idade} de idade · {x.contribuicao} de contribuição</Text>
-                : <Text style={s.rv}>Não cumpre com esses dados.</Text>}
-              {x.cumpre_em && x.salario_minimo ? <Text style={s.small}>Recebe um salário mínimo por mês.</Text> : x.cumpre_em ? <Text style={s.small}>{x.percentual ? `Recebe ${x.percentual}% da média${x.valor_estimado_centavos ? `: cerca de ${brl(x.valor_estimado_centavos)} por mês` : ""}.` : "Valor com o fator previdenciário (pode ser menor que a média)."}</Text> : null}
-              {x.obs ? <Text style={[s.small, { color: colors.warning }]}>{x.obs}</Text> : null}
-            </View>
-          ))}
+          {(() => {
+            const top = r.regras.filter((x: any) => x.cumpre_em).slice(0, 3);
+            const resto = r.regras.filter((x: any) => !top.includes(x));
+            return (<>
+              {top.map((x: any) => <RegraLinha key={x.regra} x={x} destaque={x === top[0]} testID={testID} />)}
+              {resto.length ? <Recolhivel titulo={`Demais regras analisadas (${resto.length})`} testID={`${testID}-demais`}>{resto.map((x: any) => <RegraLinha key={x.regra} x={x} testID={testID} />)}</Recolhivel> : null}
+            </>);
+          })()}
+          <Text style={s.small} testID={`${testID}-completo`}>Requisitos, fundamentos e observações de cada regra estão no relatório.</Text>
           {r.comparar_regimes?.colunas?.length ? (
             <Recolhivel titulo="Comparar regimes: INSS x servidor" resumo={`Melhor hoje: ${r.comparar_regimes.melhor}`} cor={colors.success} testID={`${testID}-comparar-regimes`}>
               {r.comparar_regimes.colunas.map((c: any, i: number) => (
@@ -203,6 +200,18 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID, pr
   );
 }
 
+function RegraLinha({ x, destaque, testID }: { x: any; destaque?: boolean; testID: string }) {
+  const valor = x.salario_minimo ? "1 salário mínimo" : x.valor_estimado_centavos ? brl(x.valor_estimado_centavos) : x.percentual ? `${x.percentual}% da média` : "";
+  return (
+    <View style={[s.regra, destaque && x.cumpre_em && { borderColor: colors.success, borderWidth: 2 }]} testID={`${testID}-regra-${x.regra}`}>
+      <Text style={s.rt} numberOfLines={2}>{x.nome}</Text>
+      <Text style={[s.rv, { color: x.ja_cumpre ? colors.success : x.cumpre_em ? colors.onSurface : colors.muted }]}>
+        {x.cumpre_em ? `${x.ja_cumpre ? "Já cumpre hoje" : `Cumpre em ${dt(x.cumpre_em)}`}${valor ? ` · ${valor}` : ""}` : "Não cumpre com esses dados"}
+      </Text>
+    </View>
+  );
+}
+
 function Opc({ rot, val, ops, on, testID, ajuda }: { rot: string; val: string; ops: [string, string][]; on: (v: string) => void; testID: string; ajuda?: string }) {
   return (
     <View style={{ gap: 4 }} testID={testID}>
@@ -236,7 +245,6 @@ const s = StyleSheet.create({
   chipT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary },
   btn: { minHeight: 52, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   btnT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onBrandPrimary },
-  destaque: { fontSize: fontSize.base, fontWeight: "800", color: colors.success },
   regra: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, padding: spacing.sm, gap: 4 },
   rt: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   rv: { fontSize: 14, fontWeight: "700", color: colors.onSurface },

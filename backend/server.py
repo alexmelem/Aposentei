@@ -1462,6 +1462,8 @@ async def upload_document(
         "detected_type": None,
     }
     await db.documents.insert_one(doc)
+    if kind in _PROVA_KINDS:  # declaração de magistério, autodeclaração rural e laudo: lidos já para confirmar o tipo do vínculo
+        asyncio.create_task(_ler_prova(dict(doc)))
     if kind not in ("cnis", "ppp"):  # CNIS e PPP só contam depois de lidos: o aviso sai pela varredura (_semdocs_lembrar)
         asyncio.create_task(_semdocs_recebido(user["user_id"], kind))
     asyncio.create_task(_drive_save_document(user, dict(doc), data))
@@ -9126,7 +9128,7 @@ async def conference_parecer(conf_id: str, formato: str = "docx", user=Depends(g
             "achados": [{"nivel": "ok" if str(x.get("situacao") or "").lower().startswith("cumprido") else "alerta", "texto": f"{x.get('requisito')}. {x.get('detalhe') or ''}"} for x in itens],
             "criterios": [x for x in r.get("criterios") or [] if isinstance(x, dict)],
             "aviso": "Parecer técnico gerado por IA a partir dos documentos enviados. Não é parecer jurídico e não substitui a decisão do INSS."}
-        rel["tempo_contribuicao"] = await _tempo_do_usuario(user["user_id"])
+        rel["tempo_contribuicao"] = await _tempo_com_cenarios(user["user_id"])
         pdf = await run_in_threadpool(lambda: _pdf_modelo(rel, cliente=user.get("name") or "", cpf=user.get("cpf") or "", doc_id=f"#{conf_id[-8:].upper()}", quando=c.get("created_at"),
                                                           faixa="Parecer técnico", antigo=("Parecer técnico – análise dos documentos", paras)))
         return Response(content=pdf, media_type="application/pdf",
@@ -9145,7 +9147,7 @@ async def conference_pdf(conf_id: str, user=Depends(get_user)):
     rg = {}
     with suppress(Exception):
         rg = await _regras_do_cliente(user["user_id"])
-    c = {**c, "_tempo": await _tempo_do_usuario(user["user_id"])}
+    c = {**c, "_tempo": await _tempo_com_cenarios(user["user_id"])}
     pdf = await run_in_threadpool(_conference_pdf_novo, user, c, rg)
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="conferencia_{conf_id}.pdf"'})
 
@@ -16089,6 +16091,61 @@ def _norm_txt(t) -> str:
     return unicodedata.normalize("NFKD", str(t or "")).encode("ascii", "ignore").decode()
 
 
+PROVA_PROMPT = ('Leia o documento (declaração de magistério, autodeclaração/documento rural ou laudo médico). Responda SOMENTE JSON: '
+                '{"tipo_documento":"declaracao_magisterio|autodeclaracao_rural|laudo|outro","periodos":[{"inicio":"dd/mm/aaaa","fim":"dd/mm/aaaa ou vazio",'
+                '"local":"escola, órgão ou propriedade","funcao":"cargo ou função"}],"magisterio_educacao_basica":true,"deficiencia":{"inicio":"dd/mm/aaaa","grau":"leve|moderada|grave|","cid":""},'
+                '"observacao":"1 frase"}. magisterio_educacao_basica: true só se a função for de professor/magistério na educação infantil, fundamental ou médio '
+                '(inclui direção, coordenação e assessoramento pedagógico em escola). Não invente: deixe vazio o que não constar.')
+_PROVA_KINDS = ("declaracao_magisterio", "autodeclaracao_rural", "laudo")
+_PROVA_LENDO: set = set()
+
+
+async def _ler_prova(d: dict):
+    """Lê a prova enviada em segundo plano e guarda o resultado no documento (prova_lida)."""
+    if d["doc_id"] in _PROVA_LENDO:
+        return
+    _PROVA_LENDO.add(d["doc_id"])
+    try:
+        r = await _ler_doc(d, PROVA_PROMPT, "prova_lida")
+        await db.documents.update_one({"doc_id": d["doc_id"]}, {"$set": {"prova_lida": r if isinstance(r, dict) else {}, "prova_lida_em": now_utc()}})
+    except Exception:
+        logging.exception("ler_prova")
+    finally:
+        _PROVA_LENDO.discard(d["doc_id"])
+
+
+async def _provas_lidas(uid: str) -> list:
+    out = []
+    async for d in db.documents.find({"user_id": uid, "kind": {"$in": list(_PROVA_KINDS)}, "generated": {"$ne": True}, "superseded_at": {"$exists": False}}, {"_id": 0}):
+        if isinstance(d.get("prova_lida"), dict):
+            out.append({**d["prova_lida"], "_kind": d["kind"]})
+        elif d.get("storage_path"):
+            asyncio.create_task(_ler_prova(d))
+    return out
+
+
+def _prova_confirma(provas: list, a, b) -> Optional[dict]:
+    """Tipo confirmado por uma prova lida que cobre o período do vínculo."""
+    for pr in sorted(provas, key=lambda x: x.get("_kind") == "laudo"):  # a prova do próprio período (magistério, rural) vem antes do laudo
+        k = pr.get("_kind")
+        if k == "laudo":
+            df = pr.get("deficiencia") or {}
+            ini = _tt._data(df.get("inicio"))
+            if ini and b and b >= ini:
+                return {"tipo": "deficiente", "grau": df.get("grau") if df.get("grau") in ("leve", "moderada", "grave") else "leve",
+                        "motivo": f"Confirmado pelo laudo (deficiência desde {df.get('inicio')})"}
+            continue
+        if k == "declaracao_magisterio" and pr.get("magisterio_educacao_basica") is False:
+            continue
+        for p in pr.get("periodos") or []:
+            x, y = _tt._data(p.get("inicio")), _tt._data(p.get("fim"), True) or datetime.now(TZ).date()
+            if x and a and x <= b and a <= y:
+                if k == "declaracao_magisterio":
+                    return {"tipo": "professor", "motivo": "Confirmado pela declaração de magistério" + (f" ({str(p.get('funcao'))[:30]})" if p.get("funcao") else "")}
+                return {"tipo": "rural", "motivo": "Confirmado pela autodeclaração rural"}
+    return None
+
+
 async def _tipos_do_usuario(uid: str, vs: list, categoria: str = "geral") -> dict:
     """Tipo de cada vínculo: o escolhido pelo cliente ou a sugestão do sistema (PPP reconhecido, órgão de educação, rural, deficiência)."""
     salvos = {x["chave"]: x async for x in db.tempo_tipos.find({"user_id": uid}, {"_id": 0})}
@@ -16102,14 +16159,21 @@ async def _tipos_do_usuario(uid: str, vs: list, categoria: str = "geral") -> dic
             a, b = _tt._data(p.get("inicio")), _tt._data(p.get("fim"), True) or datetime.now(TZ).date()
             if a and st.startswith(("aprov", "cumpr", "reconhec")):
                 esp.append((a, b, _palavras(p.get("empresa") or ""), p.get("enquadramento") or p.get("agente") or ""))
+    provas = await _provas_lidas(uid)
     out = {}
     for v in vs:
         k = _tt.chave(v)
-        if salvos.get(k, {}).get("tipo"):  # tipo vazio = voltou à sugestão do sistema
-            out[k] = {"tipo": salvos[k]["tipo"], "grau": salvos[k].get("grau"), "origem": "cliente", "motivo": "Escolhido por você"}
-            continue
         nome = str(v.get("empregador") or v.get("orgao") or "")
         a, b = _tt._data(v.get("inicio")), _tt._data(v.get("fim"), True) or _tt._data(v.get("ultima"), True) or datetime.now(TZ).date()
+        cf = _prova_confirma(provas, a, b)
+        if salvos.get(k, {}).get("tipo"):  # tipo vazio = voltou à sugestão do sistema
+            ok = cf and cf["tipo"] == salvos[k]["tipo"]
+            out[k] = {"tipo": salvos[k]["tipo"], "grau": salvos[k].get("grau"), "origem": "cliente", "motivo": ("Escolhido por você · " + cf["motivo"]) if ok else "Escolhido por você",
+                      "confirmado": bool(ok)}
+            continue
+        if cf:
+            out[k] = {**cf, "origem": "documento", "confirmado": True}
+            continue
         pe = next((x for x in esp if a and x[0] <= b and a <= x[1] and (not x[2] or x[2] & _palavras(nome))), None)
         if pe:
             out[k] = {"tipo": "especial", "grau": 25, "origem": "sugerido", "motivo": "Reconhecido na análise do PPP" + (f" ({pe[3][:40]})" if pe[3] else "")}
@@ -16144,6 +16208,11 @@ def _aplicar_tipos(e: dict, q: Optional[dict]) -> dict:
     if not q or str(e.get("categoria") or "geral").startswith("servidor") or e.get("_tipos"):
         return e
     m = q.get("meses_por_tipo") or {}
+    tot = {t["rotulo"]: t["simples"] for t in q.get("totais") or []}
+    td = next((v for k, v in tot.items() if k.startswith("Até a DER")), None)
+    if td and (td[0] or td[1]):  # o tempo das regras é o mesmo do quadro de vínculos (sem concomitância)
+        t103 = next((v for k, v in tot.items() if "EC 103" in k), td)
+        e = {**e, "tc_anos": min(60, td[0]), "tc_meses": td[1], "tc_ec_anos": min(60, t103[0]), "tc_ec_meses": t103[1]}
     e = {**e, "esp_meses": min(720, m.get("especial", 0)), "mag_meses": min(720, m.get("professor", 0)), "rur_meses": min(720, m.get("rural", 0)),
          "pcd_meses": min(720, m.get("deficiente", 0)) or e.get("pcd_meses") or 0, "_tipos": True}
     cp = q.get("categoria_principal") or "geral"
@@ -16213,6 +16282,36 @@ def _br_date(iso: str) -> str:
     return str(iso or "")
 
 
+async def _cenarios_tipos(uid: str, q: Optional[dict]) -> list:
+    """Resultado com os tipos escolhidos, sem cada tipo (como Normal) e tudo como Normal."""
+    cen = []
+    if not q:
+        return cen
+    with suppress(Exception):
+        sim = await db.simulacoes.find_one({"user_id": uid}, {"_id": 0, "entrada": 1})
+        e = (sim or {}).get("entrada")
+        if e and not str(e.get("categoria") or "").startswith("servidor"):
+            vs = await _vinculos_do_usuario(uid)
+            tps = await _tipos_do_usuario(uid, vs, e.get("categoria") or "geral")
+            arg = {"sexo": e.get("sexo") or "", "nascimento": e.get("nascimento"), "categoria": "geral"}
+            usados = [t for t in dict.fromkeys(v["tipo"] for v in tps.values()) if t != "comum"]
+            cen.append(_resumo_cenario("Com os tipos escolhidos", e, q))
+            for t in usados:
+                alt = {k: ({**v, "tipo": "comum"} if v["tipo"] == t else v) for k, v in tps.items()}
+                cen.append(_resumo_cenario(f"Sem {_ROT_TIPO[t]} (como Normal)", e, _tt.montar(vs, tipos=alt, **arg)))
+            if len(usados) > 1:
+                cen.append(_resumo_cenario("Tudo como Normal", e, _tt.montar(vs, tipos={k: {**v, "tipo": "comum"} for k, v in tps.items()}, **arg)))
+    return cen if len(cen) > 1 else []
+
+
+async def _tempo_com_cenarios(uid: Optional[str]) -> Optional[dict]:
+    """Demonstrativo do tempo para o PDF, com os cenários com e sem cada tipo."""
+    q = await _tempo_do_usuario(uid)
+    if q:
+        q["cenarios"] = await _cenarios_tipos(uid, q)
+    return q
+
+
 @api.get("/tempo/quadro")
 async def tempo_quadro(user=Depends(get_user)):
     """Quadro do tempo de contribuição para a tela: cada vínculo com o tipo (escolhido ou sugerido), a prova pedida, os totais
@@ -16228,20 +16327,7 @@ async def tempo_quadro(user=Depends(get_user)):
         for t in dict.fromkeys(p["tipo"] for p in q["periodos"] if p["tipo"] != "comum"):
             pv = _PROVA_TIPO[t]
             provas.append({"tipo": t, "rotulo": _ROT_TIPO[t], "pede": pv[1], "kind": pv[0][0], "tem": bool(kinds & set(pv[0]))})
-        with suppress(Exception):
-            sim = await db.simulacoes.find_one({"user_id": uid}, {"_id": 0, "entrada": 1, "leitura.vinculos": 1})
-            e = (sim or {}).get("entrada")
-            if e and not str(e.get("categoria") or "").startswith("servidor"):
-                vs = await _vinculos_do_usuario(uid)
-                tps = await _tipos_do_usuario(uid, vs, e.get("categoria") or "geral")
-                arg = {"sexo": e.get("sexo") or "", "nascimento": e.get("nascimento"), "categoria": "geral"}
-                usados = [t for t in dict.fromkeys(v["tipo"] for v in tps.values()) if t != "comum"]
-                cen.append(_resumo_cenario("Com os tipos escolhidos", e, q))
-                for t in usados:
-                    alt = {k: ({**v, "tipo": "comum"} if v["tipo"] == t else v) for k, v in tps.items()}
-                    cen.append(_resumo_cenario(f"Sem {_ROT_TIPO[t]} (como Normal)", e, _tt.montar(vs, tipos=alt, **arg)))
-                if len(usados) > 1:
-                    cen.append(_resumo_cenario("Tudo como Normal", e, _tt.montar(vs, tipos={k: {**v, "tipo": "comum"} for k, v in tps.items()}, **arg)))
+        cen = await _cenarios_tipos(uid, q)
     return {"quadro": q, "cenarios": cen if len(cen) > 1 else [], "provas": provas,
             "tipos": [{"valor": k, "rotulo": v} for k, v in _ROT_TIPO.items()]}
 
@@ -16340,7 +16426,7 @@ async def relatorio_pdf(rel_id: str, user=Depends(get_user)):
             r = {**_rel_simulacao(sim), "titulo": o["titulo"], "aviso": aviso}
     if o.get("servico") in ("simulacao", "simulacao-beneficio", "revisao", "planejamento"):  # linha do tempo dos vínculos lidos
         r["linha_tempo"] = _linha_tempo_de(await _vinculos_do_usuario(user["user_id"]))
-        r["tempo_contribuicao"] = await _tempo_do_usuario(user["user_id"])
+        r["tempo_contribuicao"] = await _tempo_com_cenarios(user["user_id"])
         if r["linha_tempo"] and not r.get("resumo"):
             r["resumo"] = [{"rotulo": "Vínculos analisados", "valor": str(len(await _vinculos_do_usuario(user["user_id"])))}]
     pdf = await run_in_threadpool(lambda: _pdf_modelo(r, cliente=user.get("name") or "", cpf=user.get("cpf") or "", doc_id=f"#{rel_id[-8:].upper()}",
@@ -16650,7 +16736,7 @@ async def _te_parecer_resp(o: dict, formato: str, quem: str = "", marca: Optiona
         rel = {**{k: vis[k] for k in ("resumo", "quadros", "achados", "ltcat", "linha_tempo") if vis.get(k)}, "titulo": titulo, "parecer": True,
                "secoes": _secoes_de_linhas(paras, "Parecer"), "aviso": ((r.get("parecer") or {}).get("aviso") or "")}
         if not o.get("office_id"):
-            rel["tempo_contribuicao"] = await _tempo_do_usuario(o.get("user_id"))
+            rel["tempo_contribuicao"] = await _tempo_com_cenarios(o.get("user_id"))
         else:  # escritório: o demonstrativo sai dos períodos analisados no parecer (aprovados como especiais)
             pv = [{"empregador": p.get("empresa") or "Período", "inicio": p.get("inicio"), "fim": p.get("fim")} for p in r.get("periodos") or [] if isinstance(p, dict) and _tt._data(p.get("inicio"))]
             tps = {_tt.chave(v): {"tipo": "especial" if str(p.get("status") or p.get("situacao") or "").lower().startswith(("aprov", "cumpr", "reconhec")) else "comum",
@@ -17053,7 +17139,7 @@ async def revisao_pdf(user=Depends(get_user)):
            "roteiro": [{"texto": x} for x in list(r.get("proximos") or []) + ["Pedir a revisão no Meu INSS (serviço “Revisão”), anexando este relatório e os documentos que faltavam.",
                                                                               "Acompanhar o pedido e responder exigências em até 30 dias; o prazo para pedir revisão é de 10 anos desde o primeiro pagamento."]],
            "aviso": "Conferência feita a partir dos documentos enviados. Não substitui a análise de um advogado."}
-    rel["tempo_contribuicao"] = await _tempo_do_usuario(user["user_id"])
+    rel["tempo_contribuicao"] = await _tempo_com_cenarios(user["user_id"])
     pdf = await run_in_threadpool(lambda: _pdf_modelo(rel, cliente=user.get("name") or "", cpf=user.get("cpf") or "", descricao="Carta de concessão, CNIS, carteira, PPP e LTCAT comparados com as regras da data da aposentadoria",
                                                       antigo=("Conferência para revisão do benefício", [p for p in paras if p is not None])))
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="revisao_beneficio.pdf"'})

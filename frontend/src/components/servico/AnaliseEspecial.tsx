@@ -99,13 +99,13 @@ export function AnaliseEspecial({ modo, caseId, slug = "relatorio-caso-especial"
   return (
     <View style={s.card} testID={testID}>
       <Text style={s.h}>Análise de tempo especial</Text>
-      <Text style={s.small}>1. Anexe cada documento no seu espaço. 2. Toque em analisar: o app lê tudo junto, cruza os documentos a seu favor e emite o relatório com a base legal de cada ponto.</Text>
+      <Text style={s.small}>Anexe os documentos e toque em analisar.</Text>
       {SLOTS.map((x) => (
-        <View key={x.kind} style={s.slot} testID={`${testID}-slot-${x.kind}`}>
+        <View key={x.kind} style={[s.slot, !!tem(x.kind) && s.slotOk]} testID={`${testID}-slot-${x.kind}`}>
           <MaterialCommunityIcons name={tem(x.kind) ? "check-circle" : "file-upload-outline"} size={26} color={tem(x.kind) ? colors.success : colors.brandPrimary} />
           <View style={{ flex: 1, gap: 4 }}>
             <Text style={s.t}>{x.t}</Text>
-            <Text style={s.small}>{tem(x.kind) ? `${tem(x.kind)} arquivo(s) anexado(s)` : x.d}</Text>
+            {!tem(x.kind) ? <Text style={s.small} numberOfLines={2}>{x.d}</Text> : null}
             {modo === "consumidor"
               ? (enviados[x.kind] || []).map((d: any) => <ArquivoEnviado key={d.doc_id} a={{ doc_id: d.doc_id, nome: d.filename || d.nome || "arquivo", em: d.created_at }} onExcluido={carregarDocs} />)
               : doTipo(x.kind).map((f: any) => <ArquivoEnviado key={f.arq_id} a={{ doc_id: f.arq_id, nome: f.nome || "arquivo" }} caminho={`/office/consultas/${cq.consulta_id}/arquivos/${f.arq_id}`}
@@ -127,9 +127,9 @@ export function AnaliseEspecial({ modo, caseId, slug = "relatorio-caso-especial"
       {job?.status === "pronto" && job.resultado ? (<>
         <RelatorioEspecial r={job.resultado} testID={`${testID}-relatorio`} />
         <Pressable testID={`${testID}-pdf`} onPress={pdf} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar o relatório em PDF</Text></Pressable>
-        <Text style={s.small} testID={`${testID}-aviso-relatorio`}>Relatório: para você entender o resultado e levar ao INSS ou ao seu advogado.</Text>
+        <Text style={s.small} testID={`${testID}-aviso-relatorio`}>Relatório: para você e para levar ao INSS.</Text>
         {job.resultado.parecer ? (<>
-          <Text style={[s.small, { fontWeight: "700" }]} testID={`${testID}-aviso-parecer`}>Parecer: documento técnico-jurídico destinado ao advogado ou ao escritório, para revisar, assinar e juntar ao pedido ou ao processo. O Word é editável.</Text>
+          <Text style={[s.small, { fontWeight: "700" }]} testID={`${testID}-aviso-parecer`}>Parecer: para o advogado revisar e assinar (Word editável).</Text>
           <Pressable testID={`${testID}-parecer-docx`} onPress={() => parecer("docx")} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar o parecer em Word (editável)</Text></Pressable>
           <Pressable testID={`${testID}-parecer-pdf`} onPress={() => parecer("pdf")} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar o parecer em PDF</Text></Pressable>
         </>) : null}
@@ -145,6 +145,7 @@ const s = StyleSheet.create({
   small: { fontSize: 14, lineHeight: 20, color: colors.muted },
   slot: { flexDirection: "row", gap: spacing.sm, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm, flexWrap: "wrap" },
+  slotOk: { borderColor: colors.success },
   mini: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   miniT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onBrandPrimary },
   link: { minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.sm },

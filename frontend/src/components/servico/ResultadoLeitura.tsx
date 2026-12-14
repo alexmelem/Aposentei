@@ -51,7 +51,7 @@ export function ResultadoLeitura({ tipo, testID }: { tipo: "revisao" | "pagament
   return (
     <View style={s.card} testID={testID}>
       <Text style={s.t}>{tipo === "revisao" ? "Conferência para revisão" : "Conferência dos pagamentos"}</Text>
-      <Text style={s.small}>{tipo === "revisao" ? "O app lê a carta de concessão, o CNIS e os outros documentos e confere 12 pontos que podem aumentar o benefício." : "O app lê o extrato mês a mês e aponta meses sem pagamento, pagos a menor, repetidos e descontos que precisam da sua autorização."}</Text>
+      <Text style={s.small}>{tipo === "revisao" ? "Confere 12 pontos que podem aumentar o benefício." : "Aponta meses sem pagamento, pagos a menor, repetidos e descontos."}</Text>
       <ComoObter titulo="Como conseguir os documentos" itens={como} testID={`${testID}-como`} />
       <Pressable testID={`${testID}-analisar`} onPress={analisar} disabled={busy} style={s.btn} accessibilityRole="button">
         {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{r ? "Conferir de novo" : "Conferir meus documentos"}</Text>}
@@ -73,8 +73,7 @@ export function ResultadoLeitura({ tipo, testID }: { tipo: "revisao" | "pagament
             <View key={x.id} style={s.item} testID={`${testID}-item-${x.id}`}>
               <Text style={[s.tag, { color: COR[x.situacao] }]}>{x.rotulo}</Text>
               <Text style={s.rt}>{x.hipotese}</Text>
-              {x.motivo ? <Text style={s.p}>{x.motivo}</Text> : null}
-              {x.trecho ? <Text style={s.small}>Trecho: “{x.trecho}”</Text> : null}
+              {x.motivo ? <Text style={s.small} numberOfLines={2}>{x.motivo}</Text> : null}
               {x.faltam?.map((f: any) => (
                 <Pressable key={f.tipo} testID={`${testID}-enviar-${x.id}-${f.tipo}`} onPress={() => router.push({ pathname: "/documents", params: { kind: f.kind } } as any)} style={s.mini}>
                   <Text style={s.miniT}>Enviar: {f.nome}</Text>
@@ -91,7 +90,7 @@ export function ResultadoLeitura({ tipo, testID }: { tipo: "revisao" | "pagament
           <PassosMarcaveis refId={`leitura:${tipo}:${Array.from(String(r.resumo || "") + (r.periodo || r.dib || "")).reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(36)}`} titulo={tipo === "revisao" ? "Revisão do benefício" : "Pagamentos do benefício"} url={`/servico/${tipo === "revisao" ? "revisao-beneficio" : "pagamento-nao-recebido"}`} testID={`${testID}-passos`}
             passos={[...(r.proximos || r.como_pedir || []), ...((r.proximos || r.como_pedir || []).some((p: string) => /meu inss/i.test(p)) ? [] : [r.proximos ? "Pedir a revisão no Meu INSS (serviço “Revisão”), anexando este relatório e os documentos que faltavam." : "Fazer o pedido no Meu INSS anexando este relatório."]), r.proximos ? "Acompanhar o pedido e responder exigências em até 30 dias; o prazo para pedir revisão é de 10 anos desde o primeiro pagamento." : "Acompanhar o pedido no Meu INSS e responder exigências em até 30 dias."].map((p: string) => ({ titulo: p }))} />
           <Pressable testID={`${testID}-pdf`} onPress={pdf} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar relatório em PDF</Text></Pressable>
-          <Text style={s.small}>{r.linha_juridica || "Documento de apoio. Não substitui a análise de um advogado."}</Text>
+          <Text style={s.small}>Trechos dos documentos e fundamentos completos estão no relatório. Documento de apoio; não substitui advogado.</Text>
         </View>
       ) : null}
     </View>

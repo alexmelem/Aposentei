@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { Recolhivel } from "@/src/components/servico/Recolhivel";
@@ -22,9 +22,9 @@ export function QuadroTempo({ onMudou, testID = "quadro-tempo" }: { onMudou?: ()
   const router = useRouter();
   const aplicar = (r: any) => { setQ(r?.quadro || null); setCen(r?.cenarios || []); setProvas(r?.provas || []); };
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {  // ao voltar de Meus documentos, a prova enviada já aparece (e é lida em segundo plano)
     api<any>("/tempo/quadro").then((r) => { aplicar(r); setTipos(r?.tipos || []); }).catch(() => setQ(null));
-  }, []);
+  }, []));
 
   const escolher = async (chave: string, body: any) => {
     setSalvando(chave); setErro("");
@@ -55,12 +55,13 @@ export function QuadroTempo({ onMudou, testID = "quadro-tempo" }: { onMudou?: ()
               <Text style={s.nome} numberOfLines={2}>{p.descricao}</Text>
               <Text style={s.small}>{p.inicio} a {p.fim} · {amd(p.convertido)}</Text>
             </View>
-            <Pressable onPress={() => setAberto(aberto === p.chave ? null : p.chave)} style={[s.tipo, p.origem === "cliente" ? s.tipoOk : s.tipoSug]}
+            <Pressable onPress={() => setAberto(aberto === p.chave ? null : p.chave)} style={[s.tipo, p.origem === "sugerido" ? s.tipoSug : s.tipoOk]}
               hitSlop={6} testID={`${testID}-tipo-${p.n}`} accessibilityRole="button" accessibilityLabel={`Tipo: ${rot(p.tipo)}. Toque para mudar`}>
               <Text style={s.tipoTxt} numberOfLines={1}>{rot(p.tipo)}{p.tipo === "especial" && p.grau && String(p.grau) !== "25" ? ` ${p.grau}` : ""} ▾</Text>
             </Pressable>
           </View>
-          {p.origem !== "cliente" && p.motivo ? <Text style={s.motivo} numberOfLines={2}>Sugerido: {p.motivo}</Text> : null}
+          {p.confirmado ? <Text style={s.conf} numberOfLines={2} testID={`${testID}-confirmado-${p.n}`}>✓ {p.motivo.replace("Escolhido por você · ", "")}</Text>
+            : p.origem !== "cliente" && p.motivo ? <Text style={s.motivo} numberOfLines={2}>Sugerido: {p.motivo}</Text> : null}
           {p.prova && !p.prova.tem ? <Text style={s.falta} testID={`${testID}-prova-${p.n}`}>Falta: {p.prova.pede}</Text> : null}
           {aberto === p.chave ? (
             <View style={s.opcoes}>
@@ -133,6 +134,7 @@ const s = StyleSheet.create({
   tipoSug: { borderColor: colors.warning, borderStyle: "dashed" },
   tipoTxt: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
   small: { fontSize: fontSize.sm, color: colors.muted },
+  conf: { fontSize: fontSize.sm, color: colors.success, fontWeight: "700" },
   motivo: { fontSize: fontSize.sm, color: colors.muted, fontStyle: "italic" },
   falta: { fontSize: fontSize.sm, color: colors.warning, fontWeight: "700" },
   opcoes: { gap: spacing.xs, paddingVertical: spacing.xs },

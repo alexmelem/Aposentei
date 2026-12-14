@@ -117,7 +117,7 @@ def montar(vinculos: list, *, sexo: str = "", nascimento=None, der=None, categor
             rot = "Guia (GPS)"
         fe = FATOR.get(g, FATOR[25])[0 if mulher else 1] if t == "especial" else 1.0
         per.append({"a": a, "b": b, "desc": desc, "cont": rot, "tipo": t, "fator": fe, "chave": k, "origem": tp.get("origem") or "sugerido", "motivo": tp.get("motivo") or "",
-                    "grau": tp.get("grau") or (25 if t == "especial" else None)})
+                    "grau": tp.get("grau") or (25 if t == "especial" else None), "confirmado": bool(tp.get("confirmado"))})
     per.sort(key=lambda p: p["a"])
     linhas, conv_total = [], 0.0
     for i, p in enumerate(per, 1):
@@ -134,7 +134,7 @@ def montar(vinculos: list, *, sexo: str = "", nascimento=None, der=None, categor
         linhas.append({"n": i, "inicio": p["a"].strftime("%d/%m/%Y"), "fim": p["b"].strftime("%d/%m/%Y"), "descricao": p["desc"], "contagem": p["cont"],
                        "simples": _cal(p["a"], p["b"]), "fator": f"{f:.2f}".replace(".", ","), "convertido": _soma([_cal(p["a"], p["b"]), _amd(conv - d)]) if conv > d else _cal(p["a"], p["b"]),
                        "carencia": _meses([(p["a"], p["b"])]), "idade": idade,
-                       "chave": p["chave"], "tipo": p["tipo"], "grau": p["grau"], "origem": p["origem"], "motivo": p["motivo"]})
+                       "chave": p["chave"], "tipo": p["tipo"], "grau": p["grau"], "origem": p["origem"], "motivo": p["motivo"], "confirmado": p["confirmado"]})
     un = _uniao([(p["a"], p["b"]) for p in per])
     tot = []
     for rot, ate in [("Até a DER " + der.strftime("%d/%m/%Y"), None)] + [(f"Até {d.strftime('%d/%m/%Y')} ({n})", d) for n, d in MARCOS]:

@@ -237,6 +237,23 @@ def _tempo(tc):
     out += [_tab(rows, cw, est, repeatRows=2),
             Spacer(1, 3), _p("Tempo simples: dias corridos de cada período. Convertido: com o fator do tempo especial (só até 13/11/2019, EC 103/2019, art. 25, § 2º). "
                              "Nos totais, o dia trabalhado em dois vínculos ao mesmo tempo conta uma só vez. Carência: meses com contribuição.", "s")]
+    cen = tc.get("cenarios") or []
+    if cen:
+        n = len(cen)
+        cel = []
+        for i, c in enumerate(cen):
+            ok = str(c.get("situacao") or "").startswith("Já")
+            v = c.get("valor_centavos") or 0
+            t = c.get("tempo") or [0, 0, 0]
+            cel.append([Paragraph(f"<font color='{'#0B3D91' if i == 0 else '#4A5568'}'><b>{_e(c.get('rotulo'))}</b></font>", pq),
+                        Paragraph(f"<font color='{'#1E7D4F' if ok else '#9A5B00'}'><b>{_e(c.get('situacao'))}</b></font>", ST["s"]),
+                        Paragraph(_e(c.get("regra") or "—"), pq),
+                        Paragraph(f"<b>{_e(_brl(v / 100)) if v else '—'}</b> · tempo {t[0]}a {t[1]}m · base: {_e(c.get('base') or '')}", pq)])
+        col = [[Table([[x] for x in c], colWidths=[W / n - 8], style=[("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                                                                 ("TOPPADDING", (0, 0), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5)]) for c in cel]]
+        est = [("BOX", (i, 0), (i, 0), 1.4 if i == 0 else 0.6, MARINHO if i == 0 else LINHA) for i in range(n)] + [("VALIGN", (0, 0), (-1, -1), "TOP")]
+        out += [Spacer(1, 6), Paragraph("<b>Com e sem cada tipo de vínculo</b>", ST["b"]), Spacer(1, 2), _tab(col, [W / n] * n, est),
+                Spacer(1, 2), _p("O primeiro cartão é o cálculo com os tipos escolhidos; os demais mostram o resultado se cada tipo fosse contado como tempo normal.", "s")]
     return out
 
 
