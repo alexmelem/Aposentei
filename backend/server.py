@@ -1149,34 +1149,8 @@ async def _stream_claude(session_id: str, text: str):
         system_message=SYSTEM_PROMPT + NO_INSS_RULE,
     ).with_model("anthropic", "claude-sonnet-5-5")
     buf = ""  # junta os pedaços para não quebrar "Meu INSS" entre dois pedaços; segura as 3 últimas palavras
-    own = await _gemini_own_key()
-    if own:  # Gemini próprio da equipe no chat; se falhar antes de responder, a IA da plataforma assume
-        try:
-            g = LlmChat(api_key=own, session_id=session_id, system_message=SYSTEM_PROMPT + NO_INSS_RULE).with_model("gemini", GEMINI_OWN_MODEL)
-            got = False
-            async for ev in g.stream_message(UserMessage(text=text)):
-                if isinstance(ev, TextDelta):
-                    got = True
-                    buf += ev.content
-                    cuts = [m.start() for m in re.finditer(r"\s+", buf)]
-                    if len(cuts) >= 3:
-                        out, buf = buf[:cuts[-3]], buf[cuts[-3]:]
-                        yield f"data: {_no_inss(out, False).replace(chr(10), chr(92) + 'n')}\n\n"
-                elif isinstance(ev, StreamDone):
-                    break
-            if got:
-                if buf:
-                    yield f"data: {_no_inss(buf, False).replace(chr(10), chr(92) + 'n')}\n\n"
-                yield "data: [DONE]\n\n"
-                return
-        except Exception as e:
-            if buf:  # já respondeu em parte: encerra sem misturar duas IAs
-                yield f"data: {_no_inss(buf, False).replace(chr(10), chr(92) + 'n')}\n\n"
-                yield "data: [DONE]\n\n"
-                return
-            await _gemini_own_failed(e)
-        buf = ""
-    try:
+    erro = None
+    try:  # IA da plataforma primeiro
         async for ev in chat.stream_message(UserMessage(text=text)):
             if isinstance(ev, TextDelta):
                 buf += ev.content
@@ -1188,9 +1162,38 @@ async def _stream_claude(session_id: str, text: str):
                 break
         if buf:
             yield f"data: {_no_inss(buf, False).replace(chr(10), chr(92) + 'n')}\n\n"
+        yield "data: [DONE]\n\n"
+        return
     except Exception as e:
         logger.error("claude stream error: %s", e)
-        yield f"data: [Erro: {str(e)}]\n\n"
+        erro = e
+        if _ia_sem_saldo(e):
+            await _ia_saldo_acabou(e)
+        if buf:  # já respondeu em parte: encerra sem misturar duas IAs
+            yield f"data: {_no_inss(buf, False).replace(chr(10), chr(92) + 'n')}\n\n"
+            yield "data: [DONE]\n\n"
+            return
+    own = await _gemini_own_key()
+    if own:  # reserva: Gemini próprio da equipe quando a IA da plataforma falha (ex.: sem saldo)
+        buf = ""
+        try:
+            g = LlmChat(api_key=own, session_id=session_id, system_message=SYSTEM_PROMPT + NO_INSS_RULE).with_model("gemini", GEMINI_OWN_MODEL)
+            async for ev in g.stream_message(UserMessage(text=text)):
+                if isinstance(ev, TextDelta):
+                    buf += ev.content
+                    cuts = [m.start() for m in re.finditer(r"\s+", buf)]
+                    if len(cuts) >= 3:
+                        out, buf = buf[:cuts[-3]], buf[cuts[-3]:]
+                        yield f"data: {_no_inss(out, False).replace(chr(10), chr(92) + 'n')}\n\n"
+                elif isinstance(ev, StreamDone):
+                    break
+            if buf:
+                yield f"data: {_no_inss(buf, False).replace(chr(10), chr(92) + 'n')}\n\n"
+            yield "data: [DONE]\n\n"
+            return
+        except Exception as e:
+            await _gemini_own_failed(e)
+    yield f"data: [Erro: {str(erro)[:200]}]\n\n"
     yield "data: [DONE]\n\n"
 
 
@@ -1257,42 +1260,47 @@ async def _analyze_image_ai(image_bytes: bytes, mime: str, prompt: str, extra: O
     """Leitura de fotos e PDFs de documentos. Usa a chave Gemini própria da equipe, se houver; senão (ou se falhar) a IA da plataforma (Claude)."""
     from ia_compat.chat import LlmChat, UserMessage, FileContentWithMimeType, ImageContent
     files = [(image_bytes, mime)] + list(extra or [])
-    own = await _gemini_own_key()
-    if own:
-        import tempfile
-        ext_map = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf"}
-        tmps = []
-        try:
-            for b, m in files:
-                tmp = tempfile.NamedTemporaryFile(suffix=f".{ext_map.get(m, 'bin')}", delete=False)
-                tmp.write(b)
-                tmp.close()
-                tmps.append((tmp.name, m))
-            chat = LlmChat(api_key=own, session_id=f"vision_{uuid.uuid4().hex[:8]}", system_message=SYSTEM_PROMPT).with_model("gemini", GEMINI_OWN_MODEL)
-            r = await chat.send_message(UserMessage(text=prompt, file_contents=[FileContentWithMimeType(file_path=p, mime_type=m) for p, m in tmps]))
-            out = (r.text if hasattr(r, "text") else str(r)).strip()
-            if out:
-                return out
-            raise RuntimeError("resposta vazia")
-        except Exception as e:
-            await _gemini_own_failed(e)
-        finally:
-            for p, _ in tmps:
-                with suppress(Exception):
-                    os.unlink(p)
     imgs = []
     for b, m in files:
         imgs += await run_in_threadpool(_vision_images, b, m)
     chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"vision_{uuid.uuid4().hex[:8]}", system_message=SYSTEM_PROMPT).with_model(*PLATFORM_MODEL)
-    try:
+    try:  # IA da plataforma primeiro
         r = await chat.send_message(UserMessage(text=prompt, file_contents=[ImageContent(base64.b64encode(x).decode()) for x in imgs[:12]]))
+        out = (r.text if hasattr(r, "text") else str(r)).strip()
+        if not out:
+            raise RuntimeError("resposta vazia")
+        await _ia_saldo_gasto(PLATFORM_MODEL[1], len(prompt) + len(SYSTEM_PROMPT), len(out), len(imgs[:12]))
+        return out
     except Exception as e:
+        erro = e
         if _ia_sem_saldo(e):
             await _ia_saldo_acabou(e)
-        raise
-    out = (r.text if hasattr(r, "text") else str(r)).strip()
-    await _ia_saldo_gasto(PLATFORM_MODEL[1], len(prompt) + len(SYSTEM_PROMPT), len(out), len(imgs[:12]))
-    return out
+    own = await _gemini_own_key()
+    if not own:
+        raise erro
+    import tempfile  # reserva: Gemini próprio da equipe lê o arquivo original (PDF inteiro ou foto)
+    ext_map = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf"}
+    tmps = []
+    try:
+        for b, m in files:
+            tmp = tempfile.NamedTemporaryFile(suffix=f".{ext_map.get(m, 'bin')}", delete=False)
+            tmp.write(b)
+            tmp.close()
+            tmps.append((tmp.name, m))
+        g = LlmChat(api_key=own, session_id=f"vision_{uuid.uuid4().hex[:8]}", system_message=SYSTEM_PROMPT).with_model("gemini", GEMINI_OWN_MODEL)
+        r = await g.send_message(UserMessage(text=prompt, file_contents=[FileContentWithMimeType(file_path=p, mime_type=m) for p, m in tmps]))
+        out = (r.text if hasattr(r, "text") else str(r)).strip()
+        if out:
+            await _ia_registrar("gemini", GEMINI_OWN_MODEL, True, "Leitura de documento (reserva)", 0, True)
+            return out
+        raise RuntimeError("resposta vazia")
+    except Exception as e:
+        await _gemini_own_failed(e)
+        raise erro
+    finally:
+        for p, _ in tmps:
+            with suppress(Exception):
+                os.unlink(p)
 
 
 @api.post("/ai/ask")
@@ -3585,8 +3593,8 @@ async def _llm_send(system: str, text: str, doc: bool = False, fast: bool = Fals
     if prefer:
         order = [prefer] + order
     own = await _gemini_own_key()
-    if own:  # assinatura Gemini própria da equipe: vai primeiro (Flash no simples, Pro em peças e textos longos); se falhar, a IA da plataforma assume
-        order = [("gemini", GEMINI_OWN_MODEL if fast or not (doc or len(text) > 6000) else GEMINI_PRO_MODEL)] + order
+    if own:  # assinatura Gemini própria da equipe: reserva, só quando a IA da plataforma falha (ex.: sem saldo). Flash no simples, Pro em peças e textos longos
+        order = order + [("gemini", GEMINI_OWN_MODEL if fast or not (doc or len(text) > 6000) else GEMINI_PRO_MODEL)]
     last = None
     for n, (prov, model) in enumerate(order):
         t0 = time.monotonic()
@@ -3657,11 +3665,11 @@ class ImagemIAIn(BaseModel):
 
 
 async def _gerar_imagem(prompt: str) -> tuple:
-    """Nano Banana: chave Gemini própria primeiro; se falhar, a chave universal da plataforma."""
+    """Nano Banana: chave universal da plataforma primeiro; se falhar (ex.: sem saldo), a chave Gemini própria da equipe."""
     from ia_compat.chat import LlmChat, UserMessage
     own = await _gemini_own_key()
     last = None
-    for key, origem in ([(own, "gemini_proprio")] if own else []) + [(EMERGENT_LLM_KEY, "plataforma")]:
+    for key, origem in [(EMERGENT_LLM_KEY, "plataforma")] + ([(own, "gemini_proprio")] if own else []):
         try:
             chat = LlmChat(api_key=key, session_id=f"img_{uuid.uuid4().hex[:8]}", system_message="Você cria imagens de divulgação, sem texto escrito dentro da imagem, salvo se pedido.")
             chat.with_model("gemini", GEMINI_IMG_MODEL).with_params(modalities=["image", "text"])

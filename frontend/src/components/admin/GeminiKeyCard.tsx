@@ -16,12 +16,12 @@ export function GeminiKeyCard() {
   useEffect(load, [load]);
   const save = async () => {
     setBusy(true); setMsg(null);
-    try { await api("/admin/ai/gemini-key", { method: "PUT", body: JSON.stringify({ api_key: key.trim() }) }); setKey(""); setMsg({ ok: true, t: "Chave testada e salva. O Gemini passa a ser usado primeiro." }); load(); }
+    try { await api("/admin/ai/gemini-key", { method: "PUT", body: JSON.stringify({ api_key: key.trim() }) }); setKey(""); setMsg({ ok: true, t: "Chave testada e salva. O Gemini fica de reserva: entra quando a IA da plataforma falhar ou ficar sem saldo." }); load(); }
     catch { setMsg({ ok: false, t: "A chave não funcionou. Confira no Google AI Studio e tente de novo." }); } finally { setBusy(false); }
   };
   const toggle = async (ativo: boolean) => {
     setBusy(true); setMsg(null);
-    try { await api("/admin/ai/gemini-ativo", { method: "PUT", body: JSON.stringify({ ativo }) }); setMsg({ ok: true, t: ativo ? "Gemini ligado: ele é usado primeiro." : "Gemini desligado: o app usa só a IA da Emergent." }); load(); }
+    try { await api("/admin/ai/gemini-ativo", { method: "PUT", body: JSON.stringify({ ativo }) }); setMsg({ ok: true, t: ativo ? "Gemini de reserva ligado." : "Gemini desligado: o app usa só a IA da Emergent." }); load(); }
     catch { setMsg({ ok: false, t: "Não foi possível mudar agora." }); } finally { setBusy(false); }
   };
   const remove = async () => {
@@ -32,7 +32,7 @@ export function GeminiKeyCard() {
   return (
     <View style={styles.card} testID="gemini-key-card">
       <Text style={styles.h}>Gemini próprio (opcional)</Text>
-      <Text style={styles.muted}>IA da plataforma: {st?.platform_model || "Claude Sonnet 5.5"}. Se a equipe tiver assinatura do Gemini, cole aqui a chave do Google AI Studio. Se ela falhar ou acabar o limite, a IA da plataforma assume e a equipe é avisada.</Text>
+      <Text style={styles.muted}>IA da plataforma: {st?.platform_model || "Claude Sonnet 5.5"}. Se a equipe tiver assinatura do Gemini, cole aqui a chave do Google AI Studio. Ele fica de reserva: entra sozinho quando a IA da plataforma falhar ou ficar sem saldo, e a equipe é avisada.</Text>
       <Text style={styles.t} testID="gemini-key-status">{st?.configured ? `Conectado (chave ${st.hint || ""})` : "Não conectado"}</Text>
       {st?.last_error ? <Text style={[styles.muted, { color: colors.error }]} testID="gemini-key-error">Última falha: {st.last_error}</Text> : null}
       <TextInput testID="gemini-key-input" style={styles.input} value={key} onChangeText={setKey} autoCapitalize="none" autoCorrect={false} secureTextEntry
@@ -41,8 +41,8 @@ export function GeminiKeyCard() {
       {st?.configured ? (
         <View style={styles.row}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.t}>Usar o Gemini primeiro</Text>
-            <Text style={styles.muted}>Leitura, chat e textos curtos: {st.modelos?.simples}. Peças e relatórios: {st.modelos?.dificil}. Imagens: {st.modelos?.imagem}. Se falhar, usa a IA da Emergent.</Text>
+            <Text style={styles.t}>Usar o Gemini de reserva</Text>
+            <Text style={styles.muted}>Leitura, chat e textos curtos: {st.modelos?.simples}. Peças e relatórios: {st.modelos?.dificil}. Imagens: {st.modelos?.imagem}. Só entra quando a IA da Emergent falhar.</Text>
           </View>
           <Switch testID="gemini-ativo" value={st.ativo !== false} onValueChange={toggle} disabled={busy} />
         </View>
