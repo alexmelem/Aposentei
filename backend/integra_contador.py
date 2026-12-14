@@ -99,3 +99,32 @@ def chamar(tipo: str, autor_cnpj: str, contribuinte: str, servico: dict, dados: 
     except ValueError:
         out = {"texto": r.text[:2000]}
     return {"status_http": r.status_code, "resposta": out}
+
+
+def resumo(r: dict) -> dict:
+    """Resumo legível da resposta do Serpro: situação, mensagens e se veio dado."""
+    out = r.get("resposta") if isinstance(r.get("resposta"), dict) else {}
+    msgs = [f"{m.get('codigo', '')} {m.get('texto', '')}".strip() for m in out.get("mensagens") or [] if isinstance(m, dict)]
+    st = r.get("status_http")
+    sit = "ok" if st == 200 else "sem_permissao" if st in (401, 403) else "limite" if st == 429 else "erro"
+    return {"situacao": sit, "mensagens": msgs[:5], "tem_dados": bool(out.get("dados"))}
+
+
+def procuracao_de(r: dict) -> dict:
+    """Situação da procuração lida da resposta do serviço OBTERPROCURACAO41."""
+    if r.get("status_http") != 200:
+        return {"status": "erro", "mensagem": (resumo(r)["mensagens"] or ["Não foi possível consultar agora."])[0]}
+    dados = (r.get("resposta") or {}).get("dados")
+    try:
+        lst = json.loads(dados) if isinstance(dados, str) else dados
+    except ValueError:
+        lst = None
+    lst = lst if isinstance(lst, list) else [lst] if isinstance(lst, dict) else []
+    if not lst:
+        return {"status": "sem_procuracao", "mensagem": "Nenhuma procuração ativa deste cliente para o escritório."}
+    p = lst[0]
+    ate = str(p.get("dtexpiracao") or p.get("dataExpiracao") or "")
+    if re.fullmatch(r"\d{8}", ate):
+        ate = f"{ate[6:]}/{ate[4:6]}/{ate[:4]}"
+    sist = p.get("sistemas") or []
+    return {"status": "ativa", "ate": ate, "servicos": len(sist) if isinstance(sist, list) else None, "mensagem": "Procuração ativa" + (f" até {ate}" if ate else "")}

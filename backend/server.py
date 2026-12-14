@@ -15920,7 +15920,7 @@ async def _ic_estado(ctx: dict) -> dict:
     req = [{"id": i, "titulo": t, "texto": x, "ok": bool(auto[i]) if i in auto else bool(conf.get(i)), "automatico": i in auto} for i, t, x in IC_REQUISITOS]
     return {"ativo": _ic.ativo(), "pronto": _ic.ativo() and all(r["ok"] for r in req), "requisitos": req, "cnpj_autor": o.get("cnpj_autor") or ctx["office"].get("cnpj") or "",
             "servicos": [{"id": k, "nome": v["nome"], "tipo": v["tipo"]} for k, v in _ic.SERVICOS.items()],
-            "aviso": "Integração preparada e ainda não ativa. Ela será ligada pela equipe quando a contratação no Serpro e o certificado estiverem prontos."}
+            "aviso": ("Integração ligada." if _ic.ativo() else "Integração preparada e ainda não ativa. Ela será ligada pela equipe quando a contratação no Serpro e o certificado estiverem prontos.")}
 
 
 def _ic_contabil(ctx: dict):
@@ -15978,6 +15978,113 @@ async def ic_chamar(body: IcChamadaIn, ctx=Depends(office_ctx)):
     await db.integra_contador_log.insert_one({"office_id": ctx["office_id"], "user_id": ctx["user_id"], "servico": body.servico,
                                               "contribuinte": _ic.so_digitos(body.contribuinte)[-4:], "status_http": r["status_http"], "em": now_utc()})
     return r
+
+
+# ---- clientes vinculados (contribuintes que deram procuração eletrônica ao escritório no e-CAC)
+class IcVinculadoIn(BaseModel):
+    nome: str = Field(min_length=2, max_length=120)
+    documento: str = Field(min_length=11, max_length=20)
+    client_id: Optional[str] = Field(None, max_length=40)
+
+
+def _ic_doc_ok(doc: str) -> str:
+    d = _ic.so_digitos(doc)
+    if len(d) not in (11, 14):
+        raise HTTPException(status_code=400, detail={"codigo": "IC-06", "texto": "Informe o CPF (11 dígitos) ou o CNPJ (14 dígitos) do cliente."})
+    return d
+
+
+def _ic_mascara(d: str) -> str:
+    return f"***.{d[3:6]}.{d[6:9]}-**" if len(d) == 11 else f"{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}"
+
+
+@api.get("/office/integra-contador/vinculados")
+async def ic_vinculados(ctx=Depends(office_ctx)):
+    _ic_contabil(ctx)
+    rows = await db.integra_vinculados.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0}).sort("nome", 1).to_list(1000)
+    return {"vinculados": [{**{k: v for k, v in r.items() if k != "documento"}, "documento": _ic_mascara(r["documento"]), "tipo": "CNPJ" if len(r["documento"]) == 14 else "CPF"} for r in rows]}
+
+
+@api.post("/office/integra-contador/vinculados")
+async def ic_vinculado_novo(body: IcVinculadoIn, ctx=Depends(office_ctx)):
+    _ic_contabil(ctx)
+    doc = _ic_doc_ok(body.documento)
+    if await db.integra_vinculados.find_one({"office_id": ctx["office_id"], "documento": doc, "removido_em": None}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail={"codigo": "IC-07", "texto": "Este cliente já está na lista."})
+    vid = f"icv_{uuid.uuid4().hex[:12]}"
+    await db.integra_vinculados.insert_one({"office_id": ctx["office_id"], "vinc_id": vid, "nome": body.nome.strip(), "documento": doc, "client_id": body.client_id,
+                                            "procuracao": {"status": "nao_verificada"}, "criado_em": now_utc(), "por": ctx["user_id"], "removido_em": None})
+    return await ic_vinculados(ctx)
+
+
+@api.delete("/office/integra-contador/vinculados/{vinc_id}")
+async def ic_vinculado_remover(vinc_id: str, ctx=Depends(office_ctx)):
+    _ic_contabil(ctx)
+    r = await db.integra_vinculados.update_one({"office_id": ctx["office_id"], "vinc_id": vinc_id, "removido_em": None}, {"$set": {"removido_em": now_utc(), "removido_por": ctx["user_id"]}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="vinculado_nao_encontrado")
+    return await ic_vinculados(ctx)
+
+
+async def _ic_vinc(ctx: dict, vinc_id: str) -> dict:
+    v = await db.integra_vinculados.find_one({"office_id": ctx["office_id"], "vinc_id": vinc_id, "removido_em": None}, {"_id": 0})
+    if not v:
+        raise HTTPException(status_code=404, detail="vinculado_nao_encontrado")
+    return v
+
+
+async def _ic_pronto(ctx: dict) -> dict:
+    est = await _ic_estado(ctx)
+    if not est["ativo"]:
+        raise HTTPException(status_code=503, detail={"codigo": "IC-00", "texto": est["aviso"]})
+    if not est["pronto"]:
+        raise HTTPException(status_code=409, detail={"codigo": "IC-03", "texto": "Faltam requisitos: " + ", ".join(r["titulo"] for r in est["requisitos"] if not r["ok"])})
+    if len(_ic.so_digitos(est["cnpj_autor"])) != 14:
+        raise HTTPException(status_code=400, detail={"codigo": "IC-04", "texto": "Informe o CNPJ do escritório (procurador)."})
+    return est
+
+
+async def _ic_executar(ctx: dict, est: dict, servico: str, contribuinte: str, dados: dict) -> dict:
+    sv = _ic.SERVICOS[servico]
+    try:
+        r = await run_in_threadpool(_ic.chamar, sv["tipo"], est["cnpj_autor"], contribuinte, sv, dados)
+    except Exception as e:
+        logger.warning("integra contador: %s", type(e).__name__)
+        raise HTTPException(status_code=502, detail={"codigo": "IC-05", "texto": "O Serpro não respondeu agora. Tente de novo em instantes."})
+    if r["status_http"] in (401, 403):
+        logger.warning("integra contador: acesso negado (%s)", r["status_http"])
+    await db.integra_contador_log.insert_one({"office_id": ctx["office_id"], "user_id": ctx["user_id"], "servico": servico,
+                                              "contribuinte": _ic.so_digitos(contribuinte)[-4:], "status_http": r["status_http"], "em": now_utc()})
+    return {**r, "resumo": _ic.resumo(r)}
+
+
+@api.post("/office/integra-contador/vinculados/{vinc_id}/procuracao")
+async def ic_vinculado_procuracao(vinc_id: str, ctx=Depends(office_ctx)):
+    """Confere no Serpro se a procuração eletrônica do cliente para o escritório está ativa e até quando."""
+    _ic_contabil(ctx)
+    v = await _ic_vinc(ctx, vinc_id)
+    est = await _ic_pronto(ctx)
+    autor = _ic.so_digitos(est["cnpj_autor"])
+    r = await _ic_executar(ctx, est, "procuracoes", v["documento"], {"outorgante": v["documento"], "tipoOutorgante": "2" if len(v["documento"]) == 14 else "1",
+                                                                      "outorgado": autor, "tipoOutorgado": "2"})
+    pr = _ic.procuracao_de(r)
+    await db.integra_vinculados.update_one({"vinc_id": vinc_id}, {"$set": {"procuracao": {**pr, "verificada_em": now_utc()}}})
+    return {"procuracao": pr, "resumo": r["resumo"], "status_http": r["status_http"]}
+
+
+class IcConsultaIn(BaseModel):
+    servico: str
+    dados: Dict[str, Any] = Field(default_factory=dict)
+
+
+@api.post("/office/integra-contador/vinculados/{vinc_id}/chamar")
+async def ic_vinculado_chamar(vinc_id: str, body: IcConsultaIn, ctx=Depends(office_ctx)):
+    _ic_contabil(ctx)
+    if body.servico not in _ic.SERVICOS:
+        raise HTTPException(status_code=400, detail={"codigo": "IC-04", "texto": "Serviço inválido."})
+    v = await _ic_vinc(ctx, vinc_id)
+    est = await _ic_pronto(ctx)
+    return await _ic_executar(ctx, est, body.servico, v["documento"], body.dados)
 
 
 def _pdf_modelo(r: dict, *, cliente: str = "", cpf: str = "", doc_id: str = "", quando=None, descricao: str = "", faixa: str = "Relatório para o cliente",

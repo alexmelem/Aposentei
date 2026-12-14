@@ -3,8 +3,9 @@ import { ActivityIndicator, Pressable, StyleSheet, Switch, Text, TextInput, View
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
+import { IcVinculados } from "./IcVinculados";
 
-/** Contabilidade: requisitos do Integra Contador (Serpro). A integração está preparada e ainda não ativa. */
+/** Contabilidade: requisitos do Integra Contador (Serpro) e clientes vinculados por procuração. */
 export function IntegraContadorCard({ owner }: { owner: boolean }) {
   const [d, setD] = useState<any>(null);
   const [cnpj, setCnpj] = useState("");
@@ -43,6 +44,7 @@ export function IntegraContadorCard({ owner }: { owner: boolean }) {
         {msg ? <Text style={s.small} testID="ic-msg">{msg}</Text> : null}
       </>) : null}
       <Text style={s.small}>Serviços previstos: {d.servicos.map((x: any) => x.nome).join(" · ")}.</Text>
+      <IcVinculados ativo={!!d.pronto} servicos={d.servicos} />
     </View>
   );
 }
