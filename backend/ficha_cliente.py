@@ -213,7 +213,10 @@ def relatorio(cliente: str, a: dict) -> dict:
                ([{"rotulo": "Pedido pronto para o Meu INSS", "valor": v["pedido"]}] if v.get("pedido") else [])} for v in pend if v["acoes"]]
     linhas = [[v["empregador"], f"{v['inicio'][8:]}/{v['inicio'][5:7]}/{v['inicio'][:4]}", (f"{v['fim'][8:]}/{v['fim'][5:7]}/{v['fim'][:4]}" if v["fim"] else "sem saída"), v["tempo"],
                {"ok": "Regular", "alerta": "Atenção", "erro": "Pendência grave"}[v["status"]], ", ".join(p["sigla"] for p in v["pendencias"]) or "-"] for v in a["vinculos"]]
-    return {"titulo": "Pendências do CNIS", "resumo": [{"rotulo": "Tempo total", "valor": a["tempo_total"]}, {"rotulo": "Vínculos", "valor": str(len(a["vinculos"]))},
+    lt = [{"periodo": f"{str(v.get('inicio') or '')[-4:]}–{str(v.get('fim') or 'atual')[-4:]}", "titulo": str(v.get("empregador") or "")[:28],
+           "nota": {"ok": "Regular", "alerta": "Atenção", "erro": "Pendência grave"}.get(v["status"], ""), "cor": {"ok": "verde", "alerta": "laranja", "erro": "vermelho"}.get(v["status"])}
+          for v in a["vinculos"][-5:]]
+    return {"titulo": "Pendências do CNIS", "subtitulo": "Auditoria dos vínculos do CNIS: datas, indicadores e o que regularizar antes do pedido.", "linha_tempo": lt, "resumo": [{"rotulo": "Tempo total", "valor": a["tempo_total"]}, {"rotulo": "Vínculos", "valor": str(len(a["vinculos"]))},
                                                        {"rotulo": "Com pendência", "valor": str(len(pend))}, {"rotulo": "Regulares", "valor": str(len(a["vinculos"]) - len(pend))}],
             "achados": achados, "blocos": blocos, "tabela": {"titulo": "Linha do tempo dos vínculos", "colunas": ["Vínculo", "Início", "Fim", "Tempo", "Situação", "Indicadores"], "linhas": linhas},
             "roteiro": [{"onde": "Meu INSS", "texto": "Entre em 'Atualização de vínculos e remunerações', escolha o vínculo, cole o pedido pronto e anexe os documentos de cada um."},

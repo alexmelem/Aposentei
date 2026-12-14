@@ -134,7 +134,7 @@ class TestPdfComparar:
              "cumprimento": {"regra": "Pontos", "itens": []}}
         pdf = rp.gerar(r, logo_png=None, cliente="TEST_Cliente")
         txt = "\n".join(p.extract_text() for p in PdfReader(BytesIO(pdf)).pages)
-        assert "Compare as regras: data e valor lado a lado" in txt
+        assert "Comparativo de regras: data e valor" in txt
         assert "MELHOR" in txt
         i = txt.find("MELHOR")
         assert "Pontos" in txt[i:i + 40]  # a regra do cumprimento é a marcada

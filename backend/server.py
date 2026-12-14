@@ -15668,8 +15668,12 @@ def _te_rel(o: dict) -> dict:
                        "itens": [{"rotulo": "Aviso", "valor": pa.get("aviso") or ""}, {"rotulo": "Ementa", "valor": pa.get("ementa") or ""}, {"rotulo": "Relatório", "valor": pa.get("relatorio") or ""}]
                        + [{"rotulo": "Fundamentação", "valor": x} for x in pa.get("fundamentacao") or []] + [{"rotulo": "Conclusão", "valor": pa.get("conclusao") or ""}]
                        + [{"rotulo": "Conferir", "valor": x} for x in pa.get("ressalvas") or []]})
-    return {"titulo": "Análise de Tempo Especial (PPP e LTCAT)", "resumo": resumo, "achados": achados, "blocos": blocos, "ltcat": lt, "criterios": r.get("criterios") or [],
-            "roteiro": [{"texto": x} for x in c.get("proximos_passos") or []], "aviso": r.get("aviso") or ""}
+    cor = lambda st: "verde" if str(st or "").lower().startswith(("reconhec", "cumpr", "favor")) else "vermelho" if "não" in str(st or "").lower() else "laranja"  # noqa: E731
+    lt_ = [{"periodo": f"{str(p.get('inicio') or '')[-4:]}–{str(p.get('fim') or 'atual')[-4:]}", "titulo": str(p.get("empresa") or "")[:28], "detalhe": str(p.get("agente") or p.get("funcao") or "")[:40],
+            "nota": str(p.get("situacao") or "")[:40], "cor": cor(p.get("situacao"))} for p in (r.get("periodos") or [])[:5] if isinstance(p, dict)]
+    return {"titulo": "Análise de Tempo Especial (PPP e LTCAT)", "subtitulo": "Diagnóstico gráfico do tempo especial: exposição a agentes nocivos, enquadramento por categoria e conversão até 13/11/2019.",
+            "resumo": resumo, "achados": achados, "blocos": blocos, "ltcat": lt, "criterios": r.get("criterios") or [], "linha_tempo": lt_,
+            "sintese": c.get("resumo") or c.get("fundamento") or "", "roteiro": [{"texto": x} for x in c.get("proximos_passos") or []], "aviso": r.get("aviso") or ""}
 
 
 async def _te_pdf_resp(o: dict, marca: Optional[dict] = None) -> Response:
