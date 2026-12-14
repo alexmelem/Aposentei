@@ -66,6 +66,8 @@ FAIXAS = {"Consultar": [(300, 0.24), (1000, 0.21), (3000, 0.18), (7000, 0.16), (
           "Declarar": [(100, 0.40), (500, 0.36), (1000, 0.32), (3000, 0.28), (5000, 0.24), (8000, 0.20), (10000, 0.16), (None, 0.12)],
           "Emitir": [(500, 0.32), (5000, 0.29), (10000, 0.26), (15000, 0.22), (25000, 0.19), (35000, 0.16), (50000, 0.12), (None, 0.08)]}
 MULTIPLICADOR = 2  # o escritório paga 2 vezes o valor do Serpro
+# em créditos (crédito avulso R$ 9,98): 1 crédito a cada 20 consultas, 15 emissões ou 12 declarações (2x a 1ª faixa do Serpro)
+REQ_POR_CREDITO = {"Consultar": 20, "Emitir": 15, "Declarar": 12}
 
 
 def preco_centavos(tipo: str, n_no_mes: int) -> int:

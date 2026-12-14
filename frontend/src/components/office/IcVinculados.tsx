@@ -8,7 +8,8 @@ const COR: Record<string, string> = { ativa: colors.success, sem_procuracao: col
 const TXT: Record<string, string> = { ativa: "Procuração ativa", sem_procuracao: "Sem procuração", erro: "Não verificada", nao_verificada: "Procuração não verificada" };
 
 /** Clientes vinculados ao escritório no Integra Contador: cadastro (CPF/CNPJ), conferência da procuração e consultas no Serpro. */
-const brl = (c: number) => `R$ ${(c / 100).toFixed(2).replace(".", ",")}`;
+const POR: Record<string, number> = { Consultar: 20, Emitir: 15, Declarar: 12 };
+const brl = (_c: number, tipo?: string) => (tipo && POR[tipo] ? `1 crédito/${POR[tipo]}` : "crédito");
 
 export function IcVinculados({ ativo, servicos, onConsumo, compacto }: { ativo: boolean; servicos: any[]; onConsumo?: () => void; compacto?: boolean }) {
   const [vs, setVs] = useState<any[] | null>(null);
@@ -49,7 +50,7 @@ export function IcVinculados({ ativo, servicos, onConsumo, compacto }: { ativo: 
     const sv = servicos.find((x) => x.id === servico);
     const dados = Object.fromEntries((sv?.campos || []).map((c: any) => [c.id, (campos[c.id] || "").trim()]).filter((x: any) => x[1]));
     const r = await api<any>(`/office/integra-contador/vinculados/${id}/chamar`, { method: "POST", body: JSON.stringify({ servico, dados }) });
-    setRes((x) => ({ ...x, [id]: { servico, cobrado: r.cobrado_centavos, ...r.resumo } }));
+    setRes((x) => ({ ...x, [id]: { servico, creditos: r.creditos_usados, ...r.resumo } }));
     onConsumo?.();
   });
   const importar = () => run("imp", async () => {
@@ -117,7 +118,7 @@ export function IcVinculados({ ativo, servicos, onConsumo, compacto }: { ativo: 
                         <Pressable key={x.id} testID={`ic-v-srv-${v.vinc_id}-${x.id}`} onPress={() => (x.campos?.length ? setSrv(srv === x.id ? null : x.id) : pedir(v.vinc_id, x))}
                           disabled={!ativo || st !== "ativa" || !!busy} style={[s.chip, srv === x.id && s.chipOn, (!ativo || st !== "ativa") && { opacity: 0.5 }]}>
                           {busy === `c-${v.vinc_id}-${x.id}` ? <ActivityIndicator color={colors.brandPrimary} /> : (
-                            <Text style={[s.chipT, srv === x.id && { color: colors.onBrandPrimary }]}>{confirma === `${v.vinc_id}-${x.id}` ? `Confirmar: ${brl(x.preco_centavos)}` : `${x.nome.split(": ").slice(-1)[0]}${x.preco_centavos ? ` · ${brl(x.preco_centavos)}` : ""}`}</Text>)}
+                            <Text style={[s.chipT, srv === x.id && { color: colors.onBrandPrimary }]}>{confirma === `${v.vinc_id}-${x.id}` ? `Confirmar (${brl(0, x.tipo)})` : x.nome.split(": ").slice(-1)[0]}</Text>)}
                         </Pressable>
                       ))}
                     </View>
@@ -129,7 +130,7 @@ export function IcVinculados({ ativo, servicos, onConsumo, compacto }: { ativo: 
                         ))}
                         <Pressable testID={`ic-v-enviar-${x.id}`} onPress={() => pedir(v.vinc_id, x)} disabled={!!busy || x.campos.some((c: any) => !(campos[c.id] || "").trim())}
                           style={[s.btn, x.campos.some((c: any) => !(campos[c.id] || "").trim()) && { opacity: 0.5 }]}>
-                          <Text style={s.btnT}>{confirma === `${v.vinc_id}-${x.id}` ? `Confirmar ${brl(x.preco_centavos)}` : "Enviar"}</Text>
+                          <Text style={s.btnT}>{confirma === `${v.vinc_id}-${x.id}` ? `Confirmar (${brl(0, x.tipo)})` : "Enviar"}</Text>
                         </Pressable>
                       </View>
                     ))}
@@ -137,7 +138,7 @@ export function IcVinculados({ ativo, servicos, onConsumo, compacto }: { ativo: 
                 ))}
                 {r ? <Text style={[s.small, { color: r.situacao === "ok" ? colors.success : colors.warning }]} testID={`ic-v-res-${v.vinc_id}`}>
                   {r.situacao === "ok" ? (r.tem_dados ? "Consulta feita: dados recebidos." : "Consulta feita, sem dados.") : r.situacao === "sem_permissao" ? "Sem permissão: confira a procuração e o certificado." : r.situacao === "limite" ? "Muitas consultas: aguarde um pouco." : "O Serpro recusou a consulta."}
-                  {r.mensagens?.length ? ` ${r.mensagens[0]}` : ""}{r.cobrado ? ` Cobrado: ${brl(r.cobrado)}.` : ""}</Text> : null}
+                  {r.mensagens?.length ? ` ${r.mensagens[0]}` : ""}{r.creditos ? " 1 crédito usado (vale as próximas requisições deste tipo)." : ""}</Text> : null}
                 {compacto ? null : <Pressable testID={`ic-v-rm-${v.vinc_id}`} onPress={() => remover(v.vinc_id)} disabled={!!busy} style={s.rm}><Text style={[s.small, { color: colors.error, fontWeight: "700" }]}>Remover da lista</Text></Pressable>}
               </View>
             ) : null}

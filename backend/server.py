@@ -15927,11 +15927,13 @@ async def _ic_estado(ctx: dict) -> dict:
     req = [{"id": i, "titulo": t, "texto": x, "ok": bool(auto[i]) if i in auto else bool(conf.get(i)), "automatico": i in auto} for i, t, x in IC_REQUISITOS]
     mes = datetime.now(TZ).strftime("%Y-%m")
     cons = [x async for x in db.integra_contador_cobranca.aggregate([{"$match": {"office_id": ctx["office_id"], "mes": mes}},
-                                                                     {"$group": {"_id": None, "n": {"$sum": 1}, "c": {"$sum": "$valor_centavos"}}}])]
+                                                                     {"$group": {"_id": None, "n": {"$sum": 1}, "c": {"$sum": "$valor_centavos"}, "cr": {"$sum": {"$ifNull": ["$creditos", 0]}}}}])]
+    pac = {x["tipo"]: x.get("pendentes", 0) async for x in db.integra_contador_pacote.find({"office_id": ctx.get("cobra_office_id") or ctx["office_id"]}, {"_id": 0})}
     return {"ativo": _ic.ativo(), "pronto": _ic.ativo() and all(r["ok"] for r in req), "requisitos": req, "cnpj_autor": o.get("cnpj_autor") or ctx["office"].get("cnpj") or "",
             "certificado": {k: cert.get(k) for k in ("nome", "documento", "valido_ate", "enviado_em")} if cert.get("ct") else None,
-            "consumo_mes": {"requisicoes": cons[0]["n"] if cons else 0, "valor_centavos": cons[0]["c"] if cons else 0, "mes": mes},
+            "consumo_mes": {"requisicoes": cons[0]["n"] if cons else 0, "valor_centavos": cons[0]["c"] if cons else 0, "creditos": cons[0]["cr"] if cons else 0, "mes": mes},
             "precos": {t: _ic.preco_centavos(t, 1) for t in ("Consultar", "Declarar", "Emitir")},
+            "por_credito": _ic.REQ_POR_CREDITO, "pacote_restante": pac,
             "servicos": [{"id": k, "nome": v["nome"], "tipo": v["tipo"], "grupo": v["grupo"], "campos": [{"id": c, "rotulo": r} for c, r in v.get("campos") or []],
                           "preco_centavos": _ic.preco_centavos(v["tipo"], 1)} for k, v in _ic.SERVICOS.items()],
             "aviso": ("Integração ligada." if _ic.ativo() else "Integração preparada e ainda não ativa. Ela será ligada pela equipe quando a contratação no Serpro e o certificado estiverem prontos.")}
@@ -16094,6 +16096,14 @@ async def _ic_token_procurador(office_id: str, cnpj_autor: str) -> str:
 
 async def _ic_executar(ctx: dict, est: dict, servico: str, contribuinte: str, dados: dict) -> dict:
     sv = _ic.SERVICOS[servico]
+    cobra = sv["tipo"] in _ic.REQ_POR_CREDITO and not ctx.get("isento")
+    quem = ctx.get("cobra_office_id") or ctx["office_id"]
+    if cobra:  # sem saldo para o próximo crédito, não chama o Serpro
+        pend = (await db.integra_contador_pacote.find_one({"office_id": quem, "tipo": sv["tipo"]}, {"_id": 0, "pendentes": 1}) or {}).get("pendentes", 0)
+        if pend == 0 and (await _cob.saldo(db, quem))["total"] < 1:
+            sub = await db.subscriptions.find_one({"office_id": quem, "ilimitado": True, "status": "ativa"}, {"_id": 1})
+            if not sub:
+                raise HTTPException(status_code=402, detail={"codigo": "IC-15", "texto": "Sem créditos para consultar o Serpro. Compre créditos para continuar."})
     tok = await _ic_token_procurador(ctx["office_id"], est["cnpj_autor"])
     try:
         r = await run_in_threadpool(_ic.chamar, sv["tipo"], est["cnpj_autor"], contribuinte, sv, dados, tok)
@@ -16104,14 +16114,18 @@ async def _ic_executar(ctx: dict, est: dict, servico: str, contribuinte: str, da
         logger.warning("integra contador: acesso negado (%s)", r["status_http"])
     await db.integra_contador_log.insert_one({"office_id": ctx["office_id"], "user_id": ctx["user_id"], "servico": servico,
                                               "contribuinte": _ic.so_digitos(contribuinte)[-4:], "status_http": r["status_http"], "em": now_utc()})
-    valor = 0
-    if r["status_http"] == 200 and sv["tipo"] in _ic.FAIXAS and not ctx.get("isento"):  # 2x o valor do Serpro, pela faixa do mês
+    creditos = 0
+    if r["status_http"] == 200 and cobra:  # créditos do plano: 1 crédito abre um pacote de N requisições do mesmo tipo
         mes = datetime.now(TZ).strftime("%Y-%m")
-        n = await db.integra_contador_cobranca.count_documents({"office_id": ctx["office_id"], "mes": mes, "tipo": sv["tipo"]}) + 1
-        valor = _ic.preco_centavos(sv["tipo"], n)
-        await db.integra_contador_cobranca.insert_one({"office_id": ctx["office_id"], "mes": mes, "tipo": sv["tipo"], "servico": servico, "valor_centavos": valor,
-                                                       "contribuinte": _ic.so_digitos(contribuinte)[-4:], "user_id": ctx["user_id"], "em": now_utc()})
-    return {**r, "resumo": _ic.resumo(r), "cobrado_centavos": valor}
+        pk = await db.integra_contador_pacote.find_one_and_update({"office_id": quem, "tipo": sv["tipo"], "pendentes": {"$gt": 0}}, {"$inc": {"pendentes": -1}})
+        if not pk:
+            with suppress(_cob.SaldoInsuficiente, _cob.LimiteUso, _cob.Bloqueado):
+                await _cob.consumir(db, quem, f"ic:{uuid.uuid4().hex}", "integra-contador", False, False, ctx["user_id"], "contabil")
+                creditos = 1
+            await db.integra_contador_pacote.update_one({"office_id": quem, "tipo": sv["tipo"]}, {"$set": {"pendentes": _ic.REQ_POR_CREDITO[sv["tipo"]] - 1}}, upsert=True)
+        await db.integra_contador_cobranca.insert_one({"office_id": ctx["office_id"], "mes": mes, "tipo": sv["tipo"], "servico": servico, "valor_centavos": 0, "creditos": creditos,
+                                                       "fatura_id": "creditos", "contribuinte": _ic.so_digitos(contribuinte)[-4:], "user_id": ctx["user_id"], "em": now_utc()})
+    return {**r, "resumo": _ic.resumo(r), "creditos_usados": creditos}
 
 
 class IcCertIn(BaseModel):
@@ -16207,8 +16221,6 @@ async def _ic_rotina_diaria():
                         await _notify(off["owner_user_id"], "Caixa Postal do e-CAC", f"Mensagens novas de {len(novas)} cliente(s): {', '.join(novas[:5])}{'…' if len(novas) > 5 else ''}.", "info", "/office")
                     if vencendo:
                         await _notify(off["owner_user_id"], "Procuração perto de vencer", f"{len(vencendo)} procuração(ões) vencem em até 30 dias: {', '.join(vencendo[:5])}.", "alerta", "/office")
-                    with suppress(Exception):
-                        await _ic_faturar(off["office_id"])
                     await db.integra_contador.update_one({"office_id": off["office_id"]}, {"$set": {"ultima_rotina": hoje.isoformat()}})
         await asyncio.sleep(3600)
 

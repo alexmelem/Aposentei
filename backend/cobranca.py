@@ -318,6 +318,8 @@ for _perfil, _itens in CATALOGO.items():
 
 
 def custo(servico: str, reaproveita: bool = False, perfil: str = "escritorio", funcoes: int = 0) -> int:
+    if servico == "integra-contador":  # pacote de requisições do Serpro (1 crédito a cada N requisições, ver integra_contador.REQ_POR_CREDITO)
+        return 1
     _cat.consumir_credito(CATALOGO, perfil, servico, reaproveita, funcoes)  # valida (serviço existe, não está bloqueado nem provisório)
     return 0 if servico in SEM_IA else 1  # v4: 1 crédito por serviço que usa IA
 

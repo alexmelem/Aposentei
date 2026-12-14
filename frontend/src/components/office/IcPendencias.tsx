@@ -34,7 +34,7 @@ export function IcPendencias({ versao = 0 }: { versao?: number }) {
         <Bloco id="vencendo" titulo="Procurações vencendo" cor={colors.warning} itens={p.vencendo} extra={(x) => (x.dias < 0 ? `venceu em ${x.ate}` : `vence em ${x.ate}`)} />
         <Bloco id="sem" titulo="Sem procuração ativa ou não verificada" cor={colors.error} itens={p.sem_procuracao} extra={(x) => (x.status === "nao_verificada" ? "verificar" : x.documento)} />
       </View>
-      {f ? (
+      {f && f.faturas.length ? (
         <View style={s.fat} testID="ic-faturas">
           <Text style={s.bt}>Faturas do consumo</Text>
           <Text style={s.small}>A faturar: {f.a_faturar.requisicoes} requisição(ões) · {brl(f.a_faturar.valor_centavos)} (cobrado no início do mês seguinte; abaixo de R$ 5,00 acumula)</Text>

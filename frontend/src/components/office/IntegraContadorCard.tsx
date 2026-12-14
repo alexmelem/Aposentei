@@ -48,8 +48,9 @@ export function IntegraContadorCard({ owner }: { owner: boolean }) {
       {d.ativo ? <IcPendencias versao={d.consumo_mes.requisicoes} /> : null}
       {owner ? <CertificadoIc cert={d.certificado} onSalvo={aplicar} /> : null}
       <View style={s.consumo} testID="ic-consumo">
-        <Text style={s.b}>Consumo do mês: {d.consumo_mes.requisicoes} requisição(ões) · R$ {(d.consumo_mes.valor_centavos / 100).toFixed(2).replace(".", ",")}</Text>
-        <Text style={s.small}>Por requisição: consulta R$ {(d.precos.Consultar / 100).toFixed(2).replace(".", ",")} · emissão R$ {(d.precos.Emitir / 100).toFixed(2).replace(".", ",")} · declaração R$ {(d.precos.Declarar / 100).toFixed(2).replace(".", ",")} (1ª faixa). Apoio e monitoramento sem custo.</Text>
+        <Text style={s.b}>Consumo do mês: {d.consumo_mes.requisicoes} requisição(ões) · {d.consumo_mes.creditos} crédito(s)</Text>
+        <Text style={s.small}>1 crédito vale {d.por_credito.Consultar} consultas, {d.por_credito.Emitir} emissões ou {d.por_credito.Declarar} declarações. Apoio e monitoramento sem custo.
+          {Object.entries(d.pacote_restante || {}).filter(([, n]) => (n as number) > 0).map(([t, n]) => ` Restam ${n} ${t === "Consultar" ? "consultas" : t === "Emitir" ? "emissões" : "declarações"} do crédito atual.`).join("")}</Text>
       </View>
       <IcVinculados ativo={!!d.pronto} servicos={d.servicos} onConsumo={() => api<any>("/office/integra-contador").then(aplicar).catch(() => {})} />
     </View>
