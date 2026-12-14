@@ -99,8 +99,8 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
                 onSalvo={(x) => { const t = r.tempo.cnis || r.tempo.com_carteira; setR({ ...r, remuneracoes: x.remuneracoes, tempo: { ...r.tempo, media_centavos: x.media_centavos, media_80_centavos: x.media_80_centavos } });
                   if (t) onLido({ sexo: r.sexo || undefined, nascimento: r.nascimento || undefined, tc: t.tc, tc_ec: t.tc_ec, media_centavos: x.media_centavos }); }} />
             </View>
-          ) : <Text style={s.small}>Depois de usar os vínculos, você também pode incluir as remunerações mês a mês, se quiser.</Text>}
-          <GuiasManual onSalvo={guiaSalva} testID={`${testID}-guias-manual`} />
+          ) : <Text style={s.small}>Depois de usar os vínculos, você também pode incluir as remunerações e as guias (GPS) mês a mês, se quiser.</Text>}
+          {r?.tempo ? <GuiasManual onSalvo={guiaSalva} testID={`${testID}-guias-manual`} /> : null}
         </>
       ) : (<>
       <Text style={s.t}>Anexe o CNIS e a carteira</Text>

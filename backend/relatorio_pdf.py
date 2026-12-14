@@ -142,6 +142,10 @@ def gerar(r: dict, *, logo_png: bytes | None, nome_marca: str = "Aposentei!", cl
         if b.get("titulo") == "Resumo executivo" and res:
             continue
         story += [_secao(b["titulo"], [Paragraph(f"<b>{_e(x['rotulo'])}</b><br/>{_e(str(x['valor']))}", ST["b"]) for x in b.get("itens") or []]), Spacer(1, 12)]
+    for sc in r.get("secoes") or []:  # texto corrido (parecer, relatório livre): cada seção num cartão
+        pars = [x for x in sc.get("paragrafos") or [] if str(x).strip()]
+        if pars:
+            story += [_secao(sc.get("titulo") or "", [_p(str(x)) for x in pars]), Spacer(1, 12)]
     if cp.get("itens"):  # regra mais vantajosa: carência, tempo e idade (tem x precisa) e o valor
         valor = f"R$ {cp['valor']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") + " por mês" if cp.get("valor") else "valor pelo fator previdenciário"
         lin = [Paragraph(f"<b>{_e(cp.get('regra') or '')}</b> — {valor}" + (f" ({cp['percentual']}% da média)" if cp.get("percentual") is not None else "") + f" · {_e(cp.get('data') or '')}", ST["b"])]

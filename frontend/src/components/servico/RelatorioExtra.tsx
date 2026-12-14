@@ -2,6 +2,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { PassosMarcaveis } from "./PassosMarcaveis";
 import { Recolhivel } from "./Recolhivel";
+import { RelatorioTopo } from "./RelatorioTopo";
 
 /** Partes do relatório que deixam o caso direcionado: resumo simples, tempo, cenários e plano de ação em ordem. */
 export function RelatorioExtra({ r, confId }: { r: any; confId?: string }) {
@@ -9,6 +10,10 @@ export function RelatorioExtra({ r, confId }: { r: any; confId?: string }) {
   const tp = r.tempo || {};
   return (
     <View style={{ gap: spacing.sm }} testID="relatorio-extra">
+      <RelatorioTopo testID="relatorio-extra" titulo="Conferência do CNIS / PPP" rid={confId}
+        pendencias={(r.itens || []).filter((x: any) => !String(x.situacao || "").toLowerCase().startsWith("cumprido")).length}
+        resumo={[...(r.tempo?.reconhecido ? [{ rotulo: "Tempo que conta", valor: String(r.tempo.reconhecido) }] : []), ...(r.tempo?.regra_mais_proxima ? [{ rotulo: "Regra mais próxima", valor: String(r.tempo.regra_mais_proxima) }] : []),
+                 ...(r.tempo?.falta ? [{ rotulo: "O que falta", valor: String(r.tempo.falta) }] : [])]} />
       {r.resumo_cliente ? <View style={s.box} testID="relatorio-resumo"><Text style={s.h}>Em poucas palavras</Text><Text style={s.t}>{r.resumo_cliente}</Text></View> : null}
       {tp.reconhecido || tp.falta ? (
         <Recolhivel titulo="Seu tempo hoje" resumo={tp.reconhecido ? `Tempo que conta: ${tp.reconhecido}` : undefined} testID="relatorio-tempo">

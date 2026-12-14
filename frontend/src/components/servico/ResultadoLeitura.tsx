@@ -7,6 +7,7 @@ import { ComoObter, Passo } from "@/src/components/servico/ComoObter";
 import { msgErro } from "@/src/utils/erro";
 import { PassosMarcaveis } from "./PassosMarcaveis";
 import { Recolhivel } from "./Recolhivel";
+import { RelatorioTopo } from "./RelatorioTopo";
 
 const COR: Record<string, string> = { indicio: colors.success, sem_indicio: colors.muted, precisa_documento: colors.warning, sem_pagamento: colors.error, a_menor: colors.warning, em_dobro: colors.warning, desconto: colors.error };
 
@@ -58,6 +59,12 @@ export function ResultadoLeitura({ tipo, testID }: { tipo: "revisao" | "pagament
       {err ? <Text style={[s.small, { color: colors.error }]} testID={`${testID}-erro`}>{err}</Text> : null}
       {r ? (
         <View style={{ gap: spacing.sm }} testID={`${testID}-resultado`}>
+          <RelatorioTopo testID={testID} titulo={tipo === "revisao" ? "Conferência para revisão do benefício" : "Conferência de pagamentos do benefício"} emitido={r.em}
+            pendencias={tipo === "revisao" ? (r.itens || []).filter((x: any) => x.situacao === "precisa_documento").length : (r.achados || []).length}
+            resumo={tipo === "revisao"
+              ? [{ rotulo: "Resultado", valor: r.indicios ? "Positivo para a revisão" : r.inconclusivo ? "Inconclusivo" : "Sem sinal de diferença" }, { rotulo: "Pontos que podem aumentar o benefício", valor: String(r.indicios || 0) },
+                 ...(r.beneficio ? [{ rotulo: "Benefício", valor: r.beneficio }] : []), ...(r.dib ? [{ rotulo: "Início (DIB)", valor: r.dib }] : [])]
+              : [{ rotulo: "Período lido", valor: r.periodo || "—" }, { rotulo: "Pontos encontrados", valor: String((r.achados || []).length) }, ...(r.beneficio ? [{ rotulo: "Benefício", valor: r.beneficio }] : [])]} />
           <Text style={[s.res, { color: r.inconclusivo ? colors.warning : colors.onSurface }]}>{r.resumo}</Text>
           {r.inconclusivo ? <Pressable testID={`${testID}-estorno`} onPress={() => router.push("/estornos" as any)} style={s.link}><Text style={s.linkT}>Pedir o estorno</Text></Pressable> : null}
           {r.itens?.length ? <Recolhivel titulo={`Pontos conferidos (${r.itens.length})`} resumo={r.indicios ? `${r.indicios} com sinal de diferença` : undefined} testID={`${testID}-itens`}>

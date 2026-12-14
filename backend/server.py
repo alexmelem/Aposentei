@@ -8845,7 +8845,18 @@ async def conference_parecer(conf_id: str, formato: str = "docx", user=Depends(g
         ["", f"Local e data: ____________________, {datetime.now(TZ).strftime('%d/%m/%Y')}", "", "______________________________", "Responsável", "",
          "Parecer técnico gerado por IA a partir dos documentos enviados. Não é parecer jurídico e não substitui a decisão do INSS."]
     if formato == "pdf":
-        return Response(content=await run_in_threadpool(_render_pdf, "Parecer técnico – análise dos documentos", paras), media_type="application/pdf",
+        rel = {"titulo": "Parecer técnico — análise dos documentos", "secoes": [
+            {"titulo": "Ementa", "paragrafos": [f"{r.get('beneficio') or 'Benefício previdenciário'}. " + (r.get("resumo_cliente") or "")]},
+            {"titulo": "I – Relatório", "paragrafos": [f"Foram analisados os documentos enviados ({', '.join(c.get('docs') or [])}), item por item, à luz das exigências legais e sempre a favor do segurado."]},
+            {"titulo": "II – Fundamentação", "paragrafos": fund + ([f"• {x}" for x in r.get("pontos_favoraveis") or []])},
+            {"titulo": "III – Conclusão", "paragrafos": [r.get("conclusao") or ""] + ([f"Tempo especial: {ce.get('possibilidade')}. {ce.get('fundamento') or ''}"] if ce.get("possibilidade") else [])},
+            {"titulo": "Assinatura", "paragrafos": [f"Local e data: ____________________, {datetime.now(TZ).strftime('%d/%m/%Y')}", "______________________________ Responsável"]}],
+            "achados": [{"nivel": "ok" if str(x.get("situacao") or "").lower().startswith("cumprido") else "alerta", "texto": f"{x.get('requisito')}. {x.get('detalhe') or ''}"} for x in itens],
+            "criterios": [x for x in r.get("criterios") or [] if isinstance(x, dict)],
+            "aviso": "Parecer técnico gerado por IA a partir dos documentos enviados. Não é parecer jurídico e não substitui a decisão do INSS."}
+        pdf = await run_in_threadpool(lambda: _pdf_modelo(rel, cliente=user.get("name") or "", cpf=user.get("cpf") or "", doc_id=f"#{conf_id[-8:].upper()}", quando=c.get("created_at"),
+                                                          faixa="Parecer técnico", antigo=("Parecer técnico – análise dos documentos", paras)))
+        return Response(content=pdf, media_type="application/pdf",
                         headers={"Content-Disposition": 'inline; filename="parecer_documentos.pdf"'})
     return Response(content=await run_in_threadpool(_render_docx, "Parecer técnico – análise dos documentos", paras), media_type=DOCX_MIME,
                     headers={"Content-Disposition": 'attachment; filename="parecer_documentos.docx"'})
@@ -8858,8 +8869,47 @@ async def conference_pdf(conf_id: str, user=Depends(get_user)):
         raise HTTPException(status_code=404, detail="not_found")
     if c["created_at"].tzinfo is None:
         c["created_at"] = c["created_at"].replace(tzinfo=timezone.utc)
-    pdf = await run_in_threadpool(_conference_pdf, user, c)
+    pdf = await run_in_threadpool(_conference_pdf_novo, user, c)
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="conferencia_{conf_id}.pdf"'})
+
+
+def _conference_pdf_novo(user: dict, c: dict) -> bytes:
+    """Conferência do CNIS/PPP no modelo novo; o modelo antigo fica só como reserva."""
+    r = c.get("result") or {}
+    tp = r.get("tempo") if isinstance(r.get("tempo"), dict) else {}
+    resumo = [{"rotulo": k, "valor": str(tp[c2])} for k, c2 in (("Tempo que conta", "reconhecido"), ("Regra mais próxima", "regra_mais_proxima"), ("Carência", "carencia"), ("O que falta", "falta")) if tp.get(c2)]
+    itens = [x for x in r.get("itens") or [] if isinstance(x, dict)]
+    ach = []
+    for it in itens:
+        ok = str(it.get("situacao") or "").lower().startswith("cumprido")
+        partes = [it.get("detalhe"), f"Base legal: {it['base_legal']}" if it.get("base_legal") else ""]
+        if not ok:
+            partes += [f"Pode resultar em: {it['consequencia']}" if it.get("consequencia") else "", f"Como corrigir: {it['como_corrigir']}" if it.get("como_corrigir") else ""]
+            partes += [f"Enviar: {d.get('descricao') or KIND_LABEL.get(d.get('tipo'), '')}{' (enviado)' if d.get('done') else ''}" for d in it.get("documentos") or []]
+        ach.append({"nivel": "ok" if ok else "erro", "texto": f"{it.get('requisito') or ''}. " + " · ".join(p for p in partes if p)})
+    blocos = []
+    if r.get("cenarios"):
+        blocos.append({"titulo": "Cenários", "itens": [{"rotulo": x.get("nome") or "", "valor": x.get("resultado") or ""} for x in r["cenarios"] if isinstance(x, dict)]})
+    if r.get("sintese"):
+        blocos.append({"titulo": "Síntese matemática", "itens": [{"rotulo": s.get("item") or "", "valor": s.get("efeito") or ""} for s in r["sintese"] if isinstance(s, dict)]})
+    ra = r.get("reanalise") if isinstance(r.get("reanalise"), dict) else None
+    if ra:
+        blocos.append({"titulo": "Nova análise com os seus documentos", "itens": [{"rotulo": ra.get("beneficio") or "Benefício", "valor": ra.get("explicacao") or ""}]
+                       + [{"rotulo": lab, "valor": "; ".join(map(str, ra[k]))} for lab, k in (("Pode ser usado", "aproveitados"), ("Ainda não pode ser usado", "nao_aproveitados")) if ra.get(k)]})
+    ce = r.get("conclusao_especial") if isinstance(r.get("conclusao_especial"), dict) else {}
+    secoes = [{"titulo": "Em poucas palavras", "paragrafos": [r.get("resumo_cliente") or ""]},
+              {"titulo": "Pontos a favor do segurado", "paragrafos": [f"• {x}" for x in (r.get("pontos_favoraveis") or [])[:20]]},
+              {"titulo": "Conclusão", "paragrafos": [r.get("conclusao") or ""] + ([f"Tempo especial: {ce['possibilidade']}. {ce.get('fundamento') or ''}"] if ce.get("possibilidade") else [])}]
+    rel = {"titulo": "Conferência do CNIS / PPP", "resumo": resumo, "achados": ach, "blocos": blocos, "secoes": secoes,
+           "criterios": [x for x in r.get("criterios") or [] if isinstance(x, dict)],
+           "roteiro": [{"texto": (x.get("passo") or "") + (f" ({x['por_que']})" if x.get("por_que") else ""), "onde": " · ".join(v for v in (x.get("onde"), x.get("prazo")) if v)} for x in _plano_conf(r)],
+           "base_legal": [str(x) for x in r.get("normas") or []],
+           "aviso": "Estimativas matemáticas geradas por software (Aposentei!) com base na Lei 8.213/91 e na IN PRES/INSS 128/2022. Não são parecer jurídico e não substituem advogado."}
+    try:
+        return _pdf_modelo(rel, cliente=user.get("name") or "", cpf=user.get("cpf") or "", doc_id=f"#{str(c.get('conf_id') or '')[-8:].upper()}", quando=c.get("created_at"),
+                           descricao=f"Documentos conferidos: {', '.join(x.upper() for x in c.get('docs') or [])}" + (f" · Benefício: {r['beneficio']}" if r.get("beneficio") else ""))
+    except Exception:
+        return _conference_pdf(user, c)
 
 
 @api.delete("/admin/clients/{user_id}")
@@ -9292,7 +9342,18 @@ async def ppp_pdf(ppp_id: str, s: str = ""):
                           "Fazer o pedido no Meu INSS anexando o PPP, o laudo e este parecer; responder exigências em até 30 dias."])
     paras += ["", f"Análise técnica gerada por software pelo aplicativo {_empresa(cfg)}, com base na Lei 8.213/1991, no Decreto 3.048/1999 e na IN PRES/INSS 128/2022.",
               "Não é parecer jurídico e não substitui a orientação de um advogado."]
-    pdf = await run_in_threadpool(_render_pdf, "ANÁLISE TÉCNICA DO PPP – PERFIL PROFISSIOGRÁFICO PREVIDENCIÁRIO", paras)
+    rel = {"titulo": "Análise técnica do PPP (Perfil Profissiográfico Previdenciário)",
+           "resumo": [{"rotulo": "Documento(s) analisado(s)", "valor": ", ".join(o.get("files") or []) or "—"}, {"rotulo": "Data do parecer", "valor": rel.astimezone(TZ).strftime("%d/%m/%Y")}],
+           "secoes": _secoes_de_linhas([ln.strip() for ln in (o.get("parecer") or "").splitlines() if ln.strip()], "Parecer"),
+           "roteiro": [{"texto": x} for x in ["Ler os pontos do parecer marcados como falha ou dúvida.",
+                                              "Pedir à empresa (RH ou segurança do trabalho) a correção do PPP nesses pontos, por escrito, levando este parecer.",
+                                              "Se a empresa não corrigir, pedir o LTCAT ou laudo ambiental do período e guardar holerites com adicional de insalubridade ou periculosidade.",
+                                              "Enviar o PPP corrigido aqui no app para uma nova conferência.",
+                                              "Fazer o pedido no Meu INSS anexando o PPP, o laudo e este parecer; responder exigências em até 30 dias."]],
+           "base_legal": ["Lei 8.213/1991", "Decreto 3.048/1999", "IN PRES/INSS 128/2022"],
+           "aviso": f"Análise técnica gerada por software pelo aplicativo {_empresa(cfg)}. Não é parecer jurídico e não substitui a orientação de um advogado."}
+    pdf = await run_in_threadpool(lambda: _pdf_modelo(rel, cliente=u.get("name") or "", cpf=u.get("cpf") or "", doc_id=f"#{ppp_id[-8:].upper()}", quando=o["released_at"],
+                                                      faixa="Parecer técnico", antigo=("ANÁLISE TÉCNICA DO PPP – PERFIL PROFISSIOGRÁFICO PREVIDENCIÁRIO", paras)))
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="parecer-ppp.pdf"'})
 
 
@@ -15218,6 +15279,42 @@ async def ic_chamar(body: IcChamadaIn, ctx=Depends(office_ctx)):
     return r
 
 
+def _pdf_modelo(r: dict, *, cliente: str = "", cpf: str = "", doc_id: str = "", quando=None, descricao: str = "", faixa: str = "Relatório para o cliente",
+                marca: Optional[dict] = None, antigo: Optional[tuple] = None) -> bytes:
+    """Todos os relatórios e pareceres saem no modelo novo (faixa, ficha do cliente, números, pontos com selo, seções e passos).
+    Se o modelo falhar por algum dado inesperado, o cliente nunca fica sem o PDF: cai no modelo simples."""
+    logo = None
+    if marca and marca.get("logo"):
+        with suppress(Exception):
+            logo = _io_bytes(marca["logo"]).getvalue()
+    q = _aware(quando) if isinstance(quando, datetime) else now_utc()
+    try:
+        return _relpdf.gerar(r, logo_png=logo if marca else _logo_bytes(), nome_marca=(marca or {}).get("nome") or "Aposentei!", cliente=cliente or "",
+                             cpf=cpf or "", doc_id=doc_id, emissao=q.astimezone(TZ).strftime("%d/%m/%Y"), descricao=descricao, faixa=faixa)
+    except Exception:
+        logging.exception("pdf modelo novo")
+        if not antigo:
+            raise
+        return _render_pdf(antigo[0], antigo[1], marca=marca)
+
+
+def _secoes_de_linhas(linhas: list, padrao: str = "Resultado") -> list:
+    """Linhas soltas viram seções: linha curta terminada em “:” (ou toda em maiúsculas) abre uma seção nova."""
+    out, cur = [], {"titulo": padrao, "paragrafos": []}
+    for ln in (str(x).strip() for x in linhas):
+        if not ln:
+            continue
+        if len(ln) <= 90 and (ln.endswith(":") or (ln.isupper() and len(ln) > 3)):
+            if cur["paragrafos"]:
+                out.append(cur)
+            cur = {"titulo": ln.rstrip(":").strip().capitalize() if ln.isupper() else ln.rstrip(":"), "paragrafos": []}
+        else:
+            cur["paragrafos"].append(ln)
+    if cur["paragrafos"]:
+        out.append(cur)
+    return out
+
+
 # ---------------------------------------------------------------- Relatório do serviço (todo serviço contratado emite o seu relatório, sem custo extra)
 class RelatorioIn(BaseModel):
     titulo: str = Field(min_length=3, max_length=160)
@@ -15239,9 +15336,11 @@ async def relatorio_pdf(rel_id: str, user=Depends(get_user)):
     o = await db.relatorios.find_one({"rel_id": rel_id, "user_id": user["user_id"]}, {"_id": 0})
     if not o:
         raise HTTPException(status_code=404, detail="not_found")
-    paras = [f"Emitido em {datetime.now(TZ).strftime('%d/%m/%Y %H:%M')} para {user.get('name') or 'o usuário'}.", ""] + o["linhas"] + \
-        ["", "Relatório gerado pelo Aposentei! com os dados informados e os documentos enviados. Não substitui a decisão do INSS nem o trabalho de um profissional."]
-    pdf = await run_in_threadpool(_render_pdf, o["titulo"], paras)
+    aviso = "Relatório gerado pelo Aposentei! com os dados informados e os documentos enviados. Não substitui a decisão do INSS nem o trabalho de um profissional."
+    paras = [f"Emitido em {datetime.now(TZ).strftime('%d/%m/%Y %H:%M')} para {user.get('name') or 'o usuário'}.", ""] + o["linhas"] + ["", aviso]
+    r = {"titulo": o["titulo"], "secoes": _secoes_de_linhas(o["linhas"], o.get("servico") or "Resultado"), "aviso": aviso}
+    pdf = await run_in_threadpool(lambda: _pdf_modelo(r, cliente=user.get("name") or "", cpf=user.get("cpf") or "", doc_id=f"#{rel_id[-8:].upper()}",
+                                                      quando=o.get("created_at"), antigo=(o["titulo"], paras)))
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="relatorio.pdf"'})
 
 
@@ -15864,7 +15963,20 @@ async def revisao_pdf(user=Depends(get_user)):
                   ("Falta: " + ", ".join(f["nome"] for f in x["faltam"])) if x["faltam"] else "", ""]
     paras += _passos_pdf(list(r.get("proximos") or []) + ["Pedir a revisão no Meu INSS (serviço “Revisão”), anexando este relatório e os documentos que faltavam.",
                                                         "Acompanhar o pedido e responder exigências em até 30 dias; o prazo para pedir revisão é de 10 anos desde o primeiro pagamento."]) + ["", r["linha_juridica"]]
-    pdf = await run_in_threadpool(_render_pdf, "Conferência para revisão do benefício", [p for p in paras if p is not None])
+    nivel = {"indicio": "ok", "sem_indicio": "alerta", "precisa_documento": "erro"}
+    rel = {"titulo": "Conferência para revisão do benefício",
+           "resumo": [{"rotulo": "Resultado", "valor": "Positivo para a revisão" if r.get("indicios") else ("Inconclusivo" if r.get("inconclusivo") else "Sem sinal de diferença")},
+                      {"rotulo": "Pontos que podem aumentar o benefício", "valor": str(r.get("indicios") or 0)},
+                      {"rotulo": "Benefício", "valor": r.get("beneficio") or "—"}, {"rotulo": "Início (DIB)", "valor": r.get("dib") or "—"}]
+                     + ([{"rotulo": "Valor inicial (RMI)", "valor": str(r["rmi"])}] if r.get("rmi") else []),
+           "achados": [{"nivel": nivel.get(x["situacao"], "alerta"), "texto": f"{x['hipotese']} — {x['rotulo']}. " + " ".join(y for y in (x.get("motivo"), f"Trecho: “{x['trecho']}”" if x.get("trecho") else "",
+                        ("Falta: " + ", ".join(f["nome"] for f in x["faltam"])) if x.get("faltam") else "") if y)} for x in r["itens"]],
+           "secoes": [{"titulo": "Em poucas palavras", "paragrafos": [r.get("resumo") or ""]}, {"titulo": "Linha jurídica", "paragrafos": [r.get("linha_juridica") or ""]}],
+           "roteiro": [{"texto": x} for x in list(r.get("proximos") or []) + ["Pedir a revisão no Meu INSS (serviço “Revisão”), anexando este relatório e os documentos que faltavam.",
+                                                                              "Acompanhar o pedido e responder exigências em até 30 dias; o prazo para pedir revisão é de 10 anos desde o primeiro pagamento."]],
+           "aviso": "Conferência feita a partir dos documentos enviados. Não substitui a análise de um advogado."}
+    pdf = await run_in_threadpool(lambda: _pdf_modelo(rel, cliente=user.get("name") or "", cpf=user.get("cpf") or "", descricao="Carta de concessão, CNIS, carteira, PPP e LTCAT comparados com as regras da data da aposentadoria",
+                                                      antigo=("Conferência para revisão do benefício", [p for p in paras if p is not None])))
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="revisao_beneficio.pdf"'})
 
 
@@ -15914,7 +16026,16 @@ async def pagamentos_pdf(user=Depends(get_user)):
     paras = [f"Titular: {user.get('name') or '-'}", f"Benefício: {r.get('beneficio') or '-'} · Período lido: {r.get('periodo') or '-'}", "", r["resumo"], ""]
     paras += [f"• {a['texto']}" for a in r["achados"]] + _passos_pdf(list(r.get("como_pedir") or []) + ["Acompanhar o pedido no Meu INSS e responder exigências em até 30 dias."])
     paras += ["", "Documento de apoio feito a partir do extrato enviado. Não substitui a análise de um advogado."]
-    pdf = await run_in_threadpool(_render_pdf, "Conferência de pagamentos do benefício", paras)
+    rel = {"titulo": "Conferência de pagamentos do benefício",
+           "resumo": [{"rotulo": "Período lido", "valor": r.get("periodo") or "—"}, {"rotulo": "Pontos encontrados", "valor": str(len(r.get("achados") or []))},
+                      {"rotulo": "Benefício", "valor": r.get("beneficio") or "—"}, {"rotulo": "Meses lidos", "valor": str(r.get("meses_lidos") or 0)}],
+           "achados": [{"nivel": "erro" if a.get("tipo") in ("sem_pagamento", "a_menor") else "alerta", "texto": a.get("texto") or ""} for a in r.get("achados") or []],
+           "secoes": [{"titulo": "Em poucas palavras", "paragrafos": [r.get("resumo") or ""]}],
+           "blocos": [{"titulo": "Descontos no período", "itens": [{"rotulo": d["rubrica"], "valor": f"{d['meses']} mês(es) · R$ {d['total']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")} for d in r["descontos"]]}] if r.get("descontos") else [],
+           "roteiro": [{"texto": x} for x in list(r.get("como_pedir") or []) + ["Acompanhar o pedido no Meu INSS e responder exigências em até 30 dias."]],
+           "aviso": "Documento de apoio feito a partir do extrato enviado. Não substitui a análise de um advogado."}
+    pdf = await run_in_threadpool(lambda: _pdf_modelo(rel, cliente=user.get("name") or "", cpf=user.get("cpf") or "", descricao="Extrato de pagamento conferido mês a mês",
+                                                      antigo=("Conferência de pagamentos do benefício", paras)))
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="pagamentos_beneficio.pdf"'})
 
 
@@ -17949,6 +18070,37 @@ def _motor_resumo(m: dict) -> dict:
 
 
 def _motor_pdf(user: dict, m: dict, marca: Optional[dict] = None) -> bytes:
+    """Conferência regra por regra no modelo novo; o antigo fica só como reserva."""
+    if not m.get("saida"):
+        raise HTTPException(status_code=409, detail={"codigo": "MC-09", "texto": "Esta conferência ainda não tem resultado para o PDF."})
+    lido = _aware(m["created_at"]).astimezone(TZ).strftime("%d/%m/%Y %H:%M")
+    rel = _mc.relatorio(m["saida"], ", ".join(x.upper() for x in m.get("docs") or []), "", lido)
+
+    def _txt(x):
+        partes = [x.get("memoria") or ""] + [it.get("descricao") or str(it.get("id")) for it in (x.get("itens") or [])[:12]]
+        partes += [f"Origem: página {a['pagina']} do {a.get('documento') or 'documento'} — “{a['trecho']}”" for a in x.get("ancora") or []]
+        if x.get("pendencia"):
+            partes.append(f"Ação: {x['pendencia'].get('acao') or ''}" + (" (dispensada pela equipe)" if x["pendencia"].get("dispensada") else ""))
+        return f"{x['regra']['id']} · {x['regra']['nome']}. " + " · ".join(p for p in partes if p)
+    ach = [{"nivel": "ok", "texto": _txt(x)} for x in rel["comprovados"]] + [{"nivel": "erro", "texto": _txt(x)} for x in rel["divergencias"]] + [{"nivel": "alerta", "texto": _txt(x)} for x in rel["pendencias"]]
+    acoes = [f"{x['regra']['nome']}: {(x.get('pendencia') or {}).get('acao') or 'conferir a divergência e corrigir o dado na origem'}" for x in rel["divergencias"] + rel["pendencias"]
+             if not (x.get("pendencia") or {}).get("dispensada")][:7]
+    acoes += ["Enviar aqui no app os documentos que resolvem cada ponto acima e rodar a conferência de novo.",
+              "Com tudo comprovado, pedir no Meu INSS o acerto do cadastro ou o benefício, anexando este relatório.", "Acompanhar o pedido e responder exigências em até 30 dias."]
+    r = {"titulo": "Conferência de documentos, regra por regra",
+         "resumo": [{"rotulo": "Comprovados", "valor": str(len(rel["comprovados"]))}, {"rotulo": "Divergências", "valor": str(len(rel["divergencias"]))},
+                    {"rotulo": "Pendências", "valor": str(len(rel["pendencias"]))}, {"rotulo": "Documentos", "valor": rel["resumo"]["documento"] or "—"}],
+         "achados": ach, "roteiro": [{"texto": a} for a in acoes],
+         "aviso": f"Este relatório é uma conferência de documentos. Não é parecer jurídico e não substitui a análise de um advogado. {rel['carimbo']}"}
+    try:
+        return _pdf_modelo(r, cliente=user.get("name") or "", cpf=user.get("cpf") or "", doc_id=f"#{m['motor_id'][-8:].upper()}", quando=m["created_at"], marca=marca,
+                           descricao=f"Leitura em {lido}")
+    except Exception:
+        logging.exception("motor pdf novo")
+        return _motor_pdf_antigo(user, m, marca)
+
+
+def _motor_pdf_antigo(user: dict, m: dict, marca: Optional[dict] = None) -> bytes:
     from io import BytesIO
     from reportlab.lib.pagesizes import A4
     from reportlab.lib import colors as rlc

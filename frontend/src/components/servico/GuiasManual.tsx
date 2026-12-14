@@ -27,7 +27,7 @@ export function GuiasManual({ onSalvo, testID }: { onSalvo: (d: any) => void; te
     try {
       const x = await api<any>("/simulacao/consumidor/guias", { method: "POST", body: JSON.stringify({ de, ate: ate || null, valor: num(valor), tipo, codigo: tipo === "pago" ? codigo : null }) });
       onSalvo(x);
-      setOk(`${x.incluidos} mês(es) incluído(s)${x.ja_no_cnis ? `; ${x.ja_no_cnis} já estava(m) no CNIS e não foi(ram) contado(s) de novo` : ""}. Salário de contribuição usado: ${Number(x.salario).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}.`);
+      setOk(`${x.incluidos === 1 ? "1 mês incluído" : `${x.incluidos} meses incluídos`}${x.ja_no_cnis ? `; ${x.ja_no_cnis === 1 ? "1 mês já estava" : `${x.ja_no_cnis} meses já estavam`} no CNIS e não contou de novo` : ""}. Salário de contribuição usado: ${Number(x.salario).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}.`);
       setDe(""); setAte(""); setValor("");
     } catch (e: any) { setErr(msgErro(e, "Não foi possível lançar agora.")); } finally { setBusy(false); }
   };

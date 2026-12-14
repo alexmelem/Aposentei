@@ -5,6 +5,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { CriteriosLista } from "./CriteriosLista";
 import { LtcatCard } from "./LtcatCard";
 import { Recolhivel } from "./Recolhivel";
+import { RelatorioTopo } from "./RelatorioTopo";
 
 const cor = (sit: string) => (sit === "Cumprido" ? colors.success : colors.error);
 const corPoss = (p: string) => (p === "Possível" ? colors.success : p === "Possível em parte" ? colors.warning : colors.error);
@@ -16,6 +17,12 @@ export function RelatorioEspecial({ r, testID }: { r: any; testID: string }) {
   const c = r.conclusao || {};
   return (
     <View style={{ gap: spacing.md }} testID={testID}>
+      <RelatorioTopo testID={testID} titulo="Análise de Tempo Especial (PPP e LTCAT)" cliente={r.segurado || undefined} emitido={r.em}
+        pendencias={(r.itens || []).filter((x: any) => x.situacao !== "Cumprido").length}
+        resumo={[{ rotulo: "Tempo especial reconhecível", valor: c.tempo_especial || "—" }, { rotulo: "Conclusão", valor: c.possibilidade || "—" },
+                 ...(c.tempo_convertido ? [{ rotulo: "Convertido em comum (até 13/11/2019)", valor: c.tempo_convertido }] : []),
+                 ...(r.itens?.length ? [{ rotulo: "Requisitos cumpridos", valor: `${r.cumpridos || 0} de ${r.itens.length}` }] : []),
+                 ...(r.ltcat?.efeito ? [{ rotulo: "LTCAT", valor: r.ltcat.efeito }] : [])]} />
       <View style={[s.box, { borderColor: corPoss(c.possibilidade) }]} testID={`${testID}-conclusao`}>
         <Text style={s.cap}>Conclusão sobre o tempo especial</Text>
         <Text style={[s.h, { color: corPoss(c.possibilidade) }]}>{c.possibilidade}</Text>
