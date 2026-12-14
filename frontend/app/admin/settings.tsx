@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { GeminiKeyCard } from "@/src/components/admin/GeminiKeyCard";
 import { IaSaldoCard } from "@/src/components/admin/IaSaldoCard";
+import { EntesRppsCard } from "@/src/components/admin/EntesRppsCard";
 import { ImagemIACard } from "@/src/components/admin/ImagemIACard";
 import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -86,7 +87,7 @@ export default function AdminSettings() {
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl, width: "100%", maxWidth: 1000, alignSelf: "center" }} keyboardShouldPersistTaps="handled">
           {msg ? <Text style={[styles.msg, { color: msg.ok ? colors.success : colors.error }]} testID="admin-settings-msg">{msg.text}</Text> : null}
-          {section === "integracoes" ? <><Text style={styles.muted}>Chaves de integração: a chave do Gemini fica guardada com segurança e só aparece mascarada; Asaas e Google Agenda logo abaixo.</Text><GeminiKeyCard /><IaSaldoCard />{integrations}</> : (
+          {section === "integracoes" ? <><Text style={styles.muted}>Chaves de integração: a chave do Gemini fica guardada com segurança e só aparece mascarada; Asaas e Google Agenda logo abaixo.</Text><GeminiKeyCard /><IaSaldoCard /><EntesRppsCard />{integrations}</> : (
             <>
               <PrecosAssinatura />
               <View style={styles.card}>

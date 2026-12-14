@@ -460,7 +460,7 @@ DOC_CATEGORY = {
     "certidao_nascimento": "pessoais", "certidao_obito": "pessoais",
     "laudo": "medicos", "atestado": "medicos", "exame": "medicos", "receita": "medicos", "foto_paciente": "medicos",
     "cnis": "comprovacao", "ctps": "comprovacao", "ppp": "comprovacao", "cadunico": "comprovacao", "cat": "comprovacao", "guia_inss": "comprovacao", "contrato_trabalho": "comprovacao",
-    "carta_inss": "comprovacao", "extrato_pagamento": "comprovacao", "ltcat": "comprovacao", "ctc": "comprovacao", "ficha_financeira": "comprovacao",
+    "carta_inss": "comprovacao", "extrato_pagamento": "comprovacao", "ltcat": "comprovacao", "ctc": "comprovacao", "ficha_financeira": "comprovacao", "certidao_ingresso": "comprovacao",
 }
 # tipo identificado pela leitura automática -> tópico (kind) do app
 DETECTED_KIND = {"laudo_medico": "laudo", "laudo": "laudo", "rg": "rg", "cnh": "rg", "cpf": "cpf", "cnis": "cnis", "comprovante_residencia": "comprovante",
@@ -472,7 +472,7 @@ KIND_LABEL = {"rg": "RG ou CNH", "cpf": "CPF", "comprovante": "Comprovante de re
               "exame": "Exames", "receita": "Receitas", "cnis": "CNIS com remunerações (extrato do INSS)", "ctps": "Carteira de Trabalho", "ppp": "PPP (da empresa)",
               "cadunico": "CadÚnico (Folha Resumo)", "cat": "CAT (acidente de trabalho)", "contrato_trabalho": "Contrato de trabalho",
               "certidao_obito": "Certidão de óbito", "certidao_nascimento": "Certidão de nascimento (ou termo de guarda/adoção)",
-              "certidao_casamento": "Certidão de casamento", "guia_inss": "Comprovante de pagamento do INSS (guia)", "ctc": "CTC – Certidão de Tempo de Contribuição (servidor)", "ficha_financeira": "Ficha financeira do órgão (servidor)", "foto_paciente": "Foto para o médico", "audio_paciente": "Áudio para o médico", "outros": "Outro documento",
+              "certidao_casamento": "Certidão de casamento", "guia_inss": "Comprovante de pagamento do INSS (guia)", "ctc": "CTC – Certidão de Tempo de Contribuição (servidor)", "ficha_financeira": "Ficha financeira do órgão (servidor)", "certidao_ingresso": "Certidão de ingresso no serviço público", "foto_paciente": "Foto para o médico", "audio_paciente": "Áudio para o médico", "outros": "Outro documento",
               "carta_inss": "Carta do INSS (concessão ou negativa)", "extrato_pagamento": "Extrato de pagamento do benefício",
               "decisao_junta": "Decisão da Junta de Recursos (recurso negado)",
               "nf": "Notas fiscais emitidas", "pgdas": "Extrato do PGDAS-D ou DAS", "cartao_cnpj": "Cartão CNPJ",
@@ -6870,9 +6870,28 @@ async def _weekly_digest_once():
         await db.cases.update_one({"user_id": c["user_id"]}, {"$set": {"last_weekly_at": now_utc()}})
 
 
+async def _lembrete_complementacao_once():
+    """Avisa no app quando um mês abaixo do mínimo ainda está no prazo e o prazo (dia 15 do mês seguinte) acaba em até 5 dias."""
+    hoje = datetime.now(TZ).date()
+    async for sm_ in db.simulacoes.find({"leitura.abaixo_minimo.itens.0": {"$exists": True}}, {"_id": 0, "user_id": 1, "leitura.abaixo_minimo.itens": 1}):
+        for x in sm_["leitura"]["abaixo_minimo"]["itens"]:
+            with suppress(Exception):
+                m, a = int(x["competencia"][:2]), int(x["competencia"][3:])
+                venc = date(a + (m == 12), 1 if m == 12 else m + 1, 15)
+                if 0 <= (venc - hoje).days <= 5:
+                    k = f"compl:{sm_['user_id']}:{x['competencia']}"
+                    if await db.lembretes_enviados.find_one({"_id": k}):
+                        continue
+                    await db.lembretes_enviados.insert_one({"_id": k, "em": now_utc()})
+                    await _notify(sm_["user_id"], f"Complementar {x['competencia']} até {venc.strftime('%d/%m')}",
+                                  f"A contribuição de {x['competencia']} ficou abaixo do mínimo. Para o mês contar sem juros, faça a complementação no Meu INSS (Ajustes de contribuição) até {venc.strftime('%d/%m/%Y')}.",
+                                  "alerta", "/servico/simulacao-beneficio", "Ver na simulação")
+
+
 async def _weekly_loop():
     while True:
         try:
+            await _lembrete_complementacao_once()
             await _weekly_digest_once()
             await _nudge_once()
             await _plan_reminder_once()
@@ -14992,11 +15011,50 @@ async def simulacao_consumidor(body: SimIn, user=Depends(get_user)):
     if "admin" not in (user.get("role"), user.get("real_role")) and not await db.servico_pedidos.find_one(
             {"user_id": user["user_id"], "slug": "simulacao-beneficio", "status": "pago", "encerrado_cobranca": {"$ne": True}, "$or": [{"campanha_ate": {"$exists": False}}, {"campanha_ate": {"$gt": now_utc()}}]}, {"_id": 1}) and not await _ilim_pf_ativo(user["user_id"], "simulacao-beneficio"):
         raise HTTPException(status_code=402, detail="servico_nao_pago")
-    r = _simular(body)
     lei = ((await db.simulacoes.find_one({"user_id": user["user_id"]}, {"_id": 0, "leitura": 1})) or {}).get("leitura") or {}
+    ente = await db.entes_rpps.find_one({"chave": _ente_chave(body.ente_tipo, body.ente_nome)}, {"_id": 0}) if body.ente_tipo in ("estado", "municipio") and body.ente_nome else None
+    if ente:  # regras do ente cadastradas pela equipe: não dependem da resposta do cliente
+        body = body.model_copy(update={"ente_reforma": ente["reforma"]})
+    r = _simular(body)
     _sim_ctc(r, body, lei)
+    if ente and r.get("comparar_regimes"):
+        r["comparar_regimes"]["ente_cadastrado"] = {"reforma": ente["reforma"], "lei": ente.get("lei"), "obs": ente.get("obs")}
+        r["comparar_regimes"]["avisos"].insert(0, f"Regras de {ente['nome']} cadastradas pela equipe: {'adotou a reforma' if ente['reforma'] == 'sim' else 'não adotou a reforma'}"
+                                                  + (f" ({ente['lei']})" if ente.get("lei") else "") + (f". {ente['obs']}" if ente.get("obs") else "."))
     await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "entrada": body.model_dump(exclude={"case_id"}), "resultado": r, "em": now_utc()}}, upsert=True)
     return r
+
+
+def _ente_chave(tipo: Optional[str], nome: Optional[str]) -> str:
+    import unicodedata
+    n = unicodedata.normalize("NFKD", (nome or "")).encode("ascii", "ignore").decode().strip().lower()
+    return f"{tipo or 'uniao'}:{re.sub(r'[^a-z0-9]+', ' ', n).strip()}"
+
+
+class EnteIn(BaseModel):
+    tipo: str = Field(pattern=r"^(estado|municipio)$")
+    nome: str = Field(min_length=2, max_length=80)  # UF (estado) ou nome do município (com a UF, ex.: "Belém/PA")
+    reforma: str = Field(pattern=r"^(sim|nao)$")  # adotou as regras da EC 103/2019?
+    lei: str = Field("", max_length=200)  # norma local (ex.: "EC estadual 77/2019")
+    obs: str = Field("", max_length=600)
+
+
+@api.get("/admin/entes-rpps")
+async def entes_listar(admin=Depends(require_admin)):
+    return [x async for x in db.entes_rpps.find({}, {"_id": 0}).sort([("tipo", 1), ("nome", 1)])]
+
+
+@api.post("/admin/entes-rpps")
+async def entes_salvar(body: EnteIn, admin=Depends(require_admin)):
+    k = _ente_chave(body.tipo, body.nome)
+    await db.entes_rpps.update_one({"chave": k}, {"$set": {**body.model_dump(), "chave": k, "atualizado_em": now_utc(), "por": admin["user_id"]}}, upsert=True)
+    return {"ok": True, "chave": k}
+
+
+@api.delete("/admin/entes-rpps/{chave}")
+async def entes_remover(chave: str, admin=Depends(require_admin)):
+    r = await db.entes_rpps.delete_one({"chave": chave})
+    return {"ok": bool(r.deleted_count)}
 
 
 def _comparar_regimes(body: "SimIn", nasc, extra: dict, meses: int, ate: int, rl: dict, lei: Optional[dict] = None) -> dict:
@@ -15028,12 +15086,18 @@ def _comparar_regimes(body: "SimIn", nasc, extra: dict, meses: int, ate: int, rl
         return (1 if c["ja_cumpre"] else 0, c["valor"] or 0 if c["ja_cumpre"] else -int((c["primeira_data"] or "9999-12-31").replace("-", "")))
     melhor = max([c for c in col if c["primeira_data"]] or col, key=chave)
     ini = rl.get("inicio_sp")
+    ing = (lei or {}).get("ingresso") or {}
+    if ing.get("data"):  # a certidão de ingresso vale mais que a data do CNIS
+        ini = f"{ing['data'][5:7]}/{ing['data'][:4]}"
     integral = bool(ini) and (int(ini[3:]), int(ini[:2])) <= (2003, 12)
     return {"colunas": col, "melhor": melhor["regime"],
-            "media_servidor_lida": bool(lei.get("media_servidor_centavos")), "ente": ente,
+            "media_servidor_lida": bool(lei.get("media_servidor_centavos")), "ente": ente, "pedir_ingresso": integral and not ing.get("data"), "ingresso": ing or None,
             "avisos": ([f"Servidor calculado com a média da ficha financeira do órgão ({lei.get('ficha_competencias')} remunerações, sem teto do INSS)."] if lei.get("media_servidor_centavos")
                        else ["Servidor calculado com a mesma média do INSS: envie a ficha financeira do órgão para o valor real (EC 103/2019, art. 26)."])
-                      + (["Ingresso no serviço público até 31/12/2003: pode ter integralidade e paridade nas regras de transição do servidor (EC 103/2019, art. 4º, § 6º, I, e art. 20, § 2º, I) — o valor pode ser maior que o estimado."] if integral else [])
+                      + ([(f"Ingresso confirmado pela certidão ({ing['data'][8:10]}/{ing['data'][5:7]}/{ing['data'][:4]}, {ing.get('orgao') or 'órgão'}): "
+                            + ("tem direito a buscar integralidade e paridade" if ing.get("sem_interrupcao") else "a certidão mostra interrupção do vínculo — integralidade e paridade podem ter sido perdidas")
+                            if ing.get("data") else "Ingresso no serviço público até 31/12/2003 pelo CNIS: pode ter integralidade e paridade; envie a certidão de ingresso para confirmar")
+                           + " (EC 103/2019, art. 4º, § 6º, I, e art. 20, § 2º, I)."] if integral else [])
                       + [("Regras do servidor federal (União)." if (body.ente_tipo or "uniao") == "uniao" else f"{ente}: confira na lei local se a reforma foi adotada e com quais idades.")
                          + " Escolher o INSS com a CTC tira esse tempo do regime próprio."],
             "servico_publico_meses": int(rl.get("sp") or 0), "cargo_meses": int(rl.get("cargo") or 0)}
@@ -15304,6 +15368,12 @@ CTC_PROMPT = (
     "Liste cada período certificado (a frequência/tempo líquido aproveitado), sem os períodos marcados como não aproveitáveis. Não invente datas.")
 
 
+INGRESSO_PROMPT = (
+    "Você lê uma certidão ou declaração de tempo de serviço público (ingresso no cargo efetivo). Responda SOMENTE JSON: "
+    '{"orgao":"","cargo":"","ingresso":"dd/mm/aaaa","sem_interrupcao":true}. ingresso = data do primeiro ingresso em cargo efetivo; '
+    "sem_interrupcao = false se a certidão mostrar quebra de vínculo (exoneração seguida de nova posse). Não invente datas.")
+
+
 FICHA_PROMPT = (
     "Você lê a ficha financeira (ou contracheques) de servidor público. Responda SOMENTE JSON: "
     '{"orgao":"","remuneracoes":[{"competencia":"mm/aaaa","valor":0.0}]}. valor = remuneração de contribuição do mês (base do desconto previdenciário; '
@@ -15440,7 +15510,8 @@ async def simulacao_documentos(user=Depends(get_user)):
     if not cnis:
         raise HTTPException(status_code=422, detail={"codigo": "SD-02", "texto": "Não conseguimos ler os vínculos do CNIS. Envie o PDF baixado do Meu INSS (CNIS com remunerações)."})
     ids = [cn[0]["doc_id"]] + [d["doc_id"] for d in await _docs_de(user["user_id"], "ctps", 6)] + [d["doc_id"] for d in await _docs_de(user["user_id"], "guia_inss", 120)] \
-        + [d["doc_id"] for d in await _docs_de(user["user_id"], "ctc", 4)] + [d["doc_id"] for d in await _docs_de(user["user_id"], "ficha_financeira", 6)]
+        + [d["doc_id"] for d in await _docs_de(user["user_id"], "ctc", 4)] + [d["doc_id"] for d in await _docs_de(user["user_id"], "ficha_financeira", 6)] \
+        + [d["doc_id"] for d in await _docs_de(user["user_id"], "certidao_ingresso", 2)]
     await _cobrar_leitura_ia({"user_id": user["user_id"]}, "simulacao-beneficio", [("|".join(ids).encode(), "")])  # leitura por IA: 1 crédito (os mesmos documentos não cobram de novo)
     ctps = []
     for l in await asyncio.gather(*[_ler_doc(d, SIM_CTPS_PROMPT, "leitura_sim") for d in await _docs_de(user["user_id"], "ctps", 6)]):  # leituras em paralelo
@@ -15465,6 +15536,11 @@ async def simulacao_documentos(user=Depends(get_user)):
             if isinstance(p_, dict) and _vin._d(p_.get("inicio")) and _vin._d(p_.get("fim")):
                 ctc_vs.append({"empregador": f"CTC – {p_.get('orgao') or l.get('orgao') or 'regime próprio'}"[:120], "inicio": _vin._d(p_["inicio"]).isoformat(),
                                "fim": _vin._d(p_["fim"]).isoformat(), "ultima": None, "fonte": "ctc"})
+    ingresso = None
+    for l in await asyncio.gather(*[_ler_doc(d, INGRESSO_PROMPT, "leitura_ingresso") for d in await _docs_de(user["user_id"], "certidao_ingresso", 2)]):
+        dt_ = _vin._d(l.get("ingresso"))
+        if dt_:
+            ingresso = {"data": dt_.isoformat(), "orgao": l.get("orgao") or "", "cargo": l.get("cargo") or "", "sem_interrupcao": l.get("sem_interrupcao") is not False}
     ficha = []
     for l in await asyncio.gather(*[_ler_doc(d, FICHA_PROMPT, "leitura_ficha") for d in await _docs_de(user["user_id"], "ficha_financeira", 6)]):
         for x in l.get("remuneracoes") or []:
@@ -15508,7 +15584,7 @@ async def simulacao_documentos(user=Depends(get_user)):
            "guias": {"lidas": len(guias), "fora_do_cnis": gv["competencias"], "ja_no_cnis": gv["ja_no_cnis"], "sem_pagamento": gv["sem_pagamento"], "duplicadas": gv["duplicadas"]},
            "vinculos_ctps": ctps, "vinculos": lista, "remuneracoes": rem, "lido_em": now_utc().isoformat(),
            "abaixo_minimo": await _sugestao_minimo(lc.get("abaixo_minimo") or []),
-           "pendencias_cnis": lc.get("pendencias") or [], "fora_do_inss": [] if ctc_vs else (lc.get("fora_do_inss") or []), "ctc_lida": bool(ctc_vs), "rpps_livre": lc.get("rpps_livre"), "media_servidor_centavos": media_serv, "ficha_competencias": len(ficha), "concomitancias": lc.get("concomitancias") or [],
+           "pendencias_cnis": lc.get("pendencias") or [], "fora_do_inss": [] if ctc_vs else (lc.get("fora_do_inss") or []), "ctc_lida": bool(ctc_vs), "rpps_livre": lc.get("rpps_livre"), "media_servidor_centavos": media_serv, "ficha_competencias": len(ficha), "ingresso": ingresso, "concomitancias": lc.get("concomitancias") or [],
            "avisos_fim": [{**a, "texto": _vin.AVISO_FIM_ESTIMADO.format(fim=_vin._br(a["fim_considerado"]))} for a in t.get("avisos_fim") or []]}
     await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "leitura": out}}, upsert=True)
     return out
@@ -15540,43 +15616,6 @@ class VinculoEdIn(BaseModel):
 
 class TempoIn(BaseModel):
     vinculos: List[VinculoEdIn] = Field(max_length=120)
-
-
-@api.get("/simulacao/consumidor/complementacao/pdf")
-async def complementacao_pdf(user=Depends(get_user)):
-    """Guia de complementação: cada mês abaixo do mínimo com o valor certo a recolher e o passo a passo para emitir o documento oficial no Meu INSS."""
-    lei = ((await db.simulacoes.find_one({"user_id": user["user_id"]}, {"_id": 0, "leitura": 1})) or {}).get("leitura") or {}
-    am = lei.get("abaixo_minimo") or {}
-    if not am.get("itens"):
-        raise HTTPException(status_code=404, detail={"codigo": "SD-30", "texto": "Não há contribuições abaixo do mínimo na última leitura do CNIS."})
-    brl = lambda v: f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")  # noqa: E731
-    hoje = datetime.now(TZ).date()
-    def venc(c):  # vencimento: dia 15 do mês seguinte (Lei 8.212/1991, art. 30)
-        m, a = int(c[:2]), int(c[3:])
-        return date(a + (m == 12), 1 if m == 12 else m + 1, 15)
-    linhas, tot_e, tot_i = [], 0.0, 0.0
-    for x in am["itens"]:
-        atraso = venc(x["competencia"]) < hoje
-        tot_e += x["custo_empregado"]
-        tot_i += x["custo_individual"]
-        linhas.append({"item": f"Competência {x['competencia']}", "sub": x.get("vinculo") or "", "tom": "alerta",
-                       "status": "Em atraso" if atraso else "No prazo",
-                       "encontrado": f"Recolhido sobre {brl(x['valor'])}; mínimo {brl(x['minimo'])}; complementar a base em {brl(x['diferenca'])}",
-                       "fazer": f"Valor a pagar: {brl(x['custo_empregado'])} (empregado/avulso, 7,5%) ou {brl(x['custo_individual'])} (contribuinte individual, 20%)"
-                                + ("; em atraso: juros e multa são calculados na emissão" if atraso else f"; vence em {venc(x['competencia']).strftime('%d/%m/%Y')}")})
-    rel = {"titulo": "Guia de complementação das contribuições abaixo do mínimo",
-           "resumo": [{"rotulo": "Meses a complementar", "valor": str(len(linhas))}, {"rotulo": "Empregado (7,5%)", "valor": brl(tot_e)},
-                      {"rotulo": "Individual (20%)", "valor": brl(tot_i)}, {"rotulo": "Agrupando", "valor": f"{am.get('meses_agrupando') or 0} mês(es)", "nota": "sem pagar"}],
-           "quadros": [{"titulo": "Valor certo de cada mês", "rotulo": "Complementação", "colunas": ["Competência", "Prazo", "Base de cálculo", "Valor a recolher"], "linhas": linhas}],
-           "roteiro": [{"texto": "Entrar no Meu INSS (gov.br) e abrir “Ajustes de contribuição” (complementar, utilizar ou agrupar)", "onde": "MEU INSS · APP OU SITE"},
-                       {"texto": "Escolher “Complementar”, selecionar cada competência desta guia e conferir o valor calculado", "onde": "MEU INSS · AJUSTES"},
-                       {"texto": "Emitir o documento de arrecadação (DARF/GPS) gerado pelo sistema — em atraso, juros e multa entram automaticamente", "onde": "MEU INSS · EMISSÃO"},
-                       {"texto": "Pagar até o vencimento do documento e guardar o comprovante; depois, ler o CNIS de novo no app", "onde": "BANCO · APP DO BANCO"}],
-           "base_legal": [am.get("base_legal") or "EC 103/2019, art. 29", "Lei 8.212/1991, arts. 21, 30 e 35", "Decreto 3.048/1999, art. 19-E"],
-           "aviso": "Valores calculados pelo app (Aposentei!) com a alíquota mínima de cada tipo de segurado. O documento oficial de pagamento é emitido pelo Meu INSS/Receita Federal; confira o valor antes de pagar."}
-    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "name": 1, "cpf": 1}) or {}
-    pdf = await run_in_threadpool(lambda: _pdf_modelo(rel, cliente=u.get("name") or "", cpf=u.get("cpf") or "", doc_id="#COMPL", quando=now_utc(), faixa="Guia de complementação"))
-    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="guia_complementacao.pdf"'})
 
 
 @api.post("/simulacao/consumidor/tempo")

@@ -164,10 +164,12 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID, pr
               {ente.tipo !== "uniao" ? (<>
                 <TextInput value={ente.nome} onChangeText={(v) => setEnte({ ...ente, nome: v })} placeholder={ente.tipo === "estado" ? "UF (ex.: PA)" : "Nome do município"} style={s.input}
                   placeholderTextColor={colors.muted} testID={`${testID}-ente-nome`} maxLength={80} />
+                {r.comparar_regimes.ente_cadastrado ? <Text style={s.small} testID={`${testID}-ente-cadastrado`}>Regras deste ente cadastradas pela equipe: {r.comparar_regimes.ente_cadastrado.reforma === "sim" ? "adotou a reforma" : "regras antigas"}{r.comparar_regimes.ente_cadastrado.lei ? ` (${r.comparar_regimes.ente_cadastrado.lei})` : ""}.</Text> : (<>
                 <Text style={s.small}>Esse ente já adotou a reforma da Previdência (regras iguais às da União)?</Text>
                 <View style={s.ente}>{([["sim", "Sim"], ["nao", "Não"], ["nao_sei", "Não sei"]] as const).map(([k, t]) => (
                   <Pressable key={k} onPress={() => setEnte({ ...ente, reforma: k })} style={[s.opc, ente.reforma === k && s.opcOn]} testID={`${testID}-reforma-${k}`} accessibilityRole="button">
                     <Text style={[s.opcT, ente.reforma === k && { color: colors.onBrandPrimary }]}>{t}</Text></Pressable>))}</View>
+                </>)}
               </>) : null}
               <Pressable testID={`${testID}-ente-comparar`} onPress={simular} style={[s.opc, { marginTop: 6, minHeight: 48 }]} accessibilityRole="button"><Text style={s.opcT}>Comparar de novo</Text></Pressable>
             </Recolhivel>
