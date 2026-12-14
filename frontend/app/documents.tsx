@@ -57,7 +57,7 @@ export default function Documents() {
   const { kind: qKind } = useLocalSearchParams<{ kind?: string }>();
   const [kind, setKind] = useState(qKind || "rg");
   const [todos, setTodos] = useState(false);  // lista completa de tipos fica recolhida
-  const [cats, setCats] = useState<string[]>([]);  // documentos enviados, recolhidos por categoria
+  const [cats, setCats] = useState<string[]>([...CATS.map((c) => c.key), "gerados"]);  // categorias já abertas, para a lixeira de cada arquivo ficar à vista
   const [reqs, setReqs] = useState<{ required: Req[]; optional: Req[] }>({ required: [], optional: [] });
   const [notice, setNotice] = useState<string | null>(null);
   const [problema, setProblema] = useState<{ tipo: string; titulo: string; texto: string; dica?: string | null } | null>(null);
@@ -178,7 +178,7 @@ export default function Documents() {
         <HelpButton step="Anexar documentos" testID="documents-help" />
 
         <Text style={styles.label}>Documentos enviados ({docs.length})</Text>
-        {docs.length === 0 ? <Text style={styles.empty} testID="docs-empty">Nenhum documento ainda.</Text> : null}
+        {docs.length === 0 ? <Text style={styles.empty} testID="docs-empty">Nenhum documento ainda.</Text> : <Text style={styles.empty} testID="docs-dica-lixeira">Para excluir um arquivo, toque na lixeira ao lado dele.</Text>}
         {CATS.map((c) => {
           const list = docs.filter((d) => !GENERATED[d.kind] && catOf(d.kind) === c.key);
           return list.length ? (
