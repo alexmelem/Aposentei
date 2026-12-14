@@ -131,8 +131,9 @@ def _regras(cat: str, mulher: bool, x: dict, falta_ec: int, tc_na_ec: int) -> di
         R["serv_pedagio_100"] = _r("Servidor: pedágio de 100%", f"{57 if mulher else 60} anos de idade, {30 if mulher else 35} anos de contribuição, 20 de serviço público, 5 no cargo e mais o que faltava em 13/11/2019 ({_txt(falta_ec)}) (EC 103/2019, art. 20).",
                                     lambda st, d: req(st) and st["idade"] >= (57 if mulher else 60) * 12 and st["tc"] >= exig_tc + falta_ec, lambda st: 100,
                                     "Quem entrou no serviço público até 31/12/2003 pode ter integralidade e paridade nesta regra.")
-        R["serv_permanente"] = _r("Servidor: regra permanente", f"{62 if mulher else 65} anos de idade, 25 anos de contribuição, 10 de serviço público e 5 no cargo.",
-                                  lambda st, d: st["idade"] >= (62 if mulher else 65) * 12 and st["tc"] >= 300 and st["sp"] >= 120 and st["cargo"] >= 60, cs)
+        ip = int((x.get("idade_perm_f") if mulher else x.get("idade_perm_m")) or (62 if mulher else 65))  # o ente pode fixar outra idade (ex.: mulher 60)
+        R["serv_permanente"] = _r("Servidor: regra permanente", f"{ip} anos de idade, 25 anos de contribuição, 10 de serviço público e 5 no cargo.",
+                                  lambda st, d: st["idade"] >= ip * 12 and st["tc"] >= 300 and st["sp"] >= 120 and st["cargo"] >= 60, cs)
     if cat == "servidor_antigo":  # ente (estado/município) que não fez a reforma: regras da CF, art. 40, com EC 41/2003 e EC 47/2005
         ing = int(x.get("ing") or 0)  # ingresso no serviço público (AAAAMM)
         ida = (55 if mulher else 60) * 12

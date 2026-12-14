@@ -15013,13 +15013,17 @@ async def simulacao_consumidor(body: SimIn, user=Depends(get_user)):
         raise HTTPException(status_code=402, detail="servico_nao_pago")
     lei = ((await db.simulacoes.find_one({"user_id": user["user_id"]}, {"_id": 0, "leitura": 1})) or {}).get("leitura") or {}
     ente = await db.entes_rpps.find_one({"chave": _ente_chave(body.ente_tipo, body.ente_nome)}, {"_id": 0}) if body.ente_tipo in ("estado", "municipio") and body.ente_nome else None
-    if ente:  # regras do ente cadastradas pela equipe: não dependem da resposta do cliente
+    if ente and ente.get("reforma"):  # regras do ente cadastradas pela equipe: não dependem da resposta do cliente
         body = body.model_copy(update={"ente_reforma": ente["reforma"]})
+    _ENTE_CTX.set(ente or {})
     r = _simular(body)
     _sim_ctc(r, body, lei)
     if ente and r.get("comparar_regimes"):
-        r["comparar_regimes"]["ente_cadastrado"] = {"reforma": ente["reforma"], "lei": ente.get("lei"), "obs": ente.get("obs")}
-        r["comparar_regimes"]["avisos"].insert(0, f"Regras de {ente['nome']} cadastradas pela equipe: {'adotou a reforma' if ente['reforma'] == 'sim' else 'não adotou a reforma'}"
+        r["comparar_regimes"]["ente_cadastrado"] = {"reforma": ente.get("reforma"), "lei": ente.get("lei"), "obs": ente.get("obs"), "possui_rpps": ente.get("possui_rpps", True),
+                                                    "fonte": ente.get("fonte")}
+        r["comparar_regimes"]["avisos"].insert(0, f"{ente['nome']}: " + ("sem regime próprio — o servidor é segurado do INSS (sem integralidade nem paridade)" if ente.get("possui_rpps") is False
+                                                  else "adotou a reforma" if ente.get("reforma") == "sim" else "não adotou a reforma" if ente.get("reforma") == "nao" else "tem regime próprio; confirme se adotou a reforma")
+                                                  + (" [base a conferir]" if "conferir" in str(ente.get("fonte")) else "")
                                                   + (f" ({ente['lei']})" if ente.get("lei") else "") + (f". {ente['obs']}" if ente.get("obs") else "."))
     await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "entrada": body.model_dump(exclude={"case_id"}), "resultado": r, "em": now_utc()}}, upsert=True)
     return r
@@ -15035,8 +15039,35 @@ class EnteIn(BaseModel):
     tipo: str = Field(pattern=r"^(estado|municipio)$")
     nome: str = Field(min_length=2, max_length=80)  # UF (estado) ou nome do município (com a UF, ex.: "Belém/PA")
     reforma: str = Field(pattern=r"^(sim|nao)$")  # adotou as regras da EC 103/2019?
+    possui_rpps: bool = True  # município sem RPPS: servidor é segurado do INSS
+    idade_f: Optional[int] = Field(None, ge=50, le=70)  # idade mínima da regra permanente (mulher), quando o ente fixou outra
+    idade_m: Optional[int] = Field(None, ge=50, le=75)
     lei: str = Field("", max_length=200)  # norma local (ex.: "EC estadual 77/2019")
     obs: str = Field("", max_length=600)
+
+
+async def _entes_seed():
+    import entes_rpps_base as _eb
+    for x in _eb.registros():
+        k = _ente_chave(x["tipo"], x["nome"])
+        await db.entes_rpps.update_one({"chave": k}, {"$setOnInsert": {**x, "chave": k, "atualizado_em": now_utc()}}, upsert=True)
+
+
+@app.on_event("startup")
+async def _entes_seed_startup():
+    with suppress(Exception):
+        await _entes_seed()
+
+
+@api.get("/entes-rpps")
+async def entes_buscar(tipo: str = "estado", q: str = "", uf: str = "", user=Depends(get_user)):
+    """Lista para o cliente escolher o ente sem digitar (estados e municípios já cadastrados)."""
+    f: dict = {"tipo": tipo if tipo in ("estado", "municipio") else "estado"}
+    if uf:
+        f["uf"] = uf.upper()[:2]
+    if q:
+        f["chave"] = {"$regex": re.escape(_ente_chave(f["tipo"], q).split(":", 1)[1])}
+    return [x async for x in db.entes_rpps.find(f, {"_id": 0, "nome": 1, "uf": 1, "possui_rpps": 1, "reforma": 1, "grupo": 1, "lei": 1}).sort("nome", 1).limit(60)]
 
 
 @api.get("/admin/entes-rpps")
@@ -15047,7 +15078,8 @@ async def entes_listar(admin=Depends(require_admin)):
 @api.post("/admin/entes-rpps")
 async def entes_salvar(body: EnteIn, admin=Depends(require_admin)):
     k = _ente_chave(body.tipo, body.nome)
-    await db.entes_rpps.update_one({"chave": k}, {"$set": {**body.model_dump(), "chave": k, "atualizado_em": now_utc(), "por": admin["user_id"]}}, upsert=True)
+    await db.entes_rpps.update_one({"chave": k}, {"$set": {**body.model_dump(), "uf": (body.nome.split("/")[-1] if body.tipo == "municipio" else body.nome).strip().upper()[:2],
+                                                            "chave": k, "atualizado_em": now_utc(), "por": admin["user_id"], "fonte": "equipe"}}, upsert=True)
     return {"ok": True, "chave": k}
 
 
@@ -15055,6 +15087,10 @@ async def entes_salvar(body: EnteIn, admin=Depends(require_admin)):
 async def entes_remover(chave: str, admin=Depends(require_admin)):
     r = await db.entes_rpps.delete_one({"chave": chave})
     return {"ok": bool(r.deleted_count)}
+
+
+import contextvars  # noqa: E402
+_ENTE_CTX: contextvars.ContextVar = contextvars.ContextVar("ente_rpps", default={})
 
 
 def _comparar_regimes(body: "SimIn", nasc, extra: dict, meses: int, ate: int, rl: dict, lei: Optional[dict] = None) -> dict:
@@ -15076,12 +15112,24 @@ def _comparar_regimes(body: "SimIn", nasc, extra: dict, meses: int, ate: int, rl
     ini_ = rl.get("inicio_sp")
     ext_s = {**extra, "sp": int(rl.get("sp") or 0), "cargo": int(rl.get("cargo") or 0), "ing": int(ini_[3:] + ini_[:2]) if ini_ else 0}
     ente = {"uniao": "União", "estado": f"Estado {body.ente_nome or ''}".strip(), "municipio": f"Município {body.ente_nome or ''}".strip()}.get(body.ente_tipo or "uniao", "União")
+    en = _ENTE_CTX.get() or {}
+    if en.get("idade_f") or en.get("idade_m"):
+        ext_s.update({"idade_perm_f": en.get("idade_f"), "idade_perm_m": en.get("idade_m")})
     col = [resumo(sem, "INSS sem a CTC"), resumo(com, "INSS com a CTC")]
-    if body.ente_reforma != "nao":
+    if en.get("possui_rpps") is False:
+        pass  # município sem RPPS: não há aposentadoria de servidor a comparar
+    elif body.ente_reforma != "nao":
         col.append(resumo(_sim.simular(body.sexo, nasc, tc + meses, tc_ec + ate, hoje, body.continua, media_s, "servidor", ext_s),
                           f"Servidor – {ente}" + (" (regras da reforma)" if body.ente_tipo not in (None, "uniao") else "")))
-    if body.ente_reforma in ("nao", "nao_sei") and body.ente_tipo in ("estado", "municipio"):
+    if body.ente_reforma in ("nao", "nao_sei") and body.ente_tipo in ("estado", "municipio") and en.get("possui_rpps") is not False:
         col.append(resumo(_sim.simular(body.sexo, nasc, tc + meses, tc_ec + ate, hoje, body.continua, media_s, "servidor_antigo", ext_s), f"Servidor – {ente} (regras antigas)"))
+    ult = (lei or {}).get("ultima_remuneracao_servidor_centavos")
+    ing_ = (lei or {}).get("ingresso") or {}
+    integral_ok = bool(ult and ing_.get("data") and ing_["data"] <= "2003-12-31" and ing_.get("sem_interrupcao"))
+    if integral_ok:
+        for c in col:
+            if c["regime"].startswith("Servidor") and c.get("melhor_regra"):
+                c.update({"valor": max(c.get("valor") or 0, ult), "integral": True, "melhor_regra": c["melhor_regra"] + " (com integralidade: última remuneração)"})
     def chave(c):  # melhor: já cumpre e maior valor; senão, a data mais próxima
         return (1 if c["ja_cumpre"] else 0, c["valor"] or 0 if c["ja_cumpre"] else -int((c["primeira_data"] or "9999-12-31").replace("-", "")))
     melhor = max([c for c in col if c["primeira_data"]] or col, key=chave)
@@ -15562,13 +15610,15 @@ async def simulacao_documentos(user=Depends(get_user)):
         t["media_nominal_centavos"], t["media_centavos"], t["corrigido_ate"] = mc["media_nominal_centavos"], mc["media_centavos"], mc["corrigido_ate"]  # nominal já com o teto
         t["limitados_ao_teto"] = mc["limitados_ao_teto"]
         t["media_80_centavos"] = mc.get("media_80_centavos")
-    media_serv = None
+    media_serv = ult_serv = None
     if ficha:  # servidor: média de todas as remunerações (INSS + regime próprio, mesmo mês somado), sem o teto do INSS
         soma: dict = {}
         for x in rem + ficha:
             soma[x["competencia"]] = soma.get(x["competencia"], 0) + x["valor"]
         ms = _corr.media_corrigida([{"competencia": k, "valor": v} for k, v in soma.items()], await _inpc(), hoje, [])
         media_serv = ms.get("media_centavos")
+        ult_f = max(ficha, key=lambda x: (x["competencia"][3:], x["competencia"][:2]))
+        ult_serv = int(round(ult_f["valor"] * 100))
     comp = _vin.comparar(cnis, ctps, hoje) if ctps else None
     for d in (comp or {}).get("divergencias") or []:  # melhor tempo: em cada divergência, a fonte que conta mais meses
         mc = _vin_meses(d.get("cnis"), hoje)
@@ -15584,7 +15634,7 @@ async def simulacao_documentos(user=Depends(get_user)):
            "guias": {"lidas": len(guias), "fora_do_cnis": gv["competencias"], "ja_no_cnis": gv["ja_no_cnis"], "sem_pagamento": gv["sem_pagamento"], "duplicadas": gv["duplicadas"]},
            "vinculos_ctps": ctps, "vinculos": lista, "remuneracoes": rem, "lido_em": now_utc().isoformat(),
            "abaixo_minimo": await _sugestao_minimo(lc.get("abaixo_minimo") or []),
-           "pendencias_cnis": lc.get("pendencias") or [], "fora_do_inss": [] if ctc_vs else (lc.get("fora_do_inss") or []), "ctc_lida": bool(ctc_vs), "rpps_livre": lc.get("rpps_livre"), "media_servidor_centavos": media_serv, "ficha_competencias": len(ficha), "ingresso": ingresso, "concomitancias": lc.get("concomitancias") or [],
+           "pendencias_cnis": lc.get("pendencias") or [], "fora_do_inss": [] if ctc_vs else (lc.get("fora_do_inss") or []), "ctc_lida": bool(ctc_vs), "rpps_livre": lc.get("rpps_livre"), "media_servidor_centavos": media_serv, "ultima_remuneracao_servidor_centavos": ult_serv, "ficha_competencias": len(ficha), "ingresso": ingresso, "concomitancias": lc.get("concomitancias") or [],
            "avisos_fim": [{**a, "texto": _vin.AVISO_FIM_ESTIMADO.format(fim=_vin._br(a["fim_considerado"]))} for a in t.get("avisos_fim") or []]}
     await db.simulacoes.update_one({"user_id": user["user_id"]}, {"$set": {"user_id": user["user_id"], "leitura": out}}, upsert=True)
     return out

@@ -8,6 +8,7 @@ export function EntesRppsCard() {
   const [lista, setLista] = useState<any[]>([]);
   const [f, setF] = useState({ tipo: "estado", nome: "", reforma: "sim", lei: "", obs: "" });
   const [msg, setMsg] = useState("");
+  const [filtro, setFiltro] = useState("");
   const load = useCallback(() => api<any[]>("/admin/entes-rpps").then(setLista).catch(() => {}), []);
   useEffect(() => { load(); }, [load]);
   const salvar = async () => {
@@ -30,9 +31,10 @@ export function EntesRppsCard() {
       <TextInput value={f.obs} onChangeText={(v) => setF({ ...f, obs: v })} placeholder="Observação (idades diferentes, transições...)" style={s.input} placeholderTextColor={colors.muted} testID="entes-obs" />
       <Pressable onPress={salvar} style={[s.opc, s.on, { minHeight: 48 }]} testID="entes-salvar" accessibilityRole="button"><Text style={[s.opcT, { color: colors.onBrandPrimary }]}>Salvar regra do ente</Text></Pressable>
       {msg ? <Text style={s.small}>{msg}</Text> : null}
-      {lista.map((x) => (
+      <TextInput value={filtro} onChangeText={setFiltro} placeholder={`Filtrar os ${lista.length} cadastrados (ex.: PA, Belém)`} style={s.input} placeholderTextColor={colors.muted} testID="entes-filtro" />
+      {lista.filter((x) => !filtro || x.nome.toLowerCase().includes(filtro.toLowerCase())).slice(0, 40).map((x) => (
         <View key={x.chave} style={s.item} testID={`entes-item-${x.chave}`}>
-          <Text style={{ flex: 1, color: colors.onSurface }}><Text style={{ fontWeight: "800" }}>{x.tipo === "estado" ? "Estado" : "Município"} {x.nome}</Text> · {x.reforma === "sim" ? "adotou a reforma" : "regras antigas"}{x.lei ? ` · ${x.lei}` : ""}</Text>
+          <Text style={{ flex: 1, color: colors.onSurface }}><Text style={{ fontWeight: "800" }}>{x.tipo === "estado" ? "Estado" : "Município"} {x.nome}</Text> · {x.possui_rpps === false ? "sem RPPS (INSS)" : x.reforma === "sim" ? "adotou a reforma" : x.reforma === "nao" ? "regras antigas" : "RPPS: reforma a confirmar"}{x.lei ? ` · ${x.lei}` : ""}{String(x.fonte || "").includes("conferir") ? " · a conferir" : ""}</Text>
           <Pressable onPress={() => api(`/admin/entes-rpps/${encodeURIComponent(x.chave)}`, { method: "DELETE" }).then(load)} style={s.x} testID={`entes-remover-${x.chave}`} accessibilityRole="button" accessibilityLabel="Remover">
             <Text style={{ color: colors.error, fontWeight: "800" }}>Remover</Text>
           </Pressable>

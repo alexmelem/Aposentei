@@ -6,6 +6,7 @@ import { msgErro } from "@/src/utils/erro";
 import { LeituraDocs, Prefill } from "@/src/components/servico/LeituraDocs";
 import { AjudaEscolha, DicaCampo } from "@/src/components/servico/AjudaEscolha";
 import { EmitirRelatorio } from "@/src/components/servico/EmitirRelatorio";
+import { EscolherEnte } from "./EscolherEnte";
 import { Recolhivel } from "./Recolhivel";
 import { RelatorioTopo } from "./RelatorioTopo";
 
@@ -162,8 +163,7 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID, pr
                 <Pressable key={k} onPress={() => setEnte({ ...ente, tipo: k })} style={[s.opc, ente.tipo === k && s.opcOn]} testID={`${testID}-ente-${k}`} accessibilityRole="button">
                   <Text style={[s.opcT, ente.tipo === k && { color: colors.onBrandPrimary }]}>{t}</Text></Pressable>))}</View>
               {ente.tipo !== "uniao" ? (<>
-                <TextInput value={ente.nome} onChangeText={(v) => setEnte({ ...ente, nome: v })} placeholder={ente.tipo === "estado" ? "UF (ex.: PA)" : "Nome do município"} style={s.input}
-                  placeholderTextColor={colors.muted} testID={`${testID}-ente-nome`} maxLength={80} />
+                <EscolherEnte tipo={ente.tipo as "estado" | "municipio"} valor={ente.nome} onEscolher={(nome) => setEnte({ ...ente, nome })} testID={`${testID}-ente`} />
                 {r.comparar_regimes.ente_cadastrado ? <Text style={s.small} testID={`${testID}-ente-cadastrado`}>Regras deste ente cadastradas pela equipe: {r.comparar_regimes.ente_cadastrado.reforma === "sim" ? "adotou a reforma" : "regras antigas"}{r.comparar_regimes.ente_cadastrado.lei ? ` (${r.comparar_regimes.ente_cadastrado.lei})` : ""}.</Text> : (<>
                 <Text style={s.small}>Esse ente já adotou a reforma da Previdência (regras iguais às da União)?</Text>
                 <View style={s.ente}>{([["sim", "Sim"], ["nao", "Não"], ["nao_sei", "Não sei"]] as const).map(([k, t]) => (
