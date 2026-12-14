@@ -21,7 +21,6 @@ const br = (iso?: string | null) => (iso ? iso.split("-").reverse().join("/") : 
 export type Prefill = { sexo?: string; nascimento?: string; tc: number; tc_ec: number; media_centavos?: number | null };
 
 /** Simulador alimentado pelo CNIS (com remunerações) e pela carteira: lê, mostra divergências e gera o requerimento de acerto. */
-const anosMeses = (m: number) => `${Math.floor((m || 0) / 12)}a ${(m || 0) % 12}m`;
 
 export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; testID: string }) {
   const [r, setR] = useState<any>(null);
