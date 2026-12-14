@@ -93,7 +93,10 @@ async def _pdf_cache_mw(request, call_next):
     p = request.url.path
     if request.method != "GET" or not re.search(r"/(pdf|parecer|docx|gps)$", p):
         return await call_next(request)
-    k = str(request.url)
+    auth = request.headers.get("authorization") or ""
+    if not (auth or request.query_params.get("token")):
+        return await call_next(request)
+    k = str(request.url) + "|" + auth
     hit = _PDF_CACHE.get(k)
     if hit and time.time() - hit[0] < 300:
         return Response(content=hit[1], media_type=hit[2], headers=hit[3])
@@ -1531,7 +1534,10 @@ async def analyze_document_fundo(doc_id: str, user=Depends(get_user)):
     if not doc:
         raise HTTPException(status_code=404, detail="not_found")
     _ia_guard()
-    await db.documents.update_one({"doc_id": doc_id}, {"$set": {"leitura_status": "lendo", "leitura_inicio": now_utc()}, "$unset": {"leitura_res": ""}})
+    em = await db.documents.find_one_and_update({"doc_id": doc_id, "$or": [{"leitura_status": {"$ne": "lendo"}}, {"leitura_inicio": {"$lt": now_utc() - timedelta(minutes=6)}}]},
+                                                {"$set": {"leitura_status": "lendo", "leitura_inicio": now_utc()}, "$unset": {"leitura_res": ""}})
+    if not em:  # já está lendo: não lê duas vezes
+        return {"status": "lendo"}
     nome = KIND_LABEL.get(doc["kind"], doc.get("filename") or "documento")
 
     async def _rodar():
@@ -1557,7 +1563,7 @@ async def analyze_document_fundo(doc_id: str, user=Depends(get_user)):
 async def leitura_status(doc_id: str, user=Depends(get_user)):
     d = await db.documents.find_one({"doc_id": doc_id, "user_id": user["user_id"]}, {"_id": 0, "leitura_status": 1, "leitura_res": 1, "leitura_inicio": 1})
     if not d:
-        return {"status": "erro"}
+        raise HTTPException(status_code=404, detail="not_found")
     if d.get("leitura_status") == "lendo" and d.get("leitura_inicio") and _aware(d["leitura_inicio"]) < now_utc() - timedelta(minutes=6):
         return {"status": "erro"}  # o servidor reiniciou no meio: não deixa o aviso preso
     return {**(d.get("leitura_res") or {}), "status": d.get("leitura_status") or "pronto"}
@@ -15566,7 +15572,7 @@ def _rel_simulacao(sim: dict) -> dict:
               {"rotulo": "Regras", "valor": f"{sum(1 for x in analise if x['cumpre'])} de {len(analise)}", "nota": "cumpridas hoje"}]
     grafico = [{"regra": x["nome"], "data": "já" if x.get("ja_cumpre") else date.fromisoformat(x["cumpre_em"]).strftime("%d/%m/%Y"), "valor": (x.get("valor_estimado_centavos") or 0) / 100, "percentual": x.get("percentual") or 0}
                for x in com if x.get("valor_estimado_centavos")]
-    out = {"resumo": resumo, "regras_analise": analise, "subtitulo": f"{'Mulher' if e['sexo'] == 'F' else 'Homem'} · nascimento {nasc.strftime('%d/%m/%Y')}"
+    out = {"resumo": resumo, "regras_analise": analise, "inaplicaveis": res.get("inaplicaveis") or [], "subtitulo": f"{'Mulher' if e['sexo'] == 'F' else 'Homem'} · nascimento {nasc.strftime('%d/%m/%Y')}"
            + (f" · média {brl(media)}" if media else "") + (" · continua contribuindo" if e.get("continua", True) else ""),
            "avisos_curtos": [str(a) for a in (res.get("avisos") or [])][:5],
            "base_legal": ["EC 103/2019, arts. 15 a 21 e 26", "Lei 8.213/1991, arts. 24, 25, 48 e 122", "IN PRES/INSS 128/2022"]}

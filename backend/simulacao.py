@@ -143,6 +143,18 @@ AVISO_CAT = {"servidor": "Regras do servidor federal (União). Estados e municí
              "rural": "O tempo rural precisa de prova (documentos do período) ou de autodeclaração ratificada pelo INSS."}
 
 
+FUND_INAPLIC = {"adq_85_95": "Lei 8.213/1991, art. 29-C; EC 103/2019, art. 3º", "adq_tempo": "Lei 8.213/1991, arts. 29, I, e 52; EC 103/2019, art. 3º",
+                "adq_idade": "Lei 8.213/1991, arts. 48 e 50; EC 103/2019, art. 3º", "adq_proporcional": "EC 20/1998, art. 9º; EC 103/2019, art. 3º",
+                "adq_professor_pontos": "Lei 8.213/1991, art. 29-C, § 3º", "adq_professor": "Lei 8.213/1991, art. 56", "adq_rural": "Lei 8.213/1991, art. 48, § 1º",
+                "adq_especial": "Lei 8.213/1991, art. 57; EC 103/2019, art. 3º"}
+# regras de outras categorias: citadas como inaplicáveis quando a simulação não é daquela categoria
+CAT_INAPLIC = {"especial": ("Aposentadoria especial (pontos e idade mínima)", "EC 103/2019, arts. 19, § 1º, I, e 21", "Sem atividade especial (PPP/LTCAT) informada na simulação."),
+               "professor": ("Aposentadoria do professor", "EC 103/2019, arts. 15, § 3º, 16, § 2º, 19, § 1º, II, e 20, § 1º", "Sem tempo de magistério na educação básica informado."),
+               "pcd": ("Aposentadoria da pessoa com deficiência", "LC 142/2013, art. 3º", "Sem deficiência comprovada informada."),
+               "rural": ("Aposentadoria rural e híbrida", "Lei 8.213/1991, art. 48, §§ 1º e 3º", "Sem atividade rural informada."),
+               "servidor": ("Regras do servidor público (regime próprio)", "EC 103/2019, arts. 4º e 20", "Não é servidor efetivo: vale o regime geral (INSS).")}
+
+
 def simular(sexo: str, nascimento: date, tc_hoje: int, tc_na_ec: int, hoje: date, continua: bool = True, media_centavos: int | None = None,
             categoria: str = "geral", extra: dict | None = None) -> dict:
     """tc_hoje e tc_na_ec em meses. extra (meses): esp, grau_especial, mag, pcd, grau_deficiencia, rur, sp, cargo."""
@@ -178,6 +190,15 @@ def simular(sexo: str, nascimento: date, tc_hoje: int, tc_na_ec: int, hoje: date
             break
     # direito adquirido: regras antigas cumpridas até 13/11/2019 (EC 103/2019, art. 3º) — conferidas com o tempo e a idade daquela data
     ec = date(2019, 11, 13)
+    inaplic: list = []  # todas as regras analisadas: as que não se aplicam saem citadas, com o motivo em uma linha
+    if int(x.get("tc98") or 0) <= 0 or tc_na_ec >= exig_tc:
+        inaplic.append({"nome": "Direito adquirido: proporcional (EC 20/1998)", "fundamento": FUND_INAPLIC["adq_proporcional"],
+                        "motivo": "Já tinha o tempo integral em 13/11/2019 (a integral é mais vantajosa)." if tc_na_ec >= exig_tc else "Sem o tempo de contribuição até 16/12/1998 informado no CNIS."})
+    for cat, (nome, fund, motivo) in CAT_INAPLIC.items():
+        if cat != categoria:
+            inaplic.append({"nome": nome, "fundamento": fund, "motivo": motivo})
+    if nascimento >= ec:
+        inaplic.append({"nome": "Regras antigas (direito adquirido)", "fundamento": "EC 103/2019, art. 3º", "motivo": "Não havia requisitos cumpridos antes da Reforma."})
     if nascimento < ec and categoria in ("geral", "especial", "professor", "pcd", "rural"):
         id_ec = _idade_meses(nascimento, ec)
         antigas = {
@@ -210,7 +231,17 @@ def simular(sexo: str, nascimento: date, tc_hoje: int, tc_na_ec: int, hoje: date
             g = int(x.get("grau_especial") or 25)
             esp_ec = max(0, int(x.get("esp") or 0) - max(0, tc_hoje - tc_na_ec))
             antigas["adq_especial"] = (f"Direito adquirido: especial de {g} anos (regra antiga)", f"Até 13/11/2019: {g} anos de atividade especial, sem idade mínima e com 100% da média (Lei 8.213/1991, art. 57).", esp_ec >= g * 12, 100)
+        req_ant = {"adq_85_95": lambda: f"em 13/11/2019 tinha {_txt(tc_na_ec)} de contribuição e {(id_ec + tc_na_ec) // 12} pontos; exigia {30 if mulher else 35} anos e {86 if mulher else 96} pontos",
+                   "adq_tempo": lambda: f"em 13/11/2019 tinha {_txt(tc_na_ec)} de contribuição; exigia {30 if mulher else 35} anos",
+                   "adq_idade": lambda: f"em 13/11/2019 tinha {_txt(id_ec)} de idade e {_txt(tc_na_ec)} de contribuição; exigia {60 if mulher else 65} anos de idade e 15 de contribuição",
+                   "adq_proporcional": lambda: f"em 13/11/2019 não tinha {48 if mulher else 53} anos de idade e {_txt(req_p)} de contribuição",
+                   "adq_professor_pontos": lambda: f"em 13/11/2019 não tinha {25 if mulher else 30} anos de magistério e {81 if mulher else 91} pontos",
+                   "adq_professor": lambda: f"em 13/11/2019 não tinha {25 if mulher else 30} anos de magistério",
+                   "adq_rural": lambda: f"em 13/11/2019 não tinha {55 if mulher else 60} anos de idade e 15 anos de atividade rural",
+                   "adq_especial": lambda: f"em 13/11/2019 não tinha {int(x.get('grau_especial') or 25)} anos de atividade especial"}
         for k, (nome, det, ok, coef, *sm_) in antigas.items():
+            if not ok:
+                inaplic.append({"nome": nome, "fundamento": FUND_INAPLIC.get(k, "EC 103/2019, art. 3º"), "motivo": "Direito adquirido não alcançado: " + req_ant[k]() + "."})
             fp = None
             if ok and isinstance(coef, tuple):
                 fp = fator_previdenciario(id_ec, tc_na_ec, mulher, coef[0] == "fator_prof")
@@ -229,7 +260,7 @@ def simular(sexo: str, nascimento: date, tc_hoje: int, tc_na_ec: int, hoje: date
               "O valor é estimado sobre a média informada; a aposentadoria não pode ser menor que um salário mínimo."]
     if categoria in AVISO_CAT:
         avisos.append(AVISO_CAT[categoria])
-    return {"regras": lista, "primeira": prim, "tc_hoje": _txt(tc_hoje), "falta_na_reforma": _txt(falta_ec), "continua_contribuindo": continua, "categoria": categoria, "avisos": avisos}
+    return {"regras": lista, "inaplicaveis": inaplic, "primeira": prim, "tc_hoje": _txt(tc_hoje), "falta_na_reforma": _txt(falta_ec), "continua_contribuindo": continua, "categoria": categoria, "avisos": avisos}
 
 def _comps(ini: date, fim: date) -> set:
     out, y, m = set(), ini.year, ini.month

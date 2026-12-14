@@ -1,0 +1,47 @@
+{
+  "summary": "Iter271: tested background document reading (analyze-fundo + /leitura + notification + floating AvisoLeitura banner), the PreparandoPdf stages modal, the structured simulation PDF, the 5-minute PDF cache and the annex excerpt crop (_recorte_da_prova). Backend: 10 of 11 tests pass. The one failure is a CRITICAL security bug in _pdf_cache_mw: a cached PDF is returned with no authentication at all. Frontend: all requested flows work. Uploading a PDF does not block the screen, the 'Lendo ...' banner appears within 1 s and stays visible across in-app tab navigation, and the 'ready'/'problem' banner with 'Ver' goes to /documentos. The PreparandoPdf modal shows etapas 0-3 and then the 'Abrir o relatório' button (conferencia and simulação) and opens the PDF, which is served from cache. The trash icons and the delete confirmation work. The simulation PDF has 2 pages (painel executivo, a requirement-by-requirement rules table with Cumprido/Falta and progress bars, warnings, and a side-by-side comparison chart). The annex crop shows only the relevant strip with the data highlighted in yellow. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "_pdf_cache_mw (all GET .../pdf|parecer|docx|gps)", "issue": "The cache key is str(request.url), and a cache hit is returned BEFORE any auth check. If a PDF was requested with an 'Authorization: Bearer' header (no ?token= in the URL), any unauthenticated request to the same URL in the next 5 minutes gets the PDF (reproduced: GET /api/relatorio/{rel_id}/pdf with header -> 200, then the same URL with no auth -> 200 application/pdf). For user-agnostic URLs such as /api/revisao/consumidor/pdf and /api/pagamentos/consumidor/pdf, user B (or anonymous) would receive user A's report: a cross-user data leak (LGPD). Fix: add the Authorization header to the key (k = url + '|' + auth header), and skip the cache (no read, no write) when the request has neither ?token= nor Authorization. Optionally also check that the token is not revoked.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/documents/{doc_id}/analyze-fundo", "issue": "No re-entrance guard. A double tap or retry while leitura_status=='lendo' starts a second parallel LLM reading of the same doc (double AI cost and 2 notifications). Return {status:'lendo'} without creating a new task if it is already reading and started < 6 min ago."},
+      {"endpoint": "analyze-fundo background task", "issue": "Tasks are in-process (asyncio.create_task). A backend restart or reload during a reading leaves the doc 'lendo' and the client only sees 'erro' after 6 minutes. Acceptable, but consider a shorter stale window (e.g. 3 min) or re-queueing on startup."},
+      {"endpoint": "_PDF_CACHE", "issue": "Up to 40 full PDFs are kept in RAM for 5 min (packages with annexes can be several MB each). Production runs with more than one worker would also miss the cache on 'Abrir' (it is per process). Consider a size cap in bytes."},
+      {"endpoint": "GET /api/documents/{doc_id}/leitura", "issue": "An unknown or another user's doc_id returns 200 {status:'erro'} instead of 404 (harmless, but inconsistent)."},
+      {"endpoint": "_recorte_da_prova", "issue": "It uses the FIRST page that has ANY target match (dates such as data de nascimento repeat on every CNIS page header). It should score pages by the number of distinct targets matched to avoid highlighting the wrong page. It worked correctly for the sampled vínculo (page 2, dates highlighted)."},
+      {"endpoint": "relatorio_pdf.py (simulação)", "issue": "The section heading '3. Atenção' is orphaned at the bottom of page 1 and its content starts on page 2 (add keepWithNext / CondPageBreak before the section headings)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PreparandoPdf subtitle", "issue": "EmitirRelatorio.tsx:15 and conferencia.tsx:71-72,202 call baixarPdf(url) without a titulo, so the modal subtitle always shows the generic 'Relatório'. Pass the report name (e.g. 'Simulação da aposentadoria', 'Conferência').", "testID": "preparando-pdf", "priority": "LOW"},
+      {"component": "AvisoLeitura 'lendo' card", "issue": "The 'Lendo ...' card has no close button and sits 64px above the bottom of every screen (86px tall at 390px width). For slow scanned docs it covers bottom content/buttons on non-tab screens until the reading finishes.", "testID": "aviso-leitura-lendo", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Background reading queue", "issue": "The queue (leituras.ts) is in-memory only. On a web reload or app restart during a reading the banner is lost (the server notification is still created). Consider persisting pending docIds in AsyncStorage and resuming polling on mount.", "affected_testIDs": ["aviso-leitura-lendo"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter271_leitura_fundo_pdf_preparo.py", "/app/backend/tests/iter271_recorte_probe.py", "/app/test_reports/pytest/pytest_iter271.xml"],
+  "action_items": [
+    "CRITICAL: fix _pdf_cache_mw (server.py:92). Include the Authorization header in the cache key, and never serve or store from the cache when the request has neither ?token= nor Authorization. Re-run test_iter271_leitura_fundo_pdf_preparo.py::TestRelatorioSimulacao::test_cache_nao_libera_sem_autenticacao (expects 401).",
+    "Add an idempotency guard in analyze_document_fundo when leitura_status=='lendo' (recent).",
+    "Pass a titulo to baixarPdf from EmitirRelatorio/conferencia so the modal shows the report name.",
+    "(Optional) keepWithNext for section headings in relatorio_pdf.py; persist the pending reading queue; add a close button on the 'lendo' card."
+  ],
+  "critical_code_review_comments": [
+    "server.py:92-109 _pdf_cache_mw serves cached bytes before auth (see critical).",
+    "server.py:1534 analyze-fundo resets the status and starts a new task unconditionally.",
+    "server.py is 25k lines: it should be split into modules.",
+    "baixarPdf.ts: if the user cancels and the fetch later finishes, it is correctly ignored (atual?.url check). The 'Abrir' URL equals the fetched URL, so it hits the cache (verified: 2nd request 200 application/pdf right after)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter271_leitura_fundo_pdf_preparo.py (new)", "/app/backend/tests/iter271_recorte_probe.py (new)"],
+  "success_rate": {"backend": "91% (10/11)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "No seed data. Uploaded docs (TEST_cnis.pdf, 2x ppp.pdf: doc_d756e644ff22, doc_dca70472d64d) were all deleted (via API and via the UI trash). 'Leitura pronta/Este parece ser outro documento' notifications remain on teste@inssfacil.com. Several db.relatorios records titled 'TEST_Simulação do benefício'/'TEST_Simulacao' plus UI-emitted simulação reports were created (there is no delete endpoint). The simulation was re-posted with the user's own last 'entrada' (same data, new timestamp).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login with POST /api/auth/login teste@inssfacil.com/teste123 -> session_token; web: localStorage 'inss_facil_token' = JSON string. The digital CNIS reading finishes in <1-4 s (so /leitura may already be 'pronto' right away). The ppp.pdf upload with kind rg triggers the 'Este parece ser outro documento' problem banner (amber) instead of 'Leitura pronta'. In headless Chromium the 'Abrir' popup stays about:blank (the PDF downloads); check the network for 200 application/pdf instead. Creating .py files under /app/backend triggers a uvicorn --reload.",
+  "rca_of_issue": "PDF cache leak: the middleware is keyed by the full URL and returns before call_next (so before get_user runs). Requests authenticated only by header produce a URL without credentials, so anyone can replay it for 300 s. Repro: GET {BASE}/api/relatorio/{rel}/pdf?p=x with Bearer -> 200, then curl the same URL with no headers -> 200 PDF."
+}

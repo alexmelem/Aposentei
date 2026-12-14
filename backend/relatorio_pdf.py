@@ -106,7 +106,8 @@ class _Sec:
     def __call__(self, titulo, rotulo=""):
         self.n += 1
         t = _linha([Paragraph(f"{self.n}. {_e(titulo)}", ST["sec"]), Paragraph(_espaco(rotulo), ST["secr"])], [W * 0.68, W * 0.32], [("VALIGN", (0, 0), (-1, -1), "BOTTOM")])
-        return [Spacer(1, 12), t, Spacer(1, 3), _tab([[""]], [W], [("LINEABOVE", (0, 0), (-1, -1), 1.1, MARINHO)], rowHeights=[6])]
+        from reportlab.platypus import CondPageBreak
+        return [CondPageBreak(120), Spacer(1, 12), t, Spacer(1, 3), _tab([[""]], [W], [("LINEABOVE", (0, 0), (-1, -1), 1.1, MARINHO)], rowHeights=[6])]
 
 
 def _tom_nivel(n):
@@ -338,6 +339,14 @@ def gerar(r: dict, *, logo_png: bytes | None, nome_marca: str = "Aposentei!", cl
             lin += [Spacer(1, 5), _linha([Paragraph(f"<b>{_e(it['rotulo'])}</b>: tem {_e(it['tem'])} · precisa {_e(it['precisa'])}", ST["b"]), _pill("Cumprido" if it["ok"] else "Falta", "ok" if it["ok"] else "alerta", 70)], [W - 100, 76]),
                     Spacer(1, 2), _barra(it["pct"], W - 24, VERDE if it["ok"] else LARANJA)]
         story += sec("A regra mais vantajosa", "Melhor benefício") + [_card(lin)]
+    ina = [x for x in r.get("inaplicaveis") or [] if isinstance(x, dict)]
+    if ina:
+        cw = [W * 0.30, W * 0.27, W * 0.43]
+        cab, est = _cabeca_tabela(["Regra", "Fundamento", "Por que não se aplica"], cw)
+        story += sec(f"Regras analisadas e inaplicáveis ({len(ina)})", "Análise completa") + [
+            _tab([cab] + [[Paragraph(f"<b>{_e(x['nome'])}</b>", ST["s"]), _p(x.get("fundamento") or "—", "s"), _p(x.get("motivo") or "", "s")] for x in ina], cw,
+                 est + [("TOPPADDING", (0, 1), (-1, -1), 3), ("BOTTOMPADDING", (0, 1), (-1, -1), 3)], repeatRows=1),
+            Spacer(1, 3), _p(f"Total de regras analisadas: {len(ra) + len(ina)} ({len(ra)} aplicáveis ao caso e {len(ina)} inaplicáveis).", "s")]
     if r.get("avisos_curtos"):
         story += sec("Atenção", "Pontos que mudam o resultado") + [_card([_p(f"{ATC}  {x}", "b") for x in r["avisos_curtos"]], borda=LARANJA, fundo=H("#FFF8EC"), pad=8)]
     graf = r.get("grafico") or []
