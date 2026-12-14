@@ -1,36 +1,37 @@
 """Base inicial dos regimes próprios (RPPS) por estado e municípios de exemplo.
 Fonte: base enviada pelo cliente (dez/2026). Entra como "a conferir": a equipe revisa e corrige no painel (o que for editado lá não é sobrescrito)."""
 
-# UF, grupo, legislação, idade mulher, idade homem, observação
-# Grupo 1 = alinhado à EC 103/2019; Grupo 2 = reforma atenuada; Grupo 3 = sem reforma de idade (regras anteriores à EC 103/2019)
+# UF, grupo, legislação, idade mulher, idade homem, observação, conferência (None = a conferir)
+# Grupo 1 = alinhado à EC 103/2019; Grupo 2 = reforma com idades próprias; Grupo 3 = sem reforma de idade (regras anteriores à EC 103/2019)
+# Revisão dez/2026: conferido com a norma oficial ou com o estudo do IPEA (TD 3069, 2025) e o boletim FIPE sobre as reformas estaduais.
 ESTADOS = [
-    ("AC", 1, "EC 52/2020; LC 367/2020", 62, 65, "Alinhamento total à EC 103/19."),
-    ("AL", 1, "EC 47/2019; LC 52/2019", 62, 65, "Alinhamento total. Alíquota de 14%."),
-    ("AM", 1, "EC 120/2021; LC 221/2021", 62, 65, "Segue a transição federal (pontos e pedágio de 100%)."),
-    ("AP", 3, "LC 125/2019 (só alíquota de 14%)", 55, 60, "Sem reforma de idade: regras anteriores à EC 103/19."),
-    ("BA", 1, "EC 26/2020; LC 151/2020", 62, 65, "Alinhamento total. Pedágio de 100% e pontos."),
-    ("CE", 1, "EC 97/2019; LC 210/2019", 62, 65, "Alinhamento total."),
-    ("DF", 2, "LC 991/2021; EC distrital 122/2021", 62, 65, "Transição de pedágio suavizada e cálculo mais protetivo."),
-    ("ES", 1, "EC 113/2021; LC 981/2021", 62, 65, "Alinhamento total. Previdência complementar."),
-    ("GO", 1, "EC 65/2019; LC 161/2020", 62, 65, "Alinhamento integral."),
-    ("MA", 1, "EC 85/2019; LC 222/2019", 62, 65, "Transição de pontos e pedágio."),
-    ("MG", 1, "EC 104/2020; LC 156/2020", 62, 65, "Integralidade pelo pedágio de 100%."),
-    ("MS", 1, "EC 84/2019; LC 274/2020", 62, 65, "Alinhamento integral. Alíquota de 14%."),
-    ("MT", 1, "EC 92/2020; LC 654/2020", 62, 65, "Alinhamento total."),
-    ("PA", 1, "EC 56/2019; LC 130/2020", 62, 65, "Alinhamento total à regra federal."),
-    ("PB", 1, "EC 44/2019; LC 158/2020", 62, 65, "Alinhamento integral."),
-    ("PR", 2, "EC 45/2019; LC 219/2019", 60, 65, "Atenuada: idade da mulher 60 anos."),
-    ("PE", 2, "EC 46/2020; LC 432/2020", 60, 65, "Atenuada: idade da mulher 60 anos."),
-    ("PI", 1, "EC 54/2019; LC 247/2019", 62, 65, "Alinhamento total."),
-    ("RJ", 1, "EC 90/2021; LC 195/2021", 62, 65, "Alinhamento após o Regime de Recuperação Fiscal."),
-    ("RN", 2, "EC 49/2020; LC 674/2020", 60, 65, "Atenuada: idade da mulher 60 anos, transição suave."),
-    ("RS", 1, "EC 78/2020; LC 15.429/2019", 62, 65, "Alinhamento pleno."),
-    ("RO", 1, "EC 136/2020; LC 1.050/2020", 62, 65, "Alinhamento total."),
-    ("RR", 3, "LC 286/2020 (só alíquota)", 55, 60, "Sem reforma de idade: regras anteriores à EC 103/19."),
-    ("SC", 1, "EC 81/2021; LC 773/2021", 62, 65, "Alinhamento total. Alíquota de 14%."),
-    ("SP", 1, "EC 49/2020; LC 1.354/2020", 62, 65, "Pedágio de 100% e transição de pontos."),
-    ("SE", 2, "EC 49/2020; LC 338/2020", 60, 65, "Atenuada: idade da mulher 60 anos."),
-    ("TO", 3, "LC 132/2021 (só alíquota)", 55, 60, "Sem reforma de idade: regras anteriores à EC 103/19."),
+    ("AC", 1, "EC estadual 52/2019", 62, 65, "Alinhado à EC 103/19.", "Constituição do Acre (legis.ac.gov.br)"),
+    ("AL", 1, "LC 52/2019", 62, 65, "Alinhado à EC 103/19. Alíquota de 14%.", "AL Previdência e Assembleia de AL"),
+    ("AM", 3, "Sem emenda de idade após a EC 103/19", 55, 60, "Sem reforma de idade: regras anteriores à EC 103/19.", "IPEA, TD 3069 (2025) e boletim FIPE"),
+    ("AP", 3, "Sem emenda de idade após a EC 103/19", 55, 60, "Sem reforma de idade: regras anteriores à EC 103/19.", "IPEA, TD 3069 (2025) e boletim FIPE"),
+    ("BA", 2, "EC estadual 26/2020", 61, 64, "Idades próprias (mulher 61, homem 64) e pedágio de 60%.", None),
+    ("CE", 1, "EC estadual 97/2019; LC 210/2019", 62, 65, "Alinhado à EC 103/19 (vigência 19/12/2019).", "Cearáprev (LC 210/2019)"),
+    ("DF", 3, "Sem emenda de idade após a EC 103/19", 55, 60, "Sem reforma de idade: regras anteriores à EC 103/19.", "IPEA, TD 3069 (2025) e boletim FIPE"),
+    ("ES", 1, "EC estadual 114/2019", 62, 65, "Alinhado à EC 103/19.", None),
+    ("GO", 1, "EC estadual 65/2019", 62, 65, "Alinhado à EC 103/19.", "Legislação de Goiás (Casa Civil) e GoiásPrev"),
+    ("MA", 3, "Sem emenda de idade após a EC 103/19", 55, 60, "Sem reforma de idade: regras anteriores à EC 103/19.", "IPEA, TD 3069 (2025) e boletim FIPE"),
+    ("MG", 1, "EC estadual 104/2020; LC 156/2020", 62, 65, "Alinhado à EC 103/19. Alíquotas de 11% a 16%.", "Assembleia de MG (EC 104/2020)"),
+    ("MS", 1, "EC estadual 82/2019", 62, 65, "Alinhado à EC 103/19; até lei própria vale a EC 103/19.", "Legislação de MS (EC 82/2019)"),
+    ("MT", 1, "EC estadual 92/2020", 62, 65, "Alinhado à EC 103/19 (arts. 140-A a 140-F).", "Assembleia de MT (EC 92/2020)"),
+    ("PA", 1, "EC estadual 77/2019", 62, 65, "Alinhado à EC 103/19.", "Legislação do PA (EC 77/2019)"),
+    ("PB", 1, "EC estadual 46/2020", 62, 65, "Alinhado à EC 103/19 (promulgada em 08/2020).", None),
+    ("PR", 1, "EC estadual 45/2019", 62, 65, "Alinhado à EC 103/19: 25 anos de contribuição, 10 no serviço público e 5 no cargo.", "Assembleia do PR (EC 45/2019)"),
+    ("PE", 3, "Sem emenda de idade (reforma de 2019 só nas alíquotas)", 55, 60, "Sem reforma de idade: regras anteriores à EC 103/19.", "IPEA, TD 3069 (2025) e boletim FIPE"),
+    ("PI", 1, "EC estadual 54/2019", 62, 65, "Alinhado à EC 103/19 na regra permanente; transição com pedágio de 50%.", "Legislação do PI (EC 54/2019)"),
+    ("RJ", 1, "EC estadual 90/2021; LC 195/2021", 62, 65, "Alinhado à EC 103/19: 60% da média + 2% por ano acima de 20.", "LC 195/2021 (texto oficial)"),
+    ("RN", 2, "EC estadual 20/2020", 60, 65, "Mulher 60 anos; professor 53 (mulher) e 58 (homem).", "Aprovação na Assembleia do RN (09/2020)"),
+    ("RS", 1, "EC estadual 78/2020; LC 15.429/2019", 62, 65, "Alinhado à EC 103/19.", "Governo do RS (LC 15.429/2019)"),
+    ("RO", 1, "EC estadual 146/2021; LC 1.100/2021", 62, 65, "Alinhado à EC 103/19: 25 anos de contribuição, 10 no serviço público e 5 no cargo.", "Assembleia de RO (LC 1.100/2021)"),
+    ("RR", 3, "Sem emenda de idade após a EC 103/19", 55, 60, "Sem reforma de idade: regras anteriores à EC 103/19.", "IPEA, TD 3069 (2025) e boletim FIPE"),
+    ("SC", 1, "EC estadual 82/2021; LC 773/2021", 62, 65, "Alinhado à EC 103/19.", "Assembleia de SC (EC 82/2021)"),
+    ("SP", 1, "EC estadual 49/2020; LC 1.354/2020", 62, 65, "Alinhado à EC 103/19: pedágio de 100% e pontos.", "Assembleia de SP (EC 49/2020)"),
+    ("SE", 2, "EC estadual 50/2019", 60, 65, "Mulher 60 anos.", None),
+    ("TO", 2, "EC estadual 52/2023; LC 150/2023", 60, 65, "Reforma de 2023: mulher 60 anos.", "Assembleia do TO (2023)"),
 ]
 
 # municípios de exemplo: (UF, com RPPS (instituto próprio), sem RPPS (servidor no INSS))
@@ -66,9 +67,9 @@ MUNICIPIOS = [
 
 def registros() -> list:
     out = []
-    for uf, g, lei, im, ih, obs in ESTADOS:
+    for uf, g, lei, im, ih, obs, conf in ESTADOS:
         out.append({"tipo": "estado", "nome": uf, "uf": uf, "grupo": g, "reforma": "nao" if g == 3 else "sim", "possui_rpps": True, "lei": lei,
-                    "idade_f": im, "idade_m": ih, "obs": obs, "fonte": "base importada (a conferir)"})
+                    "idade_f": im, "idade_m": ih, "obs": obs, "fonte": f"base conferida: {conf}" if conf else "base importada (a conferir)"})
     for uf, com, sem in MUNICIPIOS:
         for n in com.split(", "):
             out.append({"tipo": "municipio", "nome": f"{n}/{uf}", "uf": uf, "possui_rpps": True, "reforma": None, "lei": "", "obs": "Tem instituto de previdência próprio (RPPS): confira se adotou a reforma.",

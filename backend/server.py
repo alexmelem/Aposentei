@@ -15050,7 +15050,9 @@ async def _entes_seed():
     import entes_rpps_base as _eb
     for x in _eb.registros():
         k = _ente_chave(x["tipo"], x["nome"])
-        await db.entes_rpps.update_one({"chave": k}, {"$setOnInsert": {**x, "chave": k, "atualizado_em": now_utc()}}, upsert=True)
+        r = await db.entes_rpps.update_one({"chave": k, "fonte": {"$regex": "^base "}}, {"$set": {**x, "chave": k, "atualizado_em": now_utc()}})
+        if not r.matched_count:  # o que a equipe já editou não é sobrescrito
+            await db.entes_rpps.update_one({"chave": k}, {"$setOnInsert": {**x, "chave": k, "atualizado_em": now_utc()}}, upsert=True)
 
 
 @app.on_event("startup")
