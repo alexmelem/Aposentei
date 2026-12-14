@@ -14936,7 +14936,7 @@ def _juntar_leituras(partes: list) -> dict:
             if not isinstance(v, dict):
                 continue
             ini, emp = str(v.get("inicio") or "").strip(), re.sub(r"\W", "", str(v.get("empregador") or "").lower())[:10]
-            k = next((x for x in por if ini and x[0] == ini and (not emp or not x[1] or x[1] == emp)), None)  # mesma admissão (e mesmo empregador, se lido)
+            k = next((x for x in por if ini and x[0] == ini and (not emp or not x[1] or x[1] == emp or not v.get("fim") or not por[x].get("fim"))), None)  # mesma admissão; nome lido diferente numa página sem saída = mesmo contrato
             if k is None:
                 por[(ini or f"_{len(por)}", emp)] = v
             else:  # junta: o que uma página leu e a outra não
