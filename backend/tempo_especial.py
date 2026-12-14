@@ -4,7 +4,13 @@ No espaço do advogado sai também o parecer jurídico, como minuta para revisã
 
 TRANSCREVE = ("Transcreva integralmente o texto deste documento previdenciário/trabalhista (CNIS, carteira de trabalho, PPP ou LTCAT), "
               "na ordem em que aparece, mantendo datas, nomes de empresas, cargos, setores, agentes nocivos, intensidades, técnicas, EPI, CA, "
-              "responsáveis técnicos e assinaturas. Sem comentários.")
+              "responsáveis técnicos e assinaturas. Sem comentários, sem saudação e sem resumo: só o texto da página. "
+              "Documento digitalizado ou manuscrito: leia com atenção a letra à mão e os carimbos. Na carteira de trabalho, transcreva cada contrato no formato "
+              "“Empregador: … | CNPJ/CEI: … | Cargo/função: … | CBO: … | Admissão: dd/mm/aaaa | Saída: dd/mm/aaaa | Remuneração: …”, e também as páginas de "
+              "alterações de salário, férias e anotações gerais (mudança de cargo ou de setor, insalubridade, periculosidade). No PPP, transcreva cada período "
+              "da seção de lotação/atribuição e da seção 15 (fatores de risco: tipo, agente, intensidade/concentração, técnica, EPC/EPI eficaz, CA) e os "
+              "responsáveis pelos registros ambientais (nome, conselho e período). Datas sempre como dd/mm/aaaa. Trecho que não dá para ler: escreva [ilegível]; "
+              "nunca invente. Página em branco ou só com carimbo: escreva [página sem anotações].")
 
 PROMPT = (
     "Você é um software de análise técnica de TEMPO ESPECIAL previdenciário. Recebe o texto do CNIS, da Carteira de Trabalho (CTPS), do(s) PPP(s) e do(s) LTCAT(s), "

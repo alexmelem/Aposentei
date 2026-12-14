@@ -14845,7 +14845,7 @@ def _json_de(raw: str) -> dict:
 
 async def _ler_doc(d: dict, prompt: str, cache: str) -> dict:
     """Lê um documento enviado (texto do PDF ou imagem) com a IA e guarda a leitura no próprio documento."""
-    if d.get(cache):
+    if d.get(cache) and d.get(f"{cache}_v") == 2:  # v2: documento escaneado lido pela imagem de cada página (leituras antigas são refeitas uma vez)
         return d[cache]
     import io
     content, mime = await run_in_threadpool(_get_object_sync, d["storage_path"])
@@ -14862,11 +14862,12 @@ async def _ler_doc(d: dict, prompt: str, cache: str) -> dict:
             if c and c["vinculos"] and any(v["remuneracoes"] for v in c["vinculos"]):
                 out = c if prompt == _ficha.PROMPT_CNIS else _cnis_txt.para_simulacao(c)
                 if not d["doc_id"].startswith("ficha:"):
-                    await db.documents.update_one({"doc_id": d["doc_id"]}, {"$set": {cache: out}})
+                    await db.documents.update_one({"doc_id": d["doc_id"]}, {"$set": {cache: out, f"{cache}_v": 2}})
                 return out
     text = text[:60000]
+    pdf = mime == "application/pdf" or content[:4] == b"%PDF"
     try:
-        if len(text.strip()) >= 200:
+        if not (pdf and _texto_ruim(text, await run_in_threadpool(_pdf_n_paginas, content))) and len(text.strip()) >= 200:
             out = _json_de(await _llm_send(prompt, text, doc=True))
         elif mime == "application/pdf" or content[:4] == b"%PDF":  # PDF de fotos (ex.: carnê inteiro): uma leitura por página, depois junta
             pags = await run_in_threadpool(_pdf_paginas_jpeg, content, 40)
@@ -14885,18 +14886,36 @@ async def _ler_doc(d: dict, prompt: str, cache: str) -> dict:
         logger.warning("leitura %s falhou: %s", cache, e)
         raise HTTPException(status_code=502, detail={"codigo": "LD-01", "texto": "A leitura do documento falhou agora. Tente de novo em alguns minutos. Nada foi cobrado a mais."})
     if out:
-        await db.documents.update_one({"doc_id": d["doc_id"]}, {"$set": {cache: out}})
+        await db.documents.update_one({"doc_id": d["doc_id"]}, {"$set": {cache: out, f"{cache}_v": 2}})
     return out
 
 
-def _pdf_paginas_jpeg(data: bytes, limite: int) -> list:
+def _texto_ruim(text: str, paginas: int) -> bool:
+    """Camada de texto de documento digitalizado (carteira, PPP escaneado): pouco texto por página ou OCR picado
+    (“N o m e”, “Data1 9 1 0”). Nesses casos a leitura vai pela imagem de cada página, que acerta muito mais."""
+    tk = re.findall(r"\S+", text or "")
+    if len((text or "").strip()) < 200 or not tk:
+        return True
+    soltos = sum(1 for x in tk if len(x) == 1) / len(tk)
+    return soltos > 0.12 or len(text) / max(1, paginas) < 600  # extrato digital: milhares de caracteres por página; carteira escaneada: poucas centenas
+
+
+def _pdf_n_paginas(data: bytes) -> int:
+    import io
+    with suppress(Exception):
+        from pypdf import PdfReader
+        return len(PdfReader(io.BytesIO(data)).pages)
+    return 1
+
+
+def _pdf_paginas_jpeg(data: bytes, limite: int, escala: float = 2.0) -> list:
     import io
     import pypdfium2 as pdfium
     with _PDFIUM_LOCK:  # pdfium não é thread-safe
         pdf, out = pdfium.PdfDocument(data), []
         for i in range(min(len(pdf), limite)):
             buf = io.BytesIO()
-            pdf[i].render(scale=1.6).to_pil().convert("RGB").save(buf, "JPEG", quality=80)
+            pdf[i].render(scale=escala).to_pil().convert("RGB").save(buf, "JPEG", quality=82)  # letra miúda e manuscrita legível
             out.append(buf.getvalue())
         pdf.close()
     return out
@@ -14911,6 +14930,18 @@ def _juntar_leituras(partes: list) -> dict:
                 out.setdefault(k, []).extend(v)
             elif v not in (None, "", {}) and not out.get(k):
                 out[k] = v
+    if isinstance(out.get("vinculos"), list):  # o mesmo contrato aparece em mais de uma página (contrato, alteração de salário, anotações): fica um só, o mais completo
+        por: dict = {}
+        for v in out["vinculos"]:
+            if not isinstance(v, dict):
+                continue
+            ini, emp = str(v.get("inicio") or "").strip(), re.sub(r"\W", "", str(v.get("empregador") or "").lower())[:10]
+            k = next((x for x in por if ini and x[0] == ini and (not emp or not x[1] or x[1] == emp)), None)  # mesma admissão (e mesmo empregador, se lido)
+            if k is None:
+                por[(ini or f"_{len(por)}", emp)] = v
+            else:  # junta: o que uma página leu e a outra não
+                por[k] = {**v, **{c: x for c, x in por[k].items() if x not in (None, "", [], {})}}
+        out["vinculos"] = list(por.values())
     return out
 
 
@@ -15438,20 +15469,26 @@ import criterios as _crit  # noqa: E402
 async def _te_texto(data: bytes, mime: str) -> str:
     if mime == "application/pdf" or data[:4] == b"%PDF":
         txt = await run_in_threadpool(_texto_pdf, data)
-        if len(txt.strip()) >= 200:
+        if not _texto_ruim(txt, await run_in_threadpool(_pdf_n_paginas, data)):
             return txt[:60000]
-        pags = await run_in_threadpool(_pdf_paginas_jpeg, data, 12)
-        partes = await asyncio.gather(*[_analyze_image_ai(p, "image/jpeg", _te.TRANSCREVE) for p in pags], return_exceptions=True)
-        return "\n".join(p for p in partes if isinstance(p, str))[:60000]
+        pags = await run_in_threadpool(_pdf_paginas_jpeg, data, 30)  # carteira inteira (até 30 páginas), cada página transcrita pela imagem
+        lim = asyncio.Semaphore(5)
+
+        async def _pag(i, p):
+            async with lim:
+                return f"--- página {i} ---\n" + await _analyze_image_ai(p, "image/jpeg", _te.TRANSCREVE)
+        partes = await asyncio.gather(*[_pag(i, p) for i, p in enumerate(pags, 1)], return_exceptions=True)
+        out = "\n".join(p for p in partes if isinstance(p, str))
+        return (out if out.strip() else txt)[:60000]
     return (await _analyze_image_ai(data, mime, _te.TRANSCREVE))[:60000]
 
 
 async def _te_doc_texto(d: dict) -> str:
-    if d.get("texto_te"):
+    if d.get("texto_te") and d.get("texto_te_v") == 2:  # v2: carteira/PPP escaneados lidos pela imagem de cada página
         return d["texto_te"]
     content, mime = await run_in_threadpool(_get_object_sync, d["storage_path"])
     t = await _te_texto(content, d.get("content_type") or mime)
-    await db.documents.update_one({"doc_id": d["doc_id"]}, {"$set": {"texto_te": t}})
+    await db.documents.update_one({"doc_id": d["doc_id"]}, {"$set": {"texto_te": t, "texto_te_v": 2}})
     return t
 
 
