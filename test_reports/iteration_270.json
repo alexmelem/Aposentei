@@ -1,0 +1,42 @@
+{
+  "summary": "Tested iter270 (PDFs now meant to use the new relatorio_pdf model, on-screen RelatorioTopo, collapsible sections, manual GPS entry, tempo especial 'sem saldo' message). Backend: all 8 PDF endpoints return 200 application/pdf starting with %PDF. With short seeded data, relatorio, revisao, pagamentos, PPP parecer, conference pdf and conference parecer pdf all render the new model (blue band 'RELATÓRIO PARA O CLIENTE' or 'PARECER TÉCNICO', masked CPF ***). HIGH bug: relatorio_pdf.gerar raises reportlab LayoutError whenever one block (achados, a section's paragraphs, or the roteiro) is taller than a page. _pdf_modelo catches it and quietly uses the OLD model, so long reports still come out in the old layout. That is exactly the user's complaint. A real motor conference (32 pendências) always falls back to the old PDF. The transferências PDF uses the same _motor_pdf, so it is affected too. Regression: test_iter270 21/21, test_iter267 and test_iter268 pass when run serially, test_iter269 3/3 after re-running ui_setup_iter269. Frontend at 390x844: revisao and pagamento screens show servico-rev/servico-pag -topo/-ficha/-resumo with the masked CPF. All Recolhivel sections start closed, and servico-rev-itens-toggle and servico-pag-achados-toggle open them. PassosMarcaveis starts closed. Simulação manual mode: GuiasManual appears only after 'Usar estes vínculos'. Entering 01/2015–12/2016, R$ 282,40, code 1007 shows '24 meses incluídos. Salário de contribuição usado: R$ 1.412,00' and adds a 'Contribuições pagas por guia (GPS)' vínculo plus 24 remunerações. Docs mode with the seeded leitura shows guias-docs-abrir and avisos-fim closed (opens with the toggle), and CNIS dedup works ('1 mês já estava no CNIS'). FAIL: tempo especial with te_erro does NOT show the 'sem saldo' message when the page loads. RelatorioEspecial and the conferencia RelatorioExtra headers render, but on /conferencia the report header appears BELOW the item list.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "relatorio_pdf.gerar (all PDFs: /api/conferencia/motor/{id}/pdf, /api/office/transferencias/{t}/relatorio/{m}/pdf, and any long revisão/pagamentos/PPP/conference/relatorio)", "issue": "Each block is wrapped in a single-cell Table/_card (e.g. 'Pontos analisados e pendências' at relatorio_pdf.py:117-126, and _secao and roteiro inside KeepTogether/_card). A block taller than one page raises reportlab LayoutError ('Flowable <Table 1 rows x 1 cols(tallest row 812.5)> too large on page 2'). _pdf_modelo / _motor_pdf / _conference_pdf_novo catch the error and use the OLD model, so long reports never come out in the new layout. Reproduced with the real motor saida (32 pendências) and with synthetic data: 40 achados, a section with 40 long paragraphs, 30 roteiro steps. Backend log: 'motor pdf novo' / 'pdf modelo novo' tracebacks.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/revisao/consumidor/pdf", "issue": "The 'antigo' fallback paras are built with r['beneficio'], r['dib'], r['resumo'], r['linha_juridica'] and x['trecho'] (KeyError-prone) BEFORE the new model is tried. A result missing any of these keys gives a 500 even though the new model uses .get(). Same in pagamentos_pdf with r['resumo'], r['achados'], r['descontos']."},
+      {"endpoint": "tests/ui_setup_iter270.py cleanup", "issue": "Does not remove pagamentos_consumidor, conferences or relatorios for the TEST users (I removed my own seeds by id)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "AnaliseEspecial (tempo especial, consumer)", "issue": "On load, GET /tempo-especial/consumidor/ultimo returns status 'erro' with erro '...está sem saldo agora...', but the mount effect (AnaliseEspecial.tsx:48) only calls setJob(o). setErr runs only inside acompanhar() (line 43). After reopening the screen the user sees no error at all, and servico-especial-erro is missing. Fix: in the ultimo handler, when o.status==='erro', apply the same setErr logic as line 43.", "testID": "servico-especial-erro", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/conferencia", "issues": ["RelatorioExtra (with the RelatorioTopo header 'Aposentei! / RELATÓRIO PARA O CLIENTE') is rendered AFTER the list of itens (conferencia.tsx:168), so the 'topo' header sits in the middle of the report. The item list is also not collapsible here, unlike the other screens.", "RelatorioExtra returns null when the result has no resumo_cliente, tempo, cenarios or plano_acao, so older conferences get no new-model header at all."]},
+      {"screen": "Recolhivel / SecaoCard (web)", "issues": ["accessibilityState={{expanded}} is not rendered as aria-expanded on web (the attribute is null). Use the aria-expanded prop for screen readers."]},
+      {"screen": "relatorio-caso-especial", "issues": ["The RelatorioTopo ficha leaves out the masked CPF because cliente=r.segurado is passed. Screen and PDF are inconsistent (the PDF shows the CPF).", "The KPI 'Conclusão: Possível' is shown in amber/warning color although it is a positive result."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter271_pdfs_novo_modelo.py", "/app/test_reports/pytest/pytest_iter271.xml"],
+  "action_items": [
+    "HIGH: Make relatorio_pdf.gerar split long blocks across pages. Do not wrap achados, section paragraphs or roteiro in one single-cell Table/_card or KeepTogether. Emit one card per item, or use a multi-row Table (one row per point) so reportlab can split by row. Then confirm that test_iter271_pdfs_novo_modelo.py::test_motor_pdf_novo and test_gerar_conteudo_longo[*] pass.",
+    "HIGH: AnaliseEspecial.tsx:48 must show the error (including the 'sem saldo' text) when /tempo-especial/consumidor/ultimo returns status 'erro'.",
+    "On /conferencia, render RelatorioExtra (the topo header) ABOVE the item list and put the itens in a Recolhivel that starts closed.",
+    "Build the 'antigo' paras in revisao_pdf and pagamentos_pdf with .get() (or only inside the fallback path) so missing keys cannot cause a 500."
+  ],
+  "critical_code_review_comments": [
+    "_pdf_modelo's silent fallback hides layout errors. Consider logging a metric or alert, because this is how 'reports not in the new model' reached the user.",
+    "server.py is about 24.9k lines. It is far beyond the 700-line guideline and should be split into routers."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter271_pdfs_novo_modelo.py (new)"],
+  "success_rate": {"backend": "PDF suite 10/14 (4 fail: motor + 3 long-content gerar cases); regression 270/267/268/269 all pass (267/268 flaky only under -n 2 parallel due to shared state)", "frontend": "~88% (7/8 requested checks pass; tempo especial 'sem saldo' on load fails)"},
+  "seed_data_creation": "Created TEST data on the iter270 TEST account: servico_pedidos sp_TEST271*, conferences conf_TEST271*, ppp_analyses ppp_TEST271*, conferencias_motor mc_TEST271*, revisoes/pagamentos_consumidor, and tempo_especial te_TEST271UIok. All deleted by id/user. ui_setup_iter270 cleanup 298FE and ui_setup_iter269 cleanup A3F00 were run.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Auth on web: localStorage inss_facil_token must be JSON.stringify(token), otherwise storage parse fails and the user is not logged in. Set private_ack_v6_<uid>='1'. The iter270 accounts were cleaned, so run `python3 backend/tests/ui_setup_iter270.py` again before test_iter270 or test_iter271. test_iter269 needs a fresh ui_setup_iter269.py. Run 267/268 with -n 0 (they are flaky in parallel).",
+  "rca_of_issue": "PDF 'not in new model': relatorio_pdf.py puts whole lists inside one Table cell (_card), and reportlab cannot split a single cell across pages. LayoutError is raised, then _pdf_modelo/_motor_pdf catch it and render _render_pdf/_motor_pdf_antigo (old layout). Repro: GET /api/conferencia/motor/{id}/pdf for any motor with ~30 pendências. Backend log shows 'motor pdf novo' LayoutError. Tempo especial: the error message is set only in the polling callback, not on the initial /ultimo load."
+}

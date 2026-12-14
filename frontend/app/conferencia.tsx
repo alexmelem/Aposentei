@@ -17,6 +17,7 @@ import { CpfNaHora } from "@/src/components/servico/CpfNaHora";
 import { RelatorioExtra } from "@/src/components/servico/RelatorioExtra";
 import { compraNoApp } from "@/src/utils/compras";
 import { abrirPagamento } from "@/src/utils/pagamento";
+import { Recolhivel } from "@/src/components/servico/Recolhivel";
 
 const brl = (v: number) => `R$ ${Number(v || 0).toFixed(2).replace(".", ",")}`;
 type Task = { tipo: string; descricao: string; done?: boolean };
@@ -131,6 +132,8 @@ export default function Conferencia() {
           {last ? (
             <View style={styles.card} testID="conference-result">
               <Text style={styles.b}>{last.result.beneficio || "Conferência"} · {new Date(last.created_at).toLocaleDateString("pt-BR")}</Text>
+              <RelatorioExtra r={last.result} confId={last.conf_id} />
+              <Recolhivel titulo={`Itens conferidos (${last.result.itens.length})`} resumo={`${last.result.itens.filter((x: any) => !String(x.situacao || "").toLowerCase().startsWith("cumprido")).length} com pendência`} testID="conference-itens">
               {last.result.itens.map((it, i) => {
                 const ok = /^cumprido/i.test(it.situacao);
                 return (
@@ -165,7 +168,7 @@ export default function Conferencia() {
                   </View>
                 );
               })}
-              <RelatorioExtra r={last.result} confId={last.conf_id} />
+              </Recolhivel>
               {last.result.sintese?.length ? (<>
                 <Text style={[styles.b, { marginTop: spacing.sm }]}>Síntese matemática</Text>
                 {last.result.sintese.map((s, i) => <Text key={i} style={styles.t}>• {s.item}: <Text style={{ fontWeight: "800" }}>{s.efeito}</Text></Text>)}

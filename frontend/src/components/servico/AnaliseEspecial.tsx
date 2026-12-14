@@ -45,7 +45,7 @@ export function AnaliseEspecial({ modo, caseId, slug = "relatorio-caso-especial"
   }, [base, modo]);
   useEffect(() => {
     carregarDocs();
-    if (modo === "consumidor") api<any>(`${base}/ultimo`).then((o) => { if (o?.te_id) { setJob(o); if (o.status === "processando") acompanhar(o.te_id); } }).catch(() => {});
+    if (modo === "consumidor") api<any>(`${base}/ultimo`).then((o) => { if (o?.te_id) { setJob(o); if (o.status === "processando") acompanhar(o.te_id); else if (o.status === "erro") setErr(o.erro || "Não foi possível concluir a análise. Confira se os arquivos estão legíveis e tente de novo."); } }).catch(() => {});
     else api<any>(`/office/consultas/servico/${slug}?case_id=${encodeURIComponent(caseId || "")}`).then((c) => {
       setCq(c?.consulta_id ? c : null);
       if (c?.te_id) acompanhar(c.te_id);

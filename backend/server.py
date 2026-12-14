@@ -15957,19 +15957,20 @@ async def revisao_pdf(user=Depends(get_user)):
     r = ((await db.revisoes_consumidor.find_one({"user_id": user["user_id"]}, {"_id": 0})) or {}).get("resultado")
     if not r:
         raise HTTPException(status_code=404, detail="sem_resultado")
-    paras = [f"Titular: {user.get('name') or '-'}", f"Benefício: {r['beneficio'] or '-'} · Início: {r['dib'] or '-'}", "", r["resumo"], ""]
+    r.setdefault("itens", [])
+    paras = [f"Titular: {user.get('name') or '-'}", f"Benefício: {r.get('beneficio') or '-'} · Início: {r.get('dib') or '-'}", "", r.get("resumo") or "", ""]
     for x in r["itens"]:
-        paras += [f"{x['hipotese']} — {x['rotulo']}", x["motivo"] or "", (f"Trecho: “{x['trecho']}”" if x["trecho"] else ""),
-                  ("Falta: " + ", ".join(f["nome"] for f in x["faltam"])) if x["faltam"] else "", ""]
+        paras += [f"{x.get('hipotese')} — {x.get('rotulo')}", x.get("motivo") or "", (f"Trecho: “{x['trecho']}”" if x.get("trecho") else ""),
+                  ("Falta: " + ", ".join(f["nome"] for f in x["faltam"])) if x.get("faltam") else "", ""]
     paras += _passos_pdf(list(r.get("proximos") or []) + ["Pedir a revisão no Meu INSS (serviço “Revisão”), anexando este relatório e os documentos que faltavam.",
-                                                        "Acompanhar o pedido e responder exigências em até 30 dias; o prazo para pedir revisão é de 10 anos desde o primeiro pagamento."]) + ["", r["linha_juridica"]]
+                                                        "Acompanhar o pedido e responder exigências em até 30 dias; o prazo para pedir revisão é de 10 anos desde o primeiro pagamento."]) + ["", r.get("linha_juridica") or ""]
     nivel = {"indicio": "ok", "sem_indicio": "alerta", "precisa_documento": "erro"}
     rel = {"titulo": "Conferência para revisão do benefício",
            "resumo": [{"rotulo": "Resultado", "valor": "Positivo para a revisão" if r.get("indicios") else ("Inconclusivo" if r.get("inconclusivo") else "Sem sinal de diferença")},
                       {"rotulo": "Pontos que podem aumentar o benefício", "valor": str(r.get("indicios") or 0)},
                       {"rotulo": "Benefício", "valor": r.get("beneficio") or "—"}, {"rotulo": "Início (DIB)", "valor": r.get("dib") or "—"}]
                      + ([{"rotulo": "Valor inicial (RMI)", "valor": str(r["rmi"])}] if r.get("rmi") else []),
-           "achados": [{"nivel": nivel.get(x["situacao"], "alerta"), "texto": f"{x['hipotese']} — {x['rotulo']}. " + " ".join(y for y in (x.get("motivo"), f"Trecho: “{x['trecho']}”" if x.get("trecho") else "",
+           "achados": [{"nivel": nivel.get(x.get("situacao"), "alerta"), "texto": f"{x.get('hipotese')} — {x.get('rotulo')}. " + " ".join(y for y in (x.get("motivo"), f"Trecho: “{x['trecho']}”" if x.get("trecho") else "",
                         ("Falta: " + ", ".join(f["nome"] for f in x["faltam"])) if x.get("faltam") else "") if y)} for x in r["itens"]],
            "secoes": [{"titulo": "Em poucas palavras", "paragrafos": [r.get("resumo") or ""]}, {"titulo": "Linha jurídica", "paragrafos": [r.get("linha_juridica") or ""]}],
            "roteiro": [{"texto": x} for x in list(r.get("proximos") or []) + ["Pedir a revisão no Meu INSS (serviço “Revisão”), anexando este relatório e os documentos que faltavam.",
@@ -16023,8 +16024,8 @@ async def pagamentos_pdf(user=Depends(get_user)):
     r = ((await db.pagamentos_consumidor.find_one({"user_id": user["user_id"]}, {"_id": 0})) or {}).get("resultado")
     if not r:
         raise HTTPException(status_code=404, detail="sem_resultado")
-    paras = [f"Titular: {user.get('name') or '-'}", f"Benefício: {r.get('beneficio') or '-'} · Período lido: {r.get('periodo') or '-'}", "", r["resumo"], ""]
-    paras += [f"• {a['texto']}" for a in r["achados"]] + _passos_pdf(list(r.get("como_pedir") or []) + ["Acompanhar o pedido no Meu INSS e responder exigências em até 30 dias."])
+    paras = [f"Titular: {user.get('name') or '-'}", f"Benefício: {r.get('beneficio') or '-'} · Período lido: {r.get('periodo') or '-'}", "", r.get("resumo") or "", ""]
+    paras += [f"• {a.get('texto') or ''}" for a in r.get("achados") or []] + _passos_pdf(list(r.get("como_pedir") or []) + ["Acompanhar o pedido no Meu INSS e responder exigências em até 30 dias."])
     paras += ["", "Documento de apoio feito a partir do extrato enviado. Não substitui a análise de um advogado."]
     rel = {"titulo": "Conferência de pagamentos do benefício",
            "resumo": [{"rotulo": "Período lido", "valor": r.get("periodo") or "—"}, {"rotulo": "Pontos encontrados", "valor": str(len(r.get("achados") or []))},

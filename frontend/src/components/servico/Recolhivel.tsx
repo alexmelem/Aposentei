@@ -9,7 +9,7 @@ export function Recolhivel({ titulo, resumo, children, testID, cor = colors.bord
   const [aberto, setAberto] = useState(inicial);
   return (
     <View style={[s.box, { borderColor: cor }]} testID={testID}>
-      <Pressable testID={`${testID}-toggle`} onPress={() => setAberto(!aberto)} style={s.head} accessibilityRole="button" accessibilityState={{ expanded: aberto }}
+      <Pressable testID={`${testID}-toggle`} onPress={() => setAberto(!aberto)} style={s.head} accessibilityRole="button" accessibilityState={{ expanded: aberto }} aria-expanded={aberto}
         accessibilityLabel={`${titulo}. ${aberto ? "Toque para recolher" : "Toque para abrir"}`}>
         <View style={{ flex: 1, gap: 2 }}>
           <Text style={s.t}>{titulo}</Text>

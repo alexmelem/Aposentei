@@ -41,9 +41,12 @@ def _p(t, st="b"):
 
 
 def _card(conteudo, w=W, borda=BORDA, larg=1, fundo=C.white, pad=12):
-    t = Table([[conteudo]], colWidths=[w])
+    # uma linha por item: o cartão longo pode quebrar de página (cartão de uma célula maior que a página derruba o PDF)
+    linhas = [[x] for x in conteudo] if isinstance(conteudo, list) and conteudo else [[conteudo]]
+    t = Table(linhas, colWidths=[w], splitByRow=1)
     t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), larg, borda), ("BACKGROUND", (0, 0), (-1, -1), fundo), ("ROUNDEDCORNERS", [8, 8, 8, 8]),
-                           ("LEFTPADDING", (0, 0), (-1, -1), pad), ("RIGHTPADDING", (0, 0), (-1, -1), pad), ("TOPPADDING", (0, 0), (-1, -1), pad), ("BOTTOMPADDING", (0, 0), (-1, -1), pad)]))
+                           ("LEFTPADDING", (0, 0), (-1, -1), pad), ("RIGHTPADDING", (0, 0), (-1, -1), pad), ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+                           ("TOPPADDING", (0, 0), (-1, 0), pad), ("BOTTOMPADDING", (0, -1), (-1, -1), pad)]))
     return t
 
 
@@ -174,8 +177,8 @@ def gerar(r: dict, *, logo_png: bytes | None, nome_marca: str = "Aposentei!", cl
         story += [_p(tab.get("titulo") or "Detalhe", "h"), Spacer(1, 6), t, Spacer(1, 12)]
     rot = r.get("roteiro") or []
     if rot:
-        story += [KeepTogether([_secao("Próximos passos recomendados", [Paragraph(f"<b>{i}.</b> " + (f"<b>{_e(p.get('onde'))}</b> — " if p.get("onde") else "") + _e(p.get("texto") or ""), ST["b"])
-                                                                         for i, p in enumerate(rot, 1)])]), Spacer(1, 12)]
+        story += [(_secao("Próximos passos recomendados", [Paragraph(f"<b>{i}.</b> " + (f"<b>{_e(p.get('onde'))}</b> — " if p.get("onde") else "") + _e(p.get("texto") or ""), ST["b"])
+                                                                         for i, p in enumerate(rot, 1)])), Spacer(1, 12)]
     if r.get("texto"):
         story += [_secao("Texto pronto", [_p(r["texto"])]), Spacer(1, 12)]
     if r.get("documentos_enviados"):

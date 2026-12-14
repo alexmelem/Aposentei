@@ -6,7 +6,7 @@ import { RelatorioTopo } from "./RelatorioTopo";
 
 /** Partes do relatório que deixam o caso direcionado: resumo simples, tempo, cenários e plano de ação em ordem. */
 export function RelatorioExtra({ r, confId }: { r: any; confId?: string }) {
-  if (!r?.resumo_cliente && !r?.tempo && !r?.cenarios?.length && !r?.plano_acao?.length) return null;
+  if (!r?.resumo_cliente && !r?.tempo && !r?.cenarios?.length && !r?.plano_acao?.length && !r?.itens?.length) return null;
   const tp = r.tempo || {};
   return (
     <View style={{ gap: spacing.sm }} testID="relatorio-extra">
