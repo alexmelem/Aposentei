@@ -17930,6 +17930,13 @@ async def servico_pagina(slug: str, user=Depends(get_user)):
                 ped["invoice_url"] = ab[0].get("invoiceUrl")
     enviados = await _kinds_enviados(user["user_id"])
     ex = _exg.exigencias(slug, enviados)
+    if ex:  # os arquivos já enviados de cada tipo, para o cliente ver e excluir aqui mesmo
+        arqs: dict = {}
+        async for d in db.documents.find({"user_id": user["user_id"], "kind": {"$in": [x["kind"] for x in ex]}, "generated": {"$ne": True}, "legal_internal": {"$ne": True}},
+                                         {"_id": 0, "doc_id": 1, "kind": 1, "filename": 1, "created_at": 1}).sort("created_at", DESCENDING).limit(60):
+            arqs.setdefault(d["kind"], []).append({"doc_id": d["doc_id"], "nome": d.get("filename") or "arquivo", "em": _aware(d["created_at"]).isoformat() if d.get("created_at") else None})
+        for x in ex:
+            x["arquivos"] = arqs.get(x["kind"], [])[:6]
     aceite = await db.docs_aceites.find_one({"user_id": user["user_id"], "slug": slug}, {"_id": 0, "faltando": 1, "at": 1})
     of = await _ofertas(user["user_id"])
     oferta = {"pct": OFERTA_PCT, "preco_oferta_centavos": int(round((item.get("preco_centavos") or 0) * (100 - OFERTA_PCT) / 100))} if False else None  # v4: sem preço avulso, sem oferta de desconto

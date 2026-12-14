@@ -32,6 +32,7 @@ import { useAuth } from "@/src/utils/auth";
 import { compraNoApp } from "@/src/utils/compras";
 import { abrirPagamento } from "@/src/utils/pagamento";
 import { Balao } from "@/src/components/servico/Balao";
+import { ArquivoEnviado } from "@/src/components/servico/ArquivoEnviado";
 
 const brl = (c?: number | null) => (c == null ? "" : `R$ ${(c / 100).toFixed(2).replace(".", ",").replace(",00", "")}`);
 // o que cada serviço entrega, mostrado na página de pagamento
@@ -52,7 +53,7 @@ const RESULTA: Record<string, string[]> = {
 };
 
 const FORMAS = [["PIX", "Pix", "Confirmação em minutos"], ["BOLETO", "Boleto", "Compensa em até 3 dias úteis"], ["CREDIT_CARD", "Cartão de crédito", "Confirmação imediata"]];
-type Ex = { kind: string; label: string; formato: string; obrigatorio: boolean; essencial?: boolean; enviado: boolean };
+type Ex = { kind: string; label: string; formato: string; obrigatorio: boolean; essencial?: boolean; enviado: boolean; arquivos?: { doc_id: string; nome: string; em?: string | null }[] };
 
 /** Serviço pago: primeiro o pagamento; confirmado, a página do serviço com o documento exigido para começar. */
 export default function Servico() {
@@ -118,6 +119,7 @@ export default function Servico() {
                   <View style={{ flex: 1, gap: 4 }}>
                     <Text style={s.formaT}>{d.label}{d.essencial ? " (essencial)" : d.obrigatorio ? "" : " (se tiver)"}</Text>
                     <Text style={s.small}>{d.enviado ? "Recebido (já está em Meus documentos e vale para todos os serviços)" : d.formato}</Text>
+                    {(d.arquivos || []).map((a) => <ArquivoEnviado key={a.doc_id} a={a} onExcluido={load} />)}
                     {!d.enviado ? <EnviarDoc kind={d.kind} onSent={load} testID={`exig-enviar-${d.kind}`} />
                       : atualizar === d.kind ? <EnviarDoc kind={d.kind} onSent={() => { setAtualizar(null); load(); }} testID={`exig-atualizar-${d.kind}`} />
                       : <Pressable testID={`exig-novo-${d.kind}`} onPress={() => setAtualizar(d.kind)} style={{ minHeight: 44, justifyContent: "center" }} accessibilityRole="button"><Text style={[s.small, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline" }]}>Enviar arquivo novo (atualizar)</Text></Pressable>}
