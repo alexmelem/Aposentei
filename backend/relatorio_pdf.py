@@ -233,17 +233,54 @@ def _barra_resumo(ok, total):
     return _tab([cels], larg, [("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 5), *est])
 
 
-def _auditoria(ach, crit, ltcat):
-    """Auditoria de provas: eixo/documento, status, diagnóstico objetivo e fundamentação legal."""
-    cw = [W * 0.24, W * 0.14, W * 0.36, W * 0.26]
-    cab, est = _cabeca_tabela(["Eixo / documento", "Status", "Diagnóstico objetivo", "Fundamentação legal"], cw)
-    linhas = [cab]
+def _curto(txt, n=230):
+    """Texto conciso: até n caracteres, cortando no fim de uma frase quando possível."""
+    t = " ".join(str(txt or "").split())
+    if len(t) <= n:
+        return t
+    corte = max(t.rfind(". ", 0, n), t.rfind("; ", 0, n))
+    return (t[:corte + 1] if corte > n * 0.5 else t[:n].rsplit(" ", 1)[0] + "…").strip()
 
-    def add(eixo, status, tom, diag, base):
-        linhas.append([Paragraph(f"<b>{_e(eixo)}</b>", ST["b"]), _pill(status, tom, cw[1] - 10), _p(diag, "b"), _p(base or "—", "s")])
+
+_FAZER = ("Como corrigir:", "Falta:", "Enviar:", "Pode resultar em:", "A favor:", "O que fazer:")
+
+
+def _barra_status(cont):
+    """Barra empilhada com a contagem por situação (verde, laranja, vermelho, cinza)."""
+    partes = [(n, rot, cor) for n, rot, cor in cont if n]
+    tot = sum(n for n, *_ in partes) or 1
+    cels, larg, est = [], [], []
+    for k, (n, rot, cor) in enumerate(partes):
+        w = max(70, W * n / tot)
+        cels.append(Paragraph(f"<b>{n} {_e(rot)}</b>", ParagraphStyle(f"bs{k}", parent=ST["s"], textColor=C.white, alignment=1)))
+        larg.append(w)
+        est.append(("BACKGROUND", (k, 0), (k, 0), cor))
+    if not cels:
+        return Spacer(1, 1)
+    f = W / sum(larg)
+    return _tab([cels], [x * f for x in larg], [("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 5), *est])
+
+
+def _quadro(linhas_in, cols=("Item", "Situação", "O que foi encontrado", "O que fazer / base legal")):
+    """Quadro conciso: item, selo da situação, o encontrado em poucas palavras e o que fazer (ou a base legal)."""
+    cw = [W * 0.25, W * 0.13, W * 0.36, W * 0.26]
+    cab, est = _cabeca_tabela(list(cols), cw)
+    linhas = [cab]
+    for x in linhas_in:
+        linhas.append([Paragraph(f"<b>{_e(_curto(x.get('item'), 110))}</b>" + (f"<br/><font size='6.6' color='#5E6772'>{_e(_curto(x['sub'], 90))}</font>" if x.get("sub") else ""), ST["b"]),
+                       _pill(x.get("status") or "—", x.get("tom") or "neutro", cw[1] - 10), _p(_curto(x.get("encontrado"), 230) or "—", "s"),
+                       _p(_curto(x.get("fazer"), 200) or "—", "s")])
+    cont = [(sum(1 for x in linhas_in if x.get("tom") == t), r, c) for t, r, c in (("ok", "favorável(is)", VERDE), ("alerta", "com pendência", LARANJA), ("erro", "com bloqueio ou contra", VERMELHO), ("neutro", "informativo(s) ou não verificado(s)", CINZA))]
+    return [_barra_status(cont), Spacer(1, 6), _tab(linhas, cw, est, repeatRows=1)]
+
+
+def _auditoria(ach, crit, ltcat):
+    """Auditoria de provas em quadro conciso: eixo, selo, o encontrado e o que fazer/base legal."""
+    its = []
     if ltcat and ltcat.get("efeito"):
         ef = ltcat["efeito"]
-        add("LTCAT (laudo das condições ambientais)", ef, "ok" if ef == "Favorável" else "erro" if ef == "Prejudicial" else "alerta", ltcat.get("motivo") or "", ltcat.get("base_legal"))
+        its.append({"item": "LTCAT (laudo das condições ambientais)", "status": ef, "tom": "ok" if ef == "Favorável" else "erro" if ef == "Prejudicial" else "alerta",
+                    "encontrado": ltcat.get("motivo") or "", "fazer": ltcat.get("base_legal") or ""})
     for a in ach[:40]:
         txt = str(a.get("texto") or "")
         base = ""
@@ -251,13 +288,21 @@ def _auditoria(ach, crit, ltcat):
             if chave in txt:
                 txt, _, base = txt.partition(chave)
                 base = base.split(" · ")[0]
+        fazer = []
+        for ch in _FAZER:
+            if ch in txt:
+                antes, _, depois = txt.partition(ch)
+                fazer.append(depois.split(" · ")[0].strip())
+                txt = antes + " · ".join(depois.split(" · ")[1:])
         cab_, _, resto = txt.partition(". ")
         n = a.get("nivel")
-        add(cab_.rstrip(".")[:120], "Conferido" if n == "ok" else "Bloqueio" if n == "erro" else "Pendência", _tom_nivel(n), resto.strip(" ·") or cab_, base)
+        its.append({"item": cab_.rstrip(".")[:120], "status": "Conferido" if n == "ok" else "Bloqueio" if n == "erro" else "Pendência", "tom": _tom_nivel(n),
+                    "encontrado": resto.strip(" ·") or cab_, "fazer": " ".join(fazer) or base})
     for c in crit[:30]:
         f = c.get("favoravel")
-        add(c.get("criterio") or "", "Favorável" if f else "Desfavorável" if f is False else "Não verificado", "ok" if f else "erro" if f is False else "neutro", c.get("resposta") or "", c.get("base_legal"))
-    return _tab(linhas, cw, est, repeatRows=1)
+        its.append({"item": c.get("criterio") or "", "status": "Favorável" if f else "Desfavorável" if f is False else "Não verificado",
+                    "tom": "ok" if f else "erro" if f is False else "neutro", "encontrado": c.get("resposta") or "", "fazer": c.get("base_legal") or ""})
+    return _quadro(its)
 
 
 def _fluxo(rot):
@@ -327,10 +372,18 @@ def gerar(r: dict, *, logo_png: bytes | None, nome_marca: str = "Aposentei!", cl
             story += [Spacer(1, 4), *_linha_tempo(r["linha_tempo"])]
         if r.get("sintese"):
             story += [Spacer(1, 6), Paragraph(f"<font color='#5E6772'>Síntese:</font> {_e(r['sintese'])}", ST["b"])]
+    for sc in list(r.get("secoes") or []):
+        if (sc.get("titulo") or "").lower() == "em poucas palavras" and any(str(x).strip() for x in sc.get("paragrafos") or []):
+            story += [Spacer(1, 6), _card([Paragraph("<b>EM POUCAS PALAVRAS</b>", ParagraphStyle("epp", parent=ST["fl"], textColor=MARINHO)), Spacer(1, 3),
+                                           _p(_curto(" ".join(str(x) for x in sc["paragrafos"]), 600), "b")], borda=OURO_C, larg=1.2, fundo=H("#FFFBEA"), pad=9)]
+            r = {**r, "secoes": [x for x in r["secoes"] if x is not sc]}
     # 2. matriz de elegibilidade por regra
     ra = r.get("regras_analise") or []
     if ra:
         story += sec("Regras de aposentadoria: o que foi cumprido", "Requisito por requisito") + _matriz(ra)
+    for q in r.get("quadros") or []:
+        if q.get("linhas"):
+            story += sec(q["titulo"], q.get("rotulo") or "Quadro") + _quadro(q["linhas"], tuple(q["colunas"]) if q.get("colunas") else ("Item", "Situação", "O que foi encontrado", "O que fazer / base legal"))
     cp = r.get("cumprimento") or {}
     if cp.get("itens"):
         valor = f"R$ {cp['valor']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") + " por mês" if cp.get("valor") else "valor pelo fator previdenciário"
@@ -355,7 +408,7 @@ def gerar(r: dict, *, logo_png: bytes | None, nome_marca: str = "Aposentei!", cl
     # 3. auditoria de provas & fundamentação legal
     crit = [c for c in r.get("criterios") or [] if isinstance(c, dict)]
     if ach or crit or (r.get("ltcat") or {}).get("efeito"):
-        story += sec("Auditoria visual de provas & fundamentação legal", "Diagnóstico técnico") + [_auditoria(ach, crit, r.get("ltcat"))]
+        story += sec("Auditoria visual de provas & fundamentação legal", "Diagnóstico técnico") + _auditoria(ach, crit, r.get("ltcat"))
         lt = r.get("ltcat") or {}
         if lt.get("pontos"):
             story += [Spacer(1, 6), _card([_p("LTCAT — pontos do laudo", "h")] + [Paragraph(f"<font color='{'#166534' if pt.get('favoravel') else '#991B1B' if pt.get('favoravel') is False else '#B45309'}'><b>{OKC if pt.get('favoravel') else ATC}</b></font> {_e(pt.get('texto') or '')}"

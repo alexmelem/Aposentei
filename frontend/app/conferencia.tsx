@@ -68,8 +68,8 @@ export default function Conferencia() {
     } finally { setBusy(null); }
   };
   const last = d?.conferences?.find((c: any) => !c.status || c.status === "pronto");
-  const pdf = async () => { const t = await getToken(); baixarPdf(`${API_URL}/api/conference/${last!.conf_id}/pdf?token=${encodeURIComponent(t || "")}`); };
-  const parecer = async (formato: "docx" | "pdf") => { const t = await getToken(); baixarPdf(`${API_URL}/api/conference/${last!.conf_id}/parecer?formato=${formato}&token=${encodeURIComponent(t || "")}`); };
+  const pdf = async () => { const t = await getToken(); baixarPdf(`${API_URL}/api/conference/${last!.conf_id}/pdf?token=${encodeURIComponent(t || "")}`, "Conferência do CNIS / PPP"); };
+  const parecer = async (formato: "docx" | "pdf") => { const t = await getToken(); baixarPdf(`${API_URL}/api/conference/${last!.conf_id}/parecer?formato=${formato}&token=${encodeURIComponent(t || "")}`, "Conferência do CNIS / PPP"); };
   const sendDoc = async (i: number, j: number, task: Task, photo: boolean) => {
     const key = `doc-${i}-${j}`;
     let file: { uri: string; name?: string; mimeType?: string } | null = null;
@@ -199,7 +199,7 @@ export default function Conferencia() {
               <PrimaryButton testID="conference-parecer-docx" title="Parecer em Word" variant="outline" onPress={() => parecer("docx")} />
               <PrimaryButton testID="conference-parecer-pdf" title="Parecer em PDF" variant="outline" onPress={() => parecer("pdf")} />
               {(last.result as any).motor_id ? <PrimaryButton testID="conference-motor-pdf" title="Conferência regra por regra (PDF)" variant="outline"
-                onPress={async () => { const t = await getToken(); baixarPdf(`${API_URL}/api/conferencia/motor/${(last.result as any).motor_id}/pdf?token=${encodeURIComponent(t || "")}`); }}
+                onPress={async () => { const t = await getToken(); baixarPdf(`${API_URL}/api/conferencia/motor/${(last.result as any).motor_id}/pdf?token=${encodeURIComponent(t || "")}`, "Conferência do CNIS / PPP"); }}
                 icon={<MaterialCommunityIcons name="file-check-outline" size={24} color={colors.brandPrimary} />} /> : null}
               {last.result.in128 ? <Text style={styles.small} testID="conference-in128">IN 128 usada: atualizada em {last.result.in128.atualizada_em} ({last.result.in128.ultima_norma}){last.result.in128.status === "ok" ? "" : " — portal indisponível na hora; usada a última versão conferida"}</Text> : null}
               </Recolhivel>

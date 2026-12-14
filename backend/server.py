@@ -15617,6 +15617,28 @@ async def _vinculos_do_usuario(uid: str) -> list:
     return vs
 
 
+def _rel_generico(linhas: list, padrao: str) -> dict:
+    """Relatório de serviço a partir das linhas da tela, no visual novo: dados curtos em tabela, itens “•” em quadro, o resto em seções."""
+    dados, pontos, resto = [], [], []
+    for ln in (str(x).strip() for x in linhas):
+        m = re.match(r"^([^:•]{3,45}):\s+(.{1,220})$", ln)
+        if ln.startswith(("•", "-", "✓", "⚠")):
+            t = ln.lstrip("•-✓⚠ ").strip()
+            pontos.append({"item": t.split(". ")[0][:110], "encontrado": t[len(t.split(". ")[0]) + 2:] if ". " in t else "", "status": "Atenção" if ln.startswith("⚠") else "Ponto",
+                           "tom": "alerta" if ln.startswith("⚠") else "neutro"})
+        elif m and not ln.endswith(":"):
+            dados.append({"rotulo": m.group(1), "valor": m.group(2)})
+        else:
+            resto.append(ln)
+    out = {"secoes": _secoes_de_linhas(resto, padrao)}
+    if dados:
+        out["blocos"] = [{"titulo": "Dados do caso", "itens": dados[:60]}]
+        out["resumo"] = [{"rotulo": d["rotulo"][:30], "valor": d["valor"][:40]} for d in dados[:4]]
+    if pontos:
+        out["quadros"] = [{"titulo": f"Pontos analisados ({len(pontos)})", "rotulo": "Item a item", "colunas": ["Ponto", "Tipo", "Detalhe", "O que fazer"], "linhas": pontos[:60]}]
+    return out
+
+
 def _secoes_de_linhas(linhas: list, padrao: str = "Resultado") -> list:
     """Linhas soltas viram seções: linha curta terminada em “:” (ou toda em maiúsculas) abre uma seção nova."""
     out, cur = [], {"titulo": padrao, "paragrafos": []}
@@ -15639,6 +15661,7 @@ class RelatorioIn(BaseModel):
     titulo: str = Field(min_length=3, max_length=160)
     servico: str = Field("", max_length=80)
     linhas: List[str] = Field(min_length=1, max_length=400)
+    dados: Optional[dict] = None  # resultado estruturado da tela (ex.: simulação: entrada + resultado), para o relatório visual
 
 
 @api.post("/relatorio")
@@ -15646,7 +15669,8 @@ async def relatorio_criar(body: RelatorioIn, user=Depends(get_user)):
     """Guarda o resultado já gerado na tela (a IA, se houve, já foi cobrada no próprio serviço) e devolve o id para baixar o PDF."""
     rel_id = f"rel_{uuid.uuid4().hex[:12]}"
     await db.relatorios.insert_one({"rel_id": rel_id, "user_id": user["user_id"], "titulo": body.titulo.strip(), "servico": body.servico,
-                                    "linhas": [str(x)[:3000] for x in body.linhas], "created_at": now_utc()})
+                                    "linhas": [str(x)[:3000] for x in body.linhas], "created_at": now_utc(),
+                                    **({"dados": body.dados} if body.dados and len(json.dumps(body.dados, default=str)) < 200_000 else {})})
     return {"rel_id": rel_id}
 
 
@@ -15657,8 +15681,8 @@ async def relatorio_pdf(rel_id: str, user=Depends(get_user)):
         raise HTTPException(status_code=404, detail="not_found")
     aviso = "Relatório gerado pelo Aposentei! com os dados informados e os documentos enviados. Não substitui a decisão do INSS nem o trabalho de um profissional."
     paras = [f"Emitido em {datetime.now(TZ).strftime('%d/%m/%Y %H:%M')} para {user.get('name') or 'o usuário'}.", ""] + o["linhas"] + ["", aviso]
-    r = {"titulo": o["titulo"], "secoes": _secoes_de_linhas(o["linhas"], o.get("servico") or "Resultado"), "aviso": aviso}
-    sim = await db.simulacoes.find_one({"user_id": user["user_id"]}, {"_id": 0}) if o.get("servico") == "simulacao" else None
+    r = {"titulo": o["titulo"], "aviso": aviso, **_rel_generico(o["linhas"], o.get("servico") or "Resultado")}
+    sim = (o.get("dados") if (o.get("dados") or {}).get("entrada") else await db.simulacoes.find_one({"user_id": user["user_id"]}, {"_id": 0})) if o.get("servico") == "simulacao" else None
     if sim and sim.get("resultado", {}).get("regras"):  # simulação: relatório visual (regras, requisitos cumpridos e não cumpridos, gráficos)
         with suppress(Exception):
             r = {**_rel_simulacao(sim), "titulo": o["titulo"], "aviso": aviso}
@@ -15876,15 +15900,23 @@ def _te_rel(o: dict) -> dict:
               {"rotulo": "Convertido em comum (até 13/11/2019)", "valor": c.get("tempo_convertido") or "—"},
               {"rotulo": "Requisitos cumpridos", "valor": f"{r.get('cumpridos', 0)} de {len(itens)}"}, {"rotulo": "LTCAT", "valor": lt.get("efeito") or "Neutro"}]
     achados = [{"nivel": "ok" if x.get("situacao") == "Cumprido" else "alerta",
-                "texto": f"{x.get('requisito')}. " + " ".join(y for y in (x.get("detalhe"), f"A favor: {x['favoravel']}" if x.get("favoravel") else "", f"({x.get('documento')} · {x.get('base_legal')})" if x.get("base_legal") else "") if y)} for x in itens]
+                "texto": f"{x.get('requisito')}. " + " ".join(y for y in (x.get("detalhe"), f"A favor: {x['favoravel']}" if x.get("favoravel") else "", "Base legal: " + " · ".join(y for y in (x.get("base_legal"), x.get("documento")) if y) if x.get("base_legal") else "") if y)} for x in itens]
     blocos = []
     if c.get("fundamento"):
         blocos.append({"titulo": "Fundamento da conclusão", "itens": [{"rotulo": c.get("possibilidade") or "Conclusão", "valor": c["fundamento"]}]})
     if r.get("pontos_favoraveis"):
         blocos.append({"titulo": "Pontos a favor do segurado", "itens": [{"rotulo": f"{i}.", "valor": x} for i, x in enumerate(r["pontos_favoraveis"], 1)]})
+    quadros = []
     if r.get("periodos"):
-        blocos.append({"titulo": "Períodos analisados", "itens": [{"rotulo": f"{p.get('empresa') or 'Empresa'} · {p.get('inicio')} a {p.get('fim') or 'atual'} · {p.get('situacao')}",
-                                                                   "valor": " · ".join(y for y in (p.get("funcao"), p.get("agente"), p.get("enquadramento"), p.get("base_legal"), f"Prova: {p['prova']}" if p.get("prova") else "", f"Falta: {p['pendencia']}" if p.get("pendencia") else "") if y)} for p in r["periodos"]]})
+        def _tom_p(p):
+            st = str(p.get("status") or p.get("situacao") or "").lower()
+            return "ok" if st.startswith(("aprov", "cumpr", "reconhec")) else "erro" if st.startswith(("rejeit", "não")) else "alerta"
+        quadros.append({"titulo": "Períodos analisados", "rotulo": "Período a período", "colunas": ["Empresa / período", "Situação", "Agente e enquadramento", "Prova / o que falta"],
+                        "linhas": [{"item": p.get("empresa") or "Empresa", "sub": f"{p.get('inicio') or '?'} a {p.get('fim') or 'atual'}" + (f" · {p['funcao']}" if p.get("funcao") else ""),
+                                    "status": p.get("status") or p.get("situacao") or "—", "tom": _tom_p(p),
+                                    "encontrado": " · ".join(y for y in (p.get("agente"), p.get("enquadramento")) if y),
+                                    "fazer": (f"Falta: {p['pendencia']}" if p.get("pendencia") else f"Prova: {p.get('prova') or p.get('documento') or '—'}") + (f" ({p['base_legal']})" if p.get("base_legal") else "")}
+                                   for p in r["periodos"] if isinstance(p, dict)]})
     pe = r.get("pedidos") or {}
     if pe.get("empresa") or pe.get("inss"):
         blocos.append({"titulo": "O que pedir (só o que melhora o resultado do segurado)", "itens": [{"rotulo": "À empresa", "valor": x} for x in pe.get("empresa") or []] + [{"rotulo": "Ao INSS", "valor": x} for x in pe.get("inss") or []]})
@@ -15894,9 +15926,9 @@ def _te_rel(o: dict) -> dict:
                        "itens": [{"rotulo": "Aviso", "valor": pa.get("aviso") or ""}, {"rotulo": "Ementa", "valor": pa.get("ementa") or ""}, {"rotulo": "Relatório", "valor": pa.get("relatorio") or ""}]
                        + [{"rotulo": "Fundamentação", "valor": x} for x in pa.get("fundamentacao") or []] + [{"rotulo": "Conclusão", "valor": pa.get("conclusao") or ""}]
                        + [{"rotulo": "Conferir", "valor": x} for x in pa.get("ressalvas") or []]})
-    cor = lambda st: "verde" if str(st or "").lower().startswith(("reconhec", "cumpr", "favor")) else "vermelho" if "não" in str(st or "").lower() else "laranja"  # noqa: E731
+    cor = lambda st: "verde" if str(st or "").lower().startswith(("reconhec", "cumpr", "favor", "aprov")) else "vermelho" if str(st or "").lower().startswith(("não", "rejeit")) else "laranja"  # noqa: E731
     lt_ = [{"periodo": f"{str(p.get('inicio') or '')[-4:]}–{str(p.get('fim') or 'atual')[-4:]}", "titulo": str(p.get("empresa") or "")[:28], "detalhe": str(p.get("agente") or p.get("funcao") or "")[:40],
-            "nota": str(p.get("situacao") or "")[:40], "cor": cor(p.get("situacao"))} for p in (r.get("periodos") or [])[:5] if isinstance(p, dict)]
+            "nota": str(p.get("status") or p.get("situacao") or "")[:40], "cor": cor(p.get("status") or p.get("situacao"))} for p in (r.get("periodos") or [])[:5] if isinstance(p, dict)]
     anexo = []  # anexo: trechos dos documentos por tópico, aprovado / rejeitado (com o motivo) / com pendência
     for p in r.get("periodos") or []:
         st = p.get("status") or ("Aprovado" if p.get("situacao") == "Cumprido" else "Pendente")
@@ -15912,7 +15944,7 @@ def _te_rel(o: dict) -> dict:
                       "trecho": it.get("trecho") or "", "resumo": it.get("detalhe") or "", "motivo": "" if ok else it.get("base_legal") or "",
                       "fazer": "" if ok else (it.get("fazer") or it.get("favoravel") or "")})
     return {"titulo": "Análise de Tempo Especial (PPP e LTCAT)", "anexo": anexo, "subtitulo": "Diagnóstico gráfico do tempo especial: exposição a agentes nocivos, enquadramento por categoria e conversão até 13/11/2019.",
-            "resumo": resumo, "achados": achados, "blocos": blocos, "ltcat": lt, "criterios": r.get("criterios") or [], "linha_tempo": lt_,
+            "resumo": resumo, "achados": achados, "blocos": blocos, "quadros": quadros, "ltcat": lt, "criterios": r.get("criterios") or [], "linha_tempo": lt_,
             "sintese": c.get("resumo") or c.get("fundamento") or "", "roteiro": [{"texto": x} for x in c.get("proximos_passos") or []], "aviso": r.get("aviso") or ""}
 
 
@@ -16349,8 +16381,11 @@ async def revisao_pdf(user=Depends(get_user)):
                       {"rotulo": "Pontos que podem aumentar o benefício", "valor": str(r.get("indicios") or 0)},
                       {"rotulo": "Benefício", "valor": r.get("beneficio") or "—"}, {"rotulo": "Início (DIB)", "valor": r.get("dib") or "—"}]
                      + ([{"rotulo": "Valor inicial (RMI)", "valor": str(r["rmi"])}] if r.get("rmi") else []),
-           "achados": [{"nivel": nivel.get(x.get("situacao"), "alerta"), "texto": f"{x.get('hipotese')} — {x.get('rotulo')}. " + " ".join(y for y in (x.get("motivo"), f"Trecho: “{x['trecho']}”" if x.get("trecho") else "",
-                        ("Falta: " + ", ".join(f["nome"] for f in x["faltam"])) if x.get("faltam") else "") if y)} for x in r["itens"]],
+           "quadros": [{"titulo": f"Hipóteses de revisão analisadas ({len(r['itens'])})", "rotulo": "Todas as teses", "colunas": ["Hipótese", "Resultado", "O que foi encontrado", "O que falta"],
+                        "linhas": [{"item": x.get("hipotese") or "", "sub": x.get("rotulo") or "", "tom": {"ok": "ok", "alerta": "neutro", "erro": "alerta"}[nivel.get(x.get("situacao"), "alerta")],
+                                    "status": {"indicio": "Indício a favor", "sem_indicio": "Sem indício", "precisa_documento": "Falta documento"}.get(x.get("situacao"), "Analisar"),
+                                    "encontrado": " ".join(y for y in (x.get("motivo"), f"Trecho: “{x['trecho']}”" if x.get("trecho") else "") if y),
+                                    "fazer": ", ".join(f["nome"] for f in x.get("faltam") or []) or ("Nada: pode pedir a revisão." if x.get("situacao") == "indicio" else "—")} for x in r["itens"]]}],
            "secoes": [{"titulo": "Em poucas palavras", "paragrafos": [r.get("resumo") or ""]}, {"titulo": "Linha jurídica", "paragrafos": [r.get("linha_juridica") or ""]}],
            "roteiro": [{"texto": x} for x in list(r.get("proximos") or []) + ["Pedir a revisão no Meu INSS (serviço “Revisão”), anexando este relatório e os documentos que faltavam.",
                                                                               "Acompanhar o pedido e responder exigências em até 30 dias; o prazo para pedir revisão é de 10 anos desde o primeiro pagamento."]],

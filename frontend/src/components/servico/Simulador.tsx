@@ -38,6 +38,7 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID, pr
     tc_anos: String(Math.floor(p.tc / 12)), tc_meses: String(p.tc % 12), tc_ec_anos: String(Math.floor(p.tc_ec / 12)), tc_ec_meses: String(p.tc_ec % 12),
     media: p.media_centavos ? (p.media_centavos / 100).toFixed(2).replace(".", ",") : o.media }));
   const [r, setR] = useState<any>(null);
+  const [entrada, setEntrada] = useState<any>(null);  // o que foi simulado: vai junto para o relatório visual (regras e requisitos)
   useEffect(() => { if (prefill) lido(prefill); }, [prefill]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -64,10 +65,12 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID, pr
     setBusy(true);
     try {
       const media = parseFloat(/^\d+\.\d{1,2}$/.test(f.media) ? f.media : f.media.replace(/\./g, "").replace(",", "."));  // "2506.17" (teclado com ponto) é decimal
-      setR(await api<any>(url, { method: "POST", headers, body: JSON.stringify({ sexo: f.sexo, nascimento: `${a}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`, tc_anos: +f.tc_anos, tc_meses: +(f.tc_meses || 0),
+      const corpo = { sexo: f.sexo, nascimento: `${a}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`, tc_anos: +f.tc_anos, tc_meses: +(f.tc_meses || 0),
         tc_ec_anos: +f.tc_ec_anos, tc_ec_meses: +(f.tc_ec_meses || 0), continua: f.continua, media_centavos: media > 0 ? Math.round(media * 100) : null, case_id: caseId || null,
         categoria: cat, grau_especial: +ex.grau_especial, grau_deficiencia: ex.grau_deficiencia,
-        ...Object.fromEntries((EXTRA[cat] || []).map(([k]) => [`${k}_meses`, Math.round(parseFloat((ex[k] || "0").replace(",", ".")) * 12) || 0])) }) }));
+        ...Object.fromEntries((EXTRA[cat] || []).map(([k]) => [`${k}_meses`, Math.round(parseFloat((ex[k] || "0").replace(",", ".")) * 12) || 0])) };
+      setEntrada(corpo);
+      setR(await api<any>(url, { method: "POST", headers, body: JSON.stringify(corpo) }));
     } catch (e: any) { setErr(msgErro(e, "Não foi possível simular agora.")); }
     finally { setBusy(false); }
   };
@@ -144,7 +147,7 @@ export function Simulador({ url, headers, caseId, ultima, documentos, testID, pr
             </View>
           ))}
           {r.avisos?.length ? <Recolhivel titulo={`Avisos sobre a simulação (${r.avisos.length})`} testID={`${testID}-avisos`}>{r.avisos.map((a: string, i: number) => <Text key={i} style={s.small}>• {a}</Text>)}</Recolhivel> : null}
-          <EmitirRelatorio titulo="Simulação da aposentadoria" servico="simulacao" testID={`${testID}-relatorio`} linhas={() => [
+          <EmitirRelatorio titulo="Simulação da aposentadoria" servico="simulacao" dados={entrada ? { entrada, resultado: r } : undefined} testID={`${testID}-relatorio`} linhas={() => [
             `Tipo: ${CATS.find(([k]) => k === cat)?.[1] || cat} · ${f.sexo === "F" ? "Mulher" : "Homem"} · nascimento ${f.nascimento}`,
             `Tempo de contribuição hoje: ${f.tc_anos} anos e ${f.tc_meses || 0} meses · em 13/11/2019: ${f.tc_ec_anos} anos e ${f.tc_ec_meses || 0} meses${f.media ? ` · média R$ ${f.media}` : ""}`, "",
             r.primeira ? `PRIMEIRA REGRA: ${r.primeira.nome}, ${r.primeira.ja_cumpre ? "já cumpre hoje" : `em ${dt(r.primeira.cumpre_em)}`}.` : "Nenhuma regra é cumprida nos próximos 45 anos com esses dados.", "",

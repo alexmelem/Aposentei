@@ -5,14 +5,14 @@ import { baixarPdf } from "@/src/utils/baixarPdf";
 import { API_URL, api, getToken } from "@/src/utils/api";
 
 /** Todo serviço emite o seu relatório em PDF, sem gastar crédito (a IA, quando usada, já foi cobrada no próprio serviço). */
-export function EmitirRelatorio({ titulo, servico, linhas, testID }: { titulo: string; servico: string; linhas: () => string[]; testID: string }) {
+export function EmitirRelatorio({ titulo, servico, linhas, dados, testID }: { titulo: string; servico: string; linhas: () => string[]; dados?: any; testID: string }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(false);
   const emitir = async () => {
     setBusy(true); setErr(false);
     try {
-      const r = await api<any>("/relatorio", { method: "POST", body: JSON.stringify({ titulo, servico, linhas: linhas().filter((x) => x != null).slice(0, 400) }) });
-      await baixarPdf(`${API_URL}/api/relatorio/${r.rel_id}/pdf?token=${encodeURIComponent((await getToken()) || "")}`);
+      const r = await api<any>("/relatorio", { method: "POST", body: JSON.stringify({ titulo, servico, dados, linhas: linhas().filter((x) => x != null).slice(0, 400) }) });
+      await baixarPdf(`${API_URL}/api/relatorio/${r.rel_id}/pdf?token=${encodeURIComponent((await getToken()) || "")}`, titulo);
     } catch { setErr(true); } finally { setBusy(false); }
   };
   return (<>

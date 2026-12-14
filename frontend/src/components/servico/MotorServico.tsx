@@ -123,7 +123,7 @@ export function MotorServico({ slug, base, caseId, testID = "motor", onResultado
     } catch (e: any) { setErr(msgErro(e, "Não conseguimos ler o documento. Preencha à mão.")); return false; } finally { setBusy(""); }
   };
 
-  const pdf = async (tipo: "pdf" | "gps" | "docx" = "pdf") => res?.rid && baixarPdf(`${API_URL}/api${base}/resultado/${res.rid}/${tipo}?token=${encodeURIComponent((await getToken()) || "")}`);
+  const pdf = async (tipo: "pdf" | "gps" | "docx" = "pdf") => res?.rid && baixarPdf(`${API_URL}/api${base}/resultado/${res.rid}/${tipo}?token=${encodeURIComponent((await getToken()) || "")}`, "Relatório do serviço");
 
   const campo = (c: Campo, v: string, set: (x: string) => void, key: string, celula = false) => <CampoForm key={key} c={c} v={v} set={set} testID={key} celula={celula} onAuto={busy ? undefined : ler} />;
 

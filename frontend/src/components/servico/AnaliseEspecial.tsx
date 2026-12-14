@@ -92,8 +92,8 @@ export function AnaliseEspecial({ modo, caseId, slug = "relatorio-caso-especial"
     } catch (e: any) { setErr(msgErro(e, "Não foi possível iniciar a análise agora.")); }
     finally { setBusy(false); }
   };
-  const pdf = async () => baixarPdf(`${API_URL}/api${base}/${job.te_id}/pdf?token=${encodeURIComponent((await getToken()) || "")}`);
-  const parecer = async (formato: "docx" | "pdf") => baixarPdf(`${API_URL}/api${base}/${job.te_id}/parecer?formato=${formato}&token=${encodeURIComponent((await getToken()) || "")}`);
+  const pdf = async () => baixarPdf(`${API_URL}/api${base}/${job.te_id}/pdf?token=${encodeURIComponent((await getToken()) || "")}`, "Análise de tempo especial");
+  const parecer = async (formato: "docx" | "pdf") => baixarPdf(`${API_URL}/api${base}/${job.te_id}/parecer?formato=${formato}&token=${encodeURIComponent((await getToken()) || "")}`, "Análise de tempo especial");
   const rodando = job?.status === "processando";
 
   return (
