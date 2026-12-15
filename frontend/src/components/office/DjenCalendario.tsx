@@ -81,6 +81,16 @@ export function DjenCalendario() {
         <View key={p.tarefa_id} style={[cs.card, { borderLeftWidth: 6, borderLeftColor: COR[p.urgencia], gap: spacing.xs }]} testID={`djen-cal-item-${p.tarefa_id}`}>
           <Text style={[cs.nome, p.feito && { textDecorationLine: "line-through" }]}>{p.titulo}</Text>
           <Text style={cs.p}>{p.feito ? "Feito" : p.faltam < 0 ? `Venceu há ${-p.faltam} dia(s)` : p.faltam === 0 ? "Vence hoje" : `Faltam ${p.faltam} dia(s)`} · veja em CRM &gt; Acompanhamento</Text>
+          <View style={cs.row} testID={`djen-cal-resp-${p.tarefa_id}`}>
+            <MaterialCommunityIcons name="account-tie" size={18} color={colors.muted} />
+            <Text style={[cs.p, { flex: 1 }]}>Responsável: <Text style={{ fontWeight: "700", color: colors.onSurface }}>{p.responsavel_nome}</Text></Text>
+          </View>
+          {p.feito && p.feito_por_nome ? (
+            <View style={cs.row} testID={`djen-cal-feitopor-${p.tarefa_id}`}>
+              <MaterialCommunityIcons name="check-decagram" size={18} color={colors.success} />
+              <Text style={[cs.p, { flex: 1 }]}>Feito por <Text style={{ fontWeight: "700", color: colors.onSurface }}>{p.feito_por_nome}</Text>{p.feito_em ? ` em ${p.feito_em.split("-").reverse().join("/")}` : ""}</Text>
+            </View>
+          ) : null}
           {erro && salvando === null && erro.id === p.tarefa_id ? <Text style={[cs.p, { color: colors.error }]}>{erro.t}</Text> : null}
           <BotaoAcao testID={`djen-cal-feito-${p.tarefa_id}`} title={p.feito ? "Desfazer" : "Marcar como feito"} icon={p.feito ? "undo" : "check-circle"}
             loading={salvando === p.tarefa_id} disabled={!!salvando} onPress={() => marcar(p)} />

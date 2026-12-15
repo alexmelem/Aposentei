@@ -25753,6 +25753,7 @@ async def crm_tarefa_editar(tid: str, body: CrmTarefaPatch, ctx=Depends(crm_ctx)
         mud["avisado_em"] = None  # prazo novo: o lembrete vale de novo
     if "feito" in mud:
         mud["feito_em"] = now_utc() if mud["feito"] else None
+        mud["feito_por"] = ctx["user_id"] if mud["feito"] else None
     if mud:
         await db.office_crm_tarefas.update_one(_repo(ctx).f({"tarefa_id": tid}), {"$set": mud})
     return {"ok": True}
@@ -26644,11 +26645,19 @@ async def djen_prazos(mes: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}$")
     hoje = datetime.now(TZ).date()
     out = []
     async for t in db.office_crm_tarefas.find({**_repo(ctx).f(), "origem": "djen", "apagada_em": None, "prazo": {"$gte": ini.astimezone(timezone.utc), "$lt": fim.astimezone(timezone.utc)}},
-                                              {"_id": 0, "tarefa_id": 1, "titulo": 1, "prazo": 1, "feito": 1, "processo": 1}).sort("prazo", 1):
+                                              {"_id": 0, "tarefa_id": 1, "titulo": 1, "prazo": 1, "feito": 1, "processo": 1, "responsavel": 1, "feito_por": 1, "feito_em": 1}).sort("prazo", 1):
         dia = _aware(t["prazo"]).astimezone(TZ).date()
         falta = (dia - hoje).days
         urg = "feito" if t.get("feito") else "vencido" if falta < 0 else "urgente" if falta <= 3 else "atencao" if falta <= 7 else "tranquilo"
-        out.append({"tarefa_id": t["tarefa_id"], "titulo": t["titulo"], "processo": t.get("processo") or "", "dia": dia.isoformat(), "faltam": falta, "urgencia": urg, "feito": bool(t.get("feito"))})
+        out.append({"tarefa_id": t["tarefa_id"], "titulo": t["titulo"], "processo": t.get("processo") or "", "dia": dia.isoformat(), "faltam": falta, "urgencia": urg, "feito": bool(t.get("feito")),
+                    "_r": t.get("responsavel"), "_f": t.get("feito_por") if t.get("feito") else None,
+                    "feito_em": _aware(t["feito_em"]).astimezone(TZ).date().isoformat() if t.get("feito") and t.get("feito_em") else None})
+    ids = list({x for p in out for x in (p["_r"], p["_f"]) if x})
+    nomes = {u["user_id"]: u.get("name") or "" for u in await db.users.find({"user_id": {"$in": ids}}, {"_id": 0, "user_id": 1, "name": 1}).to_list(500)} if ids else {}
+    for p in out:
+        r, f = p.pop("_r"), p.pop("_f")
+        p["responsavel_nome"] = nomes.get(r) or ("Sem responsável" if not r else "Ex-integrante")
+        p["feito_por_nome"] = (nomes.get(f) or "Ex-integrante") if f else None
     return {"mes": f"{ano}-{m:02d}", "prazos": out}
 
 

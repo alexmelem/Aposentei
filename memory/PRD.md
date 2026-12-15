@@ -846,3 +846,5 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Iter 298: busca diária do DJEN no celular com o app fechado (expo-background-task + expo-task-manager; src/utils/djenTarefa.ts; tarefa definida em app/_layout; liga sozinha quando há OAB; 1 vez por dia, últimos 3 dias; precisa do app instalado — não roda no Expo Go nem na web). app.json: plugin expo-background-task e UIBackgroundModes processing/fetch. Repasse da VPS: DJEN_RELAY_URL salvo sem http:// e DJEN_RELAY_TOKEN vazio — pendente.
 
 - Dez/2026: Calendário do DJEN — toque no dia mostra os prazos com botão "Marcar como feito"/"Desfazer" (POST /api/office/djen/prazos/{tid}/feito, só prazos origem djen do próprio espaço, apoio bloqueado). Prazos apagados não aparecem no calendário.
+
+- Dez/2026: Calendário do DJEN mostra Responsável (nome) e "Feito por X em dd/mm/aaaa". feito_por também gravado pelo PATCH do CRM. Sem responsável / Ex-integrante quando não houver nome.
